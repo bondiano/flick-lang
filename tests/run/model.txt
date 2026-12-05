@@ -24,6 +24,7 @@ codegen/local_generic
 codegen/local_state_counter
 codegen/local_storage_order
 codegen/sections
+codegen/section_owners
 codegen/clause_functions
 codegen/shadowed_globals
 codegen/stage_order

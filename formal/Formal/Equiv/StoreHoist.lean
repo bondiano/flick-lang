@@ -22,19 +22,19 @@ def World.addH (W : World) (l l' : Nat) : World :=
 
 theorem World.le_addHL (W : World) (l : Nat) (e : Tm) : W.le (W.addHL l e) :=
   ⟨rfl, fun _ _ _ h => h, fun _ h => h, fun _ h => h, fun _ _ h => h,
-    fun _ _ h => .inl h, fun _ _ h => h, fun _ _ h => h, fun _ _ _ _ h => h, Iff.rfl⟩
+    fun _ _ h => .inl h, fun _ _ h => h, fun _ _ h => h, fun _ _ _ _ h => h, Iff.rfl, Iff.rfl⟩
 
 theorem World.le_addHR (W : World) (l' : Nat) (e' : Tm) : W.le (W.addHR l' e') :=
   ⟨rfl, fun _ _ _ h => h, fun _ h => h, fun _ h => h, fun _ _ h => h,
-    fun _ _ h => h, fun _ _ h => .inl h, fun _ _ h => h, fun _ _ _ _ h => h, Iff.rfl⟩
+    fun _ _ h => h, fun _ _ h => .inl h, fun _ _ h => h, fun _ _ _ _ h => h, Iff.rfl, Iff.rfl⟩
 
 theorem World.le_addH (W : World) (l l' : Nat) : W.le (W.addH l l') :=
   ⟨rfl, fun _ _ _ h => h, fun _ h => h, fun _ h => h, fun _ _ h => h,
-    fun _ _ h => h, fun _ _ h => h, fun _ _ h => .inl h, fun _ _ _ _ h => h, Iff.rfl⟩
+    fun _ _ h => h, fun _ _ h => h, fun _ _ h => .inl h, fun _ _ _ _ h => h, Iff.rfl, Iff.rfl⟩
 
 /-- **Allocation of a hoisted pure left cell.** -/
 theorem StR.allocHL {μ₁ μ₂ : List Tm} (h : StR W μ₁ μ₂) {e : Tm}
-    (hB : W.B) (hcl : e.Closed) (hpe : PureEval W.R e) :
+    (hB : W.B) (hcl : e.Closed) (hpe : PureEval W.R e) (hE : ¬ W.E) :
     StR (W.addHL μ₁.length e) (μ₁ ++ [.lazy e]) μ₂ where
   cell := by
     intro l l' k hl
@@ -65,6 +65,7 @@ theorem StR.allocHL {μ₁ μ₂ : List Tm} (h : StR W μ₁ μ₂) {e : Tm}
     intro l l' hH
     obtain ⟨hB', e₀, e₀', hl, hr, hs⟩ := h.hrel l l' hH
     exact ⟨hB', e₀, e₀', .inl hl, hr, hs.mono (World.le_addHL _ _ _)⟩
+  noE := fun h' => (hE h').elim
   done := by
     intro l l' v v' hd
     obtain ⟨hl, hv, hv', hcv, hcv', hnv', h₁, h₂, hvv⟩ := h.done l l' v v' hd
@@ -73,7 +74,7 @@ theorem StR.allocHL {μ₁ μ₂ : List Tm} (h : StR W μ₁ μ₂) {e : Tm}
 
 /-- **Allocation of a hoisted pure right cell.** -/
 theorem StR.allocHR {μ₁ μ₂ : List Tm} (h : StR W μ₁ μ₂) {e' : Tm}
-    (hB : W.B) (hcl : e'.Closed) (hpe : PureEval W.R e') :
+    (hB : W.B) (hcl : e'.Closed) (hpe : PureEval W.R e') (hE : ¬ W.E) :
     StR (W.addHR μ₂.length e') μ₁ (μ₂ ++ [.lazy e']) where
   cell := by
     intro l l' k hl
@@ -104,6 +105,7 @@ theorem StR.allocHR {μ₁ μ₂ : List Tm} (h : StR W μ₁ μ₂) {e' : Tm}
     intro l l' hH
     obtain ⟨hB', e₀, e₀', hl, hr, hs⟩ := h.hrel l l' hH
     exact ⟨hB', e₀, e₀', hl, .inl hr, hs.mono (World.le_addHR _ _ _)⟩
+  noE := fun h' => (hE h').elim
   done := by
     intro l l' v v' hd
     obtain ⟨hl, hv, hv', hcv, hcv', hnv', h₁, h₂, hvv⟩ := h.done l l' v v' hd
@@ -131,6 +133,7 @@ theorem StR.linkH {μ₁ μ₂ : List Tm} (h : StR W μ₁ μ₂) {l l' : Nat} {
     · obtain ⟨hB', e₀, e₀', hl₀, hr₀, hs₀⟩ := h.hrel a a' hH
       exact ⟨hB', e₀, e₀', hl₀, hr₀, hs₀.mono (World.le_addH _ _ _)⟩
     · exact ⟨hB, e, e', hl, hr, hs.mono (World.le_addH _ _ _)⟩
+  noE := h.noE
   done := by
     intro a a' v v' hd
     obtain ⟨ha, hv, hv', hcv, hcv', hnv', h₁, h₂, hvv⟩ := h.done a a' v v' hd
@@ -161,6 +164,7 @@ theorem StR.setHL {μ₁ μ₂ : List Tm} (h : StR W μ₁ μ₂) {l : Nat} {e c
     · exact ⟨hB, hu, hnl, hnj, hcl, hpe, d, by rw [List.getElem?_set_ne (Ne.symm he)]; exact hd, hst⟩
   hr := h.hr
   hrel := h.hrel
+  noE := h.noE
   done := by
     intro a a' v v' hd
     obtain ⟨ha, hv, hv', hcv, hcv', hnv', h₁, h₂, hvv⟩ := h.done a a' v v' hd
@@ -192,6 +196,7 @@ theorem StR.setHR {μ₁ μ₂ : List Tm} (h : StR W μ₁ μ₂) {l' : Nat} {e'
       exact ⟨hB, hu, hnl, hnj, hcl, hpe, c', by simp [h.ltHR hr], hc'⟩
     · exact ⟨hB, hu, hnl, hnj, hcl, hpe, d', by rw [List.getElem?_set_ne (Ne.symm he)]; exact hd', hst⟩
   hrel := h.hrel
+  noE := h.noE
   done := by
     intro a a' v v' hd
     obtain ⟨ha, hv, hv', hcv, hcv', hnv', h₁, h₂, hvv⟩ := h.done a a' v v' hd

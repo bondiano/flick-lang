@@ -93,12 +93,12 @@ theorem Sim.lower {x : Pos} {a b : Tm} (h : Sim W x a b) : Sim W .any a b := by
   induction h with
   | app _ _ _ ih₁ ih₂ => exact .app (by simp) ih₁ ih₂
   | appK _ _ _ ih₁ _ => exact .app (by simp) ih₁ ‹_›
-  | appV _ _ _ ih₁ ih₂ => exact .app (by simp) ih₁ ih₂
+  | appV _ _ _ _ ih₁ ih₂ => exact .app (by simp) ih₁ ih₂
   | rcons _ _ _ ih₁ ih₂ => exact .rcons (by simp) ih₁ ih₂
   | rconsK _ _ _ ih₁ _ => exact .rcons (by simp) ih₁ ‹_›
-  | rconsV _ _ _ ih₁ ih₂ => exact .rcons (by simp) ih₁ ih₂
+  | rconsV _ _ _ _ ih₁ ih₂ => exact .rcons (by simp) ih₁ ih₂
   | updK _ _ _ ih₁ _ => exact .update (by simp) ih₁ ‹_›
-  | updV _ _ _ ih₁ ih₂ => exact .update (by simp) ih₁ ih₂
+  | updV _ _ _ _ ih₁ ih₂ => exact .update (by simp) ih₁ ih₂
   | jL hx hn _ ih => exact .jL (by simp) hn ih
   | jR hx hn _ ih => exact .jR (by simp) hn ih
   | let_ _ _ ih _ => exact .let_ ih ‹_›
@@ -128,8 +128,8 @@ theorem Sim.lower {x : Pos} {a b : Tm} (h : Sim W x a b) : Sim W .any a b := by
   | bornV hB hl hc hc' hn => exact .bornV hB hl hc hc' hn
   | dead hB hn => exact .dead hB hn
   | hloc hB hH => exact .hloc hB hH
-  | o4A hB hf hbr hpe hpe' he hb hne hnb _ _ => exact .o4A hB hf hbr hpe hpe' he hb hne hnb
-  | o4B hB hbr hf' hpe hpe' he hb hne hnb _ _ => exact .o4B hB hbr hf' hpe hpe' he hb hne hnb
+  | o4A hB hf hbr hpe hpe' he hb hne hnb hE _ _ => exact .o4A hB hf hbr hpe hpe' he hb hne hnb hE
+  | o4B hB hbr hf' hpe hpe' he hb hne hnb hE _ _ => exact .o4B hB hbr hf' hpe hpe' he hb hne hnb hE
   | o4Fix1 hB hr hf hf' hcl hpe he hb hnb _ _ => exact .o4Fix1 hB hr hf hf' hcl hpe he hb hnb
   | o4Fix2 hB hl hf hf' hcl hpe he hb hne hnb _ _ => exact .o4Fix2 hB hl hf hf' hcl hpe he hb hne hnb
   | o4Alloc1 hB hr hs' hcl hpe he hc hnc _ _ => exact .o4Alloc1 hB hr hs' hcl hpe he hc hnc
@@ -154,6 +154,14 @@ theorem Sim.lower {x : Pos} {a b : Tm} (h : Sim W x a b) : Sim W .any a b := by
   | letUnw hB hl ha _ => exact .letUnw hB hl ha
   | letTodo hB => exact .letTodo hB
   | aconsD hd hn _ ih => exact .aconsD hd hn ih
+  | etaA hB hE hb hf hf' _ hn ih => exact .etaA hB hE hb hf hf' ih hn
+  | etaC hB hE hb hf hf' _ hn ih => exact .etaC hB hE hb hf hf' ih hn
+  | betaA hB hE ha hv h _ => exact .betaA hB hE ha hv h
+  | betaC hB hE ha hv hb hn h _ => exact .betaC hB hE ha hv hb hn h
+  | etaRA hB hE ha hf hl h hn _ => exact .etaRA hB hE ha hf hl h hn
+  | etaRC hB hE ha hf hr h hb hn _ => exact .etaRC hB hE ha hf hr h hb hn
+  | projA hB hE hw hv hv' h _ => exact .projA hB hE hw hv hv' h
+  | projC hB hE hw hv hv' hn h _ => exact .projC hB hE hw hv hv' hn h
   | _ => constructor <;> first | assumption | decide
 
 theorem Sim.mono {W' : World} (hW : W.le W') {x : Pos} {a b : Tm} (h : Sim W x a b) :
@@ -182,10 +190,10 @@ theorem Sim.mono {W' : World} (hW : W.le W') {x : Pos} {a b : Tm} (h : Sim W x a
   | bornB hB hv hv' _ ih => exact .bornB (hW.B.1 hB) hv hv' ih
   | dead hB hn => exact .dead (hW.B.1 hB) hn
   | hloc hB hH => exact .hloc (hW.B.1 hB) (hW.H _ _ hH)
-  | o4A hB hf hbr hpe hpe' _ _ hne hnb ihe ihb =>
-    exact .o4A (hW.B.1 hB) hf hbr (hW.R ▸ hpe) (hW.R ▸ hpe') ihe ihb hne hnb
-  | o4B hB hbr hf' hpe hpe' _ _ hne hnb ihe ihb =>
-    exact .o4B (hW.B.1 hB) hbr hf' (hW.R ▸ hpe) (hW.R ▸ hpe') ihe ihb hne hnb
+  | o4A hB hf hbr hpe hpe' _ _ hne hnb hE ihe ihb =>
+    exact .o4A (hW.B.1 hB) hf hbr (hW.R ▸ hpe) (hW.R ▸ hpe') ihe ihb hne hnb (fun h => hE (hW.E.2 h))
+  | o4B hB hbr hf' hpe hpe' _ _ hne hnb hE ihe ihb =>
+    exact .o4B (hW.B.1 hB) hbr hf' (hW.R ▸ hpe) (hW.R ▸ hpe') ihe ihb hne hnb (fun h => hE (hW.E.2 h))
   | o4Fix1 hB hr hf hf' hcl hpe _ _ hnb ihe ihb =>
     exact .o4Fix1 (hW.B.1 hB) (hW.HR _ _ hr) hf hf' hcl (hW.R ▸ hpe) ihe ihb hnb
   | o4Fix2 hB hl hf hf' hcl hpe _ _ hne hnb ihe ihb =>
@@ -215,12 +223,24 @@ theorem Sim.mono {W' : World} (hW : W.le W') {x : Pos} {a b : Tm} (h : Sim W x a
   | letUnw hB hl _ ih => exact .letUnw (hnB hB) (hW.L _ _ _ hl) ih
   | letTodo hB => exact .letTodo (hnB hB)
   | appK hs _ _ ih₁ ih₂ => exact .appK hs ih₁ ih₂
-  | appV hv _ _ ih₁ ih₂ => exact .appV hv ih₁ ih₂
+  | appV hv hv' _ _ ih₁ ih₂ => exact .appV hv hv' ih₁ ih₂
   | rconsK hs _ _ ih₁ ih₂ => exact .rconsK hs ih₁ ih₂
-  | rconsV hv _ _ ih₁ ih₂ => exact .rconsV hv ih₁ ih₂
+  | rconsV hv hv' _ _ ih₁ ih₂ => exact .rconsV hv hv' ih₁ ih₂
   | updK hs _ _ ih₁ ih₂ => exact .updK hs ih₁ ih₂
-  | updV hv _ _ ih₁ ih₂ => exact .updV hv ih₁ ih₂
+  | updV hv hv' _ _ ih₁ ih₂ => exact .updV hv hv' ih₁ ih₂
   | aconsD hd hn _ ih => exact .aconsD hd hn ih
+  | etaA hB hE hb hf hf' _ hn ih => exact .etaA (hW.B.1 hB) (hW.E.1 hE) hb hf hf' ih hn
+  | etaC hB hE hb hf hf' _ hn ih => exact .etaC (hW.B.1 hB) (hW.E.1 hE) hb hf hf' ih hn
+  | globA hB hE hg hc hv hv' hn _ ih =>
+    exact .globA (hW.B.1 hB) (hW.E.1 hE) (hW.R ▸ hg) hc hv hv' hn ih
+  | globC hB hE hg hc hv hv' hn _ ih =>
+    exact .globC (hW.B.1 hB) (hW.E.1 hE) (hW.R ▸ hg) hc hv hv' hn ih
+  | betaA hB hE ha hv _ ih => exact .betaA (hW.B.1 hB) (hW.E.1 hE) ha hv ih
+  | betaC hB hE ha hv hb hn _ ih => exact .betaC (hW.B.1 hB) (hW.E.1 hE) ha hv hb hn ih
+  | etaRA hB hE ha hf hl _ hn ih => exact .etaRA (hW.B.1 hB) (hW.E.1 hE) ha hf hl ih hn
+  | etaRC hB hE ha hf hr _ hb hn ih => exact .etaRC (hW.B.1 hB) (hW.E.1 hE) ha hf hr ih hb hn
+  | projA hB hE hw hv hv' _ ih => exact .projA (hW.B.1 hB) (hW.E.1 hE) hw hv hv' ih
+  | projC hB hE hw hv hv' hn _ ih => exact .projC (hW.B.1 hB) (hW.E.1 hE) hw hv hv' hn ih
   | _ => constructor <;> assumption
 
 theorem FrS.mono {W' : World} (hW : W.le W') {F F' : Frame} (h : FrS W F F') : FrS W' F F' := by

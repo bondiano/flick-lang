@@ -22,6 +22,7 @@ def DoneCell (o : Tm) : Prop :=
 /-- Redexes that may stand as the focus of a special pair `Act` (besides `o4Settle`). -/
 def _root_.Flick.Tm.ActFocus : Tm → Prop
   | .lazy _ | .let_ _ _ | .force _ | .settle _ _ | .todo | .var _ | .raise _ | .unw _ _ _ => True
+  | .app (.lam (.lam _)) _ | .proj (.drec _ _) _ => True
   | _ => False
 
 theorem Sim.value_doneCell {o o' : Tm} (h : Sim W .any o o') (hnB : ¬ W.B)
@@ -31,12 +32,18 @@ theorem Sim.value_doneCell {o o' : Tm} (h : Sim W .any o o') (hnB : ¬ W.B)
   · exfalso; generalize hx : Pos.any = x at h
     cases h with
     | raise | jL | dropA | dropB | forceA | doneF => cases hv
+    | betaA => exact absurd hv not_value_beta
+    | projA => cases hv
     | bornV hB | dead hB | o4Alloc1 hB | o4Bind hB => exact hnB hB
+    | etaA hB | globA hB => exact (hnB hB).elim
     | _ => cases hx
   · exfalso; generalize hx : Pos.any = x at h
     cases h with
     | todo | jL | dropA | dropB | forceA | doneF => cases hv
+    | betaA => exact absurd hv not_value_beta
+    | projA => cases hv
     | bornV hB | dead hB | o4Alloc1 hB | o4Bind hB => exact hnB hB
+    | etaA hB | globA hB => exact (hnB hB).elim
     | _ => cases hx
 
 theorem Sim.raise_doneCell {v o' : Tm} (h : Sim W .any (.raise v) o') (hnB : ¬ W.B)
@@ -45,7 +52,10 @@ theorem Sim.raise_doneCell {v o' : Tm} (h : Sim W .any (.raise v) o') (hnB : ¬ 
   · exfalso; generalize hx : Pos.any = x at h
     cases h with
     | raise | dropC | forceC | jR | doneR | o4AllocR => cases hv'
+    | betaC => exact absurd hv' not_value_beta
+    | projC => cases hv'
     | bornS hB => exact hnB hB
+    | etaC hB | globC hB => exact (hnB hB).elim
     | _ => cases hx
   · generalize hx : Pos.any = x at h
     cases h with
@@ -61,7 +71,10 @@ theorem Sim.todo_doneCell {o' : Tm} (h : Sim W .any .todo o') (hnB : ¬ W.B)
   · exfalso; generalize hx : Pos.any = x at h
     cases h with
     | todo | dropC | forceC | jR | doneR | o4AllocR => cases hv'
+    | betaC => exact absurd hv' not_value_beta
+    | projC => cases hv'
     | bornS hB | dead hB => exact hnB hB
+    | etaC hB | globC hB => exact (hnB hB).elim
     | _ => cases hx
   · exfalso; generalize hx : Pos.any = x at h
     cases h with
@@ -178,6 +191,15 @@ theorem Act.simple {μ μ₂ : List Tm} (hst : StR W μ μ₂) {a b : Tm} (h : A
   | dropB | o4Bind =>
     cases F <;> simp only [Frame.plug, reduceCtorEq, Tm.let_.injEq] at ha
     exact (plug_value hr .loc ha.1).elim
+  | projA =>
+    cases F <;> simp only [Frame.plug, reduceCtorEq, Tm.proj.injEq] at ha
+    exact (plug_value hr .drec ha.1).elim
+  | betaA _ _ hva =>
+    cases F <;> simp only [Frame.plug, reduceCtorEq, Tm.app.injEq] at ha
+    · exact (plug_value hr .lam ha.1).elim
+    · rcases hva with ⟨j, rfl⟩ | hv
+      · rw [plug_noframe nv ha.2]; exact .inl trivial
+      · exact (plug_value hr hv ha.2).elim
   | forceA =>
     cases F <;> simp only [Frame.plug, reduceCtorEq, Tm.force.injEq] at ha
     rw [plug_noframe nl ha]; exact .inl trivial

@@ -100,11 +100,82 @@ The last statement of a `do` or `result` block is an expression; `let p = e₁ e
 
 An expression hole `f a₁ … _ … aₙ` in direct argument position of an application desugars to the ordinary lambda `fun h -> f a₁ … h … aₙ` (with `h` at the hole span; nested applications desugar independently). Checker: `calls.rs` `apply_hole`; IR lowering: `ir/lower/expr.rs` `app_hole` emits `ExprKind::Lambda`. Because `flick-model` translates from the checked IR, it sees an ordinary core λ; no new core term, typing rule, evaluation rule, Prelude scheme or Lean proof obligation is introduced.
 
-A section desugars the same way. An operator section `(+)`, `(+ e)` or `(e +)` is `fun a b -> a + b`, `fun a -> a + e` or `fun a -> e + a`, with `e` evaluated inside the body. An expression section, parentheses or a tuple owning `_` or `_1 … _n` (`flick-syntax` `parser/sections.rs`), is `fun h₁ … hₙ -> body` with every `_i` a use of `hᵢ` and `_` a use of `h₁`. Checker: `types/sections.rs` types it with the multi-stage `function_typed` of an explicit `fun`; IR lowering: `ir/lower/sections.rs` emits `ExprKind::Lambda`. As for holes, the model sees an ordinary core λ and no proof obligation is added; the equivalence of a section with its `fun` is pinned by `tests/run/codegen/sections.fl` on the model and both runtimes, not proved.
+A section desugars the same way, into the `fun` it spells (§1.4).
 
 For a clause function the arguments are fresh locals. One argument is the subject of an ordered match. For two or more, the subject is their tuple in argument order, constructed inside the last lambda stage. A written tuple pattern in a single column still matches one argument. The checker verifies pure guards and coverage before lowering. The reference model evaluates the resulting ordinary function application and match using the existing core rules. The Lean calculus and its preservation statements use the same terms. The compiler expansion and its evaluation trace are exercised by `tests/run/codegen/clause_functions.fl`.
 
 A statement `use p₁ … pₙ <- e` of an ordinary block and the statements s̄ after it are `e (fun p₁ … pₙ -> s̄)`, and `use <- e; s̄` is `e (fun () -> s̄)`; the parser keeps s̄ in the `use` statement's own block. Checker and IR lowering read the statement as that application (`flick-syntax` `sugar.rs` `use_application`), so the model and Lean, which see the checked IR, meet an ordinary application of a λ and gain no obligation.
+
+### 1.4 Sections
+
+A section is the function its body spells with holes for parameters. An operator section `(op)`,
+`(op e)` or `(e op)` is `fun a b -> a op b`, `fun a -> a op e` or `fun a -> e op a`, with `e`
+evaluated inside the body. An expression section is parentheses or a tuple owning `_` or
+`_1 … _n` (`flick-syntax` `parser/sections.rs`): `fun h₁ … hₙ -> body`, with each `_i` a use of
+`hᵢ` and `_` a use of `h₁`. The parser decides ownership (`Owner`, `barrier`, `claim`, `close`):
+the innermost parentheses or tuple own a hole; a `fun`, a clause function, a `let`, `task`,
+`lazy`, `scope`, `provide` or plugin block is a barrier that owns none of the holes around it; a
+direct application argument `_` belongs to its application; `_` mixed with `_n`, two `_`, a gap
+in the indices or a bare hole is `FLICK-S024`. The checker types a section with the
+`function_typed` of an explicit `fun` (`types/sections.rs`), and lowering emits that λ
+(`ir/lower/sections.rs`), so flick-model and Lean meet an ordinary λ.
+
+`Formal/Elab/Sections.lean` states the elaboration on de Bruijn terms, where two functions that
+differ only in the names of their parameters are one term. `HExp` is a body with the holes of
+one owner: a nested section (`sec`) owns its own, and a barrier or a term without holes is
+`plain`. `elabSec n b = lams n (b.fill n 0)`, and `fill n d` reads the body under `d` binders of
+its own (the fields of a `match` arm):
+
+| Guarantee | Statement |
+| - | - |
+| `_i` is the `i`-th parameter from the outside; a repeated index is one binder, different indices different binders | `fill_hole`, `fill_hole_inj` |
+| arity is the largest index of a well-formed section | `HExp.WellFormed.arity` |
+| a variable of the scope around moves past the parameters, one the body binds stays: nothing is captured | `fill_var` |
+| a parameter is referred to only by a hole of its own owner | `fill_free` |
+| a nested section and a barrier refer to no parameter of the section around them | `fill_sec_free`, `fill_plain_free`, `free_rename_skip` |
+| a section is typed as its `fun`, every arrow pure but the last, which has the stage of the body, with any qualifier | `elab_section`, `elab_lams_at` |
+| making a section runs nothing: it elaborates to a λ, whose body holds its operands, effects, errors and captures | `elab_section_lam` |
+| `(op)`, `(op e)` and `(e op)` are `λa b. a op b`, `λx. x op e` and `λx. e op x` | `bareSec_eq`, `rightSec_eq`, `leftSec_eq` |
+
+Generalization, service, error and capture rows, stages and ownership follow from these: the
+section is the λ of its `fun`, and T6a/T6b and the region rules apply to it as to any `fun`.
+The parser's ownership rules and the checker's use of `function_typed` are implementation-only;
+they are covered by `tests/check/fail/syntax/sections.fl` (S024), `opt/section_tests.rs` (each
+section builds to its explicit function) and `tests/check/fail/types/section_owners.fl` (a
+section refused as its `fun`: `?` in a pure body, a region of a `scope` held past it). On the
+model, `flick-model/tests/model/section_forms.rs` checks that each form translates to the λ of
+its `fun` up to the names of the parameters, and `tests/run/codegen/sections.fl` and
+`codegen/section_owners.fl` run a deferred effect, a repeated parameter, nested owners, a barrier
+and operator operands on the model and both runtimes.
+
+### 1.5 Canonical rewrites
+
+`FLICK-T097` (`types/lints/canonical.rs`) writes a function in a shorter form only when the form
+costs strictly less: fewer tokens, or as many and an earlier family. `flick fmt` and
+`flick check --fix` repeat the rewrites until none applies (`fmt/canonical.rs`).
+`Formal/Elab/Canonical.lean` states what that relies on:
+
+| Guarantee | Statement |
+| - | - |
+| the cost order is well-founded, so no chain of rewrites is infinite | `Cost.wf`, `Rewriting.wf` |
+| the repeated rewriting ends in a form no rewrite applies to, which a second run keeps | `Rewriting.settle_normal`, `Rewriting.settle_idem`, `Rewriting.settle_none` |
+| what each rewrite keeps, the whole rewriting keeps | `Rewriting.settle_equiv` |
+| a desugaring witness (a section, an accessor, an application hole) is the term of the function it replaces | `Witness.desugars` |
+| a reference or a partial application needs a callee and arguments that are values | `Witness.Safe` |
+| a witness whose argument is a call is rejected: the function is made without running it, the form runs it when made | `unsafe_rejected`, `unsafe_runs_early` |
+| a safe reference or partial application whose callee is a variable or a value of the core is contextually equivalent to its function: typed programs around them end with the same literals | `Flick.Equiv.eta` (`Formal/Equiv/Eta.lean`) |
+| a reference to a top-level function, whose body is a value, is contextually equivalent to its function | `Flick.Equiv.eta_glob` (`Formal/Equiv/EtaGlob.lean`) |
+| a partial application `g a` of a top-level function `λ y. λ x. b` to a value is contextually equivalent to its function | `Flick.Equiv.eta_glob_app` (`Formal/Equiv/EtaGlob.lean`) |
+| an unapplied method `proj d l` of an instance without premises, whose field is a value, is contextually equivalent to its function | `Flick.Equiv.eta_meth` (`Formal/Equiv/EtaMeth.lean`) |
+
+Choosing a rewrite and checking its preconditions is implementation-only: the families and costs
+of `canonical.rs`, `made_by_nothing` and `retyped` of `canonical/forwarding.rs`, the identity form,
+and `Fix::current`, which refuses a fix written against an older text. They are covered by
+`plugins_tests/short_functions.rs` (a function whose argument runs at another time keeps its
+form; each fix carries its rule, safety and costs), `plugins_tests/short_function_families.rs`
+(each family fixed once and kept where a binding, an owner or a stage would change), the tests of
+`fmt/canonical.rs` (a fixed point, and a loop that does not settle) and
+`flick/tests/cli/fmt_command.rs` (a second run changes nothing).
 
 ## 2. Dictionaries
 

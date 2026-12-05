@@ -165,7 +165,7 @@ theorem Act.toSim {a b : Tm} (h : Act W a b) (hB : ¬ W.B) : Sim W .any a b := b
   | letUnw hB' hl ha => exact .letUnw hB' hl ha
   | letTodo hB' => exact .letTodo hB'
   | bornA hB' | bornB hB' | bornS hB' | bornV hB' | dead hB'
-  | o4B hB' | o4Alloc1 hB' | o4Bind hB' | o4Settle hB' => exact (hB hB').elim
+  | o4B hB' | o4Alloc1 hB' | o4Bind hB' | o4Settle hB' | betaA hB' | projA hB' => exact (hB hB').elim
 
 /-- The left side of a special pair (without `W.B`) steps whenever the right side steps. -/
 theorem Act.moves {root : Roots} {l : Lbl} {Λ Λ₂ : List Rgn} {μ μ₂ : List Tm}
@@ -211,7 +211,7 @@ theorem Act.moves {root : Roots} {l : Lbl} {Λ Λ₂ : List Rgn} {μ μ₂ : Lis
   | letTodo =>
     exact .inl ⟨_, _, .todo (E := .let_ _ :: E₁) (hE₁.cons' trivial)⟩
   | bornA hB' | bornB hB' | bornS hB' | bornV hB' | dead hB'
-  | o4B hB' | o4Alloc1 hB' | o4Bind hB' | o4Settle hB' => exact (hB hB').elim
+  | o4B hB' | o4Alloc1 hB' | o4Bind hB' | o4Settle hB' | betaA hB' | projA hB' => exact (hB hB').elim
 
 /-- **A step of a right thread** is answered by the left side, or the right side catches up. -/
 theorem thread_reflect {S : Sig} {root : Roots} {l : Lbl} {Λ Λ₂ : List Rgn} {μ μ₂ : List Tm}
@@ -222,9 +222,10 @@ theorem thread_reflect {S : Sig} {root : Roots} {l : Lbl} {Λ Λ₂ : List Rgn} 
   case inr => exact .inl (.inl ⟨_, _, .rt hE (.forcePending hc)⟩)
   by_cases hf : Final t
   · obtain ⟨W', μ₂', b', rj, hb', s⟩ := ht.fcu rfl hf μ₂ hst (fun h => (hB h).elim)
-    rcases rj.pot with ⟨-, rfl⟩ | hlt
+    rcases rj.pot with ⟨-, rfl⟩ | hlt | hlt
     · exact (hs₂.not_final hb').elim
     · exact .inr ⟨W', μ₂', b', rj, hlt, .inl s⟩
+    · exact (hB hlt.1).elim
   have hnv : ¬ Value t := fun hv => hf (.inl hv)
   obtain ⟨E, r, hE, hr, rfl⟩ := decomp_exists t hnv
   have hrc : ∀ l e a, r ≠ .rcons l e a := by
@@ -235,16 +236,17 @@ theorem thread_reflect {S : Sig} {root : Roots} {l : Lbl} {Λ Λ₂ : List Rgn} 
       (fun a b he => by subst he; exact hr.2 (.let_ b) a trivial rfl)
       (fun l a he => by subst he; exact .inl (hr.2 (.settle l) a trivial rfl))
       _ _ rfl hE μ₂ hst (fun h => (hB h).elim) with
-    ⟨W', μ', E₀, E₁, a, b, E₂, hj, rfl, rfl, hfr, hE₂, hact⟩ | ⟨W', μ₂', E₂, r₂, hj, hfr, hE₂, hs⟩ |
+    ⟨W', μ', E₀, E₁, a, b, E₂, hj, rfl, rfl, hfr, hE₂, hact⟩ | ⟨W', μ₂', E₂, r₂, hj, hfr, hE₂, hs, -⟩ |
     ⟨W', μ', E₂, n, a, b, hj, -, -, rfl, -, -⟩
   · rw [plug_append]
-    rcases hj.pot with ⟨e₁, e₂⟩ | hlt
+    rcases hj.pot with ⟨e₁, e₂⟩ | hlt | hlt
     · subst μ' t₂
       exact .inl (hact.moves (hj.st _ hst) (fun h => hB (hj.le.B.2 h))
         (fun G hG => hE G (List.mem_append_right _ hG)) hE₂ hs₂)
     · exact .inr ⟨W', μ', plug E₂ b, hj, hlt, .inl (hfr.plugs (hact.toSim (fun h => hB (hj.le.B.2 h))))⟩
+    · exact (hB hlt.1).elim
   · have hrel : Sim W' .any (plug E r) (plug E₂ r₂) := hfr.plugs hs.lower
-    rcases hj.pot with ⟨e₁, e₂⟩ | hlt
+    rcases hj.pot with ⟨e₁, e₂⟩ | hlt | hlt
     · subst μ₂' t₂
       have hst' := hj.st _ hst
       have hrg' := hrg.keep hj.le keepO_refl
@@ -257,6 +259,7 @@ theorem thread_reflect {S : Sig} {root : Roots} {l : Lbl} {Λ Λ₂ : List Rgn} 
       · exact .inr ⟨W'', μ₂'', plug E₂ r₂', hj.trans (rj.plug hE₂), pot_plug_lt E₂ hlt,
           .inl ((hfr.mono rj.le).plugs hs')⟩
     · exact .inr ⟨W', μ₂', _, hj, hlt, .inl hrel⟩
+    · exact (hB hlt.1).elim
   · exact .inl (.inl ⟨_, _, .rt hE (.settleVal (hr.2 (.settle _) a trivial rfl))⟩)
 
 end Flick.Equiv

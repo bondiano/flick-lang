@@ -90,6 +90,7 @@ theorem pure_sim {root : Roots} {μ μ₂ : List Tm} {τ : Option (Nat × Nat)}
     (hcl₁ : (plug E r).Closed) (hcl₁' : (plug E r').Closed)
     (hcl₂ : ∀ μ'' t'', KSteps root μ₂ t₂ μ'' t'' → t''.Closed)
     (hmvl : (plug E r).MatchVals) (hmvr : ∀ μ'' t'', KSteps root μ₂ t₂ μ'' t'' → t''.MatchVals)
+    (hel : (plug E r).EtaInv) (her : ∀ μ'' t'', KSteps root μ₂ t₂ μ'' t'' → t''.EtaInv)
     (hrun : ∀ m, 0 < (plug E r).settleCount m → Running μ m)
     (hdone₁ : ∀ (i : Nat) (o : Tm), μ[i]? = some (.done o) → DoneCell o)
     (hdone₂ : ∀ μ'' t'', KSteps root μ₂ t₂ μ'' t'' → ∀ (i : Nat) (o : Tm), μ''[i]? = some (.done o) → DoneCell o)
@@ -102,20 +103,25 @@ theorem pure_sim {root : Roots} {μ μ₂ : List Tm} {τ : Option (Nat × Nat)}
       (fun _ _ he => by subst he; cases hh with | let_ hv => exact hv)
       (fun _ _ he => by subst he; cases hh)
       _ _ rfl hE μ₂ hst (fun _ => ⟨hcl₁, hcl₂ _ _ .refl⟩) with
-    hd | ⟨W', μ₂', E₂, r₂, hj, hfr, hE₂, hs⟩ |
+    hd | ⟨W', μ₂', E₂, r₂, hj, hfr, hE₂, hs, hav⟩ |
     ⟨W', μ₂', E₂, n, a, b, hj, hfr, hE₂, rfl, hn, hs⟩
   · exact (dec_act (τ := τ) (Λ := []) hE hst hR hglob hcl₁ hcl₁' hcl₂ hrun hdone₁ hdone₂ hzl hzr
       (.pure hE hh) hd).2
-  · obtain ⟨W₁, μ₁, a₂, r₂', hj₁, hh₂, hs₂⟩ := phead_sim hh hs μ₂' (hj.st _ hst)
+  · have hR' : W'.R = root := hj.le.R.symm.trans hR
+    obtain ⟨W₁, μ₁, a₂, r₂', hj₁, hh₂, hs₂⟩ := phead_sim hh hs hav μ₂' (hj.st _ hst)
       (fun _ => ⟨plug_closed hcl₁, plug_closed (hcl₂ _ _ hj.ksteps)⟩)
       (hmvl.plug_inner hE)
-      (fun _ _ ha => (hmvr _ _ (hj.ksteps.trans (ha.plug hE₂).ksteps)).plug_inner hE₂)
+      (fun _ _ ha => (hmvr _ _ (hj.ksteps.trans (ha.plug hE₂).ksR)).plug_inner hE₂)
+      (hel.plug_inner hE)
+      (fun _ _ ha => (her _ _ (hj.ksteps.trans (ha.plug hE₂).ksR)).plug_inner hE₂)
       (fun h => hzl (h.plug E))
-      (fun _ _ _ ha hp hz => hzr _ _ (hj.ksteps.trans ((ha.plug hE₂).ksteps.trans
+      (fun _ _ _ ha hp hz => hzr _ _ (hj.ksteps.trans ((ha.plug hE₂).ksR.trans
         (.step (fun _ => ⟨_, .pure hE₂ hp⟩) .refl))) (hz.plug E₂))
-    exact ⟨W₁, μ₁, plug E₂ r₂', hj.le.trans hj₁.le,
-      .inl (hj.ksteps.pos ((hj₁.plug hE₂).ksteps.pos ⟨_, _, fun _ => ⟨_, .pure hE₂ hh₂⟩, .refl⟩)),
+    refine ⟨W₁, μ₁, plug E₂ r₂', hj.le.trans hj₁.le, ?_,
       .inl ((hfr.mono hj₁.le).plugs hs₂), hj₁.st _ (hj.st _ hst), fun _ _ _ _ _ h => h⟩
+    rcases hh₂ with hh₂ | ⟨hB, rfl⟩
+    · exact .inl (hj.ksteps.pos ((hj₁.plug hE₂).ksteps.pos ⟨_, _, fun _ => ⟨_, .pure hE₂ hh₂⟩, .refl⟩))
+    · exact (hj.ksteps.trans (hj₁.plug hE₂).ksteps).ans (hj.le.B.2 hB)
   · cases hh
 
 /-- The runtime head steps that keep the regions keep them. -/
@@ -131,6 +137,7 @@ theorem rt_sim {root : Roots} {Λ Λ' : List Rgn} {μ μ' μ₂ : List Tm} {τ :
     (hcl₁ : (plug E r).Closed) (hcl₁' : (plug E r').Closed)
     (hcl₂ : ∀ μ'' t'', KSteps root μ₂ t₂ μ'' t'' → t''.Closed)
     (hmvl : (plug E r).MatchVals) (hmvr : ∀ μ'' t'', KSteps root μ₂ t₂ μ'' t'' → t''.MatchVals)
+    (hel : (plug E r).EtaInv) (her : ∀ μ'' t'', KSteps root μ₂ t₂ μ'' t'' → t''.EtaInv)
     (hcell : ∀ (l : Nat) (c : Tm), μ[l]? = some c → c.IsCell → ∃ c', μ'[l]? = some c' ∧ c'.IsCell)
     (hrun : ∀ m, 0 < (plug E r).settleCount m → Running μ m)
     (hdone₁ : ∀ (i : Nat) (o : Tm), μ[i]? = some (.done o) → DoneCell o)
@@ -155,14 +162,17 @@ theorem rt_sim {root : Roots} {Λ Λ' : List Rgn} {μ μ' μ₂ : List Tm} {τ :
       (fun ha => by cases hh <;> exact ha)
       (fun _ _ he => by subst he; cases hh) hset
       _ _ rfl hE μ₂ hst (fun _ => ⟨hcl₁, hcl₂ _ _ .refl⟩) with
-    hd | ⟨W', μ₂', E₂, r₂, hj, hfr, hE₂, hs⟩ |
+    hd | ⟨W', μ₂', E₂, r₂, hj, hfr, hE₂, hs, hav⟩ |
     ⟨W', μ₂', E₂, n, a, b, hj, hfr, hE₂, rfl, hn, hs⟩
   · exact dec_act hE hst hR hglob hcl₁ hcl₁' hcl₂ hrun hdone₁ hdone₂ hzl hzr (.rt hE hh) hd
-  · obtain ⟨W₁, μ₁, r₁, W'', μ₂'', r₂', hj₁, hq, hW, hs₂, hst', hjk⟩ :=
-      rhead_sim hh hreg hs (hj.st _ hst)
+  · have hR' : W'.R = root := hj.le.R.symm.trans hR
+    obtain ⟨W₁, μ₁, r₁, W'', μ₂'', r₂', hj₁, hq, hW, hs₂, hst', hjk⟩ :=
+      rhead_sim hh hreg hs hav (hj.st _ hst)
         ((hj.le.R.symm.trans hR) ▸ hglob)
         (fun _ => ⟨plug_closed hcl₁, plug_closed (hcl₂ _ _ hj.ksteps)⟩)
         (hmvl.plug_inner hE) ((hmvr _ _ hj.ksteps).plug_inner hE₂)
+        (hel.plug_inner hE)
+        (fun _ _ ha => (her _ _ (hj.ksteps.trans (ha.plug hE₂).ksR)).plug_inner hE₂)
         hcell
         (fun h => hzl (h.plug E))
         (fun _ hr hz => hzr _ _ (hj.ksteps.trans (.step (fun Λ => ⟨_, .rt hE₂ (hr Λ)⟩) .refl))

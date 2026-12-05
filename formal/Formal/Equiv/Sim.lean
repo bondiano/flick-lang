@@ -15,7 +15,7 @@ inductive Sim (W : World) : Pos → Tm → Tm → Prop
   | app {x f f' a a'} : x ≠ .park → Sim W x f f' → Sim W x a a' → Sim W x (.app f a) (.app f' a')
   | appK {f f' a a'} : f.Spine → Sim W .park f f' → Sim W .any a a' →
       Sim W .park (.app f a) (.app f' a')
-  | appV {f f' a a'} : Value f → Sim W .top f f' → Sim W .park a a' →
+  | appV {f f' a a'} : Value f → Value f' → Sim W .top f f' → Sim W .park a a' →
       Sim W .park (.app f a) (.app f' a')
   | let_ {x e e' b b'} : Sim W x.fr e e' → Sim W .any b b' → Sim W x (.let_ e b) (.let_ e' b')
   | letrec {x f f' b b'} : Sim W .any f f' → f'.NoIns → Sim W .any b b' →
@@ -30,14 +30,14 @@ inductive Sim (W : World) : Pos → Tm → Tm → Prop
       Sim W x (.rcons l e r) (.rcons l e' r')
   | rconsK {l e e' r r'} : e.Spine → Sim W .park e e' → Sim W .any r r' →
       Sim W .park (.rcons l e r) (.rcons l e' r')
-  | rconsV {l e e' r r'} : Value e → Sim W .top e e' → Sim W .park r r' →
+  | rconsV {l e e' r r'} : Value e → Value e' → Sim W .top e e' → Sim W .park r r' →
       Sim W .park (.rcons l e r) (.rcons l e' r')
   | proj {x e e' l} : Sim W x.fr e e' → Sim W x (.proj e l) (.proj e' l)
   | update {x e e' l a a'} : x ≠ .park → Sim W .any e e' → Sim W .any a a' →
       Sim W x (.update e l a) (.update e' l a')
   | updK {e e' l a a'} : e.Spine → Sim W .park e e' → Sim W .any a a' →
       Sim W .park (.update e l a) (.update e' l a')
-  | updV {e e' l a a'} : Value e → Sim W .top e e' → Sim W .park a a' →
+  | updV {e e' l a a'} : Value e → Value e' → Sim W .top e e' → Sim W .park a a' →
       Sim W .park (.update e l a) (.update e' l a')
   | match_ {x e e' al al'} : Sim W x.fr e e' → Sim W .top al al' →
       Sim W x (.match_ e al) (.match_ e' al')
@@ -120,12 +120,12 @@ inductive Sim (W : World) : Pos → Tm → Tm → Prop
   /-- O4: unhoisted pure lazy inside `fix` against hoisted `let l = lazy e' in fix`. -/
   | o4A {e e' b b' f br} : W.B → f = .let_ (.lazy (e.rename (· + 2))) b → br = b'.rename rot →
       PureOpen W.R e → PureOpen W.R e' → Sim W .any e e' → Sim W .any b b' →
-      e'.NoIns → b'.NoIns →
+      e'.NoIns → b'.NoIns → ¬ W.E →
       Sim W .any (.fix f) (.let_ (.lazy e') (.fix br))
   /-- O4 the other way round. -/
   | o4B {e e' b b' br f'} : W.B → br = b.rename rot → f' = .let_ (.lazy (e'.rename (· + 2))) b' →
       PureOpen W.R e → PureOpen W.R e' → Sim W .any e e' → Sim W .any b b' →
-      e'.NoIns → b'.NoIns →
+      e'.NoIns → b'.NoIns → ¬ W.E →
       Sim W .any (.let_ (.lazy e) (.fix br)) (.fix f')
   /-- O4 forward, once the hoisted right cell `l'` is allocated. -/
   | o4Fix1 {x l' e e' b b' f f'} : W.B → W.HR l' e' →
@@ -212,5 +212,48 @@ inductive Sim (W : World) : Pos → Tm → Tm → Prop
       Sim W .any (.let_ (.unw p ℓ a) b₁) (.let_ (.unw p ℓ' a') b₂)
   /-- O2a: dead `let` whose scrutinee hit a defect (bodies are never entered). -/
   | letTodo {b₁ b₂ : Tm} : ¬ W.B → Sim W .any (.let_ .todo b₁) (.let_ .todo b₂)
+  /-- Eta: `λx. f x` and `f`, for a head `f` that is a variable or a value, on both sides,
+  anywhere: the heads are related where a term runs. -/
+  | etaA {x : Pos} {f f' b : Tm} : W.B → W.E → b = .app (f.rename (· + 1)) (.var 0) →
+      ((∃ j, f = .var j) ∨ Value f) → ((∃ j, f' = .var j) ∨ Value f') → Sim W .any f f' → f'.NoIns →
+      Sim W x (.lam b) f'
+  /-- Eta the other way round: `f` and `λx. f x`. -/
+  | etaC {x : Pos} {f f' b' : Tm} : W.B → W.E → b' = .app (f'.rename (· + 1)) (.var 0) →
+      ((∃ j, f = .var j) ∨ Value f) → ((∃ j, f' = .var j) ∨ Value f') → Sim W .any f f' → f'.NoIns →
+      Sim W x f (.lam b')
+  /-- A global unfolded on the right only: its body is a closed value, related to the right side
+  (`World.R`). The left unfolds it while the right side waits, as for eta (`World.E`). -/
+  | globA {x : Pos} {g : Nat} {v v' : Tm} : W.B → W.E → W.R.glob g = some v → v.Closed →
+      Value v → Value v' → v'.NoIns → Sim W .any v v' → Sim W x (.glob g) v'
+  /-- A global unfolded on the left only: the right side unfolds it as it catches up. -/
+  | globC {x : Pos} {g : Nat} {v v' : Tm} : W.B → W.E → W.R.glob g = some v' → v'.Closed →
+      Value v → Value v' → v'.NoIns → Sim W .any v v' → Sim W x v (.glob g)
+  /-- β of a function of two parameters, on the left only: the redex `(λλb) a` steps to the λ
+  `(λb)[a]`, related to the right side, which waits. -/
+  | betaA {x : Pos} {b a e' : Tm} : W.B → W.E → ((∃ j, a = .var j) ∨ Value a) → Value e' →
+      Sim W .any ((Tm.lam b).subst (inst [a])) e' → Sim W x (.app (.lam (.lam b)) a) e'
+  /-- β the other way round: the right side reduces the redex as it catches up. -/
+  | betaC {x : Pos} {e b a : Tm} : W.B → W.E → ((∃ j, a = .var j) ∨ Value a) → Value e →
+      b.NoIns → a.NoIns → Sim W .any e ((Tm.lam b).subst (inst [a])) →
+      Sim W x e (.app (.lam (.lam b)) a)
+  /-- Eta of such a redex, against the λ it steps to: the bodies are related. -/
+  | etaRA {x : Pos} {b a f l c' : Tm} : W.B → W.E → ((∃ j, a = .var j) ∨ Value a) →
+      f = .app (.lam (.lam b)) a → l = .app (f.rename (· + 1)) (.var 0) →
+      Sim W .any (b.subst (liftS 1 (inst [a]))) c' → c'.NoIns → Sim W x (.lam l) (.lam c')
+  /-- Eta of such a redex the other way round. -/
+  | etaRC {x : Pos} {b a f c r : Tm} : W.B → W.E → ((∃ j, a = .var j) ∨ Value a) →
+      f = .app (.lam (.lam b)) a → r = .app (f.rename (· + 1)) (.var 0) →
+      Sim W .any c (b.subst (liftS 1 (inst [a]))) → b.NoIns → a.NoIns → Sim W x (.lam c) (.lam r)
+  /-- The method of a dictionary, projected on the left only: `proj (drec c r) l` steps to the
+  field, a value, related to the right side, which waits. -/
+  | projA {x : Pos} {c : Nat} {r w e' : Tm} {l : Label} : W.B → W.E → r.field l = some w →
+      Value w → Value e' → Sim W .any w e' → Sim W x (.proj (.drec c r) l) e'
+  /-- The projection the other way round: the right side projects as it catches up. -/
+  | projC {x : Pos} {c : Nat} {r w e : Tm} {l : Label} : W.B → W.E → r.field l = some w →
+      Value w → Value e → r.NoIns → Sim W .any e w → Sim W x e (.proj (.drec c r) l)
+
+/-- A β-redex is no value. -/
+theorem not_value_beta {b a : Tm} : ¬ Value (.app (.lam b) a) := by
+  intro h; cases h with | ctorApp _ hK _ => simp [Tm.head] at hK
 
 end Flick.Equiv
