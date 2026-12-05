@@ -54,6 +54,7 @@ fn program() -> Program {
         ]
         .into(),
         op_spans: BTreeMap::new(),
+        ..Default::default()
     }
 }
 

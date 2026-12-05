@@ -108,6 +108,21 @@ impl ExecutionCounters {
             .copied()
             .unwrap_or(0)
     }
+
+    /// Adds the counts of a later part of the same execution.
+    pub(crate) fn merge(&mut self, other: &Self) {
+        self.native_calls += other.native_calls;
+        self.loop_bailouts += other.loop_bailouts;
+        self.instructions_dispatched += other.instructions_dispatched;
+        self.region_calls += other.region_calls;
+        self.region_bailouts += other.region_bailouts;
+        for (kind, count) in &other.bailouts_by_kind {
+            *self.bailouts_by_kind.entry(*kind).or_insert(0) += count;
+        }
+        for (kind, count) in &other.region_bailouts_by_kind {
+            *self.region_bailouts_by_kind.entry(*kind).or_insert(0) += count;
+        }
+    }
 }
 
 /// Test hook controlling forced bailouts during tier-2 native loop execution.

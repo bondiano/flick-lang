@@ -15,6 +15,7 @@
 
 #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
 pub mod attach;
+pub mod debug;
 pub mod image;
 #[cfg(feature = "vm-plugins")]
 pub mod plugins;

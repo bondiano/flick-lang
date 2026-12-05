@@ -422,6 +422,7 @@ mod tests {
                 initializer: 0,
             }],
             op_spans: BTreeMap::new(),
+            ..Default::default()
         };
         accelerate_list_range(&mut program);
         for func in program.functions.values() {

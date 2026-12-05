@@ -10,8 +10,8 @@ use flick_core::ir::{BinOp, Lit, Pat};
 use flick_core::types::OpClass;
 
 use flick_core::ir::memory::{
-    self, Block, CliIntrinsic, CodeId, Exit, HostPrimitive, HostServiceIntrinsic, Instruction,
-    Intrinsic, Local, Name, Operation, Program,
+    self, Block, CliIntrinsic, CodeId, DebugSite, Exit, HostPrimitive, HostServiceIntrinsic,
+    Instruction, Intrinsic, Local, Name, Operation, Program,
 };
 
 #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
@@ -42,6 +42,11 @@ mod handlers;
 mod layers;
 use super::causes::StepFailure;
 use super::{CauseToken, DefectSpec, LanguageExit, Reason, charge};
+use crate::debug::{
+    DebugContinuation, DebugFrame, DebugHandler, DebugRun, DebugSnapshot, DebugValue, FrameNames,
+    Site, StopReason, preview, raised_defect,
+};
+use crate::session::render_value;
 use layers::{MemoRestore, Provider};
 #[path = "recovery.rs"]
 mod recovery;
@@ -529,6 +534,8 @@ struct Machine<'p, 'h> {
     idle_yield: Option<bool>,
     sandbox: SandboxRuntime,
     trace: Option<TraceRecorder>,
+    /// The debugger of a stepped run, consulted only by its slice loop.
+    debug: Option<Box<DebugRun>>,
     #[cfg_attr(
         not(feature = "vm-plugins"),
         allow(dead_code, reason = "a build without VM plugins links none")
@@ -543,6 +550,7 @@ pub(crate) use crate::plugins::Linked as LinkedPlugins;
 pub(crate) type LinkedPlugins = ();
 
 include!("program/async_state.rs");
+include!("program/debugger.rs");
 include!("program/tracing.rs");
 #[cfg(all(feature = "ffi", not(target_arch = "wasm32")))]
 include!("program/foreign.rs");

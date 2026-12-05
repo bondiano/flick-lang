@@ -60,6 +60,7 @@ fn scope_reclaims_storage_before_resuming_the_live_caller() {
             initializer: 0,
         }],
         op_spans: BTreeMap::new(),
+        ..Default::default()
     };
     memory::validate_program(&program).expect("valid scope-boundary test operation");
     let mut heap = Heap::new();
@@ -160,6 +161,7 @@ fn modify_rejects_a_reserved_tuple_evidence_suffix_before_committing() {
             initializer: 0,
         }],
         op_spans: BTreeMap::new(),
+        ..Default::default()
     };
     let mut heap = Heap::new();
     let hidden = heap

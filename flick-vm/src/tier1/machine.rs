@@ -8,6 +8,7 @@ use std::time::Instant;
 
 use flick_core::ir::memory::MemorySpan;
 
+use crate::debug::DebugRun;
 use crate::stdlib::primitives::IsaacRng;
 use crate::stdlib::runtime::interrupt;
 use crate::stdlib::{ConsoleSink, DEFAULT_VIRTUAL_NOW_NS, FIBER_QUANTUM, HostServices};
@@ -133,6 +134,8 @@ pub(super) struct Machine<'p, 'h> {
     pub(super) record_reads: ReadCaches,
     pub(super) tier2: Option<Tier2Runtime<'p>>,
     pub(super) sandbox: SandboxRuntime,
+    /// The debugger of a stepped run, consulted only by its step loop.
+    pub(super) debug: Option<Box<DebugRun>>,
     #[cfg_attr(
         not(feature = "vm-plugins"),
         allow(dead_code, reason = "a build without VM plugins links none")
@@ -258,6 +261,7 @@ impl<'p, 'h> Machine<'p, 'h> {
             instrumentation: None,
             tier2: None,
             sandbox: SandboxRuntime::default(),
+            debug: None,
             plugins: None,
         }
     }

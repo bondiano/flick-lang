@@ -10,8 +10,8 @@ use flick_core::types::OpClass;
 
 use super::verify_bytecode::{BytecodeVerifyError, verify_bytecode};
 use crate::tier1::opcode::{
-    CompiledFunction, CompiledHandlerOp, Immediate, Instr, MAX_TAIL_ARGS, Prepared, PreparedOp,
-    ValueSource,
+    CompiledFunction, CompiledHandlerOp, FunctionDebug, Immediate, Instr, MAX_TAIL_ARGS, Prepared,
+    PreparedOp, ValueSource,
 };
 
 fn minimal_valid_prepared() -> Prepared {
@@ -28,6 +28,7 @@ fn minimal_valid_prepared() -> Prepared {
                 Instr::Return { value: 0 },
             ],
             spans: vec![None, None],
+            debug: FunctionDebug::default(),
         }],
         ir_codes: vec![0],
         code_indices: BTreeMap::from([(0, 0)]),
@@ -143,6 +144,7 @@ fn push_structural_corpus(cases: &mut Vec<(&'static str, Prepared)>) {
         slots: MAX_TAIL_ARGS + 2,
         instructions: vec![Instr::ReturnUnit],
         spans: vec![None],
+        debug: FunctionDebug::default(),
     });
     p.ir_codes.push(1);
     p.code_indices.insert(1, 1);
@@ -333,6 +335,7 @@ fn push_duplicate_loop_arg_case(cases: &mut Vec<(&'static str, Prepared)>) {
             Instr::ReturnUnit,
         ],
         spans: vec![None, None, None],
+        debug: FunctionDebug::default(),
     });
     p.ir_codes.push(1);
     p.code_indices.insert(1, 1);
@@ -480,6 +483,7 @@ fn clone_prepared(src: &Prepared) -> Prepared {
                 slots: f.slots,
                 instructions: f.instructions.clone(),
                 spans: f.spans.clone(),
+                debug: f.debug.clone(),
             })
             .collect(),
         ir_codes: src.ir_codes.clone(),

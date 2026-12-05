@@ -53,6 +53,7 @@ pub(super) fn single_fn_program(instructions: Vec<Instruction>, exit: Exit) -> (
             },
         )]),
         op_spans: BTreeMap::new(),
+        ..Default::default()
     };
     memory::validate_program(&program).expect("valid memory program");
     (program, entry)
@@ -268,6 +269,7 @@ fn check_runtime_aggregate_rejected(name: &str, bad_op: Operation) {
             ),
         ]),
         op_spans: BTreeMap::new(),
+        ..Default::default()
     };
     memory::validate_program(&program).expect("interprocedural callee tests dynamic guard");
 

@@ -100,6 +100,7 @@ pub fn build_synthetic_non_int_param_program() -> (Program, Name) {
         }],
         functions: BTreeMap::from([(0, main_fn), (1, helper)]),
         op_spans: BTreeMap::new(),
+        ..Default::default()
     };
     (program, entry)
 }
@@ -259,6 +260,7 @@ pub fn build_synthetic_ref_non_int_cell_program(init_a: Lit, init_b: Lit) -> (Pr
         }],
         functions: BTreeMap::from([(0, main_fn), (1, helper)]),
         op_spans: BTreeMap::new(),
+        ..Default::default()
     };
     (program, entry)
 }
@@ -369,6 +371,7 @@ pub fn build_synthetic_invalid_cell_program() -> (Program, Name) {
         }],
         functions: BTreeMap::from([(0, main_fn), (1, helper)]),
         op_spans: BTreeMap::new(),
+        ..Default::default()
     };
     (program, entry)
 }

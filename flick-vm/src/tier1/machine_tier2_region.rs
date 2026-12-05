@@ -47,6 +47,9 @@ impl Machine<'_, '_> {
     /// On `None`, `self.fuel`, `self.heap`, and `args` remain untouched so Tier 1
     /// replays the call with its original unmodified inputs.
     pub(super) fn try_run_tier2_region(&mut self, code: usize, args: &[RegVal]) -> Option<RegVal> {
+        if self.debug_blocks_native() {
+            return None;
+        }
         let (meta, instance, hook) = {
             let t2 = self.tier2.as_ref()?;
             let meta = t2.regions.entry_for(code)?;

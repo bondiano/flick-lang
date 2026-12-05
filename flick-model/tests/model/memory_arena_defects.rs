@@ -134,6 +134,7 @@ fn program(case: &str) -> Program {
             initializer: 0,
         }],
         op_spans: BTreeMap::new(),
+        ..Default::default()
     }
 }
 fn entry() -> Name {

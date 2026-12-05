@@ -103,6 +103,7 @@ pub(super) fn adder_module_program(module: &str) -> Program {
             },
         ],
         op_spans: BTreeMap::new(),
+        ..Default::default()
     }
 }
 
@@ -142,6 +143,7 @@ pub(super) fn partial_consumer_program(module: &str, dep: &str) -> Program {
             initializer: 0,
         }],
         op_spans: BTreeMap::new(),
+        ..Default::default()
     }
 }
 
@@ -186,6 +188,7 @@ pub(super) fn apply_global_program(
             initializer: 0,
         }],
         op_spans: BTreeMap::new(),
+        ..Default::default()
     }
 }
 
@@ -353,6 +356,7 @@ fn seed_shared_and_cyclic_graph(s: &mut VmSession) {
             },
         ],
         op_spans: BTreeMap::new(),
+        ..Default::default()
     });
 }
 

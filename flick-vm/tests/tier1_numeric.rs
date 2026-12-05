@@ -40,6 +40,7 @@ fn single_op_program(ops: Vec<Instruction>, ret: u32) -> Program {
             initializer: 0,
         }],
         op_spans: BTreeMap::new(),
+        ..Default::default()
     }
 }
 

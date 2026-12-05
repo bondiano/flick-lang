@@ -224,6 +224,7 @@ fn tier1_fused_bytecode_invalidates_and_notifies_region_invalidator() {
             initializer: 0,
         }],
         op_spans: BTreeMap::new(),
+        ..Default::default()
     };
     let t1_res =
         session.eval_phrase_on_tier(ExecutionTier::Tier1, &probe, &Name::new("Probe", "run"));
@@ -306,6 +307,7 @@ fn incompatible_swap_is_refused_atomically_and_lists_all_transitive_dependents()
             },
         ],
         op_spans: BTreeMap::new(),
+        ..Default::default()
     };
     let _ = session.eval_declarations(&prog, "A", &[Name::new("A", "leaf")], None, None);
 
@@ -454,6 +456,7 @@ fn invalid_replacement_ir_is_rejected_before_commit() {
             initializer: 0,
         }],
         op_spans: BTreeMap::new(),
+        ..Default::default()
     };
     let err = session
         .swap_definitions(SwapDefinitionsRequest::new(
