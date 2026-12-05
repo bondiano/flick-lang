@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use super::analysis::has_explicit_show;
+use super::errors::declared_modules;
 use super::let_bang::is_internal_binding;
 use super::project_scope::{collect_ir_global_deps, find_compiled_module};
 use super::render::{Layout, Name, Space, imported, name_of};
@@ -282,6 +283,20 @@ impl Session {
                 .modules
                 .insert(import.module.clone(), import.alias.clone());
         }
+        // a module the phrase declares is imported under its own name, and
+        // replaces whatever an earlier phrase bound to that name; an inline
+        // module compiles into the phrase itself and stays private to it
+        let declared = def_spans
+            .keys()
+            .filter(|(space, _)| *space == Space::Module);
+        for (_, name) in declared {
+            let path = format!("{module}.{name}");
+            if find_compiled_module(compilation, &path).is_some() {
+                let alias = Some(name.clone());
+                self.scope.modules.retain(|_, a| *a != alias);
+                self.scope.modules.insert(path, alias);
+            }
+        }
         for (name, from, export) in brought {
             names.extend(export);
             if name.0 == super::render::Space::Value {
@@ -393,6 +408,8 @@ impl Session {
         } else {
             let defined = declarations(tree, input, file).into_iter();
             own.extend(defined.map(|d| (Space::of(d.namespace), d.name)));
+            let modules = declared_modules(tree, input, file).into_iter();
+            own.extend(modules.map(|(m, _)| (Space::Module, m)));
             for import in &imports {
                 let exports = self
                     .loaded_module_interface(&import.module)

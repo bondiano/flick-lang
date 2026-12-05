@@ -141,6 +141,9 @@ import Formal.RT.RefLin
 import Formal.RT.LazyCell
 import Formal.Equiv.Context
 import Formal.Equiv.All
+import Formal.Equiv.Eta
+import Formal.Equiv.EtaGlob
+import Formal.Equiv.EtaMeth
 import Formal.RT.T5
 import Formal.Decomp
 import Formal.Closed
@@ -161,6 +164,8 @@ import Formal.Elab.Run
 import Formal.Elab.Weaken
 import Formal.Elab.Sugar
 import Formal.Elab.SugarBase
+import Formal.Elab.Sections
+import Formal.Elab.Canonical
 import Formal.Elab.DoNotation
 import Formal.Elab.Comprehension
 import Formal.Elab.CoreTy

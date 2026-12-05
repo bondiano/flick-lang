@@ -48,13 +48,16 @@ theorem ucu_frame {x : Pos} {a b : Tm} {p ℓ : Nat} {c : Tm} (h : Sim W x a b) 
 
 /-- The location under a force, after the right side catches up. -/
 theorem force_loc {l : Nat} {e₂ : Tm} (h : Sim W .any (.loc l) e₂)
-    {μ₁ : List Tm} (μ : List Tm) (hst : StR W μ₁ μ) (hcl : W.B → e₂.Closed) :
+    {μ₁ : List Tm} (μ : List Tm) (hst : StR W μ₁ μ) (hcl : W.B → e₂.Closed)
+    (hok : W.B → W.E → ∀ μ' a, AStar W.R μ (.force e₂) μ' a → a.EtaOk) :
     ∃ W' μ' l', RJ W μ (.force e₂) W' μ' (.force (.loc l')) ∧
       ((∃ k, W'.L l l' k) ∨ (W'.B ∧ W'.H l l')) := by
   obtain ⟨W', μ', v', r, hv', s⟩ :=
     h.vcu rfl .loc W μ (World.le.refl _) hst (fun hB => ⟨fun _ hi => hi, hcl hB⟩)
-  obtain ⟨l', rfl, hl⟩ := (s.value_any .loc hv' .top).inv_loc
-  exact ⟨W', μ', l', r.frame (F := .force) trivial, hl⟩
+  have rf := r.frame (F := .force) trivial
+  obtain ⟨l', rfl, hl⟩ := (s.value_any .loc hv' .top).inv_loc (fun hB hE => (hok (r.le.B.2 hB) (r.le.E.2 hE) _ (.force v') rf.steps : (Tm.force v').EtaOk))
+    (fun _ _ => hv'.notPend)
+  exact ⟨W', μ', l', rf, hl⟩
 
 theorem settleCell_running {μ : List Tm} {l : Nat} {e o : Tm} (h : l < μ.length) :
     settleCell (μ.set l (.running e)) l o = μ.set l (.done o) := by
@@ -65,9 +68,10 @@ theorem settleCell_running {μ : List Tm} {l : Nat} {e o : Tm} (h : l < μ.lengt
 /-- A force of a related cell. -/
 theorem force_sim {Λ : List Rgn} {μ μ' μ₂ : List Tm} {l : Nat} {r' e₂ : Tm}
     (hh : RHead Λ μ (.force (.loc l)) Λ μ' r') (h : Sim W .any (.loc l) e₂) (hst : StR W μ μ₂)
-    (hglob : ∀ g v, W.R.glob g = some v → v.Src) (hcl : W.B → e₂.Closed) :
+    (hglob : ∀ g v, W.R.glob g = some v → v.Src) (hcl : W.B → e₂.Closed)
+    (hok : W.B → W.E → ∀ μ' a, AStar W.R μ₂ (.force e₂) μ' a → a.EtaOk) :
     HAns W μ₂ (.force e₂) μ μ' r' := by
-  obtain ⟨W₁, μ₁, l', r₁, hloc⟩ := force_loc h μ₂ hst hcl
+  obtain ⟨W₁, μ₁, l', r₁, hloc⟩ := force_loc h μ₂ hst hcl hok
   have hst₁ := r₁.st _ hst
   rcases hloc with ⟨k, hlk⟩ | ⟨hB, hH⟩
   · have hnj : ∀ n, W.J₁ n → n ≠ l := fun n hn e => hst₁.not_j₁ hlk (e ▸ r₁.le.J₁ _ hn)
@@ -168,7 +172,8 @@ theorem force_sim {Λ : List Rgn} {μ μ' μ₂ : List Tm} {l : Nat} {r' e₂ : 
       · cases h₁
       · cases h₁
       · cases h₁
-        obtain ⟨v', hpev', hv', hvv⟩ := pure_sim_val hst₁ hB hglob₁ hpe hpe' hee hpev hv
+        obtain ⟨v', hpev', hv', hvv⟩ := pure_sim_val hst₁ hB (fun h => (hst₁.noE h).1 l e hhl) hglob₁
+          hpe hpe' hee hpev hv
         rcases hstR with rfl | ⟨v₀', rfl, hv₀', hpev₀'⟩
         · refine ⟨W₁, μ₁, _, W₁, μ₁.set l' (.done v'), v', r₁, ?_, World.le.refl _, hvv,
             hst₁.setHR hhr (.inr ⟨v', rfl, hv', hpev'⟩), fun _ _ => rfl⟩

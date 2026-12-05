@@ -32,7 +32,7 @@ theorem act_sim_againR1 {root : Roots} {l : Lbl} {Λ Λ' : List Rgn} {μ μ' μ�
   · cases hh with
     | forcePending hc₀ =>
       rename_i l₀ d
-      rcases (he .top (by decide)).inv_loc with ⟨l', rfl, ⟨k, hl⟩ | ⟨hB', -⟩⟩
+      rcases (he .top (by decide)).inv_loc (fun h => (hnB h).elim) (fun h => (hnB h).elim) with ⟨l', rfl, ⟨k, hl⟩ | ⟨hB', -⟩⟩
       · cases k with
         | born _ _ =>
           obtain ⟨_, _, _, _, hi⟩ := hst.cell _ _ _ hl
@@ -53,7 +53,7 @@ theorem act_sim_againR1 {root : Roots} {l : Lbl} {Λ Λ' : List Rgn} {μ μ' μ�
       · exact (hnB hB').elim
     | forceDone hc₀ =>
       rename_i o l₀
-      rcases (he .top (by decide)).inv_loc with ⟨l', rfl, ⟨k, hl⟩ | ⟨hB', -⟩⟩
+      rcases (he .top (by decide)).inv_loc (fun h => (hnB h).elim) (fun h => (hnB h).elim) with ⟨l', rfl, ⟨k, hl⟩ | ⟨hB', -⟩⟩
       · cases k with
         | born _ _ =>
           obtain ⟨_, _, _, _, hi⟩ := hst.cell _ _ _ hl
@@ -84,7 +84,7 @@ theorem act_sim_againR1 {root : Roots} {l : Lbl} {Λ Λ' : List Rgn} {μ μ' μ�
       · exact (hnB hB').elim
     | forceRunning hc₀ hnl hnd =>
       rename_i l₀ c₀'
-      rcases (he .top (by decide)).inv_loc with ⟨l', rfl, ⟨k, hl⟩ | ⟨hB', -⟩⟩
+      rcases (he .top (by decide)).inv_loc (fun h => (hnB h).elim) (fun h => (hnB h).elim) with ⟨l', rfl, ⟨k, hl⟩ | ⟨hB', -⟩⟩
       · cases k with
         | born _ _ =>
           obtain ⟨_, _, _, _, hi⟩ := hst.cell _ _ _ hl
@@ -111,7 +111,8 @@ theorem act_sim_againR2 {root : Roots} {l : Lbl} {Λ Λ' : List Rgn} {μ μ' μ�
     (hnB : ¬ W.B) (hl : W.L l₀ l' .sym) (hfn : Final e) (he : Sim W .any e e') (hc : c₀.Src)
     (hσ : ∀ i y, y ≠ .park → Sim W y (σ i) (σ' i)) (hσn : ∀ i, (σ' i).NoIns)
     (hσv : ∀ i, (∃ j, σ i = .var j) ∨ Value (σ i)) (hσv' : ∀ i, (∃ j, σ' i = .var j) ∨ Value (σ' i))
-    (hs : Step root l Λ μ (plug E₁ (.let_ (.settle l₀ e) (c₀.subst (subVar σ)))) (.cfg Λ' μ' t')) :
+    (hs : Step root l Λ μ (plug E₁ (.let_ (.settle l₀ e) (c₀.subst (subVar σ)))) (.cfg Λ' μ' t'))
+    (hR : W.R = root := by assumption) :
     Λ' = Λ ∧ KAns root W τ μ₂ (plug E₂ (.let_ (.settle l' e') (c₀.subst (subForce (.loc l') σ'))))
       μ μ' (plug E₁ (.let_ (.settle l₀ e) (c₀.subst (subVar σ)))) t' := by
   have hrunL : Running μ l₀ := hrun l₀ (by

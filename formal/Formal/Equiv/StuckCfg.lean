@@ -38,27 +38,28 @@ theorem kid_catch {root : Roots} {Λ Λ₂ : List Rgn} {μ μ₂ μ₂' : List T
     {p j : Nat} {g g₂ : Rgn} {W' : World} (ht : ThR W μ none e e₂) (hst : StR W μ μ₂)
     (hrg : RgsR W μ none Λ Λ₂) (hg : Λ[p]? = some g) (hk : g.kids[j]? = some k)
     (hg₂ : Λ₂[p]? = some g₂) (hl₂ : g₂.live = true) (hk₂ : g₂.kids[j]? = some k₂)
-    (hnf : ¬ Final k₂) (rj : RJ W μ₂ k₂ W' μ₂' k₂') (ht' : ThR W' μ (some (p, j)) k k₂') :
+    (hnf : ¬ Final k₂) (rj : RJ W μ₂ k₂ W' μ₂' k₂') (ht' : ThR W' μ (some (p, j)) k k₂')
+    (hR : W.R = root := by assumption) :
     CSteps root ⟨Λ₂, μ₂, e₂⟩ ⟨setKid Λ₂ p j k₂', μ₂', e₂⟩ ∧
       CfgR W' ⟨Λ, μ, e⟩ ⟨setKid Λ₂ p j k₂', μ₂', e₂⟩ ∧
       ksum Tm.pot (setKid Λ₂ p j k₂') + k₂.pot = ksum Tm.pot Λ₂ + k₂'.pot := by
-  obtain ⟨g', hg', hR⟩ := hrg.get hg
+  obtain ⟨g', hg', hRg⟩ := hrg.get hg
   rw [hg₂] at hg'; cases hg'
   refine ⟨rj.ksteps.kid e₂ hg₂ hl₂ hk₂, ⟨ht.mono rj.le, rj.st _ hst, ?_⟩, ksum_set _ _ hg₂ hk₂⟩
   have := ((hrg.keep rj.le keepO_refl).any (some (p, j))).reslot ht' fun g' hg' hl _ hf => by
     rw [hg] at hg'; cases hg'
-    exact (hnf (hR.fin j k k₂ (by simp) hl hk hk₂ hf)).elim
+    exact (hnf (hRg.fin j k k₂ (by simp) hl hk hk₂ hf)).elim
   rwa [Flick.Elab.setKid_same hg hk] at this
 
 /-- **A stuck configuration** of the left side is answered by a right run to a stuck one. -/
 theorem stuck_sim {S : Sig} {root : Roots} :
-    ∀ (n : Nat) {W : World} {c₁ c₂ : Cfg}, rpot c₂ < n → CfgR W c₁ c₂ → ¬ W.B →
+    ∀ (n : Nat) {W : World} {c₁ c₂ : Cfg}, rpot c₂ < n → CfgR W c₁ c₂ → W.R = root → ¬ W.B →
       CfgTyped S c₁ → Stuck root c₁ → ∃ c₂', CSteps root c₂ c₂' ∧ Stuck root c₂' := by
   intro n
   induction n with
   | zero => intro _ _ _ h; exact absurd h (Nat.not_lt_zero _)
   | succ n ih =>
-    intro W c₁ c₂ hn hr hB hty hs
+    intro W c₁ c₂ hn hr hR hB hty hs
     obtain ⟨Λ, μ, e⟩ := c₁
     obtain ⟨Λ₂, μ₂, e₂⟩ := c₂
     obtain ⟨ht, hst, hrg⟩ := hr
@@ -80,7 +81,7 @@ theorem stuck_sim {S : Sig} {root : Roots} :
         ∃ c₂', CSteps root ⟨Λ₂, μ₂, e₂⟩ c₂' ∧ Stuck root c₂' := by
       intro W' μ₂' t₂' rj hlt ht'
       obtain ⟨c₂', hs', hs''⟩ := ih (c₂ := ⟨Λ₂, μ₂', t₂'⟩) (by simp only [rpot] at hn ⊢; omega)
-        ⟨ht', rj.st _ hst, hrg.keep rj.le keepO_refl⟩ (fun h => hB (rj.le.B.2 h)) hty
+        ⟨ht', rj.st _ hst, hrg.keep rj.le keepO_refl⟩ (rj.le.R.symm.trans hR) (fun h => hB (rj.le.B.2 h)) hty
         ⟨hns, hnd, hnl⟩
       exact ⟨c₂', (rj.ksteps.main Λ₂).trans hs', hs''⟩
     -- a step of the right main thread
@@ -97,11 +98,11 @@ theorem stuck_sim {S : Sig} {root : Roots} :
     · cases hc with
       | main h => exact mstep h
       | @kid _ p g₂ j k₂ _ _ _ _ k₂' _ hg₂ hl₂ hk₂ h =>
-        obtain ⟨g, hg, hR⟩ := hrg.get' hg₂
+        obtain ⟨g, hg, hRg⟩ := hrg.get' hg₂
         obtain ⟨k, hk⟩ : ∃ k, g.kids[j]? = some k := by
-          have : j < g.kids.length := hR.len ▸ Flick.Elab.lt_of_getElem? hk₂
+          have : j < g.kids.length := hRg.len ▸ Flick.Elab.lt_of_getElem? hk₂
           exact ⟨_, List.getElem?_eq_getElem this⟩
-        have htk := hR.kids j k k₂ (by simp) hk hk₂
+        have htk := hRg.kids j k k₂ (by simp) hk hk₂
         have htyk := hty.2 p g hg k (List.mem_of_getElem? hk)
         have hnf : ¬ Final k₂ := h.not_final
         -- the right child catches up alone
@@ -111,17 +112,19 @@ theorem stuck_sim {S : Sig} {root : Roots} :
           obtain ⟨hcs, hr', hk'⟩ := kid_catch ht hst hrg hg hk hg₂ hl₂ hk₂ hnf rj ht'
           dsimp only at hk'
           obtain ⟨c₂', hs', hs''⟩ := ih (c₂ := ⟨setKid Λ₂ p j k₂', μ₂', e₂⟩)
-            (by simp only [rpot] at hn ⊢; omega) hr' (fun h => hB (rj.le.B.2 h)) hty ⟨hns, hnd, hnl⟩
+            (by simp only [rpot] at hn ⊢; omega) hr' (rj.le.R.symm.trans hR) (fun h => hB (rj.le.B.2 h)) hty
+            ⟨hns, hnd, hnl⟩
           exact ⟨c₂', hcs.trans hs', hs''⟩
         rcases thread_reflect htk hst hrg hB htyk h with hm | ⟨W', μ₂', k₂', rj, hlt, ht'⟩
         · rcases hm with ⟨l', o, h'⟩ | hm
           · cases o with
-            | cfg => exact (hns _ _ (.kid hg (hR.live ▸ hl₂) hk h')).elim
+            | cfg => exact (hns _ _ (.kid hg (hRg.live ▸ hl₂) hk h')).elim
             | die =>
               obtain ⟨W', μ₂', k₂', l'', rj, hd, hs'⟩ := die_sim (Λ₂ := Λ₂) htk hst hB h'
-              rcases rj.pot with ⟨rfl, rfl⟩ | hlt
+              rcases rj.pot with ⟨rfl, rfl⟩ | hlt | hlt
               · exact (hd.die_excl h).elim
               · exact kid rj hlt (.inl hs')
+              · exact (hB hlt.1).elim
           · exact (moves (.inr hm)).elim
         · exact kid rj hlt ht'
     · exact mstep hd

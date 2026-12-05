@@ -1,4 +1,4 @@
-import Formal.Equiv.TopTyped
+import Formal.Equiv.EtaTyped
 import Formal.Equiv.CfgStep
 import Formal.Soundness
 
@@ -82,20 +82,15 @@ theorem Ctx.src {C₁ C₂ : Tm} (h : Ctx e₁ e₂ C₁ C₂) (he : e₂.Src) :
 theorem Pos.fr_any {x : Pos} (hx : x ≠ .park) : x.fr = .any := by
   cases x <;> simp_all
 
-/-- **The context relates the two programs**: where a pattern reads, a hole would put a lazy cell
-there, so it stands only where a term runs or is bound, or in a dead arm. -/
-theorem Ctx.sim {W : World} (h₀ : Sim W .any e₁ e₂) (hz : e₁.LzShape ∨ e₂.LzShape)
+/-- **The context relates the two programs**, given the holes related wherever they may stand. -/
+theorem Ctx.sim_of {W : World}
+    (h₀ : ∀ {x : Pos}, x ≠ .park → ¬ e₁.LzTop x → ¬ e₂.LzTop x → Sim W x e₁ e₂)
     (he : e₂.Src) {C₁ C₂ : Tm} (h : Ctx e₁ e₂ C₁ C₂) :
     ∀ {x : Pos}, x ≠ .park → ¬ C₁.LzTop x → ¬ C₂.LzTop x → Sim W x C₁ C₂ := by
   have any : Pos.any ≠ .park := by decide
   have top : Pos.top ≠ .park := by decide
   induction h with
-  | hole =>
-    intro x hx h₁ h₂
-    cases x
-    · exact h₀
-    · exact (hz.elim (fun hs => h₁ (.here hs)) (fun hs => h₂ (.here hs))).elim
-    · exact (hx rfl).elim
+  | hole => exact fun hx h₁ h₂ => h₀ hx h₁ h₂
   | var => exact fun hx _ _ => .var hx
   | lit => exact fun _ _ _ => .lit
   | const => exact fun _ _ _ => .const
@@ -154,15 +149,17 @@ theorem Ctx.sim {W : World} (h₀ : Sim W .any e₁ e₂) (hz : e₁.LzShape ∨
     exact fun _ h₁ h₂ => .hdl (ih₁ top (h₁ ∘ .hdlA) (h₂ ∘ .hdlA)) (ih₂ any (h₁ ∘ .hdlR) (h₂ ∘ .hdlR))
       (ih₃ any (h₁ ∘ .hdlE) (h₂ ∘ .hdlE))
 
-/-- The world of two runs that have not started; `b`: the pairs of O1b and O4 may stand in it. -/
-def World.empty (root : Roots) (b : Prop) : World :=
+/-- The world of two runs that have not started; `b`: the pairs of O1b and O4 may stand in it,
+`e`: the pairs of eta. -/
+def World.empty (root : Roots) (b : Prop) (e : Prop := False) : World :=
   ⟨root, fun _ _ _ => False, fun _ => False, fun _ => False, fun _ _ => False,
-    fun _ _ => False, fun _ _ => False, fun _ _ => False, fun _ _ _ _ => False, b⟩
+    fun _ _ => False, fun _ _ => False, fun _ _ => False, fun _ _ _ _ => False, b, e⟩
 
-theorem StR.empty (root : Roots) (b : Prop) : StR (World.empty root b) [] [] :=
+theorem StR.empty (root : Roots) (b : Prop) (e : Prop := False) : StR (World.empty root b e) [] [] :=
   ⟨fun _ _ _ h => h.elim, fun _ _ _ _ _ _ h => h.elim, fun _ _ _ _ _ h => h.elim,
     fun _ h => h.elim, fun _ h => h.elim, fun _ _ h => h.elim, fun _ _ _ h => h.elim,
-    fun _ _ h => h.elim, fun _ _ h => h.elim, fun _ _ h => h.elim, fun _ _ _ _ h => h.elim⟩
+    fun _ _ h => h.elim, fun _ _ h => h.elim, fun _ _ h => h.elim, fun _ _ _ _ h => h.elim,
+    fun _ => ⟨fun _ _ h => h, fun _ _ h => h⟩⟩
 
 theorem _root_.Flick.Tm.Src.noSettle : ∀ {e : Tm}, e.Src → e.NoSettle := by
   intro e
@@ -174,6 +171,17 @@ theorem _root_.Flick.Tm.Src.noSettle : ∀ {e : Tm}, e.Src → e.NoSettle := by
 
 theorem _root_.Flick.Roots.Src.noSettle {root : Roots} (h : root.Src) : root.NoSettle :=
   ⟨fun N v hv => (h.1 N v hv).noSettle, fun g v hg => (h.2 g v hg).noSettle⟩
+
+/-- **The context relates the two programs**: where a pattern reads, a hole would put a lazy cell
+there, so it stands only where a term runs or is bound, or in a dead arm. -/
+theorem Ctx.sim {W : World} (h₀ : Sim W .any e₁ e₂) (hz : e₁.LzShape ∨ e₂.LzShape)
+    (he : e₂.Src) {C₁ C₂ : Tm} (h : Ctx e₁ e₂ C₁ C₂) :
+    ∀ {x : Pos}, x ≠ .park → ¬ C₁.LzTop x → ¬ C₂.LzTop x → Sim W x C₁ C₂ :=
+  h.sim_of (fun {x} hx h₁ h₂ => by
+    cases x
+    · exact h₀
+    · exact (hz.elim (fun hs => h₁ (.here hs)) (fun hs => h₂ (.here hs))).elim
+    · exact (hx rfl).elim) he
 
 /-- A whole program: a closed typed term of the core under typed roots of the source language
 (T1). -/
@@ -228,8 +236,8 @@ theorem Prog.reach {S : Sig} {root : Roots} {e : Tm} (h : Prog S root e) (hns : 
   have hm := hcfg.2.1
   have hΛ := hcfg.2.2.1
   refine ⟨⟨closed_of_typ hm, hm.noLzTop (fun h => nomatch h), hm.matchVals, fun p g hg k hk => ?_,
-    CSteps.settle hroot_src.noSettle (CfgSettle.init hns) hs hcell_all, fun i o hd => ?_⟩,
-    hcell_all c hs⟩
+    CSteps.settle hroot_src.noSettle (CfgSettle.init hns) hs hcell_all, fun i o hd => ?_,
+    hm.etaInv, fun p g hg k hk => ?_⟩, hcell_all c hs⟩
   · obtain ⟨t', φ', hk'⟩ := (hΛ p g hg).1 k hk
     exact ⟨closed_of_typ hk', hk'.noLzTop (fun h => nomatch h), hk'.matchVals⟩
   · have hi : i < ([] ++ X).length := hμ.1 ▸ (List.getElem?_eq_some_iff.mp hd).1
@@ -240,20 +248,23 @@ theorem Prog.reach {S : Sig} {root : Roots} {e : Tm} (h : Prog S root e) (hns : 
       | ok hv htv => exact .inl ⟨hv, closed_of_typ htv⟩
       | err hv _ => exact .inr (.inl ⟨_, rfl, hv⟩)
       | defect => exact .inr (.inr rfl)
+  · obtain ⟨t', φ', hk'⟩ := (hΛ p g hg).1 k hk
+    exact hk'.etaInv
 
 theorem Prog.noLzTop {S : Sig} {root : Roots} {e : Tm} (h : Prog S root e) : ¬ e.LzTop .any := by
   obtain ⟨-, -, -, _, _, h₀, -, -⟩ := h
   exact h₀.noLzTop (fun h => nomatch h)
 
 /-- A program simulated by another one from the start ends with a literal it ends with. -/
-theorem Ends.sim {S : Sig} {root : Roots} {C₁ C₂ : Tm} {o : Lit} {b : Prop}
-    (hs : Sim (World.empty root b) .any C₁ C₂) (p₁ : Prog S root C₁) (p₂ : Prog S root C₂)
+theorem Ends.sim {S : Sig} {root : Roots} {C₁ C₂ : Tm} {o : Lit} {b e : Prop}
+    (hs : Sim (World.empty root b e) .any C₁ C₂) (p₁ : Prog S root C₁) (p₂ : Prog S root C₂)
     (hns₁ : C₁.NoSettle) (hns₂ : C₂.NoSettle) (h : Ends root C₁ o) : Ends root C₂ o := by
   obtain ⟨Λ, μ, h⟩ := h
-  have hr : CfgR (World.empty root b) ⟨[], [], C₁⟩ ⟨[], [], C₂⟩ :=
-    ⟨.inl hs, StR.empty root b, ⟨rfl, fun _ _ _ h => by simp at h⟩⟩
-  obtain ⟨W', c₂, -, hs₂, hr'⟩ := csteps_sim p₁.2.1 h hr rfl (p₁.reach hns₁) (p₂.reach hns₂)
+  have hr : CfgR (World.empty root b e) ⟨[], [], C₁⟩ ⟨[], [], C₂⟩ :=
+    ⟨.inl hs, StR.empty root b e, ⟨rfl, fun _ _ _ h => by simp at h⟩⟩
+  obtain ⟨W', c₂, hW, hs₂, hr'⟩ := csteps_sim p₁.2.1 h hr rfl (p₁.reach hns₁) (p₂.reach hns₂)
   obtain ⟨Λ₂, μ₂, hs₃⟩ := lit_sim (root := root) hr' (fun _ => (p₂.reach hns₂ _ hs₂).1.main_closed)
+    (fun _ _ _ _ hk => (p₂.reach hns₂ _ (hs₂.trans (hk.main _))).1.main_eta.1) hW.R.symm
   exact ⟨Λ₂, μ₂, hs₂.trans hs₃⟩
 
 /-- **Terms related both ways under typed roots are contextually equivalent**, when one makes or
@@ -304,9 +315,9 @@ theorem o4_open {S : Sig} {e b : Tm} (hp : ∀ root, RootTy S root → PureOpen 
     CtxEquiv S (.fix (.let_ (.lazy (e.rename (· + 2))) b)) (.let_ (.lazy e) (.fix (b.rename rot))) :=
   ctxEquiv_of_sim_root (b := True)
     (fun root hroot => .o4A trivial rfl rfl (hp root hroot) (hp root hroot)
-      (Sim.refl he _ (by decide)) (Sim.refl hb _ (by decide)) he.noIns hb.noIns)
+      (Sim.refl he _ (by decide)) (Sim.refl hb _ (by decide)) he.noIns hb.noIns id)
     (fun root hroot => .o4B trivial rfl rfl (hp root hroot) (hp root hroot)
-      (Sim.refl he _ (by decide)) (Sim.refl hb _ (by decide)) he.noIns hb.noIns)
+      (Sim.refl he _ (by decide)) (Sim.refl hb _ (by decide)) he.noIns hb.noIns id)
     (.inr trivial) ⟨he.rename _, hb⟩ ⟨he, hb.rename _⟩
 
 /-- **O4 (closed pure initializer)**: hoisting a pure closed `lazy e` (`· ⊢ e : τ ! P`) out of

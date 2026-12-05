@@ -1,4 +1,4 @@
-import Formal.Equiv.SubstRename
+import Formal.Equiv.SimRename
 
 /-!
 # Contextual equivalence: substitution of related terms
@@ -52,18 +52,18 @@ theorem Sim.subst {x : Pos} {a b : Tm} (h : Sim W x a b) :
     intro σ σ' _; simp only [Tm.subst]; rw [hc.subst, hc'.subst]; exact .bornV hB hl hc hc' hn
   | dead hB hn => intro σ σ' hσ; exact .dead hB (Tm.NoIns.subst hn hσ.noIns)
   | hloc hB hH => intro _ _ _; exact .hloc hB hH
-  | o4A hB hf hbr hpe hpe' _ _ hne hnb ihe ihb =>
+  | o4A hB hf hbr hpe hpe' _ _ hne hnb hE ihe ihb =>
     subst hf hbr; intro σ σ' hσ; simp only [Tm.subst]
     exact .o4A hB (by simp only [subst_up2]) (rot_subst _ _)
       (hpe.subst hσ.leftVarVal) (hpe'.subst hσ.rightVarVal) (ihe _ _ hσ)
       (ihb _ _ ((hσ.lift 2).lift 1)) (Tm.NoIns.subst hne hσ.noIns)
-      (Tm.NoIns.subst hnb ((hσ.lift 2).lift 1).noIns)
-  | o4B hB hbr hf' hpe hpe' _ _ hne hnb ihe ihb =>
+      (Tm.NoIns.subst hnb ((hσ.lift 2).lift 1).noIns) hE
+  | o4B hB hbr hf' hpe hpe' _ _ hne hnb hE ihe ihb =>
     subst hbr hf'; intro σ σ' hσ; simp only [Tm.subst]
     exact .o4B hB (rot_subst _ _) (by simp only [subst_up2])
       (hpe.subst hσ.leftVarVal) (hpe'.subst hσ.rightVarVal) (ihe _ _ hσ)
       (ihb _ _ ((hσ.lift 2).lift 1)) (Tm.NoIns.subst hne hσ.noIns)
-      (Tm.NoIns.subst hnb ((hσ.lift 2).lift 1).noIns)
+      (Tm.NoIns.subst hnb ((hσ.lift 2).lift 1).noIns) hE
   | o4Fix1 hB hr hf hf' hcl hpe he _ hnb _ ihb =>
     subst hf hf'; intro σ σ' hσ; simp only [Tm.subst]
     exact .o4Fix1 hB hr (by simp only [subst_up2, hcl.subst]) (subst_loc_subst2 _ _ _)
@@ -131,14 +131,55 @@ theorem Sim.subst {x : Pos} {a b : Tm} (h : Sim W x a b) :
   | letTodo hB =>
     intro τ τ' _; simp only [Tm.subst]; exact .letTodo hB
   | appK hs _ _ ih₁ ih₂ => intro σ σ' hσ; exact .appK (hs.subst σ) (ih₁ _ _ hσ) (ih₂ _ _ hσ)
-  | appV hv _ _ ih₁ ih₂ => intro σ σ' hσ; exact .appV hv.subst (ih₁ _ _ hσ) (ih₂ _ _ hσ)
+  | appV hv hv' _ _ ih₁ ih₂ => intro σ σ' hσ; exact .appV hv.subst hv'.subst (ih₁ _ _ hσ) (ih₂ _ _ hσ)
   | rconsK hs _ _ ih₁ ih₂ => intro σ σ' hσ; exact .rconsK (hs.subst σ) (ih₁ _ _ hσ) (ih₂ _ _ hσ)
-  | rconsV hv _ _ ih₁ ih₂ => intro σ σ' hσ; exact .rconsV hv.subst (ih₁ _ _ hσ) (ih₂ _ _ hσ)
+  | rconsV hv hv' _ _ ih₁ ih₂ => intro σ σ' hσ; exact .rconsV hv.subst hv'.subst (ih₁ _ _ hσ) (ih₂ _ _ hσ)
   | updK hs _ _ ih₁ ih₂ => intro σ σ' hσ; exact .updK (hs.subst σ) (ih₁ _ _ hσ) (ih₂ _ _ hσ)
-  | updV hv _ _ ih₁ ih₂ => intro σ σ' hσ; exact .updV hv.subst (ih₁ _ _ hσ) (ih₂ _ _ hσ)
+  | updV hv hv' _ _ ih₁ ih₂ => intro σ σ' hσ; exact .updV hv.subst hv'.subst (ih₁ _ _ hσ) (ih₂ _ _ hσ)
+  | etaA hB hE hb hf hf' _ hn ih =>
+    subst hb; intro σ σ' hσ; simp only [Tm.subst]
+    exact .etaA hB hE (by rw [subst_up]; rfl) (varVal_subst hf hσ.leftVarVal)
+      (varVal_subst hf' hσ.rightVarVal) (ih _ _ hσ) (Tm.NoIns.subst hn hσ.noIns)
+  | etaC hB hE hb hf hf' _ hn ih =>
+    subst hb; intro σ σ' hσ; simp only [Tm.subst]
+    exact .etaC hB hE (by rw [subst_up]; rfl) (varVal_subst hf hσ.leftVarVal)
+      (varVal_subst hf' hσ.rightVarVal) (ih _ _ hσ) (Tm.NoIns.subst hn hσ.noIns)
   | aconsD hd hn _ ih =>
     intro σ σ' hσ; simp only [Tm.subst]
     exact .aconsD (hd.imp (·.subst _) (·.subst _)) (Tm.NoIns.subst hn (hσ.lift _).noIns) (ih _ _ hσ)
+  | globA hB hE hg hc hv hv' hn _ ih =>
+    intro σ σ' hσ; simp only [Tm.subst]
+    exact .globA hB hE hg hc hv hv'.subst (Tm.NoIns.subst hn hσ.noIns)
+      (by simpa [hc.subst] using ih _ _ hσ)
+  | globC hB hE hg hc hv hv' hn _ ih =>
+    intro σ σ' hσ; simp only [Tm.subst]
+    exact .globC hB hE hg hc hv.subst hv' hn (by simpa [hc.subst] using ih _ _ hσ)
+  | betaA hB hE ha hv _ ih =>
+    intro σ σ' hσ; simp only [Tm.subst]
+    have h := ih _ _ hσ; rw [subst_inst_subst] at h
+    exact .betaA hB hE (varVal_subst ha hσ.leftVarVal) hv.subst h
+  | betaC hB hE ha hv hb hn _ ih =>
+    intro σ σ' hσ; simp only [Tm.subst]
+    have h := ih _ _ hσ; rw [subst_inst_subst] at h
+    exact .betaC hB hE (varVal_subst ha hσ.rightVarVal) hv.subst
+      (Tm.NoIns.subst hb ((hσ.lift 1).lift 1).noIns) (Tm.NoIns.subst hn hσ.noIns) h
+  | @etaRA _ _ _ f _ _ hB hE ha hf hl _ hn ih =>
+    subst hl; intro σ σ' hσ; simp only [Tm.subst]
+    have h := ih _ _ (hσ.lift 1); rw [body_inst_subst] at h
+    exact .etaRA (f := f.subst σ) hB hE (varVal_subst ha hσ.leftVarVal) (by subst hf; rfl)
+      (by rw [subst_up]; rfl) h (Tm.NoIns.subst hn (hσ.lift 1).noIns)
+  | projA hB hE hw hv hv' _ ih =>
+    intro σ σ' hσ; simp only [Tm.subst]
+    exact .projA hB hE (Tm.field_subst σ hw) hv.subst hv'.subst (ih _ _ hσ)
+  | projC hB hE hw hv hv' hn _ ih =>
+    intro σ σ' hσ; simp only [Tm.subst]
+    exact .projC hB hE (Tm.field_subst σ' hw) hv.subst hv'.subst (Tm.NoIns.subst hn hσ.noIns) (ih _ _ hσ)
+  | @etaRC _ _ _ f _ _ hB hE ha hf hr _ hb hn ih =>
+    subst hr; intro σ σ' hσ; simp only [Tm.subst]
+    have h := ih _ _ (hσ.lift 1); rw [body_inst_subst] at h
+    exact .etaRC (f := f.subst σ') hB hE (varVal_subst ha hσ.rightVarVal) (by subst hf; rfl)
+      (by rw [subst_up]; rfl) h (Tm.NoIns.subst hb ((hσ.lift 1).lift 1).noIns)
+      (Tm.NoIns.subst hn hσ.noIns)
   | _ =>
     intro σ σ' hσ; simp only [Tm.subst]
     constructor <;> first

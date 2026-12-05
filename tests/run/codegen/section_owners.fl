@@ -1,0 +1,25 @@
+// Each section owns its holes. A nested section is a function of its own,
+// whose `_` is not the argument of the section around it, while `_1` in a
+// record of the outer body is. A `fun` inside a section owns its parameter.
+// The operand of an operator section runs at each call, not when the
+// section is made.
+module App.Main exposing (main)
+
+traced : String -> Int ->{Host.Console} Int
+let traced label n =
+  Platform.stdout_line label
+  n
+
+main : Unit ->{Host.Console; AppError} Unit
+let main () =
+  let outer = (_1 + (_.x * 10) { x = _1 })
+  Platform.stdout_line (show (outer 2))
+  let barrier = (_ + (fun y -> y /* its own parameter */ * 2) 3)
+  Platform.stdout_line (show (barrier 1))
+  let right = (+ traced "right operand" 1)
+  Platform.stdout_line "right made"
+  Platform.stdout_line (show (right 1))
+  Platform.stdout_line (show (right 2))
+  let left = (traced "left operand" 10 -)
+  Platform.stdout_line "left made"
+  Platform.stdout_line (show (left 4))

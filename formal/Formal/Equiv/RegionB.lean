@@ -33,7 +33,7 @@ theorem scope_sim {root : Roots} {Λ Λ₂ : List Rgn} {μ μ₂ : List Tm} {τ 
       (plug E (.inside Λ.length (e.subst (inst [.own Λ.length])))) := by
   refine focus_cases hE (fun h => by cases h) (fun _ _ h => by cases h) (fun _ _ _ h => by cases h) id
     (fun _ _ h => by cases h) ht hst hR hcl₁ hcl₂ hrg (.rt hE .scope) ?_
-  intro W' μ₂' E₂ r₂ hj hfr hE₂ hs
+  intro W' μ₂' E₂ r₂ hj hfr hE₂ hs hav
   obtain ⟨e₂, rfl, h₁⟩ := hs.inv_scope
   have hl := hrg.1
   exact TRes.last hj (.rt hE₂ .scope) (World.le.refl _)
@@ -51,7 +51,7 @@ theorem hdl_sim {root : Roots} {Λ Λ₂ : List Rgn} {μ μ₂ : List Tm} {τ : 
       (plug E (.inside Λ.length (.hwith Λ.length μ.length Ef al r e))) := by
   refine focus_cases hE (fun h => by cases h) (fun _ _ h => by cases h) (fun _ _ _ h => by cases h) id
     (fun _ _ h => by cases h) ht hst hR hcl₁ hcl₂ hrg (.rt hE .hdl) ?_
-  intro W' μ₂' E₂ r₂ hj hfr hE₂ hs
+  intro W' μ₂' E₂ r₂ hj hfr hE₂ hs hav
   obtain ⟨al₂, r₂', e₂, rfl, hal, hr, he⟩ := hs.inv_hdl
   have hl := hrg.1
   have hst' := hj.st _ hst

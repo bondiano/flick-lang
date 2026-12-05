@@ -32,13 +32,16 @@ theorem plug_spine : ∀ {E : List Frame}, OkE E → ∀ {a : Tm}, a.Spine → (
   | _ :: _, hE, _, ha => plug_spine hE.cons.2 (Frame.plug_spine hE.cons.1 ha)
 
 theorem Sim.top_head {x : Pos} {f f' : Tm} (h : Sim W x f f') (hx : x = .top) (hf : Value f)
-    {K : Name} (hK : f.head = .ctor K) : f'.head = .ctor K := by
+    (hn : W.B → ¬ W.E) {K : Name} (hK : f.head = .ctor K) : f'.head = .ctor K := by
   induction h with
   | app _ _ _ ih₁ _ =>
     simp only [Tm.head] at hK ⊢
     cases hf with
     | ctorApp hf' _ _ => exact ih₁ hx hf' hK
     | constApp _ _ => simp [Tm.head] at hK
+  | etaA | etaRA | etaRC => simp [Tm.head] at hK
+  | etaC hB hE | globC hB hE | betaC hB hE | projC hB hE => exact (hn hB hE).elim
+  | betaA => exact absurd hf not_value_beta
   | jL hx' | jR hx' | againF2 hx' | againR2 hx' => exact (hx' hx).elim
   | dropA | dropB | dropC | forceA | forceC | bornA | bornB | bornS | bornV | dead
   | o4A | o4B | o4Alloc1 | o4AllocR | o4Bind | o4Settle
@@ -48,18 +51,23 @@ theorem Sim.top_head {x : Pos} {f f' : Tm} (h : Sim W x f f') (hx : x = .top) (h
   | ctor => exact hK
   | _ => first | (cases hf; done) | simp [Tm.head] at hK
 
-/-- A value related at `top` is related to a value. -/
-theorem Sim.top_value {x : Pos} {a b : Tm} (h : Sim W x a b) (hx : x = .top) (ha : Value a) :
-    Value b := by
+/-- A value related at `top` is related to a value, without the pairs of eta: an eta-expanded
+constructor makes an application of it no value. -/
+theorem Sim.top_value {x : Pos} {a b : Tm} (h : Sim W x a b) (hx : x = .top) (ha : Value a)
+    (hn : W.B → ¬ W.E) : Value b := by
   induction h with
   | app _ h₁ h₂ ih₁ ih₂ =>
     subst hx
     cases ha with
-    | ctorApp hf hK he => exact .ctorApp (ih₁ rfl hf) (h₁.top_head rfl hf hK) (ih₂ rfl he)
+    | ctorApp hf hK he => exact .ctorApp (ih₁ rfl hf) (h₁.top_head rfl hf hn hK) (ih₂ rfl he)
     | constApp hc he =>
       cases h₁ with
       | const => exact .constApp hc (ih₂ rfl he)
       | jR hx' => exact (hx' rfl).elim
+      | etaC hB hE | globC hB hE | betaC hB hE | projC hB hE => exact (hn hB hE).elim
+  | etaA hB hE | globC hB hE | betaC hB hE | projC hB hE => exact (hn hB hE).elim
+  | etaC | etaRA | etaRC => exact .lam
+  | betaA => exact absurd ha not_value_beta
   | rcons _ _ _ ih₁ ih₂ => cases ha with
     | rcons h₁ h₂ => subst hx; exact .rcons (ih₁ rfl h₁) (ih₂ rfl h₂)
   | jL hx' | jR hx' | againF2 hx' | againR2 hx' => exact (hx' hx).elim
@@ -76,11 +84,11 @@ theorem FrS.plugP {F F' : Frame} (h : FrS W F F') (hF : F.ok) (hF' : F'.ok) {a a
     (hs : a.Spine) (ha : Sim W .park a a') : Sim W .park (F.plug a) (F'.plug a') := by
   cases h with
   | appL he => exact .appK hs ha he
-  | appR hv => exact .appV hF (hv.value_any hF hF' _) ha
+  | appR hv => exact .appV hF hF' (hv.value_any hF hF' _) ha
   | rconsL hr => exact .rconsK hs ha hr
-  | rconsR hv => exact .rconsV hF (hv.value_any hF hF' _) ha
+  | rconsR hv => exact .rconsV hF hF' (hv.value_any hF hF' _) ha
   | updL he => exact .updK hs ha he
-  | updR hv => exact .updV hF (hv.value_any hF hF' _) ha
+  | updR hv => exact .updV hF hF' (hv.value_any hF hF' _) ha
   | _ => simp only [Frame.plug]; constructor <;> assumption
 
 theorem FrL.plugs {E E' : List Frame} (h : FrL W E E') :
@@ -159,6 +167,18 @@ theorem armOf_eq {o : Name} {x : Pos} {al al' : Tm} (h : Sim W x al al') (hx : x
   | o4A | o4B | o4Alloc1 | o4AllocR | o4Bind | o4Settle
   | doneF | doneR | againF1 | againF3 | againR1 | againR3
   | letRaise | letUnw | letTodo => cases hx
+  | etaA _ _ _ _ hf' =>
+    rcases hf' with ⟨j, rfl⟩ | hv
+    · simp [Tm.armOf, ORel]
+    · cases hv <;> simp [Tm.armOf, ORel]
+  | etaC _ _ _ hf =>
+    rcases hf with ⟨j, rfl⟩ | hv
+    · simp [Tm.armOf, ORel]
+    · cases hv <;> simp [Tm.armOf, ORel]
+  | globA _ _ _ _ _ hv => cases hv <;> simp [Tm.armOf, ORel]
+  | globC _ _ _ _ hv => cases hv <;> simp [Tm.armOf, ORel]
+  | betaA _ _ _ hv | projA _ _ _ _ hv => cases hv <;> simp [Tm.armOf, ORel]
+  | betaC _ _ _ hv | projC _ _ _ _ hv => cases hv <;> simp [Tm.armOf, ORel]
   | _ => simp [Tm.armOf, ORel]
 
 theorem FrS.handles {F F' : Frame} (h : FrS W F F') (E o : Name) :

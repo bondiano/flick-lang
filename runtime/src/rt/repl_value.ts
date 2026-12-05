@@ -115,7 +115,11 @@ const isPlainObject = (v: object): boolean => {
   return proto === Object.prototype || proto === null;
 };
 
-const formatNumber = (n: number): string => (Object.is(n, -0) ? "-0" : String(n));
+const formatNumber = (n: number, shape: ValueShape | undefined): string => {
+  const text = Object.is(n, -0) ? "-0" : String(n);
+  // JS numbers lose the Int/Float distinction; a whole Float keeps its fraction
+  return shape?.kind === "float" && /^-?\d+$/.test(text) ? `${text}.0` : text;
+};
 
 const formatBigInt = (n: bigint, shape: ValueShape | undefined, display: string | undefined): string => {
   if (shape?.kind === "int64" || shape?.kind === "uint64" || display === "Int64" || display === "UInt64") {
@@ -144,7 +148,7 @@ const encodeInner = (
   if (value === undefined) return { kind: "unit" };
   if (value === null) return { kind: "shown", text: "null" };
   if (typeof value === "boolean") return { kind: "bool", value };
-  if (typeof value === "number") return { kind: "number", text: formatNumber(value) };
+  if (typeof value === "number") return { kind: "number", text: formatNumber(value, shape) };
   if (typeof value === "bigint") return { kind: "number", text: formatBigInt(value, shape, display) };
   if (typeof value === "string") return { kind: "string", value };
   if (typeof value === "function") {

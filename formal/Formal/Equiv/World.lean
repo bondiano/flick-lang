@@ -54,6 +54,9 @@ structure World where
   `o4*`, `dead`). O1a, O1c and O2a start without them, so their runs never meet a left thread that
   dies where the right one does not. -/
   B : Prop
+  /-- The pairs of eta-reduction may stand in the relation (`etaA`, `etaC`). Their runs never meet
+  the hoisted cells of O4, whose pure runs are matched step by step without typing. -/
+  E : Prop
 
 /-- A world that grows. -/
 structure World.le (W W' : World) : Prop where
@@ -67,17 +70,18 @@ structure World.le (W W' : World) : Prop where
   H : ∀ l l', W.H l l' → W'.H l l'
   D : ∀ l l' v v', W.D l l' v v' → W'.D l l' v v'
   B : W.B ↔ W'.B
+  E : W.E ↔ W'.E
 
 theorem World.le.refl (W : World) : W.le W :=
   ⟨rfl, fun _ _ _ h => h, fun _ h => h, fun _ h => h, fun _ _ h => h,
-    fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ _ _ h => h, Iff.rfl⟩
+    fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ _ _ h => h, Iff.rfl, Iff.rfl⟩
 
 theorem World.le.trans {W₁ W₂ W₃ : World} (h₁ : W₁.le W₂) (h₂ : W₂.le W₃) : W₁.le W₃ :=
   ⟨h₁.R.trans h₂.R, fun _ _ _ h => h₂.L _ _ _ (h₁.L _ _ _ h), fun _ h => h₂.J₁ _ (h₁.J₁ _ h),
     fun _ h => h₂.J₂ _ (h₁.J₂ _ h), fun _ _ h => h₂.O _ _ (h₁.O _ _ h),
     fun _ _ h => h₂.HL _ _ (h₁.HL _ _ h), fun _ _ h => h₂.HR _ _ (h₁.HR _ _ h),
     fun _ _ h => h₂.H _ _ (h₁.H _ _ h), fun _ _ _ _ h => h₂.D _ _ _ _ (h₁.D _ _ _ _ h),
-    h₁.B.trans h₂.B⟩
+    h₁.B.trans h₂.B, h₁.E.trans h₂.E⟩
 
 /-- Source code: no run-time form. -/
 def _root_.Flick.Tm.Src : Tm → Prop

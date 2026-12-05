@@ -89,7 +89,9 @@ impl Loader<'_> {
                     .text(&self.sources.get(self.modules[parent].file).text)
                     .split_whitespace()
                     .collect();
-                let target = self.module_reference(parent, &name, site.span)?;
+                let (start, end) = node.range();
+                let at = Span::new(self.modules[parent].file, start, end);
+                let target = self.module_reference(parent, &name, at)?;
                 let origin = self.callee_origin(parent, node, &target);
                 let is_parameter = matches!(&origin, CalleeOrigin::Parameter { .. });
                 if desired.is_some() || is_parameter {

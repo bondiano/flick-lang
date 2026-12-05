@@ -1,4 +1,4 @@
-import Formal.Equiv.CatchUp
+import Formal.Equiv.EtaBase
 
 /-!
 # Contextual equivalence: the right side reaches a value
@@ -14,11 +14,12 @@ open Flick.Elab (All2)
 
 variable {W : World}
 
-theorem Sim.top_const {x : Pos} {c : Const} {b : Tm} (h : Sim W x (.const c) b) (hx : x = .top) :
-    b = .const c := by
+theorem Sim.top_const {x : Pos} {c : Const} {b : Tm} (h : Sim W x (.const c) b) (hx : x = .top)
+    (hn : W.B → ¬ W.E) : b = .const c := by
   cases h with
   | const => rfl
   | jR hx' => exact (hx' hx).elim
+  | etaC hB hE | globC hB hE | betaC hB hE | projC hB hE => exact (hn hB hE).elim
   | _ => cases hx
 
 /-- **The right side reaches a value** related to a value of the left side. -/
@@ -50,13 +51,17 @@ theorem Sim.vcu_sz : ∀ (n : Nat) {W : World} {x : Pos} {a b : Tm}, b.sz ≤ n 
         ⟨fun i hi => hca i (.inr hi), fun i hi => hcb i (.inr hi)⟩
       obtain ⟨W₂, μ₂, a₁, r₂, v₂, s₂⟩ :=
         ih (by omega) h₂ rfl hfa.2 W₁ μ₁' (hW.trans r₁.le) (r₁.st _ hst) hcl₂
-      refine ⟨W₂, μ₂, .app f₁ a₁, (r₁.frame (F := .appL a₀') trivial).trans
-        (r₂.frame (F := .appR f₁) v₁), ?_, .app (by decide) (s₁.mono r₂.le) s₂⟩
+      have rj := (r₁.frame (F := .appL a₀') trivial).trans (r₂.frame (F := .appR f₁) v₁)
+      -- the right side reduces the expansions of its head that the pairs of eta put there
       cases ha with
-      | ctorApp hf hK he => exact .ctorApp v₁ ((s₁.value_any hf v₁ .top).top_head rfl hf hK) v₂
+      | ctorApp hf hK he =>
+        obtain ⟨k, g, rfl, hk, hg, hgK, hs⟩ := s₁.ctor_head_eta hf hK (.inr v₁)
+        exact ⟨W₂, μ₂, .app g a₁, rj.trans (RJ.unEta v₂ fun h => (hk h).imp r₂.le.B.1 r₂.le.E.1),
+          .ctorApp hg hgK v₂, .app (by decide) (hs.mono r₂.le) s₂⟩
       | constApp hc he =>
-        rw [(s₁.value_any .const v₁ .top).top_const rfl]
-        exact .constApp hc v₂
+        obtain ⟨k, rfl, hk⟩ := s₁.const_eta rfl (.inr v₁)
+        exact ⟨W₂, μ₂, _, rj.trans (RJ.unEta v₂ fun h => (hk h).imp r₂.le.B.1 r₂.le.E.1),
+          .constApp hc v₂, .app (by decide) .const s₂⟩
     | @rcons x l e e' r r' hx' h₁ h₂ =>
       subst hx
       simp only [Tm.sz] at hsz
@@ -101,7 +106,7 @@ theorem Sim.vcu_sz : ∀ (n : Nat) {W : World} {x : Pos} {a b : Tm}, b.sz ≤ n 
       obtain ⟨W₁, μ₁', b₁, r₁, v₁, s₁⟩ := ih (by omega) h' rfl ha W' μ hW hst hcl₁
       exact ⟨W₁, _, b₁, (r₁.frame (F := .settle n) trivial).trans
         (RJ.settleV (r₁.le.J₂ _ (hW.J₂ _ hn)) v₁), v₁, s₁⟩
-    | @o4A e e' b₀ b₀' f br hB hf hbr hpe hpe' he hb hne hnb =>
+    | @o4A e e' b₀ b₀' f br hB hf hbr hpe hpe' he hb hne hnb hE =>
       subst hf hbr
       have hB' : W'.B := hW.B.1 hB
       have ⟨hca, hcb⟩ := hcl hB'
@@ -109,7 +114,7 @@ theorem Sim.vcu_sz : ∀ (n : Nat) {W : World} {x : Pos} {a b : Tm}, b.sz ≤ n 
       have hce' : e'.Closed := closed_let_lazy hcb
       have hpe₁ : PureEval W'.R e := (hW.R ▸ hpe).eval hce
       have hpe₁' : PureEval W'.R e' := (hW.R ▸ hpe').eval hce'
-      have rj := RJ.o4A (W := W') μ (b' := b₀') hB' hce' hpe₁'
+      have rj := RJ.o4A (W := W') μ (b' := b₀') hB' hce' hpe₁' (fun h => hE (hW.E.2 h))
       have hW' := hW.trans (World.le_addHR W' μ.length e')
       exact ⟨W'.addHR μ.length e', μ ++ [.lazy e'], .fix (b₀'.subst (inst [.loc μ.length])), rj,
         .fix, .o4Fix1 hB' (.inr ⟨rfl, rfl⟩) rfl rfl hce hpe₁ (he.mono hW') (hb.mono hW') hnb⟩
@@ -151,6 +156,32 @@ theorem Sim.vcu_sz : ∀ (n : Nat) {W : World} {x : Pos} {a b : Tm}, b.sz ≤ n 
     | o4Fix2 hB hl hf hf' hce' hpe' he hb hne' hnb =>
       exact ⟨W', μ, _, RJ.refl _ _, .fix,
         .o4Fix2 (hW.B.1 hB) (hW.HL _ _ hl) hf hf' hce' (hW.R ▸ hpe') (he.mono hW) (hb.mono hW) hne' hnb⟩
+    | etaA hB hE hbe hf hf' hs hn =>
+      subst hx
+      rcases hf' with ⟨j, rfl⟩ | hv'
+      · exact ((hcl (hW.B.1 hB)).2 j rfl).elim
+      · exact ⟨W', μ, _, RJ.refl _ _, hv', .etaA (hW.B.1 hB) (hW.E.1 hE) hbe hf (.inr hv')
+          (hs.mono hW) hn⟩
+    | etaC hB hE hbe hf hf' hs hn =>
+      subst hx
+      exact ⟨W', μ, _, RJ.refl _ _, .lam, .etaC (hW.B.1 hB) (hW.E.1 hE) hbe hf hf' (hs.mono hW) hn⟩
+    | globC hB hE hg hc _ hv' _ hs =>
+      exact ⟨W', μ, _, RJ.glob (hW.R ▸ hg) (hW.B.1 hB) (hW.E.1 hE) hc, hv', hs.mono hW⟩
+    | betaC hB hE hva _ _ _ hs =>
+      subst hx
+      have hcl' := (hcl (hW.B.1 hB)).2
+      have hva' : Value _ := vov_value hva (fun j h => by subst h; exact hcl' j (.inr rfl))
+      exact ⟨W', μ, _, RJ.pureE (.beta hva') (hW.B.1 hB) (hW.E.1 hE) closed_beta, .lam,
+        hs.mono hW⟩
+    | betaA => exact absurd ha not_value_beta
+    | projC hB hE hw hv _ _ hs =>
+      exact ⟨W', μ, _, RJ.pureE (.proj .drec hw) (hW.B.1 hB) (hW.E.1 hE)
+        (fun hc j hj => hc j (by simp only [Tm.Free]; exact Tm.free_of_field hw hj)), hv, hs.mono hW⟩
+    | etaRA hB hE hva hf hl hs hn =>
+      exact ⟨W', μ, _, RJ.refl _ _, .lam, .etaRA (hW.B.1 hB) (hW.E.1 hE) hva hf hl (hs.mono hW) hn⟩
+    | etaRC hB hE hva hf hr hs hb hn =>
+      exact ⟨W', μ, _, RJ.refl _ _, .lam,
+        .etaRC (hW.B.1 hB) (hW.E.1 hE) hva hf hr (hs.mono hW) hb hn⟩
     | _ =>
       first
         | (cases ha; done)
@@ -228,6 +259,9 @@ theorem Sim.rcu_sz : ∀ (n : Nat) {W : World} {x : Pos} {r b : Tm}, b.sz ≤ n 
       exact ⟨W₁, μ₁', b₁, rj.trans r₁, v₁, s₁⟩
     | doneR _ _ hvd => subst hr; cases hvd
     | bornS _ _ _ hs => subst hr; rcases hs with h | h | h | h | h <;> cases h
+    | etaC _ _ _ hf => subst hr; exact (vov_false (by intro h; first | (cases h; done) | exact not_value_beta h) (by intro _ h; cases h) hf).elim
+    | globC _ _ _ _ hv₀ => subst hr; cases hv₀
+    | betaC _ _ _ hv₀ | projC _ _ _ _ hv₀ => subst hr; cases hv₀
     | _ => first | cases hr | cases hx | (rename_i h; exact (h rfl).elim)
 
 theorem Sim.rcu {x : Pos} {r b : Tm} (h : Sim W x r b) (hx : x = .any) {v : Tm} (hr : r = .raise v)
@@ -301,6 +335,9 @@ theorem Sim.ucu_sz : ∀ (n : Nat) {W : World} {x : Pos} {r b : Tm}, b.sz ≤ n 
       exact ⟨W₁, μ₁', ℓ', k, a'', rj.trans r₁, hll, s₁⟩
     | doneR _ _ hvd => subst hr; cases hvd
     | bornS _ _ _ hs => subst hr; rcases hs with h | h | h | h | h <;> cases h
+    | etaC _ _ _ hf => subst hr; exact (vov_false (by intro h; first | (cases h; done) | exact not_value_beta h) (by intro _ h; cases h) hf).elim
+    | globC _ _ _ _ hv₀ => subst hr; cases hv₀
+    | betaC _ _ _ hv₀ | projC _ _ _ _ hv₀ => subst hr; cases hv₀
     | _ => first | cases hr | cases hx | (rename_i h; exact (h rfl).elim)
 
 theorem Sim.ucu {x : Pos} {r b : Tm} (h : Sim W x r b) (hx : x = .any) {p ℓ : Nat} {a : Tm}

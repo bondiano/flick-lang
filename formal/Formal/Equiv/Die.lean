@@ -71,7 +71,7 @@ theorem Act.eq_todo {μ μ₂ : List Tm} (hst : StR W μ μ₂) {a b : Tm} (h : 
       (OkE.nil.cons' (F := .let_ _) trivial) hE ha
     exact ⟨_, _, hEq.symm, rfl, rfl⟩
   | bornA hB' | bornB hB' | bornS hB' | bornV hB' | dead hB'
-  | o4B hB' | o4Alloc1 hB' | o4Bind hB' | o4Settle hB' => exact (hB hB').elim
+  | o4B hB' | o4Alloc1 hB' | o4Bind hB' | o4Settle hB' | betaA hB' | projA hB' => exact (hB hB').elim
 
 theorem FrL.resumesE' {E E₂ : List Frame} (h : FrL W E E₂) {p : Nat}
     (hn : ∀ G ∈ E₂, ¬ G.resumes p) : ∀ G ∈ E, ¬ G.resumes p := by
@@ -121,7 +121,7 @@ theorem die_sim {root : Roots} {l : Lbl} {Λ Λ₂ : List Rgn} {μ μ₂ : List 
       rcases ht.dec todo_redex.1 (fun _ _ h => by cases h) (fun _ _ _ h => by cases h)
           (fun h => h) (fun _ _ h => by cases h) (fun _ _ h => by cases h)
           _ _ rfl hE μ₂ hst (fun h => (hB h).elim) with
-        ⟨W', μ', E₀, E₁, a, b, E₂, hj, rfl, rfl, hfr, hE₂, hact⟩ | ⟨W', μ', E₂, r₂, hj, hfr, hE₂, hs⟩ |
+        ⟨W', μ', E₀, E₁, a, b, E₂, hj, rfl, rfl, hfr, hE₂, hact⟩ | ⟨W', μ', E₂, r₂, hj, hfr, hE₂, hs, -⟩ |
         ⟨_, _, _, _, _, _, _, _, _, h', _, _⟩
       · obtain ⟨b₁, b₂, rfl, -, rfl⟩ := hact.eq_todo (hj.st _ hst) (fun h => hB (hj.le.B.2 h))
           (fun F hF => hE F (List.mem_append_left _ hF)) rfl
@@ -136,16 +136,20 @@ theorem die_sim {root : Roots} {l : Lbl} {Λ Λ₂ : List Rgn} {μ μ₂ : List 
           (fun _ _ h => Redex.app (Flick.Elab.kont_redex hu) h) (fun _ _ _ h => by cases h)
           (fun h => h) (fun _ _ h => by cases h) (fun _ _ h => by cases h)
           _ _ rfl hE μ₂ hst (fun h => (hB h).elim) with
-        ⟨W', μ', E₀, E₁, a, b, E₂, hj, rfl, rfl, -, -, hact⟩ | ⟨W', μ', E₂, r₂, hj, hfr, hE₂, hs⟩ |
+        ⟨W', μ', E₀, E₁, a, b, E₂, hj, rfl, rfl, -, -, hact⟩ | ⟨W', μ', E₂, r₂, hj, hfr, hE₂, hs, hav⟩ |
         ⟨_, _, _, _, _, _, _, _, _, h', _, _⟩
       · rcases hact.simple (hj.st _ hst) kont_not_value rfl with hsm | ⟨l₀, l', e, t, _, hH, -⟩
         · simp [Tm.ActFocus] at hsm
         · exact (hB (hj.le.B.2 ((hj.st _ hst).hrel l₀ l' hH).1)).elim
       · have hrel := hfr.plugs hs.lower
-        obtain ⟨f₂, u₂, rfl, h₁, h₂⟩ := hs.inv_app
-        obtain ⟨ℓ', k, rfl, hl⟩ := h₁.inv_kont
+        obtain ⟨f₂, u₂, rfl, h₁, h₂⟩ := hs.inv_app (Flick.Elab.kont_redex hu).1
+        obtain ⟨nk, ℓ', k, rfl, hnk, hl⟩ := h₁.inv_kont (fun h => (hB (hj.le.B.2 h)).elim)
+        obtain rfl : nk = 0 := by
+          cases nk with
+          | zero => rfl
+          | succ => exact (hB (hj.le.B.2 (hnk (Nat.succ_pos _)).1)).elim
         exact ⟨_, _, _, _, hj,
-          .resumeDie hE₂ (h₂.top_value rfl hu) fun hr => hnr (hfr.resumable (hj.st _ hst).bij hl hr),
+          .resumeDie hE₂ hav.vals.2 fun hr => hnr (hfr.resumable (hj.st _ hst).bij hl hr),
           hrel⟩
       · cases h'
   · exfalso
@@ -160,7 +164,8 @@ theorem die_sim {root : Roots} {l : Lbl} {Λ Λ₂ : List Rgn} {μ μ₂ : List 
 
 /-- **A main thread that steps to a defect** on the left is answered by a right one. -/
 theorem dies_sim {root : Roots} {c₁ c₂ : Cfg} (hr : CfgR W c₁ c₂) (hB : ¬ W.B)
-    (hd : MainDies root c₁) : ∃ c₂', CSteps root c₂ c₂' ∧ MainDies root c₂' := by
+    (hd : MainDies root c₁) (hR : W.R = root := by assumption) :
+    ∃ c₂', CSteps root c₂ c₂' ∧ MainDies root c₂' := by
   obtain ⟨l, hd⟩ := hd
   obtain ⟨W', μ₂', t₂', l', hk, hd', -⟩ := die_sim (Λ₂ := c₂.rgs) hr.1 hr.2.1 hB hd
   exact ⟨⟨c₂.rgs, μ₂', t₂'⟩, hk.ksteps.main c₂.rgs, l', hd'⟩

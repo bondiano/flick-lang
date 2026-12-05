@@ -3,13 +3,26 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
+use super::Phrase;
 use crate::build;
-use crate::iface::Interface;
+use crate::iface::{Decl, Interface, Namespace};
 use crate::ir::memory::{self, Name as MemoryName};
 use crate::ir::{Item, ItemKind, Module, Pat};
 use crate::opt::perceus;
 use crate::project::{Compilation, Compiled};
 use crate::types::NativeOverrideEnv;
+
+impl Phrase {
+    /// The globals a declaration phrase gives the VM: its own values, but
+    /// not class method signatures, whose code lives in the instances.
+    pub fn value_globals(&self) -> Vec<MemoryName> {
+        (self.names.iter())
+            .filter(|e| e.entity.module == self.module && e.entity.namespace == Namespace::Value)
+            .filter(|e| e.decl != Decl::Method)
+            .map(|e| MemoryName::new(&self.module, &e.entity.name))
+            .collect()
+    }
+}
 
 /// A lowered memory-IR program and its optional `Host.live` root layer.
 #[derive(Debug, Clone)]

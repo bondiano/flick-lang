@@ -16,6 +16,8 @@ use crate::syntax::lexer::lex;
 pub(super) enum Space {
     Value,
     Con,
+    /// A module a phrase declares; only phrases' own names use it.
+    Module,
 }
 
 impl Space {
@@ -65,7 +67,8 @@ impl Scope {
             line(&mut out, module, None, live.get(module.as_str()));
         }
         for (module, alias) in &self.modules {
-            if !again.contains(module) {
+            let redefined = (alias.clone()).is_some_and(|a| own.contains(&(Space::Module, a)));
+            if !again.contains(module) && !redefined {
                 line(
                     &mut out,
                     module,

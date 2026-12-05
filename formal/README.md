@@ -422,6 +422,44 @@ signature and golden certificates.
   and the simulation uses a many-to-one hoisted cell relation (`World.H`) across the loop's
   binders. Like O1b, O4 holds of the literals only: concurrent forces of the hoisted cell may die
   without waiters, and re-evaluating `e` per iteration has no syntactic potential bound.
+- **Eta-reduction** (`Formal/Equiv/Eta.lean`, `elaboration.md` §1.5): `Equiv.eta` proves
+  contextual equivalence of the literals (`CtxEquiv`) between `fun x -> f x`, in the core
+  `lam (app (f.rename (· + 1)) (var 0))`, and `f`, when `f` is a variable or a value of the core,
+  such as a constructor or a constant applied to values: the safe references and partial
+  applications T097 writes (`Elab.Witness.Safe`). The pairs of eta (`Sim.etaA`, `Sim.etaC`, in a
+  world with `World.B` and `World.E`) stand anywhere; the β-step of an applied expansion stutters
+  on its side, and the other side strips the expansions it applies (`RJ.unEta`,
+  `Equiv/EtaBase.lean`). Typing keeps an expansion away from where a pattern or an operation
+  would tell it from its head (`Tm.EtaInv`, `Typ.etaInv`, `Equiv/EtaTyped.lean`): an expansion
+  applies a function (`Typ.etaOk`), a typed pattern reads no λ as data (`PatTy.patLam`,
+  `HPat.patLam`, `aref_patLam`), and a `try` is on a value. The pairs of eta never meet a hoisted
+  cell of O4 (`World.E`, `StR.noE`). Like O1b, eta holds of the literals only: the stutter has no
+  potential, so no `CtxEquivAll` is claimed.
+- **Eta-reduction of a global** (`Formal/Equiv/EtaGlob.lean`, `Formal/Equiv/Inline.lean`):
+  `Equiv.eta_glob` proves `fun x -> g x` and `glob g` contextually equivalent (`CtxEquiv`) when
+  every typed root gives `g` a value as its body, a function definition; a body that is no value
+  runs when the global is named. A global steps to its body: unfolding it on one side only is a
+  pair of the simulation (`Sim.globA`, `Sim.globC`, beside the pairs of eta), the other side
+  waiting, or catching up by the unfolding (`AStar.glob`, `RJ.glob`). So a typed source program
+  ends with the literals its copy with `g` inlined ends with (`Tm.inl`, `Typ.inl`, `Ends.inl`),
+  and the inlined copies are related by `eta` of the body. `Equiv.eta_glob_app` proves
+  `fun x -> g a x` and `g a` contextually equivalent for a value `a` when every typed root gives
+  `g` a function of two parameters, `λ y. λ x. b`: making `g a` unfolds `g` and runs one β-step to
+  a λ. The pairs of β (`Sim.betaA`, `Sim.betaC`) relate the redex to the λ it steps to, the left
+  side stepping while the right waits (`Act.betaA`) or the right side catching up (`RJ.pureE`),
+  and the pairs `Sim.etaRA`, `Sim.etaRC` relate the expansion of the redex to that λ by their
+  bodies, the right side reducing its redex when the expansion is applied.
+- **Eta-reduction of a method** (`Formal/Equiv/EtaMeth.lean`): an unapplied method elaborates to
+  the projection `proj d (N.meth m)` of its dictionary (`Tr.meth`); for a declaration with its
+  own plain type the dictionary is an instance without premises, a global whose body is a record
+  `drec c r` (`RealRun.inst`). `Equiv.eta_meth` proves `fun x -> show x` and `proj (glob i) l`
+  contextually equivalent when every typed root gives the global `i` such a record whose field
+  `l` is a value. After the global is inlined, the projection steps to its field; projecting on
+  one side only is a pair of the simulation (`Sim.projA`, `Sim.projC`, `Act.projA`), so a typed
+  program ends with the literals its copy with the projection replaced by the field ends with
+  (`Tm.unproj`, `Typ.unproj`, `Ends.unproj`), and `eta` of the field relates the copies. Not
+  covered: the dictionary of an instance with premises (`app (glob i) d…`), a superclass slot
+  (`proj d (N.slot k)`), and a method field that is no value.
 - **T6, the elaboration** (`Formal/Elab/`), with runtime stages `R r e` whose rows take
   variables, constructors whose values carry the dictionaries of their constraints with
   arms on them refined by the most general unifier, and **variance-directed class
@@ -472,7 +510,7 @@ only `propext` and `Quot.sound` (no `Classical.choice`). `Formal/Axioms.lean` pi
 `lzOnce`,
 `MutOk.lzDecl`, `LzSig.typ_run`, `MutOk.lzAwait`, `MutOk.lzWrite`,
 `Elab.Witness.lzSig`, `Equiv.o1a`, `Equiv.o1b`, `Equiv.o1c`, `Equiv.o1a_all`, `Equiv.o1c_all`,
-`Equiv.o2a_all`, `Equiv.EverySim.has`, `Equiv.o4`, `Equiv.o4_open`, `Equiv.PSteps.det` and `Typ.pure_eval` with
+`Equiv.o2a_all`, `Equiv.EverySim.has`, `Equiv.o4`, `Equiv.o4_open`, `Equiv.eta`, `Equiv.eta_glob`, `Equiv.eta_glob_app`, `Equiv.eta_meth`, `Equiv.PSteps.det` and `Typ.pure_eval` with
 `#guard_msgs`, so `lake build` fails on a `sorry` or a new axiom.
 
 T4.3 is the premise G11 of T5 in the form [the answering provide must be live](../docs/formal/runtime.md#the-provide-liveness-premise-is-stronger-than-typing-gives) gives it: an operation answered by a handler of the region `q` happens only while `q` is live.
@@ -1028,6 +1066,12 @@ and `Target`, typed by use as in the core. See [The core as the target](#the-cor
 | `Δ ⊩ Q ⇝ d ⇒ ⟦Δ⟧ ⊢⁺ d : D_Q`; T6(a) | `ent_typed`, `T6a` (`Elab/T6a.lean`) |
 | §3.1 `do` | `Stmt`, `Sugar.desugarDo`, `DoOk`, `do_elab`, `T6a_do` (`Elab/Sugar.lean`, `Elab/DoNotation.lean`) |
 | §3.2 `for`, §3.3 `?`, §3.4 blocks | `Clause`, `Sugar.gen`, `Sugar.loop`, `GenOk`, `LoopOk`, `forSeq_elab`, `forList_elab`, `loop_elab`, `tryResult_elab`, `tryOption_elab`, `seqUnit_elab`, `T6a_sugar` (`Elab/Sugar.lean`, `Elab/Comprehension.lean`) |
+| §1.4 sections: holes of one owner, nested owners, barriers, `elabSec`; index order, repeated binders, hygiene, typing at `a₁ →P … →φ r`, made as a λ | `HExp`, `HExp.fill`, `elabSec`, `bareSec`, `rightSec`, `leftSec`, `fill_hole`, `fill_hole_inj`, `fill_var`, `fill_free`, `fill_sec_free`, `fill_plain_free`, `HExp.WellFormed.arity`, `curryAt`, `elab_lams_at`, `elab_section`, `elab_section_lam`, `bareSec_eq`, `rightSec_eq`, `leftSec_eq` (`Elab/Sections.lean`) |
+| §1.5 canonical rewrites: strict descent in cost, a fixed point, witnesses and their preconditions | `Cost.Lt`, `Cost.wf`, `Rewriting`, `Rewriting.wf`, `Rewriting.settle`, `Rewriting.settle_normal`, `Rewriting.settle_idem`, `Rewriting.settle_equiv`, `Witness`, `Witness.Safe`, `Witness.desugars`, `unsafe_rejected`, `unsafe_runs_early` (`Elab/Canonical.lean`) |
+| §1.5 a safe reference or partial application, whose callee is a variable or a value of the core, is contextually equivalent to its function | `Equiv.eta` (`Equiv/Eta.lean`); the pairs `Sim.etaA`, `Sim.etaC` (`Equiv/Sim.lean`), `RJ.unEta` (`Equiv/EtaBase.lean`); the typing invariant `Tm.EtaInv`, `Typ.etaInv` (`Equiv/EtaBase.lean`, `Equiv/EtaTyped.lean`) |
+| §1.5 a reference to a top-level function, whose body is a value, is contextually equivalent to its function | `Equiv.eta_glob` (`Equiv/EtaGlob.lean`); inlining a global, `Tm.inl`, `Typ.inl`, `Ends.inl` (`Equiv/Inline.lean`); the pairs `Sim.globA`, `Sim.globC` (`Equiv/Sim.lean`) |
+| §1.5 a partial application `g a` of a top-level function of two parameters to a value is contextually equivalent to its function | `Equiv.eta_glob_app` (`Equiv/EtaGlob.lean`); the pairs `Sim.betaA`, `Sim.betaC`, `Sim.etaRA`, `Sim.etaRC` (`Equiv/Sim.lean`), `Act.betaA` (`Equiv/ActDef.lean`) |
+| §1.5 an unapplied method of an instance without premises, whose field is a value, is contextually equivalent to its function | `Equiv.eta_meth`, `Tm.unproj`, `Typ.unproj`, `Ends.unproj` (`Equiv/EtaMeth.lean`); the pairs `Sim.projA`, `Sim.projC` (`Equiv/Sim.lean`), `Act.projA` (`Equiv/ActDef.lean`) |
 | Prelude methods and constants of Γ₀ the sugar uses | `Sugar` (`Elab/Sugar.lean`); the schemes of the exports of `Prelude`, `Seq`, `Option`, `Result` and `List` generated from the checker, those the model cannot write listed as skipped with a reason, none today (`Elab/PreludeSchemes.lean`, [Prelude scheme generator with skip list](../docs/formal/elaboration.md#the-scheme-generator-translated-only-the-sugar-names)) |
 | "≈ gives the same result" | the hypothesis `Sim` (`Elab/Hyp.lean`); from the steps of a target `Target.sim` (`Elab/Run.lean`), then `T6b_target` (`Elab/Close.lean`) |
 | §2.4 (Con-Dict), (Case-Dict): constructors with dictionaries, arms that bind them as givens, refined by the most general unifier or dropped | `Ctor`, `Prog.ctors`, `Ty.tcon` (`Elab/Syntax.lean`); `Eqs`, `Unify`, `Clash` (`Elab/Unify.lean`); `Exp.con`, `Exp.caseK`, `Tm.caseK`, `armS`, `armΔ`, `Elab.con`, `Elab.caseK`, `Elab.caseKDead` (`Elab/Source.lean`); the laws `con`, `caseK`, `caseKDead`, `armT` (`Elab/Target.lean`); `Elab.dbelow` (`Elab/T6a.lean`) |

@@ -1,0 +1,31 @@
+// A section is checked as the `fun` it stands for: `?` in its body fails the body,
+// which a pure arrow refuses, and a section that holds a region of a `scope`
+// cannot leave it, as the same `fun` cannot.
+module App.SectionOwners exposing (..)
+
+type error Missing = Missing String
+
+/// `?` fails the body of the section, as it fails its `fun`: a pure arrow refuses it.
+unwrapped : Result Missing Int -> Int
+let unwrapped = (_? + 1)
+
+/// A section that reads a slot of an arena of a `scope` holds that region, which ends with the
+/// `scope`: it cannot be its result.
+leaked : Unit ->{} (String ->{} String)
+let leaked () = scope {
+  let arena = Arena.make ()
+  let slot = Arena.alloc arena "kept"
+  (++ Arena.get slot)
+}
+
+/// The same function written as a `fun` is refused the same way.
+leaked_fun : Unit ->{} (String ->{} String)
+let leaked_fun () = scope {
+  let arena = Arena.make ()
+  let slot = Arena.alloc arena "kept"
+  fun s -> s /* explicit */ ++ Arena.get slot
+}
+
+//~ FLICK-E001 @10:18-10:20 `?` on a `Result` fails with its error, which needs a runtime stage with errors (`->{r; e}`): match the `Result` here
+//~ FLICK-G002 @18:7-18:21 this uses region `s`, which the expected type `String ->{} String` does not keep live: a function or a task uses a region only while the region is live
+//~ FLICK-G002 @26:32-26:46 this uses region `s`, which the expected type `String ->{} String` does not keep live: a function or a task uses a region only while the region is live
