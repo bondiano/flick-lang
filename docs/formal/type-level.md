@@ -89,8 +89,10 @@ an exhausted budget (`FLICK-T100`). None of them is a proof of inequality.
 A call that reduces to another value than the one expected is a mismatch
 (`FLICK-T003`); an equality that still waits at the end of its definition
 is `FLICK-T101`. No reduction is cached, so a reduction that waits, runs
-out of budget or is cancelled never stands for a normal form; checking the
-conversion evidence of `same_type` is #1373.
+out of budget or is cancelled never stands for a normal form. A
+`same_type` proof over computed types carries the checker's reduction as
+conversion evidence. The proof kernel retraces that evidence with its own
+reducer before it accepts `refl` ([proofs.md](proofs.md#2-statements)).
 
 ## Conversion
 
@@ -311,4 +313,5 @@ Euclidean, and `Nat` subtraction and a zero divisor are undefined.
 | Name queries of rows, `Eff` taken apart and rebuilt, obligations of an unselected branch, the same answers through an interface | `tests/check/{pass,fail}/types/type_row_domains.fl`, `tests/check/projects/type_row_domains` (source and import), `the_model_asks_rows_for_names_and_changes_tasks_as_flick_core_does` (`flick-model/tests/model/type_lets.rs`), `examples/row-policies` |
 | Structural recursion: folds with a growing accumulator, the rest of `Symbol.Uncons`, a ray of moving coordinates; refused loops, local aliases, callbacks, forged rests and cycles | `tests/check/{pass,fail}/types/type_rec.fl`, `flick-core/src/types/type_let/termination_tests.rs`, `type_let::admit` tests and `the_model_admits_the_recursion_flick_core_admits` (`flick-model/tests/model/type_rec.rs`), `examples/type-recursion` |
 | Equations an interface carries: binders, constructor arities, parameter kinds, carried names, operator markers and recursion, refused before evaluation; T105 for an exposed `type let` naming a private kind or type or opening an opaque alias; source and artifact-only consumers agree, a changed private helper changes the consumer's answer and the provider's fingerprint | `flick-core/src/iface/equations_tests.rs`, `an_exposed_type_let_needs_nothing_its_module_hides` (`flick-core/src/types/type_let_tests.rs`), `flick-core/src/project/load/checking_tests_type_lets.rs`, `flick/tests/cli/type_let_packages.rs` (`check`, `build`, `prove`) |
+| `same_type` over computed types: the kernel retraces the conversion evidence; forged branches, operations, primitives and equations are no certificate, a domain stop is outside the domain, the budget proves nothing, open calls are equal only to themselves | `flick-core/src/logic/conversion/tests.rs`, `tests/check/{pass,fail}/proofs/computed.fl`, `flick/tests/cli/type_let_packages.rs` (`prove` before and after a private helper changes) |
 | A primitive's identity in an interface and its declared kind | `only_a_primitive_reads_back_as_a_builtin` (`flick-core/src/types/ty/index_serde.rs`), `each_primitive_is_declared_with_its_arity` (`flick-core/src/types/type_let_tests.rs`) |

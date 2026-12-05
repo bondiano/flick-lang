@@ -582,7 +582,7 @@ fn law_certificate(
 fn equation_types(statement: &Statement) -> (usize, impl Iterator<Item = &Ty>) {
     let goal = match &statement.goal {
         logic::Goal::Equal(e) => Some(&e.ty),
-        logic::Goal::SameType(..) => None,
+        logic::Goal::SameType(..) | logic::Goal::Convert(_) => None,
     };
     let count = statement.premises.len() + usize::from(goal.is_some());
     let types = statement.premises.iter().map(|(_, e)| &e.ty).chain(goal);

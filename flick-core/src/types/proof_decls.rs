@@ -6,6 +6,7 @@
 use std::iter::repeat;
 use std::mem;
 use std::slice::from_ref;
+use std::sync::Arc;
 
 use super::Checker;
 use super::convert::TyVar;
@@ -106,6 +107,8 @@ pub enum GoalType {
     /// `equal l r` or `holds p`, of the sides' type.
     Equal(logic::Ty),
     SameType(logic::Ty, logic::Ty),
+    /// `same_type A B` over computed types, with its conversion evidence.
+    Conversion(Arc<logic::conversion::Conversion>),
     /// `lawful C T`: the laws of `C` and its superclasses at `C T`.
     Lawful(Bundle),
     /// A goal the domain does not have, and why.
@@ -286,9 +289,12 @@ impl Checker<'_> {
             self.bundle_goal(lawful, &mut data)
         } else {
             match (&goal, same) {
-                (_, Some((a, b))) => GoalType::SameType(
-                    self.logic_type(&a, &mut data),
-                    self.logic_type(&b, &mut data),
+                (_, Some((a, b, shown))) if computes(&a) || computes(&b) => {
+                    GoalType::Conversion(Arc::new(self.conversion(&a, &b, shown)))
+                }
+                (_, Some((a, b, _))) => GoalType::SameType(
+                    self.logic_type(&self.reduce_calls(&a), &mut data),
+                    self.logic_type(&self.reduce_calls(&b), &mut data),
                 ),
                 (Some(_), None) if ty != Type::Error => {
                     GoalType::Equal(self.logic_type(&ty, &mut data))
@@ -319,7 +325,7 @@ impl Checker<'_> {
     }
 
     /// The type of the sides of `goal`, and the two types of a `same_type`.
-    fn proof_goal(&mut self, goal: &Node) -> (Type, Option<(Type, Type)>) {
+    fn proof_goal(&mut self, goal: &Node) -> (Type, Option<(Type, Type, [String; 2])>) {
         match goal_syntax(goal, self.text) {
             GoalSyntax::Equal(l, r) => {
                 let ty = self.infer(l);
@@ -332,8 +338,16 @@ impl Checker<'_> {
                 (bool_, None)
             }
             GoalSyntax::SameType(a, b) => {
+                // the sides as written: the kernel reduces them again
+                self.let_args += 1;
+                let written = |n: &Node| match n.nodes().next() {
+                    Some(inner) if n.kind == K::ParenType => self.text_of(inner),
+                    _ => self.text_of(n),
+                };
+                let shown = [written(a), written(b)];
                 let (a, b) = (self.annotation(a), self.annotation(b));
-                (Type::Error, Some((a, b)))
+                self.let_args -= 1;
+                (Type::Error, Some((a, b, shown)))
             }
             GoalSyntax::Other(node) => {
                 self.error(
@@ -433,4 +447,10 @@ fn statement_variables(decl: &Node, text: &str) -> Vec<String> {
         walk(part, text, &mut out);
     }
     out
+}
+
+/// Whether a type holds type-level data or a call: its equality is a
+/// conversion the kernel checks.
+fn computes(ty: &Type) -> bool {
+    ty.contains(&mut |t| matches!(t, Type::Index(_) | Type::Symbol(_)))
 }

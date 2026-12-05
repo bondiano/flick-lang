@@ -29,7 +29,35 @@ References as in [`core.md`](core.md). Paths are relative to `flick-core/src/`.
 - **Goals.**
   - `equal l r`: `l` is inferred, then `r` is checked against its type, which the statement records.
   - `holds p` is `equal p true` for `p : Bool`.
-  - `same_type A B` compares two types by the compiler's own type equality.
+  - `same_type A B` compares two types. When neither side holds type-level
+    data or a call, the compiler's own type equality compares them.
+    Otherwise the sides are kept as written, and the goal carries conversion
+    evidence (`logic/conversion.rs`):
+    - the checker's own reduction of each side, step by step: each call of a
+      `type let`, `match` arm, `if` branch, operator result and result of a
+      symbol primitive;
+    - the equation of each `type let` those steps call, with a digest of its
+      checked body;
+    - the transparent aliases a `match` on a type may unfold.
+
+    The kernel reduces both sides again with its own reducer
+    (`logic/conversion/reduce.rs`), over those equations alone. It accepts
+    `refl` only when:
+    - every equation is the one its digest names;
+    - its steps are the evidence's, one for one;
+    - the two normal forms are the same type.
+
+    The outcomes:
+    - Two calls that wait are the same only when they are the same call.
+    - A forged branch, operation, primitive or equation is `FLICK-T083`.
+    - A primitive outside its domain is `FLICK-T082`, before any
+      reflexivity.
+    - A reduction past its budget is `FLICK-T084`.
+    - Different normal forms of data are `FLICK-T080`, and ones that still
+      wait are `FLICK-T081`.
+
+    The record operations of the core library are outside the kernel for
+    now (`FLICK-T082`).
 
   Any other goal is `FLICK-T083`.
 - **Premises.** A parameter `(h : equal l r)` or `(h : holds p)` is a premise: a proof of that equation the body may use. It is part of the statement, so the statement claims the goal only where its premises hold. A `same_type` premise parses but is `FLICK-T082`: a premise is an equation of values.

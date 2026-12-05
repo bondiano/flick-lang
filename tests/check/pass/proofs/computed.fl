@@ -1,0 +1,33 @@
+// `same_type` over computed types: the kernel reduces both sides as
+// written, again and on its own, and retraces the checker's steps
+module App.Computed exposing (..)
+
+import Row exposing (Some, None)
+
+kind Truth = Yes | No
+
+type Verdict (v : Truth) = Verdict
+
+type Counted (n : Nat) = Counted
+
+type Spelled (cs : List Char) = Spelled
+
+type Not : Truth -> Truth
+type let Not t = if t then No else Yes
+
+type Add : Nat -> Nat -> Nat
+type let Add a b = a + b
+
+type SymbolChars : Symbol -> List Char
+type let rec SymbolChars s =
+  match Symbol.Uncons s with
+  | None -> []
+  | Some (c, rest) -> Cons c (SymbolChars rest)
+
+proof not_yes where same_type (Verdict (Not Yes)) (Verdict No) = refl
+
+proof seven where same_type (Counted 7) (Counted 7) = refl
+
+proof sum where same_type (Counted (Add 3 4)) (Counted 7) = refl
+
+proof scalars where same_type (Spelled (SymbolChars "🙂ё")) (Spelled ['🙂', 'ё']) = refl

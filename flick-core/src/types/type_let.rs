@@ -473,6 +473,7 @@ mod coverage;
 mod cycles;
 mod declared;
 mod eval;
+mod evidence;
 mod exposed;
 #[cfg(not(target_arch = "wasm32"))]
 mod hidden;
