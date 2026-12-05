@@ -80,6 +80,7 @@ pub(crate) fn identified_nominals(definition: &TypeDef) -> Vec<(&Entity, &TypeDe
 }
 
 pub(crate) fn validate(interface: &Interface) -> Result<(), String> {
+    super::equations::validate(interface)?;
     // A private descendant can be represented in its enclosing interface and
     // in a surviving child view. Check their shared identity before learning
     // anything, independently of traversal order. Public/public projections
