@@ -75,7 +75,10 @@ reduced only as far as the pattern needs, with three outcomes:
   waits; the whole call waits.
 
 An earlier arm is therefore skipped only when it is provably apart from the
-scrutinee. `ElemOrSelf t` with `t` unknown waits, and after `t := List Int`
+scrutinee. The scrutinee is computed once, by the first arm that takes it
+apart, and the later arms see that value: a body whose arms each look at
+what a recursive call gives stays linear in the depth of the recursion. The
+values a closure or a pending argument keeps are shared, not copied. `ElemOrSelf t` with `t` unknown waits, and after `t := List Int`
 it reduces to `Int`; it never takes the `other` arm early. `if` selects on
 `Yes` and `No` the same way.
 

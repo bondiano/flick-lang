@@ -215,7 +215,7 @@ impl Checker<'_> {
                 self.index_eval(&body.term, &env, fuel)
             }
             Fun::Closure { lam, env } => {
-                let mut env = env.clone();
+                let mut env = env.to_vec();
                 self.index_bind(&lam.pat, args[0].clone(), &mut env, fuel)?;
                 self.index_eval(&lam.body, &env, fuel)
             }
@@ -272,8 +272,15 @@ impl Checker<'_> {
                 }
             }
             Term::Match(subject, arms) => {
-                let subject = self.index_eval(subject, env, fuel)?;
+                let mut subject = self.index_eval(subject, env, fuel)?;
+                let mut forced = false;
                 for (pat, body) in arms {
+                    // computed once, by the first arm that takes it apart:
+                    // each later arm would compute it again
+                    if !forced && matches!(pat, Pat::Con(..)) {
+                        subject = self.index_forced(subject, fuel)?;
+                        forced = true;
+                    }
                     let mut bound = env.to_vec();
                     match self.index_matches(pat, subject.clone(), &mut bound, fuel)? {
                         Matched::Yes => return self.index_eval(body, &bound, fuel),
@@ -441,7 +448,7 @@ fn at_hand(term: &Term, env: &[Type]) -> Option<Type> {
         Term::Lit(Lit::Symbol(s)) => Type::Symbol(s.clone()),
         Term::Lam(lam) => applied(Fun::Closure {
             lam: lam.clone(),
-            env: env.to_vec(),
+            env: env.into(),
         }),
         _ => return None,
     })
@@ -452,7 +459,7 @@ fn suspend(term: &Term, env: &[Type]) -> Type {
     at_hand(term, env).unwrap_or_else(|| {
         applied(Fun::Thunk {
             term: Arc::new(term.clone()),
-            env: env.to_vec(),
+            env: env.into(),
         })
     })
 }

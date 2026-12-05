@@ -1,0 +1,229 @@
+// The type-level functions of the core library, imported: each signature
+// holds only because the call reduces to the index it names.
+module App.TypeLibrary exposing (..)
+
+import Row exposing (Truth(..), Not, And, Or, Xor, If, Compose, Some, None)
+import Result exposing (Outcome(..))
+
+type Verdict (v : Truth) = Verdict
+
+type Verdicts (vs : List Truth) = Verdicts
+
+type Numbers (ns : List Nat) = Numbers
+
+type Counted (n : Nat) = Counted
+
+type Maybe (o : Option Nat) = Maybe
+
+kind Problem = EmptyLine
+
+type Parsed (r : Outcome Problem (List Nat)) = Parsed
+
+type Add : Nat -> Nat -> Nat
+type let Add a b = a + b
+
+// past the budget if it were ever computed
+type Slow : Nat -> Truth
+type let rec Slow n =
+  match n with
+  | 0 -> Yes
+  | Succ m -> Slow m
+
+type First : List Nat -> Outcome Problem Nat
+type let First line =
+  match line with
+  | [] -> Err EmptyLine
+  | [n, ..._] -> Ok n
+
+// `And No` never computes its second argument, even an unknown one
+lazy_and : Verdict (And No t) -> Verdict No
+let lazy_and v = v
+
+xor : Verdict (Xor Yes Yes) -> Verdict No
+let xor v = v
+
+either : Verdict (Or No Yes) -> Verdict Yes
+let either v = v
+
+chosen : If Yes String Int -> String
+let chosen s = s
+
+// a closure keeps both functions it composes
+twice : Verdicts (List.Map (Compose Not Not) [Yes, No]) -> Verdicts [Yes, No]
+let twice v = v
+
+// a partial application is a function too
+added : Numbers (List.Map (Add 10) [1, 2]) -> Numbers [11, 12]
+let added n = n
+
+// as long as the shorter list
+zipped : Numbers (List.ZipWith Add [1, 2] [10]) -> Numbers [11]
+let zipped n = n
+
+summed : Counted (List.FoldLeft Add 0 [1, 2, 3]) -> Counted 6
+let summed c = c
+
+rebuilt : Numbers (List.FoldRight Cons [1, 2] [3]) -> Numbers [1, 2, 3]
+let rebuilt n = n
+
+reversed : Numbers (List.Reverse [1, 2, 3]) -> Numbers [3, 2, 1]
+let reversed n = n
+
+repeated : Numbers (List.Repeat 3 7) -> Numbers [7, 7, 7]
+let repeated n = n
+
+dropped : Numbers (List.Drop 2 [1, 2, 3]) -> Numbers [3]
+let dropped n = n
+
+dropped_past_the_end : Numbers (List.Drop 5 [1, 2]) -> Numbers []
+let dropped_past_the_end n = n
+
+joined : Numbers (List.Concat [[1], [], [2, 3]]) -> Numbers [1, 2, 3]
+let joined n = n
+
+doubled : Numbers (List.FlatMap (fun n -> [n, n]) [1, 2]) -> Numbers [1, 1, 2, 2]
+let doubled n = n
+
+placed : Numbers (List.MapIndexed Add [10, 20]) -> Numbers [10, 21]
+let placed n = n
+
+// the items after the first `Yes` are never computed
+some_no : Verdict (List.Any Not [No, Slow 1000000]) -> Verdict Yes
+let some_no v = v
+
+all_no : Verdict (List.All Not [No, No]) -> Verdict Yes
+let all_no v = v
+
+none_to_test : Verdict (List.All Not []) -> Verdict Yes
+let none_to_test v = v
+
+found : Maybe (List.Find (fun n -> n > 1) [1, 2, 3]) -> Maybe (Some 2)
+let found m = m
+
+missing : Maybe (List.Find (fun n -> n > 5) [1, 2, 3]) -> Maybe None
+let missing m = m
+
+counted : Counted (List.Length [Yes, No, Yes]) -> Counted 3
+let counted c = c
+
+traversed : Parsed (Result.Traverse First [[1], [2, 9]]) -> Parsed (Ok [1, 2])
+let traversed p = p
+
+// the first error, from the left
+failed : Parsed (Result.Traverse First [[1], [], [2]]) -> Parsed (Err EmptyLine)
+let failed p = p
+
+type OkLength : Outcome Problem (List Nat) -> Nat
+type let OkLength r =
+  match r with
+  | Ok xs -> List.Length xs
+  | Err _ -> 99
+
+nothing_to_traverse : Counted (OkLength (Result.Traverse First [])) -> Counted 0
+let nothing_to_traverse c = c
+
+type Single (r : Outcome Problem Nat) = Single
+
+mapped : Single (Result.Map (Add 1) (Ok 2)) -> Single (Ok 3)
+let mapped s = s
+
+type Grid (rows : List (List Nat)) = Grid
+
+// `0` gives no groups; the last group keeps what is left
+no_groups : Grid (List.Chunks 0 [1, 2]) -> Grid []
+let no_groups g = g
+
+pairs : Grid (List.Chunks 2 [1, 2, 3]) -> Grid [[1, 2], [3]]
+let pairs g = g
+
+no_items : Grid (List.Chunks 2 (List.Drop 2 [1, 2])) -> Grid []
+let no_items g = g
+
+// a known 2×3 grid and its 3×2 transpose
+transposed : Grid (List.Transpose [[1, 2, 3], [4, 5, 6]]) -> Grid [[1, 4], [2, 5], [3, 6]]
+let transposed g = g
+
+empty_grid : Grid (List.Transpose []) -> Grid []
+let empty_grid g = g
+
+ragged : Verdict (List.Rectangular [[1], [2, 3]]) -> Verdict No
+let ragged v = v
+
+square : Verdict (List.Rectangular [[1, 2], [3, 4]]) -> Verdict Yes
+let square v = v
+
+// repeats, by structure
+deduped : Numbers (List.Dedup [1, 2, 1, 3, 2]) -> Numbers [1, 2, 3]
+let deduped n = n
+
+united : Numbers (List.Union [1, 2] [2, 3]) -> Numbers [1, 2, 3]
+let united n = n
+
+shared : Numbers (List.Intersection [1, 2, 3, 2] [2, 3, 4]) -> Numbers [2, 3]
+let shared n = n
+
+apart : Numbers (List.Difference [1, 2, 3] [2]) -> Numbers [1, 3]
+let apart n = n
+
+kept : Verdict (List.Contains 2 [1, 2]) -> Verdict Yes
+let kept v = v
+
+// the cells of a 9×9 board, numbered by row: 9 r + c
+type Board : List (List Nat)
+type let Board =
+  List.MapIndexed
+    (fun r -> fun _ -> List.MapIndexed (fun c -> fun _ -> 9 * r + c) (List.Repeat 9 0))
+    (List.Repeat 9 0)
+
+// the 3×3 boxes: bands of three rows, each cut into three columns of three
+type Boxes : List (List Nat) -> List (List Nat)
+type let Boxes rows =
+  List.FlatMap
+    (fun band -> List.Map List.Concat (List.Chunks 3 (List.Transpose band)))
+    (List.Chunks 3 rows)
+
+// rows, columns and boxes: the 27 groups of Sudoku
+type Groups : List (List Nat) -> List (List Nat)
+type let Groups rows = List.Concat [rows, List.Transpose rows, Boxes rows]
+
+groups : Counted (List.Length (Groups Board)) -> Counted 27
+let groups c = c
+
+first_box :
+  Numbers (List.FoldRight (fun box -> fun _ -> box) (Boxes Board) []) ->
+  Numbers [0, 9, 18, 1, 10, 19, 2, 11, 20]
+let first_box n = n
+
+// a `match` computes its subject once, however many arms it tries: twenty
+// nested `ZipWith`s, each matching what the next gives, stay linear
+deep :
+  Grid
+    (List.Transpose
+      [
+        [1, 2],
+        [1, 2],
+        [1, 2],
+        [1, 2],
+        [1, 2],
+        [1, 2],
+        [1, 2],
+        [1, 2],
+        [1, 2],
+        [1, 2],
+        [1, 2],
+        [1, 2],
+        [1, 2],
+        [1, 2],
+        [1, 2],
+        [1, 2],
+        [1, 2],
+        [1, 2],
+        [1, 2],
+        [1, 2],
+      ]) ->
+  Grid
+    [
+      [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
+      [2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2],
+    ]
+let deep g = g
