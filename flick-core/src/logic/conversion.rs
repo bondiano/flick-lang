@@ -1,7 +1,7 @@
 //! The conversion evidence of `same_type A B` over computed types. The
 //! checker keeps both sides as written and gives the kernel three things:
 //! the equations of the `type let`s their reduction runs, each with a digest
-//! of its body; the transparent aliases a `match` on a type sees through;
+//! of its body; the aliases the checker sees through;
 //! and the trace of its own reduction. The kernel reduces both sides again
 //! with its own reducer (`reduce`), over those equations alone. It accepts
 //! `refl` only when its steps are the evidence's steps, one for one, and
@@ -13,6 +13,8 @@
 
 #[path = "conversion/reduce.rs"]
 mod reduce;
+#[path = "conversion/rows.rs"]
+mod rows;
 #[path = "conversion/values.rs"]
 mod values;
 
@@ -49,7 +51,7 @@ pub struct Equation {
     pub digest: String,
 }
 
-/// A transparent alias, which a `match` on a type unfolds.
+/// An alias the checker sees through, which the kernel unfolds too.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Alias {
     pub module: String,
@@ -120,6 +122,7 @@ pub(super) fn check(conversion: &Conversion, span: Span) -> Result<(), Failure> 
                 &a.body,
             )
         }),
+        span.file,
     );
     let mut normal = Vec::with_capacity(2);
     for (side, evidence) in conversion.sides.iter().zip(&conversion.trace) {
@@ -145,7 +148,7 @@ pub(super) fn check(conversion: &Conversion, span: Span) -> Result<(), Failure> 
                 show(evidence.get(at))
             )));
         }
-        normal.push(reduced);
+        normal.push(kernel.canonical(&reduced));
     }
     if normal[0] == normal[1] {
         return Ok(());
@@ -168,17 +171,27 @@ pub(super) fn check(conversion: &Conversion, span: Span) -> Result<(), Failure> 
     })
 }
 
-/// Whether neither normal form waits: then different ones differ for good.
+/// Whether both normal forms are data that no other type equals unless it
+/// is written alike: then different ones differ for good. A part that waits,
+/// a projection of a row, a function with effects or a type with captures
+/// is equal to others only by laws the kernel leaves to the checker.
 fn both_data(a: &Type, b: &Type) -> bool {
-    let waits = |t: &Type| {
-        t.contains(&mut |p| {
-            matches!(
-                p,
-                Type::Var(_) | Type::Skolem(_) | Type::Meta(_) | Type::Error
-            ) || matches!(p, Type::Index(i) if matches!(**i, Index::Apply { .. }))
+    let other = |t: &Type| {
+        t.contains(&mut |p| match p {
+            Type::Index(i) => matches!(**i, Index::Apply { .. }),
+            Type::Con { .. } => [Lang::Errors, Lang::ServiceImpl, Lang::Field]
+                .iter()
+                .any(|&l| p.is_lang(l)),
+            Type::Fun { effects, .. } => effects.is_some(),
+            Type::App { .. }
+            | Type::Tuple(_)
+            | Type::Symbol(_)
+            | Type::Record(_)
+            | Type::Row(_) => false,
+            _ => true,
         })
     };
-    !waits(a) && !waits(b)
+    !other(a) && !other(b)
 }
 
 #[cfg(test)]

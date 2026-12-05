@@ -1,10 +1,10 @@
 //! The conversion evidence of `same_type A B` over computed types. It keeps
 //! both sides as written and the checker's own reduction of each, step by
 //! step. It also gives the equation of every `type let` those steps call,
-//! with the digest of its body, and the transparent aliases a `match` on a
-//! type may unfold. The kernel (`logic::conversion`) reduces the sides again
-//! with its own reducer and accepts `refl` only when it takes the same
-//! steps to the same type.
+//! with the digest of its body, and the aliases the checker sees through.
+//! The kernel (`logic::conversion`) reduces the sides again with its own
+//! reducer and accepts `refl` only when it takes the same steps to the same
+//! type.
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -68,7 +68,8 @@ impl Checker<'_> {
         }
     }
 
-    /// The transparent aliases `types` name, and those their bodies name.
+    /// The aliases `types` name, and those their bodies name: those the
+    /// checker sees through here.
     fn aliases_in(&self, mut pending: Vec<Type>) -> Vec<Alias> {
         let mut seen = BTreeSet::new();
         let mut aliases = Vec::new();
@@ -84,11 +85,8 @@ impl Checker<'_> {
                 if !seen.insert((module.clone(), name.clone())) {
                     continue;
                 }
-                if let Some(Form::Alias {
-                    params,
-                    body,
-                    opaque: false,
-                }) = self.env.type_def(&module, &name).map(|d| &d.form)
+                if let Some(Form::Alias { params, body, .. }) =
+                    self.env.type_def(&module, &name).map(|d| &d.form)
                 {
                     pending.push(body.clone());
                     aliases.push(Alias {

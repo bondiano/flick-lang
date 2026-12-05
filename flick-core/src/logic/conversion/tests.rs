@@ -12,7 +12,9 @@ use crate::iface::Namespace;
 use crate::ir::tests::check_text;
 use crate::logic::Failure;
 use crate::source::{SourceMap, Span};
-use crate::types::{Form, Fun, Index, Op, Type};
+use flick_ir::Lang;
+
+use crate::types::{Builtin, Elem, Form, Fun, Index, Op, Row, Type};
 
 const DEFS: &str = "module App.Defs exposing (..)\n\
                     import Row exposing (Some, None)\n\
@@ -82,6 +84,7 @@ fn honest(a: Type, b: Type) -> Conversion {
         let mut kernel = Kernel::new(
             (equations.iter()).map(|e| (e.module.as_str(), e.name.as_str(), &*e.body)),
             iter::empty(),
+            span().file,
         );
         let _ = kernel.normal(side);
         *steps = kernel.trace;
@@ -204,4 +207,42 @@ fn a_body_is_only_an_equation_the_kernel_was_given() {
     let mut missing = honest(call("Not", vec![con("Yes")]), con("No"));
     missing.equations.clear();
     assert!(invalid(&missing).contains("disagrees"));
+}
+
+#[test]
+fn a_forged_row_answer_is_no_certificate() {
+    let record = Type::Record(Row::closed(vec![(
+        Elem::Named("a".into()),
+        Type::lang(Lang::Int),
+    )]));
+    let has_key = Type::Index(Box::new(Index::Apply {
+        fun: Fun::Builtin(Builtin::Row(Lang::RowHasKey)),
+        args: vec![Type::Symbol("a".into()), record],
+    }));
+    let honest_key = honest(has_key, Type::lang(Lang::RowYes));
+    assert_eq!(check(&honest_key, span()), Ok(()));
+    let mut forged = honest_key;
+    for step in &mut forged.trace[0] {
+        if let Step::Prim(_, value) = step {
+            *value = Type::lang(Lang::RowNo);
+        }
+    }
+    assert!(invalid(&forged).contains("disagrees"));
+}
+
+#[test]
+fn a_law_left_to_the_checker_proves_nothing_either_way() {
+    // `Errors {; Timeout}` is `Timeout` by a projection of the checker
+    let errors = Type::app(
+        Type::lang(Lang::Errors),
+        Type::Row(Row::closed(vec![(
+            Elem::Named("App.Defs.Timeout".into()),
+            con("Timeout"),
+        )])),
+    );
+    let projected = honest(errors, con("Timeout"));
+    assert!(matches!(
+        check(&projected, span()),
+        Err(Failure::Unproved { .. })
+    ));
 }

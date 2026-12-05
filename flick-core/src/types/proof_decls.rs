@@ -449,8 +449,18 @@ fn statement_variables(decl: &Node, text: &str) -> Vec<String> {
     out
 }
 
-/// Whether a type holds type-level data or a call: its equality is a
-/// conversion the kernel checks.
+/// Whether a type holds type-level data, a call, a record or a row: its
+/// equality is a conversion the kernel checks.
 fn computes(ty: &Type) -> bool {
-    ty.contains(&mut |t| matches!(t, Type::Index(_) | Type::Symbol(_)))
+    ty.contains(&mut |t| {
+        matches!(
+            t,
+            Type::Index(_)
+                | Type::Symbol(_)
+                | Type::Record(_)
+                | Type::Row(_)
+                | Type::Union(..)
+                | Type::Without { .. }
+        )
+    })
 }

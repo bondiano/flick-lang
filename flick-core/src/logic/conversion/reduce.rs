@@ -14,11 +14,14 @@ use super::Step;
 use super::values::{
     at_hand, cons, index, is_data, is_neutral, number, succ, suspend, take_apart, truth,
 };
+use crate::source::FileId;
 use crate::types::lang;
 use crate::types::{Body, Builtin, Ctor, Fun, Index, Op, Pat, Term, Type};
 
 const STEPS: u32 = 100_000;
 const DEPTH: u32 = 500;
+/// The UTF-8 bytes a computed symbol may reach.
+const MAX_SYMBOL_BYTES: usize = 1024 * 1024;
 
 /// Why a reduction gave no value.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -43,6 +46,8 @@ pub(super) struct Kernel<'c> {
     aliases: HashMap<(&'c str, &'c str), (&'c [String], &'c Type)>,
     steps: u32,
     depth: u32,
+    /// Where a renamed field is lexed as a label.
+    pub(super) file: FileId,
     pub(super) trace: Vec<Step>,
 }
 
@@ -50,12 +55,14 @@ impl<'c> Kernel<'c> {
     pub(super) fn new(
         equations: impl Iterator<Item = (&'c str, &'c str, &'c Body)>,
         aliases: impl Iterator<Item = (&'c str, &'c str, &'c [String], &'c Type)>,
+        file: FileId,
     ) -> Self {
         Kernel {
             equations: equations.map(|(m, n, b)| ((m, n), b)).collect(),
             aliases: aliases.map(|(m, n, p, b)| ((m, n), (p, b))).collect(),
             steps: STEPS,
             depth: 0,
+            file,
             trace: Vec::new(),
         }
     }
@@ -138,16 +145,12 @@ impl<'c> Kernel<'c> {
                 Fun::Closure { .. } | Fun::Builtin(Builtin::Succ) => 1,
                 Fun::Thunk { .. } => 0,
                 Fun::Builtin(Builtin::Cons) => 2,
-                Fun::Builtin(Builtin::Row(op)) => match op {
-                    Lang::SymbolUncons => 1,
-                    Lang::SymbolCons | Lang::SymbolAppend => 2,
-                    _ => {
-                        return Err(Stop::Outside(format!(
-                            "the kernel does not reduce the record operation `{}` yet",
-                            lang::item(*op).name
-                        )));
-                    }
-                },
+                Fun::Builtin(Builtin::Row(op)) => lang::primitive_arity(*op).ok_or_else(|| {
+                    Stop::Outside(format!(
+                        "`{}` is no operation the kernel reduces",
+                        lang::item(*op).label
+                    ))
+                })?,
             };
             if args.len() < arity {
                 return Ok(ty);
@@ -309,7 +312,20 @@ impl<'c> Kernel<'c> {
     }
 
     /// `ty` with the transparent aliases at its head expanded.
-    fn unalias(&self, mut ty: Type) -> Type {
+    /// `ty` in normal form, with the aliases at its head unfolded.
+    pub(super) fn unfolded(&mut self, ty: &Type) -> Result<Type, Stop> {
+        let mut ty = self.normal(ty)?;
+        loop {
+            let expanded = self.unalias(ty.clone());
+            if expanded == ty {
+                return Ok(ty);
+            }
+            self.step()?;
+            ty = self.normal(&expanded)?;
+        }
+    }
+
+    pub(super) fn unalias(&self, mut ty: Type) -> Type {
         for _ in 0..64 {
             let (Type::Con { module, name }, args) = ty.spine() else {
                 return ty;
@@ -376,9 +392,10 @@ impl<'c> Kernel<'c> {
         })
     }
 
-    /// The operations of the core library on symbols.
-    fn primitive(&mut self, op: Lang, args: &[Type]) -> Result<Type, Stop> {
-        let symbol = |kernel: &mut Self, t: &Type| match kernel.normal(t)? {
+    /// The operations of the core library on symbols; the ones on rows
+    /// are in `rows`.
+    pub(super) fn primitive(&mut self, op: Lang, args: &[Type]) -> Result<Type, Stop> {
+        let symbol = |kernel: &mut Self, t: &Type| match kernel.unfolded(t)? {
             Type::Symbol(s) => Ok(s),
             _ => Err(Stop::Stuck),
         };
@@ -398,20 +415,30 @@ impl<'c> Kernel<'c> {
                 })
             }
             Lang::SymbolCons => {
-                let Type::Index(c) = self.normal(&args[0])? else {
+                let Type::Index(c) = self.unfolded(&args[0])? else {
                     return Err(Stop::Stuck);
                 };
                 let Index::Char(c) = *c else {
                     return Err(Stop::Stuck);
                 };
                 let s = symbol(self, &args[1])?;
-                Ok(Type::Symbol(format!("{c}{s}")))
+                joined(c.encode_utf8(&mut [0; 4]), &s, "Symbol.Cons")
             }
-            _ => {
-                let a = symbol(self, &args[0])?;
-                let b = symbol(self, &args[1])?;
-                Ok(Type::Symbol(a + &b))
-            }
+            Lang::SymbolAppend => match (self.unfolded(&args[0])?, self.unfolded(&args[1])?) {
+                (Type::Symbol(a), Type::Symbol(b)) => joined(&a, &b, "Symbol.Append"),
+                _ => Err(Stop::Stuck),
+            },
+            _ => self.row_primitive(op, args),
         }
     }
+}
+
+/// `a` then `b`, within the size a computed symbol may reach.
+fn joined(a: &str, b: &str, op: &str) -> Result<Type, Stop> {
+    if a.len().saturating_add(b.len()) > MAX_SYMBOL_BYTES {
+        return Err(Stop::Limit(format!(
+            "{op} makes a symbol of more than {MAX_SYMBOL_BYTES} UTF-8 bytes"
+        )));
+    }
+    Ok(Type::Symbol(format!("{a}{b}")))
 }

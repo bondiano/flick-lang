@@ -2,9 +2,7 @@
 // written, again and on its own, and retraces the checker's steps
 module App.Computed exposing (..)
 
-import Row exposing (Some, None)
-
-kind Truth = Yes | No
+import Row exposing (Some, None, Truth(..))
 
 type Verdict (v : Truth) = Verdict
 
@@ -31,3 +29,56 @@ proof seven where same_type (Counted 7) (Counted 7) = refl
 proof sum where same_type (Counted (Add 3 4)) (Counted 7) = refl
 
 proof scalars where same_type (Spelled (SymbolChars "🙂ё")) (Spelled ['🙂', 'ё']) = refl
+
+// rows and records: the kernel's own operations, and one form for two rows
+// with the same elements
+service Log =
+  info : String ->{} Unit
+
+service Clock =
+  now : Unit ->{} Int
+
+type error Timeout = Timeout
+
+type error Missing = Missing
+
+type Needs (r : ServiceRow) = Needs
+
+type Wrap (t : Type) = Wrap
+
+type Names (n : List Symbol) = Names
+
+type WithoutLog : ServiceRow -> ServiceRow
+type let WithoutLog r = {-Log | r}
+
+type JoinServices : ServiceRow -> ServiceRow -> ServiceRow
+type let JoinServices left right = left + right
+
+type NeedsAudit : ErrorRow -> ServiceRow
+type let NeedsAudit errors = if Errors.HasName {; Timeout} errors then {Log} else none
+
+type Patch : Type -> Type
+type let Patch t = Row.MapTypes Option t
+
+type Shout : Symbol -> Symbol
+type let Shout s = Symbol.Append s "_"
+
+type alias User = { id : Int; name : String }
+
+type alias Patched = { name : Option String; id : Option Int }
+
+type alias Pair = { b : Int; a : Bool }
+
+proof mask where same_type (Needs (WithoutLog {Clock, Log})) (Needs {Clock}) = refl
+
+proof join where same_type (Needs (JoinServices {Clock} {Log})) (Needs {Log, Clock}) = refl
+
+proof audit where same_type (Needs (NeedsAudit {; Missing, Timeout})) (Needs {Log}) = refl
+
+proof no_audit where same_type (Needs (NeedsAudit {; Missing})) (Needs none) = refl
+
+proof patched where same_type (Wrap (Patch User)) (Wrap Patched) = refl
+
+proof labels where same_type (Names (Row.Labels Pair)) (Names ["a", "b"]) = refl
+
+proof renamed where same_type (Wrap (Row.RenameKeys Shout { a : Int })) (Wrap { a_ : Int }) = refl
