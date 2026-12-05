@@ -225,6 +225,17 @@ fn check_builtins(stages_by_class: bool) -> &'static [Interface] {
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
+        // on one core the pass without bodies would only add to the full check
+        if parallel::cores() == 1 {
+            let checked = check_allowing(
+                builtin_sources(),
+                &ALLOWED,
+                stages_by_class,
+                true,
+                |_, _| {},
+            );
+            return Vec::leak(checked);
+        }
         let (interfaces, reports) = check_builtins_on_cores(stages_by_class);
         for (name, diagnostics) in reports {
             assert!(
@@ -289,19 +300,16 @@ pub fn try_builtins(stages_by_class: bool) -> Result<&'static [Interface], Strin
         return Ok(done);
     }
     #[cfg(not(target_arch = "wasm32"))]
-    {
+    if parallel::cores() > 1 {
         let (interfaces, reports) = check_builtins_on_cores(stages_by_class);
         for (name, diagnostics) in reports {
             if let Some(problem) = unfit(name, &diagnostics) {
                 return Err(problem);
             }
         }
-        Ok(*slot.get_or_init(|| interfaces))
+        return Ok(*slot.get_or_init(|| interfaces));
     }
-    #[cfg(target_arch = "wasm32")]
-    {
-        try_builtins_in_turn(slot, stages_by_class)
-    }
+    try_builtins_in_turn(slot, stages_by_class)
 }
 
 /// What the first diagnostic of an implicit module that does not check
@@ -314,7 +322,7 @@ fn unfit(name: &str, diagnostics: &[Diagnostic]) -> Option<String> {
     Some(format!("`{name}` of `{package}`: {}", first.message))
 }
 
-#[cfg(target_arch = "wasm32")]
+/// [`try_builtins`] one module after another, as wasm32 and one core check.
 fn try_builtins_in_turn(
     slot: &'static OnceLock<&'static [Interface]>,
     stages_by_class: bool,

@@ -2,6 +2,9 @@
 //! interfaces are known: a module needs only the interfaces of the ones
 //! before it, so its check waits for no other.
 
+use std::num::NonZero;
+use std::thread;
+
 use super::lazy::check_builtin_step;
 use super::{ALLOWED, builtin_sources};
 use crate::diagnostics::Diagnostic;
@@ -11,9 +14,15 @@ use crate::resolve::Module;
 use crate::types::env::Builtins;
 use crate::types::{BuiltinCheckMode, NativeOverrideEnv, Typing};
 
-/// Modules a thread checks in turn: it learns the interfaces before the
-/// first of them once, then adds each one it passes.
-const CHUNK: usize = 4;
+/// Chunks of modules per core: a thread learns the interfaces before the
+/// first module of a chunk once, then adds each one it passes, and a few
+/// chunks per core even out modules of uneven size.
+const CHUNKS_PER_CORE: usize = 4;
+
+/// The cores the checks spread over.
+pub(super) fn cores() -> usize {
+    thread::available_parallelism().map_or(1, NonZero::get)
+}
 
 /// A built-in module checked in full against the interfaces before it.
 pub struct Checked<R> {
@@ -39,10 +48,11 @@ pub fn check_after<R: Send>(
         interfaces.len(),
         "an interface for each built-in module"
     );
-    let starts: Vec<usize> = (0..modules.len()).step_by(CHUNK).collect();
+    let chunk = modules.len().div_ceil(cores() * CHUNKS_PER_CORE).max(1);
+    let starts: Vec<usize> = (0..modules.len()).step_by(chunk).collect();
     let chunks = parallel(&starts, |start| {
         let mut known = Builtins::borrowing(&interfaces[..start]);
-        (start..modules.len().min(start + CHUNK))
+        (start..modules.len().min(start + chunk))
             .map(|i| {
                 let (name, text) = modules[i];
                 let mut made = None;
