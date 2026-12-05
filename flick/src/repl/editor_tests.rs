@@ -19,8 +19,11 @@ use crate::repl::history::ReplHistory;
 #[test]
 fn prompt_renders_emacs_vi_and_focused_module_markers() {
     let slot = Arc::new(Mutex::new(None));
-    let prompt = FlickPrompt::with_module_slot(false, Arc::clone(&slot));
+    let mut prompt = FlickPrompt::with_module_slot(false, Arc::clone(&slot));
     assert_eq!(prompt.render_prompt_left(), "flick");
+    assert_eq!(prompt.render_prompt_right(), "");
+    prompt.last_run = Some("vm · 14.20 ms".to_owned());
+    assert_eq!(prompt.render_prompt_right(), "vm · 14.20 ms");
     assert_eq!(prompt.render_prompt_indicator(PromptEditMode::Emacs), "> ");
     assert_eq!(
         prompt.render_prompt_indicator(PromptEditMode::Vi(PromptViMode::Insert)),

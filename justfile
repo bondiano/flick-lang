@@ -278,7 +278,10 @@ lsp-proof-bench samples="30" cycles="100":
 # The performance baseline: corpus check time, hover latency, load-server throughput and Go binary size,
 # written to target/perf.json and held to tools/perf/budgets.json
 perf:
-    cargo build --release -p flick -p flick-vm
+    cargo build --release -p flick
+    # the runtime is measured as release.yml ships it, from a build of its own:
+    # built beside `flick` it would also get the features `flick` turns on
+    cargo build --release -p flick-vm --bin flick-vm
     node tools/perf/index.mjs target/release/flick
 
 # The first function call of a fresh REPL, on a warm and on an empty cache; fails past 500 ms warm
