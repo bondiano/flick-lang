@@ -4,6 +4,7 @@ module App.TypeLibrary exposing (..)
 
 import Row exposing (Truth(..), Not, And, Or, Xor, If, Compose, Some, None)
 import Result exposing (Outcome(..))
+import List exposing (NatError(..))
 
 type Verdict (v : Truth) = Verdict
 
@@ -15,7 +16,7 @@ type Counted (n : Nat) = Counted
 
 type Maybe (o : Option Nat) = Maybe
 
-kind Problem = EmptyLine
+kind Problem = Blank
 
 type Parsed (r : Outcome Problem (List Nat)) = Parsed
 
@@ -32,7 +33,7 @@ type let rec Slow n =
 type First : List Nat -> Outcome Problem Nat
 type let First line =
   match line with
-  | [] -> Err EmptyLine
+  | [] -> Err Blank
   | [n, ..._] -> Ok n
 
 // `And No` never computes its second argument, even an unknown one
@@ -110,7 +111,7 @@ traversed : Parsed (Result.Traverse First [[1], [2, 9]]) -> Parsed (Ok [1, 2])
 let traversed p = p
 
 // the first error, from the left
-failed : Parsed (Result.Traverse First [[1], [], [2]]) -> Parsed (Err EmptyLine)
+failed : Parsed (Result.Traverse First [[1], [], [2]]) -> Parsed (Err Blank)
 let failed p = p
 
 type OkLength : Outcome Problem (List Nat) -> Nat
@@ -227,3 +228,56 @@ deep :
       [2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2],
     ]
 let deep g = g
+
+type Spelled (cs : List Char) = Spelled
+
+type Lines (ls : List (List Char)) = Lines
+
+type Parses (rs : List (Outcome NatError Nat)) = Parses
+
+type ParseAll (r : Outcome NatError (List Nat)) = ParseAll
+
+type ParseOne (r : Outcome NatError Nat) = ParseOne
+
+// Unicode scalars, as written: a combining accent is a scalar of its own
+scalars : Spelled (List.Chars "🙂ё") -> Spelled ['🙂', 'ё']
+let scalars s = s
+
+no_scalars : Spelled (List.Chars "") -> Spelled []
+let no_scalars s = s
+
+combining : Counted (List.Length (List.Chars "e\u{301}")) -> Counted 2
+let combining c = c
+
+// one result for each line, and the first error for all of them
+each_line : Parses (List.Map List.ParseNat [['1'], [], ['2']]) -> Parses [Ok 1, Err EmptyLine, Ok 2]
+let each_line p = p
+
+all_lines : ParseAll (Result.Traverse List.ParseNat [['1'], [], ['2']]) -> ParseAll (Err EmptyLine)
+let all_lines p = p
+
+not_a_digit : ParseOne (List.ParseNat ['4', 'x']) -> ParseOne (Err (NotADigit 'x'))
+let not_a_digit p = p
+
+accented_digit :
+  ParseOne (List.ParseNat (List.Chars "1\u{301}")) -> ParseOne (Err (NotADigit '\u{301}'))
+let accented_digit p = p
+
+// exact, past what a machine integer holds
+past_64_bits :
+  ParseOne (List.ParseNat (List.Chars "18446744073709551616")) -> ParseOne (Ok 18446744073709551616)
+let past_64_bits p = p
+
+// a banner keeps every segment, an empty last one too
+segments : Lines (List.SplitOn ',' (List.Chars "a,,b,")) -> Lines [['a'], [], ['b'], []]
+let segments l = l
+
+// a report keeps an empty line inside, not the one after its final line feed
+report : Lines (List.ParseLines (List.Chars "1\n\n2\n")) -> Lines [['1'], [], ['2']]
+let report l = l
+
+unterminated : Lines (List.ParseLines (List.Chars "1")) -> Lines [['1']]
+let unterminated l = l
+
+no_report : Lines (List.ParseLines (List.Chars "")) -> Lines []
+let no_report l = l

@@ -131,6 +131,12 @@ module List exposing (
   Union,
   Intersection,
   Difference,
+  Chars,
+  NatError(..),
+  Digit,
+  ParseNat,
+  SplitOn,
+  ParseLines,
 )
 
 import List.Core exposing (..)
@@ -138,6 +144,7 @@ import List.Slice exposing (..)
 import List.Search exposing (..)
 import List.Transform exposing (..)
 import Row exposing (Truth(..), Some, None)
+import Result exposing (Outcome(..))
 
 @lang list_map
 /// Applies a pure function to each element.
@@ -336,3 +343,75 @@ type let Intersection xs ys = Dedup (Filter (fun x -> Contains x ys) xs)
 /// The items of `xs` that are not in `ys`, each once.
 type Difference : forall k. List k -> List k -> List k
 type let Difference xs ys = Dedup (Filter (fun x -> if Contains x ys then No else Yes) xs)
+
+// Parsing text given as a list of characters, as `Chars` gives it.
+
+/// The Unicode scalars of a symbol, in order: `Chars "🙂ё"` is
+/// `['🙂', 'ё']`. Each call takes the rest `Symbol.Uncons` gives, one
+/// scalar shorter.
+type Chars : Symbol -> List Char
+type let rec Chars s =
+  match Symbol.Uncons s with
+  | None -> []
+  | Some (c, rest) -> Cons c (Chars rest)
+
+/// Why a line is not a natural number.
+kind NatError = EmptyLine | NotADigit Char
+
+/// The value of an ASCII decimal digit.
+type Digit : Char -> Option Nat
+type let Digit c =
+  match c with
+  | '0' -> Some 0
+  | '1' -> Some 1
+  | '2' -> Some 2
+  | '3' -> Some 3
+  | '4' -> Some 4
+  | '5' -> Some 5
+  | '6' -> Some 6
+  | '7' -> Some 7
+  | '8' -> Some 8
+  | '9' -> Some 9
+  | _ -> None
+
+/// The digits after `acc`, each one more decimal place.
+type ParseNatFrom : Nat -> List Char -> Outcome NatError Nat
+type let rec ParseNatFrom acc cs =
+  match cs with
+  | [] -> Ok acc
+  | [c, ...rest] ->
+    match Digit c with
+    | None -> Err (NotADigit c)
+    | Some d -> ParseNatFrom (10 * acc + d) rest
+
+/// A line of ASCII digits as its exact value, past 64 bits too; an empty
+/// line, or one with another character, is an `Err`.
+type ParseNat : List Char -> Outcome NatError Nat
+type let ParseNat cs =
+  match cs with
+  | [] -> Err EmptyLine
+  | _ -> ParseNatFrom 0 cs
+
+/// The segments between the separators, `current` the one so far, reversed.
+type SplitFrom : Char -> List Char -> List Char -> List (List Char)
+type let rec SplitFrom sep current cs =
+  match cs with
+  | [] -> [Reverse current]
+  | [c, ...rest] ->
+    if c == sep then
+      Cons (Reverse current) (SplitFrom sep [] rest)
+    else
+      SplitFrom sep (Cons c current) rest
+
+/// The segments between the separators, each kept: a separator at the end
+/// gives a last, empty segment, and no characters give one empty segment.
+type SplitOn : Char -> List Char -> List (List Char)
+type let SplitOn sep cs = SplitFrom sep [] cs
+
+/// The lines of a report: an empty line inside is kept, and the empty
+/// line after a final line feed is not a line.
+type ParseLines : List Char -> List (List Char)
+type let ParseLines cs =
+  match Reverse (SplitOn '\n' cs) with
+  | [[], ...rest] -> Reverse rest
+  | lines -> Reverse lines

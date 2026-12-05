@@ -112,6 +112,7 @@ fn every_example_project_round_trips() {
         "mtl",
         "observability",
         "row-policies",
+        "type-library",
         "type-literals",
         "type-recursion",
         "typed-interpreter",
