@@ -21,9 +21,17 @@ mod fs_stat;
 #[cfg(all(feature = "http", not(target_arch = "wasm32")))]
 mod http;
 #[cfg(all(feature = "http", not(target_arch = "wasm32")))]
-mod http_parse;
+mod http_net;
+#[cfg(all(feature = "http", not(target_arch = "wasm32")))]
+pub(crate) mod http_parse;
 #[cfg(all(feature = "http", not(target_arch = "wasm32")))]
 mod http_route;
+#[cfg(all(feature = "http", not(target_arch = "wasm32")))]
+pub(crate) mod http_server;
+#[cfg(all(feature = "http", not(target_arch = "wasm32")))]
+pub(crate) mod http_values;
+#[cfg(all(feature = "http", not(target_arch = "wasm32")))]
+mod http_worker;
 #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
 mod process;
 #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
@@ -58,7 +66,12 @@ pub use error_format::{format_uncaught_cause, format_uncaught_raised};
 #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
 use fs_handle::FsFileEntry;
 #[cfg(all(feature = "http", not(target_arch = "wasm32")))]
+use std::sync::Arc;
+
+#[cfg(all(feature = "http", not(target_arch = "wasm32")))]
 use http::{HttpConnEntry, HttpServerEntry};
+#[cfg(all(feature = "http", not(target_arch = "wasm32")))]
+use http_server::CallbackFactory;
 #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
 use process::ProcessEntry;
 
@@ -106,6 +119,9 @@ pub struct HostServices {
     pub(crate) http_servers: BTreeMap<i64, HttpServerEntry>,
     #[cfg(all(feature = "http", not(target_arch = "wasm32")))]
     pub(crate) http_conns: BTreeMap<i64, HttpConnEntry>,
+    /// The workers' callbacks of the server the next `HttpBind` starts.
+    #[cfg(all(feature = "http", not(target_arch = "wasm32")))]
+    pub(crate) http_callbacks: Option<Arc<dyn CallbackFactory>>,
     #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
     pub(crate) monotonic_start: Instant,
     pub(crate) os_rng: Option<IsaacRng>,
@@ -134,6 +150,8 @@ impl HostServices {
             http_servers: BTreeMap::new(),
             #[cfg(all(feature = "http", not(target_arch = "wasm32")))]
             http_conns: BTreeMap::new(),
+            #[cfg(all(feature = "http", not(target_arch = "wasm32")))]
+            http_callbacks: None,
             #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
             monotonic_start: Instant::now(),
             os_rng: None,
@@ -204,9 +222,6 @@ impl Drop for HostServices {
         self.fs_files.clear();
         #[cfg(feature = "http")]
         {
-            for conn in self.http_conns.values() {
-                conn.shutdown();
-            }
             self.http_conns.clear();
             self.http_servers.clear();
         }

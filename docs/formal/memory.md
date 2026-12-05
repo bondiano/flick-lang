@@ -271,10 +271,19 @@ host-environment hooks (`Accounting`, `HostEnv`, `VmHooks`):
   and `tests/kernel/language.txt`) in debug and release against `flick_vm::stdlib`
   as a third verified kernel implementation alongside JS and Go, with zero heap
   leaks.
+- The `http` feature's HTTP server (`HttpBind`, `HttpAccept`, `HttpRespond`,
+  `HttpClose`, `HttpHandler`, `HttpRouteMatch`) keeps sockets on host threads
+  and requests in ordinary VM values: the owner runs a request on a fiber of
+  a manual owner (`OwnerNew`/`OwnerClose`) that the listener's
+  `AcquireRelease` finalizer drains and closes, and a worker VM runs a
+  certified callback on a private heap restored from the image heap snapshot,
+  with every object it allocated freed when the worker stops.
 - **Lean impact**: extracting the shared primitive library and adding consuming
   `HostServiceIntrinsic` variants introduces no new `Operation` or `Exit` form
   and no typing, effect, region, or ownership-semantics contract change; all
-  Lean proofs in `formal/` remain unaffected.
+  Lean proofs in `formal/` remain unaffected. The HTTP server's threads and
+  worker heaps lie outside the modelled single-heap execution and use only
+  existing scope, fiber and finalizer forms on the owner.
 
 ### Tier-1 register bytecode executor (`flick-vm/src/tier1/`)
 

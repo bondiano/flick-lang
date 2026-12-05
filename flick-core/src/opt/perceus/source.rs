@@ -82,6 +82,7 @@ mod std_hash_map_ops;
 mod std_hash_set;
 mod std_host_vm;
 mod std_http_vm;
+mod std_http_vm_params;
 mod std_http_vm_resp;
 mod std_json_decimal_regexp;
 mod std_layer;

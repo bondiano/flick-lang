@@ -57,6 +57,7 @@ fn the_type_level_fixtures_check_in_the_model() {
         "type_conversion.fl",
         "type_literals.fl",
         "type_services.fl",
+        "type_rec.fl",
     ] {
         let modules = run::compile(&fixture(name)).expect("flick-core accepts the fixture");
         let errors = run::check(&modules, &run::program(&modules));

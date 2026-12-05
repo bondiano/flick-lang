@@ -84,6 +84,7 @@ pub mod upgrade;
 pub mod vm;
 pub mod vm_exe;
 pub mod vm_host;
+pub mod vm_http;
 pub mod vm_image;
 pub mod vm_live_console;
 pub mod vm_live_timers;

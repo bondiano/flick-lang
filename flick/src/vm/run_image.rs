@@ -14,6 +14,7 @@ use flick_vm::tier0::{ExecutionReport, Heap, HostMode, ProgramOutcome};
 use flick_vm::{tier1, tier2};
 
 use super::VmTier;
+use super::signals::{finish_signalled, interruptible};
 use crate::args::{GlobalArguments, RunArguments};
 use crate::report;
 
@@ -162,7 +163,7 @@ fn execute_image_bytecode_tier(
         return ExitCode::from(1);
     }
     let mut console_sink = StdioConsoleSink;
-    let result = match (use_tier2, image.root_layer()) {
+    let (result, signal) = interruptible(|| match (use_tier2, image.root_layer()) {
         (true, Some(root)) => tier2::execute_rooted_main_program_outcome_with_sink(
             heap,
             image.program(),
@@ -201,7 +202,7 @@ fn execute_image_bytecode_tier(
             program_args,
             &mut console_sink,
         ),
-    };
+    });
     let report = match result {
         Ok(report) => report,
         Err(err) => {
@@ -210,7 +211,7 @@ fn execute_image_bytecode_tier(
             return ExitCode::from(1);
         }
     };
-    finish_report(heap, report)
+    finish_signalled(heap, report, signal)
 }
 
 pub(super) fn finish_report(heap: &mut Heap, report: ExecutionReport) -> ExitCode {

@@ -1,0 +1,175 @@
+//! Which HTTP callbacks a worker VM may run: every function reachable from
+//! the callback's code, its captures and the globals it reads performs only
+//! operations a worker can do on its own private heap. Shared mutable state
+//! (`Ref`s, lazy values, arenas), host services, console and clock access,
+//! fibers and effects served by the owner's context keep a callback on the
+//! owner VM. New instructions stay off the workers until listed here.
+
+use std::mem;
+
+use flick_core::ir::memory::{AsyncIntrinsic, HostServiceIntrinsic, Intrinsic};
+
+use super::opcode::{Instr, Prepared};
+
+/// The request-local service the router provides on whichever VM runs the
+/// request.
+const ROUTE_SERVICE: &str = "Http.Router.RouteContext";
+
+/// Checks the functions reachable from `roots`, function indices of
+/// `image`; the first operation a worker cannot run otherwise.
+pub(super) fn certify(
+    image: &Prepared,
+    roots: impl IntoIterator<Item = usize>,
+) -> Result<(), &'static str> {
+    let mut seen = vec![false; image.functions.len()];
+    let mut pending: Vec<usize> = roots.into_iter().collect();
+    while let Some(code) = pending.pop() {
+        if mem::replace(&mut seen[code], true) {
+            continue;
+        }
+        for instruction in &image.functions[code].instructions {
+            match instruction {
+                Instr::Call { code, .. }
+                | Instr::TailCall { code, .. }
+                | Instr::Closure { code, .. }
+                | Instr::Task { code, .. }
+                | Instr::Loop { code, .. }
+                | Instr::FunctionBoundary { code, .. }
+                | Instr::Within { code, .. }
+                | Instr::WithOwnerEvidence { code, .. }
+                | Instr::GenerateStrict { code, .. }
+                | Instr::GenerateLazy { code, .. } => pending.push(*code),
+                // A worker initializes the globals it reads itself, so their
+                // initializers must be worker-safe too.
+                Instr::Global { global, .. } => pending.push(image.globals[*global]),
+                other => worker_safe(image, other)?,
+            }
+        }
+    }
+    Ok(())
+}
+
+fn worker_safe(image: &Prepared, instruction: &Instr) -> Result<(), &'static str> {
+    if local(instruction) {
+        return Ok(());
+    }
+    match instruction {
+        Instr::Perform { op_id, .. } if image.operations[*op_id].effect == ROUTE_SERVICE => Ok(()),
+        Instr::Perform { .. } => Err("an effect operation of the owner's context"),
+        Instr::HostService { .. } => Err("a host service"),
+        Instr::HostIntrinsic { .. } => Err("console, clock, random or environment access"),
+        Instr::Cli { .. } => Err("a command-line operation"),
+        Instr::AsyncOp { .. } => Err("an operation that waits on timers, fibers or deferreds"),
+        Instr::LayerOp { .. } => Err("a dynamic context or scope operation"),
+        Instr::RefMake { .. }
+        | Instr::RefGet { .. }
+        | Instr::RefSet { .. }
+        | Instr::RefModify { .. }
+        | Instr::RefSame { .. } => Err("a `Ref`"),
+        Instr::LazyMake { .. } | Instr::LazyForce { .. } => Err("a lazy value"),
+        Instr::ArenaMake { .. } | Instr::ArenaAlloc { .. } | Instr::ArenaGet { .. } => {
+            Err("an arena")
+        }
+        _ => Err("an operation not audited for workers"),
+    }
+}
+
+/// Operations confined to the worker's own heap, frames and fiber.
+/// Failure handling and masking stay within its fiber; what waits on timers,
+/// other fibers or deferreds stays on the owner, so a worker never sleeps
+/// while its sockets wait.
+fn local(instruction: &Instr) -> bool {
+    matches!(
+        instruction,
+        Instr::HostService {
+            op: HostServiceIntrinsic::HttpRouteMatch,
+            ..
+        } | Instr::HostIntrinsic {
+            kind: Intrinsic::Show,
+            ..
+        } | Instr::AsyncOp {
+            op: AsyncIntrinsic::FailureInspect
+                | AsyncIntrinsic::EffectCatchCause
+                | AsyncIntrinsic::EffectOrDie
+                | AsyncIntrinsic::EffectInterruptible
+                | AsyncIntrinsic::EffectUninterruptibleMask
+                | AsyncIntrinsic::EffectInterruptibleMask
+                | AsyncIntrinsic::EffectEnsuring
+                | AsyncIntrinsic::EffectOnExitPrimitive,
+            ..
+        } | Instr::Literal { .. }
+            | Instr::String { .. }
+            | Instr::BigInt { .. }
+            | Instr::Label { .. }
+            | Instr::ServiceTag { .. }
+            | Instr::ReadOwnerEvidence { .. }
+            | Instr::Dup { .. }
+            | Instr::Drop { .. }
+            | Instr::Binary { .. }
+            | Instr::Compute { .. }
+            | Instr::Not { .. }
+            | Instr::Neg { .. }
+            | Instr::Primitive { .. }
+            | Instr::StringPredicate { .. }
+            | Instr::Construct { .. }
+            | Instr::DropReuse { .. }
+            | Instr::Reuse { .. }
+            | Instr::ReuseRecord { .. }
+            | Instr::BoxAggregate { .. }
+            | Instr::UnboxBorrow { .. }
+            | Instr::UnboxConsume { .. }
+            | Instr::Project { .. }
+            | Instr::ProjectOwned { .. }
+            | Instr::Record { .. }
+            | Instr::Field { .. }
+            | Instr::FieldSlot { .. }
+            | Instr::Update { .. }
+            | Instr::Match { .. }
+            | Instr::MatchFlag { .. }
+            | Instr::MatchBranch { .. }
+            | Instr::Apply { .. }
+            | Instr::TailApply { .. }
+            | Instr::Dictionary { .. }
+            | Instr::Method { .. }
+            | Instr::Structure { .. }
+            | Instr::VarMake { .. }
+            | Instr::VarGet { .. }
+            | Instr::VarSet { .. }
+            | Instr::ReadCell { .. }
+            | Instr::WriteCell { .. }
+            | Instr::UpdateCell { .. }
+            | Instr::LoopExit { .. }
+            | Instr::UnwrapOption { .. }
+            | Instr::Try { .. }
+            | Instr::Handle { .. }
+            | Instr::ScopeRun { .. }
+            | Instr::ScopeCurrent { .. }
+            | Instr::ScopeAddFinalizer { .. }
+            | Instr::ScopeAddFinalizerExit { .. }
+            | Instr::ScopeAddClose { .. }
+            | Instr::AcquireRelease { .. }
+            | Instr::Bracket { .. }
+            | Instr::Uninterruptible { .. }
+            | Instr::Await { .. }
+            | Instr::Yield { .. }
+            | Instr::SeqOpen { .. }
+            | Instr::SeqNext { .. }
+            | Instr::SeqOfList { .. }
+            | Instr::SeqToList { .. }
+            | Instr::EffectExit { .. }
+            | Instr::EffectCatchDefect { .. }
+            | Instr::LayerSucceed { .. }
+            | Instr::LayerMerge { .. }
+            | Instr::LayerRun { .. }
+            | Instr::Recovery { .. }
+            | Instr::FromResult { .. }
+            | Instr::Raise { .. }
+            | Instr::Die { .. }
+            | Instr::FailureRethrow { .. }
+            | Instr::MatchFail
+            | Instr::Return { .. }
+            | Instr::ReturnUnit
+            | Instr::Branch { .. }
+            | Instr::CompareBranch { .. }
+    )
+}

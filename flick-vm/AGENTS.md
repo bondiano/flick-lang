@@ -28,8 +28,17 @@ reference-counted tier-0 executor (`tier0`) specified in
   `HostEnv`, `VmHooks`, `FuelCounter`, `CountingHooks`, `HostContext`,
   `Unmetered`), pure primitives (`primitives/`), shared CLI command/parser/help/
   completion/runner engine (`cli.rs`, `cli/`), Stage 4 cooperative runtime
-  helpers (`runtime/{context,coop,layers}.rs`), Stage 5 host modes (`host.rs`),
-  and the persistent Node `HostBridge` (`host_bridge.rs`, `host_bridge/`).
+  helpers (`runtime/{context,coop,layers}.rs`), host interruption
+  (`runtime/interrupt.rs`), Stage 5 host modes (`host.rs`), and the
+  persistent Node `HostBridge` (`host_bridge.rs`, `host_bridge/`).
+- `src/stdlib/host/http*.rs` — the `http` feature's HTTP server: host
+  operations (`http.rs`), listener, acceptor and inbox (`http_server.rs`),
+  worker threads with connection framing and limits (`http_worker.rs`),
+  readiness waits (`http_net.rs`), request records and responses
+  (`http_values.rs`), parser and router (`http_parse.rs`, `http_route.rs`).
+  `src/tier1/http_certify.rs` decides which callbacks a worker VM may run;
+  `src/tier1/http_worker.rs` snapshots them at `HttpBind` and runs them in
+  instruction batches on a worker's private heap.
 - `src/tier0.rs`, `src/tier0/` — reference counted heap, pattern matcher, and
   program/fiber/scope/layer executor. Re-exports `HostBridge`, `HostMode`, and
   deterministic host constants from `stdlib` for API compatibility.
@@ -58,6 +67,9 @@ reference-counted tier-0 executor (`tier0`) specified in
   pinned fixture of `tests/plugins/vm_fixture` on every tier.
 - `tests/kernel_primitives.rs` — direct primitive-kernel boundary tests against
   `flick_vm::stdlib` and its accounting/host hooks.
+- `tests/http_server.rs`, `tests/http_limits.rs`, `tests/http_support/` —
+  the HTTP server over loopback: the fixture of `tests/vm-http`, worker and
+  owner parity, keep-alive, limits, draining, cancellation and interruption.
 - `tests/tier1_numeric.rs` — numeric-policy boundary tests, unsupported-operation
   `PrepareError` span tests, intra-block fusion, tail-call frame reuse, and
   zero-leak checks for `tier1`.
@@ -77,6 +89,8 @@ reference-counted tier-0 executor (`tier0`) specified in
   `crate::stdlib` through its `Accounting`/`VmHooks` adapters.
 - `tier0` executes explicit `dup`/`drop`/`reuse` instructions as written.
   `Heap::finish` checks for zero live slots and never sweeps leaks.
+- A new tier-1 instruction stays off HTTP worker VMs until
+  `tier1/http_certify.rs` lists it as worker-safe.
 - `tier1` must never silently fall back to `tier0`; any reachable unsupported
   operation must fail `tier1::prepare` with `PrepareError::Unsupported` naming
   the operation and its source span. Keep one `translate_*` function per IR

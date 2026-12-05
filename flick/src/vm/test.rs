@@ -108,6 +108,7 @@ pub(super) fn test(options: &TestArguments, global: &GlobalArguments) -> ExitCod
         Some(&override_cfg),
         None,
     );
+    diagnostics.extend(super::check::check_target(&compilation));
     build::hooks::ir(Some(&project), &mut compilation, &mut diagnostics);
     if global.warnings_as_errors {
         diagnostics = report::promote(&diagnostics);

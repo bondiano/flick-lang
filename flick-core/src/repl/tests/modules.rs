@@ -56,9 +56,31 @@ fn an_application_inside_the_functor_phrase_still_wins() {
     let mut session = with_functor();
     accept(
         &mut session,
-        "module Make(K : Identity) : Wrapper =\n  label : String -> String\n  let label name = name\n\n  double_apply : a -> a\n  let double_apply x = x\n\nmodule Same = Make(Prelude)\n",
+        "module Make(K : Identity) : Wrapper =\n  label : String -> String\n  let label name = \"same(\" ++ K.identity name ++ \")\"\n\n  double_apply : a -> a\n  let double_apply x = K.identity (K.identity x)\n\nmodule Same = Make(Prelude)\n",
     );
     accept(&mut session, "Same.label \"a\"");
+    assert_eq!(type_of(&session, "it"), "String");
+}
+
+#[test]
+fn an_error_inside_a_module_the_phrase_declares_rejects_the_phrase() {
+    let mut session = with_functor();
+    let diagnostics = reject(
+        &mut session,
+        "module Make(K : Identity) : Wrapper =\n  label : String -> String\n  let label name = name\n\n  double_apply : a -> a\n  let double_apply x = K.identity (K.identity x)\n\nmodule Same = Make(Prelude)\n",
+    );
+    let shortened: Vec<_> = (diagnostics.iter())
+        .filter(|d| d.code == codes::T097)
+        .collect();
+    assert_eq!(shortened.len(), 1, "{}", shown(&diagnostics));
+    assert!(shortened[0].message.contains("let label name = name"));
+    assert!(
+        !shown(&diagnostics).contains("Repl.P"),
+        "{}",
+        shown(&diagnostics)
+    );
+    accept(&mut session, "module Wrapped = Make(Prelude)");
+    accept(&mut session, "Wrapped.label \"a\"");
     assert_eq!(type_of(&session, "it"), "String");
 }
 
