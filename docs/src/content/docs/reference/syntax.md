@@ -711,7 +711,9 @@ slot        = { attr } ["mut" | "atomic"] field ":" type
   declared type matches its parameter (`FLICK-T102`). The same reduction
   computes the record types in [Row primitives](../classes/#row-primitives),
   and a `type let` of another module reduces from the body its interface
-  carries. A reduction has a budget of steps (`FLICK-T100`); a primitive
+  carries. An exposed `type let` may name, in its kind and in what it
+  reduces to, only what its module exposes, and may not see through an
+  opaque alias of its module (`FLICK-T105`). A reduction has a budget of steps (`FLICK-T100`); a primitive
   outside its domain, such as a division by zero, or an operation that
   rejects its input is `FLICK-T096`.
 - `type let rec F …` may call itself, and the checker keeps its body only

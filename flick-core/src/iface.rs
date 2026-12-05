@@ -187,6 +187,7 @@ pub struct LocalScheme {
 }
 
 pub(crate) mod closed;
+pub(crate) mod equations;
 pub(crate) mod support;
 
 /// What a module exposes to its importers.

@@ -3,8 +3,9 @@
 
 use std::mem;
 
-use super::eval::{self, Stop};
+use super::eval::{self, Fuel, Stop};
 use crate::diagnostics::{Code, Diagnostic, codes};
+use crate::syntax::cst::Node;
 use crate::types::Checker;
 use crate::types::ty::Type;
 
@@ -59,5 +60,39 @@ impl Checker<'_> {
                 self.error(code, span, message);
             }
         }
+    }
+
+    /// The normal form of a type-level computation where a type is needed;
+    /// a computation over its budget or outside a primitive's domain is
+    /// reported.
+    pub(in crate::types) fn reduce_type(&mut self, ty: &Type, node: &Node) -> Type {
+        let mut fuel = Fuel::new(eval::STEPS);
+        match self.normalize_index(ty, &mut fuel) {
+            Ok(normal) => normal,
+            Err(Stop::Stuck) => ty.clone(),
+            Err(stop) => self.reduction_stopped(stop, node),
+        }
+    }
+
+    /// Reports why the computation written at `node` stops short of a value.
+    pub(in crate::types) fn reduction_stopped(&mut self, stop: Stop, node: &Node) -> Type {
+        let text = self.text_of(node);
+        match stop {
+            Stop::Domain(why) => {
+                self.error(codes::T096, self.span(node), format!("`{text}` does not reduce: {why}"));
+            }
+            Stop::Limit(why) => {
+                self.error(codes::T100, self.span(node), format!("reducing `{text}` stops: {why}"));
+            }
+            _ => self.error(
+                codes::T100,
+                self.span(node),
+                format!(
+                    "reducing `{text}` takes more than {} steps, or nests too deeply: compute less, or in a tail call",
+                    eval::STEPS
+                ),
+            ),
+        }
+        Type::Error
     }
 }
