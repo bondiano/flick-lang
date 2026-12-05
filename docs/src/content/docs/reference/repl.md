@@ -306,8 +306,14 @@ flick[Repl.P1.fact:1]> n * 10
   gets copies.
 - `:abort` ends the phrase and runs its `Scope` finalizers once.
 
+While a phrase is paused, it holds the session: commands that change it,
+such as `:handle`, `:load`, `:reload`, `:time` or `:image`, answer
+`a phrase is paused`, and a phrase at a stop cannot read a value the paused
+phrase is still computing, such as its own `it`.
+
 A breakpoint stays across `:reload` while its function or line still exists,
-and the REPL names each breakpoint it drops. While no breakpoint is set,
+and the REPL names each breakpoint it drops, as well as those that loading
+an image, switching the backend or restarting drops. While no breakpoint is set,
 phrases run as before. The other backends answer these commands with
 `debugging needs :backend vm` and never run past a breakpoint unannounced.
 
