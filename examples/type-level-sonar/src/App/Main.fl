@@ -1,0 +1,98 @@
+/// The answers of Sonar Sweep, computed while the program is checked: each
+/// signature holds only because the index the compiler computes is the one
+/// it names. The program then prints values labelled with those indices.
+module App.Main exposing (..)
+
+import Platform
+import Row exposing (Some)
+import Result exposing (Outcome(..))
+import App.Sonar exposing (ParseError(..), ParseNat, Measurements, Increases, WindowIncreases)
+
+/// The example report of the puzzle.
+type Report : Symbol
+type let Report = "199\n200\n208\n210\n200\n207\n240\n269\n260\n263\n"
+
+/// A value labelled with what parsing a report gives.
+type Parsed (r : Outcome ParseError (List Nat)) = Parsed String
+
+/// A value labelled with an answer.
+type Answer (r : Outcome ParseError Nat) = Answer String
+
+/// A value labelled with the result of each line.
+type EachLine (rs : List (Outcome ParseError Nat)) = EachLine String
+
+/// A value labelled with a count.
+type Counted (n : Nat) = Counted String
+
+/// A value labelled with the first scalar of a symbol.
+type Split (p : Option (Char, Symbol)) = Split String
+
+parsed_text : Parsed r -> String
+let parsed_text p =
+  match p with
+  | Parsed text -> text
+
+answer_text : Answer r -> String
+let answer_text a =
+  match a with
+  | Answer text -> text
+
+measurements :
+  Parsed (Measurements Report) -> Parsed (Ok [199, 200, 208, 210, 200, 207, 240, 269, 260, 263])
+let measurements p = p
+
+part_one : Answer (Result.Map Increases (Measurements Report)) -> Answer (Ok 7)
+let part_one a = a
+
+part_two : Answer (Result.Map WindowIncreases (Measurements Report)) -> Answer (Ok 5)
+let part_two a = a
+
+// one scalar, as written
+first_scalar : Split (Symbol.Uncons "🙂ё") -> Split (Some ('🙂', "ё"))
+let first_scalar s = s
+
+// a line feed ends a line; an empty line inside a report is an error
+/// No measurements, with the kind its list has.
+type NoMeasurements : Outcome ParseError (List Nat)
+type let NoMeasurements = Ok []
+
+nothing : Parsed (Measurements "") -> Parsed NoMeasurements
+let nothing p = p
+
+terminated : Parsed (Measurements "1\n2\n") -> Parsed (Ok [1, 2])
+let terminated p = p
+
+gap : Parsed (Measurements "1\n\n2") -> Parsed (Err EmptyLine)
+let gap p = p
+
+bad_digit : Parsed (Measurements "1x\n2!") -> Parsed (Err (BadDigit 'x'))
+let bad_digit p = p
+
+// only ASCII digits and line feeds: a full-width digit and a carriage return
+full_width : Parsed (Measurements "１\n") -> Parsed (Err (BadDigit '１'))
+let full_width p = p
+
+carriage_return : Parsed (Measurements "1\r\n2\n") -> Parsed (Err (BadDigit '\r'))
+let carriage_return p = p
+
+// a result for each line, against one result for all of them
+each_line : EachLine (List.Map ParseNat [['1'], [], ['2']]) -> EachLine [Ok 1, Err EmptyLine, Ok 2]
+let each_line e = e
+
+// no measurement has another three places before it
+too_short : Counted (WindowIncreases [1, 2, 3]) -> Counted 0
+let too_short c = c
+
+// equal window sums are no increase, a larger one is
+equal_windows : Counted (WindowIncreases [4, 7, 8, 4]) -> Counted 0
+let equal_windows c = c
+
+larger_window : Counted (WindowIncreases [4, 7, 8, 5]) -> Counted 1
+let larger_window c = c
+
+main : Unit ->{Host.Console} Unit
+let main () =
+  Platform.stdout_line
+    (parsed_text (measurements (Parsed "measurements: 199 200 208 210 200 207 240 269 260 263")))
+  Platform.stdout_line (answer_text (part_one (Answer "part one: 7")))
+  Platform.stdout_line (answer_text (part_two (Answer "part two: 5")))

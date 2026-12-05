@@ -1,0 +1,103 @@
+/// Sonar Sweep at the type level: a report is a symbol, its lines are
+/// depth measurements, and the two answers count the measurements that are
+/// larger than the one one place, or three places, before them.
+module App.Sonar exposing (
+  ParseError(..),
+  SymbolChars,
+  ParseNat,
+  Lines,
+  Measurements,
+  CountAhead,
+  Increases,
+  WindowIncreases,
+)
+
+import Row exposing (Truth(..), Some, None)
+import Result exposing (Outcome(..))
+
+/// Why a line is not a measurement.
+kind ParseError = EmptyLine | BadDigit Char
+
+/// The Unicode scalars of a symbol: each call takes the rest `Uncons`
+/// gives, one scalar shorter.
+type SymbolChars : Symbol -> List Char
+type let rec SymbolChars s =
+  match Symbol.Uncons s with
+  | None -> []
+  | Some (c, rest) -> Cons c (SymbolChars rest)
+
+/// The value of an ASCII decimal digit; any other scalar, a full-width
+/// digit or a carriage return too, is none.
+type Digit : Char -> Option Nat
+type let Digit c =
+  match c with
+  | '0' -> Some 0
+  | '1' -> Some 1
+  | '2' -> Some 2
+  | '3' -> Some 3
+  | '4' -> Some 4
+  | '5' -> Some 5
+  | '6' -> Some 6
+  | '7' -> Some 7
+  | '8' -> Some 8
+  | '9' -> Some 9
+  | _ -> None
+
+type ParseFrom : Nat -> List Char -> Outcome ParseError Nat
+type let rec ParseFrom acc cs =
+  match cs with
+  | [] -> Ok acc
+  | [c, ...rest] ->
+    match Digit c with
+    | None -> Err (BadDigit c)
+    | Some d -> ParseFrom (10 * acc + d) rest
+
+/// A line of ASCII digits as its value: an empty line is `EmptyLine`, and
+/// the first other scalar is a `BadDigit`.
+type ParseNat : List Char -> Outcome ParseError Nat
+type let ParseNat cs =
+  match cs with
+  | [] -> Err EmptyLine
+  | _ -> ParseFrom 0 cs
+
+/// The segments between line feeds, `current` the one so far, reversed.
+type SplitFrom : List Char -> List Char -> List (List Char)
+type let rec SplitFrom current cs =
+  match cs with
+  | [] -> [List.Reverse current]
+  | [c, ...rest] ->
+    if c == '\n' then
+      Cons (List.Reverse current) (SplitFrom [] rest)
+    else
+      SplitFrom (Cons c current) rest
+
+/// The lines of a report: a line feed ends a line, so the one after the
+/// last line feed is no line, and an empty report has none.
+type Lines : List Char -> List (List Char)
+type let Lines cs =
+  match List.Reverse (SplitFrom [] cs) with
+  | [[], ...rest] -> List.Reverse rest
+  | lines -> List.Reverse lines
+
+/// The measurements of a report, or the first line that is not one.
+type Measurements : Symbol -> Outcome ParseError (List Nat)
+type let Measurements report = Result.Traverse ParseNat (Lines (SymbolChars report))
+
+/// How many measurements are larger than the one `k` places before them.
+type CountAhead : Nat -> List Nat -> Nat
+type let CountAhead k xs =
+  List.Length
+    (List.Filter
+      (fun up -> up)
+      (List.ZipWith (fun later -> fun earlier -> later > earlier) (List.Drop k xs) xs))
+
+/// Part one: each measurement against the one before it.
+type Increases : List Nat -> Nat
+type let Increases = CountAhead 1
+
+/// Part two: each window of three against the one before it. The two
+/// windows share their middle measurements, so the later sum is larger
+/// exactly when its last measurement is larger than the first of the
+/// earlier window, three places before it.
+type WindowIncreases : List Nat -> Nat
+type let WindowIncreases = CountAhead 3

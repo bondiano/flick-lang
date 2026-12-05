@@ -1,5 +1,5 @@
-//! The examples of type-level computation: numbers and symbols, and
-//! policies over effect rows.
+//! The examples of type-level computation: numbers and symbols, policies
+//! over effect rows, and a puzzle solved and proved by reduction.
 
 use crate::common;
 use std::fs;
@@ -92,4 +92,24 @@ fn the_type_library_example_prints_its_labels() {
 #[ignore = "needs Go"]
 fn the_type_library_example_prints_its_labels_on_go() {
     prints_expected("type-library", "go");
+}
+
+#[test]
+fn the_type_level_sonar_example_checks_proves_and_is_formatted() {
+    let dir = common::example("type-level-sonar", "examples/type-level-sonar-check");
+    success(&dir, &["check", "--warnings-as-errors"]);
+    success(&dir, &["fmt", "--check"]);
+    success(&dir, &["prove"]);
+}
+
+#[test]
+#[ignore = "needs Node and the installed runtime"]
+fn the_type_level_sonar_example_prints_its_answers() {
+    prints_expected("type-level-sonar", "js");
+}
+
+#[test]
+#[ignore = "needs Go"]
+fn the_type_level_sonar_example_prints_its_answers_on_go() {
+    prints_expected("type-level-sonar", "go");
 }
