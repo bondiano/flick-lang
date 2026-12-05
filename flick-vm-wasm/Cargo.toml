@@ -14,6 +14,11 @@ crate-type = ["cdylib", "rlib"]
 [lints]
 workspace = true
 
+[features]
+# VM plugins as JS objects over components jco transpiled; off in the
+# playground's build, which loads none
+vm-plugins = ["flick-vm/vm-plugins"]
+
 [dependencies]
 base64 = "0.22.1"
 ciborium = "0.2.2"

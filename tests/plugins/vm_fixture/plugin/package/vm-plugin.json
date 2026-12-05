@@ -1,0 +1,11 @@
+{
+  "identity": {
+    "id": "vm_fixture",
+    "version": "0.1.0"
+  },
+  "sha256": "e28064ded5938cb08babd0748b19bae08853e07e629bbdd6e5abb9060c1d58be",
+  "vm_plugin_api": {
+    "minimum": "0.1.0",
+    "maximum_exclusive": "0.2.0"
+  }
+}

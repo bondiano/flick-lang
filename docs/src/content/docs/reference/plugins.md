@@ -705,6 +705,83 @@ diagnostic with a code may be a warning or a note,
 `FLICK-P036`. Warnings about generated code are not reported, and fixes that
 would edit it are dropped.
 
+## Plugins of the VM
+
+A plugin of the VM extends `--target vm` rather than the compiler: it adds
+intrinsics, host functions and preparation passes. It is a component of the
+world `flick:vm-plugin/vm-plugin@0.1.0`
+([`flick-plugin/wit/vm/vm-plugin.wit`](https://github.com/bondiano/flick-lang/blob/main/flick-plugin/wit/vm/vm-plugin.wit)),
+which imports nothing and exports `describe`, `invoke-intrinsic`,
+`invoke-host-function`, `run-pass` and `hot-intrinsic-wasm`. A Rust crate
+builds one with the feature `vm-guest` of `flick-plugin`, as the fixture
+[`tests/plugins/vm_fixture`](https://github.com/bondiano/flick-lang/tree/main/tests/plugins/vm_fixture)
+does.
+
+A program binds its functions with `foreign`, `from "plugin:<id>"` and the
+function's name: `foreign pure` binds an intrinsic, a `foreign` without a
+mode a host function. The binding has the function's name, and its type is
+the signature the plugin declares, as the compiler shows it:
+
+```flick
+module VmFixture exposing (hot_mix, host_greet)
+
+hot_mix : Int -> Int -> Int
+foreign pure hot_mix from "plugin:vm_fixture" "hot_mix"
+  arity 2
+
+host_greet : String ->{} String
+foreign host_greet from "plugin:vm_fixture" "host_greet"
+  arity 1
+```
+
+The VM links the plugins to a program before anything runs. A binding of a
+plugin that is not loaded, of a function the plugin does not declare, or of
+another type than the plugin declares fails to link, naming the binding and
+the plugin. A `.fvm` image keeps the interfaces of exported names only, so a
+binding an image calls is exported. Values cross the boundary in the value ABI `flick.vm-plugin`
+0.1.0, a table of the form a backend's `descriptor.value-abi` has: `Unit`,
+`Bool`, the integers and floats, `String` and `Bytes`, copied in and out.
+Lists, tuples, records, variants and functions do not cross; a plugin whose
+signature names one is refused when it loads.
+
+| Tier | Intrinsics and host functions | Passes | Hot intrinsics |
+| - | - | - | - |
+| 0 | called through the component | not run: tier 0 prepares no bytecode | — |
+| 1 | called through the component | run on the prepared bytecode | — |
+| 2 | called through the component | run before regions compile | called inside a native region |
+
+A pass gets the prepared bytecode as the VM's CBOR of it and returns the
+same encoding; its form follows the VM's revision. The VM runs each pass
+twice on the same input, refuses it when the two outputs differ, and checks
+what it returns with the bytecode verifier; either refusal names the plugin
+and the pass. Passes run in the order the plugins were loaded.
+
+An intrinsic over `Int`s may also ship as a core wasm module that exports
+it, which a native region of tier 2 takes in as one of its own functions
+instead of crossing into the component. The module may define types,
+functions and exports only, so it computes and does nothing else; each call
+has a budget, and a call that spends it bails out to tier 1, which calls the
+component.
+
+A component is pinned as an official backend is: `component.wasm` beside
+`vm-plugin.json`, which records its id, version, sha256 and the range of
+`flick:vm-plugin` it speaks. `just update-component vm-fixture` rebuilds the
+fixture reproducibly, and `just check-component vm-fixture` checks that a
+rebuild gives the same bytes. The VM refuses a component whose bytes,
+identity or interface differ from its pin. Each component gets one instance
+with 64 MiB of memory, keeping its state between calls, and a budget of fuel
+for each call. Without the capability `plugins`, the sandbox loads no plugin
+and a linked program calls none.
+
+The wasm32 build of the VM takes plugins as JS objects over components jco
+transpiled (`run_image_with_plugins` of `flick-vm-wasm`, built with the
+feature `vm-plugins`; `just vm-wasm-plugins` runs the fixture through it).
+It runs tiers 0 and 1, so it runs no hot intrinsic.
+
+`flick run`, `flick test` and the REPL load no plugin of the VM yet; an
+embedder loads and links them with `flick_vm::plugins`, and tier 1 without
+them refuses a plugin's call with `FLICK-P012`.
+
 ## Commands
 
 A plugin may also add commands to `flick`, which return plans the host

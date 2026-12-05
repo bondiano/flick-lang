@@ -6,6 +6,17 @@ break programs.
 
 ## Unreleased
 
+- **Plugins of the VM.** A component of the world
+  `flick:vm-plugin/vm-plugin@0.1.0` adds intrinsics, host functions and
+  bytecode preparation passes to `--target vm`; a program binds them with
+  `foreign … from "plugin:<id>"`. The VM checks each binding's type against
+  the plugin's signature when it links them, runs a pass twice and verifies
+  what it returns, and a native region of tier 2 runs an intrinsic's core
+  wasm instead of crossing into the component. Components are pinned as
+  backend components are, the sandbox's `plugins` capability denies them,
+  and the wasm32 VM runs them through jco. `flick run` does not load them
+  yet.
+
 - **`flick upgrade`.** On macOS and Linux, installations made with `install.sh`
   can update the compiler and `flick-vm` together by running `flick upgrade`.
 

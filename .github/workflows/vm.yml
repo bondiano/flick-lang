@@ -74,6 +74,7 @@ jobs:
       - run: cargo build -p flick-vm --target wasm32-unknown-unknown
       - run: cargo build -p flick-vm --no-default-features --target wasm32-unknown-unknown
       - run: just vm-wasm
+      - run: just vm-wasm-plugins
 
   # differential check running BOTH Tier 0 and Tier 1 on the full corpus,
   # generated programs, language test suites, and examples/mtl; fails on any

@@ -18,6 +18,8 @@ use super::emit_ops_data::{
 };
 use super::emit_ops_match::{emit_dictionary, emit_match_flag, emit_method};
 use super::emit_ops_seq::{emit_seq_next, emit_seq_open};
+#[cfg(feature = "vm-plugins")]
+use super::hot::emit_call as emit_hot_call;
 use super::layout::{
     BAILOUT_CELL_IDENTITY, BAILOUT_GUARD, OBJ_BOXED_AGG, OBJ_FLAG_AGGREGATE, OBJ_VAR_CELL,
     RegionIntrinsic, SCRATCH_ARGS_ADDR, TAG_BOOL, TAG_EXTERNAL_CELL, TAG_MASK, TAG_PTR, TAG_SHIFT,
@@ -345,6 +347,14 @@ pub(crate) fn emit_op_instr(em: &mut FnEmitter<'_, '_>, pc: usize, instr: &Instr
         Instr::HostIntrinsic { dst, kind, src } => {
             emit_intrinsic_call(em, *dst, *kind, &[*src]);
         }
+        #[cfg(feature = "vm-plugins")]
+        Instr::Plugin {
+            dst,
+            plugin,
+            name,
+            args,
+            ..
+        } => emit_hot_call(em, *dst, plugin, name, args),
         _ => em.emit_bail(BAILOUT_GUARD),
     }
 }

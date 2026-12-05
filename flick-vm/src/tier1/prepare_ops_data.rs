@@ -3,9 +3,16 @@
 use flick_core::ir::Pat;
 use flick_core::ir::memory::{CellLayout, CodeId, DictionaryEntry, Local, MemorySpan, ValueRep};
 
+#[cfg(feature = "vm-plugins")]
+use flick_core::ir::ForeignMode;
+#[cfg(feature = "vm-plugins")]
+use flick_core::ir::memory::ForeignCallSpec;
+
 use super::opcode::{Instr, PrepareError};
 use super::prepare::{Lowering, Tokens};
 use super::prepare_ops::unsupported;
+#[cfg(feature = "vm-plugins")]
+use crate::plugins::plugin_of;
 
 impl Lowering<'_> {
     pub(super) fn translate_construct(
@@ -386,6 +393,26 @@ impl Lowering<'_> {
         Instr::Recovery {
             dst,
             selected: selected.map(|local| tokens.take(local)),
+        }
+    }
+
+    /// A plugin call: `foreign pure` binds an intrinsic, any other mode a
+    /// host function.
+    #[cfg(feature = "vm-plugins")]
+    pub(super) fn translate_plugin_call(
+        spec: &ForeignCallSpec,
+        args: &[Local],
+        dst: usize,
+        tokens: &mut Tokens,
+    ) -> Instr {
+        Instr::Plugin {
+            dst,
+            plugin: plugin_of(spec.from.as_deref())
+                .unwrap_or_default()
+                .to_owned(),
+            name: spec.name.clone(),
+            intrinsic: spec.mode == ForeignMode::Pure,
+            args: tokens.take_all(args),
         }
     }
 }

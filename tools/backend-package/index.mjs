@@ -7,34 +7,40 @@ import { fileURLToPath } from "node:url";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const [mode, backend] = process.argv.slice(2);
-assert.ok(["check", "update"].includes(mode) && /^[a-z]+$/.test(backend ?? ""), "usage: backend-package check|update <backend>");
+assert.ok(["check", "update"].includes(mode) && /^[a-z]+(-[a-z]+)*$/.test(backend ?? ""), "usage: backend-package check|update <name>");
 const built = readFileSync(join(root, `target/backends/${backend}.wasm`));
 assert.ok(built.subarray(0, 8).equals(Buffer.from([0, 97, 115, 109, 13, 0, 1, 0])), "a validated component is required");
-const directory = join(root, `backends/${backend}/package`);
-const version = /^version = "([^"]+)"/m.exec(readFileSync(join(root, `backends/${backend}/Cargo.toml`), "utf8"))?.[1];
-assert.ok(version, `backends/${backend}/Cargo.toml must name a version`);
-const id = `flick/${backend}`;
-// what the descriptor accepts, from `[package.metadata.flick]` of the backend
-const cargo = readFileSync(join(root, `backends/${backend}/Cargo.toml`), "utf8");
+// a VM plugin is pinned beside its crate as a backend is, by `vm-plugin.json`
+const vmPlugins = { "vm-fixture": { crate: "tests/plugins/vm_fixture/plugin", id: "vm_fixture" } };
+const vmPlugin = vmPlugins[backend];
+const crate = vmPlugin?.crate ?? `backends/${backend}`;
+const pinFile = vmPlugin ? "vm-plugin.json" : "backend.json";
+const directory = join(root, `${crate}/package`);
+const version = /^version = "([^"]+)"/m.exec(readFileSync(join(root, `${crate}/Cargo.toml`), "utf8"))?.[1];
+assert.ok(version, `${crate}/Cargo.toml must name a version`);
+const id = vmPlugin?.id ?? `flick/${backend}`;
+// what the component accepts, from `[package.metadata.flick]` of its crate
+const cargo = readFileSync(join(root, `${crate}/Cargo.toml`), "utf8");
 const range = (key) => {
   const found = new RegExp(`^${key} = \\{ minimum = "([^"]+)", maximum-exclusive = "([^"]+)" \\}`, "m").exec(cargo);
-  assert.ok(found, `backends/${backend}/Cargo.toml must name ${key} in [package.metadata.flick]`);
+  assert.ok(found, `${crate}/Cargo.toml must name ${key} in [package.metadata.flick]`);
   return { minimum: found[1], maximum_exclusive: found[2] };
 };
 const manifest = {
   identity: { id, version },
   sha256: createHash("sha256").update(built).digest("hex"),
-  backend_api: range("backend-api"),
-  ir: range("ir"),
+  ...(vmPlugin
+    ? { vm_plugin_api: range("vm-plugin-api") }
+    : { backend_api: range("backend-api"), ir: range("ir") }),
 };
 if (mode === "update") {
   mkdirSync(directory, { recursive: true });
   writeFileSync(join(directory, "component.wasm"), built);
-  writeFileSync(join(directory, "backend.json"), `${JSON.stringify(manifest, null, 2)}\n`);
+  writeFileSync(join(directory, pinFile), `${JSON.stringify(manifest, null, 2)}\n`);
 } else {
   const distributed = readFileSync(join(directory, "component.wasm"));
   const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");
   assert.ok(distributed.equals(built), `the distributed component must match the pinned Rust/WIT sources; run just update-component ${backend} (distributed ${distributed.length} bytes #${digest(distributed)}, rebuilt ${built.length} bytes #${manifest.sha256})`);
-  assert.deepEqual(JSON.parse(readFileSync(join(directory, "backend.json"), "utf8")), manifest, "the distributed backend pin must match its exact bytes");
+  assert.deepEqual(JSON.parse(readFileSync(join(directory, pinFile), "utf8")), manifest, "the distributed pin must match its exact bytes");
 }
 console.log(`${id}@${version}#${manifest.sha256}: ${mode}`);

@@ -158,6 +158,8 @@ pub enum Error {
     },
     /// Bytecode or image verification failed before execution.
     VerificationFailed(String),
+    /// A call into a VM plugin failed; the message names the plugin.
+    Plugin(String),
 }
 
 impl Error {
@@ -362,6 +364,7 @@ impl Error {
                 binding,
             } => write!(f, "capability `{capability}` denied for `{binding}`"),
             Self::VerificationFailed(msg) => write!(f, "VM verification failed: {msg}"),
+            Self::Plugin(msg) => write!(f, "VM plugin {msg}"),
             _ => unreachable!("static error formatted earlier"),
         }
     }
