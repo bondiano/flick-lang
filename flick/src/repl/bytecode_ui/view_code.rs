@@ -4,16 +4,16 @@ use std::fmt::Write as _;
 
 use flick_vm::tier1::DisasmFunction;
 use ratatui::Frame;
-use ratatui::layout::{Constraint, Layout, Margin, Rect};
-use ratatui::style::{Modifier, Style};
+use ratatui::layout::{Constraint, Layout, Rect};
+use ratatui::style::Style;
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Scrollbar, ScrollbarOrientation, ScrollbarState};
 
 use super::instruction::instruction_line;
 use super::model::{Focus, Model};
 use super::mouse::{Action, MouseMap, Pane, visible_offset};
-use super::view::{Areas, Palette, clean, draw_rows, highlight, pane, select};
+use super::view::{Areas, draw_rows};
 use super::view_detail::details;
+use crate::repl::tui::kit::{Palette, clean, highlight, pane, scrollbar, select};
 
 /// Narrower than this, one pane shows at a time.
 pub(super) const FUNCTION_SPLIT: u16 = 84;
@@ -198,32 +198,6 @@ fn instructions(
     );
     highlight(frame, areas.selected, palette);
     scrollbar(frame, area, (len, top, body.height), palette);
-}
-
-/// A thumb on the right border of a pane whose `len` rows overflow `shown`.
-fn scrollbar(
-    frame: &mut Frame<'_>,
-    pane: Rect,
-    (len, top, shown): (usize, usize, u16),
-    palette: Palette,
-) {
-    let shown = usize::from(shown);
-    if len <= shown {
-        return;
-    }
-    let mut state = ScrollbarState::new(len.saturating_sub(shown))
-        .viewport_content_length(shown)
-        .position(top);
-    frame.render_stateful_widget(
-        Scrollbar::new(ScrollbarOrientation::VerticalRight)
-            .begin_symbol(None)
-            .end_symbol(None)
-            .track_symbol(None)
-            .thumb_symbol("┃")
-            .thumb_style(palette.violet.remove_modifier(Modifier::DIM)),
-        pane.inner(Margin::new(0, 1)),
-        &mut state,
-    );
 }
 
 fn function_metadata(function: &DisasmFunction) -> String {

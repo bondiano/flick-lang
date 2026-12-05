@@ -1,11 +1,8 @@
 //! Mouse reporting and the clickable regions from the current bytecode frame.
 
-use std::{io, ops::Range};
+use std::ops::Range;
 
-use crossterm::event::{
-    DisableMouseCapture, EnableMouseCapture, MouseButton, MouseEvent, MouseEventKind,
-};
-use crossterm::execute;
+use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
 use ratatui::layout::{Position, Rect};
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
@@ -108,32 +105,4 @@ pub(super) fn visible_offset(line: &Line<'_>, column: u16) -> usize {
         offset = next;
     }
     offset
-}
-
-pub(super) fn with_capture<T>(run: impl FnOnce() -> io::Result<T>) -> io::Result<T> {
-    let mut guard = Capture { active: true };
-    execute!(io::stdout(), EnableMouseCapture)?;
-    let result = run();
-    let restored = guard.restore();
-    result.and_then(|value| restored.map(|()| value))
-}
-
-struct Capture {
-    active: bool,
-}
-
-impl Capture {
-    fn restore(&mut self) -> io::Result<()> {
-        execute!(io::stdout(), DisableMouseCapture)?;
-        self.active = false;
-        Ok(())
-    }
-}
-
-impl Drop for Capture {
-    fn drop(&mut self) {
-        if self.active {
-            let _ = self.restore();
-        }
-    }
 }

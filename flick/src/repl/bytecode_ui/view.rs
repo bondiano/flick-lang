@@ -1,80 +1,18 @@
 //! The bytecode inspector's frame: a function of the model alone, which
 //! also records where the mouse can act and where transitions play.
 
-use flick_vm::tier1::DisasmInstr;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
-use ratatui::style::{Color, Modifier, Style};
+use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, Padding, Paragraph};
+use ratatui::widgets::Paragraph;
 
 use super::model::{Focus, Mode, Model, Pool, Target};
 use super::mouse::{Action, MouseMap, Pane};
 use super::view_code::{FUNCTION_SPLIT, code};
 use super::view_metrics::metrics;
+use crate::repl::tui::kit::{Palette, chips, clean, header, highlight, pane, select};
 use crate::repl::view::ViewScope;
-
-pub(super) const AMBER: Color = Color::Rgb(255, 194, 14);
-const VIOLET: Color = Color::Rgb(183, 165, 255);
-const COBALT: Color = Color::Rgb(91, 157, 255);
-const GREEN: Color = Color::Rgb(53, 201, 134);
-const ROSE: Color = Color::Rgb(255, 121, 168);
-// a selected row brings its own background and text, readable on light and dark themes
-const SELECTED_BG: Color = Color::Rgb(58, 50, 96);
-const SELECTED_FG: Color = Color::Rgb(242, 238, 255);
-
-#[derive(Clone, Copy)]
-pub(super) struct Palette {
-    pub(super) violet: Style,
-    pub(super) amber: Style,
-    pub(super) cobalt: Style,
-    pub(super) green: Style,
-    pub(super) rose: Style,
-    pub(super) dim: Style,
-    selected: Style,
-    /// What a selected row's cells beyond its text get.
-    row: Style,
-}
-
-impl Palette {
-    pub(super) fn new(color: bool) -> Self {
-        let bold = Style::default().add_modifier(Modifier::BOLD);
-        let shade = |color_of| if color { bold.fg(color_of) } else { bold };
-        Self {
-            violet: shade(VIOLET),
-            amber: shade(AMBER),
-            cobalt: shade(COBALT),
-            green: shade(GREEN),
-            rose: shade(ROSE),
-            dim: Style::default().add_modifier(Modifier::DIM),
-            selected: if color {
-                Style::default().bg(SELECTED_BG).fg(SELECTED_FG)
-            } else {
-                Style::default().add_modifier(Modifier::REVERSED)
-            },
-            row: if color {
-                Style::default().bg(SELECTED_BG)
-            } else {
-                Style::default().add_modifier(Modifier::REVERSED)
-            },
-        }
-    }
-
-    /// Fused instructions, then reuse, then control transfer and effects stand out.
-    pub(super) fn opcode(self, instr: &DisasmInstr) -> Style {
-        if instr.fused.is_some() {
-            self.violet
-        } else if instr.perceus == Some("reuse") {
-            self.green
-        } else {
-            match instr.family {
-                "ctrl" | "call" => self.cobalt,
-                "eff" => self.rose,
-                _ => Style::default(),
-            }
-        }
-    }
-}
 
 /// Where the last frame put what transitions animate.
 #[derive(Debug, Clone, Copy, Default)]
@@ -147,30 +85,6 @@ fn header_line(
     palette: Palette,
     mouse: &mut MouseMap,
 ) {
-    let mut spans = vec![Span::styled("◆ Bytecode", palette.violet), Span::raw("  ")];
-    let width = |spans: &[Span<'_>]| spans.iter().map(Span::width).sum::<usize>();
-    if area.width >= 72 {
-        for (idx, mode) in Mode::ALL.into_iter().enumerate() {
-            if idx > 0 {
-                spans.push(Span::styled(" │ ", palette.dim));
-            }
-            let start = width(&spans);
-            mouse.text(
-                area,
-                start..start + mode.label().len(),
-                0,
-                Action::Mode(mode),
-            );
-            let style = if mode == model.mode {
-                palette.amber.add_modifier(Modifier::UNDERLINED)
-            } else {
-                palette.dim
-            };
-            spans.push(Span::styled(mode.label(), style));
-        }
-    } else {
-        spans.push(Span::styled(model.mode.label(), palette.amber));
-    }
     let profile = if model.view.release {
         "Release"
     } else {
@@ -191,10 +105,19 @@ fn header_line(
             Span::styled("Task", palette.cobalt),
         ]);
     }
-    let room = usize::from(area.width).saturating_sub(width(&spans));
-    frame.render_widget(Line::from(spans), area);
-    if width(&chips) + 2 <= room {
-        frame.render_widget(Line::from(chips).right_aligned(), area);
+    let labels = Mode::ALL.map(Mode::label);
+    let active = Mode::ALL.iter().position(|&mode| mode == model.mode);
+    let tabs = header(
+        frame,
+        area,
+        "Bytecode",
+        &labels,
+        active.unwrap_or_default(),
+        chips,
+        palette,
+    );
+    for (columns, mode) in tabs.into_iter().zip(Mode::ALL) {
+        mouse.text(area, columns, 0, Action::Mode(mode));
     }
 }
 
@@ -240,29 +163,6 @@ fn summary_lines(
         ]),
         area,
     );
-}
-
-/// A rounded pane, bright when it has focus; gives the area inside it.
-pub(super) fn pane(
-    frame: &mut Frame<'_>,
-    area: Rect,
-    title: &str,
-    active: bool,
-    palette: Palette,
-) -> Rect {
-    let (border, title_style) = if active {
-        (palette.violet, palette.violet)
-    } else {
-        (palette.dim, Style::default())
-    };
-    let block = Block::bordered()
-        .border_type(BorderType::Rounded)
-        .border_style(border)
-        .padding(Padding::horizontal(1))
-        .title(Line::styled(format!(" {title} "), title_style));
-    let body = block.inner(area);
-    frame.render_widget(block, area);
-    body
 }
 
 fn pools(frame: &mut Frame<'_>, area: Rect, model: &mut Model<'_>, palette: Palette) {
@@ -442,45 +342,4 @@ fn footer_lines(
         ],
     };
     frame.render_widget(Paragraph::new(lines), area);
-}
-
-/// Key hints `key label` separated by two spaces: the key bright, the label dim.
-fn chips(text: &str, palette: Palette) -> Vec<Span<'static>> {
-    let mut spans = Vec::new();
-    for (idx, hint) in text.split("  ").filter(|hint| !hint.is_empty()).enumerate() {
-        if idx > 0 {
-            spans.push(Span::raw("  "));
-        }
-        let (key, label) = hint.split_once(' ').unwrap_or((hint, ""));
-        spans.push(Span::styled(key.to_owned(), palette.amber));
-        if !label.is_empty() {
-            spans.push(Span::styled(format!(" {label}"), palette.dim));
-        }
-    }
-    spans
-}
-
-/// Carries a selected row's background across the whole pane.
-pub(super) fn highlight(frame: &mut Frame<'_>, row: Option<Rect>, palette: Palette) {
-    if let Some(row) = row {
-        frame.buffer_mut().set_style(row, palette.row);
-    }
-}
-
-pub(super) fn select(line: Line<'_>, active: bool, palette: Palette) -> Line<'_> {
-    if active {
-        line.style(palette.selected)
-    } else {
-        line
-    }
-}
-
-pub(super) fn clean(text: &str) -> String {
-    text.chars()
-        .map(|ch| match ch {
-            '\t' | '\r' | '\n' => ' ',
-            ch if ch.is_control() => '�',
-            ch => ch,
-        })
-        .collect()
 }

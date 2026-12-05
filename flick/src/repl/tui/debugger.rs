@@ -7,9 +7,10 @@ use flick_vm::debug::DebugValue;
 use flick_vm::session::DebugSnapshot;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
-use ratatui::text::{Line, Text};
+use ratatui::text::{Line, Span, Text};
+use ratatui::widgets::Paragraph;
 
-use super::layout::{self, Palette};
+use super::kit::{self, Palette, chips, header};
 use super::{Scroll, response_text, scroll_delta};
 use crate::repl::engine::{EngineResponse, ReplEngine};
 
@@ -59,7 +60,7 @@ impl Debugger {
             return Err("the VM could not pause before its first instruction".to_owned());
         };
         let mut debugger = Self {
-            expr: layout::terminal_text(expr),
+            expr: kit::terminal_text(expr),
             snapshot,
             outcome: None,
             running: false,
@@ -180,7 +181,7 @@ impl Debugger {
         } else {
             "Tab focus  ↑↓ scroll  PgUp/PgDn  q return to REPL"
         };
-        let area = layout::screen(frame, "Debugger", &status, controls, palette);
+        let area = screen(frame, &status, controls, palette);
         let [expression, panels] =
             Layout::vertical([Constraint::Length(1), Constraint::Min(0)]).areas(area);
         frame.render_widget(
@@ -249,15 +250,8 @@ impl Debugger {
         } else {
             title.to_owned()
         };
-        layout::panel(
-            frame,
-            area,
-            &title,
-            text,
-            scroll,
-            self.focus == pane,
-            palette,
-        );
+        let inner = kit::pane(frame, area, &title, self.focus == pane, palette);
+        frame.render_widget(Paragraph::new(text).scroll(scroll), inner);
     }
 
     fn instructions(&self, palette: Palette) -> Text<'static> {
@@ -272,10 +266,9 @@ impl Debugger {
                 .iter()
                 .map(|(pc, op)| {
                     let prefix = if Some(*pc) == current_pc { '▶' } else { ' ' };
-                    let line =
-                        Line::raw(format!("{prefix} {pc:04}  {}", layout::terminal_text(op)));
+                    let line = Line::raw(format!("{prefix} {pc:04}  {}", kit::terminal_text(op)));
                     if Some(*pc) == current_pc {
-                        line.style(palette.accent())
+                        line.style(palette.amber)
                     } else {
                         line
                     }
@@ -299,11 +292,11 @@ impl Debugger {
                     let mark = if selected { '▶' } else { ' ' };
                     let line = Line::raw(format!(
                         "{mark} {idx:>2} {} @{pc:04}",
-                        layout::terminal_text(&frame.function),
+                        kit::terminal_text(&frame.function),
                         pc = frame.next_pc
                     ));
                     if selected {
-                        line.style(palette.accent())
+                        line.style(palette.amber)
                     } else {
                         line
                     }
@@ -325,17 +318,17 @@ impl Debugger {
         }
         let values = values
             .iter()
-            .map(|value| Line::raw(layout::terminal_text(value)));
+            .map(|value| Line::raw(kit::terminal_text(value)));
         let registers =
             self.snapshot.registers.iter().map(|(slot, value)| {
-                Line::raw(format!("r{slot:<4} {}", layout::terminal_text(value)))
+                Line::raw(format!("r{slot:<4} {}", kit::terminal_text(value)))
             });
         Text::from(values.chain(registers).collect::<Vec<_>>())
     }
 
     fn output(&self) -> String {
         if let Some((output, _)) = &self.outcome {
-            return layout::terminal_text(output);
+            return kit::terminal_text(output);
         }
         let output = match (
             self.snapshot.stdout.is_empty(),
@@ -349,8 +342,23 @@ impl Debugger {
                 self.snapshot.stdout, self.snapshot.stderr
             ),
         };
-        layout::terminal_text(&output)
+        kit::terminal_text(&output)
     }
+}
+
+/// The header with the debugger's status, the key chips below, and the
+/// area between them.
+fn screen(frame: &mut Frame<'_>, status: &str, controls: &str, palette: Palette) -> Rect {
+    let [top, body, bottom] = Layout::vertical([
+        Constraint::Length(1),
+        Constraint::Min(0),
+        Constraint::Length(1),
+    ])
+    .areas(frame.area());
+    let status = vec![Span::styled(kit::terminal_text(status), palette.amber)];
+    header(frame, top, "Debugger", &[], 0, status, palette);
+    frame.render_widget(Line::from(chips(controls, palette)), bottom);
+    body
 }
 
 fn next_pane(pane: Pane, key: KeyCode) -> Pane {

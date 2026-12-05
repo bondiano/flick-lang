@@ -8,7 +8,7 @@ use ratatui::widgets::{Paragraph, Wrap};
 
 use super::instruction::operands;
 use super::model::{Model, Target};
-use super::view::{Palette, pane};
+use crate::repl::tui::kit::{Palette, pane};
 
 /// What the instructions of a VM family do.
 fn family(name: &str) -> &'static str {
