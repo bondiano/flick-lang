@@ -1,0 +1,18 @@
+/// The two answers of the example report, proved by reduction: each side of
+/// `same_type` is computed from the report, the other is the literal the
+/// puzzle gives.
+module App.Answers exposing (..)
+
+import Result exposing (Outcome(..))
+import App.Sonar exposing (ParseError(..), Measurements, Increases, WindowIncreases)
+
+type Report : Symbol
+type let Report = "199\n200\n208\n210\n200\n207\n240\n269\n260\n263\n"
+
+type Answer (r : Outcome ParseError Nat) = Answer
+
+proof part_one
+where same_type (Answer (Result.Map Increases (Measurements Report))) (Answer (Ok 7)) = refl
+
+proof part_two
+where same_type (Answer (Result.Map WindowIncreases (Measurements Report))) (Answer (Ok 5)) = refl
