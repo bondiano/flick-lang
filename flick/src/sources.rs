@@ -17,14 +17,13 @@ use flick_core::project::config::BackendEnvironment;
 #[cfg(feature = "wasm-backends")]
 use flick_core::project::target::Wanted;
 use flick_core::project::{self, BackendTags, Host, Project, is_companion};
-#[cfg(feature = "wasm-backends")]
 use flick_core::project::{Compilation, ResolvedEnvironment};
 use flick_core::source::{FileId, SourceMap};
 
 #[cfg(feature = "wasm-backends")]
 use crate::backends;
 use crate::backends::options;
-use crate::{fetch, plugins};
+use crate::{fetch, plugins, vm};
 
 mod snapshot;
 
@@ -199,7 +198,6 @@ impl Host for FsHost {
         self.load_backends
     }
 
-    #[cfg(feature = "wasm-backends")]
     fn check_target(
         &self,
         project: &Project,
@@ -208,17 +206,22 @@ impl Host for FsHost {
         environment: &ResolvedEnvironment,
         stages_by_class: bool,
     ) -> Vec<Diagnostic> {
+        if environment.backend_id == options::OFFICIAL_VM {
+            return vm::check::check_target(compilation);
+        }
+        #[cfg(feature = "wasm-backends")]
         if self.load_backends {
-            backends::check_target_for_project(
+            return backends::check_target_for_project(
                 project,
                 compilation,
                 sources,
                 environment,
                 stages_by_class,
-            )
-        } else {
-            Vec::new()
+            );
         }
+        #[cfg(not(feature = "wasm-backends"))]
+        let _ = (project, sources, stages_by_class);
+        Vec::new()
     }
 }
 

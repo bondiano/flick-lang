@@ -71,8 +71,14 @@ pub enum HostServiceIntrinsic {
     ProcessOutputLines,
 
     // Native HTTP server & router (`packages/http/src/Http/{Server,Router}.fl`)
+    /// Listens with the serve options, the handler and the callback a
+    /// request runs; answers the server handle, host and port.
     HttpBind,
+    /// Stops a server: `false` while requests the VM took still run within
+    /// the grace period, `true` once its sockets and threads are gone.
     HttpClose,
+    /// The next request a worker handed to the VM, if any; `None` once the
+    /// server is gone.
     HttpAccept,
     HttpRespond,
     HttpRouteMatch,

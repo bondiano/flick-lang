@@ -96,7 +96,7 @@ pub(super) fn run_clean_env(
     unreachable!("retry loop returns or panics")
 }
 
-fn copy_dir_filtered(from: &Path, to: &Path) {
+pub(super) fn copy_dir_filtered(from: &Path, to: &Path) {
     fs::create_dir_all(to).expect("create target dir");
     for entry in fs::read_dir(from).expect("read source dir") {
         let entry = entry.expect("dir entry");

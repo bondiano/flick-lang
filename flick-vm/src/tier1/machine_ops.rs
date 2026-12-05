@@ -7,6 +7,8 @@ use std::collections::BTreeSet;
 use std::mem;
 
 use flick_core::ir::Lit;
+#[cfg(all(feature = "http", not(target_arch = "wasm32")))]
+use flick_core::ir::memory::HostServiceIntrinsic;
 
 use crate::stdlib::{self, FuelCounter, HostContext};
 use crate::tier0::{Data, Error, HostMode, Value, VarHandle, patterns};
@@ -141,6 +143,10 @@ impl Machine<'_, '_> {
             }
             Instr::HostService { dst, op, args } => {
                 self.stage_slots(args)?;
+                #[cfg(all(feature = "http", not(target_arch = "wasm32")))]
+                if *op == HostServiceIntrinsic::HttpBind {
+                    self.offer_http_callbacks();
+                }
                 let mut hooks = HostContext::new(&mut self.fuel, self.host_mode, &mut self.stdout)
                     .with_stderr(&mut self.stderr)
                     .with_program_args(&self.program_args)
