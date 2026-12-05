@@ -33,6 +33,8 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: just language-vm
       - run: just vm-cases
+      # VM plugins: the pinned fixture on every tier, link, pass and sandbox checks
+      - run: cargo test -p flick-vm --features vm-plugins --lib --test vm_plugins
 
   # wasm32 VM build, dependency gate, gzipped size budget, and Node corpus + cooperative stepping harness
   vm-wasm:
