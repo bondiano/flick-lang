@@ -221,13 +221,7 @@ impl AcceptedMeta {
         };
         let type_descriptor =
             display_ty.map(|ty| type_descriptor_json(ty, accepted.err_type.as_ref(), &type_ctx));
-        let own_value_entries = accepted
-            .phrase
-            .names
-            .iter()
-            .filter(|e| e.entity.module == module && e.entity.namespace == Namespace::Value)
-            .map(|e| MemoryName::new(&module, &e.entity.name))
-            .collect();
+        let own_value_entries = accepted.phrase.value_globals();
         let let_bang_binder_types = accepted.let_bang.as_ref().map_or_default(|plan| {
             plan.binders
                 .iter()

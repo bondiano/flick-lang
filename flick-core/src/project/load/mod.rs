@@ -149,6 +149,8 @@ struct Output {
 struct Loader<'a> {
     expression_serial: usize,
     expressions_active: BTreeSet<String>,
+    /// Module expressions that failed and were already reported.
+    expressions_failed: BTreeSet<String>,
     host: &'a dyn Host,
     sources: &'a mut SourceMap,
     project: Option<&'a Project>,
@@ -308,6 +310,7 @@ fn run_in(
     let mut loader = Loader {
         expression_serial: 0,
         expressions_active: BTreeSet::new(),
+        expressions_failed: BTreeSet::new(),
         host,
         sources,
         project,

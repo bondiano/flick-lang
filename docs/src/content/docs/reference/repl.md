@@ -51,6 +51,13 @@ Each submitted phrase is compiled incrementally as its own virtual module
   `service`, `type error`) enter session scope without producing a printed
   value. Re-declaring a name shadows the previous binding in later phrases while
   existing closures keep referencing the earlier definition.
+- **Modules** a phrase declares stay in scope under their own names: a
+  functor application (`module Wrapped = Make(Prelude)`), a module alias
+  (`module L = List`) and a parameterized module
+  (`module Make(K : Identity) : Wrapper =` with its members indented below).
+  Declaring the name again replaces the module in later phrases. An inline
+  module (`module Inner exposing (x) =`) is private to its source file, and
+  each phrase is a file of its own, so only its phrase can use it.
 - **Typed holes (`_`)** report `FLICK-T024` with the inferred hole type and
   type-directed candidate fits in scope.
 - **Errors and `:fix` / `:fix!`**: diagnostics map directly to `<repl:N>` line

@@ -1,0 +1,7 @@
+module App.Main exposing (answer)
+
+module Wrapped = Make(Prelude)
+//               ^^^^ FLICK-R003 unknown module `Make`
+
+answer : Int
+let answer = 1

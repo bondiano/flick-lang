@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
-use flick_core::iface::{Export, Interface, Namespace};
+use flick_core::iface::{Export, Interface};
 use flick_core::ir::memory::Name as MemoryName;
 use flick_core::project::Compilation;
 use flick_core::repl::{Accepted, LetBang, PrintableValue, SessionPhraseKind, TypePrintContext};
@@ -46,13 +46,7 @@ impl VmPhrasePlan {
         let let_bang_binders = accepted.let_bang.as_ref().map_or_else(Vec::new, |plan| {
             let_bang_binders_from_accepted(&accepted, &plan.binders)
         });
-        let decl_entries = accepted
-            .phrase
-            .names
-            .iter()
-            .filter(|e| e.entity.module == module && e.entity.namespace == Namespace::Value)
-            .map(|e| MemoryName::new(&module, &e.entity.name))
-            .collect();
+        let decl_entries = accepted.phrase.value_globals();
         let phrase_names = accepted.phrase.names.clone();
         let phrase_iface = accepted.phrase.interface.clone();
         let type_ctx = accepted.type_print_context();

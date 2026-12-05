@@ -14,6 +14,8 @@ mod js_emit;
 mod measure_tests;
 #[cfg(test)]
 mod persistent_spread_tests;
+#[cfg(test)]
+mod phrase_kinds_tests;
 mod queries;
 mod session_state;
 #[cfg(test)]
