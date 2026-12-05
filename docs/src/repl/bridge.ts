@@ -915,6 +915,7 @@ export const switchEngine = async (
   readonly replayed: number;
   readonly restored: ReadonlyArray<string>;
   readonly lost: ReadonlyArray<string>;
+  readonly breakpoints: boolean;
 }> => {
   const backend: ReplBackend = target === "js" ? "js" : "vm";
   const report = await getHost().switchBackend(backend);
@@ -923,6 +924,7 @@ export const switchEngine = async (
     replayed: report.replayedDeclarations,
     restored: report.restoredLetBang,
     lost: report.lostLetBang,
+    breakpoints: report.inactiveBreakpoints ?? false,
   };
 };
 

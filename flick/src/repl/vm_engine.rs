@@ -24,7 +24,7 @@ use super::engine::{
 use super::output::DEFAULT_MAX_VALUE_BYTES;
 use super::recovery::CommittedPhrase;
 use super::view::{CodeViewKind, CodeViewOptions, render_code_view};
-use super::vm_breakpoints::ReplDebugger;
+use super::vm_breakpoints::{PAUSED, ReplDebugger};
 use super::vm_engine_compare::VmPhrasePlan;
 use super::vm_errors;
 use super::vm_project::VmProjectState;
@@ -85,7 +85,7 @@ impl VmReplEngine {
 impl ReplEngine for VmReplEngine {
     fn eval(&mut self, input: &str, interrupt: Arc<AtomicBool>) -> EngineResponse {
         if self.debugger.paused.is_some() {
-            return self.eval_in_frame(input);
+            return self.eval_in_frame(input, interrupt);
         }
         self.last_printable = None;
         self.last_committed = None;
@@ -134,14 +134,23 @@ impl ReplEngine for VmReplEngine {
     }
 
     fn handle(&mut self, expr: &str, interrupt: Arc<AtomicBool>) -> EngineResponse {
+        if let Some(refused) = self.refuse_while_paused() {
+            return refused;
+        }
         self.install_handle(expr, interrupt)
     }
 
     fn provide(&mut self, expr: &str, interrupt: Arc<AtomicBool>) -> EngineResponse {
+        if let Some(refused) = self.refuse_while_paused() {
+            return refused;
+        }
         self.install_provide(expr, interrupt)
     }
 
     fn spawn_bg(&mut self, expr: &str) -> EngineResponse {
+        if let Some(refused) = self.refuse_while_paused() {
+            return refused;
+        }
         let accepted = match self.session.enter_bg(expr) {
             Ok(accepted) => accepted,
             Err(diagnostics) => {
@@ -366,10 +375,19 @@ impl ReplEngine for VmReplEngine {
     }
 
     fn load_file(&mut self, path: &str) -> EngineResponse {
+        if let Some(refused) = self.refuse_while_paused() {
+            return refused;
+        }
         self.load_file_impl(path)
     }
 
     fn reload(&mut self, mode: ReloadMode) -> ReloadOutcome {
+        if self.debugger.paused.is_some() {
+            return ReloadOutcome::Error {
+                message: PAUSED.to_owned(),
+                already_reported: false,
+            };
+        }
         let outcome = self.reload_impl(mode);
         self.rearm_after_reload(outcome)
     }
@@ -387,10 +405,16 @@ impl ReplEngine for VmReplEngine {
     }
 
     fn redef(&mut self, decl: &str) -> EngineResponse {
+        if let Some(refused) = self.refuse_while_paused() {
+            return refused;
+        }
         self.redef_impl(decl)
     }
 
     fn migrate(&mut self, cell: &str, expr: &str) -> EngineResponse {
+        if let Some(refused) = self.refuse_while_paused() {
+            return refused;
+        }
         self.migrate_impl(cell, expr)
     }
 
@@ -424,14 +448,23 @@ impl ReplEngine for VmReplEngine {
     }
 
     fn measure_time(&mut self, args: &str, interrupt: Arc<AtomicBool>) -> EngineResponse {
+        if let Some(refused) = self.refuse_while_paused() {
+            return refused;
+        }
         self.vm_measure_time(args, &interrupt)
     }
 
     fn measure_alloc(&mut self, args: &str, interrupt: Arc<AtomicBool>) -> EngineResponse {
+        if let Some(refused) = self.refuse_while_paused() {
+            return refused;
+        }
         self.vm_measure_alloc(args, interrupt)
     }
 
     fn measure_profile(&mut self, args: &str, interrupt: Arc<AtomicBool>) -> EngineResponse {
+        if let Some(refused) = self.refuse_while_paused() {
+            return refused;
+        }
         self.vm_measure_profile(args, interrupt)
     }
 
@@ -444,10 +477,16 @@ impl ReplEngine for VmReplEngine {
     }
 
     fn save_image(&mut self, path: &Path) -> EngineResponse {
+        if let Some(refused) = self.refuse_while_paused() {
+            return refused;
+        }
         self.vm_save_image(path)
     }
 
     fn load_image(&mut self, path: &Path) -> EngineResponse {
+        if let Some(refused) = self.refuse_while_paused() {
+            return refused;
+        }
         self.vm_load_image(path)
     }
 

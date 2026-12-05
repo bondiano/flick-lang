@@ -63,7 +63,9 @@ pub fn stop_report(
         StopReason::Failure { defect: false } => format!("stopped on a raised error in {at}"),
         StopReason::Failure { defect: true } => format!("stopped on a defect in {at}"),
     }];
-    if let Some(value) = &snapshot.returned {
+    // A value is returned only by the step out the stop ends; a breakpoint
+    // or failure that stops it first shows none.
+    if let (StopReason::Step, Some(value)) = (stop, &snapshot.returned) {
         lines.push(match result_ty {
             Some(ty) => format!("returned {value} : {}", show_type(ty)),
             None => format!("returned {value}"),
@@ -136,16 +138,17 @@ fn is_identifier(name: &str) -> bool {
 
 /// A phrase at a stop as the function a REPL checks: its parameter is the
 /// frame's values, read-only, which the VM applies it to copies of. Returns
-/// the source and the names of the values, in order. The parameter is
-/// annotated when every value's type is known, and inferred otherwise.
+/// the source and the names of the values, in order. With `annotate`, the
+/// parameter is annotated when every value's type is known; otherwise its
+/// types are inferred.
 #[must_use]
-pub fn frame_function(frame: &DebugFrame, input: &str) -> (String, Vec<String>) {
+pub fn frame_function(frame: &DebugFrame, input: &str, annotate: bool) -> (String, Vec<String>) {
     let values: Vec<_> = (frame.locals.iter())
         .filter(|v| is_identifier(&v.name))
         .collect();
     let names: Vec<String> = values.iter().map(|v| v.name.clone()).collect();
     let types: Option<Vec<String>> = (values.iter())
-        .map(|v| v.ty.as_deref().map(show_type))
+        .map(|v| v.ty.as_deref().filter(|_| annotate).map(show_type))
         .collect();
     let parameter = match (names.as_slice(), types) {
         ([], _) => "()".to_owned(),
@@ -193,7 +196,7 @@ mod tests {
             ],
         );
         assert_eq!(
-            frame_function(&typed, "n + acc"),
+            frame_function(&typed, "n + acc", true),
             (
                 "fun ((n, acc) : (Int, Int)) -> (n + acc)".to_owned(),
                 vec!["n".to_owned(), "acc".to_owned()]
@@ -204,9 +207,13 @@ mod tests {
             false,
             vec![value("n", None, "3"), value("$t", None, "1")],
         );
-        assert_eq!(frame_function(&untyped, "n").0, "fun (n) -> (n)");
+        assert_eq!(frame_function(&untyped, "n", true).0, "fun (n) -> (n)");
         assert_eq!(
-            frame_function(&frame("Main.f", false, vec![]), "1").0,
+            frame_function(&typed, "n", false).0,
+            "fun ((n, acc)) -> (n)"
+        );
+        assert_eq!(
+            frame_function(&frame("Main.f", false, vec![]), "1", true).0,
             "fun () -> (1)"
         );
     }

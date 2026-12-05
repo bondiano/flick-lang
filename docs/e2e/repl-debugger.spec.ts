@@ -45,6 +45,10 @@ test("breakpoints stop a phrase on the VM, the prompt shows where, and the pause
   await expect(await run(":frame 1")).toContainText("n = 3");
   await expect(await run(":locals")).toContainText("n = 3");
   await expect(await run(":breaks")).toContainText("1  at Repl.P1.fact");
+  // The paused phrase holds the session: its own value is not ready, and
+  // what would change the session waits.
+  await expect(await run("it")).toContainText("is still being computed");
+  await expect(await run(":handle fun thunk -> thunk ()")).toContainText("a phrase is paused");
 
   await expect(await run(":delete 1")).toContainText("deleted breakpoint 1");
   await expect(await run(":continue")).toContainText("6 : Int");

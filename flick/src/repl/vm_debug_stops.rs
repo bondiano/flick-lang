@@ -2,6 +2,7 @@
 //! the stack and frames, and phrases evaluated in a frame.
 
 use std::slice;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use flick_core::ir::memory::Name as MemoryName;
@@ -244,7 +245,11 @@ impl VmReplEngine {
 
     /// A phrase at a stop, given the selected frame's values as read-only
     /// parameters of a function the VM applies to copies of them.
-    pub(super) fn eval_in_frame(&mut self, input: &str) -> EngineResponse {
+    pub(super) fn eval_in_frame(
+        &mut self,
+        input: &str,
+        interrupt: Arc<AtomicBool>,
+    ) -> EngineResponse {
         let snapshot = match self.paused_snapshot() {
             Ok(snapshot) => snapshot,
             Err(response) => return response,
@@ -252,10 +257,18 @@ impl VmReplEngine {
         let Some(frame) = snapshot.frames.get(self.debugger.frame) else {
             return error("no frame is selected");
         };
-        let (source, names) = report::frame_function(frame, input);
+        // The types a frame shows may name a type out of scope at the prompt,
+        // such as a loaded module's: then the phrase checks with inferred ones.
+        let (source, names) = report::frame_function(frame, input, true);
         let checked = match self.session.check_view(&source, None) {
             Ok(checked) => checked,
-            Err(diagnostics) => return error(self.render_diagnostics(&diagnostics)),
+            Err(diagnostics) => {
+                let (plain, _) = report::frame_function(frame, input, false);
+                match self.session.check_view(&plain, None) {
+                    Ok(checked) if plain != source => checked,
+                    _ => return error(self.render_diagnostics(&diagnostics)),
+                }
+            }
         };
         let entry = MemoryName::new(&checked.module, "it");
         let lowered = match lower::lower(&checked.compilation, slice::from_ref(&entry), false) {
@@ -272,6 +285,7 @@ impl VmReplEngine {
             result_ty.as_ref(),
             &type_ctx,
             &self.print_options.limits,
+            Some(interrupt),
         );
         match outcome {
             PrintableEvalOutcome::Value { value, stdout } => EngineResponse::Output {

@@ -266,6 +266,11 @@ impl SuspendedSessionEval {
         persistent.lazies = mem::take(&mut self.lazies);
     }
 
+    /// The globals this paused evaluation is still initializing.
+    pub(crate) fn initializing(&self) -> impl Iterator<Item = &Name> {
+        (self.globals.iter()).filter_map(|(name, value)| value.is_none().then_some(name))
+    }
+
     pub(crate) fn reclaim_persistent(&mut self, persistent: &mut SessionPersistentState) {
         for (name, value) in mem::take(&mut persistent.globals) {
             self.globals.insert(name, Some(value));

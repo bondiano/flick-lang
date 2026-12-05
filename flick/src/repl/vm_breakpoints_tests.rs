@@ -63,6 +63,18 @@ fn a_function_breakpoint_stops_each_call_with_typed_values() {
         "a phrase sees the selected frame"
     );
     assert_eq!(ok(&mut engine, ":breaks"), "1  at Repl.P1.fact");
+    // The paused phrase holds the session: its own value is not ready, and
+    // what would change the session waits.
+    let own = engine.eval("it", no_interrupt());
+    assert!(
+        matches!(&own, EngineResponse::Error { message, .. } if message.contains("is still being computed")),
+        "{own:?}"
+    );
+    let handle = engine.handle("fun thunk -> thunk ()", no_interrupt());
+    assert!(
+        matches!(&handle, EngineResponse::Error { message, .. } if message.starts_with("a phrase is paused")),
+        "{handle:?}"
+    );
     ok(&mut engine, ":delete 1");
     assert_eq!(ok(&mut engine, ":continue"), "6 : Int");
     assert_eq!(engine.debug_location(), None);

@@ -295,6 +295,9 @@ export class ReplSessionHost {
       if (report.lostLetBang.length > 0) {
         parts.push(`lost non-data bindings: ${report.lostLetBang.join(", ")}`);
       }
+      if (report.inactiveBreakpoints === true) {
+        parts.push("breakpoints stop phrases only on the vm backend");
+      }
       return { kind: "declaration", label: parts.join("; "), stdout: "", stderr: "" };
     }
     if (/^:handle\s+/.test(trimmed)) {
@@ -449,8 +452,12 @@ export class ReplSessionHost {
     if (target === "js") await this.ensureJs();
     this.currentBackend = target;
     if (target !== "vm") this.pausedAt = null;
-    await this.vmClient.request({ action: "switch_backend", backend: target });
-    return this.syncEntriesToTarget(target);
+    const switched = await this.vmClient.request<{ readonly debugging?: boolean }>({
+      action: "switch_backend",
+      backend: target,
+    });
+    const report = await this.syncEntriesToTarget(target);
+    return { ...report, inactiveBreakpoints: target !== "vm" && switched.debugging === true };
   }
 
   private async syncEntriesToTarget(target: ReplBackend): Promise<SwitchBackendReport> {
@@ -638,9 +645,15 @@ export class ReplSessionHost {
         ? `; потеряны: ${loaded.lostBindings.map((l) => `${l.name} (:rerun ${l.phraseId})`).join(", ")}`
         : `; lost: ${loaded.lostBindings.map((l) => `${l.name} (:rerun ${l.phraseId})`).join(", ")}`
       : "";
+    const dropped = loaded.droppedBreakpoints ?? 0;
+    const droppedSuffix = dropped > 0
+      ? locale === "ru"
+        ? `; удалены точки останова: ${dropped}`
+        : `; dropped ${dropped} breakpoint(s)`
+      : "";
     const message = locale === "ru"
-      ? `Загружен образ «${name}» (модулей: ${loaded.loadedModules.length}, значений: ${loaded.restoredValues})${lostSuffix}.`
-      : `Loaded image "${name}" (${loaded.loadedModules.length} module(s), ${loaded.restoredValues} restored value(s))${lostSuffix}.`;
+      ? `Загружен образ «${name}» (модулей: ${loaded.loadedModules.length}, значений: ${loaded.restoredValues})${lostSuffix}${droppedSuffix}.`
+      : `Loaded image "${name}" (${loaded.loadedModules.length} module(s), ${loaded.restoredValues} restored value(s))${lostSuffix}${droppedSuffix}.`;
 
     return { ok: true, message, backend: "vm", storageAvailable: true };
   }

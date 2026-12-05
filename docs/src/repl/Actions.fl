@@ -1430,7 +1430,15 @@ let switch_backend model target =
             ("; потеряны не-данные привязки: " ++ String.join ", " res.lost)
         else
           ""
-      let msg = base ++ restored_note ++ lost_note
+      let breakpoints_note =
+        if res.breakpoints then
+          tr
+            m.locale
+            "; breakpoints stop phrases only on the vm backend"
+            "; точки останова останавливают фразы только на движке vm"
+        else
+          ""
+      let msg = base ++ restored_note ++ lost_note ++ breakpoints_note
       update model ({ ..._; backend = target; status_note = msg })
       info_output "info" msg
     with

@@ -85,6 +85,10 @@ fn answer(result: Result<String, String>) -> String {
 }
 
 impl WebDebugger {
+    pub(super) fn breakpoint_count(mut self) -> usize {
+        self.breakpoints.take().len()
+    }
+
     /// Where a frame is, as the terminal REPL's session resolves it: a line
     /// of a phrase's module shows as the phrase's line it came from.
     fn place(&self, frame: &DebugFrame) -> Option<Place> {
@@ -255,7 +259,7 @@ impl ReplVmSession {
         let Some(frame) = snapshot.frames.get(self.debugger.frame) else {
             return answer(Err("no frame is selected".to_owned()));
         };
-        let (source, names) = report::frame_function(frame, input);
+        let (source, names) = report::frame_function(frame, input, true);
         json!({ "ok": true, "source": source, "names": names }).to_string()
     }
 
@@ -287,6 +291,7 @@ impl ReplVmSession {
             None,
             &TypePrintContext::default(),
             &limits,
+            None,
         );
         match outcome {
             PrintableEvalOutcome::Value { value, stdout } => {

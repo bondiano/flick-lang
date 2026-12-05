@@ -132,6 +132,20 @@ interface VmStepJson {
   readonly location?: string | null;
 }
 
+/** What a command that changes the session answers while a phrase is paused. */
+class PhrasePaused extends Error {}
+
+/** Actions that change the session, which the paused evaluation holds. */
+const CHANGES_SESSION: ReadonlySet<string> = new Set([
+  "submit_handle",
+  "submit_provide",
+  "measure_alloc",
+  "measure_time",
+  "save_image",
+  "load_image",
+  "enter_lost_let_bang",
+]);
+
 /** The expression phrase a debugger stop paused, until it ends. */
 interface PausedPhrase {
   readonly raw: RawSubmitOk;
@@ -917,6 +931,9 @@ const handleMeasureTime = (
 };
 
 const dispatch = async (req: VmWorkerRequest): Promise<unknown> => {
+  if (paused !== undefined && CHANGES_SESSION.has(req.action)) {
+    throw new PhrasePaused("a phrase is paused: :continue or :abort it first");
+  }
   switch (req.action) {
     case "init":
       await ensureInit(req.config, req.interruptBuffer);
@@ -1090,6 +1107,7 @@ const dispatch = async (req: VmWorkerRequest): Promise<unknown> => {
         readonly loadedModules: ReadonlyArray<string>;
         readonly restoredValues: number;
         readonly replMetaB64: string | null;
+        readonly droppedBreakpoints?: number;
       };
       const metaBytes = loaded.replMetaB64 === null
         ? new Uint8Array(0)
@@ -1103,6 +1121,7 @@ const dispatch = async (req: VmWorkerRequest): Promise<unknown> => {
         restoredValues: loaded.restoredValues,
         phrases: imported.phrases,
         lostBindings: imported.lostBindings,
+        droppedBreakpoints: loaded.droppedBreakpoints ?? 0,
       } satisfies LoadReplImageResult;
     }
     case "enter_lost_let_bang": {
@@ -1129,7 +1148,7 @@ const dispatch = async (req: VmWorkerRequest): Promise<unknown> => {
         compiler?.drop_last();
         paused = undefined;
       }
-      return { backend: req.backend };
+      return { backend: req.backend, debugging: vm?.debugging() ?? false };
   }
 };
 
@@ -1143,7 +1162,9 @@ onmessage = (event: MessageEvent<VmWorkerRequest>): void => {
   void dispatch(req).then(
     (result) => post({ id: req.id, ok: true, result }),
     (error: unknown) => {
-      const message = error instanceof Error ? (error.stack ?? error.message) : String(error);
+      const message = error instanceof PhrasePaused
+        ? error.message
+        : error instanceof Error ? (error.stack ?? error.message) : String(error);
       post({ id: req.id, ok: false, error: message });
     },
   );

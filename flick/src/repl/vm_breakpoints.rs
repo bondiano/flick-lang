@@ -61,6 +61,10 @@ pub(super) fn output(result: String) -> EngineResponse {
     }
 }
 
+/// What a command that changes the session answers while a phrase is
+/// paused: the paused evaluation holds the session's globals.
+pub(super) const PAUSED: &str = "a phrase is paused: `:continue` or `:abort` it first";
+
 fn answer(result: Result<String, String>) -> EngineResponse {
     result.map_or_else(error, output)
 }
@@ -69,6 +73,20 @@ impl VmReplEngine {
     /// Whether phrases run where breakpoints can stop them.
     pub(super) fn debugging(&self) -> bool {
         !self.vm.breakpoints().is_empty() || self.vm.break_on_failure()
+    }
+
+    /// The refusal of a command that changes the session, while paused.
+    pub(super) fn refuse_while_paused(&self) -> Option<EngineResponse> {
+        self.debugger.paused.is_some().then(|| error(PAUSED))
+    }
+
+    /// Forgets the breakpoints for a session an image replaced, whose
+    /// functions are not the ones they named. Returns the notice, if any.
+    pub(super) fn drop_breakpoints(&mut self) -> Option<String> {
+        let count = self.debugger.breakpoints.take().len();
+        self.debugger = ReplDebugger::default();
+        (count > 0)
+            .then(|| format!("dropped {count} breakpoint(s): the image starts a new session"))
     }
 
     pub(super) fn debug_prompt(&self) -> Option<String> {

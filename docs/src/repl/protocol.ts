@@ -364,6 +364,8 @@ export interface SwitchBackendReport {
   readonly replayedDeclarations: number;
   readonly restoredLetBang: ReadonlyArray<string>;
   readonly lostLetBang: ReadonlyArray<string>;
+  /** The VM has breakpoints, which phrases on this other backend run past. */
+  readonly inactiveBreakpoints?: boolean | undefined;
 }
 
 export interface SubmitResult {
@@ -408,6 +410,8 @@ export interface RestoredLostBindingInfo {
 export interface LoadReplImageResult {
   readonly loadedModules: ReadonlyArray<string>;
   readonly restoredValues: number;
+  /** Breakpoints of the session the image replaced, which it dropped. */
+  readonly droppedBreakpoints?: number | undefined;
   readonly phrases: ReadonlyArray<RestoredPhraseInfo>;
   readonly lostBindings: ReadonlyArray<RestoredLostBindingInfo>;
 }

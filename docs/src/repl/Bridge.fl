@@ -187,6 +187,7 @@ switch_engine :
     replayed : Int
     restored : List String
     lost : List String
+    breakpoints : Bool
   }
 foreign switch_engine from "./bridge.ts" "switchEngine"
   arity 1
