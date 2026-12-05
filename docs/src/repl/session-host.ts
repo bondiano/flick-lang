@@ -452,12 +452,12 @@ export class ReplSessionHost {
     if (target === "js") await this.ensureJs();
     this.currentBackend = target;
     if (target !== "vm") this.pausedAt = null;
-    const switched = await this.vmClient.request<{ readonly debugging?: boolean }>({
+    const switched = await this.vmClient.request<{ readonly debugging?: boolean } | undefined>({
       action: "switch_backend",
       backend: target,
     });
     const report = await this.syncEntriesToTarget(target);
-    return { ...report, inactiveBreakpoints: target !== "vm" && switched.debugging === true };
+    return { ...report, inactiveBreakpoints: target !== "vm" && switched?.debugging === true };
   }
 
   private async syncEntriesToTarget(target: ReplBackend): Promise<SwitchBackendReport> {
