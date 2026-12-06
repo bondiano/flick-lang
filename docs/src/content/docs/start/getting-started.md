@@ -13,6 +13,10 @@ curl -fsSL https://flick-lang.dev/install.sh | sh
 flick --version
 ```
 
+The installer also fetches and checks the standard library once, so the first
+REPL phrase or build after it starts at once; offline, `flick` does this on
+first use instead.
+
 Run `flick upgrade` from any directory to update `flick` and `flick-vm` together.
 If your compiler predates this command, rerun the installer once to get a
 release that includes it.
