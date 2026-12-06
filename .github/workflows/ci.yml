@@ -240,10 +240,12 @@ jobs:
       fail-fast: false
       matrix:
         part:
-          - {name: plugins, recipe: wasm-plugin-tests}
+          # with a cold Rust cache the plugin tests run past an hour; a job
+          # that times out never saves the cache, so it would stay cold
+          - {name: plugins, recipe: wasm-plugin-tests, timeout: 90}
           - {name: default-backend-release, recipe: wasm-default-backend}
     runs-on: ubuntu-26.04
-    timeout-minutes: 60
+    timeout-minutes: ${{ matrix.part.timeout || 60 }}
     steps:
       - uses: actions/checkout@v7
       - run: rustup show active-toolchain || rustup toolchain install
