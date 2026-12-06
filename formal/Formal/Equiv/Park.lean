@@ -20,11 +20,10 @@ theorem vov_false {t : Tm} (hv : ¬ Value t) (hvar : ∀ j, t ≠ .var j)
   h.elim (fun ⟨j, hj⟩ => hvar j hj) hv
 
 /-- A form the right side reduces before it is a value, which the pairs of globals, of β and of
-methods put there: a global, a redex of a function of two parameters, a projection of a
-dictionary. -/
+methods put there: a global, a β-redex, a projection of a dictionary. -/
 def _root_.Flick.Tm.Pend : Tm → Prop
   | .glob _ => True
-  | .app (.lam (.lam _)) _ | .proj (.drec _ _) _ => True
+  | .app (.lam _) _ | .proj (.drec _ _) _ => True
   | _ => False
 
 theorem vov_notPend {t : Tm} (h : (∃ j, t = .var j) ∨ Value t) : ¬ t.Pend := by
@@ -35,7 +34,7 @@ theorem vov_notPend {t : Tm} (h : (∃ j, t = .var j) ∨ Value t) : ¬ t.Pend :
     | glob | proj => cases hv
     | app f a =>
       cases f with
-      | lam b => cases b <;> first | exact hp | exact not_value_beta hv
+      | lam b => exact not_value_beta hv
       | _ => exact hp
     | _ => exact hp
 

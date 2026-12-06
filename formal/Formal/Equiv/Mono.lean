@@ -156,8 +156,8 @@ theorem Sim.lower {x : Pos} {a b : Tm} (h : Sim W x a b) : Sim W .any a b := by
   | aconsD hd hn _ ih => exact .aconsD hd hn ih
   | etaA hB hE hb hf hf' _ hn ih => exact .etaA hB hE hb hf hf' ih hn
   | etaC hB hE hb hf hf' _ hn ih => exact .etaC hB hE hb hf hf' ih hn
-  | betaA hB hE ha hv h _ => exact .betaA hB hE ha hv h
-  | betaC hB hE ha hv hb hn h _ => exact .betaC hB hE ha hv hb hn h
+  | betaA hB hE ha hv h hr _ => exact .betaA hB hE ha hv h hr
+  | betaC hB hE ha hv hb hn h hr _ => exact .betaC hB hE ha hv hb hn h hr
   | etaRA hB hE ha hf hl h hn _ => exact .etaRA hB hE ha hf hl h hn
   | etaRC hB hE ha hf hr h hb hn _ => exact .etaRC hB hE ha hf hr h hb hn
   | projA hB hE hw hv hv' h _ => exact .projA hB hE hw hv hv' h
@@ -235,8 +235,8 @@ theorem Sim.mono {W' : World} (hW : W.le W') {x : Pos} {a b : Tm} (h : Sim W x a
     exact .globA (hW.B.1 hB) (hW.E.1 hE) (hW.R ▸ hg) hc hv hv' hn ih
   | globC hB hE hg hc hv hv' hn _ ih =>
     exact .globC (hW.B.1 hB) (hW.E.1 hE) (hW.R ▸ hg) hc hv hv' hn ih
-  | betaA hB hE ha hv _ ih => exact .betaA (hW.B.1 hB) (hW.E.1 hE) ha hv ih
-  | betaC hB hE ha hv hb hn _ ih => exact .betaC (hW.B.1 hB) (hW.E.1 hE) ha hv hb hn ih
+  | betaA hB hE ha hv _ hr ih => exact .betaA (hW.B.1 hB) (hW.E.1 hE) ha hv ih hr
+  | betaC hB hE ha hv hb hn _ hr ih => exact .betaC (hW.B.1 hB) (hW.E.1 hE) ha hv hb hn ih hr
   | etaRA hB hE ha hf hl _ hn ih => exact .etaRA (hW.B.1 hB) (hW.E.1 hE) ha hf hl ih hn
   | etaRC hB hE ha hf hr _ hb hn ih => exact .etaRC (hW.B.1 hB) (hW.E.1 hE) ha hf hr ih hb hn
   | projA hB hE hw hv hv' _ ih => exact .projA (hW.B.1 hB) (hW.E.1 hE) hw hv hv' ih

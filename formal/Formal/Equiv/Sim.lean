@@ -228,15 +228,18 @@ inductive Sim (W : World) : Pos → Tm → Tm → Prop
   /-- A global unfolded on the left only: the right side unfolds it as it catches up. -/
   | globC {x : Pos} {g : Nat} {v v' : Tm} : W.B → W.E → W.R.glob g = some v' → v'.Closed →
       Value v → Value v' → v'.NoIns → Sim W .any v v' → Sim W x v (.glob g)
-  /-- β of a function of two parameters, on the left only: the redex `(λλb) a` steps to the λ
-  `(λb)[a]`, related to the right side, which waits. -/
+  /-- β on the left only, when it gives a value: the redex `(λb) a` steps to `b[a]` (a λ for a
+  function of two parameters, a record for the dictionary of an instance), related to the right
+  side, which waits. -/
   | betaA {x : Pos} {b a e' : Tm} : W.B → W.E → ((∃ j, a = .var j) ∨ Value a) → Value e' →
-      Sim W .any ((Tm.lam b).subst (inst [a])) e' → Sim W x (.app (.lam (.lam b)) a) e'
+      Sim W .any (b.subst (inst [a])) e' → Value (b.subst (inst [a])) →
+      Sim W x (.app (.lam b) a) e'
   /-- β the other way round: the right side reduces the redex as it catches up. -/
   | betaC {x : Pos} {e b a : Tm} : W.B → W.E → ((∃ j, a = .var j) ∨ Value a) → Value e →
-      b.NoIns → a.NoIns → Sim W .any e ((Tm.lam b).subst (inst [a])) →
-      Sim W x e (.app (.lam (.lam b)) a)
-  /-- Eta of such a redex, against the λ it steps to: the bodies are related. -/
+      b.NoIns → a.NoIns → Sim W .any e (b.subst (inst [a])) → Value (b.subst (inst [a])) →
+      Sim W x e (.app (.lam b) a)
+  /-- Eta of a redex of a function of two parameters, `(λλb) a`, against the λ it steps to: the
+  bodies are related. -/
   | etaRA {x : Pos} {b a f l c' : Tm} : W.B → W.E → ((∃ j, a = .var j) ∨ Value a) →
       f = .app (.lam (.lam b)) a → l = .app (f.rename (· + 1)) (.var 0) →
       Sim W .any (b.subst (liftS 1 (inst [a]))) c' → c'.NoIns → Sim W x (.lam l) (.lam c')

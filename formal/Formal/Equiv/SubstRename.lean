@@ -114,7 +114,7 @@ theorem Sim.value_noIns {x : Pos} {a b : Tm} (h : Sim W x a b) : Value b → b.N
     exact Tm.NoIns.subst hnc fun i => by cases i <;> simp [inst, Tm.NoIns, Tm.Has]
   | etaA _ _ _ _ _ _ hn => intro _; exact hn
   | globA _ _ _ _ _ _ hn => intro _; exact hn
-  | betaA _ _ _ _ _ ih => exact ih
+  | betaA _ _ _ _ _ _ ih => exact ih
   | betaC => intro hv; exact absurd hv not_value_beta
   | projA _ _ _ _ _ _ ih => exact ih
   | projC => intro hv; cases hv

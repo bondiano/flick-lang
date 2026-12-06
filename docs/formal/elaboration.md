@@ -167,6 +167,7 @@ costs strictly less: fewer tokens, or as many and an earlier family. `flick fmt`
 | a reference to a top-level function, whose body is a value, is contextually equivalent to its function | `Flick.Equiv.eta_glob` (`Formal/Equiv/EtaGlob.lean`) |
 | a partial application `g a` of a top-level function `λ y. λ x. b` to a value is contextually equivalent to its function | `Flick.Equiv.eta_glob_app` (`Formal/Equiv/EtaGlob.lean`) |
 | an unapplied method `proj d l` of an instance without premises, whose field is a value, is contextually equivalent to its function | `Flick.Equiv.eta_meth` (`Formal/Equiv/EtaMeth.lean`) |
+| an unapplied method `proj (glob i d₁ … dₖ) l` of an instance with premises, nested contexts included, is contextually equivalent to its function when the arguments are instance dictionaries and the field is a value | `Flick.Equiv.eta_meth_inst` (`Formal/Equiv/EtaInst.lean`) |
 
 Choosing a rewrite and checking its preconditions is implementation-only: the families and costs
 of `canonical.rs`, `made_by_nothing` and `retyped` of `canonical/forwarding.rs`, the identity form,

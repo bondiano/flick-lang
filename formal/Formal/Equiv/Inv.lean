@@ -15,7 +15,7 @@ variable {W : World}
 
 /-- An application that is no value: only the congruence at `top`. -/
 theorem Sim.inv_app {f : Tm} {a : Tm} {r₂ : Tm} (h : Sim W .top (.app f a) r₂)
-    (hv : ¬ Value (.app f a)) (hnl : ∀ b, f ≠ .lam (.lam b) := by intro _ h; cases h) :
+    (hv : ¬ Value (.app f a)) (hnl : ∀ b, f ≠ .lam b := by intro _ h; cases h) :
     ∃ f' a', r₂ = (.app f' a') ∧ Sim W .top f f' ∧ Sim W .top a a' := by
   generalize hx : Pos.top = x at h
   cases h with
@@ -26,18 +26,17 @@ theorem Sim.inv_app {f : Tm} {a : Tm} {r₂ : Tm} (h : Sim W .top (.app f a) r�
   | betaA => exact (hnl _ rfl).elim
   | _ => first | (cases hx; done) | vov_absurd | (subst hx; contradiction)
 
-/-- A β-redex at `top`: the congruence, or (`Sim.betaA`) a redex of a function of two parameters
-reduced on the left only. -/
+/-- A β-redex at `top`: the congruence, or (`Sim.betaA`) the redex reduced on the left only. -/
 theorem Sim.inv_beta {b v r₂ : Tm} (h : Sim W .top (.app (.lam b) v) r₂)
     (hv : ¬ Value (.app (.lam b) v)) :
     (∃ f' a', r₂ = .app f' a' ∧ Sim W .top (.lam b) f' ∧ Sim W .top v a') ∨
-      (W.B ∧ W.E ∧ ∃ b₀, b = .lam b₀ ∧ Value r₂ ∧ Sim W .any ((Tm.lam b₀).subst (inst [v])) r₂) := by
+      (W.B ∧ W.E ∧ Value r₂ ∧ Sim W .any (b.subst (inst [v])) r₂) := by
   generalize hx : Pos.top = x at h
   cases h with
   | app => subst hx; exact .inl ⟨_, _, rfl, ‹_›, ‹_›⟩
   | etaC _ _ _ hf => exact (hf.elim (fun ⟨_, h⟩ => by cases h) hv).elim
   | betaC _ _ _ hv' => exact (hv hv').elim
-  | betaA hB hE _ hv' hs => exact .inr ⟨hB, hE, _, rfl, hv', hs⟩
+  | betaA hB hE _ hv' hs => exact .inr ⟨hB, hE, hv', hs⟩
   | _ => first | (cases hx; done) | vov_absurd | (subst hx; contradiction)
 
 theorem Sim.inv_let {e : Tm} {b : Tm} {r₂ : Tm} (h : Sim W .top (.let_ e b) r₂) :

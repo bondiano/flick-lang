@@ -22,7 +22,7 @@ def DoneCell (o : Tm) : Prop :=
 /-- Redexes that may stand as the focus of a special pair `Act` (besides `o4Settle`). -/
 def _root_.Flick.Tm.ActFocus : Tm → Prop
   | .lazy _ | .let_ _ _ | .force _ | .settle _ _ | .todo | .var _ | .raise _ | .unw _ _ _ => True
-  | .app (.lam (.lam _)) _ | .proj (.drec _ _) _ => True
+  | .app (.lam _) _ | .proj (.drec _ _) _ => True
   | _ => False
 
 theorem Sim.value_doneCell {o o' : Tm} (h : Sim W .any o o') (hnB : ¬ W.B)

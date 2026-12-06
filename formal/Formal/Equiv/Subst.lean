@@ -154,15 +154,17 @@ theorem Sim.subst {x : Pos} {a b : Tm} (h : Sim W x a b) :
   | globC hB hE hg hc hv hv' hn _ ih =>
     intro σ σ' hσ; simp only [Tm.subst]
     exact .globC hB hE hg hc hv.subst hv' hn (by simpa [hc.subst] using ih _ _ hσ)
-  | betaA hB hE ha hv _ ih =>
+  | betaA hB hE ha hv _ hr ih =>
     intro σ σ' hσ; simp only [Tm.subst]
     have h := ih _ _ hσ; rw [subst_inst_subst] at h
     exact .betaA hB hE (varVal_subst ha hσ.leftVarVal) hv.subst h
-  | betaC hB hE ha hv hb hn _ ih =>
+      (by rw [← subst_inst_subst]; exact hr.subst)
+  | betaC hB hE ha hv hb hn _ hr ih =>
     intro σ σ' hσ; simp only [Tm.subst]
     have h := ih _ _ hσ; rw [subst_inst_subst] at h
     exact .betaC hB hE (varVal_subst ha hσ.rightVarVal) hv.subst
-      (Tm.NoIns.subst hb ((hσ.lift 1).lift 1).noIns) (Tm.NoIns.subst hn hσ.noIns) h
+      (Tm.NoIns.subst hb (hσ.lift 1).noIns) (Tm.NoIns.subst hn hσ.noIns) h
+      (by rw [← subst_inst_subst]; exact hr.subst)
   | @etaRA _ _ _ f _ _ hB hE ha hf hl _ hn ih =>
     subst hl; intro σ σ' hσ; simp only [Tm.subst]
     have h := ih _ _ (hσ.lift 1); rw [body_inst_subst] at h
