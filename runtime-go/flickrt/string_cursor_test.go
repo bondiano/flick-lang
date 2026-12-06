@@ -298,6 +298,9 @@ func TestStringCursorLinearScaling(t *testing.T) {
 				}
 			}
 			t.Logf("64 KiB: %v, 256 KiB: %v (%.2fx)", d1, d2, ratio)
+			if d1 <= 0 {
+				t.Fatalf("64 KiB walk measured %v: the clock is too coarse", d1)
+			}
 			if ratio >= bound {
 				t.Fatalf("256 KiB walk (%v) took %.2fx of 64 KiB walk (%v); want < %.0fx", d2, ratio, d1, bound)
 			}
