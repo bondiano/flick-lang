@@ -1,0 +1,263 @@
+/// Day 22: Sudoku, with the nine reindeer for digits. A board is nine
+/// rows, each the thirds of three boxes, and it is valid when each of its
+/// 27 groups, nine rows, nine columns and nine boxes, holds each reindeer
+/// once.
+module Advent.Day22 exposing (..)
+
+import Row exposing (Truth(..))
+
+/// A value labelled with a verdict.
+type Verdict (v : Truth) = Verdict String
+
+verdict_text : Verdict v -> String
+let verdict_text v =
+  match v with
+  | Verdict text -> text
+
+/// A value labelled with a verdict for each group.
+type Verdicts (vs : List Truth) = Verdicts String
+
+/// A value labelled with a count.
+type Counted (n : Nat) = Counted String
+
+/// The nine reindeer.
+type Reindeer : List Symbol
+type let Reindeer = ["💨", "💃", "🦌", "🌟", "☄️", "❤️", "🌩️", "⚡", "🔴"]
+
+/// The nine cells of each row.
+type Rows : List (List (List Symbol)) -> List (List Symbol)
+type let Rows board = List.Map List.Concat board
+
+/// The nine cells of each column.
+type Columns : List (List (List Symbol)) -> List (List Symbol)
+type let Columns board = List.Transpose (Rows board)
+
+/// The nine cells of each box: in each band of three rows, the thirds of
+/// one box are a column of the band.
+type Boxes : List (List (List Symbol)) -> List (List Symbol)
+type let Boxes board =
+  List.FlatMap (fun band -> List.Map List.Concat (List.Transpose band)) (List.Chunks 3 board)
+
+/// The 27 groups of a board: its rows, then its columns, then its boxes.
+type Groups : List (List (List Symbol)) -> List (List Symbol)
+type let Groups board = List.Concat [Rows board, Columns board, Boxes board]
+
+/// Whether a group of nine cells holds every reindeer, so each of them once.
+type AllOnce : List Symbol -> Truth
+type let AllOnce group =
+  if List.Length group == 9 then List.All (fun r -> List.Contains r group) Reindeer else No
+
+/// Whether every group of a board holds each reindeer once.
+type Validate : List (List (List Symbol)) -> Truth
+type let Validate board = List.All AllOnce (Groups board)
+
+// The eight boards of the puzzle, in order.
+
+type Board1 : List (List (List Symbol))
+type let Board1 = [
+  [["💨", "💃", "🦌"], ["☄️", "❤️", "🌩️"], ["🌟", "⚡", "🔴"]],
+  [["🌟", "⚡", "🔴"], ["💨", "💃", "🦌"], ["☄️", "❤️", "🌩️"]],
+  [["☄️", "❤️", "🌩️"], ["🌟", "⚡", "🔴"], ["💨", "💃", "🦌"]],
+  [["🦌", "💨", "💃"], ["⚡", "☄️", "❤️"], ["🔴", "🌩️", "🌟"]],
+  [["🌩️", "🔴", "🌟"], ["🦌", "💨", "💃"], ["⚡", "☄️", "❤️"]],
+  [["⚡", "☄️", "❤️"], ["🌩️", "🔴", "🌟"], ["🦌", "💨", "💃"]],
+  [["💃", "🦌", "💨"], ["❤️", "🌟", "☄️"], ["🌩️", "🔴", "⚡"]],
+  [["🔴", "🌩️", "⚡"], ["💃", "🦌", "💨"], ["❤️", "🌟", "☄️"]],
+  [["❤️", "🌟", "☄️"], ["🔴", "🌩️", "⚡"], ["💃", "🦌", "💨"]],
+]
+
+type Board2 : List (List (List Symbol))
+type let Board2 = [
+  [["🌩️", "💨", "☄️"], ["🌟", "🦌", "⚡"], ["❤️", "🔴", "💃"]],
+  [["🌟", "⚡", "❤️"], ["🔴", "💃", "☄️"], ["🌩️", "💨", "🦌"]],
+  [["🔴", "🦌", "💃"], ["💨", "❤️", "🌩️"], ["🌟", "⚡", "☄️"]],
+  [["❤️", "☄️", "🌩️"], ["💃", "⚡", "🔴"], ["💨", "🦌", "🌟"]],
+  [["🦌", "💃", "⚡"], ["🌩️", "🌟", "💨"], ["🔴", "☄️", "❤️"]],
+  [["💨", "🌟", "🔴"], ["🦌", "☄️", "❤️"], ["⚡", "💃", "🌩️"]],
+  [["☄️", "🔴", "💨"], ["❤️", "🌩️", "🦌"], ["💃", "🌟", "⚡"]],
+  [["💃", "❤️", "🦌"], ["⚡", "🔴", "🌟"], ["☄️", "🌩️", "💨"]],
+  [["⚡", "🌩️", "🌟"], ["☄️", "💨", "💃"], ["🦌", "❤️", "🔴"]],
+]
+
+type Board3 : List (List (List Symbol))
+type let Board3 = [
+  [["🦌", "🔴", "💃"], ["🌩️", "☄️", "💨"], ["⚡", "❤️", "🌟"]],
+  [["🌟", "⚡", "💨"], ["❤️", "💃", "🔴"], ["☄️", "🌩️", "🦌"]],
+  [["☄️", "🌩️", "❤️"], ["⚡", "🌟", "🦌"], ["💃", "🔴", "💨"]],
+  [["🌩️", "💃", "🔴"], ["🦌", "💨", "⚡"], ["🌟", "☄️", "❤️"]],
+  [["❤️", "☄️", "⚡"], ["💃", "🌩️", "🌟"], ["🦌", "💨", "🔴"]],
+  [["💨", "🌟", "🦌"], ["☄️", "🔴", "❤️"], ["🌩️", "💃", "⚡"]],
+  [["💃", "💨", "🌟"], ["🔴", "🦌", "☄️"], ["❤️", "⚡", "🌩️"]],
+  [["🔴", "❤️", "☄️"], ["🌟", "⚡", "🌩️"], ["💨", "🦌", "💃"]],
+  [["⚡", "🦌", "🌩️"], ["💨", "❤️", "💃"], ["🔴", "🌟", "☄️"]],
+]
+
+type Board4 : List (List (List Symbol))
+type let Board4 = [
+  [["💨", "💃", "🦌"], ["☄️", "❤️", "🌩️"], ["🌟", "⚡", "🔴"]],
+  [["🌟", "⚡", "🔴"], ["💨", "💃", "🦌"], ["☄️", "❤️", "🌩️"]],
+  [["☄️", "❤️", "🌩️"], ["🌟", "⚡", "🔴"], ["💨", "💃", "🦌"]],
+  [["🦌", "💨", "💃"], ["⚡", "☄️", "❤️"], ["🔴", "🌩️", "🌟"]],
+  [["🌩️", "🔴", "🌟"], ["🦌", "💨", "💃"], ["⚡", "☄️", "❤️"]],
+  [["⚡", "☄️", "❤️"], ["🌩️", "🔴", "🌟"], ["🦌", "💨", "💃"]],
+  [["💃", "🦌", "💨"], ["❤️", "🌟", "☄️"], ["⚡", "🔴", "🌟"]],
+  [["🔴", "🌩️", "⚡"], ["💃", "🦌", "💨"], ["❤️", "🌟", "☄️"]],
+  [["❤️", "🌟", "☄️"], ["🔴", "🌩️", "⚡"], ["💃", "🦌", "💨"]],
+]
+
+type Board5 : List (List (List Symbol))
+type let Board5 = [
+  [["🌩️", "💨", "☄️"], ["🌟", "🦌", "⚡"], ["❤️", "🔴", "💃"]],
+  [["🌟", "⚡", "❤️"], ["🔴", "💃", "☄️"], ["🌩️", "💨", "🦌"]],
+  [["🔴", "🦌", "💃"], ["💨", "❤️", "🌩️"], ["🌟", "⚡", "☄️"]],
+  [["❤️", "☄️", "🌩️"], ["💃", "⚡", "🔴"], ["💨", "🦌", "🌟"]],
+  [["🦌", "💃", "⚡"], ["🌩️", "🌟", "💨"], ["🔴", "☄️", "❤️"]],
+  [["💨", "🌟", "🔴"], ["🦌", "☄️", "❤️"], ["⚡", "💃", "🌩️"]],
+  [["☄️", "🔴", "💨"], ["❤️", "💃", "🦌"], ["💃", "🌟", "⚡"]],
+  [["💃", "❤️", "🦌"], ["⚡", "🔴", "🌟"], ["☄️", "🌩️", "💨"]],
+  [["⚡", "🌩️", "🌟"], ["☄️", "💨", "💃"], ["🦌", "❤️", "🔴"]],
+]
+
+type Board6 : List (List (List Symbol))
+type let Board6 = [
+  [["⚡", "🔴", "🌩️"], ["🦌", "❤️", "💨"], ["💨", "🌟", "☄️"]],
+  [["❤️", "🦌", "🌟"], ["💨", "🌟", "🔴"], ["💃", "⚡", "🌩️"]],
+  [["💨", "💃", "🌟"], ["☄️", "⚡", "🌩️"], ["🔴", "❤️", "🦌"]],
+  [["🦌", "⚡", "🔴"], ["❤️", "💃", "💨"], ["☄️", "🌩️", "🌟"]],
+  [["🌟", "🌩️", "💃"], ["⚡", "🔴", "☄️"], ["❤️", "🦌", "💨"]],
+  [["☄️", "💨", "❤️"], ["🌟", "🌩️", "🦌"], ["⚡", "💃", "🔴"]],
+  [["🌩️", "☄️", "💨"], ["💃", "🦌", "⚡"], ["🌟", "🔴", "❤️"]],
+  [["🔴", "❤️", "⚡"], ["🌩️", "☄️", "🌟"], ["🦌", "💨", "💃"]],
+  [["💃", "🌟", "🦌"], ["🔴", "💨", "❤️"], ["🌩️", "☄️", "⚡"]],
+]
+
+/// Every row and every column holds each reindeer once, but the boxes do
+/// not: a Latin square that is no Sudoku.
+type LatinSquare : List (List (List Symbol))
+type let LatinSquare = [
+  [["💨", "💃", "🦌"], ["☄️", "❤️", "🌩️"], ["🌟", "⚡", "🔴"]],
+  [["💃", "🦌", "☄️"], ["❤️", "🌩️", "🌟"], ["⚡", "🔴", "💨"]],
+  [["🦌", "☄️", "❤️"], ["🌩️", "🌟", "⚡"], ["🔴", "💨", "💃"]],
+  [["☄️", "❤️", "🌩️"], ["🌟", "⚡", "🔴"], ["💨", "💃", "🦌"]],
+  [["❤️", "🌩️", "🌟"], ["⚡", "🔴", "💨"], ["💃", "🦌", "☄️"]],
+  [["🌩️", "🌟", "⚡"], ["🔴", "💨", "💃"], ["🦌", "☄️", "❤️"]],
+  [["🌟", "⚡", "🔴"], ["💨", "💃", "🦌"], ["☄️", "❤️", "🌩️"]],
+  [["⚡", "🔴", "💨"], ["💃", "🦌", "☄️"], ["❤️", "🌩️", "🌟"]],
+  [["🔴", "💨", "💃"], ["🦌", "☄️", "❤️"], ["🌩️", "🌟", "⚡"]],
+]
+
+type Board8 : List (List (List Symbol))
+type let Board8 = [
+  [["🦌", "🔴", "💃"], ["🌩️", "☄️", "💨"], ["⚡", "❤️", "🌟"]],
+  [["🦌", "🔴", "💃"], ["🌩️", "☄️", "💨"], ["⚡", "❤️", "🌟"]],
+  [["🦌", "🔴", "💃"], ["🌩️", "☄️", "💨"], ["⚡", "❤️", "🌟"]],
+  [["🦌", "🔴", "💃"], ["🌩️", "☄️", "💨"], ["⚡", "❤️", "🌟"]],
+  [["🦌", "🔴", "💃"], ["🌩️", "☄️", "💨"], ["⚡", "❤️", "🌟"]],
+  [["🦌", "🔴", "💃"], ["🌩️", "☄️", "💨"], ["⚡", "❤️", "🌟"]],
+  [["🦌", "🔴", "💃"], ["🌩️", "☄️", "💨"], ["⚡", "❤️", "🌟"]],
+  [["🦌", "🔴", "💃"], ["🌩️", "☄️", "💨"], ["⚡", "❤️", "🌟"]],
+  [["🦌", "🔴", "💃"], ["🌩️", "☄️", "💨"], ["⚡", "❤️", "🌟"]],
+]
+
+sudoku_1 : Verdict (Validate Board1) -> Verdict Yes
+let sudoku_1 v = v
+
+sudoku_2 : Verdict (Validate Board2) -> Verdict Yes
+let sudoku_2 v = v
+
+sudoku_3 : Verdict (Validate Board3) -> Verdict Yes
+let sudoku_3 v = v
+
+sudoku_4 : Verdict (Validate Board4) -> Verdict No
+let sudoku_4 v = v
+
+sudoku_5 : Verdict (Validate Board5) -> Verdict No
+let sudoku_5 v = v
+
+sudoku_6 : Verdict (Validate Board6) -> Verdict No
+let sudoku_6 v = v
+
+sudoku_7 : Verdict (Validate LatinSquare) -> Verdict No
+let sudoku_7 v = v
+
+sudoku_8 : Verdict (Validate Board8) -> Verdict No
+let sudoku_8 v = v
+
+// All 27 groups: those of the first board hold each reindeer once, and
+// those of the Latin square fail only in its boxes.
+groups : Counted (List.Length (Groups Board1)) -> Counted 27
+let groups c = c
+
+groups_1 :
+  Verdicts (List.Map AllOnce (Groups Board1)) ->
+  Verdicts
+    [
+      Yes,
+      Yes,
+      Yes,
+      Yes,
+      Yes,
+      Yes,
+      Yes,
+      Yes,
+      Yes,
+      Yes,
+      Yes,
+      Yes,
+      Yes,
+      Yes,
+      Yes,
+      Yes,
+      Yes,
+      Yes,
+      Yes,
+      Yes,
+      Yes,
+      Yes,
+      Yes,
+      Yes,
+      Yes,
+      Yes,
+      Yes,
+    ]
+let groups_1 v = v
+
+groups_7 :
+  Verdicts (List.Map AllOnce (Groups LatinSquare)) ->
+  Verdicts
+    [
+      Yes,
+      Yes,
+      Yes,
+      Yes,
+      Yes,
+      Yes,
+      Yes,
+      Yes,
+      Yes,
+      Yes,
+      Yes,
+      Yes,
+      Yes,
+      Yes,
+      Yes,
+      Yes,
+      Yes,
+      Yes,
+      No,
+      No,
+      No,
+      No,
+      No,
+      No,
+      No,
+      No,
+      No,
+    ]
+let groups_7 v = v
+
+/// What the program prints for day 22, through the Latin square.
+summary : Unit -> String
+let summary () =
+  verdict_text
+    (sudoku_7 (Verdict "day 22: Yes Yes Yes No No No No No; board 7 fails only in its boxes"))

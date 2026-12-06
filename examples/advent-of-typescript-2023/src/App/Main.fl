@@ -1,0 +1,18 @@
+/// Days 20 to 23 of Advent of TypeScript 2023, computed while the program
+/// is checked. Each day's module holds its rules and the expected results
+/// of the puzzle as signatures, which hold only for the values the
+/// compiler computes. The program prints one line for each day.
+module App.Main exposing (main)
+
+import Platform
+import Advent.Day20
+import Advent.Day21
+import Advent.Day22
+import Advent.Day23
+
+main : Unit ->{Host.Console} Unit
+let main () =
+  Platform.stdout_line (Advent.Day20.summary ())
+  Platform.stdout_line (Advent.Day21.summary ())
+  Platform.stdout_line (Advent.Day22.summary ())
+  Platform.stdout_line (Advent.Day23.summary ())

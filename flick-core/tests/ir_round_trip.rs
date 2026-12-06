@@ -104,6 +104,7 @@ fn every_program_and_fixture_round_trips() {
 #[test]
 fn every_example_project_round_trips() {
     let examples = [
+        "advent-of-typescript-2023",
         "cli-tool",
         "exchange",
         "first-slice",
