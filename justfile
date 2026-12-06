@@ -395,7 +395,10 @@ fuzz iterations="1000000":
 # profile, as an unoptimized wasmtime compiles a component slowly
 wasm-plugins: wasm-plugin-tests wasm-default-backend
 
-wasm-plugin-tests: wasm-backend-tests
+wasm-plugin-tests: wasm-backend-tests wasm-plugin-host-tests
+
+# The plugin half of wasm-plugin-tests (VM and CLI hosts, SDK, guests, typed-dsl), which CI runs beside wasm-backend-tests
+wasm-plugin-host-tests: js-component go-component backend-test-runtimes
     just check-component vm-fixture
     cargo test -p flick-vm --features vm-plugins --lib --test vm_plugins
     cargo build -p flick-test-pairs -p flick-test-meta -p flick-example-typed-dsl --features guest --target wasm32-wasip2 --release

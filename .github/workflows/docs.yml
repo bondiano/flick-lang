@@ -26,7 +26,8 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-26.04
-    timeout-minutes: 35
+    # 22-34.5 minutes on 2026-12-05, about 10 of them e2e builds of the compiler
+    timeout-minutes: 50
     env:
       FLICK_STD_PATH: ${{ github.workspace }}/packages/std
       FLICK_WASMTIME_CACHE_DIR: ${{ github.workspace }}/target/tmp/wasmtime-cache

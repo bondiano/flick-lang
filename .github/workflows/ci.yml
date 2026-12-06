@@ -239,9 +239,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        # backends and plugins took 45-57 of these 60 minutes as one job; each
+        # half takes about 30, and they share the dependencies of one cache
         part:
-          - {name: plugins, recipe: wasm-plugin-tests}
-          - {name: default-backend-release, recipe: wasm-default-backend}
+          - {name: backends, recipe: wasm-backend-tests, cache: plugins}
+          - {name: plugins, recipe: wasm-plugin-host-tests, cache: plugins}
+          - {name: default-backend-release, recipe: wasm-default-backend, cache: default-backend-release}
     runs-on: ubuntu-26.04
     timeout-minutes: 60
     steps:
@@ -249,7 +252,7 @@ jobs:
       - run: rustup show active-toolchain || rustup toolchain install
       - uses: Swatinem/rust-cache@v2
         with:
-          shared-key: ${{ matrix.part.name }}
+          shared-key: ${{ matrix.part.cache }}
       - uses: actions/setup-go@v7
         with:
           go-version-file: runtime-go/go.mod

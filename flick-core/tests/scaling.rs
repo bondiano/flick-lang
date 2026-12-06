@@ -97,9 +97,17 @@ fn time(text: &str) -> Duration {
 
 /// The fastest of five rounds of `runs`, one run of each per round: a load
 /// that outlasts a run slows every size alike instead of only one of them.
-fn fastest<const N: usize>(mut runs: [&mut dyn FnMut() -> Duration; N]) -> [Duration; N] {
+fn fastest<const N: usize>(runs: [&mut dyn FnMut() -> Duration; N]) -> [Duration; N] {
+    fastest_of(5, runs)
+}
+
+/// [`fastest`] of `rounds` rounds.
+fn fastest_of<const N: usize>(
+    rounds: usize,
+    mut runs: [&mut dyn FnMut() -> Duration; N],
+) -> [Duration; N] {
     let mut best = [Duration::MAX; N];
-    for _ in 0..5 {
+    for _ in 0..rounds {
         for (best, run) in best.iter_mut().zip(&mut runs) {
             *best = (*best).min(run());
         }
@@ -388,15 +396,20 @@ fn deep<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
         .expect("the stage ends")
 }
 
-/// `stage` on a function of 2000 lines against one of 500, each less what
+/// `stage` on a function of 4000 lines against one of 1000, each less what
 /// the stage takes on a program of one line: the built-in modules every
-/// build emits.
+/// build emits. That base is several times what 1000 lines add, so the
+/// sizes are large and the rounds many enough that its jitter of a
+/// millisecond leaves the ratio alone.
 fn assert_stage_linear(name: &'static str, stage: Stage) {
     let _alone = alone();
     let [base, small, full] = deep(move || {
-        let [base, small, full] = [2, 500, 2000].map(|lines| compiled(&long_program(lines)));
+        let [base, small, full] = [2, 1000, 4000].map(|lines| compiled(&long_program(lines)));
         let run = |(sources, compilation): &(SourceMap, Compilation)| stage(compilation, sources);
-        fastest([&mut || run(&base), &mut || run(&small), &mut || run(&full)])
+        fastest_of(
+            9,
+            [&mut || run(&base), &mut || run(&small), &mut || run(&full)],
+        )
     });
     let (small, full) = (small.saturating_sub(base), full.saturating_sub(base));
     assert!(full < Duration::from_secs(2), "{name}: takes {full:?}");
@@ -417,12 +430,12 @@ fn function_of_2000_lines_checks_and_lowers_in_linear_time() {
 }
 
 #[test]
-fn function_of_2000_lines_optimizes_in_linear_time() {
+fn function_of_4000_lines_optimizes_in_linear_time() {
     assert_stage_linear("optimizer", optimizing);
 }
 
 #[test]
-fn function_of_2000_lines_emits_javascript_in_linear_time() {
+fn function_of_4000_lines_emits_javascript_in_linear_time() {
     assert_stage_linear("JavaScript", emitting_js);
 }
 
@@ -448,7 +461,7 @@ fn a_small_program_emits_typescript_near_the_time_of_its_javascript() {
 
 #[cfg(feature = "native-project")]
 #[test]
-fn function_of_2000_lines_emits_go_in_linear_time() {
+fn function_of_4000_lines_emits_go_in_linear_time() {
     assert_stage_linear("Go", emitting_go);
 }
 
