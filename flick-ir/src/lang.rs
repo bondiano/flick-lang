@@ -268,6 +268,11 @@ lang_items! {
     SymbolAppend = "symbol_append",
     SymbolUncons = "symbol_uncons",
     SymbolCons = "symbol_cons",
+    SymbolUpper = "symbol_upper",
+    SymbolLower = "symbol_lower",
+    SymbolCodePoint = "symbol_code_point",
+    SymbolSlice = "symbol_slice",
+    SymbolSplit = "symbol_split",
     ServicesHasName = "services_has_name",
     ErrorsHasName = "errors_has_name",
 }

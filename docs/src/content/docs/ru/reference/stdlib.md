@@ -1,6 +1,6 @@
 ---
 title: "Стандартная библиотека"
-source_hash: 6c17aa263130925e
+source_hash: 37548c527bd2693d
 ---
 
 Стандартная библиотека написана на Flick и использует адаптер среды выполнения
@@ -163,6 +163,26 @@ Core даёт программам уровня типов библиотеку 
     после завершающего перевода строки.
 - `Result`: вид `Outcome e a = Ok a | Err e` с `Map` и `Traverse`, который
   возвращает первую ошибку слева.
+- `Symbol`: аналоги функций `String`. Каждая функция на уровне типов значит
+  то же, что одноимённая функция во время выполнения.
+  - Регистр:
+    - `Upper` и `Lower` работают по тем же таблицам Unicode, что
+      `String.to_upper` и `String.to_lower`: `Upper "straße"` равно
+      `"STRASSE"`, а заглавная сигма в конце слова становится `ς`;
+    - `Capitalize` и `Uncapitalize`.
+  - Длина и поиск: `Length`, `IndexOf` и `Slice` считают кодовые единицы
+    UTF-16, как `String`: `Length "🙂"` равно `2`. Ещё `StartsWith`,
+    `EndsWith`, `Contains` и `CodePoint`.
+  - Части: `Split` и `Join`, `ReplaceAll`, `Trim`, `TrimStart` и `TrimEnd`
+    (пробельные символы те же, что у `String.trim`), `Repeat`, `PadStart` и
+    `PadEnd`.
+  - `Reverse` переставляет скаляры; в `String` такой функции нет.
+    `FromChars` обратна `List.Chars`.
+
+  Символ не может содержать одиночный суррогат. Поэтому позиция внутри
+  пары скаляра выше U+FFFF даёт `FLICK-T096`. Это касается `Slice`,
+  пустого разделителя в `Split` и `ReplaceAll` и заполнения, которое
+  `PadStart` разрезает.
 
 ```flick
 import Result exposing (Outcome(..))

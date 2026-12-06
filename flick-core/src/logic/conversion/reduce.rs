@@ -21,7 +21,7 @@ use crate::types::{Body, Builtin, Ctor, Fun, Index, Op, Pat, Term, Type};
 const STEPS: u32 = 100_000;
 const DEPTH: u32 = 500;
 /// The UTF-8 bytes a computed symbol may reach.
-const MAX_SYMBOL_BYTES: usize = 1024 * 1024;
+pub(super) const MAX_SYMBOL_BYTES: usize = 1024 * 1024;
 
 /// Why a reduction gave no value.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -428,6 +428,11 @@ impl<'c> Kernel<'c> {
                 (Type::Symbol(a), Type::Symbol(b)) => joined(&a, &b, "Symbol.Append"),
                 _ => Err(Stop::Stuck),
             },
+            Lang::SymbolUpper
+            | Lang::SymbolLower
+            | Lang::SymbolCodePoint
+            | Lang::SymbolSlice
+            | Lang::SymbolSplit => self.text_primitive(op, args),
             _ => self.row_primitive(op, args),
         }
     }
