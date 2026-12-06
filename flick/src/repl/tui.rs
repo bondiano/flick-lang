@@ -2,10 +2,9 @@
 
 use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
-use ratatui::Frame;
 
 use super::DispatchState;
 use super::engine::{EngineResponse, ReplEngine};
@@ -17,12 +16,19 @@ use super::{bytecode, pager};
 
 #[cfg(feature = "vm")]
 mod debugger;
-mod layout;
+mod inspector;
+#[cfg_attr(
+    not(feature = "vm"),
+    expect(dead_code, reason = "the bytecode inspector shares the rest")
+)]
+pub(super) mod kit;
 
 #[cfg(feature = "vm")]
 use debugger::Debugger;
 #[cfg(feature = "vm")]
 pub(super) use debugger::{DebugAction, DebugReply, DebugState};
+#[cfg(feature = "vm")]
+use inspector::Command;
 
 const ACTIVE_POLL: Duration = Duration::from_millis(12);
 const IDLE_POLL: Duration = Duration::from_millis(100);
@@ -36,7 +42,7 @@ pub(super) fn run(
 ) -> Result<Option<String>, String> {
     let mut screen = Screen::prepare(engine, expr, state)?;
     let shown = terminal::with_terminal(|terminal| {
-        event_loop(terminal, &mut screen, engine, state, interrupt)
+        kit::with_mouse(|| event_loop(terminal, &mut screen, engine, state, interrupt))
     })
     .map_err(|error| format!("terminal inspector: {error}"));
     #[cfg(feature = "vm")]
@@ -48,7 +54,7 @@ pub(super) fn run(
 }
 
 enum Screen {
-    Inspector(Inspector),
+    Inspector(inspector::Model),
     #[cfg(feature = "vm")]
     Debugger(Debugger),
 }
@@ -60,7 +66,7 @@ impl Screen {
         state: &DispatchState,
     ) -> Result<Self, String> {
         if expr.is_empty() {
-            return Ok(Self::Inspector(Inspector::new(engine, state)));
+            return Ok(Self::Inspector(inspect(engine, state)));
         }
         #[cfg(feature = "vm")]
         {
@@ -69,24 +75,6 @@ impl Screen {
         #[cfg(not(feature = "vm"))]
         {
             Err("stepping requires the built-in VM".to_owned())
-        }
-    }
-
-    fn draw(&self, frame: &mut Frame<'_>, color: bool) {
-        match self {
-            Self::Inspector(inspector) => inspector.draw(frame, color),
-            #[cfg(feature = "vm")]
-            Self::Debugger(debugger) => debugger.draw(frame, color),
-        }
-    }
-
-    fn input(&mut self, key: KeyEvent, engine: &mut dyn ReplEngine) {
-        #[cfg(not(feature = "vm"))]
-        let _ = &engine;
-        match self {
-            Self::Inspector(inspector) => inspector.input(key),
-            #[cfg(feature = "vm")]
-            Self::Debugger(debugger) => debugger.input(key, engine),
         }
     }
 
@@ -105,15 +93,35 @@ impl Screen {
             Self::Debugger(debugger) => debugger.running,
         }
     }
+}
 
-    fn tick(&mut self, engine: &mut dyn ReplEngine) {
-        #[cfg(not(feature = "vm"))]
-        let _ = (self, engine);
-        #[cfg(feature = "vm")]
-        if let Self::Debugger(debugger) = self {
-            debugger.tick(engine);
-        }
-    }
+/// What the inspector's tabs show of the session now.
+fn inspect(engine: &mut dyn ReplEngine, state: &DispatchState) -> inspector::Model {
+    let entries = engine.session_history();
+    let history = if entries.is_empty() {
+        "The session is empty.".to_owned()
+    } else {
+        entries
+            .into_iter()
+            .map(|(id, source)| format!("[{id}] {source}"))
+            .collect::<Vec<_>>()
+            .join("\n\n")
+    };
+    #[cfg(feature = "vm")]
+    let bytecode = bytecode_summary(state);
+    #[cfg(not(feature = "vm"))]
+    let bytecode = {
+        let _ = state;
+        "The built-in VM is disabled.".to_owned()
+    };
+    let symbols = response_text(engine.list_scope(""));
+    let jobs = engine.list_jobs();
+    let jobs = if jobs.is_empty() {
+        "No background jobs.".to_owned()
+    } else {
+        jobs.join("\n")
+    };
+    inspector::Model::new(engine.backend_name(), [history, symbols, bytecode, jobs])
 }
 
 fn event_loop(
@@ -123,51 +131,130 @@ fn event_loop(
     state: &mut DispatchState,
     interrupt: &AtomicBool,
 ) -> io::Result<Option<String>> {
+    #[cfg(not(feature = "vm"))]
+    let _ = &engine;
+    let mut motion = inspector::Motion::new(state.color);
+    let mut drawn = inspector::Drawn::default();
+    #[cfg(feature = "vm")]
+    let mut stepping = debugger::Motion::new(state.color);
+    #[cfg(feature = "vm")]
+    let mut stepped = debugger::Drawn::default();
     let mut redraw = true;
     loop {
         if interrupt.swap(false, Ordering::AcqRel) {
             return Ok(None);
         }
-        if redraw || screen.running() {
-            terminal.draw(|frame| screen.draw(frame, state.color))?;
+        #[cfg(feature = "vm")]
+        let moving = motion.running() || stepping.running();
+        #[cfg(not(feature = "vm"))]
+        let moving = motion.running();
+        if redraw || screen.running() || moving {
+            terminal.draw(|frame| match screen {
+                Screen::Inspector(model) => {
+                    drawn = inspector::draw(frame, model, state.color);
+                    motion.render(frame, model, &drawn, Instant::now());
+                }
+                #[cfg(feature = "vm")]
+                Screen::Debugger(model) => {
+                    stepped = debugger::draw(frame, model, state.color);
+                    stepping.render(frame, model, &stepped, Instant::now());
+                }
+            })?;
         }
         redraw = false;
-        let wait = if screen.running() {
+        let wait = if screen.running() || moving {
             ACTIVE_POLL
         } else {
             IDLE_POLL
         };
         if event::poll(wait)? {
-            match event::read()? {
-                Event::Key(key) if key.kind != KeyEventKind::Release => {
-                    if is_exit(key) {
-                        return Ok(None);
-                    }
-                    #[cfg(feature = "vm")]
-                    if key.code == KeyCode::Enter
-                        && let Screen::Inspector(inspector) = screen
-                        && inspector.tab == Inspector::BYTECODE_TAB
-                    {
-                        if let Some(edit) =
-                            inspector.open_bytecode(terminal, engine, state, interrupt)?
+            let event = event::read()?;
+            if let Event::Key(key) = event
+                && key.kind != KeyEventKind::Release
+                && is_exit(key)
+            {
+                return Ok(None);
+            }
+            match screen {
+                Screen::Inspector(model) => {
+                    if let Some(msg) = inspector::message(&event, &drawn) {
+                        motion.before(model);
+                        redraw = true;
+                        let command = inspector::update(model, msg);
+                        #[cfg(feature = "vm")]
+                        if command == Some(Command::OpenBytecode)
+                            && let Some(edit) =
+                                open_bytecode(model, terminal, engine, state, interrupt)?
                         {
                             return Ok(Some(edit));
                         }
-                        redraw = true;
-                        continue;
+                        #[cfg(not(feature = "vm"))]
+                        let _ = command;
                     }
-                    screen.input(key, engine);
-                    redraw = true;
                 }
-                Event::Resize(_, _) => redraw = true,
-                _ => {}
+                #[cfg(feature = "vm")]
+                Screen::Debugger(model) => {
+                    if let Some(msg) = debugger::message(&event, &stepped) {
+                        stepping.before(model);
+                        redraw = true;
+                        step(model, msg, engine);
+                    }
+                }
             }
         }
-        if screen.running() {
-            screen.tick(engine);
+        #[cfg(feature = "vm")]
+        if let Screen::Debugger(model) = screen
+            && model.running
+        {
+            stepping.before(model);
+            step(model, debugger::Msg::Tick, engine);
             redraw = true;
         }
     }
+}
+
+/// Updates the debugger with `msg`, asks the VM what the update names, and
+/// gives the debugger the VM's reply.
+#[cfg(feature = "vm")]
+fn step(model: &mut Debugger, msg: debugger::Msg, engine: &mut dyn ReplEngine) {
+    if let Some(debugger::Command::Debug(action)) = debugger::update(model, msg) {
+        let reply = engine.debug_action(action);
+        debugger::update(model, debugger::Msg::Reply(Box::new(reply)));
+    }
+}
+
+/// Opens the bytecode inspector on the last `:bc` report, or on the latest
+/// phrase; gives the command it returns to the editor, if any.
+#[cfg(feature = "vm")]
+fn open_bytecode(
+    model: &mut inspector::Model,
+    terminal: &mut Terminal,
+    engine: &mut dyn ReplEngine,
+    state: &mut DispatchState,
+    interrupt: &AtomicBool,
+) -> io::Result<Option<String>> {
+    if state.last_bytecode.is_none() {
+        let Some(phrase) = engine.phrase_source(None) else {
+            return Ok(Some(":bc ".to_owned()));
+        };
+        match engine.inspect_bytecode(&phrase, CodeViewOptions::default()) {
+            Ok(view) => state.last_bytecode = Some(view),
+            Err(message) => {
+                let retry = format!(
+                    "Enter  Retry bytecode inspection\n\n{}",
+                    pager::plain_text(&message)
+                );
+                inspector::update(model, inspector::Msg::Bytecode(retry));
+                return Ok(None);
+            }
+        }
+    }
+    let Some(view) = state.last_bytecode.as_mut() else {
+        return Ok(None);
+    };
+    let edit = bytecode::browse_on_screen(terminal, engine, view, state.color, interrupt)?;
+    inspector::update(model, inspector::Msg::Bytecode(bytecode_summary(state)));
+    Ok(edit)
 }
 
 fn is_exit(key: KeyEvent) -> bool {
@@ -177,7 +264,7 @@ fn is_exit(key: KeyEvent) -> bool {
 
 #[derive(Default)]
 struct Scroll {
-    row: u16,
+    pub(super) row: u16,
     column: u16,
 }
 
@@ -213,120 +300,6 @@ fn scroll_delta(key: KeyCode) -> Option<i32> {
     }
 }
 
-struct Inspector {
-    tab: usize,
-    contents: [String; 4],
-    scroll: Scroll,
-    backend: String,
-}
-
-impl Inspector {
-    const TABS: [&'static str; 4] = ["Session", "Symbols", "Bytecode", "Jobs"];
-
-    #[cfg(feature = "vm")]
-    const BYTECODE_TAB: usize = 2;
-
-    fn new(engine: &mut dyn ReplEngine, state: &DispatchState) -> Self {
-        let entries = engine.session_history();
-        let history = if entries.is_empty() {
-            "The session is empty.".to_owned()
-        } else {
-            entries
-                .into_iter()
-                .map(|(id, source)| format!("[{id}] {source}"))
-                .collect::<Vec<_>>()
-                .join("\n\n")
-        };
-        #[cfg(feature = "vm")]
-        let bytecode = bytecode_summary(state);
-        #[cfg(not(feature = "vm"))]
-        let bytecode = {
-            let _ = state;
-            "The built-in VM is disabled.".to_owned()
-        };
-        let symbols = response_text(engine.list_scope(""));
-        let jobs = engine.list_jobs();
-        Self {
-            tab: 0,
-            contents: [
-                history,
-                symbols,
-                bytecode,
-                if jobs.is_empty() {
-                    "No background jobs.".to_owned()
-                } else {
-                    jobs.join("\n")
-                },
-            ]
-            .map(|section| layout::terminal_text(&section)),
-            scroll: Scroll::default(),
-            backend: engine.backend_name().to_owned(),
-        }
-    }
-
-    #[cfg(feature = "vm")]
-    fn open_bytecode(
-        &mut self,
-        terminal: &mut Terminal,
-        engine: &mut dyn ReplEngine,
-        state: &mut DispatchState,
-        interrupt: &AtomicBool,
-    ) -> io::Result<Option<String>> {
-        if state.last_bytecode.is_none() {
-            let Some(phrase) = engine.phrase_source(None) else {
-                return Ok(Some(":bc ".to_owned()));
-            };
-            match engine.inspect_bytecode(&phrase, CodeViewOptions::default()) {
-                Ok(view) => state.last_bytecode = Some(view),
-                Err(message) => {
-                    self.contents[Self::BYTECODE_TAB] = format!(
-                        "Enter  Retry bytecode inspection\n\n{}",
-                        pager::plain_text(&message)
-                    );
-                    return Ok(None);
-                }
-            }
-        }
-        let Some(view) = state.last_bytecode.as_mut() else {
-            return Ok(None);
-        };
-        let edit = bytecode::browse_on_screen(terminal, engine, view, state.color, interrupt)?;
-        self.contents[Self::BYTECODE_TAB] = bytecode_summary(state);
-        Ok(edit)
-    }
-
-    fn input(&mut self, key: KeyEvent) {
-        match key.code {
-            KeyCode::Tab | KeyCode::BackTab => {
-                let count = Self::TABS.len();
-                let delta = if key.code == KeyCode::Tab {
-                    1
-                } else {
-                    count - 1
-                };
-                self.tab = (self.tab + delta) % count;
-                self.scroll = Scroll::default();
-            }
-            key => self.scroll.input(
-                key,
-                self.contents[self.tab].lines().count().saturating_sub(1),
-            ),
-        }
-    }
-
-    fn draw(&self, frame: &mut Frame<'_>, color: bool) {
-        layout::draw_inspector(
-            frame,
-            &self.backend,
-            &Self::TABS,
-            self.tab,
-            self.contents[self.tab].as_str(),
-            self.scroll.offset(),
-            color,
-        );
-    }
-}
-
 #[cfg(feature = "vm")]
 fn bytecode_summary(state: &DispatchState) -> String {
     state.last_bytecode.as_ref().map_or_else(
@@ -337,7 +310,7 @@ fn bytecode_summary(state: &DispatchState) -> String {
                 "Enter  Open bytecode inspector\n\n{profile}   {} phrase functions   {} session functions\n\n{}",
                 view.report.stats.phrase_functions,
                 view.report.stats.session_functions,
-                layout::terminal_text(&view.phrase),
+                kit::terminal_text(&view.phrase),
             )
         },
     )

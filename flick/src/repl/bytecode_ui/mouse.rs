@@ -1,20 +1,19 @@
 //! Mouse reporting and the clickable regions from the current bytecode frame.
 
-use std::{io, ops::Range};
+use std::ops::Range;
 
-use crossterm::event::{
-    DisableMouseCapture, EnableMouseCapture, MouseButton, MouseEvent, MouseEventKind,
-};
-use crossterm::execute;
+use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
 use ratatui::layout::{Position, Rect};
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
-use super::state::{Explorer, Focus};
+use super::model::{Focus, Mode};
+use super::update::Msg;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Action {
     Scope,
+    Mode(Mode),
     Focus(Focus),
     Function(usize),
     Instruction {
@@ -23,7 +22,7 @@ pub(super) enum Action {
     },
 }
 
-#[derive(Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Pane {
     Code(Focus),
     Pools,
@@ -69,38 +68,25 @@ impl MouseMap {
         );
     }
 
-    pub(super) fn input(&self, event: MouseEvent, explorer: &mut Explorer<'_>) -> bool {
+    /// The message of a click or a wheel turn over a region of the frame.
+    pub(super) fn message(&self, event: MouseEvent) -> Option<Msg> {
         let position = Position::new(event.column, event.row);
         match event.kind {
-            MouseEventKind::Down(MouseButton::Left) => {
-                let Some(&(_, action)) = self
-                    .clicks
-                    .iter()
-                    .rev()
-                    .find(|(area, _)| area.contains(position))
-                else {
-                    return false;
-                };
-                explorer.click(action);
-            }
+            MouseEventKind::Down(MouseButton::Left) => (self.clicks.iter().rev())
+                .find(|(area, _)| area.contains(position))
+                .map(|&(_, action)| Msg::Click(action)),
             MouseEventKind::ScrollUp | MouseEventKind::ScrollDown => {
-                let Some(&(_, pane)) = self
-                    .scrolls
-                    .iter()
-                    .find(|(area, _)| area.contains(position))
-                else {
-                    return false;
-                };
                 let rows = if event.kind == MouseEventKind::ScrollDown {
                     3
                 } else {
                     -3
                 };
-                explorer.scroll(pane, rows);
+                (self.scrolls.iter())
+                    .find(|(area, _)| area.contains(position))
+                    .map(|&(_, pane)| Msg::Scroll(pane, rows))
             }
-            _ => return false,
+            _ => None,
         }
-        true
     }
 }
 
@@ -119,32 +105,4 @@ pub(super) fn visible_offset(line: &Line<'_>, column: u16) -> usize {
         offset = next;
     }
     offset
-}
-
-pub(super) fn with_capture<T>(run: impl FnOnce() -> io::Result<T>) -> io::Result<T> {
-    let mut guard = Capture { active: true };
-    execute!(io::stdout(), EnableMouseCapture)?;
-    let result = run();
-    let restored = guard.restore();
-    result.and_then(|value| restored.map(|()| value))
-}
-
-struct Capture {
-    active: bool,
-}
-
-impl Capture {
-    fn restore(&mut self) -> io::Result<()> {
-        execute!(io::stdout(), DisableMouseCapture)?;
-        self.active = false;
-        Ok(())
-    }
-}
-
-impl Drop for Capture {
-    fn drop(&mut self) {
-        if self.active {
-            let _ = self.restore();
-        }
-    }
 }

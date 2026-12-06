@@ -1,17 +1,22 @@
+use std::time::{Duration, Instant};
+
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use flick_vm::tier1::{
     DisasmFunction, DisasmGlobal, DisasmInstr, DisasmPools, DisasmStats, DisasmView,
 };
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
-use ratatui::buffer::Cell;
+use ratatui::buffer::{Buffer, Cell};
 
+use super::Exit;
+use super::input::key_message;
+use super::model::{Focus, Mode, Model, Pool};
+use super::motion::Motion;
 use super::mouse::MouseMap;
-use super::render;
-use super::state::{Explorer, Focus, Mode, Pool};
-use super::{Exit, exit_action};
+use super::update::{Command, Msg, update};
+use super::view;
 use crate::repl::bytecode::BytecodeView;
-use crate::repl::view::{CodeViewOptions, ViewScope};
+use crate::repl::view::{CodeViewOptions, ViewProfile, ViewScope};
 
 fn fixture() -> BytecodeView {
     BytecodeView {
@@ -97,7 +102,7 @@ fn instruction(
     DisasmInstr {
         pc,
         opcode: opcode.to_owned(),
-        family: "control",
+        family: "ctrl",
         operands: operands.to_owned(),
         fused: None,
         loop_region: false,
@@ -107,92 +112,134 @@ fn instruction(
     }
 }
 
+/// A key press, through the same mapping and update the inspector runs.
+fn press(model: &mut Model<'_>, key: KeyCode) -> Option<Command> {
+    let msg = key_message(KeyEvent::new(key, KeyModifiers::NONE), model);
+    update(model, msg)
+}
+
+/// A mouse event on the regions of the last frame; whether it meant anything.
+fn point(model: &mut Model<'_>, mouse: &MouseMap, event: MouseEvent) -> bool {
+    mouse.message(event).map(|msg| update(model, msg)).is_some()
+}
+
 #[test]
 fn function_reference_reveals_folded_session_and_back_restores_phrase_scope() {
     let view = fixture();
-    let mut explorer = Explorer::new(&view);
-    assert_eq!(explorer.visible.len(), 1);
-    explorer.input(KeyCode::Enter);
-    assert_eq!(explorer.scope, ViewScope::All);
+    let mut model = Model::new(&view);
+    assert_eq!(model.visible.len(), 1);
+    press(&mut model, KeyCode::Enter);
+    assert_eq!(model.scope, ViewScope::All);
     assert_eq!(
-        explorer.function().and_then(|f| f.symbol.as_deref()),
+        model.function().and_then(|f| f.symbol.as_deref()),
         Some("Pkg.helper")
     );
-    explorer.input(KeyCode::Backspace);
-    assert_eq!(explorer.scope, ViewScope::PhraseOnly);
-    assert_eq!(explorer.instruction().map(|ins| ins.pc), Some(0));
-    assert!(!explorer.has_history());
+    press(&mut model, KeyCode::Backspace);
+    assert_eq!(model.scope, ViewScope::PhraseOnly);
+    assert_eq!(model.instruction().map(|ins| ins.pc), Some(0));
+    assert!(!model.has_history());
 }
 
 #[test]
 fn alternate_branch_and_global_pool_links_keep_navigation_history() {
     let view = fixture();
-    let mut explorer = Explorer::new(&view);
-    explorer.input(KeyCode::Down);
-    explorer.input(KeyCode::Char(']'));
-    explorer.input(KeyCode::Enter);
-    assert_eq!(explorer.instruction().map(|ins| ins.pc), Some(3));
-    explorer.input(KeyCode::Backspace);
-    assert_eq!(explorer.instruction().map(|ins| ins.pc), Some(1));
+    let mut model = Model::new(&view);
+    press(&mut model, KeyCode::Down);
+    press(&mut model, KeyCode::Char(']'));
+    press(&mut model, KeyCode::Enter);
+    assert_eq!(model.instruction().map(|ins| ins.pc), Some(3));
+    press(&mut model, KeyCode::Backspace);
+    assert_eq!(model.instruction().map(|ins| ins.pc), Some(1));
 
-    explorer.input(KeyCode::Char('p'));
-    assert!(matches!(explorer.pool(), Pool::Globals));
-    explorer.input(KeyCode::Enter);
-    assert_eq!(explorer.function().map(|fun| fun.index), Some(1));
-    explorer.input(KeyCode::Backspace);
-    assert_eq!(explorer.mode, Mode::Pools);
-    assert_eq!(explorer.scope, ViewScope::PhraseOnly);
-    explorer.input(KeyCode::Tab);
-    assert!(matches!(explorer.pool(), Pool::Tags));
+    press(&mut model, KeyCode::Char('p'));
+    assert!(matches!(model.pool(), Pool::Globals));
+    press(&mut model, KeyCode::Enter);
+    assert_eq!(model.function().map(|fun| fun.index), Some(1));
+    press(&mut model, KeyCode::Backspace);
+    assert_eq!(model.mode, Mode::Pools);
+    assert_eq!(model.scope, ViewScope::PhraseOnly);
+    press(&mut model, KeyCode::Tab);
+    assert!(matches!(model.pool(), Pool::Tags));
 }
 
 #[test]
 fn search_scope_and_review_actions_use_the_active_view() {
     let view = fixture();
-    let mut explorer = Explorer::new(&view);
-    explorer.input(KeyCode::Char('a'));
-    explorer.input(KeyCode::Char('/'));
+    let mut model = Model::new(&view);
+    press(&mut model, KeyCode::Char('a'));
+    press(&mut model, KeyCode::Char('/'));
+    // the find prompt takes letters that are commands elsewhere
     for ch in "HELPER".chars() {
-        explorer.find_input(KeyCode::Char(ch));
+        press(&mut model, KeyCode::Char(ch));
     }
-    explorer.find_input(KeyCode::Enter);
-    assert_eq!(explorer.function().map(|fun| fun.index), Some(1));
-    explorer.input(KeyCode::Char('t'));
-    assert_eq!(explorer.raw_text(), "phrase and session disassembly");
+    assert_eq!(model.find.as_deref(), Some("HELPER"));
+    press(&mut model, KeyCode::Enter);
+    assert_eq!(model.function().map(|fun| fun.index), Some(1));
+    press(&mut model, KeyCode::Char('t'));
+    assert_eq!(model.raw_text(), "phrase and session disassembly");
     assert_eq!(
-        exit_action(
-            KeyEvent::new(KeyCode::Char('e'), KeyModifiers::NONE),
-            explorer.scope
-        ),
-        Some(Exit::Edit(ViewScope::All))
+        press(&mut model, KeyCode::Char('e')),
+        Some(Command::Exit(Exit::Edit(ViewScope::All)))
     );
+    assert_eq!(
+        press(&mut model, KeyCode::Char('r')),
+        Some(Command::Recompile(ViewProfile::Release))
+    );
+    assert_eq!(
+        press(&mut model, KeyCode::Esc),
+        Some(Command::Exit(Exit::Closed))
+    );
+}
+
+#[test]
+fn keys_name_messages_and_control_chords_leave_the_find_prompt() {
+    let view = fixture();
+    let mut model = Model::new(&view);
+    let key = |code| KeyEvent::new(code, KeyModifiers::NONE);
+    for (code, msg) in [
+        (KeyCode::Char('q'), Msg::Quit),
+        (KeyCode::Char('a'), Msg::ToggleScope),
+        (KeyCode::Char('m'), Msg::ToggleMode(Mode::Metrics)),
+        (KeyCode::BackTab, Msg::Tab { back: true }),
+        (KeyCode::Char('['), Msg::CycleReference { back: true }),
+        (KeyCode::PageDown, Msg::Move(KeyCode::PageDown)),
+    ] {
+        assert_eq!(key_message(key(code), &model), msg);
+    }
+    update(&mut model, Msg::StartFind);
+    assert_eq!(
+        key_message(key(KeyCode::Char('q')), &model),
+        Msg::FindKey(KeyCode::Char('q'))
+    );
+    let interrupt = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
+    assert_eq!(key_message(interrupt, &model), Msg::Quit);
 }
 
 #[test]
 fn profile_refresh_restores_focus_and_normalizes_function_indices() {
     let view = fixture();
-    let mut explorer = Explorer::new(&view);
-    explorer.input(KeyCode::Enter);
-    explorer.input(KeyCode::Char('m'));
-    let prefs = explorer.preferences();
+    let mut model = Model::new(&view);
+    press(&mut model, KeyCode::Enter);
+    press(&mut model, KeyCode::Char('m'));
+    let prefs = model.preferences();
 
     let mut updated = fixture();
     updated.options.scope = ViewScope::All;
     updated.release = true;
     updated.report.functions[1].index = 14;
-    let explorer = Explorer::with_preferences(&updated, &prefs);
-    assert_eq!(explorer.mode, Mode::Metrics);
-    assert_eq!(explorer.focus, Focus::Instructions);
-    assert_eq!(explorer.function().map(|fun| fun.index), Some(14));
-    assert!(!explorer.has_history());
+    let model = Model::with_preferences(&updated, &prefs);
+    assert_eq!(model.mode, Mode::Metrics);
+    assert_eq!(model.focus, Focus::Instructions);
+    assert_eq!(model.function().map(|fun| fun.index), Some(14));
+    assert!(!model.has_history());
 }
 
 #[test]
 fn narrow_terminals_keep_the_active_frame_and_controls_visible() {
     let view = fixture();
-    let mut explorer = Explorer::new(&view);
+    let mut model = Model::new(&view);
     let mut terminal = Terminal::new(TestBackend::new(47, 19)).expect("test terminal");
-    let mouse = draw(&mut terminal, &mut explorer);
+    let mouse = draw(&mut terminal, &mut model);
     let text = screen_text(&terminal);
     assert!(text.contains("Bytecode"));
     assert!(text.contains("global"));
@@ -201,51 +248,71 @@ fn narrow_terminals_keep_the_active_frame_and_controls_visible() {
     assert!(text.contains("Enter → function f1"));
     assert!(text.contains("q Quit"));
 
-    assert!(mouse.input(click_on(&terminal, "Tab functions"), &mut explorer));
-    let mouse = draw(&mut terminal, &mut explorer);
+    assert!(point(
+        &mut model,
+        &mouse,
+        click_on(&terminal, "Tab functions")
+    ));
+    let mouse = draw(&mut terminal, &mut model);
     assert!(screen_text(&terminal).contains("Functions"));
-    assert!(mouse.input(click_on(&terminal, "entry"), &mut explorer));
-    draw(&mut terminal, &mut explorer);
+    assert!(point(&mut model, &mouse, click_on(&terminal, "entry")));
+    draw(&mut terminal, &mut model);
     assert!(screen_text(&terminal).contains("global"));
 }
 
 #[test]
 fn mouse_expands_selects_and_follows_the_global_operand() {
     let view = fixture();
-    let mut explorer = Explorer::new(&view);
+    let mut model = Model::new(&view);
     let mut terminal = Terminal::new(TestBackend::new(100, 19)).expect("test terminal");
-    let mouse = draw(&mut terminal, &mut explorer);
-    assert!(mouse.input(click_on(&terminal, "Show all"), &mut explorer));
-    assert_eq!(explorer.scope, ViewScope::All);
+    let mouse = draw(&mut terminal, &mut model);
+    assert!(point(&mut model, &mouse, click_on(&terminal, "Show all")));
+    assert_eq!(model.scope, ViewScope::All);
 
-    let mouse = draw(&mut terminal, &mut explorer);
+    let mouse = draw(&mut terminal, &mut model);
     let (column, row) = location(&terminal, "f1    Pkg.helper");
-    assert!(mouse.input(click(column, row), &mut explorer));
-    assert_eq!(explorer.function().map(|f| f.index), Some(1));
-    let mouse = draw(&mut terminal, &mut explorer);
-    assert!(mouse.input(click_on(&terminal, "Phrase only"), &mut explorer));
-    assert_eq!(explorer.scope, ViewScope::PhraseOnly);
+    assert!(point(&mut model, &mouse, click(column, row)));
+    assert_eq!(model.function().map(|f| f.index), Some(1));
+    let mouse = draw(&mut terminal, &mut model);
+    assert!(point(
+        &mut model,
+        &mouse,
+        click_on(&terminal, "Phrase only")
+    ));
+    assert_eq!(model.scope, ViewScope::PhraseOnly);
 
-    let mouse = draw(&mut terminal, &mut explorer);
-    assert!(mouse.input(click_on(&terminal, "Pkg.helper"), &mut explorer));
-    assert_eq!(explorer.function().map(|f| f.index), Some(1));
-    explorer.input(KeyCode::Backspace);
-    assert_eq!(explorer.scope, ViewScope::PhraseOnly);
-    assert_eq!(explorer.instruction().map(|i| i.pc), Some(0));
+    let mouse = draw(&mut terminal, &mut model);
+    assert!(point(&mut model, &mouse, click_on(&terminal, "Pkg.helper")));
+    assert_eq!(model.function().map(|f| f.index), Some(1));
+    press(&mut model, KeyCode::Backspace);
+    assert_eq!(model.scope, ViewScope::PhraseOnly);
+    assert_eq!(model.instruction().map(|i| i.pc), Some(0));
+}
+
+#[test]
+fn mode_tabs_in_the_header_switch_the_view() {
+    let view = fixture();
+    let mut model = Model::new(&view);
+    let mut terminal = Terminal::new(TestBackend::new(100, 19)).expect("test terminal");
+    let mouse = draw(&mut terminal, &mut model);
+    assert!(point(&mut model, &mouse, click_on(&terminal, "Metrics")));
+    assert_eq!(model.mode, Mode::Metrics);
+    draw(&mut terminal, &mut model);
+    assert!(screen_text(&terminal).contains("Peephole fusion"));
 }
 
 #[test]
 fn panned_else_operand_branches_and_back_restores_the_reference() {
     let view = fixture();
-    let mut explorer = Explorer::new(&view);
+    let mut model = Model::new(&view);
     let mut terminal = Terminal::new(TestBackend::new(47, 19)).expect("test terminal");
-    explorer.input(KeyCode::Right);
-    let mouse = draw(&mut terminal, &mut explorer);
-    assert!(mouse.input(click_on(&terminal, "0003"), &mut explorer));
-    assert_eq!(explorer.instruction().map(|i| i.pc), Some(3));
-    explorer.input(KeyCode::Backspace);
-    assert_eq!(explorer.instruction().map(|i| i.pc), Some(1));
-    assert_eq!(explorer.reference, 1);
+    press(&mut model, KeyCode::Right);
+    let mouse = draw(&mut terminal, &mut model);
+    assert!(point(&mut model, &mouse, click_on(&terminal, "0003")));
+    assert_eq!(model.instruction().map(|i| i.pc), Some(3));
+    press(&mut model, KeyCode::Backspace);
+    assert_eq!(model.instruction().map(|i| i.pc), Some(1));
+    assert_eq!(model.reference, 1);
 }
 
 #[test]
@@ -257,25 +324,105 @@ fn wheel_scrolls_the_list_without_changing_the_function() {
             .push(function(id, "session", Vec::new()));
     }
     view.options.scope = ViewScope::All;
-    let mut explorer = Explorer::new(&view);
+    let mut model = Model::new(&view);
     let mut terminal = Terminal::new(TestBackend::new(100, 19)).expect("test terminal");
-    let mouse = draw(&mut terminal, &mut explorer);
+    let mouse = draw(&mut terminal, &mut model);
     let mut event = click_on(&terminal, "Functions");
     event.kind = MouseEventKind::ScrollDown;
-    assert!(mouse.input(event, &mut explorer));
-    let mouse = draw(&mut terminal, &mut explorer);
-    assert_eq!(explorer.functions.top, 3);
-    assert_eq!(explorer.function().map(|f| f.index), Some(0));
-    assert!(mouse.input(click_on(&terminal, "f3    session"), &mut explorer));
-    assert_eq!(explorer.function().map(|f| f.index), Some(3));
+    assert!(point(&mut model, &mouse, event));
+    let mouse = draw(&mut terminal, &mut model);
+    assert_eq!(model.functions.top, 3);
+    assert_eq!(model.function().map(|f| f.index), Some(0));
+    assert!(point(
+        &mut model,
+        &mouse,
+        click_on(&terminal, "f3    session")
+    ));
+    assert_eq!(model.function().map(|f| f.index), Some(3));
 }
 
-fn draw(terminal: &mut Terminal<TestBackend>, explorer: &mut Explorer<'_>) -> MouseMap {
+#[test]
+fn wide_terminals_detail_the_selected_instruction_and_its_targets() {
+    let view = fixture();
+    let mut model = Model::new(&view);
+    press(&mut model, KeyCode::Down);
+    let mut terminal = Terminal::new(TestBackend::new(130, 22)).expect("test terminal");
+    draw(&mut terminal, &mut model);
+    let text = screen_text(&terminal);
+    assert!(text.contains("0001 branch"), "{text}");
+    assert!(text.contains("Branches, matches, loops"), "{text}");
+    assert!(text.contains("→ 0002  instruction"), "{text}");
+    assert!(text.contains("→ 0003  instruction"), "{text}");
+
+    let mut terminal = Terminal::new(TestBackend::new(100, 22)).expect("test terminal");
+    draw(&mut terminal, &mut model);
+    assert!(!screen_text(&terminal).contains("Branches, matches, loops"));
+}
+
+#[test]
+fn transitions_settle_into_the_frame_the_view_draws() {
+    let view = fixture();
+    let mut model = Model::new(&view);
+    let mut terminal = Terminal::new(TestBackend::new(130, 22)).expect("test terminal");
+    let still = frame(&mut terminal, &mut model, None);
+
+    let mut motion = Motion::new(true);
+    let start = Instant::now();
+    let opening = frame(&mut terminal, &mut model, Some((&mut motion, start)));
+    assert_ne!(opening, still, "the inspector opens with a transition");
+    let later = start + Duration::from_secs(1);
+    let settled = frame(&mut terminal, &mut model, Some((&mut motion, later)));
+    assert!(!motion.running());
+    assert_eq!(settled, still);
+
+    // following a reference sweeps the row it lands on, then settles too
+    motion.before(&model);
+    press(&mut model, KeyCode::Down);
+    press(&mut model, KeyCode::Enter);
+    assert!(motion.running());
+    let landed = later + Duration::from_millis(1);
+    frame(&mut terminal, &mut model, Some((&mut motion, landed)));
+    let still = frame(&mut terminal, &mut model, None);
+    let done = landed + Duration::from_secs(1);
+    let settled = frame(&mut terminal, &mut model, Some((&mut motion, done)));
+    assert!(!motion.running());
+    assert_eq!(settled, still);
+}
+
+#[test]
+fn without_color_nothing_moves() {
+    let view = fixture();
+    let mut model = Model::new(&view);
+    let mut motion = Motion::new(false);
+    assert!(!motion.running());
+    motion.before(&model);
+    press(&mut model, KeyCode::Char('m'));
+    assert!(!motion.running());
+}
+
+fn draw(terminal: &mut Terminal<TestBackend>, model: &mut Model<'_>) -> MouseMap {
     let mut mouse = MouseMap::default();
     terminal
-        .draw(|frame| mouse = render::draw(frame, explorer, false))
+        .draw(|frame| mouse = view::draw(frame, model, false).mouse)
         .expect("draw mouse test frame");
     mouse
+}
+
+/// The colored frame, with this frame of `motion` played over it.
+fn frame(
+    terminal: &mut Terminal<TestBackend>,
+    model: &mut Model<'_>,
+    motion: Option<(&mut Motion, Instant)>,
+) -> Buffer {
+    terminal
+        .draw(|frame| {
+            let drawn = view::draw(frame, model, true);
+            if let Some((motion, now)) = motion {
+                motion.render(frame, model, &drawn.areas, now);
+            }
+        })
+        .expect("draw a colored frame");
+    terminal.backend().buffer().clone()
 }
 
 fn click_on(terminal: &Terminal<TestBackend>, label: &str) -> MouseEvent {

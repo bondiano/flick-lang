@@ -1,25 +1,42 @@
-//! Interactive inspector for a prepared tier-1 bytecode image.
+//! Interactive inspector for a prepared tier-1 bytecode image, in the Elm
+//! architecture: [`input::message`] turns a terminal event into a message,
+//! [`update::update`] alone changes the [`model::Model`] and names what the
+//! runtime does next, and [`view::draw`] makes the frame from the model,
+//! over which [`motion`] plays short transitions.
 
 use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use crossterm::event;
 
 use super::bytecode::BytecodeView;
 use super::pager;
 use super::terminal::Screen;
+use super::tui::kit::with_mouse;
 use super::view::{CodeViewOptions, ViewProfile, ViewScope};
 
+mod input;
 mod instruction;
+mod model;
+mod motion;
 mod mouse;
-mod render;
-mod render_code;
-mod state;
 #[cfg(test)]
 mod tests;
+mod update;
+mod view;
+mod view_code;
+mod view_detail;
+mod view_metrics;
 
-use state::Explorer;
+use model::Model;
+use motion::Motion;
+use update::{Command, update};
+
+/// How often a frame is drawn while a transition plays, and how long the
+/// inspector waits for input when nothing moves.
+const FRAME: Duration = Duration::from_millis(16);
+const IDLE: Duration = Duration::from_millis(100);
 
 /// Carries actions that need the REPL editor or compiler out of the viewer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -35,7 +52,7 @@ pub(super) fn run_on_screen(
     interrupt: &AtomicBool,
     recompile: impl FnMut(&str, CodeViewOptions) -> Result<BytecodeView, String>,
 ) -> io::Result<Exit> {
-    mouse::with_capture(|| event_loop(screen, view, color, interrupt, recompile))
+    with_mouse(|| event_loop(screen, view, color, interrupt, recompile))
 }
 
 fn event_loop(
@@ -45,95 +62,78 @@ fn event_loop(
     interrupt: &AtomicBool,
     mut recompile: impl FnMut(&str, CodeViewOptions) -> Result<BytecodeView, String>,
 ) -> io::Result<Exit> {
-    let mut explorer = Explorer::new(view);
+    let mut model = Model::new(view);
+    let mut motion = Motion::new(color);
     let mut mouse = mouse::MouseMap::default();
     let mut redraw = true;
     loop {
         if interrupt.swap(false, Ordering::AcqRel) {
-            view.options.scope = explorer.scope;
+            view.options.scope = model.scope;
             return Ok(Exit::Closed);
         }
-        if redraw {
-            screen.draw(|frame| mouse = render::draw(frame, &mut explorer, color))?;
+        if redraw || motion.running() {
+            screen.draw(|frame| {
+                let drawn = view::draw(frame, &mut model, color);
+                motion.render(frame, &model, &drawn.areas, Instant::now());
+                mouse = drawn.mouse;
+            })?;
             redraw = false;
         }
-        if !event::poll(Duration::from_millis(100))? {
+        let wait = if motion.running() { FRAME } else { IDLE };
+        if !event::poll(wait)? {
             continue;
         }
-        match event::read()? {
-            Event::Key(key) if key.kind != KeyEventKind::Release => {
-                if explorer.find.is_some()
-                    && !key
-                        .modifiers
-                        .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
-                {
-                    explorer.find_input(key.code);
-                    redraw = true;
-                    continue;
-                }
-                if let Some(exit) = exit_action(key, explorer.scope) {
-                    view.options.scope = explorer.scope;
-                    return Ok(exit);
-                }
-                if key.code == KeyCode::Char('r') {
-                    if let Some(updated) =
-                        switch_profile(screen, &mut explorer, color, &mut recompile)?
-                    {
-                        let prefs = explorer.preferences();
-                        *view = updated;
-                        explorer = Explorer::with_preferences(view, &prefs);
-                    }
-                } else {
-                    explorer.input(key.code);
-                }
-                redraw = true;
+        let Some(msg) = input::message(&event::read()?, &model, &mouse) else {
+            continue;
+        };
+        motion.before(&model);
+        redraw = true;
+        match update(&mut model, msg) {
+            None => {}
+            Some(Command::Exit(exit)) => {
+                view.options.scope = model.scope;
+                return Ok(exit);
             }
-            Event::Mouse(event) => redraw = mouse.input(event, &mut explorer),
-            Event::Resize(_, _) => redraw = true,
-            _ => {}
+            Some(Command::Recompile(profile)) => {
+                let compiled = compile(screen, &mut model, profile, color, &mut recompile)?;
+                if let Some(updated) = compiled {
+                    let prefs = model.preferences();
+                    *view = updated;
+                    model = Model::with_preferences(view, &prefs);
+                }
+            }
         }
     }
 }
 
-fn switch_profile(
+/// Compiles the phrase again for `profile`, saying so while it works and
+/// why when it fails.
+fn compile(
     screen: &mut Screen,
-    explorer: &mut Explorer<'_>,
+    model: &mut Model<'_>,
+    profile: ViewProfile,
     color: bool,
     recompile: &mut impl FnMut(&str, CodeViewOptions) -> Result<BytecodeView, String>,
 ) -> io::Result<Option<BytecodeView>> {
-    let profile = if explorer.view.release {
-        ViewProfile::Debug
-    } else {
-        ViewProfile::Release
-    };
-    explorer.notice = Some(format!("Compiling {profile:?} profile…"));
+    model.notice = Some(format!("Compiling {profile:?} profile…"));
     screen.draw(|frame| {
-        render::draw(frame, explorer, color);
+        view::draw(frame, model, color);
     })?;
     let options = CodeViewOptions {
         profile,
-        scope: explorer.scope,
-        ..explorer.view.options
+        scope: model.scope,
+        ..model.view.options
     };
-    Ok(match recompile(&explorer.view.phrase, options) {
+    Ok(match recompile(&model.view.phrase, options) {
         Ok(view) => Some(view),
         Err(error) => {
             let error = pager::plain_text(&error);
             let first_line = error.lines().find(|line| !line.trim().is_empty());
-            explorer.notice = Some(format!(
+            model.notice = Some(format!(
                 "Compilation failed · {}",
                 first_line.unwrap_or("No diagnostic")
             ));
             None
         }
     })
-}
-
-fn exit_action(key: KeyEvent, scope: ViewScope) -> Option<Exit> {
-    match key.code {
-        KeyCode::Esc | KeyCode::Char('q') => Some(Exit::Closed),
-        KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => Some(Exit::Closed),
-        KeyCode::Char('e') => Some(Exit::Edit(scope)),
-        _ => None,
-    }
 }

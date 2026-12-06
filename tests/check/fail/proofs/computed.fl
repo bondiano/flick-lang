@@ -1,0 +1,60 @@
+module App.Computed exposing (..)
+
+kind Truth = Yes | No
+
+type Verdict (v : Truth) = Verdict
+
+type Counted (n : Nat) = Counted
+
+type Not : Truth -> Truth
+type let Not t = if t then No else Yes
+
+type Pred : Nat -> Nat
+type let Pred n = n - 1
+
+type Count : Nat -> Nat
+type let rec Count n =
+  match n with
+  | 0 -> 0
+  | Succ m -> Count m
+
+// the right index substituted: the reduction gives another type
+proof not_yes where same_type (Verdict (Not Yes)) (Verdict Yes) = refl
+
+// outside the domain of a `Nat` subtraction, before any reflexivity
+proof below where same_type (Counted (Pred 0)) (Counted (Pred 0)) = refl
+
+// a reduction that runs out of its budget proves nothing, even of itself
+proof slow where same_type (Counted (Count 1000000)) (Counted (Count 1000000)) = refl
+
+service Log =
+  info : String ->{} Unit
+
+service Clock =
+  now : Unit ->{} Int
+
+type Needs (r : ServiceRow) = Needs
+
+type Wrap (t : Type) = Wrap
+
+type WithoutLog : ServiceRow -> ServiceRow
+type let WithoutLog r = {-Log | r}
+
+type Patch : Type -> Type
+type let Patch t = Row.MapTypes Option t
+
+// the mask takes `Log` out
+proof mask where same_type (Needs (WithoutLog {Clock, Log})) (Needs {Clock, Log}) = refl
+
+// two types outside the domain of `Row.MapTypes` are no equal types, even
+// written alike and inside another
+proof patch_int where same_type (Wrap (Patch Int)) (Wrap (Patch Int)) = refl
+
+proof nested where same_type (Wrap (Wrap (Patch Int))) (Wrap (Wrap (Patch Int))) = refl
+
+//~ FLICK-T080 @22:67-22:71 `not_yes` is false: `Verdict (Not Yes)` and `Verdict Yes` are different types
+//~ FLICK-T082 @25:69-25:73 `below` cannot be proved in the domain `PureTotalV1`: `0 - 1` is below 0 for a `Nat`
+//~ FLICK-T084 @28:82-28:86 the proof of `slow` ran out of its budget: nothing is proved
+//~ FLICK-T080 @47:85-47:89 `mask` is false: `Needs (WithoutLog {Clock, Log})` and `Needs {Clock, Log}` are different types
+//~ FLICK-T082 @51:73-51:77 `patch_int` cannot be proved in the domain `PureTotalV1`: `Row.MapTypes` requires a visible structural record, found `Int`
+//~ FLICK-T082 @53:84-53:88 `nested` cannot be proved in the domain `PureTotalV1`: `Row.MapTypes` requires a visible structural record, found `Int`

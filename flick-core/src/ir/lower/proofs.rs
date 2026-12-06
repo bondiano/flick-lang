@@ -3,6 +3,7 @@
 //! module's own IR has none of them; a proof runs nowhere.
 
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use super::{Expr, ExprKind, Item, ItemKind, Lit, Lower, Module};
 use crate::diagnostics::Diagnostic;
@@ -692,6 +693,7 @@ fn statement(lowered: &LoweredProof, info: &ProofInfo) -> Result<logic::Statemen
     let goal = match &info.goal {
         GoalType::Equal(ty) => logic::Goal::Equal(equation(ty, sides.next().unwrap_or(&None))?),
         GoalType::SameType(a, b) => logic::Goal::SameType(a.clone(), b.clone()),
+        GoalType::Conversion(c) => logic::Goal::Convert(Arc::clone(c)),
         GoalType::Outside(why) => return Err(refused(lowered.span, why)),
         GoalType::Lawful(_) | GoalType::Malformed => {
             return Err(refused(lowered.span, "its goal is no statement"));

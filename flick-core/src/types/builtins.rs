@@ -195,7 +195,9 @@ pub fn builtin_sources() -> &'static [(&'static str, &'static str)] {
 }
 
 /// The interfaces of the built-in modules in each mode of `stages_by_class`.
-static BUILTINS: [OnceLock<Vec<Interface>>; 2] = [OnceLock::new(), OnceLock::new()];
+/// They live for the process: a full check of each module borrows the ones
+/// before it while they are checked.
+static BUILTINS: [OnceLock<&'static [Interface]>; 2] = [OnceLock::new(), OnceLock::new()];
 
 /// Interfaces of the built-in modules.
 pub fn builtins() -> &'static [Interface] {
@@ -216,27 +218,61 @@ pub fn builtins_of(stages_by_class: bool) -> &'static [Interface] {
     })
 }
 
-fn check_builtins(stages_by_class: bool) -> Vec<Interface> {
+fn check_builtins(stages_by_class: bool) -> &'static [Interface] {
     #[cfg(target_arch = "wasm32")]
     {
-        check_builtins_interface_only(stages_by_class)
+        Vec::leak(check_builtins_interface_only(stages_by_class))
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
-        check_allowing(
-            builtin_sources(),
-            &ALLOWED,
-            stages_by_class,
-            true,
-            |_, _| {},
-        )
+        // on one core the pass without bodies would only add to the full check
+        if parallel::cores() == 1 {
+            let checked = check_allowing(
+                builtin_sources(),
+                &ALLOWED,
+                stages_by_class,
+                true,
+                |_, _| {},
+            );
+            return Vec::leak(checked);
+        }
+        let (interfaces, reports) = check_builtins_on_cores(stages_by_class);
+        for (name, diagnostics) in reports {
+            assert!(
+                diagnostics.is_empty(),
+                "built-in module {name} does not check: {diagnostics:?}"
+            );
+        }
+        interfaces
     }
+}
+
+/// The interfaces of the built-in modules, read without their bodies, and
+/// what a full check of each module against the ones before it says, on the
+/// available cores: a full check finds the same interfaces
+/// (`interface_only_builtins_match_full_check`).
+#[cfg(not(target_arch = "wasm32"))]
+fn check_builtins_on_cores(
+    stages_by_class: bool,
+) -> (&'static [Interface], Vec<(&'static str, Vec<Diagnostic>)>) {
+    let modules = builtin_sources();
+    // a std that does not check leaks them once, before its command stops
+    let interfaces: &'static [Interface] =
+        Vec::leak(check_builtins_interface_only(stages_by_class));
+    let checked = check_after(interfaces, stages_by_class, true, &|_, _| ());
+    let reports = (checked.into_iter().enumerate())
+        .map(|(i, mut checked)| {
+            let (name, text) = modules[i];
+            explain_later_modules(&mut checked.diagnostics, text, modules, &interfaces[..i]);
+            (name, checked.diagnostics)
+        })
+        .collect();
+    (interfaces, reports)
 }
 
 /// Checks pre-validated built-in modules for their exported interfaces only,
 /// skipping signed value bodies, instance method bodies, proofs, laws and
 /// contracts.
-#[cfg(any(target_arch = "wasm32", test))]
 pub(crate) fn check_builtins_interface_only(stages_by_class: bool) -> Vec<Interface> {
     let mut report = |name: &str, mut diagnostics: Vec<Diagnostic>| {
         diagnostics.retain(|d| !ALLOWED.contains(&d.code));
@@ -260,19 +296,43 @@ pub(crate) fn check_builtins_interface_only(stages_by_class: bool) -> Vec<Interf
 /// compiler. A core module that does not check is still a bug of this one.
 pub fn try_builtins(stages_by_class: bool) -> Result<&'static [Interface], String> {
     let slot = &BUILTINS[usize::from(stages_by_class)];
-    if let Some(done) = slot.get() {
+    if let Some(&done) = slot.get() {
         return Ok(done);
     }
+    #[cfg(not(target_arch = "wasm32"))]
+    if parallel::cores() > 1 {
+        let (interfaces, reports) = check_builtins_on_cores(stages_by_class);
+        for (name, diagnostics) in reports {
+            if let Some(problem) = unfit(name, &diagnostics) {
+                return Err(problem);
+            }
+        }
+        return Ok(*slot.get_or_init(|| interfaces));
+    }
+    try_builtins_in_turn(slot, stages_by_class)
+}
+
+/// What the first diagnostic of an implicit module that does not check
+/// means; a core module that does not check is a bug of this compiler.
+fn unfit(name: &str, diagnostics: &[Diagnostic]) -> Option<String> {
+    let first = diagnostics.first()?;
+    let Some(package) = implicit_package_of(name) else {
+        panic!("built-in module {name} does not check: {diagnostics:?}");
+    };
+    Some(format!("`{name}` of `{package}`: {}", first.message))
+}
+
+/// [`try_builtins`] one module after another, as wasm32 and one core check.
+fn try_builtins_in_turn(
+    slot: &'static OnceLock<&'static [Interface]>,
+    stages_by_class: bool,
+) -> Result<&'static [Interface], String> {
     let mut problem = None;
     let mut report = |name: &str, mut diagnostics: Vec<Diagnostic>| {
         diagnostics.retain(|d| !ALLOWED.contains(&d.code));
-        let Some(first) = diagnostics.first() else {
-            return;
-        };
-        let Some(package) = implicit_package_of(name) else {
-            panic!("built-in module {name} does not check: {diagnostics:?}");
-        };
-        problem.get_or_insert_with(|| format!("`{name}` of `{package}`: {}", first.message));
+        if let Some(unfit) = unfit(name, &diagnostics) {
+            problem.get_or_insert(unfit);
+        }
     };
     let done = check_reporting(
         builtin_sources(),
@@ -283,7 +343,7 @@ pub fn try_builtins(stages_by_class: bool) -> Result<&'static [Interface], Strin
     );
     match problem {
         Some(problem) => Err(problem),
-        None => Ok(slot.get_or_init(|| done)),
+        None => Ok(*slot.get_or_init(|| Vec::leak(done))),
     }
 }
 
@@ -377,26 +437,7 @@ fn check_reporting_mode(
             super::NativeOverrideEnv::builtins(),
             &mut |module, typing, mut diagnostics| {
                 if !interface_only {
-                    // a later built-in module is no module here yet, so its name may
-                    // stand for a type of the same name
-                    for d in &mut diagnostics {
-                        let later = (d.code == codes::T001)
-                            .then_some(d.span)
-                            .flatten()
-                            .and_then(|s| text.get(s.range()))
-                            .and_then(|named| named.rsplit_once('.'))
-                            .map(|(qualifier, _)| qualifier)
-                            .filter(|q| {
-                                modules.iter().any(|(n, _)| n == q)
-                                    && !done.iter().any(|i| i.module == *q)
-                            });
-                        if let Some(qualifier) = later {
-                            d.message = format!(
-                                "module `{qualifier}` comes after this one among the built-in modules: a built-in module names only the ones before it"
-                            );
-                            d.fixes.clear();
-                        }
-                    }
+                    explain_later_modules(&mut diagnostics, text, modules, &done);
                     report(name, diagnostics);
                 }
                 each(module, typing);
@@ -408,13 +449,39 @@ fn check_reporting_mode(
     done
 }
 
+/// A later built-in module is no module here yet, so its name may stand
+/// for a type of the same name: says so where an unknown name is one.
+fn explain_later_modules(
+    diagnostics: &mut [Diagnostic],
+    text: &str,
+    modules: &[(&str, &str)],
+    before: &[Interface],
+) {
+    for d in diagnostics {
+        let later = (d.code == codes::T001)
+            .then_some(d.span)
+            .flatten()
+            .and_then(|s| text.get(s.range()))
+            .and_then(|named| named.rsplit_once('.'))
+            .map(|(qualifier, _)| qualifier)
+            .filter(|q| {
+                modules.iter().any(|(n, _)| n == q) && !before.iter().any(|i| i.module == *q)
+            });
+        if let Some(qualifier) = later {
+            d.message = format!(
+                "module `{qualifier}` comes after this one among the built-in modules: a built-in module names only the ones before it"
+            );
+            d.fixes.clear();
+        }
+    }
+}
+
 /// Uses `interfaces`, saved from an earlier [`builtins_of`] of the same
 /// sources and mode, instead of checking the built-in modules again; false
 /// once they are already in use.
 pub fn install_builtins(stages_by_class: bool, interfaces: Vec<Interface>) -> bool {
-    BUILTINS[usize::from(stages_by_class)]
-        .set(interfaces)
-        .is_ok()
+    let slot = &BUILTINS[usize::from(stages_by_class)];
+    slot.get().is_none() && slot.set(Vec::leak(interfaces)).is_ok()
 }
 
 /// The mode of the built-in modules [`builtins_of`] holds, if `interfaces` are
@@ -423,7 +490,7 @@ pub(super) fn are_builtins(interfaces: &[Interface]) -> Option<bool> {
     [false, true].into_iter().find(|&by_class| {
         BUILTINS[usize::from(by_class)]
             .get()
-            .is_some_and(|b| ptr::eq(b.as_slice(), interfaces))
+            .is_some_and(|b| ptr::eq(*b, interfaces))
     })
 }
 
@@ -444,8 +511,13 @@ pub(super) fn builtin_env(stages_by_class: bool) -> &'static Builtins {
 
 #[path = "builtins_lazy.rs"]
 mod lazy;
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "builtins_parallel.rs"]
+mod parallel;
 
 pub use lazy::check_one_for_lowering;
+#[cfg(not(target_arch = "wasm32"))]
+pub use parallel::{Checked, check_after};
 
 #[cfg(test)]
 #[path = "builtins_tests.rs"]

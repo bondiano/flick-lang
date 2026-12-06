@@ -142,6 +142,8 @@ use builtins::builtin_env;
 pub(crate) use builtins::check_sources;
 #[cfg(feature = "native-project")]
 pub use builtins::read_package;
+#[cfg(not(target_arch = "wasm32"))]
+pub use builtins::{Checked, check_after};
 pub use builtins::{
     ImplicitPackage, builtin_sources, builtins, builtins_of, check_each, check_one_for_lowering,
     has_implicit_packages, implicit_go_bindings, implicit_package_of, implicit_target_dependencies,

@@ -38,10 +38,15 @@ impl Builtins {
     pub fn borrowing(interfaces: &'static [Interface]) -> Builtins {
         let mut builtins = Builtins::default();
         for interface in interfaces {
-            builtins.learn(interface);
-            (builtins.interfaces).insert(interface.module.clone(), Cow::Borrowed(interface));
+            builtins.add_borrowed(interface);
         }
         builtins
+    }
+
+    /// [`Builtins::add`] of an interface that outlives it, without a copy.
+    pub fn add_borrowed(&mut self, interface: &'static Interface) {
+        self.learn(interface);
+        (self.interfaces).insert(interface.module.clone(), Cow::Borrowed(interface));
     }
 
     /// Learns one more built-in module, after the ones it depends on.

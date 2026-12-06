@@ -5,10 +5,11 @@
 // VM runtime and the time its tier 1 takes to run tools/perf/vm-dispatch.fl,
 // the resident memory of the language server and those servers at their
 // peak, and the time tools/bench/console.fl takes, as a Go executable and on
-// Flick's own runtime, to print its lines through a service operation. Writes
-// target/perf.json and a table (also to $GITHUB_STEP_SUMMARY) and fails
-// when a metric is past its budget in budgets.json; a budget of null is
-// only reported. A metric that beats its budget by a factor of more than
+// Flick's own runtime, to print its lines through a service operation, and
+// a fresh REPL's first function call on a warm and on an empty cache
+// (repl.mjs). Writes target/perf.json and a table (also to
+// $GITHUB_STEP_SUMMARY) and fails when a metric is past its budget in
+// budgets.json; a budget of null is only reported. A metric that beats its budget by a factor of more than
 // 1 + 2 × tolerance prints a note that the budget can be tightened;
 // loosening one takes a `reason` beside it (ratchet.mjs). A budget may name
 // `runners`, CPU models (as a prefix of `os.cpus()[0].model`) whose own
@@ -23,6 +24,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { startServer, startupTimes, stopServer } from "../load/server-start.mjs";
 import { perModuleRatio, scaling, stageMillis, timingsEvent } from "./build-scaling.mjs";
+import { replFirstEval } from "./repl.mjs";
 
 export { phaseMillis, stageMillis, timingsEvent } from "./build-scaling.mjs";
 
@@ -52,6 +54,8 @@ export const METRICS = {
   "load.ssr.cold_start": { unit: "ms", better: "lower" },
   "console.go": { unit: "ms", better: "lower" },
   "console.rt": { unit: "ms", better: "lower" },
+  "repl.first_eval": { unit: "ms", better: "lower" },
+  "repl.first_eval.cold": { unit: "ms", better: "lower" },
 };
 
 /** The peak in MiB that tools/load and tools/lsp-bench print. */
@@ -250,6 +254,9 @@ const main = async () => {
     // bytecode dispatch with no debugger attached, on tier 1 of the runtime
     build(".", ["tools/perf/vm-dispatch.fl", "--profile", "release", "--target", "vm", "--out-dir", "target/perf/vm"]);
     values["vm.dispatch"] = processTime(vmRuntime, ["run", "--vm-tier", "1", path.join(root, "target/perf/vm/main.fvm")]);
+
+    values["repl.first_eval"] = replFirstEval(flick);
+    values["repl.first_eval.cold"] = replFirstEval(flick, { cold: true });
 
     values["check.corpus"] = Math.round(checkCorpus(flick));
     console.log(`check corpus: median ${values["check.corpus"]} ms of ${RUNS}`);

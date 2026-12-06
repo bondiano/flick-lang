@@ -32,6 +32,7 @@ use crate::iface::{Decl, Namespace, closed};
 #[cfg(feature = "native-project")]
 use crate::iface::{IFACE_VERSION, ModuleTemplate};
 use crate::ir;
+use crate::parallel::parallel;
 use crate::plugin::calls as plugin_calls;
 use crate::plugin::expansion::Expansion;
 use crate::plugin::first_party;
@@ -58,7 +59,6 @@ mod trace;
 use trace::{Observation, Recorder, Trace, View};
 
 pub(super) use graph::levels;
-use graph::parallel;
 
 /// The output of checking each module in earlier runs, reused while the
 /// module's text, the interfaces of its imports and the configuration stay

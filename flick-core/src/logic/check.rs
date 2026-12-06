@@ -247,6 +247,15 @@ impl Checker<'_> {
                 self.admit_equation(eq, statement.span)?;
                 self.check(eq, proof, origin)
             }
+            Goal::Convert(conversion) => {
+                if !matches!(proof.kind, Rule::Refl) {
+                    return Err(Failure::Invalid {
+                        span: proof.span,
+                        why: "the proof of `same_type` is `refl`".into(),
+                    });
+                }
+                super::conversion::check(conversion, proof.span)
+            }
             Goal::SameType(a, b) => {
                 #[cfg(not(target_arch = "wasm32"))]
                 self.record(proof.span, Err((a, b)), Site::Expected);
@@ -311,6 +320,7 @@ pub(super) fn observe(
         Goal::SameType(a, b) => {
             checker.record(proof.span, Err((a, b)), Site::Expected);
         }
+        Goal::Convert(_) => {}
     }
 }
 
@@ -351,6 +361,7 @@ pub(super) fn search_proof(
             Goal::SameType(a, b) => {
                 checker.record(proof.span, Err((a, b)), Site::Expected);
             }
+            Goal::Convert(_) => {}
         }
     }
     if request.is_cancelled() {
@@ -373,6 +384,8 @@ pub(super) fn search_proof(
     let goal = match &goal {
         Goal::Equal(eq) => Ok(eq),
         Goal::SameType(a, b) => Err((a, b)),
+        // the kernel reduces it, and no step of a certificate is searched
+        Goal::Convert(_) => return ProofSearchResult::empty(ProofSearchStatus::NoCandidate),
     };
     suggest::Candidates::explicit(program, aliases, &request.cancelled).search(
         &checker,

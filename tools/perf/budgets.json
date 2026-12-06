@@ -26,5 +26,7 @@
   }},
   "lsp.soak.rss.growth": {"budget": 1, "tolerance": 0.5},
   "console.go": {"budget": 15, "tolerance": 0.5},
-  "console.rt": {"budget": null, "tolerance": 0.25}
+  "console.rt": {"budget": null, "tolerance": 0.25},
+  "repl.first_eval": {"budget": 400, "tolerance": 0.25},
+  "repl.first_eval.cold": {"budget": null, "tolerance": 0.25}
 }

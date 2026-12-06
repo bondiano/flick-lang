@@ -4,7 +4,7 @@ use flick_vm::tier1::{DisasmFunction, DisasmInstr};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 
-use super::render::{Palette, clean, select};
+use crate::repl::tui::kit::{Palette, clean, select};
 
 pub(super) struct InstructionLine {
     pub(super) line: Line<'static>,
@@ -18,25 +18,30 @@ pub(super) fn instruction_line(
     palette: Palette,
 ) -> InstructionLine {
     let index = if function.jump_targets.contains(&instr.pc) {
-        '●'
+        "●"
     } else {
-        ' '
+        " "
     };
-    let row = if selected { '›' } else { ' ' };
+    let row = if selected { "›" } else { " " };
     let mut row = InstructionLine {
         line: Line::from(vec![
-            Span::raw(format!("{row}{index}{:04}  ", instr.pc)),
-            Span::styled(format!("{:<15}", instr.opcode), palette.opcode(instr)),
+            Span::styled(row, palette.amber),
+            Span::styled(index, palette.cobalt),
+            Span::styled(format!("{:04}  ", instr.pc), palette.dim),
+            Span::styled(format!("{:<15}", instr.opcode), opcode(palette, instr)),
         ]),
         links: Vec::new(),
     };
     render_operands(&mut row, instr, palette);
     let spans = &mut row.line.spans;
+    let note = palette.dim;
     if let Some(fused) = instr.fused {
-        spans.push(Span::styled(format!("  · fused {fused}"), palette.violet));
+        spans.push(Span::styled("  · fused ", note));
+        spans.push(Span::styled(fused, palette.violet));
     }
     if let Some(perceus) = instr.perceus {
-        spans.push(Span::styled(format!("  · RC {perceus}"), palette.green));
+        spans.push(Span::styled("  · RC ", note));
+        spans.push(Span::styled(perceus, palette.green));
     }
     if instr.loop_region {
         spans.push(Span::styled("  · native loop", palette.cobalt));
@@ -104,7 +109,7 @@ fn render_operands(row: &mut InstructionLine, instr: &DisasmInstr, palette: Pale
     }
 }
 
-fn operands(mut text: &str, palette: Palette) -> Vec<Span<'static>> {
+pub(super) fn operands(mut text: &str, palette: Palette) -> Vec<Span<'static>> {
     let mut spans = Vec::new();
     while let Some(first) = text.chars().next() {
         let (width, style) = if matches!(first, '\'' | '"') {
@@ -158,4 +163,19 @@ fn quoted_width(text: &str, quote: char) -> usize {
         }
     }
     text.len()
+}
+
+/// Fused instructions, then reuse, then control transfer and effects stand out.
+fn opcode(palette: Palette, instr: &DisasmInstr) -> Style {
+    if instr.fused.is_some() {
+        palette.violet
+    } else if instr.perceus == Some("reuse") {
+        palette.green
+    } else {
+        match instr.family {
+            "ctrl" | "call" => palette.cobalt,
+            "eff" => palette.rose,
+            _ => Style::default(),
+        }
+    }
 }
