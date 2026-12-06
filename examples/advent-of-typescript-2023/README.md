@@ -6,7 +6,7 @@ and the expected results of the puzzle are signatures in the same module.
 A signature holds only for the value the compiler computes, so
 `flick check` fails with the exact row, cell, phase or verdict that differs.
 
-This project holds days 1 to 8 and 20 to 23 for now.
+This project holds days 1 to 16 and 20 to 23 for now.
 
 | Day | Module | Puzzle | What is checked |
 | - | - | - | - |
@@ -18,6 +18,14 @@ This project holds days 1 to 8 and 20 to 23 for now.
 | 6 | [`Advent.Day06`](src/Advent/Day06.fl) | [day-6.ts](https://github.com/bondiano/advent-of-typescript-2023/blob/be5294c832b9927e64edb11aa954a975a7cdca6b/src/day-6.ts) | the three filters, each item once |
 | 7 | [`Advent.Day07`](src/Advent/Day07.fl) | [day-7.ts](https://github.com/bondiano/advent-of-typescript-2023/blob/be5294c832b9927e64edb11aa954a975a7cdca6b/src/day-7.ts) | both renamed lists |
 | 8 | [`Advent.Day08`](src/Advent/Day08.fl) | [day-8.ts](https://github.com/bondiano/advent-of-typescript-2023/blob/be5294c832b9927e64edb11aa954a975a7cdca6b/src/day-8.ts) | both lists without their `naughty_` keys |
+| 9 | [`Advent.Day09`](src/Advent/Day09.fl) | [day-9.ts](https://github.com/bondiano/advent-of-typescript-2023/blob/be5294c832b9927e64edb11aa954a975a7cdca6b/src/day-9.ts) | the nine names backwards, `"rehsaD"` → `"Dasher"` first |
+| 10 | [`Advent.Day10`](src/Advent/Day10.fl) | [day-10.ts](https://github.com/bondiano/advent-of-typescript-2023/blob/be5294c832b9927e64edb11aa954a975a7cdca6b/src/day-10.ts) | the four streets, and a suffix with nothing or no space before it |
+| 11 | [`Advent.Day11`](src/Advent/Day11.fl) | [day-11.ts](https://github.com/bondiano/advent-of-typescript-2023/blob/be5294c832b9927e64edb11aa954a975a7cdca6b/src/day-11.ts) | both protected lists, the types themselves |
+| 12 | [`Advent.Day12`](src/Advent/Day12.fl) | [day-12.ts](https://github.com/bondiano/advent-of-typescript-2023/blob/be5294c832b9927e64edb11aa954a975a7cdca6b/src/day-12.ts) | the five forests, `None` without Santa |
+| 13 | [`Advent.Day13`](src/Advent/Day13.fl) | [day-13.ts](https://github.com/bondiano/advent-of-typescript-2023/blob/be5294c832b9927e64edb11aa954a975a7cdca6b/src/day-13.ts) | the days 1 to 12 and 1 to 25 |
+| 14 | [`Advent.Day14`](src/Advent/Day14.fl) | [day-14.ts](https://github.com/bondiano/advent-of-typescript-2023/blob/be5294c832b9927e64edb11aa954a975a7cdca6b/src/day-14.ts) | the three lists of names, in written order |
+| 15 | [`Advent.Day15`](src/Advent/Day15.fl) | [day-15.ts](https://github.com/bondiano/advent-of-typescript-2023/blob/be5294c832b9927e64edb11aa954a975a7cdca6b/src/day-15.ts) | one box of a doll, boxes of 3 and 4 nutcrackers |
+| 16 | [`Advent.Day16`](src/Advent/Day16.fl) | [day-16.ts](https://github.com/bondiano/advent-of-typescript-2023/blob/be5294c832b9927e64edb11aa954a975a7cdca6b/src/day-16.ts) | the five forests, `Forest1` → `Some (3, 1)`, and one without Santa |
 | 20 | [`Advent.Day20`](src/Advent/Day20.fl) | [day-20.ts](https://github.com/bondiano/advent-of-typescript-2023/blob/be5294c832b9927e64edb11aa954a975a7cdca6b/src/day-20.ts) | the four banners, row for row with their trailing spaces |
 | 21 | [`Advent.Day21`](src/Advent/Day21.fl) | [day-21.ts](https://github.com/bondiano/advent-of-typescript-2023/blob/be5294c832b9927e64edb11aa954a975a7cdca6b/src/day-21.ts) | the nine positions, board and phase, the win of `⭕` the puzzle leaves unchecked too |
 | 22 | [`Advent.Day22`](src/Advent/Day22.fl) | [day-22.ts](https://github.com/bondiano/advent-of-typescript-2023/blob/be5294c832b9927e64edb11aa954a975a7cdca6b/src/day-22.ts) | the eight boards in order, `Yes, Yes, Yes, No, No, No, No, No`, and all 27 groups of two of them |
@@ -90,8 +98,22 @@ and checks it apart, next to the puzzle's own results:
   `Function`. Here the puzzle's three types are the tags `Str`, `Num` and
   `Fn`, and the filter takes out `Fn`.
 - **Key patterns** (days 7, 8). The key remapping is `Row.RenameKeys`.
-  `Omit` with `naughty_${string}` is `Row.FilterKeys` with a prefix test
-  written over the characters of a key.
+  `Omit` with `naughty_${string}` is `Row.FilterKeys` with
+  `Symbol.StartsWith`.
+- **Template literals and string intrinsics** (days 8, 9, 10, 14, 20).
+  TypeScript reads a string type one character at a time and has
+  `Uppercase`. Core `Symbol` has the string functions of `String` at the
+  type level: `Symbol.StartsWith`, `Symbol.Reverse`, `Symbol.EndsWith`,
+  `Symbol.Split` and `Symbol.Upper`, with the runtime's case tables.
+  `${string} ${Suffix}` needs the space and allows nothing before it, so
+  `" Way"` ends with `Way` and `"Way"` does not (day 10).
+- **Readonly** (day 11). Records, tuples and lists of Flick are never
+  changed in place, so the protected type is the type itself. A change
+  makes a new record. A callable field stays a function, and a tuple of
+  one item is a list.
+- **`never` and numeric unions** (days 12, 13, 15). A missing Santa is
+  `None`, the days are a `List Nat`, and boxes for the counts `3 | 4` are
+  a list of two boxes.
 - **Phases.** A phase is `Turn "❌"`, `Won "❌"` or `Draw`, a kind of its own,
   where the puzzle writes `'❌'`, `'❌ Won'` and `'Draw'`.
 - **Diagonals.** Every diagonal of Connect Four wins, both ways. The

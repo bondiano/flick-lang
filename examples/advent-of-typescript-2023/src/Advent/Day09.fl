@@ -1,0 +1,42 @@
+/// Day 9: reindeer names, backwards. TypeScript peels a template literal
+/// type one character at a time; `Symbol.Reverse` turns a symbol around,
+/// scalar by scalar.
+module Advent.Day09 exposing (..)
+
+/// A value labelled with a symbol.
+type Spelled (s : Symbol) = Spelled String
+
+spelled_text : Spelled s -> String
+let spelled_text s =
+  match s with
+  | Spelled text -> text
+
+test_0 : Spelled (Symbol.Reverse "rehsaD") -> Spelled "Dasher"
+let test_0 s = s
+
+test_1 : Spelled (Symbol.Reverse "recnaD") -> Spelled "Dancer"
+let test_1 s = s
+
+test_2 : Spelled (Symbol.Reverse "recnarP") -> Spelled "Prancer"
+let test_2 s = s
+
+test_3 : Spelled (Symbol.Reverse "nexiV") -> Spelled "Vixen"
+let test_3 s = s
+
+test_4 : Spelled (Symbol.Reverse "temoC") -> Spelled "Comet"
+let test_4 s = s
+
+test_5 : Spelled (Symbol.Reverse "dipuC") -> Spelled "Cupid"
+let test_5 s = s
+
+test_6 : Spelled (Symbol.Reverse "rennoD") -> Spelled "Donner"
+let test_6 s = s
+
+test_7 : Spelled (Symbol.Reverse "neztilB") -> Spelled "Blitzen"
+let test_7 s = s
+
+test_8 : Spelled (Symbol.Reverse "hploduR") -> Spelled "Rudolph"
+let test_8 s = s
+
+summary : Unit -> String
+let summary () = spelled_text (test_0 (Spelled "day 9: rehsaD is Dasher"))

@@ -1,0 +1,22 @@
+/// Day 14: the names of a naughty list, between slashes. TypeScript's
+/// union of names is a list, in the order the names are written.
+module Advent.Day14 exposing (..)
+
+import Advent.Labels exposing (Symbols(..), symbols_text)
+
+type DecipherNaughtyList : Symbol -> List Symbol
+type let DecipherNaughtyList = Symbol.Split "/"
+
+test_0 : Symbols (DecipherNaughtyList "timmy/jimmy") -> Symbols ["timmy", "jimmy"]
+let test_0 s = s
+
+test_1 : Symbols (DecipherNaughtyList "elliot") -> Symbols ["elliot"]
+let test_1 s = s
+
+test_2 :
+  Symbols (DecipherNaughtyList "melkey/prime/theo/trash") ->
+  Symbols ["melkey", "prime", "theo", "trash"]
+let test_2 s = s
+
+summary : Unit -> String
+let summary () = symbols_text (test_0 (Symbols "day 14: timmy, jimmy"))

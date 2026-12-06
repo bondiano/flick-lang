@@ -1,0 +1,34 @@
+/// Day 15: toys in boxes. TypeScript distributes over a union of counts;
+/// here a list of counts gives a list of boxes.
+module Advent.Day15 exposing (..)
+
+/// A value labelled with boxes of toys.
+type Boxes (bs : List (List Symbol)) = Boxes String
+
+boxes_text : Boxes bs -> String
+let boxes_text b =
+  match b with
+  | Boxes text -> text
+
+type BoxToys : Symbol -> Nat -> List Symbol
+type let BoxToys toy n = List.Repeat n toy
+
+/// A box for each count.
+type BoxesOf : Symbol -> List Nat -> List (List Symbol)
+type let BoxesOf toy counts = List.Map (BoxToys toy) counts
+
+test_doll : Boxes [BoxToys "doll" 1] -> Boxes [["doll"]]
+let test_doll b = b
+
+test_nutcracker :
+  Boxes (BoxesOf "nutcracker" [3, 4]) ->
+  Boxes
+    [
+      ["nutcracker", "nutcracker", "nutcracker"],
+      ["nutcracker", "nutcracker", "nutcracker", "nutcracker"],
+    ]
+let test_nutcracker b = b
+
+summary : Unit -> String
+let summary () =
+  boxes_text (test_nutcracker (Boxes "day 15: a box of 3 nutcrackers and a box of 4"))

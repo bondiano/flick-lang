@@ -1,26 +1,13 @@
 /// Day 8: naughty children leave the list. TypeScript's `Omit` with the
 /// pattern `naughty_${string}` is `Row.FilterKeys` with a test of the
-/// prefix, written here over the characters of a key.
+/// prefix, `Symbol.StartsWith`.
 module Advent.Day08 exposing (..)
 
-import Row exposing (Truth(..))
 import Advent.Labels exposing (Named, Shaped(..), shaped_text)
 
-/// Whether `prefix` starts `cs`.
-type StartsWith : List Char -> List Char -> Truth
-type let rec StartsWith prefix cs =
-  match prefix with
-  | [] -> Yes
-  | [p, ...rest] ->
-    match cs with
-    | [] -> No
-    | [c, ...more] -> if p == c then StartsWith rest more else No
-
-type HasPrefix : Symbol -> Symbol -> Truth
-type let HasPrefix prefix key = StartsWith (List.Chars prefix) (List.Chars key)
-
 type RemoveNaughtyChildren : Type -> Type
-type let RemoveNaughtyChildren = Row.FilterKeys (fun key -> Row.Not (HasPrefix "naughty_" key))
+type let RemoveNaughtyChildren =
+  Row.FilterKeys (fun key -> Row.Not (Symbol.StartsWith "naughty_" key))
 
 type alias SantasList = {
   naughty_tom : { address : Named "1 candy cane lane" }

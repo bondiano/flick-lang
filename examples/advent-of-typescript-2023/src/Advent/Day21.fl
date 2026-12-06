@@ -2,18 +2,9 @@
 /// a line win: the game is `Step 3 PlaceAt`.
 module Advent.Day21 exposing (..)
 
-import Row exposing (Truth(..), Some, None)
+import Row exposing (Some, None)
+import Advent.Lists exposing (IndexOf)
 import Advent.Game exposing (Game, Phase(..), Position(..), position_text, Empty, Put, Step, Play)
-
-/// The index of `x` in `xs`, if it is there.
-type IndexOf : forall k. k -> List k -> Option Nat
-type let IndexOf x xs =
-  List.FoldRight
-    (fun pair -> fun found ->
-      match pair with
-      | (i, y) -> if y == x then Some i else found)
-    (List.MapIndexed (fun i -> fun y -> (i, y)) xs)
-    None
 
 /// `chip` in the cell `"top-center"` names, or none when the name is no
 /// cell or the cell is taken.

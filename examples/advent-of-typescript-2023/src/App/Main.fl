@@ -13,6 +13,14 @@ import Advent.Day05
 import Advent.Day06
 import Advent.Day07
 import Advent.Day08
+import Advent.Day09
+import Advent.Day10
+import Advent.Day11
+import Advent.Day12
+import Advent.Day13
+import Advent.Day14
+import Advent.Day15
+import Advent.Day16
 import Advent.Day20
 import Advent.Day21
 import Advent.Day22
@@ -28,6 +36,14 @@ let main () =
   Platform.stdout_line (Advent.Day06.summary ())
   Platform.stdout_line (Advent.Day07.summary ())
   Platform.stdout_line (Advent.Day08.summary ())
+  Platform.stdout_line (Advent.Day09.summary ())
+  Platform.stdout_line (Advent.Day10.summary ())
+  Platform.stdout_line (Advent.Day11.summary ())
+  Platform.stdout_line (Advent.Day12.summary ())
+  Platform.stdout_line (Advent.Day13.summary ())
+  Platform.stdout_line (Advent.Day14.summary ())
+  Platform.stdout_line (Advent.Day15.summary ())
+  Platform.stdout_line (Advent.Day16.summary ())
   Platform.stdout_line (Advent.Day20.summary ())
   Platform.stdout_line (Advent.Day21.summary ())
   Platform.stdout_line (Advent.Day22.summary ())
