@@ -106,6 +106,30 @@ fn redef_updates_running_bg_task_without_restarting_while_shadow_does_not() {
     );
 
     // 2) `:redef` swaps `greet` live while `:bg` keeps running without restarting.
+    // How soon the running task reaches its next call of `greet` depends on the
+    // machine, so a run that has not printed `b` yet is repeated with twice the
+    // time; a swap that never reaches the task fails every run.
+    let mut wait = Duration::from_millis(50);
+    let lines = loop {
+        let lines = redef_running_task(wait);
+        if lines.iter().any(|line| line == "b") || wait >= Duration::from_millis(800) {
+            break lines;
+        }
+        wait *= 2;
+    };
+    assert!(
+        lines.iter().any(|line| line == "a") && lines.iter().any(|line| line == "b"),
+        "expected bg task stdout to transition from 'a' to 'b' without restart, got {} lines (first 5: {:?}, last 5: {:?})",
+        lines.len(),
+        &lines[..lines.len().min(5)],
+        &lines[lines.len().saturating_sub(5)..]
+    );
+}
+
+/// What a `:bg` task printing `greet ()` in a loop printed, when `:redef`
+/// changed `greet` from `a` to `b` while it ran and `wait` later it was
+/// killed, still running.
+fn redef_running_task(wait: Duration) -> Vec<String> {
     let mut live_engine = VmReplEngine::new();
     eval_ok(&mut live_engine, "let greet () = \"a\"");
     match live_engine.spawn_bg("task {\n  loop {\n    Platform.stdout_line (greet ())\n  }\n}") {
@@ -119,25 +143,17 @@ fn redef_updates_running_bg_task_without_restarting_while_shadow_does_not() {
         EngineResponse::Output { .. } => {}
         other => panic!("expected live :redef to succeed, got {other:?}"),
     }
-    thread::sleep(Duration::from_millis(50));
+    thread::sleep(wait);
     let jobs = live_engine.list_jobs();
     assert!(
         jobs.iter()
             .any(|j| j.contains("[1]") && j.contains("running")),
         "bg task should still be running without restart: {jobs:?}"
     );
-    let live_stdout = match live_engine.kill_job(1) {
-        EngineResponse::Output { stdout, .. } => stdout,
+    match live_engine.kill_job(1) {
+        EngineResponse::Output { stdout, .. } => stdout.lines().map(str::to_owned).collect(),
         other => panic!("expected kill_job output, got {other:?}"),
-    };
-    let lines: Vec<&str> = live_stdout.lines().collect();
-    assert!(
-        lines.contains(&"a") && lines.contains(&"b"),
-        "expected bg task stdout to transition from 'a' to 'b' without restart, got {} lines (first 5: {:?}, last 5: {:?})",
-        lines.len(),
-        &lines[..lines.len().min(5)],
-        &lines[lines.len().saturating_sub(5)..]
-    );
+    }
 }
 
 #[test]

@@ -239,11 +239,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        # backends and plugins took 45-57 of 60 minutes as one job; each half
+        # takes about 30, and they share the dependencies of one cache. With a
+        # cold Rust cache a half runs longer, and a job that times out never
+        # saves the cache, so it would stay cold.
         part:
-          # with a cold Rust cache the plugin tests run past an hour; a job
-          # that times out never saves the cache, so it would stay cold
-          - {name: plugins, recipe: wasm-plugin-tests, timeout: 90}
-          - {name: default-backend-release, recipe: wasm-default-backend}
+          - {name: backends, recipe: wasm-backend-tests, cache: plugins, timeout: 90}
+          - {name: plugins, recipe: wasm-plugin-host-tests, cache: plugins, timeout: 90}
+          - {name: default-backend-release, recipe: wasm-default-backend, cache: default-backend-release}
     runs-on: ubuntu-26.04
     timeout-minutes: ${{ matrix.part.timeout || 60 }}
     steps:
@@ -251,7 +254,7 @@ jobs:
       - run: rustup show active-toolchain || rustup toolchain install
       - uses: Swatinem/rust-cache@v2
         with:
-          shared-key: ${{ matrix.part.name }}
+          shared-key: ${{ matrix.part.cache }}
       - uses: actions/setup-go@v7
         with:
           go-version-file: runtime-go/go.mod
