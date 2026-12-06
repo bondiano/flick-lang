@@ -171,6 +171,13 @@ if ! mv -f "$tmp/flick" "$bin_dir/flick"; then
 fi
 new_receipt=
 echo "Installed $version to $bin_dir/flick"
+
+# The first REPL phrase or build would otherwise fetch the standard library
+# and check it while the user waits; a phrase now leaves both in the cache of
+# this binary. Outside any project, and only a best effort: offline, flick
+# still works and does this on first use.
+echo "Preparing the standard library"
+(cd / && "$bin_dir/flick" repl --quiet --eval 0 >/dev/null 2>&1) || true
 [ -z "$current" ] || exit 0
 
 case :$PATH: in
