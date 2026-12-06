@@ -6,6 +6,8 @@
 //! incomplete, unresolved and conflicting facts fail closed before lowering.
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
+#[cfg(not(target_arch = "wasm32"))]
+use crate::iface::C_FORM;
 use crate::iface::{Export, Interface, Namespace, support};
 use crate::ir::memory::{Intrinsic, Name};
 use crate::types::lang::Lang;
@@ -14,6 +16,8 @@ use crate::types::{Atom, Binder, Elem, Form, Kind, Type, TypeDef};
 pub(super) struct ScalarContext<'a> {
     values: BTreeMap<Name, &'a Type>,
     definitions: BTreeMap<Name, &'a TypeDef>,
+    #[cfg(not(target_arch = "wasm32"))]
+    c_tags: BTreeMap<Name, &'a [String]>,
     recursive: BTreeSet<Name>,
 }
 
@@ -42,6 +46,8 @@ impl<'a> ScalarContext<'a> {
         let mut context = Self {
             values: BTreeMap::new(),
             definitions: BTreeMap::new(),
+            #[cfg(not(target_arch = "wasm32"))]
+            c_tags: BTreeMap::new(),
             recursive: BTreeSet::new(),
         };
         let roots: Vec<_> = interfaces.into_iter().collect();
@@ -66,6 +72,14 @@ impl<'a> ScalarContext<'a> {
         // Facts without a supplied owning root still come from nested/support
         // views and must agree exactly, independently of traversal order.
         for interface in &roots {
+            #[cfg(not(target_arch = "wasm32"))]
+            if let Some(entries) = interface.tags.get(C_FORM) {
+                for (type_name, form) in entries {
+                    context
+                        .c_tags
+                        .insert(Name::new(&interface.module, type_name), form.as_slice());
+                }
+            }
             for export in &interface.exports {
                 if export.entity.module == interface.module {
                     context.export(export)?;
@@ -81,6 +95,15 @@ impl<'a> ScalarContext<'a> {
                 ));
             }
             support::validate(interface)?;
+            #[cfg(not(target_arch = "wasm32"))]
+            if let Some(entries) = interface.tags.get(C_FORM) {
+                for (type_name, form) in entries {
+                    context
+                        .c_tags
+                        .entry(Name::new(&interface.module, type_name))
+                        .or_insert(form.as_slice());
+                }
+            }
             pending.extend(interface.modules.values());
             let mut entities = BTreeSet::new();
             for export in &interface.exports {
@@ -308,6 +331,18 @@ impl<'a> ScalarContext<'a> {
             }
             _ => Err("not an evidence-based scalar adapter".into()),
         }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn c_tag(&self, module: &str, name: &str) -> Option<&[String]> {
+        self.c_tags.get(&Name::new(module, name)).copied()
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn is_opaque_nominal(&self, module: &str, name: &str) -> bool {
+        self.definitions.get(&Name::new(module, name)).is_some_and(
+            |def| matches!(&def.form, Form::Nominal { literals, .. } if literals.is_empty()),
+        )
     }
 }
 

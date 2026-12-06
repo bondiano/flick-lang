@@ -44,6 +44,8 @@ fn minimal_valid_prepared() -> Prepared {
             op: "op".into(),
             console_fallback: None,
         }],
+        #[cfg(not(target_arch = "wasm32"))]
+        native_calls: Vec::new(),
     }
 }
 
@@ -496,5 +498,7 @@ fn clone_prepared(src: &Prepared) -> Prepared {
         dictionary_fields: src.dictionary_fields.clone(),
         loops: src.loops.clone(),
         operations: src.operations.clone(),
+        #[cfg(not(target_arch = "wasm32"))]
+        native_calls: src.native_calls.clone(),
     }
 }

@@ -112,6 +112,7 @@ fn codec() -> (Store<()>, Instance) {
         constraints: vec![],
         fields,
         record: None,
+        record_written_order: None,
         result_args: None,
     };
     ir.modules[0].types.push(TypeDecl {

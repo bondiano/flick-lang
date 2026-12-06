@@ -82,6 +82,7 @@ pub fn memory_ir_hash() -> ImageHash {
     hasher.update(b"ops:Literal,Construct,ConstructWithDicts,Project,Record,Field,Match,Update,Closure,Task,Await,Apply,Call,Within,ReadOwnerEvidence,WithOwnerEvidence,Global,Binary,Not,Neg,Intrinsic,DropReuse,Reuse,ReuseWithDicts,ReuseRecord,BoxAggregate,UnboxBorrow,UnboxConsume,Handle,Perform,ServiceTag,Dictionary,Method,Structure,RecoveryResult,VarMake,VarGet,VarSet,Loop,LoopExit,FunctionBoundary,UnwrapOption,GenerateStrict,GenerateLazy,Yield,SeqOpen,SeqNext,Label,ForeignCall,FieldSlot\0");
     hasher.update(b"heap-snap:v1\0");
     hasher.update(b"host-http:v1\0");
+    hasher.update(b"native-c-ffi:v1\0");
     hasher.update(IFACE_VERSION.to_le_bytes());
     hasher.finalize().into()
 }

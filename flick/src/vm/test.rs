@@ -10,6 +10,8 @@ use flick_core::diagnostics::{Diagnostic, Severity, codes};
 use flick_core::ir::memory::Name as MemoryName;
 use flick_core::project;
 use flick_core::source::{FileId, SourceMap, Span};
+use flick_vm::ffi::link_program;
+use flick_vm::sandbox::CapabilitySet;
 use flick_vm::tier0::{
     DiscoveredTest, Heap, HostMode, OnlyMode, TestCaseResult, TestRunOptions, TestRunOutcome,
     discover_tests_program_with_host, execute_tests_program_with_options, format_forbid_only,
@@ -289,6 +291,9 @@ fn execute_suites(
     sources: &SourceMap,
     global: &GlobalArguments,
 ) -> ExitCode {
+    if let Err(err) = link_program(&lowered.program, CapabilitySet::all()) {
+        return super::run_attach::render_ffi_link_error(&err, sources, global);
+    }
     let discovered = match discover_suites(tier, lowered, entries, options, sources, global) {
         Ok(discovered) => discovered,
         Err(code) => return code,

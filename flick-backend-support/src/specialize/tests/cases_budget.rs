@@ -200,6 +200,7 @@ fn polymorphic_recursion_is_statically_classified_and_never_hits_budget() {
                     constraints: Vec::new(),
                     fields: vec![a],
                     record: None,
+                    record_written_order: None,
                     result_args: None,
                 },
                 ConstructorDecl {
@@ -210,6 +211,7 @@ fn polymorphic_recursion_is_statically_classified_and_never_hits_budget() {
                     constraints: Vec::new(),
                     fields: vec![nested_list_a],
                     record: None,
+                    record_written_order: None,
                     result_args: None,
                 },
             ],

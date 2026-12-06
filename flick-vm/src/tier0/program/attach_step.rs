@@ -168,7 +168,10 @@ pub(crate) fn start_main_tier0<'h>(
     machine.configure_sandbox(sandbox);
     machine.load_persistent(persistent);
 
-    if let Err(err) = machine.global(&start_name, None) {
+    if let Err(err) = machine
+        .link_native_ffi()
+        .and_then(|()| machine.global(&start_name, None))
+    {
         let outcome = machine.finish_session(Err(err), persistent);
         return Err(Box::new(ExecutionReport {
             outcome,
@@ -225,6 +228,14 @@ pub(crate) fn step_main_tier0<'h>(
     machine.configure_sandbox(&suspended.sandbox_config);
     machine.fuel = saved_fuel;
     machine.load_persistent(persistent);
+    if let Err(err) = machine.link_native_ffi() {
+        let outcome = machine.finish_session(Err(err), persistent);
+        return MainTier0SliceResult::Finished(ExecutionReport {
+            outcome,
+            stdout: mem::take(&mut machine.stdout),
+            stderr: mem::take(&mut machine.stderr),
+        });
+    }
     for name in mem::take(&mut suspended.initializing_globals) {
         machine.globals.entry(name).or_insert(None);
     }

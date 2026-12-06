@@ -95,8 +95,10 @@ pub(super) fn instr(ids: &mut LeanIds, image: &Prepared, instr: &Instr) -> Strin
             intrinsic(ids, *dst, Intrinsic::HostService(*op), args)
         }
         Instr::Cli { dst, op, args } => intrinsic(ids, *dst, Intrinsic::Cli(*op), args),
-        // the base translation a certificate recomputes refuses plugin calls,
-        // which are host calls outside the Lean bytecode model
+        // the base translation a certificate recomputes refuses native FFI and
+        // plugin calls, which are host calls outside the Lean bytecode model
+        #[cfg(not(target_arch = "wasm32"))]
+        Instr::NativeFfi { .. } => unreachable!("a certificate has no native FFI call"),
         #[cfg(feature = "vm-plugins")]
         Instr::Plugin { .. } => unreachable!("a certificate has no plugin call"),
         Instr::Construct {

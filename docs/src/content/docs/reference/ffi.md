@@ -116,6 +116,7 @@ the binding in `check-target` (during both `flick check` / IDE analysis and
 | - | - | - |
 | `flick/js` | `this` (first argument is JS receiver `target.call(a0, a1, …)`), `cancel signal` (for `Async`: passes an `AbortSignal` last and aborts on interruption while the owner waits), `variadic` (last argument is `List a`, spread into the call) | [`@ts`](../codegen/#the-form-of-a-type) |
 | `flick/go` | `this` (receiver for `flickrt.CallMethod`), `cancel context` (and `cancel signal` for portable bindings; receives cancellation on `flickrt.Context` for `Async`), `variadic` (spreads last `List a` argument) | `@go` |
+| `flick/vm` | — | `@c` (`@c "struct"`, `@c "pointer"`, `@c from "<lib>" "<free>"`, `@c none`) |
 | Custom backends | Any non-colliding words declared in `descriptor.foreign-adapters` (flags, keyword choices, parameter indices, integers, strings, or words; repeatable or once) | Any non-colliding attributes declared in `descriptor.type-form-attributes` |
 
 A metadata line that does not fit the signature, the mode, or the active
@@ -283,6 +284,34 @@ Rendered directly from the `flick/go` backend descriptor:
 
 Records and user-defined ADTs have no stable layout and are not in this table; direct bindings refuse them unless wrapped in an opaque nominal handle.
 <!-- value-abi:flick/go:en:end -->
+
+### `flick/vm` value ABI
+
+Rendered directly from the `flick/vm` backend descriptor:
+
+<!-- value-abi:flick/vm:en:start -->
+**ABI:** `flick.c-ffi@0.1.0` · **Opaque fallback:** `void *` · **Host `catch` type:** `const char *` (lang item `string`)
+
+| Key | Flick | Host | Conversion | Direction | Notes |
+| - | - | - | - | - | - |
+| `unit` | `Unit` | `void` | `none` | `both` | No C parameter when `arity 0` (or sole `Unit` parameter of a `FuncRef`), and `void` return |
+| `bool` | `Bool` | `bool (_Bool)` | `none` | `both` | C99 `_Bool` (`0` or `1`) |
+| `int8` | `Int8` | `int8_t` | `none` | `both` | Signed 8-bit integer (`int8_t`) |
+| `int16` | `Int16` | `int16_t` | `none` | `both` | Signed 16-bit integer (`int16_t`) |
+| `int` | `Int` | `int32_t` | `none` | `both` | Signed 32-bit integer (`int32_t`) |
+| `int64` | `Int64` | `int64_t` | `none` | `both` | Signed 64-bit integer (`int64_t`) |
+| `uint8` | `UInt8 (Byte)` | `uint8_t` | `none` | `both` | Unsigned 8-bit integer (`uint8_t`) |
+| `uint16` | `UInt16` | `uint16_t` | `none` | `both` | Unsigned 16-bit integer (`uint16_t`) |
+| `uint32` | `UInt32` | `uint32_t` | `none` | `both` | Unsigned 32-bit integer (`uint32_t`) |
+| `uint64` | `UInt64` | `uint64_t` | `none` | `both` | Unsigned 64-bit integer (`uint64_t`) |
+| `float32` | `Float32` | `float` | `none` | `both` | IEEE 754 binary32 (`float`) |
+| `float` | `Float` | `double` | `none` | `both` | IEEE 754 binary64 (`double`) |
+| `string` | `String` | `const char *` | `copy` | `both` | NUL-terminated UTF-8 C string copied across the call (`optional i` / `nullable` maps `None` to `NULL`) |
+| `bytes` | `Bytes` | `const uint8_t *` | `view` | `in` | Borrowed read-only byte pointer valid for the duration of the call (`optional i` passes `NULL` for `None`) |
+| `func_ref` | `FuncRef (a -> b)` | `R (*)(…)` | `none` | `in` | C function pointer backed by a `libffi` trampoline bound to the owning VM OS thread |
+
+Records and user-defined ADTs have no stable layout and are not in this table; direct C bindings refuse them unless wrapped in an opaque nominal handle or declared as a `@c "struct"` single-constructor product type.
+<!-- value-abi:flick/vm:en:end -->
 
 ## JS values
 
@@ -494,6 +523,59 @@ A panic is a defect unless handled by `catch`. Foreign metadata annotations
 `flickrt` runtime helpers (`OptVal`, `CatchForeign`, `CallMethod`, `WrapCallback`).
 The Go representation of values is not a stable interface yet: a Go file follows
 the compiler it is built with.
+
+## The vm target
+
+On `--target vm` (with the `ffi` Cargo feature on Unix), `foreign` bindings with
+`from "<library>" "<symbol>"` call native C shared libraries in-process through
+`libffi` and the [`flick/vm` value ABI table](#flickvm-value-abi) (`flick.c-ffi@0.1.0`),
+while `from "plugin:<id>" "<name>"` continues to bind sandboxed
+[VM plugins](../plugins/#plugins-of-the-vm) (`flick.vm-plugin@0.1.0`):
+
+```flick ignore @c is a backend-declared attribute contributed by flick/vm
+@c "struct"
+type Vec2 = Vec2 Float Float
+
+@c from "./libgeom" "geom_ctx_free"
+type GeomCtx
+
+geom_ctx_new : Int ->{} GeomCtx
+foreign geom_ctx_new from "./libgeom" "geom_ctx_new"
+
+geom_ctx_take : GeomCtx ->{} Int
+foreign geom_ctx_take from "./libgeom" "geom_ctx_take"
+  owned 0
+
+geom_scale : Vec2 -> Float -> Vec2
+foreign pure geom_scale from "./libgeom" "geom_scale"
+
+geom_fold : Int -> Int -> FuncRef (Int -> Int -> Int) ->{} Int
+foreign geom_fold from "./libgeom" "geom_fold"
+```
+
+- **Load-time symbol resolution:** every referenced shared library and C function
+  or finalizer symbol is opened via `dlopen` and resolved via `dlsym` when the
+  program loads, before `main` or any test runs. A missing library or symbol
+  fails at load time with `FLICK-P012` at the binding's span, never mid-run.
+- **`@c "struct"` by value:** a non-parameterized single-constructor product
+  `type` (positional or closed-record variant) marked `@c "struct"` passes and
+  returns by value using natural C alignment and written declaration field order.
+  Bare structural records reorder fields alphabetically and are refused (`FLICK-F013`).
+- **Opaque handles, `@c from`, and `owned i`:** an opaque nominal `type Handle`
+  crosses as `void *`, borrowed by default. `@c from "<lib>" "<free_sym>"`
+  attaches a `void (*)(void *)` C finalizer invoked once when the handle's VM
+  reference count reaches zero across normal return, `scope` exit, typed `raise`,
+  and defect unwind; `owned i` transfers ownership to C and disarms the VM
+  finalizer (subsequent borrows raise a defect rather than touching freed C memory).
+- **`FuncRef` callbacks:** `FuncRef (a -> b)` passes as a C function pointer via
+  a `libffi` closure trampoline bound to the owning VM thread. Calling the
+  trampoline from a foreign OS thread never unwinds across C frames; it returns
+  zeroed storage to C and raises a defect on the owning VM when the call returns.
+  Bare closures (`a -> b`) and `catch` are refused (`FLICK-F013`, `FLICK-F001`).
+- **Sandbox and non-`ffi` builds:** revoking `Capability::Ffi` (`flick-vm run --deny ffi`
+  or `--deny-capability ffi`) blocks native C bindings before `dlopen`. On
+  `wasm32` (`flick-vm-wasm`) and builds without the `ffi` feature, native C
+  bindings are rejected during target checking with `FLICK-P012` at the binding span.
 
 ## Environment conditions and host packages
 

@@ -1,6 +1,6 @@
 ---
 title: "Бэкенды"
-source_hash: 08ae23aba5a357af
+source_hash: 74dfaa7bf42c43ee
 ---
 
 Генерация кода в Flick выполняется через WebAssembly-компоненты, реализующие контракт `flick:backend@0.1.0`, а не через жёстко встроенный в CLI код таргетов. Команды `flick build`, `flick run`, `flick dev`, `flick test`, `flick pack` и `flick inspect` выбирают, проверяют и запускают компонент бэкенда проекта до записи или запуска любых артефактов.
@@ -16,7 +16,7 @@ source_hash: 08ae23aba5a357af
 | `flick/js` | `js` (по умолчанию) | `js/node` | Официальный бэкенд JavaScript и TypeScript; также поддерживает `js/browser`, `js/bun` и `js/cloudflare`. |
 | `flick/go` | `go` | `go/native` | Официальный бэкенд Go; генерирует модуль Go для каждого входа или набора тестов и запускает `go build` при разрешении `[tools] "flick/go" = ["go"]`. |
 | `flick/wasm` | `wasm` | `wasm/wasi` | Компоненты WASI и WIT, а также модули для Node.js и браузера с загрузчиком JavaScript. |
-| `flick/vm` | `vm` | `vm/native` | Встроенная внутрипроцессная ВМ на Rust (`flick build --target vm`, `flick run --target vm` и `flick test --target vm`), собирающая и исполняющая образы `.fvm` с нативными Rust-сервисами хоста (`Console`, `Clock`, `Random`, `Environment`, `Arguments`, `File`, `FileSystem`, `Process` и [HTTP-сервер](#http-серверы-на-вм) из `std` под фичей `http`), а также среда выполнения `wasm32-unknown-unknown` (`flick-vm-wasm`) для браузеров и Node.js; на нативной платформе не требует Node или Go. |
+| `flick/vm` | `vm` | `vm/native` | Встроенная внутрипроцессная ВМ на Rust (`flick build --target vm`, `flick run --target vm` и `flick test --target vm`), собирающая и исполняющая образы `.fvm` с нативными Rust-сервисами хоста (`Console`, `Clock`, `Random`, `Environment`, `Arguments`, `File`, `FileSystem`, `Process` и [HTTP-сервер](#http-серверы-на-вм) из `std` под фичей `http`), внутрипроцессным [нативным C FFI](../ffi/#vm-target) (`flick.c-ffi@0.1.0` под фичей `ffi` на Unix), а также среда выполнения `wasm32-unknown-unknown` (`flick-vm-wasm`) для браузеров и Node.js; на нативной платформе не требует Node или Go. |
 | `flick/lua` | `lua` | — | Выделенный репозиторий [`bondiano/flick-lua`](https://github.com/bondiano/flick-lua); выбирается через `[build.backend]` (или `FLICK_BACKENDS_PATH`) с явным окружением (`lua/love`, `lua/wow-retail`, `lua/wow-forever` или собственным пакетом `[host]`). |
 
 `[build] environment` задаёт пару `<backend>/<host>`, например `"js/node"`, `"js/browser"`, `"js/bun"`, `"js/cloudflare"`, `"go/native"` или хост из пакета-библиотеки с разделом `[host]`:

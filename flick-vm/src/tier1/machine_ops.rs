@@ -167,6 +167,8 @@ impl Machine<'_, '_> {
                 self.finish_primitive(*dst, res)?;
             }
             Instr::Cli { dst, op, args } => self.exec_cli(*dst, *op, args)?,
+            #[cfg(not(target_arch = "wasm32"))]
+            Instr::NativeFfi { dst, call, args } => self.exec_native_ffi(*dst, *call, args)?,
             #[cfg(feature = "vm-plugins")]
             Instr::Plugin {
                 dst,

@@ -26,6 +26,7 @@ mod lean_cert_tests;
 mod machine;
 mod machine_arenas;
 mod machine_async_ends;
+mod machine_c_ffi;
 mod machine_call;
 mod machine_cleanup;
 mod machine_cli;

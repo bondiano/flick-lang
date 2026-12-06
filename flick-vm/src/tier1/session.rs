@@ -91,8 +91,12 @@ pub(crate) fn prepare_session(
         dictionary_fields: Interner::default(),
         loops: Interner::default(),
         operations: Interner::default(),
+        #[cfg(not(target_arch = "wasm32"))]
+        native_calls: Vec::new(),
         fuse: true,
         plugins: false,
+        #[cfg(not(target_arch = "wasm32"))]
+        native_ffi: true,
     };
     let entry_id = lowering.intern_global(entry);
     let root_id = root.map(|root_name| lowering.intern_global(root_name));
@@ -124,6 +128,8 @@ pub(crate) fn prepare_session(
         dictionary_fields: lowering.dictionary_fields.values,
         loops: lowering.loops.values,
         operations: make_prepared_ops(lowering.operations.values),
+        #[cfg(not(target_arch = "wasm32"))]
+        native_calls: lowering.native_calls,
     })
 }
 
@@ -175,8 +181,12 @@ pub(crate) fn extend_prepared(
         dictionary_fields: interner_from_vec(prepared.dictionary_fields.clone()),
         loops: interner_from_vec(prepared.loops.clone()),
         operations: interner_from_vec(op_pairs),
+        #[cfg(not(target_arch = "wasm32"))]
+        native_calls: prepared.native_calls.clone(),
         fuse: true,
         plugins: false,
+        #[cfg(not(target_arch = "wasm32"))]
+        native_ffi: true,
     };
 
     for name in &prepared.global_names {
@@ -215,6 +225,8 @@ pub(crate) fn extend_prepared(
         dictionary_fields: lowering.dictionary_fields.values,
         loops: lowering.loops.values,
         operations: make_prepared_ops(lowering.operations.values),
+        #[cfg(not(target_arch = "wasm32"))]
+        native_calls: lowering.native_calls,
     };
     if let Err(err) = verify_bytecode(&candidate) {
         return Err(PrepareError::Unsupported {
@@ -244,6 +256,7 @@ pub(super) fn load_persistent_into_machine(
     }
     machine.cells = mem::take(&mut persistent.cells);
     machine.lazies = mem::take(&mut persistent.lazies);
+    machine.native_ffi = persistent.native_ffi.clone();
 }
 
 pub(super) fn save_persistent_from_machine(
@@ -260,6 +273,7 @@ pub(super) fn save_persistent_from_machine(
     }
     persistent.cells = mem::take(&mut machine.cells);
     persistent.lazies = mem::take(&mut machine.lazies);
+    persistent.native_ffi.extend(&machine.native_ffi);
 }
 
 /// Executes a verified tier-1 [`Prepared`] image against persistent session

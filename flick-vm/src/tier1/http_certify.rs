@@ -59,6 +59,8 @@ fn worker_safe(image: &Prepared, instruction: &Instr) -> Result<(), &'static str
         Instr::HostService { .. } => Err("a host service"),
         Instr::HostIntrinsic { .. } => Err("console, clock, random or environment access"),
         Instr::Cli { .. } => Err("a command-line operation"),
+        #[cfg(not(target_arch = "wasm32"))]
+        Instr::NativeFfi { .. } => Err("a native C FFI call"),
         Instr::AsyncOp { .. } => Err("an operation that waits on timers, fibers or deferreds"),
         Instr::LayerOp { .. } => Err("a dynamic context or scope operation"),
         Instr::RefMake { .. }

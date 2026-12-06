@@ -31,6 +31,7 @@ fn program() -> Program {
         constraints: vec![],
         fields,
         record: None,
+        record_written_order: None,
         result_args: None,
     };
     let module = Module {

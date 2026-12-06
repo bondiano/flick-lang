@@ -206,6 +206,8 @@ fn foreign_spec(module: &str, from: &str, name: &str) -> Box<ForeignCallSpec> {
         arg_hints: vec![],
         result_hint: WireHint::default(),
         remaining_stages: vec![],
+        native_abi: None,
+        decl_span: None,
     })
 }
 

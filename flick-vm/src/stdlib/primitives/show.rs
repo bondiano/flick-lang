@@ -75,6 +75,7 @@ pub fn show_value(heap: &Heap, value: &Value) -> Result<String, Error> {
             | Data::CapturedEnv { .. }
             | Data::ForeignHandle { .. }
             | Data::ForeignCycle { .. }
+            | Data::NativeHandle(_)
             | Data::CliSpec(_)
             | Data::CliMulti(_) => Err(unsupported(
                 "primitive show of record or executable/opaque storage",

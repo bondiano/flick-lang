@@ -14,8 +14,37 @@ pub enum DocLocale {
 
 const JS_ABI_NAME: &str = "flick.javascript-ffi";
 const GO_ABI_NAME: &str = "flick.go-ffi";
+const VM_ABI_NAME: &str = "flick.c-ffi";
 
 fn ru_notes<'a>(abi_name: &str, entry: &'a ValueAbiEntrySpec) -> &'a str {
+    if abi_name == VM_ABI_NAME {
+        return match entry.key.as_str() {
+            "unit" => {
+                "Нет параметра C при `arity 0` (или единственный параметр `Unit` у `FuncRef`), и возврат `void`"
+            }
+            "bool" => "Тип C99 `_Bool` (`0` или `1`)",
+            "int8" => "Знаковое 8-битное целое (`int8_t`)",
+            "int16" => "Знаковое 16-битное целое (`int16_t`)",
+            "int" => "Знаковое 32-битное целое (`int32_t`)",
+            "int64" => "Знаковое 64-битное целое (`int64_t`)",
+            "uint8" => "Беззнаковое 8-битное целое (`uint8_t`)",
+            "uint16" => "Беззнаковое 16-битное целое (`uint16_t`)",
+            "uint32" => "Беззнаковое 32-битное целое (`uint32_t`)",
+            "uint64" => "Беззнаковое 64-битное целое (`uint64_t`)",
+            "float32" => "Число IEEE 754 binary32 (`float`)",
+            "float" => "Число IEEE 754 binary64 (`double`)",
+            "string" => {
+                "Строка C в UTF-8 с завершающим нулём, копируемая на границе вызова (`optional i` / `nullable` отображает `None` в `NULL`)"
+            }
+            "bytes" => {
+                "Заимствованный указатель только для чтения на байты, действительный на время вызова (`optional i` передаёт `NULL` для `None`)"
+            }
+            "func_ref" => {
+                "Указатель на функцию C через трамплин `libffi`, привязанный к потоку ОС владеющей ВМ"
+            }
+            _ => &entry.notes,
+        };
+    }
     if abi_name == GO_ABI_NAME {
         return match entry.key.as_str() {
             "unit" => {
@@ -121,6 +150,8 @@ pub fn render_value_abi_markdown(table: &ValueAbiSpec, locale: DocLocale) -> Str
                 } else {
                     out.push_str("Records and user-defined ADTs have no stable layout and are not in this table; this backend admits them across bindings as deep-copied host values.\n");
                 }
+            } else if table.abi.name == VM_ABI_NAME {
+                out.push_str("Records and user-defined ADTs have no stable layout and are not in this table; direct C bindings refuse them unless wrapped in an opaque nominal handle or declared as a `@c \"struct\"` single-constructor product type.\n");
             } else {
                 out.push_str("Records and user-defined ADTs have no stable layout and are not in this table; direct bindings refuse them unless wrapped in an opaque nominal handle.\n");
             }
@@ -157,6 +188,8 @@ pub fn render_value_abi_markdown(table: &ValueAbiSpec, locale: DocLocale) -> Str
                 } else {
                     out.push_str("Записи и пользовательские ADT не имеют стабильной раскладки и в эту таблицу не входят; этот бэкенд допускает их передачу через привязки с глубоким копированием значений.\n");
                 }
+            } else if table.abi.name == VM_ABI_NAME {
+                out.push_str("Записи и пользовательские ADT не имеют стабильной раскладки и в эту таблицу не входят; прямые привязки C отклоняют их, если не использовать непрозрачный номинальный дескриптор или не объявить одноконструкторный тип-произведение с `@c \"struct\"`.\n");
             } else {
                 out.push_str("Записи и пользовательские ADT не имеют стабильной раскладки и в эту таблицу не входят; прямые привязки отклоняют их, если не использовать непрозрачный номинальный дескриптор.\n");
             }

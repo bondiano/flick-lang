@@ -4,11 +4,13 @@
 use std::collections::BTreeSet;
 use std::mem;
 
-use flick_ir::{ConstructorDecl, ForeignTypeForm, IrType, Rep, TypeDecl, TypeRef};
+use flick_ir::{ConstructorDecl, IrType, Rep, TypeDecl, TypeRef};
 
 use super::Checker;
 use super::env::Form;
 use super::gadt::scheme::built;
+pub(super) use super::ir_type_decl_helpers::collect_free_vars;
+use super::ir_type_decl_helpers::{fun_params, variant_record_labels_written};
 use super::ir_types::{IrTypeLower, is_layout_kind, kind_params, peel_scheme};
 use super::kinds::Kind;
 use super::options::ModuleLookup;
@@ -18,10 +20,8 @@ use super::variance::decl_param_names;
 use crate::diagnostics::codes;
 use crate::iface::{Entity, Namespace};
 use crate::source::Span;
-use crate::syntax::attr::attr_parts;
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
-use crate::syntax::literal::string_value;
 
 impl Checker<'_> {
     /// Populates the IR type tables on `typing` once the module is fully solved.
@@ -214,6 +214,10 @@ impl Checker<'_> {
         }
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "lowers module type/error declarations, foreign type forms, and constructor layouts"
+    )]
     fn collect_ir_type_decls(
         &self,
         lower: &mut IrTypeLower<'_, '_>,
@@ -284,18 +288,49 @@ impl Checker<'_> {
                 };
                 let cname = cname_tok.text(self.text).to_owned();
                 let rep = abi.rep(i);
-                let record = variant_record_labels(variant, self.text);
-                if let Some(cdecl) =
-                    self.build_ctor_decl(lower, &name, &params, &kinds, &cname, rep, record)
-                {
+                #[cfg(not(target_arch = "wasm32"))]
+                let (record, record_written) = {
+                    let written = variant_record_labels_written(variant, self.text);
+                    let sorted = written.as_ref().map(|labels| {
+                        let mut s = labels.clone();
+                        flick_ir::sort_strings_utf16(&mut s);
+                        s
+                    });
+                    (sorted, written)
+                };
+                #[cfg(target_arch = "wasm32")]
+                let record = variant_record_labels_written(variant, self.text).map(|mut labels| {
+                    flick_ir::sort_strings_utf16(&mut labels);
+                    labels
+                });
+                if let Some(cdecl) = self.build_ctor_decl(
+                    lower,
+                    &name,
+                    &params,
+                    &kinds,
+                    &cname,
+                    rep,
+                    record,
+                    #[cfg(not(target_arch = "wasm32"))]
+                    record_written,
+                ) {
                     typing.ir_ctor_fields.insert(cname, cdecl.fields.clone());
                     constructors.push(cdecl);
                 }
             }
             if error
                 && variants.is_empty()
-                && let Some(cdecl) =
-                    self.build_ctor_decl(lower, &name, &params, &kinds, &name, Rep::Tagged, None)
+                && let Some(cdecl) = self.build_ctor_decl(
+                    lower,
+                    &name,
+                    &params,
+                    &kinds,
+                    &name,
+                    Rep::Tagged,
+                    None,
+                    #[cfg(not(target_arch = "wasm32"))]
+                    None,
+                )
             {
                 typing
                     .ir_ctor_fields
@@ -316,48 +351,6 @@ impl Checker<'_> {
         }
     }
 
-    fn collect_foreign_type_forms(&self, attrs: &[&Node]) -> Vec<ForeignTypeForm> {
-        let mut forms = Vec::new();
-        for attr in attrs {
-            let Some(parts) = attr_parts(attr, self.text) else {
-                continue;
-            };
-            if parts.namespaced
-                || parts.name == "ts"
-                || self
-                    .options
-                    .foreign_backend
-                    .type_form_attribute(parts.name)
-                    .is_none()
-            {
-                continue;
-            }
-            let rest: Vec<(K, &str)> = attr
-                .child_tokens()
-                .filter(|t| t.start >= parts.name_end)
-                .map(|t| (t.kind, t.text(self.text)))
-                .collect();
-            match rest.as_slice() {
-                [(K::String, form)] => forms.push(ForeignTypeForm {
-                    attr: parts.name.to_owned(),
-                    form: string_value(form),
-                    from: None,
-                }),
-                [
-                    (K::Ident, "from" | "import"),
-                    (K::String, pkg),
-                    (K::String, form),
-                ] => forms.push(ForeignTypeForm {
-                    attr: parts.name.to_owned(),
-                    form: string_value(form),
-                    from: Some(string_value(pkg)),
-                }),
-                _ => {}
-            }
-        }
-        forms
-    }
-
     #[allow(clippy::too_many_arguments)]
     fn build_ctor_decl(
         &self,
@@ -368,6 +361,7 @@ impl Checker<'_> {
         ctor_name: &str,
         rep: Rep,
         record: Option<Vec<String>>,
+        #[cfg(not(target_arch = "wasm32"))] record_written_order: Option<Vec<String>>,
     ) -> Option<ConstructorDecl> {
         let entity = self.env.entity(Namespace::Constructor, ctor_name);
         let scheme = self.env.value(&entity)?;
@@ -425,72 +419,9 @@ impl Checker<'_> {
             constraints,
             fields,
             record,
+            #[cfg(not(target_arch = "wasm32"))]
+            record_written_order,
             result_args,
         })
     }
-}
-
-fn fun_params(mut ty: &Type) -> Vec<&Type> {
-    let mut out = Vec::new();
-    while let Type::Fun { param, result, .. } = ty {
-        out.push(param.as_ref());
-        ty = result;
-    }
-    out
-}
-
-pub(super) fn collect_free_vars(ty: &IrType, out: &mut BTreeSet<String>) {
-    match ty {
-        IrType::Var(v) => {
-            out.insert(v.clone());
-        }
-        IrType::Record { fields, tail } => {
-            for (_, t) in fields {
-                collect_free_vars(t, out);
-            }
-            if let Some(t) = tail {
-                out.insert(t.clone());
-            }
-        }
-        IrType::Forall {
-            vars,
-            constraints,
-            body,
-        } => {
-            let mut inner = BTreeSet::new();
-            for c in constraints {
-                for a in &c.args {
-                    collect_free_vars(a, &mut inner);
-                }
-            }
-            collect_free_vars(body, &mut inner);
-            for v in vars {
-                inner.remove(v);
-            }
-            out.extend(inner);
-        }
-        other => other.each_child(&mut |c| collect_free_vars(c, out)),
-    }
-}
-
-fn variant_record_labels(variant: &Node, text: &str) -> Option<Vec<String>> {
-    let mut fields = variant.nodes().filter(|n| super::convert::is_type(n.kind));
-    let (record, None) = (fields.next()?, fields.next()) else {
-        return None;
-    };
-    if record.kind != K::RecordType {
-        return None;
-    }
-    let mut labels: Vec<String> = record
-        .nodes()
-        .map(|f| {
-            (f.kind == K::RecordTypeField).then(|| {
-                f.child_tokens()
-                    .find(|t| t.kind == K::Ident)
-                    .map(|t| t.text(text).to_owned())
-            })?
-        })
-        .collect::<Option<_>>()?;
-    flick_ir::sort_strings_utf16(&mut labels);
-    Some(labels)
 }

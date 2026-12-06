@@ -344,6 +344,7 @@ fn tagged_ctor(name: &str, fields: Vec<IrType>) -> ConstructorDecl {
         fields: fields.into_iter().map(TypeRef::new).collect(),
         rep: Rep::Tagged,
         record: None,
+        record_written_order: None,
         type_params: vec![],
         existentials: vec![],
         constraints: vec![],

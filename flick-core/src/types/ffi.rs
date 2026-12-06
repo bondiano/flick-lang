@@ -14,6 +14,8 @@ pub(super) mod spec;
 #[cfg(not(target_arch = "wasm32"))]
 mod value_abi;
 #[cfg(not(target_arch = "wasm32"))]
+mod value_abi_c;
+#[cfg(not(target_arch = "wasm32"))]
 pub(super) mod value_abi_doc;
 #[cfg(not(target_arch = "wasm32"))]
 pub(super) mod value_abi_spec;
@@ -263,7 +265,7 @@ impl Checker<'_> {
     }
 
     /// The parameters of a curried function type, one per arrow.
-    fn params_of(&self, ty: &Type) -> Vec<Type> {
+    pub(super) fn params_of(&self, ty: &Type) -> Vec<Type> {
         let mut out = Vec::new();
         let mut ty = ty.clone();
         while let Type::Fun { param, result, .. } = self.whnf_captured(&ty).0 {
@@ -513,3 +515,6 @@ mod value_abi_go_tests;
 #[cfg(test)]
 #[path = "ffi/value_abi_tests.rs"]
 mod value_abi_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "ffi/value_abi_vm_tests.rs"]
+mod value_abi_vm_tests;

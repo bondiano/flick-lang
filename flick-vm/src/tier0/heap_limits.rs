@@ -169,6 +169,7 @@ impl Heap {
             Data::Continuation { .. }
             | Data::ForeignHandle { .. }
             | Data::ForeignCycle { .. }
+            | Data::NativeHandle(_)
             | Data::ServiceTag { .. } => {}
             other => release_data_children(other, &mut pending),
         }

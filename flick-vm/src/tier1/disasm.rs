@@ -216,6 +216,8 @@ const fn vm_only_reason(instr: &Instr) -> Option<&'static str> {
         | Instr::Try { .. } => Some("effects"),
         Instr::Task { .. } | Instr::Await { .. } | Instr::AsyncOp { .. } => Some("async"),
         Instr::HostIntrinsic { .. } | Instr::HostService { .. } | Instr::Cli { .. } => Some("host"),
+        #[cfg(not(target_arch = "wasm32"))]
+        Instr::NativeFfi { .. } => Some("host"),
         #[cfg(feature = "vm-plugins")]
         Instr::Plugin { .. } => Some("host"),
         Instr::ScopeRun { .. }

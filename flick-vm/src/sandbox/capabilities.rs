@@ -406,6 +406,9 @@ pub fn required_capability_for_foreign_call(spec: &ForeignCallSpec) -> (Capabili
     } else {
         format!("{}.{}", spec.module, spec.name)
     };
+    if spec.has_native_abi() {
+        return (Capability::Ffi, binding);
+    }
     let from = spec.from.as_deref().unwrap_or("");
     let cap = if is_net_foreign(from, &spec.module, &spec.name) {
         Capability::Net

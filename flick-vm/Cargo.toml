@@ -8,15 +8,28 @@ repository.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
-[lints]
-workspace = true
+[lints.rust]
+unsafe_code = "deny"
+unsafe_op_in_unsafe_fn = "deny"
+unused_must_use = "deny"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+absolute_paths = "warn"
+pedantic = { level = "warn", priority = -1 }
+unwrap_used = "warn"
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+must_use_candidate = "allow"
+module_name_repetitions = "allow"
+assert_is_empty = "allow"
 
 [features]
 default = ["native-host", "record-shapes", "http", "ffi", "native-regions"]
 native-host = ["dep:rustix"]
 record-shapes = []
 http = ["native-host"]
-ffi = ["native-host"]
+ffi = ["native-host", "dep:libffi", "dep:libloading"]
 native-regions = ["dep:wasm-encoder", "dep:wasmparser", "dep:wasmtime", "wasm-encoder/wasmparser"]
 # VM plugins: components of `flick:vm-plugin` (flick-plugin/wit/vm) that add
 # intrinsics, host functions and preparation passes; wasmtime runs them natively
@@ -45,6 +58,8 @@ wasmparser = { version = "=0.262.0", default-features = false, features = ["vali
 wasmtime = { version = "=48.0.8", default-features = false, features = ["cranelift", "runtime", "std"], optional = true }
 
 [target.'cfg(all(unix, not(target_arch = "wasm32")))'.dependencies]
+libffi = { version = "5.2.0", optional = true }
+libloading = { version = "0.9.1", optional = true }
 rustix = { version = "1.1.6", features = ["event", "fs", "net", "process"], optional = true }
 
 [dev-dependencies]

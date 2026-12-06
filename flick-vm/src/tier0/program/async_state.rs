@@ -455,7 +455,10 @@ fn execute_with_host_and_args(
     machine.host_mode = host_mode;
     machine.program_args = program_args;
     machine.console_sink = console_sink;
-    let result = machine.global(entry, None).and_then(|()| machine.run());
+    let result = machine
+        .link_native_ffi()
+        .and_then(|()| machine.global(entry, None))
+        .and_then(|()| machine.run());
     let outcome = machine.finish(result);
     ExecutionReport {
         outcome,
@@ -492,7 +495,10 @@ fn execute_with_host_and_bridge(
     let mut machine = Machine::new(heap, program, execution, arguments, fuel, main_stage);
     machine.host_mode = host_mode;
     machine.bridge = bridge;
-    let result = machine.global(entry, None).and_then(|()| machine.run());
+    let result = machine
+        .link_native_ffi()
+        .and_then(|()| machine.global(entry, None))
+        .and_then(|()| machine.run());
     let outcome = machine.finish(result);
     ExecutionReport {
         outcome,
@@ -601,6 +607,7 @@ impl<'p, 'h> Machine<'p, 'h> {
             trace: None,
             debug: None,
             plugins: None,
+            native_ffi: LinkedFfi::empty(),
         }
     }
 }

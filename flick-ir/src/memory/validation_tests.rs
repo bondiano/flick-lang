@@ -424,6 +424,8 @@ fn validates_foreign_call_arity_and_ownership() {
         arg_hints: vec![WireHint::Float, WireHint::Float],
         result_hint: WireHint::Float,
         remaining_stages: vec![],
+        native_abi: None,
+        decl_span: None,
     });
     let valid = Function {
         params: vec![0, 1],

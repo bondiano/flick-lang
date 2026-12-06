@@ -59,6 +59,8 @@ fn all_operation_samples() -> Vec<Operation> {
         arg_hints: vec![],
         result_hint: WireHint::default(),
         remaining_stages: vec![],
+        native_abi: None,
+        decl_span: None,
     });
     vec![
         Operation::Literal(Lit::Unit),

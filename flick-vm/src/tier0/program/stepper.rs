@@ -41,7 +41,8 @@ pub(crate) fn start_session_eval<'h>(
     machine.load_persistent(persistent);
 
     let setup_res = machine
-        .install_session_context(spec.root_layer, spec.provided_layers)
+        .link_native_ffi()
+        .and_then(|()| machine.install_session_context(spec.root_layer, spec.provided_layers))
         .and_then(|()| machine.global(spec.entry, None));
 
     if let Err(err) = setup_res {

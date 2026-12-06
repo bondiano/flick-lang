@@ -11,8 +11,9 @@ use flick_core::iface::Namespace;
 use flick_core::ir::memory::{Block, Exit, Instruction, Name as MemoryName, Operation, Program};
 use flick_core::project::Compiled;
 use flick_core::repl::Session as ReplSession;
-use flick_core::source::SourceMap;
+use flick_core::source::{FileId, SourceMap, Span};
 use flick_vm::attach::{AttachAddress, AttachConfig, AttachServer};
+use flick_vm::ffi::FfiLinkError;
 use flick_vm::image::VmImage;
 use flick_vm::session::{ExecutionTier, StateCellSpec, VmSession};
 use flick_vm::stdlib::HostBridge;
@@ -30,9 +31,13 @@ pub(super) fn has_foreign_calls(program: &Program) -> bool {
             matches!(
                 inst,
                 Instruction::Let {
-                    value: Operation::ForeignCall { .. },
+                    value: Operation::ForeignCall { spec, .. },
                     ..
-                }
+                } if spec.native_abi.is_none()
+                    && !spec
+                        .from
+                        .as_deref()
+                        .is_some_and(|from| from.starts_with("plugin:"))
             )
         }) {
             return true;
@@ -43,6 +48,23 @@ pub(super) fn has_foreign_calls(program: &Program) -> bool {
         false
     }
     program.functions.values().any(|f| check_block(&f.body))
+}
+
+pub(super) fn render_ffi_link_error(
+    err: &FfiLinkError,
+    sources: &SourceMap,
+    global: &GlobalArguments,
+) -> ExitCode {
+    let diagnostic = match err.decl_span {
+        Some(s) if (s.file as usize) < sources.files().count() => Diagnostic::error(
+            codes::P012,
+            err.to_string(),
+            Span::new(FileId::new(s.file), s.start, s.end),
+        ),
+        _ => Diagnostic::new(codes::P012, Severity::Error, err.to_string()),
+    };
+    report::render(global, sources, &[diagnostic]);
+    ExitCode::from(1)
 }
 
 #[expect(clippy::too_many_arguments, reason = "CLI attach execution inputs")]

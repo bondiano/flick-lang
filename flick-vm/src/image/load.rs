@@ -7,6 +7,7 @@ use flick_core::ir::memory::{CodeId, Name};
 
 use super::save::canonical_closed_interface;
 use super::{ImageError, VmImage, compiler_hash, memory_ir_hash};
+use crate::ffi::LinkedFfi;
 use crate::sandbox::{SandboxConfig, check_program_capabilities, verify_image};
 use crate::session::VmSession;
 use crate::stdlib::ConsoleSink;
@@ -298,6 +299,7 @@ fn restore_standalone_persistent(
         globals,
         cells: restored.cells,
         lazies: restored.lazies,
+        native_ffi: LinkedFfi::empty(),
     })
 }
 

@@ -1,12 +1,12 @@
 //! Data, reuse, aggregate, dictionary, variable, and loop translators for tier 1.
 
 use flick_core::ir::Pat;
+#[cfg(any(feature = "vm-plugins", not(target_arch = "wasm32")))]
+use flick_core::ir::memory::ForeignCallSpec;
 use flick_core::ir::memory::{CellLayout, CodeId, DictionaryEntry, Local, MemorySpan, ValueRep};
 
 #[cfg(feature = "vm-plugins")]
 use flick_core::ir::ForeignMode;
-#[cfg(feature = "vm-plugins")]
-use flick_core::ir::memory::ForeignCallSpec;
 
 use super::opcode::{Instr, PrepareError};
 use super::prepare::{Lowering, Tokens};
@@ -393,6 +393,21 @@ impl Lowering<'_> {
         Instr::Recovery {
             dst,
             selected: selected.map(|local| tokens.take(local)),
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn translate_native_ffi(
+        &mut self,
+        spec: &ForeignCallSpec,
+        args: &[Local],
+        dst: usize,
+        tokens: &mut Tokens,
+    ) -> Instr {
+        Instr::NativeFfi {
+            dst,
+            call: self.intern_native_call(spec),
+            args: tokens.take_all(args),
         }
     }
 

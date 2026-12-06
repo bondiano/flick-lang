@@ -154,6 +154,7 @@ pub(super) fn base_program(modules: Vec<Module>) -> Program {
                         constraints: Vec::new(),
                         fields: Vec::new(),
                         record: None,
+                        record_written_order: None,
                         result_args: None,
                     },
                     ConstructorDecl {
@@ -164,6 +165,7 @@ pub(super) fn base_program(modules: Vec<Module>) -> Program {
                         constraints: Vec::new(),
                         fields: vec![a],
                         record: None,
+                        record_written_order: None,
                         result_args: None,
                     },
                 ],

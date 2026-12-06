@@ -3,21 +3,15 @@
 
 use std::collections::{BTreeSet, HashSet};
 
-use flick_ir::ForeignMode;
-
 use super::Checker;
-use super::spec::ForeignBackendSpec;
 use super::value_abi_spec::{AbiDirection, ValueAbiSpec};
-use crate::diagnostics::codes;
 use crate::iface::{Entity, Namespace};
-use crate::source::Span;
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
 use crate::syntax::literal;
 use crate::types::env::{Abi, EnumLit, Form};
 use crate::types::lang::{self, Lang};
 use crate::types::ty::{Stage, Type};
-use crate::types::typing::{ForeignInfo, Range};
 
 /// Built-in value and data lang items that require an explicit entry in a
 /// backend's value-ABI table rather than falling back to `opaque_type`.
@@ -66,7 +60,7 @@ pub(super) fn is_runtime_internal_foreign(decl: &Node, text: &str) -> bool {
 /// Direct Go package bindings (`from "math" "Hypot"`) and Go globals
 /// (`from global "math.Hypot"`, `@native "math.Hypot"`) return false and are
 /// validated against `flick.go-ffi`.
-fn is_go_value_escape_hatch(owner: &Node, text: &str) -> bool {
+pub(super) fn is_go_value_escape_hatch(owner: &Node, text: &str) -> bool {
     let Some(source) = owner.nodes().find(|n| n.kind == K::ForeignSource) else {
         return false;
     };
@@ -94,7 +88,7 @@ fn is_go_value_escape_hatch(owner: &Node, text: &str) -> bool {
 }
 
 /// Returns the `Lang` item corresponding to `module.name`, if any.
-fn lang_of_con(module: &str, name: &str) -> Option<Lang> {
+pub(super) fn lang_of_con(module: &str, name: &str) -> Option<Lang> {
     let table = lang::table();
     Lang::ALL.iter().copied().find(|&l| {
         table
@@ -107,17 +101,18 @@ fn lang_of_con(module: &str, name: &str) -> Option<Lang> {
 /// can never overflow the stack while checking value-ABI rules.
 const MAX_ABI_DEPTH: usize = 32;
 
-struct AbiCheck<'a, 'b> {
-    checker: &'a Checker<'b>,
-    table: &'a ValueAbiSpec,
-    backend_id: &'a str,
-    reported: BTreeSet<(String, &'static str, String)>,
-    errors: Vec<String>,
-    visited_types: HashSet<(String, String)>,
+pub(super) struct AbiCheck<'a, 'b> {
+    pub(super) checker: &'a Checker<'b>,
+    pub(super) table: &'a ValueAbiSpec,
+    pub(super) backend_id: &'a str,
+    pub(super) local_c_forms: Vec<(String, Vec<String>)>,
+    pub(super) reported: BTreeSet<(String, &'static str, String)>,
+    pub(super) errors: Vec<String>,
+    pub(super) visited_types: HashSet<(String, String)>,
 }
 
 impl AbiCheck<'_, '_> {
-    fn refuse(&mut self, ty: &Type, direction: AbiDirection, reason: &str) {
+    pub(super) fn refuse(&mut self, ty: &Type, direction: AbiDirection, reason: &str) {
         let shown = self.checker.show(ty);
         let dir_label = match direction {
             AbiDirection::In => "parameter",
@@ -143,7 +138,7 @@ impl AbiCheck<'_, '_> {
         self.refuse(ty, direction, &reason);
     }
 
-    fn check(&mut self, ty: &Type, direction: AbiDirection, depth: usize) {
+    pub(super) fn check(&mut self, ty: &Type, direction: AbiDirection, depth: usize) {
         if depth >= MAX_ABI_DEPTH {
             return;
         }
@@ -268,8 +263,14 @@ impl AbiCheck<'_, '_> {
         let key = lang.name();
         if let Some(entry) = self.table.entry(key) {
             if entry.direction.allows(direction) {
-                for arg in args {
-                    self.check(arg, direction, depth + 1);
+                if lang == Lang::FuncRef {
+                    if let [fn_ty] = args {
+                        self.check_func_ref_inner(ty, fn_ty, direction, depth + 1);
+                    }
+                } else {
+                    for arg in args {
+                        self.check(arg, direction, depth + 1);
+                    }
                 }
             } else {
                 self.refuse_direction(ty, direction, entry.direction);
@@ -289,6 +290,10 @@ impl AbiCheck<'_, '_> {
         false
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "complete dispatch across nominal, enum, unboxed, untagged, @c struct, ADT, and alias forms"
+    )]
     fn check_type_form(
         &mut self,
         ty: &Type,
@@ -301,6 +306,18 @@ impl AbiCheck<'_, '_> {
         let Some(def) = self.checker.env.type_def(module, name) else {
             return;
         };
+        if self.table.abi.name == "flick.c-ffi"
+            && self
+                .c_form_of(module, name)
+                .is_some_and(|f| f.first().map(String::as_str) == Some("none"))
+        {
+            self.refuse(
+                ty,
+                direction,
+                "`@c none` forbids passing this type across a C foreign binding",
+            );
+            return;
+        }
         match &def.form {
             Form::Nominal { literals, .. }
             | Form::Adt {
@@ -318,10 +335,18 @@ impl AbiCheck<'_, '_> {
             } => {
                 let id = (module.to_owned(), name.to_owned());
                 if self.visited_types.insert(id.clone()) {
-                    if let Some(ctor) = constructors.first()
-                        && let Some(field) = self.instantiated_single_field(module, ctor, args)
-                    {
-                        self.check(&field, direction, depth + 1);
+                    if let Some(ctor) = constructors.first() {
+                        if self.table.abi.name == "flick.c-ffi"
+                            && self
+                                .c_form_of(module, name)
+                                .is_some_and(|f| f.first().map(String::as_str) == Some("struct"))
+                        {
+                            self.check_c_struct_fields(ty, module, ctor, args, direction, depth);
+                        } else if let Some(field) =
+                            self.instantiated_single_field(module, ctor, args)
+                        {
+                            self.check(&field, direction, depth + 1);
+                        }
                     }
                     self.visited_types.remove(&id);
                 }
@@ -350,7 +375,26 @@ impl AbiCheck<'_, '_> {
                 constructors,
                 abi: Abi::Tagged,
             } => {
-                if self.table.admits_copied_data {
+                if self.table.abi.name == "flick.c-ffi"
+                    && args.is_empty()
+                    && constructors.len() == 1
+                    && self
+                        .c_form_of(module, name)
+                        .is_some_and(|f| f.first().map(String::as_str) == Some("struct"))
+                {
+                    let id = (module.to_owned(), name.to_owned());
+                    if self.visited_types.insert(id.clone()) {
+                        self.check_c_struct_fields(
+                            ty,
+                            module,
+                            &constructors[0],
+                            args,
+                            direction,
+                            depth + 1,
+                        );
+                        self.visited_types.remove(&id);
+                    }
+                } else if self.table.admits_copied_data {
                     let id = (module.to_owned(), name.to_owned());
                     if self.visited_types.insert(id.clone()) {
                         for ctor in constructors {
@@ -407,7 +451,12 @@ impl AbiCheck<'_, '_> {
             .next()
     }
 
-    fn instantiated_fields(&self, module: &str, ctor: &str, args: &[&Type]) -> Vec<Type> {
+    pub(super) fn instantiated_fields(
+        &self,
+        module: &str,
+        ctor: &str,
+        args: &[&Type],
+    ) -> Vec<Type> {
         let entity = Entity {
             module: module.to_owned(),
             namespace: Namespace::Constructor,
@@ -428,108 +477,5 @@ impl AbiCheck<'_, '_> {
             other => other.clone(),
         };
         self.checker.params_of(&instantiated)
-    }
-}
-
-impl Checker<'_> {
-    /// Resolves the active backend spec and source owner (`ForeignDecl` or
-    /// selected `NativeOverride`) and runs [`Self::check_foreign_value_abi`].
-    pub(super) fn check_pending_foreign_value_abi(
-        &mut self,
-        decl: &Node,
-        override_range: Option<Range>,
-        info: &ForeignInfo,
-        params: &[Type],
-        body: &Type,
-        span: Span,
-    ) {
-        let (spec, source_owner) = if let Some(ov_range) = override_range {
-            let ov = decl
-                .nodes()
-                .find(|n| n.kind == K::NativeOverride && n.range() == ov_range);
-            (
-                self.options
-                    .native_env()
-                    .active_backend_spec(self.options.foreign_backend)
-                    .clone(),
-                ov,
-            )
-        } else {
-            (self.options.foreign_backend.clone(), Some(decl))
-        };
-        self.check_foreign_value_abi(source_owner, info, params, body, &spec, span);
-    }
-
-    /// Checks every parameter and result of a direct foreign binding (or
-    /// selected `@native` override) against `spec.value_abi`, emitting
-    /// `FLICK-F013` with the backend's refusal reason at `span`.
-    pub(super) fn check_foreign_value_abi(
-        &mut self,
-        foreign_decl: Option<&Node>,
-        info: &ForeignInfo,
-        params: &[Type],
-        body: &Type,
-        spec: &ForeignBackendSpec,
-        span: Span,
-    ) {
-        if !self.options.validate_foreign_metadata {
-            return;
-        }
-        if foreign_decl.is_some_and(|decl| is_runtime_internal_foreign(decl, self.text)) {
-            return;
-        }
-        if spec.backend_id == "flick/go"
-            && foreign_decl.is_some_and(|decl| is_go_value_escape_hatch(decl, self.text))
-        {
-            return;
-        }
-        let Some(table) = spec.value_abi.as_ref() else {
-            return;
-        };
-        let arity = info.js_arity();
-        let mut check = AbiCheck {
-            checker: self,
-            table,
-            backend_id: &spec.backend_id,
-            reported: BTreeSet::new(),
-            errors: Vec::new(),
-            visited_types: HashSet::new(),
-        };
-        for (i, param) in params.iter().take(arity).enumerate() {
-            if info.adapter.optional.contains(&i) {
-                let unwrapped = self.whnf_captured(param).0;
-                let (head, args) = unwrapped.spine();
-                if head.is_lang(Lang::Option)
-                    && let [inner] = args.as_slice()
-                {
-                    check.check(inner, AbiDirection::In, 0);
-                    continue;
-                }
-            }
-            check.check(param, AbiDirection::In, 0);
-        }
-        let result = self.call_result(body, arity).or_else(|| {
-            (arity == 0 && info.mode == ForeignMode::Pure && params.is_empty())
-                .then(|| self.whnf_captured(body).0)
-        });
-        if let Some(result) = result {
-            if info.adapter.result.nullable {
-                let unwrapped = self.whnf_captured(&result).0;
-                let (head, args) = unwrapped.spine();
-                if head.is_lang(Lang::Option)
-                    && let [inner] = args.as_slice()
-                {
-                    check.check(inner, AbiDirection::Out, 0);
-                } else {
-                    check.check(&result, AbiDirection::Out, 0);
-                }
-            } else {
-                check.check(&result, AbiDirection::Out, 0);
-            }
-        }
-        let errors = check.errors;
-        for message in errors {
-            self.error(codes::F013, span, message);
-        }
     }
 }

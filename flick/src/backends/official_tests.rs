@@ -12,6 +12,7 @@ use flick_core::types::{DocLocale, render_value_abi_markdown, replace_value_abi_
 use super::{GO, IDS, JS, checkout};
 use crate::backends::options;
 use crate::component;
+use crate::vm::descriptor as build_vm_descriptor;
 
 /// The backends index lists what each pin says its component accepts,
 /// so the pin must say what the component's descriptor does.
@@ -61,6 +62,29 @@ fn each_official_pin_lists_what_its_component_accepts() {
             );
         }
     }
+
+    let vm_descriptor = build_vm_descriptor();
+    assert!(
+        flick_backend::validate_tags(&vm_descriptor).is_ok(),
+        "flick/vm"
+    );
+    assert!(
+        flick_backend::validate_foreign_metadata(&vm_descriptor).is_ok(),
+        "flick/vm"
+    );
+    assert!(
+        flick_backend::validate_value_abi(&vm_descriptor).is_ok(),
+        "flick/vm"
+    );
+    let vm_core = core_official
+        .iter()
+        .find(|b| b.id == "flick/vm")
+        .expect("official_backends contains flick/vm");
+    assert_eq!(
+        &options::descriptor_tags(&vm_descriptor),
+        vm_core,
+        "flick/vm descriptor differs from core official_backends()"
+    );
 }
 
 fn load_rendered_value_abi(id: &str) -> (String, String) {
@@ -82,6 +106,19 @@ fn load_rendered_value_abi(id: &str) -> (String, String) {
     )
 }
 
+fn load_rendered_vm_value_abi() -> (String, String) {
+    let descriptor = build_vm_descriptor();
+    let tags = options::descriptor_tags(&descriptor);
+    let table = tags
+        .value_abi
+        .as_ref()
+        .expect("flick/vm publishes a value ABI table");
+    (
+        render_value_abi_markdown(table, DocLocale::En),
+        render_value_abi_markdown(table, DocLocale::Ru),
+    )
+}
+
 /// Official English and Russian FFI and backend documentation tables must
 /// match what the shipped backend components publish in `descriptor.value-abi`.
 /// Run with `FLICK_UPDATE_ABI_DOCS=1` to rewrite the rendered blocks in place.
@@ -89,6 +126,7 @@ fn load_rendered_value_abi(id: &str) -> (String, String) {
 fn official_value_abi_tables_match_rendered_docs() {
     let (js_en, js_ru) = load_rendered_value_abi(JS);
     let (go_en, go_ru) = load_rendered_value_abi(GO);
+    let (vm_en, vm_ru) = load_rendered_vm_value_abi();
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .expect("repo root");
@@ -123,6 +161,16 @@ fn official_value_abi_tables_match_rendered_docs() {
             "docs/src/content/docs/ru/reference/ffi.md",
             "flick/go:ru",
             &go_ru,
+        ),
+        (
+            "docs/src/content/docs/reference/ffi.md",
+            "flick/vm:en",
+            &vm_en,
+        ),
+        (
+            "docs/src/content/docs/ru/reference/ffi.md",
+            "flick/vm:ru",
+            &vm_ru,
         ),
         (
             "docs/src/content/docs/reference/codegen.md",

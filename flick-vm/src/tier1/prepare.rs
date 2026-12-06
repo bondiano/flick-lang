@@ -2,6 +2,8 @@
 
 use std::collections::BTreeMap;
 
+#[cfg(not(target_arch = "wasm32"))]
+use flick_core::ir::memory::ForeignCallSpec;
 use flick_core::ir::memory::{
     self, Block, CodeId, DebugSite, Exit, HostPrimitive, Instruction, Intrinsic, Local, MemorySpan,
     Name, Program,
@@ -108,6 +110,8 @@ pub(super) struct Lowering<'a> {
     pub(super) dictionary_fields: Interner<String>,
     pub(super) loops: Interner<String>,
     pub(super) operations: Interner<(String, String)>,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) native_calls: Vec<ForeignCallSpec>,
     /// Whether `prepare_function` runs the peephole fusion pass.
     pub(super) fuse: bool,
     /// Whether plugins are linked, so their calls become bytecode.
@@ -116,6 +120,9 @@ pub(super) struct Lowering<'a> {
         allow(dead_code, reason = "a build without VM plugins links none")
     )]
     pub(super) plugins: bool,
+    /// Whether native C FFI `ForeignCall` operations compile to `Instr::NativeFfi`.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) native_ffi: bool,
 }
 
 /// Validates `program` and prepares a tier-1 register bytecode image for `entry`.
@@ -128,7 +135,7 @@ pub(super) struct Lowering<'a> {
 /// [`PrepareError::UnknownEntry`] if `entry` is not a global in `program`, or
 /// [`PrepareError::Unsupported`] if a reachable operation is unsupported.
 pub fn prepare(program: &Program, entry: &Name) -> Result<Prepared, PrepareError> {
-    prepare_inner(program, entry, None, true, false)
+    prepare_inner(program, entry, None, true, false, true)
 }
 
 /// Validates `program` and prepares a tier-1 register bytecode image for `entry`
@@ -143,7 +150,7 @@ pub fn prepare_rooted(
     entry: &Name,
     root: &Name,
 ) -> Result<Prepared, PrepareError> {
-    prepare_inner(program, entry, Some(root), true, false)
+    prepare_inner(program, entry, Some(root), true, false, true)
 }
 
 /// Prepares `program` like [`prepare_rooted`] (or [`prepare`] without a root)
@@ -153,17 +160,18 @@ pub(crate) fn prepare_base(
     entry: &Name,
     root: Option<&Name>,
 ) -> Result<Prepared, PrepareError> {
-    prepare_inner(program, entry, root, false, false)
+    prepare_inner(program, entry, root, false, false, false)
 }
 
 /// Prepares `entry`, fused when `fuse`, with plugin calls when `plugins`
-/// are linked and as unsupported operations otherwise.
+/// are linked and native C FFI calls when `native_ffi` is enabled.
 pub(super) fn prepare_inner(
     program: &Program,
     entry: &Name,
     root: Option<&Name>,
     fuse: bool,
     plugins: bool,
+    native_ffi: bool,
 ) -> Result<Prepared, PrepareError> {
     memory::validate_program(program).map_err(PrepareError::Invalid)?;
     let initializers: BTreeMap<_, _> = program
@@ -179,6 +187,8 @@ pub(super) fn prepare_inner(
     {
         return Err(PrepareError::UnknownEntry(root_name.clone()));
     }
+    #[cfg(target_arch = "wasm32")]
+    let _ = native_ffi;
     let mut lowering = Lowering {
         record_read_sites: Slots::default(),
         program,
@@ -189,8 +199,12 @@ pub(super) fn prepare_inner(
         dictionary_fields: Interner::default(),
         loops: Interner::default(),
         operations: Interner::default(),
+        #[cfg(not(target_arch = "wasm32"))]
+        native_calls: Vec::new(),
         fuse,
         plugins,
+        #[cfg(not(target_arch = "wasm32"))]
+        native_ffi,
     };
     let entry_id = lowering.intern_global(entry);
     let root_id = root.map(|root_name| lowering.intern_global(root_name));
@@ -239,10 +253,21 @@ pub(super) fn prepare_inner(
         dictionary_fields: lowering.dictionary_fields.values,
         loops: lowering.loops.values,
         operations,
+        #[cfg(not(target_arch = "wasm32"))]
+        native_calls: lowering.native_calls,
     })
 }
 
 impl Lowering<'_> {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn intern_native_call(&mut self, spec: &ForeignCallSpec) -> usize {
+        if let Some(pos) = self.native_calls.iter().position(|s| s == spec) {
+            return pos;
+        }
+        let idx = self.native_calls.len();
+        self.native_calls.push(spec.clone());
+        idx
+    }
     pub(super) fn intern_global(&mut self, name: &Name) -> usize {
         self.codes.intern(self.initializers[name]);
         self.globals.intern(name.clone())

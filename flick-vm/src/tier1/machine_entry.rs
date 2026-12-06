@@ -6,6 +6,7 @@ use super::machine::{End, GlobalState, Machine, MainStage, RegVal};
 
 impl Machine<'_, '_> {
     pub(super) fn start_entry(&mut self) -> Result<(), Error> {
+        self.link_native_ffi()?;
         let start = if matches!(
             self.main_stage,
             MainStage::Root { .. } | MainStage::RootValue { .. }
@@ -18,6 +19,7 @@ impl Machine<'_, '_> {
     }
 
     pub(super) fn start_global_top(&mut self, id: usize) -> Result<(), Error> {
+        self.link_native_ffi()?;
         match &self.globals[id] {
             GlobalState::Ready(reg) => {
                 let dup = match reg {

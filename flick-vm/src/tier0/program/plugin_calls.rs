@@ -68,7 +68,10 @@ pub fn execute_main_with_plugins(
     machine.host_mode = host_mode;
     machine.plugins = Some(plugins.clone());
     machine.configure_sandbox(sandbox);
-    let result = machine.global(start, None).and_then(|()| machine.run());
+    let result = machine
+        .link_native_ffi()
+        .and_then(|()| machine.global(start, None))
+        .and_then(|()| machine.run());
     let outcome = machine.finish(result);
     ExecutionReport {
         outcome,

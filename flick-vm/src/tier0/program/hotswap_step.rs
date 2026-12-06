@@ -142,7 +142,10 @@ pub(crate) fn execute_session_apply_unary(
     machine.host_mode = host_mode;
     machine.configure_sandbox(sandbox);
     machine.load_persistent(persistent);
-    let result = machine.global(entry, None).and_then(|()| machine.run());
+    let result = machine
+        .link_native_ffi()
+        .and_then(|()| machine.global(entry, None))
+        .and_then(|()| machine.run());
     let outcome = machine.finish_session(result, persistent);
     ExecutionReport {
         outcome,
@@ -173,7 +176,10 @@ pub(crate) fn start_tier0_step(
     machine.host_mode = host_mode;
     machine.configure_sandbox(sandbox);
     machine.load_persistent(persistent);
-    if let Err(err) = machine.global(entry, None) {
+    if let Err(err) = machine
+        .link_native_ffi()
+        .and_then(|()| machine.global(entry, None))
+    {
         machine.save_persistent(persistent);
         let _ = machine.cleanup();
         machine.restore_heap_limit();
@@ -217,6 +223,14 @@ pub(crate) fn step_tier0_n(
     machine.configure_sandbox(&suspended.sandbox_config);
     machine.fuel = saved_fuel;
     machine.load_persistent(persistent);
+    if let Err(err) = machine.link_native_ffi() {
+        let outcome = machine.finish_session(Err(err), persistent);
+        return Tier0StepResult::Finished(ExecutionReport {
+            outcome,
+            stdout: mem::take(&mut machine.stdout),
+            stderr: mem::take(&mut machine.stderr),
+        });
+    }
     for name in mem::take(&mut suspended.initializing_globals) {
         machine.globals.entry(name).or_insert(None);
     }

@@ -127,7 +127,10 @@ pub fn execute_sandboxed_program_outcome(
     let mut machine = Machine::new(heap, program, execution, arguments, fuel, MainStage::Done);
     machine.host_mode = host_mode;
     machine.configure_sandbox(sandbox);
-    let result = machine.global(entry, None).and_then(|()| machine.run());
+    let result = machine
+        .link_native_ffi()
+        .and_then(|()| machine.global(entry, None))
+        .and_then(|()| machine.run());
     let outcome = machine.finish(result);
     ExecutionReport {
         outcome,
@@ -168,7 +171,10 @@ pub fn execute_sandboxed_main_program_outcome(
     let mut machine = Machine::new(heap, program, execution, arguments, fuel, MainStage::Function);
     machine.host_mode = host_mode;
     machine.configure_sandbox(sandbox);
-    let result = machine.global(entry, None).and_then(|()| machine.run());
+    let result = machine
+        .link_native_ffi()
+        .and_then(|()| machine.global(entry, None))
+        .and_then(|()| machine.run());
     let outcome = machine.finish(result);
     ExecutionReport {
         outcome,

@@ -228,6 +228,14 @@ twice with equal output); its semantics are the plugin's responsibility, as
 a host function's are. A hot intrinsic spliced into a tier-2 region has no
 memory, table, global or import and runs under a per-call budget.
 
+Native C bindings on `flick/vm` (`spec.native_abi.is_some()`, `flick.c-ffi@0.1.0`
+in `flick-vm/src/ffi/`) lower to the same `Operation::ForeignCall` on tier 0 and
+`Instr::NativeFfi` on tier 1 while `prepare_base` rejects `native_abi` so Lean
+translation certificates remain unchanged. All `unsafe` `dlopen`/`dlsym`,
+`libffi` call frames, `FuncRef` closure trampolines, and one-shot C finalizers on
+`Data::NativeHandle` are confined to `flick-vm/src/ffi/raw.rs` outside the Lean
+proof boundary and validated by tests across tiers 0, 1, and 2.
+
 Audited `flick:cli` bindings (`CliIntrinsic` — 11 variants: `Command`,
 `Description`, `Flag`, `Arg`, `Subcommand`, `Handle`, `Group`, `Required`,
 `Optional`, `Many`, `RunVersion`) lower directly to `Intrinsic::Cli` in

@@ -1,4 +1,5 @@
 impl Machine<'_, '_> {
+    #[expect(clippy::too_many_lines, reason = "exhaustive memory-IR Operation dispatch")]
     fn operation(&mut self, binding: Local, operation: &Operation) -> Result<(), Error> {
         self.admit_operands(operation)?;
         if self.dictionary_operation(binding, operation)?
@@ -66,6 +67,10 @@ impl Machine<'_, '_> {
             #[cfg(feature = "vm-plugins")]
             Operation::ForeignCall { spec, args } if plugin_of(spec.from.as_deref()).is_some() => {
                 self.plugin_call(binding, spec, args)?;
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            Operation::ForeignCall { spec, args } if spec.has_native_abi() => {
+                self.native_c_call(binding, spec, args)?;
             }
             Operation::ForeignCall { spec, args } => {
                 self.foreign_call(binding, spec, args)?;

@@ -24,6 +24,8 @@ mod bindings;
 mod braced_branch;
 mod builtin_sources;
 mod builtins;
+#[cfg(not(target_arch = "wasm32"))]
+mod c_forms;
 mod call_args;
 mod calls;
 mod cells;
@@ -59,6 +61,8 @@ pub mod hot_swap;
 mod infer;
 mod instances;
 mod interpolation;
+#[cfg(not(target_arch = "wasm32"))]
+mod ir_type_decl_helpers;
 #[cfg(not(target_arch = "wasm32"))]
 mod ir_type_decls;
 #[cfg(not(target_arch = "wasm32"))]

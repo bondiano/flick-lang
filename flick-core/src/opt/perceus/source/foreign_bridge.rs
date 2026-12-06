@@ -8,6 +8,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use flick_ir::memory::{Block, Exit, ForeignCallSpec, Instruction, Operation, Program, WireHint};
+#[cfg(not(target_arch = "wasm32"))]
+use flick_ir::memory::{CCallAbi, MemorySpan};
 use flick_ir::{Dict, Expr, ExprKind, Foreign, ForeignMode, Item, ItemKind};
 
 use crate::codegen::EffectBridge;
@@ -192,6 +194,37 @@ impl Lower<'_> {
         span: Span,
         block: &mut Code,
     ) -> Result<Local, LowerError> {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.foreign_bridge_with_c_abi(value, name, span, None, block)
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            self.foreign_bridge_inner(value, name, span, false, block)
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn foreign_bridge_with_c_abi(
+        &mut self,
+        value: &Foreign,
+        name: &Name,
+        span: Span,
+        native_abi: Option<CCallAbi>,
+        block: &mut Code,
+    ) -> Result<Local, LowerError> {
+        self.foreign_bridge_inner(value, name, span, native_abi.is_some(), block, native_abi)
+    }
+
+    fn foreign_bridge_inner(
+        &mut self,
+        value: &Foreign,
+        name: &Name,
+        span: Span,
+        is_native_c: bool,
+        block: &mut Code,
+        #[cfg(not(target_arch = "wasm32"))] native_abi: Option<CCallAbi>,
+    ) -> Result<Local, LowerError> {
         let taken = value.taken();
         let runtime = taken
             .checked_sub(1)
@@ -202,10 +235,14 @@ impl Lower<'_> {
             &name.module,
             value.source_name.as_deref().unwrap_or(&value.name),
         );
-        let (arg_hints, result_hint) = self.declarations.as_ref().map_or_else(
-            || (vec![WireHint::Any; value.arity], WireHint::Any),
-            |decls| decls.foreign_wire_hints(&source, value.arity, taken),
-        );
+        let (arg_hints, result_hint) = if is_native_c {
+            (Vec::new(), WireHint::Any)
+        } else {
+            self.declarations.as_ref().map_or_else(
+                || (vec![WireHint::Any; value.arity], WireHint::Any),
+                |decls| decls.foreign_wire_hints(&source, value.arity, taken),
+            )
+        };
         let (from, export_name) = match &value.binding {
             flick_ir::Binding::Module { from, name } => (Some(from.clone()), name.clone()),
             flick_ir::Binding::Global { name } => (None, name.clone()),
@@ -228,6 +265,14 @@ impl Lower<'_> {
             arg_hints,
             result_hint,
             remaining_stages: value.stages.get(taken..).map_or_default(<[bool]>::to_vec),
+            #[cfg(not(target_arch = "wasm32"))]
+            native_abi,
+            #[cfg(not(target_arch = "wasm32"))]
+            decl_span: Some(MemorySpan {
+                file: span.file.index(),
+                start: span.start,
+                end: span.end,
+            }),
         };
         let total = value
             .dicts

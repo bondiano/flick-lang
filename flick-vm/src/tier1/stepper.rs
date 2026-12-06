@@ -214,6 +214,15 @@ impl SuspendedTier1 {
             )
         });
         load_persistent_into_machine(&mut machine, persistent);
+        if let Err(err) = machine.link_native_ffi() {
+            save_persistent_from_machine(&mut machine, persistent);
+            let outcome = machine.finish(Err(err));
+            return Tier1StepResult::Finished(ExecutionReport {
+                outcome,
+                stdout: mem::take(&mut machine.stdout),
+                stderr: mem::take(&mut machine.stderr),
+            });
+        }
         for name in mem::take(&mut self.initializing_globals) {
             if let Some(idx) = image.global_names.iter().position(|n| n == &name)
                 && matches!(machine.globals[idx], GlobalState::Empty)

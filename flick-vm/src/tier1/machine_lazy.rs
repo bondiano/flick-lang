@@ -57,6 +57,8 @@ impl Machine<'_, '_> {
             | End::EnsuringDone { .. }
             | End::OnExitRunFin { .. }
             | End::OnExitFinish { .. } => true,
+            #[cfg(not(target_arch = "wasm32"))]
+            End::NativeCallback { .. } => true,
             End::RestoreMask { next, .. }
             | End::WithServices { next, .. }
             | End::CachedComplete { next, .. } => self.end_can_reset_local(next),

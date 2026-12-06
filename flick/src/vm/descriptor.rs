@@ -8,11 +8,14 @@ use std::path::PathBuf;
 
 use flick_backend::command::{Parameter, ValueKind};
 use flick_backend::{
-    BackendId, Capability as BackendCapability, Descriptor, Environment, Mode, OptionDescriptor,
-    Profile, Verb, VersionRange,
+    Abi as WireAbi, AbiConversion as WireConversion, AbiDirection as WireDirection, BackendId,
+    Capability as BackendCapability, Descriptor, Environment, Mode, OptionDescriptor, Profile,
+    TypeFormAttribute, ValueAbi as WireValueAbi, ValueAbiEntry as WireValueAbiEntry,
+    ValueAbiRefusal as WireValueAbiRefusal, Verb, VersionRange,
 };
 #[cfg(feature = "vm")]
 use flick_core::diagnostics::{Diagnostic, Severity, codes};
+use flick_core::types::{AbiConversion, AbiDirection, ForeignBackendSpec};
 #[cfg(feature = "vm")]
 use flick_vm::quickbin::VmExecTier;
 #[cfg(feature = "vm")]
@@ -145,6 +148,7 @@ fn vm_limit_options() -> [OptionDescriptor; 4] {
 
 /// Option and environment descriptor for the built-in `flick/vm` target.
 pub(crate) fn descriptor() -> Descriptor {
+    let vm_foreign = ForeignBackendSpec::vm();
     let range = |minimum: &str, maximum: &str| VersionRange {
         minimum: minimum.to_owned(),
         maximum_exclusive: maximum.to_owned(),
@@ -182,8 +186,53 @@ pub(crate) fn descriptor() -> Descriptor {
         foreign_suffixes: Vec::new(),
         handled_services: Vec::new(),
         foreign_adapters: Vec::new(),
-        type_form_attributes: Vec::new(),
-        value_abi: None,
+        type_form_attributes: vm_foreign
+            .type_form_attributes
+            .into_iter()
+            .map(|attr| TypeFormAttribute {
+                name: attr.name,
+                doc: attr.doc,
+            })
+            .collect(),
+        value_abi: vm_foreign.value_abi.map(|table| WireValueAbi {
+            abi: WireAbi {
+                name: table.abi.name,
+                version: table.abi.version,
+            },
+            opaque_type: table.opaque_type,
+            catch_error_type: table.catch_error_type,
+            catch_lang_item: table.catch_lang_item,
+            entries: table
+                .entries
+                .into_iter()
+                .map(|e| WireValueAbiEntry {
+                    key: e.key,
+                    flick_type: e.flick_type,
+                    host_type: e.host_type,
+                    conversion: match e.conversion {
+                        AbiConversion::None => WireConversion::None,
+                        AbiConversion::Copy => WireConversion::Copy,
+                        AbiConversion::View => WireConversion::View,
+                    },
+                    direction: match e.direction {
+                        AbiDirection::In => WireDirection::In,
+                        AbiDirection::Out => WireDirection::Out,
+                        AbiDirection::Both => WireDirection::Both,
+                    },
+                    notes: e.notes,
+                })
+                .collect(),
+            unsupported: table
+                .unsupported
+                .into_iter()
+                .map(|u| WireValueAbiRefusal {
+                    key: u.key,
+                    reason: u.reason,
+                })
+                .collect(),
+            fallback_reason: table.fallback_reason,
+            admits_copied_data: table.admits_copied_data,
+        }),
     }
 }
 

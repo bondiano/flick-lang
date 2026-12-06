@@ -255,6 +255,18 @@ impl Machine<'_, '_> {
                 Ok(())
             }
             End::LazyComplete { lazy, .. } => self.unwind_lazy(&lazy),
+            #[cfg(not(target_arch = "wasm32"))]
+            End::NativeCallback {
+                req_id,
+                remaining_args,
+            } => {
+                self.heap
+                    .drop_values(remaining_args.into_iter().collect())?;
+                let cause = self.failure.take().expect("native callback failure");
+                self.failure_elected = false;
+                self.native_cb_result = Some((req_id, Err(cause)));
+                Ok(())
+            }
             End::Top
             | End::Store(_)
             | End::FunctionBoundary { .. }

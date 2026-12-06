@@ -21,6 +21,7 @@ pub(crate) struct SessionPersistentState {
     pub(crate) globals: BTreeMap<Name, Value>,
     pub(crate) cells: Vec<Value>,
     pub(crate) lazies: Vec<Value>,
+    pub(crate) native_ffi: LinkedFfi,
 }
 
 /// Parameters for one phrase/command evaluation step on a persistent session.
@@ -102,7 +103,9 @@ fn execute_session_step_inner<'h>(
     machine.external_interrupt.clone_from(&spec.external_interrupt);
     machine.configure_sandbox(spec.sandbox);
     machine.load_persistent(persistent);
-    let setup_res = machine.install_session_context(spec.root_layer, spec.provided_layers);
+    let setup_res = machine
+        .link_native_ffi()
+        .and_then(|()| machine.install_session_context(spec.root_layer, spec.provided_layers));
     let result = setup_res.and_then(|()| {
         machine.global(spec.entry, None)?;
         let exit = machine.run()?;
@@ -167,7 +170,9 @@ pub(crate) fn execute_session_apply<'h>(
         .clone_from(&spec.external_interrupt);
     machine.configure_sandbox(spec.sandbox);
     machine.load_persistent(persistent);
-    let setup_res = machine.install_session_context(spec.root_layer, spec.provided_layers);
+    let setup_res = machine
+        .link_native_ffi()
+        .and_then(|()| machine.install_session_context(spec.root_layer, spec.provided_layers));
     let mut arg = Some(arg);
     let result = setup_res.and_then(|()| {
         machine.global(fn_entry, None)?;
@@ -216,7 +221,9 @@ pub(crate) fn build_session_layer_value<'h>(
     machine.external_interrupt.clone_from(&spec.external_interrupt);
     machine.configure_sandbox(spec.sandbox);
     machine.load_persistent(persistent);
-    let setup_res = machine.install_session_context(spec.root_layer, spec.provided_layers);
+    let setup_res = machine
+        .link_native_ffi()
+        .and_then(|()| machine.install_session_context(spec.root_layer, spec.provided_layers));
     let result = setup_res.and_then(|()| {
         machine.global(spec.entry, None)?;
         match machine.run()? {
@@ -315,6 +322,7 @@ impl Machine<'_, '_> {
         }
         self.cells = mem::take(&mut persistent.cells);
         self.lazies = mem::take(&mut persistent.lazies);
+        self.native_ffi = persistent.native_ffi.clone();
     }
 
     fn save_persistent(&mut self, persistent: &mut SessionPersistentState) {
@@ -325,6 +333,7 @@ impl Machine<'_, '_> {
         }
         persistent.cells = mem::take(&mut self.cells);
         persistent.lazies = mem::take(&mut self.lazies);
+        persistent.native_ffi.extend(&self.native_ffi);
     }
 
     fn install_session_context(
