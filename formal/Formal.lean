@@ -226,3 +226,4 @@ import Formal.Bytecode
 import Formal.RecordOrder
 import Formal.RecordSpread
 import Formal.HotSwap
+import Formal.TypeIndex

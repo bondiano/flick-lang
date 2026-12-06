@@ -1,0 +1,69 @@
+module App.VecReplicate exposing (
+  Truth(..),
+  Verdicts(..),
+  SNat(..),
+  Vec(..),
+  Not,
+  Id,
+  Map,
+  Add,
+  replicate,
+  three,
+  tripled,
+  head,
+  negated,
+  blocked,
+)
+
+kind Truth = Yes | No
+
+type Verdicts (vs : List Truth) = Verdicts
+
+type SNat (n : Nat) =
+  | SZero : SNat 0
+  | SSucc (SNat m) : SNat (Succ m)
+
+type Vec (n : Nat) a =
+  | VNil : Vec 0 a
+  | VCons a (Vec m a) : Vec (Succ m) a
+
+replicate : forall n a. SNat n -> a -> Vec n a
+let rec replicate count item =
+  match count with
+  | SZero -> VNil
+  | SSucc rest -> VCons item (replicate rest item)
+
+type Add : Nat -> Nat -> Nat
+type let rec Add a b =
+  match a with
+  | 0 -> b
+  | Succ m -> Succ (Add m b)
+
+three : SNat (Add 1 2)
+let three = SSucc (SSucc (SSucc SZero))
+
+tripled : Vec 3 String
+let tripled = replicate three "ok"
+
+head : Vec (Succ n) a -> a
+let head xs =
+  match xs with
+  | VCons x _ -> x
+
+type Not : Truth -> Truth
+type let Not x = if x then No else Yes
+
+type Id : forall k. k -> k
+type let Id x = x
+
+type Map : forall k l. (k -> l) -> List k -> List l
+type let rec Map f xs =
+  match xs with
+  | [] -> []
+  | [x, ...rest] -> Cons (f x) (Map f rest)
+
+negated : Verdicts (Map Not [Yes, No]) -> Verdicts [No, Yes]
+let negated v = v
+
+blocked : Verdicts (Map Id xs) -> Verdicts (Map Id xs)
+let blocked v = v

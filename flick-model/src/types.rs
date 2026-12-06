@@ -8,6 +8,7 @@ use std::fmt::{self, Write};
 use std::rc::Rc;
 
 use crate::syntax::{Name, Path};
+use crate::type_let::Fun;
 
 impl Row {
     /// `{S}`.
@@ -160,9 +161,9 @@ pub enum Type {
     Tag(Row),
     /// `C.Dict τ̄`, the dictionary of a class (§1.6).
     Dict(Path, Rc<[Type]>),
-    /// `F τ̄`: a call of the `type let` `F` that waits for what it needs to
-    /// be known. Equal only to the same call: never taken apart.
-    Stuck(Path, Rc<[Type]>),
+    /// `F τ̄`: a type-level application (named `type let`, builtin, closure, or
+    /// suspended thunk) waiting for unknowns or remaining arguments.
+    Stuck(Fun, Rc<[Type]>),
     /// `Module Sig`: a packed first-class module value of contract `Sig`.
     Module(Path),
     /// An opened `Module Sig` inside `unpack`, carrying a unique witness id.
@@ -381,7 +382,10 @@ impl Type {
     }
 
     pub fn app(head: Type, arg: Type) -> Type {
-        Type::App(Rc::new(head), Rc::new(arg))
+        match head {
+            Type::Stuck(fun, args) => Type::Stuck(fun, args.iter().cloned().chain([arg]).collect()),
+            head => Type::App(Rc::new(head), Rc::new(arg)),
+        }
     }
 }
 
@@ -509,7 +513,7 @@ impl fmt::Display for Type {
                 Ok(())
             }
             Type::Stuck(fun, args) => {
-                write!(f, "{}", fun.name)?;
+                write!(f, "{fun}")?;
                 args.iter().try_for_each(|a| write!(f, " {}", Atom(a)))
             }
             Type::Module(sig) | Type::OpenedModule(sig, _) => write!(f, "Module {}", sig.name),

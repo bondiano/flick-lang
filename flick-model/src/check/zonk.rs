@@ -37,6 +37,10 @@ impl Checker<'_> {
     /// [`Checker::follow`] but for calls, which a reduction follows itself.
     pub(super) fn unfolded(&self, t: &Type) -> Type {
         let t = self.heads(t);
+        let transparent = self.decls.unfold_transparent(&t);
+        if transparent != t {
+            return self.unfolded(&transparent);
+        }
         match self.unfold(&t).or_else(|| self.unfold_manifest(&t)) {
             Some(u) => self.unfolded(&u),
             None => t,
@@ -54,6 +58,9 @@ impl Checker<'_> {
         }
         if let Type::App(h, a) = &t {
             let head = self.resolve(h);
+            if matches!(head, Type::Stuck(..)) {
+                return Type::app(head, (**a).clone());
+            }
             if let Type::EffOf(r, e) = head {
                 return Type::Eff(r, e, a.clone());
             }
@@ -118,7 +125,7 @@ impl Checker<'_> {
             Type::Captured(t, c) => Type::Captured(z(&t), self.zonk_caps(&c)),
             Type::Bounded(t, c) => Type::Bounded(z(&t), self.zonk_caps(&c)),
             t @ (Type::Var(_) | Type::Con(_) | Type::Module(_) | Type::OpenedModule(..)) => t,
-            Type::App(h, a) => Type::App(z(&h), z(&a)),
+            Type::App(h, a) => Type::app(self.zonk(&h), self.zonk(&a)),
             Type::Fun(p, s, r) => Type::Fun(z(&p), self.zonk_stage(&s), z(&r)),
             Type::Eff(r, e, t) => Type::Eff(self.zonk_row(&r), self.zonk_row(&e), z(&t)),
             Type::EffOf(r, e) => Type::EffOf(self.zonk_row(&r), self.zonk_row(&e)),
@@ -133,7 +140,10 @@ impl Checker<'_> {
             Type::Impl(r) => Type::Impl(self.zonk_row(&r)),
             Type::Tag(r) => Type::Tag(self.zonk_row(&r)),
             Type::Dict(c, ts) => Type::Dict(c, ts.iter().map(|t| self.zonk(t)).collect()),
-            Type::Stuck(f, ts) => Type::Stuck(f, ts.iter().map(|t| self.zonk(t)).collect()),
+            Type::Stuck(f, ts) => Type::Stuck(
+                f.map_env(|t| self.zonk(t)),
+                ts.iter().map(|t| self.zonk(t)).collect(),
+            ),
             Type::Env(r) => Type::Env(self.zonk_row(&r)),
             Type::Forall(s) => Type::Forall(Rc::new(Scheme {
                 overlays: s.map_overlays(|t| self.zonk(t)),

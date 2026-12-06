@@ -212,10 +212,12 @@ The logic is host code (`logic/`). It runs no Flick program and accepts no succe
 
 - **`fundamental` and `terminates`:** every typed term terminates, and equal parts make equal wholes.
 - **`check_sound`:** a statement a certificate checks holds at every instance of its type variables and every values of its variables. The checker covers the rules of §4: `refl` by normal forms, `symm`, `trans`, `cong`, `funext`, case splits, premises, and lemmas without premises of their own.
+- **`checkConv_sound` (`formal/Formal/TypeIndex/Cert.lean`, [type-level.md](type-level.md#lean-mechanization-and-trust-boundary)):** for `same_type` conversion certificates (`ConvCert`) over the higher-order static index calculus (`Formal/TypeIndex/`), independent replay (`checkConv`) verifies equation membership, digests, structural-descent recursion admission, exact step traces, and α-equal normal forms while keeping `.outsideDomain`, `.budgetExhausted`, `.invalidCertificate`, `.disproved` and `.unproved` distinct (`domain_stop_not_reflexive`, `forged_witness_digest_rejected`, `forged_witness_step_rejected` in `Formal/TypeIndex/Examples.lean`), and implies declarative conversion `Conv E cert.lhs cert.rhs`; `flick-model/src/type_let/conversion.rs` implements the executable model counterpart (`flick-model/tests/model/type_conversion_certs.rs`).
 
 What stays trusted:
-- **The Rust side:** the Rust checker itself, and the extraction from IR.
-- **The translation:** of Flick's terms, data types and certificates into λPT.
+- **The Rust side:** the Rust checker and `logic/conversion/` verifier themselves, interface serialization/loading, and the extraction from IR.
+- **The translation:** of Flick's terms, data types, index equations and certificates into λPT and `Flick.TypeIndex`.
+- **Dependent features outside the static index fragment:** ordinary runtime value binders in types, $\Pi$, $\Sigma$, and runtime erasure for dependent features are not part of λPT or `Flick.TypeIndex`.
 - **Execution:** the compiler and runtimes that run the program.
 
 **Replays.** `just formal-proofs` translates the proofs of `packages/core/proofs/Laws/Option.fl` into λPT: the five definitions they unfold, and each statement with its certificate. It writes the result to `formal/FormalCert/Gen/Proofs.lean`, where `decide` checks all twelve and `Flick.PT.Gen.Option.sound` concludes that they hold (`ir/lower/proofs/replay.rs`, test-only).

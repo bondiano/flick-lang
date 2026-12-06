@@ -101,8 +101,13 @@ impl Checker<'_> {
                     out.insert(m);
                 }
             }
-            Type::Tuple(ts) | Type::Dict(_, ts) | Type::Stuck(_, ts) => ts
+            Type::Tuple(ts) | Type::Dict(_, ts) => ts
                 .iter()
+                .for_each(|t| self.metas_zonked(t, skip_vacuous_bounds, out)),
+            Type::Stuck(f, ts) => f
+                .env()
+                .iter()
+                .chain(ts.iter())
                 .for_each(|t| self.metas_zonked(t, skip_vacuous_bounds, out)),
             Type::Caps(c) => caps(c, out),
             Type::Errors(r) | Type::Impl(r) | Type::Tag(r) | Type::Env(r) => row(r, out),

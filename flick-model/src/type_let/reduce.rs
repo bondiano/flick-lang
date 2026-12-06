@@ -1,213 +1,344 @@
-//! Reducing calls of `type let`s. A call with its body and all its
-//! arguments runs: a `match` tries its arms in order, takes the first that
-//! matches and skips one that can never match; an arm that cannot be told
-//! yet, as its value is a variable or a call that waits, leaves the whole
-//! call waiting, and the call stands for itself. An argument is computed
-//! only when a pattern or a condition needs it. A call in tail position
-//! continues the loop of its caller, so a long recursion takes steps, not
-//! stack; a reduction past its budget of steps waits too.
+//! Higher-order type-level reduction in the model (`docs/formal/type-level.md`).
+//!
+//! Call arguments, tuple elements, list elements, and local `let` bindings are
+//! suspended (`Fun::Thunk`) unless already values at hand, so unselected
+//! branches and unused parameters are never evaluated. `match` evaluates its
+//! scrutinee once on the first constructor/data pattern and tries arms in
+//! source order under three-valued matching (`Yes`, `Apart`, `Unknown`).
+//! Distinct stops separate waiting neutrals (`Stop::Stuck`) from domain
+//! errors (`Stop::Domain`), step/depth exhaustion (`Stop::Budget`), and 128-bit
+//! or symbol-size limits (`Stop::Limit`).
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 
 use flick_core::types as fc;
 
-use super::{Body, Expr, Pat, apply, prims, row_var, substitute};
+use super::conversion::Step;
+use super::matching::{Matched, is_data, is_neutral, needs_force};
+use super::{Body, Expr, Fun, Pat, Stop, prims, row_var, substitute};
 use crate::check::map_type_children;
 use crate::syntax::{Name, Path};
 use crate::translate::types::index::{GAP, INDEX};
 use crate::types::{Row, Type};
 
-/// The calls one reduction may run, as flick-core allows.
-const STEPS: u32 = 100_000;
-/// How deeply a reduction may need a value outside tail position.
-const DEPTH: u32 = 500;
-
-/// Why a call gives no value now.
-struct Wait;
-
-enum Matched {
-    Yes,
-    /// The value can never match.
-    Apart,
-    /// The value is not known enough to tell.
-    Unknown,
-}
+/// Default step budget of one reduction (`docs/formal/type-level.md`).
+pub const STEPS: u32 = 100_000;
+/// Default non-tail forcing depth budget.
+pub const DEPTH: u32 = 500;
 
 pub(crate) struct Reducer<'a> {
     bodies: &'a HashMap<Path, Body>,
-    /// The type a variable or an alias at the head of a type stands for.
-    resolve: &'a dyn Fn(&Type) -> Type,
+    pub(super) resolve: &'a dyn Fn(&Type) -> Type,
     steps: Cell<u32>,
     depth: Cell<u32>,
+    max_depth: u32,
+    trace: Option<RefCell<Vec<Step>>>,
 }
 
 impl<'a> Reducer<'a> {
     pub(crate) fn new(bodies: &'a HashMap<Path, Body>, resolve: &'a dyn Fn(&Type) -> Type) -> Self {
+        Self::with_budget(bodies, resolve, STEPS, DEPTH, false)
+    }
+
+    pub(crate) fn with_budget(
+        bodies: &'a HashMap<Path, Body>,
+        resolve: &'a dyn Fn(&Type) -> Type,
+        steps: u32,
+        max_depth: u32,
+        traced: bool,
+    ) -> Self {
         Reducer {
             bodies,
             resolve,
-            steps: Cell::new(STEPS),
+            steps: Cell::new(steps),
             depth: Cell::new(0),
+            max_depth,
+            trace: traced.then(|| RefCell::new(Vec::new())),
         }
     }
 
-    /// `t` reduced at its head: a call runs until it gives a type or waits.
-    pub(crate) fn head(&self, t: &Type) -> Type {
+    pub(crate) fn take_trace(&self) -> Vec<Step> {
+        self.trace
+            .as_ref()
+            .map_or_else(Vec::new, |t| t.borrow_mut().drain(..).collect())
+    }
+
+    fn note(&self, step: impl FnOnce() -> Step) {
+        if let Some(trace) = &self.trace {
+            trace.borrow_mut().push(step());
+        }
+    }
+
+    fn spend(&self) -> Result<(), Stop> {
+        let next = self.steps.get().checked_sub(1).ok_or(Stop::Budget)?;
+        self.steps.set(next);
+        Ok(())
+    }
+
+    /// Reduces `t` at its head until it is a value or a waiting neutral call.
+    pub(crate) fn head(&self, t: &Type) -> Result<Type, Stop> {
         let mut t = (self.resolve)(t);
         loop {
-            // a function a substitution put at the head of an application
-            // takes the argument, as `transform body` does
             if let Type::App(h, a) = &t {
-                let h = self.head(h);
+                let h = self.force(h)?;
                 if matches!(h, Type::Stuck(..)) {
-                    t = apply(h, (**a).clone());
+                    t = Type::app(h, (**a).clone());
                     continue;
                 }
             }
             let Type::Stuck(fun, args) = &t else {
-                return t;
+                return Ok(t);
             };
-            if let Some(value) = self.primitive_call(fun, args) {
-                t = value;
-                continue;
+            let arity = match fun {
+                Fun::Named(path) => match self.bodies.get(path) {
+                    Some(body) => body.params.len(),
+                    None => match prims::primitive_by_path(path) {
+                        Some(op) => fc::lang::primitive_arity(op).ok_or_else(|| {
+                            Stop::Domain(format!(
+                                "`{}` is not a type-level primitive",
+                                fc::lang::item(op).label
+                            ))
+                        })?,
+                        None => return Ok(t),
+                    },
+                },
+                Fun::Closure(..) | Fun::Builtin(fc::Builtin::Succ) => 1,
+                Fun::Thunk(..) => 0,
+                Fun::Builtin(fc::Builtin::Cons) => 2,
+                Fun::Builtin(fc::Builtin::Row(op)) => {
+                    fc::lang::primitive_arity(*op).ok_or_else(|| {
+                        Stop::Domain(format!(
+                            "`{}` is not a type-level primitive",
+                            fc::lang::item(*op).label
+                        ))
+                    })?
+                }
+            };
+            if args.len() < arity {
+                return Ok(t);
             }
-            let Some(body) = self.bodies.get(fun) else {
-                return t;
+            self.spend()?;
+            let (now, rest) = args.split_at(arity);
+            let value = match self.call(fun, now) {
+                Ok(value) => value,
+                Err(Stop::Stuck) => return Ok(t),
+                Err(stop) => return Err(stop),
             };
-            let n = body.params.len();
-            let Some(left) = self.steps.get().checked_sub(1).filter(|_| args.len() >= n) else {
-                return t;
-            };
-            self.steps.set(left);
-            match self.call(body, &args[..n]) {
-                Ok(value) => t = (self.resolve)(&args[n..].iter().cloned().fold(value, apply)),
-                Err(Wait) => return t,
+            t = (self.resolve)(&rest.iter().cloned().fold(value, Type::app));
+        }
+    }
+
+    /// Normalizes `t` at its head and recursively in every non-waiting child.
+    pub(crate) fn normal(&self, t: &Type) -> Result<Type, Stop> {
+        self.depth.set(self.depth.get() + 1);
+        let res = self.normal_parts(t);
+        self.depth.set(self.depth.get() - 1);
+        res
+    }
+
+    fn normal_parts(&self, t: &Type) -> Result<Type, Stop> {
+        if self.depth.get() > self.max_depth {
+            return Err(Stop::Budget);
+        }
+        let head = self.force(t)?;
+        // A waiting call or unsaturated function/closure keeps its arguments
+        // and environment unevaluated until selected.
+        if matches!(head, Type::Stuck(..)) {
+            return Ok(head);
+        }
+        if let Type::App(h, inner) = &head
+            && **h == Type::con(INDEX, "Succ")
+        {
+            let inner = self.normal(inner)?;
+            return prims::succ(inner);
+        }
+        let stop: RefCell<Option<Stop>> = RefCell::new(None);
+        let mapped = map_type_children(
+            &head,
+            &|child| {
+                if stop.borrow().is_some() {
+                    return child.clone();
+                }
+                match self.normal(child) {
+                    Ok(norm) => norm,
+                    Err(e) => {
+                        *stop.borrow_mut() = Some(e);
+                        child.clone()
+                    }
+                }
+            },
+            &Path::clone,
+        );
+        match stop.into_inner() {
+            Some(err) => Err(err),
+            None => Ok(mapped),
+        }
+    }
+
+    /// Normalizes `t` and unfolds head aliases until stable.
+    pub(crate) fn normal_unfolded(&self, t: &Type) -> Result<Type, Stop> {
+        let mut ty = self.normal(t)?;
+        loop {
+            let expanded = (self.resolve)(&ty);
+            if expanded == ty {
+                return Ok(ty);
+            }
+            self.spend()?;
+            ty = self.normal(&expanded)?;
+        }
+    }
+
+    fn call(&self, fun: &Fun, args: &[Type]) -> Result<Type, Stop> {
+        match fun {
+            Fun::Named(path) => {
+                if let Some(body) = self.bodies.get(path) {
+                    self.note(|| Step::Call(path.clone()));
+                    let mut env = Vec::new();
+                    for (pat, arg) in body.params.iter().zip(args) {
+                        self.bind(pat, arg, &mut env)?;
+                    }
+                    self.eval(&body.expr, &env)
+                } else {
+                    let op = prims::primitive_by_path(path).ok_or(Stop::Stuck)?;
+                    let mut norm = |x: &Type| self.normal_unfolded(x);
+                    let value = prims::primitive(op, args, &mut norm)?;
+                    self.note(|| Step::Prim(op, value.clone()));
+                    Ok(value)
+                }
+            }
+            Fun::Closure(lam, env) => {
+                let mut env = env.to_vec();
+                self.bind(&lam.pat, &args[0], &mut env)?;
+                self.eval(&lam.body, &env)
+            }
+            Fun::Thunk(expr, env) => self.eval(expr, env),
+            Fun::Builtin(fc::Builtin::Succ) => {
+                let n = self.force(&args[0])?;
+                prims::succ(n)
+            }
+            Fun::Builtin(fc::Builtin::Cons) => {
+                let tail = self.force(&args[1])?;
+                Ok(prims::cons(args[0].clone(), tail))
+            }
+            Fun::Builtin(fc::Builtin::Row(op)) => {
+                let mut norm = |x: &Type| self.normal_unfolded(x);
+                let value = prims::primitive(*op, args, &mut norm)?;
+                self.note(|| Step::Prim(*op, value.clone()));
+                Ok(value)
             }
         }
     }
 
-    /// Whether the reduction ran out of steps: what it gave may still run.
-    pub(crate) fn exhausted(&self) -> bool {
-        self.steps.get() == 0
-    }
-
-    /// `t` reduced in each of its parts.
-    pub(crate) fn normal(&self, t: &Type) -> Type {
-        let head = self.head(t);
-        if self.exhausted() {
-            return t.clone();
+    fn bind(&self, pat: &Pat, value: &Type, env: &mut Vec<Type>) -> Result<(), Stop> {
+        match self.matches(pat, value, env)? {
+            Matched::Yes => Ok(()),
+            Matched::Apart => Err(Stop::Domain(
+                "an irrefutable pattern did not match its index".to_owned(),
+            )),
+            Matched::Unknown => Err(Stop::Stuck),
         }
-        map_type_children(&head, &|x| self.normal(x), &Path::clone)
     }
 
-    /// A primitive on symbols or rows whose arguments are known, run.
-    fn primitive_call(&self, fun: &Path, args: &[Type]) -> Option<Type> {
-        let args: Vec<Type> = args.iter().map(|a| self.head(a)).collect();
-        let value = prims::symbol_call(fun, &args).or_else(|| prims::has_name(fun, &args))?;
-        let left = self.steps.get().checked_sub(1)?;
-        self.steps.set(left);
-        Some(value)
-    }
-
-    fn call(&self, body: &Body, args: &[Type]) -> Result<Type, Wait> {
-        let env: Vec<Type> = (body.params.iter().zip(args))
-            .filter(|(p, _)| **p == Pat::Var)
-            .map(|(_, a)| a.clone())
-            .collect();
-        self.eval(&body.expr, &env)
-    }
-
-    /// The value of `e`; a call it ends with is left to the loop of `head`.
-    fn eval(&self, e: &Expr, env: &[Type]) -> Result<Type, Wait> {
-        let local = |i: &u32| env[env.len() - 1 - *i as usize].clone();
+    fn eval(&self, e: &Expr, env: &[Type]) -> Result<Type, Stop> {
+        if let Some(value) = at_hand(e, env) {
+            return Ok(value);
+        }
         Ok(match e {
-            Expr::Var(i) => local(i),
             Expr::Ty(t, names) => {
-                let mut map = Vec::new();
+                let mut map = Vec::with_capacity(names.len());
                 for (n, i) in names {
-                    map.push((n.clone(), self.row_value(t, n, local(i))?));
+                    map.push((n.clone(), self.row_value(t, n, local(env, *i))?));
                 }
                 substitute(t, &map)
             }
+            Expr::App(f, a) => {
+                let f = self.eval(f, env)?;
+                Type::app(f, suspend(a, env))
+            }
+            Expr::Local(pat, value, rest) => {
+                let mut bound = env.to_vec();
+                self.bind(pat, &suspend(value, env), &mut bound)?;
+                self.eval(rest, &bound)?
+            }
             Expr::If(condition, yes, no) => {
                 let condition = self.force(&self.eval(condition, env)?)?;
-                match condition {
-                    Type::Con(p) if &*p.name == "Yes" => self.eval(yes, env)?,
-                    Type::Con(p) if &*p.name == "No" => self.eval(no, env)?,
-                    _ => return Err(Wait),
-                }
+                let taken = match &condition {
+                    Type::Con(p) if &*p.name == "Yes" => true,
+                    Type::Con(p) if &*p.name == "No" => false,
+                    _ => return Err(Stop::Stuck),
+                };
+                self.note(|| Step::Branch(taken));
+                self.eval(if taken { yes } else { no }, env)?
             }
             Expr::Match(subject, arms) => {
-                let subject = self.eval(subject, env)?;
-                for (pat, body) in arms {
+                let mut subject = self.eval(subject, env)?;
+                let mut forced = false;
+                for (i, (pat, body)) in arms.iter().enumerate() {
+                    if !forced && needs_force(pat) {
+                        subject = self.force(&subject)?;
+                        forced = true;
+                    }
                     let mut bound = env.to_vec();
                     match self.matches(pat, &subject, &mut bound)? {
-                        Matched::Yes => return self.eval(body, &bound),
+                        Matched::Yes => {
+                            self.note(|| Step::Arm(i));
+                            return self.eval(body, &bound);
+                        }
                         Matched::Apart => {}
-                        Matched::Unknown => return Err(Wait),
+                        Matched::Unknown => return Err(Stop::Stuck),
                     }
                 }
-                return Err(Wait);
+                return Err(Stop::Domain("no arm of the `match` matches".to_owned()));
             }
-            Expr::Call(fun, args) => Type::Stuck(
-                fun.clone(),
-                args.iter()
-                    .map(|a| self.eval(a, env))
-                    .collect::<Result<_, _>>()?,
-            ),
-            Expr::Apply(head, args) => {
-                let head = self.eval(head, env)?;
-                (args.iter()).try_fold(head, |f, a| Ok(apply(f, self.eval(a, env)?)))?
+            Expr::Tuple(items) => Type::Tuple(items.iter().map(|i| suspend(i, env)).collect()),
+            Expr::List(items) => items
+                .iter()
+                .rev()
+                .fold(Type::con(INDEX, "Nil"), |tail, head| {
+                    prims::cons(suspend(head, env), tail)
+                }),
+            Expr::Op(op, a, b, kind) => {
+                let value = self.op(*op, a, b, kind, env)?;
+                self.note(|| Step::Op(*op, value.clone()));
+                value
             }
-            Expr::Tuple(items) => Type::Tuple(
-                (items.iter())
-                    .map(|i| self.eval(i, env))
-                    .collect::<Result<_, _>>()?,
-            ),
-            Expr::List(items) => {
-                let cons = |head, tail| Type::app(Type::app(Type::con(INDEX, "Cons"), head), tail);
-                (items.iter().rev()).try_fold(Type::con(INDEX, "Nil"), |tail, head| {
-                    Ok(cons(self.eval(head, env)?, tail))
-                })?
-            }
-            Expr::Succ(n) => {
-                let n = self.force(&self.eval(n, env)?)?;
-                match prims::number(&n) {
-                    Some(n) => {
-                        let next = prims::arithmetic(fc::Op::Add, &n, &1.into(), true);
-                        prims::constant(&next.ok_or(Wait)?)
-                    }
-                    None => Type::app(Type::con(INDEX, "Succ"), n),
-                }
-            }
-            Expr::Op(op, a, b, kind) => self.op(*op, a, b, kind, env)?,
             Expr::Eff(r, e, a) => {
                 let r = self.row(&self.eval(r, env)?)?;
                 let e = self.row(&self.eval(e, env)?)?;
-                Type::Eff(r, e, Rc::new(self.eval(a, env)?))
+                Type::Eff(r, e, Rc::new(suspend(a, env)))
             }
             Expr::Union(a, b) => {
                 let a = self.row(&self.eval(a, env)?)?;
                 let b = self.row(&self.eval(b, env)?)?;
-                // one name with two lists of arguments is no row
-                Type::Errors(a.sum(&b).ok_or(Wait)?)
+                Type::Errors(
+                    a.sum(&b)
+                        .ok_or_else(|| Stop::Domain("conflicting row arguments".to_owned()))?,
+                )
+            }
+            Expr::Without(inner, gone) => {
+                let inner = self.row(&self.eval(inner, env)?)?;
+                let mut out = Row::none();
+                out.add_less(&inner, gone);
+                Type::Errors(out)
+            }
+            Expr::Var(_) | Expr::Let(_) | Expr::Builtin(_) | Expr::Lam(_) => {
+                unreachable!("handled by at_hand")
             }
         })
     }
 
-    /// `a op b`: `&&` and `||` read `b` only when `a` does not decide.
-    fn op(&self, op: fc::Op, a: &Expr, b: &Expr, kind: &str, env: &[Type]) -> Result<Type, Wait> {
+    fn op(&self, op: fc::Op, a: &Expr, b: &Expr, kind: &str, env: &[Type]) -> Result<Type, Stop> {
         let truth = |yes: bool| Type::con(kind, if yes { "Yes" } else { "No" });
-        let is = |t: &Type| match t {
+        let truth_of = |t: &Type| match t {
             Type::Con(p) if &*p.name == "Yes" => Ok(true),
             Type::Con(p) if &*p.name == "No" => Ok(false),
-            _ => Err(Wait),
+            _ => Err(Stop::Stuck),
         };
         let a = self.force(&self.eval(a, env)?)?;
         if matches!(op, fc::Op::And | fc::Op::Or) {
-            return if is(&a)? == (op == fc::Op::Or) {
+            return if truth_of(&a)? == (op == fc::Op::Or) {
                 Ok(a)
             } else {
                 self.eval(b, env)
@@ -215,27 +346,25 @@ impl<'a> Reducer<'a> {
         }
         let b = self.force(&self.eval(b, env)?)?;
         if matches!(op, fc::Op::Eq | fc::Op::Ne) {
-            let (a, b) = (self.normal(&a), self.normal(&b));
-            if waits(&a) || waits(&b) {
-                return Err(Wait);
+            let (a, b) = (self.normal(&a)?, self.normal(&b)?);
+            if !is_data(&a) || !is_data(&b) {
+                return Err(Stop::Stuck);
             }
             return Ok(truth((a == b) == (op == fc::Op::Eq)));
         }
         let (Some(x), Some(y)) = (prims::number(&a), prims::number(&b)) else {
-            return Err(Wait);
+            return Err(Stop::Stuck);
         };
         Ok(match op {
             fc::Op::Lt => truth(x < y),
             fc::Op::Le => truth(x <= y),
             fc::Op::Gt => truth(x > y),
             fc::Op::Ge => truth(x >= y),
-            _ => prims::constant(&prims::arithmetic(op, &x, &y, kind == "Nat").ok_or(Wait)?),
+            _ => prims::constant(&prims::arithmetic(op, &x, &y, kind == "Nat")?),
         })
     }
 
-    /// `value` as a row: a row variable is the row of it, and a value that
-    /// is no row yet makes the union wait.
-    fn row(&self, value: &Type) -> Result<Row, Wait> {
+    fn row(&self, value: &Type) -> Result<Row, Stop> {
         match self.force(value)? {
             Type::Errors(row) => Ok(row),
             Type::Var(v) => {
@@ -243,14 +372,12 @@ impl<'a> Reducer<'a> {
                 row.add_var(&v, &BTreeSet::new());
                 Ok(row)
             }
-            _ => Err(Wait),
+            other if is_neutral(&other) => Err(Stop::Stuck),
+            other => Err(Stop::Domain(format!("expected a row, found `{other}`"))),
         }
     }
 
-    /// What the name `n` of the template `t` stands for: a row where `t`
-    /// holds `n` as a row variable, which a call that waits is not yet, so
-    /// the template waits for it.
-    fn row_value(&self, t: &Type, n: &Name, value: Type) -> Result<Type, Wait> {
+    fn row_value(&self, t: &Type, n: &Name, value: Type) -> Result<Type, Stop> {
         if matches!(value, Type::Errors(_)) || !row_var(t, n) {
             return Ok(value);
         }
@@ -261,131 +388,49 @@ impl<'a> Reducer<'a> {
                 row.add_var(&v, &BTreeSet::new());
                 Ok(Type::Errors(row))
             }
-            _ => Err(Wait),
+            other if is_neutral(&other) => Err(Stop::Stuck),
+            other => Err(Stop::Domain(format!("expected a row, found `{other}`"))),
         }
     }
 
-    /// `t` at its head, needed outside tail position.
-    fn force(&self, t: &Type) -> Result<Type, Wait> {
-        if self.depth.get() >= DEPTH {
-            return Err(Wait);
+    pub(crate) fn force(&self, t: &Type) -> Result<Type, Stop> {
+        let next = self.depth.get() + 1;
+        if next > self.max_depth {
+            return Err(Stop::Budget);
         }
-        self.depth.set(self.depth.get() + 1);
-        let forced = self.head(t);
-        self.depth.set(self.depth.get() - 1);
-        Ok(forced)
-    }
-
-    /// Whether `pat` matches `value`, binding its names in `env`.
-    fn matches(&self, pat: &Pat, value: &Type, env: &mut Vec<Type>) -> Result<Matched, Wait> {
-        let (ctor, fields) = match pat {
-            Pat::Any => return Ok(Matched::Yes),
-            Pat::Var => {
-                env.push(value.clone());
-                return Ok(Matched::Yes);
-            }
-            Pat::Con(ctor, fields) => (ctor, fields),
-            Pat::Zero | Pat::Succ(_) | Pat::Lit(_) | Pat::Tuple(_) => {
-                return self.matches_data(pat, value, env);
-            }
-            Pat::Eff(fields) => return self.matches_eff(fields, value, env),
-        };
-        let mut head = self.force(value)?;
-        let mut args = Vec::new();
-        while let Type::App(h, a) = head {
-            args.push((*a).clone());
-            head = (self.resolve)(&h);
-        }
-        match head {
-            // a variable, a call that waits, or what the model has no form for
-            Type::Var(_) | Type::Stuck(..) => return Ok(Matched::Unknown),
-            Type::Con(p) if &*p.module == GAP => return Ok(Matched::Unknown),
-            Type::Con(p) if p == *ctor && args.len() == fields.len() => {}
-            _ => return Ok(Matched::Apart),
-        }
-        let mut result = Matched::Yes;
-        for (field, arg) in fields.iter().zip(args.iter().rev()) {
-            match self.matches(field, arg, env)? {
-                Matched::Apart => return Ok(Matched::Apart),
-                Matched::Unknown => result = Matched::Unknown,
-                Matched::Yes => {}
-            }
-        }
-        Ok(result)
-    }
-
-    /// Whether `Eff r e a` matches `value`: an unknown may still be one, an
-    /// arrow or another type never is.
-    fn matches_eff(
-        &self,
-        fields: &[Pat],
-        value: &Type,
-        env: &mut Vec<Type>,
-    ) -> Result<Matched, Wait> {
-        let (r, e, a) = match self.force(value)? {
-            Type::Var(_) | Type::Stuck(..) => return Ok(Matched::Unknown),
-            Type::Con(p) if &*p.module == GAP => return Ok(Matched::Unknown),
-            Type::Eff(r, e, a) => (r, e, a),
-            _ => return Ok(Matched::Apart),
-        };
-        let parts = [Type::Errors(r), Type::Errors(e), (*a).clone()];
-        let mut result = Matched::Yes;
-        for (field, part) in fields.iter().zip(&parts) {
-            match self.matches(field, part, env)? {
-                Matched::Apart => return Ok(Matched::Apart),
-                Matched::Unknown => result = Matched::Unknown,
-                Matched::Yes => {}
-            }
-        }
-        Ok(result)
-    }
-
-    /// Whether a pattern of numbers, literals or tuples matches `value`.
-    fn matches_data(&self, pat: &Pat, value: &Type, env: &mut Vec<Type>) -> Result<Matched, Wait> {
-        let value = self.force(value)?;
-        if matches!(value, Type::Var(_) | Type::Stuck(..)) {
-            return Ok(Matched::Unknown);
-        }
-        let succ = match &value {
-            Type::App(h, n) if **h == Type::con(INDEX, "Succ") => Some((**n).clone()),
-            _ => None,
-        };
-        let number = prims::number(&value);
-        Ok(match (pat, &value) {
-            (Pat::Zero, _) if number == Some(0.into()) => Matched::Yes,
-            (Pat::Succ(inner), _) => match (number, succ) {
-                (Some(n), _) if n > 0.into() => {
-                    return self.matches(inner, &prims::constant(&(n - 1)), env);
-                }
-                (_, Some(n)) => return self.matches(inner, &n, env),
-                _ => Matched::Apart,
-            },
-            // `Succ n` may be the literal, once `n` is known
-            (Pat::Lit(_), _) if succ.is_some() => Matched::Unknown,
-            (Pat::Lit(lit), _) if *lit == value => Matched::Yes,
-            (Pat::Tuple(fields), Type::Tuple(items)) if fields.len() == items.len() => {
-                let mut result = Matched::Yes;
-                for (field, item) in fields.iter().zip(items.iter()) {
-                    match self.matches(field, item, env)? {
-                        Matched::Apart => return Ok(Matched::Apart),
-                        Matched::Unknown => result = Matched::Unknown,
-                        Matched::Yes => {}
-                    }
-                }
-                result
-            }
-            _ => Matched::Apart,
-        })
+        self.depth.set(next);
+        let res = self.head(t);
+        self.depth.set(next - 1);
+        res
     }
 }
 
-/// Whether a normal form holds what is not known yet, so `==` cannot tell.
-fn waits(t: &Type) -> bool {
-    match t {
-        Type::Var(_) | Type::Stuck(..) => true,
-        Type::Con(p) => &*p.module == GAP,
-        Type::App(h, a) => waits(h) || waits(a),
-        Type::Tuple(items) => items.iter().any(waits),
-        _ => false,
-    }
+fn local(env: &[Type], i: u32) -> Type {
+    env.len()
+        .checked_sub(1 + i as usize)
+        .map_or_else(|| Type::con(GAP, "unbound index local"), |k| env[k].clone())
+}
+
+fn at_hand(e: &Expr, env: &[Type]) -> Option<Type> {
+    Some(match e {
+        Expr::Var(i) => local(env, *i),
+        Expr::Let(path) => Type::Stuck(Fun::Named(path.clone()), Rc::from([])),
+        Expr::Builtin(b) => Type::Stuck(Fun::Builtin(*b), Rc::from([])),
+        Expr::Lam(lam) => Type::Stuck(Fun::Closure(lam.clone(), Rc::from(env)), Rc::from([])),
+        Expr::Ty(t, names) if names.is_empty() => t.clone(),
+        Expr::Ty(t, names) if !names.iter().any(|(n, _)| row_var(t, n)) => {
+            let map: Vec<(Name, Type)> = names
+                .iter()
+                .map(|(n, i)| (n.clone(), local(env, *i)))
+                .collect();
+            substitute(t, &map)
+        }
+        _ => return None,
+    })
+}
+
+/// Suspends `e` as a thunk unless it is already a value at hand.
+pub(crate) fn suspend(e: &Expr, env: &[Type]) -> Type {
+    at_hand(e, env)
+        .unwrap_or_else(|| Type::Stuck(Fun::Thunk(Rc::new(e.clone()), Rc::from(env)), Rc::from([])))
 }

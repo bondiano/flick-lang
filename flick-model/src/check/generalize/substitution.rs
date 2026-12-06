@@ -60,6 +60,11 @@ fn free_atoms(t: &Type, out: &mut Caps) {
             free_atoms(x, out);
         }
         Type::Tuple(ts) => ts.iter().for_each(|t| free_atoms(t, out)),
+        Type::Stuck(f, ts) => f
+            .env()
+            .iter()
+            .chain(ts.iter())
+            .for_each(|t| free_atoms(t, out)),
         Type::Record(f) => f.fields.values().for_each(|t| free_atoms(t, out)),
         Type::Errors(r) => row_atoms(r, out),
         Type::Caps(c) => *out = out.union(c),
@@ -114,7 +119,7 @@ pub(crate) fn substitute(t: &Type, map: &HashMap<Name, Inst>) -> Type {
         Type::Captured(x, c) => Type::Captured(s(x), substitute_caps(c, map)),
         Type::Bounded(x, c) => Type::Bounded(s(x), substitute_caps(c, map)),
         Type::Var(_) | Type::Con(_) | Type::Module(_) | Type::OpenedModule(..) => t.clone(),
-        Type::App(h, a) => Type::App(s(h), s(a)),
+        Type::App(h, a) => Type::app(substitute(h, map), substitute(a, map)),
         Type::Fun(p, st, r) => Type::Fun(s(p), substitute_stage(st, map), s(r)),
         Type::Eff(r, e, x) => Type::Eff(substitute_row(r, map), substitute_row(e, map), s(x)),
         Type::EffOf(r, e) => Type::EffOf(substitute_row(r, map), substitute_row(e, map)),
@@ -145,9 +150,10 @@ pub(crate) fn substitute(t: &Type, map: &HashMap<Name, Inst>) -> Type {
         Type::Impl(r) => Type::Impl(substitute_row(r, map)),
         Type::Tag(r) => Type::Tag(substitute_row(r, map)),
         Type::Dict(c, ts) => Type::Dict(c.clone(), ts.iter().map(|t| substitute(t, map)).collect()),
-        Type::Stuck(f, ts) => {
-            Type::Stuck(f.clone(), ts.iter().map(|t| substitute(t, map)).collect())
-        }
+        Type::Stuck(f, ts) => Type::Stuck(
+            f.map_env(|t| substitute(t, map)),
+            ts.iter().map(|t| substitute(t, map)).collect(),
+        ),
         Type::Env(r) => Type::Env(substitute_row(r, map)),
         Type::Forall(sc) => {
             let inner: HashMap<Name, Inst> = map

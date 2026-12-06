@@ -65,7 +65,10 @@ pub(crate) fn map_type_children(
         }),
         Type::Tuple(ts) => Type::Tuple(ts.iter().map(on_ty).collect()),
         Type::Dict(c, args) => Type::Dict(on_path(c), args.iter().map(on_ty).collect()),
-        Type::Stuck(f, args) => Type::Stuck(on_path(f), args.iter().map(on_ty).collect()),
+        Type::Stuck(f, args) => Type::Stuck(
+            f.map_env_and_path(on_ty, on_path),
+            args.iter().map(on_ty).collect(),
+        ),
         Type::Errors(r) => Type::Errors(row(r)),
         Type::Impl(r) => Type::Impl(row(r)),
         Type::Tag(r) => Type::Tag(row(r)),
@@ -231,9 +234,12 @@ pub(super) fn has_naked_witness(t: &Type, w: u32) -> bool {
         Type::Ref(a) | Type::Captured(a, _) | Type::Bounded(a, _) => has_naked_witness(a, w),
         Type::Layer(i, e, o) => row(i) || row(e) || row(o),
         Type::Record(f) => f.fields.values().any(|x| has_naked_witness(x, w)),
-        Type::Tuple(ts) | Type::Dict(_, ts) | Type::Stuck(_, ts) => {
-            ts.iter().any(|x| has_naked_witness(x, w))
-        }
+        Type::Tuple(ts) | Type::Dict(_, ts) => ts.iter().any(|x| has_naked_witness(x, w)),
+        Type::Stuck(f, ts) => f
+            .env()
+            .iter()
+            .chain(ts.iter())
+            .any(|x| has_naked_witness(x, w)),
         Type::Errors(r) | Type::Impl(r) | Type::Tag(r) | Type::Env(r) => row(r),
         Type::Forall(s) => {
             has_naked_witness(&s.body, w)
@@ -338,8 +344,14 @@ pub(super) fn find_witness(t: &Type, pred: &dyn Fn(u32) -> bool, out: &mut Optio
             row(o, out);
         }
         Type::Record(f) => f.fields.values().for_each(|x| find_witness(x, pred, out)),
-        Type::Tuple(ts) | Type::Dict(_, ts) | Type::Stuck(_, ts) => {
+        Type::Tuple(ts) | Type::Dict(_, ts) => {
             ts.iter().for_each(|x| find_witness(x, pred, out));
+        }
+        Type::Stuck(f, ts) => {
+            f.env()
+                .iter()
+                .chain(ts.iter())
+                .for_each(|x| find_witness(x, pred, out));
         }
         Type::Errors(r) | Type::Impl(r) | Type::Tag(r) | Type::Env(r) => row(r, out),
         Type::Forall(s) => {

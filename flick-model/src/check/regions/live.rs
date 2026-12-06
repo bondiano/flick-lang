@@ -116,6 +116,10 @@ pub(in crate::check) fn place_qualifiers(t: &Type) -> Type {
         Type::App(a, b) => Type::App(Rc::new(place_qualifiers(a)), Rc::new(place_qualifiers(b))),
         Type::Ref(x) => Type::Ref(Rc::new(place_qualifiers(x))),
         Type::Tuple(ts) => Type::Tuple(ts.iter().map(place_qualifiers).collect()),
+        Type::Stuck(f, ts) => Type::Stuck(
+            f.map_env(place_qualifiers),
+            ts.iter().map(place_qualifiers).collect(),
+        ),
         Type::Record(f) => Type::Record(Fields {
             excluded: f.excluded.clone(),
             fields: f
@@ -383,6 +387,10 @@ impl Checker<'_> {
             Type::App(a, b) => Type::App(Rc::new(go(a, &none)), Rc::new(go(b, &none))),
             Type::Ref(x) => Type::Ref(Rc::new(go(x, &none))),
             Type::Tuple(ts) => Type::Tuple(ts.iter().map(|t| go(t, &none)).collect()),
+            Type::Stuck(f, ts) => Type::Stuck(
+                f.map_env(|t| go(t, &none)),
+                ts.iter().map(|t| go(t, &none)).collect(),
+            ),
             Type::Record(f) => Type::Record(Fields {
                 excluded: f.excluded.clone(),
                 fields: f

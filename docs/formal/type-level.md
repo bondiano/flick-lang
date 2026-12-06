@@ -5,10 +5,13 @@ epic #1350): how an application of a type-level function reduces, when two
 types that contain one are equal, and what unification, GADT refinement and
 class search may conclude from such an equality. The checker
 (`flick-core/src/types/type_let/`) and the reference model (`flick-model`)
-implement these rules independently. No Lean theorem covers reduction or
-the termination of recursion yet: higher-order index reduction and the checked conversion boundary are #1374,
-and the Lean fragment of [core.md](core.md) has neither kinds nor type-level
-lambdas, so its existing theorems are unaffected.
+implement these rules independently. `Formal/TypeIndex/` mechanizes the
+higher-order index calculus, its NbE reducer and neutral quotation, structural
+recursion admission, strict positivity of kinds, and independent replay of
+conversion certificates (`checkConv_sound`), while keeping the λFlick core of
+[core.md](core.md) (`Formal/TyBase.lean`, `Formal/Rules.lean`) unchanged and
+bridging canonical reduced `Nat` indices across the checked conversion boundary
+(`Formal/TypeIndex/Replicate.lean`).
 
 ## Values and calls
 
@@ -130,24 +133,33 @@ says nothing of `Yes ~ No`.
 
 ## The reference model
 
-`flick-model` translates a call of a `type let` into `Stuck(F, args)`, equal
-only to the same call, and index data into rigid constructors. It reduces a
-call with its own reducer over the checked bodies, with the same ordered,
-three-valued matching and the same budget. Unification in the model never
-takes a call apart; an equality that still waits when a top-level check
-ends is the model error `≡-Call`. The reducer is first-order: it reads
-variables, type templates, `if`, `match` on variables, `_` and constructors,
-and calls of other `type let`s. A body with any other form has no model
-body, so its calls stay stuck in the model, and a closure or thunk that
-reaches the model is a translation gap. A waiting call of an operation of
-the core library on records is `Stuck` too, with no body: equal only to
-itself, as in the checker. A query of a field of an open record answers in
-the model from the `Record.Lacks` constraints around it.
+`flick-model` translates a call of a `type let`, a built-in primitive, a
+closure or a thunk into `Stuck(fun, args)` (`flick-model/src/type_let.rs`),
+walking both the callee environment and the argument list during substitution,
+zonking, generalization, variance and region scope checks, and translates index
+data into rigid constructors. It reduces a call with its own higher-order
+reducer (`flick-model/src/type_let/reduce.rs`) over the checked bodies:
+`fun`, local `let`, variables, type templates, `if`, ordered three-valued
+`match` (including or-patterns) with single-force scrutinee sharing, lazy
+argument suspension (`suspend`), calls of other `type let`s, and the closed
+record operations `Row.{Labels,Lookup,HasKey,MapTypes,FilterKeys,RenameKeys,Overlay}`
+in canonical UTF-16 label order (`flick-model/src/type_let/prims.rs`), under
+distinct stops `Stop::{Stuck,Domain,Budget,Limit}`. Unification in the model
+never takes a call apart; domain and budget stops fail before any reflexive
+shortcut (`flick-model/src/check/type_calls.rs`), a waiting call of a record
+primitive is equal only to itself, and an equality that still waits when a
+top-level check ends is the model error `≡-Call`. A query of a field of an open
+record answers in the model from the `Record.Lacks` constraints around it.
 
 The model checks the recursion rule on its own terms
-(`flick-model/src/type_let/admit.rs`) and keeps no body it refuses. Its
-first-order fragment has no local `let` or `fun` and no computed argument,
-so recursion through a local alias is checked by flick-core alone.
+(`flick-model/src/type_let/admit.rs`), including structural descent on
+constructor patterns, `Symbol.Uncons` rests and recursive calls through local
+`let` aliases (`Size::Itself`), and keeps no body it refuses. It checks
+matchability subkinding (`Arrow <= Fun`, `Fun <= Arrow` only into `Constraint`)
+and strict positivity of declared `kind`s (`flick-model/src/type_let/kinds.rs`),
+and replays self-contained conversion certificates (`ConvCert`) to
+`Verdict::{Proved,Disproved,Unproved,OutsideDomain,BudgetExhausted,InvalidCertificate}`
+(`flick-model/src/type_let/conversion.rs`).
 
 ## Compiling
 
@@ -292,27 +304,99 @@ checker stops. `Formal/TypeLiterals.lean` proves the laws of the
 specification: `Uncons` and `Cons` undo each other, `/` and `%` are
 Euclidean, and `Nat` subtraction and a zero divisor are undefined.
 
+## Lean mechanization and trust boundary
+
+`formal/Formal/TypeIndex/` (`Formal/TypeIndex.lean`, pinned in
+`Formal/Axioms/TypeIndex.lean` under standard Lean axioms only) mechanizes the
+higher-order static index calculus and its checked conversion boundary:
+
+- **Syntax, α-equivalence and apartness** (`Formal/TypeIndex/Syntax.lean`).
+  De Bruijn `Term`s retain surface binder hints on `lam`, `letIn` and
+  `Pat.var`; `eraseNames_alpha_eq` equates `AlphaEquiv` with syntactic equality
+  after binder erasure, `Term.subst_comp` proves parallel substitution
+  composition, and `apart_subst_stable` proves `matchPat p t = .apart ->
+  matchPat p (t.subst σ) = .apart`.
+- **Strict positivity, structural recursion and `Symbol.Uncons`**
+  (`Formal/TypeIndex/Positivity.lean`). `checkKindDecls_sound` proves that every
+  accepted `kind` declaration group uses self and mutually recursive kinds only
+  strictly positively (rejecting direct negative `kind Bad = Roll (Bad -> Truth)`
+  in `bad_roll_rejected` and indirect negative occurrences through `Contra Bad`
+  in `contra_bad_rejected`). `admitsRec_sound` proves that every recursive call
+  site admitted by `admitsRec` — direct or through a local `let` alias tagged
+  `.itself` — applies full arity with a strictly smaller argument in `termSize`,
+  using `symbolUncons_length_lt` (`Flick.TypeLiterals.uncons`) for
+  `Symbol.Uncons` rests.
+- **Matchability subkinding and kind preservation**
+  (`Formal/TypeIndex/Kinding.lean`, `Formal/TypeIndex/Reduce.lean`).
+  `arrow_sub_fun`, `not_fun_sub_arrow_type` and `subkind_iff` characterize
+  `Subkind` (`Arrow <= Fun`, contravariant in domains and covariant in
+  codomains, with `Fun <= Arrow` only into `Constraint`). `HasKind.subst`,
+  `AlphaEquiv.preserves_kind` and `Step.preserves_kind` prove substitution,
+  α-invariance and small-step kind preservation in any `Env.Valid`.
+- **Call-by-need NbE, neutral quotation and determinism**
+  (`Formal/TypeIndex/Reduce.lean`). `quoteNeutral_isNeutral`,
+  `evalTraced_quote_conv` and `normTraced_conv` bridge fuel-bounded lazy
+  evaluation (`evalTraced`, single-force three-valued `match` and neutral
+  quotation `quote`) to declarative conversion `Conv`; `normTraced_fuel_det` and
+  `normTraced_alpha_det` prove fuel monotonicity/determinism and determinism
+  modulo binder names.
+- **Checked conversion certificates** (`Formal/TypeIndex/Cert.lean`).
+  `checkConv_sound` proves that whenever `E.Valid` and independent replay
+  `checkConv E fuel cert = .proved` (verifying equation lookup, additive digest
+  `eqDigest`, structural-descent admission, exact trace match and α-equal normal
+  forms while keeping `.outsideDomain`, `.budgetExhausted`,
+  `.invalidCertificate`, `.disproved` and `.unproved` distinct),
+  `Conv E cert.lhs cert.rhs` holds.
+- **Examples, laws, counterexamples and `replicate`**
+  (`Formal/TypeIndex/Examples.lean`, `Formal/TypeIndex/Replicate.lean`).
+  `map_not_yes_no` and `add_one_two_eq_three` prove closed `Map Not [Yes, No] =
+  [No, Yes]` and `Add 1 2 = 3` by `rfl` (`map_not_conv` and `add_one_two_conv`
+  via `checkConv_sound`); `map_id_blocked` proves `Map Id xs` stays neutral on
+  an abstract variable; `map_id_law_conv`, `map_id_law_eval` and
+  `add_zero_right_conv` prove `Map Id xs = xs` and `Add n 0 = n` for all lists
+  and Peano naturals by induction; `noninjective_app_counterexample`,
+  `unselected_record_obligation_lazy`, `domain_stop_not_reflexive`,
+  `forged_witness_digest_rejected` and `forged_witness_step_rejected` pin the
+  conversion and certificate counterexamples; and `vec_conv_of_cert`,
+  `replicateBody_typed`, `replicate_typed`, `replicateRoots_typed` and
+  `replicate_three_add_one_two_typed` type `replicate : ∀ n a. SNat n ->P a ->P
+  Vec n a` in `Flick.Typ` and convert `Vec 3 String` to `Vec (Add 1 2) String`
+  across a proved certificate.
+
+**Primitive assumptions and excluded scope.** The mechanized primitives cover
+closed structural records (`Row.{Labels,HasKey,Lookup,MapTypes}` in canonical
+UTF-16 label order), exact 128-bit `Flick.TypeLiterals` (`natSub`, `divRem`,
+`exact`), and `Flick.TypeLiterals.uncons` (`symbolUncons_length_lt`). Ordinary
+runtime value binders inside types, dependent function types ($\Pi$), dependent
+sums ($\Sigma$), and runtime erasure for dependent features lie outside the
+static index calculus and require separate judgments. Open-row `Lacks`
+inference, `Services.HasName` / `Errors.HasName`, and hidden waiting-parameter
+lowering remain tested in `flick-model` and `flick-core`. These Lean theorems
+prove the mechanized index calculus and certificate verifier; they do not prove
+the Rust compiler (`flick-core`), the interface loader, or the JS, Go and VM
+backends.
+
 ## What checks what
 
 | Property | Checked by |
 | --- | --- |
-| Ordered arms, apartness and waiting | `tests/check/pass/types/type_eval.fl`, `type_conversion.fl`; the model checks `type_eval.fl` (`flick-model/tests/model/type_lets.rs`) |
+| Ordered arms, apartness and waiting; apartness under substitution | `tests/check/pass/types/type_eval.fl`, `type_conversion.fl`, `vec_replicate.fl`; `flick-model/tests/model/type_lets.rs`; `apart_subst_stable`, `map_not_yes_no`, `map_id_blocked`, `map_id_law_conv`, `map_id_law_eval` (`Formal/TypeIndex/{Syntax,Examples}.lean`) |
 | Both substitutions into one open call agree with the compiler | `flick-model/tests/model/type_lets.rs` |
-| No decomposition of a call in unification, GADT and class search | `tests/check/{pass,fail}/types/type_conversion.fl` |
-| Capture-free substitution, lazy arguments, budget and domain errors | `tests/check/{pass,fail}/types/type_eval.fl` (implementation only) |
+| No decomposition of a call in unification, GADT and class search | `tests/check/{pass,fail}/types/type_conversion.fl`, `flick-model/tests/model/type_conversion_certs.rs`, `noninjective_app_counterexample` (`Formal/TypeIndex/Examples.lean`) |
+| Capture-free substitution, α-equivalence, lazy arguments, budget and domain errors | `tests/check/{pass,fail}/types/type_eval.fl`, `flick-model/tests/model/type_conversion_certs.rs`, `Term.subst_comp`, `eraseNames_alpha_eq`, `normTraced_alpha_det`, `normTraced_fuel_det`, `unselected_record_obligation_lazy`, `domain_stop_not_reflexive` (`Formal/TypeIndex/{Syntax,Reduce,Examples}.lean`) |
 | Hidden type parameters of a declared type: its `waits`, nested types, opaque bodies, an abstract import; the run on JS, Go, the VM and the model | `flick-core/src/types/type_let/hidden_tests.rs`, `tests/check/pass/types/type_conversion.fl`, `tests/run/codegen/waiting_fields.fl` |
 | A computed record against the written one: typed IR, artifacts, VM slot, FFI | `a_computed_record_lowers_as_the_written_one`, `flick/tests/cli/computed_types.rs`, `tests/run/codegen/computed_patch.fl`, `tests/check/{pass,fail}/ffi/computed.fl` |
 | Hidden type parameters: the scheme, the answer each use passes, IR validation | `a_call_that_waits_is_a_hidden_type_parameter_of_its_function` (`flick-core/src/types/type_let_tests.rs`), `every_passing_fixture_lowers` on `type_conversion.fl` |
-| Bodies through interfaces; row operations on the same evaluator, equal at once | `tests/check/projects/{type_lets,row_functions}`, `a_checked_type_function_reduces_across_an_interface`, `equality_of_unknown_label_lists_does_not_bind_the_records` (`flick-core/src/types/type_let_tests.rs`), `tests/check/pass/types/row_functions.fl` |
-| An arrow into `Constraint` takes a `type let` | `tests/check/pass/classes/all_fields.fl` |
-| Applicable and matchable arrows | `tests/check/fail/types/type_conversion.fl` (implementation only) |
-| Variance and region escape through calls and closures | `tests/check/{pass,fail}/types/type_safety.fl` (implementation only) |
+| Bodies through interfaces; row operations on the same evaluator, equal at once | `tests/check/projects/{type_lets,row_functions}`, `a_checked_type_function_reduces_across_an_interface`, `equality_of_unknown_label_lists_does_not_bind_the_records` (`flick-core/src/types/type_let_tests.rs`), `tests/check/pass/types/row_functions.fl`, `flick-model/src/type_let/prims.rs` |
+| An arrow into `Constraint` takes a `type let` | `tests/check/pass/classes/all_fields.fl`, `Subkind.fun_arrow_constraint` (`Formal/TypeIndex/Kinding.lean`) |
+| Applicable and matchable arrows, kind preservation, strict positivity of kinds | `tests/check/fail/types/type_conversion.fl`, `flick-model/src/type_let/kinds.rs`, `flick-model/tests/model/type_conversion_certs.rs`, `arrow_sub_fun`, `not_fun_sub_arrow_type`, `subkind_iff`, `Step.preserves_kind`, `checkKindDecls_sound`, `bad_roll_rejected`, `contra_bad_rejected` (`Formal/TypeIndex/{Positivity,Kinding,Reduce,Examples}.lean`) |
+| Variance and region escape through calls and closures | `tests/check/{pass,fail}/types/type_safety.fl`, `flick-model/tests/model/type_lets.rs` (`Type::Stuck` callee environment traversal) |
 | Exact numbers, the 128-bit limit, Euclidean `/` and `%`, `Nat` subtraction, Unicode scalars of symbols | `tests/check/{pass,fail}/types/type_literals.fl`, `the_model_computes_numbers_and_symbols_as_flick_core_does` (`flick-model/tests/model/type_lets.rs`), `Formal/TypeLiterals.lean`, `tests/run/codegen/type_literals.fl` on JS, Go and the model, `docs/e2e/type-literals.spec.ts` in the browser compiler |
 | Service rows computed by `type let`: union, mask on an open row, a call as a whole arrow row, `FLICK-E002`/`E019`/`T002` after reduction | `tests/check/{pass,fail}/types/type_services.fl`, `the_model_computes_service_rows_as_flick_core_does` (`flick-model/tests/model/type_lets.rs`), `Language.TypeServices` (layer build before body, on JS and Go) |
 | Expected-error rows: mask, then the handler's errors; guards and payload patterns keep the tag; nominal tags across modules; a partially applied policy | `tests/check/{pass,fail}/types/type_errors.fl`, `tests/check/projects/type_error_rows`, `the_model_applies_a_partially_applied_policy_as_flick_core_does` (`flick-model/tests/model/type_lets.rs`), `Language.TypeErrorRows` (fallback calls on JS and Go) |
 | Name queries of rows, `Eff` taken apart and rebuilt, obligations of an unselected branch, the same answers through an interface | `tests/check/{pass,fail}/types/type_row_domains.fl`, `tests/check/projects/type_row_domains` (source and import), `the_model_asks_rows_for_names_and_changes_tasks_as_flick_core_does` (`flick-model/tests/model/type_lets.rs`), `examples/row-policies` |
-| Structural recursion: folds with a growing accumulator, the rest of `Symbol.Uncons`, a ray of moving coordinates; refused loops, local aliases, callbacks, forged rests and cycles | `tests/check/{pass,fail}/types/type_rec.fl`, `flick-core/src/types/type_let/termination_tests.rs`, `type_let::admit` tests and `the_model_admits_the_recursion_flick_core_admits` (`flick-model/tests/model/type_rec.rs`), `examples/type-recursion` |
+| Structural recursion: folds with a growing accumulator, the rest of `Symbol.Uncons`, a ray of moving coordinates; refused loops, local aliases, callbacks, forged rests and cycles | `tests/check/{pass,fail}/types/type_rec.fl`, `flick-core/src/types/type_let/termination_tests.rs`, `type_let::admit` tests and `the_model_admits_the_recursion_flick_core_admits` (`flick-model/tests/model/type_rec.rs`), `admitsRec_sound`, `symbolUncons_length_lt` (`Formal/TypeIndex/Positivity.lean`), `examples/type-recursion` |
 | Equations an interface carries: binders, constructor arities, parameter kinds, carried names (a member named like its kind among them), operator markers and recursion, refused before evaluation; T105 for an exposed `type let` naming a private kind or type or opening an opaque alias; source and artifact-only consumers agree, a changed private helper changes the consumer's answer and the provider's fingerprint | `flick-core/src/iface/equations_tests.rs`, `an_exposed_type_let_needs_nothing_its_module_hides` (`flick-core/src/types/type_let_tests.rs`), `flick-core/src/project/load/checking_tests_type_lets.rs`, `flick/tests/cli/type_let_packages.rs` (`check`, `build`, `prove`) |
 | `Symbol` against `String`: `Upper` and `Lower` read `String.CaseData` as the runtime does, every scalar; UTF-16 positions; a cut surrogate pair is outside the domain; the kernel retraces the primitives; the model reduces each function as flick-core does | `flick-core/src/types/symbol_case_tests.rs` (every scalar), `tests/check/{pass,fail}/types/symbol_library.fl`, `tests/run/codegen/symbol_strings.fl` on JS, Go and Flick's runtime, `a_forged_case_or_a_cut_pair_is_no_proof` (`logic/conversion/tests.rs`), `the_model_computes_symbols_as_flick_core_does` (`flick-model/tests/model/type_symbols.rs`) |
-| `same_type` over computed types: the kernel retraces the conversion evidence; forged branches, operations, primitives, row answers and equations are no certificate, a domain stop is outside the domain, the budget proves nothing, open calls are equal only to themselves; service masks, row unions, `HasName` and the record operations convert | `flick-core/src/logic/conversion/tests.rs`, `tests/check/{pass,fail}/proofs/computed.fl`, `flick/tests/cli/type_let_packages.rs` (`prove` before and after a private helper changes), `flick prove` on `examples/type-level-sonar`, on the Sudoku verdicts of `examples/advent-of-typescript-2023` and on the record types of `examples/type-level-records` |
+| `same_type` over computed types and indexed `SNat`/`Vec` `replicate`: independent certificate replay, forged digest/step/branch/operation/primitive/row/equation rejection, domain and budget separation, canonical `Nat` conversion onto `Vec` | `flick-core/src/logic/conversion/tests.rs`, `flick-model/src/type_let/conversion.rs`, `flick-model/tests/model/type_conversion_certs.rs`, `tests/check/{pass,fail}/proofs/computed.fl`, `tests/check/pass/types/vec_replicate.fl`, `checkConv_sound`, `forged_witness_digest_rejected`, `forged_witness_step_rejected`, `vec_conv_of_cert`, `replicate_typed`, `replicate_three_add_one_two_typed` (`Formal/TypeIndex/{Cert,Examples,Replicate}.lean`), `flick/tests/cli/type_let_packages.rs`, `flick prove` on `examples/type-level-sonar`, `examples/advent-of-typescript-2023` and `examples/type-level-records` |
 | A primitive's identity in an interface and its declared kind | `only_a_primitive_reads_back_as_a_builtin` (`flick-core/src/types/ty/index_serde.rs`), `each_primitive_is_declared_with_its_arity` (`flick-core/src/types/type_let_tests.rs`) |
