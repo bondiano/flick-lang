@@ -8,8 +8,8 @@
 
 use std::mem;
 
-use super::eval::{self, Fuel, Stop, is_neutral};
-use crate::diagnostics::codes;
+use super::eval::{self, DiagTrace, EvalBudget, Fuel, Stop, is_neutral};
+use crate::diagnostics::{Diagnostic, codes};
 use crate::source::Span;
 use crate::types::Checker;
 use crate::types::ty::{Builtin, Fun, Index, Type};
@@ -65,32 +65,50 @@ impl Checker<'_> {
         }
         for (a, b, at) in mem::take(&mut self.cx.index.pending) {
             let span = at.unwrap_or_else(|| self.item_span());
-            let budget = [&a, &b].iter().any(|t| {
-                let mut fuel = Fuel::new(eval::STEPS);
-                matches!(
+            #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
+            let mut trace: Option<Box<DiagTrace>> = None;
+            let mut budget = false;
+            for t in [&a, &b] {
+                let mut fuel = Fuel::traced(EvalBudget::COMPILE);
+                if matches!(
                     self.normalize_index(t, &mut fuel),
                     Err(Stop::Budget | Stop::Limit(_))
-                )
-            });
+                ) {
+                    budget = true;
+                }
+                #[cfg(not(target_arch = "wasm32"))]
+                if trace.is_none()
+                    && fuel
+                        .diag
+                        .as_deref()
+                        .is_some_and(|d| d.call.is_some() || !d.branches.is_empty())
+                {
+                    trace = fuel.diag;
+                }
+            }
             let (shown_a, shown_b) = (self.show(&a), self.show(&b));
-            if budget {
-                self.error(
+            let (code, message) = if budget {
+                (
                     codes::T100,
-                    span,
                     format!(
                         "comparing `{shown_a}` with `{shown_b}` reduces past the budget of {} steps",
                         eval::STEPS
                     ),
-                );
+                )
             } else {
-                self.error(
+                (
                     codes::T101,
-                    span,
                     format!(
                         "whether `{shown_a}` is `{shown_b}` waits for a type that stays unknown: a type-level call is equal to a type only once it reduces"
                     ),
-                );
-            }
+                )
+            };
+            let diag = self.with_reduction_provenance(
+                Diagnostic::error(code, message, span),
+                trace.as_deref(),
+                None,
+            );
+            self.diagnostic(diag);
         }
     }
 

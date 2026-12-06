@@ -16,6 +16,8 @@ use crate::plugin::expansion::Expansion;
 use crate::project::{Host, Project};
 use crate::source::{FileId, SourceMap};
 use crate::syntax::cst::Node;
+#[cfg(feature = "native-project")]
+use crate::types::builtins;
 use crate::types::{ForeignBackendSpec, PluginAttribute, Typing};
 
 /// A module as editors see it.
@@ -69,6 +71,9 @@ pub struct Analysis {
     pub modules: Vec<Analyzed>,
     pub compilation: Compilation,
     pub diagnostics: Vec<Diagnostic>,
+    /// External/saved package interfaces and their `.fl` or `.iface` file paths, by module name.
+    #[cfg(feature = "native-project")]
+    pub packages: BTreeMap<String, (Interface, Option<PathBuf>)>,
     /// Foreign adapter words and type-form attributes declared by the active backend.
     pub foreign_backend: ForeignBackendSpec,
     /// Custom `@attributes` declared by active plugins.
@@ -97,6 +102,8 @@ pub fn analyze(
         modules: output.analyzed,
         compilation: output.compilation,
         diagnostics: output.diagnostics,
+        #[cfg(feature = "native-project")]
+        packages: output.ide_packages,
         foreign_backend: output.foreign_backend,
         plugin_attributes: output.plugin_attributes,
     }
@@ -129,6 +136,8 @@ pub fn analyze_rt(
         modules: output.analyzed,
         compilation: output.compilation,
         diagnostics: output.diagnostics,
+        #[cfg(feature = "native-project")]
+        packages: output.ide_packages,
         foreign_backend: output.foreign_backend,
         plugin_attributes: output.plugin_attributes,
     }
@@ -156,6 +165,8 @@ pub fn analyze_with(
         modules: output.analyzed,
         compilation: output.compilation,
         diagnostics: output.diagnostics,
+        #[cfg(feature = "native-project")]
+        packages: output.ide_packages,
         foreign_backend: output.foreign_backend,
         plugin_attributes: output.plugin_attributes,
     }
@@ -180,4 +191,26 @@ pub fn analysis_fingerprint(compilation: &Compilation) -> Result<String, String>
         (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
     });
     Ok(format!("{hash:016x}"))
+}
+
+#[cfg(feature = "native-project")]
+pub(super) fn collect_packages(
+    loader: &super::Loader<'_>,
+    analyze: bool,
+) -> BTreeMap<String, (Interface, Option<PathBuf>)> {
+    if !analyze {
+        return BTreeMap::new();
+    }
+    loader
+        .from_packages
+        .iter()
+        .filter(|(name, _)| !builtins().iter().any(|b| b.module == **name))
+        .map(|(name, iface)| {
+            let path = loader
+                .precompiled
+                .saved_path(name)
+                .or_else(|| iface.source.as_ref().map(PathBuf::from));
+            (name.clone(), (iface.clone(), path))
+        })
+        .collect()
 }

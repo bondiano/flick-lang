@@ -475,3 +475,6 @@ fn info_browse_and_doc_cover_instances_shadowing_modules_markdown_and_suggestion
         "expected suggestion `List`, got {mod_err:?}"
     );
 }
+
+#[path = "pretty_and_inspect_type_let.rs"]
+mod type_let;

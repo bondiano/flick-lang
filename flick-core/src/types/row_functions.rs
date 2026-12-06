@@ -16,13 +16,60 @@ use crate::syntax::lexer::lex;
 /// Bound the materialized result of repeated symbol concatenations.
 const MAX_SYMBOL_BYTES: usize = 1024 * 1024;
 
+#[cold]
+#[inline(never)]
+fn stuck(blocked: &mut Option<Type>, scrutinee: Type) -> Stop {
+    if blocked.is_none() {
+        *blocked = Some(scrutinee);
+    }
+    Stop::Stuck
+}
+
+#[inline(never)]
+fn expect_symbol(ty: Type, blocked: &mut Option<Type>) -> Result<String, Stop> {
+    match ty {
+        Type::Symbol(s) => Ok(s),
+        other => Err(stuck(blocked, other)),
+    }
+}
+
+#[inline(never)]
+fn expect_char(ty: Type, blocked: &mut Option<Type>) -> Result<char, Stop> {
+    match &ty {
+        Type::Index(i) => match **i {
+            Index::Char(c) => Ok(c),
+            _ => Err(stuck(blocked, ty)),
+        },
+        _ => Err(stuck(blocked, ty)),
+    }
+}
+
+#[inline(never)]
+fn expect_int(ty: Type, blocked: &mut Option<Type>) -> Result<i128, Stop> {
+    match &ty {
+        Type::Index(i) => match **i {
+            Index::Int(n) => Ok(n),
+            _ => Err(stuck(blocked, ty)),
+        },
+        _ => Err(stuck(blocked, ty)),
+    }
+}
+
+fn unmask(mut ty: &Type) -> Type {
+    while let Type::Without { row, .. } = ty {
+        ty = row;
+    }
+    ty.clone()
+}
+
 impl Checker<'_> {
-    /// `op` applied to `args`: `None` while it waits for what it reads.
+    /// `op` applied to `args`: `Err(Stop::Stuck)` while it waits for what it reads.
     pub(super) fn reduce_row_function(
         &self,
         op: Lang,
         args: &[Type],
-        normalize: &mut impl FnMut(&Type) -> Result<Type, Stop>,
+        normalize: &mut dyn FnMut(&Type) -> Result<Type, Stop>,
+        blocked: &mut Option<Type>,
     ) -> Result<Option<Type>, Stop> {
         let args: Vec<&Type> = args.iter().collect();
         if matches!(
@@ -36,10 +83,10 @@ impl Checker<'_> {
                 | Lang::SymbolSlice
                 | Lang::SymbolSplit
         ) {
-            return symbol_function(op, &args, normalize);
+            return symbol_function(op, &args, normalize, blocked);
         }
         if let (Lang::ServicesHasName | Lang::ErrorsHasName, [query, row]) = (op, &args[..]) {
-            return self.has_name(op, query, row, normalize);
+            return self.has_name(op, query, row, normalize, blocked);
         }
         let (param, record) = match (op, &args[..]) {
             (Lang::RowLabels, [record]) => (None, *record),
@@ -50,20 +97,32 @@ impl Checker<'_> {
         let visible = self.visible_row(op, &record, normalize)?;
         if let (Lang::RowOverlay, Some(left)) = (op, param) {
             let left = normalize(left)?;
-            if self.visible_row(op, &left, normalize)?.is_none() || visible.is_none() {
-                return Ok(None);
+            let left_vis = self.visible_row(op, &left, normalize)?;
+            if left_vis.is_none() {
+                return Err(stuck(blocked, left));
             }
-            return Ok(self.known_record_overlay(&left, &record));
+            if visible.is_none() {
+                return Err(stuck(blocked, record));
+            }
+            if let Some(out) = self.known_record_overlay(&left, &record) {
+                return Ok(Some(out));
+            }
+            let scrutinee = left_vis
+                .and_then(|r| r.tail.map(|t| *t))
+                .or_else(|| visible.and_then(|r| r.tail.map(|t| *t)))
+                .unwrap_or(record);
+            return Err(stuck(blocked, scrutinee));
         }
         if let (Lang::RowLookup | Lang::RowHasKey, Some(label)) = (op, param) {
-            let Type::Symbol(label) = normalize(label)? else {
-                return Ok(None);
-            };
-            return self.lookup_field(op, &label, &record, visible.as_ref(), normalize);
+            let label = expect_symbol(normalize(label)?, blocked)?;
+            return self.lookup_field(op, &label, &record, visible.as_ref(), normalize, blocked);
         }
-        let Some(row) = visible.filter(|row| row.tail.is_none()) else {
-            return Ok(None);
+        let Some(row) = visible else {
+            return Err(stuck(blocked, record));
         };
+        if let Some(tail) = row.tail {
+            return Err(stuck(blocked, *tail));
+        }
         if op == Lang::RowLabels {
             let labels = row.field_labels().into_iter().map(Type::Symbol);
             return Ok(Some(Type::Index(Box::new(Index::List(labels.collect())))));
@@ -71,7 +130,7 @@ impl Checker<'_> {
         let Some(callback) = param else {
             return Ok(None);
         };
-        self.transform_fields(op, row, callback, normalize)
+        self.transform_fields(op, row, callback, normalize, blocked)
     }
 
     fn lookup_field(
@@ -80,7 +139,8 @@ impl Checker<'_> {
         label: &str,
         record: &Type,
         row: Option<&Row>,
-        normalize: &mut impl FnMut(&Type) -> Result<Type, Stop>,
+        normalize: &mut dyn FnMut(&Type) -> Result<Type, Stop>,
+        blocked: &mut Option<Type>,
     ) -> Result<Option<Type>, Stop> {
         if let Some(field) = row.and_then(|r| r.get(label)) {
             return Ok(Some(if op == Lang::RowLookup {
@@ -98,7 +158,10 @@ impl Checker<'_> {
                 Lang::RowNo
             })));
         }
-        Ok(None)
+        let scrutinee = row
+            .and_then(|r| r.tail.as_deref().cloned())
+            .unwrap_or_else(|| record.clone());
+        Err(stuck(blocked, scrutinee))
     }
 
     fn transform_fields(
@@ -106,7 +169,8 @@ impl Checker<'_> {
         op: Lang,
         row: Row,
         callback: &Type,
-        normalize: &mut impl FnMut(&Type) -> Result<Type, Stop>,
+        normalize: &mut dyn FnMut(&Type) -> Result<Type, Stop>,
+        blocked: &mut Option<Type>,
     ) -> Result<Option<Type>, Stop> {
         let mut entries = Vec::with_capacity(row.entries.len());
         let mut origins = HashMap::new();
@@ -124,9 +188,7 @@ impl Checker<'_> {
                 }
                 Lang::RowFilterKeys if changed.is_lang(Lang::RowNo) => {}
                 Lang::RowRenameKeys => {
-                    let Type::Symbol(name) = changed else {
-                        return Ok(None);
-                    };
+                    let name = expect_symbol(changed, blocked)?;
                     if !self.valid_field_name(&name) {
                         return Err(Stop::Domain(format!(
                             "renaming field `{label}` produced invalid record label {name:?}"
@@ -139,7 +201,7 @@ impl Checker<'_> {
                     }
                     entries.push((Elem::Named(name), field));
                 }
-                _ => return Ok(None),
+                _ => return Err(stuck(blocked, changed)),
             }
         }
         Ok(Some(Type::Record(Row::closed(entries))))
@@ -151,7 +213,7 @@ impl Checker<'_> {
         &self,
         op: Lang,
         record: &Type,
-        normalize: &mut impl FnMut(&Type) -> Result<Type, Stop>,
+        normalize: &mut dyn FnMut(&Type) -> Result<Type, Stop>,
     ) -> Result<Option<Row>, Stop> {
         let mut head = Cow::Borrowed(record);
         let mut bound = None;
@@ -195,7 +257,7 @@ impl Checker<'_> {
         label: &str,
         record: &Type,
         row: Option<&Row>,
-        normalize: &mut impl FnMut(&Type) -> Result<Type, Stop>,
+        normalize: &mut dyn FnMut(&Type) -> Result<Type, Stop>,
     ) -> Result<bool, Stop> {
         for constraint in &self.classes.givens {
             let Some(args) = args_of(constraint, Lang::Lacks) else {
@@ -243,17 +305,12 @@ mod tests;
 fn symbol_function(
     op: Lang,
     args: &[&Type],
-    normalize: &mut impl FnMut(&Type) -> Result<Type, Stop>,
+    normalize: &mut dyn FnMut(&Type) -> Result<Type, Stop>,
+    blocked: &mut Option<Type>,
 ) -> Result<Option<Type>, Stop> {
-    let symbol = |t: Type| match t {
-        Type::Symbol(s) => Some(s),
-        _ => None,
-    };
     match (op, args) {
         (Lang::SymbolUncons, [s]) => {
-            let Some(s) = symbol(normalize(s)?) else {
-                return Ok(None);
-            };
+            let s = expect_symbol(normalize(s)?, blocked)?;
             let mut chars = s.chars();
             Ok(Some(match chars.next() {
                 None => Type::lang(Lang::RowNone),
@@ -267,22 +324,17 @@ fn symbol_function(
             }))
         }
         (Lang::SymbolCons, [c, s]) => {
-            let Type::Index(c) = normalize(c)? else {
-                return Ok(None);
-            };
-            let (Index::Char(c), Some(s)) = (*c, symbol(normalize(s)?)) else {
-                return Ok(None);
-            };
-            joined(c.encode_utf8(&mut [0; 4]), &s, "Symbol.Cons").map(Some)
+            let ch = expect_char(normalize(c)?, blocked)?;
+            let s = expect_symbol(normalize(s)?, blocked)?;
+            joined(ch.encode_utf8(&mut [0; 4]), &s, "Symbol.Cons").map(Some)
         }
-        (Lang::SymbolAppend, [a, b]) => match (symbol(normalize(a)?), symbol(normalize(b)?)) {
-            (Some(a), Some(b)) => joined(&a, &b, "Symbol.Append").map(Some),
-            _ => Ok(None),
-        },
+        (Lang::SymbolAppend, [a, b]) => {
+            let a = expect_symbol(normalize(a)?, blocked)?;
+            let b = expect_symbol(normalize(b)?, blocked)?;
+            joined(&a, &b, "Symbol.Append").map(Some)
+        }
         (Lang::SymbolUpper | Lang::SymbolLower, [s]) => {
-            let Some(s) = symbol(normalize(s)?) else {
-                return Ok(None);
-            };
+            let s = expect_symbol(normalize(s)?, blocked)?;
             let cased = if op == Lang::SymbolUpper {
                 symbol_case::upper(&s)
             } else {
@@ -290,34 +342,21 @@ fn symbol_function(
             };
             joined(&cased, "", &lang::item(op).label).map(Some)
         }
-        (Lang::SymbolCodePoint, [c]) => match normalize(c)? {
-            Type::Index(c) => match *c {
-                Index::Char(c) => Ok(Some(Type::Index(Box::new(Index::Int(u32::from(c).into()))))),
-                _ => Ok(None),
-            },
-            _ => Ok(None),
-        },
+        (Lang::SymbolCodePoint, [c]) => {
+            let ch = expect_char(normalize(c)?, blocked)?;
+            Ok(Some(Type::Index(Box::new(Index::Int(
+                u32::from(ch).into(),
+            )))))
+        }
         (Lang::SymbolSlice, [start, end, s]) => {
-            let number = |t: Type| match t {
-                Type::Index(i) => match *i {
-                    Index::Int(n) => Some(n),
-                    _ => None,
-                },
-                _ => None,
-            };
-            let start = number(normalize(start)?);
-            let end = number(normalize(end)?);
-            let s = symbol(normalize(s)?);
-            let (Some(start), Some(end), Some(s)) = (start, end, s) else {
-                return Ok(None);
-            };
+            let start = expect_int(normalize(start)?, blocked)?;
+            let end = expect_int(normalize(end)?, blocked)?;
+            let s = expect_symbol(normalize(s)?, blocked)?;
             sliced(&s, start, end).map(|s| Some(Type::Symbol(s)))
         }
         (Lang::SymbolSplit, [separator, s]) => {
-            let (Some(separator), Some(s)) = (symbol(normalize(separator)?), symbol(normalize(s)?))
-            else {
-                return Ok(None);
-            };
+            let separator = expect_symbol(normalize(separator)?, blocked)?;
+            let s = expect_symbol(normalize(s)?, blocked)?;
             split(&separator, &s).map(Some)
         }
         _ => Ok(None),
@@ -396,11 +435,12 @@ impl Checker<'_> {
         op: Lang,
         query: &Type,
         row: &Type,
-        normalize: &mut impl FnMut(&Type) -> Result<Type, Stop>,
+        normalize: &mut dyn FnMut(&Type) -> Result<Type, Stop>,
+        blocked: &mut Option<Type>,
     ) -> Result<Option<Type>, Stop> {
         let query = self.store.normalize(&normalize(query)?);
-        if !query.tails.is_empty() {
-            return Ok(None);
+        if let Some(tail) = query.tails.first() {
+            return Err(stuck(blocked, unmask(tail)));
         }
         let [(label, _)] = &query.entries[..] else {
             return Err(Stop::Domain(format!(
@@ -415,10 +455,9 @@ impl Checker<'_> {
         }
         // each unknown part must have the name taken out
         let masked = |tail: &Type| matches!(tail, Type::Without { gone, .. } if super::elem::gone_excludes(gone, label));
-        Ok(row
-            .tails
-            .iter()
-            .all(masked)
-            .then(|| Type::lang(Lang::RowNo)))
+        if let Some(tail) = row.tails.iter().find(|tail| !masked(tail)) {
+            return Err(stuck(blocked, unmask(tail)));
+        }
+        Ok(Some(Type::lang(Lang::RowNo)))
     }
 }

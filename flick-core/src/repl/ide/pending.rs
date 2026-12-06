@@ -157,6 +157,8 @@ impl Session {
             modules,
             compilation: Compilation::default(),
             diagnostics,
+            #[cfg(feature = "native-project")]
+            packages: BTreeMap::new(),
             foreign_backend,
             plugin_attributes: Arc::from([]),
         };

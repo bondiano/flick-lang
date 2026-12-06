@@ -4,7 +4,7 @@
 //! a resource limit, a `Nat` below 0 and a zero divisor are outside the
 //! domain; `/` and `%` are Euclidean, so a remainder is never negative.
 
-use super::{Fuel, Stop, index, is_data};
+use super::{Fuel, Stop, index, is_data, is_neutral};
 use crate::types::Checker;
 use crate::types::ty::{Index, Op, Term, Type};
 
@@ -16,7 +16,7 @@ impl Checker<'_> {
         b: &Term,
         kind: &str,
         env: &[Type],
-        fuel: &mut Fuel,
+        fuel: &mut Fuel<'_>,
     ) -> Result<Type, Stop> {
         let a = self.index_eval(a, env, fuel)?;
         let a = self.index_forced(a, fuel)?;
@@ -25,7 +25,7 @@ impl Checker<'_> {
             return match (op, truth(&a)) {
                 (Op::And, Some(false)) | (Op::Or, Some(true)) => Ok(a),
                 (_, Some(_)) => self.index_eval(b, env, fuel),
-                (_, None) => Err(Stop::Stuck),
+                (_, None) => Err(fuel.stuck(a)),
             };
         }
         let b = self.index_eval(b, env, fuel)?;
@@ -35,12 +35,18 @@ impl Checker<'_> {
             let a = self.normalize_index(&a, fuel)?;
             let b = self.normalize_index(&b, fuel)?;
             if !is_data(&a) || !is_data(&b) {
-                return Err(Stop::Stuck);
+                let scrutinee = first_neutral(&a)
+                    .or_else(|| first_neutral(&b))
+                    .unwrap_or_else(|| if is_data(&a) { b } else { a });
+                return Err(fuel.stuck(scrutinee));
             }
             return Ok(answer((a == b) == (op == Op::Eq)));
         }
-        let (Some(x), Some(y)) = (number(&a), number(&b)) else {
-            return Err(Stop::Stuck);
+        let Some(x) = number(&a) else {
+            return Err(fuel.stuck(a));
+        };
+        let Some(y) = number(&b) else {
+            return Err(fuel.stuck(b));
         };
         let shown = || format!("{x} {} {y}", symbol(op));
         let exact = |n: Option<i128>| {
@@ -109,4 +115,16 @@ fn number(value: &Type) -> Option<i128> {
         },
         _ => None,
     }
+}
+
+fn first_neutral(value: &Type) -> Option<Type> {
+    let mut found = None;
+    value.contains(&mut |t| {
+        if found.is_none() && is_neutral(t) {
+            found = Some(t.clone());
+            return true;
+        }
+        false
+    });
+    found
 }

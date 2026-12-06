@@ -107,3 +107,36 @@ test("explainCode preserves compiler Markdown fences and inline code spans", asy
     globalThis.Worker = original;
   }
 });
+
+test("aborting an active hover terminates the stuck worker and dispatches queued work on a fresh worker", { timeout: 1000 }, async () => {
+  const original = globalThis.Worker;
+  globalThis.Worker = WorkerHarness as unknown as typeof Worker;
+  WorkerHarness.instances = [];
+  try {
+    const bridge = await import(new URL("../src/playground/compiler.ts?abort-active-hover", import.meta.url).href);
+    const hoverController = new AbortController();
+    const stuckHover = bridge.hover("let main = 1", 4, hoverController.signal);
+    const queuedDef = bridge.definition("let main = 1", 4);
+
+    const firstWorker = WorkerHarness.instances[0];
+    assert.ok(firstWorker);
+    assert.equal(firstWorker.messages.length, 1);
+    assert.equal(firstWorker.messages[0]!.action, "hover");
+
+    const canceled = assert.rejects(stuckHover, { name: "AbortError" });
+    hoverController.abort();
+    await canceled;
+    assert.equal(firstWorker.terminated, true);
+
+    assert.equal(WorkerHarness.instances.length, 2);
+    const freshWorker = WorkerHarness.instances[1];
+    assert.ok(freshWorker);
+    assert.equal(freshWorker.messages.length, 1);
+    assert.equal(freshWorker.messages[0]!.action, "definition");
+    const target = { kind: "local" as const, from: 4, to: 8 };
+    freshWorker.reply(freshWorker.messages[0]!.id, target);
+    assert.deepEqual(await queuedDef, target);
+  } finally {
+    globalThis.Worker = original;
+  }
+});

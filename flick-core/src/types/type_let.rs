@@ -19,7 +19,8 @@ use crate::resolve::{ItemKind, declarations, module_syntax};
 use crate::source::Span;
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
-pub(super) use eval::Stop;
+pub use eval::EvalBudget;
+pub(super) use eval::{Fuel, Stop};
 use index::Elab;
 pub(super) use obligations::{Obligations, row_call, waits};
 
@@ -27,7 +28,7 @@ pub(super) use obligations::{Obligations, row_call, waits};
 pub(super) struct State {
     /// Calls written or instantiated where they wait: once their unknowns
     /// are solved, one may reject its input, which is checked at the end.
-    pub(super) pending: Vec<(Type, Span)>,
+    pub(super) pending: Vec<(Type, Span, Option<String>)>,
 }
 
 /// The index expressions of types, which only a reduction turns into a type.
@@ -119,6 +120,9 @@ impl Checker<'_> {
             let Some(owner) = self.signature_owner(decls, &name, at) else {
                 continue;
             };
+            self.typing
+                .type_names
+                .insert((at.start, at.end), (self.env.module.clone(), name.clone()));
             let Some(kind_node) = sig.nodes().last() else {
                 continue;
             };
@@ -343,7 +347,14 @@ impl Checker<'_> {
                 None => index::reported(),
             };
             self.settle_indices(&mut cx, &mut term);
-            let body = Body { params, term };
+            let decl_at = self.signature_name_span(decl);
+            let body = Body {
+                params,
+                term,
+                at: Some([decl_at.start, decl_at.end]),
+                #[cfg(not(target_arch = "wasm32"))]
+                branches: cx.branches,
+            };
             let clean = self.diagnostics.len() == before && !cx.broken;
             // a cycle, or a recursion that may not end, keeps its calls
             if !cyclic.contains(&decl.range())

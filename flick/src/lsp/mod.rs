@@ -8,6 +8,7 @@ mod deferred;
 mod diagnostics;
 mod features;
 mod fln;
+mod hover;
 mod logging;
 mod members;
 mod proof_search;
@@ -23,7 +24,7 @@ use std::ffi::OsStr;
 use std::io::Write;
 use std::panic::{self, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
-use std::sync::mpsc;
+use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
 use flick_core::diagnostics::Diagnostic;
@@ -35,6 +36,7 @@ use crate::fln_files;
 use deferred::Deferred;
 use diagnostics::{lsp_diagnostic, publish};
 use fln::apply_changes;
+use hover::HoverQueue;
 use proof_search::Search;
 use snapshot::{BUILTIN_DIR, builtin_index, canonical, overlay};
 pub use snapshot::{Caches, Context, Snapshot, analyze};
@@ -56,7 +58,7 @@ pub struct Server {
     /// The analysis of each context since the last change of a document it
     /// reads: a request of one context does not cost the next request of
     /// another its analysis.
-    snapshots: HashMap<Context, Snapshot>,
+    snapshots: HashMap<Context, Arc<Snapshot>>,
     /// The context analyzed last, which `workspace/symbol` starts from.
     latest: Option<Context>,
     caches: Caches,
@@ -78,6 +80,7 @@ pub struct Server {
     generation: u64,
     /// The requests held until the analysis of their document is published.
     deferred: Vec<Deferred>,
+    hover: HoverQueue,
     search: Search,
 }
 
@@ -104,6 +107,7 @@ impl Server {
             pending: HashMap::new(),
             generation: 0,
             deferred: Vec::new(),
+            hover: HoverQueue::default(),
             search: Search::default(),
         }
     }
@@ -118,6 +122,7 @@ impl Server {
             self.latest = None;
             self.caches.clear();
             self.worker.clear(None);
+            self.cancel_hover(None);
             self.cancel_proof_search(None);
             self.generation += 1;
         }
@@ -208,6 +213,7 @@ impl Server {
     fn input_changed(&mut self, path: &Path) {
         // Disk changes may reach an in-flight search before an analysis has
         // found that input. Every input update invalidates older search results.
+        self.cancel_hover(None);
         self.cancel_proof_search(None);
         self.generation += 1;
         let mut dependents = Vec::new();
@@ -291,6 +297,7 @@ impl Server {
     /// Analyzes the document's context in the background and publishes the
     /// result when the worker finishes, unless a newer revision replaced it.
     fn refresh(&mut self, path: &Path) {
+        self.cancel_hover(None);
         self.cancel_proof_search(None);
         self.generation += 1;
         let generation = self.generation;
@@ -404,7 +411,7 @@ impl Server {
         }
         let context = snapshot.context.clone();
         self.latest = Some(context.clone());
-        self.snapshots.insert(context.clone(), snapshot);
+        self.snapshots.insert(context.clone(), Arc::new(snapshot));
         self.proof_state_changed();
         for m in messages {
             self.send(&m);
@@ -442,6 +449,7 @@ impl Server {
             }
         }
         self.resume();
+        self.poll_hover();
         self.poll_proof_search();
     }
 

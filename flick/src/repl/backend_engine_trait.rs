@@ -141,11 +141,11 @@ impl ReplEngine for BackendReplEngine {
     }
 
     fn kind_of(&mut self, ty: &str) -> EngineResponse {
-        let res = self.session_lock().kind_of_type(ty);
+        let res = self.session_lock().kind_report(ty);
         match res {
-            Ok(kind) => EngineResponse::Output {
+            Ok(text) => EngineResponse::Output {
                 stdout: String::new(),
-                result: Some(kind.to_string()),
+                result: Some(text),
             },
             Err(d) => self.diag_error(&d),
         }

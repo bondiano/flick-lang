@@ -506,3 +506,6 @@ let builtin_parsed = Int.parse \"36\"
         "{js}"
     );
 }
+
+#[path = "ide_type_let_tests.rs"]
+mod type_let;

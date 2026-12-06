@@ -8,17 +8,17 @@
 use std::sync::Arc;
 
 use crate::diagnostics::codes;
-use crate::iface::Namespace;
 use crate::source::Span;
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
 use crate::syntax::literal;
 use crate::types::Checker;
 use crate::types::convert::{Free, TyVar};
-use crate::types::env::{Form, Found};
 use crate::types::kinds::Kind;
-use crate::types::lang::{self, Lang};
-use crate::types::ty::{Builtin, Ctor, Lam, Lit, Pat, Term, Type};
+use crate::types::ty::{Lam, Lit, Pat, Term, Type};
+
+#[path = "index_names.rs"]
+mod names;
 
 /// What checking one declaration's expressions keeps.
 #[derive(Default)]
@@ -44,11 +44,14 @@ pub(super) struct Elab {
     /// closure keeps in its environment, where substitution and the region
     /// checks see them.
     pub(super) outer: Vec<Type>,
+    /// Pre-order branch/arm byte spans `[start, end]` of `IfType` and `MatchType`.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) branches: Vec<[u32; 2]>,
 }
 
 impl Elab {
     /// The de Bruijn index of the local at `position`.
-    fn index_of(&self, position: usize) -> u32 {
+    pub(self) fn index_of(&self, position: usize) -> u32 {
         u32::try_from(self.locals.len() - 1 - position).expect("few locals")
     }
 }
@@ -104,6 +107,16 @@ impl Checker<'_> {
             }
             K::FunType => self.index_fun(&children, expected, node, cx),
             K::IfType => {
+                #[cfg(not(target_arch = "wasm32"))]
+                {
+                    let branch_span = |b: Option<&&Node>| {
+                        b.map_or([node.range().0, node.range().1], |n| {
+                            [n.range().0, n.range().1]
+                        })
+                    };
+                    cx.branches.push(branch_span(children.get(1)));
+                    cx.branches.push(branch_span(children.get(2)));
+                }
                 let truth = self.truth(node);
                 let condition = self.index(children[0], &truth, cx);
                 let mut branches = children[1..].iter().map(|b| self.index(b, expected, cx));
@@ -175,7 +188,11 @@ impl Checker<'_> {
         let mut bound: Vec<(Pat, Term)> = Vec::new();
         for item in lets {
             if item.kind != K::TypeLet {
+                #[cfg(not(target_arch = "wasm32"))]
+                let bmark = cx.branches.len();
                 self.infer_index(item, cx);
+                #[cfg(not(target_arch = "wasm32"))]
+                cx.branches.truncate(bmark);
                 continue;
             }
             let parts: Vec<&Node> = item.nodes().collect();
@@ -263,12 +280,16 @@ impl Checker<'_> {
         let Some((head, args)) = children.split_first() else {
             return reported();
         };
+        #[cfg(not(target_arch = "wasm32"))]
+        let bmark = cx.branches.len();
         let (mut term, mut kind) = self.infer_index(head, cx);
         for arg in args {
             let (from, to) = match self.kinds.resolve(&kind) {
                 Kind::Arrow(from, to) | Kind::Fun(from, to) => (*from, *to),
                 Kind::Meta(_) => self.arrow_of(&kind, head),
                 other => {
+                    #[cfg(not(target_arch = "wasm32"))]
+                    cx.branches.truncate(bmark);
                     let text = self.text_of(head);
                     self.error(
                         codes::T002,
@@ -286,141 +307,6 @@ impl Checker<'_> {
         term
     }
 
-    /// A name in an expression and its kind: a bound name, a variable of the
-    /// signature around it, or a type-level name in scope; a term is an
-    /// error of its phase.
-    fn index_name(&mut self, node: &Node, cx: &mut Elab) -> Option<(Term, Kind)> {
-        let lowercase = node
-            .child_tokens()
-            .last()
-            .is_some_and(|t| t.kind == K::Ident);
-        if !lowercase {
-            let (ctor, kind) = self.index_con(node)?;
-            return Some((con_term(ctor), kind));
-        }
-        let name = node.child_tokens().last()?.text(self.text).to_owned();
-        if let Some(position) = cx.locals.iter().rposition(|(n, _)| *n == name) {
-            return Some((
-                Term::Var(cx.index_of(position)),
-                cx.locals[position].1.clone(),
-            ));
-        }
-        if let Some(var) = self.cx.tyvars.iter().rev().find(|v| v.name == name) {
-            return Some((Term::Ty(var.ty.clone(), Vec::new()), var.kind.clone()));
-        }
-        if let Some(free) = cx.free {
-            // a variable the type brings in here is bound outside the expression
-            let (ty, kind) = self.type_name(node, free)?;
-            cx.locals.insert(0, (name, kind.clone()));
-            cx.outer.insert(0, ty);
-            return Some((Term::Var(cx.index_of(0)), kind));
-        }
-        let span = self.span(node);
-        if cx.terms.contains(&name)
-            || !matches!(self.env.find(Namespace::Value, &name), Found::Missing)
-        {
-            self.error(
-                codes::T095,
-                span,
-                format!(
-                    "`{name}` is a term, and a type-level expression uses only type-level names: a type-level function is declared with `type let` and capitalized"
-                ),
-            );
-        } else {
-            self.error(
-                codes::T001,
-                span,
-                format!(
-                    "unknown type-level variable `{name}`: bind it as a parameter or with `let`"
-                ),
-            );
-        }
-        None
-    }
-
-    /// A capitalized type-level name: its identity as a constructor and
-    /// its kind, fresh for each use of a declaration that quantifies.
-    pub(super) fn index_con(&mut self, node: &Node) -> Option<(Ctor, Kind)> {
-        let path: Vec<String> = node
-            .child_tokens()
-            .filter(|t| matches!(t.kind, K::Con | K::Ident))
-            .map(|t| t.text(self.text).to_owned())
-            .collect();
-        let (name, qualifier) = path.split_last()?;
-        if qualifier.is_empty() && matches!(self.env.find(Namespace::Type, name), Found::Missing) {
-            match name.as_str() {
-                "Succ" => return Some((Ctor::Succ, Kind::arrow(Kind::Nat, Kind::Nat))),
-                "Cons" => {
-                    let element = self.kinds.fresh();
-                    let list = Kind::List(Box::new(element.clone()));
-                    return Some((
-                        Ctor::Cons,
-                        Kind::arrow(element, Kind::arrow(list.clone(), list)),
-                    ));
-                }
-                _ => {}
-            }
-            if !matches!(self.env.find(Namespace::Constructor, name), Found::Missing) {
-                self.error(
-                    codes::T095,
-                    self.span(node),
-                    format!(
-                        "`{name}` is a constructor of a term type: a type-level expression builds indices of a `kind` and types"
-                    ),
-                );
-                return None;
-            }
-        }
-        let (module, def) = self.find_type(node, &qualifier.join("."), name)?;
-        self.typing.type_names.insert(
-            (node.range().0, node.range().1),
-            (module.clone(), name.clone()),
-        );
-        let member = Ctor::Member {
-            module: module.clone(),
-            name: name.clone(),
-        };
-        let (ctor, kind) = match def.form {
-            Form::Kind {
-                member: Some(kind), ..
-            } => (member, kind),
-            Form::Kind { .. } => {
-                self.error(
-                    codes::T002,
-                    self.span(node),
-                    format!("`{name}` is a kind, and a type-level expression uses its members"),
-                );
-                return None;
-            }
-            Form::KindMember if lang::is(Lang::RowNil, &module, name) => (Ctor::Nil, def.kind),
-            Form::KindMember if lang::is(Lang::RowCons, &module, name) => (Ctor::Cons, def.kind),
-            Form::KindMember => (member, def.kind),
-            Form::TypeLet { .. } => (
-                Ctor::Let {
-                    module: module.clone(),
-                    name: name.clone(),
-                },
-                def.kind,
-            ),
-            // an operation of the core library is a function
-            _ if lang::table().row_operation(&module, name).is_some() => (
-                Ctor::Type {
-                    module: module.clone(),
-                    name: name.clone(),
-                },
-                def.kind.as_functions(),
-            ),
-            _ => (
-                Ctor::Type {
-                    module: module.clone(),
-                    name: name.clone(),
-                },
-                def.kind,
-            ),
-        };
-        Some((ctor, self.kinds.instantiate(&kind)))
-    }
-
     /// `match t with | p -> body …`: every arm's pattern has the kind of
     /// `t`, and together they cover it.
     fn index_match(
@@ -433,6 +319,10 @@ impl Checker<'_> {
         let Some((scrutinee, arms)) = children.split_first() else {
             return reported();
         };
+        #[cfg(not(target_arch = "wasm32"))]
+        for arm in arms {
+            cx.branches.push([arm.range().0, arm.range().1]);
+        }
         let (subject, kind) = self.infer_index(scrutinee, cx);
         let mut rows: Vec<Pat> = Vec::new();
         let mut terms = Vec::new();
@@ -459,24 +349,5 @@ impl Checker<'_> {
             );
         }
         Term::Match(Arc::new(subject), terms)
-    }
-}
-
-/// The term a type-level constructor or name stands for.
-fn con_term(ctor: Ctor) -> Term {
-    match ctor {
-        Ctor::Succ => Term::Builtin(Builtin::Succ),
-        Ctor::Cons => Term::Builtin(Builtin::Cons),
-        Ctor::Nil => Term::List(Vec::new()),
-        Ctor::Let { module, name } => Term::Let { module, name },
-        Ctor::Type { module, name }
-            if let Some(op) = lang::table().row_operation(&module, &name) =>
-        {
-            Term::Builtin(Builtin::Row(op))
-        }
-        Ctor::Member { module, name } | Ctor::Type { module, name } => {
-            Term::Ty(Type::con(&module, &name), Vec::new())
-        }
-        _ => reported(),
     }
 }

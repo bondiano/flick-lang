@@ -3,13 +3,90 @@
 
 use std::mem;
 
-use super::eval::{self, Fuel, Stop};
-use crate::diagnostics::{Code, Diagnostic, codes};
+use super::eval::{self, DiagTrace, EvalBudget, Fuel, Stop};
+use crate::diagnostics::{Diagnostic, codes};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::source::FileId;
+use crate::source::Span;
 use crate::syntax::cst::Node;
 use crate::types::Checker;
 use crate::types::ty::Type;
 
 impl Checker<'_> {
+    #[cfg(not(target_arch = "wasm32"))]
+    fn defining_file(&self, module: &str) -> Option<FileId> {
+        if module == self.env.module {
+            Some(self.file)
+        } else {
+            self.module_file.and_then(|lookup| lookup(module))
+        }
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    #[allow(clippy::unused_self)]
+    pub(in crate::types) fn with_reduction_provenance(
+        &self,
+        diag: Diagnostic,
+        _trace: Option<&DiagTrace>,
+        _written_text: Option<&str>,
+    ) -> Diagnostic {
+        diag
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[cold]
+    #[inline(never)]
+    pub(in crate::types) fn with_reduction_provenance(
+        &self,
+        mut diag: Diagnostic,
+        trace: Option<&DiagTrace>,
+        written_text: Option<&str>,
+    ) -> Diagnostic {
+        let Some(trace) = trace else {
+            return diag;
+        };
+        let site = diag.span;
+        if let Some((module, name, at, call_app)) = &trace.call {
+            let shown_call = self.show_written(call_app);
+            let suffix = if written_text != Some(shown_call.as_str())
+                && !diag.message.contains(&format!("`{shown_call}`"))
+            {
+                format!(" (while reducing `{shown_call}`)")
+            } else {
+                String::new()
+            };
+            if let (Some(file), Some([s, e])) = (self.defining_file(module), at) {
+                let span = Span::new(file, *s, *e);
+                if site != Some(span) {
+                    diag = diag.with_related(span, format!("defined in `{name}`{suffix}"));
+                }
+            } else if let Some(site) = site
+                && !module.is_empty()
+            {
+                diag = diag.with_related(site, format!("defined in `{module}.{name}`{suffix}"));
+            }
+        }
+        if let (Some(site), Some(app)) = (site, &trace.application) {
+            let shown_app = self.show_written(app);
+            let same_as_call = trace
+                .call
+                .as_ref()
+                .is_some_and(|(_, _, _, c)| self.show_written(c) == shown_app);
+            if !same_as_call
+                && written_text != Some(shown_app.as_str())
+                && !diag.message.contains(&format!("`{shown_app}`"))
+            {
+                diag = diag.with_related(site, format!("while reducing `{shown_app}`"));
+            }
+        }
+        for b in &trace.branches {
+            if let Some(file) = self.defining_file(&b.module) {
+                diag = diag.with_related(Span::new(file, b.span[0], b.span[1]), b.label);
+            }
+        }
+        diag
+    }
+
     /// Prefer the underlying reduction error when comparing computed types:
     /// a domain error is `T096`, a limit or the budget `T100`; a call that
     /// waits is no error of its own.
@@ -17,23 +94,39 @@ impl Checker<'_> {
         &self,
         left: &Type,
         right: &Type,
-    ) -> Option<(Code, String)> {
+        span: Span,
+    ) -> Option<Diagnostic> {
         [left, right]
             .into_iter()
             .filter(|ty| self.is_type_computation(ty))
-            .find_map(|ty| match self.checked_index_head(ty).err()? {
-                Stop::Domain(why) => Some((codes::T096, why)),
-                Stop::Limit(why) => Some((codes::T100, why)),
-                Stop::Budget => Some((codes::T100, self.reduction_over_budget(ty))),
-                Stop::Stuck => None,
+            .find_map(|ty| {
+                let head = self
+                    .borrowed_head_observing(ty, false, &mut |_, _| true)
+                    .into_owned();
+                let mut fuel = Fuel::traced(EvalBudget::COMPILE);
+                let (code, message) = match self.normalize_index(&head, &mut fuel).err()? {
+                    Stop::Domain(why) => (codes::T096, why),
+                    Stop::Limit(why) => (codes::T100, why),
+                    Stop::Budget => (codes::T100, self.reduction_over_budget(ty, None)),
+                    Stop::Stuck | Stop::Cancelled => return None,
+                };
+                Some(self.with_reduction_provenance(
+                    Diagnostic::error(code, message, span),
+                    fuel.diag_ref(),
+                    None,
+                ))
             })
     }
 
     /// The message of a reduction of `ty` past its budget.
-    pub(in crate::types) fn reduction_over_budget(&self, ty: &Type) -> String {
+    pub(in crate::types) fn reduction_over_budget(
+        &self,
+        ty: &Type,
+        written: Option<&str>,
+    ) -> String {
+        let shown = written.map_or_else(|| self.show_written(ty), ToOwned::to_owned);
         format!(
-            "reducing `{}` takes more than {} steps, or nests too deeply: compute less, or in a tail call",
-            self.show(ty),
+            "reducing `{shown}` takes more than {} steps, or nests too deeply: compute less, or in a tail call",
             eval::STEPS
         )
     }
@@ -41,23 +134,29 @@ impl Checker<'_> {
     /// Reduces once more each call that waited where it was written or
     /// instantiated: one that rejects its input now is reported there.
     pub(in crate::types) fn check_pending_indices(&mut self) {
-        let mut errors = Vec::new();
-        for (ty, span) in mem::take(&mut self.indices.pending) {
-            let found = match self.index_normal(&self.zonk(&ty)) {
+        for (ty, span, written) in mem::take(&mut self.indices.pending) {
+            let zonked = self.zonk(&ty);
+            let mut fuel = Fuel::traced(EvalBudget::COMPILE);
+            let (code, message) = match self.normalize_index(&zonked, &mut fuel) {
                 Err(Stop::Domain(why)) => (codes::T096, why),
                 Err(Stop::Limit(why)) => (codes::T100, why),
-                Err(Stop::Budget) => (codes::T100, self.reduction_over_budget(&ty)),
+                Err(Stop::Budget) => (
+                    codes::T100,
+                    self.reduction_over_budget(&zonked, written.as_deref()),
+                ),
                 _ => continue,
             };
-            if !errors.contains(&(span, found.clone())) {
-                errors.push((span, found));
-            }
-        }
-        for (span, (code, message)) in errors {
-            let known =
-                |d: &Diagnostic| d.code == code && d.span == Some(span) && d.message == message;
-            if !self.diagnostics.iter().any(known) {
-                self.error(code, span, message);
+            if !self
+                .diagnostics
+                .iter()
+                .any(|d| d.code == code && d.span == Some(span) && d.message == message)
+            {
+                let diag = self.with_reduction_provenance(
+                    Diagnostic::error(code, message, span),
+                    fuel.diag_ref(),
+                    written.as_deref(),
+                );
+                self.diagnostic(diag);
             }
         }
     }
@@ -70,29 +169,50 @@ impl Checker<'_> {
         match self.normalize_index(ty, &mut fuel) {
             Ok(normal) => normal,
             Err(Stop::Stuck) => ty.clone(),
-            Err(stop) => self.reduction_stopped(stop, node),
+            #[cfg(target_arch = "wasm32")]
+            Err(stop) => self.reduction_stopped_with(stop, None, node),
+            #[cfg(not(target_arch = "wasm32"))]
+            Err(_) => {
+                let mut traced = Fuel::traced(EvalBudget::COMPILE);
+                let stop = self
+                    .normalize_index(ty, &mut traced)
+                    .err()
+                    .unwrap_or(Stop::Budget);
+                self.reduction_stopped_with(stop, traced.diag.as_deref(), node)
+            }
         }
     }
 
     /// Reports why the computation written at `node` stops short of a value.
     pub(in crate::types) fn reduction_stopped(&mut self, stop: Stop, node: &Node) -> Type {
+        self.reduction_stopped_with(stop, None, node)
+    }
+
+    fn reduction_stopped_with(
+        &mut self,
+        stop: Stop,
+        trace: Option<&DiagTrace>,
+        node: &Node,
+    ) -> Type {
         let text = self.text_of(node);
-        match stop {
-            Stop::Domain(why) => {
-                self.error(codes::T096, self.span(node), format!("`{text}` does not reduce: {why}"));
-            }
-            Stop::Limit(why) => {
-                self.error(codes::T100, self.span(node), format!("reducing `{text}` stops: {why}"));
-            }
-            _ => self.error(
+        let span = self.span(node);
+        let (code, message) = match stop {
+            Stop::Domain(why) => (codes::T096, format!("`{text}` does not reduce: {why}")),
+            Stop::Limit(why) => (codes::T100, format!("reducing `{text}` stops: {why}")),
+            _ => (
                 codes::T100,
-                self.span(node),
                 format!(
                     "reducing `{text}` takes more than {} steps, or nests too deeply: compute less, or in a tail call",
                     eval::STEPS
                 ),
             ),
-        }
+        };
+        let diag = self.with_reduction_provenance(
+            Diagnostic::error(code, message, span),
+            trace,
+            Some(&text),
+        );
+        self.diagnostic(diag);
         Type::Error
     }
 }

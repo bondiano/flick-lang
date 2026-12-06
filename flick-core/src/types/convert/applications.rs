@@ -92,8 +92,10 @@ impl Checker<'_> {
         if (call || computed_alias) && self.let_args == 0 {
             // a call that waits here may reject what its unknowns become
             let span = self.span(node);
+            let written = (is_call(&ty) || computed_alias).then(|| self.text_of(node));
             outer_calls(&ty, &mut |part| {
-                self.indices.pending.push((part.clone(), span));
+                let text = written.clone().filter(|_| part == &ty);
+                self.indices.pending.push((part.clone(), span, text));
             });
         }
         if first_class_module {

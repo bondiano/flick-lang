@@ -8,6 +8,7 @@ use std::hash::{Hash, Hasher};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process;
+use std::sync::Arc;
 
 use flick_core::diagnostics::Edit;
 use flick_core::ide::{CompletionKind, Ide, Location, TOKEN_TYPES, Target};
@@ -63,7 +64,7 @@ impl Server {
     }
 
     /// The path and current text of the request's document.
-    fn document(&self, params: &Value) -> Result<(PathBuf, String), (i64, String)> {
+    pub(super) fn document(&self, params: &Value) -> Result<(PathBuf, String), (i64, String)> {
         let uri = params["textDocument"]["uri"].as_str().unwrap_or("");
         let path =
             protocol::path_of(uri).ok_or((INVALID_PARAMS, format!("not a file: `{uri}`")))?;
@@ -83,10 +84,16 @@ impl Server {
             let mut snapshot = analyze(&self.docs, path, &mut self.caches);
             snapshot.drop_compilation();
             snapshot.generation = self.generation;
-            self.snapshots.insert(context.clone(), snapshot);
+            self.snapshots.insert(context.clone(), Arc::new(snapshot));
         }
         self.latest = Some(context.clone());
         &self.snapshots[&context]
+    }
+
+    pub(super) fn snapshot_arc_for(&mut self, path: &Path) -> Arc<Snapshot> {
+        let _ = self.snapshot_for(path);
+        let context = Context::of(&self.docs, path);
+        Arc::clone(&self.snapshots[&context])
     }
 
     fn at_position(&mut self, method: &str, params: &Value) -> Reply {
@@ -131,8 +138,11 @@ impl Server {
         let ide = ide(snapshot);
         match method {
             "textDocument/hover" => {
+                let budget = super::hover::hover_budget(params);
                 Ok(ide
-                    .hover(file, offset)
+                    .hover_with_options(file, offset, budget, None)
+                    .ok()
+                    .flatten()
                     .map_or(Value::Null, |(markdown, (s, e))| {
                         json!({
                             "contents": { "kind": "markdown", "value": markdown },

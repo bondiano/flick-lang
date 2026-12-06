@@ -78,6 +78,8 @@ struct NumLiteral {
 
 struct Checker<'a> {
     static_witnesses: &'a [Interface],
+    #[cfg(not(target_arch = "wasm32"))]
+    module_file: Option<ModuleFileLookup<'a>>,
     file: FileId,
     text: &'a str,
     /// Where generated code starts in `text`.

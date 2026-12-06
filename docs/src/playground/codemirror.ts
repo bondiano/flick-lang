@@ -3,9 +3,9 @@ import { autocompletion, completionKeymap, type CompletionContext, type Completi
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
 import { type Diagnostic as Mark, lintKeymap, setDiagnostics } from "@codemirror/lint";
 import { Annotation, EditorState, RangeSetBuilder } from "@codemirror/state";
-import { Decoration, type DecorationSet, EditorView, hoverTooltip, keymap, lineNumbers, ViewPlugin, type ViewUpdate } from "@codemirror/view";
+import { Decoration, type DecorationSet, EditorView, hoverTooltip, keymap, lineNumbers, type PluginValue, ViewPlugin, type ViewUpdate } from "@codemirror/view";
 
-import { complete, hover } from "./compiler.ts";
+import { complete, definition, hover } from "./compiler.ts";
 import { ide } from "./ide.ts";
 import type { Diagnostic } from "./compiler.worker.ts";
 import { highlight } from "./highlight.ts";
@@ -49,11 +49,154 @@ class Colors {
 
 const colors = ViewPlugin.fromClass(Colors, { decorations: (plugin) => plugin.decorations });
 
+interface HoverSession {
+  generation: number;
+  controller?: AbortController;
+  coords?: { readonly x: number; readonly y: number };
+}
+
+const hoverSessions = new WeakMap<EditorView, HoverSession>();
+const getHoverSession = (view: EditorView): HoverSession => {
+  let state = hoverSessions.get(view);
+  if (state === undefined) {
+    state = { generation: 0 };
+    hoverSessions.set(view, state);
+  }
+  return state;
+};
+
+const abortHover = (view: EditorView): void => {
+  const state = hoverSessions.get(view);
+  if (state === undefined) return;
+  state.generation++;
+  if (state.controller !== undefined) {
+    state.controller.abort();
+    state.controller = undefined;
+  }
+  state.coords = undefined;
+};
+
+const showBuiltinDefinition = (view: EditorView, at: number, markdown: string): void => {
+  document.querySelector(".fp-ide-definition")?.remove();
+  const box = document.createElement("div");
+  box.className = "fp-ide-definition";
+  Object.assign(box.style, {
+    position: "fixed",
+    zIndex: "100",
+    maxWidth: "36rem",
+    maxHeight: "20rem",
+    overflow: "auto",
+    padding: "0.5em 0.75em",
+    border: "1px solid #8886",
+    borderRadius: "4px",
+    background: "var(--sl-color-bg, #fff)",
+    boxShadow: "0 4px 12px #0003",
+  } satisfies Partial<CSSStyleDeclaration>);
+  box.append(renderMarkdown(markdown, view.dom.ownerDocument));
+  const where = view.coordsAtPos(at);
+  box.style.left = `${(where?.left ?? 8).toString()}px`;
+  box.style.top = `${((where?.bottom ?? 8) + 4).toString()}px`;
+  document.body.append(box);
+  const close = (event: Event): void => {
+    if (event instanceof MouseEvent && box.contains(event.target as Node)) return;
+    if (event instanceof KeyboardEvent && event.key !== "Escape") return;
+    box.remove();
+    window.removeEventListener("pointerdown", close);
+    window.removeEventListener("keydown", close);
+  };
+  window.addEventListener("pointerdown", close);
+  window.addEventListener("keydown", close);
+};
+
+let definitionGeneration = 0;
+let definitionController: AbortController | undefined;
+
+const goToDefinition = async (view: EditorView, at: number): Promise<void> => {
+  definitionController?.abort();
+  const controller = new AbortController();
+  definitionController = controller;
+  const generation = ++definitionGeneration;
+  const source = view.state.doc.toString();
+  const target = await definition(source, at, controller.signal).catch(() => null);
+  if (definitionController === controller) definitionController = undefined;
+  if (controller.signal.aborted || generation !== definitionGeneration || target === null || view.state.doc.toString() !== source) {
+    return;
+  }
+  document.querySelector(".fp-ide-definition")?.remove();
+  if (target.kind === "local") {
+    const length = view.state.doc.length;
+    const from = Math.max(0, Math.min(target.from, length));
+    const to = Math.max(from, Math.min(target.to, length));
+    view.dispatch({
+      selection: { anchor: from, head: to },
+      scrollIntoView: true,
+    });
+    view.focus();
+  } else {
+    showBuiltinDefinition(view, at, target.preview);
+  }
+};
+
+class HoverLifecycle implements PluginValue {
+  private readonly onLeave: () => void;
+  private readonly onMove: (event: MouseEvent) => void;
+  private readonly onKeyDown: (event: KeyboardEvent) => void;
+
+  constructor(private readonly view: EditorView) {
+    this.onLeave = () => abortHover(view);
+    this.onMove = (event: MouseEvent) => {
+      const state = hoverSessions.get(view);
+      if (state?.controller === undefined) return;
+      if (state.coords === undefined) {
+        state.coords = { x: event.clientX, y: event.clientY };
+        return;
+      }
+      if (Math.hypot(event.clientX - state.coords.x, event.clientY - state.coords.y) > 12) {
+        abortHover(view);
+      }
+    };
+    this.onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") abortHover(view);
+    };
+    view.dom.addEventListener("mouseleave", this.onLeave);
+    window.addEventListener("mousemove", this.onMove);
+    window.addEventListener("keydown", this.onKeyDown);
+  }
+
+  update(update: ViewUpdate): void {
+    if (update.docChanged || update.selectionSet) {
+      abortHover(this.view);
+    }
+  }
+
+  destroy(): void {
+    abortHover(this.view);
+    definitionController?.abort();
+    document.querySelector(".fp-ide-definition")?.remove();
+    this.view.dom.removeEventListener("mouseleave", this.onLeave);
+    window.removeEventListener("mousemove", this.onMove);
+    window.removeEventListener("keydown", this.onKeyDown);
+  }
+}
+
+const hoverLifecycle = ViewPlugin.fromClass(HoverLifecycle);
+
 /** The type under the pointer, as the language server shows it. */
 const types = hoverTooltip(async (view, at) => {
+  const state = getHoverSession(view);
+  state.controller?.abort();
+  const controller = new AbortController();
+  const generation = ++state.generation;
+  state.controller = controller;
+  const coords = view.coordsAtPos(at);
+  state.coords = coords !== null ? { x: coords.left, y: coords.top } : undefined;
   const source = view.state.doc.toString();
-  const shown = await hover(source, at).catch(() => null);
-  if (shown === null || view.state.doc.toString() !== source) return null;
+  const maxSteps = (globalThis as { __FLICK_HOVER_MAX_STEPS__?: number }).__FLICK_HOVER_MAX_STEPS__;
+  const shown = await hover(source, at, controller.signal, maxSteps).catch(() => null);
+  if (state.controller === controller) state.controller = undefined;
+  if (controller.signal.aborted || generation !== state.generation || shown === null || view.state.doc.toString() !== source) {
+    return null;
+  }
   return {
     pos: shown.from,
     end: shown.to,
@@ -113,11 +256,39 @@ export const create = (parent: HTMLElement, text: string, label: string, describ
         lineNumbers(),
         history(),
         colors,
+        hoverLifecycle,
         types,
         ide(),
         autocompletion({ override: [completions] }),
-        // Ctrl+Enter checks an exercise's answer, or runs the program; Flick owns both buttons
-        keymap.of([{ key: "Mod-Enter", run: pressCheckOrRun }, ...completionKeymap, ...lintKeymap, ...defaultKeymap, ...historyKeymap, indentWithTab]),
+        EditorView.domEventHandlers({
+          mousedown: (event, view) => {
+            if ((event.metaKey || event.ctrlKey) && event.button === 0) {
+              const pos = view.posAtCoords({ x: event.clientX, y: event.clientY });
+              if (pos !== null) {
+                event.preventDefault();
+                void goToDefinition(view, pos);
+                return true;
+              }
+            }
+            return false;
+          },
+        }),
+        // Ctrl+Enter checks an exercise's answer, or runs the program; F12 jumps to definition
+        keymap.of([
+          { key: "Mod-Enter", run: pressCheckOrRun },
+          {
+            key: "F12",
+            run: (view) => {
+              void goToDefinition(view, view.state.selection.main.head);
+              return true;
+            },
+          },
+          ...completionKeymap,
+          ...lintKeymap,
+          ...defaultKeymap,
+          ...historyKeymap,
+          indentWithTab,
+        ]),
         EditorView.contentAttributes.of({
           "aria-label": label,
           "aria-describedby": describedBy,

@@ -6,6 +6,9 @@
 //! up to the names their binders had.
 
 use std::fmt;
+use std::hash::{Hash, Hasher};
+#[cfg(not(target_arch = "wasm32"))]
+use std::ptr;
 use std::sync::Arc;
 
 use flick_ir::Lang;
@@ -244,8 +247,85 @@ impl Index {
 
 /// The checked body of a `type let`: a pattern for each parameter, then
 /// the expression, its names the parameters' bindings.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone)]
 pub struct Body {
     pub params: Vec<Pat>,
     pub term: Term,
+    /// Byte span `[start, end]` of the `type let` name in its defining file.
+    pub at: Option<[u32; 2]>,
+    /// Pre-order branch/arm byte spans `[start, end]` of `If` and `Match` nodes in `term`.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub branches: Vec<[u32; 2]>,
+}
+
+impl PartialEq for Body {
+    fn eq(&self, other: &Self) -> bool {
+        self.params == other.params && self.term == other.term
+    }
+}
+
+impl Eq for Body {}
+
+impl Hash for Body {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.params.hash(state);
+        self.term.hash(state);
+    }
+}
+
+impl Body {
+    /// Clears source spans so interface fingerprints ignore formatting edits.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn strip_spans(&mut self) {
+        self.at = None;
+        self.branches.clear();
+    }
+
+    /// Finds the byte span of the `index`-th branch/arm of `target` inside `self.term`.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[must_use]
+    pub fn branch_span(&self, target: &Term, index: usize) -> Option<[u32; 2]> {
+        fn walk(
+            node: &Term,
+            cursor: &mut usize,
+            branches: &[[u32; 2]],
+            target: &Term,
+            index: usize,
+        ) -> Option<[u32; 2]> {
+            let here = *cursor;
+            let count = match node {
+                Term::If(..) => 2,
+                Term::Match(_, arms) => arms.len(),
+                _ => 0,
+            };
+            *cursor += count;
+            if count > 0 && (ptr::eq(node, target) || node == target) {
+                return branches.get(here + index).copied();
+            }
+            match node {
+                Term::List(items) | Term::Tuple(items) => items
+                    .iter()
+                    .find_map(|t| walk(t, cursor, branches, target, index)),
+                Term::Lam(lam) => walk(&lam.body, cursor, branches, target, index),
+                Term::App(f, a) | Term::Local(_, f, a) | Term::Op(_, f, a, _) => {
+                    walk(f, cursor, branches, target, index)
+                        .or_else(|| walk(a, cursor, branches, target, index))
+                }
+                Term::If(c, y, n) => walk(c, cursor, branches, target, index)
+                    .or_else(|| walk(y, cursor, branches, target, index))
+                    .or_else(|| walk(n, cursor, branches, target, index)),
+                Term::Match(s, arms) => walk(s, cursor, branches, target, index).or_else(|| {
+                    arms.iter()
+                        .find_map(|(_, b)| walk(b, cursor, branches, target, index))
+                }),
+                Term::Var(_)
+                | Term::Let { .. }
+                | Term::Builtin(_)
+                | Term::Ty(..)
+                | Term::Lit(_) => None,
+            }
+        }
+        let mut cursor = 0;
+        walk(&self.term, &mut cursor, &self.branches, target, index)
+    }
 }

@@ -33,6 +33,7 @@ pub use actions::Action;
 pub use complete::{Completion, CompletionKind};
 pub use highlights::{Highlight, HighlightKind};
 pub use hints::Help;
+pub use hover::HoverCancelled;
 pub use placeholders::{Decision, Spot, Substituted, fresh_prefix, substitute};
 pub use proofs::ProofView;
 pub use symbols::Outline;
@@ -124,6 +125,10 @@ impl<'a> Ide<'a> {
     pub fn interface(&self, module: &str) -> Option<&'a Interface> {
         if let Some(m) = self.analysis.module(module) {
             return Some(&m.interface);
+        }
+        #[cfg(feature = "native-project")]
+        if let Some((iface, _)) = self.analysis.packages.get(module) {
+            return Some(iface);
         }
         types::builtins().iter().find(|i| i.module == module)
     }
@@ -385,6 +390,17 @@ impl<'a> Ide<'a> {
                 },
                 at,
             )),
+            K::NameType if token.kind == K::Ident => {
+                let binder = locals::binder(&m.tree, token.start, name, text)?;
+                Some((
+                    Symbol::Local {
+                        file,
+                        binder,
+                        name: name.to_owned(),
+                    },
+                    at,
+                ))
+            }
             K::ExposeItem => {
                 let namespace = if token.kind == K::Con {
                     Namespace::Type

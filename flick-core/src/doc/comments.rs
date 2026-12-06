@@ -314,7 +314,9 @@ fn declared(line: &str) -> Option<String> {
     if !words.first().is_some_and(|f| skip.contains(f)) {
         return None;
     }
-    let name = words.iter().find(|w| !skip.contains(w))?;
+    let name = words
+        .iter()
+        .find(|w| !skip.contains(w) && **w != "let" && **w != "rec")?;
     Some(
         name.trim_end_matches(|c: char| !c.is_alphanumeric() && c != '_')
             .to_owned(),

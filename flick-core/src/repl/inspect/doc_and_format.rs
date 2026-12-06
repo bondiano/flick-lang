@@ -84,7 +84,7 @@ impl Session {
                 operation,
                 effect,
             } => {
-                let header = Self::format_operation_info(display_name, service, operation, *effect);
+                let header = self.format_operation_info(display_name, service, operation, *effect);
                 let markdown = self
                     .lookup_member_doc(
                         &service.defining_module,
@@ -166,7 +166,7 @@ impl Session {
         None
     }
 
-    fn module_source_text(&self, module: &str) -> Option<&str> {
+    pub(super) fn module_source_text(&self, module: &str) -> Option<&str> {
         if let Some(n) = phrase_number_of(module) {
             let path = self.repl_module_path(&format!("Repl.P{n}"));
             if let Some(text) = self.files.get(&path) {
@@ -278,21 +278,55 @@ impl Session {
         }
         set.into_iter().collect()
     }
-}
-
-pub(super) fn format_location(matched: &ExportMatch) -> String {
-    if let Some(n) = matched.phrase_number {
-        return format!("<repl:{n}>");
-    }
-    let module = &matched.defining_module;
-    let path = builtin_source_path(module);
-    let line = matched
-        .export
-        .at
-        .and_then(|[start, _]| builtin_line_number(module, start));
-    match line {
-        Some(line) => format!("{path}:{line}"),
-        None => path,
+    pub(super) fn format_location(&self, matched: &ExportMatch) -> String {
+        if let Some(n) = matched.phrase_number {
+            return format!("<repl:{n}>");
+        }
+        let module = &matched.defining_module;
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(loaded) = self.loaded_modules.get(module) {
+            if loaded.attached {
+                return module.clone();
+            }
+            let path = self.external_host.as_ref().map_or_else(
+                || loaded.path.display().to_string(),
+                |host| host.display(&loaded.path),
+            );
+            let span_start = matched
+                .export
+                .at
+                .or_else(|| {
+                    loaded
+                        .declarations
+                        .find(matched.export.entity.namespace, &matched.export.entity.name)
+                        .and_then(|e| e.at)
+                })
+                .map(|[start, _]| start);
+            return match span_start {
+                Some(start) => {
+                    let line = self.sources.get(loaded.file).line_col(start).0 as usize + 1;
+                    format!("{path}:{line}")
+                }
+                None => path,
+            };
+        }
+        if let Some((iface, _)) = self
+            .extra_interfaces
+            .iter()
+            .find(|(i, _)| i.module == *module)
+            && let Some(source) = &iface.source
+        {
+            return source.clone();
+        }
+        let path = builtin_source_path(module);
+        let line = matched
+            .export
+            .at
+            .and_then(|[start, _]| builtin_line_number(module, start));
+        match line {
+            Some(line) => format!("{path}:{line}"),
+            None => path,
+        }
     }
 }
 

@@ -5,9 +5,13 @@
 //! the data and dictionary ABI, summaries of values and fingerprints.
 
 use std::collections::BTreeMap;
+#[cfg(not(target_arch = "wasm32"))]
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
+#[cfg(not(target_arch = "wasm32"))]
+use crate::types::Form;
 pub use crate::types::Variance;
 use crate::types::{EnumLit, Instance, ModuleSignature, Type, TypeDef};
 
@@ -18,7 +22,7 @@ pub use template::{
 };
 
 /// Bumped for schema changes or incompatible embedded-IR execution contracts.
-pub const IFACE_VERSION: u32 = 45;
+pub const IFACE_VERSION: u32 = 46;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -375,6 +379,20 @@ pub fn fingerprint(interface: &Interface) -> Result<String, String> {
     bare.local_schemes.clear();
     for export in &mut bare.exports {
         export.at = None;
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    for def in bare
+        .exports
+        .iter_mut()
+        .filter_map(|e| e.definition.as_mut())
+        .chain(bare.support_types.iter_mut().map(|s| &mut s.definition))
+    {
+        if let Form::TypeLet {
+            body: Some(body), ..
+        } = &mut def.form
+        {
+            Arc::make_mut(body).strip_spans();
+        }
     }
     let json = serde_json::to_string(&bare).map_err(|error| publication_error(&bare, &error))?;
     let hash = json.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {

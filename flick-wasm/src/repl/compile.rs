@@ -12,7 +12,7 @@ use flick_core::repl::{
 };
 use flick_core::source::SourceMap;
 use flick_core::types::{Elem, Row, Type, show_signature, show_type};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use crate::component::base64_encode;
 use crate::utf16::{positions_in_sources, utf16_offset};
@@ -281,55 +281,77 @@ pub(super) fn type_descriptor_json(
     })
 }
 
+#[inline(never)]
+fn shape_obj(kind: &str, extra: Option<(&str, Value)>) -> Value {
+    let mut map = Map::with_capacity(usize::from(extra.is_some()) + 1);
+    map.insert("kind".to_owned(), Value::String(kind.to_owned()));
+    if let Some((k, v)) = extra {
+        map.insert(k.to_owned(), v);
+    }
+    Value::Object(map)
+}
+
 fn type_to_shape_json(ty: &Type, ctx: &TypePrintContext, depth: usize) -> Value {
     if depth >= 16 {
-        return json!({ "kind": "dynamic" });
+        return shape_obj("dynamic", None);
     }
     if let Some(name) = ctx.opaque_type_name(ty) {
-        return json!({ "kind": "opaque", "name": name });
+        return shape_obj("opaque", Some(("name", Value::String(name))));
     }
     let norm = ctx.normalize(ty);
     if matches!(norm, Type::Fun { .. }) {
-        return json!({ "kind": "function" });
+        return shape_obj("function", None);
     }
     if let Some(elem) = ctx.list_elem_type(&norm) {
-        return json!({ "kind": "list", "elem": type_to_shape_json(&elem, ctx, depth + 1) });
+        return shape_obj(
+            "list",
+            Some(("elem", type_to_shape_json(&elem, ctx, depth + 1))),
+        );
     }
     if let Some(inner) = ctx.ref_inner_type(&norm) {
-        return json!({ "kind": "ref", "inner": type_to_shape_json(&inner, ctx, depth + 1) });
+        return shape_obj(
+            "ref",
+            Some(("inner", type_to_shape_json(&inner, ctx, depth + 1))),
+        );
     }
     if let Some(items) = ctx.tuple_elem_types(&norm) {
         let encoded: Vec<Value> = items
             .iter()
             .map(|t| type_to_shape_json(t, ctx, depth + 1))
             .collect();
-        return json!({ "kind": "tuple", "items": encoded });
+        return shape_obj("tuple", Some(("items", Value::Array(encoded))));
     }
     if let Type::Record(row) = &norm {
         let mut fields = Vec::new();
         collect_row_field_shapes(row, ctx, depth + 1, &mut fields);
-        return json!({ "kind": "record", "fields": fields });
+        return shape_obj("record", Some(("fields", Value::Array(fields))));
     }
     let (head, args) = norm.spine();
     if let Type::Con { name, .. } = head {
         if args.len() == 3 && (name == "Eff" || name == "Task") {
-            return json!({ "kind": "task" });
+            return shape_obj("task", None);
         }
-        match name.as_str() {
-            "Int64" => return json!({ "kind": "int64" }),
-            "UInt64" => return json!({ "kind": "uint64" }),
-            "BigInt" => return json!({ "kind": "bigint" }),
-            "Float" | "Float32" => return json!({ "kind": "float" }),
-            _ => {}
+        let kind = match name.as_str() {
+            "Int64" => Some("int64"),
+            "UInt64" => Some("uint64"),
+            "BigInt" => Some("bigint"),
+            "Float" | "Float32" => Some("float"),
+            _ => None,
+        };
+        if let Some(kind) = kind {
+            return shape_obj(kind, None);
         }
     }
-    json!({ "kind": "dynamic" })
+    shape_obj("dynamic", None)
 }
 
 fn collect_row_field_shapes(row: &Row, ctx: &TypePrintContext, depth: usize, out: &mut Vec<Value>) {
     for (elem, ty) in &row.entries {
         if let Elem::Named(name) = elem {
-            out.push(json!([name, type_to_shape_json(ty, ctx, depth)]));
+            out.push(Value::Array(vec![
+                Value::String(name.clone()),
+                type_to_shape_json(ty, ctx, depth),
+            ]));
         }
     }
     if let Some(tail) = &row.tail

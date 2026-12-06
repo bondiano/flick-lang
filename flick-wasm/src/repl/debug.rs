@@ -7,6 +7,7 @@ use std::slice;
 use flick_core::ir::memory::Name as MemoryName;
 use flick_core::repl::debug_command::{BreakTarget, DebugCommand, parse};
 use flick_core::types::{Type, show_type};
+use serde::Serialize;
 use serde_json::json;
 use wasm_bindgen::prelude::*;
 
@@ -48,10 +49,12 @@ impl ReplSession {
             _ => Ok(input.to_owned()),
         });
         match resolved {
-            Ok(input) => json!({ "ok": true, "input": input }),
-            Err(message) => json!({ "ok": false, "message": message }),
+            Ok(input) => {
+                let text = serde_json::to_string(&input).unwrap_or_default();
+                format!(r#"{{"ok":true,"input":{text}}}"#)
+            }
+            Err(message) => fail_message(&message),
         }
-        .to_string()
     }
 
     /// The session's source files for the VM's debugger, which steps by
@@ -59,19 +62,27 @@ impl ReplSession {
     /// input }]`, `input` being `{ file, runs }` for a phrase's module.
     #[must_use]
     pub fn debug_sources(&self) -> String {
-        let files: Vec<_> = (self.session.debug_sources())
-            .map(|source| {
-                let input =
-                    (source.input).map(|(file, runs)| json!({ "file": file, "runs": runs }));
-                json!({
-                    "file": source.file,
-                    "path": source.path,
-                    "starts": source.starts,
-                    "input": input,
-                })
+        #[derive(Serialize)]
+        struct InputObj<'a> {
+            file: u32,
+            runs: &'a [(u32, u32, u32)],
+        }
+        #[derive(Serialize)]
+        struct SourceObj<'a> {
+            file: u32,
+            path: &'a str,
+            starts: &'a [u32],
+            input: Option<InputObj<'a>>,
+        }
+        let files: Vec<SourceObj<'_>> = (self.session.debug_sources())
+            .map(|source| SourceObj {
+                file: source.file,
+                path: source.path,
+                starts: source.starts,
+                input: source.input.map(|(file, runs)| InputObj { file, runs }),
             })
             .collect();
-        json!(files).to_string()
+        serde_json::to_string(&files).unwrap_or_default()
     }
 
     /// Checks `source`, a phrase at a stop as a function of the stopped
@@ -86,19 +97,14 @@ impl ReplSession {
                 let lines: Vec<String> = (diagnostics.iter())
                     .map(|d| format!("{}: {}", d.code, d.message))
                     .collect();
-                return json!({ "ok": false, "message": lines.join("\n") }).to_string();
+                return fail_message(&lines.join("\n"));
             }
         };
         let entry = MemoryName::new(&checked.module, "it");
         let cbor = match lower_vm_payload(&checked.compilation, slice::from_ref(&entry)) {
             Ok((Some(cbor), _)) => cbor,
-            Ok((None, _)) => {
-                return json!({ "ok": false, "message": "nothing to run" }).to_string();
-            }
-            Err(err) => {
-                let message = format!("VM lowering failed: {err}");
-                return json!({ "ok": false, "message": message }).to_string();
-            }
+            Ok((None, _)) => return fail_message("nothing to run"),
+            Err(err) => return fail_message(&format!("VM lowering failed: {err}")),
         };
         let ctx = (self.session).type_print_context(&checked.compilation, &checked.module);
         let result = checked.value_type.as_ref().and_then(result_type);
@@ -110,4 +116,10 @@ impl ReplSession {
         })
         .to_string()
     }
+}
+
+#[inline(never)]
+pub(super) fn fail_message(message: &str) -> String {
+    let text = serde_json::to_string(message).unwrap_or_default();
+    format!(r#"{{"ok":false,"message":{text}}}"#)
 }

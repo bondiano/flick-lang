@@ -27,6 +27,7 @@ fn let_binders(decl: &Node, text: &str) -> Vec<(String, (u32, u32))> {
 }
 
 /// Every name in scope at `offset`, innermost last: what completion offers.
+#[allow(clippy::too_many_lines)]
 pub fn in_scope(root: &Node, offset: u32, text: &str) -> Vec<(String, (u32, u32))> {
     let path = path_to(root, offset);
     let mut out = Vec::new();
@@ -114,9 +115,44 @@ pub fn in_scope(root: &Node, offset: u32, text: &str) -> Vec<(String, (u32, u32)
                     }
                 }
             }
-            K::FunExpr | K::MatchArm => {
+            K::FunExpr | K::MatchArm | K::FunType | K::TypeArm => {
                 for p in scope.nodes().filter(|n| is_pattern(n.kind)).filter(before) {
                     binders(p, &mut out, text);
+                }
+            }
+            K::TypeLetDecl => {
+                for p in scope
+                    .nodes()
+                    .filter(|n| n.kind == K::Params)
+                    .flat_map(Node::nodes)
+                    .filter(|n| is_pattern(n.kind))
+                    .filter(before)
+                {
+                    binders(p, &mut out, text);
+                }
+            }
+            K::TypeBlock => {
+                for statement in scope
+                    .nodes()
+                    .filter(|n| n.kind == K::TypeLet)
+                    .filter(before)
+                {
+                    out.extend(let_binders(statement, text));
+                }
+            }
+            K::TypeLet => {
+                let first_pat = scope.nodes().find(|n| is_pattern(n.kind));
+                let own = first_pat.is_some_and(|p| p.range() == child.range());
+                if !own {
+                    for p in scope
+                        .nodes()
+                        .filter(|n| n.kind == K::Params)
+                        .flat_map(Node::nodes)
+                        .filter(|n| is_pattern(n.kind))
+                        .filter(before)
+                    {
+                        binders(p, &mut out, text);
+                    }
                 }
             }
             // the rest of a block after `use` sees its patterns, its

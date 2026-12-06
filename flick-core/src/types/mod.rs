@@ -70,7 +70,10 @@ mod ir_types;
 mod irrefutable;
 mod kind_query;
 mod kinds;
-pub use kind_query::infer_type_kind;
+pub use kind_query::{
+    TypeQueryOptions, TypeQueryReport, TypeQueryStatus, evaluate_type_query, format_kind_scheme,
+    infer_type_kind,
+};
 mod labels;
 pub mod lang;
 mod lazy;
@@ -176,6 +179,8 @@ pub(crate) use handlers::catch_to_try_text;
 pub use holes::{app_hole, has_hole};
 pub use interpolation::{hole_key, holes};
 pub use kinds::Kind;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use options::ModuleFileLookup;
 pub use options::{Limits, Options, PluginAttribute};
 pub use patterns::is_pattern;
 pub use pipes::{
@@ -198,6 +203,7 @@ pub(crate) use ts_forms::describe_targets;
 pub(crate) use ts_forms::is_reserved_core_attribute;
 pub use ty::level::*;
 pub use ty::{Binder, Effects, Elided, MetaOccurrence, Row, Scope, ScopeId, Stage, Type, stage_of};
+pub use type_let::EvalBudget;
 pub(crate) use type_let::termination::admits as admits_recursion;
 pub use typing::{
     Constructor, ForeignInfo, ForeignOwnerNode, ForeignOwnerPolicy, GenericInfo, Identity,
@@ -385,6 +391,8 @@ fn checker_in<'a>(
         derived: derived_classes(module.tree, module.text),
         env,
         static_witnesses: context.witnesses,
+        #[cfg(not(target_arch = "wasm32"))]
+        module_file: context.module_file,
         store,
         kinds,
         diagnostics: support_errors

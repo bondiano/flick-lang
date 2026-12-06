@@ -165,6 +165,8 @@ fn standalone_checker<'a>(interfaces: &[Interface], builtins: &'a Builtins) -> C
         derived: Vec::new(),
         env,
         static_witnesses: &[],
+        #[cfg(not(target_arch = "wasm32"))]
+        module_file: None,
         store,
         kinds,
         diagnostics: Vec::new(),

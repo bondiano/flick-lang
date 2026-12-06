@@ -187,8 +187,15 @@ impl Checker<'_> {
                 binary(op, a, b, &self.kinds.resolve(&truth))
             }
             K::PipeGt => {
+                #[cfg(not(target_arch = "wasm32"))]
+                let mark = cx.branches.len();
                 let (argument, kind) = self.infer_index(left, cx);
-                let function = self.index(right, &Kind::arrow(kind, expected.clone()), cx);
+                #[cfg(not(target_arch = "wasm32"))]
+                let mid = cx.branches.len();
+                let fun_kind = Kind::Fun(Box::new(kind), Box::new(expected.clone()));
+                let function = self.index(right, &fun_kind, cx);
+                #[cfg(not(target_arch = "wasm32"))]
+                cx.branches[mark..].rotate_left(mid - mark);
                 Term::App(Arc::new(function), Arc::new(argument))
             }
             _ => {

@@ -145,7 +145,7 @@ impl Table {
         table
     }
 
-    pub(super) fn row_operation(&self, module: &str, name: &str) -> Option<Lang> {
+    pub(crate) fn row_operation(&self, module: &str, name: &str) -> Option<Lang> {
         let (_, ops) = self
             .row_operations
             .iter()

@@ -7,6 +7,8 @@ use serde::{Deserialize, Serialize};
 
 use super::{Dict, ForeignBackendSpec, NativeOverrideEnv, Type, Watched};
 use crate::resolve::Interface;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::source::FileId;
 use crate::syntax::structure::Thresholds;
 
 /// A validated plugin-declared custom `@attribute` active in the current project.
@@ -77,6 +79,10 @@ impl<'a> Options<'a> {
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) type ModuleLookup<'a> = &'a dyn Fn(&str) -> Option<Interface>;
 
+/// Source-file lookup for imported modules in the current `SourceMap`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) type ModuleFileLookup<'a> = &'a dyn Fn(&str) -> Option<FileId>;
+
 #[derive(Clone, Copy, Default)]
 pub(crate) struct StaticContext<'a> {
     pub dictionaries: &'a [(Type, Dict)],
@@ -87,6 +93,9 @@ pub(crate) struct StaticContext<'a> {
     /// aliases sealed behind a module contract expand to their concrete layout.
     #[cfg(not(target_arch = "wasm32"))]
     pub ir_lookup: Option<ModuleLookup<'a>>,
+    /// Source file of an imported module in the current `SourceMap`, for related spans.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub module_file: Option<ModuleFileLookup<'a>>,
     /// Skip building interned IR types (for `flick check` / LSP runs that do not lower).
     pub skip_ir_types: bool,
 }

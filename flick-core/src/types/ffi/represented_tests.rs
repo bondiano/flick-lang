@@ -97,6 +97,8 @@ fn checked(
             witnesses: &[],
             #[cfg(not(target_arch = "wasm32"))]
             ir_lookup: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            module_file: None,
             skip_ir_types: true,
         },
     );

@@ -2,6 +2,7 @@
 
 use std::fmt::Write as _;
 use std::ptr;
+use std::sync::atomic::AtomicBool;
 
 #[cfg(target_arch = "wasm32")]
 use super::super::proofs::show_goal;
@@ -13,11 +14,21 @@ use crate::doc;
 use crate::logic::ProofStep;
 use crate::syntax::cst::{Node, Token};
 use crate::syntax::kind::SyntaxKind as K;
-use crate::{source::FileId, types::Range};
+use crate::{
+    source::FileId,
+    types::{EvalBudget, Range},
+};
 
 impl Ide<'_> {
     #[cfg(not(target_arch = "wasm32"))]
-    pub(super) fn proof_hover(&self, file: FileId, offset: u32) -> Option<(String, Range)> {
+    #[inline(never)]
+    pub(super) fn proof_hover(
+        &self,
+        file: FileId,
+        offset: u32,
+        budget: EvalBudget,
+        cancelled: Option<&AtomicBool>,
+    ) -> Option<(String, Range)> {
         let module = self.module(file)?;
         if module.typing.proofs.is_empty() && module.typing.laws.is_empty() {
             return None;
@@ -81,7 +92,7 @@ impl Ide<'_> {
         }
         let note = site.note(&view);
         let ordinary = self
-            .symbol_hover(file, offset)
+            .symbol_hover(file, offset, budget, cancelled)
             .or_else(|| self.operator_hover(file, offset))
             .or_else(|| self.head_hover(file, offset));
         if let Some(binding) = view.binders.iter().find(|binding| binding.name == written) {
@@ -109,7 +120,14 @@ impl Ide<'_> {
     }
 
     #[cfg(target_arch = "wasm32")]
-    pub(super) fn proof_hover(&self, file: FileId, offset: u32) -> Option<(String, Range)> {
+    #[inline(never)]
+    pub(super) fn proof_hover(
+        &self,
+        file: FileId,
+        offset: u32,
+        budget: EvalBudget,
+        cancelled: Option<&AtomicBool>,
+    ) -> Option<(String, Range)> {
         let module = self.module(file)?;
         if module.typing.proofs.is_empty() && module.typing.laws.is_empty() {
             return None;
@@ -125,8 +143,6 @@ impl Ide<'_> {
             }
             return Some((shown, range));
         }
-        // The browser analysis retains the statement and ordinary types.
-        // Checker traces and imported proof replay belong to the native editor.
         let goal = path[at..]
             .iter()
             .rev()
@@ -134,7 +150,7 @@ impl Ide<'_> {
             .find(|node| is_goal(node))?;
         let (mut shown, range) = match goal_note(goal, token, text) {
             Some(note) => (note.to_owned(), range),
-            None => self.symbol_hover(file, offset)?,
+            None => self.symbol_hover(file, offset, budget, cancelled)?,
         };
         if let Some(goal) = show_goal(goal, text) {
             let _ = write!(shown, "\n\n**Goal** · `{goal}`");

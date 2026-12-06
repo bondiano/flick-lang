@@ -1,0 +1,53 @@
+module Main exposing (main, ElemOrSelf, generic)
+
+type error Missing = Missing String
+
+type error Timeout = Timeout
+
+/// Drops `Missing` from an expected-error row.
+type WithoutMissing : ErrorRow -> ErrorRow
+type let WithoutMissing e = {; -Missing | e}
+
+/// Element type of a `List`, or the type itself.
+type ElemOrSelf : Type -> Type
+type let ElemOrSelf t =
+  match t with
+  | List a -> a
+  | other -> other
+
+type Helper : Nat -> Nat
+type let Helper n = n + 1
+
+type Public : Nat -> Nat
+type let Public n = Helper n
+
+/// Tail-recursive step counter for bounded interactive reduction queries.
+type Spin : Nat -> Nat
+type let rec Spin n =
+  match n with
+  | 0 -> 0
+  | Succ m -> Spin m
+
+type Counted (n : Nat) = Counted Int
+
+// 🚀 astral prefix before computed error row and local call
+recovered : Unit ->{; WithoutMissing {; Missing, Timeout}} Int
+let recovered () = 42
+
+generic : ElemOrSelf t -> ElemOrSelf (List Int) -> Int
+let generic _ n = n
+
+public_five : Counted (Public 5) -> Counted (Public 5)
+let public_five = identity
+
+heavy : Counted (Spin 20000) -> Counted 0
+let heavy c = c
+
+main : Unit ->{Host.Console} Unit
+let main () =
+  let ok =
+    try recovered () with
+    | Timeout -> 0
+  let Counted a = public_five (Counted ok)
+  let Counted b = heavy (Counted a)
+  Platform.stdout_line ("🚀 " ++ show b)

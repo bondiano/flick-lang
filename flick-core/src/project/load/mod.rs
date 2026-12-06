@@ -8,7 +8,6 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use flick_ir::{Exports, Initialization};
 use flick_plugin::PluginMetadata;
 
 mod checking;
@@ -140,6 +139,8 @@ struct Output {
     fresh: Vec<Fresh>,
     #[cfg(feature = "ide")]
     analyzed: Vec<Analyzed>,
+    #[cfg(all(feature = "ide", feature = "native-project"))]
+    ide_packages: BTreeMap<String, (Interface, Option<PathBuf>)>,
     #[cfg(feature = "ide")]
     foreign_backend: types::ForeignBackendSpec,
     #[cfg(feature = "ide")]
@@ -211,8 +212,6 @@ struct Loader<'a> {
 
 /// A module's IR and what the reference model reads of it.
 type Lowered = (Arc<ir::Module>, Arc<Interface>, Vec<ir::Proven>);
-
-use output::compiled;
 
 include!("entry_points.rs");
 
@@ -399,39 +398,8 @@ fn run_in(
         .diagnostics
         .iter()
         .any(|d| d.severity == Severity::Error);
-    let mut compiled = match loader.lowered.take() {
-        Some(lowered) if !failed => lowered
-            .into_iter()
-            .zip(interfaces)
-            .zip(&loader.modules)
-            .filter_map(|((lowered, interface), m)| {
-                if m.scope_of.is_some() {
-                    return None;
-                }
-                let interface = interface?;
-                let lowered = lowered.or_else(|| {
-                    interface.parameterized.as_ref()?;
-                    Some((
-                        Arc::new(ir::Module {
-                            name: m.name.clone(),
-                            items: Vec::new(),
-                            preambles: Vec::new(),
-                            labels: BTreeMap::new(),
-                            initialization: Initialization::default(),
-                            types: Vec::new(),
-                            records: BTreeMap::new(),
-                            package: None,
-                            exports: Exports::default(),
-                        }),
-                        Arc::new(interface.clone()),
-                        Vec::new(),
-                    ))
-                })?;
-                Some(compiled(m, lowered, interface))
-            })
-            .collect(),
-        _ => Vec::new(),
-    };
+    let mut compiled =
+        output::collect_compiled(loader.lowered.take(), failed, interfaces, &loader.modules);
     let fresh = loader.finish_packages(
         &mut compiled,
         !check_only || environment_preflight,
@@ -467,6 +435,8 @@ fn run_in(
     let mut diagnostics = loader.reported();
     #[cfg(feature = "ide")]
     let analyzed = loader.ide.take().unwrap_or_default();
+    #[cfg(all(feature = "ide", feature = "native-project"))]
+    let ide_packages = ide::collect_packages(&loader, mode == Mode::Analyze);
     #[cfg(feature = "ide")]
     let ide_plugin_attributes = Arc::clone(&loader.plugin_attributes);
     drop(loader);
@@ -518,6 +488,8 @@ fn run_in(
         fresh,
         #[cfg(feature = "ide")]
         analyzed,
+        #[cfg(all(feature = "ide", feature = "native-project"))]
+        ide_packages,
         #[cfg(feature = "ide")]
         foreign_backend: ide_foreign_backend,
         #[cfg(feature = "ide")]

@@ -4,6 +4,7 @@
 use std::collections::HashSet;
 use std::fmt::Write;
 use std::ptr;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::{Ide, Symbol, navigate::Source, tree};
 use crate::doc;
@@ -11,7 +12,13 @@ use crate::iface::Namespace;
 use crate::source::FileId;
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
-use crate::types::{Form, Ref, TypeDef, decl_param_names, format_markdown, show_signature};
+use crate::types::{
+    EvalBudget, Form, Range, Ref, TypeDef, decl_param_names, format_markdown, show_signature,
+};
+
+/// Returned by [`Ide::hover_with_options`] when cancellation stops an in-flight reduction.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HoverCancelled;
 
 mod attributes;
 #[cfg(test)]
@@ -190,7 +197,37 @@ impl Ide<'_> {
 
     /// Markdown for the symbol at `offset`, and the range it covers.
     pub fn hover(&self, file: FileId, offset: u32) -> Option<(String, (u32, u32))> {
-        if let Some(hover) = self.proof_hover(file, offset) {
+        self.hover_with_options(file, offset, EvalBudget::INTERACTIVE, None)
+            .ok()
+            .flatten()
+    }
+
+    /// Bounded, cancellable hover query. Returns `Err(HoverCancelled)` if `cancelled` fires.
+    pub fn hover_with_options(
+        &self,
+        file: FileId,
+        offset: u32,
+        budget: EvalBudget,
+        cancelled: Option<&AtomicBool>,
+    ) -> Result<Option<(String, Range)>, HoverCancelled> {
+        if cancelled.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+            return Err(HoverCancelled);
+        }
+        let result = self.hover_inner(file, offset, budget, cancelled);
+        if cancelled.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+            return Err(HoverCancelled);
+        }
+        Ok(result)
+    }
+
+    fn hover_inner(
+        &self,
+        file: FileId,
+        offset: u32,
+        budget: EvalBudget,
+        cancelled: Option<&AtomicBool>,
+    ) -> Option<(String, (u32, u32))> {
+        if let Some(hover) = self.proof_hover(file, offset, budget, cancelled) {
             return Some(hover);
         }
         if let Some(hover) = self.attribute_hover(file, offset) {
@@ -215,7 +252,6 @@ impl Ide<'_> {
             .contract_keyword(file, offset)
             .or_else(|| self.keyword(file, offset))
         {
-            // a `fun` the canonical lint leaves long says why
             let kept = self.refusal_note(file, offset).unwrap_or_default();
             return Some((format!("```flick\n{code}\n```\n\n{note}{kept}"), range));
         }
@@ -240,10 +276,18 @@ impl Ide<'_> {
         {
             return Some(hover);
         }
-        self.symbol_hover(file, offset)
+        self.symbol_hover(file, offset, budget, cancelled)
     }
 
-    fn symbol_hover(&self, file: FileId, offset: u32) -> Option<(String, (u32, u32))> {
+    #[inline(never)]
+    #[allow(clippy::too_many_lines)]
+    fn symbol_hover(
+        &self,
+        file: FileId,
+        offset: u32,
+        budget: EvalBudget,
+        cancelled: Option<&AtomicBool>,
+    ) -> Option<(String, (u32, u32))> {
         let Some((symbol, mut range)) = self.symbol_at(file, offset) else {
             return self.typed_hover(file, offset);
         };
@@ -278,13 +322,25 @@ impl Ide<'_> {
                     .or_else(|| interface.find(e.namespace, &e.name));
                 let source = self.source(&e.module);
                 let code = match e.namespace {
-                    Namespace::Type => self.type_hover(
-                        file,
-                        e,
-                        source.as_ref(),
-                        export.and_then(|e| e.definition.as_ref()),
-                        &mut range,
-                    )?,
+                    Namespace::Type => {
+                        let base = self.type_hover(
+                            file,
+                            e,
+                            source.as_ref(),
+                            export.and_then(|e| e.definition.as_ref()),
+                            &mut range,
+                        )?;
+                        self.with_type_application_hover(
+                            file,
+                            offset,
+                            e,
+                            export.and_then(|e| e.definition.as_ref()),
+                            range,
+                            base,
+                            budget,
+                            cancelled,
+                        )?
+                    }
                     _ => match (
                         self.signature(&e.module, &e.name),
                         export.and_then(|e| e.scheme.as_ref()),
@@ -298,7 +354,6 @@ impl Ide<'_> {
                         }
                     },
                 };
-                // a constructor of an enum shows the literal it is
                 let literal = (e.namespace == Namespace::Constructor)
                     .then(|| export.and_then(|x| x.parent.as_deref()))
                     .flatten()
@@ -336,7 +391,6 @@ impl Ide<'_> {
                 instance,
                 method,
             } => self.instance_method_hover(file, offset, module, instance, method)?,
-            // a label's hover is its field's, shown before any symbol's
             Symbol::Field { .. } => return None,
         };
         let mut text = format!("```flick\n{code}\n```");

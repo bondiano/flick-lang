@@ -7,7 +7,7 @@ use crate::types::type_let::{Stop, is_call};
 use crate::types::{Checker, env::Form, ty::Type};
 
 impl Checker<'_> {
-    pub(super) fn borrowed_head_observing<'a>(
+    pub(in crate::types) fn borrowed_head_observing<'a>(
         &'a self,
         t: &'a Type,
         stop_at_opaque: bool,
