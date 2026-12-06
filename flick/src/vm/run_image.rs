@@ -8,7 +8,9 @@ use std::process::ExitCode;
 use flick_core::diagnostics::{Diagnostic, Severity, codes};
 use flick_core::ir::memory::Name as MemoryName;
 use flick_core::source::SourceMap;
+use flick_vm::ffi::link_program;
 use flick_vm::image::{VmImage, execute_image_main_with_sink};
+use flick_vm::sandbox::CapabilitySet;
 use flick_vm::stdlib::{ConsoleSink, format_uncaught_cause, format_uncaught_raised};
 use flick_vm::tier0::{ExecutionReport, Heap, HostMode, ProgramOutcome};
 use flick_vm::{tier1, tier2};
@@ -85,6 +87,9 @@ pub(super) fn run_image(
         report::render(global, sources, &[diagnostic]);
         return ExitCode::from(1);
     };
+    if let Err(err) = link_program(image.program(), CapabilitySet::all()) {
+        return super::run_attach::render_ffi_link_error(&err, sources, global);
+    }
     if let Some(attach_raw) = options.attach.as_deref() {
         return super::run_attach::execute_image_with_attach(
             attach_raw,

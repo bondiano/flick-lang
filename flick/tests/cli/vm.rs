@@ -1,5 +1,6 @@
 //! CLI integration tests for the built-in in-process `vm` target (`--target vm`).
 
+use std::env;
 use std::fs;
 use std::path::Path;
 use std::process::{Command, Output};

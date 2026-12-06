@@ -18,7 +18,7 @@ pub use template::{
 };
 
 /// Bumped for schema changes or incompatible embedded-IR execution contracts.
-pub const IFACE_VERSION: u32 = 44;
+pub const IFACE_VERSION: u32 = 45;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -394,6 +394,8 @@ pub const LABEL: &str = "label";
 pub const OWNER: &str = "owner";
 /// The tag of what reaches `Server`.
 pub const SERVER: &str = "server";
+/// The tag of types carrying a `@c` form on `flick/vm`.
+pub const C_FORM: &str = "c";
 
 impl Interface {
     /// The path of the exported value `name` to what `tag` is of, if the

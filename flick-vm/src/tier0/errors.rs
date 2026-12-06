@@ -160,6 +160,8 @@ pub enum Error {
     VerificationFailed(String),
     /// A call into a VM plugin failed; the message names the plugin.
     Plugin(String),
+    /// A native C FFI link or marshaling failure.
+    NativeFfi(String),
 }
 
 impl Error {
@@ -365,6 +367,7 @@ impl Error {
             } => write!(f, "capability `{capability}` denied for `{binding}`"),
             Self::VerificationFailed(msg) => write!(f, "VM verification failed: {msg}"),
             Self::Plugin(msg) => write!(f, "VM plugin {msg}"),
+            Self::NativeFfi(msg) => write!(f, "native C FFI error: {msg}"),
             _ => unreachable!("static error formatted earlier"),
         }
     }

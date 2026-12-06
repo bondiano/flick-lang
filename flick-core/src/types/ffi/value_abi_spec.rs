@@ -2,6 +2,8 @@
 
 #[path = "value_abi_spec_go.rs"]
 mod go;
+#[path = "value_abi_spec_vm.rs"]
+mod vm;
 
 #[cfg(feature = "native-project")]
 use serde::{Deserialize, Serialize};

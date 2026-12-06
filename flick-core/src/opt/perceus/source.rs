@@ -7,6 +7,10 @@
 
 mod aggregates;
 mod app_fail;
+#[cfg(not(target_arch = "wasm32"))]
+mod c_abi;
+#[cfg(not(target_arch = "wasm32"))]
+mod c_abi_call;
 mod cli;
 mod code_builder;
 pub use aggregates::{AggregatePolicy, FallbackTarget};
@@ -34,6 +38,9 @@ mod list_collections;
 mod list_range;
 mod list_show;
 mod loops;
+mod lower_error;
+pub use lower_error::LowerError;
+use lower_error::unsupported;
 mod matches;
 mod numeric_primitives;
 mod option_map2;
@@ -148,7 +155,6 @@ mod structural;
 mod tests;
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::{error, fmt};
 
 #[cfg(not(target_arch = "wasm32"))]
 use flick_backend_support::specialize::SpecializedProgram;
@@ -166,69 +172,10 @@ use crate::source::Span;
 use crate::types::lang::Lang;
 
 use super::reuse::{self, CandidateShape};
-use super::{Error as OwnershipError, insert_fbip_with_hints, insert_without_reuse};
+use super::{insert_fbip_with_hints, insert_without_reuse};
 use free::{free, given};
 
 type Env = BTreeMap<String, Local>;
-
-#[derive(Debug)]
-pub enum LowerError {
-    Declarations(String),
-    Unsupported { form: String, span: Span },
-    UnboundLocal { name: String, span: Span },
-    UnknownGlobal { name: Name, span: Option<Span> },
-    DuplicateGlobal(Name),
-    Limit(Span),
-    Ownership { code: CodeId, error: OwnershipError },
-    Pattern { error: memory::Error, span: Span },
-    Program(memory::Error),
-}
-
-impl fmt::Display for LowerError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Declarations(message) => {
-                write!(f, "invalid counted declaration context: {message}")
-            }
-            Self::Unsupported { form, span } => {
-                write!(f, "memory lowering does not yet support {form} at {span:?}")
-            }
-            Self::UnboundLocal { name, span } => {
-                write!(f, "unbound memory source local {name} at {span:?}")
-            }
-            Self::UnknownGlobal { name, .. } => write!(
-                f,
-                "unknown memory source global {}.{}",
-                name.module, name.name
-            ),
-            Self::DuplicateGlobal(name) => write!(
-                f,
-                "duplicate memory source global {}.{}",
-                name.module, name.name
-            ),
-            Self::Limit(span) => write!(
-                f,
-                "memory lowering exceeds 2^32 code/local identities at {span:?}"
-            ),
-            Self::Ownership { code, error } => {
-                write!(f, "ownership insertion in memory code {code}: {error}")
-            }
-            Self::Pattern { error, span } => {
-                write!(f, "invalid memory source pattern at {span:?}: {error}")
-            }
-            Self::Program(error) => error.fmt(f),
-        }
-    }
-}
-
-impl error::Error for LowerError {}
-
-fn unsupported(form: impl Into<String>, span: Span) -> LowerError {
-    LowerError::Unsupported {
-        form: form.into(),
-        span,
-    }
-}
 
 /// Lowers the entry-reachable checked definitions, then inserts ownership
 /// operations in every generated function. Supply builtins as well as the
@@ -242,6 +189,7 @@ pub fn lower<'a>(
         modules,
         &[entry],
         None,
+        false,
         false,
         false,
         true,
@@ -265,6 +213,7 @@ pub fn lower_with_aggregates<'a>(
         None,
         false,
         false,
+        false,
         true,
         BTreeMap::new(),
         BTreeSet::new(),
@@ -283,6 +232,7 @@ pub fn lower_without_reuse<'a>(
         modules,
         &[entry],
         None,
+        false,
         false,
         false,
         false,
@@ -317,6 +267,7 @@ pub fn lower_roots_with_declarations<'a>(
         modules,
         roots,
         Some(declarations),
+        false,
         false,
         false,
         true,
@@ -374,8 +325,36 @@ pub fn lower_roots_with_aggregates<'a>(
         Some(declarations),
         false,
         false,
+        false,
         true,
         BTreeMap::new(),
+        BTreeSet::new(),
+        aggregates,
+    )
+}
+
+/// [`lower_roots_with_aggregates`] for native `flick/vm` execution, lowering
+/// user C `foreign` bindings (`from "<library>" "<symbol>"`) with populated
+/// [`flick_ir::memory::CCallAbi`] descriptors while keeping `flick:*` closed.
+pub fn lower_roots_for_vm<'a>(
+    modules: impl IntoIterator<Item = &'a Module>,
+    declarations: impl IntoIterator<Item = &'a Interface>,
+    roots: &[&Name],
+    module_dirs: BTreeMap<String, String>,
+    aggregates: AggregatePolicy,
+    allow_native_c_ffi: bool,
+) -> Result<Program, LowerError> {
+    let declarations =
+        scalar_context::ScalarContext::new(declarations).map_err(LowerError::Declarations)?;
+    lower_in(
+        modules,
+        roots,
+        Some(declarations),
+        false,
+        false,
+        allow_native_c_ffi,
+        true,
+        module_dirs,
         BTreeSet::new(),
         aggregates,
     )
@@ -394,6 +373,7 @@ pub fn lower_roots_with_declarations_without_reuse<'a>(
         modules,
         roots,
         Some(declarations),
+        false,
         false,
         false,
         false,
@@ -421,6 +401,7 @@ pub fn lower_roots_with_foreign_bridge<'a>(
         Some(declarations),
         true,
         false,
+        false,
         true,
         module_dirs,
         BTreeSet::new(),
@@ -445,6 +426,7 @@ pub fn lower_roots_with_stdlib_bridge<'a>(
         Some(declarations),
         true,
         true,
+        cfg!(not(target_arch = "wasm32")),
         true,
         module_dirs,
         BTreeSet::new(),
@@ -469,6 +451,7 @@ pub fn lower_roots_for_attach_client<'a>(
         Some(declarations),
         allow_stdlib_bridge,
         allow_stdlib_bridge,
+        cfg!(not(target_arch = "wasm32")),
         true,
         BTreeMap::new(),
         external_globals,
@@ -478,6 +461,7 @@ pub fn lower_roots_for_attach_client<'a>(
 
 #[expect(
     clippy::too_many_arguments,
+    clippy::fn_params_excessive_bools,
     reason = "internal Perceus lowering entry point shared by all public wrappers"
 )]
 fn lower_in<'a>(
@@ -486,13 +470,19 @@ fn lower_in<'a>(
     declarations: Option<scalar_context::ScalarContext<'a>>,
     allow_foreign_bridge: bool,
     stdlib_foreign_only: bool,
+    allow_native_c_ffi: bool,
     enable_reuse: bool,
     module_dirs: BTreeMap<String, String>,
     external_globals: BTreeSet<Name>,
     aggregates: AggregatePolicy,
 ) -> Result<Program, LowerError> {
+    let module_vec: Vec<&'a Module> = modules.into_iter().collect();
+    #[cfg(not(target_arch = "wasm32"))]
+    let c_catalog = c_abi::CTypeCatalog::from_modules(&module_vec);
+    #[cfg(target_arch = "wasm32")]
+    let _ = allow_native_c_ffi;
     let mut sources = BTreeMap::new();
-    for module in modules {
+    for module in module_vec {
         let mut missing = None;
         module.each_storage_requirement(|name, span| {
             if !flick_ir::PRIVATE_STORAGE_CAPABILITIES.contains(&name) {
@@ -535,8 +525,12 @@ fn lower_in<'a>(
     };
     let mut lower = Lower {
         declarations,
+        #[cfg(not(target_arch = "wasm32"))]
+        c_catalog,
         allow_foreign_bridge,
         stdlib_foreign_only,
+        #[cfg(not(target_arch = "wasm32"))]
+        allow_native_c_ffi,
         enable_reuse,
         aggregates,
         current_in_fallback: false,
@@ -573,8 +567,12 @@ fn lower_in<'a>(
 )]
 struct Lower<'a> {
     declarations: Option<scalar_context::ScalarContext<'a>>,
+    #[cfg(not(target_arch = "wasm32"))]
+    c_catalog: c_abi::CTypeCatalog<'a>,
     allow_foreign_bridge: bool,
     stdlib_foreign_only: bool,
+    #[cfg(not(target_arch = "wasm32"))]
+    allow_native_c_ffi: bool,
     enable_reuse: bool,
     aggregates: AggregatePolicy,
     current_in_fallback: bool,

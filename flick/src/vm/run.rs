@@ -10,7 +10,9 @@ use flick_core::diagnostics::{Diagnostic, Severity, codes};
 use flick_core::ir::memory::Name as MemoryName;
 use flick_core::project::{self, Compiled, Project};
 use flick_core::source::{FileId, SourceMap, Span};
+use flick_vm::ffi::link_program;
 use flick_vm::image::IMAGE_MAGIC;
+use flick_vm::sandbox::CapabilitySet;
 use flick_vm::stdlib::HostBridge;
 use flick_vm::tier0::{
     Heap, HostMode, execute_main_program_outcome_with_bridge,
@@ -19,7 +21,7 @@ use flick_vm::tier0::{
 };
 use flick_vm::{tier1, tier2};
 
-use super::run_attach::{execute_with_attach, has_foreign_calls};
+use super::run_attach::{execute_with_attach, has_foreign_calls, render_ffi_link_error};
 use super::run_image::{StdioConsoleSink, finish_report, run_image};
 use super::signals::{finish_signalled, interruptible};
 use super::{VmTier, lower, resolve_tier_with_options, target_override};
@@ -312,6 +314,9 @@ fn dispatch_lowered_run(
     sources: &SourceMap,
     global: &GlobalArguments,
 ) -> ExitCode {
+    if let Err(err) = link_program(&lowered.program, CapabilitySet::all()) {
+        return render_ffi_link_error(&err, sources, global);
+    }
     if let Some(attach_raw) = options.attach.as_deref() {
         return execute_with_attach(
             attach_raw,

@@ -93,6 +93,15 @@ impl Checker<'_> {
         {
             self.check_ts_forms(decls);
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        if self
+            .options
+            .foreign_backend
+            .type_form_attribute("c")
+            .is_some()
+        {
+            self.check_c_forms(decls);
+        }
     }
 
     fn walk_attributes(&mut self, node: &Node) {
@@ -141,6 +150,9 @@ impl Checker<'_> {
                     }
                     _ => {}
                 }
+            } else if cfg!(not(target_arch = "wasm32")) && name == "c" {
+                #[cfg(not(target_arch = "wasm32"))]
+                self.check_c_attribute(node, parts.name_end, next);
             } else {
                 let tokens: Vec<(K, &str)> = node
                     .child_tokens()

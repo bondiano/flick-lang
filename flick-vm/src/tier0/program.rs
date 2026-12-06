@@ -23,6 +23,9 @@ use super::{
     IteratorHandle, IteratorState, LayerData, LazyHandle, LazyState, Locals, ObjectId, ObjectToken,
     OwnerHandle, SeqData, Value, VarHandle, patterns, peek, tagged_boundary, take,
 };
+use crate::ffi::LinkedFfi;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::ffi::{CallbackInvoker, CallbackOutcome, FfiCallOutcome, FfiLinkError, link_program};
 use crate::stdlib::cli::{CliRunState, CliStep};
 #[cfg(all(feature = "ffi", not(target_arch = "wasm32")))]
 use crate::stdlib::runtime::coop::HOST_CTX_KEY;
@@ -541,6 +544,7 @@ struct Machine<'p, 'h> {
         allow(dead_code, reason = "a build without VM plugins links none")
     )]
     plugins: Option<LinkedPlugins>,
+    native_ffi: LinkedFfi,
 }
 
 #[cfg(feature = "vm-plugins")]
@@ -606,6 +610,7 @@ include!("program/hotswap_step.rs");
 include!("program/attach_step.rs");
 include!("program/image_hooks.rs");
 include!("program/sandbox_hooks.rs");
+include!("program/c_ffi.rs");
 #[cfg(feature = "vm-plugins")]
 include!("program/plugin_calls.rs");
 

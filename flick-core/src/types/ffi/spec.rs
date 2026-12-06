@@ -219,12 +219,19 @@ impl ForeignBackendSpec {
 
     /// The built-in `flick/vm` target's foreign metadata specification.
     pub fn vm() -> Self {
+        #[cfg(target_arch = "wasm32")]
+        let doc = String::new();
+        #[cfg(not(target_arch = "wasm32"))]
+        let doc = "Declare the C ABI form or finalizer of a foreign `type` (`@c \"struct\"`, `@c \"pointer\"`, `@c from \"lib\" \"free_sym\"`, or `@c none`).".to_owned();
         Self {
             backend_id: "flick/vm".to_owned(),
             adapters: Vec::new(),
-            type_form_attributes: Vec::new(),
+            type_form_attributes: vec![TypeFormAttrSpec {
+                name: "c".to_owned(),
+                doc,
+            }],
             #[cfg(not(target_arch = "wasm32"))]
-            value_abi: None,
+            value_abi: Some(ValueAbiSpec::vm()),
         }
     }
 

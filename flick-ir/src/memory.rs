@@ -19,6 +19,8 @@ use crate::{BinOp, Lit, Num, Pat};
 mod pattern;
 pub use pattern::pattern_bindings;
 mod foreign;
+#[cfg(not(target_arch = "wasm32"))]
+pub use foreign::{CCallAbi, CCallingConvention, CFinalizer, CPointerRepr, CStructRepr, CType};
 pub use foreign::{ForeignCallSpec, WireHint};
 mod handlers;
 pub use handlers::{HandlerEffect, HandlerOperation};

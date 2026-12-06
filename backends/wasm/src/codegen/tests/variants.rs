@@ -88,6 +88,7 @@ fn unique_tagged_reconstruction_reuses_the_cell_and_a_shared_input_is_preserved(
             constraints: vec![],
             fields: vec![int()],
             record: None,
+            record_written_order: None,
             result_args: None,
         }],
         alias: None,

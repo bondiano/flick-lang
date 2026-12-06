@@ -429,6 +429,27 @@ impl Machine<'_, '_> {
                     .callee = self.pending.take();
                 self.ready = Some(id);
             }
+            #[cfg(not(target_arch = "wasm32"))]
+            End::NativeCallback {
+                req_id,
+                mut remaining_args,
+            } => {
+                let reg = self.pending.take().expect("native callback return");
+                if let Some(next_arg) = remaining_args.pop_front() {
+                    self.apply_reg(
+                        reg,
+                        RegVal::Value(next_arg),
+                        End::NativeCallback {
+                            req_id,
+                            remaining_args,
+                        },
+                        false,
+                    )?;
+                } else {
+                    let val = self.materialize_reg(reg);
+                    self.native_cb_result = Some((req_id, Ok(val)));
+                }
+            }
             other => self.deliver_scope_end(other)?,
         }
         Ok(())

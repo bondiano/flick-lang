@@ -133,6 +133,8 @@ fn pin_end(image: &Prepared, end: &End, out: &mut BTreeSet<CodeId>) {
         | End::RestoreRandom { .. }
         | End::LayerBuildFinish { .. }
         | End::DiscardFinalizer => {}
+        #[cfg(not(target_arch = "wasm32"))]
+        End::NativeCallback { .. } => {}
     }
 }
 

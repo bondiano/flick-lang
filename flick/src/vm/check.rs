@@ -4,15 +4,70 @@
 use flick_core::diagnostics::{Diagnostic, codes};
 use flick_core::project::Compilation;
 use flick_core::source::{FileId, Span};
-use flick_ir::{Expr, ExprKind};
+use flick_ir::{Expr, ExprKind, ItemKind};
+#[cfg(feature = "vm")]
+use flick_vm::is_ffi_enabled;
+
+#[cfg(not(feature = "vm"))]
+const fn is_ffi_enabled() -> bool {
+    false
+}
 
 /// The diagnostics of the VM target for `compilation`.
 pub(crate) fn check_target(compilation: &Compilation) -> Vec<Diagnostic> {
-    if cfg!(feature = "http") {
-        Vec::new()
-    } else {
-        http_server_uses(compilation)
+    check_target_with_features(compilation, cfg!(feature = "http"), is_ffi_enabled())
+}
+
+pub(crate) fn check_target_with_features(
+    compilation: &Compilation,
+    http_enabled: bool,
+    ffi_enabled: bool,
+) -> Vec<Diagnostic> {
+    let mut diagnostics = Vec::new();
+    if !http_enabled {
+        diagnostics.extend(http_server_uses(compilation));
     }
+    if !ffi_enabled {
+        diagnostics.extend(native_c_ffi_uses(compilation));
+    }
+    diagnostics
+}
+
+fn native_c_ffi_uses(compilation: &Compilation) -> Vec<Diagnostic> {
+    let mut diagnostics = Vec::new();
+    for module in &compilation.modules {
+        if !compilation.module_available(&module.name) {
+            continue;
+        }
+        for item in &module.ir.items {
+            let ItemKind::Foreign(f) = &item.kind else {
+                continue;
+            };
+            let Some((from_module, _)) = f.binding.module_export() else {
+                continue;
+            };
+            if from_module.starts_with("flick:")
+                || from_module.starts_with("plugin:")
+                || from_module.starts_with("wit:")
+            {
+                continue;
+            }
+            diagnostics.push(Diagnostic::error(
+                codes::P012,
+                format!(
+                    "foreign binding `{}.{}` requires native C FFI support (`ffi` feature on a \
+                     Unix `flick-vm` target), and this `flick` build was compiled without it",
+                    module.name, f.name
+                ),
+                Span::new(
+                    FileId::new(item.span.file.index()),
+                    item.span.start,
+                    item.span.end,
+                ),
+            ));
+        }
+    }
+    diagnostics
 }
 
 /// Each call of `Http.Server.serve` outside its own module: a VM built
@@ -58,7 +113,7 @@ mod tests {
     use flick_core::project;
     use flick_core::source::SourceMap;
 
-    use super::http_server_uses;
+    use super::{check_target_with_features, http_server_uses};
 
     struct Source(&'static str);
 
@@ -105,5 +160,45 @@ mod tests {
             uses("module App.Main exposing (main)\n\nmain : Unit -> Unit\nlet main () = ()\n")
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn a_vm_without_ffi_rejects_native_c_bindings_at_their_declaration_span() {
+        let source = "module App.Main exposing (main)\n\n\
+                      abs_i32 : Int -> Int\n\
+                      foreign pure abs_i32 from \"libc\" \"abs\"\n\n\
+                      main : Unit -> Int\n\
+                      let main () = abs_i32 (-5)\n";
+        let mut sources = SourceMap::default();
+        let (diags, compilation) = project::compile(
+            &Source(source),
+            &mut sources,
+            None,
+            &[PathBuf::from("/Main.fl")],
+        );
+        assert!(diags.is_empty(), "{diags:?}");
+        let found: Vec<String> = check_target_with_features(&compilation, true, false)
+            .iter()
+            .map(|d| format!("{} {}", d.code, &source[d.span.expect("a span").range()]))
+            .collect();
+        assert_eq!(
+            found,
+            ["FLICK-P012 foreign pure abs_i32 from \"libc\" \"abs\""]
+        );
+
+        let wit_source = "module App.Main exposing (main)\n\n\
+                          parse_expr : Int -> Result String Int\n\
+                          foreign pure parse_expr from \"wit:flick:plugin/compiler@0.6.0\" \"parse-expr\"\n\n\
+                          main : Unit -> Int\n\
+                          let main () = 0\n";
+        let mut wit_sources = SourceMap::default();
+        let (wit_diags, wit_compilation) = project::compile(
+            &Source(wit_source),
+            &mut wit_sources,
+            None,
+            &[PathBuf::from("/Main.fl")],
+        );
+        assert!(wit_diags.is_empty(), "{wit_diags:?}");
+        assert!(check_target_with_features(&wit_compilation, true, false).is_empty());
     }
 }

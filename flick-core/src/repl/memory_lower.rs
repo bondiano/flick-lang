@@ -75,11 +75,21 @@ pub fn lower_compilation(
         specialize_record_reads: release,
         ..Default::default()
     };
-    let program = perceus::lower_roots_with_aggregates(
+    let module_dirs: BTreeMap<String, String> = modules
+        .iter()
+        .filter_map(|m| {
+            m.path
+                .parent()
+                .map(|p| (m.name.clone(), p.display().to_string()))
+        })
+        .collect();
+    let program = perceus::lower_roots_for_vm(
         ir.iter().map(AsRef::as_ref),
         declarations.iter().map(AsRef::as_ref),
         &roots,
+        module_dirs,
         policy,
+        cfg!(not(target_arch = "wasm32")),
     )
     .map_err(|error| error.to_string())?;
     Ok(LoweredProgram { program, root })
@@ -158,11 +168,13 @@ pub fn lower_compilation_for_vm_run(
         .collect();
 
     let try_lower_set = |target_roots: &[&MemoryName]| -> Result<memory::Program, String> {
-        match perceus::lower_roots_with_aggregates(
+        match perceus::lower_roots_for_vm(
             ir.iter().map(AsRef::as_ref),
             declarations.iter().map(AsRef::as_ref),
             target_roots,
+            module_dirs.clone(),
             policy.clone(),
+            cfg!(not(target_arch = "wasm32")),
         ) {
             Ok(program) => Ok(program),
             Err(closed_err) => perceus::lower_roots_with_stdlib_bridge(

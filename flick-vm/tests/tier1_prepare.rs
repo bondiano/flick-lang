@@ -106,6 +106,8 @@ fn dummy_foreign_call(name: &str) -> Operation {
             arg_hints: Vec::new(),
             result_hint: WireHint::Any,
             remaining_stages: Vec::new(),
+            native_abi: None,
+            decl_span: None,
         }),
         args: Vec::new(),
     }

@@ -222,6 +222,10 @@ impl Lowering<'_> {
             {
                 Ok(Self::translate_plugin_call(spec, args, dst, tokens))
             }
+            #[cfg(not(target_arch = "wasm32"))]
+            Operation::ForeignCall { spec, args } if self.native_ffi && spec.has_native_abi() => {
+                Ok(self.translate_native_ffi(spec, args, dst, tokens))
+            }
             Operation::ForeignCall { spec, .. } => Err(unsupported(
                 code,
                 format!("ForeignCall({})", spec.name),

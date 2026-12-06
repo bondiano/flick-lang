@@ -13,22 +13,45 @@
     reason = "primitive and VM algorithms use concise mathematical names matching the formal specs"
 )]
 
+#[forbid(unsafe_code)]
 #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
 pub mod attach;
+#[forbid(unsafe_code)]
 pub mod debug;
+pub mod ffi;
+#[forbid(unsafe_code)]
 pub mod image;
+#[forbid(unsafe_code)]
 #[cfg(feature = "vm-plugins")]
 pub mod plugins;
+#[forbid(unsafe_code)]
 #[cfg(not(target_arch = "wasm32"))]
 pub mod quickbin;
+#[forbid(unsafe_code)]
 #[cfg(not(target_arch = "wasm32"))]
 mod quickbin_stamp;
+#[forbid(unsafe_code)]
 pub mod record_shapes;
+#[forbid(unsafe_code)]
 #[cfg(not(target_arch = "wasm32"))]
 pub mod runner;
+#[forbid(unsafe_code)]
 pub mod sandbox;
+#[forbid(unsafe_code)]
 pub mod session;
+#[forbid(unsafe_code)]
 pub mod stdlib;
+#[forbid(unsafe_code)]
 pub mod tier0;
+#[forbid(unsafe_code)]
 pub mod tier1;
+#[forbid(unsafe_code)]
 pub mod tier2;
+
+/// Returns `true` when this `flick-vm` build supports in-process native C FFI
+/// (`dlopen` + `libffi` on Unix targets).
+#[forbid(unsafe_code)]
+#[must_use]
+pub const fn is_ffi_enabled() -> bool {
+    cfg!(all(feature = "ffi", unix, not(target_arch = "wasm32")))
+}

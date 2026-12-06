@@ -73,7 +73,9 @@ pub(crate) fn execute_main_with_persistent_state(
         machine.configure_sandbox(cfg);
     }
     machine.load_persistent(&mut persistent);
-    let start_res = machine.global(start_entry, None);
+    let start_res = machine
+        .link_native_ffi()
+        .and_then(|()| machine.global(start_entry, None));
     let result = machine
         .handle_sandbox_step_result(start_res)
         .and_then(|()| machine.run());
@@ -113,7 +115,10 @@ pub(crate) fn execute_program_with_persistent_state(
     let mut machine = Machine::new(heap, program, execution, arguments, fuel, MainStage::Done);
     machine.host_mode = host_mode;
     machine.load_persistent(&mut persistent);
-    let result = machine.global(entry, None).and_then(|()| machine.run());
+    let result = machine
+        .link_native_ffi()
+        .and_then(|()| machine.global(entry, None))
+        .and_then(|()| machine.run());
     let outcome = machine.finish(result);
     ExecutionReport {
         outcome,

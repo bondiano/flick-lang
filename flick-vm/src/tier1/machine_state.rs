@@ -1,6 +1,8 @@
 //! Frame, register-value, global, loop, recovery, owner-evidence, and end types for tier 1.
 
 use std::collections::BTreeMap;
+#[cfg(not(target_arch = "wasm32"))]
+use std::collections::VecDeque;
 
 use crate::stdlib::cli::CliRunState;
 use crate::tier0::{CauseToken, CellHandle, LazyHandle, ObjectId, OwnerHandle, Value};
@@ -255,6 +257,11 @@ pub(super) enum End {
         target: LayerBuildTarget,
     },
     DiscardFinalizer,
+    #[cfg(not(target_arch = "wasm32"))]
+    NativeCallback {
+        req_id: u64,
+        remaining_args: VecDeque<Value>,
+    },
 }
 
 pub(super) struct Frame {

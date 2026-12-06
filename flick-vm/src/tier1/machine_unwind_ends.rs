@@ -278,6 +278,10 @@ impl Machine<'_, '_> {
                 self.seeded_random = previous;
                 self.isaac_rngs.remove(&rng_id);
             }
+            #[cfg(not(target_arch = "wasm32"))]
+            End::NativeCallback { remaining_args, .. } => {
+                roots.extend(remaining_args);
+            }
             End::LayerBuildFinish {
                 inner_owner,
                 prev_owner,
@@ -397,6 +401,8 @@ impl Machine<'_, '_> {
             End::RestoreFiberRef { previous, .. } => roots.extend(previous),
             End::RestoreEnvRefs { previous, .. } => roots.extend(previous.into_values()),
             End::LayerBuildFinish { prev_memo, .. } => roots.extend(prev_memo),
+            #[cfg(not(target_arch = "wasm32"))]
+            End::NativeCallback { remaining_args, .. } => roots.extend(remaining_args),
             End::Top
             | End::Store(_)
             | End::Global { .. }

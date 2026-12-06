@@ -3,6 +3,8 @@
 use std::collections::BTreeMap;
 use std::{error, fmt};
 
+#[cfg(not(target_arch = "wasm32"))]
+use flick_core::ir::memory::ForeignCallSpec;
 use flick_core::ir::memory::{
     self, AsyncIntrinsic, CellLayout, CliIntrinsic, CodeId, DebugSite, HostServiceIntrinsic,
     Intrinsic, LayerIntrinsic, MemorySpan, Name, ValueRep,
@@ -68,6 +70,9 @@ pub struct Prepared {
     pub(crate) dictionary_fields: Vec<String>,
     pub(crate) loops: Vec<String>,
     pub(crate) operations: Vec<PreparedOp>,
+    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg_attr(feature = "vm-plugins", serde(default))]
+    pub(crate) native_calls: Vec<ForeignCallSpec>,
 }
 
 impl Prepared {
@@ -257,6 +262,12 @@ pub(crate) enum Instr {
     Cli {
         dst: usize,
         op: CliIntrinsic,
+        args: Vec<usize>,
+    },
+    #[cfg(not(target_arch = "wasm32"))]
+    NativeFfi {
+        dst: usize,
+        call: usize,
         args: Vec<usize>,
     },
     /// A call of a VM plugin's function: its intrinsic `name` when

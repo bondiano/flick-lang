@@ -58,6 +58,14 @@ fn format_basic_instr(prepared: &Prepared, instr: &Instr) -> Option<String> {
             format!("host_service r{dst}, {op:?}({})", fmt_regs(args))
         }
         Instr::Cli { dst, op, args } => format!("cli r{dst}, {op:?}({})", fmt_regs(args)),
+        #[cfg(not(target_arch = "wasm32"))]
+        Instr::NativeFfi { dst, call, args } => {
+            let sym = prepared.native_calls.get(*call).map_or_else(
+                || format!("ffi#{call}"),
+                |s| format!("{}.{}", s.module, s.name),
+            );
+            format!("native_ffi r{dst}, {sym}({})", fmt_regs(args))
+        }
         #[cfg(feature = "vm-plugins")]
         Instr::Plugin {
             dst,

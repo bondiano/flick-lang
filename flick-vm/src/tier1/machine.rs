@@ -9,6 +9,7 @@ use std::time::Instant;
 use flick_core::ir::memory::MemorySpan;
 
 use crate::debug::DebugRun;
+use crate::ffi::LinkedFfi;
 use crate::stdlib::primitives::IsaacRng;
 use crate::stdlib::runtime::interrupt;
 use crate::stdlib::{ConsoleSink, DEFAULT_VIRTUAL_NOW_NS, FIBER_QUANTUM, HostServices};
@@ -141,6 +142,9 @@ pub(super) struct Machine<'p, 'h> {
         allow(dead_code, reason = "a build without VM plugins links none")
     )]
     pub(super) plugins: Option<LinkedPlugins>,
+    pub(super) native_ffi: LinkedFfi,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) native_cb_result: Option<(u64, Result<Value, CauseToken>)>,
 }
 
 impl<'p, 'h> Machine<'p, 'h> {
@@ -263,6 +267,9 @@ impl<'p, 'h> Machine<'p, 'h> {
             sandbox: SandboxRuntime::default(),
             debug: None,
             plugins: None,
+            native_ffi: LinkedFfi::empty(),
+            #[cfg(not(target_arch = "wasm32"))]
+            native_cb_result: None,
         }
     }
 }

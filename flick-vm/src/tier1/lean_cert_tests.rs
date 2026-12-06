@@ -46,6 +46,7 @@ fn image() -> Prepared {
             op: "o".into(),
             console_fallback: None,
         }],
+        native_calls: Vec::new(),
     }
 }
 
@@ -538,6 +539,7 @@ fn samples() -> Vec<Instr> {
             | Instr::CompareBranch { .. } => {}
             // a host call outside the Lean bytecode model, which no
             // certificate holds: plain preparation refuses it
+            Instr::NativeFfi { .. } => {}
             #[cfg(feature = "vm-plugins")]
             Instr::Plugin { .. } => {}
         }

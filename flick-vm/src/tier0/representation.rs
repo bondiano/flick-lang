@@ -340,6 +340,12 @@ pub(crate) enum Data {
         execution: usize,
         host_id: u64,
     },
+    /// Counted handle to a native C pointer or external resource with optional C finalizer.
+    #[cfg_attr(
+        not(all(feature = "ffi", unix, not(target_arch = "wasm32"))),
+        allow(dead_code, reason = "only constructed when native C FFI is enabled")
+    )]
+    NativeHandle(NativeHandle),
     /// Immutable CLI command specification owning parameter dictionaries and handler.
     CliSpec(Box<CliSpec>),
     /// CLI parameter multiplicity token (`Cli.required`, `Cli.optional`, `Cli.many`).

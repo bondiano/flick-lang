@@ -256,6 +256,7 @@ fn extract_object(
             spec.message()
         ))),
         Data::Label(label) => Ok(PrintableValue::String(label.clone())),
+        Data::NativeHandle(_) => Ok(PrintableValue::Opaque("C handle".to_owned())),
         _ => Ok(PrintableValue::Opaque("value".to_owned())),
     }
 }

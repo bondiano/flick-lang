@@ -201,11 +201,29 @@ impl Lower<'_> {
             return self.intrinsic(Intrinsic::FromResult, false, vec![], block, span);
         }
         let from = value.binding.module_export().map(|(from, _)| from);
+        #[cfg(not(target_arch = "wasm32"))]
+        let is_native_c_candidate = self.allow_native_c_ffi
+            && from.is_some_and(|from| {
+                !from.starts_with("flick:")
+                    && !from.starts_with("plugin:")
+                    && !from.starts_with("wit:")
+            });
         // a VM plugin's function is a call of the VM itself, in any lowering
         let can_bridge_foreign = from.is_some_and(|from| from.starts_with("plugin:"))
             || (self.allow_foreign_bridge
                 && (!self.stdlib_foreign_only || from.is_some_and(|f| f.starts_with("flick:"))));
         let kind = match foreign_intrinsic(value) {
+            #[cfg(not(target_arch = "wasm32"))]
+            None if is_native_c_candidate => {
+                let c_abi = c_abi::build_c_call_abi(
+                    value,
+                    &self.c_catalog,
+                    self.declarations.as_ref(),
+                    &self.module_dirs,
+                    span,
+                )?;
+                return self.foreign_bridge_with_c_abi(value, name, span, Some(c_abi), block);
+            }
             Some(Intrinsic::Host(HostPrimitive::ProcessSpawn)) | None if can_bridge_foreign => {
                 return self.foreign_bridge(value, name, span, block);
             }

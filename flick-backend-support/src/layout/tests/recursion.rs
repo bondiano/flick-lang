@@ -96,6 +96,7 @@ fn gadts_filter_unreachable_constructors_and_box_existentials() {
                         constraints: Vec::new(),
                         fields: vec![bare("Prelude", "Int")],
                         record: None,
+                        record_written_order: None,
                         result_args: Some(vec![bare("Prelude", "Int")]),
                     },
                     ConstructorDecl {
@@ -106,6 +107,7 @@ fn gadts_filter_unreachable_constructors_and_box_existentials() {
                         constraints: Vec::new(),
                         fields: vec![a.clone()],
                         record: None,
+                        record_written_order: None,
                         result_args: Some(vec![a.clone()]),
                     },
                     ConstructorDecl {
@@ -127,6 +129,7 @@ fn gadts_filter_unreachable_constructors_and_box_existentials() {
                             named("App", "Expr", vec![b.clone()]),
                         ],
                         record: None,
+                        record_written_order: None,
                         result_args: Some(vec![a]),
                     },
                 ],
@@ -146,6 +149,7 @@ fn gadts_filter_unreachable_constructors_and_box_existentials() {
                     }],
                     fields: vec![b],
                     record: None,
+                    record_written_order: None,
                     result_args: Some(Vec::new()),
                 }],
             ),

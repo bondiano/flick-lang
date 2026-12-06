@@ -1,0 +1,276 @@
+//! Shared C99 fixture builder and multi-tier compilation/execution harness for `c_ffi.rs`.
+#![cfg(all(feature = "ffi", unix, not(target_arch = "wasm32")))]
+#![allow(dead_code)]
+
+use std::collections::BTreeMap;
+use std::env;
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::process::{self, Command};
+use std::slice;
+use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
+
+use flick_core::diagnostics::{Diagnostic, Severity};
+use flick_core::ir::memory::{Name, Program};
+use flick_core::project::{self, Host, TargetOverride};
+use flick_core::repl::lower_compilation;
+use flick_core::source::SourceMap;
+use flick_vm::runner::StdioConsoleSink;
+use flick_vm::sandbox::SandboxConfig;
+use flick_vm::tier0::{self, ExecutionReport, Heap, HostMode, ProgramOutcome, Value};
+use flick_vm::{tier1, tier2};
+
+static FIXTURE_LIB: OnceLock<PathBuf> = OnceLock::new();
+static C_STATE_MUTEX: Mutex<()> = Mutex::new(());
+
+pub fn lock_c_state() -> MutexGuard<'static, ()> {
+    C_STATE_MUTEX.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Compiles `tests/fixtures/c_abi_fixture.c` once into a shared library and returns its path.
+pub fn fixture_dylib_path() -> &'static Path {
+    FIXTURE_LIB
+        .get_or_init(|| {
+            let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+            let c_src = manifest_dir.join("tests/fixtures/c_abi_fixture.c");
+            let out_dir = env::temp_dir().join(format!("flick_vm_c_abi_test_{}", process::id()));
+            fs::create_dir_all(&out_dir).expect("create temp dir for C fixture");
+            let lib_name = format!("libc_abi_fixture.{}", env::consts::DLL_EXTENSION);
+            let out_lib = out_dir.join(lib_name);
+
+            let cc = env::var("CC").unwrap_or_else(|_| "cc".to_owned());
+            let mut cmd = Command::new(&cc);
+            cmd.arg("-std=c99")
+                .arg("-O2")
+                .arg("-Wall")
+                .arg("-Wextra")
+                .arg("-Werror")
+                .arg("-fPIC")
+                .arg("-pthread");
+            if cfg!(target_os = "macos") {
+                cmd.arg("-dynamiclib");
+            } else {
+                cmd.arg("-shared");
+            }
+            let output = cmd
+                .arg(&c_src)
+                .arg("-o")
+                .arg(&out_lib)
+                .output()
+                .unwrap_or_else(|e| panic!("failed to invoke C compiler `{cc}`: {e}"));
+            assert!(
+                output.status.success(),
+                "compiling {} failed:\nstdout: {}\nstderr: {}",
+                c_src.display(),
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+            out_lib
+        })
+        .as_path()
+}
+
+struct MemHost {
+    files: BTreeMap<PathBuf, Vec<u8>>,
+}
+
+impl Host for MemHost {
+    fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
+        if let Some(bytes) = self.files.get(path) {
+            return Ok(bytes.clone());
+        }
+        fs::read(path)
+    }
+
+    fn display(&self, path: &Path) -> String {
+        path.display().to_string()
+    }
+}
+
+pub struct LoweredVm {
+    pub program: Program,
+    pub entry: Name,
+    pub root: Option<Name>,
+    pub sources: SourceMap,
+}
+
+pub fn compile_vm_source_result(source: &str) -> Result<LoweredVm, Vec<Diagnostic>> {
+    let dir = fixture_dylib_path().parent().expect("fixture dir");
+    let main_path = dir.join("Main.fl");
+    let mut files = BTreeMap::new();
+    files.insert(main_path.clone(), source.as_bytes().to_vec());
+    let host = MemHost { files };
+    let mut sources = SourceMap::default();
+    let target_override = TargetOverride {
+        target: Some("vm".to_owned()),
+        target_overridden: true,
+        backend: None,
+        options: BTreeMap::new(),
+        rt: Some(false),
+        ui: None,
+        effect_adapter: None,
+        for_tests: false,
+        test_paths: Vec::new(),
+        skip_backend_check_target: true,
+        disable_native_overrides: false,
+        repl_private_access: BTreeMap::new(),
+        external_interfaces: BTreeMap::new(),
+        external_privates: BTreeMap::new(),
+    };
+    let (diagnostics, compilation, _) = project::compile_for(
+        &host,
+        &mut sources,
+        None,
+        slice::from_ref(&main_path),
+        None,
+        Some(&target_override),
+        None,
+    );
+    let errors: Vec<Diagnostic> = diagnostics
+        .into_iter()
+        .filter(|d| d.severity == Severity::Error)
+        .collect();
+    if !errors.is_empty() {
+        return Err(errors);
+    }
+    let entry = Name::new("App.Main", "main");
+    let lowered = lower_compilation(&compilation, slice::from_ref(&entry), false)
+        .expect("lower_compilation for flick/vm");
+    Ok(LoweredVm {
+        program: lowered.program,
+        entry,
+        root: lowered.root,
+        sources,
+    })
+}
+
+pub fn compile_vm_source(source: &str) -> LoweredVm {
+    let lib_str = fixture_dylib_path().to_str().expect("utf8 path");
+    let expanded = source.replace("__FIXTURE_LIB__", lib_str);
+    compile_vm_source_result(&expanded)
+        .unwrap_or_else(|diags| panic!("expected clean VM compile, got: {diags:#?}"))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExecTier {
+    Tier0,
+    Tier1,
+    Tier2,
+}
+
+pub const ALL_TIERS: [ExecTier; 3] = [ExecTier::Tier0, ExecTier::Tier1, ExecTier::Tier2];
+
+pub fn run_on_tier(lowered: &LoweredVm, tier: ExecTier) -> (Heap, ExecutionReport) {
+    let mut heap = Heap::new();
+    let report = match (tier, lowered.root.as_ref()) {
+        (ExecTier::Tier0, Some(root)) => tier0::execute_rooted_main_program_outcome_with_host(
+            &mut heap,
+            &lowered.program,
+            &lowered.entry,
+            root,
+            u64::MAX,
+            HostMode::LiveOs,
+        ),
+        (ExecTier::Tier0, None) => tier0::execute_main_program_outcome_with_host(
+            &mut heap,
+            &lowered.program,
+            &lowered.entry,
+            u64::MAX,
+            HostMode::LiveOs,
+        ),
+        (ExecTier::Tier1, Some(root)) => tier1::execute_rooted_main_program_outcome_with_args(
+            &mut heap,
+            &lowered.program,
+            &lowered.entry,
+            root,
+            u64::MAX,
+            HostMode::LiveOs,
+            Vec::new(),
+        )
+        .expect("tier1 prepare"),
+        (ExecTier::Tier1, None) => tier1::execute_main_program_outcome_with_host(
+            &mut heap,
+            &lowered.program,
+            &lowered.entry,
+            u64::MAX,
+            HostMode::LiveOs,
+        )
+        .expect("tier1 prepare"),
+        (ExecTier::Tier2, Some(root)) => tier2::execute_rooted_main_program_outcome_with_args(
+            &mut heap,
+            &lowered.program,
+            &lowered.entry,
+            root,
+            u64::MAX,
+            HostMode::LiveOs,
+            Vec::new(),
+        )
+        .expect("tier2 prepare"),
+        (ExecTier::Tier2, None) => tier2::execute_main_program_outcome_with_args(
+            &mut heap,
+            &lowered.program,
+            &lowered.entry,
+            u64::MAX,
+            HostMode::LiveOs,
+            Vec::new(),
+        )
+        .expect("tier2 prepare"),
+    };
+    (heap, report)
+}
+
+pub fn run_sandboxed_on_tier(
+    lowered: &LoweredVm,
+    tier: ExecTier,
+    sandbox: &SandboxConfig,
+) -> (Heap, ExecutionReport) {
+    let mut heap = Heap::new();
+    let mut sink = StdioConsoleSink;
+    let report = match tier {
+        ExecTier::Tier0 => tier0::execute_sandboxed_main_program_outcome(
+            &mut heap,
+            &lowered.program,
+            &lowered.entry,
+            HostMode::LiveOs,
+            sandbox,
+        ),
+        ExecTier::Tier1 => tier1::execute_sandboxed_main_program_outcome_with_sink(
+            &mut heap,
+            &lowered.program,
+            &lowered.entry,
+            lowered.root.as_ref(),
+            HostMode::LiveOs,
+            Vec::new(),
+            &mut sink,
+            sandbox,
+        )
+        .expect("tier1 sandboxed prepare"),
+        ExecTier::Tier2 => tier2::execute_sandboxed_main_program_outcome_with_sink(
+            &mut heap,
+            &lowered.program,
+            &lowered.entry,
+            lowered.root.as_ref(),
+            HostMode::LiveOs,
+            Vec::new(),
+            &mut sink,
+            sandbox,
+        )
+        .expect("tier2 sandboxed prepare"),
+    };
+    (heap, report)
+}
+
+pub fn assert_int_on_all_tiers(lowered: &LoweredVm, expected: i32) {
+    for tier in ALL_TIERS {
+        let (heap, report) = run_on_tier(lowered, tier);
+        match report.outcome {
+            ProgramOutcome::Returned(Value::Int(actual)) => {
+                assert_eq!(actual, expected, "mismatch on {tier:?}");
+            }
+            other => panic!("expected Value::Int({expected}) on {tier:?}, got {other:?}"),
+        }
+        heap.finish()
+            .unwrap_or_else(|e| panic!("heap leak on {tier:?}: {e}"));
+    }
+}

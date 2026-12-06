@@ -523,6 +523,8 @@ fn instr_dst(instr: &Instr) -> Option<usize> {
         | Instr::SeqNext { dst, .. }
         | Instr::Loop { dst, .. }
         | Instr::String { dst, .. } => Some(*dst),
+        #[cfg(not(target_arch = "wasm32"))]
+        Instr::NativeFfi { dst, .. } => Some(*dst),
         #[cfg(feature = "vm-plugins")]
         Instr::Plugin { dst, .. } => Some(*dst),
         _ => None,

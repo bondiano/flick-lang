@@ -1183,3 +1183,26 @@ other backends answer `debugging needs :backend vm`. While no breakpoint is
 set, phrases run as before. See [Breakpoints and
 stepping](../../reference/repl/#breakpoints-and-stepping). Existing Flick
 sources require no edits.
+
+## Native C libraries on the VM
+
+On `--target vm` with the `ffi` Cargo feature on Unix, `foreign` declarations
+with `from "<library>" "<symbol>"` call C shared libraries directly in-process
+through the `flick.c-ffi@0.1.0` value ABI table (`libloading` and `libffi`),
+across tiers 0, 1 and 2, without Node.js or wrapper generation (see
+[The vm target](../../reference/ffi/#the-vm-target)):
+
+- Scalars (`Unit`, `Bool`, signed and unsigned 8–64-bit integers, `Float32`,
+  `Float`), UTF-8 `String` (`const char *` / `char *`), borrowed `Bytes`
+  (`const uint8_t *`), `Option` over pointer-backed types with `optional i` and
+  `nullable`, `@c "pointer"` raw pointers, `@c "struct"` by-value product types
+  in written declaration field order, opaque nominal handles with optional
+  `@c from "<lib>" "<free>"` finalizers and `owned i` transfer, and owning-thread
+  `FuncRef` callback trampolines are supported.
+- Shared libraries and symbols are resolved at program load time (`FLICK-P012` at
+  the binding's span when missing), `--deny ffi` / `--deny-capability ffi` blocks
+  native C FFI before `dlopen`, and `wasm32` or builds without `ffi` reject native
+  C bindings during target checking (`FLICK-P012`).
+- Interface version is now 45 and `.fvm` image format version is 2; rebuild cached
+  interfaces and `.fvm` images together with the compiler. Existing Flick sources
+  require no edits.

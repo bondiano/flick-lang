@@ -24,6 +24,7 @@ pub use lean_rules::{
     lean_rule_for_intrinsic, lean_rule_for_operation,
 };
 
+use crate::ffi::NativeHandle;
 use crate::record_shapes::{RecordShapeConfig, ShapeTransitions};
 pub use crate::sandbox::{Capability, LimitKind};
 #[cfg(all(feature = "ffi", not(target_arch = "wasm32")))]

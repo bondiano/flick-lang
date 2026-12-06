@@ -84,6 +84,7 @@ pub mod type_let_packages;
 ))]
 pub mod upgrade;
 pub mod vm;
+pub mod vm_c_ffi;
 pub mod vm_exe;
 pub mod vm_host;
 pub mod vm_http;

@@ -383,6 +383,7 @@ impl Heap {
             | Data::ForeignCycle { execution, host_id } => {
                 self.released_foreign_handles.push((execution, host_id));
             }
+            Data::NativeHandle(handle) => handle.finalize_on_drop(),
             Data::Cell { contents, .. } => {
                 self.stats.cells_freed += 1;
                 pending.extend(contents);
@@ -526,6 +527,7 @@ fn release_data_children(data: Data, pending: &mut Vec<Value>) {
         Data::Continuation { .. }
         | Data::ForeignHandle { .. }
         | Data::ForeignCycle { .. }
+        | Data::NativeHandle(_)
         | Data::Cell { .. }
         | Data::Arena { .. }
         | Data::ServiceTag { .. } => unreachable!("stateful heap data handled in release_data"),

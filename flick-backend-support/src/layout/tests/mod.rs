@@ -42,6 +42,7 @@ pub(super) fn ctor(name: &str, params: &[&str], fields: Vec<TypeRef>, rep: Rep) 
         constraints: Vec::new(),
         fields,
         record: None,
+        record_written_order: None,
         result_args: None,
     }
 }

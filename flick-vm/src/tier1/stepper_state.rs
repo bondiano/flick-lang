@@ -7,6 +7,7 @@ use std::sync::atomic::AtomicBool;
 
 use flick_core::ir::memory::MemorySpan;
 
+use crate::ffi::LinkedFfi;
 use crate::stdlib::primitives::IsaacRng;
 use crate::stdlib::{DEFAULT_VIRTUAL_NOW_NS, FIBER_QUANTUM, HostServices};
 use crate::tier0::{CauseToken, HostMode, ObjectId, Value};
@@ -102,6 +103,7 @@ pub(super) struct Tier1State {
     pub(super) external_interrupt: Option<Arc<AtomicBool>>,
     pub(super) yield_on_idle: bool,
     pub(super) idle_yield: Option<bool>,
+    pub(super) native_ffi: LinkedFfi,
 }
 
 impl Tier1State {
@@ -184,6 +186,7 @@ impl Tier1State {
             external_interrupt: None,
             yield_on_idle: false,
             idle_yield: None,
+            native_ffi: LinkedFfi::empty(),
         };
         state.capture(m);
         state
@@ -267,6 +270,7 @@ impl Tier1State {
         m.external_interrupt.clone_from(&self.external_interrupt);
         m.yield_on_idle = self.yield_on_idle;
         m.idle_yield = self.idle_yield;
+        m.native_ffi = self.native_ffi.clone();
     }
 
     pub(super) fn capture(&mut self, m: &mut Machine<'_, '_>) {
@@ -347,5 +351,6 @@ impl Tier1State {
         self.external_interrupt = m.external_interrupt.take();
         self.yield_on_idle = m.yield_on_idle;
         self.idle_yield = m.idle_yield;
+        self.native_ffi = m.native_ffi.clone();
     }
 }

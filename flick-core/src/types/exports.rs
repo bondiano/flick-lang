@@ -91,6 +91,14 @@ impl Checker<'_> {
         if !forms.is_empty() {
             interface.tags.insert(ts_mark::TAG.to_owned(), forms);
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let mut c_forms = self.c_forms();
+            c_forms.retain(|(name, _)| exported(name));
+            if !c_forms.is_empty() {
+                interface.tags.insert(iface::C_FORM.to_owned(), c_forms);
+            }
+        }
         let owners: Vec<(String, Vec<String>)> = (self.typing.owner_services.iter())
             .filter(|name| exported(name))
             .map(|name| (name.clone(), Vec::new()))
@@ -270,10 +278,22 @@ impl Checker<'_> {
             });
             flick_ir::apply_order(&mut exports, order);
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        let tags = {
+            let mut tags = BTreeMap::new();
+            let c_forms = self.c_forms();
+            if !c_forms.is_empty() {
+                tags.insert(iface::C_FORM.to_owned(), c_forms);
+            }
+            tags
+        };
+        #[cfg(target_arch = "wasm32")]
+        let tags = BTreeMap::new();
         Interface {
             module: self.env.module.clone(),
             exports,
             instances: self.env.own_instances().cloned().collect(),
+            tags,
             #[cfg(not(target_arch = "wasm32"))]
             docs: doc::comments(self.text).into_iter().collect(),
             ..Interface::default()

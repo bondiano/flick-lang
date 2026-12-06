@@ -216,7 +216,11 @@ fn with_initialized_suite<T>(
     {
         machine.bridge = bridge;
     }
-    let tests_val = match machine.global(start_global, None).and_then(|()| machine.run()) {
+    let tests_val = match machine
+        .link_native_ffi()
+        .and_then(|()| machine.global(start_global, None))
+        .and_then(|()| machine.run())
+    {
         Ok(LanguageExit::Success(val)) => val,
         Ok(LanguageExit::Failure(cause)) => {
             let msg = machine

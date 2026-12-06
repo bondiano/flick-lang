@@ -4,6 +4,8 @@
 //! executes directly when an application image has been appended via
 //! `flick build --target vm --exe` (Quickbin trailer `FLKQ`).
 
+#![forbid(unsafe_code)]
+
 #[cfg(target_arch = "wasm32")]
 fn main() {}
 
@@ -19,7 +21,7 @@ mod cli {
         RUNTIME_STAMP_BYTES, VmExecTier, build_runtime_stamp, read_quickbin_from_file,
     };
     use flick_vm::runner::run_standalone_image;
-    use flick_vm::sandbox::SandboxConfig;
+    use flick_vm::sandbox::{Capability, SandboxConfig};
 
     #[used]
     static FLICK_VM_RUNTIME_STAMP: [u8; RUNTIME_STAMP_BYTES] = build_runtime_stamp();
@@ -38,6 +40,7 @@ Commands:
 Options for `run`:
   --vm-tier <TIER>   Select VM execution tier (`0`, `tier0`, `1`, `tier1`, `2`, `tier2`)
   --entry <MODULE>   Override the module whose `main` runs
+  --deny <CAP>       Revoke a host capability (`fs`, `net`, `process`, `env`, `clock`, `random`, `ffi`, `plugins`)
   -h, --help         Print help
   -V, --version      Print version";
 
@@ -85,10 +88,15 @@ Options for `run`:
         }
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "standalone flick-vm CLI argument parser and execution dispatcher"
+    )]
     fn run_command(args: &[String]) -> ExitCode {
         let mut image_path: Option<&str> = None;
         let mut entry_override: Option<&str> = None;
         let mut tier = VmExecTier::default_tier();
+        let mut sandbox = SandboxConfig::unrestricted();
         let mut program_args: Vec<String> = Vec::new();
 
         let mut i = 0usize;
@@ -147,6 +155,35 @@ Options for `run`:
                 i += 1;
                 continue;
             }
+            if arg == "--deny" || arg == "--deny-capability" {
+                let Some(val) = args.get(i + 1) else {
+                    eprintln!("error: `{arg}` requires a capability name");
+                    return ExitCode::from(2);
+                };
+                match val.parse::<Capability>() {
+                    Ok(cap) => sandbox = sandbox.deny(cap),
+                    Err(err) => {
+                        eprintln!("error: {err}");
+                        return ExitCode::from(2);
+                    }
+                }
+                i += 2;
+                continue;
+            }
+            if let Some(val) = arg
+                .strip_prefix("--deny=")
+                .or_else(|| arg.strip_prefix("--deny-capability="))
+            {
+                match val.parse::<Capability>() {
+                    Ok(cap) => sandbox = sandbox.deny(cap),
+                    Err(err) => {
+                        eprintln!("error: {err}");
+                        return ExitCode::from(2);
+                    }
+                }
+                i += 1;
+                continue;
+            }
             if arg.starts_with('-') {
                 eprintln!("error: unexpected option `{arg}` (pass application flags after `--`)");
                 return ExitCode::from(2);
@@ -180,13 +217,7 @@ Options for `run`:
             }
         };
 
-        run_standalone_image(
-            &image,
-            entry_override,
-            tier,
-            &SandboxConfig::unrestricted(),
-            program_args,
-        )
+        run_standalone_image(&image, entry_override, tier, &sandbox, program_args)
     }
 }
 

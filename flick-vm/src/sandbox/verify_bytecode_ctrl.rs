@@ -162,6 +162,21 @@ pub(super) fn verify_control_and_call_instr(
         Instr::Cli { dst, op, args } => {
             check_fixed_arity_op(loc, *dst, op.arity(), args, &format!("cli op {op:?}"))
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        Instr::NativeFfi { dst, call, args } => {
+            let Some(spec) = prepared.native_calls.get(*call) else {
+                return Err(BytecodeVerifyError::at(
+                    func_idx,
+                    pc,
+                    format!(
+                        "native_calls index {} out of bounds (len {})",
+                        *call,
+                        prepared.native_calls.len()
+                    ),
+                ));
+            };
+            check_fixed_arity_op(loc, *dst, spec.expected_args(), args, "native FFI call")
+        }
         #[cfg(feature = "vm-plugins")]
         Instr::Plugin { dst, args, .. } => {
             check_fixed_arity_op(loc, *dst, args.len(), args, "plugin call")

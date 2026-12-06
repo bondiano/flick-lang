@@ -355,6 +355,7 @@ pub(super) const fn snap_cli_multi(multi: CliMultiplicity) -> SnapCliMultiplicit
 
 pub(super) fn unserializable_data_kind(data: &Data) -> &'static str {
     match data {
+        Data::NativeHandle(_) => "native C handle",
         Data::ForeignHandle { .. } | Data::ForeignCycle { .. } => "host foreign handle",
         Data::FiberHandle { .. } => "live fiber handle",
         Data::Deferred { .. } => "live deferred handle",
