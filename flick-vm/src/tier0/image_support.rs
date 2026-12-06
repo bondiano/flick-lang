@@ -118,6 +118,32 @@ impl Heap {
         codes
     }
 
+    /// Collects live `(ObjectId, CodeId)` closure objects matching `pred(code)`.
+    pub(crate) fn closure_ids_matching(
+        &self,
+        mut pred: impl FnMut(memory::CodeId) -> bool,
+    ) -> Vec<(ObjectId, memory::CodeId)> {
+        let mut out = Vec::new();
+        for (index, slot) in self.objects.iter().enumerate() {
+            let Some(obj) = &slot.object else {
+                continue;
+            };
+            if let Data::Closure { code, .. } = &obj.data
+                && pred(*code)
+            {
+                out.push((
+                    ObjectId {
+                        heap: self.identity,
+                        index,
+                        generation: slot.generation,
+                    },
+                    *code,
+                ));
+            }
+        }
+        out
+    }
+
     /// Collects all `Cell` and `Lazy` [`ObjectId`]s reachable from `roots`.
     /// Used when unloading modules to keep root-arena cells/lazies alive while
     /// any live closure or root in another module still references them.

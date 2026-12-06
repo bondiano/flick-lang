@@ -60,7 +60,7 @@ theorem stepFused_fuel (bp : BProgram) (s : State) (f : Nat)
         intro l r; cases s; rfl
       have hmf : ∀ o, matchFlagVal { s with fuel := f } fr o = matchFlagVal s fr o := by
         intro o; cases s; rfl
-      dsimp only [stepFused] <;> (try rfl)
+      dsimp only [stepFused, stepOpt] <;> (try rfl)
       all_goals (
         try rw [hcs]
         try rw [hmf]

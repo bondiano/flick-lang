@@ -267,6 +267,7 @@ fn build_basic_blocks(instructions: &[Instr]) -> (Vec<(usize, usize)>, BTreeMap<
     (blocks, bb_of_pc)
 }
 
+#[allow(clippy::too_many_lines)]
 fn emit_instr(em: &mut FnEmitter<'_, '_>, pc: usize) {
     let instr = em.ctx.bytecode.functions[em.code].instructions[pc].clone();
     match instr {
@@ -321,6 +322,12 @@ fn emit_instr(em: &mut FnEmitter<'_, '_>, pc: usize) {
             dst,
             code,
             captures,
+        }
+        | Instr::ClosureSpec {
+            dst,
+            base_code: code,
+            captures,
+            ..
         } => {
             emit_closure(em, dst, code, &captures);
         }

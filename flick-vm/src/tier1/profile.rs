@@ -180,6 +180,9 @@ fn first_span(prepared: &Prepared, code: usize) -> Option<MemorySpan> {
 const fn direct_code_ref(instr: &Instr) -> Option<usize> {
     match instr {
         Instr::Closure { code, .. }
+        | Instr::ClosureSpec {
+            base_code: code, ..
+        }
         | Instr::Call { code, .. }
         | Instr::TailCall { code, .. }
         | Instr::Loop { code, .. }
@@ -366,7 +369,8 @@ pub(crate) fn execute_session_prepared_measured(
         .split_off(keep_lazies.min(machine.lazies.len()));
     persistent.lazies = mem::replace(&mut machine.lazies, extra_lazies);
 
-    let outcome = if let Err(error) = machine.cleanup() {
+    let norm_res = machine.normalize_session_closures();
+    let outcome = if let Err(error) = norm_res.and_then(|()| machine.cleanup()) {
         let _ = outcome.release(machine.heap);
         ProgramOutcome::Fault(error)
     } else {

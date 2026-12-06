@@ -27,6 +27,9 @@ pub(super) fn collect_jump_targets(instructions: &[Instr]) -> BTreeSet<usize> {
             Instr::LoadPool { hit_pc, .. } => {
                 targets.insert(*hit_pc);
             }
+            Instr::ClosureSpec { hit_pc, .. } if *hit_pc != 0 => {
+                targets.insert(*hit_pc);
+            }
             _ => {}
         }
     }
@@ -99,6 +102,9 @@ pub(super) fn remap_instr_targets(instr: &mut Instr, pc_map: &[usize]) {
             *else_pc = pc_map[*else_pc];
         }
         Instr::LoadPool { hit_pc, .. } => {
+            *hit_pc = pc_map[*hit_pc];
+        }
+        Instr::ClosureSpec { hit_pc, .. } if *hit_pc != 0 => {
             *hit_pc = pc_map[*hit_pc];
         }
         _ => {}

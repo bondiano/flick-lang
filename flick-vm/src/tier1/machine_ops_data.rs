@@ -199,22 +199,26 @@ impl Machine<'_, '_> {
                 dst,
                 code,
                 captures,
-            } => (|| {
-                if captures.is_empty() {
-                    self.store_raw(*dst, RegVal::StaticClosure(*code));
-                } else {
-                    self.stage_slots(captures)?;
-                    self.heap.admit_values(&self.scratch)?;
-                    let captures_owned = mem::take(&mut self.scratch);
-                    let val = self.heap.allocate(Data::Closure {
-                        execution: self.execution,
-                        code: self.image.ir_codes[*code],
-                        captures: captures_owned,
-                    });
-                    self.store_raw(*dst, RegVal::Value(val));
-                }
-                Ok(())
-            })(),
+            } => self.exec_base_closure(*dst, *code, captures),
+            Instr::ClosureSpec {
+                dst,
+                base_code,
+                spec_code,
+                captures,
+                guard_globals,
+                kept_captures,
+                hoisted,
+                hit_pc,
+            } => self.exec_closure_spec(
+                *dst,
+                *base_code,
+                *spec_code,
+                captures,
+                guard_globals,
+                kept_captures,
+                hoisted,
+                *hit_pc,
+            ),
             Instr::Task {
                 dst,
                 code,

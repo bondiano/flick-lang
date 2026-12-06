@@ -254,7 +254,8 @@ impl SuspendedTier1 {
                     Err(e) => ProgramOutcome::Fault(e),
                 };
                 save_persistent_from_machine(&mut machine, persistent);
-                let outcome = if let Err(err) = machine.cleanup() {
+                let norm_res = machine.normalize_session_closures();
+                let outcome = if let Err(err) = norm_res.and_then(|()| machine.cleanup()) {
                     let _ = outcome.release(machine.heap);
                     ProgramOutcome::Fault(err)
                 } else {
@@ -268,6 +269,7 @@ impl SuspendedTier1 {
             }
             Err(error) => {
                 save_persistent_from_machine(&mut machine, persistent);
+                let _ = machine.normalize_session_closures();
                 let _ = machine.cleanup();
                 Tier1StepResult::Finished(ExecutionReport {
                     outcome: ProgramOutcome::Fault(error),
@@ -283,7 +285,7 @@ impl SuspendedTier1 {
     pub(crate) fn needs_code_extension(&self, extra_codes: &BTreeSet<CodeId>) -> bool {
         extra_codes
             .iter()
-            .any(|code| !self.image.code_indices.contains_key(code))
+            .any(|&code| code < 0x8000_0000 && !self.image.code_indices.contains_key(&code))
     }
 
     /// Prepares a candidate extended [`Prepared`] image for a hot swap without

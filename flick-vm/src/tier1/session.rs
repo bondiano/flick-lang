@@ -138,8 +138,10 @@ pub(crate) fn prepare_session(
         #[cfg(not(target_arch = "wasm32"))]
         native_calls: lowering.native_calls,
         dict_pool: Vec::new(),
+        spec_origins: BTreeMap::new(),
+        spec_recipes: BTreeMap::new(),
     };
-    apply_prepare_opts(&mut prepared, PrepareOpts::all());
+    apply_prepare_opts(&mut prepared, PrepareOpts::all(), true);
     Ok(prepared)
 }
 
@@ -244,6 +246,8 @@ pub(crate) fn extend_prepared(
         #[cfg(not(target_arch = "wasm32"))]
         native_calls: lowering.native_calls,
         dict_pool: prepared.dict_pool.clone(),
+        spec_origins: prepared.spec_origins.clone(),
+        spec_recipes: prepared.spec_recipes.clone(),
     };
     if let Err(err) = verify_bytecode(&candidate) {
         return Err(PrepareError::Unsupported {
@@ -414,7 +418,8 @@ fn execute_session_prepared_inner<'p>(
     };
     save_persistent_from_machine(&mut machine, persistent);
     let counters = machine.tier2.take().map_or_default(|t2| t2.counters);
-    let outcome = if let Err(error) = machine.cleanup() {
+    let norm_res = machine.normalize_session_closures();
+    let outcome = if let Err(error) = norm_res.and_then(|()| machine.cleanup()) {
         let _ = outcome.release(machine.heap);
         ProgramOutcome::Fault(error)
     } else {

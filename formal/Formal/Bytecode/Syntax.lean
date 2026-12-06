@@ -112,6 +112,9 @@ inductive BInstr where
   | tailApply (dst fn arg : Nat)
   -- Preparation optimization instructions (#981).
   | loadPool (dst poolId hitPc : Nat)
+  | closureSpec (dst baseCode specCode : Nat) (captures : List Nat)
+      (guardGlobals : List (Nat × Nat)) (keptCaptures : List Nat)
+      (hoisted : List (Nat × Nat)) (hitPc : Nat)
   deriving DecidableEq, Repr, BEq, Inhabited
 
 /-- Closed compile-time value operand in `BProgram.dictPool`. -/

@@ -49,6 +49,8 @@ fn minimal_valid_prepared() -> Prepared {
         #[cfg(not(target_arch = "wasm32"))]
         native_calls: Vec::new(),
         dict_pool: Vec::new(),
+        spec_origins: BTreeMap::new(),
+        spec_recipes: BTreeMap::new(),
     }
 }
 
@@ -505,5 +507,7 @@ fn clone_prepared(src: &Prepared) -> Prepared {
         #[cfg(not(target_arch = "wasm32"))]
         native_calls: src.native_calls.clone(),
         dict_pool: src.dict_pool.clone(),
+        spec_origins: src.spec_origins.clone(),
+        spec_recipes: src.spec_recipes.clone(),
     }
 }

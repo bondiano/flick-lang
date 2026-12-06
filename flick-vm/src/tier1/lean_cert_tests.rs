@@ -48,6 +48,8 @@ fn image() -> Prepared {
         #[cfg(not(target_arch = "wasm32"))]
         native_calls: Vec::new(),
         dict_pool: Vec::new(),
+        spec_origins: BTreeMap::new(),
+        spec_recipes: BTreeMap::new(),
     }
 }
 

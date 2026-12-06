@@ -1,6 +1,8 @@
 //! Shared compilation, execution, and counter-comparison helpers for `#981`
 //! Tier-1 preparation optimization benchmarks and guard fallback tests.
 
+pub mod commit2;
+
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};

@@ -88,6 +88,8 @@ pub struct PreparedStats {
     pub fused_tail_calls: usize,
     pub dict_pool: usize,
     pub load_pool: usize,
+    pub closure_spec: usize,
+    pub spec_functions: usize,
 }
 
 /// Closed compile-time value operand stored inside [`PoolEntry`].
@@ -133,6 +135,23 @@ pub(crate) struct PoolEntry {
     pub(crate) guard_globals: Vec<(usize, usize)>,
 }
 
+/// Reconstruction source for an original closure capture on [`SpecRecipe`].
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "vm-plugins", derive(Serialize, Deserialize))]
+pub(crate) enum SpecCaptureSource {
+    Kept(usize),
+    Pool(PoolVal),
+}
+
+/// Canonical `(base_ir_code, base_captures)` recipe for a specialized closure
+/// function so escaping session closures normalize back to `Program` codes.
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "vm-plugins", derive(Serialize, Deserialize))]
+pub(crate) struct SpecRecipe {
+    pub(crate) base_ir_code: CodeId,
+    pub(crate) base_captures: Vec<SpecCaptureSource>,
+}
+
 /// Interned effect operation descriptor for fast handler lookup and caching.
 #[derive(Debug, Clone)]
 #[cfg_attr(feature = "vm-plugins", derive(Serialize, Deserialize))]
@@ -175,6 +194,10 @@ pub struct Prepared {
     pub(crate) native_calls: Vec<ForeignCallSpec>,
     #[cfg_attr(feature = "vm-plugins", serde(default))]
     pub(crate) dict_pool: Vec<PoolEntry>,
+    #[cfg_attr(feature = "vm-plugins", serde(default))]
+    pub(crate) spec_origins: BTreeMap<usize, usize>,
+    #[cfg_attr(feature = "vm-plugins", serde(default))]
+    pub(crate) spec_recipes: BTreeMap<CodeId, SpecRecipe>,
 }
 
 impl Prepared {
@@ -192,6 +215,7 @@ impl Prepared {
         let mut stats = PreparedStats {
             functions: self.functions.len(),
             dict_pool: self.dict_pool.len(),
+            spec_functions: self.spec_origins.len(),
             ..PreparedStats::default()
         };
         for function in &self.functions {
@@ -208,6 +232,7 @@ impl Prepared {
                         stats.fused_tail_calls += 1;
                     }
                     Instr::LoadPool { .. } => stats.load_pool += 1,
+                    Instr::ClosureSpec { .. } => stats.closure_spec += 1,
                     _ => {}
                 }
             }

@@ -164,6 +164,16 @@ pub(super) fn samples() -> Vec<Instr> {
             code: 0,
             captures: vec![],
         },
+        Instr::ClosureSpec {
+            dst: 0,
+            base_code: 0,
+            spec_code: 0,
+            captures: vec![1],
+            guard_globals: vec![(0, 0)],
+            kept_captures: vec![0],
+            hoisted: vec![(0, 0)],
+            hit_pc: 0,
+        },
         Instr::Apply {
             dst: 0,
             function: 1,
@@ -433,6 +443,7 @@ pub(super) fn samples() -> Vec<Instr> {
             | Instr::MatchFlag { .. }
             | Instr::MatchBranch { .. }
             | Instr::Closure { .. }
+            | Instr::ClosureSpec { .. }
             | Instr::Apply { .. }
             | Instr::TailApply { .. }
             | Instr::Call { .. }

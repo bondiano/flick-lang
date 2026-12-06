@@ -6,6 +6,7 @@ import Formal.Bytecode.Sim.Correct
 import Formal.Bytecode.Opt.Sim
 import Formal.Bytecode.Opt.SafePcs
 import Formal.Bytecode.Opt.ClosedDict
+import Formal.Bytecode.Opt.ClosureSpec
 
 /-!
 # Tier 1 register bytecode

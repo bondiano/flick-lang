@@ -45,6 +45,18 @@ pub(super) fn certify(
                 Instr::LoadPool { pool_id, .. } => {
                     push_pool_codes(image, *pool_id, &mut pending);
                 }
+                Instr::ClosureSpec {
+                    base_code,
+                    spec_code,
+                    guard_globals,
+                    ..
+                } => {
+                    pending.push(*base_code);
+                    pending.push(*spec_code);
+                    for &(g_idx, _) in guard_globals {
+                        pending.push(image.globals[g_idx]);
+                    }
+                }
                 other => worker_safe(image, other)?,
             }
         }

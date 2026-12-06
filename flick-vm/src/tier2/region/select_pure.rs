@@ -33,6 +33,17 @@ pub(super) fn collect_transitive_deps(
         }
         for instr in &bytecode.functions[code].instructions {
             match instr {
+                Instr::ClosureSpec {
+                    base_code,
+                    spec_code,
+                    ..
+                } => {
+                    for target in [base_code, spec_code] {
+                        if pure_funcs.contains(target) && !visited_codes.contains(target) {
+                            work.push(*target);
+                        }
+                    }
+                }
                 Instr::Call { code: target, .. }
                 | Instr::TailCall { code: target, .. }
                 | Instr::Loop { code: target, .. }
@@ -168,6 +179,11 @@ pub(super) fn entry_applies_impure_closure(
         match instr {
             Instr::Closure {
                 dst, code: target, ..
+            }
+            | Instr::ClosureSpec {
+                dst,
+                base_code: target,
+                ..
             } => {
                 if pure_funcs.contains(target) {
                     impure_slots.remove(dst);
@@ -256,6 +272,7 @@ pub(super) fn is_pure_instr_syntax(instr: &Instr) -> bool {
         | Instr::MatchFlag { .. }
         | Instr::MatchBranch { .. }
         | Instr::Closure { .. }
+        | Instr::ClosureSpec { .. }
         | Instr::Dictionary { .. }
         | Instr::Method { .. }
         | Instr::LoadPool { .. }

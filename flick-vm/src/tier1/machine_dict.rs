@@ -148,7 +148,7 @@ impl Machine<'_, '_> {
         Ok(())
     }
 
-    fn ensure_pool_materialized(&mut self, root_id: usize) -> Result<(), Error> {
+    pub(super) fn ensure_pool_materialized(&mut self, root_id: usize) -> Result<(), Error> {
         let mut needed = Vec::new();
         let mut stack = vec![root_id];
         let mut visited = vec![false; root_id + 1];
@@ -199,7 +199,7 @@ impl Machine<'_, '_> {
         Ok(())
     }
 
-    fn eval_pool_val(&mut self, val: &PoolVal) -> Result<Value, Error> {
+    pub(super) fn eval_pool_val(&mut self, val: &PoolVal) -> Result<Value, Error> {
         match val {
             PoolVal::Immediate(imm) => Ok(imm.to_value()),
             PoolVal::String(s) => self.heap.literal(&Lit::String(s.clone())),

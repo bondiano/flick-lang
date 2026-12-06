@@ -15,6 +15,7 @@ use super::opcode::{
     CompiledFunction, FunctionDebug, Instr, PrepareError, PrepareOpts, Prepared, PreparedOp,
 };
 use super::opt_closed_dict::optimize_closed_dicts;
+use super::opt_closure_spec::optimize_closure_specs;
 use super::opt_pc::renumber_field_sites;
 use super::prepare_fuse;
 
@@ -183,9 +184,12 @@ pub(crate) fn prepare_base(
     prepare_inner(program, entry, root, PrepareOpts::base(), false, false)
 }
 
-pub(super) fn apply_prepare_opts(prepared: &mut Prepared, opts: PrepareOpts) {
+pub(super) fn apply_prepare_opts(prepared: &mut Prepared, opts: PrepareOpts, session_mode: bool) {
     if opts.closed_dict_pool {
         optimize_closed_dicts(prepared);
+    }
+    if opts.closure_spec {
+        optimize_closure_specs(prepared, session_mode);
     }
     renumber_field_sites(prepared);
 }
@@ -289,8 +293,10 @@ pub(super) fn prepare_inner(
         #[cfg(not(target_arch = "wasm32"))]
         native_calls: lowering.native_calls,
         dict_pool: Vec::new(),
+        spec_origins: BTreeMap::new(),
+        spec_recipes: BTreeMap::new(),
     };
-    apply_prepare_opts(&mut prepared, opts);
+    apply_prepare_opts(&mut prepared, opts, false);
     Ok(prepared)
 }
 

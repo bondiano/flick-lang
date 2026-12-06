@@ -49,6 +49,7 @@ theorem computeSources_pc {s : State} {f f1 : Frame} {l r : Source} {h : Heap}
 def BInstr.jumpTargets : BInstr → List Nat
   | .branch _ t e | .compareBranch _ _ _ t e | .matchBranch _ _ t e => [t, e]
   | .loadPool _ _ h => [h]
+  | .closureSpec _ _ _ _ _ _ _ h => if h == 0 then [] else [h]
   | _ => []
 
 set_option maxHeartbeats 600000 in
@@ -236,7 +237,7 @@ theorem stepInstr_safe {Bad : CodeId → Nat → Prop} (h0 : ∀ c, ¬ Bad c 0)
     · exact actionSafe_pure ⟨hsf, trivial, hcs, hfbs⟩
   · -- loadPool
     rename_i _ _ hitPc
-    dsimp only [stepFused, State.halt]
+    dsimp only [stepFused, stepOpt, State.halt, storeTop]
     have hhit : FrameSafe Bad (jump f hitPc) := by
       intro c pc hp; simp [jump, hfpc] at hp
       obtain ⟨rfl, rfl⟩ := hp
@@ -247,6 +248,37 @@ theorem stepInstr_safe {Bad : CodeId → Nat → Prop} (h0 : ∀ c, ¬ Bad c 0)
       | exact actionSafe_pure ⟨hsf, trivial, hcs, hfbs⟩
       | exact actionSafe_pure ⟨hframes, hms, hcs, hfbs⟩
       | exact actionSafe_pure ⟨htop (jump f hitPc) _ _ hhit, hms, hcs, hfbs⟩)
+  · -- closureSpec
+    rename_i _ _ _ _ _ _ _ csHitPc
+    simp only [stepFused, stepOpt, State.halt, storeTop]
+    cases ht : takeLocals f _ with
+    | none =>
+        by_cases hz : csHitPc = 0 <;> simp [hz]
+        · exact actionSafe_pure ⟨hframes, trivial, hcs, hfbs⟩
+        · exact actionSafe_pure ⟨hframes, hms, hcs, hfbs⟩
+    | some p =>
+        rcases p with ⟨vs, f1⟩
+        have hpc1 := takeLocals_pc ht
+        have hf1 : FrameSafe Bad f1 := by
+          intro c pc hp; rw [hpc1] at hp; exact hf c pc hp
+        by_cases hz : csHitPc = 0
+        · subst hz
+          simp only [beq_self_eq_true, ↓reduceIte]
+          repeat' (
+            first
+            | (split; try dsimp only [State.halt, storeTop])
+            | exact actionSafe_pure ⟨htop f1 _ _ hf1, hms, hcs, hfbs⟩)
+        · have hzb : (csHitPc == 0) = false := beq_false_of_ne hz
+          have hhitCs : FrameSafe Bad (jump f1 csHitPc) := by
+            intro c pc hp; simp [jump, hpc1, hfpc] at hp
+            obtain ⟨rfl, rfl⟩ := hp
+            exact htgts csHitPc (by simp [BInstr.jumpTargets, hz])
+          simp only [hzb, Bool.false_eq_true, ↓reduceIte]
+          repeat' (
+            first
+            | (split; try dsimp only [State.halt, storeTop])
+            | exact actionSafe_pure ⟨hframes, hms, hcs, hfbs⟩
+            | exact actionSafe_pure ⟨htop (jump f1 csHitPc) _ _ hhitCs, hms, hcs, hfbs⟩)
 
 theorem stepByteNoFuel_safe {Bad : CodeId → Nat → Prop} (h0 : ∀ c, ¬ Bad c 0)
     {bp : BProgram} {s : State}

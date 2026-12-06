@@ -13,7 +13,7 @@ use crate::tier0::Value;
 
 pub(crate) use super::opcode_types::{
     CompiledFunction, CompiledHandlerOp, FunctionDebug, PoolEntry, PoolNodeKind, PoolVal,
-    PreparedOp,
+    PreparedOp, SpecCaptureSource, SpecRecipe,
 };
 pub use super::opcode_types::{PrepareError, PrepareOpts, Prepared, PreparedStats};
 
@@ -253,6 +253,20 @@ pub(crate) enum Instr {
         dst: usize,
         code: usize,
         captures: Vec<usize>,
+    },
+    /// Guarded specialized closure construction (`#981` Commit 2): verifies
+    /// `guard_globals` and resolves non-getter dictionary entries in `hoisted`,
+    /// building `spec_code` over `kept_captures` + `hoisted`; falls back to
+    /// `base_code` with `captures` on any guard miss or getter entry.
+    ClosureSpec {
+        dst: usize,
+        base_code: usize,
+        spec_code: usize,
+        captures: Vec<usize>,
+        guard_globals: Vec<(usize, usize)>,
+        kept_captures: Vec<usize>,
+        hoisted: Vec<(usize, usize)>,
+        hit_pc: usize,
     },
     Apply {
         dst: usize,

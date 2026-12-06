@@ -193,7 +193,7 @@ theorem poolClosedDicts_sim (bp : BProgram) : PassSim bp (poolClosedDicts bp) :=
                                   rw [hpool_bp']
                                   exact evalPoolNode_singleton_imm pre ext s.heap lbl isG v
                                 simp only [stepByteNoFuel, stepNoFuel, hm, stepCode, hfr, hpc,
-                                           hins_bp'0, stepInstr, stepFused, hget_entry,
+                                           hins_bp'0, stepInstr, stepFused, stepOpt, hget_entry,
                                            poolGuardsOk, List.all_nil, Bool.and_self, ↓reduceIte,
                                            heval, jump, Option.map_some, storeTop, s_after]
                               have hsafe_after : StateSafe (IsPooledMidPc bp) s_after := by

@@ -2,13 +2,41 @@
 
 use super::opcode::{Instr, Prepared};
 
-pub(super) fn format_opt_instr(_prepared: &Prepared, instr: &Instr) -> Option<String> {
+pub(super) fn format_opt_instr(prepared: &Prepared, instr: &Instr) -> Option<String> {
     let text = match instr {
         Instr::LoadPool {
             dst,
             pool_id,
             hit_pc,
         } => format!("load_pool r{dst}, pool[{pool_id}], -> {hit_pc:04} ; [fused: closed-dict]"),
+        Instr::ClosureSpec {
+            dst,
+            base_code,
+            spec_code,
+            captures,
+            hoisted,
+            ..
+        } => {
+            let caps = captures
+                .iter()
+                .map(|r| format!("r{r}"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let hoist_desc = hoisted
+                .iter()
+                .map(|&(src, fid)| {
+                    let fname = prepared
+                        .dictionary_fields
+                        .get(fid)
+                        .map_or("?", String::as_str);
+                    format!("{src}.{fname}")
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!(
+                "closure_spec r{dst}, f{spec_code} (fallback f{base_code}), [{caps}], hoist=[{hoist_desc}] ; [fused: closure-spec]"
+            )
+        }
         _ => return None,
     };
     Some(text)

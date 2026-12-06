@@ -8,9 +8,9 @@ namespace Flick.Bytecode
 
 open Flick.MemoryMachine
 
-/-- True when `instr` is not already a `.loadPool` instruction. -/
+/-- True when `instr` is not already a `#981` post-base instruction. -/
 def isBaseOrFusedNonPool : BInstr → Bool
-  | .loadPool .. => false
+  | .loadPool .. | .closureSpec .. => false
   | _ => true
 
 /-- True when `instr` never jumps to target `badPc`. -/
@@ -18,6 +18,7 @@ def instrAvoidsPc (badPc : Nat) : BInstr → Bool
   | .branch _ t e | .compareBranch _ _ _ t e | .matchBranch _ _ t e =>
       t != badPc && e != badPc
   | .loadPool _ _ h => h != badPc
+  | .closureSpec _ _ _ _ _ _ _ h => h == 0 || h != badPc
   | _ => true
 
 /-- True when no instruction in `code` jumps to `badPc`. -/
@@ -197,7 +198,7 @@ theorem stepInstr_nonPool_eq {bp bp' : BProgram} (hshell : bp'.shell = bp.shell)
   cases i <;>
     first
     | rfl
-    | (simp only [stepInstr, stepFused, hshell]; done)
+    | (simp only [stepInstr, stepFused, stepOpt, hshell]; done)
     | nomatch hnp
 
 theorem no_loadPool_in_bp {bp : BProgram} (hcan : canPoolClosedDicts bp = true)

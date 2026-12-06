@@ -87,6 +87,11 @@ fn collect_escaping_closures(bytecode: &Tier1Prepared, plan: &RegionPlan) -> BTr
         for instr in &func.instructions {
             if let Instr::Closure {
                 dst, code: target, ..
+            }
+            | Instr::ClosureSpec {
+                dst,
+                base_code: target,
+                ..
             } = instr
             {
                 closure_slots.insert(*dst, *target);
@@ -125,7 +130,7 @@ fn collect_escaping_closures(bytecode: &Tier1Prepared, plan: &RegionPlan) -> BTr
                         mark_slot(s, &mut escaping);
                     }
                 }
-                Instr::Closure { captures, .. } => {
+                Instr::Closure { captures, .. } | Instr::ClosureSpec { captures, .. } => {
                     for &s in captures {
                         mark_slot(s, &mut escaping);
                     }
@@ -257,7 +262,10 @@ fn step_instr(
             slots[*dst] = f;
         }
         Instr::Drop { .. } => {}
-        Instr::Closure { dst, code: t, .. } => {
+        Instr::Closure { dst, code: t, .. }
+        | Instr::ClosureSpec {
+            dst, base_code: t, ..
+        } => {
             slots[*dst] = Some(ValueFact::Closure { code: *t });
         }
         Instr::Construct {

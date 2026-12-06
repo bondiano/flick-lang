@@ -163,6 +163,19 @@ pub(super) fn collect_phrase_codes(
             continue;
         };
         for instr in &func.instructions {
+            if let Instr::ClosureSpec {
+                base_code,
+                spec_code,
+                ..
+            } = instr
+            {
+                for &target in &[base_code, spec_code] {
+                    if !other_global_codes.contains(target) && phrase_codes.insert(*target) {
+                        queue.push_back(*target);
+                    }
+                }
+                continue;
+            }
             if let Some(target) = direct_code_ref(instr)
                 && !other_global_codes.contains(&target)
                 && phrase_codes.insert(target)
@@ -177,6 +190,9 @@ pub(super) fn collect_phrase_codes(
 pub(super) const fn direct_code_ref(instr: &Instr) -> Option<usize> {
     match instr {
         Instr::Closure { code, .. }
+        | Instr::ClosureSpec {
+            spec_code: code, ..
+        }
         | Instr::Call { code, .. }
         | Instr::TailCall { code, .. }
         | Instr::Loop { code, .. }

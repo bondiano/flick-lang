@@ -1,0 +1,145 @@
+import Formal.Bytecode.Syntax
+
+/-!
+# Step Helpers & Operational Rules for `#981` Optimization Instructions
+-/
+
+namespace Flick.Bytecode
+
+open Flick.MemoryMachine
+
+/-- The frame `f` moved to program counter `target` of its function. -/
+def jump (f : Frame) (target : Nat) : Frame :=
+  { f with pc := f.pc.map fun (code, _) => (code, target) }
+
+def litVal : LitVal → Val
+  | .unit => .unit
+  | .bool b => .bool b
+  | .int n => .int n
+  | .str h => .str h
+
+/-- Check all `(global, initCode)` guards of a pooled closed-dictionary entry. -/
+def poolGuardsOk (globals : List (Nat × CodeId)) (guards : List (Nat × CodeId)) : Bool :=
+  guards.all fun (g, code) =>
+    match globals.find? fun p => p.1 == g with
+    | some (_, c) => c == code
+    | none => false
+
+/-- Materialize entry `idx` of `pool` onto `h` within DAG depth `fuel`. -/
+def evalPoolNode : Nat → List BPoolEntry → Heap → Nat → Option (Heap × Val)
+  | 0, _, _, _ => none
+  | fuel + 1, pool, h, idx =>
+      let evalVal (hp : Heap) : BPoolVal → Option (Heap × Val)
+        | .imm v => some (hp, litVal v)
+        | .staticClosure code => some (hp.alloc (.closure code []))
+        | .node child => if child < idx then evalPoolNode fuel pool hp child else none
+      let rec evalVals (hp : Heap) : List BPoolVal → Option (Heap × List Val)
+        | [] => some (hp, [])
+        | v :: vs =>
+            match evalVal hp v with
+            | none => none
+            | some (h1, val) => (evalVals h1 vs).map fun (h2, vals) => (h2, val :: vals)
+      let rec evalDict (hp : Heap) :
+          List (Nat × Bool × BPoolVal) → Option (Heap × List (Nat × Bool × Val))
+        | [] => some (hp, [])
+        | (lbl, isG, v) :: rest =>
+            match evalVal hp v with
+            | none => none
+            | some (h1, val) =>
+                (evalDict h1 rest).map fun (h2, es) => (h2, (lbl, isG, val) :: es)
+      let rec evalRec (hp : Heap) :
+          List (Nat × BPoolVal) → Option (Heap × List (Nat × Val))
+        | [] => some (hp, [])
+        | (lbl, v) :: rest =>
+            match evalVal hp v with
+            | none => none
+            | some (h1, val) =>
+                (evalRec h1 rest).map fun (h2, fs) => (h2, (lbl, val) :: fs)
+      match pool[idx]? with
+      | none => none
+      | some entry =>
+          match entry.kind with
+          | .closure code caps =>
+              (evalVals h caps).map fun (h1, vs) => h1.alloc (.closure code vs)
+          | .dictionary entries =>
+              (evalDict h entries).map fun (h1, es) => h1.alloc (.dict es)
+          | .tagged tag fields dicts rep layout =>
+              match evalVals h fields with
+              | none => none
+              | some (h1, fvs) =>
+                  (evalVals h1 dicts).map fun (h2, dvs) =>
+                    match rep with
+                    | .aggregate => (h2, .agg tag fvs.length (fvs ++ dvs))
+                    | .cell => h2.alloc (.tagged tag fvs.length (fvs ++ dvs) layout)
+          | .record fields =>
+              (evalRec h fields).map fun (h1, fs) => h1.alloc (.record fs)
+
+/-- Resolves hoisted non-getter dictionary entries across `[captures..., priorHoisted...]`. -/
+def resolveHoisted (h : Heap) (env : List Val) : List (Nat × Nat) → Option (List Val)
+  | [] => some []
+  | (srcIdx, lbl) :: rest =>
+      match env[srcIdx]? with
+      | some (.obj id) =>
+          match h.get id with
+          | some ⟨_, .dict es⟩ =>
+              match es.find? (fun e => e.1 == lbl) with
+              | some (_, false, v) =>
+                  (resolveHoisted h (env ++ [v]) rest).map (v :: ·)
+              | _ => none
+          | _ => none
+      | _ => none
+
+/-- Splits captured values `vs` into `(keptVals, droppedVals)` according to `kept`. -/
+def partitionCaptures (vs : List Val) (kept : List Nat) : Option (List Val × List Val) :=
+  match kept.mapM (fun idx => vs[idx]?) with
+  | none => none
+  | some keptVals =>
+      let dropped := (List.range vs.length).filterMap fun i =>
+        if kept.contains i then none else vs[i]?
+      some (keptVals, dropped)
+
+/-- Operational step rules for `#981` bytecode preparation instructions. -/
+def stepOpt (bp : BProgram) (s : State) (f : Frame) (rest : List Frame) : BInstr → StepAction
+  | .loadPool dst poolId hitPc =>
+      match bp.dictPool[poolId]? with
+      | some entry =>
+          if poolGuardsOk bp.globals entry.guardGlobals
+              && entry.guardGlobals.all (fun (g, _) => s.getGlobal g != some none) then
+            match evalPoolNode (bp.dictPool.length + 1) bp.dictPool s.heap poolId with
+            | some (h', val) =>
+                .pure .op_dictionary (storeTop { s with heap := h' } (jump f hitPc) rest dst val)
+            | none => .pure .op_dictionary { s with frames := f :: rest }
+          else .pure .op_dictionary { s with frames := f :: rest }
+      | none => .pure .op_dictionary (s.halt (.fault .invalidCode))
+  | .closureSpec dst baseCode specCode captures guardGlobals keptCaptures hoisted hitPc =>
+      let sBase := { s with frames := f :: rest }
+      let guardsOk :=
+        (bp.getFunction specCode).isSome
+        && poolGuardsOk bp.globals guardGlobals
+        && guardGlobals.all (fun (g, _) => s.getGlobal g != some none)
+      match takeLocals f captures with
+      | none =>
+          if hitPc == 0 then .pure .op_closure (sBase.halt (.fault .invalidLocal))
+          else .pure .op_closure sBase
+      | some (vs, f1) =>
+          if guardsOk && vs.all (fun v => !isReuseTokenVal sBase.heap v) then
+            match partitionCaptures vs keptCaptures, resolveHoisted sBase.heap vs hoisted with
+            | some (keptVals, droppedVals), some hoistedVals =>
+                let h1 := hoistedVals.foldl (fun acc v => acc.dupVal dropFuelConst v) sBase.heap
+                let h2 := droppedVals.foldl (fun acc v => acc.dropVal dropFuelConst v) h1
+                let (h3, closVal) := h2.alloc (.closure specCode (keptVals ++ hoistedVals))
+                let fOut := if hitPc == 0 then f1 else jump f1 hitPc
+                .pure .op_closure (storeTop { sBase with heap := h3 } fOut rest dst closVal)
+            | _, _ =>
+                if hitPc == 0 then
+                  let (h', closVal) := sBase.heap.alloc (.closure baseCode vs)
+                  .pure .op_closure (storeTop { sBase with heap := h' } f1 rest dst closVal)
+                else .pure .op_closure sBase
+          else
+            if hitPc == 0 then
+              let (h', closVal) := sBase.heap.alloc (.closure baseCode vs)
+              .pure .op_closure (storeTop { sBase with heap := h' } f1 rest dst closVal)
+            else .pure .op_closure sBase
+  | _ => .stuck
+
+end Flick.Bytecode

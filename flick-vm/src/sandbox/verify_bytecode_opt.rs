@@ -28,6 +28,13 @@ pub(super) fn verify_opt_tables(prepared: &Prepared) -> Result<(), BytecodeVerif
     }
 
     let fn_count = prepared.functions.len();
+    for (&spec_code, &origin_code) in &prepared.spec_origins {
+        if spec_code >= fn_count || origin_code >= fn_count {
+            return Err(BytecodeVerifyError::module(format!(
+                "spec_origins[{spec_code}] = {origin_code} out of bounds (functions: {fn_count})"
+            )));
+        }
+    }
     for (pool_id, entry) in prepared.dict_pool.iter().enumerate() {
         for &(g_idx, init_code) in &entry.guard_globals {
             if g_idx >= prepared.globals.len() {
@@ -142,6 +149,7 @@ fn verify_pool_kind(
     Ok(())
 }
 
+#[allow(clippy::too_many_lines)]
 pub(super) fn try_verify_opt_instr(
     prepared: &Prepared,
     func_idx: usize,
@@ -174,6 +182,86 @@ pub(super) fn try_verify_opt_instr(
                     pc,
                     format!("load_pool hit_pc {hit_pc} must be in {}..{len}", pc + 1),
                 ));
+            }
+            Ok(())
+        })()),
+        Instr::ClosureSpec {
+            dst,
+            base_code,
+            spec_code,
+            captures,
+            guard_globals,
+            kept_captures,
+            hoisted,
+            hit_pc,
+        } => Some((|| {
+            check_slot(func_idx, pc, slots, *dst, "dst")?;
+            if *hit_pc != 0 && (*hit_pc <= pc || *hit_pc >= len) {
+                return Err(BytecodeVerifyError::at(
+                    func_idx,
+                    pc,
+                    format!(
+                        "closure_spec hit_pc {hit_pc} must be 0 or in {}..{len}",
+                        pc + 1
+                    ),
+                ));
+            }
+            for &cap in captures {
+                check_slot(func_idx, pc, slots, cap, "closure_spec capture")?;
+            }
+            for (label, c) in [("base_code", *base_code), ("spec_code", *spec_code)] {
+                let Some(target) = prepared.functions.get(c) else {
+                    return Err(BytecodeVerifyError::at(
+                        func_idx,
+                        pc,
+                        format!("{label} fn#{c} out of bounds"),
+                    ));
+                };
+                if target.params.len() != 2 {
+                    return Err(BytecodeVerifyError::at(
+                        func_idx,
+                        pc,
+                        format!(
+                            "{label} fn#{c} expects {} params, must be 2",
+                            target.params.len()
+                        ),
+                    ));
+                }
+            }
+            for &(g_idx, init_code) in guard_globals {
+                if g_idx >= prepared.globals.len() || init_code >= prepared.functions.len() {
+                    return Err(BytecodeVerifyError::at(
+                        func_idx,
+                        pc,
+                        format!("closure_spec guard ({g_idx}, {init_code}) out of bounds"),
+                    ));
+                }
+            }
+            let mut seen_kept = BTreeSet::new();
+            for &k_idx in kept_captures {
+                if k_idx >= captures.len() || !seen_kept.insert(k_idx) {
+                    return Err(BytecodeVerifyError::at(
+                        func_idx,
+                        pc,
+                        format!("invalid kept_captures index {k_idx}"),
+                    ));
+                }
+            }
+            for (h_pos, &(src_idx, field_id)) in hoisted.iter().enumerate() {
+                if src_idx >= captures.len() + h_pos {
+                    return Err(BytecodeVerifyError::at(
+                        func_idx,
+                        pc,
+                        format!("closure_spec hoisted[{h_pos}] src_idx {src_idx} out of bounds"),
+                    ));
+                }
+                if field_id >= prepared.dictionary_fields.len() {
+                    return Err(BytecodeVerifyError::at(
+                        func_idx,
+                        pc,
+                        format!("closure_spec hoisted field {field_id} out of bounds"),
+                    ));
+                }
             }
             Ok(())
         })()),
