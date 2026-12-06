@@ -50,6 +50,8 @@ def BInstr.jumpTargets : BInstr → List Nat
   | .branch _ t e | .compareBranch _ _ _ t e | .matchBranch _ _ t e => [t, e]
   | .loadPool _ _ h => [h]
   | .closureSpec _ _ _ _ _ _ _ h => if h == 0 then [] else [h]
+  | .jump t => [t]
+  | .guardInlined _ m => [m]
   | _ => []
 
 set_option maxHeartbeats 600000 in
@@ -279,6 +281,30 @@ theorem stepInstr_safe {Bad : CodeId → Nat → Prop} (h0 : ∀ c, ¬ Bad c 0)
             | (split; try dsimp only [State.halt, storeTop])
             | exact actionSafe_pure ⟨hframes, hms, hcs, hfbs⟩
             | exact actionSafe_pure ⟨htop (jump f1 csHitPc) _ _ hhitCs, hms, hcs, hfbs⟩)
+  · -- move
+    simp only [stepFused, stepOpt, State.halt, storeTop]
+    cases ht : f.takeLocal _ with
+    | none => exact actionSafe_pure ⟨hsf, trivial, hcs, hfbs⟩
+    | some p =>
+        rcases p with ⟨v, f1⟩
+        have hf1 : FrameSafe Bad f1 := by
+          intro c pc hp; rw [takeLocal_pc ht] at hp; exact hf c pc hp
+        dsimp only
+        split
+        · exact actionSafe_pure ⟨hsf, trivial, hcs, hfbs⟩
+        · exact actionSafe_pure ⟨htop f1 _ _ hf1, hms, hcs, hfbs⟩
+  · -- jump
+    rename_i jTarget
+    simp only [stepFused, stepOpt]
+    exact actionSafe_pure ⟨hjump f jTarget rfl (htgts jTarget (by simp [BInstr.jumpTargets])),
+      hms, hcs, hfbs⟩
+  · -- guardInlined
+    rename_i gCallee gMissPc
+    simp only [stepFused, stepOpt]
+    have hmiss := hjump f gMissPc rfl (htgts gMissPc (by simp [BInstr.jumpTargets]))
+    refine actionSafe_pure ⟨?_, hms, hcs, hfbs⟩
+    dsimp only
+    repeat' (first | exact hframes | exact hmiss | split)
 
 theorem stepByteNoFuel_safe {Bad : CodeId → Nat → Prop} (h0 : ∀ c, ¬ Bad c 0)
     {bp : BProgram} {s : State}

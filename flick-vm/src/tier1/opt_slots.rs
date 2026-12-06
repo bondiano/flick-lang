@@ -38,6 +38,10 @@ pub(super) fn collect_branch_targets(instrs: &[Instr]) -> BTreeSet<usize> {
         {
             out.insert(*then_pc);
             out.insert(*else_pc);
+        } else if let Instr::Jump { target } = instr {
+            out.insert(*target);
+        } else if let Instr::GuardInlined { miss_pc, .. } = instr {
+            out.insert(*miss_pc);
         }
     }
     out
@@ -58,9 +62,12 @@ pub(super) fn instr_reads_slot(instr: &Instr, target: usize) -> bool {
         | Instr::ReadOwnerEvidence { .. }
         | Instr::Global { .. }
         | Instr::LoadPool { .. }
+        | Instr::Jump { .. }
         | Instr::MatchFail
         | Instr::ReturnUnit => false,
+        Instr::GuardInlined { callee, .. } => matches!(callee, Some((s, _)) if *s == target),
         Instr::Dup { src, .. }
+        | Instr::Move { src, .. }
         | Instr::Drop { src }
         | Instr::Not { src, .. }
         | Instr::Neg { src, .. }
@@ -258,6 +265,7 @@ pub(super) fn instr_dst(instr: &Instr) -> Option<usize> {
         | Instr::ServiceTag { dst, .. }
         | Instr::ReadOwnerEvidence { dst }
         | Instr::Dup { dst, .. }
+        | Instr::Move { dst, .. }
         | Instr::Binary { dst, .. }
         | Instr::Compute { dst, .. }
         | Instr::Not { dst, .. }
@@ -357,6 +365,8 @@ pub(super) fn instr_dst(instr: &Instr) -> Option<usize> {
         | Instr::Return { .. }
         | Instr::ReturnUnit
         | Instr::Branch { .. }
-        | Instr::CompareBranch { .. } => None,
+        | Instr::CompareBranch { .. }
+        | Instr::Jump { .. }
+        | Instr::GuardInlined { .. } => None,
     }
 }

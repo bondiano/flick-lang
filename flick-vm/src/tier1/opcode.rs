@@ -576,4 +576,20 @@ pub(crate) enum Instr {
         then_pc: usize,
         else_pc: usize,
     },
+    /// Moves a register value from `src` to `dst` without reference-count traffic (`#981` Commit 3).
+    Move {
+        dst: usize,
+        src: usize,
+    },
+    /// Unconditional intra-function jump to `target` (`#981` Commit 3).
+    Jump {
+        target: usize,
+    },
+    /// Guards an inlined short pure call (`callee: None`) or closure application
+    /// (`callee: Some((fn_slot, expected_code))`), jumping to `miss_pc` on
+    /// guard failure (`#981` Commit 3).
+    GuardInlined {
+        callee: Option<(usize, usize)>,
+        miss_pc: usize,
+    },
 }

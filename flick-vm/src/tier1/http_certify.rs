@@ -57,6 +57,11 @@ pub(super) fn certify(
                         pending.push(image.globals[g_idx]);
                     }
                 }
+                Instr::GuardInlined { callee, .. } => {
+                    if let Some((_, expected_code)) = callee {
+                        pending.push(*expected_code);
+                    }
+                }
                 other => worker_safe(image, other)?,
             }
         }
@@ -162,6 +167,7 @@ fn local(instruction: &Instr) -> bool {
             | Instr::ServiceTag { .. }
             | Instr::ReadOwnerEvidence { .. }
             | Instr::Dup { .. }
+            | Instr::Move { .. }
             | Instr::Drop { .. }
             | Instr::Binary { .. }
             | Instr::Compute { .. }
@@ -229,5 +235,6 @@ fn local(instruction: &Instr) -> bool {
             | Instr::ReturnUnit
             | Instr::Branch { .. }
             | Instr::CompareBranch { .. }
+            | Instr::Jump { .. }
     )
 }

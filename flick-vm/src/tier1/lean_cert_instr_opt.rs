@@ -39,6 +39,15 @@ pub(super) fn opt_instr(ids: &mut LeanIds, image: &Prepared, instr: &Instr) -> O
                 list(kept_captures),
             )
         }
+        Instr::Move { dst, src } => format!(".move {dst} {src}"),
+        Instr::Jump { target } => format!(".jump {target}"),
+        Instr::GuardInlined { callee, miss_pc } => match callee {
+            Some((fn_slot, expected_code)) => {
+                let ir_c = image.ir_codes[*expected_code];
+                format!(".guardInlined (some ({fn_slot}, {ir_c})) {miss_pc}")
+            }
+            None => format!(".guardInlined none {miss_pc}"),
+        },
         _ => return None,
     };
     Some(rendered)

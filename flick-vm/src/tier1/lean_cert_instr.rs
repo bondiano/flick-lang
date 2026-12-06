@@ -459,7 +459,11 @@ pub(super) fn instr(ids: &mut LeanIds, image: &Prepared, instr: &Instr) -> Strin
             source(ids, *left),
             source(ids, *right)
         ),
-        Instr::LoadPool { .. } | Instr::ClosureSpec { .. } => {
+        Instr::LoadPool { .. }
+        | Instr::ClosureSpec { .. }
+        | Instr::Move { .. }
+        | Instr::Jump { .. }
+        | Instr::GuardInlined { .. } => {
             unreachable!("handled by lean_cert_instr_opt")
         }
     }

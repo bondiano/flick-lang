@@ -115,6 +115,9 @@ inductive BInstr where
   | closureSpec (dst baseCode specCode : Nat) (captures : List Nat)
       (guardGlobals : List (Nat × Nat)) (keptCaptures : List Nat)
       (hoisted : List (Nat × Nat)) (hitPc : Nat)
+  | move (dst src : Nat)
+  | jump (target : Nat)
+  | guardInlined (callee : Option (Nat × Nat)) (missPc : Nat)
   deriving DecidableEq, Repr, BEq, Inhabited
 
 /-- Closed compile-time value operand in `BProgram.dictPool`. -/

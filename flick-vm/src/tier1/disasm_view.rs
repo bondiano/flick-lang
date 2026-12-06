@@ -320,6 +320,7 @@ const fn fused_kind(instr: &Instr) -> Option<&'static str> {
         Instr::ReturnUnit => Some("return-unit"),
         Instr::LoadPool { .. } => Some("closed-dict"),
         Instr::ClosureSpec { .. } => Some("closure-spec"),
+        Instr::GuardInlined { .. } | Instr::Move { .. } => Some("short-apply"),
         _ => None,
     }
 }
@@ -356,6 +357,8 @@ fn instr_jumps(instr: &Instr) -> Vec<usize> {
         } => vec![*then_pc, *else_pc],
         Instr::LoadPool { hit_pc, .. } => vec![*hit_pc],
         Instr::ClosureSpec { hit_pc, .. } if *hit_pc != 0 => vec![*hit_pc],
+        Instr::Jump { target } => vec![*target],
+        Instr::GuardInlined { miss_pc, .. } => vec![*miss_pc],
         _ => Vec::new(),
     }
 }
@@ -374,6 +377,8 @@ const fn instr_family(instr: &Instr) -> &'static str {
         | Instr::FunctionBoundary { .. } => "call",
         Instr::Return { .. }
         | Instr::ReturnUnit
+        | Instr::Jump { .. }
+        | Instr::GuardInlined { .. }
         | Instr::Branch { .. }
         | Instr::CompareBranch { .. }
         | Instr::Match { .. }
@@ -405,6 +410,7 @@ const fn value_instr_family(instr: &Instr) -> Option<&'static str> {
         | Instr::Primitive { .. }
         | Instr::StringPredicate { .. } => Some("alu"),
         Instr::Dup { .. }
+        | Instr::Move { .. }
         | Instr::Drop { .. }
         | Instr::DropReuse { .. }
         | Instr::Reuse { .. }

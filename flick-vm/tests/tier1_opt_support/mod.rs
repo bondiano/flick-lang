@@ -2,6 +2,7 @@
 //! Tier-1 preparation optimization benchmarks and guard fallback tests.
 
 pub mod commit2;
+pub mod commit3;
 
 use std::fs;
 use std::io;

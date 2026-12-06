@@ -44,7 +44,11 @@ pub(super) fn collect_transitive_deps(
                         }
                     }
                 }
-                Instr::Call { code: target, .. }
+                Instr::GuardInlined {
+                    callee: Some((_, target)),
+                    ..
+                }
+                | Instr::Call { code: target, .. }
                 | Instr::TailCall { code: target, .. }
                 | Instr::Loop { code: target, .. }
                 | Instr::Closure { code: target, .. }
@@ -175,7 +179,13 @@ pub(super) fn entry_applies_impure_closure(
         .unwrap_or(instrs.len());
 
     let mut impure_slots = BTreeSet::new();
-    for instr in instrs.iter().take(first_target) {
+    let mut pc = 0;
+    while pc < first_target {
+        let instr = &instrs[pc];
+        if let Instr::GuardInlined { miss_pc, .. } = instr {
+            pc = *miss_pc;
+            continue;
+        }
         match instr {
             Instr::Closure {
                 dst, code: target, ..
@@ -198,7 +208,7 @@ pub(super) fn entry_applies_impure_closure(
                     impure_slots.remove(dst);
                 }
             }
-            Instr::Dup { src, dst } => {
+            Instr::Dup { src, dst } | Instr::Move { src, dst } => {
                 if impure_slots.contains(src) {
                     impure_slots.insert(*dst);
                 } else {
@@ -214,12 +224,14 @@ pub(super) fn entry_applies_impure_closure(
             Instr::Branch { .. }
             | Instr::CompareBranch { .. }
             | Instr::MatchBranch { .. }
+            | Instr::Jump { .. }
             | Instr::Return { .. }
             | Instr::ReturnUnit
             | Instr::LoopExit { .. }
             | Instr::MatchFail => break,
             _ => {}
         }
+        pc += 1;
     }
     false
 }
@@ -273,6 +285,9 @@ pub(super) fn is_pure_instr_syntax(instr: &Instr) -> bool {
         | Instr::MatchBranch { .. }
         | Instr::Closure { .. }
         | Instr::ClosureSpec { .. }
+        | Instr::Move { .. }
+        | Instr::Jump { .. }
+        | Instr::GuardInlined { .. }
         | Instr::Dictionary { .. }
         | Instr::Method { .. }
         | Instr::LoadPool { .. }

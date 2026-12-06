@@ -17,6 +17,7 @@ use super::opcode::{
 use super::opt_closed_dict::optimize_closed_dicts;
 use super::opt_closure_spec::optimize_closure_specs;
 use super::opt_pc::renumber_field_sites;
+use super::opt_short_apply::optimize_short_applies;
 use super::prepare_fuse;
 
 pub(super) struct Interner<T> {
@@ -190,6 +191,9 @@ pub(super) fn apply_prepare_opts(prepared: &mut Prepared, opts: PrepareOpts, ses
     }
     if opts.closure_spec {
         optimize_closure_specs(prepared, session_mode);
+    }
+    if opts.short_apply {
+        optimize_short_applies(prepared);
     }
     renumber_field_sites(prepared);
 }

@@ -174,6 +174,12 @@ pub(super) fn samples() -> Vec<Instr> {
             hoisted: vec![(0, 0)],
             hit_pc: 0,
         },
+        Instr::Move { dst: 0, src: 1 },
+        Instr::Jump { target: 1 },
+        Instr::GuardInlined {
+            callee: Some((0, 0)),
+            miss_pc: 1,
+        },
         Instr::Apply {
             dst: 0,
             function: 1,
@@ -511,7 +517,10 @@ pub(super) fn samples() -> Vec<Instr> {
             | Instr::Return { .. }
             | Instr::ReturnUnit
             | Instr::Branch { .. }
-            | Instr::CompareBranch { .. } => {}
+            | Instr::CompareBranch { .. }
+            | Instr::Move { .. }
+            | Instr::Jump { .. }
+            | Instr::GuardInlined { .. } => {}
             // a host call outside the Lean bytecode model, which no
             // certificate holds: plain preparation refuses it
             #[cfg(not(target_arch = "wasm32"))]

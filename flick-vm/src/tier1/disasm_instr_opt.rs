@@ -37,6 +37,14 @@ pub(super) fn format_opt_instr(prepared: &Prepared, instr: &Instr) -> Option<Str
                 "closure_spec r{dst}, f{spec_code} (fallback f{base_code}), [{caps}], hoist=[{hoist_desc}] ; [fused: closure-spec]"
             )
         }
+        Instr::Move { dst, src } => format!("move r{dst}, r{src} ; [fused: short-apply]"),
+        Instr::Jump { target } => format!("jump -> {target:04}"),
+        Instr::GuardInlined { callee, miss_pc } => match callee {
+            Some((fn_slot, expected_code)) => format!(
+                "guard_inlined r{fn_slot} == f{expected_code}, miss -> {miss_pc:04} ; [fused: short-apply]"
+            ),
+            None => format!("guard_inlined call, miss -> {miss_pc:04} ; [fused: short-apply]"),
+        },
         _ => return None,
     };
     Some(text)

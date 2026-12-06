@@ -50,7 +50,7 @@ pub(crate) fn emit_op_instr(em: &mut FnEmitter<'_, '_>, pc: usize, instr: &Instr
             let d = em.slot(*dst);
             em.f.instruction(&Instruction::LocalSet(d));
         }
-        Instr::Dup { src, dst } => {
+        Instr::Dup { src, dst } | Instr::Move { src, dst } => {
             let s = em.slot(*src);
             let d = em.slot(*dst);
             em.f.instruction(&Instruction::LocalGet(s));

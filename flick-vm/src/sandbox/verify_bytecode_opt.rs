@@ -265,6 +265,54 @@ pub(super) fn try_verify_opt_instr(
             }
             Ok(())
         })()),
+        Instr::Move { dst, src } => Some((|| {
+            check_slot(func_idx, pc, slots, *dst, "move dst")?;
+            check_slot(func_idx, pc, slots, *src, "move src")?;
+            Ok(())
+        })()),
+        Instr::Jump { target } => Some((|| {
+            if *target >= len {
+                return Err(BytecodeVerifyError::at(
+                    func_idx,
+                    pc,
+                    format!("jump target {target} out of bounds (len {len})"),
+                ));
+            }
+            Ok(())
+        })()),
+        Instr::GuardInlined { callee, miss_pc } => Some((|| {
+            if *miss_pc <= pc || *miss_pc >= len {
+                return Err(BytecodeVerifyError::at(
+                    func_idx,
+                    pc,
+                    format!(
+                        "guard_inlined miss_pc {miss_pc} must be in {}..{len}",
+                        pc + 1
+                    ),
+                ));
+            }
+            if let Some((fn_slot, expected_code)) = callee {
+                check_slot(func_idx, pc, slots, *fn_slot, "guard_inlined fn_slot")?;
+                let Some(target) = prepared.functions.get(*expected_code) else {
+                    return Err(BytecodeVerifyError::at(
+                        func_idx,
+                        pc,
+                        format!("guard_inlined expected_code fn#{expected_code} out of bounds"),
+                    ));
+                };
+                if target.params.len() != 2 {
+                    return Err(BytecodeVerifyError::at(
+                        func_idx,
+                        pc,
+                        format!(
+                            "guard_inlined fn#{expected_code} expects {} params, must be 2",
+                            target.params.len()
+                        ),
+                    ));
+                }
+            }
+            Ok(())
+        })()),
         _ => None,
     }
 }

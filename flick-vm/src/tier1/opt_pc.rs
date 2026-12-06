@@ -30,6 +30,12 @@ pub(super) fn collect_jump_targets(instructions: &[Instr]) -> BTreeSet<usize> {
             Instr::ClosureSpec { hit_pc, .. } if *hit_pc != 0 => {
                 targets.insert(*hit_pc);
             }
+            Instr::Jump { target } => {
+                targets.insert(*target);
+            }
+            Instr::GuardInlined { miss_pc, .. } => {
+                targets.insert(*miss_pc);
+            }
             _ => {}
         }
     }
@@ -50,6 +56,7 @@ pub(super) const fn is_block_end(instr: &Instr) -> bool {
             | Instr::FailureRethrow { .. }
             | Instr::MatchFail
             | Instr::LoopExit { .. }
+            | Instr::Jump { .. }
     )
 }
 
@@ -80,8 +87,17 @@ pub(super) fn rewrite_with_pc_map(
     }
     for &(new_idx, old_target_pc) in extra_pc_fixes {
         let mapped = pc_map[old_target_pc];
-        if let Instr::LoadPool { hit_pc, .. } = &mut out_instrs[new_idx] {
-            *hit_pc = mapped;
+        match &mut out_instrs[new_idx] {
+            Instr::LoadPool { hit_pc, .. } | Instr::ClosureSpec { hit_pc, .. } => {
+                *hit_pc = mapped;
+            }
+            Instr::Jump { target } => {
+                *target = mapped;
+            }
+            Instr::GuardInlined { miss_pc, .. } => {
+                *miss_pc = mapped;
+            }
+            _ => {}
         }
     }
     (out_instrs, out_spans)
@@ -106,6 +122,12 @@ pub(super) fn remap_instr_targets(instr: &mut Instr, pc_map: &[usize]) {
         }
         Instr::ClosureSpec { hit_pc, .. } if *hit_pc != 0 => {
             *hit_pc = pc_map[*hit_pc];
+        }
+        Instr::Jump { target } => {
+            *target = pc_map[*target];
+        }
+        Instr::GuardInlined { miss_pc, .. } => {
+            *miss_pc = pc_map[*miss_pc];
         }
         _ => {}
     }

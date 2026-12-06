@@ -140,6 +140,30 @@ def stepOpt (bp : BProgram) (s : State) (f : Frame) (rest : List Frame) : BInstr
               let (h', closVal) := sBase.heap.alloc (.closure baseCode vs)
               .pure .op_closure (storeTop { sBase with heap := h' } f1 rest dst closVal)
             else .pure .op_closure sBase
+  | .move dst src =>
+      match f.takeLocal src with
+      | none => .pure .instr_dup (s.halt (.fault .invalidLocal))
+      | some (v, f1) =>
+          if isReuseTokenVal s.heap v then
+            .pure .instr_dup (s.halt (.fault .reuseTokenEscape))
+          else
+            .pure .instr_dup (storeTop s f1 rest dst v)
+  | .jump target =>
+      .pure .exit_branch_true { s with frames := jump f target :: rest }
+  | .guardInlined callee missPc =>
+      let evOk := decide (s.currentEvidence = f.evidence)
+      let ok := match callee with
+        | none => evOk
+        | some (fnSlot, expectedCode) =>
+            evOk && match f.getLocal fnSlot with
+            | some (.obj oid) =>
+                match s.heap.get oid with
+                | some ⟨_, .closure code _⟩ =>
+                    (bp.getFunction expectedCode).isSome && code == expectedCode
+                | _ => false
+            | _ => false
+      let fOut := if ok then f else jump f missPc
+      .pure .op_apply { s with frames := fOut :: rest }
   | _ => .stuck
 
 end Flick.Bytecode

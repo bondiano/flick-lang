@@ -240,6 +240,10 @@ impl Machine<'_, '_> {
                 pool_id,
                 hit_pc,
             } => self.exec_load_pool(*dst, *pool_id, *hit_pc),
+            Instr::Move { dst, src } => (|| {
+                let reg = self.take_reg(*src)?;
+                self.store_reg(*dst, reg)
+            })(),
             Instr::VarMake { dst, src } => (|| {
                 self.stage_slots(&[*src])?;
                 let contents = self.scratch.pop().expect("var init");

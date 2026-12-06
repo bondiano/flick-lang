@@ -176,6 +176,18 @@ pub(super) fn collect_phrase_codes(
                 }
                 continue;
             }
+            if let Instr::GuardInlined {
+                callee: Some((_, expected_code)),
+                ..
+            } = instr
+            {
+                if !other_global_codes.contains(expected_code)
+                    && phrase_codes.insert(*expected_code)
+                {
+                    queue.push_back(*expected_code);
+                }
+                continue;
+            }
             if let Some(target) = direct_code_ref(instr)
                 && !other_global_codes.contains(&target)
                 && phrase_codes.insert(target)

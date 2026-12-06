@@ -214,6 +214,12 @@ impl Machine<'_, '_> {
                 };
                 self.frame_mut().pc = if cond { *then_pc } else { *else_pc };
             }
+            Instr::Jump { target } => {
+                self.frame_mut().pc = *target;
+            }
+            Instr::GuardInlined { callee, miss_pc } => {
+                self.exec_guard_inlined(*callee, *miss_pc);
+            }
             _ => unreachable!("non-control instruction in step_control"),
         }
         Ok(())
