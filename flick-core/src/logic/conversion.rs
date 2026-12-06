@@ -15,6 +15,8 @@
 mod reduce;
 #[path = "conversion/rows.rs"]
 mod rows;
+#[path = "conversion/text.rs"]
+mod text;
 #[path = "conversion/values.rs"]
 mod values;
 

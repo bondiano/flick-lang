@@ -1,0 +1,234 @@
+// The type-level functions of `Symbol` against the runtime functions of
+// `String` they are named after. Each signature pins a type-level result
+// to a literal; each check compares the runtime result with the same
+// literal, on every target, and prints `ok` when they agree.
+module Main exposing (main)
+
+import Platform
+import Row exposing (Truth(..), Some, None)
+
+type Text (s : Symbol) = Text String
+
+type Count (n : Nat) = Count String
+
+type Answer (t : Truth) = Answer String
+
+type Parts (ps : List Symbol) = Parts String
+
+type Position (p : Option Nat) = Position String
+
+text_of : Text s -> String
+let text_of l =
+  match l with
+  | Text t -> t
+
+count_of : Count n -> String
+let count_of l =
+  match l with
+  | Count t -> t
+
+answer_of : Answer t -> String
+let answer_of l =
+  match l with
+  | Answer t -> t
+
+parts_of : Parts ps -> String
+let parts_of l =
+  match l with
+  | Parts t -> t
+
+position_of : Position p -> String
+let position_of l =
+  match l with
+  | Position t -> t
+
+/// `ok name` when the runtime agrees with the literal, `MISMATCH name`
+/// otherwise.
+check : String -> Bool -> String
+let check = (if _2 then "ok " ++ _1 else "MISMATCH " ++ _1)
+
+upper_sharp_s : Text (Symbol.Upper "straße") -> Text ("STRASSE")
+let upper_sharp_s l = l
+
+upper_ligature : Text (Symbol.Upper "ﬁx") -> Text ("FIX")
+let upper_ligature l = l
+
+upper_digraph : Text (Symbol.Upper "ǆungla") -> Text ("ǄUNGLA")
+let upper_digraph l = l
+
+upper_apostrophe_n : Text (Symbol.Upper "ŉ") -> Text ("ʼN")
+let upper_apostrophe_n l = l
+
+lower_dotted_i : Text (Symbol.Lower "İ") -> Text ("i\u{307}")
+let lower_dotted_i l = l
+
+lower_final_sigma : Text (Symbol.Lower "ΟΔΟΣ") -> Text ("οδος")
+let lower_final_sigma l = l
+
+lower_sigma_before_word : Text (Symbol.Lower "ΣΑ ΟΔΟΣ.") -> Text ("σα οδος.")
+let lower_sigma_before_word l = l
+
+lower_sigma_alone : Text (Symbol.Lower "Σ") -> Text ("σ")
+let lower_sigma_alone l = l
+
+capitalize : Text (Symbol.Capitalize "ßa") -> Text ("SSa")
+let capitalize l = l
+
+uncapitalize : Text (Symbol.Uncapitalize "ÉCOLE") -> Text ("éCOLE")
+let uncapitalize l = l
+
+length : Count (Symbol.Length "a🙂ё") -> Count (4)
+let length l = l
+
+code_point : Count (Symbol.CodePoint '🙂') -> Count (128578)
+let code_point l = l
+
+index_of : Position (Symbol.IndexOf "b" "🙂b") -> Position (Some 2)
+let index_of l = l
+
+index_of_none : Position (Symbol.IndexOf "x" "abc") -> Position (None)
+let index_of_none l = l
+
+index_of_empty : Position (Symbol.IndexOf "" "abc") -> Position (Some 0)
+let index_of_empty l = l
+
+slice : Text (Symbol.Slice 1 3 "a🙂b") -> Text ("🙂")
+let slice l = l
+
+slice_past_end : Text (Symbol.Slice 2 9 "abc") -> Text ("c")
+let slice_past_end l = l
+
+split : Parts (Symbol.Split "," "a,,b,") -> Parts (["a", "", "b", ""])
+let split l = l
+
+split_overlapping : Parts (Symbol.Split "aa" "aaa") -> Parts (["", "a"])
+let split_overlapping l = l
+
+split_units : Parts (Symbol.Split "" "abc") -> Parts (["a", "b", "c"])
+let split_units l = l
+
+split_empty : Parts (Symbol.Split "," "") -> Parts ([""])
+let split_empty l = l
+
+join : Text (Symbol.Join "/" ["a", "", "b"]) -> Text ("a//b")
+let join l = l
+
+replace_all : Text (Symbol.ReplaceAll "a" "o" "banana") -> Text ("bonono")
+let replace_all l = l
+
+replace_all_empty : Text (Symbol.ReplaceAll "" "-" "ab") -> Text ("-a-b-")
+let replace_all_empty l = l
+
+trim : Text (Symbol.Trim "\u{3000} x\t\u{FEFF}") -> Text ("x")
+let trim l = l
+
+trim_start : Text (Symbol.TrimStart "\n x ") -> Text ("x ")
+let trim_start l = l
+
+trim_end : Text (Symbol.TrimEnd " x\u{A0}") -> Text (" x")
+let trim_end l = l
+
+trim_keeps : Text (Symbol.Trim "\u{200B}x") -> Text ("\u{200B}x")
+let trim_keeps l = l
+
+repeat : Text (Symbol.Repeat 3 "ab") -> Text ("ababab")
+let repeat l = l
+
+pad_start : Text (Symbol.PadStart 5 "ab" "x") -> Text ("ababx")
+let pad_start l = l
+
+pad_end : Text (Symbol.PadEnd 4 "0" "7") -> Text ("7000")
+let pad_end l = l
+
+pad_astral : Text (Symbol.PadStart 3 "🙂" "x") -> Text ("🙂x")
+let pad_astral l = l
+
+pad_shorter : Text (Symbol.PadStart 1 "ab" "xyz") -> Text ("xyz")
+let pad_shorter l = l
+
+starts_with : Answer (Symbol.StartsWith "ab" "abc") -> Answer (Yes)
+let starts_with l = l
+
+ends_with : Answer (Symbol.EndsWith "🙂" "a🙂") -> Answer (Yes)
+let ends_with l = l
+
+contains : Answer (Symbol.Contains "ne W" "Cane Way") -> Answer (Yes)
+let contains l = l
+
+contains_not : Answer (Symbol.Contains "x" "Cane") -> Answer (No)
+let contains_not l = l
+
+results_1 : Unit -> List String
+let results_1 () = [
+  text_of (upper_sharp_s (Text (check "upper_sharp_s" ((String.to_upper "straße") == "STRASSE")))),
+  text_of (upper_ligature (Text (check "upper_ligature" ((String.to_upper "ﬁx") == "FIX")))),
+  text_of (upper_digraph (Text (check "upper_digraph" ((String.to_upper "ǆungla") == "ǄUNGLA")))),
+  text_of (upper_apostrophe_n (Text (check "upper_apostrophe_n" ((String.to_upper "ŉ") == "ʼN")))),
+  text_of (lower_dotted_i (Text (check "lower_dotted_i" ((String.to_lower "İ") == "i\u{307}")))),
+  text_of
+    (lower_final_sigma (Text (check "lower_final_sigma" ((String.to_lower "ΟΔΟΣ") == "οδος")))),
+  text_of
+    (lower_sigma_before_word
+      (Text (check "lower_sigma_before_word" ((String.to_lower "ΣΑ ΟΔΟΣ.") == "σα οδος.")))),
+  text_of (lower_sigma_alone (Text (check "lower_sigma_alone" ((String.to_lower "Σ") == "σ")))),
+]
+
+results_2 : Unit -> List String
+let results_2 () = [
+  text_of (capitalize (Text (check "capitalize" ((String.capitalize "ßa") == "SSa")))),
+  text_of (uncapitalize (Text (check "uncapitalize" ((String.uncapitalize "ÉCOLE") == "éCOLE")))),
+  count_of (length (Count (check "length" ((String.length "a🙂ё") == 4)))),
+  count_of
+    (code_point
+      (Count
+        (check "code_point" ((Option.with_default 0 (String.code_point_at 0 "🙂")) == 128578)))),
+  position_of (index_of (Position (check "index_of" ((String.index_of "b" "🙂b") == Some 2)))),
+  position_of
+    (index_of_none (Position (check "index_of_none" ((String.index_of "x" "abc") == None)))),
+  position_of
+    (index_of_empty (Position (check "index_of_empty" ((String.index_of "" "abc") == Some 0)))),
+  text_of (slice (Text (check "slice" ((String.slice 1 3 "a🙂b") == "🙂")))),
+]
+
+results_3 : Unit -> List String
+let results_3 () = [
+  text_of (slice_past_end (Text (check "slice_past_end" ((String.slice 2 9 "abc") == "c")))),
+  parts_of (split (Parts (check "split" ((String.split "," "a,,b,") == ["a", "", "b", ""])))),
+  parts_of
+    (split_overlapping
+      (Parts (check "split_overlapping" ((String.split "aa" "aaa") == ["", "a"])))),
+  parts_of (split_units (Parts (check "split_units" ((String.split "" "abc") == ["a", "b", "c"])))),
+  parts_of (split_empty (Parts (check "split_empty" ((String.split "," "") == [""])))),
+  text_of (join (Text (check "join" ((String.join "/" ["a", "", "b"]) == "a//b")))),
+  text_of
+    (replace_all (Text (check "replace_all" ((String.replace_all "a" "o" "banana") == "bonono")))),
+  text_of
+    (replace_all_empty
+      (Text (check "replace_all_empty" ((String.replace_all "" "-" "ab") == "-a-b-")))),
+]
+
+results_4 : Unit -> List String
+let results_4 () = [
+  text_of (trim (Text (check "trim" ((String.trim "\u{3000} x\t\u{FEFF}") == "x")))),
+  text_of (trim_start (Text (check "trim_start" ((String.trim_start "\n x ") == "x ")))),
+  text_of (trim_end (Text (check "trim_end" ((String.trim_end " x\u{A0}") == " x")))),
+  text_of (trim_keeps (Text (check "trim_keeps" ((String.trim "\u{200B}x") == "\u{200B}x")))),
+  text_of (repeat (Text (check "repeat" ((String.repeat 3 "ab") == "ababab")))),
+  text_of (pad_start (Text (check "pad_start" ((String.pad_start 5 "ab" "x") == "ababx")))),
+  text_of (pad_end (Text (check "pad_end" ((String.pad_end 4 "0" "7") == "7000")))),
+  text_of (pad_astral (Text (check "pad_astral" ((String.pad_start 3 "🙂" "x") == "🙂x")))),
+]
+
+results_5 : Unit -> List String
+let results_5 () = [
+  text_of (pad_shorter (Text (check "pad_shorter" ((String.pad_start 1 "ab" "xyz") == "xyz")))),
+  answer_of (starts_with (Answer (check "starts_with" ((String.starts_with "ab" "abc") == true)))),
+  answer_of (ends_with (Answer (check "ends_with" ((String.ends_with "🙂" "a🙂") == true)))),
+  answer_of (contains (Answer (check "contains" ((String.contains "ne W" "Cane Way") == true)))),
+  answer_of (contains_not (Answer (check "contains_not" ((String.contains "x" "Cane") == false)))),
+]
+
+main : Unit ->{Host.Console} Unit
+let main () =
+  for line <- results_1 () ++ results_2 () ++ results_3 () ++ results_4 () ++ results_5 () do
+    Platform.stdout_line line

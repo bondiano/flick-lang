@@ -341,3 +341,135 @@ let main () =
         "Spot 1 2 | Empty | Wrapped (Spot 1 2)\nNode (Node Leaf (Spot 1 2) Leaf) (Spot 3 4) Leaf\n(true, LT, true)\nSpot 3 4\nSpot 3 4 | Get | Oops \"bad\"\nIntLit 5 | Lit (Spot 3 4) | \"ok\"\n",
     );
 }
+
+/// A resumption forwarded through a top-level alias of `identity` inside a
+/// `loop` keeps the loop completion protocol (#1710).
+#[test]
+fn resumption_through_top_level_identity_alias_in_loop() {
+    prints(
+        r"module App.Main exposing (main)
+
+effect Select =
+  control select : Unit ->{} Int
+
+keep : a -> a
+let keep = identity
+
+forwarded_exit : Unit ->{} Int
+let forwarded_exit () =
+  loop {
+    try
+      let n = Select.select ()
+      break n
+    with
+    | Select.select () ->
+      let again = keep resume
+      again 19
+  }
+
+main : Unit ->{Host.Console} Unit
+let main () =
+  Platform.stdout_line (show (forwarded_exit ()))
+",
+        "19\n",
+    );
+}
+
+/// Resumptions forwarded through chained top-level aliases, T097 partial
+/// applications, pipes, and instance methods inside a `loop` keep left-to-right
+/// evaluation and the loop completion protocol.
+#[test]
+fn resumption_through_chained_aliases_and_partial_application_in_loop() {
+    prints(
+        r#"module App.Main exposing (main)
+
+effect Select =
+  control select : Unit ->{Host.Console} Int
+
+keep : a -> a
+let keep = identity
+
+keep2 : a -> a
+let keep2 = keep
+
+keep_runtime : a ->{} a
+let keep_runtime = keep2
+
+keep_after : a -> b -> c -> b
+let keep_after first continuation last =
+  ignore (first, last)
+  continuation
+
+keep_first : b -> c -> b
+let keep_first = keep_after (-1)
+
+keep_tagged : b -> c -> b
+let keep_tagged = keep_after (Some (1, { label = "ok" }))
+
+class Runner a =
+  run_select : a ->{Host.Console} Int
+
+instance Runner Unit =
+  let run_select () =
+    let a =
+      loop {
+        try
+          let n = Select.select ()
+          break n
+        with
+        | Select.select () ->
+          let again = keep_runtime resume
+          again 19
+      }
+    let b =
+      loop {
+        try
+          let n = Select.select ()
+          break n
+        with
+        | Select.select () -> keep resume 20
+      }
+    let c =
+      loop {
+        try
+          let n = Select.select ()
+          break n
+        with
+        | Select.select () ->
+          let partial = keep_tagged resume
+          let again = partial 2
+          again 21
+      }
+    let d =
+      loop {
+        try
+          let n = Select.select ()
+          break n
+        with
+        | Select.select () -> keep_first resume 2 22
+      }
+    let e =
+      loop {
+        try
+          let n = Select.select ()
+          break n
+        with
+        | Select.select () ->
+          (scope {
+            Platform.stdout_line "arg"
+            23
+          })
+          |> (keep_first resume (scope {
+            Platform.stdout_line "last"
+            2
+          }))
+      }
+    a + b + c + d + e
+
+main : Unit ->{Host.Console} Unit
+let main () =
+  Platform.stdout_line (show (run_select ()))
+"#,
+        "arg\nlast\n105\n",
+    );
+}

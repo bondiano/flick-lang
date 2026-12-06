@@ -1,0 +1,57 @@
+/// Record types computed from one another: what a service exposes of a
+/// user, a patch of that, and a second version of it. Each is a `type let`
+/// over the record, and a value of each is written as any record.
+module Records.Dto exposing (..)
+
+import Row exposing (Truth(..))
+
+type alias User = { id : Int; display : String; internal_token : String }
+
+/// The fields of a record but its token, each prefixed with `api_`.
+type Public : Type -> Type
+type let Public user =
+  Row.RenameKeys
+    (Symbol.Append "api_")
+    (Row.FilterKeys (fun key -> Row.Not (key == "internal_token")) user)
+
+/// A patch: each field present, each one `None` to leave it as it is.
+type Patch : Type -> Type
+type let Patch = Row.MapTypes Option
+
+/// The second version of a record: the right record's fields win, so
+/// `api_id` becomes a `String`, and `revision` is new.
+type V2 : Type -> Type
+type let V2 record = Row.Overlay record { api_id : String; revision : Int }
+
+/// The computed types, written by hand.
+exposed : Public User -> { api_id : Int; api_display : String }
+let exposed p = p
+
+patched : Patch (Public User) -> { api_id : Option Int; api_display : Option String }
+let patched p = p
+
+versioned : V2 (Public User) -> { api_id : String; api_display : String; revision : Int }
+let versioned v = v
+
+/// What a user exposes: the token stays behind.
+public : User -> Public User
+let public user = { api_id = user.id; api_display = user.display }
+
+/// A patch that changes the display name only.
+rename : Patch (Public User)
+let rename = { api_id = None; api_display = Some "Ada L." }
+
+/// A patch applied to what a user exposes.
+apply : Patch (Public User) -> Public User -> Public User
+let apply patch p = {
+  api_id = Option.with_default p.api_id patch.api_id
+  api_display = Option.with_default p.api_display patch.api_display
+}
+
+/// The second version of what a user exposes.
+upgrade : Int -> Public User -> V2 (Public User)
+let upgrade revision p = {
+  api_id = "u-" ++ Int.to_string p.api_id
+  api_display = p.api_display
+  revision = revision
+}

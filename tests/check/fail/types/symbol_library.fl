@@ -1,0 +1,30 @@
+// The type-level string functions of `Symbol` outside their domain: a
+// position inside the surrogate pair of a scalar above U+FFFF, which no
+// symbol can hold alone
+module App.SymbolLibrary exposing (..)
+
+type Text (s : Symbol) = Text
+
+type Parts (ps : List Symbol) = Parts
+
+cut : Text (Symbol.Slice 0 1 "🙂") -> Text ""
+let cut t = t
+
+units : Parts (Symbol.Split "" "a🙂") -> Parts []
+let units p = p
+
+between : Text (Symbol.ReplaceAll "" "-" "🙂") -> Text ""
+let between t = t
+
+half_fill : Text (Symbol.PadStart 2 "🙂" "x") -> Text ""
+let half_fill t = t
+
+// a case mapped to more scalars is no other text
+sharp_s : Text (Symbol.Upper "straße") -> Text "STRAßE"
+let sharp_s t = t
+
+//~ FLICK-T096 @10:13-10:33 `Symbol.Slice 0 1 "🙂"` does not reduce: `Symbol.Slice` cuts the surrogate pair of '🙂' at unit 1
+//~ FLICK-T096 @13:16-13:36 `Symbol.Split "" "a🙂"` does not reduce: `Symbol.Split ""` cuts the surrogate pair of '🙂'
+//~ FLICK-T096 @16:17-16:45 `Symbol.ReplaceAll "" "-" "🙂"` does not reduce: `Symbol.Slice` cuts the surrogate pair of '🙂' at unit 1
+//~ FLICK-T096 @19:19-19:44 `Symbol.PadStart 2 "🙂" "x"` does not reduce: `Symbol.Slice` cuts the surrogate pair of '🙂' at unit 1
+//~ FLICK-T003 @24:17-24:18 expected `Text "STRAßE"`, found `Text "STRASSE"`

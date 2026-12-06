@@ -246,3 +246,33 @@ fn a_law_left_to_the_checker_proves_nothing_either_way() {
         Err(Failure::Unproved { .. })
     ));
 }
+
+#[test]
+fn a_forged_case_or_a_cut_pair_is_no_proof() {
+    let primitive = |op: Lang, args: Vec<Type>| {
+        Type::Index(Box::new(Index::Apply {
+            fun: Fun::Builtin(Builtin::Row(op)),
+            args,
+        }))
+    };
+    let upper = || primitive(Lang::SymbolUpper, vec![Type::Symbol("straße".into())]);
+    let honest_upper = honest(upper(), Type::Symbol("STRASSE".into()));
+    assert_eq!(check(&honest_upper, span()), Ok(()));
+    let mut forged = honest_upper;
+    for step in &mut forged.trace[0] {
+        if let Step::Prim(_, value) = step {
+            *value = Type::Symbol("STRAßE".into());
+        }
+    }
+    assert!(invalid(&forged).contains("disagrees"));
+    // a slice inside a surrogate pair is outside the domain, before refl
+    let nat = |n| Type::Index(Box::new(Index::Int(n)));
+    let cut = || {
+        primitive(
+            Lang::SymbolSlice,
+            vec![nat(0), nat(1), Type::Symbol("🙂".into())],
+        )
+    };
+    let refused = honest(cut(), cut());
+    assert!(matches!(check(&refused, span()), Err(Failure::Refused(_))));
+}

@@ -1,0 +1,32 @@
+/// The computed record types, proved by reduction: the proof kernel
+/// computes each side again, on its own, before it accepts `refl`.
+module Records.Laws exposing (..)
+
+import Row exposing (None)
+import Sql
+import Records.Sql exposing (ReadField, Person)
+import Records.Dto exposing (User, Public, V2)
+import Jobs.Jobs exposing (Jobs, PublicJobs)
+
+type Types (ts : List Type) = Types
+
+type Same (t : Type) = Same
+
+type Field (f : Option Type) = Field
+
+proof nullable
+where same_type (Types (List.Map (ReadField Sql.Nullable) [Int, String])) (Types
+  [Option Int, Option String]) =
+  refl
+
+proof person where same_type (Same Person) (Same { id : Int; nickname : Option String }) = refl
+
+proof exposed
+where same_type (Same (Public User)) (Same { api_id : Int; api_display : String }) = refl
+
+proof versioned
+where same_type (Same (V2 (Public User))) (Same
+  { api_id : String; api_display : String; revision : Int }) =
+  refl
+
+proof no_owner where same_type (Field (Row.Lookup "owner" (PublicJobs Jobs))) (Field None) = refl

@@ -56,7 +56,7 @@ pub struct Sync {
 /// The type-level primitives of the core library, by lang item, each with
 /// the number of arguments it takes. A lang item is their identity in a
 /// body an interface stores; its declaration gives their kinds.
-pub(super) const PRIMITIVES: [(Lang, usize); 12] = [
+pub(super) const PRIMITIVES: [(Lang, usize); 17] = [
     (Lang::RowLabels, 1),
     (Lang::RowLookup, 2),
     (Lang::RowHasKey, 2),
@@ -67,6 +67,11 @@ pub(super) const PRIMITIVES: [(Lang, usize); 12] = [
     (Lang::SymbolAppend, 2),
     (Lang::SymbolUncons, 1),
     (Lang::SymbolCons, 2),
+    (Lang::SymbolUpper, 1),
+    (Lang::SymbolLower, 1),
+    (Lang::SymbolCodePoint, 1),
+    (Lang::SymbolSlice, 3),
+    (Lang::SymbolSplit, 2),
     (Lang::ServicesHasName, 2),
     (Lang::ErrorsHasName, 2),
 ];

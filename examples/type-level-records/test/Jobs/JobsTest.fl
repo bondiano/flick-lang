@@ -1,0 +1,23 @@
+module Jobs.JobsTest
+
+import Test exposing (expect, to)
+
+import Jobs.Jobs exposing (Jobs, Timeout(..), present, missing, late, clock, same, public_jobs)
+
+/// The fetch of the public jobs, with the clock provided.
+public_fetch : Jobs -> Eff {} {; Timeout} Int
+let public_fetch jobs = task { provide clock { await (same (public_jobs jobs)).fetch } }
+
+suite "public jobs" {
+  test "a fetch that succeeds keeps its value" {
+    expect (provide clock { await (same (public_jobs present)).fetch }) |> to.equal 42
+  }
+
+  test "a missing fetch recovers with 0" {
+    expect (provide clock { await (same (public_jobs missing)).fetch }) |> to.equal 0
+  }
+
+  test "a timeout goes out as it was" {
+    expect (public_fetch late) |> to.fail_with Timeout
+  }
+}

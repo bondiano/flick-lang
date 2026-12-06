@@ -1,0 +1,149 @@
+/// Day 20: a banner in a font of block glyphs. Each line of the text
+/// becomes three rows, read in capitals by `Symbol.Upper`, and the first
+/// character the font lacks is the error. The font is an argument, as any
+/// other list of glyphs could be.
+module Advent.Day20 exposing (..)
+
+import Row exposing (Truth(..), Some, None)
+import Result exposing (Outcome(..))
+
+/// A value labelled with a banner, or the character the font lacks.
+type Banner (b : Outcome Char (List Symbol)) = Banner String
+
+banner_text : Banner b -> String
+let banner_text b =
+  match b with
+  | Banner text -> text
+
+/// The glyph of the puzzle for each character it draws: three rows each.
+type AdventFont : List (Char, List Symbol)
+type let AdventFont = [
+  ('A', ["█▀█ ", "█▀█ ", "▀ ▀ "]),
+  ('B', ["█▀▄ ", "█▀▄ ", "▀▀  "]),
+  ('C', ["█▀▀ ", "█ ░░", "▀▀▀ "]),
+  ('E', ["█▀▀ ", "█▀▀ ", "▀▀▀ "]),
+  ('H', ["█ █ ", "█▀█ ", "▀ ▀ "]),
+  ('I', ["█ ", "█ ", "▀ "]),
+  ('M', ["█▄░▄█ ", "█ ▀ █ ", "▀ ░░▀ "]),
+  ('N', ["█▄░█ ", "█ ▀█ ", "▀ ░▀ "]),
+  ('P', ["█▀█ ", "█▀▀ ", "▀ ░░"]),
+  ('R', ["█▀█ ", "██▀ ", "▀ ▀ "]),
+  ('S', ["█▀▀ ", "▀▀█ ", "▀▀▀ "]),
+  ('T', ["▀█▀ ", "░█ ░", "░▀ ░"]),
+  ('Y', ["█ █ ", "▀█▀ ", "░▀ ░"]),
+  ('W', ["█ ░░█ ", "█▄▀▄█ ", "▀ ░ ▀ "]),
+  (' ', ["░", "░", "░"]),
+  (':', ["#", "░", "#"]),
+  ('*', ["░", "#", "░"]),
+]
+
+/// The rows of the glyph for `c`, or `c` when the font lacks it.
+type Glyph : List (Char, List Symbol) -> Char -> Outcome Char (List Symbol)
+type let Glyph font c =
+  match
+    List.Find
+      (fun glyph ->
+        match glyph with
+        | (k, _) -> k == c)
+      font
+  with
+  | Some (_, rows) -> Ok rows
+  | None -> Err c
+
+/// The three rows of one line of text, in capitals as TypeScript's
+/// `Uppercase` gives them, glyph after glyph.
+type ArtLine : List (Char, List Symbol) -> Symbol -> Outcome Char (List Symbol)
+type let ArtLine font line =
+  Result.Map
+    (List.FoldLeft (fun rows -> fun glyph -> List.ZipWith Symbol.Append rows glyph) ["", "", ""])
+    (Result.Traverse (Glyph font) (List.Chars (Symbol.Upper line)))
+
+/// The banner of `text`: three rows for each line, a line after each line
+/// feed, the last one too, so a final line feed adds three empty rows.
+type ToAsciiArt : List (Char, List Symbol) -> Symbol -> Outcome Char (List Symbol)
+type let ToAsciiArt font text =
+  Result.Map List.Concat (Result.Traverse (ArtLine font) (Symbol.Split "\n" text))
+
+// The four banners of the puzzle, row for row, trailing spaces kept.
+
+test_0 :
+  Banner (ToAsciiArt AdventFont "   * : * Merry * : *   \n  Christmas  ") ->
+  Banner
+    (Ok
+      [
+        "░░░░░#░░░█▄░▄█ █▀▀ █▀█ █▀█ █ █ ░░░#░░░░░",
+        "░░░#░░░#░█ ▀ █ █▀▀ ██▀ ██▀ ▀█▀ ░#░░░#░░░",
+        "░░░░░#░░░▀ ░░▀ ▀▀▀ ▀ ▀ ▀ ▀ ░▀ ░░░░#░░░░░",
+        "░░█▀▀ █ █ █▀█ █ █▀▀ ▀█▀ █▄░▄█ █▀█ █▀▀ ░░",
+        "░░█ ░░█▀█ ██▀ █ ▀▀█ ░█ ░█ ▀ █ █▀█ ▀▀█ ░░",
+        "░░▀▀▀ ▀ ▀ ▀ ▀ ▀ ▀▀▀ ░▀ ░▀ ░░▀ ▀ ▀ ▀▀▀ ░░",
+      ])
+let test_0 b = b
+
+test_1 :
+  Banner (ToAsciiArt AdventFont "  Happy new  \n  * : * : * Year * : * : *  ") ->
+  Banner
+    (Ok
+      [
+        "░░█ █ █▀█ █▀█ █▀█ █ █ ░█▄░█ █▀▀ █ ░░█ ░░",
+        "░░█▀█ █▀█ █▀▀ █▀▀ ▀█▀ ░█ ▀█ █▀▀ █▄▀▄█ ░░",
+        "░░▀ ▀ ▀ ▀ ▀ ░░▀ ░░░▀ ░░▀ ░▀ ▀▀▀ ▀ ░ ▀ ░░",
+        "░░░░#░░░#░░░█ █ █▀▀ █▀█ █▀█ ░░░#░░░#░░░░",
+        "░░#░░░#░░░#░▀█▀ █▀▀ █▀█ ██▀ ░#░░░#░░░#░░",
+        "░░░░#░░░#░░░░▀ ░▀▀▀ ▀ ▀ ▀ ▀ ░░░#░░░#░░░░",
+      ])
+let test_1 b = b
+
+test_2 :
+  Banner (ToAsciiArt AdventFont "  * : * : * : * : * : * \n  Trash  \n  * : * : * : * : * : * ") ->
+  Banner
+    (Ok
+      [
+        "░░░░#░░░#░░░#░░░#░░░#░░░",
+        "░░#░░░#░░░#░░░#░░░#░░░#░",
+        "░░░░#░░░#░░░#░░░#░░░#░░░",
+        "░░▀█▀ █▀█ █▀█ █▀▀ █ █ ░░",
+        "░░░█ ░██▀ █▀█ ▀▀█ █▀█ ░░",
+        "░░░▀ ░▀ ▀ ▀ ▀ ▀▀▀ ▀ ▀ ░░",
+        "░░░░#░░░#░░░#░░░#░░░#░░░",
+        "░░#░░░#░░░#░░░#░░░#░░░#░",
+        "░░░░#░░░#░░░#░░░#░░░#░░░",
+      ])
+let test_2 b = b
+
+test_3 :
+  Banner
+    (ToAsciiArt AdventFont "  : * : * : * : * : * : * : \n  Ecyrbe  \n  : * : * : * : * : * : * : ") ->
+  Banner
+    (Ok
+      [
+        "░░#░░░#░░░#░░░#░░░#░░░#░░░#░",
+        "░░░░#░░░#░░░#░░░#░░░#░░░#░░░",
+        "░░#░░░#░░░#░░░#░░░#░░░#░░░#░",
+        "░░█▀▀ █▀▀ █ █ █▀█ █▀▄ █▀▀ ░░",
+        "░░█▀▀ █ ░░▀█▀ ██▀ █▀▄ █▀▀ ░░",
+        "░░▀▀▀ ▀▀▀ ░▀ ░▀ ▀ ▀▀  ▀▀▀ ░░",
+        "░░#░░░#░░░#░░░#░░░#░░░#░░░#░",
+        "░░░░#░░░#░░░#░░░#░░░#░░░#░░░",
+        "░░#░░░#░░░#░░░#░░░#░░░#░░░#░",
+      ])
+let test_3 b = b
+
+// The rules the puzzle leaves open, as this example draws them.
+
+// glyphs side by side, a letter read as its capital
+side_by_side : Banner (ToAsciiArt AdventFont "a*:") -> Banner (Ok ["█▀█ ░#", "█▀█ #░", "▀ ▀ ░#"])
+let side_by_side b = b
+
+// the first character the font lacks, as a capital
+missing : Banner (ToAsciiArt AdventFont "z") -> Banner (Err 'Z')
+let missing b = b
+
+// a final line feed is one more line, of three empty rows
+final_line_feed :
+  Banner (ToAsciiArt AdventFont "a\n") -> Banner (Ok ["█▀█ ", "█▀█ ", "▀ ▀ ", "", "", ""])
+let final_line_feed b = b
+
+/// What the program prints for day 20, through the first banner.
+summary : Unit -> String
+let summary () = banner_text (test_0 (Banner "day 20: Merry Christmas, in 6 rows of block glyphs"))

@@ -116,9 +116,12 @@ impl Install {
 
     fn archive(&self, version: &str) -> String {
         for tool in ["flick", "flick-vm"] {
+            // every run but a version query is logged, as the installer's warm-up is
             write_script(
                 &self.home.join(tool),
-                &format!("#!/bin/sh\necho '{tool} {version}'\n"),
+                &format!(
+                    "#!/bin/sh\n[ \"$1\" = --version ] || echo \"{tool} $*\" >> \"$HOME/runs\"\necho '{tool} {version}'\n"
+                ),
             );
         }
         let archive = self.home.join(format!("v{version}.tar.gz"));
@@ -161,6 +164,11 @@ impl Install {
 
     fn requests(&self) -> String {
         fs::read_to_string(self.home.join("requests")).expect("curl log")
+    }
+
+    /// What the installed fixture programs ran for, apart from their version.
+    fn runs(&self) -> String {
+        fs::read_to_string(self.home.join("runs")).unwrap_or_default()
     }
 
     fn assert_versions(&self, version: &str) {
@@ -221,6 +229,23 @@ exec /bin/mv "$@"
     assert!(upgraded.status.success(), "{upgraded:?}");
     install.assert_versions(NEXT);
     assert!(!install.home.join("other bin").exists());
+}
+
+/// After it places `flick`, the installer runs one phrase with it, so the
+/// first phrase or build of the user finds the standard library in the cache
+/// of that binary; `flick upgrade` does it for the new binary.
+#[test]
+fn an_install_and_an_upgrade_prepare_the_standard_library_with_the_new_flick() {
+    let install = Install::new("install_warm", "bin");
+    install.bootstrap();
+    let warm = "flick repl --quiet --eval 0\n";
+    assert_eq!(install.runs(), warm);
+    install.list_release(NEXT);
+    install.archive(NEXT);
+    let upgraded = install.run(&["upgrade"]);
+    assert!(upgraded.status.success(), "{upgraded:?}");
+    install.assert_versions(NEXT);
+    assert_eq!(install.runs(), warm.repeat(2));
 }
 
 #[test]

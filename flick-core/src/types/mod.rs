@@ -121,6 +121,7 @@ mod signature_lints;
 mod stub;
 mod sugar_lints;
 mod suspended;
+pub mod symbol_case;
 mod toplevel;
 mod ts_forms;
 mod ty;

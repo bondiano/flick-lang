@@ -61,9 +61,11 @@ pub fn program_with_decls<'a>(
 ) -> Program {
     let modules: Vec<_> = modules.into_iter().collect();
     let needs_functions = modules.iter().any(|m| {
-        m.items
-            .iter()
-            .any(|i| matches!(&i.kind, ItemKind::Value { body, .. } if control(body)))
+        m.items.iter().any(|i| {
+            let mut found = false;
+            i.each_body(&mut |body| found |= control(body));
+            found
+        })
     });
     let functions = if needs_functions {
         Rc::new(

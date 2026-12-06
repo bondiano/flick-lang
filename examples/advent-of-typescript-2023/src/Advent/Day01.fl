@@ -1,0 +1,14 @@
+/// Day 1: Santa's favourite cookies. The puzzle's union of literals is a
+/// list of symbols.
+module Advent.Day01 exposing (..)
+
+import Advent.Labels exposing (Symbols(..), symbols_text)
+
+type SantasFavoriteCookies : List Symbol
+type let SantasFavoriteCookies = ["ginger-bread", "chocolate-chip"]
+
+test_0 : Symbols SantasFavoriteCookies -> Symbols ["ginger-bread", "chocolate-chip"]
+let test_0 s = s
+
+summary : Unit -> String
+let summary () = symbols_text (test_0 (Symbols "day 1: ginger-bread, chocolate-chip"))

@@ -1,6 +1,4 @@
-// `keep` is exposed so that it keeps its parameter: with `let keep = identity`
-// the model rejects `forwarded_exit`, which flick-core accepts.
-module App.Main exposing (keep, main)
+module App.Main exposing (main)
 
 type error Missing = Missing
 type error Other = Other
@@ -145,7 +143,7 @@ let control_local_loops () =
   (value, result)
 
 keep : a -> a
-let keep value = value
+let keep = identity
 
 keep_after : a -> b -> c -> b
 let keep_after first continuation last =

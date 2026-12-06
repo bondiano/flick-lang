@@ -156,6 +156,26 @@ and an argument is computed only when the body uses it.
     its final line feed.
 - `Result`: the kind `Outcome e a = Ok a | Err e`, with `Map`, and
   `Traverse`, which gives the first error from the left.
+- `Symbol`: the counterparts of `String`, each meaning at the type level
+  what its runtime function means.
+  - Case:
+    - `Upper` and `Lower`, by the same Unicode tables as `String.to_upper`
+      and `String.to_lower`: `Upper "straße"` is `"STRASSE"`, and a final
+      capital sigma is `ς`;
+    - `Capitalize` and `Uncapitalize`.
+  - Measure and search: `Length`, `IndexOf` and `Slice`, all in UTF-16
+    code units as `String` counts them: `Length "🙂"` is `2`. Also
+    `StartsWith`, `EndsWith`, `Contains` and `CodePoint`.
+  - Pieces: `Split` and `Join`, `ReplaceAll`, `Trim`, `TrimStart` and
+    `TrimEnd` (the white space of `String.trim`), `Repeat`, `PadStart` and
+    `PadEnd`.
+  - `Reverse`, by scalars, which `String` lacks, and `FromChars`, the
+    inverse of `List.Chars`.
+
+  A symbol holds no lone surrogate, so a position inside the pair of a
+  scalar above U+FFFF is `FLICK-T096`. This applies to `Slice`, to the
+  empty separator of `Split` and `ReplaceAll`, and to a fill that
+  `PadStart` cuts.
 
 ```flick
 import Result exposing (Outcome(..))

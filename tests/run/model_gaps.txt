@@ -32,6 +32,7 @@ codegen/recursion # runs out of the model's steps
 codegen/release # no native for `timeout_option` (flick:rt timeoutOption)
 codegen/service_child # no native for `parallel` (flick:rt parallel)
 codegen/strings_utf16 # no native for `length` (flick:String length)
+codegen/symbol_strings # no native for `to_upper` (flick:String toUpperCase)
 codegen/tags # no native for `tag_of` (./tags.mjs tagOf)
 effect/host_services # no native for `any` (flick:rt listAny)
 ffi/catch_order # no native for `fail` (./bindings.mjs fail)

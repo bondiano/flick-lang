@@ -1,0 +1,89 @@
+/// Day 16: where Santa stands in a forest of rows. The answer is the row
+/// and the column, or `None` when Santa is not there, which the puzzle
+/// does not ask.
+module Advent.Day16 exposing (..)
+
+import Row exposing (Some, None)
+import Advent.Lists exposing (IndexOf)
+
+/// A value labelled with where Santa is.
+type Spot (at : Option (Nat, Nat)) = Spot String
+
+spot_text : Spot at -> String
+let spot_text s =
+  match s with
+  | Spot text -> text
+
+type FindSanta : List (List Symbol) -> Option (Nat, Nat)
+type let FindSanta forest =
+  List.FoldRight
+    (fun pair -> fun found ->
+      match pair with
+      | (r, row) ->
+        match IndexOf "🎅🏼" row with
+        | Some c -> Some (r, c)
+        | None -> found)
+    (List.MapIndexed (fun r -> fun row -> (r, row)) forest)
+    None
+
+type Forest0 : List (List Symbol)
+type let Forest0 = [
+  ["🎅🏼", "🎄", "🎄", "🎄"],
+  ["🎄", "🎄", "🎄", "🎄"],
+  ["🎄", "🎄", "🎄", "🎄"],
+  ["🎄", "🎄", "🎄", "🎄"],
+]
+
+test_0 : Spot (FindSanta Forest0) -> Spot (Some (0, 0))
+let test_0 s = s
+
+type Forest1 : List (List Symbol)
+type let Forest1 = [
+  ["🎄", "🎄", "🎄", "🎄"],
+  ["🎄", "🎄", "🎄", "🎄"],
+  ["🎄", "🎄", "🎄", "🎄"],
+  ["🎄", "🎅🏼", "🎄", "🎄"],
+]
+
+test_1 : Spot (FindSanta Forest1) -> Spot (Some (3, 1))
+let test_1 s = s
+
+type Forest2 : List (List Symbol)
+type let Forest2 = [
+  ["🎄", "🎄", "🎄", "🎄"],
+  ["🎄", "🎄", "🎄", "🎄"],
+  ["🎄", "🎄", "🎅🏼", "🎄"],
+  ["🎄", "🎄", "🎄", "🎄"],
+]
+
+test_2 : Spot (FindSanta Forest2) -> Spot (Some (2, 2))
+let test_2 s = s
+
+type Forest3 : List (List Symbol)
+type let Forest3 = [
+  ["🎄", "🎄", "🎄", "🎄"],
+  ["🎄", "🎄", "🎄", "🎄"],
+  ["🎄", "🎅🏼", "🎄", "🎄"],
+  ["🎄", "🎄", "🎄", "🎄"],
+]
+
+test_3 : Spot (FindSanta Forest3) -> Spot (Some (2, 1))
+let test_3 s = s
+
+type Forest4 : List (List Symbol)
+type let Forest4 = [
+  ["🎄", "🎄", "🎄", "🎄"],
+  ["🎄", "🎄", "🎅🏼", "🎄"],
+  ["🎄", "🎄", "🎄", "🎄"],
+  ["🎄", "🎄", "🎄", "🎄"],
+]
+
+test_4 : Spot (FindSanta Forest4) -> Spot (Some (1, 2))
+let test_4 s = s
+
+// a forest without Santa
+nowhere : Spot (FindSanta (List.Repeat 4 (List.Repeat 4 "🎄"))) -> Spot None
+let nowhere s = s
+
+summary : Unit -> String
+let summary () = spot_text (test_1 (Spot "day 16: Santa is at row 3, column 1 of Forest1"))

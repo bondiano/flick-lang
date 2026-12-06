@@ -1,6 +1,6 @@
 ---
 title: "Запросы SQL"
-source_hash: 3e48eb9f7dbfe9c3
+source_hash: 21ed46f33bdbe260
 ---
 
 Flick проверяет запросы к PostgreSQL по объявлениям таблиц в исходном коде.
@@ -253,6 +253,11 @@ let total name = sql {
 Такой результат имеет тип `Option t` с одной обёрткой:
 два левых соединения не создают `Option (Option t)`.
 При `join` столбец `not null` остаётся без обёртки.
+
+Индекс `Sql.Nullability` публичный, поэтому `type let` может вычислить по
+нему тип строки. В [примере вычисляемых записей](https://github.com/bondiano/flick-lang/tree/main/examples/type-level-records) `ReadField Sql.Nullable
+Int` равно `Option Int`. Столбцы `id` (`Sql.NonNull`) и `nickname`
+(`Sql.Nullable`) читаются как `{ id : Int; nickname : Option String }`.
 
 <div id="фазы"></div>
 

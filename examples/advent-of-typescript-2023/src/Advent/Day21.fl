@@ -1,0 +1,142 @@
+/// Day 21: tic-tac-toe. A move names a cell as `"row-column"`, and three in
+/// a line win: the game is `Step 3 PlaceAt`.
+module Advent.Day21 exposing (..)
+
+import Row exposing (Some, None)
+import Advent.Lists exposing (IndexOf)
+import Advent.Game exposing (Game, Phase(..), Position(..), position_text, Empty, Put, Step, Play)
+
+/// `chip` in the cell `"top-center"` names, or none when the name is no
+/// cell or the cell is taken.
+type PlaceAt : Symbol -> Symbol -> List (List Symbol) -> Option (List (List Symbol))
+type let PlaceAt chip cell board =
+  match List.SplitOn '-' (List.Chars cell) with
+  | [row, column] ->
+    match
+      (
+        IndexOf row [List.Chars "top", List.Chars "middle", List.Chars "bottom"],
+        IndexOf column [List.Chars "left", List.Chars "center", List.Chars "right"],
+      )
+    with
+    | (Some r, Some c) -> Put chip r c board
+    | _ -> None
+  | _ -> None
+
+/// One move of tic-tac-toe.
+type TicTacToe : Game -> Symbol -> Game
+type let TicTacToe = Step 3 PlaceAt
+
+/// An empty board, and `"❌"` to play.
+type NewGame : Game
+type let NewGame = Game (List.Repeat 3 (List.Repeat 3 Empty)) (Turn "❌")
+
+// The positions of the puzzle, each from the one before it.
+
+type Move1 : Game
+type let Move1 = TicTacToe NewGame "top-center"
+
+type Move2 : Game
+type let Move2 = TicTacToe Move1 "top-left"
+
+type Move3 : Game
+type let Move3 = TicTacToe Move2 "middle-center"
+
+type Move4 : Game
+type let Move4 = TicTacToe Move3 "bottom-left"
+
+type Move5 : Game
+type let Move5 = TicTacToe Move4 "bottom-right"
+
+move1 :
+  Position Move1 ->
+  Position (Game [["  ", "❌", "  "], ["  ", "  ", "  "], ["  ", "  ", "  "]] (Turn "⭕"))
+let move1 p = p
+
+move2 :
+  Position Move2 ->
+  Position (Game [["⭕", "❌", "  "], ["  ", "  ", "  "], ["  ", "  ", "  "]] (Turn "❌"))
+let move2 p = p
+
+move3 :
+  Position Move3 ->
+  Position (Game [["⭕", "❌", "  "], ["  ", "❌", "  "], ["  ", "  ", "  "]] (Turn "⭕"))
+let move3 p = p
+
+move4 :
+  Position Move4 ->
+  Position (Game [["⭕", "❌", "  "], ["  ", "❌", "  "], ["⭕", "  ", "  "]] (Turn "❌"))
+let move4 p = p
+
+x_win :
+  Position (TicTacToe Move4 "bottom-center") ->
+  Position (Game [["⭕", "❌", "  "], ["  ", "❌", "  "], ["⭕", "❌", "  "]] (Won "❌"))
+let x_win p = p
+
+move5 :
+  Position Move5 ->
+  Position (Game [["⭕", "❌", "  "], ["  ", "❌", "  "], ["⭕", "  ", "❌"]] (Turn "⭕"))
+let move5 p = p
+
+// the puzzle shows this position without checking it
+o_win :
+  Position (TicTacToe Move5 "middle-left") ->
+  Position (Game [["⭕", "❌", "  "], ["⭕", "❌", "  "], ["⭕", "  ", "❌"]] (Won "⭕"))
+let o_win p = p
+
+// a taken cell leaves the board and the turn as they were
+invalid : Position (TicTacToe Move1 "top-center") -> Position Move1
+let invalid p = p
+
+draw :
+  Position
+    (TicTacToe (Game [["⭕", "❌", "⭕"], ["⭕", "❌", "❌"], ["❌", "⭕", "  "]] (Turn "⭕")) "bottom-right") ->
+  Position (Game [["⭕", "❌", "⭕"], ["⭕", "❌", "❌"], ["❌", "⭕", "⭕"]] Draw)
+let draw p = p
+
+// The rules the puzzle leaves open, as this example plays them.
+
+// five moves, one `Step` specialised: `❌` takes the center column
+five_moves :
+  Position
+    (Play
+      3
+      PlaceAt
+      ["top-center", "top-left", "middle-center", "bottom-left", "bottom-center"]
+      NewGame) ->
+  Position (Game [["⭕", "❌", "  "], ["  ", "❌", "  "], ["⭕", "❌", "  "]] (Won "❌"))
+let five_moves p = p
+
+// both diagonals win
+down_right :
+  Position
+    (Play 3 PlaceAt ["top-left", "top-center", "middle-center", "top-right", "bottom-right"] NewGame) ->
+  Position (Game [["❌", "⭕", "⭕"], ["  ", "❌", "  "], ["  ", "  ", "❌"]] (Won "❌"))
+let down_right p = p
+
+up_right :
+  Position
+    (Play 3 PlaceAt ["bottom-left", "top-left", "middle-center", "top-center", "top-right"] NewGame) ->
+  Position (Game [["⭕", "⭕", "❌"], ["  ", "❌", "  "], ["❌", "  ", "  "]] (Won "❌"))
+let up_right p = p
+
+// a last move that fills the board and makes a line wins: it is no draw
+last_move_wins :
+  Position
+    (TicTacToe (Game [["❌", "⭕", "❌"], ["⭕", "⭕", "❌"], ["⭕", "❌", "  "]] (Turn "❌")) "bottom-right") ->
+  Position (Game [["❌", "⭕", "❌"], ["⭕", "⭕", "❌"], ["⭕", "❌", "❌"]] (Won "❌"))
+let last_move_wins p = p
+
+// a cell that is not on the board, and a move after the game ended, leave
+// the game as it was
+no_such_cell : Position (TicTacToe Move1 "middle-middle") -> Position Move1
+let no_such_cell p = p
+
+after_the_end :
+  Position (TicTacToe (TicTacToe Move4 "bottom-center") "top-right") ->
+  Position (Game [["⭕", "❌", "  "], ["  ", "❌", "  "], ["⭕", "❌", "  "]] (Won "❌"))
+let after_the_end p = p
+
+/// What the program prints for day 21, through the five-move win.
+summary : Unit -> String
+let summary () =
+  position_text (five_moves (Position "day 21: ❌ takes the center column in five moves"))

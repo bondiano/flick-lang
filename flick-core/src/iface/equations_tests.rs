@@ -70,6 +70,18 @@ fn the_bodies_the_checker_writes_are_accepted() {
 }
 
 #[test]
+fn a_member_named_as_its_kind_is_accepted() {
+    let text = "module Probe exposing (Game(..), Start, Score)\n\
+                kind Game = Game Nat | Over\n\
+                type Start : Game\n\
+                type let Start = Game 0\n\
+                type Score : Game -> Nat\n\
+                type let Score g =\n  match g with\n  | Game n -> n\n  | Over -> 0\n";
+    let interface = check_text("Probe", text).expect("the provider checks").1;
+    assert_eq!(validate(&interface), Ok(()));
+}
+
+#[test]
 fn a_name_no_binder_holds_is_refused() {
     let mut interface = provider();
     body(&mut interface, "Helper").term = Term::Var(3);

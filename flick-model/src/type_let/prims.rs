@@ -3,7 +3,9 @@
 //! and a value outside the 128 bits of an index, a `Nat` below 0 or a zero
 //! divisor gives no value, so the call waits; `/` and `%` are Euclidean,
 //! their remainder never negative. A symbol is taken apart and joined by
-//! Unicode scalars, as written.
+//! Unicode scalars, as written, and measured in UTF-16 code units; only
+//! its case comes from flick-core, whose reading of `String.CaseData` is
+//! the runtime's table.
 
 use flick_core::types::{self as fc, lang::Lang};
 use num_bigint::BigInt;
@@ -59,15 +61,26 @@ pub(super) fn constant(n: &BigInt) -> Type {
     Type::con(INDEX, &n.to_string())
 }
 
-/// `Symbol.Uncons`, `Symbol.Cons` or `Symbol.Append` applied to `args`,
-/// if `fun` is one and its arguments are known.
+/// An operation of `Symbol` applied to `args`, if `fun` is one and its
+/// arguments are known. Cases follow flick-core's reading of
+/// `String.CaseData`, the runtime's table; lengths and positions count
+/// UTF-16 code units, and one inside a surrogate pair gives no value.
 pub(super) fn symbol_call(fun: &Path, args: &[Type]) -> Option<Type> {
-    let op = [Lang::SymbolUncons, Lang::SymbolCons, Lang::SymbolAppend]
-        .into_iter()
-        .find(|op| {
-            let item = fc::lang::item(*op);
-            *fun.module == *item.module && *fun.name == *item.name
-        })?;
+    let op = [
+        Lang::SymbolUncons,
+        Lang::SymbolCons,
+        Lang::SymbolAppend,
+        Lang::SymbolUpper,
+        Lang::SymbolLower,
+        Lang::SymbolCodePoint,
+        Lang::SymbolSlice,
+        Lang::SymbolSplit,
+    ]
+    .into_iter()
+    .find(|op| {
+        let item = fc::lang::item(*op);
+        *fun.module == *item.module && *fun.name == *item.name
+    })?;
     let joined = |a: String, b: String| {
         (a.len() + b.len() <= MAX_SYMBOL_BYTES).then(|| Types::symbol(&(a + &b)))
     };
@@ -89,6 +102,53 @@ pub(super) fn symbol_call(fun: &Path, args: &[Type]) -> Option<Type> {
         }
         (Lang::SymbolCons, [c, s]) => joined(text(c, '\'')?, text(s, '"')?),
         (Lang::SymbolAppend, [a, b]) => joined(text(a, '"')?, text(b, '"')?),
+        (Lang::SymbolUpper, [s]) => joined(fc::symbol_case::upper(&text(s, '"')?), String::new()),
+        (Lang::SymbolLower, [s]) => joined(fc::symbol_case::lower(&text(s, '"')?), String::new()),
+        (Lang::SymbolCodePoint, [c]) => {
+            let c = text(c, '\'')?.chars().next()?;
+            Some(constant(&BigInt::from(u32::from(c))))
+        }
+        (Lang::SymbolSlice, [start, end, s]) => {
+            let s = text(s, '"')?;
+            // the UTF-16 position each scalar starts at, and the end
+            let mut starts = vec![0_usize];
+            for c in s.chars() {
+                starts.push(starts[starts.len() - 1] + c.len_utf16());
+            }
+            let units = starts[starts.len() - 1];
+            let clamp = |t: &Type| {
+                let n = number(t)?;
+                Some(if n > BigInt::from(units) {
+                    units
+                } else {
+                    usize::try_from(n).ok()?
+                })
+            };
+            let (start, end) = (clamp(start)?, clamp(end)?);
+            if start >= end {
+                return Some(Types::symbol(""));
+            }
+            let from = starts.iter().position(|&u| u == start)?;
+            let to = starts.iter().position(|&u| u == end)?;
+            Some(Types::symbol(
+                &s.chars().skip(from).take(to - from).collect::<String>(),
+            ))
+        }
+        (Lang::SymbolSplit, [separator, s]) => {
+            let (separator, s) = (text(separator, '"')?, text(s, '"')?);
+            let parts: Vec<String> = if separator.is_empty() {
+                if s.chars().any(|c| c.len_utf16() == 2) {
+                    return None;
+                }
+                s.chars().map(String::from).collect()
+            } else {
+                s.split(separator.as_str()).map(str::to_owned).collect()
+            };
+            let item = |name: &str| Type::con(INDEX, name);
+            Some(parts.iter().rev().fold(item("Nil"), |tail, part| {
+                Type::app(Type::app(item("Cons"), Types::symbol(part)), tail)
+            }))
+        }
         _ => None,
     }
 }

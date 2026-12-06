@@ -1,0 +1,36 @@
+/// Day 12: where Santa stands in a row of trees. TypeScript counts with
+/// the length of a tuple and answers `never` when Santa is not there; the
+/// answer here is `Some` index or `None`.
+module Advent.Day12 exposing (..)
+
+import Row exposing (Some, None)
+import Advent.Lists exposing (IndexOf)
+
+/// A value labelled with where Santa is.
+type Found (at : Option Nat) = Found String
+
+found_text : Found at -> String
+let found_text f =
+  match f with
+  | Found text -> text
+
+type FindSanta : List Symbol -> Option Nat
+type let FindSanta = IndexOf "🎅🏼"
+
+test_0 : Found (FindSanta ["🎅🏼", "🎄", "🎄", "🎄"]) -> Found (Some 0)
+let test_0 f = f
+
+test_1 : Found (FindSanta ["🎄", "🎅🏼", "🎄", "🎄", "🎄", "🎄"]) -> Found (Some 1)
+let test_1 f = f
+
+test_2 : Found (FindSanta ["🎄", "🎄", "🎅🏼", "🎄"]) -> Found (Some 2)
+let test_2 f = f
+
+test_3 : Found (FindSanta ["🎄", "🎄", "🎄", "🎅🏼", "🎄"]) -> Found (Some 3)
+let test_3 f = f
+
+test_4 : Found (FindSanta ["🎄", "🎄", "🎄", "🎄"]) -> Found None
+let test_4 f = f
+
+summary : Unit -> String
+let summary () = found_text (test_1 (Found "day 12: Santa is the second in Forest1"))

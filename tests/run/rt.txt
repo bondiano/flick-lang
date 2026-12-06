@@ -73,6 +73,7 @@ codegen/fusion
 codegen/gadt
 codegen/gadt_rows
 codegen/type_literals
+codegen/symbol_strings
 codegen/waiting_fields
 codegen/computed_patch
 codegen/gadt_derive

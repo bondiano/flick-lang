@@ -6,6 +6,7 @@ use std::collections::HashMap;
 
 use super::classes::args_of;
 use super::lang::{self, Lang};
+use super::symbol_case;
 use super::ty::{Index, Row, Type};
 use super::type_let::Stop;
 use super::{Checker, Elem};
@@ -26,7 +27,14 @@ impl Checker<'_> {
         let args: Vec<&Type> = args.iter().collect();
         if matches!(
             op,
-            Lang::SymbolAppend | Lang::SymbolUncons | Lang::SymbolCons
+            Lang::SymbolAppend
+                | Lang::SymbolUncons
+                | Lang::SymbolCons
+                | Lang::SymbolUpper
+                | Lang::SymbolLower
+                | Lang::SymbolCodePoint
+                | Lang::SymbolSlice
+                | Lang::SymbolSplit
         ) {
             return symbol_function(op, &args, normalize);
         }
@@ -271,8 +279,102 @@ fn symbol_function(
             (Some(a), Some(b)) => joined(&a, &b, "Symbol.Append").map(Some),
             _ => Ok(None),
         },
+        (Lang::SymbolUpper | Lang::SymbolLower, [s]) => {
+            let Some(s) = symbol(normalize(s)?) else {
+                return Ok(None);
+            };
+            let cased = if op == Lang::SymbolUpper {
+                symbol_case::upper(&s)
+            } else {
+                symbol_case::lower(&s)
+            };
+            joined(&cased, "", &lang::item(op).label).map(Some)
+        }
+        (Lang::SymbolCodePoint, [c]) => match normalize(c)? {
+            Type::Index(c) => match *c {
+                Index::Char(c) => Ok(Some(Type::Index(Box::new(Index::Int(u32::from(c).into()))))),
+                _ => Ok(None),
+            },
+            _ => Ok(None),
+        },
+        (Lang::SymbolSlice, [start, end, s]) => {
+            let number = |t: Type| match t {
+                Type::Index(i) => match *i {
+                    Index::Int(n) => Some(n),
+                    _ => None,
+                },
+                _ => None,
+            };
+            let start = number(normalize(start)?);
+            let end = number(normalize(end)?);
+            let s = symbol(normalize(s)?);
+            let (Some(start), Some(end), Some(s)) = (start, end, s) else {
+                return Ok(None);
+            };
+            sliced(&s, start, end).map(|s| Some(Type::Symbol(s)))
+        }
+        (Lang::SymbolSplit, [separator, s]) => {
+            let (Some(separator), Some(s)) = (symbol(normalize(separator)?), symbol(normalize(s)?))
+            else {
+                return Ok(None);
+            };
+            split(&separator, &s).map(Some)
+        }
         _ => Ok(None),
     }
+}
+
+/// The UTF-16 code units of `s` from `start` up to `end`, as
+/// `String.slice` takes them with positions that are not negative: each
+/// position past the end is the end, and a start at or past the end gives
+/// `""`. A position inside the surrogate pair of a scalar above U+FFFF is
+/// outside the domain, since a symbol holds no lone surrogate.
+fn sliced(s: &str, start: i128, end: i128) -> Result<String, Stop> {
+    let units: i128 = s
+        .chars()
+        .map(|c| i128::try_from(c.len_utf16()).unwrap_or(1))
+        .sum();
+    let (start, end) = (start.clamp(0, units), end.clamp(0, units));
+    if start >= end {
+        return Ok(String::new());
+    }
+    let mut out = String::new();
+    let mut at = 0;
+    for c in s.chars() {
+        let width = i128::try_from(c.len_utf16()).unwrap_or(1);
+        let next = at + width;
+        let inside = |p: i128| at < p && p < next;
+        if inside(start) || inside(end) {
+            return Err(Stop::Domain(format!(
+                "`Symbol.Slice` cuts the surrogate pair of {c:?} at unit {}",
+                if inside(start) { start } else { end }
+            )));
+        }
+        if start <= at && next <= end {
+            out.push(c);
+        }
+        at = next;
+    }
+    Ok(out)
+}
+
+/// The parts of `s` between the separators, as `String.split`: the empty
+/// separator gives each UTF-16 code unit, so a scalar above U+FFFF is
+/// outside the domain.
+fn split(separator: &str, s: &str) -> Result<Type, Stop> {
+    let parts: Vec<String> = if separator.is_empty() {
+        if let Some(c) = s.chars().find(|c| c.len_utf16() > 1) {
+            return Err(Stop::Domain(format!(
+                "`Symbol.Split \"\"` cuts the surrogate pair of {c:?}"
+            )));
+        }
+        s.chars().map(String::from).collect()
+    } else {
+        s.split(separator).map(str::to_owned).collect()
+    };
+    Ok(Type::Index(Box::new(Index::List(
+        parts.into_iter().map(Type::Symbol).collect(),
+    ))))
 }
 
 /// `a` then `b`, within the size a computed symbol may reach.

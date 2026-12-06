@@ -1,0 +1,145 @@
+/// The rules both board games share, at the type level: a board is a list of
+/// rows from the top, each cell a chip or `"  "`. A move places the chip
+/// whose turn it is, and a game is won by `n` chips in a row, a column or
+/// either diagonal. Tic-tac-toe is `Step 3 PlaceAt`, Connect Four
+/// `Step 4 DropAt`.
+module Advent.Game exposing (
+  Phase(..),
+  Game,
+  Position(..),
+  position_text,
+  Empty,
+  Nth,
+  Put,
+  Windows,
+  Segments,
+  Wins,
+  Full,
+  Step,
+  Play,
+)
+
+import Row exposing (Truth(..), Some, None)
+
+/// Whose turn it is, or how the game ended.
+kind Phase = Turn Symbol | Won Symbol | Draw
+
+/// A board, rows from the top, and its phase.
+kind Game = Game (List (List Symbol)) Phase
+
+/// A value labelled with a game.
+type Position (g : Game) = Position String
+
+position_text : Position g -> String
+let position_text p =
+  match p with
+  | Position text -> text
+
+/// An empty cell.
+type Empty : Symbol
+type let Empty = "  "
+
+/// The item at index `i`, if the list is that long.
+type Nth : forall k. Nat -> List k -> Option k
+type let Nth i xs =
+  match List.Drop i xs with
+  | [] -> None
+  | [x, ..._] -> Some x
+
+/// `chip` in the empty cell at row `r` and column `c`, or none when the cell
+/// is taken or off the board.
+type Put : Symbol -> Nat -> Nat -> List (List Symbol) -> Option (List (List Symbol))
+type let Put chip r c board =
+  match Nth r board with
+  | None -> None
+  | Some row ->
+    if Nth c row == Some Empty then
+      Some
+        (List.MapIndexed
+          (fun i -> fun cells ->
+            if i == r then
+              List.MapIndexed (fun j -> fun cell -> if j == c then chip else cell) cells
+            else
+              cells)
+          board)
+    else
+      None
+
+/// The first `n` items.
+type Take : forall k. Nat -> List k -> List k
+type let rec Take n xs =
+  match n with
+  | 0 -> []
+  | Succ m ->
+    match xs with
+    | [] -> []
+    | [x, ...rest] -> Cons x (Take m rest)
+
+/// Every run of `n` items in a row.
+type Windows : forall k. Nat -> List k -> List (List k)
+type let rec Windows n xs =
+  match xs with
+  | [] -> []
+  | [_, ...rest] -> if List.Length xs < n then [] else Cons (Take n xs) (Windows n rest)
+
+/// The diagonals of `n` cells that go down to the right: in each run of
+/// `n` rows, row `i` moved `i` cells to the left lines them up as columns.
+type Diagonals : Nat -> List (List Symbol) -> List (List Symbol)
+type let Diagonals n board =
+  List.FlatMap
+    (fun rows -> List.Transpose (List.MapIndexed (fun i -> fun row -> List.Drop i row) rows))
+    (Windows n board)
+
+/// Every line of `n` cells a game can be won on: in rows, in columns, and
+/// on the diagonals both ways, the second as the first of the mirrored
+/// board.
+type Segments : Nat -> List (List Symbol) -> List (List Symbol)
+type let Segments n board =
+  List.Concat
+    [
+      List.FlatMap (Windows n) board,
+      List.FlatMap (Windows n) (List.Transpose board),
+      Diagonals n board,
+      Diagonals n (List.Map List.Reverse board),
+    ]
+
+/// Whether `chip` holds a line of `n` cells.
+type Wins : Nat -> Symbol -> List (List Symbol) -> Truth
+type let Wins n chip board = List.Any (List.All (fun cell -> cell == chip)) (Segments n board)
+
+/// Whether no cell is empty.
+type Full : List (List Symbol) -> Truth
+type let Full board = List.All (fun row -> Row.Not (List.Contains Empty row)) board
+
+/// The chip that plays after `chip`.
+type Other : Symbol -> Symbol
+type let Other chip =
+  if chip == "❌" then "⭕" else if chip == "⭕" then "❌" else if chip == "🟡" then "🔴" else "🟡"
+
+/// One move. `place` puts the chip whose turn it is on the board, or gives
+/// none for a move the board does not allow, and `n` in a line wins. A
+/// move that is not allowed, or one after the game ended, leaves the game
+/// as it was. A last move that fills the board and makes a line wins.
+type Step :
+  forall m.
+  Nat -> (Symbol -> m -> List (List Symbol) -> Option (List (List Symbol))) -> Game -> m -> Game
+type let Step n place game move =
+  match game with
+  | Game board (Turn chip) ->
+    match place chip move board with
+    | None -> game
+    | Some next ->
+      Game
+        next
+        (if Wins n chip next then Won chip else if Full next then Draw else Turn (Other chip))
+  | _ -> game
+
+/// The moves in order, from `game`.
+type Play :
+  forall m.
+  Nat ->
+  (Symbol -> m -> List (List Symbol) -> Option (List (List Symbol))) ->
+  List m ->
+  Game ->
+  Game
+type let Play n place moves game = List.FoldLeft (Step n place) game moves
