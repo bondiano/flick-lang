@@ -1,0 +1,38 @@
+/// Day 19: Santa's toys rebuilt from counts. Count `i` gives that many of
+/// the `i`-th toy of the cycle skateboard, bike, scooter, surfboard, which
+/// starts again after the fourth. A count of 0 skips its toy, and the next
+/// count is for the next toy of the cycle.
+module Advent.Day19 exposing (..)
+
+import Advent.Labels exposing (Symbols(..), symbols_text)
+
+/// The toys, in the order they come back.
+type Cycle : List Symbol
+type let Cycle = ["🛹", "🚲", "🛴", "🏄"]
+
+type Rebuild : List Nat -> List Symbol
+type let Rebuild counts =
+  List.Concat
+    (List.ZipWith List.Repeat counts (List.Concat (List.Repeat (List.Length counts) Cycle)))
+
+test_0 :
+  Symbols (Rebuild [2, 1, 3, 3, 1, 1, 2]) ->
+  Symbols ["🛹", "🛹", "🚲", "🛴", "🛴", "🛴", "🏄", "🏄", "🏄", "🛹", "🚲", "🛴", "🛴"]
+let test_0 s = s
+
+test_1 :
+  Symbols (Rebuild [3, 3, 2, 1, 2, 1, 2]) ->
+  Symbols ["🛹", "🛹", "🛹", "🚲", "🚲", "🚲", "🛴", "🛴", "🏄", "🛹", "🛹", "🚲", "🛴", "🛴"]
+let test_1 s = s
+
+test_2 :
+  Symbols (Rebuild [2, 3, 3, 5, 1, 1, 2]) ->
+  Symbols ["🛹", "🛹", "🚲", "🚲", "🚲", "🛴", "🛴", "🛴", "🏄", "🏄", "🏄", "🏄", "🏄", "🛹", "🚲", "🛴", "🛴"]
+let test_2 s = s
+
+// a count of 0 skips its toy: one skateboard, no bike, one scooter
+zero_count : Symbols (Rebuild [1, 0, 1]) -> Symbols ["🛹", "🛴"]
+let zero_count s = s
+
+summary : Unit -> String
+let summary () = symbols_text (test_0 (Symbols "day 19: 13 toys from [2, 1, 3, 3, 1, 1, 2]"))

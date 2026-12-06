@@ -1,0 +1,136 @@
+/// Day 18: how many of a toy are in Santa's sack. TypeScript counts with
+/// the length of a tuple; here the toys equal to the one asked for are
+/// counted.
+module Advent.Day18 exposing (..)
+
+import Row exposing (Truth(..))
+
+/// A value labelled with a count.
+type Counted (n : Nat) = Counted String
+
+counted_text : Counted n -> String
+let counted_text c =
+  match c with
+  | Counted text -> text
+
+type Count : List Symbol -> Symbol -> Nat
+type let Count sack toy = List.Length (List.Filter (fun item -> item == toy) sack)
+
+/// The puzzle's sack, its 90 toys in order.
+type ToySack : List Symbol
+type let ToySack = [
+  "🎸",
+  "🎧",
+  "👟",
+  "👟",
+  "💻",
+  "🪀",
+  "🧩",
+  "🎮",
+  "🎨",
+  "🕹️",
+  "📱",
+  "🧩",
+  "🧸",
+  "🎧",
+  "👟",
+  "🚲",
+  "📚",
+  "⌚",
+  "🎨",
+  "👟",
+  "🎸",
+  "🧸",
+  "👟",
+  "🎸",
+  "📱",
+  "🎧",
+  "🎮",
+  "🎒",
+  "📱",
+  "🧩",
+  "🧩",
+  "🚲",
+  "🕹️",
+  "🧵",
+  "📱",
+  "🕹️",
+  "🕰️",
+  "🧢",
+  "🕹️",
+  "👟",
+  "🧸",
+  "📚",
+  "🧁",
+  "🧩",
+  "🎸",
+  "🎮",
+  "🧁",
+  "📚",
+  "💻",
+  "⌚",
+  "🛹",
+  "🧁",
+  "🧣",
+  "🪁",
+  "🎸",
+  "🧸",
+  "🧸",
+  "🧸",
+  "🧩",
+  "🪁",
+  "🏎️",
+  "🏎️",
+  "🧁",
+  "📚",
+  "🧸",
+  "🕶️",
+  "💻",
+  "⌚",
+  "⌚",
+  "🕶️",
+  "🎧",
+  "🎧",
+  "🎧",
+  "💻",
+  "👟",
+  "🎸",
+  "💻",
+  "🪐",
+  "📚",
+  "🎨",
+  "📱",
+  "🎧",
+  "📱",
+  "🎸",
+  "🏎️",
+  "👟",
+  "🚲",
+  "📱",
+  "🚲",
+  "🎸",
+]
+
+test_0 : Counted (Count ToySack "👟") -> Counted 8
+let test_0 c = c
+
+test_1 : Counted (Count ToySack "🧦") -> Counted 0
+let test_1 c = c
+
+test_2 : Counted (Count ToySack "🧩") -> Counted 6
+let test_2 c = c
+
+test_3 : Counted (Count ToySack "🛹") -> Counted 1
+let test_3 c = c
+
+test_4 : Counted (Count ToySack "🏎️") -> Counted 3
+let test_4 c = c
+
+test_5 : Counted (Count ToySack "📚") -> Counted 5
+let test_5 c = c
+
+sack_size : Counted (List.Length ToySack) -> Counted 90
+let sack_size c = c
+
+summary : Unit -> String
+let summary () = counted_text (test_0 (Counted "day 18: 8 shoes and no socks in the sack"))
