@@ -14,7 +14,7 @@ use flick_model::decls::Decls;
 use flick_model::run;
 use flick_model::syntax::{Name, Path, Term};
 use flick_model::translate;
-use flick_model::type_let::{reduce, substitute};
+use flick_model::type_let::{Fun, reduce, substitute};
 use flick_model::types::{Kind, Scheme, Stage, Type, Var};
 
 fn fixture(name: &str) -> PathBuf {
@@ -58,10 +58,32 @@ fn the_type_level_fixtures_check_in_the_model() {
         "type_literals.fl",
         "type_services.fl",
         "type_rec.fl",
+        "row_functions.fl",
+        "type_safety.fl",
+        "index_data.fl",
+        "vec_replicate.fl",
     ] {
         let modules = run::compile(&fixture(name)).expect("flick-core accepts the fixture");
         let errors = run::check(&modules, &run::program(&modules));
         assert!(errors.is_empty(), "{name}: {errors:#?}");
+    }
+    let eval_modules =
+        run::compile(&fixture("type_eval.fl")).expect("flick-core accepts type_eval.fl");
+    let eval_decls = run::decls(&eval_modules);
+    for name in [
+        "Compose",
+        "Apply",
+        "Map",
+        "Free",
+        "Renamed",
+        "Twice",
+        "NegateAll",
+    ] {
+        let path = Path::new("App.TypeEval", name);
+        assert!(
+            eval_decls.type_lets.contains_key(&path),
+            "no model body of higher-order `{name}`"
+        );
     }
     let decls = types_decls();
     for name in ["ElemOrSelf", "F", "Always", "Not"] {
@@ -113,7 +135,7 @@ fn param(decls: &Decls, name: &str) -> Type {
 }
 
 fn call(module: &str, fun: &str, args: &[Type]) -> Type {
-    Type::Stuck(Path::new(module, fun), Rc::from(args))
+    Type::Stuck(Fun::Named(Path::new(module, fun)), Rc::from(args))
 }
 
 fn var(name: &str) -> Type {
@@ -235,130 +257,47 @@ fn a_call_is_never_taken_apart() {
 }
 
 #[test]
-fn a_type_level_form_the_model_lacks_is_a_translation_gap() {
+fn closures_thunks_and_malformed_patterns_translate_with_exact_boundaries() {
+    // A valid thunk translates into `Type::Stuck(Fun::Thunk(..), ..)` and checks.
     let thunk = fc::Type::Index(Box::new(fc::Index::Apply {
         fun: fc::Fun::Thunk {
-            term: Arc::new(fc::Term::Var(0)),
+            term: Arc::new(fc::Term::Lit(fc::Lit::Int(7))),
             env: Vec::new().into(),
         },
         args: Vec::new(),
     }));
     let t = translate::types::scheme(&thunk).body;
-    let scheme = Scheme::new(Vec::new(), Type::fun(t.clone(), Stage::Pure, t));
-    let identity = Term::lam("x", Term::Var("x".into()));
+    assert!(matches!(t, Type::Stuck(Fun::Thunk(..), _)), "{t:?}");
     let decls = Decls::default();
+    assert_eq!(reduce(&decls, &t), Type::con("$index", "7"));
+
+    // A malformed `Ctor::Let` pattern inside a thunk remains a translation gap.
+    let malformed = fc::Type::Index(Box::new(fc::Index::Apply {
+        fun: fc::Fun::Thunk {
+            term: Arc::new(fc::Term::Match(
+                Arc::new(fc::Term::Var(0)),
+                vec![(
+                    fc::Pat::Con(
+                        fc::Ctor::Let {
+                            module: "App".into(),
+                            name: "Not".into(),
+                        },
+                        Vec::new(),
+                    ),
+                    fc::Term::Var(0),
+                )],
+            )),
+            env: Vec::new().into(),
+        },
+        args: Vec::new(),
+    }));
+    let gap_ty = translate::types::scheme(&malformed).body;
+    let scheme = Scheme::new(Vec::new(), Type::fun(gap_ty.clone(), Stage::Pure, gap_ty));
+    let identity = Term::lam("x", Term::Var("x".into()));
     let error = Checker::new(&decls)
         .check_top(&identity, &scheme)
-        .expect_err("a thunk has no form in the model");
+        .expect_err("a malformed pattern has no form in the model");
     assert_eq!(error.rule, "Translation", "{error}");
-}
-
-/// Calls of numbers and symbols, which flick-core reduces where they are
-/// written and the model reduces on its own.
-const LITERALS: &str = r#"module App.Literals exposing (Nats(..), Ints(..), Text(..), Split(..), Verdict(..), Truth(..), digit, split, rebuilt, turned, wide, previous)
-
-import Row exposing (Some, None)
-
-kind Truth = Yes | No
-
-type Nats (n : Nat) = Nats
-
-type Ints (n : Int) = Ints
-
-type Text (s : Symbol) = Text
-
-type Split (o : Option (Char, Symbol)) = Split
-
-type Verdict (v : Truth) = Verdict
-
-type Digit : Nat -> Nat -> Nat
-type let Digit acc d = 10 * acc + d
-
-type Head : Symbol -> Option (Char, Symbol)
-type let Head s = Symbol.Uncons s
-
-type Rebuild : Symbol -> Symbol
-type let Rebuild s =
-  match Symbol.Uncons s with
-  | None -> ""
-  | Some (c, rest) -> Symbol.Cons c rest
-
-type Turn : Int -> Int
-type let Turn n = (n + 1) % 4
-
-type Same : Char -> Char -> Truth
-type let Same a b = a == b
-
-type Pred : Nat -> Nat
-type let Pred n =
-  match n with
-  | 0 -> 0
-  | Succ m -> m
-
-type Down : Nat -> Nat
-type let Down n = n - 1
-
-digit : Nats (Digit 1844674407370955161 6) -> Unit
-let digit _ = ()
-
-split : Split (Head "🙂ё") -> Unit
-let split _ = ()
-
-rebuilt : Text (Rebuild "e\u{301}\n") -> Unit
-let rebuilt _ = ()
-
-turned : Ints (Turn (-6)) -> Unit
-let turned _ = ()
-
-wide : Verdict (Same '１' '1') -> Unit
-let wide _ = ()
-
-previous : Nats (Pred 18446744073709551616) -> Unit
-let previous _ = ()
-"#;
-
-#[test]
-fn the_model_computes_numbers_and_symbols_as_flick_core_does() {
-    let number = |n: i128| Type::con("$index", &n.to_string());
-    let module = "App.Literals";
-    let modules = run::compile_source(LITERALS).expect("flick-core accepts the source");
-    let decls = run::decls(&modules);
-    let arg = |name: &str| match &decls.values[&Path::new(module, name)].body {
-        Type::Fun(p, _, _) => match &**p {
-            Type::App(_, index) => (**index).clone(),
-            other => panic!("`{name}` takes no index: {other}"),
-        },
-        other => panic!("`{name}` is no function: {other}"),
-    };
-    let symbol = |s: &str| Type::con("$index", &format!("{s:?}"));
-    let char = |c: char| Type::con("$index", &format!("{c:?}"));
-    let cases = [
-        (
-            "digit",
-            "Digit",
-            vec![number(1_844_674_407_370_955_161), number(6)],
-        ),
-        ("split", "Head", vec![symbol("🙂ё")]),
-        ("rebuilt", "Rebuild", vec![symbol("e\u{301}\n")]),
-        ("turned", "Turn", vec![number(-6)]),
-        ("wide", "Same", vec![char('１'), char('1')]),
-        ("previous", "Pred", vec![number(18_446_744_073_709_551_616)]),
-    ];
-    for (computed, fun, args) in cases {
-        let reduced = reduce(&decls, &call(module, fun, &args));
-        assert_eq!(reduced, arg(computed), "`{fun}` in the model");
-    }
-    assert_eq!(arg("digit"), number(18_446_744_073_709_551_616));
-    assert_eq!(arg("turned"), number(3));
-    // outside the domain, or past 128 bits, the call gives nothing and waits
-    let max = number(i128::MAX);
-    for (fun, args) in [
-        ("Down", vec![number(0)]),
-        ("Digit", vec![max.clone(), number(0)]),
-    ] {
-        let waits = call(module, fun, &args);
-        assert_eq!(reduce(&decls, &waits), waits, "`{fun}` waits");
-    }
 }
 
 /// Service rows computed by `type let`s: a union and a mask, reduced by

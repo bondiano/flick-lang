@@ -307,7 +307,8 @@ fn visit(t: &Type, f: &mut dyn FnMut(&Type) -> bool) -> bool {
             visit(a, f)
         }
         Type::Record(r) => r.fields.values().all(|t| visit(t, f)),
-        Type::Tuple(ts) | Type::Dict(_, ts) | Type::Stuck(_, ts) => ts.iter().all(|t| visit(t, f)),
+        Type::Tuple(ts) | Type::Dict(_, ts) => ts.iter().all(|t| visit(t, f)),
+        Type::Stuck(fun, ts) => fun.env().iter().chain(ts.iter()).all(|t| visit(t, f)),
         Type::Forall(s) => visit(&s.body, f),
         _ => true,
     }

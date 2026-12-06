@@ -1,32 +1,31 @@
-//! Type-level data and calls of flick-core in the model. A number, a
-//! character or a symbol is a rigid constant of its own; a list is built by
-//! the rigid `Cons` and `Nil`, and `Succ n` of an `n` that is not a number
-//! yet is an application of the rigid `Succ`: flick-core folds `Cons` onto
-//! a list into the list and `Succ` of a number into the number, so each
-//! value has one form here too. An application of a `type let` is
-//! `Type::Stuck`, which the checker reduces with the model's body of it
-//! once it has all its arguments; one of a built-in operation on records
-//! stays `Stuck`, equal only to itself. A closure or a thunk has no form in
-//! the model: it is a constant of [`GAP`], which the checker reports as a
-//! translation gap wherever it compares one.
+//! Type-level data and higher-order calls of `flick-core` in the model.
+//!
+//! Numbers, characters, and symbols become rigid constants in `$index`; lists
+//! become spines of rigid `Cons` and `Nil`; and `Succ n` on an unknown `n`
+//! becomes an application of rigid `Succ`. Applications of `type let`s,
+//! built-in constructors and row/symbol primitives (at any arity), closures,
+//! and suspended thunks translate into `Type::Stuck(type_let::Fun, args)`.
+
+use std::rc::Rc;
 
 use flick_core::types as fc;
 
 use super::Types;
 use crate::syntax::Path;
+use crate::type_let::{self, Fun};
 use crate::types::Type;
 
-/// The module of the constructors and constants of index data.
+/// Module of rigid index-data constructors and literal constants.
 pub const INDEX: &str = "$index";
-/// The module of a type-level value the model has no form for.
+/// Module of a type-level construct with no valid model form.
 pub const GAP: &str = "$gap";
 
-/// The index `n`.
+/// The index constant `n`.
 pub fn number(n: i128) -> Type {
     Type::con(INDEX, &n.to_string())
 }
 
-/// The number an index constant stands for.
+/// The integer an index constant stands for.
 pub fn number_of(t: &Type) -> Option<i128> {
     match t {
         Type::Con(p) if &*p.module == INDEX => p.name.parse().ok(),
@@ -50,42 +49,37 @@ impl Types<'_> {
             }
             fc::Index::Cons(head, tail) => cons(self.ty(head), self.ty(tail)),
             fc::Index::Succ(n) => Type::app(rigid("Succ"), self.ty(n)),
-            fc::Index::Apply {
-                fun: fc::Fun::Let { module, name },
-                args,
-            } => {
-                let path = Path::new(module, name);
-                // a partial application waits for its other arguments
-                match self.lets.and_then(|lets| lets.get(&path)) {
-                    Some(_) => Type::Stuck(path, args.iter().map(|a| self.ty(a)).collect()),
-                    None => gap(&format!("a call of `{name}`, whose parameters are unknown")),
-                }
+            fc::Index::Apply { fun, args } => {
+                let args: Rc<[Type]> = args.iter().map(|a| self.ty(a)).collect();
+                let callee = match fun {
+                    fc::Fun::Let { module, name } => Fun::Named(Path::new(module, name)),
+                    fc::Fun::Builtin(b) => Fun::Builtin(*b),
+                    fc::Fun::Closure { lam, env } => {
+                        let Some(lam) = type_let::lam(self, &lam.pat, &lam.body) else {
+                            return gap("a malformed type-level `fun`");
+                        };
+                        let env = env.iter().map(|t| self.ty(t)).collect();
+                        Fun::Closure(Rc::new(lam), env)
+                    }
+                    fc::Fun::Thunk { term, env } => {
+                        let Some(expr) = type_let::expr(self, term) else {
+                            return gap("a malformed type-level thunk");
+                        };
+                        let env = env.iter().map(|t| self.ty(t)).collect();
+                        Fun::Thunk(Rc::new(expr), env)
+                    }
+                };
+                Type::Stuck(callee, args)
             }
-            // an operation of the core library on records that waits is
-            // equal only to itself, as it is in flick-core
-            fc::Index::Apply {
-                fun: fc::Fun::Builtin(fc::Builtin::Row(op)),
-                args,
-            } if Some(args.len()) == fc::lang::primitive_arity(*op) => {
-                let item = fc::lang::item(*op);
-                let path = Path::new(&item.module, &item.name);
-                Type::Stuck(path, args.iter().map(|a| self.ty(a)).collect())
-            }
-            fc::Index::Apply { fun, .. } => gap(match fun {
-                fc::Fun::Closure { .. } => "a type-level `fun`",
-                fc::Fun::Thunk { .. } => "a type-level expression not computed yet",
-                fc::Fun::Builtin(_) => "a built-in type-level function before all its arguments",
-                fc::Fun::Let { .. } => unreachable!("a call of a `type let` is kept"),
-            }),
         }
     }
 
-    /// A type-level symbol, a constant like a number.
+    /// A type-level symbol, stored as a rigid constant like a number.
     pub(crate) fn symbol(s: &str) -> Type {
         Type::con(INDEX, &format!("{s:?}"))
     }
 
-    /// A type-level character, a constant like a number.
+    /// A type-level character, stored as a rigid constant like a number.
     pub(crate) fn char(c: char) -> Type {
         Type::con(INDEX, &format!("{c:?}"))
     }

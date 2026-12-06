@@ -3,6 +3,9 @@
 //! constructors of each type for `Exh`, services, classes and instances.
 //! Read from the declarations flick-core keeps with each IR module.
 
+#[path = "decls/kinds.rs"]
+mod kinds;
+
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use flick_core::iface::{Decl, Interface, Namespace};
@@ -10,8 +13,9 @@ use flick_core::types::{self as fc, Form, default_method};
 
 use crate::syntax::{Name, Path};
 use crate::translate::instance;
-use crate::translate::types::{Types, binders, kind};
+use crate::translate::types::{Types, binders};
 use crate::type_let;
+use crate::type_let::kinds::{IndexKind, KindDecl, PositivityError};
 use crate::types::{Fields, Kind, Scheme, Stage, Type, Var};
 use crate::variance::{self, Sign};
 
@@ -90,8 +94,18 @@ pub struct Decls {
     /// Each alias, with its parameters and representation: what an opaque
     /// one is inside its module, which schemes still name.
     pub opaque: HashMap<Path, (Vec<Name>, Type)>,
+    /// Transparent `type alias` declarations, expandable from any module.
+    pub transparent_aliases: HashMap<Path, (Vec<Name>, Type)>,
     /// The kinds of the parameters of each type constructor.
     pub params: HashMap<Path, Vec<Kind>>,
+    /// Full index kinds of type constructors, `kind` members, and `type let`s.
+    pub index_kinds: HashMap<Path, IndexKind>,
+    /// Admitted `kind` declarations that passed strict positivity.
+    pub kind_decls: HashMap<Path, KindDecl>,
+    /// Inferred parameter strict-positivity flags for each `kind`.
+    pub kind_strict_params: HashMap<Path, Vec<(Name, bool)>>,
+    /// Positivity violations recorded when adding `kind` declarations.
+    pub kind_positivity_errors: Vec<PositivityError>,
     /// The values a `foreign` declaration gives.
     pub foreign: HashSet<Path>,
     /// The types without constructors with hidden storage: an opaque ADT
@@ -107,6 +121,8 @@ pub struct Decls {
     pub local_schemes: HashMap<(Name, String, Name), Scheme>,
     /// How many parameters each `type let` takes.
     pub type_let_params: HashMap<Path, usize>,
+    /// `type let rec` declarations admitted by structural descent.
+    pub recursive_type_lets: HashSet<Path>,
     /// The body of each `type let` the model can reduce.
     pub type_lets: HashMap<Path, type_let::Body>,
 }
@@ -123,38 +139,6 @@ fn arity(s: &Scheme) -> usize {
 }
 
 impl Decls {
-    pub fn add_kinds(&mut self, interface: &Interface) {
-        let mut record = |module: &str, name: &str, def: &fc::TypeDef| {
-            let path = Path::new(module, name);
-            let mut params = Vec::new();
-            let mut k = &def.kind;
-            while let fc::Kind::Arrow(param, result) = k {
-                params.push(kind(param).unwrap_or(Kind::Type));
-                k = result;
-            }
-            if let Form::TypeLet { params, .. } = &def.form {
-                self.type_let_params.insert(path.clone(), params.len());
-            }
-            if !params.is_empty() {
-                self.params.insert(path, params);
-            }
-        };
-        for export in &interface.exports {
-            if export.entity.namespace == Namespace::Type
-                && let Some(def) = &export.definition
-            {
-                record(&export.entity.module, &export.entity.name, def);
-            }
-        }
-        for support in &interface.support_types {
-            record(
-                &support.entity.module,
-                &support.entity.name,
-                &support.definition,
-            );
-        }
-    }
-
     /// Compiler-private raw names share the source value's one scheme.
     /// Keeping aliases rather than copies also preserves transformations of
     /// the declaration inventory, such as qualifier erasure in model checks.
@@ -167,7 +151,6 @@ impl Decls {
     }
     pub fn add(&mut self, interface: &Interface) {
         self.add_kinds(interface);
-        let tr = Types::new(&self.params).with_lets(&self.type_let_params);
         for export in &interface.exports {
             let path = Path::new(&export.entity.module, &export.entity.name);
             match export.entity.namespace {
@@ -176,91 +159,112 @@ impl Decls {
                         self.foreign.insert(path.clone());
                     }
                     if let Some(t) = &export.scheme {
-                        self.values.insert(path, tr.scheme(t));
+                        let scheme = Types::new(&self.params)
+                            .with_lets(&self.type_let_params)
+                            .scheme(t);
+                        self.values.insert(path, scheme);
                     }
                 }
                 Namespace::Constructor => {
                     if let Some(t) = &export.scheme {
-                        self.constructors.insert(path, tr.scheme(t));
+                        let scheme = Types::new(&self.params)
+                            .with_lets(&self.type_let_params)
+                            .scheme(t);
+                        self.constructors.insert(path, scheme);
                     }
                 }
                 Namespace::Type => {
-                    let Some(def) = &export.definition else {
-                        continue;
-                    };
-                    match &def.form {
-                        Form::Adt { constructors, .. } => {
-                            let names = constructors
-                                .iter()
-                                .map(|c| (Name::from(c.as_str()), 0))
-                                .collect();
-                            self.variants.insert(path, names);
-                        }
-                        // the module's own view opens an opaque alias; a
-                        // transparent one is expanded in every scheme
-                        Form::Alias { params, body, .. } => {
-                            let vars = params.iter().map(|p| Name::from(p.as_str())).collect();
-                            self.opaque.insert(path, (vars, tr.ty(body)));
-                        }
-                        Form::Nominal { hidden: true, .. } => {
-                            self.hidden.insert(path);
-                        }
-                        Form::Error => {
-                            self.variants
-                                .insert(path.clone(), vec![(path.name.clone(), 0)]);
-                            self.errors.insert(path);
-                        }
-                        Form::Service {
-                            operations, params, ..
-                        } => {
-                            let ops = operations
-                                .iter()
-                                .map(|o| (Name::from(o.name.as_str()), tr.scheme(&o.ty)))
-                                .collect();
-                            self.service_params.insert(path.clone(), params.len());
-                            self.services.insert(path, ops);
-                        }
-                        Form::Class {
-                            params,
-                            supers,
-                            methods,
-                            default_sigs,
-                            ..
-                        } => {
-                            for (m, t) in default_sigs {
-                                let default =
-                                    Path::new(&path.module, &default_method(&path.name, m));
-                                self.values.insert(default, tr.scheme(t));
-                            }
-                            let class = Class {
-                                params: params.iter().map(|p| Name::from(p.as_str())).collect(),
-                                supers: supers.iter().map(|c| tr.constraint(c)).collect(),
-                                methods: methods.iter().map(|m| Name::from(m.as_str())).collect(),
-                            };
-                            self.classes.insert(path, class);
-                        }
-                        Form::ModuleContract { requirements } => {
-                            self.module_contracts
-                                .insert(path, tr.module_contract(requirements));
-                        }
-                        Form::TypeLet {
-                            body: Some(body),
-                            recursive,
-                            ..
-                        } => {
-                            // a recursion the model cannot see end keeps its calls
-                            if let Some(body) = type_let::body(&tr, &self.type_let_params, body)
-                                && (!recursive || type_let::admits(&body, &path))
-                            {
-                                self.type_lets.insert(path, body);
-                            }
-                        }
-                        _ => {}
+                    if let Some(def) = &export.definition {
+                        self.add_type_export(path, &def.form);
                     }
                 }
             }
         }
+        self.add_kind_declarations(interface);
         self.add_support_instances_and_locals(interface);
+    }
+
+    fn add_type_export(&mut self, path: Path, form: &Form) {
+        let tr = Types::new(&self.params).with_lets(&self.type_let_params);
+        match form {
+            Form::Adt { constructors, .. } => {
+                let names = constructors
+                    .iter()
+                    .map(|c| (Name::from(c.as_str()), 0))
+                    .collect();
+                self.variants.insert(path, names);
+            }
+            // the module's own view opens an opaque alias; a
+            // transparent one is expanded in every scheme
+            Form::Alias {
+                params,
+                body,
+                opaque,
+            } => {
+                let vars: Vec<Name> = params.iter().map(|p| Name::from(p.as_str())).collect();
+                let body_ty = tr.ty(body);
+                if !opaque {
+                    self.transparent_aliases
+                        .insert(path.clone(), (vars.clone(), body_ty.clone()));
+                }
+                self.opaque.insert(path, (vars, body_ty));
+            }
+            Form::Nominal { hidden: true, .. } => {
+                self.hidden.insert(path);
+            }
+            Form::Error => {
+                self.variants
+                    .insert(path.clone(), vec![(path.name.clone(), 0)]);
+                self.errors.insert(path);
+            }
+            Form::Service {
+                operations, params, ..
+            } => {
+                let ops = operations
+                    .iter()
+                    .map(|o| (Name::from(o.name.as_str()), tr.scheme(&o.ty)))
+                    .collect();
+                self.service_params.insert(path.clone(), params.len());
+                self.services.insert(path, ops);
+            }
+            Form::Class {
+                params,
+                supers,
+                methods,
+                default_sigs,
+                ..
+            } => {
+                for (m, t) in default_sigs {
+                    let default = Path::new(&path.module, &default_method(&path.name, m));
+                    self.values.insert(default, tr.scheme(t));
+                }
+                let class = Class {
+                    params: params.iter().map(|p| Name::from(p.as_str())).collect(),
+                    supers: supers.iter().map(|c| tr.constraint(c)).collect(),
+                    methods: methods.iter().map(|m| Name::from(m.as_str())).collect(),
+                };
+                self.classes.insert(path, class);
+            }
+            Form::ModuleContract { requirements } => {
+                self.module_contracts
+                    .insert(path, tr.module_contract(requirements));
+            }
+            Form::TypeLet {
+                body: Some(body),
+                recursive,
+                ..
+            } => {
+                if let Some(body) = type_let::body(&tr, body)
+                    && (!recursive || type_let::admits(&body, &path))
+                {
+                    if *recursive {
+                        self.recursive_type_lets.insert(path.clone());
+                    }
+                    self.type_lets.insert(path, body);
+                }
+            }
+            _ => {}
+        }
     }
 
     fn add_support_instances_and_locals(&mut self, interface: &Interface) {

@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use flick_model::run;
 use flick_model::syntax::Path;
-use flick_model::type_let::reduce;
+use flick_model::type_let::{Fun, reduce};
 use flick_model::types::Type;
 
 const SOURCE: &str = r#"module App.Text exposing (Text(..), Nats(..), Parts(..), Position(..), upper, lower, capital, code, sliced, parts, units, trimmed, length, padded, found)
@@ -55,7 +55,7 @@ let found _ = ()
 "#;
 
 fn call(module: &str, fun: &str, args: Vec<Type>) -> Type {
-    Type::Stuck(Path::new(module, fun), Rc::from(args))
+    Type::Stuck(Fun::Named(Path::new(module, fun)), Rc::from(args))
 }
 
 fn symbol(s: &str) -> Type {

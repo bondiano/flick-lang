@@ -65,6 +65,44 @@ signature and golden certificates.
   divisor undefined. The checker and the reference model test the same
   laws on their own; these theorems do not prove either of them.
 
+- **Higher-order index reduction and checked conversion**
+  (`Formal/TypeIndex.lean`, `Formal/TypeIndex/{Syntax,Positivity,Kinding,Reduce,Cert,Examples,Replicate}.lean`,
+  [`type-level.md`](../docs/formal/type-level.md)): mechanizes the higher-order
+  static index calculus admitted by `type let` without modifying `Formal/TyBase.lean`
+  or `Formal/Rules.lean`. `Syntax.lean` proves parallel substitution composition
+  (`Term.subst_comp`), α-equivalence as binder-erased syntactic equality
+  (`eraseNames_alpha_eq`), and substitution stability of ordered apartness
+  (`apart_subst_stable`). `Positivity.lean` proves `Symbol.Uncons` measure decrease
+  (`symbolUncons_length_lt` via `Flick.TypeLiterals.uncons`), soundness of strict
+  positivity checking on `kind` groups (`checkKindDecls_sound`, rejecting direct
+  `bad_roll_rejected` and indirect `contra_bad_rejected`), and soundness of
+  structural-descent recursion admission including local `let` aliases
+  (`admitsRec_sound`). `Kinding.lean` and `Reduce.lean` prove matchability
+  subkinding (`arrow_sub_fun`, `not_fun_sub_arrow_type`, `subkind_iff`),
+  substitution and α-invariant kinding (`HasKind.subst`, `AlphaEquiv.preserves_kind`),
+  small-step kind preservation (`Step.preserves_kind`), call-by-need NbE and
+  neutral quotation into declarative conversion (`quoteNeutral_isNeutral`,
+  `evalTraced_quote_conv`, `normTraced_conv`), and fuel/α-determinism
+  (`normTraced_fuel_det`, `normTraced_alpha_det`). `Cert.lean` proves soundness
+  of independent conversion certificate replay (`checkConv_sound`), keeping
+  domain errors, budget exhaustion, invalid digests/traces, disproved closed
+  data and waiting neutrals distinct from `.proved`. `Examples.lean` and
+  `Replicate.lean` prove closed `Map Not [Yes, No] = [No, Yes]` (`map_not_yes_no`)
+  and `Add 1 2 = 3` (`add_one_two_eq_three`) by `rfl`, blocked `Map Id xs`
+  (`map_id_blocked`), inductive `Map Id xs = xs` (`map_id_law_conv`,
+  `map_id_law_eval`) and `Add n 0 = n` (`add_zero_right_conv`), counterexamples
+  for noninjective inversion (`noninjective_app_counterexample`), unselected
+  versus selected domain errors (`unselected_record_obligation_lazy`,
+  `domain_stop_not_reflexive`), and forged witnesses (`forged_witness_digest_rejected`,
+  `forged_witness_step_rejected`), and type `replicate : ∀ n a. SNat n ->P a ->P
+  Vec n a` in `Flick.Typ` (`replicateBody_typed`, `replicate_typed`,
+  `replicateRoots_typed`) with canonical `Nat` conversion onto `Vec`
+  (`vec_conv_of_cert`, `replicate_three_add_one_two_typed`). Pinned in
+  `Formal/Axioms/TypeIndex.lean` (`Formal/Axioms.lean`) under standard Lean
+  axioms only; covers closed `Row.{Labels,HasKey,Lookup,MapTypes}` and exact
+  `TypeLiterals`, excludes runtime value binders, $\Pi$, $\Sigma$ and dependent
+  erasure, and does not prove `flick-core`, interface loading or backends.
+
 - **Record spread** (`Formal/RecordSpread.lean`): finite field-map overlay
   selects the right input at every overlapping label, preserves field-map
   equivalence and unique labels, and associates by lookup. Its pointwise

@@ -81,8 +81,8 @@ impl Checker<'_> {
                     .map(|ty| self.import_trace_body(ty, metas))
                     .collect(),
             ),
-            Type::Stuck(path, types) => Type::Stuck(
-                path.clone(),
+            Type::Stuck(fun, types) => Type::Stuck(
+                fun.map_env(|ty| self.import_trace_body(ty, metas)),
                 types
                     .iter()
                     .map(|ty| self.import_trace_body(ty, metas))

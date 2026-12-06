@@ -173,8 +173,9 @@ impl Checker<'_> {
                 // constrains this atom just as it constrains an abstract field.
                 out.atoms.extend(f.tail.iter().cloned());
             }
-            // a call reaches what its arguments do, as data of them would
-            Type::Tuple(ts) | Type::Stuck(_, ts) => ts.iter().for_each(|t| go(t, out)),
+            // a call reaches what its captured environment and arguments do
+            Type::Tuple(ts) => ts.iter().for_each(|t| go(t, out)),
+            Type::Stuck(f, ts) => f.env().iter().chain(ts.iter()).for_each(|t| go(t, out)),
             Type::Forall(s) => self.reach_forall(s, out, bounded, position),
             Type::Captured(t, c) => {
                 if self.hidden(t, &mut Vec::new()) {
@@ -428,8 +429,11 @@ fn bounded_vars(t: &Type, vars: &[(Name, Kind)], out: &mut Vec<(Name, Caps)>) {
             go(a, out);
             go(b, out);
         }
-        Type::Tuple(ts) | Type::Dict(_, ts) | Type::Stuck(_, ts) => {
+        Type::Tuple(ts) | Type::Dict(_, ts) => {
             ts.iter().for_each(|t| go(t, out));
+        }
+        Type::Stuck(f, ts) => {
+            f.env().iter().chain(ts.iter()).for_each(|t| go(t, out));
         }
         Type::Record(Fields { fields, .. }) => fields.values().for_each(|t| go(t, out)),
         Type::Exists(_, _, b) | Type::OpenedExists(_, _, b) => go(b, out),

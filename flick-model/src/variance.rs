@@ -7,6 +7,7 @@ use std::collections::HashMap;
 
 use crate::decls::Decls;
 use crate::syntax::{Name, Path};
+use crate::type_let;
 use crate::types::{Caps, Kind, Row, Stage, Type, Var};
 
 /// `+`, `−`, `inv` or `bi` (unused).
@@ -106,7 +107,8 @@ pub(crate) fn occurs(a: &Name, t: &Type) -> bool {
                 .is_some_and(|v| matches!(v, Var::Named(n) if n == a))
                 || f.fields.values().any(|t| occurs(a, t))
         }
-        Type::Tuple(ts) | Type::Dict(_, ts) | Type::Stuck(_, ts) => ts.iter().any(|t| occurs(a, t)),
+        Type::Tuple(ts) | Type::Dict(_, ts) => ts.iter().any(|t| occurs(a, t)),
+        Type::Stuck(f, ts) => f.env().iter().chain(ts.iter()).any(|t| occurs(a, t)),
         Type::Caps(c) => in_caps(a, c),
         Type::Errors(r) | Type::Impl(r) | Type::Tag(r) | Type::Env(r) => in_row(a, r),
         Type::Forall(s) => !s.vars.iter().any(|(v, _)| v == a) && occurs(a, &s.body),
@@ -266,7 +268,8 @@ fn sign_of(d: &Decls, signs: &HashMap<Path, Vec<Sign>>, p: &Path) -> Vec<Sign> {
                 // else it builds fixes (A1)
                 Type::Var(Var::Named(v)) if !others.clone().any(|(_, o)| occurs(v, o)) => {
                     for f in &fields {
-                        walk(signs, v, f, true, false, u);
+                        let reduced = type_let::reduce(d, f);
+                        walk(signs, v, &reduced, true, false, u);
                     }
                 }
                 // a GADT constructor that fixes the argument to a type

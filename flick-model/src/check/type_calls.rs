@@ -1,43 +1,47 @@
-//! Calls of `type let`s in `≡`. A call is reduced before it is compared,
-//! and never taken apart: a function may give one answer for many
-//! arguments, so from `F a ≡ F b` nothing follows of `a` and `b`. A call
-//! that waits, against a type that is not the same call, is decided once
-//! the metas it waits for are solved, when the top-level definition is
-//! finished; one still open then is an error, as is one at once that waits
-//! only for rigid variables. A GADT branch learns nothing from such a call.
+//! Calls of `type let`s, closures, thunks, and primitives in `≡`.
+//!
+//! Calls are normalized before comparison and are never decomposed (from
+//! `F a ≡ F b` nothing follows of `a` and `b`). Domain stops (`Stop::Domain`)
+//! and budget/limit exhaustion (`Stop::Budget`, `Stop::Limit`) fail immediately
+//! prior to reflexivity (`Patch Int ≡ Patch Int` is rejected). A waiting
+//! `Row.*` or `Symbol.*` primitive call equals only itself and fails at once on
+//! any other comparison rather than deferring an obligation.
 
 use std::collections::BTreeSet;
 use std::mem;
 
+use flick_core::types as fc;
+
 use super::{Check, Checker, error};
 use crate::translate::types::index::{GAP, INDEX, number, number_of};
-use crate::type_let::Reducer;
+use crate::type_let::{Fun, Reducer, Stop, is_neutral};
 use crate::types::{Type, Var};
 
-/// The rule of a comparison with a call that cannot be decided.
+/// Rule label for undecided, domain-rejected, or exhausted type-level calls.
 const RULE: &str = "≡-Call";
 
 impl Checker<'_> {
-    /// `t` reduced at its head, if it is a call that runs.
+    /// `t` reduced at its head, if it is a call that advances within budget.
     pub(super) fn reduce_call(&self, t: &Type) -> Option<Type> {
         if !matches!(t, Type::Stuck(..)) {
             return None;
         }
         let unfolded = |x: &Type| self.unfolded(x);
         let reducer = Reducer::new(&self.decls.type_lets, &unfolded);
-        let next = reducer.head(t);
-        // past its budget a call stays as written, or following it would not end
-        (next != *t && !reducer.exhausted()).then_some(next)
+        match reducer.head(t) {
+            Ok(next) if next != *t => Some(next),
+            _ => None,
+        }
     }
 
-    /// `t` with its solved metas replaced and each call in it reduced.
-    fn normal(&self, t: &Type) -> Type {
+    /// `t` with solved metas replaced and every non-waiting call normalized.
+    fn try_normal(&self, t: &Type) -> Result<Type, Stop> {
         let unfolded = |x: &Type| self.unfolded(x);
         Reducer::new(&self.decls.type_lets, &unfolded).normal(&self.zonk(t))
     }
 
-    /// `τ ≡ τ'` of types followed at their heads, where one is a call, an
-    /// index `Succ n` or a form the model does not have; `None` otherwise.
+    /// `τ ≡ τ'` of head-followed types where at least one is a call, an index
+    /// `Succ n`, or a translation gap; `None` otherwise.
     pub(super) fn unify_calls(&mut self, a: &Type, b: &Type) -> Option<Check<()>> {
         for t in [a, b] {
             if let Type::Con(p) = t
@@ -49,7 +53,7 @@ impl Checker<'_> {
                 ));
             }
         }
-        // `Succ n ≡ k`: `Succ` builds the number after `n`
+        // `Succ n ≡ k`: `Succ` builds the number after `n`.
         for (x, y) in [(a, b), (b, a)] {
             if let Type::App(h, n) = x
                 && **h == Type::con(INDEX, "Succ")
@@ -61,23 +65,41 @@ impl Checker<'_> {
         if !matches!(a, Type::Stuck(..)) && !matches!(b, Type::Stuck(..)) {
             return None;
         }
-        // a meta is the call, unless the call waits for it
+        let x = match self.try_normal(a) {
+            Ok(x) => x,
+            Err(stop) => return Some(stop_error(&stop)),
+        };
+        let y = match self.try_normal(b) {
+            Ok(y) => y,
+            Err(stop) => return Some(stop_error(&stop)),
+        };
+        // A bare meta unifies with a well-formed waiting call unless occurs-check fails.
         let mut metas = BTreeSet::new();
-        for (x, y) in [(a, b), (b, a)] {
-            if let Type::Var(Var::Meta(m)) = x {
-                self.metas(y, &mut metas);
+        for (side, other) in [(&x, &y), (&y, &x)] {
+            if let Type::Var(Var::Meta(m)) = side {
+                self.metas(other, &mut metas);
                 if !metas.contains(m) {
                     return None;
                 }
             }
         }
-        let (x, y) = (self.normal(a), self.normal(b));
         if x == y || self.refining {
             return Some(Ok(()));
         }
-        // reduced in its parts, neither waits: the other rules compare them
+        // Neither side is a waiting `Stuck` at its head: delegate to ordinary unification.
         if !matches!(x, Type::Stuck(..)) && !matches!(y, Type::Stuck(..)) {
             return Some(self.unify(&x, &y));
+        }
+        // A waiting `Row.*` / `Symbol.*` primitive call equals only itself and
+        // fails at once against anything else rather than deferring.
+        if (is_waiting_row_call(&x) || is_waiting_row_call(&y))
+            && (is_neutral(&x) || is_neutral(&y))
+        {
+            return Some(self.mismatch(&x, &y));
+        }
+        // Unsaturated closures/builtins are values, not waiting neutral calls.
+        if !is_neutral(&x) && !is_neutral(&y) {
+            return Some(self.mismatch(&x, &y));
         }
         metas.clear();
         self.metas(&x, &mut metas);
@@ -89,8 +111,8 @@ impl Checker<'_> {
         Some(Ok(()))
     }
 
-    /// Decides the comparisons with calls that waited, as far as their
-    /// metas are solved now; one still open is an error.
+    /// Re-evaluates deferred call equalities as metas are solved; any remaining
+    /// undecided obligation fails.
     pub(super) fn settle_calls(&mut self) -> Check<()> {
         loop {
             let waiting = mem::take(&mut self.calls);
@@ -106,6 +128,22 @@ impl Checker<'_> {
                 return undecided(&self.zonk(a), &self.zonk(b));
             }
         }
+    }
+}
+
+fn is_waiting_row_call(t: &Type) -> bool {
+    matches!(t, Type::Stuck(Fun::Builtin(fc::Builtin::Row(_)), _)) && is_neutral(t)
+}
+
+fn stop_error(stop: &Stop) -> Check<()> {
+    match stop {
+        Stop::Domain(why) => error(RULE, format!("type-level call outside its domain: {why}")),
+        Stop::Budget => error(
+            RULE,
+            "type-level reduction exceeded its step or depth budget",
+        ),
+        Stop::Limit(why) => error(RULE, format!("type-level reduction exceeded limit: {why}")),
+        Stop::Stuck => error(RULE, "type-level call stayed waiting"),
     }
 }
 
