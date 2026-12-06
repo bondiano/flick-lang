@@ -188,6 +188,10 @@ selects: `If Yes Int (Patch Int)` is `Int`, while `Patch Int`, which is no
 record, is `FLICK-T096` where a branch selects it, at the call that knows
 the condition. Each branch is still kind-checked where it is written.
 
+The [type-level records example](https://github.com/bondiano/flick-lang/tree/main/examples/type-level-records) runs `PublicJobs` with its handler.
+That handler recovers `Missing` with `0`, keeps `Timeout`, and the
+example's tests cover all three paths.
+
 ## Empty rows: `none`
 
 `none` is the literal of the empty row: no services, or no expected errors

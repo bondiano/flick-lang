@@ -1,0 +1,46 @@
+/// A database row type computed from its columns. Each column says whether
+/// it may be SQL `NULL` with the public index `Sql.Nullability`, and
+/// `ReadField` turns a column into the type a read gives: the value, or an
+/// `Option` of it when it may be `NULL`.
+module Records.Sql exposing (..)
+
+import Sql
+
+/// What a read of a column of `t` gives.
+type ReadField : Sql.Nullability -> Type -> Type
+type let ReadField n t =
+  match n with
+  | Sql.NonNull -> t
+  | Sql.Nullable -> Option t
+
+/// What a read of a column gives, from the column's own declaration.
+type ReadColumn : Type -> Type
+type let ReadColumn column =
+  match column with
+  | Sql.Column t n _ -> ReadField n t
+  | other -> other
+
+/// The columns of the `people` table.
+type alias People = {
+  id : Sql.Column Int Sql.NonNull Sql.Generated
+  nickname : Sql.Column String Sql.Nullable Sql.Defaulted
+}
+
+/// A row read from `people`.
+type alias Person = Row.MapTypes ReadColumn People
+
+/// A value labelled with a list of types.
+type Types (ts : List Type) = Types String
+
+nullable :
+  Types (List.Map (ReadField Sql.Nullable) [Int, String]) -> Types [Option Int, Option String]
+let nullable t = t
+
+written : Person -> { id : Int; nickname : Option String }
+let written p = p
+
+ada : Person
+let ada = { id = 1; nickname = Some "Ada" }
+
+nobody : Person
+let nobody = { id = 2; nickname = None }

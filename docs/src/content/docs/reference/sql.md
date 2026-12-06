@@ -233,6 +233,11 @@ nullable operand. A result that may be `NULL` has type `Option t`, once:
 two left joins do not make `Option (Option t)`. With `join` a `not null`
 column stays plain.
 
+The index `Sql.Nullability` is public, so a `type let` can compute a row
+type from it. In the [type-level records example](https://github.com/bondiano/flick-lang/tree/main/examples/type-level-records), `ReadField Sql.Nullable
+Int` is `Option Int`. The columns `id` (`Sql.NonNull`) and `nickname`
+(`Sql.Nullable`) read as `{ id : Int; nickname : Option String }`.
+
 ## Phases
 
 `group_by`, `having` or an aggregate in `select` make the query grouped:

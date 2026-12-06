@@ -1,0 +1,49 @@
+// The negative cases of `examples/type-level-records`: a value of a
+// computed record type must have every field, and a task whose errors a
+// `type let` takes `Missing` out of must handle `Missing`
+module App.Records exposing (..)
+
+import Row exposing (Truth(..))
+
+type alias User = { id : Int; display : String; internal_token : String }
+
+type Public : Type -> Type
+type let Public user =
+  Row.RenameKeys
+    (Symbol.Append "api_")
+    (Row.FilterKeys (fun key -> Row.Not (key == "internal_token")) user)
+
+type Patch : Type -> Type
+type let Patch = Row.MapTypes Option
+
+// a patch has each field, `None` or not
+partial : Patch (Public User)
+let partial = { api_id = None }
+
+service Clock =
+  now : Unit ->{} Int
+
+type error Missing = Missing String
+
+type error Timeout = Timeout
+
+type WithoutMissing : ErrorRow -> ErrorRow
+type let WithoutMissing e = {; -Missing | e}
+
+type OnTaskErrors : (ErrorRow -> ErrorRow) -> Type -> Type
+type let OnTaskErrors change t =
+  match t with
+  | Eff r e a -> Eff r (change e) a
+  | other -> other
+
+type PublicJobs : Type -> Type
+type let PublicJobs = Row.MapTypes (OnTaskErrors WithoutMissing)
+
+type alias Jobs = { fetch : Eff {Clock} {; Missing, Timeout} Int; version : Int }
+
+// the identity keeps `Missing`, which the computed type has taken out
+public_jobs : Jobs -> PublicJobs Jobs
+let public_jobs jobs = jobs
+
+//~ FLICK-T003 @21:15-21:32 expected `{ api_display : Option String; api_id : Option Int }`, found `{ api_id : Option Int }`
+//~ FLICK-E002 @46:24-46:28 the expected type `Eff {Clock} {Timeout} Int` does not allow error `Missing`, which this needs
