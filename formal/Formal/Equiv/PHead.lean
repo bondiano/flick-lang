@@ -50,10 +50,9 @@ theorem phead_sim {r r' r₂ : Tm} (hh : PHead r r') (h : Sim W .top r r₂) (ha
       Sim W' .any r' r₂' := by
   cases hh with
   | @beta v b hv =>
-    rcases h.inv_beta (PHead.beta hv).not_value with ⟨f', v', rfl, h₁, h₂⟩ |
-      ⟨hB, -, b₀, rfl, -, hs⟩
+    rcases h.inv_beta (PHead.beta hv).not_value with ⟨f', v', rfl, h₁, h₂⟩ | ⟨hB, -, -, hs⟩
     case inr =>
-      -- a redex of a function of two parameters reduced on the left only: the right side waits
+      -- a redex reduced on the left only: the right side waits
       exact ⟨W, μ, r₂, r₂, RJ.refl _ _, .inr ⟨hB, rfl⟩, hs⟩
     obtain ⟨hvf', hv'⟩ := hav.vals
     obtain ⟨k, g, rfl, hk, hcase⟩ := h₁.inv_lam (fun _ _ => hvf'.notPend)
@@ -67,7 +66,7 @@ theorem phead_sim {r r' r₂ : Tm} (hh : PHead r r') (h : Sim W .top r r₂) (ha
     · -- the left expands a redex: it reduces its own redex later, the right side waits
       rw [eta_beta]
       exact ⟨W, μ, _, _, rj, .inr ⟨hB, rfl⟩,
-        .app (by decide) (.betaA hB hE ha₀ .lam (.lam hs hn)) h₂.lower⟩
+        .app (by decide) (.betaA hB hE ha₀ .lam (.lam hs hn) .lam) h₂.lower⟩
     · -- the right expands a redex: it steps into it and reduces it, then applies its λ
       have rj₁ := rj.trans (RJ.pureE (W := W) (μ := μ) (.beta hv') hB hE closed_beta)
       rw [eta_beta] at rj₁

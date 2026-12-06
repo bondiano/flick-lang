@@ -124,14 +124,16 @@ theorem Sim.rename {x : Pos} {a b : Tm} (h : Sim W x a b) :
   | globC hB hE hg hc hv hv' hn _ ih =>
     intro ξ; simp only [Tm.rename]
     exact .globC hB hE hg hc hv.rename hv' hn (by simpa [hc.rename] using ih ξ)
-  | betaA hB hE ha hv _ ih =>
+  | betaA hB hE ha hv _ hr ih =>
     intro ξ; simp only [Tm.rename]
     have h := ih ξ; rw [subst_inst_rename] at h
     exact .betaA hB hE (varVal_rename ha ξ) hv.rename h
-  | betaC hB hE ha hv hb hn _ ih =>
+      (by rw [← subst_inst_rename]; exact hr.rename)
+  | betaC hB hE ha hv hb hn _ hr ih =>
     intro ξ; simp only [Tm.rename]
     have h := ih ξ; rw [subst_inst_rename] at h
     exact .betaC hB hE (varVal_rename ha ξ) hv.rename (Tm.NoIns.rename _ hb) (Tm.NoIns.rename ξ hn) h
+      (by rw [← subst_inst_rename]; exact hr.rename)
   | @etaRA _ _ _ f _ _ hB hE ha hf hl _ hn ih =>
     subst hl; intro ξ; simp only [Tm.rename]
     have h := ih (liftR 1 ξ); rw [body_inst_rename] at h

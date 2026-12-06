@@ -62,13 +62,13 @@ theorem eta_glob_app {S : Sig} {g : Nat} {a : Tm} (ha : Value a) (hs : a.Src)
   have hA : ∀ {x : Pos}, Sim (World.empty root True True) x
       (.lam (.app (.app (.lam (.lam b)) ((a.inl g (.lam (.lam b))).rename (· + 1))) (.var 0)))
       (.app (.lam (.lam b)) (a.inl g (.lam (.lam b)))) :=
-    .betaC trivial trivial (.inr ha') .lam hsb.noIns hsa'.noIns
-      (.etaRA trivial trivial (.inr ha') rfl (by rw [hfr]) hbb hnb)
+    .betaC trivial trivial (.inr ha') .lam (show Tm.Src (.lam b) from hsb).noIns hsa'.noIns
+      (.etaRA trivial trivial (.inr ha') rfl (by rw [hfr]) hbb hnb) .lam
   have hC : ∀ {x : Pos}, Sim (World.empty root True True) x
       (.app (.lam (.lam b)) (a.inl g (.lam (.lam b))))
       (.lam (.app (.app (.lam (.lam b)) ((a.inl g (.lam (.lam b))).rename (· + 1))) (.var 0))) :=
     .betaA trivial trivial (.inr ha') .lam
-      (.etaRC trivial trivial (.inr ha') rfl (by rw [hfr]) hbb hsb.noIns hsa'.noIns)
+      (.etaRC trivial trivial (.inr ha') rfl (by rw [hfr]) hbb hsb.noIns hsa'.noIns) .lam
   have q₁ := p₁.inl s₁ hgb .lam
   have q₂ := p₂.inl s₂ hgb .lam
   have t₁ := Tm.Src.inl (g := g) hsV s₁

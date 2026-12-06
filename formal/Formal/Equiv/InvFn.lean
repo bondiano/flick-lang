@@ -62,7 +62,7 @@ theorem Sim.inv_lam {b : Tm} {r₂ : Tm} (h : Sim W .top (.lam b) r₂) (hng : W
 /-- **An application at `top`**, a value perhaps: an expansion, some times, of a congruent one. -/
 theorem Sim.inv_appV_gen {x : Pos} {t r₂ : Tm} (h : Sim W x t r₂) {f a : Tm} (ht : t = .app f a)
     (hx : x = .top ∨ (Value t ∧ ((∃ j, r₂ = .var j) ∨ Value r₂))) (hng : W.B → W.E → ¬ r₂.Pend)
-    (hnl : ∀ b, f ≠ .lam (.lam b) := by intro _ h; cases h) :
+    (hnl : ∀ b, f ≠ .lam b := by intro _ h; cases h) :
     ∃ k f' a', r₂ = etaN k (.app f' a') ∧ (0 < k → W.B ∧ W.E) ∧
       Sim W .top f f' ∧ Sim W .top a a' ∧ (((∃ j, r₂ = .var j) ∨ Value r₂) → Value (.app f' a')) := by
   induction h with
@@ -108,7 +108,7 @@ theorem Sim.inv_appV_gen {x : Pos} {t r₂ : Tm} (h : Sim W x t r₂) {f a : Tm}
 /-- **An application at `top`**: an expansion, some times, of a congruent one, which is a value when
 the right side is. -/
 theorem Sim.inv_appV {f a r₂ : Tm} (h : Sim W .top (.app f a) r₂) (hng : W.B → W.E → ¬ r₂.Pend)
-    (hnl : ∀ b, f ≠ .lam (.lam b) := by intro _ h; cases h) :
+    (hnl : ∀ b, f ≠ .lam b := by intro _ h; cases h) :
     ∃ k f' a', r₂ = etaN k (.app f' a') ∧ (0 < k → W.B ∧ W.E) ∧
       Sim W .top f f' ∧ Sim W .top a a' ∧ (Value r₂ → Value (.app f' a')) :=
   let ⟨k, f', a', h₁, h₂, h₃, h₄, h₅⟩ := h.inv_appV_gen rfl (.inl rfl) hng hnl

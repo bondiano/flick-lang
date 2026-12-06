@@ -9,7 +9,8 @@ dictionary is an instance without premises, a global whose body is the record `d
 (`RealRun.inst`). A projection of a record steps to its field (`PHead.proj`). Projecting on one
 side only is a pair of the simulation (`Sim.projA`, `Sim.projC`): a typed source program ends
 with the literals its copy with the projection replaced by the field ends with (`Tm.unproj`,
-`Typ.unproj`, `Ends.unproj`), and `eta` of the field, a value, relates the copies.
+`Typ.unproj`, `Ends.unproj`, for any replacement `Unproj` relates to the projection both ways),
+and `eta` of the field, a value, relates the copies.
 -/
 
 namespace Flick.Equiv
@@ -88,24 +89,24 @@ theorem _root_.Flick.Tm.Src.unproj (hw : w.Src) : ∀ {e : Tm}, e.Src → (e.unp
   induction e <;> intro h <;> simp only [Tm.unproj, Tm.Src] at h ⊢ <;> (try split) <;>
     simp_all [Tm.Src]
 
-theorem _root_.Flick.Tm.unguarded_unproj (hv : Value w) (A : Tm) :
+theorem _root_.Flick.Tm.unguarded_unproj (hu : w.unguarded = []) (A : Tm) :
     (A.unproj d l w).unguarded = A.unguarded := by
   induction A with
   | proj e l₀ =>
     simp only [Tm.unproj]
     split
-    · cases hv <;> rfl
+    · exact hu
     · rfl
   | _ => simp_all [Tm.unproj, Tm.unguarded]
 
-theorem _root_.Flick.Tm.armOf_unproj (hv : Value w) {o : Name} :
+theorem _root_.Flick.Tm.armOf_unproj (ha : ∀ o, w.armOf o = none) {o : Name} :
     ∀ {al : Tm}, ((al.unproj d l w).armOf o).isSome = (al.armOf o).isSome := by
   intro al
   induction al with
   | acons p b r _ ih =>
     simp only [Tm.unproj, Tm.armOf]
     split <;> simp_all
-  | _ => simp only [Tm.unproj, Tm.armOf] <;> (try split) <;> simp [Tm.armOf] <;> cases hv <;> rfl
+  | _ => simp only [Tm.unproj, Tm.armOf] <;> (try split) <;> simp [Tm.armOf, ha]
 
 end
 
@@ -142,15 +143,42 @@ theorem proj_typ {Ψ Θ Γ c r l w J} (hw : r.field l = some w) (hcw : w.Closed)
   | _ => cases he
 
 
-/-- **The copy of a typed source term with a projection of a dictionary replaced by its field is
-typed** as the term is (`proj_typ`). -/
-theorem _root_.Flick.Typ.unproj {c : Nat} {r w : Tm} {l : Label} (hw : r.field l = some w)
-    (hdh : ∀ x, ¬ (Tm.drec c r).Has x) (hwh : ∀ x, ¬ w.Has x) (hdc : (Tm.drec c r).Closed)
-    (hwc : w.Closed) (hv : Value w) {Ψ Θ Γ e J} (h : Typ S Ψ Θ Γ e J) :
-    e.Src → Typ S Ψ Θ Γ (e.unproj (.drec c r) l w) J := by
-  have noIns : ∀ {e : Tm}, e.NoIns → (e.unproj (.drec c r) l w).NoIns := fun h h' =>
+theorem _root_.Flick.Tm.Src.noHas : ∀ {e : Tm}, e.Src → ∀ s, ¬ e.Has s := by
+  intro e
+  induction e <;> intro h s <;> simp_all [Tm.Src, Tm.Has]
+
+theorem _root_.Flick.Value.unguarded {v : Tm} (hv : Value v) : v.unguarded = [] := by
+  cases hv <;> rfl
+
+theorem _root_.Flick.Value.armOf {v : Tm} (hv : Value v) (o : Name) : v.armOf o = none := by
+  cases hv <;> rfl
+
+/-- What replacing the projection `proj d l` by `w` in typed programs needs: closed source terms,
+`w` typed wherever the projection is and no arms, the two related both ways wherever a hole may
+stand. The field of a record (`eta_meth`), or the projection of the dictionary one step further
+(`Formal/Equiv/EtaInst.lean`). -/
+structure Unproj (S : Sig) (root : Roots) (d : Tm) (l : Label) (w : Tm) : Prop where
+  typ : ∀ {Ψ Θ Γ J}, Typ S Ψ Θ Γ (.proj d l) J → Typ S Ψ Θ Γ w J
+  unguarded : w.unguarded = []
+  armOf : ∀ o, w.armOf o = none
+  dSrc : d.Src
+  wSrc : w.Src
+  dClosed : d.Closed
+  wClosed : w.Closed
+  simA : ∀ {x : Pos}, x ≠ .park → Sim (World.empty root True True) x (.proj d l) w
+  simC : ∀ {x : Pos}, x ≠ .park → Sim (World.empty root True True) x w (.proj d l)
+
+/-- **The copy of a typed source term with a projection replaced by a term typed as it is** is
+typed as the term is. -/
+theorem _root_.Flick.Typ.unproj {root : Roots} {d w : Tm} {l : Label} (hU : Unproj S root d l w)
+    {Ψ Θ Γ e J} (h : Typ S Ψ Θ Γ e J) : e.Src → Typ S Ψ Θ Γ (e.unproj d l w) J := by
+  have hdh := hU.dSrc.noHas
+  have hwh := hU.wSrc.noHas
+  have hdc := hU.dClosed
+  have hwc := hU.wClosed
+  have noIns : ∀ {e : Tm}, e.NoIns → (e.unproj d l w).NoIns := fun h h' =>
     h ((Tm.has_unproj hdh hwh _ _).mp h')
-  have fits : ∀ {θ : Atom → Ty} {b : Tm}, Fits θ (b.unproj (.drec c r) l w) → Fits θ b := by
+  have fits : ∀ {θ : Atom → Ty} {b : Tm}, Fits θ (b.unproj d l w) → Fits θ b := by
     intro θ b; simp only [Fits, Tm.has_unproj hdh hwh]; exact id
   induction h with
   | conv _ he ih => intro hs; exact .conv (ih hs) he
@@ -171,12 +199,13 @@ theorem _root_.Flick.Typ.unproj {c : Nat} {r w : Tm} {l : Label} (hw : r.field l
   | proj h₁ hf hT ih =>
     intro hs; simp only [Tm.unproj]
     split
-    · rename_i he; obtain ⟨rfl, rfl⟩ := he; exact proj_typ hw hwc (.proj h₁ hf hT)
+    · rename_i he; obtain ⟨rfl, rfl⟩ := he; exact hU.typ (.proj h₁ hf hT)
     · exact .proj (ih hs) hf hT
   | update _ hf _ ih₁ ih₂ => intro hs; exact .update (ih₁ hs.1) hf (ih₂ hs.2)
   | match_ _ _ hc ih₁ ih₂ =>
     intro hs
-    exact .match_ (ih₁ hs.1) (ih₂ hs.2) (by rw [Tm.unguarded_unproj hv]; exact hc.map homo_unproj)
+    exact .match_ (ih₁ hs.1) (ih₂ hs.2)
+      (by rw [Tm.unguarded_unproj hU.unguarded]; exact hc.map homo_unproj)
   | anil => intro _; exact .anil
   | acons hp _ _ ih₁ ih₂ => intro hs; exact .acons hp (ih₁ hs.1) (ih₂ hs.2)
   | aref hK hU hn hfr hlc hpA _ _ ihA ihr =>
@@ -210,7 +239,7 @@ theorem _root_.Flick.Typ.unproj {c : Nat} {r w : Tm} {l : Label} (hw : r.field l
   | dproj h₁ hc hk hl hts hH hT ih =>
     intro hs; simp only [Tm.unproj]
     split
-    · rename_i he; obtain ⟨rfl, rfl⟩ := he; exact proj_typ hw hwc (.dproj h₁ hc hk hl hts hH hT)
+    · rename_i he; obtain ⟨rfl, rfl⟩ := he; exact hU.typ (.dproj h₁ hc hk hl hts hH hT)
     · exact .dproj (ih hs) hc hk hl hts hH hT
   | perform hus hop hT => intro _; exact .perform hus hop hT
   | hanil => intro _; exact .hanil
@@ -221,7 +250,7 @@ theorem _root_.Flick.Typ.unproj {c : Nat} {r w : Tm} {l : Label} (hw : r.field l
     intro hs
     exact .hdl hus (ih₁ hs.1) (noIns hn) (ih₂ hs.2.1) hψ (ih₃ hs.2.2) hφ₀ hOb
       ⟨hc.1, fun h => hc.2 fun hc' => h fun o c a b ho => by
-        rw [Tm.armOf_unproj hv]; exact hc' o c a b ho⟩ hφ hT
+        rw [Tm.armOf_unproj hU.armOf]; exact hc' o c a b ho⟩ hφ hT
   | glob hσ hts hH hT => intro _; exact .glob hσ hts hH hT
   | _ => intro hs; exact hs.elim
 
@@ -267,34 +296,39 @@ theorem Ctx.unproj {d w e₁ e₂ C₁ C₂ : Tm} {l : Label} (h : Ctx e₁ e₂
       rw [if_neg hp, if_neg hp']; exact .proj ih
   | _ => (try simp only [Tm.unproj]) <;> constructor <;> assumption
 
-theorem Prog.unproj {root : Roots} {c : Nat} {r w C : Tm} {l : Label} (p : Prog S root C)
-    (hs : C.Src) (hw : r.field l = some w) (hdh : ∀ x, ¬ (Tm.drec c r).Has x)
-    (hwh : ∀ x, ¬ w.Has x) (hdc : (Tm.drec c r).Closed) (hwc : w.Closed) (hv : Value w) :
-    Prog S root (C.unproj (.drec c r) l w) := by
+theorem Prog.unproj {root : Roots} {d w C : Tm} {l : Label} (p : Prog S root C) (hs : C.Src)
+    (hU : Unproj S root d l w) : Prog S root (C.unproj d l w) := by
   obtain ⟨hroot, hrs, hb, t, φ, ht, hyf, hφ⟩ := p
-  exact ⟨hroot, hrs, fun q h => hb q ((Tm.has_unproj hdh hwh _ _).mp h), t, φ,
-    ht.unproj hw hdh hwh hdc hwc hv hs, hyf, hφ⟩
+  exact ⟨hroot, hrs, fun q h => hb q ((Tm.has_unproj hU.dSrc.noHas hU.wSrc.noHas _ _).mp h), t, φ,
+    ht.unproj hU hs, hyf, hφ⟩
 
-/-- **Projecting a method from a dictionary record** keeps the literals a typed program ends with,
-when the method is a value: the pairs of methods relate the program to its copy both ways. -/
-theorem Ends.unproj {root : Roots} {c : Nat} {r w C : Tm} {l : Label} (p : Prog S root C)
-    (hs : C.Src) (hw : r.field l = some w) (hv : Value w) (hdh : ∀ x, ¬ (Tm.drec c r).Has x)
-    (hdc : (Tm.drec c r).Closed) (hds : (Tm.drec c r).Src) (o : Lit) :
-    Ends root C o ↔ Ends root (C.unproj (.drec c r) l w) o := by
-  have hwh : ∀ x, ¬ w.Has x := fun x h => hdh x (Tm.has_of_field (r := .drec c r) hw h)
-  have hwc : w.Closed := fun j hj => hdc j (Tm.free_of_field (r := .drec c r) hw hj)
-  have hws : w.Src := Tm.Src.field (r := .drec c r) hds hw
-  have p' := p.unproj hs hw hdh hwh hdc hwc hv
-  have hs' := Tm.Src.unproj (d := .drec c r) (l := l) hws hs
-  have hc : Ctx (.proj (.drec c r) l) w C (C.unproj (.drec c r) l w) := Ctx.of_unproj hs
-  have hA : ∀ {x : Pos}, Sim (World.empty root True True) x (.proj (.drec c r) l) w :=
-    .projA trivial trivial hw hv hv (Sim.refl hws _ (by decide))
-  have hC : ∀ {x : Pos}, Sim (World.empty root True True) x w (.proj (.drec c r) l) :=
-    .projC trivial trivial hw hv hv (show Tm.Src r from hds).noIns (Sim.refl hws _ (by decide))
-  exact ⟨Ends.sim (hc.sim_of (fun _ _ _ => hA) hws (by decide) p.noLzTop p'.noLzTop) p p'
-      hs.noSettle hs'.noSettle,
-    Ends.sim (hc.symm.sim_of (fun _ _ _ => hC) hds (by decide) p'.noLzTop p.noLzTop) p' p
-      hs'.noSettle hs.noSettle⟩
+/-- **Replacing a projection by a term related to it both ways** keeps the literals a typed program
+ends with. -/
+theorem Ends.unproj {root : Roots} {d w C : Tm} {l : Label} (p : Prog S root C) (hs : C.Src)
+    (hU : Unproj S root d l w) (o : Lit) : Ends root C o ↔ Ends root (C.unproj d l w) o := by
+  have p' := p.unproj hs hU
+  have hs' := Tm.Src.unproj (d := d) (l := l) hU.wSrc hs
+  have hc : Ctx (.proj d l) w C (C.unproj d l w) := Ctx.of_unproj hs
+  exact ⟨Ends.sim (hc.sim_of (fun hx _ _ => hU.simA hx) hU.wSrc (by decide) p.noLzTop p'.noLzTop)
+      p p' hs.noSettle hs'.noSettle,
+    Ends.sim (hc.symm.sim_of (fun hx _ _ => hU.simC hx) hU.dSrc (by decide) p'.noLzTop p.noLzTop)
+      p' p hs'.noSettle hs.noSettle⟩
+
+/-- A projection of a dictionary record and its field, a value. -/
+theorem Unproj.field {root : Roots} {c : Nat} {r w : Tm} {l : Label} (hw : r.field l = some w)
+    (hv : Value w) (hds : (Tm.drec c r).Src) (hdc : (Tm.drec c r).Closed) :
+    Unproj S root (.drec c r) l w where
+  typ := proj_typ hw fun j hj => hdc j (Tm.free_of_field (r := .drec c r) hw hj)
+  unguarded := hv.unguarded
+  armOf := hv.armOf
+  dSrc := hds
+  wSrc := Tm.Src.field (r := .drec c r) hds hw
+  dClosed := hdc
+  wClosed := fun j hj => hdc j (Tm.free_of_field (r := .drec c r) hw hj)
+  simA _ := .projA trivial trivial hw hv hv (Sim.refl (Tm.Src.field (r := .drec c r) hds hw) _
+    (by decide))
+  simC _ := .projC trivial trivial hw hv hv (show Tm.Src r from hds).noIns
+    (Sim.refl (Tm.Src.field (r := .drec c r) hds hw) _ (by decide))
 
 /-- **Eta-reduction of a method**: `fun x -> show x` and `show` are contextually equivalent,
 `show` the method `l` of the dictionary of an instance without premises, a global `i` that every
@@ -307,10 +341,7 @@ theorem eta_meth {S : Sig} {i : Nat} {l : Label}
   intro root C₁ C₂ hc p₁ p₂ o
   obtain ⟨c, r, w, hgi, hw, hv⟩ := hi root p₁.1
   have hds : (Tm.drec c r).Src := p₁.2.1.2 i _ hgi
-  have hdc := p₁.glob_closed hgi
-  have hdh : ∀ x, ¬ (Tm.drec c r).Has x := (p₁.1.glob _ _ hgi).1
-  have hws : w.Src := Tm.Src.field (r := .drec c r) hds hw
-  have hwc : w.Closed := fun j hj => hdc j (Tm.free_of_field (r := .drec c r) hw hj)
+  have hU : Unproj S root (.drec c r) l w := .field hw hv hds (p₁.glob_closed hgi)
   have s₁ : C₁.Src := hc.symm.src
     (show Tm.Src (.lam (.app (.proj (.glob i) l) (.var 0))) from ⟨trivial, trivial⟩)
   have s₂ : C₂.Src := hc.src (show Tm.Src (.proj (.glob i) l) from trivial)
@@ -319,12 +350,11 @@ theorem eta_meth {S : Sig} {i : Nat} {l : Label}
   have q₂ := p₂.inl s₂ hgi .drec
   have t₁ := Tm.Src.inl (g := i) hds s₁
   have t₂ := Tm.Src.inl (g := i) hds s₂
-  rw [Ends.unproj q₁ t₁ hw hv hdh hdc hds, Ends.unproj q₂ t₂ hw hv hdh hdc hds]
-  have hc' := (hc.inl (g := i) hds).unproj (d := .drec c r) (l := l) hws
+  rw [Ends.unproj q₁ t₁ hU, Ends.unproj q₂ t₂ hU]
+  have hc' := (hc.inl (g := i) hds).unproj (d := .drec c r) (l := l) hU.wSrc
     (by simp [Tm.inl, Tm.sz] <;> omega) (by simp [Tm.inl, Tm.sz] <;> omega)
   simp [Tm.inl, Tm.unproj] at hc'
-  have hwh : ∀ x, ¬ w.Has x := fun x h => hdh x (Tm.has_of_field (r := .drec c r) hw h)
-  exact eta (f := w) (.inr hv) hws root _ _ (by rw [hwc.rename]; exact hc')
-    (q₁.unproj t₁ hw hdh hwh hdc hwc hv) (q₂.unproj t₂ hw hdh hwh hdc hwc hv) o
+  exact eta (f := w) (.inr hv) hU.wSrc root _ _ (by rw [hU.wClosed.rename]; exact hc')
+    (q₁.unproj t₁ hU) (q₂.unproj t₂ hU) o
 
 end Flick.Equiv

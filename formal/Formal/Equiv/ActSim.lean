@@ -239,7 +239,7 @@ theorem act_sim {root : Roots} {l : Lbl} {Λ Λ' : List Rgn} {μ μ' μ₂ : Lis
         (hst.allocHL hB hce hpe (fun h => (hst.noE h).2 l' e' hhr)).linkH hB (.inr ⟨rfl, rfl⟩) hhr (he.mono hW₁), KeepO.append hst _⟩
   | @betaA b₀ a₀ e' hB _ hva hs' =>
     have hv : Value a₀ := vov_value hva (fun j h => by subst h; exact plug_closed hcl₁ j (.inr rfl))
-    rcases Step.simple hE₁ (PHead.beta (b := .lam b₀) hv).redex trivial hs with ⟨_, hh, rfl, rfl, rfl⟩ | ⟨_, hh, -⟩
+    rcases Step.simple hE₁ (PHead.beta (b := b₀) hv).redex trivial hs with ⟨_, hh, rfl, rfl, rfl⟩ | ⟨_, hh, -⟩
     · obtain rfl := PHead.det hh (.beta hv)
       exact ⟨rfl, W, μ₂, _, World.le.refl _, .inr ⟨rfl, rfl, Zero.of_B hB⟩, .inl (hfr.plugs hs'),
         hst, keep⟩

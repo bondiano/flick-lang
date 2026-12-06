@@ -86,7 +86,7 @@ inductive Act (W : World) : Tm → Tm → Prop
       Act W (.let_ (.unw p ℓ a) b₁) (.let_ (.unw p ℓ' a') b₂)
   | letTodo {b₁ b₂ : Tm} : ¬ W.B → Act W (.let_ .todo b₁) (.let_ .todo b₂)
   | betaA {b a e' : Tm} : W.B → W.E → ((∃ j, a = .var j) ∨ Value a) →
-      Sim W .any ((Tm.lam b).subst (inst [a])) e' → Act W (.app (.lam (.lam b)) a) e'
+      Sim W .any (b.subst (inst [a])) e' → Act W (.app (.lam b) a) e'
   | projA {c : Nat} {r w e' : Tm} {l : Label} : W.B → W.E → r.field l = some w →
       Sim W .any w e' → Act W (.proj (.drec c r) l) e'
 

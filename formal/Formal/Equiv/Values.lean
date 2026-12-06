@@ -167,11 +167,11 @@ theorem Sim.vcu_sz : ∀ (n : Nat) {W : World} {x : Pos} {a b : Tm}, b.sz ≤ n 
       exact ⟨W', μ, _, RJ.refl _ _, .lam, .etaC (hW.B.1 hB) (hW.E.1 hE) hbe hf hf' (hs.mono hW) hn⟩
     | globC hB hE hg hc _ hv' _ hs =>
       exact ⟨W', μ, _, RJ.glob (hW.R ▸ hg) (hW.B.1 hB) (hW.E.1 hE) hc, hv', hs.mono hW⟩
-    | betaC hB hE hva _ _ _ hs =>
+    | betaC hB hE hva _ _ _ hs hr =>
       subst hx
       have hcl' := (hcl (hW.B.1 hB)).2
       have hva' : Value _ := vov_value hva (fun j h => by subst h; exact hcl' j (.inr rfl))
-      exact ⟨W', μ, _, RJ.pureE (.beta hva') (hW.B.1 hB) (hW.E.1 hE) closed_beta, .lam,
+      exact ⟨W', μ, _, RJ.pureE (.beta hva') (hW.B.1 hB) (hW.E.1 hE) closed_beta, hr,
         hs.mono hW⟩
     | betaA => exact absurd ha not_value_beta
     | projC hB hE hw hv _ _ hs =>

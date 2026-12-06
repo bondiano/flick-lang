@@ -160,7 +160,7 @@ theorem Act.eq_raise {μ μ₂ : List Tm} (hst : StR W μ μ₂) {a b v : Tm} {F
   | o4Bind => exact (bad (A := []) OkE.nil (let_redex .loc) (fun _ h => by cases h) rfl).elim
   | betaA _ _ hva =>
     rcases hva with ⟨j, rfl⟩ | hv'
-    · exact (bad (A := [.appR (.lam (.lam _))]) (OkE.nil.cons' .lam) (var_redex j) (fun _ h => by cases h) rfl).elim
+    · exact (bad (A := [.appR (.lam _)]) (OkE.nil.cons' .lam) (var_redex j) (fun _ h => by cases h) rfl).elim
     · exact (bad (A := []) OkE.nil (PHead.beta hv').redex (fun _ h => by cases h) rfl).elim
   | projA _ _ hw => exact (bad (A := []) OkE.nil (PHead.proj .drec hw).redex (fun _ h => by cases h) rfl).elim
   | o4Settle _ hH hhl _ hct hpt => exact .inr ⟨_, _, _, _, rfl, hH, hhl, hpt, hct⟩
@@ -220,7 +220,7 @@ theorem Act.eq_unw {μ μ₂ : List Tm} (hst : StR W μ μ₂) {a b u : Tm} {p �
   | o4Bind => exact (bad (A := []) OkE.nil (let_redex .loc) (fun _ _ _ h => by cases h) rfl).elim
   | betaA _ _ hva =>
     rcases hva with ⟨j, rfl⟩ | hv'
-    · exact (bad (A := [.appR (.lam (.lam _))]) (OkE.nil.cons' .lam) (var_redex j) (fun _ _ _ h => by cases h) rfl).elim
+    · exact (bad (A := [.appR (.lam _)]) (OkE.nil.cons' .lam) (var_redex j) (fun _ _ _ h => by cases h) rfl).elim
     · exact (bad (A := []) OkE.nil (PHead.beta hv').redex (fun _ _ _ h => by cases h) rfl).elim
   | projA _ _ hw => exact (bad (A := []) OkE.nil (PHead.proj .drec hw).redex (fun _ _ _ h => by cases h) rfl).elim
   | o4Settle _ hH hhl _ hct hpt => exact .inr ⟨_, _, _, _, rfl, hH, hhl, hpt, hct⟩

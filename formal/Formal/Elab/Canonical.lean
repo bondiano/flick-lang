@@ -22,7 +22,8 @@ rewrites until none applies (`flick-core/src/fmt/canonical.rs`).
   (`unsafe_rejected`, `unsafe_runs_early`). The contextual equivalence of a safe reference or
   partial application is `Flick.Equiv.eta` (a variable or a value, `Formal/Equiv/Eta.lean`),
   `eta_glob` and `eta_glob_app` (a top-level function, `Formal/Equiv/EtaGlob.lean`) and
-  `eta_meth` (a method of an instance without premises, `Formal/Equiv/EtaMeth.lean`).
+  `eta_meth` (a method of an instance without premises, `Formal/Equiv/EtaMeth.lean`) and
+  `eta_meth_inst` (with premises, `Formal/Equiv/EtaInst.lean`).
 -/
 
 namespace Flick.Elab
