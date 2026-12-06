@@ -2,16 +2,19 @@ use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
 use super::doc_and_format::{
-    format_constraints, format_instance_head, format_location, format_params, phrase_number_of,
+    format_constraints, format_instance_head, format_params, phrase_number_of,
 };
 use super::{ExportMatch, Session};
 use crate::iface::{Decl, Export, Interface, Namespace};
 use crate::repl::let_bang::is_internal_binding;
 use crate::repl::render::Space;
-use crate::types::{Form, Instance, OpClass, Operation, Type, TypeDef, builtins, show_signature};
+use crate::types::{
+    Form, Instance, OpClass, Operation, Type, TypeDef, builtins, format_kind_scheme, show_signature,
+};
 
 impl Session {
     pub(super) fn format_operation_info(
+        &self,
         display_name: &str,
         service: &ExportMatch,
         op: &Operation,
@@ -28,11 +31,12 @@ impl Session {
             show_signature(&op.ty),
             service.export.entity.name
         );
-        let loc = format_location(service);
+        let loc = self.format_location(service);
         let _ = write!(out, "\n  -- defined at {loc}");
         out
     }
 
+    #[allow(clippy::too_many_lines)]
     pub(super) fn format_export_info(&self, display_name: &str, matched: &ExportMatch) -> String {
         let export = &matched.export;
         let mut out = self.format_export_header(display_name, export);
@@ -85,11 +89,51 @@ impl Session {
                         }
                     }
                 }
+                Form::Kind {
+                    members, member, ..
+                } => {
+                    let iface = self.find_module_interface(&matched.defining_module);
+                    for m_name in members {
+                        let m_kind = if *m_name == export.entity.name {
+                            member.as_ref()
+                        } else {
+                            iface
+                                .and_then(|i| i.find(Namespace::Type, m_name))
+                                .and_then(|e| e.definition.as_ref().map(|d| &d.kind))
+                        };
+                        match m_kind {
+                            Some(k) => {
+                                let _ = write!(out, "\n  | {m_name} : {}", format_kind_scheme(k));
+                            }
+                            None => {
+                                let _ = write!(out, "\n  | {m_name}");
+                            }
+                        }
+                    }
+                }
+                Form::TypeLet { body, .. } => {
+                    if let Some([s, _]) = body.as_ref().and_then(|b| b.at)
+                        && let Some(src) = self.module_source_text(&matched.defining_module)
+                        && (s as usize) <= src.len()
+                    {
+                        let decl_start = src[..s as usize].rfind('\n').map_or(0, |i| i + 1);
+                        let mut lines = src[decl_start..].lines();
+                        if let Some(first) = lines.next() {
+                            let _ = write!(out, "\n  {first}");
+                            for cont in lines {
+                                if cont.is_empty() || !cont.starts_with([' ', '\t']) {
+                                    break;
+                                }
+                                let _ = write!(out, "\n  {cont}");
+                            }
+                        }
+                    }
+                }
                 _ => {}
             }
         }
 
-        let loc = format_location(matched);
+        let loc = self.format_location(matched);
         let _ = write!(out, "\n  -- defined at {loc}");
         if export.entity.namespace == Namespace::Value
             && let Some(lost) = self.lost_bindings.get(&export.entity.name)
@@ -157,7 +201,7 @@ impl Session {
             export
                 .definition
                 .as_ref()
-                .map_or_else(|| "Type".to_owned(), |d| d.kind.to_string())
+                .map_or_else(|| "Type".to_owned(), |d| format_kind_scheme(&d.kind))
         };
         match export.decl {
             Decl::Class => match &export.definition {
@@ -208,13 +252,22 @@ impl Session {
             Decl::Opaque => format!("type {display_name} : {}  -- opaque", kind_str()),
             Decl::Abstract => format!("type {display_name} : {}  -- abstract", kind_str()),
             Decl::Adt => format!("type {display_name} : {}", kind_str()),
-            Decl::Kind => format!("kind {display_name}"),
+            Decl::Kind => match &export.definition {
+                Some(TypeDef {
+                    form: Form::Kind { params, .. },
+                    ..
+                }) => {
+                    let names: Vec<String> = params.iter().map(|(p, _)| p.clone()).collect();
+                    format!("kind {display_name}{}", format_params(&names))
+                }
+                _ => format!("kind {display_name}"),
+            },
             Decl::TypeLet => format!("type let {display_name} : {}", kind_str()),
             Decl::KindMember => {
                 let k = export
                     .definition
                     .as_ref()
-                    .map_or_else(|| "_".to_owned(), |d| d.kind.to_string());
+                    .map_or_else(|| "_".to_owned(), |d| format_kind_scheme(&d.kind));
                 match &export.parent {
                     Some(parent) => format!("{display_name} : {k}  -- member of kind `{parent}`"),
                     None => format!("{display_name} : {k}"),

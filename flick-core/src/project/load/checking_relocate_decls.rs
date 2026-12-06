@@ -462,6 +462,9 @@ mod declaration_reference_tests {
         Arc::new(Body {
             params: Vec::new(),
             term,
+            at: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            branches: Vec::new(),
         })
     }
 

@@ -32,6 +32,17 @@ impl Server {
         for deferred in mem::take(&mut self.deferred) {
             if self.should_defer(&deferred.method, &deferred.params) {
                 waiting.push(deferred);
+            } else if deferred.method == "textDocument/hover" && self.wake.is_some() {
+                if self
+                    .guarded(|s| s.start_hover(&deferred.id, &deferred.params))
+                    .is_none()
+                {
+                    self.send(&protocol::error(
+                        &deferred.id,
+                        INTERNAL_ERROR,
+                        "hover failed",
+                    ));
+                }
             } else {
                 self.answer(&deferred.id, &deferred.method, &deferred.params);
             }
@@ -81,6 +92,7 @@ impl Server {
         else {
             return;
         };
+        self.cancel_hover(Some(id));
         self.cancel_proof_search(Some(id));
         if let Some(at) = self.deferred.iter().position(|d| d.id == *id) {
             self.deferred.remove(at);

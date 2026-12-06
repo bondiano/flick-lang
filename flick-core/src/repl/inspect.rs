@@ -11,7 +11,10 @@ use crate::diagnostics::{Diagnostic, Severity};
 use crate::iface::{Decl, Export, Interface, Namespace};
 use crate::resolve::module_syntax;
 use crate::syntax::parse;
-use crate::types::{Form, Kind, Operation, Type, TypeDef, builtins, infer_type_kind};
+use crate::types::{
+    EvalBudget, Form, Kind, Operation, Type, TypeDef, TypeQueryOptions, TypeQueryReport, builtins,
+    evaluate_type_query,
+};
 
 mod doc_and_format;
 mod info;
@@ -106,6 +109,34 @@ impl Session {
     /// Parses `:k <type>` via `parse_type_at` and infers its [`Kind`] without
     /// mutating the session.
     pub fn kind_of_type(&mut self, ty_src: &str) -> Result<Kind, Vec<Diagnostic>> {
+        self.evaluate_kind_query(ty_src, EvalBudget::INTERACTIVE)
+            .map(|report| report.kind)
+    }
+
+    /// Evaluates `:k <type>` with bounded interactive reduction, returning plain
+    /// kind output for non-reducible types/kinds and appending reduction status
+    /// (`= …`, `-- blocked on …`, or `-- reduction stopped: …`) for reducible calls.
+    pub fn kind_report(&mut self, ty_src: &str) -> Result<String, Vec<Diagnostic>> {
+        self.kind_report_with_budget(ty_src, EvalBudget::INTERACTIVE)
+    }
+
+    /// [`Session::kind_report`] with a caller-supplied [`EvalBudget`].
+    pub fn kind_report_with_budget(
+        &mut self,
+        ty_src: &str,
+        budget: EvalBudget,
+    ) -> Result<String, Vec<Diagnostic>> {
+        let report = self.evaluate_kind_query(ty_src, budget)?;
+        let mut out = report.kind_display;
+        report.status.append_to(&mut out, true);
+        Ok(out)
+    }
+
+    fn evaluate_kind_query(
+        &mut self,
+        ty_src: &str,
+        budget: EvalBudget,
+    ) -> Result<TypeQueryReport, Vec<Diagnostic>> {
         let trimmed = ty_src.trim();
         let q = self.next_query_id();
         let module = format!("Repl.K{q}");
@@ -125,7 +156,21 @@ impl Session {
                 .or_else(|| self.loaded_module_interface(name))
                 .cloned()
         };
-        infer_type_kind(trimmed, file, &module, &syntax, &imported, builtins())
+        let opts = TypeQueryOptions {
+            own_declarations: None,
+            local_vars: &[],
+            budget,
+            cancelled: None,
+        };
+        evaluate_type_query(
+            trimmed,
+            file,
+            &module,
+            &syntax,
+            &imported,
+            builtins(),
+            &opts,
+        )
     }
 
     /// Formats `:i <name>` showing what the name is, its signature/definition,
@@ -153,7 +198,7 @@ impl Session {
                 operation,
                 effect,
             } => {
-                sections.push(Self::format_operation_info(
+                sections.push(self.format_operation_info(
                     &display_name,
                     &service,
                     &operation,

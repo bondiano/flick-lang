@@ -1,5 +1,5 @@
 // Compiler/worker interoperability only. Widget state and presentation live in Flick.
-import type { Built, CompiledExercise, Completion, Diagnostic, Generated, Hover, Operation, Reply, Request, Result } from "./compiler.worker.ts";
+import type { Built, CompiledExercise, Completion, DefinitionTarget, Diagnostic, Generated, Hover, Operation, Reply, Request, Result } from "./compiler.worker.ts";
 import { packages } from "./loader.ts";
 import type { BrowserTestOptions, Message, Program } from "./runtime.ts";
 import { notify } from "./dom.ts";
@@ -86,9 +86,24 @@ const request = <T>(operation: Operation, signal?: AbortSignal): Promise<T> => {
     pending.delete(id);
     signal?.removeEventListener("abort", abort);
   };
-  // shortcut: active WASM cannot be interrupted; reload the shared compiler if hard cancellation becomes necessary.
   const abort = (): void => {
+    const wasActive = active === id;
     cleanup();
+    // An active WASM hover reduction runs synchronously on the worker thread:
+    // terminate the stuck worker and respawn it so remaining queued operations continue.
+    if (wasActive && operation.action === "hover" && compiler === worker) {
+      compiler = undefined;
+      ready = undefined;
+      active = undefined;
+      worker.terminate();
+      if (pending.size > 0) {
+        try {
+          dispatch(instance());
+        } catch {
+          // next explicit request will initialize afresh
+        }
+      }
+    }
     reject(signal?.reason ?? new DOMException("The operation was aborted", "AbortError"));
   };
   pending.set(id, {
@@ -136,8 +151,12 @@ export const plain = (markdown: string): string =>
     .trim();
 
 /** Compiler Markdown at the UTF-16 offset `at` of `source`, or null. */
-export const hover = (source: string, at: number, signal?: AbortSignal): Promise<Hover | null> =>
-  request<Hover | null>({ action: "hover", source, at }, signal);
+export const hover = (source: string, at: number, signal?: AbortSignal, maxSteps?: number): Promise<Hover | null> =>
+  request<Hover | null>({ action: "hover", source, at, ...(maxSteps !== undefined ? { maxSteps } : {}) }, signal);
+
+/** Definition target at the UTF-16 offset `at` of `source`, or null. */
+export const definition = (source: string, at: number, signal?: AbortSignal): Promise<DefinitionTarget | null> =>
+  request<DefinitionTarget | null>({ action: "definition", source, at }, signal);
 
 /** What may stand at the UTF-16 offset `at` of `source`: the start of a name, or with `dotted` a `.` whose member is cut out of `source`. */
 export const complete = (source: string, at: number, dotted: boolean, signal?: AbortSignal): Promise<Array<Completion>> =>

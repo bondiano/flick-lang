@@ -11,7 +11,7 @@ impl Checker<'_> {
     fn error_elements(&mut self, t: &Type, span: Span) {
         let mut found = Vec::new();
         outer_calls(t, &mut |call| {
-            self.indices.pending.push((call.clone(), span));
+            self.indices.pending.push((call.clone(), span, None));
         });
         t.visit(&mut |t| {
             if let Type::Row(row) = t {

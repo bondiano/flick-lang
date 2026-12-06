@@ -467,3 +467,5 @@ let greet () = load \"Гость 🎉\" catch | Missing _ -> \"ok\"
 
 #[path = "tests_fln.rs"]
 mod fln;
+#[path = "tests_type_let.rs"]
+mod type_let;

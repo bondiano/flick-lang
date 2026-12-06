@@ -158,6 +158,14 @@ impl Precompiled {
         }
     }
 
+    /// Source file path of a saved package module on disk, if known.
+    #[cfg(all(feature = "ide", feature = "native-project"))]
+    pub(super) fn saved_path(&self, name: &str) -> Option<PathBuf> {
+        let (package, module) = self.saved.get(name)?;
+        let (_, dir) = self.packages.get(package)?;
+        Some(dir.join(&module.path))
+    }
+
     /// The key of the package of the saved module `name`, which covers
     /// everything its interface was checked from.
     #[cfg(feature = "native-project")]

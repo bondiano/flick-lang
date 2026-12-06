@@ -132,3 +132,46 @@ else copyFileSync(process.env.OPTIMIZER_OUTPUT, process.argv[process.argv.indexO
   assert.deepEqual(readFileSync(file), before);
   assert.ok(!readdirSync(directory).some((name) => name.endsWith(".dedup")));
 });
+
+test("strips unused wit-bindgen component-type custom sections while keeping bindgen metadata", (t) => {
+  const file = join(temporary(t), "compiler.wasm");
+  const witName = "component-type:wit-bindgen:0.63.0:flick:backend@0.1.0:world";
+  const withWit = Buffer.concat([
+    fixture(true),
+    Buffer.from(section(0, [...text(witName), 9, 8, 7, 6, 5])),
+  ]);
+  writeFileSync(file, withWit);
+  execFileSync(process.execPath, [script, file]);
+  const module = new WebAssembly.Module(readFileSync(file));
+  assert.equal(WebAssembly.Module.customSections(module, witName).length, 0);
+  assert.deepEqual(
+    WebAssembly.Module.customSections(module, metadataName),
+    WebAssembly.Module.customSections(new WebAssembly.Module(withWit), metadataName),
+  );
+});
+
+test("rust v0 mangled functions are grouped deterministically by module path", (t) => {
+  const directory = temporary(t);
+  const f1 = "(func $_RNvMNtCs1234_5alpha3mod1a (result i32) (i32.mul (call $touch) (i32.const 3)))";
+  const f2 = "(func $_RNvNtCs1234_5alpha3mod1b (result i32) (i32.add (call $touch) (i32.const 5)))";
+  const f3 = "(func $_RNvMNtCs1234_4beta3mod1c (result i32) (i32.sub (call $touch) (i32.const 1)))";
+  const outputs = [[f1, f3, f2], [f3, f2, f1]].map((bodies, i) => {
+    const file = join(directory, `rust-v0-${i}.wasm`);
+    const input = `(module (import "env" "touch" (func $touch (result i32)))
+      ${bodies.join("\n")}
+      (export "a" (func $_RNvMNtCs1234_5alpha3mod1a))
+      (export "b" (func $_RNvNtCs1234_5alpha3mod1b))
+      (export "c" (func $_RNvMNtCs1234_4beta3mod1c)))`;
+    execFileSync("wasm-opt", ["-", "-g", "--quiet", "-o", file], { input });
+    execFileSync(process.execPath, [script, file]);
+    const bytes = readFileSync(file);
+    const { exports } = new WebAssembly.Instance(new WebAssembly.Module(bytes), {
+      env: { touch: () => 10 },
+    });
+    assert.equal(exports.a(), 30);
+    assert.equal(exports.b(), 15);
+    assert.equal(exports.c(), 9);
+    return bytes;
+  });
+  assert.deepEqual(outputs[0], outputs[1]);
+});

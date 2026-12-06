@@ -1,10 +1,11 @@
 //! Compiled output structures (`Compilation`, `Compiled`) produced by project
 //! loading.
 
-#[cfg(not(target_arch = "wasm32"))]
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+
+use flick_ir::{Exports, Initialization};
 
 use super::{Loaded, Lowered, Root};
 use crate::ir;
@@ -118,6 +119,47 @@ pub struct Compiled {
     /// The module's header and import syntax, reused by target preflight.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) syntax: Option<Arc<ModuleSyntax>>,
+}
+
+pub(super) fn collect_compiled(
+    lowered: Option<Vec<Option<Lowered>>>,
+    failed: bool,
+    interfaces: Vec<Option<Interface>>,
+    modules: &[Loaded],
+) -> Vec<Compiled> {
+    match lowered {
+        Some(lowered) if !failed => lowered
+            .into_iter()
+            .zip(interfaces)
+            .zip(modules)
+            .filter_map(|((lowered, interface), m)| {
+                if m.scope_of.is_some() {
+                    return None;
+                }
+                let interface = interface?;
+                let lowered = lowered.or_else(|| {
+                    interface.parameterized.as_ref()?;
+                    Some((
+                        Arc::new(ir::Module {
+                            name: m.name.clone(),
+                            items: Vec::new(),
+                            preambles: Vec::new(),
+                            labels: BTreeMap::new(),
+                            initialization: Initialization::default(),
+                            types: Vec::new(),
+                            records: BTreeMap::new(),
+                            package: None,
+                            exports: Exports::default(),
+                        }),
+                        Arc::new(interface.clone()),
+                        Vec::new(),
+                    ))
+                })?;
+                Some(compiled(m, lowered, interface))
+            })
+            .collect(),
+        _ => Vec::new(),
+    }
 }
 
 impl Compilation {

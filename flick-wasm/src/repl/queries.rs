@@ -13,10 +13,13 @@ use flick_core::repl::{
     format_value_with_type, lower_compilation,
 };
 use flick_core::types::show_signature;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use wasm_bindgen::prelude::*;
 
+use crate::ide::{
+    CompletionObj, SemanticToken, hover_json, semantic_tokens_json, signature_help_json,
+};
 use crate::utf16::{byte_offset, utf16_offset};
 
 use super::ReplSession;
@@ -24,6 +27,7 @@ use super::compile::{
     AcceptedMeta, diagnostics_json, doc_links_json, encode_memory_ir_cbor_b64, fix_plan_json,
     internal_error_json, js_chunk_json, lower_vm_payload, memory_name_json,
 };
+use super::debug::fail_message;
 use super::js_emit::{PhraseEmitKind, emit_js_phrase};
 
 #[wasm_bindgen]
@@ -40,8 +44,8 @@ impl ReplSession {
     /// `:k <type>` — returns `{ "ok": true, "text", "links" }` with text
     /// byte-identical to `flick repl`, or `{ "ok": false, "diagnostics" }`.
     pub fn kind_of(&mut self, ty: &str) -> String {
-        match self.session.kind_of_type(ty) {
-            Ok(kind) => self.inspect_ok(&kind.to_string()),
+        match self.session.kind_report(ty) {
+            Ok(text) => self.inspect_ok(&text),
             Err(diagnostics) => self.inspect_error(&diagnostics),
         }
     }
@@ -102,11 +106,10 @@ impl ReplSession {
             }
         };
         let Some(view_module) = modules.iter().find(|m| m.name == checked.module) else {
-            return json!({
-                "ok": false,
-                "message": format!("internal error: missing view module `{}`", checked.module),
-            })
-            .to_string();
+            return fail_message(&format!(
+                "internal error: missing view module `{}`",
+                checked.module
+            ));
         };
         let phrase_ir = print_one(view_module);
         let session_modules: Vec<_> = modules
@@ -131,18 +134,27 @@ impl ReplSession {
             let noun = if folded_lines == 1 { "line" } else { "lines" };
             format!("… {folded_lines} {noun} of session code\n{phrase_ir}")
         };
-        json!({
-            "ok": true,
-            "text": text,
-            "links": [],
-        })
-        .to_string()
+        let text_json = serde_json::to_string(&text).unwrap_or_default();
+        format!(r#"{{"ok":true,"text":{text_json},"links":[]}}"#)
     }
 
     /// `:doc <name>` — returns `{ "ok": true, "text", "links", "sections" }`
     /// with `text` byte-identical to `flick repl --color never` and structured
     /// Markdown `sections` for rich web rendering, or `{ "ok": false, "diagnostics" }`.
     pub fn doc_of(&mut self, name: &str, width: Option<u32>) -> String {
+        #[derive(Serialize)]
+        struct SectionObj {
+            header: String,
+            links: Value,
+            markdown: Option<String>,
+        }
+        #[derive(Serialize)]
+        struct DocObj {
+            ok: bool,
+            text: String,
+            links: Value,
+            sections: Vec<SectionObj>,
+        }
         let mut options = PrintOptions::plain();
         if let Some(cols) = width {
             options = options.with_width(cols as usize);
@@ -151,27 +163,27 @@ impl ReplSession {
             Ok(sections) => {
                 let text = format_doc_sections(&sections, &options);
                 let links = doc_links_json(&text, &self.session.doc_links_for(&text));
-                let sections_json: Vec<Value> = sections
+                let sections_out: Vec<SectionObj> = sections
                     .into_iter()
                     .map(|section| {
                         let header_links = doc_links_json(
                             &section.header,
                             &self.session.doc_links_for(&section.header),
                         );
-                        json!({
-                            "header": section.header,
-                            "links": header_links,
-                            "markdown": section.markdown,
-                        })
+                        SectionObj {
+                            header: section.header,
+                            links: header_links,
+                            markdown: section.markdown,
+                        }
                     })
                     .collect();
-                json!({
-                    "ok": true,
-                    "text": text,
-                    "links": links,
-                    "sections": sections_json,
+                serde_json::to_string(&DocObj {
+                    ok: true,
+                    text,
+                    links,
+                    sections: sections_out,
                 })
-                .to_string()
+                .unwrap_or_default()
             }
             Err(diagnostics) => self.inspect_error(&diagnostics),
         }
@@ -180,16 +192,24 @@ impl ReplSession {
     /// Non-committing `:bc` compilation: checks and lowers `expr` against the
     /// live session under the `vm` target without mutating session state.
     pub fn compile_bytecode_view(&mut self, expr: &str, release: bool) -> String {
+        #[derive(Serialize)]
+        struct BcViewObj {
+            ok: bool,
+            module: String,
+            expression: bool,
+            is_task: bool,
+            signature: Option<String>,
+            signature_links: Value,
+            entry: Value,
+            root: Option<Value>,
+            memory_ir_cbor_b64: String,
+        }
         let checked = match self.session.check_view(expr, None) {
             Ok(checked) => checked,
             Err(diagnostics) => return self.inspect_error(&diagnostics),
         };
         let Some(last_name) = checked.entry_names.last() else {
-            return json!({
-                "ok": false,
-                "message": "phrase defines no value binding to disassemble",
-            })
-            .to_string();
+            return fail_message("phrase defines no value binding to disassemble");
         };
         let entries: Vec<MemoryName> = checked
             .entry_names
@@ -199,40 +219,28 @@ impl ReplSession {
         let entry = MemoryName::new(&checked.module, last_name);
         let lowered = match lower_compilation(&checked.compilation, &entries, release) {
             Ok(lowered) => lowered,
-            Err(err) => {
-                return json!({
-                    "ok": false,
-                    "message": err,
-                })
-                .to_string();
-            }
+            Err(err) => return fail_message(&err),
         };
         let cbor_b64 = match encode_memory_ir_cbor_b64(&lowered.program) {
             Ok(encoded) => encoded,
-            Err(err) => {
-                return json!({
-                    "ok": false,
-                    "message": err,
-                })
-                .to_string();
-            }
+            Err(err) => return fail_message(&err),
         };
         let sig_links = checked.signature.as_deref().map_or_else(
             || Value::Array(Vec::new()),
             |sig| doc_links_json(sig, &self.session.doc_links_for(sig)),
         );
-        json!({
-            "ok": true,
-            "module": checked.module,
-            "expression": checked.expression,
-            "is_task": checked.is_task,
-            "signature": checked.signature,
-            "signature_links": sig_links,
-            "entry": memory_name_json(&entry),
-            "root": lowered.root.as_ref().map(memory_name_json),
-            "memory_ir_cbor_b64": cbor_b64,
+        serde_json::to_string(&BcViewObj {
+            ok: true,
+            module: checked.module,
+            expression: checked.expression,
+            is_task: checked.is_task,
+            signature: checked.signature,
+            signature_links: sig_links,
+            entry: memory_name_json(&entry),
+            root: lowered.root.as_ref().map(memory_name_json),
+            memory_ir_cbor_b64: cbor_b64,
         })
-        .to_string()
+        .unwrap_or_default()
     }
 
     /// Non-committing compilation for `:alloc` and `:time`: checks, lowers VM
@@ -267,11 +275,7 @@ impl ReplSession {
 
         if !meta.expression || meta.let_bang.is_some() {
             self.session.rollback_last();
-            return json!({
-                "ok": false,
-                "message": "measurement commands require an expression, not a declaration",
-            })
-            .to_string();
+            return fail_message("measurement commands require an expression, not a declaration");
         }
 
         let entry = MemoryName::new(&meta.module, "it");
@@ -280,11 +284,7 @@ impl ReplSession {
                 Ok(pair) => pair,
                 Err(err) => {
                     self.session.rollback_last();
-                    return json!({
-                        "ok": false,
-                        "message": format!("VM lowering failed: {err}"),
-                    })
-                    .to_string();
+                    return fail_message(&format!("VM lowering failed: {err}"));
                 }
             };
 
@@ -306,11 +306,7 @@ impl ReplSession {
             }
             Err(err) => {
                 self.session.rollback_last();
-                return json!({
-                    "ok": false,
-                    "message": format!("JS emit failed: {err}"),
-                })
-                .to_string();
+                return fail_message(&format!("JS emit failed: {err}"));
             }
         };
 
@@ -355,19 +351,17 @@ impl ReplSession {
     /// REPL `:` commands at UTF-16 offset `at` inside the pending `input`.
     #[must_use]
     pub fn complete(&self, input: &str, at: u32, dotted: bool) -> String {
-        let items: Vec<Value> = self
+        let items: Vec<CompletionObj> = self
             .session
             .complete_pending(input, byte_offset(input, at), dotted)
             .into_iter()
-            .map(|item| {
-                json!({
-                    "label": item.label,
-                    "kind": item.kind,
-                    "detail": item.detail,
-                })
+            .map(|item| CompletionObj {
+                label: item.label,
+                kind: item.kind,
+                detail: item.detail,
             })
             .collect();
-        Value::Array(items).to_string()
+        serde_json::to_string(&items).unwrap_or_default()
     }
 
     /// `{ "text", "from", "to" }` for hovering at UTF-16 offset `at` inside the
@@ -376,14 +370,10 @@ impl ReplSession {
     pub fn hover(&self, input: &str, at: u32) -> String {
         self.session
             .hover_pending(input, byte_offset(input, at))
-            .map_or(Value::Null, |(text, (start, end))| {
-                json!({
-                    "text": text,
-                    "from": utf16_offset(input, start),
-                    "to": utf16_offset(input, end),
-                })
-            })
-            .to_string()
+            .map_or_else(
+                || "null".to_owned(),
+                |(text, (start, end))| hover_json(input, &text, start, end),
+            )
     }
 
     /// `{ "label", "params": [{ "from", "to" }], "active" }` for the call at
@@ -392,19 +382,10 @@ impl ReplSession {
     pub fn signature_help(&self, input: &str, at: u32) -> String {
         self.session
             .signature_help_pending(input, byte_offset(input, at))
-            .map_or(Value::Null, |help| {
-                let params: Vec<Value> = help
-                    .params
-                    .into_iter()
-                    .map(|(start, end)| json!({ "from": start, "to": end }))
-                    .collect();
-                json!({
-                    "label": help.label,
-                    "params": params,
-                    "active": help.active,
-                })
-            })
-            .to_string()
+            .map_or_else(
+                || "null".to_owned(),
+                |help| signature_help_json(help.label, help.params, help.active),
+            )
     }
 
     /// `{ "types": [String], "tokens": [{ "from", "to", "type" }] }` for the
@@ -412,23 +393,17 @@ impl ReplSession {
     /// offsets and coverage for REPL `:` commands and `let!`.
     #[must_use]
     pub fn semantic_tokens(&self, input: &str) -> String {
-        let tokens: Vec<Value> = self
+        let tokens: Vec<SemanticToken> = self
             .session
             .semantic_tokens_pending(input)
             .into_iter()
-            .map(|(start, end, kind)| {
-                json!({
-                    "from": utf16_offset(input, start),
-                    "to": utf16_offset(input, end),
-                    "type": kind,
-                })
+            .map(|(start, end, kind)| SemanticToken {
+                from: utf16_offset(input, start),
+                to: utf16_offset(input, end),
+                kind,
             })
             .collect();
-        json!({
-            "types": REPL_TOKEN_TYPES,
-            "tokens": tokens,
-        })
-        .to_string()
+        semantic_tokens_json(&REPL_TOKEN_TYPES, tokens)
     }
 }
 

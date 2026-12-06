@@ -48,6 +48,10 @@ export interface Hover {
   readonly to: number;
 }
 
+export type DefinitionTarget =
+  | { readonly kind: "local"; readonly from: number; readonly to: number }
+  | { readonly kind: "builtin"; readonly module: string; readonly line: number; readonly preview: string };
+
 export interface Completion {
   readonly label: string;
   readonly kind: string;
@@ -106,13 +110,23 @@ export type Operation =
   | { readonly action: "check"; readonly source: string }
   | { readonly action: "compile"; readonly source: string; readonly profile: string; readonly declarations?: boolean }
   | { readonly action: "build"; readonly source: string; readonly profile: string }
-  | { readonly action: "hover"; readonly source: string; readonly at: number }
+  | { readonly action: "hover"; readonly source: string; readonly at: number; readonly maxSteps?: number }
+  | { readonly action: "definition"; readonly source: string; readonly at: number }
   | { readonly action: "complete"; readonly source: string; readonly at: number; readonly dotted: boolean }
   | { readonly action: "format"; readonly source: string }
   | { readonly action: "explain"; readonly code: string };
 
 export type Request = Operation & { readonly id: number };
-export type Result = string | Array<Diagnostic> | Generated | Built | Hover | null | Array<Completion> | { readonly text?: string };
+export type Result =
+  | string
+  | Array<Diagnostic>
+  | Generated
+  | Built
+  | Hover
+  | DefinitionTarget
+  | null
+  | Array<Completion>
+  | { readonly text?: string };
 export type Reply = { readonly id: number; readonly result: Result } | { readonly error: string };
 
 let ready: Promise<string> | undefined;
@@ -249,9 +263,19 @@ onmessage = async (event: MessageEvent<Request>) => {
         result = { files: built.files, entry: built.entry, tests: built.tests, diagnostics: diagnostics(built.diagnostics) };
         break;
       }
-      case "hover":
+      case "hover": {
         analysed(request.source);
-        result = JSON.parse((session as Session).hover(request.at)) as Hover | null;
+        const current = session as Session;
+        const raw =
+          request.maxSteps !== undefined
+            ? current.hover_with_budget(request.at, request.maxSteps)
+            : current.hover(request.at);
+        result = JSON.parse(raw) as Hover | null;
+        break;
+      }
+      case "definition":
+        analysed(request.source);
+        result = JSON.parse((session as Session).definition(request.at)) as DefinitionTarget | null;
         break;
       case "complete":
         analysed(request.source);

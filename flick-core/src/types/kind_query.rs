@@ -1,6 +1,12 @@
+use std::mem;
+use std::sync::atomic::AtomicBool;
+
+use super::convert::TyVar;
+use super::ty::{Index, Type};
+use super::type_let::{EvalBudget, Fuel, Stop};
 use super::{
-    Builtins, ForeignBackendSpec, Kind, Limits, Options, StaticContext, Thresholds, Watched,
-    builtin_env, builtins, checker_in, convert,
+    Builtins, Checker, ForeignBackendSpec, Kind, Limits, Options, StaticContext, Thresholds,
+    Watched, builtin_env, builtins, checker_in, convert,
 };
 use crate::diagnostics::{Diagnostic, Severity, codes};
 use crate::iface::Interface;
@@ -10,6 +16,129 @@ use crate::syntax::cst::Token;
 use crate::syntax::kind::SyntaxKind as K;
 use crate::syntax::lexer::lex;
 use crate::syntax::parse_type_at;
+
+#[path = "kind_query_display.rs"]
+mod display;
+use display::{format_interactive_type, inspect_bare_name};
+
+/// Interactive reduction outcome for a type-level query (`hover` or `:k`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TypeQueryStatus {
+    /// Non-reducible type, kind, or unsaturated type-level function.
+    Plain,
+    /// Saturated computation reduced to a value (`truncated` when display caps fired).
+    Computed { value: String, truncated: bool },
+    /// Reduction stalled on a neutral/rigid scrutinee.
+    Blocked {
+        scrutinee: String,
+        partial: Option<String>,
+    },
+    /// Reduction stopped at the interactive step/depth budget, a size limit, or a domain check.
+    Exhausted { reason: String },
+    /// Reduction observed cancellation and must never be rendered as a computed type.
+    Cancelled,
+}
+
+impl TypeQueryStatus {
+    /// Appends this reduction status onto `out`. When `multiline` is true, each
+    /// clause begins with `"\n  "`; otherwise `" "` precedes `=` and `"  "` precedes `--`.
+    pub fn append_to(&self, out: &mut String, multiline: bool) {
+        let eq_sep = if multiline { "\n  " } else { " " };
+        let note_sep = if multiline { "\n  " } else { "  " };
+        match self {
+            Self::Plain => {}
+            Self::Computed { value, .. } => {
+                out.push_str(eq_sep);
+                out.push_str("= ");
+                out.push_str(value);
+            }
+            Self::Blocked { scrutinee, partial } => {
+                if let Some(partial) = partial {
+                    out.push_str(eq_sep);
+                    out.push_str("= ");
+                    out.push_str(partial);
+                    out.push_str("  -- blocked on `");
+                } else {
+                    out.push_str(note_sep);
+                    out.push_str("-- blocked on `");
+                }
+                out.push_str(scrutinee);
+                out.push('`');
+            }
+            Self::Exhausted { reason } => {
+                out.push_str(note_sep);
+                out.push_str("-- ");
+                out.push_str(reason);
+            }
+            Self::Cancelled => {
+                out.push_str(note_sep);
+                out.push_str("-- reduction cancelled");
+            }
+        }
+    }
+}
+
+/// Kind and bounded reduction result of an interactive type query.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TypeQueryReport {
+    pub kind: Kind,
+    pub kind_display: String,
+    pub status: TypeQueryStatus,
+}
+
+/// Caller context and resource bounds for [`evaluate_type_query`].
+pub struct TypeQueryOptions<'a> {
+    /// Checked declarations of the open module (including private `type let` helpers).
+    pub own_declarations: Option<&'a Interface>,
+    /// Enclosing lexical rigid type variables `(name, kind)` in scope at the cursor.
+    pub local_vars: &'a [(String, Kind)],
+    pub budget: EvalBudget,
+    pub cancelled: Option<&'a AtomicBool>,
+}
+
+impl Default for TypeQueryOptions<'_> {
+    fn default() -> Self {
+        Self {
+            own_declarations: None,
+            local_vars: &[],
+            budget: EvalBudget::INTERACTIVE,
+            cancelled: None,
+        }
+    }
+}
+
+/// Formats `kind`, adding an explicit `forall k ….` prefix when `Kind::Var`s appear.
+#[must_use]
+pub fn format_kind_scheme(kind: &Kind) -> String {
+    let mut vars = Vec::new();
+    collect_kind_vars(kind, &mut vars);
+    if vars.is_empty() {
+        kind.to_string()
+    } else {
+        format!("forall {}. {kind}", vars.join(" "))
+    }
+}
+
+fn collect_kind_vars(kind: &Kind, out: &mut Vec<String>) {
+    match kind {
+        Kind::Var(name) => {
+            if !out.iter().any(|existing| existing == name) {
+                out.push(name.clone());
+            }
+        }
+        Kind::Row(inner) | Kind::List(inner) => collect_kind_vars(inner, out),
+        Kind::Arrow(a, b) | Kind::Fun(a, b) | Kind::App(a, b) => {
+            collect_kind_vars(a, out);
+            collect_kind_vars(b, out);
+        }
+        Kind::Tuple(items) => {
+            for item in items {
+                collect_kind_vars(item, out);
+            }
+        }
+        _ => {}
+    }
+}
 
 /// Parses `text` as a Flick type expression via [`crate::syntax::parse_type_at`]
 /// and infers its [`Kind`] through [`KindStore`] in an environment with
@@ -22,19 +151,43 @@ pub fn infer_type_kind(
     imported: &dyn Fn(&str) -> Option<Interface>,
     builtins: &[Interface],
 ) -> Result<Kind, Vec<Diagnostic>> {
+    evaluate_type_query(
+        text,
+        file,
+        module_name,
+        syntax,
+        imported,
+        builtins,
+        &TypeQueryOptions::default(),
+    )
+    .map(|report| report.kind)
+}
+
+/// Evaluates an interactive type/kind query with bounded, cancellable reduction.
+#[allow(clippy::too_many_lines)]
+pub fn evaluate_type_query(
+    text: &str,
+    file: FileId,
+    module_name: &str,
+    syntax: &ModuleSyntax,
+    imported: &dyn Fn(&str) -> Option<Interface>,
+    builtins_slice: &[Interface],
+    query_opts: &TypeQueryOptions<'_>,
+) -> Result<TypeQueryReport, Vec<Diagnostic>> {
     let (raw, mut diagnostics) = lex(text, file);
     if diagnostics.iter().any(|d| d.severity == Severity::Error) {
         return Err(diagnostics);
     }
-    let tokens: Vec<Token> = raw
-        .iter()
-        .filter(|t| t.kind != K::Eof)
-        .map(|t| Token {
-            kind: t.kind,
-            start: t.start,
-            end: t.end,
-        })
-        .collect();
+    let mut tokens = Vec::with_capacity(raw.len());
+    for t in &raw {
+        if t.kind != K::Eof {
+            tokens.push(Token {
+                kind: t.kind,
+                start: t.start,
+                end: t.end,
+            });
+        }
+    }
     let Some(fragment) = parse_type_at(text, file, &tokens, &[]) else {
         let len = u32::try_from(text.len()).unwrap_or(0);
         return Err(vec![Diagnostic::error(
@@ -59,10 +212,10 @@ pub fn infer_type_kind(
     }
 
     let owned;
-    let builtins_env = if let Some(by_class) = builtins::are_builtins(builtins) {
+    let builtins_env = if let Some(by_class) = builtins::are_builtins(builtins_slice) {
         builtin_env(by_class)
     } else {
-        owned = Builtins::new(builtins);
+        owned = Builtins::new(builtins_slice);
         &owned
     };
     let module = Module {
@@ -94,6 +247,24 @@ pub fn infer_type_kind(
         options,
         StaticContext::default(),
     );
+    if let Some(own) = query_opts.own_declarations {
+        let _ = checker.env.learn(own);
+        for export in &own.exports {
+            if export.entity.module == module_name {
+                checker
+                    .env
+                    .declare(export.entity.namespace, &export.entity.name);
+            }
+        }
+    }
+    for (name, kind) in query_opts.local_vars {
+        checker.cx.tyvars.push(TyVar {
+            name: name.clone(),
+            ty: Type::Var(name.clone()),
+            kind: kind.clone(),
+        });
+    }
+
     let mut node = &fragment.tree;
     while node.kind == K::ParenType {
         let Some(inner) = node.nodes().next() else {
@@ -101,20 +272,162 @@ pub fn infer_type_kind(
         };
         node = inner;
     }
-    let kind = if node.kind == K::NameType && !node.has_token(K::NoneKw) {
+
+    if let Some(report) = inspect_bare_name(&mut checker, node) {
+        return Ok(report);
+    }
+
+    // Elaborate without eager compile-budget reduction so interactive step/depth
+    // bounds and cancellation govern every reduction step.
+    checker.let_args += 1;
+    let (raw_ty, raw_kind) = if node.kind == K::NameType && !node.has_token(K::NoneKw) {
         checker
             .type_name(node, convert::Free::Quantify)
-            .map_or(Kind::Type, |(_, k)| k)
+            .unwrap_or((Type::Error, Kind::Type))
     } else {
         let expected = checker.kinds.fresh();
-        let _ = checker.ty(node, &expected, convert::Free::Quantify);
-        expected
+        let ty = checker.ty(node, &expected, convert::Free::Quantify);
+        (ty, expected)
     };
-    let resolved = checker.kinds.zonk(&kind, true);
-    diagnostics.extend(checker.diagnostics);
+    checker.let_args -= 1;
+
+    diagnostics.extend(mem::take(&mut checker.diagnostics));
     if diagnostics.iter().any(|d| d.severity == Severity::Error) {
-        Err(diagnostics)
-    } else {
-        Ok(resolved)
+        return Err(diagnostics);
     }
+
+    let resolved_kind = resolve_query_kind(&mut checker, &raw_ty, &raw_kind);
+    let kind_display = format_kind_scheme(&resolved_kind);
+
+    let mut fuel = Fuel::interactive(query_opts.budget, query_opts.cancelled);
+    if fuel.check_cancelled().is_err() {
+        return Ok(TypeQueryReport {
+            kind: resolved_kind,
+            kind_display,
+            status: TypeQueryStatus::Cancelled,
+        });
+    }
+
+    let expanded = expand_transparent_call_aliases(&checker, &raw_ty);
+    if !has_saturated_call(&checker, &expanded) {
+        return Ok(TypeQueryReport {
+            kind: resolved_kind,
+            kind_display,
+            status: TypeQueryStatus::Plain,
+        });
+    }
+
+    let status = match checker.normalize_index(&expanded, &mut fuel) {
+        Err(Stop::Cancelled) => TypeQueryStatus::Cancelled,
+        Err(Stop::Budget) => TypeQueryStatus::Exhausted {
+            reason: format!(
+                "reduction stopped: exceeded interactive budget ({} steps, depth {})",
+                query_opts.budget.steps, query_opts.budget.depth
+            ),
+        },
+        Err(Stop::Limit(why) | Stop::Domain(why)) => TypeQueryStatus::Exhausted {
+            reason: format!("reduction stopped: {why}"),
+        },
+        Err(Stop::Stuck) => TypeQueryStatus::Blocked {
+            scrutinee: blocked_scrutinee(&checker, fuel.blocked.as_ref()),
+            partial: None,
+        },
+        Ok(normal) => {
+            let zonked = checker.zonk(&normal);
+            if has_saturated_call(&checker, &zonked) {
+                let scrutinee = blocked_scrutinee(&checker, fuel.blocked.as_ref());
+                let raw_zonked = checker.zonk(&expanded);
+                let partial = (zonked != raw_zonked)
+                    .then(|| format_interactive_type(&checker, &zonked, &resolved_kind).0);
+                TypeQueryStatus::Blocked { scrutinee, partial }
+            } else {
+                let (value, truncated) = format_interactive_type(&checker, &zonked, &resolved_kind);
+                TypeQueryStatus::Computed { value, truncated }
+            }
+        }
+    };
+
+    Ok(TypeQueryReport {
+        kind: resolved_kind,
+        kind_display,
+        status,
+    })
+}
+
+fn blocked_scrutinee(checker: &Checker<'_>, blocked: Option<&Type>) -> String {
+    blocked.map_or_else(
+        || "_".to_owned(),
+        |b| format_interactive_type(checker, &checker.zonk(b), &Kind::Type).0,
+    )
+}
+
+fn resolve_query_kind(checker: &mut Checker<'_>, raw_ty: &Type, raw_kind: &Kind) -> Kind {
+    let is_index_fn = raw_ty.contains(&mut |t| matches!(t, Type::Index(_)));
+    if !is_index_fn {
+        return checker.kinds.zonk(raw_kind, true);
+    }
+    let partial = checker.kinds.zonk(raw_kind, false);
+    let mut names = Vec::new();
+    collect_kind_vars(&partial, &mut names);
+    let mut metas: Vec<(super::ty::MetaOccurrence, String)> = Vec::new();
+    name_open_metas(&partial, &mut names, &mut metas)
+}
+
+fn name_open_metas(
+    kind: &Kind,
+    used: &mut Vec<String>,
+    metas: &mut Vec<(super::ty::MetaOccurrence, String)>,
+) -> Kind {
+    match kind {
+        Kind::Meta(m) => {
+            if let Some((_, existing)) = metas.iter().find(|(k, _)| k == m) {
+                return Kind::Var(existing.clone());
+            }
+            let chosen = ["k", "l", "m", "n"]
+                .into_iter()
+                .find(|&c| !used.iter().any(|u| u == c))
+                .map_or_else(|| format!("k{}", metas.len() + 1), str::to_owned);
+            used.push(chosen.clone());
+            metas.push((m.clone(), chosen.clone()));
+            Kind::Var(chosen)
+        }
+        Kind::Row(inner) => Kind::Row(Box::new(name_open_metas(inner, used, metas))),
+        Kind::List(inner) => Kind::List(Box::new(name_open_metas(inner, used, metas))),
+        Kind::Arrow(a, b) => Kind::Arrow(
+            Box::new(name_open_metas(a, used, metas)),
+            Box::new(name_open_metas(b, used, metas)),
+        ),
+        Kind::Fun(a, b) => Kind::Fun(
+            Box::new(name_open_metas(a, used, metas)),
+            Box::new(name_open_metas(b, used, metas)),
+        ),
+        Kind::App(a, b) => Kind::App(
+            Box::new(name_open_metas(a, used, metas)),
+            Box::new(name_open_metas(b, used, metas)),
+        ),
+        Kind::Tuple(items) => {
+            let mut out = Vec::with_capacity(items.len());
+            for k in items {
+                out.push(name_open_metas(k, used, metas));
+            }
+            Kind::Tuple(out)
+        }
+        other => other.clone(),
+    }
+}
+
+fn expand_transparent_call_aliases(checker: &Checker<'_>, ty: &Type) -> Type {
+    let unfolded = checker.unfold_aliases(ty);
+    unfolded.map_children(&mut |child| expand_transparent_call_aliases(checker, child))
+}
+
+fn has_saturated_call(checker: &Checker<'_>, ty: &Type) -> bool {
+    ty.contains(&mut |part| {
+        matches!(
+            part,
+            Type::Index(index)
+                if matches!(&**index, Index::Apply { fun, args }
+                    if checker.fun_arity(fun).is_some_and(|arity| args.len() >= arity))
+        )
+    })
 }

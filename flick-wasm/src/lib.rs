@@ -25,6 +25,7 @@ use flick_core::ide::{CompletionKind, Ide};
 use flick_core::project::config::Config;
 use flick_core::project::{self, Analysis, Host, ModuleCache, Project};
 use flick_core::source::{FileId, SourceMap};
+use flick_core::types::EvalBudget;
 use serde_json::{Value, json};
 use wasm_bindgen::prelude::*;
 
@@ -219,40 +220,51 @@ impl Session {
     /// `{ "text", "from", "to" }`: what hovering at the UTF-16 offset `at`
     /// shows, as Markdown, and the range it is about; `null` for nothing.
     pub fn hover(&self, at: u32) -> String {
+        self.hover_with_budget(at, EvalBudget::INTERACTIVE.steps)
+    }
+
+    /// [`Session::hover`] with an explicit interactive reduction step budget.
+    pub fn hover_with_budget(&self, at: u32, max_steps: u32) -> String {
         let Some(file) = self.file() else {
-            return Value::Null.to_string();
+            return "null".to_owned();
         };
         let ide = Ide {
             analysis: &self.analysis,
             sources: &self.sources,
         };
-        ide.hover(file, byte_offset(&self.text, at))
-            .map_or(Value::Null, |(text, (start, end))| {
-                json!({
-                    "text": text,
-                    "from": utf16_offset(&self.text, start),
-                    "to": utf16_offset(&self.text, end),
-                })
-            })
-            .to_string()
+        let budget = EvalBudget {
+            steps: max_steps,
+            depth: EvalBudget::INTERACTIVE.depth,
+        };
+        ide.hover_with_options(file, byte_offset(&self.text, at), budget, None)
+            .ok()
+            .flatten()
+            .map_or_else(
+                || "null".to_owned(),
+                |(text, (start, end))| ide::hover_json(&self.text, &text, start, end),
+            )
     }
 
     /// A JSON array of `{ "label", "kind", "detail" }`: what may stand at the
     /// UTF-16 offset `at`; `dotted` when a `.` was just typed.
     pub fn complete(&self, at: u32, dotted: bool) -> String {
         let Some(file) = self.file() else {
-            return Value::Array(Vec::new()).to_string();
+            return "[]".to_owned();
         };
         let ide = Ide {
             analysis: &self.analysis,
             sources: &self.sources,
         };
-        let items: Vec<Value> = ide
+        let items: Vec<ide::CompletionObj> = ide
             .complete(file, byte_offset(&self.text, at), dotted)
             .into_iter()
-            .map(|c| json!({ "label": c.label, "kind": kind(c.kind), "detail": c.detail }))
+            .map(|c| ide::CompletionObj {
+                label: c.label,
+                kind: kind(c.kind),
+                detail: c.detail,
+            })
             .collect();
-        Value::Array(items).to_string()
+        serde_json::to_string(&items).unwrap_or_default()
     }
 }
 

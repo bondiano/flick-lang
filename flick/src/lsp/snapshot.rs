@@ -1,7 +1,7 @@
 //! What the server knows of a file: the analysis of its project, or of the
 //! built-in module it is, over the documents open in the editor.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::env;
 use std::fs;
 use std::io;
@@ -540,6 +540,7 @@ pub(super) fn analyze_builtin(path: &Path, index: usize) -> Snapshot {
             }],
             compilation: Compilation::default(),
             diagnostics,
+            packages: BTreeMap::new(),
             foreign_backend: types::ForeignBackendSpec::js(),
             plugin_attributes: Arc::from([]),
         },

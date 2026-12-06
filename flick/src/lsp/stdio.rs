@@ -22,6 +22,7 @@ enum Event {
     Wake,
 }
 
+#[allow(clippy::too_many_lines)]
 pub fn serve() -> ExitCode {
     logging::init();
     // the server cannot check a file without them; the editor shows the log
@@ -88,6 +89,7 @@ pub fn serve() -> ExitCode {
             ("shutdown", Some(id)) => {
                 info!("shutdown requested");
                 shut_down = true;
+                server.cancel_hover(None);
                 server.cancel_proof_search(None);
                 server.send(&protocol::response(id, &Value::Null));
             }
@@ -103,6 +105,17 @@ pub fn serve() -> ExitCode {
                         id,
                         deferred::INTERNAL_ERROR,
                         "proof search failed",
+                    ));
+                }
+            }
+            ("textDocument/hover", Some(id)) if !shut_down => {
+                if server.should_defer(method, params) {
+                    server.defer(id.clone(), method, params.clone());
+                } else if server.guarded(|s| s.start_hover(id, params)).is_none() {
+                    server.send(&protocol::error(
+                        id,
+                        deferred::INTERNAL_ERROR,
+                        "hover failed",
                     ));
                 }
             }

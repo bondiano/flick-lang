@@ -194,6 +194,8 @@ impl Checker<'_> {
                 witnesses: self.static_witnesses,
                 #[cfg(not(target_arch = "wasm32"))]
                 ir_lookup: None,
+                #[cfg(not(target_arch = "wasm32"))]
+                module_file: self.module_file,
                 skip_ir_types: true,
             },
         );

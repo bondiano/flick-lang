@@ -185,10 +185,10 @@ impl ReplEngine for AttachReplEngine {
     }
 
     fn kind_of(&mut self, ty: &str) -> EngineResponse {
-        match self.session.kind_of_type(ty) {
-            Ok(kind) => EngineResponse::Output {
+        match self.session.kind_report(ty) {
+            Ok(text) => EngineResponse::Output {
                 stdout: String::new(),
-                result: Some(kind.to_string()),
+                result: Some(text),
             },
             Err(diagnostics) => EngineResponse::Error {
                 stdout: String::new(),

@@ -51,7 +51,11 @@ impl Printer<'_, '_> {
             Index::Apply { fun, args } => {
                 let args: Vec<&Type> = args.iter().collect();
                 let head = match fun {
-                    Fun::Let { name, .. } => name.clone(),
+                    Fun::Let { module, name } => {
+                        let mut head = String::new();
+                        self.print_con(module, name, &mut head);
+                        head
+                    }
                     Fun::Builtin(Builtin::Row(op)) => lang::item(*op).label.clone(),
                     Fun::Builtin(builtin) => format!("{builtin:?}"),
                     Fun::Closure { .. } | Fun::Thunk { .. } => "(fun …)".to_owned(),

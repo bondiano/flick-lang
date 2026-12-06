@@ -96,7 +96,7 @@ impl fmt::Display for Step {
 /// The digest of a checked body: equal digests are equal bodies.
 #[must_use]
 pub fn digest(body: &Body) -> String {
-    let text = format!("{body:?}");
+    let text = format!("{:?}", (&body.params, &body.term));
     let hash = text.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
         (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
     });

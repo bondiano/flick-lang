@@ -12,72 +12,21 @@ use crate::logic::conversion::Step;
 use crate::types::Checker;
 use crate::types::env::Form;
 use crate::types::lang;
-use crate::types::ty::{Body, Builtin, Ctor, Fun, Index, Lit, Pat, Term, Type};
+use crate::types::ty::{Body, Builtin, Fun, Index, Lit, Pat, Term, Type};
+pub use fuel::EvalBudget;
+pub(super) use fuel::STEPS;
+pub(in crate::types) use fuel::{DiagTrace, Fuel, Stop};
+use matching::Matched;
 pub(in crate::types) use ops::NAT;
 use ops::truth;
 
-/// The steps one reduction may take before it reports its budget.
-// shortcut: fixed budgets; #1377 measures and makes them configurable
-pub(super) const STEPS: u32 = 100_000;
-/// How deeply evaluation may nest outside tail position.
-const DEPTH: u32 = 500;
-
-/// Why a reduction gave no value.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(in crate::types) enum Stop {
-    /// It ran out of steps or depth.
-    Budget,
-    /// A value grew past what an index may hold, said how.
-    Limit(String),
-    /// A primitive was applied outside its domain.
-    Domain(String),
-    /// It needs a value that is not known yet; a call catches this and
-    /// stands for itself.
-    Stuck,
-}
-
-/// What reducing may still spend, and the steps it took when they are kept
-/// as the conversion evidence of a proof.
-pub(in crate::types) struct Fuel {
-    steps: u32,
-    depth: u32,
-    pub(in crate::types) trace: Option<Vec<Step>>,
-}
-
-impl Fuel {
-    pub(in crate::types) fn new(steps: u32) -> Self {
-        Fuel {
-            steps,
-            depth: 0,
-            trace: None,
-        }
-    }
-
-    fn note(&mut self, step: impl FnOnce() -> Step) {
-        if let Some(trace) = &mut self.trace {
-            trace.push(step());
-        }
-    }
-
-    fn step(&mut self) -> Result<(), Stop> {
-        self.steps = self.steps.checked_sub(1).ok_or(Stop::Budget)?;
-        Ok(())
-    }
-}
-
-/// Whether a pattern matches a value.
-enum Matched {
-    Yes,
-    /// The value can never match it.
-    Apart,
-    /// The value is not known enough to tell.
-    Unknown,
-}
+mod fuel;
+mod matching;
 
 impl Checker<'_> {
     /// The checked body of a `type let`, of this module or from the
     /// interface of the module that declares it.
-    fn let_body(&self, module: &str, name: &str) -> Option<Arc<Body>> {
+    pub(self) fn let_body(&self, module: &str, name: &str) -> Option<Arc<Body>> {
         match &self.env.type_def(module, name)?.form {
             Form::TypeLet { body, .. } => body.clone(),
             _ => None,
@@ -100,7 +49,7 @@ impl Checker<'_> {
 
     /// `ty` normalized, with its aliases expanded at the head: what an
     /// operation on records reads.
-    fn index_unfolded(&self, ty: &Type, fuel: &mut Fuel) -> Result<Type, Stop> {
+    fn index_unfolded(&self, ty: &Type, fuel: &mut Fuel<'_>) -> Result<Type, Stop> {
         let mut ty = self.normalize_index(ty, fuel)?;
         loop {
             let expanded = self.unfold_aliases(&ty);
@@ -116,7 +65,7 @@ impl Checker<'_> {
     pub(in crate::types) fn normalize_index(
         &self,
         ty: &Type,
-        fuel: &mut Fuel,
+        fuel: &mut Fuel<'_>,
     ) -> Result<Type, Stop> {
         fuel.depth += 1;
         let result = self.index_normal_parts(ty, fuel);
@@ -124,17 +73,23 @@ impl Checker<'_> {
         result
     }
 
-    fn index_normal_parts(&self, ty: &Type, fuel: &mut Fuel) -> Result<Type, Stop> {
-        if fuel.depth > DEPTH {
+    fn index_normal_parts(&self, ty: &Type, fuel: &mut Fuel<'_>) -> Result<Type, Stop> {
+        fuel.check_cancelled()?;
+        if fuel.depth > fuel.max_depth {
             return Err(Stop::Budget);
         }
         let head = self.index_forced(ty.clone(), fuel)?;
         let mut stop = None;
-        let mut part = |t: &Type| match self.normalize_index(t, fuel) {
-            Ok(t) => t,
-            Err(e) => {
-                stop.get_or_insert(e);
-                Type::Error
+        let mut part = |t: &Type| {
+            if stop.is_some() {
+                return Type::Error;
+            }
+            match self.normalize_index(t, fuel) {
+                Ok(t) => t,
+                Err(e) => {
+                    stop.get_or_insert(e);
+                    Type::Error
+                }
             }
         };
         let normal = match head {
@@ -158,9 +113,9 @@ impl Checker<'_> {
     }
 
     /// `ty` reduced at its head, nested within the depth budget.
-    fn index_forced(&self, ty: Type, fuel: &mut Fuel) -> Result<Type, Stop> {
+    pub(self) fn index_forced(&self, ty: Type, fuel: &mut Fuel<'_>) -> Result<Type, Stop> {
         fuel.depth += 1;
-        let result = if fuel.depth > DEPTH {
+        let result = if fuel.depth > fuel.max_depth {
             Err(Stop::Budget)
         } else {
             self.index_head(ty, fuel)
@@ -171,7 +126,7 @@ impl Checker<'_> {
 
     /// Reduces the head of `ty` until it is a value: a call with all its
     /// arguments runs, in a loop, so a tail call runs in place.
-    fn index_head(&self, mut ty: Type, fuel: &mut Fuel) -> Result<Type, Stop> {
+    fn index_head(&self, mut ty: Type, fuel: &mut Fuel<'_>) -> Result<Type, Stop> {
         loop {
             if let Type::Meta(_) = ty {
                 let resolved = self.store.resolve(&ty);
@@ -187,19 +142,9 @@ impl Checker<'_> {
             let Index::Apply { fun, args } = &**index else {
                 return Ok(ty);
             };
-            let arity = match fun {
-                Fun::Let { module, name } => match self.let_body(module, name) {
-                    Some(body) => body.params.len(),
-                    // a body this module does not have waits for one
-                    None => return Ok(ty),
-                },
-                Fun::Closure { .. } | Fun::Builtin(Builtin::Succ) => 1,
-                Fun::Thunk { .. } => 0,
-                Fun::Builtin(Builtin::Cons) => 2,
-                // only a primitive is read into a body
-                Fun::Builtin(Builtin::Row(op)) => {
-                    lang::primitive_arity(*op).expect("a type-level primitive")
-                }
+            let Some(arity) = self.fun_arity(fun) else {
+                // a body this module does not have waits for one
+                return Ok(ty);
             };
             if args.len() < arity {
                 return Ok(ty);
@@ -216,15 +161,35 @@ impl Checker<'_> {
         }
     }
 
+    /// Number of arguments `fun` takes before it reduces, or `None` when a
+    /// `type let` has no body in scope.
+    pub(in crate::types) fn fun_arity(&self, fun: &Fun) -> Option<usize> {
+        Some(match fun {
+            Fun::Let { module, name } => self.let_body(module, name)?.params.len(),
+            Fun::Closure { .. } | Fun::Builtin(Builtin::Succ) => 1,
+            Fun::Thunk { .. } => 0,
+            Fun::Builtin(Builtin::Cons) => 2,
+            Fun::Builtin(Builtin::Row(op)) => lang::primitive_arity(*op)?,
+        })
+    }
+
     /// One call with exactly the arguments it takes.
-    fn index_call(&self, fun: &Fun, args: &[Type], fuel: &mut Fuel) -> Result<Type, Stop> {
-        match fun {
+    fn index_call(&self, fun: &Fun, args: &[Type], fuel: &mut Fuel<'_>) -> Result<Type, Stop> {
+        #[cfg(not(target_arch = "wasm32"))]
+        let pushed = fuel.diag.is_some() && matches!(fun, Fun::Let { .. });
+        #[cfg(not(target_arch = "wasm32"))]
+        if pushed {
+            self.push_diag_call(fun, args, fuel);
+        }
+        let result = match fun {
             Fun::Let { module, name } => {
                 let body = self.let_body(module, name).ok_or(Stop::Stuck)?;
-                fuel.note(|| Step::Call {
-                    module: module.clone(),
-                    name: name.clone(),
-                });
+                if fuel.trace.is_some() {
+                    fuel.push_step(Step::Call {
+                        module: module.clone(),
+                        name: name.clone(),
+                    });
+                }
                 let mut env = Vec::new();
                 for (pat, arg) in body.params.iter().zip(args) {
                     self.index_bind(pat, arg.clone(), &mut env, fuel)?;
@@ -243,36 +208,34 @@ impl Checker<'_> {
                 Ok(cons(args[0].clone(), tail))
             }
             Fun::Builtin(Builtin::Row(op)) => {
+                let mut blocked = fuel.blocked.take();
                 let mut normal = |t: &Type| self.index_unfolded(t, fuel);
-                let value = self.reduce_row_function(*op, args, &mut normal)?;
-                let value = value.ok_or(Stop::Stuck)?;
-                fuel.note(|| Step::Prim(*op, value.clone()));
+                let out = self.reduce_row_function(*op, args, &mut normal, &mut blocked);
+                if fuel.blocked.is_none() {
+                    fuel.blocked = blocked;
+                }
+                let value = match out {
+                    Ok(Some(value)) => value,
+                    Ok(None) => return Err(Stop::Stuck),
+                    Err(stop) => return Err(stop),
+                };
+                if fuel.trace.is_some() {
+                    fuel.push_step(Step::Prim(*op, value.clone()));
+                }
                 Ok(value)
             }
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        if fuel.diag.is_some() {
+            self.finish_diag_call(fun, args, pushed, result.is_err(), fuel);
         }
-    }
-
-    /// Binds the names of an irrefutable pattern, or waits when the value
-    /// is not known enough to take apart.
-    fn index_bind(
-        &self,
-        pat: &Pat,
-        value: Type,
-        env: &mut Vec<Type>,
-        fuel: &mut Fuel,
-    ) -> Result<(), Stop> {
-        match self.index_matches(pat, value, env, fuel)? {
-            Matched::Yes => Ok(()),
-            Matched::Apart => Err(Stop::Domain(
-                "a pattern that matches every index did not match".to_owned(),
-            )),
-            Matched::Unknown => Err(Stop::Stuck),
-        }
+        result
     }
 
     /// The value of `term`, with `env` the values of its names; what an
     /// argument computes waits for its use.
-    fn index_eval(&self, term: &Term, env: &[Type], fuel: &mut Fuel) -> Result<Type, Stop> {
+    fn index_eval(&self, term: &Term, env: &[Type], fuel: &mut Fuel<'_>) -> Result<Type, Stop> {
+        fuel.check_cancelled()?;
         if let Some(value) = at_hand(term, env) {
             return Ok(value);
         }
@@ -284,8 +247,22 @@ impl Checker<'_> {
             Term::App(f, arg) => Type::app(self.index_eval(f, env, fuel)?, suspend(arg, env)),
             Term::If(condition, yes, no) => {
                 let condition = self.index_eval(condition, env, fuel)?;
-                let taken = truth(&self.index_forced(condition, fuel)?).ok_or(Stop::Stuck)?;
-                fuel.note(|| Step::Branch(taken));
+                let forced = self.index_forced(condition, fuel)?;
+                let taken = truth(&forced).ok_or_else(|| fuel.stuck(forced))?;
+                if fuel.trace.is_some() {
+                    fuel.push_step(Step::Branch(taken));
+                }
+                #[cfg(not(target_arch = "wasm32"))]
+                self.record_branch(
+                    term,
+                    usize::from(!taken),
+                    if taken {
+                        "selected the `then` branch"
+                    } else {
+                        "selected the `else` branch"
+                    },
+                    fuel,
+                );
                 self.index_eval(if taken { yes } else { no }, env, fuel)?
             }
             Term::Match(subject, arms) => {
@@ -301,7 +278,11 @@ impl Checker<'_> {
                     let mut bound = env.to_vec();
                     match self.index_matches(pat, subject.clone(), &mut bound, fuel)? {
                         Matched::Yes => {
-                            fuel.note(|| Step::Arm(i));
+                            if fuel.trace.is_some() {
+                                fuel.push_step(Step::Arm(i));
+                            }
+                            #[cfg(not(target_arch = "wasm32"))]
+                            self.record_branch(term, i, "selected this `match` arm", fuel);
                             return self.index_eval(body, &bound, fuel);
                         }
                         Matched::Apart => {}
@@ -317,120 +298,15 @@ impl Checker<'_> {
             }
             Term::Op(op, a, b, kind) => {
                 let value = self.index_op(*op, a, b, kind, env, fuel)?;
-                fuel.note(|| Step::Op(*op, value.clone()));
+                if fuel.trace.is_some() {
+                    fuel.push_step(Step::Op(*op, value.clone()));
+                }
                 value
             }
             // the forms `at_hand` takes
             _ => unreachable!("a value at hand"),
         })
     }
-
-    /// Whether `pat` matches `value`, binding its names in `env`.
-    fn index_matches(
-        &self,
-        pat: &Pat,
-        value: Type,
-        env: &mut Vec<Type>,
-        fuel: &mut Fuel,
-    ) -> Result<Matched, Stop> {
-        let (ctor, fields) = match pat {
-            Pat::Any => return Ok(Matched::Yes),
-            Pat::Var => {
-                env.push(value);
-                return Ok(Matched::Yes);
-            }
-            Pat::Or(alternatives) => {
-                let mut unknown = false;
-                for alt in alternatives {
-                    match self.index_matches(alt, value.clone(), env, fuel)? {
-                        Matched::Yes => return Ok(Matched::Yes),
-                        Matched::Unknown => unknown = true,
-                        Matched::Apart => {}
-                    }
-                }
-                return Ok(if unknown {
-                    Matched::Unknown
-                } else {
-                    Matched::Apart
-                });
-            }
-            Pat::Con(ctor, fields) => (ctor, fields),
-        };
-        let mut value = self.index_forced(value, fuel)?;
-        if matches!(ctor, Ctor::Type { .. }) {
-            value = self.whnf(&value);
-        }
-        let parts = match take_apart(ctor, fields.len(), &value) {
-            Taken::Parts(parts) => parts,
-            Taken::Apart => return Ok(Matched::Apart),
-            Taken::Unknown => return Ok(Matched::Unknown),
-        };
-        let mut result = Matched::Yes;
-        for (field, part) in fields.iter().zip(parts) {
-            match self.index_matches(field, part, env, fuel)? {
-                Matched::Apart => return Ok(Matched::Apart),
-                Matched::Unknown => result = Matched::Unknown,
-                Matched::Yes => {}
-            }
-        }
-        Ok(result)
-    }
-}
-
-/// The fields of `value` if `ctor` built it.
-fn take_apart(ctor: &Ctor, arity: usize, value: &Type) -> Taken {
-    if is_neutral(value) {
-        return Taken::Unknown;
-    }
-    let parts = |v: Vec<Type>| Taken::Parts(v);
-    match (ctor, value) {
-        (Ctor::Zero, Type::Index(i)) => match &**i {
-            Index::Int(0) => parts(Vec::new()),
-            _ => Taken::Apart,
-        },
-        (Ctor::Succ, Type::Index(i)) => match &**i {
-            Index::Int(n) if *n > 0 => parts(vec![index(Index::Int(n - 1))]),
-            Index::Succ(inner) => parts(vec![(**inner).clone()]),
-            _ => Taken::Apart,
-        },
-        (Ctor::Nil, Type::Index(i)) => match &**i {
-            Index::List(items) if items.is_empty() => parts(Vec::new()),
-            _ => Taken::Apart,
-        },
-        (Ctor::Cons, Type::Index(i)) => match &**i {
-            Index::List(items) if !items.is_empty() => parts(vec![
-                items[0].clone(),
-                index(Index::List(items[1..].to_vec())),
-            ]),
-            Index::Cons(head, tail) => parts(vec![(**head).clone(), (**tail).clone()]),
-            _ => Taken::Apart,
-        },
-        (Ctor::Tuple(_), Type::Tuple(items)) if items.len() == arity => parts(items.clone()),
-        (Ctor::Lit(lit), _) => match (lit, value) {
-            (Lit::Symbol(s), Type::Symbol(v)) if s == v => parts(Vec::new()),
-            (Lit::Int(n), Type::Index(i)) if **i == Index::Int(*n) => parts(Vec::new()),
-            (Lit::Char(c), Type::Index(i)) if **i == Index::Char(*c) => parts(Vec::new()),
-            _ => Taken::Apart,
-        },
-        (Ctor::Member { module, name } | Ctor::Type { module, name }, _) => {
-            let (head, args) = value.spine();
-            match head {
-                Type::Con { module: m, name: n }
-                    if m == module && n == name && args.len() == arity =>
-                {
-                    parts(args.into_iter().cloned().collect())
-                }
-                _ => Taken::Apart,
-            }
-        }
-        _ => Taken::Apart,
-    }
-}
-
-enum Taken {
-    Parts(Vec<Type>),
-    Apart,
-    Unknown,
 }
 
 fn index(index: Index) -> Type {

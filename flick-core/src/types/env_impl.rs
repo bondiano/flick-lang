@@ -141,7 +141,7 @@ impl<'b> Env<'b> {
     }
 
     /// Records the types and instances an interface carries.
-    fn learn(&mut self, interface: &Interface) -> Result<(), String> {
+    pub(in crate::types) fn learn(&mut self, interface: &Interface) -> Result<(), String> {
         self.learn_type_support(interface)?;
         self.learn_public(interface);
         Ok(())

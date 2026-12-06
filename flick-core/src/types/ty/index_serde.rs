@@ -108,6 +108,29 @@ impl<'de> Deserialize<'de> for Index {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+fn span_text([s, e]: [u32; 2]) -> Type {
+    Type::Symbol(format!("{s}:{e}"))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn read_span_text(t: &Type) -> Option<[u32; 2]> {
+    let (s, e) = symbol(t)?.split_once(':')?;
+    Some([s.parse().ok()?, e.parse().ok()?])
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn body(b: &Body) -> Type {
+    if b.at.is_none() && b.branches.is_empty() {
+        form("Body", [all(&b.params, pat), term(&b.term)])
+    } else {
+        let at = b.at.map_or_else(|| Type::Symbol(String::new()), span_text);
+        let branches = all(&b.branches, |&pair| span_text(pair));
+        form("Body", [all(&b.params, pat), term(&b.term), at, branches])
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
 fn body(b: &Body) -> Type {
     form("Body", [all(&b.params, pat), term(&b.term)])
 }
@@ -216,12 +239,38 @@ fn many<T>(t: &Type, f: impl Fn(&Type) -> Option<T>) -> Option<Vec<T>> {
     items(t)?.iter().map(f).collect()
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn read_body(t: &Type) -> Option<Body> {
     let (tag, args) = parts(t)?;
     match (tag, &args[..]) {
         ("Body", [params, t]) => Some(Body {
             params: many(params, read_pat)?,
             term: read_term(t)?,
+            at: None,
+            branches: Vec::new(),
+        }),
+        ("Body", [params, t, at, branches]) => Some(Body {
+            params: many(params, read_pat)?,
+            term: read_term(t)?,
+            at: if symbol(at)?.is_empty() {
+                None
+            } else {
+                Some(read_span_text(at)?)
+            },
+            branches: many(branches, read_span_text)?,
+        }),
+        _ => None,
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+fn read_body(t: &Type) -> Option<Body> {
+    let (tag, args) = parts(t)?;
+    match (tag, &args[..]) {
+        ("Body", [params, t] | [params, t, _, _]) => Some(Body {
+            params: many(params, read_pat)?,
+            term: read_term(t)?,
+            at: None,
         }),
         _ => None,
     }
@@ -463,10 +512,15 @@ mod tests {
                 ),
             ],
             term,
+            at: Some([10, 14]),
+            branches: vec![[20, 30], [31, 40]],
         };
         let json = serde_json::to_string(&body(&written)).expect("a type");
         let back: Type = serde_json::from_str(&json).expect("a type");
-        assert_eq!(read_body(&back), Some(written.clone()));
+        let decoded = read_body(&back).expect("decoded body");
+        assert_eq!(decoded, written);
+        assert_eq!(decoded.at, written.at);
+        assert_eq!(decoded.branches, written.branches);
         // an index in a type, with a closure and a thunk in it
         let closure = Index::Apply {
             fun: Fun::Closure {

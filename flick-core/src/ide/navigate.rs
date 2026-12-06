@@ -4,6 +4,8 @@
 //! its type, an instance's method to the instance.
 
 use std::collections::HashMap;
+#[cfg(all(feature = "native-project", not(target_arch = "wasm32")))]
+use std::fs;
 
 use super::{Ide, Location, Symbol, Target, tree};
 use crate::doc;
@@ -51,6 +53,18 @@ impl Ide<'_> {
                 target: Target::Builtin(module.to_owned()),
                 text: (*text).to_owned(),
                 tree: parse(text, FileId::default()).tree,
+                generated: String::new(),
+            });
+        }
+        #[cfg(all(feature = "native-project", not(target_arch = "wasm32")))]
+        if let Some((_, Some(path))) = self.analysis.packages.get(module)
+            && path.extension().is_some_and(|ext| ext == "fl")
+            && let Ok(text) = fs::read_to_string(path)
+        {
+            return Some(Source {
+                target: Target::Path(path.clone()),
+                tree: parse(&text, FileId::default()).tree,
+                text,
                 generated: String::new(),
             });
         }
@@ -134,6 +148,14 @@ impl Ide<'_> {
                 .chain(generated().into_iter().flatten())
                 .find(|d| d.namespace == entity.namespace && d.name == entity.name)?;
             return Some(at(source.target, found.span.start, found.span.end));
+        }
+        #[cfg(feature = "native-project")]
+        if let Some((iface, Some(path))) = self.analysis.packages.get(&entity.module) {
+            let [start, end] = iface
+                .find(entity.namespace, &entity.name)
+                .and_then(|e| e.at)
+                .unwrap_or([0, 0]);
+            return Some(at(Target::Path(path.clone()), start, end));
         }
         None
     }
