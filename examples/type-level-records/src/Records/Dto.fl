@@ -51,7 +51,7 @@ let apply patch p = {
 /// The second version of what a user exposes.
 upgrade : Int -> Public User -> V2 (Public User)
 let upgrade revision p = {
-  api_id = "u-" ++ Int.to_string p.api_id
+  api_id = "u-\{p.api_id}"
   api_display = p.api_display
   revision = revision
 }

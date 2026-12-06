@@ -45,7 +45,7 @@ let position_of l =
 /// `ok name` when the runtime agrees with the literal, `MISMATCH name`
 /// otherwise.
 check : String -> Bool -> String
-let check = (if _2 then "ok " ++ _1 else "MISMATCH " ++ _1)
+let check = (if _2 then "ok \{_1}" else "MISMATCH \{_1}")
 
 upper_sharp_s : Text (Symbol.Upper "straße") -> Text ("STRASSE")
 let upper_sharp_s l = l
