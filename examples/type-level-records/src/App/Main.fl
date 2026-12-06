@@ -1,0 +1,36 @@
+/// Record types computed while the program is checked, and the ordinary
+/// code that gives their values: a row read from SQL columns, what a
+/// service exposes of a user, a patch, a second version, and jobs whose
+/// tasks recover one error.
+module App.Main exposing (main)
+
+import Platform
+import Records.Sql exposing (Person, ada, nobody)
+import Records.Dto exposing (User, public, rename, apply, upgrade)
+import Jobs.Jobs exposing (present, missing, late, clock, fetched)
+
+person_text : Person -> String
+let person_text p =
+  match p.nickname with
+  | Some nickname -> show p.id ++ " " ++ nickname
+  | None -> show p.id ++ " without a nickname"
+
+main : Unit ->{Host.Console} Unit
+let main () =
+  for p <- [ada, nobody] do Platform.stdout_line ("person " ++ person_text p)
+  let user : User = { id = 1; display = "Ada"; internal_token = "secret" }
+  let exposed = public user
+  Platform.stdout_line ("public: " ++ show exposed.api_id ++ " " ++ exposed.api_display)
+  let patched = apply rename exposed
+  Platform.stdout_line ("patched: " ++ show patched.api_id ++ " " ++ patched.api_display)
+  let second = upgrade 2 patched
+  Platform.stdout_line
+    ("version 2: "
+      ++ second.api_id
+      ++ " "
+      ++ second.api_display
+      ++ " revision "
+      ++ show second.revision)
+  for jobs <- [present, missing, late] do
+    Platform.stdout_line
+      ("jobs " ++ show jobs.version ++ ": " ++ show (provide clock { fetched jobs }))

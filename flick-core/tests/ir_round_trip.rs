@@ -113,6 +113,7 @@ fn every_example_project_round_trips() {
         "mtl",
         "observability",
         "row-policies",
+        "type-level-records",
         "type-level-sonar",
         "type-library",
         "type-literals",
