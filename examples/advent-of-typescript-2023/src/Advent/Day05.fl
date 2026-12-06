@@ -1,0 +1,52 @@
+/// Day 5: Santa's list, one list after another. A list of Flick holds
+/// items of one kind, so the puzzle's tuple of strings, numbers, booleans
+/// and a nested tuple is a list of the tagged sum `Item`, its nested list
+/// kept whole. Passing anything but two lists is a kind error, where
+/// TypeScript rejects `null` and `undefined`.
+module Advent.Day05 exposing (..)
+
+import Row exposing (Truth(..))
+import Advent.Labels exposing (Symbols(..), symbols_text)
+
+type SantasList : forall k. List k -> List k -> List k
+type let SantasList = List.Append
+
+/// A value of the puzzle's last tuple: a string or number literal, a
+/// boolean literal, `boolean` itself, or a nested tuple.
+kind Item = Text Symbol | Number Nat | Flag Truth | Boolean | Nested (List Item)
+
+/// A value labelled with a list of items.
+type Items (is : List Item) = Items
+
+/// No names: an empty list needs the kind of its elements written once.
+type Nobody : List Symbol
+type let Nobody = []
+
+type Bads : List Symbol
+type let Bads = ["tommy", "trash"]
+
+type Goods : List Symbol
+type let Goods = ["bash", "tru"]
+
+test_0 : Symbols (SantasList Bads Goods) -> Symbols ["tommy", "trash", "bash", "tru"]
+let test_0 s = s
+
+test_1 : Symbols (SantasList Nobody Nobody) -> Symbols Nobody
+let test_1 s = s
+
+test_2 : Symbols (SantasList Nobody ["trash"]) -> Symbols ["trash"]
+let test_2 s = s
+
+test_3 :
+  Symbols (SantasList ["john"] ["ashley", "elliot", "ziltoid"]) ->
+  Symbols ["john", "ashley", "elliot", "ziltoid"]
+let test_3 s = s
+
+test_4 :
+  Items
+    (SantasList [Text "1", Number 2, Text "3"] [Flag No, Boolean, Text "4", Nested [Text "nested"]]) ->
+  Items [Text "1", Number 2, Text "3", Flag No, Boolean, Text "4", Nested [Text "nested"]]
+let test_4 s = s
+
+summary : Unit -> String
+let summary () = symbols_text (test_0 (Symbols "day 5: tommy, trash, bash, tru"))

@@ -1,0 +1,77 @@
+/// Day 2: the labels of a cookie survey. TypeScript's `keyof typeof
+/// value` is `Row.Labels` of the record type the value is annotated with,
+/// and its union a list in label order. A list of label/value pairs keeps
+/// the labels as written, in their order.
+module Advent.Day02 exposing (..)
+
+import Advent.Labels exposing (Symbols(..), symbols_text)
+
+type CookieSurveyInput : Type -> List Symbol
+type let CookieSurveyInput = Row.Labels
+
+type alias CookieInventory = {
+  chocolate : Int
+  sugar : Int
+  gingerBread : Int
+  peanutButter : Int
+  snickeDoodle : Int
+}
+
+cookie_inventory : CookieInventory
+let cookie_inventory = {
+  chocolate = 1
+  sugar = 20
+  gingerBread = 10
+  peanutButter = 30
+  snickeDoodle = 73
+}
+
+type alias Unrelated = {
+  hi : Int
+  hi2 : Int
+  hi3 : Int
+  hi4 : Int
+  hi5 : Int
+  hi6 : Int
+  hi7 : Int
+}
+
+unrelated : Unrelated
+let unrelated = { hi = 1; hi2 = 1; hi3 = 1; hi4 = 1; hi5 = 1; hi6 = 1; hi7 = 1 }
+
+test_cookies :
+  Symbols (CookieSurveyInput CookieInventory) ->
+  Symbols ["chocolate", "gingerBread", "peanutButter", "snickeDoodle", "sugar"]
+let test_cookies s = s
+
+test_unrelated :
+  Symbols (CookieSurveyInput Unrelated) -> Symbols ["hi", "hi2", "hi3", "hi4", "hi5", "hi6", "hi7"]
+let test_unrelated s = s
+
+/// The inventory as label/value pairs, in the order it is written.
+type Inventory : List (Symbol, Nat)
+type let Inventory = [
+  ("chocolate", 1),
+  ("sugar", 20),
+  ("gingerBread", 10),
+  ("peanutButter", 30),
+  ("snickeDoodle", 73),
+]
+
+type Keys : List (Symbol, Nat) -> List Symbol
+type let Keys pairs =
+  List.Map
+    (fun pair ->
+      match pair with
+      | (key, _) -> key)
+    pairs
+
+as_written :
+  Symbols (Keys Inventory) ->
+  Symbols ["chocolate", "sugar", "gingerBread", "peanutButter", "snickeDoodle"]
+let as_written s = s
+
+summary : Unit -> String
+let summary () =
+  symbols_text
+    (test_cookies (Symbols "day 2: chocolate, gingerBread, peanutButter, snickeDoodle, sugar"))

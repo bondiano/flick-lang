@@ -1,0 +1,75 @@
+/// A record of tasks whose errors a `type let` changes: `PublicJobs` takes
+/// `Missing` out of the errors of every task of the record and keeps
+/// everything else. The function that gives a value of the computed type
+/// is ordinary code: it recovers `Missing` with `0` and lets `Timeout` go.
+module Jobs.Jobs exposing (..)
+
+import Row exposing (None)
+
+service Clock =
+  now : Unit ->{} Int
+
+type error Missing = Missing String
+  deriving Eq, Show
+
+type error Timeout = Timeout
+  deriving Eq, Show
+
+type WithoutMissing : ErrorRow -> ErrorRow
+type let WithoutMissing e = {; -Missing | e}
+
+/// The errors of a task changed by `change`; any other type as it is.
+type OnTaskErrors : (ErrorRow -> ErrorRow) -> Type -> Type
+type let OnTaskErrors change t =
+  match t with
+  | Eff r e a -> Eff r (change e) a
+  | other -> other
+
+/// A record whose tasks recover `Missing`.
+type PublicJobs : Type -> Type
+type let PublicJobs = Row.MapTypes (OnTaskErrors WithoutMissing)
+
+type alias Jobs = { fetch : Eff {Clock} {; Missing, Timeout} Int; version : Int }
+
+/// `PublicJobs Jobs`, written by hand: `Clock`, `Int` and `version` are
+/// kept, and only `Timeout` is left.
+same : PublicJobs Jobs -> { fetch : Eff {Clock} {; Timeout} Int; version : Int }
+let same jobs = jobs
+
+/// A value labelled with what a record holds under a label.
+type Field (f : Option Type) = Field String
+
+/// The record has no `owner`, before and after.
+no_owner : Field (Row.Lookup "owner" (PublicJobs Jobs)) -> Field None
+let no_owner f = f
+
+/// A value of the computed type: `Missing` gives `0`, `Timeout` goes out.
+public_jobs : Jobs -> PublicJobs Jobs
+let public_jobs jobs =
+  let safe = task {
+    try await jobs.fetch with
+    | Missing _ -> 0
+  }
+  { fetch = safe; version = jobs.version }
+
+/// The three jobs the example runs: one that fetches, one whose fetch is
+/// missing, and one whose fetch times out.
+present : Jobs
+let present = { fetch = task { Clock.now () }; version = 1 }
+
+missing : Jobs
+let missing = { fetch = task { Fail.fail (Missing "cache") }; version = 2 }
+
+late : Jobs
+let late = { fetch = task { Fail.fail Timeout }; version = 3 }
+
+/// A clock that always tells 42.
+clock : Layer {} {} {Clock}
+let clock = Layer.succeed Clock { now = fun () -> 42 }
+
+/// The fetch of public jobs, a timeout as `-1`.
+fetched : Jobs ->{Clock} Int
+let fetched jobs =
+  let public = same (public_jobs jobs)
+  try await public.fetch with
+  | Timeout -> -1

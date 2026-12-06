@@ -1,0 +1,34 @@
+/// Day 7: good children's keys get a `good_` prefix. TypeScript's key
+/// remapping is `Row.RenameKeys`.
+module Advent.Day07 exposing (..)
+
+import Advent.Labels exposing (Named, Shaped(..), shaped_text)
+
+type AppendGood : Type -> Type
+type let AppendGood = Row.RenameKeys (Symbol.Append "good_")
+
+type alias WellBehavedList = {
+  tom : { address : Named "1 candy cane lane" }
+  timmy : { address : Named "43 chocolate dr" }
+  trash : { address : Named "637 starlight way" }
+  candace : { address : Named "12 aurora" }
+}
+
+test_wellBehaved :
+  Shaped (AppendGood WellBehavedList) ->
+  Shaped
+    {
+      good_tom : { address : Named "1 candy cane lane" }
+      good_timmy : { address : Named "43 chocolate dr" }
+      good_trash : { address : Named "637 starlight way" }
+      good_candace : { address : Named "12 aurora" }
+    }
+let test_wellBehaved s = s
+
+test_Unrelated :
+  Shaped (AppendGood { dont : Named "cheat"; play : Named "fair" }) ->
+  Shaped { good_dont : Named "cheat"; good_play : Named "fair" }
+let test_Unrelated s = s
+
+summary : Unit -> String
+let summary () = shaped_text (test_Unrelated (Shaped "day 7: good_dont and good_play"))

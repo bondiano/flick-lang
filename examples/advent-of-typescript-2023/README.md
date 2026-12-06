@@ -6,10 +6,18 @@ and the expected results of the puzzle are signatures in the same module.
 A signature holds only for the value the compiler computes, so
 `flick check` fails with the exact row, cell, phase or verdict that differs.
 
-This project holds days 20 to 23 for now.
+This project holds days 1 to 8 and 20 to 23 for now.
 
 | Day | Module | Puzzle | What is checked |
 | - | - | - | - |
+| 1 | [`Advent.Day01`](src/Advent/Day01.fl) | [day-1.ts](https://github.com/bondiano/advent-of-typescript-2023/blob/be5294c832b9927e64edb11aa954a975a7cdca6b/src/day-1.ts) | the union of two cookies, as a list |
+| 2 | [`Advent.Day02`](src/Advent/Day02.fl) | [day-2.ts](https://github.com/bondiano/advent-of-typescript-2023/blob/be5294c832b9927e64edb11aa954a975a7cdca6b/src/day-2.ts) | the labels of both records, and of the inventory as written |
+| 3 | [`Advent.Day03`](src/Advent/Day03.fl) | [day-3.ts](https://github.com/bondiano/advent-of-typescript-2023/blob/be5294c832b9927e64edb11aa954a975a7cdca6b/src/day-3.ts) | the three gift records |
+| 4 | [`Advent.Day04`](src/Advent/Day04.fl) | [day-4.ts](https://github.com/bondiano/advent-of-typescript-2023/blob/be5294c832b9927e64edb11aa954a975a7cdca6b/src/day-4.ts) | an address for each child of both lists |
+| 5 | [`Advent.Day05`](src/Advent/Day05.fl) | [day-5.ts](https://github.com/bondiano/advent-of-typescript-2023/blob/be5294c832b9927e64edb11aa954a975a7cdca6b/src/day-5.ts) | the five concatenations; a list of the tagged sum `Item` for the mixed tuple |
+| 6 | [`Advent.Day06`](src/Advent/Day06.fl) | [day-6.ts](https://github.com/bondiano/advent-of-typescript-2023/blob/be5294c832b9927e64edb11aa954a975a7cdca6b/src/day-6.ts) | the three filters, each item once |
+| 7 | [`Advent.Day07`](src/Advent/Day07.fl) | [day-7.ts](https://github.com/bondiano/advent-of-typescript-2023/blob/be5294c832b9927e64edb11aa954a975a7cdca6b/src/day-7.ts) | both renamed lists |
+| 8 | [`Advent.Day08`](src/Advent/Day08.fl) | [day-8.ts](https://github.com/bondiano/advent-of-typescript-2023/blob/be5294c832b9927e64edb11aa954a975a7cdca6b/src/day-8.ts) | both lists without their `naughty_` keys |
 | 20 | [`Advent.Day20`](src/Advent/Day20.fl) | [day-20.ts](https://github.com/bondiano/advent-of-typescript-2023/blob/be5294c832b9927e64edb11aa954a975a7cdca6b/src/day-20.ts) | the four banners, row for row with their trailing spaces |
 | 21 | [`Advent.Day21`](src/Advent/Day21.fl) | [day-21.ts](https://github.com/bondiano/advent-of-typescript-2023/blob/be5294c832b9927e64edb11aa954a975a7cdca6b/src/day-21.ts) | the nine positions, board and phase, the win of `⭕` the puzzle leaves unchecked too |
 | 22 | [`Advent.Day22`](src/Advent/Day22.fl) | [day-22.ts](https://github.com/bondiano/advent-of-typescript-2023/blob/be5294c832b9927e64edb11aa954a975a7cdca6b/src/day-22.ts) | the eight boards in order, `Yes, Yes, Yes, No, No, No, No, No`, and all 27 groups of two of them |
@@ -62,6 +70,28 @@ right and 12 up to the right).
 The results of the puzzle are kept as they are. Where the puzzle leaves a
 rule open, or its solution takes a shortcut, this example states its rule
 and checks it apart, next to the puzzle's own results:
+- **Unions.** A union of literals is a list. It is written in the order
+  the puzzle gives (day 1), or in label order when it comes from
+  `Row.Labels` (day 2). A filter keeps each item once, as a union would
+  (day 6).
+- **`keyof typeof`** (day 2) is `Row.Labels` of the record type the value
+  is annotated with. A list of label/value pairs keeps the labels exactly
+  as written, in their order.
+- **Literal types as fields** (days 3, 4, 7, 8) are `Named "Car"`. `from` is
+  a keyword of Flick, so the gift's field is `sender` (day 3).
+- **Mixed tuples** (day 5). A list holds items of one kind, so the puzzle's
+  tuple of strings, numbers, booleans and a nested tuple is a list of the
+  tagged sum `Item`, with the nested list kept whole. An empty list has its
+  element kind written once (`Nobody : List Symbol`). Two arguments that
+  are no lists are a kind error, `FLICK-T002`, pinned in
+  [`tests/check/fail/types/advent.fl`](../../tests/check/fail/types/advent.fl).
+  TypeScript refuses `null` and `undefined` there.
+- **Assignability** (day 6). TypeScript takes out every type assignable to
+  `Function`. Here the puzzle's three types are the tags `Str`, `Num` and
+  `Fn`, and the filter takes out `Fn`.
+- **Key patterns** (days 7, 8). The key remapping is `Row.RenameKeys`.
+  `Omit` with `naughty_${string}` is `Row.FilterKeys` with a prefix test
+  written over the characters of a key.
 - **Phases.** A phase is `Turn "❌"`, `Won "❌"` or `Draw`, a kind of its own,
   where the puzzle writes `'❌'`, `'❌ Won'` and `'Draw'`.
 - **Diagonals.** Every diagonal of Connect Four wins, both ways. The

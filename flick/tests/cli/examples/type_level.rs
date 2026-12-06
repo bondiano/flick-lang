@@ -136,7 +136,7 @@ fn the_advent_example_prints_a_line_for_each_day_on_go() {
 }
 
 /// A changed result of the puzzle fails where it differs: a glyph row, a
-/// cell, a phase, or the verdict a proof claims.
+/// cell, a phase, a renamed key, or the verdict a proof claims.
 #[test]
 fn a_changed_advent_result_is_reported_where_it_differs() {
     let cases = [
@@ -162,6 +162,13 @@ fn a_changed_advent_result_is_reported_where_it_differs() {
             "`\"🟡\"` is not `\"🔴\"`",
         ),
         (
+            "src/Advent/Day07.fl",
+            "Shaped { good_dont : Named \"cheat\"; good_play : Named \"fair\" }",
+            "Shaped { good_dont : Named \"cheat\"; play : Named \"fair\" }",
+            "check",
+            "expected `Shaped { good_dont : Named \"cheat\"; play : Named \"fair\" }`",
+        ),
+        (
             "proofs/Advent/Sudoku.fl",
             "(Verdict (Validate LatinSquare)) (Verdict No)",
             "(Verdict (Validate LatinSquare)) (Verdict Yes)",
@@ -185,4 +192,32 @@ fn a_changed_advent_result_is_reported_where_it_differs() {
             "{file}: {stderr}"
         );
     }
+}
+
+#[test]
+fn the_type_level_records_example_checks_proves_and_is_formatted() {
+    let dir = common::example("type-level-records", "examples/type-level-records-check");
+    success(&dir, &["check", "--warnings-as-errors"]);
+    success(&dir, &["fmt", "--check"]);
+    success(&dir, &["fmt", "--check", "proofs", "test"]);
+    success(&dir, &["prove"]);
+}
+
+#[test]
+#[ignore = "needs Node and the installed runtime"]
+fn the_type_level_records_example_prints_its_values() {
+    prints_expected("type-level-records", "js");
+}
+
+#[test]
+#[ignore = "needs Go"]
+fn the_type_level_records_example_prints_its_values_on_go() {
+    prints_expected("type-level-records", "go");
+}
+
+#[test]
+#[ignore = "needs Node and the installed runtime"]
+fn the_type_level_records_jobs_recover_missing_and_keep_timeout() {
+    let dir = common::example("type-level-records", "examples/type-level-records-test");
+    success(&dir, &["test", "--target", "js", "--seed", "7"]);
 }
