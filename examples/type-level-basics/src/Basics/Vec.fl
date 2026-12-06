@@ -1,0 +1,34 @@
+/// Where a computed index meets the program: a number known to the type
+/// checker (`SNat n`, a singleton) and a list whose length is in its type
+/// (`Vec n a`). `replicate` makes a vector as long as its number says, and
+/// the checker holds the caller to that length.
+module Basics.Vec exposing (..)
+
+/// A natural number whose value is its type's index.
+type SNat (n : Nat) =
+  | SZ : SNat 0
+  | SS (SNat m) : SNat (Succ m)
+
+/// A list of exactly `n` items.
+type Vec (n : Nat) a =
+  | VNil : Vec 0 a
+  | VCons a (Vec m a) : Vec (Succ m) a
+
+/// `n` copies of `x`: the result is as long as the number given.
+replicate : forall n a. SNat n -> a -> Vec n a
+let rec replicate n x =
+  match n with
+  | SZ -> VNil
+  | SS m -> VCons x (replicate m x)
+
+/// The items of a vector, as a list.
+to_list : forall n a. Vec n a -> List a
+let rec to_list v =
+  match v with
+  | VNil -> []
+  | VCons x rest -> [x] ++ to_list rest
+
+/// Two copies of `"x"`: the checker computes that `replicate` given
+/// `SS (SS SZ)` is a `Vec 2 String`.
+pair : Vec 2 String
+let pair = replicate (SS (SS SZ)) "x"

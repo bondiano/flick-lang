@@ -1,0 +1,12 @@
+/// Type-level basics: truth tables and list functions computed while the
+/// program is checked, and a vector whose length is in its type.
+module App.Main exposing (main)
+
+import Platform
+import Basics.Logic
+import Basics.Vec exposing (pair, to_list)
+
+main : Unit ->{Host.Console} Unit
+let main () =
+  Platform.stdout_line (Basics.Logic.summary ())
+  Platform.stdout_line ("pair: " ++ String.join " " (to_list pair))

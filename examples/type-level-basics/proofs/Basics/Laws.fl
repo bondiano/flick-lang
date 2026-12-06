@@ -1,0 +1,10 @@
+/// A closed reduction, proved: both sides of `same_type` are known, so the
+/// proof kernel computes them again, on its own, and accepts `refl` only
+/// when they are the same type.
+module Basics.Laws exposing (..)
+
+import Row exposing (Truth(..), Not)
+
+type Truths (ts : List Truth) = Truths
+
+proof not_each where same_type (Truths (List.Map Not [Yes, No])) (Truths [No, Yes]) = refl

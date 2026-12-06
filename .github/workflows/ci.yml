@@ -176,6 +176,9 @@ jobs:
           node-version-file: .tool-versions
           cache: pnpm
       - run: just e2e-tests
+      # the documented commands of the type-level examples, as a matrix in
+      # the job summary
+      - run: just type-level-examples
       # the primitive kernel's suite; e2e-js is near its time limit
       - run: just kernel
       - uses: actions/upload-artifact@v7

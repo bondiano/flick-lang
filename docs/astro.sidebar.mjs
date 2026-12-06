@@ -47,7 +47,12 @@ export const sidebar = [
   {
     label: "Handbook",
     translations: { ru: "Руководство" },
-    items: [{ slug: "handbook/designing-with-effects" }, { slug: "handbook/typed-dsl" }, { slug: "handbook/upgrading" }],
+    items: [
+      { slug: "handbook/designing-with-effects" },
+      { slug: "handbook/typed-dsl" },
+      { slug: "handbook/type-level-examples" },
+      { slug: "handbook/upgrading" },
+    ],
   },
   {
     label: "Reference",

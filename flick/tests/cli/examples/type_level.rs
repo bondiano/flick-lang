@@ -236,3 +236,59 @@ fn the_type_level_records_jobs_recover_missing_and_keep_timeout() {
     let dir = common::example("type-level-records", "examples/type-level-records-test");
     success(&dir, &["test", "--target", "js", "--seed", "7"]);
 }
+
+#[test]
+fn the_type_level_basics_example_checks_proves_and_is_formatted() {
+    let dir = common::example("type-level-basics", "examples/type-level-basics-check");
+    success(&dir, &["check", "--warnings-as-errors"]);
+    success(&dir, &["fmt", "--check"]);
+    success(&dir, &["fmt", "--check", "proofs"]);
+    success(&dir, &["prove"]);
+}
+
+#[test]
+#[ignore = "needs Node and the installed runtime"]
+fn the_type_level_basics_example_prints_its_table_and_pair() {
+    prints_expected("type-level-basics", "js");
+}
+
+#[test]
+#[ignore = "needs Go"]
+fn the_type_level_basics_example_prints_its_table_and_pair_on_go() {
+    prints_expected("type-level-basics", "go");
+}
+
+/// A vector claimed longer than `replicate` makes it is a type error, and
+/// a wrong closed result is no proof.
+#[test]
+fn a_wrong_basics_claim_is_refused() {
+    let cases = [
+        (
+            "src/Basics/Vec.fl",
+            "pair : Vec 2 String",
+            "pair : Vec 3 String",
+            "check",
+            "FLICK-T003",
+        ),
+        (
+            "proofs/Basics/Laws.fl",
+            "(Truths [No, Yes])",
+            "(Truths [No, No])",
+            "prove",
+            "FLICK-T080",
+        ),
+    ];
+    for (i, (file, from, to, command, part)) in cases.into_iter().enumerate() {
+        let dir = common::example("type-level-basics", &format!("examples/basics-wrong-{i}"));
+        let path = dir.join(file);
+        let text = fs::read_to_string(&path).expect("the module");
+        assert_eq!(text.matches(from).count(), 1, "{file}: {from}");
+        fs::write(&path, text.replace(from, to)).expect("changed");
+        let out = common::flick_in(&dir, &[command]);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            !out.status.success() && stderr.contains(part),
+            "{file}: {stderr}"
+        );
+    }
+}

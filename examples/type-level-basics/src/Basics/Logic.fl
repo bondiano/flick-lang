@@ -1,0 +1,73 @@
+/// Truth at the type level: the full tables of the core library's logic,
+/// a poly-kinded `If`, a function mapped over a list, a partial
+/// application, and two functions composed. Each signature holds only
+/// because the compiler computes the index it names.
+module Basics.Logic exposing (..)
+
+import Row exposing (Truth(..), Not, And, Or, Xor, If, Compose)
+
+/// A value labelled with a list of truths.
+type Truths (ts : List Truth) = Truths String
+
+truths_text : Truths ts -> String
+let truths_text t =
+  match t with
+  | Truths text -> text
+
+/// A value labelled with a type.
+type Shaped (t : Type) = Shaped
+
+/// A value labelled with a list of numbers.
+type Numbers (ns : List Nat) = Numbers
+
+/// A value labelled with a truth.
+type Checked (t : Truth) = Checked
+
+// The tables, row by row: `Yes Yes`, `Yes No`, `No Yes`, `No No`.
+
+not_table : Truths [Not Yes, Not No] -> Truths [No, Yes]
+let not_table t = t
+
+and_table : Truths [And Yes Yes, And Yes No, And No Yes, And No No] -> Truths [Yes, No, No, No]
+let and_table t = t
+
+or_table : Truths [Or Yes Yes, Or Yes No, Or No Yes, Or No No] -> Truths [Yes, Yes, Yes, No]
+let or_table t = t
+
+xor_table : Truths [Xor Yes Yes, Xor Yes No, Xor No Yes, Xor No No] -> Truths [No, Yes, Yes, No]
+let xor_table t = t
+
+// `If` takes a truth and two answers of any one kind: types, or numbers.
+
+if_types : Shaped (If Yes String Int) -> Shaped String
+let if_types s = s
+
+if_numbers : Numbers [If Yes 1 2, If No 1 2] -> Numbers [1, 2]
+let if_numbers n = n
+
+// A function of truths, mapped over a list.
+
+mapped : Truths (List.Map Not [Yes, No]) -> Truths [No, Yes]
+let mapped t = t
+
+// A function of two numbers, given one: `Add 10` adds ten to what it is
+// given next.
+
+type Add : Nat -> Nat -> Nat
+type let Add a b = a + b
+
+added : Numbers (List.Map (Add 10) [1, 2]) -> Numbers [11, 12]
+let added n = n
+
+// Two functions composed: the exported `Not` twice, and a local lambda in
+// place of the first.
+
+composed : Checked (Compose Not Not Yes) -> Checked Yes
+let composed c = c
+
+composed_lambda : Checked (Compose (fun t -> Not t) Not Yes) -> Checked Yes
+let composed_lambda c = c
+
+/// What the program prints of the tables.
+summary : Unit -> String
+let summary () = truths_text (xor_table (Truths "xor: No Yes Yes No"))
