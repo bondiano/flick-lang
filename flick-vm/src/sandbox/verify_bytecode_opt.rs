@@ -35,6 +35,20 @@ pub(super) fn verify_opt_tables(prepared: &Prepared) -> Result<(), BytecodeVerif
             )));
         }
     }
+    for (&arm_code, tpl) in &prepared.scalar_arms {
+        if arm_code >= fn_count {
+            return Err(BytecodeVerifyError::module(format!(
+                "scalar_arms[{arm_code}] out of bounds (functions: {fn_count})"
+            )));
+        }
+        for &(g_idx, init_code) in &tpl.guard_globals {
+            if g_idx >= prepared.globals.len() || init_code >= fn_count {
+                return Err(BytecodeVerifyError::module(format!(
+                    "scalar_arms[{arm_code}] guard ({g_idx}, {init_code}) out of bounds"
+                )));
+            }
+        }
+    }
     for (pool_id, entry) in prepared.dict_pool.iter().enumerate() {
         for &(g_idx, init_code) in &entry.guard_globals {
             if g_idx >= prepared.globals.len() {
@@ -342,6 +356,21 @@ pub(super) fn try_verify_opt_instr(
                         format!("duplicate field {f_idx} or dst {d_slot} in unpack_owned"),
                     ));
                 }
+            }
+            Ok(())
+        })()),
+        Instr::PerformScalar { dst, op_id, arg } => Some((|| {
+            check_slot(func_idx, pc, slots, *dst, "perform_scalar dst")?;
+            check_slot(func_idx, pc, slots, *arg, "perform_scalar arg")?;
+            if *op_id >= prepared.operations.len() {
+                return Err(BytecodeVerifyError::at(
+                    func_idx,
+                    pc,
+                    format!(
+                        "perform_scalar op_id {op_id} out of bounds (operations: {})",
+                        prepared.operations.len()
+                    ),
+                ));
             }
             Ok(())
         })()),

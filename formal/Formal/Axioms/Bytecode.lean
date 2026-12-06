@@ -66,3 +66,11 @@ Imported by `Formal.Axioms` so `lake build --wfail` verifies every
 /-- info: 'Flick.Bytecode.ownedProjection_translate_correct' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Flick.Bytecode.ownedProjection_translate_correct
+
+/-- info: 'Flick.Bytecode.scalarHandlers_sim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.Bytecode.scalarHandlers_sim
+
+/-- info: 'Flick.Bytecode.scalarHandlers_translate_correct' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.Bytecode.scalarHandlers_translate_correct

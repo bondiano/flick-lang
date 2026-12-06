@@ -337,6 +337,30 @@ theorem stepInstr_safe {Bad : CodeId → Nat → Prop} (h0 : ∀ c, ¬ Bad c 0)
                obtain ⟨rfl, rfl⟩ := hp; exact hhit_ok
              · exact hrest g hg)
       | split)
+  · -- performScalar
+    rename_i pDst pEff pOp pArg
+    simp only [stepFused, stepOpt]
+    cases hfast : scalarPerformFast bp { s with frames := f :: rest } f rest pDst pEff pOp pArg with
+    | none => exact stepOp_safe h0 hf hrest hms hcs hfbs
+    | some sFast =>
+        dsimp only
+        unfold scalarPerformFast at hfast
+        cases ht : f.takeLocal pArg with
+        | none => rw [ht] at hfast; nomatch hfast
+        | some p =>
+            rcases p with ⟨vArg, f1⟩
+            cases vArg with
+            | int _ =>
+                have hf1 : FrameSafe Bad f1 := by
+                  intro c pc hp; rw [takeLocal_pc ht] at hp; exact hf c pc hp
+                rw [ht] at hfast; dsimp only at hfast
+                repeat' (
+                  first
+                  | contradiction
+                  | (injection hfast with hEq; rw [← hEq]
+                     exact actionSafe_pure ⟨htop f1 pDst _ hf1, trivial, hcs, hfbs⟩)
+                  | (split at hfast))
+            | _ => rw [ht] at hfast; nomatch hfast
 
 theorem stepByteNoFuel_safe {Bad : CodeId → Nat → Prop} (h0 : ∀ c, ¬ Bad c 0)
     {bp : BProgram} {s : State}

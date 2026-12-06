@@ -51,6 +51,7 @@ fn minimal_valid_prepared() -> Prepared {
         dict_pool: Vec::new(),
         spec_origins: BTreeMap::new(),
         spec_recipes: BTreeMap::new(),
+        scalar_arms: BTreeMap::new(),
     }
 }
 
@@ -509,5 +510,6 @@ fn clone_prepared(src: &Prepared) -> Prepared {
         dict_pool: src.dict_pool.clone(),
         spec_origins: src.spec_origins.clone(),
         spec_recipes: src.spec_recipes.clone(),
+        scalar_arms: src.scalar_arms.clone(),
     }
 }

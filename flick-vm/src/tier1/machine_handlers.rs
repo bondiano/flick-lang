@@ -14,6 +14,7 @@ use crate::tier0::{Data, Error, HostMode, Value};
 use super::machine::{End, Machine, OwnerEvidence, RegVal};
 use super::machine_unwind::{CapturedFrames, Discard, TransferNext};
 use super::opcode::CompiledHandlerOp;
+use super::opt_scalar_handlers::FoldedScalarArm;
 
 pub(super) struct InstalledOperation {
     pub(super) op_id: usize,
@@ -21,6 +22,7 @@ pub(super) struct InstalledOperation {
     pub(super) dicts: usize,
     pub(super) arity: usize,
     pub(super) function: RegVal,
+    pub(super) scalar_arm: Option<FoldedScalarArm>,
 }
 
 pub(super) struct Activation {
@@ -71,7 +73,7 @@ pub(super) struct CachedHandlerHit {
     pub(super) op_index: usize,
 }
 
-enum PerformLookup {
+pub(super) enum PerformLookup {
     Handler(CachedHandlerHit),
     Service(Value),
     None,
@@ -169,12 +171,18 @@ impl Machine<'_, '_> {
         let body = iter.next().expect("handler body");
         let operations: Vec<InstalledOperation> = compiled_ops
             .iter()
-            .map(|op| InstalledOperation {
-                op_id: op.op_id,
-                class: op.class,
-                dicts: op.dicts,
-                arity: op.arity,
-                function: iter.next().expect("handler operation"),
+            .map(|op| {
+                let function = iter.next().expect("handler operation");
+                let scalar_arm =
+                    self.fold_installed_scalar_arm(op.class, op.dicts, op.arity, &function);
+                InstalledOperation {
+                    op_id: op.op_id,
+                    class: op.class,
+                    dicts: op.dicts,
+                    arity: op.arity,
+                    function,
+                    scalar_arm,
+                }
             })
             .collect();
         let ret = ret_slot.map(|_| iter.next().expect("return arm"));
@@ -198,7 +206,7 @@ impl Machine<'_, '_> {
         )
     }
 
-    fn lookup_perform(&mut self, op_id: usize) -> Result<PerformLookup, Error> {
+    pub(super) fn lookup_perform(&mut self, op_id: usize) -> Result<PerformLookup, Error> {
         if self.handler_cache_epoch != self.handler_epoch {
             self.handler_cache.clear();
             self.handler_cache_epoch = self.handler_epoch;

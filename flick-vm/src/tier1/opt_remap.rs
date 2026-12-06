@@ -310,6 +310,11 @@ pub(super) fn remap_tpl_instr(instr: &Instr, m: &[usize], pc_offset: usize) -> I
             function: m[*function],
             argument: m[*argument],
         },
+        Instr::PerformScalar { dst, op_id, arg } => Instr::PerformScalar {
+            dst: m[*dst],
+            op_id: *op_id,
+            arg: m[*arg],
+        },
         Instr::MatchFail => Instr::MatchFail,
         other => other.clone(),
     }

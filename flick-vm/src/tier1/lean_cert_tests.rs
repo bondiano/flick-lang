@@ -50,6 +50,7 @@ fn image() -> Prepared {
         dict_pool: Vec::new(),
         spec_origins: BTreeMap::new(),
         spec_recipes: BTreeMap::new(),
+        scalar_arms: BTreeMap::new(),
     }
 }
 

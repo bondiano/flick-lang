@@ -70,6 +70,12 @@ fn rewrite_unpack_in_function(prepared: &mut Prepared, func_idx: usize, self_slo
     let jump_targets = collect_jump_targets(&instrs);
     let fallback_pcs = compute_fallback_pcs(&instrs);
     let in_degree = compute_jump_in_degree(&instrs, len);
+    let mut closure_slots: BTreeSet<usize> = self_slot.into_iter().collect();
+    for instr in &instrs {
+        if let Instr::Closure { dst, .. } | Instr::ClosureSpec { dst, .. } = instr {
+            closure_slots.insert(*dst);
+        }
+    }
     let mut entry_arity: BTreeMap<usize, (usize, usize)> = BTreeMap::new();
     for instr in &instrs {
         if let Instr::MatchBranch {
@@ -138,7 +144,7 @@ fn rewrite_unpack_in_function(prepared: &mut Prepared, func_idx: usize, self_slo
 
         if !fallback_pcs[pc]
             && let Some(span) = match_unpack_chain(&instrs, pc, &jump_targets, &retagged_constructs)
-            && Some(span.obj) != self_slot
+            && !closure_slots.contains(&span.obj)
         {
             let UnpackSpan {
                 obj,

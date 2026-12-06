@@ -601,4 +601,12 @@ pub(crate) enum Instr {
         dsts: Vec<(usize, usize)>,
         hit_pc: usize,
     },
+    /// Guarded scalar-register `OpClass::Tail` integer effect dispatch (`#981` Commit 5):
+    /// evaluates straight-line/acyclic scalar `Int` handler arms with installation-folded
+    /// `Int` captures directly in stack registers, falling back to `Perform` on miss.
+    PerformScalar {
+        dst: usize,
+        op_id: usize,
+        arg: usize,
+    },
 }

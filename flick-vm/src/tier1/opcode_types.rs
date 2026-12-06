@@ -17,6 +17,7 @@ use crate::plugins::PluginError;
 use crate::tier0::DictLabelId;
 
 use super::opcode::{Immediate, Instr};
+use super::opt_scalar_handlers::ScalarTailTemplate;
 
 /// Toggleable tier-1 bytecode preparation passes (`#981`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -92,6 +93,7 @@ pub struct PreparedStats {
     pub spec_functions: usize,
     pub guard_inlined: usize,
     pub unpack_owned: usize,
+    pub perform_scalar: usize,
 }
 
 /// Closed compile-time value operand stored inside [`PoolEntry`].
@@ -200,6 +202,8 @@ pub struct Prepared {
     pub(crate) spec_origins: BTreeMap<usize, usize>,
     #[cfg_attr(feature = "vm-plugins", serde(default))]
     pub(crate) spec_recipes: BTreeMap<CodeId, SpecRecipe>,
+    #[cfg_attr(feature = "vm-plugins", serde(default))]
+    pub(crate) scalar_arms: BTreeMap<usize, ScalarTailTemplate>,
 }
 
 impl Prepared {
@@ -237,6 +241,7 @@ impl Prepared {
                     Instr::ClosureSpec { .. } => stats.closure_spec += 1,
                     Instr::GuardInlined { .. } => stats.guard_inlined += 1,
                     Instr::UnpackOwned { .. } => stats.unpack_owned += 1,
+                    Instr::PerformScalar { .. } => stats.perform_scalar += 1,
                     _ => {}
                 }
             }

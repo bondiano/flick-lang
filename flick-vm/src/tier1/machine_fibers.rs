@@ -335,12 +335,14 @@ impl Machine<'_, '_> {
                     }
                 },
             };
+            let scalar_arm = self.fold_installed_scalar_arm(OpClass::Tail, dicts, arity, &function);
             owned.push(InstalledOperation {
                 op_id,
                 class: OpClass::Tail,
                 dicts,
                 arity,
                 function,
+                scalar_arm,
             });
         }
         Ok(owned)

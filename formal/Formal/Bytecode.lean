@@ -9,6 +9,7 @@ import Formal.Bytecode.Opt.ClosedDict
 import Formal.Bytecode.Opt.ClosureSpec
 import Formal.Bytecode.Opt.ShortApply
 import Formal.Bytecode.Opt.OwnedProj
+import Formal.Bytecode.Opt.ScalarHandlers
 
 /-!
 # Tier 1 register bytecode

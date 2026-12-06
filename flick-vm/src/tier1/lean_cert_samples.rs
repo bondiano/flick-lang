@@ -418,6 +418,11 @@ pub(super) fn samples() -> Vec<Instr> {
             then_pc: 2,
             else_pc: 3,
         },
+        Instr::PerformScalar {
+            dst: 0,
+            op_id: 0,
+            arg: 1,
+        },
     ];
     for sample in &samples {
         match sample {
@@ -527,7 +532,8 @@ pub(super) fn samples() -> Vec<Instr> {
             | Instr::Move { .. }
             | Instr::Jump { .. }
             | Instr::GuardInlined { .. }
-            | Instr::UnpackOwned { .. } => {}
+            | Instr::UnpackOwned { .. }
+            | Instr::PerformScalar { .. } => {}
             // a host call outside the Lean bytecode model, which no
             // certificate holds: plain preparation refuses it
             #[cfg(not(target_arch = "wasm32"))]

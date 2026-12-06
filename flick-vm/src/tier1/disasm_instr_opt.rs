@@ -61,6 +61,13 @@ pub(super) fn format_opt_instr(prepared: &Prepared, instr: &Instr) -> Option<Str
                 "unpack_owned r{object}, [{fields_str}]{reuse_str}, -> {hit_pc:04} ; [fused: owned-proj]"
             )
         }
+        Instr::PerformScalar { dst, op_id, arg } => {
+            let op_desc = prepared.operations.get(*op_id).map_or_else(
+                || format!("op#{op_id}"),
+                |o| format!("{}.{}", o.effect, o.op),
+            );
+            format!("perform_scalar r{dst}, {op_desc}(r{arg}) ; [fused: scalar-handler]")
+        }
         _ => return None,
     };
     Some(text)

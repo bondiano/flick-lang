@@ -8,11 +8,66 @@ namespace Flick.Bytecode
 
 open Flick.MemoryMachine
 
+theorem findHandlerFrame_fuel (s : State) (f eff op : Nat) (ab bl : List Frame) :
+    findHandlerFrame { s with fuel := f } eff op ab bl = findHandlerFrame s eff op ab bl := by
+  induction bl generalizing ab with
+  | nil => rfl
+  | cons hd tl ih =>
+      unfold findHandlerFrame
+      cases hd.dest with
+      | handle actId _ =>
+          dsimp only
+          have hga : ({ s with fuel := f } : State).getAct actId = s.getAct actId := by
+            cases s; rfl
+          rw [hga]
+          cases s.getAct actId with
+          | none => exact ih _
+          | some act =>
+              dsimp only
+              cases act.ops.find? (fun o => o.effect == eff && o.name == op) with
+              | none => exact ih _
+              | some _ => rfl
+      | _ => exact ih _
+
+theorem scalarPerformFast_fuel (bp : BProgram) (s : State) (f : Nat)
+    (fr : Frame) (rest : List Frame) (dst eff op arg : Nat) :
+    scalarPerformFast bp { s with fuel := f, frames := fr :: rest } fr rest dst eff op arg =
+      (scalarPerformFast bp { s with frames := fr :: rest } fr rest dst eff op arg).map
+        (fun sf => { sf with fuel := f }) := by
+  have hf : ∀ f1 : Frame,
+      findHandlerFrame { s with fuel := f, frames := fr :: rest } eff op [] (f1 :: rest) =
+        findHandlerFrame { s with frames := fr :: rest } eff op [] (f1 :: rest) := by
+    intro f1
+    have h1 := findHandlerFrame_fuel { s with frames := fr :: rest } f eff op [] (f1 :: rest)
+    have h2 : ({ { s with frames := fr :: rest } with fuel := f } : State) =
+        { s with fuel := f, frames := fr :: rest } := by cases s; rfl
+    rw [← h2, h1]
+  unfold scalarPerformFast
+  cases fr.takeLocal arg with
+  | none => rfl
+  | some p =>
+      rcases p with ⟨v, f1⟩
+      cases v <;> try rfl
+      dsimp only
+      rw [hf f1]
+      cases s
+      dsimp only
+      repeat' (first | rfl | split)
+
 theorem stepFused_fuel (bp : BProgram) (s : State) (f : Nat)
     (fr : Frame) (rest : List Frame) (i : BInstr) :
     stepFused bp { s with fuel := f } fr rest i =
       actionWithFuel f (stepFused bp s fr rest i) := by
   cases i with
+  | performScalar dst eff op arg =>
+      dsimp only [stepFused, stepOpt]
+      have hsf := scalarPerformFast_fuel bp s f fr rest dst eff op arg
+      have hs_eq : ({ { s with fuel := f } with frames := fr :: rest } : State) =
+          { s with fuel := f, frames := fr :: rest } := by cases s; rfl
+      rw [hs_eq, hsf]
+      cases scalarPerformFast bp { s with frames := fr :: rest } fr rest dst eff op arg with
+      | some sf => rfl
+      | none => exact stepOp_fuel bp.shell s f fr rest dst (.perform eff op [] [arg])
   | tailCall dst code args =>
       dsimp only [stepFused]
       cases takeLocals fr args with

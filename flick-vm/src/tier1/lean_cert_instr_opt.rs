@@ -58,6 +58,14 @@ pub(super) fn opt_instr(ids: &mut LeanIds, image: &Prepared, instr: &Instr) -> O
             let dst_list = list(dsts.iter().map(|&(f, d)| format!("({f}, {d})")));
             format!(".unpackOwned {object} {r_str} {dst_list} {hit_pc}")
         }
+        Instr::PerformScalar { dst, op_id, arg } => {
+            let prepared = &image.operations[*op_id];
+            format!(
+                ".performScalar {dst} {} {} {arg}",
+                ids.id(prepared.effect.as_str()),
+                ids.id(prepared.op.as_str()),
+            )
+        }
         _ => return None,
     };
     Some(rendered)

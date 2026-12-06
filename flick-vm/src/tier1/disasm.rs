@@ -239,6 +239,7 @@ const fn vm_only_reason(instr: &Instr) -> Option<&'static str> {
     match instr {
         Instr::Handle { .. }
         | Instr::Perform { .. }
+        | Instr::PerformScalar { .. }
         | Instr::EffectExit { .. }
         | Instr::EffectCatchDefect { .. }
         | Instr::Try { .. } => Some("effects"),

@@ -140,6 +140,7 @@ pub(crate) fn prepare_session(
         dict_pool: Vec::new(),
         spec_origins: BTreeMap::new(),
         spec_recipes: BTreeMap::new(),
+        scalar_arms: BTreeMap::new(),
     };
     apply_prepare_opts(&mut prepared, PrepareOpts::all(), true);
     Ok(prepared)
@@ -248,6 +249,7 @@ pub(crate) fn extend_prepared(
         dict_pool: prepared.dict_pool.clone(),
         spec_origins: prepared.spec_origins.clone(),
         spec_recipes: prepared.spec_recipes.clone(),
+        scalar_arms: prepared.scalar_arms.clone(),
     };
     if let Err(err) = verify_bytecode(&candidate) {
         return Err(PrepareError::Unsupported {

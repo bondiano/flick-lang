@@ -98,6 +98,50 @@ def partitionCaptures (vs : List Val) (kept : List Nat) : Option (List Val × Li
         if kept.contains i then none else vs[i]?
       some (keptVals, dropped)
 
+/-- Recognizes a straight-line scalar `Int` `OpClass.tail` handler arm (`params = 2`)
+that projects an immutable `Int` capture from `self` (`slot 0`), releases `self`
+and the capture temporary, and negates its `Int` argument (`slot 1`). -/
+def scalarArmNum (bf : BFunction) : Option Nat :=
+  if bf.params == 2 then
+    match bf.code with
+    | [.projectOwned 2 0 0, .drop 2, .neg 3 num 1, .ret 3] => some num
+    | _ => none
+  else none
+
+/-- Fast-path register evaluation of `BInstr.performScalar` when the argument is
+`Val.int` and the active handler arm for `(effect, op)` is an `OpClass.tail`
+closure whose code matches `scalarArmNum` with an immutable `Val.int` capture. -/
+def scalarPerformFast (bp : BProgram) (sBase : State) (f : Frame) (rest : List Frame)
+    (dst effect op arg : Nat) : Option State :=
+  match f.takeLocal arg with
+  | some (.int x, f1) =>
+      match findHandlerFrame sBase effect op [] (f1 :: rest) with
+      | some (_, _, _, _, iop) =>
+          match iop.cls, iop.fnVal with
+          | .tail, .obj cid =>
+              match sBase.heap.get cid with
+              | some ⟨rc, .closure armCode [.int _]⟩ =>
+                  if rc == 0 then none
+                  else
+                    match bp.getFunction armCode with
+                    | some armFn =>
+                        match scalarArmNum armFn with
+                        | some _ =>
+                            let h' := (sBase.heap.dupVal dropFuelConst (.obj cid)).dropVal
+                              dropFuelConst (.obj cid)
+                            some
+                              { sBase with
+                                mode := .running
+                                heap := h'
+                                currentEvidence := f1.evidence
+                                frames := f1.setLocal dst (.int (-x)) :: rest }
+                        | none => none
+                    | none => none
+              | _ => none
+          | _, _ => none
+      | none => none
+  | _ => none
+
 /-- Operational step rules for `#981` bytecode preparation instructions. -/
 def stepOpt (bp : BProgram) (s : State) (f : Frame) (rest : List Frame) : BInstr → StepAction
   | .loadPool dst poolId hitPc =>
@@ -185,6 +229,11 @@ def stepOpt (bp : BProgram) (s : State) (f : Frame) (rest : List Frame) : BInstr
               | none => .pure .op_project { s with frames := f :: rest }
           | _ => .pure .op_project { s with frames := f :: rest }
       | _ => .pure .op_project { s with frames := f :: rest }
+  | .performScalar dst effect op arg =>
+      let sBase := { s with frames := f :: rest }
+      match scalarPerformFast bp sBase f rest dst effect op arg with
+      | some sFast => .pure .handler_tail sFast
+      | none => stepOp bp.shell s f rest dst (.perform effect op [] [arg])
   | _ => .stuck
 
 end Flick.Bytecode

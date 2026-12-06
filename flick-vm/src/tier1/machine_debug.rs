@@ -21,7 +21,7 @@ impl Machine<'_, '_> {
         let (code, pc) = (frame.code, frame.pc);
         let function = &self.image.functions[code];
         let operation = match function.instructions.get(pc) {
-            Some(Instr::Perform { op_id, .. }) => self
+            Some(Instr::Perform { op_id, .. } | Instr::PerformScalar { op_id, .. }) => self
                 .image
                 .operations
                 .get(*op_id)

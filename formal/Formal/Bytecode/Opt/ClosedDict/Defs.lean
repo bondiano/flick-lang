@@ -10,7 +10,8 @@ open Flick.MemoryMachine
 
 /-- True when `instr` is not already a `#981` post-base instruction. -/
 def isBaseOrFusedNonPool : BInstr → Bool
-  | .loadPool .. | .closureSpec .. | .move .. | .jump .. | .guardInlined .. | .unpackOwned .. => false
+  | .loadPool .. | .closureSpec .. | .move .. | .jump ..
+  | .guardInlined .. | .unpackOwned .. | .performScalar .. => false
   | _ => true
 
 /-- True when `instr` never jumps to target `badPc`. -/

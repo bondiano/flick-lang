@@ -82,7 +82,9 @@ impl SuspendedTier1 {
                 let operation = frames.last().and_then(|frame| {
                     let pc = frame.pc.checked_sub(1)?;
                     match self.image.functions[frame.code].instructions.get(pc)? {
-                        Instr::Perform { op_id, .. } => self.image.operations.get(*op_id),
+                        Instr::Perform { op_id, .. } | Instr::PerformScalar { op_id, .. } => {
+                            self.image.operations.get(*op_id)
+                        }
                         _ => None,
                     }
                 });

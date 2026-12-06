@@ -18,6 +18,7 @@ use super::opt_closed_dict::optimize_closed_dicts;
 use super::opt_closure_spec::optimize_closure_specs;
 use super::opt_owned_proj::optimize_owned_projections;
 use super::opt_pc::renumber_field_sites;
+use super::opt_scalar_pass::optimize_scalar_handlers;
 use super::opt_short_apply::optimize_short_applies;
 use super::prepare_fuse;
 
@@ -199,6 +200,9 @@ pub(super) fn apply_prepare_opts(prepared: &mut Prepared, opts: PrepareOpts, ses
     if opts.owned_proj {
         optimize_owned_projections(prepared);
     }
+    if opts.scalar_handlers {
+        optimize_scalar_handlers(prepared);
+    }
     renumber_field_sites(prepared);
 }
 
@@ -303,6 +307,7 @@ pub(super) fn prepare_inner(
         dict_pool: Vec::new(),
         spec_origins: BTreeMap::new(),
         spec_recipes: BTreeMap::new(),
+        scalar_arms: BTreeMap::new(),
     };
     apply_prepare_opts(&mut prepared, opts, false);
     Ok(prepared)

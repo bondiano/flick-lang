@@ -243,6 +243,7 @@ pub(super) fn instr_reads_slot(instr: &Instr, target: usize) -> bool {
                 || operations.iter().any(|op| op.function == target)
         }
         Instr::Perform { dicts, args, .. } => dicts.contains(&target) || args.contains(&target),
+        Instr::PerformScalar { arg, .. } => *arg == target,
         Instr::Within { owner, args, .. } | Instr::WithOwnerEvidence { owner, args, .. } => {
             *owner == target || args.contains(&target)
         }
@@ -318,6 +319,7 @@ pub(super) fn instr_dst(instr: &Instr) -> Option<usize> {
         | Instr::Try { dst, .. }
         | Instr::Handle { dst, .. }
         | Instr::Perform { dst, .. }
+        | Instr::PerformScalar { dst, .. }
         | Instr::ScopeRun { dst, .. }
         | Instr::ScopeCurrent { dst, .. }
         | Instr::ScopeAddFinalizer { dst, .. }

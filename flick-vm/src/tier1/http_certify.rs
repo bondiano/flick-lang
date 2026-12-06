@@ -115,8 +115,14 @@ fn worker_safe(image: &Prepared, instruction: &Instr) -> Result<(), &'static str
         return Ok(());
     }
     match instruction {
-        Instr::Perform { op_id, .. } if image.operations[*op_id].effect == ROUTE_SERVICE => Ok(()),
-        Instr::Perform { .. } => Err("an effect operation of the owner's context"),
+        Instr::Perform { op_id, .. } | Instr::PerformScalar { op_id, .. }
+            if image.operations[*op_id].effect == ROUTE_SERVICE =>
+        {
+            Ok(())
+        }
+        Instr::Perform { .. } | Instr::PerformScalar { .. } => {
+            Err("an effect operation of the owner's context")
+        }
         Instr::HostService { .. } => Err("a host service"),
         Instr::HostIntrinsic { .. } => Err("console, clock, random or environment access"),
         Instr::Cli { .. } => Err("a command-line operation"),
