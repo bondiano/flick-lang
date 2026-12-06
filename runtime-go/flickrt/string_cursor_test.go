@@ -223,16 +223,16 @@ func walkAllUnits(s string, callLengthFirst bool) (int32, int64) {
 }
 
 func measureWalkPair(s1, s2 string, callLengthFirst bool) (d1, d2 time.Duration) {
-	const rounds = 5
+	const rounds = 15
 	d1, d2 = time.Hour, time.Hour
 	for r := 0; r < rounds; r++ {
-		t0 := time.Now()
+		t0 := preciseNow()
 		_, _ = walkAllUnits(s1, callLengthFirst)
-		e1 := time.Since(t0)
+		e1 := preciseNow() - t0
 
-		t1 := time.Now()
+		t1 := preciseNow()
 		_, _ = walkAllUnits(s2, callLengthFirst)
-		e2 := time.Since(t1)
+		e2 := preciseNow() - t1
 
 		if e1 < d1 {
 			d1 = e1
@@ -245,30 +245,37 @@ func measureWalkPair(s1, s2 string, callLengthFirst bool) (d1, d2 time.Duration)
 }
 
 func TestStringCursorLinearScaling(t *testing.T) {
-	// 16-byte ASCII block -> 65536x = 1 MiB, 131072x = 2 MiB.
+	// A linear walk of a 4x longer string takes 4x as long, a quadratic one 16x;
+	// the bound is their geometric mean. Walks of 64 and 256 KiB stay in L2 and
+	// are short enough that the minimum of 15 rounds misses preemption on a busy
+	// runner; `preciseNow` times them below the millisecond tick of Go's clock
+	// on Windows, which made 1 vs 2 MiB walks measure 2.95x there.
+	const scale, bound = 4, 8.0
+
+	// 16-byte ASCII block -> 4096x = 64 KiB, 16384x = 256 KiB.
 	const asciiBlock = "0123456789abcdef"
-	ascii1MB := strings.Repeat(asciiBlock, 1<<16)
-	ascii2MB := strings.Repeat(asciiBlock, 1<<17)
+	asciiSmall := strings.Repeat(asciiBlock, 1<<12)
+	asciiLarge := strings.Repeat(asciiBlock, scale<<12)
 
 	// 32-byte mixed WTF-8 block with 1-byte ASCII, 2-byte BMP, 3-byte BMP,
 	// 3-byte lone high & low surrogates, and 4-byte astral surrogate pairs ->
-	// 32768x = 1 MiB, 65536x = 2 MiB.
+	// 2048x = 64 KiB, 8192x = 256 KiB.
 	const mixedBlock = "abcéß\uE000ｚ\xED\xA0\x80x\xED\xB0\x80😀🌍0123"
 	if len(mixedBlock) != 32 {
 		t.Fatalf("mixedBlock len = %d, want 32", len(mixedBlock))
 	}
-	mixed1MB := strings.Repeat(mixedBlock, 1<<15)
-	mixed2MB := strings.Repeat(mixedBlock, 1<<16)
+	mixedSmall := strings.Repeat(mixedBlock, 1<<11)
+	mixedLarge := strings.Repeat(mixedBlock, scale<<11)
 
 	cases := []struct {
 		name            string
 		s1, s2          string
 		callLengthFirst bool
 	}{
-		{"ascii/with-length", ascii1MB, ascii2MB, true},
-		{"ascii/cursor-only", ascii1MB, ascii2MB, false},
-		{"non-ascii/with-length", mixed1MB, mixed2MB, true},
-		{"non-ascii/cursor-only", mixed1MB, mixed2MB, false},
+		{"ascii/with-length", asciiSmall, asciiLarge, true},
+		{"ascii/cursor-only", asciiSmall, asciiLarge, false},
+		{"non-ascii/with-length", mixedSmall, mixedLarge, true},
+		{"non-ascii/cursor-only", mixedSmall, mixedLarge, false},
 	}
 
 	for _, tc := range cases {
@@ -276,8 +283,8 @@ func TestStringCursorLinearScaling(t *testing.T) {
 			// Warm up and check exact unit counts & sums.
 			n1, sum1 := walkAllUnits(tc.s1, tc.callLengthFirst)
 			n2, sum2 := walkAllUnits(tc.s2, tc.callLengthFirst)
-			if n2 != 2*n1 || sum2 != 2*sum1 {
-				t.Fatalf("unexpected counts/sums: 1MB=(%d,%d) 2MB=(%d,%d)", n1, sum1, n2, sum2)
+			if n2 != scale*n1 || sum2 != scale*sum1 {
+				t.Fatalf("unexpected counts/sums: small=(%d,%d) large=(%d,%d)", n1, sum1, n2, sum2)
 			}
 
 			runtime.GC()
@@ -286,13 +293,16 @@ func TestStringCursorLinearScaling(t *testing.T) {
 			for attempt := 0; attempt < 3; attempt++ {
 				d1, d2 = measureWalkPair(tc.s1, tc.s2, tc.callLengthFirst)
 				ratio = float64(d2) / float64(max(d1, time.Nanosecond))
-				if ratio < 2.5 {
+				if ratio < bound {
 					break
 				}
 			}
-			t.Logf("1 MiB: %v, 2 MiB: %v (%.2fx)", d1, d2, ratio)
-			if ratio >= 2.5 {
-				t.Fatalf("2 MiB walk (%v) took %.2fx of 1 MiB walk (%v); want < 2.5x", d2, ratio, d1)
+			t.Logf("64 KiB: %v, 256 KiB: %v (%.2fx)", d1, d2, ratio)
+			if d1 <= 0 {
+				t.Fatalf("64 KiB walk measured %v: the clock is too coarse", d1)
+			}
+			if ratio >= bound {
+				t.Fatalf("256 KiB walk (%v) took %.2fx of 64 KiB walk (%v); want < %.0fx", d2, ratio, d1, bound)
 			}
 		})
 	}
