@@ -226,13 +226,13 @@ func measureWalkPair(s1, s2 string, callLengthFirst bool) (d1, d2 time.Duration)
 	const rounds = 15
 	d1, d2 = time.Hour, time.Hour
 	for r := 0; r < rounds; r++ {
-		t0 := time.Now()
+		t0 := preciseNow()
 		_, _ = walkAllUnits(s1, callLengthFirst)
-		e1 := time.Since(t0)
+		e1 := preciseNow() - t0
 
-		t1 := time.Now()
+		t1 := preciseNow()
 		_, _ = walkAllUnits(s2, callLengthFirst)
-		e2 := time.Since(t1)
+		e2 := preciseNow() - t1
 
 		if e1 < d1 {
 			d1 = e1
@@ -248,7 +248,8 @@ func TestStringCursorLinearScaling(t *testing.T) {
 	// A linear walk of a 4x longer string takes 4x as long, a quadratic one 16x;
 	// the bound is their geometric mean. Walks of 64 and 256 KiB stay in L2 and
 	// are short enough that the minimum of 15 rounds misses preemption on a busy
-	// runner, which made 1 vs 2 MiB walks measure 2.95x on Windows CI.
+	// runner; `preciseNow` times them below the millisecond tick of Go's clock
+	// on Windows, which made 1 vs 2 MiB walks measure 2.95x there.
 	const scale, bound = 4, 8.0
 
 	// 16-byte ASCII block -> 4096x = 64 KiB, 16384x = 256 KiB.
