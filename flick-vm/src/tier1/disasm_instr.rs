@@ -8,7 +8,8 @@ use super::disasm::NativeRegion;
 use super::opcode::{Immediate, Instr, Prepared, ValueSource};
 
 pub(super) fn format_instr(prepared: &Prepared, instr: &Instr, regions: &[NativeRegion]) -> String {
-    format_basic_instr(prepared, instr)
+    super::disasm_instr_opt::format_opt_instr(prepared, instr)
+        .or_else(|| format_basic_instr(prepared, instr))
         .or_else(|| format_data_instr(prepared, instr))
         .or_else(|| format_call_and_cell_instr(prepared, instr, regions))
         .or_else(|| format_effect_and_scope_instr(prepared, instr))

@@ -176,6 +176,7 @@ pub(super) fn collect_pinned_codes(image: &Prepared, state: &Tier1State) -> BTre
     let mut out = BTreeSet::new();
     pin_frames(image, &state.frames, &mut out);
     pin_regs(image, &state.registers, &mut out);
+    pin_regs(image, &state.pool_cache, &mut out);
     pin_opt_reg(image, state.pending.as_ref(), &mut out);
     pin_opt_reg(image, state.pending_handler.as_ref(), &mut out);
     pin_opt_reg(image, state.top.as_ref(), &mut out);

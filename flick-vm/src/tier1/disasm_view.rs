@@ -318,6 +318,7 @@ const fn fused_kind(instr: &Instr) -> Option<&'static str> {
         Instr::WriteCell { .. } => Some("write-cell"),
         Instr::UpdateCell { .. } => Some("update-cell"),
         Instr::ReturnUnit => Some("return-unit"),
+        Instr::LoadPool { .. } => Some("closed-dict"),
         _ => None,
     }
 }
@@ -352,6 +353,7 @@ fn instr_jumps(instr: &Instr) -> Vec<usize> {
         | Instr::MatchBranch {
             then_pc, else_pc, ..
         } => vec![*then_pc, *else_pc],
+        Instr::LoadPool { hit_pc, .. } => vec![*hit_pc],
         _ => Vec::new(),
     }
 }
@@ -423,6 +425,7 @@ const fn value_instr_family(instr: &Instr) -> Option<&'static str> {
         | Instr::Dictionary { .. }
         | Instr::Method { .. }
         | Instr::Structure { .. }
+        | Instr::LoadPool { .. }
         | Instr::UnwrapOption { .. }
         | Instr::FromResult { .. } => Some("data"),
         Instr::VarMake { .. }

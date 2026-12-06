@@ -44,6 +44,9 @@ fn intrinsic(ids: &mut LeanIds, dst: usize, kind: Intrinsic, args: &[usize]) -> 
 /// The Lean `BInstr` for one tier 1 instruction.
 #[allow(clippy::too_many_lines)]
 pub(super) fn instr(ids: &mut LeanIds, image: &Prepared, instr: &Instr) -> String {
+    if let Some(rendered) = super::lean_cert_instr_opt::opt_instr(ids, image, instr) {
+        return rendered;
+    }
     let code = |index: usize| image.ir_codes[index];
     let tag = |ids: &mut LeanIds, index: usize| ids.id(image.tags[index].as_str());
     let dict_field =
@@ -456,5 +459,6 @@ pub(super) fn instr(ids: &mut LeanIds, image: &Prepared, instr: &Instr) -> Strin
             source(ids, *left),
             source(ids, *right)
         ),
+        Instr::LoadPool { .. } => unreachable!("handled by lean_cert_instr_opt"),
     }
 }

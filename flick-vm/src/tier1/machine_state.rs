@@ -19,6 +19,15 @@ pub(crate) enum RegVal {
     StaticClosure(usize),
 }
 
+impl RegVal {
+    pub(crate) fn clone_rep(&self) -> Self {
+        match self {
+            Self::Value(val) => Self::Value(val.representation()),
+            Self::StaticClosure(code) => Self::StaticClosure(*code),
+        }
+    }
+}
+
 pub(crate) enum GlobalState {
     Empty,
     Initializing,

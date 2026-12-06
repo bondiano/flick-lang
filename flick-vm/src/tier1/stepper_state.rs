@@ -28,6 +28,7 @@ use super::machine_unwind::Discard;
 pub(super) struct Tier1State {
     pub(super) frames: Vec<Frame>,
     pub(super) registers: Vec<Option<RegVal>>,
+    pub(super) pool_cache: Vec<Option<RegVal>>,
     pub(super) owners: Vec<OwnerState>,
     pub(super) current_owner: usize,
     pub(super) current_evidence: Option<OwnerEvidence>,
@@ -111,6 +112,7 @@ impl Tier1State {
         let mut state = Self {
             frames: Vec::new(),
             registers: Vec::new(),
+            pool_cache: Vec::new(),
             owners: Vec::new(),
             current_owner: 0,
             current_evidence: None,
@@ -195,6 +197,7 @@ impl Tier1State {
     pub(super) fn restore(&mut self, m: &mut Machine<'_, '_>) {
         m.frames = mem::take(&mut self.frames);
         m.registers = mem::take(&mut self.registers);
+        m.pool_cache = mem::take(&mut self.pool_cache);
         m.owners = mem::take(&mut self.owners);
         m.current_owner = self.current_owner;
         m.current_evidence = self.current_evidence;
@@ -276,6 +279,7 @@ impl Tier1State {
     pub(super) fn capture(&mut self, m: &mut Machine<'_, '_>) {
         self.frames = mem::take(&mut m.frames);
         self.registers = mem::take(&mut m.registers);
+        self.pool_cache = mem::take(&mut m.pool_cache);
         self.owners = mem::take(&mut m.owners);
         self.current_owner = m.current_owner;
         self.current_evidence = m.current_evidence;

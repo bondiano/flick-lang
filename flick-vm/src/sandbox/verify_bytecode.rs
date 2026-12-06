@@ -18,6 +18,7 @@ use std::{error, fmt};
 use flick_core::ir::memory::{HostPrimitive, Intrinsic};
 
 use super::verify_bytecode_instr::verify_instr;
+use super::verify_bytecode_opt::verify_opt_tables;
 use crate::tier1::opcode::{CompiledFunction, Instr, Prepared};
 
 /// Structured error returned when tier-1 register bytecode fails verification.
@@ -74,6 +75,7 @@ impl error::Error for BytecodeVerifyError {}
 /// the first violated invariant. Never panics on malformed input.
 pub fn verify_bytecode(prepared: &Prepared) -> Result<(), BytecodeVerifyError> {
     verify_tables(prepared)?;
+    verify_opt_tables(prepared)?;
     let mut read_sites = 0;
     for (func_idx, func) in prepared.functions.iter().enumerate() {
         verify_function(prepared, func_idx, func, &mut read_sites)?;

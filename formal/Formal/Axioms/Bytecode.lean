@@ -30,3 +30,15 @@ Imported by `Formal.Axioms` so `lake build --wfail` verifies every
 /-- info: 'Flick.Bytecode.start_rel' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Flick.Bytecode.start_rel
+
+/-- info: 'Flick.Bytecode.PassSim.compose_translate' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.Bytecode.PassSim.compose_translate
+
+/-- info: 'Flick.Bytecode.poolClosedDicts_sim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.Bytecode.poolClosedDicts_sim
+
+/-- info: 'Flick.Bytecode.poolClosedDicts_translate_correct' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.Bytecode.poolClosedDicts_translate_correct

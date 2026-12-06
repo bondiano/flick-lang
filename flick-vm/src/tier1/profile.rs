@@ -47,6 +47,8 @@ pub struct Tier1Metrics {
     pub record_cache_bytes: u64,
     /// Backing vector allocations and growths during the run.
     pub record_cache_allocations: u64,
+    /// Guarded Tier-1 fast paths that fell back to baseline instructions.
+    pub guard_fallbacks: u64,
 }
 
 /// Source-mapped identity of one profiled tier-1 bytecode function.

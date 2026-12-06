@@ -278,7 +278,7 @@ fn marshal_value<'a>(
                                         .tables
                                         .dict_fields
                                         .iter()
-                                        .position(|f| f == name)
+                                        .position(|f| name == f)
                                     else {
                                         return Err(RegionBailoutKind::UnrepresentableValue);
                                     };

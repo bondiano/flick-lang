@@ -86,6 +86,11 @@ pub(super) fn verify_instr(
 ) -> Result<(), BytecodeVerifyError> {
     let slots = func.slots;
     let len = func.instructions.len();
+    if let Some(res) =
+        super::verify_bytecode_opt::try_verify_opt_instr(prepared, func_idx, func, pc, instr)
+    {
+        return res;
+    }
     if let Some(res) = try_verify_slot_instr(func_idx, pc, slots, instr) {
         return res;
     }

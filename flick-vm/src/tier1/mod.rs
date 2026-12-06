@@ -13,6 +13,7 @@
 
 mod disasm;
 mod disasm_instr;
+mod disasm_instr_opt;
 mod disasm_view;
 #[cfg(all(feature = "http", not(target_arch = "wasm32")))]
 mod http_certify;
@@ -20,7 +21,10 @@ mod http_certify;
 mod http_worker;
 mod lean_cert;
 mod lean_cert_instr;
+mod lean_cert_instr_opt;
 mod lean_cert_ir;
+#[cfg(test)]
+mod lean_cert_samples;
 #[cfg(test)]
 mod lean_cert_tests;
 mod machine;
@@ -51,6 +55,7 @@ mod machine_layers_merge;
 mod machine_lazy;
 mod machine_manual_scope;
 mod machine_ops;
+mod machine_ops_data;
 #[cfg(feature = "vm-plugins")]
 mod machine_plugins;
 mod machine_race;
@@ -69,6 +74,10 @@ mod machine_tier2_region;
 mod machine_unwind;
 mod machine_unwind_ends;
 pub(crate) mod opcode;
+mod opcode_types;
+mod opt_closed_dict;
+mod opt_const_eval;
+mod opt_pc;
 mod prepare;
 mod prepare_fuse;
 mod prepare_ops;
@@ -103,8 +112,8 @@ pub use machine_sandbox::{
     execute_sandboxed_main_program_outcome, execute_sandboxed_main_program_outcome_with_sink,
     execute_sandboxed_program_outcome,
 };
-pub use opcode::{PrepareError, Prepared, PreparedStats};
-pub use prepare::{prepare, prepare_rooted};
+pub use opcode::{PrepareError, PrepareOpts, Prepared, PreparedStats};
+pub use prepare::{prepare, prepare_rooted, prepare_with_opts};
 pub use profile::{DEFAULT_SAMPLE_INTERVAL, ProfileData, ProfileFrame, Tier1Metrics};
 pub use test_runner::{
     discover_prepared_tests, discover_tests_program_with_host, execute_prepared_tests,
@@ -401,6 +410,29 @@ pub fn execute_prepared_main_outcome_measured(
     (report, metrics)
 }
 
+/// Runs a prepared image with all runtime fast-path guards forced to miss,
+/// returning the execution report and Tier 1 counters (including `guard_fallbacks`).
+pub fn execute_prepared_outcome_with_guard_fail(
+    heap: &mut Heap,
+    image: &Prepared,
+    arguments: Vec<Value>,
+    fuel: u64,
+    host_mode: HostMode,
+) -> (ExecutionReport, Tier1Metrics) {
+    let mut metrics = Tier1Metrics::default();
+    let report = execute_verified_ex(
+        heap,
+        image,
+        arguments,
+        fuel,
+        host_mode,
+        false,
+        Some(&mut metrics),
+        true,
+    );
+    (report, metrics)
+}
+
 fn execute_verified(
     heap: &mut Heap,
     image: &Prepared,
@@ -410,6 +442,29 @@ fn execute_verified(
     main_protocol: bool,
     metrics: Option<&mut Tier1Metrics>,
 ) -> ExecutionReport {
+    execute_verified_ex(
+        heap,
+        image,
+        arguments,
+        fuel,
+        host_mode,
+        main_protocol,
+        metrics,
+        false,
+    )
+}
+
+#[expect(clippy::too_many_arguments, reason = "internal execution entrypoint")]
+fn execute_verified_ex(
+    heap: &mut Heap,
+    image: &Prepared,
+    arguments: Vec<Value>,
+    fuel: u64,
+    host_mode: HostMode,
+    main_protocol: bool,
+    metrics: Option<&mut Tier1Metrics>,
+    force_guard_fail: bool,
+) -> ExecutionReport {
     if let Err(err) = verify_bytecode(image) {
         let _ = heap.drop_values(arguments);
         return ExecutionReport {
@@ -418,7 +473,7 @@ fn execute_verified(
             stderr: String::new(),
         };
     }
-    execute_prepared(
+    execute_prepared_inner(
         heap,
         image,
         arguments,
@@ -428,6 +483,7 @@ fn execute_verified(
         main_protocol,
         None,
         metrics,
+        force_guard_fail,
     )
 }
 
@@ -442,6 +498,33 @@ fn execute_prepared(
     main_protocol: bool,
     console_sink: Option<&mut (dyn ConsoleSink + 'static)>,
     metrics: Option<&mut Tier1Metrics>,
+) -> ExecutionReport {
+    execute_prepared_inner(
+        heap,
+        image,
+        arguments,
+        fuel,
+        host_mode,
+        program_args,
+        main_protocol,
+        console_sink,
+        metrics,
+        false,
+    )
+}
+
+#[expect(clippy::too_many_arguments, reason = "internal execution entrypoint")]
+fn execute_prepared_inner(
+    heap: &mut Heap,
+    image: &Prepared,
+    arguments: Vec<Value>,
+    fuel: u64,
+    host_mode: HostMode,
+    program_args: Vec<String>,
+    main_protocol: bool,
+    console_sink: Option<&mut (dyn ConsoleSink + 'static)>,
+    metrics: Option<&mut Tier1Metrics>,
+    force_guard_fail: bool,
 ) -> ExecutionReport {
     if let Err(error) = heap.ensure_owned(&arguments) {
         return ExecutionReport {
@@ -468,6 +551,9 @@ fn execute_prepared(
         main_protocol,
     );
     machine.console_sink = console_sink;
+    if force_guard_fail {
+        machine.guard_mode = machine::GuardMode::ForceFail;
+    }
     let result = machine.start_entry().and_then(|()| {
         if let Some(metrics) = metrics {
             let mut inst = profile::Instrumentation::new(None);

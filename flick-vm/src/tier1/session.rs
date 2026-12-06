@@ -8,13 +8,14 @@ use flick_core::ir::memory::{self, CodeId, HostPrimitive, Intrinsic, Name, Progr
 
 use crate::sandbox::verify_bytecode;
 use crate::tier0::{
-    Error, ExecutionReport, Heap, HostMode, ProgramOutcome, SessionPersistentState, Value,
+    DictLabelId, Error, ExecutionReport, Heap, HostMode, ProgramOutcome, SessionPersistentState,
+    Value,
 };
 
 use super::machine::{GlobalState, Machine, RegVal};
 use super::machine_tier2::Tier2Runtime;
-use super::opcode::{PrepareError, Prepared, PreparedOp};
-use super::prepare::{Interner, Lowering, Slots};
+use super::opcode::{PrepareError, PrepareOpts, Prepared, PreparedOp};
+use super::prepare::{Interner, Lowering, Slots, apply_prepare_opts};
 use crate::tier2::ExecutionCounters;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::tier2::native::CompiledLoopTable;
@@ -115,7 +116,12 @@ pub(crate) fn prepare_session(
         .iter()
         .map(|name| lowering.codes.entries[&lowering.initializers[name]])
         .collect();
-    Ok(Prepared {
+    let dictionary_fields = lowering.dictionary_fields.values;
+    let dictionary_label_ids = dictionary_fields
+        .iter()
+        .map(|s| DictLabelId::intern(s))
+        .collect();
+    let mut prepared = Prepared {
         functions,
         record_read_sites: lowering.record_read_sites.count,
         ir_codes: lowering.codes.values,
@@ -125,12 +131,16 @@ pub(crate) fn prepare_session(
         entry: entry_id,
         root: root_id,
         tags: lowering.tags.values,
-        dictionary_fields: lowering.dictionary_fields.values,
+        dictionary_fields,
+        dictionary_label_ids,
         loops: lowering.loops.values,
         operations: make_prepared_ops(lowering.operations.values),
         #[cfg(not(target_arch = "wasm32"))]
         native_calls: lowering.native_calls,
-    })
+        dict_pool: Vec::new(),
+    };
+    apply_prepare_opts(&mut prepared, PrepareOpts::all());
+    Ok(prepared)
 }
 
 /// Extends an already-prepared tier-1 image in place after a hot swap while
@@ -212,6 +222,11 @@ pub(crate) fn extend_prepared(
         .map(|name| lowering.codes.entries[&lowering.initializers[name]])
         .collect();
 
+    let dictionary_fields = lowering.dictionary_fields.values;
+    let dictionary_label_ids = dictionary_fields
+        .iter()
+        .map(|s| DictLabelId::intern(s))
+        .collect();
     let candidate = Prepared {
         functions,
         record_read_sites: lowering.record_read_sites.count,
@@ -222,11 +237,13 @@ pub(crate) fn extend_prepared(
         entry: prepared.entry,
         root: prepared.root,
         tags: lowering.tags.values,
-        dictionary_fields: lowering.dictionary_fields.values,
+        dictionary_fields,
+        dictionary_label_ids,
         loops: lowering.loops.values,
         operations: make_prepared_ops(lowering.operations.values),
         #[cfg(not(target_arch = "wasm32"))]
         native_calls: lowering.native_calls,
+        dict_pool: prepared.dict_pool.clone(),
     };
     if let Err(err) = verify_bytecode(&candidate) {
         return Err(PrepareError::Unsupported {

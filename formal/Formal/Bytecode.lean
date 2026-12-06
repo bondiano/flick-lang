@@ -3,6 +3,9 @@ import Formal.Bytecode.Step
 import Formal.Bytecode.Translate
 import Formal.Bytecode.Run
 import Formal.Bytecode.Sim.Correct
+import Formal.Bytecode.Opt.Sim
+import Formal.Bytecode.Opt.SafePcs
+import Formal.Bytecode.Opt.ClosedDict
 
 /-!
 # Tier 1 register bytecode
