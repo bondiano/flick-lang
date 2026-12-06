@@ -1,0 +1,79 @@
+/// Day 17: rock, paper, scissors, scored for the second player. The
+/// puzzle's hands are emoji and its answers lowercase literals; here both
+/// are kinds, and `HandOf` reads the puzzle's emoji.
+module Advent.Day17 exposing (..)
+
+import Row exposing (Truth(..))
+
+kind Hand = Rock | Paper | Scissors
+
+kind Score = Win | Lose | Draw
+
+/// A value labelled with a score.
+type Scored (s : Score) = Scored String
+
+scored_text : Scored s -> String
+let scored_text s =
+  match s with
+  | Scored text -> text
+
+/// The hand of one of the puzzle's emoji.
+type HandOf : Symbol -> Hand
+type let HandOf s = if s == "👊🏻" then Rock else if s == "🖐🏾" then Paper else Scissors
+
+/// Whether `a` beats `b`.
+type Beats : Hand -> Hand -> Truth
+type let Beats a b =
+  match (a, b) with
+  | (Paper, Rock) -> Yes
+  | (Rock, Scissors) -> Yes
+  | (Scissors, Paper) -> Yes
+  | _ -> No
+
+/// The score of the second player.
+type WhoWins : Hand -> Hand -> Score
+type let WhoWins first second =
+  if first == second then Draw else if Beats second first then Win else Lose
+
+// 👊🏻 against 🖐🏾
+test_0 : Scored (WhoWins Rock Paper) -> Scored Win
+let test_0 s = s
+
+// 👊🏻 against ✌🏽
+test_1 : Scored (WhoWins Rock Scissors) -> Scored Lose
+let test_1 s = s
+
+// 👊🏻 against 👊🏻
+test_2 : Scored (WhoWins Rock Rock) -> Scored Draw
+let test_2 s = s
+
+// 🖐🏾 against 👊🏻
+test_3 : Scored (WhoWins Paper Rock) -> Scored Lose
+let test_3 s = s
+
+// 🖐🏾 against ✌🏽
+test_4 : Scored (WhoWins Paper Scissors) -> Scored Win
+let test_4 s = s
+
+// 🖐🏾 against 🖐🏾
+test_5 : Scored (WhoWins Paper Paper) -> Scored Draw
+let test_5 s = s
+
+// ✌🏽 against 👊🏻
+test_6 : Scored (WhoWins Scissors Rock) -> Scored Win
+let test_6 s = s
+
+// ✌🏽 against ✌🏽
+test_7 : Scored (WhoWins Scissors Scissors) -> Scored Draw
+let test_7 s = s
+
+// ✌🏽 against 🖐🏾
+test_8 : Scored (WhoWins Scissors Paper) -> Scored Lose
+let test_8 s = s
+
+// the puzzle's emoji, read as hands
+emoji : Scored (WhoWins (HandOf "👊🏻") (HandOf "🖐🏾")) -> Scored Win
+let emoji s = s
+
+summary : Unit -> String
+let summary () = scored_text (test_0 (Scored "day 17: paper against rock wins"))

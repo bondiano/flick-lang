@@ -10,5 +10,19 @@ type let SantasList = List.Append
 type NotLists : List Symbol
 type let NotLists = SantasList Int String
 
+type Rebuild : List Nat -> List Symbol
+type let Rebuild counts =
+  List.Concat
+    (List.ZipWith
+      List.Repeat
+      counts
+      (List.Concat (List.Repeat (List.Length counts) ["🛹", "🚲", "🛴", "🏄"])))
+
+// day 19: counts are numbers; a list of symbols is a kind error
+type NotCounts : List Symbol
+type let NotCounts = Rebuild ["two", "one"]
+
 //~ FLICK-T002 @11:32-11:35 `Int` has kind Type, but a List _ is expected here
 //~ FLICK-T002 @11:36-11:42 `String` has kind Type, but a List _ is expected here
+//~ FLICK-T002 @23:31-23:36 `"two"` has kind Symbol, but a Nat is expected here
+//~ FLICK-T002 @23:38-23:43 `"one"` has kind Symbol, but a Nat is expected here

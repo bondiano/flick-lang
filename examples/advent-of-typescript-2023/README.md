@@ -6,7 +6,8 @@ and the expected results of the puzzle are signatures in the same module.
 A signature holds only for the value the compiler computes, so
 `flick check` fails with the exact row, cell, phase or verdict that differs.
 
-This project holds days 1 to 16 and 20 to 23 for now.
+It holds all 23 days: the 101 expected results of the puzzles, each a
+signature or a proof.
 
 | Day | Module | Puzzle | What is checked |
 | - | - | - | - |
@@ -26,6 +27,9 @@ This project holds days 1 to 16 and 20 to 23 for now.
 | 14 | [`Advent.Day14`](src/Advent/Day14.fl) | [day-14.ts](https://github.com/bondiano/advent-of-typescript-2023/blob/be5294c832b9927e64edb11aa954a975a7cdca6b/src/day-14.ts) | the three lists of names, in written order |
 | 15 | [`Advent.Day15`](src/Advent/Day15.fl) | [day-15.ts](https://github.com/bondiano/advent-of-typescript-2023/blob/be5294c832b9927e64edb11aa954a975a7cdca6b/src/day-15.ts) | one box of a doll, boxes of 3 and 4 nutcrackers |
 | 16 | [`Advent.Day16`](src/Advent/Day16.fl) | [day-16.ts](https://github.com/bondiano/advent-of-typescript-2023/blob/be5294c832b9927e64edb11aa954a975a7cdca6b/src/day-16.ts) | the five forests, `Forest1` → `Some (3, 1)`, and one without Santa |
+| 17 | [`Advent.Day17`](src/Advent/Day17.fl) | [day-17.ts](https://github.com/bondiano/advent-of-typescript-2023/blob/be5294c832b9927e64edb11aa954a975a7cdca6b/src/day-17.ts) | all nine turns, scored for the second player, `WhoWins Rock Paper` → `Win` first |
+| 18 | [`Advent.Day18`](src/Advent/Day18.fl) | [day-18.ts](https://github.com/bondiano/advent-of-typescript-2023/blob/be5294c832b9927e64edb11aa954a975a7cdca6b/src/day-18.ts) | the six counts in the 90-toy sack: 8 shoes, 0 socks, 6, 1, 3, 5 |
+| 19 | [`Advent.Day19`](src/Advent/Day19.fl) | [day-19.ts](https://github.com/bondiano/advent-of-typescript-2023/blob/be5294c832b9927e64edb11aa954a975a7cdca6b/src/day-19.ts) | the three rebuilt lists in full, and `[1, 0, 1]` → `["🛹", "🛴"]` |
 | 20 | [`Advent.Day20`](src/Advent/Day20.fl) | [day-20.ts](https://github.com/bondiano/advent-of-typescript-2023/blob/be5294c832b9927e64edb11aa954a975a7cdca6b/src/day-20.ts) | the four banners, row for row with their trailing spaces |
 | 21 | [`Advent.Day21`](src/Advent/Day21.fl) | [day-21.ts](https://github.com/bondiano/advent-of-typescript-2023/blob/be5294c832b9927e64edb11aa954a975a7cdca6b/src/day-21.ts) | the nine positions, board and phase, the win of `⭕` the puzzle leaves unchecked too |
 | 22 | [`Advent.Day22`](src/Advent/Day22.fl) | [day-22.ts](https://github.com/bondiano/advent-of-typescript-2023/blob/be5294c832b9927e64edb11aa954a975a7cdca6b/src/day-22.ts) | the eight boards in order, `Yes, Yes, Yes, No, No, No, No, No`, and all 27 groups of two of them |
@@ -114,6 +118,14 @@ and checks it apart, next to the puzzle's own results:
 - **`never` and numeric unions** (days 12, 13, 15). A missing Santa is
   `None`, the days are a `List Nat`, and boxes for the counts `3 | 4` are
   a list of two boxes.
+- **Emoji and lowercase answers** (day 17). The hands are the kind
+  `Hand` and the answers the kind `Score`. `HandOf` reads the puzzle's
+  emoji, which carry skin tones and so are symbols, not characters.
+- **Zero counts** (day 19). Count `i` is for the `i`-th toy of the cycle,
+  so a count of 0 skips its toy: `[1, 0, 1]` is a skateboard and a
+  scooter. A list that is no list of numbers is a kind error,
+  `FLICK-T002`, pinned in
+  [`tests/check/fail/types/advent.fl`](../../tests/check/fail/types/advent.fl).
 - **Phases.** A phase is `Turn "❌"`, `Won "❌"` or `Draw`, a kind of its own,
   where the puzzle writes `'❌'`, `'❌ Won'` and `'Draw'`.
 - **Diagonals.** Every diagonal of Connect Four wins, both ways. The

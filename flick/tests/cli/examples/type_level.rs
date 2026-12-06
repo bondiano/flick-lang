@@ -136,8 +136,8 @@ fn the_advent_example_prints_a_line_for_each_day_on_go() {
 }
 
 /// A changed result of the puzzle fails where it differs: a glyph row, a
-/// cell, a phase, a renamed key, a reversed name, or the verdict a proof
-/// claims.
+/// cell, a phase, a renamed key, a reversed name, a count, or the verdict
+/// a proof claims.
 #[test]
 fn a_changed_advent_result_is_reported_where_it_differs() {
     let cases = [
@@ -175,6 +175,13 @@ fn a_changed_advent_result_is_reported_where_it_differs() {
             "-> Spelled \"Dahser\"",
             "check",
             "`\"Dasher\"` is not `\"Dahser\"`",
+        ),
+        (
+            "src/Advent/Day18.fl",
+            "Counted (Count ToySack \"👟\") -> Counted 8",
+            "Counted (Count ToySack \"👟\") -> Counted 7",
+            "check",
+            "`8` is not `7`",
         ),
         (
             "proofs/Advent/Sudoku.fl",
