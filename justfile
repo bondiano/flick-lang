@@ -207,6 +207,46 @@ e2e-tests: e2e-prepare backend-fixtures
     cargo nextest run --cargo-profile e2e --profile ci --run-ignored only -p flick -p flick-core \
       -E 'not (test(=run_cases) | test(~rt_cases) | binary_id(flick::sql_postgres) | binary_id(flick::conduit) | test(~dump) | test(~write_fixes_of_built_in_signatures) | test(~measure_large_adts) | test(~measure_typed_dsl_plugins))'
 
+# The documented commands of the type-level examples, run in the checkout
+# as the index page (docs handbook/type-level-examples) gives them: `check`,
+# `prove` where there is a `proofs` directory, `test` where there is a
+# `test` directory, and `run` against `expected.stdout`. A matrix of the
+# results goes to the job summary in CI.
+type-level-examples: e2e-prepare
+    #!/usr/bin/env bash
+    set -uo pipefail
+    export FLICK_STD_PATH="$PWD/packages/std" FLICK_BACKENDS_PATH="$PWD/backends"
+    failed=0
+    matrix="| Project | check | prove | test | run |"$'\n'"| - | - | - | - | - |"
+    for project in type-level-basics type-literals type-recursion type-library row-policies \
+      type-level-sonar type-level-records advent-of-typescript-2023; do
+      dir="examples/$project"
+      row="| \`$project\` |"
+      for command in check prove test run; do
+        if [ "$command" = prove ] && [ ! -d "$dir/proofs" ]; then row="$row — |"; continue; fi
+        if [ "$command" = test ] && [ ! -d "$dir/test" ]; then row="$row — |"; continue; fi
+        log=$(mktemp)
+        case "$command" in
+          test) {{flick}} test --project "$dir" --seed 7 > "$log" 2>&1 ;;
+          run) {{flick}} run --project "$dir" 2> "$log" | diff - "$dir/expected.stdout" >> "$log" ;;
+          *) {{flick}} "$command" --project "$dir" > "$log" 2>&1 ;;
+        esac
+        if [ $? -eq 0 ]; then
+          row="$row pass |"
+        else
+          row="$row **fail** |"; failed=1
+          echo "::group::$project $command"; cat "$log"; echo "::endgroup::"
+        fi
+        rm -f "$log"
+      done
+      matrix="$matrix"$'\n'"$row"
+    done
+    echo "$matrix"
+    if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+      printf '## Type-level examples\n\n%s\n' "$matrix" >> "$GITHUB_STEP_SUMMARY"
+    fi
+    exit $failed
+
 # The cases of tests/run, and the same cases on Flick's own runtime: all of
 # them, or the shard `k/n` of them
 e2e-cases shard="": e2e-prepare
