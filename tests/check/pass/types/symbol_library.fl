@@ -1,0 +1,87 @@
+// The type-level string functions of `Symbol`: each computes what the
+// runtime `String` function of its name computes, in UTF-16 positions
+module App.SymbolLibrary exposing (..)
+
+import Row exposing (Truth(..), Some, None)
+
+type S (s : Symbol) = S
+
+type N (n : Nat) = N
+
+type T (t : Truth) = T
+
+type L (l : List Symbol) = L
+
+type O (o : Option Nat) = O
+
+upper : S (Symbol.Upper "straße") -> S "STRASSE"
+let upper s = s
+
+lower : S (Symbol.Lower "ΟΔΟΣ") -> S "οδος"
+let lower s = s
+
+capital : S (Symbol.Capitalize "ёлка") -> S "Ёлка"
+let capital s = s
+
+uncapital : S (Symbol.Uncapitalize "ABC") -> S "aBC"
+let uncapital s = s
+
+length : N (Symbol.Length "a🙂") -> N 3
+let length n = n
+
+code : N (Symbol.CodePoint 'A') -> N 65
+let code n = n
+
+slice : S (Symbol.Slice 1 3 "abcd") -> S "bc"
+let slice s = s
+
+reverse : S (Symbol.Reverse "rehsaD") -> S "Dasher"
+let reverse s = s
+
+starts : T (Symbol.StartsWith "ab" "abc") -> T Yes
+let starts t = t
+
+ends : T (Symbol.EndsWith " Way" "Candy Cane Way") -> T Yes
+let ends t = t
+
+contains : T (Symbol.Contains "ne W" "Candy Cane Way") -> T Yes
+let contains t = t
+
+index : O (Symbol.IndexOf "b" "🙂b") -> O (Some 2)
+let index o = o
+
+missing : O (Symbol.IndexOf "x" "abc") -> O None
+let missing o = o
+
+split : L (Symbol.Split "," "a,b,") -> L ["a", "b", ""]
+let split l = l
+
+units : L (Symbol.Split "" "ab") -> L ["a", "b"]
+let units l = l
+
+join : S (Symbol.Join "/" ["a", "b", "c"]) -> S "a/b/c"
+let join s = s
+
+replace : S (Symbol.ReplaceAll "a" "o" "banana") -> S "bonono"
+let replace s = s
+
+between : S (Symbol.ReplaceAll "" "-" "ab") -> S "-a-b-"
+let between s = s
+
+trim : S (Symbol.Trim "  hi \t") -> S "hi"
+let trim s = s
+
+repeat : S (Symbol.Repeat 3 "ab") -> S "ababab"
+let repeat s = s
+
+pad : S (Symbol.PadStart 5 "ab" "x") -> S "ababx"
+let pad s = s
+
+pad_end : S (Symbol.PadEnd 4 "0" "7") -> S "7000"
+let pad_end s = s
+
+no_pad : S (Symbol.PadStart 0 "ab" "xyz") -> S "xyz"
+let no_pad s = s
+
+from_chars : S (Symbol.FromChars ['h', 'i']) -> S "hi"
+let from_chars s = s

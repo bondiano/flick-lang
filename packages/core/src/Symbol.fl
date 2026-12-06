@@ -1,6 +1,40 @@
 /// Type-level operations on field names and other symbols. A symbol is a
 /// sequence of Unicode scalars, kept as written, without normalization.
-module Symbol exposing (Append, Uncons, Cons)
+/// Each function named like one of `String` means what that one means at
+/// runtime: cases by the same Unicode tables, and lengths and positions in
+/// UTF-16 code units. A position inside the surrogate pair of a scalar
+/// above U+FFFF is outside the domain, since a symbol holds no lone
+/// surrogate.
+module Symbol exposing (
+  Append,
+  Uncons,
+  Cons,
+  Upper,
+  Lower,
+  CodePoint,
+  Slice,
+  Capitalize,
+  Uncapitalize,
+  FromChars,
+  Units,
+  Length,
+  Reverse,
+  StartsWith,
+  EndsWith,
+  Contains,
+  IndexOf,
+  Split,
+  Join,
+  ReplaceAll,
+  TrimStart,
+  TrimEnd,
+  Trim,
+  Repeat,
+  PadStart,
+  PadEnd,
+)
+
+import Row exposing (Truth(..), Some, None)
 
 type Append : Symbol -> Symbol -> Symbol
 @lang symbol_append
@@ -16,3 +50,211 @@ type Cons : Char -> Symbol -> Symbol
 @lang symbol_cons
 /// The symbol of one Unicode scalar followed by the symbol given.
 type Cons
+
+type Upper : Symbol -> Symbol
+@lang symbol_upper
+/// Upper case by the default Unicode rules, as `String.to_upper`:
+/// `Upper "straße"` is `"STRASSE"`.
+type Upper
+
+type Lower : Symbol -> Symbol
+@lang symbol_lower
+/// Lower case by the default Unicode rules, as `String.to_lower`: a capital
+/// sigma after a cased letter and before none is the final `ς`.
+type Lower
+
+type CodePoint : Char -> Nat
+@lang symbol_code_point
+/// The code point of a Unicode scalar: `CodePoint 'A'` is `65`.
+type CodePoint
+
+type Slice : Nat -> Nat -> Symbol -> Symbol
+@lang symbol_slice
+/// The UTF-16 code units from `start` up to `end`, as `String.slice` with
+/// positions that are not negative: a position past the end is the end.
+type Slice
+
+type Split : Symbol -> Symbol -> List Symbol
+@lang symbol_split
+/// The parts between the separators, as `String.split`: `Split "," "a,"`
+/// is `["a", ""]`, and the empty separator gives each code unit.
+type Split
+
+/// The first scalar in upper case, as `String.capitalize`.
+type Capitalize : Symbol -> Symbol
+type let Capitalize s =
+  match Uncons s with
+  | None -> ""
+  | Some (c, rest) -> Append (Upper (Cons c "")) rest
+
+/// The first scalar in lower case, as `String.uncapitalize`.
+type Uncapitalize : Symbol -> Symbol
+type let Uncapitalize s =
+  match Uncons s with
+  | None -> ""
+  | Some (c, rest) -> Append (Lower (Cons c "")) rest
+
+/// The symbol of a list of scalars; `List.Chars` takes a symbol apart.
+type FromChars : List Char -> Symbol
+type let rec FromChars cs =
+  match cs with
+  | [] -> ""
+  | [c, ...rest] -> Cons c (FromChars rest)
+
+/// The UTF-16 code units of a scalar: two above U+FFFF, one below.
+type Units : Char -> Nat
+type let Units c = if CodePoint c > 65535 then 2 else 1
+
+/// The number of UTF-16 code units, as `String.length`: `Length "🙂"` is
+/// `2`.
+type Length : Symbol -> Nat
+type let rec Length s =
+  match Uncons s with
+  | None -> 0
+  | Some (c, rest) -> Units c + Length rest
+
+/// `s` after `reversed`, scalar by scalar.
+type ReverseOnto : Symbol -> Symbol -> Symbol
+type let rec ReverseOnto reversed s =
+  match Uncons s with
+  | None -> reversed
+  | Some (c, rest) -> ReverseOnto (Cons c reversed) rest
+
+/// The scalars of a symbol backwards; `String` has no such function.
+type Reverse : Symbol -> Symbol
+type let Reverse s = ReverseOnto "" s
+
+/// Whether `prefix` starts `s`, as `String.starts_with`.
+type StartsWith : Symbol -> Symbol -> Truth
+type let rec StartsWith prefix s =
+  match Uncons prefix with
+  | None -> Yes
+  | Some (p, more) ->
+    match Uncons s with
+    | None -> No
+    | Some (c, rest) -> if p == c then StartsWith more rest else No
+
+/// Whether `suffix` ends `s`, as `String.ends_with`.
+type EndsWith : Symbol -> Symbol -> Truth
+type let EndsWith suffix s = StartsWith (Reverse suffix) (Reverse s)
+
+/// Whether `part` occurs in `s`, as `String.contains`.
+type Contains : Symbol -> Symbol -> Truth
+type let rec Contains part s =
+  if StartsWith part s then
+    Yes
+  else
+    match Uncons s with
+    | None -> No
+    | Some (_, rest) -> Contains part rest
+
+/// The position after the scalar `c` at the unit `at`.
+type Past : Nat -> Char -> Nat
+type let Past at c = at + Units c
+
+/// The first position of `part` in `s` from the unit `at` on.
+type IndexFrom : Nat -> Symbol -> Symbol -> Option Nat
+type let rec IndexFrom at part s =
+  if StartsWith part s then
+    Some at
+  else
+    match Uncons s with
+    | None -> None
+    | Some (c, rest) -> IndexFrom (Past at c) part rest
+
+/// The UTF-16 position of the first `part` in `s`, as `String.index_of`.
+type IndexOf : Symbol -> Symbol -> Option Nat
+type let IndexOf part s = IndexFrom 0 part s
+
+/// The parts with `separator` between them, as `String.join`.
+type Join : Symbol -> List Symbol -> Symbol
+type let rec Join separator parts =
+  match parts with
+  | [] -> ""
+  | [part, ...rest] ->
+    match rest with
+    | [] -> part
+    | _ -> Append part (Append separator (Join separator rest))
+
+/// `replacement` before each code unit of `s` and after the last: a
+/// scalar above U+FFFF is outside the domain, its first unit no symbol.
+type Between : Symbol -> Symbol -> Symbol
+type let rec Between replacement s =
+  match Uncons s with
+  | None -> replacement
+  | Some (c, rest) -> Append replacement (Append (Slice 0 1 (Cons c "")) (Between replacement rest))
+
+/// Each `pattern` in `s` replaced, as `String.replace_all`: the empty
+/// pattern is found before each code unit and after the last.
+type ReplaceAll : Symbol -> Symbol -> Symbol -> Symbol
+type let ReplaceAll pattern replacement s =
+  match Uncons pattern with
+  | None -> Between replacement s
+  | Some (_, _) -> Join replacement (Split pattern s)
+
+/// Whether a scalar is white space, as `String.trim` reads it.
+type Blank : Char -> Truth
+type let Blank c = BlankCode (CodePoint c)
+
+/// Whether a code point is white space, as `String.trim` reads it.
+type BlankCode : Nat -> Truth
+type let BlankCode n =
+  (n > 8 && n < 14)
+    || (n > 8191 && n < 8203)
+    || n == 32
+    || n == 160
+    || n == 5760
+    || n == 8232
+    || n == 8233
+    || n == 8239
+    || n == 8287
+    || n == 12288
+    || n == 65279
+
+/// Without the white space at the start, as `String.trim_start`.
+type TrimStart : Symbol -> Symbol
+type let rec TrimStart s =
+  match Uncons s with
+  | None -> ""
+  | Some (c, rest) -> if Blank c then TrimStart rest else s
+
+/// Without the white space at the end, as `String.trim_end`.
+type TrimEnd : Symbol -> Symbol
+type let TrimEnd s = Reverse (TrimStart (Reverse s))
+
+/// Without the white space at both ends, as `String.trim`.
+type Trim : Symbol -> Symbol
+type let Trim s = TrimEnd (TrimStart s)
+
+/// `n` copies of `s`, as `String.repeat`.
+type Repeat : Nat -> Symbol -> Symbol
+type let rec Repeat n s =
+  match n with
+  | 0 -> ""
+  | Succ m -> Append s (Repeat m s)
+
+/// The units `s` lacks to reach `target`.
+type Missing : Nat -> Symbol -> Nat
+type let Missing target s = target - Length s
+
+/// How many copies of `fill` cover `n` units, with one to spare.
+type Copies : Nat -> Symbol -> Nat
+type let Copies n fill = n / Length fill + 1
+
+/// The fill that brings `s` to `target` units: copies of `fill`, its last
+/// one cut.
+type Padding : Nat -> Symbol -> Symbol -> Symbol
+type let Padding target fill s =
+  if target > Length s && Length fill > 0 then
+    Slice 0 (Missing target s) (Repeat (Copies (Missing target s) fill) fill)
+  else
+    ""
+
+/// `s` brought to `target` units with `fill` before it, as
+/// `String.pad_start`.
+type PadStart : Nat -> Symbol -> Symbol -> Symbol
+type let PadStart target fill s = Append (Padding target fill s) s
+
+/// `s` brought to `target` units with `fill` after it, as `String.pad_end`.
+type PadEnd : Nat -> Symbol -> Symbol -> Symbol
+type let PadEnd target fill s = Append s (Padding target fill s)
