@@ -1,5 +1,5 @@
 /// Day 20: a banner in a font of block glyphs. Each line of the text
-/// becomes three rows, each letter read as its capital, and the first
+/// becomes three rows, read in capitals by `Symbol.Upper`, and the first
 /// character the font lacks is the error. The font is an argument, as any
 /// other list of glyphs could be.
 module Advent.Day20 exposing (..)
@@ -14,38 +14,6 @@ banner_text : Banner b -> String
 let banner_text b =
   match b with
   | Banner text -> text
-
-/// The capital of a letter; any other character as it is.
-type Upper : Char -> Char
-type let Upper c =
-  match c with
-  | 'a' -> 'A'
-  | 'b' -> 'B'
-  | 'c' -> 'C'
-  | 'd' -> 'D'
-  | 'e' -> 'E'
-  | 'f' -> 'F'
-  | 'g' -> 'G'
-  | 'h' -> 'H'
-  | 'i' -> 'I'
-  | 'j' -> 'J'
-  | 'k' -> 'K'
-  | 'l' -> 'L'
-  | 'm' -> 'M'
-  | 'n' -> 'N'
-  | 'o' -> 'O'
-  | 'p' -> 'P'
-  | 'q' -> 'Q'
-  | 'r' -> 'R'
-  | 's' -> 'S'
-  | 't' -> 'T'
-  | 'u' -> 'U'
-  | 'v' -> 'V'
-  | 'w' -> 'W'
-  | 'x' -> 'X'
-  | 'y' -> 'Y'
-  | 'z' -> 'Z'
-  | _ -> c
 
 /// The glyph of the puzzle for each character it draws: three rows each.
 type AdventFont : List (Char, List Symbol)
@@ -69,31 +37,32 @@ type let AdventFont = [
   ('*', ["░", "#", "░"]),
 ]
 
-/// The rows of the glyph for `c`, or `c` as a capital when the font lacks it.
+/// The rows of the glyph for `c`, or `c` when the font lacks it.
 type Glyph : List (Char, List Symbol) -> Char -> Outcome Char (List Symbol)
 type let Glyph font c =
   match
     List.Find
       (fun glyph ->
         match glyph with
-        | (k, _) -> k == Upper c)
+        | (k, _) -> k == c)
       font
   with
   | Some (_, rows) -> Ok rows
-  | None -> Err (Upper c)
+  | None -> Err c
 
-/// The three rows of one line of text, glyph after glyph.
-type ArtLine : List (Char, List Symbol) -> List Char -> Outcome Char (List Symbol)
-type let ArtLine font chars =
+/// The three rows of one line of text, in capitals as TypeScript's
+/// `Uppercase` gives them, glyph after glyph.
+type ArtLine : List (Char, List Symbol) -> Symbol -> Outcome Char (List Symbol)
+type let ArtLine font line =
   Result.Map
     (List.FoldLeft (fun rows -> fun glyph -> List.ZipWith Symbol.Append rows glyph) ["", "", ""])
-    (Result.Traverse (Glyph font) chars)
+    (Result.Traverse (Glyph font) (List.Chars (Symbol.Upper line)))
 
 /// The banner of `text`: three rows for each line, a line after each line
 /// feed, the last one too, so a final line feed adds three empty rows.
 type ToAsciiArt : List (Char, List Symbol) -> Symbol -> Outcome Char (List Symbol)
 type let ToAsciiArt font text =
-  Result.Map List.Concat (Result.Traverse (ArtLine font) (List.SplitOn '\n' (List.Chars text)))
+  Result.Map List.Concat (Result.Traverse (ArtLine font) (Symbol.Split "\n" text))
 
 // The four banners of the puzzle, row for row, trailing spaces kept.
 

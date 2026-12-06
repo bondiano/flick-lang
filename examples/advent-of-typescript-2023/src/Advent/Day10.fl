@@ -1,0 +1,38 @@
+/// Day 10: street suffixes. TypeScript tests `${string} ${Suffix}`: the
+/// suffix after a space, with anything before it, nothing too.
+module Advent.Day10 exposing (..)
+
+import Row exposing (Truth(..))
+
+/// A value labelled with a truth.
+type Checked (v : Truth) = Checked String
+
+checked_text : Checked v -> String
+let checked_text c =
+  match c with
+  | Checked text -> text
+
+type StreetSuffixTester : Symbol -> Symbol -> Truth
+type let StreetSuffixTester street suffix = Symbol.EndsWith (Symbol.Append " " suffix) street
+
+test_0 : Checked (StreetSuffixTester "Candy Cane Way" "Way") -> Checked Yes
+let test_0 c = c
+
+test_1 : Checked (StreetSuffixTester "Chocalate Drive" "Drive") -> Checked Yes
+let test_1 c = c
+
+test_2 : Checked (StreetSuffixTester "Sugar Lane" "Drive") -> Checked No
+let test_2 c = c
+
+test_3 : Checked (StreetSuffixTester "Fifth Dimensional Nebulo 9" "invalid") -> Checked No
+let test_3 c = c
+
+// the space is part of the pattern, and nothing before it is enough
+nothing_before : Checked (StreetSuffixTester " Way" "Way") -> Checked Yes
+let nothing_before c = c
+
+no_space : Checked (StreetSuffixTester "Way" "Way") -> Checked No
+let no_space c = c
+
+summary : Unit -> String
+let summary () = checked_text (test_0 (Checked "day 10: Candy Cane Way ends with Way"))

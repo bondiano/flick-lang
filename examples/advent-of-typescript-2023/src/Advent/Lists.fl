@@ -1,0 +1,19 @@
+/// List helpers the puzzles share. Text has its own functions in core
+/// `Symbol`, with the meaning of the runtime `String` ones.
+module Advent.Lists exposing (..)
+
+import Row exposing (Truth(..), Some, None)
+
+/// The index of the first `x` in `xs`, if it is there.
+type IndexOf : forall k. k -> List k -> Option Nat
+type let IndexOf x xs =
+  List.FoldRight
+    (fun pair -> fun found ->
+      match pair with
+      | (i, y) -> if y == x then Some i else found)
+    (List.MapIndexed (fun i -> fun y -> (i, y)) xs)
+    None
+
+/// The numbers from `a` to `b`, both included.
+type Range : Nat -> Nat -> List Nat
+type let Range a b = List.Drop a (List.MapIndexed (fun i -> fun _ -> i) (List.Repeat (b + 1) 0))

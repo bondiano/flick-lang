@@ -1,0 +1,39 @@
+/// Day 11: a list Santa protects from changes. TypeScript makes every
+/// field and tuple `readonly`, deep. Records, tuples and lists of Flick
+/// cannot be changed in place, so the protected type is the type itself.
+/// A callable field stays a function, and a tuple of one item, which
+/// Flick has none of, is a list.
+module Advent.Day11 exposing (..)
+
+import Advent.Labels exposing (Named, Shaped(..), shaped_text)
+
+type SantaListProtector : Type -> Type
+type let SantaListProtector t = t
+
+type alias Elliot = {
+  penny : Bool
+  candace : {
+    address : { street : { name : Named "candy cane way"; num : Int }; k : Named "hello" }
+    children : (Named "harry", { saying : List (Named "hey") })
+  }
+}
+
+test_0 :
+  Shaped
+    (SantaListProtector { hacksore : Unit -> Named "naughty"; trash : String; elliot : Elliot }) ->
+  Shaped { hacksore : Unit -> Named "naughty"; trash : String; elliot : Elliot }
+let test_0 s = s
+
+test_1 :
+  Shaped
+    (SantaListProtector
+      { theo : Unit -> Named "naughty"; prime : String; netflix : { isChill : Bool } }) ->
+  Shaped { theo : Unit -> Named "naughty"; prime : String; netflix : { isChill : Bool } }
+let test_1 s = s
+
+/// A change makes a new record and leaves the old one as it was.
+renamed : { prime : String } -> ({ prime : String }, { prime : String })
+let renamed list = (list, { ...list; prime = "theo" })
+
+summary : Unit -> String
+let summary () = shaped_text (test_1 (Shaped "day 11: a protected list is the list"))
