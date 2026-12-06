@@ -121,8 +121,8 @@ impl Tree<'_> {
             Ctor::Cons => Some(2),
             Ctor::Tuple(n) => Some(*n),
             Ctor::Member { module, name } => self
-                .named(module, name, |f| matches!(f, Form::KindMember))?
-                .map(|def| arrows(&def.kind).len()),
+                .named(module, name, is_member)?
+                .map(|def| arrows(member_kind(def)).len()),
             Ctor::Type { module, name } => {
                 let rigid = |f: &Form| !matches!(f, Form::TypeLet { .. } | Form::KindMember);
                 self.named(module, name, rigid)?;
@@ -151,7 +151,7 @@ impl Tree<'_> {
             (Ctor::Lit(Lit::Symbol(_)), _) => *kind == Kind::Symbol,
             (Ctor::Member { module, name }, _) => {
                 let member = self.defs.get(&(module.as_str(), name.as_str()));
-                member.is_none_or(|def| head(result(&def.kind)) == head(kind))
+                member.is_none_or(|def| head(result(member_kind(def))) == head(kind))
             }
             _ => true,
         }
@@ -275,3 +275,26 @@ fn head(mut kind: &Kind) -> &Kind {
 #[cfg(test)]
 #[path = "equations_tests.rs"]
 mod tests;
+
+/// Whether a definition is a member of a kind: of its own, or the one a
+/// kind shares its name with, as `Glyph` of `kind Glyph = Glyph Symbol`.
+fn is_member(form: &Form) -> bool {
+    matches!(
+        form,
+        Form::KindMember
+            | Form::Kind {
+                member: Some(_),
+                ..
+            }
+    )
+}
+
+/// The kind of a member, from its definition.
+fn member_kind(def: &TypeDef) -> &Kind {
+    match &def.form {
+        Form::Kind {
+            member: Some(kind), ..
+        } => kind,
+        _ => &def.kind,
+    }
+}
