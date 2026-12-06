@@ -1,0 +1,424 @@
+/// Day 23: Connect Four. A move names a column, the chip falls to the
+/// lowest empty cell, and four in a line win: the game is `Step 4 DropAt`.
+module Advent.Day23 exposing (..)
+
+import Row exposing (Truth(..), Some, None)
+import Advent.Game exposing (Game, Phase(..), Position(..), position_text, Empty, Nth, Put, Step)
+
+/// The lowest row whose cell in column `col` is empty.
+type Lowest : Nat -> List (List Symbol) -> Option Nat
+type let Lowest col board =
+  List.FoldLeft
+    (fun found -> fun pair ->
+      match pair with
+      | (i, row) -> if Nth col row == Some Empty then Some i else found)
+    None
+    (List.MapIndexed (fun i -> fun row -> (i, row)) board)
+
+/// `chip` dropped into column `col`, or none when the column is full or
+/// off the board.
+type DropAt : Symbol -> Nat -> List (List Symbol) -> Option (List (List Symbol))
+type let DropAt chip col board =
+  match Lowest col board with
+  | None -> None
+  | Some r -> Put chip r col board
+
+/// One move of Connect Four.
+type Connect4 : Game -> Nat -> Game
+type let Connect4 = Step 4 DropAt
+
+/// An empty board of six rows and seven columns, and `"🟡"` to play.
+type NewGame : Game
+type let NewGame = Game (List.Repeat 6 (List.Repeat 7 Empty)) (Turn "🟡")
+
+// The positions of the puzzle, each from the one before it.
+
+type Move1 : Game
+type let Move1 = Connect4 NewGame 0
+
+move1 :
+  Position Move1 ->
+  Position
+    (Game
+      [
+        ["  ", "  ", "  ", "  ", "  ", "  ", "  "],
+        ["  ", "  ", "  ", "  ", "  ", "  ", "  "],
+        ["  ", "  ", "  ", "  ", "  ", "  ", "  "],
+        ["  ", "  ", "  ", "  ", "  ", "  ", "  "],
+        ["  ", "  ", "  ", "  ", "  ", "  ", "  "],
+        ["🟡", "  ", "  ", "  ", "  ", "  ", "  "],
+      ]
+      (Turn "🔴"))
+let move1 p = p
+
+type Move2 : Game
+type let Move2 = Connect4 Move1 0
+
+move2 :
+  Position Move2 ->
+  Position
+    (Game
+      [
+        ["  ", "  ", "  ", "  ", "  ", "  ", "  "],
+        ["  ", "  ", "  ", "  ", "  ", "  ", "  "],
+        ["  ", "  ", "  ", "  ", "  ", "  ", "  "],
+        ["  ", "  ", "  ", "  ", "  ", "  ", "  "],
+        ["🔴", "  ", "  ", "  ", "  ", "  ", "  "],
+        ["🟡", "  ", "  ", "  ", "  ", "  ", "  "],
+      ]
+      (Turn "🟡"))
+let move2 p = p
+
+type Move3 : Game
+type let Move3 = Connect4 Move2 0
+
+move3 :
+  Position Move3 ->
+  Position
+    (Game
+      [
+        ["  ", "  ", "  ", "  ", "  ", "  ", "  "],
+        ["  ", "  ", "  ", "  ", "  ", "  ", "  "],
+        ["  ", "  ", "  ", "  ", "  ", "  ", "  "],
+        ["🟡", "  ", "  ", "  ", "  ", "  ", "  "],
+        ["🔴", "  ", "  ", "  ", "  ", "  ", "  "],
+        ["🟡", "  ", "  ", "  ", "  ", "  ", "  "],
+      ]
+      (Turn "🔴"))
+let move3 p = p
+
+type Move4 : Game
+type let Move4 = Connect4 Move3 1
+
+move4 :
+  Position Move4 ->
+  Position
+    (Game
+      [
+        ["  ", "  ", "  ", "  ", "  ", "  ", "  "],
+        ["  ", "  ", "  ", "  ", "  ", "  ", "  "],
+        ["  ", "  ", "  ", "  ", "  ", "  ", "  "],
+        ["🟡", "  ", "  ", "  ", "  ", "  ", "  "],
+        ["🔴", "  ", "  ", "  ", "  ", "  ", "  "],
+        ["🟡", "🔴", "  ", "  ", "  ", "  ", "  "],
+      ]
+      (Turn "🟡"))
+let move4 p = p
+
+type Move5 : Game
+type let Move5 = Connect4 Move4 2
+
+move5 :
+  Position Move5 ->
+  Position
+    (Game
+      [
+        ["  ", "  ", "  ", "  ", "  ", "  ", "  "],
+        ["  ", "  ", "  ", "  ", "  ", "  ", "  "],
+        ["  ", "  ", "  ", "  ", "  ", "  ", "  "],
+        ["🟡", "  ", "  ", "  ", "  ", "  ", "  "],
+        ["🔴", "  ", "  ", "  ", "  ", "  ", "  "],
+        ["🟡", "🔴", "🟡", "  ", "  ", "  ", "  "],
+      ]
+      (Turn "🔴"))
+let move5 p = p
+
+type Move6 : Game
+type let Move6 = Connect4 Move5 1
+
+move6 :
+  Position Move6 ->
+  Position
+    (Game
+      [
+        ["  ", "  ", "  ", "  ", "  ", "  ", "  "],
+        ["  ", "  ", "  ", "  ", "  ", "  ", "  "],
+        ["  ", "  ", "  ", "  ", "  ", "  ", "  "],
+        ["🟡", "  ", "  ", "  ", "  ", "  ", "  "],
+        ["🔴", "🔴", "  ", "  ", "  ", "  ", "  "],
+        ["🟡", "🔴", "🟡", "  ", "  ", "  ", "  "],
+      ]
+      (Turn "🟡"))
+let move6 p = p
+
+red_win :
+  Position
+    (Connect4
+      (Game
+        [
+          ["  ", "  ", "  ", "  ", "  ", "  ", "  "],
+          ["  ", "  ", "  ", "  ", "  ", "  ", "  "],
+          ["🟡", "  ", "  ", "  ", "  ", "  ", "  "],
+          ["🟡", "  ", "  ", "  ", "  ", "  ", "  "],
+          ["🔴", "🔴", "🔴", "  ", "  ", "  ", "  "],
+          ["🟡", "🔴", "🟡", "🟡", "  ", "  ", "  "],
+        ]
+        (Turn "🔴"))
+      3) ->
+  Position
+    (Game
+      [
+        ["  ", "  ", "  ", "  ", "  ", "  ", "  "],
+        ["  ", "  ", "  ", "  ", "  ", "  ", "  "],
+        ["🟡", "  ", "  ", "  ", "  ", "  ", "  "],
+        ["🟡", "  ", "  ", "  ", "  ", "  ", "  "],
+        ["🔴", "🔴", "🔴", "🔴", "  ", "  ", "  "],
+        ["🟡", "🔴", "🟡", "🟡", "  ", "  ", "  "],
+      ]
+      (Won "🔴"))
+let red_win p = p
+
+yellow_win :
+  Position
+    (Connect4
+      (Game
+        [
+          ["  ", "  ", "  ", "  ", "  ", "  ", "  "],
+          ["  ", "  ", "  ", "  ", "  ", "  ", "  "],
+          ["🔴", "  ", "  ", "  ", "  ", "  ", "  "],
+          ["🟡", "  ", "  ", "  ", "  ", "  ", "  "],
+          ["🔴", "  ", "🔴", "🔴", "  ", "  ", "  "],
+          ["🟡", "  ", "🟡", "🟡", "  ", "  ", "  "],
+        ]
+        (Turn "🟡"))
+      1) ->
+  Position
+    (Game
+      [
+        ["  ", "  ", "  ", "  ", "  ", "  ", "  "],
+        ["  ", "  ", "  ", "  ", "  ", "  ", "  "],
+        ["🔴", "  ", "  ", "  ", "  ", "  ", "  "],
+        ["🟡", "  ", "  ", "  ", "  ", "  ", "  "],
+        ["🔴", "  ", "🔴", "🔴", "  ", "  ", "  "],
+        ["🟡", "🟡", "🟡", "🟡", "  ", "  ", "  "],
+      ]
+      (Won "🟡"))
+let yellow_win p = p
+
+// yellow lands at row 2, column 3, and takes the diagonal up to the right
+diagonal_yellow_win :
+  Position
+    (Connect4
+      (Game
+        [
+          ["  ", "  ", "  ", "  ", "  ", "  ", "  "],
+          ["  ", "  ", "  ", "  ", "  ", "  ", "  "],
+          ["  ", "  ", "  ", "  ", "  ", "  ", "  "],
+          ["  ", "  ", "🟡", "🔴", "  ", "  ", "  "],
+          ["🔴", "🟡", "🔴", "🔴", "  ", "  ", "  "],
+          ["🟡", "🔴", "🟡", "🟡", "  ", "  ", "  "],
+        ]
+        (Turn "🟡"))
+      3) ->
+  Position
+    (Game
+      [
+        ["  ", "  ", "  ", "  ", "  ", "  ", "  "],
+        ["  ", "  ", "  ", "  ", "  ", "  ", "  "],
+        ["  ", "  ", "  ", "🟡", "  ", "  ", "  "],
+        ["  ", "  ", "🟡", "🔴", "  ", "  ", "  "],
+        ["🔴", "🟡", "🔴", "🔴", "  ", "  ", "  "],
+        ["🟡", "🔴", "🟡", "🟡", "  ", "  ", "  "],
+      ]
+      (Won "🟡"))
+let diagonal_yellow_win p = p
+
+draw :
+  Position
+    (Connect4
+      (Game
+        [
+          ["🟡", "🔴", "🔴", "🟡", "🟡", "🔴", "  "],
+          ["🔴", "🟡", "🟡", "🔴", "🔴", "🟡", "🔴"],
+          ["🟡", "🔴", "🔴", "🟡", "🟡", "🔴", "🟡"],
+          ["🔴", "🟡", "🟡", "🔴", "🔴", "🟡", "🔴"],
+          ["🟡", "🔴", "🔴", "🟡", "🟡", "🔴", "🟡"],
+          ["🔴", "🟡", "🟡", "🔴", "🔴", "🟡", "🔴"],
+        ]
+        (Turn "🟡"))
+      6) ->
+  Position
+    (Game
+      [
+        ["🟡", "🔴", "🔴", "🟡", "🟡", "🔴", "🟡"],
+        ["🔴", "🟡", "🟡", "🔴", "🔴", "🟡", "🔴"],
+        ["🟡", "🔴", "🔴", "🟡", "🟡", "🔴", "🟡"],
+        ["🔴", "🟡", "🟡", "🔴", "🔴", "🟡", "🔴"],
+        ["🟡", "🔴", "🔴", "🟡", "🟡", "🔴", "🟡"],
+        ["🔴", "🟡", "🟡", "🔴", "🔴", "🟡", "🔴"],
+      ]
+      (Draw))
+let draw p = p
+
+// The rules the puzzle leaves open, as this example plays them.
+
+// four cells down to the right win, anywhere on the board: the puzzle checks two diagonals
+down_right :
+  Position
+    (Connect4
+      (Game
+        [
+          ["  ", "  ", "  ", "  ", "  ", "  ", "  "],
+          ["  ", "  ", "  ", "  ", "  ", "  ", "  "],
+          ["  ", "  ", "  ", "  ", "  ", "  ", "  "],
+          ["🟡", "🟡", "  ", "  ", "  ", "  ", "  "],
+          ["🔴", "🔴", "🟡", "  ", "  ", "  ", "  "],
+          ["🔴", "🔴", "🔴", "🟡", "  ", "  ", "  "],
+        ]
+        (Turn "🟡"))
+      0) ->
+  Position
+    (Game
+      [
+        ["  ", "  ", "  ", "  ", "  ", "  ", "  "],
+        ["  ", "  ", "  ", "  ", "  ", "  ", "  "],
+        ["🟡", "  ", "  ", "  ", "  ", "  ", "  "],
+        ["🟡", "🟡", "  ", "  ", "  ", "  ", "  "],
+        ["🔴", "🔴", "🟡", "  ", "  ", "  ", "  "],
+        ["🔴", "🔴", "🔴", "🟡", "  ", "  ", "  "],
+      ]
+      (Won "🟡"))
+let down_right p = p
+
+up_right_elsewhere :
+  Position
+    (Connect4
+      (Game
+        [
+          ["  ", "  ", "  ", "  ", "  ", "  ", "  "],
+          ["  ", "  ", "  ", "  ", "  ", "  ", "  "],
+          ["  ", "  ", "  ", "  ", "  ", "  ", "  "],
+          ["  ", "  ", "  ", "  ", "🔴", "🟡", "  "],
+          ["  ", "  ", "  ", "🔴", "🟡", "🟡", "  "],
+          ["  ", "  ", "🔴", "🟡", "🟡", "🟡", "  "],
+        ]
+        (Turn "🔴"))
+      5) ->
+  Position
+    (Game
+      [
+        ["  ", "  ", "  ", "  ", "  ", "  ", "  "],
+        ["  ", "  ", "  ", "  ", "  ", "  ", "  "],
+        ["  ", "  ", "  ", "  ", "  ", "🔴", "  "],
+        ["  ", "  ", "  ", "  ", "🔴", "🟡", "  "],
+        ["  ", "  ", "  ", "🔴", "🟡", "🟡", "  "],
+        ["  ", "  ", "🔴", "🟡", "🟡", "🟡", "  "],
+      ]
+      (Won "🔴"))
+let up_right_elsewhere p = p
+
+// a last move that fills the board and makes a line wins: it is no draw
+last_move_wins :
+  Position
+    (Connect4
+      (Game
+        [
+          ["🟡", "🔴", "🔴", "🟡", "🟡", "🟡", "  "],
+          ["🔴", "🟡", "🟡", "🔴", "🔴", "🟡", "🔴"],
+          ["🟡", "🔴", "🔴", "🟡", "🟡", "🔴", "🟡"],
+          ["🔴", "🟡", "🟡", "🔴", "🔴", "🟡", "🔴"],
+          ["🟡", "🔴", "🔴", "🟡", "🟡", "🔴", "🟡"],
+          ["🔴", "🟡", "🟡", "🔴", "🔴", "🟡", "🔴"],
+        ]
+        (Turn "🟡"))
+      6) ->
+  Position
+    (Game
+      [
+        ["🟡", "🔴", "🔴", "🟡", "🟡", "🟡", "🟡"],
+        ["🔴", "🟡", "🟡", "🔴", "🔴", "🟡", "🔴"],
+        ["🟡", "🔴", "🔴", "🟡", "🟡", "🔴", "🟡"],
+        ["🔴", "🟡", "🟡", "🔴", "🔴", "🟡", "🔴"],
+        ["🟡", "🔴", "🔴", "🟡", "🟡", "🔴", "🟡"],
+        ["🔴", "🟡", "🟡", "🔴", "🔴", "🟡", "🔴"],
+      ]
+      (Won "🟡"))
+let last_move_wins p = p
+
+// a full column, a column off the board, and a move after the game ended leave the game as it was
+full_column :
+  Position
+    (Connect4
+      (Game
+        [
+          ["🟡", "  ", "  ", "  ", "  ", "  ", "  "],
+          ["🔴", "  ", "  ", "  ", "  ", "  ", "  "],
+          ["🟡", "  ", "  ", "  ", "  ", "  ", "  "],
+          ["🔴", "  ", "  ", "  ", "  ", "  ", "  "],
+          ["🟡", "  ", "  ", "  ", "  ", "  ", "  "],
+          ["🔴", "  ", "  ", "  ", "  ", "  ", "  "],
+        ]
+        (Turn "🟡"))
+      0) ->
+  Position
+    (Game
+      [
+        ["🟡", "  ", "  ", "  ", "  ", "  ", "  "],
+        ["🔴", "  ", "  ", "  ", "  ", "  ", "  "],
+        ["🟡", "  ", "  ", "  ", "  ", "  ", "  "],
+        ["🔴", "  ", "  ", "  ", "  ", "  ", "  "],
+        ["🟡", "  ", "  ", "  ", "  ", "  ", "  "],
+        ["🔴", "  ", "  ", "  ", "  ", "  ", "  "],
+      ]
+      (Turn "🟡"))
+let full_column p = p
+
+off_the_board :
+  Position
+    (Connect4
+      (Game
+        [
+          ["  ", "  ", "  ", "  ", "  ", "  ", "  "],
+          ["  ", "  ", "  ", "  ", "  ", "  ", "  "],
+          ["  ", "  ", "  ", "  ", "  ", "  ", "  "],
+          ["  ", "  ", "  ", "  ", "  ", "  ", "  "],
+          ["  ", "  ", "  ", "  ", "  ", "  ", "  "],
+          ["🟡", "  ", "  ", "  ", "  ", "  ", "  "],
+        ]
+        (Turn "🔴"))
+      7) ->
+  Position
+    (Game
+      [
+        ["  ", "  ", "  ", "  ", "  ", "  ", "  "],
+        ["  ", "  ", "  ", "  ", "  ", "  ", "  "],
+        ["  ", "  ", "  ", "  ", "  ", "  ", "  "],
+        ["  ", "  ", "  ", "  ", "  ", "  ", "  "],
+        ["  ", "  ", "  ", "  ", "  ", "  ", "  "],
+        ["🟡", "  ", "  ", "  ", "  ", "  ", "  "],
+      ]
+      (Turn "🔴"))
+let off_the_board p = p
+
+after_the_end :
+  Position
+    (Connect4
+      (Game
+        [
+          ["  ", "  ", "  ", "  ", "  ", "  ", "  "],
+          ["  ", "  ", "  ", "  ", "  ", "  ", "  "],
+          ["🟡", "  ", "  ", "  ", "  ", "  ", "  "],
+          ["🟡", "  ", "  ", "  ", "  ", "  ", "  "],
+          ["🔴", "🔴", "🔴", "🔴", "  ", "  ", "  "],
+          ["🟡", "🔴", "🟡", "🟡", "  ", "  ", "  "],
+        ]
+        (Won "🔴"))
+      4) ->
+  Position
+    (Game
+      [
+        ["  ", "  ", "  ", "  ", "  ", "  ", "  "],
+        ["  ", "  ", "  ", "  ", "  ", "  ", "  "],
+        ["🟡", "  ", "  ", "  ", "  ", "  ", "  "],
+        ["🟡", "  ", "  ", "  ", "  ", "  ", "  "],
+        ["🔴", "🔴", "🔴", "🔴", "  ", "  ", "  "],
+        ["🟡", "🔴", "🟡", "🟡", "  ", "  ", "  "],
+      ]
+      (Won "🔴"))
+let after_the_end p = p
+
+/// What the program prints for day 23, through the diagonal fixture.
+summary : Unit -> String
+let summary () =
+  position_text
+    (diagonal_yellow_win (Position "day 23: 🟡 lands at row 2, column 3, and wins on the diagonal"))

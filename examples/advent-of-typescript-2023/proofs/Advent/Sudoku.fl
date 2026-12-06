@@ -1,0 +1,14 @@
+/// The verdicts of Sudoku, proved by reduction: the proof kernel computes
+/// `Validate` of a board again, on its own, before it accepts `refl`.
+module Advent.Sudoku exposing (..)
+
+import Row exposing (Truth(..))
+import Advent.Day22 exposing (Validate, Board1, LatinSquare)
+
+type Verdict (v : Truth) = Verdict
+
+// every row and column of the Latin square holds each reindeer once, and
+// still it is no Sudoku
+proof latin_square where same_type (Verdict (Validate LatinSquare)) (Verdict No) = refl
+
+proof first_board where same_type (Verdict (Validate Board1)) (Verdict Yes) = refl
