@@ -1,0 +1,31 @@
+/// Day 6: the children left once a filter is taken out. The puzzle's
+/// union counts each member once, so the list keeps each item once, in
+/// the order it first appears. TypeScript takes out every type assignable
+/// to `Function`; here a tagged sum of the puzzle's three types takes out
+/// the tag `Fn`.
+module Advent.Day06 exposing (..)
+
+import Row exposing (Truth(..))
+import Advent.Labels exposing (Symbols(..), symbols_text)
+
+type FilterChildrenBy : forall k. List k -> k -> List k
+type let FilterChildrenBy items filter =
+  List.Dedup (List.Filter (fun item -> Row.Not (item == filter)) items)
+
+/// The puzzle's `string | number | (() => void)`, as tags.
+kind Value = Str | Num | Fn
+
+/// A value labelled with a list of values.
+type Values (vs : List Value) = Values
+
+test_0 : Symbols (FilterChildrenBy ["nice", "nice", "nice"] "naughty") -> Symbols ["nice"]
+let test_0 s = s
+
+test_1 : Symbols (FilterChildrenBy ["nice", "naughty", "naughty"] "naughty") -> Symbols ["nice"]
+let test_1 s = s
+
+test_2 : Values (FilterChildrenBy [Str, Num, Fn] Fn) -> Values [Str, Num]
+let test_2 s = s
+
+summary : Unit -> String
+let summary () = symbols_text (test_1 (Symbols "day 6: nice"))

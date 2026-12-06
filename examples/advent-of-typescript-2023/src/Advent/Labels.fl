@@ -1,0 +1,23 @@
+/// Labels the checked results of the early days share: a value labelled
+/// with what the compiler computes, and a literal type of TypeScript as a
+/// type of Flick.
+module Advent.Labels exposing (..)
+
+/// A literal type of the puzzle, `'Car'`, as a type: `Named "Car"`.
+type Named (s : Symbol) = Named
+
+/// A value labelled with a list of symbols.
+type Symbols (ss : List Symbol) = Symbols String
+
+symbols_text : Symbols ss -> String
+let symbols_text s =
+  match s with
+  | Symbols text -> text
+
+/// A value labelled with a type.
+type Shaped (t : Type) = Shaped String
+
+shaped_text : Shaped t -> String
+let shaped_text s =
+  match s with
+  | Shaped text -> text

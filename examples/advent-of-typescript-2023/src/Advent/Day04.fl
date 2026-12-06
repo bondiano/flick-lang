@@ -1,0 +1,42 @@
+/// Day 4: every child of a list gets an address. TypeScript's mapped type
+/// is `Row.MapTypes` with a function that ignores its argument.
+module Advent.Day04 exposing (..)
+
+import Advent.Labels exposing (Named, Shaped(..), shaped_text)
+
+type alias Address = { address : String; city : String }
+
+type PresentDeliveryList : Type -> Type
+type let PresentDeliveryList = Row.MapTypes (fun _ -> Address)
+
+type alias MixedBehaviorList = {
+  john : { behavior : Named "good" }
+  jimmy : { behavior : Named "bad" }
+  sara : { behavior : Named "good" }
+  suzy : { behavior : Named "good" }
+  chris : { behavior : Named "good" }
+  penny : { behavior : Named "bad" }
+}
+
+type alias Unrelated = { hello : { hello : Named "hello" }; world : { world : Named "world" } }
+
+test_MixedBehaviorTest :
+  Shaped (PresentDeliveryList MixedBehaviorList) ->
+  Shaped
+    {
+      john : Address
+      jimmy : Address
+      sara : Address
+      suzy : Address
+      chris : Address
+      penny : Address
+    }
+let test_MixedBehaviorTest s = s
+
+test_Unrelated :
+  Shaped (PresentDeliveryList Unrelated) -> Shaped { hello : Address; world : Address }
+let test_Unrelated s = s
+
+summary : Unit -> String
+let summary () =
+  shaped_text (test_Unrelated (Shaped "day 4: an address for each of hello and world"))

@@ -1,0 +1,14 @@
+// The negative cases of `examples/advent-of-typescript-2023`, where the
+// puzzle expects a type error
+module App.Advent exposing (..)
+
+type SantasList : forall k. List k -> List k -> List k
+type let SantasList = List.Append
+
+// day 5: TypeScript refuses `SantasList<null, undefined>`; two types that
+// are no lists are a kind error
+type NotLists : List Symbol
+type let NotLists = SantasList Int String
+
+//~ FLICK-T002 @11:32-11:35 `Int` has kind Type, but a List _ is expected here
+//~ FLICK-T002 @11:36-11:42 `String` has kind Type, but a List _ is expected here

@@ -136,7 +136,7 @@ fn the_advent_example_prints_a_line_for_each_day_on_go() {
 }
 
 /// A changed result of the puzzle fails where it differs: a glyph row, a
-/// cell, a phase, or the verdict a proof claims.
+/// cell, a phase, a renamed key, or the verdict a proof claims.
 #[test]
 fn a_changed_advent_result_is_reported_where_it_differs() {
     let cases = [
@@ -160,6 +160,13 @@ fn a_changed_advent_result_is_reported_where_it_differs() {
             "(Won \"🔴\"))\nlet yellow_win",
             "check",
             "`\"🟡\"` is not `\"🔴\"`",
+        ),
+        (
+            "src/Advent/Day07.fl",
+            "Shaped { good_dont : Named \"cheat\"; good_play : Named \"fair\" }",
+            "Shaped { good_dont : Named \"cheat\"; play : Named \"fair\" }",
+            "check",
+            "expected `Shaped { good_dont : Named \"cheat\"; play : Named \"fair\" }`",
         ),
         (
             "proofs/Advent/Sudoku.fl",

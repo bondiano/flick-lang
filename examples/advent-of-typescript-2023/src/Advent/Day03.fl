@@ -1,0 +1,31 @@
+/// Day 3: a gift wrapper. Its fields hold the literal types the puzzle
+/// passes, each `Named`. `from` is a keyword of Flick, so the field is
+/// `sender`.
+module Advent.Day03 exposing (..)
+
+import Advent.Labels exposing (Named, Shaped(..), shaped_text)
+
+type GiftWrapper : Symbol -> Symbol -> Symbol -> Type
+type let GiftWrapper present sender recipient = {
+  present : Named present
+  sender : Named sender
+  to : Named recipient
+}
+
+test_SantaToTrash :
+  Shaped (GiftWrapper "Car" "Santa" "Trash") ->
+  Shaped { present : Named "Car"; sender : Named "Santa"; to : Named "Trash" }
+let test_SantaToTrash s = s
+
+test_TrashToPrime :
+  Shaped (GiftWrapper "vscode" "Trash" "Prime") ->
+  Shaped { present : Named "vscode"; sender : Named "Trash"; to : Named "Prime" }
+let test_TrashToPrime s = s
+
+test_DanToEvan :
+  Shaped (GiftWrapper "javascript" "Dan" "Evan") ->
+  Shaped { present : Named "javascript"; sender : Named "Dan"; to : Named "Evan" }
+let test_DanToEvan s = s
+
+summary : Unit -> String
+let summary () = shaped_text (test_SantaToTrash (Shaped "day 3: a Car from Santa to Trash"))
