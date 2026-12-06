@@ -10,7 +10,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use flick_core::ir::memory::MemorySpan;
 
 use super::opcode::{Instr, PoolNodeKind, PoolVal, Prepared};
-use super::opt_pc::{collect_jump_targets, is_block_end, remap_instr_targets};
+use super::opt_pc::{
+    collect_jump_targets, compute_fallback_pcs, is_block_end, remap_instr_targets,
+};
 use super::opt_short_body::{
     ShortPureTemplate, SpliceEmit, analyze_short_pure, build_spliced_chunk,
     compute_recursive_codes, shift_rel_targets,
@@ -167,6 +169,7 @@ fn splice_in_function(
 
     let branch_targets: BTreeSet<usize> = collect_branch_targets(&old_instrs);
     let jump_targets: BTreeSet<usize> = collect_jump_targets(&old_instrs);
+    let fallback_pcs = compute_fallback_pcs(&old_instrs);
 
     let mut pc_map = vec![0usize; old_len + 1];
     let mut out_instrs: Vec<Instr> = Vec::with_capacity(old_len);
@@ -202,7 +205,8 @@ fn splice_in_function(
             continue;
         }
 
-        if out_instrs.len() <= MAX_CALLER_INSTRS
+        if !fallback_pcs[pc]
+            && out_instrs.len() <= MAX_CALLER_INSTRS
             && let Some((span_len, emit, ret_clos)) = try_plan_splice(
                 prepared,
                 func_idx,

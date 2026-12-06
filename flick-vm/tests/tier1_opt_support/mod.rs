@@ -3,6 +3,7 @@
 
 pub mod commit2;
 pub mod commit3;
+pub mod commit4;
 
 use std::fs;
 use std::io;

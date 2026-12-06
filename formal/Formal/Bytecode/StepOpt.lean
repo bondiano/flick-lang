@@ -164,6 +164,27 @@ def stepOpt (bp : BProgram) (s : State) (f : Frame) (rest : List Frame) : BInstr
             | _ => false
       let fOut := if ok then f else jump f missPc
       .pure .op_apply { s with frames := fOut :: rest }
+  | .unpackOwned obj reuseDst dsts hitPc =>
+      match f.getLocal obj with
+      | some (.obj oid) =>
+          match s.heap.get oid with
+          | some ⟨1, .tagged _ ord fs _⟩ =>
+              match dsts.mapM (fun (fIdx, dSlot) =>
+                if fIdx < ord then fs[fIdx]?.map (fun v => (dSlot, v)) else none) with
+              | some extracted =>
+                  if reuseDst.isNone
+                      && extracted.all (fun (_, v) => !isReuseTokenVal s.heap v) then
+                    match f.takeLocal obj with
+                    | some (objVal, f1) =>
+                        let h1 := extracted.foldl (fun acc (_, v) => acc.dupVal dropFuelConst v) s.heap
+                        let h2 := h1.dropVal dropFuelConst objVal
+                        let f2 := extracted.foldl (fun acc (dSlot, v) => acc.setLocal dSlot v) (jump f1 hitPc)
+                        .pure .op_project { s with heap := h2, frames := f2 :: rest }
+                    | none => .pure .op_project { s with frames := f :: rest }
+                  else .pure .op_project { s with frames := f :: rest }
+              | none => .pure .op_project { s with frames := f :: rest }
+          | _ => .pure .op_project { s with frames := f :: rest }
+      | _ => .pure .op_project { s with frames := f :: rest }
   | _ => .stuck
 
 end Flick.Bytecode

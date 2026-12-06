@@ -118,6 +118,7 @@ inductive BInstr where
   | move (dst src : Nat)
   | jump (target : Nat)
   | guardInlined (callee : Option (Nat × Nat)) (missPc : Nat)
+  | unpackOwned (object : Nat) (reuseDst : Option Nat) (dsts : List (Nat × Nat)) (hitPc : Nat)
   deriving DecidableEq, Repr, BEq, Inhabited
 
 /-- Closed compile-time value operand in `BProgram.dictPool`. -/

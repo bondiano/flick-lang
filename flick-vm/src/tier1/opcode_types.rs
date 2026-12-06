@@ -91,6 +91,7 @@ pub struct PreparedStats {
     pub closure_spec: usize,
     pub spec_functions: usize,
     pub guard_inlined: usize,
+    pub unpack_owned: usize,
 }
 
 /// Closed compile-time value operand stored inside [`PoolEntry`].
@@ -235,6 +236,7 @@ impl Prepared {
                     Instr::LoadPool { .. } => stats.load_pool += 1,
                     Instr::ClosureSpec { .. } => stats.closure_spec += 1,
                     Instr::GuardInlined { .. } => stats.guard_inlined += 1,
+                    Instr::UnpackOwned { .. } => stats.unpack_owned += 1,
                     _ => {}
                 }
             }

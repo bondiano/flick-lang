@@ -64,7 +64,7 @@ def inlineShortApplyFn (bp : BProgram) (bf : BFunction) : BFunction :=
 
 /-- True when `instr` does not already use Commit-3+ instructions. -/
 def isPreShortApply : BInstr → Bool
-  | .move .. | .jump .. | .guardInlined .. => false
+  | .move .. | .jump .. | .guardInlined .. | .unpackOwned .. => false
   | _ => true
 
 /-- Eligible image for `inlineShortApplies`: unique function IDs and no prior Commit-3 ops. -/

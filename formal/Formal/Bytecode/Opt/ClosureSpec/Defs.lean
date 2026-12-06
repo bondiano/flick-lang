@@ -53,7 +53,7 @@ def specializeClosureFn (bp : BProgram) (bf : BFunction) : BFunction :=
 
 /-- True when `instr` does not already use post-Commit-2 instructions. -/
 def isPreClosureSpec : BInstr → Bool
-  | .closureSpec .. | .move .. | .jump .. | .guardInlined .. => false
+  | .closureSpec .. | .move .. | .jump .. | .guardInlined .. | .unpackOwned .. => false
   | _ => true
 
 /-- Eligible image for `specializeClosures`: unique function IDs and no prior `.closureSpec`. -/

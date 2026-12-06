@@ -244,6 +244,12 @@ impl Machine<'_, '_> {
                 let reg = self.take_reg(*src)?;
                 self.store_reg(*dst, reg)
             })(),
+            Instr::UnpackOwned {
+                object,
+                reuse_dst,
+                dsts,
+                hit_pc,
+            } => self.exec_unpack_owned(*object, *reuse_dst, dsts, *hit_pc),
             Instr::VarMake { dst, src } => (|| {
                 self.stage_slots(&[*src])?;
                 let contents = self.scratch.pop().expect("var init");

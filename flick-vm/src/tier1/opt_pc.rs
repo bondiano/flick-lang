@@ -24,7 +24,7 @@ pub(super) fn collect_jump_targets(instructions: &[Instr]) -> BTreeSet<usize> {
                 targets.insert(*then_pc);
                 targets.insert(*else_pc);
             }
-            Instr::LoadPool { hit_pc, .. } => {
+            Instr::LoadPool { hit_pc, .. } | Instr::UnpackOwned { hit_pc, .. } => {
                 targets.insert(*hit_pc);
             }
             Instr::ClosureSpec { hit_pc, .. } if *hit_pc != 0 => {
@@ -40,6 +40,34 @@ pub(super) fn collect_jump_targets(instructions: &[Instr]) -> BTreeSet<usize> {
         }
     }
     targets
+}
+
+/// Marks every instruction index belonging to a guard's slow-path fallback region
+/// so iterative passes never re-wrap or duplicate fallback blocks.
+pub(super) fn compute_fallback_pcs(instrs: &[Instr]) -> Vec<bool> {
+    let len = instrs.len();
+    let mut fb = vec![false; len];
+    for (pc, instr) in instrs.iter().enumerate() {
+        match instr {
+            Instr::LoadPool { hit_pc, .. }
+            | Instr::UnpackOwned { hit_pc, .. }
+            | Instr::ClosureSpec { hit_pc, .. }
+                if *hit_pc > pc + 1 && *hit_pc <= len =>
+            {
+                fb[pc + 1..*hit_pc].fill(true);
+            }
+            Instr::GuardInlined { miss_pc, .. } if *miss_pc > pc && *miss_pc <= len => {
+                if let Instr::Jump { target } = &instrs[*miss_pc - 1]
+                    && *target > *miss_pc
+                    && *target <= len
+                {
+                    fb[*miss_pc..*target].fill(true);
+                }
+            }
+            _ => {}
+        }
+    }
+    fb
 }
 
 /// Returns true if `instr` terminates straight-line fallthrough or branches.
@@ -88,7 +116,9 @@ pub(super) fn rewrite_with_pc_map(
     for &(new_idx, old_target_pc) in extra_pc_fixes {
         let mapped = pc_map[old_target_pc];
         match &mut out_instrs[new_idx] {
-            Instr::LoadPool { hit_pc, .. } | Instr::ClosureSpec { hit_pc, .. } => {
+            Instr::LoadPool { hit_pc, .. }
+            | Instr::ClosureSpec { hit_pc, .. }
+            | Instr::UnpackOwned { hit_pc, .. } => {
                 *hit_pc = mapped;
             }
             Instr::Jump { target } => {
@@ -117,7 +147,7 @@ pub(super) fn remap_instr_targets(instr: &mut Instr, pc_map: &[usize]) {
             *then_pc = pc_map[*then_pc];
             *else_pc = pc_map[*else_pc];
         }
-        Instr::LoadPool { hit_pc, .. } => {
+        Instr::LoadPool { hit_pc, .. } | Instr::UnpackOwned { hit_pc, .. } => {
             *hit_pc = pc_map[*hit_pc];
         }
         Instr::ClosureSpec { hit_pc, .. } if *hit_pc != 0 => {

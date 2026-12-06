@@ -295,4 +295,37 @@ impl Machine<'_, '_> {
             self.frame_mut().pc = miss_pc;
         }
     }
+
+    pub(super) fn exec_unpack_owned(
+        &mut self,
+        object: usize,
+        reuse_dst: Option<usize>,
+        dsts: &[(usize, usize)],
+        hit_pc: usize,
+    ) -> Result<(), Error> {
+        let can_fast = self.guard_mode == GuardMode::Normal
+            && self.debug.is_none()
+            && match self.peek_reg(object) {
+                Ok(RegVal::Value(val)) => {
+                    self.heap.can_unpack_owned(val, reuse_dst.is_some(), dsts)
+                }
+                _ => false,
+            };
+        if !can_fast {
+            self.record_guard_fallback();
+            return Ok(());
+        }
+        let candidate = self.take_value(object)?;
+        let (extracted, reuse_tok) =
+            self.heap
+                .unpack_owned_tagged(candidate, reuse_dst.is_some(), dsts)?;
+        if let (Some(r_slot), Some(tok_val)) = (reuse_dst, reuse_tok) {
+            self.store_raw(r_slot, RegVal::Value(tok_val));
+        }
+        for (val, &(_, d_slot)) in extracted.into_iter().zip(dsts) {
+            self.store_raw(d_slot, RegVal::Value(val));
+        }
+        self.frame_mut().pc = hit_pc;
+        Ok(())
+    }
 }

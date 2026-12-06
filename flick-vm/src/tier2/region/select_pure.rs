@@ -288,6 +288,7 @@ pub(super) fn is_pure_instr_syntax(instr: &Instr) -> bool {
         | Instr::Move { .. }
         | Instr::Jump { .. }
         | Instr::GuardInlined { .. }
+        | Instr::UnpackOwned { .. }
         | Instr::Dictionary { .. }
         | Instr::Method { .. }
         | Instr::LoadPool { .. }

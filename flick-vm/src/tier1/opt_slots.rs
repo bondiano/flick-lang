@@ -78,6 +78,7 @@ pub(super) fn instr_reads_slot(instr: &Instr, target: usize) -> bool {
         | Instr::UnboxConsume { object: src, .. }
         | Instr::Project { object: src, .. }
         | Instr::ProjectOwned { object: src, .. }
+        | Instr::UnpackOwned { object: src, .. }
         | Instr::Field { object: src, .. }
         | Instr::FieldSlot { object: src, .. }
         | Instr::Match { object: src, .. }
@@ -252,6 +253,12 @@ pub(super) fn instr_reads_slot(instr: &Instr, target: usize) -> bool {
 }
 
 pub(super) fn instr_writes_slot(instr: &Instr, target: usize) -> bool {
+    if let Instr::UnpackOwned {
+        reuse_dst, dsts, ..
+    } = instr
+    {
+        return *reuse_dst == Some(target) || dsts.iter().any(|&(_, d)| d == target);
+    }
     instr_dst(instr) == Some(target)
 }
 
@@ -367,6 +374,7 @@ pub(super) fn instr_dst(instr: &Instr) -> Option<usize> {
         | Instr::Branch { .. }
         | Instr::CompareBranch { .. }
         | Instr::Jump { .. }
-        | Instr::GuardInlined { .. } => None,
+        | Instr::GuardInlined { .. }
+        | Instr::UnpackOwned { .. } => None,
     }
 }

@@ -313,6 +313,38 @@ pub(super) fn try_verify_opt_instr(
             }
             Ok(())
         })()),
+        Instr::UnpackOwned {
+            object,
+            reuse_dst,
+            dsts,
+            hit_pc,
+        } => Some((|| {
+            check_slot(func_idx, pc, slots, *object, "unpack_owned object")?;
+            if *hit_pc <= pc || *hit_pc >= len {
+                return Err(BytecodeVerifyError::at(
+                    func_idx,
+                    pc,
+                    format!("unpack_owned hit_pc {hit_pc} must be in {}..{len}", pc + 1),
+                ));
+            }
+            let mut seen_fields = BTreeSet::new();
+            let mut seen_dsts = BTreeSet::new();
+            if let Some(r_slot) = reuse_dst {
+                check_slot(func_idx, pc, slots, *r_slot, "unpack_owned reuse_dst")?;
+                seen_dsts.insert(*r_slot);
+            }
+            for &(f_idx, d_slot) in dsts {
+                check_slot(func_idx, pc, slots, d_slot, "unpack_owned dst")?;
+                if !seen_fields.insert(f_idx) || !seen_dsts.insert(d_slot) {
+                    return Err(BytecodeVerifyError::at(
+                        func_idx,
+                        pc,
+                        format!("duplicate field {f_idx} or dst {d_slot} in unpack_owned"),
+                    ));
+                }
+            }
+            Ok(())
+        })()),
         _ => None,
     }
 }

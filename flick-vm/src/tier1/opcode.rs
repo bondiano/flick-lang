@@ -592,4 +592,13 @@ pub(crate) enum Instr {
         callee: Option<(usize, usize)>,
         miss_pc: usize,
     },
+    /// Guarded owned constructor unpacking and optional reuse-token detachment (`#981` Commit 4):
+    /// moves `(field_idx, dst_slot)` entries directly out of a uniquely owned `Data::Tagged`
+    /// (or `Value::Aggregate`) and jumps to `hit_pc`, falling through on shared objects.
+    UnpackOwned {
+        object: usize,
+        reuse_dst: Option<usize>,
+        dsts: Vec<(usize, usize)>,
+        hit_pc: usize,
+    },
 }

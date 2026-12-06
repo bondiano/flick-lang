@@ -271,6 +271,17 @@ pub(super) fn remap_tpl_instr(instr: &Instr, m: &[usize], pc_offset: usize) -> I
             pool_id: *pool_id,
             hit_pc: *hit_pc + pc_offset,
         },
+        Instr::UnpackOwned {
+            object,
+            reuse_dst,
+            dsts,
+            hit_pc,
+        } => Instr::UnpackOwned {
+            object: m[*object],
+            reuse_dst: reuse_dst.map(|s| m[s]),
+            dsts: dsts.iter().map(|&(f, d)| (f, m[d])).collect(),
+            hit_pc: *hit_pc + pc_offset,
+        },
         Instr::Call { dst, code, args } => Instr::Call {
             dst: m[*dst],
             code: *code,

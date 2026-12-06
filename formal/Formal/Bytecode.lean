@@ -8,6 +8,7 @@ import Formal.Bytecode.Opt.SafePcs
 import Formal.Bytecode.Opt.ClosedDict
 import Formal.Bytecode.Opt.ClosureSpec
 import Formal.Bytecode.Opt.ShortApply
+import Formal.Bytecode.Opt.OwnedProj
 
 /-!
 # Tier 1 register bytecode

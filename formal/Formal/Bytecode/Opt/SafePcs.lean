@@ -45,10 +45,20 @@ theorem computeSources_pc {s : State} {f f1 : Frame} {l r : Source} {h : Heap}
           rcases Prod.mk.inj hEq with ⟨rfl, _⟩
           exact (readSource_pc hr2).trans (readSource_pc hr1)
 
+theorem foldl_setLocal_pc (xs : List (Nat × Val)) (f0 : Frame) :
+    (xs.foldl (fun acc (dSlot, v) => acc.setLocal dSlot v) f0).pc = f0.pc := by
+  induction xs generalizing f0 with
+  | nil => rfl
+  | cons hd tl ih =>
+      rcases hd with ⟨d, v⟩
+      dsimp only [List.foldl]
+      rw [ih]
+      cases f0; rfl
+
 /-- Explicit intra-function jump targets of a bytecode instruction. -/
 def BInstr.jumpTargets : BInstr → List Nat
   | .branch _ t e | .compareBranch _ _ _ t e | .matchBranch _ _ t e => [t, e]
-  | .loadPool _ _ h => [h]
+  | .loadPool _ _ h | .unpackOwned _ _ _ h => [h]
   | .closureSpec _ _ _ _ _ _ _ h => if h == 0 then [] else [h]
   | .jump t => [t]
   | .guardInlined _ m => [m]
@@ -305,6 +315,28 @@ theorem stepInstr_safe {Bad : CodeId → Nat → Prop} (h0 : ∀ c, ¬ Bad c 0)
     refine actionSafe_pure ⟨?_, hms, hcs, hfbs⟩
     dsimp only
     repeat' (first | exact hframes | exact hmiss | split)
+  · -- unpackOwned
+    rename_i uObj uReuse uDsts uHitPc
+    simp only [stepFused, stepOpt]
+    have hhit_ok : ¬ Bad code uHitPc := htgts uHitPc (by simp [BInstr.jumpTargets])
+    repeat' (
+      first
+      | exact actionSafe_pure ⟨hframes, hms, hcs, hfbs⟩
+      | (cases ht : f.takeLocal uObj with
+         | none => exact actionSafe_pure ⟨hframes, hms, hcs, hfbs⟩
+         | some p =>
+             rcases p with ⟨_, f1⟩
+             dsimp only
+             refine actionSafe_pure ⟨?_, hms, hcs, hfbs⟩
+             intro g hg; simp only [List.mem_cons] at hg
+             rcases hg with rfl | hg
+             · intro c pc hp
+               rw [foldl_setLocal_pc] at hp
+               have hpc1 := takeLocal_pc ht
+               simp [jump, hpc1, hfpc] at hp
+               obtain ⟨rfl, rfl⟩ := hp; exact hhit_ok
+             · exact hrest g hg)
+      | split)
 
 theorem stepByteNoFuel_safe {Bad : CodeId → Nat → Prop} (h0 : ∀ c, ¬ Bad c 0)
     {bp : BProgram} {s : State}

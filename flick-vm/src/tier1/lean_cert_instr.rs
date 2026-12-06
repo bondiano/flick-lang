@@ -463,7 +463,8 @@ pub(super) fn instr(ids: &mut LeanIds, image: &Prepared, instr: &Instr) -> Strin
         | Instr::ClosureSpec { .. }
         | Instr::Move { .. }
         | Instr::Jump { .. }
-        | Instr::GuardInlined { .. } => {
+        | Instr::GuardInlined { .. }
+        | Instr::UnpackOwned { .. } => {
             unreachable!("handled by lean_cert_instr_opt")
         }
     }

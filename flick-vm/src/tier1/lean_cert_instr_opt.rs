@@ -48,6 +48,16 @@ pub(super) fn opt_instr(ids: &mut LeanIds, image: &Prepared, instr: &Instr) -> O
             }
             None => format!(".guardInlined none {miss_pc}"),
         },
+        Instr::UnpackOwned {
+            object,
+            reuse_dst,
+            dsts,
+            hit_pc,
+        } => {
+            let r_str = reuse_dst.map_or_else(|| "none".to_owned(), |r| format!("(some {r})"));
+            let dst_list = list(dsts.iter().map(|&(f, d)| format!("({f}, {d})")));
+            format!(".unpackOwned {object} {r_str} {dst_list} {hit_pc}")
+        }
         _ => return None,
     };
     Some(rendered)

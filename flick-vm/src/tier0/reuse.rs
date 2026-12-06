@@ -65,6 +65,119 @@ impl Heap {
         Ok(Value::Object(token))
     }
 
+    /// Returns true if `candidate` can be unpacked in-place by `Instr::UnpackOwned`
+    /// without per-field `dup`s (`references == 1` `Data::Tagged`, or `Value::Aggregate`
+    /// when `!detach_reuse`).
+    pub(crate) fn can_unpack_owned(
+        &self,
+        candidate: &Value,
+        detach_reuse: bool,
+        dsts: &[(usize, usize)],
+    ) -> bool {
+        if detach_reuse && !self.reuse_enabled {
+            return false;
+        }
+        match candidate {
+            Value::Aggregate {
+                tag,
+                ordinary_fields,
+                fields,
+            } if !detach_reuse => {
+                tagged_boundary(tag, *ordinary_fields, fields.len()).is_ok()
+                    && dsts.iter().all(|&(f, _)| {
+                        f < *ordinary_fields
+                            && fields
+                                .get(f)
+                                .is_some_and(|v| self.admit_ordinary(v).is_ok())
+                    })
+            }
+            Value::Object(token) => {
+                let Ok(object) = self.object(token.id) else {
+                    return false;
+                };
+                if object.references != 1 {
+                    return false;
+                }
+                let Data::Tagged {
+                    tag,
+                    ordinary_fields,
+                    fields,
+                    ..
+                } = &object.data
+                else {
+                    return false;
+                };
+                tagged_boundary(tag, *ordinary_fields, fields.len()).is_ok()
+                    && dsts.iter().all(|&(f, _)| {
+                        f < *ordinary_fields
+                            && fields
+                                .get(f)
+                                .is_some_and(|v| self.admit_ordinary(v).is_ok())
+                    })
+            }
+            _ => false,
+        }
+    }
+
+    /// Moves `dsts` (`(field_idx, _)`) directly out of a pre-verified unique
+    /// `Data::Tagged` cell or `Value::Aggregate`, optionally detaching a `ReuseToken`.
+    pub(crate) fn unpack_owned_tagged(
+        &mut self,
+        candidate: Value,
+        detach_reuse: bool,
+        dsts: &[(usize, usize)],
+    ) -> Result<(Vec<Value>, Option<Value>), Error> {
+        self.ensure_owned(iter::once(&candidate))?;
+        match candidate {
+            Value::Aggregate { mut fields, .. } => {
+                let extracted: Vec<Value> = dsts
+                    .iter()
+                    .map(|&(f, _)| mem::replace(&mut fields[f], Value::Unit))
+                    .collect();
+                self.drop_values(fields)?;
+                Ok((extracted, None))
+            }
+            Value::Object(token) if detach_reuse => {
+                let (capacity, layout) = {
+                    let Data::Tagged { fields, layout, .. } = &self.object(token.id)?.data else {
+                        unreachable!("verified Data::Tagged");
+                    };
+                    (fields.len(), layout.clone())
+                };
+                let old = self.replace_object_data(
+                    token.id,
+                    Data::ReuseToken {
+                        kind: ReuseKind::Tagged,
+                        capacity,
+                        layout,
+                    },
+                )?;
+                let Data::Tagged { mut fields, .. } = old else {
+                    unreachable!("verified Data::Tagged");
+                };
+                let extracted: Vec<Value> = dsts
+                    .iter()
+                    .map(|&(f, _)| mem::replace(&mut fields[f], Value::Unit))
+                    .collect();
+                self.drop_values(fields)?;
+                Ok((extracted, Some(Value::Object(token))))
+            }
+            Value::Object(token) => {
+                let extracted: Vec<Value> = {
+                    let Data::Tagged { fields, .. } = &mut self.object_mut(token.id)?.data else {
+                        unreachable!("verified Data::Tagged");
+                    };
+                    dsts.iter()
+                        .map(|&(f, _)| mem::replace(&mut fields[f], Value::Unit))
+                        .collect()
+                };
+                self.drop_value(Value::Object(token))?;
+                Ok((extracted, None))
+            }
+            _ => unreachable!("verified unpackable candidate"),
+        }
+    }
+
     /// Reuses only a unique tagged object or tagged reuse token of exactly the
     /// same field count. Alias/layout/string/immediate cases use ordinary drop + allocation.
     pub fn reuse(

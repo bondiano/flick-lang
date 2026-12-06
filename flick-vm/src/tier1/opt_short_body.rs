@@ -633,7 +633,7 @@ pub(super) fn shift_rel_targets(instr: &mut Instr, base_pc: usize) {
             *then_pc += base_pc;
             *else_pc += base_pc;
         }
-        Instr::LoadPool { hit_pc, .. } => *hit_pc += base_pc,
+        Instr::LoadPool { hit_pc, .. } | Instr::UnpackOwned { hit_pc, .. } => *hit_pc += base_pc,
         _ => {}
     }
 }

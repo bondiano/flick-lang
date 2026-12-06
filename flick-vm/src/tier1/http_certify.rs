@@ -184,6 +184,7 @@ fn local(instruction: &Instr) -> bool {
             | Instr::UnboxConsume { .. }
             | Instr::Project { .. }
             | Instr::ProjectOwned { .. }
+            | Instr::UnpackOwned { .. }
             | Instr::Record { .. }
             | Instr::Field { .. }
             | Instr::FieldSlot { .. }

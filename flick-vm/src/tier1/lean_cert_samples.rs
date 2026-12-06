@@ -180,6 +180,12 @@ pub(super) fn samples() -> Vec<Instr> {
             callee: Some((0, 0)),
             miss_pc: 1,
         },
+        Instr::UnpackOwned {
+            object: 1,
+            reuse_dst: None,
+            dsts: vec![(0, 0)],
+            hit_pc: 1,
+        },
         Instr::Apply {
             dst: 0,
             function: 1,
@@ -520,7 +526,8 @@ pub(super) fn samples() -> Vec<Instr> {
             | Instr::CompareBranch { .. }
             | Instr::Move { .. }
             | Instr::Jump { .. }
-            | Instr::GuardInlined { .. } => {}
+            | Instr::GuardInlined { .. }
+            | Instr::UnpackOwned { .. } => {}
             // a host call outside the Lean bytecode model, which no
             // certificate holds: plain preparation refuses it
             #[cfg(not(target_arch = "wasm32"))]

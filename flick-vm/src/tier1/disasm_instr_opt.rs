@@ -45,6 +45,22 @@ pub(super) fn format_opt_instr(prepared: &Prepared, instr: &Instr) -> Option<Str
             ),
             None => format!("guard_inlined call, miss -> {miss_pc:04} ; [fused: short-apply]"),
         },
+        Instr::UnpackOwned {
+            object,
+            reuse_dst,
+            dsts,
+            hit_pc,
+        } => {
+            let fields_str = dsts
+                .iter()
+                .map(|&(f, d)| format!("{f}->r{d}"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let reuse_str = reuse_dst.map_or_else(String::new, |r| format!(", reuse=r{r}"));
+            format!(
+                "unpack_owned r{object}, [{fields_str}]{reuse_str}, -> {hit_pc:04} ; [fused: owned-proj]"
+            )
+        }
         _ => return None,
     };
     Some(text)
