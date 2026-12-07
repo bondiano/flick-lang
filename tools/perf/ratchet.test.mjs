@@ -229,3 +229,44 @@ test("bench evaluation enforces stdout parity, budgets and separate mutated-in-p
   assert.match(table, /\| calls \|/);
   assert.match(table, /Mutated in place in native Go[\s\S]*\| hashmap\* \|.*15 \(failed\) \|/);
 });
+
+test("VM workload wall-time, HTTP, binary and counter budgets cannot loosen without a reason", () => {
+  const vmBase = {
+    "vm.runtime.binary": { better: "lower", unit: "bytes", budget: 28_000_000, tolerance: 0.05 },
+    "vm.bench.numeric": { better: "lower", unit: "ms", budget: 20, tolerance: 0.5 },
+    "vm.bench.numeric.dispatches": { better: "lower", unit: "count", budget: 100, tolerance: 0 },
+    "vm.bench.numeric.native_calls": { better: "higher", unit: "count", budget: 1, tolerance: 0 },
+    "load.json.vm.rps": { better: "higher", unit: "req/s", budget: 5000, tolerance: 0.25 },
+  };
+
+  // Tightening every VM budget passes without a reason.
+  assert.deepEqual(
+    errors(vmBase, {
+      ...vmBase,
+      "vm.runtime.binary": { ...vmBase["vm.runtime.binary"], budget: 27_000_000 },
+      "vm.bench.numeric": { ...vmBase["vm.bench.numeric"], budget: 15 },
+      "vm.bench.numeric.dispatches": { ...vmBase["vm.bench.numeric.dispatches"], budget: 90 },
+      "vm.bench.numeric.native_calls": { ...vmBase["vm.bench.numeric.native_calls"], budget: 2 },
+      "load.json.vm.rps": { ...vmBase["load.json.vm.rps"], budget: 6000 },
+    }),
+    [],
+  );
+
+  // Loosening any VM budget without a new reason fails.
+  for (const [metric, loosened] of [
+    ["vm.runtime.binary", { ...vmBase["vm.runtime.binary"], budget: 29_000_000 }],
+    ["vm.bench.numeric", { ...vmBase["vm.bench.numeric"], budget: 25 }],
+    ["vm.bench.numeric.dispatches", { ...vmBase["vm.bench.numeric.dispatches"], budget: 101 }],
+    ["vm.bench.numeric.dispatches", { ...vmBase["vm.bench.numeric.dispatches"], tolerance: 0.05 }],
+    ["vm.bench.numeric.native_calls", { ...vmBase["vm.bench.numeric.native_calls"], budget: 0 }],
+    ["load.json.vm.rps", { ...vmBase["load.json.vm.rps"], budget: 4000 }],
+  ]) {
+    assert.deepEqual(errors(vmBase, { ...vmBase, [metric]: loosened }), [
+      `${metric} has a looser budget without a new \`reason\` beside it`,
+    ]);
+    assert.deepEqual(
+      errors(vmBase, { ...vmBase, [metric]: { ...loosened, reason: "measured after intentional IR change" } }),
+      [],
+    );
+  }
+});

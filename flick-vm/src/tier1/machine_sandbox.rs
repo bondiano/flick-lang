@@ -100,7 +100,7 @@ impl Default for SandboxRuntime {
     }
 }
 
-fn sandbox_error_to_vm_error(err: SandboxError) -> Error {
+pub(super) fn sandbox_error_to_vm_error(err: SandboxError) -> Error {
     match err {
         SandboxError::CapabilityDenied {
             capability,

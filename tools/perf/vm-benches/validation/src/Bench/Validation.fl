@@ -1,0 +1,83 @@
+// Validation benchmark: evaluates 10,000 deterministic LCG records under
+// (1) a `Unit`-policy handler + `try` error checking (`PerformUnitMemo` + `TryCall`)
+// and (2) a per-record scalar policy handler (`PerformScalar`), printing both
+// checksums for independent verification across targets.
+module Bench.Validation exposing (main, run_unit_policy, run_scalar_policy)
+
+effect Config =
+  limit : Unit ->{} Int
+
+effect Policy =
+  validate : Int ->{} Int
+
+type error BadInput = BadInput Int
+  deriving Show
+
+derive_limit : Int ->{} Int
+let derive_limit seed =
+  let mut k = 1
+  let mut acc = seed
+  while k <= 20 do
+    acc = acc + k * 3
+    k = k + 1
+  acc
+
+check_row : Int -> Int ->{; BadInput} Int
+let check_row max_allowed raw =
+  if raw < 0 || raw > max_allowed then Fail.fail (BadInput raw) else raw * 3 + 7
+
+with_config : Int -> (Unit ->{Config | r; e} a) ->{r; e} a
+let with_config base_seed body =
+  try body () with
+  | Config.limit () -> derive_limit base_seed
+
+validate_unit_policy : Int -> Int ->{Config} Int
+let validate_unit_policy n seed =
+  let mut i = 0
+  let mut state = seed
+  let mut acc = 0
+  while i < n do
+    state = (state * 173 + 13849) % 65521
+    let cap = Config.limit ()
+    let raw = state % 1200 - 100
+    let val =
+      try check_row cap raw with
+      | BadInput bad -> 0 - bad
+    acc = acc + val
+    i = i + 1
+  acc
+
+with_bounds : Int -> Int -> Int -> (Unit ->{Policy | r; e} a) ->{r; e} a
+let with_bounds min_bound max_bound weight body =
+  try body () with
+  | Policy.validate x ->
+    if x < min_bound then
+      min_bound * weight
+    else if x > max_bound then
+      max_bound * weight
+    else
+      (x + min_bound) * weight
+
+validate_scalar_policy : Int -> Int ->{Policy} Int
+let validate_scalar_policy n seed =
+  let mut i = 0
+  let mut state = seed
+  let mut acc = 0
+  while i < n do
+    state = (state * 173 + 13849) % 65521
+    let raw = state % 5000 - 500
+    acc = acc + Policy.validate raw
+    i = i + 1
+  acc
+
+run_unit_policy : Int -> Int ->{} Int
+let run_unit_policy n seed = with_config 400 (fun () -> validate_unit_policy n seed)
+
+run_scalar_policy : Int -> Int ->{} Int
+let run_scalar_policy n seed = with_bounds 10 4000 3 (fun () -> validate_scalar_policy n seed)
+
+main : Unit ->{Host.Console; AppError} Unit
+let main () =
+  let unit_sum = run_unit_policy 10000 12345
+  let scalar_sum = run_scalar_policy 10000 12345
+  Platform.stdout_line "\{show unit_sum} \{show scalar_sum}"

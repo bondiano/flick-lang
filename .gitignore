@@ -6,6 +6,7 @@ node_modules/
 /tools/dts-importer/dist/
 /tools/load/*/dist/
 /tools/load/*/.flick/
+/tools/perf/vm-benches/*/.flick/
 /tests/language/.flick/
 /tests/language/dist/
 /tests/kernel/.flick/

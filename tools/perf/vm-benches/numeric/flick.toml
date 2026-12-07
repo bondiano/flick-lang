@@ -1,0 +1,13 @@
+schema-version = 1
+
+[project]
+kind = "app"
+entry = "Bench.Numeric"
+source-dir = "src"
+
+[build]
+out-dir = "dist"
+profile = "release"
+
+[tools]
+"flick/go" = ["go"]

@@ -1,0 +1,205 @@
+//! Instrumented sandboxed execution entrypoints for tier 1 and tier 2.
+//!
+//! Kept separate from [`super::machine_sandbox::execute_prepared_sandboxed`] so
+//! the default timed execution path (`run_loop::<false>()`) remains completely
+//! zero-overhead when `--stats-json` is not requested.
+
+use std::slice;
+
+use flick_core::ir::memory::{Name, Program};
+
+use crate::sandbox::{SandboxConfig, check_program_capabilities, verify_bytecode};
+use crate::stdlib::ConsoleSink;
+use crate::tier0::{Error, ExecutionReport, Heap, HostMode, ProgramOutcome, Value};
+use crate::tier2::native::CompiledLoopTable;
+use crate::tier2::region::CompiledRegionModule;
+use crate::tier2::{BailoutHook, ExecutionCounters, RegionBailoutHook};
+
+use super::machine::{LinkedPlugins, Machine};
+use super::machine_sandbox::sandbox_error_to_vm_error;
+use super::machine_tier2::Tier2Runtime;
+use super::opcode::{PrepareError, Prepared};
+use super::prepare::{prepare, prepare_rooted};
+use super::profile::Instrumentation;
+use super::run_stats::RunStats;
+
+/// Prepares and executes `entry` (with optional `root` layer) using the `main`
+/// protocol on tier 1 under `sandbox`, streaming console writes to `console_sink`
+/// and returning deterministic [`RunStats`].
+#[expect(
+    clippy::too_many_arguments,
+    reason = "public sandboxed measured execution entrypoint"
+)]
+pub fn execute_sandboxed_main_program_outcome_with_sink_measured(
+    heap: &mut Heap,
+    program: &Program,
+    entry: &Name,
+    root: Option<&Name>,
+    host_mode: HostMode,
+    program_args: Vec<String>,
+    console_sink: &mut (dyn ConsoleSink + 'static),
+    sandbox: &SandboxConfig,
+) -> Result<(ExecutionReport, RunStats), PrepareError> {
+    if let Err(err) =
+        check_program_capabilities(program, Some(slice::from_ref(entry)), sandbox.capabilities)
+    {
+        return Ok((
+            ExecutionReport {
+                outcome: ProgramOutcome::Fault(sandbox_error_to_vm_error(err)),
+                stdout: String::new(),
+                stderr: String::new(),
+            },
+            RunStats::from_heap_only("tier1", heap.stats()),
+        ));
+    }
+    let image = match root {
+        Some(root_name) => prepare_rooted(program, entry, root_name)?,
+        None => prepare(program, entry)?,
+    };
+    Ok(execute_prepared_sandboxed_measured(
+        heap,
+        &image,
+        None,
+        "tier1",
+        Vec::new(),
+        host_mode,
+        program_args,
+        true,
+        Some(console_sink),
+        sandbox,
+        None,
+    ))
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "internal tier-2 sandboxed measured execution entrypoint"
+)]
+pub(crate) fn execute_prepared_sandboxed_tier2_measured(
+    heap: &mut Heap,
+    image: &Prepared,
+    loops: &CompiledLoopTable,
+    regions: &CompiledRegionModule,
+    arguments: Vec<Value>,
+    host_mode: HostMode,
+    program_args: Vec<String>,
+    main_protocol: bool,
+    console_sink: Option<&mut (dyn ConsoleSink + 'static)>,
+    sandbox: &SandboxConfig,
+    plugins: Option<&LinkedPlugins>,
+) -> (ExecutionReport, RunStats) {
+    execute_prepared_sandboxed_measured(
+        heap,
+        image,
+        Some(Tier2Runtime::new(
+            loops,
+            regions,
+            BailoutHook::None,
+            RegionBailoutHook::None,
+        )),
+        "tier2",
+        arguments,
+        host_mode,
+        program_args,
+        main_protocol,
+        console_sink,
+        sandbox,
+        plugins,
+    )
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "internal sandboxed measured execution entrypoint"
+)]
+fn execute_prepared_sandboxed_measured<'p>(
+    heap: &mut Heap,
+    image: &'p Prepared,
+    tier2: Option<Tier2Runtime<'p>>,
+    tier_label: &str,
+    arguments: Vec<Value>,
+    host_mode: HostMode,
+    program_args: Vec<String>,
+    main_protocol: bool,
+    console_sink: Option<&mut (dyn ConsoleSink + 'static)>,
+    sandbox: &SandboxConfig,
+    plugins: Option<&LinkedPlugins>,
+) -> (ExecutionReport, RunStats) {
+    if let Err(err) = verify_bytecode(image) {
+        let _ = heap.drop_values(arguments);
+        return (
+            ExecutionReport {
+                outcome: ProgramOutcome::Fault(Error::VerificationFailed(err.to_string())),
+                stdout: String::new(),
+                stderr: String::new(),
+            },
+            RunStats::from_heap_only(tier_label, heap.stats()),
+        );
+    }
+    if let Err(error) = heap.ensure_owned(&arguments) {
+        return (
+            ExecutionReport {
+                outcome: ProgramOutcome::Fault(error),
+                stdout: String::new(),
+                stderr: String::new(),
+            },
+            RunStats::from_heap_only(tier_label, heap.stats()),
+        );
+    }
+    if let Err(error) = heap.admit_values(&arguments) {
+        let _ = heap.drop_values(arguments);
+        return (
+            ExecutionReport {
+                outcome: ProgramOutcome::Fault(error),
+                stdout: String::new(),
+                stderr: String::new(),
+            },
+            RunStats::from_heap_only(tier_label, heap.stats()),
+        );
+    }
+    let fuel = sandbox.limits.fuel.unwrap_or(u64::MAX);
+    let mut machine = Machine::new(
+        heap,
+        image,
+        arguments,
+        fuel,
+        host_mode,
+        program_args,
+        main_protocol,
+    );
+    machine.console_sink = console_sink;
+    machine.tier2 = tier2;
+    #[cfg(feature = "vm-plugins")]
+    {
+        machine.plugins = plugins.cloned();
+    }
+    #[cfg(not(feature = "vm-plugins"))]
+    let _ = plugins;
+    machine.configure_sandbox(sandbox);
+    machine.instrumentation = Some(Box::new(Instrumentation::new(None)));
+    let start_res = machine.start_entry();
+    let result = machine
+        .handle_sandbox_step_result(start_res)
+        .and_then(|()| {
+            if let Some(inst) = machine.instrumentation.as_deref_mut() {
+                inst.metrics.frames += u64::try_from(machine.frames.len()).unwrap_or(u64::MAX);
+            }
+            machine.run_instrumented()
+        });
+    let outcome = machine.finish(result);
+    let mut vm_metrics = machine
+        .instrumentation
+        .take()
+        .map_or_default(|inst| inst.metrics);
+    machine.record_reads.snapshot(&mut vm_metrics);
+    let t2_counters: ExecutionCounters = machine.tier2.take().map_or_default(|t2| t2.counters);
+    let stats = RunStats::from_parts(tier_label, machine.heap.stats(), vm_metrics, &t2_counters);
+    (
+        ExecutionReport {
+            outcome,
+            stdout: machine.stdout,
+            stderr: machine.stderr,
+        },
+        stats,
+    )
+}

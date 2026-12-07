@@ -1,0 +1,15 @@
+// Numeric benchmark: sums `i % 7` over 1,000,000 iterations (`1..=1_000_000`)
+// in a countdown `while` loop that VM Tier 2 compiles natively via Cranelift.
+module Bench.Numeric exposing (main, sum_mod7)
+
+sum_mod7 : Int -> Int
+let sum_mod7 n =
+  let mut i = n
+  let mut acc = 0
+  while i > 0 do
+    acc = acc + i % 7
+    i = i - 1
+  acc
+
+main : Unit ->{Host.Console; AppError} Unit
+let main () = Platform.stdout_line (show (sum_mod7 1000000))

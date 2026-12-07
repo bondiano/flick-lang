@@ -92,6 +92,9 @@ impl Machine<'_, '_> {
                 if self.main_stage != MainStage::Done {
                     let res = self.advance_main();
                     self.handle_sandbox_step_result(res)?;
+                    if INSTRUMENTED && let Some(inst) = self.instrumentation.as_deref_mut() {
+                        inst.metrics.frames += u64::try_from(self.frames.len()).unwrap_or(u64::MAX);
+                    }
                     continue;
                 }
                 let reg = self.top.take().expect("completed top value");

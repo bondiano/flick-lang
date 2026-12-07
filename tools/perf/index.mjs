@@ -25,38 +25,22 @@ import { fileURLToPath } from "node:url";
 import { startServer, startupTimes, stopServer } from "../load/server-start.mjs";
 import { perModuleRatio, scaling, stageMillis, timingsEvent } from "./build-scaling.mjs";
 import { replFirstEval } from "./repl.mjs";
+import { report } from "./metrics.mjs";
+import { formatVmComparisonTable, runVmBenchmarks } from "./vm-benches.mjs";
 
 export { phaseMillis, stageMillis, timingsEvent } from "./build-scaling.mjs";
+export { budgetOn, failure, METRICS, report, slack } from "./metrics.mjs";
+export {
+  assertChecksum,
+  benchCounterValues,
+  expectedMtlChecksum,
+  expectedNumericChecksum,
+  expectedValidationChecksum,
+  formatVmComparisonTable,
+  parseVmStats,
+} from "./vm-benches.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
-
-/** Each metric, its unit and which way is better. */
-export const METRICS = {
-  "check.corpus": { unit: "ms", better: "lower" },
-  "build.mtl.miss": { unit: "ms", better: "lower" },
-  "build.mtl.emit": { unit: "ms", better: "lower" },
-  "build.mtl.hit": { unit: "ms", better: "lower" },
-  "build.scaling.ratio": { unit: "x", better: "lower" },
-  "lsp.hover.p95": { unit: "ms", better: "lower" },
-  "lsp.hover_after_edit.p95": { unit: "ms", better: "lower" },
-  "lsp.completion_after_dot.p95": { unit: "ms", better: "lower" },
-  "lsp.hover_after_interface_edit.p95": { unit: "ms", better: "lower" },
-  "load.json.go.rps": { unit: "req/s", better: "higher" },
-  "load.json.go.binary": { unit: "bytes", better: "lower" },
-  "vm.runtime.binary": { unit: "bytes", better: "lower" },
-  "vm.dispatch": { unit: "ms", better: "lower" },
-  "load.ssr.rps": { unit: "req/s", better: "higher" },
-  "lsp.rss.peak": { unit: "MiB", better: "lower" },
-  "lsp.soak.rss.growth": { unit: "MiB", better: "lower" },
-  "load.json.go.rss.peak": { unit: "MiB", better: "lower" },
-  "load.ssr.rss.peak": { unit: "MiB", better: "lower" },
-  "load.json.go.cold_start": { unit: "ms", better: "lower" },
-  "load.ssr.cold_start": { unit: "ms", better: "lower" },
-  "console.go": { unit: "ms", better: "lower" },
-  "console.rt": { unit: "ms", better: "lower" },
-  "repl.first_eval": { unit: "ms", better: "lower" },
-  "repl.first_eval.cold": { unit: "ms", better: "lower" },
-};
 
 /** The peak in MiB that tools/load and tools/lsp-bench print. */
 export const peakRss = (out) => Number(/^RSS, MiB: .*\bpeak ([\d.]+)/m.exec(out)?.[1]);
@@ -65,32 +49,6 @@ const RUNS = 5;
 /** The widths of the import graph whose request preparation must grow linearly. */
 const SCALING_WIDTHS = [100, 1000];
 const HOVERS = 50;
-
-/**
- * Why a measurement fails its budget, or null: a lower-is-better value over
- * `budget * (1 + tolerance)`, a higher-is-better one under `budget * (1 - tolerance)`.
- */
-export const failure = (metric, value, { budget, tolerance }) => {
-  if (budget === null) return null;
-  const { unit, better } = METRICS[metric];
-  const limit = better === "lower" ? budget * (1 + tolerance) : budget * (1 - tolerance);
-  const past = better === "lower" ? value > limit : value < limit;
-  return past ? `${metric} is ${value} ${unit}, past its budget of ${budget} ${unit} with a tolerance of ${tolerance * 100}%` : null;
-};
-
-/** A note that a measurement beats its budget by a factor of more than `1 + 2 * tolerance`, or null. */
-export const slack = (metric, value, { budget, tolerance }) => {
-  if (budget === null) return null;
-  const { unit, better } = METRICS[metric];
-  const far = better === "lower" ? value * (1 + 2 * tolerance) < budget : value > budget * (1 + 2 * tolerance);
-  return far ? `${metric} is ${value} ${unit}, well within its budget of ${budget} ${unit}: it can be ${better === "lower" ? "lowered" : "raised"}` : null;
-};
-
-/** The budget of `entry` on a runner whose CPU model is `cpu`, and that runner's model when it has its own. */
-export const budgetOn = (entry, cpu = "") => {
-  const [model, own] = Object.entries(entry.runners ?? {}).find(([model]) => cpu.startsWith(model)) ?? [];
-  return own === undefined ? entry : { ...entry, budget: own.budget, runner: model };
-};
 
 const median = (xs) => [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)];
 
@@ -296,6 +254,36 @@ const main = async () => {
     values["load.json.go.rps"] = json.rps;
     values["load.json.go.rss.peak"] = json.rss;
 
+    // Load.Json on standalone flick-vm runtime (budgeted) and on JS release (comparison point)
+    build("tools/load/json", ["--target", "vm", "--profile", "release", "--out-dir", "dist/vm"]);
+    const vmJsonCmd = [vmRuntime, "run", path.join(root, "tools/load/json/dist/vm/server.fvm")];
+    values["load.json.vm.cold_start"] = await coldStart(vmJsonCmd, { port: 3934, path: "/item/{id}" });
+    const vmJson = await throughput(vmJsonCmd, { port: 3934, path: "/item/{id}", expect: '"item {id}"', client: "http" });
+    values["load.json.vm.rps"] = vmJson.rps;
+    values["load.json.vm.rss.peak"] = vmJson.rss;
+
+    build("tools/load/json", ["--target", "js", "--profile", "release", "--out-dir", "dist/js"]);
+    const jsJsonCmd = [process.execPath, path.join(root, "tools/load/json/dist/js/flick-server.js")];
+    const jsJsonColdStart = await coldStart(jsJsonCmd, { port: 3935, path: "/item/{id}" });
+    const jsJson = await throughput(jsJsonCmd, { port: 3935, path: "/item/{id}", expect: '"item {id}"', client: "http" });
+
+    // Ported VM workloads (`numeric`, `validation`, `mtl`) across VM, JS release, Go, and TS+Effect
+    const vmBench = runVmBenchmarks({ root, flick, vmRuntime, withGo });
+    Object.assign(values, vmBench.values);
+    for (const row of vmBench.comparisons) {
+      const s = row.stats;
+      console.log(
+        `vm bench ${row.name}: VM ${row.vmMs} ms, JS ${row.jsMs} ms, Go ${row.goMs} ms, TS+Effect ${row.tsEffectMs} ms `
+        + `(checksum=${row.checksum}, dispatches=${s.instructions_dispatched}, allocs=${s.allocations}, frames=${s.frames}, native=${s.native_calls}, regions=${s.region_calls})`,
+      );
+    }
+    const comparisonMd = formatVmComparisonTable(vmBench.comparisons, {
+      "VM (flick-vm)": { rps: vmJson.rps, coldStart: values["load.json.vm.cold_start"], rss: vmJson.rss },
+      "Go (flick-server)": { rps: json.rps, coldStart: values["load.json.go.cold_start"], rss: json.rss },
+      "JS release (node)": { rps: jsJson.rps, coldStart: jsJsonColdStart, rss: jsJson.rss },
+    });
+    writeFileSync(path.join(root, "target/perf-vm-comparison.md"), `${comparisonMd}\n`);
+
     // a service operation per line: the Go executable, and Flick's own runtime on Node
     const bench = ["tools/bench/console.fl", "--profile", "release"];
     build(".", [...bench, "--target", "go", "--allow-tool", "go", "--out-dir", "target/perf/console/go"], withGo);
@@ -334,34 +322,6 @@ const main = async () => {
     for (const e of result.errors) console.error(`error: ${e}`);
     if (result.errors.length > 0) process.exitCode = 1;
   }
-};
-
-/** Reports completed metrics even when a later stage failed. Missing metrics fail the run. */
-export const report = (values, budgets, failures = [], cpu = "") => {
-  const rows = [];
-  const errors = [...failures];
-  const notes = [];
-  const table = ["| metric | value | unit | budget |", "|---|---:|---|---:|"];
-  for (const [metric, { unit }] of Object.entries(METRICS)) {
-    const value = values[metric];
-    const budget = budgets[metric] && budgetOn(budgets[metric], cpu);
-    if (budget === undefined) errors.push(`${metric} has no entry in tools/perf/budgets.json`);
-    // a runner's entry without a budget would silently measure nothing against
-    if (budget?.runner && budget.budget === undefined) errors.push(`${metric} on ${budget.runner} has no budget in tools/perf/budgets.json`);
-    if (!Number.isFinite(value)) {
-      errors.push(`${metric} was not measured`);
-      table.push(`| ${metric} | — | ${unit} | ${budget?.budget ?? "—"} (not measured) |`);
-      continue;
-    }
-    rows.push({ metric, value, unit });
-    const failed = budget && failure(metric, value, budget);
-    if (failed) errors.push(budget.runner ? `${failed} on ${budget.runner}` : failed);
-    const note = budget && slack(metric, value, budget);
-    if (note) notes.push(note);
-    const on = budget?.runner ? ` on ${budget.runner}` : "";
-    table.push(`| ${metric} | ${value} | ${unit} | ${budget?.budget ?? "—"}${on}${failed ? " (failed)" : ""} |`);
-  }
-  return { rows, errors, notes, table: table.join("\n") };
 };
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) await main();
