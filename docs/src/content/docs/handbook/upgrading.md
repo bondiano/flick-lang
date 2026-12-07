@@ -1208,9 +1208,9 @@ across tiers 0, 1 and 2, without Node.js or wrapper generation (see
   the binding's span when missing), `--deny ffi` / `--deny-capability ffi` blocks
   native C FFI before `dlopen`, and `wasm32` or builds without `ffi` reject native
   C bindings during target checking (`FLICK-P012`).
-- Interface version is now 45 and `.fvm` image format version is 2; rebuild cached
-  interfaces and `.fvm` images together with the compiler. Existing Flick sources
-  require no edits.
+- Interface version bumped to 45 and `.fvm` `memory_ir_hash` changed (container
+  `IMAGE_FORMAT_VERSION` remains 1); rebuild cached interfaces and `.fvm` images
+  together with the compiler. Existing Flick sources require no edits.
 
 ## VM Tier 1 runs six preparation-time bytecode optimizations
 

@@ -384,3 +384,6 @@ kernel process table and cannot be copied into a portable image file.
 - **Secret-free diagnostics**: Server logs record client connections, refusals,
   and swapped binding names, and never log authentication tokens or runtime
   values.
+
+For the full VM execution tier, `.fvm` image format, attach protocol, sandbox,
+and embedding specification, see the [Virtual machine reference](../../reference/vm/).

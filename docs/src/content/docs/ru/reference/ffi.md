@@ -1,6 +1,6 @@
 ---
 title: "Внешние функции"
-source_hash: 2a7f22d800346c10
+source_hash: 1e06a1f20e9fbc73
 ---
 
 Объявление `foreign` связывает функцию JS с сигнатурой Flick
@@ -542,11 +542,12 @@ Panic — дефект, если не перехвачен через `catch`. �
 
 ## VM-target
 
-На `--target vm` (с Cargo-фичей `ffi` на Unix) привязки `foreign` вида
+На [`--target vm`](../vm/) (с Cargo-фичей `ffi` на Unix) привязки `foreign` вида
 `from "<library>" "<symbol>"` вызывают разделяемые библиотеки C внутри процесса
 через `libffi` и [таблицу ABI значений `flick/vm`](#abi-значений-flickvm)
 (`flick.c-ffi@0.1.0`), тогда как `from "plugin:<id>" "<name>"` по-прежнему
-связывает изолированные [плагины VM](../plugins/#плагины-vm) (`flick.vm-plugin@0.1.0`):
+связывает изолированные [плагины VM](../plugins/#плагины-vm) (`flick.vm-plugin@0.1.0`), а
+`from "host"` / `from "host:<ns>"` связывает [колбэки встраиваемого хоста](../vm/#встраивание-вм):
 
 ```flick ignore @c is a backend-declared attribute contributed by flick/vm
 @c "struct"

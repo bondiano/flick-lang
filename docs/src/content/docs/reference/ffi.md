@@ -526,11 +526,12 @@ the compiler it is built with.
 
 ## The vm target
 
-On `--target vm` (with the `ffi` Cargo feature on Unix), `foreign` bindings with
+On [`--target vm`](../vm/) (with the `ffi` Cargo feature on Unix), `foreign` bindings with
 `from "<library>" "<symbol>"` call native C shared libraries in-process through
 `libffi` and the [`flick/vm` value ABI table](#flickvm-value-abi) (`flick.c-ffi@0.1.0`),
 while `from "plugin:<id>" "<name>"` continues to bind sandboxed
-[VM plugins](../plugins/#plugins-of-the-vm) (`flick.vm-plugin@0.1.0`):
+[VM plugins](../plugins/#plugins-of-the-vm) (`flick.vm-plugin@0.1.0`) and
+`from "host"` / `from "host:<ns>"` binds [embedded host callbacks](../vm/#host-callbacks-from-host-and-from-hostns):
 
 ```flick ignore @c is a backend-declared attribute contributed by flick/vm
 @c "struct"
