@@ -445,7 +445,8 @@ let dyn_len s = String.length s
     assert!(js.contains("export const len_earth = 4;"), "{js}");
     assert!(js.contains("export const len_lone = 1;"), "{js}");
     assert!(
-        js.contains("export const parsed = /*#__PURE__*/ $rt.some(36);")
+        js.contains("export const parsed = { _tag: \"Some\", value: 36 };")
+            || js.contains("export const parsed = /*#__PURE__*/ $rt.some(36);")
             || js.contains("export const parsed = /*#__PURE__*/ Option.some(36);"),
         "{js}"
     );
@@ -458,7 +459,8 @@ let dyn_len s = String.length s
         "{lone_line}"
     );
     assert!(
-        js.contains("export const dyn_len = (s) => $m_String.length(s);"),
+        js.contains("export const dyn_len = (s) => s.length;")
+            || js.contains("export const dyn_len = (s) => $m_String.length(s);"),
         "{js}"
     );
 
@@ -497,11 +499,12 @@ let builtin_parsed = Int.parse \"36\"
         "user foreign pure homonym must stay a call: {own_line}\n{js}"
     );
     assert!(
-        !own_line.contains("some(36)"),
+        !own_line.contains("some(36)") && !own_line.contains("_tag: \"Some\""),
         "user foreign pure homonym must never fold to Some(36): {own_line}"
     );
     assert!(
-        js.contains("export const builtin_parsed = /*#__PURE__*/ $rt.some(36);")
+        js.contains("export const builtin_parsed = { _tag: \"Some\", value: 36 };")
+            || js.contains("export const builtin_parsed = /*#__PURE__*/ $rt.some(36);")
             || js.contains("export const builtin_parsed = /*#__PURE__*/ Option.some(36);"),
         "{js}"
     );

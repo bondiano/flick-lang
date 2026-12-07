@@ -2,9 +2,11 @@
 source: flick/src/repl/view_tests.rs
 expression: matched
 ---
-… 2 lines of session code
+… 1 line of session code
+const $rt_some = $n0.some;
+
 export const it = /*#__PURE__*/ (() => {
-  const $t1 = $rt.some(41);
+  const $t1 = $rt_some(41);
   let $t2;
   $m3: {
     if ($t1._tag === "Some") {

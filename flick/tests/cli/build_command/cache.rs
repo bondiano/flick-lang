@@ -269,7 +269,9 @@ fn an_edited_projection_builds_again_the_module_that_inlined_it() {
         assert!(out.status.success(), "{out:?}");
         fs::read_to_string(dir.join("dist/App/Main.js")).expect("the module")
     };
-    let read = |js: &str, label: &str| js.contains(&format!(".{label});"));
+    let read = |js: &str, label: &str| {
+        js.contains(&format!(".{label};")) || js.contains(&format!(".{label});"))
+    };
     let before = built(&dir);
     assert!(read(&before, "name") && !before.contains("get"), "{before}");
     fs::write(dir.join("src/App/Lib.fl"), lib("nick")).expect("an edit");

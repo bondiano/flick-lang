@@ -31,7 +31,11 @@ fn a_playground_program_runs_on_flicks_own_runtime() {
     let built: Value = serde_json::from_str(&session.emit("debug")).expect("JSON");
     let runner = built["files"]["flick-main.js"].as_str().expect("a runner");
     assert!(
-        runner.contains("from \"@flick-lang/runtime/rt\""),
+        runner.contains("from \"@flick-lang/runtime/rt/entry\""),
+        "{runner}"
+    );
+    assert!(
+        !runner.contains("from \"@flick-lang/runtime/rt\""),
         "{runner}"
     );
     assert!(!runner.contains("@flick-lang/effect-ts"), "{runner}");

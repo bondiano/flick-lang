@@ -217,6 +217,43 @@ pub fn optimized(modules: &[Compiled], module: &Compiled, by_class: bool) -> ir:
     optimized_with_primitives(modules, module, by_class, &primitives)
 }
 
+#[cfg(feature = "native-js")]
+pub(super) fn optimized_builtin_with_primitives(
+    modules: &[Compiled],
+    module: &ir::Module,
+    by_class: bool,
+    exported_value: &dyn Fn(&str) -> bool,
+    primitives: &dyn PrimitiveEval,
+) -> ir::Module {
+    let mut ir = module.clone();
+    let exported = |name: &str| {
+        #[cfg(not(target_arch = "wasm32"))]
+        let is_host = module.exports.host.iter().any(|h| h.name == name);
+        #[cfg(target_arch = "wasm32")]
+        let is_host = false;
+        exported_value(name)
+            || is_host
+            || module
+                .initialization
+                .prefixes
+                .iter()
+                .any(|p| p.bindings.iter().any(|n| n == name))
+    };
+    let generics = |m: &str, name: &str| generic_of(modules, m, name, by_class, false);
+    let definitions = |m: &str, name: &str| generic_of(modules, m, name, by_class, true);
+    let arity = |m: &str, name: &str| arity_of(modules, m, name, by_class);
+    let _ = opt::optimize_with_cost(
+        &mut ir,
+        &exported,
+        &generics,
+        &definitions,
+        &arity,
+        primitives,
+        &opt::NoInlineCost,
+    );
+    ir
+}
+
 pub(super) fn optimized_with_primitives(
     modules: &[Compiled],
     module: &Compiled,
