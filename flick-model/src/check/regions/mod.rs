@@ -14,6 +14,7 @@ use super::{Check, Checker, error};
 
 mod data;
 mod live;
+mod local;
 mod provided;
 mod qualifiers;
 mod scope;

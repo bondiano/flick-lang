@@ -6,30 +6,30 @@
 gap docs/src/content/docs/reference/classes.md ba407f66e1278e70 # the row primitive `UnionDisjoint` has no λFlick form
 gap docs/src/content/docs/reference/cli-dsl.md 148570fbdefc9d19 # the row primitive `Lacks` has no λFlick form
 gap docs/src/content/docs/reference/cli-dsl.md 893351d5d410e61b # the row primitive `Lacks` has no λFlick form
-gap docs/src/content/docs/reference/http-api.md 545aab0d8d467a6e # the row primitive `Lacks` has no λFlick form
 gap docs/src/content/docs/reference/http-api.md b79edc80601e735d # the row primitive `Lacks` has no λFlick form
-gap docs/src/content/docs/reference/rpc.md 108722bcba2c5c31 # `Record.label` has no λFlick form
-gap docs/src/content/docs/reference/rpc.md f61f1463678e83be # `Record.label` has no λFlick form
-gap docs/src/content/docs/reference/rpc.md caee8694c8ad2cb0 # the row primitive `Lacks` has no λFlick form
+gap docs/src/content/docs/reference/rpc.md 108722bcba2c5c31 # the row primitive `Lacks` has no λFlick form
 gap docs/src/content/docs/ru/reference/classes.md ba407f66e1278e70 # the row primitive `UnionDisjoint` has no λFlick form
 gap docs/src/content/docs/ru/reference/cli-dsl.md 148570fbdefc9d19 # the row primitive `Lacks` has no λFlick form
 gap docs/src/content/docs/ru/reference/cli-dsl.md 893351d5d410e61b # the row primitive `Lacks` has no λFlick form
-gap docs/src/content/docs/ru/reference/http-api.md 545aab0d8d467a6e # the row primitive `Lacks` has no λFlick form
 gap docs/src/content/docs/ru/reference/http-api.md b79edc80601e735d # the row primitive `Lacks` has no λFlick form
-gap docs/src/content/docs/ru/reference/rpc.md 108722bcba2c5c31 # `Record.label` has no λFlick form
-gap docs/src/content/docs/ru/reference/rpc.md f61f1463678e83be # `Record.label` has no λFlick form
-gap docs/src/content/docs/ru/reference/rpc.md caee8694c8ad2cb0 # the row primitive `Lacks` has no λFlick form
+gap docs/src/content/docs/ru/reference/rpc.md 108722bcba2c5c31 # the row primitive `Lacks` has no λFlick form
 gap docs/src/content/docs/ru/spec/08-type-programming-and-edsl.md c604707b0399741b # the row primitive `Lacks` has no λFlick form
 gap docs/src/content/docs/spec/08-type-programming-and-edsl.md c604707b0399741b # the row primitive `Lacks` has no λFlick form
-gap tests/check/pass/classes/rows.fl # the row primitive `HasField` has no λFlick form
+gap tests/check/pass/classes/rows.fl # the row primitives `Lacks`/`UnionDisjoint`/`Remove`/`Project` have no λFlick form
 gap tests/check/pass/cli/blocks.fl # the row primitive `Lacks` has no λFlick form
 gap tests/check/pass/cli/deriving.fl # the row primitive `Lacks` has no λFlick form
 gap tests/check/pass/cli/nested.fl # the row primitive `Lacks` has no λFlick form
 gap tests/check/pass/schema/http_api.fl # the row primitive `Lacks` has no λFlick form
 
+disagree docs/src/content/docs/reference/http-api.md 545aab0d8d467a6e # a type variable as an element of an error row, `{t | e}`, is outside the core (docs/formal/core.md §1.2)
 disagree docs/src/content/docs/reference/regions.md 74e0a790d9f7b254 # the model's row has one `Scope` element, so acquiring into an inner and an outer region in one stage unifies the two (parameter-preserving rows: `Scope inner` and `Scope outer` are two elements)
+disagree docs/src/content/docs/reference/rpc.md caee8694c8ad2cb0 # a type variable as an element of an error row, `{t | e}`, is outside the core (docs/formal/core.md §1.2)
+disagree docs/src/content/docs/reference/rpc.md f61f1463678e83be # a type variable as an element of an error row, `{t | e}`, is outside the core (docs/formal/core.md §1.2)
 disagree docs/src/content/docs/reference/server-fn.md 9a5c23ce0a2f3aee # a type variable as an element of an error row, `{t | e}`, is outside the core (docs/formal/core.md §1.2)
+disagree docs/src/content/docs/ru/reference/http-api.md 545aab0d8d467a6e # a type variable as an element of an error row, `{t | e}`, is outside the core (docs/formal/core.md §1.2)
 disagree docs/src/content/docs/ru/reference/regions.md 74e0a790d9f7b254 # the model's row has one `Scope` element, so acquiring into an inner and an outer region in one stage unifies the two (parameter-preserving rows: `Scope inner` and `Scope outer` are two elements)
+disagree docs/src/content/docs/ru/reference/rpc.md caee8694c8ad2cb0 # a type variable as an element of an error row, `{t | e}`, is outside the core (docs/formal/core.md §1.2)
+disagree docs/src/content/docs/ru/reference/rpc.md f61f1463678e83be # a type variable as an element of an error row, `{t | e}`, is outside the core (docs/formal/core.md §1.2)
 disagree docs/src/content/docs/ru/reference/server-fn.md 9a5c23ce0a2f3aee # a type variable as an element of an error row, `{t | e}`, is outside the core (docs/formal/core.md §1.2)
 disagree tests/check/pass/effects/async.fl # flick-core subsumes a `Layer` by its input and error rows; the core has no such rule (docs/formal/core.md, a layer that needs less fits where more is allowed)
 disagree tests/check/pass/effects/variable_entries.fl # a type variable as an element of an error row, `{t | e}`, is outside the core (docs/formal/core.md §1.2)

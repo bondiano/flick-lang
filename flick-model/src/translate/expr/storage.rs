@@ -82,6 +82,10 @@ impl Tr<'_> {
                 };
                 apply(Storage::Load(o, field.as_str().into()), self.expr(cell))
             }
+            (StorageOp::Borrow { region }, [cell, callback]) => {
+                let borrow = apply(Storage::Borrow(region.as_str().into()), self.expr(cell));
+                Term::app(borrow, self.expr(callback))
+            }
             (StorageOp::Store { owner: o, field }, [cell, value]) => {
                 let Some(o) = owner(o) else {
                     return stuck("non-private storage store");

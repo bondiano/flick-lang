@@ -475,42 +475,42 @@ def Seq.singleton (seq : Nat) : Scheme :=
   ⟨2, [],
     .arr .P (.var 0) (.app (.app (.con seq) (.var 1)) (.var 0)) .cnil, .cnil, []⟩
 
-/-- `Option.map : forall a b c d. (forall v. a^v -> b)^c -> (Option a)^d -> (Option b)^c` -/
+/-- `Option.map : forall v c d (linear a) (linear b). (a^v -> b)^c -> (Option a)^d -> (Option b)^c` -/
 def Option.map (option : Nat) : Scheme :=
-  ⟨3, [],
-    .arr .P (.arr .P (.var 0) (.var 1) (.var 2)) (.arr .P (.app (.con option) (.var 0)) (.app (.con option) (.var 1)) .cnil) .cnil, .cnil, []⟩
+  ⟨4, [],
+    .arr .P (.arr .P (.var 2) (.var 3) (.var 1)) (.arr .P (.app (.con option) (.var 2)) (.app (.con option) (.var 3)) .cnil) .cnil, .cnil, [(.var 2, .var 0)]⟩
 
-/-- `Option.bind : forall a b c. (a -> Option b)^c -> Option a -> Option b` -/
+/-- `Option.bind : forall c (linear a) (linear b). (a -> Option b)^c -> Option a -> Option b` -/
 def Option.bind (option : Nat) : Scheme :=
   ⟨3, [],
-    .arr .P (.arr .P (.var 0) (.app (.con option) (.var 1)) (.var 2)) (.arr .P (.app (.con option) (.var 0)) (.app (.con option) (.var 1)) .cnil) .cnil, .cnil, []⟩
+    .arr .P (.arr .P (.var 1) (.app (.con option) (.var 2)) (.var 0)) (.arr .P (.app (.con option) (.var 1)) (.app (.con option) (.var 2)) .cnil) .cnil, .cnil, []⟩
 
-/-- `Option.with_default : forall a. a -> Option a -> a` -/
+/-- `Option.with_default : forall (affine a). a -> Option a -> a` -/
 def Option.with_default (option : Nat) : Scheme :=
   ⟨1, [],
     .arr .P (.var 0) (.arr .P (.app (.con option) (.var 0)) (.var 0) .cnil) .cnil, .cnil, []⟩
 
-/-- `Option.is_some : forall a. Option a -> Bool` -/
+/-- `Option.is_some : forall (affine a). Option a -> Bool` -/
 def Option.is_some (option bool : Nat) : Scheme :=
   ⟨1, [],
     .arr .P (.app (.con option) (.var 0)) (.con bool) .cnil, .cnil, []⟩
 
-/-- `Option.is_none : forall a. Option a -> Bool` -/
+/-- `Option.is_none : forall (affine a). Option a -> Bool` -/
 def Option.is_none (option bool : Nat) : Scheme :=
   ⟨1, [],
     .arr .P (.app (.con option) (.var 0)) (.con bool) .cnil, .cnil, []⟩
 
-/-- `Option.or_else : forall a. Option a -> Option a -> Option a` -/
+/-- `Option.or_else : forall (affine a). Option a -> Option a -> Option a` -/
 def Option.or_else (option : Nat) : Scheme :=
   ⟨1, [],
     .arr .P (.app (.con option) (.var 0)) (.arr .P (.app (.con option) (.var 0)) (.app (.con option) (.var 0)) .cnil) .cnil, .cnil, []⟩
 
-/-- `Option.to_result : forall e a. e -> Option a -> Result e a` -/
+/-- `Option.to_result : forall (affine e) (linear a). e -> Option a -> Result e a` -/
 def Option.to_result (option result : Nat) : Scheme :=
   ⟨2, [],
     .arr .P (.var 0) (.arr .P (.app (.con option) (.var 1)) (.app (.app (.con result) (.var 0)) (.var 1)) .cnil) .cnil, .cnil, []⟩
 
-/-- `Option.to_list : forall a. Option a -> List a` -/
+/-- `Option.to_list : forall (linear a). Option a -> List a` -/
 def Option.to_list (option list : Nat) : Scheme :=
   ⟨1, [],
     .arr .P (.app (.con option) (.var 0)) (.app (.con list) (.var 0)) .cnil, .cnil, []⟩
@@ -570,7 +570,7 @@ def Option.first_some_of (list option : Nat) : Scheme :=
   ⟨1, [],
     .arr .P (.app (.con list) (.app (.con option) (.var 0))) (.app (.con option) (.var 0)) .cnil, .cnil, []⟩
 
-/-- `Option.flatten : forall a. Option (Option a) -> Option a` -/
+/-- `Option.flatten : forall (linear a). Option (Option a) -> Option a` -/
 def Option.flatten (option : Nat) : Scheme :=
   ⟨1, [],
     .arr .P (.app (.con option) (.app (.con option) (.var 0))) (.app (.con option) (.var 0)) .cnil, .cnil, []⟩
@@ -585,25 +585,25 @@ def Option.lift_predicate (bool option : Nat) : Scheme :=
   ⟨1, [],
     .arr .P (.arr .P (.var 0) (.con bool) .cnil) (.arr .P (.var 0) (.app (.con option) (.var 0)) .cnil) .cnil, .cnil, []⟩
 
-/-- `Option.match_ : forall b a. { onNone : Unit -> b; onSome : a -> b } -> Option a -> b` -/
+/-- `Option.match_ : forall (linear a) (linear b). { onNone : Unit -> b; onSome : a -> b } -> Option a -> b` -/
 def Option.match_ (rec_onNone_onSome unit option : Nat) : Scheme :=
   ⟨2, [],
-    .arr .P (.app (.app (.con rec_onNone_onSome) (.arr .P (.con unit) (.var 0) .cnil)) (.arr .P (.var 1) (.var 0) .cnil)) (.arr .P (.app (.con option) (.var 1)) (.var 0) .cnil) .cnil, .cnil, []⟩
+    .arr .P (.app (.app (.con rec_onNone_onSome) (.arr .P (.con unit) (.var 1) .cnil)) (.arr .P (.var 0) (.var 1) .cnil)) (.arr .P (.app (.con option) (.var 0)) (.var 1) .cnil) .cnil, .cnil, []⟩
 
-/-- `Option.or_else_result : forall b c a. (Unit -> Option b)^c -> Option a -> Option (Result a b)` -/
+/-- `Option.or_else_result : forall c (linear a) (linear b). (Unit -> Option b)^c -> Option a -> Option (Result a b)` -/
 def Option.or_else_result (unit option result : Nat) : Scheme :=
   ⟨3, [],
-    .arr .P (.arr .P (.con unit) (.app (.con option) (.var 0)) (.var 1)) (.arr .P (.app (.con option) (.var 2)) (.app (.con option) (.app (.app (.con result) (.var 2)) (.var 0))) .cnil) .cnil, .cnil, []⟩
+    .arr .P (.arr .P (.con unit) (.app (.con option) (.var 2)) (.var 0)) (.arr .P (.app (.con option) (.var 1)) (.app (.con option) (.app (.app (.con result) (.var 1)) (.var 2))) .cnil) .cnil, .cnil, []⟩
 
-/-- `Option.or_else_some : forall a c. (Unit -> a)^c -> Option a -> Option a` -/
+/-- `Option.or_else_some : forall c (linear a). (Unit -> a)^c -> Option a -> Option a` -/
 def Option.or_else_some (unit option : Nat) : Scheme :=
   ⟨2, [],
-    .arr .P (.arr .P (.con unit) (.var 0) (.var 1)) (.arr .P (.app (.con option) (.var 0)) (.app (.con option) (.var 0)) .cnil) .cnil, .cnil, []⟩
+    .arr .P (.arr .P (.con unit) (.var 1) (.var 0)) (.arr .P (.app (.con option) (.var 1)) (.app (.con option) (.var 1)) .cnil) .cnil, .cnil, []⟩
 
-/-- `Option.partition_map : forall a b d c. (a -> Result b d)^c -> Option a -> (Option d, Option b)` -/
+/-- `Option.partition_map : forall c (linear a) (linear b) (linear d). (a -> Result b d)^c -> Option a -> (Option d, Option b)` -/
 def Option.partition_map (result option tup : Nat) : Scheme :=
   ⟨4, [],
-    .arr .P (.arr .P (.var 0) (.app (.app (.con result) (.var 1)) (.var 2)) (.var 3)) (.arr .P (.app (.con option) (.var 0)) (.app (.app (.con tup) (.app (.con option) (.var 2))) (.app (.con option) (.var 1))) .cnil) .cnil, .cnil, []⟩
+    .arr .P (.arr .P (.var 1) (.app (.app (.con result) (.var 2)) (.var 3)) (.var 0)) (.arr .P (.app (.con option) (.var 1)) (.app (.app (.con tup) (.app (.con option) (.var 3))) (.app (.con option) (.var 2))) .cnil) .cnil, .cnil, []⟩
 
 /-- `Option.product : forall b a. Option b -> Option a -> Option (a, b)` -/
 def Option.product (option tup : Nat) : Scheme :=
@@ -640,42 +640,42 @@ def Option.zip_with (option : Nat) : Scheme :=
   ⟨4, [],
     .arr .P (.app (.con option) (.var 0)) (.arr .P (.arr .P (.var 1) (.arr .P (.var 0) (.var 2) .cnil) (.var 3)) (.arr .P (.app (.con option) (.var 1)) (.app (.con option) (.var 2)) (.var 3)) .cnil) .cnil, .cnil, []⟩
 
-/-- `Result.map : forall a b c e d. (forall v. a^v -> b)^c -> (Result e a)^d -> (Result e b)^(c + d)` -/
+/-- `Result.map : forall v c d (linear e) (linear a) (linear b). (a^v -> b)^c -> (Result e a)^d -> (Result e b)^(c + d)` -/
 def Result.map (result : Nat) : Scheme :=
-  ⟨4, [],
-    .arr .P (.arr .P (.var 0) (.var 1) (.var 2)) (.arr .P (.app (.app (.con result) (.var 3)) (.var 0)) (.app (.app (.con result) (.var 3)) (.var 1)) .cnil) .cnil, .cnil, []⟩
+  ⟨5, [],
+    .arr .P (.arr .P (.var 3) (.var 4) (.var 1)) (.arr .P (.app (.app (.con result) (.var 2)) (.var 3)) (.app (.app (.con result) (.var 2)) (.var 4)) .cnil) .cnil, .cnil, [(.var 3, .var 0)]⟩
 
-/-- `Result.map_err : forall e x c a. (e -> x)^c -> Result e a -> Result x a` -/
+/-- `Result.map_err : forall c (linear e) (linear x) (linear a). (e -> x)^c -> Result e a -> Result x a` -/
 def Result.map_err (result : Nat) : Scheme :=
   ⟨4, [],
-    .arr .P (.arr .P (.var 0) (.var 1) (.var 2)) (.arr .P (.app (.app (.con result) (.var 0)) (.var 3)) (.app (.app (.con result) (.var 1)) (.var 3)) .cnil) .cnil, .cnil, []⟩
+    .arr .P (.arr .P (.var 1) (.var 2) (.var 0)) (.arr .P (.app (.app (.con result) (.var 1)) (.var 3)) (.app (.app (.con result) (.var 2)) (.var 3)) .cnil) .cnil, .cnil, []⟩
 
-/-- `Result.bind : forall a e b c. (a -> Result e b)^c -> Result e a -> Result e b` -/
+/-- `Result.bind : forall c (linear e) (linear a) (linear b). (a -> Result e b)^c -> Result e a -> Result e b` -/
 def Result.bind (result : Nat) : Scheme :=
   ⟨4, [],
-    .arr .P (.arr .P (.var 0) (.app (.app (.con result) (.var 1)) (.var 2)) (.var 3)) (.arr .P (.app (.app (.con result) (.var 1)) (.var 0)) (.app (.app (.con result) (.var 1)) (.var 2)) .cnil) .cnil, .cnil, []⟩
+    .arr .P (.arr .P (.var 2) (.app (.app (.con result) (.var 1)) (.var 3)) (.var 0)) (.arr .P (.app (.app (.con result) (.var 1)) (.var 2)) (.app (.app (.con result) (.var 1)) (.var 3)) .cnil) .cnil, .cnil, []⟩
 
-/-- `Result.with_default : forall a e. a -> Result e a -> a` -/
+/-- `Result.with_default : forall (affine e) (affine a). a -> Result e a -> a` -/
 def Result.with_default (result : Nat) : Scheme :=
   ⟨2, [],
-    .arr .P (.var 0) (.arr .P (.app (.app (.con result) (.var 1)) (.var 0)) (.var 0) .cnil) .cnil, .cnil, []⟩
+    .arr .P (.var 1) (.arr .P (.app (.app (.con result) (.var 0)) (.var 1)) (.var 1) .cnil) .cnil, .cnil, []⟩
 
-/-- `Result.is_ok : forall e a. Result e a -> Bool` -/
+/-- `Result.is_ok : forall (affine e) (affine a). Result e a -> Bool` -/
 def Result.is_ok (result bool : Nat) : Scheme :=
   ⟨2, [],
     .arr .P (.app (.app (.con result) (.var 0)) (.var 1)) (.con bool) .cnil, .cnil, []⟩
 
-/-- `Result.is_err : forall e a. Result e a -> Bool` -/
+/-- `Result.is_err : forall (affine e) (affine a). Result e a -> Bool` -/
 def Result.is_err (result bool : Nat) : Scheme :=
   ⟨2, [],
     .arr .P (.app (.app (.con result) (.var 0)) (.var 1)) (.con bool) .cnil, .cnil, []⟩
 
-/-- `Result.to_option : forall e a. Result e a -> Option a` -/
+/-- `Result.to_option : forall (affine e) (linear a). Result e a -> Option a` -/
 def Result.to_option (result option : Nat) : Scheme :=
   ⟨2, [],
     .arr .P (.app (.app (.con result) (.var 0)) (.var 1)) (.app (.con option) (.var 1)) .cnil, .cnil, []⟩
 
-/-- `Result.from_option : forall e a. e -> Option a -> Result e a` -/
+/-- `Result.from_option : forall (affine e) (linear a). e -> Option a -> Result e a` -/
 def Result.from_option (option result : Nat) : Scheme :=
   ⟨2, [],
     .arr .P (.var 0) (.arr .P (.app (.con option) (.var 1)) (.app (.app (.con result) (.var 0)) (.var 1)) .cnil) .cnil, .cnil, []⟩
@@ -700,12 +700,12 @@ def Result.filter_or_fail (bool result : Nat) : Scheme :=
   ⟨4, [],
     .arr .P (.arr .P (.var 0) (.con bool) (.var 1)) (.arr .P (.arr .P (.var 0) (.var 2) (.var 3)) (.arr .P (.app (.app (.con result) (.var 2)) (.var 0)) (.app (.app (.con result) (.var 2)) (.var 0)) (.cun (.var 1) (.var 3))) .cnil) .cnil, .cnil, []⟩
 
-/-- `Result.flip : forall e a. Result e a -> Result a e` -/
+/-- `Result.flip : forall (linear e) (linear a). Result e a -> Result a e` -/
 def Result.flip (result : Nat) : Scheme :=
   ⟨2, [],
     .arr .P (.app (.app (.con result) (.var 0)) (.var 1)) (.app (.app (.con result) (.var 1)) (.var 0)) .cnil, .cnil, []⟩
 
-/-- `Result.get_failure : forall e a. Result e a -> Option e` -/
+/-- `Result.get_failure : forall (linear e) (affine a). Result e a -> Option e` -/
 def Result.get_failure (result option : Nat) : Scheme :=
   ⟨2, [],
     .arr .P (.app (.app (.con result) (.var 0)) (.var 1)) (.app (.con option) (.var 0)) .cnil, .cnil, []⟩
@@ -715,65 +715,65 @@ def Result.lift_predicate (bool result : Nat) : Scheme :=
   ⟨2, [],
     .arr .P (.arr .P (.var 0) (.con bool) .cnil) (.arr .P (.arr .P (.var 0) (.var 1) .cnil) (.arr .P (.var 0) (.app (.app (.con result) (.var 1)) (.var 0)) .cnil) .cnil) .cnil, .cnil, []⟩
 
-/-- `Result.map_both : forall e e2 a a2. { onFailure : e -> e2; onSuccess : a -> a2 } -> Result e a -> Result e2 a2` -/
+/-- `Result.map_both : forall (linear e) (linear e2) (linear a) (linear a2). { onFailure : e -> e2; onSuccess : a -> a2 } -> Result e a -> Result e2 a2` -/
 def Result.map_both (rec_onFailure_onSuccess result : Nat) : Scheme :=
   ⟨4, [],
     .arr .P (.app (.app (.con rec_onFailure_onSuccess) (.arr .P (.var 0) (.var 1) .cnil)) (.arr .P (.var 2) (.var 3) .cnil)) (.arr .P (.app (.app (.con result) (.var 0)) (.var 2)) (.app (.app (.con result) (.var 1)) (.var 3)) .cnil) .cnil, .cnil, []⟩
 
-/-- `Result.match_ : forall e b a. { onFailure : e -> b; onSuccess : a -> b } -> Result e a -> b` -/
+/-- `Result.match_ : forall (linear e) (linear a) (linear b). { onFailure : e -> b; onSuccess : a -> b } -> Result e a -> b` -/
 def Result.match_ (rec_onFailure_onSuccess result : Nat) : Scheme :=
   ⟨3, [],
-    .arr .P (.app (.app (.con rec_onFailure_onSuccess) (.arr .P (.var 0) (.var 1) .cnil)) (.arr .P (.var 2) (.var 1) .cnil)) (.arr .P (.app (.app (.con result) (.var 0)) (.var 2)) (.var 1) .cnil) .cnil, .cnil, []⟩
+    .arr .P (.app (.app (.con rec_onFailure_onSuccess) (.arr .P (.var 0) (.var 2) .cnil)) (.arr .P (.var 1) (.var 2) .cnil)) (.arr .P (.app (.app (.con result) (.var 0)) (.var 1)) (.var 2) .cnil) .cnil, .cnil, []⟩
 
-/-- `Result.merge : forall a. Result a a -> a` -/
+/-- `Result.merge : forall (linear a). Result a a -> a` -/
 def Result.merge (result : Nat) : Scheme :=
   ⟨1, [],
     .arr .P (.app (.app (.con result) (.var 0)) (.var 0)) (.var 0) .cnil, .cnil, []⟩
 
-/-- `Result.or_else : forall e e2 a c. (e -> Result e2 a)^c -> Result e a -> Result e2 a` -/
+/-- `Result.or_else : forall c (linear e) (linear e2) (linear a). (e -> Result e2 a)^c -> Result e a -> Result e2 a` -/
 def Result.or_else (result : Nat) : Scheme :=
   ⟨4, [],
-    .arr .P (.arr .P (.var 0) (.app (.app (.con result) (.var 1)) (.var 2)) (.var 3)) (.arr .P (.app (.app (.con result) (.var 0)) (.var 2)) (.app (.app (.con result) (.var 1)) (.var 2)) .cnil) .cnil, .cnil, []⟩
+    .arr .P (.arr .P (.var 1) (.app (.app (.con result) (.var 2)) (.var 3)) (.var 0)) (.arr .P (.app (.app (.con result) (.var 1)) (.var 3)) (.app (.app (.con result) (.var 2)) (.var 3)) .cnil) .cnil, .cnil, []⟩
 
 /-- `Result.succeed_none : forall e a. Result e (Option a)` -/
 def Result.succeed_none (result option : Nat) : Scheme :=
   ⟨2, [],
     .app (.app (.con result) (.var 0)) (.app (.con option) (.var 1)), .cnil, []⟩
 
-/-- `Result.succeed_some : forall a e. a -> Result e (Option a)` -/
+/-- `Result.succeed_some : forall (linear e) (linear a). a -> Result e (Option a)` -/
 def Result.succeed_some (result option : Nat) : Scheme :=
   ⟨2, [],
-    .arr .P (.var 0) (.app (.app (.con result) (.var 1)) (.app (.con option) (.var 0))) .cnil, .cnil, []⟩
+    .arr .P (.var 1) (.app (.app (.con result) (.var 0)) (.app (.con option) (.var 1))) .cnil, .cnil, []⟩
 
-/-- `Result.transpose_option : forall e a. Option (Result e a) -> Result e (Option a)` -/
+/-- `Result.transpose_option : forall (linear e) (linear a). Option (Result e a) -> Result e (Option a)` -/
 def Result.transpose_option (option result : Nat) : Scheme :=
   ⟨2, [],
     .arr .P (.app (.con option) (.app (.app (.con result) (.var 0)) (.var 1))) (.app (.app (.con result) (.var 0)) (.app (.con option) (.var 1))) .cnil, .cnil, []⟩
 
-/-- `Result.transpose_map_option : forall a e b c. (a -> Result e b)^c -> Option a -> Result e (Option b)` -/
+/-- `Result.transpose_map_option : forall c (linear e) (linear a) (linear b). (a -> Result e b)^c -> Option a -> Result e (Option b)` -/
 def Result.transpose_map_option (result option : Nat) : Scheme :=
   ⟨4, [],
-    .arr .P (.arr .P (.var 0) (.app (.app (.con result) (.var 1)) (.var 2)) (.var 3)) (.arr .P (.app (.con option) (.var 0)) (.app (.app (.con result) (.var 1)) (.app (.con option) (.var 2))) .cnil) .cnil, .cnil, []⟩
+    .arr .P (.arr .P (.var 2) (.app (.app (.con result) (.var 1)) (.var 3)) (.var 0)) (.arr .P (.app (.con option) (.var 2)) (.app (.app (.con result) (.var 1)) (.app (.con option) (.var 3))) .cnil) .cnil, .cnil, []⟩
 
 /-- `List.map : forall a b c. (a -> b)^c -> List a -> List b` -/
 def List.map (list : Nat) : Scheme :=
   ⟨3, [],
     .arr .P (.arr .P (.var 0) (.var 1) (.var 2)) (.arr .P (.app (.con list) (.var 0)) (.app (.con list) (.var 1)) .cnil) .cnil, .cnil, []⟩
 
-/-- `List.map_effect : forall a r e b c. (a ->{r; e} b)^c -> List a ->{r; e} List b` -/
+/-- `List.map_effect : forall r e c (linear a) (linear b). (a ->{r; e} b)^c -> List a ->{r; e} List b` -/
 def List.map_effect (list : Nat) : Scheme :=
   ⟨5, [],
-    .arr .P (.arr (.R (.var 1) (.var 2)) (.var 0) (.var 3) (.var 4)) (.arr (.R (.run (.cun (.var 4) .cnil) (.var 1)) (.var 2)) (.app (.con list) (.var 0)) (.app (.con list) (.var 3)) .cnil) .cnil, .cnil, []⟩
+    .arr .P (.arr (.R (.var 0) (.var 1)) (.var 3) (.var 4) (.var 2)) (.arr (.R (.run (.cun (.var 2) .cnil) (.var 0)) (.var 1)) (.app (.con list) (.var 3)) (.app (.con list) (.var 4)) .cnil) .cnil, .cnil, []⟩
 
 /-- `List.map_indexed : forall a b c. (Int -> a -> b)^c -> List a -> List b` -/
 def List.map_indexed (int list : Nat) : Scheme :=
   ⟨3, [],
     .arr .P (.arr .P (.con int) (.arr .P (.var 0) (.var 1) .cnil) (.var 2)) (.arr .P (.app (.con list) (.var 0)) (.app (.con list) (.var 1)) .cnil) .cnil, .cnil, []⟩
 
-/-- `List.each_effect : forall a r e c. (a ->{r; e} Unit)^c -> List a ->{r; e} Unit` -/
+/-- `List.each_effect : forall r e c (linear a). (a ->{r; e} Unit)^c -> List a ->{r; e} Unit` -/
 def List.each_effect (unit list : Nat) : Scheme :=
   ⟨4, [],
-    .arr .P (.arr (.R (.var 1) (.var 2)) (.var 0) (.con unit) (.var 3)) (.arr (.R (.run (.cun (.var 3) .cnil) (.var 1)) (.var 2)) (.app (.con list) (.var 0)) (.con unit) .cnil) .cnil, .cnil, []⟩
+    .arr .P (.arr (.R (.var 0) (.var 1)) (.var 3) (.con unit) (.var 2)) (.arr (.R (.run (.cun (.var 2) .cnil) (.var 0)) (.var 1)) (.app (.con list) (.var 3)) (.con unit) .cnil) .cnil, .cnil, []⟩
 
 /-- `List.fold_left : forall b a c. (b -> a -> b)^c -> b -> (List a -> b)^c` -/
 def List.fold_left (list : Nat) : Scheme :=
@@ -785,10 +785,10 @@ def List.fold_right (list : Nat) : Scheme :=
   ⟨3, [],
     .arr .P (.arr .P (.var 0) (.arr .P (.var 1) (.var 1) .cnil) (.var 2)) (.arr .P (.var 1) (.arr .P (.app (.con list) (.var 0)) (.var 1) (.var 2)) .cnil) .cnil, .cnil, []⟩
 
-/-- `List.fold_effect : forall b a r e c. (b -> (a ->{r; e} b)^c)^c -> b -> (List a ->{r; e} b)^c` -/
+/-- `List.fold_effect : forall r e c (linear a) (linear b). (b -> (a ->{r; e} b)^c)^c -> b -> (List a ->{r; e} b)^c` -/
 def List.fold_effect (list : Nat) : Scheme :=
   ⟨6, [],
-    .arr .P (.arr .P (.var 0) (.arr (.R (.var 2) (.var 3)) (.var 1) (.var 0) (.var 4)) (.var 5)) (.arr .P (.var 0) (.arr (.R (.run (.cun (.cun (.var 4) (.var 5)) .cnil) (.var 2)) (.var 3)) (.app (.con list) (.var 1)) (.var 0) (.cun (.var 4) (.var 5))) .cnil) .cnil, .cnil, []⟩
+    .arr .P (.arr .P (.var 4) (.arr (.R (.var 0) (.var 1)) (.var 3) (.var 4) (.var 2)) (.var 5)) (.arr .P (.var 4) (.arr (.R (.run (.cun (.cun (.var 2) (.var 5)) .cnil) (.var 0)) (.var 1)) (.app (.con list) (.var 3)) (.var 4) (.cun (.var 2) (.var 5))) .cnil) .cnil, .cnil, []⟩
 
 /-- `List.filter : forall a c. (a -> Bool)^c -> List a -> List a` -/
 def List.filter (bool list : Nat) : Scheme :=
@@ -855,12 +855,12 @@ def List.minimum (ord list option : Nat) : Scheme :=
   ⟨1, [⟨ord, [.var 0]⟩],
     .arr .P (.app (.con list) (.var 0)) (.app (.con option) (.var 0)) .cnil, .cnil, []⟩
 
-/-- `List.length : forall a. List a -> Int` -/
+/-- `List.length : forall (affine a). List a -> Int` -/
 def List.length (list int : Nat) : Scheme :=
   ⟨1, [],
     .arr .P (.app (.con list) (.var 0)) (.con int) .cnil, .cnil, []⟩
 
-/-- `List.is_empty : forall a. List a -> Bool` -/
+/-- `List.is_empty : forall (affine a). List a -> Bool` -/
 def List.is_empty (list bool : Nat) : Scheme :=
   ⟨1, [],
     .arr .P (.app (.con list) (.var 0)) (.con bool) .cnil, .cnil, []⟩
@@ -885,7 +885,7 @@ def List.last (list option : Nat) : Scheme :=
   ⟨1, [],
     .arr .P (.app (.con list) (.var 0)) (.app (.con option) (.var 0)) .cnil, .cnil, []⟩
 
-/-- `List.singleton : forall a. a -> List a` -/
+/-- `List.singleton : forall (linear a). a -> List a` -/
 def List.singleton (list : Nat) : Scheme :=
   ⟨1, [],
     .arr .P (.var 0) (.app (.con list) (.var 0)) .cnil, .cnil, []⟩
@@ -900,10 +900,10 @@ def List.range (int list : Nat) : Scheme :=
   ⟨0, [],
     .arr .P (.con int) (.arr .P (.con int) (.app (.con list) (.con int)) .cnil) .cnil, .cnil, []⟩
 
-/-- `List.initialize : forall a c. Int -> (Int -> a)^c -> List a` -/
+/-- `List.initialize : forall c (linear a). Int -> (Int -> a)^c -> List a` -/
 def List.initialize (int list : Nat) : Scheme :=
   ⟨2, [],
-    .arr .P (.con int) (.arr .P (.arr .P (.con int) (.var 0) (.var 1)) (.app (.con list) (.var 0)) .cnil) .cnil, .cnil, []⟩
+    .arr .P (.con int) (.arr .P (.arr .P (.con int) (.var 1) (.var 0)) (.app (.con list) (.var 1)) .cnil) .cnil, .cnil, []⟩
 
 /-- `List.reverse : forall a. List a -> List a` -/
 def List.reverse (list : Nat) : Scheme :=

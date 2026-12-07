@@ -36,6 +36,7 @@ import Formal.Axioms.Memory
 import Formal.Axioms.Bytecode
 import Formal.Axioms.TypeIndex
 import Formal.HotSwap
+import Formal.Ownership
 
 /-!
 # The axioms of the main theorems
@@ -468,3 +469,51 @@ prints, and `#guard_msgs` turns the difference into an error.
 /-- info: 'Flick.TypeLiterals.divRem_law' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms Flick.TypeLiterals.divRem_law
+
+/-- info: 'Flick.Ownership.Step.preserves_wellFormed' depends on axioms: [propext] -/
+#guard_msgs in
+#print axioms Flick.Ownership.Step.preserves_wellFormed
+
+/-- info: 'Flick.Ownership.Steps.preserves_wellFormed' depends on axioms: [propext] -/
+#guard_msgs in
+#print axioms Flick.Ownership.Steps.preserves_wellFormed
+
+/-- info: 'Flick.Ownership.no_double_move_non_dup' depends on axioms: [propext] -/
+#guard_msgs in
+#print axioms Flick.Ownership.no_double_move_non_dup
+
+/-- info: 'Flick.Ownership.once_callable_blocks_reusable' depends on axioms: [propext] -/
+#guard_msgs in
+#print axioms Flick.Ownership.once_callable_blocks_reusable
+
+/-- info: 'Flick.Ownership.obligation_accounting_scope_exit' depends on axioms: [propext] -/
+#guard_msgs in
+#print axioms Flick.Ownership.obligation_accounting_scope_exit
+
+/-- info: 'Flick.Ownership.unconsumed_linear_fails_exit' depends on axioms: [propext] -/
+#guard_msgs in
+#print axioms Flick.Ownership.unconsumed_linear_fails_exit
+
+/-- info: 'Flick.Ownership.loan_blocks_move_and_discharge' does not depend on any axioms -/
+#guard_msgs in
+#print axioms Flick.Ownership.loan_blocks_move_and_discharge
+
+/-- info: 'Flick.Ownership.exclusive_loan_blocks_nested_borrow' depends on axioms: [propext] -/
+#guard_msgs in
+#print axioms Flick.Ownership.exclusive_loan_blocks_nested_borrow
+
+/-- info: 'Flick.Ownership.shared_loan_allows_nested_shared_blocks_exclusive' depends on axioms: [propext] -/
+#guard_msgs in
+#print axioms Flick.Ownership.shared_loan_allows_nested_shared_blocks_exclusive
+
+/-- info: 'Flick.Ownership.loan_confined_excludes_handle' depends on axioms: [propext] -/
+#guard_msgs in
+#print axioms Flick.Ownership.loan_confined_excludes_handle
+
+/-- info: 'Flick.Ownership.channel_handoff_atomic_no_competing_cleanup' depends on axioms: [propext] -/
+#guard_msgs in
+#print axioms Flick.Ownership.channel_handoff_atomic_no_competing_cleanup
+
+/-- info: 'Flick.Ownership.errdefer_blocks_competing_defer' depends on axioms: [propext] -/
+#guard_msgs in
+#print axioms Flick.Ownership.errdefer_blocks_competing_defer

@@ -250,6 +250,9 @@ impl Tr<'_> {
             ExprKind::Handle(h) => Term::Handler(Rc::new(self.handler(h))),
             // a lift does nothing in the model (§3.4); its correctness is G2
             ExprKind::Lift(x, _) => self.expr(x),
+            ExprKind::Label(name) if !name.is_empty() => {
+                Term::konst(Const::Label(name.as_str().into()))
+            }
             ExprKind::Label(_) => stuck("`Record.label`"),
             ExprKind::Each { .. } | ExprKind::Yield(_) => {
                 stuck("a `for` clause outside its `for` expression")

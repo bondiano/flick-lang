@@ -116,6 +116,7 @@ pub enum StorageOwner {
 pub enum Storage {
     Block(Name),
     Parameter(Name),
+    Borrow(Name),
     Alloc(StorageOwner, Rc<[(Name, StorageFieldMode)]>),
     Load(StorageOwner, Name),
     Store(StorageOwner, Name),
@@ -125,6 +126,10 @@ pub enum Storage {
 #[derive(Clone, Debug)]
 pub enum Const {
     Storage(Storage),
+    /// A record field label value `Record.Label l`.
+    Label(Name),
+    /// Compiler-solved row-field witness (`HasField`, `HasMutableField`, `HasAtomicField`).
+    RowField(StorageFieldMode),
     RefMake,
     RefGet,
     RefSet,
@@ -201,7 +206,8 @@ impl RegionOp {
 impl Const {
     pub fn arity(&self) -> usize {
         match self {
-            Const::Storage(Storage::Store(..))
+            Const::Label(_) | Const::RowField(_) => 0,
+            Const::Storage(Storage::Store(..) | Storage::Borrow(_))
             | Const::RefSet
             | Const::LayerMerge
             | Const::SeqFlatMapSync => 2,
@@ -230,7 +236,12 @@ impl Const {
     pub fn builds_value(&self) -> bool {
         matches!(
             self,
-            Const::LayerSucceed(_) | Const::LayerEffect(_) | Const::LayerMerge | Const::SeqThunk
+            Const::Label(_)
+                | Const::RowField(_)
+                | Const::LayerSucceed(_)
+                | Const::LayerEffect(_)
+                | Const::LayerMerge
+                | Const::SeqThunk
         )
     }
 }

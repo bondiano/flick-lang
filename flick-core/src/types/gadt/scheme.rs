@@ -254,17 +254,24 @@ impl Checker<'_> {
                     .fold(own.clone(), |acc, t| Type::pure_fun(t, acc));
                 quantify(&ctor_params, ty)
             } else if let Some(indexed) = variant.indexed {
-                let mut result_vars = Vec::new();
-                indexed.result.visit(&mut |t| {
-                    if let Type::Var(v) = t {
-                        result_vars.push(v.clone());
-                    }
-                });
+                // Only auto-relax binders that appear directly as top-level
+                // arguments of the indexed result (mirroring non-indexed type
+                // parameters). Variables nested inside refined index types
+                // (e.g. `Ty (a -> b)`) and existentials keep their declared
+                // ownership so matching preserves default `Dup`/`Discard`.
+                let (_, result_args) = indexed.result.spine();
+                let direct_result_vars: Vec<&str> = result_args
+                    .iter()
+                    .filter_map(|arg| match arg {
+                        Type::Var(v) => Some(v.as_str()),
+                        _ => None,
+                    })
+                    .collect();
                 let locals: Vec<Binder> = indexed
                     .locals
                     .iter()
                     .map(|b| {
-                        let ownership = if result_vars.contains(&b.name) {
+                        let ownership = if direct_result_vars.contains(&b.name.as_str()) {
                             Ownership::Linear
                         } else {
                             b.ownership

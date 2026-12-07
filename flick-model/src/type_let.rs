@@ -32,6 +32,7 @@ use crate::types::{Row, Stage, Type, Var};
 pub use admit::admits;
 pub use matching::Matched;
 pub(crate) use matching::is_neutral;
+pub(crate) use prims::text as symbol_text;
 pub(crate) use reduce::Reducer;
 pub use reduce::{DEPTH, STEPS};
 

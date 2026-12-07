@@ -115,7 +115,7 @@ stdlib/http/client # no native for `make` (flick:http/HttpClientRequest flickMak
 stdlib/http/derive # the row primitive `Lacks "forget" { profile : { headers : Unit; path : { name : String }; payload : Unit; query : Unit } ->{r; NotFound} { name : String } }`
 stdlib/http/drain_outcomes # the row primitive `Lacks "work" {}`
 stdlib/http/error_cases # the row primitive `Lacks "users" {}`
-stdlib/http/error_cases_opaque # `Record.label` has no λFlick form
+stdlib/http/error_cases_opaque # the model's (⊆) rejects `App.Main.register`
 stdlib/http/forms # no native for `post` (flick:http/HttpClientRequest post)
 stdlib/http/handlers # no native for `post` (flick:http/HttpClientRequest post)
 stdlib/http/headers # no native for `from_input` (flick:http/Headers fromInput)
@@ -146,15 +146,15 @@ stdlib/process/child_process # no native for `node_of` (flick:FileSystem flickNo
 stdlib/process/wait_large_output # no native for `make` (flick:ChildProcess flickMake)
 stdlib/reactivity/atom # no native for `layer_of` (flick:reactivity/Atom flickLayer)
 stdlib/rpc/auth # the row primitive `Lacks "me" {}`
-stdlib/rpc/local # `Record.label` has no λFlick form
+stdlib/rpc/local # the model's (⊆) rejects `App.Main.double`
 stdlib/rpc/middleware # the row primitive `Lacks "me" {}`
-stdlib/rpc/router # `Record.label` has no λFlick form
-stdlib/rpc/rpc # `Record.label` has no λFlick form
-stdlib/rpc/serializations # `Record.label` has no λFlick form
-stdlib/rpc/stdio # `Record.label` has no λFlick form
-stdlib/rpc/tcp # `Record.label` has no λFlick form
-stdlib/rpc/websocket # `Record.label` has no λFlick form
-stdlib/rpc/worker # `Record.label` has no λFlick form
+stdlib/rpc/router # the row primitive `Lacks "double" {}`
+stdlib/rpc/rpc # the model's (⊆) rejects `App.Main.get_user`
+stdlib/rpc/serializations # the model's (⊆) rejects `App.Main.double`
+stdlib/rpc/stdio # the model's (⊆) rejects `App.Main.double`
+stdlib/rpc/tcp # the model's (⊆) rejects `App.Main.double`
+stdlib/rpc/websocket # the model's (⊆) rejects `App.Main.double`
+stdlib/rpc/worker # the model's (⊆) rejects `App.Main.double`
 stdlib/seq # no native for `from_seq` (flick:Stream fromIterable)
 stdlib/server/auth # no native for `ran` (./auth.mjs ran)
 stdlib/server/origin # the row primitive `Lacks "greet" {}`

@@ -4,50 +4,42 @@ use std::rc::Rc;
 use std::slice;
 
 use flick_core::numeric::{Num, NumLang};
+use flick_ir::StorageFieldMode;
 
 use super::expr::{list, mono, option, prelude, runtime, scheme, seq, var};
 use super::generalize::{params, substitute};
 use super::{Check, Checker, error};
 use crate::syntax::{Const, Path, Prim, RegionOp, Term};
+use crate::translate::types::Types;
 use crate::types::{Caps, Kind, Row, Scheme, Stage, Type, Var};
 
 impl Checker<'_> {
+    fn row_field_const(&mut self, mode: StorageFieldMode) -> Check<Type> {
+        let class = match mode {
+            StorageFieldMode::Plain => "HasField",
+            StorageFieldMode::Mutable => "HasMutableField",
+            StorageFieldMode::Atomic => "HasAtomicField",
+            StorageFieldMode::Publication => {
+                return error("RowField", "publication slot has no row relation");
+            }
+        };
+        let (l, r, a) = (self.fresh(), self.fresh(), self.fresh());
+        let d = Type::Dict(Path::new("Record", class), Rc::from([l, r, a]));
+        self.row_fields.push((mode, d.clone()));
+        Ok(d)
+    }
+
     /// The constants of Γ₀ (§1.5) and the operators.
     pub(super) fn constant(&mut self, c: &Const) -> Check<Type> {
         let none = Row::none;
         let a = || var("a");
         let s = match c {
             Const::Storage(_) => return error("Storage", "missing operands"),
-            // with the capacity `c` of `regions.md` §1.5 inside the
-            // invariant argument of `Ref`
-            Const::RefMake => scheme(
-                &[("c", Kind::Captures), ("a", Kind::Type)],
-                Type::fun(
-                    bounded(a()),
-                    runtime(none(), none()),
-                    Type::Ref(Rc::new(bounded(a()))),
-                ),
-            ),
-            Const::RefGet => scheme(
-                &[("c", Kind::Captures), ("a", Kind::Type)],
-                Type::fun(
-                    captured(Type::Ref(Rc::new(a()))),
-                    runtime(none(), none()),
-                    bounded(a()),
-                ),
-            ),
-            Const::RefSet => scheme(
-                &[("c", Kind::Captures), ("a", Kind::Type)],
-                Type::fun(
-                    captured(Type::Ref(Rc::new(a()))),
-                    Stage::Pure,
-                    captured(Type::fun(
-                        bounded(a()),
-                        runtime(none(), none()),
-                        prelude("Unit"),
-                    )),
-                ),
-            ),
+            Const::Label(name) => {
+                return Ok(Type::app(Type::con("Record", "Label"), Types::symbol(name)));
+            }
+            Const::RowField(mode) => return self.row_field_const(*mode),
+            Const::RefMake | Const::RefGet | Const::RefSet => ref_constant(c),
             Const::Raise => {
                 let e = Row::var(Var::Named("e".into()));
                 scheme(
@@ -210,6 +202,44 @@ fn seq_constant(c: &Const) -> Scheme {
             )
         }
         _ => unreachable!("non-sequence constant passed to `seq_constant`"),
+    }
+}
+
+/// Ref primitives with the capacity `c` of `regions.md` §1.5 inside the
+/// invariant argument of `Ref`.
+fn ref_constant(c: &Const) -> Scheme {
+    let none = Row::none;
+    let a = || var("a");
+    match c {
+        Const::RefMake => scheme(
+            &[("c", Kind::Captures), ("a", Kind::Type)],
+            Type::fun(
+                bounded(a()),
+                runtime(none(), none()),
+                Type::Ref(Rc::new(bounded(a()))),
+            ),
+        ),
+        Const::RefGet => scheme(
+            &[("c", Kind::Captures), ("a", Kind::Type)],
+            Type::fun(
+                captured(Type::Ref(Rc::new(a()))),
+                runtime(none(), none()),
+                bounded(a()),
+            ),
+        ),
+        Const::RefSet => scheme(
+            &[("c", Kind::Captures), ("a", Kind::Type)],
+            Type::fun(
+                captured(Type::Ref(Rc::new(a()))),
+                Stage::Pure,
+                captured(Type::fun(
+                    bounded(a()),
+                    runtime(none(), none()),
+                    prelude("Unit"),
+                )),
+            ),
+        ),
+        _ => unreachable!("non-ref constant passed to `ref_constant`"),
     }
 }
 
