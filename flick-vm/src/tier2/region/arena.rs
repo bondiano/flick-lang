@@ -1,7 +1,7 @@
 //! 64 MiB linear-memory bump arena, watermark compaction, and survivor promotion
 //! Wasm helpers for Tier-2 pure regions.
 
-#![cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+#![cfg(feature = "wasm-region-emit")]
 
 use wasm_encoder::{BlockType, Function, Instruction, MemArg, ValType};
 
@@ -15,7 +15,8 @@ pub(crate) const GL_HOOK_FLAGS: u32 = 4;
 pub(crate) const GL_UNWIND_LOOP: u32 = 5;
 pub(crate) const GL_UNWIND_HAS_VAL: u32 = 6;
 pub(crate) const GL_UNWIND_VAL: u32 = 7;
-pub(crate) const GL_CACHE_BASE: u32 = 8;
+pub(crate) const GL_STACK_BUDGET: u32 = 8;
+pub(crate) const GL_CACHE_BASE: u32 = 9;
 
 pub(crate) const FN_ARENA_ALLOC: u32 = 4;
 pub(crate) const FN_PROMOTE_VAL: u32 = 5;

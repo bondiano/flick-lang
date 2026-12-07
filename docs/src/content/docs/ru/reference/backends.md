@@ -1,6 +1,6 @@
 ---
 title: "Бэкенды"
-source_hash: 74dfaa7bf42c43ee
+source_hash: 9ee18d2577cd5451
 ---
 
 Генерация кода в Flick выполняется через WebAssembly-компоненты, реализующие контракт `flick:backend@0.1.0`, а не через жёстко встроенный в CLI код таргетов. Команды `flick build`, `flick run`, `flick dev`, `flick test`, `flick pack` и `flick inspect` выбирают, проверяют и запускают компонент бэкенда проекта до записи или запуска любых артефактов.
@@ -204,7 +204,7 @@ world backend {
 | `flick/lua@0.1.0` | Внешний Lua-компонент ([`bondiano/flick-lua`](https://github.com/bondiano/flick-lua)) | Явное закрепление `[build.backend]` или `FLICK_BACKENDS_PATH` | `whole-program` | `lua/love`, `lua/wow-retail`, `lua/wow-forever`, собственный `[host]` |
 | Сторонний компонент (`[build.backend]`) | Внешний бэкенд | Wasmtime-хост CLI (только `inputs.read`, закреплённый SHA-256) | `per-module` и/или `whole-program` по `describe` | Любая пара `<backend>/<host>` из `describe` |
 | Нативный Rust `flick_backend::Backend` | Адаптер разработки и parity | Только внутрипроцессные тесты Rust (никогда не используется как скрытый откат в релизе) | Совпадает с контрактом компонента | Наборы разработки и проверки эквивалентности |
-| `flick-vm-wasm` | Среда выполнения ВМ для браузеров и Node.js | `wasm-bindgen` (`wasm32-unknown-unknown`) поверх `flick-vm` (`--no-default-features`) | Исполняет проверенные образы `.fvm` | Хосты браузера и Node.js с JS-колбэками |
+| `flick-vm-wasm` | Среда выполнения ВМ для браузеров и Node.js | `wasm-bindgen` (`wasm32-unknown-unknown`) поверх `flick-vm` (`--no-default-features --features record-shapes,wasm-region-emit`) | Исполняет проверенные образы `.fvm` на уровне 1 и в браузерных WebAssembly-регионах уровня 2 | Хосты браузера и Node.js с JS-колбэками |
 
 ## Репозиторий Lua-бэкенда (`bondiano/flick-lua`)
 
@@ -486,9 +486,10 @@ flick repl --target lua
 
 ## WebAssembly-среда выполнения ВМ (`flick-vm-wasm`)
 
-Крейт `flick-vm` собирается под `wasm32-unknown-unknown` (как с функциями по умолчанию, так и с `--no-default-features`) без системных зависимостей ОС (`tokio`, `hyper`, `wasmtime`, `libffi`, `rustix` и `mio`). Крейт `flick-vm-wasm` предоставляет интерфейс `wasm-bindgen` с типом `VmSession` для браузеров и Node.js:
+Крейт `flick-vm` собирается под `wasm32-unknown-unknown` (как с функциями по умолчанию, так и с `--no-default-features`) без системных зависимостей ОС и нативного кодогенератора (`tokio`, `hyper`, `wasmtime`, `wasmparser`, `libffi`, `rustix` и `mio`). Крейт `flick-vm-wasm` предоставляет интерфейс `wasm-bindgen` с типами `VmSession` и `ReplVmSession` для браузеров и Node.js:
 
 - **Образы в буферах байтов:** `load_image(bytes)` проверяет и связывает образы `.fvm` из буферов `Uint8Array`, а `save_image()` сохраняет живое состояние сессии обратно в `Uint8Array`.
+- **Браузерные WebAssembly-регионы уровня 2 (`wasm-region-emit`):** `flick-vm-wasm` генерирует те же модули базового WebAssembly для целочисленных циклов и чистых регионов через чистый Rust `wasm-encoder` (`default-features = false`) и синхронно инстанцирует их движком `WebAssembly.Module` + `WebAssembly.Instance` браузера или Node.js после преодоления ленивого порога компиляции (хост-импорты `"flick_vm"` маршрутизируются обратно в Rust через `RegionPrimBridge`). Регионы включены по умолчанию (`regions: true` в конфигурации сессии, переключаются через `set_regions_enabled(bool)`), поддерживают `region_stats()`, `active_region_handles()`, живую инвалидацию `swap_definitions_from_image(...)`, детерминированное освобождение JS-дескрипторов через `Drop` при горячей замене, выгрузке, сбросе и завершении сессии и прозрачный откат на байткод уровня 1 при провале гарда, ловушке, лимите арены 64 МиБ или глубокой рекурсии.
 - **Песочница и лимиты:** `VmSession` применяет те же наборы возможностей (`CapabilitySet`) и лимиты ресурсов (`fuel`, `heapBytes`, `wallTimeMs`, `maxStackDepth`), что и нативный `flick-vm`, причём `wallTimeMs` опирается на `performance.now()` в JS. По умолчанию сессия создаётся в недоверенном пресете (только чистые вычисления и консоль).
 - **JS-колбэки хоста:** встраивающий код передаёт необязательные колбэки через `set_host_callbacks`: `writeStdout`, `writeStderr`, `currentTimeMillis`, `currentTimeNanos`, `monotonicTimeNanos`, `randomNext`, `envVar`, `envVars` и ограниченный возможностями `fetch` (требует `"net"`).
 - **Однопоточное кооперативное пошаговое исполнение:** `start_eval(module, name, mainProtocol)` запускает вычисление, которое продвигается ограниченными квантами топлива через `step(fuel)` (возвращая `yielded`, `completed`, `limitExceeded` или `faulted`). Вызов `abandon()` чисто сворачивает открытые области видимости и исполняет финализаторы в порядке LIFO без утечки слотов кучи и без повреждения сессии для последующих вычислений.

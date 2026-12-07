@@ -1,12 +1,12 @@
 //! Call, closure, apply, global, self-tail-call, and loop lowering for Tier-2 regions.
 
-#![cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+#![cfg(feature = "wasm-region-emit")]
 
 use wasm_encoder::{BlockType, Instruction, ValType};
 
 use super::arena::{
-    FN_COMPACT_ARRAY, GL_ARENA_PTR, GL_BAILOUT_CODE, GL_UNWIND_HAS_VAL, GL_UNWIND_LOOP,
-    GL_UNWIND_VAL, mem0,
+    FN_COMPACT_ARRAY, GL_ARENA_PTR, GL_BAILOUT_CODE, GL_STACK_BUDGET, GL_UNWIND_HAS_VAL,
+    GL_UNWIND_LOOP, GL_UNWIND_VAL, mem0,
 };
 use super::emit::emit_fuel_tick;
 use super::emit_calls::FnEmitter;
@@ -15,6 +15,26 @@ use super::layout::{
     TAG_STATIC_CLOSURE, UNKNOWN_TABLE_IDX, val_initializing, val_static_closure, val_uninit,
 };
 
+fn emit_stack_enter(em: &mut FnEmitter<'_, '_>) {
+    em.f.instruction(&Instruction::GlobalGet(GL_STACK_BUDGET));
+    em.f.instruction(&Instruction::I32Const(1));
+    em.f.instruction(&Instruction::I32Sub);
+    em.f.instruction(&Instruction::GlobalSet(GL_STACK_BUDGET));
+    em.f.instruction(&Instruction::GlobalGet(GL_STACK_BUDGET));
+    em.f.instruction(&Instruction::I32Const(0));
+    em.f.instruction(&Instruction::I32LtS);
+    em.push_if(BlockType::Empty);
+    em.emit_bail(BAILOUT_GUARD);
+    em.pop_end();
+}
+
+fn emit_stack_leave(em: &mut FnEmitter<'_, '_>) {
+    em.f.instruction(&Instruction::GlobalGet(GL_STACK_BUDGET));
+    em.f.instruction(&Instruction::I32Const(1));
+    em.f.instruction(&Instruction::I32Add);
+    em.f.instruction(&Instruction::GlobalSet(GL_STACK_BUDGET));
+}
+
 pub(crate) fn emit_direct_call(
     em: &mut FnEmitter<'_, '_>,
     dst: usize,
@@ -22,6 +42,7 @@ pub(crate) fn emit_direct_call(
     args: &[usize],
 ) {
     emit_fuel_tick(&mut em.f);
+    emit_stack_enter(em);
     for &arg in args {
         let s = em.slot(arg);
         em.f.instruction(&Instruction::LocalGet(s));
@@ -30,6 +51,7 @@ pub(crate) fn emit_direct_call(
     em.f.instruction(&Instruction::Call(fn_idx));
     let d = em.slot(dst);
     em.f.instruction(&Instruction::LocalSet(d));
+    emit_stack_leave(em);
     em.emit_check_bail_or_unwind();
 }
 
@@ -244,21 +266,26 @@ pub(crate) fn emit_apply(
     em.emit_bail(BAILOUT_GUARD);
     em.pop_end();
 
-    em.f.instruction(&Instruction::LocalGet(em.s_i64_0));
-    em.f.instruction(&Instruction::LocalGet(aslot));
-    em.f.instruction(&Instruction::LocalGet(em.s_i32_0));
     if is_tail {
+        em.f.instruction(&Instruction::LocalGet(em.s_i64_0));
+        em.f.instruction(&Instruction::LocalGet(aslot));
+        em.f.instruction(&Instruction::LocalGet(em.s_i32_0));
         em.f.instruction(&Instruction::ReturnCallIndirect {
             type_index: em.ctx.apply_type_idx,
             table_index: 0,
         });
     } else {
+        emit_stack_enter(em);
+        em.f.instruction(&Instruction::LocalGet(em.s_i64_0));
+        em.f.instruction(&Instruction::LocalGet(aslot));
+        em.f.instruction(&Instruction::LocalGet(em.s_i32_0));
         em.f.instruction(&Instruction::CallIndirect {
             type_index: em.ctx.apply_type_idx,
             table_index: 0,
         });
         let d = em.slot(dst);
         em.f.instruction(&Instruction::LocalSet(d));
+        emit_stack_leave(em);
         em.emit_check_bail_or_unwind();
     }
 }
@@ -279,10 +306,12 @@ pub(crate) fn emit_global_load(em: &mut FnEmitter<'_, '_>, dst: usize, global_id
     em.push_if(BlockType::Empty);
     em.f.instruction(&Instruction::I64Const(val_initializing() as i64));
     em.f.instruction(&Instruction::GlobalSet(gl_slot));
+    emit_stack_enter(em);
     let init_code = em.ctx.bytecode.globals[global_idx];
     let init_fn = em.ctx.func_index_by_code[&init_code];
     em.f.instruction(&Instruction::Call(init_fn));
     em.f.instruction(&Instruction::LocalSet(em.s_i64_0));
+    emit_stack_leave(em);
     em.emit_check_bail_or_unwind();
     em.f.instruction(&Instruction::LocalGet(em.s_i64_0));
     em.f.instruction(&Instruction::GlobalSet(gl_slot));
@@ -313,12 +342,14 @@ pub(crate) fn emit_loop(
     em.push_loop(BlockType::Empty);
     emit_fuel_tick(&mut em.f);
 
+    emit_stack_enter(em);
     for &arg in args {
         let s = em.slot(arg);
         em.f.instruction(&Instruction::LocalGet(s));
     }
     em.f.instruction(&Instruction::Call(body_fn));
     em.f.instruction(&Instruction::Drop);
+    emit_stack_leave(em);
 
     em.f.instruction(&Instruction::GlobalGet(GL_BAILOUT_CODE));
     em.push_if(BlockType::Empty);

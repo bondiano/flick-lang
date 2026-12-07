@@ -1,7 +1,8 @@
 //! Verifies that `flick-vm` and `flick-vm-wasm` built for
 //! `wasm32-unknown-unknown` pull in zero OS-only or native-codegen runtime
-//! dependencies (`tokio`, `hyper`, `wasmtime`, `wasm-encoder`, `wasmparser`,
-//! `libffi`, `rustix`, `mio`).
+//! dependencies (`tokio`, `hyper`, `wasmtime`, `wasmparser`, `libffi`,
+//! `rustix`, `mio`). Pure-Rust `wasm-encoder` (`default-features = false`)
+//! is permitted on `wasm32` so browser Tier-2 regions emit core Wasm bytes.
 
 #![cfg(not(target_arch = "wasm32"))]
 
@@ -14,7 +15,6 @@ const FORBIDDEN_WASM_DEPS: &[&str] = &[
     "tokio",
     "hyper",
     "wasmtime",
-    "wasm-encoder",
     "wasmparser",
     "libffi",
     "rustix",

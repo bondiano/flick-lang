@@ -8,7 +8,7 @@ use flick_core::types::Type;
 
 use super::format::{extract_string, extract_value};
 use super::{EvalOutcome, VmSession};
-use crate::tier0::{ProgramOutcome, SessionStepStatus, step_session_eval};
+use crate::tier0::{ProgramOutcome, SessionStepStatus};
 
 /// Result of advancing a cooperative REPL phrase or `let!` evaluation by one
 /// bounded fuel slice.
@@ -97,15 +97,8 @@ impl VmSession {
         let rollback_module = self
             .active_eval
             .as_ref()
-            .and_then(|s| s.rollback_module.clone());
-        match step_session_eval(
-            &mut self.heap,
-            self.program.program(),
-            &mut self.persistent,
-            &mut self.active_eval,
-            fuel,
-            self.host_callbacks.as_deref_mut(),
-        ) {
+            .and_then(|s| s.rollback_module().map(str::to_owned));
+        match self.step_active_eval(fuel) {
             SessionStepStatus::Yielded { fuel_used } => ReplStepOutcome::Yielded { fuel_used },
             SessionStepStatus::Finished(report) => {
                 let mut stdout = report.stdout;
@@ -230,14 +223,7 @@ impl VmSession {
         binders: &[Name],
         limits: &PrintLimits,
     ) -> ReplStepOutcome {
-        match step_session_eval(
-            &mut self.heap,
-            self.program.program(),
-            &mut self.persistent,
-            &mut self.active_eval,
-            fuel,
-            self.host_callbacks.as_deref_mut(),
-        ) {
+        match self.step_active_eval(fuel) {
             SessionStepStatus::Yielded { fuel_used } => ReplStepOutcome::Yielded { fuel_used },
             SessionStepStatus::Finished(report) => {
                 let mut stdout = report.stdout;

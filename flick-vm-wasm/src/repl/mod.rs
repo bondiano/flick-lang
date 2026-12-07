@@ -21,7 +21,7 @@ use std::sync::Arc;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 use flick_vm::sandbox::WallClock;
 use flick_vm::sandbox::{Capability, SandboxConfig, verify_image_bytes};
-use flick_vm::session::VmSession as InnerSession;
+use flick_vm::session::{ExecutionTier, VmSession as InnerSession};
 #[cfg(any(target_arch = "wasm32", test))]
 use flick_vm::stdlib::HostCallbacks;
 use flick_vm::tier0::HostMode;
@@ -31,10 +31,12 @@ use serde_json::json;
 use wasm_bindgen::prelude::*;
 
 use crate::config::{
-    encode_fetch_response, encode_load_report, encode_unload_report, parse_fetch_request,
+    encode_fetch_response, encode_load_report, encode_region_stats, encode_unload_report,
+    parse_fetch_request,
 };
 #[cfg(target_arch = "wasm32")]
 use crate::host::JsHostCallbacks;
+use crate::regions::ensure_browser_region_backend;
 
 use config::parse_repl_config;
 use debug::WebDebugger;
@@ -47,6 +49,8 @@ pub struct ReplVmSession {
     host_mode: HostMode,
     sandbox: SandboxConfig,
     program_args: Vec<String>,
+    regions: bool,
+    force_region_guard_fail: bool,
     active: Option<ActiveReplEval>,
     debugger: WebDebugger,
     last_save: SaveSummary,
@@ -60,15 +64,24 @@ impl ReplVmSession {
     #[wasm_bindgen(constructor)]
     #[allow(clippy::needless_pass_by_value)]
     pub fn new(config_json: Option<String>) -> Result<Self, JsValue> {
+        ensure_browser_region_backend();
         let resolved =
             parse_repl_config(config_json.as_deref()).map_err(|err| JsValue::from_str(&err))?;
         let mut inner = InnerSession::with_sandbox(resolved.host_mode, resolved.sandbox.clone());
         inner.set_program_args(resolved.program_args.clone());
+        inner.set_tier(if resolved.regions {
+            ExecutionTier::Tier2
+        } else {
+            ExecutionTier::Tier1
+        });
+        inner.set_force_region_guard_fail(resolved.force_region_guard_fail);
         Ok(Self {
             inner,
             host_mode: resolved.host_mode,
             sandbox: resolved.sandbox,
             program_args: resolved.program_args,
+            regions: resolved.regions,
+            force_region_guard_fail: resolved.force_region_guard_fail,
             active: None,
             debugger: WebDebugger::default(),
             last_save: SaveSummary::default(),
@@ -77,16 +90,54 @@ impl ReplVmSession {
         })
     }
 
-    /// Replaces the sandbox limits, capabilities, and program args.
+    /// Replaces the sandbox limits, capabilities, region toggle, and program args.
     pub fn set_config(&mut self, config_json: &str) -> Result<(), JsValue> {
         let resolved =
             parse_repl_config(Some(config_json)).map_err(|err| JsValue::from_str(&err))?;
         self.host_mode = resolved.host_mode;
         self.sandbox = resolved.sandbox.clone();
         self.program_args.clone_from(&resolved.program_args);
+        self.regions = resolved.regions;
+        self.force_region_guard_fail = resolved.force_region_guard_fail;
         self.inner.set_sandbox(resolved.sandbox);
         self.inner.set_program_args(resolved.program_args);
+        self.inner.set_tier(if resolved.regions {
+            ExecutionTier::Tier2
+        } else {
+            ExecutionTier::Tier1
+        });
+        self.inner
+            .set_force_region_guard_fail(resolved.force_region_guard_fail);
         Ok(())
+    }
+
+    /// Enables or disables browser WebAssembly Tier-2 regions (`Tier2` vs `Tier1`).
+    pub fn set_regions_enabled(&mut self, enabled: bool) {
+        self.regions = enabled;
+        self.inner.set_tier(if enabled {
+            ExecutionTier::Tier2
+        } else {
+            ExecutionTier::Tier1
+        });
+    }
+
+    /// Returns whether browser WebAssembly Tier-2 regions are enabled on this REPL session.
+    #[must_use]
+    pub fn regions_enabled(&self) -> bool {
+        self.regions
+    }
+
+    /// Test hook: forces Wasm guard bailouts in Tier-2 pure regions.
+    pub fn set_force_region_guard_fail(&mut self, enabled: bool) {
+        self.force_region_guard_fail = enabled;
+        self.inner.set_force_region_guard_fail(enabled);
+    }
+
+    /// Returns JSON counters, cache size, invalidations, and live handle counts
+    /// for browser WebAssembly Tier-2 regions.
+    #[must_use]
+    pub fn region_stats(&self) -> String {
+        encode_region_stats(&self.inner).to_string()
     }
 
     /// Enables or disables the gated browser `fetch` (`Capability::Net`) capability.
@@ -227,6 +278,12 @@ impl ReplVmSession {
     pub(super) fn fresh_inner(&self) -> InnerSession {
         let mut fresh = InnerSession::with_sandbox(self.host_mode, self.sandbox.clone());
         fresh.set_program_args(self.program_args.clone());
+        fresh.set_tier(if self.regions {
+            ExecutionTier::Tier2
+        } else {
+            ExecutionTier::Tier1
+        });
+        fresh.set_force_region_guard_fail(self.force_region_guard_fail);
         #[cfg(target_arch = "wasm32")]
         if let Some(host) = self.host_js.as_ref() {
             let boxed =
@@ -286,11 +343,19 @@ impl ReplVmSession {
         let resolved = parse_repl_config(config_json)?;
         let mut inner = InnerSession::with_sandbox(resolved.host_mode, resolved.sandbox.clone());
         inner.set_program_args(resolved.program_args.clone());
+        inner.set_tier(if resolved.regions {
+            ExecutionTier::Tier2
+        } else {
+            ExecutionTier::Tier1
+        });
+        inner.set_force_region_guard_fail(resolved.force_region_guard_fail);
         Ok(Self {
             inner,
             host_mode: resolved.host_mode,
             sandbox: resolved.sandbox,
             program_args: resolved.program_args,
+            regions: resolved.regions,
+            force_region_guard_fail: resolved.force_region_guard_fail,
             active: None,
             debugger: WebDebugger::default(),
             last_save: SaveSummary::default(),

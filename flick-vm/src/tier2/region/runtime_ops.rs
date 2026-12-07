@@ -1,7 +1,7 @@
 //! Linear-memory `"flick_vm"` host context (`ArenaCtx`) and binary operators.
 //! Operates strictly on Wasm linear memory via `__arena_alloc`, never touching `tier0::Heap`.
 
-#![cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+#![cfg(feature = "wasm-region-emit")]
 
 use std::cmp::Ordering;
 use std::str;
@@ -11,7 +11,6 @@ use flick_core::numeric::{
     Arith, Num, int_arith, int8_arith, int16_arith, int64_arith, uint8_arith, uint16_arith,
     uint32_arith, uint64_arith,
 };
-use wasmtime::{Caller, Global, Memory, TypedFunc};
 
 use super::layout::{
     BAILOUT_ARENA_LIMIT, BAILOUT_GUARD, BAILOUT_TRAP, OBJ_BOXED_AGG, OBJ_BOXED_F64,
@@ -21,49 +20,31 @@ use super::layout::{
     nominal_inner_tag, nominal_tag_id, val_bool, val_int, val_payload32, val_ptr, val_small_num,
     val_tag,
 };
-use super::runtime::HostState;
 use super::runtime_cmp::{values_equal, values_order, values_same};
+use crate::tier2::backend::ArenaHost;
+use crate::tier2::hooks::RegionBailoutKind;
 
-pub(crate) struct ArenaCtx<'a, 'b> {
-    pub(crate) caller: &'a mut Caller<'b, HostState>,
-    pub(crate) mem: Memory,
-    pub(crate) alloc: TypedFunc<i32, i32>,
-    pub(crate) g_bailout: Global,
-    pub(crate) g_fuel: Global,
+pub(crate) struct ArenaCtx<'a> {
+    pub(crate) host: &'a mut dyn ArenaHost,
 }
 
-impl<'a, 'b> ArenaCtx<'a, 'b> {
-    pub(crate) fn new(caller: &'a mut Caller<'b, HostState>) -> Option<Self> {
-        let d = caller.data();
-        let mem = d.mem?;
-        let alloc = d.alloc_fn.clone()?;
-        let g_bailout = d.g_bailout?;
-        let g_fuel = d.g_fuel?;
-        Some(Self {
-            caller,
-            mem,
-            alloc,
-            g_bailout,
-            g_fuel,
-        })
+impl<'a> ArenaCtx<'a> {
+    pub(crate) fn new(host: &'a mut dyn ArenaHost) -> Self {
+        Self { host }
     }
 
     pub(crate) fn tables(&self) -> &RegionTables {
-        &self.caller.data().tables
+        &self.host.host_data().tables
     }
 
     pub(crate) fn bail(&mut self, code: i32) {
-        if matches!(self.g_bailout.get(&mut *self.caller), wasmtime::Val::I32(0)) {
-            let _ = self
-                .g_bailout
-                .set(&mut *self.caller, wasmtime::Val::I32(code));
+        if self.host.bailout_code() == 0 {
+            self.host.set_bailout(code);
         }
     }
 
     pub(crate) fn charge_fuel(&mut self, cost: u64) -> bool {
-        let wasmtime::Val::I64(cur) = self.g_fuel.get(&mut *self.caller) else {
-            return false;
-        };
+        let cur = self.host.fuel();
         if cur == i64::MAX {
             return true;
         }
@@ -72,52 +53,46 @@ impl<'a, 'b> ArenaCtx<'a, 'b> {
             self.bail(BAILOUT_GUARD);
             return false;
         }
-        let _ = self
-            .g_fuel
-            .set(&mut *self.caller, wasmtime::Val::I64(cur - cost_i64));
+        self.host.set_fuel(cur - cost_i64);
         true
     }
 
     pub(crate) fn alloc_bytes(&mut self, size: i32) -> Option<u32> {
-        let Ok(ptr) = self.alloc.call(&mut *self.caller, size) else {
-            self.bail(BAILOUT_TRAP);
-            return None;
-        };
-        if ptr <= 0 {
-            self.bail(BAILOUT_ARENA_LIMIT);
-            return None;
+        match self.host.alloc(size) {
+            Ok(ptr) => Some(ptr),
+            Err(RegionBailoutKind::ArenaLimit) => {
+                self.bail(BAILOUT_ARENA_LIMIT);
+                None
+            }
+            Err(_) => {
+                self.bail(BAILOUT_TRAP);
+                None
+            }
         }
-        Some(ptr as u32)
-    }
-
-    pub(crate) fn data(&self) -> &[u8] {
-        self.mem.data(&*self.caller)
-    }
-
-    pub(crate) fn data_mut(&mut self) -> &mut [u8] {
-        self.mem.data_mut(&mut *self.caller)
     }
 
     pub(crate) fn read_u32(&self, off: u32) -> Option<u32> {
-        let start = off as usize;
-        let bytes: [u8; 4] = self.data().get(start..start + 4)?.try_into().ok()?;
-        Some(u32::from_le_bytes(bytes))
+        self.host.read_u32(off)
     }
 
     pub(crate) fn read_u64(&self, off: u32) -> Option<u64> {
-        let start = off as usize;
-        let bytes: [u8; 8] = self.data().get(start..start + 8)?.try_into().ok()?;
-        Some(u64::from_le_bytes(bytes))
+        self.host.read_u64(off)
+    }
+
+    pub(crate) fn read_bytes(&self, off: u32, len: usize) -> Option<Vec<u8>> {
+        self.host.read_bytes(off, len)
     }
 
     pub(crate) fn write_u32(&mut self, off: u32, v: u32) {
-        let start = off as usize;
-        self.data_mut()[start..start + 4].copy_from_slice(&v.to_le_bytes());
+        self.host.write_u32(off, v);
     }
 
     pub(crate) fn write_u64(&mut self, off: u32, v: u64) {
-        let start = off as usize;
-        self.data_mut()[start..start + 8].copy_from_slice(&v.to_le_bytes());
+        self.host.write_u64(off, v);
+    }
+
+    pub(crate) fn write_bytes(&mut self, off: u32, bytes: &[u8]) {
+        self.host.write_bytes(off, bytes);
     }
 
     pub(crate) fn alloc_string(&mut self, s: &str) -> Option<u64> {
@@ -126,8 +101,7 @@ impl<'a, 'b> ArenaCtx<'a, 'b> {
         let ptr = self.alloc_bytes(size)?;
         self.write_u32(ptr, OBJ_STRING);
         self.write_u32(ptr + 4, u32::try_from(bytes.len()).ok()?);
-        let start = (ptr + 8) as usize;
-        self.data_mut()[start..start + bytes.len()].copy_from_slice(bytes);
+        self.write_bytes(ptr + 8, bytes);
         Some(val_ptr(ptr))
     }
 
@@ -139,11 +113,11 @@ impl<'a, 'b> ArenaCtx<'a, 'b> {
         let ptr = self.alloc_bytes(size)?;
         self.write_u32(ptr, OBJ_UTF16);
         self.write_u32(ptr + 4, u32::try_from(units.len()).ok()?);
-        let start = (ptr + 8) as usize;
-        let dst = &mut self.data_mut()[start..start + units.len() * 2];
-        for (i, &u) in units.iter().enumerate() {
-            dst[i * 2..i * 2 + 2].copy_from_slice(&u.to_le_bytes());
+        let mut buf = Vec::with_capacity(units.len() * 2);
+        for &u in units {
+            buf.extend_from_slice(&u.to_le_bytes());
         }
+        self.write_bytes(ptr + 8, &buf);
         Some(val_ptr(ptr))
     }
 
@@ -207,15 +181,14 @@ impl<'a, 'b> ArenaCtx<'a, 'b> {
         let ptr = val_payload32(val);
         let hdr = self.read_u32(ptr)? & OBJ_KIND_MASK;
         let len = self.read_u32(ptr + 4)? as usize;
-        let start = (ptr + 8) as usize;
         match hdr {
             OBJ_STRING => {
-                let bytes = self.data().get(start..start + len)?;
-                let s = str::from_utf8(bytes).ok()?;
+                let bytes = self.read_bytes(ptr + 8, len)?;
+                let s = str::from_utf8(&bytes).ok()?;
                 Some(s.encode_utf16().collect())
             }
             OBJ_UTF16 => {
-                let raw = self.data().get(start..start + len * 2)?;
+                let raw = self.read_bytes(ptr + 8, len * 2)?;
                 let mut units = Vec::with_capacity(len);
                 for i in 0..len {
                     units.push(u16::from_le_bytes([raw[i * 2], raw[i * 2 + 1]]));
@@ -260,8 +233,8 @@ impl<'a, 'b> ArenaCtx<'a, 'b> {
             return Some(s.as_str());
         }
         let base = self.tables().tags.len();
-        self.caller
-            .data()
+        self.host
+            .host_data()
             .extra_tags
             .get(idx - base)
             .map(String::as_str)
@@ -273,8 +246,8 @@ impl<'a, 'b> ArenaCtx<'a, 'b> {
             return Some(s.as_str());
         }
         let base = self.tables().record_fields.len();
-        self.caller
-            .data()
+        self.host
+            .host_data()
             .extra_record_fields
             .get(idx - base)
             .map(String::as_str)
@@ -317,17 +290,21 @@ impl<'a, 'b> ArenaCtx<'a, 'b> {
 }
 
 pub(crate) fn handle_prim_binary(
-    caller: &mut Caller<'_, HostState>,
+    host: &mut dyn ArenaHost,
     op_idx: i32,
     left: u64,
     right: u64,
 ) -> u64 {
-    let Some(op) = caller.data().tables.bin_ops.get(op_idx as usize).copied() else {
+    let Some(op) = host
+        .host_data()
+        .tables
+        .bin_ops
+        .get(op_idx as usize)
+        .copied()
+    else {
         return 0;
     };
-    let Some(mut ctx) = ArenaCtx::new(caller) else {
-        return 0;
-    };
+    let mut ctx = ArenaCtx::new(host);
     if let Some(v) = exec_binary(&mut ctx, op, left, right) {
         v
     } else {
@@ -340,7 +317,7 @@ pub(crate) fn handle_prim_binary(
     clippy::float_cmp,
     reason = "exact +-1.0 check matches JS Math.pow edge-case semantics"
 )]
-fn exec_binary(ctx: &mut ArenaCtx<'_, '_>, op: BinOp, left: u64, right: u64) -> Option<u64> {
+fn exec_binary(ctx: &mut ArenaCtx<'_>, op: BinOp, left: u64, right: u64) -> Option<u64> {
     match op {
         BinOp::Concat => {
             let mut units = ctx.read_utf16(left)?;
@@ -426,7 +403,7 @@ fn exec_binary(ctx: &mut ArenaCtx<'_, '_>, op: BinOp, left: u64, right: u64) -> 
     reason = "exact +-1.0 check matches JS Math.pow edge-case semantics"
 )]
 fn exec_fixed_width_arith(
-    ctx: &mut ArenaCtx<'_, '_>,
+    ctx: &mut ArenaCtx<'_>,
     arith: Arith,
     num: Num,
     left: u64,
@@ -526,7 +503,7 @@ pub(crate) fn small_bits(v: u64, sub: u32) -> Option<u32> {
     }
 }
 
-fn read_word_obj(ctx: &ArenaCtx<'_, '_>, v: u64, expected_kind: u32) -> Option<u64> {
+fn read_word_obj(ctx: &ArenaCtx<'_>, v: u64, expected_kind: u32) -> Option<u64> {
     if !is_tagged(v) || val_tag(v) != TAG_PTR {
         return None;
     }

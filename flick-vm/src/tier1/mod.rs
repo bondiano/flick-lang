@@ -72,7 +72,7 @@ mod machine_scopes;
 pub(crate) mod machine_state;
 mod machine_step_control;
 mod machine_tier2;
-#[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+#[cfg(feature = "wasm-region-emit")]
 mod machine_tier2_region;
 mod machine_try_fuse;
 mod machine_unwind;
@@ -105,6 +105,8 @@ mod prepare_ops_handlers;
 pub(crate) mod profile;
 mod run_stats;
 pub(crate) mod session;
+pub(crate) mod session_step;
+mod session_step_loop;
 pub(crate) mod stepper;
 mod stepper_debug;
 mod stepper_loop;
@@ -601,7 +603,6 @@ fn execute_prepared_inner(
 pub(crate) use machine_sandbox::execute_prepared_sandboxed_tier2;
 pub(crate) use machine_sandbox_measured::execute_prepared_sandboxed_tier2_measured;
 pub(crate) use machine_tier2::execute_prepared_tier2_with_hooks;
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) use session::execute_session_prepared_tier2;
 pub(crate) use test_runner::{
     execute_prepared_tests_tier2, execute_prepared_tests_with_options_tier2,

@@ -163,6 +163,12 @@ impl WallDeadline {
     pub fn is_expired(&self) -> bool {
         self.clock.now_ms() >= self.deadline_ms
     }
+
+    /// Returns milliseconds remaining until the deadline (`0` once expired).
+    #[must_use]
+    pub fn remaining_ms(&self) -> u64 {
+        self.deadline_ms.saturating_sub(self.clock.now_ms())
+    }
 }
 
 /// Resource limits enforced on a sandboxed VM execution or session.

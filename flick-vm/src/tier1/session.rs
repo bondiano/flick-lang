@@ -7,6 +7,7 @@ use std::mem;
 use flick_core::ir::memory::{self, CodeId, HostPrimitive, Intrinsic, Name, Program};
 
 use crate::sandbox::verify_bytecode;
+use crate::stdlib::HostCallbacks;
 use crate::tier0::{
     DictLabelId, Error, ExecutionReport, Heap, HostMode, ProgramOutcome, SessionPersistentState,
     Value,
@@ -17,11 +18,8 @@ use super::machine_tier2::Tier2Runtime;
 use super::opcode::{PrepareError, PrepareOpts, Prepared, PreparedOp};
 use super::prepare::{Interner, Lowering, Slots, apply_prepare_opts};
 use crate::tier2::ExecutionCounters;
-#[cfg(not(target_arch = "wasm32"))]
 use crate::tier2::native::CompiledLoopTable;
-#[cfg(not(target_arch = "wasm32"))]
 use crate::tier2::region::CompiledRegionModule;
-#[cfg(not(target_arch = "wasm32"))]
 use crate::tier2::{BailoutHook, RegionBailoutHook};
 
 fn make_prepared_ops(ops: Vec<(String, String)>) -> Vec<PreparedOp> {
@@ -306,8 +304,8 @@ pub(super) fn save_persistent_from_machine(
 /// Executes a verified tier-1 [`Prepared`] image against persistent session
 /// globals, cells, and lazies, with optional unary `arguments`.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn execute_session_prepared(
-    heap: &mut Heap,
+pub(crate) fn execute_session_prepared<'h>(
+    heap: &'h mut Heap,
     image: &Prepared,
     execution: usize,
     persistent: &mut SessionPersistentState,
@@ -315,19 +313,28 @@ pub(crate) fn execute_session_prepared(
     arguments: Vec<Value>,
     fuel: u64,
     host_mode: HostMode,
+    host_callbacks: Option<&'h mut (dyn HostCallbacks + 'static)>,
 ) -> ExecutionReport {
     execute_session_prepared_inner(
-        heap, image, None, execution, persistent, entry, arguments, fuel, host_mode,
+        heap,
+        image,
+        None,
+        execution,
+        persistent,
+        entry,
+        arguments,
+        fuel,
+        host_mode,
+        host_callbacks,
     )
     .0
 }
 
 /// Executes a verified tier-2 session image (compiled loops + pure regions)
 /// against persistent session state and returns deterministic execution counters.
-#[cfg(not(target_arch = "wasm32"))]
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn execute_session_prepared_tier2(
-    heap: &mut Heap,
+pub(crate) fn execute_session_prepared_tier2<'h>(
+    heap: &'h mut Heap,
     image: &Prepared,
     loops: &CompiledLoopTable,
     regions: &CompiledRegionModule,
@@ -337,28 +344,27 @@ pub(crate) fn execute_session_prepared_tier2(
     arguments: Vec<Value>,
     fuel: u64,
     host_mode: HostMode,
+    host_callbacks: Option<&'h mut (dyn HostCallbacks + 'static)>,
+    hook: BailoutHook,
+    region_hook: RegionBailoutHook,
 ) -> (ExecutionReport, ExecutionCounters) {
     execute_session_prepared_inner(
         heap,
         image,
-        Some(Tier2Runtime::new(
-            loops,
-            regions,
-            BailoutHook::None,
-            RegionBailoutHook::None,
-        )),
+        Some(Tier2Runtime::new(loops, regions, hook, region_hook)),
         execution,
         persistent,
         entry,
         arguments,
         fuel,
         host_mode,
+        host_callbacks,
     )
 }
 
 #[allow(clippy::too_many_arguments)]
-fn execute_session_prepared_inner<'p>(
-    heap: &mut Heap,
+fn execute_session_prepared_inner<'p, 'h>(
+    heap: &'h mut Heap,
     image: &'p Prepared,
     tier2: Option<Tier2Runtime<'p>>,
     execution: usize,
@@ -367,6 +373,7 @@ fn execute_session_prepared_inner<'p>(
     arguments: Vec<Value>,
     fuel: u64,
     host_mode: HostMode,
+    host_callbacks: Option<&'h mut (dyn HostCallbacks + 'static)>,
 ) -> (ExecutionReport, ExecutionCounters) {
     if let Err(err) = verify_bytecode(image) {
         let _ = heap.drop_values(arguments);
@@ -413,6 +420,7 @@ fn execute_session_prepared_inner<'p>(
     }
     let mut machine = Machine::new(heap, image, arguments, fuel, host_mode, Vec::new(), false);
     machine.execution = execution;
+    machine.host_callbacks = host_callbacks;
     machine.tier2 = tier2;
     load_persistent_into_machine(&mut machine, persistent);
     let result = machine

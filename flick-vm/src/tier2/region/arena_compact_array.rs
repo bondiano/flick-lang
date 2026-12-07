@@ -1,6 +1,6 @@
 //! Scratch-array compaction Wasm helper (`$compact_array`) for Tier-2 regions.
 
-#![cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+#![cfg(feature = "wasm-region-emit")]
 
 use wasm_encoder::{BlockType, Function, Instruction, ValType};
 

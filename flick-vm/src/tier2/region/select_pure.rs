@@ -1,7 +1,7 @@
 //! Pure instruction classification, entry-worthiness, and transitive dependency
 //! helpers for Tier-2 regions, split from `select.rs` to stay under 20 KB.
 
-#![cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+#![cfg(feature = "wasm-region-emit")]
 
 use std::collections::{BTreeMap, BTreeSet};
 

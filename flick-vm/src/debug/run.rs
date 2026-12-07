@@ -148,7 +148,7 @@ impl DebugRun {
     // shortcut: every region bails out while any breakpoint is set, not only
     // a region whose code has one; compute the codes each region reaches when
     // debugging native code needs its speed.
-    #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+    #[cfg(feature = "wasm-region-emit")]
     pub(crate) fn blocks_native(&self) -> bool {
         self.mode != StepMode::Continue || !self.breakpoints.is_empty()
     }

@@ -11,21 +11,25 @@
 //! mismatch, active scheduler state, or fuel boundary bails out cleanly without
 //! leaking region state and replays on tier 1 with the original unmodified inputs.
 
+#[cfg(feature = "wasm-region-emit")]
+pub mod backend;
 mod hooks;
 mod measured;
 pub(crate) mod native;
-#[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+#[cfg(feature = "wasm-region-emit")]
 pub(crate) mod period;
-#[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+#[cfg(feature = "wasm-region-emit")]
 pub(crate) mod plan;
 #[cfg(feature = "vm-plugins")]
 mod plugins;
-#[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+#[cfg(feature = "wasm-region-emit")]
 pub(crate) mod ref_globals;
 pub mod region;
 mod tests_runner;
-#[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+#[cfg(feature = "wasm-region-emit")]
 mod wasm;
+#[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+mod wasmtime_backend;
 
 use std::collections::BTreeSet;
 use std::slice;
@@ -34,10 +38,10 @@ use std::sync::Arc;
 use flick_core::ir::memory::{Name, Program};
 
 use crate::sandbox::{SandboxConfig, SandboxError, check_program_capabilities, verify_bytecode};
-use crate::stdlib::ConsoleSink;
-#[cfg(not(target_arch = "wasm32"))]
-use crate::tier0::SessionPersistentState;
-use crate::tier0::{Error, Executed, ExecutionReport, Heap, HostMode, ProgramOutcome, Value};
+use crate::stdlib::{ConsoleSink, HostCallbacks};
+use crate::tier0::{
+    Error, Executed, ExecutionReport, Heap, HostMode, ProgramOutcome, SessionPersistentState, Value,
+};
 use crate::tier1::{self, PrepareError, Prepared as Tier1Prepared, PreparedStats};
 
 pub use hooks::{
@@ -60,11 +64,25 @@ pub const fn is_native_regions_enabled() -> bool {
     cfg!(all(feature = "native-regions", not(target_arch = "wasm32")))
 }
 
+/// Whether a Tier-2 WebAssembly instantiation backend (native Wasmtime or a
+/// registered browser backend) is active in this build.
+#[must_use]
+pub fn is_region_execution_available() -> bool {
+    #[cfg(feature = "wasm-region-emit")]
+    {
+        backend::active_region_backend().is_some()
+    }
+    #[cfg(not(feature = "wasm-region-emit"))]
+    {
+        false
+    }
+}
+
 /// A verified tier-1 bytecode image paired with its once-compiled tier-2 native
 /// loops and pure regions.
 #[derive(Debug, Clone)]
 pub struct Prepared {
-    pub(crate) bytecode: Tier1Prepared,
+    pub(crate) bytecode: Arc<Tier1Prepared>,
     pub(crate) loops: Arc<native::CompiledLoopTable>,
     pub(crate) regions: Arc<region::CompiledRegionModule>,
 }
@@ -102,7 +120,7 @@ impl Prepared {
     }
 
     /// Returns the serialized core WebAssembly module bytes for all pure regions
-    /// (empty when no pure regions were compiled or `native-regions` is disabled).
+    /// (empty when no pure regions were compiled or `wasm-region-emit` is disabled).
     #[must_use]
     pub fn region_wasm_bytes(&self) -> &[u8] {
         #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
@@ -138,7 +156,7 @@ impl Prepared {
 
     /// Borrows the underlying tier-1 prepared bytecode image.
     #[must_use]
-    pub const fn tier1(&self) -> &Tier1Prepared {
+    pub fn tier1(&self) -> &Tier1Prepared {
         &self.bytecode
     }
 }
@@ -179,6 +197,7 @@ pub fn compile_prepared(bytecode: Tier1Prepared) -> Result<Prepared, PrepareErro
             span: None,
         });
     }
+    let bytecode = Arc::new(bytecode);
     let loops = native::CompiledLoopTable::compile_all(&bytecode).map_err(|err| {
         PrepareError::Unsupported {
             code: 0,
@@ -333,7 +352,6 @@ pub fn execute_prepared_with_hooks(
 
 /// Executes a session entry on a compiled tier-2 [`Prepared`] image against
 /// persistent session globals, cells, and lazies.
-#[cfg(not(target_arch = "wasm32"))]
 #[expect(
     clippy::too_many_arguments,
     reason = "matches tier-1 session execution entry signature"
@@ -347,6 +365,9 @@ pub(crate) fn execute_session_prepared(
     arguments: Vec<Value>,
     fuel: u64,
     host_mode: HostMode,
+    host_callbacks: Option<&mut (dyn HostCallbacks + 'static)>,
+    hook: BailoutHook,
+    region_hook: RegionBailoutHook,
 ) -> Tier2ExecutionReport {
     let (report, counters) = tier1::execute_session_prepared_tier2(
         heap,
@@ -359,6 +380,9 @@ pub(crate) fn execute_session_prepared(
         arguments,
         fuel,
         host_mode,
+        host_callbacks,
+        hook,
+        region_hook,
     );
     Tier2ExecutionReport { report, counters }
 }

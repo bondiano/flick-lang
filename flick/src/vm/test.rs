@@ -189,7 +189,7 @@ fn render_prepare_error(
 
 enum PreparedSuite {
     Tier0,
-    Tier1(tier1::Prepared),
+    Tier1(Box<tier1::Prepared>),
     Tier2(tier2::Prepared),
 }
 
@@ -217,7 +217,7 @@ fn discover_suites<'a>(
                     None => tier1::prepare(&lowered.program, entry),
                 };
                 match image {
-                    Ok(image) => PreparedSuite::Tier1(image),
+                    Ok(image) => PreparedSuite::Tier1(Box::new(image)),
                     Err(err) => return Err(render_prepare_error(&err, sources, global)),
                 }
             }
