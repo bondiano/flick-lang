@@ -150,13 +150,14 @@ A `.fvm` image is a self-framing little-endian binary container (`flick_vm::imag
 
 An `.fvm` file begins with an 80-byte header followed by a directory of up to `16` non-overlapping CBOR sections (`20` bytes per directory entry):
 
-| Field / constant | Value / size | Role |
-| - | - | - |
-| `IMAGE_MAGIC` | `b"FLKM"` (`4` bytes) | Fixed container magic header. |
-| `IMAGE_FORMAT_VERSION` | `1` (`u32`) | Container binary framing version. |
-| `IFACE_VERSION` | `47` (`u32`, hashed into both digests) | Closed `.iface` schema version. |
-| `compiler_hash` | `32` bytes (SHA-256) | Compiler version, `IFACE_VERSION`, `IMAGE_FORMAT_VERSION`, and optional `FLICK_COMPILER_REV`. |
-| `memory_ir_hash` | `32` bytes (SHA-256) | Memory-IR opcode/schema version, heap snapshot version, HTTP/C-FFI schema tags, and `IFACE_VERSION`. |
+| Offset | Field | Value / size | Role |
+| - | - | - | - |
+| `0..4` | `IMAGE_MAGIC` | `b"FLKM"` (`4` bytes) | Fixed container magic header. |
+| `4..8` | `IMAGE_FORMAT_VERSION` | `1` (`u32`, `4` bytes) | Container binary framing version. |
+| `8..40` | `compiler_hash` | `32` bytes (SHA-256) | Compiler version, `IFACE_VERSION` (`47`), `IMAGE_FORMAT_VERSION`, and optional `FLICK_COMPILER_REV`. |
+| `40..72` | `memory_ir_hash` | `32` bytes (SHA-256) | Memory-IR opcode/schema version, heap snapshot version, HTTP/C-FFI schema tags, and `IFACE_VERSION` (`47`). |
+| `72..76` | `section_count` | `u32` (`4` bytes, `<= 16`) | Number of `20`-byte directory entries (`tag: u32`, `offset: u64`, `length: u64`) starting at byte `80`. |
+| `76..80` | `reserved` | `0` (`u32`, `4` bytes) | Reserved padding; decoders reject non-zero values. |
 
 | Section tag | Name | Contents |
 | - | - | - |
