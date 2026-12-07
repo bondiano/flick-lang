@@ -75,7 +75,7 @@ pub fn install() {
 }
 
 /// A phase of the command begins; it lasts until the next one or the report.
-pub fn stage(label: &'static str) {
+pub fn stage(label: &str) {
     debug!(stage = label);
 }
 

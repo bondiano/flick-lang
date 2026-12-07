@@ -22,6 +22,7 @@ use flick_core::source::SourceMap;
 #[cfg(feature = "wasm-backends")]
 use sha2::{Digest, Sha256};
 
+use crate::progress::Progress;
 use crate::saved;
 
 /// How far `install` may go to get what the lock lacks.
@@ -41,6 +42,7 @@ pub fn install(
     dependencies: &[Dependency],
     update: &[String],
     options: Options,
+    progress: &Progress,
 ) -> Result<Vec<String>, String> {
     let lock_path = root.join(LOCK_FILE);
     let old = read_lock(&lock_path)?;
@@ -53,6 +55,7 @@ pub fn install(
         store: &store,
         update,
         options,
+        progress,
         lock: Lock::default(),
         fetched: Vec::new(),
         seen: BTreeSet::new(),
@@ -67,6 +70,7 @@ pub fn install(
     lock.backends.clone_from(&old.backends);
     lock.templates.clone_from(&old.templates);
     for (dir, package, name, relative) in guests {
+        progress.stage(format!("Preparing the plugin `{name}`"));
         let previous = old
             .plugins
             .iter()
@@ -100,6 +104,7 @@ pub fn install(
         });
     }
     if changed {
+        progress.stage("Writing the lockfile");
         saved::write(&lock_path, lock.render().as_bytes())
             .map_err(|e| format!("cannot write `{}`: {e}", lock_path.display()))?;
     }
@@ -343,6 +348,7 @@ struct Install<'a> {
     store: &'a Path,
     update: &'a [String],
     options: Options,
+    progress: &'a Progress,
     lock: Lock,
     fetched: Vec<String>,
     /// Libraries already followed, by directory.
@@ -425,6 +431,7 @@ impl Install<'_> {
                 dependency.source.key()
             ));
         }
+        self.progress.stage(format!("Fetching `{name}`"));
         let stored = download::fetch(&dependency.source, self.store)
             .map_err(|e| format!("dependency `{name}`: {e}"))?;
         if let Some(old) = old

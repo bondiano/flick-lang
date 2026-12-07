@@ -97,6 +97,70 @@ fn fmt_needs_paths_or_stdin() {
 }
 
 #[test]
+fn fmt_says_what_it_formatted() {
+    let dir = path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("fmt_summary");
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).expect("tmp dir");
+    let messy = dir.join("messy.fl");
+    fs::write(&messy, MESSY).expect("write");
+    let arg = dir.to_str().expect("utf-8 path");
+
+    // --check names what it would change, and writes nothing
+    let check = flick(&["fmt", "--check", "--color", "never", arg]);
+    assert_eq!(check.status.code(), Some(1));
+    let stderr = String::from_utf8(check.stderr).expect("utf-8");
+    assert!(stderr.contains("1 file is not formatted"), "{stderr}");
+
+    let wrote = flick(&["fmt", "--color", "never", arg]);
+    assert_eq!(wrote.status.code(), Some(0));
+    let stderr = String::from_utf8(wrote.stderr).expect("utf-8");
+    assert!(stderr.contains("Formatted 1 file"), "{stderr}");
+
+    // a second run changes nothing
+    let again = flick(&["fmt", "--color", "never", arg]);
+    assert_eq!(again.status.code(), Some(0));
+    let stderr = String::from_utf8(again.stderr).expect("utf-8");
+    assert_eq!(stderr.trim(), "Done! Nothing to format.");
+
+    let checked = flick(&["fmt", "--check", "--color", "never", arg]);
+    assert_eq!(checked.status.code(), Some(0));
+    let stderr = String::from_utf8(checked.stderr).expect("utf-8");
+    assert_eq!(stderr.trim(), "Done! All files are formatted.");
+
+    // --stdin prints the text itself, so it has no summary
+    let stdin = flick_stdin(&["fmt", "--stdin", "--stdin-filepath", "src/A.fl"], MESSY);
+    assert!(
+        stdin.stderr.is_empty(),
+        "{}",
+        String::from_utf8_lossy(&stdin.stderr)
+    );
+}
+
+#[test]
+fn fmt_counts_overlapping_paths_once() {
+    let dir = path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("fmt_overlapping_paths");
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).expect("tmp dir");
+    let file = dir.join("./messy.fl");
+    fs::write(&file, MESSY).expect("write");
+    let dir_arg = dir.to_str().expect("utf-8 path");
+    let file_arg = file.to_str().expect("utf-8 path");
+
+    let check = flick(&["fmt", "--check", "--color", "never", dir_arg, file_arg]);
+    assert_eq!(check.status.code(), Some(1));
+    let stderr = String::from_utf8(check.stderr).expect("utf-8");
+    assert!(stderr.contains("1 file is not formatted"), "{stderr}");
+    assert_eq!(stderr.matches("error[FLICK-P002]").count(), 1, "{stderr}");
+    assert_eq!(fs::read_to_string(&file).expect("read"), MESSY);
+
+    let wrote = flick(&["fmt", "--color", "never", dir_arg, file_arg]);
+    assert_eq!(wrote.status.code(), Some(0));
+    let stderr = String::from_utf8(wrote.stderr).expect("utf-8");
+    assert!(stderr.contains("Formatted 1 file in "), "{stderr}");
+    assert_eq!(fs::read_to_string(&file).expect("read"), TIDY);
+}
+
+#[test]
 fn fmt_handles_fln_files_stdin_comments_and_errors() {
     let messy = "App.Config  {   host  =  \"localhost\";  port  =  8080u16  }\n";
     let expected = "App.Config { host = \"localhost\"; port = 8080u16 }\n";

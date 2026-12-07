@@ -1,7 +1,9 @@
 //! The Flick libraries of `[dependencies]`: `flick add` with a source,
 //! `flick remove` of one, and their pins in `flick deps`.
 
+use std::cell::RefCell;
 use std::fs;
+use std::time::Duration;
 
 use flick_core::diagnostics::{Diagnostic, Severity, codes};
 use flick_core::project::config::{self, Config};
@@ -12,20 +14,14 @@ use flick_core::source::SourceMap;
 use super::manifest;
 use super::run::find_project;
 use crate::args::{AddArguments, GlobalArguments};
-use crate::command::Outcome;
+use crate::command::{Command, Outcome, done, has_errors};
 use crate::fetch;
+use crate::progress::{Mode, Progress};
 
 fn failure(message: String) -> Outcome {
     Outcome {
         sources: SourceMap::default(),
         diagnostics: vec![Diagnostic::new(codes::P032, Severity::Error, message)],
-    }
-}
-
-fn done() -> Outcome {
-    Outcome {
-        sources: SourceMap::default(),
-        diagnostics: Vec::new(),
     }
 }
 
@@ -41,48 +37,79 @@ fn parse(text: &str) -> Result<Config, Outcome> {
 
 /// `flick add <name> --git/--url/--path`: the library in `[dependencies]`,
 /// fetched and pinned; the manifest stays as it was when fetching fails.
-pub fn add_library(options: &AddArguments, global: &GlobalArguments) -> Outcome {
-    let [name] = &options.packages[..] else {
-        return failure("a source option adds one Flick library: give one name".to_owned());
-    };
-    let Some(source) = options.source() else {
-        return failure("name the library's source".to_owned());
-    };
-    let project = match find_project(global) {
-        Ok(p) => p,
-        Err((sources, diagnostics)) => {
+pub struct AddLibraryCommand<'a> {
+    options: &'a AddArguments,
+    global: &'a GlobalArguments,
+    /// The library it added, when it did: what the summary names.
+    added: RefCell<Option<String>>,
+}
+
+impl<'a> AddLibraryCommand<'a> {
+    pub fn new(options: &'a AddArguments, global: &'a GlobalArguments) -> Self {
+        Self {
+            options,
+            global,
+            added: RefCell::new(None),
+        }
+    }
+}
+
+impl Command for AddLibraryCommand<'_> {
+    fn run(&self) -> Outcome {
+        let [name] = &self.options.packages[..] else {
+            return failure("a source option adds one Flick library: give one name".to_owned());
+        };
+        let Some(source) = self.options.source() else {
+            return failure("name the library's source".to_owned());
+        };
+        let project = match find_project(self.global) {
+            Ok(p) => p,
+            Err((sources, diagnostics)) => {
+                return Outcome {
+                    sources,
+                    diagnostics,
+                };
+            }
+        };
+        let path = project.root.join(CONFIG_FILE);
+        let Ok(old) = fs::read_to_string(&path) else {
+            return failure(format!("cannot read `{}`", path.display()));
+        };
+        let text = manifest::add(&old, name, &manifest::entry(name, &source));
+        let config = match parse(&text) {
+            Ok(config) => config,
+            Err(outcome) => return outcome,
+        };
+        if let Err(e) = fs::write(&path, &text) {
+            return failure(format!("cannot write `{}`: {e}", path.display()));
+        }
+        let update = [name.clone()];
+        // the spinner of the fetch stops before anything else is written
+        let progress = Progress::new(Mode::for_cli(self.global));
+        let fetched = fetch::install(
+            &project.root,
+            &config.dependencies,
+            &update,
+            fetch::Options::default(),
+            &progress,
+        );
+        drop(progress);
+        if let Err(message) = fetched {
+            let _ = fs::write(&path, &old);
             return Outcome {
-                sources,
-                diagnostics,
+                sources: SourceMap::default(),
+                diagnostics: vec![Diagnostic::new(codes::P034, Severity::Error, message)],
             };
         }
-    };
-    let path = project.root.join(CONFIG_FILE);
-    let Ok(old) = fs::read_to_string(&path) else {
-        return failure(format!("cannot read `{}`", path.display()));
-    };
-    let text = manifest::add(&old, name, &manifest::entry(name, &source));
-    let config = match parse(&text) {
-        Ok(config) => config,
-        Err(outcome) => return outcome,
-    };
-    if let Err(e) = fs::write(&path, &text) {
-        return failure(format!("cannot write `{}`: {e}", path.display()));
+        *self.added.borrow_mut() = Some(name.clone());
+        Outcome::default()
     }
-    let update = [name.clone()];
-    if let Err(message) = fetch::install(
-        &project.root,
-        &config.dependencies,
-        &update,
-        fetch::Options::default(),
-    ) {
-        let _ = fs::write(&path, &old);
-        return Outcome {
-            sources: SourceMap::default(),
-            diagnostics: vec![Diagnostic::new(codes::P034, Severity::Error, message)],
-        };
+
+    fn summary(&self, outcome: &Outcome, took: Duration, color: bool) -> Option<String> {
+        let added = self.added.borrow();
+        let name = added.as_ref().filter(|_| !has_errors(outcome))?;
+        Some(done(&format!("Added `{name}`"), Some(took), color))
     }
-    done()
 }
 
 /// Removes the libraries among `names` from `[dependencies]` and the lock;
@@ -111,6 +138,7 @@ pub fn remove(project: &Project, names: &[String]) -> Result<Vec<String>, Outcom
         &config.dependencies,
         &[],
         fetch::Options::default(),
+        &Progress::new(Mode::Hidden),
     )
     .map_err(failure)?;
     Ok(rest)

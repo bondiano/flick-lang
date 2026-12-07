@@ -11,7 +11,7 @@ use std::time::Duration;
 use anstyle::{AnsiColor, Style};
 use flick_core::diagnostics::Severity;
 
-use crate::command::Outcome;
+use crate::command::{Outcome, plural, took_line};
 
 /// What a build wrote.
 pub struct Built {
@@ -86,7 +86,7 @@ pub fn text(built: Option<&Built>, outcome: &Outcome, took: Duration, color: boo
     let mut out = format!(
         "\n{} {what} in {}{warned}.\n",
         paint(SUCCESS, "Success!"),
-        seconds(took)
+        took_line(took)
     );
     if built.runners.is_empty() {
         let _ = writeln!(out, "\n    {}", paint(NAME, &shown(&built.out_dir)));
@@ -121,18 +121,6 @@ fn problems(errors: usize, warnings: usize) -> String {
             plural(warnings, "warning")
         ),
     }
-}
-
-fn plural(n: usize, word: &str) -> String {
-    if n == 1 {
-        format!("1 {word}")
-    } else {
-        format!("{n} {word}s")
-    }
-}
-
-fn seconds(took: Duration) -> String {
-    format!("{:.2}s", took.as_secs_f64())
 }
 
 /// `path` relative to the working directory when it is inside it.
