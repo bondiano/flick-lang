@@ -189,13 +189,13 @@ impl Kernel {
                 self.option(usize::try_from(*i).ok().and_then(|i| items.get(i)).cloned())
             }
             ("flick:String", "length", [s]) => Value::Int(i32::try_from(units(s)?.len()).ok()?),
-            ("flick:String", "charCodeAt", [Value::Int(i), s]) => self.option(
+            ("flick:String", "charCodeAt" | "flickCharCodeAt", [Value::Int(i), s]) => self.option(
                 usize::try_from(*i)
                     .ok()
                     .and_then(|i| units(s)?.get(i).copied())
                     .map(|u| Value::Int(u.into())),
             ),
-            ("flick:String", "slice", [Value::Int(start), Value::Int(end), s]) => {
+            ("flick:String", "slice" | "flickSlice", [Value::Int(start), Value::Int(end), s]) => {
                 let units = units(s)?;
                 let at = |i: i32| {
                     let n = i64::try_from(units.len()).unwrap_or(i64::MAX);
@@ -205,11 +205,15 @@ impl Kernel {
                 let (from, to) = (at(*start), at(*end));
                 from_units(if from < to { &units[from..to] } else { &[] })
             }
-            ("flick:String", "indexOf" | "lastIndexOf", [part, s]) => {
+            (
+                "flick:String",
+                "indexOf" | "flickIndexOf" | "lastIndexOf" | "flickLastIndexOf",
+                [part, s],
+            ) => {
                 let (part, s) = (units(part)?, units(s)?);
                 let mut at = (0..(s.len() + 1).saturating_sub(part.len()))
                     .filter(|&i| s[i..i + part.len()] == part[..]);
-                let found = if export == "indexOf" {
+                let found = if matches!(export, "indexOf" | "flickIndexOf") {
                     at.next()
                 } else {
                     at.next_back()
