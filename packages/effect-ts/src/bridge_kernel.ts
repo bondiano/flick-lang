@@ -22,7 +22,7 @@ import type { StackFrame } from "effect/References";
 import { ownerHooks as hostOwnerHooks, Owner as HostOwner } from "./owner.ts";
 import { syncContext, syncIn } from "./sync.ts";
 import { type Cause, type Exit, Raise, dieReason, failReason, failed, fromReasons, interruptReason, raise, succeeded } from "@flick-lang/runtime/rt/cause";
-import { type Ctx, type Fiber, type Run, Suspend, currentCtx, currentFiber, fiberHooks, forkNow, hosted, evidenced, inCtx, owned, asExit, exitOf, raiseOf, runIn } from "@flick-lang/runtime/rt/fiber";
+import { type Ctx, type Fiber, type Run, Suspend, currentCtx, currentFiber, fiberHooks, forkNow, hosted, evidenced, inCtx, inNativeFiber, owned, asExit, exitOf, raiseOf, runIn } from "@flick-lang/runtime/rt/fiber";
 import { streamHooks } from "@flick-lang/runtime/rt/ui/stream_hook";
 
 import { Owner, close, inside, ownerHooks } from "@flick-lang/runtime/rt/owner";
@@ -152,7 +152,7 @@ causeHooks.pretty = (failure) => ECause.pretty(prettyCause(failure.cause));
 causeHooks.prettyErrors = (failure) => ECause.prettyErrors(prettyCause(failure.cause)).map((error) => `${error.name}: ${error.message}`);
 
 fiberHooks.started = (ctx, fiber) => {
-  inheritContext(currentFiber(), fiber);
+  if (inNativeFiber()) inheritContext(currentFiber(), fiber);
   const host = contextOf(ctx.host);
   if (host === undefined) return;
   const metrics = Context.getOrUndefined(host, Metric.FiberRuntimeMetrics);
