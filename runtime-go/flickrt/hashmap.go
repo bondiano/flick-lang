@@ -48,21 +48,43 @@ func HashMapToSeq(m Value) Value {
 }
 
 func fromEntries(fb *Fiber, t *table, entries Value) *table {
-	for _, kv := range List(entries) {
-		pair := kv.([]Value)
-		t = t.set(fb, pair[0], pair[1], t.w.of(fb, pair[0]), false)
+	items := List(entries)
+	if len(items) == 0 {
+		return t
 	}
-	return t
+	token := new(editToken)
+	root, size := t.root, t.size
+	for _, kv := range items {
+		pair := kv.([]Value)
+		var added bool
+		root, added = root.withTransient(fb, t.w, entry{pair[0], pair[1], t.w.of(fb, pair[0])}, 0, false, token)
+		if added {
+			size++
+		}
+	}
+	if root == t.root && size == t.size {
+		return t
+	}
+	return &table{t.w, root, size}
 }
 
 // HashMapUnion is `a` with the entries of `b`, which win.
 func HashMapUnion(fb *Fiber, a, b Value) Value {
 	t := hmap(a)
+	token := new(editToken)
+	root, size := t.root, t.size
 	hmap(b).root.each(func(e entry) bool {
-		t = t.set(fb, e.key, e.value, t.w.of(fb, e.key), false)
+		var added bool
+		root, added = root.withTransient(fb, t.w, entry{e.key, e.value, t.w.of(fb, e.key)}, 0, false, token)
+		if added {
+			size++
+		}
 		return true
 	})
-	return mapOf(t)
+	if root == t.root && size == t.size {
+		return a
+	}
+	return mapOf(&table{t.w, root, size})
 }
 
 func HashMapRehash(fb *Fiber, w, m Value) Value {
@@ -168,10 +190,23 @@ func HashMapModify(fb *Fiber, k, f, m Value) Value {
 
 func HashMapRemoveMany(fb *Fiber, ks, m Value) Value {
 	t := hmap(m)
-	for _, k := range List(ks) {
-		t = t.remove(fb, k)
+	keys := List(ks)
+	if len(keys) == 0 {
+		return m
 	}
-	return mapOf(t)
+	token := new(editToken)
+	root, size := t.root, t.size
+	for _, k := range keys {
+		var removed bool
+		root, removed = root.withoutTransient(fb, t.w, k, t.w.of(fb, k), 0, token)
+		if removed {
+			size--
+		}
+	}
+	if root == t.root && size == t.size {
+		return m
+	}
+	return mapOf(&table{t.w, root, size})
 }
 
 func HashMapSetMany(fb *Fiber, entries, m Value) Value {

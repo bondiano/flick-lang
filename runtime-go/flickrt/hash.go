@@ -143,8 +143,8 @@ func HashSetEmpty(fb *Fiber, d Value) Value { return HashSetWith(EqHashCanonical
 func HashSetEmptyDirect(eqFn func(*Fiber, Value, Value) bool, hashFn func(*Fiber, Value) int32) Value {
 	return HashSetWith(EqHashDirect(eqFn, hashFn))
 }
-func HashSetSize(s Value) int32    { return set(s).size }
-func HashSetIsEmpty(s Value) bool  { return set(s).size == 0 }
+func HashSetSize(s Value) int32   { return set(s).size }
+func HashSetIsEmpty(s Value) bool { return set(s).size == 0 }
 
 // HashSetInsert adds an element; an equal one already there stays.
 func HashSetInsert(fb *Fiber, x, s Value) Value {
@@ -194,10 +194,20 @@ func HashSetToSeq(s Value) Value {
 // HashSetUnion is the elements of `a`, then those of `b` it lacks.
 func HashSetUnion(fb *Fiber, a, b Value) Value {
 	t := set(a)
-	for _, e := range set(b).all() {
-		t = t.set(fb, e.key, Unit, t.w.of(fb, e.key), true)
+	token := new(editToken)
+	root, size := t.root, t.size
+	set(b).root.each(func(e entry) bool {
+		var added bool
+		root, added = root.withTransient(fb, t.w, entry{e.key, Unit, t.w.of(fb, e.key)}, 0, true, token)
+		if added {
+			size++
+		}
+		return true
+	})
+	if root == t.root && size == t.size {
+		return a
 	}
-	return setOf(t)
+	return setOf(&table{t.w, root, size})
 }
 
 func HashSetRehash(fb *Fiber, w, s Value) Value {

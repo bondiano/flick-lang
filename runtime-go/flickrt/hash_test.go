@@ -257,6 +257,55 @@ func TestHashMapAndSetSeqEmptyRepeatPartialCollisionsSnapshots(t *testing.T) {
 	}
 }
 
+func TestHashMapTransientBulkPersistence(t *testing.T) {
+	w := &Witness{
+		eqFn:   func(_ *Fiber, a, b Value) bool { return a == b },
+		hashFn: func(_ *Fiber, a Value) int32 { return a.(int32) },
+	}
+	baseEntries := make([]Value, 200)
+	for i := int32(0); i < 200; i++ {
+		baseEntries[i] = []Value{i, i * 3}
+	}
+	base := HashMapFromList(nil, w, baseEntries)
+	baseSnap := HashMapToList(base)
+
+	batch := make([]Value, 150)
+	for i := int32(0); i < 150; i++ {
+		batch[i] = []Value{i + 100, i * 7}
+	}
+	updated := HashMapSetMany(nil, batch, base)
+	if !Equals(HashMapToList(base), baseSnap) {
+		t.Fatalf("HashMapSetMany mutated base map")
+	}
+	if got := HashMapSize(updated); got != 250 {
+		t.Fatalf("HashMapSetMany size = %d, want 250", got)
+	}
+	if got := UnwrapSome(HashMapGet(nil, int32(150), updated)); got != int32(50*7) {
+		t.Fatalf("updated[150] = %v, want %d", got, 50*7)
+	}
+	if got := UnwrapSome(HashMapGet(nil, int32(150), base)); got != int32(150*3) {
+		t.Fatalf("base[150] = %v, want %d", got, 150*3)
+	}
+
+	removedKeys := make([]Value, 100)
+	for i := int32(0); i < 100; i++ {
+		removedKeys[i] = i + 50
+	}
+	pruned := HashMapRemoveMany(nil, removedKeys, updated)
+	if got := HashMapSize(updated); got != 250 {
+		t.Fatalf("HashMapRemoveMany mutated updated size: %d", got)
+	}
+	if got := HashMapSize(pruned); got != 150 {
+		t.Fatalf("HashMapRemoveMany size = %d, want 150", got)
+	}
+	if got := HashMapGet(nil, int32(75), pruned); !IsNone(got) {
+		t.Fatalf("pruned[75] = %v, want None", got)
+	}
+	if got := UnwrapSome(HashMapGet(nil, int32(75), updated)); got != int32(75*3) {
+		t.Fatalf("updated[75] = %v, want %d", got, 75*3)
+	}
+}
+
 func allocStatsPerRun(runs int, fn func()) (bytesPerOp, allocsPerOp float64) {
 	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(1))
 	fn() // warm up
