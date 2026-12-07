@@ -97,13 +97,7 @@ type let rec Spin n =
     );
 
     let exhausted = session
-        .kind_report_with_budget(
-            "Spin 40",
-            EvalBudget {
-                steps: 8,
-                depth: 50,
-            },
-        )
+        .kind_report_with_budget("Spin 40", EvalBudget::with_steps_depth(8, 50))
         .expect(":k Spin 40 tight budget");
     assert!(
         exhausted.starts_with("Nat") && exhausted.contains("exceeded interactive budget (8 steps"),

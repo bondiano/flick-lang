@@ -40,7 +40,9 @@ impl Checker<'_> {
                     .unwrap_or_else(|| if is_data(&a) { b } else { a });
                 return Err(fuel.stuck(scrutinee));
             }
-            return Ok(answer((a == b) == (op == Op::Eq)));
+            let equal = index_eq_accounted(&a, &b, fuel)?;
+            fuel.charge_nodes(1)?;
+            return Ok(answer(equal == (op == Op::Eq)));
         }
         let Some(x) = number(&a) else {
             return Err(fuel.stuck(a));
@@ -49,9 +51,11 @@ impl Checker<'_> {
             return Err(fuel.stuck(b));
         };
         let shown = || format!("{x} {} {y}", symbol(op));
-        let exact = |n: Option<i128>| {
-            n.map(|n| index(Index::Int(n)))
-                .ok_or_else(|| too_large(&shown()))
+        let mut exact = |value: Option<i128>| -> Result<Type, Stop> {
+            let value = value.ok_or_else(|| too_large(&shown()))?;
+            let value = fuel.check_int_bits(value)?;
+            fuel.charge_nodes(1)?;
+            Ok(index(Index::Int(value)))
         };
         Ok(match op {
             Op::Add => exact(x.checked_add(y))?,
@@ -69,11 +73,86 @@ impl Checker<'_> {
             Op::Div => exact(x.checked_div_euclid(y))?,
             // only `MIN % -1` overflows the computation, and it is 0
             Op::Rem => exact(x.checked_rem_euclid(y).or(Some(0)))?,
-            Op::Lt => answer(x < y),
-            Op::Le => answer(x <= y),
-            Op::Gt => answer(x > y),
-            _ => answer(x >= y),
+            Op::Lt => {
+                fuel.charge_nodes(1)?;
+                answer(x < y)
+            }
+            Op::Le => {
+                fuel.charge_nodes(1)?;
+                answer(x <= y)
+            }
+            Op::Gt => {
+                fuel.charge_nodes(1)?;
+                answer(x > y)
+            }
+            _ => {
+                fuel.charge_nodes(1)?;
+                answer(x >= y)
+            }
         })
+    }
+}
+
+/// Structural equality on normalized index data, accounting for deep trees and
+/// long symbols against the reduction step and cancellation budget.
+fn index_eq_accounted(a: &Type, b: &Type, fuel: &mut Fuel<'_>) -> Result<bool, Stop> {
+    fuel.step()?;
+    match (a, b) {
+        (Type::Symbol(x), Type::Symbol(y)) => {
+            let chunks = x.len().min(y.len()) / 64;
+            for _ in 0..chunks {
+                fuel.step()?;
+            }
+            Ok(x == y)
+        }
+        (Type::Tuple(xs), Type::Tuple(ys)) => {
+            if xs.len() != ys.len() {
+                return Ok(false);
+            }
+            for (x, y) in xs.iter().zip(ys) {
+                if !index_eq_accounted(x, y, fuel)? {
+                    return Ok(false);
+                }
+            }
+            Ok(true)
+        }
+        (Type::App { head: h1, arg: a1 }, Type::App { head: h2, arg: a2 }) => {
+            Ok(index_eq_accounted(h1, h2, fuel)? && index_eq_accounted(a1, a2, fuel)?)
+        }
+        (Type::Index(x), Type::Index(y)) => match (&**x, &**y) {
+            (Index::List(xs), Index::List(ys)) => {
+                if xs.len() != ys.len() {
+                    return Ok(false);
+                }
+                for (xi, yi) in xs.iter().zip(ys) {
+                    if !index_eq_accounted(xi, yi, fuel)? {
+                        return Ok(false);
+                    }
+                }
+                Ok(true)
+            }
+            (Index::Cons(h1, t1), Index::Cons(h2, t2)) => {
+                Ok(index_eq_accounted(h1, h2, fuel)? && index_eq_accounted(t1, t2, fuel)?)
+            }
+            (Index::Succ(x), Index::Succ(y)) => index_eq_accounted(x, y, fuel),
+            _ => Ok(x == y),
+        },
+        (Type::Record(r1), Type::Record(r2)) | (Type::Row(r1), Type::Row(r2)) => {
+            if r1.entries.len() != r2.entries.len() || r1.tail.is_some() != r2.tail.is_some() {
+                return Ok(false);
+            }
+            for ((l1, t1), (l2, t2)) in r1.entries.iter().zip(&r2.entries) {
+                if l1 != l2 || !index_eq_accounted(t1, t2, fuel)? {
+                    return Ok(false);
+                }
+            }
+            match (&r1.tail, &r2.tail) {
+                (Some(t1), Some(t2)) => index_eq_accounted(t1, t2, fuel),
+                (None, None) => Ok(true),
+                _ => Ok(false),
+            }
+        }
+        _ => Ok(a == b),
     }
 }
 

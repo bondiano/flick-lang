@@ -380,6 +380,9 @@ pub struct Env<'b> {
     support_authorities: HashSet<Entity>,
     support_roles: HashMap<Entity, support::CompanionRole>,
     witness_manifest_aliases: HashSet<Entity>,
+    /// Monotonically incremented whenever a type definition is added or mutated
+    /// so closed-form reduction caches never serve stale environment entries.
+    pub(super) generation: u64,
 }
 
 pub(super) struct StaticLexical {
@@ -415,6 +418,7 @@ impl<'b> Env<'b> {
             support_authorities: HashSet::new(),
             support_roles: HashMap::new(),
             witness_manifest_aliases: HashSet::new(),
+            generation: 0,
         };
         for interface in builtins.interfaces.values() {
             env.record_support_authorities(interface.as_ref());

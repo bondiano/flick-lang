@@ -1,0 +1,126 @@
+{
+  "parity_checks": {
+    "repeat_4_x": {
+      "steps": 14,
+      "max_depth_seen": 7,
+      "nodes_materialized": 34,
+      "symbol_bytes_allocated": 0,
+      "memo_hits": 0,
+      "memo_misses": 4
+    },
+    "join_4_abcd": {
+      "steps": 14,
+      "max_depth_seen": 11,
+      "nodes_materialized": 34,
+      "symbol_bytes_allocated": 40,
+      "memo_hits": 0,
+      "memo_misses": 4
+    },
+    "join_4_abcd_under_39_bytes": {
+      "steps": 14,
+      "max_depth_seen": 11,
+      "nodes_materialized": 33,
+      "symbol_bytes_allocated": 24,
+      "memo_hits": 0,
+      "memo_misses": 4
+    },
+    "deep_eq_2": {
+      "steps": 17,
+      "max_depth_seen": 6,
+      "nodes_materialized": 38,
+      "symbol_bytes_allocated": 2,
+      "memo_hits": 1,
+      "memo_misses": 2
+    },
+    "deep_eq_12": {
+      "steps": 57,
+      "max_depth_seen": 16,
+      "nodes_materialized": 128,
+      "symbol_bytes_allocated": 22,
+      "memo_hits": 1,
+      "memo_misses": 12
+    },
+    "reuse_pair_4": {
+      "steps": 22,
+      "max_depth_seen": 12,
+      "nodes_materialized": 57,
+      "symbol_bytes_allocated": 34,
+      "memo_hits": 1,
+      "memo_misses": 4
+    }
+  },
+  "workloads": {
+    "banner_1x": {
+      "expr": "ToAsciiArt AdventFont \"   * : * Merry * : *   \\n  Christmas  \"",
+      "truncated": false,
+      "stats": {
+        "steps": 3014,
+        "max_depth_seen": 50,
+        "nodes_materialized": 9389,
+        "symbol_bytes_allocated": 6048,
+        "memo_hits": 1,
+        "memo_misses": 69
+      }
+    },
+    "banner_2x": {
+      "expr": "ToAsciiArt AdventFont \"   * : * Merry * : *      * : * Merry * : *   \\n  Christmas    Christmas  \"",
+      "truncated": true,
+      "stats": {
+        "steps": 5966,
+        "max_depth_seen": 96,
+        "nodes_materialized": 18605,
+        "symbol_bytes_allocated": 23537,
+        "memo_hits": 1,
+        "memo_misses": 141
+      }
+    },
+    "sudoku_board1": {
+      "expr": "Validate Board1",
+      "truncated": false,
+      "stats": {
+        "steps": 17168,
+        "max_depth_seen": 37,
+        "nodes_materialized": 41871,
+        "symbol_bytes_allocated": 1092,
+        "memo_hits": 26,
+        "memo_misses": 5
+      }
+    },
+    "sudoku_latin_square": {
+      "expr": "Validate LatinSquare",
+      "truncated": false,
+      "stats": {
+        "steps": 11172,
+        "max_depth_seen": 37,
+        "nodes_materialized": 27045,
+        "symbol_bytes_allocated": 756,
+        "memo_hits": 18,
+        "memo_misses": 5
+      }
+    },
+    "row_transform_v2": {
+      "expr": "V2 (Public User)",
+      "truncated": false,
+      "stats": {
+        "steps": 22,
+        "max_depth_seen": 11,
+        "nodes_materialized": 51,
+        "symbol_bytes_allocated": 17,
+        "memo_hits": 0,
+        "memo_misses": 1
+      }
+    },
+    "row_transform_patch": {
+      "expr": "Patch (Public User)",
+      "truncated": false,
+      "stats": {
+        "steps": 22,
+        "max_depth_seen": 11,
+        "nodes_materialized": 48,
+        "symbol_bytes_allocated": 17,
+        "memo_hits": 0,
+        "memo_misses": 1
+      }
+    }
+  }
+}

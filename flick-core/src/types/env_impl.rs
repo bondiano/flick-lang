@@ -29,6 +29,7 @@ impl<'b> Env<'b> {
             support_authorities: HashSet::new(),
             support_roles: HashMap::new(),
             witness_manifest_aliases: HashSet::new(),
+            generation: 0,
         };
         for interface in builtins.interfaces.values() {
             env.record_support_authorities(interface.as_ref());
@@ -223,6 +224,7 @@ impl<'b> Env<'b> {
     }
 
     pub fn define_type(&mut self, name: &str, def: TypeDef) {
+        self.generation = self.generation.wrapping_add(1);
         self.types.define(&self.module, name.to_owned(), def);
     }
 
@@ -242,6 +244,7 @@ impl<'b> Env<'b> {
     }
 
     pub fn type_def_mut(&mut self, name: &str) -> Option<&mut TypeDef> {
+        self.generation = self.generation.wrapping_add(1);
         self.types.0.get_mut(&self.module)?.get_mut(name)
     }
 

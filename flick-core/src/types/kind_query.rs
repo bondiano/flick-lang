@@ -3,7 +3,7 @@ use std::sync::atomic::AtomicBool;
 
 use super::convert::TyVar;
 use super::ty::{Index, Type};
-use super::type_let::{EvalBudget, Fuel, Stop};
+use super::type_let::{BudgetKind, EvalBudget, EvalStats, Fuel, Stop};
 use super::{
     Builtins, Checker, ForeignBackendSpec, Kind, Limits, Options, StaticContext, Thresholds,
     Watched, builtin_env, builtins, checker_in, convert,
@@ -33,8 +33,10 @@ pub enum TypeQueryStatus {
         scrutinee: String,
         partial: Option<String>,
     },
-    /// Reduction stopped at the interactive step/depth budget, a size limit, or a domain check.
-    Exhausted { reason: String },
+    /// Reduction stopped at a primitive domain check.
+    Domain { reason: String },
+    /// Reduction stopped at an interactive budget or resource limit.
+    Exhausted { kind: BudgetKind, reason: String },
     /// Reduction observed cancellation and must never be rendered as a computed type.
     Cancelled,
 }
@@ -65,7 +67,7 @@ impl TypeQueryStatus {
                 out.push_str(scrutinee);
                 out.push('`');
             }
-            Self::Exhausted { reason } => {
+            Self::Domain { reason } | Self::Exhausted { reason, .. } => {
                 out.push_str(note_sep);
                 out.push_str("-- ");
                 out.push_str(reason);
@@ -84,6 +86,7 @@ pub struct TypeQueryReport {
     pub kind: Kind,
     pub kind_display: String,
     pub status: TypeQueryStatus,
+    pub stats: EvalStats,
 }
 
 /// Caller context and resource bounds for [`evaluate_type_query`].
@@ -305,6 +308,7 @@ pub fn evaluate_type_query(
             kind: resolved_kind,
             kind_display,
             status: TypeQueryStatus::Cancelled,
+            stats: fuel.stats,
         });
     }
 
@@ -314,18 +318,42 @@ pub fn evaluate_type_query(
             kind: resolved_kind,
             kind_display,
             status: TypeQueryStatus::Plain,
+            stats: fuel.stats,
         });
     }
 
     let status = match checker.normalize_index(&expanded, &mut fuel) {
         Err(Stop::Cancelled) => TypeQueryStatus::Cancelled,
-        Err(Stop::Budget) => TypeQueryStatus::Exhausted {
-            reason: format!(
-                "reduction stopped: exceeded interactive budget ({} steps, depth {})",
-                query_opts.budget.steps, query_opts.budget.depth
-            ),
+        Err(Stop::Budget(kind)) => {
+            let reason = match kind {
+                BudgetKind::Steps => format!(
+                    "reduction stopped: exceeded interactive budget ({} steps, depth {})",
+                    query_opts.budget.steps, query_opts.budget.depth
+                ),
+                BudgetKind::Depth => format!(
+                    "reduction stopped: exceeded interactive budget (depth {} limit)",
+                    query_opts.budget.depth
+                ),
+                BudgetKind::Nodes => format!(
+                    "reduction stopped: exceeded interactive budget ({} nodes)",
+                    query_opts.budget.max_nodes
+                ),
+                BudgetKind::SymbolBytes => format!(
+                    "reduction stopped: exceeded interactive budget ({} UTF-8 symbol bytes)",
+                    query_opts.budget.max_symbol_bytes
+                ),
+                BudgetKind::IntBits => format!(
+                    "reduction stopped: exceeded interactive budget ({}-bit integer range)",
+                    query_opts.budget.max_int_bits
+                ),
+            };
+            TypeQueryStatus::Exhausted { kind, reason }
+        }
+        Err(Stop::Limit(why)) => TypeQueryStatus::Exhausted {
+            kind: BudgetKind::IntBits,
+            reason: format!("reduction stopped: {why}"),
         },
-        Err(Stop::Limit(why) | Stop::Domain(why)) => TypeQueryStatus::Exhausted {
+        Err(Stop::Domain(why)) => TypeQueryStatus::Domain {
             reason: format!("reduction stopped: {why}"),
         },
         Err(Stop::Stuck) => TypeQueryStatus::Blocked {
@@ -351,6 +379,7 @@ pub fn evaluate_type_query(
         kind: resolved_kind,
         kind_display,
         status,
+        stats: fuel.stats,
     })
 }
 

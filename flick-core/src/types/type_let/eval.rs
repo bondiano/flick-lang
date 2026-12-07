@@ -13,15 +13,18 @@ use crate::types::Checker;
 use crate::types::env::Form;
 use crate::types::lang;
 use crate::types::ty::{Body, Builtin, Fun, Index, Lit, Pat, Term, Type};
-pub use fuel::EvalBudget;
 pub(super) use fuel::STEPS;
+pub use fuel::{BudgetKind, EvalBudget, EvalStats};
 pub(in crate::types) use fuel::{DiagTrace, Fuel, Stop};
 use matching::Matched;
+pub(in crate::types) use memo::EvalMemo;
+use memo::{MemoKey, MemoProbe};
 pub(in crate::types) use ops::NAT;
 use ops::truth;
 
 mod fuel;
 mod matching;
+mod memo;
 
 impl Checker<'_> {
     /// The checked body of a `type let`, of this module or from the
@@ -49,7 +52,11 @@ impl Checker<'_> {
 
     /// `ty` normalized, with its aliases expanded at the head: what an
     /// operation on records reads.
-    fn index_unfolded(&self, ty: &Type, fuel: &mut Fuel<'_>) -> Result<Type, Stop> {
+    pub(in crate::types) fn index_unfolded(
+        &self,
+        ty: &Type,
+        fuel: &mut Fuel<'_>,
+    ) -> Result<Type, Stop> {
         let mut ty = self.normalize_index(ty, fuel)?;
         loop {
             let expanded = self.unfold_aliases(&ty);
@@ -67,18 +74,16 @@ impl Checker<'_> {
         ty: &Type,
         fuel: &mut Fuel<'_>,
     ) -> Result<Type, Stop> {
-        fuel.depth += 1;
+        fuel.enter_depth()?;
         let result = self.index_normal_parts(ty, fuel);
-        fuel.depth -= 1;
+        fuel.leave_depth();
         result
     }
 
     fn index_normal_parts(&self, ty: &Type, fuel: &mut Fuel<'_>) -> Result<Type, Stop> {
         fuel.check_cancelled()?;
-        if fuel.depth > fuel.max_depth {
-            return Err(Stop::Budget);
-        }
-        let head = self.index_forced(ty.clone(), fuel)?;
+        let mut memo_key = None;
+        let head = self.index_forced_with_memo(ty.clone(), fuel, &mut memo_key)?;
         let mut stop = None;
         let mut part = |t: &Type| {
             if stop.is_some() {
@@ -94,13 +99,31 @@ impl Checker<'_> {
         };
         let normal = match head {
             Type::Index(index) => match *index {
-                Index::Cons(head, tail) => cons(part(&head), part(&tail)),
+                Index::Cons(head, tail) => {
+                    let h = part(&head);
+                    let t = part(&tail);
+                    if stop.is_none() {
+                        match cons(h, t, fuel) {
+                            Ok(v) => v,
+                            Err(e) => {
+                                stop.get_or_insert(e);
+                                Type::Error
+                            }
+                        }
+                    } else {
+                        Type::Error
+                    }
+                }
                 Index::Succ(inner) => {
                     let inner = part(&inner);
-                    succ(inner).unwrap_or_else(|e| {
-                        stop.get_or_insert(e);
+                    if stop.is_none() {
+                        succ(inner, fuel).unwrap_or_else(|e| {
+                            stop.get_or_insert(e);
+                            Type::Error
+                        })
+                    } else {
                         Type::Error
-                    })
+                    }
                 }
                 // a function or a call that waits keeps its arguments as
                 // they are: one it never uses is never computed
@@ -109,24 +132,41 @@ impl Checker<'_> {
             },
             other => other.map_children(&mut part),
         };
-        stop.map_or(Ok(normal), Err)
+        if let Some(err) = stop {
+            return Err(err);
+        }
+        if let Some(key) = memo_key {
+            self.store_memo(key, &normal);
+        }
+        Ok(normal)
     }
 
     /// `ty` reduced at its head, nested within the depth budget.
     pub(self) fn index_forced(&self, ty: Type, fuel: &mut Fuel<'_>) -> Result<Type, Stop> {
-        fuel.depth += 1;
-        let result = if fuel.depth > fuel.max_depth {
-            Err(Stop::Budget)
-        } else {
-            self.index_head(ty, fuel)
-        };
-        fuel.depth -= 1;
+        self.index_forced_with_memo(ty, fuel, &mut None)
+    }
+
+    fn index_forced_with_memo(
+        &self,
+        ty: Type,
+        fuel: &mut Fuel<'_>,
+        memo_key: &mut Option<MemoKey>,
+    ) -> Result<Type, Stop> {
+        fuel.enter_depth()?;
+        let result = self.index_head(ty, fuel, memo_key);
+        fuel.leave_depth();
         result
     }
 
     /// Reduces the head of `ty` until it is a value: a call with all its
     /// arguments runs, in a loop, so a tail call runs in place.
-    fn index_head(&self, mut ty: Type, fuel: &mut Fuel<'_>) -> Result<Type, Stop> {
+    fn index_head(
+        &self,
+        mut ty: Type,
+        fuel: &mut Fuel<'_>,
+        outer_memo: &mut Option<MemoKey>,
+    ) -> Result<Type, Stop> {
+        let mut local_memo: Option<MemoKey> = None;
         loop {
             if let Type::Meta(_) = ty {
                 let resolved = self.store.resolve(&ty);
@@ -137,10 +177,10 @@ impl Checker<'_> {
                 continue;
             }
             let Type::Index(index) = &ty else {
-                return Ok(ty);
+                break;
             };
             let Index::Apply { fun, args } = &**index else {
-                return Ok(ty);
+                break;
             };
             let Some(arity) = self.fun_arity(fun) else {
                 // a body this module does not have waits for one
@@ -149,8 +189,20 @@ impl Checker<'_> {
             if args.len() < arity {
                 return Ok(ty);
             }
-            fuel.step()?;
             let (now, rest) = args.split_at(arity);
+            if rest.is_empty() {
+                match self.probe_memo(fun, now, local_memo.is_none(), fuel)? {
+                    MemoProbe::Hit(value) => {
+                        ty = value;
+                        break;
+                    }
+                    MemoProbe::Miss(Some(key)) => {
+                        local_memo = Some(key);
+                    }
+                    MemoProbe::Skip | MemoProbe::Miss(None) => {}
+                }
+            }
+            fuel.step()?;
             let result = match self.index_call(fun, now, fuel) {
                 Ok(result) => result,
                 // the call waits for an unknown and stands for itself
@@ -159,6 +211,13 @@ impl Checker<'_> {
             };
             ty = rest.iter().cloned().fold(result, Type::app);
         }
+        if let Some(key) = local_memo
+            && let Some(key) = self.store_memo(key, &ty)
+            && outer_memo.is_none()
+        {
+            *outer_memo = Some(key);
+        }
+        Ok(ty)
     }
 
     /// Number of arguments `fun` takes before it reduces, or `None` when a
@@ -181,7 +240,16 @@ impl Checker<'_> {
         if pushed {
             self.push_diag_call(fun, args, fuel);
         }
-        let result = match fun {
+        let result = self.index_call_body(fun, args, fuel);
+        #[cfg(not(target_arch = "wasm32"))]
+        if fuel.diag.is_some() {
+            self.finish_diag_call(fun, args, pushed, result.is_err(), fuel);
+        }
+        result
+    }
+
+    fn index_call_body(&self, fun: &Fun, args: &[Type], fuel: &mut Fuel<'_>) -> Result<Type, Stop> {
+        match fun {
             Fun::Let { module, name } => {
                 let body = self.let_body(module, name).ok_or(Stop::Stuck)?;
                 if fuel.trace.is_some() {
@@ -202,49 +270,60 @@ impl Checker<'_> {
                 self.index_eval(&lam.body, &env, fuel)
             }
             Fun::Thunk { term, env } => self.index_eval(term, env, fuel),
-            Fun::Builtin(Builtin::Succ) => succ(self.index_forced(args[0].clone(), fuel)?),
+            Fun::Builtin(Builtin::Succ) => {
+                let inner = self.index_forced(args[0].clone(), fuel)?;
+                succ(inner, fuel)
+            }
             Fun::Builtin(Builtin::Cons) => {
                 let tail = self.index_forced(args[1].clone(), fuel)?;
-                Ok(cons(args[0].clone(), tail))
+                cons(args[0].clone(), tail, fuel)
             }
             Fun::Builtin(Builtin::Row(op)) => {
-                let mut blocked = fuel.blocked.take();
-                let mut normal = |t: &Type| self.index_unfolded(t, fuel);
-                let out = self.reduce_row_function(*op, args, &mut normal, &mut blocked);
-                if fuel.blocked.is_none() {
-                    fuel.blocked = blocked;
-                }
-                let value = match out {
-                    Ok(Some(value)) => value,
-                    Ok(None) => return Err(Stop::Stuck),
-                    Err(stop) => return Err(stop),
+                let Some(value) = self.reduce_row_function(*op, args, fuel)? else {
+                    return Err(Stop::Stuck);
                 };
                 if fuel.trace.is_some() {
                     fuel.push_step(Step::Prim(*op, value.clone()));
                 }
                 Ok(value)
             }
-        };
-        #[cfg(not(target_arch = "wasm32"))]
-        if fuel.diag.is_some() {
-            self.finish_diag_call(fun, args, pushed, result.is_err(), fuel);
         }
-        result
     }
 
     /// The value of `term`, with `env` the values of its names; what an
     /// argument computes waits for its use.
     fn index_eval(&self, term: &Term, env: &[Type], fuel: &mut Fuel<'_>) -> Result<Type, Stop> {
         fuel.check_cancelled()?;
-        if let Some(value) = at_hand(term, env) {
+        if let Some(value) = at_hand(term, env, fuel)? {
             return Ok(value);
         }
         Ok(match term {
             Term::List(items) => {
-                index(Index::List(items.iter().map(|t| suspend(t, env)).collect()))
+                fuel.charge_nodes(
+                    u32::try_from(items.len().saturating_add(1)).unwrap_or(u32::MAX),
+                )?;
+                let mut out = Vec::with_capacity(items.len());
+                for item in items {
+                    out.push(suspend(item, env, fuel)?);
+                }
+                index(Index::List(out))
             }
-            Term::Tuple(items) => Type::Tuple(items.iter().map(|t| suspend(t, env)).collect()),
-            Term::App(f, arg) => Type::app(self.index_eval(f, env, fuel)?, suspend(arg, env)),
+            Term::Tuple(items) => {
+                fuel.charge_nodes(
+                    u32::try_from(items.len().saturating_add(1)).unwrap_or(u32::MAX),
+                )?;
+                let mut out = Vec::with_capacity(items.len());
+                for item in items {
+                    out.push(suspend(item, env, fuel)?);
+                }
+                Type::Tuple(out)
+            }
+            Term::App(f, arg) => {
+                let f = self.index_eval(f, env, fuel)?;
+                let arg = suspend(arg, env, fuel)?;
+                fuel.charge_nodes(1)?;
+                Type::app(f, arg)
+            }
             Term::If(condition, yes, no) => {
                 let condition = self.index_eval(condition, env, fuel)?;
                 let forced = self.index_forced(condition, fuel)?;
@@ -293,7 +372,8 @@ impl Checker<'_> {
             }
             Term::Local(pat, value, rest) => {
                 let mut bound = env.to_vec();
-                self.index_bind(pat, suspend(value, env), &mut bound, fuel)?;
+                let value = suspend(value, env, fuel)?;
+                self.index_bind(pat, value, &mut bound, fuel)?;
                 self.index_eval(rest, &bound, fuel)?
             }
             Term::Op(op, a, b, kind) => {
@@ -322,65 +402,97 @@ fn applied(fun: Fun) -> Type {
 
 /// The value of a term that computes nothing: a name, a literal, a type
 /// or a function.
-fn at_hand(term: &Term, env: &[Type]) -> Option<Type> {
+fn at_hand(term: &Term, env: &[Type], fuel: &mut Fuel<'_>) -> Result<Option<Type>, Stop> {
     // a name no binder holds, as a forged interface may give, stays unknown
     let local = |i: &u32| {
         let at = env.len().checked_sub(1 + *i as usize);
         at.map_or(Type::Error, |k| env[k].clone())
     };
-    Some(match term {
+    let value = match term {
         Term::Var(i) => local(i),
-        Term::Let { module, name } => applied(Fun::Let {
-            module: module.clone(),
-            name: name.clone(),
-        }),
-        Term::Builtin(builtin) => applied(Fun::Builtin(*builtin)),
-        Term::Ty(ty, names) if names.is_empty() => ty.clone(),
+        Term::Let { module, name } => {
+            fuel.charge_nodes(1)?;
+            applied(Fun::Let {
+                module: module.clone(),
+                name: name.clone(),
+            })
+        }
+        Term::Builtin(builtin) => {
+            fuel.charge_nodes(1)?;
+            applied(Fun::Builtin(*builtin))
+        }
+        Term::Ty(ty, names) if names.is_empty() => {
+            fuel.charge_nodes(1)?;
+            ty.clone()
+        }
         Term::Ty(ty, names) => {
+            fuel.charge_nodes(u32::try_from(names.len().saturating_add(1)).unwrap_or(u32::MAX))?;
             let subst: Vec<(String, Type)> = names
                 .iter()
                 .map(|(name, i)| (name.clone(), local(i)))
                 .collect();
             ty.substitute(&subst)
         }
-        Term::Lit(Lit::Int(n)) => index(Index::Int(*n)),
-        Term::Lit(Lit::Char(c)) => index(Index::Char(*c)),
-        Term::Lit(Lit::Symbol(s)) => Type::Symbol(s.clone()),
-        Term::Lam(lam) => applied(Fun::Closure {
-            lam: lam.clone(),
-            env: env.into(),
-        }),
-        _ => return None,
-    })
+        Term::Lit(Lit::Int(n)) => {
+            let n = fuel.check_int_bits(*n)?;
+            fuel.charge_nodes(1)?;
+            index(Index::Int(n))
+        }
+        Term::Lit(Lit::Char(c)) => {
+            fuel.charge_nodes(1)?;
+            index(Index::Char(*c))
+        }
+        Term::Lit(Lit::Symbol(s)) => {
+            fuel.charge_nodes(1)?;
+            Type::Symbol(s.clone())
+        }
+        Term::Lam(lam) => {
+            fuel.charge_nodes(1)?;
+            applied(Fun::Closure {
+                lam: lam.clone(),
+                env: env.into(),
+            })
+        }
+        _ => return Ok(None),
+    };
+    Ok(Some(value))
 }
 
 /// What `term` computes, when it is needed.
-fn suspend(term: &Term, env: &[Type]) -> Type {
-    at_hand(term, env).unwrap_or_else(|| {
-        applied(Fun::Thunk {
-            term: Arc::new(term.clone()),
-            env: env.into(),
-        })
-    })
+fn suspend(term: &Term, env: &[Type], fuel: &mut Fuel<'_>) -> Result<Type, Stop> {
+    if let Some(value) = at_hand(term, env, fuel)? {
+        return Ok(value);
+    }
+    fuel.charge_nodes(1)?;
+    Ok(applied(Fun::Thunk {
+        term: Arc::new(term.clone()),
+        env: env.into(),
+    }))
 }
 
-fn succ(n: Type) -> Result<Type, Stop> {
+fn succ(n: Type, fuel: &mut Fuel<'_>) -> Result<Type, Stop> {
     Ok(match n {
         Type::Index(i) if matches!(*i, Index::Int(_)) => {
             let Index::Int(n) = *i else {
                 unreachable!("a number")
             };
-            index(Index::Int(
-                n.checked_add(1)
-                    .ok_or_else(|| ops::too_large(&format!("Succ {n}")))?,
-            ))
+            let next = n
+                .checked_add(1)
+                .ok_or_else(|| ops::too_large(&format!("Succ {n}")))?;
+            let next = fuel.check_int_bits(next)?;
+            fuel.charge_nodes(1)?;
+            index(Index::Int(next))
         }
-        other => index(Index::Succ(Box::new(other))),
+        other => {
+            fuel.charge_nodes(1)?;
+            index(Index::Succ(Box::new(other)))
+        }
     })
 }
 
-fn cons(head: Type, tail: Type) -> Type {
-    match tail {
+fn cons(head: Type, tail: Type, fuel: &mut Fuel<'_>) -> Result<Type, Stop> {
+    fuel.charge_nodes(1)?;
+    Ok(match tail {
         Type::Index(i) if matches!(*i, Index::List(_)) => {
             let Index::List(mut items) = *i else {
                 unreachable!("a list")
@@ -389,7 +501,7 @@ fn cons(head: Type, tail: Type) -> Type {
             index(Index::List(items))
         }
         other => index(Index::Cons(Box::new(head), Box::new(other))),
-    }
+    })
 }
 
 /// A value that waits for an unknown: a variable, a call that cannot run
