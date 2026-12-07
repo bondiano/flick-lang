@@ -201,17 +201,20 @@ impl Lower<'_> {
             return self.intrinsic(Intrinsic::FromResult, false, vec![], block, span);
         }
         let from = value.binding.module_export().map(|(from, _)| from);
+        let is_embed_host = |f: &str| f == "host" || f.starts_with("host:");
         #[cfg(not(target_arch = "wasm32"))]
         let is_native_c_candidate = self.allow_native_c_ffi
             && from.is_some_and(|from| {
                 !from.starts_with("flick:")
                     && !from.starts_with("plugin:")
                     && !from.starts_with("wit:")
+                    && !is_embed_host(from)
             });
-        // a VM plugin's function is a call of the VM itself, in any lowering
-        let can_bridge_foreign = from.is_some_and(|from| from.starts_with("plugin:"))
-            || (self.allow_foreign_bridge
-                && (!self.stdlib_foreign_only || from.is_some_and(|f| f.starts_with("flick:"))));
+        // VM plugin and embedder host functions are calls of the VM itself, in any lowering
+        let can_bridge_foreign =
+            from.is_some_and(|from| from.starts_with("plugin:") || is_embed_host(from))
+                || (self.allow_foreign_bridge
+                    && (!self.stdlib_foreign_only || from.is_some_and(|f| f.starts_with("flick:"))));
         let kind = match foreign_intrinsic(value) {
             #[cfg(not(target_arch = "wasm32"))]
             None if is_native_c_candidate => {

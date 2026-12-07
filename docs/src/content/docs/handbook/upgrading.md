@@ -86,6 +86,7 @@ change needs.
 | [Breakpoints and stepping in the REPL](#breakpoints-and-stepping-in-the-repl) | no | — |
 | [VM Tier 1 runs six preparation-time bytecode optimizations](#vm-tier-1-runs-six-preparation-time-bytecode-optimizations) | no | — |
 | [Standalone `flick-vm run --stats-json` and VM performance budgets](#standalone-flick-vm-run---stats-json-and-vm-performance-budgets) | no | — |
+| [Embed `flick-vm` in Rust and C applications](#embed-flick-vm-in-rust-and-c-applications) | no | — |
 
 `flick check --fix page.md` rewrites the `flick` code blocks of a Markdown
 page, each checked on its own.
@@ -1252,3 +1253,33 @@ zero-tolerance deterministic counter budgets in `tools/perf/budgets.json` (with
 independent checksum verification across VM, JS release, Go, and TypeScript +
 Effect comparison points, ratcheted by `just ratchet`). Existing Flick sources
 require no edits.
+
+## Embed `flick-vm` in Rust and C applications
+
+Native host applications can now embed `flick-vm` directly without spawning a
+CLI process or using native C FFI `dlopen`:
+
+- **`"host"` / `"host:<ns>"` foreign bindings.** On `--target vm`, `foreign`
+  declarations targeting `from "host" "<name>"` or `from "host:<ns>" "<name>"`
+  bypass C-ABI scalar restrictions and pass arbitrary Flick data (scalars,
+  strings, bytes, lists, tuples, records, and variants) between guest code and
+  host callbacks. Host callbacks run without requiring `Capability::Ffi`, while
+  unregistered host bindings and signature mismatches are rejected before
+  execution.
+- **Safe Rust API (`flick_vm::embed`).** `EmbeddedVm` wraps a sandboxed
+  `VmSession` with checked `EmbedValue` marshalling, `lookup_export`,
+  `register_host_fn` (supporting synchronous returns, typed Flick errors, and
+  suspending `HostTaskId` callbacks), and a host-owned non-blocking scheduler
+  (`start_call`, `step(fuel)`, `run_until_idle`, `wake_host_task`,
+  `fail_host_task`, `abandon_call`, `shutdown`). `flick_vm::embed` is gated to
+  non-`wasm32` targets so `flick_vm_wasm.wasm` stays unchanged.
+- **Thin C99 ABI (`flick-vm-c`).** The sibling crate `flick-vm-c` exports a
+  checked-in C99 header (`flick-vm-c/include/flick_vm.h`) with opaque handles,
+  stable `flick_status_t` error codes, value constructors and inspectors,
+  sync and suspending host callbacks, cooperative stepping, and atomic
+  live-handle counters (`flick_vm_global_live_handles`, `flick_vm_live_handles`)
+  for zero-leak verification.
+- **Examples.** Runnable Rust (`examples/embed-rust` +
+  `flick-vm/examples/embed_rust.rs`) and two-turn C (`examples/embed-c`)
+  embedding examples are verified by `just vm-embed`. Existing Flick sources
+  require no edits.

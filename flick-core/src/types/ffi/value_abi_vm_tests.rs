@@ -180,6 +180,22 @@ fn c_attribute_validates_target_forms() {
          foreign pure parse_expr from \"wit:flick:plugin/compiler@0.6.0\" \"parse-expr\"\n",
     );
     assert!(wit_import.is_empty(), "{wit_import:?}");
+
+    let host_imports = check_vm(
+        "module Probe exposing (bonus, async_bonus, eff_bonus, pure_bonus, apply_turn)\n\
+         type Tag = Tag String Int\n\
+         bonus : { score : Int; points : Int } ->{} Int\n\
+         foreign bonus from \"host\" \"bonus\"\n\
+         async_bonus : List Int ->{Async} Tag\n\
+         foreign async_bonus from \"host:game\" \"async_bonus\"\n\
+         eff_bonus : (Int, String) ->{} Option Int\n\
+         foreign effect eff_bonus from \"host:rules\" \"eff_bonus\"\n\
+         pure_bonus : Int -> Int -> Int\n\
+         foreign pure pure_bonus from \"host\" \"pure_bonus\"\n\
+         apply_turn : { score : Int; points : Int } ->{} Int\n\
+         let apply_turn turn = turn.score + turn.points + bonus turn\n",
+    );
+    assert!(host_imports.is_empty(), "{host_imports:?}");
 }
 
 #[test]

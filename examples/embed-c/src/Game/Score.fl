@@ -1,0 +1,7 @@
+module Game.Score exposing (apply_turn)
+
+turn_bonus : () ->{} Int
+foreign turn_bonus from "host" "turn_bonus"
+
+apply_turn : { score : Int; points : Int } ->{} Int
+let apply_turn turn = turn.score + turn.points + turn_bonus ()

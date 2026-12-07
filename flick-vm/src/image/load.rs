@@ -26,6 +26,10 @@ pub struct LoadReport {
 
 /// Validates hashes and imported interfaces, remaps `CodeId`s and `ObjectId`s
 /// monotonically, and links `image` into `session`.
+#[expect(
+    clippy::too_many_lines,
+    reason = "sequential image verification, rollback-safe heap restore, and interface registration"
+)]
 pub fn load_image_into_session(
     session: &mut VmSession,
     image: &VmImage,
@@ -131,6 +135,12 @@ pub fn load_image_into_session(
         session
             .modules
             .insert(rec.name.clone(), rec.interface.clone());
+        #[cfg(not(target_arch = "wasm32"))]
+        for (binding_name, scheme) in &rec.foreign_schemes {
+            session
+                .binding_schemes
+                .insert(Name::new(&rec.name, binding_name), scheme.clone());
+        }
     }
     if session.root_layer_name.is_none()
         && let Some(root) = &image.manifest.root_layer
@@ -316,12 +326,14 @@ fn image_capability_roots(image: &VmImage) -> Option<Vec<Name>> {
     if let Some(entry) = &image.manifest.entry {
         return Some(vec![entry.clone()]);
     }
-    // REPL session snapshots saved via `SaveSelection::WholeSession` carry
+    // REPL snapshots and library images lowered with `Host.live` carry
     // transitive `std` / `Host.live` helper modules (`ChildProcess`, `File`, ...)
-    // in `image.interfaces` even when user phrases never call them. Checking
-    // from `Repl.*` globals still rejects any capability reachable from user
-    // phrases while allowing pure/Ref REPL images to reload under sandboxing.
-    if image.manifest.root_layer.is_some() {
+    // in `image.interfaces` (with empty synthesized interfaces for library builds)
+    // even when user code never calls them. Checking from `Repl.*` globals or
+    // from user modules that actually declare exports still statically rejects
+    // any capability reachable from user code without false denials on unused
+    // root-layer services.
+    if let Some(root_layer) = &image.manifest.root_layer {
         let repl_roots: Vec<Name> = image
             .program
             .globals
@@ -331,6 +343,24 @@ fn image_capability_roots(image: &VmImage) -> Option<Vec<Name>> {
             .collect();
         if !repl_roots.is_empty() {
             return Some(repl_roots);
+        }
+        let exported_modules: BTreeSet<&str> = image
+            .interfaces
+            .iter()
+            .filter(|rec| !rec.interface.exports.is_empty() && rec.name != root_layer.module)
+            .map(|rec| rec.name.as_str())
+            .collect();
+        if !exported_modules.is_empty() {
+            let roots: Vec<Name> = image
+                .program
+                .globals
+                .iter()
+                .filter(|g| exported_modules.contains(g.name.module.as_str()))
+                .map(|g| g.name.clone())
+                .collect();
+            if !roots.is_empty() {
+                return Some(roots);
+            }
         }
     }
     if !image.interfaces.is_empty() {

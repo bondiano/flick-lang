@@ -27,6 +27,8 @@ use std::{error, fmt};
 
 use flick_core::iface::{IFACE_VERSION, Interface};
 use flick_core::ir::memory::{CodeId, Name, Program};
+#[cfg(not(target_arch = "wasm32"))]
+use flick_core::types::Type;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
@@ -106,6 +108,12 @@ pub struct ModuleRecord {
     /// Fingerprints of imported external modules checked at load time.
     #[serde(default)]
     pub import_fingerprints: BTreeMap<String, String>,
+    /// Closed type schemes of non-exported `foreign` bindings declared in this
+    /// module, allowing embedders to validate `from "host"` bindings even when
+    /// they stay module-private.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub foreign_schemes: BTreeMap<String, Type>,
 }
 
 /// Optional tier-1 preparation metadata bundled when the entry is tier-1-preparable.
@@ -234,6 +242,17 @@ impl VmImage {
     pub fn with_repl_meta(mut self, meta: Vec<u8>) -> Self {
         self.repl_meta = Some(meta);
         self
+    }
+
+    /// Attaches closed type schemes for non-exported `foreign` bindings from
+    /// module declaration interfaces (e.g. `Compiled.declarations`).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn with_declaration_foreign_schemes(
+        mut self,
+        declarations: &[&Interface],
+    ) -> Result<Self, ImageError> {
+        save::attach_foreign_schemes(&mut self.interfaces, &self.program, declarations)?;
+        Ok(self)
     }
 
     /// Returns a copy with overridden header hashes (for negative compatibility testing).

@@ -35,9 +35,9 @@ use std::{error, fmt};
 use flick_core::ir::memory::MemorySpan;
 
 pub use capabilities::{
-    Capability, CapabilitySet, check_program_capabilities, required_capability_for_effect,
-    required_capability_for_foreign_call, required_capability_for_host_primitive,
-    required_capability_for_host_service,
+    Capability, CapabilitySet, check_program_capabilities, is_embed_host_module,
+    required_capability_for_effect, required_capability_for_foreign_call,
+    required_capability_for_host_primitive, required_capability_for_host_service,
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use limits::SystemWallClock;

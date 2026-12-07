@@ -91,6 +91,12 @@ impl Machine<'_, '_> {
                 let cause = self.interrupt_cause(by)?;
                 self.wake_fiber_with_failure(target, cause)?;
             }
+            #[cfg(not(target_arch = "wasm32"))]
+            Some(ParkReason::HostTask { id }) => {
+                self.cancel_pending_host_task(id)?;
+                let cause = self.interrupt_cause(by)?;
+                self.wake_fiber_with_failure(target, cause)?;
+            }
             Some(
                 ParkReason::Deferred { .. }
                 | ParkReason::Fiber { .. }

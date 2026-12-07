@@ -1243,6 +1243,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "flick-vm-c"
+version = "0.3.0"
+dependencies = [
+ "flick-core",
+ "flick-vm",
+]
+
+[[package]]
 name = "flick-vm-wasm"
 version = "0.1.0"
 dependencies = [
