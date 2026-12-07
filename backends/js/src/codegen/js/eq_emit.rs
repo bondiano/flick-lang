@@ -206,18 +206,24 @@ impl<'d> Gen<'_, 'd> {
             }
             ClosedKind::Unboxed(inner) => self.emit_inline_eq(&inner, l, r),
             ClosedKind::Option(inner) => {
+                if !self.is_simple_eq(&inner) {
+                    let helper = self.eq_helper(ty);
+                    return call(self.a, self.leaf(&helper), &[l, r]);
+                }
                 spill_pair(self, &mut l, &mut r);
-                let lt = self.member(l, "_tag");
-                let rt = self.member(r, "_tag");
+                let (lt, rt) = (self.member(l, "_tag"), self.member(r, "_tag"));
                 let same_tag = self.infix_op(lt, "===", rt);
                 let is_none = self.infix_op(lt, "===", self.string("None"));
-                let lv = self.member(l, "value");
-                let rv = self.member(r, "value");
-                let val_eq = self.emit_closed_eq(&inner, lv, rv);
+                let val_eq =
+                    self.emit_closed_eq(&inner, self.member(l, "value"), self.member(r, "value"));
                 let payload = self.infix_op(is_none, "||", val_eq);
                 self.infix_op(same_tag, "&&", payload)
             }
             ClosedKind::Result(err_ty, ok_ty) => {
+                if !self.is_simple_eq(&err_ty) || !self.is_simple_eq(&ok_ty) {
+                    let helper = self.eq_helper(ty);
+                    return call(self.a, self.leaf(&helper), &[l, r]);
+                }
                 spill_pair(self, &mut l, &mut r);
                 let lt = self.member(l, "_tag");
                 let rt = self.member(r, "_tag");
@@ -349,52 +355,76 @@ impl<'d> Gen<'_, 'd> {
         name
     }
 
+    fn ret_field_eq(&mut self, ty: &IrType, la: Js<'d>, rb: Js<'d>, field: &str) -> Vec<Stmt<'d>> {
+        let (mut pre, cond) = self.block(|g| {
+            let (lf, rf) = (g.member(la, field), g.member(rb, field));
+            g.emit_closed_eq(ty, lf, rf)
+        });
+        pre.push(Stmt::ret(self.a, None, cond));
+        pre
+    }
+
+    fn eq_list_helper(&mut self, elem_ty: &IrType) -> Vec<Stmt<'d>> {
+        let a = self.a;
+        let mut stmts = vec![self.line("if ($a.length !== $b.length) return false;")];
+        let (mut body, cond) = self.block(|g| {
+            let (ai, bi) = (g.leaf("$a[$i]"), g.leaf("$b[$i]"));
+            if g.needs_stable_operand(elem_ty) {
+                g.buf.push(g.constant("$x", ai));
+                g.buf.push(g.constant("$y", bi));
+                g.emit_closed_eq(elem_ty, g.leaf("$x"), g.leaf("$y"))
+            } else {
+                g.emit_closed_eq(elem_ty, ai, bi)
+            }
+        });
+        let neg = self.negate_bool(cond);
+        body.push(Stmt::new(
+            docvec![
+                a,
+                "if (",
+                neg.at(a, Before::Delimiter, After::Delimiter),
+                ") return false;"
+            ],
+            neg.flags,
+        ));
+        let i_decl = if self.options.typescript() {
+            "let $i: number = 0"
+        } else {
+            "let $i = 0"
+        };
+        stmts.push(Stmt::new(
+            docvec![
+                a,
+                "for (",
+                i_decl,
+                "; $i < $a.length; $i++) ",
+                block(a, &body)
+            ],
+            MULTILINE,
+        ));
+        stmts.push(self.line("return true;"));
+        stmts
+    }
+
     fn build_eq_helper_body(&mut self, ty: &IrType) -> Vec<Stmt<'d>> {
         let a = self.a;
         let mut stmts = vec![self.line("if ($a === $b) return true;")];
-        let la = self.leaf("$a");
-        let rb = self.leaf("$b");
+        let (la, rb) = (self.leaf("$a"), self.leaf("$b"));
         match self.classify_eq(ty) {
-            Some(ClosedKind::List(elem_ty)) => {
-                stmts.push(self.line("if ($a.length !== $b.length) return false;"));
-                let (loop_stmts, cond) = self.block(|g| {
-                    let ai = g.leaf("$a[$i]");
-                    let bi = g.leaf("$b[$i]");
-                    if g.needs_stable_operand(&elem_ty) {
-                        g.buf.push(g.constant("$x", ai));
-                        g.buf.push(g.constant("$y", bi));
-                        g.emit_closed_eq(&elem_ty, g.leaf("$x"), g.leaf("$y"))
-                    } else {
-                        g.emit_closed_eq(&elem_ty, ai, bi)
-                    }
-                });
-                let mut body = loop_stmts;
-                let neg = self.negate_bool(cond);
-                body.push(Stmt::new(
-                    docvec![
-                        a,
-                        "if (",
-                        neg.at(a, Before::Delimiter, After::Delimiter),
-                        ") return false;"
-                    ],
-                    neg.flags,
-                ));
-                let i_decl = if self.options.typescript() {
-                    "let $i: number = 0"
-                } else {
-                    "let $i = 0"
-                };
+            Some(ClosedKind::List(elem_ty)) => stmts.extend(self.eq_list_helper(&elem_ty)),
+            Some(ClosedKind::Option(inner)) => {
+                stmts.push(self.line("if ($a._tag !== $b._tag) return false;"));
+                stmts.push(self.line("if ($a._tag === \"None\") return true;"));
+                stmts.extend(self.ret_field_eq(&inner, la, rb, "value"));
+            }
+            Some(ClosedKind::Result(err_ty, ok_ty)) => {
+                stmts.push(self.line("if ($a._tag !== $b._tag) return false;"));
+                let ok_body = self.ret_field_eq(&ok_ty, la, rb, "success");
                 stmts.push(Stmt::new(
-                    docvec![
-                        a,
-                        "for (",
-                        i_decl,
-                        "; $i < $a.length; $i++) ",
-                        block(a, &body)
-                    ],
+                    docvec![a, "if ($a._tag === \"Success\") ", block(a, &ok_body)],
                     MULTILINE,
                 ));
-                stmts.push(self.line("return true;"));
+                stmts.extend(self.ret_field_eq(&err_ty, la, rb, "failure"));
             }
             Some(ClosedKind::TaggedAdt(variants)) => {
                 stmts.push(self.line("if ($a._tag !== $b._tag) return false;"));
@@ -403,24 +433,23 @@ impl<'d> Gen<'_, 'd> {
                     if fields.is_empty() {
                         continue;
                     }
-                    let (pre, cond) = self.block(|g| {
+                    let (mut arm, cond) = self.block(|g| {
                         let parts: Vec<Js<'d>> = fields
                             .iter()
                             .enumerate()
                             .map(|(i, fty)| {
                                 let field = format!("_{i}");
-                                let lf = g.member(la, &field);
-                                let rf = g.member(rb, &field);
-                                g.emit_closed_eq(fty, lf, rf)
+                                g.emit_closed_eq(fty, g.member(la, &field), g.member(rb, &field))
                             })
                             .collect();
                         g.and_all(&parts)
                     });
-                    let mut arm = pre;
                     arm.push(Stmt::ret(a, None, cond));
                     let tag_lit = self.string(&tag);
-                    let case_doc = docvec![a, "case ", tag_lit.doc, ": ", block(a, &arm)];
-                    cases.push(Stmt::new(case_doc, MULTILINE));
+                    cases.push(Stmt::new(
+                        docvec![a, "case ", tag_lit.doc, ": ", block(a, &arm)],
+                        MULTILINE,
+                    ));
                 }
                 cases.push(self.line("default: return true;"));
                 stmts.push(Stmt::new(
@@ -435,8 +464,7 @@ impl<'d> Gen<'_, 'd> {
             }
             None => {
                 let eq = self.rt("equals");
-                let called = call(a, eq, &[la, rb]);
-                stmts.push(Stmt::ret(a, None, called));
+                stmts.push(Stmt::ret(a, None, call(a, eq, &[la, rb])));
             }
         }
         stmts
