@@ -90,7 +90,7 @@ fn generate_esm(
             continue;
         }
         let optimized =
-            primitives.map(|prims| optimize::module(request, data, module, lang, prims));
+            primitives.map(|prims| optimize::module(request, data, module, lang, prims, None));
         let module = optimized.as_ref().unwrap_or(module);
         for (physical, output) in codegen::js_parts(module, options, layout) {
             pending.extend(output.imports.iter().cloned());
@@ -163,7 +163,7 @@ fn generate_cjs(
             continue;
         }
         let optimized =
-            primitives.map(|prims| optimize::module(request, data, module, lang, prims));
+            primitives.map(|prims| optimize::module(request, data, module, lang, prims, None));
         let module = optimized.as_ref().unwrap_or(module);
         for (physical, output) in
             codegen::js_parts_with_format(module, &cjs_options, layout, ModuleFormat::Cjs)
@@ -225,7 +225,7 @@ fn generate_iife(
             continue;
         }
         let optimized =
-            primitives.map(|prims| optimize::module(request, data, module, lang, prims));
+            primitives.map(|prims| optimize::module(request, data, module, lang, prims, None));
         let module = optimized.as_ref().unwrap_or(module);
         for (physical, output) in
             codegen::js_parts_with_format(module, options, layout, ModuleFormat::Iife)

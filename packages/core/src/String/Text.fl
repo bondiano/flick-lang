@@ -60,12 +60,10 @@ length_of : String -> Int
 foreign pure length_of from "flick:String" "length"
 
 unit_at : Int -> String -> Option Int
-foreign pure unit_at from "flick:String" "charCodeAt"
-  arity 1
+foreign pure unit_at from "flick:String" "flickCharCodeAt"
 
 part : Int -> Int -> String -> String
-foreign pure part from "flick:String" "slice"
-  arity 2
+foreign pure part from "flick:String" "flickSlice"
 
 /// The first occurrence of `needle` at or after the unit `start`.
 find_from : String -> Int -> String -> Option Int
@@ -75,8 +73,7 @@ let find_from needle start s =
   | None -> None
 
 index_of : String -> String -> Option Int
-foreign pure index_of from "flick:String" "indexOf"
-  arity 1
+foreign pure index_of from "flick:String" "flickIndexOf"
 
 item_at : Int -> List a -> Option a
 foreign pure item_at from "flick:rt" "listGet"

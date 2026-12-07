@@ -26,8 +26,7 @@ count_of : List a -> Int
 foreign pure count_of from "flick:rt" "listLength"
 
 index_of : String -> String -> Option Int
-foreign pure index_of from "flick:String" "indexOf"
-  arity 1
+foreign pure index_of from "flick:String" "flickIndexOf"
 
 eq_list : (a -> a -> Bool) -> List a -> List a -> Bool
 let eq_list e a b =
@@ -62,13 +61,11 @@ let show_list s l = fold_list (fun t x -> (if t == "[" then "[" else t ++ ", ") 
 
 text_contains : String -> String -> Bool
 let text_contains p s = index_of p s != None
-  @native "flick:String" "includes" when js || go
-    arity 1
+  @native "flick:String" "flickIncludes" when js || go
 
 text_starts_with : String -> String -> Bool
 let text_starts_with p s = index_of p s == Some 0
-  @native "flick:String" "startsWith" when js || go
-    arity 1
+  @native "flick:String" "flickStartsWith" when js || go
 
 show_arg : String -> String
 let show_arg text =

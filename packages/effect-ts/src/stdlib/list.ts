@@ -22,11 +22,17 @@ export {
   listPartition,
   flickOrder,
   listSortBy,
+  listSortInt,
+  listSortFloat,
+  listSortOrd,
+  listSortByNum,
   listLength,
   listSet,
   listSingleton,
   listRepeat,
   listRange,
+  listMapRange,
+  listFoldRange,
   listInitialize,
   listReverse,
   listConcat,
@@ -98,6 +104,20 @@ export const map2Eff = <A, B, C, E, R>(
 ): Effect.Effect<C, E, R> => Effect.zipWith(x, y, (a, b) => f(a, b));
 export const optionMap2 = <A, B, C>(f: (a: A, b: B) => C, x: Option.Option<A>, y: Option.Option<B>): Option.Option<C> =>
   x._tag === "Some" && y._tag === "Some" ? some(f(x.value, y.value)) : none;
+export const optionAll = <A>(xs: List<Option.Option<A>>): Option.Option<Array<A>> => {
+  const n = xs.length;
+  const probe = n < 8 ? n : 8;
+  for (let i = 0; i < probe; i++) {
+    if (item(xs, i)._tag === "None") return none;
+  }
+  const out: Array<A> = [];
+  for (let i = 0; i < n; i++) {
+    const v = item(xs, i);
+    if (v._tag === "None") return none;
+    out.push(v.value);
+  }
+  return some(out);
+};
 export const resultMap2 = <A, B, C, E>(
   f: (a: A, b: B) => C,
   x: Result.Result<A, E>,

@@ -1,8 +1,9 @@
 //! Portable entry launcher rendering; type classification belongs to the frontend.
 
+use std::fmt::Write as _;
 use std::iter;
 
-use flick_backend_support::effects::bindings;
+use flick_backend_support::effects::{bindings, rt_export_file};
 
 /// The runner of an entry: starts the `main` of the module at `entry`, a
 /// specifier relative to the runner, a pure one by a plain call. With the
@@ -17,40 +18,58 @@ pub fn runner(entry: &str, start: &Start, schema_aot: Option<&str>) -> String {
 pub fn named_runner(entry: &str, symbol: &str, start: &Start, schema_aot: Option<&str>) -> String {
     // the root of `main`: the live provider of each `Host` service it names,
     // imported alone so that a bundle keeps no other; none, no root at all
-    let run_main = |module: &'static str, host: &[String], rt: bool| {
+    let run_main = |module: &'static str, host: &[String], rt: bool| -> (String, String) {
         let providers: Vec<String> = (host.iter())
             .filter_map(|s| Some(format!("host{}", s.strip_prefix("Host.")?)))
             .collect();
         let list = providers.join(", ");
         let (root, run) = match (providers.is_empty(), rt) {
-            (true, _) => (None, "await runMain(main);".to_owned()),
+            (true, false) => (None, "await runMain(main);".to_owned()),
+            (true, true) => (None, "runMain(main);".to_owned()),
             (false, false) => (
                 Some("provideHost"),
                 format!("await runMain(main, {{ provide: provideHost([{list}]) }});"),
             ),
             (false, true) => (
                 Some("withHost"),
-                format!("await runMain(withHost([{list}], main));"),
+                format!("runMain(withHost([{list}], main));"),
             ),
         };
-        let names = iter::once("runMain")
+        let names: Vec<&str> = iter::once("runMain")
             .chain(root)
-            .chain(providers.iter().map(String::as_str));
-        (Some((names.collect::<Vec<_>>().join(", "), module)), run)
+            .chain(providers.iter().map(String::as_str))
+            .collect();
+        if !rt {
+            let import = format!("import {{ {} }} from \"{module}\";\n", names.join(", "));
+            return (import, run);
+        }
+        // On rt, import each runtime name from the subpath file that defines it,
+        // grouping names that share a file while preserving order (#1079).
+        let mut groups: Vec<(&str, Vec<&str>)> = Vec::new();
+        for name in names {
+            let spec = rt_export_file(name).unwrap_or(module);
+            if let Some((_, list)) = groups.iter_mut().find(|(s, _)| *s == spec) {
+                list.push(name);
+            } else {
+                groups.push((spec, vec![name]));
+            }
+        }
+        let mut import = String::new();
+        for (spec, list) in groups {
+            let _ = writeln!(import, "import {{ {} }} from \"{spec}\";", list.join(", "));
+        }
+        (import, run)
     };
     let (import, run) = match start {
-        Start::Call => (None, "main(undefined);".to_owned()),
+        Start::Call => (String::new(), "main(undefined);".to_owned()),
         Start::RunMain(host) => run_main(bindings::ADAPTER_PREFIX, host, false),
         Start::RunMainRt(host) => run_main(bindings::NATIVE_ENTRY, host, true),
         // what `run` returns is what the host takes from the module, such as Cloudflare's `fetch`
         Start::Run(module) => (
-            Some(("run".to_owned(), module.as_str())),
+            format!("import {{ run }} from \"{module}\";\n"),
             "export default run(main);".to_owned(),
         ),
     };
-    let import = import.map_or(String::new(), |(names, module)| {
-        format!("import {{ {names} }} from \"{module}\";\n")
-    });
     let imported = if symbol == "main" {
         "main".into()
     } else {
@@ -118,15 +137,17 @@ mod tests {
             &Start::RunMainRt(vec!["Host.Console".to_owned(), "Host.Clock".to_owned()]),
             None,
         );
+        assert!(rt.contains("import { runMain } from \"@flick-lang/runtime/rt/entry\";"));
         assert!(rt.contains(
-            "import { runMain, withHost, hostConsole, hostClock } from \"@flick-lang/runtime/rt\";"
+            "import { withHost, hostConsole, hostClock } from \"@flick-lang/runtime/rt/runner/host\";"
         ));
-        assert!(rt.ends_with("await runMain(withHost([hostConsole, hostClock], main));\n"));
+        assert!(!rt.contains("\"@flick-lang/runtime/rt\""));
+        assert!(rt.ends_with("runMain(withHost([hostConsole, hostClock], main));\n"));
         // no service named, no root and no provider in the bundle
         let none = named_runner("./App.js", "main", &Start::RunMainRt(vec![]), None);
         assert_eq!(
             none,
-            "#!/usr/bin/env node\nimport { runMain } from \"@flick-lang/runtime/rt\";\nimport { main } from \"./App.js\";\n\nawait runMain(main);\n"
+            "#!/usr/bin/env node\nimport { runMain } from \"@flick-lang/runtime/rt/entry\";\nimport { main } from \"./App.js\";\n\nrunMain(main);\n"
         );
     }
 }

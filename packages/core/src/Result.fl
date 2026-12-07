@@ -96,8 +96,7 @@ foreign pure void from "flick:Result" "void"
 
 /// `Ok x` kept when `p x` holds, `Err (or_fail_with x)` otherwise.
 filter_or_fail : (a -> Bool)^c -> (a -> e)^c -> (Result e a -> Result e a)^c
-foreign pure filter_or_fail from "flick:Result" "filterOrFail"
-  arity 2
+foreign pure filter_or_fail from "flick:Result" "flickFilterOrFail"
   retention call
 
 /// `Ok` and `Err` swapped.
@@ -110,18 +109,15 @@ foreign pure get_failure from "flick:Result" "getFailure"
 
 /// `Ok x` when `p x` holds, `Err (or_fail_with x)` otherwise.
 lift_predicate : (a -> Bool) -> (a -> e) -> a -> Result e a
-foreign pure lift_predicate from "flick:Result" "liftPredicate"
-  arity 2
+foreign pure lift_predicate from "flick:Result" "flickLiftPredicate"
 
 /// The error mapped by `onFailure`, the value by `onSuccess`.
 map_both : { onFailure : e -> e2; onSuccess : a -> a2 } -> Result e a -> Result e2 a2
-foreign pure map_both from "flick:Result" "mapBoth"
-  arity 1
+foreign pure map_both from "flick:Result" "flickMapBoth"
 
 /// `onFailure e` for `Err e`, `onSuccess x` for `Ok x`.
 match_ : { onFailure : e -> b; onSuccess : a -> b } -> Result e a -> b
-foreign pure match_ from "flick:Result" "match"
-  arity 1
+foreign pure match_ from "flick:Result" "flickMatch"
 
 /// The value of either side.
 merge : Result a a -> a
@@ -129,8 +125,7 @@ foreign pure merge from "flick:Result" "merge"
 
 /// `Ok x` kept, `Err e` replaced by `that e`.
 or_else : (e -> Result e2 a)^c -> Result e a -> Result e2 a
-foreign pure or_else from "flick:Result" "orElse"
-  arity 1
+foreign pure or_else from "flick:Result" "flickOrElse"
   retention call
 
 /// `Ok None`.
@@ -147,8 +142,7 @@ foreign pure transpose_option from "flick:Result" "transposeOption"
 
 /// `f` of the value of an option, the result moved out: `None` is `Ok None`.
 transpose_map_option : (a -> Result e b)^c -> Option a -> Result e (Option b)
-foreign pure transpose_map_option from "flick:Result" "transposeMapOption"
-  arity 1
+foreign pure transpose_map_option from "flick:Result" "flickTransposeMapOption"
   retention call
 
 /// A result at the type level: `Ok a` or `Err e`.

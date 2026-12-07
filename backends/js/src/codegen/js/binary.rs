@@ -5,7 +5,7 @@ use flick_pretty::docvec;
 
 use super::Gen;
 use super::doc::{After, Before, Head, Js, MULTILINE, Stmt, block, call, items, stmt_flags};
-use crate::ir::{BinOp, Expr, ExprKind};
+use crate::ir::{BinOp, Expr, ExprKind, Lit};
 use crate::numeric::{Arith, Num};
 use flick_ir::Span;
 
@@ -86,8 +86,19 @@ impl<'d> Gen<'_, 'd> {
         // equal one keeps them, as `a + (b + c)` may round otherwise, unless
         // the operator is associative: `&&`, `||`, string `++`, or right `**`
         let p = operand_precedence(op);
+        let release = self.options.release;
         let binds = |e: &Expr, right: bool| match &e.kind {
             ExprKind::Binary(inner, ..) => {
+                // In release, closed `==`/`!=` may lower to infix `===`/`!==`, `&&`, or `||`
+                // (#1068) rather than a call, so keep any parens `typed_eq` placed on it.
+                if release
+                    && matches!(
+                        inner,
+                        BinOp::Eq | BinOp::NotEq | BinOp::Arith(Arith::Div | Arith::Rem, Num::Int)
+                    )
+                {
+                    return false;
+                }
                 let q = precedence(*inner);
                 let associative =
                     *inner == op && matches!(op, BinOp::And | BinOp::Or | BinOp::Concat);
@@ -123,20 +134,37 @@ impl<'d> Gen<'_, 'd> {
             }
             return self.short_branch(l, rv, rs, op);
         }
+        if matches!(op, BinOp::Eq | BinOp::NotEq)
+            && let (ExprKind::List(la), ExprKind::List(lb)) = (&lhs.kind, &rhs.kind)
+            && let Some(eq) = self.eq_list_literals(span, op, lhs, rhs, la, lb)
+        {
+            return eq;
+        }
+        if matches!(op, BinOp::Eq | BinOp::NotEq)
+            && self.options.release
+            && let Some(eq) = self
+                .eq_empty_list(span, op, lhs, rhs)
+                .or_else(|| self.eq_nullary_con(span, op, lhs, rhs))
+        {
+            return eq;
+        }
         let mut js = self.ordered(&[lhs, rhs]);
         let r = operand(js.pop().expect("two operands"), rhs, true);
         let l = operand(js.pop().expect("two operands"), lhs, false);
         let l = l.marked_by(a, mark!(self, span));
         match op {
-            BinOp::Eq => {
-                let equals = self.rt("equals");
-                call(a, equals, &[l, r])
-            }
-            BinOp::NotEq => {
+            BinOp::Eq | BinOp::NotEq => {
+                if let Some(eq) = self.typed_eq(op, lhs, rhs, l, r) {
+                    return eq;
+                }
                 let equals = self.rt("equals");
                 let equal = call(a, equals, &[l, r]);
-                let doc = docvec![a, "!", equal.at(a, Before::Other, After::Other)];
-                Js::code(doc, Head::Other, &[equal])
+                if op == BinOp::NotEq {
+                    let doc = docvec![a, "!", equal.at(a, Before::Other, After::Other)];
+                    Js::code(doc, Head::Other, &[equal])
+                } else {
+                    equal
+                }
             }
             BinOp::ListConcat => {
                 let doc = docvec![
@@ -149,12 +177,26 @@ impl<'d> Gen<'_, 'd> {
                 Js::code(doc, l.after_paren(), &[l, r]).call()
             }
             BinOp::Concat => infix(l, "+", r, ""),
-            BinOp::Arith(arith, num) => self.arith_binary(arith, num, l, r),
+            BinOp::Arith(arith, num) => {
+                let nonzero_rhs = match &rhs.kind {
+                    ExprKind::Lit(Lit::Int(val)) => *val != 0,
+                    ExprKind::Lit(Lit::BigInt(text)) => is_nonzero_bigint_lit(text),
+                    _ => false,
+                };
+                self.arith_binary(arith, num, l, r, nonzero_rhs)
+            }
             _ => infix(l, op.symbol(), r, ""),
         }
     }
 
-    fn arith_binary(&mut self, arith: Arith, num: Num, l: Js<'d>, r: Js<'d>) -> Js<'d> {
+    fn arith_binary(
+        &mut self,
+        arith: Arith,
+        num: Num,
+        l: Js<'d>,
+        r: Js<'d>,
+        nonzero: bool,
+    ) -> Js<'d> {
         let a = self.a;
         let infix = |l: Js<'d>, symbol: &'d str, r: Js<'d>, suffix: &'d str| {
             let doc = docvec![
@@ -169,20 +211,15 @@ impl<'d> Gen<'_, 'd> {
             l.starting(doc, &[l, r]).in_parens()
         };
         let cast_bigint = |value: Js<'d>| {
-            if self.options.typescript() {
-                Js::code(
-                    docvec![
-                        a,
-                        value.at(a, Before::Delimiter, After::Other),
-                        " as bigint"
-                    ],
-                    value.lead(),
-                    &[value],
-                )
-                .in_parens()
-            } else {
-                value
+            if !self.options.typescript() {
+                return value;
             }
+            let doc = docvec![
+                a,
+                value.at(a, Before::Delimiter, After::Other),
+                " as bigint"
+            ];
+            Js::code(doc, value.lead(), &[value]).in_parens()
         };
         let wrapped_infix = |l: Js<'d>, symbol: &'d str, r: Js<'d>, wrap: &'d str| {
             let inner = infix(l, symbol, r, "");
@@ -192,6 +229,9 @@ impl<'d> Gen<'_, 'd> {
         match (arith, num) {
             (Arith::Add | Arith::Sub, Num::Int) => infix(l, arith.symbol(), r, " | 0"),
             (Arith::Mul, Num::Int) => call(a, self.leaf("Math.imul"), &[l, r]),
+            (Arith::Div | Arith::Rem, Num::Int) if self.options.release && nonzero => {
+                infix(l, arith.symbol(), r, " | 0")
+            }
             (Arith::Div, Num::Int) => self.runtime_call("divInt", l, r),
             (Arith::Rem, Num::Int) => self.runtime_call("remInt", l, r),
             (Arith::Pow, Num::Int) => self.runtime_call("powInt", l, r),
@@ -245,6 +285,9 @@ impl<'d> Gen<'_, 'd> {
             (_, Num::Float32) => {
                 let expr = infix(l, arith.symbol(), r, "");
                 call(a, self.leaf("Math.fround"), &[expr])
+            }
+            (Arith::Div | Arith::Rem, Num::BigInt) if self.options.release && nonzero => {
+                infix(l, arith.symbol(), r, "")
             }
             (Arith::Div, Num::BigInt) => self.runtime_call("divBigInt", l, r),
             (Arith::Rem, Num::BigInt) => self.runtime_call("remBigInt", l, r),
@@ -353,4 +396,18 @@ fn operand_precedence(op: BinOp) -> u8 {
         BinOp::Arith(Arith::Pow, Num::Float32) => 13,
         _ => precedence(op),
     }
+}
+
+/// Whether a `BigInt` literal's text represents a non-zero integer.
+fn is_nonzero_bigint_lit(text: &str) -> bool {
+    let digits = text.strip_prefix('-').unwrap_or(text);
+    let body = digits
+        .strip_prefix("0x")
+        .or_else(|| digits.strip_prefix("0X"))
+        .or_else(|| digits.strip_prefix("0o"))
+        .or_else(|| digits.strip_prefix("0O"))
+        .or_else(|| digits.strip_prefix("0b"))
+        .or_else(|| digits.strip_prefix("0B"))
+        .unwrap_or(digits);
+    body.bytes().any(|b| b != b'0' && b != b'_')
 }

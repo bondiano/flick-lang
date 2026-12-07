@@ -117,8 +117,7 @@ let append x xs =
   match from_list (xs ++ [x]) with
   | Some ne -> ne
   | None -> singleton x
-  @native "flick:Array" "append" when js || go || vm
-    arity 1
+  @native "flick:Array" "flickAppend" when js || go || vm
 
 /// `f 0`, …, `f (n - 1)`, with at least `f 0`: `n` is taken as at least 1.
 make_by : Int -> (Int -> a)^c -> NonEmpty a
@@ -142,8 +141,7 @@ let range start end =
 /// `n` copies of `x`, at least one.
 replicate : Int -> a -> NonEmpty a
 let replicate n x = if n <= 1 then singleton x else cons x (Support.init_list (n - 1) (fun _ -> x))
-  @native "flick:Array" "replicate" when js || go || vm
-    arity 1
+  @native "flick:Array" "flickReplicate" when js || go || vm
 
 /// The last element.
 last : NonEmpty a -> a
@@ -163,28 +161,24 @@ let init xs = Support.picked (head xs) (length xs - 1) (fun i -> i) (to_list xs)
 /// The first element replaced by `f` of it.
 modify_head : (a -> a)^c -> NonEmpty a -> NonEmpty a
 let modify_head f xs = cons (f (head xs)) (tail xs)
-  @native "flick:Array" "modifyHeadNonEmpty" when js || go || vm
-    arity 1
+  @native "flick:Array" "flickModifyHeadNonEmpty" when js || go || vm
     retention call
 
 /// The first element replaced by `x`.
 set_head : a -> NonEmpty a -> NonEmpty a
 let set_head x xs = cons x (tail xs)
-  @native "flick:Array" "setHeadNonEmpty" when js || go || vm
-    arity 1
+  @native "flick:Array" "flickSetHeadNonEmpty" when js || go || vm
 
 /// The last element replaced by `f` of it.
 modify_last : (a -> a)^c -> NonEmpty a -> NonEmpty a
 let modify_last f xs = set_last (f (last xs)) xs
-  @native "flick:Array" "modifyLastNonEmpty" when js || go || vm
-    arity 1
+  @native "flick:Array" "flickModifyLastNonEmpty" when js || go || vm
     retention call
 
 /// The last element replaced by `x`.
 set_last : a -> NonEmpty a -> NonEmpty a
 let set_last x xs = append x (init xs)
-  @native "flick:Array" "setLastNonEmpty" when js || go || vm
-    arity 1
+  @native "flick:Array" "flickSetLastNonEmpty" when js || go || vm
 
 /// The first `n` elements, at least one, and the rest.
 split_at : Int -> NonEmpty a -> (NonEmpty a, List a)
@@ -196,8 +190,7 @@ let split_at n xs =
   let left_tail = Support.picked first (k - 1) (fun i -> i + 1) raw
   let right = Support.picked first (total - k) (fun i -> k + i) raw
   (cons first left_tail, right)
-  @native "flick:Array" "splitAtNonEmpty" when js || go || vm
-    arity 1
+  @native "flick:Array" "flickSplitAtNonEmpty" when js || go || vm
 
 /// The elements before the last, and the last.
 unappend : NonEmpty a -> (List a, a)
@@ -238,8 +231,7 @@ let group_with same xs =
         | None -> step (i + 1) x Support.BEmpty (Some finished) groups
         | Some _ -> step (i + 1) x Support.BEmpty first_group (Support.b_add finished groups)
   step 1 first Support.BEmpty None Support.BEmpty
-  @native "flick:Array" "groupWith" when js || go || vm
-    arity 1
+  @native "flick:Array" "flickGroupWith" when js || go || vm
     retention call
 
 /// Runs of adjacent equal elements.
@@ -259,8 +251,7 @@ let max_by ord xs =
       let x = Support.at_or first i raw
       step (i + 1) (if ord x best == GT then x else best)
   step 1 first
-  @native "flick:Array" "flickMax" when js || go || vm
-    arity 1
+  @native "flick:Array" "flickArrayMax" when js || go || vm
     retention call
 
 min_by : (a -> a -> Ordering)^c -> NonEmpty a -> a
@@ -276,8 +267,7 @@ let min_by ord xs =
       let x = Support.at_or first i raw
       step (i + 1) (if ord x best == LT then x else best)
   step 1 first
-  @native "flick:Array" "flickMin" when js || go || vm
-    arity 1
+  @native "flick:Array" "flickArrayMin" when js || go || vm
     retention call
 
 /// The greatest element by `Ord`.

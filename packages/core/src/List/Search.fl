@@ -10,8 +10,7 @@ let find_last p xs =
   match find_last_index p xs with
   | Some i -> List.Core.get i xs
   | None -> None
-  @native "flick:Array" "findLast" when js || go || vm
-    arity 1
+  @native "flick:Array" "flickFindLast" when js || go || vm
     retention call
 
 /// The index of the last element that satisfies `p`.
@@ -26,8 +25,7 @@ let find_last_index p xs =
       | Some x -> if p x then Some i else search (i - 1)
       | None -> None
   search (List.Core.length xs - 1)
-  @native "flick:Array" "findLastIndex" when js || go || vm
-    arity 1
+  @native "flick:Array" "flickFindLastIndex" when js || go || vm
     retention call
 
 /// The first element that satisfies `p`, with its index.
@@ -43,22 +41,19 @@ let find_first_with_index p xs =
       | Some x -> if p x then Some (x, i) else search (i + 1)
       | None -> None
   search 0
-  @native "flick:Array" "findFirstWithIndex" when js || go || vm
-    arity 1
+  @native "flick:Array" "flickFindFirstWithIndex" when js || go || vm
     retention call
 
 /// How many elements satisfy `p`.
 count_by : (a -> Bool)^c -> List a -> Int
 let count_by p xs = List.Core.fold_left (fun n x -> if p x then n + 1 else n) 0 xs
-  @native "flick:Array" "countBy" when js || go || vm
-    arity 1
+  @native "flick:Array" "flickCountBy" when js || go || vm
     retention call
 
 /// Whether an element is `same` as `x`.
 contains_with : (a -> a -> Bool)^c -> a -> List a -> Bool
 let contains_with same x xs = List.Core.any (fun y -> same x y) xs
-  @native "flick:Array" "containsWith" when js || go || vm
-    arity 1
+  @native "flick:Array" "flickContainsWith" when js || go || vm
     retention call
 
 /// The first of each set of elements that are `same`, in order.
@@ -70,8 +65,7 @@ let dedupe_with same xs =
       List.Core.BEmpty
       xs
   List.Core.b_done kept
-  @native "flick:Array" "dedupeWith" when js || go || vm
-    arity 1
+  @native "flick:Array" "flickDedupeWith" when js || go || vm
     retention call
 
 /// The first of each set of equal elements, in order.
@@ -91,8 +85,7 @@ let dedupe_adjacent_with same xs =
       (None, List.Core.BEmpty)
       xs
   List.Core.b_done kept
-  @native "flick:Array" "dedupeAdjacentWith" when js || go || vm
-    arity 1
+  @native "flick:Array" "flickDedupeAdjacentWith" when js || go || vm
     retention call
 
 /// The list without an element equal to the one before it.
@@ -102,8 +95,7 @@ let dedupe_adjacent xs = dedupe_adjacent_with eq xs
 /// `xs |> difference_with same ys`: the elements of `xs` with none `same` in `ys`.
 difference_with : (a -> a -> Bool)^c -> List a -> List a -> List a
 let difference_with same ys xs = List.Core.filter (fun x -> not (contains_with same x ys)) xs
-  @native "flick:Array" "differenceWith" when js || go || vm
-    arity 1
+  @native "flick:Array" "flickDifferenceWith" when js || go || vm
     retention call
 
 /// `xs |> difference ys`: the elements of `xs` not in `ys`.
@@ -113,8 +105,7 @@ let difference ys xs = difference_with eq ys xs
 /// `xs |> intersection_with same ys`: the elements of `xs` with one `same` in `ys`.
 intersection_with : (a -> a -> Bool)^c -> List a -> List a -> List a
 let intersection_with same ys xs = List.Core.filter (fun x -> contains_with same x ys) xs
-  @native "flick:Array" "intersectionWith" when js || go || vm
-    arity 1
+  @native "flick:Array" "flickIntersectionWith" when js || go || vm
     retention call
 
 /// `xs |> intersection ys`: the elements of `xs` also in `ys`.
@@ -131,8 +122,7 @@ let union_with ys same xs =
     xs
   else
     xs ++ List.Core.filter (fun y -> not (List.Core.any (fun x -> same x y) xs)) ys
-  @native "flick:Array" "unionWith" when js || go || vm
-    arity 2
+  @native "flick:Array" "flickUnionWith" when js || go || vm
     retention call
 
 /// `xs |> union ys`: the elements of both, each once.
@@ -193,8 +183,7 @@ let group_by f xs =
       )
     let ordered = List.Core.sort_by (fun (i1, _) (i2, _) -> compare i1 i2) indexed
     Record.from_entries (List.Core.filter_map (fun (_, entry) -> Some entry) ordered)
-  @native "flick:Array" "groupBy" when js || go || vm
-    arity 1
+  @native "flick:Array" "flickGroupBy" when js || go || vm
     retention call
 
 /// The strings joined with `separator` between them.
@@ -210,5 +199,4 @@ let join separator xs =
       let mid = (lo + hi) / 2
       range lo mid ++ separator ++ range mid hi
   range 0 (List.Core.length xs)
-  @native "flick:Array" "join" when js || go || vm
-    arity 1
+  @native "flick:Array" "flickJoin" when js || go || vm

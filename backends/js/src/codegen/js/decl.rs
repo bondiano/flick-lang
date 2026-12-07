@@ -1,4 +1,4 @@
-//! Declarations, references and dictionaries: the small pieces of code the
+//! Declarations, exports, and references: the small pieces of code the
 //! rest of the generator puts together.
 
 use std::mem;
@@ -7,9 +7,10 @@ use flick_pretty::{Document, docvec};
 
 #[cfg(feature = "component")]
 use super::ModuleFormat;
-use super::doc::{After, Before, Form, Head, Js, Stmt, array, call, text_flags};
+pub(super) use super::decl_dict::{dict_key, is_closed_dict};
+use super::doc::{After, Before, Form, Head, Js, Stmt, call, text_flags};
 use super::{Gen, names};
-use flick_ir::Dict;
+use crate::effects::rt_export_file;
 #[cfg(feature = "source-maps")]
 use flick_ir::Span;
 
@@ -105,18 +106,7 @@ impl<'d> Gen<'_, 'd> {
     /// A native generator; its yields stay inside its own body.
     pub(super) fn generator_function(&self, params: &str, stmts: &[Stmt<'d>]) -> Js<'d> {
         let a = self.a;
-        let params = params
-            .split(", ")
-            .filter(|p| !p.is_empty())
-            .map(|p| {
-                if self.options.typescript() {
-                    format!("{p}: any")
-                } else {
-                    p.to_owned()
-                }
-            })
-            .collect::<Vec<_>>()
-            .join(", ");
+        let params = self.typed_params(params);
         let returns = if self.options.typescript() {
             ": globalThis.Generator<any, any, any>"
         } else {
@@ -136,6 +126,52 @@ impl<'d> Gen<'_, 'd> {
             &[],
         )
         .with((super::doc::stmt_flags(stmts) & !super::doc::YIELDS) | super::doc::MULTILINE)
+    }
+
+    /// A named module-level generator declaration (`function* $g_0(...) { ... }`), #1074.
+    pub(super) fn named_generator_function(
+        &self,
+        name: &str,
+        params: &str,
+        stmts: &[Stmt<'d>],
+    ) -> Stmt<'d> {
+        let a = self.a;
+        let params = self.typed_params(params);
+        let returns = if self.options.typescript() {
+            ": globalThis.Generator<any, any, any>"
+        } else {
+            ""
+        };
+        let doc = docvec![
+            a,
+            "function* ",
+            a.alloc_str(name),
+            "(",
+            params,
+            ")",
+            returns,
+            " ",
+            super::doc::block(a, stmts)
+        ];
+        Stmt::new(
+            doc,
+            (super::doc::stmt_flags(stmts) & !super::doc::YIELDS) | super::doc::MULTILINE,
+        )
+    }
+
+    fn typed_params(&self, params: &str) -> String {
+        params
+            .split(", ")
+            .filter(|p| !p.is_empty())
+            .map(|p| {
+                if self.options.typescript() {
+                    format!("{p}: any")
+                } else {
+                    p.to_owned()
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(", ")
     }
 
     #[cfg(feature = "component")]
@@ -283,8 +319,38 @@ impl<'d> Gen<'_, 'd> {
     }
 
     pub(super) fn rt(&mut self, name: &str) -> Js<'d> {
+        if self.kernel
+            && let Some(spec) = rt_export_file(name)
+        {
+            let alias = format!("$rt_{name}");
+            if !self.foreign.iter().any(|(source, export, existing)| {
+                source == spec && export == name && existing == &alias
+            }) {
+                self.foreign
+                    .push((spec.to_owned(), name.to_owned(), alias.clone()));
+            }
+            return self.leaf(&alias);
+        }
         self.runtime = true;
         self.leaf(&format!("$rt.{name}"))
+    }
+
+    /// A runtime helper that exists only on Flick's own runtime (`--runtime rt`),
+    /// never on the Effect-mode `core` entry point.
+    pub(super) fn rt_only(&mut self, name: &str) -> Js<'d> {
+        debug_assert!(self.kernel, "rt_only({name}) called outside rt mode");
+        self.rt(name)
+    }
+
+    /// Names a JS global (`String`, `Number`, `Array`, `Object`, `Math`,
+    /// `JSON`), qualifying through `globalThis.` when a constructor of this
+    /// module shares the name and would shadow the global binding.
+    pub(super) fn js_global(&self, name: &str) -> String {
+        if self.constructors.iter().any(|c| c == name) {
+            format!("globalThis.{name}")
+        } else {
+            name.to_owned()
+        }
     }
 
     pub(super) fn effect(&mut self, name: &str) -> Js<'d> {
@@ -352,65 +418,6 @@ impl<'d> Gen<'_, 'd> {
                 ..member
             },
             _ => member,
-        }
-    }
-
-    pub(super) fn dict(&mut self, dict: &Dict) -> Js<'d> {
-        match dict {
-            Dict::Instance { module, name, args } => {
-                let head = self.global(module, &names::instance(name));
-                if args.is_empty() {
-                    head
-                } else {
-                    let args: Vec<Js<'d>> = args.iter().map(|a| self.dict(a)).collect();
-                    call(self.a, head, &args)
-                }
-            }
-            Dict::Given(shown) => {
-                let param = self
-                    .givens
-                    .iter()
-                    .rev()
-                    .find(|(g, _)| g == shown)
-                    .map_or_else(
-                        || panic!("dictionary `{shown}` is in scope"),
-                        |(_, p)| p.clone(),
-                    );
-                self.leaf(&param)
-            }
-            Dict::Value { module, name } => self.global(module, &names::ident(name)),
-            Dict::Opened { binder, field } => {
-                self.leaf(&format!("{}.{field}", names::ident(binder)))
-            }
-            Dict::Field(local) => self.leaf(&names::ident(local)),
-            Dict::Site { place, definition } => {
-                let a = self.a;
-                let place = self.string(place);
-                let definition = self.string(definition);
-                super::doc::object(
-                    a,
-                    &[
-                        docvec![a, "place: ", place.doc],
-                        docvec![a, "definition: ", definition.doc],
-                    ],
-                    &[place, definition],
-                )
-            }
-            Dict::Super { dict, class } => {
-                let dict = self.dict(dict);
-                self.member(dict, &format!("${class}"))
-            }
-            Dict::Structural { class, fields } => {
-                let fields: Vec<Js<'d>> = fields.iter().map(|f| self.dict(f)).collect();
-                let structural = self.rt("structural");
-                let fields = array(self.a, &fields);
-                call(self.a, structural, &[self.string(class), fields])
-            }
-            Dict::Primitive { labels, .. } => {
-                let labels: Vec<Js<'d>> = labels.iter().map(|l| self.string(l)).collect();
-                array(self.a, &labels)
-            }
-            Dict::Error => self.leaf("undefined"),
         }
     }
 

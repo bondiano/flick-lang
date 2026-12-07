@@ -1,14 +1,15 @@
 //! Release passes operate on explicit IR, visibility and lang-item facts.
 
 use super::data::Data;
-use crate::codegen::{self, Known};
+use crate::codegen::{self, Known, Worker};
+use crate::effects::runtime_specifier;
 use flick_backend::{BuildRequest, ModuleRole, Profile};
 use flick_backend_support::opt;
 use flick_ir::Module;
 use std::collections::{HashMap, HashSet};
 
 pub(super) type Exports = (
-    HashMap<(String, String), usize>,
+    HashMap<(String, String), Worker>,
     HashSet<(String, String, String)>,
 );
 
@@ -19,7 +20,15 @@ pub(super) fn exports(request: &BuildRequest, data: &Data) -> Exports {
     }
     for module in &data.program.modules {
         let facts = &data.facts[&module.name];
-        for (name, arity) in module.items.iter().filter_map(codegen::exported_worker) {
+        let foreign_spec = |spec: &str| {
+            data.foreign
+                .iter()
+                .find(|r| r.module == module.name && r.spec == spec)
+                .map_or_else(|| runtime_specifier(data.rt, spec), |r| r.specifier.clone())
+        };
+        for (name, worker) in module.items.iter().filter_map(|item| {
+            codegen::exported_worker_for(item, data.rt, data.bridge, &foreign_spec)
+        }) {
             if facts.exports.iter().any(|e| e == name)
                 || module.exports.host.iter().any(|h| h.name == name)
                 || request
@@ -27,7 +36,7 @@ pub(super) fn exports(request: &BuildRequest, data: &Data) -> Exports {
                     .iter()
                     .any(|e| e.symbol.module == module.name && e.symbol.name == name)
             {
-                exports.0.insert((module.name.clone(), name.into()), arity);
+                exports.0.insert((module.name.clone(), name.into()), worker);
             }
         }
         for (instance, method) in module.items.iter().flat_map(codegen::direct_methods) {
@@ -71,10 +80,13 @@ pub(super) fn module(
     module: &Module,
     lang: &Known<'_>,
     primitives: &dyn opt::eval::PrimitiveEval,
+    extra_exports: Option<&HashSet<(String, String)>>,
 ) -> Module {
     let mut result = module.clone();
     let exported = |name: &str| {
         data.facts[&module.name].exports.iter().any(|e| e == name)
+            || extra_exports
+                .is_some_and(|refs| refs.iter().any(|(m, n)| m == &module.name && n == name))
             || module.exports.host.iter().any(|h| h.name == name)
             || request
                 .exports

@@ -121,6 +121,28 @@ impl<'d> Gen<'_, 'd> {
                     self.test(arg, subject, t);
                 }
             }
+            Pat::Con(c, args) if self.unboxed_options.contains(subject) => {
+                match names::native(self.options.lang, c) {
+                    Some(names::Native::None) => {
+                        t.conds.push(self.cond(&format!("{subject} === null")));
+                    }
+                    Some(names::Native::Some) => {
+                        t.conds.push(self.cond(&format!("{subject} !== null")));
+                        if let [arg] = args.as_slice() {
+                            self.test(arg, subject, t);
+                        }
+                    }
+                    _ => {
+                        let (tag, fields) = self.shape(c, args.len());
+                        t.conds.push(
+                            self.cond(&format!("{subject}._tag === {}", names::string(&tag))),
+                        );
+                        for (arg, field) in args.iter().zip(fields) {
+                            self.test(arg, &format!("{subject}.{field}"), t);
+                        }
+                    }
+                }
+            }
             Pat::Con(c, args) => {
                 let (tag, fields) = self.shape(c, args.len());
                 t.conds
@@ -272,6 +294,7 @@ impl<'d> Gen<'_, 'd> {
         let a = self.a;
         let saved = (self.generator, self.tail.take());
         self.generator = true;
+        self.fn_depth += 1;
         let (stmts, ()) = self.block(|g| {
             for arm in arms {
                 g.arm(
@@ -289,6 +312,7 @@ impl<'d> Gen<'_, 'd> {
             let undefined = g.leaf("undefined");
             g.buf.push(Stmt::ret(g.a, None, undefined));
         });
+        self.fn_depth -= 1;
         (self.generator, self.tail) = saved;
         if stmt_flags(&stmts) & YIELDS == 0 {
             return self.lambda_of(subject, block_js(a, &stmts));

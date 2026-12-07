@@ -12,9 +12,35 @@ use flick_backend::{
 };
 use flick_core::codegen::go::{Bindings, Input as GoInput};
 use flick_core::codegen::ts::Typed;
-use flick_core::codegen::{self, EffectBridge, Known, Labels, Options};
+use flick_core::codegen::{self, EffectBridge, Known, Labels, Options, Worker};
 use flick_core::source::SourceMap;
 use flick_ir::{Expr, ExprKind, FileId, Item, ItemKind, Lit, Module, Param, Pat, Program, Stage};
+
+fn default_js_options<'a>(
+    paths: Option<&'a BTreeMap<String, String>>,
+    packages: &'a BTreeMap<String, String>,
+    workers: &'a HashMap<(String, String), Worker>,
+    direct: &'a HashSet<(String, String, String)>,
+    lang: &'a Known,
+) -> Options<'a> {
+    Options {
+        builtins: &[],
+        paths,
+        packages,
+        resolved: &[],
+        typescript: None,
+        release: false,
+        workers,
+        direct,
+        labels: Labels::None,
+        rt: true,
+        effect_bridge: EffectBridge::Absent,
+        lang,
+        adapter_stubs: None,
+        types: None,
+        sync_foreigns: None,
+    }
+}
 
 #[test]
 fn js_ts_and_maps_use_ir_and_plain_data_without_compilation_or_settings() {
@@ -50,21 +76,9 @@ fn js_ts_and_maps_use_ir_and_plain_data_without_compilation_or_settings() {
         .iter()
         .filter_map(|m| Some((m.name.clone(), m.package.clone()?)))
         .collect();
-    let options = Options {
-        builtins: &[],
-        paths: None,
-        packages: &packages,
-        resolved: &[],
-        typescript: None,
-        release: false,
-        workers: &HashMap::new(),
-        direct: &HashSet::new(),
-        labels: Labels::None,
-        rt: true,
-        effect_bridge: EffectBridge::Absent,
-        lang: &known,
-        adapter_stubs: None,
-    };
+    let workers = HashMap::new();
+    let direct = HashSet::new();
+    let options = default_js_options(None, &packages, &workers, &direct, &known);
     let js = codegen::js(module, &options);
     // codegen.md specifies Unit's JS ABI as undefined, and the function itself is pure.
     assert!(js.code.contains("=> undefined"), "{}", js.code);
@@ -265,21 +279,9 @@ fn per_module_probe_emits_owned_module_and_dependency_reference_without_checker_
         .expect("owned root module");
     let known = Known::of(&program.lang);
     let (paths, packages) = plain_maps(&request);
-    let options = Options {
-        builtins: &[],
-        paths: Some(&paths),
-        packages: &packages,
-        resolved: &[],
-        typescript: None,
-        release: false,
-        workers: &HashMap::new(),
-        direct: &HashSet::new(),
-        labels: Labels::None,
-        rt: true,
-        effect_bridge: EffectBridge::Absent,
-        lang: &known,
-        adapter_stubs: None,
-    };
+    let workers = HashMap::new();
+    let direct = HashSet::new();
+    let options = default_js_options(Some(&paths), &packages, &workers, &direct, &known);
     let emitted = codegen::js(module, &options);
     assert!(emitted.imports.iter().any(|imp| imp == "Dep"));
     assert!(emitted.code.contains("./Dep.js"), "{}", emitted.code);
@@ -368,21 +370,9 @@ fn whole_program_probe_emits_root_reachable_modules_without_checker_callbacks() 
         validate_request(&request, &mut inputs, Limits::default()).expect("whole-program request");
     let known = Known::of(&program.lang);
     let (paths, packages) = plain_maps(&request);
-    let options = Options {
-        builtins: &[],
-        paths: Some(&paths),
-        packages: &packages,
-        resolved: &[],
-        typescript: None,
-        release: false,
-        workers: &HashMap::new(),
-        direct: &HashSet::new(),
-        labels: Labels::None,
-        rt: true,
-        effect_bridge: EffectBridge::Absent,
-        lang: &known,
-        adapter_stubs: None,
-    };
+    let workers = HashMap::new();
+    let direct = HashSet::new();
+    let options = default_js_options(Some(&paths), &packages, &workers, &direct, &known);
 
     let artifacts: Vec<Artifact> = program
         .modules

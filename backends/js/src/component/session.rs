@@ -192,6 +192,8 @@ impl BackendSession for Javascript {
             effect_bridge: EffectBridge::Absent,
             lang: &lang,
             adapter_stubs: Some(&adapter_stubs),
+            types: None,
+            sync_foreigns: None,
         };
 
         let phrase_module = &program.modules[phrase_pos];

@@ -1,0 +1,205 @@
+//! Classification of `foreign` bindings for release-mode direct calls,
+//! uncurried multi-argument callback workers, and native-sync `rt` calls.
+
+use std::collections::HashMap;
+
+use flick_ir::Shape;
+
+use super::foreign::copies;
+use crate::codegen::{EffectBridge, Options, Resolved, SyncForeigns};
+use crate::effects::{
+    belongs_to, bindings, requires_adapter, runtime_specifier, selected_on_kernel,
+};
+use crate::ir::{Binding, Foreign, ForeignMode, Item, ItemKind, Module};
+
+/// Whether the JS function itself can stand for `f` in release: a pure
+/// import called with its arguments as they are and returning its result.
+/// On Flick's runtime, only data crosses an import the bridge may convert.
+fn plain(f: &Foreign) -> bool {
+    let info = &f.adapter;
+    f.mode == ForeignMode::Pure
+        && !matches!(f.binding, Binding::Global { .. })
+        && f.dicts == 0
+        && f.catch.is_none()
+        && !f.stages.is_empty()
+        && f.stages.iter().all(|&runtime| !runtime)
+        && f.arity == f.stages.len()
+        && f.taken() == f.arity
+        && info.words.is_empty()
+        && info.optional.is_empty()
+        && info.callbacks.iter().all(|c| matches!(c, None | Some(1)))
+        && !(info.result.nullable || info.result.unit)
+        && copies(f).is_none()
+}
+
+/// Whether `f` is plain except for one or more multi-argument pure callbacks
+/// (#1070): calling `$f_name` directly is valid whenever those callback
+/// arguments are uncurried to their JS arities.
+pub(super) fn plain_with_callbacks(f: &Foreign) -> bool {
+    let info = &f.adapter;
+    f.mode == ForeignMode::Pure
+        && !matches!(f.binding, Binding::Global { .. })
+        && f.dicts == 0
+        && f.catch.is_none()
+        && !f.stages.is_empty()
+        && f.stages.iter().all(|&runtime| !runtime)
+        && f.arity == f.stages.len()
+        && f.taken() == f.arity
+        && info.words.is_empty()
+        && info.optional.is_empty()
+        && info
+            .callbacks
+            .iter()
+            .any(|c| matches!(c, Some(n) if *n >= 2))
+        && !(info.result.nullable || info.result.unit)
+        && copies(f).is_none()
+}
+
+/// Whether `f` is unbridged on the active runtime and can expose a direct
+/// uncurried-callback worker `$u<n>` = `$f_name` (#1070).
+pub(super) fn unbridged_callback_foreign(
+    f: &Foreign,
+    rt: bool,
+    bridge: EffectBridge,
+    foreign_spec: &dyn Fn(&str) -> String,
+) -> bool {
+    if !plain_with_callbacks(f) {
+        return false;
+    }
+    if !rt {
+        return true;
+    }
+    let data = f.adapter.shapes.iter().all(Shape::is_data) && f.adapter.result_shape.is_data();
+    match &f.binding {
+        Binding::Module { from, name } => {
+            let spec = foreign_spec(from);
+            (data || belongs_to(&spec, bindings::OWNED_PREFIX))
+                && !belongs_to(&spec, bindings::ADAPTER_PREFIX)
+                && (bridge.available() || !requires_adapter(&spec, name, false))
+                && selected_on_kernel(&spec, name, bridge)
+        }
+        Binding::Inline(_) => data,
+        Binding::Global { .. } => false,
+    }
+}
+
+/// Pure foreigns with multi-arg pure callbacks that can be called uncurried
+/// directly through `$f_name` (#1070): name -> `(arity, alias, callbacks)`.
+pub(super) fn plain_callback_foreigns(
+    items: &[Item],
+    module: &str,
+    options: &Options<'_>,
+) -> HashMap<String, (usize, String, Vec<Option<usize>>)> {
+    items
+        .iter()
+        .filter_map(|item| match &item.kind {
+            ItemKind::Foreign(f)
+                if unbridged_callback_foreign(f, options.rt, options.effect_bridge, &|spec| {
+                    options.foreign(module, spec)
+                }) =>
+            {
+                Some((
+                    f.name.clone(),
+                    (
+                        f.stages.len(),
+                        format!("$f_{}", f.name),
+                        f.adapter.callbacks.clone(),
+                    ),
+                ))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// The plain foreigns of a module (see [`plain`]), by name, with their arity
+/// and import alias: a full application calls the import.
+pub(super) fn plain_foreigns(
+    items: &[Item],
+    module: &str,
+    options: &Options<'_>,
+) -> HashMap<String, (usize, String)> {
+    items
+        .iter()
+        .filter_map(|item| match &item.kind {
+            ItemKind::Foreign(f) if plain(f) => {
+                if options.rt {
+                    let data = f.adapter.shapes.iter().all(Shape::is_data)
+                        && f.adapter.result_shape.is_data();
+                    match &f.binding {
+                        Binding::Module { from, name } => {
+                            let spec = options.foreign(module, from);
+                            // the runtime's own exports take every value as it is
+                            if !(data || belongs_to(&spec, bindings::OWNED_PREFIX))
+                                || belongs_to(&spec, bindings::ADAPTER_PREFIX)
+                                || (!options.effect_bridge.available()
+                                    && requires_adapter(&spec, name, false))
+                                || !selected_on_kernel(&spec, name, options.effect_bridge)
+                            {
+                                return None;
+                            }
+                        }
+                        Binding::Inline(_) => {
+                            if !data {
+                                return None;
+                            }
+                        }
+                        Binding::Global { .. } => return None,
+                    }
+                }
+                Some((f.name.clone(), (f.stages.len(), format!("$f_{}", f.name))))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// Collects `(module, name) -> (dicts, arity)` for every runtime-owned
+/// `ForeignMode::Sync` binding that runs natively on `rt` without crossing the
+/// Effect bridge: calling one at full arity without an explicit `Within` owner
+/// returns a plain JS value directly (never a `Run` or `Instruction`).
+pub fn collect_sync_foreigns(
+    modules: &[Module],
+    resolved: &[Resolved],
+    rt: bool,
+    bridge: EffectBridge,
+) -> SyncForeigns {
+    let mut out = HashMap::new();
+    if !rt {
+        return out;
+    }
+    for module in modules {
+        for item in &module.items {
+            let ItemKind::Foreign(f) = &item.kind else {
+                continue;
+            };
+            if f.mode != ForeignMode::Sync
+                || f.taken() != f.stages.len()
+                || !f.stages.iter().rev().skip(1).all(|&r| !r)
+            {
+                continue;
+            }
+            let ok = match &f.binding {
+                Binding::Global { .. } => true,
+                Binding::Module { from, name } => {
+                    let spec = resolved
+                        .iter()
+                        .find(|r| r.module == module.name && r.spec == *from)
+                        .map_or_else(|| runtime_specifier(rt, from), |r| r.specifier.clone());
+                    belongs_to(&spec, bindings::OWNED_PREFIX)
+                        && !belongs_to(&spec, bindings::ADAPTER_PREFIX)
+                        && (bridge.available() || !requires_adapter(&spec, name, false))
+                        && selected_on_kernel(&spec, name, bridge)
+                }
+                Binding::Inline(_) => false,
+            };
+            if ok {
+                out.insert(
+                    (module.name.clone(), f.name.clone()),
+                    (f.dicts, f.stages.len()),
+                );
+            }
+        }
+    }
+    out
+}

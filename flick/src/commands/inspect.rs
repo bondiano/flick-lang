@@ -13,6 +13,7 @@ use flick_backend::{ArtifactKind, Verb};
 use flick_core::build::{self, Extras};
 use flick_core::diagnostics::{Code, Diagnostic, Severity, codes};
 use flick_core::iface::{self, Export, Interface, Target};
+use flick_core::project::config::{Kind, MAIN_ENTRY};
 use flick_core::project::{self, Analysis, Analyzed, Compilation, Host, Project, TargetOverride};
 use flick_core::projection::Projected;
 use flick_core::source::{FileId, SourceMap};
@@ -24,6 +25,7 @@ use flick_core::{ir, projection, syntax};
 use super::build::{BuildPlan, Purpose, artifacts, target_override, write};
 use super::check::select;
 use crate::args::{InspectArguments, Representation};
+use crate::artifact;
 use crate::backends::Selected;
 use crate::backends::options::{self, ResolvedOptions, TargetChoice};
 use crate::builtins as builtin_cache;
@@ -48,11 +50,12 @@ pub struct Checked {
 }
 
 pub fn compile(explicit: Option<&str>) -> Result<Checked, Outcome> {
-    compile_with_extra(explicit, &[], None, true)
+    compile_with_extra(explicit, &[], &[], None, true)
 }
 
 fn compile_with_extra(
     explicit: Option<&str>,
+    paths: &[String],
     extra: &[PathBuf],
     target: Option<&TargetOverride>,
     allow_backends: bool,
@@ -63,7 +66,7 @@ fn compile_with_extra(
         FsHost::without_backends()
     };
     let mut sources = SourceMap::default();
-    let (project, mut roots) = match select(&host, &mut sources, explicit, &[]) {
+    let (project, mut roots) = match select(&host, &mut sources, explicit, paths) {
         Ok(selected) => selected,
         Err(d) => {
             return Err(Outcome {
@@ -110,7 +113,7 @@ fn prepare_inspect_target(
 ) -> Result<InspectTarget, Outcome> {
     let host = FsHost::new();
     let mut sources = SourceMap::default();
-    let (project, _) = match select(&host, &mut sources, explicit, &[]) {
+    let (project, _) = match select(&host, &mut sources, explicit, &options.paths) {
         Ok(selected) => selected,
         Err(d) => {
             return Err(Outcome {
@@ -156,18 +159,11 @@ fn prepare_inspect_target(
     })
 }
 
-pub fn inspect(options: &InspectArguments, explicit: Option<&str>) -> Outcome {
-    let target = if options.emit == Representation::Output {
-        match prepare_inspect_target(explicit, options) {
-            Ok(target) => Some(target),
-            Err(outcome) => return outcome,
-        }
-    } else {
-        None
-    };
-    let allow_backends = options.emit == Representation::Output;
-    let override_cfg = target
-        .as_ref()
+fn inspect_target_override(
+    target: Option<&InspectTarget>,
+    no_native_overrides: bool,
+) -> Option<TargetOverride> {
+    target
         .map(|t| {
             let mut cfg = target_override(
                 &t.backend,
@@ -179,17 +175,79 @@ pub fn inspect(options: &InspectArguments, explicit: Option<&str>) -> Outcome {
                 Vec::new(),
             );
             cfg.skip_backend_check_target = true;
-            cfg.disable_native_overrides = options.no_native_overrides;
+            cfg.disable_native_overrides = no_native_overrides;
             cfg
         })
         .or_else(|| {
-            options.no_native_overrides.then(|| TargetOverride {
+            no_native_overrides.then(|| TargetOverride {
                 disable_native_overrides: true,
                 ..TargetOverride::default()
             })
-        });
-    let mut checked = match compile_with_extra(explicit, &[], override_cfg.as_ref(), allow_backends)
-    {
+        })
+}
+
+fn inspect_missing_module(
+    checked: &mut Checked,
+    options: &InspectArguments,
+    target: Option<InspectTarget>,
+) -> Outcome {
+    if options.emit == Representation::Output {
+        let rt = project::stages_by_class(&checked.host, checked.project.as_ref(), None);
+        if builtins_of(rt)
+            .iter()
+            .any(|i| i.module == options.module && !i.private)
+        {
+            let path = options.module.replace('.', "/");
+            return match inspect_output(
+                checked,
+                options.module.clone(),
+                &path,
+                options,
+                target.expect("inspect output target prepared"),
+                false,
+            ) {
+                Ok(text) => {
+                    print_representation(&text);
+                    Outcome::default()
+                }
+                Err(outcome) => outcome,
+            };
+        }
+    }
+    if let Some(text) = inspect_builtin(checked, options) {
+        return match text {
+            Ok(text) => {
+                print_representation(&text);
+                Outcome::default()
+            }
+            Err(error) => failure(mem::take(&mut checked.sources), codes::P010, error),
+        };
+    }
+    failure(
+        mem::take(&mut checked.sources),
+        codes::P018,
+        format!("the project has no module `{}`", options.module),
+    )
+}
+
+pub fn inspect(options: &InspectArguments, explicit: Option<&str>) -> Outcome {
+    let target = if options.emit == Representation::Output {
+        match prepare_inspect_target(explicit, options) {
+            Ok(target) => Some(target),
+            Err(outcome) => return outcome,
+        }
+    } else {
+        None
+    };
+    let allow_backends = options.emit == Representation::Output;
+    let override_cfg = inspect_target_override(target.as_ref(), options.no_native_overrides);
+    let mut checked = match compile_with_extra(
+        explicit,
+        &options.paths,
+        &[],
+        override_cfg.as_ref(),
+        allow_backends,
+    ) {
         Ok(c) => c,
         Err(outcome) => return outcome,
     };
@@ -209,6 +267,7 @@ pub fn inspect(options: &InspectArguments, explicit: Option<&str>) -> Outcome {
         {
             checked = match compile_with_extra(
                 explicit,
+                &options.paths,
                 &[path],
                 override_cfg.as_ref(),
                 allow_backends,
@@ -224,20 +283,7 @@ pub fn inspect(options: &InspectArguments, explicit: Option<&str>) -> Outcome {
         .iter()
         .position(|m| m.name == options.module)
     else {
-        if let Some(text) = inspect_builtin(&checked, options) {
-            return match text {
-                Ok(text) => {
-                    print_representation(&text);
-                    Outcome::default()
-                }
-                Err(error) => failure(checked.sources, codes::P010, error),
-            };
-        }
-        return failure(
-            checked.sources,
-            codes::P018,
-            format!("the project has no module `{}`", options.module),
-        );
+        return inspect_missing_module(&mut checked, options, target);
     };
     let text = match inspect_module(&mut checked, index, options, explicit, target) {
         Ok(text) => text,
@@ -330,13 +376,45 @@ fn inspect_module(
             iface::write(&interfaces[module_name.as_str()])
                 .map_err(|error| failure(mem::take(&mut checked.sources), codes::P010, error))
         }
-        Representation::Output => inspect_output(
-            checked,
-            module_name,
-            &path,
-            options,
-            target.expect("inspect output target prepared"),
-        ),
+        Representation::Output => {
+            let is_test = module.test;
+            inspect_output(
+                checked,
+                module_name,
+                &path,
+                options,
+                target.expect("inspect output target prepared"),
+                is_test,
+            )
+        }
+    }
+}
+
+fn inspect_entries(checked: &Checked, is_library: bool) -> Vec<(String, String)> {
+    if is_library {
+        return Vec::new();
+    }
+    if let Some(p) = &checked.project {
+        match p.config.kind {
+            Kind::App => p
+                .config
+                .entries
+                .iter()
+                .map(|e| (e.name.clone(), e.module.clone()))
+                .collect(),
+            Kind::Lib => Vec::new(),
+        }
+    } else {
+        let mains: Vec<_> = checked
+            .compilation
+            .modules
+            .iter()
+            .filter(|m| m.interface.exports_value("main"))
+            .collect();
+        match mains[..] {
+            [only] => vec![(MAIN_ENTRY.to_owned(), only.name.clone())],
+            _ => Vec::new(),
+        }
     }
 }
 
@@ -346,30 +424,57 @@ fn inspect_output(
     path: &str,
     options: &InspectArguments,
     target: InspectTarget,
+    is_test: bool,
 ) -> Result<String, Outcome> {
+    if !is_test {
+        checked.compilation.modules.retain(|c| !c.test);
+    }
+    let mut hook_diagnostics = Vec::new();
+    super::build::hooks::ir(
+        checked.project.as_ref(),
+        &mut checked.compilation,
+        &mut hook_diagnostics,
+    );
+    if hook_diagnostics
+        .iter()
+        .any(|d| d.severity == Severity::Error)
+    {
+        return Err(Outcome {
+            sources: mem::take(&mut checked.sources),
+            diagnostics: hook_diagnostics,
+        });
+    }
     let typescript = target.resolved.flag("typescript");
-    let labels = checked
-        .project
-        .as_ref()
-        .map_or_else(Default::default, |p| p.config.build.labels);
+    let config = checked.project.as_ref().map(|p| &p.config.build);
+    let labels = config.map_or_else(Default::default, |b| b.labels);
+    let entries = inspect_entries(checked, target.resolved.get("kind") == Some("library"));
+    let out_dir = match &checked.project {
+        Some(p) => artifact::resolve_root(
+            &p.root,
+            &project::normalize(&p.root.join(&p.config.build.out_dir)),
+        ),
+        None => checked.host.cwd.join("dist"),
+    };
     let out = BuildPlan {
         purpose: Purpose::Inspect,
         backend: target.backend,
         target: target.choice.short().to_owned(),
         target_overridden: target.target_overridden,
-        options: target.resolved,
+        options: target.resolved.clone(),
         inspect_module: Some(module_name),
-        out_dir: checked.host.cwd.join("dist"),
-        entries: Vec::new(),
+        out_dir,
+        entries,
         typescript,
         stages_by_class: target.stages_by_class,
         suites: Vec::new(),
         extras: Extras {
+            dts: target.resolved.flag("declarations"),
+            promise_facade: target.resolved.flag("promise-facade"),
             rt: target.stages_by_class,
+            schema_aot: target.resolved.flag("schema-aot"),
             labels,
-            ..Extras::default()
         },
-        release: false,
+        release: super::build::release(options.profile, config),
     };
     let emission = artifacts(
         &checked.host,
@@ -388,42 +493,49 @@ fn inspect_output(
             diagnostics: emission.diagnostics,
         });
     }
+    primary_source_artifact(
+        &mut checked.sources,
+        &emission.artifacts,
+        emission.diagnostics,
+        path,
+        &options.module,
+    )
+}
+
+fn primary_source_artifact(
+    sources: &mut SourceMap,
+    artifacts: &[artifact::Artifact],
+    diagnostics: Vec<Diagnostic>,
+    path: &str,
+    module: &str,
+) -> Result<String, Outcome> {
     let stem = format!("{path}.");
-    let primary = emission
-        .artifacts
+    let primary = artifacts
         .iter()
         .find(|a| {
             a.kind == ArtifactKind::Source
                 && a.path.starts_with(&stem)
                 && !a.path[stem.len()..].contains('.')
         })
-        .or_else(|| {
-            emission
-                .artifacts
-                .iter()
-                .find(|a| a.kind == ArtifactKind::Source)
-        });
+        .or_else(|| artifacts.iter().find(|a| a.kind == ArtifactKind::Source));
     match primary {
         Some(a) => String::from_utf8(a.contents.clone()).map_err(|_| {
             failure(
-                mem::take(&mut checked.sources),
+                mem::take(sources),
                 codes::P013,
                 format!("the emitted representation `{}` is not UTF-8", a.path),
             )
         }),
         None => Err(Outcome {
-            sources: mem::take(&mut checked.sources),
-            diagnostics: if emission.diagnostics.is_empty() {
+            sources: mem::take(sources),
+            diagnostics: if diagnostics.is_empty() {
                 vec![Diagnostic::new(
                     codes::P013,
                     Severity::Error,
-                    format!(
-                        "backend emitted no source artifact for `{}`",
-                        options.module
-                    ),
+                    format!("backend emitted no source artifact for `{module}`"),
                 )]
             } else {
-                emission.diagnostics
+                diagnostics
             },
         }),
     }

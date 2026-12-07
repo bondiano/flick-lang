@@ -32,14 +32,12 @@ foreign pure match_all from "flick:RegExp" "flickMatchAll"
 
 /// Where the first match starts.
 search : RegExp -> String -> Option Int
-foreign pure search from "flick:String" "search"
-  arity 1
+foreign pure search from "flick:String" "flickSearch"
 
 /// The first match replaced, or every one with the flag `g`; `$1` and `$&`
 /// in `replacement` name the groups and the match, as in JS.
 replace : RegExp -> String -> String -> String
-foreign pure replace from "flick:String" "replace"
-  arity 2
+foreign pure replace from "flick:String" "flickReplace"
 
 /// Every match replaced, with or without the flag `g`.
 replace_all : RegExp -> String -> String -> String

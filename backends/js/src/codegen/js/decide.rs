@@ -9,11 +9,14 @@
 //! release the match is exhaustive: the last test before a failure is not
 //! made.
 
-use super::doc::Js;
+use flick_pretty::docvec;
+
+use super::doc::{After, Before, Js, MULTILINE, Stmt, block, stmt_flags, text_flags};
 use super::pattern::Test as Tested;
 use super::{Gen, names};
-use crate::ir::{Arm, Expr, Pat};
+use crate::ir::{Arm, Expr, Lit, Pat};
 use flick_backend_support::decision::{self, Graph, Node, NodeId, Place, Step, Test};
+use flick_ir::Rep;
 
 /// The most arms of a match written through its graph.
 const ARMS: usize = 16;
@@ -101,6 +104,11 @@ impl<'d> Gen<'_, 'd> {
                     }
                     _ => (&cases[..], *default),
                 };
+                if self.try_literal_switch(w, *place, cases, default, fall, end)
+                    || self.try_tag_switch(w, *place, cases, default, fall, end)
+                {
+                    return;
+                }
                 // the last case is at the end when no default follows it
                 let last = cases.len().wrapping_sub(1);
                 let failing = matches!(graph.nodes[default], Node::Fail);
@@ -145,6 +153,147 @@ impl<'d> Gen<'_, 'd> {
         }
     }
 
+    /// Release: emits a JS `switch (subject)` when a decision switch dispatches
+    /// at least four string or integer literal tests whose targets are leaves.
+    fn try_literal_switch(
+        &mut self,
+        w: &mut Walk<'_>,
+        place: Place,
+        cases: &[(Vec<Test>, NodeId)],
+        default: NodeId,
+        fall: Option<NodeId>,
+        end: bool,
+    ) -> bool {
+        if !self.options.release {
+            return false;
+        }
+        let total: usize = cases.iter().map(|(ts, _)| ts.len()).sum();
+        if total < 4 {
+            return false;
+        }
+        let is_switch_lit = |t: &Test| {
+            matches!(
+                t,
+                Test::Lit(
+                    Lit::String(_)
+                        | Lit::Int(_)
+                        | Lit::Int8(_)
+                        | Lit::Int16(_)
+                        | Lit::UInt8(_)
+                        | Lit::UInt16(_)
+                        | Lit::UInt32(_)
+                )
+            )
+        };
+        if !cases.iter().all(|(ts, next)| {
+            !ts.is_empty()
+                && ts.iter().all(is_switch_lit)
+                && matches!(w.graph.nodes[*next], Node::Leaf { .. })
+        }) {
+            return false;
+        }
+        let subject = self.place(w, place);
+        let a = self.a;
+        let mut body_docs = Vec::new();
+        let mut flags = text_flags(&subject) | MULTILINE;
+        for (tests, next) in cases {
+            for test in tests {
+                let Test::Lit(lit) = test else {
+                    unreachable!("checked above");
+                };
+                let lit_js = self.literal(lit);
+                body_docs.push(docvec![
+                    a,
+                    "case ",
+                    lit_js.at(a, Before::Delimiter, After::Delimiter),
+                    ":"
+                ]);
+            }
+            let (stmts, ()) = self.block(|g| g.node(w, *next, Some(default), false));
+            flags |= stmt_flags(&stmts);
+            let last_case = body_docs.pop().expect("non-empty tests");
+            body_docs.push(docvec![a, last_case, " ", block(a, &stmts)]);
+        }
+        let inner = a.concat(body_docs.into_iter().map(|d| docvec![a, a.line(), d]));
+        let doc = docvec![
+            a,
+            "switch (",
+            a.alloc_str(&subject),
+            ") {",
+            inner.nest(a, 2),
+            a.line(),
+            "}"
+        ];
+        self.buf.push(Stmt::new(doc, flags));
+        self.node(w, default, fall, end);
+        true
+    }
+
+    /// Release: emits a JS `switch (subject._tag)` when a decision switch
+    /// dispatches at least four tagged ADT constructors.
+    fn try_tag_switch(
+        &mut self,
+        w: &mut Walk<'_>,
+        place: Place,
+        cases: &[(Vec<Test>, NodeId)],
+        default: NodeId,
+        fall: Option<NodeId>,
+        end: bool,
+    ) -> bool {
+        if !self.options.release {
+            return false;
+        }
+        let total: usize = cases.iter().map(|(ts, _)| ts.len()).sum();
+        if total < 4 {
+            return false;
+        }
+        if !cases.iter().all(|(ts, _)| {
+            !ts.is_empty()
+                && ts
+                    .iter()
+                    .all(|t| matches!(t, Test::Tag(c) if c.rep == Rep::Tagged))
+        }) {
+            return false;
+        }
+        let subject = self.place(w, place);
+        if self.unboxed_options.contains(&subject) {
+            return false;
+        }
+        let a = self.a;
+        let mut body_docs = Vec::new();
+        let mut flags = text_flags(&subject) | MULTILINE;
+        for (tests, next) in cases {
+            for test in tests {
+                let Test::Tag(c) = test else {
+                    unreachable!("checked above");
+                };
+                let (tag, _) = self.shape(c, 0);
+                let tag_lit = names::string(&tag);
+                body_docs.push(docvec![a, "case ", a.alloc_str(&tag_lit), ":"]);
+            }
+            let (mut stmts, ()) = self.block(|g| g.node(w, *next, Some(default), false));
+            if !matches!(w.graph.nodes[*next], Node::Leaf { .. }) {
+                stmts.push(self.line("break;"));
+            }
+            flags |= stmt_flags(&stmts);
+            let last_case = body_docs.pop().expect("non-empty tests");
+            body_docs.push(docvec![a, last_case, " ", block(a, &stmts)]);
+        }
+        let inner = a.concat(body_docs.into_iter().map(|d| docvec![a, a.line(), d]));
+        let doc = docvec![
+            a,
+            "switch (",
+            a.alloc_str(&subject),
+            "._tag) {",
+            inner.nest(a, 2),
+            a.line(),
+            "}"
+        ];
+        self.buf.push(Stmt::new(doc, flags));
+        self.node(w, default, fall, end);
+        true
+    }
+
     /// The condition that one of `tests` holds of `subject`, as the test
     /// of a pattern makes it: in parentheses when `among` others.
     fn any(&mut self, subject: &str, tests: &[Test], among: bool) -> Js<'d> {
@@ -184,6 +333,13 @@ impl<'d> Gen<'_, 'd> {
         let (from, step) = w.graph.places[place].expect("a part of the scrutinee");
         let mut js = self.place(w, from);
         let (open, part, close) = match step {
+            Step::Field(c, 0)
+                if self.unboxed_options.contains(&js)
+                    && names::native(self.options.lang, c) == Some(names::Native::Some) =>
+            {
+                w.places[place] = Some(js.clone());
+                return js;
+            }
             Step::Field(c, i) => (".", self.shape(c, i + 1).1.swap_remove(i), ""),
             Step::Item(i) => ("[", i.to_string(), "]"),
             Step::Rest(n) => (".slice(", n.to_string(), ")"),

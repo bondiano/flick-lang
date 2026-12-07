@@ -322,3 +322,183 @@ fn the_two_modes_do_not_read_what_the_other_saved() {
     build(&app, &kernel);
     assert_eq!(on_the_kernel(&app, "kernel"), (true, false));
 }
+
+fn collect_js_files(dir: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            collect_js_files(&path, out);
+        } else if path.extension().and_then(|e| e.to_str()) == Some("js") {
+            out.push(path);
+        }
+    }
+}
+
+const MODULE_COUNT_HOOK: &str = r#"
+import { registerHooks } from "node:module";
+const loaded = [];
+registerHooks({
+  load(url, ctx, next) {
+    loaded.push(url);
+    return next(url, ctx);
+  }
+});
+process.on("beforeExit", () => {
+  const rt = loaded.filter(u => u.includes("/runtime/dist/")).length;
+  const adapter = loaded.filter(u => u.includes("/packages/effect-ts/")).length;
+  const effect = loaded.filter(u => u.includes("/node_modules/effect/")).length;
+  const barrel = loaded.filter(u => u.endsWith("/runtime/dist/rt/index.js")).length;
+  console.error(JSON.stringify({ total: loaded.length, rt, adapter, effect, barrel }));
+});
+"#;
+
+fn check_rt_subpath_bench(repo: &Path, root: &Path, name: &str, max_total: Option<u64>) {
+    let out = root.join(name);
+    let source = repo.join(format!("tools/bench/{name}.fl"));
+    let built = flick_in(
+        repo,
+        &[
+            "build",
+            source.to_str().expect("utf8 path"),
+            "--target",
+            "js",
+            "--runtime",
+            "rt",
+            "--profile",
+            "release",
+            "--out-dir",
+            out.to_str().expect("utf8 path"),
+        ],
+    );
+    assert!(built.status.success(), "{name}: {built:?}");
+
+    let mut js_files = Vec::new();
+    collect_js_files(&out, &mut js_files);
+    for file in &js_files {
+        let text = fs::read_to_string(file).expect("read js");
+        assert!(
+            !text.contains("\"@flick-lang/runtime/rt\""),
+            "{} still imports the rt barrel",
+            file.display()
+        );
+    }
+
+    let entry = out.join("flick-main.js");
+    let script = format!(
+        "{MODULE_COUNT_HOOK}\nawait import({});",
+        serde_json::to_string(entry.to_str().expect("entry")).expect("json")
+    );
+    let output = Command::new("node")
+        .args(["--input-type=module", "-e", &script])
+        .output()
+        .expect("run node");
+    assert!(
+        output.status.success(),
+        "{name} failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let counts: serde_json::Value =
+        serde_json::from_str(stderr.trim().lines().last().expect("counts line"))
+            .expect("counts json");
+    assert_eq!(counts["barrel"], 0, "{name}: {counts}");
+    assert_eq!(counts["adapter"], 0, "{name}: {counts}");
+    assert_eq!(counts["effect"], 0, "{name}: {counts}");
+    if let Some(limit) = max_total {
+        assert!(
+            counts["total"].as_u64().expect("total") <= limit,
+            "{name} loaded too many modules: {counts}"
+        );
+    }
+}
+
+#[test]
+#[ignore = "needs Node and pnpm install"]
+fn rt_subpath_imports_and_builtin_pruning_skip_barrel_and_unused_adapter() {
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("repo root");
+    let root = repo.join("target/test-rt-1079");
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).expect("temp dir");
+
+    for (name, max_total) in [("startup", Some(35u64)), ("json", None), ("bytesize", None)] {
+        check_rt_subpath_bench(repo, &root, name, max_total);
+    }
+
+    // `--declarations` keeps every built-in module whole.
+    let decl_out = root.join("decl");
+    let source = repo.join("tools/bench/startup.fl");
+    let built = flick_in(
+        repo,
+        &[
+            "build",
+            source.to_str().expect("utf8 path"),
+            "--target",
+            "js",
+            "--runtime",
+            "rt",
+            "--declarations",
+            "--out-dir",
+            decl_out.to_str().expect("utf8 path"),
+        ],
+    );
+    assert!(built.status.success(), "declarations: {built:?}");
+    let option_js = fs::read_to_string(decl_out.join("_flick/Option.js")).expect("whole Option.js");
+    assert!(
+        option_js.contains("export const is_none") && option_js.contains("export const as_void"),
+        "expected whole Option.js under --declarations"
+    );
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+#[ignore = "needs Node and pnpm install"]
+fn release_optimizes_reached_builtins_and_keeps_workers_and_direct_methods() {
+    let app = project(
+        "rt_stages/opt_builtins_1069",
+        &[
+            ("flick.toml", APP),
+            (
+                "src/App/Main.fl",
+                "module App.Main exposing (main, keep_as, keep_max)\n\
+                 keep_as : a -> Option b -> Option a\n\
+                 let keep_as = Option.as_\n\
+                 keep_max : Ord a => List a -> Option a\n\
+                 let keep_max = List.maximum\n\
+                 main : Unit ->{Host.Console; AppError} Unit\n\
+                 let main () =\n\
+                 \x20 Platform.stdout_line (show (keep_as 11 (Some 1)) ++ \" \" ++ show (keep_max [1, 3, 2]))\n",
+            ),
+        ],
+    );
+    build(&app, &["--runtime", "rt", "--profile", "release"]);
+    let option_js = fs::read_to_string(app.join("dist/_flick/Option.js")).expect("Option.js");
+    let as_start = option_js.find("export const as_$2").expect("as_$2 export");
+    let as_slice = &option_js[as_start..(as_start + 220).min(option_js.len())];
+    assert!(
+        !as_slice.contains("map$2"),
+        "Option.as_$2 should inline map$2 without a closure: {as_slice}"
+    );
+
+    let list_js = fs::read_to_string(app.join("dist/_flick/List/Core.js")).expect("List/Core.js");
+    let max_start = list_js
+        .find("export const maximum")
+        .expect("maximum export");
+    let max_slice = &list_js[max_start..(max_start + 400).min(list_js.len())];
+    assert!(
+        max_slice.contains("fold_left$3("),
+        "List.Core.maximum should call in-module worker fold_left$3: {max_slice}"
+    );
+
+    let main_js = fs::read_to_string(app.join("dist/App/Main.js")).expect("Main.js");
+    assert!(
+        main_js.contains("$i_Show_Option_a_") && main_js.contains("$show"),
+        "Main.js should reference direct Show (Option a) method: {main_js}"
+    );
+    assert_eq!(run(&app), "Some 11 Some 3\n");
+}
