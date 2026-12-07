@@ -1,10 +1,13 @@
 mod canonical;
 
-use std::collections::HashMap;
+use std::cell::Cell;
+use std::collections::{HashMap, HashSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 use std::{fs, io};
 
+use anstyle::{AnsiColor, Color, Style};
 use clap::CommandFactory;
 use clap::error::ErrorKind;
 use flick_core::diagnostics::{Diagnostic, Severity, codes};
@@ -17,9 +20,14 @@ use crate::command::{Command, Outcome};
 use crate::fln_files;
 use crate::sources::{self, FsHost};
 
+const DONE: Style = Style::new()
+    .bold()
+    .fg_color(Some(Color::Ansi(AnsiColor::Green)));
+
 pub struct FmtCommand {
     options: FmtArguments,
     project: Option<String>,
+    changed: Cell<usize>,
 }
 
 impl FmtCommand {
@@ -34,11 +42,16 @@ impl FmtCommand {
                 )
                 .exit();
         }
-        Self { options, project }
+        Self {
+            options,
+            project,
+            changed: Cell::new(0),
+        }
     }
 
     fn files(&self) -> Outcome {
         let mut outcome = Outcome::default();
+        let mut changed = 0;
         let mut paths = Vec::new();
         let host = sources::FsHost::new();
         let project = if self.options.paths.is_empty() {
@@ -71,7 +84,12 @@ impl FmtCommand {
         for path in &self.options.paths {
             sources::all_files_skipping(path, &skip, &mut paths);
         }
+        let mut seen = HashSet::new();
         for path in paths {
+            // Path equality ignores `.` without collapsing `..` through symlinks.
+            if !seen.insert(host.cwd.join(&path)) {
+                continue;
+            }
             let file = match sources::load(&mut outcome.sources, &path) {
                 Ok(file) => file,
                 Err(error) => {
@@ -80,7 +98,7 @@ impl FmtCommand {
                 }
             };
             let text = outcome.sources.get(file).text.clone();
-            let formatted = if fln_files::is_fln_str(&path) {
+            let laid = if fln_files::is_fln_str(&path) {
                 fln_files::format_fln(file, &path, &text)
             } else {
                 // the canonical text, when it differs, is laid out instead
@@ -95,16 +113,25 @@ impl FmtCommand {
                 let found = plugins.of(&subject, at);
                 fmt::format_with(&subject, at, &|head| found.get(head).cloned())
             };
-            match formatted {
-                Ok(out) if out == text => {}
+            let laid_out = match laid {
+                Ok(out) if out == text => false,
                 Ok(out) if self.options.check => {
                     let unformatted = not_formatted(&outcome.sources, file, &out);
                     outcome.diagnostics.push(unformatted);
+                    true
                 }
-                Ok(out) => outcome.diagnostics.extend(write(&path, &text, &out)),
-                Err(errors) => outcome.diagnostics.extend(errors),
-            }
+                Ok(out) => {
+                    outcome.diagnostics.extend(write(&path, &text, &out));
+                    true
+                }
+                Err(errors) => {
+                    outcome.diagnostics.extend(errors);
+                    false
+                }
+            };
+            changed += usize::from(laid_out);
         }
+        self.changed.set(changed);
         outcome
     }
 
@@ -196,6 +223,40 @@ impl Command for FmtCommand {
         } else {
             self.files()
         }
+    }
+
+    /// What `fmt` did, as `build` says what it wrote; `--stdin` prints the
+    /// text itself, so it says nothing.
+    fn summary(&self, outcome: &Outcome, took: Duration, color: bool) -> Option<String> {
+        if self.options.stdin {
+            return None;
+        }
+        // `--check` reports an unformatted file as `P002`, which the summary
+        // counts; anything else that failed leaves the summary out
+        let failed = outcome.diagnostics.iter().any(|d| {
+            d.severity == Severity::Error && !(self.options.check && d.code == codes::P002)
+        });
+        if failed {
+            return None;
+        }
+        let paint = |style: Style, text: &str| {
+            if color {
+                format!("{style}{text}{style:#}")
+            } else {
+                text.to_owned()
+            }
+        };
+        let done = paint(DONE, "Done!");
+        let what = match (self.changed.get(), self.options.check) {
+            (0, false) => return Some(format!("\n{done} Nothing to format.\n")),
+            (0, true) => return Some(format!("\n{done} All files are formatted.\n")),
+            (1, false) => "Formatted 1 file".to_owned(),
+            (n, false) => format!("Formatted {n} files"),
+            (1, true) => "1 file is not formatted".to_owned(),
+            (n, true) => format!("{n} files are not formatted"),
+        };
+        let took = took.as_secs_f64() * 1000.0;
+        Some(format!("\n{done} {what} in {took:.0}ms.\n"))
     }
 }
 
