@@ -54,10 +54,14 @@ pub(super) fn primitives(
     lang: &Known<'_>,
 ) -> opt::eval::ReviewedPrimitives {
     let builtin = |owner: &str| {
-        request
+        !request
             .modules
             .iter()
-            .any(|m| m.name == owner && m.role == ModuleRole::Builtin)
+            .any(|m| m.name == owner && m.role != ModuleRole::Builtin)
+            && request
+                .modules
+                .iter()
+                .any(|m| m.name == owner && m.role == ModuleRole::Builtin)
     };
     opt::eval::ReviewedPrimitives::for_js(
         &data.program.modules,
@@ -118,10 +122,14 @@ pub(super) fn module(
             .find_map(|(n, arity)| (n == name).then_some(arity))
     };
     let builtin = |owner: &str| {
-        request
+        !request
             .modules
             .iter()
-            .any(|m| m.name == owner && m.role == ModuleRole::Builtin)
+            .any(|m| m.name == owner && m.role != ModuleRole::Builtin)
+            && request
+                .modules
+                .iter()
+                .any(|m| m.name == owner && m.role == ModuleRole::Builtin)
     };
     let config = opt::eval::EvalConfig::default();
     let ctx = opt::OptimizeContext {
