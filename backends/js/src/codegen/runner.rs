@@ -24,15 +24,14 @@ pub fn named_runner(entry: &str, symbol: &str, start: &Start, schema_aot: Option
             .collect();
         let list = providers.join(", ");
         let (root, run) = match (providers.is_empty(), rt) {
-            (true, false) => (None, "await runMain(main);".to_owned()),
-            (true, true) => (None, "runMain(main);".to_owned()),
+            (true, _) => (None, "await runMain(main);".to_owned()),
             (false, false) => (
                 Some("provideHost"),
                 format!("await runMain(main, {{ provide: provideHost([{list}]) }});"),
             ),
             (false, true) => (
                 Some("withHost"),
-                format!("runMain(withHost([{list}], main));"),
+                format!("await runMain(withHost([{list}], main));"),
             ),
         };
         let names: Vec<&str> = iter::once("runMain")
@@ -137,17 +136,30 @@ mod tests {
             &Start::RunMainRt(vec!["Host.Console".to_owned(), "Host.Clock".to_owned()]),
             None,
         );
-        assert!(rt.contains("import { runMain } from \"@flick-lang/runtime/rt/entry\";"));
+        #[cfg(feature = "release-opt")]
+        {
+            assert!(rt.contains("import { runMain } from \"@flick-lang/runtime/rt/entry\";"));
+            assert!(rt.contains(
+                "import { withHost, hostConsole, hostClock } from \"@flick-lang/runtime/rt/runner/host\";"
+            ));
+            assert!(!rt.contains("\"@flick-lang/runtime/rt\""));
+        }
+        #[cfg(not(feature = "release-opt"))]
         assert!(rt.contains(
-            "import { withHost, hostConsole, hostClock } from \"@flick-lang/runtime/rt/runner/host\";"
+            "import { runMain, withHost, hostConsole, hostClock } from \"@flick-lang/runtime/rt\";"
         ));
-        assert!(!rt.contains("\"@flick-lang/runtime/rt\""));
-        assert!(rt.ends_with("runMain(withHost([hostConsole, hostClock], main));\n"));
+        assert!(rt.ends_with("await runMain(withHost([hostConsole, hostClock], main));\n"));
         // no service named, no root and no provider in the bundle
         let none = named_runner("./App.js", "main", &Start::RunMainRt(vec![]), None);
+        #[cfg(feature = "release-opt")]
         assert_eq!(
             none,
-            "#!/usr/bin/env node\nimport { runMain } from \"@flick-lang/runtime/rt/entry\";\nimport { main } from \"./App.js\";\n\nrunMain(main);\n"
+            "#!/usr/bin/env node\nimport { runMain } from \"@flick-lang/runtime/rt/entry\";\nimport { main } from \"./App.js\";\n\nawait runMain(main);\n"
+        );
+        #[cfg(not(feature = "release-opt"))]
+        assert_eq!(
+            none,
+            "#!/usr/bin/env node\nimport { runMain } from \"@flick-lang/runtime/rt\";\nimport { main } from \"./App.js\";\n\nawait runMain(main);\n"
         );
     }
 }

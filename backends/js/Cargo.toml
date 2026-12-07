@@ -26,9 +26,9 @@ default = ["release-opt"]
 # typed structural equality, local uncurrying, and primitive call lowering).
 # Enabled by default and in the official component; browser-only `flick-wasm`
 # (which emits debug REPL phrases) disables it to stay within its bundle budget.
-release-opt = []
+release-opt = ["flick-backend-support/typed-ir"]
 source-maps = []
-component = ["release-opt", "source-maps", "dep:flick-backend", "flick-backend/session", "dep:ciborium", "dep:flick-diagnostics", "dep:flick-ffi", "flick-backend-support/typed-ir", "flick-ir/cbor"]
+component = ["release-opt", "source-maps", "dep:flick-backend", "flick-backend/session", "dep:ciborium", "dep:flick-diagnostics", "dep:flick-ffi", "flick-ir/cbor"]
 guest = ["component"]
 
 [dependencies]
