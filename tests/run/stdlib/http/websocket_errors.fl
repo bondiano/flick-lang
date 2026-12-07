@@ -1,0 +1,154 @@
+// A server of WebSockets whose connection handlers fail: a typed error and a
+// defect close their own connections, and the server goes on serving sockets
+// and plain requests; a scope that stops with a socket open closes it, and
+// the connection handler's cleanup runs.
+module App.Main exposing (main)
+
+import Http.Router exposing (RouteContext)
+import Http.ServerRequest exposing (ServerRequest)
+import Http.ServerResponse exposing (ServerResponse)
+import Http.WebSocket exposing (WebSocket)
+
+type alias Client = JsValue
+
+type error Boom = Boom
+
+connect : String -> String ->{Async} Client
+foreign connect from "./raw.mjs" "connect"
+
+status : Client -> String
+foreign pure status from "./raw.mjs" "status"
+
+send_text : Client -> String ->{Async} Unit
+foreign send_text from "./raw.mjs" "sendText"
+
+receive : Client ->{Async} String
+foreign receive from "./raw.mjs" "receive"
+
+watch_receive : Client ->{Async} JsValue
+foreign watch_receive from "./raw.mjs" "watchReceive"
+
+wait : JsValue ->{Async} String
+foreign wait from "./raw.mjs" "wait"
+
+crash : Unit ->{} Unit
+foreign crash from "./raw.mjs" "crash"
+
+call : String -> String -> String ->{Async} String
+foreign call from "./wire.mjs" "call"
+
+say : String ->{Host.Console} Unit
+let say = Platform.stdout_line
+
+options : Http.Server.ServeOptions
+let options = { host = "127.0.0.1"; port = 0; gracefulShutdownTimeout = None }
+
+socket_base : Http.Server.Server s -> String
+let socket_base server =
+  match Http.Server.address server with
+  | Http.Server.TcpAddress host port -> "ws://" ++ host ++ ":" ++ show port
+  | Http.Server.UnixAddress path -> path
+
+/// The socket of `/ws/:id`: `boom` fails it with `Boom`, `crash` kills it
+/// with a defect, and any other message is answered with the route's `id`.
+socket : String -> WebSocket ->{Async; Boom, Http.WebSocket.WebSocketError} Unit
+let rec socket id connection =
+  match Http.WebSocket.receive connection with
+  | Some (Http.WebSocket.Text "boom") -> Fail.fail Boom
+  | Some (Http.WebSocket.Text "crash") ->
+    let _ = crash ()
+    socket id connection
+  | Some (Http.WebSocket.Text text) ->
+    let _ = Http.WebSocket.send_text connection ("id=" ++ id ++ " " ++ text)
+    socket id connection
+  | Some (Http.WebSocket.Binary _) -> socket id connection
+  | None -> ()
+
+serve_socket :
+  ServerRequest ->{Async, RouteContext; Boom, Http.WebSocket.WebSocketError} ServerResponse
+let serve_socket _ =
+  let id = Option.with_default "?" (Http.Router.param "id")
+  Http.ServerResponse.websocket (socket id)
+
+/// The socket of `/hold/:id`: it waits for a message, with cleanup that says
+/// the server stopped it.
+hold : Ref Bool -> WebSocket ->{Async; Boom, Http.WebSocket.WebSocketError} Unit
+let hold cleaned connection = scope {
+  Resource.acquire_release (task { () }) (fun _ -> Ref.set cleaned true)
+  let _ = Http.WebSocket.receive connection
+  let _ = Http.WebSocket.send_text connection "ready"
+  ignore (Http.WebSocket.receive connection)
+}
+
+serve_hold : Ref Bool -> ServerRequest ->{Async; Boom, Http.WebSocket.WebSocketError} ServerResponse
+let serve_hold cleaned _ = Http.ServerResponse.websocket (hold cleaned)
+
+plain : ServerRequest ->{} ServerResponse
+let plain _ = Http.ServerResponse.text "plain" Http.ServerResponse.defaults
+
+app :
+  Ref Bool ->
+  Unit ->{}
+  (ServerRequest ->{Async; Boom, Http.WebSocket.WebSocketError, Http.ServerError.HttpServerError}
+    ServerResponse)
+let app cleaned () =
+  Http.Router.router Http.Router.config [
+    Http.Router.route (Some Http.Method.GET) "/ws/:id" serve_socket,
+    Http.Router.route (Some Http.Method.GET) "/hold/:id" (serve_hold cleaned),
+    Http.Router.route (Some Http.Method.GET) "/plain" plain,
+  ]
+
+serving :
+  Unit ->{Host.Console, Async, Http.Platform.HttpPlatform, Http.Etag.Generator; Http.ServerError.ServeError, Http.ServerError.HttpServerError, Boom}
+  Unit
+let serving () = scope s {
+  let server = Http.Server.serve options (app (Ref.make false) ())
+  let sockets = socket_base server
+  let base = Http.Server.format_address (Http.Server.address server)
+  let typed = connect (sockets ++ "/ws/1") ""
+  say ("upgrade " ++ status typed)
+  let _ = send_text typed "boom"
+  say ("typed " ++ receive typed)
+  say ("beside " ++ call "GET" (base ++ "/plain") "")
+  let broken = connect (sockets ++ "/ws/2") ""
+  let _ = send_text broken "crash"
+  say ("defect " ++ receive broken)
+  let again = connect (sockets ++ "/ws/3") ""
+  let _ = send_text again "alive"
+  say ("again " ++ receive again)
+  say ("beside " ++ call "GET" (base ++ "/plain") "")
+}
+
+/// A socket open when its server's scope closes.
+type alias Stopped = { base : String; pending : JsValue; cleaned : Ref Bool }
+
+watching :
+  Unit ->{Host.Console, Async, Http.Platform.HttpPlatform, Http.Etag.Generator; Http.ServerError.ServeError, Http.ServerError.HttpServerError, Boom}
+  Unit
+let watching () =
+  let cleaned = Ref.make false
+  let stopped = scope s {
+    let server = Http.Server.serve options (app cleaned ())
+    let client = connect (socket_base server ++ "/hold/9") ""
+    let _ = send_text client "hello"
+    let _ = receive client
+    {
+      base = Http.Server.format_address (Http.Server.address server)
+      pending = (watch_receive client)
+      cleaned = cleaned
+    }
+  }
+  say ("after stop " ++ call "GET" (stopped.base ++ "/plain") "")
+  say ("socket " ++ wait stopped.pending)
+  say ("cleanup " ++ show (Ref.get stopped.cleaned))
+
+main : Unit ->{Host.Console, Async; AppError} Unit
+let main () = provide Http.Server.layer_services {
+  try
+    serving ()
+    watching ()
+  with
+  | Boom -> say "unexpected boom"
+  | Http.ServerError.ServeError message -> say ("serve failed " ++ message)
+  | Http.ServerError.HttpServerError _ -> say "server error"
+}

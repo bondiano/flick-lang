@@ -1,0 +1,9 @@
+refused 401 denied
+upgrade 101
+text text id=42 hello
+bytes bytes 3,2,1
+beside 200 plain
+server says text bye
+server closes closed
+upgrade 101
+client closes closed

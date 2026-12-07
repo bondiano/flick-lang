@@ -16,6 +16,7 @@ Http.Client
 Http.FetchClient
 Http.ServerError
 Http.ServerRequest
+Http.WebSocket
 Http.ServerResponse
 Http.Multipart
 Http.Platform

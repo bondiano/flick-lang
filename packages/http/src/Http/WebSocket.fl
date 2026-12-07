@@ -1,0 +1,35 @@
+/// A WebSocket a server serves: `Http.ServerResponse.websocket` takes the
+/// connection of a request over and runs the handler in a fiber of its own,
+/// with the services of the server, until the peer closes it or the server
+/// stops. Messages are text or binary; a control frame (ping, pong, close)
+/// is answered by the platform and never reaches the handler. The handler's
+/// failure ends its connection with its close code, and leaves the server
+/// and the other connections as they were.
+module Http.WebSocket exposing (..)
+
+/// A connection to a client.
+type WebSocket
+
+/// A message: text, or bytes.
+type Message = Text String | Binary (List Int)
+  deriving Eq, Show
+
+/// A connection that failed: the platform's message.
+type error WebSocketError = WebSocketError String
+  deriving Show
+
+/// Sends `text` as a text message.
+send_text : WebSocket -> String ->{Async; WebSocketError} Unit
+foreign effect send_text from "flick:http/HttpWebSocket" "flickSendText"
+
+/// Sends `bytes` as a binary message.
+send_bytes : WebSocket -> List Int ->{Async; WebSocketError} Unit
+foreign effect send_bytes from "flick:http/HttpWebSocket" "flickSendBytes"
+
+/// The next message, or `None` once the peer closed the connection.
+receive : WebSocket ->{Async; WebSocketError} Option Message
+foreign effect receive from "flick:http/HttpWebSocket" "flickReceive"
+
+/// Closes the connection with the code `1000`.
+close : WebSocket ->{Async} Unit
+foreign effect close from "flick:http/HttpWebSocket" "flickClose"

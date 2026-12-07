@@ -221,6 +221,8 @@ stdlib/http/error_cases_opaque
 stdlib/http/redaction_context
 stdlib/http/router_patterns
 stdlib/http/spans
+stdlib/http/websocket
+stdlib/http/websocket_errors
 stdlib/effect/filesystem_node
 stdlib/effect/platform
 stdlib/effect/console

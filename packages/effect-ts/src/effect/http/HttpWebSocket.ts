@@ -1,0 +1,117 @@
+// WebSockets of an HTTP server: `Http.ServerResponse.websocket` answers a
+// request with the connection Effect upgrades, and the Flick handler serves
+// it in a fiber of the request's own, so that its failure ends that
+// connection alone. `Http.WebSocket` sends and receives its messages.
+import { Effect, Fiber, Option } from "effect";
+import { HttpServerRequest } from "effect/http/HttpServerRequest";
+import * as Response from "effect/http/HttpServerResponse";
+import { CloseEvent, type Reader, type Socket, type SocketError, type Writer } from "effect/socket/Socket";
+
+import { tag } from "@flick-lang/runtime/tags";
+import type { Data } from "../../data.ts";
+
+/** A Flick handler of a connection, as JS gets it: an Effect per message operation. */
+export type OnSocket = (socket: unknown) => Effect.Effect<unknown, unknown, unknown>;
+
+const ERROR = /*#__PURE__*/ tag("Http.WebSocket.WebSocketError.WebSocketError");
+const TEXT = /*#__PURE__*/ tag("Http.WebSocket.Message.Text");
+const BINARY = /*#__PURE__*/ tag("Http.WebSocket.Message.Binary");
+
+/** The Flick `WebSocketError` of a failure of the connection. */
+const toFlick = (error: unknown): Data => ({ _tag: ERROR, _0: String(error) });
+
+/** The Flick `Message` of a frame: text, or bytes. */
+const message = (frame: string | Uint8Array): Data =>
+  typeof frame === "string" ? { _tag: TEXT, _0: frame } : { _tag: BINARY, _0: Array.from(frame) };
+
+/** Whether a pull failed because the peer closed the connection, not because it broke. */
+const closed = (error: SocketError): boolean => error.reason._tag.endsWith("SocketCloseError");
+
+/**
+ * A connection a handler serves: the reader the handshake completed for, and
+ * the writer. A pull coalesces the frames that arrived together, so the ones
+ * after the first wait here until the handler asks for them.
+ */
+export class WebSocket {
+  readonly #reader: Reader;
+  readonly #writer: Writer;
+  readonly #pending: Array<string | Uint8Array> = [];
+
+  constructor(reader: Reader, writer: Writer) {
+    this.#reader = reader;
+    this.#writer = writer;
+  }
+
+  /** The next message, or `None` once the connection closed. */
+  receive(): Effect.Effect<Option.Option<Data>, Data> {
+    return Effect.suspend(() => {
+      const buffered = this.#pending.shift();
+      if (buffered !== undefined) return Effect.succeed(Option.some(message(buffered)));
+      return Effect.map(this.#frame(), Option.map(message));
+    });
+  }
+
+  /** The next frame, `None` once the connection closed. */
+  #frame(): Effect.Effect<Option.Option<string | Uint8Array>, Data> {
+    const pulled = Effect.map(this.#reader.pull, (batch): Option.Option<string | Uint8Array> => {
+      const [first, ...rest] = batch;
+      for (const frame of rest) this.#pending.push(frame);
+      return Option.some(first);
+    });
+    return Effect.catch(pulled, (error: SocketError) =>
+      closed(error) ? Effect.succeed<Option.Option<string | Uint8Array>>(Option.none()) : Effect.fail(toFlick(error)),
+    );
+  }
+
+  /** Sends `text` as a text message. */
+  sendText(text: string): Effect.Effect<void, Data> {
+    return Effect.mapError(this.#writer.write(text), toFlick);
+  }
+
+  /** Sends `bytes` as a binary message. */
+  sendBytes(bytes: ReadonlyArray<number>): Effect.Effect<void, Data> {
+    return Effect.mapError(this.#writer.write(Uint8Array.from(bytes)), toFlick);
+  }
+
+  /** Closes the connection with the code 1000. */
+  close(): Effect.Effect<void> {
+    return Effect.catch(Effect.asVoid(this.#writer.write(new CloseEvent(1000))), () => Effect.void);
+  }
+}
+
+/** What a request that cannot be taken over is answered with. */
+const REFUSED = /*#__PURE__*/ Response.empty({ status: 400 });
+
+/**
+ * `Http.ServerResponse.websocket on_socket`: the request's connection becomes
+ * a WebSocket whose messages `on_socket` answers, in a fiber of the request's
+ * scope. The request lives as long as that fiber, so the socket stays open
+ * and the server's shutdown closes it.
+ */
+export const flickWebsocket = (onSocket: OnSocket) =>
+  Effect.gen(function* () {
+    const request = yield* Effect.service(HttpServerRequest);
+    const upgraded = yield* Effect.result(request.upgrade);
+    if (upgraded._tag === "Failure") return REFUSED;
+    const socket: Socket = upgraded.success;
+    const reader = yield* Effect.result(socket.reader);
+    if (reader._tag === "Failure") return REFUSED;
+    const writer = yield* socket.writer;
+    const ws = new WebSocket(reader.success, writer);
+    // A handler's failure is its connection's: `Exit` keeps it from the server.
+    const served = yield* Effect.forkScoped(Effect.ensuring(Effect.exit(onSocket(ws)), ws.close()));
+    yield* Fiber.await(served);
+    return /*#__PURE__*/ Response.empty({ status: 101 });
+  });
+
+/** `Http.WebSocket.send_text socket text`. */
+export const flickSendText = (socket: WebSocket, text: string) => socket.sendText(text);
+
+/** `Http.WebSocket.send_bytes socket bytes`. */
+export const flickSendBytes = (socket: WebSocket, bytes: ReadonlyArray<number>) => socket.sendBytes(bytes);
+
+/** `Http.WebSocket.receive socket`. */
+export const flickReceive = (socket: WebSocket) => socket.receive();
+
+/** `Http.WebSocket.close socket`. */
+export const flickClose = (socket: WebSocket) => socket.close();

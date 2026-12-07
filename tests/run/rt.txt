@@ -331,6 +331,8 @@ stdlib/http/spans
 stdlib/http/streams
 stdlib/http/types
 stdlib/http/values
+stdlib/http/websocket
+stdlib/http/websocket_errors
 stdlib/lists
 stdlib/markdown
 stdlib/monoids

@@ -99,41 +99,49 @@ func (c *wsConn) shut(code uint16) {
 
 // read is the next message, after the control frames before it.
 func (c *wsConn) read() ([]byte, error) {
+	_, data, err := c.readMessage()
+	return data, err
+}
+
+// readMessage is the next message and the op of its first frame: text (1)
+// or binary (2), after the control frames before it.
+func (c *wsConn) readMessage() (byte, []byte, error) {
 	var message []byte
+	opening := byte(0)
 	for {
 		var head [2]byte
 		if _, err := io.ReadFull(c.r, head[:]); err != nil {
-			return nil, err
+			return 0, nil, err
 		}
 		op, n := head[0]&0x0F, uint64(head[1]&0x7F)
 		switch n {
 		case 126:
 			var b [2]byte
 			if _, err := io.ReadFull(c.r, b[:]); err != nil {
-				return nil, err
+				return 0, nil, err
 			}
 			n = uint64(binary.BigEndian.Uint16(b[:]))
 		case 127:
 			var b [8]byte
 			if _, err := io.ReadFull(c.r, b[:]); err != nil {
-				return nil, err
+				return 0, nil, err
 			}
 			n = binary.BigEndian.Uint64(b[:])
 		}
 		if n > wsMaxMessage || uint64(len(message))+n > wsMaxMessage {
 			c.shut(1009)
-			return nil, errTooBig
+			return 0, nil, errTooBig
 		}
 		var mask [4]byte
 		masked := head[1]&0x80 != 0
 		if masked {
 			if _, err := io.ReadFull(c.r, mask[:]); err != nil {
-				return nil, err
+				return 0, nil, err
 			}
 		}
 		payload := make([]byte, n)
 		if _, err := io.ReadFull(c.r, payload); err != nil {
-			return nil, err
+			return 0, nil, err
 		}
 		if masked {
 			for i := range payload {
@@ -147,16 +155,19 @@ func (c *wsConn) read() ([]byte, error) {
 				code = binary.BigEndian.Uint16(payload)
 			}
 			c.shut(code)
-			return nil, io.EOF
+			return 0, nil, io.EOF
 		case 9:
 			c.writeFrame(10, payload)
 			continue
 		case 10:
 			continue
 		}
+		if opening == 0 {
+			opening = op
+		}
 		message = append(message, payload...)
 		if head[0]&0x80 != 0 {
-			return message, nil
+			return opening, message, nil
 		}
 	}
 }

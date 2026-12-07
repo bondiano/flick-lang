@@ -73,6 +73,13 @@ flickToClientResponse ResponseToClientResponse
 fromClientResponse ResponseFromClientResponse
 flickCauseResponse *ResponseCauseResponse
 
+[flick:http/HttpWebSocket]
+flickWebsocket *WebSocketResponse
+flickSendText *WebSocketSendText
+flickSendBytes *WebSocketSendBytes
+flickReceive *WebSocketReceive
+flickClose *WebSocketClose
+
 [flick:http/HttpMiddleware]
 flickLogger *MiddlewareLogger
 flickWithLoggerDisabled *MiddlewareWithLoggerDisabled

@@ -11,6 +11,7 @@ import Http.ClientResponse
 import Http.Cookies
 import Http.Headers
 import Http.UrlParams
+import Http.WebSocket
 import Stream.Core exposing (Stream)
 
 /// A response.
@@ -215,6 +216,15 @@ foreign pure from_client_response from "flick:http/HttpServerResponse" "fromClie
 /// `HttpServerError`, 499 for an interruption by the client, 500 otherwise.
 cause_response : Failure e ->{} ServerResponse
 foreign effect cause_response from "flick:http/HttpServerResponse" "flickCauseResponse"
+
+/// Answers the request with a WebSocket: the connection of a request that
+/// asks for one is taken over, and `on_socket` serves it in a fiber of the
+/// server's, with the services of the handler, until it returns or the
+/// server stops; a request that asks for no WebSocket is answered with 400.
+websocket : (Http.WebSocket.WebSocket ->{r; e} Unit)^c ->{Async | r; e} ServerResponse
+foreign effect websocket from "flick:http/HttpWebSocket" "flickWebsocket"
+  arity 1
+  retention call
 
 /// The response of a handler's exit: its value, or `cause_response`.
 exit_response : Exit e ServerResponse ->{} ServerResponse
