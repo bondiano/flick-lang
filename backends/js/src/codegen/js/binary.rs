@@ -81,6 +81,24 @@ impl<'d> Gen<'_, 'd> {
         }
     }
 
+    #[cfg(feature = "release-opt")]
+    fn fast_eq(&mut self, span: Span, op: BinOp, lhs: &Expr, rhs: &Expr) -> Option<Js<'d>> {
+        if !matches!(op, BinOp::Eq | BinOp::NotEq) {
+            return None;
+        }
+        if let (ExprKind::List(la), ExprKind::List(lb)) = (&lhs.kind, &rhs.kind)
+            && let Some(eq) = self.eq_list_literals(span, op, lhs, rhs, la, lb)
+        {
+            return Some(eq);
+        }
+        if self.options.release {
+            return self
+                .eq_empty_list(span, op, lhs, rhs)
+                .or_else(|| self.eq_nullary_con(span, op, lhs, rhs));
+        }
+        None
+    }
+
     pub(super) fn binary(&mut self, span: Span, op: BinOp, lhs: &Expr, rhs: &Expr) -> Js<'d> {
         // an operand that binds tighter needs no parentheses; on the right an
         // equal one keeps them, as `a + (b + c)` may round otherwise, unless
@@ -134,18 +152,8 @@ impl<'d> Gen<'_, 'd> {
             }
             return self.short_branch(l, rv, rs, op);
         }
-        if matches!(op, BinOp::Eq | BinOp::NotEq)
-            && let (ExprKind::List(la), ExprKind::List(lb)) = (&lhs.kind, &rhs.kind)
-            && let Some(eq) = self.eq_list_literals(span, op, lhs, rhs, la, lb)
-        {
-            return eq;
-        }
-        if matches!(op, BinOp::Eq | BinOp::NotEq)
-            && self.options.release
-            && let Some(eq) = self
-                .eq_empty_list(span, op, lhs, rhs)
-                .or_else(|| self.eq_nullary_con(span, op, lhs, rhs))
-        {
+        #[cfg(feature = "release-opt")]
+        if let Some(eq) = self.fast_eq(span, op, lhs, rhs) {
             return eq;
         }
         let mut js = self.ordered(&[lhs, rhs]);
@@ -154,6 +162,7 @@ impl<'d> Gen<'_, 'd> {
         let l = l.marked_by(a, mark!(self, span));
         match op {
             BinOp::Eq | BinOp::NotEq => {
+                #[cfg(feature = "release-opt")]
                 if let Some(eq) = self.typed_eq(op, lhs, rhs, l, r) {
                     return eq;
                 }

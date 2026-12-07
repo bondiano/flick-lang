@@ -2,18 +2,25 @@
 //! Sync one in a generator runs with the fiber's services, a runtime one
 //! is `yield*` of its effect.
 
+#[cfg(feature = "release-opt")]
 use std::cmp::Ordering;
 
 use flick_pretty::docvec;
 
+use super::Gen;
 use super::doc::{After, Before, Form, Head, Js, MULTILINE, YIELD_TEXT, YIELDS, call};
-use super::{Gen, names};
-use crate::ir::{Expr, ExprKind, Param, Stage};
+#[cfg(feature = "release-opt")]
+use super::names;
+use crate::ir::{Expr, Stage};
+#[cfg(feature = "release-opt")]
+use crate::ir::{ExprKind, Param};
+#[cfg(feature = "release-opt")]
 use flick_ir::Dict;
 
 /// A resolved release worker call: the callee, leading dictionaries, value
 /// arguments, and optional multi-arg callback arities when calling `$u<n>`
 /// directly (#1070, #1071).
+#[cfg(feature = "release-opt")]
 struct WorkerCall<'d, 'e> {
     callee: Js<'d>,
     dicts: &'e [Dict],
@@ -31,12 +38,15 @@ impl<'d> Gen<'_, 'd> {
         arg_first: bool,
     ) -> Js<'d> {
         let a = self.a;
+        #[cfg(feature = "release-opt")]
         if let Some(value) = self.constructed(e) {
             return value;
         }
+        #[cfg(feature = "release-opt")]
         if let Some(value) = self.primitive_sort_or_method(e) {
             return value;
         }
+        #[cfg(feature = "release-opt")]
         if let Some(wc) = self.worker_call(e) {
             let owner = self.owner.take();
             let mut js: Vec<Js<'d>> = wc.dicts.iter().map(|d| self.dict(d)).collect();
@@ -71,12 +81,14 @@ impl<'d> Gen<'_, 'd> {
             Js::code(doc, f.after_paren(), &[f])
         };
         let applied = call(a, f, &[x]).call().marked_by(a, mark!(self, e.span));
+        #[cfg(feature = "release-opt")]
         if owner.is_none() && stage != Stage::Pure && self.is_sync_foreign(e) {
             return applied;
         }
         self.staged(stage, owner, applied)
     }
 
+    #[cfg(feature = "release-opt")]
     fn is_sync_foreign(&self, e: &Expr) -> bool {
         if !self.kernel || !self.options.release {
             return false;
@@ -182,6 +194,7 @@ impl<'d> Gen<'_, 'd> {
     /// method is emitted on its own: given the dictionaries of its context.
     /// In release, a closed application to context dictionaries is hoisted once
     /// per module (#1071).
+    #[cfg(feature = "release-opt")]
     pub(super) fn direct_method(&mut self, dict: &Dict, method: &str) -> Option<Js<'d>> {
         let Dict::Instance { module, name, args } = dict else {
             return None;
@@ -207,6 +220,7 @@ impl<'d> Gen<'_, 'd> {
 
     /// A known full application of a function with a worker, its value stages
     /// before the last pure and none evaluating its argument first (#1070, #1071).
+    #[cfg(feature = "release-opt")]
     fn worker_call<'e>(&mut self, e: &'e Expr) -> Option<WorkerCall<'d, 'e>> {
         let mut args = Vec::new();
         let mut head = e;
@@ -230,6 +244,7 @@ impl<'d> Gen<'_, 'd> {
             ExprKind::Dicts(inner, ds) => (ds.as_slice(), &**inner),
             _ => (&[][..], head),
         };
+        #[cfg(feature = "release-opt")]
         if dicts.is_empty()
             && let ExprKind::Local(name) = &target.kind
             && let Some(&arity) = self.local_uncurried.get(name)
@@ -294,6 +309,7 @@ impl<'d> Gen<'_, 'd> {
     /// When every multi-argument pure callback in `args` is a pure-stage lambda
     /// of the callback's arity, returns the uncurried-callback callee (`$f_name`
     /// in-module or `name$u<n>` cross-module) and callback arity mask (#1070).
+    #[cfg(feature = "release-opt")]
     fn raw_callback_target(
         &mut self,
         module: &str,
@@ -324,6 +340,7 @@ impl<'d> Gen<'_, 'd> {
 
     /// Evaluates `args` left to right, emitting multi-arg pure callback lambdas
     /// uncurried to their JS arity (#1070).
+    #[cfg(feature = "release-opt")]
     fn ordered_callbacks(&mut self, args: &[&Expr], cbs: &[Option<usize>]) -> Vec<Js<'d>> {
         let mut out: Vec<Js<'d>> = Vec::new();
         for (i, &arg) in args.iter().enumerate() {
@@ -353,6 +370,7 @@ impl<'d> Gen<'_, 'd> {
     }
 }
 
+#[cfg(feature = "release-opt")]
 #[derive(Clone, Copy)]
 pub(super) enum DirectGet<'e> {
     List {
@@ -367,6 +385,7 @@ pub(super) enum DirectGet<'e> {
     },
 }
 
+#[cfg(feature = "release-opt")]
 pub(super) fn list_range_call(e: &Expr) -> Option<(&Expr, &Expr, bool)> {
     let (head, args, piped) = pure_call_parts(e)?;
     let (ExprKind::Global { module, name, .. }, [from, until]) = (&head.kind, args.as_slice())
@@ -377,6 +396,7 @@ pub(super) fn list_range_call(e: &Expr) -> Option<(&Expr, &Expr, bool)> {
         .then_some((from, until, piped))
 }
 
+#[cfg(feature = "release-opt")]
 pub(super) fn direct_get_call(e: &Expr) -> Option<DirectGet<'_>> {
     let (head, args, piped) = pure_call_parts(e)?;
     let (ExprKind::Global { module, name, .. }, [idx, src]) = (&head.kind, args.as_slice()) else {
@@ -391,6 +411,7 @@ pub(super) fn direct_get_call(e: &Expr) -> Option<DirectGet<'_>> {
     None
 }
 
+#[cfg(feature = "release-opt")]
 pub(super) fn pure_call_parts(e: &Expr) -> Option<(&Expr, Vec<&Expr>, bool)> {
     let (mut head, mut piped_arg) = (e, None);
     if let ExprKind::App {
@@ -424,6 +445,7 @@ pub(super) fn pure_call_parts(e: &Expr) -> Option<(&Expr, Vec<&Expr>, bool)> {
 
 /// Whether every multi-argument pure callback position in `args` is a pure
 /// lambda of at least the callback's arity (#1070).
+#[cfg(feature = "release-opt")]
 fn all_callbacks_uncurriable(args: &[&Expr], cbs: &[Option<usize>]) -> bool {
     if args.len() != cbs.len() {
         return false;
@@ -437,6 +459,7 @@ fn all_callbacks_uncurriable(args: &[&Expr], cbs: &[Option<usize>]) -> bool {
 /// Extracts `n` leading pure parameters and the body of `e` when `e` is a
 /// lambda (or nested lambdas with nothing between them) taking `n` pure stages
 /// (#1070). Returns `None` if any stage computes between parameters or is not pure.
+#[cfg(feature = "release-opt")]
 pub(super) fn uncurriable_lambda(mut e: &Expr, n: usize) -> Option<(Vec<Param>, &Expr)> {
     let mut collected = Vec::with_capacity(n);
     while collected.len() < n {

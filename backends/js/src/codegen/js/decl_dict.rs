@@ -9,6 +9,7 @@ use super::{Gen, names};
 
 impl<'d> Gen<'_, 'd> {
     pub(super) fn dict(&mut self, dict: &Dict) -> Js<'d> {
+        #[cfg(feature = "release-opt")]
         if self.options.release && is_closed_dict(dict) && dict_needs_hoist(dict) {
             return self.hoisted_dict(dict);
         }
@@ -74,6 +75,7 @@ impl<'d> Gen<'_, 'd> {
         }
     }
 
+    #[cfg(feature = "release-opt")]
     fn hoisted_dict(&mut self, dict: &Dict) -> Js<'d> {
         let key = dict_key(dict);
         if let Some((name, lazy)) = self.dict_helpers.get(&key) {
@@ -96,6 +98,7 @@ impl<'d> Gen<'_, 'd> {
         }
     }
 
+    #[cfg(feature = "release-opt")]
     pub(super) fn hoisted_direct_method(
         &mut self,
         module: &str,
@@ -130,6 +133,7 @@ impl<'d> Gen<'_, 'd> {
         }
     }
 
+    #[cfg(feature = "release-opt")]
     fn emit_hoisted_binding(&mut self, name: &str, init: Js<'d>, eager: bool) {
         let stmts = self.hoisted_binding_stmts(name, init, eager);
         self.dict_defs.extend(stmts);
@@ -200,6 +204,7 @@ pub(super) fn is_closed_dict(dict: &Dict) -> bool {
 
 /// Whether emitting `dict` allocates an object/array or invokes a constructor
 /// function (and therefore benefits from hoisting once per module, #1071).
+#[cfg(feature = "release-opt")]
 fn dict_needs_hoist(dict: &Dict) -> bool {
     match dict {
         Dict::Instance { args, .. } => !args.is_empty(),

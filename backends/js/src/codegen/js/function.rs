@@ -254,6 +254,7 @@ impl<'d> Gen<'_, 'd> {
                 self.buf.push(stmt);
             }
             ExprKind::Match(scrutinee, arms) => {
+                #[cfg(feature = "release-opt")]
                 if self.match_direct_get_tail(scrutinee, arms) {
                     return;
                 }

@@ -121,7 +121,7 @@ impl<'d> Gen<'_, 'd> {
                     self.test(arg, subject, t);
                 }
             }
-            Pat::Con(c, args) if self.unboxed_options.contains(subject) => {
+            Pat::Con(c, args) if self.is_unboxed_option(subject) => {
                 match names::native(self.options.lang, c) {
                     Some(names::Native::None) => {
                         t.conds.push(self.cond(&format!("{subject} === null")));

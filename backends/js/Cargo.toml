@@ -21,8 +21,14 @@ backend-api = { minimum = "0.1.0", maximum-exclusive = "0.2.0" }
 ir = { minimum = "0.21.0", maximum-exclusive = "0.22.0" }
 
 [features]
+default = ["release-opt"]
+# Release-only JS emitter optimizations (unboxed option loops, inline loops,
+# typed structural equality, local uncurrying, and primitive call lowering).
+# Enabled by default and in the official component; browser-only `flick-wasm`
+# (which emits debug REPL phrases) disables it to stay within its bundle budget.
+release-opt = []
 source-maps = []
-component = ["source-maps", "dep:flick-backend", "flick-backend/session", "dep:ciborium", "dep:flick-diagnostics", "dep:flick-ffi", "flick-backend-support/typed-ir", "flick-ir/cbor"]
+component = ["release-opt", "source-maps", "dep:flick-backend", "flick-backend/session", "dep:ciborium", "dep:flick-diagnostics", "dep:flick-ffi", "flick-backend-support/typed-ir", "flick-ir/cbor"]
 guest = ["component"]
 
 [dependencies]
