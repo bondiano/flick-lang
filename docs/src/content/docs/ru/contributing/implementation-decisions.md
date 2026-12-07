@@ -1,6 +1,6 @@
 ---
 title: "Решения по реализации"
-source_hash: 630415af0282b117
+source_hash: fbb6ba782994cf01
 ---
 
 ## Архитектура компилятора
@@ -561,7 +561,10 @@ WASI-доступа к файловой системе, сети, часам, г
   построение словарей классов, конкурентность и перезаписи ленивых ячеек
   `O1`–`O4` в $\lambda_{\text{RT}}$
   ([`docs/formal/runtime.md`](https://github.com/bondiano/flick-lang/blob/main/docs/formal/runtime.md)),
-  горячую замену кода (`Formal/HotSwap.lean`) и теоремы M1–M4 о подсчёте ссылок,
+  горячую замену кода (`Formal/HotSwap.lean`), гарантии уровней ВМ, сессий и
+  образов
+  ([`docs/formal/sessions.md`](https://github.com/bondiano/flick-lang/blob/main/docs/formal/sessions.md)),
+  а также теоремы M1–M4 о подсчёте ссылок,
   переиспользовании распакованных агрегатов и областях арен LIFO
   ([`docs/formal/memory.md`](https://github.com/bondiano/flick-lang/blob/main/docs/formal/memory.md)).
   Доказательства в Lean относятся к математическим моделям, а не к исходному коду
