@@ -2,6 +2,7 @@
 private module Fln.Fast exposing (..)
 
 import Fln.Lex as Lex
+import Fln.Lex.Text as LexText
 import Fln.Parse as Parse
 
 /// Value constructors for the unspanned fast path.
@@ -94,7 +95,7 @@ let rec fast_skip_ws_nl src len pos saw_nl =
 /// Scans identifier continuation characters and returns the end offset.
 fast_ident_end : String -> Int -> Int -> Int
 let rec fast_ident_end src len pos =
-  if pos < len && Lex.is_ident_cont (Option.with_default (-1) (String.char_code_at pos src)) then
+  if pos < len && LexText.is_ident_cont (Option.with_default (-1) (String.char_code_at pos src)) then
     fast_ident_end src len (pos + 1)
   else
     pos
@@ -124,7 +125,7 @@ let rec fast_has_key key xs =
 fast_is_field_assign : String -> Int -> Int -> Bool
 let fast_is_field_assign src len pos =
   let ch = if pos >= len then -1 else Option.with_default (-1) (String.char_code_at pos src)
-  if not (Lex.is_ident_start ch) then
+  if not (LexText.is_ident_start ch) then
     false
   else
     let end_p = fast_ident_end src len pos
@@ -142,11 +143,11 @@ let fast_can_start_con_arg src len pos =
     false
   else
     let ch = Option.with_default (-1) (String.char_code_at pos src)
-    if ch == 40 || ch == 91 || ch == 123 || ch == 34 || Lex.is_digit ch then
+    if ch == 40 || ch == 91 || ch == 123 || ch == 34 || LexText.is_digit ch then
       true
-    else if Lex.is_upper ch then
+    else if LexText.is_upper ch then
       not (fast_is_field_assign src len pos)
-    else if Lex.is_lower ch then
+    else if LexText.is_lower ch then
       let end_p = fast_ident_end src len pos
       let w = String.slice pos end_p src
       (w == "true" || w == "false") && not (fast_is_field_assign src len pos)
@@ -161,7 +162,7 @@ let fast_parse_number b src len start nodes =
   let neg = ch0 == 45
   let p0 = if neg then start + 1 else start
   let d0 = if p0 >= len then -1 else Option.with_default (-1) (String.char_code_at p0 src)
-  if not (Lex.is_digit d0) then
+  if not (LexText.is_digit d0) then
     FFail
   else
     let next1 =
@@ -173,27 +174,27 @@ let fast_parse_number b src len start nodes =
       scan_int : Int -> Int -> Int -> Int -> FastRes a
       let rec scan_int p digits acc _unused =
         let ch = if p >= len then -1 else Option.with_default (-1) (String.char_code_at p src)
-        if Lex.is_digit ch then
+        if LexText.is_digit ch then
           if digits < 9 then scan_int (p + 1) (digits + 1) (acc * 10 + (ch - 48)) 0 else FFail
         else if ch == 95 then
           FFail
         else if ch == 46
           && p + 1 < len
-          && Lex.is_digit (Option.with_default (-1) (String.char_code_at (p + 1) src)) then
+          && LexText.is_digit (Option.with_default (-1) (String.char_code_at (p + 1) src)) then
           skip_f : Int -> Int
           let rec skip_f q =
             let fc = if q >= len then -1 else Option.with_default (-1) (String.char_code_at q src)
-            if Lex.is_digit fc then skip_f (q + 1) else q
+            if LexText.is_digit fc then skip_f (q + 1) else q
           let p_frac = skip_f (p + 1)
           let ch_f =
             if p_frac >= len then -1 else Option.with_default (-1) (String.char_code_at p_frac src)
-          if ch_f == 95 || ch_f == 101 || ch_f == 69 || Lex.is_ident_start ch_f then
+          if ch_f == 95 || ch_f == 101 || ch_f == 69 || LexText.is_ident_start ch_f then
             FFail
           else
             match Float.parse (String.slice start p_frac src) with
             | Some x -> if Float.is_finite x then FOk (b.mk_float x) p_frac (nodes + 1) else FFail
             | None -> FFail
-        else if ch == 101 || ch == 69 || Lex.is_ident_start ch then
+        else if ch == 101 || ch == 69 || LexText.is_ident_start ch then
           FFail
         else
           let bi : BigInt = into (if neg then -acc else acc)
@@ -225,9 +226,9 @@ rec {
             FFail
           else
             FOk (b.mk_string (String.slice (pos + 1) close src)) (close + 1) (nodes + 1)
-      else if Lex.is_digit ch then
+      else if LexText.is_digit ch then
         if nodes >= lim.max_nodes then FFail else fast_parse_number b src len pos nodes
-      else if Lex.is_lower ch then
+      else if LexText.is_lower ch then
         let end_p = fast_ident_end src len pos
         let w = String.slice pos end_p src
         if w == "true" && nodes < lim.max_nodes then
@@ -236,7 +237,7 @@ rec {
           FOk b.v_false end_p (nodes + 1)
         else
           FFail
-      else if Lex.is_upper ch then
+      else if LexText.is_upper ch then
         if nodes >= lim.max_nodes then
           FFail
         else
@@ -257,7 +258,7 @@ rec {
       let ch = Option.with_default (-1) (String.char_code_at pos src)
       if ch == 45 then
         if nodes >= lim.max_nodes then FFail else fast_parse_number b src len pos nodes
-      else if Lex.is_upper ch then
+      else if LexText.is_upper ch then
         if nodes >= lim.max_nodes then
           FFail
         else
@@ -334,12 +335,12 @@ rec {
           let ch1 = Option.with_default (-1) (String.char_code_at p1 src)
           if ch1 == 125 then
             FOk (b.mk_record (Lex.rev_to_list count rev_fields)) (p1 + 1) cur_nodes
-          else if not (Lex.is_ident_start ch1) || count >= lim.max_collection_len then
+          else if not (LexText.is_ident_start ch1) || count >= lim.max_collection_len then
             FFail
           else
             let key_end = fast_ident_end src len p1
             let key = String.slice p1 key_end src
-            if Lex.is_reserved_keyword key || fast_has_key key rev_fields then
+            if LexText.is_reserved_keyword key || fast_has_key key rev_fields then
               FFail
             else
               let p_eq = fast_skip_ws src len key_end
