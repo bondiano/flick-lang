@@ -7,6 +7,26 @@ language itself is described in the [specification](../../spec/). Every ```` ```
 in this file and in the specification is parsed by the test suite
 (`flick-core/tests/corpus.rs`); a block that stops parsing fails the build.
 
+## Core syntax freeze
+
+The core grammar is frozen at revision `79d14d09f` (`main`, 2026-12-07).
+
+- **Scope.** Core syntax covers everything `flick-syntax` parses without a
+  plugin: declarations, expressions, patterns, types, core attributes
+  (`flick-syntax/src/syntax/validate_attrs.rs`) and core foreign contract
+  words (`flick-core/src/types/ffi/spec.rs`). Plugin block syntax
+  (`plugins/*`) and backend-declared adapter words or type-form attributes are
+  out of scope and versioned by their plugins or backends.
+- **Rule for later changes.** After the freeze, a core syntax change must be
+  strictly additive, or it is an explicit contract change. A contextual word
+  that takes over a parse valid at the freeze revision is a contract change,
+  not an addition. New syntax words stay contextual: the freeze reserves no
+  new keywords.
+- **Settled additive extensions.** Contextual `linear` / `affine` before
+  `type` and binder relaxations `(linear a)` / `(affine a)` (`#565`), as well
+  as local-state blocks `mut { … }` / `mut s { … }` and region-indexed arrows
+  `->{mut s}` (`#1263`), were settled against this boundary as additive forms.
+
 ## Lexical structure
 
 A source file is UTF-8 (`FLICK-S001` otherwise). Positions in diagnostics are
