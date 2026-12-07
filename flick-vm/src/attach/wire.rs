@@ -36,6 +36,23 @@ pub fn hash_to_hex(hash: &ImageHash) -> String {
     out
 }
 
+/// Encodes raw bytes as standard Base64.
+#[must_use]
+pub fn encode_bytes_b64(bytes: &[u8]) -> String {
+    BASE64.encode(bytes)
+}
+
+/// Decodes raw bytes from standard Base64.
+///
+/// # Errors
+///
+/// Returns an error string if Base64 decoding fails.
+pub fn decode_bytes_b64(encoded: &str, label: &str) -> Result<Vec<u8>, String> {
+    BASE64
+        .decode(encoded.trim())
+        .map_err(|err| format!("invalid base64 in {label}: {err}"))
+}
+
 /// Encodes `value` as CBOR and wraps the bytes in standard Base64.
 ///
 /// # Errors
@@ -423,6 +440,37 @@ pub struct AttachHotSwapResponse {
     pub migrated_cells: Vec<(Name, usize)>,
     pub bytecode_verified: bool,
     pub known_globals: Vec<Name>,
+}
+
+/// Parameters for `"saveImage"`.
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+pub struct AttachSaveImageRequest {
+    /// Optional entry module override (`<module>.main`); defaults to the
+    /// running process's entry module.
+    pub entry_module: Option<String>,
+}
+
+/// One live host resource omitted when snapshotting a running VM to `.fvm`.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct AttachSkippedResource {
+    pub name: String,
+    pub kind: String,
+    pub reason: String,
+}
+
+/// Result returned by `"saveImage"`.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct AttachSaveImageResponse {
+    /// Standard Base64-encoded `.fvm` image bytes.
+    pub image_b64: String,
+    /// Number of modules stored in the saved image.
+    pub module_count: usize,
+    /// Number of pre-initialized globals captured in the warm image.
+    pub global_count: usize,
+    /// Entry global recorded in the image manifest, if any.
+    pub entry: Option<Name>,
+    /// Live host resources omitted because OS handles are never serialized.
+    pub skipped_resources: Vec<AttachSkippedResource>,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]

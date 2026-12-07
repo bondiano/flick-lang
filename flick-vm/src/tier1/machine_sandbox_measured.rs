@@ -4,24 +4,28 @@
 //! the default timed execution path (`run_loop::<false>()`) remains completely
 //! zero-overhead when `--stats-json` is not requested.
 
+use std::mem;
 use std::slice;
 
 use flick_core::ir::memory::{Name, Program};
 
 use crate::sandbox::{SandboxConfig, check_program_capabilities, verify_bytecode};
 use crate::stdlib::ConsoleSink;
-use crate::tier0::{Error, ExecutionReport, Heap, HostMode, ProgramOutcome, Value};
+use crate::tier0::{
+    Error, ExecutionReport, Heap, HostMode, ProgramOutcome, SessionPersistentState, Value,
+};
 use crate::tier2::native::CompiledLoopTable;
 use crate::tier2::region::CompiledRegionModule;
 use crate::tier2::{BailoutHook, ExecutionCounters, RegionBailoutHook};
 
-use super::machine::{LinkedPlugins, Machine};
+use super::machine::{GlobalOrigin, LinkedPlugins, Machine};
 use super::machine_sandbox::sandbox_error_to_vm_error;
 use super::machine_tier2::Tier2Runtime;
 use super::opcode::{PrepareError, Prepared};
 use super::prepare::{prepare, prepare_rooted};
 use super::profile::Instrumentation;
 use super::run_stats::RunStats;
+use super::session::load_persistent_into_machine;
 
 /// Prepares and executes `entry` (with optional `root` layer) using the `main`
 /// protocol on tier 1 under `sandbox`, streaming console writes to `console_sink`
@@ -176,6 +180,93 @@ fn execute_prepared_sandboxed_measured<'p>(
     #[cfg(not(feature = "vm-plugins"))]
     let _ = plugins;
     machine.configure_sandbox(sandbox);
+    machine.instrumentation = Some(Box::new(Instrumentation::new(None)));
+    let start_res = machine.start_entry();
+    let result = machine
+        .handle_sandbox_step_result(start_res)
+        .and_then(|()| {
+            if let Some(inst) = machine.instrumentation.as_deref_mut() {
+                inst.metrics.frames += u64::try_from(machine.frames.len()).unwrap_or(u64::MAX);
+            }
+            machine.run_instrumented()
+        });
+    let outcome = machine.finish(result);
+    let mut vm_metrics = machine
+        .instrumentation
+        .take()
+        .map_or_default(|inst| inst.metrics);
+    machine.record_reads.snapshot(&mut vm_metrics);
+    let t2_counters: ExecutionCounters = machine.tier2.take().map_or_default(|t2| t2.counters);
+    let stats = RunStats::from_parts(tier_label, machine.heap.stats(), vm_metrics, &t2_counters);
+    (
+        ExecutionReport {
+            outcome,
+            stdout: machine.stdout,
+            stderr: machine.stderr,
+        },
+        stats,
+    )
+}
+
+/// Instrumented variant of [`super::session::execute_prepared_main_with_persistent`]
+/// used when `--stats-json` is requested on a standalone warm `.fvm` image.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "standalone warm-image measured execution inputs"
+)]
+pub(crate) fn execute_prepared_main_with_persistent_measured(
+    heap: &mut Heap,
+    image: &Prepared,
+    tier2: Option<(&CompiledLoopTable, &CompiledRegionModule)>,
+    execution: usize,
+    persistent: &mut SessionPersistentState,
+    is_warm: bool,
+    fuel: u64,
+    host_mode: HostMode,
+    program_args: Vec<String>,
+    console_sink: Option<&mut (dyn ConsoleSink + 'static)>,
+    sandbox: Option<&SandboxConfig>,
+) -> (ExecutionReport, RunStats) {
+    let tier_label = if tier2.is_some() { "tier2" } else { "tier1" };
+    let effective_fuel = sandbox.and_then(|cfg| cfg.limits.fuel).unwrap_or(fuel);
+    let mut machine = Machine::new(
+        heap,
+        image,
+        Vec::new(),
+        effective_fuel,
+        host_mode,
+        program_args,
+        true,
+    );
+    machine.execution = execution;
+    machine.console_sink = console_sink;
+    machine.global_origin = if is_warm {
+        GlobalOrigin::Warm
+    } else {
+        GlobalOrigin::Cold
+    };
+    machine.tier2 = tier2.map(|(loops, regions)| {
+        Tier2Runtime::new(loops, regions, BailoutHook::None, RegionBailoutHook::None)
+    });
+    if let Some(cfg) = sandbox {
+        machine.configure_sandbox(cfg);
+    }
+    load_persistent_into_machine(&mut machine, persistent);
+    if !persistent.globals.is_empty() {
+        let unused: Vec<Value> = mem::take(&mut persistent.globals).into_values().collect();
+        if let Err(err) = machine.heap.drop_values(unused) {
+            let outcome = machine.finish(Err(err));
+            let stats = RunStats::from_heap_only(tier_label, machine.heap.stats());
+            return (
+                ExecutionReport {
+                    outcome,
+                    stdout: machine.stdout,
+                    stderr: machine.stderr,
+                },
+                stats,
+            );
+        }
+    }
     machine.instrumentation = Some(Box::new(Instrumentation::new(None)));
     let start_res = machine.start_entry();
     let result = machine

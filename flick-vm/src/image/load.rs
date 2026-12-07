@@ -283,7 +283,7 @@ pub fn execute_image_program(
     ))
 }
 
-fn restore_standalone_persistent(
+pub(super) fn restore_standalone_persistent(
     heap: &mut Heap,
     image: &VmImage,
     execution: usize,
@@ -385,7 +385,7 @@ fn image_capability_roots(image: &VmImage) -> Option<Vec<Name>> {
     None
 }
 
-fn verify_hashes(image: &VmImage) -> Result<(), ImageError> {
+pub(super) fn verify_hashes(image: &VmImage) -> Result<(), ImageError> {
     let expected_compiler = compiler_hash();
     if image.compiler_hash != expected_compiler {
         return Err(ImageError::CompilerHashMismatch {

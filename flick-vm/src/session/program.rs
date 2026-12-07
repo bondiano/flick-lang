@@ -124,14 +124,6 @@ impl SessionProgram {
         id_map
     }
 
-    /// Unregisters globals belonging only to rolled-back phrase `module`.
-    /// `next_code_id` and loaded functions remain strictly monotonic so any
-    /// stdlib/host globals initialized during the attempt keep valid `CodeId`s.
-    pub(crate) fn rollback_module(&mut self, module: &str) {
-        self.program.globals.retain(|g| g.name.module != module);
-        self.known_globals.retain(|name| name.module != module);
-    }
-
     /// Removes `module`'s globals and marks its code IDs as retired (kept alive
     /// while live closures still reference them, then reclaimed once unreferenced).
     pub(crate) fn unload_module(&mut self, module: &str) -> Vec<Name> {

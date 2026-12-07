@@ -88,6 +88,7 @@ change needs.
 | [Standalone `flick-vm run --stats-json` and VM performance budgets](#standalone-flick-vm-run---stats-json-and-vm-performance-budgets) | no | — |
 | [Embed `flick-vm` in Rust and C applications](#embed-flick-vm-in-rust-and-c-applications) | no | — |
 | [Browser VM instantiates Tier-2 native regions via WebAssembly](#browser-vm-instantiates-tier-2-native-regions-via-webassembly) | no | — |
+| [Warm `.fvm` images on VM tiers 1 and 2 and `:image save` over `--attach`](#warm-fvm-images-on-vm-tiers-1-and-2-and-image-save-over---attach) | no | — |
 
 `flick check --fix page.md` rewrites the `flick` code blocks of a Markdown
 page, each checked on its own.
@@ -1308,3 +1309,21 @@ only pure-Rust `wasm-encoder` with `default-features = false`) from native
   failure, trap, 64 MiB arena limit, or deep recursion bails out cleanly to
   Tier 1 bytecode with unmodified inputs. Existing Flick sources require no
   edits.
+
+## Warm `.fvm` images on VM tiers 1 and 2 and `:image save` over `--attach`
+
+Warm `.fvm` images with pre-initialized globals and heap objects now execute
+directly on VM Tier 1 and Tier 2 (`flick run --target vm <image.fvm>` and
+`flick-vm run <image.fvm>`) without requiring `--vm-tier 0`. Warm runs disable
+compile-time closed-dictionary folding of pre-initialized globals and keep warm
+HTTP callbacks on the owner VM so restored `Ref` state is always observed.
+
+`flick-attach/0.1` adds the `saveImage` method so `:image save <file.fvm>`
+works from `flick repl --attach`, omitting live OS host resources (such as
+`Http.Server.listener`) and listing them in the save summary (`:image load`
+remains unavailable on an attached REPL). `:redef type ... with <fn>` also
+scans project-loaded modules' `Ref` globals (including private bindings in the
+active `:module`) alongside REPL phrases and deduplicates `:redef` targets when
+a type signature accompanies `let`. See
+[Hot-reloading an HTTP server on the VM](../hot-reload-http/). Existing Flick
+sources require no edits.

@@ -133,6 +133,7 @@ pub use machine_sandbox::{
     execute_sandboxed_main_program_outcome, execute_sandboxed_main_program_outcome_with_sink,
     execute_sandboxed_program_outcome,
 };
+pub(crate) use machine_sandbox_measured::execute_prepared_main_with_persistent_measured;
 pub use machine_sandbox_measured::execute_sandboxed_main_program_outcome_with_sink_measured;
 pub use opcode::{PrepareError, PrepareOpts, Prepared, PreparedStats};
 pub(crate) use opt_closure_spec::MAX_SPEC_FUNCTIONS;

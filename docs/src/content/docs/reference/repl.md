@@ -377,13 +377,17 @@ backends:
   `--attach-token-file <path>`). The client compiles phrases locally against the
   interfaces reported by the process and sends verified bytecode over
   `Content-Length` framed `flick-attach/0.1` messages (`describe`,
-  `listGlobals`, `showValue`, `eval`, `hotSwap`, `interrupt`). Evaluations run
+  `listGlobals`, `showValue`, `eval`, `hotSwap`, `saveImage`, `interrupt`). Evaluations run
   as safe-point tasks under sandbox capabilities and fuel limits (`Ctrl-C`
   cancels only the attach task, never the host process), `:t`, `:browse`, and
   value printing inspect live globals, `:redef` and `:migrate` hot-swap
-  definitions and server callbacks without dropping open connections, and
-  process logs record connections, refusals, and swapped symbol names without
-  tokens or values.
+  definitions and server callbacks without dropping open connections, `:image
+  save <file.fvm>` snapshots live code and `Ref` state into a warm image
+  (omitting live OS host resources; restart with `flick run --target vm
+  <file.fvm>`), and process logs record connections, refusals, and swapped
+  symbol names without tokens or values. For a step-by-step walkthrough on a
+  live HTTP server, see [Hot-reloading an HTTP server on the
+  VM](../../handbook/hot-reload-http/).
 
 ## Backends and the browser REPL
 

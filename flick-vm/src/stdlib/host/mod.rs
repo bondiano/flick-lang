@@ -189,6 +189,54 @@ impl HostServices {
             0
         }
     }
+
+    /// Summarizes currently open native OS resources as `(name, kind, reason)`
+    /// tuples so `:image save` can report handles that are omitted from `.fvm`
+    /// snapshots and reopened on restart.
+    #[must_use]
+    pub fn active_resource_summaries(&self) -> Vec<(String, String, String)> {
+        #[cfg(not(all(
+            any(feature = "http", feature = "native-host"),
+            not(target_arch = "wasm32")
+        )))]
+        {
+            let _ = self;
+            Vec::new()
+        }
+        #[cfg(all(
+            any(feature = "http", feature = "native-host"),
+            not(target_arch = "wasm32")
+        ))]
+        {
+            let mut out = Vec::new();
+            #[cfg(feature = "http")]
+            for entry in self.http_servers.values() {
+                out.push((
+                    format!("http://{}", entry.local_addr()),
+                    "Http.Server.listener".to_owned(),
+                    "active TCP listener is not serialized; reopens on restart".to_owned(),
+                ));
+            }
+            #[cfg(feature = "native-host")]
+            {
+                for id in self.files.keys().chain(self.fs_files.keys()) {
+                    out.push((
+                        format!("file#{id}"),
+                        "Host.File.handle".to_owned(),
+                        "open OS file handle is not serialized".to_owned(),
+                    ));
+                }
+                for id in self.processes.keys() {
+                    out.push((
+                        format!("process#{id}"),
+                        "Host.Process.handle".to_owned(),
+                        "live child process handle is not serialized".to_owned(),
+                    ));
+                }
+            }
+            out
+        }
+    }
 }
 
 /// Without the `http` feature no server holds a handler.

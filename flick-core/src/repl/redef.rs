@@ -190,9 +190,11 @@ impl Session {
         }
 
         let decls = declarations(&parsed.tree, decl_src, decl_file);
+        let mut seen_types = BTreeSet::new();
         let type_names: Vec<String> = decls
             .iter()
             .filter(|d| d.namespace == Namespace::Type)
+            .filter(|d| seen_types.insert(d.name.as_str()))
             .map(|d| d.name.clone())
             .collect();
         if !type_names.is_empty() {
@@ -214,9 +216,13 @@ impl Session {
             );
         }
 
+        // A signature paired with its `let` yields two value entries with the
+        // same name; deduplicate while preserving declaration order.
+        let mut seen_values = BTreeSet::new();
         let value_names: Vec<String> = decls
             .iter()
             .filter(|d| d.namespace == Namespace::Value)
+            .filter(|d| seen_values.insert(d.name.as_str()))
             .map(|d| d.name.clone())
             .collect();
         if value_names.is_empty() {

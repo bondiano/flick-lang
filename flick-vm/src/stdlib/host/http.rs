@@ -2,7 +2,7 @@
 //! the requests their workers hand the owner VM, and its replies.
 
 use std::mem;
-use std::net::TcpListener;
+use std::net::{SocketAddr, TcpListener};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -27,6 +27,12 @@ pub(crate) struct HttpServerEntry {
     handler: Value,
     /// The callback of every request, with the handler as its argument.
     respond: Value,
+}
+
+impl HttpServerEntry {
+    pub(super) const fn local_addr(&self) -> SocketAddr {
+        self.server.local
+    }
 }
 
 /// A request the owner VM took and has not answered yet.

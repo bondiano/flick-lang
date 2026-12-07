@@ -88,6 +88,8 @@ pub mod vm_c_ffi;
 pub mod vm_exe;
 pub mod vm_host;
 pub mod vm_http;
+#[cfg(feature = "vm")]
+pub mod vm_http_hot_reload_guide;
 pub mod vm_image;
 pub mod vm_live_console;
 pub mod vm_live_timers;

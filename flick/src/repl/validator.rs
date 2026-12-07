@@ -31,14 +31,20 @@ pub(super) fn validate_interactive_phrase(input: &str) -> ValidationResult {
     let needs_blank_line = input
         .rsplit_once('\n')
         .is_some_and(|(_, last_line)| !last_line.trim().is_empty());
-    if needs_blank_line
-        || matches!(validate_phrase(input), ValidationResult::Incomplete)
-        || (!trimmed.starts_with(':') && awaits_definition(input))
-    {
+    if needs_blank_line || matches!(validate_phrase(input), ValidationResult::Incomplete) {
         ValidationResult::Incomplete
     } else {
         ValidationResult::Complete
     }
+}
+
+fn decl_body_for_definition_check(trimmed: &str) -> Option<&str> {
+    if !trimmed.starts_with(':') {
+        return Some(trimmed);
+    }
+    let rest = trimmed.strip_prefix(":redef")?;
+    let next = rest.chars().next()?;
+    next.is_whitespace().then(|| rest.trim_start())
 }
 
 fn awaits_definition(input: &str) -> bool {
@@ -80,6 +86,9 @@ pub fn validate_phrase(input: &str) -> ValidationResult {
             PhraseCompleteness::Complete => ValidationResult::Complete,
             PhraseCompleteness::Incomplete => ValidationResult::Incomplete,
         };
+    }
+    if decl_body_for_definition_check(trimmed).is_some_and(awaits_definition) {
+        return ValidationResult::Incomplete;
     }
     match classify_phrase(input) {
         PhraseCompleteness::Complete => ValidationResult::Complete,
@@ -156,6 +165,12 @@ mod tests {
             "// an ordinary standalone comment"
         ));
         assert!(!interactive_is_incomplete("1 + 1"));
+        assert!(is_incomplete(
+            ":redef handle : ServerRequest ->{} ServerResponse"
+        ));
+        assert!(interactive_is_incomplete(
+            ":redef handle : ServerRequest ->{} ServerResponse"
+        ));
     }
 
     #[test]

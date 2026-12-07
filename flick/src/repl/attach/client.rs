@@ -14,8 +14,8 @@ use flick_core::repl::framing::{read_json_frame, write_json_frame};
 use flick_vm::attach::{
     AttachAddress, AttachDescribeResult, AttachEvalRequest, AttachEvalResponse,
     AttachHotSwapRequest, AttachHotSwapResponse, AttachListGlobalsParams, AttachListGlobalsResult,
-    AttachShowValueRequest, AttachShowValueResponse, PROTOCOL_VERSION, default_attach_runtime_dir,
-    hash_to_hex,
+    AttachSaveImageRequest, AttachSaveImageResponse, AttachShowValueRequest,
+    AttachShowValueResponse, PROTOCOL_VERSION, default_attach_runtime_dir, hash_to_hex,
 };
 use flick_vm::image::{compiler_hash, memory_ir_hash};
 use serde::Serialize;
@@ -188,6 +188,17 @@ impl AttachClient {
     ) -> Result<AttachHotSwapResponse, String> {
         let idle = AtomicBool::new(false);
         self.call("hotSwap", req, &idle, false)
+    }
+
+    pub fn save_image(
+        &mut self,
+        entry_module: Option<&str>,
+    ) -> Result<AttachSaveImageResponse, String> {
+        let idle = AtomicBool::new(false);
+        let params = AttachSaveImageRequest {
+            entry_module: entry_module.map(str::to_owned),
+        };
+        self.call("saveImage", &params, &idle, false)
     }
 
     fn call<P: Serialize, R: DeserializeOwned>(

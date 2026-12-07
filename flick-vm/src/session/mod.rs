@@ -32,7 +32,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::mem;
 
 use flick_core::iface::Interface;
-use flick_core::ir::memory::{MemorySpan, Name};
+use flick_core::ir::memory::{MemorySpan, Name, Program};
 use flick_core::repl::PrintableValue;
 use flick_core::types::Type;
 
@@ -266,6 +266,11 @@ impl VmSession {
     #[must_use]
     pub const fn force_region_guard_fail(&self) -> bool {
         self.force_region_guard_fail
+    }
+
+    /// Links `incoming` into this session's accumulated program without running `main`.
+    pub fn load_program(&mut self, incoming: &Program) {
+        self.program.load(incoming);
     }
 
     /// Installs or clears embedder-supplied [`HostCallbacks`] (console, clock,

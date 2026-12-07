@@ -32,6 +32,8 @@ mod project_load;
 mod project_scope;
 mod redef;
 mod redef_migrate;
+#[cfg(test)]
+mod redef_migrate_tests;
 mod reload;
 mod render;
 mod save;
@@ -204,6 +206,7 @@ pub struct Session {
     module_layouts: BTreeMap<FileId, (FileId, Layout)>,
     last_failed: Option<FailedPhrase>,
     undo_stack: Vec<UndoState>,
+    phrase_offset: usize,
     query_counter: usize,
     extra_interfaces: Vec<(Interface, ModuleOrigin)>,
     search_cache: SearchCache,
@@ -256,6 +259,7 @@ impl Session {
             module_layouts: BTreeMap::new(),
             last_failed: None,
             undo_stack: Vec::new(),
+            phrase_offset: 0,
             query_counter: 0,
             extra_interfaces: Vec::new(),
             search_cache: SearchCache::default(),
@@ -269,6 +273,10 @@ impl Session {
     pub(super) fn next_query_id(&mut self) -> usize {
         self.query_counter += 1;
         self.query_counter
+    }
+
+    pub(super) fn next_phrase_number(&self) -> usize {
+        self.phrase_offset + self.phrases.len() + 1
     }
 
     /// Creates a session configured to typecheck phrases against `target`
@@ -345,7 +353,7 @@ impl Session {
     /// Checks and lowers `input` against the earlier phrases. On success it
     /// is the newest phrase; its errors are placed in `input`.
     pub fn enter(&mut self, input: &str) -> Result<Accepted<'_>, Vec<Diagnostic>> {
-        let n = self.phrases.len() + 1;
+        let n = self.next_phrase_number();
         let module = format!("Repl.P{n}");
         let path = self.repl_module_path(&module);
         let file = self.sources.add(format!("<repl:{n}>"), input);
