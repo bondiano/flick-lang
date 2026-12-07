@@ -1,17 +1,14 @@
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+mod emission;
+
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::{env, fs};
 
-use super::{Backend, Extras, Settings, builtin_modules_of, emit};
-use crate::codegen::{self, EffectBridge, Known, Labels, Options};
+use super::{Backend, Extras, Settings, emit};
+use crate::codegen::EffectBridge;
 use crate::diagnostics::{Diagnostic, codes};
 use crate::ir::tests::check_text;
-use crate::ir::{self, ItemKind};
-use crate::project::target_preflight::needs_adapter;
 use crate::project::{Compilation, Compiled};
 use crate::source::SourceMap;
-use flick_backend_js::codegen::collect_adapter_stubs;
 
 const CRON: &str = r#"module App.Main exposing (main)
 
@@ -244,69 +241,12 @@ fn an_unused_dictionary_function_does_not_run_at_initialization() {
     assert!(diagnostics(source, EffectBridge::Absent, false).is_empty());
 }
 
-/// The bindings of std and core only the adapter implements, by the first
-/// part of their module's name, as `runtime/adapter_only/<Family>.txt` lists
-/// them: the list only shrinks. `FLICK_WRITE_ADAPTER_ONLY=1` writes it.
 #[test]
-fn the_bindings_only_the_adapter_has_only_go_down() {
-    let mut computed: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-    for module in builtin_modules_of(true) {
-        for item in &module.items {
-            if let ItemKind::Foreign(foreign) = &item.kind
-                && needs_adapter(foreign, None)
-            {
-                let family = module.name.split('.').next().unwrap_or(&module.name);
-                computed
-                    .entry(family.to_owned())
-                    .or_default()
-                    .insert(format!(
-                        "{}.{}",
-                        module.name,
-                        foreign.source_name.as_deref().unwrap_or(&foreign.name)
-                    ));
-            }
-        }
-    }
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../runtime/adapter_only");
-    if env::var_os("FLICK_WRITE_ADAPTER_ONLY").is_some() {
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).expect("writable");
-        for (family, bindings) in &computed {
-            let mut lines = bindings.iter().cloned().collect::<Vec<_>>().join("\n");
-            lines.push('\n');
-            fs::write(dir.join(format!("{family}.txt")), lines).expect("writable");
-        }
-    }
-    let listed: BTreeSet<String> = fs::read_dir(&dir)
-        .map_or_default(|entries| entries.flatten().map(|e| e.path()).collect::<Vec<_>>())
-        .iter()
-        .flat_map(|path| {
-            fs::read_to_string(path)
-                .unwrap_or_default()
-                .lines()
-                .map(str::to_owned)
-                .collect::<Vec<_>>()
-        })
-        .collect();
-    let computed: BTreeSet<String> = computed.into_values().flatten().collect();
-    let new: Vec<&String> = computed.difference(&listed).collect();
-    let moved: Vec<&String> = listed.difference(&computed).collect();
-    assert!(
-        new.is_empty(),
-        "only the adapter implements these bindings of std: implement them in runtime/\n{new:#?}"
-    );
-    assert!(
-        moved.is_empty(),
-        "Flick's runtime implements these bindings now: delete their lines from runtime/adapter_only/\n{moved:#?}"
-    );
-}
-
-#[test]
-fn rt_rejects_filesystem_node_without_the_effect_adapter() {
+fn rt_rejects_cli_prompt_node_without_the_effect_adapter() {
     let source = r"module App.Main exposing (main)
 
 main : Unit ->{} Unit
-let main () = ignore FileSystem.node
+let main () = ignore Cli.Prompt.node
 ";
     for release in [false, true] {
         let found = diagnostics(source, EffectBridge::Absent, release);
@@ -314,102 +254,15 @@ let main () = ignore FileSystem.node
         assert_eq!(found[0].code, codes::P064);
         let span = found[0]
             .span
-            .expect("FileSystem.node use has a source span");
+            .expect("Cli.Prompt.node use has a source span");
         assert_eq!(
             &source[span.start as usize..span.end as usize],
-            "FileSystem.node"
+            "Cli.Prompt.node"
         );
         assert!(found[0].message.contains("@flick-lang/effect-ts"));
         assert!(
             diagnostics(source, EffectBridge::Available, release).is_empty(),
-            "release={release}: FileSystem.node must pass with the adapter"
+            "release={release}: Cli.Prompt.node must pass with the adapter"
         );
-    }
-}
-
-#[test]
-fn adapter_only_builtin_modules_emit_pure_lazy_stubs_without_adapter() {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../runtime/adapter_only");
-    let listed_modules: BTreeSet<String> = fs::read_dir(&dir)
-        .expect("runtime/adapter_only directory")
-        .flatten()
-        .flat_map(|entry| {
-            fs::read_to_string(entry.path())
-                .expect("adapter_only list")
-                .lines()
-                .filter_map(|line| line.rsplit_once('.').map(|(m, _)| m.to_owned()))
-                .collect::<Vec<_>>()
-        })
-        .collect();
-    assert!(!listed_modules.is_empty());
-
-    let builtins = builtin_modules_of(true);
-    let builtin_names: Vec<&str> = builtins.iter().map(|m| m.name.as_str()).collect();
-    let packages = BTreeMap::new();
-    let workers = HashMap::new();
-    let direct = HashSet::new();
-    let lang = ir::lang_items();
-    let known = Known::of(&lang);
-    let stubs = collect_adapter_stubs(builtins, &[], true, EffectBridge::Absent);
-    let options = Options {
-        builtins: &builtin_names,
-        paths: None,
-        packages: &packages,
-        resolved: &[],
-        typescript: None,
-        release: false,
-        workers: &workers,
-        direct: &direct,
-        labels: Labels::None,
-        rt: true,
-        effect_bridge: EffectBridge::Absent,
-        lang: &known,
-        adapter_stubs: Some(&stubs),
-    };
-
-    for module_name in &listed_modules {
-        let module = builtins
-            .iter()
-            .find(|m| &m.name == module_name)
-            .unwrap_or_else(|| panic!("missing builtin IR for {module_name}"));
-        let out = codegen::js(module, &options);
-        assert!(
-            !out.code
-                .lines()
-                .any(|line| line.starts_with("import ") && line.contains("@flick-lang/effect-ts")),
-            "{module_name} must not import @flick-lang/effect-ts without the adapter:\n{}",
-            out.code
-        );
-        if matches!(
-            module_name.as_str(),
-            "FileSystem" | "Stdio" | "Path" | "Terminal" | "Cli.Prompt"
-        ) {
-            assert!(
-                out.code
-                    .contains("export const node = /*#__PURE__*/ (() =>"),
-                "{module_name}.node must be a pure lazy stub:\n{}",
-                out.code
-            );
-            assert!(
-                !out.code
-                    .contains("export const node = /*#__PURE__*/ node_of("),
-                "{module_name}.node must not call node_of at load time:\n{}",
-                out.code
-            );
-        }
-        if matches!(module_name.as_str(), "Path" | "Http.FetchClient") {
-            assert!(
-                out.code
-                    .contains("export const layer = /*#__PURE__*/ (() =>"),
-                "{module_name}.layer must be a pure lazy stub:\n{}",
-                out.code
-            );
-            assert!(
-                !out.code
-                    .contains("export const layer = /*#__PURE__*/ layer_of("),
-                "{module_name}.layer must not call layer_of at load time:\n{}",
-                out.code
-            );
-        }
     }
 }

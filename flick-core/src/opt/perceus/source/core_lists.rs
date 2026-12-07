@@ -1,5 +1,7 @@
 //! Audited `List`, `NonEmpty`, `Option`, `Result`, and `Validation` foreign adapters.
 
+use std::borrow::Cow;
+
 use flick_ir::memory::ListIntrinsic;
 use flick_ir::{Foreign, ForeignMode};
 
@@ -19,7 +21,9 @@ impl Lower<'_> {
         if value.mode != ForeignMode::Pure || value.dicts != 0 || !has_standard_shape(value) {
             return None;
         }
-        let (from, bind) = value.binding.module_export()?;
+        let (from, raw_bind) = value.binding.module_export()?;
+        let normalized = canonical_core_list_bind(from, raw_bind);
+        let bind = normalized.as_ref();
         let stages = value.stages.len();
 
         if let Some(kind) = list_intrinsic(from, bind, stages) {
@@ -46,6 +50,36 @@ impl Lower<'_> {
         }
         None
     }
+}
+
+fn canonical_core_list_bind<'a>(from: &str, bind: &'a str) -> Cow<'a, str> {
+    if !matches!(from, "flick:Array" | "flick:Option" | "flick:Result") {
+        return Cow::Borrowed(bind);
+    }
+    match bind {
+        "flickArrayMatchLeft" => return Cow::Borrowed("flickMatchLeft"),
+        "flickArrayMatchRight" => return Cow::Borrowed("flickMatchRight"),
+        "flickArrayMax" => return Cow::Borrowed("flickMax"),
+        "flickArrayMin" => return Cow::Borrowed("flickMin"),
+        "flickMatchLeft" | "flickMatchRight" | "flickMax" | "flickMin" => {
+            return Cow::Borrowed(bind);
+        }
+        _ => {}
+    }
+    let Some(rest) = bind.strip_prefix("flick") else {
+        return Cow::Borrowed(bind);
+    };
+    let mut chars = rest.chars();
+    let Some(first) = chars.next() else {
+        return Cow::Borrowed(bind);
+    };
+    if !first.is_ascii_uppercase() {
+        return Cow::Borrowed(bind);
+    }
+    let mut out = String::with_capacity(rest.len());
+    out.push(first.to_ascii_lowercase());
+    out.push_str(chars.as_str());
+    Cow::Owned(out)
 }
 
 fn list_intrinsic(from: &str, bind: &str, stages: usize) -> Option<ListIntrinsic> {

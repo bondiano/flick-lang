@@ -287,14 +287,14 @@ flickFromEventListener adapter
 [flick:String] flick
 # data kernel, strings: UTF-16 code units, slices and searches by their indices
 length kernel
-charCodeAt kernel
-slice kernel
-indexOf kernel
-lastIndexOf kernel
+flickCharCodeAt kernel
+flickSlice kernel
+flickIndexOf kernel
+flickLastIndexOf kernel
 # the host's locale
 flickLocaleCompare host
-toLocaleLowerCase host
-toLocaleUpperCase host
+flickToLocaleLowerCase host
+flickToLocaleUpperCase host
 [flick:Struct] flick
 [flick:SubscriptionRef] flick
 [flick:SynchronizedRef] flick

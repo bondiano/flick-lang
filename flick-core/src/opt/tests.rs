@@ -2,8 +2,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::build::builtin_modules;
 use crate::codegen::test_options::resolved_by;
-use crate::codegen::{EffectBridge, Known, Labels, Options, js};
-use crate::effects::rt_specifier;
+use crate::codegen::{EffectBridge, Known, Labels, Options, Worker, js};
 use crate::ir::lang_items;
 use crate::ir::tests::check_text;
 use crate::types::builtins;
@@ -36,14 +35,23 @@ pub(super) fn release(text: &str) -> String {
 }
 
 /// The workers `named` by module and value, with their arity.
-fn workers(named: &[(&str, &str, usize)]) -> HashMap<(String, String), usize> {
+fn workers(named: &[(&str, &str, usize)]) -> HashMap<(String, String), Worker> {
     (named.iter())
-        .map(|&(m, name, n)| ((m.to_owned(), name.to_owned()), n))
+        .map(|&(m, name, n)| {
+            (
+                (m.to_owned(), name.to_owned()),
+                Worker {
+                    dicts: 0,
+                    arity: n,
+                    raw_callbacks: None,
+                },
+            )
+        })
         .collect()
 }
 
 /// `release` where `workers` names the workers modules export.
-pub(super) fn release_with(text: &str, workers: &HashMap<(String, String), usize>) -> String {
+pub(super) fn release_with(text: &str, workers: &HashMap<(String, String), Worker>) -> String {
     let (mut ir, interface) = check_text("App", text).expect("lowers");
     super::optimize(
         &mut ir,
@@ -68,6 +76,8 @@ pub(super) fn release_with(text: &str, workers: &HashMap<(String, String), usize
         effect_bridge: EffectBridge::Absent,
         lang: &known,
         adapter_stubs: None,
+        types: None,
+        sync_foreigns: None,
     };
     js(&ir, &options).code
 }
@@ -252,123 +262,9 @@ fn equality_whose_identity_decides_is_strict() {
     );
     assert!(js.contains("s === \"a\" &&"), "{js}");
     assert!(js.contains("&& l._tag !== Ru._tag &&"), "{js}");
-    // SameValueZero on Float stays the runtime's
-    assert!(js.contains("$rt.equals(n, 1)"), "{js}");
+    // SameValueZero against a non-NaN Float literal is strict `===` (#1068)
+    assert!(js.contains("&& (n === 1) &&"), "{js}");
     assert!(js.contains("&& b === true"), "{js}");
-}
-
-#[test]
-fn known_instances_and_plain_foreigns_are_called_directly() {
-    let direct = HashSet::from([(
-        "Instances".to_owned(),
-        "Show Float".to_owned(),
-        "show".to_owned(),
-    )]);
-    let (mut ir, interface) = check_text(
-        "App",
-        "module App exposing (label, both)\n\n\
-         label : Float -> String\nlet label n = show n\n\n\
-         join : String -> String -> String\nforeign pure join from \"./x.mjs\" \"join\"\n\n\
-         both : String -> String\nlet both s = join s s\n",
-    )
-    .expect("lowers");
-    super::optimize(
-        &mut ir,
-        &|name: &str| interface.exports_value(name),
-        &builtin_generic,
-        &builtin_arity,
-    );
-    let lang = lang_items();
-    let known = Known::of(&lang);
-    let resolved = resolved_by(&ir, &str::to_owned);
-    let options = Options {
-        builtins: &[],
-        paths: None,
-        packages: &BTreeMap::new(),
-        resolved: &resolved,
-        typescript: None,
-        release: true,
-        workers: &HashMap::new(),
-        direct: &direct,
-        labels: Labels::default(),
-        rt: false,
-        effect_bridge: EffectBridge::Absent,
-        lang: &known,
-        adapter_stubs: None,
-    };
-    let js = js(&ir, &options).code;
-    assert!(js.contains("$m_Instances.$i_Show_Float$show(n)"), "{js}");
-    assert!(!js.contains(".show("), "{js}");
-    assert!(js.contains("$f_join(s, s)"), "{js}");
-}
-
-#[test]
-fn derived_and_context_instances_are_called_directly_given_their_dictionaries() {
-    // each value is a parameter: the optimizer takes known data apart itself
-    let js = release(
-        "module App exposing (colored, boxed, given, shown, sized)\n\n\
-         type Color = Red | Green\n  deriving Show\n\n\
-         type Box a = Box a\n\n\
-         instance Show a => Show (Box a) =\n  let show b =\n    match b with\n    | Box x -> \"[\" ++ show x ++ \"]\"\n\n\
-         class Size a =\n  size : a -> Int\n  name : a -> String\n\n\
-         instance Size a => Size (Box a) =\n  let size =\n    let base = String.length \"four\"\n    fun _ -> base\n  \
-         let name _ = \"box\"\n\n\
-         colored : Color -> String\nlet colored c = show c\n\n\
-         boxed : Box Color -> String\nlet boxed b = show b\n\n\
-         given : Show a => Box a -> String\nlet given b = show b\n\n\
-         shown : Show a => a -> String\nlet shown x = show x ++ given (Box x)\n\n\
-         sized : Size a => Box a -> String\nlet sized b = name b\n",
-    );
-    // a derived method, and a written one given the dictionaries of its context
-    assert!(js.contains("$i_Show_Color$show(c)"), "{js}");
-    assert!(js.contains("$show($i_Show_Color)(b)"), "{js}");
-    assert!(js.contains("$show = ($d0) => (b) =>"), "{js}");
-    // a constraint's dictionary, also as the context of a known instance
-    assert!(js.contains("$d0.show(x)"), "{js}");
-    assert!(js.contains("$show($d0)(b)"), "{js}");
-    // a dictionary passed on stays one, and one that computes a method is built
-    assert!(js.contains("given($d0)"), "{js}");
-    assert!(js.contains("($d0).name)(b)"), "{js}");
-}
-
-#[test]
-fn a_native_binding_with_a_schema_is_called_directly_on_flicks_runtime() {
-    let (mut ir, interface) = check_text(
-        "App",
-        "module App exposing (both)\n\n\
-         wrap : Schema String -> PureCodec Json String\n\
-         foreign pure wrap from \"flick:rt\" \"schemaJsonCodec\"\n\n\
-         both : Schema String -> PureCodec Json String\nlet both s = wrap s\n",
-    )
-    .expect("lowers");
-    super::optimize(
-        &mut ir,
-        &|name: &str| interface.exports_value(name),
-        &builtin_generic,
-        &builtin_arity,
-    );
-    let rt = |spec: &str| rt_specifier(spec).expect("a module of the runtime");
-    let resolved = resolved_by(&ir, &rt);
-    let lang = lang_items();
-    let known = Known::of(&lang);
-    let options = Options {
-        builtins: &[],
-        paths: None,
-        packages: &BTreeMap::new(),
-        resolved: &resolved,
-        typescript: None,
-        release: true,
-        workers: &HashMap::new(),
-        direct: &HashSet::new(),
-        labels: Labels::default(),
-        rt: true,
-        effect_bridge: EffectBridge::Available,
-        lang: &known,
-        adapter_stubs: None,
-    };
-    // the runtime's own binding takes the schema as it is: no wrapper of its own
-    let js = js(&ir, &options).code;
-    assert!(js.contains("$f_wrap(s)"), "{js}");
 }
 
 #[test]
@@ -438,6 +334,7 @@ let pick = keep\n",
 }
 
 mod folding;
+mod runtime_and_direct;
 
 #[test]
 fn a_read_of_a_variable_stays_before_the_assignment_after_it() {

@@ -60,6 +60,8 @@ pub(super) fn emit_js_with_reviewed_primitives(
         effect_bridge: EffectBridge::Absent,
         lang: &known,
         adapter_stubs: None,
+        types: None,
+        sync_foreigns: None,
     };
     (js(&ir, &options).code, counters)
 }

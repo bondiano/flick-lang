@@ -94,9 +94,12 @@ let cube =
 ";
     let js = release(src);
     assert!(js.contains("export const scaled = (xs) =>"), "{js}");
-    assert!(js.contains("for (const n of xs)"), "{js}");
+    assert!(js.contains("const n = xs[$t3];"), "{js}");
     assert!(!js.contains("export const shown = (xs) => \"["), "{js}");
-    assert!(js.contains("for (const n of [1, 2])"), "{js}");
+    assert!(
+        js.contains("const $t4 = [1, 2];") && js.contains("const n = $t4[$t7];"),
+        "{js}"
+    );
     // a thousand elements exceed the evaluator's budgets
     assert!(js.contains("for (const c of ds)"), "{js}");
 }

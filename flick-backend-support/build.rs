@@ -34,6 +34,8 @@ fn binding_policy(output: &Path) -> io::Result<()> {
         ("packages", "PACKAGES"),
         ("families", "FAMILIES"),
         ("web_family", "WEB_FAMILY"),
+        ("stream_family", "STREAM_FAMILY"),
+        ("stream_bindings", "STREAM_BINDINGS"),
         ("ui_renderer", "UI_RENDERER"),
         ("ui_requirements", "UI_REQUIRED"),
         ("zone_exports", "ZONE_EXPORTS"),
@@ -97,8 +99,52 @@ fn binding_policy(output: &Path) -> io::Result<()> {
     )
     .expect("write string");
     binding_lists(&mut out)?;
+    binding_rt_export_files(&mut out)?;
     binding_go(&data, &mut out);
     fs::write(output.join("bindings.rs"), out)
+}
+
+/// Maps each export of `@flick-lang/runtime/rt` to its defining subpath module
+/// (`@flick-lang/runtime/core/...` or `@flick-lang/runtime/rt/...`), storing the
+/// unique subpath strings once to keep Wasm binaries small.
+fn binding_rt_export_files(out: &mut String) -> io::Result<()> {
+    let path = "../runtime/rt_export_files.txt";
+    println!("cargo:rerun-if-changed={path}");
+    let text = fs::read_to_string(path)?;
+    let mut specs: Vec<&str> = Vec::new();
+    let mut pairs: Vec<(&str, u16)> = Vec::new();
+    let mut stream_pairs: Vec<(&str, u16)> = Vec::new();
+    for line in text.lines() {
+        let Some((export, spec)) = line.split_once(' ') else {
+            continue;
+        };
+        let index = if let Some(i) = specs.iter().position(|&s| s == spec) {
+            i
+        } else {
+            specs.push(spec);
+            specs.len() - 1
+        };
+        let index = u16::try_from(index).expect("fewer than 65536 runtime subpaths");
+        if let Some(stream_export) = export.strip_prefix("Stream#") {
+            stream_pairs.push((stream_export, index));
+        } else {
+            pairs.push((export, index));
+        }
+    }
+    pairs.sort_unstable_by_key(|&(export, _)| export);
+    stream_pairs.sort_unstable_by_key(|&(export, _)| export);
+    writeln!(out, "pub const RT_EXPORT_SPECS: &[&str] = &{specs:?};").expect("write string");
+    writeln!(
+        out,
+        "pub const RT_EXPORT_FILES: &[(&str, u16)] = &{pairs:?};"
+    )
+    .expect("write string");
+    writeln!(
+        out,
+        "pub const STREAM_EXPORT_FILES: &[(&str, u16)] = &{stream_pairs:?};"
+    )
+    .expect("write string");
+    Ok(())
 }
 
 /// Keep the readable policy and an index for repeated runtime routing lookups.

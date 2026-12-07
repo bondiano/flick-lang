@@ -99,7 +99,7 @@ fn all_canonical_number_and_minmax_bindings_require_the_complete_exact_adapter()
             if !(original.binding.global_name() == Some("Number")
                 || matches!(
                     original.binding.module_export(),
-                    Some(("flick:Number", "min" | "max"))
+                    Some(("flick:Number", "flickMin" | "flickMax"))
                 ))
             {
                 continue;
@@ -183,8 +183,8 @@ fn all_canonical_number_and_minmax_bindings_require_the_complete_exact_adapter()
         seen,
         [
             ("BigInt", "to_number", "Number"),
-            ("Float", "max", "max"),
-            ("Float", "min", "min"),
+            ("Float", "max", "flickMax"),
+            ("Float", "min", "flickMin"),
             ("Instances", "float_of_int", "Number"),
             ("Int", "to_float", "Number"),
             ("Numeric", "float_of_bigint", "Number"),
@@ -203,7 +203,7 @@ fn no_evidence_entrypoint_does_not_guess_scalar_domains_from_builtin_names() {
             if value.binding.global_name() == Some("Number")
                 || matches!(
                     value.binding.module_export(),
-                    Some(("flick:Number", "min" | "max"))
+                    Some(("flick:Number", "flickMin" | "flickMax"))
                 )
             {
                 let entry = memory::Name::new(&module.name, &value.name);

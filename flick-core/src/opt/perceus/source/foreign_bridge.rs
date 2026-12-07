@@ -15,7 +15,7 @@ use flick_ir::{Dict, Expr, ExprKind, Foreign, ForeignMode, Item, ItemKind};
 use crate::codegen::EffectBridge;
 use crate::effects::{
     bindings, effect_specifier, on_kernel_with_bridge, owned, rt_specifier, selected_on_kernel,
-    ui_family, web_family,
+    stream_binding, stream_family, ui_family, web_family,
 };
 
 use super::{Code, Env, Local, Lower, LowerError, Name, Span};
@@ -354,16 +354,17 @@ impl Lower<'_> {
 pub(super) fn resolve_routes(program: &mut Program, families: BridgeFamilies) {
     let mut ui = false;
     let mut web = false;
+    let mut stream = false;
     for func in program.functions.values() {
-        scan_block_families(&func.body, &mut ui, &mut web);
+        scan_block_families(&func.body, &mut ui, &mut web, &mut stream);
     }
-    let bridge = EffectBridge::owning(ui, web);
+    let bridge = EffectBridge::owning(ui, web, stream);
     for func in program.functions.values_mut() {
         rewrite_block_routes(&mut func.body, bridge, families);
     }
 }
 
-fn scan_block_families(block: &Block, ui: &mut bool, web: &mut bool) {
+fn scan_block_families(block: &Block, ui: &mut bool, web: &mut bool, stream: &mut bool) {
     for inst in &block.instructions {
         if let Instruction::Let {
             value: Operation::ForeignCall { spec, .. },
@@ -389,11 +390,17 @@ fn scan_block_families(block: &Block, ui: &mut bool, web: &mut bool) {
             {
                 *web = true;
             }
+            if (stream_family(source) || stream_binding(source, &spec.name))
+                && !rt_specifier(source)
+                    .is_some_and(|rt| on_kernel_with_bridge(&rt, &spec.name, true))
+            {
+                *stream = true;
+            }
         }
     }
     if let Exit::Branch { then_, else_, .. } = &block.exit {
-        scan_block_families(then_, ui, web);
-        scan_block_families(else_, ui, web);
+        scan_block_families(then_, ui, web, stream);
+        scan_block_families(else_, ui, web, stream);
     }
 }
 

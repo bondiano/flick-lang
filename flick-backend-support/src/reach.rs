@@ -2,14 +2,9 @@
 //! across modules. Backends and build validation share this graph, so a
 //! built-in module may hold bindings a program never uses.
 
-#[cfg(any(not(target_arch = "wasm32"), feature = "native-project"))]
-use std::collections::HashMap;
-#[cfg(feature = "native-project")]
-use std::collections::HashSet;
-#[cfg(feature = "native-project")]
+use std::collections::{HashMap, HashSet};
 use std::hash::BuildHasher;
 
-#[cfg(any(not(target_arch = "wasm32"), feature = "native-project"))]
 use flick_ir::Module;
 use flick_ir::{Dict, default_method};
 use flick_ir::{Expr, ExprKind, Item, ItemKind};
@@ -77,7 +72,6 @@ fn expr_uses(root: &Expr, out: &mut Vec<Key>) {
 }
 
 /// Where each top-level name of `modules` is defined: module and item index.
-#[cfg(any(not(target_arch = "wasm32"), feature = "native-project"))]
 pub fn index(modules: &[&Module]) -> HashMap<Key, (usize, usize)> {
     let mut out = HashMap::new();
     for (m, module) in modules.iter().enumerate() {
@@ -92,7 +86,6 @@ pub fn index(modules: &[&Module]) -> HashMap<Key, (usize, usize)> {
 
 /// The items reachable from `roots`, by module and item index, and the
 /// modules reached that the program does not have.
-#[cfg(feature = "native-project")]
 pub fn reachable<S: BuildHasher>(
     modules: &[&Module],
     index: &HashMap<Key, (usize, usize), S>,
