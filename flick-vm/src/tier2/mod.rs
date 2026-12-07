@@ -12,6 +12,7 @@
 //! leaking region state and replays on tier 1 with the original unmodified inputs.
 
 mod hooks;
+mod measured;
 pub(crate) mod native;
 #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
 pub(crate) mod period;
@@ -42,6 +43,7 @@ use crate::tier1::{self, PrepareError, Prepared as Tier1Prepared, PreparedStats}
 pub use hooks::{
     BailoutHook, BailoutKind, ExecutionCounters, RegionBailoutHook, RegionBailoutKind,
 };
+pub use measured::execute_sandboxed_main_program_outcome_with_sink_measured;
 #[cfg(feature = "vm-plugins")]
 pub use plugins::{execute_main_with_plugins, prepare_with_plugins};
 pub use region::{NativeRegionCache, RegionId};

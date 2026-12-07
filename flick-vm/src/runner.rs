@@ -2,7 +2,9 @@
 //! executables, matching the stdio streaming, arguments, environment, and exit
 //! codes of `flick run --target vm`.
 
+use std::fs;
 use std::io::{self, Write as _};
+use std::path::Path;
 use std::process::ExitCode;
 
 use flick_core::ir::memory::Name;
@@ -12,7 +14,17 @@ use crate::quickbin::VmExecTier;
 use crate::sandbox::SandboxConfig;
 use crate::stdlib::{ConsoleSink, format_uncaught_cause, format_uncaught_raised};
 use crate::tier0::{ExecutionReport, Heap, HostMode, ProgramOutcome};
+use crate::tier1::RunStats;
 use crate::{tier1, tier2};
+
+/// Destination for `--stats-json` execution counter output.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StatsTarget<'a> {
+    /// Emit one JSON object line to stderr (keeping stdout clean for program output).
+    Stderr,
+    /// Write the JSON object to the given file path.
+    File(&'a Path),
+}
 
 /// Streams VM console events directly to process stdout/stderr in execution
 /// order, flushing each write so piped and merged streams stay ordered and live.
@@ -42,6 +54,26 @@ pub fn run_standalone_image(
     sandbox: &SandboxConfig,
     program_args: Vec<String>,
 ) -> ExitCode {
+    run_standalone_image_with_stats(image, entry_override, tier, sandbox, program_args, None)
+}
+
+/// Executes `image` under `sandbox` on `tier`, optionally collecting and
+/// emitting deterministic [`RunStats`] JSON to `stats_target`.
+///
+/// When `stats_target` is `None`, execution uses the uninstrumented fast path
+/// (`run_loop::<false>()`) with zero counter overhead.
+#[expect(
+    clippy::too_many_lines,
+    reason = "standalone tier dispatch with optional zero-overhead-when-off stats reporting"
+)]
+pub fn run_standalone_image_with_stats(
+    image: &VmImage,
+    entry_override: Option<&str>,
+    tier: VmExecTier,
+    sandbox: &SandboxConfig,
+    program_args: Vec<String>,
+    stats_target: Option<StatsTarget<'_>>,
+) -> ExitCode {
     let Some(entry) = entry_override
         .map(|module| Name::new(module, "main"))
         .or_else(|| image.entry().cloned())
@@ -63,7 +95,14 @@ pub fn run_standalone_image(
                 &mut console_sink,
                 sandbox,
             ) {
-                Ok(report) => finish_execution_report(&mut heap, report),
+                Ok(report) => {
+                    let exit = finish_execution_report(&mut heap, report);
+                    if let Some(target) = stats_target {
+                        let stats = RunStats::from_heap_only("tier0", heap.stats());
+                        return emit_stats(target, &stats, exit);
+                    }
+                    exit
+                }
                 Err(err) => {
                     eprintln!("error: {err}");
                     ExitCode::from(1)
@@ -81,6 +120,42 @@ pub fn run_standalone_image(
                     "error: {label} does not support warm VM images with pre-initialized globals; run with `--vm-tier 0`"
                 );
                 return ExitCode::from(1);
+            }
+            if let Some(target) = stats_target {
+                let result = if tier == VmExecTier::Tier2 {
+                    tier2::execute_sandboxed_main_program_outcome_with_sink_measured(
+                        &mut heap,
+                        image.program(),
+                        &entry,
+                        image.root_layer(),
+                        HostMode::LiveOs,
+                        program_args,
+                        &mut console_sink,
+                        sandbox,
+                    )
+                } else {
+                    tier1::execute_sandboxed_main_program_outcome_with_sink_measured(
+                        &mut heap,
+                        image.program(),
+                        &entry,
+                        image.root_layer(),
+                        HostMode::LiveOs,
+                        program_args,
+                        &mut console_sink,
+                        sandbox,
+                    )
+                };
+                return match result {
+                    Ok((report, mut stats)) => {
+                        let exit = finish_execution_report(&mut heap, report);
+                        stats.refresh_heap(heap.stats());
+                        emit_stats(target, &stats, exit)
+                    }
+                    Err(err) => {
+                        eprintln!("error: {err}");
+                        ExitCode::from(1)
+                    }
+                };
             }
             let result = if tier == VmExecTier::Tier2 {
                 tier2::execute_sandboxed_main_program_outcome_with_sink(
@@ -113,6 +188,28 @@ pub fn run_standalone_image(
                 }
             }
         }
+    }
+}
+
+fn emit_stats(target: StatsTarget<'_>, stats: &RunStats, exit: ExitCode) -> ExitCode {
+    if let Err(err) = write_stats_json(target, stats) {
+        eprintln!("error: cannot write VM stats JSON: {err}");
+        return ExitCode::from(1);
+    }
+    exit
+}
+
+/// Serializes `stats` as compact JSON followed by a newline and writes it to `target`.
+pub fn write_stats_json(target: StatsTarget<'_>, stats: &RunStats) -> io::Result<()> {
+    let mut payload = serde_json::to_string(stats).map_err(io::Error::other)?;
+    payload.push('\n');
+    match target {
+        StatsTarget::Stderr => {
+            let mut stderr = io::stderr().lock();
+            stderr.write_all(payload.as_bytes())?;
+            stderr.flush()
+        }
+        StatsTarget::File(path) => fs::write(path, payload),
     }
 }
 

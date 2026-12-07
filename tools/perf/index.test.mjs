@@ -1,6 +1,21 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { METRICS, budgetOn, coldStart, peakRss, phaseMillis, report, stageMillis, timingsEvent } from "./index.mjs";
+import {
+  METRICS,
+  assertChecksum,
+  benchCounterValues,
+  budgetOn,
+  coldStart,
+  expectedMtlChecksum,
+  expectedNumericChecksum,
+  expectedValidationChecksum,
+  parseVmStats,
+  peakRss,
+  phaseMillis,
+  report,
+  stageMillis,
+  timingsEvent,
+} from "./index.mjs";
 import { createServer } from "node:http";
 import { copyFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -110,4 +125,86 @@ test("a runner's entry without a budget is an error, not a pass", () => {
   const ssr = { budget: 5200, tolerance: 0.25, runners: { "AMD EPYC 7763": { reason: "slower CPU" } } };
   const result = report({ "load.ssr.rps": 1 }, { ...budgets, "load.ssr.rps": ssr }, [], "AMD EPYC 7763 64-Core Processor");
   assert.ok(result.errors.includes("load.ssr.rps on AMD EPYC 7763 has no budget in tools/perf/budgets.json"), result.errors.join("\n"));
+});
+
+test("VM benchmark checksums reject any stdout mismatch", () => {
+  assert.equal(expectedNumericChecksum(), "2999998");
+  assert.equal(expectedValidationChecksum(), "12824623 59485230");
+  assert.equal(expectedMtlChecksum(), "574135");
+  assert.doesNotThrow(() => assertChecksum("numeric", "vm", "2999998\n", "2999998"));
+  assert.throws(
+    () => assertChecksum("numeric", "vm", "2999997\n", "2999998"),
+    /numeric \(vm\) checksum mismatch: expected "2999998", got "2999997"/,
+  );
+  assert.throws(
+    () => assertChecksum("validation", "go", "12824623 0\n", "12824623 59485230"),
+    /validation \(go\) checksum mismatch/,
+  );
+});
+
+test("parseVmStats validates deterministic counters and rejects leaks or missing fields", () => {
+  const valid = JSON.stringify({
+    tier: "tier2",
+    instructions_dispatched: 42,
+    allocations: 10,
+    frees: 10,
+    dups: 2,
+    drops: 12,
+    reuses: 0,
+    frames: 4,
+    native_calls: 1,
+    region_calls: 3,
+    loop_bailouts: 0,
+    region_bailouts: 0,
+    guard_fallbacks: 0,
+  });
+  const parsed = parseVmStats("numeric", `${valid}\n`);
+  assert.deepEqual(benchCounterValues("numeric", parsed), {
+    "vm.bench.numeric.dispatches": 42,
+    "vm.bench.numeric.allocations": 10,
+    "vm.bench.numeric.frames": 4,
+    "vm.bench.numeric.native_calls": 4,
+  });
+
+  const leaked = JSON.stringify({ ...parsed, frees: 9 });
+  assert.throws(() => parseVmStats("numeric", leaked), /VM heap leak detected/);
+  assert.throws(() => parseVmStats("numeric", '{"tier":"tier2"}'), /missing non-negative VM stat/);
+  assert.throws(() => parseVmStats("numeric", "not-json"), /invalid --stats-json output/);
+});
+
+test("VM counter budgets enforce zero-tolerance exact regressions in both directions", () => {
+  const allValues = Object.fromEntries(Object.keys(METRICS).map((key) => [key, 10]));
+  const vmBudgets = {
+    ...budgets,
+    "vm.bench.numeric.dispatches": { budget: 10, tolerance: 0 },
+    "vm.bench.numeric.allocations": { budget: 10, tolerance: 0 },
+    "vm.bench.numeric.frames": { budget: 10, tolerance: 0 },
+    "vm.bench.numeric.native_calls": { budget: 10, tolerance: 0 },
+  };
+  assert.deepEqual(report(allValues, vmBudgets).errors, []);
+
+  // Any single extra dispatch/allocation/frame fails immediately at tolerance 0.
+  for (const key of [
+    "vm.bench.numeric.dispatches",
+    "vm.bench.numeric.allocations",
+    "vm.bench.numeric.frames",
+  ]) {
+    const res = report({ ...allValues, [key]: 11 }, vmBudgets);
+    assert.ok(res.errors.some((e) => e.includes(`${key} is 11 count`)), res.errors.join("\n"));
+  }
+
+  // Dropping native_calls below budget fails because higher is better.
+  const nativeDrop = report({ ...allValues, "vm.bench.numeric.native_calls": 9 }, vmBudgets);
+  assert.ok(
+    nativeDrop.errors.some((e) => e.includes("vm.bench.numeric.native_calls is 9 count")),
+    nativeDrop.errors.join("\n"),
+  );
+  // Higher native_calls or lower dispatches passes and notes slack.
+  const improved = report(
+    { ...allValues, "vm.bench.numeric.dispatches": 9, "vm.bench.numeric.native_calls": 11 },
+    vmBudgets,
+  );
+  assert.deepEqual(improved.errors, []);
+  assert.ok(improved.notes.some((n) => n.includes("vm.bench.numeric.dispatches")));
+  assert.ok(improved.notes.some((n) => n.includes("vm.bench.numeric.native_calls")));
 });

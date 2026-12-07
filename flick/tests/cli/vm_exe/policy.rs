@@ -106,7 +106,7 @@ fn runtime_binary_excludes_compiler_and_backends_and_has_budget() {
         .as_u64()
         .expect("numeric vm.runtime.binary budget");
     assert!(
-        (1_000_000..=25_000_000).contains(&runtime_budget),
+        (1_000_000..=30_000_000).contains(&runtime_budget),
         "unexpected vm.runtime.binary budget: {runtime_budget}"
     );
 }

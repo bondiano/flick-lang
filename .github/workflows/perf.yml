@@ -53,6 +53,12 @@ jobs:
             echo "Against \`tools/perf/budgets.json\`; \`perf.json\` and \`perf.log\` are artifacts."
             echo
             grep '^| ' perf.log || echo "no measurement table: the run failed before it measured"
+            if [ -f target/perf-vm-comparison.md ]; then
+              echo
+              echo "### VM Workload Comparison (reference)"
+              echo
+              cat target/perf-vm-comparison.md
+            fi
             if grep -q '^error: ' perf.log; then
               echo
               echo "### Failed"
@@ -70,5 +76,6 @@ jobs:
             target/perf.json
             target/perf-errors.json
             target/perf-environment.json
+            target/perf-vm-comparison.md
             perf.log
           if-no-files-found: warn

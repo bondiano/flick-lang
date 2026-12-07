@@ -64,6 +64,7 @@ mod machine_record_fields;
 mod machine_recovery;
 mod machine_resources;
 mod machine_sandbox;
+mod machine_sandbox_measured;
 pub(crate) mod machine_scalar_handlers;
 mod machine_scheduler;
 mod machine_scope_close;
@@ -102,6 +103,7 @@ mod prepare_ops_async;
 mod prepare_ops_data;
 mod prepare_ops_handlers;
 pub(crate) mod profile;
+mod run_stats;
 pub(crate) mod session;
 pub(crate) mod stepper;
 mod stepper_debug;
@@ -129,10 +131,12 @@ pub use machine_sandbox::{
     execute_sandboxed_main_program_outcome, execute_sandboxed_main_program_outcome_with_sink,
     execute_sandboxed_program_outcome,
 };
+pub use machine_sandbox_measured::execute_sandboxed_main_program_outcome_with_sink_measured;
 pub use opcode::{PrepareError, PrepareOpts, Prepared, PreparedStats};
 pub(crate) use opt_closure_spec::MAX_SPEC_FUNCTIONS;
 pub use prepare::{prepare, prepare_rooted, prepare_with_opts};
 pub use profile::{DEFAULT_SAMPLE_INTERVAL, ProfileData, ProfileFrame, Tier1Metrics};
+pub use run_stats::RunStats;
 pub use test_runner::{
     discover_prepared_tests, discover_tests_program_with_host, execute_prepared_tests,
     execute_prepared_tests_with_options, execute_tests_program, execute_tests_program_with_host,
@@ -595,6 +599,7 @@ fn execute_prepared_inner(
 }
 
 pub(crate) use machine_sandbox::execute_prepared_sandboxed_tier2;
+pub(crate) use machine_sandbox_measured::execute_prepared_sandboxed_tier2_measured;
 pub(crate) use machine_tier2::execute_prepared_tier2_with_hooks;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use session::execute_session_prepared_tier2;

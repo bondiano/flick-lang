@@ -14,13 +14,14 @@ mod cli {
     use std::env;
     use std::fs::{self, File};
     use std::hint::black_box;
+    use std::path::Path;
     use std::process::ExitCode;
 
     use flick_vm::image::VmImage;
     use flick_vm::quickbin::{
         RUNTIME_STAMP_BYTES, VmExecTier, build_runtime_stamp, read_quickbin_from_file,
     };
-    use flick_vm::runner::run_standalone_image;
+    use flick_vm::runner::{StatsTarget, run_standalone_image, run_standalone_image_with_stats};
     use flick_vm::sandbox::{Capability, SandboxConfig};
 
     #[used]
@@ -38,11 +39,12 @@ Commands:
   run   Run a compiled Flick VM image (`.fvm`)
 
 Options for `run`:
-  --vm-tier <TIER>   Select VM execution tier (`0`, `tier0`, `1`, `tier1`, `2`, `tier2`)
-  --entry <MODULE>   Override the module whose `main` runs
-  --deny <CAP>       Revoke a host capability (`fs`, `net`, `process`, `env`, `clock`, `random`, `ffi`, `plugins`)
-  -h, --help         Print help
-  -V, --version      Print version";
+  --vm-tier <TIER>       Select VM execution tier (`0`, `tier0`, `1`, `tier1`, `2`, `tier2`)
+  --entry <MODULE>       Override the module whose `main` runs
+  --deny <CAP>           Revoke a host capability (`fs`, `net`, `process`, `env`, `clock`, `random`, `ffi`, `plugins`)
+  --stats-json <PATH|->  Write deterministic execution counter JSON to `<PATH>` or stderr (`-`)
+  -h, --help             Print help
+  -V, --version          Print version";
 
     pub(super) fn entry() -> ExitCode {
         // Keep the compile-time compatibility stamp live across LTO and section GC.
@@ -95,6 +97,7 @@ Options for `run`:
     fn run_command(args: &[String]) -> ExitCode {
         let mut image_path: Option<&str> = None;
         let mut entry_override: Option<&str> = None;
+        let mut stats_json: Option<&str> = None;
         let mut tier = VmExecTier::default_tier();
         let mut sandbox = SandboxConfig::unrestricted();
         let mut program_args: Vec<String> = Vec::new();
@@ -184,6 +187,24 @@ Options for `run`:
                 i += 1;
                 continue;
             }
+            if arg == "--stats-json" {
+                let Some(val) = args.get(i + 1) else {
+                    eprintln!("error: `--stats-json` requires a file path or `-` for stderr");
+                    return ExitCode::from(2);
+                };
+                stats_json = Some(val.as_str());
+                i += 2;
+                continue;
+            }
+            if let Some(val) = arg.strip_prefix("--stats-json=") {
+                if val.is_empty() {
+                    eprintln!("error: `--stats-json` requires a file path or `-` for stderr");
+                    return ExitCode::from(2);
+                }
+                stats_json = Some(val);
+                i += 1;
+                continue;
+            }
             if arg.starts_with('-') {
                 eprintln!("error: unexpected option `{arg}` (pass application flags after `--`)");
                 return ExitCode::from(2);
@@ -217,7 +238,21 @@ Options for `run`:
             }
         };
 
-        run_standalone_image(&image, entry_override, tier, &sandbox, program_args)
+        let stats_target = stats_json.map(|raw| {
+            if raw == "-" {
+                StatsTarget::Stderr
+            } else {
+                StatsTarget::File(Path::new(raw))
+            }
+        });
+        run_standalone_image_with_stats(
+            &image,
+            entry_override,
+            tier,
+            &sandbox,
+            program_args,
+            stats_target,
+        )
     }
 }
 

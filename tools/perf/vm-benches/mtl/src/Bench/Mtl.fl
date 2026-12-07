@@ -1,0 +1,34 @@
+// MTL benchmark: runs 1,000 deterministic plans through `examples/mtl`'s
+// `App.Plan.plan` (`MaybeT (StateT PlanState (ReaderT Config Identity))`)
+// and prints an integer checksum verified independently across targets.
+module Bench.Mtl exposing (main, run_plans)
+
+import App.Plan as Plan
+
+run_plans : Int -> Int
+let run_plans rounds =
+  let t0 = ["docs", "tests", "lint"]
+  let t1 = ["lint", "docs", "lint", "tests"]
+  let t2 = ["tests", "docs", "lint", "docs"]
+  let t3 = ["docs", "unknown", "lint"]
+  let mut i = 0
+  let mut checksum = 0
+  while i < rounds do
+    let cfg = {
+      budget = Int.to_float (50 + (i % 5) * 15)
+      overhead = Int.to_float (((i / 5) % 3) * 5)
+    }
+    let slot = i % 4
+    let items = if slot == 0 then t0 else if slot == 1 then t1 else if slot == 2 then t2 else t3
+    let (result, state) = Plan.plan cfg items
+    let ok =
+      match result with
+      | Some _ -> 1
+      | None -> 0
+    checksum =
+      checksum + ok * 1000 + List.length state.completed * 100 + Int.truncate state.remaining
+    i = i + 1
+  checksum
+
+main : Unit ->{Host.Console; AppError} Unit
+let main () = Platform.stdout_line (show (run_plans 1000))

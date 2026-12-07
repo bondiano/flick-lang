@@ -85,6 +85,7 @@ change needs.
 | [The VM debugger stops on breakpoints and failures](#the-vm-debugger-stops-on-breakpoints-and-failures) | no | — |
 | [Breakpoints and stepping in the REPL](#breakpoints-and-stepping-in-the-repl) | no | — |
 | [VM Tier 1 runs six preparation-time bytecode optimizations](#vm-tier-1-runs-six-preparation-time-bytecode-optimizations) | no | — |
+| [Standalone `flick-vm run --stats-json` and VM performance budgets](#standalone-flick-vm-run---stats-json-and-vm-performance-budgets) | no | — |
 
 `flick check --fix page.md` rewrites the `flick` code blocks of a Markdown
 page, each checked on its own.
@@ -1233,4 +1234,21 @@ Every pass falls back cleanly to unspecialized tier-1 instructions on runtime
 guard miss, hot swap, or debugging, and has a bidirectional simulation lemma in
 `formal/Formal/Bytecode/Opt/` composed with `Flick.Bytecode.translate_correct`
 in `Flick.Bytecode.optimizeAll_translate_correct`. Existing Flick sources
+require no edits.
+
+## Standalone `flick-vm run --stats-json` and VM performance budgets
+
+The standalone `flick-vm run` executable now accepts `--stats-json <PATH|->` to
+emit deterministic execution and heap counters (`RunStats`: `tier`,
+`instructions_dispatched`, `allocations`, `frees`, `dups`, `drops`, `reuses`,
+`frames`, `native_calls`, `region_calls`, `loop_bailouts`, `region_bailouts`,
+and `guard_fallbacks`) to a file or stderr (`-`) without altering stdout. When
+`--stats-json` is omitted, execution remains on the uninstrumented fast path
+(`run_loop::<false>()`).
+
+`just perf` now builds and holds four VM workloads (`numeric`, `validation`,
+`mtl`, and `Load.Json`) to wall-time, HTTP throughput/RSS/cold-start, and
+zero-tolerance deterministic counter budgets in `tools/perf/budgets.json` (with
+independent checksum verification across VM, JS release, Go, and TypeScript +
+Effect comparison points, ratcheted by `just ratchet`). Existing Flick sources
 require no edits.
