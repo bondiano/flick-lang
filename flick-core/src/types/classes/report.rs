@@ -37,7 +37,9 @@ impl Checker<'_> {
                     if trusted
                         || args_of(&constraint, Lang::PathParams).is_some()
                         || args_of(&constraint, Lang::Detached).is_some()
-                        || args_of(&constraint, Lang::NoControl).is_some() => {}
+                        || args_of(&constraint, Lang::NoControl).is_some()
+                        || args_of(&constraint, Lang::Dup).is_some()
+                        || args_of(&constraint, Lang::Discard).is_some() => {}
                 Outcome::Stuck => {
                     let shown = self.show(&constraint);
                     let candidates = self.candidates(&constraint);
@@ -90,8 +92,26 @@ impl Checker<'_> {
             Diagnostic::error(codes::C001, message, span)
         };
         if rigid && reason.is_none() {
-            diagnostic =
-                diagnostic.with_fix(|| (format!("add `{shown} =>` to the signature"), Vec::new()));
+            let ownership_arg = args_of(part, Lang::Dup)
+                .map(|a| (true, a))
+                .or_else(|| args_of(part, Lang::Discard).map(|a| (false, a)));
+            if let Some((is_dup, args)) = ownership_arg
+                && let Some(arg) = args.first().copied()
+                && matches!(arg, Type::Skolem(_) | Type::Var(_))
+            {
+                let var = self.show(arg);
+                let hint = if is_dup {
+                    format!("add `Dup {var} =>` or relax the binder with `forall (affine {var}).`")
+                } else {
+                    format!(
+                        "add `Discard {var} =>` or relax the binder with `forall (linear {var}).`"
+                    )
+                };
+                diagnostic = diagnostic.with_fix(move || (hint, Vec::new()));
+            } else {
+                diagnostic = diagnostic
+                    .with_fix(|| (format!("add `{shown} =>` to the signature"), Vec::new()));
+            }
         }
         self.diagnostics.push(diagnostic);
     }

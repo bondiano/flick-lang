@@ -1,3 +1,4 @@
+use crate::types::Ownership;
 use std::collections::BTreeSet;
 use std::mem;
 
@@ -14,6 +15,7 @@ fn member(name: &str, manifest: Option<Type>) -> R {
         name: name.into(),
         params: Vec::new(),
         manifest,
+        ownership: Ownership::Unrestricted,
     }
 }
 
@@ -26,6 +28,7 @@ fn define(checker: &mut Checker<'_>, requirements: Vec<R>) {
             variance: Vec::new(),
             native: None,
             waits: Vec::new(),
+            ownership: Ownership::Unrestricted,
         },
     );
 }
@@ -45,6 +48,7 @@ fn service(operations: Vec<Operation>) -> R {
             variance: Vec::new(),
             native: None,
             waits: Vec::new(),
+            ownership: Ownership::Unrestricted,
         })),
         methods: Vec::new(),
     }

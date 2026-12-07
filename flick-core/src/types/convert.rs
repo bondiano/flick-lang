@@ -8,11 +8,11 @@ use std::mem;
 use super::Checker;
 use super::env::{Form, Found};
 use super::kinds::Kind;
-use super::ty::{Binder, Builtin, Fun, Index, Row, Scope, Type};
+use super::ty::{Binder, Builtin, Fun, Index, Ownership, Row, Scope, Type};
 use crate::diagnostics::codes;
 use crate::diagnostics::suggest::closest;
 use crate::iface::Namespace;
-use crate::syntax::cst::Node;
+use crate::syntax::cst::{Element, Node};
 use crate::syntax::kind::SyntaxKind as K;
 use crate::syntax::literal;
 use crate::types::lang::{self, Lang};
@@ -30,6 +30,16 @@ use callbacks::localize_callback_rows;
 pub use kinds::is_type;
 use kinds::with_article;
 use rows::{place_braces, written_none};
+
+pub(super) fn node_ownership(node: &Node) -> Ownership {
+    if node.has_token(K::LinearKw) {
+        Ownership::Linear
+    } else if node.has_token(K::AffineKw) {
+        Ownership::Affine
+    } else {
+        Ownership::Unrestricted
+    }
+}
 
 pub(super) fn as_value_kind(kind: Kind) -> Kind {
     match kind {
@@ -71,10 +81,7 @@ impl Checker<'_> {
         self.hole_ok = hole_ok;
         let new: Vec<Binder> = self.cx.tyvars[mark..]
             .iter()
-            .map(|v| Binder {
-                name: v.name.clone(),
-                kind: self.kinds.resolve(&v.kind),
-            })
+            .map(|v| Binder::new(v.name.clone(), self.kinds.resolve(&v.kind)))
             .collect();
         self.cx.tyvars.truncate(mark);
         let (ty, new) = localize_callback_rows(ty, new);
@@ -132,9 +139,12 @@ impl Checker<'_> {
             } => Type::Forall {
                 vars: vars
                     .iter()
-                    .map(|v| Binder {
-                        name: v.name.clone(),
-                        kind: self.kinds.zonk(&v.kind, true),
+                    .map(|v| {
+                        Binder::with_ownership(
+                            v.name.clone(),
+                            self.kinds.zonk(&v.kind, true),
+                            v.ownership,
+                        )
                     })
                     .collect(),
                 constraints: constraints.iter().map(|c| self.default_kinds(c)).collect(),
@@ -381,21 +391,45 @@ impl Checker<'_> {
     fn forall(&mut self, node: &Node, children: &[&Node], expected: &Kind, free: Free) -> Type {
         let mark = self.cx.tyvars.len();
         let mut vars = Vec::new();
-        for t in node.child_tokens().filter(|t| t.kind == K::Ident) {
-            let name = t.text(self.text).to_owned();
-            let kind = self.kinds.fresh();
-            vars.push(Binder {
-                name: name.clone(),
-                kind: kind.clone(),
-            });
-            self.cx.tyvars.push(TyVar {
-                ty: Type::Var(name.clone()),
-                name,
-                kind,
-            });
+        for child in &node.children {
+            match child {
+                Element::Token(t) if t.kind == K::Ident => {
+                    let name = t.text(self.text).to_owned();
+                    let kind = self.kinds.fresh();
+                    vars.push(Binder::new(name.clone(), kind.clone()));
+                    self.cx.tyvars.push(TyVar {
+                        ty: Type::Var(name.clone()),
+                        name,
+                        kind,
+                    });
+                }
+                Element::Node(param) if param.kind == K::TypeParam => {
+                    let Some(t) = param.child_tokens().find(|t| t.kind == K::Ident) else {
+                        continue;
+                    };
+                    let name = t.text(self.text).to_owned();
+                    let kind = match param.nodes().next() {
+                        Some(k) => self.kind(k),
+                        None => self.kinds.fresh(),
+                    };
+                    let ownership = node_ownership(param);
+                    vars.push(Binder::with_ownership(
+                        name.clone(),
+                        kind.clone(),
+                        ownership,
+                    ));
+                    self.cx.tyvars.push(TyVar {
+                        ty: Type::Var(name.clone()),
+                        name,
+                        kind,
+                    });
+                }
+                _ => {}
+            }
         }
         let body = children
-            .first()
+            .iter()
+            .rfind(|n| n.kind != K::TypeParam)
             .map_or(Type::Error, |b| self.ty(b, expected, free));
         // implicit variables met inside stay in scope for the signature
         let implicit: Vec<TyVar> = self.cx.tyvars.drain(mark + vars.len()..).collect();

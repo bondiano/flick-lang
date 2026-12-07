@@ -5,6 +5,8 @@
 //! the value of the handler with the rest of the body as `resume`, a
 //! function of the handler's region, which therefore stays in the arm.
 
+use std::slice::from_ref;
+
 use super::Checker;
 use super::env::{Form, Found};
 use super::gadt::branch::{dict_local, field_given};
@@ -177,6 +179,7 @@ impl Checker<'_> {
     /// `| E.op p… [when g] -> h` of the handler whose value is `result`, with
     /// `resume` of the region `region` for a `control` arm; whether it
     /// covers the operation: it has no guard and matches every argument.
+    #[allow(clippy::too_many_lines)]
     pub fn operation_arm(
         &mut self,
         arm: &Node,
@@ -202,9 +205,17 @@ impl Checker<'_> {
             .iter()
             .enumerate()
             .map(|(i, v)| {
-                let ty = match args.get(i).filter(|_| i < handled.params) {
-                    Some(arg) => (*arg).clone(),
-                    None => self.store.skolem(&v.name),
+                let ty = if let Some(arg) = args.get(i).filter(|_| i < handled.params) {
+                    (*arg).clone()
+                } else {
+                    let s = self.store.skolem(&v.name);
+                    self.classes.givens.extend(
+                        super::classes::ownership::binder_implicit_constraints(
+                            from_ref(v),
+                            from_ref(&s),
+                        ),
+                    );
+                    s
                 };
                 (v.name.clone(), ty)
             })

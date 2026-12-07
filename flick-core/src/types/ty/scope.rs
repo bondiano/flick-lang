@@ -112,6 +112,7 @@ pub(in crate::types) fn copy_label(label: &mut Elem, from: ScopeId, to: ScopeId)
 
 #[cfg(test)]
 mod tests {
+    use crate::types::Ownership;
     use std::collections::{BTreeSet, hash_map::DefaultHasher};
     use std::hash::{Hash, Hasher};
     use std::thread;
@@ -297,6 +298,7 @@ mod tests {
                 vars: vec![Binder {
                     name: "a".into(),
                     kind: Kind::Meta(occurrence.clone()),
+                    ownership: Ownership::Unrestricted,
                 }],
                 constraints: vec![Type::Row(Row::closed(vec![(
                     Elem::Provided(Box::new(Elem::Capture(Atom::Meta(occurrence.clone())))),

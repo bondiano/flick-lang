@@ -12,6 +12,7 @@ mod detached;
 mod enum_instance;
 mod generic;
 mod matching;
+pub(in crate::types) mod ownership;
 mod prims;
 mod record;
 mod report;

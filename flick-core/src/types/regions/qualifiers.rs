@@ -232,10 +232,7 @@ impl Checker<'_> {
                         };
                         used.push(fresh.clone());
                         subst.push((v.name.clone(), Type::Var(fresh.clone())));
-                        Binder {
-                            name: fresh,
-                            kind: v.kind.clone(),
-                        }
+                        Binder::with_ownership(fresh, v.kind.clone(), v.ownership)
                     })
                     .collect();
                 let (constraints, body) = if subst.is_empty() {

@@ -164,6 +164,7 @@ impl Checker<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::types::Ownership;
     use crate::types::unify::test_checker::with_checker;
     use crate::types::{Form, Kind, TypeDef};
 
@@ -191,6 +192,7 @@ mod tests {
                         variance: Vec::new(),
                         native: None,
                         waits: Vec::new(),
+                        ownership: Ownership::Unrestricted,
                     },
                 );
             }
@@ -230,6 +232,7 @@ mod tests {
                     variance: Vec::new(),
                     native: None,
                     waits: Vec::new(),
+                    ownership: Ownership::Unrestricted,
                 },
             );
             assert_eq!(
@@ -264,6 +267,7 @@ mod tests {
                         variance: Vec::new(),
                         native: None,
                         waits: Vec::new(),
+                        ownership: Ownership::Unrestricted,
                     },
                 );
                 body = Type::con("Probe", &name);

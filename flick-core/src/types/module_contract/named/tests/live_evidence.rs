@@ -393,7 +393,7 @@ fn paired_external_constructor_kind_rejects_aborted_target_before_resolution() {
             variance: Vec::new(),
             native: None,
             waits: Vec::new(),
-        };
+         ownership: Ownership::Unrestricted, };
         checker.env.define_type("Wrapper", wrapper(stale.clone()));
         checker.env.define_type(
             "Dependent",

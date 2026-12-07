@@ -153,16 +153,15 @@ fn canonical(t: &Type) -> Type {
                 .map(|(i, name)| (name.clone(), Type::Var(format!("v{i}"))))
                 .collect();
             let binders = (subst.iter()).map(|(name, new)| {
-                let kind = (vars.iter())
-                    .find(|v| v.name == *name)
-                    .map(|v| v.kind.clone());
+                let matched = vars.iter().find(|v| v.name == *name);
                 let Type::Var(new) = new else {
                     unreachable!("a variable")
                 };
-                Binder {
-                    name: new.clone(),
-                    kind: kind.unwrap_or(Kind::Type),
-                }
+                Binder::with_ownership(
+                    new.clone(),
+                    matched.map_or(Kind::Type, |v| v.kind.clone()),
+                    matched.map_or(super::ty::Ownership::Unrestricted, |v| v.ownership),
+                )
             });
             let mut written: Vec<Type> = (constraints.iter())
                 .map(|c| canonical(&c.substitute(&subst)))

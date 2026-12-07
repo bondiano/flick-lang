@@ -323,6 +323,7 @@ fn canonical(e: &Export) -> Export {
             variance: d.variance.clone(),
             native: d.native.clone(),
             waits: Vec::new(),
+            ownership: d.ownership,
         }
     });
     Export {
@@ -383,9 +384,8 @@ fn rename(ty: &Type, names: &[(String, String)], next: &mut usize) -> Type {
             let inner: Vec<(String, String)> = bound.iter().chain(names).cloned().collect();
             Type::Forall {
                 vars: (vars.iter().zip(&bound))
-                    .map(|(v, (_, fresh))| Binder {
-                        name: fresh.clone(),
-                        kind: v.kind.clone(),
+                    .map(|(v, (_, fresh))| {
+                        Binder::with_ownership(fresh.clone(), v.kind.clone(), v.ownership)
                     })
                     .collect(),
                 constraints: constraints

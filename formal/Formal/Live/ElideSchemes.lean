@@ -16,13 +16,13 @@ close the file.
 
 namespace Flick.ElideSchemes
 
-/-- `Prelude.None : forall a. Option a` -/
+/-- `Prelude.None : forall (linear a). Option a` -/
 theorem None :
     Ty.Reads (Ty.elide Caps.none (.tapp (.adt "Prelude.Option") (.tvar 0)) Caps.none)
       (.tapp (.adt "Prelude.Option") (.tvar 0)) := by
   elide_eq
 
-/-- `Prelude.Some : forall a captures. a^captures -> (Option a)^{captures}` -/
+/-- `Prelude.Some : forall (linear a) captures. a^captures -> (Option a)^{captures}` -/
 theorem Some :
     Scheme.Reads (Scheme.elide (fun x => x = .v 1) ⟨2, Facts.bnd 0 (fun x => x = .v 1),
       (.arrow (.tvar 0) .pure (.tapp (.adt "Prelude.Option") (.tvar 0)) Caps.none)⟩)
@@ -30,7 +30,7 @@ theorem Some :
       (.arrow (.tvar 0) .pure (.tapp (.adt "Prelude.Option") (.tvar 0)) Caps.none)⟩ := by
   elide_eq
 
-/-- `Prelude.Err : forall e a captures. e^captures -> (Result e a)^{captures}` -/
+/-- `Prelude.Err : forall (linear e) (linear a) captures. e^captures -> (Result e a)^{captures}` -/
 theorem Err :
     Scheme.Reads (Scheme.elide (fun x => x = .v 2) ⟨3, Facts.bnd 0 (fun x => x = .v 2),
       (.arrow (.tvar 0) .pure (.tapp (.tapp (.adt "Prelude.Result") (.tvar 0)) (.tvar 1)) Caps.none)⟩)
@@ -38,7 +38,7 @@ theorem Err :
       (.arrow (.tvar 0) .pure (.tapp (.tapp (.adt "Prelude.Result") (.tvar 0)) (.tvar 1)) Caps.none)⟩ := by
   elide_eq
 
-/-- `Prelude.Ok : forall e a captures. a^captures -> (Result e a)^{captures}` -/
+/-- `Prelude.Ok : forall (linear e) (linear a) captures. a^captures -> (Result e a)^{captures}` -/
 theorem Ok :
     Scheme.Reads (Scheme.elide (fun x => x = .v 2) ⟨3, Facts.bnd 1 (fun x => x = .v 2),
       (.arrow (.tvar 1) .pure (.tapp (.tapp (.adt "Prelude.Result") (.tvar 0)) (.tvar 1)) Caps.none)⟩)
@@ -200,7 +200,7 @@ theorem AppError :
       (.arrow (.rcons "details" (.tapp (.adt "Prelude.Option") (.base .string)) (.rcons "message" (.base .string) .rnil)) .pure (.adt "Prelude.AppError") Caps.none) := by
   elide_eq
 
-/-- `Prelude.identity : forall a. a -> a` -/
+/-- `Prelude.identity : forall (linear a). a -> a` -/
 theorem identity :
     Ty.Reads (Ty.elide Caps.none (.arrow (.tvar 0) .pure (.tvar 0) Caps.none) Caps.none)
       (.arrow (.tvar 0) .pure (.tvar 0) Caps.none) := by

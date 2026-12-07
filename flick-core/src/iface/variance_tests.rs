@@ -1,4 +1,5 @@
 use crate::types::ForeignBackendSpec;
+use crate::types::Ownership;
 use std::slice;
 
 use super::*;
@@ -385,6 +386,7 @@ fn forged_contract(req: types::ModuleRequirement) -> Interface {
                 variance: Vec::new(),
                 native: None,
                 waits: Vec::new(),
+                ownership: Ownership::Unrestricted,
             }),
             blocked: None,
             at: None,
@@ -428,10 +430,12 @@ fn rejects_forged_variance_in_nested_module_signatures_and_anonymous_nominals() 
             defaults: Vec::new(),
             default_sigs: Vec::new(),
             derive: false,
+            param_ownership: Vec::new(),
         },
         variance: vec![Variance::Contravariant, Variance::Covariant],
         native: None,
         waits: Vec::new(),
+        ownership: Ownership::Unrestricted,
     };
     let bad_kind = TypeDef {
         kind: Kind::Named {
@@ -446,6 +450,7 @@ fn rejects_forged_variance_in_nested_module_signatures_and_anonymous_nominals() 
         variance: vec![Variance::Covariant],
         native: None,
         waits: Vec::new(),
+        ownership: Ownership::Unrestricted,
     };
     let anon_nominal = ModuleRequirement::Nominal {
         name: "C".into(),

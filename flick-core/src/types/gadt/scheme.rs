@@ -12,9 +12,9 @@ use crate::source::Span;
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
 use crate::types::Checker;
-use crate::types::convert::{Free, is_type};
+use crate::types::convert::{Free, TyVar, is_type, node_ownership};
 use crate::types::kinds::Kind;
-use crate::types::ty::{Binder, Norm, Type};
+use crate::types::ty::{Binder, Norm, Ownership, Type};
 
 /// A constructor of a variant type as declared.
 pub struct Variant {
@@ -158,6 +158,22 @@ impl Checker<'_> {
             });
         };
         let outer = mem::take(&mut self.cx.tyvars);
+        let mut explicit_ownership: Vec<(String, Ownership)> = Vec::new();
+        for param in variant.nodes().filter(|n| n.kind == K::TypeParam) {
+            if let Some(t) = param.child_tokens().find(|t| t.kind == K::Ident) {
+                let name = t.text(self.text).to_owned();
+                let kind = match param.nodes().next() {
+                    Some(k) => self.kind(k),
+                    None => self.kinds.fresh(),
+                };
+                explicit_ownership.push((name.clone(), node_ownership(param)));
+                self.cx.tyvars.push(TyVar {
+                    ty: Type::Var(name.clone()),
+                    name,
+                    kind,
+                });
+            }
+        }
         let constraints = self.held_constraints(variant, Free::Quantify);
         let payload = self.fields(variant, Free::Quantify);
         let ty = match result.nodes().find(|n| is_type(n.kind)) {
@@ -166,9 +182,12 @@ impl Checker<'_> {
         };
         let locals = mem::replace(&mut self.cx.tyvars, outer)
             .into_iter()
-            .map(|v| Binder {
-                name: v.name,
-                kind: v.kind,
+            .map(|v| {
+                let ownership = explicit_ownership
+                    .iter()
+                    .find(|(n, _)| n == &v.name)
+                    .map_or(Ownership::Unrestricted, |(_, o)| *o);
+                Binder::with_ownership(v.name, v.kind, ownership)
             })
             .collect();
         Some(Variant {
@@ -222,6 +241,10 @@ impl Checker<'_> {
             Type::con(&module, name),
             params.iter().map(|b| Type::Var(b.name.clone())),
         );
+        let ctor_params: Vec<Binder> = params
+            .iter()
+            .map(|b| Binder::with_ownership(b.name.clone(), b.kind.clone(), Ownership::Linear))
+            .collect();
         for variant in variants {
             let scheme = if error {
                 let ty = variant
@@ -229,22 +252,36 @@ impl Checker<'_> {
                     .into_iter()
                     .rev()
                     .fold(own.clone(), |acc, t| Type::pure_fun(t, acc));
-                quantify(params, ty)
+                quantify(&ctor_params, ty)
             } else if let Some(indexed) = variant.indexed {
+                let mut result_vars = Vec::new();
+                indexed.result.visit(&mut |t| {
+                    if let Type::Var(v) = t {
+                        result_vars.push(v.clone());
+                    }
+                });
                 let locals: Vec<Binder> = indexed
                     .locals
                     .iter()
-                    .map(|b| Binder {
-                        name: b.name.clone(),
-                        kind: self.kinds.zonk(&b.kind, true),
+                    .map(|b| {
+                        let ownership = if result_vars.contains(&b.name) {
+                            Ownership::Linear
+                        } else {
+                            b.ownership
+                        };
+                        Binder::with_ownership(
+                            b.name.clone(),
+                            self.kinds.zonk(&b.kind, true),
+                            ownership,
+                        )
                     })
                     .collect();
                 let result = self.indexed_result(name, params, &locals, &indexed);
                 quantify(&locals, self.held_scheme(&locals, &variant.payload, result))
             } else {
                 quantify(
-                    params,
-                    self.held_scheme(params, &variant.payload, own.clone()),
+                    &ctor_params,
+                    self.held_scheme(&ctor_params, &variant.payload, own.clone()),
                 )
             };
             let scheme = constrained(scheme, variant.constraints);
@@ -314,10 +351,7 @@ impl Checker<'_> {
         {
             capture_name.push('_');
         }
-        let capture = Binder {
-            name: capture_name,
-            kind: Kind::CaptureRow,
-        };
+        let capture = Binder::new(capture_name, Kind::CaptureRow);
         let row = Type::Var(capture.name.clone());
         let payload: Vec<Type> = payload
             .iter()

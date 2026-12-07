@@ -88,6 +88,8 @@ pub(super) fn certificate(syntax: &OwnerTypeTemplates) -> Option<OwnerProductivi
         Lang::Provided,
         Lang::Detached,
         Lang::NoControl,
+        Lang::Dup,
+        Lang::Discard,
         Lang::TypeEq,
     ] {
         if let Some(item) = lang::table().find(item) {

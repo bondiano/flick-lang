@@ -14,22 +14,22 @@ The exports the model cannot write close the file, each with its reason (`docs/f
 
 namespace Flick.Elab.PreludeSchemes
 
-/-- `Prelude.None : forall a. Option a` -/
+/-- `Prelude.None : forall (linear a). Option a` -/
 def None (option : Nat) : Scheme :=
   ⟨1, [],
     .app (.con option) (.var 0), .cnil, []⟩
 
-/-- `Prelude.Some : forall a captures. a^captures -> (Option a)^{captures}` -/
+/-- `Prelude.Some : forall (linear a) captures. a^captures -> (Option a)^{captures}` -/
 def Some (option : Nat) : Scheme :=
   ⟨2, [],
     .arr .P (.var 0) (.app (.con option) (.var 0)) .cnil, .cnil, [(.var 0, .var 1)]⟩
 
-/-- `Prelude.Err : forall e a captures. e^captures -> (Result e a)^{captures}` -/
+/-- `Prelude.Err : forall (linear e) (linear a) captures. e^captures -> (Result e a)^{captures}` -/
 def Err (result : Nat) : Scheme :=
   ⟨3, [],
     .arr .P (.var 0) (.app (.app (.con result) (.var 0)) (.var 1)) .cnil, .cnil, [(.var 0, .var 2)]⟩
 
-/-- `Prelude.Ok : forall e a captures. a^captures -> (Result e a)^{captures}` -/
+/-- `Prelude.Ok : forall (linear e) (linear a) captures. a^captures -> (Result e a)^{captures}` -/
 def Ok (result : Nat) : Scheme :=
   ⟨3, [],
     .arr .P (.var 1) (.app (.app (.con result) (.var 0)) (.var 1)) .cnil, .cnil, [(.var 1, .var 2)]⟩
@@ -159,7 +159,7 @@ def AppError (rec_details_message option string apperror : Nat) : Scheme :=
   ⟨0, [],
     .arr .P (.app (.app (.con rec_details_message) (.app (.con option) (.con string))) (.con string)) (.con apperror) .cnil, .cnil, []⟩
 
-/-- `Prelude.identity : forall a. a -> a` -/
+/-- `Prelude.identity : forall (linear a). a -> a` -/
 def identity : Scheme :=
   ⟨1, [],
     .arr .P (.var 0) (.var 0) .cnil, .cnil, []⟩

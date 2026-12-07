@@ -81,6 +81,18 @@ impl<'c> Checker<'c> {
         if self.expects_func_ref(node, &target) {
             return self.check_func_ref(node, &target, expected);
         }
+        if !matches!(
+            node.kind,
+            K::Block | K::IfExpr | K::MatchExpr | K::ParenExpr
+        ) && let Some(fn_ty) = self.once_parts(&target)
+            && matches!(
+                node.kind,
+                K::FunExpr | K::ClauseFunExpr | K::SectionExpr | K::OperatorSection
+            )
+        {
+            self.check_value(node, &fn_ty);
+            return expected.clone();
+        }
         let children: Vec<&Node> = node.nodes().collect();
         let mut actual_type = None;
         match (node.kind, &target) {

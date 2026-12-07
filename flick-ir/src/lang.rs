@@ -248,6 +248,9 @@ lang_items! {
     AssertAt = "assert_at",
     ;
     OwnedStorage = "owned_storage",
+    Dup = "dup",
+    Discard = "discard",
+    Once = "once",
     HasMutableField = "has_mutable_field",
     HasAtomicField = "has_atomic_field",
     AllFields = "all_fields",

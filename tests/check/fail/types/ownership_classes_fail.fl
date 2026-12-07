@@ -1,0 +1,87 @@
+// #565 (PR 5a): Negative tests for sealed `Dup`/`Discard`, binder relaxation,
+// `Once` non-coercion, opaque ownership contracts, and `type module` contracts.
+module App.OwnershipClassesFail exposing (..)
+
+linear type Ticket = Ticket Int
+
+affine type Lease = Lease Int
+
+// Sealed compiler-derived classes reject user `instance` and `deriving`.
+instance Dup Ticket =
+  dummy : Int
+
+instance Discard Ticket =
+  dummy : Int
+
+type BadDeriveDup = BadDeriveDup Int
+  deriving Dup
+
+type BadDeriveDiscard = BadDeriveDiscard Int
+  deriving Discard
+
+// Opaque types cannot promise permissions their representation lacks.
+opaque type BadOpaqueLinear = BadOpaqueLinear Ticket
+
+opaque type BadOpaqueAffine = BadOpaqueAffine Lease
+
+opaque affine type BadOpaqueAffineLinear = BadOpaqueAffineLinear Ticket
+
+// Unannotated binders assume Dup + Discard: reject linear, affine, and `Owned`.
+need_unrestricted : a -> Unit
+let need_unrestricted _ = ()
+
+reject_ticket : Ticket -> Unit
+let reject_ticket t = need_unrestricted t
+
+reject_lease : Lease -> Unit
+let reject_lease l = need_unrestricted l
+
+reject_owned : Owned { mut count : Int } -> Unit
+let reject_owned o = need_unrestricted o
+
+// `ignore` requires `Discard`: reject linear values and `Once`.
+reject_ignore_ticket : Ticket -> Unit
+let reject_ignore_ticket t = ignore t
+
+reject_ignore_owned_ticket : Owned { mut ticket : Ticket } -> Unit
+let reject_ignore_owned_ticket o = ignore o
+
+reject_ignore_once : Once (Int -> Int) -> Unit
+let reject_ignore_once f = ignore f
+
+// `Once` never coerces back to a reusable function.
+need_reusable : (Int -> Int) -> Int
+let need_reusable f = f 1
+
+reject_once_to_reusable : Once (Int -> Int) -> Int
+let reject_once_to_reusable f = need_reusable f
+
+// `type module` contracts cannot hide affine/linear types behind looser contracts.
+type module BadOwnedCap =
+  type Owned a
+
+pack_bad_owned : Module BadOwnedCap
+let pack_bad_owned = pack Prelude as BadOwnedCap
+
+type module BadOnceCap =
+  affine type Once f
+
+pack_bad_once : Module BadOnceCap
+let pack_bad_once = pack Prelude as BadOnceCap
+
+//~ FLICK-C012 @10:1-11:14 `Dup` is compiler-derived and sealed: declare `affine type` or `linear type` on the type instead
+//~ FLICK-C012 @13:1-14:14 `Discard` is compiler-derived and sealed: declare `affine type` or `linear type` on the type instead
+//~ FLICK-C012 @17:3-17:15 `Dup` is derived automatically by the compiler and cannot be listed in `deriving`
+//~ FLICK-C012 @20:3-20:19 `Discard` is derived automatically by the compiler and cannot be listed in `deriving`
+//~ FLICK-T003 @23:1-23:53 opaque type `BadOpaqueLinear` exposes `Discard`, but its representation is linear: declare `opaque linear type BadOpaqueLinear`
+//~ FLICK-T003 @25:1-25:52 opaque type `BadOpaqueAffine` exposes `Dup`, but its representation cannot be duplicated: declare `opaque affine type BadOpaqueAffine`
+//~ FLICK-T003 @27:1-27:72 opaque type `BadOpaqueAffineLinear` exposes `Discard`, but its representation is linear: declare `opaque linear type BadOpaqueAffineLinear`
+//~ FLICK-C001 @34:23-34:40 `Dup Ticket` does not hold: `Ticket` is declared `linear` and cannot be duplicated
+//~ FLICK-C001 @37:22-37:39 `Dup Lease` does not hold: `Lease` is declared `affine` and cannot be duplicated
+//~ FLICK-C001 @40:22-40:39 `Dup (Owned { mut count : Int })` does not hold: `Owned` is declared `affine` and cannot be duplicated
+//~ FLICK-C001 @44:37-44:38 `Discard Ticket` does not hold: `Ticket` is declared `linear` and cannot be implicitly discarded
+//~ FLICK-C001 @47:43-47:44 `Discard Ticket` does not hold: `Ticket` is declared `linear` and cannot be implicitly discarded, needed for `Discard (Owned { mut ticket : Ticket })`
+//~ FLICK-C001 @50:35-50:36 `Discard (Once (Int -> Int))` does not hold: `Once` is declared `linear` and cannot be implicitly discarded
+//~ FLICK-T003 @57:47-57:48 expected `Int -> Int`, found `Once (Int -> Int)`
+//~ FLICK-T061 @64:27-64:34 module `Prelude` exports `Owned`, but its kind, type or shape does not satisfy `BadOwnedCap`
+//~ FLICK-T061 @70:26-70:33 module `Prelude` exports `Once`, but its kind, type or shape does not satisfy `BadOnceCap`

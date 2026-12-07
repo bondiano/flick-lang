@@ -163,21 +163,23 @@ impl Checker<'_> {
         let mut kinds = kinds_of(&combined, &|h| param_kinds(self, h));
         let mut names = self.free_names(&combined);
         let mut vars = Vec::new();
-        for m in metas {
+        for m in &metas {
             let name = names.next().expect("names are endless");
-            vars.push(Binder {
-                name: name.clone(),
-                kind: kinds.remove(&m).unwrap_or(Kind::Type),
-            });
-            self.store.set(m, Type::Var(name));
+            vars.push(Binder::new(name, kinds.remove(m).unwrap_or(Kind::Type)));
         }
         let mut constraints = Vec::new();
+        let compound =
+            self.absorb_generalized_ownership(&metas, &mut vars, wanted, &mut constraints);
+        for (m, binder) in metas.iter().zip(&vars) {
+            self.store.set(*m, Type::Var(binder.name.clone()));
+        }
         for wanted in &overlays {
             let constraint = self.zonk(&wanted.constraint);
             if !constraints.contains(&constraint) {
                 constraints.push(constraint);
             }
         }
+        self.discharge_generalized_ownership(&vars, wanted, compound, &mut constraints);
         self.classes
             .wanted
             .retain(|wanted| !overlays.iter().any(|owned| owned.order == wanted.order));
@@ -221,7 +223,10 @@ impl Checker<'_> {
         for w in self.classes.wanted.clone() {
             let c = self.zonk(&w.constraint);
             let own = metas_of(&c);
-            if own.is_empty() || !own.iter().all(|m| metas.contains(m)) || constraints.contains(&c)
+            if own.is_empty()
+                || !own.iter().all(|m| metas.contains(m))
+                || constraints.contains(&c)
+                || super::classes::ownership::is_ownership_constraint(&c)
             {
                 continue;
             }

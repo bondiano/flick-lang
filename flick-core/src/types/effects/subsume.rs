@@ -2,10 +2,20 @@
 
 use crate::source::Span;
 use crate::types::Checker;
+use crate::types::lang::Lang;
 use crate::types::ty::{Binder, Type};
 use crate::types::unify::{Mismatch, Unified};
 
 impl Checker<'_> {
+    /// The callable type wrapped inside `Once f`, if `t` is a `Once` type.
+    pub fn once_parts(&self, t: &Type) -> Option<Type> {
+        let t = self.whnf_captured(t).0;
+        let (head, args) = t.spine();
+        match args[..] {
+            [f] if head.is_lang(Lang::Once) => Some(f.clone()),
+            _ => None,
+        }
+    }
     /// Like unification, but a value may need fewer services and errors than
     /// its position allows: runtime arrows and `Eff` are covariant in their
     /// rows and results, and a pure function passes for a runtime one.
@@ -22,6 +32,7 @@ impl Checker<'_> {
         })
     }
 
+    #[allow(clippy::too_many_lines)]
     fn subsume_unfolded(&mut self, actual: &Type, expected: &Type, span: Span) -> Unified {
         if let Some(result) = self.unify_opaque_meta(actual, expected) {
             return result;
@@ -41,6 +52,18 @@ impl Checker<'_> {
             && let Some(result) = self.bind_subsumed_meta(&a, &e, false)
         {
             return result;
+        }
+        // A reusable callable converts to `Once` where expected, never the reverse.
+        if let Some(expected_fn) = self.once_parts(&e) {
+            if let Some(actual_fn) = self.once_parts(&a) {
+                return self.subsume(&actual_fn, &expected_fn, span);
+            }
+            if matches!(
+                self.whnf(&a),
+                Type::Fun { .. } | Type::Forall { .. } | Type::Meta(_)
+            ) {
+                return self.subsume(&a, &expected_fn, span);
+            }
         }
         match (&a, &e) {
             (
@@ -92,7 +115,10 @@ impl Checker<'_> {
                 },
             ) => {
                 if v1.len() != v2.len()
-                    || !v1.iter().zip(v2).all(|(x, y)| x.kind == y.kind)
+                    || !v1
+                        .iter()
+                        .zip(v2)
+                        .all(|(x, y)| x.kind == y.kind && x.ownership.satisfies_binder(y.ownership))
                     || c1.len() != c2.len()
                 {
                     return Err(Mismatch::Types(a.clone(), e.clone()));

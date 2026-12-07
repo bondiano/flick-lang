@@ -153,6 +153,7 @@ impl Checker<'_> {
 
 #[cfg(test)]
 mod transaction_tests {
+    use crate::types::Ownership;
     use super::*;
 
     fn meta(ty: &Type) -> u32 {
@@ -300,7 +301,7 @@ mod transaction_tests {
                     variance: Vec::new(),
                     native: None,
                     waits: Vec::new(),
-                },
+                 ownership: Ownership::Unrestricted, },
             );
             let variable = checker.fresh();
             let left = Type::apps(

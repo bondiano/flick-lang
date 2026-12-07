@@ -1,3 +1,4 @@
+use crate::types::Ownership;
 use std::time::Duration;
 #[cfg(not(unix))]
 use std::time::Instant;
@@ -57,6 +58,7 @@ pub(super) fn export_class(
                 defaults: Vec::new(),
                 default_sigs: Vec::new(),
                 derive: false,
+                param_ownership: Vec::new(),
             },
         )),
         blocked: None,
@@ -86,6 +88,7 @@ pub(super) fn forall(vars: &[&str], constraints: Vec<Type>, body: Type) -> Type 
             .map(|&v| Binder {
                 name: v.to_owned(),
                 kind: Kind::Type,
+                ownership: Ownership::Unrestricted,
             })
             .collect(),
         constraints,

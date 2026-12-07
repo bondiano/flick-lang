@@ -87,6 +87,7 @@ fn contract_subst(
     subst
 }
 
+#[allow(clippy::too_many_lines)]
 pub(crate) fn check(contract: &TypeDef, actual: &Interface) -> Vec<Mismatch> {
     if let Form::ModuleSignature { signature } = &contract.form {
         return if signature.accepts(actual) {
@@ -103,7 +104,7 @@ pub(crate) fn check(contract: &TypeDef, actual: &Interface) -> Vec<Mismatch> {
     let kinds = kind_witnesses(&requirements, actual, &mut errors);
     let subst = contract_subst(&requirements, actual, &mut errors, &kinds);
     let normalizer = super::Store::default();
-    let same = |expected: &Type, found: &Type| {
+    let canonicalize_expected = |expected: &Type| {
         api_diff::canonical_type(&normalizer.zonk(&expand_actual(
             &substitute_type_kinds(
                 &super::module_signature::substitute_contract_type(expected, &subst),
@@ -111,7 +112,16 @@ pub(crate) fn check(contract: &TypeDef, actual: &Interface) -> Vec<Mismatch> {
             ),
             actual,
             32,
-        ))) == api_diff::canonical_type(&normalizer.zonk(&expand_actual(found, actual, 32)))
+        )))
+    };
+    let canonicalize_found = |found: &Type| {
+        api_diff::canonical_type(&normalizer.zonk(&expand_actual(found, actual, 32)))
+    };
+    let same = |expected: &Type, found: &Type| {
+        canonicalize_expected(expected) == canonicalize_found(found)
+    };
+    let value_satisfies = |expected: &Type, found: &Type| {
+        scheme_satisfies(&canonicalize_expected(expected), &canonicalize_found(found))
     };
     for requirement in &requirements {
         match requirement {
@@ -127,20 +137,33 @@ pub(crate) fn check(contract: &TypeDef, actual: &Interface) -> Vec<Mismatch> {
             },
             ModuleRequirement::Type {
                 name,
-                manifest: Some(expected),
+                manifest,
                 params,
+                ownership,
             } => {
-                if let Some(export) = actual.find(Namespace::Type, name)
-                    && let Some(found) = manifest_body(export, params)
-                    && !same(expected, &found)
-                {
-                    errors.push(Mismatch::TypeEquality(name.clone()));
+                if let Some(export) = actual.find(Namespace::Type, name) {
+                    if let Some(def) = &export.definition
+                        && !def.ownership.satisfies_contract(*ownership)
+                    {
+                        errors.push(Mismatch::Shape(name.clone()));
+                    }
+                    if let Some(expected) = manifest
+                        && let Some(found) = manifest_body(export, params)
+                        && !same(expected, &found)
+                    {
+                        errors.push(Mismatch::TypeEquality(name.clone()));
+                    }
                 }
             }
 
             ModuleRequirement::Value { name, ty } => match actual.find(Namespace::Value, name) {
                 None => errors.push(Mismatch::Missing(name.clone())),
-                Some(export) if !export.scheme.as_ref().is_some_and(|found| same(ty, found)) => {
+                Some(export)
+                    if !export
+                        .scheme
+                        .as_ref()
+                        .is_some_and(|found| value_satisfies(ty, found)) =>
+                {
                     errors.push(Mismatch::ValueType(name.clone()));
                 }
                 Some(_) => {}
@@ -181,7 +204,7 @@ pub(crate) fn check(contract: &TypeDef, actual: &Interface) -> Vec<Mismatch> {
                     errors.push(Mismatch::Missing(from.clone()));
                 }
             }
-            ModuleRequirement::Kind { .. } | ModuleRequirement::Type { manifest: None, .. } => {}
+            ModuleRequirement::Kind { .. } => {}
         }
     }
     errors
@@ -304,6 +327,7 @@ pub(crate) fn local_dictionaries(
     dictionaries
 }
 
+#[allow(clippy::too_many_lines)]
 pub(crate) fn project(contract: &TypeDef, actual: &Interface) -> Interface {
     if let Form::ModuleSignature { signature } = &contract.form {
         return signature.project(actual);
@@ -351,11 +375,13 @@ pub(crate) fn project(contract: &TypeDef, actual: &Interface) -> Interface {
                 name,
                 manifest,
                 params,
+                ownership,
             } => {
                 if let Some(export) = actual.find(Namespace::Type, name) {
                     let mut export = export.clone();
                     if let Some(def) = &mut export.definition {
                         def.variance.clear();
+                        def.ownership = *ownership;
                         def.form = manifest.as_ref().map_or(Form::NOMINAL, |ty| Form::Alias {
                             params: params.iter().map(|p| p.name.clone()).collect(),
                             body: substitute_type_kinds(

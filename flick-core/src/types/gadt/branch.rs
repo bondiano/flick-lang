@@ -5,6 +5,7 @@
 //! the branch are solved under them too.
 
 use std::mem;
+use std::slice::from_ref;
 
 use super::refine::{Refined, Unsupported};
 use super::row_facts::Equation;
@@ -13,6 +14,7 @@ use crate::diagnostics::codes;
 use crate::syntax::cst::Node;
 use crate::types::Checker;
 use crate::types::classes::args_of;
+use crate::types::classes::ownership::binder_implicit_constraints;
 use crate::types::kinds::Kind;
 use crate::types::lang::Lang;
 use crate::types::patterns::Pat;
@@ -280,6 +282,9 @@ impl Checker<'_> {
                 self.gadt.existentials.push(s);
                 self.cx.regions.rigid_kinds.push((s, v.kind.clone()));
             }
+            self.classes
+                .givens
+                .extend(binder_implicit_constraints(from_ref(v), from_ref(&skolem)));
             subst.push((v.name.clone(), skolem));
         }
         // a bound variable may stand for one that the constructor hides

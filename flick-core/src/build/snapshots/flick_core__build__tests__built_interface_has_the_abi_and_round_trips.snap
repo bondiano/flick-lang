@@ -3,7 +3,7 @@ source: flick-core/src/build/mod.rs
 expression: json
 ---
 {
-  "iface-version": 46,
+  "iface-version": 47,
   "compiler": "0.3.0",
   "module": "App.Shapes",
   "exports": [

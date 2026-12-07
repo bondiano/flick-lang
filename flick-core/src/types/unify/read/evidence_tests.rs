@@ -1,5 +1,6 @@
 #[cfg(test)]
 mod read_tests {
+    use crate::types::Ownership;
     use super::*;
     use crate::types::TypeDef;
 
@@ -11,18 +12,15 @@ mod read_tests {
                 name: "E".into(),
                 params: Vec::new(),
                 manifest: None,
-            }];
+             ownership: Ownership::Unrestricted, }];
             checker.env.define_type(
                 "S",
-                TypeDef {
-                    kind: Kind::Module,
-                    form: Form::ModuleContract {
+                TypeDef::of(
+                    Kind::Module,
+                    Form::ModuleContract {
                         requirements: requirements.clone(),
                     },
-                    variance: Vec::new(),
-                    native: None,
-                    waits: Vec::new(),
-                },
+                ),
             );
             let issued = checker
                 .materialize_existential_witness(&Type::con("Probe", "S"), "W")
@@ -51,29 +49,17 @@ mod read_tests {
                 name: "E".into(),
                 params: Vec::new(),
                 manifest: None,
-            }];
+             ownership: Ownership::Unrestricted, }];
             checker.env.define_type(
                 "S",
-                TypeDef {
-                    kind: Kind::Module,
-                    form: Form::ModuleContract {
+                TypeDef::of(
+                    Kind::Module,
+                    Form::ModuleContract {
                         requirements: requirements.clone(),
                     },
-                    variance: Vec::new(),
-                    native: None,
-                    waits: Vec::new(),
-                },
+                ),
             );
-            checker.env.define_type(
-                "GlobalE",
-                TypeDef {
-                    kind: Kind::Type,
-                    form: Form::NOMINAL,
-                    variance: Vec::new(),
-                    native: None,
-                    waits: Vec::new(),
-                },
-            );
+            checker.env.define_type("GlobalE", TypeDef::of(Kind::Type, Form::NOMINAL));
             let signature = ModuleSignature::Structure { requirements };
             let source_view = checker
                 .materialize_witness_view(&signature, "W")
@@ -159,7 +145,7 @@ mod read_tests {
                 vars: vec![Binder {
                     name: "f".into(),
                     kind,
-                }],
+                 ownership: Ownership::Unrestricted, }],
                 constraints: Vec::new(),
                 body: Box::new(view.transport(&root)),
             };
@@ -238,14 +224,14 @@ mod read_tests {
                             params: vec![Binder {
                                 name: "r".into(),
                                 kind: Kind::Row(Box::new(Kind::Type)),
-                            }],
+                             ownership: Ownership::Unrestricted, }],
                             manifest: None,
-                        }],
+                         ownership: Ownership::Unrestricted, }],
                     },
                     variance: Vec::new(),
                     native: None,
                     waits: Vec::new(),
-                },
+                 ownership: Ownership::Unrestricted, },
             );
             let ty = Type::Exists {
                 scope: Scope::default(),
@@ -424,25 +410,14 @@ mod read_tests {
     #[test]
     fn declared_kinds_and_real_dictionary_authority_supply_read_evidence() {
         test_checker::with_checker(|checker| {
-            checker.env.define_type(
-                "Ordinary$Dict",
-                TypeDef {
-                    kind: Kind::Symbol,
-                    form: Form::Nominal {
-                        literals: Vec::new(),
-                        hidden: false,
-                    },
-                    variance: Vec::new(),
-                    native: None,
-                    waits: Vec::new(),
-                },
-            );
+            checker.env.define_type("Ordinary$Dict", TypeDef::of(Kind::Symbol, Form::NOMINAL));
             checker.env.define_type(
                 "C",
-                TypeDef {
-                    kind: Kind::arrow(Kind::Type, Kind::Constraint),
-                    form: Form::Class {
+                TypeDef::of(
+                    Kind::arrow(Kind::Type, Kind::Constraint),
+                    Form::Class {
                         params: vec!["a".into()],
+                        param_ownership: Vec::new(),
                         supers: Vec::new(),
                         fundeps: Vec::new(),
                         methods: Vec::new(),
@@ -450,10 +425,7 @@ mod read_tests {
                         default_sigs: Vec::new(),
                         derive: false,
                     },
-                    variance: Vec::new(),
-                    native: None,
-                    waits: Vec::new(),
-                },
+                ),
             );
             let read = checker.read_types();
             assert_eq!(
@@ -469,10 +441,7 @@ mod read_tests {
                 read.head_kind(&Type::con("Probe", "Missing$Dict"), &[])
                     .is_err()
             );
-            let lexical = vec![Binder {
-                name: "f".into(),
-                kind: Kind::arrow(Kind::ErrorRow, Kind::Type),
-            }];
+            let lexical = vec![Binder::new("f".into(), Kind::arrow(Kind::ErrorRow, Kind::Type))];
             assert_eq!(
                 read.head_kind(&Type::Var("f".into()), &lexical),
                 Ok(lexical[0].kind.clone())

@@ -138,7 +138,7 @@ pub(crate) fn implicit_body<'n>(
     text: &str,
     outer: &HashSet<String>,
 ) -> Option<&'n Node> {
-    if ty.kind != K::ForallType {
+    if ty.kind != K::ForallType || ty.nodes().any(|n| n.kind == K::TypeParam) {
         return None;
     }
     let vars: Vec<String> = ty

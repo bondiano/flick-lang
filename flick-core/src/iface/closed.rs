@@ -227,6 +227,7 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     use crate::iface::LocalScheme;
     use crate::iface::{self, Decl, Entity, Namespace, SupportType};
+    use crate::types::Ownership;
     use crate::types::{Atom, Binder, Effects, Elem, Operation, Scope};
 
     fn base_export() -> Export {
@@ -276,6 +277,7 @@ mod tests {
             vars: vec![Binder {
                 name: "a".into(),
                 kind: Kind::meta(3),
+                ownership: Ownership::Unrestricted,
             }],
             constraints: Vec::new(),
             body: Box::new(Type::Var("a".into())),
@@ -318,6 +320,7 @@ mod tests {
                 variance: Vec::new(),
                 native: None,
                 waits: Vec::new(),
+                ownership: Ownership::Unrestricted,
             },
             owner_path: vec!["Nested".into()],
         });
@@ -425,6 +428,7 @@ mod tests {
                 vars: vec![Binder {
                     name: "a".into(),
                     kind: Kind::meta(3),
+                    ownership: Ownership::Unrestricted,
                 }],
                 constraints: Vec::new(),
                 body: Box::new(Type::Var("a".into())),
@@ -453,6 +457,7 @@ mod tests {
             variance: Vec::new(),
             native: None,
             waits: Vec::new(),
+            ownership: Ownership::Unrestricted,
         });
         assert!(!export_is_closed(&open_service));
         assert!(serde_json::to_value(&open_service).is_err());
@@ -467,6 +472,7 @@ mod tests {
             vars: vec![Binder {
                 name: "a".into(),
                 kind: Kind::Type,
+                ownership: Ownership::Unrestricted,
             }],
             context: vec![Type::con("Show", "Show")],
             head: Type::con("Show", "Show"),
@@ -478,6 +484,7 @@ mod tests {
             vars: vec![Binder {
                 name: "a".into(),
                 kind: Kind::meta(1),
+                ownership: Ownership::Unrestricted,
             }],
             ..closed.clone()
         };
