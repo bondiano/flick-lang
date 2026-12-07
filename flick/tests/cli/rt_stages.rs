@@ -491,8 +491,9 @@ fn release_optimizes_reached_builtins_and_keeps_workers_and_direct_methods() {
         .expect("maximum export");
     let max_slice = &list_js[max_start..(max_start + 400).min(list_js.len())];
     assert!(
-        max_slice.contains("fold_left$3("),
-        "List.Core.maximum should call in-module worker fold_left$3: {max_slice}"
+        !max_slice.contains("fold_left(")
+            && (max_slice.contains("fold_left$3(") || max_slice.contains("for (let ")),
+        "List.Core.maximum should lower fold_left via worker or inline loop: {max_slice}"
     );
 
     let main_js = fs::read_to_string(app.join("dist/App/Main.js")).expect("Main.js");

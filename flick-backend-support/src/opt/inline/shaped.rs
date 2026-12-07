@@ -359,7 +359,7 @@ fn shape(
         });
     let has_called = called.iter().any(|k| !matches!(k, SubstKind::None));
     let taken_result = taken_apart && (ends_in_data(&body) || (!is_own && ends_in_tuple(&body)));
-    let should_inline = if is_own {
+    let should_inline = if is_own && !(foreign.builtin)(current_module) {
         apart || taken_result
     } else {
         has_called || apart || taken_result || forwarding_wrapper
