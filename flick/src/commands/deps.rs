@@ -9,6 +9,8 @@
 
 #[cfg(feature = "wasm-backends")]
 use std::io::{self, Write};
+use std::time::Duration;
+use std::{cell::Cell, process::ExitCode};
 
 use flick_backend::command::Argument;
 #[cfg(feature = "wasm-backends")]
@@ -26,9 +28,10 @@ use crate::args::GlobalArguments;
 #[cfg(feature = "wasm-backends")]
 use crate::backends;
 use crate::backends::options;
-use crate::command::Outcome;
+use crate::command::{Command, Outcome, done, has_errors, plural, run_command};
 #[cfg(feature = "wasm-backends")]
 use crate::commands::contributed;
+use crate::progress::{Mode, Progress};
 #[cfg(feature = "wasm-backends")]
 use crate::sources::FsHost;
 use crate::{fetch, stdlib};
@@ -43,6 +46,89 @@ pub enum Verb {
     Deps { why: Option<String> },
 }
 
+/// `flick install`, `add`, `remove`, `update` and `deps`, one run each.
+pub struct DepsCommand<'a> {
+    verb: &'a Verb,
+    global: &'a GlobalArguments,
+    /// How many Flick packages the fetch took from their source, and whether
+    /// the backend ran its own command: what the summary may claim.
+    fetched: Cell<usize>,
+    ran: Cell<bool>,
+}
+
+impl<'a> DepsCommand<'a> {
+    pub fn new(verb: &'a Verb, global: &'a GlobalArguments) -> Self {
+        Self {
+            verb,
+            global,
+            fetched: Cell::new(0),
+            ran: Cell::new(false),
+        }
+    }
+
+    /// The Flick packages the verb fetches, with a spinner of its own: it
+    /// stops before the backend writes anything to the same stderr.
+    fn fetch(&self, project: &Project) -> Option<Outcome> {
+        if !matches!(self.verb, Verb::Install { .. } | Verb::Update { .. }) {
+            return None;
+        }
+        let progress = Progress::new(Mode::for_cli(self.global));
+        let failed = fetch(project, self.verb, &progress, &self.fetched);
+        drop(progress);
+        failed
+    }
+
+    /// Runs the backend's command, remembering whether it ran at all: a
+    /// backend that did its part says what it did itself.
+    fn delegated(&self, project: &Project, name: &str, arguments: Vec<Argument>) -> Outcome {
+        let (outcome, executed) = delegated(project, self.verb, name, arguments, self.global);
+        self.ran.set(executed);
+        outcome
+    }
+}
+
+impl Command for DepsCommand<'_> {
+    fn run(&self) -> Outcome {
+        let project = match find_project(self.global) {
+            Ok(p) => p,
+            Err((sources, diagnostics)) => {
+                return Outcome {
+                    sources,
+                    diagnostics,
+                };
+            }
+        };
+        if let Some(failed) = self.fetch(&project) {
+            return failed;
+        }
+        match backend_part(&project, self.verb) {
+            Ok(Some((name, arguments))) => self.delegated(&project, name, arguments),
+            Ok(None) => Outcome::default(),
+            Err(failed) => failed,
+        }
+    }
+
+    /// What `install` and `update` did, as `fmt` says what it formatted; the
+    /// verbs that list or plan say what they found themselves.
+    fn summary(&self, outcome: &Outcome, took: Duration, color: bool) -> Option<String> {
+        if has_errors(outcome) {
+            return None;
+        }
+        let past = match self.verb {
+            Verb::Install { .. } => "Installed",
+            Verb::Update { .. } => "Updated",
+            _ => return None,
+        };
+        let what = match (self.fetched.get(), self.ran.get()) {
+            (0, false) => "Everything is up to date".to_owned(),
+            // the backend's command said what it did of its own packages
+            (0, true) => return None,
+            (n, _) => format!("{past} {}", plural(n, "package")),
+        };
+        Some(done(&what, Some(took), color))
+    }
+}
+
 fn failure(code: Code, message: String) -> Outcome {
     Outcome {
         sources: SourceMap::default(),
@@ -50,15 +136,13 @@ fn failure(code: Code, message: String) -> Outcome {
     }
 }
 
-fn done() -> Outcome {
-    Outcome {
-        sources: SourceMap::default(),
-        diagnostics: Vec::new(),
-    }
-}
-
 /// Fetches the Flick dependencies for `install` and `update`; the failure.
-fn fetch(project: &Project, verb: &Verb) -> Option<Outcome> {
+fn fetch(
+    project: &Project,
+    verb: &Verb,
+    progress: &Progress,
+    fetched: &Cell<usize>,
+) -> Option<Outcome> {
     let (update, options) = match verb {
         Verb::Install { locked, offline } => (
             Vec::new(),
@@ -71,9 +155,10 @@ fn fetch(project: &Project, verb: &Verb) -> Option<Outcome> {
         _ => return None,
     };
     let dependencies = stdlib::with_implicit(&project.config.dependencies);
-    match fetch::install(&project.root, &dependencies, &update, options) {
-        Ok(fetched) => {
-            for name in fetched {
+    match fetch::install(&project.root, &dependencies, &update, options, progress) {
+        Ok(names) => {
+            fetched.set(names.len());
+            for name in names {
                 info!("fetched {name}");
             }
         }
@@ -192,27 +277,13 @@ fn asked(project: &Project, global: &GlobalArguments) -> Result<Vec<Dependency>,
     Ok(backends::asked(&discovered, &wanted))
 }
 
-pub fn deps(verb: &Verb, global: &GlobalArguments) -> Outcome {
-    let project = match find_project(global) {
-        Ok(p) => p,
-        Err((sources, diagnostics)) => {
-            return Outcome {
-                sources,
-                diagnostics,
-            };
-        }
-    };
-    if let Some(failed) = fetch(&project, verb) {
-        return failed;
-    }
-    match backend_part(&project, verb) {
-        Ok(Some((name, arguments))) => delegated(&project, verb, name, arguments, global),
-        Ok(None) => done(),
-        Err(failed) => failed,
-    }
+/// Runs `flick install`, `add`, `remove`, `update` or `deps`; its exit code.
+pub fn deps(verb: &Verb, global: &GlobalArguments) -> ExitCode {
+    run_command(&DepsCommand::new(verb, global), global)
 }
 
-/// Runs the backend's command `name` for `verb`.
+/// Runs the backend's command `name` for `verb`, and whether it ran: a
+/// backend without the command, or one whose part the core did, has none.
 #[cfg(feature = "wasm-backends")]
 fn delegated(
     project: &Project,
@@ -220,11 +291,11 @@ fn delegated(
     name: &str,
     arguments: Vec<Argument>,
     global: &GlobalArguments,
-) -> Outcome {
+) -> (Outcome, bool) {
     let dependencies = if matches!(verb, Verb::Install { .. } | Verb::Update { .. }) {
         match asked(project, global) {
             Ok(asked) => asked,
-            Err(failed) => return failed,
+            Err(failed) => return (failed, false),
         }
     } else {
         Vec::new()
@@ -232,7 +303,7 @@ fn delegated(
     let has_target_deps = !dependencies.is_empty();
     let Some(mut ran) = contributed::delegate(project, name, arguments, dependencies, global)
     else {
-        return unsupported(project, verb, has_target_deps);
+        return (unsupported(project, verb, has_target_deps), false);
     };
     let _ = io::stdout().write_all(&ran.stdout);
     let writes = !matches!(verb, Verb::Deps { .. });
@@ -246,13 +317,17 @@ fn delegated(
     {
         ran.diagnostics.push(problem);
     }
-    Outcome {
-        sources: ran.sources,
-        diagnostics: ran.diagnostics,
-    }
+    let executed = ran.executed;
+    (
+        Outcome {
+            sources: ran.sources,
+            diagnostics: ran.diagnostics,
+        },
+        executed,
+    )
 }
 
-/// A build without backends has none to run the command.
+/// Runs the backend's command `name` for `verb`, and whether it ran.
 #[cfg(not(feature = "wasm-backends"))]
 fn delegated(
     project: &Project,
@@ -260,8 +335,8 @@ fn delegated(
     _: &str,
     _: Vec<Argument>,
     _: &GlobalArguments,
-) -> Outcome {
-    unsupported(project, verb, false)
+) -> (Outcome, bool) {
+    (unsupported(project, verb, false), false)
 }
 
 /// A backend without the command: packages it would add or remove have
@@ -275,7 +350,7 @@ fn unsupported(project: &Project, verb: &Verb, has_target_deps: bool) -> Outcome
         Verb::Install { .. } => has_target_deps,
     };
     if !needed {
-        return done();
+        return Outcome::default();
     }
     let backend = options::resolve_target(None, Some(project)).map_or_else(
         |_| project.config.default_target().to_owned(),

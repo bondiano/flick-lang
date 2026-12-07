@@ -5,11 +5,16 @@ use std::io::{self, Write};
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
-use flick_core::diagnostics::Diagnostic;
+use anstyle::{AnsiColor, Color, Style};
+use flick_core::diagnostics::{Diagnostic, Severity};
 use flick_core::source::SourceMap;
 
 use crate::args::{DiagnosticsFormat, GlobalArguments};
 use crate::report;
+
+const DONE: Style = Style::new()
+    .bold()
+    .fg_color(Some(Color::Ansi(AnsiColor::Green)));
 
 /// What a command leaves to report: the sources its diagnostics point into.
 #[derive(Default)]
@@ -35,6 +40,7 @@ pub fn run_command(command: &impl Command, global: &GlobalArguments) -> ExitCode
     if global.warnings_as_errors {
         outcome.diagnostics = report::promote(&outcome.diagnostics);
     }
+    // a summary is for a person: `--quiet` and `--diagnostics json` have none
     let summary = (matches!(global.diagnostics, DiagnosticsFormat::Human) && !global.quiet)
         .then(|| command.summary(&outcome, started.elapsed(), report::color(global)))
         .flatten();
@@ -43,6 +49,51 @@ pub fn run_command(command: &impl Command, global: &GlobalArguments) -> ExitCode
         let _ = io::stderr().lock().write_all(summary.as_bytes());
     }
     code
+}
+
+/// The `Done! …` line `run_command` writes for a command's summary: what it
+/// did, and in the time it took when that is worth saying, in green on a
+/// terminal that colors.
+pub fn done(what: &str, took: Option<Duration>, color: bool) -> String {
+    let done = if color {
+        format!("{DONE}Done!{DONE:#}")
+    } else {
+        "Done!".to_owned()
+    };
+    match took {
+        Some(took) => format!("\n{done} {what} in {}.\n", took_line(took)),
+        None => format!("\n{done} {what}.\n"),
+    }
+}
+
+/// How long a command took: milliseconds below a second, seconds above, so
+/// that a build and a fetch say it the same way.
+pub fn took_line(took: Duration) -> String {
+    let millis = took.as_secs_f64() * 1000.0;
+    // a millisecond short of a second rounds to `1000ms`: call it a second
+    if millis < 999.5 {
+        format!("{millis:.0}ms")
+    } else {
+        format!("{:.2}s", took.as_secs_f64())
+    }
+}
+
+/// `n` with `word`, pluralized.
+pub fn plural(n: usize, word: &str) -> String {
+    if n == 1 {
+        format!("1 {word}")
+    } else {
+        format!("{n} {word}s")
+    }
+}
+
+/// Whether `outcome` holds an error, so that a command says nothing of what
+/// it did: the exit code and the diagnostics say it failed.
+pub fn has_errors(outcome: &Outcome) -> bool {
+    outcome
+        .diagnostics
+        .iter()
+        .any(|d| d.severity == Severity::Error)
 }
 
 /// Reports `outcome` on stderr; its exit code.

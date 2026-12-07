@@ -11,7 +11,8 @@ use flick_core::source::SourceMap;
 use crate::args::{CheckArguments, CommandArguments, Commands, GlobalArguments, ProveArguments};
 use crate::command::{Command, Outcome, finish as report, run_command};
 use crate::commands::{
-    BuildCommand, CheckCommand, FmtCommand, MigrateCommand, ScaffoldCommand, Verb,
+    AddLibraryCommand, BuildCommand, CheckCommand, FmtCommand, MigrateCommand, ScaffoldCommand,
+    Verb,
 };
 
 mod args;
@@ -276,16 +277,15 @@ fn dispatch(args: CommandArguments) -> ExitCode {
         Commands::Dev(options) => commands::dev(&options, global),
         Commands::Clean(options) => report(commands::clean(&options, global), global),
         Commands::Add(o) if o.source().is_some() => {
-            report(commands::add_library(&o, global), global)
+            run_command(&AddLibraryCommand::new(&o, global), global)
         }
         Commands::Install(_)
         | Commands::Add(_)
         | Commands::Remove(_)
         | Commands::Update(_)
-        | Commands::Deps(_) => report(
-            commands::deps(&dependency_command(args.cmd, global.offline), global),
-            global,
-        ),
+        | Commands::Deps(_) => {
+            commands::deps(&dependency_command(args.cmd, global.offline), global)
+        }
         Commands::Upgrade => commands::upgrade(global),
         Commands::Pack(o) => report(commands::pack(&o, global), global),
         Commands::Plugins => report(commands::plugins(global), global),

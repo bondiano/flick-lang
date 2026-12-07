@@ -7,7 +7,6 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 use std::{fs, io};
 
-use anstyle::{AnsiColor, Color, Style};
 use clap::CommandFactory;
 use clap::error::ErrorKind;
 use flick_core::diagnostics::{Diagnostic, Severity, codes};
@@ -16,13 +15,9 @@ use flick_core::project::{self, FormatPlugins, Project};
 use flick_core::source::{FileId, SourceMap, Span};
 
 use crate::args::{CommandArguments, FmtArguments};
-use crate::command::{Command, Outcome};
+use crate::command::{Command, Outcome, done};
 use crate::fln_files;
 use crate::sources::{self, FsHost};
-
-const DONE: Style = Style::new()
-    .bold()
-    .fg_color(Some(Color::Ansi(AnsiColor::Green)));
 
 pub struct FmtCommand {
     options: FmtArguments,
@@ -239,24 +234,17 @@ impl Command for FmtCommand {
         if failed {
             return None;
         }
-        let paint = |style: Style, text: &str| {
-            if color {
-                format!("{style}{text}{style:#}")
-            } else {
-                text.to_owned()
-            }
-        };
-        let done = paint(DONE, "Done!");
-        let what = match (self.changed.get(), self.options.check) {
-            (0, false) => return Some(format!("\n{done} Nothing to format.\n")),
-            (0, true) => return Some(format!("\n{done} All files are formatted.\n")),
+        let changed = self.changed.get();
+        let what = match (changed, self.options.check) {
+            (0, false) => "Nothing to format".to_owned(),
+            (0, true) => "All files are formatted".to_owned(),
             (1, false) => "Formatted 1 file".to_owned(),
-            (n, false) => format!("Formatted {n} files"),
             (1, true) => "1 file is not formatted".to_owned(),
+            (n, false) => format!("Formatted {n} files"),
             (n, true) => format!("{n} files are not formatted"),
         };
-        let took = took.as_secs_f64() * 1000.0;
-        Some(format!("\n{done} {what} in {took:.0}ms.\n"))
+        let took = (changed != 0).then_some(took);
+        Some(done(&what, took, color))
     }
 }
 

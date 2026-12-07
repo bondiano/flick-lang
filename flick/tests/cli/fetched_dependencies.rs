@@ -27,6 +27,19 @@ entry = \"App.Main\"
 geo = { git = \"https://example.com/geo\", tag = \"v1.0.0\", subdir = \"lib\" }
 ";
 
+/// The same application before any Flick library is added.
+const APP_NO_DEPS: &str = "schema-version = 1
+
+[tools]
+\"flick/go\" = [\"go\"]
+
+[project]
+kind = \"app\"
+entry = \"App.Main\"
+
+[dependencies]
+";
+
 const MAIN: &str = "module App.Main exposing (main, start)
 
 import Geo exposing (origin)
@@ -194,6 +207,107 @@ fn repository(name: &str) -> PathBuf {
     git(&repo, &["commit", "--quiet", "-m", "geo"]);
     git(&repo, &["tag", "v1.0.0"]);
     repo
+}
+
+#[test]
+fn install_says_what_it_fetched() {
+    let repo = repository("summary-geo-repo");
+    let store = project("summary-store", &[]);
+    let manifest = APP.replace(
+        "https://example.com/geo",
+        &format!("file://{}", repo.display()),
+    );
+    let app = project(
+        "summary-app",
+        &[("flick.toml", &manifest), ("src/App/Main.fl", MAIN)],
+    );
+
+    let out = run(&app, &store, &["install", "--color", "never"]);
+    assert!(out.status.success(), "{out:?}");
+    let stderr = String::from_utf8(out.stderr).expect("utf-8");
+    assert!(stderr.contains("Done! Installed 1 package in"), "{stderr}");
+    // the phases the fetch of the package went through
+    assert!(stderr.contains("Fetching `geo`"), "{stderr}");
+
+    // nothing left to fetch: the summary says so, and no phase shows
+    let again = run(&app, &store, &["install", "--color", "never"]);
+    assert!(again.status.success(), "{again:?}");
+    let stderr = String::from_utf8(again.stderr).expect("utf-8");
+    assert!(
+        stderr.contains("Done! Everything is up to date in"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("Fetching"), "{stderr}");
+
+    // a summary is for a person: `--quiet` and JSON have none
+    let quiet = run(&app, &store, &["install", "--quiet"]);
+    assert!(quiet.status.success(), "{quiet:?}");
+    assert!(quiet.stderr.is_empty(), "{quiet:?}");
+    let json = run(&app, &store, &["install", "--diagnostics", "json"]);
+    assert!(json.status.success(), "{json:?}");
+    let stderr = String::from_utf8(json.stderr).expect("utf-8");
+    assert!(!stderr.contains("Done!"), "{stderr}");
+}
+
+#[test]
+fn update_says_what_it_updated() {
+    let repo = repository("update-geo-repo");
+    let store = project("update-store", &[]);
+    let manifest = APP.replace(
+        "https://example.com/geo",
+        &format!("file://{}", repo.display()),
+    );
+    let app = project(
+        "update-app",
+        &[("flick.toml", &manifest), ("src/App/Main.fl", MAIN)],
+    );
+    assert!(run(&app, &store, &["install"]).status.success());
+
+    // the packages it names are fetched again, and the summary counts them
+    let out = run(&app, &store, &["update", "geo", "--color", "never"]);
+    assert!(out.status.success(), "{out:?}");
+    let stderr = String::from_utf8(out.stderr).expect("utf-8");
+    assert!(stderr.contains("Done! Updated 1 package in"), "{stderr}");
+
+    // `deps` lists what it pinned: no summary, as it said what it found
+    let listed = run(&app, &store, &["deps", "--color", "never"]);
+    assert!(listed.status.success(), "{listed:?}");
+    assert!(
+        !String::from_utf8(listed.stderr)
+            .expect("utf-8")
+            .contains("Done!")
+    );
+}
+
+#[test]
+fn add_from_a_repository_says_what_it_added() {
+    let repo = repository("add-summary-geo-repo");
+    let store = project("add-summary-store", &[]);
+    let app = project(
+        "add-summary-app",
+        &[("flick.toml", APP_NO_DEPS), ("src/App/Main.fl", MAIN)],
+    );
+    let out = run(
+        &app,
+        &store,
+        &[
+            "add",
+            "geo",
+            "--git",
+            &format!("file://{}", repo.display()),
+            "--tag",
+            "v1.0.0",
+            "--subdir",
+            "lib",
+            "--color",
+            "never",
+        ],
+    );
+    assert!(out.status.success(), "{out:?}");
+    let stderr = String::from_utf8(out.stderr).expect("utf-8");
+    assert!(stderr.contains("Done! Added `geo` in"), "{stderr}");
+    let lock = fs::read_to_string(app.join("flick.lock")).expect("a lock");
+    assert!(lock.contains("name = \"geo\""), "{lock}");
 }
 
 #[test]

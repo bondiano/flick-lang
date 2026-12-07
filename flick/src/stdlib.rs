@@ -17,6 +17,7 @@ use flick_core::source::{FileId, SourceMap, Span};
 use flick_core::types;
 
 use crate::fetch;
+use crate::progress::{Mode, Progress};
 use crate::sources::FsHost;
 use crate::toolchain;
 
@@ -210,7 +211,13 @@ fn outside_project(name: &str) -> Result<PathBuf, String> {
     let all: Vec<Dependency> = IMPLICIT_PACKAGES.iter().map(|p| dependency(p)).collect();
     let wanted = dependency(name);
     if stored(&root, &wanted).is_none() {
-        fetch::install(&root, &all, &[], fetch::Options::default())?;
+        fetch::install(
+            &root,
+            &all,
+            &[],
+            fetch::Options::default(),
+            &Progress::new(Mode::Hidden),
+        )?;
     }
     stored(&root, &wanted).ok_or_else(|| format!("`{name}` could not be fetched"))
 }

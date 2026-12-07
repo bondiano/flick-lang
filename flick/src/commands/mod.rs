@@ -42,7 +42,7 @@ pub use fmt::FmtCommand;
 pub use inspect::{doc, inspect, inspect_batch};
 #[cfg(feature = "wasm-backends")]
 pub use inspect::{interface_of, projection_of};
-pub use libraries::add_library;
+pub use libraries::AddLibraryCommand;
 pub use migrate::MigrateCommand;
 pub use pack::pack;
 pub use plugins::plugins;

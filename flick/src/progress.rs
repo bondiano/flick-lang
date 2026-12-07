@@ -1,5 +1,6 @@
 //! Build phases on stderr, with animation only on an interactive terminal.
 
+use std::borrow::Cow;
 use std::cell::RefCell;
 use std::env;
 use std::ffi::OsStr;
@@ -65,7 +66,7 @@ enum Output {
 }
 
 enum Message {
-    Stage(&'static str),
+    Stage(Cow<'static, str>),
     Stop,
 }
 
@@ -101,14 +102,15 @@ impl Progress {
         }
     }
 
-    pub fn stage(&self, label: &'static str) {
-        timings::stage(label);
+    pub fn stage(&self, label: impl Into<Cow<'static, str>>) {
+        let label = label.into();
+        timings::stage(label.as_ref());
         match &self.output {
             Output::Hidden => {}
             Output::Plain { started, renderer } => {
                 let mut renderer = renderer.borrow_mut();
                 if !renderer.failed {
-                    renderer.render(label, None, started.elapsed(), None);
+                    renderer.render(&label, None, started.elapsed(), None);
                     renderer.write();
                 }
             }
@@ -142,7 +144,9 @@ fn animate(receiver: &Receiver<Message>, started: Instant, color: bool) -> Rende
             Ok(Message::Stop) | Err(RecvTimeoutError::Disconnected) => break,
             Err(RecvTimeoutError::Timeout) => {}
         }
-        let Some(label) = label else { continue };
+        let Some(label) = label.as_deref() else {
+            continue;
+        };
         renderer.render(
             label,
             Some(FRAMES[frame]),
