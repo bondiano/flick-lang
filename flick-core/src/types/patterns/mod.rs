@@ -61,7 +61,14 @@ impl Checker<'_> {
         let children: Vec<&Node> = node.nodes().collect();
         let span = self.span(node);
         match node.kind {
-            K::WildcardPat => Pat::Wild,
+            K::WildcardPat => {
+                self.ownership_discard_type(
+                    ty,
+                    span,
+                    super::ownership::DiscardReason::WildcardPattern,
+                );
+                Pat::Wild
+            }
             K::VarPat => {
                 if let Some(name) = node.child_tokens().find(|t| t.kind == K::Ident) {
                     self.note_type(span, ty);
@@ -275,6 +282,11 @@ impl Checker<'_> {
             fields.push((name, field_ty, field.nodes().next(), field.range()));
         }
         let rest = self.fresh();
+        self.ownership_discard_type(
+            &rest,
+            self.span(node),
+            super::ownership::DiscardReason::OmittedRecordFields,
+        );
         let shape = Type::Record(Row {
             entries: {
                 let mut entries: Vec<(Elem, Type)> = fields

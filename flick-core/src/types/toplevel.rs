@@ -16,10 +16,11 @@ use crate::source::Span;
 use crate::syntax::cst::{Node, foreign_words};
 use crate::syntax::kind::SyntaxKind as K;
 
+mod current;
 mod cycles;
 mod lookup;
-
-mod current;
+use current::prev_non_attr;
+pub(in crate::types) use current::{foreign_name, next_non_attr};
 
 #[derive(Default)]
 pub struct TopLevel<'a> {
@@ -160,6 +161,7 @@ impl<'a> Checker<'a> {
         self.class_defaults(&decls);
         self.solve_rows();
         self.solve_classes(true);
+        self.settle_ownership();
         self.check_instances(&declared);
         self.check_proofs(&decls);
         self.check_laws(&decls);
@@ -435,6 +437,7 @@ impl<'a> Checker<'a> {
         }
         self.solve_rows();
         self.solve_classes(true);
+        self.settle_ownership();
         let recs: Vec<usize> = members
             .iter()
             .filter_map(|&j| self.top.items[j].rec.take())
@@ -488,23 +491,4 @@ impl<'a> Checker<'a> {
             self.env.set_value(entity, ty);
         }
     }
-}
-
-pub(super) fn foreign_name<'t>(decl: &Node, text: &'t str) -> Option<&'t str> {
-    foreign_words(decl).1.map(|t| t.text(text))
-}
-
-fn prev_non_attr<'a>(decls: &[&'a Node], i: usize) -> Option<&'a Node> {
-    decls[..i]
-        .iter()
-        .rev()
-        .copied()
-        .find(|n| n.kind != K::Attribute)
-}
-
-pub(super) fn next_non_attr<'a>(decls: &[&'a Node], i: usize) -> Option<&'a Node> {
-    decls[i + 1..]
-        .iter()
-        .copied()
-        .find(|n| n.kind != K::Attribute)
 }

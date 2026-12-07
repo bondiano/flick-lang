@@ -79,7 +79,7 @@ impl Checker<'_> {
     /// are of none the binding can reach.
     #[cfg(test)]
     pub fn generalize(&mut self, ty: &Type, operands: (usize, usize)) -> Type {
-        self.generalize_since(ty, operands, 0)
+        self.generalize_since(ty, operands, 0, 0)
     }
 
     #[inline(never)]
@@ -88,6 +88,7 @@ impl Checker<'_> {
         ty: &Type,
         operands: (usize, usize),
         wanted: u32,
+        check_mark: usize,
     ) -> Type {
         self.settle_rows();
         self.solve_classes(false);
@@ -168,8 +169,7 @@ impl Checker<'_> {
             vars.push(Binder::new(name, kinds.remove(m).unwrap_or(Kind::Type)));
         }
         let mut constraints = Vec::new();
-        let compound =
-            self.absorb_generalized_ownership(&metas, &mut vars, wanted, &mut constraints);
+        let compound = self.absorb_all_ownership(&metas, &mut vars, wanted, check_mark);
         for (m, binder) in metas.iter().zip(&vars) {
             self.store.set(*m, Type::Var(binder.name.clone()));
         }
@@ -180,6 +180,7 @@ impl Checker<'_> {
             }
         }
         self.discharge_generalized_ownership(&vars, wanted, compound, &mut constraints);
+        self.discharge_ownership_checks(&vars, check_mark);
         self.classes
             .wanted
             .retain(|wanted| !overlays.iter().any(|owned| owned.order == wanted.order));

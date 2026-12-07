@@ -1,0 +1,177 @@
+// #565 (PR 5b): Positive tests for path-sensitive ownership checking (OWN-02),
+// closures/currying/partial application (OWN-05), SafeUse independence (OWN-09),
+// and handlers/storage/pure boundaries (OWN-15).
+module App.OwnershipChecker exposing (..)
+
+linear type Ticket = Ticket Int
+
+affine type Lease = Lease Int
+
+type Either a b = Left a | Right b
+
+type alias Counter = { name : String; mut count : Int }
+
+effect Step =
+  control step : Unit ->{} Int
+
+use_ticket : Ticket -> Int
+let use_ticket (Ticket n) = n
+
+bump_ticket : Ticket -> Ticket
+let bump_ticket (Ticket n) = Ticket (n + 1)
+
+use_lease : Lease -> Int
+let use_lease (Lease n) = n
+
+// Moves, destructuring, shadowing, and affine drop.
+move_and_shadow : Ticket -> Int
+let move_and_shadow t =
+  let t = bump_ticket t
+  let Ticket n = t
+  n
+
+drop_affine_freely : Lease -> Lease -> Int
+let drop_affine_freely _ unused =
+  let pair = (unused, 1)
+  let (_, n) = pair
+  n
+
+// Branch joins: consume linear on all branches, or leave live on all branches.
+if_both_consume : Bool -> Ticket -> Int
+let if_both_consume flag t = if flag then use_ticket t else use_ticket (bump_ticket t)
+
+if_neither_consumes : Bool -> Ticket -> Int
+let if_neither_consumes flag t =
+  let delta = if flag then 1 else 2
+  use_ticket t + delta
+
+match_both_consume : Option Ticket -> Int
+let match_both_consume opt =
+  match opt with
+  | Some t -> use_ticket t
+  | None -> 0
+
+// `let ... else` when the unmatched constructor (`None`) holds no linear payload.
+let_else_option_ticket : Option Ticket -> Int
+let let_else_option_ticket opt =
+  let Some t = opt else 0
+  use_ticket t
+
+// Loop-carried `let mut` linear transfer + `break` consuming the owner.
+loop_carried_transfer : Ticket -> Int
+let loop_carried_transfer start =
+  let mut cur = start
+  let mut steps = 0
+  loop {
+    if steps >= 3 then {
+      let Ticket n = cur
+      break n
+    } else {
+      cur = bump_ticket cur
+      steps = steps + 1
+    }
+  }
+
+// Reinitializing a moved `let mut` linear variable.
+reinit_moved_mut : Ticket -> Int
+let reinit_moved_mut start =
+  let mut cur = start
+  let a = use_ticket cur
+  cur = Ticket (a + 1)
+  use_ticket cur
+
+// Record destructuring and projection keeping linear field while discarding Dup fields.
+record_destructure_and_project : Ticket -> Ticket -> (Int, Int)
+let record_destructure_and_project t1 t2 =
+  let r1 = { ticket = t1; tag = "ok" }
+  let { ticket } = r1
+  let r2 = { ticket = t2; tag = "ok" }
+  let extracted = r2.ticket
+  (use_ticket ticket, use_ticket extracted)
+
+// Repeated numbered placeholders are accepted on Dup values (#1388 / OWN-02).
+numbered_placeholder_dup : Int -> (Int, Int)
+let numbered_placeholder_dup n = (_1, _1) n
+
+// Unsigned local bindings infer minimal ownership (`linear` / `affine` / unrestricted).
+unsigned_local_inference : Ticket -> Lease -> Int -> ((Ticket, Int), (Int, Int), (Int, Int))
+let unsigned_local_inference t l n =
+  let tag_it = (_, 0)
+  let drop_it _ = ()
+  let pair = (_1, _1)
+  drop_it l
+  drop_it n
+  (tag_it t, tag_it n, pair n)
+
+// Closures, `Once`, currying, and partial application (OWN-05).
+run_once : Once (Unit -> Int) -> Int
+let run_once f = f ()
+
+inferred_once_closure : Ticket -> Int
+let inferred_once_closure t =
+  let f () = use_ticket t
+  f ()
+
+expected_once_closure : Ticket -> Int
+let expected_once_closure t = run_once (fun () -> use_ticket t)
+
+// Reusable partial application when capturing a `Dup` argument.
+add_to_ticket : Int -> Ticket -> Int
+let add_to_ticket n (Ticket v) = n + v
+
+reusable_partial_dup : Ticket -> Ticket -> (Int, Int)
+let reusable_partial_dup t1 t2 =
+  let add10 = add_to_ticket 10
+  (add10 t1, add10 t2)
+
+// One-shot partial application when capturing a `!Dup` owner first.
+ticket_then_int : Ticket -> Int -> Int
+let ticket_then_int (Ticket v) n = v + n
+
+once_partial_owner : Ticket -> Int
+let once_partial_owner t =
+  let add_ticket = ticket_then_int t
+  add_ticket 5
+
+full_call_owner_first : Ticket -> Int
+let full_call_owner_first t = ticket_then_int t 5
+
+// Storage handle borrowing: reading/writing `Dup` fields borrows `Owned` without moving it.
+owned_field_borrow : Unit ->{} Int
+let owned_field_borrow () =
+  let box : Owned Counter = { name = "hits"; count = 1 }
+  box.count = box.count + 2
+  box.count
+
+// SafeUse independence: ownership composes cleanly inside `scope` (OWN-09).
+scoped_linear_ok : Ticket ->{} Int
+let scoped_linear_ok t = scope {
+  let t2 = bump_ticket t
+  use_ticket t2
+}
+
+// Effect `control` handlers (OWN-15):
+// - single-shot `resume` is valid with live linear `Ticket`
+// - multi-shot `resume` stays valid with unrestricted locals or untouched outer linear `Ticket`
+single_shot_resume_linear : Ticket ->{} Int
+let single_shot_resume_linear t =
+  try
+    let n = Step.step ()
+    n + use_ticket t
+  with
+  | Step.step () -> resume 1
+
+multi_shot_resume_unrestricted : Int ->{} Int
+let multi_shot_resume_unrestricted x =
+  try
+    let n = Step.step ()
+    n + x
+  with
+  | Step.step () -> resume 1 + resume 2
+
+multi_shot_resume_untouched_outer : Ticket ->{} Int
+let multi_shot_resume_untouched_outer t =
+  let total =
+    try Step.step () with
+    | Step.step () -> resume 1 + resume 2
+  total + use_ticket t

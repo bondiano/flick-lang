@@ -180,13 +180,14 @@ impl Checker<'_> {
     /// `resume` of the region `region` for a `control` arm; whether it
     /// covers the operation: it has no guard and matches every argument.
     #[allow(clippy::too_many_lines)]
-    pub fn operation_arm(
+    pub(in crate::types) fn operation_arm(
         &mut self,
         arm: &Node,
         handled: &Handled,
         op: &Operation,
         result: &Type,
         region: Option<&Type>,
+        live_obligations: &[super::ownership::LiveObligation],
     ) -> bool {
         let mark = self.cx.locals.len();
         let frame = self.enter_arm();
@@ -275,17 +276,24 @@ impl Checker<'_> {
                 }
                 K::Block => match op.class {
                     OpClass::Tail => self.tail_arm_body(child, &value, &own),
-                    OpClass::Abort => self.check(child, result),
+                    OpClass::Abort => {
+                        self.ownership_abort_arm(live_obligations, self.span(arm));
+                        self.check(child, result);
+                    }
                     OpClass::Control => {
                         let resume = self.resume_type(&value, result, region);
+                        let resume_idx = self.cx.locals.len();
                         self.push_local("resume", child.range().0, resume);
+                        self.ownership_enter_resume(resume_idx, live_obligations.to_vec());
                         self.check(child, result);
+                        self.ownership_leave_resume(self.span(arm));
                     }
                 },
                 _ => {}
             }
         }
         self.leave_arm(frame);
+        self.ownership_leave_locals(mark, self.span(arm));
         self.cx.locals.truncate(mark);
         // it covers the operation when it takes every value of its arguments
         let covers = !guarded

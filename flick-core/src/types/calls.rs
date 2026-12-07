@@ -165,6 +165,7 @@ impl Checker<'_> {
 
     pub fn use_local(&mut self, index: usize, span: Span) -> Type {
         self.cx.regions.uses.push(index);
+        self.ownership_use_local(index, span);
         self.mutable_use(index, span, false);
         if self.lazy_unforced(index, span) {
             return Type::Error;
@@ -333,6 +334,7 @@ impl Checker<'_> {
                     ty =
                         self.application_result(result, &ty, &argument, parametric && i == 0, span);
                     self.refine_after_arg(i == 0, is_layer_arg, layer_run_ro.as_ref(), &mut ty);
+                    ty = self.ownership_partial_apply(ty, &argument);
                 }
                 Type::Error => {
                     let inferred = checked.unwrap_or_else(|| self.infer(arg));

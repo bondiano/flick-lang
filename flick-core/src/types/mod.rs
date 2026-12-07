@@ -88,6 +88,7 @@ mod module_signature;
 mod mutation;
 mod optional_paths;
 mod options;
+mod ownership;
 #[cfg(test)]
 mod use_tests;
 pub(crate) use module_signature::normalize_module_interface;

@@ -85,12 +85,14 @@ impl<'c> Checker<'c> {
             node.kind,
             K::Block | K::IfExpr | K::MatchExpr | K::ParenExpr
         ) && let Some(fn_ty) = self.once_parts(&target)
-            && matches!(
+            && (matches!(
                 node.kind,
                 K::FunExpr | K::ClauseFunExpr | K::SectionExpr | K::OperatorSection
-            )
+            ) || (node.kind == K::AppExpr && super::holes::has_hole(node)))
         {
+            let prev = mem::replace(&mut self.cx.ownership.expecting_once, true);
             self.check_value(node, &fn_ty);
+            self.cx.ownership.expecting_once = prev;
             return expected.clone();
         }
         let children: Vec<&Node> = node.nodes().collect();
@@ -569,6 +571,7 @@ impl<'c> Checker<'c> {
         let fact = children.first().and_then(|c| self.proof_condition(c));
         let fact = fact.as_ref();
         let Some(&otherwise) = children.get(2) else {
+            let before = self.ownership_snapshot();
             let (unit, span) = (Type::lang(Lang::Unit), self.span(node));
             let keyword = node.child_tokens().find(|t| t.kind == K::IfKw);
             let keyword = keyword.map_or(span, |t| self.token_span(t));
@@ -589,28 +592,38 @@ impl<'c> Checker<'c> {
                     self.with_fact(fact, true, |this| this.infer(then));
                 }
             }
+            let then_snap = self.ownership_snapshot();
+            self.ownership_join_branches(&before, &[then_snap, before.clone()], span);
             return;
         };
         self.redundant_else(node, &children, otherwise);
+        let before = self.ownership_snapshot();
+        let mut branch_snaps = Vec::new();
         // an inferred `if` takes the type of its `then` branch
         let open = matches!(self.store.resolve(expected), Type::Meta(_));
         if let Some(then) = children.get(1)
             && !self.record_in_braces(node, then)
         {
             self.with_fact(fact, true, |this| this.check(then, expected));
+            branch_snaps.push(self.ownership_snapshot());
         }
         for branch in children.iter().skip(2) {
             if self.record_in_braces(node, branch) {
                 continue;
             }
+            self.ownership_restore(&before);
             let since = self.diagnostics.len();
             self.with_fact(fact, false, |this| this.check(branch, expected));
+            branch_snaps.push(self.ownership_snapshot());
             if open {
                 let then = self.span(children[1]);
                 self.explain_since(since, expected, then, &|t| {
                     format!("the `then` branch has type `{t}`")
                 });
             }
+        }
+        if !branch_snaps.is_empty() {
+            self.ownership_join_branches(&before, &branch_snaps, self.span(node));
         }
     }
 
@@ -683,6 +696,7 @@ impl<'c> Checker<'c> {
     }
 
     /// The stages of a function before its body is checked.
+    #[allow(clippy::too_many_lines)]
     fn open_function(
         &mut self,
         params: &[Option<&Node>],
@@ -703,6 +717,18 @@ impl<'c> Checker<'c> {
             ));
         self.begin_reader();
         let mut rest = expected.cloned();
+        let mut expected_once = mem::take(&mut self.cx.ownership.expecting_once);
+        if let Some(ref exp) = rest
+            && let Some(inner) = self.once_parts(exp)
+        {
+            expected_once = true;
+            rest = Some(inner);
+        }
+        let has_expected_reusable = !expected_once
+            && rest
+                .as_ref()
+                .is_some_and(|t| !matches!(self.whnf(t), Type::Meta(_) | Type::Error));
+        self.ownership_enter_closure(mark, expected_once, has_expected_reusable);
         let mut stages = Vec::new();
         // per stage: the locals below it, which it may close over, and its
         // expected type unless that is unknown
@@ -858,12 +884,18 @@ impl<'c> Checker<'c> {
                 (held, expected)
             })
             .collect();
+        let span = self.span(node);
+        let wrap_once = self.ownership_leave_closure(span);
         self.cx.locals.truncate(mark);
         self.classes.givens.truncate(givens);
         self.cx.runtime = saved;
-        let span = self.span(node);
         self.end_reader(&result, span);
         let result = self.curry(stages, closures, unknown.as_ref(), result, span);
+        let result = if wrap_once {
+            self.wrap_once(result)
+        } else {
+            result
+        };
         self.store.level = level;
         result
     }

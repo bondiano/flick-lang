@@ -1,18 +1,140 @@
 //! Ownership contract checks for opaque declarations and let-generalization.
 
 use super::super::args_of;
-use super::super::solve::Outcome;
-use super::{Dict, kind_supports_ownership};
+use super::super::matching::{Match, Subst, match_type};
+use super::super::solve::{Givens, Outcome};
+use super::{Dict, MAX_DEPTH, kind_supports_ownership};
 use crate::diagnostics::codes;
+use crate::iface::{Entity, Namespace};
 use crate::source::Span;
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
 use crate::types::Checker;
+use crate::types::elem::Elem;
 use crate::types::env::Form;
+use crate::types::gadt::scheme::built;
 use crate::types::lang::{self, Lang};
+use crate::types::local_storage::slot_parts;
 use crate::types::ty::{Binder, Ownership, Type};
 
 impl Checker<'_> {
+    pub(super) fn snapshot_ownership_givens_impl(&self) -> Vec<Type> {
+        let mut out = self.classes.givens.clone();
+        if self.store.equalities.is_empty() {
+            return out;
+        }
+        let mut extra = Vec::new();
+        for g in &self.classes.givens {
+            for class in [Lang::Dup, Lang::Discard] {
+                if let Some([arg]) = args_of(g, class).as_deref() {
+                    let resolved = self.resolve_no_alias(arg, 0);
+                    if resolved != **arg {
+                        let refined = Type::app(Type::lang(class), resolved);
+                        if !out.contains(&refined) && !extra.contains(&refined) {
+                            extra.push(refined);
+                        }
+                    }
+                }
+            }
+        }
+        out.extend(extra);
+        out
+    }
+
+    pub(super) fn givens_imply_ownership(
+        &self,
+        givens: &Givens,
+        class: Lang,
+        target: &Type,
+    ) -> bool {
+        givens.iter().any(|(g, _)| {
+            args_of(g, class)
+                .and_then(|a| a.first().copied())
+                .is_some_and(|arg| self.given_arg_implies(arg, target, &mut Vec::new(), 0))
+        })
+    }
+
+    fn given_arg_implies(
+        &self,
+        given: &Type,
+        target: &Type,
+        seen: &mut Vec<(String, String)>,
+        depth: usize,
+    ) -> bool {
+        if depth > MAX_DEPTH {
+            return false;
+        }
+        if given == target {
+            return true;
+        }
+        let resolved = self.resolve_no_alias(given, 0);
+        if &resolved == target {
+            return true;
+        }
+        match &resolved {
+            Type::Tuple(items) => items
+                .iter()
+                .any(|item| self.given_arg_implies(item, target, seen, depth + 1)),
+            Type::Record(row) | Type::Row(row) => {
+                row.entries.iter().any(|(elem, slot)| {
+                    matches!(elem, Elem::Named(_))
+                        && self.given_arg_implies(slot_parts(slot).1, target, seen, depth + 1)
+                }) || row
+                    .tail
+                    .as_deref()
+                    .is_some_and(|tail| self.given_arg_implies(tail, target, seen, depth + 1))
+            }
+            Type::Con { .. } | Type::App { .. } => {
+                let (head, args) = resolved.spine();
+                let Type::Con { module, name } = head else {
+                    return false;
+                };
+                let key = (module.clone(), name.clone());
+                if seen.contains(&key) {
+                    return false;
+                }
+                let Some(def) = self.env.type_def(module, name) else {
+                    return false;
+                };
+                seen.push(key);
+                let ok = match def.typing() {
+                    Form::Alias { params, body, .. } if params.len() == args.len() => {
+                        let subst: Vec<(String, Type)> = params
+                            .iter()
+                            .cloned()
+                            .zip(args.iter().map(|a| (*a).clone()))
+                            .collect();
+                        self.given_arg_implies(&body.substitute(&subst), target, seen, depth + 1)
+                    }
+                    Form::Adt { constructors, .. } => constructors.iter().any(|ctor| {
+                        let entity = Entity {
+                            module: module.clone(),
+                            namespace: Namespace::Constructor,
+                            name: ctor.clone(),
+                        };
+                        let Some(scheme) = self.env.value(&entity) else {
+                            return false;
+                        };
+                        let body = match scheme {
+                            Type::Forall { body, .. } => body.as_ref(),
+                            body => body,
+                        };
+                        let mut subst = Subst::new();
+                        if !matches!(match_type(built(body), &resolved, &mut subst), Match::Yes) {
+                            return false;
+                        }
+                        self.params_of(&body.substitute(&subst))
+                            .iter()
+                            .any(|field| self.given_arg_implies(field, target, seen, depth + 1))
+                    }),
+                    _ => false,
+                };
+                seen.pop();
+                ok
+            }
+            _ => false,
+        }
+    }
     /// Checks an opaque type declaration (alias or ADT) so its public ownership
     /// does not promise `Dup` or `Discard` when its hidden representation lacks it.
     pub(in crate::types) fn check_opaque_decl_ownership(
@@ -125,20 +247,18 @@ impl Checker<'_> {
     }
 
     /// Absorbs pending `Dup`/`Discard` constraints whose unknowns are all in
-    /// `metas` into `Binder.ownership` before those metas are bound to `Var`s.
-    /// Returns any compound constraints (e.g. `Dup (f a)`) to zonk afterward.
+    /// `metas` before those metas are bound to `Var`s. Returns `(needs_dup,
+    /// needs_discard, compound)` for combination with usage-checker obligations.
     pub(in crate::types) fn absorb_generalized_ownership(
         &mut self,
         metas: &[u32],
-        vars: &mut [Binder],
         wanted_mark: u32,
-        extra_constraints: &mut Vec<Type>,
-    ) -> Vec<Type> {
-        if lang::module_of(Lang::Dup).is_none() && lang::module_of(Lang::Discard).is_none() {
-            return Vec::new();
-        }
+    ) -> (Vec<bool>, Vec<bool>, Vec<Type>) {
         let mut needs_dup = vec![false; metas.len()];
         let mut needs_discard = vec![false; metas.len()];
+        if lang::module_of(Lang::Dup).is_none() && lang::module_of(Lang::Discard).is_none() {
+            return (needs_dup, needs_discard, Vec::new());
+        }
         let mut compound = Vec::new();
         let mut remove = Vec::new();
         for w in &self.classes.wanted {
@@ -166,38 +286,30 @@ impl Checker<'_> {
                     arg_metas.push(m);
                 }
             });
-            if arg_metas.is_empty() || !arg_metas.iter().all(|m| metas.contains(m)) {
+            if arg_metas.is_empty() {
+                continue;
+            }
+            for m in &arg_metas {
+                if let Some(idx) = metas.iter().position(|x| x == m) {
+                    if class == Lang::Dup {
+                        needs_dup[idx] = true;
+                    } else {
+                        needs_discard[idx] = true;
+                    }
+                }
+            }
+            if !arg_metas.iter().all(|m| metas.contains(m)) {
                 continue;
             }
             remove.push(w.order);
-            if let Some(root) = (*arg).inference_meta_root()
-                && let Some(idx) = metas.iter().position(|&m| m == root)
-            {
-                if class == Lang::Dup {
-                    needs_dup[idx] = true;
-                } else {
-                    needs_discard[idx] = true;
-                }
-            } else {
+            if (*arg).inference_meta_root().is_none() {
                 compound.push(c);
             }
         }
         if !remove.is_empty() {
             self.classes.wanted.retain(|w| !remove.contains(&w.order));
         }
-        for (i, binder) in vars.iter_mut().enumerate() {
-            if !kind_supports_ownership(&binder.kind) {
-                continue;
-            }
-            if needs_dup[i] && !needs_discard[i] {
-                extra_constraints.push(Type::app(
-                    Type::lang(Lang::Dup),
-                    Type::Var(binder.name.clone()),
-                ));
-                binder.ownership = Ownership::Linear;
-            }
-        }
-        compound
+        (needs_dup, needs_discard, compound)
     }
 
     /// Removes pending `Dup`/`Discard` constraints created inside a generalized

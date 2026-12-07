@@ -94,6 +94,7 @@ impl Checker<'_> {
                 super::regions::DeferBarrier::Sequence,
             ));
         let (clauses, element) = for_parts(node);
+        self.ownership_enter_loop(mark);
         for clause in clauses {
             self.for_clause(clause);
         }
@@ -132,6 +133,8 @@ impl Checker<'_> {
                 region = Some(reader);
             }
         }
+        self.ownership_leave_locals(mark, self.span(node));
+        self.ownership_leave_loop(false, self.span(node));
         self.cx.locals.truncate(mark);
         if strict {
             return Type::app(Type::lang(Lang::List), item);
@@ -149,6 +152,7 @@ impl Checker<'_> {
     fn for_loop(&mut self, node: &Node, expected: Option<&Type>) -> Type {
         let mark = self.cx.locals.len();
         self.enter_loop_node(node, Type::lang(Lang::Unit), false);
+        self.ownership_enter_loop(mark);
         let (clauses, body) = for_parts(node);
         for clause in clauses {
             self.for_clause(clause);
@@ -157,6 +161,8 @@ impl Checker<'_> {
         if let Some(body) = body {
             self.check(body, &unit);
         }
+        self.ownership_leave_locals(mark, self.span(node));
+        self.ownership_leave_loop(false, self.span(node));
         self.leave_loop();
         self.cx.locals.truncate(mark);
         if let Some(expected) = expected {

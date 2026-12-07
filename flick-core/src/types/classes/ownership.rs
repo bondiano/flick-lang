@@ -120,7 +120,7 @@ impl Checker<'_> {
         })
     }
 
-    fn resolve_no_alias(&self, ty: &Type, depth: usize) -> Type {
+    pub(super) fn resolve_no_alias(&self, ty: &Type, depth: usize) -> Type {
         if depth > MAX_DEPTH {
             return self.store.resolve(ty);
         }
@@ -137,7 +137,7 @@ impl Checker<'_> {
     }
 
     #[allow(clippy::too_many_lines)]
-    pub(super) fn check_ownership(
+    pub(in crate::types) fn check_ownership(
         &mut self,
         ty: &Type,
         givens: &Givens,
@@ -153,7 +153,7 @@ impl Checker<'_> {
                 Some("ownership check exceeded nesting depth".to_owned()),
             );
         }
-        if matches!(resolved, Type::Error) {
+        if resolved.contains(&mut |t| matches!(t, Type::Error)) {
             return Outcome::Solved(Dict::Error);
         }
         if self.givens_imply_ownership(givens, class, &resolved) {
@@ -187,40 +187,10 @@ impl Checker<'_> {
         }
     }
 
-    fn givens_imply_ownership(&self, givens: &Givens, class: Lang, target: &Type) -> bool {
-        givens.iter().any(|(g, _)| {
-            args_of(g, class)
-                .and_then(|a| a.first().copied())
-                .is_some_and(|arg| self.given_arg_implies(arg, target, 0))
-        })
-    }
-
-    fn given_arg_implies(&self, given: &Type, target: &Type, depth: usize) -> bool {
-        if depth > MAX_DEPTH {
-            return false;
-        }
-        if given == target {
-            return true;
-        }
-        let resolved = self.resolve_no_alias(given, 0);
-        if &resolved == target {
-            return true;
-        }
-        match &resolved {
-            Type::Tuple(items) => items
-                .iter()
-                .any(|item| self.given_arg_implies(item, target, depth + 1)),
-            Type::Record(row) | Type::Row(row) => {
-                row.entries.iter().any(|(elem, slot)| {
-                    matches!(elem, Elem::Named(_))
-                        && self.given_arg_implies(slot_parts(slot).1, target, depth + 1)
-                }) || row
-                    .tail
-                    .as_deref()
-                    .is_some_and(|tail| self.given_arg_implies(tail, target, depth + 1))
-            }
-            _ => false,
-        }
+    /// Captures current `classes.givens` along with any GADT-refined images of
+    /// ownership givens while branch equalities are still active.
+    pub(in crate::types) fn snapshot_ownership_givens(&self) -> Vec<Type> {
+        self.snapshot_ownership_givens_impl()
     }
 
     fn check_row_ownership(
@@ -293,6 +263,9 @@ impl Checker<'_> {
     ) -> Outcome {
         let needed = Type::app(Type::lang(class), ty.clone());
         let (head, args) = ty.spine();
+        if matches!(head, Type::Error) {
+            return Outcome::Solved(Dict::Error);
+        }
         if matches!(head, Type::Meta(_)) {
             return Outcome::Stuck;
         }

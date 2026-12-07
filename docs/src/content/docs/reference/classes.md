@@ -300,7 +300,7 @@ needs_atomic : Record.HasAtomicField "seq" r Int => r -> Unit
 let needs_atomic _ = ()
 
 checked_modes : Slots -> (String, Unit, Unit)
-let checked_modes s = (get_name s, needs_mut s, needs_atomic s)
+let checked_modes = (get_name _1, needs_mut _1, needs_atomic _1)
 ```
 
 `Record.Field "x" T` is `{ x : T }`. Functions: `Record.label : Label l`

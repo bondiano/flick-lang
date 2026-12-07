@@ -47,10 +47,13 @@ impl Checker<'_> {
             K::OrOr | K::AndAnd => {
                 let bool_ = Type::lang(Lang::Bool);
                 self.check(lhs, &bool_);
+                let before = self.ownership_snapshot();
                 // the right runs only after the left gave `true` to `&&`, `false` to `||`
                 let fact = self.proof_condition(lhs);
                 let left = op.kind == K::AndAnd;
                 self.with_fact(fact.as_ref(), left, |this| this.check(rhs, &bool_));
+                let rhs_snap = self.ownership_snapshot();
+                self.ownership_join_branches(&before, &[rhs_snap, before.clone()], self.span(node));
                 bool_
             }
             _ => {
@@ -124,8 +127,11 @@ impl Checker<'_> {
         }
         self.note_type(op_span, &result);
         if rhs.kind != K::Error {
+            let before = self.ownership_snapshot();
             let since = self.diagnostics.len();
             self.check(rhs, &result);
+            let rhs_snap = self.ownership_snapshot();
+            self.ownership_join_branches(&before, &[rhs_snap, before.clone()], op_span);
             if open && bare != Type::Error {
                 self.explain_since(since, &result, lhs_span, &|t| {
                     format!("the left side of `orelse` unwraps to `{t}`")
