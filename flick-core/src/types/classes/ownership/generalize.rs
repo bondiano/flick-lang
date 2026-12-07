@@ -11,13 +11,94 @@ use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
 use crate::types::Checker;
 use crate::types::elem::Elem;
-use crate::types::env::Form;
+use crate::types::env::{Form, ModuleRequirement};
 use crate::types::gadt::scheme::built;
 use crate::types::lang::{self, Lang};
 use crate::types::local_storage::slot_parts;
 use crate::types::ty::{Binder, Ownership, Type};
 
+pub(in crate::types) fn apply_class_param_ownership(
+    vars: &mut [Binder],
+    param_ownership: &[Ownership],
+    args: &[&Type],
+) {
+    if param_ownership.is_empty() {
+        return;
+    }
+    for binder in vars {
+        if !kind_supports_ownership(&binder.kind) {
+            continue;
+        }
+        let mut seen = false;
+        let mut best = Ownership::Linear;
+        for (own, arg) in param_ownership.iter().zip(args) {
+            if arg.contains(&mut |t| matches!(t, Type::Var(n) if n == &binder.name)) {
+                seen = true;
+                best = match (best, *own) {
+                    (Ownership::Unrestricted, _) | (_, Ownership::Unrestricted) => {
+                        Ownership::Unrestricted
+                    }
+                    (Ownership::Affine, _) | (_, Ownership::Affine) => Ownership::Affine,
+                    (Ownership::Linear, Ownership::Linear) => Ownership::Linear,
+                };
+            }
+        }
+        if seen {
+            binder.ownership = best;
+        }
+    }
+}
+
 impl Checker<'_> {
+    pub(super) fn check_packed_module_ownership(
+        &mut self,
+        (module, contract): (&str, &str),
+        ty: &Type,
+        givens: &Givens,
+        class: Lang,
+        seen: &mut Vec<(String, String)>,
+        depth: usize,
+    ) -> Outcome {
+        let Some(Form::ModuleContract { requirements }) =
+            self.env.type_def(module, contract).map(|d| d.form.clone())
+        else {
+            return self.solved_ownership(ty, class);
+        };
+        let mut local_givens = givens.to_vec();
+        for req in &requirements {
+            if let ModuleRequirement::Type {
+                name, ownership, ..
+            } = req
+            {
+                let allowed = match class {
+                    Lang::Dup => ownership.allows_dup(),
+                    Lang::Discard => ownership.allows_discard(),
+                    _ => false,
+                };
+                if allowed {
+                    let c = Type::app(Type::lang(class), Type::Var(name.clone()));
+                    let shown = self.show_exact(&c);
+                    local_givens.push((c, Dict::Given(shown)));
+                }
+            }
+        }
+        let mut stuck = false;
+        for req in &requirements {
+            if let ModuleRequirement::Value { ty: val_ty, .. } = req {
+                match self.check_ownership(val_ty, &local_givens, class, seen, depth + 1) {
+                    Outcome::Solved(_) => {}
+                    Outcome::Stuck => stuck = true,
+                    other => return other,
+                }
+            }
+        }
+        if stuck {
+            Outcome::Stuck
+        } else {
+            self.solved_ownership(ty, class)
+        }
+    }
+
     pub(super) fn snapshot_ownership_givens_impl(&self) -> Vec<Type> {
         let mut out = self.classes.givens.clone();
         if self.store.equalities.is_empty() {

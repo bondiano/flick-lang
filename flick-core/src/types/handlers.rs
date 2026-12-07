@@ -56,12 +56,17 @@ impl Checker<'_> {
         );
         let outer = mem::replace(&mut self.cx.stage, stage);
         self.enter_apart(super::mutation::Apart::Task);
-        let barrier =
-            if node.kind == K::LazyExpr || (node.kind == K::LetDecl && node.has_token(K::LazyKw)) {
-                super::regions::DeferBarrier::Lazy
-            } else {
-                super::regions::DeferBarrier::Task
-            };
+        let is_lazy =
+            node.kind == K::LazyExpr || (node.kind == K::LetDecl && node.has_token(K::LazyKw));
+        let barrier = if is_lazy {
+            super::regions::DeferBarrier::Lazy
+        } else {
+            super::regions::DeferBarrier::Task
+        };
+        let expecting_once = mem::take(&mut self.cx.ownership.expecting_once);
+        let expected_once = is_lazy || expecting_once;
+        let has_expected_reusable = !is_lazy && !expected_once && expected.is_some();
+        self.ownership_enter_closure(locals, expected_once, has_expected_reusable);
         self.cx
             .regions
             .defer_owners
@@ -78,10 +83,18 @@ impl Checker<'_> {
         self.typing.owner_stack.truncate(owner_mark);
         let inner = mem::replace(&mut self.cx.stage, outer);
         self.cx.runtime = saved;
+        let span = self.span(node);
+        let wrap_once = self.ownership_leave_deferred(
+            is_lazy,
+            &result,
+            expected.is_some(),
+            expecting_once,
+            span,
+        );
         let held = self.held_since(uses, locals);
         let ty = eff(inner.services, inner.errors, result);
-        let span = self.span(node);
-        self.close_over(ty, held, expected.cloned(), "task", span)
+        let ty = self.close_over(ty, held, expected.cloned(), "task", span);
+        if wrap_once { self.wrap_once(ty) } else { ty }
     }
 
     /// `try body with | E p -> handler …`. An error leaves the row only when

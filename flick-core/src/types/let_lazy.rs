@@ -23,13 +23,18 @@ impl Checker<'_> {
         let ty = match parts.body {
             Some(body) => {
                 let task = self.deferred(decl, body, None);
-                match self.eff_parts(&task) {
+                let (task_inner, wrapped_once) = match self.once_parts(&task) {
+                    Some(inner) => (inner, true),
+                    None => (task, false),
+                };
+                match self.eff_parts(&task_inner) {
                     Some((services, errors, result)) => {
                         if let Some(header) = parts.header {
                             let written = self.annotation(header);
                             self.expect(&result, &written, self.span(header));
                         }
-                        lazy(services, errors, result)
+                        let ty = lazy(services, errors, result);
+                        if wrapped_once { self.wrap_once(ty) } else { ty }
                     }
                     None => Type::Error,
                 }
@@ -88,8 +93,9 @@ impl Checker<'_> {
         }
         self.typing.lazy_sets.insert(node.range());
         let ty = self.cx.locals[index].ty.clone();
+        let inner = self.once_parts(&ty).unwrap_or(ty);
         Some(
-            self.lazy_parts(&ty)
+            self.lazy_parts(&inner)
                 .map_or(Type::Error, |(_, _, result)| result),
         )
     }

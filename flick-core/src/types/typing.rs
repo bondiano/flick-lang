@@ -69,6 +69,10 @@ pub struct Typing {
     /// Fresh region bound by a block and abstract region supplied by a helper.
     pub storage_blocks: HashMap<Range, String>,
     pub storage_helpers: HashMap<Range, String>,
+    /// Bounded callback borrows `borrow_owned` / `borrow_read`, keyed by 2-arg call range.
+    pub storage_borrows: HashMap<Range, String>,
+    /// Fresh skolem region names assigned to rank-2 callback borrows.
+    pub borrow_regions: HashMap<u32, String>,
     /// The public runtime values captured by each `pack M as Sig`.
     pub packs: HashMap<Range, Vec<(String, String, String)>>,
     /// The binder of each name of the user's code that is a local, where an

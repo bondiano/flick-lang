@@ -365,8 +365,12 @@ fn slot_type(ty: &TypeRef) -> (StorageFieldMode, &TypeRef) {
 }
 
 /// Capabilities used by both official code generators with a plain private object.
-pub const PRIVATE_STORAGE_CAPABILITIES: [&str; 3] =
-    ["storage.local", "storage.confined", "storage.exclusive"];
+pub const PRIVATE_STORAGE_CAPABILITIES: [&str; 4] = [
+    "storage.local",
+    "storage.confined",
+    "storage.exclusive",
+    "storage.borrow",
+];
 pub const STORAGE_CAPABILITY_VERSION: &str = "0.1.0";
 
 impl crate::Module {

@@ -248,6 +248,9 @@ lang_items! {
     AssertAt = "assert_at",
     ;
     OwnedStorage = "owned_storage",
+    BorrowOwned = "borrow_owned",
+    BorrowRead = "borrow_read",
+    Queue = "queue",
     Dup = "dup",
     Discard = "discard",
     Once = "once",

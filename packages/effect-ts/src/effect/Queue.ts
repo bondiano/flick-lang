@@ -1,7 +1,7 @@
 // Effect's `Queue` for the bindings of the standard library, and the
 // adapters where a Flick value differs from what Effect takes: the end of a
 // queue (`Cause.Done`) reaches Flick as `None`, never as an error.
-import { type Cause, Effect, Option, Queue } from "effect";
+import { type Cause, Effect, Option, Queue, Result } from "effect";
 
 import type { Failure } from "../cause.ts";
 import type { Data } from "../data.ts";
@@ -51,3 +51,8 @@ export const flickTakeBetween =
     orDone(Queue.takeBetween(self, min, max));
 
 export const flickPeek = <A, E>(self: FlickQueue<A, E>): Effect.Effect<Option.Option<A>, E> => orDone(Queue.peek(self));
+
+export const flickOfferOwned =
+  <A>(message: A) =>
+  <E>(self: FlickQueue<A, E>): Effect.Effect<Result.Result<void, A>> =>
+    Effect.map(Queue.offer(self, message), (accepted) => (accepted ? Result.succeed(undefined) : Result.fail(message)));

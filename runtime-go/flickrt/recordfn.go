@@ -19,6 +19,12 @@ func RecordLabels(_, r Value) Value {
 // string: the binding itself is JS's `undefined`.
 var RecordLabel Value = Unit
 
+// BorrowOwned loans an exclusive storage handle to a synchronous callback.
+func BorrowOwned(fb *Fiber, owner, cb Value) Value { return Run(fb, Apply(fb, cb, owner)) }
+
+// BorrowRead loans an exclusive storage handle to a pure read-only callback.
+func BorrowRead(owner, cb Value) Value { return Apply(nil, cb, owner) }
+
 // RecordGet is the field `label` of `r`; the dictionary is erased.
 func RecordGet(_, label, r Value) Value { return AsRecord(r).Get(label.(string)) }
 

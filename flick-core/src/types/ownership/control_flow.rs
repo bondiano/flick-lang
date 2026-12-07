@@ -1,9 +1,11 @@
 //! Branch joins, loops, closures, partial application, `let ... else`, and
 //! delimited continuation (`try`/`resume`/`abort`) ownership flow.
 
+use std::mem;
+
 use super::{
-    ClosureFrame, DiscardReason, LoopOwnershipFrame, MoveState, OwnershipCheck, OwnershipSnapshot,
-    ResumeFrame, ResumeViolation, TryFrame,
+    ClosureFrame, DiscardReason, LoopOwnershipFrame, MoveErrorReason, MoveState, OwnershipCheck,
+    OwnershipSnapshot, ResumeFrame, ResumeViolation, TryFrame,
 };
 use crate::iface::{Entity, Namespace};
 use crate::source::Span;
@@ -67,7 +69,7 @@ impl Checker<'_> {
             let mut all_moved = true;
             for b in &continuing {
                 match b.states.get(i).copied().unwrap_or(MoveState::Live) {
-                    MoveState::Live => {
+                    MoveState::Live | MoveState::Borrowed { .. } => {
                         any_live = true;
                         all_moved = false;
                     }
@@ -171,7 +173,7 @@ impl Checker<'_> {
                 }
             }
             if !still_live_at_backedge {
-                self.record_use_after_move(*idx, *move_span, *move_span, true);
+                self.record_use_after_move(*idx, *move_span, *move_span, MoveErrorReason::Loop);
             }
         }
         // Compute post-loop ownership state.
@@ -205,6 +207,7 @@ impl Checker<'_> {
         for state in &mut self.cx.ownership.states[..outer_mark] {
             *state = MoveState::Live;
         }
+        let sync_borrow = mem::take(&mut self.cx.ownership.in_borrow_callback);
         self.cx.ownership.closures.push(ClosureFrame {
             outer_mark,
             saved_outer,
@@ -212,6 +215,7 @@ impl Checker<'_> {
             captured: Vec::new(),
             expected_once,
             has_expected_reusable,
+            sync_borrow,
         });
     }
 

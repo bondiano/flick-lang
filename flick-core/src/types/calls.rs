@@ -244,6 +244,7 @@ impl Checker<'_> {
         ty
     }
 
+    #[allow(clippy::too_many_lines)]
     fn apply_each(
         &mut self,
         head: &Node,
@@ -259,6 +260,7 @@ impl Checker<'_> {
         // first, as `let r = user` would give it
         let mut first = self.apply_written_first(head, args);
         let mut ty = self.infer(head);
+        let borrow = self.begin_borrow_call(head, args);
         let layer_run_ro = self.layer_run_outputs(head, &ty);
         let mut unknown = Vec::new();
         let mut params = Vec::new();
@@ -295,6 +297,13 @@ impl Checker<'_> {
                     );
                     let entered_layer_run =
                         self.begin_layer_run_arg(head, arg, provides_ro.as_ref(), span);
+                    if let Some(ref b) = borrow {
+                        if i == 0 {
+                            self.before_borrow_receiver(b);
+                        } else if i == 1 {
+                            self.before_borrow_callback(b);
+                        }
+                    }
                     let argument = match checked {
                         Some(argument) => argument,
                         None if watched.is_none() && self.late_accessor(arg, &param) => {
@@ -310,6 +319,13 @@ impl Checker<'_> {
                             (watched.is_some(), &marked),
                         ),
                     };
+                    if let Some(ref b) = borrow {
+                        if i == 0 {
+                            self.after_borrow_receiver(b, arg);
+                        } else if i == 1 {
+                            self.after_borrow_callback(b);
+                        }
+                    }
                     if entered_layer_run {
                         self.cx.regions.immediate_provide = None;
                     }
@@ -443,60 +459,6 @@ impl Checker<'_> {
                 .qualified_module(parts[0])
                 .is_some_and(|(m, _)| m == item.module)
     }
-
-    pub fn prefix(&mut self, node: &Node, children: &[&Node]) -> Type {
-        let Some(op) = node.child_tokens().next() else {
-            return Type::Error;
-        };
-        if op.kind == K::EchoKw {
-            return self.echo(node, op, children.first().copied());
-        }
-        // a bare `not` is the function `Bool -> Bool`
-        if op.kind == K::NotKw && children.is_empty() {
-            let bool_ = Type::lang(Lang::Bool);
-            return Type::pure_fun(bool_.clone(), bool_);
-        }
-        let Some(operand) = children.first() else {
-            return Type::Error;
-        };
-        match op.kind {
-            K::NotKw => {
-                let bool_ = Type::lang(Lang::Bool);
-                self.check(operand, &bool_);
-                bool_
-            }
-            K::IgnoreKw => {
-                let ty = self.infer(operand);
-                self.want_discard(&ty, self.span(operand));
-                self.note_type(self.token_span(op), &ty);
-                Type::lang(Lang::Unit)
-            }
-            K::AwaitKw => {
-                let awaiting = mem::replace(&mut self.cx.awaiting, operand.kind == K::NameExpr);
-                let ty = self.infer(operand);
-                self.cx.awaiting = awaiting;
-                self.note_type(self.token_span(op), &ty);
-                self.await_expression(node, operand, &ty)
-            }
-            _ => {
-                let ty = self.infer(operand);
-                // `-2147483648` is a literal of `Int`, though `2147483648` is not
-                let at = self.span(operand);
-                if operand.kind == K::Literal
-                    && let Some(literal) = self.literals.last_mut()
-                    && literal.span == at
-                {
-                    literal.value = literal.value.map(|v| -v);
-                }
-                self.cx.operators.push(Operator {
-                    ty: ty.clone(),
-                    span: self.span(node),
-                    op: "-",
-                    domain: Domain::Numeric,
-                    givens: self.classes.givens.clone(),
-                });
-                ty
-            }
-        }
-    }
 }
+
+include!("calls_prefix.rs");

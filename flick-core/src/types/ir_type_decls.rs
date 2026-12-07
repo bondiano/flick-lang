@@ -25,6 +25,7 @@ use crate::syntax::kind::SyntaxKind as K;
 
 impl Checker<'_> {
     /// Populates the IR type tables on `typing` once the module is fully solved.
+    #[allow(clippy::too_many_lines)]
     pub(super) fn finish_ir_types(
         &mut self,
         typing: &mut Typing,
@@ -43,6 +44,9 @@ impl Checker<'_> {
             .iter()
             .filter_map(|(id, at)| Some((*id, typing.storage_blocks.get(at)?.clone())))
             .collect();
+        lower
+            .storage_regions
+            .extend(typing.borrow_regions.iter().map(|(&id, n)| (id, n.clone())));
 
         for (at, ty) in pending_ir.iter().chain(&typing.pending_types) {
             if typing.ir_values.contains_key(at) {

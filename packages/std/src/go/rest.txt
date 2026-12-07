@@ -3,6 +3,8 @@
 
 [flick:rt]
 recordLabel RecordLabel
+borrowOwned *BorrowOwned
+borrowRead BorrowRead
 recordGet RecordGet
 recordExtend RecordExtend
 recordRemove RecordRemove

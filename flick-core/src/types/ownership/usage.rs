@@ -1,6 +1,6 @@
 //! Per-local usage, move, borrow, assignment, scope exit, and storage hooks.
 
-use super::{DiscardReason, LiveObligation, MoveState, OwnershipCheck};
+use super::{DiscardReason, LiveObligation, MoveErrorReason, MoveState, OwnershipCheck};
 use crate::diagnostics::codes;
 use crate::source::Span;
 use crate::syntax::cst::Node;
@@ -65,6 +65,7 @@ impl Checker<'_> {
                 MoveState::Moved(first) | MoveState::MaybeMoved(first) => {
                     frame.duplicate.get_or_insert((first, span));
                 }
+                MoveState::Borrowed { .. } => {}
             }
             // Using `resume` inside an inner loop or closure also duplicates it.
             if let Some(loop_frame) = self.cx.ownership.loops.last()
@@ -97,12 +98,27 @@ impl Checker<'_> {
                 .get(index)
                 .copied()
                 .unwrap_or(MoveState::Live);
-            if !closure.captured.iter().any(|(i, _)| *i == index) {
-                closure.captured.push((index, span));
+            let allowed_shared = self.cx.ownership.allowing_shared_borrow == Some(index)
+                && matches!(
+                    outer_state,
+                    MoveState::Borrowed {
+                        exclusive: false,
+                        ..
+                    }
+                );
+            match outer_state {
+                MoveState::Moved(first) | MoveState::MaybeMoved(first) => {
+                    self.record_use_after_move(index, first, span, MoveErrorReason::Moved);
+                    return;
+                }
+                MoveState::Borrowed { span: loan, .. } if !allowed_shared => {
+                    self.record_use_after_move(index, loan, span, MoveErrorReason::Borrowed);
+                    return;
+                }
+                _ => {}
             }
-            if let MoveState::Moved(first) | MoveState::MaybeMoved(first) = outer_state {
-                self.record_use_after_move(index, first, span, false);
-                return;
+            if !allowed_shared && !closure.captured.iter().any(|(i, _)| *i == index) {
+                closure.captured.push((index, span));
             }
         }
 
@@ -119,7 +135,13 @@ impl Checker<'_> {
                 self.cx.ownership.states[index] = MoveState::Moved(span);
             }
             MoveState::Moved(first) | MoveState::MaybeMoved(first) => {
-                self.record_use_after_move(index, first, span, false);
+                self.record_use_after_move(index, first, span, MoveErrorReason::Moved);
+            }
+            MoveState::Borrowed {
+                exclusive: false, ..
+            } if self.cx.ownership.allowing_shared_borrow == Some(index) => {}
+            MoveState::Borrowed { span: loan, .. } => {
+                self.record_use_after_move(index, loan, span, MoveErrorReason::Borrowed);
             }
         }
     }
@@ -129,7 +151,7 @@ impl Checker<'_> {
         index: usize,
         first_move: Span,
         second_use: Span,
-        in_loop: bool,
+        reason: MoveErrorReason,
     ) {
         let Some(local) = self.cx.locals.get(index) else {
             return;
@@ -147,7 +169,7 @@ impl Checker<'_> {
             bound_at,
             first_move,
             second_use,
-            in_loop,
+            reason,
             givens,
         });
     }
@@ -198,6 +220,10 @@ impl Checker<'_> {
     pub(in crate::types) fn ownership_assign_local(&mut self, index: usize, span: Span) {
         self.ownership_sync();
         if index >= self.cx.locals.len() {
+            return;
+        }
+        if let MoveState::Borrowed { span: loan, .. } = self.cx.ownership.states[index] {
+            self.record_use_after_move(index, loan, span, MoveErrorReason::Borrowed);
             return;
         }
         if self.cx.ownership.states[index] == MoveState::Live {
@@ -412,8 +438,10 @@ impl Checker<'_> {
         }
     }
 
-    /// Records live locals that cross a runtime effect call inside an active `try` body.
+    /// Records live locals that cross a runtime effect call inside an active `try` body,
+    /// and verifies no `errdefer`-guarded owner was already moved before a fallible effect.
     pub(in crate::types) fn ownership_record_effect(&mut self, op_span: Span) {
+        self.ownership_check_errdefer_effect(op_span);
         if self.cx.ownership.try_frames.is_empty() {
             return;
         }
@@ -452,7 +480,7 @@ impl Checker<'_> {
     }
 
     /// Emits `FLICK-T108` when a `Once` value is passed where a reusable
-    /// function is expected; returns `true` if handled.
+    /// function or computation is expected; returns `true` if handled.
     pub(in crate::types) fn report_once_as_reusable(
         &mut self,
         actual: &Type,
@@ -461,18 +489,23 @@ impl Checker<'_> {
     ) -> bool {
         if self.once_parts(actual).is_some()
             && self.once_parts(expected).is_none()
-            && matches!(
+            && (matches!(
                 self.whnf_captured(expected).0,
                 Type::Fun { .. } | Type::Forall { .. }
-            )
+            ) || self.eff_parts(expected).is_some()
+                || self.lazy_parts(expected).is_some())
         {
             let (a, e) = (self.show(actual), self.show(expected));
+            let (one_shot, reusable) =
+                if self.eff_parts(expected).is_some() || self.lazy_parts(expected).is_some() {
+                    ("one-shot computation", "reusable computation")
+                } else {
+                    ("one-shot closure", "reusable function")
+                };
             self.error(
                 codes::T108,
                 span,
-                format!(
-                    "one-shot closure `{a}` cannot be used where a reusable function `{e}` is expected"
-                ),
+                format!("{one_shot} `{a}` cannot be used where a {reusable} `{e}` is expected"),
             );
             true
         } else {

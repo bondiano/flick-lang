@@ -158,7 +158,7 @@ impl<'d> Gen<'_, 'd> {
             ExprKind::Generate { .. } | ExprKind::Each { .. } | ExprKind::Yield(_) => {
                 self.generated(e)
             }
-            ExprKind::Storage(storage) => self.storage(storage),
+            ExprKind::Storage(storage) => self.storage(e, storage),
             ExprKind::ReadOwnerEvidence => self.read_owner_evidence(),
             ExprKind::WithOwnerEvidence(owner, call) => self.with_owner_evidence(owner, call),
             ExprKind::Within(owner, call) => {

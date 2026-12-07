@@ -334,3 +334,146 @@ fn partial_applications_can_move_to_their_completing_use() {
     assert!(statements.is_empty());
     assert_eq!(result, function(apply(partial, local("second"))));
 }
+
+#[test]
+fn inline_declines_storage_borrow_bodies() {
+    let at = Span::new(FileId::new(0), 0, 0);
+    let borrow = expr(ExprKind::Storage(Box::new(flick_ir::StorageExpr {
+        op: flick_ir::StorageOp::Borrow {
+            region: "r0".into(),
+        },
+        operands: vec![local("x"), local("cb")],
+    })));
+    let item = flick_ir::Item {
+        kind: flick_ir::ItemKind::Value {
+            name: "with_borrow".into(),
+            type_params: vec![],
+            dicts: vec![],
+            dict_constraints: vec![],
+            ty: None,
+            body: expr(ExprKind::Lambda {
+                params: vec![
+                    flick_ir::Param {
+                        pat: Pat::Bind("x".into()),
+                        stage: Stage::Pure,
+                        ty: None,
+                        binder_types: vec![],
+                    },
+                    flick_ir::Param {
+                        pat: Pat::Bind("cb".into()),
+                        stage: Stage::Pure,
+                        ty: None,
+                        binder_types: vec![],
+                    },
+                ],
+                body: Box::new(borrow),
+            }),
+        },
+        span: at,
+    };
+    let candidates = super::inline::candidates("Test", &[item], &|_| false);
+    assert!(
+        !candidates.contains_key("with_borrow"),
+        "storage borrow wrappers must not be inlined across scopes"
+    );
+}
+
+#[test]
+fn lazy_hoist_preserves_storage_and_once_cells_inside_loops() {
+    let at = Span::new(FileId::new(0), 0, 0);
+    let lang_items = vec![
+        LangItem {
+            lang: "lazy_make".into(),
+            module: "Prelude".into(),
+            namespace: Namespace::Value,
+            name: "lazy_make".into(),
+        },
+        LangItem {
+            lang: "once".into(),
+            module: "Prelude".into(),
+            namespace: Namespace::Type,
+            name: "Once".into(),
+        },
+    ];
+    let known = Known::of(&lang_items);
+    let make_loop = |cell_ty: flick_ir::IrType| {
+        let mut cell = expr(ExprKind::App {
+            func: Box::new(expr(ExprKind::Global {
+                module: "Prelude".into(),
+                name: "lazy_make".into(),
+                type_args: vec![],
+            })),
+            arg: Box::new(expr(ExprKind::Task(Box::new(expr(ExprKind::Lit(
+                Lit::Int(1),
+            )))))),
+            stage: Stage::Pure,
+            arg_first: false,
+        });
+        cell.ty = Some(flick_ir::TypeRef::new(cell_ty));
+        expr(ExprKind::Lambda {
+            params: vec![flick_ir::Param {
+                pat: Pat::Lit(Lit::Unit),
+                stage: Stage::Runtime,
+                ty: None,
+                binder_types: vec![],
+            }],
+            body: Box::new(expr(ExprKind::Loop {
+                condition: Box::new(expr(ExprKind::Lit(Lit::Bool(true)))),
+                body: Box::new(Expr::new(
+                    ExprKind::Block(
+                        vec![Stmt::let_bind(Pat::Bind("c".into()), cell)],
+                        Box::new(local("c")),
+                    ),
+                    at,
+                )),
+            })),
+        })
+    };
+
+    let storage_ty = flick_ir::IrType::Named {
+        module: "Prelude".into(),
+        name: "Lazy".into(),
+        args: vec![flick_ir::TypeRef::new(flick_ir::IrType::Named {
+            module: "$storage".into(),
+            name: "Owned".into(),
+            args: vec![],
+        })],
+    };
+    let once_ty = flick_ir::IrType::Named {
+        module: "Prelude".into(),
+        name: "Once".into(),
+        args: vec![flick_ir::TypeRef::new(flick_ir::IrType::Named {
+            module: "Prelude".into(),
+            name: "Lazy".into(),
+            args: vec![],
+        })],
+    };
+    let plain_ty = flick_ir::IrType::Named {
+        module: "Prelude".into(),
+        name: "Lazy".into(),
+        args: vec![flick_ir::TypeRef::new(flick_ir::IrType::Named {
+            module: "Prelude".into(),
+            name: "Int".into(),
+            args: vec![],
+        })],
+    };
+
+    let mut fresh = 0;
+    let mut storage_loop = make_loop(storage_ty);
+    assert!(
+        !super::lazy::hoist(&mut storage_loop, &mut fresh, &known),
+        "storage-typed lazy cells must not hoist out of loops"
+    );
+
+    let mut once_loop = make_loop(once_ty);
+    assert!(
+        !super::lazy::hoist(&mut once_loop, &mut fresh, &known),
+        "Once-typed lazy cells must not hoist out of loops"
+    );
+
+    let mut plain_loop = make_loop(plain_ty);
+    assert!(
+        super::lazy::hoist(&mut plain_loop, &mut fresh, &known),
+        "plain pure loop-invariant lazy cells should still hoist"
+    );
+}

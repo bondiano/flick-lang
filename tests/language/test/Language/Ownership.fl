@@ -1,0 +1,239 @@
+// Ownership runtime contracts: typestate recovery, one-shot tasks and lazy cells,
+// defer/errdefer cleanup handoff, bounded synchronous borrows, owned channels,
+// and one-shot fibers.
+module Language.Ownership exposing (tests)
+
+type error Boom = Boom String
+
+linear type Ticket = Ticket Int
+
+close_ticket : Ticket -> Int
+let close_ticket t =
+  match t with
+  | Ticket n -> n
+
+drain_tickets : List Ticket -> Int
+let rec drain_tickets items =
+  match items with
+  | [] -> 0
+  | [t, ...rest] -> close_ticket t + drain_tickets rest
+
+// --- Typestate with Uncertain recovery ---
+
+type Writing = Writing
+
+type Sealed = Sealed
+
+type Uncertain = Uncertain
+
+linear type Upload p = Upload Int
+
+type PublishResult = Published Int | Rejected (Upload Sealed) | Unknown (Upload Uncertain)
+
+open_upload : Int -> Upload Writing
+let open_upload = Upload
+
+write_chunk : Int -> Upload Writing -> Upload Writing
+let write_chunk delta u =
+  match u with
+  | Upload n -> Upload (n + delta)
+
+seal_upload : Upload Writing -> Upload Sealed
+let seal_upload u =
+  match u with
+  | Upload n -> Upload n
+
+publish_upload : Int -> Upload Sealed -> PublishResult
+let publish_upload mode u =
+  match u with
+  | Upload n ->
+    if mode == 0 then Published n else if mode == 1 then Rejected (Upload n) else Unknown (Upload n)
+
+reconcile_upload : Upload Uncertain -> Int
+let reconcile_upload u =
+  match u with
+  | Upload n -> n + 1000
+
+// --- Bounded synchronous borrows ---
+
+type alias Counter = { id : Int; mut count : Int }
+
+make_counter : Int -> Int ->{} Owned Counter
+let make_counter id count = { id = id; count = count }
+
+bump_local : forall (s : Region). Local s Counter ->{mut s} Int
+let bump_local loc =
+  loc.count = loc.count + 1
+  loc.count
+
+read_id_local : forall (s : Region). Local s Counter -> Int
+let read_id_local loc = loc.id
+
+read_count_local : forall (s : Region). Local s Counter ->{mut s} Int
+let read_count_local loc = loc.count
+
+tests : List Test.Test
+let tests = [
+  Test.test "typestate phases and uncertain recovery" (fun () ->
+    let u0 = open_upload 10
+    let u1 = write_chunk 5 u0
+    let sealed = seal_upload u1
+    let ok =
+      match publish_upload 0 sealed with
+      | Published n -> n
+      | Rejected s ->
+        match s with
+        | Upload k -> k
+      | Unknown u -> reconcile_upload u
+    let recovered =
+      match publish_upload 2 (seal_upload (write_chunk 7 (open_upload 20))) with
+      | Published n -> n
+      | Rejected s ->
+        match s with
+        | Upload k -> k
+      | Unknown u -> reconcile_upload u
+    Test.equal (15, 1027) (ok, recovered)
+  ),
+  Test.effect_test
+    "replayable and one-shot tasks"
+    (task {
+      let mint : Eff none none Ticket = task { Ticket 9 }
+      let a = close_ticket (await mint)
+      let b = close_ticket (await mint)
+      let t = Ticket 40
+      let once_job = task { close_ticket t + 2 }
+      let c = await once_job
+      Test.check (Test.equal (9, 9, 42) (a, b, c))
+    }),
+  Test.effect_test
+    "linear lazy, once lazy capture, and let lazy mut reset"
+    (task {
+      let cell = lazy { Ticket 11 }
+      let v1 = close_ticket (await cell)
+      let t = Ticket 22
+      let captured = lazy { close_ticket t + 1 }
+      let v2 = await captured
+      let lazy mut slot = Ticket 30
+      let v3 = close_ticket (await slot)
+      slot = Ticket 35
+      let v4 = close_ticket (await slot)
+      Test.check (Test.equal (11, 23, 30, 35) (v1, v2, v3, v4))
+    }),
+  Test.effect_test
+    "lazy owned storage in loop is not aliased across iterations"
+    (task {
+      let mut i = 0
+      let mut total = 0
+      while i < 3 do {
+        let cell = lazy { make_counter 1 0 }
+        let c = await cell
+        let n = borrow_owned c bump_local
+        ignore c
+        total = total + n
+        i = i + 1
+      }
+      Test.check (Test.equal 3 total)
+    }),
+  Test.effect_test
+    "defer and errdefer cleanup handoff"
+    (task {
+      let log = Ref.make ([] : List String)
+      let note msg = Ref.set log (Ref.get log ++ [msg])
+      let normal = scope {
+        let t1 = Ticket 7
+        defer {
+          let n = close_ticket t1
+          note ("defer:" ++ show n)
+        }
+        let t2 = Ticket 8
+        errdefer {
+          let n = close_ticket t2
+          note ("errdefer:" ++ show n)
+        }
+        close_ticket t2
+      }
+      let failed =
+        try
+          scope {
+            let t3 = Ticket 9
+            errdefer {
+              let n = close_ticket t3
+              note ("errdefer:" ++ show n)
+            }
+            let _ : Int = Fail.fail (Boom "stop")
+            show (close_ticket t3)
+          }
+        with
+        | Boom msg -> msg
+      Test.check (Test.equal (8, "stop", ["defer:7", "errdefer:9"]) (normal, failed, Ref.get log))
+    }),
+  Test.effect_test
+    "bounded borrow_owned and borrow_read"
+    (task {
+      let c1 = make_counter 10 0
+      let c2 = make_counter 20 5
+      let t = Ticket 3
+      let a =
+        borrow_owned c1 (fun loc ->
+          loc.count = loc.count + 2
+          bump_local loc
+        )
+      let b = borrow_owned c1 bump_local
+      let c =
+        borrow_owned c1 (fun l1 ->
+          let id2 = borrow_read c2 .id
+          let nested = borrow_read c2 (fun a2 -> borrow_read c2 (a2.id + _.id))
+          l1.count = l1.count + id2 + nested + close_ticket t
+          l1.count
+        )
+      let id1 = borrow_read c1 read_id_local
+      let final_count = borrow_owned c1 read_count_local
+      ignore c1
+      ignore c2
+      Test.check (Test.equal (3, 4, 67, 10, 67) (a, b, c, id1, final_count))
+    }),
+  Test.effect_test
+    "queue offer_owned, take, closed rejection, and close_drain"
+    (task {
+      let q : Queue.Queue none Ticket = Queue.unbounded ()
+      let r1 =
+        match Queue.offer_owned (Ticket 10) q with
+        | Ok () -> 0
+        | Err returned -> close_ticket returned
+      let r2 =
+        match Queue.offer_owned (Ticket 20) q with
+        | Ok () -> 0
+        | Err returned -> close_ticket returned
+      let r3 =
+        match Queue.offer_owned (Ticket 30) q with
+        | Ok () -> 0
+        | Err returned -> close_ticket returned
+      let first =
+        match Queue.take q with
+        | Some t -> close_ticket t
+        | None -> -1
+      let drained = drain_tickets (Queue.close_drain q)
+      let rejected =
+        match Queue.offer_owned (Ticket 99) q with
+        | Ok () -> -1
+        | Err returned -> close_ticket returned
+      Test.check (Test.equal (0, 0, 0, 10, 50, 99) (r1, r2, r3, first, drained, rejected))
+    }),
+  Test.effect_test
+    "fiber spawn_once transfers linear ticket and joins once"
+    (task {
+      let t = Ticket 123
+      let result = scope s {
+        let f =
+          Fiber.spawn_once
+            s
+            (fun _ -> ())
+            (task {
+              let n = close_ticket t
+              Ticket (n + 7)
+            })
+        close_ticket (Fiber.join f)
+      }
+      Test.check (Test.equal 130 result)
+    }),
+]

@@ -17,7 +17,7 @@ use crate::iface::{Entity, Namespace};
 use crate::source::Span;
 use crate::types::Checker;
 use crate::types::elem::Elem;
-use crate::types::env::{Form, ModuleRequirement};
+use crate::types::env::Form;
 use crate::types::gadt::scheme::built;
 use crate::types::kinds::Kind;
 use crate::types::lang::{self, Lang};
@@ -26,6 +26,8 @@ use crate::types::ty::{Binder, Ownership, Row, Type};
 use crate::types::type_let::waits;
 
 const MAX_DEPTH: usize = 512;
+
+pub(in crate::types) use generalize::apply_class_param_ownership;
 
 pub(in crate::types) fn normalize_param_ownership(items: Vec<Ownership>) -> Vec<Ownership> {
     if items.iter().all(Ownership::is_unrestricted) {
@@ -112,7 +114,7 @@ impl Checker<'_> {
         self.check_ownership(ty, givens, class, &mut seen, 0)
     }
 
-    fn solved_ownership(&self, ty: &Type, class: Lang) -> Outcome {
+    pub(super) fn solved_ownership(&self, ty: &Type, class: Lang) -> Outcome {
         let constraint = Type::app(Type::lang(class), ty.clone());
         Outcome::Solved(Dict::Primitive {
             constraint: self.show_exact(&constraint),
@@ -164,11 +166,33 @@ impl Checker<'_> {
         }
         match &resolved {
             Type::Fun { .. }
-            | Type::Forall { .. }
             | Type::Symbol(_)
             | Type::Index(_)
             | Type::Union(..)
             | Type::Without { .. } => self.solved_ownership(&resolved, class),
+            Type::Forall {
+                vars,
+                constraints,
+                body,
+            } => {
+                let mut local_givens = givens.to_vec();
+                for c in constraints {
+                    let shown = self.show_exact(c);
+                    local_givens.push((c.clone(), Dict::Given(shown)));
+                }
+                for v in vars {
+                    if kind_supports_ownership(&v.kind) {
+                        let c = Type::app(Type::lang(class), Type::Var(v.name.clone()));
+                        let shown = self.show_exact(&c);
+                        local_givens.push((c, Dict::Given(shown)));
+                    }
+                }
+                match self.check_ownership(body, &local_givens, class, seen, depth + 1) {
+                    Outcome::Solved(_) => self.solved_ownership(&resolved, class),
+                    Outcome::Missing(_, note) => Outcome::Missing(needed, note),
+                    other => other,
+                }
+            }
             Type::Row(row) | Type::Record(row) => {
                 self.check_row_ownership(row, givens, class, seen, depth + 1, &resolved)
             }
@@ -304,6 +328,9 @@ impl Checker<'_> {
             ] = args[..]
         {
             return self.check_packed_module_ownership((cm, cn), ty, givens, class, seen, depth);
+        }
+        if lang::is(Lang::Eff, module, name) || lang::is(Lang::Queue, module, name) {
+            return self.solved_ownership(ty, class);
         }
         let Some(def) = self.env.type_def(module, name).cloned() else {
             return self.solved_ownership(ty, class);
@@ -452,37 +479,6 @@ impl Checker<'_> {
             let fields = self.params_of(&body.substitute(&subst));
             for field in &fields {
                 match self.check_ownership(field, &local_givens, class, seen, depth + 1) {
-                    Outcome::Solved(_) => {}
-                    Outcome::Stuck => stuck = true,
-                    other => return other,
-                }
-            }
-        }
-        if stuck {
-            Outcome::Stuck
-        } else {
-            self.solved_ownership(ty, class)
-        }
-    }
-
-    fn check_packed_module_ownership(
-        &mut self,
-        (module, contract): (&str, &str),
-        ty: &Type,
-        givens: &Givens,
-        class: Lang,
-        seen: &mut Vec<(String, String)>,
-        depth: usize,
-    ) -> Outcome {
-        let Some(Form::ModuleContract { requirements }) =
-            self.env.type_def(module, contract).map(|d| d.form.clone())
-        else {
-            return self.solved_ownership(ty, class);
-        };
-        let mut stuck = false;
-        for req in &requirements {
-            if let ModuleRequirement::Value { ty: val_ty, .. } = req {
-                match self.check_ownership(val_ty, givens, class, seen, depth + 1) {
                     Outcome::Solved(_) => {}
                     Outcome::Stuck => stuck = true,
                     other => return other,

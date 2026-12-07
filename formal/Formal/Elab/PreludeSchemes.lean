@@ -139,7 +139,7 @@ def empty (monoid : Nat) : Scheme :=
   ⟨1, [⟨monoid, [.var 0]⟩],
     .var 0, .cnil, []⟩
 
-/-- `Prelude.await : forall t r e a. Awaitable t r e a => t ->{r; e} a` -/
+/-- `Prelude.await : forall (linear t) r e (linear a). Awaitable t r e a => t ->{r; e} a` -/
 def await (awaitable : Nat) : Scheme :=
   ⟨4, [⟨awaitable, [.var 0, .var 1, .var 2, .var 3]⟩],
     .arr (.R (.var 1) (.var 2)) (.var 0) (.var 3) .cnil, .cnil, []⟩
@@ -169,35 +169,45 @@ def from_result (result errors : Nat) : Scheme :=
   ⟨2, [],
     .arr (.R .cnil (.var 0)) (.app (.app (.con result) (.app (.con errors) (.var 0))) (.var 1)) (.var 1) .cnil, .cnil, []⟩
 
-/-- `Prelude.await_eff : forall r e a c. (Eff r e a)^c ->{r; e} a` -/
+/-- `Prelude.await_eff : forall r e c (linear a). (Eff r e a)^c ->{r; e} a` -/
 def await_eff (eff : Nat) : Scheme :=
   ⟨4, [],
-    .arr (.R (.run (.cun (.var 3) .cnil) (.var 0)) (.var 1)) (.app (.app (.con eff) (.var 3)) (.var 2)) (.var 2) .cnil, .cnil, []⟩
+    .arr (.R (.run (.cun (.var 2) .cnil) (.var 0)) (.var 1)) (.app (.app (.con eff) (.var 2)) (.var 3)) (.var 3) .cnil, .cnil, []⟩
 
-/-- `Prelude.lazy_make : forall r e a c. NoControl r => (Eff r e a)^c ->{} Lazy r e a` -/
+/-- `Prelude.lazy_make : forall r e c (linear a). NoControl r => (Eff r e a)^c ->{} Lazy r e a` -/
 def lazy_make (nocontrol eff lazy : Nat) : Scheme :=
   ⟨4, [⟨nocontrol, [.var 0]⟩],
-    .arr (.R (.run (.cun (.var 3) .cnil) .cnil) .cnil) (.app (.app (.con eff) (.var 3)) (.var 2)) (.app (.app (.app (.con lazy) (.var 0)) (.var 1)) (.var 2)) .cnil, .cnil, []⟩
+    .arr (.R (.run (.cun (.var 2) .cnil) .cnil) .cnil) (.app (.app (.con eff) (.var 2)) (.var 3)) (.app (.app (.app (.con lazy) (.var 0)) (.var 1)) (.var 3)) .cnil, .cnil, []⟩
 
-/-- `Prelude.lazy_make_local : forall r e a c. NoControl r => (Eff r e a)^c ->{} Lazy r e a` -/
+/-- `Prelude.lazy_make_local : forall r e c (linear a). NoControl r => (Eff r e a)^c ->{} Lazy r e a` -/
 def lazy_make_local (nocontrol eff lazy : Nat) : Scheme :=
   ⟨4, [⟨nocontrol, [.var 0]⟩],
-    .arr (.R (.run (.cun (.var 3) .cnil) .cnil) .cnil) (.app (.app (.con eff) (.var 3)) (.var 2)) (.app (.app (.app (.con lazy) (.var 0)) (.var 1)) (.var 2)) .cnil, .cnil, []⟩
+    .arr (.R (.run (.cun (.var 2) .cnil) .cnil) .cnil) (.app (.app (.con eff) (.var 2)) (.var 3)) (.app (.app (.app (.con lazy) (.var 0)) (.var 1)) (.var 3)) .cnil, .cnil, []⟩
 
-/-- `Prelude.lazy_force : forall r e a. Lazy r e a ->{r; e} a` -/
+/-- `Prelude.lazy_force : forall r e (linear a). Lazy r e a ->{r; e} a` -/
 def lazy_force (lazy : Nat) : Scheme :=
   ⟨3, [],
     .arr (.R (.var 0) (.var 1)) (.app (.app (.app (.con lazy) (.var 0)) (.var 1)) (.var 2)) (.var 2) .cnil, .cnil, []⟩
 
-/-- `Prelude.lazy_read : forall r e a. Lazy r e a ->{r; e} a` -/
+/-- `Prelude.lazy_read : forall r e (linear a). Lazy r e a ->{r; e} a` -/
 def lazy_read (lazy : Nat) : Scheme :=
   ⟨3, [],
     .arr (.R (.var 0) (.var 1)) (.app (.app (.app (.con lazy) (.var 0)) (.var 1)) (.var 2)) (.var 2) .cnil, .cnil, []⟩
 
-/-- `Prelude.lazy_done : forall a r e. a ->{} Lazy r e a` -/
+/-- `Prelude.lazy_done : forall r e (linear a). a ->{} Lazy r e a` -/
 def lazy_done (lazy : Nat) : Scheme :=
   ⟨3, [],
-    .arr (.R .cnil .cnil) (.var 0) (.app (.app (.app (.con lazy) (.var 1)) (.var 2)) (.var 0)) .cnil, .cnil, []⟩
+    .arr (.R .cnil .cnil) (.var 2) (.app (.app (.app (.con lazy) (.var 0)) (.var 1)) (.var 2)) .cnil, .cnil, []⟩
+
+/-- `Prelude.borrow_owned : forall (linear r) (linear a). Owned r -> Once (forall s. Local s r ->{mut s} a) ->{} a` -/
+def borrow_owned (owned once state «local» : Nat) : Scheme :=
+  ⟨2, [],
+    .arr .P (.app (.con owned) (.var 0)) (.arr (.R .cnil .cnil) (.app (.con once) (.all 1 (.arr (.R (.run (.cun (.var 0) .cnil) (.rnm state (.app (.con state) (.var 0)))) .cnil) (.app (.app (.con «local») (.var 0)) (.var 1)) (.var 2) .cnil))) (.var 1) .cnil) .cnil, .cnil, []⟩
+
+/-- `Prelude.borrow_read : forall (linear r) (linear a). Owned r -> Once (forall s. Local s r -> a) -> a` -/
+def borrow_read (owned once «local» : Nat) : Scheme :=
+  ⟨2, [],
+    .arr .P (.app (.con owned) (.var 0)) (.arr .P (.app (.con once) (.all 1 (.arr .P (.app (.app (.con «local») (.var 0)) (.var 1)) (.var 2) .cnil))) (.var 1) .cnil) .cnil, .cnil, []⟩
 
 /-- `Prelude.parallel : forall r e a c b. Detached r => (Eff r e a)^c -> (Eff r e b)^c ->{r; e} (a, b)` -/
 def parallel (detached eff tup : Nat) : Scheme :=
