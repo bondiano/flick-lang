@@ -509,6 +509,21 @@ a lazy `Seq.map`, an `Eff` and `Result.map`, which passes its error on, keep
 their source and give `^(c + d)`. `pure : forall c a. a^c -> (f a)^c` preserves its
 input bound. See the [user-defined transformer instances](../../contributing/implementation-decisions/#instances-of-user-types).
 
+Higher-kinded class parameters (`f : Type -> Type`) and waiting `type let`
+heads follow the same rule:
+
+- A bare `f a` in a class method signature receives no elided hidden row; when
+  `f` is instantiated with a type that stores closures or effects, bare `f a`
+  means `(f a)^{}` and rejects scoped captures (`FLICK-G001`). Write `(f a)^c`
+  when a method accepts hidden captures (as `Functor`, `Applicative` and `Monad`
+  do).
+- A waiting `type let` application such as `(Choose b a)^c` or
+  `Hold b (File s)` keeps its explicit capture qualifier and any regions
+  carried in its arguments until it reduces; it never drops a qualifier to
+  `^{}` before reduction, and an opaque ADT whose constructor fields contain
+  a waiting `type let` or higher-kinded application preserves hidden storage
+  across module interfaces.
+
 ## Data variance
 
 The checker infers the variance of every parameter of a data type (from its

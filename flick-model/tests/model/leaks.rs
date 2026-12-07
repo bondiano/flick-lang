@@ -5,6 +5,7 @@
 //! body of a signature flick-core accepted with a body that leaks nothing,
 //! written here as the model's term.
 
+use std::path::Path as FsPath;
 use std::rc::Rc;
 
 use flick_model::check::Checker;
@@ -109,4 +110,70 @@ fn the_model_refuses_widening_a_named_row() {
     let error = widened.expect_err("the model widens `K {}` to `K c`");
     // the row is compared by `≡`, as flick-core's `FLICK-T008`
     assert_eq!(error.rule, "≡", "{error}");
+}
+
+/// Higher-kinded class substitution and waiting `type let` heads (#449): the
+/// model accepts the safe pass fixture and rejects dropping a capture row or
+/// region across a waiting `type let` head.
+#[test]
+fn the_model_enforces_hkt_and_computed_head_hidden_rows() {
+    let pass_path = FsPath::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../tests/check/pass/regions/hkt_hidden_rows.fl");
+    let modules = run::compile(&pass_path).expect("flick-core accepts hkt_hidden_rows.fl");
+    let errors = run::check(&modules, &run::program(&modules));
+    assert!(errors.is_empty(), "{errors:#?}");
+
+    let computed_source = r#"module App.ComputedLeaks exposing (..)
+import File exposing (File, Path, FileSystem, OpenError, ReadError)
+type Thunk a = Thunk (Unit ->{Async, FileSystem; ReadError} a)
+type Identity a = Identity a
+kind Truth = Yes | No
+type Verdict (b : Truth) = Verdict
+type Choose : Truth -> Type -> Type
+type let Choose b a = if b then Thunk a else Identity a
+yes : Verdict Yes
+let yes = Verdict
+id_choose : Verdict b -> (Choose b a)^c -> (Choose b a)^c
+let id_choose _ x = x
+drop_cap : Verdict b -> (Choose b a)^c ->{} (Choose b a)^{}
+foreign effect drop_cap from "./stub.js" "dropCap"
+  retention call
+leaked_choose : Path ->{Async, FileSystem; OpenError, ReadError} Choose Yes String
+let leaked_choose _ = Thunk (fun () -> "")
+"#;
+    let mods = run::compile_source(computed_source).expect("flick-core accepts signatures");
+    let d = run::decls(&mods);
+    let drop_body = Term::lam("_", Term::lam("x", v("x")));
+    let drop_err = Checker::new(&d)
+        .check_top(
+            &drop_body,
+            &d.values[&Path::new("App.ComputedLeaks", "drop_cap")],
+        )
+        .expect_err("the model must reject drop_cap");
+    assert_eq!(drop_err.rule, "≤-Cap", "drop_cap: {drop_err}");
+
+    let thunk_con = Con {
+        ty: Path::new("App.ComputedLeaks", "Thunk"),
+        name: "Thunk".into(),
+        arity: 1,
+        dicts: 0,
+    };
+    let read_file = Term::Apply(
+        Head::Con(Rc::new(thunk_con)),
+        Rc::from([Term::lam(
+            "_u",
+            Term::app(global("File", "read_all"), v("file")),
+        )]),
+    );
+    let escaped = in_scope(Term::apps(
+        global("App.ComputedLeaks", "id_choose"),
+        [global("App.ComputedLeaks", "yes"), read_file],
+    ));
+    let escape_err = Checker::new(&d)
+        .check_top(
+            &escaped,
+            &d.values[&Path::new("App.ComputedLeaks", "leaked_choose")],
+        )
+        .expect_err("the model must reject escaping Choose Yes String");
+    assert_eq!(escape_err.rule, "≤-Cap", "leaked_choose: {escape_err}");
 }

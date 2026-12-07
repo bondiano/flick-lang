@@ -302,26 +302,23 @@ impl Checker<'_> {
         let mut cur = self.bound_head(t);
         for _ in 0..64 {
             match cur {
-                Type::Bounded { ty, .. }
-                | Type::Captured {
-                    ty, value: true, ..
-                } => cur = self.bound_head(&ty),
+                Type::Bounded { ty, .. } => cur = self.bound_head(&ty),
                 Type::Captured {
                     ty,
                     captures,
-                    value: false,
+                    value,
                     elided,
                 } => {
+                    let keeps = (!value && (self.is_callable(&ty) || self.stores_hidden(&ty)))
+                        || self.has_computed_head(&ty);
                     let norm = self.store.normalize(&self.expanded(&captures));
-                    if (norm.entries.is_empty() && norm.tails.is_empty())
-                        || (!self.is_callable(&ty) && !self.stores_hidden(&ty))
-                    {
+                    if (norm.entries.is_empty() && norm.tails.is_empty()) || !keeps {
                         cur = self.bound_head(&ty);
                     } else {
                         return Type::Captured {
                             ty,
                             captures: Box::new(norm.into_type()),
-                            value: false,
+                            value,
                             elided,
                         };
                     }

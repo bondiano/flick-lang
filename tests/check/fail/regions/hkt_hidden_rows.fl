@@ -1,0 +1,100 @@
+// Higher-kinded class substitution and waiting `type let` heads do not drop
+// explicit capture qualifiers, hidden storage rows, or regions carried in
+// type-level arguments.
+module App.HktHiddenRowsFail exposing (..)
+
+type File (s : Region)
+
+service Fs =
+  open : forall s. Unit ->{Scope s} File s
+  read : forall s. File s ->{} String
+
+type Thunk a = Thunk (Unit ->{Fs} a)
+
+type Identity a = Identity a
+
+kind Truth = Yes | No
+
+type Verdict (b : Truth) = Verdict
+
+type Choose : Truth -> Type -> Type
+type let Choose b a = if b then Thunk a else Identity a
+
+type ChooseFn : Truth -> Type -> Type
+type let ChooseFn b a = if b then (Unit ->{Fs} a) else Identity a
+
+type Hold : Truth -> Type -> Type
+type let Hold b x = if b then x else Int
+
+type Wrap (b : Truth) a = Wrap (Choose b a)
+
+yes : Verdict Yes
+let yes = Verdict
+
+drop_cap : Verdict b -> (Choose b a)^c -> (Choose b a)^{}
+let drop_cap _ x = x
+
+drop_fn : Verdict b -> (ChooseFn b a)^c -> (ChooseFn b a)^{}
+let drop_fn _ x = x
+
+drop_hold : Verdict b -> Hold b (File s) -> (Hold b (File s))^{}
+let drop_hold _ x = x
+
+drop_wrap : Verdict b -> (Wrap b a)^c -> (Wrap b a)^{}
+let drop_wrap _ x = x
+
+escape_wrap : Unit ->{Fs} Wrap Yes String
+let escape_wrap () =
+  scope {
+    let f = Fs.open ()
+    Wrap (Thunk (fun () -> Fs.read f))
+  }
+
+class BareId (f : Type -> Type) =
+  bare_id : f a -> f a
+
+instance BareId Thunk =
+  let bare_id x = x
+
+bare_hkt_scoped : Unit ->{Fs} String
+let bare_hkt_scoped () =
+  scope {
+    let f = Fs.open ()
+    let Thunk g = bare_id (Thunk (fun () -> Fs.read f))
+    g ()
+  }
+
+class IdQ (f : Type -> Type) =
+  id_q : (f a)^c -> (f a)^c
+
+instance IdQ Thunk =
+  let id_q x = x
+
+escape_hkt_q : Unit ->{Fs} Thunk String
+let escape_hkt_q () =
+  scope {
+    let f = Fs.open ()
+    id_q (Thunk (fun () -> Fs.read f))
+  }
+
+class RunPick (b : Truth) =
+  run_pick : Verdict b -> (Choose b a)^c ->{Fs} a
+
+instance RunPick Yes =
+  let run_pick _ (Thunk g) = g ()
+
+escape_run_pick : Unit ->{Fs} (Unit ->{Fs} String)
+let escape_run_pick () =
+  scope {
+    let f = Fs.open ()
+    let t = Thunk (fun () -> Fs.read f)
+    fun () -> run_pick yes t
+  }
+//~ FLICK-G001 @35:20-35:21 this value holds `c`, but the expected type `Choose b a` holds no captures
+//~ FLICK-G001 @38:19-38:20 this value holds `c`, but the expected type `ChooseFn b a` holds no captures
+//~ FLICK-G001 @41:21-41:22 this value holds `s`, but the expected type `Hold b (File s)` holds no captures
+//~ FLICK-G001 @44:21-44:22 this value holds `c`, but the expected type `Wrap b a` holds no captures
+//~ FLICK-G001 @50:5-50:39 this value holds region `s`, but the expected type `Wrap Yes String` holds no captures
+//~ FLICK-G001 @63:28-63:55 this value holds region `s`, but the expected type `Thunk String` holds no captures
+//~ FLICK-G001 @77:5-77:39 this value holds region `s`, but the expected type `Thunk String` holds no captures
+//~ FLICK-G002 @91:15-91:29 this uses region `s`, which the expected type `Unit ->{Fs} String` does not keep live: a function or a task uses a region only while the region is live

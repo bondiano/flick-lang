@@ -10,7 +10,7 @@ use crate::types::gadt::refine::Refined;
 use crate::types::gadt::scheme::{built, is_hidden_captures, is_indexed};
 use crate::types::kinds::Kind;
 use crate::types::lang::Lang;
-use crate::types::ty::{Norm, Type};
+use crate::types::ty::{Index, Norm, Type};
 
 /// The primitive types, which hold no captures.
 const SCALARS: [Lang; 15] = [
@@ -47,7 +47,7 @@ impl Checker<'_> {
                     let value = matches!(
                         self.whnf(&ty).spine().0,
                         Type::Var(_) | Type::Meta(_) | Type::Skolem(_)
-                    );
+                    ) || self.has_computed_head(&ty);
                     Type::Captured {
                         ty,
                         captures,
@@ -219,7 +219,27 @@ impl Checker<'_> {
                     false
                 })
             }
+            Type::Index(index) => self.index_can_hide(index, seen, private),
             _ => false,
+        }
+    }
+
+    fn index_can_hide(
+        &self,
+        index: &Index,
+        seen: &mut Vec<(String, String)>,
+        private: bool,
+    ) -> bool {
+        match index {
+            Index::Apply { .. } => true,
+            Index::List(items) => items
+                .iter()
+                .any(|item| self.fields_can_hide(item, seen, private)),
+            Index::Cons(head, tail) => {
+                self.fields_can_hide(head, seen, private)
+                    || self.fields_can_hide(tail, seen, private)
+            }
+            Index::Int(_) | Index::Char(_) | Index::Succ(_) => false,
         }
     }
 
@@ -290,6 +310,7 @@ impl Checker<'_> {
             || bare.contains(&mut |ty| match ty {
                 Type::Var(_) | Type::Skolem(_) => !self.is_region(ty, &[]),
                 Type::Meta(_) => true,
+                Type::Index(index) => matches!(**index, Index::Apply { .. }),
                 _ => false,
             })
     }
@@ -401,6 +422,99 @@ impl Checker<'_> {
 }
 
 impl Checker<'_> {
+    /// Whether a variable of `kind` can stand for a type, region, capture row,
+    /// error row, or index value carrying one.
+    pub(super) fn kind_can_hold_capture(&self, kind: &Kind) -> bool {
+        self.kind_holds_capture(kind, &[], &mut Vec::new())
+    }
+
+    fn kind_holds_capture(
+        &self,
+        kind: &Kind,
+        env: &[(String, Kind)],
+        seen: &mut Vec<(String, String)>,
+    ) -> bool {
+        let kind = self.kinds.resolve(kind);
+        match &kind {
+            Kind::Var(v) => env
+                .iter()
+                .find(|(name, _)| name == v)
+                .is_none_or(|(_, bound)| self.kind_holds_capture(bound, &[], seen)),
+            Kind::Type
+            | Kind::Region
+            | Kind::CaptureRow
+            | Kind::ErrorRow
+            | Kind::Arrow(..)
+            | Kind::Fun(..)
+            | Kind::Meta(_) => true,
+            Kind::ServiceRow
+            | Kind::Symbol
+            | Kind::Nat
+            | Kind::Int
+            | Kind::Char
+            | Kind::Service
+            | Kind::Constraint
+            | Kind::Module => false,
+            Kind::Row(inner) | Kind::List(inner) => self.kind_holds_capture(inner, env, seen),
+            Kind::Tuple(parts) => parts
+                .iter()
+                .any(|part| self.kind_holds_capture(part, env, seen)),
+            Kind::Named { .. } | Kind::App(..) => {
+                let (head, args) = kind.spine();
+                if args
+                    .iter()
+                    .any(|arg| self.kind_holds_capture(arg, env, seen))
+                {
+                    return true;
+                }
+                let Kind::Named { module, name } = head else {
+                    return true;
+                };
+                if seen.iter().any(|(m, n)| m == module && n == name) {
+                    return false;
+                }
+                let Some(Form::Kind {
+                    params,
+                    members,
+                    member,
+                }) = self.env.type_def(module, name).map(|d| &d.form)
+                else {
+                    return true;
+                };
+                seen.push((module.clone(), name.clone()));
+                let subst: Vec<(String, Kind)> = params
+                    .iter()
+                    .zip(args.iter())
+                    .map(|((p, _), arg)| (p.clone(), (*arg).clone()))
+                    .collect();
+                let mut holds = false;
+                for m in members {
+                    let member_kind = if m == name {
+                        member.clone()
+                    } else {
+                        self.env.type_def(module, m).map(|d| d.kind.clone())
+                    };
+                    let Some(mut cur) = member_kind else {
+                        holds = true;
+                        break;
+                    };
+                    while let Kind::Arrow(param, rest) | Kind::Fun(param, rest) = cur {
+                        if self.kind_holds_capture(&param, &subst, seen) {
+                            holds = true;
+                            break;
+                        }
+                        cur = *rest;
+                    }
+                    if holds {
+                        break;
+                    }
+                }
+                seen.pop();
+                holds
+            }
+        }
+    }
+
     /// Whether `t` is a primitive value, which holds no captures; an integer
     /// literal's type is one before it is settled.
     pub(in crate::types) fn scalar(&self, t: &Type) -> bool {

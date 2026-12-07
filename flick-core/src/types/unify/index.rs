@@ -90,6 +90,13 @@ impl Checker<'_> {
         is_call(&self.store.head(ty))
     }
 
+    /// Whether `ty`, after head reduction and stripping qualifiers, is a
+    /// waiting type-level computation or an application of one.
+    pub(in crate::types) fn has_computed_head(&self, ty: &Type) -> bool {
+        let head = self.borrowed_whnf(ty);
+        is_call(head.spine().0)
+    }
+
     /// `t` with its aliases expanded and its calls reduced as far as they
     /// go, or why a call stops: outside a primitive's domain, past a limit
     /// or the budget, or waiting for an unknown.

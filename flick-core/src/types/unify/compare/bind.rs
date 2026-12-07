@@ -59,8 +59,9 @@ impl Checker<'_> {
         }
         // a number, or a type that holds the variable, may still be what a
         // waiting call reduces to: decide it once the call reduces
-        if waits(&t)
-            && !row_call(&t)
+        let head = self.whnf(&t);
+        if waits(&head)
+            && !row_call(&head)
             && (self.store.is_numeric(m) || t.contains(&mut |x| x == &variable))
         {
             self.defer_index(&variable, &t);

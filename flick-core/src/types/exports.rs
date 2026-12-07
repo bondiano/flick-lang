@@ -166,7 +166,7 @@ impl Checker<'_> {
         // an importer cannot see the fields, so it is told the type hides
         let hidden = nominal
             && matches!(d.form, Form::Adt { .. })
-            && self.stores_hidden(&Type::Con {
+            && self.opaque_stores_hidden(&Type::Con {
                 module: module.to_owned(),
                 name: name.to_owned(),
             });
