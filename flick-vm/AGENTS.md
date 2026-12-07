@@ -8,9 +8,15 @@ reference-counted tier-0 executor (`tier0`) specified in
 ## Layout
 
 - `src/lib.rs` — crate entry exporting `pub mod attach` (`native-host`),
-  `pub mod debug`, `pub mod image`, `pub mod quickbin`, `pub mod record_shapes`,
-  `pub mod runner`, `pub mod sandbox`, `pub mod session`, `pub mod stdlib`,
-  `pub mod tier0`, `pub mod tier1`, and `pub mod tier2`.
+  `pub mod debug`, `pub mod embed` (non-`wasm32`), `pub mod image`,
+  `pub mod quickbin`, `pub mod record_shapes`, `pub mod runner`,
+  `pub mod sandbox`, `pub mod session`, `pub mod stdlib`, `pub mod tier0`,
+  `pub mod tier1`, and `pub mod tier2`.
+- `src/embed/` — safe Rust embedding API (`EmbeddedVm`, `ExportedFunction`,
+  `EmbedValue`, `HostCallOutcome`, `EmbedStepOutcome`, `EmbedError`) and
+  host-owned non-blocking scheduler (`start_call`, `step`, `run_until_idle`,
+  `wake_host_task`, `fail_host_task`, `abandon_call`), backed by
+  `src/tier0/program/embed_step.rs` and gated to non-`wasm32` targets.
 - `src/bin/flick-vm.rs`, `src/quickbin.rs`, `src/quickbin_stamp.rs`,
   `src/runner.rs` — standalone `flick-vm` runtime executable, `FLKQ` Quickbin
   trailer pack/unpack, compile-time revision stamp, and standalone image runner.

@@ -162,6 +162,13 @@ pub enum Error {
     Plugin(String),
     /// A native C FFI link or marshaling failure.
     NativeFfi(String),
+    /// An embedder `"host"` foreign binding was invoked without being registered.
+    UnboundHostFunction {
+        from: String,
+        name: String,
+    },
+    /// An embedder host callback failed or violated its runtime contract.
+    HostCall(String),
 }
 
 impl Error {
@@ -368,6 +375,10 @@ impl Error {
             Self::VerificationFailed(msg) => write!(f, "VM verification failed: {msg}"),
             Self::Plugin(msg) => write!(f, "VM plugin {msg}"),
             Self::NativeFfi(msg) => write!(f, "native C FFI error: {msg}"),
+            Self::UnboundHostFunction { from, name } => {
+                write!(f, "unbound host function `{from}`.`{name}`")
+            }
+            Self::HostCall(msg) => write!(f, "host call error: {msg}"),
             _ => unreachable!("static error formatted earlier"),
         }
     }

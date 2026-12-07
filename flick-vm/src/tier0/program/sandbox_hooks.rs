@@ -7,6 +7,8 @@ use crate::sandbox::{
     Capability, CapabilitySet, LimitKind, SandboxConfig, SandboxError, WallDeadline,
     check_program_capabilities, required_capability_for_foreign_call,
 };
+#[cfg(not(target_arch = "wasm32"))]
+use crate::sandbox::is_embed_host_module;
 
 /// Bounded fuel granted while running LIFO scope finalizers after a resource
 /// limit fires, so cleanup finalizers execute while adversarial finalizers
@@ -225,8 +227,9 @@ impl Machine<'_, '_> {
     }
 
     fn check_foreign_call_capability(&self, spec: &ForeignCallSpec) -> Result<(), Error> {
-        let (capability, binding) = required_capability_for_foreign_call(spec);
-        if !self.sandbox.capabilities.contains(capability) {
+        if let Some((capability, binding)) = required_capability_for_foreign_call(spec)
+            && !self.sandbox.capabilities.contains(capability)
+        {
             return Err(Error::CapabilityDenied {
                 capability,
                 binding,

@@ -4,6 +4,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use flick_core::iface::{self, Interface};
 use flick_core::ir::memory::{self, CodeId, DebugInfo, Name, Program};
+#[cfg(not(target_arch = "wasm32"))]
+use flick_core::types::Type;
 
 use super::format::{cbor_encode, sha256_bytes};
 use super::heap_snap::HeapSnapper;
@@ -108,10 +110,14 @@ fn save_session_modules_inner(
             import_fingerprints.insert(dep.clone(), fp);
             external_imports.entry(dep).or_insert(dep_iface);
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        let foreign_schemes = session_foreign_schemes(session, mod_name, &iface)?;
         interfaces.push(ModuleRecord {
             name: mod_name.clone(),
             interface: iface,
             import_fingerprints,
+            #[cfg(not(target_arch = "wasm32"))]
+            foreign_schemes,
         });
     }
 
@@ -238,6 +244,8 @@ pub fn build_static_image(
             name: name.clone(),
             interface: iface,
             import_fingerprints: BTreeMap::new(),
+            #[cfg(not(target_arch = "wasm32"))]
+            foreign_schemes: BTreeMap::new(),
         });
     }
 
@@ -321,6 +329,168 @@ fn sanitize_closed_interface(iface: Interface) -> Result<Interface, ImageError> 
     let _ = iface::fingerprint(&iface)
         .map_err(|detail| ImageError::OpenInterface { module, detail })?;
     Ok(iface)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn session_foreign_schemes(
+    session: &VmSession,
+    module: &str,
+    iface: &Interface,
+) -> Result<BTreeMap<String, Type>, ImageError> {
+    use flick_core::iface::{Decl, Entity, Export, Namespace};
+
+    let mut out = BTreeMap::new();
+    let mut extra_exports = Vec::new();
+    for (name, scheme) in &session.binding_schemes {
+        if name.module != module || iface.find(Namespace::Value, &name.name).is_some() {
+            continue;
+        }
+        extra_exports.push(Export {
+            entity: Entity {
+                module: module.to_owned(),
+                namespace: Namespace::Value,
+                name: name.name.clone(),
+            },
+            decl: Decl::Foreign,
+            parent: None,
+            scheme: Some(scheme.clone()),
+            definition: None,
+            blocked: None,
+            at: None,
+            via: Vec::new(),
+        });
+    }
+    if extra_exports.is_empty() {
+        return Ok(out);
+    }
+    let check_iface = Interface {
+        module: module.to_owned(),
+        exports: extra_exports.clone(),
+        ..Interface::default()
+    };
+    let _ = iface::fingerprint(&check_iface).map_err(|detail| ImageError::OpenInterface {
+        module: module.to_owned(),
+        detail,
+    })?;
+    for export in extra_exports {
+        if let Some(scheme) = export.scheme {
+            out.insert(export.entity.name, scheme);
+        }
+    }
+    Ok(out)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn attach_foreign_schemes(
+    records: &mut [ModuleRecord],
+    program: &Program,
+    declarations: &[&Interface],
+) -> Result<(), ImageError> {
+    use flick_core::iface::{Decl, Export, Namespace};
+
+    let foreign_bindings = collect_program_foreign_names(program);
+    if foreign_bindings.is_empty() {
+        return Ok(());
+    }
+    for decl_iface in declarations {
+        let Some(rec) = records.iter_mut().find(|r| r.name == decl_iface.module) else {
+            continue;
+        };
+        let mut extra_exports = Vec::new();
+        for export in &decl_iface.exports {
+            if export.entity.namespace == Namespace::Value
+                && export.entity.module == decl_iface.module
+                && foreign_bindings
+                    .contains(&(decl_iface.module.clone(), export.entity.name.clone()))
+                && rec
+                    .interface
+                    .find(Namespace::Value, &export.entity.name)
+                    .is_none()
+                && let Some(scheme) = &export.scheme
+            {
+                extra_exports.push(Export {
+                    entity: export.entity.clone(),
+                    decl: Decl::Foreign,
+                    parent: None,
+                    scheme: Some(scheme.clone()),
+                    definition: None,
+                    blocked: None,
+                    at: None,
+                    via: Vec::new(),
+                });
+            }
+        }
+        if extra_exports.is_empty() {
+            continue;
+        }
+        let check_iface = Interface {
+            module: decl_iface.module.clone(),
+            exports: extra_exports.clone(),
+            ..Interface::default()
+        };
+        let _ = iface::fingerprint(&check_iface).map_err(|detail| ImageError::OpenInterface {
+            module: decl_iface.module.clone(),
+            detail,
+        })?;
+        for export in extra_exports {
+            if let Some(scheme) = export.scheme {
+                rec.foreign_schemes.insert(export.entity.name, scheme);
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn collect_program_foreign_names(program: &Program) -> BTreeSet<(String, String)> {
+    use flick_core::ir::memory::{Block, Exit, Instruction, Operation};
+
+    fn scan_block(block: &Block, specs: &mut BTreeSet<(String, String)>) -> bool {
+        let mut found = false;
+        for inst in &block.instructions {
+            if let Instruction::Let {
+                value: Operation::ForeignCall { spec, .. },
+                ..
+            } = inst
+            {
+                specs.insert((spec.module.clone(), spec.name.clone()));
+                found = true;
+            }
+        }
+        if let Exit::Branch { then_, else_, .. } = &block.exit {
+            found |= scan_block(then_, specs);
+            found |= scan_block(else_, specs);
+        }
+        found
+    }
+
+    let mut names = BTreeSet::new();
+    for func in program.functions.values() {
+        let _ = scan_block(&func.body, &mut names);
+    }
+    for global in &program.globals {
+        let mut work = vec![global.initializer];
+        let mut visited = BTreeSet::new();
+        let mut has_foreign = false;
+        while let Some(code_id) = work.pop() {
+            if !visited.insert(code_id) {
+                continue;
+            }
+            let Some(func) = program.functions.get(&code_id) else {
+                continue;
+            };
+            if scan_block(&func.body, &mut names) {
+                has_foreign = true;
+            }
+            let mut refs = BTreeSet::new();
+            collect_block_codes(&func.body, &mut refs);
+            work.extend(refs);
+        }
+        if has_foreign {
+            names.insert((global.name.module.clone(), global.name.name.clone()));
+        }
+    }
+    names
 }
 
 fn infer_static_code_owners(program: &Program) -> BTreeMap<CodeId, String> {

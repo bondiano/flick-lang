@@ -153,6 +153,8 @@ mod strings;
 mod structural;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_host_foreign;
 
 use std::collections::{BTreeMap, BTreeSet};
 

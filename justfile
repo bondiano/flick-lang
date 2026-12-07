@@ -284,6 +284,17 @@ language-vm seed="42": e2e-compiler
 vm-cases: e2e-compiler
     node tools/vm-cases/index.mjs {{flick}}
 
+# Build and run the Rust and C VM embedding examples (#993, #1335) and C99 ABI tests
+vm-embed: e2e-compiler
+    mkdir -p target/embed-examples/rust target/embed-examples/c
+    {{flick}} build --project examples/embed-rust --target vm --out-dir target/embed-examples/rust
+    cargo run -p flick-vm --example embed_rust -- target/embed-examples/rust/Game.Rules.fvm
+    {{flick}} build --project examples/embed-c --target vm --out-dir target/embed-examples/c
+    cargo build -p flick-vm-c --lib
+    cc -std=c99 -Wall -Wextra -Werror -I flick-vm-c/include examples/embed-c/main.c "${CARGO_TARGET_DIR:-target}/debug/libflick_vm_c.a" -lpthread -ldl -lm -o target/embed-examples/c/embed-c-host
+    ./target/embed-examples/c/embed-c-host target/embed-examples/c/Game.Score.fvm
+    cargo test -p flick-vm-c
+
 # Verify `flick-vm-wasm` in Node: `tests/language` corpus parity against Tier 0,
 # cooperative stepping / abandon() (AC 3), JS host callbacks, and .fvm round-trip
 vm-wasm: e2e-compiler wasm

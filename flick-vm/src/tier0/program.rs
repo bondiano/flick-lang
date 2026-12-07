@@ -249,10 +249,7 @@ enum Destination {
         or_die: bool,
         target: LayerBuildTarget,
     },
-    #[cfg_attr(
-        not(all(feature = "ffi", not(target_arch = "wasm32"))),
-        allow(dead_code)
-    )]
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     RaiseFromCatch,
     CliStep {
         state: Box<CliRunState>,
@@ -545,6 +542,10 @@ struct Machine<'p, 'h> {
     )]
     plugins: Option<LinkedPlugins>,
     native_ffi: LinkedFfi,
+    #[cfg(not(target_arch = "wasm32"))]
+    embed_host: Option<&'h mut dyn EmbedHostBridge>,
+    #[cfg(not(target_arch = "wasm32"))]
+    embed_pending_tasks: BTreeMap<u64, PendingEmbedHostTask>,
 }
 
 #[cfg(feature = "vm-plugins")]
@@ -611,6 +612,8 @@ include!("program/attach_step.rs");
 include!("program/image_hooks.rs");
 include!("program/sandbox_hooks.rs");
 include!("program/c_ffi.rs");
+#[cfg(not(target_arch = "wasm32"))]
+include!("program/embed_step.rs");
 #[cfg(feature = "vm-plugins")]
 include!("program/plugin_calls.rs");
 

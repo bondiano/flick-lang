@@ -1,0 +1,25 @@
+//! Safe Rust embedding API and host-owned non-blocking scheduler for `flick-vm`.
+//!
+//! Host applications construct an [`EmbeddedVm`] with a [`crate::sandbox::SandboxConfig`],
+//! register synchronous or suspending `"host"` / `"host:<ns>"` callbacks, load
+//! `.fvm` module images, look up exported functions with their closed Flick
+//! types, and either call them synchronously via [`EmbeddedVm::call`] or drive
+//! them cooperatively without blocking via [`EmbeddedVm::start_call`],
+//! [`EmbeddedVm::step`], [`EmbeddedVm::run_until_idle`],
+//! [`EmbeddedVm::wake_host_task`], and [`EmbeddedVm::fail_host_task`].
+
+mod error;
+mod host;
+mod marshal;
+mod signature;
+mod value;
+mod vm;
+mod vm_call;
+
+pub use error::{
+    CallHandle, CallOutcome, EmbedError, EmbedStepOutcome, ExportedFunction, HostCallContext,
+    HostCallOutcome, HostTaskId,
+};
+pub use signature::same_signature;
+pub use value::EmbedValue;
+pub use vm::EmbeddedVm;

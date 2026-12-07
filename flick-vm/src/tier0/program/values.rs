@@ -72,6 +72,12 @@ impl Machine<'_, '_> {
             Operation::ForeignCall { spec, args } if spec.has_native_abi() => {
                 self.native_c_call(binding, spec, args)?;
             }
+            #[cfg(not(target_arch = "wasm32"))]
+            Operation::ForeignCall { spec, args }
+                if is_embed_host_module(spec.from.as_deref()) =>
+            {
+                self.embed_host_call(binding, spec, args)?;
+            }
             Operation::ForeignCall { spec, args } => {
                 self.foreign_call(binding, spec, args)?;
             }

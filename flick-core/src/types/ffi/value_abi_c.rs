@@ -25,8 +25,9 @@ use crate::types::ty::{Stage, Type};
 use crate::types::typing::{ForeignInfo, Range};
 
 /// Returns true for non-C VM foreign bindings (`from "plugin:..." "..."`
-/// validated against `flick.vm-plugin`, and `from "wit:..." "..."` Wasm
-/// Component Model WIT imports).
+/// validated against `flick.vm-plugin`, `from "wit:..." "..."` Wasm
+/// Component Model WIT imports, and `from "host"` / `from "host:..."`
+/// embedder host callbacks).
 fn is_non_c_vm_foreign(decl: &Node, text: &str) -> bool {
     let Some(source) = decl.nodes().find(|n| n.kind == K::ForeignSource) else {
         return false;
@@ -42,7 +43,10 @@ fn is_non_c_vm_foreign(decl: &Node, text: &str) -> bool {
         return false;
     }
     let module = literal::string_value(first.text(text));
-    module.starts_with("plugin:") || module.starts_with("wit:")
+    module == "host"
+        || module.starts_with("host:")
+        || module.starts_with("plugin:")
+        || module.starts_with("wit:")
 }
 
 /// Returns true when `owner` declares a two-string `from "<library>" "<symbol>"`

@@ -17,6 +17,8 @@ use std::collections::BTreeMap;
 use std::io::Cursor;
 
 use flick_core::ir::memory::{self, Program};
+#[cfg(not(target_arch = "wasm32"))]
+use flick_core::types::Type;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use sha2::{Digest as _, Sha256};
@@ -397,6 +399,10 @@ fn validate_decoded_image(
                 rec.name, rec.interface.module
             )));
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        if !rec.foreign_schemes.is_empty() {
+            validate_closed_foreign_schemes(&rec.name, &rec.foreign_schemes)?;
+        }
     }
 
     // Check globals table indices & code references.
@@ -413,5 +419,41 @@ fn validate_decoded_image(
     }
 
     heap.validate_structure(&program.functions)?;
+    Ok(())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn validate_closed_foreign_schemes(
+    module: &str,
+    foreign_schemes: &BTreeMap<String, Type>,
+) -> Result<(), ImageError> {
+    use flick_core::iface::{self, Decl, Entity, Export, Interface, Namespace};
+
+    let exports = foreign_schemes
+        .iter()
+        .map(|(name, scheme)| Export {
+            entity: Entity {
+                module: module.to_owned(),
+                namespace: Namespace::Value,
+                name: name.clone(),
+            },
+            decl: Decl::Foreign,
+            parent: None,
+            scheme: Some(scheme.clone()),
+            definition: None,
+            blocked: None,
+            at: None,
+            via: Vec::new(),
+        })
+        .collect();
+    let check_iface = Interface {
+        module: module.to_owned(),
+        exports,
+        ..Interface::default()
+    };
+    let _ = iface::fingerprint(&check_iface).map_err(|detail| ImageError::OpenInterface {
+        module: module.to_owned(),
+        detail,
+    })?;
     Ok(())
 }
