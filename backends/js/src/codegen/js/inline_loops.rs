@@ -5,7 +5,7 @@ use std::mem;
 
 use flick_pretty::docvec;
 
-use super::call::{list_range_call, uncurriable_lambda};
+use super::call::{list_range_call, list_zip_call, uncurriable_lambda};
 use super::doc::{After, Before, Head, Js, Stmt, block_js};
 pub(super) use super::inline_loops_search::{can_inline_loop_body, is_total_expr};
 use super::{Gen, names};
@@ -145,6 +145,13 @@ impl<'d> Gen<'_, 'd> {
                 range_piped,
             ));
         }
+        if let Some((left, right, zip_piped)) = list_zip_call(xs)
+            && let Pat::Tuple(pats) = &params[0].pat
+            && let [pa, pb] = pats.as_slice()
+        {
+            let _ = outer_piped;
+            return Some(self.emit_inline_list_map_zip(pa, pb, body, left, right, zip_piped));
+        }
         let a = self.a;
         let src = self.expr(xs);
         let src = self.spill(src);
@@ -244,6 +251,66 @@ impl<'d> Gen<'_, 'd> {
                 )
             };
             g.bind_loop_param(param, elem);
+            let val = g.expr(body);
+            let store = docvec![
+                a,
+                a.alloc_str(&out),
+                "[",
+                a.alloc_str(&idx),
+                "] = ",
+                val.at(a, Before::Assign, After::Semicolon),
+                ";"
+            ];
+            g.buf.push(Stmt::new(store, val.flags));
+        });
+        self.push_indexed_for(&idx, &len, &loop_body);
+        self.leaf(&out)
+    }
+
+    fn emit_inline_list_map_zip(
+        &mut self,
+        pa: &Pat,
+        pb: &Pat,
+        body: &Expr,
+        left: &Expr,
+        right: &Expr,
+        zip_piped: bool,
+    ) -> Js<'d> {
+        let a = self.a;
+        let (raw_left, raw_right) = self.ordered_pair(left, right, zip_piped);
+        let sa = self.spill(raw_left);
+        let sb = self.spill(raw_right);
+        let len_a = self.push_len(sa);
+        let len_b = self.push_len(sb);
+        let len = self.temp();
+        let len_doc = docvec![
+            a,
+            a.alloc_str(&len_a),
+            " < ",
+            a.alloc_str(&len_b),
+            " ? ",
+            a.alloc_str(&len_a),
+            " : ",
+            a.alloc_str(&len_b)
+        ];
+        self.buf
+            .push(self.constant(&len, Js::code(len_doc, Head::Other, &[])));
+        let out = self.temp();
+        let arr = self.js_global("Array");
+        self.buf.push(self.constant(
+            &out,
+            Js::code(
+                docvec![a, "new ", a.alloc_str(&arr), "(", a.alloc_str(&len), ")"],
+                Head::Ident,
+                &[],
+            ),
+        ));
+        let idx = self.temp();
+        let loop_body = self.pure_loop_block(|g| {
+            let ea = g.index_expr(sa, &idx);
+            let eb = g.index_expr(sb, &idx);
+            g.bind_loop_pat(pa, ea);
+            g.bind_loop_pat(pb, eb);
             let val = g.expr(body);
             let store = docvec![
                 a,
@@ -371,7 +438,11 @@ impl<'d> Gen<'_, 'd> {
     }
 
     pub(super) fn bind_loop_param(&mut self, param: &Param, val: Js<'d>) {
-        match &param.pat {
+        self.bind_loop_pat(&param.pat, val);
+    }
+
+    pub(super) fn bind_loop_pat(&mut self, pat: &Pat, val: Js<'d>) {
+        match pat {
             Pat::Bind(n) => {
                 let id = names::ident(n);
                 self.buf.push(self.constant(&id, val));

@@ -51,11 +51,20 @@ impl<'d> Gen<'_, 'd> {
     /// `Stmt::Fun` bindings, returning the names added so the caller pops
     /// them after `result`.
     pub(super) fn emit_block_stmts(&mut self, stmts: &[IrStmt], result: &Expr) -> BlockScopes {
+        self.emit_block_stmts_until(stmts, stmts.len(), result)
+    }
+
+    pub(super) fn emit_block_stmts_until(
+        &mut self,
+        stmts: &[IrStmt],
+        count: usize,
+        result: &Expr,
+    ) -> BlockScopes {
         let mut scopes = BlockScopes {
             option_lists: Vec::new(),
             uncurried: Vec::new(),
         };
-        for (idx, stmt) in stmts.iter().enumerate() {
+        for (idx, stmt) in stmts[..count].iter().enumerate() {
             if let Some(name) =
                 self.try_emit_unboxed_option_list_let(stmt, &stmts[idx + 1..], result)
             {

@@ -397,6 +397,17 @@ pub(super) fn list_range_call(e: &Expr) -> Option<(&Expr, &Expr, bool)> {
 }
 
 #[cfg(feature = "release-opt")]
+pub(super) fn list_zip_call(e: &Expr) -> Option<(&Expr, &Expr, bool)> {
+    let (head, args, piped) = pure_call_parts(e)?;
+    let (ExprKind::Global { module, name, .. }, [left, right]) = (&head.kind, args.as_slice())
+    else {
+        return None;
+    };
+    (matches!(module.as_str(), "List.Core" | "List") && name == "zip")
+        .then_some((left, right, piped))
+}
+
+#[cfg(feature = "release-opt")]
 pub(super) fn direct_get_call(e: &Expr) -> Option<DirectGet<'_>> {
     let (head, args, piped) = pure_call_parts(e)?;
     let (ExprKind::Global { module, name, .. }, [idx, src]) = (&head.kind, args.as_slice()) else {
