@@ -8,6 +8,7 @@
 mod bridge_shape;
 pub(super) mod imply;
 mod native;
+mod ownership;
 mod represented;
 mod retention;
 pub(super) mod spec;
@@ -148,6 +149,9 @@ impl Checker<'_> {
             .map_or(flick_ir::Shape::Data, |r| self.shape(&r, 0));
         self.check_foreign_regions(
             decl, scheme, &body, &binders, &params, &stages, retention, span,
+        );
+        self.check_foreign_ownership(
+            decl, scheme, &binders, &params, &body, &info, retention, span,
         );
         #[cfg(not(target_arch = "wasm32"))]
         self.check_pending_foreign_value_abi(

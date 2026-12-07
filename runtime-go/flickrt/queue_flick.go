@@ -33,6 +33,13 @@ func QueueUnbounded() Value       { return newQueue(unboundedCapacity, queueSusp
 
 func QueueOffer(fb *Fiber, x, q Value) Value { return queueOf(q).offer(fb, x) }
 
+func QueueOfferOwned(fb *Fiber, x, q Value) Value {
+	if queueOf(q).offer(fb, x) {
+		return Ok(Unit)
+	}
+	return Err(x)
+}
+
 func QueueOfferAll(fb *Fiber, xs, q Value) Value { return queueOf(q).offerAll(fb, List(xs)) }
 
 func QueueFail(err, q Value) Value { return queueOf(q).failCause(&Cause{kind: causeFail, err: err}) }

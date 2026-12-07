@@ -3,7 +3,7 @@
 
 use std::mem;
 
-use super::{DiscardReason, OwnershipCheck, ResumeViolation};
+use super::{DiscardReason, MoveErrorReason, OwnershipCheck, ResumeViolation};
 use crate::diagnostics::{Diagnostic, codes};
 use crate::types::Checker;
 use crate::types::classes::{Dict, Outcome};
@@ -55,7 +55,7 @@ impl Checker<'_> {
                     bound_at,
                     first_move,
                     second_use,
-                    in_loop,
+                    reason,
                     givens,
                 } => {
                     let ty = self.zonk(&ty);
@@ -65,18 +65,41 @@ impl Checker<'_> {
                     {
                         let shown = self.show(&ty);
                         let suffix = detail.map_or_else(String::new, |d| format!(": {d}"));
-                        let message = if in_loop {
-                            format!(
-                                "cannot move `{name}` of type `{shown}` inside a loop; it may run more than once{suffix}"
-                            )
-                        } else {
-                            format!(
-                                "`{name}` of type `{shown}` was already moved and cannot be used again{suffix}"
-                            )
+                        let (message, related) = match reason {
+                            MoveErrorReason::Moved => (
+                                format!(
+                                    "`{name}` of type `{shown}` was already moved and cannot be used again{suffix}"
+                                ),
+                                Some((first_move, "value moved here")),
+                            ),
+                            MoveErrorReason::Loop => (
+                                format!(
+                                    "cannot move `{name}` of type `{shown}` inside a loop; it may run more than once{suffix}"
+                                ),
+                                None,
+                            ),
+                            MoveErrorReason::Borrowed => (
+                                format!(
+                                    "cannot use or transfer `{name}` of type `{shown}` while it is borrowed{suffix}"
+                                ),
+                                Some((first_move, "borrowed here")),
+                            ),
+                            MoveErrorReason::ErrdeferRace => (
+                                format!(
+                                    "cannot run a fallible or runtime effect after moving `{name}` of type `{shown}` while `errdefer` holds abnormal cleanup{suffix}"
+                                ),
+                                Some((first_move, "captured by `errdefer` here")),
+                            ),
+                            MoveErrorReason::CompetingCleanup => (
+                                format!(
+                                    "`{name}` of type `{shown}` is already captured by an active cleanup handler in this scope{suffix}"
+                                ),
+                                Some((first_move, "cleanup registered here")),
+                            ),
                         };
                         let mut diag = Diagnostic::error(codes::T106, message, second_use);
-                        if !in_loop {
-                            diag = diag.with_related(first_move, "value moved here");
+                        if let Some((span, label)) = related {
+                            diag = diag.with_related(span, label);
                         }
                         if let Some(at) = bound_at {
                             diag = diag.with_related(at, format!("`{name}` bound here"));
@@ -127,6 +150,12 @@ impl Checker<'_> {
                             ),
                             (_, DiscardReason::ProjectRecord) => format!(
                                 "field projection discards remaining linear field(s) of type `{shown}`{suffix}"
+                            ),
+                            (Some(n), DiscardReason::LazyCapture) => format!(
+                                "`lazy` captures linear value `{n}` of type `{shown}` which would be discarded if never forced{suffix}"
+                            ),
+                            (_, DiscardReason::LazyCapture) => format!(
+                                "`lazy` captures linear value of type `{shown}` which would be discarded if never forced{suffix}"
                             ),
                             (None, _) => format!(
                                 "linear value of type `{shown}` cannot be implicitly discarded{suffix}"

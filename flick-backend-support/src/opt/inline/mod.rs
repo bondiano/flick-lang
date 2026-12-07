@@ -275,6 +275,7 @@ fn plain(e: &Expr, choosing: bool) -> bool {
             | ExprKind::Lift(..)
             | ExprKind::Perform { .. }
             | ExprKind::Unwrap(_)
+            | ExprKind::Storage(_)
             | ExprKind::App {
                 stage: Stage::Sync | Stage::Runtime,
                 ..

@@ -157,13 +157,19 @@ impl<'n> Checker<'_> {
         if self.diagnostics.len() > reported {
             return None;
         }
-        let vars = vars
+        let mut vars: Vec<Binder> = vars
             .into_iter()
             .map(|b| Binder::with_ownership(b.name, self.kinds.zonk(&b.kind, true), b.ownership))
             .collect();
         let head = self.canon(&head?);
-        let ((module, name), _) = split(&head)?;
+        let ((module, name), args) = split(&head)?;
         self.class_info(module, name)?;
+        if let Some(env::Form::Class {
+            param_ownership, ..
+        }) = self.env.type_def(module, name).map(|d| &d.form)
+        {
+            super::ownership::apply_class_param_ownership(&mut vars, param_ownership, &args);
+        }
         // the name keys the dictionary: types of one name from two modules
         // must not share it
         let shown = self.show(&head);

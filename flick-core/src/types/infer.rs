@@ -87,18 +87,36 @@ impl<'c> Checker<'c> {
         ) && let Some(fn_ty) = self.once_parts(&target)
             && (matches!(
                 node.kind,
-                K::FunExpr | K::ClauseFunExpr | K::SectionExpr | K::OperatorSection
-            ) || (node.kind == K::AppExpr && super::holes::has_hole(node)))
+                K::FunExpr
+                    | K::ClauseFunExpr
+                    | K::SectionExpr
+                    | K::OperatorSection
+                    | K::AccessorExpr
+                    | K::TaskExpr
+                    | K::LazyExpr
+            ) || (node.kind == K::AppExpr && super::holes::has_hole(node))
+                || (node.kind == K::NameExpr
+                    && self.cx.regions.pending_borrow.is_some()
+                    && self.direct_local_target(node).is_none()))
         {
+            let borrow_cb = self.cx.regions.pending_borrow.is_some();
             let prev = mem::replace(&mut self.cx.ownership.expecting_once, true);
-            self.check_value(node, &fn_ty);
+            let inner = self.check_value(node, &fn_ty);
             self.cx.ownership.expecting_once = prev;
-            return expected.clone();
+            return if borrow_cb { inner } else { expected.clone() };
         }
         let children: Vec<&Node> = node.nodes().collect();
         let mut actual_type = None;
         match (node.kind, &target) {
-            (K::ParenExpr, _) => actual_type = Some(self.check_value(children[0], expected)),
+            (K::ParenExpr, _) => {
+                let borrow_cb = self.cx.regions.pending_borrow.is_some();
+                let inner = self.check_value(children[0], expected);
+                if borrow_cb {
+                    self.note_head(node, &inner);
+                    return self.storage_value(node, inner);
+                }
+                actual_type = Some(inner);
+            }
             (K::Block, _) => {
                 actual_type = Some(self.block(node, Some(expected)));
             }
@@ -193,7 +211,14 @@ impl<'c> Checker<'c> {
     ) -> Type {
         self.store.level += 1;
         let mark = self.classes.givens.len();
-        let (body, _, givens) = self.skolemize(target);
+        let (body, skolems, givens) = self.skolemize(target);
+        let is_borrow = self.cx.regions.pending_borrow.is_some();
+        if let Some((call_range, region_name)) = self.cx.regions.pending_borrow.take() {
+            if let Some((_, Type::Skolem(id))) = skolems.first() {
+                self.typing.borrow_regions.insert(*id, region_name.clone());
+            }
+            self.typing.storage_borrows.insert(call_range, region_name);
+        }
         let hidden = self.hidden_qualifier(expected);
         let body = match hidden {
             Some(hidden) => Self::qualify_hidden(body, hidden),
@@ -228,7 +253,7 @@ impl<'c> Checker<'c> {
         if !runtime {
             self.polymorphic_cell(None, target, span);
         }
-        expected.clone()
+        if is_borrow { body } else { expected.clone() }
     }
 
     /// A tuple literal against a tuple type of its length.
@@ -865,9 +890,31 @@ impl<'c> Checker<'c> {
             stage.1 = Self::stage_effects(&inner);
         }
         if let Some(region) = stages.last().and_then(|(_, e)| e.as_ref()?.local_region()) {
+            let resolved = self.store.resolve(region);
+            if !matches!(resolved, Type::Skolem(id) if self.typing.borrow_regions.contains_key(&id)) {
+                self.typing
+                    .storage_helpers
+                    .insert(node.range(), self.storage_region_name(&resolved));
+            }
+        } else if let Some(region) = stages.iter().find_map(|(param, _)| {
+            let shape = self.storage_shape(param)?;
+            let region = shape.region()?;
+            let resolved = self.store.resolve(region);
+            let is_borrow =
+                matches!(resolved, Type::Skolem(id) if self.typing.borrow_regions.contains_key(&id));
+            (!is_borrow
+                && !self
+                    .cx
+                    .stage
+                    .storage
+                    .bound
+                    .iter()
+                    .any(|b| self.store.resolve(b) == resolved))
+            .then_some(resolved)
+        }) {
             self.typing
                 .storage_helpers
-                .insert(node.range(), self.storage_region_name(region));
+                .insert(node.range(), self.storage_region_name(&region));
         }
         self.cx.regions.defer_owners.pop();
         self.leave_apart();

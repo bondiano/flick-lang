@@ -1,6 +1,7 @@
 //! Path-sensitive ownership checking for `Dup`, `Discard`, `Once`, mutable
 //! storage reads, and effect continuations (`OWN-02`, `OWN-05`, `OWN-09`, `OWN-15`).
 
+mod borrow;
 mod control_flow;
 mod generalize;
 mod settle;
@@ -19,6 +20,17 @@ pub(in crate::types) enum MoveState {
     Live,
     Moved(Span),
     MaybeMoved(Span),
+    Borrowed { span: Span, exclusive: bool },
+}
+
+/// Why a second or forbidden use triggered `FLICK-T106`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::types) enum MoveErrorReason {
+    Moved,
+    Loop,
+    Borrowed,
+    ErrdeferRace,
+    CompetingCleanup,
 }
 
 /// Saved ownership state across a control-flow split or join.
@@ -40,6 +52,7 @@ pub(in crate::types) enum DiscardReason {
     BranchJoin,
     ProjectRecord,
     EarlyExit,
+    LazyCapture,
 }
 
 /// How an effect handler violated live ownership obligations (`FLICK-T110`).
@@ -59,7 +72,7 @@ pub(in crate::types) enum OwnershipCheck {
         bound_at: Option<Span>,
         first_move: Span,
         second_use: Span,
-        in_loop: bool,
+        reason: MoveErrorReason,
         givens: Vec<Type>,
     },
     UnconsumedLinear {
@@ -98,6 +111,7 @@ pub(in crate::types) enum OwnershipCheck {
 
 /// Active closure / function boundary tracking outer captures.
 #[derive(Debug, Clone)]
+#[allow(clippy::struct_excessive_bools)]
 pub(in crate::types) struct ClosureFrame {
     pub outer_mark: usize,
     pub saved_outer: Vec<MoveState>,
@@ -105,6 +119,7 @@ pub(in crate::types) struct ClosureFrame {
     pub captured: Vec<(usize, Span)>,
     pub expected_once: bool,
     pub has_expected_reusable: bool,
+    pub sync_borrow: bool,
 }
 
 /// Active loop boundary tracking loop-carried moves, breaks and continues.
@@ -136,6 +151,7 @@ pub(in crate::types) struct ResumeFrame {
 
 /// Per-item ownership checking state stored inside [`super::ItemCx`].
 #[derive(Debug, Default)]
+#[allow(clippy::struct_excessive_bools)]
 pub(in crate::types) struct State {
     pub states: Vec<MoveState>,
     pub diverged: bool,
@@ -144,7 +160,13 @@ pub(in crate::types) struct State {
     pub loops: Vec<LoopOwnershipFrame>,
     pub try_frames: Vec<TryFrame>,
     pub resume_frames: Vec<ResumeFrame>,
-    /// Set by `check_value` when unwrapping `Once` for an immediate lambda.
+    /// Active `errdefer` captures per scope: `(local_idx, errdefer_span, scope_idx)`.
+    pub errdefer_guards: Vec<(usize, Span, usize)>,
+    /// Temporarily permits reading a local already under a shared borrow (nested `borrow_read`).
+    pub allowing_shared_borrow: Option<usize>,
+    /// True while checking the immediate synchronous callback of `borrow_owned`/`borrow_read`.
+    pub in_borrow_callback: bool,
+    /// Set by `check_value` when unwrapping `Once` for an immediate lambda, `task`, or `lazy`.
     pub expecting_once: bool,
     /// True while checking a binding body so unsigned generalization may relax
     /// unconstrained type variables to `Linear` / `Affine`.

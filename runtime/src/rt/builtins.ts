@@ -92,3 +92,6 @@ export const recordMergeDisjoint = (_union: Erased, a: Fields, b: Fields): Field
 export { recordOverlay } from "../core/data.ts";
 
 export const recordLabels = (_labels: Erased, record: Fields): Array<string> => Object.keys(record).toSorted();
+
+export const borrowOwned = <R, A>(owner: R, callback: (loan: R) => A): A => callback(owner);
+export const borrowRead = <R, A>(owner: R, callback: (loan: R) => A): A => callback(owner);

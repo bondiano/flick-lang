@@ -3,7 +3,7 @@
 // or ending a queue lets takers drain what is left, then fail as it was failed;
 // the end reaches Flick as `None`. A wait that ends is moved on from the
 // scheduler, so a queue is never changed under a loop over its waiters.
-import { type Option, none, some } from "../../core/data.ts";
+import { type Option, type Result, err, none, ok, some } from "../../core/data.ts";
 import { tag } from "../../tags.ts";
 import { type Cause, cleanExit, fail, fromReasons, interrupt, isFail, isInterrupt, raise } from "../cause.ts";
 import { type Run, Suspend, asExit, atMask, currentFiber, exitOf, schedule } from "../fiber.ts";
@@ -358,6 +358,14 @@ export const offer =
       const o: Offer = { single: true, message, remaining: [], offset: 0, accepted: false, left: [], wake: ignore };
       yield awaitOffer(q, o);
       return o.accepted;
+    })();
+
+export const flickOfferOwned =
+  (message: unknown) =>
+  (q: Queue): Run =>
+    (function* (): Run {
+      const accepted = (yield offer(message)(q)) as boolean;
+      return (accepted ? ok(undefined) : err(message)) as Result<undefined, unknown>;
     })();
 
 export const offerAll =

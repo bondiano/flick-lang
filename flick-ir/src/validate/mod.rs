@@ -22,9 +22,7 @@ mod typed_tests;
 use std::collections::{BTreeMap, BTreeSet};
 use std::mem;
 
-use crate::{
-    Constraint, Expr, ExprKind, FileId, Handler, ItemKind, Pat, Program, Span, Stage, Stmt, TypeRef,
-};
+use crate::{Expr, ExprKind, FileId, Handler, ItemKind, Pat, Program, Span, Stage, Stmt, TypeRef};
 use decls::TypeIndex;
 
 /// What is wrong with `program`, in order: module/form errors and type
@@ -48,6 +46,7 @@ pub fn validate(
         loops: Vec::new(),
         storage_regions: Vec::new(),
         storage_lambda_entry: false,
+        storage_param_regions: Vec::new(),
         gadt_depth: 0,
         problems: Vec::new(),
     };
@@ -140,6 +139,7 @@ struct Validator<'p> {
     loops: Vec<String>,
     storage_regions: Vec<String>,
     storage_lambda_entry: bool,
+    storage_param_regions: Vec<String>,
     /// Depth inside match arms on indexed (GADT) constructors where rigid
     /// type variables may be refined by local equalities.
     gadt_depth: usize,
@@ -231,12 +231,15 @@ impl Validator<'_> {
     fn expr(&mut self, e: &Expr) {
         self.span(e.span);
         let storage_lambda_entry = mem::take(&mut self.storage_lambda_entry);
+        let storage_param_regions = mem::take(&mut self.storage_param_regions);
         if let Some(ty) = &e.ty {
             self.check_type_wf(ty, None);
         }
         let (mark, vars) = (self.scope.len(), self.vars.len());
         match &e.kind {
-            ExprKind::Storage(storage) => self.check_storage(e, storage, storage_lambda_entry),
+            ExprKind::Storage(storage) => {
+                self.check_storage(e, storage, storage_lambda_entry, &storage_param_regions);
+            }
             ExprKind::ControlLoop {
                 id,
                 condition,
@@ -303,6 +306,15 @@ impl Validator<'_> {
                     }
                 }
                 self.storage_lambda_entry = params.last().is_some_and(|p| p.stage == Stage::Sync);
+                if !self.storage_lambda_entry
+                    && params.last().is_some_and(|p| p.stage == Stage::Pure)
+                {
+                    for p in params {
+                        if let Some(ty) = &p.ty {
+                            storage::collect_local_regions(ty, &mut self.storage_param_regions);
+                        }
+                    }
+                }
                 self.expr(body);
                 self.check_lambda(params, body, e.ty.as_ref());
             }
@@ -486,36 +498,6 @@ impl Validator<'_> {
                 None,
                 None,
             );
-        }
-    }
-
-    fn check_fun_stmt(
-        &mut self,
-        name: &str,
-        _type_params: &[String],
-        dicts: &[String],
-        dict_constraints: &[Constraint],
-        ty: Option<&TypeRef>,
-        value: &Expr,
-    ) {
-        if !dict_constraints.is_empty() && dict_constraints.len() != dicts.len() {
-            let module = self.module;
-            self.problems.push(format!(
-                "`{module}` local function `{name}` has {} dictionary constraints for {} dictionaries",
-                dict_constraints.len(),
-                dicts.len()
-            ));
-        }
-        for c in dict_constraints {
-            for a in &c.args {
-                self.check_type_wf(a, None);
-            }
-        }
-        if let Some(ty) = ty {
-            self.check_type_wf(ty, None);
-            if let Some(vty) = self.effective_expr_type(value) {
-                self.expect_agree(ty, &vty, &format!("local function `{name}` body"));
-            }
         }
     }
 }

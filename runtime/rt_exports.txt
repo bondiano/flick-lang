@@ -806,6 +806,8 @@
 @flick-lang/runtime/rt bitNot
 @flick-lang/runtime/rt bitOr
 @flick-lang/runtime/rt bitXor
+@flick-lang/runtime/rt borrowOwned
+@flick-lang/runtime/rt borrowRead
 @flick-lang/runtime/rt bracket
 @flick-lang/runtime/rt bytesDecodeBase64Url
 @flick-lang/runtime/rt bytesDecodeUtf8
@@ -1828,6 +1830,7 @@
 @flick-lang/runtime/rt/effect/Queue fail
 @flick-lang/runtime/rt/effect/Queue flickFailCause
 @flick-lang/runtime/rt/effect/Queue flickMake
+@flick-lang/runtime/rt/effect/Queue flickOfferOwned
 @flick-lang/runtime/rt/effect/Queue flickPeek
 @flick-lang/runtime/rt/effect/Queue flickTake
 @flick-lang/runtime/rt/effect/Queue flickTakeAll

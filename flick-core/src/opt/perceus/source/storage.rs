@@ -70,6 +70,11 @@ impl Lower<'_> {
                 let value = self.expr(value, env, block)?;
                 self.intrinsic(Intrinsic::RefSet, false, vec![cell, value], block, span)
             }
+            (StorageOp::Borrow { .. }, [owner, callback]) => {
+                let argument = self.expr(owner, env, block)?;
+                let function = self.expr(callback, env, block)?;
+                block.emit(Operation::Apply { function, argument }, span)
+            }
             _ => Err(unsupported(storage.op.capability(), span)),
         }
     }

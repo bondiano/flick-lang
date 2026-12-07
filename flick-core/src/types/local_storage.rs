@@ -114,6 +114,11 @@ impl Checker<'_> {
     /// Fresh block skolems use their binder position even for nested, identically
     /// named blocks. Signature regions retain their quantified name.
     pub(super) fn storage_region_name(&self, region: &Type) -> String {
+        if let Type::Skolem(id) = self.store.resolve(region)
+            && let Some(name) = self.typing.borrow_regions.get(&id)
+        {
+            return name.clone();
+        }
         #[cfg(not(target_arch = "wasm32"))]
         if let Type::Skolem(id) = self.store.resolve(region)
             && let Some(key) = self.typing.scope_skolems.get(&id)

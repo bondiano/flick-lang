@@ -60,6 +60,7 @@ export { layerMerge, layerOverride, layerRun, layerSucceed } from "./layer.ts";
 export {
   absent, appFail, defect, flickAssert, flickEcho, flickTodo, refGet, refMake, refModify, refSame, refSet,
   recordLabel, recordGet, recordExtend, recordRemove, recordProject, recordMergeDisjoint, recordOverlay, recordLabels,
+  borrowOwned, borrowRead,
 } from "./builtins.ts";
 export { exitFailure, exitValue, failureInspect, failurePrimary, failureRawCause, failureRethrow, rawCauseInspect } from "./outcome.ts";
 export { describeReport, jsErrorMessage } from "./describe.ts";

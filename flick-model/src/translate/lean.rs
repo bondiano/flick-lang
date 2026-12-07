@@ -50,7 +50,7 @@ const MODULES: [&str; 5] = ["Prelude", "Seq", "Option", "Result", "List"];
 const LOOP: &str = "each_loop";
 
 /// Identifiers of the checker that are Lean keywords.
-const KEYWORDS: [&str; 4] = ["show", "from", "at", "fun"];
+const KEYWORDS: [&str; 5] = ["show", "from", "at", "fun", "local"];
 
 /// Why an export has no `def`.
 #[derive(Debug)]

@@ -1,0 +1,262 @@
+// Positive coverage for OWN-06 (tasks & lazy), OWN-07 (typestate & Unknown recovery),
+// OWN-08 (defer / errdefer cleanup handoff), OWN-10 (bounded callback borrows),
+// OWN-11 (channels & fibers), and OWN-12 (reviewed FFI ownership contracts).
+module OwnershipRuntimeContracts exposing (..)
+
+linear type Ticket = Ticket Int
+
+affine type Lease = Lease Int
+
+type alias Counter = { id : Int; mut count : Int }
+
+close_ticket : Ticket -> Int
+let close_ticket t =
+  match t with
+  | Ticket n -> n
+
+drop_lease : Lease -> Int
+let drop_lease l =
+  match l with
+  | Lease n -> n
+
+// --- OWN-06: Replayable tasks vs one-shot tasks vs lazy & let lazy mut ---
+
+replayable_fresh_task : Unit ->{} Int
+let replayable_fresh_task () =
+  let make_ticket : Eff {} {} Ticket = task { Ticket 7 }
+  let a = close_ticket (await make_ticket)
+  let b = close_ticket (await make_ticket)
+  a + b
+
+oneshot_inferred_task : Ticket ->{} Int
+let oneshot_inferred_task t =
+  let job = task { close_ticket t }
+  await job
+
+oneshot_annotated_task : Ticket ->{} Int
+let oneshot_annotated_task t =
+  let job : Once (Eff {} {} Int) = task { close_ticket t }
+  await job
+
+lazy_unrestricted_memo : Unit ->{} Int
+let lazy_unrestricted_memo () =
+  let cell = lazy { 21 }
+  await cell + await cell
+
+lazy_affine_once_or_drop : Bool -> Lease ->{} Int
+let lazy_affine_once_or_drop force l =
+  let cell = lazy { l }
+  if force then drop_lease (await cell) else 0
+
+lazy_affine_capture_droppable : Lease ->{} Lazy {} {} Int
+let lazy_affine_capture_droppable l = lazy { drop_lease l }
+
+lazy_linear_single_extraction : Unit ->{} Int
+let lazy_linear_single_extraction () =
+  let cell = lazy { Ticket 9 }
+  close_ticket (await cell)
+
+let_lazy_linear_capture : Ticket ->{} Int
+let let_lazy_linear_capture t =
+  let lazy pending = close_ticket t
+  await pending
+
+let_lazy_mut_reset_after_consume : Unit ->{} Int
+let let_lazy_mut_reset_after_consume () =
+  let lazy mut current = Ticket 1
+  let first = close_ticket (await current)
+  current = Ticket 2
+  let second = close_ticket (await current)
+  first + second
+
+// --- OWN-07: Typestate protocol transitions & Unknown phase recovery ---
+
+type Writing = Writing
+
+type Sealed = Sealed
+
+type Uncertain = Uncertain
+
+type Receipt = Receipt Int
+
+linear type Upload (s : Region) p = Upload Int
+
+type WriteResult (s : Region) =
+  | WriteOk (Upload s Writing)
+  | WriteRetry (Upload s Writing)
+  | WriteClosed
+
+type PublishResult (s : Region) =
+  | Published Receipt
+  | PublishFailed (Upload s Sealed)
+  | PublishUncertain (Upload s Uncertain)
+
+open_upload : Fiber.Owner s ->{} Upload s Writing
+let open_upload _ = Upload 1
+
+write_chunk : Int -> Upload s Writing ->{} WriteResult s
+let write_chunk n u =
+  match u with
+  | Upload k ->
+    if n > 0 then
+      WriteOk (Upload (k + n))
+    else if n == 0 then
+      WriteRetry (Upload k)
+    else
+      WriteClosed
+
+seal_upload : Upload s Writing -> Upload s Sealed
+let seal_upload u =
+  match u with
+  | Upload k -> Upload k
+
+publish_upload : Upload s Sealed ->{} PublishResult s
+let publish_upload u =
+  match u with
+  | Upload k ->
+    if k > 10 then
+      Published (Receipt k)
+    else if k > 0 then
+      PublishFailed (Upload k)
+    else
+      PublishUncertain (Upload k)
+
+abort_sealed : Upload s Sealed ->{} Int
+let abort_sealed u =
+  match u with
+  | Upload k -> k
+
+reconcile_uncertain : Upload s Uncertain ->{} Int
+let reconcile_uncertain u =
+  match u with
+  | Upload k -> k
+
+typestate_workflow : Int ->{} Int
+let typestate_workflow n = scope s {
+  let u0 = open_upload s
+  match write_chunk n u0 with
+  | WriteClosed -> 0
+  | WriteRetry u1 ->
+    match write_chunk 5 u1 with
+    | WriteOk u2 -> abort_sealed (seal_upload u2)
+    | WriteRetry u2 -> abort_sealed (seal_upload u2)
+    | WriteClosed -> 0
+  | WriteOk u1 ->
+    match publish_upload (seal_upload u1) with
+    | Published (Receipt r) -> r
+    | PublishFailed sealed -> abort_sealed sealed
+    | PublishUncertain unknown -> reconcile_uncertain unknown
+}
+
+// --- OWN-08: Scoped defer & errdefer ownership handoff ---
+
+noop_effect : Unit ->{} Unit
+let noop_effect () =
+  let _ = Ref.make 0
+  ()
+
+defer_takes_ownership : Ticket ->{} Int
+let defer_takes_ownership t = scope {
+  defer {
+    let _ = close_ticket t
+    ()
+  }
+  noop_effect ()
+  42
+}
+
+errdefer_returns_on_normal_path : Ticket ->{} Ticket
+let errdefer_returns_on_normal_path t = scope {
+  errdefer {
+    let _ = close_ticket t
+    ()
+  }
+  noop_effect ()
+  t
+}
+
+// --- OWN-10: Bounded synchronous callback borrows ---
+
+make_counter : Int -> Int ->{} Owned Counter
+let make_counter id count = { id = id; count = count }
+
+bump_local : forall (s : Region). Local s Counter ->{mut s} Int
+let bump_local loc =
+  loc.count = loc.count + 1
+  loc.count
+
+read_id_local : forall (s : Region). Local s Counter -> Int
+let read_id_local loc = loc.id
+
+borrow_exclusive_and_reborrow : Unit ->{} Int
+let borrow_exclusive_and_reborrow () =
+  let c = make_counter 10 0
+  let a =
+    borrow_owned c (fun loc ->
+      loc.count = loc.count + 2
+      bump_local loc
+    )
+  let b = borrow_owned c bump_local
+  let id = borrow_read c (fun loc -> borrow_read c (loc.id + _.id))
+  let id2 = borrow_read c read_id_local
+  ignore c
+  a + b + id + id2
+
+borrow_owned_with_nested_read_and_capture : Ticket ->{} Int
+let borrow_owned_with_nested_read_and_capture t =
+  let c1 = make_counter 1 10
+  let c2 = make_counter 2 20
+  let total =
+    borrow_owned c1 (fun l1 ->
+      let extra = borrow_read c2 .id
+      l1.count = l1.count + extra + close_ticket t
+      l1.count
+    )
+  ignore c1
+  ignore c2
+  total
+
+drain_tickets : List Ticket -> Int
+let rec drain_tickets items =
+  match items with
+  | [] -> 0
+  | [t, ...rest] -> close_ticket t + drain_tickets rest
+
+// --- OWN-11: Channels (Queue) and Fiber.spawn_once / join ---
+
+queue_owned_roundtrip : Ticket ->{Async} Int
+let queue_owned_roundtrip t =
+  let q : Queue.Queue {} Ticket = Queue.unbounded ()
+  let first =
+    match Queue.offer_owned t q with
+    | Ok () -> 0
+    | Err returned -> close_ticket returned
+  let second =
+    match Queue.take q with
+    | Some taken -> close_ticket taken
+    | None -> 0
+  let rest = Queue.close_drain q
+  let drained = drain_tickets rest
+  first + second + drained
+
+fiber_spawn_once_linear : Ticket ->{Async} Int
+let fiber_spawn_once_linear t = scope s {
+  let f = Fiber.spawn_once s (fun _ -> ()) (task { t })
+  close_ticket (Fiber.join f)
+}
+
+// --- OWN-12: Reviewed FFI ownership contracts ---
+
+ffi_consume_ticket : Ticket ->{} Int
+foreign effect ffi_consume_ticket from "host-native" "consumeTicket"
+  owned 0
+  reviewed "host-native@1.0.0"
+
+ffi_borrow_counter : Owned Counter ->{} Int
+foreign effect ffi_borrow_counter from "host-native" "readCounter"
+  retention call
+  reviewed "host-native@1.0.0"
+
+ffi_mint_counter : Int ->{} Owned Counter
+foreign effect ffi_mint_counter from "host-native" "mintCounter"
+  reviewed "host-native@1.0.0"
