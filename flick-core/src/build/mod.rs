@@ -242,7 +242,7 @@ pub(super) fn optimized_builtin_with_primitives(
     let generics = |m: &str, name: &str| generic_of(modules, m, name, by_class, false);
     let definitions = |m: &str, name: &str| generic_of(modules, m, name, by_class, true);
     let arity = |m: &str, name: &str| arity_of(modules, m, name, by_class);
-    let _ = opt::optimize_with_cost(
+    let _ = opt::optimize_builtin_with_cost(
         &mut ir,
         &exported,
         &generics,
