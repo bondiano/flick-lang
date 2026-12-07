@@ -1,0 +1,36 @@
+// A module-level hoisted operation looks up its provider on each call:
+// under two nested handlers where the inner one is partial, and under a
+// `provide` that replaces the service.
+module App.Main exposing (main)
+
+service Tag =
+  primary : String ->{} String
+  secondary : String ->{} String
+
+provided_impl : Tag.Impl
+let provided_impl = {
+  primary = ("provided-primary:" ++)
+  secondary = ("provided-secondary:" ++)
+}
+
+call_primary : String ->{Tag} String
+let call_primary = Tag.primary
+
+call_both : String ->{Tag} String
+let call_both x = Tag.primary x ++ " | " ++ Tag.secondary x
+
+main : Unit ->{Host.Console} Unit
+let main () =
+  let lines =
+    try
+      let a = call_both "outer"
+      let b =
+        try call_both "inner" with
+        | Tag.secondary x -> "inner-partial:" ++ x
+      let c = provide Tag provided_impl { call_both "provided" }
+      let d = call_primary "back-outer"
+      [a, b, c, d]
+    with
+    | Tag.primary x -> "outer-primary:" ++ x
+    | Tag.secondary x -> "outer-secondary:" ++ x
+  for line <- lines do Platform.stdout_line line

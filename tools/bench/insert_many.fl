@@ -1,0 +1,31 @@
+// Bulk updates with HashMap.insert_many into an existing 10 000-entry map,
+// keeping the base map persistent across rounds.
+module App.Main exposing (main)
+
+base_size : Int
+let base_size = 10000
+
+batch_size : Int
+let batch_size = 10000
+
+rounds : Int
+let rounds = 25
+
+main : Unit ->{Host.Console} Unit
+let main () =
+  let base_entries = List.map (_1, _1 * 3 + 1) (List.range 0 base_size)
+  let base = HashMap.from_list EqHash.canonical base_entries
+  let batch = List.map (_1 + 5000, _1 * 7 + 2) (List.range 0 batch_size)
+  loop : Int -> Int -> Int
+  let rec loop r acc =
+    if r == rounds then
+      acc
+    else
+      let updated = HashMap.insert_many batch base
+      let s = HashMap.size updated
+      let v1 = Option.with_default 0 (HashMap.get (r * 137) updated)
+      let v2 = Option.with_default 0 (HashMap.get (5000 + r * 251) updated)
+      loop (r + 1) (acc + s + v1 + v2)
+  let total = loop 0 0
+  let base_check = HashMap.size base + Option.with_default 0 (HashMap.get 5000 base)
+  Platform.stdout_line (show [total, base_check])

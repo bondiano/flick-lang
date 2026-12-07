@@ -24,20 +24,63 @@ const BUNDLE = "tools/bundle-size/programs.mjs";
 
 const size = (p) => ({ better: "lower", unit: "KB gzip", budget: p.budget, tolerance: 0, reason: p.reason });
 
-/** The Go / native CPU-time ratio budgets in `tools/bench/budgets.json`. */
+/** The Go / native and JS (rt / native) CPU-time ratio budgets in `tools/bench/budgets.json`. */
+const parseBenchTarget = (val) => {
+  if (typeof val === "number" || val === null) return { budget: val };
+  if (val && typeof val === "object" && ("budget" in val)) {
+    return { budget: val.budget, ...(val.reason ? { reason: val.reason } : {}) };
+  }
+  return undefined;
+};
+
 export const benchBudgets = (bench = {}) =>
   Object.fromEntries(
-    Object.entries(bench).map(([name, entry]) => {
-      const b = typeof entry === "number" || entry === null ? { budget: entry } : entry;
+    Object.entries(bench).flatMap(([name, entry]) => {
+      if (typeof entry === "number" || entry === null) {
+        return [[`bench.${name}`, { better: "lower", unit: "x", tolerance: 0, budget: entry }]];
+      }
+      if (!entry || typeof entry !== "object") return [];
+      if ("go" in entry || "js" in entry) {
+        const out = [];
+        const go = parseBenchTarget(entry.go);
+        if (go) {
+          out.push([
+            `bench.${name}`,
+            {
+              better: "lower",
+              unit: "x",
+              tolerance: 0,
+              budget: go.budget,
+              ...(go.reason ?? entry.goReason ? { reason: go.reason ?? entry.goReason } : {}),
+            },
+          ]);
+        }
+        const js = parseBenchTarget(entry.js);
+        if (js) {
+          out.push([
+            `bench.js.${name}`,
+            {
+              better: "lower",
+              unit: "x",
+              tolerance: 0,
+              budget: js.budget,
+              ...(js.reason ?? entry.jsReason ? { reason: js.reason ?? entry.jsReason } : {}),
+            },
+          ]);
+        }
+        return out;
+      }
       return [
-        `bench.${name}`,
-        {
-          better: "lower",
-          unit: "x",
-          tolerance: 0,
-          budget: b.budget,
-          ...(b.reason ? { reason: b.reason } : {}),
-        },
+        [
+          `bench.${name}`,
+          {
+            better: "lower",
+            unit: "x",
+            tolerance: 0,
+            budget: entry.budget,
+            ...(entry.reason ? { reason: entry.reason } : {}),
+          },
+        ],
       ];
     }),
   );

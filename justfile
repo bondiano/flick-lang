@@ -376,10 +376,16 @@ load-json target="go" soak="30" port="3920" workers="8" server_cpus="0-7" client
       if [ "{{target}}" = go ]; then du -b tools/load/json/dist/go/flick-server; elif [ "{{target}}" = vm ]; then du -b tools/load/json/dist/vm/server.fvm; else du -sb tools/load/json/dist/js; fi; \
       exit $status
 
-# Time the programs of tools/bench, built in release, on Node and as Go executables: the median of `runs`
-bench runs="5":
-    cargo build -p flick
-    node tools/bench/index.mjs target/debug/flick {{runs}}
+# Time the programs of tools/bench, built in release, on Node and as Go executables: the least CPU time of alternated runs
+bench runs="5": e2e-compiler
+    pnpm -C runtime build
+    pnpm -C packages/effect-ts build
+    node tools/bench/index.mjs {{flick}} {{runs}}
+
+# Microbenchmarks of single operations of the JS rt kernel (`runtime/dist`), written to target/bench-kernel.json
+bench-kernel:
+    pnpm -C runtime build
+    node tools/bench/kernel.mjs
 
 # Run the runtime cases `runs` times each on both targets with random interleavings
 # (FLICK_STRESS) and check every trace against λRT; prefixes pick other portable cases. Not in CI

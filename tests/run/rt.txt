@@ -83,6 +83,7 @@ codegen/given_shadow
 codegen/handler_arms
 codegen/handlers
 codegen/partial_handlers
+codegen/operation_hoist_providers
 codegen/prototype_operation
 codegen/higher_rank
 codegen/implicit
@@ -123,6 +124,7 @@ codegen/service_place
 codegen/service_reprovide
 codegen/services
 codegen/shadowed_globals
+codegen/sort_primitives_and_custom_ord
 effect/service_params
 effect/effect_params
 effect/effect_instances
