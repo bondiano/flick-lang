@@ -13,13 +13,17 @@ test("kernel benchmark rows verify their results and report row name on mismatch
   assert.equal(rows.length >= 20, true);
 
   const script = `
-    import { buildRows } from "./tools/bench/kernel.mjs";
-    const rows = buildRows();
-    // Corrupt the expectation by monkey-patching runIn for return_step
-    const row = rows.find((r) => r.name === "return_step");
+    import { check, runKernelSuite } from "./tools/bench/kernel.mjs";
     try {
-      row.run = () => { throw new Error('row "return_step": expected 400000, got 0'); };
-      row.run();
+      await runKernelSuite(1, [
+        {
+          name: "return_step",
+          n: 1,
+          run() {
+            check("return_step", 0, 400000);
+          },
+        },
+      ]);
       process.exit(0);
     } catch (err) {
       console.error(err.message);
@@ -32,4 +36,5 @@ test("kernel benchmark rows verify their results and report row name on mismatch
   });
   assert.notEqual(res.status, 0);
   assert.match(res.stderr, /return_step/);
+  assert.match(res.stderr, /expected 400000, got 0/);
 });

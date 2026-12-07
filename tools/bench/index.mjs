@@ -227,7 +227,8 @@ export const formatReport = (rows, meta) => {
   const lines = [
     `${meta.cpu}, Node ${meta.node}, ${meta.go}, GOGC=${meta.gogc}`,
     `load average ${meta.loadBefore} before, ${meta.loadAfter} after`,
-    `JS (rt, native, effect) & Go (flick, native): least user+sys CPU (rusage) and least wall of ${meta.goRuns} alternated runs after a warm-up, whole process, release`,
+    `JS (rt, native, effect) & Go (flick, native): least user+sys CPU (rusage) of ${meta.goRuns} alternated runs after a warm-up, whole process, release`,
+    ...(meta.startupModules !== undefined ? [`startup on rt: ${meta.startupModules} ES modules`] : []),
     "",
     TABLE_HEADER,
     ...persistent.map(formatRow),
@@ -276,6 +277,25 @@ export const measureGroup = (rusageBin, { runs, gogc = "", cmds }) => {
 export const measureSingle = (rusageBin, { runs, gogc, bin, args = [] }) => {
   const raw = run(rusageBin, ["--runs", String(runs), "--gogc", gogc, "--", bin, ...args]);
   return JSON.parse(raw);
+};
+
+const countLoadedModules = (nodeBin, entryPath) => {
+  const script = [
+    'import { registerHooks } from "node:module";',
+    "const loaded = [];",
+    "registerHooks({ load(url, ctx, next) { loaded.push(url); return next(url, ctx); } });",
+    'process.on("beforeExit", () => console.error(JSON.stringify({ total: loaded.length })));',
+    `await import(${JSON.stringify(entryPath)});`,
+  ].join("\n");
+  const res = spawnSync(nodeBin, ["--input-type=module", "-e", script], { encoding: "utf8" });
+  if (res.status !== 0) return undefined;
+  const line = res.stderr.trim().split("\n").pop();
+  try {
+    const parsed = JSON.parse(line ?? "");
+    return typeof parsed.total === "number" ? parsed.total : undefined;
+  } catch {
+    return undefined;
+  }
 };
 
 /** The 1, 5 and 15 minute load averages, where Linux tells them. */
@@ -364,6 +384,7 @@ const main = () => {
   const jobs = only ? allJobs.filter((j) => only.has(j.name) || j.name === "startup") : allJobs;
 
   let startupGapCpuMs = 0;
+  let startupModules;
   const evaluated = [];
   for (const { name, input, go: goFlags, args, hasNative, hasNativeJs } of jobs) {
     run(flick, [
@@ -421,6 +442,7 @@ const main = () => {
       });
       if (name === "startup") {
         startupGapCpuMs = Math.max(0, rtStats.cpuMinMs - nativeJsStats.cpuMinMs);
+        startupModules = countLoadedModules(nodeBin, rtMain);
       }
     } else {
       const projectRuns = Math.min(jsRuns, 3);
@@ -502,6 +524,7 @@ const main = () => {
     gogc,
     jsRuns,
     goRuns: runs,
+    startupModules,
     loadBefore,
     loadAfter: loadavg(),
   });
