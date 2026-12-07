@@ -64,6 +64,32 @@ pub(crate) struct Condition {
     pub(crate) right: Expr,
 }
 
+impl Condition {
+    /// Estimates the simple bound distance for `i < limit` / `i > limit` loops
+    /// so lazy browser backends skip Wasm instantiation on tiny loops.
+    #[must_use]
+    pub(crate) fn estimated_bound_span(&self, values: &[i32; MAX_INPUTS]) -> Option<u32> {
+        let eval_atom = |expr: &Expr| -> Option<i64> {
+            match *expr {
+                Expr::Constant(c) => Some(i64::from(c)),
+                Expr::Input(idx) => values.get(idx).map(|&v| i64::from(v)),
+                _ => None,
+            }
+        };
+        let l = eval_atom(&self.left)?;
+        let r = eval_atom(&self.right)?;
+        let span = match self.op {
+            Comparison::Lt => (r - l).max(0),
+            Comparison::Le => (r - l + 1).max(0),
+            Comparison::Gt => (l - r).max(0),
+            Comparison::Ge => (l - r + 1).max(0),
+            Comparison::Ne => (r - l).abs(),
+            Comparison::Eq => return None,
+        };
+        Some(u32::try_from(span).unwrap_or(u32::MAX))
+    }
+}
+
 /// Supported signed 32-bit integer comparisons.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Comparison {

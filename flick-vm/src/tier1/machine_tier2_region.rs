@@ -1,12 +1,28 @@
-//! Tier-2 Cranelift pure region dispatch and zero-leak tier-1 bailout replay.
+//! Tier-2 pure-region dispatch and zero-leak tier-1 bailout replay.
 
-#![cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+#![cfg(feature = "wasm-region-emit")]
 
 use std::sync::atomic::Ordering;
 
-use super::machine::{Machine, RegVal};
+use super::machine::{Machine, RegVal, SliceBudget};
+use crate::sandbox::WallDeadline;
 use crate::tier2::region::runtime::{RegionRunOutcome, execute_region_entry};
 use crate::tier2::{BailoutHook, RegionBailoutHook, RegionBailoutKind};
+
+/// Maximum fuel granted to one pure-region Wasm invocation while a wall-clock
+/// deadline is active (~5-20 ms in native/browser Wasm), so wall deadlines are
+/// observed promptly without disabling Tier 2 under default sandboxes.
+const TIER2_REGION_WALL_MAX_FUEL: u64 = 2_000_000;
+
+/// Fuel allowance per remaining wall-clock millisecond so tight deadlines
+/// (e.g. 1-50 ms tests) bail out promptly before overshooting.
+const TIER2_REGION_WALL_FUEL_PER_MS: u64 = 20_000;
+
+/// Minimum fuel slice granted to a pure-region call during cooperative stepping
+/// (still strictly bounded by `self.fuel` and any wall-clock cap) so whole pure
+/// entries such as the MTL planner finish in one Wasm call instead of thrashing
+/// across small cooperative slices.
+const COOP_REGION_MIN_FUEL: u64 = 2_000_000;
 
 impl Machine<'_, '_> {
     #[inline]
@@ -23,18 +39,24 @@ impl Machine<'_, '_> {
     }
 
     fn has_active_scheduler_or_zero_fuel(&self) -> bool {
-        #[cfg(feature = "native-host")]
+        #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
         let has_wall_deadline = self.test_wall_deadline.is_some();
-        #[cfg(not(feature = "native-host"))]
+        #[cfg(not(all(feature = "native-host", not(target_arch = "wasm32"))))]
         let has_wall_deadline = false;
         let has_external_interrupt = self
             .external_interrupt
             .as_ref()
             .is_some_and(|flag| flag.load(Ordering::Acquire));
+        let sandbox_expired = self
+            .sandbox
+            .wall_deadline
+            .as_ref()
+            .is_some_and(WallDeadline::is_expired);
         !self.run_queue.is_empty()
             || (!self.test_clock_mode && !self.timers.is_empty())
             || self.interrupt_requested.is_some()
             || has_wall_deadline
+            || sandbox_expired
             || has_external_interrupt
             || self.fuel == 0
     }
@@ -42,18 +64,27 @@ impl Machine<'_, '_> {
     /// Attempts to execute pure function/entry `code` via the compiled Tier-2
     /// core WebAssembly module.
     ///
-    /// On `Some(result)`, `self.fuel` is updated to the remaining fuel after the
-    /// native execution; caller must release `args` via `Heap::drop_values`.
+    /// On `Some(result)`, `self.fuel` is reduced by the consumed fuel; caller
+    /// must release `args` via `Heap::drop_values`.
     /// On `None`, `self.fuel`, `self.heap`, and `args` remain untouched so Tier 1
     /// replays the call with its original unmodified inputs.
-    pub(super) fn try_run_tier2_region(&mut self, code: usize, args: &[RegVal]) -> Option<RegVal> {
-        if self.debug_blocks_native() {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "checks guards, computes fuel/stack budgets, dispatches region, and handles outcomes"
+    )]
+    pub(super) fn try_run_tier2_region(
+        &mut self,
+        code: usize,
+        args: &[RegVal],
+        added_frames: usize,
+    ) -> Option<RegVal> {
+        if self.debug_blocks_native() || self.sandbox.abort.is_some() {
             return None;
         }
-        let (meta, instance, hook) = {
+        let (meta, hook, entry_has_loop) = {
             let t2 = self.tier2.as_ref()?;
             let meta = t2.regions.entry_for(code)?;
-            if t2.hook != BailoutHook::None
+            if (t2.hook != BailoutHook::None && t2.region_hook == RegionBailoutHook::None)
                 || (t2.region_hook != RegionBailoutHook::ForceWasmTrap
                     && t2.trapped_regions.contains(&code))
                 || (t2.region_hook != RegionBailoutHook::ForceArenaLimit
@@ -67,8 +98,11 @@ impl Machine<'_, '_> {
             {
                 return None;
             }
-            let instance = t2.regions.instance()?;
-            (meta, instance, t2.region_hook)
+            (
+                meta,
+                t2.region_hook,
+                !meta.integer_loop_candidates.is_empty(),
+            )
         };
         if let RegionBailoutHook::ForceBeforeCall(kind) = hook {
             self.record_tier2_region_bailout(kind);
@@ -78,19 +112,52 @@ impl Machine<'_, '_> {
             self.record_tier2_region_bailout(RegionBailoutKind::Guard);
             return None;
         }
+        let force_instantiate = hook != RegionBailoutHook::None;
+        let handle = self
+            .tier2
+            .as_ref()?
+            .regions
+            .resolve_handle(force_instantiate, entry_has_loop)?;
+
+        let mut region_fuel = self.fuel;
+        if let SliceBudget::Active { remaining, .. } = self.slice_budget {
+            region_fuel = region_fuel.min(remaining.max(COOP_REGION_MIN_FUEL));
+        }
+        if let Some(deadline) = &self.sandbox.wall_deadline {
+            let rem_ms = deadline.remaining_ms();
+            if rem_ms == 0 {
+                self.record_tier2_region_bailout(RegionBailoutKind::Guard);
+                return None;
+            }
+            let wall_cap = rem_ms
+                .saturating_mul(TIER2_REGION_WALL_FUEL_PER_MS)
+                .min(TIER2_REGION_WALL_MAX_FUEL);
+            region_fuel = region_fuel.min(wall_cap);
+        }
+        if region_fuel == 0 {
+            self.record_tier2_region_bailout(RegionBailoutKind::Guard);
+            return None;
+        }
+
+        let stack_budget = self.sandbox.max_stack_depth.map_or(i32::MAX, |limit| {
+            i32::try_from(limit.saturating_sub(self.frames.len().saturating_add(added_frames)))
+                .unwrap_or(i32::MAX)
+        });
+
         if let Some(t2) = self.tier2.as_mut() {
             t2.counters.region_calls += 1;
         }
 
         match execute_region_entry(
-            instance,
+            handle,
             meta,
             self.heap,
             self.image,
             self.execution,
             &self.globals,
             args,
-            self.fuel,
+            region_fuel,
+            stack_budget,
             hook,
         ) {
             RegionRunOutcome::Completed {
@@ -107,7 +174,15 @@ impl Machine<'_, '_> {
                 {
                     t2.heavy_boundary_regions.insert(code);
                 }
-                self.fuel = remaining_fuel;
+                if region_fuel != u64::MAX {
+                    let consumed = region_fuel.saturating_sub(remaining_fuel);
+                    if self.fuel != u64::MAX {
+                        self.fuel = self.fuel.saturating_sub(consumed);
+                    }
+                    if let SliceBudget::Active { remaining, .. } = &mut self.slice_budget {
+                        *remaining = remaining.saturating_sub(consumed);
+                    }
+                }
                 Some(result)
             }
             RegionRunOutcome::Bailout {

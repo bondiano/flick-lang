@@ -68,9 +68,10 @@ use crate::sandbox::{
 };
 use crate::stdlib::{HostCallbacks, HostFetchRequest, HostFetchResponse};
 use crate::tier0::{
-    Error, Heap, HostMode, SessionHandlerKind, SessionPersistentState, SuspendedSessionEval, Value,
+    Error, Heap, HostMode, SessionHandlerKind, SessionPersistentState, Value,
     allocate_execution_id, shutdown_persistent_state,
 };
+use step::ActiveEval;
 
 /// Calling convention of a `:handle` closure installed on [`VmSession`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -172,6 +173,7 @@ pub struct VmSession {
     pub(crate) tier1_cache: BTreeMap<(Name, Option<Name>), CachedPrepared>,
     pub(crate) tier2_cache: NativeRegionCache,
     pub(crate) last_tier2_counters: Option<ExecutionCounters>,
+    pub(crate) force_region_guard_fail: bool,
     pub(crate) region_invalidators: Vec<Box<dyn RegionInvalidator>>,
     pub(crate) step_tasks: BTreeMap<StepTaskId, SuspendedTask>,
     pub(crate) next_step_task: StepTaskId,
@@ -181,7 +183,7 @@ pub struct VmSession {
     pub(crate) host_mode: HostMode,
     pub(crate) program_args: Vec<String>,
     pub(crate) host_callbacks: Option<Box<dyn HostCallbacks>>,
-    active_eval: Option<Box<SuspendedSessionEval>>,
+    active_eval: Option<ActiveEval>,
     debugger: Debugger,
     pub(crate) fuel: u64,
     pub(crate) sandbox: SandboxConfig,
@@ -236,6 +238,7 @@ impl VmSession {
             tier1_cache: BTreeMap::new(),
             tier2_cache,
             last_tier2_counters: None,
+            force_region_guard_fail: false,
             region_invalidators,
             step_tasks: BTreeMap::new(),
             next_step_task: 1,
@@ -251,6 +254,18 @@ impl VmSession {
             sandbox,
             shutdown_done: false,
         }
+    }
+
+    /// Enables or disables forced Wasm guard bailouts in Tier-2 pure regions
+    /// (test hook for verifying transparent bytecode fallback).
+    pub fn set_force_region_guard_fail(&mut self, enabled: bool) {
+        self.force_region_guard_fail = enabled;
+    }
+
+    /// Returns whether Tier-2 pure regions currently force Wasm guard bailouts.
+    #[must_use]
+    pub const fn force_region_guard_fail(&self) -> bool {
+        self.force_region_guard_fail
     }
 
     /// Installs or clears embedder-supplied [`HostCallbacks`] (console, clock,
@@ -451,6 +466,8 @@ impl VmSession {
         if self.active_eval.is_some() {
             let _ = self.abandon();
         }
+        self.tier1_cache.clear();
+        self.tier2_cache.clear();
         self.shutdown_done = true;
         let bg_res = self.jobs.kill_all();
         let mut heap_err: Option<Error> = None;

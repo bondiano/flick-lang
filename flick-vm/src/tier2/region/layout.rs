@@ -74,6 +74,7 @@ pub(crate) const BAILOUT_CELL_IDENTITY: i32 = 5;
 
 pub(crate) const HOOK_FORCE_TRAP: i32 = 1 << 0;
 pub(crate) const HOOK_FORCE_ARENA_LIMIT: i32 = 1 << 1;
+pub(crate) const HOOK_FORCE_GUARD: i32 = 1 << 2;
 
 #[must_use]
 pub(crate) const fn val_unit() -> u64 {
@@ -182,7 +183,7 @@ pub(crate) fn cmp_utf16(a: &str, b: &str) -> Ordering {
 
 /// Interned tables shared between the emitted Wasm module and `"flick_vm"` host helpers.
 #[derive(Debug, Default)]
-pub(crate) struct RegionTables {
+pub struct RegionTables {
     pub(crate) tags: Vec<String>,
     pub(crate) tag_ids: BTreeMap<String, usize>,
     pub(crate) record_fields: Vec<String>,

@@ -81,7 +81,7 @@ pub struct ExecutionCounters {
 
 impl ExecutionCounters {
     /// Records one native loop bailout of `kind`.
-    #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+    #[cfg(feature = "wasm-region-emit")]
     pub(crate) fn record_bailout(&mut self, kind: BailoutKind) {
         self.loop_bailouts += 1;
         *self.bailouts_by_kind.entry(kind).or_insert(0) += 1;
@@ -94,7 +94,7 @@ impl ExecutionCounters {
     }
 
     /// Records one pure region bailout of `kind`.
-    #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+    #[cfg(feature = "wasm-region-emit")]
     pub(crate) fn record_region_bailout(&mut self, kind: RegionBailoutKind) {
         self.region_bailouts += 1;
         *self.region_bailouts_by_kind.entry(kind).or_insert(0) += 1;
@@ -150,6 +150,8 @@ pub enum RegionBailoutHook {
     ForceBeforeCall(RegionBailoutKind),
     /// Trigger an actual WebAssembly `unreachable` trap inside the compiled pure region.
     ForceWasmTrap,
+    /// Force the compiled pure region entry wrapper to trigger a runtime `Guard` bailout inside Wasm.
+    ForceWasmGuard,
     /// Force the 64 MiB linear-memory arena allocator to hit [`RegionBailoutKind::ArenaLimit`].
     ForceArenaLimit,
 }

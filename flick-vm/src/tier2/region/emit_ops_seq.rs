@@ -1,6 +1,6 @@
 //! Inline linear-memory list iterator (`SeqOpen` / `SeqNext`) Wasm codegen for Tier-2 regions.
 
-#![cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+#![cfg(feature = "wasm-region-emit")]
 
 use flick_core::ir::memory::ValueRep;
 use wasm_encoder::{BlockType, Instruction};

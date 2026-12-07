@@ -56,14 +56,17 @@ reference-counted tier-0 executor (`tier0`) specified in
   `test_runner/`) running over `tier0::Heap` and `crate::stdlib`, and the
   Lean recomputation certificates of the unfused translation (`lean_cert.rs`,
   `lean_cert_instr.rs`, `lean_cert_ir.rs`).
-- `src/tier2/` — Cranelift-compiled integer loop and pure region executor
-  (`mod.rs`, `plan.rs`, `period.rs`, `ref_globals.rs`, `wasm.rs`, `native.rs`,
-  `hooks.rs`, `region/`) gated behind the `native-regions` feature (disabled on
-  `wasm32`), emitting `wasmparser`-validated core Wasm importing only from
-  `"flick_vm"`, with period unrolling (`2..=8`), curried closure devirtualization,
-  1-word nominal wrappers, a 64 MiB linear-memory arena with loop watermark
-  compaction, serialized concurrent region entry execution, live
-  `NativeRegionCache` (`RegionInvalidator`), and clean tier-1 bailout replay.
+- `src/tier2/` — Tier-2 integer loop and pure region emitter/executor
+  (`mod.rs`, `backend.rs`, `wasmtime_backend.rs`, `plan.rs`, `period.rs`,
+  `ref_globals.rs`, `wasm.rs`, `native.rs`, `hooks.rs`, `region/`): core Wasm
+  emission and the shared `ArenaHost`/`RegionBackend` seam sit behind
+  `wasm-region-emit` (pure-Rust `wasm-encoder`, `wasm32`-compatible), while
+  native `wasmtime` + Cranelift + `wasmparser` validation sits behind
+  `native-regions`. Emits core Wasm importing only from `"flick_vm"`, with
+  period unrolling (`2..=8`), curried closure devirtualization, 1-word nominal
+  wrappers, a 64 MiB linear-memory arena with loop watermark compaction,
+  serialized concurrent region entry execution, live `NativeRegionCache`
+  (`RegionInvalidator`), and clean tier-1 bailout replay.
 - `src/plugins/` (`vm-plugins` feature) — VM plugins, components of
   `flick:vm-plugin` (`flick-plugin/wit/vm/`): loading under the sandbox's
   `plugins` capability, linking against the program's interfaces, the value

@@ -1,12 +1,14 @@
 //! Purity analysis, transitive dependency discovery, and region entry selection.
 
-#![cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+#![cfg(feature = "wasm-region-emit")]
 
 use std::collections::{BTreeMap, BTreeSet};
+#[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
 use std::sync::Arc;
 
 use flick_core::ir::memory::Name;
 
+#[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
 use super::hot::{HotFunction, HotSet};
 use super::select_pure::{
     collect_transitive_deps, entry_applies_impure_closure, is_entry_worthy, is_pure_instr_syntax,
@@ -25,15 +27,29 @@ pub(crate) struct RegionPlan {
     pub(crate) referenced_globals: Vec<usize>,
     pub(crate) all_deps: BTreeSet<Name>,
     /// The hot intrinsics the pure functions call, as the region takes them in.
+    #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
     pub(crate) hot: Vec<(String, String, Arc<HotFunction>)>,
 }
 
 impl RegionPlan {
+    #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+    pub(crate) fn analyze(bytecode: &Tier1Prepared, hot: &HotSet) -> Self {
+        Self::analyze_inner(bytecode, hot)
+    }
+
+    #[cfg(not(all(feature = "native-regions", not(target_arch = "wasm32"))))]
+    pub(crate) fn analyze_plain(bytecode: &Tier1Prepared) -> Self {
+        Self::analyze_inner(bytecode)
+    }
+
     #[expect(
         clippy::too_many_lines,
         reason = "purity fixed-point, closure table, and dependency plan"
     )]
-    pub(crate) fn analyze(bytecode: &Tier1Prepared, hot: &HotSet) -> Self {
+    fn analyze_inner(
+        bytecode: &Tier1Prepared,
+        #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))] hot: &HotSet,
+    ) -> Self {
         let mut pure_funcs: BTreeSet<usize> = bytecode
             .functions
             .iter()
@@ -41,7 +57,16 @@ impl RegionPlan {
             .filter_map(|(idx, func)| {
                 func.instructions
                     .iter()
-                    .all(|instr| is_pure_instr_syntax(instr) || hot_call(instr, hot).is_some())
+                    .all(|instr| {
+                        #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+                        {
+                            is_pure_instr_syntax(instr) || hot_call(instr, hot).is_some()
+                        }
+                        #[cfg(not(all(feature = "native-regions", not(target_arch = "wasm32"))))]
+                        {
+                            is_pure_instr_syntax(instr)
+                        }
+                    })
                     .then_some(idx)
             })
             .collect();
@@ -134,18 +159,22 @@ impl RegionPlan {
             });
         }
 
-        let mut used_hot: Vec<(String, String, Arc<HotFunction>)> = Vec::new();
-        for &code in &pure_funcs {
-            for instr in &bytecode.functions[code].instructions {
-                if let Some(called) = hot_call(instr, hot)
-                    && !used_hot
-                        .iter()
-                        .any(|(p, n, _)| (p, n) == (&called.0, &called.1))
-                {
-                    used_hot.push(called.clone());
+        #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+        let used_hot = {
+            let mut used_hot: Vec<(String, String, Arc<HotFunction>)> = Vec::new();
+            for &code in &pure_funcs {
+                for instr in &bytecode.functions[code].instructions {
+                    if let Some(called) = hot_call(instr, hot)
+                        && !used_hot
+                            .iter()
+                            .any(|(p, n, _)| (p, n) == (&called.0, &called.1))
+                    {
+                        used_hot.push(called.clone());
+                    }
                 }
             }
-        }
+            used_hot
+        };
 
         Self {
             pure_funcs,
@@ -155,12 +184,17 @@ impl RegionPlan {
             closure_table_index,
             referenced_globals: all_referenced_globals.into_iter().collect(),
             all_deps,
+            #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
             hot: used_hot,
         }
     }
 }
 
-#[cfg(feature = "vm-plugins")]
+#[cfg(all(
+    feature = "vm-plugins",
+    feature = "native-regions",
+    not(target_arch = "wasm32")
+))]
 pub(crate) fn hot_call<'a>(
     instr: &Instr,
     hot: &'a HotSet,
@@ -179,7 +213,11 @@ pub(crate) fn hot_call<'a>(
         .find(|(p, n, f)| p == plugin && n == name && f.arity == args.len())
 }
 
-#[cfg(not(feature = "vm-plugins"))]
+#[cfg(all(
+    not(feature = "vm-plugins"),
+    feature = "native-regions",
+    not(target_arch = "wasm32")
+))]
 pub(crate) const fn hot_call<'a>(
     _instr: &Instr,
     _hot: &'a HotSet,

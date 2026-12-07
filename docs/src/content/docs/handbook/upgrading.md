@@ -87,6 +87,7 @@ change needs.
 | [VM Tier 1 runs six preparation-time bytecode optimizations](#vm-tier-1-runs-six-preparation-time-bytecode-optimizations) | no | — |
 | [Standalone `flick-vm run --stats-json` and VM performance budgets](#standalone-flick-vm-run---stats-json-and-vm-performance-budgets) | no | — |
 | [Embed `flick-vm` in Rust and C applications](#embed-flick-vm-in-rust-and-c-applications) | no | — |
+| [Browser VM instantiates Tier-2 native regions via WebAssembly](#browser-vm-instantiates-tier-2-native-regions-via-webassembly) | no | — |
 
 `flick check --fix page.md` rewrites the `flick` code blocks of a Markdown
 page, each checked on its own.
@@ -1283,3 +1284,27 @@ CLI process or using native C FFI `dlopen`:
   `flick-vm/examples/embed_rust.rs`) and two-turn C (`examples/embed-c`)
   embedding examples are verified by `just vm-embed`. Existing Flick sources
   require no edits.
+
+## Browser VM instantiates Tier-2 native regions via WebAssembly
+
+`flick-vm` splits core WebAssembly region emission (`wasm-region-emit`, pulling
+only pure-Rust `wasm-encoder` with `default-features = false`) from native
+`wasmtime` + `wasmparser` instantiation (`native-regions`) behind a pluggable
+`flick_vm::tier2::backend::RegionBackend` and `ArenaHost` trait seam:
+
+- `flick-vm-wasm` registers a browser WebAssembly backend that compiles and
+  instantiates emitted integer-loop and pure-region modules synchronously via
+  `WebAssembly.Module` + `WebAssembly.Instance` behind a lazy compile-cost
+  threshold, with zero `wasmtime`, `wasmparser`, or OS-crate dependencies on
+  `wasm32-unknown-unknown`.
+- Cooperative `VmSession` and `ReplVmSession` evaluations execute on Tier 1 +
+  Tier 2 with `regions: true` enabled by default (`set_regions_enabled(bool)`
+  toggles between Tier 2 and Tier 1, `region_stats()` and
+  `active_region_handles()` report live counters and handles, and
+  `swap_definitions_from_image(...)` performs live IR hot swaps with region
+  cache invalidation).
+- All JS module handles are released deterministically from Rust `Drop` impls
+  on hot swap, module unload, session reset, and shutdown, and any guard
+  failure, trap, 64 MiB arena limit, or deep recursion bails out cleanly to
+  Tier 1 bytecode with unmodified inputs. Existing Flick sources require no
+  edits.

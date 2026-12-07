@@ -1,6 +1,6 @@
 //! Linear-memory `"flick_vm"` host intrinsics and record updates.
 
-#![cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+#![cfg(feature = "wasm-region-emit")]
 
 use std::cmp::Ordering;
 use std::str;
@@ -8,7 +8,6 @@ use std::str;
 use flick_core::ir::memory::{FloatIntrinsic, IntIntrinsic, Intrinsic, ListIntrinsic};
 use flick_core::numeric::{Arith, Num, int_arith};
 use flick_core::opt::{js_log, js_number, json_string};
-use wasmtime::Caller;
 
 use super::layout::{
     BAILOUT_GUARD, OBJ_BOXED_AGG, OBJ_KIND_MASK, OBJ_LIST_SLICE, OBJ_RECORD, OBJ_STRING,
@@ -17,18 +16,18 @@ use super::layout::{
     TAG_UNIT, is_tagged, nominal_tag_id, val_bool, val_int, val_payload32, val_ptr, val_small_num,
     val_tag,
 };
-use super::runtime::HostState;
 use super::runtime_cmp::values_order;
 use super::runtime_ops::{ArenaCtx, small_bits};
 use crate::stdlib::primitives::show_utf16_string;
+use crate::tier2::backend::ArenaHost;
 
 pub(crate) fn handle_prim_intrinsic(
-    caller: &mut Caller<'_, HostState>,
+    host: &mut dyn ArenaHost,
     kind_idx: i32,
     arg_count: i32,
 ) -> u64 {
-    let Some(op) = caller
-        .data()
+    let Some(op) = host
+        .host_data()
         .tables
         .intrinsics
         .get(kind_idx as usize)
@@ -36,9 +35,7 @@ pub(crate) fn handle_prim_intrinsic(
     else {
         return 0;
     };
-    let Some(mut ctx) = ArenaCtx::new(caller) else {
-        return 0;
-    };
+    let mut ctx = ArenaCtx::new(host);
     let n = arg_count.max(0) as usize;
     let mut args = Vec::with_capacity(n);
     for i in 0..n {
@@ -60,7 +57,7 @@ pub(crate) fn handle_prim_intrinsic(
     clippy::too_many_lines,
     reason = "exhaustive pure primitive intrinsic dispatch"
 )]
-fn exec_intrinsic(ctx: &mut ArenaCtx<'_, '_>, op: &RegionIntrinsic, args: &[u64]) -> Option<u64> {
+fn exec_intrinsic(ctx: &mut ArenaCtx<'_>, op: &RegionIntrinsic, args: &[u64]) -> Option<u64> {
     if !ctx.charge_fuel(1) {
         return None;
     }
@@ -260,7 +257,7 @@ fn exec_intrinsic(ctx: &mut ArenaCtx<'_, '_>, op: &RegionIntrinsic, args: &[u64]
     }
 }
 
-fn show_val(ctx: &ArenaCtx<'_, '_>, v: u64) -> Option<String> {
+fn show_val(ctx: &ArenaCtx<'_>, v: u64) -> Option<String> {
     if let Some(f) = ctx.read_f64(v) {
         return Some(js_number(f));
     }
@@ -283,9 +280,8 @@ fn show_val(ctx: &ArenaCtx<'_, '_>, v: u64) -> Option<String> {
             match ctx.read_u32(ptr)? & OBJ_KIND_MASK {
                 OBJ_STRING => {
                     let len = ctx.read_u32(ptr + 4)? as usize;
-                    let start = (ptr + 8) as usize;
-                    let bytes = ctx.data().get(start..start + len)?;
-                    let s = str::from_utf8(bytes).ok()?;
+                    let bytes = ctx.read_bytes(ptr + 8, len)?;
+                    let s = str::from_utf8(&bytes).ok()?;
                     Some(json_string(s))
                 }
                 OBJ_UTF16 => {
@@ -310,7 +306,7 @@ fn show_val(ctx: &ArenaCtx<'_, '_>, v: u64) -> Option<String> {
     }
 }
 
-fn exec_list_intrinsic(ctx: &mut ArenaCtx<'_, '_>, op: ListIntrinsic, args: &[u64]) -> Option<u64> {
+fn exec_list_intrinsic(ctx: &mut ArenaCtx<'_>, op: ListIntrinsic, args: &[u64]) -> Option<u64> {
     let some_tag = ctx.tables().tag_ids.get("Prelude.Option.Some").copied()? as u32;
     let none_tag = ctx.tables().tag_ids.get("Prelude.Option.None").copied()? as u32;
     let list_tag = ctx.tables().tag_ids.get("$list").copied()? as u32;
@@ -371,11 +367,7 @@ fn exec_list_intrinsic(ctx: &mut ArenaCtx<'_, '_>, op: ListIntrinsic, args: &[u6
     }
 }
 
-fn exec_float_intrinsic(
-    ctx: &mut ArenaCtx<'_, '_>,
-    op: FloatIntrinsic,
-    args: &[u64],
-) -> Option<u64> {
+fn exec_float_intrinsic(ctx: &mut ArenaCtx<'_>, op: FloatIntrinsic, args: &[u64]) -> Option<u64> {
     let f = |v: u64| -> Option<f64> {
         ctx.read_f64(v).or_else(|| {
             (is_tagged(v) && val_tag(v) == TAG_INT).then(|| f64::from(val_payload32(v) as i32))
@@ -415,7 +407,7 @@ fn exec_float_intrinsic(
     }
 }
 
-fn exec_int_intrinsic(_ctx: &ArenaCtx<'_, '_>, op: IntIntrinsic, args: &[u64]) -> Option<u64> {
+fn exec_int_intrinsic(_ctx: &ArenaCtx<'_>, op: IntIntrinsic, args: &[u64]) -> Option<u64> {
     if !is_tagged(args[0]) || val_tag(args[0]) != TAG_INT {
         return None;
     }
@@ -449,13 +441,13 @@ fn exec_int_intrinsic(_ctx: &ArenaCtx<'_, '_>, op: IntIntrinsic, args: &[u64]) -
 }
 
 pub(crate) fn handle_prim_record_update(
-    caller: &mut Caller<'_, HostState>,
+    host: &mut dyn ArenaHost,
     update_idx: i32,
     object: u64,
     count: i32,
 ) -> u64 {
-    let Some(label_ids) = caller
-        .data()
+    let Some(label_ids) = host
+        .host_data()
         .tables
         .record_updates
         .get(update_idx as usize)
@@ -463,9 +455,7 @@ pub(crate) fn handle_prim_record_update(
     else {
         return 0;
     };
-    let Some(mut ctx) = ArenaCtx::new(caller) else {
-        return 0;
-    };
+    let mut ctx = ArenaCtx::new(host);
     if let Some(v) = exec_record_update(&mut ctx, &label_ids, object, count.max(0) as usize) {
         v
     } else {
@@ -475,7 +465,7 @@ pub(crate) fn handle_prim_record_update(
 }
 
 fn exec_record_update(
-    ctx: &mut ArenaCtx<'_, '_>,
+    ctx: &mut ArenaCtx<'_>,
     label_ids: &[usize],
     object: u64,
     count: usize,

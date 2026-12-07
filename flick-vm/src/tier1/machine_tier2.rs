@@ -1,20 +1,24 @@
-//! Tier-2 Cranelift integer loop dispatch, runtime guards, and clean tier-1 bailout.
+//! Tier-2 WebAssembly integer loop dispatch, runtime guards, and clean tier-1 bailout.
 
-#[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+#[cfg(feature = "wasm-region-emit")]
 use std::collections::BTreeSet;
-#[cfg(not(all(feature = "native-regions", not(target_arch = "wasm32"))))]
+#[cfg(not(feature = "wasm-region-emit"))]
 use std::marker::PhantomData;
-#[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+#[cfg(feature = "wasm-region-emit")]
 use std::mem;
+#[cfg(feature = "wasm-region-emit")]
+use std::sync::atomic::Ordering;
 
+#[cfg(feature = "wasm-region-emit")]
+use crate::sandbox::WallDeadline;
 use crate::stdlib::ConsoleSink;
-#[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+#[cfg(feature = "wasm-region-emit")]
 use crate::tier0::{CellHandle, ObjectId, VarHandle};
 use crate::tier0::{Error, ExecutionReport, Heap, HostMode, ProgramOutcome, Value};
 use crate::tier2::native::CompiledLoopTable;
 use crate::tier2::region::CompiledRegionModule;
 use crate::tier2::{BailoutHook, ExecutionCounters, RegionBailoutHook};
-#[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+#[cfg(feature = "wasm-region-emit")]
 use crate::tier2::{
     BailoutKind, MAX_INPUTS,
     native::NativeLoopOutcome,
@@ -22,27 +26,30 @@ use crate::tier2::{
 };
 
 use super::machine::Machine;
-#[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
-use super::machine::RegVal;
+#[cfg(feature = "wasm-region-emit")]
+use super::machine::{RegVal, SliceBudget};
 use super::opcode::Prepared;
+
+#[cfg(feature = "wasm-region-emit")]
+const WALL_CHECK_ITER_CHUNK: i64 = 65_536;
 
 /// Live tier-2 state attached to a [`Machine`] during tier-2 execution.
 pub(super) struct Tier2Runtime<'p> {
-    #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+    #[cfg(feature = "wasm-region-emit")]
     pub(super) loops: &'p CompiledLoopTable,
-    #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+    #[cfg(feature = "wasm-region-emit")]
     pub(super) regions: &'p CompiledRegionModule,
-    #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+    #[cfg(feature = "wasm-region-emit")]
     pub(super) hook: BailoutHook,
-    #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+    #[cfg(feature = "wasm-region-emit")]
     pub(super) region_hook: RegionBailoutHook,
-    #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+    #[cfg(feature = "wasm-region-emit")]
     pub(super) trapped_regions: BTreeSet<usize>,
-    #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+    #[cfg(feature = "wasm-region-emit")]
     pub(super) arena_limited_regions: BTreeSet<usize>,
-    #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+    #[cfg(feature = "wasm-region-emit")]
     pub(super) heavy_boundary_regions: BTreeSet<usize>,
-    #[cfg(not(all(feature = "native-regions", not(target_arch = "wasm32"))))]
+    #[cfg(not(feature = "wasm-region-emit"))]
     _marker: PhantomData<(&'p CompiledLoopTable, &'p CompiledRegionModule)>,
     pub(super) counters: ExecutionCounters,
 }
@@ -54,7 +61,7 @@ impl<'p> Tier2Runtime<'p> {
         hook: BailoutHook,
         region_hook: RegionBailoutHook,
     ) -> Self {
-        #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+        #[cfg(feature = "wasm-region-emit")]
         {
             Self {
                 loops,
@@ -67,7 +74,7 @@ impl<'p> Tier2Runtime<'p> {
                 counters: ExecutionCounters::default(),
             }
         }
-        #[cfg(not(all(feature = "native-regions", not(target_arch = "wasm32"))))]
+        #[cfg(not(feature = "wasm-region-emit"))]
         {
             let _ = (loops, regions, hook, region_hook);
             Self {
@@ -163,28 +170,58 @@ pub(super) fn execute_prepared_with_runtime<'p>(
     )
 }
 
-#[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+#[cfg(feature = "wasm-region-emit")]
 enum BoundCell {
     Var(VarHandle),
     Ref(CellHandle),
 }
 
 impl Machine<'_, '_> {
-    #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+    #[cfg(feature = "wasm-region-emit")]
     fn record_tier2_bailout(&mut self, kind: BailoutKind) {
         if let Some(t2) = self.tier2.as_mut() {
             t2.counters.record_bailout(kind);
         }
     }
 
-    /// Attempts to execute `Instr::Loop` as one Cranelift-compiled native call.
+    #[cfg(feature = "wasm-region-emit")]
+    fn commit_loop_cells(
+        &mut self,
+        cells: &[Option<(BoundCell, bool)>; MAX_INPUTS],
+        values: [i32; MAX_INPUTS],
+    ) -> Result<(), Error> {
+        for (cell, value) in cells.iter().zip(values) {
+            match cell {
+                Some((BoundCell::Var(handle), true)) => {
+                    let old = mem::replace(
+                        self.heap.var_contents_mut(self.execution, handle)?,
+                        Value::Int(value),
+                    );
+                    self.heap.drop_value(old)?;
+                }
+                Some((BoundCell::Ref(handle), true)) => {
+                    let old = mem::replace(
+                        self.heap.cell_contents_mut(self.execution, handle)?,
+                        Value::Int(value),
+                    );
+                    self.heap.drop_value(old)?;
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    /// Attempts to execute `Instr::Loop` as one compiled WebAssembly loop call.
     ///
-    /// Returns `Ok(true)` if the loop completed natively and wrote back all
-    /// modified cell contents (consuming `args` and storing `Unit` into `dst`).
+    /// Returns `Ok(true)` if the loop completed natively (writing back all
+    /// modified cells, consuming `args`, and storing `Unit` into `dst`) OR
+    /// yielded cleanly mid-loop at a cooperative slice boundary (committing
+    /// updated cells, rewinding `pc`, and setting `self.slice_yielded`).
     /// Returns `Ok(false)` if no compiled loop applies or a runtime guard /
     /// bailout fired, leaving all registers and heap cells completely untouched
     /// so tier 1 replays the loop with its original inputs.
-    #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+    #[cfg(feature = "wasm-region-emit")]
     #[allow(clippy::too_many_lines)]
     pub(super) fn try_run_tier2_loop(
         &mut self,
@@ -193,7 +230,7 @@ impl Machine<'_, '_> {
         code: usize,
         args: &[usize],
     ) -> Result<bool, Error> {
-        if self.debug_blocks_native() {
+        if self.debug_blocks_native() || self.sandbox.abort.is_some() {
             return Ok(false);
         }
         let (compiled, hook) = {
@@ -213,14 +250,24 @@ impl Machine<'_, '_> {
             return Ok(false);
         }
         #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
-        let has_wall_deadline =
-            self.test_wall_deadline.is_some() || self.sandbox.wall_deadline.is_some();
+        let has_test_wall = self.test_wall_deadline.is_some();
         #[cfg(not(all(feature = "native-host", not(target_arch = "wasm32"))))]
-        let has_wall_deadline = self.sandbox.wall_deadline.is_some();
+        let has_test_wall = false;
+        let has_external_interrupt = self
+            .external_interrupt
+            .as_ref()
+            .is_some_and(|flag| flag.load(Ordering::Acquire));
+        let sandbox_expired = self
+            .sandbox
+            .wall_deadline
+            .as_ref()
+            .is_some_and(WallDeadline::is_expired);
         if !self.run_queue.is_empty()
             || (!self.test_clock_mode && !self.timers.is_empty())
             || self.interrupt_requested.is_some()
-            || has_wall_deadline
+            || has_test_wall
+            || sandbox_expired
+            || has_external_interrupt
         {
             self.record_tier2_bailout(BailoutKind::SchedulerActive);
             return Ok(false);
@@ -321,72 +368,144 @@ impl Machine<'_, '_> {
         } else {
             i64::try_from(self.fuel / compiled.iter_cost).unwrap_or(i64::MAX)
         };
-        let budget = if let BailoutHook::ForceFuelBailoutAfter(limit) = hook {
-            natural_budget.min(i64::try_from(limit).unwrap_or(i64::MAX))
+        let forced_budget = if let BailoutHook::ForceFuelBailoutAfter(limit) = hook {
+            Some(natural_budget.min(i64::try_from(limit).unwrap_or(i64::MAX)))
         } else {
             if natural_budget == 0 {
                 self.record_tier2_bailout(BailoutKind::FuelBudget);
                 return Ok(false);
             }
-            natural_budget
+            None
         };
 
-        if let Some(t2) = self.tier2.as_mut() {
-            t2.counters.native_calls += 1;
-        }
+        let slice_budget = if forced_budget.is_none() {
+            if let SliceBudget::Active { remaining, .. } = self.slice_budget {
+                let slice_iters = i64::try_from(remaining / compiled.iter_cost).unwrap_or(i64::MAX);
+                if slice_iters == 0 {
+                    self.frame_mut().pc -= 1;
+                    self.slice_budget = SliceBudget::Active {
+                        remaining,
+                        yielded: true,
+                    };
+                    return Ok(true);
+                }
+                Some(slice_iters)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+
+        let total_limit = forced_budget
+            .unwrap_or_else(|| slice_budget.map_or(natural_budget, |sb| natural_budget.min(sb)));
+        let is_slice_capped =
+            forced_budget.is_none() && slice_budget.is_some() && total_limit < natural_budget;
+
         let force_trap = hook == BailoutHook::ForceWasmTrap;
-        match compiled.run(&mut values, budget, force_trap) {
-            NativeLoopOutcome::Trap => {
-                self.record_tier2_bailout(BailoutKind::Trap);
-                Ok(false)
-            }
-            NativeLoopOutcome::FuelBailout => {
-                self.record_tier2_bailout(BailoutKind::FuelBudget);
-                Ok(false)
-            }
-            NativeLoopOutcome::Completed { iterations } => {
-                if let Some(inst) = self.instrumentation.as_deref_mut() {
-                    inst.metrics.native_region_entries += 1;
+        let force_instantiate = hook != BailoutHook::None;
+        let has_wall_deadline = self.sandbox.wall_deadline.is_some();
+
+        let mut work_values = values;
+        let mut left = total_limit;
+        let mut total_iters: u64 = 0;
+        let mut did_call = false;
+        let yielded_mid_loop;
+
+        loop {
+            let chunk = if forced_budget.is_none() && has_wall_deadline {
+                left.min(WALL_CHECK_ITER_CHUNK)
+            } else {
+                left
+            };
+            match compiled.run(&mut work_values, chunk, force_trap, force_instantiate) {
+                NativeLoopOutcome::Deferred => return Ok(false),
+                NativeLoopOutcome::Trap => {
+                    if !did_call && let Some(t2) = self.tier2.as_mut() {
+                        t2.counters.native_calls += 1;
+                    }
+                    self.record_tier2_bailout(BailoutKind::Trap);
+                    return Ok(false);
                 }
-                if self.fuel != u64::MAX {
-                    self.fuel = self
-                        .fuel
-                        .saturating_sub(iterations.saturating_mul(compiled.iter_cost));
+                NativeLoopOutcome::Completed { iterations } => {
+                    if !did_call && let Some(t2) = self.tier2.as_mut() {
+                        t2.counters.native_calls += 1;
+                    }
+                    total_iters = total_iters.saturating_add(iterations);
+                    yielded_mid_loop = false;
+                    break;
                 }
-                for (cell, value) in cells.into_iter().zip(values) {
-                    match cell {
-                        Some((BoundCell::Var(handle), true)) => {
-                            let old = mem::replace(
-                                self.heap.var_contents_mut(self.execution, &handle)?,
-                                Value::Int(value),
-                            );
-                            self.heap.drop_value(old)?;
+                NativeLoopOutcome::FuelBailout {
+                    iterations,
+                    values: next_values,
+                } => {
+                    if !did_call {
+                        did_call = true;
+                        if let Some(t2) = self.tier2.as_mut() {
+                            t2.counters.native_calls += 1;
                         }
-                        Some((BoundCell::Ref(handle), true)) => {
-                            let old = mem::replace(
-                                self.heap.cell_contents_mut(self.execution, &handle)?,
-                                Value::Int(value),
-                            );
-                            self.heap.drop_value(old)?;
-                        }
-                        _ => {}
+                    }
+                    work_values = next_values;
+                    total_iters = total_iters.saturating_add(iterations);
+                    let spent = i64::try_from(iterations).unwrap_or(left);
+                    left = left.saturating_sub(spent);
+
+                    if forced_budget.is_some()
+                        || (!is_slice_capped && (left <= 0 || iterations == 0))
+                    {
+                        self.record_tier2_bailout(BailoutKind::FuelBudget);
+                        return Ok(false);
+                    }
+                    if self
+                        .sandbox
+                        .wall_deadline
+                        .as_ref()
+                        .is_some_and(WallDeadline::is_expired)
+                    {
+                        self.record_tier2_bailout(BailoutKind::SchedulerActive);
+                        return Ok(false);
+                    }
+                    if is_slice_capped && (left <= 0 || iterations == 0) {
+                        yielded_mid_loop = true;
+                        break;
                     }
                 }
-                for &slot in args {
-                    let reg = self.take_reg(slot)?;
-                    self.drop_reg(reg)?;
-                }
-                self.store_raw(dst, RegVal::Value(Value::Unit));
-                Ok(true)
             }
         }
+
+        let consumed = total_iters.saturating_mul(compiled.iter_cost);
+        if self.fuel != u64::MAX {
+            self.fuel = self.fuel.saturating_sub(consumed);
+        }
+        if let SliceBudget::Active { remaining, .. } = &mut self.slice_budget {
+            *remaining = remaining.saturating_sub(consumed);
+        }
+        self.commit_loop_cells(&cells, work_values)?;
+
+        if yielded_mid_loop {
+            self.frame_mut().pc -= 1;
+            if let SliceBudget::Active { yielded, .. } = &mut self.slice_budget {
+                *yielded = true;
+            }
+            return Ok(true);
+        }
+
+        if let Some(inst) = self.instrumentation.as_deref_mut() {
+            inst.metrics.native_region_entries += 1;
+        }
+        for &slot in args {
+            let reg = self.take_reg(slot)?;
+            self.drop_reg(reg)?;
+        }
+        self.store_raw(dst, RegVal::Value(Value::Unit));
+        Ok(true)
     }
 
-    #[cfg(not(all(feature = "native-regions", not(target_arch = "wasm32"))))]
+    #[cfg(not(feature = "wasm-region-emit"))]
     #[expect(
         clippy::unnecessary_wraps,
         clippy::unused_self,
-        reason = "matches native-regions signature when Cranelift loops are disabled"
+        reason = "matches wasm-region-emit signature when loop emission is disabled"
     )]
     pub(super) fn try_run_tier2_loop(
         &mut self,

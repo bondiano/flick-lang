@@ -1,6 +1,6 @@
 //! Core WebAssembly encoding and `wasmparser` validation for tier-2 integer loops.
 
-#![cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+#![cfg(feature = "wasm-region-emit")]
 
 use std::iter;
 
@@ -9,6 +9,7 @@ use wasm_encoder::{
     BlockType, CodeSection, ExportKind, ExportSection, Function, FunctionSection, Instruction,
     Module, TypeSection, ValType,
 };
+#[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
 use wasmparser::Validator;
 
 use super::MAX_INPUTS;
@@ -35,8 +36,16 @@ const _: () = assert!(MAX_INPUTS == MAX_INPUTS_U32 as usize);
 ///
 /// The exported `"run"` function accepts `(v0..v7: i32, budget: i64, trap_flag: i32)`
 /// and returns `(status: i32, v0..v7: i32, remaining_budget: i64)`.
+#[cfg_attr(
+    not(all(feature = "native-regions", not(target_arch = "wasm32"))),
+    expect(
+        clippy::unnecessary_wraps,
+        reason = "returns Result for wasmparser validation on native-regions"
+    )
+)]
 pub(super) fn encode_and_validate(plan: &IntLoopPlan) -> Result<Vec<u8>, String> {
     let bytes = encode(plan);
+    #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
     Validator::new()
         .validate_all(&bytes)
         .map_err(|err| format!("generated tier-2 loop wasm failed validation: {err}"))?;

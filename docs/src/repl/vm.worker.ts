@@ -14,123 +14,44 @@ import initVm, {
   image_memory_ir_hash,
 } from "../playground/wasm/flick_vm_wasm.js";
 import { createBrowserVmHost } from "./browser-host.ts";
-import {
-  formatAllocSummary,
-  formatMeasuredOutput,
-  formatTimeSummary,
-  shiftTypeLinksForValue,
-} from "./measure.ts";
 import type {
-  AllocStats,
   BytecodeResult,
-  CompiledMeasurePayload,
   CompiledPhrasePayload,
   DisasmView,
   DocLink,
   EnterLostLetBangResult,
-  HandlerStylePayload,
   InspectResult,
-  JsChunkPayload,
-  LetBangBinderValue,
   LoadReplImageResult,
-  MeasureResult,
   MemoryName,
   PrintLimits,
-  ReplEvalOutcome,
   ReplSandboxConfig,
   RestoredLostBindingInfo,
   RestoredPhraseInfo,
   SaveReplImageResult,
   SubmitResult,
-  TypeDescriptor,
   VmInitResult,
   VmWorkerEvent,
   VmWorkerRequest,
-  WireValue,
 } from "./protocol.ts";
+import {
+  type PausedPhrase,
+  type RawSubmit,
+  type RawSubmitOk,
+  type VmOutcomeJson,
+  type VmStepJson,
+  buildCompiledPayload,
+  mapVmOutcome,
+} from "./vm.worker.codec.ts";
+import {
+  debuggerFault,
+  debuggerOutcome,
+  evalInFrame,
+  handleCommand,
+  handleReplayDeclaration,
+} from "./vm.worker.commands.ts";
+import { handleMeasureAlloc, handleMeasureTime } from "./vm.worker.measure.ts";
 
 const STEP_FUEL_SLICE = 50_000;
-
-interface RawSubmitOk {
-  readonly ok: true;
-  readonly command?: "handle" | "provide" | "bg";
-  readonly phrase: {
-    readonly index: number;
-    readonly module: string;
-    readonly expression?: boolean;
-    readonly is_task?: boolean;
-    readonly display_type?: string | null;
-    readonly err_type?: string | null;
-    readonly type_descriptor?: TypeDescriptor | null;
-    readonly type_links?: ReadonlyArray<DocLink>;
-    readonly show_fn?: string | null;
-    readonly global_name?: string;
-    readonly meta?: {
-      readonly handled_effects?: ReadonlyArray<string>;
-      readonly style?: HandlerStylePayload;
-      readonly provided_services?: ReadonlyArray<string>;
-    };
-    readonly let_bang?: {
-      readonly rhs_binding: string;
-      readonly val_binding: string;
-      readonly binders: ReadonlyArray<string>;
-      readonly binder_types?: ReadonlyArray<{
-        readonly name: string;
-        readonly type_descriptor: TypeDescriptor;
-      }>;
-    } | null;
-  };
-  readonly diagnostics: ReadonlyArray<unknown>;
-  readonly vm: {
-    readonly module: string;
-    readonly entries: ReadonlyArray<MemoryName>;
-    readonly entry?: MemoryName | null;
-    readonly show_entry?: MemoryName | null;
-    readonly root?: MemoryName | null;
-    readonly memory_ir_cbor_b64?: string | null;
-    readonly let_bang?: {
-      readonly rhs_entry: MemoryName;
-      readonly val_entry: MemoryName;
-      readonly binder_entries: ReadonlyArray<MemoryName>;
-    } | null;
-  };
-  readonly js: JsChunkPayload;
-}
-
-interface RawSubmitErr {
-  readonly ok: false;
-  readonly diagnostics: ReadonlyArray<unknown>;
-  readonly fix?: unknown;
-}
-
-type RawSubmit = RawSubmitOk | RawSubmitErr;
-
-interface VmOutcomeJson {
-  readonly kind: string;
-  readonly wireValue?: WireValue;
-  readonly binders?: ReadonlyArray<LetBangBinderValue>;
-  readonly rendered?: string;
-  readonly effect?: string;
-  readonly op?: string;
-  readonly capability?: string;
-  readonly binding?: string;
-  readonly limit?: string;
-  readonly message?: string;
-  readonly stdout?: string;
-  /** A debugger stop's report and where it stopped (`kind: "stopped"`). */
-  readonly report?: string;
-  readonly location?: string | null;
-}
-
-interface VmStepJson {
-  readonly status: "yielded" | "completed" | "faulted" | "stopped";
-  readonly fuelUsed?: number;
-  readonly outcome?: VmOutcomeJson;
-  readonly message?: string;
-  readonly stdout?: string;
-  readonly report?: string;
-  readonly location?: string | null;
-}
 
 /** What a command that changes the session answers while a phrase is paused. */
 class PhrasePaused extends Error {}
@@ -145,12 +66,6 @@ const CHANGES_SESSION: ReadonlySet<string> = new Set([
   "load_image",
   "enter_lost_let_bang",
 ]);
-
-/** The expression phrase a debugger stop paused, until it ends. */
-interface PausedPhrase {
-  readonly raw: RawSubmitOk;
-  readonly compiled: CompiledPhrasePayload;
-}
 
 let wasmLoaded = false;
 let compiler: ReplSession | undefined;
@@ -203,132 +118,6 @@ const ensureInit = async (
   }
 };
 
-const buildCompiledPayload = (raw: RawSubmitOk, source: string): CompiledPhrasePayload => {
-  const kind: CompiledPhrasePayload["kind"] = raw.command === "handle"
-    ? "handle"
-    : raw.command === "provide"
-      ? "provide"
-      : raw.phrase.let_bang != null
-        ? "let_bang"
-        : raw.phrase.expression
-          ? "expression"
-          : "declaration";
-  return {
-    kind,
-    index: raw.phrase.index,
-    module: raw.phrase.module,
-    source,
-    is_task: raw.phrase.is_task ?? false,
-    display_type: raw.phrase.display_type ?? null,
-    err_type: raw.phrase.err_type ?? null,
-    show_fn: raw.phrase.show_fn ?? null,
-    type_descriptor: raw.phrase.type_descriptor ?? null,
-    let_bang_binders: raw.phrase.let_bang?.binders ?? [],
-    let_bang_binder_types: raw.phrase.let_bang?.binder_types ?? [],
-    handler_style: raw.phrase.meta?.style,
-    handled_effects: raw.phrase.meta?.handled_effects,
-    provided_services: raw.phrase.meta?.provided_services,
-    js: raw.js,
-  };
-};
-
-const mapVmOutcome = (
-  outcome: VmOutcomeJson,
-  raw: RawSubmitOk,
-  width: number,
-  label?: string,
-): { readonly mapped: ReplEvalOutcome; readonly failed: boolean } => {
-  const stdout = outcome.stdout ?? "";
-  switch (outcome.kind) {
-    case "value": {
-      const wireValue: WireValue = outcome.wireValue ?? { kind: "unit" };
-      const displayType = raw.phrase.display_type ?? null;
-      const formatted = format_repl_value(JSON.stringify(wireValue), displayType ?? undefined, width);
-      return {
-        failed: false,
-        mapped: {
-          kind: "value",
-          wireValue,
-          formatted,
-          displayType,
-          typeLinks: raw.phrase.type_links ?? [],
-          stdout,
-          stderr: "",
-        },
-      };
-    }
-    case "declaration":
-      return {
-        failed: false,
-        mapped: { kind: "declaration", label, stdout, stderr: "" },
-      };
-    case "letBang":
-      return {
-        failed: false,
-        mapped: { kind: "let_bang", binders: outcome.binders ?? [], stdout, stderr: "" },
-      };
-    case "typedError":
-      return {
-        failed: true,
-        mapped: {
-          kind: "typed_error",
-          rendered: outcome.rendered ?? "<error>",
-          errorType: raw.phrase.err_type ?? null,
-          stdout,
-          stderr: "",
-        },
-      };
-    case "unhandledEffect":
-      return {
-        failed: true,
-        mapped: {
-          kind: "unhandled_effect",
-          effect: outcome.effect ?? "Effect",
-          op: outcome.op ?? "op",
-          stdout,
-          stderr: "",
-        },
-      };
-    case "interrupted":
-      return {
-        failed: true,
-        mapped: { kind: "interrupted", stdout, stderr: "" },
-      };
-    case "capabilityDenied":
-      return {
-        failed: true,
-        mapped: {
-          kind: "capability_denied",
-          capability: outcome.capability ?? "unknown",
-          binding: outcome.binding ?? "",
-          stdout,
-          stderr: "",
-        },
-      };
-    case "limitExceeded":
-      return {
-        failed: true,
-        mapped: {
-          kind: "limit_exceeded",
-          limit: outcome.limit ?? "fuel",
-          message: outcome.message ?? "sandbox limit exceeded",
-          stdout,
-          stderr: "",
-        },
-      };
-    default:
-      return {
-        failed: true,
-        mapped: {
-          kind: "fault",
-          message: outcome.message ?? "VM execution fault",
-          stdout,
-          stderr: "",
-        },
-      };
-  }
-};
-
 const runCooperativeVm = async (
   session: ReplVmSession,
   cborB64: string,
@@ -345,8 +134,11 @@ const runCooperativeVm = async (
   return stepCooperativeVm(session);
 };
 
+const STEP_YIELD_INTERVAL_MS = 8;
+
 /** Steps the active phrase to its outcome or, with breakpoints set, a stop. */
 const stepCooperativeVm = async (session: ReplVmSession): Promise<VmOutcomeJson> => {
+  let lastYieldMs = performance.now();
   while (true) {
     if (isInterruptFlagSet()) {
       clearInterruptFlag();
@@ -354,7 +146,11 @@ const stepCooperativeVm = async (session: ReplVmSession): Promise<VmOutcomeJson>
     }
     const stepped = JSON.parse(session.step_phrase(STEP_FUEL_SLICE)) as VmStepJson;
     if (stepped.status === "yielded") {
-      await yieldTurn();
+      const now = performance.now();
+      if (now - lastYieldMs >= STEP_YIELD_INTERVAL_MS) {
+        await yieldTurn();
+        lastYieldMs = performance.now();
+      }
       continue;
     }
     if (stepped.status === "completed" && stepped.outcome !== undefined) {
@@ -486,19 +282,6 @@ const finishPhrase = (
   };
 };
 
-const debuggerOutcome = (text: string, stdout = ""): ReplEvalOutcome => ({
-  kind: "debugger",
-  text,
-  stdout,
-  stderr: "",
-});
-
-const debuggerFault = (message: string): SubmitResult => ({
-  outcome: { kind: "fault", message, stdout: "", stderr: "" },
-  warnings: [],
-  debugLocation: vm?.debug_location() ?? null,
-});
-
 interface DebugAnswer {
   readonly ok: boolean;
   readonly text?: string;
@@ -520,12 +303,12 @@ const handleDebug = async (input: string, width: number): Promise<SubmitResult> 
     readonly input?: string;
     readonly message?: string;
   } | null;
-  if (parsed === null) return debuggerFault(`not a debugger command: ${input}`);
+  if (parsed === null) return debuggerFault(vm, `not a debugger command: ${input}`);
   if (!parsed.ok || parsed.input === undefined) {
-    return debuggerFault(parsed.message ?? "invalid debugger command");
+    return debuggerFault(vm, parsed.message ?? "invalid debugger command");
   }
   const answer = JSON.parse(vm.debug_command(parsed.input)) as DebugAnswer;
-  if (!answer.ok) return debuggerFault(answer.message ?? "debugger command failed");
+  if (!answer.ok) return debuggerFault(vm, answer.message ?? "debugger command failed");
   if (answer.abort === true) {
     const outcome = JSON.parse(vm.abandon()) as VmOutcomeJson;
     if (paused !== undefined) compiler.drop_last();
@@ -546,387 +329,6 @@ const handleDebug = async (input: string, width: number): Promise<SubmitResult> 
     outcome: debuggerOutcome(answer.text ?? ""),
     warnings: [],
     debugLocation: vm.debug_location() ?? null,
-  };
-};
-
-/**
- * A phrase at a stop: checked as a function of the selected frame's
- * values, which the VM applies it to copies of, so they stay read-only.
- */
-const evalInFrame = (
-  session: ReplSession,
-  machine: ReplVmSession,
-  input: string,
-  width: number,
-  limits?: PrintLimits,
-): SubmitResult => {
-  const frame = JSON.parse(machine.debug_frame_function(input)) as {
-    readonly ok: boolean;
-    readonly source?: string;
-    readonly names?: ReadonlyArray<string>;
-    readonly message?: string;
-  };
-  if (!frame.ok || frame.source === undefined) {
-    return debuggerFault(frame.message ?? "no phrase is paused");
-  }
-  const checked = JSON.parse(session.compile_in_frame(frame.source)) as {
-    readonly ok: boolean;
-    readonly message?: string;
-    readonly vm?: { readonly entry: MemoryName; readonly memory_ir_cbor_b64: string };
-    readonly display_type?: string | null;
-    readonly type_descriptor?: TypeDescriptor | null;
-  };
-  if (!checked.ok || checked.vm === undefined) {
-    return debuggerFault(checked.message ?? "the phrase does not check in this frame");
-  }
-  const request = {
-    entry: checked.vm.entry,
-    names: frame.names ?? [],
-    type_descriptor: checked.type_descriptor ?? null,
-    limits: limits ?? null,
-  };
-  const outcome = JSON.parse(
-    machine.debug_eval_in_frame(checked.vm.memory_ir_cbor_b64, JSON.stringify(request)),
-  ) as VmOutcomeJson;
-  const shown = { phrase: { display_type: checked.display_type ?? null } } as unknown as RawSubmitOk;
-  return {
-    outcome: mapVmOutcome(outcome, shown, width).mapped,
-    warnings: [],
-    debugLocation: machine.debug_location() ?? null,
-  };
-};
-
-const handleCommand = (
-  kind: "handle" | "provide",
-  expr: string,
-  evaluate: boolean,
-): SubmitResult => {
-  if (compiler === undefined || vm === undefined) {
-    throw new Error("VM worker not initialized");
-  }
-  const raw = JSON.parse(
-    kind === "handle" ? compiler.submit_handle(expr) : compiler.submit_provide(expr),
-  ) as RawSubmit;
-  if (!raw.ok) {
-    return {
-      outcome: { kind: "diagnostics", diagnostics: raw.diagnostics, fix: null },
-      warnings: [],
-    };
-  }
-  const compiled = buildCompiledPayload(raw, expr);
-  if (!evaluate || !raw.vm.memory_ir_cbor_b64 || !raw.vm.entry) {
-    return {
-      outcome: { kind: "declaration", stdout: "", stderr: "" },
-      compiled,
-      warnings: raw.diagnostics,
-    };
-  }
-  const rootJson = raw.vm.root == null ? undefined : JSON.stringify(raw.vm.root);
-  const vmOutcome = (
-    kind === "handle"
-      ? JSON.parse(
-          vm.install_handler(
-            raw.vm.memory_ir_cbor_b64,
-            JSON.stringify(raw.vm.entry),
-            rootJson,
-            JSON.stringify(raw.phrase.meta?.style ?? { kind: "thunk", returns_task: false }),
-            JSON.stringify(raw.phrase.meta?.handled_effects ?? []),
-          ),
-        )
-      : JSON.parse(
-          vm.install_layer(
-            raw.vm.memory_ir_cbor_b64,
-            JSON.stringify(raw.vm.entry),
-            rootJson,
-            JSON.stringify(raw.phrase.meta?.provided_services ?? []),
-          ),
-        )
-  ) as VmOutcomeJson;
-
-  const label = kind === "handle"
-    ? `handling ${(raw.phrase.meta?.handled_effects ?? []).map((e) => e.split(".").pop() ?? e).join(", ")}`
-    : `provided ${(raw.phrase.meta?.provided_services ?? []).map((s) => s.split(".").pop() ?? s).join(", ")}`;
-  const { mapped, failed } = mapVmOutcome(vmOutcome, raw, 80, label);
-  if (failed) {
-    compiler.drop_last();
-  }
-  return {
-    outcome: mapped,
-    compiled: failed ? undefined : compiled,
-    warnings: raw.diagnostics,
-  };
-};
-
-const handleReplayDeclaration = (
-  phraseId: number,
-  input: string,
-  evaluate: boolean,
-): SubmitResult => {
-  if (compiler === undefined || vm === undefined) {
-    throw new Error("VM worker not initialized");
-  }
-  const raw = JSON.parse(compiler.submit_replay_declaration(phraseId, input)) as
-    | (RawSubmitOk & { readonly tainted_lost?: undefined })
-    | { readonly ok: true; readonly tainted_lost: true }
-    | RawSubmitErr;
-  if (!raw.ok) {
-    return {
-      outcome: { kind: "diagnostics", diagnostics: raw.diagnostics, fix: raw.fix ?? null },
-      warnings: [],
-    };
-  }
-  if ("tainted_lost" in raw && raw.tainted_lost) {
-    return {
-      outcome: { kind: "declaration", stdout: "", stderr: "" },
-      warnings: [],
-      taintedLost: true,
-    };
-  }
-  const compiled = buildCompiledPayload(raw, input);
-  if (!evaluate || !raw.vm.memory_ir_cbor_b64) {
-    return {
-      outcome: { kind: "declaration", stdout: "", stderr: "" },
-      compiled,
-      warnings: raw.diagnostics,
-    };
-  }
-  const vmOutcome = JSON.parse(
-    vm.eval_declarations(
-      raw.vm.memory_ir_cbor_b64,
-      raw.vm.module,
-      JSON.stringify(raw.vm.entries),
-      raw.vm.root == null ? undefined : JSON.stringify(raw.vm.root),
-    ),
-  ) as VmOutcomeJson;
-  const { mapped, failed } = mapVmOutcome(vmOutcome, raw, 80);
-  if (failed) {
-    compiler.drop_last();
-  }
-  return {
-    outcome: mapped,
-    compiled: failed ? undefined : compiled,
-    warnings: raw.diagnostics,
-  };
-};
-
-type RawCompileMeasure =
-  | CompiledMeasurePayload
-  | {
-      readonly ok: false;
-      readonly diagnostics?: ReadonlyArray<unknown>;
-      readonly fix?: unknown;
-      readonly message?: string;
-    };
-
-interface RawVmMeasureAlloc {
-  readonly outcome: VmOutcomeJson;
-  readonly stats?: AllocStats;
-  readonly leak_check_error?: string | null;
-}
-
-const mapMeasureCompileError = (
-  raw: Extract<RawCompileMeasure, { readonly ok: false }>,
-): MeasureResult => {
-  if (raw.diagnostics !== undefined) {
-    return {
-      ok: false,
-      outcome: { kind: "diagnostics", diagnostics: raw.diagnostics, fix: raw.fix ?? null },
-    };
-  }
-  return {
-    ok: false,
-    outcome: {
-      kind: "fault",
-      message: raw.message ?? "measurement compilation failed",
-      stdout: "",
-      stderr: "",
-    },
-  };
-};
-
-const mapMeasureVmFailure = (
-  outcome: VmOutcomeJson,
-  errType: string | null,
-): ReplEvalOutcome => {
-  const stdout = outcome.stdout ?? "";
-  switch (outcome.kind) {
-    case "typedError":
-      return {
-        kind: "typed_error",
-        rendered: outcome.rendered ?? "<error>",
-        errorType: errType,
-        stdout,
-        stderr: "",
-      };
-    case "unhandledEffect":
-      return {
-        kind: "unhandled_effect",
-        effect: outcome.effect ?? "Effect",
-        op: outcome.op ?? "op",
-        stdout,
-        stderr: "",
-      };
-    case "interrupted":
-      return { kind: "interrupted", stdout, stderr: "" };
-    case "capabilityDenied":
-      return {
-        kind: "capability_denied",
-        capability: outcome.capability ?? "unknown",
-        binding: outcome.binding ?? "",
-        stdout,
-        stderr: "",
-      };
-    case "limitExceeded":
-      return {
-        kind: "limit_exceeded",
-        limit: outcome.limit ?? "fuel",
-        message: outcome.message ?? "sandbox limit exceeded",
-        stdout,
-        stderr: "",
-      };
-    default:
-      return {
-        kind: "fault",
-        message: outcome.message ?? "VM execution fault",
-        stdout,
-        stderr: "",
-      };
-  }
-};
-
-const handleMeasureAlloc = (
-  expr: string,
-  checkLeaks: boolean,
-  width: number,
-  limits?: PrintLimits,
-): MeasureResult => {
-  if (compiler === undefined || vm === undefined) {
-    throw new Error("VM worker not initialized");
-  }
-  const compiled = JSON.parse(compiler.compile_measure(expr)) as RawCompileMeasure;
-  if (!compiled.ok) return mapMeasureCompileError(compiled);
-  const cbor = compiled.vm.memory_ir_cbor_b64;
-  if (!cbor) {
-    return {
-      ok: false,
-      outcome: { kind: "fault", message: "missing lowered VM payload for :alloc", stdout: "", stderr: "" },
-    };
-  }
-  const report = JSON.parse(
-    vm.measure_alloc(
-      cbor,
-      JSON.stringify({
-        entry: compiled.vm.entry,
-        root: compiled.vm.root ?? null,
-        await_task: compiled.phrase.is_task,
-        type_descriptor: compiled.phrase.type_descriptor ?? null,
-        limits: limits ?? null,
-      }),
-    ),
-  ) as RawVmMeasureAlloc;
-
-  if (report.outcome.kind !== "value") {
-    return { ok: false, outcome: mapMeasureVmFailure(report.outcome, compiled.phrase.err_type) };
-  }
-  const stats: AllocStats = report.stats ?? {
-    allocations: 0,
-    frees: 0,
-    reuses: 0,
-    reuse_fallbacks: 0,
-    dups: 0,
-    drops: 0,
-    peak_live_objects: 0,
-    leaked_objects: 0,
-  };
-  const stdout = report.outcome.stdout ?? "";
-  const wireValue: WireValue = report.outcome.wireValue ?? { kind: "unit" };
-  const displayType = compiled.phrase.display_type;
-  const valueFormatted = format_repl_value(
-    JSON.stringify(wireValue),
-    displayType ?? undefined,
-    width,
-  );
-  const summary = formatAllocSummary(stats, checkLeaks);
-  if (checkLeaks && (report.leak_check_error != null || stats.leaked_objects > 0)) {
-    const detail =
-      report.leak_check_error ??
-      `memory leak detected: ${stats.leaked_objects} live object(s) not freed after evaluation`;
-    return {
-      ok: false,
-      outcome: {
-        kind: "fault",
-        message: `${summary}\n${detail}`,
-        stdout,
-        stderr: "",
-      },
-    };
-  }
-  return {
-    ok: true,
-    formatted: formatMeasuredOutput(valueFormatted, summary),
-    typeLinks: shiftTypeLinksForValue(valueFormatted, displayType, compiled.phrase.type_links),
-    stdout,
-    stderr: "",
-    stats,
-  };
-};
-
-const handleMeasureTime = (
-  expr: string,
-  runs: number,
-  width: number,
-  limits?: PrintLimits,
-): MeasureResult => {
-  if (compiler === undefined || vm === undefined) {
-    throw new Error("VM worker not initialized");
-  }
-  const count = Math.max(1, Math.floor(runs));
-  const compiled = JSON.parse(compiler.compile_measure(expr)) as RawCompileMeasure;
-  if (!compiled.ok) return mapMeasureCompileError(compiled);
-  const cbor = compiled.vm.memory_ir_cbor_b64;
-  if (!cbor) {
-    return {
-      ok: false,
-      outcome: { kind: "fault", message: "missing lowered VM payload for :time", stdout: "", stderr: "" },
-    };
-  }
-  const reqJson = JSON.stringify({
-    entry: compiled.vm.entry,
-    root: compiled.vm.root ?? null,
-    await_task: compiled.phrase.is_task,
-    type_descriptor: compiled.phrase.type_descriptor ?? null,
-    limits: limits ?? null,
-  });
-
-  const wallSecs: Array<number> = [];
-  let firstStdout = "";
-  let firstWireValue: WireValue | undefined;
-
-  for (let i = 0; i < count; i++) {
-    const started = performance.now();
-    const report = JSON.parse(vm.measure_alloc(cbor, reqJson)) as RawVmMeasureAlloc;
-    const elapsedSecs = Math.max(0, (performance.now() - started) / 1000);
-    if (report.outcome.kind !== "value") {
-      return { ok: false, outcome: mapMeasureVmFailure(report.outcome, compiled.phrase.err_type) };
-    }
-    if (i === 0) {
-      firstStdout = report.outcome.stdout ?? "";
-      firstWireValue = report.outcome.wireValue ?? { kind: "unit" };
-    }
-    wallSecs.push(elapsedSecs);
-  }
-
-  const displayType = compiled.phrase.display_type;
-  const valueFormatted = firstWireValue !== undefined
-    ? format_repl_value(JSON.stringify(firstWireValue), displayType ?? undefined, width)
-    : "";
-  const summary = formatTimeSummary("vm", wallSecs);
-  return {
-    ok: true,
-    formatted: formatMeasuredOutput(valueFormatted, summary),
-    typeLinks: shiftTypeLinksForValue(valueFormatted, displayType, compiled.phrase.type_links),
-    stdout: firstStdout,
-    stderr: "",
   };
 };
 
@@ -951,14 +353,14 @@ const dispatch = async (req: VmWorkerRequest): Promise<unknown> => {
       return handleDebug(req.input, req.width ?? 80);
     case "submit_handle":
       await ensureInit();
-      return handleCommand("handle", req.expr, req.evaluate ?? true);
+      return handleCommand(compiler, vm, "handle", req.expr, req.evaluate ?? true);
     case "submit_provide":
       await ensureInit();
-      return handleCommand("provide", req.expr, req.evaluate ?? true);
+      return handleCommand(compiler, vm, "provide", req.expr, req.evaluate ?? true);
     case "compile_only": {
       await ensureInit();
-      if (req.kind === "handle") return handleCommand("handle", req.input, false);
-      if (req.kind === "provide") return handleCommand("provide", req.input, false);
+      if (req.kind === "handle") return handleCommand(compiler, vm, "handle", req.input, false);
+      if (req.kind === "provide") return handleCommand(compiler, vm, "provide", req.input, false);
       return handleSubmit(req.input, false, 80);
     }
     case "format_value": {
@@ -995,11 +397,11 @@ const dispatch = async (req: VmWorkerRequest): Promise<unknown> => {
     }
     case "measure_alloc": {
       await ensureInit();
-      return handleMeasureAlloc(req.expr, req.checkLeaks, req.width ?? 80, req.limits);
+      return handleMeasureAlloc(compiler, vm, req.expr, req.checkLeaks, req.width ?? 80, req.limits);
     }
     case "measure_time": {
       await ensureInit();
-      return handleMeasureTime(req.expr, req.runs, req.width ?? 80, req.limits);
+      return handleMeasureTime(compiler, vm, req.expr, req.runs, req.width ?? 80, req.limits);
     }
     case "bytecode": {
       await ensureInit();
@@ -1137,7 +539,7 @@ const dispatch = async (req: VmWorkerRequest): Promise<unknown> => {
     }
     case "replay_declaration":
       await ensureInit();
-      return handleReplayDeclaration(req.phraseId, req.input, req.evaluate);
+      return handleReplayDeclaration(compiler, vm, req.phraseId, req.input, req.evaluate);
     case "phrase_source":
       await ensureInit();
       return { source: compiler!.phrase_source(req.phraseId) ?? null };

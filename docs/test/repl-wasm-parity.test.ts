@@ -274,3 +274,197 @@ test("compiled wasm32 ReplSession filters CLI-only commands and measures :alloc 
 
   vm.shutdown();
 });
+
+test("compiled wasm32 ReplVmSession runs browser WebAssembly Tier-2 loops/regions with guard-bailout parity and cleanup", async (t) => {
+  const compilerJs = path.join(repo, "docs/src/playground/wasm/flick_wasm.js");
+  const compilerWasm = path.join(repo, "docs/src/playground/wasm/flick_wasm_bg.wasm");
+  const vmJs = path.join(repo, "docs/src/playground/wasm/flick_vm_wasm.js");
+  const vmWasm = path.join(repo, "docs/src/playground/wasm/flick_vm_wasm_bg.wasm");
+  if (!existsSync(compilerJs) || !existsSync(vmJs)) {
+    t.skip("docs-wasm artifacts not generated yet; run `just docs-wasm` first");
+    return;
+  }
+
+  const compilerMod = (await import(compilerJs)) as {
+    default: (bytes: BufferSource) => Promise<unknown>;
+    ReplSession: new () => { submit(input: string): string; reset(): void };
+    format_repl_value: (json: string, displayType: string | undefined, width: number | undefined) => string;
+  };
+  const vmMod = (await import(vmJs)) as {
+    default: (bytes: BufferSource) => Promise<unknown>;
+    active_region_handles: () => number;
+    ReplVmSession: new (cfg?: string) => {
+      eval_declarations(cbor: string, mod: string, entries: string, root?: string): string;
+      start_phrase(cbor: string, req: string): string;
+      step_phrase(fuel: number): string;
+      regions_enabled(): boolean;
+      set_regions_enabled(enabled: boolean): void;
+      set_force_region_guard_fail(enabled: boolean): void;
+      region_stats(): string;
+      shutdown(): void;
+      free(): void;
+    };
+  };
+
+  await compilerMod.default(readFileSync(compilerWasm));
+  await vmMod.default(readFileSync(vmWasm));
+
+  const compiler = new compilerMod.ReplSession();
+  const vm = new vmMod.ReplVmSession(JSON.stringify({ fuel: 100_000_000, wallTimeMs: 30_000 }));
+  assert.equal(vm.regions_enabled(), true);
+
+  interface SubmitJson {
+    readonly ok: boolean;
+    readonly phrase: {
+      readonly expression?: boolean;
+      readonly is_task?: boolean;
+      readonly display_type?: string | null;
+      readonly type_descriptor?: unknown;
+    };
+    readonly vm: {
+      readonly module: string;
+      readonly entries: ReadonlyArray<unknown>;
+      readonly entry?: unknown;
+      readonly show_entry?: unknown;
+      readonly root?: unknown;
+      readonly memory_ir_cbor_b64: string;
+    };
+  }
+  interface RegionStatsJson {
+    readonly enabled: boolean;
+    readonly available: boolean;
+    readonly forceGuardFail: boolean;
+    readonly activeHandles: number;
+    readonly lastCounters: {
+      readonly nativeCalls: number;
+      readonly loopBailouts: number;
+      readonly regionCalls: number;
+      readonly regionBailouts: number;
+    } | null;
+  }
+
+  const evalDecl = (src: string): void => {
+    const res = JSON.parse(compiler.submit(src)) as SubmitJson;
+    assert.equal(res.ok, true, `declaration failed: ${src}`);
+    const out = JSON.parse(
+      vm.eval_declarations(
+        res.vm.memory_ir_cbor_b64,
+        res.vm.module,
+        JSON.stringify(res.vm.entries),
+        res.vm.root == null ? undefined : JSON.stringify(res.vm.root),
+      ),
+    ) as { readonly kind: string };
+    assert.equal(out.kind, "declaration");
+  };
+
+  const evalExpr = (src: string): string => {
+    const res = JSON.parse(compiler.submit(src)) as SubmitJson;
+    assert.equal(res.ok, true, `expression failed: ${src}`);
+    const started = JSON.parse(
+      vm.start_phrase(
+        res.vm.memory_ir_cbor_b64,
+        JSON.stringify({
+          kind: "expression",
+          module: res.vm.module,
+          entry: res.vm.entry,
+          show_entry: res.vm.show_entry,
+          root: res.vm.root,
+          await_task: res.phrase.is_task ?? false,
+          type_descriptor: res.phrase.type_descriptor ?? null,
+        }),
+      ),
+    ) as { readonly ok: boolean };
+    assert.equal(started.ok, true);
+    let outcome: { readonly kind: string; readonly wireValue?: WireValue } | undefined;
+    while (outcome === undefined) {
+      const step = JSON.parse(vm.step_phrase(200_000)) as {
+        readonly status: string;
+        readonly outcome?: { readonly kind: string; readonly wireValue?: WireValue };
+      };
+      if (step.status === "completed") outcome = step.outcome;
+      else if (step.status !== "yielded") throw new Error(`unexpected step: ${JSON.stringify(step)}`);
+    }
+    assert.equal(outcome.kind, "value");
+    return compilerMod.format_repl_value(
+      JSON.stringify(outcome.wireValue),
+      res.phrase.display_type ?? undefined,
+      80,
+    );
+  };
+
+  // 1. Hot integer while loop executes via browser WebAssembly loop module.
+  evalDecl(
+    [
+      "let sum_mod n =",
+      "  let mut acc = 0",
+      "  let mut i = n",
+      "  while i > 0 do",
+      "    acc = acc + i % 7",
+      "    i = i - 1",
+      "  acc",
+    ].join("\n"),
+  );
+  const loopT2 = evalExpr("sum_mod 200000");
+  const loopStats = JSON.parse(vm.region_stats()) as RegionStatsJson;
+  assert.equal(loopStats.enabled, true);
+  assert.equal(loopStats.available, true);
+  assert.ok(
+    loopStats.lastCounters !== null && loopStats.lastCounters.nativeCalls >= 1,
+    `expected browser Wasm loop nativeCalls >= 1, got ${JSON.stringify(loopStats)}`,
+  );
+  assert.equal(loopStats.lastCounters.loopBailouts, 0);
+
+  // Compare against Tier 1 (`regions: false`).
+  vm.set_regions_enabled(false);
+  assert.equal(vm.regions_enabled(), false);
+  const loopT1 = evalExpr("sum_mod 200000");
+  assert.equal(loopT2, loopT1);
+
+  // 2. Pure higher-order state/closure region + forced guard bailout replay.
+  vm.set_regions_enabled(true);
+  evalDecl(
+    [
+      "let bind_s m k s =",
+      "  let (a, s1) = m s",
+      "  k a s1",
+    ].join("\n"),
+  );
+  evalDecl("let inc_s s = (s, s + 3)");
+  evalDecl("let add_s a s = (a + s, s)");
+  evalDecl(
+    [
+      "let run_state init steps =",
+      "  let step_fn = bind_s inc_s add_s",
+      "  let mut i = 0",
+      "  let mut st = init",
+      "  let mut total = 0",
+      "  while i < steps do",
+      "    let (v, next_s) = step_fn st",
+      "    total = total + v",
+      "    st = next_s",
+      "    i = i + 1",
+      "  total + st",
+    ].join("\n"),
+  );
+  const regionT2 = evalExpr("run_state 5 40");
+  const regionStats = JSON.parse(vm.region_stats()) as RegionStatsJson;
+  assert.ok(
+    regionStats.lastCounters !== null && regionStats.lastCounters.regionCalls >= 1,
+    `expected browser Wasm pure regionCalls >= 1, got ${JSON.stringify(regionStats)}`,
+  );
+  assert.equal(regionStats.lastCounters.regionBailouts, 0);
+
+  vm.set_force_region_guard_fail(true);
+  const regionBailed = evalExpr("run_state 5 40");
+  const bailStats = JSON.parse(vm.region_stats()) as RegionStatsJson;
+  assert.equal(regionBailed, regionT2);
+  assert.equal(bailStats.forceGuardFail, true);
+  assert.ok(
+    bailStats.lastCounters !== null && bailStats.lastCounters.regionBailouts >= 1,
+    `expected forced guard bailout >= 1, got ${JSON.stringify(bailStats)}`,
+  );
+
+  vm.shutdown();
+  vm.free();
+  assert.equal(vmMod.active_region_handles(), 0);
+});

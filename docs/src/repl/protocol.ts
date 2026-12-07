@@ -104,6 +104,8 @@ export interface ReplSandboxConfig {
   readonly maxStackDepth?: number | undefined;
   readonly fetchEnabled?: boolean | undefined;
   readonly hostMode?: "live" | "deterministic" | undefined;
+  readonly regions?: boolean | undefined;
+  readonly forceRegionGuardFail?: boolean | undefined;
 }
 
 export type ReplEvalOutcome =

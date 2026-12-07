@@ -12,7 +12,9 @@ use crate::debug::DebugRun;
 use crate::ffi::LinkedFfi;
 use crate::stdlib::primitives::IsaacRng;
 use crate::stdlib::runtime::interrupt;
-use crate::stdlib::{ConsoleSink, DEFAULT_VIRTUAL_NOW_NS, FIBER_QUANTUM, HostServices};
+use crate::stdlib::{
+    ConsoleSink, DEFAULT_VIRTUAL_NOW_NS, FIBER_QUANTUM, HostCallbacks, HostServices,
+};
 use crate::tier0::{CauseToken, Heap, HostMode, ObjectId, Value, program as tier0_program};
 
 use super::machine_coords::{CachedCellState, CoordState, DeferredState};
@@ -42,6 +44,17 @@ pub(super) enum GuardMode {
     #[default]
     Normal,
     ForceFail,
+}
+
+/// Cooperative fuel-slice tracking for `Machine::run_slice`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(super) enum SliceBudget {
+    #[default]
+    Unbounded,
+    Active {
+        remaining: u64,
+        yielded: bool,
+    },
 }
 
 pub(super) struct Machine<'p, 'h> {
@@ -91,7 +104,10 @@ pub(super) struct Machine<'p, 'h> {
     pub(super) program_args: Vec<String>,
     pub(super) host_services: HostServices,
     pub(super) console_sink: Option<&'h mut (dyn ConsoleSink + 'static)>,
+    pub(super) host_callbacks: Option<&'h mut (dyn HostCallbacks + 'static)>,
     pub(super) fuel: u64,
+    /// Cooperative fuel-slice tracking for `Machine::run_slice`.
+    pub(super) slice_budget: SliceBudget,
     pub(super) host_mode: HostMode,
     // Cooperative single-threaded scheduler & async state.
     pub(super) active_fiber: usize,
@@ -226,7 +242,9 @@ impl<'p, 'h> Machine<'p, 'h> {
             program_args,
             host_services: HostServices::new(),
             console_sink: None,
+            host_callbacks: None,
             fuel,
+            slice_budget: SliceBudget::Unbounded,
             host_mode,
             active_fiber: 1,
             next_fiber: 2,
