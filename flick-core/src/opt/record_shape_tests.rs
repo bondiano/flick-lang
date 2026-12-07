@@ -50,8 +50,9 @@ fn a_field_of_a_known_record_is_that_field() {
     // no record is built, nor its `id` and `name` read
     assert_eq!(
         decl(&js, "types_of"),
-        "export const types_of = (pokemon) => {\n  const $t1 = [];\n  \
-         for (const $elem4 of pokemon.types) {\n    $t1.push($elem4.info.name);\n  }\n  return $t1;\n};"
+        "export const types_of = (pokemon) => {\n  const $t1 = pokemon.types.length;\n  \
+         const $t2 = new Array($t1);\n  for (let $t3 = 0; $t3 < $t1; $t3++) {\n    \
+         const $elem4 = pokemon.types[$t3];\n    $t2[$t3] = $elem4.info.name;\n  }\n  return $t2;\n};"
     );
     let ir = validated(&text);
     assert_eq!(line(&ir, "picked"), "let picked = (fun x s -> s)");

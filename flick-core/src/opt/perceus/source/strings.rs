@@ -111,17 +111,20 @@ fn join(span: Span) -> Expr {
 
 pub(super) fn intrinsic(value: &Foreign) -> Option<Intrinsic> {
     let kind = match value.binding.export_name().unwrap_or("") {
-        "startsWith" => Intrinsic::StringStartsWith,
-        "includes" => Intrinsic::StringIncludes,
+        "startsWith" | "flickStartsWith" => Intrinsic::StringStartsWith,
+        "includes" | "flickIncludes" => Intrinsic::StringIncludes,
         "length" => Intrinsic::StringLength,
         _ => return None,
     };
-    // Host arity is one; predicates return another unary pure function.
-    // Counted closures preserve those stages and subject-last order.
+    let expected_arity = match value.binding.export_name().unwrap_or("") {
+        "flickStartsWith" | "flickIncludes" => kind.arity(),
+        _ => 1,
+    };
+    // Counted closures preserve the stages and subject-last order.
     (value.binding.from() == Some("flick:String")
         && value.mode == ForeignMode::Pure
         && value.dicts == 0
-        && value.arity == 1
+        && value.arity == expected_arity
         && value.stages == vec![false; kind.arity()]
         && value.catch.is_none()
         && kept_for_call(&value.adapter)
@@ -132,13 +135,13 @@ pub(super) fn intrinsic(value: &Foreign) -> Option<Intrinsic> {
                     nullable: false,
                     unit: false,
                 },
-                callbacks: vec![None],
+                callbacks: vec![None; expected_arity],
                 copies: Copies {
-                    args: vec![false],
+                    args: vec![false; expected_arity],
                     result: false,
-                    callbacks: vec![None],
+                    callbacks: vec![None; expected_arity],
                 },
-                shapes: vec![Shape::Data],
+                shapes: vec![Shape::Data; expected_arity],
                 result_shape: Shape::Data,
                 words: vec![],
                 retention: None,
@@ -169,7 +172,7 @@ mod tests {
                 if original.binding.from() != Some("flick:String")
                     || !matches!(
                         original.binding.export_name().unwrap_or(""),
-                        "startsWith" | "includes"
+                        "flickStartsWith" | "flickIncludes"
                     )
                 {
                     continue;

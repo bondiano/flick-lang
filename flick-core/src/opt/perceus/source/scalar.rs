@@ -8,14 +8,20 @@ use crate::{
 use flick_ir::{Adapter, Binding, Copies, Foreign, ForeignMode, ResultAdapter, Shape};
 
 pub(super) fn candidate(value: &Foreign) -> Option<Intrinsic> {
-    let kind = match &value.binding {
-        Binding::Global { name } if name == "Number" => Intrinsic::NumberToFloat,
-        Binding::Global { name } if name == "BigInt" => Intrinsic::ToBigInt,
+    let (kind, expected_arity) = match &value.binding {
+        Binding::Global { name } if name == "Number" => (Intrinsic::NumberToFloat, 1),
+        Binding::Global { name } if name == "BigInt" => (Intrinsic::ToBigInt, 1),
         Binding::Module { from, name } if from == "flick:Number" && name == "min" => {
-            Intrinsic::FloatMin
+            (Intrinsic::FloatMin, 1)
         }
         Binding::Module { from, name } if from == "flick:Number" && name == "max" => {
-            Intrinsic::FloatMax
+            (Intrinsic::FloatMax, 1)
+        }
+        Binding::Module { from, name } if from == "flick:Number" && name == "flickMin" => {
+            (Intrinsic::FloatMin, 2)
+        }
+        Binding::Module { from, name } if from == "flick:Number" && name == "flickMax" => {
+            (Intrinsic::FloatMax, 2)
         }
         _ => return None,
     };
@@ -29,11 +35,13 @@ pub(super) fn candidate(value: &Foreign) -> Option<Intrinsic> {
     // Global BigInt's result is also immutable. Either copy bit is discharged
     // only after BOTH checked primitive-input and BigInt-output proofs.
     let copy_result = kind == Intrinsic::ToBigInt && value.adapter.copies.result;
-    // Builtin Number inputs are Int/BigInt; checked Float is identity. Min/max take `that` at
-    // host arity one and return a pure function taking `self` as source stage two.
+    let mut expected_copies = vec![false; expected_arity];
+    if copy_input {
+        expected_copies[0] = true;
+    }
     (value.mode == ForeignMode::Pure
         && value.dicts == 0
-        && value.arity == 1
+        && value.arity == expected_arity
         && value.stages == vec![false; kind.arity()]
         && value.catch.is_none()
         && kept_for_call(&value.adapter)
@@ -44,13 +52,13 @@ pub(super) fn candidate(value: &Foreign) -> Option<Intrinsic> {
                     nullable: false,
                     unit: false,
                 },
-                callbacks: vec![None],
+                callbacks: vec![None; expected_arity],
                 copies: Copies {
-                    args: vec![copy_input],
+                    args: expected_copies,
                     result: copy_result,
-                    callbacks: vec![None],
+                    callbacks: vec![None; expected_arity],
                 },
-                shapes: vec![Shape::Data],
+                shapes: vec![Shape::Data; expected_arity],
                 result_shape: Shape::Data,
                 words: vec![],
                 retention: None,

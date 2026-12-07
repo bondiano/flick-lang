@@ -148,14 +148,14 @@ let to target children = Ui.route_link { route = page; url = Page.url; to = targ
     }
 
     #[test]
-    fn an_http_binding_of_the_adapter_takes_the_rpc_client_with_it() {
+    fn an_http_response_on_rt_keeps_the_rpc_client_on_flicks_runtime() {
         let text = format!(
             "module App exposing (page, run)\n{PROCEDURE}run : Unit ->{{Async; Rpc.ClientError}} String\nlet run () = Rpc.call \"/rpc\" greet \"Ada\"\npage : Http.ClientResponse.ClientResponse -> Http.ServerResponse.ServerResponse\nlet page = Http.ServerResponse.from_client_response\n"
         );
         let module = lower_text("App", &text).expect("lowers");
         assert_eq!(
             select_modules(once(&module), EffectBridge::Available),
-            EffectBridge::AvailableWithWeb
+            EffectBridge::Available
         );
     }
 
@@ -185,6 +185,39 @@ let to target children = Ui.route_link { route = page; url = Page.url; to = targ
                 vec![("Runner.Cloudflare".to_owned(), "run".to_owned())]
             ),
             EffectBridge::AvailableWithWeb
+        );
+    }
+
+    #[test]
+    fn pure_streams_stay_on_rt_without_effect_adapter() {
+        let module = lower_text(
+            "App",
+            "module App exposing (main)\n\
+             main : Unit ->{} List Int\n\
+             let main () = Stream.run_collect (Stream.map (+ 1) (Stream.range 1 5))\n",
+        )
+        .expect("lowers");
+        assert_eq!(
+            select_modules(once(&module), EffectBridge::Available),
+            EffectBridge::Available
+        );
+    }
+
+    #[test]
+    fn adapter_only_stream_binding_switches_whole_stream_family_to_adapter() {
+        let module = lower_text(
+            "App",
+            r"module App exposing (main)
+main : Unit ->{} List Int
+let main () =
+  let hub : PubSub.PubSub Int = PubSub.unbounded { replay = None }
+  Stream.run_collect (Stream.take 1 (Stream.from_pubsub hub))
+",
+        )
+        .expect("lowers");
+        assert_eq!(
+            select_modules(once(&module), EffectBridge::Available),
+            EffectBridge::AvailableWithStream
         );
     }
 }

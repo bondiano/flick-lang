@@ -1,0 +1,147 @@
+//! Statement, block, conditional, match, and loop lowering in JavaScript emission.
+
+use super::{Labels, compile, compile_with, on_rt};
+
+#[test]
+fn record_literals_emit_canonical_key_order_while_preserving_source_evaluation_order() {
+    let pure_code = compile(
+        "module App exposing (make)\n\
+         make : Int -> { a : Int; z : Int }\n\
+         let make n = { z = n; a = 2 }\n",
+    );
+    assert!(pure_code.contains("{ a: 2, z: n }"), "{pure_code}");
+
+    let ordered_code = compile(
+        "module App exposing (make)\n\
+         step : Int -> Int\n\
+         let step n = n + 1\n\
+         make : Int -> Int -> { a : Int; z : Int }\n\
+         let make n m = { z = step n; a = step m }\n",
+    );
+    let first_call = ordered_code
+        .find("step(n)")
+        .expect("first field call in source order");
+    let second_call = ordered_code
+        .find("step(m)")
+        .expect("second field call in source order");
+    assert!(first_call < second_call, "{ordered_code}");
+    assert!(
+        ordered_code.contains("const $t1 = step(n);")
+            && ordered_code.contains("const $t2 = step(m);")
+            && ordered_code.contains("{ a: $t2, z: $t1 }"),
+        "{ordered_code}"
+    );
+}
+
+#[test]
+fn a_let_of_a_value_built_by_statements_binds_it_without_a_temporary() {
+    let code = compile(
+        "module App exposing (left, label, again)\n\n\
+         left : List Int -> List Int\n\
+         let left xs =\n\
+         \x20 let ys = [for x <- xs; if x > 0 yield x]\n\
+         \x20 ys\n\n\
+         label : Int -> String\n\
+         let label n =\n\
+         \x20 let s = match n with\n\
+         \x20   | 0 -> \"zero\"\n\
+         \x20   | _ -> \"many\"\n\
+         \x20 s ++ \"!\"\n\n\
+         again : Option Int -> Int\n\
+         let again v =\n\
+         \x20 let v = match v with\n\
+         \x20   | Some v -> v + 1\n\
+         \x20   | None -> 0\n\
+         \x20 v * 2\n",
+    );
+    assert!(
+        code.contains("const ys = [];") && code.contains("ys.push(x);"),
+        "{code}"
+    );
+    assert!(
+        code.contains("let s;") && code.contains("s = \"zero\";"),
+        "{code}"
+    );
+    // the arm's `v` and the bound `v` stay apart
+    assert!(
+        code.contains("let v$2;") && code.contains("v$2 = v$1 + 1"),
+        "{code}"
+    );
+    assert!(!code.contains("$t"), "{code}");
+}
+
+#[test]
+fn the_last_arm_of_a_match_falls_out_of_its_block_without_a_break() {
+    let text = "module App exposing (again, sign)\n\n\
+                again : Option Int -> Int\n\
+                let again v =\n\
+                \x20 let w = match v with\n\
+                \x20   | Some x -> x + 1\n\
+                \x20   | None -> 0\n\
+                \x20 w * 2\n\n\
+                sign : Int -> Int\n\
+                let sign n =\n\
+                \x20 let s = match n with\n\
+                \x20   | x when x > 0 -> 1\n\
+                \x20   | x when x < 0 -> -1\n\
+                \x20   | _ -> 0\n\
+                \x20 s + 1\n";
+    for release in [false, true] {
+        let code = compile_with(text, release, Labels::default()).code;
+        let (again, sign) = code.split_once("export const sign").expect(&code);
+        // every arm but the last leaves the block
+        assert_eq!(again.matches("break $m").count(), 1, "{code}");
+        assert_eq!(sign.matches("break $m").count(), 2, "{code}");
+        assert!(
+            again.contains("w = 0;") && sign.contains("s = 0;"),
+            "{code}"
+        );
+    }
+}
+
+#[test]
+fn discarded_conditionals_emit_statements_and_used_conditionals_keep_their_value() {
+    let code = compile(
+        "module App exposing (discarded, returned)\n\n\
+         discarded : Bool -> Int\n\
+         let discarded flag =\n\
+         \x20 let mut n = 0\n\
+         \x20 if flag then { n = 1 } else { n = 2 }\n\
+         \x20 ignore (if flag then { n = 3; 4 } else { n = 5; 6 })\n\
+         \x20 n\n\n\
+         returned : Bool -> Int\n\
+         let returned flag =\n\
+         \x20 let mut n = 0\n\
+         \x20 let chosen = if flag then { n = 1; n } else { n = 2; n }\n\
+         \x20 chosen\n",
+    );
+    let (discarded, returned) = code.split_once("export const returned").expect(&code);
+    assert_eq!(discarded.matches("if (flag) {").count(), 2, "{code}");
+    for assignment in ["n = 1;", "n = 2;", "n = 3;", "n = 5;"] {
+        assert!(discarded.contains(assignment), "{code}");
+    }
+    assert!(!discarded.contains("$t"), "{code}");
+    assert!(
+        returned.contains("let chosen;") && returned.contains("chosen = n;"),
+        "{code}"
+    );
+    assert!(returned.contains("return chosen;"), "{code}");
+}
+
+#[test]
+fn a_while_nothing_leaves_is_a_plain_loop_in_javascript() {
+    let text = "module App exposing (sum)\n\nsum : Int -> Int\nlet sum n =\n  let mut acc = 0\n  \
+                let mut i = n\n  while i > 0 do\n    acc = acc + i\n    i = i - 1\n  acc\n";
+    let plain = compile(text);
+    assert!(plain.contains("if (!(i > 0)) break;"), "{plain}");
+    assert!(!plain.contains("$loop"), "{plain}");
+    // a local variable and a loop need nothing of the runtime
+    let rt = on_rt(text);
+    assert!(rt.contains("let acc = 0") && !rt.contains("import"), "{rt}");
+    // an exit still needs the flags that carry it out of nested blocks
+    let left = compile(&text.replace(
+        "    i = i - 1\n",
+        "    i = i - 1\n    if acc > 100 then break\n",
+    ));
+    assert!(left.contains("$loop"), "{left}");
+}

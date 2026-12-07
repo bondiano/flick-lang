@@ -27,7 +27,7 @@ pub use shaped::shaped;
 const SMALL: usize = 8;
 
 /// The size budget of a private function used once, which inlining removes.
-const ONCE: usize = 60;
+const ONCE: usize = 320;
 
 /// The size budget of a body inlined where that spares an object: a
 /// `match` of an option and what its arms do.
@@ -170,12 +170,65 @@ pub fn candidates(module: &str, items: &[Item], exported: &dyn Fn(&str) -> bool)
                     if params
                         .iter()
                         .all(|p| p.stage == Stage::Pure && simple(&p.pat))
-                        && (size(body) <= SMALL
-                            || path(params, body).is_some()
-                            || (size(body) <= ONCE
+                        && {
+                            let once = size(body) <= ONCE
                                 && !exported(name)
-                                && refs.get(name.as_str()) == Some(&1)))
-                        && inlinable(body)
+                                && refs.get(name.as_str()) == Some(&1);
+                            (size(body) <= SMALL || path(params, body).is_some() || once)
+                                && plain(body, once && has_con_match(body))
+                        }
+                        && !calls(body, module, name)
+                        && !sensitive.iter().any(|s| calls(body, module, s)) =>
+                {
+                    Some((
+                        name.clone(),
+                        (type_params.clone(), params.clone(), (**body).clone()),
+                    ))
+                }
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect()
+}
+
+/// Same-module private pure functions up to [`SHAPED`] nodes that either return
+/// data at every branch end or match a parameter directly, eligible for shaped
+/// inlining when their result is immediately taken apart or given a known data
+/// argument.
+pub fn shaped_candidates(
+    module: &str,
+    items: &[Item],
+    exported: &dyn Fn(&str) -> bool,
+) -> Candidates {
+    let sensitive: Vec<&str> = items
+        .iter()
+        .filter_map(|item| match &item.kind {
+            ItemKind::Foreign(f) if is_sensitive_foreign(f) => Some(f.name.as_str()),
+            _ => None,
+        })
+        .collect();
+    items
+        .iter()
+        .filter_map(|item| match &item.kind {
+            ItemKind::Value {
+                name,
+                type_params,
+                dicts,
+                body,
+                ..
+            } if dicts.is_empty() && !exported(name) => match &body.kind {
+                ExprKind::Lambda { params, body }
+                    if !params.is_empty()
+                        && params
+                            .iter()
+                            .all(|p| p.stage == Stage::Pure && simple(&p.pat))
+                        && size(body) <= SHAPED
+                        && plain(body, true)
+                        && (super::known::ends_in_data(body)
+                            || params.iter().any(
+                                |p| matches!(&p.pat, Pat::Bind(x) if shaped::takes_apart(body, x)),
+                            ))
                         && !calls(body, module, name)
                         && !sensitive.iter().any(|s| calls(body, module, s)) =>
                 {
@@ -245,15 +298,25 @@ pub(super) fn exits(e: &Expr) -> bool {
     found
 }
 
-/// Whether a body is plain pure code: nothing that depends on where it
-/// runs (owners, handlers, services, dictionaries of its definition). A
-/// `match` stays a call too: in an expression it becomes statements, which
-/// cost more than the call.
-fn inlinable(e: &Expr) -> bool {
-    plain(e, false)
+/// Whether `e` contains a `match` whose patterns inspect a variant constructor
+/// (`Pat::Con`), so inlining a single-use private function can expose it to
+/// variant SROA or `List (Option Prim)` unboxing.
+fn has_con_match(e: &Expr) -> bool {
+    if let ExprKind::Match(_, arms) = &e.kind
+        && arms.iter().any(|a| matches!(a.pat, Pat::Con(..)))
+    {
+        return true;
+    }
+    let mut found = false;
+    e.each_child(&mut |c| found |= has_con_match(c));
+    found
 }
 
-/// [`inlinable`], where `choosing` lets the body have a `match`.
+/// Whether a body is plain pure code: nothing that depends on where it
+/// runs (owners, handlers, services, dictionaries of its definition). When
+/// `choosing` is false, a `match` stays a call too: inlined at multiple sites
+/// it becomes statements, which cost more than the call; single-use private
+/// functions (`once`) and shaped combinators pass `choosing = true`.
 fn plain(e: &Expr, choosing: bool) -> bool {
     let here = !matches!(
         &e.kind,
@@ -306,9 +369,21 @@ pub fn inline(
     fresh: &mut usize,
     preserve_types: bool,
 ) -> bool {
+    inline_depth(e, module, candidates, foreign, fresh, preserve_types, 0)
+}
+
+fn inline_depth(
+    e: &mut Expr,
+    module: &str,
+    candidates: &Candidates,
+    foreign: &Foreign,
+    fresh: &mut usize,
+    preserve_types: bool,
+    depth: usize,
+) -> bool {
     let mut changed = false;
     e.each_child_mut(&mut |c| {
-        changed |= inline(c, module, candidates, foreign, fresh, preserve_types);
+        changed |= inline_depth(c, module, candidates, foreign, fresh, preserve_types, depth);
     });
     let Some(Applied {
         function: (type_params, params, mut body),
@@ -334,6 +409,20 @@ pub fn inline(
         .then(|| e.ty.clone().or_else(|| body.ty.clone()))
         .flatten();
     *e = Expr::with_ty(ExprKind::Block(stmts, body), e.span, ty);
+    // Unwind short chains of small built-in forwarding wrappers (`Option.as_void`
+    // -> `Option.as_` -> `Option.map`) in the same round so shaped inlining and
+    // scalarization see the underlying combinator immediately.
+    if theirs && depth < 3 {
+        inline_depth(
+            e,
+            module,
+            candidates,
+            foreign,
+            fresh,
+            preserve_types,
+            depth + 1,
+        );
+    }
     true
 }
 

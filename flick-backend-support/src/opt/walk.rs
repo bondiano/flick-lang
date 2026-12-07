@@ -163,6 +163,13 @@ pub fn droppable(e: &Expr) -> bool {
         ExprKind::Record(fields) => fields.iter().all(|(_, v)| droppable(v)),
         ExprKind::Field(inner, _) | ExprKind::Not(inner) | ExprKind::Neg(_, inner) => droppable(inner),
         ExprKind::Binary(op, l, r) => total(*op) && droppable(l) && droppable(r),
+        ExprKind::If(c, t, f) => droppable(c) && droppable(t) && droppable(f),
+        ExprKind::Match(s, arms) => {
+            droppable(s)
+                && arms
+                    .iter()
+                    .all(|a| a.guard.as_ref().is_none_or(droppable) && droppable(&a.body))
+        }
         // a constructor applied builds a value, and throws nothing
         ExprKind::App { .. } => applied(e).is_some_and(|(_, args)| args.into_iter().all(droppable)),
         _ => false,

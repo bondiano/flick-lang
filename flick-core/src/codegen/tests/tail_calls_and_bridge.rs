@@ -182,3 +182,166 @@ fn generic_owner_transport_does_not_restore_default_owner() {
         "evidence reads are compiler-runtime operations: {js}"
     );
 }
+
+fn compile_rt(text: &str, release: bool) -> String {
+    let ir = lower_text("App.Main", text).expect("lowers");
+    let packages = BTreeMap::new();
+    let resolved = resolved_by(&ir, &|s| {
+        rt_specifier(s).unwrap_or_else(|| effect_specifier(s))
+    });
+    let lang = lang_items();
+    let known = Known::of(&lang);
+    let options = Options {
+        builtins: &[],
+        paths: None,
+        packages: &packages,
+        resolved: &resolved,
+        typescript: None,
+        release,
+        workers: &HashMap::new(),
+        direct: &HashSet::new(),
+        labels: Labels::default(),
+        rt: true,
+        effect_bridge: EffectBridge::Absent,
+        lang: &known,
+        adapter_stubs: None,
+        types: None,
+        sync_foreigns: None,
+    };
+    js(&ir, &options).code
+}
+
+#[test]
+fn rt_hoists_closed_operations_and_keeps_local_dict_at_call_site() {
+    let handlers = include_str!("../../../../tests/run/codegen/handlers.fl");
+    let platform = builtin_modules()
+        .iter()
+        .find(|m| m.name == "Platform")
+        .expect("Platform builtin")
+        .clone();
+    let service_dict = include_str!("../../../../tests/run/codegen/service_dictionary.fl");
+
+    let has_op_call_in_fn_body = |code: &str| {
+        code.lines().any(|line| {
+            let trimmed = line.trim();
+            !trimmed.starts_with("const $op_")
+                && (trimmed.contains("$rt.operation(") || trimmed.contains("$rt_operation("))
+        })
+    };
+
+    for release in [false, true] {
+        let handlers_js = compile_rt(handlers, release);
+        assert!(
+            handlers_js.contains("const $op_0 = /*#__PURE__*/ $rt_operation("),
+            "handlers.fl should hoist $op_0 (release={release}):\n{handlers_js}"
+        );
+        assert!(
+            !has_op_call_in_fn_body(&handlers_js),
+            "handlers.fl must not call operation() inside function bodies (release={release}):\n{handlers_js}"
+        );
+
+        let resolved = resolved_by(&platform, &|s| {
+            rt_specifier(s).unwrap_or_else(|| effect_specifier(s))
+        });
+        let lang = lang_items();
+        let known = Known::of(&lang);
+        let packages = BTreeMap::new();
+        let options = Options {
+            builtins: &["Platform"],
+            paths: None,
+            packages: &packages,
+            resolved: &resolved,
+            typescript: None,
+            release,
+            workers: &HashMap::new(),
+            direct: &HashSet::new(),
+            labels: Labels::default(),
+            rt: true,
+            effect_bridge: EffectBridge::Absent,
+            lang: &known,
+            adapter_stubs: None,
+            types: None,
+        sync_foreigns: None,
+        };
+        let platform_js = js(&platform, &options).code;
+        assert!(
+            platform_js.contains("const $op_0 = /*#__PURE__*/ $rt_operation("),
+            "Platform should hoist $op_0 (release={release}):\n{platform_js}"
+        );
+        assert!(
+            !has_op_call_in_fn_body(&platform_js),
+            "Platform must not call operation() inside function bodies (release={release}):\n{platform_js}"
+        );
+
+        let dict_js = compile_rt(service_dict, release);
+        let twice = export_of(&dict_js, if release { "twice$2" } else { "twice" });
+        let twice_body = if twice.contains("$g_") {
+            let start = dict_js.find("function* $g_0(").expect("lifted $g_0 for twice");
+            &dict_js[start..]
+        } else {
+            twice
+        };
+        assert!(
+            twice_body.contains("$rt_operation("),
+            "operation with local dictionary must stay at call site (release={release}):\n{twice}\n{dict_js}"
+        );
+        assert!(
+            dict_js.contains("const $op_0 = /*#__PURE__*/ $rt_operation(")
+                || dict_js.contains("const $op_0$ = () =>"),
+            "closed-dictionary operations should hoist (release={release}):\n{dict_js}"
+        );
+    }
+}
+
+#[test]
+fn rt_lifts_nested_generator_stages_and_keeps_mut_capture_nested() {
+    let scoped = "module App.Main exposing (main)\n\
+                  run_scoped : Int ->{Host.Console} Int\n\
+                  let run_scoped n =\n\
+                  \x20 scope s {\n\
+                  \x20   Platform.stdout_line (show n)\n\
+                  \x20   n + 1\n\
+                  \x20 }\n\
+                  curried : Int -> Int ->{Host.Console} Int\n\
+                  let curried a b =\n\
+                  \x20 Platform.stdout_line (show (a + b))\n\
+                  \x20 a + b\n\
+                  main : Unit ->{Host.Console} Unit\n\
+                  let main () =\n\
+                  \x20 let _ = run_scoped 1\n\
+                  \x20 let _ = curried 2 3\n\
+                  \x20 ()\n";
+    let js = compile_rt(scoped, true);
+    assert!(
+        js.contains("function* $g_0("),
+        "nested scope/curried generators must lift to module-level $g_n:\n{js}"
+    );
+    // Every `function*` inside the module is either a top-level `export const ... = function*`,
+    // a top-level private worker `const ... = function*`, or a module-level `function* $g_n(`.
+    for line in js.lines() {
+        if line.contains("function*") {
+            assert!(
+                line.starts_with("function* $g_")
+                    || line.starts_with("export const ")
+                    || line.starts_with("const "),
+                "nested generator expression remained in output:\nline: {line}\nfull:\n{js}"
+            );
+        }
+    }
+
+    // A stage capturing and assigning an outer `let mut` stays nested.
+    let mut_capture = "module App.Main exposing (main)\n\
+                       main : Unit ->{Host.Console} Unit\n\
+                       let main () =\n\
+                       \x20 let mut total = 0\n\
+                       \x20 scope s {\n\
+                       \x20   Platform.stdout_line \"tick\"\n\
+                       \x20   total = total + 1\n\
+                       \x20 }\n\
+                       \x20 Platform.stdout_line (show total)\n";
+    let mut_js = compile_rt(mut_capture, true);
+    assert!(
+        mut_js.contains("function* (s)") || mut_js.contains("function* ($_)"),
+        "stage assigning outer let mut must stay nested:\n{mut_js}"
+    );
+}

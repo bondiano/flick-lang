@@ -76,7 +76,7 @@ fn bytes_or_hash_intrinsic(from: &str, bind: &str, stages: usize) -> Option<Intr
         ("flick:Crypto", "flickBase64UrlDecode") => {
             Intrinsic::Bytes(BytesIntrinsic::LegacyBase64UrlDecode)
         }
-        ("flick:Hash", "combine") => Intrinsic::Hash(HashIntrinsic::Combine),
+        ("flick:Hash", "combine" | "flickCombine") => Intrinsic::Hash(HashIntrinsic::Combine),
         ("flick:Hash", "optimize") => Intrinsic::Hash(HashIntrinsic::Optimize),
         _ => return None,
     };
@@ -121,6 +121,17 @@ fn redacted_template(from: &str, bind: &str, stages: usize, span: Span) -> Optio
 }
 
 fn bool_template(b: &ExprBuilder, bind: &str, stages: usize) -> Option<Expr> {
+    let bind = match bind {
+        "flickAnd" => "and",
+        "flickNand" => "nand",
+        "flickOr" => "or",
+        "flickNor" => "nor",
+        "flickXor" => "xor",
+        "flickEqv" => "eqv",
+        "flickImplies" => "implies",
+        "flickMatch" => "match",
+        other => other,
+    };
     match (bind, stages) {
         ("not", 1) => Some(b.lam(&["x"], b.not(b.loc("x")))),
         ("and", 2) => Some(b.lam(

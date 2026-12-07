@@ -63,6 +63,25 @@ pub fn rt_specifier(spec: &str) -> Option<String> {
     (!owned(&spec)).then(|| spec.into_owned())
 }
 
+/// The defining `@flick-lang/runtime/...` subpath of an export of
+/// `@flick-lang/runtime/rt`, or `None` if `export` is not in the manifest.
+pub fn rt_export_file(export: &str) -> Option<&'static str> {
+    bindings::RT_EXPORT_FILES
+        .binary_search_by_key(&export, |&(name, _)| name)
+        .ok()
+        .map(|i| bindings::RT_EXPORT_SPECS[usize::from(bindings::RT_EXPORT_FILES[i].1)])
+}
+
+/// The defining `@flick-lang/runtime/rt/stream/...` subpath of an export of
+/// `@flick-lang/runtime/rt/effect/Stream`, so small stream programs skip loading
+/// unused stream/channel/sink/schedule modules.
+pub fn stream_export_file(export: &str) -> Option<&'static str> {
+    bindings::STREAM_EXPORT_FILES
+        .binary_search_by_key(&export, |&(name, _)| name)
+        .ok()
+        .map(|i| bindings::RT_EXPORT_SPECS[usize::from(bindings::STREAM_EXPORT_FILES[i].1)])
+}
+
 /// The specifier of the package module `spec` as code for Flick's own
 /// runtime (`rt`) or for Effect imports it: a module neither has is the
 /// adapter's.
@@ -110,6 +129,25 @@ pub fn web_family(source: &str) -> bool {
         .any(|family| source == *family || (family.ends_with('/') && source.starts_with(family)))
 }
 
+/// Whether `source` names a module of the stream family: Stream, Channel, Sink,
+/// `ChannelSchema` and `ExecutionPlan`, whose values belong to one implementation,
+/// Flick's runtime or the adapter.
+pub fn stream_family(source: &str) -> bool {
+    let source = key(source);
+    bindings::STREAM_FAMILY
+        .iter()
+        .any(|family| source == *family || (family.ends_with('/') && source.starts_with(family)))
+}
+
+/// Whether `(source, export)` is a binding outside `stream_family` that takes
+/// or produces a `Stream`, `Channel`, or `Sink`.
+pub fn stream_binding(source: &str, export: &str) -> bool {
+    let source = key(source);
+    bindings::STREAM_BINDINGS
+        .iter()
+        .any(|line| line.split_once(' ') == Some((source.as_ref(), export)))
+}
+
 pub fn selected_on_kernel(spec: &str, export: &str, bridge: EffectBridge) -> bool {
     if bridge.ui() && ui_family(spec, export) {
         return false;
@@ -118,6 +156,13 @@ pub fn selected_on_kernel(spec: &str, export: &str, bridge: EffectBridge) -> boo
         && bindings::ROUTES
             .iter()
             .any(|(from, rt)| *rt == Some(spec) && web_family(from))
+    {
+        return false;
+    }
+    if bridge.stream()
+        && bindings::ROUTES.iter().any(|(from, rt)| {
+            *rt == Some(spec) && (stream_family(from) || stream_binding(from, export))
+        })
     {
         return false;
     }
@@ -199,7 +244,12 @@ mod tests {
                 "@flick-lang/effect-ts/ui/react",
                 Some("@flick-lang/runtime/rt/ui/react"),
             ),
-            ("flick:Stream", "@flick-lang/effect-ts/effect/Stream", None),
+            (
+                "flick:Stream",
+                "@flick-lang/effect-ts/effect/Stream",
+                Some("@flick-lang/runtime/rt/effect/Stream"),
+            ),
+            ("flick:PubSub", "@flick-lang/effect-ts/effect/PubSub", None),
             ("flick:cli", "@flick-lang/effect-ts/cli", None),
         ] {
             assert_eq!(effect_specifier(key), adapter);
@@ -250,7 +300,11 @@ mod tests {
             rt_specifier("@flick-lang/runtime/effect/reactivity/Atom").as_deref(),
             Some("@flick-lang/runtime/rt/effect/reactivity/Atom")
         );
-        assert_eq!(rt_specifier("@flick-lang/runtime/effect/Stream"), None);
+        assert_eq!(
+            rt_specifier("@flick-lang/runtime/effect/Stream").as_deref(),
+            Some("@flick-lang/runtime/rt/effect/Stream")
+        );
+        assert_eq!(rt_specifier("@flick-lang/runtime/effect/PubSub"), None);
         assert_eq!(
             rt_specifier("@flick-lang/runtime/ui/react").as_deref(),
             Some("@flick-lang/runtime/rt/ui/react")
@@ -260,6 +314,19 @@ mod tests {
         assert!(on_kernel("@flick-lang/runtime-extra", "anyExport"));
         assert!(on_kernel("@flick-lang/runtime/rt", "scopeRun"));
         assert!(!on_kernel("@flick-lang/runtime/rt", "missingExport"));
+        assert_eq!(
+            super::rt_export_file("some"),
+            Some("@flick-lang/runtime/core/values")
+        );
+        assert_eq!(
+            super::rt_export_file("runMain"),
+            Some("@flick-lang/runtime/rt/entry")
+        );
+        assert_eq!(
+            super::rt_export_file("withHost"),
+            Some("@flick-lang/runtime/rt/runner/host")
+        );
+        assert_eq!(super::rt_export_file("missingExport"), None);
     }
 
     #[test]

@@ -128,9 +128,11 @@ fn scalar_intrinsic(from: Option<&str>, bind: &str, stages: usize) -> Option<Int
         (None, "Math.sqrt") => Intrinsic::Float(FloatIntrinsic::Sqrt),
         (None, "Math.log") => Intrinsic::Float(FloatIntrinsic::Log),
         (Some("flick:Number"), "parse") => Intrinsic::Float(FloatIntrinsic::Parse),
-        (Some("flick:Number"), "remainder") => Intrinsic::Float(FloatIntrinsic::Remainder),
+        (Some("flick:Number"), "remainder" | "flickRemainder") => {
+            Intrinsic::Float(FloatIntrinsic::Remainder)
+        }
         (Some("flick:Number"), "nextPow2") => Intrinsic::Float(FloatIntrinsic::NextPow2),
-        (Some("flick:Number"), "round") => Intrinsic::Float(FloatIntrinsic::RoundTo),
+        (Some("flick:Number"), "round" | "flickRound") => Intrinsic::Float(FloatIntrinsic::RoundTo),
         (Some("flick:rt"), "numberSafeInteger") => Intrinsic::Float(FloatIntrinsic::SafeInteger),
         (Some("flick:rt"), "stringFromNumber") => Intrinsic::Float(FloatIntrinsic::ToString),
         (Some("flick:rt"), "stringToNumber") => Intrinsic::Float(FloatIntrinsic::StringToNumber),
@@ -143,8 +145,8 @@ fn scalar_intrinsic(from: Option<&str>, bind: &str, stages: usize) -> Option<Int
         (Some("flick:BigInt"), "sqrt") => Intrinsic::BigInt(BigIntIntrinsic::Sqrt),
         (Some("flick:rt"), "bigintDivide") => Intrinsic::BigInt(BigIntIntrinsic::Divide),
         (Some("flick:rt"), "bigintRemainder") => Intrinsic::BigInt(BigIntIntrinsic::Remainder),
-        (Some("flick:BigInt"), "gcd") => Intrinsic::BigInt(BigIntIntrinsic::Gcd),
-        (Some("flick:BigInt"), "lcm") => Intrinsic::BigInt(BigIntIntrinsic::Lcm),
+        (Some("flick:BigInt"), "gcd" | "flickGcd") => Intrinsic::BigInt(BigIntIntrinsic::Gcd),
+        (Some("flick:BigInt"), "lcm" | "flickLcm") => Intrinsic::BigInt(BigIntIntrinsic::Lcm),
         (Some("flick:rt"), "flickTodo" | "defect") => Intrinsic::Debug(DebugIntrinsic::Todo),
         (Some("flick:rt"), "flickEcho") => Intrinsic::Debug(DebugIntrinsic::Echo),
         (Some("flick:rt"), "flickAssert") => Intrinsic::Debug(DebugIntrinsic::Assert),
@@ -180,12 +182,31 @@ fn scalar_lit(b: &ExprBuilder, num: Num, one: bool) -> Expr {
     }
 }
 
+fn canonical_scalar_bind(bind: &str) -> &str {
+    match bind {
+        "flickSum" => "sum",
+        "flickSubtract" => "subtract",
+        "flickMultiply" => "multiply",
+        "flickDivide" => "divide",
+        "flickMin" => "min",
+        "flickMax" => "max",
+        "flickIsLessThan" => "isLessThan",
+        "flickIsLessThanOrEqualTo" => "isLessThanOrEqualTo",
+        "flickIsGreaterThan" => "isGreaterThan",
+        "flickIsGreaterThanOrEqualTo" => "isGreaterThanOrEqualTo",
+        "flickBetween" => "between",
+        "flickClamp" => "clamp",
+        other => other,
+    }
+}
+
 fn scalar_template(from: Option<&str>, bind: &str, stages: usize, span: Span) -> Option<Expr> {
     let num = match from {
         Some("flick:Number") => Num::Float,
         Some("flick:BigInt") => Num::BigInt,
         _ => return None,
     };
+    let bind = canonical_scalar_bind(bind);
     let b = ExprBuilder::new(span, "$num");
     scalar_arith(&b, num, bind, stages).or_else(|| scalar_order(&b, num, bind, stages))
 }

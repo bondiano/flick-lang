@@ -322,6 +322,6 @@ fn budget_exhaustion_preserves_call_and_never_turns_into_none() {
     assert_eq!(NativePrimitive::StringSlice.arity(), 3);
     assert_eq!(
         NativePrimitive::StringStartsWith.binding(),
-        ("flick:String", "startsWith")
+        ("flick:String", "flickStartsWith")
     );
 }

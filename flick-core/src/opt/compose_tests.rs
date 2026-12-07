@@ -3,7 +3,7 @@
 
 use super::tests::release_with;
 use crate::build::builtin_modules;
-use crate::codegen::exported_worker;
+use crate::codegen::{Worker, exported_worker};
 use std::collections::HashMap;
 
 use crate::ir::{Expr, ExprKind, Lit, Param, Pat, Stage};
@@ -18,11 +18,11 @@ const PRELUDE: &str = "module App exposing (main)\n\n\
     divide : Int -> Int -> Int\nlet divide d =\n  let q = Int.unsafe_div 1 d\n  fun n -> n + q\n\n";
 
 /// The workers of the built-in modules, as a build gives them.
-fn workers() -> HashMap<(String, String), usize> {
+fn workers() -> HashMap<(String, String), Worker> {
     let mut out = HashMap::new();
     for m in builtin_modules() {
-        for (n, arity) in m.items.iter().filter_map(exported_worker) {
-            out.insert((m.name.clone(), n.to_owned()), arity);
+        for (n, worker) in m.items.iter().filter_map(exported_worker) {
+            out.insert((m.name.clone(), n.to_owned()), worker);
         }
     }
     out

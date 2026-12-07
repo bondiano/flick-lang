@@ -46,10 +46,12 @@ mod lazy;
 mod legacy_bare;
 mod project;
 mod shape;
+mod simplify;
 mod specialize;
 mod sroa;
 pub mod tuple_match;
 mod types;
+mod variant_sroa;
 mod walk;
 pub use cost::{
     CostScope, InlineBudget, InlineCost, LocalBinding, ModuleInlineStats, NoInlineCost,
@@ -60,14 +62,17 @@ pub use legacy_bare::{strip_legacy_bare_generic, strip_legacy_bare_types};
 pub use walk::{Arity, arity, rename};
 
 use std::cell::RefCell;
-use std::collections::{BTreeSet, HashMap, HashSet};
-use std::{mem, ptr};
+use std::collections::{BTreeSet, HashMap};
 
-use crate::ir::{Expr, ExprKind, IrType, Item, ItemKind, Lit, Module, Pat, Stmt};
+use crate::ir::{Expr, ExprKind, Item, ItemKind, Module};
 pub use fold::{js_number, json_string};
 pub use js_math::js_log;
+pub use simplify::simplify;
+use simplify::{atom, place_expr as place, simplify_with};
+#[cfg(test)]
+use simplify::{flatten, pass, propagate_block as propagate};
 pub use specialize::{Generic, names_only};
-use walk::{droppable, each_strict_use, each_use, inert, partial};
+use walk::droppable;
 
 /// Rounds of inlining: a body inlined in the first may inline again.
 const ROUNDS: usize = 2;
@@ -203,7 +208,13 @@ fn optimize_inner(
         &devirt::Lookup::new(module, ctx.generics, ctx.lang),
         &mut fresh,
     );
-    specialize::specialize_with_types(module, ctx.generics, ctx.lang, preserve_types);
+    specialize::specialize_with_types(
+        module,
+        ctx.generics,
+        ctx.lang,
+        preserve_types,
+        ctx.inline_cost.specialize_prim_classes(),
+    );
     let budget = ctx.inline_cost.budget();
     let mut state = RoundState {
         fresh,
@@ -220,12 +231,33 @@ fn optimize_inner(
     for _ in 0..ROUNDS {
         run_round(module, ctx, &foreign, &elsewhere, &mut state);
     }
+    let own: HashMap<String, usize> = module
+        .items
+        .iter()
+        .filter_map(walk::arity)
+        .map(|(n, a)| (n.to_owned(), a))
+        .collect();
+    let mod_name = module.name.clone();
+    let arities = |m: &str, n: &str| {
+        if m == mod_name {
+            own.get(n).copied()
+        } else {
+            elsewhere(m, n)
+        }
+    };
     for item in &mut module.items {
         for body in bodies(item) {
+            for _ in 0..4 {
+                if !variant_sroa::split_expr(body, ctx.lang, state.preserve_types) {
+                    break;
+                }
+                simplify_with(body, &arities, ctx.lang, state.preserve_types);
+            }
             lazy::localize(body, ctx.lang);
         }
     }
     unused_items(module, ctx.exported);
+    variant_sroa::hoist_constants(module, state.preserve_types);
     state.inline_stats.ir_nodes_after = module_ir_nodes(module);
     OptimizeReport {
         eval: state.counters,
@@ -253,6 +285,7 @@ fn run_round(
     constants(module, ctx.lang, st.preserve_types);
     let lookup = devirt::Lookup::new(module, ctx.generics, ctx.lang);
     let candidates = inline::candidates(&module.name, &module.items, ctx.exported);
+    let own_shaped = inline::shaped_candidates(&module.name, &module.items, ctx.exported);
     let own: HashMap<String, usize> = module
         .items
         .iter()
@@ -294,6 +327,8 @@ fn run_round(
             for _ in 0..STEPS {
                 let mut inlined = inline::shaped(
                     body,
+                    &mod_name,
+                    &own_shaped,
                     foreign,
                     &mut st.fresh,
                     &mut Vec::new(),
@@ -354,126 +389,6 @@ fn bodies(item: &mut Item) -> Vec<&mut Expr> {
         ItemKind::Foreign(_) | ItemKind::Constructor(_) | ItemKind::Service { .. } => Vec::new(),
     }
 }
-
-/// Simplifies `e` until nothing changes, a few times at most.
-pub fn simplify(e: &mut Expr, lang: &crate::Known<'_>) {
-    simplify_with(e, &|_, _| None, lang, cfg!(feature = "typed-ir"));
-}
-
-/// [`simplify`], knowing how many arguments the functions `arity` names take.
-fn simplify_with(e: &mut Expr, arity: Arity, lang: &crate::Known<'_>, preserve_types: bool) {
-    for _ in 0..8 {
-        if !pass(e, arity, lang, preserve_types) {
-            return;
-        }
-    }
-}
-
-fn pass(e: &mut Expr, arity: Arity, lang: &crate::Known<'_>, preserve_types: bool) -> bool {
-    if let ExprKind::WithOwnerEvidence(owner, call) = &mut e.kind {
-        let mut changed = pass(owner, arity, lang, preserve_types);
-        call.each_child_mut(&mut |child| changed |= pass(child, arity, lang, preserve_types));
-        return changed;
-    }
-    // the owner is the call's: in another shape of it, the first call code
-    // generation meets would take it, maybe one inside its argument
-    if let ExprKind::Within(_, call) = &mut e.kind {
-        let mut changed = false;
-        call.each_child_mut(&mut |c| changed |= pass(c, arity, lang, preserve_types));
-        return changed;
-    }
-    let mut changed = false;
-    e.each_child_mut(&mut |c| changed |= pass(c, arity, lang, preserve_types));
-    changed |= walk::ordered(e, arity);
-    changed |= specialize::operator(e, lang, preserve_types)
-        | fold::fold(e, lang, preserve_types)
-        | beta::beta(e, preserve_types)
-        | devirt::known_match(e, lang, preserve_types)
-        | lazy::cells(e, lang);
-    changed |= known::named_again(e);
-    if let ExprKind::Block(stmts, result) = &mut e.kind {
-        changed |= devirt::known_lets(stmts);
-        changed |= known::scrutinees(stmts, result);
-        changed |= lazy::unnamed(stmts, result, lang);
-        changed |= lazy::forced_again(stmts, result, lang);
-        changed |= lazy::state_once(stmts, result);
-        changed |= flatten(stmts, result);
-        changed |= sroa::split(stmts, result);
-        changed |= propagate(stmts, result, arity);
-        changed |= dead(stmts, result, arity);
-        if stmts.is_empty() {
-            let result = mem::replace(&mut **result, Expr::new(ExprKind::Lit(Lit::Unit), e.span));
-            *e = result;
-            changed = true;
-        }
-    }
-    changed
-}
-
-/// Hoists inner statements from let bindings, expression statements and block results:
-/// locals are unique in a definition, so nothing is captured differently.
-fn flatten(stmts: &mut Vec<Stmt>, result: &mut Box<Expr>) -> bool {
-    let nested = |s: &Stmt| {
-        matches!(
-            s,
-            Stmt::Let { value, .. } | Stmt::Expr(value) if matches!(value.kind, ExprKind::Block(..))
-        )
-    };
-    if !stmts.iter().any(nested) && !matches!(result.kind, ExprKind::Block(..)) {
-        return false;
-    }
-    let mut out = Vec::with_capacity(stmts.len());
-    for stmt in mem::take(stmts) {
-        match stmt {
-            Stmt::Let {
-                pat: p,
-                binder_types,
-                value:
-                    Expr {
-                        kind: ExprKind::Block(inner, value),
-                        ..
-                    },
-            } => {
-                out.extend(inner);
-                out.push(Stmt::Let {
-                    pat: p,
-                    binder_types,
-                    value: *value,
-                });
-            }
-            Stmt::Expr(Expr {
-                kind: ExprKind::Block(inner, value),
-                ..
-            }) => {
-                out.extend(inner);
-                out.push(Stmt::Expr(*value));
-            }
-            other => out.push(other),
-        }
-    }
-    while let ExprKind::Block(inner, value) = &mut result.kind {
-        out.append(inner);
-        let value = mem::replace(
-            &mut **value,
-            Expr::new(ExprKind::Lit(Lit::Unit), result.span),
-        );
-        **result = value;
-    }
-    *stmts = out;
-    true
-}
-
-/// A value whose copies are as cheap as the binding: a literal, a name.
-fn atom(e: &Expr) -> bool {
-    match &e.kind {
-        ExprKind::Lit(Lit::String(s)) => s.len() <= 32,
-        ExprKind::Lit(_) | ExprKind::Local(_) | ExprKind::Global { .. } | ExprKind::Con(_) => true,
-        ExprKind::Neg(_, inner) => matches!(inner.kind, ExprKind::Lit(_)),
-        _ => false,
-    }
-}
-
-include!("propagation.rs");
 
 /// Replaces the uses of a top-level value of the module bound to a literal
 /// with the literal, as `ReScript` does; `unused_items` drops it if private.
@@ -559,3 +474,5 @@ mod context_tests;
 mod flatten_tests;
 #[cfg(all(test, feature = "typed-ir"))]
 mod specialize_tests;
+#[cfg(test)]
+mod variant_sroa_tests;
