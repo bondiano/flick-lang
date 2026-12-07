@@ -2,6 +2,7 @@
 private module Fln.ValueOps exposing (..)
 
 import Fln.Lex
+import Fln.Lex.Text as LexText
 
 type RenderView a =
   | Leaf (Result String String)
@@ -207,7 +208,7 @@ let format_float_checked x suf =
     ""
   else
     let base = Float.to_string x
-    let with_dot = if Fln.Lex.has_dot_or_exp base then base else base ++ ".0"
+    let with_dot = if LexText.has_dot_or_exp base then base else base ++ ".0"
     if suf == "" then with_dot else with_dot ++ suf
 
 decode_list_items : (String -> e -> e) -> (v -> Result e a) -> List v -> Result e (List a)

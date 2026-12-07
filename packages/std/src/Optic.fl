@@ -110,9 +110,12 @@ let set (Prism prism) part = prism.build part
 
 /// The structure with its part replaced; unchanged when it has none.
 replace : Optional s a -> a -> s -> s
-let replace optional part whole =
-  match replace_result optional part whole with
-  | Ok replaced -> replaced
+let replace (Optional optional) part whole =
+  match optional.find whole with
+  | Ok _ ->
+    match optional.write part whole with
+    | Ok replaced -> replaced
+    | Err _ -> whole
   | Err _ -> whole
 
 /// The structure with its part replaced, or why it has none.
@@ -126,7 +129,10 @@ let replace_result (Optional optional) part whole =
 modify : Optional s a -> (a -> a) -> s -> s
 let modify (Optional optional) f whole =
   match optional.find whole with
-  | Ok part -> replace (Optional optional) (f part) whole
+  | Ok part ->
+    match optional.write (f part) whole with
+    | Ok replaced -> replaced
+    | Err _ -> whole
   | Err _ -> whole
 
 /// Every part a traversal focuses on; none when the structure has none.
@@ -138,16 +144,25 @@ let get_all (Traversal (Optional optional)) whole =
 
 /// The structure with `f` of every part.
 modify_all : Traversal s a -> (a -> a) -> s -> s
-let modify_all (Traversal optional) f whole = modify optional (List.map f) whole
+let modify_all (Traversal (Optional optional)) f whole =
+  match optional.find whole with
+  | Ok parts ->
+    match optional.write (List.map f parts) whole with
+    | Ok replaced -> replaced
+    | Err _ -> whole
+  | Err _ -> whole
 
 /// The optic of `self`, then `that`: `outer |> Optic.compose inner`.
 compose : Optional a b -> Optional s a -> Optional s b
 let compose (Optional inner) (Optional outer) =
   Optional {
-    find = fun whole -> Result.bind inner.find (outer.find whole)
+    find = fun whole ->
+      match outer.find whole with
+      | Ok middle -> inner.find middle
+      | Err err -> Err err
     write = fun part whole ->
       outer.find whole
-      |> Result.bind (inner.write part)
+      |> Result.bind (fun middle -> inner.write part middle)
       |> Result.bind (fun middle -> outer.write middle whole)
   }
 

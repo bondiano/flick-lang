@@ -6,6 +6,7 @@ import BigInt
 import Float32
 import Fln.Fast as Fast
 import Fln.Lex as Lex
+import Fln.Lex.Strings as LexStrings
 import Fln.Parse as Parse
 import Fln.Path as Path
 import Fln.ValueOps as Ops
@@ -320,7 +321,7 @@ let rec stringify_checked v =
     | _ -> BigInt.to_string n ++ suffix_to_string suf
   | BigInt n -> BigInt.to_string n ++ "n"
   | Float x suf -> Ops.format_float_checked x (suffix_to_string suf)
-  | String s -> Lex.escape_string s
+  | String s -> LexStrings.escape_string s
   | Tuple xs -> Ops.join_tuple stringify_checked xs
   | List [] -> "[]"
   | List [a] -> Ops.join_list1 stringify_checked a
