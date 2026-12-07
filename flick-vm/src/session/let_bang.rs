@@ -179,7 +179,6 @@ impl VmSession {
             affected.extend(dependents);
             self.invalidate_prepared_caches(&affected);
         }
-        self.program.rollback_module(module);
         let to_remove: Vec<Name> = self
             .persistent
             .globals
@@ -192,6 +191,9 @@ impl VmSession {
                 let _ = self.heap.drop_value(val);
             }
         }
+        let _ = self.program.unload_module(module);
+        let live_codes = self.all_pinned_codes();
+        self.program.reclaim_retired_codes(&live_codes);
     }
 
     /// Extracts an engine-independent [`PrintableValue`] for an already
@@ -206,5 +208,50 @@ impl VmSession {
     ) -> Option<PrintableValue> {
         let value = self.persistent.globals.get(name)?;
         extract_value(&self.heap, value, ty, ctx, limits).ok()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use flick_core::ir::memory::{
+        self, Block, Exit, Function, Global, Instruction, Name, Operation, Program,
+    };
+
+    use crate::session::VmSession;
+
+    #[test]
+    fn rollback_module_reclaims_recursive_functions_so_program_stays_valid() {
+        let mut session = VmSession::new();
+        let rec_name = Name::new("Repl.P2", "spin");
+        let mut functions = BTreeMap::new();
+        functions.insert(
+            0,
+            Function {
+                params: Vec::new(),
+                body: Block {
+                    instructions: vec![Instruction::Let {
+                        binding: 0,
+                        value: Operation::Global(rec_name.clone()),
+                    }],
+                    exit: Exit::Return(0),
+                },
+            },
+        );
+        let incoming = Program {
+            functions,
+            globals: vec![Global {
+                name: rec_name,
+                initializer: 0,
+            }],
+            ..Program::default()
+        };
+        session.program.load(&incoming);
+        session.rollback_module("Repl.P2");
+
+        memory::validate_program(session.program.program())
+            .expect("rolled-back module must not leave functions referencing removed globals");
+        session.shutdown().expect("clean zero-leak shutdown");
     }
 }

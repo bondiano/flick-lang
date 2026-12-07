@@ -57,6 +57,14 @@ pub(super) enum SliceBudget {
     },
 }
 
+/// Whether this machine started from cold static initializers or restored warm globals.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum GlobalOrigin {
+    #[default]
+    Cold,
+    Warm,
+}
+
 pub(super) struct Machine<'p, 'h> {
     pub(super) heap: &'h mut Heap,
     pub(super) image: &'p Prepared,
@@ -160,6 +168,12 @@ pub(super) struct Machine<'p, 'h> {
     pub(super) guard_mode: GuardMode,
     pub(super) tier2: Option<Tier2Runtime<'p>>,
     pub(super) sandbox: SandboxRuntime,
+    /// Set when the machine was seeded with pre-initialized warm-image globals.
+    #[cfg_attr(
+        not(all(feature = "http", not(target_arch = "wasm32"))),
+        allow(dead_code, reason = "consulted by HTTP worker certification")
+    )]
+    pub(super) global_origin: GlobalOrigin,
     /// The debugger of a stepped run, consulted only by its step loop.
     pub(super) debug: Option<Box<DebugRun>>,
     #[cfg_attr(
@@ -294,6 +308,7 @@ impl<'p, 'h> Machine<'p, 'h> {
             guard_mode: GuardMode::Normal,
             tier2: None,
             sandbox: SandboxRuntime::default(),
+            global_origin: GlobalOrigin::Cold,
             debug: None,
             plugins: None,
             native_ffi: LinkedFfi::empty(),

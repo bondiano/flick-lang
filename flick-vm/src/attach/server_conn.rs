@@ -318,7 +318,7 @@ fn pump_authenticated_frames(
                     send_direct_ok(writer, &id, &json!({ "interrupted": true }));
                 }
             }
-            "describe" | "listGlobals" | "showValue" | "eval" | "hotSwap" => {
+            "describe" | "listGlobals" | "showValue" | "eval" | "hotSwap" | "saveImage" => {
                 if matches!(method, "eval" | "showValue") {
                     eval_interrupt.store(false, Ordering::Release);
                 }

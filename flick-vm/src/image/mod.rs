@@ -20,6 +20,7 @@ mod save;
 mod tests;
 #[cfg(test)]
 mod tests_modules;
+mod tier_run;
 mod unload;
 
 use std::collections::BTreeMap;
@@ -40,6 +41,13 @@ pub use load::{
 pub use save::{
     SaveSelection, build_static_image, save_session_image, save_session_image_lossy,
     save_session_modules,
+};
+pub use tier_run::{
+    execute_image_main_tier1_with_sink, execute_image_main_tier2_with_sink,
+    execute_sandboxed_image_main_tier1_with_sink,
+    execute_sandboxed_image_main_tier1_with_sink_measured,
+    execute_sandboxed_image_main_tier2_with_sink,
+    execute_sandboxed_image_main_tier2_with_sink_measured,
 };
 pub use unload::{
     HeapInventory, UnloadReport, reclaim_unloaded, session_heap_inventory, unload_module,
@@ -219,6 +227,12 @@ impl VmImage {
     #[must_use]
     pub fn has_initialized_globals(&self) -> bool {
         self.globals.iter().any(|g| g.value.is_some())
+    }
+
+    /// Returns the number of globals in this image carrying a snapshotted initial value.
+    #[must_use]
+    pub fn initialized_global_count(&self) -> usize {
+        self.globals.iter().filter(|g| g.value.is_some()).count()
     }
 
     /// Serializes this image into its self-framing `FLKM` binary container.

@@ -12,7 +12,9 @@ use crate::stdlib::primitives::IsaacRng;
 use crate::stdlib::{DEFAULT_VIRTUAL_NOW_NS, FIBER_QUANTUM, HostServices};
 use crate::tier0::{CauseToken, HostMode, ObjectId, Value};
 
-use super::machine::{Frame, Machine, MainStage, OwnerEvidence, RecoveryState, RegVal};
+use super::machine::{
+    Frame, GlobalOrigin, Machine, MainStage, OwnerEvidence, RecoveryState, RegVal,
+};
 use super::machine_coords::{CachedCellState, CoordState, DeferredState};
 use super::machine_fibers::{FiberContext, FiberRecord, TestClockAdvance, TimerEntry};
 use super::machine_generators::GeneratorSlot;
@@ -104,6 +106,7 @@ pub(super) struct Tier1State {
     pub(super) external_interrupt: Option<Arc<AtomicBool>>,
     pub(super) yield_on_idle: bool,
     pub(super) idle_yield: Option<bool>,
+    pub(super) global_origin: GlobalOrigin,
     pub(super) native_ffi: LinkedFfi,
 }
 
@@ -188,6 +191,7 @@ impl Tier1State {
             external_interrupt: None,
             yield_on_idle: false,
             idle_yield: None,
+            global_origin: m.global_origin,
             native_ffi: LinkedFfi::empty(),
         };
         state.capture(m);
@@ -273,6 +277,7 @@ impl Tier1State {
         m.external_interrupt.clone_from(&self.external_interrupt);
         m.yield_on_idle = self.yield_on_idle;
         m.idle_yield = self.idle_yield;
+        m.global_origin = self.global_origin;
         m.native_ffi = self.native_ffi.clone();
     }
 
@@ -355,6 +360,7 @@ impl Tier1State {
         self.external_interrupt = m.external_interrupt.take();
         self.yield_on_idle = m.yield_on_idle;
         self.idle_yield = m.idle_yield;
+        self.global_origin = m.global_origin;
         self.native_ffi = m.native_ffi.clone();
     }
 }

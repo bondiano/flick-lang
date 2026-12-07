@@ -20,7 +20,7 @@ use crate::tier0::program::next_execution_id;
 use crate::tier0::{Error, Heap, HostMode, LanguageExit, ProgramOutcome, Value};
 
 use super::http_certify::certify;
-use super::machine::{GlobalState, Machine, RegVal};
+use super::machine::{GlobalOrigin, GlobalState, Machine, RegVal};
 use super::opcode::Prepared;
 use super::stepper::StepLoopExit;
 
@@ -35,8 +35,9 @@ impl Machine<'_, '_> {
     /// and callback: certifies the callback and the handler for the
     /// workers and offers the host their snapshot.
     pub(super) fn offer_http_callbacks(&mut self) {
-        // A sandboxed run keeps every request within its own limits.
-        if self.sandbox.bounds_work() {
+        // A sandboxed run keeps every request within its own limits, and a warm
+        // image keeps pre-initialized/migrated globals on the owner VM.
+        if self.sandbox.bounds_work() || self.global_origin == GlobalOrigin::Warm {
             return;
         }
         let (Some(handler), Some(respond)) = (self.scratch.get(1), self.scratch.get(2)) else {

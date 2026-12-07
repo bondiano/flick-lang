@@ -29,6 +29,13 @@ impl SuspendedMainTier0 {
             .map_or_default(SuspendedSessionEval::pinned_codes)
     }
 
+    /// Summarizes live OS host resources owned by this suspended `main` task.
+    pub(crate) fn active_host_resources(&self) -> Vec<(String, String, String)> {
+        self.state
+            .as_deref()
+            .map_or_default(|state| state.host_services.active_resource_summaries())
+    }
+
     /// Hands the native HTTP servers of this `main` the new values of swapped
     /// handler bindings.
     pub(crate) fn relink_host_handlers(

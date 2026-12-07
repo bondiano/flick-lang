@@ -2,6 +2,7 @@
 
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
+use std::fs;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
@@ -13,7 +14,8 @@ use flick_core::repl::{
     AttachedModuleSpec, PrintOptions, PrintableValue, ReplCompletion, SearchLimit, Session,
 };
 use flick_core::types::show_signature;
-use flick_vm::attach::{AttachGlobalInfo, decode_cbor_b64};
+use flick_vm::attach::{AttachGlobalInfo, decode_bytes_b64, decode_cbor_b64};
+use flick_vm::sandbox::verify_image_bytes;
 
 use super::client::AttachClient;
 use crate::builtins;
@@ -82,6 +84,7 @@ impl AttachReplEngine {
             .collect::<BTreeSet<_>>()
             .into_iter()
             .collect();
+        session.advance_phrase_offset_past(&used_mods);
         session.add_qualified_module_imports(&used_mods);
 
         let startup_notice = Some(format!(
@@ -372,6 +375,75 @@ impl ReplEngine for AttachReplEngine {
 
     fn migrate(&mut self, cell: &str, expr: &str) -> EngineResponse {
         self.migrate_impl(cell, expr)
+    }
+
+    fn save_image(&mut self, path: &Path) -> EngineResponse {
+        let resp = match self.client.save_image(None) {
+            Ok(resp) => resp,
+            Err(message) => {
+                return EngineResponse::Error {
+                    stdout: String::new(),
+                    message,
+                };
+            }
+        };
+        let bytes = match decode_bytes_b64(&resp.image_b64, "saveImage.image") {
+            Ok(bytes) => bytes,
+            Err(message) => {
+                return EngineResponse::Error {
+                    stdout: String::new(),
+                    message,
+                };
+            }
+        };
+        if let Err(err) = verify_image_bytes(&bytes) {
+            return EngineResponse::Error {
+                stdout: String::new(),
+                message: format!("saved VM image failed verification: {err}"),
+            };
+        }
+        if let Some(parent) = path.parent()
+            && !parent.as_os_str().is_empty()
+            && let Err(err) = fs::create_dir_all(parent)
+        {
+            return EngineResponse::Error {
+                stdout: String::new(),
+                message: format!("failed to create `{}`: {err}", parent.display()),
+            };
+        }
+        if let Err(err) = fs::write(path, &bytes) {
+            return EngineResponse::Error {
+                stdout: String::new(),
+                message: format!("failed to write `{}`: {err}", path.display()),
+            };
+        }
+        let mut summary = format!(
+            "saved VM image to {} ({} bytes, {} modules, {} initialized globals)",
+            path.display(),
+            bytes.len(),
+            resp.module_count,
+            resp.global_count
+        );
+        if !resp.skipped_resources.is_empty() {
+            let skipped: Vec<String> = resp
+                .skipped_resources
+                .iter()
+                .map(|r| format!("{} ({})", r.name, r.kind))
+                .collect();
+            summary.push_str("; skipped host resources (not serialized; reopen on restart): ");
+            summary.push_str(&skipped.join(", "));
+        }
+        EngineResponse::Output {
+            stdout: String::new(),
+            result: Some(summary),
+        }
+    }
+
+    fn load_image(&mut self, _path: &Path) -> EngineResponse {
+        EngineResponse::Error {
+            stdout: String::new(),
+            message: "`:image load` is unavailable on an attached REPL; restart the process with `flick run --target vm <path.fvm>`".to_owned(),
+        }
     }
 
     fn take_startup_notice(&mut self) -> Option<String> {

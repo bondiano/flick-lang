@@ -276,7 +276,7 @@ impl Session {
         body: &str,
         display_input: &str,
     ) -> Result<(String, Compilation), Vec<Diagnostic>> {
-        let n = self.phrases.len() + 1;
+        let n = self.next_phrase_number();
         let module = format!("Repl.P{n}");
         let path = self.repl_module_path(&module);
         let file = self.sources.add(format!("<repl:{n}>"), display_input);
@@ -323,7 +323,7 @@ impl Session {
         None
     }
 
-    fn find_cells_of_type(
+    pub(super) fn find_cells_of_type(
         &self,
         old_type: &Type,
         new_type: &Type,
@@ -331,10 +331,12 @@ impl Session {
         builtins: &[Interface],
     ) -> Vec<MigratedCellTarget> {
         let mut cells = Vec::new();
+        let mut shadowed_names = BTreeSet::new();
         for ((space, name), (phrase_idx, source_mod)) in &self.scope.names {
             if *space != Space::Value || name == "it" {
                 continue;
             }
+            shadowed_names.insert(name.clone());
             let Some(scheme) = self.phrases[*phrase_idx]
                 .names
                 .iter()
@@ -355,6 +357,52 @@ impl Session {
                     old_inner_ty: inner_ty,
                     new_inner_ty: new_type.clone(),
                 });
+            }
+        }
+
+        // Also scan project-loaded modules for `Ref` state cells not shadowed by a
+        // REPL phrase (active focused module first, using its private view so
+        // non-exported module state cells are discovered alongside exports).
+        let active = self.active_module.as_deref();
+        let mut scan_order: Vec<(&str, &Interface)> = Vec::with_capacity(self.loaded_modules.len());
+        if let Some(active_mod) = active
+            && let Some(state) = self.loaded_modules.get(active_mod)
+        {
+            scan_order.push((active_mod, &state.private_view));
+        }
+        for (mod_name, state) in &self.loaded_modules {
+            if active == Some(mod_name.as_str()) {
+                continue;
+            }
+            scan_order.push((mod_name.as_str(), &state.interface));
+        }
+        for (mod_name, iface) in scan_order {
+            for exp in &iface.exports {
+                if exp.entity.namespace != Namespace::Value
+                    || exp.entity.module != mod_name
+                    || exp.entity.name == "it"
+                    || exp.entity.name.starts_with('$')
+                    || exp.entity.name.starts_with("__repl_")
+                    || shadowed_names.contains(&exp.entity.name)
+                {
+                    continue;
+                }
+                let Some(scheme) = exp.scheme.as_ref() else {
+                    continue;
+                };
+                let Some(inner_ty) = Self::unwrap_ref_type(scheme) else {
+                    continue;
+                };
+                if types_mutually_compatible(&inner_ty, old_type, all_interfaces, builtins) {
+                    shadowed_names.insert(exp.entity.name.clone());
+                    cells.push(MigratedCellTarget {
+                        source_module: mod_name.to_owned(),
+                        name: exp.entity.name.clone(),
+                        is_ref: true,
+                        old_inner_ty: inner_ty,
+                        new_inner_ty: new_type.clone(),
+                    });
+                }
             }
         }
         cells

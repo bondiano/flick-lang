@@ -1,0 +1,53 @@
+// A JSON HTTP API designed for live hot-reloading, atomic state migration,
+// and warm `.fvm` image restarts on the Flick VM (`flick run --target vm --attach`).
+module App.Main exposing (State, initial_state, json_ok, json_not_found, render_stats, handle, main)
+
+import Http.ServerRequest exposing (ServerRequest)
+import Http.ServerResponse exposing (ServerResponse)
+
+type alias State = { visits : Int }
+
+initial_state : State
+let initial_state = { visits = 0 }
+
+json_ok : String -> ServerResponse
+let json_ok body =
+  Http.ServerResponse.text body {
+    ...Http.ServerResponse.defaults
+    contentType = Some "application/json"
+  }
+
+json_not_found : Unit -> ServerResponse
+let json_not_found () =
+  Http.ServerResponse.text "{\"error\":\"not found\"}" {
+    ...Http.ServerResponse.defaults
+    status = Some 404
+    contentType = Some "application/json"
+  }
+
+render_stats : State -> String
+let render_stats s = "{\"visits\":" ++ show s.visits ++ ",\"version\":\"v1\"}"
+
+handle : ServerRequest ->{} ServerResponse
+let handle request =
+  match (Http.ServerRequest.method request, Http.ServerRequest.url request) with
+  | (Http.Method.GET, "/stats") -> json_ok (render_stats initial_state)
+  | _ -> json_not_found ()
+
+main : Unit ->{Host.Environment, Host.Console, Async; AppError} Unit
+let main () =
+  let port = Option.with_default 3000 (Option.bind String.to_number (Platform.env "PORT"))
+  provide Http.Server.layer_services {
+    try
+      scope {
+        let server =
+          Http.Server.serve
+            { host = "127.0.0.1"; port = port; gracefulShutdownTimeout = None }
+            handle
+        Platform.stdout_line
+          ("listening on " ++ Http.Server.format_address (Http.Server.address server))
+        Effect.never ()
+      }
+    with
+    | Http.ServerError.ServeError _ -> App.fail ("cannot listen on port " ++ show port)
+  }

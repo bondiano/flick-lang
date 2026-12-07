@@ -51,6 +51,7 @@ export const sidebar = [
       { slug: "handbook/designing-with-effects" },
       { slug: "handbook/typed-dsl" },
       { slug: "handbook/type-level-examples" },
+      { slug: "handbook/hot-reload-http" },
       { slug: "handbook/upgrading" },
     ],
   },

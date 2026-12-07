@@ -6,14 +6,14 @@ use std::mem;
 
 use flick_core::ir::memory::{self, CodeId, HostPrimitive, Intrinsic, Name, Program};
 
-use crate::sandbox::verify_bytecode;
-use crate::stdlib::HostCallbacks;
+use crate::sandbox::{SandboxConfig, verify_bytecode};
+use crate::stdlib::{ConsoleSink, HostCallbacks};
 use crate::tier0::{
     DictLabelId, Error, ExecutionReport, Heap, HostMode, ProgramOutcome, SessionPersistentState,
     Value,
 };
 
-use super::machine::{GlobalState, Machine, RegVal};
+use super::machine::{GlobalOrigin, GlobalState, Machine, RegVal};
 use super::machine_tier2::Tier2Runtime;
 use super::opcode::{PrepareError, PrepareOpts, Prepared, PreparedOp};
 use super::prepare::{Interner, Lowering, Slots, apply_prepare_opts};
@@ -66,6 +66,22 @@ pub(crate) fn prepare_session(
     root: Option<&Name>,
     extra_codes: &BTreeSet<CodeId>,
 ) -> Result<Prepared, PrepareError> {
+    prepare_session_with_opts(program, entry, root, extra_codes, PrepareOpts::all())
+}
+
+/// Validates `program` and prepares a session/warm-image tier-1 register bytecode
+/// image with explicit preparation optimization options `opts`.
+///
+/// # Errors
+/// Returns [`PrepareError`] if `program` is invalid, an entry is missing, or
+/// any reachable operation is unsupported on tier 1.
+pub(crate) fn prepare_session_with_opts(
+    program: &Program,
+    entry: &Name,
+    root: Option<&Name>,
+    extra_codes: &BTreeSet<CodeId>,
+    opts: PrepareOpts,
+) -> Result<Prepared, PrepareError> {
     memory::validate_program(program).map_err(PrepareError::Invalid)?;
     let initializers: BTreeMap<_, _> = program
         .globals
@@ -92,7 +108,7 @@ pub(crate) fn prepare_session(
         operations: Interner::default(),
         #[cfg(not(target_arch = "wasm32"))]
         native_calls: Vec::new(),
-        fuse: true,
+        fuse: opts.fuse,
         plugins: false,
         #[cfg(not(target_arch = "wasm32"))]
         native_ffi: true,
@@ -142,7 +158,7 @@ pub(crate) fn prepare_session(
         scalar_try_callees: BTreeMap::new(),
         pure_unit_arms: BTreeMap::new(),
     };
-    apply_prepare_opts(&mut prepared, PrepareOpts::all(), true);
+    apply_prepare_opts(&mut prepared, opts, true);
     Ok(prepared)
 }
 
@@ -447,4 +463,72 @@ fn execute_session_prepared_inner<'p, 'h>(
         },
         counters,
     )
+}
+
+/// Executes a prepared standalone `main` program on tier 1 (or tier 2 when
+/// `tier2` is supplied), seeding any pre-initialized globals, cells, and
+/// lazies restored from a warm [`crate::image::VmImage`] and releasing every
+/// restored root cleanly on shutdown.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "standalone warm-image execution inputs"
+)]
+pub(crate) fn execute_prepared_main_with_persistent(
+    heap: &mut Heap,
+    image: &Prepared,
+    tier2: Option<(&CompiledLoopTable, &CompiledRegionModule)>,
+    execution: usize,
+    persistent: &mut SessionPersistentState,
+    is_warm: bool,
+    fuel: u64,
+    host_mode: HostMode,
+    program_args: Vec<String>,
+    console_sink: Option<&mut (dyn ConsoleSink + 'static)>,
+    sandbox: Option<&SandboxConfig>,
+) -> ExecutionReport {
+    let effective_fuel = sandbox.and_then(|cfg| cfg.limits.fuel).unwrap_or(fuel);
+    let mut machine = Machine::new(
+        heap,
+        image,
+        Vec::new(),
+        effective_fuel,
+        host_mode,
+        program_args,
+        true,
+    );
+    machine.execution = execution;
+    machine.console_sink = console_sink;
+    machine.global_origin = if is_warm {
+        GlobalOrigin::Warm
+    } else {
+        GlobalOrigin::Cold
+    };
+    machine.tier2 = tier2.map(|(loops, regions)| {
+        Tier2Runtime::new(loops, regions, BailoutHook::None, RegionBailoutHook::None)
+    });
+    if let Some(cfg) = sandbox {
+        machine.configure_sandbox(cfg);
+    }
+    load_persistent_into_machine(&mut machine, persistent);
+    if !persistent.globals.is_empty() {
+        let unused: Vec<Value> = mem::take(&mut persistent.globals).into_values().collect();
+        if let Err(err) = machine.heap.drop_values(unused) {
+            let outcome = machine.finish(Err(err));
+            return ExecutionReport {
+                outcome,
+                stdout: machine.stdout,
+                stderr: machine.stderr,
+            };
+        }
+    }
+    let start_res = machine.start_entry();
+    let result = machine
+        .handle_sandbox_step_result(start_res)
+        .and_then(|()| machine.run());
+    let outcome = machine.finish(result);
+    ExecutionReport {
+        outcome,
+        stdout: machine.stdout,
+        stderr: machine.stderr,
+    }
 }
