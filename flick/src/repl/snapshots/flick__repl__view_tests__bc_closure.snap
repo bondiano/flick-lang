@@ -1,18 +1,28 @@
 ---
 source: flick/src/repl/view_tests.rs
+assertion_line: 133
 expression: closure
 ---
-… 502 lines of session code
+… 581 lines of session code
 
-fn f0 <Repl.View.it>() [slots=7] ; [native-region: candidate]
+fn f0 <Repl.View.it>() [slots=12] ; [native-region: candidate]
   0000: global r0, List.map
   0001: closure r1, f3 []
-  0002: apply r2, r0(r1)
-  0003: lit r3, 1
-  0004: lit r4, 2
-  0005: construct r5, $list(r3, r4)
-  0006: tail_apply r6, r2(r5) ; [fused: tail-apply]
-  0007: return r6
+  0002: guard_inlined r0 == f7, miss -> 0006 ; [fused: short-apply]
+  0003: drop r0
+  0004: closure r2, f13 [r1]
+  0005: jump -> 0007
+  0006: apply r2, r0(r1)
+  0007: lit r3, 1
+  0008: lit r4, 2
+  0009: construct r5, $list(r3, r4)
+  0010: guard_inlined r2 == f13, miss -> 0015 ; [fused: short-apply]
+  0011: project_owned r9, r2.0 ; [fused: project-owned]
+  0012: dup r10, r5
+  0013: tail_call r6, f25(r10, r9, r5) ; [fused: tail-call]
+  0014: return r6
+  0015: tail_apply r6, r2(r5) ; [fused: tail-apply]
+  0016: return r6
 
 fn f3(r0, r1) [slots=4] ; [native-region: candidate]
   0000: drop r0

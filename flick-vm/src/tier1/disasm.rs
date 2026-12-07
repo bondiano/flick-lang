@@ -135,12 +135,6 @@ pub(super) fn collect_phrase_codes(
     phrase_module: &str,
     global_owners: &BTreeMap<usize, &Name>,
 ) -> BTreeSet<usize> {
-    let other_global_codes: BTreeSet<usize> = global_owners
-        .iter()
-        .filter(|(_, name)| name.module != phrase_module)
-        .map(|(&code, _)| code)
-        .collect();
-
     let mut phrase_codes = BTreeSet::new();
     let mut queue = VecDeque::new();
     for (g_idx, &code_idx) in prepared.globals.iter().enumerate() {
@@ -158,40 +152,78 @@ pub(super) fn collect_phrase_codes(
         queue.push_back(entry_code);
     }
 
+    let other_module_codes =
+        collect_other_module_codes(prepared, phrase_module, global_owners, &phrase_codes);
+
     while let Some(code_idx) = queue.pop_front() {
         let Some(func) = prepared.functions.get(code_idx) else {
             continue;
         };
-        for instr in &func.instructions {
-            if let Instr::ClosureSpec(op) = instr {
-                for &target in &[&op.base_code, &op.spec_code] {
-                    if !other_global_codes.contains(target) && phrase_codes.insert(*target) {
-                        queue.push_back(*target);
-                    }
-                }
-                continue;
-            }
-            if let Instr::GuardInlined {
-                callee: Some((_, expected_code)),
-                ..
-            } = instr
-            {
-                if !other_global_codes.contains(expected_code)
-                    && phrase_codes.insert(*expected_code)
-                {
-                    queue.push_back(*expected_code);
-                }
-                continue;
-            }
-            if let Some(target) = direct_code_ref(instr)
-                && !other_global_codes.contains(&target)
-                && phrase_codes.insert(target)
-            {
+        for target in referenced_codes(func) {
+            if !other_module_codes.contains(&target) && phrase_codes.insert(target) {
                 queue.push_back(target);
             }
         }
     }
     phrase_codes
+}
+
+fn collect_other_module_codes(
+    prepared: &Prepared,
+    phrase_module: &str,
+    global_owners: &BTreeMap<usize, &Name>,
+    phrase_roots: &BTreeSet<usize>,
+) -> BTreeSet<usize> {
+    let mut other_codes = BTreeSet::new();
+    let mut queue = VecDeque::new();
+    for (&code_idx, name) in global_owners {
+        if name.module != phrase_module
+            && !phrase_roots.contains(&code_idx)
+            && other_codes.insert(code_idx)
+        {
+            queue.push_back(code_idx);
+        }
+    }
+    while let Some(code_idx) = queue.pop_front() {
+        let Some(func) = prepared.functions.get(code_idx) else {
+            continue;
+        };
+        for target in referenced_codes(func) {
+            if !phrase_roots.contains(&target) && other_codes.insert(target) {
+                queue.push_back(target);
+            }
+        }
+    }
+    other_codes
+}
+
+fn referenced_codes(func: &CompiledFunction) -> Vec<usize> {
+    let mut out = Vec::new();
+    for instr in &func.instructions {
+        match instr {
+            Instr::ClosureSpec(op) => {
+                out.push(op.base_code);
+                out.push(op.spec_code);
+            }
+            Instr::GuardInlined {
+                callee: Some((_, expected_code)),
+                ..
+            } => {
+                out.push(*expected_code);
+            }
+            Instr::TryCall(op) => {
+                out.push(op.body_code);
+                out.push(op.callee_code);
+                out.push(op.sel_code);
+            }
+            _ => {
+                if let Some(target) = direct_code_ref(instr) {
+                    out.push(target);
+                }
+            }
+        }
+    }
+    out
 }
 
 pub(super) const fn direct_code_ref(instr: &Instr) -> Option<usize> {
