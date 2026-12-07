@@ -447,6 +447,7 @@ fn relocate_decl_value(value: &mut serde_json::Value, child: &str, parent: &str,
 
 #[cfg(test)]
 mod declaration_reference_tests {
+    use crate::types::Ownership;
     use super::*;
     use crate::iface::Decl;
     use crate::types::{Abi, Body, Form, Kind, Term, Type, TypeDef};
@@ -500,7 +501,7 @@ mod declaration_reference_tests {
             variance: Vec::new(),
             native: None,
             waits: Vec::new(),
-        });
+         ownership: Ownership::Unrestricted, });
         let mut alias = export("Alias", Namespace::Type, Decl::Alias);
         alias.definition = Some(TypeDef {
             kind: Kind::Type,
@@ -512,7 +513,7 @@ mod declaration_reference_tests {
             variance: Vec::new(),
             native: None,
             waits: Vec::new(),
-        });
+         ownership: Ownership::Unrestricted, });
         let mut type_function = export("ToBox", Namespace::Type, Decl::TypeLet);
         type_function.definition = Some(TypeDef::of(
             Kind::Type,

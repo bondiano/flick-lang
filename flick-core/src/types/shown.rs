@@ -54,6 +54,9 @@ pub(super) fn short_form(t: &Type, store: &Store) -> Type {
 /// Whether the signature without `forall` binds the same variables: each is
 /// used outside a nested `forall`, and no other variable shows the same name.
 fn implicit(vars: &[Binder], constraints: &[Type], body: &Type, store: &Store) -> bool {
+    if vars.iter().any(|v| !v.ownership.is_unrestricted()) {
+        return false;
+    }
     let mut used = BTreeSet::new();
     let mut rigid = BTreeSet::new();
     constraints

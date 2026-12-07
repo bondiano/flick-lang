@@ -567,6 +567,10 @@
     "named": false
   },
   {
+    "type": "affine",
+    "named": false
+  },
+  {
     "type": "after_all",
     "named": false
   },
@@ -736,6 +740,10 @@
     "type": "line_comment",
     "named": true,
     "extra": true
+  },
+  {
+    "type": "linear",
+    "named": false
   },
   {
     "type": "loop",

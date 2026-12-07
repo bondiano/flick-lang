@@ -3,6 +3,7 @@
 use crate::diagnostics::codes;
 use crate::iface::{self, Decl, Namespace};
 use crate::ir::tests::{check_text, check_text_with, lower_text};
+use crate::types::Ownership;
 use crate::types::kinds::Kind;
 use crate::types::{builtins, classes, gadt::refine::Refined, lang};
 use flick_ir::{Expr, ExprKind, ItemKind};
@@ -189,6 +190,7 @@ fn a_callback_result_cannot_capture_the_argument_of_a_type_function() {
             vars: vec![Binder {
                 name: "b".to_owned(),
                 kind: Kind::Type,
+                ownership: Ownership::Unrestricted,
             }],
             constraints: vec![],
             body: Box::new(Type::pure_fun(v("a"), v("b"))),

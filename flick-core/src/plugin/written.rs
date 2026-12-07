@@ -125,7 +125,13 @@ fn forall_kind(node: &Node, text: &str, origin: u32) -> WrittenKind {
                         .filter(|t| t.kind == K::Ident)
                         .map(|t| t.text(text).to_owned()),
                 );
-                let Some(body) = cur.nodes().next() else {
+                vars.extend(
+                    cur.nodes()
+                        .filter(|n| n.kind == K::TypeParam)
+                        .filter_map(|p| p.child_tokens().find(|t| t.kind == K::Ident))
+                        .map(|t| t.text(text).to_owned()),
+                );
+                let Some(body) = cur.nodes().filter(|n| n.kind != K::TypeParam).last() else {
                     return WrittenKind::Other;
                 };
                 cur = body;

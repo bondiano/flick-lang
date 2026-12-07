@@ -465,6 +465,7 @@ impl Checker<'_> {
             }
             K::IgnoreKw => {
                 let ty = self.infer(operand);
+                self.want_discard(&ty, self.span(operand));
                 self.note_type(self.token_span(op), &ty);
                 Type::lang(Lang::Unit)
             }

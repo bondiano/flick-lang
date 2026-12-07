@@ -23,7 +23,7 @@ let new_confined name count = { name = name; count = count }
 get_name : Record.HasField "name" r String => r -> String
 let get_name = Record.get (Record.label : Record.Label "name") _
 
-check_mutable_count : Record.HasMutableField "count" r Int => r -> String
+check_mutable_count : forall (affine r). Record.HasMutableField "count" r Int => r -> String
 let check_mutable_count _ = "mut:Int"
 
 check_atomic_ticks : Record.HasAtomicField "ticks" r Int => (r -> Unit) -> String

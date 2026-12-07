@@ -59,7 +59,11 @@ type Local (s : Region) a
 
 @lang owned_storage
 /// Exclusively owned mutable storage.
-type Owned a
+affine type Owned a
+
+@lang once
+/// A one-shot callable: invoked or transferred once; reusable functions convert to `Once`.
+linear type Once f
 @lang redacted
 type Redacted a
 @lang schema
@@ -343,7 +347,7 @@ type FieldCodec (rd : ServiceRow) a
 type error AppError = AppError { message : String; details : Option String }
 
 /// Returns its argument unchanged.
-identity : a -> a
+identity : forall (linear a). a -> a
 let identity value = value
 
 @lang from_result
@@ -402,6 +406,14 @@ class NoControl (r : ServiceRow)
 /// installed it. The compiler decides it from the effects of the row; a
 /// signature names it for a row variable.
 class NoControl r => Detached (r : ServiceRow)
+
+@lang dup
+/// Values of `a` may be duplicated; compiler-derived and sealed.
+class Dup (linear a)
+
+@lang discard
+/// Values of `a` may be implicitly discarded; compiler-derived and sealed.
+class Discard (linear a)
 
 /// Runs both, as children: on a failure the other one is interrupted and
 /// awaited. The results keep the order of the arguments.

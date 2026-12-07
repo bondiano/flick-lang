@@ -1,6 +1,7 @@
 use super::*;
 use crate::diagnostics::Severity;
 use crate::types::Elem;
+use crate::types::Ownership;
 use crate::types::ty::{Binder, Effects};
 use crate::types::unify::test_checker::with_source;
 use crate::{ir, resolve};
@@ -20,6 +21,7 @@ fn scheme(body: Type, scoped: bool) -> Type {
             vars: vec![Binder {
                 name: "s".into(),
                 kind: Kind::Region,
+                ownership: Ownership::Unrestricted,
             }],
             constraints: Vec::new(),
             body: Box::new(body),
@@ -190,6 +192,7 @@ fn late_alias_body_and_binder_kind_solutions_are_not_frozen_in_owner_templates()
                 variance: Vec::new(),
                 native: None,
                 waits: Vec::new(),
+                ownership: Ownership::Unrestricted,
             },
         );
         checker.foreign_info(foreign(tree), &Type::con("Probe", "Later"));
@@ -211,6 +214,7 @@ fn late_alias_body_and_binder_kind_solutions_are_not_frozen_in_owner_templates()
                 variance: Vec::new(),
                 native: None,
                 waits: Vec::new(),
+                ownership: Ownership::Unrestricted,
             },
         );
         checker.foreign_info(foreign(tree), &Type::con("Probe", "Later"));
@@ -229,6 +233,7 @@ fn late_alias_body_and_binder_kind_solutions_are_not_frozen_in_owner_templates()
             vars: vec![Binder {
                 name: "a".into(),
                 kind: kind.clone(),
+                ownership: Ownership::Unrestricted,
             }],
             constraints: Vec::new(),
             body: Box::new(body.clone()),
@@ -291,6 +296,7 @@ fn a_late_constructor_kind_is_checked_without_defaulting_or_dropping_metadata() 
                 variance: Vec::new(),
                 native: None,
                 waits: Vec::new(),
+                ownership: Ownership::Unrestricted,
             },
         );
         let original = Type::pure_fun(Type::con("Probe", "Later"), Type::lang(Lang::Unit));

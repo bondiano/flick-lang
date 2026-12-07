@@ -490,6 +490,8 @@ fn record_spreads_preserve_entry_order_and_reject_legacy_updates() {
     assert!(errors("let r = {\n  ...base\n  left = 1\n  ...next ()\n}\n").is_empty());
 }
 
+include!("tests_ownership.rs");
+
 /// `not` without an operand, and every `not` argument of an application, is
 /// the function; `not` that starts an expression with an operand negates it.
 #[test]

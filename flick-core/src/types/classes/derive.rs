@@ -46,10 +46,7 @@ impl<'n> Checker<'_> {
             .filter(|n| n.kind == K::TypeParam)
             .filter_map(|p| p.child_tokens().find(|t| t.kind == K::Ident))
             .zip(kinds)
-            .map(|(t, kind)| Binder {
-                name: t.text(self.text).to_owned(),
-                kind,
-            })
+            .map(|(t, kind)| Binder::new(t.text(self.text).to_owned(), kind))
             .collect();
         let Some(fields) = self.fields_of(decl, &name, &def.form, &params) else {
             return Vec::new();
@@ -58,6 +55,16 @@ impl<'n> Checker<'_> {
         // the instance `Generic` of the type, once: named, or for a default
         let mut generic = (classes.iter()).any(|(m, c)| lang::is(Lang::Generic, m, c));
         for (class_module, class) in classes {
+            if Self::is_ownership_class(&class_module, &class).is_some() {
+                self.error(
+                    codes::C012,
+                    span,
+                    format!(
+                        "`{class}` is derived automatically by the compiler and cannot be listed in `deriving`"
+                    ),
+                );
+                continue;
+            }
             if lang::is(Lang::Generic, &class_module, &class) {
                 out.extend(self.generic_instance(decl, &name, &params, span));
                 continue;

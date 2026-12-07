@@ -270,6 +270,19 @@ fn module_type_member(p: &mut Parser) {
             }
             p.complete(m, K::ModuleTypeMember);
         }
+        _ if ownership_word(p, 0).is_some() && p.nth(1) == K::TypeKw => {
+            let m = p.start();
+            let kw = ownership_word(p, 0).expect("checked");
+            p.bump_as(kw);
+            p.bump();
+            if p.expect(K::Con) {
+                type_params(p);
+                if p.eat(K::Eq) {
+                    types::type_(p);
+                }
+            }
+            p.complete(m, K::ModuleTypeMember);
+        }
         K::InstanceKw => {
             let m = p.start();
             p.bump();

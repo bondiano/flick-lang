@@ -343,28 +343,32 @@ impl<'a> QueryConverter<'a> {
     }
 
     fn convert_forall(&mut self, node: &Node, children: &[&Node]) -> Type {
-        let names: Vec<String> = node
+        let mut names: Vec<String> = node
             .child_tokens()
             .filter(|t| t.kind == K::Ident)
             .map(|t| t.text(self.text).to_owned())
             .collect();
+        names.extend(
+            node.nodes()
+                .filter(|n| n.kind == K::TypeParam)
+                .filter_map(|p| p.child_tokens().find(|t| t.kind == K::Ident))
+                .map(|t| t.text(self.text).to_owned()),
+        );
         let added: Vec<String> = names
             .iter()
             .filter(|n| self.bound.insert((*n).clone()))
             .cloned()
             .collect();
         let body = children
-            .last()
+            .iter()
+            .rfind(|n| n.kind != K::TypeParam)
             .map_or(Type::Error, |n| self.convert_type(n));
         for n in &added {
             self.bound.remove(n);
         }
         let binders: Vec<Binder> = names
             .into_iter()
-            .map(|name| Binder {
-                name,
-                kind: Kind::Type,
-            })
+            .map(|name| Binder::new(name, Kind::Type))
             .collect();
         match body {
             Type::Forall {
@@ -437,10 +441,7 @@ fn generalize_type(body: Type, free_vars: &[(String, Kind)]) -> Type {
     }
     let binders: Vec<Binder> = free_vars
         .iter()
-        .map(|(name, kind)| Binder {
-            name: name.clone(),
-            kind: kind.clone(),
-        })
+        .map(|(name, kind)| Binder::new(name.clone(), kind.clone()))
         .collect();
     match body {
         Type::Forall {

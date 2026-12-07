@@ -182,3 +182,72 @@ fn rejects_other_versions_and_modules() {
     );
     assert!(read(b"{", "A").is_err());
 }
+
+#[test]
+fn ownership_metadata_round_trips_in_iface_v47() {
+    use crate::types::{Form, ModuleRequirement, Ownership};
+    let interface = interface_of(
+        "module App.Shapes exposing (Ticket(..), Lease(..), Inspect(..), ResourceCap, id_linear, drop_affine)\n\
+         linear type Ticket = Ticket Int\n\
+         affine type Lease = Lease Int\n\
+         class Inspect (linear a) =\n  tag : a -> String\n\
+         type module ResourceCap =\n  linear type Handle\n  affine type Badge\n\
+         id_linear : forall (linear a). a -> a\nlet id_linear x = x\n\
+         drop_affine : forall (affine a). a -> Unit\nlet drop_affine _ = ()\n",
+    );
+    let json = write(&interface).expect("publishable interface");
+    let back = read(json.as_bytes(), "App.Shapes").expect("valid v47 interface");
+    assert_eq!(back, interface);
+    let ticket = back
+        .find(Namespace::Type, "Ticket")
+        .and_then(|e| e.definition.as_ref())
+        .expect("Ticket definition");
+    assert_eq!(ticket.ownership, Ownership::Linear);
+    let lease = back
+        .find(Namespace::Type, "Lease")
+        .and_then(|e| e.definition.as_ref())
+        .expect("Lease definition");
+    assert_eq!(lease.ownership, Ownership::Affine);
+    let inspect = back
+        .find(Namespace::Type, "Inspect")
+        .and_then(|e| e.definition.as_ref())
+        .expect("Inspect definition");
+    assert!(matches!(
+        &inspect.form,
+        Form::Class { param_ownership, .. }
+            if param_ownership == &[Ownership::Linear]
+    ));
+    let cap = back
+        .find(Namespace::Type, "ResourceCap")
+        .and_then(|e| e.definition.as_ref())
+        .expect("ResourceCap definition");
+    assert!(matches!(
+        &cap.form,
+        Form::ModuleContract { requirements }
+            if requirements.iter().any(|r| matches!(
+                r,
+                ModuleRequirement::Type { name, ownership, .. }
+                    if name == "Handle" && *ownership == Ownership::Linear
+            )) && requirements.iter().any(|r| matches!(
+                r,
+                ModuleRequirement::Type { name, ownership, .. }
+                    if name == "Badge" && *ownership == Ownership::Affine
+            ))
+    ));
+    let id_scheme = back
+        .find(Namespace::Value, "id_linear")
+        .and_then(|e| e.scheme.as_ref())
+        .expect("id_linear scheme");
+    assert!(matches!(
+        id_scheme,
+        Type::Forall { vars, .. } if vars.len() == 1 && vars[0].ownership == Ownership::Linear
+    ));
+    let drop_scheme = back
+        .find(Namespace::Value, "drop_affine")
+        .and_then(|e| e.scheme.as_ref())
+        .expect("drop_affine scheme");
+    assert!(matches!(
+        drop_scheme,
+        Type::Forall { vars, .. } if vars.len() == 1 && vars[0].ownership == Ownership::Affine
+    ));
+}

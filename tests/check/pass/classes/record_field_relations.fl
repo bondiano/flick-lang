@@ -10,10 +10,10 @@ type alias OpenSlots r = { name : String; mut count : Int; atomic seq : Int | r 
 read_name : Record.HasField "name" r String => r -> String
 let read_name r = Record.get (Record.label : Record.Label "name") r
 
-require_mut_count : Record.HasMutableField "count" r Int => r -> Unit
+require_mut_count : forall (affine r). Record.HasMutableField "count" r Int => r -> Unit
 let require_mut_count _ = ()
 
-require_atomic_seq : Record.HasAtomicField "seq" r Int => r -> Unit
+require_atomic_seq : forall (affine r). Record.HasAtomicField "seq" r Int => r -> Unit
 let require_atomic_seq _ = ()
 
 // Closed, aliased, open, and storage-handle rows solve each matching mode.
@@ -29,8 +29,11 @@ let on_open s = (read_name s, require_mut_count s, require_atomic_seq s)
 on_local : Local s Slots -> (Unit, Unit)
 let on_local h = (require_mut_count h, require_atomic_seq h)
 
-on_owned : Owned Slots -> (Unit, Unit)
-let on_owned h = (require_mut_count h, require_atomic_seq h)
+on_owned_mut : Owned Slots -> Unit
+let on_owned_mut h = require_mut_count h
+
+on_owned_atomic : Owned Slots -> Unit
+let on_owned_atomic h = require_atomic_seq h
 
 // Abstracted row forwarding each constraint through its signature.
 forward_all :

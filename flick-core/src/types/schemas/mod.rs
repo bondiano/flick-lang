@@ -85,10 +85,7 @@ impl Checker<'_> {
             .filter(|n| n.kind == K::TypeParam)
             .filter_map(|p| p.child_tokens().find(|t| t.kind == K::Ident))
             .zip(kinds)
-            .map(|(t, kind)| Binder {
-                name: t.text(self.text).to_owned(),
-                kind,
-            })
+            .map(|(t, kind)| Binder::new(t.text(self.text).to_owned(), kind))
             .collect()
     }
 }

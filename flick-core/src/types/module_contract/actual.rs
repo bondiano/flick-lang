@@ -1,5 +1,6 @@
 //! Kind-indexed traversal of an issued witness's retained actual carrier.
 
+use crate::types::Ownership;
 use std::borrow::Cow;
 
 use super::kinded::{self, Bound, Identities, Incomplete, Kinding};
@@ -113,6 +114,7 @@ impl<K: Kinding, I: Identities> Actual<'_, K, I> {
             self.binders.push(Binder {
                 name: name.clone(),
                 kind: *parameter,
+                ownership: Ownership::Unrestricted,
             });
             remaining = self.kinding.checked_kind(&result)?;
         }

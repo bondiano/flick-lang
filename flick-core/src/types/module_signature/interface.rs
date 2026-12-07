@@ -114,6 +114,7 @@ impl ModuleSignature {
                     name,
                     params,
                     manifest,
+                    ownership,
                 } => (
                     name,
                     Namespace::Type,
@@ -128,6 +129,7 @@ impl ModuleSignature {
                         variance: Vec::new(),
                         native: None,
                         waits: Vec::new(),
+                        ownership: *ownership,
                     }),
                     None,
                 ),

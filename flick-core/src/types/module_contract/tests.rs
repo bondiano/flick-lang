@@ -1,6 +1,7 @@
 use super::*;
 use crate::iface::{Decl, Entity, Export};
 use crate::types::Kind;
+use crate::types::Ownership;
 
 fn string() -> Type {
     Type::con("Prelude", "String")
@@ -19,6 +20,7 @@ fn contract(manifest: Option<Type>) -> TypeDef {
                     name: "Key".into(),
                     params: Vec::new(),
                     manifest,
+                    ownership: Ownership::Unrestricted,
                 },
                 ModuleRequirement::Value {
                     name: "equal".into(),
@@ -29,6 +31,7 @@ fn contract(manifest: Option<Type>) -> TypeDef {
         variance: Vec::new(),
         native: None,
         waits: Vec::new(),
+        ownership: Ownership::Unrestricted,
     }
 }
 
@@ -75,6 +78,7 @@ fn actual(key_type: Type) -> Interface {
                     variance: Vec::new(),
                     native: None,
                     waits: Vec::new(),
+                    ownership: Ownership::Unrestricted,
                 }),
                 None,
             ),
@@ -144,6 +148,7 @@ fn manifest_class_requires_nominal_identity() {
         variance: Vec::new(),
         native: None,
         waits: Vec::new(),
+        ownership: Ownership::Unrestricted,
     };
     let actual = Interface {
         module: "Keys".into(),
@@ -192,6 +197,7 @@ fn existential_identity_mapping_covers_kinds_and_qualified_row_omissions_not_lit
                 module: "$exists:K".into(),
                 name: "Colour".into(),
             },
+            ownership: Ownership::Unrestricted,
         }],
         constraints: vec![],
         body: Box::new(Type::Without {

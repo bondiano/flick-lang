@@ -13,6 +13,7 @@ impl Checker<'_> {
                     name,
                     params,
                     manifest,
+                    ..
                 } => Some((name.clone(), params, manifest)),
                 _ => None,
             })

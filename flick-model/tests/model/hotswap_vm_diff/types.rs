@@ -135,10 +135,7 @@ pub(super) fn convert_scheme(scheme: &Scheme) -> CoreType {
             vars: scheme
                 .vars
                 .iter()
-                .map(|(name, kind)| CoreBinder {
-                    name: name.to_string(),
-                    kind: convert_kind(kind),
-                })
+                .map(|(name, kind)| CoreBinder::new(name.to_string(), convert_kind(kind)))
                 .collect(),
             constraints: Vec::new(),
             body: Box::new(body),

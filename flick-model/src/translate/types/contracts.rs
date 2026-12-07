@@ -25,6 +25,7 @@ impl Types<'_> {
                     name,
                     params,
                     manifest,
+                    ..
                 } => {
                     if let Some(body) = manifest {
                         manifests.insert(

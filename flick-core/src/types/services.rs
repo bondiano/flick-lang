@@ -43,17 +43,14 @@ pub fn impl_def(def: &TypeDef) -> Option<TypeDef> {
         .iter()
         .map(|op| (Elem::named(&op.name), own_type(&op.ty, params.len())))
         .collect();
-    Some(TypeDef {
-        kind: with_result(&def.kind, Kind::Type),
-        form: Form::Alias {
+    Some(TypeDef::of(
+        with_result(&def.kind, Kind::Type),
+        Form::Alias {
             params: params.clone(),
             body: Type::Record(Row::closed(fields)),
             opaque: false,
         },
-        variance: Vec::new(),
-        native: None,
-        waits: Vec::new(),
-    })
+    ))
 }
 
 /// An operation's scheme without the service's own parameters, which come

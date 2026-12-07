@@ -1,0 +1,140 @@
+// #565 (PR 5a): Ownership type modifiers (`linear`, `affine`), compiler-derived
+// sealed `Dup`/`Discard` classes, binder relaxation, `Once` coercion, `type module`
+// ownership contracts, GADT existentials, and contextual keyword preservation.
+module App.OwnershipClasses exposing (..)
+
+linear type Ticket = Ticket Int
+
+affine type Lease = Lease Int
+
+opaque linear type Secret = Secret Ticket
+
+opaque affine type Token = Token Lease
+
+// Stricter opaque contract than its representation is permitted.
+opaque affine type StrictFromInt = StrictFromInt Int
+
+// Ordinary ADTs derive Dup/Discard structurally from their fields.
+type Boxed a = Boxed a
+
+// Contextual `linear` and `affine` remain ordinary identifiers in expressions.
+contextual_names : Int -> Int
+let contextual_names linear =
+  let affine = linear + 1
+  affine
+
+// Unrestricted binders require Dup + Discard.
+dup_any : a -> (a, a)
+let dup_any x = (x, x)
+
+use_unrestricted : (Int, Boxed Int, Option Int) -> ((Int, Boxed Int, Option Int), (Int, Boxed Int, Option Int))
+let use_unrestricted v = dup_any v
+
+// Relaxed binders: `(linear a)` drops Dup & Discard; `(affine a)` keeps Discard.
+id_linear : forall (linear a). a -> a
+let id_linear x = x
+
+drop_affine : forall (affine a). a -> Unit
+let drop_affine x = ignore x
+
+// Explicit `Dup a =>` / `Discard a =>` on relaxed binders.
+dup_explicit : forall (linear a). Dup a => a -> (a, a)
+let dup_explicit x = (x, x)
+
+discard_explicit : forall (linear a). Discard a => a -> Unit
+let discard_explicit x = ignore x
+
+pass_ticket : Ticket -> Ticket
+let pass_ticket t = id_linear t
+
+pass_secret : Secret -> Secret
+let pass_secret s = id_linear s
+
+pass_lease : Lease -> Unit
+let pass_lease l = drop_affine l
+
+pass_token : Token -> Unit
+let pass_token t = drop_affine t
+
+pass_boxed_ticket : Boxed Ticket -> Boxed Ticket
+let pass_boxed_ticket b = id_linear b
+
+pass_option_lease : Option Lease -> Unit
+let pass_option_lease o = drop_affine o
+
+// `Owned` is declared `affine`: `Owned { mut count : Int }` is discardable,
+// `Owned { mut ticket : Ticket }` is linear.
+drop_owned_record : Owned { mut count : Int } -> Unit
+let drop_owned_record o = ignore o
+
+pass_owned_ticket : Owned { mut ticket : Ticket } -> Owned { mut ticket : Ticket }
+let pass_owned_ticket o = id_linear o
+
+// `Once f` is linear; reusable callables coerce to `Once`, and `Once` values are callable.
+run_once : forall (linear a) (linear b). Once (a -> b) -> a -> b
+let run_once f x = f x
+
+pipe_once : forall (linear a) (linear b). a -> Once (a -> b) -> b
+let pipe_once x f = x |> f
+
+coerce_reusable_to_once : Int -> Int
+let coerce_reusable_to_once n =
+  add_one : Int -> Int
+  let add_one = (+ 1)
+  run_once add_one n
+
+lambda_against_once : Ticket -> Ticket
+let lambda_against_once t =
+  run_once
+    (fun x ->
+      match x with
+      | Ticket n -> Ticket (n + 1))
+    t
+
+// Type classes with relaxed parameter binders accept linear/affine instances.
+class Inspect (linear a) =
+  tag : a -> String
+
+instance Inspect Ticket =
+  let tag _ = "ticket"
+
+instance Inspect Lease =
+  let tag _ = "lease"
+
+instance Inspect Int =
+  let tag _ = "int"
+
+inspect_all : Ticket -> Lease -> Int -> (String, String, String)
+let inspect_all t l n = (tag t, tag l, tag n)
+
+// GADT with explicitly relaxed existential binder.
+type AnyBox =
+  | forall (linear b). Pack b (b -> String) : AnyBox
+
+describe_any : AnyBox -> String
+let describe_any box =
+  match box with
+  | Pack v render -> render v
+
+pack_ticket : Ticket -> AnyBox
+let pack_ticket t = Pack t tag
+
+// `type module` contracts with `linear type` / `affine type` members.
+type module OwnedCap =
+  affine type Owned a
+
+type module OwnedAsLinearCap =
+  linear type Owned a
+
+type module OnceCap =
+  linear type Once f
+
+pack_owned_exact : Module OwnedCap
+let pack_owned_exact = pack Prelude as OwnedCap
+
+// More permissive (`affine`) satisfies stricter (`linear`) contract.
+pack_owned_as_linear : Module OwnedAsLinearCap
+let pack_owned_as_linear = pack Prelude as OwnedAsLinearCap
+
+pack_once_exact : Module OnceCap
+let pack_once_exact = pack Prelude as OnceCap

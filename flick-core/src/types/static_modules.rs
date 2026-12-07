@@ -44,15 +44,12 @@ impl Checker<'_> {
                     continue;
                 }
                 if let ModuleSignature::Structure { requirements } = &signature {
-                    let contract = TypeDef {
-                        kind: Kind::Module,
-                        form: Form::ModuleContract {
+                    let contract = TypeDef::of(
+                        Kind::Module,
+                        Form::ModuleContract {
                             requirements: requirements.clone(),
                         },
-                        variance: Vec::new(),
-                        native: None,
-                        waits: Vec::new(),
-                    };
+                    );
                     for (head, dictionary) in
                         module_local_dictionaries(&contract, &abstract_interface)
                     {

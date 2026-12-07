@@ -8,7 +8,7 @@ use std::mem;
 
 use super::Checker;
 use super::class_members::method_names;
-use super::convert::{Free, TyVar, is_type};
+use super::convert::{Free, TyVar, is_type, node_ownership};
 use super::env::{Abi, Form, Fundep, ModuleNominalKind, ModuleRequirement, TypeDef};
 use super::gadt::scheme::{Variant, quantify};
 use super::kinds::Kind;
@@ -119,6 +119,9 @@ impl Checker<'_> {
         for p in &pending {
             self.check_abi(p.node, &p.name);
         }
+        for p in pending.iter().filter(|p| p.node.kind == K::TypeDecl) {
+            self.check_opaque_decl_ownership(&p.name, &p.params, p.node);
+        }
         // after the types: a constructor's parameter takes its kind from the
         // type's body, and a type that applies a `type let` reduces when compared
         let type_lets = self.check_type_lets(decls);
@@ -129,6 +132,7 @@ impl Checker<'_> {
     }
 
     /// Registers the name and kind of a declaration before any body is read.
+    #[allow(clippy::too_many_lines)]
     fn skeleton<'n>(&mut self, decl: &'n Node) -> Option<Pending<'n>> {
         let result = match decl.kind {
             K::TypeDecl | K::ErrorDecl => Kind::Type,
@@ -154,10 +158,11 @@ impl Checker<'_> {
                     Some(k) => self.kind(k),
                     None => self.kinds.fresh(),
                 };
-                Some(Binder {
-                    name: name.text(self.text).to_owned(),
+                Some(Binder::with_ownership(
+                    name.text(self.text).to_owned(),
                     kind,
-                })
+                    node_ownership(param),
+                ))
             })
             .collect();
         let variants: Vec<String> = decl
@@ -201,6 +206,9 @@ impl Checker<'_> {
             _ => (
                 Form::Class {
                     params: params.iter().map(|p| p.name.clone()).collect(),
+                    param_ownership: super::classes::ownership::normalize_param_ownership(
+                        params.iter().map(|p| p.ownership).collect(),
+                    ),
                     supers: Vec::new(),
                     fundeps: Vec::new(),
                     methods: Vec::new(),
@@ -216,6 +224,7 @@ impl Checker<'_> {
             &name,
             TypeDef {
                 native: super::ffi::type_native_condition(decl, self.text),
+                ownership: node_ownership(decl),
                 ..TypeDef::of(kind, form)
             },
         );
@@ -245,6 +254,7 @@ impl Checker<'_> {
                 variance: Vec::new(),
                 native: None,
                 waits: Vec::new(),
+                ownership: super::ty::Ownership::Unrestricted,
             },
         );
     }
@@ -370,9 +380,8 @@ impl Checker<'_> {
         let params: Vec<Binder> = p
             .params
             .iter()
-            .map(|b| Binder {
-                name: b.name.clone(),
-                kind: self.kinds.zonk(&b.kind, true),
+            .map(|b| {
+                Binder::with_ownership(b.name.clone(), self.kinds.zonk(&b.kind, true), b.ownership)
             })
             .collect();
         let module = self.env.module.clone();
@@ -413,6 +422,9 @@ impl Checker<'_> {
                 let (methods, defaults) = method_names(p.node, self.text, &members);
                 def.form = Form::Class {
                     params: params.iter().map(|b| b.name.clone()).collect(),
+                    param_ownership: super::classes::ownership::normalize_param_ownership(
+                        params.iter().map(|b| b.ownership).collect(),
+                    ),
                     supers,
                     fundeps,
                     methods,

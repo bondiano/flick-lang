@@ -252,10 +252,9 @@ impl Checker<'_> {
                     .collect();
                 let vars: Vec<Binder> = (vars.iter())
                     .map(|v| match renamed.iter().find(|(n, _)| *n == v.name) {
-                        Some((_, Type::Var(name))) => Binder {
-                            name: name.clone(),
-                            kind: v.kind.clone(),
-                        },
+                        Some((_, Type::Var(name))) => {
+                            Binder::with_ownership(name.clone(), v.kind.clone(), v.ownership)
+                        }
                         _ => v.clone(),
                     })
                     .collect();
@@ -321,10 +320,7 @@ impl Checker<'_> {
             _ if quantify && self.bare_hidden(param) => {
                 let name = format!("{FRESH}{}", fresh.len());
                 kinds.push((name.clone(), Kind::CaptureRow));
-                fresh.push(Binder {
-                    name: name.clone(),
-                    kind: Kind::CaptureRow,
-                });
+                fresh.push(Binder::new(name.clone(), Kind::CaptureRow));
                 elided(param.clone(), Type::Var(name))
             }
             _ => param.clone(),

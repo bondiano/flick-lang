@@ -1,3 +1,4 @@
+use crate::types::Ownership;
 use super::*;
 use crate::types::ty::Scope;
 use crate::types::{Atom, ModuleRequirement, TypeDef};
@@ -12,12 +13,12 @@ fn contract(checker: &mut Checker<'_>) {
                     name: "Token".into(),
                     params: Vec::new(),
                     manifest: None,
-                }],
+                 ownership: Ownership::Unrestricted, }],
             },
             variance: Vec::new(),
             native: None,
             waits: Vec::new(),
-        },
+         ownership: Ownership::Unrestricted, },
     );
 }
 

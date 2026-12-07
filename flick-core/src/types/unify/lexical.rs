@@ -242,10 +242,11 @@ impl Checker<'_> {
                 vars: vars
                     .iter()
                     .map(|binder| {
-                        Ok(super::ty::Binder {
-                            name: binder.name.clone(),
-                            kind: self.kinds.restrict_lexical(&binder.kind, allowed, bound)?,
-                        })
+                        Ok(super::ty::Binder::with_ownership(
+                            binder.name.clone(),
+                            self.kinds.restrict_lexical(&binder.kind, allowed, bound)?,
+                            binder.ownership,
+                        ))
                     })
                     .collect::<Result<_, ()>>()?,
                 constraints: constraints

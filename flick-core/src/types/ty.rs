@@ -94,10 +94,79 @@ pub enum Type {
     Error,
 }
 
+/// Source-level usage class of a declared type or quantified type variable.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Ownership {
+    /// May be duplicated and implicitly discarded (`Dup` and `Discard`).
+    #[default]
+    Unrestricted,
+    /// Cannot be duplicated, may be implicitly discarded (`Discard`, no `Dup`).
+    Affine,
+    /// Must be transferred or consumed once (neither `Dup` nor `Discard`).
+    Linear,
+}
+
+impl Ownership {
+    pub fn is_unrestricted(&self) -> bool {
+        *self == Self::Unrestricted
+    }
+
+    pub fn allows_dup(self) -> bool {
+        matches!(self, Self::Unrestricted)
+    }
+
+    pub fn allows_discard(self) -> bool {
+        matches!(self, Self::Unrestricted | Self::Affine)
+    }
+
+    /// Whether a binder/type with `self` satisfies a position expecting `expected`.
+    /// More polymorphic binders (`Linear`) satisfy more restrictive ones (`Affine`, `Unrestricted`).
+    pub fn satisfies_binder(self, expected: Self) -> bool {
+        matches!(
+            (self, expected),
+            (Self::Linear, _)
+                | (Self::Affine, Self::Affine | Self::Unrestricted)
+                | (Self::Unrestricted, Self::Unrestricted)
+        )
+    }
+
+    /// Whether a concrete type with `self` provides at least the permissions promised by `contract`.
+    /// More permissive types (`Unrestricted`) satisfy more restrictive contracts (`Affine`, `Linear`).
+    pub fn satisfies_contract(self, contract: Self) -> bool {
+        matches!(
+            (self, contract),
+            (Self::Unrestricted, _)
+                | (Self::Affine, Self::Affine | Self::Linear)
+                | (Self::Linear, Self::Linear)
+        )
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Binder {
     pub name: String,
     pub kind: Kind,
+    #[serde(default, skip_serializing_if = "Ownership::is_unrestricted")]
+    pub ownership: Ownership,
+}
+
+impl Binder {
+    pub fn new(name: String, kind: Kind) -> Self {
+        Self {
+            name,
+            kind,
+            ownership: Ownership::Unrestricted,
+        }
+    }
+
+    pub fn with_ownership(name: String, kind: Kind, ownership: Ownership) -> Self {
+        Self {
+            name,
+            kind,
+            ownership,
+        }
+    }
 }
 
 /// `{services; errors}` of a runtime arrow.

@@ -131,6 +131,9 @@ syntax_kinds! {
     after {
         /// `atomic` before the label of an atomic record type field.
         AtomicKw,
+        /// `linear` and `affine` before `type` or in a `forall`/class binder.
+        LinearKw,
+        AffineKw,
         /// `and` between the bindings of a `do` group, a keyword only there.
         AndKw,
         /// `plugin` before a head in the exposed items of an import, a keyword

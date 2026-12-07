@@ -100,16 +100,7 @@ impl Checker<'_> {
     }
 
     fn define_kind_name(&mut self, name: &str, kind: Kind, form: Form) {
-        self.env.define_type(
-            name,
-            TypeDef {
-                kind,
-                form,
-                variance: Vec::new(),
-                native: None,
-                waits: Vec::new(),
-            },
-        );
+        self.env.define_type(name, TypeDef::of(kind, form));
         self.env.declare(Namespace::Type, name);
     }
 

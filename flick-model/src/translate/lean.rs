@@ -386,10 +386,7 @@ mod tests {
         fc::Type::Forall {
             vars: vars
                 .iter()
-                .map(|(name, kind)| Binder {
-                    name: (*name).into(),
-                    kind: kind.clone(),
-                })
+                .map(|(name, kind)| Binder::new((*name).into(), kind.clone()))
                 .collect(),
             constraints: Vec::new(),
             body: Box::new(body),

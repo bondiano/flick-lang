@@ -1,3 +1,4 @@
+use crate::types::Ownership;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 
@@ -147,6 +148,7 @@ fn application_roles_come_from_declared_and_lexically_bound_constructor_kinds() 
         vars: vec![Binder {
             name: "f".into(),
             kind: Kind::arrow(fields(), Kind::Type),
+            ownership: Ownership::Unrestricted,
         }],
         constraints: Vec::new(),
         body: Box::new(Type::Tuple(vec![

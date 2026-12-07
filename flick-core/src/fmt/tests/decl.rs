@@ -441,3 +441,16 @@ fn preserves_inline_foreign_code_and_preambles_byte_for_byte() {
         "formatting must be idempotent"
     );
 }
+
+#[test]
+fn formats_ownership_modifiers_on_types_binders_classes_and_contracts() {
+    let src = "linear   type   Ticket = Ticket Int\naffine   type   Lease = Lease Int\nopaque   linear   type   Secret = Secret Ticket\nclass   Inspect   (linear   a) =\n  tag : a -> String\ntype module Cap =\n  linear   type   Handle\n  affine   type   Badge\nid_linear : forall (linear a) (affine b). a -> b -> a\nlet id_linear x _ = x\n";
+    let expected = "linear type Ticket = Ticket Int\naffine type Lease = Lease Int\nopaque linear type Secret = Secret Ticket\nclass Inspect (linear a) =\n  tag : a -> String\ntype module Cap =\n  linear type Handle\n  affine type Badge\nid_linear : forall (linear a) (affine b). a -> b -> a\nlet id_linear x _ = x\n";
+    let out = fmt(src);
+    assert_eq!(out, expected);
+    assert_eq!(
+        fmt(&out),
+        expected,
+        "ownership formatting must be idempotent"
+    );
+}

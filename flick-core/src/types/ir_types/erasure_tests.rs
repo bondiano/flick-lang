@@ -1,5 +1,6 @@
 use super::IrTypeLower;
 use crate::ir::tests::lower_text;
+use crate::types::Ownership;
 use crate::types::env::{Form, TypeDef};
 use crate::types::lang::Lang;
 use crate::types::ty::Binder;
@@ -50,10 +51,12 @@ fn non_layout_kinds_erase_both_the_binder_and_its_constructor_argument() {
                     Binder {
                         name: "p".into(),
                         kind: kind.clone(),
+                        ownership: Ownership::Unrestricted,
                     },
                     Binder {
                         name: "a".into(),
                         kind: Kind::Type,
+                        ownership: Ownership::Unrestricted,
                     },
                 ],
                 constraints: vec![],
@@ -95,6 +98,7 @@ fn capture_qualifiers_bounds_and_static_constraints_share_the_bare_layout() {
             vars: vec![Binder {
                 name: "a".into(),
                 kind: Kind::Type,
+                ownership: Ownership::Unrestricted,
             }],
             constraints,
             body: Box::new(Type::pure_fun(param, Type::lang(Lang::Unit))),
@@ -161,6 +165,7 @@ fn local_helper_retains_its_owner_at_declaration_and_instantiation() {
         let region = |name: &str| Binder {
             name: name.into(),
             kind: Kind::Region,
+            ownership: Ownership::Unrestricted,
         };
         for body in [
             Type::apps(Type::lang(Lang::LocalStorage), [local.clone(), int.clone()]),
