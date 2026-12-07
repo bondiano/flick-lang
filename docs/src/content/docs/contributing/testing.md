@@ -14,7 +14,7 @@ cargo install cargo-machete --version 0.9.2 --locked
 | `just check` | `just lint`, `cargo test --workspace` |
 | `just e2e` | `pnpm install --frozen-lockfile`, runtime tests, `tests/run/**` on Node, `flick test` on sample projects, `just language` |
 | `just language` | the language tests of `tests/language` on Node and as a Go executable, which must pass with the same report |
-| `just bench` | release builds of `tools/bench/*.fl` on Node, as Go executables and against hand-written Go in `tools/bench/native/<name>/main.go`; fails when stdout differs or a `Go / native` CPU-time ratio exceeds its budget in `tools/bench/budgets.json` |
+| `just bench` | release builds of `tools/bench/*.fl` on rt, Effect and Go, against hand-written JS in `tools/bench/native-js/<name>.mjs` and hand-written Go in `tools/bench/native/<name>/main.go`; fails when stdout differs or a `rt / native` or `Go / native` CPU-time ratio exceeds its budget in `tools/bench/budgets.json` |
 | `just bundle-size` | release builds of `tools/bundle-size/pure.fl`, `tests/run/ui/counter.fl`, `tests/run/ui/atoms.fl` and the playground, bundled for the browser with rolldown; fails when a gzip size exceeds its budget in `tools/bundle-size/programs.mjs` |
 | `just wasm` | `wasm-opt -Oz` builds of `flick_wasm.wasm` (playground compiler and `ReplSession`) and `flick_vm_wasm.wasm` (browser VM), printing and enforcing raw and gzipped byte budgets in `justfile` |
 
@@ -218,6 +218,9 @@ executable size, RSS and cold start against `tools/perf/budgets.json`. Cold star
 of five fresh server processes, from spawn to the first successful HTTP response,
 with 10 ms readiness polling and no warm-up. Throughput uses separate warmed
 processes. A missing measurement fails the run, even when a later stage fails.
+The load suite starts the same JSON HTTP server on both targets, so the JS rows
+`load.json.js.rps`, `load.json.js.rss.peak` and `load.json.js.cold_start` hold
+the rt server to the same budgets as `load.json.go.*`.
 
 For matched CLI builds and editor edits, the incremental compilation benchmark compares every sample with a fresh compiler and records runtime output, diagnostics, work counts and timing. [Reproduce the workloads](https://github.com/bondiano/flick-lang/blob/main/tools/perf/incremental/README.md)
 
@@ -245,22 +248,36 @@ own budget with a `reason`: those models measure the same code slower or faster,
 by a different factor for each metric. Any other CPU is held to the metric's
 budget, and a failure names the model whose budget it missed.
 
-`just bench` builds each `tools/bench/<name>.fl` in release for JS and Go and
-compares the Go executable against `tools/bench/native/<name>/main.go`. Every
-native program uses Go 1.23 and the standard library only, built with `go build`,
-with no `unsafe`, pools, manual loop unrolling or precomputation that the Flick
-program does not perform. Data structures defined by the `.fl` program keep the
-same algorithm (a persistent tree stays persistent); standard-library calls use
-Go slices, maps, `slices`, `strings`, `strconv` and `math/big`, and a header
-comment in `main.go` names every place where the algorithm differs, such as a
-mutated `map` or trie in place of a persistent collection. Node, Flick Go and
-native Go must write identical stdout. `tools/bench/rusage` alternates the Flick
-Go and native Go binaries at the same `GOGC` (`400` unless `GOGC` is set in the
-environment) and reports least `user + sys` CPU time, least wall time, host CPU,
-Go version, `GOGC` and load average. Rows whose native program mutates in place
-what Flick keeps persistent (`hashmap*`, `trie*`) are reported in a separate
-table. Each `Go / native` CPU-time ratio must stay within its single-line budget
-in `tools/bench/budgets.json`.
+`just bench` builds each `tools/bench/<name>.fl` in release for rt (the
+default runtime), for Effect, and for Go, and compares them with a hand-written
+JS program, `tools/bench/native-js/<name>.mjs`, and a hand-written Go program,
+`tools/bench/native/<name>/main.go`. The native JS program is plain Node ESM
+with no dependencies: it uses `Array`, `Map`, `Set`, `String`, `BigInt` and
+`JSON` where the Flick program calls std, `| 0` and `Math.imul` where `Int`
+wraps, and keeps the program's own algorithm for code it defines (a persistent
+tree stays persistent). A header comment names every place where the algorithm
+differs, such as a mutated `Map` in place of a persistent `HashMap`. Every
+native Go program uses Go 1.23 and the standard library only, built with
+`go build`, with no `unsafe`, pools, manual loop unrolling or precomputation
+that the Flick program does not perform; a header comment there names its
+differences too. rt, Effect, Flick Go, native JS and native Go must write
+identical stdout. `tools/bench/rusage` alternates the programs at the same
+`GOGC` (`400` unless `GOGC` is set in the environment) and reports least
+`user + sys` CPU time, least wall time, host CPU, Node and Go versions, `GOGC`
+and load average. The table reports `rt / native`, `rt / native` without the
+startup difference (`(rt − (startup_rt − startup_native)) / native`),
+`effect / native` and `Go / native`. Rows whose native program mutates in place
+what Flick keeps persistent (`hashmap*`, `trie*`, `classes*`, `insert_many*`)
+are reported in a separate table. Each ratio must stay within its single-line
+budget in `tools/bench/budgets.json`; budgets only go down, and `just ratchet`
+rejects a loosened one.
+
+`just bench-kernel` runs microbenchmarks of single rt kernel operations on
+`runtime/dist` (`tools/bench/kernel.mjs`) and writes their timings to
+`target/bench-kernel.json`: a bind, `flatMap`, `map2`, a queue offer and take,
+an empty scope opened and closed, an operation call, structural equality and
+hashing, and a generator step. Its rows carry no budget and never fail the
+run; the whole-program ratios of `just bench` are what the budgets hold.
 
 `just bundle-size` compares the same arithmetic-and-output source on Effect
 (`pure`) and the native runtime (`pure-rt`), and checks a separate pure library

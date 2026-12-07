@@ -1,6 +1,6 @@
 ---
 title: "Ядро примитивов"
-source_hash: dc390da762fec3f9
+source_hash: abae2e31b7f0a24b
 ---
 
 Ядро примитивов — это то, что каждый бэкенд реализует сам: операции
@@ -115,9 +115,9 @@ UTF-8 — то, что несут байты, входящие в хост и в
 | Привязка | В стандартной библиотеке | Что делает |
 | - | - | - |
 | `flick:String length` | `String.length` | число кодовых единиц |
-| `flick:String charCodeAt` | `String.char_code_at` | единица по индексу, `None` вне строки |
-| `flick:String slice` | `String.slice` | JS `slice`: отрицательный индекс отсчитывается от конца, индекс за концом — это конец, обратный диапазон пуст |
-| `flick:String indexOf`, `lastIndexOf` | `String.index_of`, `String.last_index_of` | индекс в единицах первого или последнего вхождения при сравнении единиц, так что одиночный суррогат находит половину пары; пустая строка — на `0` или на длине |
+| `flick:String flickCharCodeAt` | `String.char_code_at` | единица по индексу, `None` вне строки |
+| `flick:String flickSlice` | `String.slice` | JS `slice`: отрицательный индекс отсчитывается от конца, индекс за концом — это конец, обратный диапазон пуст |
+| `flick:String flickIndexOf`, `flickLastIndexOf` | `String.index_of`, `String.last_index_of` | индекс в единицах первого или последнего вхождения при сравнении единиц, так что одиночный суррогат находит половину пары; пустая строка — на `0` или на длине |
 | `flick:rt bytesFromList`, `bytesToList` | `Bytes.from_list`, `Bytes.to_list` | упакованные байты списка, `Err` с индексом и значением первого вне `0..255` |
 | `flick:rt bytesEncodeUtf8` | `Bytes.encode_utf8` | UTF-8, одиночный суррогат — как U+FFFD |
 | `flick:rt bytesDecodeUtf8` | `Bytes.decode_utf8` | строгий UTF-8: некорректные, избыточные и суррогатные последовательности дают `None`; метка порядка байтов остаётся |

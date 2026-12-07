@@ -8,7 +8,7 @@ import TourLesson from "../../../components/TourLesson.astro";
 
 <TourLesson locale="en" id="child-process">
 
-**Where it runs:** locally, on JS and Go: the module goes in a project's `test/Main.fl`, then `flick test`. CI runs it on both targets. For JS, add `@flick-lang/effect-ts` to the project's dependencies (`pnpm add @flick-lang/effect-ts`); Go needs no npm adapter.
+**Where it runs:** locally, on JS and Go: the module goes in a project's `test/Main.fl`, then `flick test`. CI runs it on both targets. For JS, the module runs on Flick's own runtime: no npm adapter is needed. Go needs no npm adapter either.
 
 `ChildProcess.make` describes a command; `ChildProcess.lines` runs it through
 `Host.Process` and gives the lines of its stdout. The process belongs to a

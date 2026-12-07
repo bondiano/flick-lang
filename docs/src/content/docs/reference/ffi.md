@@ -151,6 +151,12 @@ inside a record, a list or an `Option` arrives curried, as Flick holds it. There
 | Promise | `Js.promise_callback f`: `(a) => Promise<b>` | as a child of the scope where it was made, with the services there; calls after that scope began to close are rejected, and the scope waits for running calls |
 | scoped event | `Events.listen owner policy supervisor handler` | each call queues an event; one worker, a child of `owner`, runs the handler task by task |
 
+A pure Flick callback that a std combinator receives is passed at its JS
+arity where the release output calls it with all its arguments: `List.map`
+calls `f` as `(a) => b`, `List.fold_left` as `(a, b) => a`. A callback that
+escapes (kept in data, returned, or passed on) keeps the curried form of its
+type.
+
 `Events.attach listener add remove` registers a listener and, when the
 owner of its region begins to close, ignores later events at once and calls
 `remove` with the very function `add` got; then the worker ends and the
