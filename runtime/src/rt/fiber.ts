@@ -7,9 +7,20 @@
 //   anything else  the value of a call that needed no frame.
 // The driver checks for interruption before every step, so a step of the driver
 // is an interruption point; a plain function called between two is not.
-import { type Exit, Raise, causeOf, failed, interrupt, raise, succeeded, withInterruption } from "./cause.ts";
+import {
+  type Exit,
+  Raise,
+  causeOf,
+  failed,
+  flushEachLine,
+  flushStdout,
+  interrupt,
+  raise,
+  stressing,
+  succeeded,
+  withInterruption,
+} from "./cause.ts";
 import type { Owner } from "./owner.ts";
-import { flushEachLine, flushStdout, stressing } from "./host.ts";
 
 export { asExit, raiseOf } from "./cause.ts";
 
