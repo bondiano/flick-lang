@@ -50,12 +50,14 @@ const wait = (self: Latch): Suspend =>
   });
 export { wait as await };
 
+function* whenOpenStep(self: Latch, task: () => unknown): Run {
+  yield wait(self);
+  return task();
+}
+
 export const whenOpen =
   (self: Latch) =>
   (task: () => unknown): Run =>
-    (function* (): Run {
-      yield wait(self);
-      return task();
-    })();
+    whenOpenStep(self, task);
 
 export const isOpen = (self: Latch): boolean => self.isOpen;

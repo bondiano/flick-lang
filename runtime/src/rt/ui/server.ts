@@ -9,7 +9,10 @@ import { entries } from "../atoms/serial.ts";
 import { registryHere } from "../atoms/services.ts";
 import type { Atom, Registry } from "../atoms/registry.ts";
 import { RegistryContext, StreamContext, type Streaming, uiRenderStatic } from "./render.ts";
-import { streamHooks } from "./stream_hook.ts";
+import { fromWebReadableStream } from "../node/streams.ts";
+import type { RtStream } from "../stream/pull_core.ts";
+import { flickUnwrap } from "../stream/stream_core.ts";
+import { orDie, withSpan } from "../stream/stream_combine.ts";
 
 /** `Ui.Server.render`: the markup of `ui`, its views reading the atoms of the provided registry. */
 export const uiServerRender = (ui: Ui): string =>
@@ -37,10 +40,18 @@ const entryOf = (atom: Atom, value: unknown): Array<{ key: string; value: unknow
  * from the same value. The stream is the adapter's `Stream`; it reads the
  * registry when it starts.
  */
-export const uiServerStream = (container: string, ui: Ui): unknown => {
-  if (streamHooks.text === undefined) throw new Error("`Ui.Server.stream` makes a `Stream`, which needs the optional `@flick-lang/effect-ts` adapter");
-  return streamHooks.text(() => markupOf(registryHere(), container, ui));
-};
+export const uiServerStream = (container: string, ui: Ui): RtStream =>
+  withSpan("flick.render")(
+    flickUnwrap(() =>
+      orDie(
+        fromWebReadableStream(
+          () => markupOf(registryHere(), container, ui),
+          (text) => text,
+          (err) => err,
+        ),
+      ),
+    ),
+  );
 
 const markupOf = (registry: Registry, container: string, ui: Ui): ReadableStream<string> => {
   const watched = new Map<Atom, () => void>();

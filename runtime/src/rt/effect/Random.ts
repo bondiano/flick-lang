@@ -2,6 +2,7 @@
 // ISAAC stream for the task, so identical seeds replay the same draws.
 import { currentCtx, extend, lookup, Under } from "../fiber.ts";
 import { isaac } from "../isaac.ts";
+import { hostRandomHooks } from "../runner/host.ts";
 
 // every operation of `Host.Random` is made of `next` draws, so a source only draws doubles
 interface Generator { nextDoubleUnsafe(): number }
@@ -14,3 +15,5 @@ export const flickNext = (): number => {
 };
 export const withSeed = (seed: number) => (task: () => unknown): Under =>
   new Under(extend(currentCtx(), RANDOM, isaac(seed)), task);
+
+hostRandomHooks.next = flickNext;

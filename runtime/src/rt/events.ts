@@ -35,6 +35,32 @@ const supervise = (owner: Owner, ctx: Ctx, supervisor: (failure: Failure) => unk
   inCtx(ctx, () => fiberSpawnNow(owner, reportDefect(owner), () => supervisor(failure)));
 };
 
+function* eventWorker<A>(
+  owner: Owner,
+  ctx: ReturnType<typeof currentCtx>,
+  state: ListenerState<A>,
+  supervisor: (failure: Failure) => unknown,
+  handler: (event: A) => () => unknown,
+): Run {
+  for (;;) {
+    const next = state.queue.shift();
+    if (next === undefined) {
+      yield new Suspend((resolve) => {
+        state.wake = () => resolve(undefined);
+        return () => { state.wake = undefined; };
+      });
+      state.wake = undefined;
+      continue;
+    }
+    const ended = asExit(yield exitOf(() => within(owner, () => handler(next.event)())));
+    if (ended.cause !== undefined && !hasInterruptsOnly(ended.cause)) {
+      const failure = new Failure(ended.cause);
+      if (owner.open) supervise(owner, ctx, supervisor, failure);
+      else yield supervisor(failure);
+    }
+  }
+}
+
 /** `Events.listen`: the callback is the value the JS event source receives. */
 export const eventsListen = <A>(
   owner: Owner,
@@ -44,26 +70,7 @@ export const eventsListen = <A>(
 ): Listener<A> => {
   const ctx = currentCtx();
   const state: ListenerState<A> = { closed: false, queue: [], wake: undefined };
-  function* worker(): Run {
-    for (;;) {
-      const next = state.queue.shift();
-      if (next === undefined) {
-        yield new Suspend((resolve) => {
-          state.wake = () => resolve(undefined);
-          return () => { state.wake = undefined; };
-        });
-        state.wake = undefined;
-        continue;
-      }
-      const ended = asExit(yield exitOf(() => within(owner, () => handler(next.event)())));
-      if (ended.cause !== undefined && !hasInterruptsOnly(ended.cause)) {
-        const failure = new Failure(ended.cause);
-        if (owner.open) supervise(owner, ctx, supervisor, failure);
-        else yield supervisor(failure);
-      }
-    }
-  }
-  inCtx(ctx, () => fiberSpawn(owner, reportDefect(owner), worker));
+  inCtx(ctx, () => fiberSpawn(owner, reportDefect(owner), () => eventWorker(owner, ctx, state, supervisor, handler)));
   const listener: Listener<A> = Object.assign(
     (event: A): void => {
       if (state.closed || !owner.open) return;

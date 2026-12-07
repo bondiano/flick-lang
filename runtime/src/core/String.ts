@@ -13,25 +13,34 @@ export const length = (self: string): number => self.length;
 export const isNonEmpty = (self: string): boolean => self.length > 0;
 
 /** `"".split("")` is `[]`; the result is `[self]` then. */
+export const flickSplit = (separator: string, self: string): Array<string> => {
+  const out = self.split(separator);
+  return out.length > 0 ? out : [self];
+};
 export const split =
   (separator: string) =>
-  (self: string): Array<string> => {
-    const out = self.split(separator);
-    return out.length > 0 ? out : [self];
-  };
+  (self: string): Array<string> =>
+    flickSplit(separator, self);
 
-export const includes = (part: string) => (self: string) => self.includes(part);
-export const startsWith = (prefix: string) => (self: string) => self.startsWith(prefix);
-export const endsWith = (suffix: string) => (self: string) => self.endsWith(suffix);
+export const flickIncludes = (part: string, self: string): boolean => self.includes(part);
+export const includes = (part: string) => (self: string) => flickIncludes(part, self);
+export const flickStartsWith = (prefix: string, self: string): boolean => self.startsWith(prefix);
+export const startsWith = (prefix: string) => (self: string) => flickStartsWith(prefix, self);
+export const flickEndsWith = (suffix: string, self: string): boolean => self.endsWith(suffix);
+export const endsWith = (suffix: string) => (self: string) => flickEndsWith(suffix, self);
 
 const found = (i: number): Option<number> => (i >= 0 ? some(i) : none);
-export const indexOf = (part: string) => (self: string) => found(self.indexOf(part));
-export const lastIndexOf = (part: string) => (self: string) => found(self.lastIndexOf(part));
+export const flickIndexOf = (part: string, self: string): Option<number> => found(self.indexOf(part));
+export const indexOf = (part: string) => (self: string) => flickIndexOf(part, self);
+export const flickLastIndexOf = (part: string, self: string): Option<number> => found(self.lastIndexOf(part));
+export const lastIndexOf = (part: string) => (self: string) => flickLastIndexOf(part, self);
 
 export const toUpperCase = (self: string): string => self.toUpperCase();
 export const toLowerCase = (self: string): string => self.toLowerCase();
-export const toLocaleUpperCase = (locale: string) => (self: string) => self.toLocaleUpperCase(locale);
-export const toLocaleLowerCase = (locale: string) => (self: string) => self.toLocaleLowerCase(locale);
+export const flickToLocaleUpperCase = (locale: string, self: string): string => self.toLocaleUpperCase(locale);
+export const toLocaleUpperCase = (locale: string) => (self: string) => flickToLocaleUpperCase(locale, self);
+export const flickToLocaleLowerCase = (locale: string, self: string): string => self.toLocaleLowerCase(locale);
+export const toLocaleLowerCase = (locale: string) => (self: string) => flickToLocaleLowerCase(locale, self);
 
 const firstWidth = (s: string): number => {
   const c = s.charCodeAt(0);
@@ -56,21 +65,30 @@ export const uncapitalize = (self: string): string => {
   return self.slice(0, n).toLowerCase() + self.slice(n);
 };
 
-export const slice = (start: number, end: number) => (self: string) => self.slice(start, end);
-export const substring = (start: number, end: number) => (self: string) => self.substring(start, end);
-export const takeLeft = (n: number) => (self: string) => self.slice(0, count(n));
-export const takeRight = (n: number) => (self: string) => self.slice(self.length - Math.min(count(n), self.length));
+export const flickSlice = (start: number, end: number, self: string): string => self.slice(start, end);
+export const slice = (start: number, end: number) => (self: string) => flickSlice(start, end, self);
+export const flickSubstring = (start: number, end: number, self: string): string => self.substring(start, end);
+export const substring = (start: number, end: number) => (self: string) => flickSubstring(start, end, self);
+export const flickTakeLeft = (n: number, self: string): string => self.slice(0, count(n));
+export const takeLeft = (n: number) => (self: string) => flickTakeLeft(n, self);
+export const flickTakeRight = (n: number, self: string): string =>
+  self.slice(self.length - Math.min(count(n), self.length));
+export const takeRight = (n: number) => (self: string) => flickTakeRight(n, self);
 
-export const at = (index: number) => (self: string) => fromNullable(self.at(index));
-export const charAt = (index: number) => (self: string) => {
+export const flickAt = (index: number, self: string): Option<string> => fromNullable(self.at(index));
+export const at = (index: number) => (self: string) => flickAt(index, self);
+export const flickCharAt = (index: number, self: string): Option<string> => {
   const c = self.charAt(index);
   return c.length > 0 ? some(c) : none;
 };
-export const charCodeAt = (index: number) => (self: string) => {
+export const charAt = (index: number) => (self: string) => flickCharAt(index, self);
+export const flickCharCodeAt = (index: number, self: string): Option<number> => {
   const c = self.charCodeAt(index);
   return Number.isNaN(c) ? none : some(c);
 };
-export const codePointAt = (index: number) => (self: string) => fromNullable(self.codePointAt(index));
+export const charCodeAt = (index: number) => (self: string) => flickCharCodeAt(index, self);
+export const flickCodePointAt = (index: number, self: string): Option<number> => fromNullable(self.codePointAt(index));
+export const codePointAt = (index: number) => (self: string) => flickCodePointAt(index, self);
 
 /** `String.locale_compare locale that self`. */
 export const flickLocaleCompare = (locale: string, that: string, self: string): Ordering => {
@@ -88,9 +106,12 @@ export const flickNormalize = (form: Readonly<{ _tag: string }>, self: string): 
   return isForm(name) ? self.normalize(name) : self;
 };
 
-export const padStart = (maxLength: number, fill: string) => (self: string) => self.padStart(maxLength, fill);
-export const padEnd = (maxLength: number, fill: string) => (self: string) => self.padEnd(maxLength, fill);
-export const repeat = (n: number) => (self: string) => self.repeat(count(n));
+export const flickPadStart = (maxLength: number, fill: string, self: string): string => self.padStart(maxLength, fill);
+export const padStart = (maxLength: number, fill: string) => (self: string) => flickPadStart(maxLength, fill, self);
+export const flickPadEnd = (maxLength: number, fill: string, self: string): string => self.padEnd(maxLength, fill);
+export const padEnd = (maxLength: number, fill: string) => (self: string) => flickPadEnd(maxLength, fill, self);
+export const flickRepeat = (n: number, self: string): string => self.repeat(count(n));
+export const repeat = (n: number) => (self: string) => flickRepeat(n, self);
 
 const CR = 13;
 const LF = 10;
@@ -121,11 +142,12 @@ const stripLine = (line: string, margin: string): string => {
   return i < line.length && line.charAt(i) === margin ? line.substring(i + 1) : line;
 };
 
-export const stripMarginWith = (margin: string) => (self: string) =>
+export const flickStripMarginWith = (margin: string, self: string): string =>
   linesOf(self, true)
     .map((line) => stripLine(line, margin))
     .join("");
-export const stripMargin = (self: string): string => stripMarginWith("|")(self);
+export const stripMarginWith = (margin: string) => (self: string) => flickStripMarginWith(margin, self);
+export const stripMargin = (self: string): string => flickStripMarginWith("|", self);
 
 const isAllUnderscores = (s: string): boolean => s.length % 2 === 0 && s[0] === "_" && /^_+$/.test(s);
 

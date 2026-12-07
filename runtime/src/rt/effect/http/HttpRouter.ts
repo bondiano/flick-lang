@@ -174,8 +174,14 @@ const requestInput = (request: ServerRequest, params: Readonly<Record<string, st
 export const flickSchemaNoBody = (codec: Witness, request: ServerRequest): Run =>
   withParams((params) => codecDecode(codec, Object.freeze(requestInput(request, params))));
 
+function* schemaJsonStep(
+  codec: Witness,
+  request: ServerRequest,
+  params: Readonly<Record<string, string>>,
+): Run {
+  const body: unknown = yield readJson(request);
+  return yield codecDecode(codec, Object.freeze({ ...requestInput(request, params), body }));
+}
+
 export const flickSchemaJson = (codec: Witness, request: ServerRequest): Run =>
-  withParams(function* (params): Run {
-    const body: unknown = yield readJson(request);
-    return yield codecDecode(codec, Object.freeze({ ...requestInput(request, params), body }));
-  });
+  withParams((params) => schemaJsonStep(codec, request, params));

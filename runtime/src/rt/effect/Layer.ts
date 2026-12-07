@@ -175,15 +175,18 @@ const here = (): Owner => {
   return owner;
 };
 
-export const build = (self: Layer): Run => (function* (): Run {
+export function* build(self: Layer): Run {
   return layerHooks.context(servicesOf(yield buildWith(self, currentMemo(), here())));
-})();
+}
+
+function* buildWithMemoStep(memo: MemoMap, self: Layer): Run {
+  return layerHooks.context(servicesOf(yield buildWith(self, memo, here())));
+}
 
 export const flickBuildWithMemoMap =
   (memo: MemoMap) =>
-  (self: Layer): Run => (function* (): Run {
-    return layerHooks.context(servicesOf(yield buildWith(self, memo, here())));
-  })();
+  (self: Layer): Run =>
+    buildWithMemoStep(memo, self);
 
 export const flickMakeMemoMap = (): MemoMap => new MemoMap(undefined);
 export const forkMemoMap = (parent: MemoMap): MemoMap => new MemoMap(parent);

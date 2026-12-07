@@ -74,13 +74,15 @@ export const interruptWith =
     settle(self, failed(interrupt(fiberId)));
 export const isDone = (self: Deferred): boolean => self.task !== undefined;
 export const poll = (self: Deferred): Option<() => unknown> => (self.task === undefined ? none : some(self.task));
+function* completeStep(self: Deferred, task: () => unknown): Run {
+  if (self.task !== undefined) return false;
+  return settle(self, asExit(yield exitOf(task)));
+}
+
 export const complete =
   (task: () => unknown) =>
   (self: Deferred): Run =>
-    (function* (): Run {
-      if (self.task !== undefined) return false;
-      return settle(self, asExit(yield exitOf(task)));
-    })();
+    completeStep(self, task);
 /** Runs the task once and stores its outcome in this deferred. */
 export const into =
   (self: Deferred) =>

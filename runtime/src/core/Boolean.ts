@@ -28,6 +28,13 @@ const binary =
   (self: boolean): boolean =>
     f(self, that);
 
+export const flickAnd = (that: boolean, self: boolean): boolean => self && that;
+export const flickNand = (that: boolean, self: boolean): boolean => !(self && that);
+export const flickOr = (that: boolean, self: boolean): boolean => self || that;
+export const flickNor = (that: boolean, self: boolean): boolean => !(self || that);
+export const flickXor = (that: boolean, self: boolean): boolean => self !== that;
+export const flickEqv = (that: boolean, self: boolean): boolean => self === that;
+export const flickImplies = (that: boolean, self: boolean): boolean => !self || that;
 export const and = /*#__PURE__*/ binary((self, that) => self && that);
 export const nand = /*#__PURE__*/ binary((self, that) => !(self && that));
 export const or = /*#__PURE__*/ binary((self, that) => self || that);
@@ -39,10 +46,12 @@ export const implies = /*#__PURE__*/ binary((self, that) => !self || that);
 export const every = (xs: ReadonlyArray<boolean>): boolean => xs.every(Boolean);
 export const some = (xs: ReadonlyArray<boolean>): boolean => xs.some(Boolean);
 
+export const flickMatch = <A>(cases: { readonly onFalse: () => A; readonly onTrue: () => A }, self: boolean): A =>
+  self ? cases.onTrue() : cases.onFalse();
 export const match =
   <A>(cases: { readonly onFalse: () => A; readonly onTrue: () => A }) =>
   (self: boolean): A =>
-    self ? cases.onTrue() : cases.onFalse();
+    flickMatch(cases, self);
 
 export const ReducerAnd: Reducer<boolean> = /*#__PURE__*/ reducer((a, b) => a && b, true);
 export const ReducerOr: Reducer<boolean> = /*#__PURE__*/ reducer((a, b) => a || b, false);

@@ -3,16 +3,11 @@
 // protocol; the exit code is known only after cleanup.
 import { tag } from "../tags.ts";
 import { type Cause, type Exit, hasDies, hasInterruptsOnly, isDie, isFail } from "./cause.ts";
-import { currentCtx, fork } from "./fiber.ts";
-import { env, flushStdout, offSignal, onSignal, setExitCode, writeStderr } from "./host.ts";
+import { currentCtx, forkNow } from "./fiber.ts";
+import { env, flushStdout, offSignal, onSignal, setExitCode, traceEvent, tracing, writeStderr } from "./host.ts";
 import { reportedDefects, traceExit, withOwner } from "./owner.ts";
-import { traceEvent, tracing } from "./trace.ts";
 
-const SIGNALS = { SIGINT: 130, SIGTERM: 143 } as const;
-
-type Signal = keyof typeof SIGNALS;
-
-const SIGNAL_NAMES: ReadonlyArray<Signal> = ["SIGINT", "SIGTERM"];
+type Signal = "SIGINT" | "SIGTERM";
 
 const APP_ERROR = /*#__PURE__*/ tag("Prelude.AppError.AppError");
 
@@ -22,19 +17,18 @@ const describe = (u: unknown): string => {
     // frames from the driver on say nothing about the program
     const frames = (u.stack ?? `${u.name}: ${u.message}`).split("\n");
     const end = frames.findIndex((line) => /Generator\.(?:next|throw)|\/rt\/fiber\.[jt]s/.test(line));
-    const own = frames.slice(0, end < 0 ? frames.length : end).join("\n");
+    const own = (end < 0 ? frames : frames.slice(0, end)).join("\n");
     return u.cause === undefined ? own : `${own} {\n  [cause]: ${describe(u.cause)}\n}`;
   }
   if (typeof u === "string") return u;
-  if (typeof u === "object" && u !== null) {
-    const message: unknown = Reflect.get(u, "message");
-    if (typeof message === "string") return message;
-  }
+  const message: unknown = typeof u === "object" && u !== null ? Reflect.get(u, "message") : undefined;
+  if (typeof message === "string") return message;
   try {
     return JSON.stringify(u) ?? String(u);
   } catch {
-    return String(u);
+    // circular or non-serializable value: fall through to String(u)
   }
+  return String(u);
 };
 
 /** What went wrong in `cause`, one failure or defect after another. */
@@ -48,11 +42,9 @@ export const pretty = (cause: Cause): string => {
 const appMessage = (cause: Cause): string | undefined => {
   if (hasDies(cause)) return undefined;
   for (const r of cause.reasons) {
-    if (isFail(r) && typeof r.error === "object" && r.error !== null && Reflect.get(r.error, "_tag") === APP_ERROR) {
-      const fields: unknown = Reflect.get(r.error, "_0");
-      const message: unknown = Reflect.get(Object(fields), "message");
-      if (typeof message === "string") return message;
-    }
+    if (!isFail(r) || typeof r.error !== "object" || r.error === null || Reflect.get(r.error, "_tag") !== APP_ERROR) continue;
+    const msg: unknown = Reflect.get(Object(Reflect.get(r.error, "_0")), "message");
+    if (typeof msg === "string") return msg;
   }
   return undefined;
 };
@@ -63,7 +55,7 @@ export const conclude = (exit: Exit, signal: Signal | undefined, defects: Readon
   const { cause } = exit;
   if (cause === undefined) return defects.length > 0 ? 1 : 0;
   if (hasInterruptsOnly(cause)) {
-    if (signal && defects.length === 0) return SIGNALS[signal];
+    if (signal && defects.length === 0) return signal === "SIGINT" ? 130 : 143;
     writeStderr(signal ? "" : "error: main was interrupted\n");
     return 1;
   }
@@ -81,31 +73,35 @@ export const mainHooks: Array<() => Promise<void>> = [];
  * cleanup succeeded. A shutdown that takes long is reported on stderr.
  */
 export const runMain = async (main: (input: undefined) => unknown): Promise<void> => {
-  const notice = Number(env("FLICK_SHUTDOWN_NOTICE_MS") ?? 2000);
+  const fiber = forkNow(() => withOwner(() => main(undefined), "main"), currentCtx());
+  let { exit } = fiber;
   let signalled: Signal | undefined;
-  let timer: NodeJS.Timeout | undefined;
-  const fiber = fork(() => withOwner(() => main(undefined), "main"), currentCtx());
-  const handlers = SIGNAL_NAMES.map((name) => {
-    const handler = (): void => {
+  if (exit === undefined) {
+    const notice = Number(env("FLICK_SHUTDOWN_NOTICE_MS") ?? 2000);
+    let timer: NodeJS.Timeout | undefined;
+    const stop = (name: Signal) => (): void => {
       if (signalled !== undefined) return;
       signalled = name;
       timer = setTimeout(() => writeStderr("shutting down: waiting for cleanup to finish\n"), notice);
       timer.unref();
       fiber.interrupt(-1);
     };
-    onSignal(name, handler);
-    return [name, handler] as const;
-  });
-  // a fiber waiting on nothing but a signal must not let the process exit
-  const keepAlive = setInterval(() => {}, 2 ** 30);
-  const exit = await new Promise<Exit>((resolve) => {
-    fiber.observe(resolve);
-  });
-  await Promise.all(mainHooks.map(async (finish) => finish()));
+    const onInt = stop("SIGINT");
+    const onTerm = stop("SIGTERM");
+    onSignal("SIGINT", onInt);
+    onSignal("SIGTERM", onTerm);
+    // a fiber waiting on nothing but a signal must not let the process exit
+    const keepAlive = setInterval(() => {}, 2 ** 30);
+    exit = await new Promise<Exit>((resolve) => {
+      fiber.observe(resolve);
+    });
+    clearTimeout(timer);
+    clearInterval(keepAlive);
+    offSignal("SIGINT", onInt);
+    offSignal("SIGTERM", onTerm);
+  }
+  if (mainHooks.length > 0) await Promise.all(mainHooks.map((finish) => finish()));
   flushStdout();
-  clearTimeout(timer);
-  clearInterval(keepAlive);
-  for (const [name, handler] of handlers) offSignal(name, handler);
   if (tracing) traceEvent({ e: "exit", x: traceExit(exit) });
   setExitCode(conclude(exit, signalled, reportedDefects()));
 };

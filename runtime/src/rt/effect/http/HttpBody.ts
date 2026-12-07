@@ -6,9 +6,19 @@ import { type Option, none, some, optionalArg } from "../../../core/data.ts";
 import { tag } from "../../../tags.ts";
 import { fail, raise } from "../../cause.ts";
 import type { Run } from "../../fiber.ts";
-import { type Body, bodyBytes, bodyContentLength, bodyContentType, bodyEmpty, bodyFormData, bodyText } from "../../http/model.ts";
+import {
+  type Body,
+  bodyBytes,
+  bodyContentLength,
+  bodyContentType,
+  bodyEmpty,
+  bodyFormData,
+  bodyStream,
+  bodyText,
+} from "../../http/model.ts";
 import { codecEncode } from "../../codec.ts";
 import type { Witness } from "../../schema.ts";
+import { type RtStream, streamOf } from "../../stream/pull_core.ts";
 import { type UrlParams, toString } from "./UrlParams.ts";
 
 const ERROR = /*#__PURE__*/ tag("Http.Body.HttpBodyError.HttpBodyError");
@@ -49,6 +59,12 @@ export const urlParams = (params: UrlParams, contentType?: string): Body =>
   bodyText(toString(params), contentType ?? "application/x-www-form-urlencoded");
 
 export const flickFormData = (pairs: ReadonlyArray<readonly [string, string]>): Body => bodyFormData(formData(pairs));
+
+export const flickStream = (
+  chunks: RtStream,
+  contentType: Option<string>,
+  contentLength: Option<number>,
+): Body => bodyStream(streamOf(chunks), "bytes", optionalArg(contentType), optionalArg(contentLength));
 
 export const flickContentType = bodyContentType;
 
