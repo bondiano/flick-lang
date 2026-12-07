@@ -329,6 +329,7 @@ const evaluate = (fiber: Fiber): void => {
 let tasks: Array<() => void> = [];
 let taskHead = 0;
 let running = false;
+const hasImmediate = typeof setImmediate === "function";
 const TICKS_BEFORE_TIMER = 2048;
 
 const round = (depth: number): void => {
@@ -344,7 +345,7 @@ const round = (depth: number): void => {
     running = false;
     flushStdout();
   } else if (depth >= TICKS_BEFORE_TIMER) {
-    (typeof setImmediate === "function" ? setImmediate : setTimeout)(() => round(0), 0);
+    (hasImmediate ? setImmediate : setTimeout)(() => round(0), 0);
   } else {
     queueMicrotask(() => round(depth + 1));
   }
@@ -511,7 +512,15 @@ export class Suspend extends Instruction {
     const slot = fiber.w ?? waitSlot(fiber);
     slot.s = 1;
     fiber._s = true;
-    const cancel = this.s(slot.r, slot.j);
+    let cancel: (() => void) | void;
+    try {
+      cancel = this.s(slot.r, slot.j);
+    } catch (err) {
+      slot.s = 0;
+      fiber.w = undefined;
+      fiber._s = false;
+      throw err;
+    }
     if (slot.s === 0) {
       fiber._s = false;
       cancel?.();

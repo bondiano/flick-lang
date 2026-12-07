@@ -10,7 +10,7 @@ import { performance } from "node:perf_hooks";
 import { test } from "node:test";
 import { succeeded } from "../src/rt/cause.ts";
 import { type Exit } from "../src/rt/cause.ts";
-import { type Run, currentCtx, fork, yieldNow } from "../src/rt/fiber.ts";
+import { type Run, Suspend, awaitFiber, currentCtx, currentFiber, fork, yieldNow } from "../src/rt/fiber.ts";
 import { arenaMake } from "../src/rt/arena-owner.ts";
 import {
   Owner,
@@ -178,4 +178,69 @@ test("100,000 yieldNow steps in one fiber take at most twice their CPU time in w
     wallMs <= Math.max(cpuMs * 2, cpuMs + 10),
     `100k yieldNow wall=${wallMs.toFixed(2)}ms exceeded 2x cpu=${cpuMs.toFixed(2)}ms`,
   );
+});
+
+test("reused waitSlot ignores a stale resolve from a cancelled wait and recovers from sync throw", async () => {
+  let staleResolve: ((v: unknown) => void) | undefined;
+  let cancelCount = 0;
+  let secondWaitResult: unknown;
+
+  await runRoot(function* (): Run {
+    const child = fork(
+      () =>
+        scopeRun(function* (): Run {
+          addFinalizerExit(() =>
+            new Suspend((resolve) => {
+              // Stale resolve from the cancelled wait fires while the cleanup wait is active.
+              staleResolve?.("stale");
+              setTimeout(() => {
+                resolve("fresh");
+              }, 5);
+            }),
+          );
+          addFinalizerExit(() => {
+            // Confirm a second wait in a finalizer completes cleanly with its own value.
+            return (function* (): Run {
+              secondWaitResult = yield new Suspend((resolve) => {
+                staleResolve?.("stale");
+                setTimeout(() => resolve("fresh"), 5);
+              });
+              return undefined;
+            })();
+          });
+          yield new Suspend((resolve) => {
+            staleResolve = resolve;
+            return () => {
+              cancelCount++;
+            };
+          });
+          return undefined;
+        }),
+      currentCtx(),
+    );
+    yield yieldNow();
+    child.interrupt(currentFiber().id);
+    yield awaitFiber(child);
+    return undefined;
+  });
+
+  assert.equal(cancelCount, 1);
+  assert.equal(secondWaitResult, "fresh");
+
+  // A synchronous throw from Suspend's start leaves the fiber clean for subsequent waits.
+  const recovered = await runRoot(function* (): Run {
+    let caught = "";
+    try {
+      yield new Suspend(() => {
+        throw new Error("boom-in-start");
+      });
+    } catch (err) {
+      caught = err instanceof Error ? err.message : String(err);
+    }
+    const next = yield new Suspend((resolve) => {
+      setTimeout(() => resolve(`${caught}:ok`), 2);
+    });
+    return next;
+  });
+  assert.equal(recovered, "boom-in-start:ok");
 });
