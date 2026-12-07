@@ -96,10 +96,13 @@ and `Quot.sound`):
 
 ### Out of scope
 
-- Differential `.fvm` image save/load and runtime VM hot-swap execution (tracked
-  separately in `#990`; `flick-model` exports `check_scheme_compatibility`,
-  `generate_session`, and `run_session_oracle` so `#990` can mirror the exact
-  compatibility rule and replay the same generated sessions on `flick-vm`).
+- Runtime `VmSession` hot-swap execution, Tier-1/Tier-2 prepared-cache and
+  native-region invalidation, REPL `:redef` / `:migrate` / `--attach`, and
+  `.fvm` image save/load are outside the Lean model and are verified
+  differentially against `check_scheme_compatibility`, `generate_session`, and
+  `run_session_oracle`; see
+  [VM tiers, live sessions, and images](sessions.md#3-live-hot-swap-and-typed-state-cell-migrations)
+  for the runtime guarantees and test suites.
 - Migrations of values outside declared state cells (e.g. arbitrary heap
   closures or non-state `Ref` cells).
 - Like the rest of `formal/`, these theorems prove properties of the formal

@@ -550,7 +550,10 @@ explicit ownership and memory IR (`flick-ir/src/memory/`) executed directly by
   dictionary elaboration, $\lambda_{\text{RT}}$ concurrency and lazy-cell
   rewrites `O1`–`O4`
   ([`docs/formal/runtime.md`](https://github.com/bondiano/flick-lang/blob/main/docs/formal/runtime.md)),
-  safe-point hot swap (`Formal/HotSwap.lean`) and M1–M4 ownership, unboxed
+  safe-point hot swap (`Formal/HotSwap.lean`), VM tier translation and session
+  guarantees
+  ([`docs/formal/sessions.md`](https://github.com/bondiano/flick-lang/blob/main/docs/formal/sessions.md))
+  and M1–M4 ownership, unboxed
   aggregate reuse and LIFO region-arena soundness
   ([`docs/formal/memory.md`](https://github.com/bondiano/flick-lang/blob/main/docs/formal/memory.md)).
   Lean certifies the mathematical models, not the Rust/JS/Go source code; the

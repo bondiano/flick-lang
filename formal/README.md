@@ -274,13 +274,15 @@ signature and golden certificates.
   `Bytecode` theorems using `#guard_msgs` (standard Lean axioms `propext`,
   `Classical.choice`, `Quot.sound` only; zero `sorry`).
   **Implementation-proof boundary:** these are abstract model theorems; they do
-  NOT certify the Rust compiler (`flick-core`), the Rust tier-0 VM (`flick-vm`),
-  or the JS/Effect-TS/Go/future native runtimes, nor machine-counter overflow,
-  handle freshness/provenance checks, counted heap-graph acyclicity by
-  construction, multi-frame continuations/fiber interleavings, host-bridge wire
-  marshalling, target-specific physical ABI layout, or physical OS memory
-  reclamation. See the [memory contract](../docs/formal/memory.md) (§6) for the
-  complete theorem-to-scope table, assumption list, and executable
+  NOT certify the Rust compiler (`flick-core`), the Rust VM (`flick-vm`, all
+  three tiers), or the JS/Effect-TS/Go/future native runtimes, nor
+  machine-counter overflow, handle freshness/provenance checks, counted
+  heap-graph acyclicity by construction, multi-frame continuations/fiber
+  interleavings, host-bridge wire marshalling, target-specific physical ABI
+  layout, or physical OS memory reclamation. See the
+  [memory contract](../docs/formal/memory.md) (§6) and
+  [VM tiers, live sessions, and images](../docs/formal/sessions.md) for the
+  complete theorem-to-scope table, tier matrix, assumption list, and executable
   counterexample regressions.
 - **The module boundary** (`Formal/Modules.lean`): separate named application
   sites have separate nominal result types, repeated imports preserve identity,
@@ -291,7 +293,7 @@ signature and golden certificates.
   shape matching, invariant atomic groups, captured closure evaluation,
   public-member projection and explicit/local/global dictionary precedence;
   see the [module boundary model](../docs/formal/modules.md).
-- **Hot swap and typed migrations** (`Formal/HotSwap.lean`, [`hot-swap.md`](../docs/formal/hot-swap.md)):
+- **Hot swap and typed migrations** (`Formal/HotSwap.lean`, [`hot-swap.md`](../docs/formal/hot-swap.md), [`sessions.md`](../docs/formal/sessions.md#3-live-hot-swap-and-typed-state-cell-migrations)):
   models a live session with global cells, compatible swaps (`SchemeSubsumes`:
   generalizing schemes accepted, narrowing schemes, widening effect rows, and
   narrowing contravariant capture/region qualifiers rejected; witnessed by
@@ -308,8 +310,10 @@ signature and golden certificates.
   typing (`old_frame_well_typed_under_extended_store`,
   `hotSwap_progress_unaffected`). All theorems are pinned in
   `Formal/Axioms.lean` with `#guard_msgs` (standard Lean axioms only; zero
-  `sorry`). Separate from the Rust VM implementation (`#990`) and does not cover
-  migrations outside declared state cells or differential image save/load.
+  `sorry`). Separate from the Rust VM implementation (checked differentially;
+  see [`sessions.md`](../docs/formal/sessions.md#3-live-hot-swap-and-typed-state-cell-migrations))
+  and does not cover migrations outside declared state cells or differential
+  `.fvm` image save/load ([`sessions.md`](../docs/formal/sessions.md#4-module-and-session-images-fvm--flkm)).
 - **The core** (`Formal/`, the top-level modules), with rows of services and errors that
   take variables, generalized and instantiated as variables of the other kinds, and arms on
   the constructors of a GADT typed under every unifier of what the constructor builds with

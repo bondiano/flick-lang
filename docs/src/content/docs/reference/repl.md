@@ -5,8 +5,10 @@ title: "REPL reference"
 `flick repl` runs an interactive Flick session one phrase at a time, preserving
 declarations, bindings, and live runtime state between prompts. It runs on the
 in-process VM (`--target vm`, default) or on any backend exporting the
-[`flick:backend/session@0.1.0`](../backends/) contract. For a zero-install
-browser session, see the interactive [browser REPL](../../repl/) and the
+[`flick:backend/session@0.1.0`](../backends/) contract. For the formal contract
+of VM execution tiers, phrase compilation, hot swap, and `.fvm` session images,
+see [`docs/formal/sessions.md`](https://github.com/bondiano/flick-lang/blob/main/docs/formal/sessions.md).
+For a zero-install browser session, see the interactive [browser REPL](../../repl/) and the
 [REPL tour chapter](../../tour/repl/).
 
 ## Starting the REPL
