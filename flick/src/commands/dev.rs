@@ -112,10 +112,15 @@ pub fn dev(options: &RunArguments, global: &GlobalArguments) -> ExitCode {
                 timings::discard();
             }
             seen = Some(now);
+            let inputs = watch_snapshot(&paths);
             let built =
                 build_into_generation_for(&project, options, global, Some(modules.clone()), true);
             // each build reports itself, before the version it built starts
             timings::report(global);
+            // a write during the build was not part of it: compile it next
+            if watch_snapshot(&paths) != inputs {
+                seen = None;
+            }
             if let Ok(generation) = built {
                 if let Some(old) = live.take()
                     && let Err(exit) = stop_previous(old, global)
