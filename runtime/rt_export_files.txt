@@ -213,12 +213,12 @@ hashSetToSeq @flick-lang/runtime/rt/collections
 hashSetUnion @flick-lang/runtime/rt/collections
 hashSetWith @flick-lang/runtime/rt/collections
 hashString @flick-lang/runtime/rt/hash
-hostArguments @flick-lang/runtime/rt/runner/host
-hostClock @flick-lang/runtime/rt/runner/host
-hostConsole @flick-lang/runtime/rt/runner/host
-hostEnvironment @flick-lang/runtime/rt/runner/host
-hostProcess @flick-lang/runtime/rt/runner/host
-hostRandom @flick-lang/runtime/rt/runner/host
+hostArguments @flick-lang/runtime/rt/entry
+hostClock @flick-lang/runtime/rt/entry
+hostConsole @flick-lang/runtime/rt/entry
+hostEnvironment @flick-lang/runtime/rt/entry
+hostProcess @flick-lang/runtime/rt/entry
+hostRandom @flick-lang/runtime/rt/entry
 identity @flick-lang/runtime/core/list
 int64BitAnd @flick-lang/runtime/core/fixed_width
 int64BitNot @flick-lang/runtime/core/fixed_width
@@ -333,7 +333,7 @@ powUInt16 @flick-lang/runtime/core/fixed_width
 powUInt32 @flick-lang/runtime/core/fixed_width
 powUInt64 @flick-lang/runtime/core/fixed_width
 powUInt8 @flick-lang/runtime/core/fixed_width
-processSpawn @flick-lang/runtime/rt/runner/host
+processSpawn @flick-lang/runtime/rt/entry
 promiseFacade @flick-lang/runtime/rt/facade
 raceFirst @flick-lang/runtime/rt/concurrency
 raceSuccess @flick-lang/runtime/rt/concurrency
@@ -532,7 +532,7 @@ trampolineSuspend @flick-lang/runtime/rt/loop
 trySync @flick-lang/runtime/rt/handle
 tryWith @flick-lang/runtime/rt/handle
 validationMap2 @flick-lang/runtime/core/list
-withHost @flick-lang/runtime/rt/runner/host
+withHost @flick-lang/runtime/rt/entry
 withOwnerEvidence @flick-lang/runtime/rt/fiber
 within @flick-lang/runtime/rt/owner
 Stream#DefaultChunkSize @flick-lang/runtime/rt/stream/stream_basic

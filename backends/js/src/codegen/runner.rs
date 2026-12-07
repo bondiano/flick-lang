@@ -138,9 +138,8 @@ mod tests {
         );
         #[cfg(feature = "release-opt")]
         {
-            assert!(rt.contains("import { runMain } from \"@flick-lang/runtime/rt/entry\";"));
             assert!(rt.contains(
-                "import { withHost, hostConsole, hostClock } from \"@flick-lang/runtime/rt/runner/host\";"
+                "import { runMain, withHost, hostConsole, hostClock } from \"@flick-lang/runtime/rt/entry\";"
             ));
             assert!(!rt.contains("\"@flick-lang/runtime/rt\""));
         }

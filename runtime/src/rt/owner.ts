@@ -20,6 +20,9 @@ import {
   hasFails,
   hasInterruptsOnly,
   succeeded,
+  traceEvent,
+  traceId,
+  tracing,
 } from "./cause.ts";
 import {
   type Ctx,
@@ -42,7 +45,6 @@ import {
   uninterruptible,
 } from "./fiber.ts";
 import { cleanupAfter } from "./handle.ts";
-import { traceEvent, traceId, tracing } from "./host.ts";
 
 /** Optional hook filled when `rt/arena-owner` loads, keeping arenas off the base startup path. */
 export const arenaOwnerHooks: { close?: (owner: Owner) => void } = {};

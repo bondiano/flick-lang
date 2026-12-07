@@ -346,7 +346,7 @@ mod tests {
             );
             assert_eq!(
                 super::rt_export_file("withHost"),
-                Some("@flick-lang/runtime/rt/runner/host")
+                Some("@flick-lang/runtime/rt/entry")
             );
         }
         assert_eq!(super::rt_export_file("missingExport"), None);
