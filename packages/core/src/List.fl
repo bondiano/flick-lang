@@ -164,9 +164,12 @@ let map f xs =
 
 /// Runs a runtime function on each element, one after another from the
 /// first.
-map_effect : (a ->{r; e} b)^c -> List a ->{r; e} List b
+map_effect :
+  forall (r : ServiceRow) (e : ErrorRow) (c : CaptureRow) (linear a) (linear b).
+  (a ->{r; e} b)^c -> List a ->{r; e} List b
 foreign effect map_effect from "flick:rt" "listMapEffect"
   retention call
+  owned 1
 
 // Type-level functions on lists of indices. Each recursion takes the tail
 // of its list, or the predecessor of its count, at every call.

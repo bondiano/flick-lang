@@ -56,7 +56,8 @@ pub(super) fn expression(value: &Foreign, span: Span) -> Option<Expr> {
         || value.stages != vec![false; arity]
         || value.catch.is_some()
         || !(kept_for_call(&value.adapter) == adapter(observer, true)
-            || (observer == Observer::Length && value.adapter == adapter(observer, false)))
+            || (observer == Observer::Length
+                && kept_for_call(&value.adapter) == adapter(observer, false)))
     {
         return None;
     }

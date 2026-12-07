@@ -1,0 +1,257 @@
+---
+title: "Ownership, linearity, and borrowing"
+---
+
+Flick's ownership layer statically tracks values that must not be duplicated
+or silently dropped, alongside [regions and captures](../regions/) and
+[scoped resources](../resources/). Ordinary types stay unrestricted; only
+types opted into `affine`, `linear`, `Owned`, or `Once` carry move, disposal,
+or cardinality rules.
+
+## Source ownership vs. memory-IR reference counting
+
+Source ownership and the Phase M memory IR (`docs/formal/memory.md`) are
+distinct contracts:
+
+- **Source ownership permissions (`Dup`, `Discard`)** govern logical protocol
+  safety in user code: whether a value may be duplicated (`Dup`) or implicitly
+  discarded (`Discard`). They apply identically on JS, Go, and VM targets.
+- **Memory-IR RC instructions (`Dup`, `Drop`, `Reuse`)** govern physical heap
+  reclamation and FBIP in-place reuse during backend lowering.
+
+Physical sharing or garbage collection never authorizes a source duplication
+that `Dup` forbids, and garbage collection does not discharge a `linear`
+value's static obligation.
+
+## `linear`, `affine`, `Dup`, and `Discard`
+
+Ownership permissions are modeled by two sealed compiler-derived classes in
+`Prelude`:
+
+- `Dup a` — values of `a` may be used more than once.
+- `Discard a` — values of `a` may be ignored or dropped without explicit
+  consumption.
+
+Neither class permits user-written instances (`FLICK-C004`). Every type
+declaration starts unrestricted (`Dup + Discard`) unless restricted:
+
+- `affine type T` removes `Dup` (at-most-once use; dropping is allowed).
+- `linear type T` removes both `Dup` and `Discard` (must be consumed along
+  every continuing path).
+
+Compound types (tuples, records, ADTs, `Option`, `Result`, `List`) inherit
+`Dup` and `Discard` structurally from their fields. An unannotated type
+variable in a signature defaults to unrestricted (`Dup + Discard`). Use
+explicit binders `forall (affine a).` or `forall (linear a).` to accept
+restricted owners:
+
+```flick
+linear type Ticket = Ticket Int
+
+affine type Lease = Lease Int
+
+close_ticket : Ticket -> Int
+let close_ticket t =
+  match t with
+  | Ticket n -> n
+
+swap_owners : forall (linear a) (linear b). (a, b) -> (b, a)
+let swap_owners (x, y) = (y, x)
+
+drop_affine : forall (affine a). a -> Unit
+let drop_affine x = ignore x
+```
+
+Using a `!Dup` local after moving it fails with `FLICK-T106`. Leaving a
+`!Discard` (`linear`) value unconsumed on scope exit, wildcard `_`, branch
+mismatch, early return (`?`), or mutable overwrite fails with `FLICK-T107`.
+
+## Typestate protocols with `Uncertain` recovery
+
+Linear phantom-indexed types encode state machines where each transition
+consumes the previous handle and returns the next phase. Recoverable
+failures carry the owner back in a data `Result` or ADT rather than through
+effect error rows (preserving `NoCapture`):
+
+```flick
+type Writing = Writing
+
+type Sealed = Sealed
+
+type Uncertain = Uncertain
+
+linear type Upload p = Upload Int
+
+type PublishResult =
+  | Published Int
+  | Rejected (Upload Sealed)
+  | Unknown (Upload Uncertain)
+
+write_chunk : Int -> Upload Writing -> Upload Writing
+let write_chunk delta u =
+  match u with
+  | Upload n -> Upload (n + delta)
+
+seal_upload : Upload Writing -> Upload Sealed
+let seal_upload u =
+  match u with
+  | Upload n -> Upload n
+
+publish_upload : Bool -> Upload Sealed -> PublishResult
+let publish_upload uncertain u =
+  match u with
+  | Upload n ->
+    if uncertain then Unknown (Upload n) else Published n
+
+reconcile_upload : Upload Uncertain -> Int
+let reconcile_upload u =
+  match u with
+  | Upload n -> n
+```
+
+## Callable, task, and lazy cardinality (`Once`)
+
+Consuming a parameter is distinct from how many times a callable or deferred
+computation may run:
+
+- A reusable function `Ticket -> Int` can be called many times on distinct
+  `Ticket` owners.
+- A closure, partial application, or `task { … }` that captures a `!Dup`
+  outer value is inferred as `Once (…)` (`linear type Once f`). Reusable
+  callables convert to `Once`, never the reverse (`FLICK-T108`).
+- `lazy { … }` producing a `!Dup` result or capturing a `!Discard` value is
+  single-consumption (`Lazy` / `Once (Lazy …)`). Reassigning a `let lazy mut`
+  holding a linear value requires forcing and consuming the prior value first.
+
+```flick
+linear type Token = Token Int
+
+consume_token : Token -> Int
+let consume_token t =
+  match t with
+  | Token n -> n
+
+run_once_task : Token ->{} Int
+let run_once_task t =
+  let job = task { consume_token t }
+  await job
+```
+
+## Cleanup handoff (`defer` and `errdefer`)
+
+Inside a `scope { … }`:
+
+- `defer { … }` atomically moves captured owners into unconditional scope
+  cleanup; the body cannot use them afterward (`FLICK-T106`).
+- `errdefer { … }` registers abnormal-exit cleanup while keeping captured
+  owners live on the normal path. Competing cleanup handlers (`errdefer`
+  plus `defer`, or duplicate `errdefer`) and performing a runtime or fallible
+  effect after moving an `errdefer`-guarded owner are rejected (`FLICK-T106`).
+
+```flick
+linear type Handle = Handle Int
+
+close_handle : Handle -> Int
+let close_handle h =
+  match h with
+  | Handle n -> n
+
+scoped_handoff : Handle ->{} Int
+let scoped_handoff h =
+  scope {
+    errdefer {
+      let _ = close_handle h
+      ()
+    }
+    close_handle h
+  }
+```
+
+## Bounded synchronous borrows (`borrow_owned`, `borrow_read`)
+
+An `Owned r` handle (`affine type Owned a`) grants exclusive mutable storage
+outside a `mut` block. To access it temporarily without moving ownership,
+use bounded synchronous callback borrows from `Prelude`:
+
+- `borrow_owned : forall (linear r) (linear a). Owned r -> Once (forall (s : Region). Local s r ->{mut s} a) ->{} a`
+  grants exclusive mutable access (`Local s r` with `{mut s}`) for the
+  duration of the callback.
+- `borrow_read : forall (linear r) (linear a). Owned r -> Once (forall (s : Region). Local s r -> a) -> a`
+  grants pure shared access (`Local s r`) to immutable fields; nested
+  `borrow_read` calls on the same owner are permitted.
+
+The rank-2 region `s` prevents the borrowed `Local s r` handle from escaping
+(`FLICK-T007`), `{mut s}` forbids suspension inside the loan (`FLICK-E001`),
+and moving or taking a conflicting borrow of the outer `Owned` binding while
+borrowed is rejected (`FLICK-T106`). General non-lexical borrows and
+borrowing across suspension are out of scope for this subset.
+
+```flick
+type alias Counter = { id : Int; mut count : Int }
+
+make_counter : Int ->{} Owned Counter
+let make_counter id = { id = id; count = 0 }
+
+bump_local : forall (s : Region). Local s Counter ->{mut s} Int
+let bump_local loc =
+  loc.count = loc.count + 1
+  loc.count
+
+borrow_example : Unit ->{} Int
+let borrow_example () =
+  let c = make_counter 10
+  let n = borrow_owned c bump_local
+  let id = borrow_read c .id
+  ignore c
+  n + id
+```
+
+## Channels, fibers, and standard library support
+
+- **`Queue`:** `Queue.offer_owned : forall (e : ErrorRow) (linear a). a -> Queue e a ->{Async} Result a Unit`
+  atomically transfers an owner into the queue (`Ok ()`) or returns the exact
+  owner on rejection (`Err returned`). `Queue.take` and `Queue.close_drain`
+  transfer ownership out deterministically. `Queue.peek` requires `Dup`, and
+  `Queue.shutdown` requires `Discard`.
+- **`Fiber`:** `Fiber.spawn_once` spawns a `Once (Eff …)` child task, and
+  `Fiber.join` transfers a linear result once (`Fiber.interrupt` requires
+  `Discard`).
+- **`Option`, `Result`, and `List`:** Ownership-preserving combinators such
+  as `Option.map`, `Option.bind`, `Option.to_result`, `Option.to_list`,
+  `Option.flatten`, `Option.match_`, `Result.map`, `Result.map_err`,
+  `Result.bind`, `Result.flip`, `Result.merge`, `Result.transpose_option`,
+  `List.singleton`, `List.initialize`, `List.map_effect`, `List.each_effect`,
+  and `List.fold_effect` accept `linear` payloads; dropping queries such as
+  `Option.is_some`, `Result.is_ok`, and `List.length` accept `affine`
+  payloads; aliasing APIs such as `Ref.get` and `Queue.peek` require `Dup`.
+
+## Foreign ownership contracts (FFI)
+
+Every `foreign` declaration involving a non-duplicable (`linear`, `affine`,
+`Owned`, or `Once`) type must declare explicit ownership behavior:
+
+- Every non-duplicable parameter needs `owned <index>` (callee consumes it)
+  or `retention call` (callee borrows it for the call only) (`FLICK-F002`).
+- `retention owner` on a non-duplicable parameter requires `owned <index>`
+  (`FLICK-F002`).
+- `foreign pure` constants cannot have non-duplicable types, and `foreign pure`
+  functions cannot mint mutable `Owned` storage (`FLICK-F001`); use
+  `foreign effect` (`->{}`).
+- External (non-`"flick:*"`) foreigns touching non-duplicable types require
+  `reviewed "<fingerprint>"` (`FLICK-F002`).
+
+## Migration guide for generic code
+
+Unrestricted code requires no changes because unannotated type variables
+remain `Dup + Discard`. When migrating generic library functions to support
+`affine` or `linear` values:
+
+1. Add `forall (linear a).` to functions that move `a` through once without
+   duplicating or discarding it.
+2. Add `forall (affine a).` to functions that may drop `a` (such as
+   `with_default`, `is_some`, or `length`) without duplicating it.
+3. Keep unrestricted `a` (requiring `Dup a`) on functions that return shared
+   aliases or read a value more than once (`Ref.get`, `Queue.peek`,
+   `List.repeat`).
+4. Replace callback parameters that are invoked at most once with `Once (...)`
+   so callers can pass closures capturing `affine` or `linear` bindings.

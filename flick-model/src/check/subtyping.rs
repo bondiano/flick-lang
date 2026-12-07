@@ -65,6 +65,24 @@ impl Checker<'_> {
         Ok(())
     }
 
+    fn subsume_once(&mut self, actual: &Type, expected: &Type) -> Option<Check<()>> {
+        let once = Type::con("Prelude", "Once");
+        match (self.resolve(actual), self.resolve(expected)) {
+            (Type::App(h1, f1), Type::App(h2, f2)) if *h1 == once && *h2 == once => {
+                let a = self.rewrap_qualifiers(actual, (*f1).clone());
+                let b = self.rewrap_qualifiers(expected, (*f2).clone());
+                Some(self.subsume(&a, &b))
+            }
+            (other, Type::App(h, inner))
+                if *h == once && matches!(other, Type::Fun(..) | Type::Eff(..)) =>
+            {
+                let b = self.rewrap_qualifiers(expected, (*inner).clone());
+                Some(self.subsume(actual, &b))
+            }
+            _ => None,
+        }
+    }
+
     fn subsume_bare(&mut self, actual: &Type, expected: &Type) -> Check<()> {
         // under `regions/live.rs` a qualifier on a function or a task is
         // the `Live` its use needs
@@ -73,6 +91,9 @@ impl Checker<'_> {
         let (qa, mut qes) = (self.qualifier(actual), self.hidden_qualifiers(expected));
         if qes.is_empty() {
             qes.push(Caps::default());
+        }
+        if let Some(res) = self.subsume_once(actual, expected) {
+            return res;
         }
         match (self.resolve(actual), self.resolve(expected)) {
             (Type::Fun(p, s, r), Type::Fun(p2, s2, r2)) => {

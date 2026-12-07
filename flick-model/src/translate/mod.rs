@@ -26,6 +26,7 @@ use std::{collections::HashMap, rc::Rc};
 
 use flick_core::ir::{self, ItemKind};
 use flick_core::types::{Dict, InstanceInfo, OpClass, default_method};
+use flick_ir::StorageFieldMode;
 
 use self::expr::pat;
 use crate::decls::Decls;
@@ -300,7 +301,18 @@ fn dict(d: &Dict) -> Term {
             derive::structural(class, fields)
         }
         Dict::Primitive { constraint, .. } => {
-            Term::Stuck(format!("the row primitive `{constraint}`").into())
+            match constraint.split_whitespace().next().unwrap_or("") {
+                "HasField" | "Record.HasField" => {
+                    Term::konst(Const::RowField(StorageFieldMode::Plain))
+                }
+                "HasMutableField" | "Record.HasMutableField" => {
+                    Term::konst(Const::RowField(StorageFieldMode::Mutable))
+                }
+                "HasAtomicField" | "Record.HasAtomicField" => {
+                    Term::konst(Const::RowField(StorageFieldMode::Atomic))
+                }
+                _ => Term::Stuck(format!("the row primitive `{constraint}`").into()),
+            }
         }
         // the record of `CallSite`'s two values, in label order
         Dict::Site { place, definition } => Term::Record(

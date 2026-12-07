@@ -236,4 +236,24 @@ let tests = [
       }
       Test.check (Test.equal 130 result)
     }),
+  Test.effect_test
+    "stdlib Option, Result, and List combinators preserve linear ownership"
+    (task {
+      let from_opt =
+        Some (Ticket 4)
+        |> Option.map (fun t -> Ticket (close_ticket t + 1))
+        |> Option.to_result "missing"
+        |> Result.flip
+        |> Result.map_err (fun t -> Ticket (close_ticket t * 2))
+        |> Result.flip
+        |> Result.map close_ticket
+        |> Result.with_default 0
+      let merged = close_ticket (Result.merge (Ok (Ticket 7) : Result Ticket Ticket))
+      let tickets = List.initialize 3 (fun i -> Ticket (i + 1))
+      let doubled = List.map_effect (fun t -> Ticket (close_ticket t * 10)) tickets
+      let total = List.fold_effect (fun acc t -> acc + close_ticket t) 0 doubled
+      let singleton_sum =
+        List.fold_effect (fun acc t -> acc + close_ticket t) 0 (List.singleton (Ticket 5))
+      Test.check (Test.equal (10, 7, 60, 5) (from_opt, merged, total, singleton_sum))
+    }),
 ]

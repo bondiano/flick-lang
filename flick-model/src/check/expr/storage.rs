@@ -137,17 +137,20 @@ impl Checker<'_> {
         match (op, args) {
             (Storage::Block(s), [Term::Lam(_, body)]) => self.mut_block(s, body, None),
             (Storage::Parameter(s), [Term::Lam(_, body)]) => {
-                let Some(Stage::Runtime(row, _)) = &self.stage_bound else {
-                    return error("Storage", "a local-state parameter requires a local arrow");
-                };
-                let Some([region]) = row.elems.get(&state()).map(AsRef::as_ref) else {
-                    return error("Storage", "the declared arrow has no local region");
-                };
-                self.tyvars.push((s.clone(), Inst::Type(region.clone())));
-                let result = self.infer(body);
-                self.tyvars.pop();
-                result
+                if let Some(Stage::Runtime(row, _)) = &self.stage_bound
+                    && let Some([region]) = row.elems.get(&state()).map(AsRef::as_ref)
+                {
+                    self.tyvars.push((s.clone(), Inst::Type(region.clone())));
+                    let result = self.infer(body);
+                    self.tyvars.pop();
+                    return result;
+                }
+                if self.storage_region(s).is_ok() {
+                    return self.infer(body);
+                }
+                error("Storage", "a local-state parameter requires a local arrow")
             }
+            (Storage::Borrow(name), [cell, callback]) => self.borrow_block(name, cell, callback),
             (Storage::Alloc(owner, modes), [value]) => {
                 let owner = self.storage_owner(owner)?;
                 let initial = self.infer(value)?;

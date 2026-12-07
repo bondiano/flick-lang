@@ -38,7 +38,9 @@ module Option exposing (
 import List.Core
 
 /// `Some (f x)` for `Some x`.
-map : (a^v -> b)^c -> (Option a)^d -> (Option b)^c
+map :
+  forall (v : CaptureRow) (c : CaptureRow) (d : CaptureRow) (linear a) (linear b).
+  (a^v -> b)^c -> (Option a)^d -> (Option b)^c
 let map f value =
   match value with
   | None -> None
@@ -46,46 +48,46 @@ let map f value =
 
 @lang option_bind
 /// `f x` for `Some x`.
-bind : (a -> Option b)^c -> Option a -> Option b
+bind : forall (c : CaptureRow) (linear a) (linear b). (a -> Option b)^c -> Option a -> Option b
 let bind f value =
   match value with
   | None -> None
   | Some x -> f x
 
 /// The value of `Some`, `fallback` for `None`.
-with_default : a -> Option a -> a
+with_default : forall (affine a). a -> Option a -> a
 let with_default fallback value =
   match value with
   | None -> fallback
   | Some x -> x
 
 /// Whether the option is `Some`.
-is_some : Option a -> Bool
+is_some : forall (affine a). Option a -> Bool
 let is_some value =
   match value with
   | None -> false
   | Some _ -> true
 
 /// Whether the option is `None`.
-is_none : Option a -> Bool
+is_none : forall (affine a). Option a -> Bool
 let is_none value = not (is_some value)
 
 /// `value` when it is `Some`, otherwise `fallback`: `value |> Option.or_else fallback`.
-or_else : Option a -> Option a -> Option a
+or_else : forall (affine a). Option a -> Option a -> Option a
 let or_else fallback value =
   match value with
   | None -> fallback
-  | Some _ -> value
+  | Some x -> Some x
 
 /// `Ok x` for `Some x`, `Err failure` for `None`.
-to_result : e -> Option a -> Result e a
+to_result : forall (affine e) (linear a). e -> Option a -> Result e a
 let to_result failure value =
   match value with
   | None -> Err failure
   | Some x -> Ok x
 
 /// `[x]` for `Some x`, `[]` for `None`.
-to_list : Option a -> List a
+to_list : forall (linear a). Option a -> List a
 let to_list value =
   match value with
   | None -> []
@@ -155,7 +157,7 @@ first_some_of : List (Option a) -> Option a
 let first_some_of options = flatten (List.Core.find is_some options)
 
 /// `Some (Some x)` as `Some x`.
-flatten : Option (Option a) -> Option a
+flatten : forall (linear a). Option (Option a) -> Option a
 let flatten value = bind (fun inner -> inner) value
 
 /// `lift2 f` applies `f` to the values of two options when both are `Some`:
@@ -168,28 +170,32 @@ lift_predicate : (a -> Bool) -> a -> Option a
 let lift_predicate p x = if p x then Some x else None
 
 /// `onNone ()` for `None`, `onSome x` for `Some x`.
-match_ : { onNone : Unit -> b; onSome : a -> b } -> Option a -> b
+match_ : forall (linear a) (linear b). { onNone : Unit -> b; onSome : a -> b } -> Option a -> b
 let match_ cases value =
   match value with
   | None -> cases.onNone ()
   | Some x -> cases.onSome x
 
 /// `Some (Err x)` for `Some x`, otherwise `that ()` with its value as `Ok`.
-or_else_result : (Unit -> Option b)^c -> Option a -> Option (Result a b)
+or_else_result :
+  forall (c : CaptureRow) (linear a) (linear b).
+  (Unit -> Option b)^c -> Option a -> Option (Result a b)
 let or_else_result that value =
   match value with
   | None -> map Ok (that ())
   | Some x -> Some (Err x)
 
 /// The option itself when `Some`, `Some (fallback ())` otherwise.
-or_else_some : (Unit -> a)^c -> Option a -> Option a
+or_else_some : forall (c : CaptureRow) (linear a). (Unit -> a)^c -> Option a -> Option a
 let or_else_some fallback value =
   match value with
   | None -> Some (fallback ())
-  | Some _ -> value
+  | Some x -> Some x
 
 /// The `Ok` and the `Err` of `f` of the value, each as an option.
-partition_map : (a -> Result b d)^c -> Option a -> (Option d, Option b)
+partition_map :
+  forall (c : CaptureRow) (linear a) (linear b) (linear d).
+  (a -> Result b d)^c -> Option a -> (Option d, Option b)
 let partition_map f value =
   match value with
   | None -> (None, None)

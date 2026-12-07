@@ -365,8 +365,14 @@ fn has_expected_adapter(a: &Adapter, foreign_arity: usize, prim: NativePrimitive
     } else {
         matches!(a.result_shape, Shape::Data)
     };
+    let retention_ok = match prim {
+        NativePrimitive::ListLength => {
+            matches!(a.retention, None | Some(flick_ir::Retention::Call))
+        }
+        _ => a.retention.is_none(),
+    };
     a.words.is_empty()
-        && a.retention.is_none()
+        && retention_ok
         && a.optional.is_empty()
         && a.owned.is_empty()
         && !a.result.nullable

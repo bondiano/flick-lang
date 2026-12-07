@@ -10,10 +10,11 @@ impl Checker<'_> {
     /// Whether `t` is a function, polymorphic callable or task whose qualifier
     /// tracks what using it needs live.
     pub(in crate::check) fn is_callable(&self, t: &Type) -> bool {
-        matches!(
-            self.resolve(t),
-            Type::Fun(..) | Type::Forall(_) | Type::Eff(..)
-        )
+        match self.resolve(t) {
+            Type::Fun(..) | Type::Forall(_) | Type::Eff(..) => true,
+            Type::App(h, inner) if *h == Type::con("Prelude", "Once") => self.is_callable(&inner),
+            _ => false,
+        }
     }
 
     /// Wraps `inner` with the outer qualifiers of `outer`, unioning hidden

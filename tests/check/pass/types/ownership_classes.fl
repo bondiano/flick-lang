@@ -140,3 +140,15 @@ let pack_owned_as_linear = pack Prelude as OwnedAsLinearCap
 
 pack_once_exact : Module OnceCap
 let pack_once_exact = pack Prelude as OnceCap
+
+// GADT constructors with nested index variables keep default Dup/Discard on
+// refined components (`a`, `b` inside `Ty (a -> b)`).
+type TyRep a =
+  | TInt : TyRep Int
+  | TFun (TyRep a) (TyRep b) : TyRep (a -> b)
+
+describe_ty : forall a. TyRep a -> String
+let rec describe_ty ty =
+  match ty with
+  | TInt -> "Int"
+  | TFun p r -> describe_ty p ++ " -> " ++ describe_ty r
