@@ -5,7 +5,7 @@ use crate::types::lang::Lang;
 use crate::types::{
     Checker, Elem, Elided,
     kinds::Kind,
-    ty::{Norm, Type},
+    ty::{Index, Norm, Type},
 };
 
 impl Checker<'_> {
@@ -140,8 +140,46 @@ impl Checker<'_> {
                     }
                 }
             }
+            Type::Index(index) => self.index_captures(index, out, bounded, path),
             _ => {}
         }
+    }
+
+    /// Captures reachable through a type-level index or waiting call, skipping
+    /// service rows and pure non-holding index kinds.
+    fn index_captures(
+        &self,
+        index: &Index,
+        out: &mut Norm,
+        bounded: bool,
+        path: &mut Vec<AliasKey>,
+    ) {
+        index.for_each_type(&mut |arg| match &*self.store.head(arg) {
+            row @ (Type::Row(_) | Type::Union(..)) => {
+                let norm = self.store.normalize(row);
+                let is_services = norm
+                    .entries
+                    .iter()
+                    .any(|(label, _)| matches!(label, Elem::Service(_)))
+                    || norm
+                        .tails
+                        .iter()
+                        .any(|tail| self.atom_kind(tail, &[]) == Some(Kind::ServiceRow));
+                if is_services {
+                    return;
+                }
+                if self.of_errors(&norm) {
+                    self.error_row_captures(row, out, bounded, path);
+                } else {
+                    self.capture_row_filtered(row, out, bounded, path);
+                }
+            }
+            other
+                if self
+                    .atom_kind(other, &[])
+                    .is_some_and(|kind| !self.kind_can_hold_capture(&kind)) => {}
+            _ => self.collect_bounded_captures(arg, out, bounded, path),
+        });
     }
 
     /// What the application `t` holds, of a head and the arguments of a kind
@@ -161,8 +199,8 @@ impl Checker<'_> {
             return;
         }
         // `f a` holds what `f` stands for, as `Holder h a` holds `h`
-        if with_head && !bounded {
-            self.collect_bounded_captures(head, out, false, path);
+        if with_head {
+            self.collect_bounded_captures(head, out, bounded, path);
         }
         let kinds = match head {
             Type::Con { module, name } => self

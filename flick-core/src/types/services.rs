@@ -188,7 +188,8 @@ impl Checker<'_> {
         scheme: &Type,
         span: source::Span,
     ) -> Type {
-        let (vars, constraints, body) = match scheme {
+        let scheme = self.live_scheme(scheme);
+        let (vars, constraints, body) = match &scheme {
             Type::Forall {
                 vars,
                 constraints,

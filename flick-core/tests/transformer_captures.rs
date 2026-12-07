@@ -11,6 +11,8 @@ use flick_core::iface::{self, Interface};
 use flick_core::source::SourceMap;
 use flick_core::{resolve, syntax, types};
 
+#[path = "transformer_captures/hkt_computed.rs"]
+mod hkt_computed;
 #[path = "transformer_captures/mtl.rs"]
 mod mtl;
 

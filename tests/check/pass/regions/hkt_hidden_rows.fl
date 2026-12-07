@@ -1,0 +1,81 @@
+// Higher-kinded class substitution and waiting `type let` heads preserve
+// explicit capture qualifiers (`(f a)^c`, `(Choose b a)^c`) and keep hidden
+// storage live inside their `scope`.
+module App.HktHiddenRowsPass exposing (..)
+
+type File (s : Region)
+
+service Fs =
+  open : forall s. Unit ->{Scope s} File s
+  read : forall s. File s ->{} String
+
+type Thunk a = Thunk (Unit ->{Fs} a)
+
+type Identity a = Identity a
+
+kind Truth = Yes | No
+
+type Verdict (b : Truth) = Verdict
+
+type Choose : Truth -> Type -> Type
+type let Choose b a = if b then Thunk a else Identity a
+
+type Hold : Truth -> Type -> Type
+type let Hold b x = if b then x else Int
+
+type Wrap (b : Truth) a = Wrap (Choose b a)
+
+yes : Verdict Yes
+let yes = Verdict
+
+id_choose : Verdict b -> (Choose b a)^c -> (Choose b a)^c
+let id_choose _ x = x
+
+id_hold : Verdict b -> Hold b (File s) -> Hold b (File s)
+let id_hold _ x = x
+
+drop_hold_int : Verdict b -> Hold b Int -> (Hold b Int)^{}
+let drop_hold_int _ x = x
+
+run_thunk : (Thunk a)^c ->{Fs} a
+let run_thunk (Thunk g) = g ()
+
+run_wrap : (Wrap Yes a)^c ->{Fs} a
+let run_wrap (Wrap (Thunk g)) = g ()
+
+class RunnerQ (f : Type -> Type) =
+  run_q : (f a)^c ->{Fs} a
+
+instance RunnerQ Thunk =
+  let run_q (Thunk g) = g ()
+
+class RunPick (b : Truth) =
+  run_pick : Verdict b -> (Choose b a)^c ->{Fs} a
+
+instance RunPick Yes =
+  let run_pick _ (Thunk g) = g ()
+
+inside_choose : Unit ->{Fs} String
+let inside_choose () = scope {
+  let f = Fs.open ()
+  let t = id_choose yes (Thunk (fun () -> Fs.read f))
+  run_thunk t
+}
+
+inside_wrap : Unit ->{Fs} String
+let inside_wrap () = scope {
+  let f = Fs.open ()
+  run_wrap (Wrap (Thunk (fun () -> Fs.read f)))
+}
+
+inside_runner_q : Unit ->{Fs} String
+let inside_runner_q () = scope {
+  let f = Fs.open ()
+  run_q (Thunk (fun () -> Fs.read f))
+}
+
+inside_run_pick : Unit ->{Fs} String
+let inside_run_pick () = scope {
+  let f = Fs.open ()
+  run_pick yes (Thunk (fun () -> Fs.read f))
+}

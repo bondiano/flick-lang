@@ -128,6 +128,7 @@ impl Checker<'_> {
                 _,
             ) if !self.is_callable(&ty)
                 && !self.stores_hidden(&ty)
+                && !self.has_computed_head(&ty)
                 && self.within(&captures, &allowed) =>
             {
                 self.capture_identity(&ty)
@@ -142,6 +143,7 @@ impl Checker<'_> {
                 },
             ) if !self.is_callable(&ty)
                 && !self.stores_hidden(&ty)
+                && !self.has_computed_head(&ty)
                 && matches!(self.qualified_head(actual), Type::Bounded { .. })
                 && self.inferred_bound_capture(&allowed, &captures) =>
             {
@@ -175,10 +177,12 @@ impl Checker<'_> {
         if self.scalar(t) {
             return true;
         }
+        let head = self.borrowed_whnf(t);
         if matches!(
-            *self.borrowed_whnf(t),
+            head.spine().0,
             Type::Var(_) | Type::Meta(_) | Type::Skolem(_)
-        ) {
+        ) || self.has_computed_head(&head)
+        {
             return false;
         }
         let captures = self.captures_of(t);

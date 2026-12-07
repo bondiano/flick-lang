@@ -12,7 +12,7 @@ use crate::types::Checker;
 use crate::types::env::{Form, TypeDef};
 use crate::types::kinds::Kind;
 use crate::types::lang::Lang;
-use crate::types::ty::{Binder, Elided, Norm, Type};
+use crate::types::ty::{Binder, Elided, Index, Norm, Type};
 
 impl Checker<'_> {
     /// Whether `t` is data with hidden storage as Lean and the model read
@@ -20,11 +20,18 @@ impl Checker<'_> {
     /// through the fields of the data it holds, or an opaque type exported
     /// with one. A foreign nominal type hides what G4 bounds, not a row.
     pub fn stores_hidden(&self, t: &Type) -> bool {
-        self.data_hides(t, &mut Vec::new())
+        self.data_hides(t, &mut Vec::new(), false)
+    }
+
+    /// Whether an opaque ADT exported without constructors may hold hidden
+    /// captures under some instantiation, including through a waiting type-level
+    /// computation or higher-kinded parameter in a constructor field.
+    pub(in crate::types) fn opaque_stores_hidden(&self, t: &Type) -> bool {
+        self.data_hides(t, &mut Vec::new(), true)
     }
 
     /// Whether `t`, data, has hidden storage.
-    fn data_hides(&self, t: &Type, seen: &mut Vec<(String, String)>) -> bool {
+    fn data_hides(&self, t: &Type, seen: &mut Vec<(String, String)>, opaque: bool) -> bool {
         let t = self.whnf(t);
         let (head, args) = t.spine();
         let Type::Con { module, name } = head else {
@@ -38,7 +45,7 @@ impl Checker<'_> {
             Some(Form::Adt { constructors, .. }) => {
                 seen.push((module.clone(), name.clone()));
                 let fields = self.constructor_fields_at(module, constructors, &args);
-                fields.iter().any(|f| self.field_hides(f, seen))
+                fields.iter().any(|f| self.field_hides(f, seen, opaque))
             }
             _ => false,
         }
@@ -46,36 +53,58 @@ impl Checker<'_> {
 
     /// Whether a field of type `t` is a function or a computation, or holds
     /// one in the data it is.
-    fn field_hides(&self, t: &Type, seen: &mut Vec<(String, String)>) -> bool {
+    fn field_hides(&self, t: &Type, seen: &mut Vec<(String, String)>, opaque: bool) -> bool {
         let unfold = self.enter_alias(t, seen);
         if matches!(unfold, Unfold::Again) {
             // The recursive field contributes only what its arguments hide.
             let (_, args) = self.store.spine(t);
-            return args.iter().any(|arg| self.field_hides(arg, seen));
+            return args.iter().any(|arg| self.field_hides(arg, seen, opaque));
         }
-        let hidden = self.field_hides_unfolded(t, seen);
+        let hidden = self.field_hides_unfolded(t, seen, opaque);
         leave_alias(seen, unfold);
         hidden
     }
 
-    fn field_hides_unfolded(&self, t: &Type, seen: &mut Vec<(String, String)>) -> bool {
+    fn field_hides_unfolded(
+        &self,
+        t: &Type,
+        seen: &mut Vec<(String, String)>,
+        opaque: bool,
+    ) -> bool {
         let t = self.borrowed_head(t);
         match t.as_ref() {
             Type::Fun { .. } => true,
-            Type::Captured { ty, .. } | Type::Bounded { ty, .. } => self.field_hides(ty, seen),
-            Type::Tuple(items) => items.iter().any(|t| self.field_hides(t, seen)),
-            Type::Record(row) => row.entries.iter().any(|(_, t)| self.field_hides(t, seen)),
-            Type::Forall { body, .. } => self.field_hides(body, seen),
+            Type::Captured { ty, .. } | Type::Bounded { ty, .. } => {
+                self.field_hides(ty, seen, opaque)
+            }
+            Type::Tuple(items) => items.iter().any(|t| self.field_hides(t, seen, opaque)),
+            Type::Record(row) => row
+                .entries
+                .iter()
+                .any(|(_, t)| self.field_hides(t, seen, opaque)),
+            Type::Forall { body, .. } => self.field_hides(body, seen, opaque),
             Type::Con { .. } | Type::App { .. } => {
                 let (head, args) = t.spine();
                 if head.is_lang(Lang::Eff) && args.len() == 3 {
                     true
                 } else if head.is_lang(Lang::List) {
-                    args.iter().any(|a| self.field_hides(a, seen))
+                    args.iter().any(|a| self.field_hides(a, seen, opaque))
+                } else if opaque && !matches!(head, Type::Con { .. }) {
+                    true
                 } else {
-                    self.data_hides(&t, seen)
+                    self.data_hides(&t, seen, opaque)
                 }
             }
+            Type::Index(index) if opaque => match &**index {
+                Index::Apply { .. } => true,
+                Index::List(items) => items
+                    .iter()
+                    .any(|item| self.field_hides(item, seen, opaque)),
+                Index::Cons(head, tail) => {
+                    self.field_hides(head, seen, opaque) || self.field_hides(tail, seen, opaque)
+                }
+                Index::Int(_) | Index::Char(_) | Index::Succ(_) => false,
+            },
             _ => false,
         }
     }
