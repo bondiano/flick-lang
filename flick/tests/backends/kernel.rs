@@ -181,7 +181,7 @@ let tests = [
     // the host's locale, which no kernel has
     assert!(message.contains("Kernel.Beyond > locale"), "{message}");
     assert!(
-        message.contains("flick:String toLocaleUpperCase"),
+        message.contains("flick:String flickToLocaleUpperCase"),
         "{message}"
     );
     assert!(!message.contains("length"), "{message}");
