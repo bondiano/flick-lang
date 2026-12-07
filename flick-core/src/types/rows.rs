@@ -67,6 +67,15 @@ impl Checker<'_> {
             };
             match order {
                 Ordering::Equal => {
+                    let (left_mode, _) = super::local_storage::slot_parts(&left.entries[i].1);
+                    let (right_mode, _) = super::local_storage::slot_parts(&right.entries[j].1);
+                    if left_mode != right_mode {
+                        return Err(Mismatch::FieldMode {
+                            label: left.entries[i].0.to_string(),
+                            actual: left_mode,
+                            expected: right_mode,
+                        });
+                    }
                     self.unify(&left.entries[i].1, &right.entries[j].1)?;
                     i += 1;
                     j += 1;

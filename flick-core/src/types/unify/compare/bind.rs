@@ -1,5 +1,6 @@
 // Bind production inference roots through their complete lexical occurrence.
 
+use crate::types::local_storage::is_storage_slot;
 use crate::types::type_let::{row_call, waits};
 
 impl Checker<'_> {
@@ -60,6 +61,9 @@ impl Checker<'_> {
         // a number, or a type that holds the variable, may still be what a
         // waiting call reduces to: decide it once the call reduces
         let head = self.whnf(&t);
+        if is_storage_slot(&head) {
+            return Err(Mismatch::Types(variable, t));
+        }
         if waits(&head)
             && !row_call(&head)
             && (self.store.is_numeric(m) || t.contains(&mut |x| x == &variable))

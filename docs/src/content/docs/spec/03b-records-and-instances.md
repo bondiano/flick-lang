@@ -1,13 +1,13 @@
 ---
 title: "Records and instances"
-source_hash: 957c7d9f8875792d
+source_hash: 99ee940a4b4ca5f2
 ---
 
 ## Record structurality
 
 Records are **exact closed structural records with field-row polymorphism**. `type alias User = { ... }` is a transparent alias of a shape; nominality comes from a nominal declaration (an ADT, an `unboxed type`, a `refined type`). ADTs are nominal. There is no implicit width subtyping: extra fields are accepted only through an explicitly open row tail or are removed by an explicit projection. Width subtyping would keep hidden fields at runtime and complicate equality and exact schemas.
 
-A field row has kind `FieldRow`, equivalent to `Row Type`; it is not a row of services or errors. Labels are unique; their order is not part of the type. The module `Record` provides the built-in `HasField`, `Lacks`, `Project`, `Remove`, `UnionDisjoint`, `Overlay`, `Map` over a constructor of kind `Type -> Type`, and `Labels`, the canonical enumeration of labels ([row primitives](../../reference/classes/#row-primitives)). User instances for these primitives are forbidden (`FLICK-C012`). `UnionDisjoint` rejects a repeated label; the union of service/error rows, by contrast, normalizes a repetition of one nominal element.
+A field row has kind `FieldRow`, equivalent to `Row Type`; it is not a row of services or errors. Labels are unique; their order is not part of the type. The module `Record` provides the built-in `HasField`, `HasMutableField`, `HasAtomicField`, `Lacks`, `Project`, `Remove`, `UnionDisjoint`, `Overlay`, `Map` over a constructor of kind `Type -> Type`, and `Labels`, the canonical enumeration of labels ([row primitives](../../reference/classes/#row-primitives)). User instances for these primitives are forbidden (`FLICK-C012`). `UnionDisjoint` rejects a repeated label; the union of service/error rows, by contrast, normalizes a repetition of one nominal element. Field storage modes (`mut`, `atomic`) and storage qualifiers (`Local s T`, `Owned T`) are preserved through aliases, row normalization, unification, and ascription.
 
 ```flick
 name :
@@ -43,7 +43,7 @@ A backend may copy, inline, or share the storage of such a value whenever every 
 
 ### Records, instances and FFI
 
-Two transparent aliases of one shape are one type and do not get different global `Eq` or `Hash`. For a closed record, the canonical structural instance applies when each field has instances. An open row requires constraints on the whole tail. Compiler-owned structural instances cannot be overridden for an individual alias.
+Two transparent aliases of one shape are one type and do not get different global `Eq` or `Hash`. For a closed immutable record, the canonical structural instance applies when each field has instances. Records with `mut` or `atomic` fields and storage handles (`Local s T`, `Owned T`) do not receive structural `Eq`, `Ord`, `Hash`, `Show`, or structural `==`. An open row requires constraints on the whole tail. Compiler-owned structural instances cannot be overridden for an individual alias.
 
 For different domain semantics, a nominal wrapper is introduced. An alternative comparison without a new type is an explicit `EqHash` witness, which a `HashSet` or `HashMap` keeps as part of its type ([hash collections](../../reference/stdlib/#hash-collections)).
 

@@ -340,6 +340,19 @@ impl IrType {
                             crate::sort_by_utf16(&mut out_fields, |(l, _)| l.as_str());
                             out_tail.clone_from(next_tail);
                         }
+                        IrType::Named { module, name, args }
+                            if module == "$storage"
+                                && name == "Confined"
+                                && let [inner] = args.as_slice()
+                                && let IrType::Record {
+                                    fields: extra,
+                                    tail: next_tail,
+                                } = &**inner =>
+                        {
+                            out_fields.extend(extra.iter().cloned());
+                            crate::sort_by_utf16(&mut out_fields, |(l, _)| l.as_str());
+                            out_tail.clone_from(next_tail);
+                        }
                         IrType::Var(v) => out_tail = Some(v.clone()),
                         _ => {}
                     }

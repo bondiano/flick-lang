@@ -103,15 +103,22 @@ pub enum Prim {
     Atom,
 }
 
-/// Saturated internal operations on a private record cell. A missing owner
-/// selects confined storage, whose operations require an ordinary runtime stage.
+/// Ownership of a private storage record cell.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StorageOwner {
+    Local(Name),
+    Confined,
+    Exclusive,
+}
+
+/// Saturated internal operations on a private record cell.
 #[derive(Clone, Debug)]
 pub enum Storage {
     Block(Name),
     Parameter(Name),
-    Alloc(Option<Name>, Rc<[(Name, StorageFieldMode)]>),
-    Load(Option<Name>, Name),
-    Store(Option<Name>, Name),
+    Alloc(StorageOwner, Rc<[(Name, StorageFieldMode)]>),
+    Load(StorageOwner, Name),
+    Store(StorageOwner, Name),
 }
 
 /// `c`: a constant of Γ₀ (§1.5).

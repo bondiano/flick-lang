@@ -114,13 +114,30 @@ impl Checker<'_> {
         if head.is_lang(Lang::Float) || head.is_lang(Lang::Float32) || head.is_lang(Lang::Unit) {
             return;
         }
-        if !matches!(head, Type::Error | Type::Meta(_))
+        let eq_dict = if !matches!(head, Type::Error | Type::Meta(_))
             && lang::table().find(Lang::Eq).is_some()
-            && let Some(dict) = self.solve_eq_instance(&ty, &eq.givens, &eq.local)
-            && self.needs_eq_dispatch(&dict)
         {
-            self.record_eq_dict(eq.span, dict);
-            self.typing.generic_eq.insert(key);
+            self.solve_eq_instance(&ty, &eq.givens, &eq.local)
+        } else {
+            None
+        };
+        if let Some(dict) = eq_dict {
+            if self.needs_eq_dispatch(&dict) {
+                self.record_eq_dict(eq.span, dict);
+                self.typing.generic_eq.insert(key);
+                return;
+            }
+        } else if !matches!(head, Type::Error | Type::Meta(_)) && self.contains_mutable_storage(&ty)
+        {
+            let shown = self.show(&ty);
+            self.error(
+                codes::T003,
+                eq.span,
+                format!(
+                    "`{}` cannot compare mutable or atomic storage `{shown}` structurally",
+                    eq.op
+                ),
+            );
             return;
         }
         if let Some(identity) = self.identity(&ty) {

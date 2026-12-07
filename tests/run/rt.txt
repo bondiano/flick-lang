@@ -104,6 +104,7 @@ codegen/local_functions
 codegen/local_generic
 codegen/local_state_counter
 codegen/local_storage_order
+codegen/storage_modes_and_writes
 codegen/match_graph
 codegen/numbers
 codegen/numeric_classes

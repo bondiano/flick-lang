@@ -2,7 +2,7 @@
 //! before the body, even though ordinary model applications are strict.
 
 use super::{Tr, stuck};
-use crate::syntax::{Const, Name, Storage, Term};
+use crate::syntax::{Const, Name, Storage, StorageOwner as ModelOwner, Term};
 use flick_ir::{IrType, StorageExpr, StorageFieldMode, StorageOp, StorageOwner};
 
 pub(in crate::translate) fn under_block(region: &str, body: Term) -> Term {
@@ -15,9 +15,10 @@ pub(in crate::translate) fn under_block(region: &str, body: Term) -> Term {
 impl Tr<'_> {
     pub(super) fn storage(&mut self, expr: &StorageExpr, ty: Option<&IrType>) -> Term {
         let owner = |o: &StorageOwner| match o {
-            StorageOwner::Local(s) => Some(Some(Name::from(s.as_str()))),
-            StorageOwner::Confined => Some(None),
-            _ => None,
+            StorageOwner::Local(s) => Some(ModelOwner::Local(Name::from(s.as_str()))),
+            StorageOwner::Confined => Some(ModelOwner::Confined),
+            StorageOwner::Exclusive => Some(ModelOwner::Exclusive),
+            StorageOwner::Shared => None,
         };
         let apply = |s, arg| Term::app(Term::konst(Const::Storage(s)), arg);
         let (op, args) = (&expr.op, expr.operands.as_slice());

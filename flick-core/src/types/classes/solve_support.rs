@@ -6,6 +6,7 @@ use super::solve::{Givens, Outcome};
 use super::{Dict, split, vars};
 use crate::types::Checker;
 use crate::types::env::Instance;
+use crate::types::local_storage::{is_storage_slot, mode_name, slot_parts};
 use crate::types::ty::Type;
 
 impl Checker<'_> {
@@ -162,18 +163,31 @@ impl Checker<'_> {
     ) -> Outcome {
         let (head, args) = c.spine();
         let class = head.clone();
+        let class_name = split(c).map_or_default(|((_, n), _)| n.to_owned());
         let items: Vec<Type> = match args.first() {
             Some(Type::Tuple(items)) => items.clone(),
-            Some(Type::Record(row)) => match row.tail.as_deref() {
-                None => row.entries.iter().map(|(_, t)| t.clone()).collect(),
-                Some(Type::Meta(_)) => return Outcome::Stuck,
-                Some(_) => {
+            Some(Type::Record(row)) => {
+                if let Some((label, slot)) = row.entries.iter().find(|(_, t)| is_storage_slot(t)) {
+                    let (mode, _) = slot_parts(slot);
                     return Outcome::Missing(
                         c.clone(),
-                        Some("the record is open, so its other fields are not known; require the constraint for the whole record".to_owned()),
+                        Some(format!(
+                            "field `{label}` is {}; mutable and atomic records do not have structural `{class_name}`",
+                            mode_name(mode)
+                        )),
                     );
                 }
-            },
+                match row.tail.as_deref() {
+                    None => row.entries.iter().map(|(_, t)| t.clone()).collect(),
+                    Some(Type::Meta(_)) => return Outcome::Stuck,
+                    Some(_) => {
+                        return Outcome::Missing(
+                            c.clone(),
+                            Some("the record is open, so its other fields are not known; require the constraint for the whole record".to_owned()),
+                        );
+                    }
+                }
+            }
             _ => return Outcome::Missing(c.clone(), None),
         };
         let mut fields = Vec::new();
@@ -189,7 +203,9 @@ impl Checker<'_> {
         if stuck {
             return Outcome::Stuck;
         }
-        let class = split(c).map_or_default(|((_, n), _)| n.to_owned());
-        Outcome::Solved(Dict::Structural { class, fields })
+        Outcome::Solved(Dict::Structural {
+            class: class_name,
+            fields,
+        })
     }
 }

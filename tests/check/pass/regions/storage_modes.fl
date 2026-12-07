@@ -1,0 +1,68 @@
+// #1272: Storage qualifiers (Local, Owned, confined) and record field mode
+// retention across aliases, row normalization, unification, and ascription.
+module App.StorageModes exposing (..)
+
+type alias Counter = { mut value : Int }
+type alias CounterAlias = Counter
+type alias OpenCounter r = { mut value : Int | r }
+type alias NamedCounter = { name : String; mut value : Int }
+type alias PlainPoint = { x : Int; y : Int }
+
+make_local : Int ->{mut s} Local s Counter
+let make_local n = { value = n }
+
+make_confined : Int ->{} Counter
+let make_confined n = { value = n }
+
+make_owned : Int ->{} Owned Counter
+let make_owned n = { value = n }
+
+make_named : String -> Int ->{} NamedCounter
+let make_named name n = { name = name; value = n }
+
+// Explicit and inferred allocation qualifiers agree.
+inferred_local : Unit -> Int
+let inferred_local () = mut {
+  let c = make_local 10
+  c.value = c.value + 5
+  c.value
+}
+
+explicit_owned : Unit ->{} Int
+let explicit_owned () =
+  let c : Owned Counter = { value = 20 }
+  c.value = c.value + 1
+  c.value
+
+set_val : CounterAlias -> Int ->{} Unit
+let set_val c n = c.value = n
+
+// Aliasing an ordinary confined mutable record observes writes on one owner.
+aliased_confined : Unit ->{} Int
+let aliased_confined () =
+  let c = make_confined 1
+  let alias : CounterAlias = c
+  set_val alias 42
+  c.value
+
+// Open-row wrapper preserves the mutable mode across normalization & ascription.
+bump_open : OpenCounter r ->{} Int
+let bump_open box =
+  box.value = box.value + 1
+  box.value
+
+use_open : Unit ->{} Int
+let use_open () =
+  let c = make_named "hits" 4
+  bump_open c
+
+// Pure read of an immutable field on a mixed mutable record stays pure.
+read_name : NamedCounter -> String
+let read_name c = c.name
+
+// Ordinary immutable records retain structural Eq, Ord, Hash, Show, and ==.
+plain_eq : PlainPoint -> PlainPoint -> Bool
+let plain_eq a b = a == b && eq a b && hash a == hash b && compare a b == compare b a
+
+plain_show : PlainPoint -> String
+let plain_show p = show p

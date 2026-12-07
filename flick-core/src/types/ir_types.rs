@@ -309,7 +309,7 @@ impl<'a, 'c> IrTypeLower<'a, 'c> {
             let Some(label) = elem.name() else {
                 continue;
             };
-            fields.push((label.to_owned(), self.convert(fty, depth + 1)?));
+            fields.push((label.to_owned(), self.convert_slot(fty, depth + 1)?));
         }
         let mut tail = None;
         for t in norm.tails {
@@ -333,15 +333,10 @@ impl<'a, 'c> IrTypeLower<'a, 'c> {
         args: &[&Type],
         depth: u8,
     ) -> Option<TypeRef> {
-        if lang::is(Lang::LocalStorage, module, name) {
-            if let Some(shape) = self.checker.storage_shape(ty) {
-                return self.convert_storage(&shape, depth);
-            }
-            if let [region, payload] = args {
-                let r = self.interner.var(self.storage_region_name(region));
-                let payload = self.convert(payload, depth + 1)?;
-                return Some(self.interner.named("$storage", "Local", vec![r, payload]));
-            }
+        if let storage::StorageNamed::Converted(converted) =
+            self.convert_storage_named(ty, module, name, args, depth)
+        {
+            return converted;
         }
         if lang::is(Lang::Errors, module, name)
             && let [row] = args

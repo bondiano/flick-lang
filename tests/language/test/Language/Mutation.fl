@@ -5,6 +5,30 @@ module Language.Mutation exposing (tests)
 
 type error Missing = Missing String
 
+type alias Counter = { name : String; mut count : Int }
+type alias Mixed = { name : String; mut count : Int; atomic ticks : Int }
+
+new_local : String -> Int ->{mut s} Local s Counter
+let new_local name count = { name = name; count = count }
+
+bump_local : Local s Counter ->{mut s} Unit
+let bump_local c = c.count = c.count + 1
+
+new_owned : String -> Int ->{} Owned Counter
+let new_owned name count = { name = name; count = count }
+
+new_confined : String -> Int ->{} Counter
+let new_confined name count = { name = name; count = count }
+
+get_name : Record.HasField "name" r String => r -> String
+let get_name = Record.get (Record.label : Record.Label "name") _
+
+check_mutable_count : Record.HasMutableField "count" r Int => r -> String
+let check_mutable_count _ = "mut:Int"
+
+check_atomic_ticks : Record.HasAtomicField "ticks" r Int => (r -> Unit) -> String
+let check_atomic_ticks _ = "atomic:Int"
+
 clamp : Int -> Int -> Int -> Int
 let clamp low high n =
   let mut value = n
@@ -135,4 +159,37 @@ let tests = [
     total = total + 41
     Test.equal 42 total
   ),
+  Test.test "local mutable record inside mut block" (fun () ->
+    let total = mut {
+      let c = new_local "local" 40
+      let alias = c
+      bump_local alias
+      bump_local c
+      (c.name, c.count)
+    }
+    Test.equal ("local", 42) total
+  ),
+  Test.effect_test
+    "confined and owned mutable records with field relations"
+    (task {
+      let c = new_confined "alpha" 10
+      let alias = c
+      alias.count = 15
+      let owned = new_owned "beta" 5
+      owned.count = owned.count + 7
+      let atomic_ok = check_atomic_ticks (fun (_ : Mixed) -> ())
+      Test.check
+        (Test.equal
+          ("alpha", "alpha", 15, "beta", 12, "mut:Int", "mut:Int", "atomic:Int")
+          (
+            get_name c,
+            (.name) c,
+            c.count,
+            owned.name,
+            owned.count,
+            check_mutable_count c,
+            check_mutable_count owned,
+            atomic_ok,
+          ))
+    }),
 ]

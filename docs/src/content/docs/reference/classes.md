@@ -256,10 +256,12 @@ the budget; running out is never a success.
 
 ## Records and tuples
 
-Records and tuples have compiler-owned `Eq`, `Ord`, `Hash` and `Show` when
-each field has the instance; two transparent aliases of one form share them
-and cannot have their own. An open record needs the constraint on the whole
-record as an assumption.
+Immutable records and tuples have compiler-owned `Eq`, `Ord`, `Hash` and `Show`
+when each field has the instance; two transparent aliases of one form share
+them and cannot have their own. An open record needs the constraint on the
+whole record as an assumption. Records with `mut` or `atomic` fields, and
+storage handles (`Local s a`, `Owned a`), do not receive structural `Eq`,
+`Ord`, `Hash`, `Show`, or structural `==` because their slots can change.
 
 ## Row primitives
 
@@ -269,7 +271,9 @@ type level is a string: `"name"`, of kind `Symbol`.
 
 | Primitive | Holds when |
 | - | - |
-| `HasField l r a` | `r` has field `l` of type `a` (`l r -> a`) |
+| `HasField l r a` | `r` has immutable field `l` of type `a` (`l r -> a`) |
+| `HasMutableField l r a` | `r` has `mut` field `l` of type `a` (`l r -> a`) |
+| `HasAtomicField l r a` | `r` has `atomic` field `l` of type `a` (`l r -> a`) |
 | `Lacks l r` | `r` has no field `l` |
 | `Remove l r out` | `out` is `r` without field `l` (`l r -> out`) |
 | `Project r out` | every field of `out` is a field of `r` of the same type |
@@ -277,7 +281,27 @@ type level is a string: `"name"`, of kind `Symbol`.
 | `Overlay a b out` | `out` combines both records; right fields replace left fields, including types (`a b -> out`) |
 | `Map f r out` | `out` has the labels of `r`, each field type `t` becoming `f t` (`f r -> out`) |
 | `Labels r` | the labels of `r` are known |
-| `AllFields p r` | the class `p` has an instance for every field type in `r` |
+| `AllFields p r` | every field of `r` is immutable and has an instance of `p` |
+
+`HasField`, `HasMutableField` and `HasAtomicField` solve over closed rows, open
+rows, transparent aliases and storage handles (`Local s T`, `Owned T`), checking
+each field's own storage mode:
+
+```flick
+type alias Slots = { name : String; mut count : Int; atomic seq : Int }
+
+get_name : Record.HasField "name" r String => r -> String
+let get_name = Record.get (Record.label : Record.Label "name") _
+
+needs_mut : Record.HasMutableField "count" r Int => r -> Unit
+let needs_mut _ = ()
+
+needs_atomic : Record.HasAtomicField "seq" r Int => r -> Unit
+let needs_atomic _ = ()
+
+checked_modes : Slots -> (String, Unit, Unit)
+let checked_modes s = (get_name s, needs_mut s, needs_atomic s)
+```
 
 `Record.Field "x" T` is `{ x : T }`. Functions: `Record.label : Label l`
 (used as `(Record.label : Record.Label "x")`), `Record.get`, `Record.extend`

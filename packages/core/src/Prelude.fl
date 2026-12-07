@@ -56,6 +56,10 @@ type Ref a
 @lang local_storage
 /// Private storage allocated in region `s` of a `mut` block.
 type Local (s : Region) a
+
+@lang owned_storage
+/// Exclusively owned mutable storage.
+type Owned a
 @lang redacted
 type Redacted a
 @lang schema

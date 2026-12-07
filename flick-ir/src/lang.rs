@@ -247,6 +247,9 @@ lang_items! {
     EchoAt = "echo_at",
     AssertAt = "assert_at",
     ;
+    OwnedStorage = "owned_storage",
+    HasMutableField = "has_mutable_field",
+    HasAtomicField = "has_atomic_field",
     AllFields = "all_fields",
     // The result-producing type-level operations on structural records.
     RowTruth = "row_truth",

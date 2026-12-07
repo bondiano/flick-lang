@@ -34,7 +34,7 @@ impl Checker<'_> {
             if self.option_receiver(&value, step, label) {
                 return Type::Error;
             }
-            value = self.field_of(&value, label, self.span(step));
+            value = self.field_of(&value, label, self.span(step), step.kind == K::AccessorStep);
         }
         match steps.last() {
             Some(last) if optional && value != Type::Error => self.some_of(&value, self.span(last)),

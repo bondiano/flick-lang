@@ -20,6 +20,7 @@ use super::elem::Elem;
 use super::kinds::Kind;
 use super::ty::{Norm, Row, Type};
 use crate::numeric::Num;
+use crate::syntax::fields::FieldMode;
 
 #[derive(Debug, Clone)]
 enum MetaState {
@@ -91,6 +92,12 @@ pub enum Mismatch {
     Label {
         label: Elem,
         left: bool,
+    },
+    /// A record field's storage mode disagrees between actual and expected rows.
+    FieldMode {
+        label: String,
+        actual: FieldMode,
+        expected: FieldMode,
     },
     /// Binding the variable would make the type infinite.
     Occurs(Type),

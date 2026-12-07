@@ -8,8 +8,23 @@ use super::{
     Caps, Check, Checker, Name, Path, Row, Stage, Term, Type, Var, error, free_vars, prelude,
 };
 use crate::check::Inst;
-use crate::syntax::Storage;
+use crate::syntax::{Storage, StorageOwner};
 use flick_ir::StorageFieldMode;
+
+enum CheckedOwner {
+    Local(Box<Type>),
+    Confined,
+    Exclusive,
+}
+
+impl CheckedOwner {
+    fn local_region(&self) -> Option<&Type> {
+        match self {
+            Self::Local(region) => Some(region),
+            Self::Confined | Self::Exclusive => None,
+        }
+    }
+}
 
 fn state() -> Path {
     Path::new("$storage", "State")
@@ -68,9 +83,17 @@ impl Checker<'_> {
         error("Storage", format!("unbound storage region `{name}`"))
     }
 
-    fn storage_effect(&mut self, owner: Option<&Type>) -> Check<()> {
+    fn storage_owner(&self, owner: &StorageOwner) -> Check<CheckedOwner> {
+        match owner {
+            StorageOwner::Local(s) => Ok(CheckedOwner::Local(Box::new(self.storage_region(s)?))),
+            StorageOwner::Confined => Ok(CheckedOwner::Confined),
+            StorageOwner::Exclusive => Ok(CheckedOwner::Exclusive),
+        }
+    }
+
+    fn storage_effect(&mut self, owner: &CheckedOwner) -> Check<()> {
         let mut row = Row::none();
-        if let Some(region) = owner {
+        if let Some(region) = owner.local_region() {
             row.elems.insert(state(), Rc::from([region.clone()]));
         }
         self.perform(&Stage::Runtime(row, Row::none()))
@@ -126,7 +149,7 @@ impl Checker<'_> {
                 result
             }
             (Storage::Alloc(owner, modes), [value]) => {
-                let owner = owner.as_ref().map(|s| self.storage_region(s)).transpose()?;
+                let owner = self.storage_owner(owner)?;
                 let initial = self.infer(value)?;
                 let Type::Record(mut record) = self.resolve(&initial) else {
                     return error("Storage", "record initializer expected");
@@ -145,26 +168,33 @@ impl Checker<'_> {
                     };
                     *slot = Type::app(Type::con("$storage", wrapper), slot.clone());
                 }
-                self.storage_effect(owner.as_ref())?;
+                self.storage_effect(&owner)?;
                 let record = Type::Record(record);
                 Ok(match owner {
-                    Some(s) => Type::app(Type::app(prelude("Local"), s), record),
-                    None => record,
+                    CheckedOwner::Local(s) => Type::app(Type::app(prelude("Local"), *s), record),
+                    CheckedOwner::Confined => record,
+                    CheckedOwner::Exclusive => Type::app(prelude("Owned"), record),
                 })
             }
             (Storage::Load(owner, field), [handle])
             | (Storage::Store(owner, field), [handle, _]) => {
-                let owner = owner.as_ref().map(|s| self.storage_region(s)).transpose()?;
+                let owner = self.storage_owner(owner)?;
                 let receiver = self.infer(handle)?;
-                let row = if let Some(s) = &owner {
-                    let row = self.fresh();
-                    self.unify(
-                        &receiver,
-                        &Type::app(Type::app(prelude("Local"), s.clone()), row.clone()),
-                    )?;
-                    row
-                } else {
-                    receiver
+                let row = match &owner {
+                    CheckedOwner::Local(s) => {
+                        let row = self.fresh();
+                        self.unify(
+                            &receiver,
+                            &Type::app(Type::app(prelude("Local"), (**s).clone()), row.clone()),
+                        )?;
+                        row
+                    }
+                    CheckedOwner::Confined => receiver,
+                    CheckedOwner::Exclusive => {
+                        let row = self.fresh();
+                        self.unify(&receiver, &Type::app(prelude("Owned"), row.clone()))?;
+                        row
+                    }
                 };
                 let slot = self.field(&row, field)?;
                 let (mutable, ty) = match self.resolve(&slot) {
@@ -180,14 +210,14 @@ impl Checker<'_> {
                     if !mutable {
                         return error("Storage", "assignment to an immutable field");
                     }
-                    self.store_private_value(owner.as_ref(), value, &ty)?;
-                    self.storage_effect(owner.as_ref())?;
+                    self.store_private_value(owner.local_region(), value, &ty)?;
+                    self.storage_effect(&owner)?;
                     Ok(prelude("Unit"))
                 } else {
                     if mutable {
-                        self.storage_effect(owner.as_ref())?;
+                        self.storage_effect(&owner)?;
                     }
-                    if let Some(region) = owner
+                    if let CheckedOwner::Local(region) = owner
                         && self.can_hide_storage(&ty)
                     {
                         let held = self.reach(&region);

@@ -187,7 +187,7 @@ impl Printer<'_, '_> {
             }
             Type::Meta(_) => out.push('_'),
             Type::Error => out.push('?'),
-            Type::App { .. } => self.print_app(t, prec, out),
+            Type::App { .. } => self.print_slot_or_app(t, prec, out),
             Type::Fun {
                 param,
                 effects,
@@ -253,6 +253,21 @@ impl Printer<'_, '_> {
                 out.push_str(". ");
                 self.print(body, Prec::Top, out);
             }),
+        }
+    }
+
+    fn print_slot_or_app(&self, t: &Type, prec: Prec, out: &mut String) {
+        let (mode, inner) = super::local_storage::slot_parts(t);
+        match mode {
+            FieldMode::Plain => self.print_app(t, prec, out),
+            FieldMode::Mutable => {
+                out.push_str("mut ");
+                self.print(inner, Prec::Arg, out);
+            }
+            FieldMode::Atomic => {
+                out.push_str("atomic ");
+                self.print(inner, Prec::Arg, out);
+            }
         }
     }
 

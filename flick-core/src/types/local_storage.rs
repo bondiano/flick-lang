@@ -5,6 +5,7 @@
 //! interface publication preserve each field's mode and each arrow's region.
 
 use crate::diagnostics::codes;
+use crate::iface::{Entity, Namespace};
 use crate::source::Span;
 use crate::syntax::cst::Node;
 use crate::syntax::fields::FieldMode;
@@ -32,9 +33,37 @@ pub(super) struct Permissions {
     pub infer: bool,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum ShapeOwner {
+    Local(Type),
+    Confined,
+    Exclusive,
+}
+
 pub(super) struct StorageShape {
-    pub(super) region: Option<Type>,
+    pub(super) owner: ShapeOwner,
     pub(super) row: Row,
+}
+
+impl StorageShape {
+    pub(super) fn region(&self) -> Option<&Type> {
+        match &self.owner {
+            ShapeOwner::Local(region) => Some(region),
+            ShapeOwner::Confined | ShapeOwner::Exclusive => None,
+        }
+    }
+}
+
+pub(super) const fn mode_name(mode: FieldMode) -> &'static str {
+    match mode {
+        FieldMode::Plain => "immutable",
+        FieldMode::Mutable => "mutable",
+        FieldMode::Atomic => "atomic",
+    }
+}
+
+pub(super) fn is_storage_slot(ty: &Type) -> bool {
+    slot_parts(ty).0 != FieldMode::Plain
 }
 
 pub(super) fn slot_type(mode: FieldMode, field: Type) -> Type {
@@ -208,18 +237,27 @@ impl Checker<'_> {
 
     pub(super) fn storage_shape(&self, ty: &Type) -> Option<StorageShape> {
         let bare = self.borrowed_whnf(ty);
-        if let Type::App { head, arg: record } = bare.as_ref()
-            && let Type::App {
+        if let Type::App { head, arg: record } = bare.as_ref() {
+            if let Type::App {
                 head: local,
                 arg: region,
             } = head.as_ref()
-            && local.is_lang(Lang::LocalStorage)
-            && let Type::Record(row) = self.whnf(record)
-        {
-            return Some(StorageShape {
-                region: Some((**region).clone()),
-                row,
-            });
+                && local.is_lang(Lang::LocalStorage)
+                && let Type::Record(row) = self.whnf(record)
+            {
+                return Some(StorageShape {
+                    owner: ShapeOwner::Local((**region).clone()),
+                    row,
+                });
+            }
+            if head.is_lang(Lang::OwnedStorage)
+                && let Type::Record(row) = self.whnf(record)
+            {
+                return Some(StorageShape {
+                    owner: ShapeOwner::Exclusive,
+                    row,
+                });
+            }
         }
         if let Type::Record(row) = bare.as_ref()
             && row
@@ -228,25 +266,113 @@ impl Checker<'_> {
                 .any(|(_, ty)| slot_parts(ty).0 != FieldMode::Plain)
         {
             return Some(StorageShape {
-                region: None,
+                owner: ShapeOwner::Confined,
                 row: row.clone(),
             });
         }
         None
     }
 
+    pub(super) fn contains_mutable_storage(&self, ty: &Type) -> bool {
+        self.contains_mutable_storage_in(ty, &mut Vec::new(), 0)
+    }
+
+    fn contains_mutable_storage_in(
+        &self,
+        ty: &Type,
+        seen: &mut Vec<(String, String)>,
+        depth: u8,
+    ) -> bool {
+        if depth > 24 {
+            return false;
+        }
+        let ty = self.whnf(ty);
+        if is_storage_slot(&ty) {
+            return true;
+        }
+        let (head, _) = ty.spine();
+        if head.is_lang(Lang::LocalStorage) || head.is_lang(Lang::OwnedStorage) {
+            return true;
+        }
+        if let Type::Record(row) = &ty
+            && row.entries.iter().any(|(_, field)| is_storage_slot(field))
+        {
+            return true;
+        }
+        let mut found = false;
+        ty.for_each_child(&mut |child| {
+            if !found && self.contains_mutable_storage_in(child, seen, depth + 1) {
+                found = true;
+            }
+        });
+        if found {
+            return true;
+        }
+        if let Type::Con { module, name } = head {
+            let key = (module.clone(), name.clone());
+            if seen.contains(&key) {
+                return false;
+            }
+            if let Some(def) = self.env.type_def(module, name)
+                && let super::env::Form::Adt { constructors, .. } = def.typing()
+            {
+                seen.push(key);
+                for con in constructors {
+                    let entity = Entity {
+                        module: module.clone(),
+                        namespace: Namespace::Constructor,
+                        name: con.clone(),
+                    };
+                    for field in self.entity_fields(&entity) {
+                        if self.contains_mutable_storage_in(&field, seen, depth + 1) {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+        false
+    }
+
+    pub(super) fn report_field_mode(
+        &mut self,
+        label: &str,
+        actual: FieldMode,
+        expected: FieldMode,
+        head: &str,
+        span: Span,
+    ) {
+        self.error_help(codes::T003, span, head, false, |_| {
+            format!(
+                "field `{label}` requires {} access, but it is {}",
+                mode_name(expected),
+                mode_name(actual),
+            )
+        });
+    }
+
     fn storage_operation(&mut self, shape: &StorageShape, at: Span, needs_effect: bool) {
-        let owner = if let Some(region) = &shape.region {
-            if needs_effect {
-                self.require_local(region, at);
+        let owner = match &shape.owner {
+            ShapeOwner::Local(region) => {
+                if needs_effect {
+                    self.require_local(region, at);
+                }
+                StorageOwner::Local(self.storage_region_name(region))
             }
-            StorageOwner::Local(self.storage_region_name(region))
-        } else {
-            if needs_effect {
-                let empty = Type::empty_row();
-                self.perform(&empty, &empty, at);
+            ShapeOwner::Confined => {
+                if needs_effect {
+                    let empty = Type::empty_row();
+                    self.perform(&empty, &empty, at);
+                }
+                StorageOwner::Confined
             }
-            StorageOwner::Confined
+            ShapeOwner::Exclusive => {
+                if needs_effect {
+                    let empty = Type::empty_row();
+                    self.perform(&empty, &empty, at);
+                }
+                StorageOwner::Exclusive
+            }
         };
         self.typing.storage_accesses.insert(range(at), owner);
     }
@@ -265,6 +391,7 @@ impl Checker<'_> {
         }
         let at = self.span(node);
         self.storage_operation(&shape, at, true);
+        let region = shape.region().cloned();
         let row = Row {
             entries: shape
                 .row
@@ -276,7 +403,7 @@ impl Checker<'_> {
         };
         let literal = self.record(node, Some(&row));
         if self.expect(&literal, &Type::Record(row), at) {
-            self.check_storage_store(&literal, shape.region.as_ref(), at);
+            self.check_storage_store(&literal, region.as_ref(), at);
         }
         self.note_value(node.range(), expected);
         true
@@ -288,6 +415,7 @@ impl Checker<'_> {
         label: &str,
         at: Span,
         label_span: Span,
+        pure_accessor: bool,
     ) -> Type {
         let Some(slot) = shape.row.get(label) else {
             self.error(
@@ -298,11 +426,22 @@ impl Checker<'_> {
             return Type::Error;
         };
         let (mode, ty) = slot_parts(slot);
+        if pure_accessor && mode != FieldMode::Plain {
+            self.error(
+                codes::T003,
+                label_span,
+                format!(
+                    "field `{label}` requires immutable access, but it is {}",
+                    mode_name(mode)
+                ),
+            );
+            return Type::Error;
+        }
         if mode == FieldMode::Atomic {
             self.error(
                 codes::T003,
                 label_span,
-                format!("field `{label}` requires an atomic load"),
+                format!("field `{label}` is atomic; ordinary field access requires immutable or mutable access (use an atomic load)"),
             );
             return Type::Error;
         }
@@ -310,7 +449,7 @@ impl Checker<'_> {
         let value = self.instantiate(ty, at);
         // An alias may have stored a value in this field. Its abstract payload
         // can still reach the cell's region, even after a later projection.
-        self.retain_storage(&value, shape.region.iter())
+        self.retain_storage(&value, shape.region())
     }
 
     pub(super) fn write_storage_field(
@@ -328,12 +467,27 @@ impl Checker<'_> {
         let name = label.text(self.text);
         let at = self.token_span(label);
         let ty = self.infer(receiver);
+        if matches!(self.store.resolve(&ty), Type::Error) {
+            return;
+        }
         let Some(shape) = self.storage_shape(&ty) else {
-            self.error(
-                codes::T069,
-                at,
-                format!("assignment requires a mutable field `{name}`"),
-            );
+            if let Type::Record(row) = self.whnf(&ty) {
+                if row.get(name).is_some() {
+                    self.error(
+                        codes::T069,
+                        at,
+                        format!("field `{name}` is immutable; assignment requires mutable access"),
+                    );
+                } else {
+                    self.error(codes::T003, at, format!("record has no field `{name}`"));
+                }
+            } else {
+                self.error(
+                    codes::T069,
+                    at,
+                    format!("assignment requires a mutable field `{name}`"),
+                );
+            }
             return;
         };
         let Some(field) = shape.row.get(name) else {
@@ -347,9 +501,9 @@ impl Checker<'_> {
         let (mode, field) = slot_parts(field);
         if mode != FieldMode::Mutable {
             let message = if mode == FieldMode::Atomic {
-                "requires an atomic store"
+                "is atomic; assignment requires mutable access (use an atomic store)"
             } else {
-                "is immutable"
+                "is immutable; assignment requires mutable access"
             };
             self.error(codes::T069, at, format!("field `{name}` {message}"));
             return;
@@ -362,7 +516,7 @@ impl Checker<'_> {
                 .iter()
                 .all(|d| d.code != codes::G002)
             {
-                self.check_storage_store(&actual, shape.region.as_ref(), self.span(value));
+                self.check_storage_store(&actual, shape.region(), self.span(value));
             }
         }
     }
