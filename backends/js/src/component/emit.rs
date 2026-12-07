@@ -4,13 +4,13 @@ use super::{
     data::{BuildKind, Data},
     failure, launch, library, optimize, selected,
 };
-use crate::codegen::{self, Known, Options, RuntimeLayout};
+use crate::codegen::{self, Known, Options, ReachedBuiltins, RuntimeLayout};
 use flick_backend::{
     Artifact, ArtifactKind, BuildRequest, BuildResult, Diagnostic, InputRef, ModuleRole, Profile,
     StepOutput, ToolchainStep,
 };
 use flick_backend_support::{opt::eval::ReviewedPrimitives, reach, sourcemap};
-use flick_ir::{Expr, ExprKind, ItemKind, Lang, Module};
+use flick_ir::Module;
 use std::collections::{HashMap, HashSet};
 
 pub(super) fn generate(
@@ -207,11 +207,6 @@ fn inspect_result(
     })
 }
 
-struct ReachedBuiltins {
-    items: HashSet<(usize, usize)>,
-    external_refs: HashSet<reach::Key>,
-}
-
 /// Items of built-in modules reachable from the program's own modules, entry
 /// runners, re-exports, explicit exports, and optimizer-synthesized lang hooks (#1079).
 fn reachable_builtin_items(
@@ -228,175 +223,20 @@ fn reachable_builtin_items(
         .enumerate()
         .map(|(i, m)| optimized_own.get(&i).unwrap_or(m))
         .collect();
-    let val_index = reach::index(&modules);
-    let (service_index, ctor_index) = index_services_and_ctors(&modules);
-
     let runner_modules: HashSet<&str> = request
         .entries
         .iter()
         .filter(|e| selected(request, &e.symbol.module))
         .filter_map(|e| e.runner.as_deref())
         .collect();
-
-    let mut seen: HashSet<(usize, usize)> = HashSet::new();
-    let mut external_refs: HashSet<reach::Key> = HashSet::new();
-    let mut pending_items: Vec<(usize, usize)> = Vec::new();
-    let mut pending_val: Vec<reach::Key> = Vec::new();
-    let mut pending_svc: Vec<reach::Key> = Vec::new();
-    let mut pending_ctor: Vec<reach::Key> = Vec::new();
-
-    let mut seed_key = |key: reach::Key| {
-        external_refs.insert(key.clone());
-        pending_val.push(key.clone());
-        pending_svc.push(key.clone());
-        pending_ctor.push(key);
-    };
-
-    for (m, module) in modules.iter().enumerate() {
-        let is_root_module = (own(&module.name) && selected(request, &module.name))
-            || runner_modules.contains(module.name.as_str());
-        if !is_root_module {
-            continue;
-        }
-        for i in 0..module.items.len() {
-            pending_items.push((m, i));
-        }
-        for re in &module.exports.reexports {
-            seed_key((re.module.clone(), re.name.clone()));
-        }
-    }
-    // Seed only zero-import lang constructors that release evaluation may materialize;
-    // lazy optimization helpers are seeded lazily below only when `LazyMake`/`LazyForce` is reached.
-    for role in [Lang::Some, Lang::None, Lang::Ok, Lang::Err] {
-        if let Some((module, name)) = lang.get(role) {
-            seed_key((module.to_owned(), name.to_owned()));
-        }
-    }
-    let mut seeded_lazy = false;
-    for exp in &request.exports {
-        seed_key((exp.symbol.module.clone(), exp.symbol.name.clone()));
-    }
-
-    loop {
-        while let Some(key) = pending_val.pop() {
-            if !seeded_lazy && is_lazy_trigger(lang, &key) {
-                seeded_lazy = true;
-                seed_lazy_helpers(lang, &mut external_refs, &mut pending_val);
-            }
-            if let Some(&at) = val_index.get(&key) {
-                pending_items.push(at);
-            }
-        }
-        while let Some(key) = pending_svc.pop() {
-            if let Some(&at) = service_index.get(&key) {
-                pending_items.push(at);
-            }
-        }
-        while let Some(key) = pending_ctor.pop() {
-            if let Some(&at) = ctor_index.get(&key) {
-                pending_items.push(at);
-            }
-        }
-        let Some(at) = pending_items.pop() else {
-            break;
-        };
-        if !seen.insert(at) {
-            continue;
-        }
-        let source_mod = &modules[at.0].name;
-        let item = &modules[at.0].items[at.1];
-        let before = pending_val.len();
-        reach::uses(item, &mut pending_val);
-        for key in &pending_val[before..] {
-            if key.0 != *source_mod {
-                external_refs.insert(key.clone());
-            }
-        }
-        item.each_body(&mut |e| collect_js_refs(e, &mut pending_svc, &mut pending_ctor));
-    }
-    ReachedBuiltins {
-        items: seen,
-        external_refs,
-    }
-}
-
-type ItemIndex = HashMap<reach::Key, (usize, usize)>;
-
-fn index_services_and_ctors(modules: &[&Module]) -> (ItemIndex, ItemIndex) {
-    let mut services = HashMap::new();
-    let mut ctors = HashMap::new();
-    for (m, module) in modules.iter().enumerate() {
-        for (i, item) in module.items.iter().enumerate() {
-            match &item.kind {
-                ItemKind::Service { name, .. } => {
-                    services.insert((module.name.clone(), name.clone()), (m, i));
-                }
-                ItemKind::Constructor(c) => {
-                    ctors.insert((module.name.clone(), c.name.clone()), (m, i));
-                }
-                _ => {}
-            }
-        }
-    }
-    (services, ctors)
-}
-
-fn is_lazy_trigger(lang: &Known<'_>, key: &reach::Key) -> bool {
-    lang.is(Lang::LazyMake, &key.0, &key.1) || lang.is(Lang::LazyForce, &key.0, &key.1)
-}
-
-fn seed_lazy_helpers(
-    lang: &Known<'_>,
-    external_refs: &mut HashSet<reach::Key>,
-    pending_val: &mut Vec<reach::Key>,
-) {
-    for role in [
-        Lang::LazyMakeLocal,
-        Lang::LazyDone,
-        Lang::LazyRead,
-        Lang::LazyForce,
-    ] {
-        if let Some((module, name)) = lang.get(role) {
-            let lazy_key = (module.to_owned(), name.to_owned());
-            external_refs.insert(lazy_key.clone());
-            pending_val.push(lazy_key);
-        }
-    }
-}
-
-/// Collects constructor and service tag references that JS codegen emits as
-/// cross-module globals in addition to `reach::uses`.
-fn collect_js_refs(
-    root: &Expr,
-    pending_svc: &mut Vec<reach::Key>,
-    pending_ctor: &mut Vec<reach::Key>,
-) {
-    let mut stack = vec![root];
-    let mut children = Vec::new();
-    while let Some(e) = stack.pop() {
-        match &e.kind {
-            ExprKind::Con(c) => {
-                pending_ctor.push((c.module.clone(), c.name.clone()));
-            }
-            ExprKind::Perform { effect: key, .. } | ExprKind::ServiceTag(key) => {
-                if let Some((module, name)) = key.rsplit_once('.') {
-                    pending_svc.push((module.to_owned(), name.to_owned()));
-                }
-            }
-            ExprKind::Handle(h) => {
-                for handled in &h.effects {
-                    if let Some((module, name)) = handled.effect.rsplit_once('.') {
-                        pending_svc.push((module.to_owned(), name.to_owned()));
-                    }
-                }
-            }
-            _ => {}
-        }
-        e.each_child(&mut |c| children.push(c));
-        while let Some(c) = children.pop() {
-            stack.push(c);
-        }
-    }
+    let is_root =
+        |name: &str| (own(name) && selected(request, name)) || runner_modules.contains(name);
+    let extra_seeds: Vec<reach::Key> = request
+        .exports
+        .iter()
+        .map(|e| (e.symbol.module.clone(), e.symbol.name.clone()))
+        .collect();
+    codegen::reachable_builtin_items(&modules, &is_root, &extra_seeds, lang)
 }
 
 #[allow(clippy::too_many_arguments)]

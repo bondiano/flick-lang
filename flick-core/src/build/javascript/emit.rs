@@ -8,7 +8,8 @@ use super::super::runner_file;
 #[cfg(not(target_arch = "wasm32"))]
 use super::super::target_preflight;
 use super::super::{
-    Artifact, Settings, bindings, bridge_select, builtin_modules_of, effects, published_interfaces,
+    Artifact, Settings, bindings, bridge_select, builtin_modules_of, effects,
+    optimized_builtin_with_primitives, published_interfaces,
 };
 use super::module::{compiled_module, declarations, dts_path};
 use super::runner::entry_runners;
@@ -24,7 +25,7 @@ use crate::project::{Compilation, Compiled};
 use crate::source::SourceMap;
 use crate::types::NativeOverrideEnv;
 use crate::{ir, types};
-use flick_backend_js::codegen::collect_adapter_stubs;
+use flick_backend_js::codegen::{collect_adapter_stubs, reachable_builtin_items};
 use flick_backend_support::opt::eval::ReviewedPrimitives;
 
 /// The output of a compilation, and what it could not write: exports
@@ -168,11 +169,14 @@ pub fn emit(
     };
     // a built-in runner is written like any module the program imports
     let mut imports: Vec<String> = settings.runners.iter().map(|(_, r)| r.clone()).collect();
-    match own_modules(&ctx, compilation, &mut out, &mut diagnostics) {
-        Ok(own) => imports.extend(own),
+    let optimized_own = match own_modules(&ctx, compilation, &mut out, &mut diagnostics) {
+        Ok((own, optimized)) => {
+            imports.extend(own);
+            optimized
+        }
         Err(error) => return interface_failure(diagnostics, error),
-    }
-    builtins(&ctx, imports, &mut out);
+    };
+    builtins(&ctx, imports, &optimized_own, &known, &mut out);
     entry_runners(settings, modules, &path, &mut out, &mut diagnostics);
     (out, diagnostics)
 }
@@ -281,18 +285,23 @@ fn shipped_specifier(
     }
 }
 
-/// The output of the program's own modules; what they import.
+/// The output of the program's own modules; what they import and their optimized IR.
 fn own_modules(
     ctx: &Context,
     compilation: &Compilation,
     out: &mut Vec<Artifact>,
     diagnostics: &mut Vec<Diagnostic>,
-) -> Result<Vec<String>, String> {
+) -> Result<(Vec<String>, HashMap<usize, ir::Module>), String> {
     let mut imports = Vec::new();
-    for module in &compilation.modules {
-        imports.extend(compiled_module(ctx, module, out, diagnostics)?);
+    let mut optimized_own = HashMap::new();
+    for (idx, module) in compilation.modules.iter().enumerate() {
+        let (mod_imports, opt_mod) = compiled_module(ctx, module, out, diagnostics)?;
+        imports.extend(mod_imports);
+        if let Some(opt_mod) = opt_mod {
+            optimized_own.insert(idx, opt_mod);
+        }
     }
-    Ok(imports)
+    Ok((imports, optimized_own))
 }
 
 #[cfg(feature = "native-project")]
@@ -372,23 +381,82 @@ fn exports(
 
 /// The built-in modules the build's modules import, directly or through
 /// one another. `.d.ts` files of other modules may name the types of any
-/// built-in module, so with them every built-in module is written.
-fn builtins(ctx: &Context, imports: Vec<String>, out: &mut Vec<Artifact>) {
+/// built-in module, so with them every built-in module is written whole.
+fn builtins(
+    ctx: &Context,
+    imports: Vec<String>,
+    optimized_own: &HashMap<usize, ir::Module>,
+    lang: &Known<'_>,
+    out: &mut Vec<Artifact>,
+) {
     let dts = ctx.settings.extras.dts;
+    let by_class = ctx.settings.backend == Backend::Rt;
     let mut pending = imports;
-    let lowered = builtin_modules_of(ctx.settings.backend == Backend::Rt);
+    let lowered = builtin_modules_of(by_class);
+    let own_count = ctx.modules.len();
+    let reached = (!dts).then(|| {
+        let all_ir: Vec<&ir::Module> = ctx
+            .modules
+            .iter()
+            .enumerate()
+            .map(|(i, m)| optimized_own.get(&i).unwrap_or(&m.ir))
+            .chain(lowered.iter())
+            .collect();
+        let own_names: HashSet<&str> = ctx.modules.iter().map(|m| m.name.as_str()).collect();
+        let runner_modules: HashSet<&str> = ctx
+            .settings
+            .runners
+            .iter()
+            .map(|(_, r)| r.as_str())
+            .collect();
+        let is_root = |name: &str| own_names.contains(name) || runner_modules.contains(name);
+        reachable_builtin_items(&all_ir, &is_root, &[], lang)
+    });
     if dts {
         pending = lowered.iter().map(|module| module.name.clone()).collect();
     }
+    let builtin_primitives = (!dts).then_some(ctx.primitives).flatten();
     let mut written = HashSet::new();
     while let Some(name) = pending.pop() {
-        let Some(module) = lowered.iter().find(|m| m.name == name) else {
+        let Some((builtin_idx, module)) = lowered.iter().enumerate().find(|(_, m)| m.name == name)
+        else {
             continue;
         };
         if !written.insert(name) {
             continue;
         }
-        let output = typed_options(ctx, module, |options| codegen::js(module, options));
+        let mod_idx = own_count + builtin_idx;
+        let pruned = reached.as_ref().map(|r| {
+            let mut copy = module.clone();
+            copy.items = module
+                .items
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| r.items.contains(&(mod_idx, *i)))
+                .map(|(_, item)| item.clone())
+                .collect();
+            copy
+        });
+        let candidate = pruned.as_ref().unwrap_or(module);
+        let iface = (ctx.any_interface)(&module.name);
+        let extra = reached.as_ref().map(|r| &r.external_refs);
+        let optimized = builtin_primitives.map(|prims| {
+            let exported_val = |n: &str| {
+                iface.as_ref().is_some_and(|i| i.exports_value(n))
+                    || extra.is_some_and(|refs| {
+                        refs.iter().any(|(m, item)| m == &module.name && item == n)
+                    })
+            };
+            optimized_builtin_with_primitives(
+                ctx.modules,
+                candidate,
+                by_class,
+                &exported_val,
+                prims,
+            )
+        });
+        let emitted = optimized.as_ref().unwrap_or(candidate);
+        let output = typed_options(ctx, emitted, |options| codegen::js(emitted, options));
         pending.extend(output.imports);
         out.push(Artifact {
             path: (ctx.path)(&module.name),
@@ -401,7 +469,7 @@ fn builtins(ctx: &Context, imports: Vec<String>, out: &mut Vec<Artifact>) {
                 ctx.package,
                 ctx.path,
                 ctx.foreign,
-                ctx.settings.backend == Backend::Rt,
+                by_class,
             )
         {
             out.push(Artifact {

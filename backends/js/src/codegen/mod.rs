@@ -2,6 +2,7 @@
 
 mod js;
 mod lexical;
+mod reach;
 pub mod runner;
 pub mod ts;
 
@@ -16,6 +17,7 @@ pub use js::{
 pub use lexical::js_parts_with_format;
 pub use lexical::{RuntimeLayout, js_parts, prefix_key};
 pub use names::{ident, instance as instance_export, qualified_id, tag};
+pub use reach::{ReachedBuiltins, reachable_builtin_items};
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 

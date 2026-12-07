@@ -1,7 +1,8 @@
 //! Adapter-only built-in bindings on `rt` without `@flick-lang/effect-ts`:
 //! loading any built-in module never runs an adapter stub at import time,
-//! an HTTP server without a `package.json` starts and serves a response, and
-//! reachable uses of `FileSystem.node` are still rejected with `FLICK-P064`.
+//! `FileSystem.node` and an HTTP server without a `package.json` build and run
+//! on `rt`, and reachable uses of remaining adapter-only bindings (such as
+//! `ByteSize.json`) are still rejected with `FLICK-P064`.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -48,21 +49,31 @@ let main () =
 "#;
 
 #[test]
-fn rt_rejects_filesystem_node_without_adapter_and_builds_http_without_package_json() {
-    let uses_fs_node = "module App.Main exposing (main)\nmain : Unit ->{} Unit\nlet main () = ignore FileSystem.node\n";
+fn rt_rejects_adapter_only_without_adapter_and_builds_fs_and_http_without_package_json() {
+    let uses_adapter_only = "module App.Main exposing (main)\nimport ByteSize\nmain : Unit ->{} Unit\nlet main () = ignore ByteSize.json\n";
     let rejected = project(
-        "adapter_stubs/filesystem_node_rejected",
-        &[("flick.toml", APP), ("src/App/Main.fl", uses_fs_node)],
+        "adapter_stubs/adapter_only_rejected",
+        &[("flick.toml", APP), ("src/App/Main.fl", uses_adapter_only)],
     );
     for profile in ["debug", "release"] {
         let out = flick_in(&rejected, &["build", "--offline", "--profile", profile]);
         assert_eq!(out.status.code(), Some(1), "{profile}: {out:?}");
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert!(
-            stderr.contains("FLICK-P064") && stderr.contains("FileSystem.node"),
+            stderr.contains("FLICK-P064") && stderr.contains("ByteSize.json"),
             "{profile}: {stderr}"
         );
         assert!(!rejected.join("dist/flick-main.js").exists());
+    }
+
+    let uses_fs_node = "module App.Main exposing (main)\nmain : Unit ->{} Unit\nlet main () = ignore FileSystem.node\n";
+    let fs_app = project(
+        "adapter_stubs/filesystem_node_rt",
+        &[("flick.toml", APP), ("src/App/Main.fl", uses_fs_node)],
+    );
+    for profile in ["debug", "release"] {
+        let out = flick_in(&fs_app, &["build", "--offline", "--profile", profile]);
+        assert_eq!(out.status.code(), Some(0), "{profile}: {out:?}");
     }
 
     let http_app = project(
@@ -71,15 +82,10 @@ fn rt_rejects_filesystem_node_without_adapter_and_builds_http_without_package_js
     );
     let built = flick_in(&http_app, &["build", "--offline"]);
     assert_eq!(built.status.code(), Some(0), "{built:?}");
-    let fs_js = fs::read_to_string(http_app.join("dist/_flick/FileSystem.js"))
-        .expect("Http.Body pulls in _flick/FileSystem.js");
+    let main_js = fs::read_to_string(http_app.join("dist/App/Main.js")).expect("App/Main.js");
     assert!(
-        !fs_js.contains("node_of($s_FileSystem)"),
-        "FileSystem.node must not execute node_of at module load time:\n{fs_js}"
-    );
-    assert!(
-        fs_js.contains("export const node = /*#__PURE__*/ (() =>"),
-        "FileSystem.node must remain a pure tree-shakeable stub:\n{fs_js}"
+        !main_js.contains("@flick-lang/effect-ts"),
+        "HTTP server must not import the Effect adapter:\n{main_js}"
     );
 }
 
@@ -120,27 +126,27 @@ fn every_adapter_only_builtin_module_loads_on_rt_without_adapter() {
         assert!(path.is_file(), "expected emitted builtin module {rel}");
         urls.push(path.to_string_lossy().into_owned());
     }
-    let fs_path = app
-        .join("dist/_flick/FileSystem.js")
+    let bs_path = app
+        .join("dist/_flick/ByteSize.js")
         .to_string_lossy()
         .into_owned();
     let list_json = serde_json::to_string(&urls).expect("serialize module paths");
-    let fs_json = serde_json::to_string(&fs_path).expect("serialize FileSystem path");
+    let bs_json = serde_json::to_string(&bs_path).expect("serialize ByteSize path");
     let script = format!(
         r#"import {{ pathToFileURL }} from "node:url";
 const paths = {list_json};
 for (const p of paths) {{
   await import(pathToFileURL(p).href);
 }}
-const fsMod = await import(pathToFileURL({fs_json}).href);
+const bsMod = await import(pathToFileURL({bs_json}).href);
 let threw = "";
 try {{
-  void fsMod.node.readFile;
+  void bsMod.json.decode;
 }} catch (err) {{
   threw = String(err?.message ?? err);
 }}
 if (!threw.includes("@flick-lang/effect-ts")) {{
-  throw new Error("expected adapter error on first use of FileSystem.node, got: " + threw);
+  throw new Error("expected adapter error on first use of ByteSize.json, got: " + threw);
 }}
 process.stdout.write("loaded:" + paths.length);
 "#

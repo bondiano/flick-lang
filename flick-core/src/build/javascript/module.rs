@@ -20,6 +20,8 @@ use crate::iface::Interface;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::iface::Namespace;
 #[cfg(feature = "native-js")]
+use crate::ir;
+#[cfg(feature = "native-js")]
 use crate::project::Compiled;
 #[cfg(feature = "native-project")]
 use crate::project::normalize;
@@ -51,7 +53,7 @@ pub(super) fn compiled_module(
     module: &Compiled,
     out: &mut Vec<Artifact>,
     diagnostics: &mut Vec<Diagnostic>,
-) -> Result<Vec<String>, String> {
+) -> Result<(Vec<String>, Option<ir::Module>), String> {
     // the interface and its summaries come from the reference lowering
     let by_class = ctx.settings.backend == Backend::Rt;
     let optimized = ctx
@@ -96,7 +98,7 @@ pub(super) fn compiled_module(
         path: format!("{}.iface", module.name.replace('.', "/")),
         contents: iface::write(built)?,
     });
-    Ok(imports)
+    Ok((imports, optimized))
 }
 
 #[cfg(feature = "native-js")]
