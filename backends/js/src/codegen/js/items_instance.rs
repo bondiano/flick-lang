@@ -65,6 +65,7 @@ impl<'d> Gen<'_, 'd> {
                     ];
                     Stmt::new(doc, v.flags)
                 };
+                #[cfg(feature = "release-opt")]
                 match self.direct.get(&(info.name.clone(), name.clone())).cloned() {
                     Some(direct) if info.context.is_empty() => {
                         methods_first.push(self.export(&direct, v));
@@ -80,6 +81,8 @@ impl<'d> Gen<'_, 'd> {
                     }
                     None => entries.push(entry(v)),
                 }
+                #[cfg(not(feature = "release-opt"))]
+                entries.push(entry(v));
             }
             for (name, own, extra) in &info.defaults {
                 let (module, class) = &info.class;

@@ -51,6 +51,7 @@ mod specialize;
 mod sroa;
 pub mod tuple_match;
 mod types;
+#[cfg(feature = "typed-ir")]
 mod variant_sroa;
 mod walk;
 pub use cost::{
@@ -231,13 +232,16 @@ fn optimize_inner(
     for _ in 0..ROUNDS {
         run_round(module, ctx, &foreign, &elsewhere, &mut state);
     }
+    #[cfg(feature = "typed-ir")]
     let own: HashMap<String, usize> = module
         .items
         .iter()
         .filter_map(walk::arity)
         .map(|(n, a)| (n.to_owned(), a))
         .collect();
+    #[cfg(feature = "typed-ir")]
     let mod_name = module.name.clone();
+    #[cfg(feature = "typed-ir")]
     let arities = |m: &str, n: &str| {
         if m == mod_name {
             own.get(n).copied()
@@ -247,6 +251,7 @@ fn optimize_inner(
     };
     for item in &mut module.items {
         for body in bodies(item) {
+            #[cfg(feature = "typed-ir")]
             for _ in 0..4 {
                 if !variant_sroa::split_expr(body, ctx.lang, state.preserve_types) {
                     break;
@@ -257,6 +262,7 @@ fn optimize_inner(
         }
     }
     unused_items(module, ctx.exported);
+    #[cfg(feature = "typed-ir")]
     variant_sroa::hoist_constants(module, state.preserve_types);
     state.inline_stats.ir_nodes_after = module_ir_nodes(module);
     OptimizeReport {
@@ -474,5 +480,5 @@ mod context_tests;
 mod flatten_tests;
 #[cfg(all(test, feature = "typed-ir"))]
 mod specialize_tests;
-#[cfg(test)]
+#[cfg(all(test, feature = "typed-ir"))]
 mod variant_sroa_tests;

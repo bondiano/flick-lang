@@ -337,6 +337,7 @@ impl<'d> Gen<'_, 'd> {
 
     /// A runtime helper that exists only on Flick's own runtime (`--runtime rt`),
     /// never on the Effect-mode `core` entry point.
+    #[cfg(feature = "release-opt")]
     pub(super) fn rt_only(&mut self, name: &str) -> Js<'d> {
         debug_assert!(self.kernel, "rt_only({name}) called outside rt mode");
         self.rt(name)
@@ -345,6 +346,7 @@ impl<'d> Gen<'_, 'd> {
     /// Names a JS global (`String`, `Number`, `Array`, `Object`, `Math`,
     /// `JSON`), qualifying through `globalThis.` when a constructor of this
     /// module shares the name and would shadow the global binding.
+    #[cfg(feature = "release-opt")]
     pub(super) fn js_global(&self, name: &str) -> String {
         if self.constructors.iter().any(|c| c == name) {
             format!("globalThis.{name}")

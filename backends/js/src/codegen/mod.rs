@@ -2,6 +2,7 @@
 
 mod js;
 mod lexical;
+#[cfg(feature = "release-opt")]
 mod reach;
 pub mod runner;
 pub mod ts;
@@ -9,14 +10,14 @@ pub mod ts;
 pub use flick_backend_support::{EffectBridge, Known, exports, loops, names, order, tail};
 #[cfg(feature = "component")]
 pub use js::{ModuleFormat, js_with_format};
-pub use js::{
-    collect_adapter_stubs, collect_sync_foreigns, direct_methods, exported_worker,
-    exported_worker_for, js, relative,
-};
+pub use js::{collect_adapter_stubs, js, relative};
+#[cfg(feature = "release-opt")]
+pub use js::{collect_sync_foreigns, direct_methods, exported_worker, exported_worker_for};
 #[cfg(feature = "component")]
 pub use lexical::js_parts_with_format;
 pub use lexical::{RuntimeLayout, js_parts, prefix_key};
 pub use names::{ident, instance as instance_export, qualified_id, tag};
+#[cfg(feature = "release-opt")]
 pub use reach::{ReachedBuiltins, reachable_builtin_items};
 
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -122,7 +123,23 @@ pub struct Options<'a> {
     pub sync_foreigns: Option<&'a SyncForeigns>,
 }
 
+#[cfg(feature = "release-opt")]
 impl<'a> Options<'a> {
+    /// In release, the worker shape `module` exports for `name`.
+    pub(crate) fn worker(&self, module: &str, name: &str) -> Option<&'a Worker> {
+        let key = (module.to_owned(), name.to_owned());
+        self.workers.get(&key)
+    }
+
+    /// In release, whether `module` exports `method` of `instance` as a
+    /// constant.
+    pub(crate) fn is_direct(&self, module: &str, instance: &str, method: &str) -> bool {
+        let key = (module.to_owned(), instance.to_owned(), method.to_owned());
+        self.direct.contains(&key)
+    }
+}
+
+impl Options<'_> {
     #[inline]
     #[cfg_attr(
         all(target_arch = "wasm32", not(feature = "component")),
@@ -160,19 +177,6 @@ impl<'a> Options<'a> {
     /// The package `module` belongs to, if any.
     pub(crate) fn package(&self, module: &str) -> Option<&str> {
         self.packages.get(module).map(String::as_str)
-    }
-
-    /// In release, the worker shape `module` exports for `name`.
-    pub(crate) fn worker(&self, module: &str, name: &str) -> Option<&'a Worker> {
-        let key = (module.to_owned(), name.to_owned());
-        self.workers.get(&key)
-    }
-
-    /// In release, whether `module` exports `method` of `instance` as a
-    /// constant.
-    pub(crate) fn is_direct(&self, module: &str, instance: &str, method: &str) -> bool {
-        let key = (module.to_owned(), instance.to_owned(), method.to_owned());
-        self.direct.contains(&key)
     }
 
     /// In release, whether `module` exports any direct method for `instance`

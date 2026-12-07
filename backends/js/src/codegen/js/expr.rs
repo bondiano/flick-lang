@@ -50,6 +50,7 @@ impl<'d> Gen<'_, 'd> {
         self.leaf(&t)
     }
 
+    #[cfg(feature = "release-opt")]
     pub(super) fn is_stable_expr(&self, js: Js<'d>) -> bool {
         self.stable(js)
     }
@@ -83,12 +84,12 @@ impl<'d> Gen<'_, 'd> {
             ExprKind::Local(name) | ExprKind::Var(name) => self.leaf(&names::ident(name)),
             ExprKind::Global { module, name, .. } => self.global(module, &names::ident(name)),
             ExprKind::Method { dict, name, .. } => {
+                #[cfg(feature = "release-opt")]
                 if let Some(direct) = self.direct_method(dict, name) {
-                    direct
-                } else {
-                    let dict = self.dict(dict);
-                    self.member(dict, name)
+                    return direct;
                 }
+                let dict = self.dict(dict);
+                self.member(dict, name)
             }
             ExprKind::Con(c) => self.constructor(c),
             ExprKind::Perform {
@@ -132,14 +133,7 @@ impl<'d> Gen<'_, 'd> {
             ExprKind::Record(_) | ExprKind::Dictionary(_) | ExprKind::Update(..) => {
                 self.record_expr(e)
             }
-            ExprKind::RecordOverlay(left, right) => {
-                if let Some(js) = self.closed_record_overlay(left, right) {
-                    return js;
-                }
-                let values = self.ordered(&[left, right]);
-                let overlay = self.rt("recordOverlay");
-                call(self.a, overlay, &values)
-            }
+            ExprKind::RecordOverlay(left, right) => self.record_overlay(left, right),
             ExprKind::Field(record, label) => {
                 let r = self.expr(record);
                 self.field(r, label)
@@ -313,6 +307,7 @@ impl<'d> Gen<'_, 'd> {
     }
 
     fn match_expr(&mut self, scrutinee: &Expr, arms: &[Arm], into: Option<&str>) -> Js<'d> {
+        #[cfg(feature = "release-opt")]
         if let Some(result) = self.match_direct_get_expr(scrutinee, arms, into) {
             return result;
         }

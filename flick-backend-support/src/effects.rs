@@ -64,22 +64,37 @@ pub fn rt_specifier(spec: &str) -> Option<String> {
 }
 
 /// The defining `@flick-lang/runtime/...` subpath of an export of
-/// `@flick-lang/runtime/rt`, or `None` if `export` is not in the manifest.
+/// `@flick-lang/runtime/rt`, or `None` if `export` is not in the manifest
+/// (or omitted in browser `flick-wasm`, where `ReplSession` resolves the root barrel).
 pub fn rt_export_file(export: &str) -> Option<&'static str> {
-    bindings::RT_EXPORT_FILES
-        .binary_search_by_key(&export, |&(name, _)| name)
-        .ok()
-        .map(|i| bindings::RT_EXPORT_SPECS[usize::from(bindings::RT_EXPORT_FILES[i].1)])
+    #[cfg(feature = "typed-ir")]
+    {
+        bindings::RT_EXPORT_GROUPS
+            .iter()
+            .find_map(|&(spec, names)| names.split(' ').any(|name| name == export).then_some(spec))
+    }
+    #[cfg(not(feature = "typed-ir"))]
+    {
+        let _ = export;
+        None
+    }
 }
 
 /// The defining `@flick-lang/runtime/rt/stream/...` subpath of an export of
 /// `@flick-lang/runtime/rt/effect/Stream`, so small stream programs skip loading
 /// unused stream/channel/sink/schedule modules.
 pub fn stream_export_file(export: &str) -> Option<&'static str> {
-    bindings::STREAM_EXPORT_FILES
-        .binary_search_by_key(&export, |&(name, _)| name)
-        .ok()
-        .map(|i| bindings::RT_EXPORT_SPECS[usize::from(bindings::STREAM_EXPORT_FILES[i].1)])
+    #[cfg(feature = "typed-ir")]
+    {
+        bindings::STREAM_EXPORT_GROUPS
+            .iter()
+            .find_map(|&(spec, names)| names.split(' ').any(|name| name == export).then_some(spec))
+    }
+    #[cfg(not(feature = "typed-ir"))]
+    {
+        let _ = export;
+        None
+    }
 }
 
 /// The specifier of the package module `spec` as code for Flick's own
@@ -95,9 +110,14 @@ pub fn runtime_specifier(rt: bool, spec: &str) -> String {
 
 pub fn on_kernel(spec: &str, export: &str) -> bool {
     !belongs_to(spec, bindings::OWNED_PREFIX)
-        || bindings::EXPORT_INDEX
-            .binary_search(&(spec, export))
-            .is_ok()
+        || bindings::EXPORT_GROUPS
+            .binary_search_by_key(&spec, |&(group, _)| group)
+            .is_ok_and(|i| {
+                bindings::EXPORT_GROUPS[i]
+                    .1
+                    .split(' ')
+                    .any(|name| name == export)
+            })
 }
 
 pub fn on_kernel_with_bridge(spec: &str, export: &str, bridge: bool) -> bool {
@@ -314,18 +334,21 @@ mod tests {
         assert!(on_kernel("@flick-lang/runtime-extra", "anyExport"));
         assert!(on_kernel("@flick-lang/runtime/rt", "scopeRun"));
         assert!(!on_kernel("@flick-lang/runtime/rt", "missingExport"));
-        assert_eq!(
-            super::rt_export_file("some"),
-            Some("@flick-lang/runtime/core/values")
-        );
-        assert_eq!(
-            super::rt_export_file("runMain"),
-            Some("@flick-lang/runtime/rt/entry")
-        );
-        assert_eq!(
-            super::rt_export_file("withHost"),
-            Some("@flick-lang/runtime/rt/runner/host")
-        );
+        #[cfg(feature = "typed-ir")]
+        {
+            assert_eq!(
+                super::rt_export_file("some"),
+                Some("@flick-lang/runtime/core/values")
+            );
+            assert_eq!(
+                super::rt_export_file("runMain"),
+                Some("@flick-lang/runtime/rt/entry")
+            );
+            assert_eq!(
+                super::rt_export_file("withHost"),
+                Some("@flick-lang/runtime/rt/runner/host")
+            );
+        }
         assert_eq!(super::rt_export_file("missingExport"), None);
     }
 

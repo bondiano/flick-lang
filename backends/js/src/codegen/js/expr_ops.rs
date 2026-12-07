@@ -1,15 +1,24 @@
 //! Specialized record literal, closed-record overlay, and direct-get `match`
 //! expression lowerings.
 
+#[cfg(feature = "release-opt")]
 use flick_ir::Lit;
 use flick_pretty::docvec;
 
+use super::Gen;
+#[cfg(feature = "release-opt")]
 use super::call::{DirectGet, direct_get_call};
-use super::doc::{After, Before, Head, Js, Stmt, block_js, object};
+use super::doc::{After, Before, Js, call, object};
+#[cfg(feature = "release-opt")]
+use super::doc::{Head, Stmt, block_js};
 use super::expr::key;
-use super::{Gen, names};
+#[cfg(feature = "release-opt")]
+use super::names;
+#[cfg(feature = "release-opt")]
 use crate::codegen::Known;
-use crate::ir::{Arm, Expr, ExprKind, Pat};
+#[cfg(feature = "release-opt")]
+use crate::ir::{Arm, Pat};
+use crate::ir::{Expr, ExprKind};
 
 impl<'d> Gen<'_, 'd> {
     /// True when evaluating `expr`/`js` later during canonical record-field
@@ -20,6 +29,7 @@ impl<'d> Gen<'_, 'd> {
                 && matches!(&expr.kind, ExprKind::List(xs) | ExprKind::Tuple(xs) if xs.is_empty()))
     }
 
+    #[cfg(feature = "release-opt")]
     fn eval_direct_get_parts(&mut self, get: DirectGet<'_>) -> (Js<'d>, Js<'d>, bool) {
         let (idx_e, src_e, piped, is_string) = match get {
             DirectGet::List { idx, src, piped } => (idx, src, piped, false),
@@ -37,6 +47,7 @@ impl<'d> Gen<'_, 'd> {
         (i, s, is_string)
     }
 
+    #[cfg(feature = "release-opt")]
     fn direct_get_cond_and_read(&self, i: Js<'d>, s: Js<'d>, is_string: bool) -> (Js<'d>, Js<'d>) {
         let a = self.a;
         let cond_doc = docvec![
@@ -70,6 +81,7 @@ impl<'d> Gen<'_, 'd> {
         (cond, read)
     }
 
+    #[cfg(feature = "release-opt")]
     fn bind_direct_get_pat(&mut self, pat: &Pat, read: Js<'d>) {
         match pat {
             Pat::Wild | Pat::Lit(Lit::Unit) => {}
@@ -85,6 +97,7 @@ impl<'d> Gen<'_, 'd> {
         }
     }
 
+    #[cfg(feature = "release-opt")]
     pub(super) fn match_direct_get_expr(
         &mut self,
         scrutinee: &Expr,
@@ -137,6 +150,7 @@ impl<'d> Gen<'_, 'd> {
         Some(self.leaf(&r))
     }
 
+    #[cfg(feature = "release-opt")]
     pub(super) fn match_direct_get_tail(&mut self, scrutinee: &Expr, arms: &[Arm]) -> bool {
         if !self.options.release {
             return false;
@@ -224,9 +238,20 @@ impl<'d> Gen<'_, 'd> {
         object(a, &entries, &js)
     }
 
+    pub(super) fn record_overlay(&mut self, left: &Expr, right: &Expr) -> Js<'d> {
+        #[cfg(feature = "release-opt")]
+        if let Some(js) = self.closed_record_overlay(left, right) {
+            return js;
+        }
+        let values = self.ordered(&[left, right]);
+        let overlay = self.rt("recordOverlay");
+        call(self.a, overlay, &values)
+    }
+
     /// Release: a closed-record overlay `{ ...left; field = val }` or
     /// `{ ...left; ...right }` compiles to a canonical object literal without
     /// allocating an intermediate right record or calling `$rt.recordOverlay`.
+    #[cfg(feature = "release-opt")]
     pub(super) fn closed_record_overlay(&mut self, left: &Expr, right: &Expr) -> Option<Js<'d>> {
         if !self.options.release {
             return None;
@@ -278,6 +303,7 @@ impl<'d> Gen<'_, 'd> {
         Some(self.closed_record_overlay_values(left, left_fields, right, right_fields))
     }
 
+    #[cfg(feature = "release-opt")]
     fn closed_record_overlay_literal(
         &mut self,
         left: &Expr,
@@ -356,6 +382,7 @@ impl<'d> Gen<'_, 'd> {
         object(a, &entries, &parts)
     }
 
+    #[cfg(feature = "release-opt")]
     fn closed_record_overlay_values(
         &mut self,
         left: &Expr,
@@ -416,6 +443,7 @@ impl<'d> Gen<'_, 'd> {
 }
 
 /// Matches a 2-arm guardless `Option` match whose `Some` inner pattern is irrefutable.
+#[cfg(feature = "release-opt")]
 fn extract_some_none_arms<'a>(
     arms: &'a [Arm],
     lang: &Known<'_>,

@@ -9,13 +9,19 @@
 //! release the match is exhaustive: the last test before a failure is not
 //! made.
 
+#[cfg(feature = "release-opt")]
 use flick_pretty::docvec;
 
-use super::doc::{After, Before, Js, MULTILINE, Stmt, block, stmt_flags, text_flags};
+use super::doc::Js;
+#[cfg(feature = "release-opt")]
+use super::doc::{After, Before, MULTILINE, Stmt, block, stmt_flags, text_flags};
 use super::pattern::Test as Tested;
 use super::{Gen, names};
-use crate::ir::{Arm, Expr, Lit, Pat};
+#[cfg(feature = "release-opt")]
+use crate::ir::Lit;
+use crate::ir::{Arm, Expr, Pat};
 use flick_backend_support::decision::{self, Graph, Node, NodeId, Place, Step, Test};
+#[cfg(feature = "release-opt")]
 use flick_ir::Rep;
 
 /// The most arms of a match written through its graph.
@@ -104,6 +110,7 @@ impl<'d> Gen<'_, 'd> {
                     }
                     _ => (&cases[..], *default),
                 };
+                #[cfg(feature = "release-opt")]
                 if self.try_literal_switch(w, *place, cases, default, fall, end)
                     || self.try_tag_switch(w, *place, cases, default, fall, end)
                 {
@@ -155,6 +162,7 @@ impl<'d> Gen<'_, 'd> {
 
     /// Release: emits a JS `switch (subject)` when a decision switch dispatches
     /// at least four string or integer literal tests whose targets are leaves.
+    #[cfg(feature = "release-opt")]
     fn try_literal_switch(
         &mut self,
         w: &mut Walk<'_>,
@@ -231,6 +239,7 @@ impl<'d> Gen<'_, 'd> {
 
     /// Release: emits a JS `switch (subject._tag)` when a decision switch
     /// dispatches at least four tagged ADT constructors.
+    #[cfg(feature = "release-opt")]
     fn try_tag_switch(
         &mut self,
         w: &mut Walk<'_>,
@@ -256,7 +265,7 @@ impl<'d> Gen<'_, 'd> {
             return false;
         }
         let subject = self.place(w, place);
-        if self.unboxed_options.contains(&subject) {
+        if self.is_unboxed_option(&subject) {
             return false;
         }
         let a = self.a;
@@ -334,7 +343,7 @@ impl<'d> Gen<'_, 'd> {
         let mut js = self.place(w, from);
         let (open, part, close) = match step {
             Step::Field(c, 0)
-                if self.unboxed_options.contains(&js)
+                if self.is_unboxed_option(&js)
                     && names::native(self.options.lang, c) == Some(names::Native::Some) =>
             {
                 w.places[place] = Some(js.clone());

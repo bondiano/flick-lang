@@ -48,6 +48,7 @@ impl<'d> Gen<'_, 'd> {
     #[allow(clippy::too_many_lines)]
     fn item(&mut self, item: &Item) -> Vec<Stmt<'d>> {
         match &item.kind {
+            #[cfg(feature = "release-opt")]
             ItemKind::Value {
                 name,
                 dicts,
@@ -124,10 +125,13 @@ impl<'d> Gen<'_, 'd> {
                 } else {
                     self.export_marked(&id, mark, value)
                 };
+                #[cfg(feature = "release-opt")]
                 match self.options.worker(self.module, name) {
                     Some(w) => vec![code, self.applying_worker(&id, w.dicts, w.arity)],
                     None => vec![code],
                 }
+                #[cfg(not(feature = "release-opt"))]
+                vec![code]
             }
             ItemKind::Destructure { pattern, body, .. } => {
                 let (stmts, value) = self.block(|g| g.expr(body));
@@ -196,6 +200,7 @@ impl<'d> Gen<'_, 'd> {
 
     /// The exported worker `id$n` that applies the curried `id`: the value
     /// was optimized into another shape than importers expect.
+    #[cfg(feature = "release-opt")]
     fn applying_worker(&self, id: &str, dicts: usize, arity: usize) -> Stmt<'d> {
         let dict_heads: Vec<String> = (0..dicts).map(|i| format!("$d{i}")).collect();
         let arg_heads: Vec<String> = (0..arity).map(|i| format!("$a{i}")).collect();
@@ -218,6 +223,7 @@ impl<'d> Gen<'_, 'd> {
 
     /// The curried form of the worker `worker` of `dicts` dictionaries and
     /// `arity` value parameters.
+    #[cfg(feature = "release-opt")]
     pub(super) fn curried(&self, worker: &str, dicts: usize, arity: usize) -> Js<'d> {
         let dict_heads: Vec<String> = (0..dicts).map(|i| format!("$d{i}")).collect();
         let arg_heads: Vec<String> = (0..arity).map(|i| format!("$a{i}")).collect();

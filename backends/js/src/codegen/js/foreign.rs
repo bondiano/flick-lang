@@ -7,7 +7,9 @@ use flick_pretty::docvec;
 
 use super::bridge::Toward;
 use super::doc::{After, Before, Head, Js, Stmt, call};
+#[cfg(feature = "release-opt")]
 pub use super::foreign_classify::collect_sync_foreigns;
+#[cfg(feature = "release-opt")]
 pub(super) use super::foreign_classify::{
     plain_callback_foreigns, plain_foreigns, plain_with_callbacks, unbridged_callback_foreign,
 };
@@ -133,8 +135,10 @@ impl<'d> Gen<'_, 'd> {
             return vec![self.export(&names::ident(&f.name), value)];
         }
         let id = names::ident(&f.name);
+        #[cfg(feature = "release-opt")]
         let plain = self.direct_foreigns.contains_key(&f.name) && !bridged;
         // a constant, not `export { … as … }`: the module names it too
+        #[cfg(feature = "release-opt")]
         if plain && params.len() == 1 {
             return vec![self.export(&id, self.leaf(&target))];
         }
@@ -182,6 +186,7 @@ impl<'d> Gen<'_, 'd> {
                 }
             }
         };
+        #[cfg(feature = "release-opt")]
         if let Some(stmts) =
             self.foreign_worker(f, &id, &target, &dicts, &params, plain, bridged, body)
         {
@@ -196,6 +201,7 @@ impl<'d> Gen<'_, 'd> {
         vec![self.export(&id, body)]
     }
 
+    #[cfg(feature = "release-opt")]
     #[allow(clippy::too_many_arguments)]
     fn foreign_worker(
         &self,

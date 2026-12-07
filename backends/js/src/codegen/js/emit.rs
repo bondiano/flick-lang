@@ -20,10 +20,9 @@ use flick_pretty::{Document, DocumentArena, docvec};
 use super::ModuleFormat;
 use super::doc::{WIDTH, lines};
 use super::exports::sync_exports;
-use super::{
-    Gen, Options, Output, adapter, foreign, group, items, kernel, names, relative, release,
-    unbox_option,
-};
+use super::{Gen, Options, Output, adapter, group, items, kernel, names, relative};
+#[cfg(feature = "release-opt")]
+use super::{foreign, release, unbox_option};
 use crate::codegen::exports::reexports;
 use crate::ir::{Item, ItemKind, Module};
 
@@ -96,6 +95,7 @@ pub(super) fn js_at_inner(
             ");"
         ]);
     }
+    #[cfg(feature = "release-opt")]
     sections.extend(g.eq_defs.iter().chain(&g.dict_defs).map(|s| s.doc));
     sections.extend(body);
     sections.extend(g.pending_op_defs.iter().chain(&g.stage_defs).map(|s| s.doc));
@@ -253,6 +253,7 @@ impl<'a, 'd> Gen<'a, 'd> {
             #[cfg(any(feature = "component", not(target_arch = "wasm32")))]
             annotations: HashMap::new(),
             sync_exports: HashMap::new(),
+            #[cfg(feature = "release-opt")]
             workers: if options.release {
                 let exported = |name: &str| {
                     #[cfg(any(feature = "component", not(target_arch = "wasm32")))]
@@ -285,16 +286,19 @@ impl<'a, 'd> Gen<'a, 'd> {
                     _ => None,
                 })
                 .collect(),
+            #[cfg(feature = "release-opt")]
             direct_foreigns: if options.release && !options.typescript() {
                 foreign::plain_foreigns(&module.items, &module.name, options)
             } else {
                 HashMap::new()
             },
+            #[cfg(feature = "release-opt")]
             callback_foreigns: if options.release && !options.typescript() {
                 foreign::plain_callback_foreigns(&module.items, &module.name, options)
             } else {
                 HashMap::new()
             },
+            #[cfg(feature = "release-opt")]
             direct: if options.release {
                 direct_for_module(module, options)
             } else {
@@ -315,24 +319,34 @@ impl<'a, 'd> Gen<'a, 'd> {
             } else {
                 HashMap::new()
             },
+            #[cfg(feature = "release-opt")]
             module_types: module
                 .types
                 .iter()
                 .map(|decl| (decl.name.as_str(), decl))
                 .collect(),
+            #[cfg(feature = "release-opt")]
             eq_helpers: HashMap::new(),
+            #[cfg(feature = "release-opt")]
             eq_defs: Vec::new(),
+            #[cfg(feature = "release-opt")]
             dict_helpers: HashMap::new(),
+            #[cfg(feature = "release-opt")]
             method_helpers: HashMap::new(),
+            #[cfg(feature = "release-opt")]
             dict_defs: Vec::new(),
             op_helpers: HashMap::new(),
             pending_op_defs: Vec::new(),
             emitted_items: HashSet::new(),
             fn_depth: 0,
             stage_defs: Vec::new(),
+            #[cfg(feature = "release-opt")]
             unboxed_option_lists: HashSet::new(),
+            #[cfg(feature = "release-opt")]
             unboxed_options: HashSet::new(),
+            #[cfg(feature = "release-opt")]
             local_uncurried: HashMap::new(),
+            #[cfg(feature = "release-opt")]
             hoisted_somes: unbox_option::collect_hoisted_somes(&module.items, options.lang),
         }
     }
@@ -378,6 +392,7 @@ fn print(
 
 /// Direct-method constants for `module`, preserving every method that
 /// importers recorded from reference IR before built-in optimization (#1069).
+#[cfg(feature = "release-opt")]
 fn direct_for_module(module: &Module, options: &Options<'_>) -> HashMap<(String, String), String> {
     let mut direct = release::direct_constants(&module.items);
     for item in &module.items {
@@ -397,18 +412,25 @@ fn direct_for_module(module: &Module, options: &Options<'_>) -> HashMap<(String,
 /// Includes optional release workers and direct instance methods, whose
 /// physical owner is the same as the binding that defines them.
 pub(crate) fn runtime_exports(item: &Item) -> Vec<String> {
+    #[cfg_attr(
+        not(feature = "release-opt"),
+        expect(unused_mut, reason = "extended when release-opt is enabled")
+    )]
     let mut symbols = items::defined(item);
-    if let Some((name, worker)) = release::exported_worker(item) {
-        let id = names::ident(name);
-        symbols.push(format!("{id}${}", worker.total()));
-        if worker.raw_callbacks.is_some() {
-            symbols.push(format!("{id}$u{}", worker.arity));
+    #[cfg(feature = "release-opt")]
+    {
+        if let Some((name, worker)) = release::exported_worker(item) {
+            let id = names::ident(name);
+            symbols.push(format!("{id}${}", worker.total()));
+            if worker.raw_callbacks.is_some() {
+                symbols.push(format!("{id}$u{}", worker.arity));
+            }
         }
+        symbols.extend(
+            release::direct_methods(item)
+                .into_iter()
+                .map(|(instance, method)| format!("{}${method}", names::instance(instance))),
+        );
     }
-    symbols.extend(
-        release::direct_methods(item)
-            .into_iter()
-            .map(|(instance, method)| format!("{}${method}", names::instance(instance))),
-    );
     symbols
 }
