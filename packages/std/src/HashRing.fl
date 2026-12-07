@@ -313,10 +313,7 @@ let get_shards requested (HashRing self) =
           | None -> (sp, (shard, None))
           | Some (_, name, node, weight) ->
             let prev = Option.with_default 0 (HashMap.get name sp.counts)
-            if prev < 0 then
-              (sp, (shard, None))
-            else
-              given_with plan sp shard name node weight prev
+            if prev < 0 then (sp, (shard, None)) else given_with plan sp shard name node weight prev
         )
         closest
     let left =
