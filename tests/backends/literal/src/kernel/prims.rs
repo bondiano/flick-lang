@@ -188,14 +188,21 @@ impl Kernel {
             ("flick:rt", "listGet", [Value::Int(i), Value::List(items)]) => {
                 self.option(usize::try_from(*i).ok().and_then(|i| items.get(i)).cloned())
             }
-            ("flick:String", "length", [s]) => Value::Int(i32::try_from(units(s)?.len()).ok()?),
-            ("flick:String", "charCodeAt" | "flickCharCodeAt", [Value::Int(i), s]) => self.option(
+            ("flick:String", export, args) => self.call_string(export, args)?,
+            _ => return None,
+        })
+    }
+
+    fn call_string<'a>(&self, export: &str, args: &[Value<'a>]) -> Option<Value<'a>> {
+        Some(match (export, args) {
+            ("length", [s]) => Value::Int(i32::try_from(units(s)?.len()).ok()?),
+            ("charCodeAt" | "flickCharCodeAt", [Value::Int(i), s]) => self.option(
                 usize::try_from(*i)
                     .ok()
                     .and_then(|i| units(s)?.get(i).copied())
                     .map(|u| Value::Int(u.into())),
             ),
-            ("flick:String", "slice" | "flickSlice", [Value::Int(start), Value::Int(end), s]) => {
+            ("slice" | "flickSlice", [Value::Int(start), Value::Int(end), s]) => {
                 let units = units(s)?;
                 let at = |i: i32| {
                     let n = i64::try_from(units.len()).unwrap_or(i64::MAX);
@@ -205,11 +212,7 @@ impl Kernel {
                 let (from, to) = (at(*start), at(*end));
                 from_units(if from < to { &units[from..to] } else { &[] })
             }
-            (
-                "flick:String",
-                "indexOf" | "flickIndexOf" | "lastIndexOf" | "flickLastIndexOf",
-                [part, s],
-            ) => {
+            ("indexOf" | "flickIndexOf" | "lastIndexOf" | "flickLastIndexOf", [part, s]) => {
                 let (part, s) = (units(part)?, units(s)?);
                 let mut at = (0..(s.len() + 1).saturating_sub(part.len()))
                     .filter(|&i| s[i..i + part.len()] == part[..]);
