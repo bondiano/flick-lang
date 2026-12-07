@@ -23,8 +23,10 @@ test("the direct HTTP load keeps ids unique across workers and checks every body
       "--client", "http", "--expect", "item {id}|finished {id}",
       "--workers", "2", "--levels", "1,4", "--warmup", "0",
       "--run", "0.05", "--runs", "1", "--soak", "0.02", "--idle", "0",
+      "--pid", String(process.pid),
     ]);
     assert.match(stdout, /client http/);
+    assert.match(stdout, /server CPU: [\d.]+ s, [\d.]+ µs\/req/);
     assert.match(stdout, /errors: \{"status":0,"body":0,"transport":0,"timeout":0\}/);
     assert.ok(ids.size > 0);
   } finally {

@@ -67,7 +67,7 @@ for (const name of cases) {
         ? ["build", join(root, "tests/run", `${name}.fl`), "--out-dir", dir, "--target", "js", "--runtime", "rt"]
         : target === "js"
           ? ["build", join(root, "tests/run", `${name}.fl`), "--out-dir", dir, "--target", "js", "--runtime", "effect"]
-          : ["build", join(root, "tests/run", `${name}.fl`), "--out-dir", dir, "--target", target],
+          : ["build", join(root, "tests/run", `${name}.fl`), "--out-dir", dir, "--target", target, ...(target === "go" ? ["--allow-tool", "go"] : [])],
       { encoding: "utf8" },
     );
     if (build.status !== 0) {

@@ -27,6 +27,10 @@ type pairReport struct {
 	Native stats `json:"native"`
 }
 
+type groupReport struct {
+	Items []stats `json:"items"`
+}
+
 func withEnv(gogc string) []string {
 	base := os.Environ()
 	if gogc == "" {
@@ -139,8 +143,50 @@ func measurePair(goBin, nativeBin string, args []string, runs int, env []string)
 	}, nil
 }
 
+func measureGroup(cmds [][]string, runs int, env []string) (groupReport, error) {
+	k := len(cmds)
+	if k == 0 {
+		return groupReport{}, fmt.Errorf("empty command group")
+	}
+	wants := make([][]byte, k)
+	cpus := make([][]float64, k)
+	walls := make([][]float64, k)
+	for idx, cmd := range cmds {
+		if len(cmd) == 0 {
+			return groupReport{}, fmt.Errorf("empty command at index %d", idx)
+		}
+		want, _, _, err := runOnce(cmd[0], cmd[1:], env)
+		if err != nil {
+			return groupReport{}, err
+		}
+		wants[idx] = want
+		cpus[idx] = make([]float64, 0, runs)
+		walls[idx] = make([]float64, 0, runs)
+	}
+	for r := 0; r < runs; r++ {
+		for offset := 0; offset < k; offset++ {
+			idx := (r + offset) % k
+			cmd := cmds[idx]
+			got, c, w, err := runOnce(cmd[0], cmd[1:], env)
+			if err != nil {
+				return groupReport{}, err
+			}
+			if !bytes.Equal(got, wants[idx]) {
+				return groupReport{}, fmt.Errorf("%s stdout changed across runs", strings.Join(cmd, " "))
+			}
+			cpus[idx] = append(cpus[idx], c)
+			walls[idx] = append(walls[idx], w)
+		}
+	}
+	items := make([]stats, k)
+	for idx := range cmds {
+		items[idx] = summarize(wants[idx], cpus[idx], walls[idx])
+	}
+	return groupReport{Items: items}, nil
+}
+
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: rusage --runs <n> [--gogc <val>] (--pair <go> <native> [-- args...] | -- <cmd> [args...])")
+	fmt.Fprintln(os.Stderr, "usage: rusage --runs <n> [--gogc <val>] (--pair <go> <native> [-- args...] | --group <json> | -- <cmd> [args...])")
 	os.Exit(2)
 }
 
@@ -148,6 +194,7 @@ func main() {
 	runs := 7
 	gogc := ""
 	pair := false
+	groupJSON := ""
 	var goBin, nativeBin string
 	var rest []string
 
@@ -178,6 +225,12 @@ func main() {
 			goBin = args[i+1]
 			nativeBin = args[i+2]
 			i += 2
+		case "--group":
+			i++
+			if i >= len(args) {
+				usage()
+			}
+			groupJSON = args[i]
 		case "--":
 			rest = args[i+1:]
 			i = len(args)
@@ -188,6 +241,23 @@ func main() {
 
 	env := withEnv(gogc)
 	enc := json.NewEncoder(os.Stdout)
+	if groupJSON != "" {
+		var cmds [][]string
+		if err := json.Unmarshal([]byte(groupJSON), &cmds); err != nil {
+			fmt.Fprintf(os.Stderr, "invalid --group JSON: %v\n", err)
+			os.Exit(2)
+		}
+		rep, err := measureGroup(cmds, runs, env)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		if err := enc.Encode(rep); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	if pair {
 		rep, err := measurePair(goBin, nativeBin, rest, runs, env)
 		if err != nil {

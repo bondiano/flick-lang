@@ -1,0 +1,48 @@
+// Primitive List.sort / List.sort_by fast paths and user-defined Ord dispatch.
+module App.Main exposing (main)
+
+type Rev = Rev Int
+
+instance Eq Rev =
+  let eq a b =
+    match (a, b) with
+    | (Rev x, Rev y) -> x == y
+
+instance Ord Rev =
+  let compare a b =
+    match (a, b) with
+    | (Rev x, Rev y) -> compare y x
+
+instance Show Rev =
+  let show r =
+    match r with
+    | Rev x -> "Rev " ++ show x
+
+float_tag : Float -> String
+let float_tag x =
+  if Float.is_nan x then
+    "NaN"
+  else if x == 0.0 then
+    (if 1.0 / x < 0.0 then "-0" else "+0")
+  else
+    show x
+
+main : Unit ->{Host.Console; AppError} Unit
+let main () =
+  let ints = List.sort [3, 1, 4, 1, 5, -2, 0]
+  Platform.stdout_line (show ints)
+  let nan = 0.0 / 0.0
+  let floats = List.sort [2.5, nan, -0.0, 0.0, -1.5, nan, 1.5]
+  Platform.stdout_line (String.join "," (List.map float_tag floats))
+  let strs = List.sort ["b", "a", "ab", "", "b"]
+  Platform.stdout_line (show strs)
+  let revs = List.sort [Rev 1, Rev 3, Rev 2, Rev 3]
+  Platform.stdout_line (show revs)
+  let keyed =
+    List.sort_by (fun a b -> compare a.k b.k) [
+      { k = 2; v = "a" },
+      { k = 1; v = "b" },
+      { k = 2; v = "c" },
+      { k = 1; v = "d" },
+    ]
+  Platform.stdout_line (String.join "," (List.map (show _1.k ++ ":" ++ _1.v) keyed))

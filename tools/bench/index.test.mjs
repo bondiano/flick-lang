@@ -5,11 +5,11 @@ import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { buildRusage, checkNativeCoverage, evaluateRow, formatReport, measurePair } from "./index.mjs";
+import { buildRusage, checkNativeCoverage, evaluateRow, formatReport, measureGroup, measurePair } from "./index.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
-test("every tools/bench/*.fl has a native Go counterpart, a header comment and a one-line budget", () => {
+test("every tools/bench/*.fl has native Go and JS counterparts, header comments and a one-line budget", () => {
   const programs = readdirSync(here)
     .filter((f) => f.endsWith(".fl"))
     .map((f) => path.basename(f, ".fl"))
@@ -21,20 +21,30 @@ test("every tools/bench/*.fl has a native Go counterpart, a header comment and a
     .filter((d) => d.isDirectory() && existsSync(path.join(nativeDir, d.name, "main.go")))
     .map((d) => d.name);
 
+  const nativeJsDir = path.join(here, "native-js");
+  const nativeJsFiles = readdirSync(nativeJsDir)
+    .filter((f) => f.endsWith(".mjs"))
+    .map((f) => path.basename(f, ".mjs"));
+
   const rawBudgets = readFileSync(path.join(here, "budgets.json"), "utf8");
   const budgets = JSON.parse(rawBudgets);
-  assert.deepEqual(checkNativeCoverage(programs, nativeDirs, budgets), []);
+  assert.deepEqual(checkNativeCoverage(programs, nativeDirs, nativeJsFiles, budgets), []);
 
   for (const name of programs) {
-    const source = readFileSync(path.join(nativeDir, name, "main.go"), "utf8");
-    assert.match(source, /^\/\/ Hand-written Go counterpart of tools\/bench\//, `${name}/main.go missing header comment`);
-    assert.match(source, /Algorithm differences:/, `${name}/main.go missing algorithm differences note`);
+    const goSource = readFileSync(path.join(nativeDir, name, "main.go"), "utf8");
+    assert.match(goSource, /^\/\/ Hand-written Go counterpart of tools\/bench\//, `${name}/main.go missing header comment`);
+    assert.match(goSource, /Algorithm differences:/, `${name}/main.go missing algorithm differences note`);
+
+    const jsSource = readFileSync(path.join(nativeJsDir, `${name}.mjs`), "utf8");
+    assert.match(jsSource, /^\/\/ Hand-written JavaScript counterpart of tools\/bench\//, `${name}.mjs missing header comment`);
+    assert.match(jsSource, /Algorithm differences:/, `${name}.mjs missing algorithm differences note`);
+
     const budgetLines = rawBudgets.split("\n").filter((line) => line.includes(`"${name}":`));
     assert.equal(budgetLines.length, 1, `${name} budget must live on a single line in budgets.json`);
   }
 });
 
-test("rusage alternates two Go binaries at the requested GOGC and catches stdout mismatches", () => {
+test("rusage alternates binaries and command groups and catches stdout mismatches", () => {
   const tmpParent = path.join(here, "../../target/tmp");
   mkdirSync(tmpParent, { recursive: true });
   const tmp = mkdtempSync(path.join(tmpParent, "flick-bench-test-"));
@@ -87,13 +97,18 @@ func main() { fmt.Println("wrong") }
     assert.equal(matched.go.wallMinMs > 0, true);
     assert.equal(matched.native.wallMinMs > 0, true);
 
+    const group = measureGroup(rusageBin, { runs: 2, gogc: "400", cmds: [[progA], [progB]] });
+    assert.equal(group.length, 2);
+    assert.equal(group[0].stdout, "400:19999900000\n");
+    assert.equal(group[1].stdout, "400:19999900000\n");
+
     const mismatched = measurePair(rusageBin, { runs: 1, gogc: "400", goBin: progA, nativeBin: progMismatch });
     assert.throws(() =>
       evaluateRow(
         {
           name: "probe",
-          jsMs: 10,
-          jsOutput: mismatched.go.stdout,
+          rtStdout: mismatched.go.stdout,
+          rtCpuMs: 10,
           goStdout: mismatched.go.stdout,
           goWallMs: mismatched.go.wallMinMs,
           goCpuMs: Math.max(mismatched.go.cpuMinMs, 0.1),
@@ -102,7 +117,7 @@ func main() { fmt.Println("wrong") }
           nativeWallMs: mismatched.native.wallMinMs,
           nativeCpuMs: Math.max(mismatched.native.cpuMinMs, 0.1),
         },
-        { probe: 2 },
+        { probe: { go: 2, js: 2 } },
       ),
     );
   } finally {
@@ -110,12 +125,20 @@ func main() { fmt.Println("wrong") }
   }
 });
 
-test("formatReport prints Go and native executable sizes in megabytes", () => {
-  const paired = evaluateRow(
+test("formatReport prints JS rt/native, w/o startup, effect/native, Go/native and separates mutating rows", () => {
+  const startup = evaluateRow(
     {
       name: "startup",
-      jsMs: 32,
-      jsOutput: "ok\n",
+      rtStdout: "ok\n",
+      rtWallMs: 40,
+      rtCpuMs: 54,
+      effectStdout: "ok\n",
+      effectWallMs: 160,
+      effectCpuMs: 200,
+      hasNativeJs: true,
+      nativeJsStdout: "ok\n",
+      nativeJsWallMs: 14,
+      nativeJsCpuMs: 20,
       goStdout: "ok\n",
       goWallMs: 1.5,
       goCpuMs: 1.2,
@@ -126,13 +149,45 @@ test("formatReport prints Go and native executable sizes in megabytes", () => {
       nativeCpuMs: 1.1,
       nativeBytes: 2_355_228,
     },
-    { startup: 1.3 },
+    { startup: { go: 1.3, js: 3.0 } },
+    34,
+  );
+  const classes = evaluateRow(
+    {
+      name: "classes",
+      rtStdout: "[1]\n",
+      rtWallMs: 100,
+      rtCpuMs: 104,
+      effectStdout: "[1]\n",
+      effectWallMs: 300,
+      effectCpuMs: 310,
+      hasNativeJs: true,
+      nativeJsStdout: "[1]\n",
+      nativeJsWallMs: 65,
+      nativeJsCpuMs: 70,
+      goStdout: "[1]\n",
+      goWallMs: 10,
+      goCpuMs: 10,
+      goBytes: 2_800_000,
+      hasNative: true,
+      nativeStdout: "[1]\n",
+      nativeWallMs: 5,
+      nativeCpuMs: 5,
+      nativeBytes: 2_400_000,
+    },
+    { classes: { go: 2.5, js: 1.6 } },
+    34,
   );
   const single = evaluateRow(
     {
       name: "exchange",
-      jsMs: 40,
-      jsOutput: "done\n",
+      rtStdout: "done\n",
+      rtWallMs: 40,
+      rtCpuMs: 40,
+      effectStdout: "done\n",
+      effectWallMs: 80,
+      effectCpuMs: 80,
+      hasNativeJs: false,
       goStdout: "done\n",
       goWallMs: 5.0,
       goCpuMs: 4.5,
@@ -140,8 +195,9 @@ test("formatReport prints Go and native executable sizes in megabytes", () => {
       hasNative: false,
     },
     {},
+    34,
   );
-  const report = formatReport([paired, single], {
+  const report = formatReport([startup, classes, single], {
     cpu: "Test CPU",
     node: "v24.22.3",
     go: "go1.27.3 linux/amd64",
@@ -151,7 +207,9 @@ test("formatReport prints Go and native executable sizes in megabytes", () => {
     loadBefore: "0.10 0.10 0.10",
     loadAfter: "0.10 0.10 0.10",
   });
-  assert.match(report, /\| Go, MB \| native, MB \|/);
-  assert.match(report, /\| startup \| 32\.0 \| 1\.5 \| 1\.2 \| 1\.4 \| 1\.1 \| 2\.65 \| 2\.36 \| 0\.05 \| 1\.09 \| 1\.3 \|/);
-  assert.match(report, /\| exchange \| 40\.0 \| 5\.0 \| 4\.5 \| — \| — \| 5\.10 \| — \| 0\.13 \| — \| — \|/);
+  assert.match(report, /\| rt \/ native \| w\/o startup \| effect \/ native \| JS budget \|/);
+  assert.match(report, /\| startup \| 54\.0 \| 20\.0 \| 2\.70 \| 1\.00 \| 10\.00 \| 3 \| 1\.2 \| 1\.1 \| 1\.09 \| 1\.3 \| 2\.65 \| 2\.36 \|/);
+  assert.match(report, /Mutated in place in native/);
+  assert.match(report, /\| classes\* \| 104\.0 \| 70\.0 \| 1\.49 \| 1\.00 \| 4\.43 \| 1\.6 \|/);
+  assert.match(report, /\| exchange \| 40\.0 \| — \| — \| — \| — \| — \| 4\.5 \| — \| — \| — \| 5\.10 \| — \|/);
 });

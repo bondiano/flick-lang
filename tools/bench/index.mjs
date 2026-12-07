@@ -1,12 +1,10 @@
-// Benchmarks of the JS and Go targets, and of the Go output against the same
-// program written in Go (`tools/bench/native/<name>/main.go`): each
-// `tools/bench/*.fl`, and each example project of `projects`, is built in
-// release. Node runs `runs` times after a warm-up (median wall time). The
-// Flick Go executable and its native Go counterpart run alternately `runs`
-// times after a warm-up at the same `GOGC` (400 unless set in the environment),
-// timed through `os.ProcessState` rusage (least user+sys CPU time and least
-// wall time). JS, Flick Go and native Go must print identical stdout, and
-// each `Go / native` CPU ratio must stay within `tools/bench/budgets.json`.
+// Benchmarks of the JS (rt and effect) and Go targets against hand-written JS
+// (`tools/bench/native-js/<name>.mjs`) and Go (`tools/bench/native/<name>/main.go`):
+// each `tools/bench/*.fl`, and each example project of `projects`, is built in
+// release. Counterparts run alternately after a warm-up via `rusage` (least
+// user+sys CPU time and least wall time). JS rt, JS effect, native JS, Flick Go
+// and native Go must print identical stdout, and both `rt / native` and
+// `Go / native` CPU ratios must stay within `tools/bench/budgets.json`.
 //
 //   node tools/bench/index.mjs target/debug/flick [runs]
 import { spawnSync } from "node:child_process";
@@ -20,9 +18,12 @@ const binExt = process.platform === "win32" ? ".exe" : "";
 const exe = `flick-main${binExt}`;
 
 /** Programs whose idiomatic Go counterpart mutates in place what Flick keeps persistent. */
-export const MUTATED_IN_PLACE = new Set(["hashmap", "trie"]);
+export const GO_MUTATED_IN_PLACE = new Set(["hashmap", "trie", "insert_many"]);
+/** Programs whose idiomatic JS counterpart mutates in place what Flick keeps persistent. */
+export const JS_MUTATED_IN_PLACE = new Set(["hashmap", "trie", "classes", "insert_many"]);
+export const MUTATED_IN_PLACE = JS_MUTATED_IN_PLACE;
 
-export const parseBudget = (entry) => {
+const parseTargetBudget = (entry) => {
   if (typeof entry === "number") return { budget: entry, reason: undefined };
   if (entry && typeof entry === "object" && typeof entry.budget === "number") {
     return { budget: entry.budget, reason: entry.reason };
@@ -30,25 +31,55 @@ export const parseBudget = (entry) => {
   return { budget: undefined, reason: undefined };
 };
 
-export const checkNativeCoverage = (programs, nativeDirs, budgets) => {
-  const nativeSet = new Set(nativeDirs);
+export const parseBudget = (entry, target = "go") => {
+  if (entry && typeof entry === "object" && ("go" in entry || "js" in entry)) {
+    return parseTargetBudget(entry[target]);
+  }
+  if (target === "js") return { budget: undefined, reason: undefined };
+  return parseTargetBudget(entry);
+};
+
+export const checkNativeCoverage = (programs, nativeGoDirs, nativeJsFiles, budgets) => {
+  // Backwards-compatible 3-arg call support if needed in tests:
+  const hasJsArg = Array.isArray(nativeJsFiles);
+  const actualBudgets = hasJsArg ? budgets : nativeJsFiles;
+  const goSet = new Set(nativeGoDirs);
+  const jsSet = hasJsArg ? new Set(nativeJsFiles) : null;
   const errors = [];
   for (const name of programs) {
-    if (!nativeSet.has(name)) {
+    if (!goSet.has(name)) {
       errors.push(`${name}: missing native Go program tools/bench/native/${name}/main.go`);
     }
-    const { budget } = parseBudget(budgets[name]);
-    if (!Number.isFinite(budget) || budget <= 0) {
-      errors.push(`${name}: missing positive budget in tools/bench/budgets.json`);
+    if (jsSet !== null && !jsSet.has(name)) {
+      errors.push(`${name}: missing native JS program tools/bench/native-js/${name}.mjs`);
+    }
+    const { budget: goBudget } = parseBudget(actualBudgets[name], "go");
+    if (!Number.isFinite(goBudget) || goBudget <= 0) {
+      errors.push(`${name}: missing positive Go budget in tools/bench/budgets.json`);
+    }
+    if (jsSet !== null) {
+      const { budget: jsBudget } = parseBudget(actualBudgets[name], "js");
+      if (!Number.isFinite(jsBudget) || jsBudget <= 0) {
+        errors.push(`${name}: missing positive JS budget in tools/bench/budgets.json`);
+      }
     }
   }
   return errors;
 };
 
-export const evaluateRow = (row, budgets) => {
+export const evaluateRow = (row, budgets, startupGapCpuMs = 0) => {
   const {
     name,
-    jsOutput,
+    rtStdout,
+    rtWallMs,
+    rtCpuMs,
+    effectStdout,
+    effectWallMs,
+    effectCpuMs,
+    hasNativeJs = false,
+    nativeJsStdout,
+    nativeJsWallMs,
+    nativeJsCpuMs,
     goStdout,
     goWallMs,
     goCpuMs,
@@ -59,93 +90,135 @@ export const evaluateRow = (row, budgets) => {
     nativeCpuMs,
     nativeBytes,
   } = row;
-  if (jsOutput !== goStdout) {
-    throw new Error(`${name}: js printed ${JSON.stringify(jsOutput)}, go printed ${JSON.stringify(goStdout)}`);
+
+  const jsPrimaryStdout = rtStdout ?? row.jsOutput;
+  if (effectStdout !== undefined && rtStdout !== effectStdout) {
+    throw new Error(`${name}: rt printed ${JSON.stringify(rtStdout)}, effect printed ${JSON.stringify(effectStdout)}`);
   }
-  const mutated = MUTATED_IN_PLACE.has(name);
-  if (!hasNative) {
-    return {
-      name,
-      mutated: false,
-      hasNative: false,
-      jsMs: row.jsMs,
-      goWallMs,
-      goCpuMs,
-      goBytes,
-      goJsRatio: goWallMs / row.jsMs,
-      error: null,
-    };
+  if (jsPrimaryStdout !== goStdout) {
+    throw new Error(`${name}: js printed ${JSON.stringify(jsPrimaryStdout)}, go printed ${JSON.stringify(goStdout)}`);
   }
-  if (goStdout !== nativeStdout) {
+  if (hasNativeJs && jsPrimaryStdout !== nativeJsStdout) {
+    throw new Error(`${name}: js printed ${JSON.stringify(jsPrimaryStdout)}, native-js printed ${JSON.stringify(nativeJsStdout)}`);
+  }
+  if (hasNative && goStdout !== nativeStdout) {
     throw new Error(`${name}: go printed ${JSON.stringify(goStdout)}, native printed ${JSON.stringify(nativeStdout)}`);
   }
-  if (!(nativeCpuMs > 0)) {
-    throw new Error(`${name}: native CPU time is ${nativeCpuMs} ms; benchmark is too short to form a ratio`);
+
+  const mutated = JS_MUTATED_IN_PLACE.has(name) || GO_MUTATED_IN_PLACE.has(name);
+  const errors = [];
+
+  let rtRatio = null;
+  let rtNoStartupRatio = null;
+  let effectRatio = null;
+  let jsBudget = null;
+  let jsFailed = false;
+
+  if (hasNativeJs) {
+    if (!(nativeJsCpuMs > 0)) {
+      throw new Error(`${name}: native JS CPU time is ${nativeJsCpuMs} ms; benchmark is too short to form a ratio`);
+    }
+    rtRatio = Math.round((rtCpuMs / nativeJsCpuMs) * 100) / 100;
+    const adjustedRt = name === "startup" ? nativeJsCpuMs : Math.max(0, rtCpuMs - startupGapCpuMs);
+    rtNoStartupRatio = Math.round((adjustedRt / nativeJsCpuMs) * 100) / 100;
+    effectRatio = Math.round((effectCpuMs / nativeJsCpuMs) * 100) / 100;
+    const parsedJs = parseBudget(budgets[name], "js");
+    if (!Number.isFinite(parsedJs.budget) || parsedJs.budget <= 0) {
+      jsFailed = true;
+      errors.push(`${name} has no JS budget in tools/bench/budgets.json`);
+    } else {
+      jsBudget = parsedJs.budget;
+      if (rtRatio > jsBudget) {
+        jsFailed = true;
+        errors.push(`${name} rt / native is ${rtRatio.toFixed(2)}x, past its budget of ${jsBudget}x`);
+      }
+    }
   }
-  const ratio = Math.round((goCpuMs / nativeCpuMs) * 100) / 100;
-  const { budget } = parseBudget(budgets[name]);
-  if (!Number.isFinite(budget) || budget <= 0) {
-    return {
-      name,
-      mutated,
-      hasNative: true,
-      jsMs: row.jsMs,
-      goWallMs,
-      goCpuMs,
-      goBytes,
-      nativeWallMs,
-      nativeCpuMs,
-      nativeBytes,
-      goJsRatio: goWallMs / row.jsMs,
-      ratio,
-      budget: null,
-      failed: true,
-      error: `${name} has no budget in tools/bench/budgets.json`,
-    };
+
+  let goRatio = null;
+  let goBudget = null;
+  let goFailed = false;
+
+  if (hasNative) {
+    if (!(nativeCpuMs > 0)) {
+      throw new Error(`${name}: native Go CPU time is ${nativeCpuMs} ms; benchmark is too short to form a ratio`);
+    }
+    goRatio = Math.round((goCpuMs / nativeCpuMs) * 100) / 100;
+    const parsedGo = parseBudget(budgets[name], "go");
+    if (!Number.isFinite(parsedGo.budget) || parsedGo.budget <= 0) {
+      goFailed = true;
+      errors.push(`${name} has no Go budget in tools/bench/budgets.json`);
+    } else {
+      goBudget = parsedGo.budget;
+      if (goRatio > goBudget) {
+        goFailed = true;
+        errors.push(`${name} Go / native is ${goRatio.toFixed(2)}x, past its budget of ${goBudget}x`);
+      }
+    }
   }
-  const failed = ratio > budget;
+
   return {
     name,
-    mutated,
-    hasNative: true,
-    jsMs: row.jsMs,
+    mutated: (hasNativeJs || hasNative) && mutated,
+    hasNativeJs,
+    rtWallMs: rtWallMs ?? row.jsMs ?? 0,
+    rtCpuMs: rtCpuMs ?? row.jsMs ?? 0,
+    effectWallMs: effectWallMs ?? row.jsMs ?? 0,
+    effectCpuMs: effectCpuMs ?? row.jsMs ?? 0,
+    nativeJsWallMs,
+    nativeJsCpuMs,
+    rtRatio,
+    rtNoStartupRatio,
+    effectRatio,
+    jsBudget,
+    jsFailed,
+    hasNative,
     goWallMs,
     goCpuMs,
     goBytes,
     nativeWallMs,
     nativeCpuMs,
     nativeBytes,
-    goJsRatio: goWallMs / row.jsMs,
-    ratio,
-    budget,
-    failed,
-    error: failed ? `${name} Go / native is ${ratio.toFixed(2)}x, past its budget of ${budget}x` : null,
+    ratio: goRatio,
+    budget: goBudget,
+    failed: goFailed,
+    jsFailedOrGoFailed: jsFailed || goFailed,
+    error: errors.length > 0 ? errors.join("; ") : null,
   };
 };
 
 const formatMegabytes = (bytes) => (Number.isFinite(bytes) && bytes >= 0 ? (bytes / 1e6).toFixed(2) : "—");
 
 const TABLE_HEADER = [
-  "| program | JS, ms | Go wall, ms | Go CPU, ms | native wall, ms | native CPU, ms | Go, MB | native, MB | Go / JS | Go / native | budget |",
-  "| - | -: | -: | -: | -: | -: | -: | -: | -: | -: | -: |",
+  "| program | rt CPU, ms | JS native, ms | rt / native | w/o startup | effect / native | JS budget | Go CPU, ms | Go native, ms | Go / native | Go budget | Go, MB | native, MB |",
+  "| - | -: | -: | -: | -: | -: | -: | -: | -: | -: | -: | -: | -: |",
 ].join("\n");
 
 const formatRow = (r) => {
   const label = r.mutated ? `${r.name}*` : r.name;
-  const js = r.jsMs.toFixed(1);
-  const goWall = r.goWallMs.toFixed(1);
+  const rtCpu = r.rtCpuMs.toFixed(1);
+  const natJs = r.hasNativeJs ? r.nativeJsCpuMs.toFixed(1) : "—";
+  const rtRatio = r.hasNativeJs ? r.rtRatio.toFixed(2) : "—";
+  const noStart = r.hasNativeJs ? r.rtNoStartupRatio.toFixed(2) : "—";
+  const effRatio = r.hasNativeJs ? r.effectRatio.toFixed(2) : "—";
+  const jsBud = !r.hasNativeJs
+    ? "—"
+    : r.jsBudget === null
+      ? "— (missing)"
+      : `${r.jsBudget}${r.jsFailed ? " (failed)" : ""}`;
+
   const goCpu = r.goCpuMs.toFixed(1);
+  const natGo = r.hasNative ? r.nativeCpuMs.toFixed(1) : "—";
+  const goRatio = r.hasNative ? r.ratio.toFixed(2) : "—";
+  const goBud = !r.hasNative
+    ? "—"
+    : r.budget === null
+      ? "— (missing)"
+      : `${r.budget}${r.failed ? " (failed)" : ""}`;
   const goSize = formatMegabytes(r.goBytes);
-  const goJs = r.goJsRatio.toFixed(2);
-  if (!r.hasNative) {
-    return `| ${label} | ${js} | ${goWall} | ${goCpu} | — | — | ${goSize} | — | ${goJs} | — | — |`;
-  }
-  const natWall = r.nativeWallMs.toFixed(1);
-  const natCpu = r.nativeCpuMs.toFixed(1);
-  const natSize = formatMegabytes(r.nativeBytes);
-  const ratio = r.ratio.toFixed(2);
-  const budget = r.budget === null ? "— (missing)" : `${r.budget}${r.failed ? " (failed)" : ""}`;
-  return `| ${label} | ${js} | ${goWall} | ${goCpu} | ${natWall} | ${natCpu} | ${goSize} | ${natSize} | ${goJs} | ${ratio} | ${budget} |`;
+  const natSize = r.hasNative ? formatMegabytes(r.nativeBytes) : "—";
+
+  return `| ${label} | ${rtCpu} | ${natJs} | ${rtRatio} | ${noStart} | ${effRatio} | ${jsBud} | ${goCpu} | ${natGo} | ${goRatio} | ${goBud} | ${goSize} | ${natSize} |`;
 };
 
 export const formatReport = (rows, meta) => {
@@ -154,7 +227,7 @@ export const formatReport = (rows, meta) => {
   const lines = [
     `${meta.cpu}, Node ${meta.node}, ${meta.go}, GOGC=${meta.gogc}`,
     `load average ${meta.loadBefore} before, ${meta.loadAfter} after`,
-    `JS: median wall of ${meta.jsRuns} runs after a warm-up; Go & native: least user+sys CPU (rusage) and least wall of ${meta.goRuns} alternated runs after a warm-up, whole process, release`,
+    `JS (rt, native, effect) & Go (flick, native): least user+sys CPU (rusage) and least wall of ${meta.goRuns} alternated runs after a warm-up, whole process, release`,
     "",
     TABLE_HEADER,
     ...persistent.map(formatRow),
@@ -162,7 +235,7 @@ export const formatReport = (rows, meta) => {
   if (mutated.length > 0) {
     lines.push(
       "",
-      "Mutated in place in native Go (* Flick keeps the structure persistent):",
+      "Mutated in place in native (* Flick keeps the structure persistent):",
       "",
       TABLE_HEADER,
       ...mutated.map(formatRow),
@@ -192,22 +265,17 @@ export const measurePair = (rusageBin, { runs, gogc, goBin, nativeBin, args = []
   return JSON.parse(raw);
 };
 
+export const measureGroup = (rusageBin, { runs, gogc = "", cmds }) => {
+  const flagArgs = ["--runs", String(runs)];
+  if (gogc !== "") flagArgs.push("--gogc", gogc);
+  flagArgs.push("--group", JSON.stringify(cmds));
+  const raw = run(rusageBin, flagArgs);
+  return JSON.parse(raw).items;
+};
+
 export const measureSingle = (rusageBin, { runs, gogc, bin, args = [] }) => {
   const raw = run(rusageBin, ["--runs", String(runs), "--gogc", gogc, "--", bin, ...args]);
   return JSON.parse(raw);
-};
-
-/** The median wall time of `runs` runs in ms, after one warm-up, and the output. */
-const timeNode = (command, args, runs) => {
-  const output = run(command, args);
-  const times = [];
-  for (let i = 0; i < runs; i++) {
-    const started = performance.now();
-    run(command, args);
-    times.push(performance.now() - started);
-  }
-  times.sort((a, b) => a - b);
-  return { ms: times[times.length >> 1], output };
 };
 
 /** The 1, 5 and 15 minute load averages, where Linux tells them. */
@@ -230,10 +298,11 @@ const main = () => {
     console.error(`invalid runs count: ${runsArg}`);
     process.exit(2);
   }
-  const goRuns = jsRuns < 5 ? jsRuns : Math.max(jsRuns, 11);
+  const runs = jsRuns < 5 ? jsRuns : Math.max(jsRuns, 11);
   const gogc = process.env.GOGC ?? "400";
   const out = join(here, "../../target/bench");
   const nativeDir = join(here, "native");
+  const nativeJsDir = join(here, "native-js");
   const nativeOut = join(out, "native");
   mkdirSync(nativeOut, { recursive: true });
 
@@ -248,8 +317,13 @@ const main = () => {
         .filter((d) => d.isDirectory() && existsSync(join(nativeDir, d.name, "main.go")))
         .map((d) => d.name)
     : [];
+  const nativeJsFiles = existsSync(nativeJsDir)
+    ? readdirSync(nativeJsDir)
+        .filter((f) => f.endsWith(".mjs"))
+        .map((f) => basename(f, ".mjs"))
+    : [];
 
-  const coverageErrors = checkNativeCoverage(programs, nativeDirs, budgets);
+  const coverageErrors = checkNativeCoverage(programs, nativeDirs, nativeJsFiles, budgets);
   if (coverageErrors.length > 0) {
     for (const e of coverageErrors) console.error(`error: ${e}`);
     process.exit(1);
@@ -262,13 +336,21 @@ const main = () => {
   // grants `go` in its own `[tools]`.
   const projects = [{ name: "exchange", dir: join(here, "../../examples/exchange"), args: ["run"] }];
 
-  const jobs = [
+  const only = process.env.FLICK_BENCH_ONLY
+    ? new Set(
+        process.env.FLICK_BENCH_ONLY.split(",")
+          .map((s) => s.trim())
+          .filter(Boolean),
+      )
+    : null;
+  const allJobs = [
     ...programs.map((name) => ({
       name,
       input: [join(here, `${name}.fl`)],
       go: ["--allow-tool", "go"],
       args: [],
       hasNative: true,
+      hasNativeJs: true,
     })),
     ...projects.map(({ name, dir, args }) => ({
       name,
@@ -276,39 +358,102 @@ const main = () => {
       go: [],
       args,
       hasNative: existsSync(join(nativeDir, name, "main.go")),
+      hasNativeJs: existsSync(join(nativeJsDir, `${name}.mjs`)),
     })),
   ];
+  const jobs = only ? allJobs.filter((j) => only.has(j.name) || j.name === "startup") : allJobs;
 
+  let startupGapCpuMs = 0;
   const evaluated = [];
-  for (const { name, input, go: goFlags, args, hasNative } of jobs) {
-    for (const target of ["js", "go"]) {
-      const extra = target === "js" ? ["--runtime", "effect"] : goFlags;
-      run(flick, [
-        "build",
-        ...input,
-        "--target",
-        target,
-        ...extra,
-        "--profile",
-        "release",
-        "--out-dir",
-        join(out, target, name),
-      ]);
+  for (const { name, input, go: goFlags, args, hasNative, hasNativeJs } of jobs) {
+    run(flick, [
+      "build",
+      ...input,
+      "--target",
+      "js",
+      "--runtime",
+      "rt",
+      "--profile",
+      "release",
+      "--out-dir",
+      join(out, "js-rt", name),
+    ]);
+    run(flick, [
+      "build",
+      ...input,
+      "--target",
+      "js",
+      "--runtime",
+      "effect",
+      "--profile",
+      "release",
+      "--out-dir",
+      join(out, "js-effect", name),
+    ]);
+    run(flick, [
+      "build",
+      ...input,
+      "--target",
+      "go",
+      ...goFlags,
+      "--profile",
+      "release",
+      "--out-dir",
+      join(out, "go", name),
+    ]);
+
+    const rtMain = join(out, "js-rt", name, "flick-main.js");
+    const effectMain = join(out, "js-effect", name, "flick-main.js");
+    const nodeBin = process.execPath;
+
+    let rtStats;
+    let effectStats;
+    let nativeJsStats;
+    if (hasNativeJs) {
+      const nativeMjs = join(nativeJsDir, `${name}.mjs`);
+      [rtStats, nativeJsStats, effectStats] = measureGroup(rusageBin, {
+        runs,
+        cmds: [
+          [nodeBin, rtMain, ...args],
+          [nodeBin, nativeMjs, ...args],
+          [nodeBin, effectMain, ...args],
+        ],
+      });
+      if (name === "startup") {
+        startupGapCpuMs = Math.max(0, rtStats.cpuMinMs - nativeJsStats.cpuMinMs);
+      }
+    } else {
+      const projectRuns = Math.min(jsRuns, 3);
+      [rtStats, effectStats] = measureGroup(rusageBin, {
+        runs: projectRuns,
+        cmds: [
+          [nodeBin, rtMain, ...args],
+          [nodeBin, effectMain, ...args],
+        ],
+      });
     }
-    const js = timeNode("node", [join(out, "js", name, "flick-main.js"), ...args], jsRuns);
+
     const goBin = join(out, "go", name, exe);
     const goBytes = statSync(goBin).size;
     if (hasNative) {
       const nativeBin = join(nativeOut, `${name}${binExt}`);
       run("go", ["build", "-o", nativeBin, `./${name}`], { cwd: nativeDir });
       const nativeBytes = statSync(nativeBin).size;
-      const pair = measurePair(rusageBin, { runs: goRuns, gogc, goBin, nativeBin, args });
+      const pair = measurePair(rusageBin, { runs, gogc, goBin, nativeBin, args });
       evaluated.push(
         evaluateRow(
           {
             name,
-            jsMs: js.ms,
-            jsOutput: js.output,
+            rtStdout: rtStats.stdout,
+            rtWallMs: rtStats.wallMinMs,
+            rtCpuMs: rtStats.cpuMinMs,
+            effectStdout: effectStats.stdout,
+            effectWallMs: effectStats.wallMinMs,
+            effectCpuMs: effectStats.cpuMinMs,
+            hasNativeJs,
+            nativeJsStdout: nativeJsStats?.stdout,
+            nativeJsWallMs: nativeJsStats?.wallMinMs,
+            nativeJsCpuMs: nativeJsStats?.cpuMinMs,
             goStdout: pair.go.stdout,
             goWallMs: pair.go.wallMinMs,
             goCpuMs: pair.go.cpuMinMs,
@@ -320,16 +465,22 @@ const main = () => {
             nativeBytes,
           },
           budgets,
+          startupGapCpuMs,
         ),
       );
     } else {
-      const single = measureSingle(rusageBin, { runs: goRuns, gogc, bin: goBin, args });
+      const single = measureSingle(rusageBin, { runs, gogc, bin: goBin, args });
       evaluated.push(
         evaluateRow(
           {
             name,
-            jsMs: js.ms,
-            jsOutput: js.output,
+            rtStdout: rtStats.stdout,
+            rtWallMs: rtStats.wallMinMs,
+            rtCpuMs: rtStats.cpuMinMs,
+            effectStdout: effectStats.stdout,
+            effectWallMs: effectStats.wallMinMs,
+            effectCpuMs: effectStats.cpuMinMs,
+            hasNativeJs: false,
             goStdout: single.stdout,
             goWallMs: single.wallMinMs,
             goCpuMs: single.cpuMinMs,
@@ -337,6 +488,7 @@ const main = () => {
             hasNative: false,
           },
           budgets,
+          startupGapCpuMs,
         ),
       );
     }
@@ -349,7 +501,7 @@ const main = () => {
     go: goVersion,
     gogc,
     jsRuns,
-    goRuns,
+    goRuns: runs,
     loadBefore,
     loadAfter: loadavg(),
   });

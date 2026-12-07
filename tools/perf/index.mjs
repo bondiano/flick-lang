@@ -254,7 +254,7 @@ const main = async () => {
     values["load.json.go.rps"] = json.rps;
     values["load.json.go.rss.peak"] = json.rss;
 
-    // Load.Json on standalone flick-vm runtime (budgeted) and on JS release (comparison point)
+    // Load.Json on standalone flick-vm runtime (budgeted) and on JS release (budgeted & comparison point)
     build("tools/load/json", ["--target", "vm", "--profile", "release", "--out-dir", "dist/vm"]);
     const vmJsonCmd = [vmRuntime, "run", path.join(root, "tools/load/json/dist/vm/server.fvm")];
     values["load.json.vm.cold_start"] = await coldStart(vmJsonCmd, { port: 3934, path: "/item/{id}" });
@@ -266,6 +266,9 @@ const main = async () => {
     const jsJsonCmd = [process.execPath, path.join(root, "tools/load/json/dist/js/flick-server.js")];
     const jsJsonColdStart = await coldStart(jsJsonCmd, { port: 3935, path: "/item/{id}" });
     const jsJson = await throughput(jsJsonCmd, { port: 3935, path: "/item/{id}", expect: '"item {id}"', client: "http" });
+    values["load.json.js.cold_start"] = jsJsonColdStart;
+    values["load.json.js.rps"] = jsJson.rps;
+    values["load.json.js.rss.peak"] = jsJson.rss;
 
     // Ported VM workloads (`numeric`, `validation`, `mtl`) across VM, JS release, Go, and TS+Effect
     const vmBench = runVmBenchmarks({ root, flick, vmRuntime, withGo });
