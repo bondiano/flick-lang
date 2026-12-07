@@ -2,8 +2,10 @@
 title: "Runtime and Effect adapter"
 ---
 
-By default, compiled code imports `@flick-lang/runtime/rt`, Flick's own runtime
-without an Effect dependency. The `--runtime rt` flag also selects it for one build,
+By default, compiled code runs on Flick's own runtime (`@flick-lang/runtime`)
+without an Effect dependency, importing only the subpaths under
+`@flick-lang/runtime/rt/*` and `@flick-lang/runtime/core/*` that define the
+names each module uses. The `--runtime rt` flag also selects it for one build,
 run, dev, test or inspect of a project configured for Effect.
 
 An RT project that uses a library binding still implemented by Effect imports
@@ -20,11 +22,16 @@ that binding's module is the only part of the adapter it loads.
 in lists, records or variants. Its JSON codec still rejects non-finite numbers.
 
 `Stream`, `Channel` and `Sink` run on RT: `Stream.map`, `Stream.filter`,
-`Stream.range`, `Stream.run_collect` and the other stream bindings execute on
-RT's fibers and owners, with the same backpressure, interruption and
-finalization as the Go runtime. A stream binding only the adapter implements
-(a `PubSub`-backed source, for example) takes the whole stream family from
-the adapter for that build, as the `Rpc` family does below. Native atoms,
+`Stream.range`, `Stream.run_collect`, `Stream.stdin`, `Stream.read_file` and
+the other stream bindings execute on RT's fibers and owners, with the same
+backpressure, interruption and finalization as the Go runtime (only `PubSub`
+sources/sinks, subscription-reference streams and `Stream.Platform.watch*` stay
+in the adapter). A Node `Readable` behind `Stream.stdin`, `Stream.read_file`,
+`ChildProcess.stdout`/`stderr` or `Http.ClientResponse.stream` stays paused
+between pulls so at most one unpulled chunk is buffered, and a Node `Writable`
+waits for `drain` when `write()` returns `false`. A stream binding only the
+adapter implements (a `PubSub`-backed source, for example) takes the whole
+stream family from the adapter for that build, as the `Rpc` family does below. Native atoms,
 serializable atoms and renderers remain on RT, including `Ui.Server.stream`,
 which renders on RT and hands its markup to the stream family, and
 `Atom.query_stream`, whose atom lives on RT while its stream runs. If a used
@@ -46,12 +53,17 @@ HTTP server on Node.js: `Http.Server.serve` and `address`, `Http.ServerRequest`,
 `Http.ServerResponse`, `Http.Body`, `Http.Router` and `Http.Platform.node`
 answer as Effect's server does, and closing the server's scope drains its
 requests within `gracefulShutdownTimeout` on the task's clock before the
-scope releases anything else. Streamed bodies, file bodies of `Http.Body`,
-`Http.Server.log_address` and the conversions to and from the client's
-requests and responses run on RT. A Node `Readable` given to a body is read
-with backpressure — RT pauses it while the consumer is slower and resumes it
-when the consumer drains — and a written body closes through the request's
-owner. Http, RPC and server
+scope releases anything else. The HTTP client (`Http.Client`,
+`Http.ClientRequest`, `Http.ClientResponse`, `Http.FetchClient.layer`),
+streamed bodies (`Http.Body.stream`/`stream_async`,
+`Http.ServerResponse.stream*`) and the conversions to and from the client's
+requests and responses run on RT, while `Http.Body.file_from_info`,
+`Http.Server.log_address`, `Http.Middleware`, `Http.Multipart`, `Http.Codecs`,
+`Http.TraceContext` and `Http.StaticServer` stay in the adapter. A streamed
+response body writes to the Node response with backpressure (waiting for
+`drain` when `write()` returns `false`) and closes through the request's
+owner; a client disconnect interrupts the body stream and runs its finalizers
+once. Http, RPC and server
 functions are one family: a build that uses a binding of it only the adapter
 has takes the whole family from the adapter, so a request, a response or a
 procedure belongs to one implementation.
