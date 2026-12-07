@@ -309,8 +309,8 @@ export const onSignal = (signal: SignalName, handler: () => void): void => void 
 
 export const offSignal = (signal: SignalName, handler: () => void): void => void host()?.off(signal, handler);
 
-/** `node:fs`; the trace is written only on Node.js. */
-export const nodeFs = () => {
+/** `node:fs`; internal to Node.js stdout flushing and tracing (not exported so `cause.d.ts` stays Node-type-free). */
+const nodeFs = () => {
   const fs = host()?.getBuiltinModule?.("node:fs");
   if (fs === undefined) throw new Error("node:fs is available only on Node.js");
   return fs;

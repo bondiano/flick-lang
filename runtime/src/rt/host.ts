@@ -5,7 +5,6 @@ export {
   env,
   flushEachLine,
   flushStdout,
-  nodeFs,
   offSignal,
   onSignal,
   setExitCode,
@@ -20,3 +19,11 @@ export {
   writeStdout,
   writeStdoutNow,
 } from "./cause.ts";
+
+/** `node:fs`; kept here so `cause.d.ts` stays free of `@types/node` references. */
+export const nodeFs = () => {
+  const host = (globalThis as { process?: { getBuiltinModule?: NodeJS.Process["getBuiltinModule"] } }).process;
+  const fs = host?.getBuiltinModule?.("node:fs");
+  if (fs === undefined) throw new Error("node:fs is available only on Node.js");
+  return fs;
+};
