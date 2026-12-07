@@ -45,8 +45,38 @@ func (r *Record) Keys() []string { return r.keys }
 func (r *Record) Len() int       { return len(r.keys) }
 func (r *Record) At(i int) Value { return r.vals[i] }
 
+type storageRecordView map[string]Value
+
+func (m storageRecordView) Get(k string) Value          { return m[k] }
+func (m storageRecordView) Lookup(k string) (Value, bool) { v, ok := m[k]; return v, ok }
+func (m storageRecordView) Len() int                    { return len(m) }
+func (m storageRecordView) Keys() []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Slice(keys, func(i, j int) bool {
+		ai, okI := arrayIndex(keys[i])
+		aj, okJ := arrayIndex(keys[j])
+		if okI && okJ {
+			return ai < aj
+		}
+		if okI != okJ {
+			return okI
+		}
+		return keys[i] < keys[j]
+	})
+	return keys
+}
+func (m storageRecordView) At(i int) Value { return m[m.Keys()[i]] }
+
 // AsRecord asserts that v implements RecordView.
-func AsRecord(v Value) RecordView { return v.(RecordView) }
+func AsRecord(v Value) RecordView {
+	if m, ok := v.(map[string]Value); ok {
+		return storageRecordView(m)
+	}
+	return v.(RecordView)
+}
 
 // materializeRecord copies a non-*Record RecordView into a fresh *Record.
 func materializeRecord(rv RecordView) *Record {

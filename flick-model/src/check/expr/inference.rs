@@ -50,7 +50,16 @@ impl Checker<'_> {
             }
             Term::Field(e, l) => {
                 let t = self.infer(e)?;
-                self.field(&t, l)
+                let field = self.field(&t, l)?;
+                match self.resolve(&field) {
+                    Type::App(head, _)
+                        if *head == Type::con("$storage", "Mutable")
+                            || *head == Type::con("$storage", "Atomic") =>
+                    {
+                        error("Field", format!("field `{l}` requires storage access"))
+                    }
+                    _ => Ok(field),
+                }
             }
             Term::Update(e, l, v) => {
                 let t = self.infer(e)?;

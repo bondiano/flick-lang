@@ -23,6 +23,7 @@ codegen/local_functions
 codegen/local_generic
 codegen/local_state_counter
 codegen/local_storage_order
+codegen/storage_modes_and_writes
 codegen/sections
 codegen/section_owners
 codegen/clause_functions

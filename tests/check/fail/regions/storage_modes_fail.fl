@@ -1,0 +1,120 @@
+// #1272 & #1273: Cross-owner unification rejection, structural Eq/Ord/Hash/Show
+// and == rejection on mutable/atomic storage, and checked write diagnostics.
+module App.StorageModesFail exposing (..)
+
+type alias Counter = { mut value : Int }
+type alias Slots = { name : String; mut value : Int; atomic count : Int }
+type alias Plain = { name : String }
+
+// 1. Local, confined, and Owned handles cannot unify with each other.
+local_as_confined : Local s Counter -> Counter
+let local_as_confined c =
+  c
+//^ FLICK-T003
+
+local_as_owned : Local s Counter -> Owned Counter
+let local_as_owned c =
+  c
+//^ FLICK-T003
+
+owned_as_confined : Owned Counter -> Counter
+let owned_as_confined c =
+  c
+//^ FLICK-T003
+
+confined_as_owned : Counter -> Owned Counter
+let confined_as_owned c =
+  c
+//^ FLICK-T003
+
+// 2. Open-row wrapper or plain field projection cannot erase mut/atomic mode.
+take_plain : { value : a | r } -> a
+let take_plain box = box.value
+
+erase_via_open : Counter -> Int
+let erase_via_open c =
+  take_plain c
+//           ^ FLICK-T003
+
+erase_via_accessor : Counter -> Int
+let erase_via_accessor c =
+  (.value) c
+//  ^^^^^ FLICK-T003
+
+// 3. Structural Eq, Ord, Hash, Show, and ==/!= are forbidden on mutable storage.
+eq_confined : Counter -> Counter -> Bool
+let eq_confined a b =
+  a == b
+//^^^^^^ FLICK-T003
+
+eq_local : Local s Counter -> Local s Counter -> Bool
+let eq_local a b =
+  a == b
+//^^^^^^ FLICK-T003
+
+eq_owned : Owned Counter -> Owned Counter -> Bool
+let eq_owned a b =
+  a == b
+//^^^^^^ FLICK-T003
+
+eq_tuple_with_mut : (Int, Counter) -> (Int, Counter) -> Bool
+let eq_tuple_with_mut a b =
+  a == b
+//^^^^^^ FLICK-T003
+
+class_eq_confined : Counter -> Counter -> Bool
+let class_eq_confined a b =
+  eq a b
+//^^ FLICK-C001
+
+class_hash_confined : Counter -> Int
+let class_hash_confined a =
+  hash a
+//^^^^ FLICK-C001
+
+class_show_confined : Counter -> String
+let class_show_confined a =
+  show a
+//^^^^ FLICK-C001
+
+class_ord_confined : Counter -> Counter -> Ordering
+let class_ord_confined a b =
+  compare a b
+//^^^^^^^ FLICK-C001
+
+class_eq_owned : Owned Counter -> Owned Counter -> Bool
+let class_eq_owned a b =
+  eq a b
+//^^ FLICK-C001
+
+// 4. Field writes on immutable/missing/atomic/pure contexts get targeted errors.
+write_plain_record : Plain ->{} Unit
+let write_plain_record p =
+  p.name = "next"
+//  ^^^^ FLICK-T069
+
+write_missing_plain : Plain ->{} Unit
+let write_missing_plain p =
+  p.missing = 1
+//  ^^^^^^^ FLICK-T003
+
+write_confined_pure : Counter -> Unit
+let write_confined_pure c =
+  c.value = 1
+//^^^^^^^^^^^ FLICK-E001
+
+write_owned_pure : Owned Counter -> Unit
+let write_owned_pure c =
+  c.value = 1
+//^^^^^^^^^^^ FLICK-E001
+
+write_atomic_confined : Slots ->{} Unit
+let write_atomic_confined s =
+  s.count = 1
+//  ^^^^^ FLICK-T069
+
+rebind_let_handle : Counter ->{} Unit
+let rebind_let_handle c =
+  let h = c
+  h = c
+//^ FLICK-T069

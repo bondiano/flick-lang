@@ -13,7 +13,7 @@ use crate::types::lang::{self, Lang};
 
 impl Checker<'_> {
     /// An error whose `detail`, when there is one, is a help line under it.
-    fn error_help(
+    pub(super) fn error_help(
         &mut self,
         code: Code,
         span: Span,
@@ -296,6 +296,11 @@ impl Checker<'_> {
                     }
                 });
             }
+            Mismatch::FieldMode {
+                label,
+                actual,
+                expected,
+            } => self.report_field_mode(label, *actual, *expected, &head, span),
             Mismatch::Occurs(t) => {
                 let t = self.show(t);
                 self.error(
@@ -415,10 +420,7 @@ impl Checker<'_> {
         true
     }
 
-    /// The edit that adds `Server.Unauthorized` to the errors of the last
-    /// arrow of the signature of this module's `name`.
-    /// `server value`, whose implementation `value$server` no `server fn`
-    /// declares.
+    /// `server value`, whose implementation `value$server` no `server fn` declares.
     pub(super) fn not_a_server_fn(&mut self, value: &str, span: Span) {
         self.error(
             codes::E010,
@@ -430,7 +432,6 @@ impl Checker<'_> {
     }
 
     fn unauthorized_edit(&self, name: &str) -> Option<Edit> {
-        // the signature of a server fn types its implementation
         let sig = (self.signature_type_span(&format!("{name}$impl")))
             .or_else(|| self.signature_span(name))?;
         let text = &self.text[sig.start as usize..sig.end as usize];
@@ -444,24 +445,16 @@ impl Checker<'_> {
             });
         };
         let listed = !text[semi + 1..close].trim().is_empty();
-        let at = sig.start + u32::try_from(close).ok()?;
-        let at = if listed {
-            at
+        let pos = if listed { close } else { semi + 1 };
+        let at = sig.start + u32::try_from(pos).ok()?;
+        let text = if listed {
+            ", Server.Unauthorized"
         } else {
-            sig.start + u32::try_from(semi).ok()? + 1
+            " Server.Unauthorized"
         };
         Some(Edit {
-            span: Span {
-                file: sig.file,
-                start: at,
-                end: at,
-            },
-            replacement: if listed {
-                ", Server.Unauthorized"
-            } else {
-                " Server.Unauthorized"
-            }
-            .to_owned(),
+            span: Span::new(sig.file, at, at),
+            replacement: text.to_owned(),
         })
     }
 }

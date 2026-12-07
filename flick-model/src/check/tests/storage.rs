@@ -1,5 +1,5 @@
 use super::*;
-use crate::syntax::Storage;
+use crate::syntax::{Storage, StorageOwner};
 use flick_ir::StorageFieldMode;
 
 fn block(region: &str, body: Term) -> Term {
@@ -12,7 +12,7 @@ fn block(region: &str, body: Term) -> Term {
 fn allocate(region: &str) -> Term {
     konst(
         Const::Storage(Storage::Alloc(
-            Some(region.into()),
+            StorageOwner::Local(region.into()),
             Rc::from([("n".into(), StorageFieldMode::Mutable)]),
         )),
         vec![record(&[("n", int(0))])],
@@ -47,7 +47,7 @@ fn local_block_rejects_a_handle_inside_an_aggregate() {
 #[test]
 fn local_block_rejects_a_closure_with_a_deferred_read() {
     let read = konst(
-        Const::Storage(Storage::Load(Some("s".into()), "n".into())),
+        Const::Storage(Storage::Load(StorageOwner::Local("s".into()), "n".into())),
         vec![var("c")],
     );
     let e = block("s", let_("c", allocate("s"), Term::lam("_", read)));
@@ -71,7 +71,7 @@ fn local_block_rejects_an_escaping_pure_closure_capturing_a_handle() {
 fn nested_block_checks_the_handle_region_against_the_access() {
     let read = |s: &str| {
         konst(
-            Const::Storage(Storage::Load(Some(s.into()), "n".into())),
+            Const::Storage(Storage::Load(StorageOwner::Local(s.into()), "n".into())),
             vec![var("c")],
         )
     };
@@ -92,14 +92,14 @@ fn nested_block_checks_the_handle_region_against_the_access() {
 fn one_local_allocation_has_one_element_type() {
     let cell = konst(
         Const::Storage(Storage::Alloc(
-            Some("s".into()),
+            StorageOwner::Local("s".into()),
             Rc::from([("n".into(), StorageFieldMode::Mutable)]),
         )),
         vec![record(&[("n", Term::List(Rc::from([])))])],
     );
     let write = |v| {
         konst(
-            Const::Storage(Storage::Store(Some("s".into()), "n".into())),
+            Const::Storage(Storage::Store(StorageOwner::Local("s".into()), "n".into())),
             vec![var("c"), Term::List(Rc::from([v]))],
         )
     };
@@ -123,14 +123,17 @@ fn region_independent_closure_can_leave_the_block() {
 fn older_storage_cannot_hide_a_younger_closure() {
     let store = konst(
         Const::Storage(Storage::Alloc(
-            Some("outer".into()),
+            StorageOwner::Local("outer".into()),
             Rc::from([("f".into(), StorageFieldMode::Mutable)]),
         )),
         vec![record(&[("f", Term::lam("_", int(0)))])],
     );
     let leak = Term::lam("_", let_("_", var("c"), int(0)));
     let write = konst(
-        Const::Storage(Storage::Store(Some("outer".into()), "f".into())),
+        Const::Storage(Storage::Store(
+            StorageOwner::Local("outer".into()),
+            "f".into(),
+        )),
         vec![var("store"), leak],
     );
     let e = block(
@@ -220,17 +223,17 @@ fn hide(value: Term) -> Term {
 fn an_existential_read_after_an_aliased_store_retains_its_local_region() {
     let slot = konst(
         Const::Storage(Storage::Alloc(
-            Some("s".into()),
+            StorageOwner::Local("s".into()),
             Rc::from([("v".into(), StorageFieldMode::Mutable)]),
         )),
         vec![record(&[("v", hide(int(1)))])],
     );
     let write = konst(
-        Const::Storage(Storage::Store(Some("s".into()), "v".into())),
+        Const::Storage(Storage::Store(StorageOwner::Local("s".into()), "v".into())),
         vec![var("alias"), hide(allocate("s"))],
     );
     let read = konst(
-        Const::Storage(Storage::Load(Some("s".into()), "v".into())),
+        Const::Storage(Storage::Load(StorageOwner::Local("s".into()), "v".into())),
         vec![var("slot")],
     );
     let e = block(
@@ -262,4 +265,79 @@ fn a_state_tuple_cannot_carry_a_region_handle_into_an_older_mutable_binding() {
         .infer_top(&e)
         .expect_err("the outer mutable binding retains the existential payload");
     assert!(err.to_string().contains("leaves its local block"), "{err}");
+}
+
+#[test]
+fn exclusive_storage_wraps_owned_and_rejects_local_escapes() {
+    let owned = konst(
+        Const::Storage(Storage::Alloc(
+            StorageOwner::Exclusive,
+            Rc::from([
+                ("name".into(), StorageFieldMode::Plain),
+                ("n".into(), StorageFieldMode::Mutable),
+            ]),
+        )),
+        vec![record(&[("name", Term::string("ok")), ("n", int(1))])],
+    );
+    let write = konst(
+        Const::Storage(Storage::Store(StorageOwner::Exclusive, "n".into())),
+        vec![var("c"), int(2)],
+    );
+    let read = konst(
+        Const::Storage(Storage::Load(StorageOwner::Exclusive, "n".into())),
+        vec![var("c")],
+    );
+    let e = let_("c", owned, let_("_", write, read));
+    assert_eq!(
+        infer(&e).expect("Owned read/write checks"),
+        (ty("Int"), rt())
+    );
+
+    // Pure field projection reads plain slots of confined storage, not mutable slots.
+    let confined = konst(
+        Const::Storage(Storage::Alloc(
+            StorageOwner::Confined,
+            Rc::from([
+                ("name".into(), StorageFieldMode::Plain),
+                ("n".into(), StorageFieldMode::Mutable),
+            ]),
+        )),
+        vec![record(&[("name", Term::string("ok")), ("n", int(1))])],
+    );
+    let ok = let_(
+        "c",
+        confined.clone(),
+        Term::Field(Rc::new(var("c")), "name".into()),
+    );
+    assert_eq!(
+        infer(&ok).expect("plain slot projects"),
+        (ty("String"), rt())
+    );
+    let bad = let_("c", confined, Term::Field(Rc::new(var("c")), "n".into()));
+    assert!(infer(&bad).is_err());
+
+    // Local closures cannot escape into Owned storage.
+    let store = konst(
+        Const::Storage(Storage::Alloc(
+            StorageOwner::Exclusive,
+            Rc::from([("f".into(), StorageFieldMode::Mutable)]),
+        )),
+        vec![record(&[("f", Term::lam("_", int(0)))])],
+    );
+    let leak = Term::lam("_", let_("_", var("c"), int(0)));
+    let write_leak = konst(
+        Const::Storage(Storage::Store(StorageOwner::Exclusive, "f".into())),
+        vec![var("store"), leak],
+    );
+    let escape = let_(
+        "store",
+        store,
+        block("inner", let_("c", allocate("inner"), write_leak)),
+    );
+    assert!(
+        infer(&escape)
+            .expect_err("Owned cell cannot capture a local closure")
+            .to_string()
+            .contains("older storage")
+    );
 }

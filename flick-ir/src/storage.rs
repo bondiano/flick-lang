@@ -191,6 +191,16 @@ impl TypeInterner {
         owner: StorageOwner,
         fields: Vec<(String, StorageFieldMode, TypeRef)>,
     ) -> TypeRef {
+        self.storage_handle_with_tail(owner, fields, None)
+    }
+
+    /// Construct a checked storage handle layout, optionally open with a row tail.
+    pub fn storage_handle_with_tail(
+        &mut self,
+        owner: StorageOwner,
+        fields: Vec<(String, StorageFieldMode, TypeRef)>,
+        tail: Option<String>,
+    ) -> TypeRef {
         let fields = fields
             .into_iter()
             .map(|(label, mode, ty)| {
@@ -205,7 +215,7 @@ impl TypeInterner {
                 (label, slot)
             })
             .collect();
-        let row = self.record(fields, None);
+        let row = self.record(fields, tail);
         match owner {
             StorageOwner::Local(region) => {
                 let r = self.var(region);
@@ -232,28 +242,48 @@ pub(crate) fn local_region(ty: &IrType) -> Option<&str> {
     (module == STORAGE && name == "Local").then_some(region)
 }
 
+fn is_exclusive_var(ty: &IrType) -> bool {
+    matches!(
+        ty,
+        IrType::Named { module, name, args }
+            if module == STORAGE
+                && name == "Exclusive"
+                && matches!(args.as_slice(), [arg] if matches!(&**arg, IrType::Var(_)))
+    )
+}
+
 pub(crate) fn is_storage_handle(ty: &IrType) -> bool {
-    local_region(ty).is_some() || StorageLayout::from_type(ty).is_some()
+    local_region(ty).is_some() || is_exclusive_var(ty) || StorageLayout::from_type(ty).is_some()
 }
 
 /// In a standalone type argument a mutable record carries its confined owner.
-/// A Local handle already supplies an owner, so substitute its unqualified layout.
+/// A Local or Exclusive handle already supplies an owner, so substitute its
+/// unqualified layout.
 pub(crate) fn substitute_local_payload(original: &IrType, args: &mut [TypeRef]) {
     let IrType::Named { args: previous, .. } = original else {
         return;
     };
-    if local_region(original).is_some()
+    let payload = if local_region(original).is_some()
         && matches!(&*previous[1], IrType::Var(_))
         && let [_, payload] = args
-        && let IrType::Named {
-            module,
-            name,
-            args: wrapped,
-        } = &**payload
+    {
+        payload
+    } else if is_exclusive_var(original)
+        && let [payload] = args
+    {
+        payload
+    } else {
+        return;
+    };
+    if let IrType::Named {
+        module,
+        name,
+        args: wrapped,
+    } = &**payload
         && module == STORAGE
         && name == "Confined"
         && let [row] = wrapped.as_slice()
-        && matches!(&**row, IrType::Record { tail: None, .. })
+        && matches!(&**row, IrType::Record { .. })
     {
         *payload = row.clone();
     }
@@ -268,14 +298,16 @@ pub(crate) fn malformed_storage_type(ty: &IrType) -> bool {
     }
     match name.as_str() {
         "Local" if local_region(ty).is_some() && matches!(&*args[1], IrType::Var(_)) => false,
+        "Exclusive" if is_exclusive_var(ty) => false,
         "AtomicSlot" | "MutableSlot" | "PublicationSlot" | "Publication" => args.len() != 1,
         _ => StorageLayout::from_type(ty).is_none(),
     }
 }
 
-pub(crate) struct StorageLayout<'a> {
+pub struct StorageLayout<'a> {
     pub owner: StorageOwner,
     pub fields: &'a [(String, TypeRef)],
+    pub tail: Option<&'a str>,
 }
 
 impl<'a> StorageLayout<'a> {
@@ -298,10 +330,14 @@ impl<'a> StorageLayout<'a> {
             ("Shared", [row]) => (StorageOwner::Shared, row),
             _ => return None,
         };
-        let IrType::Record { fields, tail: None } = &**row else {
+        let IrType::Record { fields, tail } = &**row else {
             return None;
         };
-        Some(Self { owner, fields })
+        Some(Self {
+            owner,
+            fields,
+            tail: tail.as_deref(),
+        })
     }
 
     pub fn slot(&self, label: &str) -> Option<(StorageFieldMode, &'a TypeRef)> {
@@ -329,7 +365,8 @@ fn slot_type(ty: &TypeRef) -> (StorageFieldMode, &TypeRef) {
 }
 
 /// Capabilities used by both official code generators with a plain private object.
-pub const PRIVATE_STORAGE_CAPABILITIES: [&str; 2] = ["storage.local", "storage.confined"];
+pub const PRIVATE_STORAGE_CAPABILITIES: [&str; 3] =
+    ["storage.local", "storage.confined", "storage.exclusive"];
 pub const STORAGE_CAPABILITY_VERSION: &str = "0.1.0";
 
 impl crate::Module {

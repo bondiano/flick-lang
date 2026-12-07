@@ -1,6 +1,6 @@
 ---
 title: "Классы и экземпляры классов"
-source_hash: abe7f7d63e15df42
+source_hash: 0a7c024d38f55edc
 ---
 
 После вывода типов компилятор разрешает ограничения классов: для каждого
@@ -280,11 +280,14 @@ instance Hash LocalExternalId =
 
 ## Записи и кортежи
 
-Компилятор предоставляет записям и кортежам структурные экземпляры `Eq`,
-`Ord`, `Hash` и `Show`, если соответствующий экземпляр есть у каждого поля.
-Два прозрачных псевдонима одной формы используют одни и те же экземпляры
-и не могут объявить собственные. Для открытой записи нужно предположение
-об ограничении на запись целиком.
+Компилятор предоставляет неизменяемым записям и кортежам структурные
+экземпляры `Eq`, `Ord`, `Hash` и `Show`, если соответствующий экземпляр есть у
+каждого поля. Два прозрачных псевдонима одной формы используют одни и те же
+экземпляры и не могут объявить собственные. Для открытой записи нужно
+предположение об ограничении на запись целиком. Записи с полями `mut` или
+`atomic`, а также дескрипторы хранения (`Local s a`, `Owned a`) не получают
+структурных `Eq`, `Ord`, `Hash`, `Show` и структурного `==`, поскольку их
+слоты могут изменяться.
 
 ## Примитивы строк
 
@@ -295,7 +298,9 @@ instance Hash LocalExternalId =
 
 | Примитив | Выполняется, когда |
 | - | - |
-| `HasField l r a` | у `r` есть поле `l` типа `a` (`l r -> a`) |
+| `HasField l r a` | у `r` есть неизменяемое поле `l` типа `a` (`l r -> a`) |
+| `HasMutableField l r a` | у `r` есть `mut`-поле `l` типа `a` (`l r -> a`) |
+| `HasAtomicField l r a` | у `r` есть `atomic`-поле `l` типа `a` (`l r -> a`) |
 | `Lacks l r` | у `r` нет поля `l` |
 | `Remove l r out` | `out` — это `r` без поля `l` (`l r -> out`) |
 | `Project r out` | каждое поле `out` есть в `r` и имеет тот же тип |
@@ -303,7 +308,27 @@ instance Hash LocalExternalId =
 | `Overlay a b out` | `out` объединяет записи; правые поля заменяют левые, включая типы (`a b -> out`) |
 | `Map f r out` | метки `out` совпадают с метками `r`, а тип `t` каждого поля заменён на `f t` (`f r -> out`) |
 | `Labels r` | метки `r` известны |
-| `AllFields p r` | для типа каждого поля `r` есть экземпляр класса `p` |
+| `AllFields p r` | каждое поле `r` неизменяемо и для его типа есть экземпляр класса `p` |
+
+`HasField`, `HasMutableField` и `HasAtomicField` разрешаются для закрытых и
+открытых строк, прозрачных псевдонимов и дескрипторов хранения (`Local s T`,
+`Owned T`), проверяя собственный режим хранения поля:
+
+```flick
+type alias Slots = { name : String; mut count : Int; atomic seq : Int }
+
+get_name : Record.HasField "name" r String => r -> String
+let get_name = Record.get (Record.label : Record.Label "name") _
+
+needs_mut : Record.HasMutableField "count" r Int => r -> Unit
+let needs_mut _ = ()
+
+needs_atomic : Record.HasAtomicField "seq" r Int => r -> Unit
+let needs_atomic _ = ()
+
+checked_modes : Slots -> (String, Unit, Unit)
+let checked_modes s = (get_name s, needs_mut s, needs_atomic s)
+```
 
 `Record.Field "x" T` обозначает `{ x : T }`. Модуль предоставляет функции
 `Record.label : Label l` (пример использования:

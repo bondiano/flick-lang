@@ -8,7 +8,13 @@ use super::{IrTypeLower, is_layout_kind, peel_scheme};
 use crate::syntax::fields::FieldMode;
 use crate::types::gadt::scheme::is_hidden_captures;
 use crate::types::ir_type_decls::collect_free_vars;
+use crate::types::lang::{self, Lang};
 use crate::types::{Binder, Kind, Row, Type, local_storage};
+
+pub(super) enum StorageNamed {
+    NotStorage,
+    Converted(Option<TypeRef>),
+}
 
 fn collect_effect_regions(ty: &Type, regions: &mut BTreeSet<String>) {
     if let Type::Forall { vars, body, .. } = ty {
@@ -120,6 +126,48 @@ impl IrTypeLower<'_, '_> {
         self.convert_record(row, depth)
     }
 
+    pub(super) fn convert_storage_named(
+        &mut self,
+        ty: &Type,
+        module: &str,
+        name: &str,
+        args: &[&Type],
+        depth: u8,
+    ) -> StorageNamed {
+        if lang::is(Lang::LocalStorage, module, name) {
+            if let Some(shape) = self.checker.storage_shape(ty) {
+                return StorageNamed::Converted(self.convert_storage(&shape, depth));
+            }
+            if let [region, payload] = args {
+                let r = self.interner.var(self.storage_region_name(region));
+                let Some(payload) = self.convert(payload, depth + 1) else {
+                    return StorageNamed::Converted(None);
+                };
+                return StorageNamed::Converted(Some(self.interner.named(
+                    "$storage",
+                    "Local",
+                    vec![r, payload],
+                )));
+            }
+        }
+        if lang::is(Lang::OwnedStorage, module, name) {
+            if let Some(shape) = self.checker.storage_shape(ty) {
+                return StorageNamed::Converted(self.convert_storage(&shape, depth));
+            }
+            if let [payload] = args {
+                let Some(payload) = self.convert(payload, depth + 1) else {
+                    return StorageNamed::Converted(None);
+                };
+                return StorageNamed::Converted(Some(self.interner.named(
+                    "$storage",
+                    "Exclusive",
+                    vec![payload],
+                )));
+            }
+        }
+        StorageNamed::NotStorage
+    }
+
     pub(super) fn convert_storage(
         &mut self,
         shape: &local_storage::StorageShape,
@@ -127,8 +175,16 @@ impl IrTypeLower<'_, '_> {
     ) -> Option<TypeRef> {
         use flick_ir::{StorageFieldMode, StorageOwner};
         let norm = self.checker.store.normalize(&Type::Row(shape.row.clone()));
-        if !norm.tails.is_empty() {
-            return None;
+        let mut tail = None;
+        for t in norm.tails {
+            match t {
+                Type::Var(v) if tail.is_none() => tail = Some(v),
+                Type::Skolem(id) if tail.is_none() => {
+                    tail = Some(self.checker.store.skolem_name(id).to_owned());
+                }
+                Type::Meta(_) | Type::Error => return None,
+                _ => {}
+            }
         }
         let fields = norm
             .entries
@@ -143,9 +199,21 @@ impl IrTypeLower<'_, '_> {
                 Some((label.name()?.to_owned(), mode, self.convert(ty, depth + 1)?))
             })
             .collect::<Option<_>>()?;
-        let owner = shape.region.as_ref().map_or(StorageOwner::Confined, |r| {
-            StorageOwner::Local(self.storage_region_name(r))
-        });
-        Some(self.interner.storage_handle(owner, fields))
+        let owner = match &shape.owner {
+            local_storage::ShapeOwner::Local(r) => StorageOwner::Local(self.storage_region_name(r)),
+            local_storage::ShapeOwner::Confined => StorageOwner::Confined,
+            local_storage::ShapeOwner::Exclusive => StorageOwner::Exclusive,
+        };
+        Some(self.interner.storage_handle_with_tail(owner, fields, tail))
+    }
+
+    pub(super) fn convert_slot(&mut self, slot: &Type, depth: u8) -> Option<TypeRef> {
+        let (mode, ty) = local_storage::slot_parts(slot);
+        let inner = self.convert(ty, depth)?;
+        Some(match mode {
+            FieldMode::Plain => inner,
+            FieldMode::Mutable => self.interner.named("$storage", "MutableSlot", vec![inner]),
+            FieldMode::Atomic => self.interner.named("$storage", "AtomicSlot", vec![inner]),
+        })
     }
 }

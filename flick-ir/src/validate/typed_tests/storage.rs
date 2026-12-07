@@ -1,7 +1,7 @@
 use super::{at, program};
 use crate::{
-    AtomicAccess, Expr, ExprKind, FileId, Lit, Pat, Stmt, StorageExpr, StorageFieldMode, StorageOp,
-    StorageOrder, StorageOwner, TypeInterner, TypeRef, validate,
+    AtomicAccess, Expr, ExprKind, FileId, Lit, Param, Pat, Stage, Stmt, StorageExpr,
+    StorageFieldMode, StorageOp, StorageOrder, StorageOwner, TypeInterner, TypeRef, validate,
 };
 use std::collections::BTreeSet;
 
@@ -379,5 +379,55 @@ fn forwarding_an_abstract_local_payload_preserves_its_owner_when_instantiated() 
         errors(load)
             .iter()
             .any(|e| e.contains("requires a checked storage handle"))
+    );
+}
+
+#[test]
+fn open_storage_handle_validates_access_and_rejects_allocation() {
+    let mut types = TypeInterner::new();
+    let int = types.named("Prelude", "Int", vec![]);
+    let string = types.named("Prelude", "String", vec![]);
+    let open = types.storage_handle_with_tail(
+        StorageOwner::Confined,
+        vec![("n".into(), StorageFieldMode::Mutable, int.clone())],
+        Some("r".into()),
+    );
+    let tail_row = types.record(vec![("name".into(), string.clone())], None);
+    let closed = types.storage_handle(
+        StorageOwner::Confined,
+        vec![
+            ("n".into(), StorageFieldMode::Mutable, int.clone()),
+            ("name".into(), StorageFieldMode::Plain, string),
+        ],
+    );
+    assert_eq!(open.substitute(&[("r", &tail_row)], &mut types), closed);
+
+    let mut receiver = at(ExprKind::Local("open_cell".into()));
+    receiver.ty = Some(open.clone());
+    let load = operation(
+        StorageOp::Load {
+            owner: StorageOwner::Confined,
+            field: "n".into(),
+        },
+        vec![receiver],
+        Some(int.clone()),
+    );
+    let mut lam = at(ExprKind::Lambda {
+        params: vec![Param {
+            pat: Pat::Bind("open_cell".into()),
+            stage: Stage::Runtime,
+            ty: Some(open.clone()),
+            binder_types: vec![("open_cell".into(), open.clone())],
+        }],
+        body: Box::new(load),
+    });
+    lam.ty = Some(types.fun(open.clone(), Stage::Runtime, int));
+    assert!(errors(lam).is_empty());
+
+    let bad_alloc = cell(&StorageOwner::Confined, &open);
+    assert!(
+        errors(bad_alloc)
+            .iter()
+            .any(|e| e.contains("closed storage layout"))
     );
 }

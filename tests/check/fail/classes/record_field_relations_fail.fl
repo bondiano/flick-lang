@@ -1,0 +1,61 @@
+// #1274: Incompatible field modes are rejected by HasField, HasMutableField,
+// HasAtomicField, pure field chains, open rows, and forbidden user instances.
+module App.RecordFieldRelationsFail exposing (..)
+
+type alias Slots = { name : String; mut count : Int; atomic seq : Int }
+type alias Nested = { inner : Slots }
+
+read_field : Record.HasField l r a => Record.Label l -> r -> a
+let read_field l r = Record.get l r
+
+need_mut : Record.HasMutableField l r a => Record.Label l -> r -> Unit
+let need_mut _ _ = ()
+
+need_atomic : Record.HasAtomicField l r a => Record.Label l -> r -> Unit
+let need_atomic _ _ = ()
+
+// HasField rejects mutable and atomic fields.
+has_field_on_mut : Slots -> Int
+let has_field_on_mut s =
+  read_field (Record.label : Record.Label "count") s
+//^^^^^^^^^^ FLICK-C001
+
+has_field_on_atomic : Slots -> Int
+let has_field_on_atomic s =
+  read_field (Record.label : Record.Label "seq") s
+//^^^^^^^^^^ FLICK-C001
+
+// HasMutableField rejects immutable and atomic fields.
+has_mut_on_plain : Slots -> Unit
+let has_mut_on_plain s =
+  need_mut (Record.label : Record.Label "name") s
+//^^^^^^^^ FLICK-C001
+
+has_mut_on_atomic : Slots -> Unit
+let has_mut_on_atomic s =
+  need_mut (Record.label : Record.Label "seq") s
+//^^^^^^^^ FLICK-C001
+
+// HasAtomicField rejects immutable and mutable fields.
+has_atomic_on_plain : Slots -> Unit
+let has_atomic_on_plain s =
+  need_atomic (Record.label : Record.Label "name") s
+//^^^^^^^^^^^ FLICK-C001
+
+has_atomic_on_mut : Slots -> Unit
+let has_atomic_on_mut s =
+  need_atomic (Record.label : Record.Label "count") s
+//^^^^^^^^^^^ FLICK-C001
+
+// Pure field chain (.inner.count) cannot read a mutable slot.
+chain_on_mut : Nested -> Int
+let chain_on_mut n =
+  (.inner.count) n
+//        ^^^^^ FLICK-T003
+
+// User-defined instances of HasMutableField and HasAtomicField are forbidden.
+instance Record.HasMutableField "name" { name : String } String
+//~ FLICK-C012 @57:1-57:64
+
+instance Record.HasAtomicField "name" { name : String } String
+//~ FLICK-C012 @60:1-60:63

@@ -34,8 +34,10 @@ pub use solve::Outcome;
 
 /// The row primitives: the compiler solves them from the fields of known
 /// records.
-pub const RECORD_CLASSES: [Lang; 10] = [
+pub const RECORD_CLASSES: [Lang; 12] = [
     Lang::HasField,
+    Lang::HasMutableField,
+    Lang::HasAtomicField,
     Lang::Lacks,
     Lang::Remove,
     Lang::Project,

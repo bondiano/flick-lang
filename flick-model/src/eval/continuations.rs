@@ -41,6 +41,10 @@ impl Machine<'_> {
             }
             Frame::Field(l) => match &v {
                 Term::Record(fs) => return read_field(fs, &l),
+                Term::Loc(loc) => match self.mem.get(*loc) {
+                    Some(Term::Record(fs)) => return read_field(fs, &l),
+                    _ => return Err(stuck(format!("`.{l}` of {v:?}"))),
+                },
                 _ => return Err(stuck(format!("`.{l}` of {v:?}"))),
             },
             Frame::UpdateRecord(l, e) => {

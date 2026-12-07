@@ -5,8 +5,10 @@ use std::fmt::Write;
 
 use super::solve::{Givens, Outcome};
 use super::{Dict, has_metas};
+use crate::syntax::fields::FieldMode;
 use crate::types::Elem;
 use crate::types::lang::Lang;
+use crate::types::local_storage::{mode_name, slot_parts, slot_type};
 use crate::types::ty::{Row, Type};
 use crate::types::{Checker, passes_dictionary};
 
@@ -69,12 +71,14 @@ impl Checker<'_> {
         let solved = |this: &Self| primitive(this.show(c), Vec::new());
         match (class, args) {
             (Lang::Overlay, [left, right, out]) => self.overlay_primitive(c, left, right, out),
-            (Lang::HasField, [Type::Symbol(label), Type::Record(row), field]) => {
-                match row.get(label) {
-                    Some(t) if self.unifies(field, t) => solved(self),
-                    Some(t) => refuse(format!("field `{label}` has type `{}`", self.show(t))),
-                    None => elsewhere(row, format!("the record has no field `{label}`")),
-                }
+            (Lang::HasField, [Type::Symbol(label), record, field]) => {
+                self.has_field_mode(c, FieldMode::Plain, label, record, field)
+            }
+            (Lang::HasMutableField, [Type::Symbol(label), record, field]) => {
+                self.has_field_mode(c, FieldMode::Mutable, label, record, field)
+            }
+            (Lang::HasAtomicField, [Type::Symbol(label), record, field]) => {
+                self.has_field_mode(c, FieldMode::Atomic, label, record, field)
             }
             (Lang::Lacks, [Type::Symbol(label), Type::Record(row)]) => {
                 if row.get(label).is_some() {
@@ -106,23 +110,7 @@ impl Checker<'_> {
                 self.result(c, out, &removed)
             }
             (Lang::Project, [Type::Record(row), Type::Record(out)]) => {
-                if matches!(rest(out), Rest::Unknown) {
-                    return Outcome::Stuck;
-                }
-                for (label, t) in &out.entries {
-                    match row.get(label) {
-                        Some(field) if self.unifies(t, field) => {}
-                        Some(field) => {
-                            let shown = self.show(field);
-                            return refuse(format!("field `{label}` has type `{shown}`"));
-                        }
-                        None => {
-                            return elsewhere(row, format!("the record has no field `{label}`"));
-                        }
-                    }
-                }
-                // shortcut: an open `out` keeps only its known fields at run time, in canonical label order
-                primitive(self.show_exact(c), out.field_labels())
+                self.project_primitive(c, row, out)
             }
             (Lang::UnionDisjoint, [Type::Record(a), Type::Record(b), out]) => {
                 self.union_disjoint(c, (a, b), out, givens, chain)
@@ -132,7 +120,13 @@ impl Checker<'_> {
                     let entries = row
                         .entries
                         .iter()
-                        .map(|(l, t)| (l.clone(), Type::app(f.clone(), t.clone())))
+                        .map(|(l, t)| {
+                            let (mode, inner) = slot_parts(t);
+                            (
+                                l.clone(),
+                                slot_type(mode, Type::app(f.clone(), inner.clone())),
+                            )
+                        })
                         .collect();
                     self.result(c, out, &Type::Record(Row::closed(entries)))
                 }
@@ -142,7 +136,7 @@ impl Checker<'_> {
                 }
             },
             (Lang::AllFields, [predicate, Type::Record(row)]) => match rest(row) {
-                Rest::Closed => self.all_fields(predicate, row, givens, chain),
+                Rest::Closed => self.all_fields(c, predicate, row, givens, chain),
                 Rest::Unknown => Outcome::Stuck,
                 Rest::Open => Outcome::Missing(c.clone(), None),
             },
@@ -159,15 +153,71 @@ impl Checker<'_> {
         }
     }
 
+    fn project_primitive(&mut self, c: &Type, row: &Row, out: &Row) -> Outcome {
+        if matches!(rest(out), Rest::Unknown) {
+            return Outcome::Stuck;
+        }
+        for (label, t) in &out.entries {
+            if let Some(field) = row.get(label) {
+                let (req_mode, req_inner) = slot_parts(t);
+                let (act_mode, act_inner) = slot_parts(field);
+                if req_mode != act_mode {
+                    return Outcome::Missing(
+                        c.clone(),
+                        Some(format!(
+                            "field `{label}` requires {} access, but it is {}",
+                            mode_name(req_mode),
+                            mode_name(act_mode),
+                        )),
+                    );
+                }
+                if !self.unifies(req_inner, act_inner) {
+                    let shown = self.show(act_inner);
+                    return Outcome::Missing(
+                        c.clone(),
+                        Some(format!("field `{label}` has type `{shown}`")),
+                    );
+                }
+            } else {
+                let what = format!("the record has no field `{label}`");
+                return match rest(row) {
+                    Rest::Unknown => Outcome::Stuck,
+                    Rest::Closed => Outcome::Missing(c.clone(), Some(what)),
+                    Rest::Open => Outcome::Missing(
+                        c.clone(),
+                        Some(format!("{what}, and its other fields are not known")),
+                    ),
+                };
+            }
+        }
+        // shortcut: an open `out` keeps only its known fields at run time, in canonical label order
+        primitive(self.show_exact(c), out.field_labels())
+    }
+
     /// Builds the instance for a closed shape. Its only method projects each
     /// label and applies the visitor with that field's dictionary.
     fn all_fields(
         &mut self,
+        c: &Type,
         predicate: &Type,
         row: &Row,
         givens: &Givens,
         chain: &mut Vec<Type>,
     ) -> Outcome {
+        if let Some((label, slot)) = row
+            .entries
+            .iter()
+            .find(|(_, t)| slot_parts(t).0 != FieldMode::Plain)
+        {
+            let (mode, _) = slot_parts(slot);
+            return Outcome::Missing(
+                c.clone(),
+                Some(format!(
+                    "field `{label}` requires immutable access, but it is {}",
+                    mode_name(mode)
+                )),
+            );
+        }
         let mut fields = Vec::with_capacity(row.entries.len());
         for (label, ty) in &row.entries {
             let field = self.canon(&Type::app(predicate.clone(), ty.clone()));
@@ -345,6 +395,60 @@ impl Checker<'_> {
         }
         let shown = self.show(computed);
         Outcome::Missing(c.clone(), Some(format!("the result is `{shown}`")))
+    }
+
+    fn has_field_mode(
+        &mut self,
+        c: &Type,
+        required: FieldMode,
+        label: &str,
+        record: &Type,
+        field: &Type,
+    ) -> Outcome {
+        let row = match record {
+            Type::Record(row) => row.clone(),
+            _ => match self.storage_shape(record) {
+                Some(shape) => shape.row,
+                None if has_metas(record) => return Outcome::Stuck,
+                None => return Outcome::Missing(c.clone(), None),
+            },
+        };
+        match row.get(label) {
+            Some(slot) => {
+                let (actual, inner) = slot_parts(slot);
+                if actual != required {
+                    return Outcome::Missing(
+                        c.clone(),
+                        Some(format!(
+                            "field `{label}` requires {} access, but it is {}",
+                            mode_name(required),
+                            mode_name(actual),
+                        )),
+                    );
+                }
+                if self.unifies(field, inner) {
+                    primitive(self.show(c), Vec::new())
+                } else {
+                    Outcome::Missing(
+                        c.clone(),
+                        Some(format!("field `{label}` has type `{}`", self.show(inner))),
+                    )
+                }
+            }
+            None => match rest(&row) {
+                Rest::Unknown => Outcome::Stuck,
+                Rest::Closed => Outcome::Missing(
+                    c.clone(),
+                    Some(format!("the record has no field `{label}`")),
+                ),
+                Rest::Open => Outcome::Missing(
+                    c.clone(),
+                    Some(format!(
+                        "the record has no field `{label}`, and its other fields are not known"
+                    )),
+                ),
+            },
+        }
     }
 }
 

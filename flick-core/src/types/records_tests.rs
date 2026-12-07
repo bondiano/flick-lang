@@ -267,3 +267,79 @@ fn a_polymorphic_field_needs_its_record_before_a_named_function() {
         );
     }
 }
+
+#[test]
+fn field_mode_diagnostics_report_label_required_and_actual_modes() {
+    let header = "module Probe exposing (..)\n\
+        type alias Slots = { name : String; mut count : Int; atomic seq : Int }\n\
+        type alias Nested = { inner : Slots }\n\
+        read_f : Record.HasField l r a => Record.Label l -> r -> a\n\
+        let read_f l r = Record.get l r\n\
+        need_m : Record.HasMutableField l r a => Record.Label l -> r -> Unit\n\
+        let need_m _ _ = ()\n\
+        need_a : Record.HasAtomicField l r a => Record.Label l -> r -> Unit\n\
+        let need_a _ _ = ()\n";
+
+    let cases = [
+        (
+            "bad : Slots -> Int\nlet bad s = read_f (Record.label : Record.Label \"count\") s\n",
+            "count",
+            "immutable",
+            "mutable",
+        ),
+        (
+            "bad : Slots -> Int\nlet bad s = read_f (Record.label : Record.Label \"seq\") s\n",
+            "seq",
+            "immutable",
+            "atomic",
+        ),
+        (
+            "bad : Slots -> Unit\nlet bad s = need_m (Record.label : Record.Label \"name\") s\n",
+            "name",
+            "mutable",
+            "immutable",
+        ),
+        (
+            "bad : Slots -> Unit\nlet bad s = need_m (Record.label : Record.Label \"seq\") s\n",
+            "seq",
+            "mutable",
+            "atomic",
+        ),
+        (
+            "bad : Slots -> Unit\nlet bad s = need_a (Record.label : Record.Label \"name\") s\n",
+            "name",
+            "atomic",
+            "immutable",
+        ),
+        (
+            "bad : Slots -> Unit\nlet bad s = need_a (Record.label : Record.Label \"count\") s\n",
+            "count",
+            "atomic",
+            "mutable",
+        ),
+        (
+            "bad : Nested -> Int\nlet bad n = (.inner.count) n\n",
+            "count",
+            "immutable",
+            "mutable",
+        ),
+        (
+            "bad : Slots -> Int\nlet bad s = (.seq) s\n",
+            "seq",
+            "immutable",
+            "atomic",
+        ),
+    ];
+
+    for (snippet, label, required, actual) in cases {
+        let diags = check(&format!("{header}{snippet}"));
+        assert!(
+            diags.iter().any(|d| d.severity == Severity::Error
+                && d.message.contains(label)
+                && d.message.contains(required)
+                && d.message.contains(actual)
+                && !d.message.contains("$storage")),
+            "expected label={label}, required={required}, actual={actual} in {diags:?}"
+        );
+    }
+}

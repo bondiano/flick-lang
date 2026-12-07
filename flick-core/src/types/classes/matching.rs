@@ -9,6 +9,7 @@ pub(super) fn match_neutral(a: &Type, b: &Type) -> Option<Match> {
     neutral_call_equality(a, b).map(|equal| if equal { Match::Yes } else { Match::Unknown })
 }
 use crate::types::Elem;
+use crate::types::local_storage::is_storage_slot;
 use crate::types::regions::strip_live;
 use crate::types::ty::{Index, Row, Type};
 use crate::types::type_let::waits;
@@ -39,15 +40,20 @@ pub type Subst = Vec<(String, Type)>;
 pub fn match_type(pattern: &Type, target: &Type, subst: &mut Subst) -> Match {
     match (pattern, target) {
         (_, Type::Error) => Match::Yes,
-        (Type::Var(v), _) => match subst.iter().find(|(n, _)| n == v) {
-            Some((_, bound)) if bound == target || same_but_live(bound, target) => Match::Yes,
-            Some((_, bound)) if has_metas(bound) || has_metas(target) => Match::Unknown,
-            Some(_) => Match::No,
-            None => {
-                subst.push((v.clone(), target.clone()));
-                Match::Yes
+        (Type::Var(v), _) => {
+            if is_storage_slot(target) {
+                return Match::No;
             }
-        },
+            match subst.iter().find(|(n, _)| n == v) {
+                Some((_, bound)) if bound == target || same_but_live(bound, target) => Match::Yes,
+                Some((_, bound)) if has_metas(bound) || has_metas(target) => Match::Unknown,
+                Some(_) => Match::No,
+                None => {
+                    subst.push((v.clone(), target.clone()));
+                    Match::Yes
+                }
+            }
+        }
         (_, Type::Meta(_)) => Match::Unknown,
         // a type-level call that waits may still reduce to what the head
         // names; a call is never taken apart to choose its arguments

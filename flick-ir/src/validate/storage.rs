@@ -104,7 +104,9 @@ impl Validator<'_> {
             || region.is_empty()
             || self.storage_regions.iter().any(|r| r == region)
             || !StorageLayout::from_type(param).is_some_and(|p| {
-                p.owner == StorageOwner::Local(region.into()) && p.fields == source.fields
+                p.owner == StorageOwner::Local(region.into())
+                    && p.fields == source.fields
+                    && p.tail == source.tail
             })
             || mentions_region(out, region)
         {
@@ -135,6 +137,10 @@ impl Validator<'_> {
             self.storage_problem("allocation requires an annotated storage handle result");
             return;
         };
+        if layout.tail.is_some() {
+            self.storage_problem("allocation requires a closed storage layout");
+            return;
+        }
         self.storage_owner(owner, &layout.owner);
         if labels.len() != layout.fields.len()
             || labels.iter().collect::<BTreeSet<_>>().len() != labels.len()

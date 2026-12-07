@@ -54,7 +54,7 @@ pub use span::{FileId, Span};
 pub use stage::{Lift, Stage};
 pub use storage::{
     AtomicAccess, PRIVATE_STORAGE_CAPABILITIES, STORAGE_CAPABILITY_VERSION, StorageExpr,
-    StorageFieldMode, StorageOp, StorageOrder, StorageOwner,
+    StorageFieldMode, StorageLayout, StorageOp, StorageOrder, StorageOwner,
 };
 pub use ty::{Constraint, IrType, TypeInterner, TypeRef};
 pub use validate::validate;

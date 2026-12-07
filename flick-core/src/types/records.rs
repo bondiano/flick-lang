@@ -57,7 +57,9 @@ impl Checker<'_> {
             },
             _ => return None,
         };
-        row.get(label).map(|t| t.substitute(&subst))
+        row.get(label)
+            .filter(|t| !super::local_storage::is_storage_slot(t))
+            .map(|t| t.substitute(&subst))
     }
 
     /// The labels a record type is known to have, for "did you mean".
@@ -93,11 +95,17 @@ impl Checker<'_> {
     /// The type of the field `label` of a value of type `record`, read at
     /// `at`: a polymorphic field is instantiated there, and a missing one
     /// reported there.
-    pub(super) fn field_of(&mut self, record: &Type, label: Token, at: Span) -> Type {
+    pub(super) fn field_of(
+        &mut self,
+        record: &Type,
+        label: Token,
+        at: Span,
+        pure_accessor: bool,
+    ) -> Type {
         let label_span = self.token_span(label);
         let label = label.text(self.text).to_owned();
         if let Some(storage) = self.storage_shape(record) {
-            return self.read_storage_field(&storage, &label, at, label_span);
+            return self.read_storage_field(&storage, &label, at, label_span, pure_accessor);
         }
         #[cfg(feature = "ide")]
         self.note_field(label_span, record);

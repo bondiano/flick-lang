@@ -300,6 +300,7 @@ impl Checker<'_> {
                         // a region leaves its `scope` in the `Live` of a row,
                         // which no type shows
                         Mismatch::Escape(s) => Mismatch::Escape(s),
+                        Mismatch::FieldMode { .. } => reason,
                         _ => Mismatch::Types(a.clone(), b.clone()),
                     })
                 })?;
