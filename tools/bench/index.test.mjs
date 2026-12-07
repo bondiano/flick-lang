@@ -204,9 +204,11 @@ test("formatReport prints JS rt/native, w/o startup, effect/native, Go/native an
     gogc: "400",
     jsRuns: 5,
     goRuns: 11,
+    startupModules: 22,
     loadBefore: "0.10 0.10 0.10",
     loadAfter: "0.10 0.10 0.10",
   });
+  assert.match(report, /startup on rt: 22 ES modules/);
   assert.match(report, /\| rt \/ native \| w\/o startup \| effect \/ native \| JS budget \|/);
   assert.match(report, /\| startup \| 54\.0 \| 20\.0 \| 2\.70 \| 1\.00 \| 10\.00 \| 3 \| 1\.2 \| 1\.1 \| 1\.09 \| 1\.3 \| 2\.65 \| 2\.36 \|/);
   assert.match(report, /Mutated in place in native/);

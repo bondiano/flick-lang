@@ -119,7 +119,7 @@ for (let i = 0; i < 1000; i++) {
   mapRec = $rt.hashMapInsert({ label: i % 2 === 0 ? "even" : "odd", x: i, y: i * 3 }, i * 2, mapRec);
 }
 
-const check = (row, got, expected) => {
+export const check = (row, got, expected) => {
   if (got !== expected) {
     throw new Error(`row "${row}": expected ${JSON.stringify(expected)}, got ${JSON.stringify(got)}`);
   }
@@ -517,8 +517,7 @@ export const buildRows = () => [
   },
 ];
 
-export const runKernelSuite = async (rounds = 7) => {
-  const rows = buildRows();
+export const runKernelSuite = async (rounds = 7, rows = buildRows()) => {
   const loadBefore = loadavg();
 
   // Warm up every row once (also verifies every row's result before timing).
