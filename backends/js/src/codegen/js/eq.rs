@@ -181,6 +181,14 @@ impl<'a, 'd> Gen<'a, 'd> {
         )
     }
 
+    /// True when comparing `ty` emits a single expression with no spilled locals.
+    pub(super) fn is_simple_eq(&self, ty: &IrType) -> bool {
+        matches!(
+            self.classify_eq(ty),
+            Some(ClosedKind::Identity | ClosedKind::NullaryTagged)
+        )
+    }
+
     /// Whether `ty` is small and non-recursive enough to inline at a comparison site.
     pub(super) fn is_inline_eq(
         &self,
@@ -193,13 +201,9 @@ impl<'a, 'd> Gen<'a, 'd> {
         }
         let ok = match self.classify_eq(ty) {
             Some(ClosedKind::Identity | ClosedKind::Float | ClosedKind::NullaryTagged) => true,
-            Some(ClosedKind::Option(t) | ClosedKind::Unboxed(t)) => {
-                self.is_inline_eq(&t, depth + 1, visiting)
-            }
-            Some(ClosedKind::Result(e, a)) => {
-                self.is_inline_eq(&e, depth + 1, visiting)
-                    && self.is_inline_eq(&a, depth + 1, visiting)
-            }
+            Some(ClosedKind::Unboxed(t)) => self.is_inline_eq(&t, depth + 1, visiting),
+            Some(ClosedKind::Option(t)) => self.is_simple_eq(&t),
+            Some(ClosedKind::Result(e, a)) => self.is_simple_eq(&e) && self.is_simple_eq(&a),
             Some(ClosedKind::Record(fields)) => {
                 fields.len() <= 4
                     && fields

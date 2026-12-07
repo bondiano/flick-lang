@@ -107,6 +107,25 @@ let tests = [
       let p3 = ({ x = 1.0; y = 0.0 }, Some "ok")
       Test.equal (true, false, true) (p1 == p2, p1 != p2, p1 != p3)
     ),
+    Test.test "Result and Option holding tuple or record in absent arm" (fun () ->
+      let e1 : Result Float (Float, Float) = Err 1.0
+      let e2 : Result Float (Float, Float) = Err 1.0
+      let e3 : Result Float (Float, Float) = Err 2.0
+      let ok_pair : Result Float (Float, Float) = Ok (nan (), negative_zero ())
+      let ok_pair2 : Result Float (Float, Float) = Ok (nan (), 0.0)
+      let ok_only : Result (Float, Float) Float = Ok 3.0
+      let none_pair : Option (Float, Float) = None
+      let some_pair : Option (Float, Float) = Some (nan (), 0.0)
+      Test.equal (true, false, false, true, true, true, false) (
+        e1 == e2,
+        e1 == e3,
+        e1 == ok_pair,
+        ok_pair == ok_pair2,
+        ok_only == Ok 3.0,
+        none_pair == None,
+        none_pair == some_pair,
+      )
+    ),
     Test.effect_test
       "operands evaluated once in source order"
       (task {
