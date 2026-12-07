@@ -34,7 +34,11 @@ let on_owned h = (require_mut_count h, require_atomic_seq h)
 
 // Abstracted row forwarding each constraint through its signature.
 forward_all :
-  (Record.HasField "name" r String, Record.HasMutableField "count" r Int, Record.HasAtomicField "seq" r Int) =>
+  (
+    Record.HasField "name" r String,
+    Record.HasMutableField "count" r Int,
+    Record.HasAtomicField "seq" r Int,
+  ) =>
   r -> (String, Unit, Unit)
 let forward_all r = (read_name r, require_mut_count r, require_atomic_seq r)
 
