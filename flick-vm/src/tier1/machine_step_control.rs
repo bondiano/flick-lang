@@ -135,6 +135,16 @@ impl Machine<'_, '_> {
                     dst: *dst,
                 };
             }
+            Instr::TryCall(op) => self.exec_try_call(
+                op.dst,
+                op.callee_code,
+                op.callee_captures,
+                &op.guard_globals,
+                &op.args,
+                op.sel_code,
+                &op.sel_captures,
+                op.hit_pc,
+            )?,
             Instr::Handle {
                 dst,
                 body,
@@ -213,6 +223,12 @@ impl Machine<'_, '_> {
                     return Err(Error::ExpectedBoolean);
                 };
                 self.frame_mut().pc = if cond { *then_pc } else { *else_pc };
+            }
+            Instr::Jump { target } => {
+                self.frame_mut().pc = *target;
+            }
+            Instr::GuardInlined { callee, miss_pc } => {
+                self.exec_guard_inlined(*callee, *miss_pc);
             }
             _ => unreachable!("non-control instruction in step_control"),
         }

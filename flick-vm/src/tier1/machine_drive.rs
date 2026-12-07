@@ -194,15 +194,25 @@ impl Machine<'_, '_> {
     }
 
     pub(super) fn step_at(&mut self, code: usize, pc: usize, instr: &Instr) -> Result<(), Error> {
-        if let Instr::Perform {
-            dst,
-            op_id,
-            dicts,
-            args,
-        } = instr
-        {
-            let span = self.image.span(code, pc);
-            return self.exec_perform(*dst, *op_id, dicts, args, span);
+        match instr {
+            Instr::Perform {
+                dst,
+                op_id,
+                dicts,
+                args,
+            } => {
+                let span = self.image.span(code, pc);
+                return self.exec_perform(*dst, *op_id, dicts, args, span);
+            }
+            Instr::PerformScalar { dst, op_id, arg } => {
+                let span = self.image.span(code, pc);
+                return self.exec_perform_scalar(*dst, *op_id, *arg, span);
+            }
+            Instr::PerformUnitMemo { dst, op_id, unit } => {
+                let span = self.image.span(code, pc);
+                return self.exec_perform_unit_memo(*dst, *op_id, *unit, span);
+            }
+            _ => {}
         }
         self.step_instr(instr)
     }

@@ -288,7 +288,7 @@ impl<'h> HeapSnapper<'h> {
                         }
                     };
                     path.truncate(saved_len);
-                    out.push((name.clone(), snapped));
+                    out.push((name.as_str().to_owned(), snapped));
                 }
                 SnapObject::Dictionary(out)
             }

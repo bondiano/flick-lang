@@ -90,6 +90,12 @@ fn collect_escaping_closures(bytecode: &Tier1Prepared, plan: &RegionPlan) -> BTr
             } = instr
             {
                 closure_slots.insert(*dst, *target);
+            } else if let Instr::ClosureSpec(op) = instr {
+                closure_slots.insert(op.dst, op.base_code);
+            } else if let Instr::Move { dst, src } | Instr::Dup { dst, src } = instr
+                && let Some(&t) = closure_slots.get(src)
+            {
+                closure_slots.insert(*dst, t);
             }
             let mark_slot = |slot: usize, esc: &mut BTreeSet<usize>| {
                 if let Some(&t) = closure_slots.get(&slot) {
@@ -127,6 +133,11 @@ fn collect_escaping_closures(bytecode: &Tier1Prepared, plan: &RegionPlan) -> BTr
                 }
                 Instr::Closure { captures, .. } => {
                     for &s in captures {
+                        mark_slot(s, &mut escaping);
+                    }
+                }
+                Instr::ClosureSpec(op) => {
+                    for &s in &op.captures {
                         mark_slot(s, &mut escaping);
                     }
                 }
@@ -252,13 +263,16 @@ fn step_instr(
                 _ => ValueFact::Unknown,
             });
         }
-        Instr::Dup { src, dst } => {
+        Instr::Dup { src, dst } | Instr::Move { src, dst } => {
             let f = slots[*src].clone();
             slots[*dst] = f;
         }
         Instr::Drop { .. } => {}
         Instr::Closure { dst, code: t, .. } => {
             slots[*dst] = Some(ValueFact::Closure { code: *t });
+        }
+        Instr::ClosureSpec(op) => {
+            slots[op.dst] = Some(ValueFact::Closure { code: op.base_code });
         }
         Instr::Construct {
             dst,
@@ -397,6 +411,13 @@ fn step_instr(
             terminates = true;
         }
         Instr::MatchFail => terminates = true,
+        Instr::Jump { target }
+        | Instr::GuardInlined {
+            miss_pc: target, ..
+        } => {
+            succ_pcs.push(*target);
+            terminates = true;
+        }
         Instr::Branch {
             then_pc, else_pc, ..
         }
@@ -479,6 +500,15 @@ fn build_cfg_blocks(instructions: &[Instr]) -> (Vec<(usize, usize)>, BTreeMap<us
         {
             leaders.insert(*then_pc);
             leaders.insert(*else_pc);
+            if pc + 1 < len {
+                leaders.insert(pc + 1);
+            }
+        } else if let Instr::Jump { target }
+        | Instr::GuardInlined {
+            miss_pc: target, ..
+        } = instr
+        {
+            leaders.insert(*target);
             if pc + 1 < len {
                 leaders.insert(pc + 1);
             }

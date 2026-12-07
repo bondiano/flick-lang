@@ -3,6 +3,15 @@ import Formal.Bytecode.Step
 import Formal.Bytecode.Translate
 import Formal.Bytecode.Run
 import Formal.Bytecode.Sim.Correct
+import Formal.Bytecode.Opt.Sim
+import Formal.Bytecode.Opt.SafePcs
+import Formal.Bytecode.Opt.ClosedDict
+import Formal.Bytecode.Opt.ClosureSpec
+import Formal.Bytecode.Opt.ShortApply
+import Formal.Bytecode.Opt.OwnedProj
+import Formal.Bytecode.Opt.ScalarHandlers
+import Formal.Bytecode.Opt.TryUnitArm
+import Formal.Bytecode.Opt.Pipeline
 
 /-!
 # Tier 1 register bytecode

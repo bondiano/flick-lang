@@ -259,7 +259,16 @@ signature and golden certificates.
   operations, and `run_forward`/`run_backward` carry the simulation over runs
   in both directions. Fused instructions are modelled but not covered by the
   theorem; the theorem is about the model of `prepare` that the certificates
-  check, not about `prepare` itself. `Formal/Axioms.lean` pins
+  check, not about `prepare` itself. `Bytecode/Opt/*.lean` (`#981`) models the
+  six tier-1 bytecode preparation optimization passes (`poolClosedDicts`,
+  `specializeClosures`, `inlineShortApplies`, `optimizeOwnedProj`,
+  `optimizeScalarHandlers`, and `optimizeTryUnitArm`, chained in `optimizeAll`)
+  over fuel-erased bidirectional trace-and-outcome simulation (`PassSim`),
+  proving each pass sound (`poolClosedDicts_sim`, `specializeClosures_sim`,
+  `shortApply_sim`, `ownedProjection_sim`, `scalarHandlers_sim`,
+  `tryUnitArm_sim`, and `optimizeAll_sim`) and composing end to end with
+  `translate_correct` (`PassSim.compose_translate` and
+  `optimizeAll_translate_correct`). `Formal/Axioms.lean` pins
   all main `MemoryPass`, `MemoryInsert`, `MemoryReuse`, `MemoryAggregate`,
   `MemoryArena`, `MemoryScopes`, `MemorySoundness`, `MemoryMachine`, and
   `Bytecode` theorems using `#guard_msgs` (standard Lean axioms `propext`,

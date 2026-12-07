@@ -18,7 +18,11 @@ use super::opcode::Prepared;
 use super::stepper_state::Tier1State;
 
 fn pin_code(image: &Prepared, code: usize, out: &mut BTreeSet<CodeId>) {
-    if let Some(&ir) = image.ir_codes.get(code) {
+    let mut cur = code;
+    while let Some(&orig) = image.spec_origins.get(&cur) {
+        cur = orig;
+    }
+    if let Some(&ir) = image.ir_codes.get(cur) {
         out.insert(ir);
     }
 }
@@ -174,8 +178,12 @@ fn pin_installed_ops(image: &Prepared, ops: &[InstalledOperation], out: &mut BTr
 
 pub(super) fn collect_pinned_codes(image: &Prepared, state: &Tier1State) -> BTreeSet<CodeId> {
     let mut out = BTreeSet::new();
+    for recipe in image.spec_recipes.values() {
+        out.insert(recipe.base_ir_code);
+    }
     pin_frames(image, &state.frames, &mut out);
     pin_regs(image, &state.registers, &mut out);
+    pin_regs(image, &state.pool_cache, &mut out);
     pin_opt_reg(image, state.pending.as_ref(), &mut out);
     pin_opt_reg(image, state.pending_handler.as_ref(), &mut out);
     pin_opt_reg(image, state.top.as_ref(), &mut out);

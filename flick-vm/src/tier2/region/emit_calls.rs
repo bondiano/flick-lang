@@ -240,6 +240,15 @@ fn build_basic_blocks(instructions: &[Instr]) -> (Vec<(usize, usize)>, BTreeMap<
                     leaders.insert(pc + 1);
                 }
             }
+            Instr::Jump { target }
+            | Instr::GuardInlined {
+                miss_pc: target, ..
+            } => {
+                leaders.insert(*target);
+                if pc + 1 < len {
+                    leaders.insert(pc + 1);
+                }
+            }
             Instr::Return { .. }
             | Instr::ReturnUnit
             | Instr::LoopExit { .. }
@@ -267,6 +276,7 @@ fn build_basic_blocks(instructions: &[Instr]) -> (Vec<(usize, usize)>, BTreeMap<
     (blocks, bb_of_pc)
 }
 
+#[allow(clippy::too_many_lines)]
 fn emit_instr(em: &mut FnEmitter<'_, '_>, pc: usize) {
     let instr = em.ctx.bytecode.functions[em.code].instructions[pc].clone();
     match instr {
@@ -281,6 +291,13 @@ fn emit_instr(em: &mut FnEmitter<'_, '_>, pc: usize) {
         }
         Instr::MatchFail => {
             em.emit_bail(BAILOUT_GUARD);
+        }
+        Instr::Jump { target } => {
+            emit_fuel_tick(&mut em.f);
+            em.jump_to_pc(target);
+        }
+        Instr::GuardInlined { miss_pc, .. } => {
+            em.jump_to_pc(miss_pc);
         }
         Instr::Branch {
             condition,
@@ -323,6 +340,9 @@ fn emit_instr(em: &mut FnEmitter<'_, '_>, pc: usize) {
             captures,
         } => {
             emit_closure(em, dst, code, &captures);
+        }
+        Instr::ClosureSpec(op) => {
+            emit_closure(em, op.dst, op.base_code, &op.captures);
         }
         Instr::Apply {
             dst,

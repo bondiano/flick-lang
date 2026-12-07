@@ -37,6 +37,13 @@ use super::profile::Instrumentation;
 
 pub(crate) use crate::tier0::program::LinkedPlugins;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(super) enum GuardMode {
+    #[default]
+    Normal,
+    ForceFail,
+}
+
 pub(super) struct Machine<'p, 'h> {
     pub(super) heap: &'h mut Heap,
     pub(super) image: &'p Prepared,
@@ -133,6 +140,8 @@ pub(super) struct Machine<'p, 'h> {
     pub(super) idle_yield: Option<bool>,
     pub(super) instrumentation: Option<Box<Instrumentation>>,
     pub(super) record_reads: ReadCaches,
+    pub(super) pool_cache: Vec<Option<RegVal>>,
+    pub(super) guard_mode: GuardMode,
     pub(super) tier2: Option<Tier2Runtime<'p>>,
     pub(super) sandbox: SandboxRuntime,
     /// The debugger of a stepped run, consulted only by its step loop.
@@ -263,6 +272,8 @@ impl<'p, 'h> Machine<'p, 'h> {
             yield_on_idle: false,
             idle_yield: None,
             instrumentation: None,
+            pool_cache: Vec::new(),
+            guard_mode: GuardMode::Normal,
             tier2: None,
             sandbox: SandboxRuntime::default(),
             debug: None,
@@ -270,6 +281,13 @@ impl<'p, 'h> Machine<'p, 'h> {
             native_ffi: LinkedFfi::empty(),
             #[cfg(not(target_arch = "wasm32"))]
             native_cb_result: None,
+        }
+    }
+
+    #[inline]
+    pub(super) fn record_guard_fallback(&mut self) {
+        if let Some(inst) = self.instrumentation.as_deref_mut() {
+            inst.metrics.guard_fallbacks += 1;
         }
     }
 }

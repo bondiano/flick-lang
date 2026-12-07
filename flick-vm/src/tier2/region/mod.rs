@@ -56,6 +56,8 @@ mod runtime_unmarshal;
 mod runtime_unmarshal_ptr;
 #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
 pub(crate) mod select;
+#[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+mod select_pure;
 
 use std::collections::BTreeSet;
 

@@ -44,6 +44,9 @@ fn intrinsic(ids: &mut LeanIds, dst: usize, kind: Intrinsic, args: &[usize]) -> 
 /// The Lean `BInstr` for one tier 1 instruction.
 #[allow(clippy::too_many_lines)]
 pub(super) fn instr(ids: &mut LeanIds, image: &Prepared, instr: &Instr) -> String {
+    if let Some(rendered) = super::lean_cert_instr_opt::opt_instr(ids, image, instr) {
+        return rendered;
+    }
     let code = |index: usize| image.ir_codes[index];
     let tag = |ids: &mut LeanIds, index: usize| ids.id(image.tags[index].as_str());
     let dict_field =
@@ -114,7 +117,7 @@ pub(super) fn instr(ids: &mut LeanIds, image: &Prepared, instr: &Instr) -> Strin
             list(fields),
             list(dicts),
             value_rep(*rep),
-            ids.layout(layout.as_ref())
+            ids.layout(layout.as_deref())
         ),
         Instr::DropReuse { dst, object } => format!(".dropReuse {dst} {object}"),
         Instr::Reuse {
@@ -129,7 +132,7 @@ pub(super) fn instr(ids: &mut LeanIds, image: &Prepared, instr: &Instr) -> Strin
             tag(ids, *index),
             list(fields),
             list(dicts),
-            ids.layout(layout.as_ref())
+            ids.layout(layout.as_deref())
         ),
         Instr::ReuseRecord {
             dst,
@@ -139,7 +142,7 @@ pub(super) fn instr(ids: &mut LeanIds, image: &Prepared, instr: &Instr) -> Strin
         Instr::BoxAggregate { dst, value, layout } => {
             format!(
                 ".boxAggregate {dst} {value} {}",
-                ids.layout(layout.as_ref())
+                ids.layout(layout.as_deref())
             )
         }
         Instr::UnboxBorrow { dst, object } => format!(".unboxBorrow {dst} {object}"),
@@ -456,5 +459,16 @@ pub(super) fn instr(ids: &mut LeanIds, image: &Prepared, instr: &Instr) -> Strin
             source(ids, *left),
             source(ids, *right)
         ),
+        Instr::LoadPool { .. }
+        | Instr::ClosureSpec(_)
+        | Instr::Move { .. }
+        | Instr::Jump { .. }
+        | Instr::GuardInlined { .. }
+        | Instr::UnpackOwned { .. }
+        | Instr::PerformScalar { .. }
+        | Instr::TryCall(_)
+        | Instr::PerformUnitMemo { .. } => {
+            unreachable!("handled by lean_cert_instr_opt")
+        }
     }
 }

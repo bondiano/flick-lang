@@ -1,4 +1,4 @@
-import Formal.Bytecode.Syntax
+import Formal.Bytecode.StepOpt
 
 /-!
 # Tier 1 bytecode step relation
@@ -25,10 +25,6 @@ open Flick.MemoryMachine
 def _root_.Flick.MemoryMachine.DictEntry.ofSlot (s : Nat) (getter : Bool) : DictEntry :=
   if getter then .getter s else .val s
 
-/-- The frame `f` moved to program counter `target` of its function. -/
-def jump (f : Frame) (target : Nat) : Frame :=
-  { f with pc := f.pc.map fun (code, _) => (code, target) }
-
 /-- Pop the running frame `f` (with `v` already taken) and return `v`, as the
 memory machine's `Return` exit does. -/
 def returnFrom (prog : Program) (s : State) (f : Frame) (rest : List Frame) (v : Val) :
@@ -54,12 +50,6 @@ def branchOn (s : State) (f : Frame) (rest : List Frame) (v : Val) (thenPc elseP
       .pure .exit_branch_false ({ s with heap := h' }.halt (.fault .typeError))
 
 /-! ## Fused instructions -/
-
-def litVal : LitVal → Val
-  | .unit => .unit
-  | .bool b => .bool b
-  | .int n => .int n
-  | .str h => .str h
 
 /-- The value of a fused operand, the frame after reading it, and the heap
 after the read: a slot is taken, a frame variable is read as `ReadCell` reads
@@ -182,7 +172,7 @@ def stepFused (bp : BProgram) (s : State) (f : Frame) (rest : List Frame) : BIns
             .pure .op_apply (applyClosureVal bp.shell { s with frames := rest } fnVal argVal f1.dest).2
           else stepOp bp.shell s f rest dst (.apply fn arg)
       | _ => .pure .op_apply (s.halt (.fault .invalidLocal))
-  | _ => .stuck
+  | i => stepOpt bp s f rest i
 
 /-! ## Base instructions -/
 

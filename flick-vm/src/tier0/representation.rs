@@ -30,7 +30,7 @@ impl DictionaryValue {
         }
     }
 
-    fn into_value(self) -> Value {
+    pub(crate) fn into_value(self) -> Value {
         match self {
             Self::Value(value) | Self::Getter(value) => value,
         }
@@ -223,7 +223,7 @@ pub(crate) enum Data {
         len: usize,
     },
     Record(RecordFields),
-    Dictionary(Vec<(String, DictionaryValue)>),
+    Dictionary(Vec<(DictLabelId, DictionaryValue)>),
     Closure {
         execution: usize,
         code: memory::CodeId,

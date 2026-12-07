@@ -47,6 +47,8 @@ pub struct Tier1Metrics {
     pub record_cache_bytes: u64,
     /// Backing vector allocations and growths during the run.
     pub record_cache_allocations: u64,
+    /// Guarded Tier-1 fast paths that fell back to baseline instructions.
+    pub guard_fallbacks: u64,
 }
 
 /// Source-mapped identity of one profiled tier-1 bytecode function.
@@ -177,6 +179,7 @@ fn first_span(prepared: &Prepared, code: usize) -> Option<MemorySpan> {
 
 const fn direct_code_ref(instr: &Instr) -> Option<usize> {
     match instr {
+        Instr::ClosureSpec(op) => Some(op.base_code),
         Instr::Closure { code, .. }
         | Instr::Call { code, .. }
         | Instr::TailCall { code, .. }
@@ -364,7 +367,8 @@ pub(crate) fn execute_session_prepared_measured(
         .split_off(keep_lazies.min(machine.lazies.len()));
     persistent.lazies = mem::replace(&mut machine.lazies, extra_lazies);
 
-    let outcome = if let Err(error) = machine.cleanup() {
+    let norm_res = machine.normalize_session_closures();
+    let outcome = if let Err(error) = norm_res.and_then(|()| machine.cleanup()) {
         let _ = outcome.release(machine.heap);
         ProgramOutcome::Fault(error)
     } else {

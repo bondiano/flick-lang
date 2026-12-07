@@ -318,6 +318,13 @@ const fn fused_kind(instr: &Instr) -> Option<&'static str> {
         Instr::WriteCell { .. } => Some("write-cell"),
         Instr::UpdateCell { .. } => Some("update-cell"),
         Instr::ReturnUnit => Some("return-unit"),
+        Instr::LoadPool { .. } => Some("closed-dict"),
+        Instr::ClosureSpec(_) => Some("closure-spec"),
+        Instr::GuardInlined { .. } | Instr::Move { .. } => Some("short-apply"),
+        Instr::UnpackOwned { .. } => Some("owned-proj"),
+        Instr::PerformScalar { .. } => Some("scalar-handler"),
+        Instr::PerformUnitMemo { .. } => Some("unit-memo"),
+        Instr::TryCall(_) => Some("try-call"),
         _ => None,
     }
 }
@@ -352,6 +359,11 @@ fn instr_jumps(instr: &Instr) -> Vec<usize> {
         | Instr::MatchBranch {
             then_pc, else_pc, ..
         } => vec![*then_pc, *else_pc],
+        Instr::LoadPool { hit_pc, .. } | Instr::UnpackOwned { hit_pc, .. } => vec![*hit_pc],
+        Instr::TryCall(op) => vec![op.hit_pc],
+        Instr::ClosureSpec(op) if op.hit_pc != 0 => vec![op.hit_pc],
+        Instr::Jump { target } => vec![*target],
+        Instr::GuardInlined { miss_pc, .. } => vec![*miss_pc],
         _ => Vec::new(),
     }
 }
@@ -362,6 +374,7 @@ const fn instr_family(instr: &Instr) -> &'static str {
     }
     match instr {
         Instr::Closure { .. }
+        | Instr::ClosureSpec(_)
         | Instr::Apply { .. }
         | Instr::TailApply { .. }
         | Instr::Call { .. }
@@ -369,6 +382,8 @@ const fn instr_family(instr: &Instr) -> &'static str {
         | Instr::FunctionBoundary { .. } => "call",
         Instr::Return { .. }
         | Instr::ReturnUnit
+        | Instr::Jump { .. }
+        | Instr::GuardInlined { .. }
         | Instr::Branch { .. }
         | Instr::CompareBranch { .. }
         | Instr::Match { .. }
@@ -400,6 +415,7 @@ const fn value_instr_family(instr: &Instr) -> Option<&'static str> {
         | Instr::Primitive { .. }
         | Instr::StringPredicate { .. } => Some("alu"),
         Instr::Dup { .. }
+        | Instr::Move { .. }
         | Instr::Drop { .. }
         | Instr::DropReuse { .. }
         | Instr::Reuse { .. }
@@ -416,6 +432,7 @@ const fn value_instr_family(instr: &Instr) -> Option<&'static str> {
         Instr::Construct { .. }
         | Instr::Project { .. }
         | Instr::ProjectOwned { .. }
+        | Instr::UnpackOwned { .. }
         | Instr::Record { .. }
         | Instr::Field { .. }
         | Instr::FieldSlot { .. }
@@ -423,6 +440,7 @@ const fn value_instr_family(instr: &Instr) -> Option<&'static str> {
         | Instr::Dictionary { .. }
         | Instr::Method { .. }
         | Instr::Structure { .. }
+        | Instr::LoadPool { .. }
         | Instr::UnwrapOption { .. }
         | Instr::FromResult { .. } => Some("data"),
         Instr::VarMake { .. }

@@ -10,6 +10,14 @@ pub(crate) fn tagged_boundary(tag: &str, ordinary: usize, physical: usize) -> Re
     Ok(())
 }
 
+pub(crate) fn tag_eq_con_parts(tag: &str, module: &str, ty: &str, name: &str) -> bool {
+    tag.strip_prefix(module)
+        .and_then(|s| s.strip_prefix('.'))
+        .and_then(|s| s.strip_prefix(ty))
+        .and_then(|s| s.strip_prefix('.'))
+        == Some(name)
+}
+
 /// Charges actual interpreter work before performing it. Cleanup never
 /// needs fuel, and exhaustion does not consume more than remains.
 fn charge(fuel: &mut u64, amount: usize) -> Result<(), Error> {

@@ -30,3 +30,63 @@ Imported by `Formal.Axioms` so `lake build --wfail` verifies every
 /-- info: 'Flick.Bytecode.start_rel' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Flick.Bytecode.start_rel
+
+/-- info: 'Flick.Bytecode.PassSim.compose_translate' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.Bytecode.PassSim.compose_translate
+
+/-- info: 'Flick.Bytecode.poolClosedDicts_sim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.Bytecode.poolClosedDicts_sim
+
+/-- info: 'Flick.Bytecode.poolClosedDicts_translate_correct' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.Bytecode.poolClosedDicts_translate_correct
+
+/-- info: 'Flick.Bytecode.specializeClosures_sim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.Bytecode.specializeClosures_sim
+
+/-- info: 'Flick.Bytecode.specializeClosures_translate_correct' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.Bytecode.specializeClosures_translate_correct
+
+/-- info: 'Flick.Bytecode.shortApply_sim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.Bytecode.shortApply_sim
+
+/-- info: 'Flick.Bytecode.shortApply_translate_correct' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.Bytecode.shortApply_translate_correct
+
+/-- info: 'Flick.Bytecode.ownedProjection_sim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.Bytecode.ownedProjection_sim
+
+/-- info: 'Flick.Bytecode.ownedProjection_translate_correct' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.Bytecode.ownedProjection_translate_correct
+
+/-- info: 'Flick.Bytecode.scalarHandlers_sim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.Bytecode.scalarHandlers_sim
+
+/-- info: 'Flick.Bytecode.scalarHandlers_translate_correct' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.Bytecode.scalarHandlers_translate_correct
+
+/-- info: 'Flick.Bytecode.tryUnitArm_sim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.Bytecode.tryUnitArm_sim
+
+/-- info: 'Flick.Bytecode.tryUnitArm_translate_correct' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.Bytecode.tryUnitArm_translate_correct
+
+/-- info: 'Flick.Bytecode.optimizeAll_sim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.Bytecode.optimizeAll_sim
+
+/-- info: 'Flick.Bytecode.optimizeAll_translate_correct' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.Bytecode.optimizeAll_translate_correct

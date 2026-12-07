@@ -25,6 +25,8 @@ pub mod limits;
 pub mod verify_bytecode;
 mod verify_bytecode_ctrl;
 mod verify_bytecode_instr;
+mod verify_bytecode_opt;
+mod verify_bytecode_opt_tables;
 mod verify_cbor;
 pub mod verify_image;
 

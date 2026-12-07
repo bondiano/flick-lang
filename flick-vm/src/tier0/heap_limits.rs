@@ -43,7 +43,7 @@ fn data_byte_size(data: &Data) -> usize {
             .sum(),
         Data::Dictionary(entries) => entries
             .iter()
-            .map(|(k, v)| k.len().saturating_add(value_inline_bytes(v.value())))
+            .map(|(k, v)| k.byte_len().saturating_add(value_inline_bytes(v.value())))
             .sum(),
         Data::Closure { captures, .. }
         | Data::Task { captures, .. }

@@ -18,6 +18,8 @@ use regex_automata::meta::Regex;
 
 pub(crate) mod causes;
 pub use causes::{CauseToken, DefectClass, DefectCode, DefectSpec, LanguageExit, Reason};
+pub mod dict_labels;
+pub use dict_labels::DictLabelId;
 pub mod lean_rules;
 pub use lean_rules::{
     ExecutionTrace, LeanRule, TraceEvent, lean_rule_for_exit, lean_rule_for_instruction,

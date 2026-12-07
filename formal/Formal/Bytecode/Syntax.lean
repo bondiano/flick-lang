@@ -110,6 +110,41 @@ inductive BInstr where
   | retUnit
   | tailCall (dst code : Nat) (args : List Nat)
   | tailApply (dst fn arg : Nat)
+  -- Preparation optimization instructions (#981).
+  | loadPool (dst poolId hitPc : Nat)
+  | closureSpec (dst baseCode specCode : Nat) (captures : List Nat)
+      (guardGlobals : List (Nat × Nat)) (keptCaptures : List Nat)
+      (hoisted : List (Nat × Nat)) (hitPc : Nat)
+  | move (dst src : Nat)
+  | jump (target : Nat)
+  | guardInlined (callee : Option (Nat × Nat)) (missPc : Nat)
+  | unpackOwned (object : Nat) (reuseDst : Option Nat) (dsts : List (Nat × Nat)) (hitPc : Nat)
+  | performScalar (dst effect op arg : Nat)
+  | tryCall (dst bodyCode calleeCode : Nat) (prependSelf : Bool)
+      (guardGlobals : List (Nat × Nat)) (args : List Nat)
+      (selCode : Nat) (selCaptures : List Nat) (hitPc : Nat)
+  | performUnitMemo (dst effect op unit : Nat)
+  deriving DecidableEq, Repr, BEq, Inhabited
+
+/-- Closed compile-time value operand in `BProgram.dictPool`. -/
+inductive BPoolVal where
+  | imm (v : LitVal)
+  | staticClosure (code : CodeId)
+  | node (idx : Nat)
+  deriving DecidableEq, Repr, BEq, Inhabited
+
+/-- Closed heap-allocated object template in `BProgram.dictPool`. -/
+inductive BPoolKind where
+  | closure (code : CodeId) (captures : List BPoolVal)
+  | dictionary (entries : List (Nat × Bool × BPoolVal))
+  | tagged (tag : Nat) (fields dicts : List BPoolVal) (rep : ValueRep) (layout : Option CellLayout)
+  | record (fields : List (Nat × BPoolVal))
+  deriving DecidableEq, Repr, BEq, Inhabited
+
+/-- One entry of the prepared closed-dictionary pool, guarded by global initializers. -/
+structure BPoolEntry where
+  kind : BPoolKind
+  guardGlobals : List (Nat × CodeId)
   deriving DecidableEq, Repr, BEq, Inhabited
 
 /-- A prepared function: its parameter count, slot count and code. -/
@@ -124,6 +159,7 @@ initializer of each global. -/
 structure BProgram where
   functions : List (CodeId × BFunction)
   globals : List (Nat × CodeId)
+  dictPool : List BPoolEntry := []
   deriving DecidableEq, Repr, BEq, Inhabited
 
 def BProgram.getFunction (bp : BProgram) (code : CodeId) : Option BFunction :=

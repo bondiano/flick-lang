@@ -3,7 +3,7 @@ use std::{collections::BTreeSet, mem};
 
 use flick_core::ir::{Lit, memory::DictionaryEntry};
 
-use super::super::{DictionaryValue, ObjectId, charge};
+use super::super::{DictLabelId, DictionaryValue, ObjectId, charge};
 use super::{Data, Error, Invocation, InvocationEnd, Local, Machine, Operation, Value, peek};
 
 impl Machine<'_, '_> {
@@ -53,7 +53,7 @@ impl Machine<'_, '_> {
                     DictionaryEntry::Value(_) => DictionaryValue::Value(value),
                     DictionaryEntry::Getter(_) => DictionaryValue::Getter(value),
                 };
-                (name.clone(), entry)
+                (DictLabelId::intern(name), entry)
             })
             .collect();
         let value = self.heap.allocate(Data::Dictionary(entries));
@@ -72,13 +72,16 @@ impl Machine<'_, '_> {
         let Data::Dictionary(entries) = &self.heap.object(token.id)?.data else {
             return Err(Error::ExpectedDictionary);
         };
+        let field_id = DictLabelId::intern(field);
         let mut selected = None;
         for (name, entry) in entries {
             charge(
                 &mut self.fuel,
-                name.len().saturating_add(field.len()).saturating_add(1),
+                name.byte_len()
+                    .saturating_add(field.len())
+                    .saturating_add(1),
             )?;
-            if name == field {
+            if *name == field_id {
                 selected = Some((
                     entry.value().representation(),
                     matches!(entry, DictionaryValue::Getter(_)),

@@ -9,7 +9,7 @@ use std::mem;
 
 use flick_core::ir::memory::{AsyncIntrinsic, HostServiceIntrinsic, Intrinsic};
 
-use super::opcode::{Instr, Prepared};
+use super::opcode::{Instr, PoolNodeKind, PoolVal, Prepared};
 
 /// The request-local service the router provides on whichever VM runs the
 /// request.
@@ -42,6 +42,29 @@ pub(super) fn certify(
                 // A worker initializes the globals it reads itself, so their
                 // initializers must be worker-safe too.
                 Instr::Global { global, .. } => pending.push(image.globals[*global]),
+                Instr::LoadPool { pool_id, .. } => {
+                    push_pool_codes(image, *pool_id, &mut pending);
+                }
+                Instr::ClosureSpec(op) => {
+                    pending.push(op.base_code);
+                    pending.push(op.spec_code);
+                    for &(g_idx, _) in &op.guard_globals {
+                        pending.push(image.globals[g_idx]);
+                    }
+                }
+                Instr::GuardInlined { callee, .. } => {
+                    if let Some((_, expected_code)) = callee {
+                        pending.push(*expected_code);
+                    }
+                }
+                Instr::TryCall(op) => {
+                    pending.push(op.body_code);
+                    pending.push(op.callee_code);
+                    pending.push(op.sel_code);
+                    for &(g_idx, _) in &op.guard_globals {
+                        pending.push(image.globals[g_idx]);
+                    }
+                }
                 other => worker_safe(image, other)?,
             }
         }
@@ -49,13 +72,62 @@ pub(super) fn certify(
     Ok(())
 }
 
+fn push_val_code(v: &PoolVal, pending: &mut Vec<usize>, stack: &mut Vec<usize>) {
+    match v {
+        PoolVal::StaticClosure(code) => pending.push(*code),
+        PoolVal::Node(child) => stack.push(*child),
+        PoolVal::Immediate(_) | PoolVal::String(_) => {}
+    }
+}
+
+fn push_pool_codes(image: &Prepared, root_id: usize, pending: &mut Vec<usize>) {
+    let mut stack = vec![root_id];
+    while let Some(id) = stack.pop() {
+        let entry = &image.dict_pool[id];
+        for &(g_idx, _) in &entry.guard_globals {
+            pending.push(image.globals[g_idx]);
+        }
+        match &entry.kind {
+            PoolNodeKind::Closure { code, captures } => {
+                pending.push(*code);
+                for c in captures {
+                    push_val_code(c, pending, &mut stack);
+                }
+            }
+            PoolNodeKind::Dictionary { entries } => {
+                for (_, _, v) in entries {
+                    push_val_code(v, pending, &mut stack);
+                }
+            }
+            PoolNodeKind::Tagged { fields, dicts, .. } => {
+                for v in fields.iter().chain(dicts.iter()) {
+                    push_val_code(v, pending, &mut stack);
+                }
+            }
+            PoolNodeKind::Record { fields } => {
+                for (_, v) in fields {
+                    push_val_code(v, pending, &mut stack);
+                }
+            }
+        }
+    }
+}
+
 fn worker_safe(image: &Prepared, instruction: &Instr) -> Result<(), &'static str> {
     if local(instruction) {
         return Ok(());
     }
     match instruction {
-        Instr::Perform { op_id, .. } if image.operations[*op_id].effect == ROUTE_SERVICE => Ok(()),
-        Instr::Perform { .. } => Err("an effect operation of the owner's context"),
+        Instr::Perform { op_id, .. }
+        | Instr::PerformScalar { op_id, .. }
+        | Instr::PerformUnitMemo { op_id, .. }
+            if image.operations[*op_id].effect == ROUTE_SERVICE =>
+        {
+            Ok(())
+        }
+        Instr::Perform { .. } | Instr::PerformScalar { .. } | Instr::PerformUnitMemo { .. } => {
+            Err("an effect operation of the owner's context")
+        }
         Instr::HostService { .. } => Err("a host service"),
         Instr::HostIntrinsic { .. } => Err("console, clock, random or environment access"),
         Instr::Cli { .. } => Err("a command-line operation"),
@@ -106,6 +178,7 @@ fn local(instruction: &Instr) -> bool {
             | Instr::ServiceTag { .. }
             | Instr::ReadOwnerEvidence { .. }
             | Instr::Dup { .. }
+            | Instr::Move { .. }
             | Instr::Drop { .. }
             | Instr::Binary { .. }
             | Instr::Compute { .. }
@@ -122,6 +195,7 @@ fn local(instruction: &Instr) -> bool {
             | Instr::UnboxConsume { .. }
             | Instr::Project { .. }
             | Instr::ProjectOwned { .. }
+            | Instr::UnpackOwned { .. }
             | Instr::Record { .. }
             | Instr::Field { .. }
             | Instr::FieldSlot { .. }
@@ -173,5 +247,6 @@ fn local(instruction: &Instr) -> bool {
             | Instr::ReturnUnit
             | Instr::Branch { .. }
             | Instr::CompareBranch { .. }
+            | Instr::Jump { .. }
     )
 }

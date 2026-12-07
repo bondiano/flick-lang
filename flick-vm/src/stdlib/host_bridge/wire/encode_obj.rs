@@ -73,7 +73,7 @@ pub(super) fn encode_object<'a>(
             encode_record(&keys, vals, shape, slot, stack);
         }
         Data::Dictionary(entries) => {
-            let keys: Vec<String> = entries.iter().map(|(k, _)| k.clone()).collect();
+            let keys: Vec<String> = entries.iter().map(|(k, _)| k.as_str().to_owned()).collect();
             let getters: Vec<bool> = entries
                 .iter()
                 .map(|(_, dv)| matches!(dv, DictionaryValue::Getter(_)))

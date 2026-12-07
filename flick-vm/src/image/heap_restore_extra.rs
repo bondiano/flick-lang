@@ -14,8 +14,8 @@ use super::heap_types::{
 use crate::stdlib::cli::{CliMultiplicity, CliParam, CliSpec};
 use crate::tier0::causes::{CauseData, StoredReason};
 use crate::tier0::{
-    CronData, Data, DefectCode, DictionaryValue, ExitData, GraphData, GraphEdge, GraphNode,
-    LayerData, TimeZoneData, Value,
+    CronData, Data, DefectCode, DictLabelId, DictionaryValue, ExitData, GraphData, GraphEdge,
+    GraphNode, LayerData, TimeZoneData, Value,
 };
 
 pub(super) const fn restore_cli_multi(multi: SnapCliMultiplicity) -> CliMultiplicity {
@@ -90,7 +90,7 @@ impl Restorer<'_, '_> {
                 }
             };
             match built {
-                Ok(v) => out.push((name.clone(), v)),
+                Ok(v) => out.push((DictLabelId::intern(name), v)),
                 Err(err) => {
                     let to_drop: Vec<Value> = out
                         .into_iter()

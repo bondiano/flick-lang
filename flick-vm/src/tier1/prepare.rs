@@ -9,7 +9,18 @@ use flick_core::ir::memory::{
     Name, Program,
 };
 
-use super::opcode::{CompiledFunction, FunctionDebug, Instr, PrepareError, Prepared, PreparedOp};
+use crate::tier0::DictLabelId;
+
+use super::opcode::{
+    CompiledFunction, FunctionDebug, Instr, PrepareError, PrepareOpts, Prepared, PreparedOp,
+};
+use super::opt_closed_dict::optimize_closed_dicts;
+use super::opt_closure_spec::optimize_closure_specs;
+use super::opt_owned_proj::optimize_owned_projections;
+use super::opt_pc::renumber_field_sites;
+use super::opt_scalar_pass::optimize_scalar_handlers;
+use super::opt_short_apply::optimize_short_applies;
+use super::opt_unit_memo::optimize_try_unit_arm;
 use super::prepare_fuse;
 
 pub(super) struct Interner<T> {
@@ -135,7 +146,7 @@ pub(super) struct Lowering<'a> {
 /// [`PrepareError::UnknownEntry`] if `entry` is not a global in `program`, or
 /// [`PrepareError::Unsupported`] if a reachable operation is unsupported.
 pub fn prepare(program: &Program, entry: &Name) -> Result<Prepared, PrepareError> {
-    prepare_inner(program, entry, None, true, false, true)
+    prepare_inner(program, entry, None, PrepareOpts::all(), false, true)
 }
 
 /// Validates `program` and prepares a tier-1 register bytecode image for `entry`
@@ -150,26 +161,62 @@ pub fn prepare_rooted(
     entry: &Name,
     root: &Name,
 ) -> Result<Prepared, PrepareError> {
-    prepare_inner(program, entry, Some(root), true, false, true)
+    prepare_inner(program, entry, Some(root), PrepareOpts::all(), false, true)
+}
+
+/// Validates `program` and prepares a tier-1 bytecode image with caller-selected
+/// optimization passes (`opts`).
+///
+/// # Errors
+/// Returns [`PrepareError`] if validation or preparation fails.
+pub fn prepare_with_opts(
+    program: &Program,
+    entry: &Name,
+    root: Option<&Name>,
+    opts: PrepareOpts,
+) -> Result<Prepared, PrepareError> {
+    prepare_inner(program, entry, root, opts, false, true)
 }
 
 /// Prepares `program` like [`prepare_rooted`] (or [`prepare`] without a root)
-/// but without fusion: the base translation that the Lean model recomputes.
+/// without fusion or `#981` passes: the base translation that Lean recomputes.
 pub(crate) fn prepare_base(
     program: &Program,
     entry: &Name,
     root: Option<&Name>,
 ) -> Result<Prepared, PrepareError> {
-    prepare_inner(program, entry, root, false, false, false)
+    prepare_inner(program, entry, root, PrepareOpts::base(), false, false)
 }
 
-/// Prepares `entry`, fused when `fuse`, with plugin calls when `plugins`
-/// are linked and native C FFI calls when `native_ffi` is enabled.
+pub(super) fn apply_prepare_opts(prepared: &mut Prepared, opts: PrepareOpts, session_mode: bool) {
+    if opts.closed_dict_pool {
+        optimize_closed_dicts(prepared);
+    }
+    if opts.closure_spec {
+        optimize_closure_specs(prepared, session_mode);
+    }
+    if opts.short_apply {
+        optimize_short_applies(prepared);
+    }
+    if opts.owned_proj {
+        optimize_owned_projections(prepared);
+    }
+    if opts.scalar_handlers {
+        optimize_scalar_handlers(prepared, session_mode);
+    }
+    if opts.try_unit_arm {
+        optimize_try_unit_arm(prepared, session_mode);
+    }
+    renumber_field_sites(prepared);
+}
+
+/// Prepares `entry` under `opts`, with plugin calls when `plugins` are linked
+/// and native C FFI calls when `native_ffi` is enabled.
 pub(super) fn prepare_inner(
     program: &Program,
     entry: &Name,
     root: Option<&Name>,
-    fuse: bool,
+    opts: PrepareOpts,
     plugins: bool,
     native_ffi: bool,
 ) -> Result<Prepared, PrepareError> {
@@ -201,7 +248,7 @@ pub(super) fn prepare_inner(
         operations: Interner::default(),
         #[cfg(not(target_arch = "wasm32"))]
         native_calls: Vec::new(),
-        fuse,
+        fuse: opts.fuse,
         plugins,
         #[cfg(not(target_arch = "wasm32"))]
         native_ffi,
@@ -240,7 +287,12 @@ pub(super) fn prepare_inner(
             }
         })
         .collect();
-    Ok(Prepared {
+    let dictionary_fields = lowering.dictionary_fields.values;
+    let dictionary_label_ids = dictionary_fields
+        .iter()
+        .map(|s| DictLabelId::intern(s))
+        .collect();
+    let mut prepared = Prepared {
         functions,
         record_read_sites: lowering.record_read_sites.count,
         ir_codes: lowering.codes.values,
@@ -250,12 +302,21 @@ pub(super) fn prepare_inner(
         entry: entry_id,
         root: root_id,
         tags: lowering.tags.values,
-        dictionary_fields: lowering.dictionary_fields.values,
+        dictionary_fields,
+        dictionary_label_ids,
         loops: lowering.loops.values,
         operations,
         #[cfg(not(target_arch = "wasm32"))]
         native_calls: lowering.native_calls,
-    })
+        dict_pool: Vec::new(),
+        spec_origins: BTreeMap::new(),
+        spec_recipes: BTreeMap::new(),
+        scalar_arms: BTreeMap::new(),
+        scalar_try_callees: BTreeMap::new(),
+        pure_unit_arms: BTreeMap::new(),
+    };
+    apply_prepare_opts(&mut prepared, opts, false);
+    Ok(prepared)
 }
 
 impl Lowering<'_> {

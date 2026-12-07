@@ -9,6 +9,7 @@ use flick_core::numeric::{Arith, Num};
 use flick_core::types::OpClass;
 
 use super::verify_bytecode::{BytecodeVerifyError, verify_bytecode};
+use crate::tier0::DictLabelId;
 use crate::tier1::opcode::{
     CompiledFunction, CompiledHandlerOp, FunctionDebug, Immediate, Instr, MAX_TAIL_ARGS, Prepared,
     PreparedOp, ValueSource,
@@ -38,6 +39,7 @@ fn minimal_valid_prepared() -> Prepared {
         root: None,
         tags: vec!["Box".into()],
         dictionary_fields: vec!["show".into()],
+        dictionary_label_ids: vec![DictLabelId::intern("show")],
         loops: vec!["L0".into()],
         operations: vec![PreparedOp {
             effect: "Eff".into(),
@@ -46,6 +48,12 @@ fn minimal_valid_prepared() -> Prepared {
         }],
         #[cfg(not(target_arch = "wasm32"))]
         native_calls: Vec::new(),
+        dict_pool: Vec::new(),
+        spec_origins: BTreeMap::new(),
+        spec_recipes: BTreeMap::new(),
+        scalar_arms: BTreeMap::new(),
+        scalar_try_callees: BTreeMap::new(),
+        pure_unit_arms: BTreeMap::new(),
     }
 }
 
@@ -496,9 +504,16 @@ fn clone_prepared(src: &Prepared) -> Prepared {
         root: src.root,
         tags: src.tags.clone(),
         dictionary_fields: src.dictionary_fields.clone(),
+        dictionary_label_ids: src.dictionary_label_ids.clone(),
         loops: src.loops.clone(),
         operations: src.operations.clone(),
         #[cfg(not(target_arch = "wasm32"))]
         native_calls: src.native_calls.clone(),
+        dict_pool: src.dict_pool.clone(),
+        spec_origins: src.spec_origins.clone(),
+        spec_recipes: src.spec_recipes.clone(),
+        scalar_arms: src.scalar_arms.clone(),
+        scalar_try_callees: src.scalar_try_callees.clone(),
+        pure_unit_arms: src.pure_unit_arms.clone(),
     }
 }

@@ -291,6 +291,9 @@ impl Machine<'_, '_> {
                 Self::reg_into_roots(reg, &mut roots);
             }
         }
+        for reg in mem::take(&mut self.pool_cache).into_iter().flatten() {
+            Self::reg_into_roots(reg, &mut roots);
+        }
         let mut owner_err = None;
         for owner in (0..self.owners.len()).rev() {
             if let Err(err) = self.close_owner(owner) {

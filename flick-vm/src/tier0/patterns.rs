@@ -399,12 +399,12 @@ fn check<'p>(
                     .saturating_add(tag.len())
                     .saturating_add(2),
             )?;
-            if tag
-                != format!(
-                    "{}.{}.{}",
-                    constructor.module, constructor.ty, constructor.name
-                )
-            {
+            if !super::tag_eq_con_parts(
+                tag,
+                &constructor.module,
+                &constructor.ty,
+                &constructor.name,
+            ) {
                 return Ok(false);
             }
             layout(items.len(), fields.len())?;

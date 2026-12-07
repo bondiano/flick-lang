@@ -10,7 +10,7 @@ use super::layout::{
 };
 use super::runtime::HostState;
 use super::runtime_unmarshal_ptr::{resolve_tag, visit_ptr};
-use crate::tier0::{CellHandle, Data, DictionaryValue, Heap, Value};
+use crate::tier0::{CellHandle, Data, DictLabelId, DictionaryValue, Heap, Value};
 use crate::tier1::machine_state::RegVal;
 use crate::tier1::opcode::Prepared as Tier1Prepared;
 use crate::tier2::hooks::RegionBailoutKind;
@@ -198,7 +198,7 @@ fn unmarshal_val(
             UnmarshalWork::BuildDict { entries } => {
                 let start = results.len() - entries.len();
                 let vals: Vec<Value> = results.drain(start..).collect();
-                let dict_entries: Vec<(String, DictionaryValue)> = entries
+                let dict_entries: Vec<(DictLabelId, DictionaryValue)> = entries
                     .into_iter()
                     .zip(vals)
                     .map(|((name, is_getter), val)| {
@@ -207,7 +207,7 @@ fn unmarshal_val(
                         } else {
                             DictionaryValue::Value(val)
                         };
-                        (name, dv)
+                        (DictLabelId::intern(&name), dv)
                     })
                     .collect();
                 match heap.try_allocate(Data::Dictionary(dict_entries)) {
