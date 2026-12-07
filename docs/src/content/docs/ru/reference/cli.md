@@ -1,6 +1,6 @@
 ---
 title: "Командная строка"
-source_hash: 29f3cadb1cb0f95b
+source_hash: ad469b3bef1b5229
 ---
 
 `flick` — исполняемый файл с командами компилятора. Все команды принимают
@@ -490,7 +490,7 @@ residual` — время, которое не названо ни одной ф�
 ### Встроенный таргет `flick/vm` (`--target vm`)
 
 Выбирается через `--target vm`, `[build] target = "vm"` или `[build] environment = "vm/native"`.
-Исполняет скомпилированные программы и наборы тестов Flick непосредственно внутри процесса на встроенной виртуальной машине без запуска `node` или `go` (формальные гарантии уровней ВМ, сессий, горячей замены и образов описаны в [`docs/formal/sessions.md`](https://github.com/bondiano/flick-lang/blob/main/docs/formal/sessions.md) и [`docs/formal/memory.md`](https://github.com/bondiano/flick-lang/blob/main/docs/formal/memory.md)).
+Исполняет скомпилированные программы и наборы тестов Flick непосредственно внутри процесса на встроенной [Виртуальной машине](../vm/) без запуска `node` или `go` (формальные гарантии уровней ВМ, сессий, горячей замены и образов описаны в [`docs/formal/sessions.md`](https://github.com/bondiano/flick-lang/blob/main/docs/formal/sessions.md) и [`docs/formal/memory.md`](https://github.com/bondiano/flick-lang/blob/main/docs/formal/memory.md)).
 
 - **Опции (`[target.vm]`)**: `--tier <tier>` (`build`, `run`, `test`; принимает `0`, `tier0`, `1`, `tier1`, `2` или `tier2`, по умолчанию `2` в нативных сборках с включённой фичей `native-regions` и с чистым откатом на `1` при отключённой `native-regions`, при этом `--vm-tier <tier>` также принимается в `run`, `test` и `repl`, где `repl` по умолчанию использует `0`), `--exe` (`build`, логический флаг, по умолчанию `false`), `--capabilities <all|pure|untrusted>` (`build`, по умолчанию `all`), повторяемые `--allow-capability <cap>` и `--deny-capability <cap>` (`build`; `fs`, `net`, `process`, `env`, `clock`, `random`, `ffi`, `plugins`), `--fuel <n>` (`build`), `--heap-bytes <n>` (`build`), `--wall-time <dur>` (`build`; `500ms`, `5s`, `2m` или миллисекунды) и `--max-stack-depth <n>` (`build`). Все опции также задаются в секции `[target.vm]` файла `flick.toml` (`exe = true`, `tier = "tier2"`, `capabilities = "pure"`, `allow-capability = ["env"]`, `deny-capability = ["net"]`, `fuel = "100000"`, `heap-bytes = "16777216"`, `wall-time = "5s"`, `max-stack-depth = "256"`).
 - **Сборка (`build`)**: компилирует проект или отдельный файл `.fl` в образы ВМ `.fvm` в `out-dir` (`flick build --target vm` с поддержкой `--profile debug` и `--profile release`), а с флагом `--exe` собирает для каждого входа приложения самодостаточный исполняемый файл `flick-<entry>` (`flick-<entry>.exe` на Windows), дописывая сериализованную политику песочницы, образ `.fvm` и 136-байтовый трейлер `FLKQ` к готовому рантайм-бинарнику `flick-vm` рядом с `flick` (или по пути из `FLICK_VM_BIN`) после сверки встроенных хешей компилятора и IR памяти (`FLICK-P012` при расхождении, `FLICK-P013` при отсутствии файла; другой рантайм никогда не скачивается автоматически). Образы используют самоописываемый бинарный формат `FLKM` с замкнутыми интерфейсами модулей, IR памяти, необязательными метаданными подготовки уровня 1 и точными хешами ревизии компилятора и IR.

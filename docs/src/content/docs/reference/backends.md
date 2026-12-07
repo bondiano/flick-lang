@@ -4,7 +4,7 @@ title: "Backends"
 
 Flick code generation runs through WebAssembly components implementing the `flick:backend@0.1.0` contract rather than hardcoded target code in the CLI. `flick build`, `flick run`, `flick dev`, `flick test`, `flick pack` and `flick inspect` all select, verify and execute the project's backend component before writing or launching any output.
 
-See [Project](../project/) for the full `flick.toml` schema, [Code generation](../codegen/) for JS and Go output details, and [Contributed commands](../commands/) for backend-provided CLI verbs and templates.
+See [Project](../project/) for the full `flick.toml` schema, [Virtual machine](../vm/) for the built-in VM target, `.fvm` images, hot swap, sandboxing, and embedding, [Code generation](../codegen/) for JS and Go output details, and [Contributed commands](../commands/) for backend-provided CLI verbs and templates.
 
 ## Selecting a target and environment
 
@@ -15,7 +15,7 @@ Without an explicit component pin, Flick selects an official backend from `[buil
 | `flick/js` | `js` (default) | `js/node` | Official JavaScript and TypeScript backend; also supports `js/browser`, `js/bun` and `js/cloudflare`. |
 | `flick/go` | `go` | `go/native` | Official Go backend; emits a Go module per entry/test suite and runs `go build` under `[tools] "flick/go" = ["go"]`. |
 | `flick/wasm` | `wasm` | `wasm/wasi` | WASI commands, WIT components, and core modules with a JavaScript loader for Node.js and browsers. |
-| `flick/vm` | `vm` | `vm/native` | Built-in in-process Rust VM (`flick build --target vm`, `flick run --target vm`, and `flick test --target vm`) emitting and executing `.fvm` images with native Rust host services (`Console`, `Clock`, `Random`, `Environment`, `Arguments`, `File`, `FileSystem`, `Process`, and the [HTTP server](#http-servers-on-the-vm) of `std` under the `http` feature), in-process [native C FFI](../ffi/#the-vm-target) (`flick.c-ffi@0.1.0` under the `ffi` feature on Unix), plus a `wasm32-unknown-unknown` runtime (`flick-vm-wasm`) for browsers and Node.js; requires no Node or Go on native. |
+| `flick/vm` | `vm` | `vm/native` | Built-in in-process Rust [Virtual machine](../vm/) (`flick build --target vm`, `flick run --target vm`, and `flick test --target vm`) emitting and executing `.fvm` images with native Rust host services (`Console`, `Clock`, `Random`, `Environment`, `Arguments`, `File`, `FileSystem`, `Process`, and the [HTTP server](#http-servers-on-the-vm) of `std` under the `http` feature), in-process [native C FFI](../ffi/#the-vm-target) (`flick.c-ffi@0.1.0` under the `ffi` feature on Unix), plus a `wasm32-unknown-unknown` runtime (`flick-vm-wasm`) for browsers and Node.js; requires no Node or Go on native. |
 | `flick/lua` | `lua` | — | Dedicated repository [`bondiano/flick-lua`](https://github.com/bondiano/flick-lua); select with `[build.backend]` (or `FLICK_BACKENDS_PATH`) and an explicit environment (`lua/love`, `lua/wow-retail`, `lua/wow-forever`, or a custom `[host]` package). |
 
 `[build] environment` selects a `<backend>/<host>` pair such as `"js/node"`, `"js/browser"`, `"js/bun"`, `"js/cloudflare"`, `"go/native"`, or a host contributed by a `[host]` library package:
