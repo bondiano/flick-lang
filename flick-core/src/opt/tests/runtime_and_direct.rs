@@ -363,3 +363,51 @@ fn js_globals_qualify_with_globalthis_when_shadowed_by_module_constructors() {
         "Array constructor mangles to Array$ so new Array stays unshadowed:\n{js}"
     );
 }
+
+#[test]
+fn single_entry_local_tail_loop_inlines_without_closure_and_non_tail_keeps_binding() {
+    let js = release_rt_with_builtins(
+        "module App exposing (sum_to, tree_count)\n\n\
+         sum_to : Int -> Int\n\
+         let sum_to n =\n\
+         \x20 go : Int -> Int -> Int\n\
+         \x20 let rec go i acc =\n\
+         \x20   if i > n then acc else go (i + 1) (acc + i)\n\
+         \x20 go 0 0\n\n\
+         tree_count : Int -> Int\n\
+         let tree_count n =\n\
+         \x20 count : Int -> Int\n\
+         \x20 let rec count k =\n\
+         \x20   if k <= 1 then 1 else count (k - 1) + count (k - 2)\n\
+         \x20 count n\n",
+    );
+    let sum_fn = js
+        .split("export const tree_count")
+        .next()
+        .expect("sum_to before tree_count");
+    assert!(
+        sum_fn.contains("for (;;)") && !sum_fn.contains("const go ="),
+        "single-entry tail-recursive local loop must inline without allocating a closure:\n{js}"
+    );
+    let count_fn = js
+        .split("export const tree_count")
+        .nth(1)
+        .expect("tree_count body");
+    assert!(
+        count_fn.contains("const count ="),
+        "non-tail recursive local function must keep its binding:\n{js}"
+    );
+}
+
+#[test]
+fn list_map_over_list_zip_fuses_into_single_indexed_loop() {
+    let js = release_rt_with_builtins(
+        "module App exposing (diffs)\n\n\
+         diffs : List Int -> List Int -> List Int\n\
+         let diffs xs ys = List.map (fun (a, b) -> a - b) (List.zip xs ys)\n",
+    );
+    assert!(
+        js.contains("for (let ") && !js.contains(".zip$2(") && !js.contains(".zip("),
+        "List.map over List.zip must fuse into one indexed loop without allocating pair arrays:\n{js}"
+    );
+}

@@ -242,6 +242,10 @@ impl<'d> Gen<'_, 'd> {
         let arena = self.a;
         match &e.kind {
             ExprKind::Block(stmts, result) => {
+                #[cfg(feature = "release-opt")]
+                if self.try_emit_inlined_local_tail_loop(stmts, result) {
+                    return;
+                }
                 let scopes = self.emit_block_stmts(stmts, result);
                 self.tail_expr(result);
                 self.pop_block_scopes(&scopes);
