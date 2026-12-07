@@ -200,7 +200,9 @@ pub fn shaped_candidates(
     module: &str,
     items: &[Item],
     exported: &dyn Fn(&str) -> bool,
+    foreign: &Foreign<'_>,
 ) -> Candidates {
+    let is_builtin = (foreign.builtin)(module);
     let sensitive: Vec<&str> = items
         .iter()
         .filter_map(|item| match &item.kind {
@@ -217,7 +219,7 @@ pub fn shaped_candidates(
                 dicts,
                 body,
                 ..
-            } if dicts.is_empty() && !exported(name) => match &body.kind {
+            } if dicts.is_empty() && (is_builtin || !exported(name)) => match &body.kind {
                 ExprKind::Lambda { params, body }
                     if !params.is_empty()
                         && params

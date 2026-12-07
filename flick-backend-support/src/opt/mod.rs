@@ -291,7 +291,7 @@ fn run_round(
     constants(module, ctx.lang, st.preserve_types);
     let lookup = devirt::Lookup::new(module, ctx.generics, ctx.lang);
     let candidates = inline::candidates(&module.name, &module.items, ctx.exported);
-    let own_shaped = inline::shaped_candidates(&module.name, &module.items, ctx.exported);
+    let own_shaped = inline::shaped_candidates(&module.name, &module.items, ctx.exported, foreign);
     let own: HashMap<String, usize> = module
         .items
         .iter()
