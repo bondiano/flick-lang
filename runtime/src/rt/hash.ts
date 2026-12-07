@@ -25,9 +25,9 @@ const hashNumber = (n: number): number => {
 };
 
 /** djb2 over the UTF-16 code units, from the last. */
-const hashString = (s: string): number => {
+export const hashString = (s: string): number => {
   let h = 5381;
-  for (let i = s.length - 1; i >= 0; i--) h = (h * 33) ^ s.charCodeAt(i);
+  for (let i = s.length - 1; i >= 0; i--) h = Math.imul(h, 33) ^ s.charCodeAt(i);
   return optimize(h);
 };
 

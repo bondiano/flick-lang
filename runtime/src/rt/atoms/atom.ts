@@ -9,6 +9,7 @@ import { implementation } from "../handle.ts";
 import { withOwner } from "../owner.ts";
 import type { Codec } from "../schema.ts";
 import { type UrlCodec, routeParse, routePrint } from "../route.ts";
+import { isRtStream, runStreamLatest } from "../stream/pull.ts";
 import { streamHooks } from "../ui/stream_hook.ts";
 import { type Atom, type Reading, type Registry, isAtom, mapped, patched, readable, state } from "./registry.ts";
 import { type AsyncResult, lastSuccess, waitingFrom } from "./task.ts";
@@ -360,6 +361,7 @@ const noElement = (): Cause => fail(Object.freeze({ _tag: NO_SUCH_ELEMENT, _0: "
  */
 export const atomQueryStream = (keys: ReadonlyArray<string>, stream: unknown): Atom => {
   const run = (element: (value: unknown) => void): unknown => {
+    if (isRtStream(stream)) return runStreamLatest(stream, element);
     if (streamHooks.each === undefined) throw new Error("`Atom.query_stream` reads a `Stream`, which needs the optional `@flick-lang/effect-ts` adapter");
     return streamHooks.each(stream, element);
   };

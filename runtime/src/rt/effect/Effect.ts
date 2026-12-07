@@ -10,13 +10,13 @@ import {
   Suspend,
   asExit,
   atMask,
-  caught,
   currentFiber,
   exitOf,
   raiseOf,
   uninterruptible as masked,
   yieldNow,
 } from "../fiber.ts";
+import { caught } from "../fiber_ops.ts";
 import { Failure, RawCause } from "../outcome.ts";
 import { addFinalizerExit, finalize } from "../owner.ts";
 import { cleanupAfter } from "../handle.ts";
@@ -27,24 +27,32 @@ export { sleep };
 const nothing = (): undefined => undefined;
 export { nothing as void };
 
+function* zipStep(self: () => unknown, that: () => unknown): Run {
+  const first = yield self();
+  const second = yield that();
+  return [first, second];
+}
+
+function* zipWithStep(
+  self: () => unknown,
+  that: () => unknown,
+  combine: (first: unknown, second: unknown) => unknown,
+): Run {
+  const first = yield self();
+  const second = yield that();
+  return combine(first, second);
+}
+
 /** Run two task values in order and keep both results. */
 export const zip =
   (that: () => unknown) =>
   (self: () => unknown): Run =>
-    (function* (): Run {
-      const first = yield self();
-      const second = yield that();
-      return [first, second];
-    })();
+    zipStep(self, that);
 
 export const zipWith =
   (that: () => unknown, combine: (first: unknown, second: unknown) => unknown) =>
   (self: () => unknown): Run =>
-    (function* (): Run {
-      const first = yield self();
-      const second = yield that();
-      return combine(first, second);
-    })();
+    zipWithStep(self, that, combine);
 
 /** The elapsed monotonic time and the result, including under a test clock. */
 export function* timed(task: () => unknown): Run {
@@ -73,16 +81,18 @@ export function* flickExit(task: () => unknown): Run {
   return cleanExit(asExit(yield caught(task)));
 }
 
+function* catchDefectStep(f: (defect: string) => unknown, task: () => unknown): Run {
+  const exit = cleanExit(asExit(yield caught(task)));
+  if (exit.cause === undefined) return exit.value;
+  const defect = exit.cause.reasons.find(isDie);
+  return defect === undefined ? raiseOf(exit) : f(describeDefect(defect.defect));
+}
+
 /** Recover a defect as inert text; typed failures and unwinding pass through. */
 export const flickCatchDefect =
   (f: (defect: string) => unknown) =>
   (task: () => unknown): Run =>
-    (function* (): Run {
-      const exit = cleanExit(asExit(yield caught(task)));
-      if (exit.cause === undefined) return exit.value;
-      const defect = exit.cause.reasons.find(isDie);
-      return defect === undefined ? raiseOf(exit) : f(describeDefect(defect.defect));
-    })();
+    catchDefectStep(f, task);
 
 export const uninterruptible = (task: () => unknown): Run => masked(task);
 export const interruptible = (task: () => unknown): Run => atMask(0, task);
@@ -135,13 +145,19 @@ export const flickOnInterrupt =
         : undefined,
     );
 
+function* matchCauseStep(
+  onFailure: (failure: Failure) => unknown,
+  onSuccess: (value: unknown) => unknown,
+  task: () => unknown,
+): Run {
+  const exit = cleanExit(asExit(yield caught(task)));
+  return exit.cause === undefined ? onSuccess(exit.value) : onFailure(new Failure(exit.cause));
+}
+
 export const flickMatchCause =
   (onFailure: (failure: Failure) => unknown, onSuccess: (value: unknown) => unknown) =>
   (task: () => unknown): Run =>
-    (function* (): Run {
-      const exit = cleanExit(asExit(yield caught(task)));
-      return exit.cause === undefined ? onSuccess(exit.value) : onFailure(new Failure(exit.cause));
-    })();
+    matchCauseStep(onFailure, onSuccess, task);
 
 const limitOf = (c: Data): number => {
   const name = c._tag;
@@ -159,3 +175,4 @@ export const flickAll =
 export const flickSucceedExit = succeeded;
 
 export { repeat, repeatOrElse, retry, retryOrElse, schedule, scheduleFrom } from "../schedule.ts";
+export { flickWithExecutionPlan } from "./ExecutionPlan.ts";

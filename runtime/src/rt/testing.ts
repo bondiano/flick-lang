@@ -136,21 +136,25 @@ type Cells = Readonly<{ cells: Map<Fixture, LazyCell>; owner: Owner; broken: { f
 
 const cellsIn = (outer: Owner): Cells => ({ cells: new Map(), owner: new Owner(outer.defects), broken: {} });
 
+function* notingStep(broken: Cells["broken"], fixture: Fixture, task: Task): Run {
+  const exit = asExit(yield exitOf(task));
+  if (exit.cause === undefined) return exit.value;
+  if (!hasInterruptsOnly(exit.cause)) broken.first ??= [fixture, exit.cause];
+  return raise(exit.cause);
+}
+
 /** `task`, the first failure of `fixture`'s initializer noted in `broken`: what makes its case a `setup` failure. */
 const noting = (broken: Cells["broken"], fixture: Fixture, task: Task): Task =>
-  function* (): Run {
-    const exit = asExit(yield exitOf(task));
-    if (exit.cause === undefined) return exit.value;
-    if (!hasInterruptsOnly(exit.cause)) broken.first ??= [fixture, exit.cause];
-    return raise(exit.cause);
-  };
+  () => notingStep(broken, fixture, task);
+
+function* closingStep(owner: Owner, outcome: () => Exit): Run {
+  const ended = asExit(yield closeOwn(owner, outcome()));
+  return ended.cause === undefined ? undefined : raise(ended.cause);
+}
 
 /** The finalizer that closes `cells` with `outcome`: it fails as their finalizers do. */
-const closing = ({ owner }: Cells, outcome: () => Exit = () => succeeded(undefined)) =>
-  function* (): Run {
-    const ended = asExit(yield closeOwn(owner, outcome()));
-    return ended.cause === undefined ? undefined : raise(ended.cause);
-  };
+const closing = ({ owner }: Cells, outcome: () => Exit = () => succeeded(undefined)): Task =>
+  () => closingStep(owner, outcome);
 
 /**
  * What code finds its fixtures in: those of the test it runs for, if any,
@@ -167,7 +171,22 @@ class Fixtures {
 
 const FIXTURES: object = /*#__PURE__*/ Object.freeze({ key: "Test.fixtures" });
 
-/** `task`, with `fixtures` for the fixtures it uses. */
+function* runEachBody(
+  runs: ReadonlyArray<SuiteRun>,
+  test: Cells,
+  services: ReadonlyArray<ReadonlyArray<readonly [object, unknown]>>,
+  body: Task,
+): Run {
+  for (const [level, { suite }] of runs.entries()) {
+    const fixtures = new Fixtures(test, runs.slice(0, level + 1));
+    for (const task of suite.hooks?.after_each ?? []) addFinalizer(bounded(withFixtures(fixtures, task), "after_each", suite.timeout));
+    // the test's timeout bounds its `before_each` hooks and its body together
+    const setup = yield runHooks((suite.hooks?.before_each ?? []).map((task) => withFixtures(fixtures, task)), "before_each");
+    if (setup instanceof Setup) return setup;
+  }
+  const own = withFixtures(new Fixtures(test, runs), body);
+  return yield services.reduceRight<Task>((inner, s) => () => withServices(s, inner), own)();
+}
 const withFixtures =
   (fixtures: Fixtures, task: Task): Task =>
   () =>
@@ -265,17 +284,7 @@ function* runCase(body: Task, runs: ReadonlyArray<SuiteRun>, timeout: number | u
   // how the case ended, which their scope closes with: what it owns sees whether the case passed
   let closedWith: Exit = succeeded(undefined);
   addFinalizer(closing(test, () => closedWith));
-  function* each(): Run {
-    for (const [level, { suite }] of runs.entries()) {
-      const fixtures = new Fixtures(test, runs.slice(0, level + 1));
-      for (const task of suite.hooks?.after_each ?? []) addFinalizer(bounded(withFixtures(fixtures, task), "after_each", suite.timeout));
-      // the test's timeout bounds its `before_each` hooks and its body together
-      const setup = yield runHooks((suite.hooks?.before_each ?? []).map((task) => withFixtures(fixtures, task)), "before_each");
-      if (setup instanceof Setup) return setup;
-    }
-    const own = withFixtures(new Fixtures(test, runs), body);
-    return yield services.reduceRight<Task>((inner, s) => () => withServices(s, inner), own)();
-  }
+  const each: Task = () => runEachBody(runs, test, services, body);
   const ran = asExit(yield exitOf(() => (timeout === undefined ? each() : timeoutOption(timeout, each))));
   if (ran.cause !== undefined) {
     closedWith = ran;
@@ -346,6 +355,27 @@ function* runOne({ name, test, suites, timeout }: Named, seed: number, runs: Map
   return undefined;
 }
 
+function* runJobStep(
+  job: ReadonlyArray<number>,
+  selected: Parameters<Engine<Task, Layer>>[0],
+  seed: number,
+  runs: Map<Suite, SuiteRun>,
+  ctx: ReturnType<typeof currentCtx>,
+  results: Array<TestResult>,
+  hooks: Parameters<Engine<Task, Layer>>[3],
+): Run {
+  for (const index of job) {
+    const t = selected[index];
+    if (t === undefined) continue;
+    hooks?.started(index, t.name);
+    yield runOne(t, seed, runs, ctx, (r) => {
+      results[index] = r;
+      hooks?.finished(index, r);
+    });
+  }
+  return undefined;
+}
+
 /** The tests on the kernel: a fiber running them `jobs` at a time, whose interruption releases the suites. */
 const engine: Engine<Task, Layer> = (selected, seed, jobs, hooks) => {
   const runs = suiteRuns(selected);
@@ -353,20 +383,7 @@ const engine: Engine<Task, Layer> = (selected, seed, jobs, hooks) => {
   const ctx = hostLiveServices.reduce((c, [key, impl]) => extend(c, key, impl), currentCtx());
   const results: Array<TestResult> = [];
   // the tests of a `Test.serial` run one after another in a job of their own
-  const tasks = Core.jobsOf(selected).map((job) =>
-    function* (): Run {
-      for (const index of job) {
-        const t = selected[index];
-        if (t === undefined) continue;
-        hooks?.started(index, t.name);
-        yield runOne(t, seed, runs, ctx, (r) => {
-          results[index] = r;
-          hooks?.finished(index, r);
-        });
-      }
-      return undefined;
-    },
-  );
+  const tasks = Core.jobsOf(selected).map((job) => () => runJobStep(job, selected, seed, runs, ctx, results, hooks));
   const fiber = fork(() => allOf(tasks, jobs), ctx);
   const ended = (async () => {
     const exit = await new Promise<Exit>((resolve) => fiber.observe(resolve));

@@ -1,7 +1,7 @@
 // Pure codecs and the field policies of a Flick `codec` block.
 import { type Result, err, none, ok, some } from "../core/data.ts";
 import { fail, raise } from "./cause.ts";
-import { type Run, currentOwner } from "./fiber.ts";
+import { type Run, currentOwner, isRun } from "./fiber.ts";
 import { type Redacted, redactedMake, redactedReveal } from "./redacted.ts";
 import {
   type Codec,
@@ -88,6 +88,16 @@ const decodeAt = (codec: Witness, input: unknown, path: string): unknown =>
 const encodeAt = (codec: Witness, value: unknown, path: string): unknown =>
   runtimeCodecs.get(codec)?.encode(value, path) ?? codec.encodeAt(value, path);
 
+function* transformEffectDecodeStep(
+  from: Witness,
+  decode: (wire: unknown) => unknown,
+  input: unknown,
+  path: string,
+): Run {
+  const base = codecResult(yield decodeAt(from, input, path));
+  return base._tag === "Failure" ? base : ok(yield decode(base.success));
+}
+
 export const codecTransformEffect = (
   decode: (wire: unknown) => unknown,
   encode: (value: unknown) => unknown,
@@ -97,29 +107,34 @@ export const codecTransformEffect = (
     (_input, path) => err(schemaError(path, "a codec with runtime decoding is no PureCodec")),
     (value, path) => from.encodeAt(encode(value), path)), from);
   runtimeCodecs.set(codec, {
-    decode: (input, path) => (function* (): Run {
-      const base = codecResult(yield decodeAt(from, input, path));
-      return base._tag === "Failure" ? base : ok(yield decode(base.success));
-    })(),
+    decode: (input, path) => transformEffectDecodeStep(from, decode, input, path),
     encode: (value, path) => encodeAt(from, encode(value), path),
   });
   return codec;
 };
 
-/** A codec may wait and fail with `SchemaError`; pure witnesses finish at once. */
-export function* codecDecode(codec: Witness, input: unknown): Run {
-  const inert = codecDecodeResult(schemaUnknown, input);
-  if (inert._tag === "Failure") raise(fail(inert.failure));
-  const decoded = codecResult(yield decodeAt(codec, input, ""));
-  if (decoded._tag === "Success") return decoded.success;
-  return raise(fail(decoded.failure));
+const unwrapCodecResult = (raw: unknown): unknown => {
+  const res = codecResult(raw);
+  if (res._tag === "Success") return res.success;
+  return raise(fail(res.failure));
+};
+
+function* finishCodecStep(step: Run): Run {
+  return unwrapCodecResult(yield step);
 }
 
-export function* codecEncode(codec: Witness, value: unknown): Run {
-  const encoded = codecResult(yield encodeAt(codec, value, ""));
-  if (encoded._tag === "Success") return encoded.success;
-  return raise(fail(encoded.failure));
-}
+/** A codec may wait and fail with `SchemaError`; pure witnesses finish at once. */
+export const codecDecode = (codec: Witness, input: unknown): unknown => {
+  const inert = codecDecodeResult(schemaUnknown, input);
+  if (inert._tag === "Failure") return raise(fail(inert.failure));
+  const raw = decodeAt(codec, input, "");
+  return isRun(raw) ? finishCodecStep(raw) : unwrapCodecResult(raw);
+};
+
+export const codecEncode = (codec: Witness, value: unknown): unknown => {
+  const raw = encodeAt(codec, value, "");
+  return isRun(raw) ? finishCodecStep(raw) : unwrapCodecResult(raw);
+};
 const isRedacted = (value: unknown): value is Redacted<unknown> =>
   typeof value === "object" && value !== null && typeof Reflect.get(value, "toJSON") === "function";
 export const codecRedactedReveal = (item: Witness): Witness =>

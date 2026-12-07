@@ -18,7 +18,6 @@ Effect.Concurrency.cached_invalidate_with_ttl
 Effect.Concurrency.cached_with_ttl
 Effect.Concurrency.race_all
 Effect.Concurrency.race_all_first
-Effect.Concurrency.with_execution_plan
 Effect.Core.delay
 Effect.Core.eventually
 Effect.Core.forever

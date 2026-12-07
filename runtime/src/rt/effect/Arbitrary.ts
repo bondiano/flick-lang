@@ -185,28 +185,31 @@ type CheckResult<A> =
   | { readonly _tag: string; readonly _0: { readonly initialInput: A; readonly shrunkInput: A; readonly failure: { readonly _tag: string }; readonly runs: number; readonly discards: number; readonly shrinks: number; readonly replay: string } }
   | { readonly _tag: string; readonly _0: { readonly runs: number; readonly discards: number; readonly seed: string } };
 
-export const flickCheckEffect = <A>(options: CheckOptions, property: (value: A) => unknown, source: Arbitrary<A>): Run =>
-  (function* (): Run {
-    const runs = optional(options.runs, 100);
-    const seed = optional(options.seed, Date.now());
-    const maxDiscards = optional(options.maxDiscards, runs * 10);
-    const random = seeded(seed);
-    let discards = 0;
-    for (let i = 0; i < runs;) {
-      const sample = source.draw(random, optional(options.size, Math.max(1, Math.ceil(i / 5))));
-      if (sample === undefined) {
-        if (++discards > maxDiscards) return { _tag: EXHAUSTED, _0: { runs: i, discards, seed: String(seed) } };
-        continue;
-      }
-      const passed = yield property(sample.value);
-      if (passed !== true) return { _tag: FALSIFIED, _0: {
-        initialInput: sample.value, shrunkInput: sample.value, failure: { _tag: RETURNED_FALSE },
-        runs: i + 1, discards, shrinks: 0, replay: `${seed}:${i}`,
-      } };
-      i++;
+export function* flickCheckEffect<A>(
+  options: CheckOptions,
+  property: (value: A) => unknown,
+  source: Arbitrary<A>,
+): Run {
+  const runs = optional(options.runs, 100);
+  const seed = optional(options.seed, Date.now());
+  const maxDiscards = optional(options.maxDiscards, runs * 10);
+  const random = seeded(seed);
+  let discards = 0;
+  for (let i = 0; i < runs;) {
+    const sample = source.draw(random, optional(options.size, Math.max(1, Math.ceil(i / 5))));
+    if (sample === undefined) {
+      if (++discards > maxDiscards) return { _tag: EXHAUSTED, _0: { runs: i, discards, seed: String(seed) } };
+      continue;
     }
-    return { _tag: PASSED, _0: { runs, discards } };
-  })();
+    const passed = yield property(sample.value);
+    if (passed !== true) return { _tag: FALSIFIED, _0: {
+      initialInput: sample.value, shrunkInput: sample.value, failure: { _tag: RETURNED_FALSE },
+      runs: i + 1, discards, shrinks: 0, replay: `${seed}:${i}`,
+    } };
+    i++;
+  }
+  return { _tag: PASSED, _0: { runs, discards } };
+}
 
 export const flickFormatCheckFailure = <A>(result: CheckResult<A>): Option<string> =>
   result._tag === PASSED ? none : result._tag === EXHAUSTED ? some("Exhausted") :

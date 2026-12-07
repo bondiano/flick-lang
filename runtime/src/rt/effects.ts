@@ -3,22 +3,18 @@
 // name. What a task or a runtime function gives is a value or a call, which the
 // driver tells apart, so each of these takes either.
 import type { Seq } from "../core/seq.ts";
-import { fromNullable } from "../core/data.ts";
+import { equals, fromNullable } from "../core/data.ts";
 import { seq } from "../core/seq.ts";
-import { fail, raise } from "./cause.ts";
-import { type Ctx, Instruction, type Run, currentCtx, inCtx, isRun } from "./fiber.ts";
+import { causeHooks, fail, raise } from "./cause.ts";
+import { type Ctx, type Run, currentCtx, inCtx } from "./fiber.ts";
+import { mapped } from "./fiber_ops.ts";
+export { mapped };
 import { args, env, vars, writeStderr, writeStdout } from "./host.ts";
 
 /** Runs a task in the calling fiber. */
 export const awaitEff = (task: () => unknown): unknown => task();
 
-function* then(call: unknown, f: (value: unknown) => unknown): Run {
-  return f(yield call);
-}
-
-/** `f` of what `call` gives: at once when it is a value. */
-export const mapped = (call: unknown, f: (value: unknown) => unknown): unknown =>
-  isRun(call) || call instanceof Instruction ? then(call, f) : f(call);
+causeHooks.equals = equals;
 
 /** A foreign `effect` with `catch`: a throw of its factory becomes the mapped error. */
 export function* foreignEffect(make: () => unknown, mapping: (error: unknown) => unknown): Run {
@@ -39,19 +35,25 @@ export const succeed =
 export const fromResult = (result: { readonly _tag: string; readonly success?: unknown; readonly failure?: unknown }): unknown =>
   result._tag === "Success" ? result.success : raise(fail(result.failure));
 
+function* bindStep(task: () => unknown, f: (value: unknown) => () => unknown): Run {
+  return f(yield task())();
+}
+
+function* map2Step(f: (a: unknown, b: unknown) => unknown, x: () => unknown, y: () => unknown): Run {
+  const a: unknown = yield x();
+  const b: unknown = yield y();
+  return f(a, b);
+}
+
 export const bindEff =
   (task: () => unknown, f: (value: unknown) => () => unknown) =>
   (): Run =>
-    (function* (): Run {
-      return f(yield task())();
-    })();
+    bindStep(task, f);
 
 export const flatMapEff =
   (f: (value: unknown) => () => unknown, task: () => unknown) =>
   (): Run =>
-    (function* (): Run {
-      return f(yield task())();
-    })();
+    bindStep(task, f);
 
 export const mapEff =
   (f: (value: unknown) => unknown, task: () => unknown) =>
@@ -61,11 +63,7 @@ export const mapEff =
 export const map2Eff =
   (f: (a: unknown, b: unknown) => unknown, x: () => unknown, y: () => unknown) =>
   (): Run =>
-    (function* (): Run {
-      const a: unknown = yield x();
-      const b: unknown = yield y();
-      return f(a, b);
-    })();
+    map2Step(f, x, y);
 
 export function* listMapEffect(f: (a: unknown) => unknown, xs: ReadonlyArray<unknown>): Run {
   const out: Array<unknown> = [];
@@ -98,20 +96,22 @@ export function* seqFoldEffect(f: (acc: unknown, a: unknown) => unknown, init: u
 /** The evidence of the stage at hand, for a sequence whose steps read it later. */
 export const syncContext = (): Ctx => currentCtx();
 
+function* seqInIter<A>(ctx: Ctx, gen: () => Iterator<A>): Generator<A> {
+  const steps = gen();
+  try {
+    for (;;) {
+      const step = inCtx(ctx, () => steps.next());
+      if (step.done === true) return;
+      yield step.value;
+    }
+  } finally {
+    inCtx(ctx, () => steps.return?.());
+  }
+}
+
 /** The sequence of a `for` whose body makes Sync calls: each step runs with `ctx`. */
 export const seqIn = <A>(ctx: Ctx, gen: () => Iterator<A>): Seq<A> =>
-  seq(function* () {
-    const steps = gen();
-    try {
-      for (;;) {
-        const step = inCtx(ctx, () => steps.next());
-        if (step.done === true) return;
-        yield step.value;
-      }
-    } finally {
-      inCtx(ctx, () => steps.return?.());
-    }
-  });
+  seq(() => seqInIter(ctx, gen));
 
 export const stdoutLine = (text: string): void => writeStdout(`${text}\n`);
 export const stderrLine = (text: string): void => writeStderr(`${text}\n`);

@@ -1,1 +1,0 @@
-Stdio.node_of

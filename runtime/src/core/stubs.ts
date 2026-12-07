@@ -75,6 +75,7 @@ export const readOwnerEvidence = /*#__PURE__*/ needsEffect("readOwnerEvidence");
 export const withOwnerEvidence = /*#__PURE__*/ needsEffect("withOwnerEvidence");
 export const raceFirst = /*#__PURE__*/ needsEffect("raceFirst");
 export const raceSuccess = /*#__PURE__*/ needsEffect("raceSuccess");
+export const markInert = <A>(value: A): A => value;
 export const schemaAdt = /*#__PURE__*/ needsEffect("schemaAdt");
 export const schemaFlnCodec = /*#__PURE__*/ needsEffect("schemaFlnCodec");
 export const schemaFloat32 = /*#__PURE__*/ needsEffect("schemaFloat32");

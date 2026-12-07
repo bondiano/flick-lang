@@ -40,7 +40,8 @@ export {
 } from "./effects.ts";
 export { runIn } from "./fiber.ts";
 export { handle, operation, service, tryWith, trySync } from "./handle.ts";
-export { arenaMake, fiberJoin, fiberSpawn, foreignAsync, foreignSync, scopeCurrent, scopeRun, within } from "./owner.ts";
+export { arenaMake } from "./arena-owner.ts";
+export { fiberJoin, fiberSpawn, foreignAsync, foreignSync, scopeCurrent, scopeRun, within } from "./owner.ts";
 export { arenaAlloc, arenaGet } from "../core/Arena.ts";
 export { parallel, parallelAll, parallelExits, parallelResults, raceFirst, raceSuccess, timeout, timeoutOption } from "./concurrency.ts";
 export {
@@ -68,7 +69,9 @@ export { redactedMake, redactedReveal } from "./redacted.ts";
 export { loop, trampolineDone, trampolineRun, trampolineSuspend } from "./loop.ts";
 export { snapshot, snapshotDefault } from "./snapshot.ts";
 export {
+  FAST_FAIL,
   checkEmail, checkNonEmpty, checkPositive, codecDecodeResult, codecEncodeResult, codecTransformPure,
+  jsonParse, jsonStringify,
   schemaAdtOf, schemaBigint, schemaBool, schemaCase, schemaField, schemaFloat32, schemaInt,
   schemaInt8, schemaInt16, schemaInt64, schemaItem,
   schemaJsonCodec, schemaLazyOf, schemaList, schemaLiterals, schemaNever, schemaNumber, schemaOpaque,
@@ -76,11 +79,12 @@ export {
   schemaString, schemaTupleOf, schemaUInt8, schemaUInt16, schemaUInt32, schemaUInt64,
   schemaUnboxed, schemaUnit, schemaUnknown, schemaValidate, schemaEnumTags,
 } from "./schema.ts";
+export { markInert } from "./schema_core.ts";
 export { schemaFlnCodec } from "./schema_fln.ts";
 export { schemaGenerator, schemaWithGenerator } from "./schema_gen.ts";
 export { schemaArbitrary } from "./effect/Arbitrary.ts";
 export { lazyDone, lazyForce, lazyMake, lazyMakeLocal } from "./effect/Lazy.ts";
-export { codecJsonSchema, jsonParse, jsonStringify } from "./schema_export.ts";
+export { codecJsonSchema } from "./schema_export.ts";
 export {
   eqHashCanonical,
   eqHashWith,
@@ -90,6 +94,13 @@ export {
   hashMapInsert,
   hashMapRehash,
   hashMapRemove,
+  hashMapSessionEnd,
+  hashMapSessionModify,
+  hashMapSessionRemove,
+  hashMapSessionRemoveHash,
+  hashMapSessionSet,
+  hashMapSessionSetHash,
+  hashMapSessionStart,
   hashMapSize,
   hashMapToList,
   hashMapToSeq,
@@ -102,11 +113,19 @@ export {
   hashSetMember,
   hashSetRehash,
   hashSetRemove,
+  hashSetSessionEnd,
+  hashSetSessionInsert,
+  hashSetSessionRemove,
+  hashSetSessionStart,
   hashSetSize,
   hashSetToList,
   hashSetToSeq,
   hashSetUnion,
   hashSetWith,
+  listSessionAppend,
+  listSessionEnd,
+  listSessionPush,
+  listSessionStart,
 } from "./collections.ts";
 export { fileOpen, fileReadHandle, fileRead, fileWrite } from "./file.ts";
 export { routeCodec, routeNestedOf, routeParse, routePath, routePrint, routeQuery, routeSegment, routeWordsOf } from "./route.ts";
@@ -139,7 +158,7 @@ export {
   atomTask,
   label,
 } from "./atoms/atom.ts";
-export { hash } from "./hash.ts";
+export { hash, hashString } from "./hash.ts";
 export { acquireRelease, bracket, reportedDefects } from "./owner.ts";
 export {
   genBool,

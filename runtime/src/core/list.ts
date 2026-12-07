@@ -1,42 +1,94 @@
 // Lists, non-empty lists and mutable JS arrays, without Effect. A callback
 // comes adapted to its JS arity, `f(a, b)`.
 import { EQ, LT, type Option, type Ordering, type Result, err, none, ok, some } from "./data.ts";
-import { item } from "../internal.ts";
+import { alloc, item } from "../internal.ts";
 
 type List<A> = ReadonlyArray<A>;
 
 export const identity = <A>(x: A): A => x;
 
-export const listMap = <A, B>(f: (a: A) => B, xs: List<A>): Array<B> => xs.map((x) => f(x));
-export const listMapIndexed = <A, B>(f: (i: number, a: A) => B, xs: List<A>): Array<B> => xs.map((x, i) => f(i, x));
+export const listMap = <A, B>(f: (a: A) => B, xs: List<A>): Array<B> => {
+  const n = xs.length;
+  const out = alloc<B>(n);
+  for (let i = 0; i < n; i++) out[i] = f(item(xs, i));
+  return out;
+};
+export const listMapIndexed = <A, B>(f: (i: number, a: A) => B, xs: List<A>): Array<B> => {
+  const n = xs.length;
+  const out = alloc<B>(n);
+  for (let i = 0; i < n; i++) out[i] = f(i, item(xs, i));
+  return out;
+};
 export const listFold = <A, B>(f: (acc: B, a: A) => B, init: B, xs: List<A>): B => {
   let acc = init;
-  for (const x of xs) acc = f(acc, x);
+  for (let i = 0, n = xs.length; i < n; i++) acc = f(acc, item(xs, i));
   return acc;
 };
 
-export const listFoldRight = <A, B>(f: (a: A, acc: B) => B, init: B, xs: List<A>): B =>
-  xs.reduceRight((acc, x) => f(x, acc), init);
+export const listFoldRight = <A, B>(f: (a: A, acc: B) => B, init: B, xs: List<A>): B => {
+  let acc = init;
+  for (let i = xs.length - 1; i >= 0; i--) acc = f(item(xs, i), acc);
+  return acc;
+};
 
-export const listFilter = <A>(p: (a: A) => boolean, xs: List<A>): Array<A> => xs.filter((x) => p(x));
+export const listFilter = <A>(p: (a: A) => boolean, xs: List<A>): Array<A> => {
+  const out: Array<A> = [];
+  for (let i = 0, n = xs.length; i < n; i++) {
+    const x = item(xs, i);
+    if (p(x)) out.push(x);
+  }
+  return out;
+};
 
 export const listFilterMap = <A, B>(f: (a: A) => Option<B>, xs: List<A>): Array<B> => {
   const out: Array<B> = [];
-  for (const x of xs) {
-    const o = f(x);
+  for (let i = 0, n = xs.length; i < n; i++) {
+    const o = f(item(xs, i));
     if (o._tag === "Some") out.push(o.value);
   }
   return out;
 };
 
-export const listFlatMap = <A, B>(f: (a: A) => List<B>, xs: List<A>): Array<B> => xs.flatMap((x) => f(x));
+export const listFlatMap = <A, B>(f: (a: A) => List<B>, xs: List<A>): Array<B> => {
+  const out: Array<B> = [];
+  for (let i = 0, n = xs.length; i < n; i++) {
+    const ys = f(item(xs, i));
+    for (let j = 0, m = ys.length; j < m; j++) out.push(item(ys, j));
+  }
+  return out;
+};
 
 /** `Applicative.map2` of lists: every pair, the first list outermost. */
-export const listMap2 = <A, B, C>(f: (a: A, b: B) => C, xs: List<A>, ys: List<B>): Array<C> =>
-  xs.flatMap((x) => ys.map((y) => f(x, y)));
+export const listMap2 = <A, B, C>(f: (a: A, b: B) => C, xs: List<A>, ys: List<B>): Array<C> => {
+  const n = xs.length;
+  const m = ys.length;
+  const out = alloc<C>(n * m);
+  let k = 0;
+  for (let i = 0; i < n; i++) {
+    const x = item(xs, i);
+    for (let j = 0; j < m; j++) out[k++] = f(x, item(ys, j));
+  }
+  return out;
+};
 
 export const optionMap2 = <A, B, C>(f: (a: A, b: B) => C, x: Option<A>, y: Option<B>): Option<C> =>
   x._tag === "Some" && y._tag === "Some" ? some(f(x.value, y.value)) : none;
+
+export const optionAll = <A>(xs: List<Option<A>>): Option<Array<A>> => {
+  const n = xs.length;
+  // Probe leading elements before allocating so an early `None` returns in O(1) without heap churn.
+  const probe = n < 8 ? n : 8;
+  for (let i = 0; i < probe; i++) {
+    if (item(xs, i)._tag === "None") return none;
+  }
+  const out = alloc<A>(n);
+  for (let i = 0; i < n; i++) {
+    const v = item(xs, i);
+    if (v._tag === "None") return none;
+    out[i] = v.value;
+  }
+  return some(out);
+};
 
 export const resultMap2 = <A, B, C, E>(f: (a: A, b: B) => C, x: Result<A, E>, y: Result<B, E>): Result<C, E> =>
   x._tag === "Failure" ? x : y._tag === "Failure" ? y : ok(f(x.success, y.success));
@@ -53,22 +105,40 @@ export const validationMap2 = <A, B, C, E>(
 };
 
 export const listFind = <A>(p: (a: A) => boolean, xs: List<A>): Option<A> => {
-  for (const x of xs) if (p(x)) return some(x);
+  for (let i = 0, n = xs.length; i < n; i++) {
+    const x = item(xs, i);
+    if (p(x)) return some(x);
+  }
   return none;
 };
 
 export const listFindIndex = <A>(p: (a: A) => boolean, xs: List<A>): Option<number> => {
-  const i = xs.findIndex((x) => p(x));
-  return i < 0 ? none : some(i);
+  for (let i = 0, n = xs.length; i < n; i++) {
+    if (p(item(xs, i))) return some(i);
+  }
+  return none;
 };
 
-export const listAny = <A>(p: (a: A) => boolean, xs: List<A>): boolean => xs.some((x) => p(x));
-export const listAll = <A>(p: (a: A) => boolean, xs: List<A>): boolean => xs.every((x) => p(x));
+export const listAny = <A>(p: (a: A) => boolean, xs: List<A>): boolean => {
+  for (let i = 0, n = xs.length; i < n; i++) {
+    if (p(item(xs, i))) return true;
+  }
+  return false;
+};
+export const listAll = <A>(p: (a: A) => boolean, xs: List<A>): boolean => {
+  for (let i = 0, n = xs.length; i < n; i++) {
+    if (!p(item(xs, i))) return false;
+  }
+  return true;
+};
 
 export const listPartition = <A>(p: (a: A) => boolean, xs: List<A>): [Array<A>, Array<A>] => {
   const yes: Array<A> = [];
   const no: Array<A> = [];
-  for (const x of xs) (p(x) ? yes : no).push(x);
+  for (let i = 0, n = xs.length; i < n; i++) {
+    const x = item(xs, i);
+    (p(x) ? yes : no).push(x);
+  }
   return [yes, no];
 };
 
@@ -84,6 +154,26 @@ export const flickOrder =
 export const listSortBy = <A>(cmp: (a: A, b: A) => Ordering, xs: List<A>): Array<A> =>
   xs.toSorted((a, b) => order(cmp(a, b)));
 
+const cmpInt = (a: number, b: number): number => a - b;
+const cmpFloat = (a: number, b: number): number =>
+  a < b ? -1 : a > b ? 1 : a === b ? 0 : Number.isNaN(a) ? (Number.isNaN(b) ? 0 : 1) : -1;
+const cmpOrd = <A extends string | bigint | boolean>(a: A, b: A): number => (a < b ? -1 : a > b ? 1 : 0);
+
+/** Stable numeric-comparator sorts for primitive `Ord` instances (#1071). */
+export const listSortInt = (xs: List<number>): Array<number> => {
+  const n = xs.length;
+  if (n <= 32) return xs.toSorted(cmpInt);
+  const tmp = new Int32Array(n);
+  for (let i = 0; i < n; i++) tmp[i] = item(xs, i);
+  tmp.sort();
+  const out = alloc<number>(n);
+  for (let i = 0; i < n; i++) out[i] = tmp[i] ?? 0;
+  return out;
+};
+export const listSortFloat = (xs: List<number>): Array<number> => xs.toSorted(cmpFloat);
+export const listSortOrd = <A extends string | bigint | boolean>(xs: List<A>): Array<A> => xs.toSorted(cmpOrd);
+export const listSortByNum = <A>(cmp: (a: A, b: A) => number, xs: List<A>): Array<A> => xs.toSorted(cmp);
+
 export const listLength = <A>(xs: List<A>): number => xs.length;
 
 const index = (i: number, n: number): boolean => Number.isInteger(i) && i >= 0 && i < n;
@@ -96,9 +186,21 @@ export const listSingleton = <A>(x: A): Array<A> => [x];
 
 const count = (n: number): number => Math.max(0, Math.trunc(n)) || 0;
 
-export const listRepeat = <A>(n: number, x: A): Array<A> => Array.from({ length: count(n) }, () => x);
+export const listRepeat = <A>(n: number, x: A): Array<A> => {
+  const k = count(n);
+  const out = alloc<A>(k);
+  for (let i = 0; i < k; i++) out[i] = x;
+  return out;
+};
 
 export const listRange = (from: number, until: number): Array<number> => {
+  if (!(from < until)) return [];
+  const diff = until - from;
+  if (Number.isSafeInteger(from) && Number.isSafeInteger(until) && diff <= 0x1000000) {
+    const out = alloc<number>(diff);
+    for (let i = 0; i < diff; i++) out[i] = from + i;
+    return out;
+  }
   const out: Array<number> = [];
   for (let x = from; x < until; x++) {
     out.push(x);
@@ -108,25 +210,77 @@ export const listRange = (from: number, until: number): Array<number> => {
   return out;
 };
 
-export const listInitialize = <A>(n: number, f: (i: number) => A): Array<A> => Array.from({ length: count(n) }, (_, i) => f(i));
+export const listMapRange = <B>(f: (x: number) => B, from: number, until: number): Array<B> => {
+  if (!(from < until)) return [];
+  const diff = until - from;
+  if (Number.isSafeInteger(from) && Number.isSafeInteger(until) && diff <= 0x1000000) {
+    const out = alloc<B>(diff);
+    for (let i = 0; i < diff; i++) out[i] = f(from + i);
+    return out;
+  }
+  const out: Array<B> = [];
+  for (let x = from; x < until; x++) {
+    out.push(f(x));
+    if (x + 1 === x) break;
+  }
+  return out;
+};
+
+export const listFoldRange = <B>(f: (acc: B, x: number) => B, init: B, from: number, until: number): B => {
+  let acc = init;
+  if (!(from < until)) return acc;
+  if (Number.isSafeInteger(from) && Number.isSafeInteger(until)) {
+    for (let x = from; x < until; x++) acc = f(acc, x);
+    return acc;
+  }
+  for (let x = from; x < until; x++) {
+    acc = f(acc, x);
+    if (x + 1 === x) break;
+  }
+  return acc;
+};
+
+export const listInitialize = <A>(n: number, f: (i: number) => A): Array<A> => {
+  const k = count(n);
+  const out = alloc<A>(k);
+  for (let i = 0; i < k; i++) out[i] = f(i);
+  return out;
+};
 
 export const listReverse = <A>(xs: List<A>): Array<A> => xs.toReversed();
-export const listConcat = <A>(xss: List<List<A>>): Array<A> => xss.flat(1);
+export const listConcat = <A>(xss: List<List<A>>): Array<A> => {
+  let total = 0;
+  for (let i = 0, n = xss.length; i < n; i++) total += item(xss, i).length;
+  const out = alloc<A>(total);
+  let k = 0;
+  for (let i = 0, n = xss.length; i < n; i++) {
+    const xs = item(xss, i);
+    for (let j = 0, m = xs.length; j < m; j++) out[k++] = item(xs, j);
+  }
+  return out;
+};
 export const listTake = <A>(n: number, xs: List<A>): Array<A> => xs.slice(0, Math.max(0, n));
 export const listDrop = <A>(n: number, xs: List<A>): Array<A> => xs.slice(Math.max(0, n));
 export const listSlice = <A>(start: number, end: number, xs: List<A>): Array<A> => xs.slice(start, end);
 
 export const listZip = <A, B>(xs: List<A>, ys: List<B>): Array<[A, B]> => {
   const n = Math.min(xs.length, ys.length);
-  const out: Array<[A, B]> = [];
-  for (let i = 0; i < n; i++) out.push([item(xs, i), item(ys, i)]);
+  const out = alloc<[A, B]>(n);
+  for (let i = 0; i < n; i++) out[i] = [item(xs, i), item(ys, i)];
   return out;
 };
 
-export const listUnzip = <A, B>(pairs: List<readonly [A, B]>): [Array<A>, Array<B>] => [
-  pairs.map((p) => p[0]),
-  pairs.map((p) => p[1]),
-];
+export const listUnzip = <A, B>(pairs: List<readonly [A, B]>): [Array<A>, Array<B>] => {
+  const n = pairs.length;
+  const left = alloc<A>(n);
+  const right = alloc<B>(n);
+  for (let i = 0; i < n; i++) {
+    const p = item(pairs, i);
+    left[i] = p[0];
+    right[i] = p[1];
+  }
+  return [left, right];
+};
 
 export const nonEmptyFromList = <A>(xs: List<A>): Option<List<A>> => (xs.length > 0 ? some(xs) : none);
 export const nonEmptyCons = <A>(x: A, xs: List<A>): Array<A> => [x, ...xs];

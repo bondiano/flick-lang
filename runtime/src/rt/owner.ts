@@ -1,4 +1,3 @@
-import { closeArenas, ownedArena } from "./arena-owner.ts";
 // Lexical owners (docs/formal/runtime.md §3.3). Each `scope` has one: its
 // children, the foreign calls it waits for, closing hooks and a stack of
 // finalizers. Closing it is a fixed sequence of phases: admission ends (C0),
@@ -8,6 +7,7 @@ import { closeArenas, ownedArena } from "./arena-owner.ts";
 import {
   type Cause,
   type Exit,
+  Failure,
   Raise,
   raise,
   combine,
@@ -32,8 +32,7 @@ import {
   atMask,
   awaitFiber,
   currentCtx,
-  evidenced,
-  withOwnerEvidence,
+  isRun,
   currentFiber,
   exitOf,
   fork,
@@ -43,15 +42,16 @@ import {
   uninterruptible,
 } from "./fiber.ts";
 import { cleanupAfter } from "./handle.ts";
-import { traceEvent, traceId, tracing } from "./trace.ts";
-import { Failure } from "./outcome.ts";
-import type { Arena } from "../core/Arena.ts";
+import { traceEvent, traceId, tracing } from "./host.ts";
+
+/** Optional hook filled when `rt/arena-owner` loads, keeping arenas off the base startup path. */
+export const arenaOwnerHooks: { close?: (owner: Owner) => void } = {};
 
 /** A finalizer: the evidence it was added with, what it runs, and its place in the trace. */
 interface Finalizer {
-  readonly ctx: Ctx;
-  readonly run: (exit: Exit) => unknown;
-  readonly place: number;
+  readonly c: Ctx;
+  readonly r: (exit: Exit) => unknown;
+  readonly p: number;
 }
 
 /** Defects of supervisors under the root: the entry runner reports them and fails. */
@@ -62,18 +62,18 @@ export const reportedDefects = (): ReadonlyArray<Cause> => reported;
 export class Owner {
   /** C0 not yet: it admits children. */
   open = true;
-  readonly children = new Set<Fiber>();
-  readonly watchers = new Set<Fiber>();
-  /** Foreign promises not yet settled. */
-  readonly pending = new Set<Promise<unknown>>();
-  /** Hooks of C1, in order of addition. */
-  readonly closing = new Set<() => unknown>();
+  /** @internal */ declare _c: Set<Fiber> | undefined;
+  /** @internal */ declare _w: Set<Fiber> | undefined;
+  /** @internal */ declare _p: Set<Promise<unknown>> | undefined;
+  /** @internal */ declare _k: Set<() => unknown> | undefined;
   /** Failures of supervisors: the root's fail the program, a test's fail the test. */
   declare readonly defects: Array<Cause>;
-  readonly finalizers: Array<Finalizer> = [];
+  /** @internal */ declare _f: Array<Finalizer> | undefined;
   /** Its id in the trace, 0 when not traced, and the finalizers Flick added to it. */
   trace = 0;
   fins = 0;
+  /** 0 = no arena, 1 = has arena, 2 = retired. */
+  arenas = 0;
   /** C5 has started: a finalizer added now runs at once, with this exit. */
   finalizing = false;
   declare exit: Exit | undefined;
@@ -82,12 +82,16 @@ export class Owner {
     this.defects = defects;
   }
 
+  get closing(): Set<() => unknown> { return (this._k ??= new Set()); }
+  get finalizers(): Array<Finalizer> { return (this._f ??= []); }
+
   track(promise: Promise<unknown>): void {
-    this.pending.add(promise);
-    const traced = tracing && this.trace !== 0 ? { o: this.trace, t: traceId() } : undefined;
+    const pending = (this._p ??= new Set());
+    pending.add(promise);
+    const traced = this.trace !== 0 ? { o: this.trace, t: traceId() } : undefined;
     if (traced) traceEvent({ e: "track", ...traced });
     const done = (): void => {
-      this.pending.delete(promise);
+      pending.delete(promise);
       if (traced) traceEvent({ e: "settle", ...traced });
     };
     promise.then(done, done);
@@ -95,7 +99,7 @@ export class Owner {
 
   /** Writes a phase of its close to the trace. */
   phase(phase: string): void {
-    if (tracing && this.trace !== 0) traceEvent({ e: "phase", o: this.trace, c: phase });
+    if (this.trace !== 0) traceEvent({ e: "phase", o: this.trace, c: phase });
   }
 }
 
@@ -106,91 +110,104 @@ export const traceExit = (exit: Exit): string => {
 };
 
 const settle = async (owner: Owner): Promise<void> => {
-  while (owner.pending.size > 0) {
+  while (owner._p?.size) {
     // a settling promise may start more foreign work: wait again until none is left
     // oxlint-disable-next-line no-await-in-loop -- each round waits for what the previous one started
-    await Promise.allSettled(owner.pending);
+    await Promise.allSettled(owner._p);
   }
 };
 
-const promised = (promise: Promise<unknown>): Suspend =>
-  new Suspend((resolve, reject) => {
-    promise.then(resolve, reject);
-  });
-
-const first = <A>(set: ReadonlySet<A>): A | undefined => set.values().next().value;
-
 /** Runs a finalizer, masked, with the evidence it was added with: what it failed with. */
 function* runFinalizer(finalizer: Finalizer, owner: Owner, exit: Exit): Run {
-  if (finalizer.place !== 0) traceEvent({ e: "run", o: owner.trace, i: finalizer.place });
-  const ended = yield uninterruptible(() => new Under(finalizer.ctx, () => finalizer.run(exit)));
-  return ended;
+  if (finalizer.p !== 0) traceEvent({ e: "run", o: owner.trace, i: finalizer.p });
+  return yield uninterruptible(() => new Under(finalizer.c, () => finalizer.r(exit)));
 }
 
-function* closeSteps(owner: Owner, exit: Exit): Run {
+function* runClosingHooks(
+  hooks: Set<() => unknown>,
+  ran: Set<() => unknown>,
+  cause: Cause,
+): Generator<unknown, Cause, unknown> {
+  for (const hook of hooks) {
+    if (ran.has(hook)) continue;
+    ran.add(hook);
+    const closed = asExit(yield exitOf(hook));
+    if (closed.cause !== undefined) cause = combine(cause, closed.cause);
+  }
+  return cause;
+}
+
+const emptyOwner = (o: Owner): boolean =>
+  !(o._c?.size || o._w?.size || o._p?.size || o._k?.size || o._f?.length);
+
+const retireArenas = (o: Owner): void => {
+  if (o.arenas === 1) arenaOwnerHooks.close?.(o);
+  o.arenas = 2;
+};
+
+const closeEmpty = <T>(owner: Owner, exit: Exit, out: T): T => {
+  owner.open = false;
+  owner.finalizing = true;
+  owner.exit = exit;
+  retireArenas(owner);
+  if (owner.trace !== 0) for (let i = 0; i < 7; i++) owner.phase(`C${i}`);
+  return out;
+};
+
+function* closeSteps(owner: Owner, exit: Exit, wrap: boolean): Run {
   owner.open = false;
   owner.phase("C0");
   let cause: Cause = empty;
   const ran = new Set<() => unknown>();
-  function* hooks(): Run {
-    for (const hook of owner.closing) {
-      if (ran.has(hook)) continue;
-      ran.add(hook);
-      const closed = asExit(yield exitOf(hook));
-      if (closed.cause !== undefined) cause = combine(cause, closed.cause);
-    }
-    return undefined;
-  }
   owner.phase("C1");
-  yield hooks();
+  if (owner._k) cause = yield* runClosingHooks(owner._k, ran, cause);
   owner.phase("C2");
-  const fiber = currentFiber();
-  const children = [...owner.children];
-  if (tracing && owner.trace !== 0) {
-    for (const child of children) {
-      const f = spawned.get(child);
-      if (f !== undefined) traceEvent({ e: "interrupt", o: owner.trace, f });
+  if (owner._c?.size) {
+    const children = [...owner._c];
+    const fiber = currentFiber();
+    if (owner.trace !== 0) {
+      for (const child of children) {
+        const f = spawned.get(child);
+        if (f !== undefined) traceEvent({ e: "interrupt", o: owner.trace, f });
+      }
     }
+    for (const child of children) child.interrupt(fiber.id);
+    for (const child of children) yield awaitFiber(child);
   }
-  for (const child of children) child.interrupt(fiber.id);
-  for (const child of children) yield awaitFiber(child);
-  for (let next = first(owner.watchers); next !== undefined; next = first(owner.watchers)) {
-    yield awaitFiber(next);
-  }
+  if (owner._w) for (const next of owner._w) yield awaitFiber(next);
   owner.phase("C3");
-  // a supervisor may have made a fiber group while the children ended
-  yield hooks();
-  // a settling foreign call may add a hook, and a hook may start one: repeat until neither
+  if (owner._k) cause = yield* runClosingHooks(owner._k, ran, cause);
   for (;;) {
-    if (owner.pending.size > 0) yield promised(settle(owner));
-    if ([...owner.closing].every((hook) => ran.has(hook))) break;
-    yield hooks();
+    if (owner._p?.size) yield new Suspend((resolve, reject) => { settle(owner).then(resolve, reject); });
+    if (!owner._k || [...owner._k].every((h) => ran.has(h))) break;
+    cause = yield* runClosingHooks(owner._k, ran, cause);
   }
   owner.phase("C4");
   owner.finalizing = true;
   owner.exit = exit;
   owner.phase("C5");
   let released: Cause = empty;
-  for (;;) {
-    const finalizer = owner.finalizers.pop();
-    if (finalizer === undefined) break;
+  for (let finalizer = owner._f?.pop(); finalizer !== undefined; finalizer = owner._f?.pop()) {
     const ended = asExit(yield exitOf(() => runFinalizer(finalizer, owner, exit)));
     if (ended.cause !== undefined) released = concat(released, ended.cause);
   }
-  closeArenas(owner);
+  retireArenas(owner);
   owner.phase("C6");
   cause = combine(cause, released);
-  return cause.reasons.length === 0 ? succeeded(undefined) : failed(cause);
+  if (wrap) return cause.reasons.length === 0 ? exit : failed(combine(exit.cause ?? empty, cause));
+  return cause.reasons.length === 0 ? OK_UNIT : failed(cause);
 }
+
+const OK_UNIT = /*#__PURE__*/ succeeded(undefined);
+
+const closeMode = (owner: Owner, exit: Exit, wrap: boolean): Exit | Run =>
+  emptyOwner(owner) ? closeEmpty(owner, exit, wrap ? exit : OK_UNIT) : closeSteps(owner, exit, wrap);
 
 /** The close of `owner` after its body ended with `exit`: how the region ends. */
-export function* close(owner: Owner, exit: Exit): Run {
-  const own = asExit(yield closeSteps(owner, exit));
-  return own.cause === undefined ? exit : failed(combine(exit.cause ?? empty, own.cause));
-}
+export const close = (owner: Owner, exit: Exit): Exit | Run => closeMode(owner, exit, true);
 
 /** The close of `owner` after what it held ended with `exit`: how its hooks and finalizers ended. */
-export const closeOwn = (owner: Owner, exit: Exit): Run => closeSteps(owner, exit);
+export const closeOwn = (owner: Owner, exit: Exit): Exit | Run => closeMode(owner, exit, false);
 
 /** Runs `task` with `owner` as the owner of what it acquires and spawns. */
 export const inside = (owner: Owner, task: () => unknown): Under => new Under(owned(currentCtx(), owner), task);
@@ -200,9 +217,14 @@ export const inside = (owner: Owner, task: () => unknown): Under => new Under(ow
  * body is interruptible, as the caller was; the close is not. An owner of a
  * `kind` (main, scope, provide) is traced.
  */
-export function* withOwner(body: (owner: Owner, outer: Owner | undefined) => unknown, kind?: string): Run {
+export function* withOwner(
+  body: (owner: Owner, outer: Owner | undefined) => unknown,
+  kind?: string,
+  setEvidence = false,
+): Run {
   const fiber = currentFiber();
-  const outer = currentCtx().owner;
+  const baseCtx = currentCtx();
+  const outer = baseCtx.owner;
   const depth = fiber.mask;
   fiber.mask = depth + 1;
   try {
@@ -211,9 +233,10 @@ export function* withOwner(body: (owner: Owner, outer: Owner | undefined) => unk
       owner.trace = traceId();
       traceEvent({ e: "open", o: owner.trace, p: outer?.trace ?? 0, k: kind });
     }
-    const ctx = owned(currentCtx(), owner);
+    const ctx = setEvidence ? owned(baseCtx, owner, owner) : owned(baseCtx, owner);
     const exit = asExit(yield exitOf(() => atMask(depth, () => new Under(ctx, () => body(owner, outer)))));
-    return raiseOf(asExit(yield close(owner, exit)));
+    const closed = close(owner, exit);
+    return raiseOf(isRun(closed) ? asExit(yield closed) : closed);
   } finally {
     fiber.mask = depth;
   }
@@ -238,9 +261,9 @@ export function* ownedExits(body: (owner: Owner) => unknown): Run {
   fiber.mask = depth + 1;
   try {
     const owner = new Owner([]);
-    const ctx = owned(currentCtx(), owner);
-    const exit = asExit(yield exitOf(() => atMask(depth, () => new Under(evidenced(ctx, owner), () => body(owner)))));
-    const cleanup = asExit(yield close(owner, succeeded(undefined)));
+    const ctx = owned(currentCtx(), owner, owner);
+    const exit = asExit(yield exitOf(() => atMask(depth, () => new Under(ctx, () => body(owner)))));
+    const cleanup = asExit(yield close(owner, OK_UNIT));
     return new OwnedExits(exit, cleanup, owner.defects);
   } finally {
     fiber.mask = depth;
@@ -248,17 +271,10 @@ export function* ownedExits(body: (owner: Owner) => unknown): Run {
 }
 
 /** `Scope.run f`, which `scope s { body }` stands for. */
-export const scopeRun = (f: (owner: Owner) => unknown): Run => withOwner((owner) => withOwnerEvidence(owner, () => f(owner)), "scope");
+export const scopeRun = (f: (owner: Owner) => unknown): Run => withOwner(f, "scope", true);
 
 /** `Scope.current ()`: the owner around, which a nested `scope` may acquire into. */
 export const scopeCurrent = (): Owner | undefined => currentCtx().owner;
-
-/** `Arena.make ()`: allocation belongs to the compiler-selected owner. */
-export const arenaMake = (): Arena => {
-  const owner = currentCtx().owner;
-  if (owner === undefined) throw new Error("arena requires a scope owner");
-  return ownedArena(owner);
-};
 
 /** Optional conversion at RAW activation only; evidence transport never calls it. */
 export const ownerHooks: { within?: (owner: object, call: () => unknown) => unknown } = {};
@@ -275,22 +291,17 @@ export const within = (owner: OwnerEvidence, call: () => unknown): unknown => {
  */
 export const addTo = (owner: Owner | undefined, run: (exit: Exit) => unknown, silent = false): unknown => {
   if (owner === undefined) return undefined;
-  const traced = !silent && tracing && owner.trace !== 0;
+  const traced = !silent && owner.trace !== 0;
   const place = traced ? ++owner.fins : 0;
-  const finalizer: Finalizer = { ctx: currentCtx(), run, place };
+  const finalizer: Finalizer = { c: currentCtx(), r: run, p: place };
   if (owner.finalizing) {
     if (traced) traceEvent({ e: "now", o: owner.trace, i: place });
-    return runNow(finalizer, owner);
+    return runFinalizer(finalizer, owner, owner.exit ?? OK_UNIT);
   }
   if (traced) traceEvent({ e: "fin", o: owner.trace, i: place });
   owner.finalizers.push(finalizer);
   return undefined;
 };
-
-function* runNow(finalizer: Finalizer, owner: Owner): Run {
-  const exit = owner.exit ?? succeeded(undefined);
-  return yield runFinalizer(finalizer, owner, exit);
-}
 
 /** `Scope.add_finalizer`: into the owner of the call. */
 export const addFinalizer = (finalizer: () => unknown): unknown => addTo(currentCtx().owner, () => finalizer());
@@ -351,35 +362,35 @@ const spawned = /*#__PURE__*/ new WeakMap<Fiber, number>();
  * the supervisor acquire into `owner`. Nothing here yields, so nothing splits
  * registering the child from registering its watcher.
  */
-const spawnChild = (owner: Owner, supervisor: (failure: Failure) => unknown, task: () => unknown, now: boolean): FlickFiber => {
-  const traced = tracing && owner.trace !== 0;
+export const fiberSpawn = (owner: Owner, supervisor: (failure: Failure) => unknown, task: () => unknown): FlickFiber => {
+  const traced = owner.trace !== 0;
   if (!owner.open) {
     if (traced) traceEvent({ e: "refuse", o: owner.trace });
     throw new Error("the owner is closing: it admits no new children");
   }
-  const ctx = evidenced(owned(currentCtx(), owner), owner);
+  const ctx = owned(currentCtx(), owner, owner);
   const child = fork(task, ctx);
-  owner.children.add(child);
+  (owner._c ??= new Set()).add(child);
   const id = traced ? traceId() : 0;
   if (traced) spawned.set(child, id);
   const watcher = fork(() => watch(owner, child, supervisor, id), ctx, 1);
-  owner.watchers.add(watcher);
-  watcher.observe(() => owner.watchers.delete(watcher));
+  const watchers = (owner._w ??= new Set());
+  watchers.add(watcher);
+  watcher.observe(() => watchers.delete(watcher));
   if (traced) traceEvent({ e: "spawn", o: owner.trace, f: id });
-  if (now) startNow(child);
   return new FlickFiber(child);
 };
 
-export const fiberSpawn = (owner: Owner, supervisor: (failure: Failure) => unknown, task: () => unknown): FlickFiber =>
-  spawnChild(owner, supervisor, task, false);
-
 /** A child registered before it starts, run on this stack until its first wait. */
-export const fiberSpawnNow = (owner: Owner, supervisor: (failure: Failure) => unknown, task: () => unknown): FlickFiber =>
-  spawnChild(owner, supervisor, task, true);
+export const fiberSpawnNow = (owner: Owner, supervisor: (failure: Failure) => unknown, task: () => unknown): FlickFiber => {
+  const spawnedFiber = fiberSpawn(owner, supervisor, task);
+  startNow(spawnedFiber.fiber);
+  return spawnedFiber;
+};
 
 function* watch(owner: Owner, child: Fiber, supervisor: (failure: Failure) => unknown, id: number): Run {
   const exit = asExit(yield awaitFiber(child));
-  owner.children.delete(child);
+  owner._c?.delete(child);
   const traced = id !== 0;
   if (traced) traceEvent({ e: "end", o: owner.trace, f: id, x: traceExit(exit) });
   if (exit.cause !== undefined) {

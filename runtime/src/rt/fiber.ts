@@ -7,16 +7,57 @@
 //   anything else  the value of a call that needed no frame.
 // The driver checks for interruption before every step, so a step of the driver
 // is an interruption point; a plain function called between two is not.
-import { type Cause, Exit, Raise, causeOf, raise, concat, failed, fromReasons, interrupt, isFail, sameReason, succeeded } from "./cause.ts";
-import { stressing } from "./fiber-stress.ts";
+import { type Exit, Raise, causeOf, failed, interrupt, raise, succeeded, withInterruption } from "./cause.ts";
 import type { Owner } from "./owner.ts";
-import { Ctx, type OwnerEvidence, evidenced } from "./ctx.ts";
-import { flushEachLine, flushStdout } from "./host.ts";
+import { flushEachLine, flushStdout, stressing } from "./host.ts";
 
-export { Ctx, type OwnerEvidence, evidenced, extend, hosted, owned } from "./ctx.ts";
+export { asExit, raiseOf } from "./cause.ts";
 
-/** Effect's optional observer for child-fiber metrics. */
-export const fiberHooks: { started?: (ctx: Ctx, fiber: Fiber) => void } = {};
+/** Lexical identity; transport never acquires or validates it. */
+export type OwnerEvidence = object | undefined;
+
+/** Services, default owner and independent lexical evidence. */
+export class Ctx {
+  declare readonly tag: object | null;
+  declare readonly impl: unknown;
+  declare readonly next: Ctx | null;
+  declare readonly owner: Owner | undefined;
+  /** Inert lexical candidate, independent of work/cancellation ownership. */
+  declare readonly stageOwner: OwnerEvidence;
+  /** Context supplied by the Effect adapter, when a crossing provides one. */
+  declare readonly host: unknown;
+  /** Effect Context derived from this evidence, cached for later crossings. */
+  declare bridged: unknown;
+  constructor(tag: object | null, impl: unknown, next: Ctx | null, owner: Owner | undefined, host: unknown = next?.host, evidence?: OwnerEvidence) {
+    this.tag = tag;
+    this.impl = impl;
+    this.next = next;
+    this.owner = owner;
+    this.host = host;
+    // Omission inherits; explicit undefined clears evidence.
+    this.stageOwner = arguments.length > 5 ? evidence : next?.stageOwner;
+  }
+}
+
+/** The evidence `ctx` with `impl` for `tag` on top. */
+export const extend = (ctx: Ctx, tag: object, impl: unknown): Ctx => new Ctx(tag, impl, ctx, ctx.owner);
+
+/** Change the default owner of `ctx` (and optionally its lexical owner evidence). */
+export const owned = (ctx: Ctx, owner: Owner | undefined, evidence: OwnerEvidence = ctx.stageOwner): Ctx =>
+  ctx.owner === owner && ctx.stageOwner === evidence ? ctx : new Ctx(null, undefined, ctx, owner, ctx.host, evidence);
+
+/** The evidence `ctx` with a host Context from the Effect adapter. */
+export const hosted = (ctx: Ctx, host: unknown): Ctx => new Ctx(null, undefined, ctx, ctx.owner, host);
+
+/** Replace only lexical evidence, including explicit absence. */
+export const evidenced = (ctx: Ctx, owner: OwnerEvidence): Ctx =>
+  ctx.stageOwner === owner ? ctx : new Ctx(null, undefined, ctx, ctx.owner, ctx.host, owner);
+
+/** Optional observer hooks for child-fiber metrics and test-clock scheduling. */
+export const fiberHooks: {
+  started?: (ctx: Ctx, fiber: Fiber) => void;
+  schedule?: ((task: () => void) => () => void) | undefined;
+} = {};
 
 const ROOT = /*#__PURE__*/ new Ctx(null, undefined, null, undefined);
 
@@ -31,6 +72,21 @@ export const currentCtx = (): Ctx => context;
 
 /** The owner of what runs now, the innermost `scope`'s. */
 export const currentOwner = (): Owner | undefined => context.owner;
+
+/**
+ * Checks interruption and counts a synchronous chunk step; returns `true` when
+ * a tight pure loop should yield a turn to sibling fibers.
+ */
+export const chunkShouldYield = (): boolean => {
+  if (current === undefined) return false;
+  if (current._q !== 0 && current.mask === 0) raise(interrupt(current._q));
+  if (current._n !== 0) return false;
+  if (++current._p >= BUDGET || (stress !== undefined && stress() < 0.05)) {
+    current._p = 0;
+    return true;
+  }
+  return false;
+};
 
 /** Current fiber; lazily created outside the driver. */
 export const currentFiber = (): Fiber => {
@@ -101,7 +157,13 @@ export class Frame {
   }
 }
 
-/** Operations per fiber turn. */
+interface WaitSlot {
+  s: number;
+  c: (() => void) | undefined;
+  readonly r: (v: unknown) => void;
+  readonly j: (e: unknown) => void;
+  readonly x: () => void;
+}
 const BUDGET = 2048;
 
 /** How many wakes may nest on a stack: a longer chain of them goes on from the scheduler, or it would overflow. */
@@ -117,19 +179,17 @@ export class Fiber {
   declare value: unknown;
   /** The mask depth: interruptible at zero. */
   mask = 0;
-  /** Who asked it to stop, 0 for nobody; sticky. */
-  requested = 0;
   /** The newest handler a cleanup cuts off (`cleanupAfter` in handle.ts). */
   cut = 0;
-  /** While it is suspended, what stops the wait, and whether it waits at all. */
-  suspended = false;
-  declare cancel: (() => void) | undefined;
+  /** @internal */ _s = false;
+  /** @internal */ declare _c: (() => void) | undefined;
   declare exit: Exit | undefined;
-  started = false;
-  /** How many Sync stages hold it on the JS stack: it wakes in the one on top. */
-  nested = 0;
-  private observers: Array<(exit: Exit) => void> = [];
-  private ops = 0;
+  /** @internal */ _a = false;
+  /** @internal */ _n = 0;
+  /** @internal */ _q = 0;
+  /** @internal */ _o: Array<(exit: Exit) => void> = [];
+  /** @internal */ _p = 0;
+  /** @internal */ declare w: WaitSlot | undefined;
 
   /** Runs `f` when it ends, at once if it has; removes it with the function returned. */
   observe(f: (exit: Exit) => void): () => void {
@@ -137,212 +197,165 @@ export class Fiber {
       f(this.exit);
       return () => {};
     }
-    this.observers.push(f);
+    this._o.push(f);
     return () => {
-      const i = this.observers.indexOf(f);
-      if (i >= 0) this.observers.splice(i, 1);
+      const i = this._o.indexOf(f);
+      if (i >= 0) this._o.splice(i, 1);
     };
-  }
-
-  /** The cause an interruption delivers. */
-  stopped(): Cause {
-    return interrupt(this.requested);
-  }
-
-  /** Whether it was asked to stop and may be stopped now. */
-  interrupted(): boolean {
-    return this.requested !== 0 && this.mask === 0;
-  }
-
-  /** Moves a suspended fiber on: at once on this stack, as a wait that ended does. */
-  wake(mode: 0 | 1, value: unknown): void {
-    this.suspended = false;
-    this.cancel = undefined;
-    this.mode = mode;
-    this.value = value;
-    if (this.nested !== 0) return;
-    if (wakes < WAKES_ON_A_STACK) {
-      wakes++;
-      try {
-        evaluate(this);
-      } finally {
-        wakes--;
-      }
-    } else {
-      schedule(() => evaluate(this));
-    }
   }
 
   /** Asks it to stop; a suspended interruptible fiber stops waiting at once. */
   interrupt(by: number): void {
     if (this.exit !== undefined) return;
-    if (this.requested === 0) this.requested = by;
-    if (this.suspended && this.mask === 0) {
-      this.cancel?.();
-      this.wake(THROW, new Raise(this.stopped()));
+    if (this._q === 0) this._q = by;
+    if (this._s && this.mask === 0) {
+      this._c?.();
+      wakeFiber(this, THROW, new Raise(interrupt(this._q)));
     }
-  }
-
-  /** Runs frames until the one on top is `base`, or it suspends: whether it suspended. */
-  drive(base: Frame | null): boolean {
-    for (;;) {
-      const frame = this.top;
-      if (frame === base) return false;
-      if (frame === null) throw new Error("a fiber ran past its base frame");
-      if (this.requested !== 0 && this.mask === 0) {
-        // a failure leaving an interruptible fiber asked to stop carries the request
-        this.value = new Raise(this.mode === NEXT ? this.stopped() : withInterruption(causeOf(this.value), this.stopped()));
-        this.mode = THROW;
-      }
-      if ((++this.ops >= BUDGET || (stress !== undefined && stress() < 0.05)) && this.nested === 0) {
-        this.ops = 0;
-        this.pause();
-        return true;
-      }
-      context = frame.ctx;
-      let step: IteratorResult<unknown, unknown>;
-      try {
-        step = this.mode === THROW ? frame.gen.throw(this.value) : frame.gen.next(this.value);
-      } catch (thrown) {
-        this.top = frame.prev;
-        this.mode = THROW;
-        this.value = thrown;
-        continue;
-      }
-      const value = step.value;
-      if (step.done === true) {
-        if (isRun(value)) {
-          frame.gen = value;
-          this.mode = NEXT;
-          this.value = undefined;
-        } else {
-          this.top = frame.prev;
-          this.mode = NEXT;
-          this.value = value;
-          if (value instanceof Instruction && this.instruct(value)) return true;
-        }
-      } else if (isRun(value)) {
-        this.top = new Frame(value, frame.ctx, frame, null, false);
-        this.mode = NEXT;
-        this.value = undefined;
-      } else if (value instanceof Instruction) {
-        this.mode = NEXT;
-        this.value = undefined;
-        if (this.instruct(value)) return true;
-      } else {
-        this.mode = NEXT;
-        this.value = value;
-      }
-    }
-  }
-
-  /** Gives others a turn, keeping what it is about to do. */
-  private pause(): void {
-    let waiting = true;
-    this.suspended = true;
-    this.cancel = (): void => {
-      waiting = false;
-    };
-    schedule(() => {
-      if (waiting) this.wake(this.mode, this.value);
-    });
-  }
-
-  private instruct(instruction: Instruction): boolean {
-    try {
-      return instruction.exec(this);
-    } catch (thrown) {
-      this.mode = THROW;
-      this.value = thrown;
-      return false;
-    }
-  }
-
-  end(): void {
-    this.exit = this.mode === THROW ? failed(causeOf(this.value)) : succeeded(this.value);
-    const observers = this.observers;
-    this.observers = [];
-    for (const f of observers) f(this.exit);
   }
 }
 
-const withInterruption = (cause: Cause, stop: Cause): Cause =>
-  stop.reasons.every((r) => cause.reasons.some((k) => sameReason(k, r))) ? cause : concat(cause, stop);
+/** Moves a suspended fiber on: at once on this stack, as a wait that ended does. */
+const wakeFiber = (fiber: Fiber, mode: 0 | 1, value: unknown): void => {
+  fiber._s = false;
+  fiber._c = undefined;
+  fiber.mode = mode;
+  fiber.value = value;
+  if (fiber._n !== 0) return;
+  if (wakes < WAKES_ON_A_STACK) {
+    wakes++;
+    try {
+      evaluate(fiber);
+    } finally {
+      wakes--;
+    }
+  } else {
+    schedule(() => evaluate(fiber));
+  }
+};
+
+/** Gives others a turn, keeping what it is about to do. */
+const pauseFiber = (fiber: Fiber): void => {
+  let waiting = true;
+  fiber._s = true;
+  fiber._c = (): void => {
+    waiting = false;
+  };
+  schedule(() => {
+    if (waiting) wakeFiber(fiber, fiber.mode, fiber.value);
+  });
+};
+
+const runInstruction = (fiber: Fiber, instruction: Instruction): boolean => {
+  try {
+    return instruction.exec(fiber);
+  } catch (thrown) {
+    fiber.mode = THROW;
+    fiber.value = thrown;
+    return false;
+  }
+};
+
+/** Runs frames until the one on top is `base`, or it suspends: whether it suspended. */
+const driveFiber = (fiber: Fiber, base: Frame | null): boolean => {
+  for (;;) {
+    const frame = fiber.top;
+    if (frame === base) return false;
+    if (frame === null) throw new Error("a fiber ran past its base frame");
+    if (fiber._q !== 0 && fiber.mask === 0) {
+      const stop = interrupt(fiber._q);
+      fiber.value = new Raise(fiber.mode === NEXT ? stop : withInterruption(causeOf(fiber.value), stop));
+      fiber.mode = THROW;
+    }
+    if ((++fiber._p >= BUDGET || (stress !== undefined && stress() < 0.05)) && fiber._n === 0) {
+      fiber._p = 0;
+      pauseFiber(fiber);
+      return true;
+    }
+    context = frame.ctx;
+    let step: IteratorResult<unknown, unknown>;
+    try {
+      step = fiber.mode === THROW ? frame.gen.throw(fiber.value) : frame.gen.next(fiber.value);
+    } catch (thrown) {
+      fiber.top = frame.prev;
+      fiber.mode = THROW;
+      fiber.value = thrown;
+      continue;
+    }
+    const value = step.value;
+    fiber.mode = NEXT;
+    fiber.value = undefined;
+    if (step.done === true) {
+      if (isRun(value)) frame.gen = value;
+      else {
+        fiber.top = frame.prev;
+        fiber.value = value;
+        if (value instanceof Instruction && runInstruction(fiber, value)) return true;
+      }
+    } else if (isRun(value)) {
+      fiber.top = new Frame(value, frame.ctx, frame, null, false);
+    } else if (value instanceof Instruction) {
+      if (runInstruction(fiber, value)) return true;
+    } else {
+      fiber.value = value;
+    }
+  }
+};
+
+const endFiber = (fiber: Fiber): void => {
+  fiber.exit = fiber.mode === THROW ? failed(causeOf(fiber.value)) : succeeded(fiber.value);
+  const observers = fiber._o;
+  fiber._o = [];
+  for (const f of observers) f(fiber.exit);
+};
 
 /** Runs `fiber` on this stack until it suspends or ends. */
 const evaluate = (fiber: Fiber): void => {
-  const [fiberBefore, contextBefore] = [current, context];
+  const fb = current;
+  const cb = context;
   current = fiber;
   try {
-    if (!fiber.drive(null)) fiber.end();
+    if (!driveFiber(fiber, null)) endFiber(fiber);
   } finally {
-    current = fiberBefore;
-    context = contextBefore;
+    current = fb;
+    context = cb;
   }
   // woken by a timer or I/O, outside a round: the fibers wait again, and no round comes to write stdout out
-  if (fiberBefore === undefined && !running) flushStdout();
+  if (fb === undefined && !running) flushStdout();
 };
 
-// The scheduler: tasks run in order on microtasks, a timer now and then so that
-// timers and I/O get their turn.
+// The scheduler: tasks run in order on microtasks, a turn for timers and I/O
+// now and then so that they are not starved while fibers keep running.
 let tasks: Array<() => void> = [];
+let taskHead = 0;
 let running = false;
 const TICKS_BEFORE_TIMER = 2048;
 
 const round = (depth: number): void => {
-  const batch = stress === undefined ? tasks : tasks.map((task) => [stress(), task] as const).toSorted((x, y) => x[0] - y[0]).map(([, task]) => task);
+  const raw = taskHead ? tasks.slice(taskHead) : tasks;
   tasks = [];
+  taskHead = 0;
+  const batch =
+    stress === undefined
+      ? raw
+      : raw.map((task) => [stress(), task] as const).toSorted((x, y) => x[0] - y[0]).map(([, task]) => task);
   for (const task of batch) task();
   if (tasks.length === 0) {
     running = false;
     flushStdout();
-  } else starve(depth);
-};
-
-const starve = (depth: number): void => {
-  if (depth >= TICKS_BEFORE_TIMER) {
-    setTimeout(() => round(0), 0);
+  } else if (depth >= TICKS_BEFORE_TIMER) {
+    (typeof setImmediate === "function" ? setImmediate : setTimeout)(() => round(0), 0);
   } else {
     queueMicrotask(() => round(depth + 1));
   }
 };
 
-/** The tasks a wake by a test clock scheduled, theirs included, not yet run; `idle` runs when none is left. */
-export class Tracker {
-  pending = 0;
-  declare idle: (() => void) | undefined;
-}
-
-let tracker: Tracker | undefined;
-
-/** Runs `f`, counting in `t` what it schedules. */
-export const tracked = (t: Tracker, f: () => void): void => {
-  const saved = tracker;
-  tracker = t;
-  try {
-    f();
-  } finally {
-    tracker = saved;
-  }
-};
-
 /** Runs `task` on a later turn of the scheduler. */
 export const schedule = (task: () => void): void => {
-  const t = tracker;
-  if (t === undefined) tasks.push(task);
-  else {
-    t.pending++;
-    tasks.push(() => {
-      try {
-        tracked(t, task);
-      } finally {
-        if (--t.pending === 0) t.idle?.();
-      }
-    });
-  }
+  tasks.push(fiberHooks.schedule !== undefined ? fiberHooks.schedule(task) : task);
   if (!running) {
     running = true;
-    starve(0);
+    queueMicrotask(() => round(1));
   }
 };
 
@@ -355,26 +368,34 @@ export const underSync = (): boolean => atOnce > 0;
 /** Runs tasks until `done` holds; whether it does. A Sync stage waits for the fibers it needs this way. */
 const runTasksUntil = (done: () => boolean): boolean => {
   while (!done()) {
-    const task = tasks.shift();
-    if (task === undefined) return false;
-    task();
+    if (taskHead >= tasks.length) {
+      tasks.length = taskHead = 0;
+      return false;
+    }
+    tasks[taskHead++]?.();
   }
+  if (taskHead >= tasks.length) tasks.length = taskHead = 0;
   return true;
 };
 
-/** Starts a fiber of `task`, with the evidence `ctx`, on a later turn. */
-export const fork = (task: () => unknown, ctx: Ctx, mask = 0): Fiber => {
-  // forked from a running fiber, not by the entry runner: it runs beside `main`
+const makeFiber = (task: () => unknown, ctx: Ctx, mask: number, startedNow: boolean): Fiber => {
   if (current !== undefined) flushEachLine();
   const fiber = new Fiber();
   fiber.mask = mask;
   fiber.top = new Frame(started(task), ctx, null, null, false);
-  fiber.suspended = true;
+  fiber._a = startedNow;
+  fiber._s = !startedNow;
   fiberHooks.started?.(ctx, fiber);
+  return fiber;
+};
+
+/** Starts a fiber of `task`, with the evidence `ctx`, on a later turn. */
+export const fork = (task: () => unknown, ctx: Ctx, mask = 0): Fiber => {
+  const fiber = makeFiber(task, ctx, mask, false);
   schedule(() => {
-    if (fiber.suspended && !fiber.started && fiber.exit === undefined) {
-      fiber.started = true;
-      fiber.wake(NEXT, undefined);
+    if (fiber._s && !fiber._a && fiber.exit === undefined) {
+      fiber._a = true;
+      wakeFiber(fiber, NEXT, undefined);
     }
   });
   return fiber;
@@ -382,9 +403,9 @@ export const fork = (task: () => unknown, ctx: Ctx, mask = 0): Fiber => {
 
 /** Starts a registered child on this stack, up to its first suspension. */
 export const startNow = (fiber: Fiber): void => {
-  if (fiber.started || fiber.exit !== undefined) return;
-  fiber.started = true;
-  fiber.wake(NEXT, undefined);
+  if (fiber._a || fiber.exit !== undefined) return;
+  fiber._a = true;
+  wakeFiber(fiber, NEXT, undefined);
 };
 
 // oxlint-disable-next-line require-yield -- what it returns is a call, or a value
@@ -394,12 +415,7 @@ function* started(task: () => unknown): Run {
 
 /** Starts a fiber of `task` on this stack, up to where it first suspends. */
 export const forkNow = (task: () => unknown, ctx: Ctx, mask = 0): Fiber => {
-  if (current !== undefined) flushEachLine();
-  const fiber = new Fiber();
-  fiber.mask = mask;
-  fiber.top = new Frame(started(task), ctx, null, null, false);
-  fiber.started = true;
-  fiberHooks.started?.(ctx, fiber);
+  const fiber = makeFiber(task, ctx, mask, true);
   evaluate(fiber);
   return fiber;
 };
@@ -409,13 +425,15 @@ function* instructed(instruction: Instruction): Run {
   return instruction;
 }
 
-/**
- * Runs what a runtime call gave to its end, in the fiber at hand, on this
+/** Runs what a runtime call gave to its end, in the fiber at hand, on this
  * stack: what a Sync stage does with a function of a row it knows holds nothing
  * that suspends. A wait for another fiber of such a row runs that fiber here.
  */
+const toRun = (value: unknown): Run | undefined =>
+  isRun(value) ? value : value instanceof Instruction ? instructed(value) : undefined;
+
 export const runIn = (run: unknown): unknown => {
-  const gen = isRun(run) ? run : run instanceof Instruction ? instructed(run) : undefined;
+  const gen = toRun(run);
   if (gen === undefined) return run;
   const outside = current === undefined;
   const fiber = currentFiber();
@@ -424,20 +442,20 @@ export const runIn = (run: unknown): unknown => {
   fiber.top = new Frame(gen, context, base, null, true);
   fiber.mode = NEXT;
   fiber.value = undefined;
-  fiber.nested++;
+  fiber._n++;
   atOnce++;
   try {
-    while (fiber.drive(base)) {
-      if (!runTasksUntil(() => !fiber.suspended)) {
-        fiber.suspended = false;
-        fiber.cancel?.();
-        fiber.cancel = undefined;
+    while (driveFiber(fiber, base)) {
+      if (!runTasksUntil(() => !fiber._s)) {
+        fiber._s = false;
+        fiber._c?.();
+        fiber._c = undefined;
         fiber.mode = THROW;
         fiber.value = new Error("a stage that runs at once waited for something that has not happened");
       }
     }
   } finally {
-    fiber.nested--;
+    fiber._n--;
     atOnce--;
     context = saved;
     if (outside) current = undefined;
@@ -450,76 +468,88 @@ export const runIn = (run: unknown): unknown => {
   return value;
 };
 
+const waitSlot = (fiber: Fiber): WaitSlot => {
+  if (fiber.w === undefined) {
+    const slot: WaitSlot = {
+      s: 0,
+      c: undefined,
+      r: (v) => end(NEXT, v),
+      j: (e) => end(THROW, e),
+      x: () => {
+        slot.s = 0;
+        fiber.w = undefined;
+        const c = slot.c;
+        slot.c = undefined;
+        c?.();
+      },
+    };
+    const end = (mode: 0 | 1, value: unknown): void => {
+      const s = slot.s;
+      if (s === 0) return;
+      slot.s = 0;
+      slot.c = undefined;
+      if (s === 1) {
+        fiber.mode = mode;
+        fiber.value = value;
+      } else {
+        wakeFiber(fiber, mode, value);
+      }
+    };
+    fiber.w = slot;
+  }
+  return fiber.w;
+};
+
 /** A wait: `start` gets the functions that end it, and may give what stops it. */
 export class Suspend extends Instruction {
-  declare private readonly start: (resolve: (value: unknown) => void, reject: (error: unknown) => void) => (() => void) | void;
+  declare private readonly s: (resolve: (value: unknown) => void, reject: (error: unknown) => void) => (() => void) | void;
   constructor(start: (resolve: (value: unknown) => void, reject: (error: unknown) => void) => (() => void) | void) {
     super();
-    this.start = start;
+    this.s = start;
   }
   exec(fiber: Fiber): boolean {
-    // still starting: an end now moves the fiber on without a wake
-    let starting = true;
-    let ended = false;
-    const end = (mode: 0 | 1, value: unknown): void => {
-      if (ended) return;
-      ended = true;
-      if (!starting) {
-        fiber.wake(mode, value);
-        return;
-      }
-      fiber.mode = mode;
-      fiber.value = value;
-    };
-    fiber.suspended = true;
-    fiber.cancel = undefined;
-    const cancel = this.start(
-      (v) => end(NEXT, v),
-      (e) => end(THROW, e),
-    );
-    starting = false;
-    if (ended) {
-      fiber.suspended = false;
-      if (cancel !== undefined) cancel();
+    const slot = fiber.w ?? waitSlot(fiber);
+    slot.s = 1;
+    fiber._s = true;
+    const cancel = this.s(slot.r, slot.j);
+    if (slot.s === 0) {
+      fiber._s = false;
+      cancel?.();
       return false;
     }
-    fiber.cancel = (): void => {
-      ended = true;
-      if (cancel !== undefined) cancel();
-    };
+    slot.s = 2;
+    slot.c = cancel ?? undefined;
+    fiber._c = slot.x;
     return true;
   }
 }
 
 /** `thunk` run with the evidence `ctx`, as a frame of its own if it is a call. */
 export class Under extends Instruction {
-  declare private readonly ctx: Ctx;
-  declare private readonly thunk: () => unknown;
-  declare private readonly prompt: object | null;
+  declare private readonly c: Ctx;
+  declare private readonly t: () => unknown;
+  declare private readonly p: object | null;
   constructor(ctx: Ctx, thunk: () => unknown, prompt: object | null = null) {
     super();
-    this.ctx = ctx;
-    this.thunk = thunk;
-    this.prompt = prompt;
+    this.c = ctx;
+    this.t = thunk;
+    this.p = prompt;
   }
   exec(fiber: Fiber): boolean {
-    const value = inCtx(this.ctx, this.thunk);
-    if (isRun(value)) {
-      fiber.top = new Frame(value, this.ctx, fiber.top, this.prompt, false);
-    } else if (value instanceof Instruction) {
-      fiber.top = new Frame(instructed(value), this.ctx, fiber.top, this.prompt, false);
-    } else {
-      fiber.value = value;
-    }
+    const value = inCtx(this.c, this.t);
+    const gen = toRun(value);
+    if (gen !== undefined) fiber.top = new Frame(gen, this.c, fiber.top, this.p, false);
+    else fiber.value = value;
     return false;
   }
 }
 
+const YIELD_NOW = /*#__PURE__*/ new Suspend((resolve) => {
+  schedule(() => resolve(undefined));
+});
+
 /** Gives the fiber's turn to the others. */
-export const yieldNow = (): Instruction =>
-  new Suspend((resolve) => {
-    schedule(() => resolve(undefined));
-  });
+export const yieldNow = (): Instruction => YIELD_NOW;
 
 /** Waits for `fiber` to end; its exit. */
 export const awaitFiber = (fiber: Fiber): Instruction =>
@@ -556,36 +586,3 @@ export function* exitOf(task: () => unknown): Run {
     return failed(causeOf(thrown));
   }
 }
-
-/**
- * A failure in a fiber asked to stop while it is interruptible skips the
- * handler that caught it: its typed failures dropped, the interruption added.
- * Each recovery calls it; what must run whatever happens does not.
- */
-export const skipHandler = (fiber: Fiber, cause: Cause): void => {
-  if (!fiber.interrupted()) return;
-  return raise(withInterruption(fromReasons(cause.reasons.filter((r) => !isFail(r))), fiber.stopped()));
-};
-
-/** `task` under a recovery: how it ended, unless an interruption skips it. */
-export function* caught(task: () => unknown): Run {
-  try {
-    return succeeded(yield task());
-  } catch (thrown) {
-    const cause = causeOf(thrown);
-    skipHandler(currentFiber(), cause);
-    return failed(cause);
-  }
-}
-
-/** What a runtime step gave, known to be an exit. */
-export const asExit = (value: unknown): Exit => {
-  if (value instanceof Exit) return value;
-  throw new TypeError("not an exit");
-};
-
-/** The value of `exit`, or its failure thrown. */
-export const raiseOf = (exit: Exit): unknown => {
-  if (exit.cause !== undefined) return raise(exit.cause);
-  return exit.value;
-};

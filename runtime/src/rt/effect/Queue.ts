@@ -104,7 +104,12 @@ export class Queue {
     }
     const free = this.capacity <= 0 ? this.takers.length : this.capacity - this.messages.length;
     if (free <= 0) return [...messages];
-    this.messages.push(...messages.slice(0, free));
+    if (free >= messages.length) {
+      for (let i = 0; i < messages.length; i++) this.messages.push(messages[i]);
+      this.releaseTakers();
+      return [];
+    }
+    for (let i = 0; i < free; i++) this.messages.push(messages[i]);
     this.releaseTakers();
     return messages.slice(free);
   }
@@ -236,9 +241,39 @@ export class Queue {
     if (this.state === DONE) return raise(this.exit);
     if (hi <= 0 || lo <= 0) return [];
     if (!this.canTake(lo)) return false;
-    const taken = this.messages.length > 0 ? this.messages.splice(0, Math.min(hi, this.messages.length)) : [this.takeOffer()];
+    let taken: Array<unknown>;
+    if (this.messages.length > 0) {
+      if (hi >= this.messages.length) {
+        taken = this.messages;
+        this.messages = [];
+      } else {
+        taken = this.messages.splice(0, hi);
+      }
+    } else {
+      taken = [this.takeOffer()];
+    }
     this.releaseCapacity();
     return taken;
+  }
+
+  /** Fast non-blocking take for rt streams: `some(v)` ready, `none` ended, `false` must wait; throws on failure. */
+  tryTakeOrDone(): Option<unknown> | false {
+    if (this.state === DONE) {
+      const rest = filterDone(this.exit);
+      return rest === undefined ? none : raise(rest);
+    }
+    const taken = this.takeNow();
+    return taken === false ? false : some(taken[0]);
+  }
+
+  /** Fast non-blocking batch take for rt streams: `some(arr)` ready, `none` ended, `false` must wait; throws on failure. */
+  tryTakeAllOrDone(): Option<Array<unknown>> | false {
+    if (this.state === DONE) {
+      const rest = filterDone(this.exit);
+      return rest === undefined ? none : raise(rest);
+    }
+    const taken = this.takeBetweenNow(1, Infinity);
+    return taken === false ? false : some(taken);
   }
 }
 
@@ -349,16 +384,26 @@ export const sliding = (capacity: number): Queue => new Queue(capacity, "sliding
 export const dropping = (capacity: number): Queue => new Queue(capacity, "dropping");
 export const unbounded = (): Queue => new Queue(Infinity, "suspend");
 
+function* offerStep(q: Queue, message: unknown): Run {
+  if (q.offerNow(message)) return true;
+  if (q.state !== OPEN || q.strategy !== "suspend") return false;
+  const o: Offer = { single: true, message, remaining: [], offset: 0, accepted: false, left: [], wake: ignore };
+  yield awaitOffer(q, o);
+  return o.accepted;
+}
+
 export const offer =
   (message: unknown) =>
   (q: Queue): Run =>
-    (function* (): Run {
-      if (q.offerNow(message)) return true;
-      if (q.state !== OPEN || q.strategy !== "suspend") return false;
-      const o: Offer = { single: true, message, remaining: [], offset: 0, accepted: false, left: [], wake: ignore };
-      yield awaitOffer(q, o);
-      return o.accepted;
-    })();
+    offerStep(q, message);
+
+function* offerAllStep(q: Queue, messages: ReadonlyArray<unknown>): Run {
+  const remaining = q.offerAllNow(messages);
+  if (remaining.length === 0 || q.strategy === "dropping" || q.state !== OPEN) return remaining;
+  const o: Offer = { single: false, message: undefined, remaining, offset: 0, accepted: false, left: [], wake: ignore };
+  yield awaitOffer(q, o);
+  return o.left;
+}
 
 export const flickOfferOwned =
   (message: unknown) =>
@@ -371,13 +416,7 @@ export const flickOfferOwned =
 export const offerAll =
   (messages: ReadonlyArray<unknown>) =>
   (q: Queue): Run =>
-    (function* (): Run {
-      const remaining = q.offerAllNow(messages);
-      if (remaining.length === 0 || q.strategy === "dropping" || q.state !== OPEN) return remaining;
-      const o: Offer = { single: false, message: undefined, remaining, offset: 0, accepted: false, left: [], wake: ignore };
-      yield awaitOffer(q, o);
-      return o.left;
-    })();
+    offerAllStep(q, messages);
 
 const failWith =
   (error: unknown) =>
@@ -405,6 +444,15 @@ export const clear = (q: Queue): Array<unknown> => {
 };
 
 export const flickTakeAll = (q: Queue): Run => orDone(() => takeBetween(q, 1, Infinity));
+
+/** Fast direct wait for `Stream.from_queue`: returns a non-empty chunk, or `undefined` once ended. */
+export function* awaitTakeAllOrDone(q: Queue): Run {
+  for (;;) {
+    const ready = q.tryTakeAllOrDone();
+    if (ready !== false) return ready._tag === "Some" ? ready.value : undefined;
+    yield awaitTake(q, () => q.canTake(1));
+  }
+}
 
 const listOf = (value: unknown): ReadonlyArray<unknown> => (Array.isArray(value) ? value : []);
 
@@ -455,18 +503,20 @@ export { awaited as await };
 export const size = (q: Queue): number => (q.state === DONE ? 0 : q.messages.length);
 export const isFull = (q: Queue): boolean => size(q) === q.capacity;
 
+function* intoStep(q: Queue, task: () => unknown): Run {
+  const fiber = currentFiber();
+  const depth = fiber.mask;
+  fiber.mask = depth + 1;
+  try {
+    const exit = cleanExit(asExit(yield exitOf(() => atMask(depth, task))));
+    return q.failCause(exit.cause ?? ENDED);
+  } finally {
+    fiber.mask = depth;
+  }
+}
+
 /** Runs `task`, then ends the queue, or fails it as the task failed: whether this ended it. */
 export const into =
   (q: Queue) =>
   (task: () => unknown): Run =>
-    (function* (): Run {
-      const fiber = currentFiber();
-      const depth = fiber.mask;
-      fiber.mask = depth + 1;
-      try {
-        const exit = cleanExit(asExit(yield exitOf(() => atMask(depth, task))));
-        return q.failCause(exit.cause ?? ENDED);
-      } finally {
-        fiber.mask = depth;
-      }
-    })();
+    intoStep(q, task);

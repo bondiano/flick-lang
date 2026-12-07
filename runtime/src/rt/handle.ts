@@ -18,11 +18,14 @@ import {
   hasFails,
   hasInterrupts,
   hasRealDie,
+  interrupt,
+  isFail,
   raise,
   signalOf,
   stripSignals,
   succeeded,
   unwinds,
+  withInterruption,
 } from "./cause.ts";
 import {
   type Ctx,
@@ -41,7 +44,6 @@ import {
   isRun,
   lookup,
   runIn,
-  skipHandler,
 } from "./fiber.ts";
 
 /** Filled by the optional Effect adapter when generated code crosses into it. */
@@ -67,9 +69,11 @@ export type Install = readonly [tag: object, operations: ReadonlyArray<OpInstall
 // remains a complete provider, even when a malformed record omits an operation.
 const partialImplementations = /*#__PURE__*/ new WeakSet<object>();
 
+const isRecord = (x: unknown): x is Readonly<Record<string, unknown>> => typeof x === "object" && x !== null;
+
 /** Internal bridge metadata: this record supplies only its own operation arms. */
 export const isPartialImplementation = (impl: unknown): impl is object =>
-  typeof impl === "object" && impl !== null && partialImplementations.has(impl);
+  isRecord(impl) && partialImplementations.has(impl);
 
 /** The nearest provider of this operation, not merely of its effect's tag. */
 const operationImplementation = (tag: object, name: string): unknown => {
@@ -90,18 +94,18 @@ const tags = /*#__PURE__*/ new Map<string, Readonly<{ key: string }>>();
  */
 export const service = (key: string): Readonly<{ key: string }> => {
   let tag = tags.get(key);
-  if (tag === undefined) {
-    tag = Object.freeze({ key });
-    tags.set(key, tag);
-  }
+  if (tag === undefined) tags.set(key, (tag = Object.freeze({ key })));
   return tag;
 };
 
+const EMPTY_DICTS: ReadonlyArray<unknown> = /*#__PURE__*/ Object.freeze([]);
+
+const isCallable = (f: unknown): f is (arg: unknown) => unknown => typeof f === "function";
+
 /** `f a` for a curried function of the program. */
 const apply = (f: unknown, a: unknown): unknown => {
-  if (typeof f !== "function") throw new TypeError("the function takes fewer arguments");
-  const result: unknown = Reflect.apply(f, undefined, [a]);
-  return result;
+  if (!isCallable(f)) throw new TypeError("the function takes fewer arguments");
+  return f(a);
 };
 
 const applyAll = (f: unknown, args: ReadonlyArray<unknown>): unknown => args.reduce(apply, f);
@@ -133,6 +137,16 @@ const dictsApplied = (f: unknown, given: ReadonlyArray<unknown>): unknown => {
 const invoke = (impl: unknown, name: string, dicts: ReadonlyArray<unknown>, args: ReadonlyArray<unknown>): unknown =>
   applyAll(dictsApplied(Reflect.get(Object(impl), name), dicts), args);
 
+const SERVED = /*#__PURE__*/ Symbol();
+
+interface ServedLike {
+  readonly [SERVED]: true;
+  readonly impl: unknown;
+  call(name: string, given: ReadonlyArray<unknown>, args: ReadonlyArray<unknown>): unknown;
+}
+
+const isServed = (x: unknown): x is ServedLike => isRecord(x) && SERVED in x;
+
 /** `S.op` given its last argument: the implementation `impl` the evidence has for it now, applied. */
 const performed = (impl: unknown, tag: object, name: string, dicts: ReadonlyArray<unknown>, args: ReadonlyArray<unknown>): unknown => {
   if (impl === undefined) {
@@ -140,7 +154,7 @@ const performed = (impl: unknown, tag: object, name: string, dicts: ReadonlyArra
     if (fromHost !== undefined) return bridgeHooks.ran(invoke(fromHost, name, dicts, args));
     throw new Error(`no handler of \`${String(Reflect.get(tag, "key"))}\` is in effect`);
   }
-  if (impl instanceof Served) return impl.call(name, dicts, args);
+  if (isServed(impl)) return impl.call(name, dicts, args);
   return invoke(impl, name, dicts, args);
 };
 
@@ -150,12 +164,12 @@ const performed = (impl: unknown, tag: object, name: string, dicts: ReadonlyArra
  * is a value, or a call for the caller to run. One of one argument and no
  * dictionaries, the most common, collects nothing into an array.
  */
-export const operation = (tag: object, name: string, arity: number, dicts: ReadonlyArray<unknown> = []): unknown => {
+export const operation = (tag: object, name: string, arity: number, dicts: ReadonlyArray<unknown> = EMPTY_DICTS): unknown => {
   if (arity === 1 && dicts.length === 0) {
     return (a: unknown): unknown => {
       const impl = operationImplementation(tag, name);
-      if (impl === undefined || impl instanceof Served) return performed(impl, tag, name, dicts, [a]);
-      return apply(Reflect.get(Object(impl), name), a);
+      if (impl === undefined || isServed(impl)) return performed(impl, tag, name, EMPTY_DICTS, [a]);
+      return apply(isRecord(impl) ? impl[name] : Reflect.get(Object(impl), name), a);
     };
   }
   const collect = (args: ReadonlyArray<unknown>): unknown =>
@@ -182,8 +196,8 @@ function* tailRun(run: unknown, token: object): Run {
 
 /** A `tail` arm's call: run with the evidence of its handler, a failure the handler's. */
 const tailCall = (prompt: Prompt, called: () => unknown): unknown => {
-  const { token } = prompt;
-  const ctx = evidenced(prompt.ctx, currentCtx().stageOwner);
+  const token = prompt.t;
+  const ctx = evidenced(prompt.c, currentCtx().stageOwner);
   let out: unknown;
   try {
     out = inCtx(ctx, called);
@@ -193,37 +207,32 @@ const tailCall = (prompt: Prompt, called: () => unknown): unknown => {
   return isRun(out) || out instanceof Instruction ? new Under(ctx, () => tailRun(out, token)) : out;
 };
 
-/** The frames of a body between an operation and its handler, out of the stack. */
-class Segment {
-  readonly top: Frame;
-  readonly bottom: Frame;
-  /** The mask depth inside them when they were captured. */
-  readonly mask: number;
-  used = false;
-  constructor(top: Frame, bottom: Frame, mask: number) {
-    this.top = top;
-    this.bottom = bottom;
-    this.mask = mask;
-  }
+interface Segment {
+  readonly t: Frame;
+  readonly b: Frame;
+  readonly m: number;
+  u: boolean;
 }
 
 /** How many handlers have started: each one's number orders them. */
 let prompts = 0;
 
 /** A handler while it runs. */
-class Prompt {
-  readonly token: object = {};
-  readonly seq: number = ++prompts;
-  readonly fiber: Fiber;
-  readonly ctx: Ctx;
-  /** The mask depth to return to when the body ends: the handler's, or the resuming arm's. */
-  mask: number;
-  constructor(fiber: Fiber, ctx: Ctx) {
-    this.fiber = fiber;
-    this.ctx = ctx;
-    this.mask = fiber.mask;
-  }
+interface Prompt {
+  readonly t: object;
+  readonly q: number;
+  readonly f: Fiber;
+  readonly c: Ctx;
+  m: number;
 }
+
+const makePrompt = (fiber: Fiber, ctx: Ctx): Prompt => ({
+  t: {},
+  q: ++prompts,
+  f: fiber,
+  c: ctx,
+  m: fiber.mask,
+});
 
 const wrongFiber = (kind: string): never => {
   throw new Error(`${kind} operation ran in a fiber other than its handler's`);
@@ -231,76 +240,62 @@ const wrongFiber = (kind: string): never => {
 
 /** A `control` operation: captures up to its handler's body and runs the arm on what is below. */
 class Control extends Instruction {
-  private readonly prompt: Prompt;
-  private readonly arm: unknown;
+  private readonly p: Prompt;
+  private readonly a: unknown;
   constructor(prompt: Prompt, arm: unknown) {
     super();
-    this.prompt = prompt;
-    this.arm = arm;
+    this.p = prompt;
+    this.a = arm;
   }
   exec(fiber: Fiber): boolean {
-    if (fiber !== this.prompt.fiber) wrongFiber("a `control`");
-    if (this.prompt.seq <= fiber.cut) {
+    if (fiber !== this.p.f) wrongFiber("a `control`");
+    if (this.p.q <= fiber.cut) {
       fiber.mode = 1;
       fiber.value = new Raise(fail(cut));
       return false;
     }
     const top = fiber.top;
     let bottom = top;
-    while (bottom !== null && bottom.prompt !== this.prompt) {
+    while (bottom !== null && bottom.prompt !== this.p) {
       if (bottom.barrier) throw new Error("a `control` operation ran under a stage that runs at once");
       bottom = bottom.prev;
     }
     if (top === null || bottom === null) throw new Error("a `control` operation ran after its handler ended");
-    const segment = new Segment(top, bottom, fiber.mask);
+    const segment: Segment = { t: top, b: bottom, m: fiber.mask, u: false };
     fiber.top = bottom.prev;
     bottom.prev = null;
-    fiber.mask = this.prompt.mask;
-    const { arm } = this;
-    return new Under(evidenced(this.prompt.ctx, currentCtx().stageOwner), () => armRun(this.prompt, segment, arm)).exec(fiber);
+    fiber.mask = this.p.m;
+    const { a } = this;
+    return new Under(evidenced(this.p.c, currentCtx().stageOwner), () => armRun(this.p, segment, a)).exec(fiber);
   }
 }
 
-/** Puts a segment back on top of the arm that resumes it. */
-class Resume extends Instruction {
-  private readonly prompt: Prompt;
-  private readonly segment: Segment;
-  private readonly value: unknown;
-  constructor(prompt: Prompt, segment: Segment, value: unknown) {
+/** Puts a segment back on top of the arm that resumes it, or unwinds it on discontinue. */
+class Restore extends Instruction {
+  private readonly p: Prompt;
+  private readonly s: Segment;
+  private readonly v: unknown;
+  private readonly d: boolean;
+  constructor(prompt: Prompt, segment: Segment, value: unknown, discontinue: boolean) {
     super();
-    this.prompt = prompt;
-    this.segment = segment;
-    this.value = value;
+    this.p = prompt;
+    this.s = segment;
+    this.v = value;
+    this.d = discontinue;
   }
   exec(fiber: Fiber): boolean {
-    if (this.segment.used) throw new Error("`resume` ran twice: the rest of a computation resumes once");
-    this.segment.used = true;
-    this.prompt.mask = fiber.mask;
-    this.segment.bottom.prev = fiber.top;
-    fiber.top = this.segment.top;
-    fiber.mask = this.segment.mask;
-    fiber.value = this.value;
-    return false;
-  }
-}
-
-/** Throws the discontinuing into a segment no one will resume: it unwinds to the handler's body, which ends. */
-class Discontinue extends Instruction {
-  private readonly prompt: Prompt;
-  private readonly segment: Segment;
-  constructor(prompt: Prompt, segment: Segment) {
-    super();
-    this.prompt = prompt;
-    this.segment = segment;
-  }
-  exec(fiber: Fiber): boolean {
-    this.segment.used = true;
-    this.prompt.mask = fiber.mask;
-    this.segment.bottom.prev = fiber.top;
-    fiber.top = this.segment.top;
-    fiber.mask = this.segment.mask;
-    fiber.mode = 1;
-    fiber.value = new Raise(fail(new Signal(this.prompt.token, undefined, undefined, true)));
+    if (!this.d && this.s.u) throw new Error("`resume` ran twice: the rest of a computation resumes once");
+    this.s.u = true;
+    this.p.m = fiber.mask;
+    this.s.b.prev = fiber.top;
+    fiber.top = this.s.t;
+    fiber.mask = this.s.m;
+    if (this.d) {
+      fiber.mode = 1;
+      fiber.value = new Raise(fail(new Signal(this.p.t, undefined, undefined, true)));
+    } else {
+      fiber.value = this.v;
+    }
     return false;
   }
 }
@@ -331,21 +326,21 @@ export function* cleanupAfter(exit: Exit, cleanup: () => unknown): Run {
 }
 
 function* armRun(prompt: Prompt, segment: Segment, arm: unknown): Run {
-  const resume = (value: unknown): Instruction => new Resume(prompt, segment, value);
+  const resume = (value: unknown): Instruction => new Restore(prompt, segment, value, false);
   let out: unknown;
   try {
     out = yield apply(arm, resume);
   } catch (thrown) {
-    if (!segment.used) {
+    if (!segment.u) {
       try {
-        yield new Discontinue(prompt, segment);
+        yield new Restore(prompt, segment, undefined, true);
       } catch {
         // the failure of the arm is what the handler ends with
       }
     }
     throw thrown;
   }
-  if (!segment.used) yield new Discontinue(prompt, segment);
+  if (!segment.u) yield new Restore(prompt, segment, undefined, true);
   return out;
 }
 
@@ -357,11 +352,11 @@ function* bodyRun(
   errors: ((error: unknown, unhandled: () => never) => (() => unknown) | undefined) | undefined,
 ): Run {
   let value: unknown;
-  const fiber = prompt.fiber;
+  const fiber = prompt.f;
   try {
     value = yield body();
   } catch (thrown) {
-    fiber.mask = prompt.mask;
+    fiber.mask = prompt.m;
     const cause = causeOf(thrown);
     if (hasRealDie(cause)) {
       if (errors === undefined) {
@@ -370,20 +365,30 @@ function* bodyRun(
         throw thrown;
       }
     } else {
-      const signal = signalOf(cause, prompt.token);
+      const signal = signalOf(cause, prompt.t);
       if (signal !== undefined) {
         if (signal.discontinue) return undefined;
-        if (signal.arm !== undefined) return new Under(prompt.ctx, signal.arm);
+        if (signal.arm !== undefined) return new Under(prompt.c, signal.arm);
         return raise(signal.cause ?? cause);
       }
       if (errors === undefined || unwinds(cause)) throw thrown;
     }
-    return new Under(prompt.ctx, () => recovered(cause, errors));
+    return new Under(prompt.c, () => recovered(cause, errors));
   }
-  fiber.mask = prompt.mask;
+  fiber.mask = prompt.m;
   if (ret === undefined) return value;
-  return new Under(prompt.ctx, () => ret(value));
+  return new Under(prompt.c, () => ret(value));
 }
+
+/**
+ * A failure in a fiber asked to stop while it is interruptible skips the
+ * handler that caught it: its typed failures dropped, the interruption added.
+ * Each recovery calls it; what must run whatever happens does not.
+ */
+export const skipHandler = (fiber: Fiber, cause: Cause): void => {
+  if (fiber._q === 0 || fiber.mask !== 0) return;
+  return raise(withInterruption(fromReasons(cause.reasons.filter((r) => !isFail(r))), interrupt(fiber._q)));
+};
 
 /**
  * What a `try` does with a cause: a defect turns the failures into defects, the
@@ -426,7 +431,7 @@ export const trySync = (body: () => unknown, handler: (error: unknown, unhandled
 
 /** An arm of `installs` as the implementation of its operation. */
 const armOf = (prompt: Prompt, [, arm, kind, dicts, arity]: OpInstall): unknown => {
-  const { token } = prompt;
+  const token = prompt.t;
   const called = (given: ReadonlyArray<unknown>, args: ReadonlyArray<unknown>): unknown =>
     applyAll(dictsApplied(arm, given), args);
   if (kind === "control") {
@@ -436,8 +441,8 @@ const armOf = (prompt: Prompt, [, arm, kind, dicts, arity]: OpInstall): unknown 
     return collected(dicts, arity, (given, args) => {
       const f = currentFiber();
       const id = bridgeHooks.identity;
-      if (f !== prompt.fiber && (!id || id(f) !== id(prompt.fiber))) wrongFiber("an `abort`");
-      const ctx = evidenced(prompt.ctx, currentCtx().stageOwner);
+      if (f !== prompt.f && (!id || id(f) !== id(prompt.f))) wrongFiber("an `abort`");
+      const ctx = evidenced(prompt.c, currentCtx().stageOwner);
       return raise(fail(new Signal(token, () => new Under(ctx, () => called(given, args)), undefined, false)));
     });
   }
@@ -456,7 +461,7 @@ export const handle = (
   errors: ((error: unknown, unhandled: () => never) => (() => unknown) | undefined) | undefined,
 ): Under => {
   const ctx = currentCtx();
-  const prompt = new Prompt(currentFiber(), ctx);
+  const prompt = makePrompt(currentFiber(), ctx);
   let inner = ctx;
   for (const [tag, operations] of installs) {
     const impl = Object.fromEntries<unknown>(operations.map((op) => [op[0], armOf(prompt, op)]));
@@ -471,27 +476,28 @@ export const handle = (
  * a `tail` arm, which runs with the evidence of the place of the `provide`, as
  * the arms of `provide S impl` do (docs/formal/runtime.md §3.5).
  */
-class Served {
-  declare private readonly prompt: Prompt;
+class Served implements ServedLike {
+  readonly [SERVED] = true as const;
+  declare private readonly p: Prompt;
   declare readonly impl: unknown;
   constructor(prompt: Prompt, impl: unknown) {
-    this.prompt = prompt;
+    this.p = prompt;
     this.impl = impl;
   }
   call(name: string, given: ReadonlyArray<unknown>, args: ReadonlyArray<unknown>): unknown {
-    return tailCall(this.prompt, () => invoke(this.impl, name, given, args));
+    return tailCall(this.p, () => invoke(this.impl, name, given, args));
   }
 }
 
 /** The implementation of `tag` in the evidence, whether a layer or a record gave it. */
 export const implementation = (tag: object): unknown => {
   const impl = lookup(tag);
-  return impl instanceof Served ? impl.impl : impl;
+  return isServed(impl) ? impl.impl : impl;
 };
 
 /** `body` under the handlers of `services` on top of `ctx`; their operations run with the evidence here. */
 export const serving = (ctx: Ctx, services: ReadonlyArray<readonly [tag: object, impl: unknown]>, body: () => unknown): Under => {
-  const prompt = new Prompt(currentFiber(), currentCtx());
+  const prompt = makePrompt(currentFiber(), currentCtx());
   const inner = services.reduce((c: Ctx, [tag, impl]) => extend(c, tag, new Served(prompt, impl)), ctx);
   return new Under(inner, () => bodyRun(prompt, body, undefined, undefined), prompt);
 };

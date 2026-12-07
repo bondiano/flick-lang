@@ -52,7 +52,7 @@ const instrumentNode = <K, V>(
 ): HNode<K, V> => {
   const target: HNode<K, V> = node.tag === "leaf"
     ? node
-    : { tag: "branch", bitmap: node.bitmap, children: node.children.map((child) => instrumentNode(child, onVisit)) };
+    : { tag: "branch", bitmap: node.bitmap, children: node.children.map((child) => instrumentNode(child, onVisit)), edit: node.edit };
   return new Proxy(target, {
     get(current, prop, receiver): unknown {
       if (prop === "entries" || prop === "children") onVisit(current.tag);

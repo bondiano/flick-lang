@@ -2,7 +2,22 @@
 // reason once) or `concat` (repeats kept). A failing computation throws a
 // `Raise` holding its cause; a typed failure and the abort of a handler are the
 // same thing thrown, the second a `Fail` whose error is a `Signal`.
-import { equals } from "../core/data.ts";
+
+/** Full structural equality hook installed once `rt/effects` or `rt/effect/Cause` loads. */
+export const causeHooks: { equals?: (a: unknown, b: unknown) => boolean } = {};
+
+const sameValue = (a: unknown, b: unknown): boolean => {
+  // oxlint-disable-next-line no-self-compare -- SameValueZero: NaN equals NaN
+  if (a === b || (a !== a && b !== b)) return true;
+  if (typeof a !== "object" || a === null || typeof b !== "object" || b === null) return false;
+  if (causeHooks.equals !== undefined) return causeHooks.equals(a, b);
+  const aa = Array.isArray(a);
+  if (aa || Array.isArray(b)) {
+    return aa && Array.isArray(b) && a.length === b.length && a.every((v, i) => sameValue(v, b[i]));
+  }
+  const ka = Object.keys(a);
+  return ka.length === Object.keys(b).length && ka.every((k) => Object.hasOwn(b, k) && sameValue(Reflect.get(a, k), Reflect.get(b, k)));
+};
 
 export interface Fail {
   readonly _tag: "Fail";
@@ -35,9 +50,9 @@ export const interrupt = (fiberId: number | undefined): Cause => fromReasons([in
 
 /** Reasons are one when a typed error or a defect's value is equal; a thrown `Error` only equals itself. */
 export const sameReason = (a: Reason, b: Reason): boolean => {
-  if (isFail(a)) return isFail(b) && equals(a.error, b.error);
+  if (isFail(a)) return isFail(b) && sameValue(a.error, b.error);
   if (isInterrupt(a)) return isInterrupt(b) && a.fiberId === b.fiberId;
-  return isDie(b) && (a.defect instanceof Error || b.defect instanceof Error ? a.defect === b.defect : equals(a.defect, b.defect));
+  return isDie(b) && (a.defect instanceof Error || b.defect instanceof Error ? a.defect === b.defect : sameValue(a.defect, b.defect));
 };
 
 /** `c ⊕ c'`: both, each reason once; an empty one gives the other as it is. */
@@ -135,13 +150,15 @@ export const unwinds = (c: Cause): boolean => c.reasons.some((r) => isFail(r) &&
 export const hasSignal = (c: Cause): boolean => c.reasons.some(isSignalReason);
 
 /** `c` with handler unwinding signals removed, used when a real defect supersedes unwinding. */
-export const stripSignals = (c: Cause): Cause =>
-  hasSignal(c) ? fromReasons(c.reasons.filter((r) => !isSignalReason(r))) : c;
+export const stripSignals = (c: Cause): Cause => {
+  const kept = c.reasons.filter((r) => !isSignalReason(r));
+  return kept.length === c.reasons.length ? c : fromReasons(kept);
+};
 
 /** The signal of the handler `token` in `c`. */
 export const signalOf = (c: Cause, token: object): Signal | undefined => {
   for (const r of c.reasons) {
-    if (isFail(r) && isSignal(r.error) && r.error instanceof Signal && r.error.token === token) return r.error;
+    if (isFail(r) && r.error instanceof Signal && r.error.token === token) return r.error;
   }
   return undefined;
 };
@@ -173,3 +190,31 @@ export class Exit {
 
 export const succeeded = (value: unknown): Exit => new Exit(value, undefined);
 export const failed = (cause: Cause): Exit => new Exit(undefined, cause);
+
+/** What a runtime step gave, known to be an exit. */
+export const asExit = (value: unknown): Exit => {
+  if (value instanceof Exit) return value;
+  throw new TypeError("not an exit");
+};
+
+/** The value of `exit`, or its failure thrown. */
+export const raiseOf = (exit: Exit): unknown => {
+  if (exit.cause !== undefined) return raise(exit.cause);
+  return exit.value;
+};
+
+/** `cause` with `stop` added when `stop` is not already among its reasons. */
+export const withInterruption = (cause: Cause, stop: Cause): Cause =>
+  stop.reasons.every((r) => cause.reasons.some((k) => sameReason(k, r))) ? cause : concat(cause, stop);
+
+/** `Failure e`: how a computation failed. */
+export class Failure {
+  declare readonly cause: Cause;
+  /** Whether it is the interruption of a closing owner. */
+  declare readonly shutdown: boolean;
+  constructor(cause: Cause, shutdown = false) {
+    this.cause = cause;
+    this.shutdown = shutdown;
+    Object.freeze(this);
+  }
+}

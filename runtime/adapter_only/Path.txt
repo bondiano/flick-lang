@@ -1,2 +1,0 @@
-Path.layer_of
-Path.node_of
