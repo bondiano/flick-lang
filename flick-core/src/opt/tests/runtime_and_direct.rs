@@ -188,13 +188,17 @@ fn release_rt_with_builtins(text: &str) -> String {
 #[test]
 fn pure_multi_arg_callbacks_call_uncurried_workers_and_stage_lambdas_keep_curried() {
     let js = release_rt_with_builtins(
-        "module App exposing (sum, zipped, by_var, staged, reduced)\n\n\
+        "module App exposing (sum, zipped, by_var, partial, staged, reduced)\n\n\
+         combine_with : Int -> Int -> Int -> Int\n\
+         let combine_with k acc x = acc + x + k\n\n\
          sum : List Int -> Int\n\
          let sum xs = List.fold_left (fun acc x -> acc + x) 0 xs\n\n\
          zipped : List Int -> List Int -> List Int\n\
          let zipped xs ys = List.zip_with ys (fun a b -> a + b) xs\n\n\
          by_var : (Int -> Int -> Int) -> List Int -> Int\n\
          let by_var f xs = List.fold_left f 0 xs\n\n\
+         partial : Int -> List Int -> Int\n\
+         let partial k xs = List.fold_left (combine_with k) 0 xs\n\n\
          staged : List Int -> Int\n\
          let staged xs =\n\
          \x20 let step = fun acc ->\n\
@@ -217,6 +221,10 @@ fn pure_multi_arg_callbacks_call_uncurried_workers_and_stage_lambdas_keep_currie
     assert!(
         js.contains("fold_left$3(f, 0, xs)"),
         "variable callback must keep curried adapter fold_left$3:\n{js}"
+    );
+    assert!(
+        js.contains("fold_left$3(combine_with(k), 0, xs)"),
+        "partial-application callback must keep curried adapter fold_left$3:\n{js}"
     );
     assert!(
         js.contains("fold_left$3(\n    (acc) => {"),
