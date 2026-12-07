@@ -1,6 +1,7 @@
-//! Fuel, cancellation, blocked-scrutinee reporting, and diagnostic provenance
-//! for type-level reduction.
+//! Fuel, deterministic work counters, cancellation, blocked-scrutinee
+//! reporting, and diagnostic provenance for type-level reduction.
 
+use std::fmt;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::logic::conversion::Step;
@@ -11,28 +12,93 @@ use crate::types::ty::Type;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::types::ty::{Fun, Index, Term};
 
-/// The steps one reduction may take before it reports its budget.
-// shortcut: fixed budgets; #1377 measures and makes them configurable
+/// The default reduction step budget for compilation.
 pub(in crate::types::type_let) const STEPS: u32 = 100_000;
-/// How deeply evaluation may nest outside tail position.
+/// The default non-tail recursion depth budget for compilation.
 const DEPTH: u32 = 500;
+/// The default newly-materialized node budget for compilation.
+const MAX_NODES: u32 = 250_000;
+/// The default symbol byte budget for compilation.
+const MAX_SYMBOL_BYTES: usize = 1024 * 1024;
+/// The default integer bit-width budget (signed 128-bit index integers).
+const MAX_INT_BITS: u32 = 128;
 
-/// Step and non-tail recursion bounds for type-level reduction.
+/// Which configured resource limit stopped a type-level reduction.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BudgetKind {
+    Steps,
+    Depth,
+    Nodes,
+    SymbolBytes,
+    IntBits,
+}
+
+impl BudgetKind {
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Steps => "steps",
+            Self::Depth => "depth",
+            Self::Nodes => "nodes",
+            Self::SymbolBytes => "symbol_bytes",
+            Self::IntBits => "int_bits",
+        }
+    }
+}
+
+impl fmt::Display for BudgetKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.label())
+    }
+}
+
+/// Deterministic resource bounds for type-level reduction.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct EvalBudget {
     pub steps: u32,
     pub depth: u32,
+    pub max_nodes: u32,
+    pub max_symbol_bytes: usize,
+    pub max_int_bits: u32,
 }
 
 impl EvalBudget {
     pub const COMPILE: Self = Self {
         steps: STEPS,
         depth: DEPTH,
+        max_nodes: MAX_NODES,
+        max_symbol_bytes: MAX_SYMBOL_BYTES,
+        max_int_bits: MAX_INT_BITS,
     };
+
     pub const INTERACTIVE: Self = Self {
         steps: 10_000,
         depth: 250,
+        max_nodes: 50_000,
+        max_symbol_bytes: 262_144,
+        max_int_bits: MAX_INT_BITS,
     };
+
+    /// Interactive budget overriding only `steps` and `depth`.
+    #[must_use]
+    pub const fn with_steps_depth(steps: u32, depth: u32) -> Self {
+        Self {
+            steps,
+            depth,
+            ..Self::INTERACTIVE
+        }
+    }
+}
+
+/// Deterministic work counters observed during a single type-level reduction.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct EvalStats {
+    pub steps: u32,
+    pub max_depth_seen: u32,
+    pub nodes_materialized: u32,
+    pub symbol_bytes_allocated: usize,
+    pub memo_hits: u32,
+    pub memo_misses: u32,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -59,11 +125,11 @@ pub(in crate::types) struct DiagTrace;
 /// Why a reduction gave no value.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(in crate::types) enum Stop {
-    /// It ran out of steps or depth.
-    Budget,
+    /// It ran out of a configured reduction budget.
+    Budget(BudgetKind),
     /// An interactive query cancelled the reduction.
     Cancelled,
-    /// A value grew past what an index may hold, said how.
+    /// A value grew past an intrinsic index limit, said how.
     Limit(String),
     /// A primitive was applied outside its domain.
     Domain(String),
@@ -72,12 +138,13 @@ pub(in crate::types) enum Stop {
     Stuck,
 }
 
-/// What reducing may still spend, and the steps it took when they are kept
-/// as the conversion evidence of a proof.
+/// What reducing may still spend, deterministic work counters, and optional
+/// conversion evidence or diagnostic provenance.
 pub(in crate::types) struct Fuel<'a> {
-    steps: u32,
+    budget: EvalBudget,
+    remaining_steps: u32,
     pub(super) depth: u32,
-    pub(super) max_depth: u32,
+    pub(in crate::types) stats: EvalStats,
     pub(in crate::types) cancelled: Option<&'a AtomicBool>,
     pub(in crate::types) blocked: Option<Type>,
     pub(in crate::types) trace: Option<Vec<Step>>,
@@ -89,15 +156,16 @@ impl<'a> Fuel<'a> {
     pub(in crate::types) fn new(steps: u32) -> Self {
         Self::with_budget(EvalBudget {
             steps,
-            depth: DEPTH,
+            ..EvalBudget::COMPILE
         })
     }
 
     pub(in crate::types) fn with_budget(budget: EvalBudget) -> Self {
         Fuel {
-            steps: budget.steps,
+            budget,
+            remaining_steps: budget.steps,
             depth: 0,
-            max_depth: budget.depth,
+            stats: EvalStats::default(),
             cancelled: None,
             blocked: None,
             trace: None,
@@ -122,6 +190,11 @@ impl<'a> Fuel<'a> {
             diag: Some(Box::default()),
             ..Self::with_budget(budget)
         }
+    }
+
+    #[must_use]
+    pub(in crate::types) const fn budget(&self) -> EvalBudget {
+        self.budget
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -161,10 +234,94 @@ impl<'a> Fuel<'a> {
         }
     }
 
-    pub(super) fn step(&mut self) -> Result<(), Stop> {
+    pub(in crate::types) fn enter_depth(&mut self) -> Result<(), Stop> {
         self.check_cancelled()?;
-        self.steps = self.steps.checked_sub(1).ok_or(Stop::Budget)?;
+        let next = self.depth.saturating_add(1);
+        if next > self.stats.max_depth_seen {
+            self.stats.max_depth_seen = next;
+        }
+        if next > self.budget.depth {
+            return Err(Stop::Budget(BudgetKind::Depth));
+        }
+        self.depth = next;
         Ok(())
+    }
+
+    pub(in crate::types) fn leave_depth(&mut self) {
+        self.depth = self.depth.saturating_sub(1);
+    }
+
+    pub(in crate::types) fn step(&mut self) -> Result<(), Stop> {
+        self.check_cancelled()?;
+        self.remaining_steps = self
+            .remaining_steps
+            .checked_sub(1)
+            .ok_or(Stop::Budget(BudgetKind::Steps))?;
+        self.stats.steps = self.stats.steps.saturating_add(1);
+        Ok(())
+    }
+
+    /// Charges `count` newly materialized type/index nodes before allocation.
+    pub(in crate::types) fn charge_nodes(&mut self, count: u32) -> Result<(), Stop> {
+        self.check_cancelled()?;
+        let next = self
+            .stats
+            .nodes_materialized
+            .checked_add(count)
+            .ok_or(Stop::Budget(BudgetKind::Nodes))?;
+        if next > self.budget.max_nodes {
+            return Err(Stop::Budget(BudgetKind::Nodes));
+        }
+        self.stats.nodes_materialized = next;
+        Ok(())
+    }
+
+    /// Charges newly constructed symbol bytes before allocation.
+    pub(in crate::types) fn charge_symbol_bytes(
+        &mut self,
+        single_len: usize,
+        allocated: usize,
+    ) -> Result<(), Stop> {
+        self.check_cancelled()?;
+        if single_len > self.budget.max_symbol_bytes {
+            return Err(Stop::Budget(BudgetKind::SymbolBytes));
+        }
+        let next = self
+            .stats
+            .symbol_bytes_allocated
+            .checked_add(allocated)
+            .ok_or(Stop::Budget(BudgetKind::SymbolBytes))?;
+        if next > self.budget.max_symbol_bytes {
+            return Err(Stop::Budget(BudgetKind::SymbolBytes));
+        }
+        self.stats.symbol_bytes_allocated = next;
+        Ok(())
+    }
+
+    /// Checks `value` against the configured signed integer bit width.
+    pub(in crate::types) fn check_int_bits(&self, value: i128) -> Result<i128, Stop> {
+        let bits = self.budget.max_int_bits;
+        if bits >= 128 {
+            return Ok(value);
+        }
+        if bits == 0 {
+            return Err(Stop::Budget(BudgetKind::IntBits));
+        }
+        let min = -(1i128 << (bits - 1));
+        let max = (1i128 << (bits - 1)) - 1;
+        if (min..=max).contains(&value) {
+            Ok(value)
+        } else {
+            Err(Stop::Budget(BudgetKind::IntBits))
+        }
+    }
+
+    pub(super) fn record_memo_hit(&mut self) {
+        self.stats.memo_hits = self.stats.memo_hits.saturating_add(1);
+    }
+
+    pub(super) fn record_memo_miss(&mut self) {
+        self.stats.memo_misses = self.stats.memo_misses.saturating_add(1);
     }
 }
 

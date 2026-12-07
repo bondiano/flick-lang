@@ -68,7 +68,28 @@ pub(super) fn hover_budget(params: &Value) -> EvalBudget {
         .or_else(|| params["budget"]["depth"].as_u64())
         .and_then(|v| u32::try_from(v).ok())
         .unwrap_or(EvalBudget::INTERACTIVE.depth);
-    EvalBudget { steps, depth }
+    let max_nodes = params["maxNodes"]
+        .as_u64()
+        .or_else(|| params["budget"]["maxNodes"].as_u64())
+        .and_then(|v| u32::try_from(v).ok())
+        .unwrap_or(EvalBudget::INTERACTIVE.max_nodes);
+    let max_symbol_bytes = params["maxSymbolBytes"]
+        .as_u64()
+        .or_else(|| params["budget"]["maxSymbolBytes"].as_u64())
+        .and_then(|v| usize::try_from(v).ok())
+        .unwrap_or(EvalBudget::INTERACTIVE.max_symbol_bytes);
+    let max_int_bits = params["maxIntBits"]
+        .as_u64()
+        .or_else(|| params["budget"]["maxIntBits"].as_u64())
+        .and_then(|v| u32::try_from(v).ok())
+        .unwrap_or(EvalBudget::INTERACTIVE.max_int_bits);
+    EvalBudget {
+        steps,
+        depth,
+        max_nodes,
+        max_symbol_bytes,
+        max_int_bits,
+    }
 }
 
 impl Server {

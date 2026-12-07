@@ -11,8 +11,11 @@ use wasm_bindgen::prelude::*;
 
 use flick_core::ide::{Ide, TOKEN_TYPES, Target};
 use flick_core::project::{self, ModuleCache};
+use flick_core::resolve::module_syntax;
 use flick_core::source::SourceMap;
-use flick_core::types::builtin_sources;
+use flick_core::types::{
+    EvalBudget, TypeQueryOptions, TypeQueryStatus, builtin_sources, builtins, evaluate_type_query,
+};
 
 use crate::{Demo, Session, byte_offset, path, utf16_offset};
 
@@ -229,6 +232,111 @@ impl Session {
                 )
             }
             _ => "null".to_owned(),
+        }
+    }
+
+    /// Evaluates a Flick type expression in the current module with explicit
+    /// resource bounds, returning JSON `{ kind, status, ..., stats }`.
+    pub fn eval_type_query(
+        &self,
+        expr: &str,
+        max_steps: u32,
+        max_depth: u32,
+        max_nodes: u32,
+        max_symbol_bytes: u32,
+        max_int_bits: u32,
+    ) -> String {
+        let Some(file) = self.file() else {
+            return "null".to_owned();
+        };
+        let Some(module) = self.analysis.modules.iter().find(|m| m.file == file) else {
+            return "null".to_owned();
+        };
+        let ide = Ide {
+            analysis: &self.analysis,
+            sources: &self.sources,
+        };
+        let lookup = |name: &str| ide.interface(name).cloned();
+        let syntax = module_syntax(&module.tree, &self.sources.get(file).text, file);
+        let opts = TypeQueryOptions {
+            own_declarations: Some(&module.typing.declarations),
+            local_vars: &[],
+            budget: EvalBudget {
+                steps: max_steps,
+                depth: max_depth,
+                max_nodes,
+                max_symbol_bytes: max_symbol_bytes as usize,
+                max_int_bits,
+            },
+            cancelled: None,
+        };
+        match evaluate_type_query(
+            expr,
+            file,
+            &module.name,
+            &syntax,
+            &lookup,
+            builtins(),
+            &opts,
+        ) {
+            Err(diags) => {
+                let codes: Vec<String> = diags.iter().map(|d| d.code.to_string()).collect();
+                let codes_json = serde_json::to_string(&codes).unwrap_or_default();
+                format!(r#"{{"status":"error","diagnostics":{codes_json}}}"#)
+            }
+            Ok(report) => {
+                let s = report.stats;
+                let mut out = String::from(r#"{"kind":"#);
+                let push_j = |buf: &mut String, v: &str| {
+                    buf.push_str(&serde_json::to_string(v).unwrap_or_default());
+                };
+                push_j(&mut out, &report.kind_display);
+                out.push_str(r#","status":""#);
+                match report.status {
+                    TypeQueryStatus::Plain => out.push_str(r#"plain""#),
+                    TypeQueryStatus::Computed { value, truncated } => {
+                        out.push_str(r#"computed","value":"#);
+                        push_j(&mut out, &value);
+                        out.push_str(if truncated {
+                            r#","truncated":true"#
+                        } else {
+                            r#","truncated":false"#
+                        });
+                    }
+                    TypeQueryStatus::Blocked { scrutinee, partial } => {
+                        out.push_str(r#"blocked","scrutinee":"#);
+                        push_j(&mut out, &scrutinee);
+                        out.push_str(r#","partial":"#);
+                        if let Some(p) = partial {
+                            push_j(&mut out, &p);
+                        } else {
+                            out.push_str("null");
+                        }
+                    }
+                    TypeQueryStatus::Domain { reason } => {
+                        out.push_str(r#"domain","reason":"#);
+                        push_j(&mut out, &reason);
+                    }
+                    TypeQueryStatus::Exhausted { kind, reason } => {
+                        out.push_str(r#"exhausted","budget_kind":""#);
+                        out.push_str(kind.label());
+                        out.push_str(r#"","reason":"#);
+                        push_j(&mut out, &reason);
+                    }
+                    TypeQueryStatus::Cancelled => out.push_str(r#"cancelled""#),
+                }
+                let _ = write!(
+                    out,
+                    r#","stats":{{"steps":{},"max_depth_seen":{},"nodes_materialized":{},"symbol_bytes_allocated":{},"memo_hits":{},"memo_misses":{}}}}}"#,
+                    s.steps,
+                    s.max_depth_seen,
+                    s.nodes_materialized,
+                    s.symbol_bytes_allocated,
+                    s.memo_hits,
+                    s.memo_misses,
+                );
+                out
+            }
         }
     }
 }

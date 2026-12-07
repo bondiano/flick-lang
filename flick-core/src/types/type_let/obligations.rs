@@ -8,7 +8,7 @@
 
 use std::mem;
 
-use super::eval::{self, DiagTrace, EvalBudget, Fuel, Stop, is_neutral};
+use super::eval::{self, BudgetKind, DiagTrace, EvalBudget, Fuel, Stop, is_neutral};
 use crate::diagnostics::{Diagnostic, codes};
 use crate::source::Span;
 use crate::types::Checker;
@@ -67,14 +67,18 @@ impl Checker<'_> {
             let span = at.unwrap_or_else(|| self.item_span());
             #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
             let mut trace: Option<Box<DiagTrace>> = None;
-            let mut budget = false;
+            let mut budget_hit: Option<BudgetKind> = None;
+            let mut limit_msg: Option<String> = None;
             for t in [&a, &b] {
                 let mut fuel = Fuel::traced(EvalBudget::COMPILE);
-                if matches!(
-                    self.normalize_index(t, &mut fuel),
-                    Err(Stop::Budget | Stop::Limit(_))
-                ) {
-                    budget = true;
+                match self.normalize_index(t, &mut fuel) {
+                    Err(Stop::Budget(kind)) => {
+                        budget_hit.get_or_insert(kind);
+                    }
+                    Err(Stop::Limit(why)) => {
+                        limit_msg.get_or_insert(why);
+                    }
+                    _ => {}
                 }
                 #[cfg(not(target_arch = "wasm32"))]
                 if trace.is_none()
@@ -87,14 +91,35 @@ impl Checker<'_> {
                 }
             }
             let (shown_a, shown_b) = (self.show(&a), self.show(&b));
-            let (code, message) = if budget {
+            let (code, message) = if let Some(why) = limit_msg {
                 (
                     codes::T100,
-                    format!(
+                    format!("comparing `{shown_a}` with `{shown_b}` stops: {why}"),
+                )
+            } else if let Some(kind) = budget_hit {
+                let msg = match kind {
+                    BudgetKind::Steps => format!(
                         "comparing `{shown_a}` with `{shown_b}` reduces past the budget of {} steps",
                         eval::STEPS
                     ),
-                )
+                    BudgetKind::Depth => format!(
+                        "comparing `{shown_a}` with `{shown_b}` nests deeper than {} frames",
+                        EvalBudget::COMPILE.depth
+                    ),
+                    BudgetKind::Nodes => format!(
+                        "comparing `{shown_a}` with `{shown_b}` materialized more than {} type nodes",
+                        EvalBudget::COMPILE.max_nodes
+                    ),
+                    BudgetKind::SymbolBytes => format!(
+                        "comparing `{shown_a}` with `{shown_b}` exceeded the limit of {} UTF-8 symbol bytes",
+                        EvalBudget::COMPILE.max_symbol_bytes
+                    ),
+                    BudgetKind::IntBits => format!(
+                        "comparing `{shown_a}` with `{shown_b}` exceeded the {}-bit type-level number range",
+                        EvalBudget::COMPILE.max_int_bits
+                    ),
+                };
+                (codes::T100, msg)
             } else {
                 (
                     codes::T101,

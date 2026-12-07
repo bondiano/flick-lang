@@ -3,6 +3,7 @@ use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
 use crate::types::env::{Form, Found};
 use crate::types::ty::{Index, Row, Type};
+use crate::types::type_let::EvalStats;
 use crate::types::{Checker, Kind, lang};
 
 use super::{TypeQueryReport, TypeQueryStatus, collect_kind_vars, format_kind_scheme};
@@ -18,6 +19,7 @@ fn plain_report(kind: Kind) -> TypeQueryReport {
         kind,
         kind_display,
         status: TypeQueryStatus::Plain,
+        stats: EvalStats::default(),
     }
 }
 
@@ -43,6 +45,7 @@ pub(super) fn inspect_bare_name(checker: &mut Checker<'_>, node: &Node) -> Optio
             kind_display: format!("kind {builtin_kind}"),
             kind: builtin_kind,
             status: TypeQueryStatus::Plain,
+            stats: EvalStats::default(),
         });
     }
 
@@ -80,6 +83,7 @@ pub(super) fn inspect_bare_name(checker: &mut Checker<'_>, node: &Node) -> Optio
                 kind,
                 kind_display,
                 status: TypeQueryStatus::Plain,
+                stats: EvalStats::default(),
             })
         }
         Form::TypeLet { params, body, .. } => {

@@ -354,10 +354,7 @@ let qualified () = ()
         .hover_with_options(
             main_file,
             spin_start + 1,
-            EvalBudget {
-                steps: 10,
-                depth: 50,
-            },
+            EvalBudget::with_steps_depth(10, 50),
             None,
         )
         .expect("not cancelled")

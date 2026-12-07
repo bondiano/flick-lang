@@ -3,7 +3,7 @@
 
 use std::mem;
 
-use super::eval::{self, DiagTrace, EvalBudget, Fuel, Stop};
+use super::eval::{self, BudgetKind, DiagTrace, EvalBudget, Fuel, Stop};
 use crate::diagnostics::{Diagnostic, codes};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::source::FileId;
@@ -107,7 +107,10 @@ impl Checker<'_> {
                 let (code, message) = match self.normalize_index(&head, &mut fuel).err()? {
                     Stop::Domain(why) => (codes::T096, why),
                     Stop::Limit(why) => (codes::T100, why),
-                    Stop::Budget => (codes::T100, self.reduction_over_budget(ty, None)),
+                    Stop::Budget(kind) => (
+                        codes::T100,
+                        self.reduction_over_budget(ty, None, kind, fuel.budget()),
+                    ),
                     Stop::Stuck | Stop::Cancelled => return None,
                 };
                 Some(self.with_reduction_provenance(
@@ -123,12 +126,32 @@ impl Checker<'_> {
         &self,
         ty: &Type,
         written: Option<&str>,
+        kind: BudgetKind,
+        budget: EvalBudget,
     ) -> String {
         let shown = written.map_or_else(|| self.show_written(ty), ToOwned::to_owned);
-        format!(
-            "reducing `{shown}` takes more than {} steps, or nests too deeply: compute less, or in a tail call",
-            eval::STEPS
-        )
+        match kind {
+            BudgetKind::Steps => format!(
+                "reducing `{shown}` takes more than {} steps, or nests too deeply: compute less, or in a tail call",
+                budget.steps
+            ),
+            BudgetKind::Depth => format!(
+                "reducing `{shown}` nests deeper than {} frames: compute less, or in a tail call",
+                budget.depth
+            ),
+            BudgetKind::Nodes => format!(
+                "reducing `{shown}` materialized more than {} type nodes",
+                budget.max_nodes
+            ),
+            BudgetKind::SymbolBytes => format!(
+                "reducing `{shown}` exceeded the limit of {} UTF-8 symbol bytes",
+                budget.max_symbol_bytes
+            ),
+            BudgetKind::IntBits => format!(
+                "reducing `{shown}` leaves the range of a {}-bit type-level number",
+                budget.max_int_bits
+            ),
+        }
     }
 
     /// Reduces once more each call that waited where it was written or
@@ -140,9 +163,9 @@ impl Checker<'_> {
             let (code, message) = match self.normalize_index(&zonked, &mut fuel) {
                 Err(Stop::Domain(why)) => (codes::T096, why),
                 Err(Stop::Limit(why)) => (codes::T100, why),
-                Err(Stop::Budget) => (
+                Err(Stop::Budget(kind)) => (
                     codes::T100,
-                    self.reduction_over_budget(&zonked, written.as_deref()),
+                    self.reduction_over_budget(&zonked, written.as_deref(), kind, fuel.budget()),
                 ),
                 _ => continue,
             };
@@ -177,7 +200,7 @@ impl Checker<'_> {
                 let stop = self
                     .normalize_index(ty, &mut traced)
                     .err()
-                    .unwrap_or(Stop::Budget);
+                    .unwrap_or(Stop::Budget(BudgetKind::Steps));
                 self.reduction_stopped_with(stop, traced.diag.as_deref(), node)
             }
         }
@@ -199,6 +222,10 @@ impl Checker<'_> {
         let (code, message) = match stop {
             Stop::Domain(why) => (codes::T096, format!("`{text}` does not reduce: {why}")),
             Stop::Limit(why) => (codes::T100, format!("reducing `{text}` stops: {why}")),
+            Stop::Budget(kind) => (
+                codes::T100,
+                self.reduction_over_budget(&Type::Error, Some(&text), kind, EvalBudget::COMPILE),
+            ),
             _ => (
                 codes::T100,
                 format!(

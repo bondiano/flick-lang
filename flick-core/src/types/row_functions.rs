@@ -1,5 +1,5 @@
-//! Type-level computations over a structural record. A missing reduction
-//! keeps its application available for the next closing substitution.
+//! Type-level computations over a structural record or symbol. A missing
+//! reduction keeps its application available for the next closing substitution.
 
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -8,50 +8,47 @@ use super::classes::args_of;
 use super::lang::{self, Lang};
 use super::symbol_case;
 use super::ty::{Index, Row, Type};
-use super::type_let::Stop;
+use super::type_let::{Fuel, Stop};
 use super::{Checker, Elem};
 use crate::syntax::kind::SyntaxKind;
 use crate::syntax::lexer::lex;
 
-/// Bound the materialized result of repeated symbol concatenations.
-const MAX_SYMBOL_BYTES: usize = 1024 * 1024;
-
 #[cold]
 #[inline(never)]
-fn stuck(blocked: &mut Option<Type>, scrutinee: Type) -> Stop {
-    if blocked.is_none() {
-        *blocked = Some(scrutinee);
+fn stuck(fuel: &mut Fuel<'_>, scrutinee: Type) -> Stop {
+    if fuel.blocked.is_none() {
+        fuel.blocked = Some(scrutinee);
     }
     Stop::Stuck
 }
 
 #[inline(never)]
-fn expect_symbol(ty: Type, blocked: &mut Option<Type>) -> Result<String, Stop> {
+fn expect_symbol(ty: Type, fuel: &mut Fuel<'_>) -> Result<String, Stop> {
     match ty {
         Type::Symbol(s) => Ok(s),
-        other => Err(stuck(blocked, other)),
+        other => Err(stuck(fuel, other)),
     }
 }
 
 #[inline(never)]
-fn expect_char(ty: Type, blocked: &mut Option<Type>) -> Result<char, Stop> {
+fn expect_char(ty: Type, fuel: &mut Fuel<'_>) -> Result<char, Stop> {
     match &ty {
         Type::Index(i) => match **i {
             Index::Char(c) => Ok(c),
-            _ => Err(stuck(blocked, ty)),
+            _ => Err(stuck(fuel, ty)),
         },
-        _ => Err(stuck(blocked, ty)),
+        _ => Err(stuck(fuel, ty)),
     }
 }
 
 #[inline(never)]
-fn expect_int(ty: Type, blocked: &mut Option<Type>) -> Result<i128, Stop> {
+fn expect_int(ty: Type, fuel: &mut Fuel<'_>) -> Result<i128, Stop> {
     match &ty {
         Type::Index(i) => match **i {
             Index::Int(n) => Ok(n),
-            _ => Err(stuck(blocked, ty)),
+            _ => Err(stuck(fuel, ty)),
         },
-        _ => Err(stuck(blocked, ty)),
+        _ => Err(stuck(fuel, ty)),
     }
 }
 
@@ -68,8 +65,7 @@ impl Checker<'_> {
         &self,
         op: Lang,
         args: &[Type],
-        normalize: &mut dyn FnMut(&Type) -> Result<Type, Stop>,
-        blocked: &mut Option<Type>,
+        fuel: &mut Fuel<'_>,
     ) -> Result<Option<Type>, Stop> {
         let args: Vec<&Type> = args.iter().collect();
         if matches!(
@@ -83,54 +79,68 @@ impl Checker<'_> {
                 | Lang::SymbolSlice
                 | Lang::SymbolSplit
         ) {
-            return symbol_function(op, &args, normalize, blocked);
+            return self.symbol_function(op, &args, fuel);
         }
         if let (Lang::ServicesHasName | Lang::ErrorsHasName, [query, row]) = (op, &args[..]) {
-            return self.has_name(op, query, row, normalize, blocked);
+            return self.has_name(op, query, row, fuel);
         }
         let (param, record) = match (op, &args[..]) {
             (Lang::RowLabels, [record]) => (None, *record),
             (_, [param, record]) => (Some(*param), *record),
             _ => return Ok(None),
         };
-        let record = normalize(record)?;
-        let visible = self.visible_row(op, &record, normalize)?;
+        let record = self.index_unfolded(record, fuel)?;
+        let visible = self.visible_row(op, &record, fuel)?;
         if let (Lang::RowOverlay, Some(left)) = (op, param) {
-            let left = normalize(left)?;
-            let left_vis = self.visible_row(op, &left, normalize)?;
+            let left = self.index_unfolded(left, fuel)?;
+            let left_vis = self.visible_row(op, &left, fuel)?;
             if left_vis.is_none() {
-                return Err(stuck(blocked, left));
+                return Err(stuck(fuel, left));
             }
             if visible.is_none() {
-                return Err(stuck(blocked, record));
+                return Err(stuck(fuel, record));
             }
             if let Some(out) = self.known_record_overlay(&left, &record) {
+                let extra = match &out {
+                    Type::Record(r) => {
+                        u32::try_from(r.entries.len().saturating_add(1)).unwrap_or(u32::MAX)
+                    }
+                    _ => 1,
+                };
+                fuel.charge_nodes(extra)?;
                 return Ok(Some(out));
             }
             let scrutinee = left_vis
                 .and_then(|r| r.tail.map(|t| *t))
                 .or_else(|| visible.and_then(|r| r.tail.map(|t| *t)))
                 .unwrap_or(record);
-            return Err(stuck(blocked, scrutinee));
+            return Err(stuck(fuel, scrutinee));
         }
         if let (Lang::RowLookup | Lang::RowHasKey, Some(label)) = (op, param) {
-            let label = expect_symbol(normalize(label)?, blocked)?;
-            return self.lookup_field(op, &label, &record, visible.as_ref(), normalize, blocked);
+            let label = expect_symbol(self.index_unfolded(label, fuel)?, fuel)?;
+            return self.lookup_field(op, &label, &record, visible.as_ref(), fuel);
         }
         let Some(row) = visible else {
-            return Err(stuck(blocked, record));
+            return Err(stuck(fuel, record));
         };
         if let Some(tail) = row.tail {
-            return Err(stuck(blocked, *tail));
+            return Err(stuck(fuel, *tail));
         }
         if op == Lang::RowLabels {
-            let labels = row.field_labels().into_iter().map(Type::Symbol);
-            return Ok(Some(Type::Index(Box::new(Index::List(labels.collect())))));
+            let labels = row.field_labels();
+            let count = u32::try_from(labels.len().saturating_add(1)).unwrap_or(u32::MAX);
+            fuel.charge_nodes(count)?;
+            let total_bytes: usize = labels.iter().map(String::len).sum();
+            let max_len = labels.iter().map(String::len).max().unwrap_or(0);
+            fuel.charge_symbol_bytes(max_len, total_bytes)?;
+            return Ok(Some(Type::Index(Box::new(Index::List(
+                labels.into_iter().map(Type::Symbol).collect(),
+            )))));
         }
         let Some(callback) = param else {
             return Ok(None);
         };
-        self.transform_fields(op, row, callback, normalize, blocked)
+        self.transform_fields(op, row, callback, fuel)
     }
 
     fn lookup_field(
@@ -139,19 +149,18 @@ impl Checker<'_> {
         label: &str,
         record: &Type,
         row: Option<&Row>,
-        normalize: &mut dyn FnMut(&Type) -> Result<Type, Stop>,
-        blocked: &mut Option<Type>,
+        fuel: &mut Fuel<'_>,
     ) -> Result<Option<Type>, Stop> {
         if let Some(field) = row.and_then(|r| r.get(label)) {
+            fuel.charge_nodes(2)?;
             return Ok(Some(if op == Lang::RowLookup {
                 Type::app(Type::lang(Lang::RowSome), field.clone())
             } else {
                 Type::lang(Lang::RowYes)
             }));
         }
-        if row.is_some_and(|r| r.tail.is_none())
-            || self.given_lacks(label, record, row, normalize)?
-        {
+        if row.is_some_and(|r| r.tail.is_none()) || self.given_lacks(label, record, row, fuel)? {
+            fuel.charge_nodes(1)?;
             return Ok(Some(Type::lang(if op == Lang::RowLookup {
                 Lang::RowNone
             } else {
@@ -161,7 +170,7 @@ impl Checker<'_> {
         let scrutinee = row
             .and_then(|r| r.tail.as_deref().cloned())
             .unwrap_or_else(|| record.clone());
-        Err(stuck(blocked, scrutinee))
+        Err(stuck(fuel, scrutinee))
     }
 
     fn transform_fields(
@@ -169,9 +178,10 @@ impl Checker<'_> {
         op: Lang,
         row: Row,
         callback: &Type,
-        normalize: &mut dyn FnMut(&Type) -> Result<Type, Stop>,
-        blocked: &mut Option<Type>,
+        fuel: &mut Fuel<'_>,
     ) -> Result<Option<Type>, Stop> {
+        let count = u32::try_from(row.entries.len().saturating_add(1)).unwrap_or(u32::MAX);
+        fuel.charge_nodes(count)?;
         let mut entries = Vec::with_capacity(row.entries.len());
         let mut origins = HashMap::new();
         for (label, field) in row.entries {
@@ -180,7 +190,7 @@ impl Checker<'_> {
             } else {
                 Type::Symbol(label.to_string())
             };
-            let changed = normalize(&Type::app(callback.clone(), argument))?;
+            let changed = self.index_unfolded(&Type::app(callback.clone(), argument), fuel)?;
             match op {
                 Lang::RowMapTypes => entries.push((label, changed)),
                 Lang::RowFilterKeys if changed.is_lang(Lang::RowYes) => {
@@ -188,7 +198,7 @@ impl Checker<'_> {
                 }
                 Lang::RowFilterKeys if changed.is_lang(Lang::RowNo) => {}
                 Lang::RowRenameKeys => {
-                    let name = expect_symbol(changed, blocked)?;
+                    let name = expect_symbol(changed, fuel)?;
                     if !self.valid_field_name(&name) {
                         return Err(Stop::Domain(format!(
                             "renaming field `{label}` produced invalid record label {name:?}"
@@ -201,7 +211,7 @@ impl Checker<'_> {
                     }
                     entries.push((Elem::Named(name), field));
                 }
-                _ => return Err(stuck(blocked, changed)),
+                _ => return Err(stuck(fuel, changed)),
             }
         }
         Ok(Some(Type::Record(Row::closed(entries))))
@@ -213,7 +223,7 @@ impl Checker<'_> {
         &self,
         op: Lang,
         record: &Type,
-        normalize: &mut dyn FnMut(&Type) -> Result<Type, Stop>,
+        fuel: &mut Fuel<'_>,
     ) -> Result<Option<Row>, Stop> {
         let mut head = Cow::Borrowed(record);
         let mut bound = None;
@@ -224,7 +234,7 @@ impl Checker<'_> {
                 Some(outer) => Type::Union(Box::new(outer), captures.clone()),
                 None => (**captures).clone(),
             });
-            head = Cow::Owned(normalize(ty)?);
+            head = Cow::Owned(self.index_unfolded(ty, fuel)?);
         }
         let record = head.as_ref();
         if let Type::Record(row) = record {
@@ -257,7 +267,7 @@ impl Checker<'_> {
         label: &str,
         record: &Type,
         row: Option<&Row>,
-        normalize: &mut dyn FnMut(&Type) -> Result<Type, Stop>,
+        fuel: &mut Fuel<'_>,
     ) -> Result<bool, Stop> {
         for constraint in &self.classes.givens {
             let Some(args) = args_of(constraint, Lang::Lacks) else {
@@ -266,13 +276,16 @@ impl Checker<'_> {
             let [given_label, given_record] = args[..] else {
                 continue;
             };
-            if !matches!(normalize(given_label)?, Type::Symbol(item) if item == label) {
+            if !matches!(self.index_unfolded(given_label, fuel)?, Type::Symbol(item) if item == label)
+            {
                 continue;
             }
             if self.zonk(given_record) == self.zonk(record) {
                 return Ok(true);
             }
-            if let (Some(row), Type::Record(given)) = (row, normalize(given_record)?) {
+            if let (Some(row), Type::Record(given)) =
+                (row, self.index_unfolded(given_record, fuel)?)
+            {
                 let given = self.store.zonk_row(&given);
                 if row.tail.is_some() && row.tail == given.tail && given.get(label).is_none() {
                     return Ok(true);
@@ -294,92 +307,137 @@ impl Checker<'_> {
                     && (token.kind == SyntaxKind::Ident || token.kind.is_record_label())
             })
     }
+
+    /// `Symbol.Append`, `Symbol.Uncons`, `Symbol.Cons`, casing, slicing and
+    /// splitting: they take symbols apart and join them by Unicode scalars,
+    /// charging symbol bytes and nodes before allocation.
+    fn symbol_function(
+        &self,
+        op: Lang,
+        args: &[&Type],
+        fuel: &mut Fuel<'_>,
+    ) -> Result<Option<Type>, Stop> {
+        match (op, args) {
+            (Lang::SymbolUncons, [s]) => {
+                let s = expect_symbol(self.index_unfolded(s, fuel)?, fuel)?;
+                let mut chars = s.chars();
+                Ok(Some(match chars.next() {
+                    None => {
+                        fuel.charge_nodes(1)?;
+                        Type::lang(Lang::RowNone)
+                    }
+                    Some(c) => {
+                        let rest = chars.as_str();
+                        fuel.charge_symbol_bytes(rest.len(), rest.len())?;
+                        fuel.charge_nodes(4)?;
+                        Type::app(
+                            Type::lang(Lang::RowSome),
+                            Type::Tuple(vec![
+                                Type::Index(Box::new(Index::Char(c))),
+                                Type::Symbol(rest.to_owned()),
+                            ]),
+                        )
+                    }
+                }))
+            }
+            (Lang::SymbolCons, [c, s]) => {
+                let ch = expect_char(self.index_unfolded(c, fuel)?, fuel)?;
+                let s = expect_symbol(self.index_unfolded(s, fuel)?, fuel)?;
+                joined(ch.encode_utf8(&mut [0; 4]), &s, fuel).map(Some)
+            }
+            (Lang::SymbolAppend, [a, b]) => {
+                let a = expect_symbol(self.index_unfolded(a, fuel)?, fuel)?;
+                let b = expect_symbol(self.index_unfolded(b, fuel)?, fuel)?;
+                joined(&a, &b, fuel).map(Some)
+            }
+            (Lang::SymbolUpper | Lang::SymbolLower, [s]) => {
+                let s = expect_symbol(self.index_unfolded(s, fuel)?, fuel)?;
+                fuel.charge_symbol_bytes(s.len(), 0)?;
+                let cased = if op == Lang::SymbolUpper {
+                    symbol_case::upper(&s)
+                } else {
+                    symbol_case::lower(&s)
+                };
+                fuel.charge_symbol_bytes(cased.len(), cased.len())?;
+                fuel.charge_nodes(1)?;
+                Ok(Some(Type::Symbol(cased)))
+            }
+            (Lang::SymbolCodePoint, [c]) => {
+                let ch = expect_char(self.index_unfolded(c, fuel)?, fuel)?;
+                let code = fuel.check_int_bits(u32::from(ch).into())?;
+                fuel.charge_nodes(1)?;
+                Ok(Some(Type::Index(Box::new(Index::Int(code)))))
+            }
+            (Lang::SymbolSlice, [start, end, s]) => {
+                let start = expect_int(self.index_unfolded(start, fuel)?, fuel)?;
+                let end = expect_int(self.index_unfolded(end, fuel)?, fuel)?;
+                let s = expect_symbol(self.index_unfolded(s, fuel)?, fuel)?;
+                sliced(&s, start, end, fuel).map(|s| Some(Type::Symbol(s)))
+            }
+            (Lang::SymbolSplit, [separator, s]) => {
+                let separator = expect_symbol(self.index_unfolded(separator, fuel)?, fuel)?;
+                let s = expect_symbol(self.index_unfolded(s, fuel)?, fuel)?;
+                split(&separator, &s, fuel).map(Some)
+            }
+            _ => Ok(None),
+        }
+    }
+
+    /// `Services.HasName` and `Errors.HasName`: whether `row` names the one
+    /// element `query` names, by its declaration. An unknown part of the
+    /// row may hold it unless a mask takes it out, so the answer waits.
+    fn has_name(
+        &self,
+        op: Lang,
+        query: &Type,
+        row: &Type,
+        fuel: &mut Fuel<'_>,
+    ) -> Result<Option<Type>, Stop> {
+        let query = self.store.normalize(&self.index_unfolded(query, fuel)?);
+        if let Some(tail) = query.tails.first() {
+            return Err(stuck(fuel, unmask(tail)));
+        }
+        let [(label, _)] = &query.entries[..] else {
+            return Err(Stop::Domain(format!(
+                "`{}` asks for one name, and its first row names {}",
+                lang::item(op).label,
+                query.entries.len()
+            )));
+        };
+        let row = self.store.normalize(&self.index_unfolded(row, fuel)?);
+        if row.entries.iter().any(|(l, _)| l == label) {
+            fuel.charge_nodes(1)?;
+            return Ok(Some(Type::lang(Lang::RowYes)));
+        }
+        // each unknown part must have the name taken out
+        let masked = |tail: &Type| matches!(tail, Type::Without { gone, .. } if super::elem::gone_excludes(gone, label));
+        if let Some(tail) = row.tails.iter().find(|tail| !masked(tail)) {
+            return Err(stuck(fuel, unmask(tail)));
+        }
+        fuel.charge_nodes(1)?;
+        Ok(Some(Type::lang(Lang::RowNo)))
+    }
 }
 
 #[cfg(test)]
 mod tests;
 
-/// `Symbol.Append`, `Symbol.Uncons` and `Symbol.Cons`: they take symbols
-/// apart and join them by Unicode scalars, which they keep as written,
-/// without normalization. `None` while an argument is unknown.
-fn symbol_function(
-    op: Lang,
-    args: &[&Type],
-    normalize: &mut dyn FnMut(&Type) -> Result<Type, Stop>,
-    blocked: &mut Option<Type>,
-) -> Result<Option<Type>, Stop> {
-    match (op, args) {
-        (Lang::SymbolUncons, [s]) => {
-            let s = expect_symbol(normalize(s)?, blocked)?;
-            let mut chars = s.chars();
-            Ok(Some(match chars.next() {
-                None => Type::lang(Lang::RowNone),
-                Some(c) => Type::app(
-                    Type::lang(Lang::RowSome),
-                    Type::Tuple(vec![
-                        Type::Index(Box::new(Index::Char(c))),
-                        Type::Symbol(chars.as_str().to_owned()),
-                    ]),
-                ),
-            }))
-        }
-        (Lang::SymbolCons, [c, s]) => {
-            let ch = expect_char(normalize(c)?, blocked)?;
-            let s = expect_symbol(normalize(s)?, blocked)?;
-            joined(ch.encode_utf8(&mut [0; 4]), &s, "Symbol.Cons").map(Some)
-        }
-        (Lang::SymbolAppend, [a, b]) => {
-            let a = expect_symbol(normalize(a)?, blocked)?;
-            let b = expect_symbol(normalize(b)?, blocked)?;
-            joined(&a, &b, "Symbol.Append").map(Some)
-        }
-        (Lang::SymbolUpper | Lang::SymbolLower, [s]) => {
-            let s = expect_symbol(normalize(s)?, blocked)?;
-            let cased = if op == Lang::SymbolUpper {
-                symbol_case::upper(&s)
-            } else {
-                symbol_case::lower(&s)
-            };
-            joined(&cased, "", &lang::item(op).label).map(Some)
-        }
-        (Lang::SymbolCodePoint, [c]) => {
-            let ch = expect_char(normalize(c)?, blocked)?;
-            Ok(Some(Type::Index(Box::new(Index::Int(
-                u32::from(ch).into(),
-            )))))
-        }
-        (Lang::SymbolSlice, [start, end, s]) => {
-            let start = expect_int(normalize(start)?, blocked)?;
-            let end = expect_int(normalize(end)?, blocked)?;
-            let s = expect_symbol(normalize(s)?, blocked)?;
-            sliced(&s, start, end).map(|s| Some(Type::Symbol(s)))
-        }
-        (Lang::SymbolSplit, [separator, s]) => {
-            let separator = expect_symbol(normalize(separator)?, blocked)?;
-            let s = expect_symbol(normalize(s)?, blocked)?;
-            split(&separator, &s).map(Some)
-        }
-        _ => Ok(None),
-    }
-}
-
-/// The UTF-16 code units of `s` from `start` up to `end`, as
-/// `String.slice` takes them with positions that are not negative: each
-/// position past the end is the end, and a start at or past the end gives
-/// `""`. A position inside the surrogate pair of a scalar above U+FFFF is
-/// outside the domain, since a symbol holds no lone surrogate.
-fn sliced(s: &str, start: i128, end: i128) -> Result<String, Stop> {
+/// The UTF-16 code units of `s` from `start` up to `end`, charging symbol
+/// bytes and nodes before allocation.
+fn sliced(s: &str, start: i128, end: i128, fuel: &mut Fuel<'_>) -> Result<String, Stop> {
     let units: i128 = s
         .chars()
         .map(|c| i128::try_from(c.len_utf16()).unwrap_or(1))
         .sum();
     let (start, end) = (start.clamp(0, units), end.clamp(0, units));
     if start >= end {
+        fuel.charge_nodes(1)?;
         return Ok(String::new());
     }
-    let mut out = String::new();
     let mut at = 0;
-    for c in s.chars() {
+    let mut byte_start = None;
+    let mut byte_end = s.len();
+    for (byte_idx, c) in s.char_indices() {
         let width = i128::try_from(c.len_utf16()).unwrap_or(1);
         let next = at + width;
         let inside = |p: i128| at < p && p < next;
@@ -389,75 +447,60 @@ fn sliced(s: &str, start: i128, end: i128) -> Result<String, Stop> {
                 if inside(start) { start } else { end }
             )));
         }
-        if start <= at && next <= end {
-            out.push(c);
+        if at == start {
+            byte_start = Some(byte_idx);
+        }
+        if next == end {
+            byte_end = byte_idx + c.len_utf8();
         }
         at = next;
     }
-    Ok(out)
+    let slice = &s[byte_start.unwrap_or(0)..byte_end];
+    fuel.charge_symbol_bytes(slice.len(), slice.len())?;
+    fuel.charge_nodes(1)?;
+    Ok(slice.to_owned())
 }
 
-/// The parts of `s` between the separators, as `String.split`: the empty
-/// separator gives each UTF-16 code unit, so a scalar above U+FFFF is
-/// outside the domain.
-fn split(separator: &str, s: &str) -> Result<Type, Stop> {
-    let parts: Vec<String> = if separator.is_empty() {
+/// The parts of `s` between the separators, charging bytes and nodes before
+/// allocation.
+fn split(separator: &str, s: &str, fuel: &mut Fuel<'_>) -> Result<Type, Stop> {
+    if separator.is_empty() {
         if let Some(c) = s.chars().find(|c| c.len_utf16() > 1) {
             return Err(Stop::Domain(format!(
                 "`Symbol.Split \"\"` cuts the surrogate pair of {c:?}"
             )));
         }
-        s.chars().map(String::from).collect()
-    } else {
-        s.split(separator).map(str::to_owned).collect()
-    };
-    Ok(Type::Index(Box::new(Index::List(
-        parts.into_iter().map(Type::Symbol).collect(),
-    ))))
+        let count = s.chars().count();
+        let max_len = s.chars().map(char::len_utf8).max().unwrap_or(0);
+        fuel.charge_symbol_bytes(max_len, s.len())?;
+        fuel.charge_nodes(u32::try_from(count.saturating_add(1)).unwrap_or(u32::MAX))?;
+        let parts = s.chars().map(|c| Type::Symbol(c.to_string())).collect();
+        return Ok(Type::Index(Box::new(Index::List(parts))));
+    }
+    let mut count: usize = 0;
+    let mut total_bytes: usize = 0;
+    let mut max_len: usize = 0;
+    for part in s.split(separator) {
+        count += 1;
+        total_bytes = total_bytes.saturating_add(part.len());
+        max_len = max_len.max(part.len());
+    }
+    fuel.charge_symbol_bytes(max_len, total_bytes)?;
+    fuel.charge_nodes(u32::try_from(count.saturating_add(1)).unwrap_or(u32::MAX))?;
+    let parts = s
+        .split(separator)
+        .map(|p| Type::Symbol(p.to_owned()))
+        .collect();
+    Ok(Type::Index(Box::new(Index::List(parts))))
 }
 
-/// `a` then `b`, within the size a computed symbol may reach.
-fn joined(a: &str, b: &str, op: &str) -> Result<Type, Stop> {
-    if a.len().saturating_add(b.len()) > MAX_SYMBOL_BYTES {
-        return Err(Stop::Limit(format!(
-            "{op} makes a symbol of more than {MAX_SYMBOL_BYTES} UTF-8 bytes"
-        )));
-    }
-    Ok(Type::Symbol(format!("{a}{b}")))
-}
-
-impl Checker<'_> {
-    /// `Services.HasName` and `Errors.HasName`: whether `row` names the one
-    /// element `query` names, by its declaration. An unknown part of the
-    /// row may hold it unless a mask takes it out, so the answer waits.
-    fn has_name(
-        &self,
-        op: Lang,
-        query: &Type,
-        row: &Type,
-        normalize: &mut dyn FnMut(&Type) -> Result<Type, Stop>,
-        blocked: &mut Option<Type>,
-    ) -> Result<Option<Type>, Stop> {
-        let query = self.store.normalize(&normalize(query)?);
-        if let Some(tail) = query.tails.first() {
-            return Err(stuck(blocked, unmask(tail)));
-        }
-        let [(label, _)] = &query.entries[..] else {
-            return Err(Stop::Domain(format!(
-                "`{}` asks for one name, and its first row names {}",
-                lang::item(op).label,
-                query.entries.len()
-            )));
-        };
-        let row = self.store.normalize(&normalize(row)?);
-        if row.entries.iter().any(|(l, _)| l == label) {
-            return Ok(Some(Type::lang(Lang::RowYes)));
-        }
-        // each unknown part must have the name taken out
-        let masked = |tail: &Type| matches!(tail, Type::Without { gone, .. } if super::elem::gone_excludes(gone, label));
-        if let Some(tail) = row.tails.iter().find(|tail| !masked(tail)) {
-            return Err(stuck(blocked, unmask(tail)));
-        }
-        Ok(Some(Type::lang(Lang::RowNo)))
-    }
+/// `a` then `b`, charging the combined UTF-8 length before allocation.
+fn joined(a: &str, b: &str, fuel: &mut Fuel<'_>) -> Result<Type, Stop> {
+    let total = a.len().saturating_add(b.len());
+    fuel.charge_symbol_bytes(total, total)?;
+    fuel.charge_nodes(1)?;
+    let mut out = String::with_capacity(total);
+    out.push_str(a);
+    out.push_str(b);
+    Ok(Type::Symbol(out))
 }

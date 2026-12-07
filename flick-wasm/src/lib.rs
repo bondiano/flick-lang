@@ -234,7 +234,7 @@ impl Session {
         };
         let budget = EvalBudget {
             steps: max_steps,
-            depth: EvalBudget::INTERACTIVE.depth,
+            ..EvalBudget::INTERACTIVE
         };
         ide.hover_with_options(file, byte_offset(&self.text, at), budget, None)
             .ok()

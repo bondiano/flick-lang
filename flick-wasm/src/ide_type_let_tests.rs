@@ -110,3 +110,64 @@ fn type_let_hover_budget_helper_edit_and_utf16_definition_in_wasm_session() {
         "{pub_after}"
     );
 }
+
+#[test]
+fn eval_type_query_exposes_exact_counters_and_budget_boundaries_in_wasm_session() {
+    let source = r#"module Main exposing (..)
+
+type RepeatSym : Nat -> Symbol -> List Symbol
+type let rec RepeatSym n s =
+  match n with
+  | 0 -> []
+  | Succ m -> Cons s (RepeatSym m s)
+
+type JoinMany : Nat -> Symbol -> Symbol
+type let rec JoinMany n s =
+  match n with
+  | 0 -> ""
+  | Succ m -> Symbol.Append s (JoinMany m s)
+
+type SubNat : Nat -> Nat -> Nat
+type let SubNat a b = a - b
+"#;
+    let mut session = Session::new();
+    assert_eq!(json(&session.update(source)), Value::Array(Vec::new()));
+
+    let full =
+        json(&session.eval_type_query(r#"RepeatSym 4 "x""#, 100_000, 500, 250_000, 1_048_576, 128));
+    assert_eq!(full["status"], "computed", "{full}");
+    assert_eq!(full["value"], r#"["x", "x", "x", "x"]"#);
+    let steps = u32::try_from(full["stats"]["steps"].as_u64().expect("steps")).expect("u32");
+    assert!(steps > 0);
+
+    let under = json(&session.eval_type_query(
+        r#"RepeatSym 4 "x""#,
+        steps - 1,
+        500,
+        250_000,
+        1_048_576,
+        128,
+    ));
+    assert_eq!(under["status"], "exhausted", "{under}");
+    assert_eq!(under["budget_kind"], "steps", "{under}");
+
+    let at_boundary =
+        json(&session.eval_type_query(r#"RepeatSym 4 "x""#, steps, 500, 250_000, 1_048_576, 128));
+    assert_eq!(at_boundary["status"], "computed", "{at_boundary}");
+    assert_eq!(at_boundary["stats"], full["stats"]);
+
+    let sym_under =
+        json(&session.eval_type_query(r#"JoinMany 4 "abcd""#, 100_000, 500, 250_000, 39, 128));
+    assert_eq!(sym_under["status"], "exhausted", "{sym_under}");
+    assert_eq!(sym_under["budget_kind"], "symbol_bytes", "{sym_under}");
+    assert_eq!(sym_under["stats"]["symbol_bytes_allocated"], 24);
+
+    let sym_at =
+        json(&session.eval_type_query(r#"JoinMany 4 "abcd""#, 100_000, 500, 250_000, 40, 128));
+    assert_eq!(sym_at["status"], "computed", "{sym_at}");
+    assert_eq!(sym_at["stats"]["symbol_bytes_allocated"], 40);
+
+    let domain =
+        json(&session.eval_type_query("SubNat 0 1", 100_000, 500, 250_000, 1_048_576, 128));
+    assert_eq!(domain["status"], "domain", "{domain}");
+}
