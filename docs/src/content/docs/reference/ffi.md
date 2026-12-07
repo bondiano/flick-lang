@@ -152,10 +152,11 @@ inside a record, a list or an `Option` arrives curried, as Flick holds it. There
 | scoped event | `Events.listen owner policy supervisor handler` | each call queues an event; one worker, a child of `owner`, runs the handler task by task |
 
 A pure Flick callback that a std combinator receives is passed at its JS
-arity where the release output calls it with all its arguments: `List.map`
-calls `f` as `(a) => b`, `List.fold_left` as `(a, b) => a`. A callback that
-escapes (kept in data, returned, or passed on) keeps the curried form of its
-type.
+arity in release output when the callback argument is a pure-stage lambda of
+the callback's arity (not computing between stages): `List.map` calls `f` as
+`(a) => b`, `List.fold_left` as `(a, b) => a`. A variable, partial
+application, stage-computing lambda, or callback that escapes (kept in data,
+returned, or passed on) keeps the curried form of its type.
 
 `Events.attach listener add remove` registers a listener and, when the
 owner of its region begins to close, ignores later events at once and calls
