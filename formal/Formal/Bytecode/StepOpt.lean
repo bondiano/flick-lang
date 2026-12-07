@@ -142,6 +142,81 @@ def scalarPerformFast (bp : BProgram) (sBase : State) (f : Frame) (rest : List F
       | none => none
   | _ => none
 
+/-- Recognizes a pure `Unit`-argument `OpClass.tail` handler arm (`params = 2`)
+that drops `unit` (`slot 1`), projects an immutable `Int` capture from `self`
+(`slot 0`), and returns that scalar result. -/
+def unitMemoArm (bf : BFunction) : Bool :=
+  bf.params == 2 && decide (bf.code = [.drop 1, .projectOwned 2 0 0, .ret 2])
+
+/-- Fast-path evaluation of `BInstr.performUnitMemo` when the argument is
+`Val.unit` and the active handler arm for `(effect, op)` is a pure `OpClass.tail`
+closure matching `unitMemoArm` with an immutable `Val.int` capture. -/
+def unitMemoPerformFast (bp : BProgram) (sBase : State) (f : Frame) (rest : List Frame)
+    (dst effect op unit : Nat) : Option State :=
+  match f.takeLocal unit with
+  | some (.unit, f1) =>
+      match findHandlerFrame sBase effect op [] (f1 :: rest) with
+      | some (_, _, _, _, iop) =>
+          match iop.cls, iop.fnVal with
+          | .tail, .obj cid =>
+              match sBase.heap.get cid with
+              | some ⟨rc, .closure armCode [.int c0]⟩ =>
+                  if rc == 0 then none
+                  else
+                    match bp.getFunction armCode with
+                    | some armFn =>
+                        if unitMemoArm armFn then
+                          let h' := (sBase.heap.dupVal dropFuelConst (.obj cid)).dropVal
+                            dropFuelConst (.obj cid)
+                          some
+                            { sBase with
+                              mode := .running
+                              heap := h'
+                              currentEvidence := f1.evidence
+                              frames := f1.setLocal dst (.int c0) :: rest }
+                        else none
+                    | none => none
+              | _ => none
+          | _, _ => none
+      | none => none
+  | _ => none
+
+/-- Recognizes a `try` body wrapper (`params = 2`) that drops `unit` (`slot 1`),
+projects its captured argument from `self` (`slot 0`), and tail-calls `calleeCode`. -/
+def tryBodyForwardOk (bf : BFunction) (calleeCode : CodeId) : Bool :=
+  bf.params == 2 &&
+    decide (bf.code = [.drop 1, .projectOwned 2 0 0, .tailCall 3 calleeCode [2], .ret 3])
+
+/-- Fast-path direct callee dispatch under `Dest.catch_` for `BInstr.tryCall`,
+eliding the intermediate `bodyCode` wrapper frame on the call stack. -/
+def tryCallFast (bp : BProgram) (sBase : State) (f : Frame) (rest : List Frame)
+    (dst bodyCode calleeCode : Nat) (prependSelf : Bool)
+    (guardGlobals : List (Nat × Nat)) (args : List Nat)
+    (selCode : Nat) (selCaptures : List Nat) (hitPc : Nat) : Option State :=
+  if !prependSelf && selCaptures.isEmpty
+      && poolGuardsOk bp.globals guardGlobals
+      && guardGlobals.all (fun (g, _) => sBase.getGlobal g != some none) then
+    match args with
+    | [arg] =>
+        match f.takeLocal arg with
+        | some (argVal, f1) =>
+            if !isReuseTokenVal sBase.heap argVal then
+              match bp.getFunction bodyCode, bp.getFunction selCode with
+              | some bodyFn, some _ =>
+                  if tryBodyForwardOk bodyFn calleeCode then
+                    let (h1, bVal) := sBase.heap.alloc (.closure bodyCode [argVal])
+                    let (h2, sVal) := h1.alloc (.closure selCode [])
+                    let h3 := (h2.dupVal dropFuelConst argVal).dropVal dropFuelConst bVal
+                    pushCallFrame bp.shell
+                      { sBase with heap := h3, frames := jump f1 hitPc :: rest }
+                      calleeCode [argVal] (.catch_ sVal dst)
+                  else none
+              | _, _ => none
+            else none
+        | none => none
+    | _ => none
+  else none
+
 /-- Operational step rules for `#981` bytecode preparation instructions. -/
 def stepOpt (bp : BProgram) (s : State) (f : Frame) (rest : List Frame) : BInstr → StepAction
   | .loadPool dst poolId hitPc =>
@@ -234,6 +309,17 @@ def stepOpt (bp : BProgram) (s : State) (f : Frame) (rest : List Frame) : BInstr
       match scalarPerformFast bp sBase f rest dst effect op arg with
       | some sFast => .pure .handler_tail sFast
       | none => stepOp bp.shell s f rest dst (.perform effect op [] [arg])
+  | .tryCall dst bodyCode calleeCode prependSelf guardGlobals args selCode selCaptures hitPc =>
+      let sBase := { s with frames := f :: rest }
+      match tryCallFast bp sBase f rest dst bodyCode calleeCode prependSelf
+          guardGlobals args selCode selCaptures hitPc with
+      | some sFast => .pure .intrinsic_try sFast
+      | none => .pure .intrinsic_try sBase
+  | .performUnitMemo dst effect op unit =>
+      let sBase := { s with frames := f :: rest }
+      match unitMemoPerformFast bp sBase f rest dst effect op unit with
+      | some sFast => .pure .handler_tail sFast
+      | none => stepOp bp.shell s f rest dst (.perform effect op [] [unit])
   | _ => .stuck
 
 end Flick.Bytecode

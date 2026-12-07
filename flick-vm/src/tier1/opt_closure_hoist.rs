@@ -275,7 +275,7 @@ fn emit_const_fallback(
                     fields: f_slots,
                     dicts: d_slots,
                     rep: *rep,
-                    layout: layout.clone(),
+                    layout: layout.clone().map(Box::new),
                 },
                 span,
             ));

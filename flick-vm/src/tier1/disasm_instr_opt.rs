@@ -9,14 +9,14 @@ pub(super) fn format_opt_instr(prepared: &Prepared, instr: &Instr) -> Option<Str
             pool_id,
             hit_pc,
         } => format!("load_pool r{dst}, pool[{pool_id}], -> {hit_pc:04} ; [fused: closed-dict]"),
-        Instr::ClosureSpec {
-            dst,
-            base_code,
-            spec_code,
-            captures,
-            hoisted,
-            ..
-        } => {
+        Instr::ClosureSpec(op) => {
+            let (dst, base_code, spec_code, captures, hoisted) = (
+                &op.dst,
+                &op.base_code,
+                &op.spec_code,
+                &op.captures,
+                &op.hoisted,
+            );
             let caps = captures
                 .iter()
                 .map(|r| format!("r{r}"))
@@ -67,6 +67,31 @@ pub(super) fn format_opt_instr(prepared: &Prepared, instr: &Instr) -> Option<Str
                 |o| format!("{}.{}", o.effect, o.op),
             );
             format!("perform_scalar r{dst}, {op_desc}(r{arg}) ; [fused: scalar-handler]")
+        }
+        Instr::PerformUnitMemo { dst, op_id, unit } => {
+            let op_desc = prepared.operations.get(*op_id).map_or_else(
+                || format!("op#{op_id}"),
+                |o| format!("{}.{}", o.effect, o.op),
+            );
+            format!("perform_unit_memo r{dst}, {op_desc}(r{unit}) ; [fused: unit-memo]")
+        }
+        Instr::TryCall(op) => {
+            let arg_list = op
+                .args
+                .iter()
+                .map(|r| format!("r{r}"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let sel_caps = op
+                .sel_captures
+                .iter()
+                .map(|r| format!("r{r}"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!(
+                "try_call r{}, f{}({arg_list}) (body f{}), sel=f{}[{sel_caps}], -> {:04} ; [fused: try-call]",
+                op.dst, op.callee_code, op.body_code, op.sel_code, op.hit_pc
+            )
         }
         _ => return None,
     };

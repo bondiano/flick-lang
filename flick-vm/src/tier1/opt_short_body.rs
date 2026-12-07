@@ -46,12 +46,8 @@ pub(super) fn compute_recursive_codes(prepared: &Prepared) -> BTreeSet<usize> {
                         adj[u].insert(*code);
                     }
                 }
-                Instr::ClosureSpec {
-                    base_code,
-                    spec_code,
-                    ..
-                } => {
-                    for c in [*base_code, *spec_code] {
+                Instr::ClosureSpec(op) => {
+                    for c in [op.base_code, op.spec_code] {
                         if c < n {
                             adj[u].insert(c);
                         }
@@ -290,7 +286,7 @@ fn is_pure_local_op(instr: &Instr) -> bool {
         Instr::Compute { left, right, .. } => {
             !matches!(left, ValueSource::Cell(_)) && !matches!(right, ValueSource::Cell(_))
         }
-        Instr::ClosureSpec { hit_pc, .. } => *hit_pc == 0,
+        Instr::ClosureSpec(op) => op.hit_pc == 0,
         _ => false,
     }
 }
@@ -425,9 +421,8 @@ fn step_linear_op(instr: &Instr, max_slots: usize, live: &mut BTreeSet<usize>) -
         Instr::Update { object, values, .. } => {
             take(*object, live) && values.iter().all(|&s| take(s, live))
         }
-        Instr::Closure { captures, .. } | Instr::ClosureSpec { captures, .. } => {
-            captures.iter().all(|&s| take(s, live))
-        }
+        Instr::Closure { captures, .. } => captures.iter().all(|&s| take(s, live)),
+        Instr::ClosureSpec(op) => op.captures.iter().all(|&s| take(s, live)),
         Instr::Dictionary { entries, .. } => entries.iter().all(|&(_, s, _)| take(s, live)),
         Instr::Call { args, .. } | Instr::TailCall { args, .. } => {
             args.iter().all(|&s| take(s, live))

@@ -51,6 +51,8 @@ fn image() -> Prepared {
         spec_origins: BTreeMap::new(),
         spec_recipes: BTreeMap::new(),
         scalar_arms: BTreeMap::new(),
+        scalar_try_callees: BTreeMap::new(),
+        pure_unit_arms: BTreeMap::new(),
     }
 }
 

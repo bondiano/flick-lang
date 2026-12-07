@@ -117,7 +117,7 @@ pub(super) fn instr(ids: &mut LeanIds, image: &Prepared, instr: &Instr) -> Strin
             list(fields),
             list(dicts),
             value_rep(*rep),
-            ids.layout(layout.as_ref())
+            ids.layout(layout.as_deref())
         ),
         Instr::DropReuse { dst, object } => format!(".dropReuse {dst} {object}"),
         Instr::Reuse {
@@ -132,7 +132,7 @@ pub(super) fn instr(ids: &mut LeanIds, image: &Prepared, instr: &Instr) -> Strin
             tag(ids, *index),
             list(fields),
             list(dicts),
-            ids.layout(layout.as_ref())
+            ids.layout(layout.as_deref())
         ),
         Instr::ReuseRecord {
             dst,
@@ -142,7 +142,7 @@ pub(super) fn instr(ids: &mut LeanIds, image: &Prepared, instr: &Instr) -> Strin
         Instr::BoxAggregate { dst, value, layout } => {
             format!(
                 ".boxAggregate {dst} {value} {}",
-                ids.layout(layout.as_ref())
+                ids.layout(layout.as_deref())
             )
         }
         Instr::UnboxBorrow { dst, object } => format!(".unboxBorrow {dst} {object}"),
@@ -460,12 +460,14 @@ pub(super) fn instr(ids: &mut LeanIds, image: &Prepared, instr: &Instr) -> Strin
             source(ids, *right)
         ),
         Instr::LoadPool { .. }
-        | Instr::ClosureSpec { .. }
+        | Instr::ClosureSpec(_)
         | Instr::Move { .. }
         | Instr::Jump { .. }
         | Instr::GuardInlined { .. }
         | Instr::UnpackOwned { .. }
-        | Instr::PerformScalar { .. } => {
+        | Instr::PerformScalar { .. }
+        | Instr::TryCall(_)
+        | Instr::PerformUnitMemo { .. } => {
             unreachable!("handled by lean_cert_instr_opt")
         }
     }

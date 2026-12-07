@@ -64,7 +64,7 @@ mod machine_record_fields;
 mod machine_recovery;
 mod machine_resources;
 mod machine_sandbox;
-mod machine_scalar_handlers;
+pub(crate) mod machine_scalar_handlers;
 mod machine_scheduler;
 mod machine_scope_close;
 mod machine_scopes;
@@ -73,6 +73,7 @@ mod machine_step_control;
 mod machine_tier2;
 #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
 mod machine_tier2_region;
+mod machine_try_fuse;
 mod machine_unwind;
 mod machine_unwind_ends;
 pub(crate) mod opcode;
@@ -92,6 +93,8 @@ mod opt_short_apply;
 mod opt_short_body;
 mod opt_slots;
 mod opt_tail_fwd;
+mod opt_try_fuse;
+mod opt_unit_memo;
 mod prepare;
 mod prepare_fuse;
 mod prepare_ops;
@@ -127,6 +130,7 @@ pub use machine_sandbox::{
     execute_sandboxed_program_outcome,
 };
 pub use opcode::{PrepareError, PrepareOpts, Prepared, PreparedStats};
+pub(crate) use opt_closure_spec::MAX_SPEC_FUNCTIONS;
 pub use prepare::{prepare, prepare_rooted, prepare_with_opts};
 pub use profile::{DEFAULT_SAMPLE_INTERVAL, ProfileData, ProfileFrame, Tier1Metrics};
 pub use test_runner::{

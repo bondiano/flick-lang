@@ -16,8 +16,8 @@ use super::opcode::{Instr, ValueSource};
 impl Machine<'_, '_> {
     #[allow(clippy::too_many_lines)]
     pub(super) fn step_instr(&mut self, instr: &Instr) -> Result<(), Error> {
-        if let Some(res) = self.step_data_instr(instr) {
-            return res;
+        if self.step_data_instr(instr)? {
+            return Ok(());
         }
         match instr {
             Instr::Literal { dst, value } => {

@@ -16,22 +16,36 @@ def optimizeScalarInstr : BInstr → BInstr
 def optimizeScalarFn (bf : BFunction) : BFunction :=
   { bf with code := bf.code.map optimizeScalarInstr }
 
+/-- True when `instr` does not already use Commit-6 instructions. -/
+def isPreScalar : BInstr → Bool
+  | .tryCall .. | .performUnitMemo .. => false
+  | _ => true
+
+def canOptimizeScalar (bp : BProgram) : Bool :=
+  bp.functions.all (fun p => p.2.code.all isPreScalar)
+
 /-- Rewrites unary dictionary-free `perform` instructions across `bp` to
 `performScalar`, which evaluates straight-line scalar integer `OpClass.tail`
 handler arms with folded `Int` captures in registers and falls back to
 `perform` on any guard miss. -/
 def optimizeScalarHandlers (bp : BProgram) : BProgram :=
-  { bp with functions := bp.functions.map fun (c, bf) => (c, optimizeScalarFn bf) }
+  if canOptimizeScalar bp then
+    { bp with functions := bp.functions.map fun (c, bf) => (c, optimizeScalarFn bf) }
+  else bp
 
 @[simp]
 theorem shell_optimizeScalarHandlers (bp : BProgram) :
     (optimizeScalarHandlers bp).shell = bp.shell := by
-  simp [BProgram.shell, optimizeScalarHandlers, optimizeScalarFn, List.map_map]
+  unfold optimizeScalarHandlers
+  split
+  · simp [BProgram.shell, optimizeScalarFn, List.map_map]
+  · rfl
 
-theorem getFunction_optimizeScalarHandlers (bp : BProgram) (code : CodeId) :
+theorem getFunction_optimizeScalarHandlers {bp : BProgram}
+    (hcan : canOptimizeScalar bp = true) (code : CodeId) :
     (optimizeScalarHandlers bp).getFunction code =
       (bp.getFunction code).map optimizeScalarFn := by
-  unfold BProgram.getFunction optimizeScalarHandlers
+  simp only [optimizeScalarHandlers, hcan, ↓reduceIte, BProgram.getFunction]
   induction bp.functions with
   | nil => rfl
   | cons hd tl ih =>
@@ -41,14 +55,29 @@ theorem getFunction_optimizeScalarHandlers (bp : BProgram) (code : CodeId) :
       · exact ih
       · rfl
 
-theorem instrAt_optimizeScalarHandlers (bp : BProgram) (code : CodeId) (pc : Nat) :
+theorem instrAt_optimizeScalarHandlers {bp : BProgram}
+    (hcan : canOptimizeScalar bp = true) (code : CodeId) (pc : Nat) :
     (optimizeScalarHandlers bp).instrAt code pc =
       (bp.instrAt code pc).map optimizeScalarInstr := by
   unfold BProgram.instrAt
-  rw [getFunction_optimizeScalarHandlers]
+  rw [getFunction_optimizeScalarHandlers hcan]
   cases bp.getFunction code with
   | none => rfl
   | some bf => simp [optimizeScalarFn]
+
+theorem instr_isPreScalar {bp : BProgram} (hcan : canOptimizeScalar bp = true)
+    {code : CodeId} {pc : Nat} {i : BInstr} (hins : bp.instrAt code pc = some i) :
+    isPreScalar i = true := by
+  unfold canOptimizeScalar at hcan
+  unfold BProgram.instrAt BProgram.getFunction at hins
+  cases hfnd : bp.functions.find? (fun p => p.1 == code) with
+  | none => rw [hfnd] at hins; simp at hins
+  | some p =>
+      rw [hfnd] at hins
+      simp only [Option.map_some, Option.bind_some] at hins
+      have hp_mem : p ∈ bp.functions := List.mem_of_find?_eq_some hfnd
+      have hcode_all := (List.all_eq_true.mp hcan) p hp_mem
+      exact (List.all_eq_true.mp hcode_all) i (List.mem_of_getElem? hins)
 
 theorem scalarArmNum_spec {bf : BFunction} {num : Nat}
     (h : scalarArmNum bf = some num) :
@@ -125,7 +154,8 @@ theorem scalarArmNum_optimizeScalarFn (bf : BFunction) :
       · rfl
   · rfl
 
-theorem scalarPerformFast_optimizeScalarHandlers (bp : BProgram) (sBase : State)
+theorem scalarPerformFast_optimizeScalarHandlers {bp : BProgram}
+    (hcan : canOptimizeScalar bp = true) (sBase : State)
     (f : Frame) (rest : List Frame) (dst effect op arg : Nat) :
     scalarPerformFast (optimizeScalarHandlers bp) sBase f rest dst effect op arg =
       scalarPerformFast bp sBase f rest dst effect op arg := by
@@ -159,7 +189,7 @@ theorem scalarPerformFast_optimizeScalarHandlers (bp : BProgram) (sBase : State)
                   dsimp only
                   split
                   · rfl
-                  · rw [getFunction_optimizeScalarHandlers]
+                  · rw [getFunction_optimizeScalarHandlers hcan]
                     cases bp.getFunction armCode with
                     | none => rfl
                     | some armFn =>

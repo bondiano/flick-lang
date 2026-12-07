@@ -14,6 +14,7 @@ set_option maxHeartbeats 600000 in
 1 pure `.performScalar` step in `optimizeScalarHandlers bp`, reaching the
 identical state `sFast`. -/
 theorem performScalar_hit_macro {bp : BProgram}
+    (hcan : canOptimizeScalar bp = true)
     {s sFast : State} {fr : Frame} {rest : List Frame}
     {code : CodeId} {pc dst effect op arg : Nat}
     (hnt : ¬ s.isTerminal)
@@ -29,7 +30,7 @@ theorem performScalar_hit_macro {bp : BProgram}
   let fAdv : Frame := { fr with pc := some (code, pc + 1) }
   let sBase : State := { s with frames := fAdv :: rest }
   have hins' : bp'.instrAt code pc = some (.performScalar dst effect op arg) := by
-    rw [instrAt_optimizeScalarHandlers, hins]; rfl
+    rw [instrAt_optimizeScalarHandlers hcan, hins]; rfl
   obtain ⟨w⟩ := scalarPerformFast_spec hfast
   obtain ⟨hp2, harm_code⟩ := scalarArmNum_spec w.hnum
 
@@ -40,7 +41,7 @@ theorem performScalar_hit_macro {bp : BProgram}
   have hs'1 : stepByteNoFuel bp' s = .pure .handler_tail sFast := by
     unfold stepByteNoFuel stepNoFuel
     simp only [hm, stepCode, hfr, hpc, hins', stepInstr, stepFused, stepOpt]
-    rw [hsB_eq, scalarPerformFast_optimizeScalarHandlers, hfast]
+    rw [hsB_eq, scalarPerformFast_optimizeScalarHandlers hcan, hfast]
 
   -- 5 base steps in `bp`
   have hshell_arm : bp.shell.getFunction w.armCode =

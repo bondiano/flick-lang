@@ -208,6 +208,10 @@ impl Machine<'_, '_> {
                 let span = self.image.span(code, pc);
                 return self.exec_perform_scalar(*dst, *op_id, *arg, span);
             }
+            Instr::PerformUnitMemo { dst, op_id, unit } => {
+                let span = self.image.span(code, pc);
+                return self.exec_perform_unit_memo(*dst, *op_id, *unit, span);
+            }
             _ => {}
         }
         self.step_instr(instr)

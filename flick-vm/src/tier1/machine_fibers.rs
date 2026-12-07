@@ -336,6 +336,7 @@ impl Machine<'_, '_> {
                 },
             };
             let scalar_arm = self.fold_installed_scalar_arm(OpClass::Tail, dicts, arity, &function);
+            let unit_memo = self.init_installed_unit_memo(OpClass::Tail, dicts, arity, &function);
             owned.push(InstalledOperation {
                 op_id,
                 class: OpClass::Tail,
@@ -343,6 +344,7 @@ impl Machine<'_, '_> {
                 arity,
                 function,
                 scalar_arm,
+                unit_memo,
             });
         }
         Ok(owned)

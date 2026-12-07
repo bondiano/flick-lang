@@ -1,176 +1,22 @@
-//! Verification of `#981` pool tables and optimization instructions.
+//! Verification of `#981` optimization instructions.
 
 use std::collections::BTreeSet;
 
 use super::verify_bytecode::BytecodeVerifyError;
 use super::verify_bytecode_instr::check_slot;
-use crate::tier1::opcode::{CompiledFunction, Instr, PoolNodeKind, PoolVal, Prepared};
+use crate::tier1::opcode::{ClosureSpecOp, CompiledFunction, Instr, Prepared, TryCallOp};
 
-pub(super) fn verify_opt_tables(prepared: &Prepared) -> Result<(), BytecodeVerifyError> {
-    if prepared.dictionary_label_ids.len() != prepared.dictionary_fields.len() {
-        return Err(BytecodeVerifyError::module(format!(
-            "dictionary_label_ids length ({}) does not match dictionary_fields length ({})",
-            prepared.dictionary_label_ids.len(),
-            prepared.dictionary_fields.len()
-        )));
-    }
-    for (idx, (name, id)) in prepared
-        .dictionary_fields
-        .iter()
-        .zip(&prepared.dictionary_label_ids)
-        .enumerate()
-    {
-        if id != name {
-            return Err(BytecodeVerifyError::module(format!(
-                "dictionary_label_ids[{idx}] does not match dictionary_fields[{idx}] (`{name}`)"
-            )));
-        }
-    }
-
-    let fn_count = prepared.functions.len();
-    for (&spec_code, &origin_code) in &prepared.spec_origins {
-        if spec_code >= fn_count || origin_code >= fn_count {
-            return Err(BytecodeVerifyError::module(format!(
-                "spec_origins[{spec_code}] = {origin_code} out of bounds (functions: {fn_count})"
-            )));
-        }
-    }
-    for (&arm_code, tpl) in &prepared.scalar_arms {
-        if arm_code >= fn_count {
-            return Err(BytecodeVerifyError::module(format!(
-                "scalar_arms[{arm_code}] out of bounds (functions: {fn_count})"
-            )));
-        }
-        for &(g_idx, init_code) in &tpl.guard_globals {
-            if g_idx >= prepared.globals.len() || init_code >= fn_count {
-                return Err(BytecodeVerifyError::module(format!(
-                    "scalar_arms[{arm_code}] guard ({g_idx}, {init_code}) out of bounds"
-                )));
-            }
-        }
-    }
-    for (pool_id, entry) in prepared.dict_pool.iter().enumerate() {
-        for &(g_idx, init_code) in &entry.guard_globals {
-            if g_idx >= prepared.globals.len() {
-                return Err(BytecodeVerifyError::module(format!(
-                    "dict_pool[{pool_id}] guard global {g_idx} out of bounds"
-                )));
-            }
-            if init_code >= fn_count {
-                return Err(BytecodeVerifyError::module(format!(
-                    "dict_pool[{pool_id}] guard init fn#{init_code} out of bounds"
-                )));
-            }
-        }
-        verify_pool_kind(prepared, pool_id, &entry.kind)?;
-    }
-    Ok(())
-}
-
-fn verify_pool_val(
-    prepared: &Prepared,
-    pool_id: usize,
-    val: &PoolVal,
-) -> Result<(), BytecodeVerifyError> {
-    match val {
-        PoolVal::Immediate(_) | PoolVal::String(_) => Ok(()),
-        PoolVal::StaticClosure(code) => {
-            let Some(func) = prepared.functions.get(*code) else {
-                return Err(BytecodeVerifyError::module(format!(
-                    "dict_pool[{pool_id}] static closure fn#{code} out of bounds"
-                )));
-            };
-            if func.params.len() != 2 {
-                return Err(BytecodeVerifyError::module(format!(
-                    "dict_pool[{pool_id}] static closure fn#{code} expects {} params, must be 2",
-                    func.params.len()
-                )));
-            }
-            Ok(())
-        }
-        PoolVal::Node(child_id) => {
-            if *child_id >= pool_id {
-                return Err(BytecodeVerifyError::module(format!(
-                    "dict_pool[{pool_id}] references non-preceding pool node {child_id}"
-                )));
-            }
-            Ok(())
-        }
-    }
-}
-
-fn verify_pool_kind(
-    prepared: &Prepared,
-    pool_id: usize,
-    kind: &PoolNodeKind,
-) -> Result<(), BytecodeVerifyError> {
-    match kind {
-        PoolNodeKind::Closure { code, captures } => {
-            let Some(func) = prepared.functions.get(*code) else {
-                return Err(BytecodeVerifyError::module(format!(
-                    "dict_pool[{pool_id}] closure fn#{code} out of bounds"
-                )));
-            };
-            if func.params.len() != 2 {
-                return Err(BytecodeVerifyError::module(format!(
-                    "dict_pool[{pool_id}] closure fn#{code} arity mismatch"
-                )));
-            }
-            for cap in captures {
-                verify_pool_val(prepared, pool_id, cap)?;
-            }
-        }
-        PoolNodeKind::Dictionary { entries } => {
-            let mut seen = BTreeSet::new();
-            for (field_id, _, val) in entries {
-                if *field_id >= prepared.dictionary_fields.len() {
-                    return Err(BytecodeVerifyError::module(format!(
-                        "dict_pool[{pool_id}] dictionary field {field_id} out of bounds"
-                    )));
-                }
-                if !seen.insert(*field_id) {
-                    return Err(BytecodeVerifyError::module(format!(
-                        "dict_pool[{pool_id}] duplicate dictionary field {field_id}"
-                    )));
-                }
-                verify_pool_val(prepared, pool_id, val)?;
-            }
-        }
-        PoolNodeKind::Tagged {
-            tag, fields, dicts, ..
-        } => {
-            if *tag >= prepared.tags.len() {
-                return Err(BytecodeVerifyError::module(format!(
-                    "dict_pool[{pool_id}] tag {tag} out of bounds"
-                )));
-            }
-            for val in fields.iter().chain(dicts.iter()) {
-                verify_pool_val(prepared, pool_id, val)?;
-            }
-        }
-        PoolNodeKind::Record { fields } => {
-            let mut seen = BTreeSet::new();
-            for (name, val) in fields {
-                if !seen.insert(name.as_str()) {
-                    return Err(BytecodeVerifyError::module(format!(
-                        "dict_pool[{pool_id}] duplicate record field `{name}`"
-                    )));
-                }
-                verify_pool_val(prepared, pool_id, val)?;
-            }
-        }
-    }
-    Ok(())
-}
-
-#[allow(clippy::too_many_lines)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "single flat dispatch over all #981 optimization instructions"
+)]
 pub(super) fn try_verify_opt_instr(
     prepared: &Prepared,
     func_idx: usize,
     func: &CompiledFunction,
     pc: usize,
     instr: &Instr,
-) -> Option<Result<(), BytecodeVerifyError>> {
+) -> Result<bool, BytecodeVerifyError> {
     let slots = func.slots;
     let len = func.instructions.len();
     match instr {
@@ -178,7 +24,7 @@ pub(super) fn try_verify_opt_instr(
             dst,
             pool_id,
             hit_pc,
-        } => Some((|| {
+        } => {
             check_slot(func_idx, pc, slots, *dst, "dst")?;
             if *pool_id >= prepared.dict_pool.len() {
                 return Err(BytecodeVerifyError::at(
@@ -197,18 +43,19 @@ pub(super) fn try_verify_opt_instr(
                     format!("load_pool hit_pc {hit_pc} must be in {}..{len}", pc + 1),
                 ));
             }
-            Ok(())
-        })()),
-        Instr::ClosureSpec {
-            dst,
-            base_code,
-            spec_code,
-            captures,
-            guard_globals,
-            kept_captures,
-            hoisted,
-            hit_pc,
-        } => Some((|| {
+            Ok(true)
+        }
+        Instr::ClosureSpec(op) => {
+            let ClosureSpecOp {
+                dst,
+                base_code,
+                spec_code,
+                captures,
+                guard_globals,
+                kept_captures,
+                hoisted,
+                hit_pc,
+            } = op.as_ref();
             check_slot(func_idx, pc, slots, *dst, "dst")?;
             if *hit_pc != 0 && (*hit_pc <= pc || *hit_pc >= len) {
                 return Err(BytecodeVerifyError::at(
@@ -277,14 +124,14 @@ pub(super) fn try_verify_opt_instr(
                     ));
                 }
             }
-            Ok(())
-        })()),
-        Instr::Move { dst, src } => Some((|| {
+            Ok(true)
+        }
+        Instr::Move { dst, src } => {
             check_slot(func_idx, pc, slots, *dst, "move dst")?;
             check_slot(func_idx, pc, slots, *src, "move src")?;
-            Ok(())
-        })()),
-        Instr::Jump { target } => Some((|| {
+            Ok(true)
+        }
+        Instr::Jump { target } => {
             if *target >= len {
                 return Err(BytecodeVerifyError::at(
                     func_idx,
@@ -292,9 +139,9 @@ pub(super) fn try_verify_opt_instr(
                     format!("jump target {target} out of bounds (len {len})"),
                 ));
             }
-            Ok(())
-        })()),
-        Instr::GuardInlined { callee, miss_pc } => Some((|| {
+            Ok(true)
+        }
+        Instr::GuardInlined { callee, miss_pc } => {
             if *miss_pc <= pc || *miss_pc >= len {
                 return Err(BytecodeVerifyError::at(
                     func_idx,
@@ -325,14 +172,14 @@ pub(super) fn try_verify_opt_instr(
                     ));
                 }
             }
-            Ok(())
-        })()),
+            Ok(true)
+        }
         Instr::UnpackOwned {
             object,
             reuse_dst,
             dsts,
             hit_pc,
-        } => Some((|| {
+        } => {
             check_slot(func_idx, pc, slots, *object, "unpack_owned object")?;
             if *hit_pc <= pc || *hit_pc >= len {
                 return Err(BytecodeVerifyError::at(
@@ -357,9 +204,14 @@ pub(super) fn try_verify_opt_instr(
                     ));
                 }
             }
-            Ok(())
-        })()),
-        Instr::PerformScalar { dst, op_id, arg } => Some((|| {
+            Ok(true)
+        }
+        Instr::PerformScalar { dst, op_id, arg }
+        | Instr::PerformUnitMemo {
+            dst,
+            op_id,
+            unit: arg,
+        } => {
             check_slot(func_idx, pc, slots, *dst, "perform_scalar dst")?;
             check_slot(func_idx, pc, slots, *arg, "perform_scalar arg")?;
             if *op_id >= prepared.operations.len() {
@@ -372,8 +224,93 @@ pub(super) fn try_verify_opt_instr(
                     ),
                 ));
             }
-            Ok(())
-        })()),
-        _ => None,
+            Ok(true)
+        }
+        Instr::TryCall(op) => {
+            let TryCallOp {
+                dst,
+                body_code,
+                callee_code,
+                callee_captures,
+                guard_globals,
+                args,
+                sel_code,
+                sel_captures,
+                hit_pc,
+            } = op.as_ref();
+            check_slot(func_idx, pc, slots, *dst, "try_call dst")?;
+            let fn_count = prepared.functions.len();
+            if *body_code >= fn_count || *callee_code >= fn_count || *sel_code >= fn_count {
+                return Err(BytecodeVerifyError::at(
+                    func_idx,
+                    pc,
+                    format!(
+                        "try_call function index out of bounds ({body_code}, {callee_code}, {sel_code} vs {fn_count})"
+                    ),
+                ));
+            }
+            if prepared.functions[*body_code].params.len() != 2
+                || prepared.functions[*sel_code].params.len() != 2
+            {
+                return Err(BytecodeVerifyError::at(
+                    func_idx,
+                    pc,
+                    "try_call body_code and sel_code must each take 2 params".to_owned(),
+                ));
+            }
+            let expected_callee_params = match *callee_captures {
+                None => args.len(),
+                Some(k) if k <= args.len() => 1 + (args.len() - k),
+                Some(k) => {
+                    return Err(BytecodeVerifyError::at(
+                        func_idx,
+                        pc,
+                        format!(
+                            "try_call callee_captures {k} exceeds args len {}",
+                            args.len()
+                        ),
+                    ));
+                }
+            };
+            if prepared.functions[*callee_code].params.len() != expected_callee_params {
+                return Err(BytecodeVerifyError::at(
+                    func_idx,
+                    pc,
+                    format!(
+                        "try_call callee fn#{callee_code} expects {} params, got {expected_callee_params}",
+                        prepared.functions[*callee_code].params.len()
+                    ),
+                ));
+            }
+            if *hit_pc <= pc || *hit_pc >= len {
+                return Err(BytecodeVerifyError::at(
+                    func_idx,
+                    pc,
+                    format!("try_call hit_pc {hit_pc} must be in {}..{len}", pc + 1),
+                ));
+            }
+            for &(g_idx, init_code) in guard_globals {
+                if g_idx >= prepared.globals.len() || init_code >= fn_count {
+                    return Err(BytecodeVerifyError::at(
+                        func_idx,
+                        pc,
+                        format!("try_call guard ({g_idx}, {init_code}) out of bounds"),
+                    ));
+                }
+            }
+            let mut seen_operands = BTreeSet::new();
+            for &s in args.iter().chain(sel_captures.iter()) {
+                check_slot(func_idx, pc, slots, s, "try_call operand")?;
+                if !seen_operands.insert(s) {
+                    return Err(BytecodeVerifyError::at(
+                        func_idx,
+                        pc,
+                        format!("try_call duplicate or overlapping operand slot {s}"),
+                    ));
+                }
+            }
+            Ok(true)
+        }
+        _ => Ok(false),
     }
 }

@@ -23,7 +23,7 @@ use flick_core::ir::memory::{self, Block, CodeId, Exit, Function, Instruction, N
 use super::verify_bytecode::verify_bytecode;
 pub use super::verify_cbor::{MAX_CBOR_DEPTH, verify_cbor_budget};
 use crate::image::{ImageError, VmImage};
-use crate::tier1;
+use crate::tier1::{self, MAX_SPEC_FUNCTIONS};
 
 /// Maximum permitted raw `.fvm` container size (64 MiB).
 pub const MAX_IMAGE_BYTES: usize = 64 * 1024 * 1024;
@@ -415,7 +415,12 @@ fn verify_prepared_metadata(image: &VmImage) -> Result<(), ImageError> {
             .to_string(),
         ));
     }
-    if meta.functions == 0 || meta.functions > image.program.functions.len() {
+    let max_prepared_functions = image
+        .program
+        .functions
+        .len()
+        .saturating_add(MAX_SPEC_FUNCTIONS);
+    if meta.functions == 0 || meta.functions > max_prepared_functions {
         return Err(ImageError::Corrupt(
             ImageVerifyError::new(
                 "prepared",

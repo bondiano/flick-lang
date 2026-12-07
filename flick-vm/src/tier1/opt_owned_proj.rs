@@ -399,7 +399,7 @@ pub(super) const fn is_safe_intervening(instr: &Instr) -> bool {
         Instr::Compute { left, right, .. } => {
             !matches!(left, ValueSource::Cell(_)) && !matches!(right, ValueSource::Cell(_))
         }
-        Instr::ClosureSpec { hit_pc, .. } => *hit_pc == 0,
+        Instr::ClosureSpec(op) => op.hit_pc == 0,
         _ => false,
     }
 }
@@ -417,7 +417,7 @@ fn jumps_into_range(instr: &Instr, lo: usize, hi: usize) -> bool {
             then_pc, else_pc, ..
         } => in_r(*then_pc) || in_r(*else_pc),
         Instr::LoadPool { hit_pc, .. } | Instr::UnpackOwned { hit_pc, .. } => in_r(*hit_pc),
-        Instr::ClosureSpec { hit_pc, .. } => *hit_pc != 0 && in_r(*hit_pc),
+        Instr::ClosureSpec(op) => op.hit_pc != 0 && in_r(op.hit_pc),
         Instr::Jump { target }
         | Instr::GuardInlined {
             miss_pc: target, ..

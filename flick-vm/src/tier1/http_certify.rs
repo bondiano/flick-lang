@@ -45,21 +45,24 @@ pub(super) fn certify(
                 Instr::LoadPool { pool_id, .. } => {
                     push_pool_codes(image, *pool_id, &mut pending);
                 }
-                Instr::ClosureSpec {
-                    base_code,
-                    spec_code,
-                    guard_globals,
-                    ..
-                } => {
-                    pending.push(*base_code);
-                    pending.push(*spec_code);
-                    for &(g_idx, _) in guard_globals {
+                Instr::ClosureSpec(op) => {
+                    pending.push(op.base_code);
+                    pending.push(op.spec_code);
+                    for &(g_idx, _) in &op.guard_globals {
                         pending.push(image.globals[g_idx]);
                     }
                 }
                 Instr::GuardInlined { callee, .. } => {
                     if let Some((_, expected_code)) = callee {
                         pending.push(*expected_code);
+                    }
+                }
+                Instr::TryCall(op) => {
+                    pending.push(op.body_code);
+                    pending.push(op.callee_code);
+                    pending.push(op.sel_code);
+                    for &(g_idx, _) in &op.guard_globals {
+                        pending.push(image.globals[g_idx]);
                     }
                 }
                 other => worker_safe(image, other)?,
@@ -115,12 +118,14 @@ fn worker_safe(image: &Prepared, instruction: &Instr) -> Result<(), &'static str
         return Ok(());
     }
     match instruction {
-        Instr::Perform { op_id, .. } | Instr::PerformScalar { op_id, .. }
+        Instr::Perform { op_id, .. }
+        | Instr::PerformScalar { op_id, .. }
+        | Instr::PerformUnitMemo { op_id, .. }
             if image.operations[*op_id].effect == ROUTE_SERVICE =>
         {
             Ok(())
         }
-        Instr::Perform { .. } | Instr::PerformScalar { .. } => {
+        Instr::Perform { .. } | Instr::PerformScalar { .. } | Instr::PerformUnitMemo { .. } => {
             Err("an effect operation of the owner's context")
         }
         Instr::HostService { .. } => Err("a host service"),

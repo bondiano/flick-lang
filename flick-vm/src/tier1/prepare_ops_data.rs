@@ -30,7 +30,7 @@ impl Lowering<'_> {
             fields: tokens.take_all(fields),
             dicts: Vec::new(),
             rep,
-            layout: layout.cloned(),
+            layout: layout.cloned().map(Box::new),
         }
     }
 
@@ -51,7 +51,7 @@ impl Lowering<'_> {
             fields: tokens.take_all(fields),
             dicts: tokens.take_all(dicts),
             rep,
-            layout: layout.cloned(),
+            layout: layout.cloned().map(Box::new),
         }
     }
 
@@ -172,7 +172,7 @@ impl Lowering<'_> {
             tag: self.tags.intern(tag.to_owned()),
             fields: tokens.take_all(fields),
             dicts: Vec::new(),
-            layout: layout.cloned(),
+            layout: layout.cloned().map(Box::new),
         })
     }
 
@@ -199,7 +199,7 @@ impl Lowering<'_> {
             tag: self.tags.intern(tag.to_owned()),
             fields: tokens.take_all(fields),
             dicts: tokens.take_all(dicts),
-            layout: layout.cloned(),
+            layout: layout.cloned().map(Box::new),
         })
     }
 
@@ -225,7 +225,7 @@ impl Lowering<'_> {
         Instr::BoxAggregate {
             dst,
             value: tokens.take(value),
-            layout: layout.cloned(),
+            layout: layout.cloned().map(Box::new),
         }
     }
 

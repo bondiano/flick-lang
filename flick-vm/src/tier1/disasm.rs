@@ -163,13 +163,8 @@ pub(super) fn collect_phrase_codes(
             continue;
         };
         for instr in &func.instructions {
-            if let Instr::ClosureSpec {
-                base_code,
-                spec_code,
-                ..
-            } = instr
-            {
-                for &target in &[base_code, spec_code] {
+            if let Instr::ClosureSpec(op) = instr {
+                for &target in &[&op.base_code, &op.spec_code] {
                     if !other_global_codes.contains(target) && phrase_codes.insert(*target) {
                         queue.push_back(*target);
                     }
@@ -201,10 +196,8 @@ pub(super) fn collect_phrase_codes(
 
 pub(super) const fn direct_code_ref(instr: &Instr) -> Option<usize> {
     match instr {
+        Instr::ClosureSpec(op) => Some(op.spec_code),
         Instr::Closure { code, .. }
-        | Instr::ClosureSpec {
-            spec_code: code, ..
-        }
         | Instr::Call { code, .. }
         | Instr::TailCall { code, .. }
         | Instr::Loop { code, .. }
@@ -240,9 +233,11 @@ const fn vm_only_reason(instr: &Instr) -> Option<&'static str> {
         Instr::Handle { .. }
         | Instr::Perform { .. }
         | Instr::PerformScalar { .. }
+        | Instr::PerformUnitMemo { .. }
         | Instr::EffectExit { .. }
         | Instr::EffectCatchDefect { .. }
-        | Instr::Try { .. } => Some("effects"),
+        | Instr::Try { .. }
+        | Instr::TryCall(_) => Some("effects"),
         Instr::Task { .. } | Instr::Await { .. } | Instr::AsyncOp { .. } => Some("async"),
         Instr::HostIntrinsic { .. } | Instr::HostService { .. } | Instr::Cli { .. } => Some("host"),
         #[cfg(not(target_arch = "wasm32"))]

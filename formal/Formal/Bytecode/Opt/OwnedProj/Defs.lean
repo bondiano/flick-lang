@@ -54,7 +54,8 @@ def optimizeOwnedProjFn (bf : BFunction) : BFunction :=
 
 /-- True when `instr` does not already use Commit-4+ instructions. -/
 def isPreOwnedProj : BInstr → Bool
-  | .unpackOwned .. | .performScalar .. => false
+  | .unpackOwned .. | .performScalar ..
+  | .tryCall .. | .performUnitMemo .. => false
   | _ => true
 
 /-- Eligible image for `optimizeOwnedProj`: unique function IDs and no prior `.unpackOwned`. -/

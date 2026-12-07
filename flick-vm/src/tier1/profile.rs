@@ -179,10 +179,8 @@ fn first_span(prepared: &Prepared, code: usize) -> Option<MemorySpan> {
 
 const fn direct_code_ref(instr: &Instr) -> Option<usize> {
     match instr {
+        Instr::ClosureSpec(op) => Some(op.base_code),
         Instr::Closure { code, .. }
-        | Instr::ClosureSpec {
-            base_code: code, ..
-        }
         | Instr::Call { code, .. }
         | Instr::TailCall { code, .. }
         | Instr::Loop { code, .. }

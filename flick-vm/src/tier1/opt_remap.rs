@@ -1,6 +1,6 @@
 //! Register-slot and relative-PC remapping for spliced bytecode templates (`#981`).
 
-use super::opcode::{Instr, ValueSource};
+use super::opcode::{ClosureSpecOp, Instr, TryCallOp, ValueSource};
 
 #[allow(clippy::too_many_lines)]
 pub(super) fn remap_tpl_instr(instr: &Instr, m: &[usize], pc_offset: usize) -> Instr {
@@ -221,25 +221,16 @@ pub(super) fn remap_tpl_instr(instr: &Instr, m: &[usize], pc_offset: usize) -> I
             code: *code,
             captures: captures.iter().map(|&s| m[s]).collect(),
         },
-        Instr::ClosureSpec {
-            dst,
-            base_code,
-            spec_code,
-            captures,
-            guard_globals,
-            kept_captures,
-            hoisted,
-            hit_pc,
-        } => Instr::ClosureSpec {
-            dst: m[*dst],
-            base_code: *base_code,
-            spec_code: *spec_code,
-            captures: captures.iter().map(|&s| m[s]).collect(),
-            guard_globals: guard_globals.clone(),
-            kept_captures: kept_captures.clone(),
-            hoisted: hoisted.clone(),
-            hit_pc: *hit_pc,
-        },
+        Instr::ClosureSpec(op) => Instr::ClosureSpec(Box::new(ClosureSpecOp {
+            dst: m[op.dst],
+            base_code: op.base_code,
+            spec_code: op.spec_code,
+            captures: op.captures.iter().map(|&s| m[s]).collect(),
+            guard_globals: op.guard_globals.clone(),
+            kept_captures: op.kept_captures.clone(),
+            hoisted: op.hoisted.clone(),
+            hit_pc: op.hit_pc,
+        })),
         Instr::Dictionary { dst, entries } => Instr::Dictionary {
             dst: m[*dst],
             entries: entries.iter().map(|&(fid, s, g)| (fid, m[s], g)).collect(),
@@ -315,6 +306,22 @@ pub(super) fn remap_tpl_instr(instr: &Instr, m: &[usize], pc_offset: usize) -> I
             op_id: *op_id,
             arg: m[*arg],
         },
+        Instr::PerformUnitMemo { dst, op_id, unit } => Instr::PerformUnitMemo {
+            dst: m[*dst],
+            op_id: *op_id,
+            unit: m[*unit],
+        },
+        Instr::TryCall(op) => Instr::TryCall(Box::new(TryCallOp {
+            dst: m[op.dst],
+            body_code: op.body_code,
+            callee_code: op.callee_code,
+            callee_captures: op.callee_captures,
+            guard_globals: op.guard_globals.clone(),
+            args: op.args.iter().map(|&s| m[s]).collect(),
+            sel_code: op.sel_code,
+            sel_captures: op.sel_captures.iter().map(|&s| m[s]).collect(),
+            hit_pc: op.hit_pc + pc_offset,
+        })),
         Instr::MatchFail => Instr::MatchFail,
         other => other.clone(),
     }

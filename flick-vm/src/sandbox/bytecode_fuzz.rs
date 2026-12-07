@@ -52,6 +52,8 @@ fn minimal_valid_prepared() -> Prepared {
         spec_origins: BTreeMap::new(),
         spec_recipes: BTreeMap::new(),
         scalar_arms: BTreeMap::new(),
+        scalar_try_callees: BTreeMap::new(),
+        pure_unit_arms: BTreeMap::new(),
     }
 }
 
@@ -511,5 +513,7 @@ fn clone_prepared(src: &Prepared) -> Prepared {
         spec_origins: src.spec_origins.clone(),
         spec_recipes: src.spec_recipes.clone(),
         scalar_arms: src.scalar_arms.clone(),
+        scalar_try_callees: src.scalar_try_callees.clone(),
+        pure_unit_arms: src.pure_unit_arms.clone(),
     }
 }

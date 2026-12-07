@@ -1,5 +1,7 @@
 //! Bytecode instruction set and immediate/source operands for tier 1.
 
+use std::mem;
+
 use flick_core::ir::memory::{
     AsyncIntrinsic, CellLayout, CliIntrinsic, HostServiceIntrinsic, Intrinsic, LayerIntrinsic,
     ValueRep,
@@ -169,7 +171,7 @@ pub(crate) enum Instr {
         fields: Vec<usize>,
         dicts: Vec<usize>,
         rep: ValueRep,
-        layout: Option<CellLayout>,
+        layout: Option<Box<CellLayout>>,
     },
     DropReuse {
         dst: usize,
@@ -181,7 +183,7 @@ pub(crate) enum Instr {
         tag: usize,
         fields: Vec<usize>,
         dicts: Vec<usize>,
-        layout: Option<CellLayout>,
+        layout: Option<Box<CellLayout>>,
     },
     ReuseRecord {
         dst: usize,
@@ -191,7 +193,7 @@ pub(crate) enum Instr {
     BoxAggregate {
         dst: usize,
         value: usize,
-        layout: Option<CellLayout>,
+        layout: Option<Box<CellLayout>>,
     },
     UnboxBorrow {
         dst: usize,
@@ -258,16 +260,7 @@ pub(crate) enum Instr {
     /// `guard_globals` and resolves non-getter dictionary entries in `hoisted`,
     /// building `spec_code` over `kept_captures` + `hoisted`; falls back to
     /// `base_code` with `captures` on any guard miss or getter entry.
-    ClosureSpec {
-        dst: usize,
-        base_code: usize,
-        spec_code: usize,
-        captures: Vec<usize>,
-        guard_globals: Vec<(usize, usize)>,
-        kept_captures: Vec<usize>,
-        hoisted: Vec<(usize, usize)>,
-        hit_pc: usize,
-    },
+    ClosureSpec(Box<ClosureSpecOp>),
     Apply {
         dst: usize,
         function: usize,
@@ -609,4 +602,53 @@ pub(crate) enum Instr {
         op_id: usize,
         arg: usize,
     },
+    /// Guarded fused call under `try` (`#981` Commit 6): evaluates supported
+    /// integer callees speculatively in stack registers on `Ok` paths, or invokes
+    /// `callee_code` directly under `End::Try` without allocating `body` closure
+    /// or pushing `body_code`, falling through to `Closure + Closure + Try` on
+    /// guard miss.
+    TryCall(Box<TryCallOp>),
+    /// Guarded `Unit`-argument `OpClass::Tail` dispatch with per-installation
+    /// scalar result memoization (`#981` Commit 6): reuses the scalar return
+    /// value of a provably pure `Unit` tail arm across subsequent `Unit` calls
+    /// in the same handler activation, falling back to `Perform` on miss.
+    PerformUnitMemo {
+        dst: usize,
+        op_id: usize,
+        unit: usize,
+    },
 }
+
+/// Boxed payload for [`Instr::ClosureSpec`], keeping `size_of::<Instr>()` compact.
+#[derive(Debug, Clone)]
+#[cfg_attr(feature = "vm-plugins", derive(Serialize, Deserialize))]
+pub(crate) struct ClosureSpecOp {
+    pub(crate) dst: usize,
+    pub(crate) base_code: usize,
+    pub(crate) spec_code: usize,
+    pub(crate) captures: Vec<usize>,
+    pub(crate) guard_globals: Vec<(usize, usize)>,
+    pub(crate) kept_captures: Vec<usize>,
+    pub(crate) hoisted: Vec<(usize, usize)>,
+    pub(crate) hit_pc: usize,
+}
+
+/// Boxed payload for [`Instr::TryCall`], keeping `size_of::<Instr>()` compact.
+#[derive(Debug, Clone)]
+#[cfg_attr(feature = "vm-plugins", derive(Serialize, Deserialize))]
+pub(crate) struct TryCallOp {
+    pub(crate) dst: usize,
+    pub(crate) body_code: usize,
+    pub(crate) callee_code: usize,
+    pub(crate) callee_captures: Option<usize>,
+    pub(crate) guard_globals: Vec<(usize, usize)>,
+    pub(crate) args: Vec<usize>,
+    pub(crate) sel_code: usize,
+    pub(crate) sel_captures: Vec<usize>,
+    pub(crate) hit_pc: usize,
+}
+
+const _: () = assert!(
+    mem::size_of::<Instr>() <= 88,
+    "Instr enum size regressed above 88 bytes"
+);

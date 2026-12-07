@@ -43,13 +43,9 @@ fn collect_closure_like_codes(prepared: &Prepared) -> BTreeSet<usize> {
                 | Instr::GenerateLazy { code, .. } => {
                     codes.insert(*code);
                 }
-                Instr::ClosureSpec {
-                    base_code,
-                    spec_code,
-                    ..
-                } => {
-                    codes.insert(*base_code);
-                    codes.insert(*spec_code);
+                Instr::ClosureSpec(op) => {
+                    codes.insert(op.base_code);
+                    codes.insert(op.spec_code);
                 }
                 _ => {}
             }
@@ -72,8 +68,10 @@ fn rewrite_unpack_in_function(prepared: &mut Prepared, func_idx: usize, self_slo
     let in_degree = compute_jump_in_degree(&instrs, len);
     let mut closure_slots: BTreeSet<usize> = self_slot.into_iter().collect();
     for instr in &instrs {
-        if let Instr::Closure { dst, .. } | Instr::ClosureSpec { dst, .. } = instr {
+        if let Instr::Closure { dst, .. } = instr {
             closure_slots.insert(*dst);
+        } else if let Instr::ClosureSpec(op) = instr {
+            closure_slots.insert(op.dst);
         }
     }
     let mut entry_arity: BTreeMap<usize, (usize, usize)> = BTreeMap::new();
@@ -429,7 +427,7 @@ fn compute_jump_in_degree(instrs: &[Instr], len: usize) -> Vec<usize> {
                 add(*else_pc);
             }
             Instr::LoadPool { hit_pc, .. } | Instr::UnpackOwned { hit_pc, .. } => add(*hit_pc),
-            Instr::ClosureSpec { hit_pc, .. } if *hit_pc != 0 => add(*hit_pc),
+            Instr::ClosureSpec(op) if op.hit_pc != 0 => add(op.hit_pc),
             Instr::Jump { target }
             | Instr::GuardInlined {
                 miss_pc: target, ..

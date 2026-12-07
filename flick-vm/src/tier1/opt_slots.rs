@@ -198,7 +198,6 @@ pub(super) fn instr_reads_slot(instr: &Instr, target: usize) -> bool {
         | Instr::HostService { args, .. }
         | Instr::Cli { args, .. }
         | Instr::Closure { captures: args, .. }
-        | Instr::ClosureSpec { captures: args, .. }
         | Instr::Call { args, .. }
         | Instr::TailCall { args, .. }
         | Instr::Loop { args, .. }
@@ -243,7 +242,11 @@ pub(super) fn instr_reads_slot(instr: &Instr, target: usize) -> bool {
                 || operations.iter().any(|op| op.function == target)
         }
         Instr::Perform { dicts, args, .. } => dicts.contains(&target) || args.contains(&target),
-        Instr::PerformScalar { arg, .. } => *arg == target,
+        Instr::PerformScalar { arg, .. } | Instr::PerformUnitMemo { unit: arg, .. } => {
+            *arg == target
+        }
+        Instr::ClosureSpec(op) => op.captures.contains(&target),
+        Instr::TryCall(op) => op.args.contains(&target) || op.sel_captures.contains(&target),
         Instr::Within { owner, args, .. } | Instr::WithOwnerEvidence { owner, args, .. } => {
             *owner == target || args.contains(&target)
         }
@@ -299,7 +302,6 @@ pub(super) fn instr_dst(instr: &Instr) -> Option<usize> {
         | Instr::Match { dst, .. }
         | Instr::MatchFlag { dst, .. }
         | Instr::Closure { dst, .. }
-        | Instr::ClosureSpec { dst, .. }
         | Instr::Apply { dst, .. }
         | Instr::TailApply { dst, .. }
         | Instr::Call { dst, .. }
@@ -320,6 +322,7 @@ pub(super) fn instr_dst(instr: &Instr) -> Option<usize> {
         | Instr::Handle { dst, .. }
         | Instr::Perform { dst, .. }
         | Instr::PerformScalar { dst, .. }
+        | Instr::PerformUnitMemo { dst, .. }
         | Instr::ScopeRun { dst, .. }
         | Instr::ScopeCurrent { dst, .. }
         | Instr::ScopeAddFinalizer { dst, .. }
@@ -358,6 +361,8 @@ pub(super) fn instr_dst(instr: &Instr) -> Option<usize> {
         | Instr::LayerOp { dst, .. }
         | Instr::Recovery { dst, .. }
         | Instr::FromResult { dst, .. } => Some(*dst),
+        Instr::ClosureSpec(op) => Some(op.dst),
+        Instr::TryCall(op) => Some(op.dst),
         #[cfg(not(target_arch = "wasm32"))]
         Instr::NativeFfi { dst, .. } => Some(*dst),
         #[cfg(feature = "vm-plugins")]

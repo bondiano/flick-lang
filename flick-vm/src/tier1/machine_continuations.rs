@@ -64,6 +64,7 @@ impl Machine<'_, '_> {
                     self.bump_handler_epoch();
                 }
                 self.restore_evidence();
+                self.record_tail_unit_memo(segment.memo_slot, &value);
                 self.store_reg(segment.dst, value)
             }
             InvocationEnd::Caller(dst) | InvocationEnd::Abort(dst) => {

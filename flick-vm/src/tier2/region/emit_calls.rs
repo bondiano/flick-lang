@@ -338,14 +338,11 @@ fn emit_instr(em: &mut FnEmitter<'_, '_>, pc: usize) {
             dst,
             code,
             captures,
-        }
-        | Instr::ClosureSpec {
-            dst,
-            base_code: code,
-            captures,
-            ..
         } => {
             emit_closure(em, dst, code, &captures);
+        }
+        Instr::ClosureSpec(op) => {
+            emit_closure(em, op.dst, op.base_code, &op.captures);
         }
         Instr::Apply {
             dst,

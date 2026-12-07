@@ -54,6 +54,63 @@ theorem scalarPerformFast_fuel (bp : BProgram) (s : State) (f : Nat)
       dsimp only
       repeat' (first | rfl | split)
 
+theorem unitMemoPerformFast_fuel (bp : BProgram) (s : State) (f : Nat)
+    (fr : Frame) (rest : List Frame) (dst eff op unit : Nat) :
+    unitMemoPerformFast bp { s with fuel := f, frames := fr :: rest } fr rest dst eff op unit =
+      (unitMemoPerformFast bp { s with frames := fr :: rest } fr rest dst eff op unit).map
+        (fun sf => { sf with fuel := f }) := by
+  have hf : ∀ f1 : Frame,
+      findHandlerFrame { s with fuel := f, frames := fr :: rest } eff op [] (f1 :: rest) =
+        findHandlerFrame { s with frames := fr :: rest } eff op [] (f1 :: rest) := by
+    intro f1
+    have h1 := findHandlerFrame_fuel { s with frames := fr :: rest } f eff op [] (f1 :: rest)
+    have h2 : ({ { s with frames := fr :: rest } with fuel := f } : State) =
+        { s with fuel := f, frames := fr :: rest } := by cases s; rfl
+    rw [← h2, h1]
+  unfold unitMemoPerformFast
+  cases fr.takeLocal unit with
+  | none => rfl
+  | some p =>
+      rcases p with ⟨v, f1⟩
+      cases v <;> try rfl
+      dsimp only
+      rw [hf f1]
+      cases s
+      dsimp only
+      repeat' (first | rfl | split)
+
+theorem tryCallFast_fuel (bp : BProgram) (s : State) (f : Nat)
+    (fr : Frame) (rest : List Frame)
+    (dst bodyCode calleeCode : Nat) (prependSelf : Bool)
+    (guardGlobals : List (Nat × Nat)) (args : List Nat)
+    (selCode : Nat) (selCaptures : List Nat) (hitPc : Nat) :
+    tryCallFast bp { s with fuel := f, frames := fr :: rest } fr rest
+        dst bodyCode calleeCode prependSelf guardGlobals args selCode selCaptures hitPc =
+      (tryCallFast bp { s with frames := fr :: rest } fr rest
+        dst bodyCode calleeCode prependSelf guardGlobals args selCode selCaptures hitPc).map
+        (fun sf => { sf with fuel := f }) := by
+  have hglob : ∀ g, ({ s with fuel := f, frames := fr :: rest } : State).getGlobal g =
+      ({ s with frames := fr :: rest } : State).getGlobal g := by
+    intro g; cases s; rfl
+  unfold tryCallFast
+  simp only [hglob]
+  split
+  · cases args with
+    | nil => rfl
+    | cons a as =>
+        cases as with
+        | cons _ _ => rfl
+        | nil =>
+            dsimp only
+            cases fr.takeLocal a with
+            | none => rfl
+            | some p =>
+                rcases p with ⟨v, f1⟩
+                cases s
+                dsimp only [pushCallFrame]
+                repeat' (first | rfl | split)
+  · rfl
+
 theorem stepFused_fuel (bp : BProgram) (s : State) (f : Nat)
     (fr : Frame) (rest : List Frame) (i : BInstr) :
     stepFused bp { s with fuel := f } fr rest i =
@@ -68,6 +125,25 @@ theorem stepFused_fuel (bp : BProgram) (s : State) (f : Nat)
       cases scalarPerformFast bp { s with frames := fr :: rest } fr rest dst eff op arg with
       | some sf => rfl
       | none => exact stepOp_fuel bp.shell s f fr rest dst (.perform eff op [] [arg])
+  | performUnitMemo dst eff op unit =>
+      dsimp only [stepFused, stepOpt]
+      have hsf := unitMemoPerformFast_fuel bp s f fr rest dst eff op unit
+      have hs_eq : ({ { s with fuel := f } with frames := fr :: rest } : State) =
+          { s with fuel := f, frames := fr :: rest } := by cases s; rfl
+      rw [hs_eq, hsf]
+      cases unitMemoPerformFast bp { s with frames := fr :: rest } fr rest dst eff op unit with
+      | some sf => rfl
+      | none => exact stepOp_fuel bp.shell s f fr rest dst (.perform eff op [] [unit])
+  | tryCall dst bodyCode calleeCode prependSelf guardGlobals args selCode selCaptures hitPc =>
+      dsimp only [stepFused, stepOpt]
+      have htf := tryCallFast_fuel bp s f fr rest dst bodyCode calleeCode
+        prependSelf guardGlobals args selCode selCaptures hitPc
+      have hs_eq : ({ { s with fuel := f } with frames := fr :: rest } : State) =
+          { s with fuel := f, frames := fr :: rest } := by cases s; rfl
+      rw [hs_eq, htf]
+      cases tryCallFast bp { s with frames := fr :: rest } fr rest dst bodyCode calleeCode
+          prependSelf guardGlobals args selCode selCaptures hitPc <;>
+        (cases s; rfl)
   | tailCall dst code args =>
       dsimp only [stepFused]
       cases takeLocals fr args with

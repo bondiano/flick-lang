@@ -20,6 +20,7 @@ use super::opt_owned_proj::optimize_owned_projections;
 use super::opt_pc::renumber_field_sites;
 use super::opt_scalar_pass::optimize_scalar_handlers;
 use super::opt_short_apply::optimize_short_applies;
+use super::opt_unit_memo::optimize_try_unit_arm;
 use super::prepare_fuse;
 
 pub(super) struct Interner<T> {
@@ -201,7 +202,10 @@ pub(super) fn apply_prepare_opts(prepared: &mut Prepared, opts: PrepareOpts, ses
         optimize_owned_projections(prepared);
     }
     if opts.scalar_handlers {
-        optimize_scalar_handlers(prepared);
+        optimize_scalar_handlers(prepared, session_mode);
+    }
+    if opts.try_unit_arm {
+        optimize_try_unit_arm(prepared, session_mode);
     }
     renumber_field_sites(prepared);
 }
@@ -308,6 +312,8 @@ pub(super) fn prepare_inner(
         spec_origins: BTreeMap::new(),
         spec_recipes: BTreeMap::new(),
         scalar_arms: BTreeMap::new(),
+        scalar_try_callees: BTreeMap::new(),
+        pure_unit_arms: BTreeMap::new(),
     };
     apply_prepare_opts(&mut prepared, opts, false);
     Ok(prepared)

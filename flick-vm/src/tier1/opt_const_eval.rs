@@ -380,7 +380,7 @@ impl EvalCtx<'_> {
                     fields: f_vals,
                     dicts: d_vals,
                     rep: *rep,
-                    layout: layout.clone(),
+                    layout: layout.as_deref().cloned(),
                 });
             }
             Instr::Record { dst, fields } => {

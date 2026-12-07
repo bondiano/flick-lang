@@ -120,6 +120,10 @@ inductive BInstr where
   | guardInlined (callee : Option (Nat × Nat)) (missPc : Nat)
   | unpackOwned (object : Nat) (reuseDst : Option Nat) (dsts : List (Nat × Nat)) (hitPc : Nat)
   | performScalar (dst effect op arg : Nat)
+  | tryCall (dst bodyCode calleeCode : Nat) (prependSelf : Bool)
+      (guardGlobals : List (Nat × Nat)) (args : List Nat)
+      (selCode : Nat) (selCaptures : List Nat) (hitPc : Nat)
+  | performUnitMemo (dst effect op unit : Nat)
   deriving DecidableEq, Repr, BEq, Inhabited
 
 /-- Closed compile-time value operand in `BProgram.dictPool`. -/

@@ -84,6 +84,7 @@ change needs.
 | [Plugins extend the VM](#plugins-extend-the-vm) | no | `FLICK-P012` |
 | [The VM debugger stops on breakpoints and failures](#the-vm-debugger-stops-on-breakpoints-and-failures) | no | — |
 | [Breakpoints and stepping in the REPL](#breakpoints-and-stepping-in-the-repl) | no | — |
+| [VM Tier 1 runs six preparation-time bytecode optimizations](#vm-tier-1-runs-six-preparation-time-bytecode-optimizations) | no | — |
 
 `flick check --fix page.md` rewrites the `flick` code blocks of a Markdown
 page, each checked on its own.
@@ -1206,3 +1207,30 @@ across tiers 0, 1 and 2, without Node.js or wrapper generation (see
 - Interface version is now 45 and `.fvm` image format version is 2; rebuild cached
   interfaces and `.fvm` images together with the compiler. Existing Flick sources
   require no edits.
+
+## VM Tier 1 runs six preparation-time bytecode optimizations
+
+`flick_vm::tier1::prepare` now applies six bytecode preparation passes on tier 1
+(each toggleable via `PrepareOpts`, and kept off in `prepare_base` so
+`just model-certs` continues to certify the exact base translation):
+
+- Closed dictionary construction evaluates once into an immutable `dict_pool`
+  with interned dictionary labels (`LoadPool`).
+- Closures specialize for known captures and hoist repeated dictionary entries
+  across calls (`ClosureSpec`).
+- Short pure applications splice onto caller scratch registers under
+  `GuardInlined` and forward tail applications onto existing frames.
+- Owned projections elide intermediate constructors (`UnpackOwned`) and retag
+  uniquely owned cells via `Reuse`.
+- Straight-line and acyclic scalar integer `OpClass::Tail` handlers fold
+  immutable `Int` captures at installation and run on stack registers
+  (`PerformScalar`).
+- Supported integer calls fuse under `try` (`TryCall`), and pure `Unit`
+  `OpClass::Tail` arms memoize scalar results across calls within the same
+  handler installation (`PerformUnitMemo`).
+
+Every pass falls back cleanly to unspecialized tier-1 instructions on runtime
+guard miss, hot swap, or debugging, and has a bidirectional simulation lemma in
+`formal/Formal/Bytecode/Opt/` composed with `Flick.Bytecode.translate_correct`
+in `Flick.Bytecode.optimizeAll_translate_correct`. Existing Flick sources
+require no edits.

@@ -30,8 +30,8 @@ pub(super) enum RegTy {
 }
 
 use super::opt_scalar_pass::{
-    check_int_source, map_int_cmp, match_capture_forwarding_arm, match_static_global_closure,
-    merge_state, translate_bin_op, translate_div_rem_apply,
+    check_int_source, map_int_cmp, match_capture_forwarding_arm, merge_state,
+    step_scalar_closure_instr, translate_bin_op, translate_div_rem_apply,
 };
 
 #[derive(Clone, Copy)]
@@ -44,6 +44,7 @@ pub(super) enum ParamInit {
 pub(crate) fn analyze_scalar_tail(
     prepared: &Prepared,
     func_idx: usize,
+    session_mode: bool,
 ) -> Option<ScalarTailTemplate> {
     let func = prepared.functions.get(func_idx)?;
     if func.params.len() != 2 {
@@ -56,17 +57,33 @@ pub(crate) fn analyze_scalar_tail(
     if let Some((body_code, param_inits)) = match_capture_forwarding_arm(func, self_slot, arg_slot)
         && body_code != func_idx
     {
-        return analyze_scalar_body(prepared, prepared.functions.get(body_code)?, &param_inits);
+        return analyze_scalar_body(
+            prepared,
+            prepared.functions.get(body_code)?,
+            &param_inits,
+            false,
+            session_mode,
+        )
+        .map(|(t, _)| t);
     }
-    analyze_scalar_body(prepared, func, &[ParamInit::SelfClos, ParamInit::ArgInt])
+    analyze_scalar_body(
+        prepared,
+        func,
+        &[ParamInit::SelfClos, ParamInit::ArgInt],
+        false,
+        session_mode,
+    )
+    .map(|(t, _)| t)
 }
 
 #[allow(clippy::too_many_lines)]
-fn analyze_scalar_body(
+pub(super) fn analyze_scalar_body(
     prepared: &Prepared,
     func: &CompiledFunction,
     param_inits: &[ParamInit],
-) -> Option<ScalarTailTemplate> {
+    bail_on_unknown: bool,
+    session_mode: bool,
+) -> Option<(ScalarTailTemplate, Vec<u8>)> {
     if func.params.len() != param_inits.len()
         || func.slots == 0
         || func.slots > MAX_SCALAR_SLOTS
@@ -87,7 +104,7 @@ fn analyze_scalar_body(
     let mut guard_globals = BTreeSet::new();
     let mut raw_ops: Vec<Option<UnfoldedScalarOp>> = Vec::new();
     let mut self_slot_opt = None;
-    let mut arg_reg_opt = None;
+    let mut arg_regs = Vec::new();
 
     for (&p_slot, &p_init) in func.params.iter().zip(param_inits) {
         if p_slot >= func.slots || init[p_slot] != RegTy::Uninit {
@@ -100,7 +117,7 @@ fn analyze_scalar_body(
             }
             ParamInit::ArgInt => {
                 init[p_slot] = RegTy::Int;
-                arg_reg_opt = Some(vregs[p_slot]);
+                arg_regs.push(vregs[p_slot]);
             }
             ParamInit::Capture(cap_idx) => {
                 init[p_slot] = RegTy::Int;
@@ -112,12 +129,13 @@ fn analyze_scalar_body(
             }
         }
     }
-    let arg_reg = arg_reg_opt?;
+    let arg_reg = *arg_regs.first()?;
     let prologue_len = u8::try_from(raw_ops.len()).ok()?;
     entry_states[0] = Some(init);
 
     let mut pc_map = vec![0u8; len + 1];
     let mut emitted_count = prologue_len;
+    let mut has_ret_int = false;
     let mut pc = 0usize;
 
     while pc < len {
@@ -169,330 +187,23 @@ fn analyze_scalar_body(
             continue;
         }
 
-        let op_opt = match &func.instructions[pc] {
-            Instr::Global { dst, global } => {
-                let (init_code, fn_code) = match_static_global_closure(prepared, *global)?;
-                guard_globals.insert((*global, init_code));
-                *state.get_mut(*dst)? = RegTy::KnownClosure {
-                    code: fn_code,
-                    caps: [0; 4],
-                    len: 0,
-                };
-                if pc + 1 >= len || !merge_state(&mut entry_states, pc + 1, &state) {
-                    return None;
-                }
-                None
-            }
-            Instr::Closure {
-                dst,
-                code,
-                captures,
-            } if captures.len() <= 4 => {
-                let mut caps = [0u8; 4];
-                for (i, &c_slot) in captures.iter().enumerate() {
-                    if *state.get(c_slot)? != RegTy::Int {
-                        return None;
-                    }
-                    state[c_slot] = RegTy::Uninit;
-                    caps[i] = vregs[c_slot];
-                }
-                *state.get_mut(*dst)? = RegTy::KnownClosure {
-                    code: *code,
-                    caps,
-                    len: u8::try_from(captures.len()).ok()?,
-                };
-                if pc + 1 >= len || !merge_state(&mut entry_states, pc + 1, &state) {
-                    return None;
-                }
-                None
-            }
-            Instr::GuardInlined {
-                callee: Some((fn_slot, expected_code)),
-                miss_pc,
-            } if *miss_pc > pc + 1 => {
-                let RegTy::KnownClosure { code, .. } = *state.get(*fn_slot)? else {
-                    return None;
-                };
-                if code != *expected_code {
-                    return None;
-                }
-                if pc + 1 >= len || !merge_state(&mut entry_states, pc + 1, &state) {
-                    return None;
-                }
-                None
-            }
-            Instr::Drop { src } => {
-                if *state.get(*src)? == RegTy::Uninit {
-                    return None;
-                }
-                state[*src] = RegTy::Uninit;
-                if pc + 1 >= len || !merge_state(&mut entry_states, pc + 1, &state) {
-                    return None;
-                }
-                None
-            }
-            Instr::Literal { dst, value } => {
-                let (val, ty) = match *value {
-                    Immediate::Int(n) => (n, RegTy::Int),
-                    Immediate::Bool(b) => (i32::from(b), RegTy::Bool),
-                    _ => return None,
-                };
-                *state.get_mut(*dst)? = ty;
-                if pc + 1 >= len || !merge_state(&mut entry_states, pc + 1, &state) {
-                    return None;
-                }
-                Some(UnfoldedScalarOp::Const {
-                    dst: vregs[*dst],
-                    val,
-                })
-            }
-            Instr::Project { dst, object, field } | Instr::ProjectOwned { dst, object, field } => {
-                match *state.get(*object)? {
-                    RegTy::SelfClos if Some(*object) == self_slot_opt && *dst != *object => {
-                        if matches!(func.instructions[pc], Instr::ProjectOwned { .. }) {
-                            state[*object] = RegTy::Uninit;
-                        }
-                        *state.get_mut(*dst)? = RegTy::Int;
-                        used_captures.insert(*field);
-                        if pc + 1 >= len || !merge_state(&mut entry_states, pc + 1, &state) {
-                            return None;
-                        }
-                        Some(UnfoldedScalarOp::LoadCapture {
-                            dst: vregs[*dst],
-                            cap_idx: *field,
-                        })
-                    }
-                    RegTy::MatchPair(src_vreg) if *field == 1 && *dst != *object => {
-                        if matches!(func.instructions[pc], Instr::ProjectOwned { .. }) {
-                            state[*object] = RegTy::Uninit;
-                        }
-                        *state.get_mut(*dst)? = RegTy::Int;
-                        if pc + 1 >= len || !merge_state(&mut entry_states, pc + 1, &state) {
-                            return None;
-                        }
-                        Some(UnfoldedScalarOp::Copy {
-                            dst: vregs[*dst],
-                            src: src_vreg,
-                        })
-                    }
-                    RegTy::KnownClosure {
-                        caps, len: cap_len, ..
-                    } if *field < usize::from(cap_len) && *dst != *object => {
-                        if matches!(func.instructions[pc], Instr::ProjectOwned { .. }) {
-                            state[*object] = RegTy::Uninit;
-                        }
-                        *state.get_mut(*dst)? = RegTy::Int;
-                        if pc + 1 >= len || !merge_state(&mut entry_states, pc + 1, &state) {
-                            return None;
-                        }
-                        Some(UnfoldedScalarOp::Copy {
-                            dst: vregs[*dst],
-                            src: caps[*field],
-                        })
-                    }
-                    _ => return None,
-                }
-            }
-            Instr::Dup { src, dst } => {
-                let ty = *state.get(*src)?;
-                if !matches!(ty, RegTy::Int | RegTy::Bool) {
-                    return None;
-                }
-                *state.get_mut(*dst)? = ty;
-                if pc + 1 >= len || !merge_state(&mut entry_states, pc + 1, &state) {
-                    return None;
-                }
-                Some(UnfoldedScalarOp::Copy {
-                    dst: vregs[*dst],
-                    src: vregs[*src],
-                })
-            }
-            Instr::Move { dst, src } => {
-                let ty = *state.get(*src)?;
-                if !matches!(ty, RegTy::Int | RegTy::Bool) {
-                    return None;
-                }
-                state[*src] = RegTy::Uninit;
-                *state.get_mut(*dst)? = ty;
-                if pc + 1 >= len || !merge_state(&mut entry_states, pc + 1, &state) {
-                    return None;
-                }
-                Some(UnfoldedScalarOp::Copy {
-                    dst: vregs[*dst],
-                    src: vregs[*src],
-                })
-            }
-            Instr::Binary {
-                dst,
-                op,
-                left,
-                right,
-            } => {
-                let uop = translate_bin_op(
-                    *dst,
-                    *op,
-                    ValueSource::Slot(*left),
-                    ValueSource::Slot(*right),
-                    &mut state,
-                    &vregs,
-                )?;
-                if pc + 1 >= len || !merge_state(&mut entry_states, pc + 1, &state) {
-                    return None;
-                }
-                Some(uop)
-            }
-            Instr::Compute {
-                dst,
-                op,
-                left,
-                right,
-            } => {
-                let uop = translate_bin_op(*dst, *op, *left, *right, &mut state, &vregs)?;
-                if pc + 1 >= len || !merge_state(&mut entry_states, pc + 1, &state) {
-                    return None;
-                }
-                Some(uop)
-            }
-            Instr::Neg {
-                dst,
-                num: Num::Int,
-                src,
-            } => {
-                if *state.get(*src)? != RegTy::Int {
-                    return None;
-                }
-                state[*src] = RegTy::Uninit;
-                *state.get_mut(*dst)? = RegTy::Int;
-                if pc + 1 >= len || !merge_state(&mut entry_states, pc + 1, &state) {
-                    return None;
-                }
-                Some(UnfoldedScalarOp::IntNeg {
-                    dst: vregs[*dst],
-                    src: vregs[*src],
-                })
-            }
-            Instr::Not { dst, src } => {
-                if *state.get(*src)? != RegTy::Bool {
-                    return None;
-                }
-                state[*src] = RegTy::Uninit;
-                *state.get_mut(*dst)? = RegTy::Bool;
-                if pc + 1 >= len || !merge_state(&mut entry_states, pc + 1, &state) {
-                    return None;
-                }
-                Some(UnfoldedScalarOp::BoolNot {
-                    dst: vregs[*dst],
-                    src: vregs[*src],
-                })
-            }
-            Instr::Apply {
-                dst,
-                function,
-                argument,
-            } => {
-                let uop = translate_div_rem_apply(
-                    prepared, *dst, *function, *argument, &mut state, &vregs,
-                )?;
-                if pc + 1 >= len || !merge_state(&mut entry_states, pc + 1, &state) {
-                    return None;
-                }
-                Some(uop)
-            }
-            Instr::TailApply {
-                dst,
-                function,
-                argument,
-            } if pc + 1 < len
-                && matches!(func.instructions[pc + 1], Instr::Return { value } if value == *dst) =>
-            {
-                let uop = translate_div_rem_apply(
-                    prepared, *dst, *function, *argument, &mut state, &vregs,
-                )?;
-                if !merge_state(&mut entry_states, pc + 1, &state) {
-                    return None;
-                }
-                Some(uop)
-            }
-            Instr::Primitive {
-                dst,
-                kind: kind @ (Intrinsic::IntUnsafeDiv | Intrinsic::IntUnsafeRem),
-                args,
-            } if args.len() == 2 && args[0] != args[1] => {
-                let (l, r) = (args[0], args[1]);
-                if *state.get(l)? != RegTy::Int || *state.get(r)? != RegTy::Int {
-                    return None;
-                }
-                state[l] = RegTy::Uninit;
-                state[r] = RegTy::Uninit;
-                *state.get_mut(*dst)? = RegTy::Int;
-                if pc + 1 >= len || !merge_state(&mut entry_states, pc + 1, &state) {
-                    return None;
-                }
-                Some(UnfoldedScalarOp::IntUnsafeDivRem {
-                    dst: vregs[*dst],
-                    is_rem: *kind == Intrinsic::IntUnsafeRem,
-                    left: vregs[l],
-                    right: vregs[r],
-                })
-            }
-            Instr::Jump { target } if *target > pc && *target < len => {
-                if !merge_state(&mut entry_states, *target, &state) {
-                    return None;
-                }
-                Some(UnfoldedScalarOp::Jump {
-                    target: u8::try_from(*target).ok()?,
-                })
-            }
-            Instr::Branch {
-                condition,
-                then_pc,
-                else_pc,
-            } if *then_pc > pc && *else_pc > pc && *then_pc < len && *else_pc < len => {
-                if *state.get(*condition)? != RegTy::Bool {
-                    return None;
-                }
-                state[*condition] = RegTy::Uninit;
-                if !merge_state(&mut entry_states, *then_pc, &state)
-                    || !merge_state(&mut entry_states, *else_pc, &state)
-                {
-                    return None;
-                }
-                Some(UnfoldedScalarOp::Branch {
-                    cond: vregs[*condition],
-                    then_pc: u8::try_from(*then_pc).ok()?,
-                    else_pc: u8::try_from(*else_pc).ok()?,
-                })
-            }
-            Instr::CompareBranch {
-                op,
-                left,
-                right,
-                then_pc,
-                else_pc,
-            } if *then_pc > pc && *else_pc > pc && *then_pc < len && *else_pc < len => {
-                let cmp = map_int_cmp(*op)?;
-                let l_src = check_int_source(*left, &mut state, &vregs, true)?;
-                let r_src = check_int_source(*right, &mut state, &vregs, true)?;
-                if !merge_state(&mut entry_states, *then_pc, &state)
-                    || !merge_state(&mut entry_states, *else_pc, &state)
-                {
-                    return None;
-                }
-                Some(UnfoldedScalarOp::CmpBranch {
-                    op: cmp,
-                    left: l_src,
-                    right: r_src,
-                    then_pc: u8::try_from(*then_pc).ok()?,
-                    else_pc: u8::try_from(*else_pc).ok()?,
-                })
-            }
-            Instr::Return { value } => {
-                if *state.get(*value)? != RegTy::Int {
-                    return None;
-                }
-                Some(UnfoldedScalarOp::RetInt { src: vregs[*value] })
-            }
-            _ => return None,
+        let mut step_ctx = ScalarStepCtx {
+            prepared,
+            func,
+            session_mode,
+            self_slot_opt,
+            vregs: &vregs,
+            entry_states: &mut entry_states,
+            used_captures: &mut used_captures,
+            guard_globals: &mut guard_globals,
+            has_ret_int: &mut has_ret_int,
+        };
+        let step_res = analyze_scalar_instr(&mut step_ctx, pc, &mut state);
+        let op_opt = match step_res {
+            Some(ScalarStep::Emit(op)) => Some(op),
+            Some(ScalarStep::Skip) => None,
+            None if bail_on_unknown => Some(UnfoldedScalarOp::Bail),
+            None => return None,
         };
 
         if op_opt.is_some() {
@@ -504,7 +215,7 @@ fn analyze_scalar_body(
     pc_map[len] = emitted_count;
 
     let mut ops: Vec<UnfoldedScalarOp> = raw_ops.into_iter().flatten().collect();
-    if ops.len() <= usize::from(prologue_len) {
+    if ops.len() <= usize::from(prologue_len) || !has_ret_int {
         return None;
     }
     for op in ops.iter_mut().skip(usize::from(prologue_len)) {
@@ -525,10 +236,345 @@ fn analyze_scalar_body(
         }
     }
 
-    Some(ScalarTailTemplate {
-        arg_reg,
-        used_captures: used_captures.into_iter().collect(),
-        guard_globals: guard_globals.into_iter().collect(),
-        ops,
-    })
+    Some((
+        ScalarTailTemplate {
+            arg_reg,
+            used_captures: used_captures.into_iter().collect(),
+            guard_globals: guard_globals.into_iter().collect(),
+            ops,
+        },
+        arg_regs,
+    ))
+}
+
+enum ScalarStep {
+    Skip,
+    Emit(UnfoldedScalarOp),
+}
+
+struct ScalarStepCtx<'a> {
+    prepared: &'a Prepared,
+    func: &'a CompiledFunction,
+    session_mode: bool,
+    self_slot_opt: Option<usize>,
+    vregs: &'a [u8],
+    entry_states: &'a mut [Option<Vec<RegTy>>],
+    used_captures: &'a mut BTreeSet<usize>,
+    guard_globals: &'a mut BTreeSet<(usize, usize)>,
+    has_ret_int: &'a mut bool,
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "single-pass scalar register abstract transfer over tier-1 opcodes"
+)]
+fn analyze_scalar_instr(
+    ctx: &mut ScalarStepCtx<'_>,
+    pc: usize,
+    state: &mut [RegTy],
+) -> Option<ScalarStep> {
+    let len = ctx.func.instructions.len();
+    let instr = &ctx.func.instructions[pc];
+    let op = match instr {
+        Instr::Global { .. } | Instr::Closure { .. } | Instr::GuardInlined { .. } => {
+            step_scalar_closure_instr(
+                ctx.prepared,
+                ctx.session_mode,
+                instr,
+                pc,
+                len,
+                state,
+                ctx.entry_states,
+                ctx.guard_globals,
+                ctx.vregs,
+            )?;
+            None
+        }
+        Instr::Drop { src } => {
+            if *state.get(*src)? == RegTy::Uninit {
+                return None;
+            }
+            state[*src] = RegTy::Uninit;
+            if pc + 1 >= len || !merge_state(ctx.entry_states, pc + 1, state) {
+                return None;
+            }
+            None
+        }
+        Instr::Literal { dst, value } => {
+            let (val, ty) = match *value {
+                Immediate::Int(n) => (n, RegTy::Int),
+                Immediate::Bool(b) => (i32::from(b), RegTy::Bool),
+                _ => return None,
+            };
+            *state.get_mut(*dst)? = ty;
+            if pc + 1 >= len || !merge_state(ctx.entry_states, pc + 1, state) {
+                return None;
+            }
+            Some(UnfoldedScalarOp::Const {
+                dst: ctx.vregs[*dst],
+                val,
+            })
+        }
+        Instr::Project { dst, object, field } | Instr::ProjectOwned { dst, object, field } => {
+            match *state.get(*object)? {
+                RegTy::SelfClos if Some(*object) == ctx.self_slot_opt && *dst != *object => {
+                    if matches!(instr, Instr::ProjectOwned { .. }) {
+                        state[*object] = RegTy::Uninit;
+                    }
+                    *state.get_mut(*dst)? = RegTy::Int;
+                    ctx.used_captures.insert(*field);
+                    if pc + 1 >= len || !merge_state(ctx.entry_states, pc + 1, state) {
+                        return None;
+                    }
+                    Some(UnfoldedScalarOp::LoadCapture {
+                        dst: ctx.vregs[*dst],
+                        cap_idx: *field,
+                    })
+                }
+                RegTy::MatchPair(src_vreg) if *field == 1 && *dst != *object => {
+                    if matches!(instr, Instr::ProjectOwned { .. }) {
+                        state[*object] = RegTy::Uninit;
+                    }
+                    *state.get_mut(*dst)? = RegTy::Int;
+                    if pc + 1 >= len || !merge_state(ctx.entry_states, pc + 1, state) {
+                        return None;
+                    }
+                    Some(UnfoldedScalarOp::Copy {
+                        dst: ctx.vregs[*dst],
+                        src: src_vreg,
+                    })
+                }
+                RegTy::KnownClosure {
+                    caps, len: cap_len, ..
+                } if *field < usize::from(cap_len) && *dst != *object => {
+                    if matches!(instr, Instr::ProjectOwned { .. }) {
+                        state[*object] = RegTy::Uninit;
+                    }
+                    *state.get_mut(*dst)? = RegTy::Int;
+                    if pc + 1 >= len || !merge_state(ctx.entry_states, pc + 1, state) {
+                        return None;
+                    }
+                    Some(UnfoldedScalarOp::Copy {
+                        dst: ctx.vregs[*dst],
+                        src: caps[*field],
+                    })
+                }
+                _ => return None,
+            }
+        }
+        Instr::Dup { src, dst } => {
+            let ty = *state.get(*src)?;
+            if !matches!(ty, RegTy::Int | RegTy::Bool) {
+                return None;
+            }
+            *state.get_mut(*dst)? = ty;
+            if pc + 1 >= len || !merge_state(ctx.entry_states, pc + 1, state) {
+                return None;
+            }
+            Some(UnfoldedScalarOp::Copy {
+                dst: ctx.vregs[*dst],
+                src: ctx.vregs[*src],
+            })
+        }
+        Instr::Move { dst, src } => {
+            let ty = *state.get(*src)?;
+            if !matches!(ty, RegTy::Int | RegTy::Bool) {
+                return None;
+            }
+            state[*src] = RegTy::Uninit;
+            *state.get_mut(*dst)? = ty;
+            if pc + 1 >= len || !merge_state(ctx.entry_states, pc + 1, state) {
+                return None;
+            }
+            Some(UnfoldedScalarOp::Copy {
+                dst: ctx.vregs[*dst],
+                src: ctx.vregs[*src],
+            })
+        }
+        Instr::Binary {
+            dst,
+            op,
+            left,
+            right,
+        } => {
+            let uop = translate_bin_op(
+                *dst,
+                *op,
+                ValueSource::Slot(*left),
+                ValueSource::Slot(*right),
+                state,
+                ctx.vregs,
+            )?;
+            if pc + 1 >= len || !merge_state(ctx.entry_states, pc + 1, state) {
+                return None;
+            }
+            Some(uop)
+        }
+        Instr::Compute {
+            dst,
+            op,
+            left,
+            right,
+        } => {
+            let uop = translate_bin_op(*dst, *op, *left, *right, state, ctx.vregs)?;
+            if pc + 1 >= len || !merge_state(ctx.entry_states, pc + 1, state) {
+                return None;
+            }
+            Some(uop)
+        }
+        Instr::Neg {
+            dst,
+            num: Num::Int,
+            src,
+        } => {
+            if *state.get(*src)? != RegTy::Int {
+                return None;
+            }
+            state[*src] = RegTy::Uninit;
+            *state.get_mut(*dst)? = RegTy::Int;
+            if pc + 1 >= len || !merge_state(ctx.entry_states, pc + 1, state) {
+                return None;
+            }
+            Some(UnfoldedScalarOp::IntNeg {
+                dst: ctx.vregs[*dst],
+                src: ctx.vregs[*src],
+            })
+        }
+        Instr::Not { dst, src } => {
+            if *state.get(*src)? != RegTy::Bool {
+                return None;
+            }
+            state[*src] = RegTy::Uninit;
+            *state.get_mut(*dst)? = RegTy::Bool;
+            if pc + 1 >= len || !merge_state(ctx.entry_states, pc + 1, state) {
+                return None;
+            }
+            Some(UnfoldedScalarOp::BoolNot {
+                dst: ctx.vregs[*dst],
+                src: ctx.vregs[*src],
+            })
+        }
+        Instr::Apply {
+            dst,
+            function,
+            argument,
+        } => {
+            let uop = translate_div_rem_apply(
+                ctx.prepared,
+                *dst,
+                *function,
+                *argument,
+                state,
+                ctx.vregs,
+            )?;
+            if pc + 1 >= len || !merge_state(ctx.entry_states, pc + 1, state) {
+                return None;
+            }
+            Some(uop)
+        }
+        Instr::TailApply {
+            dst,
+            function,
+            argument,
+        } if pc + 1 < len
+            && matches!(ctx.func.instructions[pc + 1], Instr::Return { value } if value == *dst) =>
+        {
+            let uop = translate_div_rem_apply(
+                ctx.prepared,
+                *dst,
+                *function,
+                *argument,
+                state,
+                ctx.vregs,
+            )?;
+            if !merge_state(ctx.entry_states, pc + 1, state) {
+                return None;
+            }
+            Some(uop)
+        }
+        Instr::Primitive {
+            dst,
+            kind: kind @ (Intrinsic::IntUnsafeDiv | Intrinsic::IntUnsafeRem),
+            args,
+        } if args.len() == 2 && args[0] != args[1] => {
+            let (l, r) = (args[0], args[1]);
+            if *state.get(l)? != RegTy::Int || *state.get(r)? != RegTy::Int {
+                return None;
+            }
+            state[l] = RegTy::Uninit;
+            state[r] = RegTy::Uninit;
+            *state.get_mut(*dst)? = RegTy::Int;
+            if pc + 1 >= len || !merge_state(ctx.entry_states, pc + 1, state) {
+                return None;
+            }
+            Some(UnfoldedScalarOp::IntUnsafeDivRem {
+                dst: ctx.vregs[*dst],
+                is_rem: *kind == Intrinsic::IntUnsafeRem,
+                left: ctx.vregs[l],
+                right: ctx.vregs[r],
+            })
+        }
+        Instr::Jump { target } if *target > pc && *target < len => {
+            if !merge_state(ctx.entry_states, *target, state) {
+                return None;
+            }
+            Some(UnfoldedScalarOp::Jump {
+                target: u8::try_from(*target).ok()?,
+            })
+        }
+        Instr::Branch {
+            condition,
+            then_pc,
+            else_pc,
+        } if *then_pc > pc && *else_pc > pc && *then_pc < len && *else_pc < len => {
+            if *state.get(*condition)? != RegTy::Bool {
+                return None;
+            }
+            state[*condition] = RegTy::Uninit;
+            if !merge_state(ctx.entry_states, *then_pc, state)
+                || !merge_state(ctx.entry_states, *else_pc, state)
+            {
+                return None;
+            }
+            Some(UnfoldedScalarOp::Branch {
+                cond: ctx.vregs[*condition],
+                then_pc: u8::try_from(*then_pc).ok()?,
+                else_pc: u8::try_from(*else_pc).ok()?,
+            })
+        }
+        Instr::CompareBranch {
+            op,
+            left,
+            right,
+            then_pc,
+            else_pc,
+        } if *then_pc > pc && *else_pc > pc && *then_pc < len && *else_pc < len => {
+            let cmp = map_int_cmp(*op)?;
+            let l_src = check_int_source(*left, state, ctx.vregs, true)?;
+            let r_src = check_int_source(*right, state, ctx.vregs, true)?;
+            if !merge_state(ctx.entry_states, *then_pc, state)
+                || !merge_state(ctx.entry_states, *else_pc, state)
+            {
+                return None;
+            }
+            Some(UnfoldedScalarOp::CmpBranch {
+                op: cmp,
+                left: l_src,
+                right: r_src,
+                then_pc: u8::try_from(*then_pc).ok()?,
+                else_pc: u8::try_from(*else_pc).ok()?,
+            })
+        }
+        Instr::Return { value } => {
+            if *state.get(*value)? != RegTy::Int {
+                return None;
+            }
+            *ctx.has_ret_int = true;
+            Some(UnfoldedScalarOp::RetInt {
+                src: ctx.vregs[*value],
+            })
+        }
+        _ => return None,
+    };
+    Some(op.map_or(ScalarStep::Skip, ScalarStep::Emit))
 }

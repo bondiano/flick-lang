@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 use crate::plugins::PluginError;
 use crate::tier0::DictLabelId;
 
+use super::machine_try_fuse::ScalarTryTemplate;
 use super::opcode::{Immediate, Instr};
 use super::opt_scalar_handlers::ScalarTailTemplate;
 
@@ -94,6 +95,8 @@ pub struct PreparedStats {
     pub guard_inlined: usize,
     pub unpack_owned: usize,
     pub perform_scalar: usize,
+    pub try_call: usize,
+    pub perform_unit_memo: usize,
 }
 
 /// Closed compile-time value operand stored inside [`PoolEntry`].
@@ -204,6 +207,10 @@ pub struct Prepared {
     pub(crate) spec_recipes: BTreeMap<CodeId, SpecRecipe>,
     #[cfg_attr(feature = "vm-plugins", serde(default))]
     pub(crate) scalar_arms: BTreeMap<usize, ScalarTailTemplate>,
+    #[cfg_attr(feature = "vm-plugins", serde(default))]
+    pub(crate) scalar_try_callees: BTreeMap<usize, ScalarTryTemplate>,
+    #[cfg_attr(feature = "vm-plugins", serde(default))]
+    pub(crate) pure_unit_arms: BTreeMap<usize, Vec<(usize, usize)>>,
 }
 
 impl Prepared {
@@ -238,10 +245,12 @@ impl Prepared {
                         stats.fused_tail_calls += 1;
                     }
                     Instr::LoadPool { .. } => stats.load_pool += 1,
-                    Instr::ClosureSpec { .. } => stats.closure_spec += 1,
+                    Instr::ClosureSpec(_) => stats.closure_spec += 1,
                     Instr::GuardInlined { .. } => stats.guard_inlined += 1,
                     Instr::UnpackOwned { .. } => stats.unpack_owned += 1,
                     Instr::PerformScalar { .. } => stats.perform_scalar += 1,
+                    Instr::TryCall(_) => stats.try_call += 1,
+                    Instr::PerformUnitMemo { .. } => stats.perform_unit_memo += 1,
                     _ => {}
                 }
             }

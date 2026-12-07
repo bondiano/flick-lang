@@ -10,6 +10,8 @@ import Formal.Bytecode.Opt.ClosureSpec
 import Formal.Bytecode.Opt.ShortApply
 import Formal.Bytecode.Opt.OwnedProj
 import Formal.Bytecode.Opt.ScalarHandlers
+import Formal.Bytecode.Opt.TryUnitArm
+import Formal.Bytecode.Opt.Pipeline
 
 /-!
 # Tier 1 register bytecode

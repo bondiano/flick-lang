@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use flick_core::ir::memory::{CodeId, MemorySpan};
 
 use super::opcode::{
-    Immediate, Instr, PoolNodeKind, PoolVal, Prepared, SpecCaptureSource, SpecRecipe,
+    ClosureSpecOp, Immediate, Instr, PoolNodeKind, PoolVal, Prepared, SpecCaptureSource, SpecRecipe,
 };
 use super::opt_closure_hoist::{
     can_specialize_self_param, collect_only_getter_fields, find_hoistable_methods,
@@ -24,7 +24,7 @@ use super::opt_slots::{collect_branch_targets, instr_reads_slot, instr_writes_sl
 
 const DET_SYNTH_CODE_BASE: CodeId = 0x8000_0000;
 static SESSION_SYNTH_CODE_NEXT: AtomicU32 = AtomicU32::new(0x9000_0000);
-const MAX_SPEC_FUNCTIONS: usize = 256;
+pub(crate) const MAX_SPEC_FUNCTIONS: usize = 256;
 pub(super) const MAX_SPEC_DEPTH: usize = 8;
 
 #[derive(Clone)]
@@ -354,7 +354,7 @@ impl SpecEngine {
         let (spec_code, extra_guards) =
             self.specialize_closure(prepared, target, &cap_specs, &hoisted, 0)?;
         guards.extend(extra_guards);
-        Some(Instr::ClosureSpec {
+        Some(Instr::ClosureSpec(Box::new(ClosureSpecOp {
             dst,
             base_code: target,
             spec_code,
@@ -363,7 +363,7 @@ impl SpecEngine {
             kept_captures,
             hoisted,
             hit_pc: 0,
-        })
+        })))
     }
 
     pub(super) fn specialize_closure(

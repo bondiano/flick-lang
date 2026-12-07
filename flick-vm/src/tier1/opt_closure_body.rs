@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use flick_core::ir::memory::MemorySpan;
 
-use super::opcode::{CompiledFunction, Instr, Prepared};
+use super::opcode::{ClosureSpecOp, CompiledFunction, Instr, Prepared};
 use super::opt_closure_hoist::{find_hoistable_methods, materialize_const_chunk};
 use super::opt_closure_spec::{CapSpec, MAX_SPEC_DEPTH, SpecEngine};
 use super::opt_const_eval::{ConstVal, EvalCtx, GuardSet};
@@ -376,7 +376,7 @@ impl SpecEngine {
                 captures: kept_slots,
             }
         } else {
-            Instr::ClosureSpec {
+            Instr::ClosureSpec(Box::new(ClosureSpecOp {
                 dst,
                 base_code: inner_code,
                 spec_code,
@@ -385,7 +385,7 @@ impl SpecEngine {
                 kept_captures: kept_indices,
                 hoisted,
                 hit_pc: 0,
-            }
+            }))
         };
         Some((instr, sub_guards))
     }

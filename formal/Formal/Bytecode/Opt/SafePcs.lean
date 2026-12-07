@@ -58,7 +58,7 @@ theorem foldl_setLocal_pc (xs : List (Nat × Val)) (f0 : Frame) :
 /-- Explicit intra-function jump targets of a bytecode instruction. -/
 def BInstr.jumpTargets : BInstr → List Nat
   | .branch _ t e | .compareBranch _ _ _ t e | .matchBranch _ _ t e => [t, e]
-  | .loadPool _ _ h | .unpackOwned _ _ _ h => [h]
+  | .loadPool _ _ h | .unpackOwned _ _ _ h | .tryCall _ _ _ _ _ _ _ _ h => [h]
   | .closureSpec _ _ _ _ _ _ _ h => if h == 0 then [] else [h]
   | .jump t => [t]
   | .guardInlined _ m => [m]
@@ -351,6 +351,62 @@ theorem stepInstr_safe {Bad : CodeId → Nat → Prop} (h0 : ∀ c, ¬ Bad c 0)
             rcases p with ⟨vArg, f1⟩
             cases vArg with
             | int _ =>
+                have hf1 : FrameSafe Bad f1 := by
+                  intro c pc hp; rw [takeLocal_pc ht] at hp; exact hf c pc hp
+                rw [ht] at hfast; dsimp only at hfast
+                repeat' (
+                  first
+                  | contradiction
+                  | (injection hfast with hEq; rw [← hEq]
+                     exact actionSafe_pure ⟨htop f1 pDst _ hf1, trivial, hcs, hfbs⟩)
+                  | (split at hfast))
+            | _ => rw [ht] at hfast; nomatch hfast
+  · -- tryCall
+    rename_i tDst tBody tCallee tPre tGuards tArgs tSel tSelCaps tHit
+    simp only [stepFused, stepOpt]
+    have hhit_ok : ¬ Bad code tHit := htgts tHit (by simp [BInstr.jumpTargets])
+    cases htf : tryCallFast bp { s with frames := f :: rest } f rest
+        tDst tBody tCallee tPre tGuards tArgs tSel tSelCaps tHit with
+    | none => exact actionSafe_pure ⟨hframes, hms, hcs, hfbs⟩
+    | some sFast =>
+        dsimp only
+        unfold tryCallFast at htf
+        split at htf
+        · cases tArgs with
+          | nil => nomatch htf
+          | cons a0 as0 =>
+              cases as0 with
+              | cons _ _ => nomatch htf
+              | nil =>
+                  dsimp only at htf
+                  cases ht : f.takeLocal a0 with
+                  | none => rw [ht] at htf; nomatch htf
+                  | some p =>
+                      rcases p with ⟨vArg, f1⟩
+                      rw [ht] at htf; dsimp only at htf
+                      have hpc1 := takeLocal_pc ht
+                      have hjmp : FramesSafe Bad (jump f1 tHit :: rest) := hjump f1 tHit hpc1 hhit_ok
+                      repeat' (
+                        first
+                        | contradiction
+                        | exact actionSafe_pure
+                            (pushCallFrame_safe h0 rfl htf hjmp hcs hfbs)
+                        | (split at htf))
+        · contradiction
+  · -- performUnitMemo
+    rename_i pDst pEff pOp pUnit
+    simp only [stepFused, stepOpt]
+    cases hfast : unitMemoPerformFast bp { s with frames := f :: rest } f rest pDst pEff pOp pUnit with
+    | none => exact stepOp_safe h0 hf hrest hms hcs hfbs
+    | some sFast =>
+        dsimp only
+        unfold unitMemoPerformFast at hfast
+        cases ht : f.takeLocal pUnit with
+        | none => rw [ht] at hfast; nomatch hfast
+        | some p =>
+            rcases p with ⟨vArg, f1⟩
+            cases vArg with
+            | unit =>
                 have hf1 : FrameSafe Bad f1 := by
                   intro c pc hp; rw [takeLocal_pc ht] at hp; exact hf c pc hp
                 rw [ht] at hfast; dsimp only at hfast

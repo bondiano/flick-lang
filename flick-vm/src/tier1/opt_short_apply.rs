@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use flick_core::ir::memory::MemorySpan;
 
-use super::opcode::{Instr, PoolNodeKind, PoolVal, Prepared};
+use super::opcode::{CompiledFunction, Instr, PoolNodeKind, PoolVal, Prepared};
 use super::opt_pc::{
     collect_jump_targets, compute_fallback_pcs, is_block_end, remap_instr_targets,
 };
@@ -109,7 +109,7 @@ fn template_return_closure_code(prepared: &Prepared, tpl: &ShortPureTemplate) ->
     };
     match &tpl.instructions[len - 2] {
         Instr::Closure { dst, code, .. } if dst == ret_s => Some(*code),
-        Instr::ClosureSpec { dst, spec_code, .. } if dst == ret_s => Some(*spec_code),
+        Instr::ClosureSpec(op) if op.dst == *ret_s => Some(op.spec_code),
         Instr::LoadPool { dst, pool_id, .. } if dst == ret_s => {
             match &prepared.dict_pool.get(*pool_id)?.kind {
                 PoolNodeKind::Closure { code, .. } => Some(*code),
@@ -118,6 +118,18 @@ fn template_return_closure_code(prepared: &Prepared, tpl: &ShortPureTemplate) ->
         }
         _ => None,
     }
+}
+
+fn is_ref_set_partial_wrapper(prepared: &Prepared, func: &CompiledFunction) -> bool {
+    func.instructions.iter().any(|instr| match instr {
+        Instr::Closure { code, .. } => prepared.functions.get(*code).is_some_and(|inner| {
+            inner
+                .instructions
+                .iter()
+                .any(|i| matches!(i, Instr::RefSet { .. }))
+        }),
+        _ => false,
+    })
 }
 
 pub(super) fn optimize_short_applies(prepared: &mut Prepared) {
@@ -130,7 +142,7 @@ pub(super) fn optimize_short_applies(prepared: &mut Prepared) {
             .iter()
             .enumerate()
             .map(|(idx, f)| {
-                if recursive.contains(&idx) {
+                if recursive.contains(&idx) || is_ref_set_partial_wrapper(prepared, f) {
                     None
                 } else {
                     analyze_short_pure(f)
@@ -416,9 +428,9 @@ fn step_slot_env(prepared: &Prepared, instr: &Instr, env: &mut SlotEnv) {
             env.kill(*dst);
             env.closure.insert(*dst, *code);
         }
-        Instr::ClosureSpec { dst, spec_code, .. } => {
-            env.kill(*dst);
-            env.closure.insert(*dst, *spec_code);
+        Instr::ClosureSpec(op) => {
+            env.kill(op.dst);
+            env.closure.insert(op.dst, op.spec_code);
         }
         Instr::Construct {
             dst, fields, dicts, ..

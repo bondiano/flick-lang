@@ -18,7 +18,7 @@ use std::{error, fmt};
 use flick_core::ir::memory::{HostPrimitive, Intrinsic};
 
 use super::verify_bytecode_instr::verify_instr;
-use super::verify_bytecode_opt::verify_opt_tables;
+use super::verify_bytecode_opt_tables::verify_opt_tables;
 use crate::tier1::opcode::{CompiledFunction, Instr, Prepared};
 
 /// Structured error returned when tier-1 register bytecode fails verification.

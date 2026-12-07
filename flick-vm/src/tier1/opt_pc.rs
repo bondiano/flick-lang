@@ -27,8 +27,11 @@ pub(super) fn collect_jump_targets(instructions: &[Instr]) -> BTreeSet<usize> {
             Instr::LoadPool { hit_pc, .. } | Instr::UnpackOwned { hit_pc, .. } => {
                 targets.insert(*hit_pc);
             }
-            Instr::ClosureSpec { hit_pc, .. } if *hit_pc != 0 => {
-                targets.insert(*hit_pc);
+            Instr::TryCall(op) => {
+                targets.insert(op.hit_pc);
+            }
+            Instr::ClosureSpec(op) if op.hit_pc != 0 => {
+                targets.insert(op.hit_pc);
             }
             Instr::Jump { target } => {
                 targets.insert(*target);
@@ -49,12 +52,16 @@ pub(super) fn compute_fallback_pcs(instrs: &[Instr]) -> Vec<bool> {
     let mut fb = vec![false; len];
     for (pc, instr) in instrs.iter().enumerate() {
         match instr {
-            Instr::LoadPool { hit_pc, .. }
-            | Instr::UnpackOwned { hit_pc, .. }
-            | Instr::ClosureSpec { hit_pc, .. }
+            Instr::LoadPool { hit_pc, .. } | Instr::UnpackOwned { hit_pc, .. }
                 if *hit_pc > pc + 1 && *hit_pc <= len =>
             {
                 fb[pc + 1..*hit_pc].fill(true);
+            }
+            Instr::ClosureSpec(op) if op.hit_pc > pc + 1 && op.hit_pc <= len => {
+                fb[pc + 1..op.hit_pc].fill(true);
+            }
+            Instr::TryCall(op) if op.hit_pc > pc + 1 && op.hit_pc <= len => {
+                fb[pc + 1..op.hit_pc].fill(true);
             }
             Instr::GuardInlined { miss_pc, .. } if *miss_pc > pc && *miss_pc <= len => {
                 if let Instr::Jump { target } = &instrs[*miss_pc - 1]
@@ -116,10 +123,14 @@ pub(super) fn rewrite_with_pc_map(
     for &(new_idx, old_target_pc) in extra_pc_fixes {
         let mapped = pc_map[old_target_pc];
         match &mut out_instrs[new_idx] {
-            Instr::LoadPool { hit_pc, .. }
-            | Instr::ClosureSpec { hit_pc, .. }
-            | Instr::UnpackOwned { hit_pc, .. } => {
+            Instr::LoadPool { hit_pc, .. } | Instr::UnpackOwned { hit_pc, .. } => {
                 *hit_pc = mapped;
+            }
+            Instr::ClosureSpec(op) => {
+                op.hit_pc = mapped;
+            }
+            Instr::TryCall(op) => {
+                op.hit_pc = mapped;
             }
             Instr::Jump { target } => {
                 *target = mapped;
@@ -150,8 +161,11 @@ pub(super) fn remap_instr_targets(instr: &mut Instr, pc_map: &[usize]) {
         Instr::LoadPool { hit_pc, .. } | Instr::UnpackOwned { hit_pc, .. } => {
             *hit_pc = pc_map[*hit_pc];
         }
-        Instr::ClosureSpec { hit_pc, .. } if *hit_pc != 0 => {
-            *hit_pc = pc_map[*hit_pc];
+        Instr::TryCall(op) => {
+            op.hit_pc = pc_map[op.hit_pc];
+        }
+        Instr::ClosureSpec(op) if op.hit_pc != 0 => {
+            op.hit_pc = pc_map[op.hit_pc];
         }
         Instr::Jump { target } => {
             *target = pc_map[*target];

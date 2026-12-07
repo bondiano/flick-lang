@@ -13,7 +13,7 @@ use flick_core::ir::memory::{Intrinsic, MemorySpan};
 use flick_core::numeric::{Arith, Num};
 use flick_core::types::OpClass;
 
-use super::opcode::{CompiledFunction, Immediate, Instr, Prepared, ValueSource};
+use super::opcode::{CompiledFunction, Immediate, Instr, PoolNodeKind, Prepared, ValueSource};
 use super::opt_pc::{collect_jump_targets, compute_fallback_pcs, rewrite_with_pc_map};
 use super::opt_scalar_handlers::{
     IntCmpOp, ParamInit, RegTy, ScalarSrc, UnfoldedScalarOp, analyze_scalar_tail,
@@ -30,6 +30,69 @@ pub(super) fn merge_state(
         entry_states[target] = Some(next.to_vec());
         true
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn step_scalar_closure_instr(
+    prepared: &Prepared,
+    session_mode: bool,
+    instr: &Instr,
+    pc: usize,
+    len: usize,
+    state: &mut [RegTy],
+    entry_states: &mut [Option<Vec<RegTy>>],
+    guard_globals: &mut BTreeSet<(usize, usize)>,
+    vregs: &[u8],
+) -> Option<()> {
+    match instr {
+        Instr::Global { dst, global } => {
+            if session_mode {
+                return None;
+            }
+            let (init_code, fn_code) = match_static_global_closure(prepared, *global)?;
+            guard_globals.insert((*global, init_code));
+            *state.get_mut(*dst)? = RegTy::KnownClosure {
+                code: fn_code,
+                caps: [0; 4],
+                len: 0,
+            };
+        }
+        Instr::Closure {
+            dst,
+            code,
+            captures,
+        } if captures.len() <= 4 => {
+            let mut caps = [0u8; 4];
+            for (i, &c_slot) in captures.iter().enumerate() {
+                if *state.get(c_slot)? != RegTy::Int {
+                    return None;
+                }
+                state[c_slot] = RegTy::Uninit;
+                caps[i] = vregs[c_slot];
+            }
+            *state.get_mut(*dst)? = RegTy::KnownClosure {
+                code: *code,
+                caps,
+                len: u8::try_from(captures.len()).ok()?,
+            };
+        }
+        Instr::GuardInlined {
+            callee: Some((fn_slot, expected_code)),
+            miss_pc,
+        } if *miss_pc > pc + 1 => {
+            let RegTy::KnownClosure { code, .. } = *state.get(*fn_slot)? else {
+                return None;
+            };
+            if code != *expected_code {
+                return None;
+            }
+        }
+        _ => return None,
+    }
+    if pc + 1 >= len || !merge_state(entry_states, pc + 1, state) {
+        return None;
+    }
+    Some(())
 }
 
 pub(super) fn match_static_global_closure(
@@ -279,10 +342,10 @@ fn match_perform_shim(func: &CompiledFunction, candidate_ops: &BTreeSet<usize>) 
     }
 }
 
-pub(super) fn optimize_scalar_handlers(prepared: &mut Prepared) {
+pub(super) fn optimize_scalar_handlers(prepared: &mut Prepared, session_mode: bool) {
     let mut scalar_arms = BTreeMap::new();
     for func_idx in 0..prepared.functions.len() {
-        if let Some(tpl) = analyze_scalar_tail(prepared, func_idx) {
+        if let Some(tpl) = analyze_scalar_tail(prepared, func_idx, session_mode) {
             scalar_arms.insert(func_idx, tpl);
         }
     }
@@ -293,13 +356,36 @@ pub(super) fn optimize_scalar_handlers(prepared: &mut Prepared) {
 
     let mut candidate_ops = BTreeSet::new();
     for func in &prepared.functions {
+        let mut slot_codes = BTreeMap::new();
         for instr in &func.instructions {
-            if let Instr::Handle { operations, .. } = instr {
-                for op in operations {
-                    if op.class == OpClass::Tail && op.dicts == 0 && op.arity == 1 {
-                        candidate_ops.insert(op.op_id);
+            match instr {
+                Instr::Closure { dst, code, .. } => {
+                    slot_codes.insert(*dst, *code);
+                }
+                Instr::ClosureSpec(op) => {
+                    slot_codes.insert(op.dst, op.spec_code);
+                }
+                Instr::LoadPool { dst, pool_id, .. } => {
+                    if let Some(entry) = prepared.dict_pool.get(*pool_id)
+                        && let PoolNodeKind::Closure { code, .. } = &entry.kind
+                    {
+                        slot_codes.insert(*dst, *code);
                     }
                 }
+                Instr::Handle { operations, .. } => {
+                    for op in operations {
+                        if op.class == OpClass::Tail
+                            && op.dicts == 0
+                            && op.arity == 1
+                            && slot_codes
+                                .get(&op.function)
+                                .is_some_and(|c| scalar_arms.contains_key(c))
+                        {
+                            candidate_ops.insert(op.op_id);
+                        }
+                    }
+                }
+                _ => {}
             }
         }
     }

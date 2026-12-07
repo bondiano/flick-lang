@@ -120,6 +120,7 @@ pub(crate) enum UnfoldedScalarOp {
     RetInt {
         src: u8,
     },
+    Bail,
 }
 
 #[derive(Debug, Clone)]
@@ -132,6 +133,7 @@ pub(crate) struct ScalarTailTemplate {
 }
 
 #[derive(Debug, Clone)]
+#[cfg_attr(feature = "vm-plugins", derive(Serialize, Deserialize))]
 pub(crate) enum FoldedScalarOp {
     Const {
         dst: u8,
@@ -191,13 +193,14 @@ pub(crate) enum FoldedScalarOp {
     RetInt {
         src: u8,
     },
+    Bail,
 }
 
 #[derive(Debug, Clone)]
 pub(crate) struct FoldedScalarArm {
     arg_reg: u8,
     pub(crate) guard_globals: Vec<(usize, usize)>,
-    ops: Vec<FoldedScalarOp>,
+    pub(crate) ops: Vec<FoldedScalarOp>,
 }
 
 impl ScalarTailTemplate {
@@ -291,6 +294,7 @@ impl ScalarTailTemplate {
                     else_pc,
                 },
                 UnfoldedScalarOp::RetInt { src } => FoldedScalarOp::RetInt { src },
+                UnfoldedScalarOp::Bail => FoldedScalarOp::Bail,
             })
             .collect();
         Some(FoldedScalarArm {
@@ -304,110 +308,118 @@ impl ScalarTailTemplate {
 impl FoldedScalarArm {
     /// Executes the capture-folded scalar arm entirely on stack `i32` registers,
     /// returning `None` if an unsafe division by zero must raise a language defect.
-    #[allow(clippy::too_many_lines)]
     pub(crate) fn eval(&self, arg: i32) -> Option<(i32, usize)> {
         let mut regs = [0i32; MAX_SCALAR_SLOTS];
         regs[self.arg_reg as usize] = arg;
-        let mut pc = 0usize;
-        let mut steps = 0usize;
-        while let Some(op) = self.ops.get(pc) {
-            steps += 1;
-            match *op {
-                FoldedScalarOp::Const { dst, val } => {
-                    regs[dst as usize] = val;
-                    pc += 1;
-                }
-                FoldedScalarOp::Copy { dst, src } => {
-                    regs[dst as usize] = regs[src as usize];
-                    pc += 1;
-                }
-                FoldedScalarOp::IntArith {
-                    dst,
-                    op: arith,
-                    left,
-                    right,
-                } => {
-                    regs[dst as usize] = int_arith(arith, left.read(&regs), right.read(&regs));
-                    pc += 1;
-                }
-                FoldedScalarOp::IntCmp {
-                    dst,
-                    op: cmp,
-                    left,
-                    right,
-                } => {
-                    regs[dst as usize] = i32::from(cmp.eval(left.read(&regs), right.read(&regs)));
-                    pc += 1;
-                }
-                FoldedScalarOp::IntNeg { dst, src } => {
-                    regs[dst as usize] = regs[src as usize].wrapping_neg();
-                    pc += 1;
-                }
-                FoldedScalarOp::IntUnsafeDivRem {
-                    dst,
-                    is_rem,
-                    left,
-                    right,
-                } => {
-                    let b = regs[right as usize];
-                    if b == 0 {
-                        return None;
-                    }
-                    let a = regs[left as usize];
-                    regs[dst as usize] = if is_rem {
-                        a.wrapping_rem(b)
-                    } else {
-                        a.wrapping_div(b)
-                    };
-                    pc += 1;
-                }
-                FoldedScalarOp::BoolBin {
-                    dst,
-                    is_and,
-                    left,
-                    right,
-                } => {
-                    let a = regs[left as usize] != 0;
-                    let b = regs[right as usize] != 0;
-                    regs[dst as usize] = i32::from(if is_and { a && b } else { a || b });
-                    pc += 1;
-                }
-                FoldedScalarOp::BoolNot { dst, src } => {
-                    regs[dst as usize] = i32::from(regs[src as usize] == 0);
-                    pc += 1;
-                }
-                FoldedScalarOp::Jump { target } => {
-                    pc = target as usize;
-                }
-                FoldedScalarOp::Branch {
-                    cond,
-                    then_pc,
-                    else_pc,
-                } => {
-                    pc = if regs[cond as usize] != 0 {
-                        then_pc as usize
-                    } else {
-                        else_pc as usize
-                    };
-                }
-                FoldedScalarOp::CmpBranch {
-                    op: cmp,
-                    left,
-                    right,
-                    then_pc,
-                    else_pc,
-                } => {
-                    pc = if cmp.eval(left.read(&regs), right.read(&regs)) {
-                        then_pc as usize
-                    } else {
-                        else_pc as usize
-                    };
-                }
-                FoldedScalarOp::RetInt { src } => return Some((regs[src as usize], steps)),
-            }
-        }
-        None
+        eval_folded_ops(&self.ops, &mut regs)
     }
+}
+
+#[allow(clippy::too_many_lines)]
+pub(crate) fn eval_folded_ops(
+    ops: &[FoldedScalarOp],
+    regs: &mut [i32; MAX_SCALAR_SLOTS],
+) -> Option<(i32, usize)> {
+    let mut pc = 0usize;
+    let mut steps = 0usize;
+    while let Some(op) = ops.get(pc) {
+        steps += 1;
+        match *op {
+            FoldedScalarOp::Const { dst, val } => {
+                regs[dst as usize] = val;
+                pc += 1;
+            }
+            FoldedScalarOp::Copy { dst, src } => {
+                regs[dst as usize] = regs[src as usize];
+                pc += 1;
+            }
+            FoldedScalarOp::IntArith {
+                dst,
+                op: arith,
+                left,
+                right,
+            } => {
+                regs[dst as usize] = int_arith(arith, left.read(regs), right.read(regs));
+                pc += 1;
+            }
+            FoldedScalarOp::IntCmp {
+                dst,
+                op: cmp,
+                left,
+                right,
+            } => {
+                regs[dst as usize] = i32::from(cmp.eval(left.read(regs), right.read(regs)));
+                pc += 1;
+            }
+            FoldedScalarOp::IntNeg { dst, src } => {
+                regs[dst as usize] = regs[src as usize].wrapping_neg();
+                pc += 1;
+            }
+            FoldedScalarOp::IntUnsafeDivRem {
+                dst,
+                is_rem,
+                left,
+                right,
+            } => {
+                let b = regs[right as usize];
+                if b == 0 {
+                    return None;
+                }
+                let a = regs[left as usize];
+                regs[dst as usize] = if is_rem {
+                    a.wrapping_rem(b)
+                } else {
+                    a.wrapping_div(b)
+                };
+                pc += 1;
+            }
+            FoldedScalarOp::BoolBin {
+                dst,
+                is_and,
+                left,
+                right,
+            } => {
+                let a = regs[left as usize] != 0;
+                let b = regs[right as usize] != 0;
+                regs[dst as usize] = i32::from(if is_and { a && b } else { a || b });
+                pc += 1;
+            }
+            FoldedScalarOp::BoolNot { dst, src } => {
+                regs[dst as usize] = i32::from(regs[src as usize] == 0);
+                pc += 1;
+            }
+            FoldedScalarOp::Jump { target } => {
+                pc = target as usize;
+            }
+            FoldedScalarOp::Branch {
+                cond,
+                then_pc,
+                else_pc,
+            } => {
+                pc = if regs[cond as usize] != 0 {
+                    then_pc as usize
+                } else {
+                    else_pc as usize
+                };
+            }
+            FoldedScalarOp::CmpBranch {
+                op: cmp,
+                left,
+                right,
+                then_pc,
+                else_pc,
+            } => {
+                pc = if cmp.eval(left.read(regs), right.read(regs)) {
+                    then_pc as usize
+                } else {
+                    else_pc as usize
+                };
+            }
+            FoldedScalarOp::RetInt { src } => return Some((regs[src as usize], steps)),
+            FoldedScalarOp::Bail => return None,
+        }
+    }
+    None
 }
 
 impl Machine<'_, '_> {

@@ -7,7 +7,7 @@ use flick_core::ir::{BinOp, Pat};
 use flick_core::numeric::Num;
 use flick_core::types::OpClass;
 
-use super::opcode::{CompiledHandlerOp, Immediate, Instr, ValueSource};
+use super::opcode::{ClosureSpecOp, CompiledHandlerOp, Immediate, Instr, TryCallOp, ValueSource};
 
 /// One instruction of every variant; the match below keeps the list complete.
 #[allow(clippy::too_many_lines)]
@@ -164,7 +164,7 @@ pub(super) fn samples() -> Vec<Instr> {
             code: 0,
             captures: vec![],
         },
-        Instr::ClosureSpec {
+        Instr::ClosureSpec(Box::new(ClosureSpecOp {
             dst: 0,
             base_code: 0,
             spec_code: 0,
@@ -173,7 +173,7 @@ pub(super) fn samples() -> Vec<Instr> {
             kept_captures: vec![0],
             hoisted: vec![(0, 0)],
             hit_pc: 0,
-        },
+        })),
         Instr::Move { dst: 0, src: 1 },
         Instr::Jump { target: 1 },
         Instr::GuardInlined {
@@ -423,6 +423,22 @@ pub(super) fn samples() -> Vec<Instr> {
             op_id: 0,
             arg: 1,
         },
+        Instr::TryCall(Box::new(TryCallOp {
+            dst: 0,
+            body_code: 0,
+            callee_code: 0,
+            callee_captures: None,
+            guard_globals: vec![(0, 0)],
+            args: vec![1],
+            sel_code: 0,
+            sel_captures: Vec::new(),
+            hit_pc: 2,
+        })),
+        Instr::PerformUnitMemo {
+            dst: 0,
+            op_id: 0,
+            unit: 1,
+        },
     ];
     for sample in &samples {
         match sample {
@@ -460,7 +476,7 @@ pub(super) fn samples() -> Vec<Instr> {
             | Instr::MatchFlag { .. }
             | Instr::MatchBranch { .. }
             | Instr::Closure { .. }
-            | Instr::ClosureSpec { .. }
+            | Instr::ClosureSpec(_)
             | Instr::Apply { .. }
             | Instr::TailApply { .. }
             | Instr::Call { .. }
@@ -533,7 +549,9 @@ pub(super) fn samples() -> Vec<Instr> {
             | Instr::Jump { .. }
             | Instr::GuardInlined { .. }
             | Instr::UnpackOwned { .. }
-            | Instr::PerformScalar { .. } => {}
+            | Instr::PerformScalar { .. }
+            | Instr::TryCall(_)
+            | Instr::PerformUnitMemo { .. } => {}
             // a host call outside the Lean bytecode model, which no
             // certificate holds: plain preparation refuses it
             #[cfg(not(target_arch = "wasm32"))]

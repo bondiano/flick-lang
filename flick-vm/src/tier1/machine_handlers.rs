@@ -12,6 +12,7 @@ use crate::stdlib::{self, FuelCounter, HostContext};
 use crate::tier0::{Data, Error, HostMode, Value};
 
 use super::machine::{End, Machine, OwnerEvidence, RegVal};
+use super::machine_try_fuse::UnitArmMemo;
 use super::machine_unwind::{CapturedFrames, Discard, TransferNext};
 use super::opcode::CompiledHandlerOp;
 use super::opt_scalar_handlers::FoldedScalarArm;
@@ -23,6 +24,7 @@ pub(super) struct InstalledOperation {
     pub(super) arity: usize,
     pub(super) function: RegVal,
     pub(super) scalar_arm: Option<FoldedScalarArm>,
+    pub(super) unit_memo: Option<UnitArmMemo>,
 }
 
 pub(super) struct Activation {
@@ -39,6 +41,7 @@ pub(super) struct Segment {
     pub(super) frame_base: usize,
     pub(super) saved_epoch: u64,
     pub(super) arm_epoch: u64,
+    pub(super) memo_slot: Option<(usize, usize)>,
 }
 
 pub(super) struct CapturedContinuation {
@@ -175,6 +178,8 @@ impl Machine<'_, '_> {
                 let function = iter.next().expect("handler operation");
                 let scalar_arm =
                     self.fold_installed_scalar_arm(op.class, op.dicts, op.arity, &function);
+                let unit_memo =
+                    self.init_installed_unit_memo(op.class, op.dicts, op.arity, &function);
                 InstalledOperation {
                     op_id: op.op_id,
                     class: op.class,
@@ -182,6 +187,7 @@ impl Machine<'_, '_> {
                     arity: op.arity,
                     function,
                     scalar_arm,
+                    unit_memo,
                 }
             })
             .collect();
@@ -296,15 +302,22 @@ impl Machine<'_, '_> {
         if class == OpClass::Control && self.maybe_cutoff_control(hit.frame_index)? {
             return Ok(());
         }
-        let func = {
+        let (func, memo_slot) = {
             let op = &self.activations[&hit.activation_id].operations[hit.op_index];
-            match &op.function {
+            let m_slot = (class == OpClass::Tail
+                && dicts.is_empty()
+                && args.len() == 1
+                && matches!(self.scratch.first(), Some(Value::Unit))
+                && op.unit_memo.as_ref().is_some_and(|m| m.cached.is_none()))
+            .then_some((hit.activation_id, hit.op_index));
+            let f = match &op.function {
                 RegVal::StaticClosure(code) => RegVal::StaticClosure(*code),
                 RegVal::Value(val) => {
                     let rep = val.representation();
                     RegVal::Value(self.heap.dup(&rep)?)
                 }
-            }
+            };
+            (f, m_slot)
         };
         self.dispatch_handler_operation(
             hit.frame_index,
@@ -314,6 +327,7 @@ impl Machine<'_, '_> {
             class,
             func,
             perform_span,
+            memo_slot,
         )
     }
 
@@ -436,6 +450,7 @@ impl Machine<'_, '_> {
         class: OpClass,
         func: RegVal,
         perform_span: Option<MemorySpan>,
+        memo_slot: Option<(usize, usize)>,
     ) -> Result<(), Error> {
         if let Err(err) = self.transfer_fuel(self.frames.len() - at) {
             self.drop_reg(func)?;
@@ -477,6 +492,7 @@ impl Machine<'_, '_> {
                         frame_base: at,
                         saved_epoch,
                         arm_epoch,
+                        memo_slot,
                     },
                 );
                 InvocationEnd::Tail(segment_id)

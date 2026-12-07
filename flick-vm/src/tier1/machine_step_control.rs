@@ -135,6 +135,16 @@ impl Machine<'_, '_> {
                     dst: *dst,
                 };
             }
+            Instr::TryCall(op) => self.exec_try_call(
+                op.dst,
+                op.callee_code,
+                op.callee_captures,
+                &op.guard_globals,
+                &op.args,
+                op.sel_code,
+                &op.sel_captures,
+                op.hit_pc,
+            )?,
             Instr::Handle {
                 dst,
                 body,

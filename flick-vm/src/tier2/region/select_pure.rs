@@ -33,14 +33,10 @@ pub(super) fn collect_transitive_deps(
         }
         for instr in &bytecode.functions[code].instructions {
             match instr {
-                Instr::ClosureSpec {
-                    base_code,
-                    spec_code,
-                    ..
-                } => {
-                    for target in [base_code, spec_code] {
-                        if pure_funcs.contains(target) && !visited_codes.contains(target) {
-                            work.push(*target);
+                Instr::ClosureSpec(op) => {
+                    for target in [op.base_code, op.spec_code] {
+                        if pure_funcs.contains(&target) && !visited_codes.contains(&target) {
+                            work.push(target);
                         }
                     }
                 }
@@ -189,16 +185,18 @@ pub(super) fn entry_applies_impure_closure(
         match instr {
             Instr::Closure {
                 dst, code: target, ..
-            }
-            | Instr::ClosureSpec {
-                dst,
-                base_code: target,
-                ..
             } => {
                 if pure_funcs.contains(target) {
                     impure_slots.remove(dst);
                 } else {
                     impure_slots.insert(*dst);
+                }
+            }
+            Instr::ClosureSpec(op) => {
+                if pure_funcs.contains(&op.base_code) {
+                    impure_slots.remove(&op.dst);
+                } else {
+                    impure_slots.insert(op.dst);
                 }
             }
             Instr::Global { dst, global } => {
@@ -284,7 +282,7 @@ pub(super) fn is_pure_instr_syntax(instr: &Instr) -> bool {
         | Instr::MatchFlag { .. }
         | Instr::MatchBranch { .. }
         | Instr::Closure { .. }
-        | Instr::ClosureSpec { .. }
+        | Instr::ClosureSpec(_)
         | Instr::Move { .. }
         | Instr::Jump { .. }
         | Instr::GuardInlined { .. }
