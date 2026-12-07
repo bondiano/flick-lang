@@ -7,13 +7,11 @@ import {
   Cause as ECause,
   Context,
   DateTime as EDateTime,
-  Duration as EDuration,
   Effect,
   Exit as EExit,
-  Fiber as EFiber,
+  type Fiber as EFiber,
   Metric,
   Option as EOption,
-  Schedule as ESchedule,
   Scheduler,
   Scope as EScope,
   Stream,
@@ -21,18 +19,16 @@ import {
 } from "effect";
 import type { StackFrame } from "effect/References";
 
-import { ownerHooks as hostOwnerHooks, Owner as HostOwner, FlickFiber as HostFlickFiber } from "./owner.ts";
+import { ownerHooks as hostOwnerHooks, Owner as HostOwner } from "./owner.ts";
 import { syncContext, syncIn } from "./sync.ts";
 import { type Cause, type Exit, Raise, dieReason, failReason, failed, fromReasons, interruptReason, raise, succeeded } from "@flick-lang/runtime/rt/cause";
-import { type Ctx, type Fiber, type Run, Suspend, awaitFiber, currentCtx, currentFiber, fiberHooks, forkNow, hosted, evidenced, inCtx, owned, asExit, exitOf, raiseOf, runIn } from "@flick-lang/runtime/rt/fiber";
-import { Duration } from "@flick-lang/runtime/rt/duration";
+import { type Ctx, type Fiber, type Run, Suspend, currentCtx, currentFiber, fiberHooks, forkNow, hosted, evidenced, inCtx, owned, asExit, exitOf, raiseOf, runIn } from "@flick-lang/runtime/rt/fiber";
 import { streamHooks } from "@flick-lang/runtime/rt/ui/stream_hook";
 
-import { FlickFiber as NativeFlickFiber, Owner, close, inside, ownerHooks } from "@flick-lang/runtime/rt/owner";
+import { Owner, close, inside, ownerHooks } from "@flick-lang/runtime/rt/owner";
 
 import { durationHooks } from "@flick-lang/runtime/rt/duration";
-import { Schedule as NativeSchedule, outOf } from "@flick-lang/runtime/rt/effect/Schedule";
-import { nativeParentSpan, tracerHooks } from "@flick-lang/runtime/rt/effect/Tracer";
+import { type Span as NativeSpan, nativeParentSpan, tracerHooks } from "@flick-lang/runtime/rt/effect/Tracer";
 import { causeHooks } from "@flick-lang/runtime/rt/effect/Cause";
 import { dateTimeHooks } from "@flick-lang/runtime/rt/effect/DateTime";
 import { mapped } from "@flick-lang/runtime/rt/effects";
@@ -44,109 +40,26 @@ import { dataFromEffect, dataToEffect, installDataBridge } from "./bridge_data.t
 import { installLayerBridge } from "./bridge_layer.ts";
 import { installSchemaBridge } from "./bridge_schema.ts";
 import { bridgeKernel } from "./bridge_runtime.ts";
-import { durationFromEffect, durationMillis, durationNative, durationToEffect } from "./bridge_duration.ts";
+import { durationMillis, durationNative } from "./bridge_duration.ts";
 export { durationFromEffect, durationToEffect } from "./bridge_duration.ts";
 import { KERNEL, hostOf, hostOwnerOf, settled } from "./bridge_host.ts";
 
-
 import { bindEffectIdentity, bindNativeIdentity, installIdentityBridge, nativeIdentity } from "./bridge_identity.ts";
 export { fiberIdentity } from "./bridge_identity.ts";
+export { fiberFromEffect, fiberToEffect, scheduleFromEffect, scheduleToEffect } from "./bridge_concurrency.ts";
 
 type EffectFiber = EFiber.Fiber<unknown, unknown>;
-
-/** A native schedule's steps as Effect pulls, preserving delays and completion. */
-export const scheduleToEffect = (value: unknown): unknown => {
-  if (!(value instanceof NativeSchedule)) return value;
-  return ESchedule.fromStep(Effect.sync(() => {
-    const step = value.start();
-    return (now: number, input: unknown) => Effect.flatMap(callEffect(() => step(now, input)), (out) => {
-      const [output, delay, done] = outOf(out);
-      if (done) return ECause.done(durationToEffect(output));
-      const duration = delay.nanos === undefined ? EDuration.millis(delay.millis) : EDuration.nanos(delay.nanos);
-      const result: [unknown, EDuration.Duration] = [durationToEffect(output), duration];
-      return Effect.succeed(result);
-    });
-  }));
-};
-
-const isScheduleStep = (value: unknown): value is (now: number, input: unknown) => Effect.Effect<unknown, unknown> =>
-  typeof value === "function";
-
-/** An Effect schedule as native steps, with a fresh stepper for each run. */
-export const scheduleFromEffect = (value: unknown): unknown => {
-  if (!ESchedule.isSchedule(value)) return value;
-  return new NativeSchedule(() => {
-    let step: unknown;
-    return (now, input) => (function* (): Run {
-      if (!isScheduleStep(step)) step = yield fromEffect(ESchedule.toStep(value));
-      if (!isScheduleStep(step)) throw new TypeError("an Effect schedule did not provide a step");
-      const outcome: unknown = yield fromEffect(Effect.exit(step(now, input)));
-      if (!EExit.isExit(outcome)) throw new TypeError("an Effect schedule did not provide an exit");
-      if (EExit.isSuccess(outcome)) {
-        const pair: unknown = outcome.value;
-        if (!Array.isArray(pair) || pair.length !== 2 || !EDuration.isDuration(pair[1]))
-          throw new TypeError("an Effect schedule did not provide an output and duration");
-        const delay = durationFromEffect(pair[1]);
-        if (!(delay instanceof Duration)) throw new TypeError("an Effect schedule gave an invalid duration");
-        const out: [unknown, Duration, boolean] = [durationFromEffect(pair[0]), delay, false];
-        return out;
-      }
-      const failure = ECause.findErrorOption(outcome.cause);
-      if (EOption.isSome(failure) && ECause.isDone(failure.value)) {
-        const out: [unknown, Duration, boolean] = [durationFromEffect(failure.value.value), new Duration(0), true];
-        return out;
-      }
-      return raise(causeIn(outcome.cause));
-    })();
-  });
-};
-
-const nativeFibers = /*#__PURE__*/ new WeakMap<EffectFiber, NativeFlickFiber>();
-const hostFibers = /*#__PURE__*/ new WeakMap<NativeFlickFiber, HostFlickFiber<unknown, unknown>>();
-
-/** An Effect child as a native Fiber; native interruption waits for the Effect child to settle. */
-export const fiberFromEffect = (value: unknown): unknown => {
-  if (!(value instanceof HostFlickFiber)) return value;
-  const ef: EffectFiber = value.fiber;
-  const found = nativeFibers.get(ef);
-  if (found !== undefined) return found;
-  const native = forkNow(() => fromEffect(EFiber.join(ef)), currentCtx());
-  native.interrupt = (by: number): void => { ef.interruptUnsafe(by); };
-  const wrapped = new NativeFlickFiber(native);
-  nativeFibers.set(ef, wrapped);
-  hostFibers.set(wrapped, value);
-  return wrapped;
-};
-
-function* joinNative(fiber: NativeFlickFiber): Run {
-  return raiseOf(asExit(yield awaitFiber(fiber.fiber)));
-}
-
-/** A native child as an Effect Fiber for collections that own or interrupt it. */
-export const fiberToEffect = (value: unknown): unknown => {
-  if (!(value instanceof NativeFlickFiber)) return value;
-  const found = hostFibers.get(value);
-  if (found !== undefined) return found;
-  const ctx = currentCtx();
-  const by = currentFiber().id;
-  const services = Context.add(hostOf(ctx), KERNEL, ctx);
-  const ef = Effect.runForkWith(services)(Effect.onInterrupt(
-    callEffect(() => joinNative(value)),
-    () => Effect.sync(() => value.fiber.interrupt(by)),
-  ));
-  const wrapped = new HostFlickFiber(ef);
-  hostFibers.set(value, wrapped);
-  nativeFibers.set(ef, value);
-  return wrapped;
-};
 
 /** An Effect a binding gave: what it requires is in the services its crossing provides. */
 const isEffect = (u: unknown): u is Effect.Effect<unknown, unknown> => Effect.isEffect(u);
 
 const contextOf = (u: unknown): Context.Context<never> | undefined => (Context.isContext(u) ? u : undefined);
 
-const spanFromEffect = (span: ETracer.AnySpan): unknown => {
-  if (Reflect.has(span, "started") && Array.isArray(Reflect.get(span, "attributes"))) return span;
+const spanFromEffect = (span: ETracer.AnySpan): NativeSpan => {
+  if (Reflect.has(span, "started") && Array.isArray(Reflect.get(span, "attributes"))) {
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- already a native rt Span
+    return span as unknown as NativeSpan;
+  }
   if (span._tag === "ExternalSpan") return {
     name: undefined, spanId: span.spanId, traceId: span.traceId, sampled: span.sampled,
     parent: undefined, kind: undefined, attributes: [], links: [], started: 0n, ended: undefined,
@@ -165,6 +78,40 @@ tracerHooks.parent = () => {
   const host = currentCtx().host;
   const span = Context.isContext(host) ? Context.getOrUndefined(host, ETracer.ParentSpan) : undefined;
   return span === undefined ? undefined : spanFromEffect(span);
+};
+const spanKindOf = (kind: string): ETracer.SpanKind =>
+  kind === "server" || kind === "client" || kind === "producer" || kind === "consumer" ? kind : "internal";
+tracerHooks.open = (name, options) => {
+  const host = currentCtx().host;
+  if (!Context.isContext(host)) return undefined;
+  const tracer = Context.getOrUndefined(host, ETracer.Tracer);
+  if (tracer === undefined) return undefined;
+  const parentSpan = options.root ? undefined : Context.getOrUndefined(host, ETracer.ParentSpan);
+  const startTime = BigInt(Date.now()) * 1_000_000n;
+  const sampled = options.sampled._tag === "Some" ? options.sampled.value : true;
+  const effectSpan = tracer.span({
+    name,
+    parent: parentSpan === undefined ? EOption.none() : EOption.some(parentSpan),
+    annotations: Context.empty(),
+    links: [],
+    startTime,
+    kind: spanKindOf(options.kind_),
+    root: options.root,
+    sampled,
+  });
+  for (const [key, value] of options.attributes) effectSpan.attribute(key, value);
+  const nextHost = options.disablePropagation ? host : Context.add(host, ETracer.ParentSpan, effectSpan);
+  const rtSpan = spanFromEffect(effectSpan);
+  effectSpans.set(rtSpan, effectSpan);
+  return {
+    span: rtSpan,
+    host: nextHost,
+    close: (exit) => {
+      const endTime = BigInt(Date.now()) * 1_000_000n;
+      const eExit = exit.cause === undefined ? EExit.succeed(exit.value) : EExit.failCause(causeToEffect(exit.cause));
+      effectSpan.end(endTime, eExit);
+    },
+  };
 };
 export const inNativeRuntime: Effect.Effect<boolean> = Effect.withFiber((fiber) =>
   Effect.succeed(Context.getOrUndefined(fiber.context, KERNEL) !== undefined));
@@ -378,17 +325,6 @@ bridgeKernel.causeToEffect = causeToEffect;
   processHooks.spawn = (command) =>
     // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- only `ChildProcess.make` makes a command
     mapped(fromEffect(flickSpawn(dataToEffect(command) as Parameters<typeof flickSpawn>[0])), (handle) => dataFromEffect(handle));
-  // the native `Ui.Server.stream` renders a stream of text; it starts when the Stream is run, with that run's evidence
-  streamHooks.text = (start) =>
-    Stream.withSpan(
-      Stream.unwrap(
-        Effect.map(callEffect(start), (markup) =>
-          // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- `start` makes a stream of text
-          Stream.orDie(Stream.fromReadableStream({ evaluate: () => markup as ReadableStream<string>, onError: (cause) => cause })),
-        ),
-      ),
-      "flick.render",
-    );
   // the native `Atom.query_stream` runs the Stream on its registry's fiber; a chunk's last element is the latest, as the adapter's stream atom takes it
   streamHooks.each = (stream, element) =>
     fromEffect(

@@ -9,6 +9,7 @@ use flick_pretty::docvec;
 use super::doc::{
     After, Before, Head, Js, MULTILINE, Stmt, YIELDS, block, block_js, call, stmt_flags, text_flags,
 };
+use super::kernel::StageLift;
 use super::{Gen, Tail, names, view};
 use crate::codegen::tail::{Target, binds, has_tail_call, jumpable, passed_on, self_call};
 use crate::ir::{BinOp, Expr, ExprKind, Lit, Param, Pat, Stage};
@@ -24,6 +25,9 @@ impl<'d> Gen<'_, 'd> {
     ) -> Js<'d> {
         let mark = self.givens.len();
         let params = self.bind_givens(dicts);
+        if !dicts.is_empty() {
+            self.fn_depth += 1;
+        }
         let body = match &value.kind {
             ExprKind::Lambda { params, body } => self.lambda(params, body, target, false),
             // a value: its statements go before it, unless dictionaries defer it
@@ -35,6 +39,9 @@ impl<'d> Gen<'_, 'd> {
                 self.arrow_body(&stmts, v)
             }
         };
+        if !dicts.is_empty() {
+            self.fn_depth -= 1;
+        }
         self.givens.truncate(mark);
         if dicts.is_empty() {
             body
@@ -47,6 +54,20 @@ impl<'d> Gen<'_, 'd> {
     /// `uncurried`, one arrow taking every parameter (a worker).
     pub(super) fn lambda(
         &mut self,
+        params: &[Param],
+        body: &Expr,
+        target: Option<Target>,
+        uncurried: bool,
+    ) -> Js<'d> {
+        self.lambda_with_dicts(&[], params, body, target, uncurried)
+    }
+
+    /// Like [`Self::lambda`], prefixing `dict_heads` onto the parameter list
+    /// when `uncurried` (for constrained release workers, #1071).
+    #[allow(clippy::too_many_lines)]
+    pub(super) fn lambda_with_dicts(
+        &mut self,
+        dict_heads: &[String],
         params: &[Param],
         body: &Expr,
         target: Option<Target>,
@@ -97,6 +118,10 @@ impl<'d> Gen<'_, 'd> {
                 offsets: Vec::new(),
             })
             .filter(|t| has_tail_call(body, &t.members, calls));
+        let had_owner = self.owner.is_some();
+        let is_grouped = grouped.is_some();
+        let is_looping = tail.is_some();
+        self.fn_depth += 1;
         let stmts = if let Some(call) = grouped {
             vec![Stmt::ret(a, None, call)]
         } else if let Some(mut tail) = tail {
@@ -111,8 +136,19 @@ impl<'d> Gen<'_, 'd> {
             });
             stmts
         };
+        self.fn_depth -= 1;
+        let mut all_heads: Vec<String> = Vec::with_capacity(dict_heads.len() + heads.len());
+        if uncurried {
+            all_heads.extend(dict_heads.iter().cloned());
+        }
+        all_heads.extend(heads.iter().cloned());
         if self.kernel && last_runtime {
-            let text = self.stage_function(&heads, &stmts, uncurried);
+            let lift = (!had_owner && !is_grouped && dict_heads.is_empty()).then_some(StageLift {
+                params,
+                body,
+                looping: is_looping,
+            });
+            let text = self.stage_function(&all_heads, &stmts, uncurried, lift);
             (self.buf, self.generator, self.sync, self.tail) = saved;
             return text;
         }
@@ -140,7 +176,7 @@ impl<'d> Gen<'_, 'd> {
             }
         };
         if uncurried {
-            text = self.lambda_of(&heads.join(", "), text);
+            text = self.lambda_of(&all_heads.join(", "), text);
         }
         for (i, head) in heads.iter().enumerate().rev().filter(|_| !uncurried) {
             if i + 1 < params.len() && params[i].stage == Stage::Runtime && !self.kernel {
@@ -206,10 +242,9 @@ impl<'d> Gen<'_, 'd> {
         let arena = self.a;
         match &e.kind {
             ExprKind::Block(stmts, result) => {
-                for stmt in stmts {
-                    self.stmt(stmt);
-                }
+                let scopes = self.emit_block_stmts(stmts, result);
                 self.tail_expr(result);
+                self.pop_block_scopes(&scopes);
             }
             ExprKind::If(c, t, f) => {
                 let c = self.expr(c);
@@ -219,6 +254,9 @@ impl<'d> Gen<'_, 'd> {
                 self.buf.push(stmt);
             }
             ExprKind::Match(scrutinee, arms) => {
+                if self.match_direct_get_tail(scrutinee, arms) {
+                    return;
+                }
                 let s = match &scrutinee.kind {
                     // a walked list is tested by its name, which has its offset
                     ExprKind::Local(n) if self.views.contains_key(&names::ident(n)) => {
@@ -335,11 +373,19 @@ impl<'d> Gen<'_, 'd> {
     /// The body of a runtime stage, `task` or handler: an `Effect.gen`.
     pub(super) fn gen_block(&mut self, body: &Expr) -> Js<'d> {
         let saved = (self.generator, self.tail.take());
+        let had_owner = self.owner.is_some();
         self.generator = true;
+        self.fn_depth += 1;
         let (stmts, ()) = self.block(|g| g.tail_expr(body));
+        self.fn_depth -= 1;
         (self.generator, self.tail) = saved;
         if self.kernel {
-            self.stage_function(&[], &stmts, true)
+            let lift = (!had_owner).then_some(StageLift {
+                params: &[],
+                body,
+                looping: false,
+            });
+            self.stage_function(&[], &stmts, true, lift)
         } else {
             self.generator_of(&stmts)
         }

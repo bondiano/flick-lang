@@ -326,9 +326,17 @@ pub struct InspectArguments {
     #[arg(long, value_name = "NAME")]
     pub target: Option<String>,
 
+    /// `debug`, the reference lowering, or `release`, optimized; by default
+    /// `build.profile` of the project.
+    #[arg(long, value_enum)]
+    pub profile: Option<ProfileArgument>,
+
     /// Ignore `@native` overrides and lower Flick fallback bodies (for conformance testing).
     #[arg(long)]
     pub no_native_overrides: bool,
+
+    /// Files or directories to compile when inspecting outside or over a project.
+    pub paths: Vec<String>,
 
     /// Backend-declared options parsed from the command line.
     #[arg(skip)]

@@ -2,6 +2,9 @@
 /// persistent, and identifies a node by the string its key function gives.
 module HashRing exposing (HashRing, make, add, add_many, remove, has, get, get_shards)
 
+import EqHash
+import HashMap
+
 // Point ordering and shard allocation are derived from effect@4.1.2 HashRing (MIT).
 
 /// A point of a node on the ring: its hash, the node's key, the node and its weight.
@@ -14,6 +17,7 @@ opaque type HashRing a =
     base : Float
     nodes : List (String, a, Float)
     points : List (Point a)
+    hashes : List Int
   }
 
 /// The nodes with `node` under `name`, in the place of the node of that name.
@@ -33,10 +37,6 @@ let points_of base (name, node, weight) =
     (fun at -> (hash (name ++ ":" ++ show (at + 1)), name, node, weight))
     (List.range 0 (Int.truncate (Float.round (weight * base))))
 
-/// Whether a point is before another: by hash, then by the key of its node.
-before : Point a -> Point a -> Ordering
-let before (h, n, _, _) (g, m, _, _) = if h == g then compare n m else compare h g
-
 /// The weight of all nodes, summed in the order of their keys, for the same
 /// rounding on every target.
 total_of : List (String, a, Float) -> Float
@@ -46,94 +46,152 @@ let total_of nodes =
     0
     (List.sort_by (fun (n, _, _) (m, _, _) -> compare n m) nodes)
 
-/// The ring of the nodes and their points, sorted.
+/// The ring of the nodes and their points, sorted, with a parallel hash table
+/// for contiguous binary search.
 ring : (a -> String) -> Float -> List (String, a, Float) -> List (Point a) -> HashRing a
 let ring key base nodes points =
-  let made = { key = key; base = base; nodes = nodes; points = points }
+  let hashes = List.map (fun (h, _, _, _) -> h) points
+  let made = { key = key; base = base; nodes = nodes; points = points; hashes = hashes }
   HashRing made
 
 /// The hash of the point at `at`.
-hash_at : List (Point a) -> Int -> Int
-let hash_at points at =
-  match List.get at points with
-  | Some (hash, _, _, _) -> hash
-  | None -> 0
-
-/// The key of the node of the point at `at`.
-name_at : List (Point a) -> Int -> String
-let name_at points at =
-  match List.get at points with
-  | Some (_, name, _, _) -> name
-  | None -> ""
+hash_at : List Int -> Int -> Int
+let hash_at hashes at = Option.with_default 0 (List.get at hashes)
 
 /// How far the point at `at` is from `hash`.
-distance : List (Point a) -> Int -> Int -> Float
-let distance points hash at = Float.abs (Int.to_float (hash_at points at) - Int.to_float hash)
+distance : List Int -> Int -> Int -> Float
+let distance hashes hash at = Float.abs (Int.to_float (hash_at hashes at) - Int.to_float hash)
 
-/// The place of the first point from `low` to `high` whose hash is not below `hash`.
-lower : List (Point a) -> Int -> Int -> Int -> Int
-let rec lower points hash low high =
+/// The place of the first point from `low` to `high` whose hash is not below `target`.
+lower : List Int -> Int -> Int -> Int -> Int
+let rec lower hashes target low high =
   if low > high then
     low
   else
     let middle = (low + high) / 2
-    if hash_at points middle >= hash then
-      lower points hash low (middle - 1)
+    let mid_hash = Option.with_default 0 (List.get middle hashes)
+    if mid_hash >= target then
+      lower hashes target low (middle - 1)
     else
-      lower points hash (middle + 1) high
+      lower hashes target (middle + 1) high
 
-/// The nearest point `step` or more places from `low` whose node is not one of
-/// `excluded`, the left one first; the point at `low`, or the last one, when
-/// the ring has no other.
-around : List (Point a) -> List String -> Int -> Int -> Int
-let rec around points excluded low step =
-  let length = List.length points
+/// Whether `name` has reached its shard share in `counts` (`-1` marks full nodes).
+is_full_node : String -> HashMap.HashMap EqHash.Canonical String Int -> Bool
+let is_full_node name counts =
+  match HashMap.get name counts with
+  | Some c -> c < 0
+  | None -> false
+
+/// The nearest point `step` or more places from `low` whose node is not full in
+/// `counts`, the left one first; the point at `low`, or the last one, when the
+/// ring has no other.
+around : List (Point a) -> HashMap.HashMap EqHash.Canonical String Int -> Int -> Int -> Int -> Int
+let rec around points counts length low step =
   let left = low - step
   let right = low + step
   if step > Int.max low (length - low) then
     if low == length then low - 1 else low
-  else if left >= 0 && left < length && not (List.contains (name_at points left) excluded) then
-    left
-  else if right >= 0 && right < length && not (List.contains (name_at points right) excluded) then
-    right
   else
-    around points excluded low (step + 1)
+    let left_ok =
+      if left >= 0 && left < length then
+        match List.get left points with
+        | Some (_, name, _, _) -> not (is_full_node name counts)
+        | None -> false
+      else
+        false
+    if left_ok then
+      left
+    else
+      let right_ok =
+        if right >= 0 && right < length then
+          match List.get right points with
+          | Some (_, name, _, _) -> not (is_full_node name counts)
+          | None -> false
+        else
+          false
+      if right_ok then right else around points counts length low (step + 1)
 
-/// The place of the point nearest to `hash`; with nodes to exclude, of the
-/// nearest point of another node.
-nearest : List (Point a) -> Int -> Option (List String) -> Int
-let nearest points hash excluding =
-  let length = List.length points
-  let low = lower points hash 0 (length - 1)
+/// The place of the point nearest to `target` without excluding any node.
+nearest_any : List Int -> Int -> Int
+let nearest_any hashes target =
+  let length = List.length hashes
+  let low = lower hashes target 0 (length - 1)
   let first = if low == length then low - 1 else low
-  match excluding with
-  | None ->
-    if low - 1 < 0 || distance points hash first <= distance points hash (low - 1) then
+  if low - 1 < 0 then
+    first
+  else
+    let first_hash = Option.with_default 0 (List.get first hashes)
+    let prev_hash = Option.with_default 0 (List.get (low - 1) hashes)
+    let target_f = Int.to_float target
+    if Float.abs (Int.to_float first_hash - target_f)
+      <= Float.abs (Int.to_float prev_hash - target_f) then
       first
     else
       low - 1
-  | Some excluded ->
-    if List.contains (name_at points first) excluded then around points excluded low 1 else first
 
-/// What a spread of shards has given so far: how many each node has, and
-/// the nodes that have their share.
-type alias Spread = { counts : List (String, Int); full : List String }
+/// The place of the point nearest to `target`; with full nodes in `excluding`,
+/// of the nearest point of another node.
+nearest :
+  List (Point a) -> List Int -> Int -> Option (HashMap.HashMap EqHash.Canonical String Int) -> Int
+let nearest points hashes target excluding =
+  match excluding with
+  | None -> nearest_any hashes target
+  | Some counts ->
+    let length = List.length hashes
+    let low = lower hashes target 0 (length - 1)
+    let first = if low == length then low - 1 else low
+    let first_excluded =
+      match List.get first points with
+      | Some (_, name, _, _) -> is_full_node name counts
+      | None -> false
+    if first_excluded then around points counts length low 1 else first
 
-/// What shards are spread over: the points of a ring, the weight of all its
-/// nodes, how many nodes it has, and how many shards there are.
+/// What a spread of shards has given so far: per-node counts (`-1` once full)
+/// and how many nodes have reached their share.
+type alias Spread = {
+  counts : HashMap.HashMap EqHash.Canonical String Int
+  full_count : Int
+}
+
+/// What shards are spread over: the points of a ring, their hashes, the weight
+/// of all its nodes, how many nodes it has, and how many shards there are.
 type alias Plan a = {
   points : List (Point a)
+  hashes : List Int
   total : Float
   nodes : Int
   count : Int
 }
 
-/// How many shards the node of a key has.
-count_of : String -> List (String, Int) -> Int
-let count_of name counts =
-  match List.find (fun (other, _) -> other == name) counts with
-  | Some (_, count) -> count
-  | None -> 0
+/// Finite float max (avoids importing `Float` for positive weights).
+fmax : Float -> Float -> Float
+let fmax = (if _1 >= _2 then _1 else _2)
+
+/// Assigns `shard` to `(name, node, weight)` given its current count `prev` (`-1` when full).
+given_with : Plan a -> Spread -> Int -> String -> a -> Float -> Int -> (Spread, (Int, Option a))
+let given_with plan spread shard name node weight prev =
+  if prev < 0 then
+    (spread, (shard, Some node))
+  else
+    let has = prev + 1
+    // its part of the weight first, then the shards: the order rounds differently
+    let share = fmax 1 (Float.floor (Int.to_float plan.count * (weight / plan.total)))
+    if Int.to_float has >= share then
+      (
+        {
+          counts = HashMap.insert name (-1) spread.counts
+          full_count = spread.full_count + 1
+        },
+        (shard, Some node),
+      )
+    else
+      (
+        {
+          counts = HashMap.insert name has spread.counts
+          full_count = spread.full_count
+        },
+        (shard, Some node),
+      )
 
 /// A shard given to the node of the point at `at`, which is full once it has
 /// its share of the shards by weight, one at least.
@@ -142,70 +200,59 @@ let given plan spread shard at =
   match List.get at plan.points with
   | None -> (spread, (shard, None))
   | Some (_, name, node, weight) ->
-    let has = count_of name spread.counts + 1
-    // its part of the weight first, then the shards: the order rounds differently
-    let share = Float.max 1 (Float.floor (Int.to_float plan.count * (weight / plan.total)))
-    let counts =
-      List.concat [List.filter (fun (other, _) -> other != name) spread.counts, [(name, has)]]
-    let full =
-      if Int.to_float has >= share && not (List.contains name spread.full) then
-        List.concat [spread.full, [name]]
-      else
-        spread.full
-    ({ counts = counts; full = full }, (shard, Some node))
-
-/// A shard with the place of the point nearest to it and how far that is.
-shard_of : List (Point a) -> Int -> (Int, Int, Float)
-let shard_of points shard =
-  let spot = hash ("shard-" ++ show shard)
-  let at = nearest points spot None
-  (shard, at, distance points spot at)
-
-/// Gives a shard to its nearest node, unless that node is full.
-near_pass : Plan a -> Spread -> (Int, Int, Float) -> (Spread, (Int, Option a))
-let near_pass plan spread (shard, at, _) =
-  if List.contains (name_at plan.points at) spread.full then
-    (spread, (shard, None))
-  else
-    given plan spread shard at
-
-/// Gives a shard left over to the nearest node that is not full, to the
-/// nearest of all once every node is.
-far_pass : Plan a -> Spread -> Int -> (Spread, (Int, Option a))
-let far_pass plan spread shard =
-  let excluding = if List.length spread.full == plan.nodes then None else Some spread.full
-  given plan spread shard (nearest plan.points (hash ("shard-" ++ show shard)) excluding)
+    let prev = Option.with_default 0 (HashMap.get name spread.counts)
+    given_with plan spread shard name node weight prev
 
 /// The shards that have a node, each with it.
 with_node : List (Int, Option a) -> List (Int, a)
-let with_node shards =
-  List.filter_map (fun (shard, node) -> Option.map (fun found -> (shard, found)) node) shards
+let with_node = List.filter_map (fun (shard, node) -> Option.map (shard, _) node) _
 
 /// An empty ring identifying nodes by `key`; `baseWeight` (default 128) is
 /// the number of points a node of weight 1 takes on the ring.
 make : { baseWeight : Option Int } -> (a -> String) -> HashRing a
 let make options key =
-  ring key (Float.max (Int.to_float (Option.with_default 128 options.baseWeight)) 1) [] []
+  ring key (fmax (Int.to_float (Option.with_default 128 options.baseWeight)) 1) [] []
 
 /// The ring with the node added, or its weight replaced (default 1).
 add : { weight : Option Float } -> a -> HashRing a -> HashRing a
-let add options node self = add_many options [node] self
+let add options node (HashRing self) =
+  let weight = fmax (Option.with_default 1 options.weight) 0.1
+  let name = self.key node
+  let exists = List.any (fun (other, _, _) -> other == name) self.nodes
+  let next_nodes =
+    if exists then
+      List.map
+        (fun (other, old, was) -> if other == name then (name, node, weight) else (other, old, was))
+        self.nodes
+    else
+      List.concat [self.nodes, [(name, node, weight)]]
+  let kept = if exists then List.filter (fun (_, n, _, _) -> n != name) self.points else self.points
+  let fresh = points_of self.base (name, node, weight)
+  ring
+    self.key
+    self.base
+    next_nodes
+    (List.sort_by
+      (fun (h1, n1, _, _) (h2, n2, _, _) -> if h1 == h2 then compare n1 n2 else compare h1 h2)
+      (List.concat [kept, fresh]))
 
 /// `add` of each node, all with the same weight.
 add_many : { weight : Option Float } -> List a -> HashRing a -> HashRing a
 let add_many options nodes (HashRing self) =
-  let weight = Float.max (Option.with_default 1 options.weight) 0.1
+  let weight = fmax (Option.with_default 1 options.weight) 0.1
   // of two nodes with one key the later stays
   let added = List.fold_left (fun all node -> placed (self.key node) node weight all) [] nodes
   let names = List.map (fun (name, _, _) -> name) added
   // the points of the other nodes are not hashed again: the new ones are sorted into them
-  let kept = List.filter (fun (_, name, _, _) -> not (List.contains name names)) self.points
+  let kept = List.filter (fun (_, n, _, _) -> not (List.contains n names)) self.points
   let fresh = List.flat_map (points_of self.base) added
   ring
     self.key
     self.base
     (List.fold_left (fun all (name, node, w) -> placed name node w all) self.nodes added)
-    (List.sort_by before (List.concat [kept, fresh]))
+    (List.sort_by
+      (fun (h1, n1, _, _) (h2, n2, _, _) -> if h1 == h2 then compare n1 n2 else compare h1 h2)
+      (List.concat [kept, fresh]))
 
 /// The ring without the node of that key.
 remove : a -> HashRing a -> HashRing a
@@ -229,9 +276,9 @@ let get input (HashRing self) =
   if List.is_empty self.points then
     None
   else
-    Option.map
-      (fun (_, _, node, _) -> node)
-      (List.get (nearest self.points (hash input) None) self.points)
+    match List.get (nearest_any self.hashes (hash input)) self.points with
+    | Some (_, _, node, _) -> Some node
+    | None -> None
 
 /// The node of each of `count` shards, spread by weight; `None` for an
 /// empty ring.
@@ -243,6 +290,7 @@ let get_shards requested (HashRing self) =
     let count = Int.max requested 0
     let plan = {
       points = self.points
+      hashes = self.hashes
       total = total_of self.nodes
       nodes = List.length self.nodes
       count = count
@@ -250,14 +298,44 @@ let get_shards requested (HashRing self) =
     let closest =
       List.sort_by
         (fun (_, _, a) (_, _, b) -> compare a b)
-        (List.map (shard_of self.points) (List.range 0 count))
-    let (spread, near) = List.map_accum { counts = []; full = [] } (near_pass plan) closest
+        (List.map
+          (fun shard ->
+            let spot = hash ("shard-" ++ show shard)
+            let at = nearest_any self.hashes spot
+            (shard, at, distance self.hashes spot at)
+          )
+          (List.range 0 count))
+    let (spread, near) =
+      List.map_accum
+        { counts = HashMap.empty; full_count = 0 }
+        (fun sp (shard, at, _) ->
+          match List.get at plan.points with
+          | None -> (sp, (shard, None))
+          | Some (_, name, node, weight) ->
+            let prev = Option.with_default 0 (HashMap.get name sp.counts)
+            if prev < 0 then
+              (sp, (shard, None))
+            else
+              given_with plan sp shard name node weight prev
+        )
+        closest
     let left =
       List.sort
         (List.filter_map
           (fun (shard, node) -> if Option.is_none node then Some shard else None)
           near)
-    let (_, far) = List.map_accum spread (far_pass plan) left
+    let (_, far) =
+      List.map_accum
+        spread
+        (fun sp shard ->
+          let excluding = if sp.full_count == plan.nodes then None else Some sp.counts
+          given
+            plan
+            sp
+            shard
+            (nearest plan.points plan.hashes (hash ("shard-" ++ show shard)) excluding)
+        )
+        left
     Some
       (List.map
         (fun (_, node) -> node)

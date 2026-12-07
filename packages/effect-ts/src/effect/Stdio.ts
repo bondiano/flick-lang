@@ -4,6 +4,7 @@
 import { type Context, Effect, Layer, Stdio, Stream } from "effect";
 
 import { nodeModule } from "../host.ts";
+import { isNodeStdio } from "@flick-lang/runtime/rt/effect/Stdio";
 import { mapError } from "./PlatformError.ts";
 
 export * from "effect/Stdio";
@@ -23,8 +24,20 @@ type Impl = ReturnType<typeof impl>;
 /** The Effect `Stdio` behind each Flick one `node` built, for its stdin (`Stream.stdin`). */
 const natives = /*#__PURE__*/ new WeakMap<object, Stdio.Stdio>();
 
+let cachedNodeStdio: Stdio.Stdio | undefined;
+
 /** The Effect `Stdio` behind a Flick one, if `node` built it. */
-export const nativeStdio = (flick: object): Stdio.Stdio | undefined => natives.get(flick);
+export const nativeStdio = (flick: object): Stdio.Stdio | undefined => {
+  const existing = natives.get(flick);
+  if (existing !== undefined) return existing;
+  if (isNodeStdio(flick)) {
+    cachedNodeStdio ??= Effect.runSync(
+      Effect.provide(Effect.service(Stdio.Stdio), nodeModule("@effect/platform-node/NodeStdio").layer),
+    );
+    return cachedNodeStdio;
+  }
+  return undefined;
+};
 
 /** `Stdio.node`. */
 export const flickNode = <I>(key: Context.Key<I, Impl>): Layer.Layer<I> =>

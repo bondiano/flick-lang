@@ -2,23 +2,25 @@
 //! release the worker `name$n` that importers call with all arguments. A
 //! plain pure binding's worker is the import itself.
 
-use std::collections::HashMap;
-
 use flick_ir::Shape;
+use flick_pretty::docvec;
 
 use super::bridge::Toward;
 use super::doc::{After, Before, Head, Js, Stmt, call};
+pub use super::foreign_classify::collect_sync_foreigns;
+pub(super) use super::foreign_classify::{
+    plain_callback_foreigns, plain_foreigns, plain_with_callbacks, unbridged_callback_foreign,
+};
 use super::{Gen, names};
-use crate::codegen::Options;
-use crate::effects::owned;
-use crate::effects::{belongs_to, bindings};
-use crate::effects::{effect_specifier, requires_adapter, selected_on_kernel};
-use crate::ir::{Binding, Copies, Foreign, ForeignMode, Item, ItemKind};
-use flick_pretty::docvec;
+use crate::effects::{
+    belongs_to, bindings, effect_specifier, owned, requires_adapter, rt_export_file,
+    selected_on_kernel, stream_export_file,
+};
+use crate::ir::{Binding, Copies, Foreign, ForeignMode};
 
 /// What crosses `f` as a copy: an import outside the runtime may change
 /// Flick data in place (`docs/formal/ts-holes.md#31-flick-data-is-copied-at-the-foreign-boundary`).
-fn copies(f: &Foreign) -> Option<&Copies> {
+pub(super) fn copies(f: &Foreign) -> Option<&Copies> {
     let trusted = f.binding.from().is_some_and(trusted_runtime_package);
     (!trusted && f.adapter.copies.any()).then_some(&f.adapter.copies)
 }
@@ -85,6 +87,17 @@ impl<'d> Gen<'_, 'd> {
                 && (f.adapter.shapes.iter().any(contains_eff)
                     || contains_eff(&f.adapter.result_shape));
             (spec, bridged)
+        };
+        let spec = if self.kernel && !bridged {
+            if spec == bindings::NATIVE_ENTRY {
+                rt_export_file(export).map_or(spec, str::to_owned)
+            } else if spec == "@flick-lang/runtime/rt/effect/Stream" {
+                stream_export_file(export).map_or(spec, str::to_owned)
+            } else {
+                spec
+            }
+        } else {
+            spec
         };
         self.foreign.push((spec, export.clone(), alias.clone()));
         (alias, bridged)
@@ -169,20 +182,10 @@ impl<'d> Gen<'_, 'd> {
                 }
             }
         };
-        if let Some(n) = self
-            .options
-            .worker(self.module, &f.name)
-            .filter(|&n| n == params.len())
+        if let Some(stmts) =
+            self.foreign_worker(f, &id, &target, &dicts, &params, plain, bridged, body)
         {
-            let worker_id = format!("{id}${n}");
-            let curried = self.curried(&worker_id, n);
-            let worker = if plain {
-                self.export(&worker_id, self.leaf(&target))
-            } else {
-                let worker = self.lambda_of(&params.join(", "), body);
-                self.export(&worker_id, worker)
-            };
-            return vec![worker, self.export(&id, curried)];
+            return stmts;
         }
         for param in params.iter().rev() {
             body = self.lambda_of(param, body);
@@ -191,6 +194,66 @@ impl<'d> Gen<'_, 'd> {
             body = self.lambda_of(&dicts.join(", "), body);
         }
         vec![self.export(&id, body)]
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn foreign_worker(
+        &self,
+        f: &Foreign,
+        id: &str,
+        target: &str,
+        dicts: &[String],
+        params: &[String],
+        plain: bool,
+        bridged: bool,
+        body: Js<'d>,
+    ) -> Option<Vec<Stmt<'d>>> {
+        let all_params = || {
+            dicts
+                .iter()
+                .chain(params.iter())
+                .cloned()
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        if let Some(w) = self
+            .options
+            .worker(self.module, &f.name)
+            .filter(|w| w.dicts == dicts.len() && w.arity == params.len())
+        {
+            let worker_id = format!("{id}${}", w.total());
+            let curried = self.curried(&worker_id, w.dicts, w.arity);
+            let worker = if plain {
+                self.export(&worker_id, self.leaf(target))
+            } else {
+                let worker = self.lambda_of(&all_params(), body);
+                self.export(&worker_id, worker)
+            };
+            let mut out = vec![worker, self.export(id, curried)];
+            if !bridged && w.raw_callbacks.is_some() && self.callback_foreigns.contains_key(&f.name)
+            {
+                out.push(self.export(&format!("{id}$u{}", w.arity), self.leaf(target)));
+            }
+            return Some(out);
+        }
+        if let Some(&(d, n, curried_needed)) = self.workers.get(&f.name)
+            && d == dicts.len()
+            && n == params.len()
+        {
+            let worker_id = format!("{id}${}", d + n);
+            let worker = if plain {
+                self.constant(&worker_id, self.leaf(target))
+            } else {
+                let worker = self.lambda_of(&all_params(), body);
+                self.constant(&worker_id, worker)
+            };
+            if curried_needed {
+                let curried = self.curried(&worker_id, d, n);
+                return Some(vec![worker, self.export(id, curried)]);
+            }
+            return Some(vec![worker]);
+        }
+        None
     }
 
     /// `$rt.<caught>(thunk, catch)` with a `catch`, `Effect.<plain>(thunk)`
@@ -350,68 +413,6 @@ impl<'d> Gen<'_, 'd> {
         let applied = self.copied(result, applied);
         self.lambda_of(&xs.join(", "), applied)
     }
-}
-
-/// Whether the JS function itself can stand for `f` in release: a pure
-/// import called with its arguments as they are and returning its result.
-/// On Flick's runtime, only data crosses an import the bridge may convert.
-pub(super) fn plain(f: &Foreign) -> bool {
-    let info = &f.adapter;
-    f.mode == ForeignMode::Pure
-        && !matches!(f.binding, Binding::Global { .. })
-        && f.dicts == 0
-        && f.catch.is_none()
-        && !f.stages.is_empty()
-        && f.stages.iter().all(|&runtime| !runtime)
-        && f.arity == f.stages.len()
-        && f.taken() == f.arity
-        && info.words.is_empty()
-        && info.optional.is_empty()
-        && info.callbacks.iter().all(|c| matches!(c, None | Some(1)))
-        && !(info.result.nullable || info.result.unit)
-        && copies(f).is_none()
-}
-
-/// The plain foreigns of a module (see [`plain`]), by name, with their arity
-/// and import alias: a full application calls the import.
-pub(super) fn plain_foreigns(
-    items: &[Item],
-    module: &str,
-    options: &Options<'_>,
-) -> HashMap<String, (usize, String)> {
-    items
-        .iter()
-        .filter_map(|item| match &item.kind {
-            ItemKind::Foreign(f) if plain(f) => {
-                if options.rt {
-                    let data = f.adapter.shapes.iter().all(Shape::is_data)
-                        && f.adapter.result_shape.is_data();
-                    match &f.binding {
-                        Binding::Module { from, name } => {
-                            let spec = options.foreign(module, from);
-                            // the runtime's own exports take every value as it is
-                            if !(data || belongs_to(&spec, bindings::OWNED_PREFIX))
-                                || belongs_to(&spec, bindings::ADAPTER_PREFIX)
-                                || (!options.effect_bridge.available()
-                                    && requires_adapter(&spec, name, false))
-                                || !selected_on_kernel(&spec, name, options.effect_bridge)
-                            {
-                                return None;
-                            }
-                        }
-                        Binding::Inline(_) => {
-                            if !data {
-                                return None;
-                            }
-                        }
-                        Binding::Global { .. } => return None,
-                    }
-                }
-                Some((f.name.clone(), (f.stages.len(), format!("$f_{}", f.name))))
-            }
-            _ => None,
-        })
-        .collect()
 }
 
 #[cfg(test)]

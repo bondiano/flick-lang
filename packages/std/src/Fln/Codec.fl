@@ -56,9 +56,7 @@ let apply_migrations doc_version target_version migrations initial =
       else if steps_left <= 0 then
         Err ("migration cycle or excessive steps from version " ++ show doc_version)
       else
-        match
-          Fln.Lex.find_list (fun m -> m.from_version == ver && m.to_version > ver) migrations
-        with
+        match Fln.Lex.find_list (_1.from_version == ver && _1.to_version > ver) migrations with
         | Some step ->
           match step.migrate current with
           | Ok upgraded -> go step.to_version upgraded (steps_left - 1)
@@ -333,9 +331,21 @@ let decode_spanned options schema spanned =
 /// Parses and decodes `.fln` text using `options` and `schema`, preserving exact source spans.
 decode_with : DecodeOptions -> Schema a -> String -> Result Fln.Error a
 let decode_with options schema text =
-  match Fln.parse_spanned_with options.limits text with
-  | Err perr -> Err (Fln.Parse perr)
-  | Ok spanned -> Result.map_err Fln.Decode (decode_spanned options schema spanned)
+  if options.unknown_fields == Strict && List.is_empty options.defaults then
+    match Fln.parse_with options.limits text with
+    | Err perr -> Err (Fln.Parse perr)
+    | Ok value ->
+      match Codec.decode_fln_value schema value with
+      | Ok decoded -> Ok decoded
+      | Err _ ->
+        // Re-parse with spans only on decode failure to report exact source locations.
+        match Fln.parse_spanned_with options.limits text with
+        | Err perr -> Err (Fln.Parse perr)
+        | Ok spanned -> Result.map_err Fln.Decode (decode_spanned options schema spanned)
+  else
+    match Fln.parse_spanned_with options.limits text with
+    | Err perr -> Err (Fln.Parse perr)
+    | Ok spanned -> Result.map_err Fln.Decode (decode_spanned options schema spanned)
 
 /// Parses and decodes `.fln` text using `schema` with default options and exact source spans.
 decode : Schema a -> String -> Result Fln.Error a
@@ -352,8 +362,7 @@ let decode_with_defaults schema default_val policy limits text =
 
 /// Encodes `value` to a canonical `Fln.Value` with sorted record fields.
 encode_value : Schema a -> a -> Result SchemaError Fln.Value
-let encode_value schema value =
-  Result.map Fln.canonicalize (Codec.encode_result (Codec.fln schema) value)
+let encode_value schema value = Codec.encode_result (Codec.fln schema) value
 
 /// Encodes `value` into deterministic canonical single-line `.fln` text.
 encode : Schema a -> a -> Result SchemaError String

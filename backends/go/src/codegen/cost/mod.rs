@@ -243,6 +243,9 @@ fn collect_module_sigs<'a>(
 }
 
 impl InlineCost for GoInlineCost<'_> {
+    fn specialize_prim_classes(&self) -> bool {
+        false
+    }
     fn is_enabled(&self) -> bool {
         true
     }

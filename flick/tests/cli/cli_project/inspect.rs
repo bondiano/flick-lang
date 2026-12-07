@@ -1,5 +1,6 @@
 use super::*;
 use flick_core::iface;
+use std::fs;
 
 #[test]
 fn inspect_prints_each_representation() {
@@ -71,4 +72,50 @@ fn inspect_writes_a_readable_builtin_interface() {
     assert_eq!(code(&output), Some(0), "{output:?}");
     let interface = iface::read(&output.stdout, "Prelude").expect("valid builtin");
     assert!(!interface.exports.is_empty());
+}
+
+#[test]
+fn inspect_output_release_matches_build_release() {
+    let source = concat!(
+        "module App.Main exposing (main, helper)\n\n",
+        "helper : Int -> Int\n",
+        "let helper x = Option.with_default 0 (Some (x + 1))\n\n",
+        "main : Unit ->{Host.Console; AppError} Unit\n",
+        "let main () = Platform.stdout_line (show (helper 41))\n",
+    );
+    let dir = project(
+        "cli_inspect_release_output",
+        &[("flick.toml", APP), ("src/App/Main.fl", source)],
+    );
+    let built = flick_in(&dir, &["build", "--profile", "release"]);
+    assert_eq!(code(&built), Some(0), "{built:?}");
+    let expected = fs::read_to_string(dir.join("dist/App/Main.js")).expect("built Main.js");
+
+    let inspected = flick_in(
+        &dir,
+        &[
+            "inspect",
+            "App.Main",
+            "--emit",
+            "output",
+            "--profile",
+            "release",
+        ],
+    );
+    assert_eq!(code(&inspected), Some(0), "{inspected:?}");
+    assert_eq!(String::from_utf8_lossy(&inspected.stdout), expected);
+
+    let debug_inspected = flick_in(
+        &dir,
+        &[
+            "inspect",
+            "App.Main",
+            "--emit",
+            "output",
+            "--profile",
+            "debug",
+        ],
+    );
+    assert_eq!(code(&debug_inspected), Some(0), "{debug_inspected:?}");
+    assert_ne!(String::from_utf8_lossy(&debug_inspected.stdout), expected);
 }

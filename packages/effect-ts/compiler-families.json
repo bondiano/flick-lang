@@ -101,5 +101,28 @@
     "@flick-lang/runtime/rt/ui/server uiServerState",
     "@flick-lang/runtime/rt/ui/server uiServerStream"
   ],
-  "web_family": ["flick:http/", "flick:http-api/", "flick:rpc/", "flick:server/", "flick:SchemaHttp", "flick:runner/cloudflare"]
+  "web_family": ["flick:http/", "flick:http-api/", "flick:rpc/", "flick:server/", "flick:SchemaHttp", "flick:runner/cloudflare"],
+  "stream_family": ["flick:Stream", "flick:Channel", "flick:Sink", "flick:ChannelSchema", "flick:ExecutionPlan", "flick:ChildProcess"],
+  "stream_bindings": [
+    "flick:Effect flickWithExecutionPlan",
+    "flick:SubscriptionRef changes",
+    "flick:TxSubscriptionRef changesStream",
+    "flick:ChildProcess flickStdout",
+    "flick:ChildProcess flickStderr",
+    "flick:http/HttpServerResponse flickStream",
+    "flick:http/HttpServerResponse flickStreamText",
+    "flick:http/HttpBody flickStream",
+    "flick:http/HttpClientRequest flickBodyStream",
+    "flick:http/HttpClientResponse flickStream",
+    "flick:http/Multipart flickParts",
+    "flick:http/Multipart flickToPersisted",
+    "flick:http-api/HttpApi httpApiWithMultipartStreamPayload",
+    "flick:http-api/HttpApi httpApiWithStreamSuccess",
+    "flick:http-api/HttpApi httpApiWithSseSuccess",
+    "flick:http-api/HttpApi httpApiWithSseEventsSuccess",
+    "flick:rpc/Rpc rpcCallStream",
+    "flick:rpc/Rpc rpcCallStreamNdjson",
+    "flick:rpc/Rpc rpcCallStreamOn",
+    "flick:rpc/Rpc rpcCallStreamLocal"
+  ]
 }

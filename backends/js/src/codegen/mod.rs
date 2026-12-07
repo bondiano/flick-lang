@@ -8,7 +8,10 @@ pub mod ts;
 pub use flick_backend_support::{EffectBridge, Known, exports, loops, names, order, tail};
 #[cfg(feature = "component")]
 pub use js::{ModuleFormat, js_with_format};
-pub use js::{collect_adapter_stubs, direct_methods, exported_worker, js, relative};
+pub use js::{
+    collect_adapter_stubs, collect_sync_foreigns, direct_methods, exported_worker,
+    exported_worker_for, js, relative,
+};
 #[cfg(feature = "component")]
 pub use lexical::js_parts_with_format;
 pub use lexical::{RuntimeLayout, js_parts, prefix_key};
@@ -19,6 +22,24 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use crate::effects::runtime_specifier;
 #[cfg(feature = "source-maps")]
 use flick_ir::Span;
+use flick_ir::{Module, TypeDecl};
+
+/// All type declarations across a program, indexed by `(module_name, type_name)`.
+pub type TypeDecls<'a> = HashMap<(&'a str, &'a str), &'a TypeDecl>;
+
+/// Runtime-owned `ForeignMode::Sync` bindings `(module, name) -> (dicts, arity)`.
+pub type SyncForeigns = HashMap<(String, String), (usize, usize)>;
+
+/// Collects every type declaration across `modules` for closed-type codegen.
+pub fn collect_type_decls(modules: &[Module]) -> TypeDecls<'_> {
+    let mut out = HashMap::new();
+    for module in modules {
+        for decl in &module.types {
+            out.insert((module.name.as_str(), decl.name.as_str()), decl);
+        }
+    }
+    out
+}
 
 /// The directory of the output under which the built-in modules are.
 pub const BUILTIN_DIR: &str = "_flick";
@@ -29,6 +50,26 @@ pub struct Resolved {
     pub module: String,
     pub spec: String,
     pub specifier: String,
+}
+
+/// Release worker shape exported by a module for a value or foreign (#1070, #1071).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Worker {
+    /// Leading dictionary parameters (`0` for unconstrained functions).
+    pub dicts: usize,
+    /// Value parameters.
+    pub arity: usize,
+    /// For a pure unbridged foreign with multi-arg pure callbacks (#1070),
+    /// the callback arities per argument (`name$u<arity>` = `$f_name`).
+    pub raw_callbacks: Option<Vec<Option<usize>>>,
+}
+
+impl Worker {
+    /// Total JS parameters of the worker (`dicts + arity`).
+    #[must_use]
+    pub const fn total(&self) -> usize {
+        self.dicts + self.arity
+    }
 }
 
 /// Where modules are and who owns them, as the build lays them out.
@@ -54,10 +95,9 @@ pub struct Options<'a> {
     /// The release profile: worker functions for known full applications
     /// and direct methods of canonical instances.
     pub release: bool,
-    /// In release, the arity `n` of the worker `name$n` that a module,
-    /// this one included, exports for its value `name` (see
-    /// [`exported_worker`]); a full application calls it.
-    pub workers: &'a HashMap<(String, String), usize>,
+    /// In release, the worker shape that a module, this one included, exports
+    /// for its value `name` (see [`exported_worker`]); a full application calls it.
+    pub workers: &'a HashMap<(String, String), Worker>,
     /// In release, the methods each module exports as a constant of its
     /// instance (see [`direct_methods`]): by module, instance and method.
     pub direct: &'a HashSet<(String, String, String)>,
@@ -73,9 +113,14 @@ pub struct Options<'a> {
     /// Precomputed `(module, item) -> message` map for adapter-only stubs across
     /// the program when `rt` runs without `@flick-lang/effect-ts`.
     pub adapter_stubs: Option<&'a HashMap<(String, String), String>>,
+    /// Program-wide type declarations for closed-type equality in release (#1068).
+    pub types: Option<&'a TypeDecls<'a>>,
+    /// Runtime-owned `ForeignMode::Sync` bindings `(module, name) -> (dicts, arity)`
+    /// that return plain values directly on `rt` without yielding.
+    pub sync_foreigns: Option<&'a SyncForeigns>,
 }
 
-impl Options<'_> {
+impl<'a> Options<'a> {
     #[inline]
     #[cfg_attr(
         all(target_arch = "wasm32", not(feature = "component")),
@@ -115,10 +160,10 @@ impl Options<'_> {
         self.packages.get(module).map(String::as_str)
     }
 
-    /// In release, the arity of the worker `module` exports for `name`.
-    pub(crate) fn worker(&self, module: &str, name: &str) -> Option<usize> {
+    /// In release, the worker shape `module` exports for `name`.
+    pub(crate) fn worker(&self, module: &str, name: &str) -> Option<&'a Worker> {
         let key = (module.to_owned(), name.to_owned());
-        self.workers.get(&key).copied()
+        self.workers.get(&key)
     }
 
     /// In release, whether `module` exports `method` of `instance` as a
@@ -126,6 +171,14 @@ impl Options<'_> {
     pub(crate) fn is_direct(&self, module: &str, instance: &str, method: &str) -> bool {
         let key = (module.to_owned(), instance.to_owned(), method.to_owned());
         self.direct.contains(&key)
+    }
+
+    /// In release, whether `module` exports any direct method for `instance`
+    /// (meaning constructing the instance dictionary runs no program code).
+    pub(crate) fn has_direct_instance(&self, module: &str, instance: &str) -> bool {
+        self.direct
+            .iter()
+            .any(|(m, i, _)| m == module && i == instance)
     }
 }
 

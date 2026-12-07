@@ -1,7 +1,126 @@
-/// Layout and indexed decoding shared by the public FLN value operations.
+/// Errors, spanned AST helpers, layout, and indexed decoding shared by `Fln`.
 private module Fln.ValueOps exposing (..)
 
 import Fln.Lex
+import Fln.Parse as Parse
+import Fln.Path as Path
+
+/// An FLN value retaining source spans on every node.
+type SpannedTree suf =
+  | SpannedUnit Fln.Lex.Span
+  | SpannedBool Fln.Lex.Span Bool
+  | SpannedInt Fln.Lex.Span BigInt (Option suf)
+  | SpannedBigInt Fln.Lex.Span BigInt
+  | SpannedFloat Fln.Lex.Span Float (Option suf)
+  | SpannedString Fln.Lex.Span String
+  | SpannedTuple Fln.Lex.Span (List (SpannedTree suf))
+  | SpannedList Fln.Lex.Span (List (SpannedTree suf))
+  | SpannedRecord Fln.Lex.Span (List (String, Fln.Lex.Span, SpannedTree suf))
+  | SpannedConstructor Fln.Lex.Span (List String) String (List (SpannedTree suf))
+  deriving Eq, Show
+
+/// A syntax error from parsing `.fln` text, with 1-based line and column.
+type error ParseError =
+  ParseError {
+    message : String
+    line : Int
+    column : Int
+    offset : Int
+    span : Fln.Lex.Span
+  }
+  deriving Eq, Show
+
+/// A typed decoding error from reading an FLN value.
+type error DecodeError =
+  DecodeError {
+    path : String
+    message : String
+    span : Option Fln.Lex.Span
+  }
+  deriving Eq, Show
+
+/// Either a syntax error or a typed decoding error.
+type Error = Parse ParseError | Decode DecodeError
+  deriving Eq, Show
+
+/// Formats a `Span` as `line:column`.
+format_span : Fln.Lex.Span -> String
+let format_span sp = show sp.line ++ ":" ++ show sp.column
+
+/// Formats a `ParseError` as `line:column: message`.
+format_parse_error : ParseError -> String
+let format_parse_error (ParseError err) =
+  show err.line ++ ":" ++ show err.column ++ ": " ++ err.message
+
+/// Formats a `DecodeError` with its schema path and source span when present.
+format_decode_error : DecodeError -> String
+let format_decode_error (DecodeError err) =
+  let head = if err.path == "" then "(root)" else err.path
+  match err.span with
+  | Some sp -> head ++ " at " ++ format_span sp ++ ": " ++ err.message
+  | None -> head ++ ": " ++ err.message
+
+/// Formats either a `ParseError` or a `DecodeError`.
+format_error : Error -> String
+let format_error err =
+  match err with
+  | Parse e -> format_parse_error e
+  | Decode e -> format_decode_error e
+
+/// The source span of a `SpannedValue`.
+spanned_span : SpannedTree suf -> Fln.Lex.Span
+let spanned_span node =
+  match node with
+  | SpannedUnit s -> s
+  | SpannedBool s _ -> s
+  | SpannedInt s _ _ -> s
+  | SpannedBigInt s _ -> s
+  | SpannedFloat s _ _ -> s
+  | SpannedString s _ -> s
+  | SpannedTuple s _ -> s
+  | SpannedList s _ -> s
+  | SpannedRecord s _ -> s
+  | SpannedConstructor s _ _ _ -> s
+
+/// Exposes a node's span and children for resolving error paths.
+spanned_view : SpannedTree suf -> Path.SpannedView Fln.Lex.Span (SpannedTree suf)
+let spanned_view node =
+  match node with
+  | SpannedRecord sp fields -> Path.ViewRecord sp fields
+  | SpannedConstructor sp _ name args -> Path.ViewCon sp name args
+  | SpannedList sp items -> Path.ViewSeq sp items
+  | SpannedTuple sp items -> Path.ViewSeq sp items
+  | _ -> Path.ViewLeaf (spanned_span node)
+
+/// Resolves a schema error `path` (such as `"player.pos.y"` or `"items[1]._0"`) against a
+/// `SpannedValue` tree to obtain the exact source `Span` of the offending node or field key.
+resolve_path_span : String -> String -> SpannedTree suf -> Fln.Lex.Span
+let resolve_path_span path message root = Path.resolve_path_span_with spanned_view path message root
+
+/// Builds spanned FLN value builders for a suffix parser.
+make_spanned_builders : (Option String -> Option suf) -> Parse.Builders (SpannedTree suf)
+let make_spanned_builders parse_suf = {
+  unit = SpannedUnit
+  bool = SpannedBool
+  int = fun sp n suf -> SpannedInt sp n (parse_suf suf)
+  bigint = SpannedBigInt
+  float = fun sp x suf -> SpannedFloat sp x (parse_suf suf)
+  string = SpannedString
+  tuple = SpannedTuple
+  list = SpannedList
+  record = SpannedRecord
+  con = SpannedConstructor
+}
+
+/// Returns a decode error with a path and message but no span.
+decode_err : String -> String -> Result DecodeError a
+let decode_err path msg = Err (DecodeError { path = path; message = msg; span = None })
+
+/// Prefixes a decode error path, preserving its message and span.
+prefix_err : String -> DecodeError -> DecodeError
+let prefix_err seg (DecodeError e) =
+  let next = if e.path == "" || e.path == "(root)" then seg else seg ++ "." ++ e.path
+  DecodeError { path = next; message = e.message; span = e.span }
 
 type RenderView a =
   | Leaf (Result String String)
@@ -114,3 +233,54 @@ let map_result_indexed at_index decode_item xs =
         | Err e -> Err (at_index i e)
       | None -> Ok (Fln.Lex.rev_to_list i acc)
   go 0 Fln.Lex.RNil
+
+decode_list_items : (v -> Result DecodeError a) -> List v -> Result DecodeError (List a)
+let decode_list_items decode_item xs =
+  map_result_indexed (fun i e -> prefix_err ("[" ++ show i ++ "]") e) decode_item xs
+
+decode_record_field_opt :
+  String -> (v -> Result DecodeError a) -> List (String, v) -> Result DecodeError (Option a)
+let decode_record_field_opt key decode_val fields =
+  match Fln.Lex.find_list (fun (k, _) -> k == key) fields with
+  | Some (_, fv) -> Result.map Some (Result.map_err (prefix_err key) (decode_val fv))
+  | None -> Ok None
+
+require_field : String -> Result DecodeError (Option a) -> Result DecodeError a
+let require_field key res =
+  match res with
+  | Ok (Some value) -> Ok value
+  | Ok None -> decode_err key "missing field"
+  | Err err -> Err err
+
+decode_int_result : String -> Option a -> Result DecodeError a
+let decode_int_result label opt =
+  match opt with
+  | Some x -> Ok x
+  | None -> decode_err "(root)" (label ++ " out of range")
+
+strip_field_spans : List (String, Fln.Lex.Span, a) -> List (String, a)
+let strip_field_spans fs = Fln.Lex.map_list (fun (k, _, v) -> (k, v)) fs
+
+join_tuple : (a -> String) -> List a -> String
+let join_tuple render xs =
+  match xs with
+  | [x] ->
+    let sx = render x
+    if sx == "" then "" else "(" ++ sx ++ ",)"
+  | _ ->
+    let parts = List.map render xs
+    if List.any (_1 == "") parts then "" else "(" ++ String.join ", " parts ++ ")"
+
+join_con_multi : (a -> String) -> (a -> Bool) -> List String -> String -> List a -> String
+let join_con_multi render needs_parens path name args =
+  let parts =
+    List.map
+      (fun arg ->
+        let s = render arg
+        if s == "" then "" else if needs_parens arg then "(" ++ s ++ ")" else s
+      )
+      args
+  if List.any (_1 == "") parts then
+    ""
+  else
+    Fln.Lex.format_con_name path name ++ " " ++ String.join " " parts

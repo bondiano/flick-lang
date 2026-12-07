@@ -66,25 +66,39 @@ flickReduce *HashSetReduce
 
 [flick:Number]
 min NumberMin(float64, float64) float64
+flickMin NumberMin(float64, float64) float64
 max NumberMax(float64, float64) float64
+flickMax NumberMax(float64, float64) float64
 sum NumberSum(float64, float64) float64
+flickSum NumberSum(float64, float64) float64
 subtract NumberSubtract(float64, float64) float64
+flickSubtract NumberSubtract(float64, float64) float64
 multiply NumberMultiply(float64, float64) float64
+flickMultiply NumberMultiply(float64, float64) float64
 divide NumberDivide(float64, float64) flickrt.Opt[float64]
+flickDivide NumberDivide(float64, float64) flickrt.Opt[float64]
 remainder NumberRemainder(float64, float64) float64
+flickRemainder NumberRemainder(float64, float64) float64
 increment NumberIncrement(float64) float64
 decrement NumberDecrement(float64) float64
 sumAll NumberSumAll(flickrt.Value) float64
 multiplyAll NumberMultiplyAll(flickrt.Value) float64
 isLessThan NumberLess(float64, float64) bool
+flickIsLessThan NumberLess(float64, float64) bool
 isLessThanOrEqualTo NumberLessEq(float64, float64) bool
+flickIsLessThanOrEqualTo NumberLessEq(float64, float64) bool
 isGreaterThan NumberGreater(float64, float64) bool
+flickIsGreaterThan NumberGreater(float64, float64) bool
 isGreaterThanOrEqualTo NumberGreaterEq(float64, float64) bool
+flickIsGreaterThanOrEqualTo NumberGreaterEq(float64, float64) bool
 between NumberBetween(flickrt.Value, float64) bool
+flickBetween NumberBetween(flickrt.Value, float64) bool
 clamp NumberClamp(flickrt.Value, float64) float64
+flickClamp NumberClamp(flickrt.Value, float64) float64
 flickSign NumberSign(float64) flickrt.Ord
 nextPow2 NumberNextPow2(float64) float64
 round NumberRoundTo(float64, float64) float64
+flickRound NumberRoundTo(float64, float64) float64
 parse NumberParse(string) flickrt.Opt[float64]
 
 [flick:Redacted]
@@ -96,6 +110,7 @@ flickLines Lines(string) flickrt.Value
 flickLinesWithSeparators LinesWithSeparators(string) flickrt.Value
 stripMargin StripMargin(string) string
 stripMarginWith StripMarginWith(string, string) string
+flickStripMarginWith StripMarginWith(string, string) string
 snakeToCamel SnakeToCamel(string) string
 snakeToPascal SnakeToPascal(string) string
 snakeToKebab SnakeToKebab(string) string
@@ -110,109 +125,187 @@ configCase ConfigCase(string) string
 kebabCase KebabCase(string) string
 snakeCase SnakeCase(string) string
 toLocaleUpperCase ToLocaleUpperCase(string, string) string
+flickToLocaleUpperCase ToLocaleUpperCase(string, string) string
 toLocaleLowerCase ToLocaleLowerCase(string, string) string
+flickToLocaleLowerCase ToLocaleLowerCase(string, string) string
 flickNormalize Normalize(flickrt.Value, string) string
 search RegExpSearch
+flickSearch RegExpSearch
 replace RegExpReplace
+flickReplace RegExpReplace
 trim Trim(string) string
 trimStart TrimStart(string) string
 trimEnd TrimEnd(string) string
 length *Length(string) int32
 isNonEmpty IsNonEmpty(string) bool
 split Split(string, string) flickrt.Value
+flickSplit Split(string, string) flickrt.Value
 includes Includes(string, string) bool
+flickIncludes Includes(string, string) bool
 startsWith StartsWith(string, string) bool
+flickStartsWith StartsWith(string, string) bool
 endsWith EndsWith(string, string) bool
+flickEndsWith EndsWith(string, string) bool
 indexOf *IndexOf(string, string) flickrt.Opt[int32]
+flickIndexOf *IndexOf(string, string) flickrt.Opt[int32]
 lastIndexOf *LastIndexOf(string, string) flickrt.Opt[int32]
+flickLastIndexOf *LastIndexOf(string, string) flickrt.Opt[int32]
 toUpperCase ToUpperCase(string) string
 toLowerCase ToLowerCase(string) string
 capitalize Capitalize(string) string
 uncapitalize Uncapitalize(string) string
 slice *Slice(int32, int32, string) string
+flickSlice *Slice(int32, int32, string) string
 substring *Substring(int32, int32, string) string
+flickSubstring *Substring(int32, int32, string) string
 takeLeft *TakeLeft(int32, string) string
+flickTakeLeft *TakeLeft(int32, string) string
 takeRight *TakeRight(int32, string) string
+flickTakeRight *TakeRight(int32, string) string
 at *StringAt(int32, string) flickrt.Opt[string]
+flickAt *StringAt(int32, string) flickrt.Opt[string]
 charAt *CharAt(int32, string) flickrt.Opt[string]
+flickCharAt *CharAt(int32, string) flickrt.Opt[string]
 charCodeAt *CharCodeAt(int32, string) flickrt.Opt[int32]
+flickCharCodeAt *CharCodeAt(int32, string) flickrt.Opt[int32]
 codePointAt *CodePointAt(int32, string) flickrt.Opt[int32]
+flickCodePointAt *CodePointAt(int32, string) flickrt.Opt[int32]
 padStart *PadStart(int32, string, string) string
+flickPadStart *PadStart(int32, string, string) string
 padEnd *PadEnd(int32, string, string) string
+flickPadEnd *PadEnd(int32, string, string) string
 repeat Repeat(int32, string) string
+flickRepeat Repeat(int32, string) string
 
 [flick:Array]
 findLast *ArrayFindLast
+flickFindLast *ArrayFindLast
 findLastIndex *ArrayFindLastIndex(flickrt.Value, flickrt.Value) flickrt.Opt[int32]
+flickFindLastIndex *ArrayFindLastIndex(flickrt.Value, flickrt.Value) flickrt.Opt[int32]
 findFirstWithIndex *ArrayFindFirstWithIndex
+flickFindFirstWithIndex *ArrayFindFirstWithIndex
 countBy *ArrayCountBy(flickrt.Value, flickrt.Value) int32
+flickCountBy *ArrayCountBy(flickrt.Value, flickrt.Value) int32
 containsWith *ArrayContainsWith(flickrt.Value, flickrt.Value, flickrt.Value) bool
+flickContainsWith *ArrayContainsWith(flickrt.Value, flickrt.Value, flickrt.Value) bool
 dedupeWith *ArrayDedupeWith
+flickDedupeWith *ArrayDedupeWith
 dedupeAdjacentWith *ArrayDedupeAdjacentWith
+flickDedupeAdjacentWith *ArrayDedupeAdjacentWith
 differenceWith *ArrayDifferenceWith
+flickDifferenceWith *ArrayDifferenceWith
 intersectionWith *ArrayIntersectionWith
+flickIntersectionWith *ArrayIntersectionWith
 unionWith *ArrayUnionWith
+flickUnionWith *ArrayUnionWith
 groupBy *ArrayGroupBy
+flickGroupBy *ArrayGroupBy
 join ArrayJoin(string, flickrt.Value) string
+flickJoin ArrayJoin(string, flickrt.Value) string
 takeRight ArrayTakeRight
+flickTakeRight ArrayTakeRight
 dropRight ArrayDropRight
+flickDropRight ArrayDropRight
 takeWhile *ArrayTakeWhile
+flickTakeWhile *ArrayTakeWhile
 dropWhile *ArrayDropWhile
+flickDropWhile *ArrayDropWhile
 takeWhileFilter *ArrayTakeWhileFilter
+flickTakeWhileFilter *ArrayTakeWhileFilter
 dropWhileFilter *ArrayDropWhileFilter
+flickDropWhileFilter *ArrayDropWhileFilter
 span *ArraySpan
+flickSpan *ArraySpan
 splitAt ArraySplitAt
+flickSplitAt ArraySplitAt
 split ArraySplit
+flickSplit ArraySplit
 splitWhere *ArraySplitWhere
+flickSplitWhere *ArraySplitWhere
 chunksOf ArrayChunksOf
+flickChunksOf ArrayChunksOf
 window ArrayWindow
+flickWindow ArrayWindow
 chop *ArrayChop
+flickChop *ArrayChop
 tail ArrayTail
 init ArrayInit
 pad ArrayPad
+flickPad ArrayPad
 rotate ArrayRotate
+flickRotate ArrayRotate
 insertAt ArrayInsertAt
+flickInsertAt ArrayInsertAt
 remove ArrayRemove
+flickRemove ArrayRemove
 modify *ArrayModify
+flickModify *ArrayModify
 replace *ArrayReplace
+flickReplace *ArrayReplace
 intersperse ArrayIntersperse
+flickIntersperse ArrayIntersperse
 appendAll ArrayAppendAll
+flickAppendAll ArrayAppendAll
 cartesian *ArrayCartesian
+flickCartesian *ArrayCartesian
 cartesianWith *ArrayCartesianWith
+flickCartesianWith *ArrayCartesianWith
 zipWith *ArrayZipWith
+flickZipWith *ArrayZipWith
 mapAccum *ArrayMapAccum
+flickMapAccum *ArrayMapAccum
 scan *ArrayScan
+flickScan *ArrayScan
 scanRight *ArrayScanRight
+flickScanRight *ArrayScanRight
 extend *ArrayExtend
+flickExtend *ArrayExtend
 getSomes ArrayGetSomes
 getFailures ArrayGetFailures
 getSuccesses ArrayGetSuccesses
 separate *ArraySeparate
 partition *ArrayPartition
+flickPartition *ArrayPartition
 unfold *ArrayUnfold
 liftOption *ArrayLiftOption
+flickLiftOption *ArrayLiftOption
 liftPredicate *ArrayLiftPredicate
+flickLiftPredicate *ArrayLiftPredicate
 liftResult *ArrayLiftResult
+flickLiftResult *ArrayLiftResult
 match *ArrayMatch
+flickMatch *ArrayMatch
 append ArrayAppend
+flickAppend ArrayAppend
 makeBy *ArrayMakeBy
 range ArrayRange
 replicate *ArrayReplicate
+flickReplicate *ArrayReplicate
 lastNonEmpty NonEmptyLast
 tailNonEmpty NonEmptyTail
 initNonEmpty NonEmptyInit
 modifyHeadNonEmpty *NonEmptyModifyHead
+flickModifyHeadNonEmpty *NonEmptyModifyHead
 setHeadNonEmpty *NonEmptySetHead
+flickSetHeadNonEmpty *NonEmptySetHead
 modifyLastNonEmpty *NonEmptyModifyLast
+flickModifyLastNonEmpty *NonEmptyModifyLast
 setLastNonEmpty *NonEmptySetLast
+flickSetLastNonEmpty *NonEmptySetLast
 splitAtNonEmpty NonEmptySplitAt
+flickSplitAtNonEmpty NonEmptySplitAt
 unappend NonEmptyUnappend
 unprepend NonEmptyUnprepend
 groupWith *NonEmptyGroupWith
+flickGroupWith *NonEmptyGroupWith
 flickMax *NonEmptyMax
+flickArrayMax *NonEmptyMax
 flickMin *NonEmptyMin
+flickArrayMin *NonEmptyMin
 flickMatchLeft *ArrayMatchLeft
+flickArrayMatchLeft *ArrayMatchLeft
 flickMatchRight *ArrayMatchRight
+flickArrayMatchRight *ArrayMatchRight
 getReadonlyReducerConcat ListReducerConcat
 
 [flick:Iterable]
@@ -262,6 +355,7 @@ makeReducerIntersection RecordReducerIntersection
 
 [flick:Option]
 productMany OptionProductMany
+flickProductMany OptionProductMany
 makeReducer OptionReducer
 makeCombinerFailFast OptionCombinerFailFast
 makeReducerFailFast OptionReducerFailFast
@@ -270,17 +364,23 @@ makeReducerFailFast OptionReducerFailFast
 all ResultAll
 failVoid ResultFailVoid
 filterOrFail *ResultFilterOrFail
+flickFilterOrFail *ResultFilterOrFail
 flip ResultFlip
 getFailure ResultGetFailure
 liftPredicate *ResultLiftPredicate
+flickLiftPredicate *ResultLiftPredicate
 mapBoth *ResultMapBoth
+flickMapBoth *ResultMapBoth
 match *ResultMatch
+flickMatch *ResultMatch
 merge ResultMerge
 orElse *ResultOrElse
+flickOrElse *ResultOrElse
 succeedNone ResultSucceedNone
 succeedSome ResultSucceedSome
 transposeOption *ResultTransposeOption
 transposeMapOption *ResultTransposeMapOption
+flickTransposeMapOption *ResultTransposeMapOption
 void ResultVoid
 
 [flick:Combiner]
@@ -320,15 +420,23 @@ ReducerConcat StringConcat
 [flick:Boolean]
 not BoolNot(bool) bool
 and BoolAnd(bool, bool) bool
+flickAnd BoolAnd(bool, bool) bool
 nand BoolNand(bool, bool) bool
+flickNand BoolNand(bool, bool) bool
 or BoolOr(bool, bool) bool
+flickOr BoolOr(bool, bool) bool
 nor BoolNor(bool, bool) bool
+flickNor BoolNor(bool, bool) bool
 xor BoolXor(bool, bool) bool
+flickXor BoolXor(bool, bool) bool
 eqv BoolEqv(bool, bool) bool
+flickEqv BoolEqv(bool, bool) bool
 implies BoolImplies(bool, bool) bool
+flickImplies BoolImplies(bool, bool) bool
 every BoolEvery(flickrt.Value) bool
 some BoolSome(flickrt.Value) bool
 match *BoolMatch(flickrt.Value, bool) flickrt.Value
+flickMatch *BoolMatch(flickrt.Value, bool) flickrt.Value
 ReducerAnd BooleanAnd
 ReducerOr BooleanOr
 
@@ -343,6 +451,7 @@ makeReducer TupleReducer
 
 [flick:Hash]
 combine HashCombine(int32, int32) int32
+flickCombine HashCombine(int32, int32) int32
 optimize HashOptimize(int32) int32
 
 [flick:RegExp]
@@ -425,260 +534,3 @@ absurd FunctionAbsurd
 tupled *FunctionTupled
 flickUntupled *FunctionUntupled
 SK FunctionSK
-
-[flick:Effect]
-sleep *EffectSleep
-flickNever *EffectNever
-flickYieldNow *EffectYieldNow
-flickInterrupt *EffectInterrupt
-interruptible *Interruptible
-uninterruptible *Uninterruptible
-uninterruptibleMask *UninterruptibleMask
-interruptibleMask *InterruptibleMask
-ensuring *EffectEnsuring
-void EffectVoid
-zip *EffectZip
-flickAll *EffectAll
-
-[flick:Scope]
-flickAddFinalizer *AddFinalizer
-flickAddFinalizerExit *AddFinalizerExit
-flickAddClose *AddClose
-
-[flick:Fiber]
-flickInterrupt *FiberInterrupt
-
-[flick:Deferred]
-make *DeferredMake
-await *DeferredAwait
-complete *DeferredComplete
-completeWith *DeferredCompleteWith
-fail *DeferredFail
-failSync *DeferredFailSync
-flickFailCause *DeferredFailCause
-flickFailCauseSync *DeferredFailCauseSync
-interrupt *DeferredInterrupt
-interruptWith *DeferredInterruptWith
-isDone *DeferredIsDone
-poll *DeferredPoll
-succeed *DeferredSucceed
-sync *DeferredSync
-into *DeferredInto
-
-[flick:Latch]
-make *LatchMake
-open *LatchOpen
-release *LatchRelease
-await *LatchAwait
-close *LatchClose
-whenOpen *LatchWhenOpen
-isOpen LatchIsOpen
-
-[flick:Exit]
-flickSucceed ExitSucceed
-flickFail ExitFail
-flickFailCause ExitFailCause
-flickDie ExitDie
-flickInterrupt ExitInterrupt
-flickVoid ExitVoid
-flickIsSuccess ExitIsSuccess
-flickIsFailure ExitIsFailure
-flickHasFails ExitHasFails
-flickHasDies ExitHasDies
-flickHasInterrupts ExitHasInterrupts
-flickFilterSuccess ExitFilterSuccess
-flickFilterValue ExitFilterValue
-flickFilterFailure ExitFilterFailure
-flickFilterCause ExitFilterCause
-flickFindError ExitFindError
-flickFindErrorOption ExitFindErrorOption
-flickFindDefect ExitFindDefect
-flickMatch *ExitMatch
-flickMap *ExitMap
-flickMapError *ExitMapError
-flickMapBoth *ExitMapBoth
-flickAsVoid ExitAsVoid
-flickAsVoidAll ExitAsVoidAll
-
-[flick:Cause]
-flickEmpty CauseEmpty
-flickFail CauseFail
-flickDie CauseDie
-flickInterrupt CauseInterrupt
-flickReasons CauseReasons
-flickHasFails CauseHasFails
-flickHasDies CauseHasDies
-flickHasInterrupts CauseHasInterrupts
-flickHasInterruptsOnly CauseHasInterruptsOnly
-flickCombine CauseCombine
-flickMap *CauseMap
-flickFindErrorOption CauseFindErrorOption
-flickInterruptors CauseInterruptors
-
-[flick:Fiber]
-flickAwait *FiberAwait
-flickAwaitAll *FiberAwaitAll
-flickJoinAll *FiberJoinAll
-flickInterruptAs *FiberInterruptAs
-flickInterruptAll *FiberInterruptAll
-flickInterruptAllAs *FiberInterruptAllAs
-
-[flick:Effect]
-flickExit *EffectExit
-flickOnExit *EffectOnExit
-flickOnInterrupt *EffectOnInterrupt
-
-[flick:Deferred]
-flickDone *DeferredDone
-
-[flick:Semaphore]
-make *SemaphoreMake
-take *SemaphoreTake
-takeIfAvailable *SemaphoreTakeIfAvailable
-release *SemaphoreRelease
-releaseAll *SemaphoreReleaseAll
-resize *SemaphoreResize
-withPermits *SemaphoreWithPermits
-withPermit *SemaphoreWithPermit
-withPermitsIfAvailable *SemaphoreWithPermitsIfAvailable
-
-[flick:PartitionedSemaphore]
-make *PartitionedMake
-capacity PartitionedCapacity
-available *PartitionedAvailable
-take *PartitionedTake
-release *PartitionedRelease
-withPermits *PartitionedWithPermits
-withPermit *PartitionedWithPermit
-withPermitsIfAvailable *PartitionedWithPermitsIfAvailable
-
-[flick:SynchronizedRef]
-make *SyncRefMake
-get *SyncRefGet
-set *SyncRefSet
-getAndSet *SyncRefGetAndSet
-setAndGet *SyncRefSetAndGet
-getAndUpdate *SyncRefGetAndUpdate
-getAndUpdateEffect *SyncRefGetAndUpdateEffect
-getAndUpdateSome *SyncRefGetAndUpdateSome
-getAndUpdateSomeEffect *SyncRefGetAndUpdateSomeEffect
-update *SyncRefUpdate
-updateEffect *SyncRefUpdateEffect
-updateAndGet *SyncRefUpdateAndGet
-updateAndGetEffect *SyncRefUpdateAndGetEffect
-updateSome *SyncRefUpdateSome
-updateSomeEffect *SyncRefUpdateSomeEffect
-updateSomeAndGet *SyncRefUpdateSomeAndGet
-updateSomeAndGetEffect *SyncRefUpdateSomeAndGetEffect
-modify *SyncRefModify
-modifyEffect *SyncRefModifyEffect
-modifySome *SyncRefModifySome
-modifySomeEffect *SyncRefModifySomeEffect
-
-[flick:SubscriptionRef]
-make *SubscriptionRefMake
-get *SyncRefGet
-set *SyncRefSet
-getAndSet *SyncRefGetAndSet
-setAndGet *SyncRefSetAndGet
-getAndUpdate *SyncRefGetAndUpdate
-getAndUpdateEffect *SyncRefGetAndUpdateEffect
-getAndUpdateSome *SyncRefGetAndUpdateSome
-getAndUpdateSomeEffect *SyncRefGetAndUpdateSomeEffect
-update *SyncRefUpdate
-updateEffect *SyncRefUpdateEffect
-updateAndGet *SyncRefUpdateAndGet
-updateAndGetEffect *SyncRefUpdateAndGetEffect
-updateSome *SyncRefUpdateSome
-updateSomeEffect *SyncRefUpdateSomeEffect
-updateSomeAndGet *SyncRefUpdateSomeAndGet
-updateSomeAndGetEffect *SyncRefUpdateSomeAndGetEffect
-modify *SyncRefModify
-modifyEffect *SyncRefModifyEffect
-modifySome *SyncRefModifySome
-modifySomeEffect *SyncRefModifySomeEffect
-
-[flick:FiberSet]
-flickMake *FiberGroupMake
-flickRun *FiberSetRun
-flickAdd *FiberSetAdd
-clear *FiberGroupClear
-size *FiberGroupSize
-join *FiberGroupJoin
-awaitEmpty *FiberGroupAwaitEmpty
-
-[flick:FiberMap]
-flickMake *FiberGroupMake
-flickRun *FiberMapRun
-flickSet *FiberMapSet
-flickGet *FiberMapGet
-has *FiberMapHas
-remove *FiberMapRemove
-clear *FiberGroupClear
-size *FiberGroupSize
-join *FiberGroupJoin
-awaitEmpty *FiberGroupAwaitEmpty
-
-[flick:FiberHandle]
-flickMake *FiberGroupMake
-flickRun *FiberHandleRun
-flickSet *FiberHandleSet
-flickGet *FiberHandleGet
-clear *FiberGroupClear
-join *FiberGroupJoin
-awaitEmpty *FiberGroupAwaitEmpty
-
-[flick:Effect]
-raceAll *RaceAll
-raceAllFirst *RaceAllFirst
-flickFiberId *FiberId
-cached *Cached
-cachedWithTTL *CachedWithTTL
-cachedInvalidateWithTTL *CachedInvalidateWithTTL
-flickWithExecutionPlan *WithExecutionPlan
-
-[flick:Scheduler]
-flickMakeMixed SchedulerMakeMixed
-flickCurrent *SchedulerCurrent
-flickWithScheduler *SchedulerWith
-flickMaxOpsBeforeYield *SchedulerMaxOps
-flickWithMaxOpsBeforeYield *SchedulerWithMaxOps
-flickWithPreventSchedulerYield *SchedulerWithPreventYield
-
-[flick:ExecutionPlan]
-flickStep PlanStep
-flickWithAttempts PlanWithAttempts
-flickWithSchedule PlanWithSchedule
-flickWithWhile PlanWithWhile
-flickMake PlanMake
-flickMerge PlanMerge
-flickCurrentMetadata *PlanCurrentMetadata
-
-[flick:Schema]
-Json JsonCodec
-flickStringTree CodecStringTree
-
-[flick:ByteSize]
-flickJson CodecByteSize
-flickJsonNumber CodecByteSizeNumber
-flickJsonBigint CodecByteSizeBigint
-
-[flick:Graph]
-flickJson GraphJson
-nodeCount GraphNodeCount
-edgeCount GraphEdgeCount
-
-[flick:Logger]
-flickMake LoggerMake
-withConsoleLog LoggerWithConsoleLog
-flickLayer LoggerLayer
-flickWithLoggers *LoggerWithLoggers
-
-[flick:Effect]
-log *EffectLog
-logFatal *EffectLogFatal
-logError *EffectLogError
-logWarning *EffectLogWarning
-logInfo *EffectLogInfo
-logDebug *EffectLogDebug
-logTrace *EffectLogTrace

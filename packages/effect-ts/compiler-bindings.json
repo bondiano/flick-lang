@@ -33,6 +33,18 @@
       "@flick-lang/runtime/rt/effect/Cause"
     ],
     [
+      "flick:Channel",
+      "@flick-lang/runtime/rt/effect/Channel"
+    ],
+    [
+      "flick:ChannelSchema",
+      "@flick-lang/runtime/rt/effect/ChannelSchema"
+    ],
+    [
+      "flick:ChildProcess",
+      "@flick-lang/runtime/rt/effect/ChildProcess"
+    ],
+    [
       "flick:Chunk",
       "@flick-lang/runtime/rt/effect/Chunk"
     ],
@@ -69,6 +81,10 @@
       "@flick-lang/runtime/rt/effect/Effect"
     ],
     [
+      "flick:ExecutionPlan",
+      "@flick-lang/runtime/rt/effect/ExecutionPlan"
+    ],
+    [
       "flick:Exit",
       "@flick-lang/runtime/rt/effect/Exit"
     ],
@@ -79,6 +95,10 @@
     [
       "flick:FiberSet",
       "@flick-lang/runtime/rt/effect/FiberSet"
+    ],
+    [
+      "flick:FileSystem",
+      "@flick-lang/runtime/rt/effect/FileSystem"
     ],
     [
       "flick:Filter",
@@ -141,6 +161,10 @@
       "@flick-lang/runtime/rt/effect/Option"
     ],
     [
+      "flick:Path",
+      "@flick-lang/runtime/rt/effect/Path"
+    ],
+    [
       "flick:Predicate",
       "@flick-lang/runtime/rt/effect/Predicate"
     ],
@@ -185,12 +209,28 @@
       "@flick-lang/runtime/rt/effect/Scope"
     ],
     [
+      "flick:Sink",
+      "@flick-lang/runtime/rt/effect/Sink"
+    ],
+    [
+      "flick:Stdio",
+      "@flick-lang/runtime/rt/effect/Stdio"
+    ],
+    [
+      "flick:Stream",
+      "@flick-lang/runtime/rt/effect/Stream"
+    ],
+    [
       "flick:String",
       "@flick-lang/runtime/rt/effect/String"
     ],
     [
       "flick:Struct",
       "@flick-lang/runtime/rt/effect/Struct"
+    ],
+    [
+      "flick:Terminal",
+      "@flick-lang/runtime/rt/effect/Terminal"
     ],
     [
       "flick:Tracer",
@@ -213,12 +253,28 @@
       "@flick-lang/runtime/rt/effect/http/Etag"
     ],
     [
+      "flick:http/FetchHttpClient",
+      "@flick-lang/runtime/rt/effect/http/FetchHttpClient"
+    ],
+    [
       "flick:http/Headers",
       "@flick-lang/runtime/rt/effect/http/Headers"
     ],
     [
       "flick:http/HttpBody",
       "@flick-lang/runtime/rt/effect/http/HttpBody"
+    ],
+    [
+      "flick:http/HttpClient",
+      "@flick-lang/runtime/rt/effect/http/HttpClient"
+    ],
+    [
+      "flick:http/HttpClientRequest",
+      "@flick-lang/runtime/rt/effect/http/HttpClientRequest"
+    ],
+    [
+      "flick:http/HttpClientResponse",
+      "@flick-lang/runtime/rt/effect/http/HttpClientResponse"
     ],
     [
       "flick:http/HttpPlatform",

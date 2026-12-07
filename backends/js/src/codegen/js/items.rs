@@ -4,13 +4,13 @@
 use std::collections::{BTreeSet, HashMap};
 use std::mem;
 
+use flick_ir::{Constructor, Dict, Rep};
 use flick_pretty::{Document, docvec};
 
-use super::doc::{After, Before, Head, Js, MULTILINE, Stmt, array, block, call, lines, object};
+use super::doc::{After, Before, Head, Js, Stmt, call, lines, object};
 use super::{Callee, Gen, Target, names};
 use crate::codegen::order::post_order;
 use crate::ir::{Expr, ExprKind, Item, ItemKind};
-use flick_ir::{Constructor, Dict, InstanceInfo, Rep, default_method};
 
 impl<'d> Gen<'_, 'd> {
     /// The code of each item, in order.
@@ -25,18 +25,27 @@ impl<'d> Gen<'_, 'd> {
             if let Some(g) = self.groups.iter().position(|g| g.items.contains(&i))
                 && !mem::replace(&mut grouped[g], true)
             {
-                out.push(self.group(g, items).doc);
+                let group_doc = self.group(g, items).doc;
+                for stmt in self.pending_op_defs.drain(..) {
+                    out.push(stmt.doc);
+                }
+                out.push(group_doc);
             }
             let mark = mark!(self, item.span);
             let code = self.item(item);
+            for stmt in self.pending_op_defs.drain(..) {
+                out.push(stmt.doc);
+            }
             if !code.is_empty() {
                 let code = lines(a, code.iter().map(|s| s.doc));
                 out.push(docvec![a, mark.unwrap_or_else(|| a.empty()), code]);
             }
+            self.emitted_items.extend(defined(item));
         }
         out
     }
 
+    #[allow(clippy::too_many_lines)]
     fn item(&mut self, item: &Item) -> Vec<Stmt<'d>> {
         match &item.kind {
             ItemKind::Value {
@@ -48,25 +57,46 @@ impl<'d> Gen<'_, 'd> {
                         ..
                     },
                 ..
-            } if dicts.is_empty() && self.workers.contains_key(name) => {
+            } if self
+                .workers
+                .get(name)
+                .is_some_and(|&(d, p, _)| d == dicts.len() && p == params.len()) =>
+            {
                 let target = Target {
                     callee: Callee::Global(format!("{}.{name}", self.module)),
-                    dicts: Vec::new(),
+                    dicts: dicts.clone(),
                 };
-                let (mut stmts, worker) =
-                    self.block(|g| g.lambda(params, body, Some(target), true));
+                let mark = self.givens.len();
+                let dict_heads: Vec<String> = dicts
+                    .iter()
+                    .map(|g| {
+                        let p = format!("$d{}", self.givens.len());
+                        self.givens.push((g.clone(), p.clone()));
+                        p
+                    })
+                    .collect();
+                let (mut stmts, worker) = self
+                    .block(|g| g.lambda_with_dicts(&dict_heads, params, body, Some(target), true));
+                self.givens.truncate(mark);
                 let id = names::ident(name);
-                let worker_id = format!("{id}${}", params.len());
+                let total = dicts.len() + params.len();
+                let worker_id = format!("{id}${total}");
                 match self.options.worker(self.module, name) {
-                    Some(n) if n == params.len() => stmts.push(self.export(&worker_id, worker)),
-                    Some(n) => {
+                    Some(w) if w.dicts == dicts.len() && w.arity == params.len() => {
+                        stmts.push(self.export(&worker_id, worker));
+                    }
+                    Some(w) => {
                         stmts.push(self.constant(&worker_id, worker));
-                        stmts.push(self.applying_worker(&id, n));
+                        stmts.push(self.applying_worker(&id, w.dicts, w.arity));
                     }
                     None => stmts.push(self.constant(&worker_id, worker)),
                 }
-                if self.workers.get(name).is_some_and(|&(_, curried)| curried) {
-                    let curried = self.curried(&worker_id, params.len());
+                if self
+                    .workers
+                    .get(name)
+                    .is_some_and(|&(_, _, curried)| curried)
+                {
+                    let curried = self.curried(&worker_id, dicts.len(), params.len());
                     stmts.push(self.export(&id, curried));
                 }
                 stmts
@@ -89,9 +119,13 @@ impl<'d> Gen<'_, 'd> {
                 let mark = mark!(self, item.span);
                 #[cfg(feature = "source-maps")]
                 self.names.insert(self.spans.len() - 1, name.clone());
-                let code = self.export_marked(&id, mark, value);
+                let code = if name.starts_with("$c_") {
+                    self.constant(&id, self.pure(value))
+                } else {
+                    self.export_marked(&id, mark, value)
+                };
                 match self.options.worker(self.module, name) {
-                    Some(n) => vec![code, self.applying_worker(&id, n)],
+                    Some(w) => vec![code, self.applying_worker(&id, w.dicts, w.arity)],
                     None => vec![code],
                 }
             }
@@ -162,29 +196,49 @@ impl<'d> Gen<'_, 'd> {
 
     /// The exported worker `id$n` that applies the curried `id`: the value
     /// was optimized into another shape than importers expect.
-    fn applying_worker(&self, id: &str, n: usize) -> Stmt<'d> {
-        let heads: Vec<String> = (0..n).map(|i| format!("$a{i}")).collect();
-        let applied = heads
+    fn applying_worker(&self, id: &str, dicts: usize, arity: usize) -> Stmt<'d> {
+        let dict_heads: Vec<String> = (0..dicts).map(|i| format!("$d{i}")).collect();
+        let arg_heads: Vec<String> = (0..arity).map(|i| format!("$a{i}")).collect();
+        let mut applied = self.leaf(id);
+        if !dict_heads.is_empty() {
+            let d_args: Vec<Js<'d>> = dict_heads.iter().map(|h| self.leaf(h)).collect();
+            applied = call(self.a, applied, &d_args);
+        }
+        applied = arg_heads
             .iter()
-            .fold(self.leaf(id), |f, head| call(self.a, f, &[self.leaf(head)]));
-        let worker = self.lambda_of(&heads.join(", "), applied);
-        self.export(&format!("{id}${n}"), worker)
+            .fold(applied, |f, head| call(self.a, f, &[self.leaf(head)]));
+        let all_heads: Vec<&str> = dict_heads
+            .iter()
+            .chain(arg_heads.iter())
+            .map(String::as_str)
+            .collect();
+        let worker = self.lambda_of(&all_heads.join(", "), applied);
+        self.export(&format!("{id}${}", dicts + arity), worker)
     }
 
-    /// The curried form of the worker `worker` of `n` parameters.
-    pub(super) fn curried(&self, worker: &str, n: usize) -> Js<'d> {
-        let heads: Vec<String> = (0..n).map(|i| format!("$a{i}")).collect();
-        let args: Vec<Js<'d>> = heads.iter().map(|h| self.leaf(h)).collect();
+    /// The curried form of the worker `worker` of `dicts` dictionaries and
+    /// `arity` value parameters.
+    pub(super) fn curried(&self, worker: &str, dicts: usize, arity: usize) -> Js<'d> {
+        let dict_heads: Vec<String> = (0..dicts).map(|i| format!("$d{i}")).collect();
+        let arg_heads: Vec<String> = (0..arity).map(|i| format!("$a{i}")).collect();
+        let args: Vec<Js<'d>> = dict_heads
+            .iter()
+            .chain(arg_heads.iter())
+            .map(|h| self.leaf(h))
+            .collect();
         let mut curried = call(self.a, self.leaf(worker), &args);
-        for head in heads.iter().rev() {
+        for head in arg_heads.iter().rev() {
             curried = self.lambda_of(head, curried);
+        }
+        if !dict_heads.is_empty() {
+            curried = self.lambda_of(&dict_heads.join(", "), curried);
         }
         curried
     }
 
     /// `value` after the statements it needs, run in a scope of their own:
     /// the locals of two top-level values may share a name.
-    fn scoped(&self, stmts: &[Stmt<'d>], value: Js<'d>) -> Js<'d> {
+    pub(super) fn scoped(&self, stmts: &[Stmt<'d>], value: Js<'d>) -> Js<'d> {
         if stmts.is_empty() {
             return value;
         }
@@ -244,159 +298,6 @@ impl<'d> Gen<'_, 'd> {
             value = self.lambda_of(&dicts.join(", "), value);
         }
         self.export(&name, value)
-    }
-
-    /// `{` the entries, each followed by a comma, one per line `}`.
-    fn entries(&self, entries: &[Stmt<'d>]) -> Js<'d> {
-        let a = self.a;
-        let entries: Vec<Stmt<'d>> = entries
-            .iter()
-            .map(|e| Stmt::new(docvec![a, e.doc, ","], e.flags))
-            .collect();
-        let flags = entries.iter().fold(MULTILINE, |all, e| all | e.flags);
-        Js::code(block(a, &entries), Head::Brace, &[]).with(flags)
-    }
-
-    /// `get name() { return value; }`.
-    fn getter(&self, name: &str, value: Js<'d>) -> Stmt<'d> {
-        let a = self.a;
-        let body = block(a, &[Stmt::ret(a, None, value)]);
-        Stmt::new(
-            docvec![a, "get ", a.alloc_str(name), "() ", body],
-            value.flags | MULTILINE,
-        )
-    }
-
-    fn instance(&mut self, info: &InstanceInfo, methods: &[(String, Expr)]) -> Vec<Stmt<'d>> {
-        let a = self.a;
-        let mark = self.givens.len();
-        // release: the methods a canonical use calls directly, before the dictionary
-        let mut methods_first = Vec::new();
-        let params = self.bind_givens(&info.context);
-        let mut entries = Vec::new();
-        for (class, dict) in &info.supers {
-            let d = self.dict(dict);
-            entries.push(self.getter(&format!("${class}"), d));
-        }
-        // a derived instance without methods written out is the runtime's to derive
-        let body = if methods.is_empty()
-            && let Some((fields, constructors)) = &info.derived
-        {
-            self.derived(info, fields, constructors.as_deref(), &entries)
-        } else {
-            for (name, value) in methods {
-                let (stmts, v) = self.block(|g| g.function(&[], value, None));
-                let v = self.scoped(&stmts, v);
-                let entry = |v: Js<'d>| {
-                    let doc = docvec![
-                        a,
-                        a.alloc_str(name),
-                        ": ",
-                        v.at(a, Before::Delimiter, After::Delimiter)
-                    ];
-                    Stmt::new(doc, v.flags)
-                };
-                match self.direct.get(&(info.name.clone(), name.clone())).cloned() {
-                    Some(direct) if info.context.is_empty() => {
-                        methods_first.push(self.export(&direct, v));
-                        entries.push(entry(self.leaf(&direct)));
-                    }
-                    // a function of the context's dictionaries, applied to them here
-                    Some(direct) => {
-                        methods_first.push(self.export(&direct, self.lambda_of(&params, v)));
-                        let givens: Vec<Js<'d>> = (info.context.iter())
-                            .map(|c| self.dict(&Dict::Given(c.clone())))
-                            .collect();
-                        entries.push(entry(call(a, self.leaf(&direct), &givens)));
-                    }
-                    None => entries.push(entry(v)),
-                }
-            }
-            for (name, own, extra) in &info.defaults {
-                let (module, class) = &info.class;
-                let value = self.global(module, &default_method(class, name));
-                let own: Vec<String> = (0..*own).map(|i| format!("$o{i}")).collect();
-                let dicts: Vec<Js<'d>> = [self.leaf("this")]
-                    .into_iter()
-                    .chain(extra.iter().map(|d| self.dict(d)))
-                    .collect();
-                let applied = if own.is_empty() {
-                    call(a, value, &dicts)
-                } else {
-                    let args: Vec<Js<'d>> = dicts
-                        .into_iter()
-                        .chain(own.iter().map(|o| self.leaf(o)))
-                        .collect();
-                    self.lambda_of(&own.join(", "), call(a, value, &args))
-                };
-                entries.push(self.getter(name, applied));
-            }
-            self.entries(&entries).in_parens()
-        };
-        self.givens.truncate(mark);
-        let id = names::instance(&info.name);
-        let value = if info.context.is_empty() {
-            self.pure(body)
-        } else {
-            self.lambda_of(&params, body)
-        };
-        methods_first.push(self.export_stmt(&id, self.constant(&id, value)));
-        methods_first
-    }
-
-    /// A derived instance; `supers` are the getters of its superclasses.
-    fn derived(
-        &mut self,
-        info: &InstanceInfo,
-        fields: &[Dict],
-        constructors: Option<&[Constructor]>,
-        supers: &[Stmt<'d>],
-    ) -> Js<'d> {
-        let a = self.a;
-        let fields: Vec<Js<'d>> = fields.iter().map(|d| self.dict(d)).collect();
-        let constructors = constructors.map(|cs| {
-            let cs: Vec<Js<'d>> = cs
-                .iter()
-                .map(|c| {
-                    let tag = self.tag_of(c);
-                    let mut shape = vec![
-                        self.string(&tag),
-                        self.string(&c.name),
-                        self.leaf(&c.arity.to_string()),
-                    ];
-                    match &c.rep {
-                        Rep::Tagged => {}
-                        Rep::Unboxed => shape.push(self.string("unboxed")),
-                        Rep::Typeof(class) => shape.push(self.string(class.name())),
-                        Rep::Literal(l) => {
-                            shape.push(self.string("literal"));
-                            shape.push(self.leaf(&names::enum_literal(l)));
-                        }
-                    }
-                    array(a, &shape)
-                })
-                .collect();
-            array(a, &cs)
-        });
-        let class = &info.class.1;
-        let derive = self.rt("derive");
-        let supers = if supers.is_empty() {
-            Js::code(a.text("{}"), Head::Brace, &[])
-        } else {
-            self.entries(supers)
-        };
-        let args = vec![
-            self.string(class),
-            self.thunk(array(a, &fields)),
-            constructors.unwrap_or_else(|| self.leaf("null")),
-            supers,
-        ];
-        call(a, derive, &args)
-    }
-
-    fn tag_of(&self, c: &Constructor) -> String {
-        let package = self.options.package(&c.module);
-        names::tag(c, package)
     }
 
     /// Items in an order where everything an item uses is defined first.

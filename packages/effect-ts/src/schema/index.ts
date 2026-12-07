@@ -193,6 +193,9 @@ export const schemaJsonCodec = (schema: AnySchema): AnySchema => registerCodec(j
 /** `Codec.fln schema`: the canonical FLN codec. */
 export const schemaFlnCodec = (schema: AnySchema): AnySchema => flnOf(schema);
 
+/** `Codec.fln_to_unknown`: widens a pure Flick `Fln.Value` to `Unknown`. */
+export const markInert = <A>(value: A): A => value;
+
 export const dslField = (wire: string, codec: AnySchema): FieldSpec => Object.freeze({ wire, codec, optional: false });
 export const dslOptionalField = (wire: string, codec: AnySchema): FieldSpec =>
   Object.freeze({ wire, codec, optional: true });

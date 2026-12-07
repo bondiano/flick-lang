@@ -33,6 +33,17 @@ bump_node : Limits -> Fln.Lex.Cursor -> Int -> Result Fln.Lex.LexError Int
 let bump_node lim c nodes =
   if nodes >= lim.max_nodes then Fln.Lex.err_at c "node count exceeds limit" else Ok (nodes + 1)
 
+/// Builds a span only when `keep_spans` is true; otherwise reuses `Fln.Number.empty_span`.
+span_of : Bool -> Fln.Lex.Cursor -> Fln.Lex.Cursor -> Fln.Lex.Span
+let span_of keep_spans a b = if keep_spans then Fln.Lex.make_span a b else Fln.Number.empty_span
+
+/// Checks whether a reversed field list already contains `key` without allocating a closure.
+has_key_rev : String -> Fln.Lex.RevList (String, Fln.Lex.Span, a) -> Bool
+let rec has_key_rev key fields =
+  match fields with
+  | Fln.Lex.RNil -> false
+  | Fln.Lex.RCons (k, _, _) t -> if k == key then true else has_key_rev key t
+
 /// Reads a numeric literal with its suffix and passes the span and value to the numeric builder.
 parse_number : Builders a -> Fln.Lex.Cursor -> Result Fln.Lex.LexError (a, Fln.Lex.Cursor)
 let parse_number b start = Fln.Number.parse_number b start
@@ -40,24 +51,25 @@ let parse_number b start = Fln.Number.parse_number b start
 rec {
   /// Parses an atomic value from its first token. Constructor names are nullary here, and negative
   /// literals use the separate value parser.
-  parse_atom :
+  parse_atom_m :
+    Bool ->
     Limits ->
     Builders a ->
     Int ->
     Int ->
     Fln.Lex.Cursor ->
     Result Fln.Lex.LexError (a, Fln.Lex.Cursor, Int)
-  let parse_atom lim b depth nodes c =
+  let parse_atom_m keep_spans lim b depth nodes c =
     if depth > lim.max_depth then
       Fln.Lex.err_at c "nesting depth exceeds limit"
     else
       let ch = Fln.Lex.peek c
       if ch == 40 then
-        parse_paren_or_tuple lim b depth nodes c
+        parse_paren_or_tuple_m keep_spans lim b depth nodes c
       else if ch == 91 then
-        parse_list lim b depth nodes c
+        parse_list_m keep_spans lim b depth nodes c
       else if ch == 123 then
-        parse_record lim b depth nodes c
+        parse_record_m keep_spans lim b depth nodes c
       else if ch == 34 then
         match bump_node lim c nodes with
         | Err e -> Err e
@@ -66,39 +78,44 @@ rec {
             if Fln.Lex.peek_at 1 c == 34 && Fln.Lex.peek_at 2 c == 34 then
               Fln.Lex.parse_multiline_string c
             else
-              Fln.Lex.parse_quoted_string c
-          Result.map (fun (sp, s, next) -> (b.string sp s, next, n1)) str_res
+              Fln.Lex.parse_quoted_string_mode keep_spans c
+          match str_res with
+          | Ok (sp, s, next) -> Ok (b.string sp s, next, n1)
+          | Err e -> Err e
       else
         match Fln.Lex.raw_string_hashes c with
         | Some hashes ->
           match bump_node lim c nodes with
           | Err e -> Err e
           | Ok n1 ->
-            Result.map
-              (fun (sp, s, next) -> (b.string sp s, next, n1))
-              (Fln.Lex.parse_raw_string c hashes)
+            match Fln.Lex.parse_raw_string c hashes with
+            | Ok (sp, s, next) -> Ok (b.string sp s, next, n1)
+            | Err e -> Err e
         | None ->
           if Fln.Lex.is_digit ch then
             match bump_node lim c nodes with
             | Err e -> Err e
-            | Ok n1 -> Result.map (fun (v, next) -> (v, next, n1)) (parse_number b c)
+            | Ok n1 ->
+              match Fln.Number.parse_number_mode keep_spans b c with
+              | Ok (v, next) -> Ok (v, next, n1)
+              | Err e -> Err e
           else if Fln.Lex.is_upper ch then
             match bump_node lim c nodes with
             | Err e -> Err e
             | Ok n1 ->
               match Fln.Lex.scan_con_path c with
-              | Ok (path, name, c1) -> Ok (b.con (Fln.Lex.make_span c c1) path name [], c1, n1)
+              | Ok (path, name, c1) -> Ok (b.con (span_of keep_spans c c1) path name [], c1, n1)
               | Err e -> Err e
           else if Fln.Lex.is_lower ch then
             let (w, c1) = Fln.Lex.scan_ident c
             if w == "true" then
-              Result.map
-                (fun n1 -> (b.bool (Fln.Lex.make_span c c1) true, c1, n1))
-                (bump_node lim c nodes)
+              match bump_node lim c nodes with
+              | Ok n1 -> Ok (b.bool (span_of keep_spans c c1) true, c1, n1)
+              | Err e -> Err e
             else if w == "false" then
-              Result.map
-                (fun n1 -> (b.bool (Fln.Lex.make_span c c1) false, c1, n1))
-                (bump_node lim c nodes)
+              match bump_node lim c nodes with
+              | Ok n1 -> Ok (b.bool (span_of keep_spans c c1) false, c1, n1)
+              | Err e -> Err e
             else
               Fln.Lex.err_span c c1 ("unexpected identifier `" ++ w ++ "`")
           else if ch < 0 then
@@ -112,14 +129,15 @@ rec {
 
   /// Parses a value from its first token, including signed numbers and constructor applications.
   /// Returns the result, next cursor, and updated node count.
-  parse_value :
+  parse_value_m :
+    Bool ->
     Limits ->
     Builders a ->
     Int ->
     Int ->
     Fln.Lex.Cursor ->
     Result Fln.Lex.LexError (a, Fln.Lex.Cursor, Int)
-  let parse_value lim b depth nodes c =
+  let parse_value_m keep_spans lim b depth nodes c =
     if depth > lim.max_depth then
       Fln.Lex.err_at c "nesting depth exceeds limit"
     else
@@ -127,7 +145,10 @@ rec {
       if ch == 45 then
         match bump_node lim c nodes with
         | Err e -> Err e
-        | Ok n1 -> Result.map (fun (v, next) -> (v, next, n1)) (parse_number b c)
+        | Ok n1 ->
+          match Fln.Number.parse_number_mode keep_spans b c with
+          | Ok (v, next) -> Ok (v, next, n1)
+          | Err e -> Err e
       else if Fln.Lex.is_upper ch then
         match Fln.Lex.scan_con_path c with
         | Err e -> Err e
@@ -149,30 +170,31 @@ rec {
                   if count >= lim.max_collection_len then
                     Fln.Lex.err_at next "collection length exceeds limit"
                   else
-                    match parse_atom lim b (depth + 1) cur_nodes next with
+                    match parse_atom_m keep_spans lim b (depth + 1) cur_nodes next with
                     | Ok (arg, after, n_next) ->
                       collect_args after n_next (count + 1) (Fln.Lex.RCons arg rev_args)
                     | Err e -> Err e
                 else
                   Ok (
-                    b.con (Fln.Lex.make_span c cur) path name (Fln.Lex.rev_to_list count rev_args),
+                    b.con (span_of keep_spans c cur) path name (Fln.Lex.rev_to_list count rev_args),
                     cur,
                     cur_nodes,
                   )
             collect_args c1 n0 0 Fln.Lex.RNil
       else
-        parse_atom lim b depth nodes c
+        parse_atom_m keep_spans lim b depth nodes c
 
   /// Reads unit, a parenthesized value, or a tuple. A trailing comma distinguishes a one-item tuple
   /// from grouping.
-  parse_paren_or_tuple :
+  parse_paren_or_tuple_m :
+    Bool ->
     Limits ->
     Builders a ->
     Int ->
     Int ->
     Fln.Lex.Cursor ->
     Result Fln.Lex.LexError (a, Fln.Lex.Cursor, Int)
-  let parse_paren_or_tuple lim b depth nodes opened =
+  let parse_paren_or_tuple_m keep_spans lim b depth nodes opened =
     match Fln.Lex.skip_trivia_with lim.max_depth (Fln.Lex.bump opened) with
     | Err e -> Err e
     | Ok (c1, _) ->
@@ -181,9 +203,9 @@ rec {
         | Err e -> Err e
         | Ok n1 ->
           let closed = Fln.Lex.bump c1
-          Ok (b.unit (Fln.Lex.make_span opened closed), closed, n1)
+          Ok (b.unit (span_of keep_spans opened closed), closed, n1)
       else
-        match parse_value lim b (depth + 1) nodes c1 with
+        match parse_value_m keep_spans lim b (depth + 1) nodes c1 with
         | Err e -> Err e
         | Ok (first, c2, n1) ->
           match Fln.Lex.skip_trivia_with lim.max_depth c2 with
@@ -212,7 +234,7 @@ rec {
                         let closed = Fln.Lex.bump c_next
                         Ok (
                           b.tuple
-                            (Fln.Lex.make_span opened closed)
+                            (span_of keep_spans opened closed)
                             (Fln.Lex.rev_to_list count rev_items),
                           closed,
                           cur_nodes,
@@ -220,7 +242,7 @@ rec {
                       else if count >= lim.max_collection_len then
                         Fln.Lex.err_at c_next "collection length exceeds limit"
                       else
-                        match parse_value lim b (depth + 1) cur_nodes c_next with
+                        match parse_value_m keep_spans lim b (depth + 1) cur_nodes c_next with
                         | Err e -> Err e
                         | Ok (item, after, n_next) ->
                           let next_items = Fln.Lex.RCons item rev_items
@@ -234,7 +256,7 @@ rec {
                               let closed = Fln.Lex.bump c_sep
                               Ok (
                                 b.tuple
-                                  (Fln.Lex.make_span opened closed)
+                                  (span_of keep_spans opened closed)
                                   (Fln.Lex.rev_to_list next_count next_items),
                                 closed,
                                 n_next,
@@ -247,14 +269,15 @@ rec {
 
   /// Reads a bracketed list of comma-separated values, with an optional trailing comma. Enforces
   /// node, depth, and item limits.
-  parse_list :
+  parse_list_m :
+    Bool ->
     Limits ->
     Builders a ->
     Int ->
     Int ->
     Fln.Lex.Cursor ->
     Result Fln.Lex.LexError (a, Fln.Lex.Cursor, Int)
-  let parse_list lim b depth nodes opened =
+  let parse_list_m keep_spans lim b depth nodes opened =
     match bump_node lim opened nodes with
     | Err e -> Err e
     | Ok n0 ->
@@ -271,14 +294,14 @@ rec {
           if Fln.Lex.peek c1 == 93 then
             let closed = Fln.Lex.bump c1
             Ok (
-              b.list (Fln.Lex.make_span opened closed) (Fln.Lex.rev_to_list count rev_items),
+              b.list (span_of keep_spans opened closed) (Fln.Lex.rev_to_list count rev_items),
               closed,
               cur_nodes,
             )
           else if count >= lim.max_collection_len then
             Fln.Lex.err_at c1 "collection length exceeds limit"
           else
-            match parse_value lim b (depth + 1) cur_nodes c1 with
+            match parse_value_m keep_spans lim b (depth + 1) cur_nodes c1 with
             | Err e -> Err e
             | Ok (item, after, n_next) ->
               let next_items = Fln.Lex.RCons item rev_items
@@ -292,7 +315,7 @@ rec {
                   let closed = Fln.Lex.bump c_sep
                   Ok (
                     b.list
-                      (Fln.Lex.make_span opened closed)
+                      (span_of keep_spans opened closed)
                       (Fln.Lex.rev_to_list next_count next_items),
                     closed,
                     n_next,
@@ -303,14 +326,15 @@ rec {
 
   /// Reads assignments separated by semicolons or line breaks. Rejects duplicate and reserved field
   /// names, and passes key spans to the builder.
-  parse_record :
+  parse_record_m :
+    Bool ->
     Limits ->
     Builders a ->
     Int ->
     Int ->
     Fln.Lex.Cursor ->
     Result Fln.Lex.LexError (a, Fln.Lex.Cursor, Int)
-  let parse_record lim b depth nodes opened =
+  let parse_record_m keep_spans lim b depth nodes opened =
     match bump_node lim opened nodes with
     | Err e -> Err e
     | Ok n0 ->
@@ -327,7 +351,7 @@ rec {
           if Fln.Lex.peek c1 == 125 then
             let closed = Fln.Lex.bump c1
             Ok (
-              b.record (Fln.Lex.make_span opened closed) (Fln.Lex.rev_to_list count rev_fields),
+              b.record (span_of keep_spans opened closed) (Fln.Lex.rev_to_list count rev_fields),
               closed,
               cur_nodes,
             )
@@ -342,10 +366,10 @@ rec {
                 c1
                 c_key_end
                 ("reserved keyword `" ++ key ++ "` cannot be used as a record field name")
-            else if Fln.Lex.any_rev (fun (k, _, _) -> k == key) rev_fields then
+            else if has_key_rev key rev_fields then
               Fln.Lex.err_span c1 c_key_end ("duplicate record field `" ++ key ++ "`")
             else
-              let key_span = Fln.Lex.make_span c1 c_key_end
+              let key_span = span_of keep_spans c1 c_key_end
               match Fln.Lex.skip_trivia_with lim.max_depth c_key_end with
               | Err e -> Err e
               | Ok (c_eq, _) ->
@@ -355,7 +379,7 @@ rec {
                   match Fln.Lex.skip_trivia_with lim.max_depth (Fln.Lex.bump c_eq) with
                   | Err e -> Err e
                   | Ok (c_val, _) ->
-                    match parse_value lim b (depth + 1) cur_nodes c_val with
+                    match parse_value_m keep_spans lim b (depth + 1) cur_nodes c_val with
                     | Err e -> Err e
                     | Ok (val, after, n_next) ->
                       let next_fields = Fln.Lex.RCons (key, key_span, val) rev_fields
@@ -367,7 +391,7 @@ rec {
                           let closed = Fln.Lex.bump c_sep
                           Ok (
                             b.record
-                              (Fln.Lex.make_span opened closed)
+                              (span_of keep_spans opened closed)
                               (Fln.Lex.rev_to_list next_count next_fields),
                             closed,
                             n_next,
@@ -381,10 +405,60 @@ rec {
       read_fields (Fln.Lex.bump opened) n0 0 Fln.Lex.RNil
 }
 
-/// Parses one complete FLN value with the supplied builders and resource limits. Surrounding trivia
-/// is allowed, and trailing tokens are errors.
-parse_spanned_with : Limits -> Builders a -> String -> Result Fln.Lex.LexError a
-let parse_spanned_with lim b text =
+/// Parses an atomic value with full spans.
+parse_atom :
+  Limits ->
+  Builders a ->
+  Int ->
+  Int ->
+  Fln.Lex.Cursor ->
+  Result Fln.Lex.LexError (a, Fln.Lex.Cursor, Int)
+let parse_atom lim b depth nodes c = parse_atom_m true lim b depth nodes c
+
+/// Parses a value with full spans.
+parse_value :
+  Limits ->
+  Builders a ->
+  Int ->
+  Int ->
+  Fln.Lex.Cursor ->
+  Result Fln.Lex.LexError (a, Fln.Lex.Cursor, Int)
+let parse_value lim b depth nodes c = parse_value_m true lim b depth nodes c
+
+/// Reads unit, a parenthesized value, or a tuple with full spans.
+parse_paren_or_tuple :
+  Limits ->
+  Builders a ->
+  Int ->
+  Int ->
+  Fln.Lex.Cursor ->
+  Result Fln.Lex.LexError (a, Fln.Lex.Cursor, Int)
+let parse_paren_or_tuple lim b depth nodes opened =
+  parse_paren_or_tuple_m true lim b depth nodes opened
+
+/// Reads a bracketed list with full spans.
+parse_list :
+  Limits ->
+  Builders a ->
+  Int ->
+  Int ->
+  Fln.Lex.Cursor ->
+  Result Fln.Lex.LexError (a, Fln.Lex.Cursor, Int)
+let parse_list lim b depth nodes opened = parse_list_m true lim b depth nodes opened
+
+/// Reads a record with full spans.
+parse_record :
+  Limits ->
+  Builders a ->
+  Int ->
+  Int ->
+  Fln.Lex.Cursor ->
+  Result Fln.Lex.LexError (a, Fln.Lex.Cursor, Int)
+let parse_record lim b depth nodes opened = parse_record_m true lim b depth nodes opened
+
+/// Parses one complete FLN value with optional span tracking.
+parse_with_mode : Bool -> Limits -> Builders a -> String -> Result Fln.Lex.LexError a
+let parse_with_mode keep_spans lim b text =
   let len = String.length text
   let init = Fln.Lex.make_cursor text 1 1
   if len > lim.max_input_size then
@@ -396,7 +470,7 @@ let parse_spanned_with lim b text =
       if Fln.Lex.peek c0 < 0 then
         Fln.Lex.err_at c0 "empty FLN input; expected a value"
       else
-        match parse_value lim b 0 0 c0 with
+        match parse_value_m keep_spans lim b 0 0 c0 with
         | Err e -> Err e
         | Ok (node, c1, _) ->
           match Fln.Lex.skip_trivia_with lim.max_depth c1 with
@@ -406,6 +480,15 @@ let parse_spanned_with lim b text =
               Ok node
             else
               Fln.Lex.err_at c2 "unexpected trailing tokens after FLN value"
+
+/// Parses one complete FLN value without building node spans.
+parse_unspanned_with : Limits -> Builders a -> String -> Result Fln.Lex.LexError a
+let parse_unspanned_with lim b text = parse_with_mode false lim b text
+
+/// Parses one complete FLN value with the supplied builders and resource limits. Surrounding trivia
+/// is allowed, and trailing tokens are errors.
+parse_spanned_with : Limits -> Builders a -> String -> Result Fln.Lex.LexError a
+let parse_spanned_with lim b text = parse_with_mode true lim b text
 
 /// Parses one complete FLN value with the supplied builders and the default limits.
 parse_spanned : Builders a -> String -> Result Fln.Lex.LexError a

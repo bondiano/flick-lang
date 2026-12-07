@@ -53,7 +53,12 @@ impl<'a> Gen<'a> {
                     if let IrBinding::Module { from, name: export } = &f.binding
                         && matches!(from.as_str(), "flick:rt" | "flick:Array")
                     {
-                        return Some((from.as_str(), export.as_str()));
+                        let export = if from == "flick:Array" {
+                            canonical_array_export(export.as_str())
+                        } else {
+                            export.as_str()
+                        };
+                        return Some((from.as_str(), export));
                     }
                     return None;
                 }
@@ -397,6 +402,33 @@ pub(super) fn elem_value_box_fn(elem: &GoType) -> String {
             elem.go_type(),
             list_box_expr("v", inner)
         ),
+    }
+}
+
+fn canonical_array_export(export: &str) -> &str {
+    match export {
+        "flickAppend" => "append",
+        "flickAppendAll" => "appendAll",
+        "flickTakeRight" => "takeRight",
+        "flickDropRight" => "dropRight",
+        "flickSplitAt" => "splitAt",
+        "flickIntersperse" => "intersperse",
+        "flickChunksOf" => "chunksOf",
+        "flickSplit" => "split",
+        "flickWindow" => "window",
+        "flickRemove" => "remove",
+        "flickRotate" => "rotate",
+        "flickJoin" => "join",
+        "flickCountBy" => "countBy",
+        "flickFindLast" => "findLast",
+        "flickFindLastIndex" => "findLastIndex",
+        "flickTakeWhile" => "takeWhile",
+        "flickDropWhile" => "dropWhile",
+        "flickSpan" => "span",
+        "flickPad" => "pad",
+        "flickZipWith" => "zipWith",
+        "flickMapAccum" => "mapAccum",
+        other => other,
     }
 }
 

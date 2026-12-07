@@ -1,0 +1,252 @@
+/// String literal lexing, escape decoding, underscore stripping, and string escaping for `Fln.Lex`.
+private module Fln.Lex.Strings exposing (..)
+
+import Fln.Lex.Text as Text
+
+type Seg = SNil | SCons String Seg
+
+rev_segs : Int -> Seg -> (List String, Seg)
+let rec rev_segs n cur =
+  if n <= 0 then
+    ([], cur)
+  else if n == 1 then
+    match cur with
+    | SCons a t -> ([a], t)
+    | SNil -> ([], SNil)
+  else
+    let half = n / 2
+    let (right_part, mid) = rev_segs half cur
+    let (left_part, rest) = rev_segs (n - half) mid
+    (left_part ++ right_part, rest)
+
+join_rev_segs : Int -> Seg -> String
+let join_rev_segs count segs =
+  let (parts, _) = rev_segs count segs
+  String.join "" parts
+
+parse_unicode_escape : Text.Cursor -> Text.Cursor -> Result Text.LexError (String, Text.Cursor)
+let parse_unicode_escape esc_start c =
+  if Text.peek c != 123 then
+    Text.err_span esc_start c "expected `{` after `\\u`"
+  else
+    let c1 = Text.bump c
+    read_hex : Text.Cursor -> Int -> Int -> Result Text.LexError (String, Text.Cursor)
+    let rec read_hex cur count acc =
+      let ch = Text.peek cur
+      if ch == 125 then
+        if count == 0 then
+          Text.err_span esc_start (Text.bump cur) "empty unicode escape `\\u{}`"
+        else
+          match Text.encode_codepoint acc with
+          | Some s -> Ok (s, Text.bump cur)
+          | None -> Text.err_span esc_start (Text.bump cur) "invalid unicode scalar value in escape"
+      else
+        let d = Text.hex_val ch
+        if d < 0 then
+          Text.err_span esc_start cur "expected hexadecimal digit in unicode escape"
+        else if count >= 6 then
+          Text.err_span esc_start cur "unicode escape has too many digits"
+        else
+          read_hex (Text.bump cur) (count + 1) (acc * 16 + d)
+    read_hex c1 0 0
+
+parse_escape : Text.Cursor -> Result Text.LexError (String, Text.Cursor)
+let parse_escape slash =
+  let c1 = Text.bump slash
+  let ch = Text.peek c1
+  if ch == 110 then
+    Ok ("\n", Text.bump c1)
+  else if ch == 116 then
+    Ok ("\t", Text.bump c1)
+  else if ch == 114 then
+    Ok ("\r", Text.bump c1)
+  else if ch == 92 then
+    Ok ("\\", Text.bump c1)
+  else if ch == 34 then
+    Ok ("\"", Text.bump c1)
+  else if ch == 48 then
+    Ok ("\0", Text.bump c1)
+  else if ch == 117 then
+    parse_unicode_escape slash (Text.bump c1)
+  else if ch < 0 then
+    Text.err_span slash c1 "unterminated escape sequence"
+  else
+    let next = Text.bump c1
+    Text.err_span
+      slash
+      next
+      ("invalid escape sequence `\\" ++ Text.slice_cursor c1.pos next.pos c1 ++ "`")
+
+parse_quoted_string_mode :
+  Bool -> Text.Cursor -> Result Text.LexError (Text.Span, String, Text.Cursor)
+let parse_quoted_string_mode keep_spans opened =
+  let src = opened.src
+  let len = opened.len
+  let start_pos = opened.pos
+  let start_line = opened.line
+  let start_col = opened.col
+  go : Int -> Int -> Int -> Seg -> Result Text.LexError (Text.Span, String, Text.Cursor)
+  let rec go pos seg_start count parts =
+    let ch = if pos >= len then -1 else Option.with_default (-1) (String.char_code_at pos src)
+    if ch < 0 || ch == 10 || ch == 13 then
+      let c = {
+        src = src
+        len = len
+        pos = pos
+        line = start_line
+        col = start_col + (pos - start_pos)
+      }
+      Text.err_span opened c "unterminated string literal"
+    else if ch == 34 then
+      let seg = String.slice seg_start pos src
+      let next_pos = pos + 1
+      let closed = {
+        src = src
+        len = len
+        pos = next_pos
+        line = start_line
+        col = start_col + (next_pos - start_pos)
+      }
+      let text = if count == 0 then seg else join_rev_segs (count + 1) (SCons seg parts)
+      let sp = if keep_spans then Text.make_span opened closed else Text.zero_span
+      Ok (sp, text, closed)
+    else if ch == 92 then
+      let seg = String.slice seg_start pos src
+      let c = {
+        src = src
+        len = len
+        pos = pos
+        line = start_line
+        col = start_col + (pos - start_pos)
+      }
+      match parse_escape c with
+      | Ok (decoded, next) -> go next.pos next.pos (count + 2) (SCons decoded (SCons seg parts))
+      | Err e -> Err e
+    else
+      go (pos + 1) seg_start count parts
+  let first = start_pos + 1
+  go first first 0 SNil
+
+parse_quoted_string : Text.Cursor -> Result Text.LexError (Text.Span, String, Text.Cursor)
+let parse_quoted_string opened = parse_quoted_string_mode true opened
+
+decode_escapes_in : Text.Cursor -> String -> Result Text.LexError String
+let decode_escapes_in origin text =
+  let sub = Text.make_cursor text origin.line origin.col
+  go : Text.Cursor -> Int -> Int -> Seg -> Result Text.LexError String
+  let rec go c seg_start count parts =
+    let ch = Text.peek c
+    if ch < 0 then
+      let seg = Text.slice_cursor seg_start c.pos c
+      Ok (if count == 0 then seg else join_rev_segs (count + 1) (SCons seg parts))
+    else if ch == 92 then
+      let seg = Text.slice_cursor seg_start c.pos c
+      match parse_escape c with
+      | Ok (decoded, next) -> go next next.pos (count + 2) (SCons decoded (SCons seg parts))
+      | Err e -> Err e
+    else
+      go (Text.bump c) seg_start count parts
+  go sub 0 0 SNil
+
+parse_multiline_string : Text.Cursor -> Result Text.LexError (Text.Span, String, Text.Cursor)
+let parse_multiline_string opened =
+  let c0 = Text.bump_n 3 opened
+  scan : Text.Cursor -> Result Text.LexError (Text.Span, String, Text.Cursor)
+  let rec scan c =
+    let ch = Text.peek c
+    if ch < 0 then
+      Text.err_span opened c "unterminated multiline string literal"
+    else if ch == 92 then
+      let c1 = Text.bump c
+      if Text.peek c1 < 0 then
+        Text.err_span opened c1 "unterminated multiline string literal"
+      else
+        scan (Text.bump c1)
+    else if ch == 34 && Text.peek_at 1 c == 34 && Text.peek_at 2 c == 34 then
+      let raw = Text.slice_cursor c0.pos c.pos c
+      let closed = Text.bump_n 3 c
+      let dedented = Text.dedent_multiline raw
+      match decode_escapes_in c0 dedented with
+      | Ok decoded -> Ok (Text.make_span opened closed, decoded, closed)
+      | Err e -> Err e
+    else
+      scan (Text.bump c)
+  scan c0
+
+parse_raw_string : Text.Cursor -> Int -> Result Text.LexError (Text.Span, String, Text.Cursor)
+let parse_raw_string opened hashes =
+  let c0 = Text.bump_n (hashes + 2) opened
+  check_hashes : Int -> Text.Cursor -> Bool
+  let rec check_hashes k c =
+    if k <= 0 then true else Text.peek_at k c == 35 && check_hashes (k - 1) c
+  scan : Text.Cursor -> Result Text.LexError (Text.Span, String, Text.Cursor)
+  let rec scan c =
+    let ch = Text.peek c
+    if ch < 0 then
+      Text.err_span opened c "unterminated raw string literal"
+    else if ch == 34 && check_hashes hashes c then
+      let text = Text.slice_cursor c0.pos c.pos c
+      let closed = Text.bump_n (hashes + 1) c
+      Ok (Text.make_span opened closed, text, closed)
+    else
+      scan (Text.bump c)
+  scan c0
+
+raw_string_hashes : Text.Cursor -> Option Int
+let raw_string_hashes c =
+  if Text.peek c != 114 then
+    None
+  else
+    go : Int -> Option Int
+    let rec go k =
+      let ch = Text.peek_at (1 + k) c
+      if ch == 35 then go (k + 1) else if ch == 34 then Some k else None
+    go 0
+
+strip_underscores : String -> String
+let strip_underscores s =
+  let n = String.length s
+  go : Int -> Int -> Int -> Seg -> String
+  let rec go i seg count parts =
+    if i >= n then
+      if count == 0 then s else join_rev_segs (count + 1) (SCons (String.slice seg n s) parts)
+    else if String.char_code_at i s == Some 95 then
+      go (i + 1) (i + 1) (count + 1) (SCons (String.slice seg i s) parts)
+    else
+      go (i + 1) seg count parts
+  go 0 0 0 SNil
+
+escape_string : String -> String
+let escape_string s =
+  let n = String.length s
+  go : Int -> Int -> Int -> Seg -> String
+  let rec go i seg count parts =
+    if i >= n then
+      if count == 0 then
+        "\"" ++ s ++ "\""
+      else
+        "\"" ++ join_rev_segs (count + 1) (SCons (String.slice seg n s) parts) ++ "\""
+    else
+      let ch = Option.with_default 0 (String.char_code_at i s)
+      if ch >= 32 && ch != 34 && ch != 92 && ch != 127 then
+        go (i + 1) seg count parts
+      else
+        let rep =
+          if ch == 92 then
+            "\\\\"
+          else if ch == 34 then
+            "\\\""
+          else if ch == 10 then
+            "\\n"
+          else if ch == 13 then
+            "\\r"
+          else if ch == 9 then
+            "\\t"
+          else if ch == 0 then
+            let next_ch =
+              if i + 1 < n then Option.with_default (-1) (String.char_code_at (i + 1) s) else -1
+            if Text.is_digit next_ch then "\\u{0}" else "\\0"
+          else
+            Text.hex_escape ch
+        go (i + 1) (i + 1) (count + 2) (SCons rep (SCons (String.slice seg i s) parts))
+  go 0 0 0 SNil
