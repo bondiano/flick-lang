@@ -179,17 +179,15 @@ let tests = [
       owned.count = owned.count + 7
       let atomic_ok = check_atomic_ticks (fun (_ : Mixed) -> ())
       Test.check
-        (Test.equal
-          ("alpha", "alpha", 15, "beta", 12, "mut:Int", "mut:Int", "atomic:Int")
-          (
-            get_name c,
-            (.name) c,
-            c.count,
-            owned.name,
-            owned.count,
-            check_mutable_count c,
-            check_mutable_count owned,
-            atomic_ok,
-          ))
+        (Test.equal ("alpha", "alpha", 15, "beta", 12, "mut:Int", "mut:Int", "atomic:Int") (
+          get_name c,
+          (.name) c,
+          c.count,
+          owned.name,
+          owned.count,
+          check_mutable_count c,
+          check_mutable_count owned,
+          atomic_ok,
+        ))
     }),
 ]

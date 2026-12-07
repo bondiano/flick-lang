@@ -82,6 +82,6 @@ let pack_bad_once = pack Prelude as BadOnceCap
 //~ FLICK-C001 @44:37-44:38 `Discard Ticket` does not hold: `Ticket` is declared `linear` and cannot be implicitly discarded
 //~ FLICK-C001 @47:43-47:44 `Discard Ticket` does not hold: `Ticket` is declared `linear` and cannot be implicitly discarded, needed for `Discard (Owned { mut ticket : Ticket })`
 //~ FLICK-C001 @50:35-50:36 `Discard (Once (Int -> Int))` does not hold: `Once` is declared `linear` and cannot be implicitly discarded
-//~ FLICK-T003 @57:47-57:48 expected `Int -> Int`, found `Once (Int -> Int)`
+//~ FLICK-T108 @57:47-57:48 one-shot closure `Once (Int -> Int)` cannot be used where a reusable function `Int -> Int` is expected
 //~ FLICK-T061 @64:27-64:34 module `Prelude` exports `Owned`, but its kind, type or shape does not satisfy `BadOwnedCap`
 //~ FLICK-T061 @70:26-70:33 module `Prelude` exports `Once`, but its kind, type or shape does not satisfy `BadOnceCap`

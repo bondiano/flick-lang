@@ -173,6 +173,7 @@ impl Checker<'_> {
         }
         self.solve_rows();
         self.solve_classes(true);
+        self.settle_ownership();
         self.classes.givens.truncate(assumed);
         self.cx.tyvars.truncate(mark);
         defaulted

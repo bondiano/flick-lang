@@ -1,0 +1,283 @@
+// #565 (PR 5b): Negative tests for FLICK-T106..T110 covering moves, branches,
+// loops, destructuring, repeated numbered placeholders (#1388), one-shot closures,
+// partial application, shared storage reads, effect `resume`/`abort`, and boundaries.
+module App.OwnershipCheckerFail exposing (..)
+
+linear type Ticket = Ticket Int
+
+affine type Lease = Lease Int
+
+type Either a b =
+  | Left a
+  | Right b
+
+type alias Counter = { name : String; mut count : Int }
+
+effect Step =
+  control step : Unit ->{} Int
+
+effect Stop =
+  abort stop : forall b. Unit ->{} b
+
+use_ticket : Ticket -> Int
+let use_ticket (Ticket n) = n
+
+use_lease : Lease -> Int
+let use_lease (Lease n) = n
+
+take_owned : Owned Counter -> Int
+let take_owned o = 0
+
+ticket_then_int : Ticket -> Int -> Int
+let ticket_then_int (Ticket v) n = v + n
+
+run_reusable_unit : (Unit -> Int) -> Int
+let run_reusable_unit f = f ()
+
+run_reusable_int : (Int -> Int) -> Int
+let run_reusable_int f = f 1
+
+// T106: Use after move (linear, affine, Owned, Once).
+dup_ticket : Ticket -> (Int, Int)
+let dup_ticket t = (use_ticket t, use_ticket t)
+
+dup_lease : Lease -> (Int, Int)
+let dup_lease l = (use_lease l, use_lease l)
+
+dup_owned : Owned Counter -> (Int, Int)
+let dup_owned o = (take_owned o, take_owned o)
+
+mutate_moved_owned : Owned Counter ->{} Int
+let mutate_moved_owned o =
+  let moved = o
+  o.count = 1
+  take_owned moved
+
+dup_once : Once (Unit -> Int) -> (Int, Int)
+let dup_once f = (f (), f ())
+
+// T106: Repeated numbered placeholders on linear / affine / Owned (#1388).
+placeholder_dup_ticket : Ticket -> (Ticket, Ticket)
+let placeholder_dup_ticket t = (_1, _1) t
+
+placeholder_dup_lease : Lease -> (Lease, Lease)
+let placeholder_dup_lease l = (_1, _1) l
+
+placeholder_dup_owned : Owned Counter -> (Owned Counter, Owned Counter)
+let placeholder_dup_owned o = (_1, _1) o
+
+placeholder_seq_ticket : Ticket -> Int
+let placeholder_seq_ticket t = (use_ticket _1 + use_ticket _1) t
+
+// T106: Moving outer non-Dup local in loop or without loop-carried reassignment.
+move_in_while : Bool -> Lease -> Unit
+let move_in_while cond l =
+  while cond do {
+    let _ = use_lease l
+    ()
+  }
+
+move_mut_without_reinit : Ticket -> Int
+let move_mut_without_reinit start =
+  let mut cur = start
+  loop {
+    let n = use_ticket cur
+    if n > 0 then
+      continue
+    else {
+      cur = Ticket 0
+      break (n + use_ticket cur)
+    }
+  }
+
+// T106: Using affine local after conditional move (`MaybeMoved`).
+use_after_conditional_move : Bool -> Lease -> Int
+let use_after_conditional_move flag l =
+  let a = if flag then use_lease l else 0
+  a + use_lease l
+
+// T106: Using value after moving it into a closure.
+use_after_closure_capture : Ticket -> Int
+let use_after_closure_capture t =
+  let f () = use_ticket t
+  f () + use_ticket t
+
+// T106: Calling partially applied `Once` callable twice.
+call_once_partial_twice : Ticket -> (Int, Int)
+let call_once_partial_twice t =
+  let g = ticket_then_int t
+  (g 1, g 2)
+
+// T107: Unused linear parameter, local, and `Once`.
+unused_ticket_param : Ticket -> Int
+let unused_ticket_param t = 0
+
+unused_ticket_local : Unit -> Int
+let unused_ticket_local () =
+  let t = Ticket 1
+  0
+
+unused_once_local : Ticket -> Int
+let unused_once_local t =
+  let f () = use_ticket t
+  0
+
+// T107: Wildcard `_`, omitted record field, record projection, and `let ... else`.
+wildcard_ticket : Ticket -> Int
+let wildcard_ticket _ = 0
+
+omitted_record_field : { a : Int; b : Ticket } -> Int
+let omitted_record_field { a } = a
+
+project_drops_linear : { a : Int; b : Ticket } -> Int
+let project_drops_linear r = r.a
+
+let_else_drops_linear : Either Ticket Ticket -> Int
+let let_else_drops_linear e =
+  let Left t = e else 0
+  use_ticket t
+
+// T107: Inconsistent branch consumption and short-circuit consumption.
+branch_join_mismatch : Bool -> Ticket -> Int
+let branch_join_mismatch flag t = if flag then use_ticket t else 0
+
+if_no_else_linear : Bool -> Ticket -> Unit
+let if_no_else_linear flag t =
+  if flag then
+    let _ = use_ticket t
+    ()
+
+short_circuit_linear : Bool -> Ticket -> Bool
+let short_circuit_linear flag t = flag && use_ticket t > 0
+
+// T107: Overwriting live linear `let mut` and mutable storage field.
+overwrite_live_mut : Ticket -> Int
+let overwrite_live_mut start =
+  let mut cur = start
+  cur = Ticket 2
+  use_ticket cur
+
+overwrite_linear_field : Owned { mut ticket : Ticket } ->{} Owned { mut ticket : Ticket }
+let overwrite_linear_field box =
+  box.ticket = Ticket 2
+  box
+
+// T107: Early return `o?` dropping live linear local.
+early_return_drops_linear : Option Int -> Ticket -> Option Int
+let early_return_drops_linear opt t =
+  let n = opt?
+  Some (n + use_ticket t)
+
+// T108: Closure or partial application capturing `!Dup` used where reusable is expected.
+closure_ticket_as_reusable : Ticket -> Int
+let closure_ticket_as_reusable t = run_reusable_unit (fun () -> use_ticket t)
+
+closure_lease_as_reusable : Lease -> Int
+let closure_lease_as_reusable l = run_reusable_unit (fun () -> use_lease l)
+
+signed_reusable_captures_ticket : Ticket -> Int
+let signed_reusable_captures_ticket t =
+  f : Unit -> Int
+  let f () = use_ticket t
+  f ()
+
+partial_once_as_reusable : Ticket -> Int
+let partial_once_as_reusable t = run_reusable_int (ticket_then_int t)
+
+// T109: Reading `!Dup` field through mutable or shared storage.
+read_linear_from_owned : Owned { mut item : Ticket } ->{} (Ticket, Owned { mut item : Ticket })
+let read_linear_from_owned box = (box.item, box)
+
+read_affine_from_local : Local s { mut lease : Lease } ->{mut s} Lease
+let read_affine_from_local box = box.lease
+
+// T110: Effect continuations duplicating or dropping live ownership obligations.
+control_multishot_linear : Ticket ->{} Int
+let control_multishot_linear t =
+  try
+    let n = Step.step ()
+    n + use_ticket t
+  with
+  | Step.step () -> resume 1 + resume 2
+
+control_multishot_affine : Lease ->{} Int
+let control_multishot_affine l =
+  try
+    let n = Step.step ()
+    n + use_lease l
+  with
+  | Step.step () -> resume 1 + resume 2
+
+control_drop_resume_linear : Ticket ->{} Int
+let control_drop_resume_linear t =
+  try
+    let n = Step.step ()
+    n + use_ticket t
+  with
+  | Step.step () -> 0
+
+abort_drops_linear : Ticket ->{} Int
+let abort_drops_linear t =
+  try
+    let n = Stop.stop ()
+    n + use_ticket t
+  with
+  | Stop.stop () -> 0
+
+// OWN-15 boundary checks:
+// - unique `Owned` mutation still requires a runtime arrow (pure/runtime boundary)
+// - aliased `Local` handle cannot be converted to unique `Owned`
+// - unsigned local `let drop_it _ = ()` infers `affine` and rejects linear `Ticket`
+pure_mut_owned_rejected : Owned Counter -> Int
+let pure_mut_owned_rejected o =
+  o.count = 1
+  0
+
+alias_to_unique_rejected : Local s Counter -> Owned Counter
+let alias_to_unique_rejected h = h
+
+unsigned_drop_rejects_linear : Ticket -> Unit
+let unsigned_drop_rejects_linear t =
+  let drop_it _ = ()
+  drop_it t
+
+//~ FLICK-T106 @42:46-42:47 `t` of type `Ticket` was already moved and cannot be used again: `Ticket` is declared `linear` and cannot be duplicated
+//~ FLICK-T106 @45:43-45:44 `l` of type `Lease` was already moved and cannot be used again: `Lease` is declared `affine` and cannot be duplicated
+//~ FLICK-T106 @48:45-48:46 `o` of type `Owned Counter` was already moved and cannot be used again: `Owned` is declared `affine` and cannot be duplicated
+//~ FLICK-T106 @53:3-53:4 `o` of type `Owned Counter` was already moved and cannot be used again: `Owned` is declared `affine` and cannot be duplicated
+//~ FLICK-T106 @57:25-57:26 `f` of type `Once (Unit -> Int)` was already moved and cannot be used again: `Once` is declared `linear` and cannot be duplicated
+//~ FLICK-T106 @61:37-61:39 `_1` of type `Ticket` was already moved and cannot be used again: `Ticket` is declared `linear` and cannot be duplicated
+//~ FLICK-T106 @64:36-64:38 `_1` of type `Lease` was already moved and cannot be used again: `Lease` is declared `affine` and cannot be duplicated
+//~ FLICK-T106 @67:36-67:38 `_1` of type `Owned Counter` was already moved and cannot be used again: `Owned` is declared `affine` and cannot be duplicated
+//~ FLICK-T106 @70:60-70:62 `_1` of type `Ticket` was already moved and cannot be used again: `Ticket` is declared `linear` and cannot be duplicated
+//~ FLICK-T106 @76:23-76:24 cannot move `l` of type `Lease` inside a loop; it may run more than once: `Lease` is declared `affine` and cannot be duplicated
+//~ FLICK-T106 @84:24-84:27 cannot move `cur` of type `Ticket` inside a loop; it may run more than once: `Ticket` is declared `linear` and cannot be duplicated
+//~ FLICK-T106 @97:17-97:18 `l` of type `Lease` was already moved and cannot be used again: `Lease` is declared `affine` and cannot be duplicated
+//~ FLICK-T106 @103:21-103:22 `t` of type `Ticket` was already moved and cannot be used again: `Ticket` is declared `linear` and cannot be duplicated
+//~ FLICK-T106 @109:9-109:10 `g` of type `Once (Int -> Int)` was already moved and cannot be used again: `Once` is declared `linear` and cannot be duplicated
+//~ FLICK-T107 @113:1-113:30 linear value `t` of type `Ticket` is not consumed before leaving scope: `Ticket` is declared `linear` and cannot be implicitly discarded
+//~ FLICK-T107 @118:4-118:4 linear value `t` of type `Ticket` is not consumed before leaving scope: `Ticket` is declared `linear` and cannot be implicitly discarded
+//~ FLICK-T107 @123:4-123:4 linear value `f` of type `Once (Unit -> Int)` is not consumed before leaving scope: `Once` is declared `linear` and cannot be implicitly discarded
+//~ FLICK-T107 @127:21-127:22 wildcard pattern `_` cannot discard linear value of type `Ticket`: `Ticket` is declared `linear` and cannot be implicitly discarded
+//~ FLICK-T107 @130:26-130:31 record pattern omits linear field(s) of type `{ b : Ticket }`: `Ticket` is declared `linear` and cannot be implicitly discarded
+//~ FLICK-T107 @133:30-133:33 field projection discards remaining linear field(s) of type `Ticket`: `Ticket` is declared `linear` and cannot be implicitly discarded
+//~ FLICK-T107 @137:18-137:24 `let ... else` fallback discards linear payload of type `Ticket^captures`: `Ticket` is declared `linear` and cannot be implicitly discarded
+//~ FLICK-T107 @142:35-142:67 linear value `t` of type `Ticket` is moved on one branch but left unconsumed on another: `Ticket` is declared `linear` and cannot be implicitly discarded
+//~ FLICK-T107 @146:3-148:7 linear value `t` of type `Ticket` is moved on one branch but left unconsumed on another: `Ticket` is declared `linear` and cannot be implicitly discarded
+//~ FLICK-T107 @151:35-151:59 linear value `t` of type `Ticket` is moved on one branch but left unconsumed on another: `Ticket` is declared `linear` and cannot be implicitly discarded
+//~ FLICK-T107 @157:3-157:6 cannot overwrite unconsumed linear variable `cur` of type `Ticket`: `Ticket` is declared `linear` and cannot be implicitly discarded
+//~ FLICK-T107 @162:7-162:13 overwriting mutable field discards linear value of type `Ticket`: `Ticket` is declared `linear` and cannot be implicitly discarded
+//~ FLICK-T107 @168:11-168:15 linear value `t` of type `Ticket` would be dropped by early exit: `Ticket` is declared `linear` and cannot be implicitly discarded
+//~ FLICK-T108 @173:55-173:77 closure captures `t` of type `Ticket` and can only run once (`Once`), not as a reusable function: `Ticket` is declared `linear` and cannot be duplicated
+//~ FLICK-T108 @176:54-176:75 closure captures `l` of type `Lease` and can only run once (`Once`), not as a reusable function: `Lease` is declared `affine` and cannot be duplicated
+//~ FLICK-T108 @181:3-181:26 closure captures `t` of type `Ticket` and can only run once (`Once`), not as a reusable function: `Ticket` is declared `linear` and cannot be duplicated
+//~ FLICK-T108 @185:52-185:69 one-shot closure `Once (Int -> Int)` cannot be used where a reusable function `Int -> Int` is expected
+//~ FLICK-T109 @189:39-189:43 cannot read non-duplicable field `item` of type `Ticket` from mutable or shared storage: `Ticket` is declared `linear` and cannot be duplicated
+//~ FLICK-T109 @192:38-192:43 cannot read non-duplicable field `lease` of type `Lease` from mutable or shared storage: `Lease` is declared `affine` and cannot be duplicated
+//~ FLICK-T110 @201:32-201:38 calling `resume` more than once duplicates live `t` of type `Ticket`: `Ticket` is declared `linear` and cannot be duplicated
+//~ FLICK-T110 @209:32-209:38 calling `resume` more than once duplicates live `l` of type `Lease`: `Lease` is declared `affine` and cannot be duplicated
+//~ FLICK-T110 @217:3-217:22 handler arm drops `resume` while linear `t` of type `Ticket` is live: `Ticket` is declared `linear` and cannot be implicitly discarded
+//~ FLICK-T110 @225:3-225:22 `abort` handler skips live linear `t` of type `Ticket`: `Ticket` is declared `linear` and cannot be implicitly discarded
+//~ FLICK-E001 @233:3-233:14 this is a runtime call, but `pure_mut_owned_rejected` is pure: its signature has `->`, not `->{…}`
+//~ FLICK-T003 @237:34-237:35 expected `Owned Counter`, found `Local s Counter`
+//~ FLICK-C001 @242:3-242:10 `Discard Ticket` does not hold: `Ticket` is declared `linear` and cannot be implicitly discarded

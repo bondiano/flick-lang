@@ -161,6 +161,7 @@ impl Checker<'_> {
             }
             i += 1;
         }
+        self.ownership_leave_locals(mark, Span::new(self.file, block_end, block_end));
         self.cx.locals.truncate(mark);
         result.unwrap_or_else(|| {
             self.error(

@@ -3,28 +3,66 @@ use super::{REGISTRY, named};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::{fmt, str};
 
-/// The registry in `codes.rs`: a constant for each code, its spelling when
-/// it has a name, and its title and explanation. An explanation is read
-/// from `explain/` next to `codes.rs`, where the registry is written.
+/// A part of the diagnostic code registry: defines constants, a `named` lookup
+/// and a `PART_REGISTRY` slice.
+macro_rules! codes_part {
+    ($($name:ident = $area:ident $number:literal, $title:literal $(as $spelling:literal)?;)*) => {
+        $(pub const $name: Code = Code { area: Area::$area, number: $number };)*
+
+        pub(super) fn named(code: Code) -> Option<&'static str> {
+            let _ = code;
+            $($(if code == $name { return Some($spelling); })?)*
+            None
+        }
+
+        pub(super) const PART_REGISTRY: &[CodeInfo] = &[$(CodeInfo {
+            code: $name,
+            title: $title,
+            explain: include_str!(concat!("../explain/", stringify!($name), ".md")),
+        },)*];
+    };
+}
+pub(super) use codes_part;
+
+/// The primary registry in `codes.rs`: defines constants, merges `platform`'s
+/// registry, and publishes `REGISTRY` and `named`.
 macro_rules! codes {
     ($($name:ident = $area:ident $number:literal, $title:literal $(as $spelling:literal)?;)*) => {
         $(pub const $name: Code = Code { area: Area::$area, number: $number };)*
 
         pub(super) fn named(code: Code) -> Option<&'static str> {
             $($(if code == $name { return Some($spelling); })?)*
-            None
+            platform::named(code)
         }
 
-        pub static REGISTRY: &[CodeInfo] = &[$(CodeInfo {
+        const CORE_REGISTRY: &[CodeInfo] = &[$(CodeInfo {
             code: $name,
             title: $title,
             explain: include_str!(concat!("explain/", stringify!($name), ".md")),
         },)*];
+
+        const REGISTRY_LEN: usize = CORE_REGISTRY.len() + platform::PART_REGISTRY.len();
+        const MERGED_REGISTRY: [CodeInfo; REGISTRY_LEN] = {
+            let mut out = [CORE_REGISTRY[0]; REGISTRY_LEN];
+            let mut i = 0;
+            while i < CORE_REGISTRY.len() {
+                out[i] = CORE_REGISTRY[i];
+                i += 1;
+            }
+            let mut j = 0;
+            while j < platform::PART_REGISTRY.len() {
+                out[i + j] = platform::PART_REGISTRY[j];
+                j += 1;
+            }
+            out
+        };
+
+        pub static REGISTRY: &[CodeInfo] = &MERGED_REGISTRY;
     };
 }
 pub(super) use codes;
 
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy)]
 pub struct CodeInfo {
     pub code: Code,
     pub title: &'static str,

@@ -1,6 +1,6 @@
 ---
 title: "Классы и экземпляры классов"
-source_hash: 0a7c024d38f55edc
+source_hash: b92100115dcd5e83
 ---
 
 После вывода типов компилятор разрешает ограничения классов: для каждого
@@ -327,7 +327,7 @@ needs_atomic : Record.HasAtomicField "seq" r Int => r -> Unit
 let needs_atomic _ = ()
 
 checked_modes : Slots -> (String, Unit, Unit)
-let checked_modes s = (get_name s, needs_mut s, needs_atomic s)
+let checked_modes = (get_name _1, needs_mut _1, needs_atomic _1)
 ```
 
 `Record.Field "x" T` обозначает `{ x : T }`. Модуль предоставляет функции

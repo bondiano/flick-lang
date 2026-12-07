@@ -58,10 +58,17 @@ impl Checker<'_> {
         let open = expected.is_none();
         let mut first = None;
         let mut arms = Vec::new();
+        let before_ownership = self.ownership_snapshot();
+        let mut arm_snapshots = Vec::new();
         let outer = self.error_rows.replace(Vec::new());
         for arm in node.nodes().filter(|n| n.kind == K::MatchArm) {
+            self.ownership_restore(&before_ownership);
             let since = self.diagnostics.len();
-            arms.push(self.check_arm(arm, scrutinee, &result, node.kind == K::ClauseFunExpr));
+            let arm_info = self.check_arm(arm, scrutinee, &result, node.kind == K::ClauseFunExpr);
+            if !self.typing.dead_arms.contains(&range(self.span(arm))) {
+                arm_snapshots.push(self.ownership_snapshot());
+            }
+            arms.push(arm_info);
             let body = arm
                 .nodes()
                 .find(|n| n.kind == K::Block)
@@ -73,6 +80,9 @@ impl Checker<'_> {
                 Some(_) => {}
                 None => first = body,
             }
+        }
+        if !arm_snapshots.is_empty() {
+            self.ownership_join_branches(&before_ownership, &arm_snapshots, self.span(node));
         }
         let rows = mem::replace(&mut self.error_rows, outer).unwrap_or_default();
         self.close_error_rows(rows, &arms, scrutinee);
@@ -141,6 +151,8 @@ impl Checker<'_> {
         self.error_rows = rows;
         if self.leave_arm(frame) {
             self.typing.dead_arms.insert(range(self.span(arm)));
+        } else {
+            self.ownership_leave_locals(mark, self.span(arm));
         }
         self.cx.locals.truncate(mark);
         (pat, guarded, span)

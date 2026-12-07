@@ -447,6 +447,7 @@ impl Checker<'_> {
         }
         self.storage_operation(shape, at, mode == FieldMode::Mutable);
         let value = self.instantiate(ty, at);
+        self.ownership_read_storage_field(label, &value, label_span);
         // An alias may have stored a value in this field. Its abstract payload
         // can still reach the cell's region, even after a later projection.
         self.retain_storage(&value, shape.region())
@@ -466,7 +467,7 @@ impl Checker<'_> {
         };
         let name = label.text(self.text);
         let at = self.token_span(label);
-        let ty = self.infer(receiver);
+        let ty = self.infer_field_receiver(receiver);
         if matches!(self.store.resolve(&ty), Type::Error) {
             return;
         }
@@ -509,6 +510,11 @@ impl Checker<'_> {
             return;
         }
         self.storage_operation(&shape, self.span(assignment), true);
+        self.ownership_discard_type(
+            field,
+            at,
+            super::ownership::DiscardReason::OverwriteStorageField,
+        );
         if let Some(value) = value {
             let since = self.diagnostics.len();
             let actual = self.check_value(value, field);

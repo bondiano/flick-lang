@@ -27,7 +27,8 @@ let contextual_names linear =
 dup_any : a -> (a, a)
 let dup_any x = (x, x)
 
-use_unrestricted : (Int, Boxed Int, Option Int) -> ((Int, Boxed Int, Option Int), (Int, Boxed Int, Option Int))
+use_unrestricted :
+  (Int, Boxed Int, Option Int) -> ((Int, Boxed Int, Option Int), (Int, Boxed Int, Option Int))
 let use_unrestricted v = dup_any v
 
 // Relaxed binders: `(linear a)` drops Dup & Discard; `(affine a)` keeps Discard.
@@ -88,7 +89,8 @@ let lambda_against_once t =
   run_once
     (fun x ->
       match x with
-      | Ticket n -> Ticket (n + 1))
+      | Ticket n -> Ticket (n + 1)
+    )
     t
 
 // Type classes with relaxed parameter binders accept linear/affine instances.
@@ -96,7 +98,7 @@ class Inspect (linear a) =
   tag : a -> String
 
 instance Inspect Ticket =
-  let tag _ = "ticket"
+  let tag (Ticket _) = "ticket"
 
 instance Inspect Lease =
   let tag _ = "lease"
@@ -109,7 +111,7 @@ let inspect_all t l n = (tag t, tag l, tag n)
 
 // GADT with explicitly relaxed existential binder.
 type AnyBox =
-  | forall (linear b). Pack b (b -> String) : AnyBox
+  | forall (linear b).Pack b (b -> String) : AnyBox
 
 describe_any : AnyBox -> String
 let describe_any box =

@@ -1,0 +1,152 @@
+//! Path-sensitive ownership checking for `Dup`, `Discard`, `Once`, mutable
+//! storage reads, and effect continuations (`OWN-02`, `OWN-05`, `OWN-09`, `OWN-15`).
+
+mod control_flow;
+mod generalize;
+mod settle;
+#[cfg(test)]
+mod tests;
+mod usage;
+
+use crate::source::Span;
+use crate::types::ty::Type;
+
+pub(in crate::types) use control_flow::LiveObligation;
+
+/// Move state of one local binding along the current control-flow path.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::types) enum MoveState {
+    Live,
+    Moved(Span),
+    MaybeMoved(Span),
+}
+
+/// Saved ownership state across a control-flow split or join.
+#[derive(Debug, Clone)]
+pub(in crate::types) struct OwnershipSnapshot {
+    pub states: Vec<MoveState>,
+    pub diverged: bool,
+}
+
+/// Why a value was implicitly discarded, for `FLICK-T107` diagnostics.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::types) enum DiscardReason {
+    ScopeExit,
+    WildcardPattern,
+    OmittedRecordFields,
+    OmittedLetElse,
+    OverwriteMut,
+    OverwriteStorageField,
+    BranchJoin,
+    ProjectRecord,
+    EarlyExit,
+}
+
+/// How an effect handler violated live ownership obligations (`FLICK-T110`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::types) enum ResumeViolation {
+    DuplicateResume(Span, Span),
+    DropResume,
+    AbortLive,
+}
+
+/// Deferred ownership permission check settled once metas and classes resolve.
+#[derive(Debug, Clone)]
+pub(in crate::types) enum OwnershipCheck {
+    UseAfterMove {
+        name: String,
+        ty: Type,
+        bound_at: Option<Span>,
+        first_move: Span,
+        second_use: Span,
+        in_loop: bool,
+        givens: Vec<Type>,
+    },
+    UnconsumedLinear {
+        name: Option<String>,
+        ty: Type,
+        bound_at: Option<Span>,
+        exit_span: Span,
+        reason: DiscardReason,
+        other_branch_move: Option<Span>,
+        givens: Vec<Type>,
+    },
+    OnceClosureAsReusable {
+        name: String,
+        ty: Type,
+        bound_at: Option<Span>,
+        closure_span: Span,
+        use_span: Span,
+        givens: Vec<Type>,
+    },
+    SharedStorageRead {
+        field: String,
+        ty: Type,
+        span: Span,
+        givens: Vec<Type>,
+    },
+    ContinuationViolation {
+        name: String,
+        ty: Type,
+        bound_at: Option<Span>,
+        arm_span: Span,
+        op_span: Span,
+        kind: ResumeViolation,
+        givens: Vec<Type>,
+    },
+}
+
+/// Active closure / function boundary tracking outer captures.
+#[derive(Debug, Clone)]
+pub(in crate::types) struct ClosureFrame {
+    pub outer_mark: usize,
+    pub saved_outer: Vec<MoveState>,
+    pub saved_diverged: bool,
+    pub captured: Vec<(usize, Span)>,
+    pub expected_once: bool,
+    pub has_expected_reusable: bool,
+}
+
+/// Active loop boundary tracking loop-carried moves, breaks and continues.
+#[derive(Debug, Clone)]
+pub(in crate::types) struct LoopOwnershipFrame {
+    pub outer_mark: usize,
+    pub before: OwnershipSnapshot,
+    pub breaks: Vec<OwnershipSnapshot>,
+    pub continues: Vec<(OwnershipSnapshot, Span)>,
+    pub moved_outer: Vec<(usize, Span)>,
+}
+
+/// Active `try` body tracking live locals crossing handled control/abort ops.
+#[derive(Debug, Clone)]
+pub(in crate::types) struct TryFrame {
+    pub mark: usize,
+    pub apart_floor: usize,
+    pub before: Vec<MoveState>,
+    pub live_at_op: Vec<LiveObligation>,
+}
+
+/// Active `control` arm tracking `resume` cardinality against live obligations.
+#[derive(Debug, Clone)]
+pub(in crate::types) struct ResumeFrame {
+    pub resume_idx: usize,
+    pub obligations: Vec<LiveObligation>,
+    pub duplicate: Option<(Span, Span)>,
+}
+
+/// Per-item ownership checking state stored inside [`super::ItemCx`].
+#[derive(Debug, Default)]
+pub(in crate::types) struct State {
+    pub states: Vec<MoveState>,
+    pub diverged: bool,
+    pub checks: Vec<OwnershipCheck>,
+    pub closures: Vec<ClosureFrame>,
+    pub loops: Vec<LoopOwnershipFrame>,
+    pub try_frames: Vec<TryFrame>,
+    pub resume_frames: Vec<ResumeFrame>,
+    /// Set by `check_value` when unwrapping `Once` for an immediate lambda.
+    pub expecting_once: bool,
+    /// True while checking a binding body so unsigned generalization may relax
+    /// unconstrained type variables to `Linear` / `Affine`.
+    pub in_body: bool,
+}

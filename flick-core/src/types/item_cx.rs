@@ -52,4 +52,6 @@ struct ItemCx {
     catch_arm: u32,
     /// Type-level equalities that wait for an unknown.
     index: type_let::Obligations,
+    /// Path-sensitive ownership checking state for this item.
+    ownership: ownership::State,
 }
