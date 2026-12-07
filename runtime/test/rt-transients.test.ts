@@ -4,7 +4,7 @@ import { performance } from "node:perf_hooks";
 import { test } from "node:test";
 import { none, some } from "../src/core/data.ts";
 import {
-  type FlickHashMap,
+  FlickHashMap,
   type HNode,
   eqHashWith,
   hashMapFromList,
@@ -68,7 +68,7 @@ test("HashMap transient session matches persistent reference step-by-step and ne
     let persistent = base;
     const session = hashMapSessionStart(base);
 
-    for (let step = 0; step < 300; step++) {
+    for (let step = 0; step < 200; step++) {
       const key = next() % 120;
       const op = next() % 3;
       if (op === 0) {
@@ -86,10 +86,14 @@ test("HashMap transient session matches persistent reference step-by-step and ne
         session.modify(key, mod);
       }
 
-      // Check session's live state matches persistent reference (size & all keys)
+      // After each step check full map equality and that base + every earlier persistent version is unchanged.
       assert.equal(session.size, hashMapSize(persistent));
-      // Periodically snapshot a persistent branch to ensure neither base nor intermediate versions change
-      if (step % 50 === 0) {
+      const liveView = new FlickHashMap(session.witness, session.root, session.size);
+      assert.deepEqual(hashMapToList(liveView), hashMapToList(persistent));
+      for (const snap of snapshots) {
+        assert.deepEqual(hashMapToList(snap.map), snap.entries);
+      }
+      if (step % 40 === 0) {
         snapshots.push({ map: persistent, entries: hashMapToList(persistent) });
       }
     }

@@ -27,7 +27,7 @@ import {
 import { service } from "../src/rt/handle.ts";
 import { ownedServer } from "../src/rt/http/node.ts";
 import { fromNodeReadable } from "../src/rt/node/streams.ts";
-import { Owner, addTo, close, withOwner } from "../src/rt/owner.ts";
+import { Owner, addFinalizerExit, addTo, close, fiberSpawn, inside, withOwner } from "../src/rt/owner.ts";
 import { DONE_UNIT, RtStream, asChunk, fromTransform, isStep, toPullScoped } from "../src/rt/stream/pull_core.ts";
 import { flickReadFile } from "../src/rt/stream/stream_platform.ts";
 import { runForEach } from "../src/rt/stream/stream_basic.ts";
@@ -322,6 +322,76 @@ describe("rt Node stream bridges (#1082)", () => {
     } finally {
       await fs.rm(dir, { recursive: true, force: true });
     }
+  });
+
+  it("interrupting a stream stops its child fibers before running LIFO finalizers and closes each scope once", async () => {
+    const events: Array<string> = [];
+    let scopeCloses = 0;
+    let streamStarted = false;
+
+    const stream = new RtStream(
+      fromTransform((_upstream, owner) => {
+        owner.closing.add(() => {
+          scopeCloses++;
+          return undefined;
+        });
+        let childReady = false;
+        let emitted = false;
+        return () =>
+          inside(owner, function* (): Run {
+            if (!emitted) {
+              emitted = true;
+              addFinalizerExit(() => {
+                events.push("fin-1");
+                return undefined;
+              });
+              addFinalizerExit(() => {
+                events.push("fin-2");
+                return undefined;
+              });
+              fiberSpawn(
+                owner,
+                () => undefined,
+                function* (): Run {
+                  try {
+                    childReady = true;
+                    yield new Suspend(() => undefined);
+                  } finally {
+                    events.push("child-stopped");
+                  }
+                  return undefined;
+                },
+              );
+              for (let i = 0; i < 100; i++) {
+                if (childReady) break;
+                yield sleepMs(1);
+              }
+              assert.equal(childReady, true, "child fiber should have started");
+              streamStarted = true;
+              return asChunk([1]);
+            }
+            yield new Suspend(() => undefined);
+            return DONE_UNIT;
+          });
+      }),
+    );
+
+    const exit = await root(function* (): Run {
+      const runner = fork(() => runForEach(() => undefined)(stream), currentCtx());
+      for (let i = 0; i < 100; i++) {
+        if (streamStarted) break;
+        yield sleepMs(5);
+      }
+      assert.equal(streamStarted, true, "stream should have started its child fiber");
+      runner.interrupt(currentFiber().id);
+      const runnerExit = asExit(yield awaitFiber(runner));
+      assert.notEqual(runnerExit.cause, undefined, "stream runner should end interrupted");
+      return undefined;
+    });
+
+    assert.equal(exit.cause, undefined);
+    assert.deepEqual(events, ["child-stopped", "fin-2", "fin-1"]);
+    assert.equal(scopeCloses, 1, "stream owner scope must close exactly once");
   });
 });
 
