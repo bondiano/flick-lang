@@ -218,9 +218,9 @@ executable size, RSS and cold start against `tools/perf/budgets.json`. Cold star
 of five fresh server processes, from spawn to the first successful HTTP response,
 with 10 ms readiness polling and no warm-up. Throughput uses separate warmed
 processes. A missing measurement fails the run, even when a later stage fails.
-The load suite starts the same JSON HTTP server on both targets, so the JS rows
+The load suite starts the same JSON HTTP server on both targets; the JS rows
 `load.json.js.rps`, `load.json.js.rss.peak` and `load.json.js.cold_start` hold
-the rt server to the same budgets as `load.json.go.*`.
+the rt server to their own budgets alongside `load.json.go.*`.
 
 For matched CLI builds and editor edits, the incremental compilation benchmark compares every sample with a fresh compiler and records runtime output, diagnostics, work counts and timing. [Reproduce the workloads](https://github.com/bondiano/flick-lang/blob/main/tools/perf/incremental/README.md)
 
@@ -263,8 +263,8 @@ that the Flick program does not perform; a header comment there names its
 differences too. rt, Effect, Flick Go, native JS and native Go must write
 identical stdout. `tools/bench/rusage` alternates the programs at the same
 `GOGC` (`400` unless `GOGC` is set in the environment) and reports least
-`user + sys` CPU time, least wall time, host CPU, Node and Go versions, `GOGC`
-and load average. The table reports `rt / native`, `rt / native` without the
+`user + sys` CPU time, host CPU, Node and Go versions, `GOGC`, load average
+and the `startup` ES module count. The table reports `rt / native`, `rt / native` without the
 startup difference (`(rt − (startup_rt − startup_native)) / native`),
 `effect / native` and `Go / native`. Rows whose native program mutates in place
 what Flick keeps persistent (`hashmap*`, `trie*`, `classes*`, `insert_many*`)
@@ -273,11 +273,15 @@ budget in `tools/bench/budgets.json`; budgets only go down, and `just ratchet`
 rejects a loosened one.
 
 `just bench-kernel` runs microbenchmarks of single rt kernel operations on
-`runtime/dist` (`tools/bench/kernel.mjs`) and writes their timings to
-`target/bench-kernel.json`: a bind, `flatMap`, `map2`, a queue offer and take,
-an empty scope opened and closed, an operation call, structural equality and
-hashing, and a generator step. Its rows carry no budget and never fail the
-run; the whole-program ratios of `just bench` are what the budgets hold.
+`runtime/dist` (`tools/bench/kernel.mjs`), executing `N` operations per round
+for `R` alternated rounds after a warm-up, checking every row's computed
+result on each round, reporting best `ns / op` with the host line, and writing
+the measurements to `target/bench-kernel.json`: a bind, `flatMap`, `map2`, a
+queue offer and take, an empty scope opened and closed, an operation call,
+structural equality and hashing, stdout writes, and a generator step. Its rows
+carry no budget and never fail on a budget (a wrong result exits non-zero
+naming the row); the whole-program ratios of `just bench` are what the budgets
+hold.
 
 `just bundle-size` compares the same arithmetic-and-output source on Effect
 (`pure`) and the native runtime (`pure-rt`), and checks a separate pure library
