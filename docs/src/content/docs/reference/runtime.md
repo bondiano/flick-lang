@@ -12,16 +12,23 @@ when using such modules. The bridge converts callbacks, effects, services,
 scopes, Fibers, Schedules, Durations, collections, schema witnesses and codecs
 across the boundary, including codecs with runtime effects. Nested `Option`
 and `Result` values retain their meaning in generic library calls. A project
-that uses only RT bindings does not load the bridge.
+that uses only RT bindings does not load the bridge: a build imports the
+bridge only when it reaches a binding that only the adapter implements, and
+that binding's module is the only part of the adapter it loads.
 
 `Schema.number` validates runtime Floats, including non-finite values nested
 in lists, records or variants. Its JSON codec still rejects non-finite numbers.
 
-Opaque Stream values stay in the adapter. Native atoms, serializable atoms and
-renderers remain on RT, including `Ui.Server.stream`, which renders on RT and
-hands its markup to the adapter's Stream, and `Atom.query_stream`, whose atom
-lives on RT while the adapter runs its Stream. If a used UI binding needs the
-adapter (such as explicit action spans),
+`Stream`, `Channel` and `Sink` run on RT: `Stream.map`, `Stream.filter`,
+`Stream.range`, `Stream.run_collect` and the other stream bindings execute on
+RT's fibers and owners, with the same backpressure, interruption and
+finalization as the Go runtime. A stream binding only the adapter implements
+(a `PubSub`-backed source, for example) takes the whole stream family from
+the adapter for that build, as the `Rpc` family does below. Native atoms,
+serializable atoms and renderers remain on RT, including `Ui.Server.stream`,
+which renders on RT and hands its markup to the stream family, and
+`Atom.query_stream`, whose atom lives on RT while its stream runs. If a used
+UI binding needs the adapter (such as explicit action spans),
 atoms, forms, routes and renderers use their matching Effect implementations
 together for the build.
 Tracing bindings share Effect implementations with their configured exporters.
@@ -41,7 +48,10 @@ answer as Effect's server does, and closing the server's scope drains its
 requests within `gracefulShutdownTimeout` on the task's clock before the
 scope releases anything else. Streamed bodies, file bodies of `Http.Body`,
 `Http.Server.log_address` and the conversions to and from the client's
-requests and responses stay in the adapter. Http, RPC and server
+requests and responses run on RT. A Node `Readable` given to a body is read
+with backpressure — RT pauses it while the consumer is slower and resumes it
+when the consumer drains — and a written body closes through the request's
+owner. Http, RPC and server
 functions are one family: a build that uses a binding of it only the adapter
 has takes the whole family from the adapter, so a request, a response or a
 procedure belongs to one implementation.
@@ -50,6 +60,12 @@ Reading request bodies, persisting multipart forms, serving static files and
 consuming a server-rendered stream require `Async` in the caller's effect row.
 For an HTTP body whose stream requires only `Async`, use `Http.Body.stream_async`
 or `Http.ServerResponse.stream_async` / `stream_text_async`.
+
+`ChildProcess`, `FileSystem`, `Stdio`, `Path` and `Terminal` run on RT over
+Node's `child_process`, `fs`, `process` and `path`; a program that uses them
+loads no adapter. Unread child output is bounded as on the Go target: Node
+pauses the pipe once its buffer fills, and `wait`/`exit_code` drain `stdout`
+and `stderr` in bounded memory.
 
 Projects with `[target.js] runtime = "effect"` use `@flick-lang/effect-ts` (see [Errors,
 services, resources and concurrency](../../spec/05-errors-and-concurrency/),
@@ -97,6 +113,24 @@ the call runs in: the innermost one, or the owner of an outer `scope` the
 compiler passes with `within` when the call acquires into that scope's
 region; `bracket` releases right after its use and may fail with a
 typed error of its own.
+
+## Transient sessions
+
+A persistent `HashMap` or `HashSet` of RT copies the nodes on the path of an
+update. Where no version between two updates can be read, the runtime runs
+the updates in one transient session: a session carries an edit token, and an
+update writes in place a node stamped with its token, copying and stamping
+every other node once. Ending a session takes constant time, and the map or
+set the session started from, and every earlier version, stay unchanged,
+because a node they share is never written. `HashMap.insert_many`,
+`remove_many`, `union`, `map`, `filter`, `filter_map`, `compact`, `flat_map`
+and the `HashSet` operations that apply many updates run in one session each,
+starting from any map or set.
+
+Lists have sessions too: the first append in a session copies the list once
+into an array the session owns, and later appends write into it, so a list
+built by repeated append takes amortized constant time per element. The
+language keeps persistent semantics and gets no transient API.
 
 ## Children
 
@@ -379,7 +413,9 @@ foreign effect retry from "flick:Effect" "retry"
 Names are snake case; the subject comes last, so `task |> Effect.retry
 schedule` reads in order: `arity 1` calls Effect's data-last form, which
 returns the function of the subject. Records that cross to Effect keep its
-field names (`elapsedSincePrevious`).
+field names (`elapsedSincePrevious`). A binding whose stages all pass values
+as they are takes them all at once, as its `arity n` says, and std's
+primitives are such bindings: a full application calls the export directly.
 
 On Flick's own runtime (`rt`) without the optional `@flick-lang/effect-ts`
 adapter, adapter-only bindings and any built-in top-level values whose

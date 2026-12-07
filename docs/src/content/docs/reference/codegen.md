@@ -26,7 +26,7 @@ module path. Go orders individual initializers by their value dependencies.
 | Path in the output directory | Contents |
 | - | - |
 | `A/B.js`, `A/B.js.map` | module `A.B` and its source map |
-| `_flick/<Name>.js` | the built-in modules the program reaches (`Prelude`, `Platform`, …); with `--declarations`, all of them |
+| `_flick/<Name>.js` | the built-in modules the program reaches (`Prelude`, `Platform`, …), each with only the bindings the program uses and the runtime modules those bindings need; with `--declarations`, all of them |
 | `flick-main.js`, `flick-<name>.js` | the launcher for each app entry: imports its `main` from the defining module and starts it through the runtime, or calls a pure `main` directly; without schema AOT, a pure launcher needs no runtime import |
 | `package.json` | `{ "type": "module", "sideEffects": ["./flick-main.js"] }`, listing every runner; `"sideEffects": false` without one |
 
@@ -38,7 +38,10 @@ module never runs anything: modules only define values. A top-level value
 that is a call, a derived instance or an immediately run arrow is marked
 `/*#__PURE__*/`, so a bundler drops what the program does not use.
 
-Code built by default or with `--runtime rt` imports `@flick-lang/runtime/rt`.
+Code built by default or with `--runtime rt` imports `@flick-lang/runtime/rt`,
+and only the runtime modules of the bindings it reaches: a program that uses
+no adapter-only binding imports no adapter module, and an emitted built-in
+module carries only the bindings the program uses.
 An explicit `[target.js] runtime = "effect"` (or `--runtime effect`) build imports `@flick-lang/effect-ts`; the adapter provides `Effect`.
 A module that has no runtime stage imports no `Effect` at all.
 
@@ -174,6 +177,13 @@ constants first.
 | an eligible tail-recursive list walk | an array and an offset, not a copy of the remaining list on every step |
 | runtime recursion | through `yield*`, without growing the JS stack |
 
+A runtime stage written inside a function — a curried runtime stage, a
+`task`, a `scope` body, or a callback that yields — is a module-level
+`function*` that takes what it captured as its first parameters, called from
+the use site; a new generator function is not created per call or per
+element. A stage that assigns a captured `let mut` stays nested in its
+function, since its state must stay private to that call.
+
 ## Recursion: stack safety is not the whole cost
 
 A call is in tail position when its result is returned without further
@@ -238,10 +248,11 @@ steps, preserving scheduling and interruption.
 
 ## Services
 
-`service S` in module `M` is a runtime service key `M.S`. `S.op` looks the
-service up at the first runtime stage of the operation and calls the method
-of the implementation record; a method of an `S.Impl` value is called
-directly. `Layer.succeed S impl` builds the layer.
+`service S` in module `M` is a runtime service key `M.S`. `S.op` names one
+operation value per module and arity, created once, and looks its
+implementation up when its last argument is given, then calls the method of
+the implementation record at the first runtime stage; a method of an
+`S.Impl` value is called directly. `Layer.succeed S impl` builds the layer.
 
 ## Dictionaries
 
@@ -259,6 +270,13 @@ with a constraint is a function of its dictionaries. The dictionary of
 `instance Show Float` is `$i_Show_Float`; a head that is not names
 separated by spaces, `Show (List a)`, adds a hash: `$i_Show_List_a_19082212`.
 
+A dictionary a use fully knows — the instance is the one resolved, and its
+context's dictionaries are constants — is passed as that constant, not rebuilt
+at each use; a constrained function applied at a known instance gets a worker
+that takes its dictionaries first. Instances of the primitive classes
+(`Int`, `Float`, `Bool`, `String`, `BigInt`) are constants too, so a
+primitive instance is never built at run time.
+
 ## Foreign functions
 
 `foreign mode name from "module" "export"` imports the export; the curried
@@ -269,6 +287,11 @@ innermost owner waits for it to settle even after an interruption (see
 [runtime.md](../runtime/)) — and `effect` returns an `Effect`. A relative module is
 resolved against the source file. `global` names a global, as in
 `foreign now from global "Date.now"`.
+
+A std primitive whose stages all pass values declares `arity n` for those
+`n` stages and is called directly at its export, dictionaries first; no
+curried wrapper is built. `arity 1` remains for the data-last functions of
+Effect, where one argument returns the function of the subject.
 
 ### Value ABI (`flick/js`)
 
@@ -472,6 +495,11 @@ output, the order of runtime calls, failures, `Exit` and exit codes, and
 the module's `.iface`, which comes from the reference lowering. The e2e
 corpus runs in both profiles against the same expectations.
 
+The passes run on every module the program reaches, the built-in modules
+included, not only on the program's own modules: a built-in combinator a
+program calls is optimized where it is written, before its body is emitted
+into `_flick/`.
+
 | Pass | What it does |
 | - | - |
 | constant folding | literal expressions with JS semantics bit for bit (`60 * 60 * 24` → `86400`); `show` of a literal `Bool`, `String`, `BigInt` or `Float`, spelled as JS `String` spells it (`"n" ++ show (10.0 + 10.01)` → `"n20.009999999999998"`); a non-finite result is the JS global `Infinity`, `-Infinity` or `NaN`, and `Float.infinity` and `Float.nan` fold as constants; a branch of a constant condition; a result JS might compute differently (`2 ** 0.5`) or would throw (`2n ** -1n`) stays a computation; `Int` arithmetic folds with its wrap-around |
@@ -480,15 +508,15 @@ corpus runs in both profiles against the same expectations.
 | specialization | a function with numeric class constraints, of the module or of another module of the build (a built-in one such as `List.sum` included), gets a private copy for the numeric instances it is called with, whose methods become the operators of the type; a function of another module is copied only when its body names what its module exports. On the Go target, reachable polymorphic functions and statically resolved class-instance methods across the program and built-in modules also get deterministic specialized Go copies per concrete type instantiation and static dictionary witness within per-program instance-count and output-byte budgets (`FLICK-P012`); see [Go target](#go-target) |
 | inlining | a known full application of a small pure function of the module or of a built-in one (core, std) whose body names only what that module exports (`Int.min 3 5` is `3`), or of a private one used once; the arguments are bound in order first; beta reduction of `(fun x -> …) a`, and of a runtime call of a function whose one stage runs its body; `x \|> f` is the call `f x` when evaluating `x` or `f` shows nothing, so `f` inlines and gets its worker; a composition `f >> g` applied is `g (f x)`; on Go, a non-recursive pure function of the module or of a built-in module is also inlined within per-call and per-module IR size budgets when its concrete typed arguments or result cross fewer erased `flickrt.Value` boundaries after inlining (`Option.with_default 0 (find k tree)` tests `flickrt.Opt[int32]` directly without boxing or calling `F_Option__with_default`) |
 | projections | a projection is a pure function of one parameter that reads a path of its fields, at most 8 deep: `.address.city` and `fun u -> u.address.city` alike. Applied, it is its reads (`fetch () \|> .address.city` calls `fetch` once, then reads two fields), whether written there, bound to a local, a top-level value of the module or exported by another module of the build, by the projection summary that module exports for it (a versioned path of labels with its types; without one the use stays a call). `List.map` of one, the built-in `List.map` and no other function of that name, is a loop that pushes the reads of each element: no function is called per element. Each field is read once per element, as the callback would; a longer path, or any function that computes, keeps the budgets of inlining |
-| known shapes | a function of a built-in module that chooses what it gives with a `match`, bigger than its call, is inlined only where that spares an object: given a function written there that it calls once, which is then called where it is written; given a constructor, or a choice between constructors, that it takes apart; or when its result is taken apart at once. `a \|> f x` is inlined as `f x a` is, with `a` evaluated first. A `match` of a local bound to a constructor reads the constructor, and a `match` of a choice (an `if`, a `match`, a block) every branch of which ends in a constructor moves into the branches, an arm more than one branch takes being copied only when small; the parts of a constructor are named first, so they are evaluated where they were. `value \|> Option.filter p \|> Option.map f \|> Option.with_default 0` with `p` and `f` written there is two tests: no function, no `Some`. An arm that only names what is taken apart, itself a name or a literal (`\| n when n % 3 == 0 -> …` of `match n`), reads it by the name it has. `List.length` and `List.get` of a list literal, the built-in ones and no other functions of those names, are what they give: `List.length [x, y]` is `2`, `List.get 1 [10, x, 20]` and `List.head [x, 10]` are `Some x`, and an index that is negative or past the end gives `None`; an element that is not data is named first, so it is evaluated once, where it was, whether it is selected or not. A field read of a record literal is that field, `{ a = x; b = s }.b` is `s`, and one of a block is read at its end, so `(summarize p).types` of a `summarize` that is inlined builds no record; each field that is not data is named first, so it too is evaluated once, where it was, selected or not. A tuple has no field read: a pattern takes it apart, as for a constructor |
+| known shapes | a function of a built-in module that chooses what it gives with a `match`, bigger than its call, is inlined only where that spares an object: given a function written there that it calls once, which is then called where it is written; given a constructor, or a choice between constructors, that it takes apart; or when its result is taken apart at once. `a \|> f x` is inlined as `f x a` is, with `a` evaluated first. A `match` of a local bound to a constructor reads the constructor, and a `match` of a choice (an `if`, a `match`, a block) every branch of which ends in a constructor moves into the branches, an arm more than one branch takes being copied only when small; the parts of a constructor are named first, so they are evaluated where they were. `value \|> Option.filter p \|> Option.map f \|> Option.with_default 0` with `p` and `f` written there is two tests: no function, no `Some`. An arm that only names what is taken apart, itself a name or a literal (`\| n when n % 3 == 0 -> …` of `match n`), reads it by the name it has. `List.length` and `List.get` of a list literal, the built-in ones and no other functions of those names, are what they give: `List.length [x, y]` is `2`, `List.get 1 [10, x, 20]` and `List.head [x, 10]` are `Some x`, and an index that is negative or past the end gives `None`; an element that is not data is named first, so it is evaluated once, where it was, whether it is selected or not. A field read of a record literal is that field, `{ a = x; b = s }.b` is `s`, and one of a block is read at its end, so `(summarize p).types` of a `summarize` that is inlined builds no record; each field that is not data is named first, so it too is evaluated once, where it was, selected or not. A tuple has no field read: a pattern takes it apart, as for a constructor. A saturated constructor with constant arguments, inside a repeatable body (a lambda, a loop, a `task`, a handler or a constrained definition), is hoisted to a private module-level constant `$c_<n>`, so a loop does not build it per iteration |
 | propagation | a local bound to a literal or a name is replaced by it, and so is a top-level value of the module bound to a literal; a pure value that cannot throw moves to its one use when that use surely runs; a function applied to names but not yet to all its arguments, which only builds a closure, moves into the function that completes the call, so `List.map f >> List.filter p` calls both with all their arguments |
 | fusion | `Seq.map`, `Seq.filter`, `Seq.flat_map` and `Seq.take` of a lazy `for`, and `List.map`, `List.filter` of a strict one, run in its loop; `Seq.to_list` of a lazy `for` is the strict one, a loop pushing into an array; a `for` over a `for` nests the inner clauses. Their functions are pure, so running them between the clauses is not observable; a known lambda is applied in place, another function is bound once before the loop. A `for` whose body makes Sync calls stays as it is. A pipeline of a `for`, a filter and a map to a list is one loop: 17× faster than the generators of debug (`tools/fusion-bench`). A strict `for` over lists known at compile time runs then, within fixed budgets of steps and size, and the list it builds replaces it; `show` of a known list is its text, so `show [for n <- [5, 3, 8, 1]; if n > 2 yield n * 10]` is `"[50, 30, 80]"`. An element that the pattern of a clause does not match is skipped; a `for` past the budgets stays a loop |
-| scalar replacement | a local record whose every use reads a field, or a local tuple only destructured, becomes one local per part: no object |
+| scalar replacement | a local record whose every use reads a field, or a local tuple only destructured, becomes one local per part: no object; a local variant only matched becomes a tag local and locals for the fields its arms read, and the constructor it holds is not built |
 | dead code | unused pure bindings (an unused `task { … }` included) and private top-level values nothing reaches; a runtime call always stays, its result used or not, but the making of a lazy cell nothing reads (below) |
 | lazy cells | a lazy nothing reads is not made: `ignore (lazy { … })`, or one an inlined function takes and drops; `lazy { v }` of a value (a literal, a name, a constructor, a function, or a tuple, list or record of them) is a cell made done, whose `await` runs nothing; `await (lazy { … })` is `await (task { … })`, which runs its task there, once, and `await (lazy { v })` is `v`; a pure `lazy { e }` whose free variables are loop-invariant is hoisted out of a loop so iterations share one cell instead of making one per iteration; a `let l = lazy { … }` that never escapes its creating fiber/scope (never entering a `task`, closure, local function, lazy `Seq`, handler arm, data field, `Ref`/mutable, return value or non-inlined call) uses an unsynchronized local cell (`lazy_make_local`) without waiter tracking or locks. Each of the core rewrites is a contextual equivalence proved in Lean (`formal/Formal/Equiv/`). After `let a = await l`, a later `await l` is `a`: the cell is done with what the first gave, as both the core (`Equiv.o2a_all`) and the protocol (`formal/Formal/RT/LazyCell.lean`) prove. A `let lazy` awaited once, outside loops, functions, tasks and handlers other than a `try`, keeps no state: its `await` runs its task, as a lemma of the translation of `let mut` proves (`formal/Formal/LetMut/LazyOnce.lean`) |
 | workers | a top-level function whose stages before the last are pure gets `f$n` taking all `n` arguments; a known full application calls it, a partial one keeps the curried `f`; a private function only ever applied fully has no curried form. An exported function of two or more parameters without dictionaries, `foreign` included, exports `f$n` beside `f`, and a full application in another module calls it: the `stages` of its `.iface` summary give `n` |
 | dictionaries | a method of an instance without a context, written, derived or a default made its own, is an exported constant `<instance>$<method>`; a method of an instance with a context whose methods are all written as functions, and that takes no default, is the constant `<instance>$<method>` of the context's dictionaries, which its dictionary is built with. A canonical use calls it directly, in the module or an importer, given the dictionaries of the context as resolved (`$i_Show_Option_a_…$show($i_Show_Int)(x)`): no dictionary of the instance is built, which runs none of the program's code. A dictionary passed as a value (an `EqHash` witness) is never replaced |
-| foreign | a pure `foreign` that passes its arguments and result as they are is the import itself: `export const div$2 = $f_div`, and a full application in the module calls `$f_div`; functions carrying a selected `@native` override lower as `foreign` bindings and are treated as opaque by the release optimizer (never inlined or constant-folded away) |
+| foreign | a pure `foreign` that passes its arguments and result as they are is the import itself: `export const div$2 = $f_div`, and a full application in the module calls `$f_div`; functions carrying a selected `@native` override lower as `foreign` bindings and are treated as opaque by the release optimizer (never inlined or constant-folded away); a Flick callback given to such a call arrives at its JS arity when the call passes it all its arguments |
 | lone effects | a runtime body that only returns one effect, `Effect.gen(function* () { return yield* x; })`, is `Effect.suspend(() => x)`: built as late, without a generator |
 | matches and constructors | a `match` goes through the decision graph the go target uses too (see below), each test an `if`; the last test before a failure is not made, since the match is exhaustive; a tagged constructor applied to all its fields is the object it builds, `{ _tag: "Rect#…", _0: 3, _1: 4 }` |
 
