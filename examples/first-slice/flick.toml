@@ -10,3 +10,6 @@ test-dir = "test"
 out-dir = "dist"
 profile = "debug"
 target = "js"
+
+[dependencies]
+std = "0.3.0"

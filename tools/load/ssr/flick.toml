@@ -9,3 +9,9 @@ entries = { server = "Load.Server", client = { module = "Load.Client", runner = 
 out-dir = "dist"
 profile = "release"
 target = "js"
+
+[dependencies]
+std = "0.3.0"
+stream = "0.3.0"
+ui = "0.3.0"
+http = "0.3.0"

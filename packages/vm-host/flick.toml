@@ -12,3 +12,6 @@ kind = "lib"
 [host]
 name = "native"
 backend = "flick/vm"
+
+[dependencies]
+std = "0.3.0"

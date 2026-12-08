@@ -8,3 +8,6 @@ environment = "wasm/component"
 
 [target.wasm]
 world = "backend"
+
+[dependencies]
+std = "0.3.0"

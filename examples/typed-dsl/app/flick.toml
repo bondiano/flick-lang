@@ -3,4 +3,5 @@ schema-version = 1
 kind = "app"
 entry = "Main"
 [dependencies]
+std = "0.3.0"
 validation = { path = "../library" }
