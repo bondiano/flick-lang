@@ -1,16 +1,24 @@
 //! Counted memory-IR lowering for VM execution, shared by `flick` and `flick-wasm`.
 
+mod edges;
+mod reachability;
+#[cfg(test)]
+mod tests;
+
 use std::borrow::Cow;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use super::Phrase;
+#[cfg(not(target_arch = "wasm32"))]
 use crate::build;
+use crate::build::LoweredBuiltin;
 use crate::iface::{Decl, Interface, Namespace};
 use crate::ir::memory::{self, Name as MemoryName};
 use crate::ir::{Item, ItemKind, Module, Pat};
 use crate::opt::perceus;
 use crate::project::{Compilation, Compiled};
 use crate::types::NativeOverrideEnv;
+use reachability::reachable_builtins;
 
 impl Phrase {
     /// The globals a declaration phrase gives the VM: its own values, but
@@ -47,20 +55,25 @@ pub fn lower_compilation(
     let explicit_ir: Vec<Module> = modules
         .iter()
         .map(|module| {
+            #[cfg(not(target_arch = "wasm32"))]
             if release {
-                build::optimized(modules, module, false)
-            } else {
-                (*module.ir).clone()
+                return build::optimized(modules, module, false);
             }
+            (*module.ir).clone()
         })
         .collect();
-    let declarations = declarations(modules)?;
+    let reachable = reachable_builtins(&explicit_ir, modules, &[], &[]);
+    let declarations = declarations_from(modules, &reachable)?;
     #[cfg(not(target_arch = "wasm32"))]
-    let ir = combined_modules(&explicit_ir, compilation.native_overrides.as_ref());
+    let ir = combined_modules_from(
+        &explicit_ir,
+        &reachable,
+        compilation.native_overrides.as_ref(),
+    );
     #[cfg(target_arch = "wasm32")]
     let ir = {
         let vm_env = vm_native_env();
-        combined_modules(&explicit_ir, Some(&vm_env))
+        combined_modules_from(&explicit_ir, &reachable, Some(&vm_env))
     };
     let root_layer = MemoryName::new("Host", "live");
     let has_root = ir.iter().any(|m| {
@@ -118,20 +131,25 @@ pub fn lower_compilation_for_vm_run(
     let explicit_ir: Vec<Module> = modules
         .iter()
         .map(|module| {
+            #[cfg(not(target_arch = "wasm32"))]
             if release {
-                build::optimized(modules, module, false)
-            } else {
-                (*module.ir).clone()
+                return build::optimized(modules, module, false);
             }
+            (*module.ir).clone()
         })
         .collect();
-    let declarations = declarations(modules)?;
+    let reachable = reachable_builtins(&explicit_ir, modules, &[], &[]);
+    let declarations = declarations_from(modules, &reachable)?;
     #[cfg(not(target_arch = "wasm32"))]
-    let ir = combined_modules(&explicit_ir, compilation.native_overrides.as_ref());
+    let ir = combined_modules_from(
+        &explicit_ir,
+        &reachable,
+        compilation.native_overrides.as_ref(),
+    );
     #[cfg(target_arch = "wasm32")]
     let ir = {
         let vm_env = vm_native_env();
-        combined_modules(&explicit_ir, Some(&vm_env))
+        combined_modules_from(&explicit_ir, &reachable, Some(&vm_env))
     };
     let root_layer = MemoryName::new("Host", "live");
     let has_root = ir.iter().any(|m| {
@@ -141,19 +159,11 @@ pub fn lower_compilation_for_vm_run(
             )
     });
     let root = has_root.then_some(root_layer);
-    let mut extra_globals: Vec<MemoryName> = Vec::new();
-    if include_all_module_globals {
-        let mut seen: BTreeSet<MemoryName> = entries.iter().chain(&root).cloned().collect();
-        for module in &explicit_ir {
-            for item in &module.items {
-                for g in globals(module, item) {
-                    if seen.insert(g.clone()) {
-                        extra_globals.push(g);
-                    }
-                }
-            }
-        }
-    }
+    let extra_globals = if include_all_module_globals {
+        collect_extra_globals(&explicit_ir, entries, root.as_ref())
+    } else {
+        Vec::new()
+    };
     let policy = perceus::AggregatePolicy {
         specialize_record_reads: release,
         ..Default::default()
@@ -216,6 +226,25 @@ pub fn lower_compilation_for_vm_run(
     })
 }
 
+fn collect_extra_globals(
+    explicit_ir: &[Module],
+    entries: &[MemoryName],
+    root: Option<&MemoryName>,
+) -> Vec<MemoryName> {
+    let mut extra_globals = Vec::new();
+    let mut seen: HashSet<MemoryName> = entries.iter().chain(root).cloned().collect();
+    for module in explicit_ir {
+        for item in &module.items {
+            for g in globals(module, item) {
+                if seen.insert(g.clone()) {
+                    extra_globals.push(g);
+                }
+            }
+        }
+    }
+    extra_globals
+}
+
 /// Lowers `entries` from a client-side `flick repl --attach` compilation against
 /// `external_globals` and `extra_declarations` reported by the remote VM process.
 ///
@@ -232,8 +261,10 @@ pub fn lower_compilation_against_externals(
 ) -> Result<LoweredProgram, String> {
     let modules = &compilation.modules;
     let explicit_ir: Vec<Module> = modules.iter().map(|m| (*m.ir).clone()).collect();
-    let mut resolved = declarations(modules)?;
-    let mut seen_mods: BTreeMap<String, usize> = resolved
+    let extra_seeds: Vec<&str> = external_globals.iter().map(|g| g.module.as_str()).collect();
+    let reachable = reachable_builtins(&explicit_ir, modules, extra_declarations, &extra_seeds);
+    let mut resolved = declarations_from(modules, &reachable)?;
+    let mut seen_mods: HashMap<String, usize> = resolved
         .iter()
         .enumerate()
         .map(|(idx, d)| (d.module.clone(), idx))
@@ -247,11 +278,15 @@ pub fn lower_compilation_against_externals(
         }
     }
     #[cfg(not(target_arch = "wasm32"))]
-    let ir = combined_modules(&explicit_ir, compilation.native_overrides.as_ref());
+    let ir = combined_modules_from(
+        &explicit_ir,
+        &reachable,
+        compilation.native_overrides.as_ref(),
+    );
     #[cfg(target_arch = "wasm32")]
     let ir = {
         let vm_env = vm_native_env();
-        combined_modules(&explicit_ir, Some(&vm_env))
+        combined_modules_from(&explicit_ir, &reachable, Some(&vm_env))
     };
     let roots: Vec<&MemoryName> = entries.iter().collect();
     let program = perceus::lower_roots_for_attach_client(
@@ -268,8 +303,11 @@ pub fn lower_compilation_against_externals(
     })
 }
 
-fn declarations(modules: &[Compiled]) -> Result<Vec<Cow<'_, Interface>>, String> {
-    let mut roots = BTreeMap::new();
+fn declarations_from<'a>(
+    modules: &'a [Compiled],
+    reachable: &[&'static LoweredBuiltin],
+) -> Result<Vec<Cow<'a, Interface>>, String> {
+    let mut roots = HashMap::new();
     let mut resolved = Vec::new();
     for module in modules {
         let declaration = module.declarations.as_ref();
@@ -284,18 +322,19 @@ fn declarations(modules: &[Compiled]) -> Result<Vec<Cow<'_, Interface>>, String>
         }
         resolved.push(Cow::Borrowed(declaration));
     }
-    for builtin in build::builtin_declarations() {
-        if let Some(&index) = roots.get(builtin.module.as_str()) {
-            fill_builtin(resolved[index].to_mut(), builtin);
+    for builtin in reachable {
+        let decl = builtin.declarations.as_ref();
+        if let Some(&index) = roots.get(decl.module.as_str()) {
+            fill_builtin(resolved[index].to_mut(), decl);
         } else {
-            resolved.push(Cow::Borrowed(builtin.as_ref()));
+            resolved.push(Cow::Borrowed(decl));
         }
     }
     Ok(resolved)
 }
 
 fn fill_builtin(explicit: &mut Interface, builtin: &Interface) {
-    let mut entities: BTreeSet<_> = explicit
+    let mut entities: HashSet<_> = explicit
         .exports
         .iter()
         .map(|export| export.entity.clone())
@@ -363,30 +402,43 @@ fn vm_native_env() -> NativeOverrideEnv {
     env
 }
 
-fn combined_modules<'a>(
+fn combined_modules_from<'a>(
     explicit: &'a [Module],
+    reachable: &[&'static LoweredBuiltin],
     env: Option<&NativeOverrideEnv>,
 ) -> Vec<Cow<'a, Module>> {
-    let shadowed: BTreeSet<_> = explicit
+    let shadowed: HashSet<_> = explicit
         .iter()
         .flat_map(|module| module.items.iter().flat_map(|item| globals(module, item)))
         .collect();
     let mut resolved: Vec<Cow<'a, Module>> = explicit.iter().map(Cow::Borrowed).collect();
-    let bundle = build::builtin_bundle_of(false);
-    for (i, builtin) in bundle.modules.iter().enumerate() {
-        let selected = if env.is_some() && !bundle.alternatives.get(i).is_none_or(Vec::is_empty) {
-            Cow::Owned(bundle.module_for(i, env))
+    for builtin in reachable {
+        let selected = if env.is_some() && !builtin.alternatives.is_empty() {
+            Cow::Owned(builtin.module_for(env))
         } else {
-            Cow::Borrowed(builtin)
+            Cow::Borrowed(&builtin.module)
         };
         resolved.push(fallback_module(selected, &shadowed));
     }
     resolved
 }
 
+#[cfg(test)]
+pub(crate) fn reachable_builtin_names_for_compilation(compilation: &Compilation) -> Vec<String> {
+    let explicit_ir: Vec<Module> = compilation
+        .modules
+        .iter()
+        .map(|m| (*m.ir).clone())
+        .collect();
+    reachable_builtins(&explicit_ir, &compilation.modules, &[], &[])
+        .into_iter()
+        .map(|b| b.module.name.clone())
+        .collect()
+}
+
 fn fallback_module<'a>(
     builtin: Cow<'a, Module>,
-    shadowed: &BTreeSet<MemoryName>,
+    shadowed: &HashSet<MemoryName>,
 ) -> Cow<'a, Module> {
     if !builtin.items.iter().any(|item| {
         globals(&builtin, item)
@@ -435,7 +487,7 @@ fn item_globals(module_name: &str, item: &Item) -> Vec<MemoryName> {
     }
 }
 
-fn omit_shadowed(pattern: &mut Pat, module: &str, shadowed: &BTreeSet<MemoryName>) {
+fn omit_shadowed(pattern: &mut Pat, module: &str, shadowed: &HashSet<MemoryName>) {
     match pattern {
         Pat::Bind(name) if shadowed.contains(&MemoryName::new(module, name)) => {
             *pattern = Pat::Wild;
