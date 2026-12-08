@@ -250,6 +250,7 @@ fn prepare(
             ..Extras::default()
         },
         release: release(options.profile, Some(&project.config.build)),
+        cacheable: false,
     };
     progress.stage("Emitting backend output");
     let mut emitted = artifacts(&host, &mut sources, Some(&project), &compilation, &output);

@@ -36,6 +36,7 @@ fn prepared_fixture(path: &str) -> Prepared {
         suites: vec![],
         extras: build::Extras::default(),
         release: false,
+        cacheable: false,
     };
     let descriptor = Javascript.describe();
     Prepared::new(
@@ -110,6 +111,7 @@ pub(super) fn prepared_prefix() -> Prepared {
         suites: vec![],
         extras: build::Extras::default(),
         release: false,
+        cacheable: false,
     };
     let descriptor = Javascript.describe();
     Prepared::new(

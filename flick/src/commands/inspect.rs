@@ -475,6 +475,7 @@ fn inspect_output(
             labels,
         },
         release: super::build::release(options.profile, config),
+        cacheable: false,
     };
     let emission = artifacts(
         &checked.host,

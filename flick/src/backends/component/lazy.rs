@@ -8,12 +8,13 @@ use std::fs::{self, File};
 use std::io::Read;
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
+use std::time::Duration;
 
 use flick_backend::command::Dependency;
 use flick_backend::host::{Budget, WasmBackend};
 use flick_backend::{
-    Backend, BackendPin, BuildRequest, BuildResult, CallTimings, Descriptor, Diagnostic, Inputs,
-    Limits, OptionValue, Packages, ProjectFile, Severity, TargetSupport,
+    Backend, BackendPin, BuildRequest, BuildResult, CallTimings, Descriptor, Diagnostic,
+    GenerateCall, Inputs, Limits, OptionValue, Packages, ProjectFile, Severity, TargetSupport,
 };
 use flick_core::project::store;
 use sha2::{Digest, Sha256};
@@ -185,6 +186,24 @@ impl Backend for Lazy {
     ) -> Result<BuildResult, Vec<Diagnostic>> {
         let backend = self.wasm().map_err(Self::refused)?;
         backend.generate(request, inputs)
+    }
+
+    fn generate_twice(
+        &self,
+        request: &BuildRequest,
+        inputs: &mut dyn Inputs,
+    ) -> (GenerateCall, Option<GenerateCall>) {
+        match self.wasm() {
+            Ok(backend) => backend.generate_twice(request, inputs),
+            Err(why) => {
+                let failed = GenerateCall {
+                    outcome: Err(Self::refused(why)),
+                    took: Duration::ZERO,
+                    parts: None,
+                };
+                (failed, None)
+            }
+        }
     }
 
     fn package_files(&self) -> Vec<String> {

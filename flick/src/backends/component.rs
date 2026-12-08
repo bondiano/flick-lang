@@ -245,7 +245,7 @@ impl Package {
                     &prepared.request,
                     &policy,
                     |id| prepared.bytes.get(id).cloned(),
-                    true,
+                    output.cacheable,
                 ) {
                     Ok((generated, stages)) => {
                         attributed = attributed.saturating_add(record_stage_timings(&stages));
@@ -259,7 +259,7 @@ impl Package {
                     &prepared.request,
                     &policy,
                     |id| prepared.bytes.get(id).cloned(),
-                    true,
+                    output.cacheable,
                 )
             }
         });

@@ -362,8 +362,12 @@ driver performs no artifact writes; publication is the host's.
 The driver validates all of this before returning a `Generated` value. Its
 cache key includes the complete ordered request, component digest, options,
 environment, profile, runtime/tool pins and every side-input digest. Cache
-eligibility requires two equal complete results. An unchecked generation has
-no cache key; a detected difference is an error. Cache loading must revalidate
+eligibility requires two equal complete results. The host asks for the second
+only for a result it may store, and runs both `generate` calls at once, each
+in a fresh store of the same compiled component over one snapshot of the
+inputs. It waits for both, validates both and compares them; when both fail,
+it reports the first call's error, and a cancellation stops both. An
+unchecked generation has no cache key; a detected difference is an error. Cache loading must revalidate
 the result against the current host policy. This is eligibility for caching
 generation results; final tool outputs need their own reproducibility check.
 

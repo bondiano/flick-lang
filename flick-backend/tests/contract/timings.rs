@@ -77,7 +77,10 @@ fn timed_generation_records_stages_and_detects_unstable_replay() {
     .expect("timed stable generation");
     assert_eq!(timed_backend.calls.get(), 2);
     assert_eq!(timed_generated.result(), expected.result());
-    assert_eq!(timed_generated.cache_key(), expected.cache_key());
+    assert_eq!(
+        timed_generated.cache_key(&request),
+        expected.cache_key(&request)
+    );
     assert!(
         timings.handshake
             + timings.input_snapshot
@@ -87,7 +90,6 @@ fn timed_generation_records_stages_and_detects_unstable_replay() {
             + timings.result_validation
             + timings.generate_replay
             + timings.replay_validation
-            + timings.cache_key
             > Duration::ZERO
     );
 

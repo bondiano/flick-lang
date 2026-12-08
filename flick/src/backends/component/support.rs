@@ -85,6 +85,16 @@ impl Package {
 
 pub(super) fn record_stage_timings(stages: &StageTimings) -> Duration {
     let mut attributed = Duration::ZERO;
+    // a generation whose result cannot be stored is not replayed
+    let replay = [
+        (
+            "backend determinism replay generate #2 (guest decode #4)",
+            stages.generate_replay,
+        ),
+        ("backend replay validation #2", stages.replay_validation),
+    ]
+    .into_iter()
+    .filter(|_| stages.replayed);
     for (label, duration) in [
         ("backend handshake", stages.handshake),
         ("backend host input snapshot", stages.input_snapshot),
@@ -101,13 +111,10 @@ pub(super) fn record_stage_timings(stages: &StageTimings) -> Duration {
             stages.generate_first,
         ),
         ("backend result validation #1", stages.result_validation),
-        (
-            "backend determinism replay generate #2 (guest decode #4)",
-            stages.generate_replay,
-        ),
-        ("backend replay validation #2", stages.replay_validation),
-        ("backend cache key", stages.cache_key),
-    ] {
+    ]
+    .into_iter()
+    .chain(replay)
+    {
         attributed = attributed.saturating_add(duration);
         timings::phase(label, duration);
     }

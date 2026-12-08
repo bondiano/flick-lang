@@ -79,6 +79,7 @@ fn library_outputs(missing: bool, typescript: bool, extras: build::Extras) -> Pr
         suites: vec![],
         extras,
         release: false,
+        cacheable: false,
     };
     let descriptor = Javascript.describe();
     Prepared::new(
@@ -281,6 +282,7 @@ fn a_project_runtime_setting_reaches_the_component_without_a_cli_override() {
             ..build::Extras::default()
         },
         release: false,
+        cacheable: false,
     };
     let prepared = Prepared::new(
         &host,

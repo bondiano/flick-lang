@@ -1,6 +1,8 @@
 mod common;
 #[path = "contract/launch.rs"]
 mod launch;
+#[path = "contract/replay.rs"]
+mod replay;
 #[path = "contract/storage.rs"]
 mod storage;
 #[path = "contract/timings.rs"]
@@ -462,7 +464,7 @@ fn unstable_generation_is_rejected_and_unchecked_generation_is_uncacheable() {
         false,
     )
     .expect("uncached");
-    assert_eq!(generated.cache_key(), None);
+    assert_eq!(generated.cache_key(&request), None);
 }
 
 #[test]
@@ -490,7 +492,7 @@ fn stable_validated_results_become_cacheable_after_two_generations() {
     )
     .expect("stable generation");
     assert_eq!(backend.calls.get(), 2);
-    assert_eq!(generated.cache_key(), Some(cache_key(&request).as_str()));
+    assert_eq!(generated.cache_key(&request), Some(cache_key(&request)));
     assert_eq!(generated.result(), &result());
     assert!(generated.execution_order().is_empty());
 }
