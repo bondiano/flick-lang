@@ -3,9 +3,11 @@ title: "Standard library"
 ---
 
 The standard library is Flick code over the runtime adapter (see [Higher-order functions and collection traversal](../../spec/04-higher-order/), [Schema and standard data types](../../spec/07-schema/), [Compiler CLI](../cli/)).
-Its modules are organized into implicit source packages. A program names them
-qualified without an import (`List.map`, `Ref.make`), or imports names from them
-like from any module (`import File exposing (FileSystem, OpenError)`). The
+Its modules are organized into official source packages, which a project
+declares in `[dependencies]` (see [Flick dependencies](../project/#flick-dependencies)).
+A program names their modules qualified without an import (`Duration.seconds`,
+`Ref.make`), or imports names from them like from any module
+(`import File exposing (FileSystem, OpenError)`). The
 Prelude is seen by every module without qualification. A service or type of
 a program shadows a built-in module of the same name for its operations:
 with `service Log` declared, `Log.write` is the operation.
@@ -89,7 +91,7 @@ the full hierarchy, laws, instance matrix and complexity bounds.
 
 Each of these modules is documented in its source under
 `packages/<package>/src/`, in the
-[implicit source package](../project/#flick-dependencies) that owns it.
+[official source package](../project/#flick-dependencies) that owns it.
 For example, `Clock` is in `std`, `Stream` in `stream`, and `HttpApi` in `http`:
 
 | Module | Contents |

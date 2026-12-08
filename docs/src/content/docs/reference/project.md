@@ -18,6 +18,9 @@ source-dir = "src"
 test-dir = "test"
 entry = "App.Main"
 
+[dependencies]
+std = "0.3.0"
+
 [build]
 out-dir = "dist"
 profile = "debug"
@@ -314,9 +317,23 @@ module of the project named like a module of a package it declares is
 `FLICK-R002`: module paths are unique in a project and its packages.
 `FLICK_STD_PATH` stands for a declared `std` too, whatever its source.
 
-A project sees these implicit source packages without naming them. Their
-Flick module names stay the same: `Stream`, `HttpApi` and `Rpc` need no new
-import spelling.
+A module sees the modules of an official package when the manifest of its
+project, or of the source package it belongs to, declares that package, and
+those of the packages in its Uses column below, until each package declares
+them itself. Their Flick module names stay the same: `Stream`, `HttpApi` and
+`Rpc` need no new import spelling. Naming a module of a package the manifest
+does not declare is `FLICK-R021`, whose safe fix adds the package to
+`[dependencies]`. The compiler's own modules, such as the `Prelude`, `List`,
+`String` or `Option`, need no dependency.
+
+```toml
+[dependencies]
+std = "0.3.0"
+http = "0.3.0" # also brings `stream`
+```
+
+`flick new` writes `std` of its release into the manifest, with the
+packages its template uses.
 
 | Package | Source modules | Uses |
 | - | - | - |
