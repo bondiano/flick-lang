@@ -1,6 +1,6 @@
 //! The packages of a run without a project.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use super::{Fetched, Libraries, Packages};
 use crate::diagnostics::Diagnostic;
@@ -20,18 +20,8 @@ impl Packages {
         sources: &mut SourceMap,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Self {
-        let Some(dir) = host.std_override().filter(|d| !d.as_os_str().is_empty()) else {
+        let Some((dir, std)) = std_of(host) else {
             return Self::default();
-        };
-        let dir = normalize(&dir);
-        // a host that cannot read it, as one of files in memory, has no `std`
-        if host.read(&dir.join(CONFIG_FILE)).is_err() {
-            return Self::default();
-        }
-        let std = Dependency {
-            name: STD.to_owned(),
-            source: Source::Path(dir.to_string_lossy().into_owned()),
-            span: Span::new(FileId::default(), 0, 0),
         };
         let fetched = Fetched {
             lock: Lock::default(),
@@ -50,4 +40,24 @@ impl Packages {
         .add(&dir, &[std]);
         Self::with(host, packages)
     }
+}
+
+/// The `std` of the host's graph as a dependency, which a project the host
+/// makes up for a run without a manifest declares.
+pub(crate) fn host_std(host: &dyn Host) -> Option<Dependency> {
+    std_of(host).map(|(_, std)| std)
+}
+
+/// The directory of the `std` that `FLICK_STD_PATH` names, and a path
+/// dependency on it, where `host` can read it.
+fn std_of(host: &dyn Host) -> Option<(PathBuf, Dependency)> {
+    let dir = normalize(&host.std_override().filter(|d| !d.as_os_str().is_empty())?);
+    // a host that cannot read it, as one of files in memory, has no `std`
+    host.read(&dir.join(CONFIG_FILE)).ok()?;
+    let std = Dependency {
+        name: STD.to_owned(),
+        source: Source::Path(dir.to_string_lossy().into_owned()),
+        span: Span::new(FileId::default(), 0, 0),
+    };
+    Some((dir, std))
 }

@@ -13,8 +13,6 @@ use crate::iface::Interface;
 use crate::ir;
 use crate::plugin::Expander;
 use crate::plugin::reach::Outside;
-#[cfg(feature = "native-project")]
-use crate::project::Foreign;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::project::ResolvedEnvironment;
 #[cfg(not(target_arch = "wasm32"))]
@@ -22,6 +20,8 @@ use crate::project::config::BackendEnvironment;
 #[cfg(feature = "native-project")]
 use crate::project::target::Wanted;
 use crate::project::{BackendTags, Compilation, Host, Project, normalize};
+#[cfg(feature = "native-project")]
+use crate::project::{Foreign, host_std};
 use crate::source::{FileId, SourceMap};
 
 /// Checked state kept in [`Session`] for one loaded project or `:load`ed module.
@@ -197,6 +197,9 @@ impl Session {
     #[must_use]
     pub fn with_host(host: Arc<dyn Host + Send + Sync>, target: impl Into<String>) -> Self {
         let mut session = Self::with_target(target);
+        // phrases see the graph of a run without a manifest, as `:load` does
+        #[cfg(feature = "native-project")]
+        (session.project.config.dependencies).extend(host_std(host.as_ref()));
         session.external_host = Some(host);
         session
     }

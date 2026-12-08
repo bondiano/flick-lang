@@ -54,6 +54,8 @@ pub use load::{ModuleStore, SavedModule};
 #[cfg(feature = "contracts")]
 pub use load::{prove, prove_with};
 #[cfg(feature = "native-project")]
+pub(crate) use packages::host_std;
+#[cfg(feature = "native-project")]
 pub use packages::{library_dir, library_plugin, project_name};
 
 /// The libraries of `project` whose plugins take part in `hook`, as
