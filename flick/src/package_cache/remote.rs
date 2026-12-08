@@ -69,6 +69,7 @@ impl Remote {
             return None;
         }
         let agent = ureq::AgentBuilder::new()
+            .user_agent(concat!("flick/", env!("CARGO_PKG_VERSION")))
             .redirects(0)
             .timeout(Duration::from_secs(5))
             .build();
