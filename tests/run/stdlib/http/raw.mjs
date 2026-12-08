@@ -10,7 +10,7 @@ export const get = async (url) => {
 export const text = async (url) => (await fetch(url)).text();
 /** Starts a request without waiting for it; `wait` gives its outcome. */
 export const start = (url) => fetch(url).then(async (r) => `${r.status} ${await r.text()}`).catch((e) => `failed: ${e.message}`);
-export const wait = (pending) => pending;
+export const wait = (pending) => typeof pending === "function" ? pending() : pending;
 export const head = async (url) => String((await fetch(url, { method: "HEAD" })).status);
 
 /** A WebSocket client of the raw connection, whose handshake carries a token. */
@@ -155,7 +155,7 @@ export const receive = async (client) => {
   }
 };
 /** Starts a read of the next message, whose result `wait` gives. */
-export const watchReceive = (client) => receive(client);
+export const watchReceive = (client) => () => receive(client);
 /** Closes the connection from the client side. */
 export const closeClient = (client) => {
   writeFrame(client, 8, Buffer.from([0x03, 0xe8]));
