@@ -171,6 +171,7 @@ fn language_only_fixtures_check_and_run_without_std() {
     let run = language_only(&language, &["run", "--offline", "--target", "vm"]);
     assert_eq!(run.status.code(), Some(0), "{}", text(&run.stderr));
     assert_eq!(text(&run.stdout), "");
+    assert_eq!(echoed(&run), expected("prelude-only", "expected.stderr"));
 
     let escape = language_only(&fixture("prelude-only-escape"), &["check", "--offline"]);
     let err = text(&escape.stderr);

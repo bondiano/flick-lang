@@ -251,9 +251,10 @@ parallel work takes the same next code.
   `std-explicit-missing-import` (`Duration` without `import`) check today.
   The cutover turns both into the errors above, and the test changes with it.
 
-The VM runs `std-explicit`. It does not print `echo` (`tests/run/model_gaps.txt`
-records the missing `flickEcho` native), so the language-only output is
-checked on JS until the VM prints it. Go runs both in #1754.
+Both programs run on the VM, JS and Go. `prelude-only` also runs, and
+`prelude-only-escape` is rejected with `FLICK-G002`, with every implicit
+package empty (`FLICK_STD_PATH` naming an empty tree), which is what a project
+without dependencies gets after the cutover.
 
 ## Open questions
 
