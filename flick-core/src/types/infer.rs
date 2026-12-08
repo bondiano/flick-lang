@@ -891,7 +891,16 @@ impl<'c> Checker<'c> {
         }
         if let Some(region) = stages.last().and_then(|(_, e)| e.as_ref()?.local_region()) {
             let resolved = self.store.resolve(region);
-            if !matches!(resolved, Type::Skolem(id) if self.typing.borrow_regions.contains_key(&id)) {
+            let is_borrow =
+                matches!(resolved, Type::Skolem(id) if self.typing.borrow_regions.contains_key(&id));
+            let is_enclosing = self
+                .cx
+                .stage
+                .storage
+                .bound
+                .iter()
+                .any(|b| self.store.resolve(b) == resolved);
+            if !is_borrow && !is_enclosing {
                 self.typing
                     .storage_helpers
                     .insert(node.range(), self.storage_region_name(&resolved));

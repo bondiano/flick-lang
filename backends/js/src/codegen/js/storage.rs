@@ -1,4 +1,4 @@
-use flick_ir::{Expr, ExprKind, IrType, Stage, StorageExpr, StorageOp};
+use flick_ir::{AtomicAccess, Expr, ExprKind, IrType, Stage, StorageExpr, StorageOp, StorageOwner};
 use flick_pretty::docvec;
 
 use super::Gen;
@@ -39,7 +39,12 @@ impl<'d> Gen<'_, 'd> {
                     .collect::<Vec<_>>();
                 object(a, &entries, &values)
             }
-            StorageOp::Load { field, .. } => {
+            StorageOp::Load { field, .. }
+            | StorageOp::Atomic {
+                owner: StorageOwner::Local(_) | StorageOwner::Confined | StorageOwner::Exclusive,
+                field,
+                access: AtomicAccess::Load(_),
+            } => {
                 let receiver = self.expr(&args[0]);
                 let value = self.field(receiver, field);
                 // Even a simple local.member must be read here, before a later write.

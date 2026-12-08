@@ -491,6 +491,9 @@ fn lower_in<'a>(
                 missing.get_or_insert_with(|| unsupported(name, span));
             }
         });
+        module.each_unsupported_private_storage(|name, span| {
+            missing.get_or_insert_with(|| unsupported(name, span));
+        });
         if let Some(error) = missing {
             return Err(error);
         }

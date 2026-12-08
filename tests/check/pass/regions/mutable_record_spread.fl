@@ -1,0 +1,71 @@
+// #1286: Fresh shallow updates `{ ...r; f = v }` on Local, Owned, and confined
+// mutable/atomic records, shared nested mutable child identity, atomic slot
+// copying, and overriding `!Dup` slots.
+module App.MutableRecordSpread exposing (..)
+
+linear type Ticket = Ticket Int
+
+type alias Child = { mut value : Int }
+type alias Counter = { name : String; mut count : Int }
+type alias Parent s = { mut count : Int; child : Local s Child }
+type alias ConfinedParent = { mut count : Int; child : Child }
+type alias Mixed = { name : String; mut count : Int; atomic ticks : Int }
+type alias HeldTicket = { ticket : Ticket; mut count : Int }
+
+// Local storage spread: annotated, inferred, shallow clone, and shared nested child.
+spread_local : Local s Counter ->{mut s} Local s Counter
+let spread_local orig = { ...orig; count = orig.count + 1 }
+
+spread_local_inferred : Int -> (Int, Int, Int, Int)
+let spread_local_inferred start = mut s {
+  let child : Local s Child = { value = 7 }
+  let original : Local s (Parent s) = { count = start; child = child }
+  let copy = { ...original; count = start + 1 }
+  copy.count = start + 2
+  copy.child.value = 9
+  let cloned = { ...copy }
+  cloned.count = start + 3
+  (original.count, copy.count, cloned.count, original.child.value)
+}
+
+// Owned storage spread borrows `orig` (keeping it live) and allocates fresh `Owned`.
+spread_owned : Unit ->{} (Int, Int, Int)
+let spread_owned () =
+  let orig : Owned Counter = { name = "owned"; count = 1 }
+  let copy = { ...orig; count = 2 }
+  copy.count = 3
+  orig.count = 4
+  let clone : Owned Counter = { ...orig }
+  clone.count = 5
+  (orig.count, copy.count, clone.count)
+
+// Confined mutable record spread allocates fresh top-level slots and shares nested child.
+spread_confined : Unit ->{} (Int, Int, Int)
+let spread_confined () =
+  let child : Child = { value = 7 }
+  let orig : ConfinedParent = { count = 1; child = child }
+  let copy = { ...orig; count = 2 }
+  copy.count = 3
+  copy.child.value = 9
+  (orig.count, copy.count, orig.child.value)
+
+// Atomic slots copy via per-slot SeqCst atomic load or can be overridden directly.
+spread_mixed_local : Int -> (Int, Int)
+let spread_mixed_local n = mut s {
+  let orig : Local s Mixed = { name = "a"; count = n; ticks = 10 }
+  let copied_atomic = { ...orig; count = n + 1 }
+  let overridden_atomic = { ...copied_atomic; ticks = 20 }
+  (orig.count, overridden_atomic.count)
+}
+
+spread_mixed_owned : Unit ->{} (String, Int, Int)
+let spread_mixed_owned () =
+  let orig : Owned Mixed = { name = "m"; count = 1; ticks = 4 }
+  let copy = { ...orig; count = 2 }
+  (copy.name, orig.count, copy.count)
+
+// Overriding a `!Dup` slot avoids copying it, so the spread is legal.
+override_linear_slot : Owned HeldTicket -> Ticket ->{} (Owned HeldTicket, Owned HeldTicket)
+let override_linear_slot orig replacement =
+  let copy = { ...orig; ticket = replacement }
+  (orig, copy)

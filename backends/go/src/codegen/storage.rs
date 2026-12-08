@@ -1,4 +1,6 @@
-use flick_ir::{Expr, ExprKind, IrType, Span, Stage, StorageExpr, StorageOp};
+use flick_ir::{
+    AtomicAccess, Expr, ExprKind, IrType, Span, Stage, StorageExpr, StorageOp, StorageOwner,
+};
 use flick_pretty::docvec;
 
 use super::layout::{Code, StmtItem, block, list, statement};
@@ -61,7 +63,12 @@ impl<'a> Gen<'a> {
                 ]
                 .into()
             }
-            StorageOp::Load { field, .. } => {
+            StorageOp::Load { field, .. }
+            | StorageOp::Atomic {
+                owner: StorageOwner::Local(_) | StorageOwner::Confined | StorageOwner::Exclusive,
+                field,
+                access: AtomicAccess::Load(_),
+            } => {
                 let receiver = self.expr(&args[0]);
                 let name = self.temp();
                 self.emit(docvec![

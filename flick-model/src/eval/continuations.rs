@@ -249,7 +249,10 @@ impl Machine<'_> {
                 self.mem.push(record.clone());
                 Control::Ret(Term::Loc(self.mem.len() - 1))
             }
-            (Const::Storage(Storage::Load(_, field)), [Term::Loc(l)]) => {
+            (
+                Const::Storage(Storage::Load(_, field) | Storage::AtomicLoad(_, field)),
+                [Term::Loc(l)],
+            ) => {
                 let Some(Term::Record(slots)) = self.mem.get(*l) else {
                     return Err(stuck("invalid storage handle"));
                 };

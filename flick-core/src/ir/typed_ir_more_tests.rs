@@ -372,3 +372,53 @@ let result () =
     let problems = validate_module(&module);
     assert!(problems.is_empty(), "post-opt: {problems:?}");
 }
+
+#[test]
+fn mutable_record_spread_lowers_to_per_slot_loads_atomic_seqcst_and_alloc() {
+    let source = r"module App exposing (update)
+type alias Mixed = { name : String; mut count : Int; atomic ticks : Int }
+update : Owned Mixed ->{} Owned Mixed
+let update orig = { ...orig; count = 2 }
+";
+    let mut module = lower_text("App", source).expect("lowers");
+    let problems = validate_module(&module);
+    assert!(problems.is_empty(), "pre-opt: {problems:?}");
+
+    let mut exprs = Vec::new();
+    collect_exprs(find_body(&module, "update"), &mut exprs);
+    assert!(exprs.iter().any(|e| matches!(
+        &e.kind,
+        ExprKind::Storage(s) if matches!(
+            &s.op,
+            flick_ir::StorageOp::Load {
+                owner: flick_ir::StorageOwner::Exclusive,
+                field,
+            } if field == "name"
+        )
+    )));
+    assert!(exprs.iter().any(|e| matches!(
+        &e.kind,
+        ExprKind::Storage(s) if matches!(
+            &s.op,
+            flick_ir::StorageOp::Atomic {
+                owner: flick_ir::StorageOwner::Exclusive,
+                field,
+                access: flick_ir::AtomicAccess::Load(flick_ir::StorageOrder::SeqCst),
+            } if field == "ticks"
+        )
+    )));
+    assert!(exprs.iter().any(|e| matches!(
+        &e.kind,
+        ExprKind::Storage(s) if matches!(
+            &s.op,
+            flick_ir::StorageOp::Alloc {
+                owner: flick_ir::StorageOwner::Exclusive,
+                labels,
+            } if labels.len() == 3
+        )
+    )));
+
+    optimize(&mut module, &|_| true, &|_, _| None, &|_, _| None);
+    let problems = validate_module(&module);
+    assert!(problems.is_empty(), "post-opt: {problems:?}");
+}

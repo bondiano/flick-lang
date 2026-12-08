@@ -226,6 +226,13 @@ pub fn preflight(
                 ));
             }
         });
+        module.ir.each_unsupported_private_storage(|name, span| {
+            diagnostics.push(Diagnostic::error(
+                codes::P012,
+                format!("unsupported JavaScript storage capability `{name}`"),
+                span,
+            ));
+        });
     }
     #[cfg(not(target_arch = "wasm32"))]
     super::target_preflight::check_settings(compilation, settings, sources, diagnostics);

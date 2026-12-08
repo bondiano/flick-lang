@@ -1,7 +1,9 @@
 //! A private object is a record of execution-owned cells. Handles passed through
 //! helpers keep the same slots. The VM releases its cell roots when execution finishes.
 
-use flick_ir::{IrType, StorageExpr, StorageFieldMode, StorageLayout, StorageOp};
+use flick_ir::{
+    AtomicAccess, IrType, StorageExpr, StorageFieldMode, StorageLayout, StorageOp, StorageOwner,
+};
 
 use super::{Code, Env, Intrinsic, Local, Lower, LowerError, Operation, Span, unsupported};
 
@@ -57,6 +59,24 @@ impl Lower<'_> {
                 } else {
                     self.intrinsic(Intrinsic::RefGet, false, vec![cell], block, span)
                 }
+            }
+            (
+                StorageOp::Atomic {
+                    owner: StorageOwner::Local(_) | StorageOwner::Confined | StorageOwner::Exclusive,
+                    field,
+                    access: AtomicAccess::Load(_),
+                },
+                [receiver],
+            ) => {
+                let object = self.expr(receiver, env, block)?;
+                let cell = block.emit(
+                    Operation::Field {
+                        object,
+                        field: field.clone(),
+                    },
+                    span,
+                )?;
+                self.intrinsic(Intrinsic::RefGet, false, vec![cell], block, span)
             }
             (StorageOp::Store { field, .. }, [receiver, value]) => {
                 let object = self.expr(receiver, env, block)?;
