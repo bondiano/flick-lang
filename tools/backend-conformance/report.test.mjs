@@ -3,8 +3,8 @@ import test from "node:test";
 import { validateReport } from "./report.mjs";
 
 const complete = () => ({
-  seed: 42, passed: 783, failed: 0,
-  tests: Array.from({ length: 783 }, (_, i) => ({ name: `assertion-${i}`, status: "passed" })),
+  seed: 42, passed: 795, failed: 0,
+  tests: Array.from({ length: 795 }, (_, i) => ({ name: `assertion-${i}`, status: "passed" })),
 });
 
 test("the complete independent corpus is accepted", () => {
@@ -49,6 +49,13 @@ test("the previous corpus without the four computed error row cases is refused",
 test("the previous corpus without the thirteen equality, stream, and mutation cases is refused", () => {
   const report = complete();
   report.tests = report.tests.slice(0, 770);
+  report.passed = report.tests.length;
+  assert.throws(() => validateReport(report, "effect-debug"), /the full corpus must execute/);
+});
+
+test("the previous corpus without the twelve ownership and mutable-spread cases is refused", () => {
+  const report = complete();
+  report.tests = report.tests.slice(0, 783);
   report.passed = report.tests.length;
   assert.throws(() => validateReport(report, "effect-debug"), /the full corpus must execute/);
 });
