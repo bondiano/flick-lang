@@ -28,6 +28,14 @@ const message = (frame: string | Uint8Array): Data =>
 /** Whether a pull failed because the peer closed the connection, not because it broke. */
 const closed = (error: SocketError): boolean => error.reason._tag.endsWith("SocketCloseError");
 
+/** Whether a comma-separated header lists `token`, ignoring case. */
+const hasToken = (header: string, token: string): boolean =>
+  header.split(",").some((part) => part.trim().toLowerCase() === token);
+
+/** Whether the headers ask for a WebSocket, not another upgrade. */
+export const isWebSocketUpgrade = (headers: { readonly [key: string]: string }): boolean =>
+  hasToken(headers["upgrade"] ?? "", "websocket") && hasToken(headers["connection"] ?? "", "upgrade");
+
 /**
  * A connection a handler serves: the reader the handshake completed for, and
  * the writer. A pull coalesces the frames that arrived together, so the ones
@@ -37,6 +45,8 @@ export class WebSocket {
   readonly #reader: Reader;
   readonly #writer: Writer;
   readonly #pending: Array<string | Uint8Array> = [];
+  // reading is held while a fiber pulls, so that two fibers never interleave.
+  #reading = false;
   #closed = false;
 
   constructor(reader: Reader, writer: Writer) {
@@ -47,9 +57,16 @@ export class WebSocket {
   /** The next message, or `None` once the connection closed. */
   receive(): Effect.Effect<Option.Option<Data>, Data> {
     return Effect.suspend(() => {
+      if (this.#reading) {
+        return Effect.fail(toFlick(new Error("another fiber of the handler reads this connection")));
+      }
       const buffered = this.#pending.shift();
       if (buffered !== undefined) return Effect.succeed(Option.some(message(buffered)));
-      return Effect.map(this.#frame(), Option.map(message));
+      this.#reading = true;
+      return Effect.ensuring(
+        Effect.map(this.#frame(), Option.map(message)),
+        Effect.sync(() => { this.#reading = false; }),
+      );
     });
   }
 
@@ -97,6 +114,7 @@ const REFUSED = /*#__PURE__*/ Response.empty({ status: 400 });
 export const flickWebsocket = (onSocket: OnSocket) =>
   Effect.gen(function* () {
     const request = yield* Effect.service(HttpServerRequest);
+    if (!isWebSocketUpgrade(request.headers)) return REFUSED;
     const upgraded = yield* Effect.result(request.upgrade);
     if (upgraded._tag === "Failure") return REFUSED;
     const socket: Socket = upgraded.success;

@@ -111,7 +111,10 @@ export const ownedServer = <E, R>(
   if (closing) return yield* Effect.interrupt;
   const server = yield* Effect.provideService(Effect.gen(function* () {
     const http: Server = yield* NodeHttpServer.make(() => transport.node, {
-      host: options.host, port: options.port, disablePreemptiveShutdown: true,
+      host: options.host,
+      port: options.port,
+      disablePreemptiveShutdown: true,
+      websocket: { maxPayload: WEB_SOCKET_MAX_PAYLOAD },
     });
     yield* http.serve(requestApp(app, () => !closing && transport.admit(), serverShutdown));
     return http;
@@ -120,6 +123,12 @@ export const ownedServer = <E, R>(
   if (owner !== undefined) yield* Effect.orDie(owner.onClose(() => stop(Exit.void)));
   return server;
 });
+
+/**
+ * The largest WebSocket message, matching the Go runtime's `wsMaxMessage`:
+ * 16 MiB and room for a frame's own bytes.
+ */
+export const WEB_SOCKET_MAX_PAYLOAD = 16 * 1024 * 1024 + 64 * 1024;
 
 /** Stop network admission and drain before closing any lazy upgrade finalizers. */
 const nodeTransport = (options: ServeOptions) => {

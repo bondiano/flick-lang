@@ -25,9 +25,10 @@ import (
 
 const wsGUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 
-// wsMaxMessage is the largest message read: Effect's buffer limit, and
-// room for a frame's own bytes.
-const wsMaxMessage = rpcMaxBuffer + 1<<16
+// wsMaxMessage is the largest message read: 16 MiB and room for a frame's
+// own bytes. The JS runtime's WEB_SOCKET_MAX_PAYLOAD is the same limit, and
+// a test keeps the RPC parser's buffer within it.
+const wsMaxMessage = 16<<20 + 1<<16
 
 var errTooBig = errors.New("the message is too big")
 
@@ -125,9 +126,9 @@ func (c *wsConn) readMessage() (byte, []byte, error) {
 			c.shut(1002)
 			return 0, nil, errBadFrame
 		}
-		// A client masks every frame it sends (5.1).
+		// A client masks every frame it sends, and a server none (5.1).
 		masked := head[1]&0x80 != 0
-		if !c.client && !masked {
+		if masked == c.client {
 			c.shut(1002)
 			return 0, nil, errBadFrame
 		}

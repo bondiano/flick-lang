@@ -445,6 +445,75 @@ func TestWebSocketServerRejectsRSV(t *testing.T) {
 	expectClientClose(t, client, 1002)
 }
 
+// A server never masks its frames: a masked one is a protocol error.
+func TestWebSocketClientRejectsAMaskedFrame(t *testing.T) {
+	local, peer := net.Pipe()
+	defer local.Close()
+	defer peer.Close()
+	go io.Copy(io.Discard, peer)
+	c := &wsConn{conn: local, r: bufio.NewReader(strings.NewReader("\x81\x81")), client: true}
+	if _, _, err := c.readMessage(); err == nil {
+		t.Fatal("a masked frame from the server was accepted")
+	}
+}
+
+// askServer sends `request` to the server and gives its response.
+func askServer(t *testing.T, address, request string) *http.Response {
+	t.Helper()
+	conn, err := net.Dial("tcp", address)
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	t.Cleanup(func() { conn.Close() })
+	if _, err := conn.Write([]byte(request)); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	response, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	t.Cleanup(func() { response.Body.Close() })
+	return response
+}
+
+// The handshake checks the method, HTTP version, key and version, and reads
+// Upgrade and Connection as token lists.
+func TestWebSocketResponseChecksTheHandshake(t *testing.T) {
+	address, stop := serveSockets(t, socketHandler(func(fb *Fiber, socket Value) Value { return Unit }))
+	defer stop()
+	ws := "Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n"
+	cases := []struct {
+		name    string
+		request string
+		status  int
+		version string
+	}{
+		{"a POST", "POST /ws HTTP/1.1\r\nHost: " + address + "\r\n" + ws + "\r\n", 400, ""},
+		{"HTTP/1.0", "GET /ws HTTP/1.0\r\nHost: " + address + "\r\n" + ws + "\r\n", 400, ""},
+		{"version 8", "GET /ws HTTP/1.1\r\nHost: " + address + "\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 8\r\n\r\n", 426, "13"},
+		{"a short key", "GET /ws HTTP/1.1\r\nHost: " + address + "\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: c2hvcnQ=\r\nSec-WebSocket-Version: 13\r\n\r\n", 400, ""},
+		{"a token list", "GET /ws HTTP/1.1\r\nHost: " + address + "\r\nUpgrade: h2c, websocket\r\nConnection: keep-alive\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n", 101, ""},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			response := askServer(t, address, c.request)
+			if response.StatusCode != c.status {
+				t.Fatalf("status %d, want %d", response.StatusCode, c.status)
+			}
+			if got := response.Header.Get("Sec-WebSocket-Version"); got != c.version {
+				t.Fatalf("Sec-WebSocket-Version %q, want %q", got, c.version)
+			}
+		})
+	}
+}
+
+// The RPC parser's buffer fits in a WebSocket message.
+func TestTheRPCBufferFitsInAWebSocketMessage(t *testing.T) {
+	if rpcMaxBuffer > wsMaxMessage {
+		t.Fatalf("the RPC buffer %d is larger than the WebSocket message %d", rpcMaxBuffer, wsMaxMessage)
+	}
+}
+
 // A request that carries the key but does not ask to upgrade is answered
 // with 400, not taken over.
 func TestWebSocketResponseNeedsAnUpgradeRequest(t *testing.T) {

@@ -2,9 +2,11 @@ package flickrt
 
 import (
 	"bufio"
+	"encoding/base64"
 	"errors"
 	"io"
 	"net"
+	"net/http"
 	"strings"
 	"sync/atomic"
 )
@@ -113,15 +115,26 @@ func headerHasToken(header, token string) bool {
 // takes the request's connection over. A request that asks for no WebSocket
 // is answered with 400, as RPC's sockets are.
 func WebSocketResponse(fb *Fiber, handler Value) Value {
-	key, upgrade, connection := "", "", ""
+	var request *http.Request
 	if v, ok := fb.env.get(serverRequestKey); ok {
-		if r := requestOf(v).src.r; r != nil {
-			key = r.Header.Get("Sec-WebSocket-Key")
-			upgrade = r.Header.Get("Upgrade")
-			connection = r.Header.Get("Connection")
-		}
+		request = requestOf(v).src.r
 	}
-	if key == "" || !strings.EqualFold(upgrade, "websocket") || !headerHasToken(connection, "upgrade") {
+	if request == nil || request.Method != http.MethodGet || request.ProtoMajor != 1 || request.ProtoMinor != 1 {
+		return bodyResponse(noOptions, 400, nil, *textBody(wsNotSocket.Error(), "text/plain"))
+	}
+	// Upgrade and Connection may list other protocols, and each may come in
+	// more than one header line.
+	upgrade := strings.Join(request.Header.Values("Upgrade"), ",")
+	connection := strings.Join(request.Header.Values("Connection"), ",")
+	key := request.Header.Get("Sec-WebSocket-Key")
+	if key == "" || !headerHasToken(upgrade, "websocket") || !headerHasToken(connection, "upgrade") {
+		return bodyResponse(noOptions, 400, nil, *textBody(wsNotSocket.Error(), "text/plain"))
+	}
+	if version := request.Header.Get("Sec-WebSocket-Version"); strings.TrimSpace(version) != "13" {
+		headers := record(Rec("Sec-WebSocket-Version", "13"))
+		return bodyResponse(noOptions, 426, headers, *textBody("unsupported WebSocket version", "text/plain"))
+	}
+	if decoded, err := base64.StdEncoding.DecodeString(key); err != nil || len(decoded) != 16 {
 		return bodyResponse(noOptions, 400, nil, *textBody(wsNotSocket.Error(), "text/plain"))
 	}
 	resp := newResponse(101, "", false, nil, nil, nil, true)
