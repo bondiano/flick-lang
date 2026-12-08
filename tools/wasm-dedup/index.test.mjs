@@ -6,6 +6,8 @@ import { delimiter, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 
+import { rustNameSortKey } from "./index.mjs";
+
 const script = fileURLToPath(new URL("./index.mjs", import.meta.url));
 const metadataName = "__wasm_bindgen_unstable";
 const leb = (value) => {
@@ -174,4 +176,100 @@ test("rust v0 mangled functions are grouped deterministically by module path", (
     return bytes;
   });
   assert.deepEqual(outputs[0], outputs[1]);
+});
+
+test("rustNameSortKey parses v0 segments, disambiguators, punycode, underscores, and backrefs", () => {
+  assert.equal(rustNameSortKey("plain_symbol"), "plain_symbol");
+  assert.equal(
+    rustNameSortKey("_RNvMNtCs1234_5alpha3mod1a"),
+    "alpha::mod::a|_RNvMNtCs1234_5alpha3mod1a",
+  );
+  assert.equal(
+    rustNameSortKey("_RNvNtCs1234_5alpha3mod1b"),
+    "alpha::mod::b|_RNvNtCs1234_5alpha3mod1b",
+  );
+  // Real inherent impl with backref B4_ and underscore-prefixed identifier 4__foo
+  assert.equal(
+    rustNameSortKey("_RNvMs0_NtCs9AbC_5alpha3modNtB4_3Bar4__foo"),
+    "alpha::mod::Bar::_foo|_RNvMs0_NtCs9AbC_5alpha3modNtB4_3Bar4__foo",
+  );
+  // Punycode identifier prefix `u` and digit-prefixed identifier `2_1a`
+  assert.equal(
+    rustNameSortKey("_RNvCs1_5alphau7_foo_bar2_1a"),
+    "alpha::foo_bar::1a|_RNvCs1_5alphau7_foo_bar2_1a",
+  );
+  // Generic instantiation with `i16` (`s`), constant `Kh2a_`, and lifetime `L0_`
+  assert.equal(
+    rustNameSortKey("_RINvNtCs12_4core3ops5applysKh2a_L0_E"),
+    "core::ops::apply|_RINvNtCs12_4core3ops5applysKh2a_L0_E",
+  );
+  // Closure with `NC` and zero-length unnamed closure segment `s_0`
+  assert.equal(
+    rustNameSortKey("_RNvNCNvCs12_5alpha4main3runs_0"),
+    "alpha::main::run|_RNvNCNvCs12_5alpha4main3runs_0",
+  );
+  // Invalid/unparseable _R symbol preserves fallback name
+  assert.equal(rustNameSortKey("_R???"), "_R???");
+  // Associated type projection `Y`, dyn trait `D` with lifetime binder `G`, extern ABI `FK`,
+  // LLVM suffix, and truncated/overflow inputs never crash and preserve grouping
+  assert.equal(
+    rustNameSortKey("_RNvYNtCs1234_5alpha3FooNtCs1234_5alpha3Bar4quux"),
+    "alpha::Foo::alpha::Bar::quux|_RNvYNtCs1234_5alpha3FooNtCs1234_5alpha3Bar4quux",
+  );
+  assert.equal(
+    rustNameSortKey("_RNvCs1_5alphaDFG0_NtCs1_4core3ops2Fnp3FooaEL0_3bar"),
+    "alpha::core::ops::Fn::Foo::bar|_RNvCs1_5alphaDFG0_NtCs1_4core3ops2Fnp3FooaEL0_3bar",
+  );
+  assert.equal(
+    rustNameSortKey("_RNvCs1_5alphaFKCaaEL_3foo"),
+    "alpha::foo|_RNvCs1_5alphaFKCaaEL_3foo",
+  );
+  assert.equal(
+    rustNameSortKey("_RNvNtCs1_5alpha3mod4main.llvm.12345"),
+    "alpha::mod::main|_RNvNtCs1_5alpha3mod4main.llvm.12345",
+  );
+  for (const edge of ["_R", "_RN", "_RC", "_RNvC9999999999_foo", "_RNvCs1_999999999foo"]) {
+    assert.equal(rustNameSortKey(edge), edge);
+  }
+});
+
+const readDataSegmentCount = (bytes) => {
+  const readLebAt = (offset) => {
+    let value = 0;
+    let shift = 0;
+    while (true) {
+      const byte = bytes[offset++];
+      value |= (byte & 0x7f) << shift;
+      if ((byte & 0x80) === 0) return [value, offset];
+      shift += 7;
+    }
+  };
+  let pos = 8;
+  while (pos < bytes.length) {
+    const id = bytes[pos++];
+    const [len, bodyStart] = readLebAt(pos);
+    if (id === 11) {
+      const [count] = readLebAt(bodyStart);
+      return count;
+    }
+    pos = bodyStart + len;
+  }
+  return 0;
+};
+
+test("skips memory-packing so zero-padded data gaps do not fragment into microsegments", (t) => {
+  const directory = temporary(t);
+  const file = join(directory, "data-gap.wasm");
+  const zeros = "\\00".repeat(32);
+  const input = `(module
+    (memory 1)
+    (data (i32.const 1024) "alpha${zeros}beta${zeros}gamma")
+    (func (export "read") (result i32) (i32.load8_u (i32.const 1024))))`;
+  execFileSync("wasm-opt", ["-", "-g", "--quiet", "-o", file], { input });
+  assert.equal(readDataSegmentCount(readFileSync(file)), 1);
+  execFileSync(process.execPath, [script, file]);
+  const bytes = readFileSync(file);
+  assert.equal(readDataSegmentCount(bytes), 1);
+  const { exports } = new WebAssembly.Instance(new WebAssembly.Module(bytes));
+  assert.equal(exports.read(), "a".charCodeAt(0));
 });
