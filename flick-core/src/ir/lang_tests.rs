@@ -84,26 +84,45 @@ fn renamed_lang_items_still_compile() {
     });
 }
 
-/// Without std there is no `Fiber.Outlives` to give a `retention owner`
-/// declaration: it is an error to report, not a lang item to panic over.
+/// A set of built-in modules without `Fiber` has no `Fiber.Outlives` to give
+/// a `retention owner` declaration: it is an error to report, not a lang item
+/// to panic over.
 #[test]
-fn retention_owner_without_std_is_reported() {
+fn retention_owner_without_fiber_is_reported() {
+    let core: Vec<(&str, &str)> = builtin_sources()
+        .iter()
+        .copied()
+        .take_while(|(module, _)| *module != "Fiber")
+        .collect();
+    lang::with_table(Table::of(&core), || {
+        assert_eq!(lang::module_of(Lang::Outlives), None, "Fiber is not loaded");
+        let builtins = check_sources(&core);
+        let errors = super::tests::check_text_with("Main", RETAINED, &builtins).err();
+        let codes: Vec<_> = errors.iter().flatten().map(|d| d.code).collect();
+        assert_eq!(codes, [codes::F010], "{errors:?}");
+    });
+}
+
+/// `Fiber` is the language package's, so the core modules alone, without std,
+/// check a `retention owner` declaration.
+#[test]
+fn retention_owner_checks_with_the_core_modules_alone() {
     let core: Vec<(&str, &str)> = builtin_sources()
         .iter()
         .copied()
         .take_while(|(module, _)| implicit_package_of(module).is_none())
         .collect();
-    let text = "module Main exposing (keep)\n\n\
-                keep : (Eff r none Unit)^c ->{Scope s | r} Unit\n\
-                foreign effect keep from \"./keep.js\" \"keep\"\n  retention owner\n";
     lang::with_table(Table::of(&core), || {
-        assert_eq!(lang::module_of(Lang::Outlives), None, "std is not loaded");
+        assert_eq!(lang::module_of(Lang::Outlives), Some("Fiber"));
         let builtins = check_sources(&core);
-        let errors = super::tests::check_text_with("Main", text, &builtins).err();
-        let codes: Vec<_> = errors.iter().flatten().map(|d| d.code).collect();
-        assert_eq!(codes, [codes::F010], "{errors:?}");
+        let checked = super::tests::check_text_with("Main", RETAINED, &builtins);
+        assert!(checked.is_ok(), "{:?}", checked.err());
     });
 }
+
+const RETAINED: &str = "module Main exposing (keep)\n\n\
+                        keep : (Eff r none Unit)^c ->{Scope s | r} Unit\n\
+                        foreign effect keep from \"./keep.js\" \"keep\"\n  retention owner\n";
 
 /// The lang items a program gives its backend, one a line. A change here
 /// changes what a backend reads: `flick_ir::VERSION` takes a new minor

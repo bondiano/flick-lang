@@ -138,14 +138,6 @@ void EffectVoid
 zip *EffectZip
 flickAll *EffectAll
 
-[flick:Scope]
-flickAddFinalizer *AddFinalizer
-flickAddFinalizerExit *AddFinalizerExit
-flickAddClose *AddClose
-
-[flick:Fiber]
-flickInterrupt *FiberInterrupt
-
 [flick:Deferred]
 make *DeferredMake
 await *DeferredAwait
@@ -172,32 +164,6 @@ close *LatchClose
 whenOpen *LatchWhenOpen
 isOpen LatchIsOpen
 
-[flick:Exit]
-flickSucceed ExitSucceed
-flickFail ExitFail
-flickFailCause ExitFailCause
-flickDie ExitDie
-flickInterrupt ExitInterrupt
-flickVoid ExitVoid
-flickIsSuccess ExitIsSuccess
-flickIsFailure ExitIsFailure
-flickHasFails ExitHasFails
-flickHasDies ExitHasDies
-flickHasInterrupts ExitHasInterrupts
-flickFilterSuccess ExitFilterSuccess
-flickFilterValue ExitFilterValue
-flickFilterFailure ExitFilterFailure
-flickFilterCause ExitFilterCause
-flickFindError ExitFindError
-flickFindErrorOption ExitFindErrorOption
-flickFindDefect ExitFindDefect
-flickMatch *ExitMatch
-flickMap *ExitMap
-flickMapError *ExitMapError
-flickMapBoth *ExitMapBoth
-flickAsVoid ExitAsVoid
-flickAsVoidAll ExitAsVoidAll
-
 [flick:Cause]
 flickEmpty CauseEmpty
 flickFail CauseFail
@@ -212,14 +178,6 @@ flickCombine CauseCombine
 flickMap *CauseMap
 flickFindErrorOption CauseFindErrorOption
 flickInterruptors CauseInterruptors
-
-[flick:Fiber]
-flickAwait *FiberAwait
-flickAwaitAll *FiberAwaitAll
-flickJoinAll *FiberJoinAll
-flickInterruptAs *FiberInterruptAs
-flickInterruptAll *FiberInterruptAll
-flickInterruptAllAs *FiberInterruptAllAs
 
 [flick:Effect]
 flickExit *EffectExit

@@ -66,322 +66,126 @@ flickReduce *HashSetReduce
 
 [flick:Number]
 min NumberMin(float64, float64) float64
-flickMin NumberMin(float64, float64) float64
 max NumberMax(float64, float64) float64
-flickMax NumberMax(float64, float64) float64
 sum NumberSum(float64, float64) float64
-flickSum NumberSum(float64, float64) float64
 subtract NumberSubtract(float64, float64) float64
-flickSubtract NumberSubtract(float64, float64) float64
 multiply NumberMultiply(float64, float64) float64
-flickMultiply NumberMultiply(float64, float64) float64
 divide NumberDivide(float64, float64) flickrt.Opt[float64]
-flickDivide NumberDivide(float64, float64) flickrt.Opt[float64]
 remainder NumberRemainder(float64, float64) float64
-flickRemainder NumberRemainder(float64, float64) float64
-increment NumberIncrement(float64) float64
-decrement NumberDecrement(float64) float64
-sumAll NumberSumAll(flickrt.Value) float64
-multiplyAll NumberMultiplyAll(flickrt.Value) float64
 isLessThan NumberLess(float64, float64) bool
-flickIsLessThan NumberLess(float64, float64) bool
 isLessThanOrEqualTo NumberLessEq(float64, float64) bool
-flickIsLessThanOrEqualTo NumberLessEq(float64, float64) bool
 isGreaterThan NumberGreater(float64, float64) bool
-flickIsGreaterThan NumberGreater(float64, float64) bool
 isGreaterThanOrEqualTo NumberGreaterEq(float64, float64) bool
-flickIsGreaterThanOrEqualTo NumberGreaterEq(float64, float64) bool
 between NumberBetween(flickrt.Value, float64) bool
-flickBetween NumberBetween(flickrt.Value, float64) bool
 clamp NumberClamp(flickrt.Value, float64) float64
-flickClamp NumberClamp(flickrt.Value, float64) float64
-flickSign NumberSign(float64) flickrt.Ord
-nextPow2 NumberNextPow2(float64) float64
 round NumberRoundTo(float64, float64) float64
-flickRound NumberRoundTo(float64, float64) float64
-parse NumberParse(string) flickrt.Opt[float64]
 
 [flick:Redacted]
 flickEquivalent *RedactedEquivalent
 
 [flick:String]
-flickLocaleCompare LocaleCompare(string, string, string) flickrt.Ord
-flickLines Lines(string) flickrt.Value
-flickLinesWithSeparators LinesWithSeparators(string) flickrt.Value
-stripMargin StripMargin(string) string
 stripMarginWith StripMarginWith(string, string) string
-flickStripMarginWith StripMarginWith(string, string) string
-snakeToCamel SnakeToCamel(string) string
-snakeToPascal SnakeToPascal(string) string
-snakeToKebab SnakeToKebab(string) string
-camelToSnake CamelToSnake(string) string
-pascalToSnake PascalToSnake(string) string
-kebabToSnake KebabToSnake(string) string
-noCase NoCase(string) string
-pascalCase PascalCase(string) string
-camelCase CamelCase(string) string
-constantCase ConstantCase(string) string
-configCase ConfigCase(string) string
-kebabCase KebabCase(string) string
-snakeCase SnakeCase(string) string
 toLocaleUpperCase ToLocaleUpperCase(string, string) string
-flickToLocaleUpperCase ToLocaleUpperCase(string, string) string
 toLocaleLowerCase ToLocaleLowerCase(string, string) string
-flickToLocaleLowerCase ToLocaleLowerCase(string, string) string
-flickNormalize Normalize(flickrt.Value, string) string
 search RegExpSearch
 flickSearch RegExpSearch
 replace RegExpReplace
 flickReplace RegExpReplace
-trim Trim(string) string
-trimStart TrimStart(string) string
-trimEnd TrimEnd(string) string
-length *Length(string) int32
-isNonEmpty IsNonEmpty(string) bool
 split Split(string, string) flickrt.Value
-flickSplit Split(string, string) flickrt.Value
 includes Includes(string, string) bool
-flickIncludes Includes(string, string) bool
 startsWith StartsWith(string, string) bool
-flickStartsWith StartsWith(string, string) bool
 endsWith EndsWith(string, string) bool
-flickEndsWith EndsWith(string, string) bool
 indexOf *IndexOf(string, string) flickrt.Opt[int32]
-flickIndexOf *IndexOf(string, string) flickrt.Opt[int32]
 lastIndexOf *LastIndexOf(string, string) flickrt.Opt[int32]
-flickLastIndexOf *LastIndexOf(string, string) flickrt.Opt[int32]
-toUpperCase ToUpperCase(string) string
-toLowerCase ToLowerCase(string) string
-capitalize Capitalize(string) string
-uncapitalize Uncapitalize(string) string
 slice *Slice(int32, int32, string) string
-flickSlice *Slice(int32, int32, string) string
 substring *Substring(int32, int32, string) string
-flickSubstring *Substring(int32, int32, string) string
 takeLeft *TakeLeft(int32, string) string
-flickTakeLeft *TakeLeft(int32, string) string
 takeRight *TakeRight(int32, string) string
-flickTakeRight *TakeRight(int32, string) string
 at *StringAt(int32, string) flickrt.Opt[string]
-flickAt *StringAt(int32, string) flickrt.Opt[string]
 charAt *CharAt(int32, string) flickrt.Opt[string]
-flickCharAt *CharAt(int32, string) flickrt.Opt[string]
 charCodeAt *CharCodeAt(int32, string) flickrt.Opt[int32]
-flickCharCodeAt *CharCodeAt(int32, string) flickrt.Opt[int32]
 codePointAt *CodePointAt(int32, string) flickrt.Opt[int32]
-flickCodePointAt *CodePointAt(int32, string) flickrt.Opt[int32]
 padStart *PadStart(int32, string, string) string
-flickPadStart *PadStart(int32, string, string) string
 padEnd *PadEnd(int32, string, string) string
-flickPadEnd *PadEnd(int32, string, string) string
 repeat Repeat(int32, string) string
-flickRepeat Repeat(int32, string) string
 
 [flick:Array]
 findLast *ArrayFindLast
-flickFindLast *ArrayFindLast
 findLastIndex *ArrayFindLastIndex(flickrt.Value, flickrt.Value) flickrt.Opt[int32]
-flickFindLastIndex *ArrayFindLastIndex(flickrt.Value, flickrt.Value) flickrt.Opt[int32]
 findFirstWithIndex *ArrayFindFirstWithIndex
-flickFindFirstWithIndex *ArrayFindFirstWithIndex
 countBy *ArrayCountBy(flickrt.Value, flickrt.Value) int32
-flickCountBy *ArrayCountBy(flickrt.Value, flickrt.Value) int32
 containsWith *ArrayContainsWith(flickrt.Value, flickrt.Value, flickrt.Value) bool
-flickContainsWith *ArrayContainsWith(flickrt.Value, flickrt.Value, flickrt.Value) bool
 dedupeWith *ArrayDedupeWith
-flickDedupeWith *ArrayDedupeWith
 dedupeAdjacentWith *ArrayDedupeAdjacentWith
-flickDedupeAdjacentWith *ArrayDedupeAdjacentWith
 differenceWith *ArrayDifferenceWith
-flickDifferenceWith *ArrayDifferenceWith
 intersectionWith *ArrayIntersectionWith
-flickIntersectionWith *ArrayIntersectionWith
 unionWith *ArrayUnionWith
-flickUnionWith *ArrayUnionWith
 groupBy *ArrayGroupBy
-flickGroupBy *ArrayGroupBy
 join ArrayJoin(string, flickrt.Value) string
-flickJoin ArrayJoin(string, flickrt.Value) string
 takeRight ArrayTakeRight
-flickTakeRight ArrayTakeRight
 dropRight ArrayDropRight
-flickDropRight ArrayDropRight
 takeWhile *ArrayTakeWhile
-flickTakeWhile *ArrayTakeWhile
 dropWhile *ArrayDropWhile
-flickDropWhile *ArrayDropWhile
 takeWhileFilter *ArrayTakeWhileFilter
-flickTakeWhileFilter *ArrayTakeWhileFilter
 dropWhileFilter *ArrayDropWhileFilter
-flickDropWhileFilter *ArrayDropWhileFilter
 span *ArraySpan
-flickSpan *ArraySpan
 splitAt ArraySplitAt
-flickSplitAt ArraySplitAt
 split ArraySplit
-flickSplit ArraySplit
 splitWhere *ArraySplitWhere
-flickSplitWhere *ArraySplitWhere
 chunksOf ArrayChunksOf
-flickChunksOf ArrayChunksOf
 window ArrayWindow
-flickWindow ArrayWindow
 chop *ArrayChop
-flickChop *ArrayChop
-tail ArrayTail
-init ArrayInit
 pad ArrayPad
-flickPad ArrayPad
 rotate ArrayRotate
-flickRotate ArrayRotate
 insertAt ArrayInsertAt
-flickInsertAt ArrayInsertAt
 remove ArrayRemove
-flickRemove ArrayRemove
 modify *ArrayModify
-flickModify *ArrayModify
 replace *ArrayReplace
-flickReplace *ArrayReplace
 intersperse ArrayIntersperse
-flickIntersperse ArrayIntersperse
 appendAll ArrayAppendAll
-flickAppendAll ArrayAppendAll
 cartesian *ArrayCartesian
-flickCartesian *ArrayCartesian
 cartesianWith *ArrayCartesianWith
-flickCartesianWith *ArrayCartesianWith
 zipWith *ArrayZipWith
-flickZipWith *ArrayZipWith
 mapAccum *ArrayMapAccum
-flickMapAccum *ArrayMapAccum
 scan *ArrayScan
-flickScan *ArrayScan
 scanRight *ArrayScanRight
-flickScanRight *ArrayScanRight
 extend *ArrayExtend
-flickExtend *ArrayExtend
-getSomes ArrayGetSomes
-getFailures ArrayGetFailures
-getSuccesses ArrayGetSuccesses
-separate *ArraySeparate
 partition *ArrayPartition
-flickPartition *ArrayPartition
-unfold *ArrayUnfold
 liftOption *ArrayLiftOption
-flickLiftOption *ArrayLiftOption
 liftPredicate *ArrayLiftPredicate
-flickLiftPredicate *ArrayLiftPredicate
 liftResult *ArrayLiftResult
-flickLiftResult *ArrayLiftResult
 match *ArrayMatch
-flickMatch *ArrayMatch
 append ArrayAppend
-flickAppend ArrayAppend
-makeBy *ArrayMakeBy
-range ArrayRange
 replicate *ArrayReplicate
-flickReplicate *ArrayReplicate
-lastNonEmpty NonEmptyLast
-tailNonEmpty NonEmptyTail
-initNonEmpty NonEmptyInit
 modifyHeadNonEmpty *NonEmptyModifyHead
-flickModifyHeadNonEmpty *NonEmptyModifyHead
 setHeadNonEmpty *NonEmptySetHead
-flickSetHeadNonEmpty *NonEmptySetHead
 modifyLastNonEmpty *NonEmptyModifyLast
-flickModifyLastNonEmpty *NonEmptyModifyLast
 setLastNonEmpty *NonEmptySetLast
-flickSetLastNonEmpty *NonEmptySetLast
 splitAtNonEmpty NonEmptySplitAt
-flickSplitAtNonEmpty NonEmptySplitAt
-unappend NonEmptyUnappend
-unprepend NonEmptyUnprepend
 groupWith *NonEmptyGroupWith
-flickGroupWith *NonEmptyGroupWith
 flickMax *NonEmptyMax
-flickArrayMax *NonEmptyMax
 flickMin *NonEmptyMin
-flickArrayMin *NonEmptyMin
 flickMatchLeft *ArrayMatchLeft
-flickArrayMatchLeft *ArrayMatchLeft
 flickMatchRight *ArrayMatchRight
-flickArrayMatchRight *ArrayMatchRight
 getReadonlyReducerConcat ListReducerConcat
 
-[flick:Iterable]
-flickFilterMapWhile *ArrayFilterMapWhile
-flickRepeat ArrayRepeat
-
 [flick:Record]
-collect *RecordCollect
-difference RecordDifference
-empty RecordEmpty
-every *RecordEvery
-filterMap *RecordFilterMap
-filter *RecordFilter
-findFirst *RecordFindFirst
-flickMakeEquivalence *RecordEquivalence
-fromIterableBy *RecordFromIterableBy
-fromIterableWith *RecordFromIterableWith
-getFailures RecordGetFailures
-get RecordGetKey
-getSomes RecordGetSomes
-getSuccesses RecordGetSuccesses
-has RecordHas
-intersection *RecordIntersection
-isEmptyReadonlyRecord RecordIsEmpty
-isSubrecordBy *RecordIsSubrecordBy
-keys RecordKeys
-mapEntries *RecordMapEntries
-mapKeys *RecordMapKeys
-map *RecordMap
-modify *RecordModify
-partition *RecordPartition
-pop RecordPop
-reduce *RecordReduce
-remove RecordRemoveKey
-replace *RecordReplace
-separate *RecordSeparate
-set RecordSet
-singleton RecordSingleton
-size RecordSize
-some *RecordSome
-union *RecordUnion
-values RecordValues
-toEntries RecordToEntries
-fromEntries RecordFromEntries
 makeReducerUnion RecordReducerUnion
 makeReducerIntersection RecordReducerIntersection
 
 [flick:Option]
 productMany OptionProductMany
-flickProductMany OptionProductMany
 makeReducer OptionReducer
 makeCombinerFailFast OptionCombinerFailFast
 makeReducerFailFast OptionReducerFailFast
 
 [flick:Result]
-all ResultAll
-failVoid ResultFailVoid
 filterOrFail *ResultFilterOrFail
-flickFilterOrFail *ResultFilterOrFail
-flip ResultFlip
-getFailure ResultGetFailure
 liftPredicate *ResultLiftPredicate
-flickLiftPredicate *ResultLiftPredicate
 mapBoth *ResultMapBoth
-flickMapBoth *ResultMapBoth
 match *ResultMatch
-flickMatch *ResultMatch
-merge ResultMerge
 orElse *ResultOrElse
-flickOrElse *ResultOrElse
-succeedNone ResultSucceedNone
-succeedSome ResultSucceedSome
-transposeOption *ResultTransposeOption
 transposeMapOption *ResultTransposeMapOption
-flickTransposeMapOption *ResultTransposeMapOption
-void ResultVoid
 
 [flick:Combiner]
 make CombinerMake
@@ -441,7 +245,6 @@ ReducerAnd BooleanAnd
 ReducerOr BooleanOr
 
 [flick:Struct]
-Record RecordFromKeys
 flickMakeCombiner StructCombiner
 flickMakeReducer StructReducer
 

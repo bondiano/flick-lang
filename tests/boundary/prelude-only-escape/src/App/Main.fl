@@ -1,0 +1,15 @@
+// With the language alone, `scope` still rejects a resource that outlives it:
+// the task reads the file after the scope has closed it.
+module App.Main exposing (leak)
+
+type File (s : Region)
+
+service Files =
+  open_scoped : forall s. String ->{Scope s} File s
+  size : forall s. File s ->{} Int
+
+leak : String ->{Files} Eff {Files} none Int
+let leak path = scope {
+  let file = Files.open_scoped path
+  task { Files.size file }
+}
