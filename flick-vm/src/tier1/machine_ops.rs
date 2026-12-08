@@ -5,7 +5,8 @@
 
 use flick_core::ir::Lit;
 #[cfg(all(feature = "http", not(target_arch = "wasm32")))]
-use flick_core::ir::memory::{DebugIntrinsic, HostServiceIntrinsic, Intrinsic};
+use flick_core::ir::memory::HostServiceIntrinsic;
+use flick_core::ir::memory::{DebugIntrinsic, Intrinsic};
 
 use crate::stdlib::{self, FuelCounter, HostContext};
 use crate::tier0::{Data, Error, HostMode, Value};
