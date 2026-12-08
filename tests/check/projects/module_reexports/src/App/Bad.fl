@@ -1,0 +1,8 @@
+// A module is exposed by its path, imported without `as` or through a
+// re-exporter: App.Kit, imported as `K`, gives `Gauge`.
+module App.Bad exposing (module App.Same, module K, module App.Kit, module Gauge)
+//                              ^^^^^^^^ FLICK-R011 cannot export module `App.Same`: it is not imported
+//                                               ^ FLICK-R011 cannot export module `K`: it is an alias of `App.Kit`
+//                                                         ^^^^^^^ FLICK-R011 cannot export module `App.Kit`: it is imported as `K`
+
+import App.Kit as K

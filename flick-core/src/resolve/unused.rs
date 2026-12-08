@@ -179,6 +179,8 @@ impl Scope<'_> {
             if let Some(target) = &header.materialized_body {
                 packed.push(target.clone());
             }
+            // `exposing (module M)` uses the import that gives `M`
+            packed.extend(header.modules.iter().map(|(m, _)| m.clone()));
         }
         for application in &module.syntax.applications {
             module_expression_paths(&application.expression, module.text, &mut packed);
@@ -229,6 +231,7 @@ impl Scope<'_> {
                 unused.len() == import.exposing.len() && needless.len() == import.plugins.len();
             if !qualifiers.contains(import.qualifier())
                 && !qualifiers.contains(import.module.as_str())
+                && !self.reexport_used(interface, &|q| qualifiers.contains(q))
                 && whole
             {
                 // importing a module brings its instances, which may be the point

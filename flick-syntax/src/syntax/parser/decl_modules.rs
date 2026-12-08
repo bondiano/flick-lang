@@ -27,7 +27,7 @@ fn module_header(p: &mut Parser) {
         p.complete(result, K::ModuleResult);
     }
     if p.at(K::ExposingKw) {
-        exposing(p);
+        exposing(p, export_item);
     }
     if p.eat(K::Eq) {
         if at_module_expr(p) {
@@ -195,20 +195,33 @@ fn import(p: &mut Parser) {
         p.expect(K::Con);
     }
     if p.at(K::ExposingKw) {
-        exposing(p);
+        exposing(p, expose_item);
     }
     p.complete(m, K::ImportDecl);
 }
 
-fn exposing(p: &mut Parser) {
+fn exposing(p: &mut Parser, item: fn(&mut Parser)) {
     let m = p.start();
     p.bump();
     if p.at(K::LParen) {
-        p.delimited(K::RParen, expose_item);
+        p.delimited(K::RParen, item);
     } else {
         p.error_expected("`(` with the exposed names");
     }
     p.complete(m, K::Exposing);
+}
+
+/// An item of a module header's list: those of an import's, or `module M`,
+/// an imported module its importers reach by the qualifier `M`.
+fn export_item(p: &mut Parser) {
+    if p.at(K::ModuleKw) && p.nth(1) == K::Con {
+        let m = p.start();
+        p.bump();
+        module_path(p);
+        p.complete(m, K::ExposeItem);
+    } else {
+        expose_item(p);
+    }
 }
 
 /// `name`, `Type`, `Type(..)`, `..` or `plugin head`.

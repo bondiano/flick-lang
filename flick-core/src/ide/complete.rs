@@ -253,6 +253,10 @@ impl Ide<'_> {
             let name = tree::name_of(import, K::Con, text)
                 .unwrap_or_else(|| module.rsplit('.').next().unwrap_or(&module));
             add(IMPORTED, item(name, CompletionKind::Module, None), None);
+            // the modules it exposes as `module M`, reached as `M` here too
+            for path in &interface.qualifiers {
+                add(IMPORTED, item(path, CompletionKind::Module, None), None);
+            }
             for e in exposed(import, interface, text) {
                 add(IMPORTED, completion(e), e.scheme.as_ref());
             }

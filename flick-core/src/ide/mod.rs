@@ -529,6 +529,8 @@ mod privacy_tests;
 #[cfg(test)]
 mod rank_tests;
 #[cfg(test)]
+mod reexport_tests;
+#[cfg(test)]
 mod rename_safety_tests;
 #[cfg(test)]
 mod rename_tests;
