@@ -459,14 +459,6 @@ fn force_effect_adapter(source: &str, name: &str, families: BridgeFamilies) -> b
     if families.config && matches!(source, "flick:Config" | "flick:ConfigProvider") {
         return true;
     }
-    if families.stream
-        && matches!(
-            source,
-            "flick:Stream" | "flick:Sink" | "flick:Channel" | "flick:ChannelSchema"
-        )
-    {
-        return true;
-    }
     if families.queue && matches!(source, "flick:Queue" | "flick:PubSub") {
         return true;
     }

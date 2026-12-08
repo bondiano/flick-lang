@@ -325,6 +325,15 @@ export function buildCallCtx(exec, msg) {
               effHost = EContext.isContext(impl) ? EContext.merge(effHost, impl) : effHost;
             } else {
               ctx = fiberMod.extend(ctx, tag, impl);
+              if (
+                tag !== layerMod.MEMO &&
+                tag !== null &&
+                typeof tag === "object" &&
+                typeof tag.key === "string" &&
+                !tag.key.startsWith("effect/")
+              ) {
+                effHost = EContext.add(effHost, effEffectsMod.service(tag.key), impl);
+              }
             }
           }
         }

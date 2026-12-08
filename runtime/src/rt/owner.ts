@@ -86,6 +86,7 @@ export class Owner {
 
   get closing(): Set<() => unknown> { return (this._k ??= new Set()); }
   get finalizers(): Array<Finalizer> { return (this._f ??= []); }
+  get pending(): Set<Promise<unknown>> { return (this._p ??= new Set()); }
 
   track(promise: Promise<unknown>): void {
     const pending = (this._p ??= new Set());
