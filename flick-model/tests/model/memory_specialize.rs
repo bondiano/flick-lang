@@ -192,7 +192,7 @@ fn specialize_and_lower_source(source: &str, release: bool) -> (SpecializedProgr
 #[allow(clippy::too_many_lines)]
 fn end_to_end_specialize_layout_perceus_tier0_unboxed_aggregates_and_nested_boxed_descendants() {
     let source = r#"
-module Main exposing (main)
+module Main exposing (main, area, opt_map)
 
 type Shape =
   | Circle Float
@@ -229,9 +229,9 @@ let read_outer o =
 
 main : Float -> String
 let main radius =
-  let c = Circle radius
-  let r = Rect 2.0 5.0
-  let mapped = opt_map (+ 1.5) (Some (area c + area r))
+  let c = if radius < 0.0 then Rect 2.0 5.0 else Circle radius
+  let r = if radius < 0.0 then Circle radius else Rect 2.0 5.0
+  let mapped = opt_map (+ 1.5) (if radius < 0.0 then None else Some (area c + area r))
   let opt_val =
     match mapped with
     | Some v -> v

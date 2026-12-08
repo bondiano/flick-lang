@@ -476,19 +476,21 @@ let show_shape s =
 
 main : Unit ->{Host.Console} Unit
 let main () =
-  let c1 = flip (flip (Red 1 2))
-  let shared_c = Red 10 20
+  let z = Ref.get (Ref.make 0)
+  let c0 = if z == 0 then Red (1 + z) 2 else Black 0 0
+  let c1 = flip (flip c0)
+  let shared_c = if z == 0 then Red (10 + z) 20 else Black 0 0
   let flipped_c = flip shared_c
   Platform.stdout_line (show_color c1 ++ ";" ++ show_color shared_c ++ ";" ++ show_color flipped_c)
 
-  let s1 = collapse (Single 5)
-  let s2 = collapse (Pair 7 99)
-  let shared_s = Pair 3 4
+  let s1 = collapse (if z == 0 then Single (5 + z) else Pair 0 0)
+  let s2 = collapse (if z == 0 then Pair (7 + z) 99 else Single 0)
+  let shared_s = if z == 0 then Pair (3 + z) 4 else Single 0
   let s3 = collapse shared_s
   Platform.stdout_line (show_shape s1 ++ ";" ++ show_shape s2 ++ ";" ++ show_shape shared_s ++ ";" ++ show_shape s3)
 
-  let b1 = rebox (ShowBox (42 : Int))
-  let shared_b = ShowBox (7 : Int)
+  let b1 = rebox (ShowBox (42 + z : Int))
+  let shared_b = ShowBox (7 + z : Int)
   let b2 = rebox shared_b
   Platform.stdout_line (show_box b1 ++ ";" ++ show_box shared_b ++ ";" ++ show_box b2)
 "#;
