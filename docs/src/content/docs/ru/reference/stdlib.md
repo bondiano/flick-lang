@@ -1,6 +1,6 @@
 ---
 title: "Стандартная библиотека"
-source_hash: b71b91f6415c3f28
+source_hash: 7252b02f92bcb4e8
 ---
 
 Стандартная библиотека написана на Flick и использует адаптер среды выполнения
@@ -48,7 +48,7 @@ source_hash: b71b91f6415c3f28
 | `Collections` | общие классы возможностей коллекций (`ToSeq`, `Sized`, `Indexed`, `Keyed`, `Member`) и обобщённые операции с минимальными ограничениями (`take`, `find`, `any`, `all`, `each_effect`, `fold_effect`, `to_list`, `count`, `lookup_or`, `lookup_all`, `filter_members`, `all_in`, `endpoints`, `nth_from_end`); см. [классы типов для коллекций](../collections/) |
 | `List` | `map` (принимает чистую функцию), `map_effect` (принимает эффектную функцию и обрабатывает элементы последовательно), `map_indexed`, `each_effect`, свёртки, `filter`, `find`, `sort` (стабильная сортировка по `Ord`), `sort_by`, `get`, `slice`, `range`, `zip`, … |
 | `Seq` | ленивые последовательности, каждая итерация начинается заново: бесконечные `from`, `iterate`, `repeat`, `cycle`, `unfold`; `range`, `map`, `filter`, `flat_map`, `take`, `take_while`, `drop`, `zip`, `enumerate`, `scan`, `chunks`, `windows`, `find`, `first`, `to_list`, `fold`, `each_effect`; `Monad` для `do`; `Stream.from_seq` превращает её в поток |
-| `Monoids` | `Sum` и `Product` чисел, `First` и `Last` от `Option`, `Min` и `Max` по `Ord`: `fold_map Sum xs` говорит, как складывать числа |
+| `Monoids` | `Sum` и `Product` чисел, `First` и `Last` от `Option`, `Min` и `Max` по `Ord`: `fold_map Sum xs` говорит, как складывать числа. Обычный модуль пакета `std`: проект объявляет `std` в `[dependencies]` и пишет `import Monoids` (см. [Зависимости Flick](../project/#зависимости-flick)) |
 | `Generic` | `Generic a rep` с `to_rep` и `from_rep`, который даёт типу `deriving Generic`, и его представление `Sum`, `Con`, `Field` (см. [автоматический вывод](../classes/#автоматический-вывод-экземпляров-классов)) |
 | `Validation` | `Validation e a` — `Result`, у которого `map2` объединяет ошибки обоих значений через их `Semigroup`: группа `and` в `do` сообщает обо всех ошибках; `valid`, `invalid`, `from_result`, `to_result` |
 | `Flick.Defect` | `defect`, останавливающая чистый код с сообщением, которое получает ближайший обработчик дефектов, как при `Int.unsafe_div` на ноль (см. [ядро](../kernel/#дефекты)) |

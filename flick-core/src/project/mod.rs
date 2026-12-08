@@ -25,6 +25,8 @@ mod target_preflight_tests;
 #[cfg(feature = "native-project")]
 pub mod workspace;
 
+#[cfg(feature = "native-project")]
+use std::env;
 use std::path::{Component, Path, PathBuf, is_separator};
 use std::sync::Arc;
 
@@ -109,6 +111,15 @@ pub trait Host {
     /// it; none reaches nothing.
     fn outside(&self) -> Option<Arc<dyn Outside>> {
         None
+    }
+    /// The directory that stands for a declared `std`, so that its modules
+    /// built into the run and those loaded as a package come from one
+    /// source: `FLICK_STD_PATH`, which a checkout's own builds set.
+    #[cfg(feature = "native-project")]
+    fn std_override(&self) -> Option<PathBuf> {
+        env::var_os("FLICK_STD_PATH")
+            .filter(|dir| !dir.is_empty())
+            .map(PathBuf::from)
     }
     /// What the backend of `project` reports of its ecosystem's packages;
     /// a host without backends reports none.

@@ -137,9 +137,12 @@ type Point = Point Float Float
     let project = library(&mut sources);
     let found = check(&host, &mut sources, Some(&project), &roots());
     let shown: Vec<String> = found.iter().map(|d| show(&sources, d)).collect();
-    // the clause's error alone: no plugin ran to write code that names `Pairs`
-    let unknown = shown
+    // the clause's error alone: no plugin ran to write code that names
+    // `Pairs`, a module of the declared package the module does not import
+    let unknown: Vec<&String> = shown
         .iter()
-        .filter(|s| s.contains("unknown module `Pairs`"));
-    assert_eq!(unknown.count(), 1, "{shown:#?}");
+        .filter(|s| s.contains("module `Pairs`"))
+        .collect();
+    assert_eq!(unknown.len(), 1, "{shown:#?}");
+    assert!(unknown[0].starts_with("FLICK-R022"), "{shown:#?}");
 }

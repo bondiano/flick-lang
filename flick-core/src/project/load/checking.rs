@@ -351,7 +351,12 @@ impl Loader<'_> {
         }
     }
 
-    fn apply(&mut self, i: usize, (output, key, digest, reason): Outcome, known: &mut Known) {
+    fn apply(&mut self, i: usize, (mut output, key, digest, reason): Outcome, known: &mut Known) {
+        // the package of a module is where the run found it, not its source
+        if let Root::Package(package) = &self.modules[i].root {
+            output.exported.package = Some(package.clone());
+            output.interface.package = Some(package.clone());
+        }
         known.digests[i] = digest;
         self.keep_private_view(i, &output);
         if let Some(cache) = &mut self.cache
@@ -366,6 +371,7 @@ impl Loader<'_> {
                 .entries
                 .insert(self.modules[i].path.clone(), (key, output.clone(), reads));
         }
+        self.packaged_qualifiers(i, &mut output.diagnostics);
         self.diagnostics.extend(output.diagnostics);
         if i < self.verified_contracts.len() {
             self.verified_contracts[i] = output.contracts;

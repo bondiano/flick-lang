@@ -324,3 +324,7 @@ include!("checking_tests_support.rs");
 #[cfg(all(feature = "ide", feature = "native-project"))]
 #[path = "checking_tests_histories.rs"]
 mod histories;
+
+#[cfg(all(feature = "ide", feature = "native-project"))]
+#[path = "checking_tests_std.rs"]
+mod std_prelude;

@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use crate::diagnostics::Edit;
 use crate::plugin::first_party;
 use crate::plugin::{blocks_under, head_token};
 use crate::source::{FileId, Span};
@@ -24,6 +25,11 @@ pub struct ModuleSyntax {
     /// `tests` at the head of its first top-level `suite` or `test` block:
     /// the blocks declare the module's `tests`, which it exports unnamed.
     pub tests: Option<Item>,
+    /// The imports the module does not write: `Std.Prelude` with
+    /// `exposing (..)` in a project that declares `std`. Its names stand
+    /// below those of the written imports, and no rule of written imports,
+    /// unused or clashing, applies to it.
+    pub implicit: Vec<Import>,
 }
 
 #[derive(Debug, Clone)]
@@ -458,6 +464,7 @@ pub fn module_syntax(tree: &Node, text: &str, file: FileId) -> ModuleSyntax {
         applications,
         bodiless,
         tests: test_blocks(tree, text, file),
+        implicit: Vec::new(),
     }
 }
 

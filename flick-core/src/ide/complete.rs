@@ -138,6 +138,21 @@ const IMPORTED: u8 = 2;
 const PRELUDE_NAMES: u8 = 3;
 
 impl Ide<'_> {
+    /// What the imports `m` does not write bring, `Std.Prelude`'s: the
+    /// modules it exposes as qualifiers and its names.
+    fn implicit_completions<'a>(&'a self, m: &Analyzed) -> Vec<(Completion, Option<&'a Type>)> {
+        let mut out = Vec::new();
+        for interface in
+            (m.implicit.iter()).filter_map(|module| self.completion_interface(module, m))
+        {
+            for path in &interface.qualifiers {
+                out.push((item(path, CompletionKind::Module, None), None));
+            }
+            out.extend(visible(interface).map(|e| (completion(e), e.scheme.as_ref())));
+        }
+        out
+    }
+
     fn completion_interface(&self, module: &str, from: &Analyzed) -> Option<&Interface> {
         let interface = self.interface(module)?;
         if interface.private
@@ -260,6 +275,9 @@ impl Ide<'_> {
             for e in exposed(import, interface, text) {
                 add(IMPORTED, completion(e), e.scheme.as_ref());
             }
+        }
+        for (c, ty) in self.implicit_completions(m) {
+            add(IMPORTED, c, ty);
         }
         if let Some(prelude) = self.interface(lang::prelude()) {
             for e in visible(prelude) {

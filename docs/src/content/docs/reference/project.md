@@ -280,6 +280,40 @@ std = { git = "https://github.com/bondiano/flick-lang", tag = "std-v0.1.0", subd
 text = { url = "https://example.com/text-1.0.0.tgz", sha256 = "<64 hexadecimal digits>" }
 ```
 
+An official package (one of the table below) may name only its release:
+`std = "0.3.0"`, or `std = { version = "0.3.0" }`, is the git source of the
+official repository at the tag `std-v0.3.0` with `subdir = "packages/std"`;
+every official package of a release shares that tag. The version is three
+numbers, and `version` goes with no other source key. Another name with a
+version alone is `FLICK-P032`.
+
+```toml
+[dependencies]
+std = "0.3.0"
+http = { version = "0.3.0" }
+```
+
+Every module of a project that declares `std`, from any source, imports
+`Std.Prelude` without writing it. That module exposes the modules `List`,
+`String`, `Option`, `Result`, `Int`, `Float` and `Seq` as qualifiers; its
+names stand below those of the module's own imports, and an `import` of one
+of them is no clash. `prelude = false`, allowed only on `std` and beside any
+of its sources, turns the import off:
+
+```toml
+[dependencies]
+std = { version = "0.3.0", prelude = false }
+```
+
+A module of `std` that its `src/modules.txt` does not list, such as
+`Monoids`, is an ordinary module of the package: a project that declares
+`std` imports it (`import Monoids`). Naming it without the import is
+`FLICK-R022`, and naming it without `std` in `[dependencies]` is
+`FLICK-R021`; the safe fix of each adds the import or the dependency. A
+module of the project named like a module of a package it declares is
+`FLICK-R002`: module paths are unique in a project and its packages.
+`FLICK_STD_PATH` stands for a declared `std` too, whatever its source.
+
 A project sees these implicit source packages without naming them. Their
 Flick module names stay the same: `Stream`, `HttpApi` and `Rpc` need no new
 import spelling.

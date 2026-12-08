@@ -263,11 +263,13 @@ fn module_level_conflict(ide: &Ide<'_>, m: &Analyzed, entity: &Entity, open_only
             open_conflict = true;
         }
     }
-    if let Some(prelude) = ide.interface(lang::prelude())
-        && prelude
-            .find(entity.namespace, &entity.name)
+    // the names below the written imports: those of the imports the module
+    // does not write, then the language prelude's
+    let below = (m.implicit.iter().map(String::as_str)).chain([lang::prelude()]);
+    if below.filter_map(|module| ide.interface(module)).any(|i| {
+        i.find(entity.namespace, &entity.name)
             .is_some_and(|e| e.entity != *entity)
-    {
+    }) {
         open_conflict = true;
     }
     if open_conflict && (open_only || has_unqualified_use_of_other(ide, m, entity)) {

@@ -100,7 +100,7 @@ impl Checking<'_> {
             {
                 let mut output = output.clone();
                 // re-exported names are declared where their module now says
-                for import in &loaded.syntax.imports {
+                for import in loaded.syntax.imports.iter().chain(&loaded.syntax.implicit) {
                     if let Some(interface) = known(&import.module) {
                         redeclare(&mut output.interface, interface);
                         redeclare(&mut output.exported, interface);
@@ -112,6 +112,7 @@ impl Checking<'_> {
             _ => {
                 let imports = (loaded.syntax.imports.iter())
                     .chain(&loaded.syntax.inline_imports)
+                    .chain(&loaded.syntax.implicit)
                     .map(|i| i.module.as_str());
                 let changed = entry.filter(|_| cache.explain).map_or_else(Vec::new, |(cached, _, _)| {
                     if *cached == key {

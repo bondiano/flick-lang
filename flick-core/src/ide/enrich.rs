@@ -6,9 +6,9 @@ use std::collections::{HashMap, HashSet};
 use super::Ide;
 use super::complete::{Completion, CompletionKind, completion};
 use super::expect::Expected;
-use crate::diagnostics::Edit;
 use crate::iface::{Entity, Namespace};
-use crate::source::{FileId, Span};
+use crate::resolve::import_edit;
+use crate::source::FileId;
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
 use crate::types::builtins;
@@ -150,26 +150,6 @@ impl Ide<'_> {
             }
         }
         out
-    }
-}
-
-/// `import module` after the last import, or after the module header.
-pub(super) fn import_edit(root: &Node, file: FileId, module: &str) -> Edit {
-    let last = root
-        .nodes()
-        .filter(|n| n.kind == K::ImportDecl)
-        .last()
-        .map(|n| (n.range().1, format!("\nimport {module}")));
-    let (at, replacement) = last.unwrap_or_else(|| {
-        let header = root
-            .nodes()
-            .find(|n| n.kind == K::ModuleHeader)
-            .map_or(0, |h| h.range().1);
-        (header, format!("\n\nimport {module}"))
-    });
-    Edit {
-        span: Span::new(file, at, at),
-        replacement,
     }
 }
 

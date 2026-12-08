@@ -2,10 +2,11 @@
 
 use std::collections::HashSet;
 
-use super::super::{Ide, enrich::import_edit, tree};
+use super::super::{Ide, tree};
 use super::{Action, edit};
 use crate::diagnostics::codes;
 use crate::iface::{Decl, Namespace};
+use crate::resolve::import_edit;
 use crate::resolve::{ItemKind, module_syntax};
 use crate::source::FileId;
 use crate::syntax::kind::SyntaxKind as K;

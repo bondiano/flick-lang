@@ -38,6 +38,9 @@ pub struct Analyzed {
     pub editing: Vec<EditorBlock>,
     /// The module with its plugin blocks expanded, when it has any.
     pub expansion: Option<Arc<Expansion>>,
+    /// The modules it imports with `exposing (..)` without writing the
+    /// imports: `Std.Prelude` in a project that declares `std`.
+    pub implicit: Vec<String>,
 }
 
 impl Analyzed {
@@ -61,6 +64,9 @@ impl Analyzed {
             interface,
             editing: loaded.editing.clone(),
             expansion: loaded.expansion.clone(),
+            implicit: (loaded.syntax.implicit.iter())
+                .map(|i| i.module.clone())
+                .collect(),
         }
     }
 }

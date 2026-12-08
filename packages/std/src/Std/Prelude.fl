@@ -1,0 +1,22 @@
+/// The prelude of `std`. Every module of a project that declares `std`
+/// imports it, unless the dependency says `prelude = false`. It brings the
+/// modules a program names most by their qualifiers, as `List.map` or
+/// `String.length`, without an `import` of each; every other module of
+/// `std` needs its `import`.
+module Std.Prelude exposing (
+  module List,
+  module String,
+  module Option,
+  module Result,
+  module Int,
+  module Float,
+  module Seq,
+)
+
+import List
+import String
+import Option
+import Result
+import Int
+import Float
+import Seq

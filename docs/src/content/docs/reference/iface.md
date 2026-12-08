@@ -51,6 +51,7 @@ later arguments do not enter that lexical environment.
 | `iface-version` | schema version; must equal the compiler's |
 | `compiler` | version of the compiler that wrote the file; must equal the reader's |
 | `module` | full name of the described module |
+| `package` | the source package the module belongs to, as the run that wrote the file found it, such as `std` for `Monoids`; omitted for a module of the project and for a built-in one |
 | `modules` | exported static module members, each with its own interface; omitted when empty |
 | `parameterized` | checked higher-order signature of a static parameterized module; arrows retain scoped binder identities, parameter signatures, result signatures and atomic group sizes; omitted for structures |
 | `signature_explicit` | `true` when the parameterized module result comes from an explicit declaration or ascription; public aliases cannot inherit a private inferred result |

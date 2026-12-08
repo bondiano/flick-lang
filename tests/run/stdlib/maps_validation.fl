@@ -1,9 +1,9 @@
-// The wrappers of `Monoids` choose how `fold_map` combines; maps and sets
-// are built from a `for`; a `Validation` in an `and` group collects every
-// error where a `Result` would stop at the first.
+// Maps and sets are built from a `for`; a `Validation` in an `and` group
+// collects every error where a `Result` would stop at the first. The
+// wrappers of `Monoids`, a module of the `std` package that a single file
+// does not declare, run in `flick/tests/cli/std_resolver.rs`.
 module App.Main exposing (main)
 
-import Monoids exposing (Sum, Product, First, Last, Min, Max)
 import Validation exposing (Validation)
 
 type alias Form = { name : String; age : Float }
@@ -23,12 +23,6 @@ let form name age = do {
 main : Unit ->{Host.Console; AppError} Unit
 let main () =
   let xs = [3, 1, 4, 1, 5]
-  Platform.stdout_line (show (fold_map Sum xs))
-  Platform.stdout_line (show (fold_map Product xs))
-  Platform.stdout_line (show (fold_map (fun x -> First (Some x)) xs))
-  Platform.stdout_line (show (fold_map (fun x -> Last (Some x)) xs))
-  Platform.stdout_line (show (combine (Min 3) (Min 1)) ++ " " ++ show (combine (Max 3) (Max 1)))
-  Platform.stdout_line (show (fold_map Sum (Some 7)))
   let squares = HashMap.from_seq EqHash.canonical (for { x <- xs } yield (x, x * x))
   Platform.stdout_line (show (HashMap.size squares))
   let total = Seq.fold (fun acc (_, v) -> acc + v) 0 (HashMap.to_seq squares)
