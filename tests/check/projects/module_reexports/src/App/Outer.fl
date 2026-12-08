@@ -1,0 +1,5 @@
+// Re-exports a module it reaches only through App.Kit; that use of the
+// import of App.Kit is no FLICK-R012 either.
+module App.Outer exposing (module App.Clock)
+
+import App.Kit

@@ -86,6 +86,23 @@ fn private_visibility_round_trips_and_changes_fingerprint() {
 }
 
 #[test]
+fn exposed_modules_round_trip_and_change_fingerprint() {
+    let plain = interface_of("module App.Shapes exposing (answer)\nlet answer = 42\n");
+    let exposing = interface_of(
+        "module App.Shapes exposing (answer, module List)\nimport List\nlet answer = 42\n",
+    );
+    assert_eq!(exposing.qualifiers, ["List"]);
+    let json = write(&exposing).expect("publishable interface");
+    let encoded: serde_json::Value = serde_json::from_str(&json).expect("valid JSON");
+    assert_eq!(encoded["qualifiers"], serde_json::json!(["List"]));
+    assert_eq!(read(json.as_bytes(), "App.Shapes"), Ok(exposing.clone()));
+    assert_ne!(
+        fingerprint(&plain).expect("publishable interface"),
+        fingerprint(&exposing).expect("publishable interface")
+    );
+}
+
+#[test]
 fn schema_is_pinned_and_round_trips() {
     let interface = interface_of(
         "module App.Shapes exposing (Shape(..), Id, Size, Mode(..), Show(..), Collection(..), area, now, Pair, Clock, NotFound(..), Box, wrap, later)\n\

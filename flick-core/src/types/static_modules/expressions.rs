@@ -109,6 +109,7 @@ impl Checker<'_> {
                     span,
                 }]
             }),
+            modules: Vec::new(),
             parameters: groups
                 .iter()
                 .flat_map(|g| g.nodes())

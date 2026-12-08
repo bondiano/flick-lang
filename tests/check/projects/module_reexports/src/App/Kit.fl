@@ -1,0 +1,9 @@
+// Exposes a value of its own and two imported modules as qualifiers. The
+// re-exports use the imports, so neither is a FLICK-R012.
+module App.Kit exposing (helper, module App.Clock, module Gauge, module Gauge)
+
+import App.Clock
+import Gauge
+
+helper : Int -> Int
+let helper n = n * 2
