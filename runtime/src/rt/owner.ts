@@ -179,11 +179,10 @@ function* closeSteps(owner: Owner, exit: Exit, wrap: boolean): Run {
   }
   if (owner._w) for (const next of owner._w) yield awaitFiber(next);
   owner.phase("C3");
-  if (owner._k) cause = yield* runClosingHooks(owner._k, ran, cause);
   for (;;) {
+    if (owner._k) cause = yield* runClosingHooks(owner._k, ran, cause);
     if (owner._p?.size) yield new Suspend((resolve, reject) => { settle(owner).then(resolve, reject); });
     if (!owner._k || [...owner._k].every((h) => ran.has(h))) break;
-    cause = yield* runClosingHooks(owner._k, ran, cause);
   }
   owner.phase("C4");
   owner.finalizing = true;
@@ -302,7 +301,7 @@ export const addTo = (owner: Owner | undefined, run: (exit: Exit) => unknown, si
     return runFinalizer(finalizer, owner, owner.exit ?? OK_UNIT);
   }
   if (traced) traceEvent({ e: "fin", o: owner.trace, i: place });
-  owner.finalizers.push(finalizer);
+  (owner._f ??= []).push(finalizer);
   return undefined;
 };
 

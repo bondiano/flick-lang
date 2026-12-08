@@ -11,12 +11,10 @@ const sameValue = (a: unknown, b: unknown): boolean => {
   if (a === b || (a !== a && b !== b)) return true;
   if (typeof a !== "object" || a === null || typeof b !== "object" || b === null) return false;
   if (causeHooks.equals !== undefined) return causeHooks.equals(a, b);
-  const aa = Array.isArray(a);
-  if (aa || Array.isArray(b)) {
-    return aa && Array.isArray(b) && a.length === b.length && a.every((v, i) => sameValue(v, b[i]));
-  }
-  const ka = Object.keys(a);
-  return ka.length === Object.keys(b).length && ka.every((k) => Object.hasOwn(b, k) && sameValue(Reflect.get(a, k), Reflect.get(b, k)));
+  if (Array.isArray(a)) return Array.isArray(b) && a.length === b.length && a.every((v, i) => sameValue(v, b[i]));
+  if (Array.isArray(b)) return false;
+  const k = Object.keys(a);
+  return k.length === Object.keys(b).length && k.every((p) => Object.hasOwn(b, p) && sameValue(Reflect.get(a, p), Reflect.get(b, p)));
 };
 
 export interface Fail {
@@ -296,7 +294,7 @@ export const vars = (): Array<[string, string]> =>
 export const takeEnv = (name: string): string | undefined => {
   const p = host();
   const value = p?.env[name];
-  if (value !== undefined) Reflect.deleteProperty(p?.env ?? {}, name);
+  if (p !== undefined && value !== undefined) Reflect.deleteProperty(p.env, name);
   return value;
 };
 
@@ -351,7 +349,7 @@ const tracePath = /*#__PURE__*/ takeEnv("FLICK_TRACE") || "";
 /** Whether events are written. */
 export const tracing: boolean = tracePath !== "";
 
-let traceFile: number | undefined = tracing ? nodeFs().openSync(tracePath, "w") : undefined;
+const traceFile: number | undefined = tracing ? nodeFs().openSync(tracePath, "w") : undefined;
 let traceIds = 0;
 
 /** A fresh id of an owner, a child, a layer or a foreign call. */
@@ -359,9 +357,7 @@ export const traceId = (): number => ++traceIds;
 
 /** Writes one event. */
 export const traceEvent = (event: Readonly<Record<string, string | number>>): void => {
-  if (!tracing) return;
-  const fs = nodeFs();
-  fs.writeSync((traceFile ??= fs.openSync(tracePath, "w")), `${JSON.stringify(event)}\n`);
+  if (traceFile !== undefined) nodeFs().writeSync(traceFile, `${JSON.stringify(event)}\n`);
 };
 
 const tracedLayers = /*#__PURE__*/ new WeakMap<object, number>();

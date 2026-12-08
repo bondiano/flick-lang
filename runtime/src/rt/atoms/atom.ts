@@ -65,7 +65,7 @@ export function* atomMutation(keys: ReadonlyArray<string>, f: (payload: unknown)
 }
 
 /** The labelled states by their labels, which a module replacement reads and seeds. */
-const states = new Map<string, WeakRef<Atom>>();
+const states = /*#__PURE__*/ new Map<string, WeakRef<Atom>>();
 
 /** The values `registry` holds of the labelled states. */
 export const statesOf = (registry: Registry): Map<string, unknown> => {
@@ -94,7 +94,7 @@ export const label = <A extends object>(name: string, value: A): A => {
   if (isAtom(value)) {
     const labelled = patched(value, { label: name });
     // a state, which a module replacement in development carries over
-    if (labelled.write !== undefined) states.set(name, new WeakRef(labelled));
+    if (process.env["NODE_ENV"] !== "production" && labelled.write !== undefined) states.set(name, new WeakRef(labelled));
     // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- an atom labelled is an atom
     return labelled as unknown as A;
   }
