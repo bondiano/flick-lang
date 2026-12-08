@@ -25,8 +25,22 @@ const toFlick = (error: unknown): Data => ({ _tag: ERROR, _0: String(error) });
 const message = (frame: string | Uint8Array): Data =>
   typeof frame === "string" ? { _tag: TEXT, _0: frame } : { _tag: BINARY, _0: Array.from(frame) };
 
-/** Whether a pull failed because the peer closed the connection, not because it broke. */
-const closed = (error: SocketError): boolean => error.reason._tag.endsWith("SocketCloseError");
+/**
+ * Whether a close of `code` ends the connection normally, so that `receive`
+ * answers `None`: 1000 and 1001 are a close, 1005 and 1006 a connection that
+ * went without one, and 3000-4999 are the application's own. The Go runtime's
+ * `orderlyClose` has the same table, so a protocol error or a message over the
+ * limit fails the same way on both.
+ */
+const orderlyClose = (code: number): boolean =>
+  code === 1000 || code === 1001 || code === 1005 || code === 1006 || (code >= 3000 && code <= 4999);
+
+/** Whether a pull failed because the connection ended normally, not because it broke. */
+const closed = (error: SocketError): boolean => {
+  const reason = error.reason;
+  if (reason._tag !== "SocketCloseError") return false;
+  return orderlyClose(reason.code);
+};
 
 /** Whether a comma-separated header lists `token`, ignoring case. */
 const hasToken = (header: string, token: string): boolean =>
@@ -84,12 +98,20 @@ export class WebSocket {
 
   /** Sends `text` as a text message. */
   sendText(text: string): Effect.Effect<void, Data> {
-    return Effect.mapError(this.#writer.write(text), toFlick);
+    return this.#send(text);
   }
 
-  /** Sends `bytes` as a binary message. */
+  /** Sends `bytes` as a binary message; each element is a byte, 0 to 255. */
   sendBytes(bytes: ReadonlyArray<number>): Effect.Effect<void, Data> {
-    return Effect.mapError(this.#writer.write(Uint8Array.from(bytes)), toFlick);
+    return this.#send(Uint8Array.from(bytes));
+  }
+
+  /** Writes a message, failing once the close frame went out. */
+  #send(data: string | Uint8Array): Effect.Effect<void, Data> {
+    return Effect.suspend(() => {
+      if (this.#closed) return Effect.fail(toFlick(new Error("the connection is closed")));
+      return Effect.mapError(this.#writer.write(data), toFlick);
+    });
   }
 
   /** Closes the connection with the code 1000. */
@@ -120,7 +142,9 @@ export const flickWebsocket = (onSocket: OnSocket) =>
     const socket: Socket = upgraded.success;
     const reader = yield* Effect.result(socket.reader);
     if (reader._tag === "Failure") return REFUSED;
-    const writer = yield* socket.writer;
+    const written = yield* Effect.result(socket.writer);
+    if (written._tag === "Failure") return REFUSED;
+    const writer = written.success;
     const ws = new WebSocket(reader.success, writer);
     // A handler's failure is its connection's: `Exit` keeps it from the server.
     const served = yield* Effect.forkScoped(Effect.ensuring(Effect.exit(onSocket(ws)), ws.close()));
