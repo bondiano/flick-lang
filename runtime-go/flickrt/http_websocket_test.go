@@ -457,6 +457,70 @@ func TestWebSocketClientRejectsAMaskedFrame(t *testing.T) {
 	}
 }
 
+// The length uses the fewest bytes, and its top bit is reserved.
+func TestWebSocketServerRejectsABadLength(t *testing.T) {
+	cases := []struct {
+		name string
+		head []byte
+	}{
+		{"a 16-bit length below 126", []byte{0x81, 0x80 | 126, 0, 5}},
+		{"a 64-bit length below 65536", []byte{0x81, 0x80 | 127, 0, 0, 0, 0, 0, 0, 0, 1}},
+		{"a 64-bit length with the top bit", []byte{0x81, 0x80 | 127, 0x80, 0, 0, 0, 0, 0, 0, 1}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			address, stop := serveSockets(t, socketHandler(echoSocket))
+			defer stop()
+			client := wsTestClient(t, address)
+			defer client.conn.Close()
+			if _, err := client.conn.Write(c.head); err != nil {
+				t.Fatalf("write: %v", err)
+			}
+			expectClientClose(t, client, 1002)
+		})
+	}
+}
+
+// A client checks the server's handshake, and takes no extension or
+// subprotocol it did not ask for.
+func TestWebSocketClientChecksTheHandshake(t *testing.T) {
+	cases := []struct {
+		name    string
+		headers string
+		ok      bool
+	}{
+		{"a missing Upgrade", "Connection: Upgrade\r\n", false},
+		{"an unsolicited extension", "Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Extensions: permessage-deflate\r\n", false},
+		{"an unsolicited subprotocol", "Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Protocol: chat\r\n", false},
+		{"a WebSocket", "Upgrade: websocket\r\nConnection: Upgrade\r\n", true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			local, remote := net.Pipe()
+			defer local.Close()
+			defer remote.Close()
+			go func() {
+				request, err := http.ReadRequest(bufio.NewReader(remote))
+				if err != nil {
+					return
+				}
+				accept := wsAccept(request.Header.Get("Sec-WebSocket-Key"))
+				io.WriteString(remote, "HTTP/1.1 101 Switching Protocols\r\n"+c.headers+"Sec-WebSocket-Accept: "+accept+"\r\n\r\n")
+			}()
+			socket, err := wsHandshake(local, &webURL{host: "example.com", path: "/"})
+			if c.ok && err != nil {
+				t.Fatalf("refused a WebSocket: %v", err)
+			}
+			if !c.ok && err == nil {
+				t.Fatal("accepted a handshake it did not ask for")
+			}
+			if socket != nil {
+				socket.conn.Close()
+			}
+		})
+	}
+}
+
 // askServer sends `request` to the server and gives its response.
 func askServer(t *testing.T, address, request string) *http.Response {
 	t.Helper()

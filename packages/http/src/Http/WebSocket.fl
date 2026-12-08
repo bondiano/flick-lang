@@ -6,7 +6,9 @@
 /// message is 16 MiB plus a frame's headroom; a larger one fails the
 /// connection with the close code `1009`. The handler's failure ends its
 /// connection with its close code, and leaves the server and the other
-/// connections as they were.
+/// connections as they were. The platform does not check `Origin`: an
+/// application that authenticates browser clients with cookies must check
+/// it itself, since a `ServerRequest` has its headers.
 module Http.WebSocket exposing (..)
 
 /// A connection to a client.

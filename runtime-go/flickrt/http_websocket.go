@@ -137,6 +137,17 @@ func WebSocketResponse(fb *Fiber, handler Value) Value {
 	if decoded, err := base64.StdEncoding.DecodeString(key); err != nil || len(decoded) != 16 {
 		return bodyResponse(noOptions, 400, nil, *textBody(wsNotSocket.Error(), "text/plain"))
 	}
+	// The body of the request before the upgrade is not a WebSocket frame:
+	// read it, so none of it is left for wsConn.r.
+	if request.Body != nil {
+		n, err := io.Copy(io.Discard, io.LimitReader(request.Body, wsMaxMessage+1))
+		if err != nil {
+			return bodyResponse(noOptions, 400, nil, *textBody(wsNotSocket.Error(), "text/plain"))
+		}
+		if n > wsMaxMessage {
+			return bodyResponse(noOptions, 413, nil, *textBody("the request body is too big", "text/plain"))
+		}
+	}
 	resp := newResponse(101, "", false, nil, nil, nil, true)
 	resp.upgrade = func(conn net.Conn, rw *bufio.ReadWriter, stopping <-chan struct{}) {
 		handshake := "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: " + wsAccept(key) + "\r\n\r\n"
