@@ -145,8 +145,15 @@ pub(super) fn scaffold(request: &TemplateRequest) -> Result<Plan, Vec<command::D
     } else {
         format!("\n[scripts]\n{SCRIPTS}")
     };
+    // `std` of the compiler's release, and the official packages the modules import
+    let cli = if template == "cli" {
+        format!("cli = \"{compiler}\"\n")
+    } else {
+        String::new()
+    };
+    let dependencies = format!("[dependencies]\nstd = \"{compiler}\"\n{cli}");
     let config = format!(
-        "schema-version = 1\n\n{package_header}[project]\n{project}source-dir = \"src\"\ntest-dir = \"test\"\n\n[build]\nout-dir = \"dist\"\nprofile = \"debug\"\ntarget = \"go\"\n\n[tools]\n\"flick/go\" = [\"go\"]\n{scripts}{LINT}"
+        "schema-version = 1\n\n{package_header}[project]\n{project}source-dir = \"src\"\ntest-dir = \"test\"\n\n{dependencies}\n[build]\nout-dir = \"dist\"\nprofile = \"debug\"\ntarget = \"go\"\n\n[tools]\n\"flick/go\" = [\"go\"]\n{scripts}{LINT}"
     );
     let mut files = vec![
         ("flick.toml", config),

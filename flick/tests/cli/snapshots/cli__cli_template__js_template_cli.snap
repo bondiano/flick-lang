@@ -78,6 +78,10 @@ entry = "App.Main"
 source-dir = "src"
 test-dir = "test"
 
+[dependencies]
+std = "0.3.0"
+cli = "0.3.0"
+
 [build]
 out-dir = "dist"
 profile = "debug"

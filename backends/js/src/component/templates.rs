@@ -1,5 +1,7 @@
 //! Project templates contributed by the official JavaScript backend (`flick/js`).
 
+use std::fmt::Write as _;
+
 use flick_backend::command::{self, File, Plan, TemplateDescriptor, TemplateRequest};
 
 const RUNTIME: &str = "0.3.0";
@@ -171,6 +173,22 @@ fn package_json(name: &str, compiler: &str, template: &str) -> String {
     format!("{package:#}\n")
 }
 
+/// `[dependencies]` of a template's manifest: `std` of the compiler's
+/// release, and the official packages its modules import.
+fn dependencies(template: &str, compiler: &str) -> String {
+    let packages: &[&str] = match template {
+        "cli" => &["std", "cli"],
+        "fullstack" => &["std", "ui", "http", "rpc"],
+        _ => &["std"],
+    };
+    let mut table = String::from("[dependencies]\n");
+    for package in packages {
+        let _ = writeln!(table, "{package} = \"{compiler}\"");
+    }
+    table.push('\n');
+    table
+}
+
 pub(super) fn scaffold(request: &TemplateRequest) -> Result<Plan, Vec<command::Diagnostic>> {
     let template = request.template.as_str();
     if !matches!(template, "app" | "cli" | "fullstack" | "lib" | "plugin") {
@@ -199,8 +217,9 @@ pub(super) fn scaffold(request: &TemplateRequest) -> Result<Plan, Vec<command::D
     } else {
         format!("\n[scripts]\n{SCRIPTS}")
     };
+    let dependencies = dependencies(template, compiler);
     let mut config = format!(
-        "schema-version = 1\n\n{package_header}[project]\n{project}source-dir = \"src\"\ntest-dir = \"test\"\n\n[build]\nout-dir = \"dist\"\nprofile = \"debug\"\ntarget = \"js\"\n"
+        "schema-version = 1\n\n{package_header}[project]\n{project}source-dir = \"src\"\ntest-dir = \"test\"\n\n{dependencies}[build]\nout-dir = \"dist\"\nprofile = \"debug\"\ntarget = \"js\"\n"
     );
     if matches!(template, "cli" | "fullstack") {
         config.push_str("\n[target.js]\nruntime = \"effect\"\n");
