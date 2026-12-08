@@ -153,6 +153,7 @@ impl Loader<'_> {
             when: None,
             span: at,
             exposing: Some(vec![all]),
+            modules: Vec::new(),
             parameters: Vec::new(),
         };
         let syntax = ModuleSyntax {

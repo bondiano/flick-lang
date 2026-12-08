@@ -1,0 +1,61 @@
+// The language alone: literals, constructors, operators, pattern matching,
+// `do`, ranges, `task` and `await`, and `scope` with `defer`. The project
+// declares no package, so it shows values with `echo`, which writes to stderr;
+// `show` makes each line the same on every target.
+module App.Main exposing (main)
+
+type Shape = Circle Float | Square Float
+
+area : Shape -> Float
+let area shape =
+  match shape with
+  | Circle r -> 3.0 * r * r
+  | Square side -> side * side
+
+total : List Int -> Int
+let rec total xs =
+  match xs with
+  | [] -> 0
+  | [x, ...rest] -> x + total rest
+
+halve : Int -> Option Int
+let halve n = if n % 2 == 0 then Some (n / 2) else None
+
+quarter : Int -> Option Int
+let quarter n = do {
+  half <- halve n
+  halve half
+}
+
+positive : Int -> Result String Int
+let positive n = if n > 0 then Ok n else Err "not positive"
+
+product : Int -> Int -> Result String Int
+let product a b = do {
+  x <- positive a
+  y <- positive b
+  pure (x * y)
+}
+
+released : Unit ->{} Int
+let released () = scope {
+  defer {
+    let _ = echo "released"
+    ()
+  }
+  let _ = echo "inside"
+  41 + 1
+}
+
+main : Unit ->{} Unit
+let main () =
+  let name = "flick"
+  let _ = echo (show (area (Square 3.0) == 9.0, area (Circle 1.0) > 2.9))
+  let _ = echo (show (total [1..4], total [1..<4]))
+  let _ = echo (show (quarter 12, quarter 6))
+  let _ = echo (show (product 6 7, product 6 0))
+  let work = task { 2 * 21 }
+  let _ = echo (show (await work))
+  let _ = echo (show (released ()))
+  let _ = echo (show (name ++ "!", 7 < 9 && not (2 == 3)))
+  ()

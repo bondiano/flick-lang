@@ -48,6 +48,7 @@ pub mod pack_command;
 pub mod package_cache;
 pub mod package_js;
 pub mod package_ts;
+pub mod prelude_boundary;
 pub mod project_check;
 pub mod prove_bundles;
 pub mod prove_command;

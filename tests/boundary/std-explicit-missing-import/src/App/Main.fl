@@ -1,0 +1,9 @@
+// `Duration` is a module of `std` outside its prelude: naming it needs
+// `import Duration` even though the project declares `std`.
+module App.Main exposing (main)
+
+import Host
+import Platform
+
+main : Unit ->{Host.Console} Unit
+let main () = Platform.stdout_line (show (Duration.seconds 1.5))

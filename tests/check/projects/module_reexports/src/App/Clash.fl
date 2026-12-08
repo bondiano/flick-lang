@@ -1,0 +1,13 @@
+// `Gauge` comes from App.Kit, so an import of another module under that
+// qualifier is ambiguous.
+module App.Clash exposing (value, tick)
+
+import App.Kit
+import App.Clock as Gauge
+//     ^^^^^^^^^ FLICK-R010 qualifier `Gauge` is ambiguous: it names both `App.Clock` and `Gauge`, which `App.Kit` exposes
+
+value : Int
+let value = App.Kit.helper 1
+
+tick : Gauge.Tick
+let tick = Gauge.ticks 1.0

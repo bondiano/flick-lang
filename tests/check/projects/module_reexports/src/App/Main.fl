@@ -1,0 +1,32 @@
+// Imports only re-exporters: `App.Clock`, through App.Outer, which has it
+// from App.Kit, and `Gauge`, through App.Kit, are the modules themselves, the
+// service, its operations, `Impl`, constructors and types included. Both
+// imports give `App.Clock`: one module, no conflict and no FLICK-R012.
+module App.Main exposing (..)
+
+import App.Outer
+import App.Kit
+
+impl : App.Clock.Clock.Impl
+let impl = { now = fun () -> 3.0 }
+
+layer : Layer none none {App.Clock.Clock}
+let layer = Layer.succeed App.Clock.Clock impl
+
+tick : Unit ->{App.Clock.Clock} App.Clock.Tick
+let tick () = App.Clock.Tick (App.Clock.Clock.now ())
+
+seconds : App.Clock.Tick -> App.Clock.Seconds
+let seconds t =
+  match t with
+  | App.Clock.Tick n -> n
+
+run : Unit ->{} Float
+let run () = provide layer { seconds (tick ()) + seconds (App.Clock.ticks 1.0) }
+
+gauge : Int
+let gauge = Gauge.read (App.Kit.helper 1)
+
+missing : Int
+let missing = Gauge.lost 1
+//            ^^^^^^^^^^ FLICK-R004 `Gauge` does not export `lost`

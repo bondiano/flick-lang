@@ -6,3 +6,5 @@ result = functor (first) (second)
 //       ^ variable
 private module Hidden = Prelude
 // <- keyword
+module Std.Prelude exposing (identity, module List)
+//                                     ^ keyword

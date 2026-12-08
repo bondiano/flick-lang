@@ -146,6 +146,7 @@ without `exposing` exports nothing.
 | `Ctor` | one constructor, when no type has that name |
 | `Type(..)` | the type and its constructors; the methods of a class; the members of a `kind` |
 | `..` | every definition of the module; constructors of opaque types stay private |
+| `module M` | the imported module `M`, which importers reach as `M` (see [Re-exporting modules](#re-exporting-modules)) |
 
 A definition may spell a keyword: `let none`, `foreign with`. The list names
 it as any other value, `exposing (none)`, and other modules reach it
@@ -173,6 +174,44 @@ import App.Domain exposing (User)
 #
 # load_user : User -> User
 # let load_user user = user
+```
+
+### Re-exporting modules
+
+`module M` in a header's `exposing` list re-exports an imported module.
+Every module that imports the re-exporter, with or without `exposing`, writes
+`M.name` as if it imported `M` itself: values, types in signatures,
+constructors in patterns, and services with `M.S.op` are the entities of
+`M`, not copies.
+
+```flick
+module App.Kit exposing (helper, module App.Domain, module List)
+
+import App.Domain
+import List
+#
+# helper : Int -> Int
+# let helper n = n
+```
+
+- `M` is a module path imported without `as`. A module that an import
+  exposes as `module M` counts as imported, so a re-exporter's importer can
+  pass `M` on.
+- `module M` for a module that is not imported, that is imported only under
+  an alias, or for an alias instead of a path is `FLICK-R011`.
+- An importer that gives the qualifier `M` to another module, such as
+  `import App.Other as M`, gets `FLICK-R010`. Reaching the same module
+  through its own import or several re-exporters is not ambiguous.
+- An import used only to re-export its module is used. An import of a
+  re-exporter is used when the importer uses one of the modules it exposes.
+- `exposing (..)` exports the module's own definitions, never its imported
+  modules.
+- The module's [`.iface`](../iface/) lists the re-exported modules under
+  `qualifiers`. Adding one is a minor change of its API; removing one is a
+  major change.
+
+```flick fail R011
+module App.Kit exposing (module App.Domain)
 ```
 
 ## Top-level definitions

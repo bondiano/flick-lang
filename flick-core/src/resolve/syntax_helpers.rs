@@ -127,6 +127,15 @@ fn plugins(exposing: &Node, text: &str, file: FileId) -> Vec<Item> {
         .collect()
 }
 
+/// The paths of the items `module M` of `exposing`, each with its span.
+fn modules(exposing: &Node, text: &str, file: FileId) -> Vec<(String, Span)> {
+    (exposing.nodes())
+        .filter(|item| item.has_token(K::ModuleKw))
+        .filter_map(|item| item.nodes().find(|n| n.kind == K::ModulePath))
+        .map(|path| (path.text(text).split_whitespace().collect(), span(path, file)))
+        .collect()
+}
+
 pub(super) fn span(node: &Node, file: FileId) -> Span {
     let (start, end) = node.range();
     Span::new(file, start, end)

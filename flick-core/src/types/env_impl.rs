@@ -1,4 +1,5 @@
 include!("env_impl/static_lexical.rs");
+include!("env_impl/reexported.rs");
 
 impl<'b> Env<'b> {
     /// The environment of `module` before its own declarations are added.
@@ -48,6 +49,7 @@ impl<'b> Env<'b> {
             }
             env.interfaces.insert(import.module.clone(), interface);
         }
+        env.import_reexported(syntax, imported);
         // A public value can carry `Module Sig` or `exists K : Sig. T` while
         // the consumer imports only that value's module. Learn the contract's
         // definition for opening it without bringing its names into scope.

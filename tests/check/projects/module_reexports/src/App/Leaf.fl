@@ -1,0 +1,9 @@
+// `exposing (..)` exports definitions only: the qualifiers App.Main has from
+// its imports stay its own.
+module App.Leaf exposing (again)
+
+import App.Main
+
+again : Int
+let again = Gauge.read App.Main.gauge
+//          ^^^^^^^^^^ FLICK-T001 unknown module `Gauge`

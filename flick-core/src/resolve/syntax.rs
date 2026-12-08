@@ -37,6 +37,9 @@ pub struct Header {
     pub when: Option<(String, Span)>,
     /// `None` without `exposing`: the module exports nothing.
     pub exposing: Option<Vec<Item>>,
+    /// The paths of `module M` in `exposing`, each with its span: imported
+    /// modules the module's importers reach by their qualifiers.
+    pub modules: Vec<(String, Span)>,
     /// Static module parameters of a parameterized source file.
     pub parameters: Vec<ModuleParam>,
     pub result: Option<Node>,
@@ -280,6 +283,7 @@ pub fn module_syntax(tree: &Node, text: &str, file: FileId) -> ModuleSyntax {
                     span,
                     when: header_when.take(),
                     exposing: exposing.map(|e| items(e, text, file)),
+                    modules: exposing.map_or_default(|e| modules(e, text, file)),
                     parameters: node
                         .nodes()
                         .filter(|n| n.kind == K::ModuleParamGroup)

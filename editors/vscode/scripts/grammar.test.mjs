@@ -41,6 +41,7 @@ test("contextual effect, sql, and control keywords receive expected TextMate sco
   assert.ok(scopesFor("type Box = exists A : Type. A", "exists").includes("keyword.other.flick"));
   assert.ok(scopesFor("let y = do { a <- x and b <- y; pure (a, b) }", "and").includes("keyword.other.flick"));
   assert.ok(scopesFor("module M : Sig with type M.T = Int and type M.U = String", "and").includes("keyword.other.flick"));
+  assert.ok(scopesFor("module Std.Prelude exposing (identity, module List)", "module List").includes("keyword.other.flick"));
   assert.ok(scopesFor("type alias UserId = String", "alias").includes("keyword.other.flick"));
   assert.ok(scopesFor("unboxed type Token = Token String", "unboxed").includes("keyword.other.flick"));
   assert.ok(scopesFor("opaque untagged type Method = Get = \"GET\"", "untagged").includes("keyword.other.flick"));

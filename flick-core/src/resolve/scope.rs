@@ -15,6 +15,7 @@ use crate::sort::sort_strs;
 use crate::source::Span;
 
 mod exposing;
+mod modules;
 
 /// An imported name: its export, `None` for an unloaded module, the import
 /// and the span of the `exposing` item.
@@ -24,6 +25,9 @@ pub(super) struct Scope<'a> {
     module: &'a Module<'a>,
     defs: &'a [Def],
     imports: Vec<(&'a Import, Option<Interface>)>,
+    /// The modules imported modules expose as `module M`, by path: the
+    /// interface of each, `None` for an unloaded one, and the imports that bring it.
+    reexported: BTreeMap<String, (Option<Interface>, Vec<&'a Import>)>,
     /// Names imported with `exposing (name)`; `None` for an unloaded module.
     explicit: BTreeMap<(Namespace, String), Vec<Binding<'a>>>,
 }
@@ -63,10 +67,12 @@ impl<'a> Scope<'a> {
                 }
             }
         }
+        let reexported = modules::reexported(&imports, imported);
         let scope = Scope {
             module,
             defs,
             imports,
+            reexported,
             explicit,
         };
         scope.check_qualifiers(diagnostics);
@@ -116,6 +122,7 @@ impl<'a> Scope<'a> {
                 );
             }
         }
+        self.check_module_qualifiers(diagnostics);
     }
 
     /// One name exposed by two imports as different entities.
@@ -274,11 +281,7 @@ impl<'a> Scope<'a> {
             );
         }
         if let Some(qualifier) = qualifier {
-            let interface = self
-                .imports
-                .iter()
-                .filter(|(import, _)| import.qualifier() == qualifier)
-                .find_map(|(_, interface)| interface.as_ref());
+            let interface = self.qualified(qualifier);
             // `M.S` names a service of the module as a value: the checker tells it from a constructor
             let typed = *namespace == Namespace::Constructor
                 && interface.is_some_and(|i| i.find(Namespace::Type, name).is_some());
@@ -344,10 +347,7 @@ impl Scope<'_> {
         let name = &reference.name;
         if let Some(qualifier) = &reference.qualifier {
             return self
-                .imports
-                .iter()
-                .filter(|(import, _)| import.qualifier() == qualifier)
-                .find_map(|(_, interface)| interface.as_ref())?
+                .qualified(qualifier)?
                 .find(Namespace::Value, name)?
                 .blocked
                 .as_deref();
