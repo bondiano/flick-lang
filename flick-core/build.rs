@@ -169,11 +169,16 @@ fn package_modules(package: &str, output: &Path) -> io::Result<String> {
         .filter(|l| !l.is_empty() && !l.starts_with('#'))
         .map(str::to_owned)
         .collect();
-    let mut modules = listed.clone();
     // A host without a package loader has no graph to load the others from:
     // they are built in there, so it still gets the whole package.
     #[cfg(not(feature = "native-project"))]
-    modules.extend(unlisted_modules(&sources, &sources, &listed)?);
+    let modules = [
+        listed.clone(),
+        unlisted_modules(&sources, &sources, &listed)?,
+    ]
+    .concat();
+    #[cfg(feature = "native-project")]
+    let modules = listed;
     for module in &modules {
         let file = format!("{}.fl", module.replace('.', "/"));
         let path = if cfg!(feature = "native-project") {

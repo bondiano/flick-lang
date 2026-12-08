@@ -110,15 +110,14 @@ fn run_corpus_cases(root: &Path, cases: &[&str], fuel: u64) {
     }
 }
 
-/// `Monoids` is an ordinary module of `std`, which a program reaches as a
-/// file of the package beside its own: a single file declares no package.
+/// `Monoids` is an ordinary module of `std`, which the model, a host
+/// without a package loader, builds in.
 #[test]
 fn std_monoids_combine_as_their_wrappers_say_with_zero_leaks() {
     let main = Path::new(env!("CARGO_TARGET_TMPDIR")).join("stage3b-monoids/App/Main.fl");
     fs::create_dir_all(main.parent().expect("a directory")).expect("a directory");
     fs::write(&main, MONOIDS).expect("the program");
-    let std = Path::new(env!("CARGO_MANIFEST_DIR")).join("../packages/std/src/Monoids.fl");
-    let modules = run::compile_files(&[main, std]).expect("the program compiles");
+    let modules = run::compile_files(&[main]).expect("the program compiles");
     let expected = "Sum 14\nProduct 60\nFirst (Some 3)\nLast (Some 5)\nMin 1 Max 3\nSum 7\n";
     run_modules("std Monoids", &modules, expected, 50_000_000);
 }

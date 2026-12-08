@@ -18,6 +18,7 @@ use crate::source::{SourceMap, Span};
 mod host;
 mod plugin;
 
+pub(crate) use host::host_std;
 pub use plugin::library_plugin;
 
 #[derive(Debug, Default)]
