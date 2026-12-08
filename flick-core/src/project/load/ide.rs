@@ -152,7 +152,7 @@ pub fn analyze_with(
     roots: &[PathBuf],
     cache: &mut ModuleCache,
 ) -> Analysis {
-    let output = run(
+    let mut output = run(
         host,
         sources,
         project,
@@ -161,6 +161,79 @@ pub fn analyze_with(
         Some(cache),
         None,
     );
+    output.compilation.modules.clear();
+    Analysis {
+        modules: output.analyzed,
+        compilation: output.compilation,
+        diagnostics: output.diagnostics,
+        #[cfg(feature = "native-project")]
+        packages: output.ide_packages,
+        foreign_backend: output.foreign_backend,
+        plugin_attributes: output.plugin_attributes,
+    }
+}
+
+/// [`analyze_rt`], reusing and updating `cache` for editor queries without
+/// returning lowered modules on [`Analysis::compilation`].
+pub fn analyze_rt_editor_with(
+    host: &dyn Host,
+    sources: &mut SourceMap,
+    project: Option<&Project>,
+    roots: &[PathBuf],
+    cache: &mut ModuleCache,
+) -> Analysis {
+    let target = super::TargetOverride {
+        rt: Some(true),
+        ..super::TargetOverride::default()
+    };
+    let mut output = run_in(
+        host,
+        sources,
+        project,
+        roots,
+        Mode::Analyze,
+        Some(cache),
+        None,
+        Some(&target),
+    );
+    output.compilation.modules.clear();
+    Analysis {
+        modules: output.analyzed,
+        compilation: output.compilation,
+        diagnostics: output.diagnostics,
+        #[cfg(feature = "native-project")]
+        packages: output.ide_packages,
+        foreign_backend: output.foreign_backend,
+        plugin_attributes: output.plugin_attributes,
+    }
+}
+
+/// [`analyze_rt`], reusing and updating `cache` (including any IR retained
+/// when [`ModuleCache::keep_ir`] was enabled on an earlier editor pass).
+pub fn analyze_rt_with(
+    host: &dyn Host,
+    sources: &mut SourceMap,
+    project: Option<&Project>,
+    roots: &[PathBuf],
+    cache: &mut ModuleCache,
+) -> Analysis {
+    let prev_keep_ir = cache.keep_ir;
+    cache.keep_ir = true;
+    let target = super::TargetOverride {
+        rt: Some(true),
+        ..super::TargetOverride::default()
+    };
+    let output = run_in(
+        host,
+        sources,
+        project,
+        roots,
+        Mode::Analyze,
+        Some(cache),
+        None,
+        Some(&target),
+    );
+    cache.keep_ir = prev_keep_ir;
     Analysis {
         modules: output.analyzed,
         compilation: output.compilation,
@@ -213,4 +286,199 @@ pub(super) fn collect_packages(
             (name.clone(), (iface.clone(), path))
         })
         .collect()
+}
+
+#[cfg(all(test, feature = "native-project"))]
+mod keep_ir_tests {
+    use std::cell::Cell;
+    use std::collections::BTreeMap;
+    use std::io;
+    use std::path::{Path, PathBuf};
+    use std::slice;
+    use std::sync::Arc;
+
+    use super::{ModuleCache, analyze_rt_editor_with, analyze_rt_with, analyze_with};
+    use crate::project::config::{Build, Config, Kind};
+    use crate::project::{Host, Project};
+    use crate::source::SourceMap;
+    use crate::types::Thresholds;
+
+    struct SingleFileHost {
+        path: PathBuf,
+        text: String,
+        reads: Cell<usize>,
+        stages_by_class: bool,
+    }
+
+    impl Host for SingleFileHost {
+        fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
+            if path == self.path {
+                self.reads.set(self.reads.get() + 1);
+                Ok(self.text.as_bytes().to_vec())
+            } else {
+                Err(io::ErrorKind::NotFound.into())
+            }
+        }
+
+        fn display(&self, path: &Path) -> String {
+            path.display().to_string()
+        }
+
+        #[cfg(feature = "native-project")]
+        fn stages_by_class(&self, _project: &Project) -> bool {
+            self.stages_by_class
+        }
+    }
+
+    fn test_project(sources: &mut SourceMap) -> Project {
+        Project {
+            root: PathBuf::from("/"),
+            config_file: sources.add("/flick.toml", ""),
+            workspace: None,
+            config: Config {
+                kind: Kind::App,
+                source_dir: ".".into(),
+                test_dir: "test".into(),
+                proof_dir: "proofs".into(),
+                entries: Vec::new(),
+                dependencies: Vec::new(),
+                target_dependencies: Vec::new(),
+                package: None,
+                host: None,
+                build: Build::default(),
+                #[cfg(feature = "native-project")]
+                targets: BTreeMap::new(),
+                sql_dialect: Default::default(),
+                allow: Vec::new(),
+                no_let_assert: false,
+                unused_proof_premises: false,
+                thresholds: Thresholds::default(),
+                #[cfg(feature = "native-project")]
+                plugins: BTreeMap::new(),
+                #[cfg(feature = "native-project")]
+                tools: BTreeMap::new(),
+            },
+        }
+    }
+
+    #[test]
+    fn keep_ir_reuses_editor_analysis_in_analyze_rt_with_without_recheck() {
+        let path = PathBuf::from("/Main.fl");
+        let source = "module Main exposing (answer)\nanswer : Int\nlet answer = 42\n";
+        let host = SingleFileHost {
+            path: path.clone(),
+            text: source.to_owned(),
+            reads: Cell::new(0),
+            stages_by_class: true,
+        };
+        let mut cache = ModuleCache::default();
+        cache.explain(true);
+        cache.keep_ir(true);
+
+        let mut config_sources = SourceMap::default();
+        let project = test_project(&mut config_sources);
+        let mut sources1 = SourceMap::default();
+        let editor = analyze_rt_editor_with(
+            &host,
+            &mut sources1,
+            Some(&project),
+            slice::from_ref(&path),
+            &mut cache,
+        );
+        assert!(
+            editor.compilation.modules.is_empty(),
+            "editor analysis must omit compilation.modules even when keep_ir is true"
+        );
+        assert_eq!(
+            cache.reasons(),
+            [("Main".to_owned(), "no earlier entry".to_owned())]
+        );
+
+        let mut sources2 = SourceMap::default();
+        let emitted = analyze_rt_with(
+            &host,
+            &mut sources2,
+            Some(&project),
+            slice::from_ref(&path),
+            &mut cache,
+        );
+        assert_eq!(
+            cache.reasons(),
+            [("Main".to_owned(), "reused".to_owned())],
+            "analyze_rt_with on the same revision must hit ModuleCache with zero re-check/re-lower"
+        );
+        assert_eq!(emitted.compilation.modules.len(), 1);
+        assert!(Arc::ptr_eq(
+            &editor.modules[0].typing,
+            &emitted.modules[0].typing
+        ));
+
+        // Changing source text invalidates the cached entry and re-checks.
+        let edited = SingleFileHost {
+            path: path.clone(),
+            text: "module Main exposing (answer)\nanswer : Int\nlet answer = 99\n".to_owned(),
+            reads: Cell::new(0),
+            stages_by_class: true,
+        };
+        let mut sources3 = SourceMap::default();
+        let editor2 = analyze_rt_editor_with(
+            &edited,
+            &mut sources3,
+            Some(&project),
+            slice::from_ref(&path),
+            &mut cache,
+        );
+        assert!(editor2.compilation.modules.is_empty());
+        assert_eq!(cache.reasons(), [("Main".to_owned(), "source".to_owned())]);
+        assert!(!Arc::ptr_eq(
+            &editor.modules[0].typing,
+            &editor2.modules[0].typing
+        ));
+    }
+
+    #[cfg(feature = "native-project")]
+    #[test]
+    fn stages_by_class_in_cache_key_prevents_aliasing() {
+        let path = PathBuf::from("/Main.fl");
+        let source = "module Main exposing (answer)\nanswer : Int\nlet answer = 42\n";
+        let host_false = SingleFileHost {
+            path: path.clone(),
+            text: source.to_owned(),
+            reads: Cell::new(0),
+            stages_by_class: false,
+        };
+        let mut cache = ModuleCache::default();
+        cache.explain(true);
+        cache.keep_ir(true);
+
+        let mut config_sources = SourceMap::default();
+        let project = test_project(&mut config_sources);
+        let mut sources1 = SourceMap::default();
+        let _ = analyze_with(
+            &host_false,
+            &mut sources1,
+            Some(&project),
+            slice::from_ref(&path),
+            &mut cache,
+        );
+        assert_eq!(
+            cache.reasons(),
+            [("Main".to_owned(), "no earlier entry".to_owned())]
+        );
+
+        let mut sources2 = SourceMap::default();
+        let emitted = analyze_rt_with(
+            &host_false,
+            &mut sources2,
+            Some(&project),
+            slice::from_ref(&path),
+            &mut cache,
+        );
+        assert_eq!(
+            cache.reasons(),
+            [("Main".to_owned(), "mode".to_owned())],
+            "stages_by_class = false vs true must not alias in ModuleCache"
+        );
+        assert_eq!(emitted.compilation.modules.len(), 1);
+    }
 }

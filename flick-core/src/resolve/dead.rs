@@ -1,6 +1,6 @@
 //! Private top-level values that no exported definition reaches.
 
-use std::collections::BTreeSet;
+use std::collections::HashSet;
 
 use super::defs::Def;
 use super::uses::Reference;
@@ -52,7 +52,7 @@ pub(super) fn dead_values(
         })
         .collect();
     let codecs = api_codecs(&decls, module.text);
-    let mut reached: BTreeSet<&str> = BTreeSet::new();
+    let mut reached: HashSet<&str> = HashSet::new();
     let mut live: Vec<bool> = private.iter().map(Option::is_none).collect();
     let mut queue: Vec<usize> = (0..decls.len()).filter(|&i| live[i]).collect();
     while let Some(i) = queue.pop() {

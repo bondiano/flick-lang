@@ -31,6 +31,31 @@ pub mod project;
 pub mod projection;
 pub mod repl;
 pub mod resolve;
+pub mod sort {
+    //! Non-generic sort helpers to reduce `core::slice::sort` monomorphization.
+
+    use std::cmp::Ordering;
+
+    pub fn sort_unstable_dyn<T>(slice: &mut [T], cmp: &mut dyn FnMut(&T, &T) -> Ordering) {
+        slice.sort_unstable_by(|a, b| cmp(a, b));
+    }
+
+    pub fn sort_dyn<T>(slice: &mut [T], cmp: &mut dyn FnMut(&T, &T) -> Ordering) {
+        slice.sort_by(|a, b| cmp(a, b));
+    }
+
+    pub fn sort_strings(slice: &mut [String]) {
+        slice.sort_unstable();
+    }
+
+    pub fn sort_strs(slice: &mut [&str]) {
+        slice.sort_unstable();
+    }
+
+    pub fn sort_str_pairs(slice: &mut [(String, String)]) {
+        slice.sort_unstable();
+    }
+}
 pub mod types;
 
 #[cfg(test)]

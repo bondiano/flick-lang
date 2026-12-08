@@ -1,6 +1,6 @@
 //! Source names of functions and values for a debugger (`Program::debug`).
 
-use std::collections::BTreeMap;
+use std::collections::HashMap;
 use std::mem;
 
 use crate::ir::memory::{
@@ -21,7 +21,7 @@ fn source_name(unique: &str) -> &str {
 /// The names of the enclosing global while a nested global is lowered.
 pub(super) struct SavedOwner {
     owner: Option<Name>,
-    types: BTreeMap<String, TypeRef>,
+    types: HashMap<String, TypeRef>,
     entry: bool,
 }
 

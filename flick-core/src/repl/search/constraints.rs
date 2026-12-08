@@ -1,6 +1,6 @@
 //! Class-constraint subsumption and instance satisfaction checking for `:search`.
 
-use std::collections::BTreeMap;
+use std::collections::HashMap;
 
 use crate::types::{Instance, Type};
 
@@ -15,7 +15,7 @@ pub(super) struct ClassEnv {
     /// Known class instances (`Show Int`, `Functor List`, ...).
     pub instances: Vec<Instance>,
     /// Superclass relations: class short name -> `(params, supers)`.
-    pub supers: BTreeMap<String, Vec<SuperEntry>>,
+    pub supers: HashMap<String, Vec<SuperEntry>>,
 }
 
 /// Checks candidate constraints against query constraints and known instances.
@@ -69,7 +69,7 @@ fn expand_query_constraints(
                 if params.len() != args.len() {
                     continue;
                 }
-                let env: BTreeMap<&str, &MType> = params
+                let env: HashMap<&str, &MType> = params
                     .iter()
                     .zip(args.iter())
                     .map(|(p, a)| (p.as_str(), *a))
@@ -109,10 +109,10 @@ fn is_satisfied_by_instance(
         if name != goal_class {
             continue;
         }
-        let mut sub = BTreeMap::new();
+        let mut sub = HashMap::new();
         if match_instance_head(&inst.head, goal, &mut sub) {
             let all_ctx_ok = inst.context.iter().all(|ctx| {
-                let ctx_env: BTreeMap<&str, &MType> =
+                let ctx_env: HashMap<&str, &MType> =
                     sub.iter().map(|(k, v)| (k.as_str(), v)).collect();
                 let sub_goal = subst_type_to_mtype(ctx, &ctx_env);
                 is_satisfied_by_instance(&sub_goal, assumed, class_env, depth + 1)
@@ -125,7 +125,7 @@ fn is_satisfied_by_instance(
     false
 }
 
-fn match_instance_head(pattern: &Type, target: &MType, env: &mut BTreeMap<String, MType>) -> bool {
+fn match_instance_head(pattern: &Type, target: &MType, env: &mut HashMap<String, MType>) -> bool {
     match (pattern, target) {
         (Type::Var(v), t) => {
             if let Some(existing) = env.get(v) {
@@ -163,7 +163,7 @@ fn match_instance_head(pattern: &Type, target: &MType, env: &mut BTreeMap<String
     }
 }
 
-fn subst_type_to_mtype(ty: &Type, env: &BTreeMap<&str, &MType>) -> MType {
+fn subst_type_to_mtype(ty: &Type, env: &HashMap<&str, &MType>) -> MType {
     match ty {
         Type::Var(v) => env
             .get(v.as_str())

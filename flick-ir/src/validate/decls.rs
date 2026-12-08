@@ -1,6 +1,6 @@
 //! Type declaration index and well-formedness / declaration checks.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use super::Validator;
 use crate::storage::malformed_storage_type;
@@ -13,17 +13,17 @@ type GlobalScheme<'p> = (&'p [String], Option<&'p TypeRef>);
 
 /// Declaration index across all modules of a `Program`.
 pub(super) struct TypeIndex<'p> {
-    pub type_decls: BTreeMap<(&'p str, &'p str), &'p TypeDecl>,
-    pub ctor_decls: BTreeMap<(&'p str, &'p str, &'p str), (&'p TypeDecl, &'p ConstructorDecl)>,
-    pub globals: BTreeMap<(&'p str, &'p str), GlobalScheme<'p>>,
+    pub type_decls: HashMap<(&'p str, &'p str), &'p TypeDecl>,
+    pub ctor_decls: HashMap<(&'p str, &'p str, &'p str), (&'p TypeDecl, &'p ConstructorDecl)>,
+    pub globals: HashMap<(&'p str, &'p str), GlobalScheme<'p>>,
     pub lang: BTreeMap<Lang, (&'p str, &'p str)>,
 }
 
 impl<'p> TypeIndex<'p> {
     pub(super) fn build(program: &'p Program) -> TypeIndex<'p> {
-        let mut type_decls = BTreeMap::new();
-        let mut ctor_decls = BTreeMap::new();
-        let mut globals = BTreeMap::new();
+        let mut type_decls = HashMap::new();
+        let mut ctor_decls = HashMap::new();
+        let mut globals = HashMap::new();
         for module in &program.modules {
             for decl in &module.types {
                 type_decls.insert((module.name.as_str(), decl.name.as_str()), decl);
@@ -117,7 +117,7 @@ impl<'p> TypeIndex<'p> {
 }
 
 pub(super) fn has_dups(names: &[String]) -> bool {
-    let mut seen = BTreeSet::new();
+    let mut seen = HashSet::new();
     names.iter().any(|n| !seen.insert(n.as_str()))
 }
 
@@ -140,7 +140,7 @@ impl Validator<'_> {
                 ));
             }
         }
-        let mut seen = BTreeSet::new();
+        let mut seen = HashSet::new();
         for decl in &module.types {
             if !seen.insert(decl.name.as_str()) {
                 self.problems.push(format!(
@@ -155,7 +155,7 @@ impl Validator<'_> {
                 ));
             }
             if let Some(alias) = &decl.alias {
-                let bound: BTreeSet<&str> = decl.params.iter().map(String::as_str).collect();
+                let bound: HashSet<&str> = decl.params.iter().map(String::as_str).collect();
                 self.check_type_wf(alias, Some(&bound));
             }
             for ctor in &decl.constructors {
@@ -172,7 +172,7 @@ impl Validator<'_> {
                 ctor.name
             ));
         }
-        let bound: BTreeSet<&str> = ctor.type_params.iter().map(String::as_str).collect();
+        let bound: HashSet<&str> = ctor.type_params.iter().map(String::as_str).collect();
         for ex in &ctor.existentials {
             if !bound.contains(ex.as_str()) {
                 self.problems.push(format!(
@@ -220,11 +220,11 @@ impl Validator<'_> {
         }
     }
 
-    pub(super) fn check_type_wf(&mut self, ty: &IrType, bound: Option<&BTreeSet<&str>>) {
+    pub(super) fn check_type_wf(&mut self, ty: &IrType, bound: Option<&HashSet<&str>>) {
         self.check_type_wf_inner(ty, bound, false);
     }
 
-    pub(super) fn check_type_wf_arg(&mut self, ty: &IrType, bound: Option<&BTreeSet<&str>>) {
+    pub(super) fn check_type_wf_arg(&mut self, ty: &IrType, bound: Option<&HashSet<&str>>) {
         self.check_type_wf_inner(ty, bound, true);
     }
 
@@ -232,7 +232,7 @@ impl Validator<'_> {
     fn check_type_wf_inner(
         &mut self,
         ty: &IrType,
-        bound: Option<&BTreeSet<&str>>,
+        bound: Option<&HashSet<&str>>,
         allow_partial: bool,
     ) {
         let module = self.module;

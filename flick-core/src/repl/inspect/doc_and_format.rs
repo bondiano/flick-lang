@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::HashSet;
 use std::fmt::Write as _;
 use std::ptr;
 
@@ -10,6 +10,7 @@ use crate::iface::Interface;
 use crate::repl::doc_render::render_doc_markdown;
 use crate::repl::let_bang::is_internal_binding;
 use crate::repl::value::PrintOptions;
+use crate::sort::sort_strings;
 use crate::source::{FileId, Span};
 use crate::syntax::kind::SyntaxKind as K;
 use crate::syntax::parse;
@@ -199,7 +200,7 @@ impl Session {
     }
 
     fn symbol_candidates(&self, query: &str) -> Vec<String> {
-        let mut set = BTreeSet::new();
+        let mut set = HashSet::new();
         if let Some((qualifier, _)) = query.rsplit_once('.') {
             let mod_name = self.resolve_module_name(qualifier);
             if let Some(iface) = self.find_module_interface(&mod_name) {
@@ -251,11 +252,13 @@ impl Session {
                 set.insert(module);
             }
         }
-        set.into_iter().collect()
+        let mut out: Vec<String> = set.into_iter().collect();
+        sort_strings(&mut out);
+        out
     }
 
     fn module_candidates(&self) -> Vec<String> {
-        let mut set = BTreeSet::new();
+        let mut set = HashSet::new();
         set.insert("Repl".to_owned());
         for iface in builtins() {
             if !iface.private {
@@ -276,7 +279,9 @@ impl Session {
         for phrase in &self.phrases {
             set.insert(phrase.module.clone());
         }
-        set.into_iter().collect()
+        let mut out: Vec<String> = set.into_iter().collect();
+        sort_strings(&mut out);
+        out
     }
     pub(super) fn format_location(&self, matched: &ExportMatch) -> String {
         if let Some(n) = matched.phrase_number {

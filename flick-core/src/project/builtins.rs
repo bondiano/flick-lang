@@ -11,8 +11,16 @@ use tracing::debug;
 use crate::clock::{micros, timed};
 use crate::iface::Interface;
 #[cfg(not(target_arch = "wasm32"))]
+use crate::plugin::derive::builtin_expansion;
+#[cfg(not(target_arch = "wasm32"))]
 use crate::project::target_preflight::BuiltinPreflight;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::resolve;
 use crate::source::FileId;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::source::SourceMap;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::syntax;
 use crate::{ir, types};
 
 pub struct BuiltinSource {
@@ -52,7 +60,103 @@ impl BuiltinModules {
 pub struct LoweredBuiltin {
     pub module: ir::Module,
     pub source: BuiltinSource,
+    pub alternatives: Vec<ir::NativeAlternative>,
     pub declarations: Arc<Interface>,
+}
+
+impl LoweredBuiltin {
+    /// Module as `env` selects its `@native` clauses; as the default
+    /// environment does without one.
+    pub fn module_for(&self, env: Option<&types::NativeOverrideEnv>) -> ir::Module {
+        let mut module = self.module.clone();
+        if let Some(env) = env
+            && !self.alternatives.is_empty()
+        {
+            ir::select_native(&mut module, &self.alternatives, env);
+        }
+        module
+    }
+}
+
+fn build_builtin_module(idx: usize, stages_by_class: bool) -> LoweredBuiltin {
+    #[cfg(target_arch = "wasm32")]
+    {
+        types::check_one_for_lowering(idx, stages_by_class, |module, typing, interface| {
+            let mut lowered = ir::lower(module, typing).expect("built-in modules compile");
+            let declarations = typing.declarations.clone();
+            lowered.each_span_mut(&mut |span| span.file = FileId::new(0));
+            ir::fill_exports(&mut lowered, interface);
+            LoweredBuiltin {
+                module: lowered,
+                source: BuiltinSource {
+                    name: format!("<builtin>/{}.fl", module.name),
+                    text: module.text.to_owned(),
+                },
+                alternatives: Vec::new(),
+                declarations,
+            }
+        })
+        .expect("built-in index checked")
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let sources_table = types::builtin_sources();
+        let (name, text) = sources_table[idx];
+        let interfaces = types::builtins_of(stages_by_class);
+        let before = &interfaces[..idx];
+        let mut sources = SourceMap::default();
+        let file = sources.add(format!("<builtin>/{name}.fl"), text);
+        let parse = syntax::parse(text, file);
+        let module_syntax = resolve::module_syntax(&parse.tree, text, file);
+        let (expansion, _) = builtin_expansion(text, file, &parse.tree, name, &module_syntax);
+        let module = resolve::Module {
+            name,
+            file,
+            text: expansion.as_ref().map_or(text, |e| &e.text),
+            tree: expansion.as_ref().map_or(&parse.tree, |e| &e.tree),
+            syntax: &module_syntax,
+            generated: expansion.as_ref().map_or(resolve::NO_GENERATED, |e| e.len),
+        };
+        let imported = |m: &str| before.iter().find(|i| i.module == m).cloned();
+        let (mut interface, _) = resolve::resolve(&module, &imported);
+        let local = |n: &str| sources_table.iter().any(|(m, _)| *m == n);
+        let options = types::Options {
+            local: &local,
+            limits: types::Limits::default(),
+            no_let_assert: false,
+            thresholds: types::Thresholds::default(),
+            watched: types::Watched::none(),
+            stages_by_class,
+            foreign_backend: types::ForeignBackendSpec::default_js(),
+            validate_foreign_metadata: true,
+            native_overrides: Some(types::NativeOverrideEnv::builtins()),
+            plugin_attributes: &[],
+        };
+        let (_, typing) =
+            types::check_builtin_typed(&module, &imported, before, options, &mut interface);
+        let (mut lowered, local_schemes) =
+            ir::lower_with_local_schemes(&module, &typing).expect("built-in modules compile");
+        let mut declarations = typing.declarations.clone();
+        if !local_schemes.is_empty() {
+            Arc::make_mut(&mut declarations).local_schemes = local_schemes;
+        }
+        lowered.each_span_mut(&mut |span| span.file = FileId::new(0));
+        ir::fill_exports(&mut lowered, &interfaces[idx]);
+        let mut alternatives =
+            ir::native_alternatives(&module, &typing).expect("built-in modules compile");
+        for alternative in &mut alternatives {
+            alternative.each_span_mut(&mut |span| span.file = FileId::new(0));
+        }
+        LoweredBuiltin {
+            module: lowered,
+            source: BuiltinSource {
+                name: format!("<builtin>/{}.fl", module.name),
+                text: module.text.to_owned(),
+            },
+            alternatives,
+            declarations,
+        }
+    }
 }
 
 /// Lowers and caches the built-in module at `idx` in [`types::builtin_sources`]
@@ -62,22 +166,7 @@ pub fn builtin_module_at(idx: usize, stages_by_class: bool) -> Option<&'static L
     if idx >= len {
         return None;
     }
-    let build_one = || {
-        types::check_one_for_lowering(idx, stages_by_class, |module, typing, interface| {
-            let mut lowered = ir::lower(module, typing).expect("built-in modules compile");
-            lowered.each_span_mut(&mut |span| span.file = FileId::new(0));
-            ir::fill_exports(&mut lowered, interface);
-            LoweredBuiltin {
-                module: lowered,
-                source: BuiltinSource {
-                    name: format!("<builtin>/{}.fl", module.name),
-                    text: module.text.to_owned(),
-                },
-                declarations: typing.declarations.clone(),
-            }
-        })
-        .expect("built-in index checked")
-    };
+    let build_one = || build_builtin_module(idx, stages_by_class);
     #[cfg(target_arch = "wasm32")]
     {
         thread_local! {
@@ -362,6 +451,23 @@ mod tests {
                 lazy.declarations.support_types, expected_decl.support_types,
                 "support_types mismatch for lazy-lowered builtin `{}`",
                 expected_decl.module
+            );
+            assert_eq!(
+                lazy.declarations.local_schemes, expected_decl.local_schemes,
+                "local_schemes mismatch for lazy-lowered builtin `{}`",
+                expected_decl.module
+            );
+        }
+        for (i, expected_alts) in bundle.alternatives.iter().enumerate() {
+            let lazy = builtin_module_at(i, true).expect("builtin exists");
+            let mut normalized = expected_alts.clone();
+            for alt in &mut normalized {
+                alt.each_span_mut(&mut |span| span.file = FileId::new(0));
+            }
+            assert_eq!(
+                lazy.alternatives, normalized,
+                "alternatives mismatch for lazy-lowered builtin `{}`",
+                bundle.modules[i].name
             );
         }
     }

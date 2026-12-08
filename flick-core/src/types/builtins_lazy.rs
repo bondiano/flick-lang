@@ -38,10 +38,12 @@ pub(super) fn check_builtin_step(
     let parse = syntax::parse(text, file);
     let module_syntax = resolve::module_syntax(&parse.tree, text, file);
     let (expansion, derived) = builtin_expansion(text, file, &parse.tree, name, &module_syntax);
-    assert!(
-        derived.is_empty(),
-        "built-in module {name} does not derive: {derived:?}"
-    );
+    if let Some(first) = derived.first() {
+        panic!(
+            "built-in module {name} does not derive: {}: {}",
+            first.code, first.message
+        );
+    }
     let module = Module {
         name,
         file,
@@ -149,10 +151,14 @@ pub fn check_one_for_lowering<R>(
         BuiltinCheckMode::LoweringDefaultJs,
         NativeOverrideEnv::default_js(),
         &mut |module, typing, checked| {
-            debug_assert!(
-                checked.iter().all(|d| ALLOWED.contains(&d.code)),
-                "built-in module {name} does not check for lowering: {checked:?}"
-            );
+            if cfg!(debug_assertions)
+                && let Some(first) = checked.iter().find(|d| !ALLOWED.contains(&d.code))
+            {
+                panic!(
+                    "built-in module {name} does not check for lowering: {}: {}",
+                    first.code, first.message
+                );
+            }
             if let Some(f) = with.take() {
                 out = Some(f(module, typing, &interfaces[idx]));
             }

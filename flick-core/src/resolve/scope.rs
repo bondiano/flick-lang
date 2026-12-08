@@ -3,7 +3,7 @@
 //! rule compares names, never import order, so reordering imports changes no
 //! diagnostic.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, HashSet};
 
 use super::defs::Def;
 use super::syntax::{Import, Item, ItemKind};
@@ -11,6 +11,7 @@ use super::unexported::{no_members, not_exported};
 use super::uses::Reference;
 use super::{Export, Interface, Module, Namespace};
 use crate::diagnostics::{Diagnostic, codes};
+use crate::sort::sort_strs;
 use crate::source::Span;
 
 mod exposing;
@@ -159,7 +160,7 @@ impl<'a> Scope<'a> {
 
     /// A top-level definition with the name of an explicitly imported one.
     fn check_shadowing(&self, diagnostics: &mut Vec<Diagnostic>) {
-        let mut seen = BTreeSet::new();
+        let mut seen = HashSet::new();
         for def in self.defs {
             let key = (def.namespace, def.name.clone());
             let Some(bindings) = self.explicit.get(&key) else {
@@ -230,7 +231,7 @@ impl<'a> Scope<'a> {
         namespace: Namespace,
         name: &str,
     ) -> impl Iterator<Item = (&Export, &Interface)> {
-        let mut seen = BTreeSet::new();
+        let mut seen = HashSet::new();
         self.imports
             .iter()
             .filter(|(import, _)| import.exposing.iter().any(|i| i.kind == ItemKind::All))
@@ -308,7 +309,7 @@ impl<'a> Scope<'a> {
             .map(|(_, i)| i.module.as_str())
             .collect();
         if modules.len() > 1 {
-            modules.sort_unstable();
+            sort_strs(&mut modules);
             let list = modules
                 .iter()
                 .map(|m| format!("`{m}`"))

@@ -38,10 +38,12 @@ pub(super) const CORE: &[(&str, &str)] = &[
         builtin_source!("core", "String/CaseData.fl"),
     ),
     ("String.Case", builtin_source!("core", "String/Case.fl")),
+    #[cfg(not(target_arch = "wasm32"))]
     (
         "String.NormalizeData",
         builtin_source!("core", "String/NormalizeData.fl"),
     ),
+    #[cfg(not(target_arch = "wasm32"))]
     (
         "String.Normalize",
         builtin_source!("core", "String/Normalize.fl"),

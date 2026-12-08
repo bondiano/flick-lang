@@ -9,6 +9,10 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 #[cfg(not(feature = "native-project"))]
+#[allow(
+    unexpected_cfgs,
+    reason = "codes.rs checks flick-diagnostics' `explain` feature when built outside flick-diagnostics"
+)]
 #[path = "../flick-diagnostics/src/diagnostics/codes.rs"]
 mod codes;
 #[cfg(not(feature = "native-project"))]
@@ -48,7 +52,12 @@ fn main() -> io::Result<()> {
 
     #[cfg(not(feature = "native-project"))]
     {
-        strip_tree(Path::new("../packages/core/src"), &output.join("core"))?;
+        let wasm32 = env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("wasm32");
+        strip_core_tree(
+            Path::new("../packages/core/src"),
+            &output.join("core"),
+            wasm32,
+        )?;
         #[cfg(feature = "embedded-std")]
         for package in IMPLICIT_PACKAGES {
             let sources = Path::new("../packages").join(package).join("src");
@@ -175,7 +184,17 @@ fn package_modules(package: &str, output: &Path) -> io::Result<String> {
 }
 
 #[cfg(not(feature = "native-project"))]
+fn strip_core_tree(input: &Path, output: &Path, wasm32: bool) -> io::Result<()> {
+    strip_tree_inner(input, input, output, wasm32)
+}
+
+#[cfg(all(not(feature = "native-project"), feature = "embedded-std"))]
 fn strip_tree(input: &Path, output: &Path) -> io::Result<()> {
+    strip_tree_inner(input, input, output, false)
+}
+
+#[cfg(not(feature = "native-project"))]
+fn strip_tree_inner(root: &Path, input: &Path, output: &Path, wasm32_core: bool) -> io::Result<()> {
     println!("cargo:rerun-if-changed={}", input.display());
     fs::create_dir_all(output)?;
     let mut paths = fs::read_dir(input)?
@@ -184,20 +203,71 @@ fn strip_tree(input: &Path, output: &Path) -> io::Result<()> {
     paths.sort_unstable();
     for path in paths {
         if path.is_dir() {
-            strip_tree(
+            strip_tree_inner(
+                root,
                 &path,
                 &output.join(path.file_name().expect("directory entry has a name")),
+                wasm32_core,
             )?;
         } else if path.extension().is_some_and(|extension| extension == "fl") {
             println!("cargo:rerun-if-changed={}", path.display());
-            let text = fs::read_to_string(&path)?;
+            let rel = path
+                .strip_prefix(root)
+                .map_or_default(|p| p.to_string_lossy().replace('\\', "/"));
+            let out_file = output.join(path.file_name().expect("directory entry has a name"));
+            if wasm32_core
+                && matches!(
+                    rel.as_str(),
+                    "String/Normalize.fl" | "String/NormalizeData.fl"
+                )
+            {
+                if out_file.exists() {
+                    fs::remove_file(&out_file)?;
+                }
+                continue;
+            }
+            let mut text = fs::read_to_string(&path)?;
+            if wasm32_core && rel == "String.fl" {
+                text = rewrite_wasm32_core_string(&text)?;
+            }
             let stripped = builtin_source::without_docs(&text)
                 .map_err(|problem| io::Error::other(format!("{}: {problem}", path.display())))?;
-            write_if_changed(
-                &output.join(path.file_name().expect("directory entry has a name")),
-                &stripped,
-            )?;
+            write_if_changed(&out_file, &stripped)?;
         }
     }
     Ok(())
+}
+
+#[cfg(not(feature = "native-project"))]
+fn rewrite_wasm32_core_string(text: &str) -> io::Result<String> {
+    let nl = if text.contains("\r\n") { "\r\n" } else { "\n" };
+    let import_needle = format!("import String.Normalize{nl}");
+    let import_count = text.matches(&import_needle).count();
+    if import_count != 1 {
+        return Err(io::Error::other(format!(
+            "expected exactly 1 `import String.Normalize` in core String.fl for wasm32 rewrite, found {import_count}"
+        )));
+    }
+    let without_import = text.replacen(&import_needle, "", 1);
+    let normalize_snippet = [
+        "let normalize form s =",
+        "  match form with",
+        "  | NFC -> String.Normalize.nfc s",
+        "  | NFD -> String.Normalize.nfd s",
+        "  | NFKC -> String.Normalize.nfkc s",
+        "  | NFKD -> String.Normalize.nfkd s",
+        "  @native \"flick:String\" \"flickNormalize\" when js || go",
+    ]
+    .join(nl);
+    let normalize_count = without_import.matches(&normalize_snippet).count();
+    if normalize_count != 1 {
+        return Err(io::Error::other(format!(
+            "expected exactly 1 `let normalize` body in core String.fl for wasm32 rewrite, found {normalize_count}"
+        )));
+    }
+    Ok(without_import.replacen(
+        &normalize_snippet,
+        "foreign pure normalize from \"flick:String\" \"flickNormalize\"",
+        1,
+    ))
 }

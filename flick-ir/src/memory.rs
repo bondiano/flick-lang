@@ -9,11 +9,12 @@
 //! particular, a serialized typed [`crate::Program`] does not yet contain
 //! these blocks. See `docs/formal/memory.md` for the implementation boundary.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::{error, fmt, iter};
 
 use serde::{Deserialize, Serialize};
 
+use crate::sort::sort_unstable_dyn;
 use crate::{BinOp, Lit, Num, Pat};
 
 mod pattern;
@@ -33,7 +34,7 @@ pub type Local = u32;
 pub type CodeId = u32;
 
 /// Qualified identities stay separate; generated names may contain dots.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct Name {
     pub module: String,
     pub name: String,

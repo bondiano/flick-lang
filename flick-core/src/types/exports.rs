@@ -10,6 +10,7 @@ use super::ty::Type;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::doc;
 use crate::iface::{self, Decl, Entity, Export, Interface, Namespace};
+use crate::sort::sort_dyn;
 use crate::syntax::ts_mark;
 
 #[cfg(test)]
@@ -145,7 +146,7 @@ impl Checker<'_> {
                 .filter(exported)
                 .map(|name| (name.clone(), Vec::new())),
         );
-        cells.sort();
+        sort_dyn(&mut cells, &mut |a, b| a.cmp(b));
         cells.dedup();
         cells
     }
@@ -325,7 +326,7 @@ impl Checker<'_> {
                     && !interface.exports.iter().any(|x| x.entity == **e)
             })
             .collect();
-        declared.sort();
+        sort_dyn(&mut declared, &mut |a, b| a.cmp(b));
         for entity in declared {
             interface.exports.push(Export {
                 entity: entity.clone(),
@@ -422,6 +423,6 @@ fn tagged<P>(
         .iter()
         .filter_map(|n| Some(((*n).to_owned(), path(marked.get(*n)?))))
         .collect();
-    found.sort();
+    sort_dyn(&mut found, &mut |a, b| a.cmp(b));
     found
 }

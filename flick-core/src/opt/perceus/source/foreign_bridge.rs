@@ -5,7 +5,7 @@
 //! `lower_roots_with_declarations`) keep `allow_foreign_bridge == false` and
 //! continue to reject arbitrary foreign bindings at lowering time.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{HashMap, HashSet};
 
 use flick_ir::memory::{Block, Exit, ForeignCallSpec, Instruction, Operation, Program, WireHint};
 #[cfg(not(target_arch = "wasm32"))]
@@ -40,8 +40,8 @@ pub(super) struct BridgeFamilies {
     pub schedule: bool,
 }
 
-pub(super) fn detect_families(sources: &BTreeMap<Name, &Item>, roots: &[&Name]) -> BridgeFamilies {
-    let mut visited = BTreeSet::new();
+pub(super) fn detect_families(sources: &HashMap<Name, &Item>, roots: &[&Name]) -> BridgeFamilies {
+    let mut visited = HashSet::new();
     let mut stack: Vec<Name> = roots.iter().map(|n| (*n).clone()).collect();
     let mut families = BridgeFamilies::default();
     while let Some(name) = stack.pop() {

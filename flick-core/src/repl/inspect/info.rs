@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::HashSet;
 use std::fmt::Write as _;
 
 use super::doc_and_format::{
@@ -294,7 +294,7 @@ impl Session {
         let target_mod = export.entity.module.as_str();
         let target_name = export.entity.name.as_str();
 
-        let mut seen = BTreeSet::new();
+        let mut seen = HashSet::new();
         let mut out = Vec::new();
         let all_interfaces = builtins()
             .iter()

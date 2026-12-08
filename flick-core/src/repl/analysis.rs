@@ -1,7 +1,7 @@
 //! Type and IR inspection helpers for REPL phrases and session commands
 //! (`:handle`, `:provide`, `:bg`).
 
-use crate::build::builtin_bundle_of;
+use crate::build::builtin_module_of;
 use crate::iface::Interface;
 use crate::ir::{Expr, ExprKind, ItemKind, Module};
 use crate::project::Compilation;
@@ -283,14 +283,20 @@ pub(super) fn has_explicit_show(
             return true;
         }
     }
-    let bundle = builtin_bundle_of(false);
-    let builtin_ifaces = builtins();
-    for ir_mod in &bundle.modules {
-        if matches!(ir_mod.name.as_str(), "Prelude" | "Instances") {
+    for iface in builtins() {
+        if matches!(iface.module.as_str(), "Prelude" | "Instances") {
             continue;
         }
-        if let Some(iface) = builtin_ifaces.iter().find(|i| i.module == ir_mod.name)
-            && module_has_explicit_show(ir_mod, iface, module, name)
+        let has_matching_show = iface.instances.iter().any(|inst| {
+            let (class_head, _) = strip_wrappers(&inst.head).spine();
+            matches!(
+                class_head,
+                Type::Con { module: cm, name: cn } if lang::is(Lang::Show, cm, cn)
+            ) && instance_targets_con(&inst.head, module, name)
+        });
+        if has_matching_show
+            && let Some(lowered) = builtin_module_of(&iface.module, false)
+            && module_has_explicit_show(&lowered.module, iface, module, name)
         {
             return true;
         }

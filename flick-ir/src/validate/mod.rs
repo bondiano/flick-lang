@@ -19,9 +19,10 @@ mod tests;
 #[cfg(test)]
 mod typed_tests;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::mem;
 
+use crate::sort::sort_strings;
 use crate::{Expr, ExprKind, FileId, Handler, ItemKind, Pat, Program, Span, Stage, Stmt, TypeRef};
 use decls::TypeIndex;
 
@@ -50,7 +51,7 @@ pub fn validate(
         gadt_depth: 0,
         problems: Vec::new(),
     };
-    let mut seen = BTreeSet::new();
+    let mut seen = HashSet::new();
     for module in &program.modules {
         if !seen.insert(module.name.as_str()) {
             v.problems
@@ -122,7 +123,7 @@ struct LocalBinding {
 }
 
 struct Validator<'p> {
-    modules: BTreeSet<&'p str>,
+    modules: HashSet<&'p str>,
     external: &'p dyn Fn(&str) -> bool,
     files: &'p BTreeSet<FileId>,
     types: &'p TypeIndex<'p>,
@@ -167,7 +168,7 @@ impl Validator<'_> {
     }
 
     fn push_pat(&mut self, pat: &Pat, binder_types: &[(String, TypeRef)]) {
-        let map: BTreeMap<&str, &TypeRef> =
+        let map: HashMap<&str, &TypeRef> =
             binder_types.iter().map(|(n, t)| (n.as_str(), t)).collect();
         let mut names = Vec::new();
         bind(pat, &mut names);
@@ -514,16 +515,18 @@ pub(super) fn bind(pat: &Pat, scope: &mut Vec<String>) {
         Pat::Or(alternatives) => {
             let common = alternatives
                 .iter()
-                .fold(None, |common: Option<BTreeSet<String>>, p| {
+                .fold(None, |common: Option<HashSet<String>>, p| {
                     let mut names = Vec::new();
                     bind(p, &mut names);
-                    let names: BTreeSet<_> = names.into_iter().collect();
+                    let names: HashSet<_> = names.into_iter().collect();
                     Some(match common {
                         Some(common) => common.intersection(&names).cloned().collect(),
                         None => names,
                     })
                 });
-            scope.extend(common.into_iter().flatten());
+            let mut common: Vec<String> = common.into_iter().flatten().collect();
+            sort_strings(&mut common);
+            scope.extend(common);
         }
         Pat::List(items, rest) => {
             for p in items {

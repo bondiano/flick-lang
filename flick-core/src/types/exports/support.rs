@@ -1,8 +1,9 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{HashMap, HashSet};
 use std::mem;
 
 use super::{Checker, Decl, Entity, Form, Interface, ModuleSignature, TypeDef};
 use crate::iface::{SupportType, support};
+use crate::sort::sort_dyn;
 
 impl Checker<'_> {
     pub(in crate::types) fn collect_support_types(
@@ -10,7 +11,7 @@ impl Checker<'_> {
         interface: &Interface,
     ) -> Result<Vec<SupportType>, String> {
         // `extend`, not `collect`: collecting compiles a sort of `Entity` into the wasm compiler.
-        let mut public = BTreeSet::new();
+        let mut public = HashSet::new();
         public.extend(
             interface
                 .exports
@@ -21,8 +22,8 @@ impl Checker<'_> {
         let mut roots = interface.clone();
         roots.support_types.clear();
         let mut queue = support::dependencies(&roots);
-        let mut seen = BTreeSet::new();
-        let mut found = BTreeMap::new();
+        let mut seen = HashSet::new();
+        let mut found = HashMap::new();
         while let Some(mut entity) = queue.pop_first() {
             if !seen.insert(entity.clone())
                 || public.contains(&entity)
@@ -78,7 +79,9 @@ impl Checker<'_> {
                 found.insert(entity, record);
             }
         }
-        Ok(found.into_values().collect())
+        let mut out: Vec<SupportType> = found.into_values().collect();
+        sort_dyn(&mut out, &mut |a, b| a.entity.cmp(&b.entity));
+        Ok(out)
     }
 
     fn support_definition(&self, entity: &Entity, definition: &TypeDef) -> TypeDef {
@@ -157,7 +160,7 @@ impl Checker<'_> {
     fn support_owner_path(&self, root: &str, interface: &Interface) -> Option<Vec<String>> {
         let mut current = interface;
         let mut path = Vec::new();
-        let mut seen = BTreeSet::new();
+        let mut seen = HashSet::new();
         while current.module != root {
             if !seen.insert(current.module.as_str()) {
                 return None;
