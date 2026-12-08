@@ -145,10 +145,14 @@ func (c *wsConn) write(data []byte, text bool) error {
 // shut sends a close frame of `code` and closes the connection.
 func (c *wsConn) shut(code uint16) {
 	// A peer that stopped reading cannot hold owner shutdown indefinitely.
-	// The deadline is set before the write's lock: a write already stalled
-	// on the peer holds that lock and must be ended too.
+	// The deadline is set twice: before the write's lock, so a write already
+	// stalled on the peer is ended too, and again under it, since that
+	// write's own cleanup may have cleared it before the close went out.
 	c.conn.SetWriteDeadline(time.Now().Add(time.Second))
-	c.writeFrame(8, binary.BigEndian.AppendUint16(nil, code))
+	c.wmu.Lock()
+	c.conn.SetWriteDeadline(time.Now().Add(time.Second))
+	c.writeFrameLocked(8, binary.BigEndian.AppendUint16(nil, code))
+	c.wmu.Unlock()
 	c.conn.Close()
 }
 

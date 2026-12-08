@@ -820,8 +820,12 @@ func isInterruption(r any) bool {
 // panic is a defect, and so is a message that arrives instead.
 func TestWebSocketShutdownWakesAWaitingHandler(t *testing.T) {
 	waking := make(chan string, 1)
+	started := make(chan struct{})
 	address, stop := serveSockets(t, socketHandler(func(fb *Fiber, socket Value) Value {
 		outcome := ""
+		// the shutdown must not beat the handler into its body, or there is
+		// nothing to wake and this test would wait for a fiber never started
+		close(started)
 		func() {
 			defer func() {
 				r := recover()
@@ -846,6 +850,11 @@ func TestWebSocketShutdownWakesAWaitingHandler(t *testing.T) {
 	}))
 	client := wsTestClient(t, address)
 	defer client.conn.Close()
+	select {
+	case <-started:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the handler never ran")
+	}
 	stop()
 	select {
 	case outcome := <-waking:
@@ -951,6 +960,38 @@ func TestWebSocketServerBoundsTheFramesOfOneMessage(t *testing.T) {
 		t.Fatalf("write: %v", err)
 	}
 	expectClientClose(t, client, 1008)
+}
+
+// A pong in flight must not take the close's write deadline with it: a peer
+// that stopped reading cannot hold the shutdown either.
+func TestWebSocketShutdownOutlivesAPongInFlight(t *testing.T) {
+	local, remote := net.Pipe()
+	defer remote.Close()
+	ws := &wsConn{conn: local}
+	ponging := make(chan struct{})
+	go func() {
+		close(ponging)
+		// blocks in the write, holding the lock
+		ws.writeControl(10, []byte("pong"))
+	}()
+	<-ponging
+	// wait until the pong holds the lock, so the close meets it there
+	holding := time.Now().Add(5 * time.Second)
+	for ws.wmu.TryLock() {
+		ws.wmu.Unlock()
+		if time.Now().After(holding) {
+			t.Fatal("the pong never took the write lock")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	closed := make(chan struct{})
+	go func() { ws.shut(1000); close(closed) }()
+	select {
+	case <-closed:
+	case <-time.After(5 * time.Second):
+		local.Close()
+		t.Fatal("the close waited forever for a peer that read no pong")
+	}
 }
 
 // A request with two Sec-WebSocket-Key headers cannot be answered.
