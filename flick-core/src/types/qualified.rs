@@ -426,6 +426,11 @@ impl Checker<'_> {
                 );
                 Type::Error
             }
+            // a module of a package it does not see, not the type of its name
+            Some(_) if self.env.hides(qualifier) => {
+                self.error(codes::T001, span, unknown_module(qualifier));
+                Type::Error
+            }
             Some(_) => {
                 self.error(
                     codes::T001,

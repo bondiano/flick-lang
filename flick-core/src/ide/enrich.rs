@@ -7,11 +7,12 @@ use super::Ide;
 use super::complete::{Completion, CompletionKind, completion};
 use super::expect::Expected;
 use crate::iface::{Entity, Namespace};
+use crate::project::Analyzed;
 use crate::resolve::import_edit;
 use crate::source::FileId;
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
-use crate::types::builtins;
+use crate::types::{builtins, sees_module};
 
 /// The sort group of names that need a qualifier or an import.
 const ELSEWHERE: u8 = 4;
@@ -103,7 +104,9 @@ impl Ide<'_> {
         let builtin = builtins()
             .iter()
             .filter(|i| {
-                !i.module.contains('.') && !matches!(i.module.as_str(), "Prelude" | "Instances")
+                !i.module.contains('.')
+                    && !matches!(i.module.as_str(), "Prelude" | "Instances")
+                    && sees(m, &i.module)
             })
             .map(|i| (i.module.clone(), false));
         let mut seen: HashSet<Entity> = HashSet::new();
@@ -151,6 +154,12 @@ impl Ide<'_> {
         }
         out
     }
+}
+
+/// Whether `m` sees the built-in module `module`: a core one always, one of
+/// an official package when its manifest declares the package.
+pub(super) fn sees(m: &Analyzed, module: &str) -> bool {
+    sees_module(m.packages.as_deref(), module)
 }
 
 /// The parameter names of each top-level function `let`.

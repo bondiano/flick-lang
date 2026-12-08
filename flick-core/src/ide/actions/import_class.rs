@@ -2,6 +2,7 @@
 
 use std::collections::HashSet;
 
+use super::super::enrich::sees;
 use super::super::{Ide, tree};
 use super::{Action, edit};
 use crate::diagnostics::codes;
@@ -52,7 +53,9 @@ impl Ide<'_> {
         let builtin = builtins()
             .iter()
             .filter(|i| {
-                !i.module.contains('.') && !matches!(i.module.as_str(), "Prelude" | "Instances")
+                !i.module.contains('.')
+                    && !matches!(i.module.as_str(), "Prelude" | "Instances")
+                    && sees(m, &i.module)
             })
             .map(|i| i.module.clone());
         let mut seen = HashSet::new();

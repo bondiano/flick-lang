@@ -93,7 +93,10 @@ impl Key {
         let flags = [
             (self.file != current.file, "file"),
             (self.text != current.text, "source"),
-            (self.config != current.config || env_changed, "config"),
+            (
+                self.config != current.config || self.packages != current.packages || env_changed,
+                "config",
+            ),
             (
                 self.lower != current.lower
                     || self.cached_ir != current.cached_ir
@@ -143,6 +146,7 @@ impl Checking<'_> {
             // the code of its blocks too, which other modules' blocks change
             text: self.text_of(loaded).to_owned(),
             config: self.project.map(|p| p.config.clone()),
+            packages: loaded.syntax.packages.clone(),
             #[cfg(not(target_arch = "wasm32"))]
             foreign_backend: self.foreign_backend_for(loaded),
             #[cfg(not(target_arch = "wasm32"))]

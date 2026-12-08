@@ -41,6 +41,8 @@ pub struct Analyzed {
     /// The modules it imports with `exposing (..)` without writing the
     /// imports: `Std.Prelude` in a project that declares `std`.
     pub implicit: Vec<String>,
+    /// The official packages whose built-in modules it sees; `None`, all.
+    pub packages: Option<Vec<&'static str>>,
 }
 
 impl Analyzed {
@@ -67,6 +69,7 @@ impl Analyzed {
             implicit: (loaded.syntax.implicit.iter())
                 .map(|i| i.module.clone())
                 .collect(),
+            packages: loaded.syntax.packages.clone(),
         }
     }
 }

@@ -2,7 +2,8 @@
 //! each implicit package comes from the package the project depends on, by its
 //! name in `[dependencies]` or, without one, the tag of this compiler's
 //! release, which `flick install` fetches and `flick.lock` pins. A compiler
-//! built from a checkout takes that checkout's own instead of the tag.
+//! built from a checkout takes that checkout's own instead of the tag, also
+//! for a dependency that names this compiler's release.
 //! `FLICK_STD_PATH` names a directory to use for the first of them instead,
 //! the others beside it, as this repository's own builds do.
 
@@ -157,8 +158,10 @@ fn in_project(project: &Project, name: &str) -> Result<PathBuf, String> {
     if (project.config.package.as_ref()).is_some_and(|p| p.name == name) {
         return Ok(project.root.clone());
     }
+    // a checkout's own release stands for the one of its version
+    let this_release = official_source(name, toolchain::COMPILER);
     if is_implicit_package(name)
-        && !project.config.dependencies.iter().any(|d| d.name == name)
+        && (project.config.dependencies.iter()).all(|d| d.name != name || d.source == this_release)
         && let Some(package) = local_package(&project.root, name)
     {
         return Ok(package);

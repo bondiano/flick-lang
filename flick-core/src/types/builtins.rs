@@ -5,6 +5,7 @@
 //! implicit packages the host hands over with [`set_implicit_packages`]
 //! before any module is checked.
 
+use std::collections::HashMap;
 #[cfg(feature = "native-project")]
 use std::env;
 #[cfg(feature = "native-project")]
@@ -90,9 +91,23 @@ pub fn has_implicit_packages() -> bool {
 
 /// The implicit package `module` belongs to.
 pub fn implicit_package_of(module: &str) -> Option<&'static str> {
-    (implicit().iter())
-        .find(|package| package.modules.iter().any(|(name, _)| *name == module))
-        .map(|package| package.name)
+    static OWNERS: OnceLock<HashMap<&'static str, &'static str>> = OnceLock::new();
+    let owners = OWNERS.get_or_init(|| {
+        let mut owners = HashMap::new();
+        for package in implicit() {
+            for (name, _) in package.modules {
+                owners.entry(*name).or_insert(package.name);
+            }
+        }
+        owners
+    });
+    owners.get(module).copied()
+}
+
+/// Whether a module that sees the official packages `packages`, all of them
+/// with `None`, sees the built-in module `module`: a core one always.
+pub fn sees_module(packages: Option<&[&str]>, module: &str) -> bool {
+    packages.is_none_or(|seen| implicit_package_of(module).is_none_or(|p| seen.contains(&p)))
 }
 
 /// The tables that bind the foreign declarations of the core modules and the

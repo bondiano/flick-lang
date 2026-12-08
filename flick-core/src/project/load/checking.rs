@@ -216,6 +216,8 @@ struct Key {
     text: String,
     /// The effective configuration, including programmatically supplied values.
     config: Option<Config>,
+    /// The official packages whose built-in modules it sees.
+    packages: Option<Vec<&'static str>>,
     #[cfg(not(target_arch = "wasm32"))]
     foreign_backend: types::ForeignBackendSpec,
     #[cfg(not(target_arch = "wasm32"))]

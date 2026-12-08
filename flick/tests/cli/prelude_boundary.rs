@@ -1,10 +1,12 @@
 //! The fixtures of `tests/boundary/` that pin the language boundary of
 //! `docs/architecture/prelude-boundary.md`: a project that declares no
-//! package, one that declares `std`, and a variant of each that names what
-//! its graph lacks. The variants still check while the compiler makes every
-//! built-in module ambient; the cutover turns them into errors. The
-//! language-only fixtures also run with every implicit package empty, which
-//! is what a project without dependencies gets after the cutover.
+//! package, one that declares `std`, and variants that name what their graph
+//! lacks. A module of `std` without `std` declared is an error already; the
+//! other variants still check while `List` is a module of the compiler and a
+//! declared `std`'s modules need no import, and the cutover turns them into
+//! errors. The language-only fixtures also run with every implicit package
+//! empty, which is what a project without dependencies gets after the
+//! cutover.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -78,8 +80,9 @@ fn boundary_fixtures_check_offline() {
     for name in [
         "prelude-only",
         "std-explicit",
-        // Pinned old behavior: today `List` and `Duration` are ambient. After
-        // the cutover the first needs `std` in `flick.toml` and the second
+        // Pinned old behavior: `List` is still a module of the compiler, and
+        // a declared `std`'s `Duration` needs no import. After the cutover
+        // the first needs `std` in `flick.toml` and the second
         // `import Duration`.
         "prelude-only-library-name",
         "std-explicit-missing-import",
@@ -87,6 +90,24 @@ fn boundary_fixtures_check_offline() {
         let out = flick_in(fixture(name), &["check", "--offline"]);
         assert_eq!(out.status.code(), Some(0), "{name}: {}", text(&out.stderr));
     }
+}
+
+#[test]
+fn a_module_of_std_needs_std_declared() {
+    let out = flick_in(fixture("prelude-only-std-module"), &["check", "--offline"]);
+    let err = text(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{err}");
+    assert!(
+        err.contains(
+            "error[FLICK-R021]: module `Duration` belongs to the package `std`, which is not declared"
+        ),
+        "{err}"
+    );
+    let fix = format!(
+        "add `std = \"{}\"` to `[dependencies]`",
+        flick_core::VERSION
+    );
+    assert!(err.contains(&fix), "{err}");
 }
 
 #[test]

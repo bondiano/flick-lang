@@ -250,6 +250,8 @@ parallel work takes the same next code.
 - `prelude-only-library-name` (`List.length` without `std`) and
   `std-explicit-missing-import` (`Duration` without `import`) check today.
   The cutover turns both into the errors above, and the test changes with it.
+- `prelude-only-std-module` (`Duration` without `std`) is `FLICK-R021`: a
+  project sees the modules of an official package only when it declares it.
 
 Both programs run on the VM, JS and Go. `prelude-only` also runs, and
 `prelude-only-escape` is rejected with `FLICK-G002`, with every implicit

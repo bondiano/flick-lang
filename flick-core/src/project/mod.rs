@@ -112,6 +112,12 @@ pub trait Host {
     fn outside(&self) -> Option<Arc<dyn Outside>> {
         None
     }
+    /// The official packages every module sees, whatever manifests declare:
+    /// a host's own selection, as the playground's. `None`: a project's
+    /// modules see what its manifest declares, the others the host graph.
+    fn packages(&self) -> Option<&'static [&'static str]> {
+        None
+    }
     /// The directory that stands for a declared `std`, so that its modules
     /// built into the run and those loaded as a package come from one
     /// source: `FLICK_STD_PATH`, which a checkout's own builds set.

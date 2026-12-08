@@ -36,7 +36,7 @@ use tracing::{debug, debug_span};
 #[cfg(feature = "wasm-backends")]
 use crate::backends;
 use crate::backends::options;
-use crate::{plugins, sources};
+use crate::{plugins, sources, stdlib};
 
 pub(super) static BUILTIN_DIR: LazyLock<PathBuf> = LazyLock::new(|| {
     let temp = env::temp_dir();
@@ -101,6 +101,10 @@ impl Host for Overlay<'_> {
     /// The editor reaches no network: an answer comes from a snapshot.
     fn outside(&self) -> Option<Arc<dyn Outside>> {
         Some(plugins::outside(true))
+    }
+
+    fn std_override(&self) -> Option<PathBuf> {
+        stdlib::std_dir()
     }
 
     #[cfg(feature = "wasm-backends")]
@@ -538,6 +542,7 @@ pub(super) fn analyze_builtin(path: &Path, index: usize) -> Snapshot {
                 editing: Vec::new(),
                 expansion: None,
                 implicit: Vec::new(),
+                packages: None,
             }],
             compilation: Compilation::default(),
             diagnostics,

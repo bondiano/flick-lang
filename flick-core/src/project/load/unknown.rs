@@ -58,11 +58,12 @@ impl Loader<'_> {
             })
     }
 
-    /// `R021` for `module`, which left the compiler for an official package
-    /// that the importer's manifest does not declare. Its safe fix declares
-    /// the release of this compiler in the project's manifest.
+    /// `R021` for `module`, a module of an official package, built in or
+    /// moved there from the compiler, that the importer's manifest does not
+    /// declare. Its safe fix declares the release of this compiler in the
+    /// project's manifest.
     fn undeclared_package(&self, importer: usize, module: &str, span: Span) -> Option<Diagnostic> {
-        let package = moved_to(module)?;
+        let package = types::implicit_package_of(module).or_else(|| moved_to(module))?;
         if self.declares(importer, package) {
             return None;
         }
@@ -102,9 +103,8 @@ impl Loader<'_> {
         match &self.modules[importer].root {
             Root::Package(owner) => {
                 #[cfg(feature = "native-project")]
-                return (self.packages.libraries()).any(|(name, _, library)| {
-                    name == owner && library.dependencies.iter().any(|d| d.as_str() == package)
-                });
+                return (self.packages.declared_by(owner))
+                    .is_some_and(|declared| declared.iter().any(|d| d == package));
                 #[cfg(not(feature = "native-project"))]
                 {
                     let _ = (owner, package);
