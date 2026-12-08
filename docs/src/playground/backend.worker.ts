@@ -5,20 +5,40 @@
 import {
   BackendComponent,
   base64ToBytes,
-  bytesToBase64,
   type BackendDiagnostic,
   type BackendPin,
   type BuildRequest,
   type BuildResult,
+  type CompiledJsRequest,
   type Descriptor,
+  type PhraseRequest,
 } from "./backend-component.ts";
 
-export interface BackendWorkerRequest {
-  readonly id: number;
-  readonly pin: BackendPin;
-  readonly request: Omit<BuildRequest, "program"> & { readonly program: ReadonlyArray<number> };
-  readonly program_b64: string;
-  readonly inputs: Readonly<Record<string, string>>;
+const textDecoder = new TextDecoder("utf-8", { fatal: true });
+
+export type BackendWorkerRequest =
+  | {
+      readonly action?: "build";
+      readonly id: number;
+      readonly pin: BackendPin;
+      readonly request: Omit<BuildRequest, "program"> & { readonly program: ReadonlyArray<number> };
+      readonly blob: ArrayBuffer;
+      readonly programRange: readonly [number, number];
+      readonly inputRanges: Readonly<Record<string, readonly [number, number]>>;
+    }
+  | {
+      readonly action: "emit_phrase";
+      readonly id: number;
+      readonly request: CompiledJsRequest;
+    };
+
+export interface EmittedPhraseChunk {
+  readonly module: string;
+  readonly path: string;
+  readonly code: string;
+  readonly imports: ReadonlyArray<string>;
+  readonly entry_symbol: string | null;
+  readonly builtins: Readonly<Record<string, string>>;
 }
 
 export type BackendWorkerPayload =
@@ -28,7 +48,11 @@ export type BackendWorkerPayload =
       readonly result: Omit<BuildResult, "artifacts"> & {
         readonly artifacts: ReadonlyArray<Omit<BuildResult["artifacts"][number], "bytes"> & { readonly bytes: ReadonlyArray<number> }>;
       };
-      readonly artifact_bytes_b64: ReadonlyArray<string>;
+      readonly artifact_ranges: ReadonlyArray<readonly [number, number]>;
+    }
+  | {
+      readonly status: "phrase_ok";
+      readonly chunk: EmittedPhraseChunk;
     }
   | {
       readonly status: "err";
@@ -41,7 +65,7 @@ export type BackendWorkerPayload =
     };
 
 export type BackendWorkerReply =
-  | { readonly id: number; readonly payload: BackendWorkerPayload }
+  | { readonly id: number; readonly payload: BackendWorkerPayload; readonly blob?: ArrayBuffer }
   | { readonly id: number; readonly error: string };
 
 let loaded: Promise<BackendComponent> | undefined;
@@ -72,17 +96,107 @@ const component = async (): Promise<BackendComponent> => {
   }
 };
 
+const sliceBlob = (blob: ArrayBuffer, range: readonly [number, number], label: string): Uint8Array => {
+  const [start, len] = range;
+  if (start < 0 || len < 0 || start + len > blob.byteLength) {
+    throw new Error(`Prepared ${label} range [${start}, ${len}] exceeds blob length ${blob.byteLength}`);
+  }
+  return new Uint8Array(blob, start, len);
+};
+
 onmessage = async (event: MessageEvent<BackendWorkerRequest>) => {
   const message = event.data;
   try {
     const backend = await component();
+    if (message.action === "emit_phrase") {
+      const req = message.request;
+      const phraseRequest: PhraseRequest = {
+        backend: req.backend,
+        phrase_id: req.phrase_id,
+        module: req.module,
+        kind: req.kind,
+        entry: req.entry,
+        is_task: req.is_task,
+        show_entry: req.show_entry,
+        exports: req.exports,
+        program: base64ToBytes(req.program_b64),
+        prior_phrases: req.prior_phrases.map((prior) => ({
+          id: prior.id,
+          module: prior.module,
+          exports: prior.exports,
+          artifact_path: prior.artifact_path,
+          interface: new Uint8Array(0),
+        })),
+        options: req.options,
+      };
+      const emitted = await backend.emitPhrase(phraseRequest);
+      if (!emitted.ok) {
+        postMessage({
+          id: message.id,
+          payload: {
+            status: "err",
+            descriptor: backend.descriptor,
+            diagnostics: emitted.diagnostics,
+          },
+        } satisfies BackendWorkerReply);
+        return;
+      }
+      if (emitted.value.diagnostics.some((d) => d.severity === "Error")) {
+        postMessage({
+          id: message.id,
+          payload: {
+            status: "err",
+            descriptor: backend.descriptor,
+            diagnostics: emitted.value.diagnostics,
+          },
+        } satisfies BackendWorkerReply);
+        return;
+      }
+      let code = "";
+      let foundEntry = false;
+      const builtins: Record<string, string> = {};
+      for (const artifact of emitted.value.artifacts) {
+        if (artifact.path === emitted.value.entry_artifact) {
+          code = textDecoder.decode(artifact.bytes);
+          foundEntry = true;
+        } else if (artifact.kind === "Source") {
+          builtins[artifact.path] = textDecoder.decode(artifact.bytes);
+        }
+      }
+      if (!foundEntry) {
+        postMessage({
+          id: message.id,
+          payload: {
+            status: "transport_error",
+            message: `Phrase output entry artifact \`${emitted.value.entry_artifact}\` missing`,
+          },
+        } satisfies BackendWorkerReply);
+        return;
+      }
+      postMessage({
+        id: message.id,
+        payload: {
+          status: "phrase_ok",
+          chunk: {
+            module: req.module,
+            path: emitted.value.entry_artifact,
+            code,
+            imports: [],
+            entry_symbol: emitted.value.entry_symbol,
+            builtins,
+          },
+        },
+      } satisfies BackendWorkerReply);
+      return;
+    }
+
     const request: BuildRequest = {
       ...message.request,
-      program: base64ToBytes(message.program_b64),
+      program: sliceBlob(message.blob, message.programRange, "program"),
     };
     const inputs = new Map<string, Uint8Array>();
-    for (const [id, b64] of Object.entries(message.inputs)) {
-      inputs.set(id, base64ToBytes(b64));
+    for (const [id, range] of Object.entries(message.inputRanges)) {
+      inputs.set(id, sliceBlob(message.blob, range, `input \`${id}\``));
     }
     const checked = await backend.checkTarget(request, inputs);
     if (!checked.ok) {
@@ -108,25 +222,40 @@ onmessage = async (event: MessageEvent<BackendWorkerRequest>) => {
       } satisfies BackendWorkerReply);
       return;
     }
-    const artifactBytes = generated.value.artifacts.map((artifact) => bytesToBase64(artifact.bytes));
+    const artifacts = generated.value.artifacts;
+    let total = 0;
+    for (const artifact of artifacts) total += artifact.bytes.byteLength;
+    const outBlob = new Uint8Array(total);
+    const artifactRanges: Array<readonly [number, number]> = [];
+    let offset = 0;
+    for (const artifact of artifacts) {
+      const len = artifact.bytes.byteLength;
+      outBlob.set(artifact.bytes, offset);
+      artifactRanges.push([offset, len]);
+      offset += len;
+    }
     const wireResult = {
       ...generated.value,
-      artifacts: generated.value.artifacts.map((artifact) => ({
+      artifacts: artifacts.map((artifact) => ({
         id: artifact.id,
         path: artifact.path,
         kind: artifact.kind,
         bytes: [],
       })),
     };
-    postMessage({
-      id: message.id,
-      payload: {
-        status: "ok",
-        descriptor: backend.descriptor,
-        result: wireResult,
-        artifact_bytes_b64: artifactBytes,
-      },
-    } satisfies BackendWorkerReply);
+    postMessage(
+      {
+        id: message.id,
+        payload: {
+          status: "ok",
+          descriptor: backend.descriptor,
+          result: wireResult,
+          artifact_ranges: artifactRanges,
+        },
+        blob: outBlob.buffer,
+      } satisfies BackendWorkerReply,
+      { transfer: [outBlob.buffer] },
+    );
   } catch (error) {
     postMessage({
       id: message.id,

@@ -171,6 +171,7 @@ const offer = (view: EditorView): boolean => {
 
 class Editor implements PluginValue {
   private timer: number | undefined;
+  private controller: AbortController | undefined;
   private generation = 0;
   private destroyed = false;
 
@@ -185,6 +186,7 @@ class Editor implements PluginValue {
   destroy(): void {
     this.destroyed = true;
     if (this.timer !== undefined) clearTimeout(this.timer);
+    this.controller?.abort();
     document.querySelector(".fp-ide-menu")?.remove();
   }
 
@@ -198,14 +200,17 @@ class Editor implements PluginValue {
   }
 
   private async load(): Promise<void> {
+    this.controller?.abort();
+    const controller = new AbortController();
+    this.controller = controller;
     const source = this.view.state.doc.toString();
     const at = this.view.state.selection.main.head;
     const before = at > 0 ? source.slice(at - 1, at) : "";
     const generation = ++this.generation;
     const [kinds, help] = await Promise.all([
-      request({ action: "tokens", source }).catch(() => null),
+      request({ action: "tokens", source }, controller.signal).catch(() => null),
       before === "(" || before === ","
-        ? request({ action: "signature", source, at }).catch(() => null)
+        ? request({ action: "signature", source, at }, controller.signal).catch(() => null)
         : Promise.resolve(null),
     ]);
     if (this.destroyed || generation !== this.generation || this.view.state.doc.toString() !== source) return;

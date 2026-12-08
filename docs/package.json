@@ -6,8 +6,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "node scripts/api.mjs && astro dev",
-    "build": "node scripts/api.mjs && astro build",
+    "dev": "node scripts/api.mjs && node scripts/errors.mjs --public && astro dev",
+    "build": "node scripts/api.mjs && node scripts/errors.mjs --public && astro build",
     "preview": "astro preview",
     "typecheck": "astro check",
     "test": "node --test --test-concurrency=1 test/*.test.ts",

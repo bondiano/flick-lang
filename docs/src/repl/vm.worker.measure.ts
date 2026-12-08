@@ -114,10 +114,10 @@ export const handleMeasureAlloc = (
   if (compiler === undefined || vm === undefined) {
     throw new Error("VM worker not initialized");
   }
-  const compiled = JSON.parse(compiler.compile_measure(expr)) as RawCompileMeasure;
+  const compiled = JSON.parse(compiler.compile_measure_with_engine(expr, "vm")) as RawCompileMeasure;
   if (!compiled.ok) return mapMeasureCompileError(compiled);
-  const cbor = compiled.vm.memory_ir_cbor_b64;
-  if (!cbor) {
+  const cbor = compiled.vm?.memory_ir_cbor_b64;
+  if (!compiled.vm || !cbor) {
     return {
       ok: false,
       outcome: { kind: "fault", message: "missing lowered VM payload for :alloc", stdout: "", stderr: "" },
@@ -194,10 +194,10 @@ export const handleMeasureTime = (
     throw new Error("VM worker not initialized");
   }
   const count = Math.max(1, Math.floor(runs));
-  const compiled = JSON.parse(compiler.compile_measure(expr)) as RawCompileMeasure;
+  const compiled = JSON.parse(compiler.compile_measure_with_engine(expr, "vm")) as RawCompileMeasure;
   if (!compiled.ok) return mapMeasureCompileError(compiled);
-  const cbor = compiled.vm.memory_ir_cbor_b64;
-  if (!cbor) {
+  const cbor = compiled.vm?.memory_ir_cbor_b64;
+  if (!compiled.vm || !cbor) {
     return {
       ok: false,
       outcome: { kind: "fault", message: "missing lowered VM payload for :time", stdout: "", stderr: "" },

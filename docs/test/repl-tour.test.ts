@@ -5,13 +5,21 @@ import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
+import {
+  BackendComponent,
+  base64ToBytes,
+  type BackendPin,
+} from "../src/playground/backend-component.ts";
+import type { BackendWorkerReply, BackendWorkerRequest } from "../src/playground/backend.worker.ts";
 import { openReplSession, replPageUrl } from "../src/playground/drafts.ts";
 import type { Namespace } from "../src/playground/loader.ts";
 import { createBrowserVmHost } from "../src/repl/browser-host.ts";
 import { createJsReplRuntime } from "../src/repl/js-runtime.ts";
 import type {
-  CompiledPhrasePayload,
+  CompiledJsRequest,
+  CompiledSessionPayload,
   EnterLostLetBangResult,
+  JsChunkPayload,
   JsWorkerEvent,
   JsWorkerRequest,
   LetBangBinderValue,
@@ -102,7 +110,9 @@ interface WasmCompilerModule {
   format_repl_value: (json: string, displayType: string | undefined, width: number | undefined) => string;
   ReplSession: new () => {
     submit(input: string): string;
+    submit_with_engine(input: string, engine: string): string;
     submit_replay_declaration(phraseId: number, input: string): string;
+    submit_replay_declaration_with_engine(phraseId: number, input: string, engine: string): string;
     enter_lost_let_bang(phraseId: number, source: string, bindersJson: string, reason: string): string;
     type_of(expr: string): string;
     kind_of(ty: string): string;
@@ -111,6 +121,7 @@ interface WasmCompilerModule {
     doc_of(name: string, width: number): string;
     drop_last(): boolean;
     reset(): void;
+    confirm_js_builtins?: (namesJson: string) => void;
     export_phrase_interfaces(): Uint8Array;
     export_repl_meta(): Uint8Array;
     import_image_meta(meta: Uint8Array): string;
@@ -189,8 +200,9 @@ interface RawSubmitOk {
       readonly val_entry: MemoryName;
       readonly binder_entries: ReadonlyArray<MemoryName>;
     } | null;
-  };
-  readonly js: CompiledPhrasePayload["js"];
+  } | null;
+  readonly js: JsChunkPayload | null;
+  readonly js_request?: CompiledJsRequest | null;
 }
 
 type RawSubmit =
@@ -203,8 +215,96 @@ const createRealWasmHost = (
   vmMod: WasmVmModule,
 ): { readonly host: ReplSessionHost; readonly dispose: () => void } => {
   const activeVms: Array<{ shutdown(): void }> = [];
+  let cachedBackend: Promise<BackendComponent> | undefined;
+  const loadBackend = (): Promise<BackendComponent> => {
+    cachedBackend ??= (async () => {
+      const componentBytes = new Uint8Array(readFileSync(path.join(repo, "backends/js/package/component.wasm")));
+      const componentPin = JSON.parse(readFileSync(path.join(repo, "backends/js/package/backend.json"), "utf8")) as BackendPin;
+      return BackendComponent.load(componentBytes, componentPin);
+    })();
+    return cachedBackend;
+  };
+  const decoder = new TextDecoder("utf-8", { fatal: true });
+
   const host = new ReplSessionHost({
     storage: createMemoryReplStorage(),
+    createBackendWorker: () => {
+      const port: WorkerPort<BackendWorkerRequest, BackendWorkerReply> = {
+        onmessage: null,
+        onerror: null,
+        terminate() {},
+        postMessage(req: BackendWorkerRequest) {
+          void (async () => {
+            try {
+              if (req.action !== "emit_phrase") {
+                throw new Error(`unexpected backend action in test: ${req.action ?? "build"}`);
+              }
+              const backend = await loadBackend();
+              const jsReq = req.request;
+              const emitted = await backend.emitPhrase({
+                backend: jsReq.backend,
+                phrase_id: jsReq.phrase_id,
+                module: jsReq.module,
+                kind: jsReq.kind,
+                entry: jsReq.entry,
+                is_task: jsReq.is_task,
+                show_entry: jsReq.show_entry,
+                exports: jsReq.exports,
+                program: base64ToBytes(jsReq.program_b64),
+                prior_phrases: jsReq.prior_phrases.map((prior) => ({
+                  id: prior.id,
+                  module: prior.module,
+                  exports: prior.exports,
+                  artifact_path: prior.artifact_path,
+                  interface: new Uint8Array(0),
+                })),
+                options: jsReq.options,
+              });
+              if (!emitted.ok) {
+                port.onmessage?.({
+                  data: {
+                    id: req.id,
+                    payload: { status: "err", descriptor: backend.descriptor, diagnostics: emitted.diagnostics },
+                  },
+                } as unknown as MessageEvent<BackendWorkerReply>);
+                return;
+              }
+              let code = "";
+              const builtins: Record<string, string> = {};
+              for (const artifact of emitted.value.artifacts) {
+                if (artifact.path === emitted.value.entry_artifact) {
+                  code = decoder.decode(artifact.bytes);
+                } else if (artifact.kind === "Source") {
+                  builtins[artifact.path] = decoder.decode(artifact.bytes);
+                }
+              }
+              port.onmessage?.({
+                data: {
+                  id: req.id,
+                  payload: {
+                    status: "phrase_ok",
+                    chunk: {
+                      module: jsReq.module,
+                      path: emitted.value.entry_artifact,
+                      code,
+                      imports: [],
+                      entry_symbol: emitted.value.entry_symbol,
+                      builtins,
+                    },
+                  },
+                },
+              } as unknown as MessageEvent<BackendWorkerReply>);
+            } catch (err) {
+              const message = err instanceof Error ? err.message : String(err);
+              port.onmessage?.({
+                data: { id: req.id, payload: { status: "transport_error", message } },
+              } as unknown as MessageEvent<BackendWorkerReply>);
+            }
+          })();
+        },
+      };
+      return port;
+    },
     createVmWorker: () => {
       const compiler = new compilerMod.ReplSession();
       const vm = new vmMod.ReplVmSession();
@@ -255,7 +355,7 @@ const createRealWasmHost = (
         }
       };
 
-      const toPayload = (raw: RawSubmitOk, source: string): CompiledPhrasePayload => ({
+      const toPayload = (raw: RawSubmitOk, source: string): CompiledSessionPayload => ({
         kind:
           raw.phrase.let_bang != null
             ? "let_bang"
@@ -272,7 +372,8 @@ const createRealWasmHost = (
         type_descriptor: raw.phrase.type_descriptor ?? null,
         let_bang_binders: raw.phrase.let_bang?.binders ?? [],
         let_bang_binder_types: raw.phrase.let_bang?.binder_types ?? [],
-        js: raw.js,
+        js: raw.js ?? null,
+        js_request: raw.js_request ?? null,
       });
 
       const mapVm = (out: Record<string, unknown>, raw: RawSubmitOk, width: number): ReplEvalOutcome => {
@@ -295,8 +396,8 @@ const createRealWasmHost = (
         return { kind: "fault", message: String(out.message ?? out.kind), stdout, stderr: "" };
       };
 
-      const runSubmit = (input: string, evaluate: boolean, width: number): SubmitResult => {
-        const raw = JSON.parse(compiler.submit(input)) as RawSubmit;
+      const runSubmit = (input: string, evaluate: boolean, width: number, engine: "vm" | "js" = evaluate ? "vm" : "js"): SubmitResult => {
+        const raw = JSON.parse(compiler.submit_with_engine(input, engine)) as RawSubmit;
         if (!raw.ok) {
           return {
             outcome: { kind: "diagnostics", diagnostics: raw.diagnostics, fix: raw.fix ?? null },
@@ -304,8 +405,8 @@ const createRealWasmHost = (
           };
         }
         const compiled = toPayload(raw, input);
-        const cbor = raw.vm.memory_ir_cbor_b64;
-        if (!evaluate || !cbor) {
+        const cbor = raw.vm?.memory_ir_cbor_b64;
+        if (!evaluate || !raw.vm || !cbor) {
           return { outcome: { kind: "declaration", stdout: "", stderr: "" }, compiled, warnings: [] };
         }
         let vmOut: Record<string, unknown>;
@@ -359,9 +460,9 @@ const createRealWasmHost = (
               memoryIrHash: vmMod.image_memory_ir_hash(),
             } satisfies VmInitResult;
           case "submit":
-            return runSubmit(req.input, req.evaluate ?? true, req.width ?? 80);
+            return runSubmit(req.input, req.evaluate ?? true, req.width ?? 80, "vm");
           case "compile_only":
-            return runSubmit(req.input, false, 80);
+            return runSubmit(req.input, false, 80, "js");
           case "format_value":
             return compilerMod.format_repl_value(
               JSON.stringify(req.wireValue),
@@ -436,7 +537,9 @@ const createRealWasmHost = (
               ),
             ) as EnterLostLetBangResult;
           case "replay_declaration": {
-            const raw = JSON.parse(compiler.submit_replay_declaration(req.phraseId, req.input)) as
+            const raw = JSON.parse(
+              compiler.submit_replay_declaration_with_engine(req.phraseId, req.input, req.evaluate ? "vm" : "js"),
+            ) as
               | RawSubmitOk
               | { readonly ok: true; readonly tainted_lost: true }
               | { readonly ok: false; readonly diagnostics: ReadonlyArray<unknown> };
@@ -447,7 +550,7 @@ const createRealWasmHost = (
               return { outcome: { kind: "declaration", stdout: "", stderr: "" }, warnings: [], taintedLost: true };
             }
             const compiled = toPayload(raw, req.input);
-            if (!req.evaluate || !raw.vm.memory_ir_cbor_b64) {
+            if (!req.evaluate || !raw.vm?.memory_ir_cbor_b64) {
               return { outcome: { kind: "declaration", stdout: "", stderr: "" }, compiled, warnings: [] };
             }
             const vmOut = JSON.parse(
@@ -464,6 +567,9 @@ const createRealWasmHost = (
             return { source: compiler.phrase_source(req.phraseId) ?? null };
           case "switch_backend":
             return { backend: req.backend };
+          case "confirm_js_builtins":
+            compiler.confirm_js_builtins?.(JSON.stringify(req.modules));
+            return { confirmed: req.modules.length };
           default:
             throw new Error(`unhandled VM worker request in test: ${req.action}`);
         }
@@ -493,7 +599,11 @@ const createRealWasmHost = (
                 req.action === "init"
                   ? { ready: true }
                   : req.action === "eval_chunk"
-                    ? await rt.evalChunk(req.compiled, req.limits)
+                    ? await rt.evalChunk(
+                        req.compiled,
+                        req.limits,
+                        req.ephemeral === true ? { ephemeral: true } : undefined,
+                      )
                     : req.action === "reset"
                       ? (await rt.reset(), { reset: true })
                       : (rt.interrupt(), { signaled: true });

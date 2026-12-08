@@ -42,6 +42,10 @@ import type {
   OptionValue,
   PackageTarget,
   Parameter,
+  PhraseKind,
+  PhraseOutput,
+  PhraseRequest,
+  PriorPhrase,
   ProjectionDecl,
   RootHandler,
   RuntimeDependency,
@@ -415,3 +419,32 @@ const buildResultCodec = recordCodec<BuildResult>([
 
 export const checkTargetResultCodec = resultCodec(targetSupportCodec, listCodec(diagnosticCodec));
 export const generateResultCodec = resultCodec(buildResultCodec, listCodec(diagnosticCodec));
+
+const phraseKindCodec: Codec<PhraseKind> = enumCodec(["Expression", "Declaration", "LetBang"]);
+const priorPhraseCodec = recordCodec<PriorPhrase>([
+  ["id", u32Codec],
+  ["module", strCodec],
+  ["exports", listCodec(strCodec)],
+  ["artifact_path", optionCodec(strCodec)],
+  ["interface", bytesCodec],
+]);
+export const phraseRequestCodec = recordCodec<PhraseRequest>([
+  ["backend", backendPinCodec],
+  ["phrase_id", u32Codec],
+  ["module", strCodec],
+  ["kind", phraseKindCodec],
+  ["entry", optionCodec(strCodec)],
+  ["is_task", boolCodec],
+  ["show_entry", optionCodec(strCodec)],
+  ["exports", listCodec(strCodec)],
+  ["program", bytesCodec],
+  ["prior_phrases", listCodec(priorPhraseCodec)],
+  ["options", listCodec(optionValueCodec)],
+]);
+const phraseOutputCodec = recordCodec<PhraseOutput>([
+  ["artifacts", listCodec(artifactCodec)],
+  ["entry_artifact", strCodec],
+  ["entry_symbol", optionCodec(strCodec)],
+  ["diagnostics", listCodec(diagnosticCodec)],
+]);
+export const emitPhraseResultCodec = resultCodec(phraseOutputCodec, listCodec(diagnosticCodec));

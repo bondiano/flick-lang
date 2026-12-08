@@ -1,6 +1,6 @@
 // The compiler registry is the source of truth for the public error reference.
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -169,14 +169,50 @@ export function diagnosticAreaProblems() {
   });
 }
 
+export const publicExplainDir = path.join(root, "docs/public/explain");
+
+export function expectedPublicExplanations() {
+  const sourceFiles = readdirSync(explanations).filter((name) => /^[A-Z]\d{3}\.md$/.test(name)).sort();
+  const registered = entries.map(({ short }) => `${short}.md`).sort();
+  if (JSON.stringify(sourceFiles) !== JSON.stringify(registered)) throw new Error("Explanation files and diagnostic registry differ");
+  const files = new Map();
+  for (const { short } of entries) {
+    files.set(`${short}.md`, readFileSync(path.join(explanations, `${short}.md`), "utf8"));
+  }
+  return files;
+}
+
+export function writePublicExplanations(outDir = publicExplainDir) {
+  const expected = expectedPublicExplanations();
+  mkdirSync(outDir, { recursive: true });
+  for (const existing of readdirSync(outDir)) {
+    if (!expected.has(existing)) {
+      rmSync(path.join(outDir, existing), { recursive: true, force: true });
+    }
+  }
+  for (const [name, text] of expected) {
+    const dest = path.join(outDir, name);
+    if (!existsSync(dest) || readFileSync(dest, "utf8") !== text) {
+      writeFileSync(dest, text);
+    }
+  }
+  return expected.size;
+}
+
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const pages = expectedPages();
-  if (process.argv.includes("--write")) {
+  const writePages = process.argv.includes("--write");
+  const writePublic = process.argv.includes("--public");
+  if (writePages) {
     for (const [file, text] of pages) {
       mkdirSync(path.dirname(file), { recursive: true });
       writeFileSync(file, text);
     }
-  } else {
+  }
+  if (writePublic) {
+    writePublicExplanations();
+  }
+  if (!writePages && !writePublic) {
     const stale = problems();
     if (stale.length) {
       console.error(`Regenerate error pages with node docs/scripts/errors.mjs --write:\n${stale.join("\n")}`);

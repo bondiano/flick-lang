@@ -10,15 +10,19 @@
 //   when a VM image cannot be loaded (hash change or `:backend js` session).
 // - Handles Stop interruption with cooperative flag signaling and worker restart.
 
+import type { BackendWorkerReply, BackendWorkerRequest } from "../playground/backend.worker.ts";
 import { formatMeasuredOutput, formatTimeSummary, shiftTypeLinksForValue } from "./measure.ts";
 import type {
   BytecodeResult,
   ClassifyResult,
+  CompiledJsRequest,
   CompiledMeasurePayload,
   CompiledPhrasePayload,
+  CompiledSessionPayload,
   EnterLostLetBangResult,
   InspectCommand,
   InspectResult,
+  JsChunkPayload,
   JsWorkerEvent,
   JsWorkerOperation,
   JsWorkerRequest,
@@ -63,6 +67,7 @@ export interface ReplSessionHostOptions {
   readonly onStderr?: ((text: string) => void) | undefined;
   readonly createVmWorker?: (() => WorkerPort<VmWorkerRequest, VmWorkerEvent>) | undefined;
   readonly createJsWorker?: (() => WorkerPort<JsWorkerRequest, JsWorkerEvent>) | undefined;
+  readonly createBackendWorker?: (() => WorkerPort<BackendWorkerRequest, BackendWorkerReply>) | undefined;
 }
 
 export interface ImageOperationResult {
@@ -112,15 +117,35 @@ const defaultVmWorker = (): WorkerPort<VmWorkerRequest, VmWorkerEvent> =>
 const defaultJsWorker = (): WorkerPort<JsWorkerRequest, JsWorkerEvent> =>
   new Worker(new URL("./js.worker.ts", import.meta.url), { type: "module" });
 
+const defaultBackendWorker = (): WorkerPort<BackendWorkerRequest, BackendWorkerReply> =>
+  new Worker(new URL("../playground/backend.worker.ts", import.meta.url), { type: "module" });
+
 const storageUnavailableText = (locale: "en" | "ru"): string =>
   locale === "ru"
     ? "Хранилище IndexedDB недоступно: сессии и образы ВМ не сохраняются."
     : "IndexedDB storage is unavailable: sessions and VM images are not saved.";
 
+/** Maps emitted builtin `.js` file paths (`"List/Core.js"`) to Flick module names (`"List.Core"`). */
+export const emittedBuiltinModules = (files: Readonly<Record<string, string>>): Array<string> => {
+  const modules: Array<string> = [];
+  for (const filePath of Object.keys(files)) {
+    if (!filePath.endsWith(".js") || filePath.startsWith("Repl/")) continue;
+    modules.push(filePath.slice(0, -3).replaceAll("/", "."));
+  }
+  return modules;
+};
+
 /** Stateful browser REPL controller managing VM (#1028), JS (#1029), and storage (#1031). */
 export class ReplSessionHost {
   private readonly vmClient: WorkerClient<VmWorkerOperation, VmWorkerEvent>;
   private readonly jsClient: WorkerClient<JsWorkerOperation, JsWorkerEvent>;
+  private readonly spawnBackendWorker: () => WorkerPort<BackendWorkerRequest, BackendWorkerReply>;
+  private backendWorker: WorkerPort<BackendWorkerRequest, BackendWorkerReply> | undefined;
+  private backendSeq = 0;
+  private readonly backendPending = new Map<
+    number,
+    { readonly resolve: (reply: BackendWorkerReply) => void; readonly reject: (error: Error) => void }
+  >();
   private readonly storage: ReplStorage;
   private readonly interruptGraceMs: number;
   private config: ReplSandboxConfig | undefined;
@@ -159,6 +184,7 @@ export class ReplSessionHost {
       options.onStdout,
       options.onStderr,
     );
+    this.spawnBackendWorker = options.createBackendWorker ?? defaultBackendWorker;
     if (typeof SharedArrayBuffer === "function") {
       this.interruptBuffer = new SharedArrayBuffer(4);
       this.interruptView = new Int32Array(this.interruptBuffer);
@@ -214,10 +240,102 @@ export class ReplSessionHost {
     this.vmInitialized = true;
   }
 
+  private async confirmJsBuiltins(files: Readonly<Record<string, string>>): Promise<void> {
+    const modules = emittedBuiltinModules(files);
+    if (modules.length === 0) return;
+    await this.vmClient.request({ action: "confirm_js_builtins", modules });
+  }
+
   private async ensureJs(): Promise<void> {
     if (this.jsInitialized && this.jsClient.alive) return;
     await this.jsClient.request({ action: "init" });
     this.jsInitialized = true;
+  }
+
+  private terminateBackendWorker(error = new Error("backend worker terminated")): void {
+    const worker = this.backendWorker;
+    this.backendWorker = undefined;
+    worker?.terminate();
+    for (const call of this.backendPending.values()) call.reject(error);
+    this.backendPending.clear();
+  }
+
+  private ensureBackendWorker(): WorkerPort<BackendWorkerRequest, BackendWorkerReply> {
+    if (this.backendWorker !== undefined) return this.backendWorker;
+    const worker = this.spawnBackendWorker();
+    worker.onmessage = (event: MessageEvent<BackendWorkerReply>) => {
+      if (this.backendWorker !== worker) return;
+      const reply = event.data;
+      if ("error" in reply) {
+        this.terminateBackendWorker(new Error(reply.error));
+        return;
+      }
+      const call = this.backendPending.get(reply.id);
+      if (call !== undefined) {
+        this.backendPending.delete(reply.id);
+        call.resolve(reply);
+      }
+    };
+    worker.onerror = (event) => {
+      const msg = event.error instanceof Error ? event.error.message : (event.message || "backend worker crashed");
+      this.terminateBackendWorker(new Error(msg));
+    };
+    this.backendWorker = worker;
+    return worker;
+  }
+
+  private async emitPhraseViaBackend(
+    jsRequest: CompiledJsRequest,
+  ): Promise<{ readonly ok: true; readonly chunk: JsChunkPayload } | { readonly ok: false; readonly fault: ReplEvalOutcome }> {
+    const worker = this.ensureBackendWorker();
+    const id = ++this.backendSeq;
+    const { promise, resolve, reject } = Promise.withResolvers<BackendWorkerReply>();
+    this.backendPending.set(id, { resolve, reject });
+    try {
+      worker.postMessage({ action: "emit_phrase", id, request: jsRequest });
+      const reply = await promise;
+      if ("error" in reply) {
+        return { ok: false, fault: { kind: "fault", message: reply.error, stdout: "", stderr: "" } };
+      }
+      if (reply.payload.status === "phrase_ok") {
+        return { ok: true, chunk: reply.payload.chunk };
+      }
+      if (reply.payload.status === "err") {
+        const message = reply.payload.diagnostics.map((d) => `${d.code}: ${d.message}`).join("\n");
+        return {
+          ok: false,
+          fault: { kind: "fault", message: message || "JS backend refused phrase", stdout: "", stderr: "" },
+        };
+      }
+      if (reply.payload.status === "transport_error") {
+        return { ok: false, fault: { kind: "fault", message: reply.payload.message, stdout: "", stderr: "" } };
+      }
+      return {
+        ok: false,
+        fault: { kind: "fault", message: "unexpected backend worker reply for emit_phrase", stdout: "", stderr: "" },
+      };
+    } catch (error) {
+      this.backendPending.delete(id);
+      const message = error instanceof Error ? error.message : String(error);
+      return { ok: false, fault: { kind: "fault", message, stdout: "", stderr: "" } };
+    }
+  }
+
+  private async resolveCompiledForJs(
+    compiled: CompiledSessionPayload,
+  ): Promise<{ readonly ok: true; readonly compiled: CompiledPhrasePayload } | { readonly ok: false; readonly fault: ReplEvalOutcome }> {
+    if (compiled.js !== null) {
+      return { ok: true, compiled: { ...compiled, js: compiled.js } };
+    }
+    if (compiled.js_request != null) {
+      const emitted = await this.emitPhraseViaBackend(compiled.js_request);
+      if (!emitted.ok) return emitted;
+      return { ok: true, compiled: { ...compiled, js: emitted.chunk } };
+    }
+    return {
+      ok: false,
+      fault: { kind: "fault", message: "missing compiled JS chunk and js_request", stdout: "", stderr: "" },
+    };
   }
 
   private recordHistory(
@@ -340,7 +458,7 @@ export class ReplSessionHost {
       if (compiledRes.outcome.kind === "diagnostics" || compiledRes.compiled === undefined) {
         return compiledRes.outcome;
       }
-      const jsOutcome = await this.evalOnJs(compiledRes.compiled, width, limits);
+      const { outcome: jsOutcome, builtins } = await this.evalOnJs(compiledRes.compiled, width, limits);
       if (
         jsOutcome.kind === "typed_error" ||
         jsOutcome.kind === "unhandled_effect" ||
@@ -348,12 +466,17 @@ export class ReplSessionHost {
         jsOutcome.kind === "fault"
       ) {
         await this.vmClient.request({ action: "drop_last" });
-      } else if (jsOutcome.kind === "declaration") {
-        this.recordHistory("declaration", input, "js", compiledRes.compiled.index);
-      } else if (jsOutcome.kind === "let_bang") {
-        this.recordHistory("let_bang", input, "js", compiledRes.compiled.index, jsOutcome.binders);
-      } else if (jsOutcome.kind === "value") {
-        this.recordExpressionPhrase(input, compiledRes.compiled.index);
+      } else {
+        if (builtins !== undefined) {
+          await this.confirmJsBuiltins(builtins);
+        }
+        if (jsOutcome.kind === "declaration") {
+          this.recordHistory("declaration", input, "js", compiledRes.compiled.index);
+        } else if (jsOutcome.kind === "let_bang") {
+          this.recordHistory("let_bang", input, "js", compiledRes.compiled.index, jsOutcome.binders);
+        } else if (jsOutcome.kind === "value") {
+          this.recordExpressionPhrase(input, compiledRes.compiled.index);
+        }
       }
       return jsOutcome;
     } finally {
@@ -410,8 +533,11 @@ export class ReplSessionHost {
     if (compiledRes.outcome.kind === "diagnostics" || compiledRes.compiled === undefined) {
       return compiledRes.outcome;
     }
-    const jsOutcome = await this.evalOnJs(compiledRes.compiled, 80);
+    const { outcome: jsOutcome, builtins } = await this.evalOnJs(compiledRes.compiled, 80);
     if (jsOutcome.kind === "declaration") {
+      if (builtins !== undefined) {
+        await this.confirmJsBuiltins(builtins);
+      }
       this.recordHistory(kind, expr, "js", compiledRes.compiled.index);
     } else {
       await this.vmClient.request({ action: "drop_last" });
@@ -420,13 +546,15 @@ export class ReplSessionHost {
   }
 
   private async evalOnJs(
-    compiled: CompiledPhrasePayload,
+    compiled: CompiledSessionPayload,
     width: number,
     limits?: PrintLimits,
-  ): Promise<ReplEvalOutcome> {
+  ): Promise<{ readonly outcome: ReplEvalOutcome; readonly builtins?: Readonly<Record<string, string>> }> {
+    const resolved = await this.resolveCompiledForJs(compiled);
+    if (!resolved.ok) return { outcome: resolved.fault };
     const outcome = await this.jsClient.request<ReplEvalOutcome>({
       action: "eval_chunk",
-      compiled,
+      compiled: resolved.compiled,
       limits,
     });
     if (outcome.kind === "value") {
@@ -436,9 +564,9 @@ export class ReplSessionHost {
         displayType: outcome.displayType,
         width,
       });
-      return { ...outcome, formatted };
+      return { outcome: { ...outcome, formatted }, builtins: resolved.compiled.js.builtins };
     }
-    return outcome;
+    return { outcome, builtins: resolved.compiled.js.builtins };
   }
 
   /**
@@ -519,10 +647,24 @@ export class ReplSessionHost {
       kind,
     });
     if (compiledRes.compiled !== undefined) {
-      await this.jsClient.request<ReplEvalOutcome>({
+      const resolved = await this.resolveCompiledForJs(compiledRes.compiled);
+      if (!resolved.ok) {
+        const msg = resolved.fault.kind === "fault" ? resolved.fault.message : "JS emit failed";
+        throw new Error(msg);
+      }
+      const outcome = await this.jsClient.request<ReplEvalOutcome>({
         action: "eval_chunk",
-        compiled: compiledRes.compiled,
+        compiled: resolved.compiled,
       });
+      if (
+        outcome.kind === "declaration" ||
+        outcome.kind === "let_bang" ||
+        outcome.kind === "value"
+      ) {
+        await this.confirmJsBuiltins(resolved.compiled.js.builtins);
+      } else {
+        await this.vmClient.request({ action: "drop_last" });
+      }
     }
   }
 
@@ -894,16 +1036,21 @@ export class ReplSessionHost {
       evaluate: false,
     });
     if (compiledRes.taintedLost !== true && compiledRes.compiled !== undefined) {
-      const jsOutcome = await this.jsClient.request<ReplEvalOutcome>({
-        action: "eval_chunk",
-        compiled: compiledRes.compiled,
-      });
-      if (jsOutcome.kind === "declaration") {
-        this.recordHistory("declaration", source, "js", phraseId);
+      const resolved = await this.resolveCompiledForJs(compiledRes.compiled);
+      if (resolved.ok) {
+        const jsOutcome = await this.jsClient.request<ReplEvalOutcome>({
+          action: "eval_chunk",
+          compiled: resolved.compiled,
+        });
+        if (jsOutcome.kind === "declaration") {
+          await this.confirmJsBuiltins(resolved.compiled.js.builtins);
+          this.recordHistory("declaration", source, "js", phraseId);
+          return;
+        }
       }
-    } else {
-      this.autosavePhrases.push({ id: phraseId, kind: "declaration", source });
+      await this.vmClient.request({ action: "drop_last" });
     }
+    this.autosavePhrases.push({ id: phraseId, kind: "declaration", source });
   }
 
   async phraseSource(phraseId: number): Promise<string | null> {
@@ -1059,7 +1206,7 @@ export class ReplSessionHost {
             readonly fix?: unknown;
             readonly message?: string;
           }
-      >({ action: "compile_measure", expr });
+      >({ action: "compile_measure", expr, engine: "js" });
       if (!raw.ok) {
         if (raw.diagnostics !== undefined) {
           return {
@@ -1077,6 +1224,22 @@ export class ReplSessionHost {
           },
         };
       }
+      const resolvedChunk = raw.js !== null
+        ? { ok: true as const, chunk: raw.js }
+        : raw.js_request != null
+          ? await this.emitPhraseViaBackend(raw.js_request)
+          : {
+              ok: false as const,
+              fault: {
+                kind: "fault" as const,
+                message: "missing compiled JS chunk and js_request for :time",
+                stdout: "",
+                stderr: "",
+              },
+            };
+      if (!resolvedChunk.ok) {
+        return { ok: false, outcome: resolvedChunk.fault };
+      }
       const compiled: CompiledPhrasePayload = {
         kind: "expression",
         index: 0,
@@ -1089,7 +1252,7 @@ export class ReplSessionHost {
         type_descriptor: raw.phrase.type_descriptor,
         let_bang_binders: [],
         let_bang_binder_types: [],
-        js: raw.js,
+        js: resolvedChunk.chunk,
       };
 
       const wallSecs: Array<number> = [];
@@ -1102,6 +1265,7 @@ export class ReplSessionHost {
           action: "eval_chunk",
           compiled,
           limits,
+          ephemeral: true,
         });
         const elapsedSecs = Math.max(0, (performance.now() - started) / 1000);
         if (jsOutcome.kind !== "value") {
@@ -1209,6 +1373,7 @@ export class ReplSessionHost {
   dispose(): void {
     this.vmClient.terminate();
     this.jsClient.terminate();
+    this.terminateBackendWorker();
     this.vmInitialized = false;
     this.jsInitialized = false;
   }

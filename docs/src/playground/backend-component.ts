@@ -14,7 +14,9 @@ import {
   buildRequestCodec,
   checkTargetResultCodec,
   descriptorCodec,
+  emitPhraseResultCodec,
   generateResultCodec,
+  phraseRequestCodec,
 } from "./component-codecs.ts";
 import {
   sha256Hex,
@@ -24,10 +26,15 @@ import {
   type BuildResult,
   type Descriptor,
   type InputDecl,
+  type PhraseOutput,
+  type PhraseRequest,
   type TargetSupport,
 } from "./component-types.ts";
 
 const textDecoder = new TextDecoder("utf-8", { fatal: true });
+
+const SESSION_EMIT_PHRASE = "flick:backend/session@0.1.0#emit-phrase";
+const CABI_POST_SESSION_EMIT_PHRASE = `cabi_post_${SESSION_EMIT_PHRASE}`;
 
 interface CoreExports {
   readonly memory: WebAssembly.Memory;
@@ -38,6 +45,8 @@ interface CoreExports {
   readonly "cabi_post_check-target": (ptr: number) => void;
   readonly generate: (reqPtr: number) => number;
   readonly cabi_post_generate: (ptr: number) => void;
+  readonly [SESSION_EMIT_PHRASE]?: (reqPtr: number) => number;
+  readonly [CABI_POST_SESSION_EMIT_PHRASE]?: (ptr: number) => void;
 }
 
 const INPUT_ERROR_UNDECLARED = 0;
@@ -51,11 +60,18 @@ export class BackendComponent {
   readonly pin: BackendPin;
   readonly descriptor: Descriptor;
   readonly #module: WebAssembly.Module;
+  readonly #supportsEmitPhrase: boolean;
 
-  private constructor(module: WebAssembly.Module, pin: BackendPin, descriptor: Descriptor) {
+  private constructor(
+    module: WebAssembly.Module,
+    pin: BackendPin,
+    descriptor: Descriptor,
+    supportsEmitPhrase: boolean,
+  ) {
     this.#module = module;
     this.pin = pin;
     this.descriptor = descriptor;
+    this.#supportsEmitPhrase = supportsEmitPhrase;
   }
 
   /**
@@ -106,7 +122,9 @@ export class BackendComponent {
         `Backend component identity mismatch: expected ${pin.identity.id}@${pin.identity.version}, got ${descriptor.identity.id}@${descriptor.identity.version}`,
       );
     }
-    return new BackendComponent(module, pin, descriptor);
+    const supportsEmitPhrase =
+      exportNames.has(SESSION_EMIT_PHRASE) && exportNames.has(CABI_POST_SESSION_EMIT_PHRASE);
+    return new BackendComponent(module, pin, descriptor, supportsEmitPhrase);
   }
 
   static async #instantiate(
@@ -248,6 +266,36 @@ export class BackendComponent {
     const retPtr = exports.generate(reqPtr) >>> 0;
     const res = generateResultCodec.lift(mem, retPtr);
     exports.cabi_post_generate(retPtr);
+    return res.ok ? { ok: true, value: res.value } : { ok: false, diagnostics: res.error };
+  }
+
+  async emitPhrase(request: PhraseRequest): Promise<BackendCallResult<PhraseOutput>> {
+    if (!this.#supportsEmitPhrase) {
+      throw new Error(`Backend component does not export \`${SESSION_EMIT_PHRASE}\``);
+    }
+    if (
+      request.backend.identity.id !== this.pin.identity.id ||
+      request.backend.identity.version !== this.pin.identity.version ||
+      request.backend.sha256 !== this.pin.sha256
+    ) {
+      throw new Error(
+        `Request backend pin ${request.backend.identity.id}@${request.backend.identity.version}#${request.backend.sha256} differs from loaded component ${this.pin.identity.id}@${this.pin.identity.version}#${this.pin.sha256}`,
+      );
+    }
+    const { exports, mem } = await BackendComponent.#instantiate(this.#module, () => ({
+      ok: false,
+      code: INPUT_ERROR_UNDECLARED,
+    }));
+    const fn = exports[SESSION_EMIT_PHRASE];
+    const post = exports[CABI_POST_SESSION_EMIT_PHRASE];
+    if (fn === undefined || post === undefined) {
+      throw new Error(`Backend component is missing required session export \`${SESSION_EMIT_PHRASE}\``);
+    }
+    const reqPtr = mem.alloc(phraseRequestCodec.size, phraseRequestCodec.align);
+    phraseRequestCodec.lower(mem, reqPtr, request);
+    const retPtr = fn(reqPtr) >>> 0;
+    const res = emitPhraseResultCodec.lift(mem, retPtr);
+    post(retPtr);
     return res.ok ? { ok: true, value: res.value } : { ok: false, diagnostics: res.error };
   }
 }
