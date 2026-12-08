@@ -2,15 +2,25 @@
 //! `docs/architecture/prelude-boundary.md`: a project that declares no
 //! package, one that declares `std`, and a variant of each that names what
 //! its graph lacks. The variants still check while the compiler makes every
-//! built-in module ambient; the cutover turns them into errors.
+//! built-in module ambient; the cutover turns them into errors. The
+//! language-only fixtures also run with every implicit package empty, which
+//! is what a project without dependencies gets after the cutover.
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Output;
+use std::process::{Command, Output};
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use flick_core::implicit_packages::IMPLICIT_PACKAGES;
 
 use crate::common::{flick_in, project};
 
 const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/boundary");
+
+/// Tests run in parallel and may copy the same fixture: each copy gets its own
+/// directory.
+static COPIES: AtomicUsize = AtomicUsize::new(0);
 
 /// A copy of `tests/boundary/<name>` in the target's temporary directory, its
 /// path dependency on `std` made absolute so it resolves from there.
@@ -39,7 +49,8 @@ fn fixture(name: &str) -> PathBuf {
     let borrowed: Vec<(&str, &str)> = (contents.iter())
         .map(|(file, text)| (file.as_str(), text.as_str()))
         .collect();
-    project(&format!("boundary-{name}"), &borrowed)
+    let copy = COPIES.fetch_add(1, Ordering::Relaxed);
+    project(&format!("boundary-{name}-{copy}"), &borrowed)
 }
 
 fn expected(name: &str, file: &str) -> String {
@@ -119,4 +130,71 @@ fn boundary_fixtures_run_on_js() {
         text(&library.stdout),
         expected("std-explicit", "expected.stdout")
     );
+}
+
+/// A tree whose implicit packages are all empty, made once per process;
+/// `FLICK_STD_PATH` names its `std` and finds the others beside it.
+fn empty_implicit_packages() -> &'static Path {
+    static STD: OnceLock<PathBuf> = OnceLock::new();
+    STD.get_or_init(|| {
+        let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join("boundary-empty-packages");
+        let packages = Path::new(env!("CARGO_MANIFEST_DIR")).join("../packages");
+        for name in IMPLICIT_PACKAGES {
+            let dir = root.join(name);
+            fs::create_dir_all(dir.join("src")).expect("a package directory");
+            fs::copy(
+                packages.join(name).join("flick.toml"),
+                dir.join("flick.toml"),
+            )
+            .expect("the package manifest");
+            fs::write(dir.join("src/modules.txt"), "").expect("an empty module list");
+        }
+        root.join(IMPLICIT_PACKAGES[0])
+    })
+}
+
+/// `flick args` in `dir` with the language package alone.
+fn language_only(dir: &Path, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_flick"))
+        .args(args)
+        .current_dir(dir)
+        .env("FLICK_STD_PATH", empty_implicit_packages())
+        .output()
+        .expect("flick runs")
+}
+
+#[test]
+fn language_only_fixtures_check_and_run_without_std() {
+    let language = fixture("prelude-only");
+    let out = language_only(&language, &["check", "--offline"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let run = language_only(&language, &["run", "--offline", "--target", "vm"]);
+    assert_eq!(run.status.code(), Some(0), "{}", text(&run.stderr));
+    assert_eq!(text(&run.stdout), "");
+
+    let escape = language_only(&fixture("prelude-only-escape"), &["check", "--offline"]);
+    let err = text(&escape.stderr);
+    assert_eq!(escape.status.code(), Some(1), "{err}");
+    assert!(err.contains("error[FLICK-G002]"), "{err}");
+}
+
+#[test]
+#[ignore = "needs Node and Go"]
+fn language_only_fixture_runs_on_js_and_go_without_std() {
+    let language = fixture("prelude-only");
+    for target in ["js", "go"] {
+        let out = language_only(&language, &["run", "--offline", "--target", target]);
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{target}: {}",
+            text(&out.stderr)
+        );
+        assert_eq!(text(&out.stdout), "", "{target}");
+        assert_eq!(
+            echoed(&out),
+            expected("prelude-only", "expected.stderr"),
+            "{target}"
+        );
+    }
 }
