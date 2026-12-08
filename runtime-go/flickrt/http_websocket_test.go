@@ -2,8 +2,11 @@ package flickrt
 
 import (
 	"bufio"
+	"encoding/binary"
+	"io"
 	"net"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 )
@@ -217,6 +220,120 @@ func TestWebSocketResponseRefusesAPlainRequest(t *testing.T) {
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusBadRequest {
 		t.Fatalf("status %d", response.StatusCode)
+	}
+}
+
+// readFrame is the next frame of a connection, as a client reads one.
+func readFrame(t *testing.T, r *bufio.Reader) (byte, []byte) {
+	t.Helper()
+	var head [2]byte
+	if _, err := io.ReadFull(r, head[:]); err != nil {
+		t.Fatalf("read frame head: %v", err)
+	}
+	n := uint64(head[1] & 0x7f)
+	switch n {
+	case 126:
+		var b [2]byte
+		if _, err := io.ReadFull(r, b[:]); err != nil {
+			t.Fatalf("read frame length: %v", err)
+		}
+		n = uint64(binary.BigEndian.Uint16(b[:]))
+	case 127:
+		var b [8]byte
+		if _, err := io.ReadFull(r, b[:]); err != nil {
+			t.Fatalf("read frame length: %v", err)
+		}
+		n = binary.BigEndian.Uint64(b[:])
+	}
+	payload := make([]byte, n)
+	if _, err := io.ReadFull(r, payload); err != nil {
+		t.Fatalf("read frame payload: %v", err)
+	}
+	return head[0] & 0x0f, payload
+}
+
+// expectClose is a frame that closes the connection with `code`.
+func expectClose(t *testing.T, r *bufio.Reader, code uint16) {
+	t.Helper()
+	op, payload := readFrame(t, r)
+	if op != 8 {
+		t.Fatalf("frame op %d, want a close", op)
+	}
+	if len(payload) < 2 || binary.BigEndian.Uint16(payload) != code {
+		t.Fatalf("close %v, want code %d", payload, code)
+	}
+}
+
+// A client frame that does not mask its payload is a protocol error.
+func TestWebSocketServerRejectsAnUnmaskedFrame(t *testing.T) {
+	address, stop := serveSockets(t, socketHandler(echoSocket))
+	defer stop()
+	client := wsTestClient(t, address)
+	defer client.conn.Close()
+	if _, err := client.conn.Write([]byte{0x81, 0x01, 'x'}); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	expectClose(t, client.r, 1002)
+}
+
+// A first data frame whose op is reserved is a protocol error, not a message.
+func TestWebSocketServerRejectsAReservedOpcode(t *testing.T) {
+	address, stop := serveSockets(t, socketHandler(echoSocket))
+	defer stop()
+	client := wsTestClient(t, address)
+	defer client.conn.Close()
+	mask := [4]byte{1, 2, 3, 4}
+	frame := []byte{0x83, 0x80 | 1}
+	frame = append(frame, mask[:]...)
+	frame = append(frame, 'x'^mask[0])
+	if _, err := client.conn.Write(frame); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	expectClose(t, client.r, 1002)
+}
+
+// A request that carries the key but does not ask to upgrade is answered
+// with 400, not taken over.
+func TestWebSocketResponseNeedsAnUpgradeRequest(t *testing.T) {
+	address, stop := serveSockets(t, socketHandler(func(fb *Fiber, socket Value) Value { return Unit }))
+	defer stop()
+	conn, err := net.Dial("tcp", address)
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	defer conn.Close()
+	request := "GET /ws HTTP/1.1\r\nHost: " + address + "\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n"
+	if _, err := conn.Write([]byte(request)); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	response, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusBadRequest {
+		t.Fatalf("status %d", response.StatusCode)
+	}
+}
+
+// A frame cut short is an error the handler sees, not the peer's close.
+func TestWebSocketReceiveFailsOnATruncatedFrame(t *testing.T) {
+	socket := &wsSocket{ws: &wsConn{r: bufio.NewReader(strings.NewReader("\x81\x85\x01\x02\x03\x04ab"))}}
+	failed := false
+	func() {
+		defer func() { failed = recover() != nil }()
+		WebSocketReceive(rootFiber(), socket)
+	}()
+	if !failed {
+		t.Fatal("a truncated frame read as a close")
+	}
+}
+
+// A clean peer close is still `None`.
+func TestWebSocketReceiveNoneOnAPeerClose(t *testing.T) {
+	socket := &wsSocket{ws: &wsConn{r: bufio.NewReader(strings.NewReader(""))}}
+	if v := WebSocketReceive(rootFiber(), socket); v != None {
+		t.Fatalf("got %v, want None", v)
 	}
 }
 

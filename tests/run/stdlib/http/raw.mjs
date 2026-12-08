@@ -52,16 +52,24 @@ const readFrame = async (client) => {
         }
       }
     }
-    if (client.closed) return { op: 8, payload: Buffer.alloc(0) };
+    if (client.closed) return { op: 8, payload: Buffer.alloc(0), closed: true };
     await more(client);
   }
 };
 
 const writeFrame = (client, op, payload) => {
   const mask = randomBytes(4);
-  const head = payload.length < 126
-    ? Buffer.from([0x80 | op, 0x80 | payload.length])
-    : Buffer.from([0x80 | op, 0x80 | 126, payload.length >> 8, payload.length & 0xff]);
+  let head;
+  if (payload.length < 126) {
+    head = Buffer.from([0x80 | op, 0x80 | payload.length]);
+  } else if (payload.length <= 0xffff) {
+    head = Buffer.from([0x80 | op, 0x80 | 126, payload.length >> 8, payload.length & 0xff]);
+  } else {
+    head = Buffer.alloc(10);
+    head[0] = 0x80 | op;
+    head[1] = 0x80 | 127;
+    head.writeBigUInt64BE(BigInt(payload.length), 2);
+  }
   const masked = Buffer.alloc(payload.length);
   for (let i = 0; i < payload.length; i++) masked[i] = payload[i] ^ mask[i % 4];
   client.socket.write(Buffer.concat([head, mask, masked]));
@@ -110,6 +118,9 @@ export const connect = (url, token) =>
           resolve(client);
           return;
         }
+        if (client.closed) {
+          throw new Error(`the connection closed before the response headers: ${JSON.stringify(decoder.decode(client.buffer))}`);
+        }
         await more(client);
       }
     };
@@ -130,7 +141,10 @@ export const sendBytes = (client, bytes) => {
 export const receive = async (client) => {
   for (;;) {
     const frame = await readFrame(client);
-    if (frame.op === 8) return "closed";
+    if (frame.op === 8) {
+      if (frame.closed || frame.payload.length < 2) return "closed";
+      return `closed ${frame.payload.readUInt16BE(0)}`;
+    }
     if (frame.op === 9) {
       writeFrame(client, 10, frame.payload);
       continue;

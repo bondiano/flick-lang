@@ -1,7 +1,7 @@
 upgrade 101
-typed closed
+typed closed 1000
 beside 200 plain
-defect closed
+defect closed 1000
 again text id=3 alive
 beside 200 plain
 after stop refused

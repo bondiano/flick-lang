@@ -225,8 +225,14 @@ func receive(_ flickrt.Context, client flickrt.Value) flickrt.Value {
 	c := clientOf(client)
 	for {
 		op, payload, err := c.readFrame()
-		if err != nil || op == 8 {
+		if err != nil {
 			return "closed"
+		}
+		if op == 8 {
+			if len(payload) < 2 {
+				return "closed"
+			}
+			return "closed " + strconv.Itoa(int(binary.BigEndian.Uint16(payload)))
 		}
 		switch op {
 		case 9:
@@ -255,7 +261,9 @@ func watchReceive(ctx flickrt.Context, client flickrt.Value) flickrt.Value {
 
 // closeClient closes the connection from the client side.
 func closeClient(_ flickrt.Context, client flickrt.Value) flickrt.Value {
-	clientOf(client).writeFrame(8, binary.BigEndian.AppendUint16(nil, 1000))
+	c := clientOf(client)
+	c.writeFrame(8, binary.BigEndian.AppendUint16(nil, 1000))
+	c.conn.Close()
 	return flickrt.Unit
 }
 

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"strings"
 	"sync/atomic"
 )
 
@@ -98,17 +99,29 @@ func (s *wsSocket) shut(code uint16) {
 
 func wsFail(message string) Value { return Fail(NewData(wsErrorTag, message)) }
 
+// headerHasToken reports whether a comma-separated header lists `token`.
+func headerHasToken(header, token string) bool {
+	for _, part := range strings.Split(header, ",") {
+		if strings.EqualFold(strings.TrimSpace(part), token) {
+			return true
+		}
+	}
+	return false
+}
+
 // WebSocketResponse is `Http.ServerResponse.websocket`: the response that
 // takes the request's connection over. A request that asks for no WebSocket
 // is answered with 400, as RPC's sockets are.
 func WebSocketResponse(fb *Fiber, handler Value) Value {
-	key := ""
+	key, upgrade, connection := "", "", ""
 	if v, ok := fb.env.get(serverRequestKey); ok {
 		if r := requestOf(v).src.r; r != nil {
 			key = r.Header.Get("Sec-WebSocket-Key")
+			upgrade = r.Header.Get("Upgrade")
+			connection = r.Header.Get("Connection")
 		}
 	}
-	if key == "" {
+	if key == "" || !strings.EqualFold(upgrade, "websocket") || !headerHasToken(connection, "upgrade") {
 		return bodyResponse(noOptions, 400, nil, *textBody(wsNotSocket.Error(), "text/plain"))
 	}
 	resp := newResponse(101, "", false, nil, nil, nil, true)
@@ -168,7 +181,7 @@ func WebSocketSendBytes(fb *Fiber, socket, bytes Value) Value {
 func WebSocketReceive(fb *Fiber, socket Value) Value {
 	data, op, err := socket.(*wsSocket).next(fb)
 	if err != nil {
-		if errors.Is(err, io.EOF) || errors.Is(err, net.ErrClosed) || errors.Is(err, io.ErrUnexpectedEOF) {
+		if errors.Is(err, io.EOF) || errors.Is(err, net.ErrClosed) {
 			return None
 		}
 		return wsFail(err.Error())

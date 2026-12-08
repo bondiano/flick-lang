@@ -30,6 +30,8 @@ const wsMaxMessage = rpcMaxBuffer + 1<<16
 
 var errTooBig = errors.New("the message is too big")
 
+var errBadFrame = errors.New("a WebSocket frame the protocol does not allow")
+
 type wsConn struct {
 	conn   net.Conn
 	r      *bufio.Reader
@@ -114,6 +116,12 @@ func (c *wsConn) readMessage() (byte, []byte, error) {
 			return 0, nil, err
 		}
 		op, n := head[0]&0x0F, uint64(head[1]&0x7F)
+		// A client masks every frame it sends (RFC 6455, 5.1).
+		masked := head[1]&0x80 != 0
+		if !c.client && !masked {
+			c.shut(1002)
+			return 0, nil, errBadFrame
+		}
 		switch n {
 		case 126:
 			var b [2]byte
@@ -133,7 +141,6 @@ func (c *wsConn) readMessage() (byte, []byte, error) {
 			return 0, nil, errTooBig
 		}
 		var mask [4]byte
-		masked := head[1]&0x80 != 0
 		if masked {
 			if _, err := io.ReadFull(c.r, mask[:]); err != nil {
 				return 0, nil, err
@@ -163,6 +170,11 @@ func (c *wsConn) readMessage() (byte, []byte, error) {
 			continue
 		}
 		if opening == 0 {
+			// The first data frame opens a message: text (1) or binary (2).
+			if op != 1 && op != 2 {
+				c.shut(1002)
+				return 0, nil, errBadFrame
+			}
 			opening = op
 		}
 		message = append(message, payload...)
