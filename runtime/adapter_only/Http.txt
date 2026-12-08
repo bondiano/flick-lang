@@ -40,9 +40,14 @@ Http.Multipart.schema_persisted
 Http.Multipart.to_persisted
 Http.Multipart.with_limits
 Http.Server.log_address
+Http.ServerResponse.websocket
 Http.StaticServer.make
 Http.TraceContext.b3
 Http.TraceContext.from_headers
 Http.TraceContext.to_headers
 Http.TraceContext.w3c
 Http.TraceContext.xb3
+Http.WebSocket.close
+Http.WebSocket.receive
+Http.WebSocket.send_bytes
+Http.WebSocket.send_text

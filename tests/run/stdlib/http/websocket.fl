@@ -1,0 +1,130 @@
+// WebSockets a server serves: an upgrade behind a token middleware on a
+// router's dynamic route, text and binary messages, a close from the client
+// and from the server, and a plain request beside an open connection.
+module App.Main exposing (main)
+
+import Http.Middleware
+import Http.Router exposing (RouteContext)
+import Http.ServerRequest exposing (ServerRequest)
+import Http.ServerResponse exposing (ServerResponse)
+import Http.WebSocket exposing (WebSocket)
+
+/// A client of the raw connection, as `./raw.mjs` and `./raw.go` make one.
+type alias Client = JsValue
+
+connect : String -> String ->{Async} Client
+foreign connect from "./raw.mjs" "connect"
+
+status : Client -> String
+foreign pure status from "./raw.mjs" "status"
+
+body : Client -> String
+foreign pure body from "./raw.mjs" "body"
+
+send_text : Client -> String ->{Async} Unit
+foreign send_text from "./raw.mjs" "sendText"
+
+send_bytes : Client -> List Int ->{Async} Unit
+foreign send_bytes from "./raw.mjs" "sendBytes"
+
+receive : Client ->{Async} String
+foreign receive from "./raw.mjs" "receive"
+
+close_client : Client ->{Async} Unit
+foreign close_client from "./raw.mjs" "closeClient"
+
+call : String -> String -> String ->{Async} String
+foreign call from "./wire.mjs" "call"
+
+say : String ->{Host.Console} Unit
+let say = Platform.stdout_line
+
+options : Http.Server.ServeOptions
+let options = { host = "127.0.0.1"; port = 0; gracefulShutdownTimeout = None }
+
+/// The socket of `/ws/:id`: it answers each message with the route's `id`,
+/// and a `bye` ends it from the server's side.
+socket : String -> WebSocket ->{Async; Http.WebSocket.WebSocketError} Unit
+let rec socket id connection =
+  match Http.WebSocket.receive connection with
+  | Some (Http.WebSocket.Text "bye") ->
+    let _ = Http.WebSocket.send_text connection "bye"
+    Http.WebSocket.close connection
+  | Some (Http.WebSocket.Text text) ->
+    let _ = Http.WebSocket.send_text connection ("id=" ++ id ++ " " ++ text)
+    socket id connection
+  | Some (Http.WebSocket.Binary bytes) ->
+    let _ = Http.WebSocket.send_bytes connection (List.reverse bytes)
+    socket id connection
+  | None -> ()
+
+serve_socket : ServerRequest ->{Async, RouteContext; Http.WebSocket.WebSocketError} ServerResponse
+let serve_socket _ =
+  let id = Option.with_default "?" (Http.Router.param "id")
+  Http.ServerResponse.websocket (socket id)
+
+plain : ServerRequest ->{} ServerResponse
+let plain _ = Http.ServerResponse.text "plain" Http.ServerResponse.defaults
+
+/// The token the middleware asks for, and 401 for anything else: a refused
+/// request never becomes a WebSocket.
+with_token : Http.Middleware.Handler r e -> Http.Middleware.Handler r e
+let with_token next request =
+  match Http.Headers.get "authorization" (Http.ServerRequest.headers request) with
+  | Some "Token secret" -> next request
+  | _ ->
+    Http.ServerResponse.text "denied" {
+      ...Http.ServerResponse.defaults
+      status = Some 401
+    }
+
+/// The handler of the server's routes.
+app :
+  Unit ->{}
+  (ServerRequest ->{Async; Http.WebSocket.WebSocketError, Http.ServerError.HttpServerError}
+    ServerResponse)
+let app () =
+  Http.Router.router Http.Router.config [
+    Http.Router.route (Some Http.Method.GET) "/ws/:id" (with_token serve_socket),
+    Http.Router.route (Some Http.Method.GET) "/plain" plain,
+  ]
+
+/// The base URL of a server, for HTTP requests and for WebSockets.
+base : String -> Http.Server.Server s -> String
+let base scheme server =
+  match Http.Server.address server with
+  | Http.Server.TcpAddress host port -> scheme ++ host ++ ":" ++ show port
+  | Http.Server.UnixAddress path -> path
+
+/// The server's answers, printed as the client sees them.
+exchange :
+  Unit ->{Host.Console, Async, Http.Platform.HttpPlatform, Http.Etag.Generator; Http.ServerError.ServeError, Http.ServerError.HttpServerError}
+  Unit
+let exchange () = scope s {
+  let server = Http.Server.serve options (app ())
+  let url = base "http://" server
+  let sockets = base "ws://" server
+  let refused = connect (sockets ++ "/ws/42") "Token nope"
+  say ("refused " ++ status refused ++ " " ++ body refused)
+  let client = connect (sockets ++ "/ws/42") "Token secret"
+  say ("upgrade " ++ status client)
+  let _ = send_text client "hello"
+  say ("text " ++ receive client)
+  let _ = send_bytes client [1, 2, 3]
+  say ("bytes " ++ receive client)
+  say ("beside " ++ call "GET" (url ++ "/plain") "")
+  let _ = send_text client "bye"
+  say ("server says " ++ receive client)
+  say ("server closes " ++ receive client)
+  let other = connect (sockets ++ "/ws/7") "Token secret"
+  say ("upgrade " ++ status other)
+  let _ = close_client other
+  say ("client closes " ++ receive other)
+}
+
+main : Unit ->{Host.Console, Async; AppError} Unit
+let main () = provide Http.Server.layer_services {
+  try exchange () with
+  | Http.ServerError.ServeError message -> say ("serve failed " ++ message)
+  | Http.ServerError.HttpServerError _ -> say "server error"
+}

@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 // WebSockets as RFC 6455 has them, enough for the messages of RPC: text
@@ -24,11 +25,14 @@ import (
 
 const wsGUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 
-// wsMaxMessage is the largest message read: Effect's buffer limit, and
-// room for a frame's own bytes.
-const wsMaxMessage = rpcMaxBuffer + 1<<16
+// wsMaxMessage is the largest message read: 16 MiB and room for a frame's
+// own bytes. The JS runtime's WEB_SOCKET_MAX_PAYLOAD is the same limit, and
+// a test keeps the RPC parser's buffer within it.
+const wsMaxMessage = 16<<20 + 1<<16
 
 var errTooBig = errors.New("the message is too big")
+
+var errBadFrame = errors.New("a WebSocket frame the protocol does not allow")
 
 type wsConn struct {
 	conn   net.Conn
@@ -66,7 +70,9 @@ func (c *wsConn) writeFrame(op byte, payload []byte) error {
 	if c.client {
 		head[1] |= 0x80
 		var mask [4]byte
-		rand.Read(mask[:])
+		if _, err := rand.Read(mask[:]); err != nil {
+			return err
+		}
 		head = append(head, mask[:]...)
 		masked := make([]byte, n)
 		for i := range payload {
@@ -92,6 +98,8 @@ func (c *wsConn) write(data []byte, text bool) error {
 // shut sends a close frame of `code` and closes the connection.
 func (c *wsConn) shut(code uint16) {
 	// A peer that stopped reading cannot hold owner shutdown indefinitely.
+	// The deadline is set before the write's lock: a write already stalled
+	// on the peer holds that lock and must be ended too.
 	c.conn.SetWriteDeadline(time.Now().Add(time.Second))
 	c.writeFrame(8, binary.BigEndian.AppendUint16(nil, code))
 	c.conn.Close()
@@ -99,41 +107,80 @@ func (c *wsConn) shut(code uint16) {
 
 // read is the next message, after the control frames before it.
 func (c *wsConn) read() ([]byte, error) {
+	_, data, err := c.readMessage()
+	return data, err
+}
+
+// readMessage is the next message and the op of its first frame: text (1)
+// or binary (2), after the control frames before it.
+func (c *wsConn) readMessage() (byte, []byte, error) {
 	var message []byte
+	opening := byte(0)
+	text := false
+	var pending []byte
 	for {
 		var head [2]byte
 		if _, err := io.ReadFull(c.r, head[:]); err != nil {
-			return nil, err
+			return 0, nil, err
 		}
+		fin := head[0]&0x80 != 0
 		op, n := head[0]&0x0F, uint64(head[1]&0x7F)
+		if head[0]&0x70 != 0 {
+			// No extension is negotiated, so RSV1-3 must be clear (5.2).
+			c.shut(1002)
+			return 0, nil, errBadFrame
+		}
+		// A client masks every frame it sends, and a server none (5.1).
+		masked := head[1]&0x80 != 0
+		if masked == c.client {
+			c.shut(1002)
+			return 0, nil, errBadFrame
+		}
 		switch n {
 		case 126:
 			var b [2]byte
 			if _, err := io.ReadFull(c.r, b[:]); err != nil {
-				return nil, err
+				return 0, nil, err
 			}
-			n = uint64(binary.BigEndian.Uint16(b[:]))
+			length := uint64(binary.BigEndian.Uint16(b[:]))
+			if length < 126 {
+				c.shut(1002)
+				return 0, nil, errBadFrame
+			}
+			n = length
 		case 127:
 			var b [8]byte
 			if _, err := io.ReadFull(c.r, b[:]); err != nil {
-				return nil, err
+				return 0, nil, err
 			}
-			n = binary.BigEndian.Uint64(b[:])
+			length := binary.BigEndian.Uint64(b[:])
+			// The top bit is reserved, and 64-bit lengths are only for the
+			// values 16-bit ones cannot hold (5.2).
+			if length&(1<<63) != 0 || length < 1<<16 {
+				c.shut(1002)
+				return 0, nil, errBadFrame
+			}
+			n = length
+		}
+		if op >= 8 && (!fin || n > 125 || op > 10) {
+			// A control frame is unfragmented, at most 125 bytes, and one
+			// of close, ping or pong (5.5).
+			c.shut(1002)
+			return 0, nil, errBadFrame
 		}
 		if n > wsMaxMessage || uint64(len(message))+n > wsMaxMessage {
 			c.shut(1009)
-			return nil, errTooBig
+			return 0, nil, errTooBig
 		}
 		var mask [4]byte
-		masked := head[1]&0x80 != 0
 		if masked {
 			if _, err := io.ReadFull(c.r, mask[:]); err != nil {
-				return nil, err
+				return 0, nil, err
 			}
 		}
 		payload := make([]byte, n)
 		if _, err := io.ReadFull(c.r, payload); err != nil {
-			return nil, err
+			return 0, nil, err
 		}
 		if masked {
 			for i := range payload {
@@ -142,22 +189,104 @@ func (c *wsConn) read() ([]byte, error) {
 		}
 		switch op {
 		case 8:
-			code := uint16(1000)
-			if len(payload) >= 2 {
-				code = binary.BigEndian.Uint16(payload)
+			code, ok := closeCode(payload)
+			if !ok {
+				c.shut(1002)
+				return 0, nil, errBadFrame
+			}
+			var reason []byte
+			if len(payload) > 2 {
+				reason = payload[2:]
+			}
+			if !utf8.Valid(reason) {
+				c.shut(1007)
+				return 0, nil, errBadFrame
 			}
 			c.shut(code)
-			return nil, io.EOF
+			return 0, nil, io.EOF
 		case 9:
 			c.writeFrame(10, payload)
 			continue
 		case 10:
 			continue
 		}
-		message = append(message, payload...)
-		if head[0]&0x80 != 0 {
-			return message, nil
+		if opening == 0 {
+			// The first data frame opens a message: text (1) or binary (2).
+			if op != 1 && op != 2 {
+				c.shut(1002)
+				return 0, nil, errBadFrame
+			}
+			opening = op
+			text = op == 1
+		} else if op != 0 {
+			// The frames after it continue that message (5.4).
+			c.shut(1002)
+			return 0, nil, errBadFrame
 		}
+		if text {
+			var ok bool
+			pending, ok = textChunk(pending, payload, fin)
+			if !ok {
+				c.shut(1007)
+				return 0, nil, errBadFrame
+			}
+		}
+		message = append(message, payload...)
+		if fin {
+			return opening, message, nil
+		}
+	}
+}
+
+// textChunk checks the next fragment of a text message: `pending` is the
+// incomplete rune the fragment before left, and `final` whether this one
+// ends the message. It returns the bytes still incomplete, or false when
+// the message is not UTF-8 (8.1).
+func textChunk(pending, fragment []byte, final bool) ([]byte, bool) {
+	buf := make([]byte, 0, len(pending)+len(fragment))
+	buf = append(buf, pending...)
+	buf = append(buf, fragment...)
+	for len(buf) > 0 {
+		if !utf8.FullRune(buf) {
+			if final {
+				return nil, false
+			}
+			return buf, true
+		}
+		r, size := utf8.DecodeRune(buf)
+		if r == utf8.RuneError && size == 1 {
+			return nil, false
+		}
+		buf = buf[size:]
+	}
+	return nil, true
+}
+
+// closeCode is the code of a close frame's body, 1000 when it has none, and
+// whether the endpoint may send it (5.5.1, 7.4).
+func closeCode(body []byte) (uint16, bool) {
+	switch len(body) {
+	case 0:
+		return 1000, true
+	case 1:
+		return 0, false
+	}
+	code := binary.BigEndian.Uint16(body)
+	return code, validCloseCode(code)
+}
+
+// validCloseCode is whether `code` may go in a close frame: the protocol's
+// codes, the registered ones, and the application ranges (7.4).
+func validCloseCode(code uint16) bool {
+	switch {
+	case code >= 1000 && code <= 1003:
+		return true
+	case code >= 1007 && code <= 1014:
+		return true
+	case code >= 3000 && code <= 4999:
+		return true
+	default:
+		return false
 	}
 }
 
@@ -166,8 +295,15 @@ func (c *wsConn) read() ([]byte, error) {
 // stopping closes it.
 func (s *rpcServer) websocket(ser *rpcSerialization, q *ServerRequest) Value {
 	hr := q.src.r
-	if hr == nil || !strings.EqualFold(hr.Header.Get("Upgrade"), "websocket") || hr.Header.Get("Sec-WebSocket-Key") == "" {
+	if hr == nil ||
+		!headerHasToken(strings.Join(hr.Header.Values("Upgrade"), ","), "websocket") ||
+		!headerHasToken(strings.Join(hr.Header.Values("Connection"), ","), "upgrade") ||
+		hr.Header.Get("Sec-WebSocket-Key") == "" {
 		return bodyResponse(noOptions, 400, nil, *textBody("not a WebSocket request", "text/plain"))
+	}
+	if version := hr.Header.Get("Sec-WebSocket-Version"); strings.TrimSpace(version) != "13" {
+		headers := record(Rec("Sec-WebSocket-Version", "13"))
+		return bodyResponse(noOptions, 426, headers, *textBody("unsupported WebSocket version", "text/plain"))
 	}
 	headers := headerPairs(q.headerRecord())
 	resp := newResponse(101, "", false, nil, nil, nil, false)
@@ -348,7 +484,12 @@ func wsHandshake(conn net.Conn, u *webURL) (*wsConn, error) {
 	if err != nil {
 		return nil, err
 	}
-	if res.StatusCode != 101 || res.Header.Get("Sec-WebSocket-Accept") != wsAccept(key) {
+	if res.StatusCode != 101 ||
+		!headerHasToken(strings.Join(res.Header.Values("Upgrade"), ","), "websocket") ||
+		!headerHasToken(strings.Join(res.Header.Values("Connection"), ","), "upgrade") ||
+		res.Header.Get("Sec-WebSocket-Accept") != wsAccept(key) ||
+		res.Header.Get("Sec-WebSocket-Extensions") != "" ||
+		res.Header.Get("Sec-WebSocket-Protocol") != "" {
 		return nil, errors.New("Unexpected server response: " + strconv.Itoa(res.StatusCode))
 	}
 	return &wsConn{conn: conn, r: r, client: true}, nil

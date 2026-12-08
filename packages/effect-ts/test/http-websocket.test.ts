@@ -1,0 +1,36 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { Effect, Exit, Fiber } from "effect";
+import * as Headers from "effect/http/Headers";
+import type { Reader, Writer } from "effect/socket/Socket";
+
+import { isWebSocketUpgrade, WebSocket } from "../src/effect/http/HttpWebSocket.ts";
+
+test("a second fiber reading a WebSocket fails instead of hanging", async () => {
+  const reader: Reader = {
+    pull: Effect.never,
+    upgrade: () => Effect.void,
+  };
+  const writer: Writer = {
+    write: () => Effect.void,
+    writeAll: () => Effect.void,
+  };
+  const socket = new WebSocket(reader, writer);
+  const second = await Effect.runPromise(Effect.scoped(Effect.gen(function* () {
+    const first = yield* Effect.forkScoped(socket.receive());
+    yield* Effect.yieldNow;
+    const outcome = yield* Effect.exit(socket.receive());
+    yield* Fiber.interrupt(first);
+    return outcome;
+  })));
+  assert.equal(Exit.isFailure(second), true, "the second reader is refused");
+});
+
+test("only a WebSocket upgrade is a WebSocket request", () => {
+  assert.equal(isWebSocketUpgrade(Headers.fromInput({ Upgrade: "h2c" })), false);
+  assert.equal(
+    isWebSocketUpgrade(Headers.fromInput({ Upgrade: "websocket", Connection: "keep-alive, Upgrade" })),
+    true,
+  );
+});

@@ -98,6 +98,7 @@ flickYieldNow kernel
 [flick:http/HttpServerResponse] flick
 [flick:http/HttpStaticServer] host
 [flick:http/HttpTraceContext] flick
+[flick:http/HttpWebSocket] host
 [flick:http/Mime] flick
 [flick:http/Multipart] host
 [flick:http/Url] flick
