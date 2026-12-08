@@ -9,19 +9,19 @@
 //! -> `finish_emit` contract.
 
 mod finish;
+mod reply;
 mod support;
 
 use std::collections::BTreeMap;
 use std::path::Path;
 
 use flick_backend::{
-    Abi, BackendId, BackendPin, BuildRequest, BuildResult, Diagnostic as BackendDiagnostic, Entry,
-    Environment, ForeignBinding, InputKind, JAVASCRIPT_SOURCE_PATHS, JavascriptEntry,
-    JavascriptFile, JavascriptProjection, JavascriptSourcePaths, Mode, ModuleInput, ModuleRole,
-    OptionValue, Profile, Projection, Source, Symbol, TargetRequest,
+    Abi, BuildRequest, Entry, Environment, ForeignBinding, InputKind, JAVASCRIPT_SOURCE_PATHS,
+    JavascriptEntry, JavascriptFile, JavascriptProjection, JavascriptSourcePaths, Mode,
+    ModuleInput, ModuleRole, OptionValue, Profile, Projection, Source, Symbol, TargetRequest,
 };
 #[cfg(not(target_arch = "wasm32"))]
-use flick_backend::{DeclaredInputs, Descriptor, Limits, validate_request};
+use flick_backend::{DeclaredInputs, Limits, validate_request};
 use flick_backend_support::kernel;
 use flick_core::build::{self, Artifact as FrontendArtifact, Backend, Extras, Settings};
 use flick_core::codegen::{self, EffectBridge};
@@ -30,42 +30,15 @@ use flick_core::iface::Namespace;
 use flick_core::project::Analysis;
 use flick_core::source::{FileId, SourceMap};
 use flick_core::types;
-use serde::{Deserialize, Serialize};
 
 use crate::{DISPLAYED, path};
 pub(crate) use finish::finish;
+pub(crate) use reply::{ComponentReply, PrepareReply, js_backend_pin};
 pub(crate) use support::base64_encode;
 use support::{
     build_program, collect_foreign_and_dts, collect_inline_foreign, collect_own_host_exports,
     declare_input,
 };
-
-/// The checked-in pin of the official `flick/js` component.
-const JS_BACKEND_PIN_JSON: &str = include_str!("../../../backends/js/package/backend.json");
-
-#[derive(Deserialize)]
-struct PinFile {
-    identity: PinIdentity,
-    sha256: String,
-}
-
-#[derive(Deserialize)]
-struct PinIdentity {
-    id: String,
-    version: String,
-}
-
-pub(crate) fn js_backend_pin() -> BackendPin {
-    let parsed: PinFile =
-        serde_json::from_str(JS_BACKEND_PIN_JSON).expect("checked-in js backend.json is valid");
-    BackendPin {
-        identity: BackendId {
-            id: parsed.identity.id,
-            version: parsed.identity.version,
-        },
-        sha256: parsed.sha256,
-    }
-}
 
 /// Prepared state kept across `prepare_emit` -> component invocation -> `finish_emit`.
 pub(crate) struct PreparedEmit {
@@ -77,43 +50,6 @@ pub(crate) struct PreparedEmit {
     pub(crate) shared_dts: Vec<FrontendArtifact>,
     pub(crate) diagnostics: Vec<Diagnostic>,
     pub(crate) dts_diagnostics: Vec<Diagnostic>,
-}
-
-/// JSON payload returned by `Session::prepare_emit`.
-#[derive(Serialize)]
-#[serde(tag = "status", rename_all = "snake_case")]
-pub(crate) enum PrepareReply {
-    /// Frontend diagnostics already failed; no backend component call is needed.
-    Done { emitted: serde_json::Value },
-    /// Ready to invoke the pinned `flick/js` component with `request` and `inputs`.
-    Ready {
-        pin: BackendPin,
-        request: Box<BuildRequest>,
-        program_b64: String,
-        inputs: BTreeMap<String, String>,
-    },
-}
-
-/// JSON payload passed into `Session::finish_emit` from the backend worker.
-#[derive(Deserialize)]
-#[serde(tag = "status", rename_all = "snake_case")]
-pub(crate) enum ComponentReply {
-    Ok {
-        #[cfg(not(target_arch = "wasm32"))]
-        descriptor: Option<Descriptor>,
-        result: BuildResult,
-        /// Base64-encoded bytes aligned 1:1 with `result.artifacts` (so JS avoids giant u8 arrays).
-        #[serde(default)]
-        artifact_bytes_b64: Option<Vec<String>>,
-    },
-    Err {
-        #[cfg(not(target_arch = "wasm32"))]
-        descriptor: Option<Descriptor>,
-        diagnostics: Vec<BackendDiagnostic>,
-    },
-    TransportError {
-        message: String,
-    },
 }
 
 /// Build the complete `BuildRequest`, declared input bytes, and shared `.d.ts` artifacts.

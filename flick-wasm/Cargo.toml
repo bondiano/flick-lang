@@ -16,8 +16,7 @@ workspace = true
 
 [dependencies]
 ciborium = "0.2.2"
-flick-backend = { path = "../flick-backend" }
-flick-backend-js = { path = "../backends/js", default-features = false }
+flick-backend = { path = "../flick-backend", default-features = false }
 flick-backend-support = { path = "../flick-backend-support", default-features = false }
 flick-core = { path = "../flick-core", default-features = false, features = ["embedded-std", "ide"] }
 flick-ir = { path = "../flick-ir", features = ["cbor"] }
@@ -26,4 +25,5 @@ serde_json = { workspace = true }
 wasm-bindgen = "0.2.130"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+flick-backend = { path = "../flick-backend" }
 flick-backend-js = { path = "../backends/js", features = ["component"] }
