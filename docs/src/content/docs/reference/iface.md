@@ -60,6 +60,7 @@ later arguments do not enter that lexical environment.
 | `when` | optional environment condition string from `@when "<cond>"` on the module header; omitted when unconstrained |
 | `incomplete` | `true` when the module's source did not parse in full; importers take on trust names they do not find, while finished exports stay typed and checked; omitted when false |
 | `exports` | the module's interface, in the order of its `exposing` list |
+| `qualifiers` | the imported modules its `exposing` list names as `module M`, which an importer reaches by their paths as if it imported them; omitted when empty |
 | `hidden` | constructors of exported types that are not exported, so an import of one gets a precise `FLICK-R005`; omitted when empty |
 | `docs` | the `///` comment of each export the module declares, by name, which its `.d.ts` carries as JSDoc; omitted when empty |
 | `instances` | the instances of the module and of every module it depends on, except built-in ones; omitted when empty |

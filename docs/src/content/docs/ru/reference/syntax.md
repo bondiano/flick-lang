@@ -1,6 +1,6 @@
 ---
 title: "Синтаксис"
-source_hash: 5058376cd4f97077
+source_hash: 2d1f614f9cbeee5d
 ---
 
 Здесь описан синтаксис исходного кода, который принимают `flick check`
@@ -481,6 +481,7 @@ contract    = ModulePath | module_params "->" contract ["with" "type" …]
 import      = "import" ModulePath ["as" Con] ["exposing" exposing]
 exposing    = "(" item { "," item } [","] ")"
 item        = name | Con | Con "(..)" | ".." | "plugin" name   // см. plugins.md
+            | "module" ModulePath   // только в заголовке модуля, см. modules.md
 ModulePath  = Con { "." Con }
 
 decl        = signature | let | rec_group | type_decl | kind_decl | error_decl
