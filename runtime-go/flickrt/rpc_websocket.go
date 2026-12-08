@@ -34,6 +34,37 @@ var errTooBig = errors.New("the message is too big")
 
 var errBadFrame = errors.New("a WebSocket frame the protocol does not allow")
 
+// errTooManyFrames bounds the frames one message may be read in, so that a
+// peer cannot hold the reader in a loop of empty fragments or control frames.
+var errTooManyFrames = errors.New("too many frames in one message")
+
+// maxFramesPerMessage is far above what a real client sends: `ws` fragments a
+// message by its own chunking, and a faithful one pings far less often.
+const maxFramesPerMessage = 1 << 16
+
+// closeFailure is a close frame whose code reports that the connection
+// failed, as `WebSocketReceive` reports it: an orderly close is `None`.
+type closeFailure uint16
+
+func (e closeFailure) Error() string {
+	return "the connection failed with the close code " + strconv.Itoa(int(e))
+}
+
+// orderlyClose is whether a close of `code` ends the connection normally, so
+// that `receive` answers `None`. The JS runtime's `orderlyClose` has the same
+// table: 1000 and 1001 are a close, 1005 and 1006 a connection that went
+// without one, and 3000-4999 are the application's own.
+func orderlyClose(code uint16) bool {
+	switch {
+	case code == 1000 || code == 1001 || code == 1005 || code == 1006:
+		return true
+	case code >= 3000 && code <= 4999:
+		return true
+	default:
+		return false
+	}
+}
+
 type wsConn struct {
 	conn   net.Conn
 	r      *bufio.Reader
@@ -51,6 +82,11 @@ func wsAccept(key string) string {
 func (c *wsConn) writeFrame(op byte, payload []byte) error {
 	c.wmu.Lock()
 	defer c.wmu.Unlock()
+	return c.writeFrameLocked(op, payload)
+}
+
+// writeFrameLocked is [`writeFrame`] under a lock the caller holds.
+func (c *wsConn) writeFrameLocked(op byte, payload []byte) error {
 	if c.closed {
 		return net.ErrClosed
 	}
@@ -87,6 +123,17 @@ func (c *wsConn) writeFrame(op byte, payload []byte) error {
 	return err
 }
 
+// writeControl writes a control frame — a pong — with a deadline, so a peer
+// that does not read its replies cannot hold the reader. The deadline is set
+// and cleared under the write lock, so it is never another frame's.
+func (c *wsConn) writeControl(op byte, payload []byte) error {
+	c.wmu.Lock()
+	defer c.wmu.Unlock()
+	c.conn.SetWriteDeadline(time.Now().Add(time.Second))
+	defer c.conn.SetWriteDeadline(time.Time{})
+	return c.writeFrameLocked(op, payload)
+}
+
 // write sends a message: text for JSON, binary for bytes.
 func (c *wsConn) write(data []byte, text bool) error {
 	if text {
@@ -118,9 +165,18 @@ func (c *wsConn) readMessage() (byte, []byte, error) {
 	opening := byte(0)
 	text := false
 	var pending []byte
-	for {
+	for frames := 0; ; {
+		frames++
+		if frames > maxFramesPerMessage {
+			c.shut(1008)
+			return 0, nil, errTooManyFrames
+		}
 		var head [2]byte
 		if _, err := io.ReadFull(c.r, head[:]); err != nil {
+			if err == io.EOF && opening != 0 {
+				// The peer went in the middle of a message: not a close.
+				return 0, nil, io.ErrUnexpectedEOF
+			}
 			return 0, nil, err
 		}
 		fin := head[0]&0x80 != 0
@@ -203,9 +259,16 @@ func (c *wsConn) readMessage() (byte, []byte, error) {
 				return 0, nil, errBadFrame
 			}
 			c.shut(code)
+			if !orderlyClose(code) {
+				return 0, nil, closeFailure(code)
+			}
 			return 0, nil, io.EOF
 		case 9:
-			c.writeFrame(10, payload)
+			// A peer that pings and does not read cannot hold this read for
+			// longer than a pong takes to go out.
+			if err := c.writeControl(10, payload); err != nil {
+				return 0, nil, err
+			}
 			continue
 		case 10:
 			continue

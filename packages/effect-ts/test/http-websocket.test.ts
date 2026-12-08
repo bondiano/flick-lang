@@ -3,7 +3,7 @@ import { test } from "node:test";
 
 import { Effect, Exit, Fiber } from "effect";
 import * as Headers from "effect/http/Headers";
-import { type CloseEvent, type Reader, type Writer } from "effect/socket/Socket";
+import { type CloseEvent, type Reader, SocketError, SocketCloseError, type Writer } from "effect/socket/Socket";
 
 import { isWebSocketUpgrade, WebSocket } from "../src/effect/http/HttpWebSocket.ts";
 
@@ -48,6 +48,32 @@ test("a WebSocket fails to send once it closed", async () => {
   const outcome = await Effect.runPromise(Effect.exit(prepared));
   assert.equal(Exit.isFailure(outcome), true, "a send after the close fails");
   assert.equal(written.length, 1, "only the close frame went out");
+});
+
+/** A reader whose pull fails with the close `code`. */
+const closing = (code: number): Reader => ({
+  pull: Effect.fail(new SocketError({ reason: new SocketCloseError({ code }) })),
+  upgrade: () => Effect.void,
+});
+
+const quiet: Writer = {
+  write: () => Effect.void,
+  writeAll: () => Effect.void,
+};
+
+/** How a receive of a connection closed with `code` ends: "None" or "error". */
+const receiveOf = (code: number): Effect.Effect<string> =>
+  Effect.map(Effect.exit(new WebSocket(closing(code), quiet).receive()), (outcome) =>
+    Exit.isSuccess(outcome) ? "None" : "error");
+
+test("an orderly close is None and a failed connection is an error", async () => {
+  const orderly = [1000, 1001, 1005, 1006, 3000, 4999];
+  const failed = [1002, 1003, 1007, 1008, 1009, 1011, 1015];
+  const outcomes = await Effect.runPromise(
+    Effect.all([...orderly.map(receiveOf), ...failed.map(receiveOf)]),
+  );
+  assert.deepEqual(outcomes.slice(0, orderly.length), orderly.map(() => "None"));
+  assert.deepEqual(outcomes.slice(orderly.length), failed.map(() => "error"));
 });
 
 test("only a WebSocket upgrade is a WebSocket request", () => {

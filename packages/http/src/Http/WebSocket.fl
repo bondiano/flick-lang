@@ -37,7 +37,11 @@ foreign effect send_text from "flick:http/HttpWebSocket" "flickSendText"
 send_bytes : WebSocket -> List Int ->{Async; WebSocketError} Unit
 foreign effect send_bytes from "flick:http/HttpWebSocket" "flickSendBytes"
 
-/// The next message, or `None` once the peer closed the connection.
+/// The next message, or `None` once the connection ended in an orderly way:
+/// a close of `1000`, `1001` or an application code of `3000`-`4999`, and a
+/// connection that went without a close frame. A connection that failed -
+/// the protocol `1002`, data `1007`, a message over the limit `1009`, an
+/// error `1011` - fails with `WebSocketError` instead.
 receive : WebSocket ->{Async; WebSocketError} Option Message
 foreign effect receive from "flick:http/HttpWebSocket" "flickReceive"
 

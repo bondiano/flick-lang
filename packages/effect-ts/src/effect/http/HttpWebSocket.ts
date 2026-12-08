@@ -25,8 +25,22 @@ const toFlick = (error: unknown): Data => ({ _tag: ERROR, _0: String(error) });
 const message = (frame: string | Uint8Array): Data =>
   typeof frame === "string" ? { _tag: TEXT, _0: frame } : { _tag: BINARY, _0: Array.from(frame) };
 
-/** Whether a pull failed because the peer closed the connection, not because it broke. */
-const closed = (error: SocketError): boolean => error.reason._tag.endsWith("SocketCloseError");
+/**
+ * Whether a close of `code` ends the connection normally, so that `receive`
+ * answers `None`: 1000 and 1001 are a close, 1005 and 1006 a connection that
+ * went without one, and 3000-4999 are the application's own. The Go runtime's
+ * `orderlyClose` has the same table, so a protocol error or a message over the
+ * limit fails the same way on both.
+ */
+const orderlyClose = (code: number): boolean =>
+  code === 1000 || code === 1001 || code === 1005 || code === 1006 || (code >= 3000 && code <= 4999);
+
+/** Whether a pull failed because the connection ended normally, not because it broke. */
+const closed = (error: SocketError): boolean => {
+  const reason = error.reason;
+  if (reason._tag !== "SocketCloseError") return false;
+  return orderlyClose(reason.code);
+};
 
 /** Whether a comma-separated header lists `token`, ignoring case. */
 const hasToken = (header: string, token: string): boolean =>

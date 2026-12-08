@@ -857,6 +857,114 @@ func TestWebSocketShutdownWakesAWaitingHandler(t *testing.T) {
 	}
 }
 
+// receiveFailed runs a receive and gives the panic's cause, nil when the
+// receive failed with nothing: `None` or a message.
+func receiveFailed(t *testing.T, socket Value) *Failure {
+	t.Helper()
+	var panicked any
+	func() {
+		defer func() { panicked = recover() }()
+		WebSocketReceive(rootFiber(), socket)
+	}()
+	if panicked == nil {
+		return nil
+	}
+	failure, ok := panicked.(*Failure)
+	if !ok {
+		t.Fatalf("a receive panicked with %v, want a failure", panicked)
+	}
+	return failure
+}
+
+// socketReading is a socket whose next message is read from `wire`.
+func socketReading(t *testing.T, wire string) Value {
+	t.Helper()
+	local, remote := net.Pipe()
+	t.Cleanup(func() { remote.Close(); local.Close() })
+	go io.Copy(io.Discard, remote)
+	return &wsSocket{ws: &wsConn{conn: local, r: bufio.NewReader(strings.NewReader(wire))}}
+}
+
+// A peer that goes in the middle of a fragmented message closed nothing: the
+// message is lost, which is a failure, not `None`.
+func TestWebSocketReceiveFailsOnEOFInsideAMessage(t *testing.T) {
+	// text, not final, "a": the connection ends after it
+	socket := socketReading(t, "\x01\x81\x01\x02\x03\x04a")
+	if receiveFailed(t, socket) == nil {
+		t.Fatal("a connection that ended mid-message read as a close")
+	}
+}
+
+// A close frame whose code reports a failure is a failure, not `None`.
+func TestWebSocketReceiveFailsOnAFailureCloseCode(t *testing.T) {
+	for _, code := range []uint16{1002, 1003, 1007, 1008, 1009, 1011, 1015} {
+		t.Run(strconv.Itoa(int(code)), func(t *testing.T) {
+			// masked close frame with the code and no reason
+			body := append([]byte{0x88, 0x82}, 1, 2, 3, 4)
+			body = append(body, byte(code>>8)^1, byte(code)^2)
+			socket := socketReading(t, string(body))
+			failure := receiveFailed(t, socket)
+			if failure == nil {
+				t.Fatalf("a close of %d read as an orderly close", code)
+			}
+			reason := failure.Cause.firstOf(causeFail)
+			if reason == nil {
+				t.Fatalf("a close of %d failed with %v, want a typed failure", code, failure)
+			}
+			if data, ok := reason.err.(*Data); !ok || data.Tag != wsErrorTag {
+				t.Fatalf("a close of %d failed with %v, want a WebSocketError", code, reason.err)
+			}
+		})
+	}
+}
+
+// An orderly close is still `None`.
+func TestWebSocketReceiveNoneOnAnOrderlyCloseCode(t *testing.T) {
+	for _, code := range []uint16{1000, 1001, 3000, 4999} {
+		t.Run(strconv.Itoa(int(code)), func(t *testing.T) {
+			body := append([]byte{0x88, 0x82}, 1, 2, 3, 4)
+			body = append(body, byte(code>>8)^1, byte(code)^2)
+			socket := socketReading(t, string(body))
+			if failure := receiveFailed(t, socket); failure != nil {
+				t.Fatalf("a close of %d failed with %v, want None", code, failure)
+			}
+		})
+	}
+}
+
+// A peer cannot hold the reader in a loop of frames that add nothing.
+func TestWebSocketServerBoundsTheFramesOfOneMessage(t *testing.T) {
+	address, stop := serveSockets(t, socketHandler(echoSocket))
+	defer stop()
+	client := wsTestClient(t, address)
+	defer client.conn.Close()
+	var wire []byte
+	head := []byte{0x01, 0x80 | 1, 1, 2, 3, 4}
+	wire = append(wire, head...)
+	wire = append(wire, 'a'^1)
+	// empty continuation fragments, one after another, with no end
+	empty := []byte{0x00, 0x80 | 0, 1, 2, 3, 4}
+	for i := 0; i < maxFramesPerMessage+2; i++ {
+		wire = append(wire, empty...)
+	}
+	if _, err := client.conn.Write(wire); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	expectClientClose(t, client, 1008)
+}
+
+// A request with two Sec-WebSocket-Key headers cannot be answered.
+func TestWebSocketResponseRefusesTwoKeys(t *testing.T) {
+	address, stop := serveSockets(t, socketHandler(func(fb *Fiber, socket Value) Value { return Unit }))
+	defer stop()
+	request := "GET /ws HTTP/1.1\r\nHost: " + address + "\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n" +
+		"Sec-WebSocket-Key: " + rfcKey + "\r\nSec-WebSocket-Key: " + rfcKey + "\r\n" +
+		"Sec-WebSocket-Version: 13\r\n\r\n"
+	if response := askServer(t, address, request); response.StatusCode != http.StatusBadRequest {
+		t.Fatalf("status %d, want 400", response.StatusCode)
+	}
+}
+
 // A send after the close frame went out fails, as it does on Go's socket.
 func TestWebSocketSendAfterCloseFails(t *testing.T) {
 	local, remote := net.Pipe()

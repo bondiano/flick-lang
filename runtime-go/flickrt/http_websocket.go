@@ -129,10 +129,13 @@ func wsRequest(request *http.Request) (string, *ServerResponse) {
 	}
 	upgrade := strings.Join(request.Header.Values("Upgrade"), ",")
 	connection := strings.Join(request.Header.Values("Connection"), ",")
-	key := request.Header.Get("Sec-WebSocket-Key")
-	if key == "" || !headerHasToken(upgrade, "websocket") || !headerHasToken(connection, "upgrade") {
+	// Exactly one key (4.2.1): a request with two cannot be answered with
+	// one accept.
+	keys := request.Header.Values("Sec-WebSocket-Key")
+	if len(keys) != 1 || !headerHasToken(upgrade, "websocket") || !headerHasToken(connection, "upgrade") {
 		return refuse()
 	}
+	key := keys[0]
 	if versions := strings.Join(request.Header.Values("Sec-WebSocket-Version"), ","); !headerHasToken(versions, "13") {
 		headers := record(Rec("Sec-WebSocket-Version", "13"))
 		return "", bodyResponse(noOptions, 426, headers, *textBody("unsupported WebSocket version", "text/plain"))
