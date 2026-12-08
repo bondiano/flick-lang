@@ -45,6 +45,7 @@ mod datetime_parts;
 mod datetime_tzif;
 mod datetime_tzif_bin;
 mod debug_ops;
+pub(crate) use debug_ops::echo;
 mod decimal_ops;
 mod decimal_round;
 mod duration_ops;

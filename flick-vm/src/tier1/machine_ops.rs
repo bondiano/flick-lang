@@ -5,7 +5,7 @@
 
 use flick_core::ir::Lit;
 #[cfg(all(feature = "http", not(target_arch = "wasm32")))]
-use flick_core::ir::memory::HostServiceIntrinsic;
+use flick_core::ir::memory::{DebugIntrinsic, HostServiceIntrinsic, Intrinsic};
 
 use crate::stdlib::{self, FuelCounter, HostContext};
 use crate::tier0::{Data, Error, HostMode, Value};
@@ -93,6 +93,25 @@ impl Machine<'_, '_> {
                     &self.scratch[0],
                     &mut FuelCounter(&mut self.fuel),
                 )?;
+                self.finish_primitive(*dst, res)?;
+            }
+            Instr::Primitive {
+                dst,
+                kind: Intrinsic::Debug(DebugIntrinsic::Echo),
+                args,
+            } => {
+                // `echo` writes to the program's stderr, so it gets the console
+                // hooks a metered primitive does not.
+                self.stage_slots(args)?;
+                let mut hooks = HostContext::new(&mut self.fuel, self.host_mode, &mut self.stdout)
+                    .with_stderr(&mut self.stderr);
+                if let Some(sink) = self.console_sink.as_deref_mut() {
+                    hooks = hooks.with_console_sink(sink);
+                }
+                if let Some(cb) = self.host_callbacks.as_deref_mut() {
+                    hooks = hooks.with_host_callbacks(cb);
+                }
+                let res = stdlib::eval_echo(self.heap, &self.scratch, &mut hooks)?;
                 self.finish_primitive(*dst, res)?;
             }
             Instr::Primitive { dst, kind, args } => {

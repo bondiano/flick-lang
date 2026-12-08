@@ -100,6 +100,24 @@ pub fn eval_primitive(
     })
 }
 
+/// Evaluates `echo` (`Debug(Echo)`): writes its place and value to the
+/// caller's stderr and returns the value.
+pub fn eval_echo(
+    heap: &mut Heap,
+    arguments: &[Value],
+    hooks: &mut dyn VmHooks,
+) -> Result<Value, Error> {
+    let before = heap.stats();
+    let result = primitives::echo(heap, arguments, hooks);
+    let after = heap.stats();
+    let alloc_delta = after.allocations.saturating_sub(before.allocations);
+    let free_delta = after.frees.saturating_sub(before.frees);
+    if alloc_delta > 0 || free_delta > 0 {
+        hooks.record_allocation_delta(alloc_delta, free_delta);
+    }
+    result
+}
+
 /// Evaluates `PrintLine`, `Show`, or `Host(_)` intrinsics through the caller's
 /// [`VmHooks`] environment and accounting hooks.
 pub fn eval_intrinsic(
