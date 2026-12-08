@@ -83,7 +83,7 @@ declared outside core that are looked up unconditionally — `Lang::Generic`
 
 | Package | Identity | Holds | Visible as |
 | - | - | - | - |
-| Language | reserved, compiler-embedded | `Prelude`, the public kernel modules (`Instances`, `Row`, `Symbol`, `Services`, `Errors`, `Record`, `Enum`, `TypeEq`, `Numeric`, `CallSite`, `Fail`, `FuncRef`, `Flick.Defect`, `Flick.Debug`) and internal hook modules | `Prelude` unqualified in every module |
+| Language | reserved, compiler-embedded | `Prelude`, the public kernel modules (`Instances`, `Row`, `Symbol`, `Services`, `Errors`, `Record`, `Enum`, `TypeEq`, `Numeric`, `CallSite`, `Fail`, `FuncRef`, `Flick.Defect`, `Flick.Debug`, and `Fiber`, `Scope`, `Layer`, `Exit` whole) and internal hook modules | `Prelude` unqualified in every module; the kernel modules by qualifier, without `import` |
 | `std` | `std`, official source | the library, `Std.Prelude` and the moved core modules | `Std.Prelude` imported implicitly; the rest by `import` |
 | Optional | `stream`, `process`, `ui`, `http`, `rpc`, `observability`, `cli`, `js` | as today | by `import`; each declares its own `[dependencies]` |
 
@@ -140,10 +140,9 @@ Classes:
 | `core:List`, `List.Core` | `list_map`, `list_filter` | O | `std:List` | #1755 |
 | `core:Option`, `core:Result` | `option_bind`, `result_bind` | O | `std` | #1755 |
 | `core:Float` | `float_infinity`, `float_nan` | O | `std:Float` | #1755 |
-| `std:Scope` | `scope_run`, `scope_current` | L | internal language module | #1754 |
-| `std:Fiber` | `owner`, `outlives`, `provided` | L | language | #1754 |
-| `std:Layer` | `layer_run` (`provide` lowering) | L | internal language module | #1754 |
-| `std:Layer` | `layer_merge` | P | `std:Layer` | #1756 |
+| `std:Scope` | `scope_run`, `scope_current` | L | language `Scope`, moved whole | #1754 |
+| `std:Fiber` | `owner`, `outlives`, `provided` | L | language `Fiber`, moved whole | #1754 |
+| `std:Layer` | `layer_run` (`provide` lowering), `layer_merge` | L | language `Layer`, moved whole | #1754 |
 | `std:Bytes` | `bytes` | L (a representation) | language type; functions stay in `std` | #1754 |
 | `std:Queue` | `queue` | P | `std:Queue` | #1756 |
 | `std:Generic` | `generic`, `generic_sum`, `generic_con`, `generic_field` | P | `std:Generic` | #1756 |
@@ -182,8 +181,10 @@ reproducible with `git grep "Lang::<Role>\b"` per area; this table groups it.
 ## Visibility
 
 - The language `Prelude` is imported unqualified everywhere. Public kernel
-  modules resolve by qualifier without a dependency, as they do today. #1754
-  decides whether they need `import`.
+  modules, `Fiber`, `Scope`, `Layer` and `Exit` among them, resolve by
+  qualifier without a dependency or an `import`, as they do today. `defer`
+  and `errdefer` lower to `Scope.defer` and `Exit.is_failure` by name, which
+  is sound because those modules are the language package's.
 - `Std.Prelude` exposes names and module qualifiers. Module re-export in
   `exposing` is an additive syntax form (`exposing (module List)` is a parse
   error today), so it is allowed after the freeze of #944. It still needs the
@@ -250,15 +251,15 @@ parallel work takes the same next code.
   `std-explicit-missing-import` (`Duration` without `import`) check today.
   The cutover turns both into the errors above, and the test changes with it.
 
-The VM runs `std-explicit`. It does not print `echo` (`tests/run/model_gaps.txt`
-records the missing `flickEcho` native), so the language-only output is
-checked on JS until the VM prints it. Go runs both in #1754.
+Both programs run on the VM, JS and Go. `prelude-only` also runs, and
+`prelude-only-escape` is rejected with `FLICK-G002`, with every implicit
+package empty (`FLICK_STD_PATH` naming an empty tree), which is what a project
+without dependencies gets after the cutover.
 
 ## Open questions
 
 | Question | Issue |
 | - | - |
-| Whether public kernel modules need `import` | #1754 |
 | The manifest spelling of development trust | #1756 |
 | The `exposing (module M)` form, or a manifest list, for `Std.Prelude`'s qualifiers | #1753 |
 | UI roles: delete, or move to `ui` with #474 | #1756 |

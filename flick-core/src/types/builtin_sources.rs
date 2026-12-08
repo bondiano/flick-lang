@@ -73,7 +73,22 @@ pub(super) const CORE: &[(&str, &str)] = &[
     ("Validation", builtin_source!("core", "Validation.fl")),
     ("CallSite", builtin_source!("core", "CallSite.fl")),
     ("Flick.Debug", builtin_source!("core", "Flick/Debug.fl")),
+    ("Fiber", builtin_source!("core", "Fiber.fl")),
+    ("Exit", builtin_source!("core", "Exit.fl")),
+    ("Scope", builtin_source!("core", "Scope.fl")),
+    ("Layer", builtin_source!("core", "Layer.fl")),
 ];
+
+/// The go binding tables of the core modules, as `(file, text)`: only a
+/// native build compiles Go.
+#[cfg(feature = "native-project")]
+pub(super) const CORE_GO: &[(&str, &str)] = &[(
+    "core.txt",
+    include_str!("../../../packages/core/src/go/core.txt"),
+)];
+
+#[cfg(not(feature = "native-project"))]
+pub(super) const CORE_GO: &[(&str, &str)] = &[];
 
 /// An implicit package in the binary: its name, its modules in the order of
 /// its `modules.txt`, and the go binding tables of its `src/go`.

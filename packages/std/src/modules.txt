@@ -1,11 +1,8 @@
 # Modules of std, in dependency order; imports name their source dependencies.
 Generic
 App
-Fiber
-Layer
 RawCause
 Failure
-Exit
 Markdown
 Chunk.Tree
 Chunk.Core
@@ -149,7 +146,6 @@ Metric
 Tracer
 # end of platform and observability
 # context, layers and requests
-Scope
 Fixture
 Layer.Trace
 LayerMap

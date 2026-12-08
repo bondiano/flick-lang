@@ -17,7 +17,7 @@ use std::{fs, io};
 use tracing::debug;
 
 use super::Typing;
-use super::builtin_sources::CORE;
+use super::builtin_sources::{CORE, CORE_GO};
 use super::env::Builtins;
 use crate::clock::{micros, timed};
 use crate::diagnostics::{Code, Diagnostic, codes};
@@ -95,10 +95,12 @@ pub fn implicit_package_of(module: &str) -> Option<&'static str> {
         .map(|package| package.name)
 }
 
-/// The tables that bind the foreign declarations of the implicit packages on
-/// the go target.
+/// The tables that bind the foreign declarations of the core modules and the
+/// implicit packages on the go target.
 pub fn implicit_go_bindings() -> impl Iterator<Item = &'static (&'static str, &'static str)> {
-    implicit().iter().flat_map(|package| package.go_bindings)
+    CORE_GO
+        .iter()
+        .chain(implicit().iter().flat_map(|package| package.go_bindings))
 }
 
 /// The packages of backends' ecosystems each implicit package names, as
