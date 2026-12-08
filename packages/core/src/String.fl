@@ -81,8 +81,7 @@ let is_non_empty s = length s > 0
 /// The parts between the separators: `"a,b" |> String.split ","`.
 split : String -> String -> List String
 let split separator s = String.Text.split separator s
-  @native "flick:String" "split" when js || go
-    arity 1
+  @native "flick:String" "flickSplit" when js || go
 
 /// The parts with the separator between them.
 join : String -> List String -> String
@@ -100,14 +99,12 @@ let join separator parts =
 /// Whether `part` occurs in the string.
 contains : String -> String -> Bool
 let contains part s = index_of part s != None
-  @native "flick:String" "includes" when js || go
-    arity 1
+  @native "flick:String" "flickIncludes" when js || go
 
 /// Whether the string starts with `prefix`.
 starts_with : String -> String -> Bool
 let starts_with prefix s = slice 0 (length prefix) s == prefix
-  @native "flick:String" "startsWith" when js || go
-    arity 1
+  @native "flick:String" "flickStartsWith" when js || go
 
 /// Whether the string ends with `suffix`.
 ends_with : String -> String -> Bool
@@ -115,18 +112,15 @@ let ends_with suffix s =
   let n = length s
   let width = length suffix
   width <= n && slice (n - width) n s == suffix
-  @native "flick:String" "endsWith" when js || go
-    arity 1
+  @native "flick:String" "flickEndsWith" when js || go
 
 /// The position of the first occurrence of `part`.
 index_of : String -> String -> Option Int
-foreign pure index_of from "flick:String" "indexOf"
-  arity 1
+foreign pure index_of from "flick:String" "flickIndexOf"
 
 /// The position of the last occurrence of `part`.
 last_index_of : String -> String -> Option Int
-foreign pure last_index_of from "flick:String" "lastIndexOf"
-  arity 1
+foreign pure last_index_of from "flick:String" "flickLastIndexOf"
 
 /// Upper case, by the default Unicode rules.
 to_upper : String -> String
@@ -141,14 +135,12 @@ let to_lower s = String.Case.lower s
 /// Upper case by the rules of the locale `locale` (a BCP 47 tag; an invalid
 /// one is a defect). Host capability: refused on targets without a host locale.
 to_locale_upper : String -> String -> String
-foreign pure to_locale_upper from "flick:String" "toLocaleUpperCase"
-  arity 1
+foreign pure to_locale_upper from "flick:String" "flickToLocaleUpperCase"
 
 /// Lower case by the rules of the locale `locale`. Host capability: refused on
 /// targets without a host locale.
 to_locale_lower : String -> String -> String
-foreign pure to_locale_lower from "flick:String" "toLocaleLowerCase"
-  arity 1
+foreign pure to_locale_lower from "flick:String" "flickToLocaleLowerCase"
 
 /// The first code point in upper case; a leading lone surrogate stays unchanged.
 capitalize : String -> String
@@ -167,8 +159,7 @@ let uncapitalize s =
 /// The code units from `start` up to `end`, as JS `slice`: negative
 /// positions count from the end.
 slice : Int -> Int -> String -> String
-foreign pure slice from "flick:String" "slice"
-  arity 2
+foreign pure slice from "flick:String" "flickSlice"
 
 /// The code units between `start` and `end`, as JS `substring`: negative
 /// positions are 0, and the two may come in either order.
@@ -178,14 +169,12 @@ let substring start end s =
   let clamp i = if i < 0 then 0 else if i > n then n else i
   let (a, b) = (clamp start, clamp end)
   if a <= b then slice a b s else slice b a s
-  @native "flick:String" "substring" when js || go
-    arity 2
+  @native "flick:String" "flickSubstring" when js || go
 
 /// The first `n` code units.
 take_left : Int -> String -> String
 let take_left n s = slice 0 (if n > 0 then n else 0) s
-  @native "flick:String" "takeLeft" when js || go
-    arity 1
+  @native "flick:String" "flickTakeLeft" when js || go
 
 /// The last `n` code units.
 take_right : Int -> String -> String
@@ -193,8 +182,7 @@ let take_right n s =
   let count = length s
   let k = if n <= 0 then 0 else if n > count then count else n
   slice (count - k) count s
-  @native "flick:String" "takeRight" when js || go
-    arity 1
+  @native "flick:String" "flickTakeRight" when js || go
 
 /// The code unit at `index`; a negative one counts from the end.
 at : Int -> String -> Option String
@@ -202,20 +190,17 @@ let at index s =
   let n = length s
   let i = if index < 0 then n + index else index
   if i >= 0 && i < n then Some (slice i (i + 1) s) else None
-  @native "flick:String" "at" when js || go
-    arity 1
+  @native "flick:String" "flickAt" when js || go
 
 /// The code unit at `index`, which must be in range.
 char_at : Int -> String -> Option String
 let char_at index s =
   if index >= 0 && index < length s then Some (slice index (index + 1) s) else None
-  @native "flick:String" "charAt" when js || go
-    arity 1
+  @native "flick:String" "flickCharAt" when js || go
 
 /// The UTF-16 code unit at `index`, as a number.
 char_code_at : Int -> String -> Option Int
-foreign pure char_code_at from "flick:String" "charCodeAt"
-  arity 1
+foreign pure char_code_at from "flick:String" "flickCharCodeAt"
 
 /// The code point starting at `index`.
 code_point_at : Int -> String -> Option Int
@@ -225,8 +210,7 @@ let code_point_at index s =
     Some cp
   else
     None
-  @native "flick:String" "codePointAt" when js || go
-    arity 1
+  @native "flick:String" "flickCodePointAt" when js || go
 
 /// Compares by the collation of the locale `locale`: `self |>
 /// String.locale_compare "de" that`. Host capability: refused on targets
@@ -247,20 +231,17 @@ let normalize form s =
 /// Padded at the start with `fill`, repeated and cut, up to `length`.
 pad_start : Int -> String -> String -> String
 let pad_start target fill s = String.Text.padding target fill s ++ s
-  @native "flick:String" "padStart" when js || go
-    arity 2
+  @native "flick:String" "flickPadStart" when js || go
 
 /// Padded at the end with `fill`, repeated and cut, up to `length`.
 pad_end : Int -> String -> String -> String
 let pad_end target fill s = s ++ String.Text.padding target fill s
-  @native "flick:String" "padEnd" when js || go
-    arity 2
+  @native "flick:String" "flickPadEnd" when js || go
 
 /// The string `n` times; a negative `n` counts as 0, a fraction is cut.
 repeat : Int -> String -> String
 let repeat n s = String.Text.repeat n s
-  @native "flick:String" "repeat" when js || go
-    arity 1
+  @native "flick:String" "flickRepeat" when js || go
 
 /// Every occurrence of `pattern` replaced by `replacement`, taken as it is.
 replace_all : String -> String -> String -> String
@@ -285,8 +266,7 @@ let strip_margin s = String.Text.strip_margin_with "|" s
 /// Each line without its leading blanks and the margin character after them.
 strip_margin_with : String -> String -> String
 let strip_margin_with margin s = String.Text.strip_margin_with margin s
-  @native "flick:String" "stripMarginWith" when js || go
-    arity 1
+  @native "flick:String" "flickStripMarginWith" when js || go
 
 /// `snake_case` to `camelCase`.
 snake_to_camel : String -> String

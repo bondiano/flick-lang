@@ -1,8 +1,10 @@
 // The clock fibers read and sleep by: the host's, or the virtual one of a test
 // in the evidence, which moves only when the test moves it (the test clock, as
 // Go's `flickrt` has it).
-import { type Run, Suspend, Tracker, awaitFiber, currentCtx, fork, lookup, tracked, yieldNow } from "./fiber.ts";
+import { type Run, Suspend, awaitFiber, currentCtx, fork, lookup, yieldNow } from "./fiber.ts";
+import { Tracker, tracked } from "./fiber_ops.ts";
 import { writeStderr } from "./host.ts";
+import { hostClockHooks } from "./runner/host.ts";
 
 export interface Clock {
   /** Milliseconds since 1970-01-01 UTC. */
@@ -51,6 +53,10 @@ export const installedClock = (): Clock | undefined => {
   return isClock(found) ? found : undefined;
 };
 
+hostClockHooks.millis = (): number => installedClock()?.millis() ?? Date.now();
+hostClockHooks.nanos = (): bigint => installedClock()?.nanos() ?? toNanos(performance.timeOrigin + performance.now());
+hostClockHooks.monotonic = (): bigint => installedClock()?.monotonic() ?? toNanos(performance.now());
+
 /** The clock of what runs now. It does not name `TestClock`, so a bundle that runs no test drops it. */
 export const clock = (): Clock => installedClock() ?? live;
 
@@ -75,6 +81,7 @@ function* wake(sleeper: Sleeper): Run {
   if (t.pending > 0) {
     yield new Suspend((resolve) => {
       const timer = setTimeout(() => {
+        t.idle = undefined;
         writeStderr(`warning: ${BUSY}\n`);
         resolve(undefined);
       }, 1000);

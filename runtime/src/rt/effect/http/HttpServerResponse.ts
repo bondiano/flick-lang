@@ -5,14 +5,15 @@
 // adapter's until Flick's streams and client run here.
 import { type Option, optionalArg } from "../../../core/data.ts";
 import { codecEncode } from "../../codec.ts";
-import type { Run } from "../../fiber.ts";
+import { type Run, isRun } from "../../fiber.ts";
 import {
   type Body,
   type ResponseOptions,
-  type ServerResponse,
-  bodyFormData,
+  ServerResponse,
   bodyBytes,
+  bodyFormData,
   bodyResponse,
+  bodyStream,
   bodyText,
   causeResponse,
   emptyResponse,
@@ -23,9 +24,17 @@ import {
 } from "../../http/model.ts";
 import type { Failure } from "../../outcome.ts";
 import type { Witness } from "../../schema.ts";
+import { type RtStream, streamOf } from "../../stream/pull_core.ts";
 import { type Cookies, flickExpireCookie as expire, flickSet, flickSetAll, merge, remove as removeNamed } from "./Cookies.ts";
 import { formData, jsonText } from "./HttpBody.ts";
 import { type Headers, fromInput, remove, set, setAll } from "./Headers.ts";
+import { type ClientRequest, empty as emptyClientRequest, toUrl as clientToUrl } from "./HttpClientRequest.ts";
+import {
+  ClientResponse,
+  type ResponseBodySource,
+  clientResponseOf,
+  flickStream as clientResponseStream,
+} from "./HttpClientResponse.ts";
 import { type UrlParams, toString } from "./UrlParams.ts";
 
 type Pairs = ReadonlyArray<readonly [string, string]>;
@@ -53,14 +62,34 @@ export const flickRedirect = (location: string, o: FlickOptions): ServerResponse
 export const flickUint8Array = (bytes: ReadonlyArray<number>, o: FlickOptions): ServerResponse =>
   bodyResponse(options(o), (type) => bodyBytes(Uint8Array.from(bytes), type));
 export const flickText = (body: string, o: FlickOptions): ServerResponse => bodyResponse(options(o), (type) => bodyText(body, type));
+export const flickStream = (chunks: RtStream, o: FlickOptions): ServerResponse =>
+  bodyResponse(options(o), (type) => bodyStream(streamOf(chunks), "bytes", type));
+export const flickStreamText = (chunks: RtStream, o: FlickOptions): ServerResponse =>
+  bodyResponse(options(o), (type) => bodyStream(streamOf(chunks), "text", type ?? "text/plain"));
 export const html = (body: string): ServerResponse => bodyResponse({ contentType: "text/html" }, (type) => bodyText(body, type));
+const isDefaultOptions = (o: FlickOptions): boolean =>
+  o.status._tag === "None" &&
+  o.statusText._tag === "None" &&
+  o.headers._tag === "None" &&
+  o.cookies._tag === "None" &&
+  o.contentType._tag === "None";
+
 export const flickJson = (body: unknown, o: FlickOptions): ServerResponse => {
   const text = jsonText(body);
+  if (isDefaultOptions(o)) {
+    return makeResponse({ status: 200, body: bodyText(text, "application/json") });
+  }
   return bodyResponse(options(o), (type) => bodyText(text, type ?? "application/json"));
 };
-export function* flickSchemaJson(codec: Witness, body: unknown, o: FlickOptions): Run {
-  return flickJson(yield codecEncode(codec, body), o);
+
+function* finishSchemaJson(step: Run, o: FlickOptions): Run {
+  return flickJson(yield step, o);
 }
+
+export const flickSchemaJson = (codec: Witness, body: unknown, o: FlickOptions): unknown => {
+  const encoded = codecEncode(codec, body);
+  return isRun(encoded) ? finishSchemaJson(encoded, o) : flickJson(encoded, o);
+};
 export const flickUrlParams = (params: UrlParams, o: FlickOptions): ServerResponse =>
   bodyResponse(options(o), (type) => bodyText(toString(params), type ?? "application/x-www-form-urlencoded"));
 
@@ -118,3 +147,62 @@ export const flickOmitsBody = (withoutBody: boolean, self: ServerResponse): bool
 
 /** `cause_response failure`: the response a server answers the failure with. */
 export const flickCauseResponse = (failure: Failure): ServerResponse => causeResponse(failure.cause);
+
+const rawEncoder = /*#__PURE__*/ new TextEncoder();
+
+/** `Http.ServerResponse.to_client_response`. */
+export const flickToClientResponse = (request: ClientRequest, self: ServerResponse): ClientResponse => {
+  let headers = self.headers;
+  let source: ResponseBodySource;
+  switch (self.body._tag) {
+    case "Empty":
+      source = { kind: "bytes", bytes: new Uint8Array(0) };
+      break;
+    case "Uint8Array":
+      source = { kind: "bytes", bytes: self.body.body };
+      break;
+    case "FormData": {
+      const web = new Response(self.body.formData);
+      const ct = web.headers.get("content-type");
+      if (ct !== null) headers = set("content-type", ct)(headers);
+      source = { kind: "web", response: web };
+      break;
+    }
+    case "Stream":
+      source = { kind: "stream", stream: self.body.stream, mode: self.body.mode };
+      break;
+    case "Raw": {
+      const raw = self.body.body;
+      if (raw instanceof Uint8Array) source = { kind: "bytes", bytes: raw };
+      else if (typeof raw === "string") source = { kind: "bytes", bytes: rawEncoder.encode(raw) };
+      else source = { kind: "bytes", bytes: new Uint8Array(0) };
+      break;
+    }
+  }
+  let url = "";
+  if (request !== emptyClientRequest) {
+    const full = clientToUrl(request);
+    if (full._tag === "Some") {
+      const clean = new URL(full.value);
+      clean.hash = "";
+      url = clean.href;
+    }
+  }
+  return new ClientResponse(request, self.status, headers, self.cookies, url, source);
+};
+
+/** `Http.ServerResponse.from_client_response`. */
+export const fromClientResponse = (response: ClientResponse): ServerResponse => {
+  const res = clientResponseOf(response);
+  const headers = remove("set-cookie")(res.headers);
+  const ct = headers["content-type"];
+  const rawLen = headers["content-length"];
+  const parsedLen = rawLen === undefined ? undefined : Number.parseInt(rawLen, 10);
+  const contentLength = parsedLen !== undefined && Number.isFinite(parsedLen) && parsedLen >= 0 ? parsedLen : undefined;
+  const cached = res.getCachedBytes();
+  const body =
+    cached !== undefined
+      ? bodyBytes(cached, ct)
+      : bodyStream(clientResponseStream(res), "bytes", ct, contentLength);
+  return new ServerResponse(res.status, undefined, headers, res.cookies, body);
+};

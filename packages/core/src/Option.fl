@@ -210,8 +210,7 @@ let product that self = zip_with that (fun a b -> (a, b)) self
 
 /// `self |> product_many others`: every value, `self`'s first, when all are `Some`.
 product_many : List (Option a) -> Option a -> Option (NonEmpty.NonEmpty a)
-foreign pure product_many from "flick:Option" "productMany"
-  arity 1
+foreign pure product_many from "flick:Option" "flickProductMany"
 
 /// Folds the values of the `Some` elements.
 reduce_compact : b -> (b -> a -> b)^c -> (List (Option a) -> b)^c

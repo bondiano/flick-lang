@@ -29,6 +29,7 @@ schemaResult SchemaResult
 schemaRedacted SchemaRedacted
 schemaJsonCodec SchemaJsonCodec
 schemaFlnCodec SchemaFlnCodec
+markInert Identity
 codecDecode *CodecDecode
 codecEncode *CodecEncode
 codecDecodeResult *CodecDecodeResult

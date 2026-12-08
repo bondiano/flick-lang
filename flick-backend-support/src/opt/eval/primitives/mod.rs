@@ -59,24 +59,17 @@ impl NativePrimitive {
         match self {
             NativePrimitive::IntParse => ("flick:rt", "intParse"),
             NativePrimitive::StringLength => ("flick:String", "length"),
-            NativePrimitive::StringSlice => ("flick:String", "slice"),
-            NativePrimitive::StringStartsWith => ("flick:String", "startsWith"),
-            NativePrimitive::StringContains => ("flick:String", "includes"),
-            NativePrimitive::StringEndsWith => ("flick:String", "endsWith"),
+            NativePrimitive::StringSlice => ("flick:String", "flickSlice"),
+            NativePrimitive::StringStartsWith => ("flick:String", "flickStartsWith"),
+            NativePrimitive::StringContains => ("flick:String", "flickIncludes"),
+            NativePrimitive::StringEndsWith => ("flick:String", "flickEndsWith"),
             NativePrimitive::ListLength => ("flick:rt", "listLength"),
             NativePrimitive::ListGet => ("flick:rt", "listGet"),
         }
     }
 
     const fn foreign_arity(self) -> usize {
-        if matches!(
-            self,
-            NativePrimitive::StringSlice | NativePrimitive::ListGet
-        ) {
-            2
-        } else {
-            1
-        }
+        self.arity()
     }
 
     const fn of_list(self) -> bool {

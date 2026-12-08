@@ -2,15 +2,21 @@
 source: flick/src/repl/view_tests.rs
 expression: handler
 ---
-… 3 lines of session code
-export const it = function* () {
-  return yield $rt.handle(
-    [[Repl_P1.$s_Ask, [["ask", ($arg) => 41, "tail", 0, 1]]]],
-    function* () {
-      return (yield $rt.operation(Repl_P1.$s_Ask, "ask", 1)(undefined)) + 1 | 0;
-    },
-    undefined,
-    undefined
-  );
-};
+… 1 line of session code
+const $rt_operation = $n0.operation;
+const $rt_handle = $n0.handle;
+import * as Repl_P1 from "./P1.js";
+
+const $op_0 = /*#__PURE__*/ $rt_operation(Repl_P1.$s_Ask, "ask", 1);
+
+export const it = () => $rt_handle(
+  [[Repl_P1.$s_Ask, [["ask", ($arg) => 41, "tail", 0, 1]]]],
+  $g_0,
+  undefined,
+  undefined
+);
+
+function* $g_0() {
+  return (yield $op_0(undefined)) + 1 | 0;
+}
 … 1 line of session code

@@ -6,6 +6,7 @@
 //! permission when all of their `Type`-kinded parameters have it (and opaque
 //! declarations check their representation against that contract).
 
+mod cache;
 mod generalize;
 
 use std::slice::from_ref;
@@ -332,6 +333,9 @@ impl Checker<'_> {
         if lang::is(Lang::Eff, module, name) || lang::is(Lang::Queue, module, name) {
             return self.solved_ownership(ty, class);
         }
+        if args.is_empty() && self.has_cached_unconditional(class, module, name) {
+            return self.solved_ownership(ty, class);
+        }
         let Some(def) = self.env.type_def(module, name).cloned() else {
             return self.solved_ownership(ty, class);
         };
@@ -406,6 +410,13 @@ impl Checker<'_> {
             _ => self.solved_ownership(ty, class),
         };
         seen.pop();
+        if args.is_empty()
+            && givens.is_empty()
+            && matches!(outcome, Outcome::Solved(Dict::Primitive { .. }))
+            && (seen.is_empty() || matches!(def.typing(), Form::Nominal { .. }))
+        {
+            self.insert_cached_unconditional(class, module, name);
+        }
         outcome
     }
 

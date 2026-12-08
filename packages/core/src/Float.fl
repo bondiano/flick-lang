@@ -153,8 +153,7 @@ let min that self =
     self
   else
     that
-  @native "flick:Number" "min" when js || go
-    arity 1
+  @native "flick:Number" "flickMin" when js || go
 
 /// The greater of two numbers by the order where NaN is least.
 max : Float -> Float -> Float
@@ -167,8 +166,7 @@ let max that self =
     self
   else
     that
-  @native "flick:Number" "max" when js || go
-    arity 1
+  @native "flick:Number" "flickMax" when js || go
 
 /// Formats the value as decimal or scientific notation, preserving negative
 /// zero as `"-0"`.
@@ -194,26 +192,22 @@ let parse s =
 /// `self + that`: `x |> Float.sum 1`.
 sum : Float -> Float -> Float
 let sum that self = self + that
-  @native "flick:Number" "sum" when js || go
-    arity 1
+  @native "flick:Number" "flickSum" when js || go
 
 /// `self - that`: `10 |> Float.subtract 3` is 7.
 subtract : Float -> Float -> Float
 let subtract that self = self - that
-  @native "flick:Number" "subtract" when js || go
-    arity 1
+  @native "flick:Number" "flickSubtract" when js || go
 
 /// `self * that`.
 multiply : Float -> Float -> Float
 let multiply that self = self * that
-  @native "flick:Number" "multiply" when js || go
-    arity 1
+  @native "flick:Number" "flickMultiply" when js || go
 
 /// `self / that`; `None` when `that` is 0: `10 |> Float.divide 4` is 2.5.
 divide : Float -> Float -> Option Float
 let divide that self = if that == 0.0 then None else Some (self / that)
-  @native "flick:Number" "divide" when js || go
-    arity 1
+  @native "flick:Number" "flickDivide" when js || go
 
 /// The remainder of `self / divisor`, exact on decimals (`0.3 % 0.1` is 0);
 /// NaN for a zero or non-finite operand.
@@ -287,8 +281,7 @@ let remainder divisor self =
       with
       | Some r -> if r == 0.0 then (if self < 0.0 then -5e-324 else 5e-324) else r
       | None -> 0.0 / 0.0
-  @native "flick:Number" "remainder" when js || go
-    arity 1
+  @native "flick:Number" "flickRemainder" when js || go
 
 /// `n + 1`.
 increment : Float -> Float
@@ -328,40 +321,34 @@ let multiply_all xs =
 is_less_than : Float -> Float -> Bool
 let is_less_than that self =
   if is_nan self then not (is_nan that) else not (is_nan that) && self < that
-  @native "flick:Number" "isLessThan" when js || go
-    arity 1
+  @native "flick:Number" "flickIsLessThan" when js || go
 
 /// `self <= that` by the order where NaN is least.
 is_less_than_or_equal_to : Float -> Float -> Bool
 let is_less_than_or_equal_to that self =
   if is_nan self then true else if is_nan that then false else self <= that
-  @native "flick:Number" "isLessThanOrEqualTo" when js || go
-    arity 1
+  @native "flick:Number" "flickIsLessThanOrEqualTo" when js || go
 
 /// `self > that` by the order where NaN is least.
 is_greater_than : Float -> Float -> Bool
 let is_greater_than that self = is_less_than self that
-  @native "flick:Number" "isGreaterThan" when js || go
-    arity 1
+  @native "flick:Number" "flickIsGreaterThan" when js || go
 
 /// `self >= that` by the order where NaN is least.
 is_greater_than_or_equal_to : Float -> Float -> Bool
 let is_greater_than_or_equal_to that self = is_less_than_or_equal_to self that
-  @native "flick:Number" "isGreaterThanOrEqualTo" when js || go
-    arity 1
+  @native "flick:Number" "flickIsGreaterThanOrEqualTo" when js || go
 
 /// Whether `self` lies within `minimum` and `maximum`, both included.
 between : { minimum : Float; maximum : Float } -> Float -> Bool
 let between bounds self =
   is_greater_than_or_equal_to bounds.minimum self && is_less_than_or_equal_to bounds.maximum self
-  @native "flick:Number" "between" when js || go
-    arity 1
+  @native "flick:Number" "flickBetween" when js || go
 
 /// `self` kept within `minimum` and `maximum`.
 clamp : { minimum : Float; maximum : Float } -> Float -> Float
 let clamp bounds self = min (max self bounds.minimum) bounds.maximum
-  @native "flick:Number" "clamp" when js || go
-    arity 1
+  @native "flick:Number" "flickClamp" when js || go
 
 /// How `n` compares with 0; NaN is `LT`.
 sign : Float -> Ordering
@@ -382,8 +369,7 @@ round_to : Float -> Float -> Float
 let round_to precision x =
   let factor = 10.0 ** precision
   round (x * factor) / factor
-  @native "flick:Number" "round" when js || go
-    arity 1
+  @native "flick:Number" "flickRound" when js || go
 
 /// `n` itself when it is a safe integer.
 safe_integer : Float -> Option Float

@@ -106,7 +106,7 @@ fn a_known_function_fuses_and_a_sync_for_is_left() {
          read : Unit ->{Atom.Read;} List Float\n\
          let read () = Seq.to_list (Seq.map double (for { x <- [1, 2] } yield x + Atom.value count))\n",
     );
-    assert!(js.contains("$t1.push((x + 1) * 2);"), "{js}");
+    assert!(js.contains("$t2[$t3] = (x + 1) * 2;"), "{js}");
     // its steps read the services it captured, so they stay in its generator
     assert!(js.contains("$m_Seq.map(double)($rt.seqIn("), "{js}");
 }
@@ -123,9 +123,9 @@ fn a_strict_for_that_may_throw_is_built_before_its_consumer() {
          let sums xs = List.map (fun x -> 2n ** x) [for y <- xs yield y + 1n]\n",
     );
     // the negative powers run, in order, before anything reads the list
-    assert_eq!(js.matches(".push(2n ** (0n - y))").count(), 2, "{js}");
+    assert_eq!(js.matches(" = 2n ** (0n - y);").count(), 2, "{js}");
     // a producer that cannot throw still fuses with a callback that may
-    assert!(js.contains(".push(2n ** (y + 1n))"), "{js}");
+    assert!(js.contains(" = 2n ** (y + 1n);"), "{js}");
 }
 
 #[test]

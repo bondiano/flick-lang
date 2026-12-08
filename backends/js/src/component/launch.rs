@@ -8,7 +8,7 @@ use crate::codegen::{
 use flick_backend::{
     Artifact, ArtifactKind, BuildRequest, Diagnostic, Launch, LaunchKind, OptionValue,
 };
-use flick_backend_support::suites::suite_name;
+use flick_backend_support::{effects::rt_export_file, suites::suite_name};
 use std::fmt::Write;
 
 pub(super) fn generate(
@@ -107,7 +107,7 @@ fn generate_test_launch(
         .filter(|r| selected(request, &r.module))
         .collect();
     let runtime = if data.rt {
-        "@flick-lang/runtime/rt"
+        rt_export_file("runTests").unwrap_or("@flick-lang/runtime/rt")
     } else {
         "@flick-lang/effect-ts"
     };

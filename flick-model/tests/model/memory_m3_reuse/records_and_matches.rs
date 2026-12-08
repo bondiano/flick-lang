@@ -120,22 +120,31 @@ fn partial_matches_guards_wildcards_nested_patterns_and_whole_alias_safety() {
     let source = r#"
 module App.Main exposing (main)
 
-type Boxed = Box Int
-type PairBox = PairBox Boxed Boxed
+type Boxed = Box Int | EmptyBox
+type PairBox = PairBox Boxed Boxed | EmptyPair
 type Item = Keep Int | Drop Int | Tag Int
 
-classify : Item ->{} Item
-let classify item =
+classify : Int -> Item ->{} Item
+let classify z item =
   match item with
   | Keep x -> Keep (x * 2)
-  | Drop _ -> Tag 0
+  | Drop _ -> Tag z
   | Tag x when x > 10 -> Keep x
-  | _ -> Tag 99
+  | _ -> Tag (99 + z)
+
+run_classify : Int -> Int -> Item ->{} Item
+let rec run_classify n z item =
+  if n <= 0 then item else run_classify (n - 1) z (classify z item)
 
 bump_pair : PairBox ->{} PairBox
 let bump_pair p =
   match p with
   | PairBox (Box a) (Box b) -> PairBox (Box (a + 1)) (Box (b + 2))
+  | _ -> EmptyPair
+
+run_bump : Int -> PairBox ->{} PairBox
+let rec run_bump n p =
+  if n <= 0 then p else run_bump (n - 1) (bump_pair p)
 
 duplicate_with_alias : Boxed ->{} (Boxed, Boxed)
 let duplicate_with_alias b =
@@ -143,6 +152,7 @@ let duplicate_with_alias b =
   | whole ->
       match whole with
       | Box n -> (whole, Box (n + 100))
+      | EmptyBox -> (whole, EmptyBox)
 
 show_item : Item ->{} String
 let show_item it =
@@ -153,21 +163,27 @@ let show_item it =
 
 main : Unit ->{Host.Console} Unit
 let main () =
-  let a = classify (Keep 5)
-  let b = classify (Drop 7)
-  let c = classify (Tag 20)
-  let d = classify (Tag 3)
-  let sh_item = Tag 25
-  let e = classify sh_item
+  let z = Ref.get (Ref.make 0)
+  let a = run_classify (1 + z) z (Keep (5 + z))
+  let b = run_classify (1 + z) z (Drop (7 + z))
+  let c = run_classify (1 + z) z (Tag (20 + z))
+  let d = run_classify (1 + z) z (Tag (3 + z))
+  let sh_item = Tag (25 + z)
+  let e = run_classify (1 + z) z sh_item
   Platform.stdout_line (show_item a ++ ";" ++ show_item b ++ ";" ++ show_item c ++ ";" ++ show_item d ++ ";" ++ show_item sh_item ++ ";" ++ show_item e)
 
-  let p = bump_pair (PairBox (Box 10) (Box 20))
+  let b1 = if z == 0 then Box (10 + z) else EmptyBox
+  let b2 = if z == 0 then Box (20 + z) else EmptyBox
+  let p0 = if z == 0 then PairBox b1 b2 else EmptyPair
+  let p = run_bump (1 + z) p0
   match p with
   | PairBox (Box x) (Box y) -> Platform.stdout_line ("pair=" ++ show x ++ "," ++ show y)
+  | _ -> Platform.stdout_line "pair=empty"
 
-  let (orig_b, bumped_b) = duplicate_with_alias (Box 7)
+  let (orig_b, bumped_b) = duplicate_with_alias (Box (7 + z))
   match (orig_b, bumped_b) with
   | (Box o, Box u) -> Platform.stdout_line ("alias=" ++ show o ++ "," ++ show u)
+  | _ -> Platform.stdout_line "alias=empty"
 "#;
     let expected = "\
 Keep(10);Tag(0);Keep(20);Tag(99);Tag(25);Keep(25)

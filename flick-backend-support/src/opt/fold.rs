@@ -68,25 +68,13 @@ pub fn fold(e: &mut Expr, lang: &Known<'_>, preserve_types: bool) -> bool {
             }
             _ => None,
         },
-        ExprKind::If(c, t, f) => match constant(c, lang) {
-            Some(Const::Bool(true)) => {
-                let mut branch = (**t).clone();
-                if preserve_types && branch.ty.is_none() {
-                    branch.ty.clone_from(&e.ty);
-                }
-                *e = branch;
+        ExprKind::If(c, t, f) => {
+            if let Some(replacement) = fold_if(e, c, t, f, lang, preserve_types) {
+                *e = replacement;
                 return true;
             }
-            Some(Const::Bool(false)) => {
-                let mut branch = (**f).clone();
-                if preserve_types && branch.ty.is_none() {
-                    branch.ty.clone_from(&e.ty);
-                }
-                *e = branch;
-                return true;
-            }
-            _ => None,
-        },
+            None
+        }
         // a strict `for` over an empty list literal runs nothing: it is the
         // empty list, which keeps the element type a loop would lose
         ExprKind::Generate {
@@ -112,6 +100,34 @@ pub fn fold(e: &mut Expr, lang: &Known<'_>, preserve_types: bool) -> bool {
             true
         }
         None => false,
+    }
+}
+
+fn fold_if(
+    e: &Expr,
+    c: &Expr,
+    t: &Expr,
+    f: &Expr,
+    lang: &Known<'_>,
+    preserve_types: bool,
+) -> Option<Expr> {
+    let pick = |src: &Expr| {
+        let mut out = src.clone();
+        if preserve_types && out.ty.is_none() {
+            out.ty.clone_from(&e.ty);
+        }
+        out
+    };
+    match constant(c, lang) {
+        Some(Const::Bool(true)) => Some(pick(t)),
+        Some(Const::Bool(false)) => Some(pick(f)),
+        _ => match (&t.kind, &f.kind) {
+            (ExprKind::Lit(Lit::Bool(true)), ExprKind::Lit(Lit::Bool(false))) => Some(pick(c)),
+            (ExprKind::Lit(Lit::Bool(false)), ExprKind::Lit(Lit::Bool(true))) => Some(
+                Expr::with_ty(ExprKind::Not(Box::new(c.clone())), e.span, e.ty.clone()),
+            ),
+            _ => None,
+        },
     }
 }
 

@@ -21,11 +21,15 @@ import { type Cause, isFail } from "../cause.ts";
 import { type Cookies, empty as cookiesEmpty } from "../effect/http/Cookies.ts";
 import { type Headers, empty as headersEmpty, fromInput, merge } from "../effect/http/Headers.ts";
 import { flickRedactUrl, redactedNames } from "../effect/http/UrlParams.ts";
+import type { RtStream } from "../stream/pull_core.ts";
 
 /** Reads the bytes of a request's body once, at most `maxBytes` of them. */
 export interface RequestSource {
   readonly read: (maxBytes: number | undefined, signal: AbortSignal) => Promise<Uint8Array>;
+  readonly stream?: { readonly stream: RtStream; readonly mode: "bytes" | "text" } | undefined;
 }
+
+export const WITH_URL = /*#__PURE__*/ Symbol.for("flick/rt/http/with-url");
 
 /** `Http.ServerRequest.ServerRequest`. */
 export interface ServerRequest {
@@ -37,17 +41,26 @@ export interface ServerRequest {
   readonly headers: Headers;
   readonly remoteAddress: Option<string>;
   readonly source: RequestSource;
+  readonly [WITH_URL]?: ((url: string) => ServerRequest) | undefined;
 }
 
 /** The request with the URL a router leaves for its route. */
-export const withUrl = (request: ServerRequest, url: string): ServerRequest => Object.freeze({ ...request, url });
+export const withUrl = (request: ServerRequest, url: string): ServerRequest =>
+  request[WITH_URL] !== undefined ? request[WITH_URL](url) : Object.freeze({ ...request, url });
 
 /** `Http.Body.Body`. */
 export type Body =
   | Readonly<{ _tag: "Empty" }>
   | Readonly<{ _tag: "Uint8Array"; body: Uint8Array; text: string | undefined; contentType: string; contentLength: number }>
   | Readonly<{ _tag: "FormData"; formData: FormData }>
-  | Readonly<{ _tag: "Raw"; body: unknown; contentType: string | undefined; contentLength: number | undefined }>;
+  | Readonly<{ _tag: "Raw"; body: unknown; contentType: string | undefined; contentLength: number | undefined }>
+  | Readonly<{
+      _tag: "Stream";
+      stream: RtStream;
+      mode: "bytes" | "text";
+      contentType: string;
+      contentLength: number | undefined;
+    }>;
 
 export const bodyEmpty: Body = /*#__PURE__*/ Object.freeze({ _tag: "Empty" });
 
@@ -66,10 +79,24 @@ export const bodyFormData = (formData: FormData): Body => Object.freeze({ _tag: 
 export const bodyRaw = (body: unknown, contentType?: string, contentLength?: number): Body =>
   Object.freeze({ _tag: "Raw", body, contentType, contentLength });
 
+export const bodyStream = (
+  stream: RtStream,
+  mode: "bytes" | "text",
+  contentType?: string,
+  contentLength?: number,
+): Body =>
+  Object.freeze({
+    _tag: "Stream",
+    stream,
+    mode,
+    contentType: contentType ?? (mode === "text" ? "text/plain" : "application/octet-stream"),
+    contentLength,
+  });
+
 const contentTypeOf = (body: Body): string | undefined =>
-  body._tag === "Uint8Array" || body._tag === "Raw" ? body.contentType : undefined;
+  body._tag === "Uint8Array" || body._tag === "Raw" || body._tag === "Stream" ? body.contentType : undefined;
 const contentLengthOf = (body: Body): number | undefined =>
-  body._tag === "Uint8Array" || body._tag === "Raw" ? body.contentLength : undefined;
+  body._tag === "Uint8Array" || body._tag === "Raw" || body._tag === "Stream" ? body.contentLength : undefined;
 
 export const bodyContentType = (body: Body): Option<string> => {
   const type = contentTypeOf(body);
@@ -117,10 +144,18 @@ export const makeResponse = (parts: Parts, owned?: Headers): ServerResponse => {
   const length = contentLengthOf(body);
   let headers = owned ?? parts.headers ?? headersEmpty;
   if (body._tag !== "Empty" && (type || length !== undefined)) {
-    const extra: Array<[string, string]> = [];
-    if (type && (owned === undefined || headers["content-type"] === undefined)) extra.push(["content-type", type]);
-    if (length !== undefined && (owned === undefined || headers["content-length"] === undefined)) extra.push(["content-length", String(length)]);
-    headers = fromInput([...Object.entries(headers), ...extra]);
+    if (headers === headersEmpty) {
+      const out: Record<string, string> = {};
+      Object.setPrototypeOf(out, null);
+      if (type) out["content-type"] = type;
+      if (length !== undefined) out["content-length"] = String(length);
+      headers = Object.freeze(out);
+    } else {
+      const extra: Array<[string, string]> = [];
+      if (type && (owned === undefined || headers["content-type"] === undefined)) extra.push(["content-type", type]);
+      if (length !== undefined && (owned === undefined || headers["content-length"] === undefined)) extra.push(["content-length", String(length)]);
+      headers = fromInput([...Object.entries(headers), ...extra]);
+    }
   }
   return new ServerResponse(parts.status, parts.statusText, headers, parts.cookies ?? cookiesEmpty, body);
 };

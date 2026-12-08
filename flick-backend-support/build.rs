@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::env;
 use std::fmt::Write as _;
 use std::fs;
@@ -34,6 +35,8 @@ fn binding_policy(output: &Path) -> io::Result<()> {
         ("packages", "PACKAGES"),
         ("families", "FAMILIES"),
         ("web_family", "WEB_FAMILY"),
+        ("stream_family", "STREAM_FAMILY"),
+        ("stream_bindings", "STREAM_BINDINGS"),
         ("ui_renderer", "UI_RENDERER"),
         ("ui_requirements", "UI_REQUIRED"),
         ("zone_exports", "ZONE_EXPORTS"),
@@ -97,14 +100,71 @@ fn binding_policy(output: &Path) -> io::Result<()> {
     )
     .expect("write string");
     binding_lists(&mut out)?;
+    binding_rt_export_files(&mut out)?;
     binding_go(&data, &mut out);
     fs::write(output.join("bindings.rs"), out)
 }
 
-/// Keep the readable policy and an index for repeated runtime routing lookups.
+/// Maps each subpath module (`@flick-lang/runtime/core/...` or
+/// `@flick-lang/runtime/rt/...`) to its space-separated export names, avoiding
+/// per-export pointer tables in Wasm data sections.
+fn binding_rt_export_files(out: &mut String) -> io::Result<()> {
+    let path = "../runtime/rt_export_files.txt";
+    println!("cargo:rerun-if-changed={path}");
+    let text = fs::read_to_string(path)?;
+    let mut rt_groups: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    let mut stream_groups: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    for line in text.lines() {
+        let Some((export, spec)) = line.split_once(' ') else {
+            continue;
+        };
+        assert!(
+            !export.contains(' '),
+            "rt export name `{export}` must not contain spaces"
+        );
+        if let Some(stream_export) = export.strip_prefix("Stream#") {
+            stream_groups.entry(spec).or_default().push(stream_export);
+        } else {
+            rt_groups.entry(spec).or_default().push(export);
+        }
+    }
+    out.push_str("#[cfg(feature = \"typed-ir\")]\n");
+    write_export_groups(out, "RT_EXPORT_GROUPS", rt_groups);
+    out.push_str("#[cfg(feature = \"typed-ir\")]\n");
+    write_export_groups(out, "STREAM_EXPORT_GROUPS", stream_groups);
+    Ok(())
+}
+
+fn write_export_groups(out: &mut String, name: &str, groups: BTreeMap<&str, Vec<&str>>) {
+    let joined: Vec<(&str, String)> = groups
+        .into_iter()
+        .map(|(spec, mut names)| {
+            names.sort_unstable();
+            names.dedup();
+            (spec, names.join(" "))
+        })
+        .collect();
+    let borrowed: Vec<(&str, &str)> = joined.iter().map(|(s, n)| (*s, n.as_str())).collect();
+    writeln!(out, "pub const {name}: &[(&str, &str)] = &{borrowed:?};").expect("write string");
+}
+
+/// Keep the readable policy and a grouped index for runtime routing lookups.
 fn binding_lists(out: &mut String) -> io::Result<()> {
+    let exports_path = "../runtime/rt_exports.txt";
+    println!("cargo:rerun-if-changed={exports_path}");
+    let exports_text = fs::read_to_string(exports_path)?;
+    let mut groups: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    for line in exports_text.lines() {
+        if let Some((spec, export)) = line.split_once(' ') {
+            assert!(
+                !export.contains(' '),
+                "rt export name `{export}` must not contain spaces"
+            );
+            groups.entry(spec).or_default().push(export);
+        }
+    }
+    write_export_groups(out, "EXPORT_GROUPS", groups);
     for (path, name) in [
-        ("../runtime/rt_exports.txt", "EXPORTS"),
         ("../runtime/rt_stubs.txt", "STUBS"),
         ("../runtime/rt_unavailable.txt", "UNAVAILABLE"),
         ("../packages/effect-ts/rt_bridge_stubs.txt", "BRIDGE_STUBS"),
@@ -112,19 +172,6 @@ fn binding_lists(out: &mut String) -> io::Result<()> {
         println!("cargo:rerun-if-changed={path}");
         let text = fs::read_to_string(path)?;
         writeln!(out, "pub const {name}: &str = {text:?};").expect("write string");
-        if name == "EXPORTS" {
-            let mut exports: Vec<_> = text
-                .lines()
-                .filter_map(|line| line.split_once(' '))
-                .collect();
-            exports.sort_unstable();
-            exports.dedup();
-            writeln!(
-                out,
-                "pub const EXPORT_INDEX: &[(&str, &str)] = &{exports:?};"
-            )
-            .expect("write string");
-        }
     }
     Ok(())
 }

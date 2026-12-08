@@ -13,6 +13,7 @@
   "load.json.vm.rps": {"budget": 3500, "tolerance": 0.25},
   "load.json.vm.rss.peak": {"budget": 50, "tolerance": 0.25},
   "load.json.vm.cold_start": {"budget": 280, "tolerance": 0.25},
+  "load.json.js.rps": {"budget": 10000, "tolerance": 0.25},
   "vm.dispatch": {"budget": 450, "tolerance": 0.5, "reason": "a hosted runner is slower than the reference machine; tier 1 of the release flick-vm runtime running tools/perf/vm-dispatch.fl with no debugger attached: medians of 332-341 ms before the VM debugger core (#996) and 335-339 ms with it, on an AMD Ryzen 9 9950X3D"},
   "vm.runtime.binary": {"budget": 28000000, "tolerance": 0.05, "reason": "standalone release flick-vm runtime binary (#994) after #1748 (six Tier 1 bytecode preparation optimizations) and #986 (--stats-json deterministic counter reporting), with Tier 0/1/2 VM (including Cranelift native-regions from #982), stdlib/CLI/HTTP host primitives, sandbox verifier, and CBOR image codec (24,530,920 bytes on x86_64-unknown-linux-gnu)"},
   "vm.bench.numeric": {"budget": 15, "tolerance": 0.5},
@@ -37,8 +38,10 @@
   }},
   "lsp.rss.peak": {"budget": 120, "tolerance": 0.25},
   "load.json.go.rss.peak": {"budget": 70, "tolerance": 0.25},
+  "load.json.js.rss.peak": {"budget": 160, "tolerance": 0.25},
   "load.ssr.rss.peak": {"budget": 420, "tolerance": 0.25},
   "load.json.go.cold_start": {"budget": 25, "tolerance": 0.25},
+  "load.json.js.cold_start": {"budget": 150, "tolerance": 0.25},
   "load.ssr.cold_start": {"budget": 500, "tolerance": 0.25, "runners": {
     "AMD EPYC 7763": {"budget": 600, "reason": "nightlies on this CPU measure 579-614 ms for the code that starts in 375 ms on a Xeon 6975P (11-11 to 11-17)"}
   }},

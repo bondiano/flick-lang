@@ -1,23 +1,28 @@
 // Pure codec values on Flick's own runtime. The JSON codec accepts only
 // finite numbers: parsing 1e400 yields Infinity.
 import { type Result, err, none, ok, some } from "../core/data.ts";
-import { type Case, node } from "./schema_nodes.ts";
-export { schemaDescription } from "./schema_nodes.ts";
+import { alloc } from "../internal.ts";
+import { node, schemaDescription } from "./schema_nodes.ts";
+export { schemaDescription };
 import {
+  FAST_FAIL,
   SCHEMA_ERROR,
   type Check,
   type Codec,
+  type FastCheck,
   type SchemaError,
   type SchemaIssue,
   type Witness,
   at,
   describe,
+  knownInert,
   mapResult as map,
   mismatch,
   schemaError,
   witness,
 } from "./schema_core.ts";
 export {
+  FAST_FAIL,
   type Codec,
   type ExportError,
   type SchemaError,
@@ -36,11 +41,34 @@ export {
   schemaUInt32,
   schemaUInt64,
 } from "./schema_numeric.ts";
+import { fastDecodeOf, fastEncodeOf, isRecord } from "./schema_builders.ts";
+export {
+  schemaAdtOf,
+  schemaCase,
+  schemaEnumTags,
+  schemaField,
+  schemaLazyOf,
+  schemaLiterals,
+  schemaOpaque,
+  schemaRecordOf,
+  schemaRecursive,
+  schemaRedacted,
+  schemaRefinedOf,
+  schemaUnboxed,
+} from "./schema_builders.ts";
 
 const primitive = (kind: string, expected: string, valid: (v: unknown) => boolean): Witness => {
   const check: Check = (input, path) => valid(input) ? ok(input) : mismatch(path, expected, input);
-  return witness(kind, check, check);
+  const fast: FastCheck = (input) => valid(input) ? input : FAST_FAIL;
+  return witness(kind, check, check, undefined, undefined, fast, fast);
 };
+
+const fastFiniteNumber: FastCheck = (v) => (typeof v === "number" && Number.isFinite(v) ? v : FAST_FAIL);
+const fastInt: FastCheck = (v) =>
+  typeof v === "number" && Number.isInteger(v) && v >= -2147483648 && v <= 2147483647 ? v : FAST_FAIL;
+const fastUnitDecode: FastCheck = (v) => (v === null ? undefined : FAST_FAIL);
+const fastUnitEncode: FastCheck = (v) => (v === undefined ? null : FAST_FAIL);
+const fastIdentity: FastCheck = (v) => v;
 
 export const schemaNumber = node(witness("number",
   (v, path) => typeof v !== "number" ? mismatch(path, "a finite number", v)
@@ -48,7 +76,10 @@ export const schemaNumber = node(witness("number",
   (v, path) => typeof v === "number" && !Number.isFinite(v)
     ? err(schemaError(path, `${String(v)} has no JSON form`))
     : typeof v === "number" ? ok(v) : mismatch(path, "a number", v),
-  (v, path) => typeof v === "number" ? ok(v) : mismatch(path, "a number", v)), { kind: "number" });
+  (v, path) => typeof v === "number" ? ok(v) : mismatch(path, "a number", v),
+  undefined,
+  fastFiniteNumber,
+  fastFiniteNumber), { kind: "number" });
 export const schemaString = node(primitive("string", "a string", (v) => typeof v === "string"), { kind: "string" });
 export const schemaBool = node(primitive("bool", "a boolean", (v) => typeof v === "boolean"), { kind: "bool" });
 const checkInt: Check = (v, path) => {
@@ -56,7 +87,7 @@ const checkInt: Check = (v, path) => {
     return Number.isInteger(v) && v >= -2147483648 && v <= 2147483647
       ? ok(v) : err(schemaError(path, "expected an Int, an integer from -2147483648 to 2147483647"));
 };
-export const schemaInt: Witness = node(witness("int", checkInt, checkInt), { kind: "int" });
+export const schemaInt: Witness = node(witness("int", checkInt, checkInt, undefined, undefined, fastInt, fastInt), { kind: "int" });
 export const schemaBigint: Witness = node(witness("bigint", (v, path) => {
   if (typeof v !== "string" || !/^-?\d+$/.test(v))
     return err(schemaError(path, typeof v === "string" ? "expected a string of digits" : `expected a string of digits, got ${describe(v)}`));
@@ -65,41 +96,151 @@ export const schemaBigint: Witness = node(witness("bigint", (v, path) => {
 (v, path) => typeof v === "bigint" ? ok(v) : mismatch(path, "a BigInt", v)), { kind: "bigint" });
 export const schemaUnit = node(witness("unit", (v, path) => v === null ? ok(undefined) : mismatch(path, "null", v),
   (v, path) => v === undefined ? ok(null) : mismatch(path, "()", v),
-  (v, path) => v === undefined ? ok(v) : mismatch(path, "()", v)), { kind: "unit" });
+  (v, path) => v === undefined ? ok(v) : mismatch(path, "()", v),
+  undefined,
+  fastUnitDecode,
+  fastUnitEncode), { kind: "unit" });
 export const schemaNever = node(primitive("never", "nothing (Never)", () => false), { kind: "never" });
-export const schemaUnknown = node(witness("unknown", (v) => ok(v), (v) => ok(v)), { kind: "unknown" });
+export const schemaUnknown = node(witness("unknown", (v) => ok(v), (v) => ok(v), undefined, undefined, fastIdentity, fastIdentity), { kind: "unknown" });
 
-export const schemaList = (item: Witness): Witness => witness("list", (input, path) => {
-  if (!Array.isArray(input)) return mismatch(path, "an array", input);
-  const out: unknown[] = [];
-  for (let i = 0; i < input.length; i++) {
-    const result = item.decodeAt(input[i], at(path, i));
-    if (result._tag === "Failure") return result;
-    out.push(result.success);
+const fastStringList: FastCheck = (input) => {
+  if (!Array.isArray(input)) return FAST_FAIL;
+  const n = input.length;
+  const out = alloc<unknown>(n);
+  for (let i = 0; i < n; i++) {
+    const x: unknown = input[i];
+    if (typeof x !== "string") return FAST_FAIL;
+    out[i] = x;
   }
-  return ok(out);
-}, (input, path) => {
-  if (!Array.isArray(input)) return mismatch(path, "an array", input);
-  const out: unknown[] = [];
-  for (let i = 0; i < input.length; i++) {
-    const result = item.encodeAt(input[i], at(path, i));
-    if (result._tag === "Failure") return result;
-    out.push(result.success);
+  return out;
+};
+const fastIntList: FastCheck = (input) => {
+  if (!Array.isArray(input)) return FAST_FAIL;
+  const n = input.length;
+  const out = alloc<unknown>(n);
+  for (let i = 0; i < n; i++) {
+    const x: unknown = input[i];
+    if (typeof x !== "number" || !Number.isInteger(x) || x < -2147483648 || x > 2147483647) return FAST_FAIL;
+    out[i] = x;
   }
-  return ok(out);
-}, undefined, { kind: "list", item });
+  return out;
+};
+const fastNumberList: FastCheck = (input) => {
+  if (!Array.isArray(input)) return FAST_FAIL;
+  const n = input.length;
+  const out = alloc<unknown>(n);
+  for (let i = 0; i < n; i++) {
+    const x: unknown = input[i];
+    if (typeof x !== "number" || !Number.isFinite(x)) return FAST_FAIL;
+    out[i] = x;
+  }
+  return out;
+};
 
-export const schemaOption = (item: Witness): Witness => witness("option", (v, path) => {
-  if (v === null) return ok(none);
-  const result = item.decodeAt(v, path);
-  return result._tag === "Success" ? ok(some(result.success)) : mismatch(path, "Union", v);
-},
-  (v, path) => {
-    if (typeof v !== "object" || v === null) return mismatch(path, "an Option", v);
-    const option = v as { _tag?: string; value?: unknown };
-    return option._tag === "None" ? ok(null) : option._tag === "Some"
-      ? item.encodeAt(option.value, path) : mismatch(path, "an Option", v);
-  }, undefined, { kind: "option", item });
+export const schemaList = (item: Witness): Witness => {
+  const itemDesc = schemaDescription(item);
+  const itemDec = fastDecodeOf(item);
+  const itemEnc = fastEncodeOf(item);
+  let fastDecode: FastCheck;
+  let fastEncode: FastCheck;
+  if (itemDesc?.kind === "string") {
+    fastDecode = fastStringList;
+    fastEncode = fastStringList;
+  } else if (itemDesc?.kind === "int") {
+    fastDecode = fastIntList;
+    fastEncode = fastIntList;
+  } else if (itemDesc?.kind === "number") {
+    fastDecode = fastNumberList;
+    fastEncode = fastNumberList;
+  } else {
+    fastDecode = (input) => {
+      if (!Array.isArray(input)) return FAST_FAIL;
+      const n = input.length;
+      const out = alloc<unknown>(n);
+      for (let i = 0; i < n; i++) {
+        const r = itemDec(input[i]);
+        if (r === FAST_FAIL) return FAST_FAIL;
+        out[i] = r;
+      }
+      return out;
+    };
+    fastEncode = (input) => {
+      if (!Array.isArray(input)) return FAST_FAIL;
+      const n = input.length;
+      const out = alloc<unknown>(n);
+      for (let i = 0; i < n; i++) {
+        const r = itemEnc(input[i]);
+        if (r === FAST_FAIL) return FAST_FAIL;
+        out[i] = r;
+      }
+      return out;
+    };
+  }
+  return witness("list", (input, path) => {
+    if (!Array.isArray(input)) return mismatch(path, "an array", input);
+    const n = input.length;
+    const out = alloc<unknown>(n);
+    for (let i = 0; i < n; i++) {
+      const result = item.decodeAt(input[i], at(path, i));
+      if (result._tag === "Failure") return result;
+      out[i] = result.success;
+    }
+    return ok(out);
+  }, (input, path) => {
+    if (!Array.isArray(input)) return mismatch(path, "an array", input);
+    const n = input.length;
+    const out = alloc<unknown>(n);
+    for (let i = 0; i < n; i++) {
+      const result = item.encodeAt(input[i], at(path, i));
+      if (result._tag === "Failure") return result;
+      out[i] = result.success;
+    }
+    return ok(out);
+  }, undefined, { kind: "list", item }, fastDecode, fastEncode);
+};
+
+const fastOptionStringDecode: FastCheck = (v) =>
+  v === null ? none : typeof v === "string" ? some(v) : FAST_FAIL;
+const fastOptionStringEncode: FastCheck = (v) => {
+  if (typeof v !== "object" || v === null) return FAST_FAIL;
+  const option = v as { _tag?: string; value?: unknown };
+  if (option._tag === "None") return null;
+  if (option._tag === "Some" && typeof option.value === "string") return option.value;
+  return FAST_FAIL;
+};
+
+export const schemaOption = (item: Witness): Witness => {
+  const itemDesc = schemaDescription(item);
+  const itemDec = fastDecodeOf(item);
+  const itemEnc = fastEncodeOf(item);
+  const fastDecode: FastCheck = itemDesc?.kind === "string"
+    ? fastOptionStringDecode
+    : (v) => {
+        if (v === null) return none;
+        const r = itemDec(v);
+        return r === FAST_FAIL ? FAST_FAIL : some(r);
+      };
+  const fastEncode: FastCheck = itemDesc?.kind === "string"
+    ? fastOptionStringEncode
+    : (v) => {
+        if (typeof v !== "object" || v === null) return FAST_FAIL;
+        const option = v as { _tag?: string; value?: unknown };
+        if (option._tag === "None") return null;
+        if (option._tag === "Some") return itemEnc(option.value);
+        return FAST_FAIL;
+      };
+  return witness("option", (v, path) => {
+    if (v === null) return ok(none);
+    const result = item.decodeAt(v, path);
+    return result._tag === "Success" ? ok(some(result.success)) : mismatch(path, "Union", v);
+  },
+    (v, path) => {
+      if (typeof v !== "object" || v === null) return mismatch(path, "an Option", v);
+      const option = v as { _tag?: string; value?: unknown };
+      return option._tag === "None" ? ok(null) : option._tag === "Some"
+        ? item.encodeAt(option.value, path) : mismatch(path, "an Option", v);
+    }, undefined, { kind: "option", item }, fastDecode, fastEncode);
+};
 
 export const schemaResult = (error: Witness, value: Witness): Witness => witness("result", (v, path) => {
   if (!isRecord(v))
@@ -132,8 +273,8 @@ export const schemaResult = (error: Witness, value: Witness): Witness => witness
       : mismatch(path, "a Result", v);
 }, undefined, { kind: "result", error, value });
 
-export const schemaField = (label: string, schema: Witness): readonly [string, Witness] => [label, schema];
 export const schemaItem = (schema: Witness): Witness => schema;
+
 export const schemaTupleOf = (items: ReadonlyArray<Witness>): Witness => witness("tuple", (v, path) => {
   if (!Array.isArray(v)) return mismatch(path, `a tuple of ${items.length}`, v);
   const out: unknown[] = [];
@@ -155,121 +296,7 @@ export const schemaTupleOf = (items: ReadonlyArray<Witness>): Witness => witness
   }
   return ok(out);
 }, undefined, { kind: "tuple", items });
-export const schemaRecordOf = (fields: ReadonlyArray<readonly [string, Witness]>): Witness => {
-  const sorted = fields.toSorted(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
-  return witness("record", (v, path) => {
-    if (!isRecord(v)) return mismatch(path, "an object", v);
-    const out: Record<string, unknown> = {};
-    for (const [name, item] of sorted) {
-      if (!Object.hasOwn(v, name)) return err(schemaError(at(path, name), "a missing key"));
-      const r = item.decodeAt(v[name], at(path, name));
-      if (r._tag === "Failure") return r;
-      assign(out, name, r.success);
-    }
-    for (const name of Object.keys(v)) if (!sorted.some(([label]) => label === name))
-      return err(schemaError(at(path, name), "an unknown key"));
-    return ok(out);
-  }, (v, path) => {
-    if (!isRecord(v)) return mismatch(path, "an object", v);
-    const out: Record<string, unknown> = {};
-    for (const [name, item] of sorted) {
-      if (!Object.hasOwn(v, name)) return err(schemaError(at(path, name), "a missing key"));
-      const r = item.encodeAt(v[name], at(path, name));
-      if (r._tag === "Failure") return r;
-      assign(out, name, r.success);
-    }
-    return ok(out);
-  }, undefined, { kind: "record", fields: sorted });
-};
 
-export const schemaCase = (constructor: unknown, fields: ReadonlyArray<Witness>): Case => {
-  let current = constructor;
-  // Compiler-generated constructor stages accept one positional field.
-  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- compiler ABI
-  while (typeof current === "function") current = (current as (v: unknown) => unknown)(undefined);
-  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- compiler ABI
-  return { tag: (current as { _tag: string })._tag, fields };
-};
-export const schemaAdtOf = (name: string, cases: ReadonlyArray<Case>): Witness => witness(name, (v, path) => {
-  if (!isRecord(v)) return mismatch(path, "an object with a `_tag`", v);
-  const selected = cases.find((c) => c.tag.split("#")[0] === v["_tag"]);
-  if (!selected) return err(schemaError(at(path, "_tag"), `expected one of ${cases.map((c) => c.tag.split("#")[0]).join(", ")}`));
-  const out: Record<string, unknown> = { _tag: selected.tag };
-  for (let i = 0; i < selected.fields.length; i++) {
-    const key = `_${i}`;
-    if (!Object.hasOwn(v, key)) return err(schemaError(at(path, key), "a missing key"));
-    const field = selected.fields[i];
-    if (!field) throw new Error("schema case field missing");
-    const r = field.decodeAt(v[key], at(path, key));
-    if (r._tag === "Failure") return r;
-    out[key] = r.success;
-  }
-  return ok(out);
-}, (v, path) => {
-  if (!isRecord(v)) return mismatch(path, `a ${name}`, v);
-  const selected = cases.find((c) => c.tag === v["_tag"]);
-  if (!selected) return mismatch(path, `a ${name}`, v);
-  const out: Record<string, unknown> = { _tag: selected.tag.split("#")[0] };
-  for (let i = 0; i < selected.fields.length; i++) {
-    const key = `_${i}`;
-    const field = selected.fields[i];
-    if (!field) throw new Error("schema case field missing");
-    const r = field.encodeAt(v[key], at(path, key));
-    if (r._tag === "Failure") return r;
-    out[key] = r.success;
-  }
-  return ok(out);
-}, undefined, { kind: "adt", cases });
-export const schemaLazyOf = (name: string, get: (unit: undefined) => Witness): Witness => {
-  let target: Witness | undefined;
-  const resolve = (): Witness => target ??= get(undefined);
-  return witness(name, (v, path) => resolve().decodeAt(v, path), (v, path) => resolve().encodeAt(v, path),
-    undefined, { kind: "lazy", name, get: resolve });
-};
-export const schemaRecursive = (name: string, of: (self: Witness) => Witness): Witness => {
-  const self = schemaLazyOf(name, () => {
-    return made;
-  });
-  const made = of(self);
-  return made;
-};
-export const schemaUnboxed = (schema: Witness): Witness => schema;
-export const schemaOpaque = (name: string, reason: string): Witness => witness(name,
-  (_v, path) => err(schemaError(path, reason)), (_v, path) => err(schemaError(path, reason)), (v) => ok(v),
-  { kind: "opaque", reason });
-export const schemaRedacted = (_item: Witness): Witness => schemaOpaque("redacted", "a Redacted value has no JSON form without an explicit policy");
-
-export const schemaLiterals = (_base: Witness, _value: unknown, values: ReadonlyArray<string | number>): Witness => {
-  const check: Check = (v, path) => (typeof v === "string" || typeof v === "number") && values.includes(v)
-    ? ok(v) : err(schemaError(path, `expected one of ${values.map((x) => JSON.stringify(x)).join(", ")}`));
-  return witness("literals", check, check, undefined, { kind: "literals", values });
-};
-export const schemaEnumTags = (_base: Witness, pairs: ReadonlyArray<readonly [string, string | number]>): Witness =>
-  witness("enum-tags", (v, path) => {
-    if (!isRecord(v)) return mismatch(path, "an object with a `_tag`", v);
-    const match = pairs.find(([name]) => name === v["_tag"]);
-    return match ? ok(match[1]) : err(schemaError(at(path, "_tag"), `expected one of ${pairs.map(([name]) => name).join(", ")}`));
-  }, (v, path) => {
-    const match = pairs.find(([, value]) => value === v);
-    return match ? ok({ _tag: match[0] }) : mismatch(path, "an enum value", v);
-  }, undefined, { kind: "enum-tags", pairs });
-export const schemaRefinedOf = (name: string, _known: unknown, base: Witness,
-  parse: (v: unknown) => Result<unknown, SchemaError>): Witness => {
-  const check: Check = (v, path) => {
-    const valid = base.value(v, path);
-    if (valid._tag === "Failure") return valid;
-    const parsed = parse(v);
-    return parsed._tag === "Success" ? ok(v) : err(schemaError(path, `not a valid ${name}`));
-  };
-  return witness(name, (v, path) => {
-    const decoded = base.decodeAt(v, path);
-    return decoded._tag === "Failure" ? decoded : check(decoded.success, path);
-  }, (v, path) => {
-    const valid = check(v, path);
-    return valid._tag === "Failure" ? valid : base.encodeAt(v, path);
-  }, check, { kind: "refined", name, known: isRecord(_known) && _known["_tag"] === "Some"
-    && typeof _known["value"] === "string" ? _known["value"] : undefined, base });
-};
 export const checkEmail = (value: string): boolean => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
 export const checkNonEmpty = (value: string): boolean => value.length > 0;
 export const checkPositive = (value: number): boolean => value > 0;
@@ -290,15 +317,28 @@ export const codecTransformPure = (
   undefined, { kind: "transform", from });
 export const schemaValidate = (schema: Witness, value: unknown): Result<unknown, SchemaError> => schema.value(value, "");
 
-const isRecord = (v: unknown): v is Record<string, unknown> =>
-  typeof v === "object" && v !== null && !Array.isArray(v);
-/** Sets an own property, `__proto__` too; assignment is much faster than defineProperty. */
-const assign = <A>(record: Record<string, A>, key: string, item: A): void => {
-  if (key === "__proto__") Object.defineProperty(record, key, { value: item, writable: true, enumerable: true, configurable: true });
-  else record[key] = item;
+const hasInertProblem = (input: unknown): boolean => {
+  if (typeof input !== "object" || input === null) return false;
+  if (knownInert.has(input)) return false;
+  const active = new Set<object>();
+  const walk = (value: unknown): boolean => {
+    if (typeof value !== "object" || value === null) return false;
+    if (active.has(value)) return true;
+    active.add(value);
+    for (const key in value) {
+      if (!Object.hasOwn(value, key)) continue;
+      const prop = Object.getOwnPropertyDescriptor(value, key);
+      if (!prop || !("value" in prop)) return true;
+      if (walk(prop.value)) return true;
+    }
+    active.delete(value);
+    return false;
+  };
+  return walk(input);
 };
 
 const inertProblem = (input: unknown): SchemaIssue | undefined => {
+  if (!hasInertProblem(input)) return undefined;
   const active = new Set<object>();
   const walk = (value: unknown, path: string): SchemaIssue | undefined => {
     if (typeof value !== "object" || value === null) return undefined;
@@ -342,3 +382,15 @@ export const codecDecodeResult = <A>(codec: Codec<A>, input: unknown): Result<A,
   return problem ? err(schemaError(problem.path, problem.message)) : codec.decode(input);
 };
 export const codecEncodeResult = <A>(codec: Codec<A>, value: A): Result<unknown, SchemaError> => codec.encode(value);
+
+export const jsonParse = (text: string): Result<unknown, SchemaError> => {
+  try {
+    const parsed: unknown = JSON.parse(text);
+    if (typeof parsed === "object" && parsed !== null) knownInert.add(parsed);
+    return ok(parsed);
+  } catch (error) {
+    return err(schemaError("", `not JSON: ${error instanceof Error ? error.message : String(error)}`));
+  }
+};
+
+export const jsonStringify = (value: unknown): string | undefined => JSON.stringify(value);

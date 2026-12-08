@@ -70,7 +70,7 @@ fn prepare_project_doc(
         false,
         Vec::new(),
     );
-    let checked = compile_with_extra(explicit, &[], Some(&override_cfg), true)?;
+    let checked = compile_with_extra(explicit, &[], &[], Some(&override_cfg), true)?;
     Ok((checked, Some(prepared)))
 }
 

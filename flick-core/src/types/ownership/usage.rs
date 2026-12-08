@@ -1,12 +1,12 @@
 //! Per-local usage, move, borrow, assignment, scope exit, and storage hooks.
 
 use super::{DiscardReason, LiveObligation, MoveErrorReason, MoveState, OwnershipCheck};
-use crate::diagnostics::codes;
 use crate::source::Span;
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
 use crate::types::Checker;
 use crate::types::env::Form;
+use crate::types::lang::Lang;
 use crate::types::mutation::Binding;
 use crate::types::ty::Type;
 
@@ -156,11 +156,16 @@ impl Checker<'_> {
         let Some(local) = self.cx.locals.get(index) else {
             return;
         };
-        if matches!(local.ty, Type::Error) {
+        if matches!(local.ty, Type::Error)
+            || self.is_cached_unconditional_ownership(&local.ty, Lang::Dup)
+        {
+            return;
+        }
+        let ty = local.ty.clone();
+        if self.is_unconditionally_permitted(&ty, Lang::Dup) {
             return;
         }
         let name = self.display_local_name(index, second_use);
-        let ty = local.ty.clone();
         let bound_at = self.local_binding_span(index);
         let givens = self.snapshot_ownership_givens();
         self.cx.ownership.checks.push(OwnershipCheck::UseAfterMove {
@@ -270,11 +275,15 @@ impl Checker<'_> {
                 if local.rec.is_some()
                     || matches!(local.ty, Type::Error)
                     || matches!(local.name.as_str(), "$section" | "$hole")
+                    || self.is_cached_unconditional_ownership(&local.ty, Lang::Discard)
                 {
                     continue;
                 }
-                let name = Some(local.name.clone());
                 let ty = local.ty.clone();
+                if self.is_unconditionally_permitted(&ty, Lang::Discard) {
+                    continue;
+                }
+                let name = Some(self.cx.locals[i].name.clone());
                 let bound_at = self.local_binding_span(i);
                 let givens = self.snapshot_ownership_givens();
                 self.cx
@@ -302,7 +311,7 @@ impl Checker<'_> {
         span: Span,
         reason: DiscardReason,
     ) {
-        if matches!(ty, Type::Error) {
+        if matches!(ty, Type::Error) || self.is_unconditionally_permitted(ty, Lang::Discard) {
             return;
         }
         self.cx
@@ -327,6 +336,9 @@ impl Checker<'_> {
         label: &str,
         span: Span,
     ) {
+        if self.is_unconditionally_permitted(record, Lang::Discard) {
+            return;
+        }
         let resolved = self.store.resolve(record);
         let bare = match resolved {
             Type::Captured { ty, .. } | Type::Bounded { ty, .. } => self.store.resolve(&ty),
@@ -386,7 +398,7 @@ impl Checker<'_> {
         ty: &Type,
         span: Span,
     ) {
-        if matches!(ty, Type::Error) {
+        if matches!(ty, Type::Error) || self.is_unconditionally_permitted(ty, Lang::Dup) {
             return;
         }
         self.cx
@@ -476,40 +488,6 @@ impl Checker<'_> {
                 });
             }
             self.cx.ownership.try_frames[f_idx].live_at_op.extend(added);
-        }
-    }
-
-    /// Emits `FLICK-T108` when a `Once` value is passed where a reusable
-    /// function or computation is expected; returns `true` if handled.
-    pub(in crate::types) fn report_once_as_reusable(
-        &mut self,
-        actual: &Type,
-        expected: &Type,
-        span: Span,
-    ) -> bool {
-        if self.once_parts(actual).is_some()
-            && self.once_parts(expected).is_none()
-            && (matches!(
-                self.whnf_captured(expected).0,
-                Type::Fun { .. } | Type::Forall { .. }
-            ) || self.eff_parts(expected).is_some()
-                || self.lazy_parts(expected).is_some())
-        {
-            let (a, e) = (self.show(actual), self.show(expected));
-            let (one_shot, reusable) =
-                if self.eff_parts(expected).is_some() || self.lazy_parts(expected).is_some() {
-                    ("one-shot computation", "reusable computation")
-                } else {
-                    ("one-shot closure", "reusable function")
-                };
-            self.error(
-                codes::T108,
-                span,
-                format!("{one_shot} `{a}` cannot be used where a {reusable} `{e}` is expected"),
-            );
-            true
-        } else {
-            false
         }
     }
 }

@@ -4,10 +4,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { runMain } from "../src/rt/entry.ts";
+import { fail, failed } from "../src/rt/cause.ts";
+import { conclude, runMain } from "../src/rt/entry.ts";
 import { operation, service } from "../src/rt/handle.ts";
 import { withServices } from "../src/rt/layer.ts";
 import { hostConsole, hostLiveServices, withHost } from "../src/rt/runner/host.ts";
+import { tag } from "../src/tags.ts";
 
 /** `S.op arg` as compiled code performs it. */
 const perform = (key: string, op: string, arg: unknown): unknown => {
@@ -95,4 +97,16 @@ test("what main provides itself wins over the root services", async (t) => {
     process.exitCode = 0;
   }
   assert.deepEqual([told, written], [["mine"], []]);
+});
+
+test("conclude recognizes Prelude.AppError by its computed constructor tag", (t) => {
+  const err: Array<string> = [];
+  t.mock.method(process.stderr, "write", (s: string) => err.push(s) > 0);
+  const code = conclude(
+    failed(fail({ _tag: tag("Prelude.AppError.AppError"), _0: { message: "boom" } })),
+    undefined,
+    [],
+  );
+  assert.equal(code, 1);
+  assert.deepEqual(err, ["error: boom\n"]);
 });

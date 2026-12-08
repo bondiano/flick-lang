@@ -1,6 +1,7 @@
 // Strings, numbers and BigInt without Effect. Checked integer operations
 // return a `Result`: their failure is data, not a thrown exception.
 import { type Option, type Result, type Tagged, err, none, ok, some } from "./data.ts";
+import { alloc } from "../internal.ts";
 import { tag } from "../tags.ts";
 
 export const stringSplit = (separator: string, s: string): Array<string> => s.split(separator);
@@ -16,10 +17,19 @@ export const stringToUpper = (s: string): string => s.toUpperCase();
 export const stringToLower = (s: string): string => s.toLowerCase();
 export const stringSlice = (start: number, end: number, s: string): string => s.slice(start, end);
 export const stringReplaceAll = (pattern: string, replacement: string, s: string): string =>
-  s.replaceAll(pattern, () => replacement);
+  replacement.includes("$") ? s.replaceAll(pattern, () => replacement) : s.replaceAll(pattern, replacement);
 export const stringRepeat = (n: number, s: string): string => (Number.isInteger(n) && n >= 0 ? s.repeat(n) : "");
-export const stringChars = (s: string): Array<string> => Array.from(s);
-export const stringFromNumber = (n: number): string => (Object.is(n, -0) ? "-0" : String(n));
+export const stringChars = (s: string): Array<string> => {
+  const n = s.length;
+  const out = alloc<string>(n);
+  for (let i = 0; i < n; i++) {
+    const code = s.charCodeAt(i);
+    if ((code & 0xf800) === 0xd800) return Array.from(s);
+    out[i] = s.charAt(i);
+  }
+  return out;
+};
+export const stringFromNumber = (n: number): string => (n === 0 && 1 / n < 0 ? "-0" : String(n));
 
 /** The number `s` spells in JS syntax; blank and malformed text are `None`. */
 export const stringToNumber = (s: string): Option<number> => {
@@ -43,9 +53,25 @@ export const intFromFloat = (n: number): Option<number> => ((n | 0) === n ? some
  * ASCII sign, ignoring leading and trailing ECMAScript whitespace and line
  * terminators (`-0` normalizes to `0`).
  */
+const isSignedDigits = (text: string): boolean => {
+  const n = text.length;
+  if (n === 0) return false;
+  let i = 0;
+  const first = text.charCodeAt(0);
+  if (first === 43 || first === 45) {
+    if (n === 1) return false;
+    i = 1;
+  }
+  for (; i < n; i++) {
+    const c = text.charCodeAt(i);
+    if (c < 48 || c > 57) return false;
+  }
+  return true;
+};
+
 export const intParse = (s: string): Option<number> => {
   const text = s.trim();
-  if (!/^[+-]?\d+$/.test(text)) return none;
+  if (!isSignedDigits(text)) return none;
   const n = Number(text);
   return (n | 0) === n ? some(n + 0) : none;
 };
@@ -117,7 +143,7 @@ export const bigintFromNumber = (n: number): Option<bigint> => (Number.isInteger
 
 export const bigintParse = (s: string): Option<bigint> => {
   const text = s.trim();
-  if (!/^[+-]?\d+$/.test(text)) return none;
+  if (!isSignedDigits(text)) return none;
   return some(BigInt(text));
 };
 

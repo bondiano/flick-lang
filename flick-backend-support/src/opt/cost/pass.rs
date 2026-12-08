@@ -589,8 +589,11 @@ fn simplify_trial(
 ) {
     simplify_with(trial, env.arities, env.lang, env.preserve_types);
     for _ in 0..2 {
+        let empty_shaped = HashMap::new();
         let mut changed = inline::shaped(
             trial,
+            env.lookup.module,
+            &empty_shaped,
             env.foreign,
             fresh,
             &mut Vec::new(),

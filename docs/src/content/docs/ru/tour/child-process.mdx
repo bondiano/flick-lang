@@ -2,14 +2,14 @@
 title: Дочерние процессы
 description: Дочерние процессы
 tableOfContents: false
-source_hash: b1de7e61776da891
+source_hash: 5375ce3ebac457f9
 ---
 
 import TourLesson from "../../../../components/TourLesson.astro";
 
 <TourLesson locale="ru" id="child-process">
 
-**Где запускается:** локально, на JS и Go: модуль помещается в `test/Main.fl` проекта, затем `flick test`. CI запускает его на обеих целях. Для JS добавьте `@flick-lang/effect-ts` в зависимости проекта (`pnpm add @flick-lang/effect-ts`); Go не требует npm-адаптера.
+**Где запускается:** локально, на JS и Go: модуль помещается в `test/Main.fl` проекта, затем `flick test`. CI запускает его на обеих целях. На JS модуль работает на собственном рантайме Flick: npm-адаптер не нужен. Go тоже не требует npm-адаптера.
 
 `ChildProcess.make` описывает команду; `ChildProcess.lines` запускает её
 через `Host.Process` и возвращает строки её stdout. Процесс принадлежит

@@ -83,7 +83,7 @@ export const reading = <A>(read: (atom: Atom) => unknown, f: () => A): A =>
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- what the Sync stage gives
   inCtx(extend(currentCtx(), READ, { get: read }), () => runIn(f()) as A);
 
-const LOADING = /*#__PURE__*/ Object.freeze({ _tag: tag("Atom.Async.Loading") });
+const LOADING = /*#__PURE__*/ Object.freeze({ _tag: /*#__PURE__*/ tag("Atom.Async.Loading") });
 const LOADED = /*#__PURE__*/ tag("Atom.Async.Loaded");
 const FAILED = /*#__PURE__*/ tag("Atom.Async.Failed");
 

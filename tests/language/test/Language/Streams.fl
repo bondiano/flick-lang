@@ -1,0 +1,199 @@
+// Streams on js, go and rt: pipeline equivalence to List across random inputs
+// and chunk sizes, and deterministic failure and finalizer ordering.
+module Language.Streams exposing (tests)
+
+type error StreamBoom = StreamBoom Int
+
+record : Ref (List String) -> String ->{} Unit
+let record log entry = Ref.set log (Ref.get log ++ [entry])
+
+/// Deterministic 32-bit LCG step for identical random trials across js, go, and rt.
+next_seed : Int -> Int
+let next_seed s = s * 1664525 + 1013904223
+
+/// Non-negative remainder in `[0, bound - 1]`.
+bounded : Int -> Int -> Int
+let bounded bound s =
+  let raw = Int.abs (s / 65536)
+  raw % bound
+
+/// Generates a random list of length `len` with values in `[-50, 50]`.
+gen_list : Int -> Int -> (List Int, Int)
+let gen_list seed len =
+  go : Int -> Int -> List Int -> (List Int, Int)
+  let rec go s rem acc =
+    if rem <= 0 then
+      (List.reverse acc, s)
+    else
+      let s1 = next_seed s
+      let v = bounded 101 s1 - 50
+      go s1 (rem - 1) ([v] ++ acc)
+  go seed len []
+
+/// Generates `count` deterministic random `(xs, chunk_size, dropped, taken)` trials.
+gen_trials : Int -> Int -> List (List Int, Int, Int, Int)
+let gen_trials seed count =
+  go : Int -> Int -> List (List Int, Int, Int, Int) -> List (List Int, Int, Int, Int)
+  let rec go s rem acc =
+    if rem <= 0 then
+      List.reverse acc
+    else
+      let s0 = next_seed s
+      let len = bounded 41 s0
+      let (xs, s1) = gen_list s0 len
+      let s2 = next_seed s1
+      let chunk_size = bounded 7 s2 + 1
+      let s3 = next_seed s2
+      let dropped = bounded 11 s3
+      let s4 = next_seed s3
+      let taken = bounded 16 s4
+      go s4 (rem - 1) ([(xs, chunk_size, dropped, taken)] ++ acc)
+  go seed count []
+
+tests : List Test.Test
+let tests = [
+  Test.group "streams" [
+    Test.effect_test
+      "map, filter, drop, take and rechunk match List for random inputs"
+      (task {
+        List.each_effect
+          (fun (xs, chunk_size, dropped, taken) ->
+            let via_stream =
+              Stream.from_list xs
+              |> Stream.rechunk chunk_size
+              |> Stream.map (_ * 3 + 1)
+              |> Stream.filter (_ % 2 == 0)
+              |> Stream.drop dropped
+              |> Stream.take taken
+              |> Stream.run_collect
+            let via_list =
+              xs
+              |> List.map (_ * 3 + 1)
+              |> List.filter (_ % 2 == 0)
+              |> List.drop dropped
+              |> List.take taken
+            Test.check (Test.equal via_list via_stream)
+          )
+          (gen_trials 1337 100)
+      }),
+    Test.effect_test
+      "rechunk preserves elements and fold sum across random chunk sizes"
+      (task {
+        List.each_effect
+          (fun (xs, chunk_size, _, _) ->
+            let rechunked = Stream.rechunk chunk_size (Stream.from_list xs)
+            Test.check (Test.equal xs (Stream.run_collect rechunked))
+            Test.check (Test.equal (List.fold_left (+) 0 xs) (Stream.run_fold 0 (+) rechunked))
+          )
+          (gen_trials 424242 80)
+      }),
+    Test.effect_test
+      "failure and finalizers run in exact LIFO order"
+      (task {
+        let log : Ref (List String) = Ref.make []
+        let inner : Stream.Stream none {StreamBoom} Int =
+          Stream.concat (Stream.fail (StreamBoom 7)) (Stream.make [1, 2])
+          |> Stream.on_start (task { record log "start" })
+          |> Stream.on_first (fun n -> record log ("first:" ++ show n))
+          |> Stream.on_error (fun _ -> record log "on_error")
+          |> Stream.on_exit (fun ex ->
+            record log (if Option.is_some (Exit.failure ex) then "on_exit:fail" else "on_exit:ok")
+          )
+          |> Stream.ensuring (task { record log "ensuring" })
+        let outcome =
+          try show (Stream.run_collect inner) with
+          | StreamBoom n -> "boom:" ++ show n
+        Test.check (Test.equal "boom:7" outcome)
+        Test.check
+          (Test.equal ["start", "first:1", "on_error", "on_exit:fail", "ensuring"] (Ref.get log))
+      }),
+    Test.effect_test
+      "catch closes failed stream scope before recovery runs"
+      (task {
+        let log : Ref (List String) = Ref.make []
+        let acquired =
+          Channel.acquire_release
+            (fun _ -> record log "release:1")
+            (task {
+              record log "acquire:1"
+              NonEmpty.singleton 10
+            })
+          |> Stream.from_channel
+        let failing : Stream.Stream {Async} {StreamBoom} Int =
+          Stream.concat (Stream.fail (StreamBoom 2)) acquired
+        let recovered =
+          Stream.catch
+            (fun (StreamBoom n) ->
+              Stream.on_start
+                (task { record log ("recover:" ++ show n) })
+                (Stream.succeed (n * 100))
+            )
+            failing
+        let values = Stream.run_collect recovered
+        Test.check (Test.equal [10, 200] values)
+        Test.check (Test.equal ["acquire:1", "release:1", "recover:2"] (Ref.get log))
+      }),
+    Test.effect_test
+      "early take closes acquired stream resources once"
+      (task {
+        let log : Ref (List String) = Ref.make []
+        let src =
+          Channel.acquire_release
+            (fun _ -> record log "released")
+            (task {
+              record log "acquired"
+              NonEmpty.cons 1 [2, 3, 4]
+            })
+          |> Stream.from_channel
+        let values = Stream.run_collect (Stream.take 2 src)
+        Test.check (Test.equal [1, 2] values)
+        Test.check (Test.equal ["acquired", "released"] (Ref.get log))
+      }),
+    Test.effect_test
+      "concurrent combinators merge, zip, flat_map_par, broadcast, partition, group_by and to_queue"
+      (task {
+        let nums = Stream.range 1 3
+        let tens = Stream.make [10, 20, 30]
+        Test.check
+          (Test.equal
+            [1, 2, 3, 10, 20, 30]
+            (List.sort (Stream.run_collect (Stream.merge tens nums))))
+        Test.check
+          (Test.equal [(1, 10), (2, 20), (3, 30)] (Stream.run_collect (Stream.zip tens nums)))
+        Test.check
+          (Test.equal
+            [1, 2, 3, 10, 20, 30]
+            (List.sort
+              (Stream.run_collect
+                (Stream.flat_map_par
+                  { concurrency = Some 2; bufferSize = None }
+                  (Stream.make [_1, _1 * 10])
+                  nums))))
+        Test.check (Test.equal [1, 2, 3] (Stream.run_collect (Stream.race Stream.never nums)))
+        let groups =
+          Stream.run_collect
+            (Stream.flat_map_par
+              { concurrency = None; bufferSize = None }
+              (fun (k, g) -> Stream.map (k, _) (Stream.collect g))
+              (Stream.group_by_key (% 2) (Stream.range 1 5)))
+        Test.check (Test.equal [(0, [2, 4]), (1, [1, 3, 5])] (List.sort groups))
+        let split = { capacity = Some 8; strategy = None; replay = Some 3 }
+        let fanned = scope {
+          let shared = Stream.broadcast split tens
+          Stream.run_count (Stream.merge shared shared)
+        }
+        Test.check (Test.equal 6 fanned)
+        let halves = scope {
+          let (passed, refused) =
+            Stream.partition (if _1 % 2 == 0 then Ok _1 else Err _1) (Stream.range 1 6)
+          (Stream.run_collect passed, Stream.run_collect refused)
+        }
+        Test.check (Test.equal ([2, 4, 6], [1, 3, 5]) halves)
+        let queued = scope {
+          let q = Stream.to_queue { capacity = Some 2; strategy = None } tens
+          Queue.collect q
+        }
+        Test.check (Test.equal [10, 20, 30] queued)
+      }),
+  ],
+]

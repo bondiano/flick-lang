@@ -1,58 +1,13 @@
-// Canonical FLN codec over the runtime's structural schema witnesses.
+// Canonical FLN codec and decoders over the runtime's structural schema witnesses.
 import { type Result, err, none, ok, some } from "../core/data.ts";
-import { tag } from "../tags.ts";
-import { type Codec, type SchemaError, type Witness, schemaDescription, schemaError, witness } from "./schema.ts";
-
-const FLN_UNIT = /*#__PURE__*/ tag("Fln.Value.Unit");
-const FLN_BOOL = /*#__PURE__*/ tag("Fln.Value.Bool");
-const FLN_INT = /*#__PURE__*/ tag("Fln.Value.Int");
-const FLN_BIGINT = /*#__PURE__*/ tag("Fln.Value.BigInt");
-const FLN_FLOAT = /*#__PURE__*/ tag("Fln.Value.Float");
-const FLN_STRING = /*#__PURE__*/ tag("Fln.Value.String");
-const FLN_TUPLE = /*#__PURE__*/ tag("Fln.Value.Tuple");
-const FLN_LIST = /*#__PURE__*/ tag("Fln.Value.List");
-const FLN_RECORD = /*#__PURE__*/ tag("Fln.Value.Record");
-const FLN_CONSTRUCTOR = /*#__PURE__*/ tag("Fln.Value.Constructor");
-
-const SUF_I8 = /*#__PURE__*/ tag("Fln.NumSuffix.I8");
-const SUF_I16 = /*#__PURE__*/ tag("Fln.NumSuffix.I16");
-const SUF_I32 = /*#__PURE__*/ tag("Fln.NumSuffix.I32");
-const SUF_I64 = /*#__PURE__*/ tag("Fln.NumSuffix.I64");
-const SUF_U8 = /*#__PURE__*/ tag("Fln.NumSuffix.U8");
-const SUF_U16 = /*#__PURE__*/ tag("Fln.NumSuffix.U16");
-const SUF_U32 = /*#__PURE__*/ tag("Fln.NumSuffix.U32");
-const SUF_U64 = /*#__PURE__*/ tag("Fln.NumSuffix.U64");
-const SUF_F32 = /*#__PURE__*/ tag("Fln.NumSuffix.F32");
-
-const flnUnit = (): unknown => ({ _tag: FLN_UNIT });
-const flnBool = (b: boolean): unknown => ({ _tag: FLN_BOOL, _0: b });
-const flnInt = (n: bigint, suf?: string): unknown => ({
-  _tag: FLN_INT,
-  _0: n,
-  _1: suf === undefined ? none : some({ _tag: suf }),
-});
-const flnBigInt = (n: bigint): unknown => ({ _tag: FLN_BIGINT, _0: n });
-const flnFloat = (x: number, suf?: string): unknown => ({
-  _tag: FLN_FLOAT,
-  _0: x,
-  _1: suf === undefined ? none : some({ _tag: suf }),
-});
-const flnString = (s: string): unknown => ({ _tag: FLN_STRING, _0: s });
-const flnTuple = (xs: ReadonlyArray<unknown>): unknown => ({ _tag: FLN_TUPLE, _0: xs });
-const flnList = (xs: ReadonlyArray<unknown>): unknown => ({ _tag: FLN_LIST, _0: xs });
-const flnRecord = (entries: ReadonlyArray<readonly [string, unknown]>): unknown => ({ _tag: FLN_RECORD, _0: entries });
-const flnConstructor = (name: string, args: ReadonlyArray<unknown>): unknown => ({
-  _tag: FLN_CONSTRUCTOR,
-  _0: [],
-  _1: name,
-  _2: args,
-});
-
-const at = (path: string, key: string | number): string =>
-  typeof key === "number" ? `${path}[${key}]` : path ? `${path}.${key}` : key;
-
-const isObj = (v: unknown): v is Readonly<Record<string, unknown>> =>
-  typeof v === "object" && v !== null && !Array.isArray(v);
+import { alloc, item as atIndex } from "../internal.ts";
+import { FAST_FAIL, type Codec, type FastCheck, type SchemaError, type Witness, at, witness } from "./schema_core.ts";
+import { schemaDescription } from "./schema_nodes.ts";
+import {
+  FLN_BIGINT, FLN_BOOL, FLN_CONSTRUCTOR, FLN_FLOAT, FLN_INT, FLN_LIST, FLN_RECORD, FLN_STRING, FLN_TUPLE, FLN_UNIT,
+  SUF_F32, SUF_I8, SUF_I16, SUF_I32, SUF_I64, SUF_U8, SUF_U16, SUF_U32, SUF_U64,
+  compileFlnEncoder, encodeNode, fail, isObj,
+} from "./schema_fln_encode.ts";
 
 const assign = <A>(record: Record<string, A>, key: string, item: A): void => {
   if (key === "__proto__") Object.defineProperty(record, key, { value: item, writable: true, enumerable: true, configurable: true });
@@ -81,8 +36,6 @@ const describeFln = (v: unknown): string => {
     default: return "a non-FLN value";
   }
 };
-
-const fail = (path: string, message: string): Result<never, SchemaError> => err(schemaError(path, message));
 
 const decodeInt = (
   v: unknown,
@@ -277,123 +230,184 @@ const decodeNode = (schema: Witness, v: unknown, path: string): Result<unknown, 
   }
 };
 
-const encodeNode = (schema: Witness, v: unknown, path: string): Result<unknown, SchemaError> => {
+const compileFlnDecoder = (schema: Witness): FastCheck => {
   const desc = schemaDescription(schema);
-  if (desc === undefined) return fail(path, "schema has no canonical FLN form");
+  if (desc === undefined) return () => FAST_FAIL;
   switch (desc.kind) {
-    case "unit": return v === undefined ? ok(flnUnit()) : fail(path, "expected ()");
-    case "bool": return typeof v === "boolean" ? ok(flnBool(v)) : fail(path, "expected a boolean");
-    case "string": return typeof v === "string" ? ok(flnString(v)) : fail(path, "expected a string");
-    case "int": return typeof v === "number" && Number.isInteger(v) ? ok(flnInt(BigInt(v))) : fail(path, "expected an Int");
-    case "int8": return typeof v === "number" ? ok(flnInt(BigInt(v), SUF_I8)) : fail(path, "expected an Int8");
-    case "int16": return typeof v === "number" ? ok(flnInt(BigInt(v), SUF_I16)) : fail(path, "expected an Int16");
-    case "int64": return typeof v === "bigint" ? ok(flnInt(v, SUF_I64)) : fail(path, "expected an Int64");
-    case "uint8": return typeof v === "number" ? ok(flnInt(BigInt(v), SUF_U8)) : fail(path, "expected a UInt8");
-    case "uint16": return typeof v === "number" ? ok(flnInt(BigInt(v), SUF_U16)) : fail(path, "expected a UInt16");
-    case "uint32": return typeof v === "number" ? ok(flnInt(BigInt(v), SUF_U32)) : fail(path, "expected a UInt32");
-    case "uint64": return typeof v === "bigint" ? ok(flnInt(v, SUF_U64)) : fail(path, "expected a UInt64");
-    case "bigint": return typeof v === "bigint" ? ok(flnBigInt(v)) : fail(path, "expected a BigInt");
+    case "unit":
+      return (v) => (isObj(v) && v["_tag"] === FLN_UNIT ? undefined : FAST_FAIL);
+    case "bool":
+      return (v) => (isObj(v) && v["_tag"] === FLN_BOOL && typeof v["_0"] === "boolean" ? v["_0"] : FAST_FAIL);
+    case "string":
+      return (v) => (isObj(v) && v["_tag"] === FLN_STRING && typeof v["_0"] === "string" ? v["_0"] : FAST_FAIL);
+    case "int":
+      return (v) => {
+        if (!isObj(v) || v["_tag"] !== FLN_INT || typeof v["_0"] !== "bigint") return FAST_FAIL;
+        if (v["_1"] !== none) {
+          const suf = suffixTagOf(v["_1"]);
+          if (suf !== undefined && suf !== SUF_I32) return FAST_FAIL;
+        }
+        const n = v["_0"];
+        return n >= -2147483648n && n <= 2147483647n ? Number(n) : FAST_FAIL;
+      };
     case "number":
-      if (typeof v !== "number") return fail(path, "expected a number");
-      if (!Number.isFinite(v)) return fail(path, `${String(v)} has no FLN form`);
-      return ok(flnFloat(v));
-    case "float32": {
-      if (typeof v !== "number") return fail(path, "expected a Float32");
-      const f = Math.fround(v);
-      if (!Number.isFinite(f)) return fail(path, `${String(f)} has no FLN form`);
-      return ok(flnFloat(f, SUF_F32));
-    }
-    case "never": return fail(path, "expected nothing (Never)");
-    case "unknown": return ok(v);
-    case "opaque": return fail(path, desc.reason);
+      return (v) => {
+        if (!isObj(v) || (v["_1"] !== none && suffixTagOf(v["_1"]) !== undefined)) return FAST_FAIL;
+        if (v["_tag"] === FLN_FLOAT && typeof v["_0"] === "number" && Number.isFinite(v["_0"])) return v["_0"];
+        if (v["_tag"] === FLN_INT && typeof v["_0"] === "bigint") {
+          const n = Number(v["_0"]);
+          return Number.isFinite(n) ? n : FAST_FAIL;
+        }
+        return FAST_FAIL;
+      };
     case "list": {
-      if (!Array.isArray(v)) return fail(path, "expected a list");
-      const out: unknown[] = [];
-      for (let i = 0; i < v.length; i++) {
-        const r = encodeNode(desc.item, v[i], at(path, i));
-        if (r._tag === "Failure") return r;
-        out.push(r.success);
-      }
-      return ok(flnList(out));
-    }
-    case "tuple": {
-      if (!Array.isArray(v)) return fail(path, `expected a tuple of ${desc.items.length}`);
-      const out: unknown[] = [];
-      for (const [i, item] of desc.items.entries()) {
-        const r = encodeNode(item, v[i], at(path, i));
-        if (r._tag === "Failure") return r;
-        out.push(r.success);
-      }
-      return ok(flnTuple(out));
+      const elem = compileFlnDecoder(desc.item);
+      return (v) => {
+        if (!isObj(v) || v["_tag"] !== FLN_LIST || !Array.isArray(v["_0"])) return FAST_FAIL;
+        const arr = v["_0"];
+        const n = arr.length;
+        const out = alloc<unknown>(n);
+        for (let i = 0; i < n; i++) {
+          const r = elem(arr[i]);
+          if (r === FAST_FAIL) return FAST_FAIL;
+          out[i] = r;
+        }
+        return out;
+      };
     }
     case "option": {
-      if (!isObj(v)) return fail(path, "expected an Option");
-      if (v["_tag"] === "None") return ok(flnConstructor("None", []));
-      if (v["_tag"] === "Some") {
-        const r = encodeNode(desc.item, v["value"], path);
-        return r._tag === "Success" ? ok(flnConstructor("Some", [r.success])) : r;
-      }
-      return fail(path, "expected an Option");
-    }
-    case "result": {
-      if (!isObj(v)) return fail(path, "expected a Result");
-      if (v["_tag"] === "Success") {
-        const r = encodeNode(desc.value, v["success"], at(path, "ok"));
-        return r._tag === "Success" ? ok(flnConstructor("Ok", [r.success])) : r;
-      }
-      if (v["_tag"] === "Failure") {
-        const r = encodeNode(desc.error, v["failure"], at(path, "err"));
-        return r._tag === "Success" ? ok(flnConstructor("Err", [r.success])) : r;
-      }
-      return fail(path, "expected a Result");
+      const inner = compileFlnDecoder(desc.item);
+      return (v) => {
+        if (!isObj(v) || v["_tag"] !== FLN_CONSTRUCTOR || typeof v["_1"] !== "string" || !Array.isArray(v["_2"])) {
+          return FAST_FAIL;
+        }
+        if (v["_1"] === "None" && v["_2"].length === 0) return none;
+        if (v["_1"] === "Some" && v["_2"].length === 1) {
+          const r = inner(v["_2"][0]);
+          return r === FAST_FAIL ? FAST_FAIL : some(r);
+        }
+        return FAST_FAIL;
+      };
     }
     case "record": {
-      if (!isObj(v)) return fail(path, "expected a record");
-      const out: Array<readonly [string, unknown]> = [];
-      for (const [name, fieldSchema] of desc.fields) {
-        if (!Object.hasOwn(v, name)) return fail(at(path, name), "a missing key");
-        const r = encodeNode(fieldSchema, v[name], at(path, name));
-        if (r._tag === "Failure") return r;
-        out.push([name, r.success]);
+      const fieldCount = desc.fields.length;
+      const names = desc.fields.map(([name]) => name);
+      const decs = desc.fields.map(([, fs]) => compileFlnDecoder(fs));
+      const indexByName = new Map<string, number>();
+      for (let i = 0; i < fieldCount; i++) indexByName.set(atIndex(names, i), i);
+      const hasProto = indexByName.has("__proto__");
+      const decodeFallback = (pairs: ReadonlyArray<unknown>): unknown => {
+        const vals = alloc<unknown>(fieldCount);
+        let filled = 0;
+        for (let i = 0; i < pairs.length; i++) {
+          const pair: unknown = pairs[i];
+          if (!Array.isArray(pair) || typeof pair[0] !== "string") continue;
+          const idx = indexByName.get(pair[0]);
+          if (idx === undefined) return FAST_FAIL;
+          if (vals[idx] === undefined) filled++;
+          vals[idx] = pair[1];
+        }
+        if (filled !== fieldCount) return FAST_FAIL;
+        const out: Record<string, unknown> = {};
+        for (let i = 0; i < fieldCount; i++) {
+          const r = atIndex(decs, i)(vals[i]);
+          if (r === FAST_FAIL) return FAST_FAIL;
+          const name = atIndex(names, i);
+          if (hasProto && name === "__proto__") assign(out, name, r);
+          else out[name] = r;
+        }
+        return out;
+      };
+      if (!hasProto && fieldCount === 6) {
+        const k0 = atIndex(names, 0), k1 = atIndex(names, 1), k2 = atIndex(names, 2);
+        const k3 = atIndex(names, 3), k4 = atIndex(names, 4), k5 = atIndex(names, 5);
+        const d0 = atIndex(decs, 0), d1 = atIndex(decs, 1), d2 = atIndex(decs, 2);
+        const d3 = atIndex(decs, 3), d4 = atIndex(decs, 4), d5 = atIndex(decs, 5);
+        return (v) => {
+          if (!isObj(v) || v["_tag"] !== FLN_RECORD || !Array.isArray(v["_0"])) return FAST_FAIL;
+          const pairs = v["_0"];
+          if (pairs.length === 6) {
+            const p0: unknown = pairs[0], p1: unknown = pairs[1], p2: unknown = pairs[2];
+            const p3: unknown = pairs[3], p4: unknown = pairs[4], p5: unknown = pairs[5];
+            if (
+              Array.isArray(p0) && p0[0] === k0 &&
+              Array.isArray(p1) && p1[0] === k1 &&
+              Array.isArray(p2) && p2[0] === k2 &&
+              Array.isArray(p3) && p3[0] === k3 &&
+              Array.isArray(p4) && p4[0] === k4 &&
+              Array.isArray(p5) && p5[0] === k5
+            ) {
+              const r0 = d0(p0[1]); if (r0 === FAST_FAIL) return FAST_FAIL;
+              const r1 = d1(p1[1]); if (r1 === FAST_FAIL) return FAST_FAIL;
+              const r2 = d2(p2[1]); if (r2 === FAST_FAIL) return FAST_FAIL;
+              const r3 = d3(p3[1]); if (r3 === FAST_FAIL) return FAST_FAIL;
+              const r4 = d4(p4[1]); if (r4 === FAST_FAIL) return FAST_FAIL;
+              const r5 = d5(p5[1]); if (r5 === FAST_FAIL) return FAST_FAIL;
+              const out: Record<string, unknown> = {};
+              out[k0] = r0;
+              out[k1] = r1;
+              out[k2] = r2;
+              out[k3] = r3;
+              out[k4] = r4;
+              out[k5] = r5;
+              return out;
+            }
+          }
+          return decodeFallback(pairs);
+        };
       }
-      return ok(flnRecord(out));
+      return (v) => {
+        if (!isObj(v) || v["_tag"] !== FLN_RECORD || !Array.isArray(v["_0"])) return FAST_FAIL;
+        const pairs = v["_0"];
+        // Canonical FLN records arrive already sorted in `names` order: decode directly without Map lookups.
+        if (pairs.length === fieldCount) {
+          let inOrder = true;
+          for (let i = 0; i < fieldCount; i++) {
+            const pair: unknown = pairs[i];
+            if (!Array.isArray(pair) || pair[0] !== atIndex(names, i)) {
+              inOrder = false;
+              break;
+            }
+          }
+          if (inOrder) {
+            const out: Record<string, unknown> = {};
+            for (let i = 0; i < fieldCount; i++) {
+              const pair: unknown = pairs[i];
+              if (!Array.isArray(pair)) return FAST_FAIL;
+              const r = atIndex(decs, i)(pair[1]);
+              if (r === FAST_FAIL) return FAST_FAIL;
+              const name = atIndex(names, i);
+              if (hasProto && name === "__proto__") assign(out, name, r);
+              else out[name] = r;
+            }
+            return out;
+          }
+        }
+        return decodeFallback(pairs);
+      };
     }
-    case "adt": {
-      if (!isObj(v)) return fail(path, "expected a variant");
-      const selected = desc.cases.find((c) => c.tag === v["_tag"]);
-      if (!selected) return fail(path, "expected a variant");
-      const name = selected.tag.split("#")[0] ?? selected.tag;
-      const args: unknown[] = [];
-      for (let i = 0; i < selected.fields.length; i++) {
-        const field = selected.fields[i];
-        if (!field) continue;
-        const r = encodeNode(field, v[`_${i}`], at(path, `_${i}`));
-        if (r._tag === "Failure") return r;
-        args.push(r.success);
-      }
-      return ok(flnConstructor(name, args));
-    }
-    case "lazy": return encodeNode(desc.get(), v, path);
-    case "literals":
-      if (typeof v === "string") return ok(flnString(v));
-      if (typeof v === "number") return ok(flnInt(BigInt(v)));
-      return fail(path, "expected an enum literal");
-    case "enum-tags": {
-      const hit = desc.pairs.find(([, val]) => val === v);
-      return hit ? ok(flnConstructor(hit[0], [])) : fail(path, "expected an enum value");
-    }
-    case "refined": {
-      const checked = schema.value(v, path);
-      return checked._tag === "Failure" ? checked : encodeNode(desc.base, v, path);
-    }
-    default: return fail(path, "schema has no canonical FLN form");
+    default:
+      return (v) => {
+        const r = decodeNode(schema, v, "");
+        return r._tag === "Success" ? r.success : FAST_FAIL;
+      };
   }
 };
 
-export const schemaFlnCodec = (schema: Witness): Codec =>
-  witness(
+const flnCodecCache = /*#__PURE__*/ new WeakMap<Witness, Codec>();
+
+export const schemaFlnCodec = (schema: Witness): Codec => {
+  const cached = flnCodecCache.get(schema);
+  if (cached !== undefined) return cached;
+  const codec = witness(
     "fln",
     (input, path) => decodeNode(schema, input, path),
     (value, path) => encodeNode(schema, value, path),
     schema.value,
+    undefined,
+    compileFlnDecoder(schema),
+    compileFlnEncoder(schema),
   );
+  flnCodecCache.set(schema, codec);
+  return codec;
+};

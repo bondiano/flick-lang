@@ -97,7 +97,7 @@ fn program_aggregate_counts(program: &Program) -> (usize, usize) {
 #[test]
 fn real_source_nested_aggregate_with_boxed_descendant_projects_drops_parent_and_reads_cleanly() {
     let source = r#"
-module Main exposing (main)
+module Main exposing (main, make_outer, extract_inner, read_payload)
 
 type Inner = Inner String Int
 type Outer = Outer Inner Int | Empty
@@ -123,7 +123,7 @@ let read_payload inner =
 
 main : String -> String
 let main prefix =
-  let outer = make_outer true prefix
+  let outer = make_outer (String.length prefix > 0) prefix
   // `extract_inner` projects the nested inline aggregate and drops `outer`
   // before `read_payload` reads the boxed `String` descendant and drops `inner`.
   let projected = extract_inner outer

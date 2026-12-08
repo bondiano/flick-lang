@@ -67,6 +67,7 @@ pub mod repl_redef;
 pub mod repl_resilience;
 pub mod rpc_cross;
 pub mod rpc_rt;
+pub mod rt_js_output;
 pub mod rt_stages;
 pub mod schema_export;
 pub mod source_packages;

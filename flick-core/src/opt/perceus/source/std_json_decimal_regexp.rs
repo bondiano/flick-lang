@@ -142,8 +142,8 @@ fn direct_intrinsic(from: &str, bind: &str, stages: usize) -> Option<Intrinsic> 
         ("flick:RegExp", "flickMatch") => Intrinsic::RegExp(RegExpIntrinsic::MatchFirst),
         ("flick:RegExp", "flickMatchAll") => Intrinsic::RegExp(RegExpIntrinsic::MatchAll),
         ("flick:RegExp", "flickReplaceAll") => Intrinsic::RegExp(RegExpIntrinsic::ReplaceAll),
-        ("flick:String", "search") => Intrinsic::RegExp(RegExpIntrinsic::Search),
-        ("flick:String", "replace") => Intrinsic::RegExp(RegExpIntrinsic::Replace),
+        ("flick:String", "search" | "flickSearch") => Intrinsic::RegExp(RegExpIntrinsic::Search),
+        ("flick:String", "replace" | "flickReplace") => Intrinsic::RegExp(RegExpIntrinsic::Replace),
         _ => return None,
     };
     (kind.arity() == stages).then_some(kind)

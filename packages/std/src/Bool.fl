@@ -8,38 +8,31 @@ foreign pure not_ from "flick:Boolean" "not"
 
 /// Both hold.
 and : Bool -> Bool -> Bool
-foreign pure and from "flick:Boolean" "and"
-  arity 1
+foreign pure and from "flick:Boolean" "flickAnd"
 
 /// Not both hold.
 nand : Bool -> Bool -> Bool
-foreign pure nand from "flick:Boolean" "nand"
-  arity 1
+foreign pure nand from "flick:Boolean" "flickNand"
 
 /// Either holds.
 or : Bool -> Bool -> Bool
-foreign pure or from "flick:Boolean" "or"
-  arity 1
+foreign pure or from "flick:Boolean" "flickOr"
 
 /// Neither holds.
 nor : Bool -> Bool -> Bool
-foreign pure nor from "flick:Boolean" "nor"
-  arity 1
+foreign pure nor from "flick:Boolean" "flickNor"
 
 /// Exactly one holds.
 xor : Bool -> Bool -> Bool
-foreign pure xor from "flick:Boolean" "xor"
-  arity 1
+foreign pure xor from "flick:Boolean" "flickXor"
 
 /// Both are the same.
 eqv : Bool -> Bool -> Bool
-foreign pure eqv from "flick:Boolean" "eqv"
-  arity 1
+foreign pure eqv from "flick:Boolean" "flickEqv"
 
 /// `self |> implies that`: `that` holds whenever `self` does.
 implies : Bool -> Bool -> Bool
-foreign pure implies from "flick:Boolean" "implies"
-  arity 1
+foreign pure implies from "flick:Boolean" "flickImplies"
 
 /// Every element holds; `true` for the empty list.
 every : List Bool -> Bool
@@ -51,8 +44,7 @@ foreign pure some from "flick:Boolean" "some"
 
 /// `onTrue ()` or `onFalse ()`.
 match_ : { onFalse : Unit -> a; onTrue : Unit -> a } -> Bool -> a
-foreign pure match_ from "flick:Boolean" "match"
-  arity 1
+foreign pure match_ from "flick:Boolean" "flickMatch"
 
 /// `&&` over a list, from `true`.
 reducer_and : Reducer.Reducer Bool

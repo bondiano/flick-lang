@@ -161,29 +161,6 @@ let symbols = [
   "YiB",
 ]
 
-words : List String
-let words = [
-  "byte",
-  "kilobyte",
-  "megabyte",
-  "gigabyte",
-  "terabyte",
-  "petabyte",
-  "exabyte",
-  "zettabyte",
-  "yottabyte",
-  "ronnabyte",
-  "quettabyte",
-  "kibibyte",
-  "mebibyte",
-  "gibibyte",
-  "tebibyte",
-  "pebibyte",
-  "exbibyte",
-  "zebibyte",
-  "yobibyte",
-]
-
 /// The bytes of the unit at each place.
 factors : List BigInt
 let factors =
@@ -205,21 +182,46 @@ let factor unit = factor_at (place unit)
 symbol_at : Int -> String
 let symbol_at at = Option.with_default "B" (List.get at symbols)
 
-/// Each way to name a unit in text, with its bytes: its symbol, its word and
-/// the plural of the word.
-named : List (String, BigInt)
-let named =
-  List.flat_map
-    (fun at ->
-      let word = Option.with_default "byte" (List.get at words)
-      [(symbol_at at, factor_at at), (word, factor_at at), (word ++ "s", factor_at at)]
-    )
-    (List.range 0 19)
+/// The bytes of the unit named by `unit`: its symbol, its word or its plural.
+unit_factor : String -> Option BigInt
+let unit_factor unit =
+  match unit with
+  | "B" | "byte" | "bytes" -> Some (factor_at 0)
+  | "kB" | "kilobyte" | "kilobytes" -> Some (factor_at 1)
+  | "MB" | "megabyte" | "megabytes" -> Some (factor_at 2)
+  | "GB" | "gigabyte" | "gigabytes" -> Some (factor_at 3)
+  | "TB" | "terabyte" | "terabytes" -> Some (factor_at 4)
+  | "PB" | "petabyte" | "petabytes" -> Some (factor_at 5)
+  | "EB" | "exabyte" | "exabytes" -> Some (factor_at 6)
+  | "ZB" | "zettabyte" | "zettabytes" -> Some (factor_at 7)
+  | "YB" | "yottabyte" | "yottabytes" -> Some (factor_at 8)
+  | "RB" | "ronnabyte" | "ronnabytes" -> Some (factor_at 9)
+  | "QB" | "quettabyte" | "quettabytes" -> Some (factor_at 10)
+  | "KiB" | "kibibyte" | "kibibytes" -> Some (factor_at 11)
+  | "MiB" | "mebibyte" | "mebibytes" -> Some (factor_at 12)
+  | "GiB" | "gibibyte" | "gibibytes" -> Some (factor_at 13)
+  | "TiB" | "tebibyte" | "tebibytes" -> Some (factor_at 14)
+  | "PiB" | "pebibyte" | "pebibytes" -> Some (factor_at 15)
+  | "EiB" | "exbibyte" | "exbibytes" -> Some (factor_at 16)
+  | "ZiB" | "zebibyte" | "zebibytes" -> Some (factor_at 17)
+  | "YiB" | "yobibyte" | "yobibytes" -> Some (factor_at 18)
+  | _ -> None
 
 /// Whether `text` is one decimal digit or more.
 digits : String -> Bool
 let digits text =
-  not (String.is_empty text) && List.all (fun c -> c >= "0" && c <= "9") (String.chars text)
+  let n = String.length text
+  if n == 0 then
+    false
+  else
+    go : Int -> Bool
+    let rec go i =
+      if i >= n then
+        true
+      else
+        let c = Option.with_default (-1) (String.char_code_at i text)
+        c >= 48 && c <= 57 && go (i + 1)
+    go 0
 
 /// `10` to the power `n`.
 /// Ten to each power up to thirty, made once: a size is scaled and rounded
@@ -238,25 +240,32 @@ let ten_to n =
 scaled : String -> BigInt -> Option BigInt
 let scaled quantity by =
   let (mantissa, exponent) =
-    match String.split "e" quantity with
-    | [m, e] -> (
-      m,
-      Int.parse (if String.starts_with "+" e then String.slice 1 (String.length e) e else e),
-    )
-    | _ -> (quantity, Some 0)
+    match String.index_of "e" quantity with
+    | Some idx ->
+      let m = String.slice 0 idx quantity
+      let e = String.slice (idx + 1) (String.length quantity) quantity
+      (
+        m,
+        Int.parse (if String.starts_with "+" e then String.slice 1 (String.length e) e else e),
+      )
+    | None -> (quantity, Some 0)
   let (whole, fraction, pointed) =
-    match String.split "." mantissa with
-    | [w, f] -> (w, f, true)
-    | _ -> (mantissa, "", false)
+    match String.index_of "." mantissa with
+    | Some idx -> (
+      String.slice 0 idx mantissa,
+      String.slice (idx + 1) (String.length mantissa) mantissa,
+      true,
+    )
+    | None -> (mantissa, "", false)
   match (exponent, BigInt.parse (whole ++ fraction)) with
   | (Some power, Some number) when digits whole && (not pointed || digits fraction) ->
     let shift = power - String.length fraction
     if shift >= 0 then
       Some (ten_to shift * number * by)
-    else if 1n * number * by % ten_to (0 - shift) == 0n then
-      Some (1n * number * by / ten_to (0 - shift))
     else
-      None
+      let prod = number * by
+      let divisor = ten_to (0 - shift)
+      if prod % divisor == 0n then Some (prod / divisor) else None
   | _ -> None
 
 /// `n` units as a size, when that is a whole, non-negative, safe number of bytes.
@@ -279,11 +288,16 @@ let rounded value by scale = (2n * value * scale + by) / (2n * by)
 
 /// `text` without the zeros it ends with.
 unpadded : String -> String
-let rec unpadded text =
-  if String.ends_with "0" text then
-    unpadded (String.slice 0 (String.length text - 1) text)
-  else
-    text
+let unpadded text =
+  let len = String.length text
+  scan : Int -> Int
+  let rec scan i =
+    if i > 0 && Option.with_default (-1) (String.char_code_at (i - 1) text) == 48 then
+      scan (i - 1)
+    else
+      i
+  let end = scan len
+  if end == len then text else String.slice 0 end text
 
 /// `value` bytes written in the unit at `at` with `precision` digits after the point.
 written : BigInt -> Int -> Int -> Bool -> String
@@ -399,11 +413,19 @@ let yobibytes n = counted YiB n
 from_string : String -> Option ByteSize
 let from_string text =
   let trimmed = String.trim text
-  let quantity =
-    String.join "" (List.take_while (fun c -> c == "." || digits c) (String.chars trimmed))
-  let unit = String.trim (String.slice (String.length quantity) (String.length trimmed) trimmed)
-  match List.find (fun (name, _) -> name == unit) named with
-  | Some (_, by) -> Option.map ByteSize (scaled quantity by)
+  let len = String.length trimmed
+  scan : Int -> Int
+  let rec scan i =
+    if i >= len then
+      i
+    else
+      let c = Option.with_default (-1) (String.char_code_at i trimmed)
+      if c == 46 || (c >= 48 && c <= 57) then scan (i + 1) else i
+  let q_end = scan 0
+  let quantity = String.slice 0 q_end trimmed
+  let unit = String.trim (String.slice q_end len trimmed)
+  match unit_factor unit with
+  | Some by -> Option.map ByteSize (scaled quantity by)
   | None -> None
 
 /// Whether the size is no bytes.
@@ -507,7 +529,8 @@ let format options (ByteSize value) =
       let (first, last, step) = if options.binary then (10, 18, 1024n) else (0, 10, 1000n)
       let at = reached value first last
       let by = if at == first then 1n else factor_at at
-      let next = at < last && rounded value by (ten_to precision) >= step * ten_to precision
+      let sc = ten_to precision
+      let next = at < last && rounded value by sc >= step * sc
       let shown = if next then at + 1 else at
       written value (if shown == first then 0 else shown) precision zeros
 

@@ -155,7 +155,7 @@ test("Go / native bench budgets only go down without a reason", () => {
 test("bench evaluation enforces stdout parity, budgets and separate mutated-in-place reporting", () => {
   assert.deepEqual(checkNativeCoverage(["calls", "hashmap"], ["calls"], { calls: 1.25 }), [
     "hashmap: missing native Go program tools/bench/native/hashmap/main.go",
-    "hashmap: missing positive budget in tools/bench/budgets.json",
+    "hashmap: missing positive Go budget in tools/bench/budgets.json",
   ]);
 
   assert.throws(
@@ -227,7 +227,7 @@ test("bench evaluation enforces stdout parity, budgets and separate mutated-in-p
   });
   assert.match(table, /Test CPU, Node v24\.22\.3, go1\.27\.3 linux\/amd64, GOGC=400/);
   assert.match(table, /\| calls \|/);
-  assert.match(table, /Mutated in place in native Go[\s\S]*\| hashmap\* \|.*15 \(failed\) \|/);
+  assert.match(table, /Mutated in place in native[\s\S]*\| hashmap\* \|.*15 \(failed\) \|/);
 });
 
 test("VM workload wall-time, HTTP, binary and counter budgets cannot loosen without a reason", () => {

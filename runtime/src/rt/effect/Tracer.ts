@@ -2,15 +2,16 @@
 // suspension and child calls. A failed task keeps its frame on each reason.
 import { none, type Option, some } from "../../core/data.ts";
 import { tag } from "../../tags.ts";
-import { type Exit, fromReasons, raise, type Reason } from "../cause.ts";
-import { asExit, caught, currentCtx, extend, lookup, type Run, Under } from "../fiber.ts";
+import { type Exit, fromReasons, raise, type Reason, succeeded } from "../cause.ts";
+import { asExit, currentCtx, extend, hosted, lookup, type Run, Under } from "../fiber.ts";
+import { caught } from "../fiber_ops.ts";
 
 interface SpanLink {
   readonly span: Span;
   readonly attributes: ReadonlyArray<readonly [string, string]>;
 }
 
-interface SpanOptions {
+export interface SpanOptions {
   readonly attributes: ReadonlyArray<readonly [string, string]>;
   readonly links: ReadonlyArray<SpanLink>;
   readonly parent: Option<Span>;
@@ -21,6 +22,18 @@ interface SpanOptions {
   readonly captureStackTrace: boolean;
   readonly disablePropagation: boolean;
 }
+
+export const DEFAULT_SPAN_OPTIONS: SpanOptions = /*#__PURE__*/ Object.freeze({
+  attributes: Object.freeze([]),
+  links: Object.freeze([]),
+  parent: none,
+  root: false,
+  kind_: "internal",
+  sampled: none,
+  level: none,
+  captureStackTrace: false,
+  disablePropagation: false,
+});
 
 export interface Span {
   readonly name: string | undefined;
@@ -50,9 +63,16 @@ const appendParent = (inner: Frame | undefined, parent: Frame): Frame =>
   inner === undefined ? parent : { ...inner, parent: appendParent(inner.parent, parent) };
 
 const CURRENT: object = /*#__PURE__*/ Object.freeze({ key: "rt/tracer/current" });
+export interface HostSpan {
+  readonly span: Span;
+  readonly host: unknown;
+  readonly close: (exit: Exit) => void;
+}
+
 /** What watches spans: a client of the DevTools sees each start and end. */
 export const tracerHooks: {
   parent?: () => unknown;
+  open?: (name: string, options: SpanOptions) => HostSpan | undefined;
   started?: (span: Span) => void;
   ended?: (span: Span, exit: Exit) => void;
 } = {};
@@ -92,42 +112,83 @@ export const flickExternalSpan = (options: { readonly spanId: string; readonly t
   ended: undefined,
 });
 
+export interface OpenedSpan {
+  readonly span: Span;
+  readonly frame: Frame;
+  readonly services: ReadonlyArray<readonly [object, unknown]>;
+  readonly host: unknown;
+  readonly close: ((exit: Exit) => void) | undefined;
+}
+
+/** Opens a span in the current context; caller must end it with {@link closeSpan}. */
+export const openSpan = (name: string, options: SpanOptions): OpenedSpan => {
+  const hostOpened = tracerHooks.open?.(name, options);
+  const parent =
+    value(options.parent) ??
+    (options.root ? undefined : (asSpan(lookup(PROPAGATING)) ?? asSpan(tracerHooks.parent?.())));
+  let span: Span;
+  if (hostOpened !== undefined) {
+    span = hostOpened.span;
+  } else {
+    const currentLevel = value(options.level) ?? asString(lookup(LEVEL)) ?? "Info";
+    const minimum = asString(lookup(MINIMUM)) ?? "Trace";
+    const sampled = value(options.sampled) ?? (levelRank(currentLevel) >= levelRank(minimum));
+    const id = String(++nextId);
+    span = {
+      name, spanId: id, traceId: parent?.traceId ?? id, sampled, parent,
+      kind: options.kind_, attributes: options.attributes, links: options.links,
+      started: BigInt(Date.now()), ended: undefined,
+    };
+  }
+  tracerHooks.started?.(span);
+  const capturedStack = options.captureStackTrace ? new Error().stack : undefined;
+  const frame: Frame = {
+    name, parent: undefined,
+    stack: () => capturedStack,
+  };
+  const services: ReadonlyArray<readonly [object, unknown]> = [
+    [CURRENT, span],
+    [PROPAGATING, options.disablePropagation ? parent : span],
+  ];
+  return { span, frame, services, host: hostOpened?.host, close: hostOpened?.close };
+};
+
+/** Marks `opened` ended and notifies hooks. */
+export const closeSpan = (opened: OpenedSpan, exit: Exit): void => {
+  opened.span.ended = BigInt(Date.now());
+  opened.close?.(exit);
+  tracerHooks.ended?.(opened.span, exit);
+};
+
+/** Attaches `opened.frame` to each reason in `cause`. */
+export const annotateSpanCause = (opened: OpenedSpan, cause: Exit["cause"]): Exit["cause"] => {
+  if (cause === undefined) return undefined;
+  const reasons: Array<Reason> = [];
+  for (const reason of cause.reasons) {
+    reasons.push(Object.assign({}, reason, { trace: appendParent(asFrame(Reflect.get(reason, "trace")), opened.frame) }));
+  }
+  return fromReasons(reasons);
+};
+
+function* withSpanStep(name: string, options: SpanOptions, task: () => unknown): Run {
+  const opened = openSpan(name, options);
+  let ctx = opened.services.reduce((c, [k, v]) => extend(c, k, v), currentCtx());
+  if (opened.host !== undefined) ctx = hosted(ctx, opened.host);
+  let exit: Exit | undefined;
+  try {
+    exit = asExit(yield caught(() => new Under(ctx, task)));
+  } finally {
+    closeSpan(opened, exit ?? succeeded(undefined));
+  }
+  if (exit.cause === undefined) return exit.value;
+  const annotated = annotateSpanCause(opened, exit.cause);
+  return raise(annotated ?? exit.cause);
+}
+
 export const flickWithSpan =
   (name: string, options: SpanOptions) =>
   (task: () => unknown): Run =>
-    (function* (): Run {
-      const parent = value(options.parent) ?? (options.root ? undefined : asSpan(lookup(PROPAGATING)));
-      const currentLevel = value(options.level) ?? asString(lookup(LEVEL)) ?? "Info";
-      const minimum = asString(lookup(MINIMUM)) ?? "Trace";
-      const sampled = value(options.sampled) ?? (levelRank(currentLevel) >= levelRank(minimum));
-      const id = String(++nextId);
-      const span: Span = {
-        name, spanId: id, traceId: parent?.traceId ?? id, sampled, parent,
-        kind: options.kind_, attributes: options.attributes, links: options.links,
-        started: BigInt(Date.now()), ended: undefined,
-      };
-      tracerHooks.started?.(span);
-      const capturedStack = options.captureStackTrace ? new Error().stack : undefined;
-      const frame: Frame = {
-        name, parent: undefined,
-        stack: () => capturedStack,
-      };
-      const ctx = extend(extend(currentCtx(), CURRENT, span), PROPAGATING,
-        options.disablePropagation ? parent : span);
-      let exit;
-      try {
-        exit = asExit(yield caught(() => new Under(ctx, task)));
-      } finally {
-        span.ended = BigInt(Date.now());
-      }
-      tracerHooks.ended?.(span, exit);
-      if (exit.cause === undefined) return exit.value;
-      const reasons: Array<Reason> = [];
-      for (const reason of exit.cause.reasons) reasons.push(Object.assign({}, reason, {
-        trace: appendParent(asFrame(Reflect.get(reason, "trace")), frame),
-      }));
-      return raise(fromReasons(reasons));
-    })();
+    withSpanStep(name, options, task);
 
 export const flickParentSpan = (): Option<Span> => option(asSpan(tracerHooks.parent?.() ?? lookup(CURRENT)));
 export const nativeParentSpan = (): Span | undefined => asSpan(lookup(PROPAGATING));

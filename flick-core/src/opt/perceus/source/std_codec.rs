@@ -150,6 +150,7 @@ fn codec_rt_template(b: &ExprBuilder, bind: &str, stages: usize) -> Option<Expr>
             b.app(b.app(rt(b, "Helper.codec_enc"), b.loc("c")), b.loc("v")),
         )),
         ("schemaJsonCodec", 1) => Some(rt(b, "Helper.schema_codec")),
+        ("markInert", 1) => Some(b.lam(&["x"], b.loc("x"))),
         ("schemaFlnCodec", 1) => Some(b.lam(
             &["sch"],
             make_codec(

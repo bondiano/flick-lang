@@ -101,8 +101,7 @@ foreign pure void from "flick:Result" "void"
 
 /// `Ok x` kept when `p x` holds, `Err (or_fail_with x)` otherwise.
 filter_or_fail : (a -> Bool)^c -> (a -> e)^c -> (Result e a -> Result e a)^c
-foreign pure filter_or_fail from "flick:Result" "filterOrFail"
-  arity 2
+foreign pure filter_or_fail from "flick:Result" "flickFilterOrFail"
   retention call
 
 /// `Ok` and `Err` swapped.
@@ -117,23 +116,20 @@ foreign pure get_failure from "flick:Result" "getFailure"
 
 /// `Ok x` when `p x` holds, `Err (or_fail_with x)` otherwise.
 lift_predicate : (a -> Bool) -> (a -> e) -> a -> Result e a
-foreign pure lift_predicate from "flick:Result" "liftPredicate"
-  arity 2
+foreign pure lift_predicate from "flick:Result" "flickLiftPredicate"
 
 /// The error mapped by `onFailure`, the value by `onSuccess`.
 map_both :
   forall (linear e) (linear e2) (linear a) (linear a2).
   { onFailure : e -> e2; onSuccess : a -> a2 } -> Result e a -> Result e2 a2
-foreign pure map_both from "flick:Result" "mapBoth"
-  arity 1
+foreign pure map_both from "flick:Result" "flickMapBoth"
   owned 1
 
 /// `onFailure e` for `Err e`, `onSuccess x` for `Ok x`.
 match_ :
   forall (linear e) (linear a) (linear b).
   { onFailure : e -> b; onSuccess : a -> b } -> Result e a -> b
-foreign pure match_ from "flick:Result" "match"
-  arity 1
+foreign pure match_ from "flick:Result" "flickMatch"
   owned 1
 
 /// The value of either side.
@@ -145,8 +141,7 @@ foreign pure merge from "flick:Result" "merge"
 or_else :
   forall (c : CaptureRow) (linear e) (linear e2) (linear a).
   (e -> Result e2 a)^c -> Result e a -> Result e2 a
-foreign pure or_else from "flick:Result" "orElse"
-  arity 1
+foreign pure or_else from "flick:Result" "flickOrElse"
   retention call
   owned 1
 
@@ -168,8 +163,7 @@ foreign pure transpose_option from "flick:Result" "transposeOption"
 transpose_map_option :
   forall (c : CaptureRow) (linear e) (linear a) (linear b).
   (a -> Result e b)^c -> Option a -> Result e (Option b)
-foreign pure transpose_map_option from "flick:Result" "transposeMapOption"
-  arity 1
+foreign pure transpose_map_option from "flick:Result" "flickTransposeMapOption"
   retention call
   owned 1
 

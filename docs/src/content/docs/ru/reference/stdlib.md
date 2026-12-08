@@ -1,6 +1,6 @@
 ---
 title: "Стандартная библиотека"
-source_hash: 37548c527bd2693d
+source_hash: b71b91f6415c3f28
 ---
 
 Стандартная библиотека написана на Flick и использует адаптер среды выполнения
@@ -301,6 +301,8 @@ let chatty () =
 
 Читайте вывод дочернего процесса (`stdout`, `stderr`, `string`, `lines`) или
 перенаправьте его через `inherit_output` — оба target ведут себя одинаково.
+На rt это собственные границы рантайма: `ChildProcess` не требует адаптера, а
+столбец JS-target выше описывает поведение rt.
 Поведение закреплено тестом `tests/run/stdlib/process/wait_large_output.fl` и
 `TestChildProcessUnreadOutputDoesNotBlock` в `runtime-go/flickrt/process_test.go`.
 

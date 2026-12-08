@@ -12,6 +12,7 @@ mod usage;
 use crate::source::Span;
 use crate::types::ty::Type;
 
+pub(in crate::types) use borrow::ActiveBorrow;
 pub(in crate::types) use control_flow::LiveObligation;
 
 /// Move state of one local binding along the current control-flow path.

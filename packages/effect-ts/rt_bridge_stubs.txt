@@ -8,6 +8,9 @@
 @flick-lang/runtime/rt/effect/Arbitrary schema
 @flick-lang/runtime/rt/effect/Redacted flickEquivalent
 @flick-lang/runtime/rt/effect/Schedule cron
+@flick-lang/runtime/rt/effect/Tracer DEFAULT_SPAN_OPTIONS
+@flick-lang/runtime/rt/effect/Tracer annotateSpanCause
+@flick-lang/runtime/rt/effect/Tracer closeSpan
 @flick-lang/runtime/rt/effect/Tracer flickAttributes
 @flick-lang/runtime/rt/effect/Tracer flickExternalSpan
 @flick-lang/runtime/rt/effect/Tracer flickLinks
@@ -25,4 +28,5 @@
 @flick-lang/runtime/rt/effect/Tracer flickWithTracer
 @flick-lang/runtime/rt/effect/Tracer nativeParentSpan
 @flick-lang/runtime/rt/effect/Tracer nativeTracer
+@flick-lang/runtime/rt/effect/Tracer openSpan
 @flick-lang/runtime/rt/effect/Tracer tracerHooks

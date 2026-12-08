@@ -172,6 +172,7 @@ test("core has every runtime helper compiled code calls", async () => {
   for (const helper of helpers) assert.ok(core.has(helper), `\`$rt.${helper}\``);
   const kernel = await exportsOf("../src/rt/index.ts");
   for (const [, helper] of codegen(true).matchAll(/rt\("(\w+)"\)/g)) assert.ok(helper && kernel.has(helper), `kernel \`$rt.${helper}\``);
+  for (const [, helper] of `${code}\n${codegen(true)}`.matchAll(/rt_only\("(\w+)"\)/g)) assert.ok(helper && kernel.has(helper), `rt_only \`$rt.${helper}\``);
   const { Effect } = await import("../src/core/index.ts");
   for (const [, method] of code.matchAll(/effect\("(\w+)"\)/g)) assert.ok(method && method in Effect, `Effect.${method}`);
 });

@@ -9,6 +9,7 @@ import { implementation } from "../handle.ts";
 import { withOwner } from "../owner.ts";
 import type { Codec } from "../schema.ts";
 import { type UrlCodec, routeParse, routePrint } from "../route.ts";
+import { isRtStream, runStreamLatest } from "../stream/pull.ts";
 import { streamHooks } from "../ui/stream_hook.ts";
 import { type Atom, type Reading, type Registry, isAtom, mapped, patched, readable, state } from "./registry.ts";
 import { type AsyncResult, lastSuccess, waitingFrom } from "./task.ts";
@@ -64,7 +65,7 @@ export function* atomMutation(keys: ReadonlyArray<string>, f: (payload: unknown)
 }
 
 /** The labelled states by their labels, which a module replacement reads and seeds. */
-const states = new Map<string, WeakRef<Atom>>();
+const states = /*#__PURE__*/ new Map<string, WeakRef<Atom>>();
 
 /** The values `registry` holds of the labelled states. */
 export const statesOf = (registry: Registry): Map<string, unknown> => {
@@ -93,7 +94,7 @@ export const label = <A extends object>(name: string, value: A): A => {
   if (isAtom(value)) {
     const labelled = patched(value, { label: name });
     // a state, which a module replacement in development carries over
-    if (labelled.write !== undefined) states.set(name, new WeakRef(labelled));
+    if (process.env["NODE_ENV"] !== "production" && labelled.write !== undefined) states.set(name, new WeakRef(labelled));
     // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- an atom labelled is an atom
     return labelled as unknown as A;
   }
@@ -360,6 +361,7 @@ const noElement = (): Cause => fail(Object.freeze({ _tag: NO_SUCH_ELEMENT, _0: "
  */
 export const atomQueryStream = (keys: ReadonlyArray<string>, stream: unknown): Atom => {
   const run = (element: (value: unknown) => void): unknown => {
+    if (isRtStream(stream)) return runStreamLatest(stream, element);
     if (streamHooks.each === undefined) throw new Error("`Atom.query_stream` reads a `Stream`, which needs the optional `@flick-lang/effect-ts` adapter");
     return streamHooks.each(stream, element);
   };

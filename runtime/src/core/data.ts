@@ -8,7 +8,6 @@
 import { item } from "../internal.ts";
 import { constructorName } from "../tags.ts";
 import {
-  type Data,
   EQ,
   GT,
   LT,
@@ -22,6 +21,7 @@ import {
 } from "./values.ts";
 
 export * from "./values.ts";
+export { type Dict, type FieldDict, derive, structural } from "./derive.ts";
 
 const isObject = (a: unknown): a is Readonly<Record<PropertyKey, unknown>> => typeof a === "object" && a !== null;
 const has = Object.hasOwn;
@@ -51,9 +51,9 @@ const ownKeys = (value: Readonly<Record<PropertyKey, unknown>>): Array<string> =
 const builtinField = (value: Readonly<Record<string, unknown>>): string | undefined => {
   const v = value["_tag"];
   const k = v === "Some" ? "value" : v === "Success" ? "success" : v === "Failure" ? "failure" : v === "None" ? "" : undefined;
-  if (k === undefined) return undefined;
-  const n = keys(value).length - (has(value, "_tag") ? 1 : 0);
-  return k ? (n === 1 && has(value, k) ? k : undefined) : n === 0 ? "" : undefined;
+  if (k === undefined || (k !== "" && !has(value, k))) return undefined;
+  for (const p in value) if (has(value, p) && p !== "_tag" && (!k || p !== k)) return undefined;
+  return k;
 };
 
 const eqFields = (
@@ -62,9 +62,15 @@ const eqFields = (
   strictZero: boolean,
   skipHeld = false,
 ): boolean => {
-  const ak = skipHeld ? ownKeys(a) : keys(a);
-  const bk = skipHeld ? ownKeys(b) : keys(b);
-  return ak.length === bk.length && ak.every((k) => has(b, k) && eqValues(a[k], b[k], strictZero));
+  let n = 0;
+  for (const k in a) {
+    if (has(a, k) && (!skipHeld || k.charCodeAt(0) !== 36)) {
+      n++;
+      if (!has(b, k) || !eqValues(a[k], b[k], strictZero)) return false;
+    }
+  }
+  for (const k in b) if (has(b, k) && (!skipHeld || k.charCodeAt(0) !== 36) && --n < 0) return false;
+  return n === 0;
 };
 
 const eqValues = (a: unknown, b: unknown, strictZero: boolean): boolean => {
@@ -84,9 +90,14 @@ const eqValues = (a: unknown, b: unknown, strictZero: boolean): boolean => {
   }
   // A flat chunk can compare with a tree through the tree's equality hook.
   if (Array.isArray(a)) {
-    return Array.isArray(b)
-      ? a.length === b.length && a.every((x, i) => eqValues(x, b[i], strictZero))
-      : runtimeSequence in b && eqValues(b, a, strictZero);
+    if (Array.isArray(b)) {
+      if (a.length !== b.length) return false;
+      for (let i = 0; i < a.length; i++) {
+        if (!eqValues(a[i], b[i], strictZero)) return false;
+      }
+      return true;
+    }
+    return runtimeSequence in b && eqValues(b, a, strictZero);
   }
   if (Array.isArray(b)) return false;
   // Class instances without a Flick equality hook compare by identity.
@@ -121,11 +132,21 @@ export const compare = <A extends number | string | bigint | boolean>(a: A, b: A
   return a < b ? LT : a > b ? GT : EQ;
 };
 
-const hashString = (s: string): number => {
-  let h = 5381;
+const hashStringFrom = (seed: number, s: string): number => {
+  let h = seed;
   for (let i = 0; i < s.length; i++) h = (Math.imul(h, 33) ^ s.charCodeAt(i)) | 0;
   return h;
 };
+
+const hashString = (s: string): number => hashStringFrom(5381, s);
+
+const STRING_HASH_SEED = /*#__PURE__*/ hashString("string:");
+
+const hashDigits = (u: number, h: number): number =>
+  (Math.imul(u >= 10 ? hashDigits((u / 10) | 0, h) : h, 33) ^ (48 + (u % 10))) | 0;
+
+const hashInt32 = (n: number): number =>
+  n === -2147483648 ? 263904749 : n < 0 ? hashDigits(-n, 177544) : hashDigits(n, 5381);
 
 /** Stable reference-identity hashes for non-plain class instances (mutable cells, foreign handles). */
 const identityHashes = /*#__PURE__*/ new WeakMap<object, number>();
@@ -147,8 +168,11 @@ const hashFields = (a: Readonly<Record<PropertyKey, unknown>>, skipHeld = false)
 
 /** A hash consistent with `equals`. */
 export const hash = (a: unknown): number => {
-  if (typeof a === "number") return hashString(Object.is(a, -0) ? "0" : String(a));
-  if (!isObject(a)) return hashString(`${typeof a}:${String(a)}`);
+  if (typeof a === "number") return (a | 0) === a ? hashInt32(a | 0) : hashString(String(a));
+  if (typeof a === "string") return hashStringFrom(STRING_HASH_SEED, a);
+  if (!isObject(a)) {
+    return hashString(`${typeof a}:${typeof a === "function" ? Function.prototype.toString.call(a) : String(a)}`);
+  }
   const custom = a[runtimeHash];
   if (typeof custom === "function") {
     const value: unknown = custom.call(a);
@@ -203,13 +227,14 @@ export const gadt = <A extends object>(value: A): A => {
 
 /** `Show` of a primitive. */
 export const show = (a: unknown): string => {
+  if (typeof a === "number") return a !== 0 ? String(a) : 1 / a < 0 ? "-0" : "0";
   if (typeof a === "string") return JSON.stringify(a);
   if (typeof a === "bigint") return `${a}n`;
   if (isObject(a)) {
     const t = a["_tag"];
     return typeof t === "string" ? constructorName(t) : Object.prototype.toString.call(a);
   }
-  return Object.is(a, -0) ? "-0" : String(a);
+  return String(a);
 };
 
 export const listEquals = <A>(eq: (a: A, b: A) => boolean, xs: ReadonlyArray<A>, ys: ReadonlyArray<A>): boolean =>
@@ -242,185 +267,3 @@ export const iterableHash = <A>(h: (a: A) => number, xs: Iterable<A>): number =>
 };
 
 export const listShow = <A>(s: (a: A) => string, xs: ReadonlyArray<A>): string => `[${xs.map((x) => s(x)).join(", ")}]`;
-
-/** Wraps a shown argument of a constructor in parentheses when it has spaces. */
-const atom = (text: string): string => (/^[[({"]/.test(text) || !text.includes(" ") ? text : `(${text})`);
-
-/** A record or a tuple, as `structural` sees it. */
-type Structure = Readonly<Record<string, unknown>> | ReadonlyArray<unknown>;
-
-/** The dictionaries of the fields of a structure, of every class at once. */
-export interface FieldDict {
-  readonly eq: (a: unknown) => (b: unknown) => boolean;
-  readonly compare: (a: unknown) => (b: unknown) => Ordering;
-  readonly hash: (a: unknown) => number;
-  readonly show: (a: unknown) => string;
-  readonly parse: (text: string) => unknown;
-  readonly $Eq: FieldDict;
-}
-
-export type Dict = Partial<Record<"eq" | "compare" | "hash" | "show" | "parse" | "$Eq", unknown>>;
-
-const isTuple = (value: Structure): value is ReadonlyArray<unknown> => Array.isArray(value);
-
-const labelsOf = (value: Structure): ReadonlyArray<string> | null =>
-  isTuple(value) ? null : keys(value).toSorted();
-
-const fieldsOf = (value: Structure): ReadonlyArray<unknown> =>
-  isTuple(value) ? value : keys(value).toSorted().map((k) => value[k]);
-
-const at = item;
-
-/**
- * The compiler-owned instance of class `name` for a record or a tuple:
- * `dicts` are those of its fields, by label order or by position.
- */
-export const structural = (name: string, dicts: ReadonlyArray<FieldDict>): Dict => {
-  const withEq = (body: Dict): Dict => ({
-    ...body,
-    get $Eq() {
-      return structural("Eq", dicts.map((d) => d.$Eq));
-    },
-  });
-  switch (name) {
-    case "Eq":
-      return {
-        eq: (a: Structure) => (b: Structure) =>
-          fieldsOf(a).every((x, i) => at(dicts, i).eq(x)(at(fieldsOf(b), i))),
-      };
-    case "Ord":
-      return withEq({
-        compare: (a: Structure) => (b: Structure) => {
-          const xs = fieldsOf(a);
-          const ys = fieldsOf(b);
-          for (let i = 0; i < xs.length; i++) {
-            const o = at(dicts, i).compare(xs[i])(ys[i]);
-            if (o._tag !== EQ._tag) return o;
-          }
-          return EQ;
-        },
-      });
-    case "Hash":
-      return withEq({
-        hash: (a: Structure) => fieldsOf(a).reduce<number>((h, x, i) => combine(h, at(dicts, i).hash(x)), 11),
-      });
-    default:
-      return {
-        show: (a: Structure) => {
-          const shown = fieldsOf(a).map((x, i) => at(dicts, i).show(x));
-          const labels = labelsOf(a);
-          return labels
-            ? `{ ${labels.map((l, i) => `${l} = ${at(shown, i)}`).join(", ")} }`
-            : `(${shown.join(", ")})`;
-        },
-      };
-  }
-};
-
-/**
- * A constructor of a derived type: its qualified id, its name and arity.
- * `rep`, when present: `"unboxed"`, the value is the one field; the JS type
- * that tells an `untagged` constructor's field apart; or `"literal"`, the
- * value is the enum's `literal` and has no fields.
- */
-type ConstructorInfo = readonly [
-  tag: string,
-  name: string,
-  arity: number,
-  rep?: string,
-  literal?: string | number,
-];
-
-const field = (value: Data, k: number): unknown => value[`_${k}`];
-
-const argsOf = (value: Data, arity: number): Array<unknown> => Array.from({ length: arity }, (_, k) => field(value, k));
-
-/** The JS type a value of an `untagged` type is told apart by. */
-const jsClass = (value: unknown): string => (Array.isArray(value) ? "array" : typeof value);
-
-const isData = (value: unknown): value is Data => typeof value === "object" && value !== null && "_tag" in value;
-
-/** Whether `value` is of constructor `c`. */
-const isOf = (c: ConstructorInfo, value: unknown): boolean => {
-  const rep = c[3];
-  if (rep === undefined) return isData(value) && value._tag === c[0];
-  if (rep === "literal") return value === c[4];
-  return rep === "unboxed" || rep === jsClass(value);
-};
-
-/** The fields of `value`, a value of constructor `c`. */
-const partsOf = (c: ConstructorInfo, value: unknown): Array<unknown> => {
-  if (c[3] === "literal") return [];
-  if (c[3] !== undefined) return [value];
-  return isData(value) ? argsOf(value, c[2]) : [];
-};
-
-/**
- * A derived instance of class `name`. `fields` gives the dictionaries of the
- * fields of all constructors in order, lazily (a recursive type needs its own
- * instance); `constructors` lists `[tag, name, arity]`, or is `null` for a
- * type without variants whose one field is its representation. `Cli.Value`,
- * which parses with an effect, is derived by the Effect runtime.
- */
-export const derive = (
-  name: string,
-  fields: () => ReadonlyArray<FieldDict>,
-  constructors: ReadonlyArray<ConstructorInfo> | null,
-  supers: object | null,
-): Dict => {
-  let cache: ReadonlyArray<FieldDict> | undefined;
-  const dicts = (): ReadonlyArray<FieldDict> => (cache ??= fields());
-  const dict = (k: number): FieldDict => at(dicts(), k);
-  const variant = (all: ReadonlyArray<ConstructorInfo>, value: unknown) => {
-    const i = all.findIndex((c) => isOf(c, value));
-    const offset = all.slice(0, i).reduce((n, c) => n + c[2], 0);
-    return { i, offset, arity: at(all, i)[2] };
-  };
-  const args = (value: unknown): Array<unknown> => {
-    const all = constructors ?? [];
-    return partsOf(at(all, variant(all, value).i), value);
-  };
-  const self: Dict = {};
-  // the instance's superclass dictionaries are its prototype, as generated code reads them
-  Object.setPrototypeOf(self, supers);
-  switch (name) {
-    case "Eq":
-      self.eq = (a: unknown) => (b: unknown) => {
-        if (constructors === null) return dict(0).eq(a)(b);
-        const { i, offset } = variant(constructors, a);
-        if (i !== variant(constructors, b).i) return false;
-        const right = args(b);
-        return args(a).every((x, k) => dict(offset + k).eq(x)(right[k]));
-      };
-      break;
-    case "Ord":
-      self.compare = (a: unknown) => (b: unknown) => {
-        if (constructors === null) return dict(0).compare(a)(b);
-        const va = variant(constructors, a);
-        const vb = variant(constructors, b);
-        if (va.i !== vb.i) return va.i < vb.i ? LT : GT;
-        const [left, right] = [args(a), args(b)];
-        for (let k = 0; k < va.arity; k++) {
-          const o = dict(va.offset + k).compare(left[k])(right[k]);
-          if (o._tag !== EQ._tag) return o;
-        }
-        return EQ;
-      };
-      break;
-    case "Hash":
-      self.hash = (a: unknown) => {
-        if (constructors === null) return dict(0).hash(a);
-        const { i, offset } = variant(constructors, a);
-        return args(a).reduce<number>((h, x, k) => combine(h, dict(offset + k).hash(x)), i);
-      };
-      break;
-    default:
-      self.show = (a: unknown) => {
-        if (constructors === null) return dict(0).show(a);
-        const { i, offset } = variant(constructors, a);
-        const shown = args(a).map((x, k) => atom(dict(offset + k).show(x)));
-        return [at(constructors, i)[1], ...shown].join(" ");
-      };
-  }
-  return self;
-};

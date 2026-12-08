@@ -80,9 +80,14 @@ const coverage: ReadonlyArray<readonly [string, string, Module]> = [
   ["Float.fl", "Number", CoreNumber],
 ];
 
-test("core exports exactly the names the .fl files bind", () => {
+const legacyAliases = (names: ReadonlyArray<string>): Array<string> =>
+  names.flatMap((n) => (n.startsWith("flick") && n.length > 5 && n !== "flickSign" ? [n.charAt(5).toLowerCase() + n.slice(6)] : []));
+
+test("core exports exactly the names the .fl files bind (plus retained curried aliases)", () => {
   for (const [file, module, core] of coverage) {
-    assert.deepStrictEqual(Object.keys(core).toSorted(), bound(file, module), file);
+    const names = bound(file, module);
+    const expected = [...new Set([...names, ...legacyAliases(names)])].toSorted();
+    assert.deepStrictEqual(Object.keys(core).toSorted(), expected, file);
   }
 });
 
@@ -94,9 +99,13 @@ const toResult = (n: number) => (n > 0 ? ok(n * 2) : err(`neg ${n}`));
 /** A call per value: the stage `first`, then the value. */
 const over = (values: ReadonlyArray<unknown>, first: ReadonlyArray<unknown>) => values.map((v) => [first, [v]]);
 
+/** A call per value: all arguments in one uncurried call. */
+const overFlat = (values: ReadonlyArray<unknown>, first: ReadonlyArray<unknown>) => values.map((v) => [[...first, v]]);
+
 // the rest of Option is written in Flick: tests/run/stdlib/effect/option_pairs.fl
 test("Option agrees with Effect", () => {
   agree(CoreOption, EffOption, {
+    flickProductMany: [...overFlat(opts, [[]]), ...overFlat(opts, [[some(2), some(3)]]), ...overFlat(opts, [[some(2), none]])],
     productMany: [...over(opts, [[]]), ...over(opts, [[some(2), some(3)]]), ...over(opts, [[some(2), none]])],
   });
 });
@@ -104,16 +113,22 @@ test("Option agrees with Effect", () => {
 test("Result agrees with Effect", () => {
   agree(CoreResult, EffResult, {
     all: [[[]], [[ok(1), ok(2)]], [[ok(1), err("a"), err("b")]]].map((xs) => [xs]),
+    flickFilterOrFail: [...overFlat(results, [isPos, (n: number) => `bad ${n}`]), [[isPos, String, ok(-2)]]],
     filterOrFail: [...over(results, [isPos, (n: number) => `bad ${n}`]), [[isPos, String], [ok(-2)]]],
     flip: results.map((r) => [[r]]),
     getFailure: results.map((r) => [[r]]),
+    flickLiftPredicate: [-1, 0, 3, NaN].map((n) => [[isPos, (x: number) => `bad ${x}`, n]]),
     liftPredicate: [-1, 0, 3, NaN].map((n) => [[isPos, (x: number) => `bad ${x}`], [n]]),
+    flickMapBoth: overFlat(results, [{ onFailure: (e: unknown) => [e], onSuccess: (a: unknown) => ({ a }) }]),
     mapBoth: over(results, [{ onFailure: (e: unknown) => [e], onSuccess: (a: unknown) => ({ a }) }]),
+    flickMatch: overFlat(results, [{ onFailure: (e: unknown) => ["f", e], onSuccess: (a: unknown) => ["s", a] }]),
     match: over(results, [{ onFailure: (e: unknown) => ["f", e], onSuccess: (a: unknown) => ["s", a] }]),
     merge: results.map((r) => [[r]]),
+    flickOrElse: [...overFlat(results, [(e: unknown) => ok(["r", e])]), ...overFlat(results, [(e: unknown) => err(["e", e])])],
     orElse: [...over(results, [(e: unknown) => ok(["r", e])]), ...over(results, [(e: unknown) => err(["e", e])])],
     succeedSome: [[[1]], [[none]]],
     transposeOption: [none, some(ok(1)), some(err("e")), some(ok(none))].map((o) => [[o]]),
+    flickTransposeMapOption: overFlat(opts, [toResult]),
     transposeMapOption: over(opts, [toResult]),
   });
   for (const name of ["failVoid", "void", "succeedNone"]) {
@@ -124,8 +139,16 @@ test("Result agrees with Effect", () => {
 test("Bool agrees with Effect", () => {
   const bools = [false, true];
   const pairs = bools.flatMap((that) => bools.map((self) => [[that], [self]]));
+  const flatPairs = bools.flatMap((that) => bools.map((self) => [[that, self]]));
   agree(CoreBoolean, EffBoolean, {
     not: bools.map((b) => [[b]]),
+    flickAnd: flatPairs,
+    flickNand: flatPairs,
+    flickOr: flatPairs,
+    flickNor: flatPairs,
+    flickXor: flatPairs,
+    flickEqv: flatPairs,
+    flickImplies: flatPairs,
     and: pairs,
     nand: pairs,
     or: pairs,
@@ -135,6 +158,7 @@ test("Bool agrees with Effect", () => {
     implies: pairs,
     every: [[[]], [[true]], [[true, false]], [[false, false]]].map((xs) => [xs]),
     some: [[[]], [[false]], [[true, false]], [[false, false]]].map((xs) => [xs]),
+    flickMatch: bools.map((b) => [[{ onFalse: () => "f", onTrue: () => "t" }, b]]),
     match: bools.map((b) => [[{ onFalse: () => "f", onTrue: () => "t" }], [b]]),
   });
   const reducers = [
@@ -151,6 +175,7 @@ test("Bool agrees with Effect", () => {
 test("Number agrees with Effect", () => {
   const nums = [0, -0, 1, -1, 2.5, -2.5, 0.1, 0.3, 1e21, 1e-7, 3, -7, Infinity, -Infinity, NaN, Number.MIN_VALUE];
   const pairs = nums.flatMap((that) => nums.map((self) => [[that], [self]]));
+  const flatPairs = nums.flatMap((that) => nums.map((self) => [[that, self]]));
   const ones = nums.map((n) => [[n]]);
   const bounds = [
     { minimum: 0, maximum: 1 },
@@ -160,10 +185,18 @@ test("Number agrees with Effect", () => {
     { minimum: 3, maximum: 1 },
   ];
   const ranged = bounds.flatMap((b) => nums.map((n) => [[b], [n]]));
+  const flatRanged = bounds.flatMap((b) => nums.map((n) => [[b, n]]));
   agree(CoreNumber, EffNumber, {
+    flickMin: flatPairs,
+    flickMax: flatPairs,
     min: pairs,
     max: pairs,
     parse: ["", "  ", "1", " 2 ", "1e3", "0x10", "-0", "NaN", "Infinity", "-Infinity", "abc", "1_0", "nan"].map((s) => [[s]]),
+    flickSum: flatPairs,
+    flickSubtract: flatPairs,
+    flickMultiply: flatPairs,
+    flickDivide: flatPairs,
+    flickRemainder: [...flatPairs, [[0.1, 0.3]], [[0.1, -0.3]], [[0.2, 1.1]], [[3, -0.5]], [[1e-7, 1e-300]]],
     sum: pairs,
     subtract: pairs,
     multiply: pairs,
@@ -173,6 +206,12 @@ test("Number agrees with Effect", () => {
     decrement: ones,
     sumAll: [[], [1, 2, 3], [0.1, 0.2], [NaN, 1], [-0]].map((xs) => [[xs]]),
     multiplyAll: [[], [2, 3], [Infinity, 0], [NaN, 0], [-0], [-1, -0]].map((xs) => [[xs]]),
+    flickIsLessThan: flatPairs,
+    flickIsLessThanOrEqualTo: flatPairs,
+    flickIsGreaterThan: flatPairs,
+    flickIsGreaterThanOrEqualTo: flatPairs,
+    flickBetween: flatRanged,
+    flickClamp: flatRanged,
     isLessThan: pairs,
     isLessThanOrEqualTo: pairs,
     isGreaterThan: pairs,
@@ -180,6 +219,7 @@ test("Number agrees with Effect", () => {
     between: ranged,
     clamp: ranged,
     nextPow2: [...ones, [[5]], [[1024]], [[1025]]],
+    flickRound: [...flatPairs, [[2, 1.23456]], [[0, 2.5]], [[1, -2.45]], [[-1, 1234]]],
     round: [...pairs, [[2], [1.23456]], [[0], [2.5]], [[1], [-2.45]], [[-1], [1234]]],
   });
   for (const n of nums) assert.equal(CoreNumber.flickSign(n), toOrdering(Num.sign(n)), String(n));

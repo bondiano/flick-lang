@@ -13,8 +13,8 @@ import { operation, service } from "../src/rt/handle.ts";
 import { flickRoute, flickRouter, prefixRoute } from "../src/rt/effect/http/HttpRouter.ts";
 import { flickText as requestText, flickWithMaxBodySize, flickSearchParamsFromUrl } from "../src/rt/effect/http/HttpServerRequest.ts";
 import { flickEmpty, flickText, removeHeader, setHeader, setStatus } from "../src/rt/effect/http/HttpServerResponse.ts";
-import { type ServerRequest, ServerResponse, httpServerError } from "../src/rt/http/model.ts";
-import { type App, ownedServer } from "../src/rt/http/node.ts";
+import { type ServerRequest, ServerResponse, httpServerError, withUrl } from "../src/rt/http/model.ts";
+import { type App, fromNode, ownedServer } from "../src/rt/http/node.ts";
 import { addFinalizer, withOwner } from "../src/rt/owner.ts";
 import { flickNode } from "../src/rt/effect/http/HttpPlatform.ts";
 import { layerRun } from "../src/rt/layer.ts";
@@ -365,4 +365,76 @@ test("an unsupported method with an oversized body cannot terminate the server",
   assert.deepEqual(answers.map((answer) => answer.split(" | ")[0]), [
     "HTTP/1.1 500 Internal Server Error", "HTTP/1.1 200 OK",
   ]);
+});
+
+test("lazy request headers preserve repeated values, __proto__, and an absolute target host", async () => {
+  let seenUrl = "";
+  let seenOriginalUrl = "";
+  let seenEntries: Array<[string, string]> = [];
+  let seenProtoNull = false;
+  let seenFrozen = false;
+  let seenSameRef = false;
+  let seenWithUrlEntries: Array<[string, string]> = [];
+  const app: App = (req) => {
+    const sub = withUrl(req, "/sub");
+    const first = req.headers;
+    const second = req.headers;
+    seenUrl = req.url;
+    seenOriginalUrl = req.originalUrl;
+    seenEntries = Object.entries(first);
+    seenProtoNull = Object.getPrototypeOf(first) === null;
+    seenFrozen = Object.isFrozen(first);
+    seenSameRef = first === second;
+    seenWithUrlEntries = Object.entries(sub.headers);
+    return text("ok");
+  };
+  const answers = await serving(app, (url) =>
+    exchange(url, [[0,
+      "GET http://override.example:8080/items?a=1 HTTP/1.1\r\n" +
+      "Host: original.example\r\n" +
+      "X-Multi: one\r\n" +
+      "X-Multi: two\r\n" +
+      "Set-Cookie: a=1\r\n" +
+      "Set-Cookie: b=2\r\n" +
+      "Cookie: c=1\r\n" +
+      "Cookie: d=2\r\n" +
+      "__proto__: sneak\r\n" +
+      "Connection: close\r\n\r\n",
+    ]]),
+  );
+  assert.match(answers[0] ?? "", /^HTTP\/1\.1 200 OK/);
+  assert.equal(seenUrl, "/items?a=1");
+  assert.equal(seenOriginalUrl, "http://override.example:8080/items?a=1");
+  assert.equal(seenProtoNull, true);
+  assert.equal(seenFrozen, true);
+  assert.equal(seenSameRef, true);
+  assert.deepEqual(seenEntries, [
+    ["host", "override.example:8080"],
+    ["x-multi", "one, two"],
+    ["set-cookie", "a=1, b=2"],
+    ["cookie", "c=1; d=2"],
+    ["connection", "close"],
+  ]);
+  assert.deepEqual(seenWithUrlEntries, seenEntries);
+
+  // When IncomingMessage.headers already carries an own `__proto__` header,
+  // lazy materialization keeps it as an own lowercase header on a null-prototype object.
+  const rawHeaders: Record<string, string | Array<string>> = {};
+  Object.setPrototypeOf(rawHeaders, null);
+  rawHeaders["__proto__"] = "kept";
+  rawHeaders["X-Mixed"] = ["a", "b"];
+  rawHeaders["Host"] = "original.example";
+  const fakeReq = {
+    method: "GET",
+    url: "http://target.example/p",
+    headers: rawHeaders,
+    socket: { remoteAddress: "127.0.0.1" },
+  };
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- minimal IncomingMessage shape for unit check
+  const built = fromNode(fakeReq as Parameters<typeof fromNode>[0], {} as Parameters<typeof fromNode>[1]);
+  assert.equal(Object.getPrototypeOf(built.headers), null);
+  assert.equal(Object.hasOwn(built.headers, "__proto__"), true);
+  assert.equal(built.headers["__proto__"], "kept");
+  assert.equal(built.headers["x-mixed"], "a, b");
+  assert.equal(built.headers["host"], "target.example");
 });

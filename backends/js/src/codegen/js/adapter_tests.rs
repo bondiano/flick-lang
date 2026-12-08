@@ -6,7 +6,7 @@ use flick_ir::{
     ItemKind, Lit, Module, Param, Pat, Span, Stage,
 };
 
-use crate::codegen::{Labels, Options, collect_adapter_stubs, js};
+use crate::codegen::{Labels, Options, Worker, collect_adapter_stubs, js};
 
 fn span() -> Span {
     Span::new(FileId::new(0), 0, 0)
@@ -27,8 +27,8 @@ fn foreign_node_of() -> Item {
             name: "node_of".to_owned(),
             source_name: None,
             binding: Binding::Module {
-                from: "flick:FileSystem".to_owned(),
-                name: "flickNode".to_owned(),
+                from: "flick:PubSub".to_owned(),
+                name: "flickUnbounded".to_owned(),
             },
             mode: ForeignMode::Pure,
             arity: 1,
@@ -153,7 +153,7 @@ fn migrate_module() -> Module {
 fn options_for<'a>(
     builtins: &'a [&'a str],
     packages: &'a BTreeMap<String, String>,
-    workers: &'a HashMap<(String, String), usize>,
+    workers: &'a HashMap<(String, String), Worker>,
     direct: &'a HashSet<(String, String, String)>,
     lang: &'a Known<'a>,
     effect_bridge: EffectBridge,
@@ -173,6 +173,8 @@ fn options_for<'a>(
         effect_bridge,
         lang,
         adapter_stubs,
+        types: None,
+        sync_foreigns: None,
     }
 }
 
