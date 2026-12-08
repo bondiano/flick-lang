@@ -517,7 +517,7 @@ let main () = Platform.stdout_line (Lib.Greet.hi \"there\")
 fn built_with_foreign(name: &str, source: &str, store: &Path, emit: &str) -> PathBuf {
     let manifest = format!(
         "schema-version = 1\n\n[tools]\n\"flick/go\" = [\"go\"]\n\n[project]\nkind = \"app\"\nentry = \"App.Main\"\n\n{}lib = {source}\n\n[build]\ntarget = \"{emit}\"\n",
-        crate::common::local_std()
+        common::local_std()
     );
     let app = project(
         name,

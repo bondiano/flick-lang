@@ -92,7 +92,7 @@ suite "long" {
 pub fn library(name: &str, effect: &str, test: &str) -> PathBuf {
     let manifest = format!(
         "schema-version = 1\n\n[tools]\n\"flick/go\" = [\"go\"]\n\n[project]\nkind = \"lib\"\n\n[target.js]\nruntime = \"{effect}\"\n{}",
-        crate::common::PACKAGES
+        common::PACKAGES
     );
     project(
         name,

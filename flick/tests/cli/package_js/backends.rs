@@ -113,7 +113,7 @@ fn go_project_with_flick_libraries_builds_and_tests_without_node_or_pnpm() {
     let app = dir.join("app");
     // an offline install fetches nothing: `std` by path, no release of a package
     let manifest = fs::read_to_string(app.join("flick.toml")).expect("manifest");
-    let manifest = manifest.replace(crate::official_packages!(), &crate::common::local_std());
+    let manifest = manifest.replace(crate::official_packages!(), &common::local_std());
     fs::write(app.join("flick.toml"), manifest).expect("write");
     fs::write(
         dir.join("lib/flick.toml"),

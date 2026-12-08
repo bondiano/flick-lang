@@ -14,6 +14,7 @@ use super::{Mode, ModuleCache, analyze, analyze_with, run};
 use crate::build::target_preflight;
 #[cfg(feature = "ide")]
 use crate::iface::{Interface, Namespace};
+#[cfg(feature = "ide")]
 use crate::implicit_packages::IMPLICIT_PACKAGES;
 #[cfg(all(feature = "ide", not(target_arch = "wasm32")))]
 use crate::project::config::BackendEnvironment;
