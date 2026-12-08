@@ -1,6 +1,6 @@
 //! Validate operations against the checked layout and region evidence at the IR boundary.
 
-use std::collections::HashSet;
+use std::collections::BTreeSet;
 
 use super::Validator;
 use crate::storage::StorageLayout;
@@ -170,7 +170,7 @@ impl Validator<'_> {
         }
         self.storage_owner(owner, &layout.owner);
         if labels.len() != layout.fields.len()
-            || labels.iter().collect::<HashSet<_>>().len() != labels.len()
+            || labels.iter().collect::<BTreeSet<_>>().len() != labels.len()
         {
             self.storage_problem("allocation requires one initializer per declared slot");
         }

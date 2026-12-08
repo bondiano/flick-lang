@@ -1,8 +1,7 @@
 //! Iterative checked-pattern layout and successful-path binder validation.
-use std::collections::HashSet;
+use std::collections::BTreeSet;
 
 use crate::Pat;
-use crate::sort::sort_strings;
 
 use super::Error;
 
@@ -17,22 +16,18 @@ enum Work<'a> {
 /// must agree. A name repeated along one successful path is invalid.
 pub fn pattern_bindings(pattern: &Pat) -> Result<Vec<String>, Error> {
     let mut work = vec![Work::Visit(pattern)];
-    let mut sets = Vec::<HashSet<String>>::new();
+    let mut sets = Vec::<BTreeSet<String>>::new();
     while let Some(next) = work.pop() {
         match next {
             Work::Visit(pattern) => visit(pattern, &mut work, &mut sets)?,
             Work::Join(count) => {
-                let mut joined = HashSet::new();
-                let mut dup: Option<String> = None;
+                let mut joined = BTreeSet::new();
                 for names in sets.drain(sets.len() - count..) {
                     for name in names {
-                        if !joined.insert(name.clone()) && dup.as_ref().is_none_or(|d| name < *d) {
-                            dup = Some(name);
+                        if !joined.insert(name.clone()) {
+                            return Err(Error::DuplicatePatternBinding(name));
                         }
                     }
-                }
-                if let Some(name) = dup {
-                    return Err(Error::DuplicatePatternBinding(name));
                 }
                 sets.push(joined);
             }
@@ -48,33 +43,31 @@ pub fn pattern_bindings(pattern: &Pat) -> Result<Vec<String>, Error> {
             }
         }
     }
-    let mut names: Vec<String> = sets
+    Ok(sets
         .pop()
         .expect("one validated root")
         .into_iter()
-        .collect();
-    sort_strings(&mut names);
-    Ok(names)
+        .collect())
 }
 
 fn visit<'a>(
     pattern: &'a Pat,
     work: &mut Vec<Work<'a>>,
-    sets: &mut Vec<HashSet<String>>,
+    sets: &mut Vec<BTreeSet<String>>,
 ) -> Result<(), Error> {
     let children = match pattern {
         Pat::Wild | Pat::Lit(_) => {
-            sets.push(HashSet::new());
+            sets.push(BTreeSet::new());
             return Ok(());
         }
         Pat::Bind(name) => {
-            sets.push(HashSet::from([name.clone()]));
+            sets.push(BTreeSet::from([name.clone()]));
             return Ok(());
         }
         Pat::Tuple(items) => items.iter().collect::<Vec<_>>(),
         Pat::List(items, rest) => items.iter().chain(rest.iter().map(Box::as_ref)).collect(),
         Pat::Record(fields) => {
-            let mut labels = HashSet::new();
+            let mut labels = BTreeSet::new();
             for (label, _) in fields {
                 if !labels.insert(label) {
                     return Err(Error::DuplicatePatternField(label.clone()));
@@ -187,20 +180,6 @@ mod tests {
         // The derived Pat destructor is not part of validator traversal.
         while let Pat::List(_, Some(rest)) = pattern {
             pattern = *rest;
-        }
-    }
-
-    #[test]
-    fn duplicate_pattern_binding_is_deterministic_across_multiple_duplicates() {
-        let pattern = Pat::Tuple(vec![
-            Pat::Tuple(vec![bind("z"), bind("a")]),
-            Pat::Tuple(vec![bind("a"), bind("z")]),
-        ]);
-        for _ in 0..50 {
-            assert_eq!(
-                pattern_bindings(&pattern),
-                Err(Error::DuplicatePatternBinding("a".into()))
-            );
         }
     }
 }

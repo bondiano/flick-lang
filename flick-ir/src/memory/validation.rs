@@ -2,12 +2,12 @@
 /// pass. It does not establish dynamic types, heap acyclicity, or that
 /// source lowering preserves the source program's behavior.
 pub fn validate(function: &Function) -> Result<(), Error> {
-    let mut tokens = HashMap::new();
-    let mut defined = HashSet::new();
+    let mut tokens = BTreeMap::new();
+    let mut defined = BTreeSet::new();
     for &param in &function.params {
         bind(param, &mut tokens, &mut defined)?;
     }
-    check(&function.body, tokens, defined, HashMap::new())
+    check(&function.body, tokens, defined, BTreeMap::new())
 }
 
 /// Checks every code body and symbol/arity edge, including unselected
@@ -24,8 +24,8 @@ pub fn validate_program_with_externals(
     program: &Program,
     external_globals: &BTreeSet<Name>,
 ) -> Result<(), Error> {
-    let mut own_globals = HashSet::new();
-    let mut globals: HashSet<&Name> = external_globals.iter().collect();
+    let mut own_globals = BTreeSet::new();
+    let mut globals: BTreeSet<&Name> = external_globals.iter().collect();
     for global in &program.globals {
         if !own_globals.insert(&global.name) {
             return Err(Error::DuplicateGlobal(global.name.clone()));
@@ -60,7 +60,7 @@ fn code_arity(program: &Program, code: CodeId, actual: usize) -> Result<(), Erro
     }
 }
 
-fn symbols(block: &Block, program: &Program, globals: &HashSet<&Name>) -> Result<(), Error> {
+fn symbols(block: &Block, program: &Program, globals: &BTreeSet<&Name>) -> Result<(), Error> {
     for instruction in &block.instructions {
         if let Instruction::Let { value, .. } = instruction {
             match value {
@@ -106,8 +106,8 @@ fn symbols(block: &Block, program: &Program, globals: &HashSet<&Name>) -> Result
 
 fn bind(
     local: Local,
-    tokens: &mut HashMap<Local, usize>,
-    defined: &mut HashSet<Local>,
+    tokens: &mut BTreeMap<Local, usize>,
+    defined: &mut BTreeSet<Local>,
 ) -> Result<(), Error> {
     if !defined.insert(local) {
         return Err(Error::DuplicateBinding(local));
@@ -116,7 +116,7 @@ fn bind(
     Ok(())
 }
 
-fn take(local: Local, tokens: &mut HashMap<Local, usize>) -> Result<(), Error> {
+fn take(local: Local, tokens: &mut BTreeMap<Local, usize>) -> Result<(), Error> {
     let count = tokens.get_mut(&local).ok_or(Error::NoToken(local))?;
     *count -= 1;
     if *count == 0 {
@@ -127,9 +127,9 @@ fn take(local: Local, tokens: &mut HashMap<Local, usize>) -> Result<(), Error> {
 
 fn check(
     block: &Block,
-    mut tokens: HashMap<Local, usize>,
-    mut defined: HashSet<Local>,
-    mut reps: HashMap<Local, ValueRep>,
+    mut tokens: BTreeMap<Local, usize>,
+    mut defined: BTreeSet<Local>,
+    mut reps: BTreeMap<Local, ValueRep>,
 ) -> Result<(), Error> {
     for instruction in &block.instructions {
         match instruction {
@@ -207,9 +207,7 @@ fn check(
             if tokens.is_empty() {
                 Ok(())
             } else {
-                let mut leftover: Vec<(Local, usize)> = tokens.into_iter().collect();
-                sort_unstable_dyn(&mut leftover, &mut |(a, _), (b, _)| a.cmp(b));
-                Err(Error::Leftover(leftover))
+                Err(Error::Leftover(tokens.into_iter().collect()))
             }
         }
         Exit::Branch {

@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use super::{Limits, Policy, id, path, runtime_dependency, string};
 use crate::{
@@ -77,9 +77,9 @@ pub(super) fn validate(
     }
     let mut ids = BTreeSet::new();
     let mut paths = BTreeSet::new();
-    let mut artifacts = HashMap::new();
-    let mut steps = HashMap::new();
-    let mut sources = HashSet::new();
+    let mut artifacts = BTreeMap::new();
+    let mut steps = BTreeMap::new();
+    let mut sources = BTreeSet::new();
     for input in &request.inputs {
         id(&input.id, &mut ids, limits)?;
         sources.insert(input.id.as_str());
@@ -109,7 +109,7 @@ pub(super) fn validate(
             path::check_unowned(&output.path, &unowned, limits)?;
             artifacts.insert(output.id.as_str(), (Some(i), output.kind));
         }
-        let mut env_names = HashSet::new();
+        let mut env_names = BTreeSet::new();
         for env in &step.environment {
             if !policy.environment.contains(&env.key) || !env_names.insert(&env.key) {
                 return Err(format!(
@@ -136,10 +136,10 @@ fn validate_launches(
     request: &BuildRequest,
     result: &BuildResult,
     policy: &Policy,
-    artifacts: &HashMap<&str, (Option<usize>, ArtifactKind)>,
+    artifacts: &BTreeMap<&str, (Option<usize>, ArtifactKind)>,
 ) -> Result<(), String> {
     let limits = policy.limits;
-    let mut launches = HashSet::new();
+    let mut launches = BTreeSet::new();
     for launch in &result.launches {
         string(&launch.name, limits)?;
         let kind = match launch.kind {
@@ -170,7 +170,7 @@ fn validate_launches(
         for argument in &launch.arguments {
             string(argument, limits)?;
         }
-        let mut launch_env = HashSet::new();
+        let mut launch_env = BTreeSet::new();
         for env in &launch.environment {
             if env.key.is_empty() || !launch_env.insert(&env.key) {
                 return Err(format!(
@@ -191,7 +191,7 @@ fn runtime_dependencies(
     result: &BuildResult,
     limits: Limits,
 ) -> Result<(), String> {
-    let mut pins = HashMap::new();
+    let mut pins = BTreeMap::new();
     for dependency in &request.runtime_dependencies {
         runtime_dependency(dependency, limits)?;
         if pins
@@ -201,7 +201,7 @@ fn runtime_dependencies(
             return Err("duplicate backend runtime dependency".into());
         }
     }
-    let mut dependencies = HashSet::new();
+    let mut dependencies = BTreeSet::new();
     for dependency in &result.runtime_dependencies {
         runtime_dependency(dependency, limits)?;
         if pins.get(dependency.package.as_str()).copied() != Some(dependency)
@@ -213,18 +213,18 @@ fn runtime_dependencies(
     Ok(())
 }
 
-type ArtifactIndex<'a> = HashMap<&'a str, (Option<usize>, ArtifactKind)>;
+type ArtifactIndex<'a> = BTreeMap<&'a str, (Option<usize>, ArtifactKind)>;
 
 fn schedule(
     result: &BuildResult,
     artifacts: &ArtifactIndex,
-    steps: &HashMap<&str, usize>,
-    sources: &HashSet<&str>,
+    steps: &BTreeMap<&str, usize>,
+    sources: &BTreeSet<&str>,
 ) -> Result<Vec<usize>, String> {
     let mut degrees = vec![0; result.steps.len()];
     let mut children = vec![Vec::new(); result.steps.len()];
     for (i, step) in result.steps.iter().enumerate() {
-        let mut deps = HashSet::new();
+        let mut deps = BTreeSet::new();
         for dep in &step.dependencies {
             let &j = steps
                 .get(dep.as_str())
@@ -235,7 +235,7 @@ fn schedule(
             degrees[i] += 1;
             children[j].push(i);
         }
-        let mut read = HashSet::new();
+        let mut read = BTreeSet::new();
         for input in &step.inputs {
             let (namespace, input) = match input {
                 InputRef::Source(s) => (0, s),

@@ -1,5 +1,5 @@
 //! Explicit owned operation functions, independent of source handler syntax.
-use std::collections::HashSet;
+use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 
@@ -27,12 +27,12 @@ pub struct HandlerOperation {
 }
 
 pub(super) fn validate(effects: &[HandlerEffect]) -> Result<(), Error> {
-    let mut names = HashSet::new();
+    let mut names = BTreeSet::new();
     for effect in effects {
         if !names.insert(&effect.effect) {
             return Err(Error::DuplicateHandledEffect(effect.effect.clone()));
         }
-        let mut operations = HashSet::new();
+        let mut operations = BTreeSet::new();
         for op in &effect.operations {
             if !operations.insert(&op.name) {
                 return Err(Error::DuplicateHandledOperation {

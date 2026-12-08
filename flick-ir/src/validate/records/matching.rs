@@ -1,6 +1,6 @@
 //! Directional scheme matching with rigid, scoped higher-rank field binders.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::{collect_names, fresh_name};
 use crate::validate::agree::{record_field_pair, types_agree, unfold_opaque_alias};
@@ -12,15 +12,15 @@ pub(super) fn matches(
     source: &TypeRef,
     parameters: &[String],
     target: &TypeRef,
-    names: &mut HashSet<String>,
+    names: &mut BTreeSet<String>,
     in_data: bool,
 ) -> bool {
     Matcher {
         types,
         parameters: parameters.to_vec(),
-        allowed_rigids: HashMap::new(),
-        substitutions: HashMap::new(),
-        rigid: HashSet::new(),
+        allowed_rigids: BTreeMap::new(),
+        substitutions: BTreeMap::new(),
+        rigid: BTreeSet::new(),
         names,
     }
     .compare(source, target, 0, in_data)
@@ -29,10 +29,10 @@ pub(super) fn matches(
 struct Matcher<'a, 'p> {
     types: &'a TypeIndex<'p>,
     parameters: Vec<String>,
-    allowed_rigids: HashMap<String, HashSet<String>>,
-    substitutions: HashMap<String, TypeRef>,
-    rigid: HashSet<String>,
-    names: &'a mut HashSet<String>,
+    allowed_rigids: BTreeMap<String, BTreeSet<String>>,
+    substitutions: BTreeMap<String, TypeRef>,
+    rigid: BTreeSet<String>,
+    names: &'a mut BTreeSet<String>,
 }
 
 impl Matcher<'_, '_> {
@@ -43,7 +43,7 @@ impl Matcher<'_, '_> {
         if let IrType::Var(name) = &**source
             && self.parameters.contains(name)
         {
-            let mut used = HashSet::new();
+            let mut used = BTreeSet::new();
             collect_names(target, &mut used);
             if used.iter().any(|rigid| {
                 self.rigid.contains(rigid)

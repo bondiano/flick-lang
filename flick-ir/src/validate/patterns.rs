@@ -1,6 +1,6 @@
 //! Pattern, binder, and constructor pattern consistency checks.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::agree::unfold_opaque_alias;
 use super::{Validator, bind};
@@ -16,8 +16,8 @@ impl Validator<'_> {
         let module = self.module;
         let mut bound = Vec::new();
         bind(pat, &mut bound);
-        let bound_set: HashSet<&str> = bound.iter().map(String::as_str).collect();
-        let mut seen = HashSet::new();
+        let bound_set: BTreeSet<&str> = bound.iter().map(String::as_str).collect();
+        let mut seen = BTreeSet::new();
         for (name, ty) in binder_types {
             self.check_type_wf(ty, None);
             if !seen.insert(name.as_str()) {
@@ -31,7 +31,7 @@ impl Validator<'_> {
                 ));
             }
         }
-        let bmap: HashMap<&str, &TypeRef> =
+        let bmap: BTreeMap<&str, &TypeRef> =
             binder_types.iter().map(|(n, t)| (n.as_str(), t)).collect();
         self.check_pat_structure(pat, scrutinee, &bmap);
     }
@@ -40,7 +40,7 @@ impl Validator<'_> {
         &mut self,
         pat: &Pat,
         expected: Option<&TypeRef>,
-        bmap: &HashMap<&str, &TypeRef>,
+        bmap: &BTreeMap<&str, &TypeRef>,
     ) {
         match pat {
             Pat::Wild => {}

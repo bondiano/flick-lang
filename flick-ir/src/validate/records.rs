@@ -1,6 +1,6 @@
 //! Typed structural record overlays at the serialized IR boundary.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::Validator;
 use super::agree::unfold_opaque_alias;
@@ -22,7 +22,7 @@ impl Validator<'_> {
         &mut self,
         expr: &Expr,
         place: &str,
-        names: &mut HashSet<String>,
+        names: &mut BTreeSet<String>,
     ) -> Option<Fields> {
         let Some(mut ty) = self.effective_expr_type(expr) else {
             return match &expr.kind {
@@ -83,7 +83,7 @@ impl Validator<'_> {
     }
 
     pub(super) fn check_record_overlay(&mut self, expr: &Expr, left: &Expr, right: &Expr) {
-        let mut names = HashSet::new();
+        let mut names = BTreeSet::new();
         for value in [expr, left, right] {
             if let Some(ty) = self.effective_expr_type(value) {
                 collect_resolved_names(self.types, &ty, &mut names, 0);
@@ -213,12 +213,12 @@ fn project(fields: Vec<(String, TypeRef)>) -> TypeRef {
     TypeRef::new(IrType::Record { fields, tail: None })
 }
 
-fn collect_names(ty: &IrType, names: &mut HashSet<String>) {
-    collect_resolved_names_inner(None, ty, names, &mut HashSet::new(), 0);
+fn collect_names(ty: &IrType, names: &mut BTreeSet<String>) {
+    collect_resolved_names_inner(None, ty, names, &mut BTreeSet::new(), 0);
 }
 
 impl Fields {
-    fn freshen(&mut self, names: &mut HashSet<String>) {
+    fn freshen(&mut self, names: &mut BTreeSet<String>) {
         let mut interner = TypeInterner::new();
         // Inner binders shadow outer binders; rename them first.
         for vars in self.quantifiers.iter_mut().rev() {
@@ -239,7 +239,7 @@ impl Fields {
     }
 }
 
-fn fresh_name(names: &mut HashSet<String>) -> String {
+fn fresh_name(names: &mut BTreeSet<String>) -> String {
     let mut index = names.len();
     loop {
         let name = format!("$overlay{index}");
@@ -253,17 +253,17 @@ fn fresh_name(names: &mut HashSet<String>) -> String {
 fn collect_resolved_names(
     types: &super::decls::TypeIndex<'_>,
     ty: &IrType,
-    names: &mut HashSet<String>,
+    names: &mut BTreeSet<String>,
     depth: usize,
 ) {
-    collect_resolved_names_inner(Some(types), ty, names, &mut HashSet::new(), depth);
+    collect_resolved_names_inner(Some(types), ty, names, &mut BTreeSet::new(), depth);
 }
 
 fn collect_resolved_names_inner(
     types: Option<&super::decls::TypeIndex<'_>>,
     ty: &IrType,
-    names: &mut HashSet<String>,
-    seen: &mut HashSet<TypeRef>,
+    names: &mut BTreeSet<String>,
+    seen: &mut BTreeSet<TypeRef>,
     depth: usize,
 ) {
     if depth > MAX_ALIAS_STEPS || !seen.insert(TypeRef::new(ty.clone())) {

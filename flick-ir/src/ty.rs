@@ -8,7 +8,7 @@ mod visit;
 pub(crate) mod wire;
 
 use std::cmp::Ordering;
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 use std::fmt;
 use std::hash::{Hash, Hasher};
 use std::ops::Deref;
@@ -414,7 +414,7 @@ impl IrType {
 /// Interns [`IrType`] values into deduplicated [`TypeRef`] handles.
 #[derive(Debug, Default)]
 pub struct TypeInterner {
-    table: HashMap<IrType, TypeRef>,
+    table: BTreeMap<IrType, TypeRef>,
 }
 
 impl TypeInterner {

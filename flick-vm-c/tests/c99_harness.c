@@ -268,7 +268,9 @@ int main(int argc, char **argv) {
         CHECK(flick_vm_load_image_file(vm, image_path) == FLICK_OK, "load heap vm");
         flick_fn_t *alloc_fn = NULL;
         CHECK(flick_vm_lookup_export(vm, "Game.Score", "alloc_big", &alloc_fn) == FLICK_OK, "lookup alloc_big");
-        flick_val_t *cnt = flick_val_int(2000);
+        /* Peak live bytes during `[n] ++ acc` are ~32 * n bytes, so 2500
+         * (~80 KiB) exceeds the 64 KiB cap without relying on ambient globals. */
+        flick_val_t *cnt = flick_val_int(2500);
         flick_val_t *empty = flick_val_list_new();
         const flick_val_t *alloc_argv[2] = { cnt, empty };
         flick_val_t *out = NULL;

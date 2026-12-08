@@ -1,6 +1,6 @@
 //! Structural alpha-equality and scheme-instantiation matching for IR types.
 
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 
 use super::Validator;
 use super::decls::TypeIndex;
@@ -429,7 +429,7 @@ pub(super) fn matches_scheme(
 
 #[derive(Default)]
 struct SchemeBindings<'a> {
-    values: HashMap<&'a str, &'a IrType>,
+    values: BTreeMap<&'a str, &'a IrType>,
     needs_scoped_match: bool,
 }
 

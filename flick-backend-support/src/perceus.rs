@@ -1,6 +1,6 @@
 //! Perceus ownership insertion and functional in-place reuse for the portable memory IR.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 use std::{error, fmt};
 
 use crate::ir::memory::{self, Block, Exit, Function, Instruction, Local, Operation, ValueRep};
@@ -71,7 +71,7 @@ pub fn insert_fbip_with_hints(
 }
 
 fn insert_mode(function: &Function, immediate_reuse: bool) -> Result<Function, Error> {
-    let mut params = HashSet::new();
+    let mut params = BTreeSet::new();
     for &param in &function.params {
         if !params.insert(param) {
             return Err(Error::DuplicateBinding(param));
@@ -84,7 +84,7 @@ fn insert_mode(function: &Function, immediate_reuse: bool) -> Result<Function, E
             &function.body,
             &analyze(&function.body),
             params,
-            HashSet::new(),
+            BTreeSet::new(),
             immediate_reuse,
         ),
     };
@@ -102,8 +102,8 @@ pub fn copies(consumed: usize, keep: bool) -> usize {
 
 /// Source binding validation is distinct from token validation: before
 /// insertion a source local may be read any number of times.
-fn source(block: &Block, mut bound: HashSet<Local>) -> Result<(), Error> {
-    let used = |local, bound: &HashSet<Local>| {
+fn source(block: &Block, mut bound: BTreeSet<Local>) -> Result<(), Error> {
+    let used = |local, bound: &BTreeSet<Local>| {
         if bound.contains(&local) {
             Ok(())
         } else {
@@ -145,13 +145,13 @@ fn source(block: &Block, mut bound: HashSet<Local>) -> Result<(), Error> {
 }
 
 struct Liveness {
-    entry: HashSet<Local>,
-    after: Vec<HashSet<Local>>,
+    entry: BTreeSet<Local>,
+    after: Vec<BTreeSet<Local>>,
     branches: Option<(Box<Liveness>, Box<Liveness>)>,
 }
 
 /// Local liveness, not syntactic occurrence counts across both branches.
-fn before(instruction: &Instruction, live: &mut HashSet<Local>) {
+fn before(instruction: &Instruction, live: &mut BTreeSet<Local>) {
     if let Instruction::Let { binding, value } = instruction {
         live.remove(binding);
         live.extend(value.consumed());
@@ -163,7 +163,7 @@ fn before(instruction: &Instruction, live: &mut HashSet<Local>) {
 /// rescan complete successor trees for nested conditionals.
 fn analyze(block: &Block) -> Liveness {
     let (mut live, branches) = match &block.exit {
-        Exit::Return(local) => (HashSet::from([*local]), None),
+        Exit::Return(local) => (BTreeSet::from([*local]), None),
         Exit::Branch {
             condition,
             then_,
@@ -190,20 +190,15 @@ fn analyze(block: &Block) -> Liveness {
     }
 }
 
-fn trim(owned: &mut HashSet<Local>, live: &HashSet<Local>, instructions: &mut Vec<Instruction>) {
-    let mut dropped = Vec::new();
+fn trim(owned: &mut BTreeSet<Local>, live: &BTreeSet<Local>, instructions: &mut Vec<Instruction>) {
     owned.retain(|local| {
         if live.contains(local) {
             true
         } else {
-            dropped.push(*local);
+            instructions.push(Instruction::Drop(*local));
             false
         }
     });
-    dropped.sort_unstable();
-    for local in dropped {
-        instructions.push(Instruction::Drop(local));
-    }
 }
 
 fn apply_pending_reuse(pending: &mut Option<Local>, value: &Operation) -> Operation {
@@ -248,7 +243,7 @@ fn apply_pending_reuse(pending: &mut Option<Local>, value: &Operation) -> Operat
 fn can_defer_borrow(
     value: &Operation,
     local: Local,
-    aggregates: &HashSet<Local>,
+    aggregates: &BTreeSet<Local>,
     next: Option<&Instruction>,
 ) -> bool {
     !aggregates.contains(&local)
@@ -277,7 +272,7 @@ fn can_defer_borrow(
         )
 }
 
-fn record_aggregate_borrow(value: &Operation, aggregates: &mut HashSet<Local>) {
+fn record_aggregate_borrow(value: &Operation, aggregates: &mut BTreeSet<Local>) {
     if let Operation::Project {
         object,
         rep: ValueRep::Aggregate,
@@ -296,8 +291,8 @@ fn record_aggregate_borrow(value: &Operation, aggregates: &mut HashSet<Local>) {
 fn annotate(
     block: &Block,
     liveness: &Liveness,
-    mut owned: HashSet<Local>,
-    mut aggregates: HashSet<Local>,
+    mut owned: BTreeSet<Local>,
+    mut aggregates: BTreeSet<Local>,
     immediate_reuse: bool,
 ) -> Block {
     let mut instructions = Vec::new();
@@ -313,13 +308,11 @@ fn annotate(
         };
         let value = apply_pending_reuse(&mut pending, value);
         record_aggregate_borrow(&value, &mut aggregates);
-        let mut consumed = HashMap::<Local, usize>::new();
+        let mut consumed = BTreeMap::<Local, usize>::new();
         for local in value.consumed() {
             *consumed.entry(local).or_default() += 1;
         }
-        let mut consumed_pairs: Vec<(Local, usize)> = consumed.into_iter().collect();
-        consumed_pairs.sort_unstable_by_key(|(local, _)| *local);
-        for (local, count) in consumed_pairs {
+        for (&local, &count) in &consumed {
             for _ in 0..copies(count, after.contains(&local)) {
                 instructions.push(Instruction::Dup(local));
             }
@@ -363,7 +356,7 @@ fn annotate(
     }
     let exit = match &block.exit {
         Exit::Return(local) => {
-            trim(&mut owned, &HashSet::from([*local]), &mut instructions);
+            trim(&mut owned, &BTreeSet::from([*local]), &mut instructions);
             Exit::Return(*local)
         }
         Exit::Branch {
