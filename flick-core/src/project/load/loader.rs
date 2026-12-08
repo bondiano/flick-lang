@@ -162,10 +162,15 @@ impl Loader<'_> {
     }
 
     /// Whether the modules of `root` import `Std.Prelude`: those of the
-    /// project as its manifest says, those of a source package as its own.
+    /// project as its manifest says, those of a source package as its own,
+    /// when the declared `std` has it.
     fn imports_std_prelude(&self, root: &Root) -> bool {
         match root {
             Root::Source | Root::Test | Root::Proof => {
+                #[cfg(feature = "native-project")]
+                if !self.packages.std_has_prelude() {
+                    return false;
+                }
                 self.project.is_some_and(|p| p.config.imports_std_prelude())
             }
             #[cfg(feature = "native-project")]

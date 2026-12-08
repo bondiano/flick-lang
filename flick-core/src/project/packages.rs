@@ -23,6 +23,8 @@ pub use plugin::library_plugin;
 pub(super) struct Packages {
     /// Direct dependencies in declaration order.
     packages: Vec<Package>,
+    /// Whether the declared `std` has `Std.Prelude`: releases before it do not.
+    std_has_prelude: bool,
 }
 
 #[derive(Debug)]
@@ -131,7 +133,15 @@ impl Packages {
             });
         }
         packages.extend(installed);
-        Packages { packages }
+        let std_has_prelude = (packages.iter()).any(|p| {
+            p.name == STD
+                && (p.source_dir.as_ref())
+                    .is_some_and(|d| host.read(&d.join("Std/Prelude.fl")).is_ok())
+        });
+        Packages {
+            packages,
+            std_has_prelude,
+        }
     }
 
     /// The source directory of each source package, in dependency order.
@@ -229,7 +239,12 @@ impl Packages {
     /// Whether the modules of the source package `name` import
     /// `Std.Prelude`: its own manifest declares `std` with its prelude.
     pub fn imports_std_prelude(&self, name: &str) -> bool {
-        (self.packages.iter()).any(|p| p.name == name && p.std_prelude)
+        self.std_has_prelude && (self.packages.iter()).any(|p| p.name == name && p.std_prelude)
+    }
+
+    /// Whether the declared `std` has `Std.Prelude` to import.
+    pub fn std_has_prelude(&self) -> bool {
+        self.std_has_prelude
     }
 
     /// Each dependency package that declares `[host]`.

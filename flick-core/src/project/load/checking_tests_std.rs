@@ -192,3 +192,17 @@ fn a_project_module_named_like_one_of_a_declared_package_is_a_duplicate() {
         shown(&found.diagnostics)
     );
 }
+
+#[test]
+fn a_std_release_without_its_prelude_imports_nothing() {
+    let mut host =
+        files("module A.Use exposing (y)\n\nimport Extra\n\ny : Int\nlet y = Extra.twice 2\n");
+    host.0.remove(Path::new("/std/src/Std/Prelude.fl"));
+    let found = analysis(&host, Some(true));
+    assert!(
+        found.diagnostics.is_empty(),
+        "{:?}",
+        shown(&found.diagnostics)
+    );
+    assert!(implicit(&found, "A.Use").is_empty());
+}
