@@ -5,6 +5,7 @@ use std::mem;
 
 use super::{DiscardReason, MoveErrorReason, OwnershipCheck, ResumeViolation};
 use crate::diagnostics::{Diagnostic, codes};
+use crate::source::Span;
 use crate::types::Checker;
 use crate::types::classes::{Dict, Outcome};
 use crate::types::lang::{self, Lang};
@@ -276,6 +277,40 @@ impl Checker<'_> {
                     }
                 }
             }
+        }
+    }
+
+    /// Emits `FLICK-T108` when a `Once` value is passed where a reusable
+    /// function or computation is expected; returns `true` if handled.
+    pub(in crate::types) fn report_once_as_reusable(
+        &mut self,
+        actual: &Type,
+        expected: &Type,
+        span: Span,
+    ) -> bool {
+        if self.once_parts(actual).is_some()
+            && self.once_parts(expected).is_none()
+            && (matches!(
+                self.whnf_captured(expected).0,
+                Type::Fun { .. } | Type::Forall { .. }
+            ) || self.eff_parts(expected).is_some()
+                || self.lazy_parts(expected).is_some())
+        {
+            let (a, e) = (self.show(actual), self.show(expected));
+            let (one_shot, reusable) =
+                if self.eff_parts(expected).is_some() || self.lazy_parts(expected).is_some() {
+                    ("one-shot computation", "reusable computation")
+                } else {
+                    ("one-shot closure", "reusable function")
+                };
+            self.error(
+                codes::T108,
+                span,
+                format!("{one_shot} `{a}` cannot be used where a {reusable} `{e}` is expected"),
+            );
+            true
+        } else {
+            false
         }
     }
 }
