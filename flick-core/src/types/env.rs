@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use super::kinds::Kind;
 use super::services::Operation;
-use super::ty::{Binder, Body, Type};
+use super::ty::{Binder, Body, Ownership, Type};
 use super::variance::Variance;
 use crate::iface::{Entity, Export, Interface, Invariant, Namespace, support as iface_support};
 use crate::resolve::{ItemKind, ModuleSyntax};
@@ -44,6 +44,9 @@ pub struct TypeDef {
     /// parameter of the type, which a use passes the answer of.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub waits: Vec<Type>,
+    /// Declared ownership modifier (`linear` or `affine`) removing `Dup`/`Discard`.
+    #[serde(default, skip_serializing_if = "Ownership::is_unrestricted")]
+    pub ownership: Ownership,
 }
 
 /// How typing reads a type with `@native when …`: as the type without
@@ -63,6 +66,7 @@ impl TypeDef {
             variance: Vec::new(),
             native: None,
             waits: Vec::new(),
+            ownership: Ownership::Unrestricted,
         }
     }
 
@@ -75,6 +79,10 @@ impl TypeDef {
             &self.form
         }
     }
+}
+
+fn all_unrestricted(items: &[Ownership]) -> bool {
+    items.iter().all(Ownership::is_unrestricted)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -120,6 +128,9 @@ pub enum Form {
     },
     Class {
         params: Vec<String>,
+        /// Declared ownership relaxation of each class parameter (`(linear a)`, `(affine a)`).
+        #[serde(default, skip_serializing_if = "all_unrestricted")]
+        param_ownership: Vec<Ownership>,
         /// Superclass constraints over the parameters.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         supers: Vec<Type>,
@@ -190,6 +201,8 @@ pub enum ModuleRequirement {
         name: String,
         params: Vec<Binder>,
         manifest: Option<Type>,
+        #[serde(default, skip_serializing_if = "Ownership::is_unrestricted")]
+        ownership: Ownership,
     },
     Value {
         name: String,

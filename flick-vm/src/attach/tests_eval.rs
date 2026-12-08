@@ -12,9 +12,14 @@ use flick_core::repl::framing::{read_json_frame, write_json_frame};
 use flick_core::repl::{PrintLimits, PrintableValue};
 use serde_json::{Value, json};
 
-use crate::image::{compiler_hash, memory_ir_hash};
-use crate::sandbox::{CapabilitySet, ResourceLimits, SandboxConfig};
+use crate::image::{
+    compiler_hash, execute_image_main_tier1_with_sink, execute_image_main_tier2_with_sink,
+    memory_ir_hash,
+};
+use crate::sandbox::{CapabilitySet, ResourceLimits, SandboxConfig, verify_image_bytes};
 use crate::session::VmSession;
+use crate::stdlib::ConsoleSink;
+use crate::tier0::{Heap, HostMode, ProgramOutcome, Value as VmValue};
 
 use super::tests::{RecordingSink, make_env_program, make_infinite_loop_program, make_int_program};
 use super::*;
@@ -325,6 +330,108 @@ fn interrupt_method_cancels_inflight_attach_eval_without_stopping_vm_session() {
             parsed_show.value,
             Some(PrintableValue::Number("77".to_owned()))
         );
+    });
+
+    while !stop.load(Ordering::Acquire) {
+        if session.service_attach_pending(&server, Some("App.Main")) == 0 {
+            thread::sleep(Duration::from_millis(2));
+        }
+    }
+    client_thread.join().expect("client thread");
+    session.shutdown().expect("clean heap shutdown");
+}
+
+#[derive(Debug, Default)]
+struct NullSink;
+
+impl ConsoleSink for NullSink {
+    fn write_stdout(&mut self, _text: &str) {}
+    fn write_stderr(&mut self, _text: &str) {}
+}
+
+#[test]
+fn attach_save_image_returns_verified_warm_image_runnable_on_tier1_and_tier2() {
+    let config = AttachConfig::tcp("127.0.0.1:0", None);
+    let server = AttachServer::bind(config).expect("bind server");
+    let (addr, token_path) = server.endpoint().tcp_info().expect("tcp");
+    let token = fs::read_to_string(token_path)
+        .expect("token")
+        .trim()
+        .to_owned();
+
+    let mut session = VmSession::new();
+    let main_prog = make_int_program("App.Main", "main", 99);
+    let _ = session.eval_declarations(
+        &main_prog,
+        "App.Main",
+        &[Name::new("App.Main", "main")],
+        None,
+        None,
+    );
+
+    let stop = Arc::new(AtomicBool::new(false));
+    let stop_client = Arc::clone(&stop);
+    let client_thread = thread::spawn(move || {
+        let _guard = StopOnDrop(stop_client);
+        let mut stream = TcpStream::connect(addr).expect("connect");
+        let mut reader = BufReader::new(stream.try_clone().expect("clone"));
+        write_json_frame(
+            &mut stream,
+            &json!({"jsonrpc": "2.0", "id": 1, "method": "auth", "params": {"token": token}}),
+        )
+        .expect("auth");
+        let _: Value = read_json_frame(&mut reader).expect("read").expect("ack");
+
+        write_json_frame(
+            &mut stream,
+            &json!({"jsonrpc": "2.0", "id": 2, "method": "saveImage", "params": {}}),
+        )
+        .expect("send saveImage");
+        let reply: Value = read_json_frame(&mut reader)
+            .expect("read")
+            .expect("saveImage reply");
+        assert!(reply.get("error").is_none(), "saveImage failed: {reply}");
+        let parsed: AttachSaveImageResponse =
+            serde_json::from_value(reply["result"].clone()).expect("parse saveImage response");
+        assert_eq!(parsed.entry, Some(Name::new("App.Main", "main")));
+        assert!(parsed.global_count >= 1);
+        let bytes = decode_bytes_b64(&parsed.image_b64, "saveImage.image").expect("base64");
+        let image = verify_image_bytes(&bytes).expect("verify saved image");
+        let entry = Name::new("App.Main", "main");
+        for tier in [1_u8, 2] {
+            let mut heap = Heap::new();
+            let mut sink = NullSink;
+            let report = if tier == 1 {
+                execute_image_main_tier1_with_sink(
+                    &mut heap,
+                    &image,
+                    &entry,
+                    u64::MAX,
+                    HostMode::Deterministic,
+                    Vec::new(),
+                    &mut sink,
+                )
+            } else {
+                execute_image_main_tier2_with_sink(
+                    &mut heap,
+                    &image,
+                    &entry,
+                    u64::MAX,
+                    HostMode::Deterministic,
+                    Vec::new(),
+                    &mut sink,
+                )
+            }
+            .expect("run saved image");
+            assert!(matches!(
+                report.outcome,
+                ProgramOutcome::Returned(VmValue::Int(99))
+            ));
+            if let ProgramOutcome::Returned(val) = report.outcome {
+                heap.drop_value(val).expect("drop");
+            }
+            heap.finish().expect("zero leaks");
+        }
     });
 
     while !stop.load(Ordering::Acquire) {

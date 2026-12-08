@@ -1,19 +1,17 @@
 //! Pointer object decoding for iterative Wasm -> `tier0::Heap` unmarshaling.
 
-#![cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+#![cfg(feature = "wasm-region-emit")]
 
 use std::str;
-
-use wasmtime::Store;
 
 use super::layout::{
     OBJ_BOXED_AGG, OBJ_BOXED_F64, OBJ_CLOSURE, OBJ_DICT, OBJ_FLAG_AGGREGATE, OBJ_I64,
     OBJ_KIND_MASK, OBJ_LIST_SLICE, OBJ_RECORD, OBJ_STRING, OBJ_TAGGED, OBJ_U64, OBJ_UTF16, val_ptr,
 };
-use super::runtime::{HostState, read_u32_mem, read_u64_mem};
 use super::runtime_unmarshal::UnmarshalWork;
 use crate::tier0::{Data, Heap, Value};
 use crate::tier1::opcode::Prepared as Tier1Prepared;
+use crate::tier2::backend::ArenaHost;
 use crate::tier2::hooks::RegionBailoutKind;
 
 #[expect(
@@ -21,26 +19,22 @@ use crate::tier2::hooks::RegionBailoutKind;
     reason = "iterative pointer object decoder pushes work items without Rust stack recursion"
 )]
 pub(super) fn visit_ptr(
-    store: &Store<HostState>,
-    mem: wasmtime::Memory,
+    host: &dyn ArenaHost,
     heap: &mut Heap,
     bytecode: &Tier1Prepared,
     ptr: u32,
     work: &mut Vec<UnmarshalWork>,
     results: &mut Vec<Value>,
 ) -> Result<(), RegionBailoutKind> {
-    let hdr0 = read_u32_mem(mem, store, ptr).ok_or(RegionBailoutKind::Trap)?;
+    let hdr0 = host.read_u32(ptr).ok_or(RegionBailoutKind::Trap)?;
     let kind = hdr0 & OBJ_KIND_MASK;
-    let aux = read_u32_mem(mem, store, ptr + 4).ok_or(RegionBailoutKind::Trap)?;
+    let aux = host.read_u32(ptr + 4).ok_or(RegionBailoutKind::Trap)?;
     match kind {
         OBJ_STRING => {
-            let start = (ptr + 8) as usize;
-            let end = start + aux as usize;
-            let bytes = mem
-                .data(store)
-                .get(start..end)
+            let bytes = host
+                .read_bytes(ptr + 8, aux as usize)
                 .ok_or(RegionBailoutKind::Trap)?;
-            let s = str::from_utf8(bytes)
+            let s = str::from_utf8(&bytes)
                 .map_err(|_| RegionBailoutKind::UnrepresentableValue)?
                 .to_owned();
             let val = heap
@@ -49,11 +43,9 @@ pub(super) fn visit_ptr(
             results.push(val);
         }
         OBJ_UTF16 => {
-            let start = (ptr + 8) as usize;
             let len = aux as usize;
-            let raw = mem
-                .data(store)
-                .get(start..start + len * 2)
+            let raw = host
+                .read_bytes(ptr + 8, len * 2)
                 .ok_or(RegionBailoutKind::Trap)?;
             let mut units = Vec::with_capacity(len);
             for i in 0..len {
@@ -65,21 +57,21 @@ pub(super) fn visit_ptr(
             results.push(val);
         }
         OBJ_BOXED_F64 => {
-            let bits = read_u64_mem(mem, store, ptr + 8).ok_or(RegionBailoutKind::Trap)?;
+            let bits = host.read_u64(ptr + 8).ok_or(RegionBailoutKind::Trap)?;
             results.push(Value::Float(f64::from_bits(bits)));
         }
         OBJ_I64 => {
-            let bits = read_u64_mem(mem, store, ptr + 8).ok_or(RegionBailoutKind::Trap)?;
+            let bits = host.read_u64(ptr + 8).ok_or(RegionBailoutKind::Trap)?;
             results.push(Value::Int64(bits as i64));
         }
         OBJ_U64 => {
-            let bits = read_u64_mem(mem, store, ptr + 8).ok_or(RegionBailoutKind::Trap)?;
+            let bits = host.read_u64(ptr + 8).ok_or(RegionBailoutKind::Trap)?;
             results.push(Value::UInt64(bits));
         }
         OBJ_TAGGED => {
-            let tag = resolve_tag(store, aux)?;
-            let ord = read_u32_mem(mem, store, ptr + 8).ok_or(RegionBailoutKind::Trap)?;
-            let tot = read_u32_mem(mem, store, ptr + 12).ok_or(RegionBailoutKind::Trap)?;
+            let tag = resolve_tag(host, aux)?;
+            let ord = host.read_u32(ptr + 8).ok_or(RegionBailoutKind::Trap)?;
+            let tot = host.read_u32(ptr + 12).ok_or(RegionBailoutKind::Trap)?;
             work.push(UnmarshalWork::BuildTagged {
                 tag,
                 ord: ord as usize,
@@ -87,8 +79,9 @@ pub(super) fn visit_ptr(
                 is_aggregate: (hdr0 & OBJ_FLAG_AGGREGATE) != 0,
             });
             for i in (0..tot).rev() {
-                let fv =
-                    read_u64_mem(mem, store, ptr + 16 + i * 8).ok_or(RegionBailoutKind::Trap)?;
+                let fv = host
+                    .read_u64(ptr + 16 + i * 8)
+                    .ok_or(RegionBailoutKind::Trap)?;
                 work.push(UnmarshalWork::Visit(fv));
             }
         }
@@ -97,9 +90,9 @@ pub(super) fn visit_ptr(
             let mut vals = Vec::with_capacity(aux as usize);
             for i in 0..aux {
                 let base = ptr + 8 + i * 16;
-                let fid = read_u32_mem(mem, store, base).ok_or(RegionBailoutKind::Trap)?;
-                let fv = read_u64_mem(mem, store, base + 8).ok_or(RegionBailoutKind::Trap)?;
-                names.push(resolve_record_field(store, fid)?);
+                let fid = host.read_u32(base).ok_or(RegionBailoutKind::Trap)?;
+                let fv = host.read_u64(base + 8).ok_or(RegionBailoutKind::Trap)?;
+                names.push(resolve_record_field(host, fid)?);
                 vals.push(fv);
             }
             work.push(UnmarshalWork::BuildRecord { names });
@@ -108,8 +101,7 @@ pub(super) fn visit_ptr(
             }
         }
         OBJ_CLOSURE => {
-            let code_idx = read_u32_mem(mem, store, ptr + 12).ok_or(RegionBailoutKind::Trap)?;
-            let code_idx = code_idx as usize;
+            let code_idx = host.read_u32(ptr + 12).ok_or(RegionBailoutKind::Trap)? as usize;
             if code_idx >= bytecode.ir_codes.len() {
                 return Err(RegionBailoutKind::UnrepresentableValue);
             }
@@ -118,8 +110,9 @@ pub(super) fn visit_ptr(
                 count: aux as usize,
             });
             for i in (0..aux).rev() {
-                let cv =
-                    read_u64_mem(mem, store, ptr + 16 + i * 8).ok_or(RegionBailoutKind::Trap)?;
+                let cv = host
+                    .read_u64(ptr + 16 + i * 8)
+                    .ok_or(RegionBailoutKind::Trap)?;
                 work.push(UnmarshalWork::Visit(cv));
             }
         }
@@ -128,12 +121,11 @@ pub(super) fn visit_ptr(
             let mut vals = Vec::with_capacity(aux as usize);
             for i in 0..aux {
                 let base = ptr + 8 + i * 16;
-                let fid = read_u32_mem(mem, store, base).ok_or(RegionBailoutKind::Trap)?;
-                let is_getter_raw =
-                    read_u32_mem(mem, store, base + 4).ok_or(RegionBailoutKind::Trap)?;
-                let fv = read_u64_mem(mem, store, base + 8).ok_or(RegionBailoutKind::Trap)?;
-                let name = store
-                    .data()
+                let fid = host.read_u32(base).ok_or(RegionBailoutKind::Trap)?;
+                let is_getter_raw = host.read_u32(base + 4).ok_or(RegionBailoutKind::Trap)?;
+                let fv = host.read_u64(base + 8).ok_or(RegionBailoutKind::Trap)?;
+                let name = host
+                    .host_data()
                     .tables
                     .dict_fields
                     .get(fid as usize)
@@ -148,8 +140,8 @@ pub(super) fn visit_ptr(
             }
         }
         OBJ_LIST_SLICE => {
-            let backing_ptr = read_u32_mem(mem, store, ptr + 8).ok_or(RegionBailoutKind::Trap)?;
-            let off = read_u32_mem(mem, store, ptr + 12).ok_or(RegionBailoutKind::Trap)?;
+            let backing_ptr = host.read_u32(ptr + 8).ok_or(RegionBailoutKind::Trap)?;
+            let off = host.read_u32(ptr + 12).ok_or(RegionBailoutKind::Trap)?;
             work.push(UnmarshalWork::BuildListSlice {
                 offset: off as usize,
                 len: aux as usize,
@@ -157,7 +149,7 @@ pub(super) fn visit_ptr(
             work.push(UnmarshalWork::Visit(val_ptr(backing_ptr)));
         }
         OBJ_BOXED_AGG => {
-            let fv = read_u64_mem(mem, store, ptr + 8).ok_or(RegionBailoutKind::Trap)?;
+            let fv = host.read_u64(ptr + 8).ok_or(RegionBailoutKind::Trap)?;
             work.push(UnmarshalWork::BuildBoxedAgg);
             work.push(UnmarshalWork::Visit(fv));
         }
@@ -166,32 +158,27 @@ pub(super) fn visit_ptr(
     Ok(())
 }
 
-pub(super) fn resolve_tag(
-    store: &Store<HostState>,
-    tag_id: u32,
-) -> Result<String, RegionBailoutKind> {
+pub(super) fn resolve_tag(host: &dyn ArenaHost, tag_id: u32) -> Result<String, RegionBailoutKind> {
     let idx = tag_id as usize;
-    if let Some(s) = store.data().tables.tags.get(idx) {
+    let data = host.host_data();
+    if let Some(s) = data.tables.tags.get(idx) {
         return Ok(s.clone());
     }
-    let base = store.data().tables.tags.len();
-    store
-        .data()
-        .extra_tags
+    let base = data.tables.tags.len();
+    data.extra_tags
         .get(idx - base)
         .cloned()
         .ok_or(RegionBailoutKind::UnrepresentableValue)
 }
 
-fn resolve_record_field(store: &Store<HostState>, fid: u32) -> Result<String, RegionBailoutKind> {
+fn resolve_record_field(host: &dyn ArenaHost, fid: u32) -> Result<String, RegionBailoutKind> {
     let idx = fid as usize;
-    if let Some(s) = store.data().tables.record_fields.get(idx) {
+    let data = host.host_data();
+    if let Some(s) = data.tables.record_fields.get(idx) {
         return Ok(s.clone());
     }
-    let base = store.data().tables.record_fields.len();
-    store
-        .data()
-        .extra_record_fields
+    let base = data.tables.record_fields.len();
+    data.extra_record_fields
         .get(idx - base)
         .cloned()
         .ok_or(RegionBailoutKind::UnrepresentableValue)

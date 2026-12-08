@@ -130,8 +130,10 @@ Source aliases share one retained input buffer and line index during validation.
 Programs carry the capabilities of their storage instructions in
 `TargetRequest.required-capabilities` at version `0.1.0`. The host checks these
 against the program and the descriptor before generation. JS, Go and the counted VM advertise
-`storage.local` and `storage.confined`. `storage.atomic`, `storage.publication`, `storage.borrow`,
-`storage.exclusive` and `storage.transfer` require explicit profile support.
+`storage.local`, `storage.confined`, `storage.exclusive`, `storage.borrow`, and
+`storage.atomic` (for private atomic-slot allocation and per-slot `Load` on `Local`,
+`Confined`, and `Exclusive` handles). `Shared` storage, atomic RMW/stores,
+`storage.publication`, and `storage.transfer` require explicit profile support.
 Allocation requires both the owner's capability and those of the declared slots.
 The reserved IR type namespace `$storage` preserves the qualified handle and
 slot modes through the existing type pool and substitutions. A generic

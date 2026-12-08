@@ -12,6 +12,7 @@ mod detached;
 mod enum_instance;
 mod generic;
 mod matching;
+pub(in crate::types) mod ownership;
 mod prims;
 mod record;
 mod report;
@@ -22,7 +23,7 @@ mod variance_match;
 pub use flick_ir::Dict;
 pub use matching::{Match, match_type};
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use super::Checker;
 use super::env::{Form, Fundep};
@@ -128,6 +129,11 @@ pub struct State {
     /// Dictionaries of constraints without unknowns or variables, built
     /// from instances alone.
     cache: HashMap<Type, Dict>,
+    /// Zero-argument nominal types (`module -> names`) already proven
+    /// unconditionally `Dup` or `Discard` with empty givens and no outer
+    /// coinductive assumptions.
+    pub(super) unconditional_dup: HashMap<String, HashSet<String>>,
+    pub(super) unconditional_discard: HashMap<String, HashSet<String>>,
     required: u32,
 }
 

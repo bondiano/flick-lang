@@ -160,7 +160,9 @@ natives! {
     RT, "flickTodo", 1 => todo;
     RT, "defect", 1 => todo;
     STRING, "includes", 2 => includes;
+    STRING, "flickIncludes", 2 => includes;
     STRING, "startsWith", 2 => starts_with;
+    STRING, "flickStartsWith", 2 => starts_with;
     MODEL, "structShow", 2 => struct_ops::struct_show;
     MODEL, "structEq", 3 => struct_ops::struct_eq;
     MODEL, "structCompare", 3 => struct_ops::struct_compare;

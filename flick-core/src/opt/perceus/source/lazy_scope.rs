@@ -9,7 +9,6 @@ pub(super) fn has_standard_shape(value: &Foreign) -> bool {
     value.catch.is_none()
         && value.adapter.words.is_empty()
         && value.adapter.optional.is_empty()
-        && value.adapter.owned.is_empty()
         && !value.adapter.result.nullable
 }
 
@@ -47,6 +46,12 @@ impl Lower<'_> {
             // `Prelude.lazy_done : a ->{} Lazy r e a` -> `fun v -> LazyMake(Task(return v))`
             ("flick:rt", "lazyDone", ForeignMode::Effect, 0, 1) => {
                 Some(self.lazy_done(block, span))
+            }
+            ("flick:rt", "borrowOwned", ForeignMode::Effect, 0, 2)
+            | ("flick:rt", "borrowRead", ForeignMode::Pure, 0, 2) => {
+                let b = ExprBuilder::new(span, "$borrow");
+                let function = b.lam(&["owner", "cb"], b.app(b.loc("cb"), b.loc("owner")));
+                Some(self.expr(&function, &Env::new(), block))
             }
             ("flick:Scope", "flickAddFinalizer", ForeignMode::Effect, 0, 1) => {
                 Some(self.intrinsic(Intrinsic::ScopeAddFinalizer, false, vec![], block, span))

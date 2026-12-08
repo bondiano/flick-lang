@@ -71,6 +71,8 @@ fn emit_js_with_config(
         effect_bridge: EffectBridge::Absent,
         lang: &known,
         adapter_stubs: None,
+        types: None,
+        sync_foreigns: None,
     };
     (js(&ir, &options).code, counters)
 }
@@ -286,6 +288,8 @@ fn release_source_map_preserves_call_site_span_and_go_folds_formula() {
         effect_bridge: EffectBridge::Absent,
         lang: &known,
         adapter_stubs: None,
+        types: None,
+        sync_foreigns: None,
     };
     let output = js(&ir, &options);
     assert!(

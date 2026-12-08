@@ -51,6 +51,7 @@ export const sidebar = [
       { slug: "handbook/designing-with-effects" },
       { slug: "handbook/typed-dsl" },
       { slug: "handbook/type-level-examples" },
+      { slug: "handbook/hot-reload-http" },
       { slug: "handbook/upgrading" },
     ],
   },
@@ -61,7 +62,7 @@ export const sidebar = [
       {
         label: "Language",
         translations: { ru: "Язык" },
-        items: ["syntax", "types", "numbers", "bindings", "gadts", "classes", "proofs", "effects", "services", "regions", "resources", "modules"].map(reference),
+        items: ["syntax", "types", "numbers", "bindings", "gadts", "classes", "proofs", "effects", "services", "regions", "resources", "ownership", "modules"].map(reference),
       },
       { slug: "reference/errors" },
       { label: "Package API", translations: { ru: "API пакета" }, items: [{ slug: "api" }] },
@@ -88,7 +89,7 @@ export const sidebar = [
     items: [
       { slug: "play" },
       { slug: "repl" },
-      ...["cli", "repl", "project", "backends", "plugins", "commands", "editor", "codegen", "kernel", "iface"].map(reference),
+      ...["cli", "repl", "project", "backends", "vm", "plugins", "commands", "editor", "codegen", "kernel", "iface"].map(reference),
       { slug: "contributing/testing" },
       { slug: "contributing/implementation-decisions" },
     ],

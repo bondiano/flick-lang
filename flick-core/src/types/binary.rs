@@ -44,20 +44,27 @@ impl Checker<'_> {
             }
             K::OrElse => self.orelse(node, &[lhs, rhs], None),
             K::GtGt | K::LtLt => self.compose(node, None),
-            K::OrOr | K::AndAnd => {
-                let bool_ = Type::lang(Lang::Bool);
-                self.check(lhs, &bool_);
-                // the right runs only after the left gave `true` to `&&`, `false` to `||`
-                let fact = self.proof_condition(lhs);
-                let left = op.kind == K::AndAnd;
-                self.with_fact(fact.as_ref(), left, |this| this.check(rhs, &bool_));
-                bool_
-            }
+            K::OrOr | K::AndAnd => self.logical_binary(node, op, lhs, rhs),
             _ => {
                 let ty = self.infer_left(lhs);
                 self.binary_after_left(node, op, lhs, rhs, ty)
             }
         }
+    }
+
+    #[cfg_attr(target_arch = "wasm32", inline)]
+    #[cfg_attr(not(target_arch = "wasm32"), inline(never))]
+    fn logical_binary(&mut self, node: &Node, op: Token, lhs: &Node, rhs: &Node) -> Type {
+        let bool_ = Type::lang(Lang::Bool);
+        self.check(lhs, &bool_);
+        let before = self.ownership_snapshot();
+        // the right runs only after the left gave `true` to `&&`, `false` to `||`
+        let fact = self.proof_condition(lhs);
+        let left = op.kind == K::AndAnd;
+        self.with_fact(fact.as_ref(), left, |this| this.check(rhs, &bool_));
+        let rhs_snap = self.ownership_snapshot();
+        self.ownership_join_branches(&before, &[rhs_snap, before.clone()], self.span(node));
+        bool_
     }
 
     /// `left orelse right`: canonical typing of
@@ -124,8 +131,11 @@ impl Checker<'_> {
         }
         self.note_type(op_span, &result);
         if rhs.kind != K::Error {
+            let before = self.ownership_snapshot();
             let since = self.diagnostics.len();
             self.check(rhs, &result);
+            let rhs_snap = self.ownership_snapshot();
+            self.ownership_join_branches(&before, &[rhs_snap, before.clone()], op_span);
             if open && bare != Type::Error {
                 self.explain_since(since, &result, lhs_span, &|t| {
                     format!("the left side of `orelse` unwraps to `{t}`")

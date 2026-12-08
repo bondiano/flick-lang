@@ -7,6 +7,7 @@ sliding QueueSliding
 dropping QueueDropping
 unbounded QueueUnbounded
 offer *QueueOffer
+flickOfferOwned *QueueOfferOwned
 offerAll *QueueOfferAll
 fail QueueFail
 flickFailCause QueueFailCause

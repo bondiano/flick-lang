@@ -109,6 +109,8 @@ pub(super) fn emit_js_phrase(
         effect_bridge: EffectBridge::Absent,
         lang: &lang,
         adapter_stubs: Some(&adapter_stubs),
+        types: None,
+        sync_foreigns: None,
     };
 
     let phrase_out = codegen::js(&modules[phrase_pos], &options);

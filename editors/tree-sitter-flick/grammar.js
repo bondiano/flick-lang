@@ -33,6 +33,7 @@ module.exports = grammar({
     [$._fixture, $.identifier], [$._case], [$._fixture], [$._foreign],
     [$._await_signature, $.keyword], [$._await_definition, $.keyword],
     [$._use, $.identifier],
+    [$._ownership_type, $.identifier], [$._ownership_binder, $.identifier],
     [$._field_mode, $.identifier], [$._field_mode, $.keyword],
     [$.braces, $.operator], [$.braces, $._token],
   ],
@@ -65,6 +66,7 @@ module.exports = grammar({
       $._server_fn,
       $._private_module,
       $._type_refinement_and,
+      $._ownership_type,
       $.parens,
       $.brackets,
       $.braces,
@@ -81,7 +83,7 @@ module.exports = grammar({
       $.operator,
     ),
 
-    parens: $ => seq('(', repeat($._token), ')'),
+    parens: $ => seq('(', optional($._ownership_binder), repeat($._token), ')'),
     brackets: $ => seq('[', repeat($._token), ']'),
     braces: $ => seq('{', optional($._field_mode), repeat(choice(
       seq(choice(alias(';', $.operator), $._newline), $._field_mode),
@@ -154,6 +156,15 @@ module.exports = grammar({
     _server_fn: $ => seq(alias('server', $.keyword), alias('fn', $.keyword)),
     _private_module: $ => seq(alias('private', $.keyword), alias('module', $.keyword)),
     _type_refinement_and: $ => seq(alias('and', $.keyword), alias('type', $.keyword)),
+    _ownership_type: $ => prec.dynamic(1, seq(
+      alias(choice('linear', 'affine'), $.keyword),
+      optional(alias(choice('unboxed', 'untagged'), $.keyword)),
+      alias('type', $.keyword),
+    )),
+    _ownership_binder: $ => prec.dynamic(1, seq(
+      alias(choice('linear', 'affine'), $.keyword),
+      $.identifier,
+    )),
     boolean: _ => choice('true', 'false'),
     // `@lang int` or `@pkg.rename "x"`: plain or namespaced attribute name
     attribute: _ => token(seq('@', /[a-z_][A-Za-z0-9_]*/, optional(seq('.', /[a-z_][A-Za-z0-9_]*/)))),
@@ -175,7 +186,7 @@ module.exports = grammar({
     identifier: $ => choice(
       $._identifier, 'loop', 'defer', 'errdefer', 'result', 'while', 'suite', 'test', 'timeout', 'before_all', 'before_each', 'after_each', 'after_all',
       'fixture', 'shared', 'concurrent', 'parallel',
-      'use', 'atomic',
+      'use', 'atomic', 'linear', 'affine',
     ),
     constructor: _ => /[A-Z][A-Za-z0-9_]*/,
 

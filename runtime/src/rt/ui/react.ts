@@ -113,21 +113,23 @@ class RenderBoundary extends Component<{ readonly broken: (cause: Cause) => void
 }
 
 /** The registries of the mounted roots, which a module replacement in development reads. */
-const mounted = new Set<Registry>();
+const mounted = /*#__PURE__*/ new Set<Registry>();
 
 /** The states the next root starts from, kept across a module replacement. */
 let carried: ReadonlyMap<string, unknown> | undefined;
 
-hotHooks(
-  () => {
-    const states = new Map<string, unknown>();
-    for (const registry of mounted) for (const [name, value] of statesOf(registry)) states.set(name, value);
-    return states;
-  },
-  (states) => {
-    carried = states;
-  },
-);
+if (process.env["NODE_ENV"] !== "production") {
+  hotHooks(
+    () => {
+      const states = new Map<string, unknown>();
+      for (const registry of mounted) for (const [name, value] of statesOf(registry)) states.set(name, value);
+      return states;
+    },
+    (states) => {
+      carried = states;
+    },
+  );
+}
 
 /**
  * Renders `ui` through a React renderer, once: its views render again by
@@ -154,9 +156,11 @@ export function* uiRunWith(renderer: Renderer, supervisor: (failure: Failure) =>
       yield exitOf(() =>
         atMask(depth, () => {
           root = renderer();
-          if (carried !== undefined) seedStates(registry, carried);
-          carried = undefined;
-          mounted.add(registry);
+          if (process.env["NODE_ENV"] !== "production") {
+            if (carried !== undefined) seedStates(registry, carried);
+            carried = undefined;
+            mounted.add(registry);
+          }
           try {
             const tree = createElement(BridgeContext.Provider, {
               value: bridge,
@@ -175,7 +179,7 @@ export function* uiRunWith(renderer: Renderer, supervisor: (failure: Failure) =>
     );
     bridge.accepting = false;
     const unmounted = asExit(yield exitOf(() => root?.unmount()));
-    mounted.delete(registry);
+    if (process.env["NODE_ENV"] !== "production") mounted.delete(registry);
     const tasks = [...bridge.tasks];
     for (const task of tasks) task.interrupt(fiber.id);
     for (const task of tasks) yield awaitFiber(task);

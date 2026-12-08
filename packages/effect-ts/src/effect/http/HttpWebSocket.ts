@@ -9,6 +9,7 @@ import { CloseEvent, type Reader, type Socket, type SocketError, type Writer } f
 
 import { tag } from "@flick-lang/runtime/tags";
 import type { Data } from "../../data.ts";
+import { CurrentServerShutdown } from "./HttpServer.ts";
 
 /** A Flick handler of a connection, as JS gets it: an Effect per message operation. */
 export type OnSocket = (socket: unknown) => Effect.Effect<unknown, unknown, unknown>;
@@ -36,6 +37,7 @@ export class WebSocket {
   readonly #reader: Reader;
   readonly #writer: Writer;
   readonly #pending: Array<string | Uint8Array> = [];
+  #closed = false;
 
   constructor(reader: Reader, writer: Writer) {
     this.#reader = reader;
@@ -75,7 +77,11 @@ export class WebSocket {
 
   /** Closes the connection with the code 1000. */
   close(): Effect.Effect<void> {
-    return Effect.catch(Effect.asVoid(this.#writer.write(new CloseEvent(1000))), () => Effect.void);
+    return Effect.suspend(() => {
+      if (this.#closed) return Effect.void;
+      this.#closed = true;
+      return Effect.catch(Effect.asVoid(this.#writer.write(new CloseEvent(1000))), () => Effect.void);
+    });
   }
 }
 
@@ -100,7 +106,11 @@ export const flickWebsocket = (onSocket: OnSocket) =>
     const ws = new WebSocket(reader.success, writer);
     // A handler's failure is its connection's: `Exit` keeps it from the server.
     const served = yield* Effect.forkScoped(Effect.ensuring(Effect.exit(onSocket(ws)), ws.close()));
-    yield* Fiber.await(served);
+    const shutdown = yield* Effect.service(CurrentServerShutdown);
+    const stop = () => Effect.ensuring(ws.close(), Fiber.interrupt(served));
+    const detach = shutdown?.onStop(stop);
+    if (shutdown?.closing()) yield* stop();
+    yield* Effect.ensuring(Fiber.await(served), Effect.sync(() => { detach?.(); }));
     return /*#__PURE__*/ Response.empty({ status: 101 });
   });
 

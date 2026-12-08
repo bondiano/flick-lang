@@ -184,6 +184,7 @@ fn module_contract(name: &str, requirements: &[ModuleRequirement], out: &mut Str
                 name,
                 params,
                 manifest,
+                ..
             } => {
                 let params = params
                     .iter()

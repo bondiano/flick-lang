@@ -69,6 +69,12 @@ impl Machine<'_, '_> {
                     continue;
                 }
                 if let Some(abort) = self.sandbox.abort.take() {
+                    if matches!(abort, SandboxAbort::Abandoned) {
+                        let final_cause = self
+                            .combine_root_defects(Some(cause))?
+                            .expect("abandoned interrupt cause");
+                        return Ok(LanguageExit::Failure(final_cause));
+                    }
                     self.heap.drop_cause(cause)?;
                     return Err(abort.into_error());
                 }

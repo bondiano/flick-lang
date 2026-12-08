@@ -141,6 +141,10 @@ impl Checker<'_> {
                 let t = self.rewrap_qualifiers(f, inst);
                 self.apply(&t, a)
             }
+            Type::App(h, inner) if *h == prelude("Once") => {
+                let t = self.rewrap_qualifiers(f, (*inner).clone());
+                self.apply(&t, a)
+            }
             t @ Type::Var(Var::Meta(_)) => {
                 let (p, r) = (self.fresh(), self.fresh());
                 self.unify(&t, &Type::fun(p.clone(), Stage::Pure, r.clone()))?;

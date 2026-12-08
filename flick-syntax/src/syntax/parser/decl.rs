@@ -34,6 +34,11 @@ fn top_decl(p: &mut Parser) {
         K::ImportKw => import(p),
         K::RecKw => rec_group(p),
         K::KindKw => super::type_let::kind_decl(p),
+        _ if ownership_word(p, 0).is_some() && p.nth(1) == K::KindKw => modified_kind_decl(p),
+        _ if at_modified_type(p, K::ErrorKw) => modified_error_decl(p),
+        _ if at_modified_type(p, K::ModuleKw) => modified_module_type_decl(p),
+        _ if super::type_let::ahead(p) => super::type_let::declaration(p),
+        _ if at_type_decl_head(p) => type_decl(p),
         K::TypeKw if p.nth(1) == K::ErrorKw => error_decl(p),
         K::TypeKw if p.nth(1) == K::ModuleKw => module_type_decl(p),
         K::ServiceKw => service_decl(p),
@@ -56,11 +61,8 @@ pub(super) fn member(p: &mut Parser) {
         K::At => attribute(p),
         K::LetKw => let_decl(p),
         _ if super::type_let::ahead(p) => super::type_let::declaration(p),
+        _ if at_type_decl_head(p) => type_decl(p),
         K::TypeKw | K::OpaqueKw => type_decl(p),
-        // `unboxed type` and `untagged type`: the words are names elsewhere
-        K::Ident if (p.at_word("unboxed") || p.at_word("untagged")) && p.nth(1) == K::TypeKw => {
-            type_decl(p);
-        }
         K::Ident if p.at_word("val") && p.nth(1) == K::Ident && p.nth(2) == K::Colon => {
             let val = p.raw();
             p.error_at(
@@ -211,57 +213,7 @@ fn rec_group(p: &mut Parser) {
     p.complete(m, K::RecGroup);
 }
 
-/// `name`, or `(name : Kind)`.
-pub(super) fn type_params(p: &mut Parser) {
-    while matches!(p.current(), K::Ident | K::LParen) {
-        let m = p.start();
-        if p.at(K::Ident) {
-            p.bump();
-        } else {
-            let opener = p.raw();
-            p.bump();
-            p.push(Ctx::Bracket);
-            if p.expect(K::Ident) && p.expect(K::Colon) {
-                types::type_(p);
-            }
-            p.pop();
-            p.expect_closer(K::RParen, opener);
-        }
-        p.complete(m, K::TypeParam);
-    }
-}
-
-/// `type Name params = variants`, `type alias Name params = T`, the nominal
-/// `opaque` form, or an abstract `type Name params`; a
-/// variant type may name its JS representation, `unboxed` or `untagged`.
-fn type_decl(p: &mut Parser) {
-    let m = p.start();
-    p.eat(K::OpaqueKw);
-    // `unboxed type`, `opaque unboxed type`, `untagged type`
-    if p.at_word("unboxed") || p.at_word("untagged") {
-        p.bump();
-    }
-    if p.expect(K::TypeKw) {
-        // `alias` is a word only here: a type name is capitalized
-        let alias = p.at_word("alias") && p.nth(1) == K::Con;
-        if alias {
-            p.bump();
-        }
-        if p.expect(K::Con) {
-            type_params(p);
-            if alias {
-                if p.expect(K::Eq) {
-                    types::type_(p);
-                }
-            } else if p.eat(K::Eq) {
-                variants(p, true);
-            }
-            deriving(p);
-            super::native::type_override(p);
-        }
-    }
-    p.complete(m, K::TypeDecl);
-}
+include!("decl_types.rs");
 
 pub(super) fn variants(p: &mut Parser, refinable: bool) {
     p.eat(K::Pipe);
@@ -279,6 +231,32 @@ fn variant(p: &mut Parser, refinable: bool) {
     let m = p.start();
     while p.at(K::At) {
         attribute(p);
+    }
+    if p.at(K::ForallKw) {
+        if !refinable {
+            let at = p.raw();
+            p.error_at(
+                codes::S015,
+                p.span(at.start, at.end),
+                "only a constructor of a `type` quantifies existential variables".into(),
+            );
+        }
+        p.bump();
+        let mut any = false;
+        while matches!(p.current(), K::Ident | K::LParen) {
+            any = true;
+            if p.at(K::Ident) {
+                let b = p.start();
+                p.bump();
+                p.complete(b, K::TypeParam);
+            } else {
+                forall_param(p);
+            }
+        }
+        if !any {
+            p.error_expected("a type variable");
+        }
+        p.expect(K::Dot);
     }
     // `Show b => Showable b : Showable`, `(Eq a, Show a) => …`
     if p.at(K::LParen) || variant_context_ahead(p) {
@@ -530,7 +508,7 @@ fn class_decl(p: &mut Parser) {
     p.bump();
     context(p);
     if p.expect(K::Con) {
-        type_params(p);
+        type_params_with(p, true);
         if p.eat(K::Pipe) {
             fundep(p);
             while p.eat(K::Comma) {

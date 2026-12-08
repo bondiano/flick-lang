@@ -1,6 +1,6 @@
 //! Instruction dispatch and intrinsic Wasm codegen for Tier-2 pure regions.
 
-#![cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+#![cfg(feature = "wasm-region-emit")]
 
 use flick_core::ir::memory::{Intrinsic, ValueRep};
 use wasm_encoder::{BlockType, Instruction};
@@ -18,7 +18,11 @@ use super::emit_ops_data::{
 };
 use super::emit_ops_match::{emit_dictionary, emit_match_flag, emit_method};
 use super::emit_ops_seq::{emit_seq_next, emit_seq_open};
-#[cfg(feature = "vm-plugins")]
+#[cfg(all(
+    feature = "vm-plugins",
+    feature = "native-regions",
+    not(target_arch = "wasm32")
+))]
 use super::hot::emit_call as emit_hot_call;
 use super::layout::{
     BAILOUT_CELL_IDENTITY, BAILOUT_GUARD, OBJ_BOXED_AGG, OBJ_FLAG_AGGREGATE, OBJ_VAR_CELL,
@@ -347,7 +351,11 @@ pub(crate) fn emit_op_instr(em: &mut FnEmitter<'_, '_>, pc: usize, instr: &Instr
         Instr::HostIntrinsic { dst, kind, src } => {
             emit_intrinsic_call(em, *dst, *kind, &[*src]);
         }
-        #[cfg(feature = "vm-plugins")]
+        #[cfg(all(
+            feature = "vm-plugins",
+            feature = "native-regions",
+            not(target_arch = "wasm32")
+        ))]
         Instr::Plugin {
             dst,
             plugin,

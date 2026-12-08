@@ -1,8 +1,20 @@
-use flick_ir::{Span, StorageExpr, StorageOp};
+use flick_ir::{
+    AtomicAccess, Expr, ExprKind, IrType, Span, Stage, StorageExpr, StorageOp, StorageOwner,
+};
 use flick_pretty::docvec;
 
 use super::layout::{Code, StmtItem, block, list, statement};
 use super::{Gen, names};
+
+fn borrow_callback_stage(cb: &Expr) -> Stage {
+    if let Some(IrType::Fun { stage, .. }) = cb.ty.as_deref() {
+        return *stage;
+    }
+    match &cb.kind {
+        ExprKind::Lambda { params, .. } => params.last().map_or(Stage::Pure, |p| p.stage),
+        _ => Stage::Pure,
+    }
+}
 
 impl<'a> Gen<'a> {
     /// The map is a private mutable handle rather than an immutable Flick record.
@@ -51,7 +63,12 @@ impl<'a> Gen<'a> {
                 ]
                 .into()
             }
-            StorageOp::Load { field, .. } => {
+            StorageOp::Load { field, .. }
+            | StorageOp::Atomic {
+                owner: StorageOwner::Local(_) | StorageOwner::Confined | StorageOwner::Exclusive,
+                field,
+                access: AtomicAccess::Load(_),
+            } => {
                 let receiver = self.expr(&args[0]);
                 let name = self.temp();
                 self.emit(docvec![
@@ -80,7 +97,12 @@ impl<'a> Gen<'a> {
                 ]);
                 self.unit()
             }
-            StorageOp::Transfer | StorageOp::Borrow { .. } | StorageOp::Atomic { .. } => {
+            StorageOp::Borrow { .. } => {
+                let values = self.ordered(&[&args[0], &args[1]]);
+                let stage = borrow_callback_stage(&args[1]);
+                self.applied(values[1], vec![(values[0], stage)], vec![true])
+            }
+            StorageOp::Transfer | StorageOp::Atomic { .. } => {
                 self.unsupported(span, storage.op.capability())
             }
         }

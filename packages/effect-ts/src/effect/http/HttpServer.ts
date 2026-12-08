@@ -35,8 +35,24 @@ const answered = <E, R>(handler: Handler<E, R>) =>
     return response === undefined ? Effect.fail(e) : Effect.succeed(response);
   });
 
+/** Server shutdown hooks run before transport teardown destroys upgraded sockets. */
+export interface ServerShutdown {
+  readonly closing: () => boolean;
+  readonly onStop: (hook: () => Effect.Effect<void>) => () => void;
+}
+
+/** The active server's shutdown registration for upgraded connections. */
+export const CurrentServerShutdown = /*#__PURE__*/ Context.Reference<ServerShutdown | undefined>(
+  "@flick-lang/effect-ts/CurrentServerShutdown",
+  { defaultValue: () => undefined },
+);
+
 /** Keep Flick's request owner live until the response body has been sent. */
-const requestApp = <E, R>(app: Effect.Effect<HttpServerResponse.HttpServerResponse, E, R>, admit: () => boolean) => Effect.gen(function* () {
+const requestApp = <E, R>(
+  app: Effect.Effect<HttpServerResponse.HttpServerResponse, E, R>,
+  admit: () => boolean,
+  shutdown: ServerShutdown,
+) => Effect.gen(function* () {
   if (!admit()) return HttpServerResponse.empty({ status: 503 });
   const parent = yield* Effect.service(CurrentOwner);
   const owner = new Owner(yield* Scope.make(), parent?.defects);
@@ -44,7 +60,11 @@ const requestApp = <E, R>(app: Effect.Effect<HttpServerResponse.HttpServerRespon
   // HttpEffect's request frame restores its context after sending the body.
   // A provideService wrapper would restore it too early, when app returns.
   yield* Effect.withFiber((fiber) => Effect.sync(() => {
-    fiber.setContext(Context.add(Context.add(fiber.context, CurrentOwner, owner), Scope.Scope, owner.resources));
+    fiber.setContext(Context.add(
+      Context.add(Context.add(fiber.context, CurrentOwner, owner), Scope.Scope, owner.resources),
+      CurrentServerShutdown,
+      shutdown,
+    ));
   }));
   return yield* app;
 });
@@ -67,8 +87,19 @@ export const ownedServer = <E, R>(
   const transport = nodeTransport(options);
   let exit: Exit.Exit<unknown, unknown> = Exit.void;
   let closing = false;
+  const stopHooks = new Set<() => Effect.Effect<void>>();
+  const serverShutdown: ServerShutdown = {
+    closing: () => closing,
+    onStop: (hook) => {
+      stopHooks.add(hook);
+      return () => { stopHooks.delete(hook); };
+    },
+  };
+  const closeSockets = Effect.suspend(() =>
+    Effect.forEach([...stopHooks], (hook) => Effect.ignore(hook()), { concurrency: "unbounded", discard: true }),
+  );
   const stopped = yield* Effect.cached(Effect.ensuring(
-    transport.shutdown,
+    Effect.ensuring(closeSockets, transport.shutdown),
     Effect.suspend(() => Scope.close(resources, exit)),
   ));
   const stop = (reason: Exit.Exit<unknown, unknown>) => Effect.suspend(() => {
@@ -82,7 +113,7 @@ export const ownedServer = <E, R>(
     const http: Server = yield* NodeHttpServer.make(() => transport.node, {
       host: options.host, port: options.port, disablePreemptiveShutdown: true,
     });
-    yield* http.serve(requestApp(app, transport.admit));
+    yield* http.serve(requestApp(app, () => !closing && transport.admit(), serverShutdown));
     return http;
   }), Scope.Scope, resources).pipe(Effect.onError((cause) => stop(Exit.failCause(cause))));
   const owner = yield* Effect.service(CurrentOwner);

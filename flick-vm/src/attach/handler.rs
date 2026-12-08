@@ -25,8 +25,9 @@ use super::server::QueuedAttachWork;
 use super::wire::{
     AttachDescribeResult, AttachEvalKind, AttachEvalOutcomeWire, AttachEvalRequest,
     AttachEvalResponse, AttachListGlobalsParams, AttachListGlobalsResult, AttachModuleInfo,
-    AttachShowValueRequest, AttachShowValueResponse, PROTOCOL_VERSION, decode_cbor_b64,
-    encode_cbor_b64, hash_to_hex, prepare_client_bytecode,
+    AttachSaveImageRequest, AttachSaveImageResponse, AttachShowValueRequest,
+    AttachShowValueResponse, AttachSkippedResource, PROTOCOL_VERSION, decode_cbor_b64,
+    encode_bytes_b64, encode_cbor_b64, hash_to_hex, prepare_client_bytecode,
 };
 
 pub(super) const ERR_INVALID_PARAMS: i64 = -32602;
@@ -46,6 +47,7 @@ pub(super) fn dispatch_safe_point_work(
         "showValue" => handle_show_value(session, &work.params, attach_sandbox, eval_interrupt),
         "eval" => handle_eval(session, &work.params, attach_sandbox, eval_interrupt),
         "hotSwap" => handle_hot_swap(session, &work.params, attach_sandbox, diagnostics),
+        "saveImage" => handle_save_image(session, &work.params, entry_module),
         other => Err((ERR_INVALID_PARAMS, format!("unsupported method `{other}`"))),
     };
     match result {
@@ -315,6 +317,47 @@ fn handle_eval(
     let resp = AttachEvalResponse {
         outcome: outcome_wire,
         known_globals: collect_known_globals(session),
+    };
+    serde_json::to_value(resp).map_err(|e| (ERR_EXECUTION, e.to_string()))
+}
+
+fn handle_save_image(
+    session: &VmSession,
+    params: &Value,
+    entry_module: Option<&str>,
+) -> Result<Value, (i64, String)> {
+    let req: AttachSaveImageRequest = serde_json::from_value(params.clone()).unwrap_or_default();
+    let entry = req
+        .entry_module
+        .as_deref()
+        .or(entry_module)
+        .map(|module| Name::new(module, "main"))
+        .filter(|name| session.has_global(name));
+    let (image, skipped_globals) = session
+        .save_image_lossy(entry)
+        .map_err(|err| (ERR_EXECUTION, format!("failed to build VM image: {err}")))?;
+    let bytes = image
+        .encode()
+        .map_err(|err| (ERR_EXECUTION, format!("failed to encode VM image: {err}")))?;
+    let mut skipped_resources: Vec<AttachSkippedResource> = skipped_globals
+        .into_iter()
+        .map(|(name, kind)| AttachSkippedResource {
+            name: format!("{}.{}", name.module, name.name),
+            kind,
+            reason: "global holds a live host resource and is not serialized".to_owned(),
+        })
+        .collect();
+    if let Some(active_main) = &session.active_main {
+        for (name, kind, reason) in active_main.active_host_resources() {
+            skipped_resources.push(AttachSkippedResource { name, kind, reason });
+        }
+    }
+    let resp = AttachSaveImageResponse {
+        image_b64: encode_bytes_b64(&bytes),
+        module_count: image.modules().len(),
+        global_count: image.initialized_global_count(),
+        entry: image.entry().cloned(),
+        skipped_resources,
     };
     serde_json::to_value(resp).map_err(|e| (ERR_EXECUTION, e.to_string()))
 }

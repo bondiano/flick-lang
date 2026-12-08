@@ -5,13 +5,13 @@ use std::mem;
 
 use flick_pretty::docvec;
 
-use super::doc::{After, Before, Form, Head, Js, Stmt, array, block_js, call, object};
+use super::doc::{After, Before, Form, Head, Js, Stmt, array, block_js, call};
 use super::{Callee, Gen, Target, names};
 use crate::ir::{Arm, Expr, ExprKind, Pat, Stmt as IrStmt};
 use flick_ir::{Constructor, Rep};
 
 impl<'d> Gen<'_, 'd> {
-    fn stable(&self, js: Js<'d>) -> bool {
+    pub(super) fn stable(&self, js: Js<'d>) -> bool {
         js.atom()
             .is_some_and(|text| !self.vars.contains(text.split('.').next().unwrap_or(text)))
     }
@@ -50,6 +50,11 @@ impl<'d> Gen<'_, 'd> {
         self.leaf(&t)
     }
 
+    #[cfg(feature = "release-opt")]
+    pub(super) fn is_stable_expr(&self, js: Js<'d>) -> bool {
+        self.stable(js)
+    }
+
     /// The text of `js` made atomic by [`spill`](Self::spill): a subject
     /// whose parts code names.
     pub(super) fn subject(&mut self, js: Js<'d>) -> String {
@@ -79,12 +84,12 @@ impl<'d> Gen<'_, 'd> {
             ExprKind::Local(name) | ExprKind::Var(name) => self.leaf(&names::ident(name)),
             ExprKind::Global { module, name, .. } => self.global(module, &names::ident(name)),
             ExprKind::Method { dict, name, .. } => {
+                #[cfg(feature = "release-opt")]
                 if let Some(direct) = self.direct_method(dict, name) {
-                    direct
-                } else {
-                    let dict = self.dict(dict);
-                    self.member(dict, name)
+                    return direct;
                 }
+                let dict = self.dict(dict);
+                self.member(dict, name)
             }
             ExprKind::Con(c) => self.constructor(c),
             ExprKind::Perform {
@@ -95,10 +100,10 @@ impl<'d> Gen<'_, 'd> {
             ExprKind::ServiceTag(key) => self.service_ref(key),
             ExprKind::Label(label) => self.string(label),
             ExprKind::Dicts(inner, dicts) => {
-                let dicts: Vec<Js<'d>> = dicts.iter().map(|d| self.dict(d)).collect();
                 if let ExprKind::Perform { effect, op, stages } = &inner.kind {
-                    self.operation(effect, op, stages, &dicts)
+                    self.operation(effect, op, stages, dicts)
                 } else {
+                    let dicts: Vec<Js<'d>> = dicts.iter().map(|d| self.dict(d)).collect();
                     let f = self.expr(inner);
                     call(self.a, f, &dicts)
                 }
@@ -112,10 +117,10 @@ impl<'d> Gen<'_, 'd> {
             } => self.app(e, func, arg, *stage, *arg_first),
             ExprKind::Lambda { params, body } => self.lambda(params, body, None, false),
             ExprKind::Block(stmts, result) => {
-                for stmt in stmts {
-                    self.stmt(stmt);
-                }
-                self.expr(result)
+                let scopes = self.emit_block_stmts(stmts, result);
+                let out = self.expr(result);
+                self.pop_block_scopes(&scopes);
+                out
             }
             ExprKind::If(c, t, f) => self.if_expr(c, t, f, None),
             ExprKind::Match(scrutinee, arms) => self.match_expr(scrutinee, arms, None),
@@ -128,11 +133,7 @@ impl<'d> Gen<'_, 'd> {
             ExprKind::Record(_) | ExprKind::Dictionary(_) | ExprKind::Update(..) => {
                 self.record_expr(e)
             }
-            ExprKind::RecordOverlay(left, right) => {
-                let values = self.ordered(&[left, right]);
-                let overlay = self.rt("recordOverlay");
-                call(self.a, overlay, &values)
-            }
+            ExprKind::RecordOverlay(left, right) => self.record_overlay(left, right),
             ExprKind::Field(record, label) => {
                 let r = self.expr(record);
                 self.field(r, label)
@@ -158,7 +159,7 @@ impl<'d> Gen<'_, 'd> {
             ExprKind::Generate { .. } | ExprKind::Each { .. } | ExprKind::Yield(_) => {
                 self.generated(e)
             }
-            ExprKind::Storage(storage) => self.storage(storage),
+            ExprKind::Storage(storage) => self.storage(e, storage),
             ExprKind::ReadOwnerEvidence => self.read_owner_evidence(),
             ExprKind::WithOwnerEvidence(owner, call) => self.with_owner_evidence(owner, call),
             ExprKind::Within(owner, call) => {
@@ -220,7 +221,9 @@ impl<'d> Gen<'_, 'd> {
         let mark = self.givens.len();
         let params = self.bind_givens(shown);
         let saved = mem::replace(&mut self.generator, false);
+        self.fn_depth += 1;
         let (stmts, value) = self.block(|g| g.expr(inner));
+        self.fn_depth -= 1;
         self.generator = saved;
         self.givens.truncate(mark);
         let body = self.arrow_body(&stmts, value);
@@ -304,73 +307,16 @@ impl<'d> Gen<'_, 'd> {
     }
 
     fn match_expr(&mut self, scrutinee: &Expr, arms: &[Arm], into: Option<&str>) -> Js<'d> {
+        #[cfg(feature = "release-opt")]
+        if let Some(result) = self.match_direct_get_expr(scrutinee, arms, into) {
+            return result;
+        }
         let s = self.expr(scrutinee);
         let s = self.subject(s);
         let r = into.map_or_else(|| self.temp(), str::to_owned);
         self.buf.push(self.declare(&r));
         self.arms(&s, arms, Some(&r));
         self.leaf(&r)
-    }
-
-    fn record_expr(&mut self, e: &Expr) -> Js<'d> {
-        match &e.kind {
-            ExprKind::Record(fields) => self.record(None, fields, true),
-            ExprKind::Dictionary(fields) => self.record(None, fields, false),
-            ExprKind::Update(record, fields) => self.record(Some(record), fields, false),
-            _ => unreachable!("record expression"),
-        }
-    }
-
-    /// A record literal, a dictionary literal, or an internal same-shape update.
-    /// Structural record literals (`canonical == true`) evaluate field
-    /// expressions in source order and emit properties in canonical sorted
-    /// UTF-16 label order so written field order is not observable.
-    fn record(
-        &mut self,
-        base: Option<&Expr>,
-        fields: &[(String, Expr)],
-        canonical: bool,
-    ) -> Js<'d> {
-        let a = self.a;
-        let mut all: Vec<&Expr> = base.into_iter().collect();
-        all.extend(fields.iter().map(|(_, v)| v));
-        let mut js = self.ordered(&all);
-        let mut order: Option<Vec<usize>> = None;
-        if canonical && base.is_none() && fields.len() > 1 {
-            let ord = flick_ir::utf16_sorted_indices(fields.len(), &|i| &fields[i].0);
-            let needs_spill = (0..ord.len()).any(|pos| {
-                let later = ord[pos];
-                !self.stable(js[later])
-                    && ord[pos + 1..]
-                        .iter()
-                        .any(|&earlier| earlier < later && !self.stable(js[earlier]))
-            });
-            if needs_spill {
-                for v in &mut js {
-                    *v = self.spill(*v);
-                }
-            }
-            order = Some(ord);
-        }
-        let values = &js[usize::from(base.is_some())..];
-        let mut entries = Vec::with_capacity(js.len());
-        if base.is_some() {
-            entries.push(docvec![
-                a,
-                "...",
-                js[0].at(a, Before::Other, After::Delimiter)
-            ]);
-        }
-        for pos in 0..fields.len() {
-            let i = order.as_ref().map_or(pos, |ord| ord[pos]);
-            entries.push(docvec![
-                a,
-                key(&fields[i].0),
-                ": ",
-                values[i].at(a, Before::Delimiter, After::Delimiter)
-            ]);
-        }
-        object(a, &entries, &js)
     }
 
     pub(super) fn stmt(&mut self, stmt: &IrStmt) {

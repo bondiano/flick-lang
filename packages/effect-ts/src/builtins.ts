@@ -102,4 +102,8 @@ export { recordOverlay } from "@flick-lang/runtime/core";
 
 export const recordLabels = (_labels: Erased, record: Fields): Array<string> => Object.keys(record).toSorted();
 
+export const borrowOwned = <R, A>(owner: R, callback: (loan: R) => A): Effect.Effect<A> =>
+  Effect.sync(() => callback(owner));
+export const borrowRead = <R, A>(owner: R, callback: (loan: R) => A): A => callback(owner);
+
 export { numberSameValue, numberStrictEqual } from "@flick-lang/runtime/core/text";

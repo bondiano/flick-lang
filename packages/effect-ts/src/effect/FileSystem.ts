@@ -8,6 +8,7 @@ import { type Context, Effect, FileSystem, Layer, Option, type PlatformError } f
 import type { Data } from "../data.ts";
 import { applyRuntime, type ServiceImpl, service } from "../effects.ts";
 import { nodeModule } from "../host.ts";
+import { isNodeFileSystem } from "@flick-lang/runtime/rt/effect/FileSystem";
 import { tag } from "@flick-lang/runtime/tags";
 import { mapError } from "./PlatformError.ts";
 
@@ -221,20 +222,29 @@ const call = <A>(f: unknown, args: ReadonlyArray<unknown>) =>
  * Effect code that reads directories and files and opens files; its
  * failures are the Flick errors the service fails with.
  */
-export const effectFileSystem: Effect.Effect<FileSystem.FileSystem, never, ServiceImpl> = /*#__PURE__*/ Effect.map(
+export const effectFileSystem: Effect.Effect<FileSystem.FileSystem, never, ServiceImpl> = /*#__PURE__*/ Effect.flatMap(
   Effect.service(FlickFileSystem),
-  (flick) =>
-    FileSystem.makeNoop({
-      readDirectory: (path, options) => call(flick["read_directory"], [options?.recursive ?? false, path]),
-      readFileString: (path) => call(flick["read_file_string"], [path]),
-      open: (path, options) =>
-        call(flick["open"], [
-          {
-            flag: options?.flag === undefined ? Option.none() : Option.some(openFlag.flick(options.flag)),
-            mode: Option.fromUndefinedOr(options?.mode),
-            noFollow: options?.noFollow ?? false,
-          },
-          path,
-        ]),
-    }),
+  (flick) => {
+    if (isNodeFileSystem(flick)) {
+      return Effect.provide(
+        Effect.service(FileSystem.FileSystem),
+        nodeModule("@effect/platform-node/NodeFileSystem").layer,
+      );
+    }
+    return Effect.succeed(
+      FileSystem.makeNoop({
+        readDirectory: (path, options) => call(flick["read_directory"], [options?.recursive ?? false, path]),
+        readFileString: (path) => call(flick["read_file_string"], [path]),
+        open: (path, options) =>
+          call(flick["open"], [
+            {
+              flag: options?.flag === undefined ? Option.none() : Option.some(openFlag.flick(options.flag)),
+              mode: Option.fromUndefinedOr(options?.mode),
+              noFollow: options?.noFollow ?? false,
+            },
+            path,
+          ]),
+      }),
+    );
+  },
 );

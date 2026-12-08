@@ -182,6 +182,7 @@ impl ModuleSignature {
                     name: member,
                     params,
                     manifest,
+                    ..
                 } if member == name && rest.is_empty() => {
                     if !params.is_empty() {
                         return Err(format!("type `{name}` requires its declared parameters"));

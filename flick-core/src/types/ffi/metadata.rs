@@ -302,11 +302,14 @@ impl Checker<'_> {
             }
         }
         for &i in &info.adapter.owned {
-            if i >= arity {
+            if i >= params.len() {
                 self.error(
                     codes::F001,
                     span,
-                    format!("`owned {i}` names an argument past the {arity} parameters of the call"),
+                    format!(
+                        "`owned {i}` names an argument past the {} parameters of the signature",
+                        params.len()
+                    ),
                 );
             }
         }

@@ -109,9 +109,9 @@ carry.
 | Binding | In the standard library | What it does |
 | - | - | - |
 | `flick:String length` | `String.length` | the number of code units |
-| `flick:String charCodeAt` | `String.char_code_at` | the unit at an index, `None` outside the string |
-| `flick:String slice` | `String.slice` | JS `slice`: a negative index counts from the end, an index past the end is the end, a reversed range is empty |
-| `flick:String indexOf`, `lastIndexOf` | `String.index_of`, `String.last_index_of` | the unit index of the first or last occurrence, matching units, so a lone surrogate finds half of a pair; the empty string is at `0` or at the length |
+| `flick:String flickCharCodeAt` | `String.char_code_at` | the unit at an index, `None` outside the string |
+| `flick:String flickSlice` | `String.slice` | JS `slice`: a negative index counts from the end, an index past the end is the end, a reversed range is empty |
+| `flick:String flickIndexOf`, `flickLastIndexOf` | `String.index_of`, `String.last_index_of` | the unit index of the first or last occurrence, matching units, so a lone surrogate finds half of a pair; the empty string is at `0` or at the length |
 | `flick:rt bytesFromList`, `bytesToList` | `Bytes.from_list`, `Bytes.to_list` | packed bytes of a list, `Err` with the index and value of the first outside `0..255` |
 | `flick:rt bytesEncodeUtf8` | `Bytes.encode_utf8` | UTF-8, a lone surrogate as U+FFFD |
 | `flick:rt bytesDecodeUtf8` | `Bytes.decode_utf8` | strict UTF-8: invalid, overlong and surrogate sequences give `None`; a byte order mark stays |

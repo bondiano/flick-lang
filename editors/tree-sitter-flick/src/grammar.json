@@ -116,6 +116,10 @@
         },
         {
           "type": "SYMBOL",
+          "name": "_ownership_type"
+        },
+        {
+          "type": "SYMBOL",
           "name": "parens"
         },
         {
@@ -178,6 +182,18 @@
         {
           "type": "STRING",
           "value": "("
+        },
+        {
+          "type": "CHOICE",
+          "members": [
+            {
+              "type": "SYMBOL",
+              "name": "_ownership_binder"
+            },
+            {
+              "type": "BLANK"
+            }
+          ]
         },
         {
           "type": "REPEAT",
@@ -1497,6 +1513,99 @@
         }
       ]
     },
+    "_ownership_type": {
+      "type": "PREC_DYNAMIC",
+      "value": 1,
+      "content": {
+        "type": "SEQ",
+        "members": [
+          {
+            "type": "ALIAS",
+            "content": {
+              "type": "CHOICE",
+              "members": [
+                {
+                  "type": "STRING",
+                  "value": "linear"
+                },
+                {
+                  "type": "STRING",
+                  "value": "affine"
+                }
+              ]
+            },
+            "named": true,
+            "value": "keyword"
+          },
+          {
+            "type": "CHOICE",
+            "members": [
+              {
+                "type": "ALIAS",
+                "content": {
+                  "type": "CHOICE",
+                  "members": [
+                    {
+                      "type": "STRING",
+                      "value": "unboxed"
+                    },
+                    {
+                      "type": "STRING",
+                      "value": "untagged"
+                    }
+                  ]
+                },
+                "named": true,
+                "value": "keyword"
+              },
+              {
+                "type": "BLANK"
+              }
+            ]
+          },
+          {
+            "type": "ALIAS",
+            "content": {
+              "type": "STRING",
+              "value": "type"
+            },
+            "named": true,
+            "value": "keyword"
+          }
+        ]
+      }
+    },
+    "_ownership_binder": {
+      "type": "PREC_DYNAMIC",
+      "value": 1,
+      "content": {
+        "type": "SEQ",
+        "members": [
+          {
+            "type": "ALIAS",
+            "content": {
+              "type": "CHOICE",
+              "members": [
+                {
+                  "type": "STRING",
+                  "value": "linear"
+                },
+                {
+                  "type": "STRING",
+                  "value": "affine"
+                }
+              ]
+            },
+            "named": true,
+            "value": "keyword"
+          },
+          {
+            "type": "SYMBOL",
+            "name": "identifier"
+          }
+        ]
+      }
+    },
     "boolean": {
       "type": "CHOICE",
       "members": [
@@ -1861,6 +1970,14 @@
         {
           "type": "STRING",
           "value": "atomic"
+        },
+        {
+          "type": "STRING",
+          "value": "linear"
+        },
+        {
+          "type": "STRING",
+          "value": "affine"
         }
       ]
     },
@@ -2210,6 +2327,14 @@
     ],
     [
       "_use",
+      "identifier"
+    ],
+    [
+      "_ownership_type",
+      "identifier"
+    ],
+    [
+      "_ownership_binder",
       "identifier"
     ],
     [

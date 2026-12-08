@@ -1,14 +1,24 @@
-use flick_ir::{StorageExpr, StorageOp};
+use flick_ir::{AtomicAccess, Expr, ExprKind, IrType, Stage, StorageExpr, StorageOp, StorageOwner};
 use flick_pretty::docvec;
 
 use super::Gen;
 use super::doc::{After, Before, Js, Stmt, object};
 use super::expr::key;
 
+fn borrow_callback_stage(cb: &Expr) -> Stage {
+    if let Some(IrType::Fun { stage, .. }) = cb.ty.as_deref() {
+        return *stage;
+    }
+    match &cb.kind {
+        ExprKind::Lambda { params, .. } => params.last().map_or(Stage::Pure, |p| p.stage),
+        _ => Stage::Pure,
+    }
+}
+
 impl<'d> Gen<'_, 'd> {
     /// Local/owner-confined handles are fresh JS objects. The checked region
     /// itself has no runtime representation.
-    pub(super) fn storage(&mut self, storage: &StorageExpr) -> Js<'d> {
+    pub(super) fn storage(&mut self, expr: &Expr, storage: &StorageExpr) -> Js<'d> {
         let a = self.a;
         let args = &storage.operands;
         match &storage.op {
@@ -29,7 +39,12 @@ impl<'d> Gen<'_, 'd> {
                     .collect::<Vec<_>>();
                 object(a, &entries, &values)
             }
-            StorageOp::Load { field, .. } => {
+            StorageOp::Load { field, .. }
+            | StorageOp::Atomic {
+                owner: StorageOwner::Local(_) | StorageOwner::Confined | StorageOwner::Exclusive,
+                field,
+                access: AtomicAccess::Load(_),
+            } => {
                 let receiver = self.expr(&args[0]);
                 let value = self.field(receiver, field);
                 // Even a simple local.member must be read here, before a later write.
@@ -53,7 +68,11 @@ impl<'d> Gen<'_, 'd> {
                 ));
                 self.leaf("undefined")
             }
-            StorageOp::Transfer | StorageOp::Borrow { .. } | StorageOp::Atomic { .. } => {
+            StorageOp::Borrow { .. } => {
+                let stage = borrow_callback_stage(&args[1]);
+                self.app(expr, &args[1], &args[0], stage, true)
+            }
+            StorageOp::Transfer | StorageOp::Atomic { .. } => {
                 unreachable!("backend storage capabilities checked before emission")
             }
         }

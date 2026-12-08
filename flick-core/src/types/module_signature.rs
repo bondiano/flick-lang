@@ -224,13 +224,13 @@ fn inferred_type_parameters(definition: &TypeDef) -> Vec<super::ty::Binder> {
     let mut kind = &definition.kind;
     while let Kind::Arrow(parameter, result) = kind {
         let index = parameters.len();
-        parameters.push(super::ty::Binder {
-            name: names
+        parameters.push(super::ty::Binder::new(
+            names
                 .get(index)
                 .cloned()
                 .unwrap_or_else(|| format!("a{index}")),
-            kind: (**parameter).clone(),
-        });
+            (**parameter).clone(),
+        ));
         kind = result;
     }
     parameters
@@ -328,9 +328,9 @@ impl ModuleSignature {
         }
     }
     pub(crate) fn definition(&self) -> TypeDef {
-        TypeDef {
-            kind: Kind::Module,
-            form: match self {
+        TypeDef::of(
+            Kind::Module,
+            match self {
                 Self::Structure { requirements } => Form::ModuleContract {
                     requirements: requirements.clone(),
                 },
@@ -338,10 +338,7 @@ impl ModuleSignature {
                     signature: Box::new(self.clone()),
                 },
             },
-            variance: Vec::new(),
-            native: None,
-            waits: Vec::new(),
-        }
+        )
     }
     pub fn from_interface(interface: &Interface) -> Self {
         if let Some(signature) = &interface.parameterized {
@@ -402,6 +399,7 @@ impl ModuleSignature {
                                     name: export.entity.name.clone(),
                                     params,
                                     manifest,
+                                    ownership: definition.ownership,
                                 });
                             }
                         }

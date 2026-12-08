@@ -1,6 +1,6 @@
 //! Comparison, branch, boolean logic, and unary negation Wasm codegen for Tier-2 regions.
 
-#![cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+#![cfg(feature = "wasm-region-emit")]
 
 use flick_core::ir::BinOp;
 use flick_core::numeric::Num;

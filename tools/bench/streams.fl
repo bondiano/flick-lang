@@ -1,0 +1,54 @@
+// Stream benchmark: a pure pipeline over 1 000 000 elements, an effectful Ref
+// stage over 200 000 elements, and a queue-backed stream over 100 000 elements.
+module App.Main exposing (main)
+
+/// Pure pipeline: range, map, filter, run_fold over 1 000 000 Ints.
+pure_part : Unit ->{} Int
+let pure_part () =
+  Stream.range 1 1000000
+  |> Stream.map (_ * 3 + 1)
+  |> Stream.filter (_ % 2 == 0)
+  |> Stream.run_fold 0 (+)
+
+/// Effectful pipeline: map_effect touching a Ref over 200 000 Ints.
+effect_part : Unit ->{} Int
+let effect_part () =
+  let state : Ref Int = Ref.make 0
+  Stream.range 1 200000
+  |> Stream.map_effect (fun x ->
+    Ref.set state (Ref.get state + x)
+    Ref.get state
+  )
+  |> Stream.run_fold 0 (+)
+
+/// Queue-backed stream: feed 100 000 Ints in batches of 256 through a Queue.
+queue_part : Unit ->{Async} Int
+let queue_part () =
+  let q : Queue.Queue none Int = Queue.bounded 4096
+  scope s {
+    let _producer =
+      Fiber.spawn
+        s
+        (fun _ -> ())
+        (task {
+          let batch_size = 256
+          let total = 100000
+          feed : Int ->{Async} Unit
+          let rec feed i =
+            if i > total then
+              ignore (Queue.end q)
+            else
+              let hi = if i + batch_size - 1 > total then total else i + batch_size - 1
+              ignore (Queue.offer_all (List.range i (hi + 1)) q)
+              feed (hi + 1)
+          feed 1
+        })
+    Stream.from_queue q |> Stream.run_fold 0 (+)
+  }
+
+main : Unit ->{Host.Console, Async; AppError} Unit
+let main () =
+  let a = pure_part ()
+  let b = effect_part ()
+  let c = queue_part ()
+  Platform.stdout_line (show a ++ " " ++ show b ++ " " ++ show c)

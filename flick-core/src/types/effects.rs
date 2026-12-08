@@ -197,6 +197,7 @@ impl Checker<'_> {
         self.cx.runtime = true;
         self.cx.stage.runtime = true;
         self.cx.stage.calls += 1;
+        self.ownership_record_effect(span);
         if self.cx.stage.storage.required.is_some() {
             self.error(
                 codes::E001,

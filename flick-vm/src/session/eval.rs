@@ -325,7 +325,7 @@ impl VmSession {
         }
     }
 
-    pub(super) fn ensure_root_layer(
+    pub(crate) fn ensure_root_layer(
         &mut self,
         root: Option<&Name>,
         interrupt: Option<Arc<AtomicBool>>,

@@ -4,6 +4,7 @@ use crate::iface::{Interface, Namespace, support, write};
 use crate::ir::tests::check_text;
 use crate::source::SourceMap;
 use crate::types::ForeignBackendSpec;
+use crate::types::Ownership;
 use crate::types::{Form, Kind, ModuleRequirement, ShortFunctions, Thresholds, Type};
 use std::slice;
 
@@ -213,6 +214,7 @@ fn inferred_witness_kind_is_closed_before_json_and_reopens_in_a_fresh_consumer()
                 variance: Vec::new(),
                 native: None,
                 waits: Vec::new(),
+                ownership: Ownership::Unrestricted,
             }),
             blocked: None,
             at: None,

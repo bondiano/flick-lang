@@ -85,10 +85,10 @@ impl Checker<'_> {
             let Some(root) = root else {
                 return Type::Error;
             };
-            let value = self.infer(root);
+            let value = self.infer_field_receiver(root);
             return self.read_steps(value, &steps);
         }
-        let record = self.infer(target);
+        let record = self.infer_field_receiver(target);
         self.read_steps(record, &[node])
     }
 
@@ -112,13 +112,14 @@ impl Checker<'_> {
         // a polymorphic field (`S.Impl`, a dictionary) is used at an instance,
         // with the dictionaries of its constraints, like a name
         if let Some(field) = self.known_field(record, &label) {
+            self.ownership_project_record(record, &label, at);
             return self.instantiate(&field, at);
         }
         let field = self.fresh();
         let rest = self.fresh();
         let shape = Type::Record(Row {
             entries: vec![(Elem::named(&label), field.clone())],
-            tail: Some(Box::new(rest)),
+            tail: Some(Box::new(rest.clone())),
             ..Row::default()
         });
         if self.unify(&self.whnf(record), &shape).is_err() {
@@ -132,6 +133,7 @@ impl Checker<'_> {
             );
             return Type::Error;
         }
+        self.ownership_discard_type(&rest, at, super::ownership::DiscardReason::ProjectRecord);
         self.instantiate(&field, at)
     }
 

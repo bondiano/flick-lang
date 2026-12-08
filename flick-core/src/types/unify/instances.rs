@@ -1,6 +1,7 @@
 //! Instantiating and skolemizing checked schemes.
 
 use crate::source::Span;
+use crate::types::classes::ownership::binder_implicit_constraints;
 use crate::types::kinds::Kind;
 use crate::types::{Checker, Elem, ty::Type, type_let::outer_calls, typing::passes_dictionary};
 use std::collections::HashSet;
@@ -77,6 +78,10 @@ impl Checker<'_> {
                 for c in &constraints {
                     self.want(c.substitute(&subst), span);
                 }
+                let arg_types: Vec<Type> = recorded.iter().map(|(_, t)| t.clone()).collect();
+                for c in binder_implicit_constraints(&vars, &arg_types) {
+                    self.want(c, span);
+                }
                 let body = body.substitute(&subst);
                 self.error_elements(&body, span);
                 let (rest, more) = self.instantiate_args(&body, span);
@@ -136,8 +141,16 @@ impl Checker<'_> {
                     })
                     .collect();
                 let (body, mut more, mut givens) = self.skolemize(&body.substitute(&subst));
+                let skolem_types: Vec<Type> = subst.iter().map(|(_, t)| t.clone()).collect();
+                let implicit = binder_implicit_constraints(&vars, &skolem_types);
                 more.splice(0..0, subst.iter().cloned());
-                givens.splice(0..0, constraints.iter().map(|c| c.substitute(&subst)));
+                givens.splice(
+                    0..0,
+                    constraints
+                        .iter()
+                        .map(|c| c.substitute(&subst))
+                        .chain(implicit),
+                );
                 (body, more, givens)
             }
             other => (other, Vec::new(), Vec::new()),

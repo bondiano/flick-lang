@@ -8,7 +8,12 @@ const root = fileURLToPath(new URL("../../", import.meta.url));
 const explanations = path.join(root, "flick-diagnostics/src/diagnostics/explain");
 const translations = path.join(root, "docs/src/error-translations");
 const content = path.join(root, "docs/src/content/docs");
-const registry = readFileSync(path.join(root, "flick-diagnostics/src/diagnostics/codes.rs"), "utf8");
+const registry = [
+  "flick-diagnostics/src/diagnostics/codes.rs",
+  "flick-diagnostics/src/diagnostics/codes/platform.rs",
+]
+  .map((file) => readFileSync(path.join(root, file), "utf8"))
+  .join("\n");
 const entries = [...registry.matchAll(/^\s*([A-Z]\d{3}) = (\w+) \d+, "([^"]+)"(?: as "([^"]+)")?;/gm)]
   .map(([, short, area, title, spelling]) => ({ short, code: spelling ?? `FLICK-${short}`, area, title }));
 // The public index follows `Area::ALL` in `flick-diagnostics/src/diagnostics/codes/code.rs`.

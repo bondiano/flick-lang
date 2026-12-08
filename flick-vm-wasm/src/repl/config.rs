@@ -38,12 +38,20 @@ pub struct ReplVmConfigJson {
     /// Optional CLI arguments exposed through `Host.Arguments.args`.
     #[serde(default)]
     pub program_args: Option<Vec<String>>,
+    /// Enables browser WebAssembly Tier-2 regions (default: `true`).
+    #[serde(default)]
+    pub regions: Option<bool>,
+    /// Test hook: forces a Wasm guard bailout in Tier-2 pure regions (default: `false`).
+    #[serde(default)]
+    pub force_region_guard_fail: Option<bool>,
 }
 
 pub(super) struct ResolvedReplConfig {
     pub(super) host_mode: HostMode,
     pub(super) sandbox: SandboxConfig,
     pub(super) program_args: Vec<String>,
+    pub(super) regions: bool,
+    pub(super) force_region_guard_fail: bool,
 }
 
 const fn default_browser_capabilities() -> CapabilitySet {
@@ -109,6 +117,8 @@ pub(super) fn parse_repl_config(raw: Option<&str>) -> Result<ResolvedReplConfig,
             .with_capabilities(caps)
             .with_limits(limits),
         program_args: cfg.program_args.unwrap_or_default(),
+        regions: cfg.regions.unwrap_or(true),
+        force_region_guard_fail: cfg.force_region_guard_fail.unwrap_or(false),
     })
 }
 

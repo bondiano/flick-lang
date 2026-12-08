@@ -88,7 +88,7 @@ let main () =
 
 /// `flick build args` in `dir`, with the cache directory beside it, so what one
 /// build saves the next one reads.
-fn build(dir: &Path, args: &[&str]) {
+pub(super) fn build(dir: &Path, args: &[&str]) {
     let cache = dir.parent().expect("a parent").join("cache");
     let out = Command::new(env!("CARGO_BIN_EXE_flick"))
         .arg("build")
@@ -101,7 +101,7 @@ fn build(dir: &Path, args: &[&str]) {
 }
 
 /// What the runner in `dist` of `dir` prints; it must exit cleanly.
-fn run(dir: &Path) -> String {
+pub(super) fn run(dir: &Path) -> String {
     let out = Command::new("node")
         .arg(Path::new("dist").join(runner_path(false)))
         .current_dir(dir)

@@ -18,7 +18,7 @@ use crate::tier0::{
     SessionRunSpec, SuspendedMainTier0, Value, abort_main_tier0, execute_session_step,
     start_main_tier0, step_main_tier0,
 };
-use crate::tier1::opcode::Prepared;
+use crate::tier1::opcode::{PrepareOpts, Prepared};
 use crate::tier1::session as tier1_session;
 use crate::tier1::stepper::{SuspendedTier1, Tier1StepResult};
 
@@ -56,6 +56,13 @@ impl ActiveMainTask {
         }
     }
 
+    pub(crate) fn active_host_resources(&self) -> Vec<(String, String, String)> {
+        match self {
+            Self::Tier0(t0) => t0.active_host_resources(),
+            Self::Tier1(t1) => t1.active_host_resources(),
+        }
+    }
+
     pub(crate) fn abort(
         self,
         heap: &mut Heap,
@@ -70,11 +77,6 @@ impl ActiveMainTask {
 }
 
 impl VmSession {
-    /// Links `incoming` into this session's accumulated program without running `main`.
-    pub fn load_program(&mut self, incoming: &Program) {
-        self.program.load(incoming);
-    }
-
     /// Releases an [`AttachMainOutcome`], shuts down the session cleanly, and returns
     /// `(stdout, stderr, Result<(), String>)`.
     pub fn finish_main_outcome(
@@ -312,30 +314,44 @@ impl VmSession {
     ) -> Result<ActiveMainTask, Box<ExecutionReport>> {
         if self.tier == ExecutionTier::Tier1 && bridge.is_none() {
             let extra_codes = self.all_pinned_codes();
-            tier1_session::prepare_session(self.program.program(), entry, root, &extra_codes)
-                .map_err(|_| Error::UnsupportedOperation("unsupported operation on tier 1"))
-                .and_then(|img| {
-                    verify_bytecode(&img).map_err(|e| Error::VerificationFailed(e.to_string()))?;
-                    SuspendedTier1::start_main(
-                        &mut self.heap,
-                        img,
-                        self.execution,
-                        &mut self.persistent,
-                        self.fuel,
-                        self.host_mode,
-                        self.program_args.clone(),
-                        process_interrupt,
-                        console_sink,
-                    )
+            // Keep session `CodeId`s canonical (no synthetic specialization IDs
+            // leaking into persistent globals or `:image save`) and avoid folding
+            // pre-initialized globals from static initializers on warm images.
+            let opts = PrepareOpts {
+                closed_dict_pool: self.persistent.globals.is_empty(),
+                closure_spec: false,
+                ..PrepareOpts::all()
+            };
+            tier1_session::prepare_session_with_opts(
+                self.program.program(),
+                entry,
+                root,
+                &extra_codes,
+                opts,
+            )
+            .map_err(|_| Error::UnsupportedOperation("unsupported operation on tier 1"))
+            .and_then(|img| {
+                verify_bytecode(&img).map_err(|e| Error::VerificationFailed(e.to_string()))?;
+                SuspendedTier1::start_main(
+                    &mut self.heap,
+                    img,
+                    self.execution,
+                    &mut self.persistent,
+                    self.fuel,
+                    self.host_mode,
+                    self.program_args.clone(),
+                    process_interrupt,
+                    console_sink,
+                )
+            })
+            .map(|t1| ActiveMainTask::Tier1(Box::new(t1)))
+            .map_err(|err| {
+                Box::new(ExecutionReport {
+                    outcome: ProgramOutcome::Fault(err),
+                    stdout: String::new(),
+                    stderr: String::new(),
                 })
-                .map(|t1| ActiveMainTask::Tier1(Box::new(t1)))
-                .map_err(|err| {
-                    Box::new(ExecutionReport {
-                        outcome: ProgramOutcome::Fault(err),
-                        stdout: String::new(),
-                        stderr: String::new(),
-                    })
-                })
+            })
         } else {
             start_main_tier0(
                 &mut self.heap,

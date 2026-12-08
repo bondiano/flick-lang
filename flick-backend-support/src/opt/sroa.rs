@@ -6,8 +6,14 @@
 use std::collections::HashMap;
 
 use super::types::filter_binder_types;
-use crate::ir::{Expr, ExprKind, Pat, Stmt};
-use flick_ir::{IrType, TypeRef};
+use super::walk::{applied, rename, size, total};
+use crate::ir::{Arm, Expr, ExprKind, Lit, Pat, Stmt};
+use flick_ir::{Arith, BinOp, IrType, Num, TypeRef};
+
+/// Max IR size of a pure branching tuple `let (a, b) = <if/match>` that may be
+/// split into one `let` per non-wild binder so downstream variant SROA can
+/// scalarize each component independently.
+const BRANCH_TUPLE_MAX_SIZE: usize = 28;
 
 /// Splits the records and tuples bound in `stmts` that only feed reads of
 /// their parts; whether anything changed.
@@ -15,6 +21,13 @@ pub fn split(stmts: &mut Vec<Stmt>, result: &mut Expr) -> bool {
     let mut changed = false;
     let mut i = 0;
     while i < stmts.len() {
+        if let Some(lets) = split_branching_tuple(&stmts[i]) {
+            let count = lets.len();
+            stmts.splice(i..=i, lets);
+            i += count;
+            changed = true;
+            continue;
+        }
         let parts = match &stmts[i] {
             Stmt::Let {
                 pat: Pat::Bind(name),
@@ -218,4 +231,177 @@ fn replace(e: &mut Expr, name: &str, local: &dyn Fn(&str) -> String) {
         return;
     }
     e.each_child_mut(&mut |c| replace(c, name, local));
+}
+
+/// Splits `let (a, b, ...) = <pure branching tuple>` into one `let` per
+/// non-wild binder when the RHS is small, pure, and every branch ends in a
+/// tuple literal of matching arity.
+fn split_branching_tuple(stmt: &Stmt) -> Option<Vec<Stmt>> {
+    let Stmt::Let {
+        pat: Pat::Tuple(pats),
+        binder_types,
+        value,
+    } = stmt
+    else {
+        return None;
+    };
+    if pats.len() < 2
+        || !matches!(
+            value.kind,
+            ExprKind::Match(..) | ExprKind::If(..) | ExprKind::Block(..)
+        )
+        || !pats.iter().all(|p| matches!(p, Pat::Bind(_) | Pat::Wild))
+        || size(value) > BRANCH_TUPLE_MAX_SIZE
+        || !pure_branching_tuple(value, pats.len())
+    {
+        return None;
+    }
+    // Avoid shadowing any free local in `value` when emitting sequential `let`s.
+    let mut seen_binders: Vec<&str> = Vec::new();
+    for p in pats {
+        if let Pat::Bind(name) = p {
+            if value.uses(name) > 0 || seen_binders.contains(&name.as_str()) {
+                return None;
+            }
+            seen_binders.push(name.as_str());
+        }
+    }
+    let elem_tys = match value.ty.as_deref() {
+        Some(IrType::Tuple(ts)) if ts.len() == pats.len() => Some(ts),
+        _ => None,
+    };
+    let mut lets = Vec::new();
+    for (k, pat) in pats.iter().enumerate() {
+        let Pat::Bind(name) = pat else {
+            continue;
+        };
+        let bt = filter_binder_types(pat, binder_types);
+        let elem_ty = elem_tys
+            .and_then(|ts| ts.get(k).cloned())
+            .or_else(|| bt.first().map(|(_, t)| t.clone()));
+        let mut projected = project_branching_tuple(value, k, elem_ty.as_ref());
+        if k > 0 {
+            rename(&mut projected, &format!("$t{k}"));
+        }
+        lets.push(Stmt::let_typed(Pat::Bind(name.clone()), bt, projected));
+    }
+    Some(lets)
+}
+
+fn is_total_or_nonzero_div(op: BinOp, rhs: &Expr) -> bool {
+    if matches!(op, BinOp::Arith(Arith::Div | Arith::Rem, Num::BigInt)) {
+        return matches!(&rhs.kind, ExprKind::Lit(Lit::BigInt(s)) if s != "0");
+    }
+    if matches!(op, BinOp::Arith(Arith::Div | Arith::Rem, _)) {
+        return matches!(&rhs.kind, ExprKind::Lit(Lit::Int(n)) if *n != 0);
+    }
+    total(op)
+}
+
+fn is_pure_branch_expr(e: &Expr) -> bool {
+    match &e.kind {
+        ExprKind::Lit(_)
+        | ExprKind::Local(_)
+        | ExprKind::Global { .. }
+        | ExprKind::Con(_)
+        | ExprKind::Label(_)
+        | ExprKind::ServiceTag(_) => true,
+        ExprKind::Tuple(items) | ExprKind::List(items) => items.iter().all(is_pure_branch_expr),
+        ExprKind::Record(fields) => fields.iter().all(|(_, v)| is_pure_branch_expr(v)),
+        ExprKind::Field(inner, _) | ExprKind::Not(inner) | ExprKind::Neg(_, inner) => {
+            is_pure_branch_expr(inner)
+        }
+        ExprKind::Binary(op, l, r) => {
+            is_total_or_nonzero_div(*op, r) && is_pure_branch_expr(l) && is_pure_branch_expr(r)
+        }
+        ExprKind::App { .. } => {
+            applied(e).is_some_and(|(_, args)| args.into_iter().all(is_pure_branch_expr))
+        }
+        ExprKind::If(c, t, f) => {
+            is_pure_branch_expr(c) && is_pure_branch_expr(t) && is_pure_branch_expr(f)
+        }
+        ExprKind::Match(s, arms) => {
+            !arms.is_empty()
+                && is_pure_branch_expr(s)
+                && arms.iter().all(|a| {
+                    a.guard.as_ref().is_none_or(is_pure_branch_expr) && is_pure_branch_expr(&a.body)
+                })
+        }
+        ExprKind::Block(stmts, tail) => {
+            stmts.iter().all(|s| {
+                matches!(
+                    s,
+                    Stmt::Let { pat, value, .. } if pat.irrefutable() && is_pure_branch_expr(value)
+                )
+            }) && is_pure_branch_expr(tail)
+        }
+        _ => false,
+    }
+}
+
+fn pure_branching_tuple(e: &Expr, arity: usize) -> bool {
+    match &e.kind {
+        ExprKind::Tuple(items) => items.len() == arity && items.iter().all(is_pure_branch_expr),
+        ExprKind::If(c, t, f) => {
+            is_pure_branch_expr(c)
+                && pure_branching_tuple(t, arity)
+                && pure_branching_tuple(f, arity)
+        }
+        ExprKind::Match(s, arms) => {
+            !arms.is_empty()
+                && is_pure_branch_expr(s)
+                && arms.iter().all(|a| {
+                    a.guard.as_ref().is_none_or(is_pure_branch_expr)
+                        && pure_branching_tuple(&a.body, arity)
+                })
+        }
+        ExprKind::Block(stmts, tail) => {
+            stmts.iter().all(|s| {
+                matches!(
+                    s,
+                    Stmt::Let { pat, value, .. } if pat.irrefutable() && is_pure_branch_expr(value)
+                )
+            }) && pure_branching_tuple(tail, arity)
+        }
+        _ => false,
+    }
+}
+
+fn project_branching_tuple(e: &Expr, index: usize, elem_ty: Option<&TypeRef>) -> Expr {
+    match &e.kind {
+        ExprKind::Tuple(items) => items[index].clone(),
+        ExprKind::If(c, t, f) => Expr::with_ty(
+            ExprKind::If(
+                c.clone(),
+                Box::new(project_branching_tuple(t, index, elem_ty)),
+                Box::new(project_branching_tuple(f, index, elem_ty)),
+            ),
+            e.span,
+            elem_ty.cloned(),
+        ),
+        ExprKind::Match(s, arms) => Expr::with_ty(
+            ExprKind::Match(
+                s.clone(),
+                arms.iter()
+                    .map(|a| Arm {
+                        pat: a.pat.clone(),
+                        binder_types: a.binder_types.clone(),
+                        guard: a.guard.clone(),
+                        body: project_branching_tuple(&a.body, index, elem_ty),
+                    })
+                    .collect(),
+            ),
+            e.span,
+            elem_ty.cloned(),
+        ),
+        ExprKind::Block(stmts, tail) => Expr::with_ty(
+            ExprKind::Block(
+                stmts.clone(),
+                Box::new(project_branching_tuple(tail, index, elem_ty)),
+            ),
+            e.span,
+            elem_ty.cloned(),
+        ),
+        _ => unreachable!("verified by pure_branching_tuple"),
+    }
 }

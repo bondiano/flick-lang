@@ -8,14 +8,9 @@ use crate::diagnostics::codes;
 /// Whether a kind signature or a `type let` starts here, maybe after the
 /// modifiers of a type, which neither takes.
 pub(super) fn ahead(p: &Parser) -> bool {
-    let mut i = usize::from(p.at(K::OpaqueKw));
-    let word = |w| super::decl::word_at(p, i, w);
-    if p.nth(i) == K::Ident && (word("unboxed") || word("untagged")) {
-        i += 1;
-    }
-    if p.nth(i) != K::TypeKw {
+    let Some(i) = super::decl::type_kw_offset(p) else {
         return false;
-    }
+    };
     let alias = super::decl::word_at(p, i + 1, "alias") && p.nth(i + 2) == K::Con;
     let name = i + 1 + usize::from(alias);
     p.nth(i + 1) == K::LetKw || (p.nth(name) == K::Con && p.nth(name + 1) == K::Colon)
@@ -25,6 +20,10 @@ pub(super) fn ahead(p: &Parser) -> bool {
 pub(super) fn declaration(p: &mut Parser) {
     let m = p.start();
     let mut modified = p.eat(K::OpaqueKw);
+    if let Some(kw) = super::decl::ownership_word(p, 0) {
+        p.bump_as(kw);
+        modified = true;
+    }
     if p.at(K::Ident) {
         p.bump();
         modified = true;

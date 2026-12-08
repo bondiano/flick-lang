@@ -312,10 +312,7 @@ fn incompatible_swap_is_refused_atomically_and_lists_all_transitive_dependents()
     let _ = session.eval_declarations(&prog, "A", &[Name::new("A", "leaf")], None, None);
 
     let poly_id = Type::Forall {
-        vars: vec![Binder {
-            name: "a".to_owned(),
-            kind: Kind::Type,
-        }],
+        vars: vec![Binder::new("a".to_owned(), Kind::Type)],
         constraints: Vec::new(),
         body: Box::new(pure_fun(
             Type::Var("a".to_owned()),
@@ -392,10 +389,7 @@ fn incompatible_swap_is_refused_atomically_and_lists_all_transitive_dependents()
         ..Row::default()
     });
     let param_s = Type::Forall {
-        vars: vec![Binder {
-            name: "s".to_owned(),
-            kind: Kind::Region,
-        }],
+        vars: vec![Binder::new("s".to_owned(), Kind::Region)],
         constraints: Vec::new(),
         body: Box::new(rt_fun(
             thunk(Some(region_s)),

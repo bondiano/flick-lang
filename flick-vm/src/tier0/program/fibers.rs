@@ -97,6 +97,8 @@ enum ParkReason {
         allow(dead_code)
     )]
     ForeignAsync { call_id: u64 },
+    #[cfg(not(target_arch = "wasm32"))]
+    HostTask { id: u64 },
 }
 
 struct FiberRecord {

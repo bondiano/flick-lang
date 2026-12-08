@@ -32,11 +32,13 @@ impl Checker<'_> {
 
     pub(super) fn await_expression(&mut self, node: &Node, operand: &Node, ty: &Type) -> Type {
         let input = self.whnf(ty);
+        let input = self.once_parts(&input).unwrap_or(input);
         if matches!(input, Type::Error) {
             return Type::Error;
         }
         self.solve_classes(false);
         let input = self.whnf(ty);
+        let input = self.once_parts(&input).unwrap_or(input);
         let givens = self.closure(&self.classes.givens);
         let class = Type::lang(Lang::Awaitable);
         let span = self.span(node);

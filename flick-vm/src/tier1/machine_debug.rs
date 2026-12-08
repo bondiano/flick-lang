@@ -1,6 +1,6 @@
 //! The debugger's checks inside the tier-1 step loop.
 
-#[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+#[cfg(feature = "wasm-region-emit")]
 use crate::debug::DebugRun;
 use crate::debug::{Site, raised_defect};
 use crate::tier0::Error;
@@ -87,7 +87,7 @@ impl Machine<'_, '_> {
     }
 
     /// Whether a native region must run as bytecode for the debugger.
-    #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+    #[cfg(feature = "wasm-region-emit")]
     pub(super) fn debug_blocks_native(&self) -> bool {
         self.debug.as_deref().is_some_and(DebugRun::blocks_native)
     }

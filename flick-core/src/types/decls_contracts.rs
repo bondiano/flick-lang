@@ -132,6 +132,7 @@ impl Checker<'_> {
                             name,
                             params,
                             manifest,
+                            ownership: super::convert::node_ownership(member),
                         });
                     }
                 }
@@ -274,10 +275,13 @@ impl Checker<'_> {
                 name,
                 category: ModuleNominalKind::Class,
                 identity: None,
-                definition: Some(Box::new(TypeDef {
-                    kind: Kind::arrows(params.iter().map(|p| p.kind.clone()), Kind::Constraint),
-                    form: Form::Class {
+                definition: Some(Box::new(TypeDef::of(
+                    Kind::arrows(params.iter().map(|p| p.kind.clone()), Kind::Constraint),
+                    Form::Class {
                         params: params.iter().map(|p| p.name.clone()).collect(),
+                        param_ownership: super::classes::ownership::normalize_param_ownership(
+                            params.iter().map(|p| p.ownership).collect(),
+                        ),
                         supers,
                         fundeps,
                         methods: method_names,
@@ -285,10 +289,7 @@ impl Checker<'_> {
                         default_sigs: Vec::new(),
                         derive: false,
                     },
-                    variance: Vec::new(),
-                    native: None,
-                    waits: Vec::new(),
-                })),
+                ))),
                 methods,
             });
         }
@@ -311,17 +312,14 @@ impl Checker<'_> {
                 name,
                 category: ModuleNominalKind::Service,
                 identity: None,
-                definition: Some(Box::new(TypeDef {
-                    kind: Kind::arrows(params.iter().map(|p| p.kind.clone()), Kind::Service),
-                    form: Form::Service {
+                definition: Some(Box::new(TypeDef::of(
+                    Kind::arrows(params.iter().map(|p| p.kind.clone()), Kind::Service),
+                    Form::Service {
                         params: params.iter().map(|p| p.name.clone()).collect(),
                         operations,
                         effect: false,
                     },
-                    variance: Vec::new(),
-                    native: None,
-                    waits: Vec::new(),
-                })),
+                ))),
                 methods: Vec::new(),
             });
         }
@@ -428,10 +426,11 @@ impl Checker<'_> {
                     Some(node) => self.kind(node),
                     None => self.kinds.fresh(),
                 };
-                Some(Binder {
-                    name: name.text(self.text).to_owned(),
+                Some(Binder::with_ownership(
+                    name.text(self.text).to_owned(),
                     kind,
-                })
+                    super::convert::node_ownership(param),
+                ))
             })
             .collect()
     }

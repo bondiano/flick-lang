@@ -468,7 +468,10 @@ import App.Public as P exposing (MonadError(..), Box(..), Token(..))
             ),
             (
                 "Box",
-                &["Empty : Box a", "Box : a^captures -> (Box a)^{captures}"][..],
+                &[
+                    "Empty : forall (linear a). Box a",
+                    "Box : forall (linear a) captures. a^captures -> (Box a)^{captures}",
+                ][..],
             ),
             ("Token", &["Visible : Token"][..]),
         ] {

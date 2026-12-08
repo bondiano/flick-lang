@@ -8,8 +8,7 @@ import List.Slice
 /// `xs |> cartesian ys`: every pair of an element of `xs` and one of `ys`.
 cartesian : List b -> List a -> List (a, b)
 let cartesian ys xs = cartesian_with ys (fun a b -> (a, b)) xs
-  @native "flick:Array" "cartesian" when js || go || vm
-    arity 1
+  @native "flick:Array" "flickCartesian" when js || go || vm
 
 /// `f` of every pair of an element of `xs` and one of `ys`.
 cartesian_with : List b -> (a -> b -> d)^c -> (List a -> List d)^c
@@ -22,8 +21,7 @@ let cartesian_with ys f xs =
       f (List.Core.at_or fx (k / m) xs) (List.Core.at_or fy (k % m) ys)
     )
   | _ -> []
-  @native "flick:Array" "cartesianWith" when js || go || vm
-    arity 2
+  @native "flick:Array" "flickCartesianWith" when js || go || vm
     retention call
 
 /// `xs |> zip_with ys f`: `f` of the elements at each index of both, as
@@ -47,8 +45,7 @@ let zip_with ys f xs =
       f x y
     )
   | _ -> []
-  @native "flick:Array" "zipWith" when js || go || vm
-    arity 2
+  @native "flick:Array" "flickZipWith" when js || go || vm
     retention call
 
 /// Maps each element while threading a state from the first: the final
@@ -64,8 +61,7 @@ let map_accum init f xs =
       (init, List.Core.BEmpty)
       xs
   (final, List.Core.b_done b)
-  @native "flick:Array" "mapAccum" when js || go || vm
-    arity 2
+  @native "flick:Array" "flickMapAccum" when js || go || vm
     retention call
 
 /// Every intermediate result of `fold_left`, `init` first.
@@ -80,8 +76,7 @@ let scan init f xs =
       )
       xs
   NonEmpty.cons init rest
-  @native "flick:Array" "scan" when js || go || vm
-    arity 2
+  @native "flick:Array" "flickScan" when js || go || vm
     retention call
 
 /// Every intermediate result of a fold from the last element, `init` last.
@@ -100,15 +95,13 @@ let scan_right init f xs =
         (List.Core.reverse xs)
     let mid = List.Core.reverse (List.Core.take (List.Core.length rev_steps - 1) rev_steps)
     NonEmpty.cons final (mid ++ [init])
-  @native "flick:Array" "scanRight" when js || go || vm
-    arity 2
+  @native "flick:Array" "flickScanRight" when js || go || vm
     retention call
 
 /// `f` of each suffix of the list, longest first.
 extend : (List a -> b)^c -> List a -> List b
 let extend f xs = List.Core.initialize (List.Core.length xs) (fun i -> f (List.Core.drop i xs))
-  @native "flick:Array" "extend" when js || go || vm
-    arity 1
+  @native "flick:Array" "flickExtend" when js || go || vm
     retention call
 
 /// The `Ok` values of `f` over the elements, up to the first `Err`.
@@ -165,8 +158,7 @@ let partition_map f xs =
       (List.Core.BEmpty, List.Core.BEmpty)
       xs
   (List.Core.b_done oks, List.Core.b_done errs)
-  @native "flick:Array" "partition" when js || go || vm
-    arity 1
+  @native "flick:Array" "flickPartition" when js || go || vm
     retention call
 
 /// The elements `f` produces from `seed`, until it gives `None`.
@@ -187,14 +179,12 @@ let lift_option f x =
   match f x with
   | Some y -> [y]
   | None -> []
-  @native "flick:Array" "liftOption" when js || go || vm
-    arity 1
+  @native "flick:Array" "flickLiftOption" when js || go || vm
 
 /// `[x]` when `p x` holds, `[]` otherwise.
 lift_predicate : (a -> Bool) -> a -> List a
 let lift_predicate p x = if p x then [x] else []
-  @native "flick:Array" "liftPredicate" when js || go || vm
-    arity 1
+  @native "flick:Array" "flickLiftPredicate" when js || go || vm
 
 /// `f`, its `Ok` as a one-element list and `Err` as the empty one.
 lift_result : (a -> Result e b) -> a -> List b
@@ -202,8 +192,7 @@ let lift_result f x =
   match f x with
   | Ok y -> [y]
   | Err _ -> []
-  @native "flick:Array" "liftResult" when js || go || vm
-    arity 1
+  @native "flick:Array" "flickLiftResult" when js || go || vm
 
 /// Sorts by the `Ord` of the key `f` gives each element, keeping equal
 /// ones in their order.
@@ -225,8 +214,7 @@ let match_ cases xs =
   match NonEmpty.from_list xs with
   | None -> cases.onEmpty ()
   | Some ne -> cases.onNonEmpty ne
-  @native "flick:Array" "match" when js || go || vm
-    arity 1
+  @native "flick:Array" "flickMatch" when js || go || vm
 
 /// `onEmpty ()` for the empty list, `onNonEmpty` of its head and tail otherwise.
 match_left : { onEmpty : Unit -> b; onNonEmpty : a -> List a -> b } -> List a -> b
@@ -234,8 +222,7 @@ let match_left cases xs =
   match xs with
   | [] -> cases.onEmpty ()
   | [h, ...t] -> cases.onNonEmpty h t
-  @native "flick:Array" "flickMatchLeft" when js || go || vm
-    arity 1
+  @native "flick:Array" "flickArrayMatchLeft" when js || go || vm
 
 /// `onEmpty ()` for the empty list, `onNonEmpty` of its init and last otherwise.
 match_right : { onEmpty : Unit -> b; onNonEmpty : List a -> a -> b } -> List a -> b
@@ -244,5 +231,4 @@ let match_right cases xs =
   match List.Core.get (n - 1) xs with
   | None -> cases.onEmpty ()
   | Some last -> cases.onNonEmpty (List.Core.take (n - 1) xs) last
-  @native "flick:Array" "flickMatchRight" when js || go || vm
-    arity 1
+  @native "flick:Array" "flickArrayMatchRight" when js || go || vm

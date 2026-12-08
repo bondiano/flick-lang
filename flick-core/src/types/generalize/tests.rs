@@ -1,4 +1,5 @@
 use super::*;
+use crate::types::Ownership;
 use crate::types::ty::{Effects, Row};
 
 fn row(tail: Type) -> Row {
@@ -123,14 +124,17 @@ fn generalized_binders_and_written_signature_follow_appearance_order() {
                     Binder {
                         name: "a".into(),
                         kind: Kind::Type,
+                        ownership: Ownership::Unrestricted,
                     },
                     Binder {
                         name: "b".into(),
                         kind: Kind::Row(Box::new(Kind::Type)),
+                        ownership: Ownership::Unrestricted,
                     },
                     Binder {
                         name: "c".into(),
                         kind: Kind::Type,
+                        ownership: Ownership::Unrestricted,
                     },
                 ],
                 constraints: vec![],
@@ -209,6 +213,7 @@ fn pending_hold_lowers_unbounded_captures_but_not_capture_free_bounded_args() {
                 vars: vec![Binder {
                     name: "a".into(),
                     kind: Kind::Type,
+                    ownership: Ownership::Unrestricted,
                 }],
                 constraints: vec![],
                 body: Box::new(Type::Tuple(vec![Type::Var("a".into()), unbounded_arg])),
@@ -243,4 +248,27 @@ fn signature_of_promotes_capture_row_entry_to_tail() {
         let sig = checker.signature_of(&ty);
         assert_eq!(show_type(&sig), "a^b -> (Option a)^b");
     });
+}
+
+#[test]
+fn generalized_list_map_accessor_and_option_discharge_ownership() {
+    use crate::diagnostics::Severity;
+    use crate::source::SourceMap;
+    let src = r#"module App.Repro exposing (f, g)
+f : Unit -> List (Option String)
+let f () =
+  let streets = List.map .address.?street.name
+  streets [{ address = None }, { address = Some { street = { name = "ok" } } }]
+g : Unit -> List (Option String, Int)
+let g () =
+  let expected = List.map (None, _ + 1) [1, 2]
+  expected
+"#;
+    let mut map = SourceMap::default();
+    let file = map.add("App/Repro.fl", src);
+    let diags: Vec<_> = crate::check(&map, file)
+        .into_iter()
+        .filter(|d| d.severity == Severity::Error)
+        .collect();
+    assert!(diags.is_empty(), "{diags:?}");
 }

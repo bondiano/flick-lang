@@ -12,7 +12,9 @@ use crate::debug::DebugRun;
 use crate::ffi::LinkedFfi;
 use crate::stdlib::primitives::IsaacRng;
 use crate::stdlib::runtime::interrupt;
-use crate::stdlib::{ConsoleSink, DEFAULT_VIRTUAL_NOW_NS, FIBER_QUANTUM, HostServices};
+use crate::stdlib::{
+    ConsoleSink, DEFAULT_VIRTUAL_NOW_NS, FIBER_QUANTUM, HostCallbacks, HostServices,
+};
 use crate::tier0::{CauseToken, Heap, HostMode, ObjectId, Value, program as tier0_program};
 
 use super::machine_coords::{CachedCellState, CoordState, DeferredState};
@@ -42,6 +44,25 @@ pub(super) enum GuardMode {
     #[default]
     Normal,
     ForceFail,
+}
+
+/// Cooperative fuel-slice tracking for `Machine::run_slice`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(super) enum SliceBudget {
+    #[default]
+    Unbounded,
+    Active {
+        remaining: u64,
+        yielded: bool,
+    },
+}
+
+/// Whether this machine started from cold static initializers or restored warm globals.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum GlobalOrigin {
+    #[default]
+    Cold,
+    Warm,
 }
 
 pub(super) struct Machine<'p, 'h> {
@@ -91,7 +112,10 @@ pub(super) struct Machine<'p, 'h> {
     pub(super) program_args: Vec<String>,
     pub(super) host_services: HostServices,
     pub(super) console_sink: Option<&'h mut (dyn ConsoleSink + 'static)>,
+    pub(super) host_callbacks: Option<&'h mut (dyn HostCallbacks + 'static)>,
     pub(super) fuel: u64,
+    /// Cooperative fuel-slice tracking for `Machine::run_slice`.
+    pub(super) slice_budget: SliceBudget,
     pub(super) host_mode: HostMode,
     // Cooperative single-threaded scheduler & async state.
     pub(super) active_fiber: usize,
@@ -144,6 +168,12 @@ pub(super) struct Machine<'p, 'h> {
     pub(super) guard_mode: GuardMode,
     pub(super) tier2: Option<Tier2Runtime<'p>>,
     pub(super) sandbox: SandboxRuntime,
+    /// Set when the machine was seeded with pre-initialized warm-image globals.
+    #[cfg_attr(
+        not(all(feature = "http", not(target_arch = "wasm32"))),
+        allow(dead_code, reason = "consulted by HTTP worker certification")
+    )]
+    pub(super) global_origin: GlobalOrigin,
     /// The debugger of a stepped run, consulted only by its step loop.
     pub(super) debug: Option<Box<DebugRun>>,
     #[cfg_attr(
@@ -226,7 +256,9 @@ impl<'p, 'h> Machine<'p, 'h> {
             program_args,
             host_services: HostServices::new(),
             console_sink: None,
+            host_callbacks: None,
             fuel,
+            slice_budget: SliceBudget::Unbounded,
             host_mode,
             active_fiber: 1,
             next_fiber: 2,
@@ -276,6 +308,7 @@ impl<'p, 'h> Machine<'p, 'h> {
             guard_mode: GuardMode::Normal,
             tier2: None,
             sandbox: SandboxRuntime::default(),
+            global_origin: GlobalOrigin::Cold,
             debug: None,
             plugins: None,
             native_ffi: LinkedFfi::empty(),

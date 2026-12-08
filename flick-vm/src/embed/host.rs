@@ -1,0 +1,255 @@
+//! Embedder host-function registry, signature validation, and `tier0` callback bridge.
+
+use std::collections::BTreeMap;
+
+use flick_core::iface::Interface;
+use flick_core::ir::memory::ForeignCallSpec;
+use flick_core::types::Type;
+
+use super::error::{EmbedError, HostCallContext, HostCallOutcome};
+use super::marshal::to_heap_value;
+use super::signature::{RequiredHostBinding, same_signature};
+use super::value::{EmbedValue, from_heap_value};
+use crate::sandbox::is_embed_host_module;
+use crate::tier0::{EmbedHostBridge, EmbedHostResult, Error, Heap, Value};
+
+type HostCallback =
+    Box<dyn FnMut(&mut HostCallContext<'_>, &[EmbedValue]) -> Result<HostCallOutcome, String>>;
+
+struct RegisteredHostFn {
+    signature: String,
+    callback: HostCallback,
+}
+
+/// Registry of host callbacks (`"host"` / `"host:<ns>"`) and loaded image
+/// binding metadata for [`super::EmbeddedVm`].
+pub(crate) struct HostRegistry {
+    registered: BTreeMap<(String, String), RegisteredHostFn>,
+    required_bindings: Vec<RequiredHostBinding>,
+    next_task_id: u64,
+    pending_task_return_types: BTreeMap<u64, Option<Type>>,
+}
+
+impl Default for HostRegistry {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl HostRegistry {
+    pub(crate) fn new() -> Self {
+        Self {
+            registered: BTreeMap::new(),
+            required_bindings: Vec::new(),
+            next_task_id: 1,
+            pending_task_return_types: BTreeMap::new(),
+        }
+    }
+
+    pub(crate) fn register<F>(
+        &mut self,
+        from: String,
+        name: String,
+        signature: String,
+        callback: F,
+    ) -> Result<(), EmbedError>
+    where
+        F: FnMut(&mut HostCallContext<'_>, &[EmbedValue]) -> Result<HostCallOutcome, String>
+            + 'static,
+    {
+        if !is_embed_host_module(Some(from.as_str())) {
+            return Err(EmbedError::HostError(format!(
+                "invalid host module `{from}`: expected `host` or `host:<namespace>`"
+            )));
+        }
+        if name.is_empty() {
+            return Err(EmbedError::HostError(
+                "host function name must not be empty".to_owned(),
+            ));
+        }
+        if signature.trim().is_empty() {
+            return Err(EmbedError::HostError(format!(
+                "host function `{from}`.`{name}` requires a non-empty Flick signature"
+            )));
+        }
+        for binding in &self.required_bindings {
+            if binding.from == from
+                && binding.name == name
+                && let Some(expected) = &binding.display_type
+                && !same_signature(expected, &signature)
+            {
+                return Err(EmbedError::SignatureMismatch {
+                    binding: format!("{}.{}", binding.module, binding.flick_name),
+                    expected: expected.clone(),
+                    actual: signature,
+                });
+            }
+        }
+        self.registered.insert(
+            (from, name),
+            RegisteredHostFn {
+                signature,
+                callback: Box::new(callback),
+            },
+        );
+        Ok(())
+    }
+
+    /// Validates all host bindings required by an incoming image against any
+    /// already-registered host callbacks BEFORE loading the image.
+    pub(crate) fn validate_image_bindings(
+        &self,
+        bindings: &[RequiredHostBinding],
+    ) -> Result<(), EmbedError> {
+        for binding in bindings {
+            if binding.dicts != 0 {
+                return Err(EmbedError::HostError(format!(
+                    "host binding `{}.{}` takes class dictionaries, which are not supported across the embedder boundary",
+                    binding.module, binding.flick_name
+                )));
+            }
+            if let Some(reg) = self
+                .registered
+                .get(&(binding.from.clone(), binding.name.clone()))
+                && let Some(expected) = &binding.display_type
+                && !same_signature(expected, &reg.signature)
+            {
+                return Err(EmbedError::SignatureMismatch {
+                    binding: format!("{}.{}", binding.module, binding.flick_name),
+                    expected: expected.clone(),
+                    actual: reg.signature.clone(),
+                });
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn add_required_bindings(&mut self, bindings: Vec<RequiredHostBinding>) {
+        self.required_bindings.extend(bindings);
+    }
+
+    pub(crate) fn is_registered(&self, from: &str, name: &str) -> bool {
+        self.registered
+            .contains_key(&(from.to_owned(), name.to_owned()))
+    }
+
+    pub(crate) fn return_type_for(&self, from: &str, name: &str, module: &str) -> Option<Type> {
+        self.required_bindings
+            .iter()
+            .find(|b| b.from == from && b.name == name && b.module == module)
+            .or_else(|| {
+                self.required_bindings
+                    .iter()
+                    .find(|b| b.from == from && b.name == name)
+            })
+            .and_then(|b| b.return_type.clone())
+    }
+
+    pub(crate) fn pending_return_type(&self, task_id: u64) -> Option<&Type> {
+        self.pending_task_return_types
+            .get(&task_id)
+            .and_then(Option::as_ref)
+    }
+
+    pub(crate) fn remove_pending_task(&mut self, task_id: u64) {
+        self.pending_task_return_types.remove(&task_id);
+    }
+
+    pub(crate) fn clear_pending_tasks(&mut self) {
+        self.pending_task_return_types.clear();
+    }
+}
+
+/// Short-lived dispatcher pairing `&mut HostRegistry` with loaded module
+/// interfaces during one bounded VM step slice.
+pub(crate) struct HostDispatch<'a> {
+    pub(crate) registry: &'a mut HostRegistry,
+    pub(crate) interfaces: &'a BTreeMap<String, Interface>,
+}
+
+impl EmbedHostBridge for HostDispatch<'_> {
+    fn invoke(
+        &mut self,
+        heap: &mut Heap,
+        spec: &ForeignCallSpec,
+        args: &[Value],
+    ) -> Result<EmbedHostResult, Error> {
+        let from = spec.from.as_deref().unwrap_or("host");
+        let expected_ret = self
+            .registry
+            .return_type_for(from, &spec.name, &spec.module);
+        let key = (from.to_owned(), spec.name.clone());
+        if !self.registry.registered.contains_key(&key) {
+            return Err(Error::UnboundHostFunction {
+                from: from.to_owned(),
+                name: spec.name.clone(),
+            });
+        }
+        let mut embed_args = Vec::with_capacity(args.len());
+        for arg in args {
+            let converted =
+                from_heap_value(heap, arg).map_err(|err| Error::HostCall(err.to_string()))?;
+            embed_args.push(converted);
+        }
+        let outcome = {
+            let next_task_id = &mut self.registry.next_task_id;
+            let entry = self
+                .registry
+                .registered
+                .get_mut(&key)
+                .expect("checked registered host function");
+            let mut ctx = HostCallContext::new(from, &spec.name, next_task_id);
+            (entry.callback)(&mut ctx, &embed_args)
+        };
+        let call_outcome = match outcome {
+            Ok(o) => o,
+            Err(msg) => return Ok(EmbedHostResult::Fault(msg)),
+        };
+        match call_outcome {
+            HostCallOutcome::Ready(val) => {
+                let context = format!("return value of host function `{from}`.`{}`", spec.name);
+                let heap_val =
+                    to_heap_value(heap, &val, expected_ret.as_ref(), self.interfaces, &context)
+                        .map_err(embed_err_to_tier0)?;
+                Ok(EmbedHostResult::Ready(heap_val))
+            }
+            HostCallOutcome::TypedError(err_val) => {
+                let context = format!("typed error of host function `{from}`.`{}`", spec.name);
+                let heap_val = to_heap_value(heap, &err_val, None, self.interfaces, &context)
+                    .map_err(embed_err_to_tier0)?;
+                Ok(EmbedHostResult::TypedError(heap_val))
+            }
+            HostCallOutcome::Suspend(task_id) => {
+                let raw = task_id.as_u64();
+                if raw == 0 {
+                    return Err(Error::HostCall("host task id must be non-zero".to_owned()));
+                }
+                if self.registry.pending_task_return_types.contains_key(&raw) {
+                    return Err(Error::HostCall(format!(
+                        "duplicate pending host task id {raw}"
+                    )));
+                }
+                self.registry
+                    .pending_task_return_types
+                    .insert(raw, expected_ret);
+                Ok(EmbedHostResult::Suspend(raw))
+            }
+            HostCallOutcome::Fault(msg) => Ok(EmbedHostResult::Fault(msg)),
+        }
+    }
+}
+
+fn embed_err_to_tier0(err: EmbedError) -> Error {
+    match err {
+        EmbedError::LimitExceeded(kind) => Error::LimitExceeded(kind),
+        EmbedError::CapabilityDenied {
+            capability,
+            binding,
+        } => Error::CapabilityDenied {
+            capability,
+            binding,
+        },
+        EmbedError::UnboundHostFunction { from, name } => Error::UnboundHostFunction { from, name },
+        other => Error::HostCall(other.to_string()),
+    }
+}

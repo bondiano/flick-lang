@@ -1,18 +1,17 @@
 //! Linear-memory pattern matcher for `"flick_vm"::"prim_match"`, operating
 //! strictly on Wasm linear memory via `__arena_alloc`.
 
-#![cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+#![cfg(feature = "wasm-region-emit")]
 
 use flick_core::ir::{EnumLit, JsClass, Lit, Pat, Rep};
-use wasmtime::Caller;
 
 use super::layout::{
     BAILOUT_GUARD, OBJ_BOXED_AGG, OBJ_KIND_MASK, OBJ_LIST_SLICE, OBJ_RECORD, SMALL_FLOAT32,
     SMALL_INT8, SMALL_INT16, SMALL_UINT8, SMALL_UINT16, SMALL_UINT32, TAG_BOOL, TAG_INT, TAG_MASK,
     TAG_PTR, TAG_SMALL_NUM, TAG_UNIT, is_tagged, val_bool, val_payload32, val_ptr, val_tag,
 };
-use super::runtime::HostState;
 use super::runtime_ops::ArenaCtx;
+use crate::tier2::backend::ArenaHost;
 
 #[derive(Clone)]
 enum Place {
@@ -34,17 +33,21 @@ struct Choice<'p> {
 }
 
 pub(crate) fn handle_prim_match(
-    caller: &mut Caller<'_, HostState>,
+    host: &mut dyn ArenaHost,
     pat_idx: i32,
     object: u64,
     flag_only: i32,
 ) -> u64 {
-    let Some(pat) = caller.data().tables.patterns.get(pat_idx as usize).cloned() else {
+    let Some(pat) = host
+        .host_data()
+        .tables
+        .patterns
+        .get(pat_idx as usize)
+        .cloned()
+    else {
         return 0;
     };
-    let Some(mut ctx) = ArenaCtx::new(caller) else {
-        return 0;
-    };
+    let mut ctx = ArenaCtx::new(host);
     if let Some(v) = exec_match(&mut ctx, &pat, object, flag_only != 0) {
         v
     } else {
@@ -53,7 +56,7 @@ pub(crate) fn handle_prim_match(
     }
 }
 
-fn exec_match(ctx: &mut ArenaCtx<'_, '_>, pat: &Pat, root: u64, flag_only: bool) -> Option<u64> {
+fn exec_match(ctx: &mut ArenaCtx<'_>, pat: &Pat, root: u64, flag_only: bool) -> Option<u64> {
     let bindings = select(ctx, root, pat)?;
     if flag_only {
         return Some(u64::from(bindings.is_some()));
@@ -82,7 +85,7 @@ fn exec_match(ctx: &mut ArenaCtx<'_, '_>, pat: &Pat, root: u64, flag_only: bool)
     reason = "outer Option indicates guard bailout; inner Option indicates match failure"
 )]
 fn select<'p>(
-    ctx: &mut ArenaCtx<'_, '_>,
+    ctx: &mut ArenaCtx<'_>,
     root: u64,
     pattern: &'p Pat,
 ) -> Option<Option<Vec<(&'p str, Place)>>> {
@@ -129,7 +132,7 @@ fn select<'p>(
 }
 
 fn retry<'p>(
-    ctx: &mut ArenaCtx<'_, '_>,
+    ctx: &mut ArenaCtx<'_>,
     choices: &mut Vec<Choice<'p>>,
     work: &mut Vec<Work<'p>>,
     bindings: &mut Vec<(&'p str, Place)>,
@@ -153,7 +156,7 @@ fn retry<'p>(
 
 #[expect(clippy::too_many_lines, reason = "exhaustive pattern matcher dispatch")]
 fn check<'p>(
-    ctx: &mut ArenaCtx<'_, '_>,
+    ctx: &mut ArenaCtx<'_>,
     pat: &'p Pat,
     place: &Place,
     work: &mut Vec<Work<'p>>,
@@ -294,7 +297,7 @@ fn check<'p>(
     clippy::unnecessary_wraps,
     reason = "uniform Option<bool> signature with other check helpers"
 )]
-fn match_js_class(ctx: &ArenaCtx<'_, '_>, v: u64, class: JsClass) -> Option<bool> {
+fn match_js_class(ctx: &ArenaCtx<'_>, v: u64, class: JsClass) -> Option<bool> {
     if ctx.read_f64(v).is_some() {
         return Some(matches!(class, JsClass::Number));
     }
@@ -332,7 +335,7 @@ fn match_js_class(ctx: &ArenaCtx<'_, '_>, v: u64, class: JsClass) -> Option<bool
     clippy::float_cmp,
     reason = "literal Float matching uses numeric equality"
 )]
-fn literal_matches(ctx: &mut ArenaCtx<'_, '_>, v: u64, lit: &Lit) -> Option<bool> {
+fn literal_matches(ctx: &mut ArenaCtx<'_>, v: u64, lit: &Lit) -> Option<bool> {
     match lit {
         Lit::Unit => (is_tagged(v) && val_tag(v) == TAG_UNIT).then_some(true),
         Lit::Bool(b) => {
@@ -358,7 +361,7 @@ fn literal_matches(ctx: &mut ArenaCtx<'_, '_>, v: u64, lit: &Lit) -> Option<bool
     }
 }
 
-fn materialize(ctx: &mut ArenaCtx<'_, '_>, place: &Place) -> Option<u64> {
+fn materialize(ctx: &mut ArenaCtx<'_>, place: &Place) -> Option<u64> {
     match *place {
         Place::Val(v) => Some(v),
         Place::ListTail {

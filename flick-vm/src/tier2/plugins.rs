@@ -23,7 +23,7 @@ pub fn prepare_with_plugins(
     root: Option<&Name>,
     plugins: &Linked,
 ) -> Result<Prepared, PrepareError> {
-    let bytecode = tier1::prepare_with_plugins(program, entry, root, plugins)?;
+    let bytecode = Arc::new(tier1::prepare_with_plugins(program, entry, root, plugins)?);
     let failed = |what: &str, err: String| PrepareError::Unsupported {
         code: 0,
         operation: format!("tier 2 {what} compilation failed: {err}"),

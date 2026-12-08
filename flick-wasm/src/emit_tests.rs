@@ -200,6 +200,76 @@ fn checks_remain_lazy_and_profiles_share_the_emitted_revision() {
     assert!(session.analysis.compilation.modules.is_empty());
 }
 
+fn assert_reachable_emit_case(
+    session: &mut Session,
+    name: &str,
+    source: &str,
+    expected_file: &str,
+    excluded_file: &str,
+) {
+    let diags = json(&session.update(source));
+    assert_eq!(diags, serde_json::json!([]), "{name}: {diags}");
+    for profile in ["debug", "release"] {
+        let emitted = json(&session.emit(profile));
+        assert_eq!(
+            emitted["diagnostics"],
+            serde_json::json!([]),
+            "{name}/{profile}"
+        );
+        assert!(emitted["declarations"].is_null(), "{name}/{profile}");
+        let files = emitted["files"].as_object().expect("files");
+        assert!(
+            files.contains_key("Main.js"),
+            "{name}/{profile}: missing Main.js"
+        );
+        if profile == "debug" {
+            assert!(
+                files.contains_key(expected_file),
+                "{name}/{profile}: expected reachable `{expected_file}`, got {:?}",
+                files.keys().collect::<Vec<_>>()
+            );
+        } else {
+            let main_js = files["Main.js"].as_str().expect("Main.js source");
+            for line in main_js.lines() {
+                if let Some(rest) = line.split("\"./_flick/").nth(1)
+                    && let Some(rel) = rest.split('"').next()
+                {
+                    let key = format!("_flick/{rel}");
+                    assert!(
+                        files.contains_key(&key),
+                        "{name}/{profile}: Main.js imports `{key}` missing from {:?}",
+                        files.keys().collect::<Vec<_>>()
+                    );
+                }
+            }
+        }
+        assert!(
+            !files.contains_key(excluded_file),
+            "{name}/{profile}: unrelated `{excluded_file}` should not be emitted"
+        );
+        assert!(
+            !files.contains_key("_flick/Fln.js") && !files.contains_key("_flick/Sql.js"),
+            "{name}/{profile}: unrelated stdlib modules should not be emitted"
+        );
+    }
+    // Edit through a type error and ensure no stale artifacts survive.
+    let broken = "module Main exposing (x)\nx : Int\nlet x = \"wrong\"\n";
+    let broken_diags = json(&session.update(broken));
+    assert!(
+        broken_diags
+            .as_array()
+            .expect("diags")
+            .iter()
+            .any(|d| d["severity"] == "error"),
+        "{name}: expected type error"
+    );
+    let broken_emit = json(&session.emit("debug"));
+    assert!(
+        broken_emit["files"].is_null(),
+        "{name}: stale files on error"
+    );
+}
+
 #[test]
 fn reachable_builtins_cover_stdlib_imports_and_update_across_edits() {
     let cases = [
@@ -230,51 +300,7 @@ fn reachable_builtins_cover_stdlib_imports_and_update_across_edits() {
     ];
     let mut session = Session::new();
     for (name, source, expected_file, excluded_file) in cases {
-        let diags = json(&session.update(source));
-        assert_eq!(diags, serde_json::json!([]), "{name}: {diags}");
-        for profile in ["debug", "release"] {
-            let emitted = json(&session.emit(profile));
-            assert_eq!(
-                emitted["diagnostics"],
-                serde_json::json!([]),
-                "{name}/{profile}"
-            );
-            assert!(emitted["declarations"].is_null(), "{name}/{profile}");
-            let files = emitted["files"].as_object().expect("files");
-            assert!(
-                files.contains_key("Main.js"),
-                "{name}/{profile}: missing Main.js"
-            );
-            assert!(
-                files.contains_key(expected_file),
-                "{name}/{profile}: expected reachable `{expected_file}`, got {:?}",
-                files.keys().collect::<Vec<_>>()
-            );
-            assert!(
-                !files.contains_key(excluded_file),
-                "{name}/{profile}: unrelated `{excluded_file}` should not be emitted"
-            );
-            assert!(
-                !files.contains_key("_flick/Fln.js") && !files.contains_key("_flick/Sql.js"),
-                "{name}/{profile}: unrelated stdlib modules should not be emitted"
-            );
-        }
-        // Edit through a type error and ensure no stale artifacts survive.
-        let broken = "module Main exposing (x)\nx : Int\nlet x = \"wrong\"\n";
-        let broken_diags = json(&session.update(broken));
-        assert!(
-            broken_diags
-                .as_array()
-                .expect("diags")
-                .iter()
-                .any(|d| d["severity"] == "error"),
-            "{name}: expected type error"
-        );
-        let broken_emit = json(&session.emit("debug"));
-        assert!(
-            broken_emit["files"].is_null(),
-            "{name}: stale files on error"
-        );
+        assert_reachable_emit_case(&mut session, name, source, expected_file, excluded_file);
     }
     // Re-export declarations stay available on demand without emitting all 262 builtins.
     let reexport = "module Main exposing (main, map)\nimport List exposing (map)\nmain : Unit ->{Host.Console} Unit\nlet main () = Platform.stdout_line (show (List.length (map (+ 1) [1, 2])))\n";

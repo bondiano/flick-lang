@@ -79,7 +79,7 @@ impl Checker<'_> {
     /// are of none the binding can reach.
     #[cfg(test)]
     pub fn generalize(&mut self, ty: &Type, operands: (usize, usize)) -> Type {
-        self.generalize_since(ty, operands, 0)
+        self.generalize_since(ty, operands, 0, 0)
     }
 
     #[inline(never)]
@@ -88,6 +88,7 @@ impl Checker<'_> {
         ty: &Type,
         operands: (usize, usize),
         wanted: u32,
+        check_mark: usize,
     ) -> Type {
         self.settle_rows();
         self.solve_classes(false);
@@ -163,21 +164,23 @@ impl Checker<'_> {
         let mut kinds = kinds_of(&combined, &|h| param_kinds(self, h));
         let mut names = self.free_names(&combined);
         let mut vars = Vec::new();
-        for m in metas {
+        for m in &metas {
             let name = names.next().expect("names are endless");
-            vars.push(Binder {
-                name: name.clone(),
-                kind: kinds.remove(&m).unwrap_or(Kind::Type),
-            });
-            self.store.set(m, Type::Var(name));
+            vars.push(Binder::new(name, kinds.remove(m).unwrap_or(Kind::Type)));
         }
         let mut constraints = Vec::new();
+        let compound = self.absorb_all_ownership(&metas, &mut vars, wanted, check_mark);
+        for (m, binder) in metas.iter().zip(&vars) {
+            self.store.set(*m, Type::Var(binder.name.clone()));
+        }
         for wanted in &overlays {
             let constraint = self.zonk(&wanted.constraint);
             if !constraints.contains(&constraint) {
                 constraints.push(constraint);
             }
         }
+        self.discharge_generalized_ownership(&vars, wanted, compound, &mut constraints);
+        self.discharge_ownership_checks(&vars, check_mark);
         self.classes
             .wanted
             .retain(|wanted| !overlays.iter().any(|owned| owned.order == wanted.order));
@@ -221,7 +224,10 @@ impl Checker<'_> {
         for w in self.classes.wanted.clone() {
             let c = self.zonk(&w.constraint);
             let own = metas_of(&c);
-            if own.is_empty() || !own.iter().all(|m| metas.contains(m)) || constraints.contains(&c)
+            if own.is_empty()
+                || !own.iter().all(|m| metas.contains(m))
+                || constraints.contains(&c)
+                || super::classes::ownership::is_ownership_constraint(&c)
             {
                 continue;
             }

@@ -242,11 +242,17 @@ impl Machine<'_> {
             (Const::Storage(Storage::Block(_) | Storage::Parameter(_)), [thunk]) => {
                 Control::Eval(Term::app(thunk.clone(), Term::unit()))
             }
+            (Const::Storage(Storage::Borrow(_)), [cell @ Term::Loc(_), callback]) => {
+                Control::Eval(Term::app(callback.clone(), cell.clone()))
+            }
             (Const::Storage(Storage::Alloc(..)), [record @ Term::Record(_)]) => {
                 self.mem.push(record.clone());
                 Control::Ret(Term::Loc(self.mem.len() - 1))
             }
-            (Const::Storage(Storage::Load(_, field)), [Term::Loc(l)]) => {
+            (
+                Const::Storage(Storage::Load(_, field) | Storage::AtomicLoad(_, field)),
+                [Term::Loc(l)],
+            ) => {
                 let Some(Term::Record(slots)) = self.mem.get(*l) else {
                     return Err(stuck("invalid storage handle"));
                 };

@@ -62,7 +62,11 @@ impl Machine<'_, '_> {
                 if self.fire_due_timers()? {
                     continue;
                 }
-                if self.has_pending_foreign_work() || !self.timers.is_empty() {
+                #[cfg(not(target_arch = "wasm32"))]
+                let has_host_tasks = self.has_pending_host_tasks();
+                #[cfg(target_arch = "wasm32")]
+                let has_host_tasks = false;
+                if self.has_pending_foreign_work() || has_host_tasks || !self.timers.is_empty() {
                     self.idle_yield = Some(active_finished);
                     return Ok(());
                 }

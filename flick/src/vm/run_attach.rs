@@ -172,6 +172,27 @@ pub(super) fn execute_image_with_attach(
         report::render(global, sources, &[diagnostic]);
         return ExitCode::from(1);
     }
+    for rec in image.interfaces() {
+        for exp in &rec.interface.exports {
+            if exp.entity.module != rec.name || exp.entity.namespace != Namespace::Value {
+                continue;
+            }
+            let Some(scheme) = exp.scheme.as_ref() else {
+                continue;
+            };
+            let mem_name = MemoryName::new(&rec.name, &exp.entity.name);
+            session.register_binding_scheme(mem_name.clone(), scheme.clone());
+            if let Some(inner_ty) = ReplSession::unwrap_ref_type(scheme)
+                && session.has_global(&mem_name)
+            {
+                let _ = session.declare_state_cell(StateCellSpec {
+                    name: mem_name,
+                    ty: inner_ty,
+                    is_ref: true,
+                });
+            }
+        }
+    }
     let needs_bridge = has_foreign_calls(image.program());
     session.set_tier(if needs_bridge {
         ExecutionTier::Tier0

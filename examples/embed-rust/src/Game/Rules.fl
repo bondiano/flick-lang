@@ -1,0 +1,13 @@
+module Game.Rules exposing (apply_turn, step_work)
+
+turn_bonus : () ->{} Int
+foreign turn_bonus from "host" "turn_bonus"
+
+apply_turn : { score : Int; points : Int } ->{} Int
+let apply_turn turn = turn.score + turn.points + turn_bonus ()
+
+sum_down : Int -> Int -> Int
+let rec sum_down n acc = if n <= 0 then acc else sum_down (n - 1) (acc + n)
+
+step_work : Int -> Int
+let step_work n = sum_down n 0

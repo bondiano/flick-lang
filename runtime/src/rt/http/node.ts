@@ -11,24 +11,33 @@ import type * as Http from "node:http";
 import { type Option, none, some } from "../../core/data.ts";
 import { type Exit, Raise, fail } from "../cause.ts";
 import { type Clock, clock } from "../clock.ts";
-import { fromInput } from "../effect/http/Headers.ts";
+import { type Headers } from "../effect/http/Headers.ts";
 import {
   type Fiber,
   type Run,
   Suspend,
-  Under,
   asExit,
   atMask,
   awaitFiber,
   currentCtx,
   currentFiber,
   exitOf,
-  fork,
+  forkNow,
+  isRun,
   owned,
 } from "../fiber.ts";
 import { Owner, closeOwn } from "../owner.ts";
-import { CLIENT_ABORT, type RequestSource, type ServerRequest, ServerResponse, causeResponse, emptyResponse, serveError } from "./model.ts";
-import { nodeHttp, nodeStream, pendingContinue, teardownBody, writeContinue, writeResponse } from "./write.ts";
+import {
+  CLIENT_ABORT,
+  type RequestSource,
+  type ServerRequest,
+  ServerResponse,
+  WITH_URL,
+  causeResponse,
+  emptyResponse,
+  serveError,
+} from "./model.ts";
+import { nodeHttp, nodeStream, pendingContinue, teardownBody, writeContinue, writeResponse, writeStreamResponse } from "./write.ts";
 
 /** Where a server listens, and how long closing waits for running requests. */
 export interface ServeOptions {
@@ -105,46 +114,109 @@ const nodeSource = (request: Http.IncomingMessage, response: Http.ServerResponse
 };
 
 const absoluteTarget = (url: string): URL | undefined => {
+  if (url.charCodeAt(0) === 47) return undefined;
   if (!/^https?:\/\//i.test(url)) return undefined;
   return URL.canParse(url) ? new URL(url) : undefined;
 };
+
+/** Builds frozen null-prototype `Http.Headers` in one pass over Node's parsed headers. */
+const buildHeaders = (request: Http.IncomingMessage, target: URL | undefined): Headers => {
+  const out: Record<string, string> = {};
+  Object.setPrototypeOf(out, null);
+  const raw = request.headers;
+  for (const name of Object.keys(raw)) {
+    const value = raw[name];
+    if (value !== undefined) out[name.toLowerCase()] = Array.isArray(value) ? value.join(", ") : value;
+  }
+  if (target !== undefined) out["host"] = target.host;
+  return Object.freeze(out);
+};
+
+class NodeServerRequest implements ServerRequest {
+  readonly method: string;
+  readonly url: string;
+  private readonly req: Http.IncomingMessage;
+  private readonly res: Http.ServerResponse;
+  private readonly rawUrl: string;
+  private readonly target: URL | undefined;
+  private _headers: Headers | undefined;
+  private _originalUrl: string | undefined;
+  private _remoteAddress: Option<string> | undefined;
+  private _source: RequestSource | undefined;
+
+  constructor(
+    req: Http.IncomingMessage,
+    res: Http.ServerResponse,
+    method: string,
+    url: string,
+    rawUrl: string,
+    target: URL | undefined,
+  ) {
+    this.req = req;
+    this.res = res;
+    this.method = method;
+    this.url = url;
+    this.rawUrl = rawUrl;
+    this.target = target;
+  }
+
+  get headers(): Headers {
+    return (this._headers ??= buildHeaders(this.req, this.target));
+  }
+
+  get originalUrl(): string {
+    if (this._originalUrl === undefined) {
+      const host = this.req.headers.host;
+      const encrypted = Reflect.get(Object(this.req.socket), "encrypted") === true;
+      this._originalUrl =
+        this.rawUrl[0] !== "/" || host === undefined
+          ? this.rawUrl
+          : `${encrypted ? "https" : "http"}://${host}${this.rawUrl}`;
+    }
+    return this._originalUrl;
+  }
+
+  get remoteAddress(): Option<string> {
+    if (this._remoteAddress === undefined) {
+      const remote = this.req.socket.remoteAddress;
+      this._remoteAddress = remote === undefined ? none : some(remote);
+    }
+    return this._remoteAddress;
+  }
+
+  get source(): RequestSource {
+    return (this._source ??= nodeSource(this.req, this.res));
+  }
+
+  [WITH_URL](url: string): ServerRequest {
+    const copy = new NodeServerRequest(this.req, this.res, this.method, url, this.rawUrl, this.target);
+    copy._headers = this._headers;
+    copy._originalUrl = this._originalUrl;
+    copy._remoteAddress = this._remoteAddress;
+    copy._source = this._source;
+    return copy;
+  }
+}
 
 /** The request as the handler sees it; an absolute target's authority wins over `Host`. */
 export const fromNode = (request: Http.IncomingMessage, response: Http.ServerResponse): ServerRequest => {
   const raw = request.url ?? "/";
   const target = absoluteTarget(raw);
-  const pairs = Object.entries(request.headers).flatMap(([name, value]): Array<[string, string]> =>
-    value === undefined ? [] : [[name, Array.isArray(value) ? value.join(", ") : value]]);
-  const host = request.headers.host;
-  const encrypted = Reflect.get(Object(request.socket), "encrypted") === true;
-  const remote = request.socket.remoteAddress;
-  const remoteAddress: Option<string> = remote === undefined ? none : some(remote);
-  return Object.freeze({
-    method: (request.method ?? "GET").toUpperCase(),
-    url: target === undefined ? raw : target.pathname + target.search,
-    originalUrl: raw[0] !== "/" || host === undefined ? raw : `${encrypted ? "https" : "http"}://${host}${raw}`,
-    headers: target === undefined ? fromInput(pairs) : fromInput([...pairs, ["host", target.host]]),
-    remoteAddress,
-    source: nodeSource(request, response),
-  });
+  const rawMethod = request.method ?? "GET";
+  const method = rawMethod === "GET" || rawMethod === "POST" ? rawMethod : rawMethod.toUpperCase();
+  const url = target === undefined ? raw : target.pathname + target.search;
+  return new NodeServerRequest(request, response, method, url, raw, target);
 };
 
-/** Sends the response; ends when it is out, the client went away, or the fiber is interrupted while it streams. */
-function* send(request: Http.IncomingMessage, out: Http.ServerResponse, method: string, response: ServerResponse): Run {
-  const controller = new AbortController();
-  const sending = writeResponse(request, out, method, response, controller.signal);
-  if (sending === undefined) return undefined;
-  return yield atMask(0, () =>
-    new Suspend((resolve) => {
-      void sending.then(resolve);
-      return () => controller.abort();
-    }));
-}
-
-/** Answers the request with `app` in an owner of its own, and closes that owner once the response is out. */
-function* respond(app: App, request: ServerRequest, req: Http.IncomingMessage, out: Http.ServerResponse, defects: Owner["defects"]): Run {
-  const owner = new Owner(defects);
-  const exit: Exit = asExit(yield exitOf(() => new Under(owned(currentCtx(), owner), () => atMask(0, () => app(request)))));
+/** Answers the request with `app` in `reqOwner` (already installed in the fiber's context), and closes that owner once the response is out. */
+function* respond(
+  app: App,
+  request: ServerRequest,
+  req: Http.IncomingMessage,
+  out: Http.ServerResponse,
+  reqOwner: Owner,
+): Run {
+  const exit: Exit = asExit(yield exitOf(() => atMask(0, () => app(request))));
   const answer =
     exit.cause !== undefined
       ? causeResponse(exit.cause)
@@ -152,25 +224,65 @@ function* respond(app: App, request: ServerRequest, req: Http.IncomingMessage, o
         ? exit.value
         : emptyResponse({ status: 500 });
   // an interruption stops a body still going out, and the owner closes all the same
-  yield exitOf(() => new Under(owned(currentCtx(), owner), () => send(req, out, request.method, answer)));
+  if (answer.body._tag === "Stream") {
+    yield exitOf(() => atMask(0, () => writeStreamResponse(req, out, request.method, answer)));
+  } else {
+    const controller =
+      answer.body._tag === "Raw" || answer.body._tag === "FormData" ? new AbortController() : undefined;
+    const sending = writeResponse(req, out, request.method, answer, controller?.signal);
+    if (sending !== undefined) {
+      yield exitOf(() =>
+        atMask(0, () =>
+          new Suspend((resolve) => {
+            void sending.then(resolve);
+            return () => controller?.abort();
+          })),
+      );
+    }
+  }
   // a failure of the request's cleanup has no one to go to, as with the adapter
-  yield closeOwn(owner, exit);
+  const closed = closeOwn(reqOwner, exit);
+  if (isRun(closed)) yield closed;
   return undefined;
 }
 
 /** Waits for `close` to end every connection, at most `millis` on the fiber's clock. */
 const drained = (node: Http.Server, millis: number, servingClock: Clock): Suspend =>
   new Suspend((resolve, reject) => {
+    let done = false;
     let stop: (() => void) | undefined;
-    node.close((error) => {
+    const finish = (error?: Error): void => {
+      if (done) return;
+      done = true;
       stop?.();
       if (error === undefined) resolve(undefined);
       else reject(error);
-    });
-    if (millis <= 0) resolve(undefined);
-    else if (Number.isFinite(millis)) stop = servingClock.timer(millis, () => resolve(undefined));
-    return () => stop?.();
+    };
+    node.close(finish);
+    if (millis <= 0) finish();
+    else if (Number.isFinite(millis)) stop = servingClock.timer(millis, () => finish());
+    return () => {
+      done = true;
+      stop?.();
+    };
   });
+
+function* shutdownServer(
+  state: { closing: boolean },
+  node: Http.Server,
+  graceMillis: number,
+  servingClock: ReturnType<typeof clock>,
+  requests: Set<Fiber>,
+): Run {
+  if (state.closing) return undefined;
+  state.closing = true;
+  if (node.listening) yield drained(node, graceMillis, servingClock);
+  node.closeAllConnections();
+  const by = currentFiber().id;
+  for (const fiber of requests) fiber.interrupt(by);
+  for (const fiber of requests) yield awaitFiber(fiber);
+  return undefined;
+}
 
 /**
  * Listens for `app` until the owner of the call closes. A failure to listen
@@ -188,24 +300,36 @@ export function* ownedServer(options: ServeOptions, app: App): Run {
     const { createServer } = nodeHttp();
     const node = createServer();
     const requests = new Set<Fiber>();
-    let closing = false;
-    node.prependListener("request", (_request, response) =>
-      response.once("finish", () => {
-        if (closing) setImmediate(() => node.closeIdleConnections());
-      }));
+    const state = { closing: false };
     const handle = (req: Http.IncomingMessage, out: Http.ServerResponse): void => {
-      if (req.httpVersionMajor === 1) out.prependListener("finish", () => teardownBody(req, out));
-      const request = fromNode(req, out);
-      if (closing) {
-        void writeResponse(req, out, request.method, emptyResponse({ status: 503 }), new AbortController().signal);
+      const http1 = req.httpVersionMajor === 1;
+      const onFinish = (): void => {
+        if (http1) teardownBody(req, out);
+        if (state.closing) setImmediate(() => node.closeIdleConnections());
+      };
+      if (http1) out.prependOnceListener("finish", onFinish);
+      if (state.closing) {
+        if (!http1) out.once("finish", onFinish);
+        const rawMethod = req.method ?? "GET";
+        const method = rawMethod === "GET" || rawMethod === "POST" ? rawMethod : rawMethod.toUpperCase();
+        void writeResponse(req, out, method, emptyResponse({ status: 503 }));
         return;
       }
-      const fiber = fork(() => respond(app, request, req, out, owner.defects), ctx, 1);
-      requests.add(fiber);
-      fiber.observe(() => requests.delete(fiber));
-      out.on("close", () => {
-        if (!out.writableEnded) fiber.interrupt(CLIENT_ABORT);
-      });
+      const request = fromNode(req, out);
+      const reqOwner = new Owner(owner.defects);
+      const fiber = forkNow(() => respond(app, request, req, out, reqOwner), owned(ctx, reqOwner), 1);
+      if (fiber.exit === undefined) {
+        if (!http1) out.once("finish", onFinish);
+        requests.add(fiber);
+        const onClose = (): void => {
+          if (!out.writableEnded) fiber.interrupt(CLIENT_ABORT);
+        };
+        out.on("close", onClose);
+        fiber.observe(() => {
+          requests.delete(fiber);
+          out.off("close", onClose);
+        });
+      }
     };
     node.on("request", handle);
     node.on("checkContinue", (req: Http.IncomingMessage, out: Http.ServerResponse) => {
@@ -224,16 +348,7 @@ export function* ownedServer(options: ServeOptions, app: App): Run {
         node.close();
       };
     });
-    owner.closing.add(function* shutdown(): Run {
-      if (closing) return undefined;
-      closing = true;
-      if (node.listening) yield drained(node, options.graceMillis, servingClock);
-      node.closeAllConnections();
-      const by = currentFiber().id;
-      for (const fiber of requests) fiber.interrupt(by);
-      for (const fiber of requests) yield awaitFiber(fiber);
-      return undefined;
-    });
+    owner.closing.add(() => shutdownServer(state, node, options.graceMillis, servingClock, requests));
     const address = node.address();
     return Object.freeze(
       typeof address === "object" && address !== null ? { host: address.address, port: address.port } : { host: String(address), port: 0 },

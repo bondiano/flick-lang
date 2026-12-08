@@ -35,6 +35,8 @@ jobs:
       - run: just vm-cases
       # VM plugins: the pinned fixture on every tier, link, pass and sandbox checks
       - run: cargo test -p flick-vm --features vm-plugins --lib --test vm_plugins
+      # Rust and C VM embedding API, non-blocking scheduler, C99 header ABI, and examples
+      - run: just vm-embed
 
   # wasm32 VM build, dependency gate, gzipped size budget, and Node corpus + cooperative stepping harness
   vm-wasm:

@@ -3,6 +3,98 @@ private module Fln.Lex.Text exposing (..)
 
 import Bytes
 
+type alias Span = {
+  start : Int
+  end : Int
+  line : Int
+  column : Int
+  end_line : Int
+  end_column : Int
+}
+
+type alias Cursor = {
+  src : String
+  len : Int
+  pos : Int
+  line : Int
+  col : Int
+}
+
+type alias LexError = {
+  message : String
+  line : Int
+  column : Int
+  offset : Int
+  span : Span
+}
+
+zero_span : Span
+let zero_span = {
+  start = 0
+  end = 0
+  line = 1
+  column = 1
+  end_line = 1
+  end_column = 1
+}
+
+make_cursor : String -> Int -> Int -> Cursor
+let make_cursor text line col = {
+  src = text
+  len = String.length text
+  pos = 0
+  line = line
+  col = col
+}
+
+slice_cursor : Int -> Int -> Cursor -> String
+let slice_cursor start end_pos c = String.slice start end_pos c.src
+
+make_span : Cursor -> Cursor -> Span
+let make_span a b = {
+  start = a.pos
+  end = b.pos
+  line = a.line
+  column = a.col
+  end_line = b.line
+  end_column = b.col
+}
+
+err_span : Cursor -> Cursor -> String -> Result LexError a
+let err_span a b msg =
+  Err {
+    message = msg
+    line = a.line
+    column = a.col
+    offset = a.pos
+    span = make_span a b
+  }
+
+err_at : Cursor -> String -> Result LexError a
+let err_at c msg = err_span c c msg
+
+peek : Cursor -> Int
+let peek c =
+  if c.pos >= c.len then -1 else Option.with_default (-1) (String.char_code_at c.pos c.src)
+
+peek_at : Int -> Cursor -> Int
+let peek_at delta c =
+  let i = c.pos + delta
+  if i < 0 || i >= c.len then -1 else Option.with_default (-1) (String.char_code_at i c.src)
+
+bump : Cursor -> Cursor
+let bump c =
+  let ch = peek c
+  if ch < 0 then
+    c
+  else if ch == 10 then
+    ({ src = c.src; len = c.len; pos = c.pos + 1; line = c.line + 1; col = 1 })
+  else
+    ({ src = c.src; len = c.len; pos = c.pos + 1; line = c.line; col = c.col + 1 })
+
+bump_n : Int -> Cursor -> Cursor
+let rec bump_n n c = if n <= 0 then c else bump_n (n - 1) (bump c)
+
 is_upper : Int -> Bool
 let is_upper ch = ch >= 65 && ch <= 90
 
@@ -77,6 +169,13 @@ let reserved_keywords = [
   "with",
   "yield",
 ]
+
+is_reserved_keyword : String -> Bool
+let is_reserved_keyword w =
+  match w with
+  | "_" | "as" | "assert" | "await" | "break" | "class" | "continue" | "deriving" | "do" | "else" | "error" | "exposing" | "false" | "for" | "forall" | "foreign" | "from" | "fun" | "if" | "ignore" | "import" | "in" | "instance" | "kind" | "lazy" | "let" | "match" | "module" | "mut" | "none" | "not" | "opaque" | "provide" | "rec" | "scope" | "service" | "task" | "then" | "true" | "try" | "type" | "when" | "where" | "with" | "yield" ->
+    true
+  | _ -> false
 
 encode_codepoint : Int -> Option String
 let encode_codepoint cp =
@@ -171,16 +270,7 @@ let hex_escape cp =
     "\\u{" ++ hex_digit (cp / 16) ++ hex_digit (cp % 16) ++ "}"
 
 has_dot_or_exp : String -> Bool
-let has_dot_or_exp s =
-  let n = String.length s
-  go : Int -> Bool
-  let rec go i =
-    if i >= n then
-      false
-    else
-      let ch = Option.with_default 0 (String.char_code_at i s)
-      if ch == 46 || ch == 101 || ch == 69 then true else go (i + 1)
-  go 0
+let has_dot_or_exp s = String.contains "." s || String.contains "e" s || String.contains "E" s
 
 spaces : Int -> String
 let spaces n =

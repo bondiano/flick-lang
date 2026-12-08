@@ -134,10 +134,10 @@ fn lookup_and_has_key_use_only_the_matching_unshadowed_lacks() {
     let r = record("name", "r");
     let given = outer.under(&[], &[query(Lang::Lacks, "id", &r)]);
     let shadowed = given.under(
-        &[fc::Binder {
-            name: "r".into(),
-            kind: fc::Kind::Row(Box::new(fc::Kind::Type)),
-        }],
+        &[fc::Binder::new(
+            "r".into(),
+            fc::Kind::Row(Box::new(fc::Kind::Type)),
+        )],
         &[],
     );
     for (op, missing, present) in [

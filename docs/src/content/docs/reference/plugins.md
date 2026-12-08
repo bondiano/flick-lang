@@ -707,7 +707,7 @@ would edit it are dropped.
 
 ## Plugins of the VM
 
-A plugin of the VM extends `--target vm` rather than the compiler: it adds
+A plugin of the VM extends [`--target vm`](../vm/#vm-plugins) rather than the compiler: it adds
 intrinsics, host functions and preparation passes. It is a component of the
 world `flick:vm-plugin/vm-plugin@0.1.0`
 ([`flick-plugin/wit/vm/vm-plugin.wit`](https://github.com/bondiano/flick-lang/blob/main/flick-plugin/wit/vm/vm-plugin.wit)),

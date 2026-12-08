@@ -56,6 +56,7 @@ use std::mem;
 use std::rc::Rc;
 
 use flick_core::types::PURE_OVER_CAPABILITY;
+use flick_ir::StorageFieldMode;
 
 use crate::decls::Decls;
 use crate::eval::Program;
@@ -138,6 +139,8 @@ pub struct Checker<'d> {
     solving_row_upper: bool,
     /// Compiler-owned instances waiting for the type of their record.
     structural: Vec<StructuralPending>,
+    /// Compiler-solved row-field witnesses (`HasField` / `HasMutableField` / `HasAtomicField`).
+    row_fields: Vec<(StorageFieldMode, Type)>,
     /// Erased record-union premises with their lexical assumptions.
     overlays: Vec<([Type; 3], Vec<[Type; 3]>)>,
     overlay_givens: Vec<[Type; 3]>,
@@ -210,6 +213,7 @@ impl<'d> Checker<'d> {
             row_instances: Vec::new(),
             solving_row_upper: false,
             structural: Vec::new(),
+            row_fields: Vec::new(),
             overlays: Vec::new(),
             overlay_givens: Vec::new(),
             ordered: Vec::new(),
@@ -283,12 +287,15 @@ impl<'d> Checker<'d> {
                 .expect("final iterable check either resolves an element or errors");
             self.unify(&elem, &found)?;
         }
-        while !self.structural.is_empty() {
+        while !self.structural.is_empty() || !self.row_fields.is_empty() {
             for (class, fields, t, locals) in mem::take(&mut self.structural) {
                 let saved = mem::replace(&mut self.locals, locals);
                 let result = self.structural_fields(&class, &fields, &t);
                 self.locals = saved;
                 result?;
+            }
+            for (mode, dict) in mem::take(&mut self.row_fields) {
+                self.check_row_field(mode, &dict)?;
             }
         }
         for t in mem::take(&mut self.ordered) {

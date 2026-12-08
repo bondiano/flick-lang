@@ -4,13 +4,15 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use flick_vm::image::{LoadReport, UnloadReport};
 use flick_vm::sandbox::{Capability, CapabilitySet, ResourceLimits, SandboxConfig};
-use flick_vm::session::{EvalOutcome, StepOutcome};
+use flick_vm::session::{EvalOutcome, ExecutionTier, StepOutcome, VmSession};
 use flick_vm::stdlib::{HostFetchRequest, HostFetchResponse};
 use flick_vm::tier0::{HostMode, TestCaseResult};
+use flick_vm::tier2::is_region_execution_available;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::host::platform_wall_clock;
+use crate::regions::active_browser_region_handles;
 
 /// JSON-deserializable session configuration accepted by `VmSession`.
 #[derive(Debug, Default, Deserialize)]
@@ -41,6 +43,13 @@ pub struct SessionConfigJson {
     /// Optional CLI arguments exposed through `Host.Arguments.args`.
     #[serde(default)]
     pub program_args: Option<Vec<String>>,
+    /// Enables Tier-2 WebAssembly loops and pure regions (default: `true`).
+    #[serde(default)]
+    pub regions: Option<bool>,
+    /// Test hook: forces a Wasm guard bailout in Tier-2 pure regions to verify
+    /// transparent bytecode fallback (default: `false`).
+    #[serde(default)]
+    pub force_region_guard_fail: Option<bool>,
 }
 
 /// Resolved native configuration built from [`SessionConfigJson`].
@@ -48,6 +57,8 @@ pub struct ResolvedSessionConfig {
     pub host_mode: HostMode,
     pub sandbox: SandboxConfig,
     pub program_args: Vec<String>,
+    pub regions: bool,
+    pub force_region_guard_fail: bool,
 }
 
 /// Parses an optional JSON configuration string into [`ResolvedSessionConfig`].
@@ -109,6 +120,29 @@ pub fn parse_session_config(raw: Option<&str>) -> Result<ResolvedSessionConfig, 
         host_mode,
         sandbox,
         program_args: cfg.program_args.unwrap_or_default(),
+        regions: cfg.regions.unwrap_or(true),
+        force_region_guard_fail: cfg.force_region_guard_fail.unwrap_or(false),
+    })
+}
+
+pub fn encode_region_stats(session: &VmSession) -> Value {
+    let last = session.last_tier2_counters().map(|c| {
+        json!({
+            "nativeCalls": c.native_calls,
+            "loopBailouts": c.loop_bailouts,
+            "regionCalls": c.region_calls,
+            "regionBailouts": c.region_bailouts,
+            "instructionsDispatched": c.instructions_dispatched,
+        })
+    });
+    json!({
+        "enabled": session.tier() == ExecutionTier::Tier2,
+        "available": is_region_execution_available(),
+        "forceGuardFail": session.force_region_guard_fail(),
+        "cacheLen": session.tier2_cache_len(),
+        "invalidations": session.tier2_invalidations(),
+        "activeHandles": active_browser_region_handles(),
+        "lastCounters": last,
     })
 }
 

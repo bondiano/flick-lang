@@ -1,7 +1,7 @@
 //! Core WebAssembly module emitter (`wasm-encoder` + `wasmparser` validation)
 //! for Tier-2 pure regions.
 
-#![cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+#![cfg(feature = "wasm-region-emit")]
 
 use std::collections::BTreeMap;
 
@@ -11,19 +11,20 @@ use wasm_encoder::{
     Instruction, MemorySection, MemoryType, Module, RefType, TableSection, TableType, TypeSection,
     ValType,
 };
+#[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
 use wasmparser::Validator;
 
 use super::arena::{
     FN_ARENA_ALLOC, FN_BASE, GL_ARENA_END, GL_ARENA_PTR, GL_BAILOUT_CODE, GL_CACHE_BASE, GL_FUEL,
-    GL_HOOK_FLAGS, GL_UNWIND_LOOP, build_arena_alloc,
+    GL_HOOK_FLAGS, GL_STACK_BUDGET, GL_UNWIND_LOOP, build_arena_alloc,
 };
 use super::arena_compact::build_promote_val;
 use super::arena_compact_array::build_compact_array;
 use super::emit_calls::emit_function_body;
 use super::facts::RegionFacts;
 use super::layout::{
-    ARENA_INITIAL_PAGES, ARENA_MAX_PAGES, ARENA_START, BAILOUT_GUARD, HOOK_FORCE_TRAP, OBJ_STRING,
-    RegionTables, val_uninit,
+    ARENA_INITIAL_PAGES, ARENA_MAX_PAGES, ARENA_START, BAILOUT_GUARD, HOOK_FORCE_GUARD,
+    HOOK_FORCE_TRAP, OBJ_STRING, RegionTables, val_uninit,
 };
 use super::select::RegionPlan;
 use crate::tier1::opcode::Prepared as Tier1Prepared;
@@ -37,18 +38,39 @@ pub(crate) struct EmitContext<'a> {
     pub(crate) apply_type_idx: u32,
     /// The function of each hot intrinsic: `(plugin, intrinsic, index)`.
     #[cfg_attr(
-        not(feature = "vm-plugins"),
-        allow(dead_code, reason = "a build without VM plugins links none")
+        not(all(
+            feature = "vm-plugins",
+            feature = "native-regions",
+            not(target_arch = "wasm32")
+        )),
+        allow(
+            dead_code,
+            reason = "only native builds with VM plugins link hot intrinsics"
+        )
     )]
     pub(crate) hot: Vec<(String, String, u32)>,
     /// The global holding the budget of the hot intrinsic called last.
     #[cfg_attr(
-        not(feature = "vm-plugins"),
-        allow(dead_code, reason = "a build without VM plugins links none")
+        not(all(
+            feature = "vm-plugins",
+            feature = "native-regions",
+            not(target_arch = "wasm32")
+        )),
+        allow(
+            dead_code,
+            reason = "only native builds with VM plugins link hot intrinsics"
+        )
     )]
     pub(crate) hot_budget: u32,
 }
 
+#[cfg_attr(
+    not(all(feature = "native-regions", not(target_arch = "wasm32"))),
+    expect(
+        clippy::unnecessary_wraps,
+        reason = "returns Result for wasmparser validation on native-regions"
+    )
+)]
 pub(crate) fn encode_and_validate_region_module(
     bytecode: &Tier1Prepared,
     plan: &RegionPlan,
@@ -56,6 +78,7 @@ pub(crate) fn encode_and_validate_region_module(
     tables: &mut RegionTables,
 ) -> Result<Vec<u8>, String> {
     let bytes = encode_module(bytecode, plan, facts, tables);
+    #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
     Validator::new()
         .validate_all(&bytes)
         .map_err(|err| format!("generated tier-2 region wasm failed validation: {err}"))?;
@@ -104,11 +127,18 @@ fn encode_module(
     types
         .ty()
         .function([ValType::I64, ValType::I64], [ValType::I64]);
-    // Type 8: __reset_state(arena_ptr: i32, arena_end: i32, fuel: i64, hook_flags: i32) -> ()
+    // Type 8: __reset_state(arena_ptr: i32, arena_end: i32, fuel: i64, hook_flags: i32, stack_budget: i32) -> ()
     let reset_type_idx = 8;
-    types
-        .ty()
-        .function([ValType::I32, ValType::I32, ValType::I64, ValType::I32], []);
+    types.ty().function(
+        [
+            ValType::I32,
+            ValType::I32,
+            ValType::I64,
+            ValType::I32,
+            ValType::I32,
+        ],
+        [],
+    );
 
     let mut type_by_arity: BTreeMap<usize, u32> = BTreeMap::new();
     type_by_arity.insert(2, apply_type_idx);
@@ -179,15 +209,21 @@ fn encode_module(
     // the region's types.
     let hot_budget =
         GL_CACHE_BASE + u32::try_from(plan.referenced_globals.len()).expect("global idx fits u32");
-    let mut hot_bases = Vec::with_capacity(plan.hot.len());
-    let mut hot = Vec::with_capacity(plan.hot.len());
-    let mut bases = (next_type_idx, reset_fn_idx + 1);
-    for (plugin, name, function) in &plan.hot {
-        hot_bases.push(bases);
-        hot.push((plugin.clone(), name.clone(), function.entry(bases.1)));
-        let (types, functions) = function.counts();
-        bases = (bases.0 + types, bases.1 + functions);
-    }
+    #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+    let (hot_bases, hot) = {
+        let mut hot_bases = Vec::with_capacity(plan.hot.len());
+        let mut hot = Vec::with_capacity(plan.hot.len());
+        let mut bases = (next_type_idx, reset_fn_idx + 1);
+        for (plugin, name, function) in &plan.hot {
+            hot_bases.push(bases);
+            hot.push((plugin.clone(), name.clone(), function.entry(bases.1)));
+            let (types, functions) = function.counts();
+            bases = (bases.0 + types, bases.1 + functions);
+        }
+        (hot_bases, hot)
+    };
+    #[cfg(not(all(feature = "native-regions", not(target_arch = "wasm32"))))]
+    let hot: Vec<(String, String, u32)> = Vec::new();
 
     // Closure indirect call table.
     let mut tables_sec = TableSection::new();
@@ -279,6 +315,14 @@ fn encode_module(
         },
         &ConstExpr::i64_const(0),
     ); // GL_UNWIND_VAL
+    globals.global(
+        GlobalType {
+            val_type: ValType::I32,
+            mutable: true,
+            shared: false,
+        },
+        &ConstExpr::i32_const(i32::MAX),
+    ); // GL_STACK_BUDGET
 
     let mut global_slot_by_idx = BTreeMap::new();
     let mut export_globals = Vec::new();
@@ -296,6 +340,7 @@ fn encode_module(
         );
     }
 
+    #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
     if !plan.hot.is_empty() {
         globals.global(
             GlobalType {
@@ -364,6 +409,7 @@ fn encode_module(
         code_sec.function(&wrapper);
     }
     code_sec.function(&build_reset_state(plan.referenced_globals.len()));
+    #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
     for ((_, _, function), bases) in plan.hot.iter().zip(hot_bases) {
         function.splice(&mut types, &mut functions, &mut code_sec, bases, hot_budget);
     }
@@ -409,7 +455,7 @@ fn build_static_string_data(tables: &mut RegionTables) -> (Vec<u8>, i32) {
 }
 
 fn build_reset_state(user_global_count: usize) -> Function {
-    // params: 0: arena_ptr (i32), 1: arena_end (i32), 2: fuel (i64), 3: hook_flags (i32)
+    // params: 0: arena_ptr (i32), 1: arena_end (i32), 2: fuel (i64), 3: hook_flags (i32), 4: stack_budget (i32)
     let mut f = Function::new([]);
     f.instruction(&Instruction::LocalGet(0));
     f.instruction(&Instruction::GlobalSet(GL_ARENA_PTR));
@@ -423,6 +469,8 @@ fn build_reset_state(user_global_count: usize) -> Function {
     f.instruction(&Instruction::GlobalSet(GL_FUEL));
     f.instruction(&Instruction::LocalGet(3));
     f.instruction(&Instruction::GlobalSet(GL_HOOK_FLAGS));
+    f.instruction(&Instruction::LocalGet(4));
+    f.instruction(&Instruction::GlobalSet(GL_STACK_BUDGET));
     for i in 0..u32::try_from(user_global_count).expect("global count fits u32") {
         f.instruction(&Instruction::I64Const(val_uninit() as i64));
         f.instruction(&Instruction::GlobalSet(GL_CACHE_BASE + i));
@@ -438,6 +486,16 @@ fn build_entry_wrapper(target_fn: u32, param_count: usize) -> Function {
     f.instruction(&Instruction::I32And);
     f.instruction(&Instruction::If(BlockType::Empty));
     f.instruction(&Instruction::Unreachable);
+    f.instruction(&Instruction::End);
+
+    f.instruction(&Instruction::GlobalGet(GL_HOOK_FLAGS));
+    f.instruction(&Instruction::I32Const(HOOK_FORCE_GUARD));
+    f.instruction(&Instruction::I32And);
+    f.instruction(&Instruction::If(BlockType::Empty));
+    f.instruction(&Instruction::I32Const(BAILOUT_GUARD));
+    f.instruction(&Instruction::GlobalSet(GL_BAILOUT_CODE));
+    f.instruction(&Instruction::I64Const(0));
+    f.instruction(&Instruction::Return);
     f.instruction(&Instruction::End);
 
     emit_fuel_tick(&mut f);

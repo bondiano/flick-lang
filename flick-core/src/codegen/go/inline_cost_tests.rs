@@ -131,6 +131,8 @@ fn emit_js_release(ir: &Module, lang: &Known<'_>) -> String {
             effect_bridge: EffectBridge::Absent,
             lang,
             adapter_stubs: None,
+            types: None,
+            sync_foreigns: None,
         },
     )
     .code

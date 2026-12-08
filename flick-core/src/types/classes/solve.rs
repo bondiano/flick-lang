@@ -1,8 +1,5 @@
-//! The instance solver. A constraint is solved by an assumption in scope or
-//! one of its superclasses, by a row primitive, by the compiler-owned
-//! instance of a record or tuple, or by the one instance whose head matches
-//! it; functional dependencies improve unknown types on the way. Every step
-//! counts against the budget of the definition being checked.
+//! Instance solver: givens, superclasses, row primitives, structural instances,
+//! and coherence-checked instances under a per-definition step budget.
 
 mod overlay;
 
@@ -43,10 +40,7 @@ impl Checker<'_> {
         self.settle_indices_now(report);
         let mut pending = mem::take(&mut self.classes.wanted);
         if report {
-            // Grow any active subrows and holds before closing unconstrained
-            // capture-row metas in wanted constraints (e.g. on a capture-free
-            // constructor payload), so a live capture-row meta can never be
-            // prematurely defaulted to `{}`.
+            // Grow active subrows and holds before closing unconstrained capture-row metas.
             self.grow();
             let mut active_hold_metas = Vec::new();
             for hold in &self.cx.regions.holds {
@@ -116,7 +110,9 @@ impl Checker<'_> {
                             );
                         }
                         self.record_wanted_dict(&w, &dict);
-                        self.classes.evidence.push((w.span, dict));
+                        if !super::ownership::is_ownership_constraint(&w.constraint) {
+                            self.classes.evidence.push((w.span, dict));
+                        }
                     }
                     outcome => left.push((w, outcome)),
                 }
@@ -329,7 +325,9 @@ impl Checker<'_> {
         chain: &mut Vec<Type>,
     ) -> Outcome {
         let limits = self.options.limits;
-        self.classes.steps = self.classes.steps.saturating_add(1);
+        if !super::ownership::is_ownership_constraint(c) {
+            self.classes.steps = self.classes.steps.saturating_add(1);
+        }
         chain.push(c.clone());
         let outcome = if self.classes.steps > limits.steps || chain.len() > limits.depth as usize {
             Outcome::Budget(chain.clone())
@@ -386,6 +384,8 @@ impl Checker<'_> {
             self.detached(c, &args, givens, Lang::Detached)
         } else if lang::is(Lang::NoControl, &module, &name) {
             self.detached(c, &args, givens, Lang::NoControl)
+        } else if let Some(class) = Self::is_ownership_class(&module, &name) {
+            self.solve_ownership(c, &args, givens, class)
         } else if Self::structural(&module, &name)
             && matches!(args.first(), Some(Type::Record(_) | Type::Tuple(_)))
         {

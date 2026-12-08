@@ -26,23 +26,28 @@ let rec eq_list f xs ys =
 /// Compares strings lexicographically by unsigned UTF-16 code unit. A prefix sorts before a longer
 /// string that starts with it.
 str_cmp : String -> String -> Ordering
-let str_cmp a b =
-  let la = String.length a
-  let lb = String.length b
-  let limit = if la < lb then la else lb
-  go : Int -> Ordering
-  let rec go i =
-    if i >= limit then
-      if la < lb then LT else if la > lb then GT else EQ
+let str_cmp a b = compare a b
+
+/// Whether key-value pairs are already in non-decreasing UTF-16 key order.
+pairs_sorted : List (String, a) -> Bool
+let pairs_sorted xs =
+  let n = List.length xs
+  go : Int -> String -> Bool
+  let rec go i prev =
+    if i >= n then
+      true
     else
-      let ca = Option.with_default (-1) (String.char_code_at i a)
-      let cb = Option.with_default (-1) (String.char_code_at i b)
-      if ca == cb then go (i + 1) else if ca < cb then LT else GT
-  go 0
+      match List.get i xs with
+      | Some (k, _) -> if prev <= k then go (i + 1) k else false
+      | None -> true
+  match List.get 0 xs with
+  | Some (first, _) -> go 1 first
+  | None -> true
 
 /// Sorts string-keyed pairs by UTF-16 lexicographic order, preserving their associated values.
 sort_pairs : List (String, a) -> List (String, a)
-let sort_pairs xs = List.sort_by (fun (lk, _) (rk, _) -> str_cmp lk rk) xs
+let sort_pairs xs =
+  if pairs_sorted xs then xs else List.sort_by (fun (lk, _) (rk, _) -> compare lk rk) xs
 
 type PathStep = FieldStep String | IndexStep Int
 

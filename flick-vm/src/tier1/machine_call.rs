@@ -38,14 +38,14 @@ impl Machine<'_, '_> {
             self.heap.drop_values(roots)?;
             return Err(err);
         }
-        #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+        #[cfg(feature = "wasm-region-emit")]
         if self.pending_handler.is_none()
-            && self.sandbox.max_stack_depth.is_none()
+            && self.sandbox.abort.is_none()
             && matches!(end, End::Top | End::Store(_) | End::Global { .. })
             && self.has_tier2_region(code)
         {
             let args_vec: Vec<RegVal> = args.collect();
-            if let Some(res_reg) = self.try_run_tier2_region(code, &args_vec) {
+            if let Some(res_reg) = self.try_run_tier2_region(code, &args_vec, 1) {
                 let mut roots = Vec::new();
                 for arg in args_vec {
                     Self::reg_into_roots(arg, &mut roots);
@@ -110,10 +110,10 @@ impl Machine<'_, '_> {
     }
 
     #[cfg_attr(
-        not(all(feature = "native-regions", not(target_arch = "wasm32"))),
+        not(feature = "wasm-region-emit"),
         expect(
             clippy::unnecessary_wraps,
-            reason = "returns Result when native-regions is enabled"
+            reason = "returns Result when wasm-region-emit is enabled"
         )
     )]
     fn reuse_frame(
@@ -121,11 +121,11 @@ impl Machine<'_, '_> {
         code: usize,
         values: impl IntoIterator<Item = Option<RegVal>>,
     ) -> Result<(), Error> {
-        #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+        #[cfg(feature = "wasm-region-emit")]
         {
             let param_len = self.image.functions[code].params.len();
             if self.pending_handler.is_none()
-                && self.sandbox.max_stack_depth.is_none()
+                && self.sandbox.abort.is_none()
                 && self.has_tier2_region(code)
             {
                 let mut vals: Vec<Option<RegVal>> = values.into_iter().collect();
@@ -134,7 +134,7 @@ impl Machine<'_, '_> {
                     for slot in vals.iter_mut().take(param_len) {
                         args_vec.push(slot.take().expect("checked Some"));
                     }
-                    if let Some(res_reg) = self.try_run_tier2_region(code, &args_vec) {
+                    if let Some(res_reg) = self.try_run_tier2_region(code, &args_vec, 0) {
                         let mut roots = Vec::new();
                         for arg in args_vec {
                             Self::reg_into_roots(arg, &mut roots);

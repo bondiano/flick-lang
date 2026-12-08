@@ -5,10 +5,10 @@
 // memo map of the one around it; sibling ones build anew.
 import { type Cause, type Exit, combine, empty, raise } from "./cause.ts";
 import { allOf } from "./concurrency.ts";
-import { mapped } from "./effects.ts";
 import { type Ctx, type Run, Suspend, Under, asExit, currentCtx, exitOf, extend, hosted, lookup, raiseOf, uninterruptible, withOwnerEvidence } from "./fiber.ts";
+import { mapped } from "./fiber_ops.ts";
 import { Owner, addTo, closeOwn, finalize, inside, withOwner } from "./owner.ts";
-import { traceEvent, traceLayer, tracing } from "./trace.ts";
+import { traceEvent, traceLayer, tracing } from "./host.ts";
 
 /** Built services, a `Context`: implementations by tag, later ones replacing earlier ones. */
 export type Services = ReadonlyArray<readonly [tag: object, impl: unknown]>;
@@ -44,12 +44,12 @@ export const layerHooks: {
 export const servicesOf = (value: unknown): Services => (Array.isArray(value) ? (value as Services) : layerHooks.services(value) ?? []);
 
 interface Entry {
-  observers: number;
-  readonly scope: Owner;
-  built: boolean;
-  services: Services;
-  cause: Cause | undefined;
-  readonly waiting: Array<() => void>;
+  o: number;
+  readonly s: Owner;
+  b: boolean;
+  v: Services;
+  c: Cause | undefined;
+  readonly w: Array<() => void>;
 }
 
 /** What one build shares; a forked map reads the entries of its parent. */
@@ -59,11 +59,15 @@ export class MemoMap {
   constructor(parent: MemoMap | undefined) {
     this.parent = parent;
   }
-  find(layer: Layer): readonly [Entry, MemoMap] | undefined {
-    const entry = this.entries.get(layer);
-    return entry === undefined ? this.parent?.find(layer) : [entry, this];
-  }
 }
+
+const findEntry = (memo: MemoMap, layer: Layer): readonly [Entry, MemoMap] | undefined => {
+  for (let m: MemoMap | undefined = memo; m !== undefined; m = m.parent) {
+    const entry = m.entries.get(layer);
+    if (entry !== undefined) return [entry, m];
+  }
+  return undefined;
+};
 
 /** The key of the memo map of the build at hand. */
 export const MEMO: object = /*#__PURE__*/ Object.freeze({ key: "effect/Layer/CurrentMemoMap" });
@@ -98,14 +102,14 @@ export const fromBuild = (build: Build): Layer =>
 
 /** Makes `into` hold `entry` until it closes: the last one to close releases it. */
 const held = (map: MemoMap, layer: Layer, entry: Entry, into: Owner): unknown => {
-  entry.observers++;
+  entry.o++;
   return addTo(
     into,
     function* (exit: Exit): Run {
-      entry.observers--;
-      if (entry.observers > 0) return undefined;
+      entry.o--;
+      if (entry.o > 0) return undefined;
       if (map.entries.get(layer) === entry) map.entries.delete(layer);
-      return yield release(entry.scope, exit);
+      return yield release(entry.s, exit);
     },
     true,
   );
@@ -113,39 +117,33 @@ const held = (map: MemoMap, layer: Layer, entry: Entry, into: Owner): unknown =>
 
 /** The services of a memoized layer: of its entry, or built into a new one. */
 function* getOrBuild(self: Layer, memo: MemoMap, into: Owner, build: Build): Run {
-  const found = memo.find(self);
+  const found = findEntry(memo, self);
   if (found !== undefined) {
     const [entry, at] = found;
     yield held(at, self, entry, into);
-    if (!entry.built) {
+    if (!entry.b) {
       yield new Suspend((resolve) => {
-        entry.waiting.push(() => resolve(undefined));
+        entry.w.push(() => resolve(undefined));
       });
     }
-    if (entry.cause !== undefined) return raise(entry.cause);
-    return entry.services;
+    if (entry.c !== undefined) return raise(entry.c);
+    return entry.v;
   }
   // a closing scope cannot hold a shared entry
   if (into.finalizing) return build(memo, into);
-  const entry: Entry = { observers: 0, scope: new Owner(into.defects), built: false, services: [], cause: undefined, waiting: [] };
+  const entry: Entry = { o: 0, s: new Owner(into.defects), b: false, v: [], c: undefined, w: [] };
   memo.entries.set(self, entry);
   yield held(memo, self, entry, into);
   if (tracing) {
     const id = traceLayer(self);
     traceEvent({ e: "build", l: id });
-    entry.scope.finalizers.push({
-      ctx: currentCtx(),
-      run: () => {
-        traceEvent({ e: "release", l: id });
-      },
-      place: 0,
-    });
+    addTo(entry.s, () => { traceEvent({ e: "release", l: id }); }, true);
   }
-  const built = asExit(yield exitOf(() => build(memo, entry.scope)));
-  entry.built = true;
-  entry.cause = built.cause;
-  entry.services = built.cause === undefined ? servicesOf(built.value) : [];
-  for (const wake of entry.waiting.splice(0)) wake();
+  const built = asExit(yield exitOf(() => build(memo, entry.s)));
+  entry.b = true;
+  entry.c = built.cause;
+  entry.v = built.cause === undefined ? servicesOf(built.value) : [];
+  for (const wake of entry.w.splice(0)) wake();
   return raiseOf(built);
 }
 

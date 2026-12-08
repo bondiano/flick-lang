@@ -130,6 +130,9 @@ impl Machine<'_, '_> {
                 if let Some(sink) = self.console_sink.as_deref_mut() {
                     hooks = hooks.with_console_sink(sink);
                 }
+                if let Some(cb) = self.host_callbacks.as_deref_mut() {
+                    hooks = hooks.with_host_callbacks(cb);
+                }
                 if self.host_mode == HostMode::Deterministic || self.test_clock_mode {
                     hooks = hooks.with_virtual_now_ns(self.virtual_now_ns);
                 }
@@ -154,6 +157,9 @@ impl Machine<'_, '_> {
                     .with_capabilities(self.sandbox.capabilities);
                 if let Some(sink) = self.console_sink.as_deref_mut() {
                     hooks = hooks.with_console_sink(sink);
+                }
+                if let Some(cb) = self.host_callbacks.as_deref_mut() {
+                    hooks = hooks.with_host_callbacks(cb);
                 }
                 if self.host_mode == HostMode::Deterministic || self.test_clock_mode {
                     hooks = hooks.with_virtual_now_ns(self.virtual_now_ns);

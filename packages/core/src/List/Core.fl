@@ -17,9 +17,12 @@ let map_indexed f xs =
     retention call
 
 /// Runs a runtime function on each element in order, for what it does.
-each_effect : (a ->{r; e} Unit)^c -> List a ->{r; e} Unit
+each_effect :
+  forall (r : ServiceRow) (e : ErrorRow) (c : CaptureRow) (linear a).
+  (a ->{r; e} Unit)^c -> List a ->{r; e} Unit
 foreign effect each_effect from "flick:rt" "listEachEffect"
   retention call
+  owned 1
 
 /// Folds from the first element: `fold_left f init [a, b]` is `f (f init a) b`.
 fold_left : (b -> a -> b)^c -> b -> (List a -> b)^c
@@ -55,9 +58,13 @@ let fold_right f init xs =
     retention call
 
 /// `fold_left` with a runtime step, run in order.
-fold_effect : (b -> a ->{r; e} b)^c -> b -> (List a ->{r; e} b)^c
+fold_effect :
+  forall (r : ServiceRow) (e : ErrorRow) (c : CaptureRow) (linear a) (linear b).
+  (b -> a ->{r; e} b)^c -> b -> (List a ->{r; e} b)^c
 foreign effect fold_effect from "flick:rt" "listFoldEffect"
   retention call
+  owned 1
+  owned 2
 
 @lang list_filter
 /// The elements that satisfy `p`, in order.
@@ -242,11 +249,12 @@ let minimum xs =
     xs
 
 /// How many elements the list has.
-length : List a -> Int
+length : forall (affine a). List a -> Int
 foreign pure length from "flick:rt" "listLength"
+  retention call
 
 /// Whether the list has no element.
-is_empty : List a -> Bool
+is_empty : forall (affine a). List a -> Bool
 let is_empty xs = length xs == 0
 
 /// The element at `index`, counting from 0.
@@ -272,7 +280,7 @@ last : List a -> Option a
 let last xs = get (length xs - 1) xs
 
 /// The list of one element.
-singleton : a -> List a
+singleton : forall (linear a). a -> List a
 let singleton x = [x]
 
 /// `n` copies of `x`.
@@ -287,7 +295,7 @@ let range start until =
   @native "flick:rt" "listRange" when js || go
 
 /// The list of `f 0`, …, `f (n - 1)`.
-initialize : Int -> (Int -> a)^c -> List a
+initialize : forall (c : CaptureRow) (linear a). Int -> (Int -> a)^c -> List a
 foreign pure initialize from "flick:rt" "listInitialize"
   retention call
 

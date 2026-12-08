@@ -83,6 +83,61 @@ fn substitute_type_kinds(ty: &Type, witnesses: &[(super::Kind, super::Kind)]) ->
     mapped
 }
 
+/// Whether a canonicalized exported value scheme `found` satisfies `expected`,
+/// allowing `found` to quantify type binders with more general ownership.
+fn scheme_satisfies(expected: &Type, found: &Type) -> bool {
+    match (expected, found) {
+        (
+            Type::Forall {
+                vars: ve,
+                constraints: ce,
+                body: be,
+            },
+            Type::Forall {
+                vars: vf,
+                constraints: cf,
+                body: bf,
+            },
+        ) => {
+            ve.len() == vf.len()
+                && ve.iter().zip(vf).all(|(e, f)| {
+                    e.name == f.name
+                        && e.kind == f.kind
+                        && f.ownership.satisfies_binder(e.ownership)
+                })
+                && ce == cf
+                && scheme_satisfies(be, bf)
+        }
+        (
+            Type::Fun {
+                param: pe,
+                effects: ee,
+                result: re,
+            },
+            Type::Fun {
+                param: pf,
+                effects: ef,
+                result: rf,
+            },
+        ) => ee == ef && scheme_satisfies(pf, pe) && scheme_satisfies(re, rf),
+        (
+            Type::Captured {
+                ty: te,
+                captures: ce,
+                value: ve,
+                elided: ele,
+            },
+            Type::Captured {
+                ty: tf,
+                captures: cf,
+                value: vf,
+                elided: elf,
+            },
+        ) => ce == cf && ve == vf && ele == elf && scheme_satisfies(te, tf),
+        _ => expected == found,
+    }
+}
+
 fn substitute_child_signature(
     signature: &super::ModuleSignature,
     subst: &[(String, Type)],

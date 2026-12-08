@@ -20,6 +20,7 @@ use super::typing::range;
 use super::{Checker, Elem};
 
 mod reach;
+mod spread;
 
 const STORAGE_MODULE: &str = "$storage";
 const STATE: &str = "$storage.State";
@@ -114,6 +115,11 @@ impl Checker<'_> {
     /// Fresh block skolems use their binder position even for nested, identically
     /// named blocks. Signature regions retain their quantified name.
     pub(super) fn storage_region_name(&self, region: &Type) -> String {
+        if let Type::Skolem(id) = self.store.resolve(region)
+            && let Some(name) = self.typing.borrow_regions.get(&id)
+        {
+            return name.clone();
+        }
         #[cfg(not(target_arch = "wasm32"))]
         if let Type::Skolem(id) = self.store.resolve(region)
             && let Some(key) = self.typing.scope_skolems.get(&id)
@@ -351,8 +357,13 @@ impl Checker<'_> {
         });
     }
 
-    fn storage_operation(&mut self, shape: &StorageShape, at: Span, needs_effect: bool) {
-        let owner = match &shape.owner {
+    pub(super) fn resolve_storage_owner(
+        &mut self,
+        shape: &StorageShape,
+        at: Span,
+        needs_effect: bool,
+    ) -> StorageOwner {
+        match &shape.owner {
             ShapeOwner::Local(region) => {
                 if needs_effect {
                     self.require_local(region, at);
@@ -373,7 +384,11 @@ impl Checker<'_> {
                 }
                 StorageOwner::Exclusive
             }
-        };
+        }
+    }
+
+    fn storage_operation(&mut self, shape: &StorageShape, at: Span, needs_effect: bool) {
+        let owner = self.resolve_storage_owner(shape, at, needs_effect);
         self.typing.storage_accesses.insert(range(at), owner);
     }
 
@@ -382,11 +397,7 @@ impl Checker<'_> {
             return false;
         };
         if node.nodes().any(|n| n.kind == K::RecordSpread) {
-            self.error(
-                codes::T003,
-                self.span(node),
-                "a storage allocation needs an initializer for each field",
-            );
+            self.check_storage_spread(node, expected);
             return true;
         }
         let at = self.span(node);
@@ -447,6 +458,7 @@ impl Checker<'_> {
         }
         self.storage_operation(shape, at, mode == FieldMode::Mutable);
         let value = self.instantiate(ty, at);
+        self.ownership_read_storage_field(label, &value, label_span);
         // An alias may have stored a value in this field. Its abstract payload
         // can still reach the cell's region, even after a later projection.
         self.retain_storage(&value, shape.region())
@@ -466,7 +478,7 @@ impl Checker<'_> {
         };
         let name = label.text(self.text);
         let at = self.token_span(label);
-        let ty = self.infer(receiver);
+        let ty = self.infer_field_receiver(receiver);
         if matches!(self.store.resolve(&ty), Type::Error) {
             return;
         }
@@ -509,6 +521,11 @@ impl Checker<'_> {
             return;
         }
         self.storage_operation(&shape, self.span(assignment), true);
+        self.ownership_discard_type(
+            field,
+            at,
+            super::ownership::DiscardReason::OverwriteStorageField,
+        );
         if let Some(value) = value {
             let since = self.diagnostics.len();
             let actual = self.check_value(value, field);

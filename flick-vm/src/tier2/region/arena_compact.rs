@@ -1,6 +1,6 @@
 //! Survivor promotion and watermark compaction Wasm helpers for Tier-2 pure regions.
 
-#![cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+#![cfg(feature = "wasm-region-emit")]
 
 use wasm_encoder::{BlockType, Function, Instruction, ValType};
 

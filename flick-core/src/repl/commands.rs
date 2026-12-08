@@ -57,7 +57,7 @@ impl Session {
     /// Checks `:handle <expr>` and records its handled effects for subsequent phrases.
     pub fn enter_handle(&mut self, expr: &str) -> Result<AcceptedHandle<'_>, Vec<Diagnostic>> {
         let trimmed = expr.trim();
-        let n = self.phrases.len() + 1;
+        let n = self.next_phrase_number();
         let module = format!("Repl.P{n}");
         let path = self.repl_module_path(&module);
         let file = self.sources.add(format!("<repl:{n}>"), trimmed);
@@ -143,7 +143,7 @@ impl Session {
     /// Checks `:provide <expr>` as a `Layer` and records its provided services.
     pub fn enter_provide(&mut self, expr: &str) -> Result<AcceptedProvide<'_>, Vec<Diagnostic>> {
         let trimmed = expr.trim();
-        let n = self.phrases.len() + 1;
+        let n = self.next_phrase_number();
         let module = format!("Repl.P{n}");
         let path = self.repl_module_path(&module);
         let file = self.sources.add(format!("<repl:{n}>"), trimmed);
@@ -216,7 +216,7 @@ impl Session {
     /// Checks `:bg <expr>` as a task (`Eff r e a`) without binding `it`.
     pub fn enter_bg(&mut self, expr: &str) -> Result<AcceptedBg<'_>, Vec<Diagnostic>> {
         let trimmed = expr.trim();
-        let n = self.phrases.len() + 1;
+        let n = self.next_phrase_number();
         let module = format!("Repl.P{n}");
         let path = self.repl_module_path(&module);
         let file = self.sources.add(format!("<repl:{n}>"), trimmed);

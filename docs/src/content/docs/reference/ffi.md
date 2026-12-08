@@ -151,6 +151,13 @@ inside a record, a list or an `Option` arrives curried, as Flick holds it. There
 | Promise | `Js.promise_callback f`: `(a) => Promise<b>` | as a child of the scope where it was made, with the services there; calls after that scope began to close are rejected, and the scope waits for running calls |
 | scoped event | `Events.listen owner policy supervisor handler` | each call queues an event; one worker, a child of `owner`, runs the handler task by task |
 
+A pure Flick callback that a std combinator receives is passed at its JS
+arity in release output when the callback argument is a pure-stage lambda of
+the callback's arity (not computing between stages): `List.map` calls `f` as
+`(a) => b`, `List.fold_left` as `(a, b) => a`. A variable, partial
+application, stage-computing lambda, or callback that escapes (kept in data,
+returned, or passed on) keeps the curried form of its type.
+
 `Events.attach listener add remove` registers a listener and, when the
 owner of its region begins to close, ignores later events at once and calls
 `remove` with the very function `add` got; then the worker ends and the
@@ -526,11 +533,12 @@ the compiler it is built with.
 
 ## The vm target
 
-On `--target vm` (with the `ffi` Cargo feature on Unix), `foreign` bindings with
+On [`--target vm`](../vm/) (with the `ffi` Cargo feature on Unix), `foreign` bindings with
 `from "<library>" "<symbol>"` call native C shared libraries in-process through
 `libffi` and the [`flick/vm` value ABI table](#flickvm-value-abi) (`flick.c-ffi@0.1.0`),
 while `from "plugin:<id>" "<name>"` continues to bind sandboxed
-[VM plugins](../plugins/#plugins-of-the-vm) (`flick.vm-plugin@0.1.0`):
+[VM plugins](../plugins/#plugins-of-the-vm) (`flick.vm-plugin@0.1.0`) and
+`from "host"` / `from "host:<ns>"` binds [embedded host callbacks](../vm/#host-callbacks-from-host-and-from-hostns):
 
 ```flick ignore @c is a backend-declared attribute contributed by flick/vm
 @c "struct"

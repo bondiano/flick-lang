@@ -9,11 +9,13 @@ use flick_core::diagnostics::{Diagnostic, Severity, codes};
 use flick_core::ir::memory::Name as MemoryName;
 use flick_core::source::SourceMap;
 use flick_vm::ffi::link_program;
-use flick_vm::image::{VmImage, execute_image_main_with_sink};
+use flick_vm::image::{
+    VmImage, execute_image_main_tier1_with_sink, execute_image_main_tier2_with_sink,
+    execute_image_main_with_sink,
+};
 use flick_vm::sandbox::CapabilitySet;
 use flick_vm::stdlib::{ConsoleSink, format_uncaught_cause, format_uncaught_raised};
 use flick_vm::tier0::{ExecutionReport, Heap, HostMode, ProgramOutcome};
-use flick_vm::{tier1, tier2};
 
 use super::VmTier;
 use super::signals::{finish_signalled, interruptible};
@@ -106,15 +108,18 @@ pub(super) fn run_image(
     let mut console_sink = StdioConsoleSink;
     match tier {
         VmTier::Tier0 => {
-            let report = match execute_image_main_with_sink(
-                &mut heap,
-                &image,
-                &entry,
-                u64::MAX,
-                HostMode::LiveOs,
-                options.args.clone(),
-                &mut console_sink,
-            ) {
+            let (result, signal) = interruptible(|| {
+                execute_image_main_with_sink(
+                    &mut heap,
+                    &image,
+                    &entry,
+                    u64::MAX,
+                    HostMode::LiveOs,
+                    options.args.clone(),
+                    &mut console_sink,
+                )
+            });
+            let report = match result {
                 Ok(report) => report,
                 Err(err) => {
                     let diagnostic = Diagnostic::new(codes::P012, Severity::Error, err.to_string());
@@ -122,7 +127,7 @@ pub(super) fn run_image(
                     return ExitCode::from(1);
                 }
             };
-            finish_report(&mut heap, report)
+            finish_signalled(&mut heap, report, signal)
         }
         VmTier::Tier1 => execute_image_bytecode_tier(
             &mut heap,
@@ -154,59 +159,29 @@ fn execute_image_bytecode_tier(
     sources: &SourceMap,
     global: &GlobalArguments,
 ) -> ExitCode {
-    if image.has_initialized_globals() {
-        let label = if use_tier2 { "tier 2" } else { "tier 1" };
-        let diagnostic = Diagnostic::new(
-            codes::P012,
-            Severity::Error,
-            format!(
-                "{label} does not support warm VM images with pre-initialized globals; \
-                 run with `--vm-tier 0`"
-            ),
-        );
-        report::render(global, sources, &[diagnostic]);
-        return ExitCode::from(1);
-    }
     let mut console_sink = StdioConsoleSink;
-    let (result, signal) = interruptible(|| match (use_tier2, image.root_layer()) {
-        (true, Some(root)) => tier2::execute_rooted_main_program_outcome_with_sink(
-            heap,
-            image.program(),
-            entry,
-            root,
-            u64::MAX,
-            HostMode::LiveOs,
-            program_args,
-            &mut console_sink,
-        ),
-        (true, None) => tier2::execute_main_program_outcome_with_sink(
-            heap,
-            image.program(),
-            entry,
-            u64::MAX,
-            HostMode::LiveOs,
-            program_args,
-            &mut console_sink,
-        ),
-        (false, Some(root)) => tier1::execute_rooted_main_program_outcome_with_sink(
-            heap,
-            image.program(),
-            entry,
-            root,
-            u64::MAX,
-            HostMode::LiveOs,
-            program_args,
-            &mut console_sink,
-        ),
-        (false, None) => tier1::execute_main_program_outcome_with_sink(
-            heap,
-            image.program(),
-            entry,
-            u64::MAX,
-            HostMode::LiveOs,
-            program_args,
-            &mut console_sink,
-        ),
+    let (result, signal) = interruptible(|| {
+        if use_tier2 {
+            execute_image_main_tier2_with_sink(
+                heap,
+                image,
+                entry,
+                u64::MAX,
+                HostMode::LiveOs,
+                program_args,
+                &mut console_sink,
+            )
+        } else {
+            execute_image_main_tier1_with_sink(
+                heap,
+                image,
+                entry,
+                u64::MAX,
+                HostMode::LiveOs,
+                program_args,
+                &mut console_sink,
+            )
+        }
     });
     let report = match result {
         Ok(report) => report,

@@ -1,6 +1,7 @@
 //! One positional interpretation of identities in checked types and kinds.
 //! Named row labels are not self-describing: their expected kind is evidence.
 
+use crate::types::Ownership;
 use std::borrow::Cow;
 
 use super::{Elem, Kind, Scope, Type};
@@ -312,6 +313,7 @@ impl<K: Kinding, I: Identities> Walk<'_, '_, K, I> {
                 Ok(Binder {
                     name: binder.name.clone(),
                     kind: self.kind(&binder.kind)?,
+                    ownership: Ownership::Unrestricted,
                 })
             })
             .collect::<Result<Vec<_>, Incomplete>>()?;

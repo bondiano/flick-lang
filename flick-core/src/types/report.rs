@@ -64,6 +64,9 @@ impl Checker<'_> {
                     self.cx.subrows.truncate(marks.1);
                     return true;
                 }
+                if self.report_once_as_reusable(actual, expected, diag) {
+                    return false;
+                }
                 self.mismatch(&mismatch, actual, expected, diag);
                 false
             }

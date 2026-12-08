@@ -228,3 +228,4 @@ import Formal.RecordOrder
 import Formal.RecordSpread
 import Formal.HotSwap
 import Formal.TypeIndex
+import Formal.Ownership

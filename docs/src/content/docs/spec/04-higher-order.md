@@ -1,6 +1,6 @@
 ---
 title: "Higher-order functions and collection traversal"
-source_hash: 52109484101bccb5
+source_hash: baf4a2089b80a3b3
 ---
 
 ## Pure and effectful traversal
@@ -36,7 +36,9 @@ let load_users_parallel user_ids =
 ```text
 List.map : (a -> b)^c -> List a -> List b
 
-List.map_effect : (a ->{r; e} b)^c -> List a ->{r; e} List b
+List.map_effect :
+  forall (r : ServiceRow) (e : ErrorRow) (c : CaptureRow) (linear a) (linear b).
+  (a ->{r; e} b)^c -> List a ->{r; e} List b
 ```
 
 Partial application keeps the callback: a later runtime stage needs live what its earlier parameters reach, which elision reads into the signature, so the signature need not write it. After an eager traversal, the resulting `List b` keeps the captures of `b` itself, but need not retain the already executed callback. This is more precise than the general `Functor.map`, which allows deferred application.

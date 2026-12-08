@@ -392,22 +392,39 @@ pub(super) fn classify_effect_name(effect: &str) -> Option<Capability> {
     None
 }
 
+/// Returns `true` when `from` names an embedder-provided host module
+/// (`"host"` or `"host:<namespace>"`).
+///
+/// Embedder host bindings are authorized explicitly by host callback
+/// registration rather than [`Capability::Ffi`] (which gates `dlopen` native
+/// C libraries and `HostBridge`).
+#[must_use]
+pub fn is_embed_host_module(from: Option<&str>) -> bool {
+    from.is_some_and(|module| module == "host" || module.starts_with("host:"))
+}
+
 /// Classifies a bridged [`ForeignCallSpec`] into its required [`Capability`]
-/// and human-readable binding name.
+/// and human-readable binding name, or `None` for embedder-registered
+/// `"host"` / `"host:..."` bindings.
 ///
 /// Domain-specific host modules (e.g. `node:net`, `node:http`, `node:fs`,
 /// `node:child_process`) require their specific capability so granting only
 /// `net` allows linking a network listener; arbitrary foreign bindings require
 /// [`Capability::Ffi`].
 #[must_use]
-pub fn required_capability_for_foreign_call(spec: &ForeignCallSpec) -> (Capability, String) {
+pub fn required_capability_for_foreign_call(
+    spec: &ForeignCallSpec,
+) -> Option<(Capability, String)> {
     let binding = if spec.module.is_empty() {
         spec.name.clone()
     } else {
         format!("{}.{}", spec.module, spec.name)
     };
     if spec.has_native_abi() {
-        return (Capability::Ffi, binding);
+        return Some((Capability::Ffi, binding));
+    }
+    if is_embed_host_module(spec.from.as_deref()) {
+        return None;
     }
     let from = spec.from.as_deref().unwrap_or("");
     let cap = if is_net_foreign(from, &spec.module, &spec.name) {
@@ -421,7 +438,7 @@ pub fn required_capability_for_foreign_call(spec: &ForeignCallSpec) -> (Capabili
     } else {
         Capability::Ffi
     };
-    (cap, binding)
+    Some((cap, binding))
 }
 
 fn is_net_foreign(from: &str, module: &str, name: &str) -> bool {

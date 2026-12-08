@@ -20,21 +20,9 @@ interface Described {
 }
 
 const described = (payload: unknown): Described => {
-  switch (typeof payload) {
-    case "string":
-      return { value: text(payload) };
-    case "number":
-    case "boolean":
-    case "bigint":
-    case "undefined":
-      return { value: String(payload) };
-    case "symbol":
-      return { value: "<symbol>" };
-    case "function":
-      return { value: "<function>" };
-    default:
-  }
-  if (typeof payload !== "object" || payload === null) return { value: "null" };
+  if (typeof payload === "string") return { value: text(payload) };
+  if (typeof payload === "symbol" || typeof payload === "function") return { value: `<${typeof payload}>` };
+  if (typeof payload !== "object" || payload === null) return { value: String(payload) };
   if (payload instanceof Error) return { error: true, message: own(payload, "message") ?? "<error>" };
   return { tag: own(payload, "_tag"), value: "<object>" };
 };

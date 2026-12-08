@@ -39,6 +39,7 @@ impl Checker<'_> {
 
         let since_init = self.diagnostics.len();
         let scrutinee = parts.body.map_or(Type::Error, |b| self.infer(b));
+        let before_ownership = self.ownership_snapshot();
         self.explain_let_else_scope(
             since_init,
             &pattern_binders,
@@ -85,8 +86,12 @@ impl Checker<'_> {
         let dead = self.leave_arm(frame);
         if dead {
             self.typing.dead_arms.insert(decl.range());
+        } else {
+            self.ownership_leave_locals(arm_mark, Span::new(self.file, block_end, block_end));
         }
+        let ok_ownership = self.ownership_snapshot();
         self.cx.locals.truncate(arm_mark);
+        self.ownership_restore(&before_ownership);
 
         let else_kw = decl.child_tokens().find(|t| t.kind == K::ElseKw);
         let else_span = match (else_kw, parts.fallback) {
@@ -98,6 +103,19 @@ impl Checker<'_> {
         let since_fallback = self.diagnostics.len();
         if let Some(fallback) = parts.fallback {
             self.check(fallback, &result);
+        }
+        if !dead {
+            self.ownership_check_let_else_fallback(&pat, &scrutinee, else_span);
+        }
+        let fb_ownership = self.ownership_snapshot();
+        if dead {
+            self.ownership_join_branches(&before_ownership, &[fb_ownership], else_span);
+        } else {
+            self.ownership_join_branches(
+                &before_ownership,
+                &[ok_ownership, fb_ownership],
+                else_span,
+            );
         }
         self.explain_let_else_scope(
             since_fallback,

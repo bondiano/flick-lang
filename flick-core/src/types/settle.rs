@@ -92,7 +92,11 @@ impl Checker<'_> {
             }
             self.under(&op.givens, |this| this.settle_operator(&op));
         }
-        let has_wanted = !self.classes.wanted.is_empty();
+        let has_wanted = self
+            .classes
+            .wanted
+            .iter()
+            .any(|w| !super::classes::ownership::is_ownership_constraint(&w.constraint));
         for eq in mem::take(&mut self.equalities) {
             if has_wanted && has_metas(&self.zonk(&eq.ty)) {
                 self.equalities.push(eq);
@@ -330,6 +334,9 @@ impl Checker<'_> {
             return chosen;
         }
         for w in &self.classes.wanted {
+            if super::classes::ownership::is_ownership_constraint(&w.constraint) {
+                continue;
+            }
             self.zonk(&w.constraint).visit(&mut |t| {
                 if let Some(m) = t.inference_meta_root()
                     && self.store.is_numeric(m)

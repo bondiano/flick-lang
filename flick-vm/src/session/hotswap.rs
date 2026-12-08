@@ -103,13 +103,41 @@ impl VmSession {
         self.swap_with_migration(None, Some(batch))
     }
 
+    /// Atomically hot-swaps top-level IR definitions at a safe point without
+    /// invoking compiler built-in scheme loading (`flick_core::types::builtins`).
+    ///
+    /// Intended for embedders (such as `flick-vm-wasm`) that have already
+    /// checked types externally and pass `new_scheme: None` for every target.
+    /// Enforces capability checks, target existence, bytecode verification,
+    /// cache and [`RegionInvalidator`] eviction, and safe retired-code cleanup.
+    ///
+    /// # Errors
+    /// Returns [`HotSwapError`] and leaves all code, globals, and heap slots
+    /// unchanged if any target specifies `new_scheme`, or if capability,
+    /// existence, verification, or initialization checks fail.
+    pub fn swap_definitions_ir(
+        &mut self,
+        request: SwapDefinitionsRequest,
+    ) -> Result<SwapReport, HotSwapError> {
+        let target_names: Vec<Name> = request.targets.iter().map(|t| t.name.clone()).collect();
+        self.validate_swap_ir_request(&request, &target_names)?;
+        for target in &request.targets {
+            if target.new_scheme.is_some() {
+                return Err(HotSwapError::InvalidIr(
+                    "swap_definitions_ir does not accept type-scheme checks; use swap_definitions"
+                        .to_owned(),
+                ));
+            }
+        }
+        self.execute_validated_swap(Some(request), None, target_names)
+    }
+
     /// Atomically performs a definition hot swap and/or a typed state-cell
     /// migration batch as one all-or-nothing transaction.
     ///
     /// # Errors
     /// Returns [`HotSwapError`] with zero mutations to live code, globals,
     /// state cells, or heap allocations if any check or migration fails.
-    #[allow(clippy::too_many_lines)]
     pub fn swap_with_migration(
         &mut self,
         swap: Option<SwapDefinitionsRequest>,
@@ -131,6 +159,16 @@ impl VmSession {
             self.validate_migration_batch(batch, &interfaces, built)?;
         }
 
+        self.execute_validated_swap(swap, migration, target_names)
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn execute_validated_swap(
+        &mut self,
+        swap: Option<SwapDefinitionsRequest>,
+        migration: Option<&MigrationBatchRequest>,
+        target_names: Vec<Name>,
+    ) -> Result<SwapReport, HotSwapError> {
         // Phase 3: Stage replacement IR and verify bytecode (#992).
         let staged_swap = match &swap {
             Some(req) => Some(self.program.stage_swap(&req.incoming, &target_names)?),
@@ -285,7 +323,7 @@ impl VmSession {
 
     pub(crate) fn all_pinned_codes(&self) -> BTreeSet<CodeId> {
         let mut pinned = self.heap.live_code_ids();
-        if let Some(active) = self.active_eval.as_deref() {
+        if let Some(active) = &self.active_eval {
             pinned.extend(active.pinned_codes());
         }
         for task in self.step_tasks.values() {
@@ -315,12 +353,10 @@ impl VmSession {
         }
     }
 
-    fn validate_swap_request(
+    fn validate_swap_ir_request(
         &self,
         req: &SwapDefinitionsRequest,
         target_names: &[Name],
-        interfaces: &[Interface],
-        built: &[Interface],
     ) -> Result<(), HotSwapError> {
         if let Err(err) =
             check_program_capabilities(&req.incoming, Some(target_names), self.sandbox.capabilities)
@@ -345,6 +381,19 @@ impl VmSession {
             if !req.incoming.globals.iter().any(|g| g.name == target.name) {
                 return Err(HotSwapError::UnknownBinding(target.name.clone()));
             }
+        }
+        Ok(())
+    }
+
+    fn validate_swap_request(
+        &self,
+        req: &SwapDefinitionsRequest,
+        target_names: &[Name],
+        interfaces: &[Interface],
+        built: &[Interface],
+    ) -> Result<(), HotSwapError> {
+        self.validate_swap_ir_request(req, target_names)?;
+        for target in &req.targets {
             if let Some(new_scheme) = &target.new_scheme
                 && let Some(old_scheme) = self.binding_scheme(&target.name)
                 && let Err(compatibility) =

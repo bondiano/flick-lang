@@ -1,6 +1,6 @@
 ---
 title: "Плагины"
-source_hash: 6a40834ef658266a
+source_hash: 75a4b68327bf935c
 ---
 
 Плагин обрабатывает блоки в модулях, которые его импортируют: выражения, например
@@ -706,7 +706,7 @@ span'ы блока, а безопасные применяет `flick check --fi
 
 ## Плагины VM
 
-Плагин VM расширяет не компилятор, а `--target vm`: он добавляет
+Плагин VM расширяет не компилятор, а [`--target vm`](../vm/#плагины-вм): он добавляет
 интринсики, хост-функции и проходы подготовки. Это компонент мира
 `flick:vm-plugin/vm-plugin@0.1.0`
 ([`flick-plugin/wit/vm/vm-plugin.wit`](https://github.com/bondiano/flick-lang/blob/main/flick-plugin/wit/vm/vm-plugin.wit)),

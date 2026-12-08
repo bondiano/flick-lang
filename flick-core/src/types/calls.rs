@@ -5,7 +5,8 @@
 use std::mem;
 
 use super::call_args::applied_where_written;
-use super::ty::Type;
+use super::ownership::ActiveBorrow;
+use super::ty::{Effects, Type};
 use super::typing::{Ref, range};
 use super::{Checker, Domain, Local, Operator};
 use crate::diagnostics::suggest::closest;
@@ -165,6 +166,7 @@ impl Checker<'_> {
 
     pub fn use_local(&mut self, index: usize, span: Span) -> Type {
         self.cx.regions.uses.push(index);
+        self.ownership_use_local(index, span);
         self.mutable_use(index, span, false);
         if self.lazy_unforced(index, span) {
             return Type::Error;
@@ -250,110 +252,54 @@ impl Checker<'_> {
         defaults: &mut Vec<(Type, usize)>,
         late: &mut Vec<(usize, Type)>,
     ) -> Type {
-        let since = self.diagnostics.len();
-        // a local `forall v. τ^v -> σ` keeps its argument out of its result
-        let parametric = self.local_parametric(head);
-        // `.email user`, `(fun r -> r.id) p`: a function applied where it is
-        // written takes the type of its parameter from the argument, inferred
-        // first, as `let r = user` would give it
-        let mut first = self.apply_written_first(head, args);
-        let mut ty = self.infer(head);
-        let layer_run_ro = self.layer_run_outputs(head, &ty);
-        let mut unknown = Vec::new();
-        let mut params = Vec::new();
-        // the places a plugin watches: read before any argument, so an
-        // application of a name none watches pays only the lookup
-        let watched = self.watched_name(head);
-        let marked = self.suspended_params(head);
-        let mut given = Vec::new();
-        let end = args.last().map_or(head.range().1, |last| last.range().1);
+        let (mut state, mut ty) = self.open_apply(head, args);
         for (i, arg) in args.iter().enumerate() {
             let span = Span::new(self.file, head.range().0, arg.range().1);
-            let checked = first.take();
-            if checked.is_none()
-                && let Some(gathered) = self.gather(head, &ty, &args[i..], (i, end))
+            let checked = state.first.take();
+            if checked.is_none() && self.try_gather_args(head, &mut ty, &args[i..], (i, state.end))
             {
-                ty = gathered;
                 break;
             }
-            match self.ui_callable(&ty, (span.start, span.end), self.span(head)) {
-                Type::Fun {
-                    mut param,
-                    mut effects,
-                    result,
-                } => {
-                    self.attach_discharged_arrow(&mut param, &mut effects, &result);
-                    let provides_ro = effects
-                        .as_deref()
-                        .and_then(|e| e.provides.clone())
-                        .or_else(|| (i == 1).then(|| layer_run_ro.clone()).flatten());
-                    let marks = (
-                        self.cx.regions.provided.len(),
-                        self.cx.regions.provided_late.len(),
-                        self.cx.subrows.len(),
-                    );
-                    let entered_layer_run =
-                        self.begin_layer_run_arg(head, arg, provides_ro.as_ref(), span);
+            match self.prepare_apply_step(head, args, i, span, &ty, &state) {
+                Ok(step) => {
                     let argument = match checked {
                         Some(argument) => argument,
-                        None if watched.is_none() && self.late_accessor(arg, &param) => {
-                            late.push((i, (*param).clone()));
-                            (*param).clone()
+                        None if state.watched.is_none() && self.late_accessor(arg, &step.param) => {
+                            late.push((i, (*step.param).clone()));
+                            (*step.param).clone()
                         }
                         None => self.argument(
                             head,
                             (arg, i),
-                            &param,
+                            &step.param,
                             defaults,
-                            &mut given,
-                            (watched.is_some(), &marked),
+                            &mut state.given,
+                            (state.watched.is_some(), &state.marked),
                         ),
                     };
-                    if entered_layer_run {
-                        self.cx.regions.immediate_provide = None;
-                    }
-                    if let Some(ro) = provides_ro.as_ref() {
-                        self.finish_layer_run_arg(
-                            head,
-                            &ty,
-                            &param,
-                            effects.as_deref(),
-                            ro,
-                            span,
-                            entered_layer_run,
-                            marks,
-                            defaults,
-                        );
-                    } else if let Some(e) = effects {
-                        self.call_effects(&self.live_call(&ty, &e), span);
-                    }
-                    let is_layer_arg = self.layer_parts(&param).is_some();
-                    params.push(*param);
-                    let result = self.instantiate(&result, span);
-                    ty =
-                        self.application_result(result, &ty, &argument, parametric && i == 0, span);
-                    self.refine_after_arg(i == 0, is_layer_arg, layer_run_ro.as_ref(), &mut ty);
+                    ty = self.finish_fun_arg(
+                        head, arg, i, span, &ty, step, &argument, &mut state, defaults,
+                    );
                 }
-                Type::Error => {
-                    let inferred = checked.unwrap_or_else(|| self.infer(arg));
-                    unknown.push(inferred);
-                }
-                meta @ Type::Meta(_) => {
-                    match self.apply_meta(head, args, i, span, &meta, checked) {
-                        Ok(result) => ty = result,
-                        Err(err) => return err,
+                Err(non_fun) => match self.apply_non_fun(
+                    head,
+                    args,
+                    i,
+                    span,
+                    non_fun,
+                    checked,
+                    &mut state.unknown,
+                ) {
+                    Ok(next) => {
+                        if let Some(next) = next {
+                            ty = next;
+                        }
                     }
-                }
-                other => return self.not_a_function(&other, span, (head, args, i)),
+                    Err(err) => return err,
+                },
             }
         }
-        // a call that gave all but its children has none
-        if !self.typing.gathered.contains_key(&(head.range().0, end))
-            && let Some(gathered) = self.gather(head, &ty, &[], (args.len(), end))
-        {
-            ty = gathered;
-        }
-        self.finish_apply(since, head, args, &unknown, &params, watched, given);
+        self.close_apply(head, args, &mut ty, &mut state);
         ty
     }
 
@@ -441,59 +387,7 @@ impl Checker<'_> {
                 .qualified_module(parts[0])
                 .is_some_and(|(m, _)| m == item.module)
     }
-
-    pub fn prefix(&mut self, node: &Node, children: &[&Node]) -> Type {
-        let Some(op) = node.child_tokens().next() else {
-            return Type::Error;
-        };
-        if op.kind == K::EchoKw {
-            return self.echo(node, op, children.first().copied());
-        }
-        // a bare `not` is the function `Bool -> Bool`
-        if op.kind == K::NotKw && children.is_empty() {
-            let bool_ = Type::lang(Lang::Bool);
-            return Type::pure_fun(bool_.clone(), bool_);
-        }
-        let Some(operand) = children.first() else {
-            return Type::Error;
-        };
-        match op.kind {
-            K::NotKw => {
-                let bool_ = Type::lang(Lang::Bool);
-                self.check(operand, &bool_);
-                bool_
-            }
-            K::IgnoreKw => {
-                let ty = self.infer(operand);
-                self.note_type(self.token_span(op), &ty);
-                Type::lang(Lang::Unit)
-            }
-            K::AwaitKw => {
-                let awaiting = mem::replace(&mut self.cx.awaiting, operand.kind == K::NameExpr);
-                let ty = self.infer(operand);
-                self.cx.awaiting = awaiting;
-                self.note_type(self.token_span(op), &ty);
-                self.await_expression(node, operand, &ty)
-            }
-            _ => {
-                let ty = self.infer(operand);
-                // `-2147483648` is a literal of `Int`, though `2147483648` is not
-                let at = self.span(operand);
-                if operand.kind == K::Literal
-                    && let Some(literal) = self.literals.last_mut()
-                    && literal.span == at
-                {
-                    literal.value = literal.value.map(|v| -v);
-                }
-                self.cx.operators.push(Operator {
-                    ty: ty.clone(),
-                    span: self.span(node),
-                    op: "-",
-                    domain: Domain::Numeric,
-                    givens: self.classes.givens.clone(),
-                });
-                ty
-            }
-        }
-    }
 }
+
+include!("calls_apply.rs");
+include!("calls_prefix.rs");

@@ -1,0 +1,18 @@
+==================
+Ownership type and binder modifiers stay contextual
+==================
+
+linear type Ticket = Ticket Int
+affine type Lease = Lease Int
+id : forall (linear a) (affine b). a -> b -> a
+let linear = 1
+let affine = 2
+
+---
+
+(source_file
+  (keyword) (keyword) (constructor) (operator) (constructor) (constructor)
+  (keyword) (keyword) (constructor) (operator) (constructor) (constructor)
+  (identifier) (operator) (keyword) (parens (keyword) (identifier)) (parens (keyword) (identifier)) (operator) (identifier) (operator) (identifier) (operator) (identifier)
+  (keyword) (identifier) (operator) (number)
+  (keyword) (identifier) (operator) (number))

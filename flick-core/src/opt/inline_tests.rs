@@ -85,7 +85,7 @@ fn an_arm_gives_no_second_name_to_what_is_taken_apart() {
          fizzbuzz : Int -> String\nlet fizzbuzz n =\n  match n with\n  \
          | n when n % 15 == 0 -> \"FizzBuzz\"\n  | n when n % 3 == 0 -> \"Fizz\"\n  | n -> show n\n",
     );
-    assert!(js.contains("if ($rt.remInt(n, 15) === 0) {"), "{js}");
-    assert!(js.contains("if ($rt.remInt(n, 3) === 0) {"), "{js}");
+    assert!(js.contains("if ((n % 15 | 0) === 0) {"), "{js}");
+    assert!(js.contains("if ((n % 3 | 0) === 0) {"), "{js}");
     assert!(!js.contains("n$") && !js.contains("  const "), "{js}");
 }

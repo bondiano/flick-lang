@@ -24,7 +24,11 @@ impl Checker<'_> {
             })
         });
         let task = self.task(node, expected_task.as_ref());
-        let Some((services, errors, result)) = self.eff_parts(&task) else {
+        let (task_inner, wrapped_once) = match self.once_parts(&task) {
+            Some(inner) => (inner, true),
+            None => (task, false),
+        };
+        let Some((services, errors, result)) = self.eff_parts(&task_inner) else {
             return Type::Error;
         };
         let span = self.span(node);
@@ -36,7 +40,8 @@ impl Checker<'_> {
         );
         let cell = Effects::new(Type::empty_row(), Type::empty_row());
         self.call_effects(&cell, span);
-        lazy(services, errors, result)
+        let ty = lazy(services, errors, result);
+        if wrapped_once { self.wrap_once(ty) } else { ty }
     }
 
     /// The rows and result of a `Lazy` type.

@@ -35,7 +35,9 @@ let load_users_parallel user_ids =
 ```text
 List.map : (a -> b)^c -> List a -> List b
 
-List.map_effect : (a ->{r; e} b)^c -> List a ->{r; e} List b
+List.map_effect :
+  forall (r : ServiceRow) (e : ErrorRow) (c : CaptureRow) (linear a) (linear b).
+  (a ->{r; e} b)^c -> List a ->{r; e} List b
 ```
 
 Частичное применение сохраняет переданную функцию: следующей runtime-стадии нужно живым то, до чего достают предыдущие параметры, и элизия достраивает это в сигнатуре, поэтому указывать это повторно не нужно. После немедленного обхода результирующий `List b` сохраняет захваты самого `b`, но не обязан сохранять уже выполненную функцию. Это точнее общего `Functor.map`, который допускает отложенное применение.

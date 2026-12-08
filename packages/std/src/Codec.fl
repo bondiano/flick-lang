@@ -52,7 +52,7 @@ foreign pure fln from "flick:rt" "schemaFlnCodec"
 /// Widens a parsed FLN value to `Unknown` without decoding it through a
 /// schema.
 fln_to_unknown : Fln.Value -> Unknown
-foreign pure fln_to_unknown from "flick:rt" "identity"
+foreign pure fln_to_unknown from "flick:rt" "markInert"
 
 /// Erases a typed Flick value to `Unknown` for runtime schema validation.
 value_to_unknown : a -> Unknown

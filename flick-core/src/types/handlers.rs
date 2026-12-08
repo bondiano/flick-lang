@@ -56,12 +56,17 @@ impl Checker<'_> {
         );
         let outer = mem::replace(&mut self.cx.stage, stage);
         self.enter_apart(super::mutation::Apart::Task);
-        let barrier =
-            if node.kind == K::LazyExpr || (node.kind == K::LetDecl && node.has_token(K::LazyKw)) {
-                super::regions::DeferBarrier::Lazy
-            } else {
-                super::regions::DeferBarrier::Task
-            };
+        let is_lazy =
+            node.kind == K::LazyExpr || (node.kind == K::LetDecl && node.has_token(K::LazyKw));
+        let barrier = if is_lazy {
+            super::regions::DeferBarrier::Lazy
+        } else {
+            super::regions::DeferBarrier::Task
+        };
+        let expecting_once = mem::take(&mut self.cx.ownership.expecting_once);
+        let expected_once = is_lazy || expecting_once;
+        let has_expected_reusable = !is_lazy && !expected_once && expected.is_some();
+        self.ownership_enter_closure(locals, expected_once, has_expected_reusable);
         self.cx
             .regions
             .defer_owners
@@ -78,10 +83,18 @@ impl Checker<'_> {
         self.typing.owner_stack.truncate(owner_mark);
         let inner = mem::replace(&mut self.cx.stage, outer);
         self.cx.runtime = saved;
+        let span = self.span(node);
+        let wrap_once = self.ownership_leave_deferred(
+            is_lazy,
+            &result,
+            expected.is_some(),
+            expecting_once,
+            span,
+        );
         let held = self.held_since(uses, locals);
         let ty = eff(inner.services, inner.errors, result);
-        let span = self.span(node);
-        self.close_over(ty, held, expected.cloned(), "task", span)
+        let ty = self.close_over(ty, held, expected.cloned(), "task", span);
+        if wrap_once { self.wrap_once(ty) } else { ty }
     }
 
     /// `try body with | E p -> handler …`. An error leaves the row only when
@@ -91,6 +104,7 @@ impl Checker<'_> {
     /// operations (`handle.rs`), an effect leaves the row of the body when
     /// arms without a guard cover all its operations; the body's other
     /// calls of it go on to the enclosing stage.
+    #[allow(clippy::too_many_lines)]
     pub fn try_expr(&mut self, node: &Node, expected: Option<&Type>) -> Type {
         let ty = expected.cloned().unwrap_or_else(|| self.fresh());
         let arms: Vec<&Node> = node.nodes().filter(|n| n.kind == K::MatchArm).collect();
@@ -134,13 +148,28 @@ impl Checker<'_> {
             allowed.extend(handled.iter().map(Handled::row));
         }
         let outer = mem::replace(&mut self.cx.stage, stage);
+        let tracks_continuation = effects
+            && operations.iter().flatten().any(|(_, op)| {
+                matches!(
+                    op.class,
+                    super::services::OpClass::Control | super::services::OpClass::Abort
+                )
+            });
         if effects {
             let labels = handled.iter().map(|h: &Handled| h.label.clone()).collect();
             self.enter_provide(node, span, labels, false);
         }
+        if tracks_continuation {
+            self.ownership_enter_try(self.cx.locals.len());
+        }
         if let Some(body) = node.nodes().next() {
             self.check(body, &value);
         }
+        let live_obligations = if tracks_continuation {
+            self.ownership_leave_try()
+        } else {
+            Vec::new()
+        };
         if effects {
             self.leave_provide();
         }
@@ -154,8 +183,14 @@ impl Checker<'_> {
         let mut returned = false;
         for (arm, operation) in arms.iter().zip(&operations) {
             if let Some((index, op)) = operation {
-                let covers =
-                    self.check_operation_arm(arm, &handled[*index], op, &ty, region.as_ref());
+                let covers = self.check_operation_arm(
+                    arm,
+                    &handled[*index],
+                    op,
+                    &ty,
+                    region.as_ref(),
+                    &live_obligations,
+                );
                 if covers {
                     handled[*index].covered.push(op.name.clone());
                 }
@@ -198,6 +233,7 @@ impl Checker<'_> {
         op: &Operation,
         ty: &Type,
         region: Option<&Type>,
+        live_obligations: &[super::ownership::LiveObligation],
     ) -> bool {
         self.enter_apart(super::mutation::Apart::HandlerArm);
         self.cx
@@ -206,7 +242,11 @@ impl Checker<'_> {
             .push(super::regions::DeferOwner::Barrier(
                 super::regions::DeferBarrier::HandlerArm,
             ));
-        let covers = self.operation_arm(arm, handled, op, ty, region);
+        let mark = self.cx.locals.len();
+        let is_abort = op.class == super::services::OpClass::Abort;
+        self.ownership_enter_closure(mark, is_abort, !is_abort);
+        let covers = self.operation_arm(arm, handled, op, ty, region, live_obligations);
+        let _ = self.ownership_leave_closure(self.span(arm));
         self.cx.regions.defer_owners.pop();
         self.leave_apart();
         covers

@@ -309,10 +309,23 @@
           }
         },
         {
+          "match": "(?<![.\\w])(?:(opaque)[ \\t]+)?(linear|affine)\\b(?=[ \\t]+(?:(?:unboxed|untagged)[ \\t]+)?type\\b)",
+          "captures": {
+            "1": { "name": "keyword.other.flick" },
+            "2": { "name": "keyword.other.flick" }
+          }
+        },
+        {
           "match": "(?<![.\\w])(?:(opaque)[ \\t]+)?(unboxed|untagged)\\b(?=[ \\t]+type\\b)",
           "captures": {
             "1": { "name": "keyword.other.flick" },
             "2": { "name": "keyword.other.flick" }
+          }
+        },
+        {
+          "match": "\\((linear|affine)(?=[ \\t]+[a-z_][A-Za-z0-9_]*[ \\t]*(?:\\)|:))",
+          "captures": {
+            "1": { "name": "keyword.other.flick" }
           }
         },
         {

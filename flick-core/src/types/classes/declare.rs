@@ -151,25 +151,25 @@ impl<'n> Checker<'_> {
         }
         let vars: Vec<Binder> = self.cx.tyvars[mark..]
             .iter()
-            .map(|v| Binder {
-                name: v.name.clone(),
-                kind: v.kind.clone(),
-            })
+            .map(|v| Binder::new(v.name.clone(), v.kind.clone()))
             .collect();
         self.cx.tyvars.truncate(mark);
         if self.diagnostics.len() > reported {
             return None;
         }
-        let vars = vars
+        let mut vars: Vec<Binder> = vars
             .into_iter()
-            .map(|b| Binder {
-                kind: self.kinds.zonk(&b.kind, true),
-                name: b.name,
-            })
+            .map(|b| Binder::with_ownership(b.name, self.kinds.zonk(&b.kind, true), b.ownership))
             .collect();
         let head = self.canon(&head?);
-        let ((module, name), _) = split(&head)?;
+        let ((module, name), args) = split(&head)?;
         self.class_info(module, name)?;
+        if let Some(env::Form::Class {
+            param_ownership, ..
+        }) = self.env.type_def(module, name).map(|d| &d.form)
+        {
+            super::ownership::apply_class_param_ownership(&mut vars, param_ownership, &args);
+        }
         // the name keys the dictionary: types of one name from two modules
         // must not share it
         let shown = self.show(&head);
@@ -245,6 +245,7 @@ impl<'n> Checker<'_> {
 
     /// Checks the coherence rules and makes the instance known; `false`
     /// when it cannot be used.
+    #[allow(clippy::too_many_lines)]
     pub(super) fn admit(&mut self, instance: &Instance, span: Span) -> bool {
         let Some(((cm, cn), args)) = split(&instance.head) else {
             return false;
@@ -255,6 +256,16 @@ impl<'n> Checker<'_> {
             return false;
         };
         let name = &instance.name;
+        if Self::is_ownership_class(&cm, &cn).is_some() {
+            self.error(
+                codes::C012,
+                span,
+                format!(
+                    "`{cn}` is compiler-derived and sealed: declare `affine type` or `linear type` on the type instead"
+                ),
+            );
+            return false;
+        }
         if which(&RECORD_CLASSES, &cm, &cn).is_some() {
             self.error(
                 codes::C012,

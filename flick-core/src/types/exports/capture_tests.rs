@@ -1,3 +1,4 @@
+use crate::types::Ownership;
 use crate::types::lang::Lang;
 use crate::types::ty::{Binder, Norm, Row, Type};
 use crate::types::unify::test_checker::with_source;
@@ -50,14 +51,17 @@ fn publication_preserves_capture_binders_exclusions_and_unknown_atoms() {
                 Binder {
                     name: "a".into(),
                     kind: Kind::Type,
+                    ownership: Ownership::Unrestricted,
                 },
                 Binder {
                     name: "c".into(),
                     kind: Kind::CaptureRow,
+                    ownership: Ownership::Unrestricted,
                 },
                 Binder {
                     name: "s".into(),
                     kind: Kind::Region,
+                    ownership: Ownership::Unrestricted,
                 },
             ],
             constraints: Vec::new(),

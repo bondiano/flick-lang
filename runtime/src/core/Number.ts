@@ -20,6 +20,8 @@ const binary =
 const minOf = (self: number, that: number): number => (self === that || order(self, that) < 1 ? self : that);
 const maxOf = (self: number, that: number): number => (self === that || order(self, that) > -1 ? self : that);
 
+export const flickMin = (that: number, self: number): number => minOf(self, that);
+export const flickMax = (that: number, self: number): number => maxOf(self, that);
 export const min = /*#__PURE__*/ binary(minOf);
 export const max = /*#__PURE__*/ binary(maxOf);
 
@@ -32,6 +34,10 @@ export const parse = (s: string): Option<number> => {
   return Number.isNaN(n) ? none : some(n);
 };
 
+export const flickSum = (that: number, self: number): number => self + that;
+export const flickSubtract = (that: number, self: number): number => self - that;
+export const flickMultiply = (that: number, self: number): number => self * that;
+export const flickDivide = (that: number, self: number): Option<number> => (that === 0 ? none : some(self / that));
 export const sum = /*#__PURE__*/ binary((self, that) => self + that);
 export const subtract = /*#__PURE__*/ binary((self, that) => self - that);
 export const multiply = /*#__PURE__*/ binary((self, that) => self * that);
@@ -47,7 +53,7 @@ const toScientificInteger = (n: number): [bigint, number] => {
   return [coefficient, Number(scientific.slice(eIndex + 1)) - digits.length + 1];
 };
 
-export const remainder = /*#__PURE__*/ binary((self, divisor) => {
+export const flickRemainder = (divisor: number, self: number): number => {
   if (!Number.isFinite(self) || !Number.isFinite(divisor) || divisor === 0) return NaN;
   if (Number.isInteger(self) && Number.isInteger(divisor)) return self % divisor;
   const [selfCoefficient, selfExponent] = toScientificInteger(self);
@@ -59,7 +65,8 @@ export const remainder = /*#__PURE__*/ binary((self, divisor) => {
   if (out === 0n) return self < 0 || Object.is(self, -0) ? -0 : 0;
   const r = Number(`${out}e${exponent}`);
   return r === 0 ? Math.sign(self) * Number.MIN_VALUE : r;
-});
+};
+export const remainder = (divisor: number) => (self: number): number => flickRemainder(divisor, self);
 
 export const increment = (n: number): number => n + 1;
 export const decrement = (n: number): number => n - 1;
@@ -79,6 +86,10 @@ export const multiplyAll = (xs: ReadonlyArray<number>): number => {
   return out;
 };
 
+export const flickIsLessThan = (that: number, self: number): boolean => order(self, that) === -1;
+export const flickIsLessThanOrEqualTo = (that: number, self: number): boolean => order(self, that) !== 1;
+export const flickIsGreaterThan = (that: number, self: number): boolean => order(self, that) === 1;
+export const flickIsGreaterThanOrEqualTo = (that: number, self: number): boolean => order(self, that) !== -1;
 export const isLessThan = /*#__PURE__*/ binary((self, that) => order(self, that) === -1);
 export const isLessThanOrEqualTo = /*#__PURE__*/ binary((self, that) => order(self, that) !== 1);
 export const isGreaterThan = /*#__PURE__*/ binary((self, that) => order(self, that) === 1);
@@ -89,15 +100,19 @@ interface Bounds {
   readonly maximum: number;
 }
 
+export const flickBetween = (bounds: Bounds, self: number): boolean =>
+  order(self, bounds.minimum) !== -1 && order(self, bounds.maximum) !== 1;
 export const between =
   (bounds: Bounds) =>
   (self: number): boolean =>
-    order(self, bounds.minimum) !== -1 && order(self, bounds.maximum) !== 1;
+    flickBetween(bounds, self);
 
+export const flickClamp = (bounds: Bounds, self: number): number =>
+  minOf(bounds.maximum, maxOf(bounds.minimum, self));
 export const clamp =
   (bounds: Bounds) =>
   (self: number): number =>
-    minOf(bounds.maximum, maxOf(bounds.minimum, self));
+    flickClamp(bounds, self);
 
 /** `Number.sign` as Flick's `Ordering`: how `n` compares with 0 by `order`, NaN `LT`. */
 export const flickSign = (n: number): Ordering => (n > 0 ? GT : n === 0 ? EQ : LT);
@@ -110,7 +125,8 @@ export const nextPow2 = (n: number): number => {
   return p;
 };
 
-export const round = /*#__PURE__*/ binary((self, precision) => {
+export const flickRound = (precision: number, self: number): number => {
   const factor = 10 ** precision;
   return Math.round(self * factor) / factor;
-});
+};
+export const round = (precision: number) => (self: number): number => flickRound(precision, self);

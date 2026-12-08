@@ -82,17 +82,14 @@ impl Checker<'_> {
             let kind = self.kinds.fresh();
             self.env.define_type(
                 &name,
-                TypeDef {
+                TypeDef::of(
                     kind,
-                    form: Form::TypeLet {
+                    Form::TypeLet {
                         params,
                         recursive: decl.has_token(K::RecKw),
                         body: None,
                     },
-                    variance: Vec::new(),
-                    native: None,
-                    waits: Vec::new(),
-                },
+                ),
             );
             self.env.declare(Namespace::Type, &name);
         }

@@ -50,8 +50,8 @@ pub fn optimize_with_primitives(
     );
 }
 
-/// The release optimizer, whose evaluator runs the `definitions` of other
-/// modules, also those that name what their module keeps.
+/// The release optimizer for a user module, whose evaluator runs the
+/// `definitions` of other modules, also those that name what their module keeps.
 pub fn optimize_with_cost(
     module: &mut Module,
     exported: &dyn Fn(&str) -> bool,
@@ -61,12 +61,57 @@ pub fn optimize_with_cost(
     primitives: &dyn portable::eval::PrimitiveEval,
     inline_cost: &dyn InlineCost,
 ) -> OptimizeReport {
+    let own = module.name.clone();
+    optimize_with_cost_mode(
+        module,
+        exported,
+        generics,
+        definitions,
+        arity,
+        primitives,
+        inline_cost,
+        Some(&own),
+    )
+}
+
+/// [`optimize_with_cost`] for a built-in stdlib/core module itself.
+pub fn optimize_builtin_with_cost(
+    module: &mut Module,
+    exported: &dyn Fn(&str) -> bool,
+    generics: Generics,
+    definitions: Generics,
+    arity: Arity,
+    primitives: &dyn portable::eval::PrimitiveEval,
+    inline_cost: &dyn InlineCost,
+) -> OptimizeReport {
+    optimize_with_cost_mode(
+        module,
+        exported,
+        generics,
+        definitions,
+        arity,
+        primitives,
+        inline_cost,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn optimize_with_cost_mode(
+    module: &mut Module,
+    exported: &dyn Fn(&str) -> bool,
+    generics: Generics,
+    definitions: Generics,
+    arity: Arity,
+    primitives: &dyn portable::eval::PrimitiveEval,
+    inline_cost: &dyn InlineCost,
+    exclude_own_from_builtin: Option<&str>,
+) -> OptimizeReport {
     let table = ir::lang_items();
     let known = Known::of(&table);
-    let builtin = |module: &str| {
-        types::builtin_sources()
-            .iter()
-            .any(|(name, _)| *name == module)
+    let builtin = |m: &str| {
+        exclude_own_from_builtin != Some(m)
+            && types::builtin_sources().iter().any(|(name, _)| *name == m)
     };
     let config = portable::eval::EvalConfig::default();
     let ctx = OptimizeContext {
@@ -93,11 +138,8 @@ pub fn optimize_legacy_bare(
 ) {
     let table = ir::lang_items();
     let known = Known::of(&table);
-    let builtin = |module: &str| {
-        types::builtin_sources()
-            .iter()
-            .any(|(name, _)| *name == module)
-    };
+    let own = module.name.clone();
+    let builtin = |m: &str| m != own && types::builtin_sources().iter().any(|(name, _)| *name == m);
     let config = portable::eval::EvalConfig::default();
     let _ = portable::optimize_legacy_bare(
         module, exported, generics, arity, &known, &builtin, &config, primitives,

@@ -1,20 +1,10 @@
 // Outcomes as Flick sees them: `Exit`, `Failure` and `RawCause` keep a cause
 // opaque.
-import { type Cause, type Exit, raise, recoverable } from "./cause.ts";
+import { type Cause, type Exit, Failure, raise, recoverable } from "./cause.ts";
 import { none, type Option, some } from "../core/data.ts";
 import { type CauseReport, report } from "./describe.ts";
 
-/** `Failure e`: how a computation failed. */
-export class Failure {
-  declare readonly cause: Cause;
-  /** Whether it is the interruption of a closing owner. */
-  declare readonly shutdown: boolean;
-  constructor(cause: Cause, shutdown = false) {
-    this.cause = cause;
-    this.shutdown = shutdown;
-    Object.freeze(this);
-  }
-}
+export { Failure };
 
 /** `RawCause`: the whole cause, for diagnostics only. */
 export class RawCause {

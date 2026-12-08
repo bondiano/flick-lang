@@ -1,6 +1,7 @@
 use super::*;
 use crate::source::SourceMap;
 use crate::types::ForeignBackendSpec;
+use crate::types::Ownership;
 use crate::types::{Atom, Elem};
 use std::slice;
 
@@ -143,6 +144,7 @@ fn canonical_service_atoms_follow_alpha_renaming() {
         vars: vec![Binder {
             name: name.into(),
             kind: Kind::Service,
+            ownership: Ownership::Unrestricted,
         }],
         constraints: Vec::new(),
         body: Box::new(Type::apps(
@@ -277,11 +279,13 @@ fn ported_review_signature_type_parameter_names_do_not_change_the_public_api() {
                     params: vec![Binder {
                         name: name.into(),
                         kind: Kind::Type,
+                        ownership: Ownership::Unrestricted,
                     }],
                     manifest: Some(Type::app(
                         Type::con("Prelude", "List"),
                         Type::Var(name.into()),
                     )),
+                    ownership: Ownership::Unrestricted,
                 }],
             }),
             result: Box::new(S::Structure {

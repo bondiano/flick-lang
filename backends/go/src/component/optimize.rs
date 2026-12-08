@@ -23,10 +23,16 @@ pub(super) struct OptimizeIndex<'a> {
 
 impl<'a> OptimizeIndex<'a> {
     pub(super) fn new(request: &'a BuildRequest, data: &'a Data) -> Self {
+        let non_builtin: BTreeSet<&str> = request
+            .modules
+            .iter()
+            .filter(|m| m.role != ModuleRole::Builtin)
+            .map(|m| m.name.as_str())
+            .collect();
         let builtin_set = request
             .modules
             .iter()
-            .filter(|m| m.role == ModuleRole::Builtin)
+            .filter(|m| m.role == ModuleRole::Builtin && !non_builtin.contains(m.name.as_str()))
             .map(|m| m.name.as_str())
             .collect();
         let modules_by_name = data

@@ -1,3 +1,4 @@
+use crate::types::Ownership;
 mod overlay;
 
 use crate::types::{Elided, Scope};
@@ -164,6 +165,7 @@ fn capture_projection_preserves_outer_data_binders_but_not_stored_regions() {
     let binder = |name: &str, kind| Binder {
         name: name.to_owned(),
         kind,
+        ownership: Ownership::Unrestricted,
     };
     let scheme = |vars, body| Type::Forall {
         vars,
@@ -426,6 +428,8 @@ fn a_release_build_in_typescript_types_a_constructed_value_as_its_constructor_do
             effect_bridge: EffectBridge::Absent,
             lang: &known,
             adapter_stubs: None,
+            types: None,
+            sync_foreigns: None,
         };
         js(&ir, &options).code
     };

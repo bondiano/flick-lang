@@ -15,7 +15,7 @@ fn header_kinds_use_the_canonical_real_service_implementation_entity() {
                 variance: Vec::new(),
                 native: None,
                 waits: Vec::new(),
-            })),
+             ownership: Ownership::Unrestricted, })),
             methods: Vec::new(),
         }],
     };
@@ -43,9 +43,9 @@ fn an_ordinary_nested_impl_member_uses_its_own_declared_kind() {
                     params: vec![Binder {
                         name: "s".into(),
                         kind: Kind::Symbol,
-                    }],
+                     ownership: Ownership::Unrestricted, }],
                     manifest: None,
-                }],
+                 ownership: Ownership::Unrestricted, }],
             }),
         }],
     };

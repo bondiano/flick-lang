@@ -1,7 +1,8 @@
 // Strict JSON Schema export for the own runtime's structural codec tree.
 import { type Result, err, ok } from "../core/data.ts";
 import { tag } from "../tags.ts";
-import { schemaDescription, schemaError, type Codec, type ExportError, type SchemaError, type Witness } from "./schema.ts";
+import { jsonParse, jsonStringify, schemaDescription, type Codec, type ExportError, type Witness } from "./schema.ts";
+export { jsonParse, jsonStringify };
 
 const EXPORT_ERROR = /*#__PURE__*/ tag("Codec.ExportError.ExportError");
 /** Host schemas retain their AST for exact export when the Effect bridge is present. */
@@ -143,14 +144,3 @@ export const codecJsonSchema = (name: string, codec: Codec): Result<string, Expo
     throw error;
   }
 };
-
-
-export const jsonParse = (text: string): Result<unknown, SchemaError> => {
-  try {
-    return ok(JSON.parse(text) as unknown);
-  } catch (error) {
-    return err(schemaError("", `not JSON: ${error instanceof Error ? error.message : String(error)}`));
-  }
-};
-
-export const jsonStringify = (value: unknown): string | undefined => JSON.stringify(value);

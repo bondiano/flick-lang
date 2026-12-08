@@ -23,7 +23,7 @@ use crate::tier0::{
     Error, ExecutionReport, Heap, HostMode, LanguageExit, ProgramOutcome, SessionPersistentState,
 };
 
-use super::machine::{GlobalState, Machine};
+use super::machine::{GlobalOrigin, GlobalState, Machine};
 use super::machine_tier2::Tier2Runtime;
 use super::opcode::{PrepareError, Prepared};
 use super::session::{extend_prepared, load_persistent_into_machine, save_persistent_from_machine};
@@ -100,6 +100,11 @@ impl SuspendedTier1 {
             let mut machine =
                 Machine::new(heap, &image, arguments, fuel, host_mode, Vec::new(), false);
             machine.execution = execution;
+            machine.global_origin = if persistent.globals.is_empty() {
+                GlobalOrigin::Cold
+            } else {
+                GlobalOrigin::Warm
+            };
             load_persistent_into_machine(&mut machine, persistent);
             if let Err(err) = machine.start_global_top(entry_id) {
                 save_persistent_from_machine(&mut machine, persistent);
@@ -150,6 +155,11 @@ impl SuspendedTier1 {
             machine.external_interrupt = external_interrupt;
             machine.yield_on_idle = true;
             machine.console_sink = console_sink;
+            machine.global_origin = if persistent.globals.is_empty() {
+                GlobalOrigin::Cold
+            } else {
+                GlobalOrigin::Warm
+            };
             load_persistent_into_machine(&mut machine, persistent);
             if let Err(err) = machine.start_entry() {
                 save_persistent_from_machine(&mut machine, persistent);
@@ -328,6 +338,12 @@ impl SuspendedTier1 {
     /// fibers so retirement never reclaims active code.
     pub(crate) fn pinned_codes(&self) -> BTreeSet<CodeId> {
         collect_pinned_codes(&self.image, &self.state)
+    }
+
+    /// Summarizes live OS host resources owned by this suspended computation.
+    #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
+    pub(crate) fn active_host_resources(&self) -> Vec<(String, String, String)> {
+        self.state.host_services.active_resource_summaries()
     }
 
     /// Aborts this suspended computation and releases all owned heap roots.

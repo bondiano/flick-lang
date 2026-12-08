@@ -41,7 +41,8 @@ mod native {
             }
             if !self.sandbox.capabilities.contains(Capability::Ffi) {
                 let spec = &self.image.native_calls[0];
-                let (_, binding) = required_capability_for_foreign_call(spec);
+                let binding = required_capability_for_foreign_call(spec)
+                    .map_or_else(|| spec.name.clone(), |(_, binding)| binding);
                 return Err(Error::CapabilityDenied {
                     capability: Capability::Ffi,
                     binding,
@@ -63,8 +64,9 @@ mod native {
             args: &[usize],
         ) -> Result<(), Error> {
             let spec = &self.image.native_calls[call];
-            let (capability, binding) = required_capability_for_foreign_call(spec);
-            if !self.sandbox.capabilities.contains(capability) {
+            if let Some((capability, binding)) = required_capability_for_foreign_call(spec)
+                && !self.sandbox.capabilities.contains(capability)
+            {
                 return Err(Error::CapabilityDenied {
                     capability,
                     binding,

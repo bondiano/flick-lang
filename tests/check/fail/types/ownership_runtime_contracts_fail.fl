@@ -1,0 +1,264 @@
+// Negative coverage for OWN-06, OWN-07, OWN-08, OWN-10, OWN-11, and OWN-12.
+module OwnershipRuntimeContractsFail exposing (..)
+
+linear type Ticket = Ticket Int
+
+type alias Counter = { id : Int; mut count : Int }
+
+close_ticket : Ticket -> Int
+let close_ticket t =
+  match t with
+  | Ticket n -> n
+
+noop_effect : Unit ->{} Unit
+let noop_effect () =
+  let _ = Ref.make 0
+  ()
+
+// --- OWN-06: Tasks & Lazy ---
+
+task_capture_reusable_rejected : Ticket -> Eff {} {} Int
+let task_capture_reusable_rejected t = task { close_ticket t }
+
+oneshot_task_await_twice : Ticket ->{} Int
+let oneshot_task_await_twice t =
+  let job = task { close_ticket t }
+  await job + await job
+
+oneshot_task_dropped : Ticket ->{} Int
+let oneshot_task_dropped t =
+  let _job = task { close_ticket t }
+  0
+
+lazy_linear_await_twice : Unit ->{} Int
+let lazy_linear_await_twice () =
+  let cell = lazy { Ticket 1 }
+  close_ticket (await cell) + close_ticket (await cell)
+
+lazy_linear_dropped : Unit ->{} Int
+let lazy_linear_dropped () =
+  let cell = lazy { Ticket 1 }
+  0
+
+lazy_linear_capture_plain : Ticket ->{} Lazy {} {} Int
+let lazy_linear_capture_plain t = lazy { close_ticket t }
+
+let_lazy_mut_overwrite_unforced : Unit ->{} Int
+let let_lazy_mut_overwrite_unforced () =
+  let lazy mut cell = Ticket 1
+  cell = Ticket 2
+  close_ticket (await cell)
+
+// --- OWN-07: Typestate phase violation & reuse ---
+
+type Sealed = Sealed
+
+type Uncertain = Uncertain
+
+linear type Upload p = Upload Int
+
+publish_sealed : Upload Sealed -> Int
+let publish_sealed u =
+  match u with
+  | Upload k -> k
+
+uncertain_cannot_publish : Upload Uncertain -> Int
+let uncertain_cannot_publish u = publish_sealed u
+
+// --- OWN-08: Defer / errdefer ownership violations ---
+
+use_after_defer : Ticket ->{} Int
+let use_after_defer t =
+  scope {
+    defer {
+      let _ = close_ticket t
+      ()
+    }
+    close_ticket t
+  }
+
+duplicate_errdefer : Ticket ->{} Ticket
+let duplicate_errdefer t =
+  scope {
+    errdefer {
+      let _ = close_ticket t
+      ()
+    }
+    errdefer {
+      let _ = close_ticket t
+      ()
+    }
+    t
+  }
+
+errdefer_then_defer : Ticket ->{} Unit
+let errdefer_then_defer t =
+  scope {
+    errdefer {
+      let _ = close_ticket t
+      ()
+    }
+    defer {
+      let _ = close_ticket t
+      ()
+    }
+    ()
+  }
+
+errdefer_move_before_effect : Ticket ->{} Int
+let errdefer_move_before_effect t =
+  scope {
+    errdefer {
+      let _ = close_ticket t
+      ()
+    }
+    let n = close_ticket t
+    noop_effect ()
+    n
+  }
+
+errdefer_drop_normal_path : Ticket ->{} Int
+let errdefer_drop_normal_path t =
+  scope {
+    errdefer {
+      let _ = close_ticket t
+      ()
+    }
+    0
+  }
+
+// --- OWN-10: Borrowing exclusions & violations ---
+
+make_counter : Int ->{} Owned Counter
+let make_counter n = { id = n; count = n }
+
+take_owned : Owned Counter -> Int
+let take_owned c =
+  ignore c
+  0
+
+borrow_escape_rejected : Unit ->{} Int
+let borrow_escape_rejected () =
+  let c = make_counter 1
+  let _escaped =
+    borrow_owned c (fun loc ->
+      let x = loc
+      x
+    )
+  ignore c
+  0
+
+borrow_suspend_rejected : Unit ->{Async} Int
+let borrow_suspend_rejected () =
+  let c = make_counter 1
+  let n =
+    borrow_owned c (fun loc ->
+      noop_effect ()
+      loc.count
+    )
+  ignore c
+  n
+
+borrow_read_mut_rejected : Unit ->{} Int
+let borrow_read_mut_rejected () =
+  let c = make_counter 1
+  let n =
+    borrow_read c (fun loc ->
+      loc.count = 2
+      loc.id
+    )
+  ignore c
+  n
+
+borrow_move_owner_inside_exclusive : Unit ->{} Int
+let borrow_move_owner_inside_exclusive () =
+  let c = make_counter 1
+  let n = borrow_owned c (fun _loc -> take_owned c)
+  ignore c
+  n
+
+borrow_exclusive_inside_read : Unit ->{} Int
+let borrow_exclusive_inside_read () =
+  let c = make_counter 1
+  let n =
+    borrow_read c (fun _loc ->
+      borrow_owned c (fun inner ->
+        inner.count = inner.count + 1
+        inner.count
+      )
+    )
+  ignore c
+  n
+
+// --- OWN-11: Queue & Fiber violations ---
+
+queue_peek_linear_rejected : Queue.Queue {} Ticket ->{Async} Option Ticket
+let queue_peek_linear_rejected q = Queue.peek q
+
+queue_shutdown_linear_rejected : Queue.Queue {} Ticket ->{} Bool
+let queue_shutdown_linear_rejected q = Queue.shutdown q
+
+queue_offer_owned_resurrect_rejected : Ticket -> Queue.Queue {} Ticket ->{Async} Int
+let queue_offer_owned_resurrect_rejected t q =
+  match Queue.offer_owned t q with
+  | Ok () -> 0
+  | Err returned -> close_ticket returned + close_ticket t
+
+fiber_join_twice_linear : Fiber.Fiber {} Ticket ->{Async} Int
+let fiber_join_twice_linear f = close_ticket (Fiber.join f) + close_ticket (Fiber.join f)
+
+fiber_drop_linear : Fiber.Fiber {} Ticket ->{} Int
+let fiber_drop_linear f = 0
+
+// --- OWN-12: FFI ownership contract violations ---
+
+ffi_missing_owned : Ticket ->{} Int
+foreign effect ffi_missing_owned from "host-native" "consumeTicket"
+  reviewed "host-native@1.0.0"
+
+ffi_missing_reviewed : Ticket ->{} Int
+foreign effect ffi_missing_reviewed from "host-native" "consumeTicket"
+  owned 0
+
+ffi_owner_retention_non_dup : Ticket ->{} Int
+foreign effect ffi_owner_retention_non_dup from "host-native" "keepTicket"
+  retention owner
+  reviewed "host-native@1.0.0"
+
+ffi_pure_const_linear : Ticket
+foreign pure ffi_pure_const_linear from "host-native" "globalTicket"
+  reviewed "host-native@1.0.0"
+
+ffi_pure_mint_owned : Int -> Owned Counter
+foreign pure ffi_pure_mint_owned from "host-native" "mintCounter"
+  reviewed "host-native@1.0.0"
+
+//~ FLICK-T108 @21:40-21:63 closure captures `t` of type `Ticket` and can only run once (`Once`)
+//~ FLICK-T106 @26:21-26:24 `job` of type `Once (Eff a b Int)` was already moved
+//~ FLICK-T107 @31:4-31:4 linear value `_job` of type `Once (Eff a b Int)` is not consumed
+//~ FLICK-T106 @36:51-36:55 `cell` of type `Lazy none none Ticket` was already moved
+//~ FLICK-T107 @41:4-41:4 linear value `cell` of type `Lazy _ _ Ticket` is not consumed
+//~ FLICK-T107 @44:35-44:58 `lazy` captures linear value `t` of type `Ticket` which would be discarded if never forced
+//~ FLICK-T107 @49:3-49:7 cannot overwrite unconsumed linear variable `cell`
+//~ FLICK-T003 @66:49-66:50 expected `Upload Sealed`, found `Upload Uncertain`
+//~ FLICK-T106 @77:18-77:19 `t` of type `Ticket` was already moved
+//~ FLICK-T106 @88:28-88:29 `t` of type `Ticket` is already captured by an active cleanup handler
+//~ FLICK-T106 @102:28-102:29 `t` of type `Ticket` is already captured by an active cleanup handler
+//~ FLICK-T106 @116:5-116:19 cannot run a fallible or runtime effect after moving `t` of type `Ticket` while `errdefer` holds abnormal cleanup
+//~ FLICK-T107 @121:1-128:4 linear value `t` of type `Ticket` is not consumed
+//~ FLICK-T007 @146:7-146:8 would escape the scope of its `forall`
+//~ FLICK-E001 @156:7-156:21 permits only mutation in its declared region
+//~ FLICK-E001 @167:7-167:20 requires local state in region `s`
+//~ FLICK-T106 @176:50-176:51 cannot use or transfer `c` of type `Owned Counter` while it is borrowed
+//~ FLICK-E001 @185:7-188:8 must be pure
+//~ FLICK-T106 @185:20-185:21 cannot use or transfer `c` of type `Owned Counter` while it is borrowed
+//~ FLICK-C001 @196:36-196:46 `Dup Ticket` does not hold
+//~ FLICK-C001 @199:40-199:54 `Discard Ticket` does not hold
+//~ FLICK-T106 @205:58-205:59 `t` of type `Ticket` was already moved
+//~ FLICK-T106 @208:88-208:89 `f` of type `Fiber none Ticket` was already moved
+//~ FLICK-T107 @211:1-211:28 linear value `f` of type `Fiber none Ticket` is not consumed
+//~ FLICK-F002 @216:1-217:31 needs `owned 0` (if consumed) or `retention call`
+//~ FLICK-F002 @220:1-221:10 requires `reviewed "<fingerprint>"`
+//~ FLICK-F002 @224:1-226:31 cannot be retained with `retention owner` without `owned 0`
+//~ FLICK-F001 @229:1-230:31 a `foreign pure` constant cannot have non-duplicable type `Ticket`
+//~ FLICK-F001 @233:1-234:31 a `foreign pure` function cannot mint mutable `Owned` storage

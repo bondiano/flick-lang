@@ -1,6 +1,7 @@
 //! Scope and functional-dependency ownership of inferred record overlays.
 
 use crate::types::Checker;
+use crate::types::classes::ownership::is_ownership_constraint;
 use crate::types::classes::{Wanted, overlay_args};
 use crate::types::generalize::metas_of;
 use crate::types::ty::Type;
@@ -28,12 +29,13 @@ impl Checker<'_> {
                     private_skolem |= !skolems.contains(id);
                 }
             });
-            let eligible = wanted.order > after
-                && overlay_args(&wanted.constraint).is_some()
+            let own_scope = wanted.order > after
                 && !private_skolem
                 && wanted.givens.iter().all(|given| ambient.contains(given));
-            if eligible {
+            if own_scope && overlay_args(&wanted.constraint).is_some() {
                 candidates.push(wanted);
+            } else if own_scope && is_ownership_constraint(&wanted.constraint) {
+                // Absorbed into generalized binder ownership in `generalize_since`.
             } else {
                 self.store.lower(&wanted.constraint);
             }

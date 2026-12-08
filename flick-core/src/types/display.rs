@@ -12,7 +12,7 @@ use super::Checker;
 use super::lang::Lang;
 use super::regions::{has_live, strip_elided, strip_live};
 use super::shown::short_form;
-use super::ty::{Binder, Effects, Row, Type};
+use super::ty::{Binder, Effects, Ownership, Row, Type};
 use super::unify::Store;
 use crate::numeric::default_num;
 
@@ -386,7 +386,11 @@ impl Printer<'_, '_> {
         if !vars.is_empty() {
             out.push_str("forall");
             for v in vars {
-                let _ = write!(out, " {}", v.name);
+                let _ = match v.ownership {
+                    Ownership::Unrestricted => write!(out, " {}", v.name),
+                    Ownership::Affine => write!(out, " (affine {})", v.name),
+                    Ownership::Linear => write!(out, " (linear {})", v.name),
+                };
             }
             out.push_str(". ");
         }

@@ -9,13 +9,17 @@ use std::process::ExitCode;
 
 use flick_core::ir::memory::Name;
 
-use crate::image::{VmImage, execute_sandboxed_image_main_with_sink};
+use crate::image::{
+    VmImage, execute_sandboxed_image_main_tier1_with_sink,
+    execute_sandboxed_image_main_tier1_with_sink_measured,
+    execute_sandboxed_image_main_tier2_with_sink,
+    execute_sandboxed_image_main_tier2_with_sink_measured, execute_sandboxed_image_main_with_sink,
+};
 use crate::quickbin::VmExecTier;
 use crate::sandbox::SandboxConfig;
 use crate::stdlib::{ConsoleSink, format_uncaught_cause, format_uncaught_raised};
 use crate::tier0::{ExecutionReport, Heap, HostMode, ProgramOutcome};
 use crate::tier1::RunStats;
-use crate::{tier1, tier2};
 
 /// Destination for `--stats-json` execution counter output.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -62,10 +66,6 @@ pub fn run_standalone_image(
 ///
 /// When `stats_target` is `None`, execution uses the uninstrumented fast path
 /// (`run_loop::<false>()`) with zero counter overhead.
-#[expect(
-    clippy::too_many_lines,
-    reason = "standalone tier dispatch with optional zero-overhead-when-off stats reporting"
-)]
 pub fn run_standalone_image_with_stats(
     image: &VmImage,
     entry_override: Option<&str>,
@@ -110,35 +110,22 @@ pub fn run_standalone_image_with_stats(
             }
         }
         VmExecTier::Tier1 | VmExecTier::Tier2 => {
-            if image.has_initialized_globals() {
-                let label = if tier == VmExecTier::Tier2 {
-                    "tier 2"
-                } else {
-                    "tier 1"
-                };
-                eprintln!(
-                    "error: {label} does not support warm VM images with pre-initialized globals; run with `--vm-tier 0`"
-                );
-                return ExitCode::from(1);
-            }
             if let Some(target) = stats_target {
                 let result = if tier == VmExecTier::Tier2 {
-                    tier2::execute_sandboxed_main_program_outcome_with_sink_measured(
+                    execute_sandboxed_image_main_tier2_with_sink_measured(
                         &mut heap,
-                        image.program(),
+                        image,
                         &entry,
-                        image.root_layer(),
                         HostMode::LiveOs,
                         program_args,
                         &mut console_sink,
                         sandbox,
                     )
                 } else {
-                    tier1::execute_sandboxed_main_program_outcome_with_sink_measured(
+                    execute_sandboxed_image_main_tier1_with_sink_measured(
                         &mut heap,
-                        image.program(),
+                        image,
                         &entry,
-                        image.root_layer(),
                         HostMode::LiveOs,
                         program_args,
                         &mut console_sink,
@@ -158,22 +145,20 @@ pub fn run_standalone_image_with_stats(
                 };
             }
             let result = if tier == VmExecTier::Tier2 {
-                tier2::execute_sandboxed_main_program_outcome_with_sink(
+                execute_sandboxed_image_main_tier2_with_sink(
                     &mut heap,
-                    image.program(),
+                    image,
                     &entry,
-                    image.root_layer(),
                     HostMode::LiveOs,
                     program_args,
                     &mut console_sink,
                     sandbox,
                 )
             } else {
-                tier1::execute_sandboxed_main_program_outcome_with_sink(
+                execute_sandboxed_image_main_tier1_with_sink(
                     &mut heap,
-                    image.program(),
+                    image,
                     &entry,
-                    image.root_layer(),
                     HostMode::LiveOs,
                     program_args,
                     &mut console_sink,

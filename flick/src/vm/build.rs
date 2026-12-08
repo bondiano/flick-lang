@@ -205,7 +205,13 @@ fn encode_image(
             format!("VM lowering failed: {err}"),
         )
     })?;
+    let declarations: Vec<&Interface> = compilation
+        .modules
+        .iter()
+        .map(|m| m.declarations.as_ref())
+        .collect();
     let image = build_static_image(lowered.program, interfaces.to_vec(), entry, lowered.root)
+        .and_then(|img| img.with_declaration_foreign_schemes(&declarations))
         .map_err(|err| {
             Diagnostic::new(
                 codes::P012,

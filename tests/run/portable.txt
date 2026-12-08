@@ -63,6 +63,7 @@ codegen/gadt_dicts
 codegen/handler_arms
 codegen/handlers
 codegen/partial_handlers
+codegen/operation_hoist_providers
 codegen/prototype_operation
 codegen/generic
 codegen/given_shadow
@@ -99,6 +100,7 @@ codegen/mutual_rec_arity
 codegen/class_variance
 codegen/repeated_superclass
 codegen/shadowed_globals
+codegen/sort_primitives_and_custom_ord
 codegen/stage_order
 codegen/strings_utf16
 codegen/task_twice

@@ -1,6 +1,6 @@
 //! Wire types for heap graph snapshots stored in a [`super::VmImage`].
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use flick_core::ir::memory::{CellLayout, CodeId};
 use serde::{Deserialize, Serialize};
@@ -316,6 +316,22 @@ pub(crate) fn host_resource_tag_kind(tag: &str) -> Option<&'static str> {
 }
 
 impl HeapSnapshot {
+    /// Collects every `CodeId` referenced by serialized closures, tasks, or generators.
+    pub(crate) fn referenced_codes(&self) -> BTreeSet<CodeId> {
+        let mut codes = BTreeSet::new();
+        for node in &self.objects {
+            match &node.data {
+                SnapObject::Closure { code, .. }
+                | SnapObject::Task { code, .. }
+                | SnapObject::Seq(SnapSeqData::Generator { code, .. }) => {
+                    codes.insert(*code);
+                }
+                _ => {}
+            }
+        }
+        codes
+    }
+
     /// Remaps every `CodeId` inside closure/task/generator objects using `map`.
     pub(crate) fn remap_codes(&mut self, map: &BTreeMap<CodeId, CodeId>) -> Result<(), ImageError> {
         for node in &mut self.objects {

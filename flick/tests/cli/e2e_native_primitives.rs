@@ -139,11 +139,14 @@ fn assert_release_artifact(target: &str, out: &Path) {
             "\"lit:parse_over=None\"",
             "\"lit:parse_nel=None\"",
             "slice",
-            "length(dyn_earth)",
             "parse(dyn_num)",
         ] {
             assert!(emitted.contains(needle), "missing {needle} in:\n{emitted}");
         }
+        assert!(
+            emitted.contains("dyn_earth.length") || emitted.contains("length(dyn_earth)"),
+            "missing dyn_earth length call in:\n{emitted}"
+        );
         assert!(
             !emitted.contains('\u{FFFD}'),
             "emitted JS must never substitute U+FFFD:\n{emitted}"

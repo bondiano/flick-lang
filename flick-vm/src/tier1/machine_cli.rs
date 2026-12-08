@@ -26,6 +26,9 @@ impl Machine<'_, '_> {
             if let Some(sink) = self.console_sink.as_deref_mut() {
                 hooks = hooks.with_console_sink(sink);
             }
+            if let Some(cb) = self.host_callbacks.as_deref_mut() {
+                hooks = hooks.with_host_callbacks(cb);
+            }
             let step = cli::eval_run_version(self.heap, &self.scratch, &mut hooks)?;
             self.release_operands()?;
             return self.drive_cli_step(step, dst);
@@ -53,6 +56,9 @@ impl Machine<'_, '_> {
             .with_capabilities(self.sandbox.capabilities);
         if let Some(sink) = self.console_sink.as_deref_mut() {
             hooks = hooks.with_console_sink(sink);
+        }
+        if let Some(cb) = self.host_callbacks.as_deref_mut() {
+            hooks = hooks.with_host_callbacks(cb);
         }
         let step = cli::resume_run(state, self.heap, returned, &mut hooks)?;
         self.drive_cli_step(step, dst)

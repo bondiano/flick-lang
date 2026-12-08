@@ -4,14 +4,14 @@ use super::{
     data::{BuildKind, Data},
     failure, launch, library, optimize, selected,
 };
-use crate::codegen::{self, Known, Options, RuntimeLayout};
+use crate::codegen::{self, Known, Options, ReachedBuiltins, RuntimeLayout};
 use flick_backend::{
     Artifact, ArtifactKind, BuildRequest, BuildResult, Diagnostic, InputRef, ModuleRole, Profile,
     StepOutput, ToolchainStep,
 };
-use flick_backend_support::sourcemap;
+use flick_backend_support::{opt::eval::ReviewedPrimitives, reach, sourcemap};
 use flick_ir::Module;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 pub(super) fn generate(
     request: &BuildRequest,
@@ -33,6 +33,9 @@ pub(super) fn generate(
         .collect();
     let adapter_stubs =
         codegen::collect_adapter_stubs(&data.program.modules, &data.foreign, data.rt, data.bridge);
+    let types = codegen::collect_type_decls(&data.program.modules);
+    let sync_foreigns =
+        codegen::collect_sync_foreigns(&data.program.modules, &data.foreign, data.rt, data.bridge);
     let options = Options {
         builtins: &builtin_names,
         paths: Some(&data.paths),
@@ -47,6 +50,8 @@ pub(super) fn generate(
         effect_bridge: data.bridge,
         lang: &lang,
         adapter_stubs: Some(&adapter_stubs),
+        types: Some(&types),
+        sync_foreigns: Some(&sync_foreigns),
     };
     let own = |name: &str| {
         request
@@ -67,40 +72,59 @@ pub(super) fn generate(
         .collect();
     let primitives = (request.target.profile == Profile::Release)
         .then(|| optimize::primitives(request, data, &lang));
-    for module in &data.program.modules {
-        if !own(&module.name) || !selected(request, &module.name) {
-            continue;
-        }
-        let optimized = primitives
-            .as_ref()
-            .map(|prims| optimize::module(request, data, module, &lang, prims));
-        let module = optimized.as_ref().unwrap_or(module);
-        for (physical, output) in codegen::js_parts(module, &options, &layout) {
-            pending.extend(output.imports.iter().cloned());
-            let facts = data.facts[&module.name]
-                .files
-                .iter()
-                .find(|f| f.module == physical)
-                .ok_or_else(|| failure("missing physical JavaScript file projection"))?;
-            mapped(request, data, facts, &output, &mut artifacts);
-        }
-    }
+    let optimized_own = emit_own_modules(
+        request,
+        data,
+        &options,
+        &own,
+        &layout,
+        &lang,
+        primitives.as_ref(),
+        &mut pending,
+        &mut artifacts,
+    )?;
     if data.inspect {
-        return Ok(BuildResult {
+        return inspect_result(
+            request,
+            data,
+            &builtins,
+            &options,
+            &lang,
+            primitives.as_ref(),
             artifacts,
-            steps: vec![],
-            runtime_dependencies: vec![],
-            launches: vec![],
-            diagnostics: vec![],
-        });
+        );
     }
+    let reached = (!data.declarations)
+        .then(|| reachable_builtin_items(request, data, &lang, &own, &optimized_own));
     if data.declarations {
         pending = builtins.iter().map(|m| (*m).to_owned()).collect();
     }
-    emit_builtins(data, &builtins, &options, &mut pending, &mut artifacts)?;
+    let builtin_primitives = (!data.declarations)
+        .then_some(primitives.as_ref())
+        .flatten();
+    emit_builtins(
+        request,
+        data,
+        &builtins,
+        &options,
+        &lang,
+        builtin_primitives,
+        reached.as_ref(),
+        &mut pending,
+        &mut artifacts,
+    )?;
+    finish_app_build(request, data, &options, artifacts)
+}
+
+fn finish_app_build(
+    request: &BuildRequest,
+    data: &Data,
+    options: &Options<'_>,
+    mut artifacts: Vec<Artifact>,
+) -> Result<BuildResult, Vec<Diagnostic>> {
     artifacts.push(package_json(request, data.typescript));
-    let steps = schema_aot_steps(request, data, &options, &artifacts)?;
-    let launches = launch::generate(request, data, &options, &mut artifacts)?;
+    let steps = schema_aot_steps(request, data, options, &artifacts)?;
+    let launches = launch::generate(request, data, options, &mut artifacts)?;
     Ok(BuildResult {
         artifacts,
         steps,
@@ -110,10 +134,120 @@ pub(super) fn generate(
     })
 }
 
-fn emit_builtins(
+#[allow(clippy::too_many_arguments)]
+fn emit_own_modules(
+    request: &BuildRequest,
+    data: &Data,
+    options: &Options<'_>,
+    own: &dyn Fn(&str) -> bool,
+    layout: &RuntimeLayout,
+    lang: &Known<'_>,
+    primitives: Option<&ReviewedPrimitives>,
+    pending: &mut Vec<String>,
+    artifacts: &mut Vec<Artifact>,
+) -> Result<HashMap<usize, Module>, Vec<Diagnostic>> {
+    let mut optimized_own: HashMap<usize, Module> = HashMap::new();
+    for (idx, module) in data.program.modules.iter().enumerate() {
+        if !own(&module.name) || !selected(request, &module.name) {
+            continue;
+        }
+        let optimized =
+            primitives.map(|prims| optimize::module(request, data, module, lang, prims, None));
+        let emitted = optimized.as_ref().unwrap_or(module);
+        for (physical, output) in codegen::js_parts(emitted, options, layout) {
+            pending.extend(output.imports.iter().cloned());
+            let facts = data.facts[&module.name]
+                .files
+                .iter()
+                .find(|f| f.module == physical)
+                .ok_or_else(|| failure("missing physical JavaScript file projection"))?;
+            mapped(request, data, facts, &output, artifacts);
+        }
+        if let Some(opt_mod) = optimized {
+            optimized_own.insert(idx, opt_mod);
+        }
+    }
+    Ok(optimized_own)
+}
+
+fn inspect_result(
+    request: &BuildRequest,
     data: &Data,
     builtins: &[&str],
     options: &Options<'_>,
+    lang: &Known<'_>,
+    primitives: Option<&ReviewedPrimitives>,
+    mut artifacts: Vec<Artifact>,
+) -> Result<BuildResult, Vec<Diagnostic>> {
+    if artifacts.is_empty()
+        && let Some(root) = request.module_root.as_deref()
+        && builtins.contains(&root)
+    {
+        let mut single = vec![root.to_owned()];
+        emit_builtins(
+            request,
+            data,
+            builtins,
+            options,
+            lang,
+            primitives,
+            None,
+            &mut single,
+            &mut artifacts,
+        )?;
+        let expected = options.path(root);
+        artifacts.retain(|a| a.path == expected);
+    }
+    Ok(BuildResult {
+        artifacts,
+        steps: vec![],
+        runtime_dependencies: vec![],
+        launches: vec![],
+        diagnostics: vec![],
+    })
+}
+
+/// Items of built-in modules reachable from the program's own modules, entry
+/// runners, re-exports, explicit exports, and optimizer-synthesized lang hooks (#1079).
+fn reachable_builtin_items(
+    request: &BuildRequest,
+    data: &Data,
+    lang: &Known<'_>,
+    own: &dyn Fn(&str) -> bool,
+    optimized_own: &HashMap<usize, Module>,
+) -> ReachedBuiltins {
+    let modules: Vec<&Module> = data
+        .program
+        .modules
+        .iter()
+        .enumerate()
+        .map(|(i, m)| optimized_own.get(&i).unwrap_or(m))
+        .collect();
+    let runner_modules: HashSet<&str> = request
+        .entries
+        .iter()
+        .filter(|e| selected(request, &e.symbol.module))
+        .filter_map(|e| e.runner.as_deref())
+        .collect();
+    let is_root =
+        |name: &str| (own(name) && selected(request, name)) || runner_modules.contains(name);
+    let extra_seeds: Vec<reach::Key> = request
+        .exports
+        .iter()
+        .map(|e| (e.symbol.module.clone(), e.symbol.name.clone()))
+        .collect();
+    codegen::reachable_builtin_items(&modules, &is_root, &extra_seeds, lang)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn emit_builtins(
+    request: &BuildRequest,
+    data: &Data,
+    builtins: &[&str],
+    options: &Options<'_>,
+    lang: &Known<'_>,
+    primitives: Option<&ReviewedPrimitives>,
+    reached: Option<&ReachedBuiltins>,
     pending: &mut Vec<String>,
     artifacts: &mut Vec<Artifact>,
 ) -> Result<(), Vec<Diagnostic>> {
@@ -122,13 +256,30 @@ fn emit_builtins(
         if !builtins.contains(&name.as_str()) || !written.insert(name.clone()) {
             continue;
         }
-        let module: &Module = data
+        let (mod_idx, module): (usize, &Module) = data
             .program
             .modules
             .iter()
-            .find(|m| m.name == name)
+            .enumerate()
+            .find(|(_, m)| m.name == name)
             .ok_or_else(|| failure("missing builtin IR"))?;
-        let output = codegen::js(module, options);
+        let pruned = reached.map(|r| {
+            let mut copy = module.clone();
+            copy.items = module
+                .items
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| r.items.contains(&(mod_idx, *i)))
+                .map(|(_, item)| item.clone())
+                .collect();
+            copy
+        });
+        let candidate = pruned.as_ref().unwrap_or(module);
+        let extra = reached.map(|r| &r.external_refs);
+        let optimized =
+            primitives.map(|prims| optimize::module(request, data, candidate, lang, prims, extra));
+        let emitted = optimized.as_ref().unwrap_or(candidate);
+        let output = codegen::js(emitted, options);
         pending.extend(output.imports);
         artifacts.push(artifact(
             options.path(&name),

@@ -142,7 +142,7 @@ fn check_operation(
             ..
         } => required_capability_for_host_service(*svc),
         Operation::Perform { effect, op, .. } => required_capability_for_effect(effect, op),
-        Operation::ForeignCall { spec, .. } => Some(required_capability_for_foreign_call(spec)),
+        Operation::ForeignCall { spec, .. } => required_capability_for_foreign_call(spec),
         Operation::Global(name) => required_capability_for_external_global(name),
         _ => None,
     };

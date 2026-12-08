@@ -5,7 +5,8 @@
 import { type Option, err, none, ok, some } from "../core/data.ts";
 import { tag } from "../tags.ts";
 import { type Exit, type Reason, cleanExit, combine, elect, fail, failed, fromReasons, isInterrupt, raise, recoverable, succeeded } from "./cause.ts";
-import { type Fiber, type Run, Suspend, asExit, awaitFiber, caught, currentCtx, currentFiber, forkNow, raiseOf } from "./fiber.ts";
+import { type Fiber, type Run, Suspend, asExit, awaitFiber, currentCtx, currentFiber, forkNow, raiseOf } from "./fiber.ts";
+import { caught } from "./fiber_ops.ts";
 import { Duration, sleep } from "./duration.ts";
 
 type Task = () => unknown;
@@ -90,9 +91,14 @@ function* all(tasks: ReadonlyArray<Task>, limit: number): Run {
   try {
     const exit = asExit(
       yield new Suspend((resolve) => {
-        resume = resolve;
+        let resolved = false;
+        resume = (value) => {
+          if (resolved) return;
+          resolved = true;
+          resolve(value);
+        };
         const ended = go();
-        if (ended !== undefined) resolve(ended);
+        if (ended !== undefined) resume(ended);
       }),
     );
     raiseOf(exit);
@@ -161,9 +167,13 @@ function* race(tasks: ReadonlyArray<Task>, success: boolean): Run {
           fiber.observe((e) => {
             fibers.delete(fiber);
             ended++;
+            if (settled) return;
             if (success && e.cause !== undefined) {
               failures.push(...e.cause.reasons);
-              if (ended >= tasks.length) resolve(failed(elect(fromReasons(failures))));
+              if (ended >= tasks.length) {
+                settled = true;
+                resolve(failed(elect(fromReasons(failures))));
+              }
               return;
             }
             settled = true;
@@ -191,35 +201,30 @@ export const raceSuccess = (a: Task, b: Task): Run => race([a, b], true);
 /** `race_first`: the first branch to end, however it ends. */
 export const raceFirst = (a: Task, b: Task): Run => race([a, b], false);
 
+/** The first of `tasks` to end, however it ends; losers stopped and awaited. */
+export const raceAllFirst = (tasks: ReadonlyArray<Task>): Run => race(tasks, false);
+
 const TIMEOUT_ERROR = /*#__PURE__*/ tag("Prelude.TimeoutError.TimeoutError");
+
+function* timeoutAlarm(millis: number): Run {
+  yield sleep(new Duration(millis));
+  return raise(fail({ _tag: TIMEOUT_ERROR }));
+}
 
 /** `timeout millis task`: fails with `TimeoutError` when time runs out first. */
 export const timeout = (millis: number, task: Task): Run =>
-  race(
-    [
-      task,
-      function* (): Run {
-        yield sleep(new Duration(millis));
-        return raise(fail({ _tag: TIMEOUT_ERROR }));
-      },
-    ],
-    false,
-  );
+  race([task, () => timeoutAlarm(millis)], false);
 
 function* some_(task: Task): Run {
   return some(yield task());
 }
 
+function* timeoutNoneAlarm(millis: number): Run {
+  yield sleep(new Duration(millis));
+  const nothing: Option<never> = none;
+  return nothing;
+}
+
 /** `timeout_option millis task`: `None` when time runs out first. */
 export const timeoutOption = (millis: number, task: Task): Run =>
-  race(
-    [
-      () => some_(task),
-      function* (): Run {
-        yield sleep(new Duration(millis));
-        const nothing: Option<never> = none;
-        return nothing;
-      },
-    ],
-    false,
-  );
+  race([() => some_(task), () => timeoutNoneAlarm(millis)], false);

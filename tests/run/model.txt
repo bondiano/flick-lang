@@ -139,3 +139,4 @@ codegen/known_projections
 
 codegen/record_spread
 codegen/use_callbacks
+codegen/operation_hoist_providers

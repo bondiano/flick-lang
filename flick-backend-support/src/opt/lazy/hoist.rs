@@ -5,7 +5,20 @@ use super::purity::{no_outer_var_or_exit, pure_body, uses_any_bound};
 use super::{is, value};
 use crate::Known;
 use crate::ir::{Expr, ExprKind, Lit, Pat, Stage, Stmt};
-use flick_ir::Lang;
+use flick_ir::{IrType, Lang};
+
+fn contains_non_hoistable_type(ty: &IrType, lang: &Known<'_>) -> bool {
+    if matches!(
+        ty,
+        IrType::Named { module, name, .. }
+            if module == "$storage" || lang.is(Lang::Once, module, name)
+    ) {
+        return true;
+    }
+    let mut found = false;
+    ty.each_child(&mut |child| found |= contains_non_hoistable_type(child, lang));
+    found
+}
 
 /// O4: hoists pure, loop-invariant lazy cells out of loops (`ControlLoop`,
 /// `Loop`, `Each`, and recursive runtime local functions) so iterations share
@@ -198,6 +211,12 @@ fn hoistable(e: &Expr, bound: &HashSet<String>, lang: &Known<'_>) -> bool {
     let ExprKind::App { func, arg, .. } = &e.kind else {
         return false;
     };
+    if e.ty
+        .as_deref()
+        .is_some_and(|ty| contains_non_hoistable_type(ty, lang))
+    {
+        return false;
+    }
     if is(func, Lang::LazyMake, lang)
         && let ExprKind::Task(body) = &arg.kind
     {

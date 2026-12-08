@@ -338,6 +338,11 @@ impl<'a, 'c> IrTypeLower<'a, 'c> {
         {
             return converted;
         }
+        if lang::is(Lang::Once, module, name)
+            && let [inner] = args
+        {
+            return self.convert(inner, depth + 1);
+        }
         if lang::is(Lang::Errors, module, name)
             && let [row] = args
         {

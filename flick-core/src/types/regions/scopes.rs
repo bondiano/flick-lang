@@ -93,6 +93,7 @@ impl Checker<'_> {
             self.scope_row(&needed, &outer, &region, span);
         }
         self.settle_needs(index);
+        self.ownership_leave_scope(index);
         self.cx.locals.truncate(locals);
         self.cx.tyvars.truncate(tyvars);
         self.cx.regions.open.pop();

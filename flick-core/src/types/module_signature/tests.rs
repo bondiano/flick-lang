@@ -1,5 +1,6 @@
 use super::*;
 use crate::iface::{read, write};
+use crate::types::Ownership;
 use crate::types::{Atom, Elem};
 
 #[test]
@@ -13,6 +14,7 @@ fn symbolic_interfaces_keep_manifest_aliases_as_bounded_witness_references() {
                     Type::Var("T".into()),
                     Type::Var("T".into()),
                 ])),
+                ownership: Ownership::Unrestricted,
             },
             R::Value {
                 name: "value".into(),
@@ -65,6 +67,7 @@ fn dependent_covariance_uses_the_expected_parameters_manifest_equalities() {
                 name: "Item".into(),
                 params: Vec::new(),
                 manifest,
+                ownership: Ownership::Unrestricted,
             },
             R::Value {
                 name: "value".into(),
@@ -93,6 +96,7 @@ fn dependent_structure(binder: &str) -> ModuleSignature {
             name: "Item".into(),
             params: Vec::new(),
             manifest: None,
+            ownership: Ownership::Unrestricted,
         }],
     };
     let item = Type::con(&format!("$module:{binder}"), "Item");
@@ -111,6 +115,7 @@ fn dependent_structure(binder: &str) -> ModuleSignature {
                 name: "Alias".into(),
                 params: Vec::new(),
                 manifest: Some(item),
+                ownership: Ownership::Unrestricted,
             },
         ],
     }
@@ -176,6 +181,7 @@ fn nominal_row_source(owner: &str) -> Interface {
                 name: "Failure".into(),
                 params: Vec::new(),
                 manifest: None,
+                ownership: Ownership::Unrestricted,
             },
             R::Nominal {
                 name: "Clock".into(),
@@ -192,6 +198,7 @@ fn nominal_row_source(owner: &str) -> Interface {
                     variance: Vec::new(),
                     native: None,
                     waits: Vec::new(),
+                    ownership: Ownership::Unrestricted,
                 })),
             },
         ],
@@ -294,6 +301,7 @@ fn nested_signatures_capture_outer_types_and_respect_inner_type_binders() {
                 name: "Item".into(),
                 params: Vec::new(),
                 manifest: None,
+                ownership: Ownership::Unrestricted,
             },
             R::Value {
                 name: "value".into(),
@@ -306,6 +314,7 @@ fn nested_signatures_capture_outer_types_and_respect_inner_type_binders() {
             name: "Value".into(),
             params: Vec::new(),
             manifest: Some(Type::Var("Item".into())),
+            ownership: Ownership::Unrestricted,
         }],
     };
     let signature = ModuleSignature::Structure {
@@ -314,6 +323,7 @@ fn nested_signatures_capture_outer_types_and_respect_inner_type_binders() {
                 name: "Item".into(),
                 params: Vec::new(),
                 manifest: None,
+                ownership: Ownership::Unrestricted,
             },
             R::Module {
                 name: "Inner".into(),
@@ -389,6 +399,7 @@ fn signature_display_uses_scoped_names_for_dependent_types() {
                 name: "Value".into(),
                 params: Vec::new(),
                 manifest: Some(Type::con("$module:Lib@12#K", "Key")),
+                ownership: Ownership::Unrestricted,
             }],
         }),
     };
@@ -414,6 +425,7 @@ fn result_annotation_hides_representation_with_a_fresh_identity() {
                 name: "Key".into(),
                 params: Vec::new(),
                 manifest: Some(Type::con("Prelude", "String")),
+                ownership: Ownership::Unrestricted,
             },
             R::Value {
                 name: "value".into(),
@@ -428,6 +440,7 @@ fn result_annotation_hides_representation_with_a_fresh_identity() {
                 name: "Key".into(),
                 params: Vec::new(),
                 manifest: None,
+                ownership: Ownership::Unrestricted,
             },
             R::Value {
                 name: "value".into(),
@@ -460,6 +473,7 @@ fn refinements_cannot_invent_members_or_contradict_equalities() {
             name: "Key".into(),
             params: Vec::new(),
             manifest: None,
+            ownership: Ownership::Unrestricted,
         }],
     };
     assert!(
@@ -488,6 +502,7 @@ fn parameter_renaming_respects_shadowing_inside_nested_modules() {
                 name: "Key".into(),
                 params: Vec::new(),
                 manifest: Some(Type::con("$module:K", "Key")),
+                ownership: Ownership::Unrestricted,
             }],
         },
     );

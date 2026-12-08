@@ -92,8 +92,7 @@ impl Checker<'_> {
         self.data_value(&out, captures)
     }
 
-    fn spread_operand(&mut self, node: &Node) -> Type {
-        let value = self.infer(node);
+    fn validate_plain_spread(&mut self, node: &Node, value: Type) -> Type {
         let bare = self.whnf(&value);
         if matches!(
             bare,
@@ -113,16 +112,46 @@ impl Checker<'_> {
         }
     }
 
+    fn spread_operand(&mut self, node: &Node) -> Type {
+        let value = self.infer(node);
+        if self.storage_shape(&value).is_some() {
+            self.error(
+                codes::T003,
+                self.span(node),
+                "mutable record spread requires a single leading `...source` operand",
+            );
+            return Type::Error;
+        }
+        self.validate_plain_spread(node, value)
+    }
+
     #[inline(never)]
     pub(super) fn spread_record(&mut self, node: &Node, expected: Option<&Row>) -> Type {
         let items: Vec<&Node> = node.nodes().collect();
+        let mut leading_spread: Option<Type> = None;
+        if let Some(first) = items.first().copied()
+            && first.kind == K::RecordSpread
+            && let Some(operand) = first.nodes().next()
+        {
+            let value = self.infer_field_receiver(operand);
+            if let Some(shape) = self.storage_shape(&value) {
+                return self.finish_storage_spread(node, &items, operand, &value, &shape, None);
+            }
+            leading_spread = Some(self.validate_plain_spread(operand, value));
+        }
         let mut result = None;
         let mut seen = Vec::new();
         for (index, item) in items.iter().enumerate() {
             let next = if item.kind == K::RecordSpread {
-                item.nodes()
-                    .next()
-                    .map_or(Type::Error, |operand| self.spread_operand(operand))
+                if index == 0
+                    && let Some(value) = leading_spread.take()
+                {
+                    value
+                } else {
+                    item.nodes()
+                        .next()
+                        .map_or(Type::Error, |operand| self.spread_operand(operand))
+                }
             } else if item.kind == K::RecordField {
                 let Some(label) = item
                     .child_tokens()

@@ -1,0 +1,83 @@
+// #1286: Diagnostics for unsupported mutable-record spread shapes and
+// non-duplicable (`!Dup`) copied payloads.
+module App.MutableRecordSpreadFail exposing (..)
+
+linear type Ticket = Ticket Int
+
+affine type Lease = Lease Int
+
+type alias Child = { mut value : Int }
+type alias Counter = { name : String; mut count : Int }
+type alias WithTicket = { ticket : Ticket; mut count : Int }
+type alias WithLease = { lease : Lease; mut count : Int }
+type alias WithOwnedChild = { child : Owned Child; mut count : Int }
+
+// 1. Copying a non-duplicable payload (linear, affine, or exclusive Owned child) is rejected.
+copy_linear_slot : Owned WithTicket ->{} (Owned WithTicket, Owned WithTicket)
+let copy_linear_slot orig =
+  let copy = { ...orig; count = 2 }
+//                ^^^^ FLICK-T109
+  (orig, copy)
+
+copy_affine_slot : Owned WithLease ->{} Owned WithLease
+let copy_affine_slot orig =
+  { ...orig; count = 2 }
+//     ^^^^ FLICK-T109
+
+copy_exclusive_child : Owned WithOwnedChild ->{} Owned WithOwnedChild
+let copy_exclusive_child orig =
+  { ...orig; count = 2 }
+//     ^^^^ FLICK-T109
+
+// 2. Unsupported mutable spread shapes are explicitly diagnosed.
+multiple_spreads : Local s Counter -> Local s Counter ->{mut s} Local s Counter
+let multiple_spreads a b =
+  { ...a; ...b }
+//        ^^^^ FLICK-T003
+
+leading_field_before_spread : Local s Counter ->{mut s} Local s Counter
+let leading_field_before_spread a =
+  { count = 2; ...a }
+//^^^^^^^^^^^^^^^^^^^ FLICK-T003
+
+inferred_leading_field : Local s Counter ->{mut s} Unit
+let inferred_leading_field a =
+  let _ = { count = 2; ...a }
+//                        ^ FLICK-T003
+  ()
+
+add_unknown_field : Local s Counter ->{mut s} Local s Counter
+let add_unknown_field a =
+  { ...a; extra = 1 }
+//        ^^^^^ FLICK-T003
+
+open_storage_spread : Local s { mut count : Int | r } ->{mut s} Local s { mut count : Int | r }
+let open_storage_spread a =
+  { ...a; count = 2 }
+//     ^ FLICK-T003
+
+cross_owner_spread : Local s Counter ->{mut s} Owned Counter
+let cross_owner_spread a =
+  { ...a; count = 2 }
+//^^^^^^^^^^^^^^^^^^^ FLICK-T003
+
+// 3. Pure contexts cannot allocate a fresh mutable record via spread.
+pure_confined_spread : Counter -> Counter
+let pure_confined_spread orig =
+  { ...orig; count = 2 }
+//^^^^^^^^^^^^^^^^^^^^^^ FLICK-E001
+
+pure_local_spread : Local s Counter -> Local s Counter
+let pure_local_spread orig =
+  { ...orig; count = 2 }
+//^^^^^^^^^^^^^^^^^^^^^^ FLICK-E001
+
+// 4. Spreading an already-moved Owned handle is rejected.
+consume_owned : Owned Counter -> Unit
+let consume_owned _ = ()
+
+spread_after_move : Owned Counter ->{} Owned Counter
+let spread_after_move orig =
+  consume_owned orig
+  { ...orig; count = 2 }
+//     ^^^^ FLICK-T106

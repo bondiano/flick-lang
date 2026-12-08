@@ -324,10 +324,7 @@ mod tests {
         let built = builtins();
         let mono_int = pure_fun(int_ty(), int_ty());
         let poly_id = Type::Forall {
-            vars: vec![Binder {
-                name: "a".to_owned(),
-                kind: Kind::Type,
-            }],
+            vars: vec![Binder::new("a".to_owned(), Kind::Type)],
             constraints: Vec::new(),
             body: Box::new(pure_fun(
                 Type::Var("a".to_owned()),
@@ -360,10 +357,7 @@ mod tests {
         let rt_oops = rt_fun(int_ty(), Type::empty_row(), oops, int_ty());
         let rt_oops_bad = rt_fun(int_ty(), Type::empty_row(), oops_bad, int_ty());
         let poly_row = Type::Forall {
-            vars: vec![Binder {
-                name: "r".to_owned(),
-                kind: Kind::ServiceRow,
-            }],
+            vars: vec![Binder::new("r".to_owned(), Kind::ServiceRow)],
             constraints: Vec::new(),
             body: Box::new(rt_fun(
                 int_ty(),
@@ -393,10 +387,7 @@ mod tests {
         let built = builtins();
 
         let param_s = Type::Forall {
-            vars: vec![Binder {
-                name: "s".to_owned(),
-                kind: Kind::Region,
-            }],
+            vars: vec![Binder::new("s".to_owned(), Kind::Region)],
             constraints: Vec::new(),
             body: Box::new(rt_fun(
                 unit_thunk(Some(region_cap("s"))),
@@ -412,10 +403,7 @@ mod tests {
             unit_ty(),
         );
         let param_poly_c = Type::Forall {
-            vars: vec![Binder {
-                name: "c".to_owned(),
-                kind: Kind::CaptureRow,
-            }],
+            vars: vec![Binder::new("c".to_owned(), Kind::CaptureRow)],
             constraints: Vec::new(),
             body: Box::new(rt_fun(
                 unit_thunk(Some(cap_var_row("c"))),
@@ -439,18 +427,12 @@ mod tests {
             })
         };
         let ret_empty = Type::Forall {
-            vars: vec![Binder {
-                name: "s".to_owned(),
-                kind: Kind::Region,
-            }],
+            vars: vec![Binder::new("s".to_owned(), Kind::Region)],
             constraints: Vec::new(),
             body: Box::new(pure_fun(owner_ty("s"), thunk_rec(None))),
         };
         let ret_s = Type::Forall {
-            vars: vec![Binder {
-                name: "s".to_owned(),
-                kind: Kind::Region,
-            }],
+            vars: vec![Binder::new("s".to_owned(), Kind::Region)],
             constraints: Vec::new(),
             body: Box::new(pure_fun(owner_ty("s"), thunk_rec(Some(region_cap("s"))))),
         };
@@ -480,10 +462,7 @@ mod tests {
 
         // Polymorphic pure identity `forall a. a -> a` is a valid pure migration for `Int -> Int`.
         let poly_id = Type::Forall {
-            vars: vec![Binder {
-                name: "a".to_owned(),
-                kind: Kind::Type,
-            }],
+            vars: vec![Binder::new("a".to_owned(), Kind::Type)],
             constraints: Vec::new(),
             body: Box::new(pure_fun(
                 Type::Var("a".to_owned()),
@@ -501,10 +480,7 @@ mod tests {
     fn enforces_class_constraint_subsumption() {
         let built = builtins();
         let unconstrained = Type::Forall {
-            vars: vec![Binder {
-                name: "a".to_owned(),
-                kind: Kind::Type,
-            }],
+            vars: vec![Binder::new("a".to_owned(), Kind::Type)],
             constraints: Vec::new(),
             body: Box::new(pure_fun(
                 Type::Var("a".to_owned()),
@@ -512,10 +488,7 @@ mod tests {
             )),
         };
         let eq_constrained = Type::Forall {
-            vars: vec![Binder {
-                name: "a".to_owned(),
-                kind: Kind::Type,
-            }],
+            vars: vec![Binder::new("a".to_owned(), Kind::Type)],
             constraints: vec![Type::app(
                 Type::con("Prelude", "Eq"),
                 Type::Var("a".to_owned()),

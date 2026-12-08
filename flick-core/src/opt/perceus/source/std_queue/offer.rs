@@ -136,6 +136,17 @@ pub(super) fn offer_template(b: &ExprBuilder) -> Expr {
     )
 }
 
+pub(super) fn offer_owned_template(b: &ExprBuilder) -> Expr {
+    b.lam(
+        &["x", "q"],
+        b.if_(
+            b.app2(b.global("Queue", "offer"), b.loc("x"), b.loc("q")),
+            b.ok(b.unit()),
+            b.err(b.loc("x")),
+        ),
+    )
+}
+
 fn offer_all_loop_step(b: &ExprBuilder) -> Expr {
     let push_item = b.block(
         [

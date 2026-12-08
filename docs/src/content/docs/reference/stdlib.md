@@ -287,7 +287,8 @@ let chatty () =
 
 Read what a child writes (`stdout`, `stderr`, `string`, `lines`), or let it
 write to the program's own streams with `inherit_output`; both targets behave
-alike. This is pinned by `tests/run/stdlib/process/wait_large_output.fl` and
+alike. On rt these bounds are the runtime's own: `ChildProcess` needs no
+adapter, and the JS target column above is rt's behavior. This is pinned by `tests/run/stdlib/process/wait_large_output.fl` and
 `TestChildProcessUnreadOutputDoesNotBlock` in `runtime-go/flickrt/process_test.go`.
 
 ## Tests

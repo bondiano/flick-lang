@@ -156,6 +156,13 @@ pub trait InlineCost {
         let _ = (call, inlined, scope);
         0
     }
+
+    /// Whether the shared optimizer specializes canonical primitive `Eq`/`Ord`/`Hash`
+    /// instances (#1071). Backends running whole-program #743 specialization
+    /// (such as Go via #1049) return `false` so #743 owns those specializations.
+    fn specialize_prim_classes(&self) -> bool {
+        true
+    }
 }
 
 /// Default cost hook that keeps all existing JS-calibrated inlining decisions unchanged.

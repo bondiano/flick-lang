@@ -47,20 +47,17 @@ let remainder a b = if b == 0n then Err (Int.ArithmeticError "division by zero")
 /// `self + that`: `x |> BigInt.sum 1n`.
 sum : BigInt -> BigInt -> BigInt
 let sum that self = self + that
-  @native "flick:BigInt" "sum" when js || go
-    arity 1
+  @native "flick:BigInt" "flickSum" when js || go
 
 /// `self - that`.
 subtract : BigInt -> BigInt -> BigInt
 let subtract that self = self - that
-  @native "flick:BigInt" "subtract" when js || go
-    arity 1
+  @native "flick:BigInt" "flickSubtract" when js || go
 
 /// `self * that`.
 multiply : BigInt -> BigInt -> BigInt
 let multiply that self = self * that
-  @native "flick:BigInt" "multiply" when js || go
-    arity 1
+  @native "flick:BigInt" "flickMultiply" when js || go
 
 /// `n + 1n`.
 increment : BigInt -> BigInt
@@ -78,14 +75,12 @@ let gcd that self =
   euclid : BigInt -> BigInt -> BigInt
   let rec euclid a b = if b == 0n then a else euclid b (a % b)
   euclid (abs self) (abs that)
-  @native "flick:BigInt" "gcd" when js || go
-    arity 1
+  @native "flick:BigInt" "flickGcd" when js || go
 
 /// The least common multiple, not negative; 0 when either is 0.
 lcm : BigInt -> BigInt -> BigInt
 let lcm that self = if self == 0n || that == 0n then 0n else abs (self / gcd that self * that)
-  @native "flick:BigInt" "lcm" when js || go
-    arity 1
+  @native "flick:BigInt" "flickLcm" when js || go
 
 /// The integer square root; `None` for a negative number.
 sqrt : BigInt -> Option BigInt
@@ -121,44 +116,37 @@ let multiply_all xs =
 /// The lesser of the two.
 min : BigInt -> BigInt -> BigInt
 let min that self = if self < that then self else that
-  @native "flick:BigInt" "min" when js || go
-    arity 1
+  @native "flick:BigInt" "flickMin" when js || go
 
 /// The greater of the two.
 max : BigInt -> BigInt -> BigInt
 let max that self = if self > that then self else that
-  @native "flick:BigInt" "max" when js || go
-    arity 1
+  @native "flick:BigInt" "flickMax" when js || go
 
 /// `self < that`: `x |> BigInt.is_less_than 3n`.
 is_less_than : BigInt -> BigInt -> Bool
 let is_less_than that self = self < that
-  @native "flick:BigInt" "isLessThan" when js || go
-    arity 1
+  @native "flick:BigInt" "flickIsLessThan" when js || go
 
 /// `self <= that`.
 is_less_than_or_equal_to : BigInt -> BigInt -> Bool
 let is_less_than_or_equal_to that self = self <= that
-  @native "flick:BigInt" "isLessThanOrEqualTo" when js || go
-    arity 1
+  @native "flick:BigInt" "flickIsLessThanOrEqualTo" when js || go
 
 /// `self > that`.
 is_greater_than : BigInt -> BigInt -> Bool
 let is_greater_than that self = self > that
-  @native "flick:BigInt" "isGreaterThan" when js || go
-    arity 1
+  @native "flick:BigInt" "flickIsGreaterThan" when js || go
 
 /// `self >= that`.
 is_greater_than_or_equal_to : BigInt -> BigInt -> Bool
 let is_greater_than_or_equal_to that self = self >= that
-  @native "flick:BigInt" "isGreaterThanOrEqualTo" when js || go
-    arity 1
+  @native "flick:BigInt" "flickIsGreaterThanOrEqualTo" when js || go
 
 /// Whether `self` lies within `minimum` and `maximum`, both included.
 between : { minimum : BigInt; maximum : BigInt } -> BigInt -> Bool
 let between bounds self = self >= bounds.minimum && self <= bounds.maximum
-  @native "flick:BigInt" "between" when js || go
-    arity 1
+  @native "flick:BigInt" "flickBetween" when js || go
 
 /// `self` kept within `minimum` and `maximum`.
 clamp : { minimum : BigInt; maximum : BigInt } -> BigInt -> BigInt
@@ -169,8 +157,7 @@ let clamp bounds self =
     bounds.maximum
   else
     self
-  @native "flick:BigInt" "clamp" when js || go
-    arity 1
+  @native "flick:BigInt" "flickClamp" when js || go
 
 /// The number, when the integer is a safe one.
 to_safe_number : BigInt -> Option Float

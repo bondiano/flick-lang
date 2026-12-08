@@ -153,6 +153,8 @@ mod strings;
 mod structural;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_host_foreign;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -488,6 +490,9 @@ fn lower_in<'a>(
             if !flick_ir::PRIVATE_STORAGE_CAPABILITIES.contains(&name) {
                 missing.get_or_insert_with(|| unsupported(name, span));
             }
+        });
+        module.each_unsupported_private_storage(|name, span| {
+            missing.get_or_insert_with(|| unsupported(name, span));
         });
         if let Some(error) = missing {
             return Err(error);

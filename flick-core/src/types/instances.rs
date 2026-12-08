@@ -57,6 +57,13 @@ impl Checker<'_> {
         let assumed = self.classes.givens.len();
         let context = instance.context.iter().map(|c| c.substitute(&skolems));
         self.classes.givens.extend(context);
+        let skolem_types: Vec<Type> = skolems.iter().map(|(_, t)| t.clone()).collect();
+        self.classes
+            .givens
+            .extend(super::classes::ownership::binder_implicit_constraints(
+                &instance.vars,
+                &skolem_types,
+            ));
         let members: Vec<&Node> = decl
             .nodes()
             .filter(|n| n.kind == K::Members)
@@ -166,6 +173,7 @@ impl Checker<'_> {
         }
         self.solve_rows();
         self.solve_classes(true);
+        self.settle_ownership();
         self.classes.givens.truncate(assumed);
         self.cx.tyvars.truncate(mark);
         defaulted
@@ -363,6 +371,11 @@ impl Checker<'_> {
             _ => Vec::new(),
         };
         for (i, w) in required.iter().enumerate() {
+            if super::classes::ownership::is_ownership_constraint(&w.constraint)
+                && super::classes::has_metas(&self.zonk(&w.constraint))
+            {
+                continue;
+            }
             if !matches!(
                 self.entails(&w.constraint, &givens),
                 super::classes::Outcome::Solved(_)

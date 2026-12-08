@@ -319,6 +319,11 @@ pub(super) fn enclosing_rigid_vars(
                 for t in node.child_tokens().filter(|t| t.kind == K::Ident) {
                     push(t.text(text).to_owned(), Kind::Type);
                 }
+                for p in node.nodes().filter(|n| n.kind == K::TypeParam) {
+                    if let Some(t) = p.child_tokens().find(|t| t.kind == K::Ident) {
+                        push(t.text(text).to_owned(), Kind::Type);
+                    }
+                }
             }
             _ => {}
         }

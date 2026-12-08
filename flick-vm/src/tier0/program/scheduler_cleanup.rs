@@ -74,6 +74,10 @@ impl Machine<'_, '_> {
         }
         self.cleanup_coords_and_groups(roots);
         self.cleanup_memo_maps(roots);
+        #[cfg(not(target_arch = "wasm32"))]
+        for task in mem::take(&mut self.embed_pending_tasks).into_values() {
+            roots.extend(task.catch_fn);
+        }
         self.run_queue.clear();
         self.timers.clear();
         self.test_clock_waiter = None;

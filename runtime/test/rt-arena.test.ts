@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { type Arena, arenaAlloc, arenaGet } from "../src/core/Arena.ts";
-import { arenaMake, closeOwn, addFinalizer, scopeRun, within } from "../src/rt/owner.ts";
+import { arenaMake } from "../src/rt/arena-owner.ts";
+import { closeOwn, addFinalizer, scopeRun, within } from "../src/rt/owner.ts";
 import { type Owner } from "../src/rt/owner.ts";
 import { handle, operation, service } from "../src/rt/handle.ts";
 import { layerRun, layerSucceed } from "../src/rt/layer.ts";

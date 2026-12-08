@@ -63,6 +63,12 @@ pub use program::{
     execute_sandboxed_program_outcome, execute_tests_program, execute_tests_program_with_host,
     execute_tests_program_with_options, format_forbid_only,
 };
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use program::{
+    EmbedCallStep, EmbedHostBridge, EmbedHostResult, abandon_embed_call, fail_embed_host_task,
+    has_pending_embed_host_task, list_pending_embed_host_tasks, start_embed_call, step_embed_call,
+    wake_embed_host_task,
+};
 #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
 pub(crate) use program::{
     MainTier0SliceResult, SuspendedMainTier0, abort_main_tier0, start_main_tier0, step_main_tier0,

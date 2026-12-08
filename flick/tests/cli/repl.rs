@@ -450,7 +450,7 @@ r
         "missing record output:\n{out_text}"
     );
     assert!(
-        out_text.contains("Some (Ok 1) : (Option (Result a Int))^{none}"),
+        out_text.contains("Some (Ok 1) : forall (linear a). (Option (Result a Int))^{none}"),
         "missing nested constructor output:\n{out_text}"
     );
     assert!(

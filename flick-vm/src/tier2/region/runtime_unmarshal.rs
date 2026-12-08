@@ -1,23 +1,20 @@
 //! Wasm linear-memory -> `tier0::Heap` unmarshaling for Tier-2 pure regions.
 
-#![cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
-
-use wasmtime::Store;
+#![cfg(feature = "wasm-region-emit")]
 
 use super::layout::{
     TAG_BOOL, TAG_EXTERNAL_CELL, TAG_INT, TAG_MASK, TAG_NOMINAL, TAG_PTR, TAG_STATIC_CLOSURE,
     TAG_UNIT, is_tagged, nominal_inner_tag, nominal_tag_id, val_payload32, val_tag,
 };
-use super::runtime::HostState;
 use super::runtime_unmarshal_ptr::{resolve_tag, visit_ptr};
 use crate::tier0::{CellHandle, Data, DictLabelId, DictionaryValue, Heap, Value};
 use crate::tier1::machine_state::RegVal;
 use crate::tier1::opcode::Prepared as Tier1Prepared;
+use crate::tier2::backend::ArenaHost;
 use crate::tier2::hooks::RegionBailoutKind;
 
 pub(crate) fn unmarshal_reg(
-    store: &Store<HostState>,
-    mem: wasmtime::Memory,
+    host: &dyn ArenaHost,
     heap: &mut Heap,
     bytecode: &Tier1Prepared,
     execution: usize,
@@ -31,7 +28,7 @@ pub(crate) fn unmarshal_reg(
         }
         return Err(RegionBailoutKind::UnrepresentableValue);
     }
-    let val = unmarshal_val(store, mem, heap, bytecode, execution, v, nodes_visited)?;
+    let val = unmarshal_val(host, heap, bytecode, execution, v, nodes_visited)?;
     Ok(RegVal::Value(val))
 }
 
@@ -65,8 +62,7 @@ pub(super) enum UnmarshalWork {
     reason = "iterative Val64-to-Value worklist unmarshaler"
 )]
 fn unmarshal_val(
-    store: &Store<HostState>,
-    mem: wasmtime::Memory,
+    host: &dyn ArenaHost,
     heap: &mut Heap,
     bytecode: &Tier1Prepared,
     execution: usize,
@@ -95,7 +91,7 @@ fn unmarshal_val(
                     TAG_INT => results.push(Value::Int(val_payload32(v) as i32)),
                     TAG_EXTERNAL_CELL => {
                         let idx = val_payload32(v) as usize;
-                        let Some(cell) = store.data().ext_cells.get(idx) else {
+                        let Some(cell) = host.host_data().ext_cells.get(idx) else {
                             return Err(fail(heap, results, RegionBailoutKind::CellIdentity));
                         };
                         results.push(Value::Cell(CellHandle {
@@ -123,7 +119,7 @@ fn unmarshal_val(
                     }
                     TAG_NOMINAL => {
                         let tag_id = nominal_tag_id(v);
-                        let tag = match resolve_tag(store, tag_id) {
+                        let tag = match resolve_tag(host, tag_id) {
                             Ok(t) => t,
                             Err(err) => return Err(fail(heap, results, err)),
                         };
@@ -140,7 +136,7 @@ fn unmarshal_val(
                     TAG_PTR => {
                         let ptr = val_payload32(v);
                         if let Err(err) =
-                            visit_ptr(store, mem, heap, bytecode, ptr, &mut work, &mut results)
+                            visit_ptr(host, heap, bytecode, ptr, &mut work, &mut results)
                         {
                             return Err(fail(heap, results, err));
                         }

@@ -158,6 +158,36 @@ in a record type or pattern, is `FLICK-T014`. Entries evaluate once in source
 order, including values that a later entry overwrites. Generic spread uses
 `Record.Overlay a b out`; local functions infer this constraint.
 
+For closed mutable or atomic storage records (`Local s R`, `Owned R`, or a
+confined record with `mut`/`atomic` slots), `{ ...r; f = v }` performs a fresh
+shallow update: it evaluates the single leading source `r` once (borrowing an
+`Owned` handle without moving it), snapshots every non-overridden slot at that
+point, evaluates explicit overrides once left to right, and allocates a fresh
+top-level record with separate writable slots. Nested mutable handles that are
+`Dup` (such as a same-region `Local s Child` or confined child) keep their
+shared identity; mutating a scalar slot on the copy leaves the original intact
+and vice versa, while mutating a shared child is visible through both. Copied
+slots must satisfy `Dup` (`FLICK-T109` rejects copying a linear, affine, or
+nested `Owned` payload unless that field is overridden). Non-overridden
+`atomic` slots copy via per-slot `SeqCst` atomic loads rather than claiming a
+multi-slot snapshot. Multiple spreads, fields before `...r`, added fields, and
+open storage rows are diagnosed (`FLICK-T003`).
+
+```flick
+type alias Child = { mut value : Int }
+type alias Parent s = { mut count : Int; child : Local s Child }
+
+shallow_update : Int -> (Int, Int, Int)
+let shallow_update start = mut s {
+  let child : Local s Child = { value = 7 }
+  let original : Local s (Parent s) = { count = start; child = child }
+  let copy = { ...original; count = start + 1 }
+  copy.count = start + 2
+  copy.child.value = 9
+  (original.count, copy.count, original.child.value)
+}
+```
+
 An accessor `.name` is the function `fun r -> r.name` (see
 [Syntax](../syntax/#expressions)), and its type is that of the explicit
 function: `{ name : a | r } -> a`, open in the other fields, and

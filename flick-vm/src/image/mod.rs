@@ -20,6 +20,7 @@ mod save;
 mod tests;
 #[cfg(test)]
 mod tests_modules;
+mod tier_run;
 mod unload;
 
 use std::collections::BTreeMap;
@@ -27,6 +28,8 @@ use std::{error, fmt};
 
 use flick_core::iface::{IFACE_VERSION, Interface};
 use flick_core::ir::memory::{CodeId, Name, Program};
+#[cfg(not(target_arch = "wasm32"))]
+use flick_core::types::Type;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
@@ -38,6 +41,13 @@ pub use load::{
 pub use save::{
     SaveSelection, build_static_image, save_session_image, save_session_image_lossy,
     save_session_modules,
+};
+pub use tier_run::{
+    execute_image_main_tier1_with_sink, execute_image_main_tier2_with_sink,
+    execute_sandboxed_image_main_tier1_with_sink,
+    execute_sandboxed_image_main_tier1_with_sink_measured,
+    execute_sandboxed_image_main_tier2_with_sink,
+    execute_sandboxed_image_main_tier2_with_sink_measured,
 };
 pub use unload::{
     HeapInventory, UnloadReport, reclaim_unloaded, session_heap_inventory, unload_module,
@@ -106,6 +116,12 @@ pub struct ModuleRecord {
     /// Fingerprints of imported external modules checked at load time.
     #[serde(default)]
     pub import_fingerprints: BTreeMap<String, String>,
+    /// Closed type schemes of non-exported `foreign` bindings declared in this
+    /// module, allowing embedders to validate `from "host"` bindings even when
+    /// they stay module-private.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub foreign_schemes: BTreeMap<String, Type>,
 }
 
 /// Optional tier-1 preparation metadata bundled when the entry is tier-1-preparable.
@@ -213,6 +229,12 @@ impl VmImage {
         self.globals.iter().any(|g| g.value.is_some())
     }
 
+    /// Returns the number of globals in this image carrying a snapshotted initial value.
+    #[must_use]
+    pub fn initialized_global_count(&self) -> usize {
+        self.globals.iter().filter(|g| g.value.is_some()).count()
+    }
+
     /// Serializes this image into its self-framing `FLKM` binary container.
     pub fn encode(&self) -> Result<Vec<u8>, ImageError> {
         format::encode(self)
@@ -234,6 +256,17 @@ impl VmImage {
     pub fn with_repl_meta(mut self, meta: Vec<u8>) -> Self {
         self.repl_meta = Some(meta);
         self
+    }
+
+    /// Attaches closed type schemes for non-exported `foreign` bindings from
+    /// module declaration interfaces (e.g. `Compiled.declarations`).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn with_declaration_foreign_schemes(
+        mut self,
+        declarations: &[&Interface],
+    ) -> Result<Self, ImageError> {
+        save::attach_foreign_schemes(&mut self.interfaces, &self.program, declarations)?;
+        Ok(self)
     }
 
     /// Returns a copy with overridden header hashes (for negative compatibility testing).

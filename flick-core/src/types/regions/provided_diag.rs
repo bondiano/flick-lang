@@ -109,7 +109,7 @@ impl Checker<'_> {
             return Vec::new();
         };
         if ty.kind == K::ForallType {
-            let Some(body) = ty.nodes().next() else {
+            let Some(body) = ty.nodes().filter(|n| n.kind != K::TypeParam).last() else {
                 return Vec::new();
             };
             ty = body;

@@ -18,7 +18,7 @@ import { parseArgs } from "node:util";
 import { isMainThread, parentPort, Worker, workerData } from "node:worker_threads";
 
 import { HttpClient } from "./client.mjs";
-import { readRss } from "../perf/rss.mjs";
+import { readCpuSeconds, readRss } from "../perf/rss.mjs";
 
 const { values: options } = parseArgs({
   options: {
@@ -122,6 +122,14 @@ const load = async (c, ms) => {
 const median = (xs) => [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)];
 const rss = () =>
   options.pid ? readRss(options.pid).current : NaN;
+const cpuSeconds = () => {
+  if (!options.pid) return NaN;
+  try {
+    return readCpuSeconds(options.pid);
+  } catch {
+    return NaN;
+  }
+};
 const row = (label, c, r) =>
   console.log(
     `| ${label} | ${c} | ${r.rps.toFixed(0)} | ${r.p50.toFixed(2)} | ${r.p95.toFixed(2)} | ${r.p99.toFixed(2)} |`,
@@ -130,6 +138,7 @@ const row = (label, c, r) =>
 if (isMainThread) {
   console.log(`url ${options.url}`);
   console.log(`client ${options.client}`);
+  const cpuStart = cpuSeconds();
   await load(16, seconds("warmup"));
   console.log("| path | c | req/s | p50, ms | p95, ms | p99, ms |\n|---|---:|---:|---:|---:|---:|");
   for (const c of levels) {
@@ -147,8 +156,13 @@ if (isMainThread) {
   const top = Math.max(...levels);
   row(`soak ${options.soak} s`, top, await load(top, seconds("soak")));
   clearInterval(sampler);
+  const cpuEnd = cpuSeconds();
   await new Promise((resolve) => setTimeout(resolve, seconds("idle")));
   console.log(`RSS, MiB: before soak ${before.toFixed(1)}, peak ${peak.toFixed(1)}, after ${options.idle} s idle ${rss().toFixed(1)}`);
+  if (Number.isFinite(cpuStart) && Number.isFinite(cpuEnd) && totals.ok > 0) {
+    const used = Math.max(0, cpuEnd - cpuStart);
+    console.log(`server CPU: ${used.toFixed(2)} s, ${((used * 1e6) / totals.ok).toFixed(1)} µs/req`);
+  }
   console.log(`answers ${totals.ok}; errors: ${JSON.stringify({ ...totals, ok: undefined })}`);
   process.exitCode = totals.status + totals.body + totals.transport + totals.timeout === 0 ? 0 : 1;
   httpClient?.close();

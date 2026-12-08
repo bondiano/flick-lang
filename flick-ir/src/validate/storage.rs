@@ -11,7 +11,13 @@ use crate::{
 };
 
 impl Validator<'_> {
-    pub(super) fn check_storage(&mut self, expr: &Expr, storage: &StorageExpr, lambda_entry: bool) {
+    pub(super) fn check_storage(
+        &mut self,
+        expr: &Expr,
+        storage: &StorageExpr,
+        lambda_entry: bool,
+        param_regions: &[String],
+    ) {
         let op = &storage.op;
         let args = &storage.operands;
         if args.len() != op.arity() {
@@ -29,11 +35,15 @@ impl Validator<'_> {
                 if region.is_empty() || self.storage_regions.contains(region) {
                     self.storage_problem("region binder is empty or reuses a live region identity");
                 }
-                if parameter && !lambda_entry {
+                let allowed_param = lambda_entry || param_regions.contains(region);
+                if parameter && !allowed_param {
                     self.storage_problem("region parameter outside a local-state function entry");
                 }
                 self.storage_regions.push(region.clone());
                 self.storage_lambda_entry = parameter && lambda_entry;
+                if parameter && !lambda_entry {
+                    self.storage_param_regions = param_regions.to_vec();
+                }
                 self.expr(&args[0]);
                 self.storage_regions.pop();
                 let body = self.effective_expr_type(&args[0]);
@@ -50,6 +60,16 @@ impl Validator<'_> {
                 {
                     self.storage_problem("fresh region escapes in the result type");
                 }
+            }
+            StorageOp::Borrow { region } => {
+                if region.is_empty() || self.storage_regions.contains(region) {
+                    self.storage_problem("region binder is empty or reuses a live region identity");
+                }
+                self.expr(&args[0]);
+                self.storage_regions.push(region.clone());
+                self.expr(&args[1]);
+                self.storage_regions.pop();
+                self.storage_borrow(region, args, result);
             }
             _ => {
                 for arg in args {
@@ -77,8 +97,9 @@ impl Validator<'_> {
                             self.storage_result(&ty, result);
                         }
                     }
-                    StorageOp::Borrow { region } => self.storage_borrow(region, args, result),
-                    StorageOp::Region { .. } | StorageOp::RegionParam { .. } => unreachable!(),
+                    StorageOp::Borrow { .. }
+                    | StorageOp::Region { .. }
+                    | StorageOp::RegionParam { .. } => unreachable!(),
                 }
             }
         }
@@ -91,11 +112,17 @@ impl Validator<'_> {
             return;
         };
         let callback = self.effective_expr_type(&args[1]);
+        let callback_ty = callback.as_deref().map(|ty| {
+            self.types
+                .is_lang_named(ty, Lang::Once)
+                .and_then(|args| args.first().map(|inner| &**inner))
+                .unwrap_or(ty)
+        });
         let Some(IrType::Fun {
-            stage: Stage::Sync,
+            stage: Stage::Sync | Stage::Pure,
             param,
             result: out,
-        }) = callback.as_deref()
+        }) = callback_ty
         else {
             self.storage_problem("borrow requires a synchronous loan callback");
             return;
@@ -301,6 +328,15 @@ impl Validator<'_> {
         self.problems
             .push(format!("'{}' storage: {text}", self.module));
     }
+}
+
+pub(super) fn collect_local_regions(ty: &IrType, out: &mut Vec<String>) {
+    if let Some(region) = local_region(ty)
+        && !out.iter().any(|r| r == region)
+    {
+        out.push(region.to_owned());
+    }
+    ty.each_child(&mut |t| collect_local_regions(t, out));
 }
 
 fn mentions_region(ty: &IrType, region: &str) -> bool {

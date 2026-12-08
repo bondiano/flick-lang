@@ -8,7 +8,8 @@ use flick_pretty::docvec;
 
 use super::doc::{After, Before, Js, MULTILINE, Stmt, YIELD_TEXT, YIELDS, block, call, stmt_flags};
 use super::{Gen, names};
-use crate::ir::{Expr, ExprKind, Lit, Pat};
+use crate::ir::{Expr, ExprKind, Lit, Pat, Stmt as IrStmt};
+use flick_ir::{IrType, Lang};
 
 impl<'d> Gen<'_, 'd> {
     /// A `Generate`, or a loop or yield of one emitted for what it does.
@@ -38,13 +39,17 @@ impl<'d> Gen<'_, 'd> {
         let a = self.a;
         let tail = self.tail.take();
         let result = if strict {
-            let out = into.map_or_else(|| self.temp(), str::to_owned);
-            let empty = self.constant(&out, self.leaf("[]"));
-            self.buf.push(empty);
-            let saved = (self.collector.replace(out.clone()), self.limit.take());
-            self.discard(body);
-            (self.collector, self.limit) = saved;
-            self.leaf(&out)
+            if let Some(indexed) = self.try_indexed_generate(body, into) {
+                indexed
+            } else {
+                let out = into.map_or_else(|| self.temp(), str::to_owned);
+                let empty = self.constant(&out, self.leaf("[]"));
+                self.buf.push(empty);
+                let saved = (self.collector.replace(out.clone()), self.limit.take());
+                self.discard(body);
+                (self.collector, self.limit) = saved;
+                self.leaf(&out)
+            }
         } else {
             // the clauses run no Effect: Sync calls at most, with the
             // services of the stage here, which each step of a `seqIn` reads
@@ -68,7 +73,9 @@ impl<'d> Gen<'_, 'd> {
                 mem::replace(&mut self.sync, sync),
                 mem::replace(&mut self.limit, limit.clone()),
             );
+            self.fn_depth += 1;
             let (mut stmts, ()) = self.block(|g| g.discard(body));
+            self.fn_depth -= 1;
             if let Some((n, count)) = &limit {
                 let n = n.atom().unwrap_or_default();
                 let start = self.line(&format!("let {count} = 0;"));
@@ -189,6 +196,96 @@ impl<'d> Gen<'_, 'd> {
             }
         }
     }
+    /// Release: a single-`Each` strict `[for x <- list yield e]` with an
+    /// unconditional yield pre-allocates `new Array($n)` and writes by index,
+    /// avoiding repeated array growth and iterator overhead.
+    fn try_indexed_generate(&mut self, body: &Expr, into: Option<&str>) -> Option<Js<'d>> {
+        if !self.options.release {
+            return None;
+        }
+        let ExprKind::Each {
+            pat: Pat::Bind(var_name),
+            source,
+            body: inner,
+            stop: None,
+            ..
+        } = &body.kind
+        else {
+            return None;
+        };
+        let is_list = matches!(
+            source.ty.as_deref(),
+            Some(IrType::Named { module, name, .. }) if self.options.lang.is(Lang::List, module, name)
+        ) || matches!(source.kind, ExprKind::List(_));
+        if !is_list {
+            return None;
+        }
+        let (prefix, yielded) = single_yield(inner)?;
+        let a = self.a;
+        let src = self.expr(source);
+        let src = self.spill(src);
+        let len = self.temp();
+        let len_expr = Js::code(
+            docvec![a, src.at(a, Before::Other, After::Other), ".length"],
+            super::doc::Head::Other,
+            &[src],
+        );
+        self.buf.push(self.constant(&len, len_expr));
+        let out = into.map_or_else(|| self.temp(), str::to_owned);
+        let alloc = Js::code(
+            docvec![a, "new Array(", a.alloc_str(&len), ")"],
+            super::doc::Head::Ident,
+            &[],
+        );
+        self.buf.push(self.constant(&out, alloc));
+        let idx = self.temp();
+        let var = names::ident(var_name);
+        let (loop_body, ()) = self.block(|g| {
+            let elem = Js::code(
+                docvec![
+                    a,
+                    src.at(a, Before::Other, After::Other),
+                    "[",
+                    a.alloc_str(&idx),
+                    "]"
+                ],
+                super::doc::Head::Other,
+                &[src],
+            );
+            g.buf.push(g.constant(&var, elem));
+            for stmt in prefix {
+                g.stmt(stmt);
+            }
+            let val = g.expr(yielded);
+            let store = docvec![
+                a,
+                a.alloc_str(&out),
+                "[",
+                a.alloc_str(&idx),
+                "] = ",
+                val.at(a, Before::Assign, After::Semicolon),
+                ";"
+            ];
+            g.buf.push(Stmt::new(store, val.flags));
+        });
+        let head = docvec![
+            a,
+            "for (let ",
+            a.alloc_str(&idx),
+            " = 0; ",
+            a.alloc_str(&idx),
+            " < ",
+            a.alloc_str(&len),
+            "; ",
+            a.alloc_str(&idx),
+            "++) "
+        ];
+        let flags = src.flags | stmt_flags(&loop_body) | MULTILINE;
+        self.buf
+            .push(Stmt::new(docvec![a, head, block(a, &loop_body)], flags));
+        Some(self.leaf(&out))
+    }
+
     fn yielded(&mut self, value: &Expr) {
         let arena = self.a;
         let v = self.expr(value);
@@ -207,4 +304,38 @@ impl<'d> Gen<'_, 'd> {
             self.buf.push(stmt);
         }
     }
+}
+
+fn single_yield(e: &Expr) -> Option<(&[IrStmt], &Expr)> {
+    match &e.kind {
+        ExprKind::Yield(v) => Some((&[], v)),
+        ExprKind::Block(stmts, tail) => {
+            if let ExprKind::Yield(v) = &tail.kind
+                && !stmts.iter().any(stmt_has_yield)
+            {
+                return Some((stmts.as_slice(), v));
+            }
+            None
+        }
+        _ => None,
+    }
+}
+
+fn stmt_has_yield(stmt: &IrStmt) -> bool {
+    match stmt {
+        IrStmt::Let { value: e, .. }
+        | IrStmt::Var { value: e, .. }
+        | IrStmt::Assign(_, e)
+        | IrStmt::Expr(e)
+        | IrStmt::Fun { value: e, .. } => expr_has_yield(e),
+    }
+}
+
+fn expr_has_yield(e: &Expr) -> bool {
+    if matches!(e.kind, ExprKind::Yield(_) | ExprKind::Each { .. }) {
+        return true;
+    }
+    let mut found = false;
+    e.each_child(&mut |c| found |= expr_has_yield(c));
+    found
 }

@@ -6,11 +6,14 @@ use std::iter;
 use std::mem;
 use std::rc::Rc;
 
-use super::expr::mono;
+use flick_ir::StorageFieldMode;
+
+use super::expr::{mono, prelude};
 use super::regions::add_live;
 use super::{Check, Checker, error};
 use crate::subst::matches;
 use crate::syntax::{Arm, Con, Name, Pat, Term};
+use crate::type_let::symbol_text;
 use crate::types::{Caps, Row, Stage, Type};
 
 impl Checker<'_> {
@@ -166,9 +169,17 @@ impl Checker<'_> {
     /// (Await): `φ ⊔ R⟨r; ε⟩`, one layer of `Eff` off.
     pub(super) fn await_(&mut self, e: &Term) -> Check<Type> {
         let mut t = self.infer(e)?;
-        while let Type::Forall(s) = self.resolve(&t) {
-            let inst = self.instantiate(&s);
-            t = self.rewrap_qualifiers(&t, inst);
+        loop {
+            match self.resolve(&t) {
+                Type::Forall(s) => {
+                    let inst = self.instantiate(&s);
+                    t = self.rewrap_qualifiers(&t, inst);
+                }
+                Type::App(h, inner) if *h == prelude("Once") => {
+                    t = self.rewrap_qualifiers(&t, (*inner).clone());
+                }
+                _ => break,
+            }
         }
         let held = self.qualifier(&t);
         let (r, x, a) = match self.resolve(&t) {
@@ -388,6 +399,59 @@ impl Checker<'_> {
             self.check(d, &Type::Dict(c.clone(), Rc::from([field])))?;
         }
         Ok(())
+    }
+
+    /// Verifies a compiler-solved `HasField`, `HasMutableField`, or
+    /// `HasAtomicField` witness once its record type is known.
+    pub(super) fn check_row_field(&mut self, mode: StorageFieldMode, dict: &Type) -> Check<()> {
+        let Type::Dict(_, args) = self.zonk(dict) else {
+            return error("RowField", "not a row-field dictionary");
+        };
+        let [label_ty, record_ty, field_ty] = &args[..] else {
+            return error("RowField", "expected label, record, and field arguments");
+        };
+        let label_resolved = self.resolve(label_ty);
+        let Some(label) = symbol_text(&label_resolved, '"') else {
+            return error(
+                "RowField",
+                format!("expected a symbol label, got `{label_resolved}`"),
+            );
+        };
+        let inner = match self.resolve(record_ty) {
+            Type::App(h, inner) if *h == prelude("Owned") => (*inner).clone(),
+            Type::App(h, inner) if matches!(self.resolve(&h), Type::App(g, _) if *g == prelude("Local")) => {
+                (*inner).clone()
+            }
+            other => other,
+        };
+        let slot = self.field(&inner, &Name::from(label.as_str()))?;
+        let resolved_slot = self.resolve(&slot);
+        match (mode, resolved_slot) {
+            (StorageFieldMode::Mutable, Type::App(h, value))
+                if *h == Type::con("$storage", "Mutable") =>
+            {
+                self.unify(&value, field_ty)
+            }
+            (StorageFieldMode::Atomic, Type::App(h, value))
+                if *h == Type::con("$storage", "Atomic") =>
+            {
+                self.unify(&value, field_ty)
+            }
+            (StorageFieldMode::Plain, other)
+                if !matches!(
+                    &other,
+                    Type::App(h, _)
+                        if **h == Type::con("$storage", "Mutable")
+                            || **h == Type::con("$storage", "Atomic")
+                ) =>
+            {
+                self.unify(&other, field_ty)
+            }
+            _ => error(
+                "RowField",
+                format!("field `{label}` does not satisfy `{mode:?}`"),
+            ),
+        }
     }
 }
 

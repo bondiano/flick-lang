@@ -1,6 +1,6 @@
 //! Structural equality, `SameValueZero`/`Ref.same`, and ordering on Wasm arena values.
 
-#![cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+#![cfg(feature = "wasm-region-emit")]
 
 use std::cmp::Ordering;
 
@@ -16,7 +16,7 @@ use super::runtime_ops::{ArenaCtx, small_bits};
     clippy::float_cmp,
     reason = "SameValueZero float comparison semantics match Flick VM specification"
 )]
-pub(crate) fn values_equal(ctx: &ArenaCtx<'_, '_>, left: u64, right: u64) -> Option<bool> {
+pub(crate) fn values_equal(ctx: &ArenaCtx<'_>, left: u64, right: u64) -> Option<bool> {
     let mut stack = vec![(left, right)];
     while let Some((a, b)) = stack.pop() {
         if let (Some(fa), Some(fb)) = (ctx.read_f64(a), ctx.read_f64(b)) {
@@ -141,7 +141,7 @@ pub(crate) fn values_equal(ctx: &ArenaCtx<'_, '_>, left: u64, right: u64) -> Opt
     Some(true)
 }
 
-fn is_list_slice(ctx: &ArenaCtx<'_, '_>, v: u64) -> bool {
+fn is_list_slice(ctx: &ArenaCtx<'_>, v: u64) -> bool {
     is_tagged(v)
         && val_tag(v) == TAG_PTR
         && ctx
@@ -153,7 +153,7 @@ fn is_list_slice(ctx: &ArenaCtx<'_, '_>, v: u64) -> bool {
     clippy::float_cmp,
     reason = "SameValue float comparison semantics match Flick VM specification"
 )]
-pub(crate) fn values_same(ctx: &ArenaCtx<'_, '_>, left: u64, right: u64) -> Option<bool> {
+pub(crate) fn values_same(ctx: &ArenaCtx<'_>, left: u64, right: u64) -> Option<bool> {
     if let (Some(fa), Some(fb)) = (ctx.read_f64(left), ctx.read_f64(right)) {
         return Some(fa == fb);
     }
@@ -176,11 +176,7 @@ pub(crate) fn values_same(ctx: &ArenaCtx<'_, '_>, left: u64, right: u64) -> Opti
     clippy::option_option,
     reason = "outer Option indicates runtime bailout/error; inner Option represents partial float ordering"
 )]
-pub(crate) fn values_order(
-    ctx: &ArenaCtx<'_, '_>,
-    left: u64,
-    right: u64,
-) -> Option<Option<Ordering>> {
+pub(crate) fn values_order(ctx: &ArenaCtx<'_>, left: u64, right: u64) -> Option<Option<Ordering>> {
     if let (Some(fa), Some(fb)) = (ctx.read_f64(left), ctx.read_f64(right)) {
         return Some(fa.partial_cmp(&fb));
     }

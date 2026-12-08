@@ -1,7 +1,7 @@
 //! Function framing, CFG `br_table` lowering, calls, closures, tail-call loops,
 //! `Instr::Loop`/`LoopExit` watermark compaction, and globals for Tier-2 regions.
 
-#![cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+#![cfg(feature = "wasm-region-emit")]
 
 use std::collections::{BTreeMap, BTreeSet};
 

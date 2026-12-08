@@ -198,13 +198,29 @@ impl Checker<'_> {
     fn law_scope(&mut self, decl: &Node, (module, name, params): ClassOf) -> Law {
         let mut args = Vec::new();
         let mut names = Vec::new();
-        for (param, kind) in params {
+        let param_ownership: Vec<super::ty::Ownership> =
+            match self.env.type_def(module, name).map(|d| &d.form) {
+                Some(super::env::Form::Class {
+                    param_ownership, ..
+                }) => param_ownership.clone(),
+                _ => Vec::new(),
+            };
+        for (i, (param, kind)) in params.iter().enumerate() {
             let ty = self.store.skolem(param);
             if let Type::Skolem(s) = ty {
                 self.cx.law.push(s);
+                self.cx.regions.rigid_kinds.push((s, kind.clone()));
                 names.push(self.store.skolem_name(s).to_owned());
             }
             args.push(ty.clone());
+            let ownership = param_ownership.get(i).copied().unwrap_or_default();
+            let b = super::ty::Binder::with_ownership(param.clone(), kind.clone(), ownership);
+            self.classes
+                .givens
+                .extend(super::classes::ownership::binder_implicit_constraints(
+                    from_ref(&b),
+                    from_ref(&ty),
+                ));
             self.cx.tyvars.push(TyVar {
                 name: param.clone(),
                 ty,
@@ -222,6 +238,7 @@ impl Checker<'_> {
     }
 
     /// A proof, or a law of `class`.
+    #[allow(clippy::too_many_lines)]
     fn check_statement(&mut self, decl: &Node, class: Option<ClassOf>) {
         let outer = mem::take(&mut self.cx);
         let saved = (
@@ -237,6 +254,13 @@ impl Checker<'_> {
             .filter(|n| !bound.contains(n))
         {
             let ty = self.store.skolem(&name);
+            let b = super::ty::Binder::new(name.clone(), Kind::Type);
+            self.classes
+                .givens
+                .extend(super::classes::ownership::binder_implicit_constraints(
+                    from_ref(&b),
+                    from_ref(&ty),
+                ));
             self.cx.tyvars.push(TyVar {
                 name,
                 ty,

@@ -48,6 +48,25 @@ signature and golden certificates.
   polymorphic values. `counter_fresh` shows that two increments return the
   initial value plus two and preserve every older cell. See [the boundary conditions](../docs/formal/regions.md#local-state).
 
+- **Source ownership, loans, and handoff** (`Formal/Ownership.lean`,
+  [`ownership.md`](../docs/formal/ownership.md)). Models source-level
+  `Dup`/`Discard` permissions, `Once` cardinality, bounded synchronous loans,
+  and atomic resource-authority handoff separately from Phase M RC tokens.
+  `Step.preserves_wellFormed` and `Steps.preserves_wellFormed` preserve
+  exclusive-loan mutual exclusion and caller-only loans; `no_double_move_non_dup`
+  and `once_callable_blocks_reusable` enforce non-duplication and one-shot
+  capture cardinality; `obligation_accounting_scope_exit` and
+  `unconsumed_linear_fails_exit` enforce scope-exit obligation discharge for
+  linear values; `loan_blocks_move_and_discharge`,
+  `exclusive_loan_blocks_nested_borrow`,
+  `shared_loan_allows_nested_shared_blocks_exclusive`, and
+  `loan_confined_excludes_handle` enforce bounded loan confinement;
+  `channel_handoff_atomic_no_competing_cleanup` and
+  `errdefer_blocks_competing_defer` establish atomic transfer and absence of
+  competing cleanup authorities. Pinned in `Formal/Axioms.lean` under `propext`
+  only (zero `sorry`); compiler, FFI, and runtime correspondences remain
+  outside these proofs.
+
 - **Record field visitors** (`Formal/RecordFields.lean`). Looking up a field
   after mapping its type gives the mapped lookup. Given one dictionary for
   each selected field's type, `visit_exact` pairs it with the projected value

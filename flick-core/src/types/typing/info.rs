@@ -53,6 +53,8 @@ pub fn passes_dictionary(constraint: &Type) -> bool {
         && !class(Lang::Provided)
         && !class(Lang::Detached)
         && !class(Lang::NoControl)
+        && !class(Lang::Dup)
+        && !class(Lang::Discard)
         && !class(Lang::TypeEq)
         && Equation::from_given(constraint).is_none()
         && as_field_given(constraint).is_none()

@@ -508,7 +508,7 @@ fn valid_field_name(name: &str) -> bool {
 }
 
 /// Decodes a character or symbol constant stored as `{:?}` in `$index`.
-pub(super) fn text(t: &Type, quote: char) -> Option<String> {
+pub(crate) fn text(t: &Type, quote: char) -> Option<String> {
     let Type::Con(p) = t else { return None };
     if *p.module != *INDEX {
         return None;

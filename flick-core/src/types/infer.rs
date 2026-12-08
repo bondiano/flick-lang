@@ -69,7 +69,6 @@ impl<'c> Checker<'c> {
             )
     }
 
-    #[allow(clippy::too_many_lines)]
     pub(super) fn check_value(&mut self, node: &Node, expected: &Type) -> Type {
         if node.kind == K::UseStmt {
             return on_use_application(node, |app| self.check_value(app, expected));
@@ -81,93 +80,171 @@ impl<'c> Checker<'c> {
         if self.expects_func_ref(node, &target) {
             return self.check_func_ref(node, &target, expected);
         }
-        let children: Vec<&Node> = node.nodes().collect();
-        let mut actual_type = None;
-        match (node.kind, &target) {
-            (K::ParenExpr, _) => actual_type = Some(self.check_value(children[0], expected)),
-            (K::Block, _) => {
-                actual_type = Some(self.block(node, Some(expected)));
+        if let Some(result) = self.check_once_expected(node, &target, expected) {
+            return result;
+        }
+        let actual_type = match node.kind {
+            K::ParenExpr => {
+                let borrow_cb = self.cx.regions.pending_borrow.is_some();
+                let child = node
+                    .nodes()
+                    .next()
+                    .expect("parenthesized expression has inner node");
+                let inner = self.check_value(child, expected);
+                if borrow_cb {
+                    self.note_head(node, &inner);
+                    return self.storage_value(node, inner);
+                }
+                Some(inner)
             }
-            (K::ClauseFunExpr, _) => {
-                let actual = self.clause_function(node, Some(expected));
-                actual_type = Some(self.retain_storage(expected, [&actual]));
-            }
-            (K::FunExpr, _) => {
+            K::Block => Some(self.block(node, Some(expected))),
+            K::FunExpr => {
                 let actual = self.lambda(node, Some(expected));
-                actual_type = Some(self.retain_storage(expected, [&actual]));
+                Some(self.retain_storage(expected, [&actual]))
             }
-            (K::AppExpr, _) if super::holes::has_hole(node) => {
-                self.apply_hole(node, Some(expected));
-            }
-            (K::SectionExpr, _) => {
-                self.section(node, Some(expected));
-            }
-            (K::OperatorSection, _) => {
-                self.operator_section(node, Some(expected));
-            }
-            (K::BinExpr, _) if super::pipes::composes(node) => {
-                self.compose(node, Some(expected));
-            }
-            (K::AccessorExpr, _) => {
-                self.accessor(node, Some(expected));
-            }
-            (K::BinExpr, _) if node.has_token(K::OrElse) => {
-                self.orelse(node, &children, Some(expected));
-            }
-            (K::LoopExpr | K::WhileExpr, _) => {
-                self.control_loop(node, Some(expected));
-            }
-            (K::IfExpr, _) => self.if_expr(node, expected),
-            (K::MatchExpr, _) => {
-                self.match_expr(node, Some(expected));
-            }
-            (K::TryExpr, _) => {
-                self.try_expr(node, Some(expected));
-            }
-            (K::ResultExpr, _) => {
-                actual_type = Some(self.result_expr(node, Some(expected)));
-            }
-            (K::CatchExpr, _) => {
-                self.catch_expr(node, Some(expected));
-            }
-            (K::ProvideExpr, _) => {
-                self.provide(node, Some(expected));
-            }
-            (K::MutExpr, _) => actual_type = Some(self.mut_block(node, Some(expected))),
-            (K::ScopeExpr, _) => {
-                self.scope_expr(node, Some(expected));
-            }
-            (K::TupleExpr, Type::Tuple(items)) if items.len() == children.len() => {
-                self.check_tuple(node, &children, items, expected);
-            }
-            (K::ListExpr | K::ForExpr, _) => {
-                actual_type = self.check_collection(node, children, expected, captures);
-            }
-            (K::RecordExpr, _) if self.check_storage_literal(node, &target) => {}
-            (K::RecordExpr, Type::Record(row)) => {
-                actual_type = Some(self.check_record(node, row, expected));
-            }
-            (K::DoExpr, _) => {
-                self.do_expr(node, Some(expected));
-            }
-            (K::TaskExpr, _) => {
-                actual_type = Some(self.check_task(node, &target, expected));
-            }
-            (K::LazyExpr, _) => {
-                actual_type = Some(self.check_lazy(node, &target, expected));
-            }
-            _ => {
+            K::BinExpr if !super::pipes::composes(node) && !node.has_token(K::OrElse) => {
                 let actual = self.infer(node);
                 self.expect_storage_value(&actual, expected, self.span(node));
-                actual_type = Some(actual);
+                Some(actual)
             }
-        }
+            K::Literal | K::NameExpr | K::UnitExpr => {
+                let actual = self.infer(node);
+                self.expect_storage_value(&actual, expected, self.span(node));
+                Some(actual)
+            }
+            _ => self.check_compound_value(node, &target, captures, expected),
+        };
         self.note_head(node, expected);
         self.storage_value(node, actual_type.unwrap_or_else(|| expected.clone()))
     }
 
     // check_value recurses once per nesting level, so its rarer shapes live
     // apart: their locals would otherwise widen every level's stack frame
+
+    #[cfg_attr(target_arch = "wasm32", inline)]
+    #[cfg_attr(not(target_arch = "wasm32"), inline(never))]
+    fn check_once_expected(&mut self, node: &Node, target: &Type, expected: &Type) -> Option<Type> {
+        if matches!(
+            node.kind,
+            K::Block | K::IfExpr | K::MatchExpr | K::ParenExpr
+        ) {
+            return None;
+        }
+        let eligible = matches!(
+            node.kind,
+            K::FunExpr
+                | K::ClauseFunExpr
+                | K::SectionExpr
+                | K::OperatorSection
+                | K::AccessorExpr
+                | K::TaskExpr
+                | K::LazyExpr
+        ) || (node.kind == K::AppExpr && super::holes::has_hole(node))
+            || (node.kind == K::NameExpr
+                && self.cx.regions.pending_borrow.is_some()
+                && self.direct_local_target(node).is_none());
+        if !eligible {
+            return None;
+        }
+        let fn_ty = self.once_parts(target)?;
+        let borrow_cb = self.cx.regions.pending_borrow.is_some();
+        let prev = mem::replace(&mut self.cx.ownership.expecting_once, true);
+        let inner = self.check_value(node, &fn_ty);
+        self.cx.ownership.expecting_once = prev;
+        Some(if borrow_cb { inner } else { expected.clone() })
+    }
+
+    #[cfg_attr(target_arch = "wasm32", inline)]
+    #[cfg_attr(not(target_arch = "wasm32"), inline(never))]
+    fn check_compound_value(
+        &mut self,
+        node: &Node,
+        target: &Type,
+        captures: Option<Type>,
+        expected: &Type,
+    ) -> Option<Type> {
+        let children: Vec<&Node> = node.nodes().collect();
+        match (node.kind, target) {
+            (K::ClauseFunExpr, _) => {
+                let actual = self.clause_function(node, Some(expected));
+                Some(self.retain_storage(expected, [&actual]))
+            }
+            (K::AppExpr, _) if super::holes::has_hole(node) => {
+                self.apply_hole(node, Some(expected));
+                None
+            }
+            (K::SectionExpr, _) => {
+                self.section(node, Some(expected));
+                None
+            }
+            (K::OperatorSection, _) => {
+                self.operator_section(node, Some(expected));
+                None
+            }
+            (K::BinExpr, _) if super::pipes::composes(node) => {
+                self.compose(node, Some(expected));
+                None
+            }
+            (K::AccessorExpr, _) => {
+                self.accessor(node, Some(expected));
+                None
+            }
+            (K::BinExpr, _) if node.has_token(K::OrElse) => {
+                self.orelse(node, &children, Some(expected));
+                None
+            }
+            (K::LoopExpr | K::WhileExpr, _) => {
+                self.control_loop(node, Some(expected));
+                None
+            }
+            (K::IfExpr, _) => {
+                self.if_expr(node, expected);
+                None
+            }
+            (K::MatchExpr, _) => {
+                self.match_expr(node, Some(expected));
+                None
+            }
+            (K::TryExpr, _) => {
+                self.try_expr(node, Some(expected));
+                None
+            }
+            (K::ResultExpr, _) => Some(self.result_expr(node, Some(expected))),
+            (K::CatchExpr, _) => {
+                self.catch_expr(node, Some(expected));
+                None
+            }
+            (K::ProvideExpr, _) => {
+                self.provide(node, Some(expected));
+                None
+            }
+            (K::MutExpr, _) => Some(self.mut_block(node, Some(expected))),
+            (K::ScopeExpr, _) => {
+                self.scope_expr(node, Some(expected));
+                None
+            }
+            (K::TupleExpr, Type::Tuple(items)) if items.len() == children.len() => {
+                self.check_tuple(node, &children, items, expected);
+                None
+            }
+            (K::ListExpr | K::ForExpr, _) => {
+                self.check_collection(node, children, expected, captures)
+            }
+            (K::RecordExpr, _) if self.check_storage_literal(node, target) => None,
+            (K::RecordExpr, Type::Record(row)) => Some(self.check_record(node, row, expected)),
+            (K::DoExpr, _) => {
+                self.do_expr(node, Some(expected));
+                None
+            }
+            (K::TaskExpr, _) => Some(self.check_task(node, target, expected)),
+            (K::LazyExpr, _) => Some(self.check_lazy(node, target, expected)),
+            _ => {
+                let actual = self.infer(node);
+                self.expect_storage_value(&actual, expected, self.span(node));
+                Some(actual)
+            }
+        }
+    }
 
     /// [`Self::check_value`] against a `forall`: the body against its skolems.
     fn check_forall(
@@ -179,7 +256,14 @@ impl<'c> Checker<'c> {
     ) -> Type {
         self.store.level += 1;
         let mark = self.classes.givens.len();
-        let (body, _, givens) = self.skolemize(target);
+        let (body, skolems, givens) = self.skolemize(target);
+        let is_borrow = self.cx.regions.pending_borrow.is_some();
+        if let Some((call_range, region_name)) = self.cx.regions.pending_borrow.take() {
+            if let Some((_, Type::Skolem(id))) = skolems.first() {
+                self.typing.borrow_regions.insert(*id, region_name.clone());
+            }
+            self.typing.storage_borrows.insert(call_range, region_name);
+        }
         let hidden = self.hidden_qualifier(expected);
         let body = match hidden {
             Some(hidden) => Self::qualify_hidden(body, hidden),
@@ -214,7 +298,7 @@ impl<'c> Checker<'c> {
         if !runtime {
             self.polymorphic_cell(None, target, span);
         }
-        expected.clone()
+        if is_borrow { body } else { expected.clone() }
     }
 
     /// A tuple literal against a tuple type of its length.
@@ -557,6 +641,7 @@ impl<'c> Checker<'c> {
         let fact = children.first().and_then(|c| self.proof_condition(c));
         let fact = fact.as_ref();
         let Some(&otherwise) = children.get(2) else {
+            let before = self.ownership_snapshot();
             let (unit, span) = (Type::lang(Lang::Unit), self.span(node));
             let keyword = node.child_tokens().find(|t| t.kind == K::IfKw);
             let keyword = keyword.map_or(span, |t| self.token_span(t));
@@ -577,28 +662,38 @@ impl<'c> Checker<'c> {
                     self.with_fact(fact, true, |this| this.infer(then));
                 }
             }
+            let then_snap = self.ownership_snapshot();
+            self.ownership_join_branches(&before, &[then_snap, before.clone()], span);
             return;
         };
         self.redundant_else(node, &children, otherwise);
+        let before = self.ownership_snapshot();
+        let mut branch_snaps = Vec::new();
         // an inferred `if` takes the type of its `then` branch
         let open = matches!(self.store.resolve(expected), Type::Meta(_));
         if let Some(then) = children.get(1)
             && !self.record_in_braces(node, then)
         {
             self.with_fact(fact, true, |this| this.check(then, expected));
+            branch_snaps.push(self.ownership_snapshot());
         }
         for branch in children.iter().skip(2) {
             if self.record_in_braces(node, branch) {
                 continue;
             }
+            self.ownership_restore(&before);
             let since = self.diagnostics.len();
             self.with_fact(fact, false, |this| this.check(branch, expected));
+            branch_snaps.push(self.ownership_snapshot());
             if open {
                 let then = self.span(children[1]);
                 self.explain_since(since, expected, then, &|t| {
                     format!("the `then` branch has type `{t}`")
                 });
             }
+        }
+        if !branch_snaps.is_empty() {
+            self.ownership_join_branches(&before, &branch_snaps, self.span(node));
         }
     }
 
@@ -671,6 +766,7 @@ impl<'c> Checker<'c> {
     }
 
     /// The stages of a function before its body is checked.
+    #[allow(clippy::too_many_lines)]
     fn open_function(
         &mut self,
         params: &[Option<&Node>],
@@ -691,6 +787,18 @@ impl<'c> Checker<'c> {
             ));
         self.begin_reader();
         let mut rest = expected.cloned();
+        let mut expected_once = mem::take(&mut self.cx.ownership.expecting_once);
+        if let Some(ref exp) = rest
+            && let Some(inner) = self.once_parts(exp)
+        {
+            expected_once = true;
+            rest = Some(inner);
+        }
+        let has_expected_reusable = !expected_once
+            && rest
+                .as_ref()
+                .is_some_and(|t| !matches!(self.whnf(t), Type::Meta(_) | Type::Error));
+        self.ownership_enter_closure(mark, expected_once, has_expected_reusable);
         let mut stages = Vec::new();
         // per stage: the locals below it, which it may close over, and its
         // expected type unless that is unknown
@@ -827,9 +935,40 @@ impl<'c> Checker<'c> {
             stage.1 = Self::stage_effects(&inner);
         }
         if let Some(region) = stages.last().and_then(|(_, e)| e.as_ref()?.local_region()) {
+            let resolved = self.store.resolve(region);
+            let is_borrow =
+                matches!(resolved, Type::Skolem(id) if self.typing.borrow_regions.contains_key(&id));
+            let is_enclosing = self
+                .cx
+                .stage
+                .storage
+                .bound
+                .iter()
+                .any(|b| self.store.resolve(b) == resolved);
+            if !is_borrow && !is_enclosing {
+                self.typing
+                    .storage_helpers
+                    .insert(node.range(), self.storage_region_name(&resolved));
+            }
+        } else if let Some(region) = stages.iter().find_map(|(param, _)| {
+            let shape = self.storage_shape(param)?;
+            let region = shape.region()?;
+            let resolved = self.store.resolve(region);
+            let is_borrow =
+                matches!(resolved, Type::Skolem(id) if self.typing.borrow_regions.contains_key(&id));
+            (!is_borrow
+                && !self
+                    .cx
+                    .stage
+                    .storage
+                    .bound
+                    .iter()
+                    .any(|b| self.store.resolve(b) == resolved))
+            .then_some(resolved)
+        }) {
             self.typing
                 .storage_helpers
-                .insert(node.range(), self.storage_region_name(region));
+                .insert(node.range(), self.storage_region_name(&region));
         }
         self.cx.regions.defer_owners.pop();
         self.leave_apart();
@@ -846,12 +985,18 @@ impl<'c> Checker<'c> {
                 (held, expected)
             })
             .collect();
+        let span = self.span(node);
+        let wrap_once = self.ownership_leave_closure(span);
         self.cx.locals.truncate(mark);
         self.classes.givens.truncate(givens);
         self.cx.runtime = saved;
-        let span = self.span(node);
         self.end_reader(&result, span);
         let result = self.curry(stages, closures, unknown.as_ref(), result, span);
+        let result = if wrap_once {
+            self.wrap_once(result)
+        } else {
+            result
+        };
         self.store.level = level;
         result
     }

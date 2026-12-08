@@ -30,10 +30,18 @@ pub(super) fn type_(p: &mut Parser) -> Option<Done> {
     } else if p.at(K::ForallKw) {
         let m = p.start();
         p.bump();
-        if !p.at(K::Ident) {
+        let mut any = false;
+        while matches!(p.current(), K::Ident | K::LParen) {
+            any = true;
+            if p.at(K::Ident) {
+                p.bump();
+            } else {
+                decl::forall_param(p);
+            }
+        }
+        if !any {
             p.error_expected("a type variable");
         }
-        while p.eat(K::Ident) {}
         if p.expect(K::Dot) {
             type_(p);
         }

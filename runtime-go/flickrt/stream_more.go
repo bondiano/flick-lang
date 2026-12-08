@@ -181,6 +181,8 @@ func byteSizeOption(o Value, fallback int64) int64 {
 	return fallback
 }
 
+var streamReadFileOnClose func()
+
 // StreamReadFile is the bytes of the file in chunks, closed when the
 // stream ends.
 func StreamReadFile(options, path Value) Value {
@@ -196,7 +198,13 @@ func StreamReadFile(options, path Value) Value {
 		if err != nil {
 			Fail(systemError(err, "readFile", "open", p))
 		}
-		fb.owner.add(fb, func(*Fiber, *Cause) Value { f.Close(); return Unit })
+		fb.owner.add(fb, func(*Fiber, *Cause) Value {
+			f.Close()
+			if streamReadFileOnClose != nil {
+				streamReadFileOnClose()
+			}
+			return Unit
+		})
 		pos := offset
 		return func(fb *Fiber) ([]Value, bool) {
 			want := size

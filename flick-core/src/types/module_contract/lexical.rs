@@ -223,10 +223,7 @@ pub(in crate::types) fn transport_kind(
     mappings: &[(LexicalScope, LexicalScope)],
 ) -> Kind {
     let carrier = Type::Forall {
-        vars: vec![Binder {
-            name: "$kind".into(),
-            kind: kind.clone(),
-        }],
+        vars: vec![Binder::new("$kind".into(), kind.clone())],
         constraints: Vec::new(),
         body: Box::new(Type::Error),
     };

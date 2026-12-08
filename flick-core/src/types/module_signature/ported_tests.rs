@@ -8,14 +8,14 @@ fn ported_review_dependent_variance_uses_expected_parameter_equalities() {
             name: "Key".into(),
             params: vec![],
             manifest,
-        }],
+         ownership: Ownership::Unrestricted, }],
     };
     let output = |ty| ModuleSignature::Structure {
         requirements: vec![R::Type {
             name: "Value".into(),
             params: vec![],
             manifest: Some(ty),
-        }],
+         ownership: Ownership::Unrestricted, }],
     };
     let provided = factory(input(None), output(Type::con("$module:K", "Key")));
     let expected = factory(
@@ -90,7 +90,7 @@ fn outer_kind_witnesses_reach_nested_type_parameters_and_schemes() {
             module: "Outer".into(),
             name: "Mode".into(),
         },
-    };
+     ownership: Ownership::Unrestricted, };
     let boxed = Type::app(Type::Var("Box".into()), Type::Var("mode".into()));
     let child = ModuleSignature::Structure {
         requirements: vec![
@@ -98,7 +98,7 @@ fn outer_kind_witnesses_reach_nested_type_parameters_and_schemes() {
                 name: "Box".into(),
                 params: vec![parameter.clone()],
                 manifest: None,
-            },
+             ownership: Ownership::Unrestricted, },
             R::Value {
                 name: "identity".into(),
                 ty: Type::Forall {

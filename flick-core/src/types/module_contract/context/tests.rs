@@ -1,4 +1,5 @@
 use super::*;
+use crate::types::Ownership;
 
 fn append(scopes: &mut Scopes, base: &Context, name: &str) -> Context {
     scopes.append(base, Type::con("Provider", "S"), name.into())
@@ -151,6 +152,7 @@ fn transport_is_simultaneous_and_preserves_literal_record_keys() {
                 module: "A".into(),
                 name: "Mode".into(),
             },
+            ownership: Ownership::Unrestricted,
         }],
         constraints: vec![Type::con("B", "Class")],
         body: Box::new(Type::Tuple(vec![
@@ -216,6 +218,7 @@ fn kind_and_semantic_label_dependencies_are_not_dropped_as_literals() {
                     module: "A".into(),
                     name: "Mode".into(),
                 },
+                ownership: Ownership::Unrestricted,
             }],
             constraints: Vec::new(),
             body: Box::new(Type::Var("a".into())),

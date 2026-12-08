@@ -1,5 +1,6 @@
 //! Expressions, blocks and match arms.
 
+use std::collections::HashMap;
 use std::mem;
 
 use super::Lower;
@@ -9,13 +10,15 @@ use crate::ir::{Arm, BinOp, Expr, ExprKind, Handler, Lit, Param, Pat, Stage, Stm
 use crate::numeric::Arith;
 use crate::source::Span;
 use crate::syntax::cst::Node;
+use crate::syntax::fields::FieldMode;
 use crate::syntax::kind::SyntaxKind as K;
 use crate::syntax::sugar::on_use_application;
 use crate::types::handle::{arm_pattern, failed_pattern, operation_path};
 use crate::types::lang::{self, Lang};
 use crate::types::{
-    Constructor, Dict, Identity, Owner, Range, Ref, StageKey, app_hole, applied_order, children,
-    composed_key, composition, is_pattern, let_parts, param_key, result_key, right_application,
+    Constructor, Dict, Identity, Owner, Range, Ref, StageKey, StorageSpreadInfo, app_hole,
+    applied_order, children, composed_key, composition, is_pattern, let_parts, param_key,
+    result_key, right_application,
 };
 
 impl Lower<'_> {
@@ -373,14 +376,37 @@ impl Lower<'_> {
         use_node_ty: bool,
     ) -> Expr {
         let start = head.range().0;
-        let mut func = self.expr(head);
         // each line under the call is an argument too
         let args = children::arguments(written);
         let end = args.last().map_or(head.range().1, |last| last.range().1);
         // the arguments that are the elements of the list the function takes last
         let gathered = self.typing.gathered.get(&(start, end)).copied();
         let alone = gathered.map_or(args.len(), |at| at.min(args.len()));
-        for (i, arg) in args[..alone].iter().enumerate() {
+        let (mut func, skip) = if alone >= 2
+            && let Some(region) = self
+                .typing
+                .storage_borrows
+                .get(&(start, args[1].range().1))
+                .cloned()
+        {
+            let key = (start, args[1].range().1);
+            let span = Span::new(self.file, key.0, key.1);
+            let owner = self.argument(args[0]);
+            let callback = self.argument(args[1]);
+            let borrow = Expr::with_ty(
+                ExprKind::Storage(Box::new(flick_ir::StorageExpr {
+                    op: flick_ir::StorageOp::Borrow { region },
+                    operands: vec![owner, callback],
+                })),
+                span,
+                self.ir_type(key),
+            );
+            (self.within(key, borrow), 2)
+        } else {
+            (self.expr(head), 0)
+        };
+        for (i, arg) in args[skip..alone].iter().enumerate() {
+            let i = i + skip;
             let key = (start, arg.range().1);
             let span = Span::new(self.file, key.0, key.1);
             func = self.ui_callable(func, key);

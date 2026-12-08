@@ -46,6 +46,9 @@ impl Checker<'_> {
         if matches!(target, Type::Fun { .. }) {
             return target;
         }
+        if let Some(inner) = self.once_parts(&target) {
+            return self.whnf(&inner);
+        }
         let head = |t: &Type| match t.spine().0 {
             Type::Con { module, name } => Some((module.clone(), name.clone())),
             _ => None,

@@ -1,12 +1,20 @@
 //! Native runtime stages yield calls to the kernel; a tail call replaces its frame.
 use super::Gen;
+use super::captures::stage_captures;
 use super::doc::{
     self, After, Before, Head, Js, MULTILINE, Stmt, YIELD_TEXT, YIELDS, array, block_js, call,
 };
 use crate::codegen::tail::Calls;
-use crate::ir::{Arm, Expr, Foreign, ForeignMode, Handler, Stage};
+use crate::ir::{Arm, Expr, Foreign, ForeignMode, Handler, Param, Stage};
 use flick_ir::{Lift, OpClass};
 use flick_pretty::docvec;
+
+/// Context for lifting a nested generator stage to a module-level `function*` (#1074).
+pub(super) struct StageLift<'a> {
+    pub(super) params: &'a [Param],
+    pub(super) body: &'a Expr,
+    pub(super) looping: bool,
+}
 
 pub(super) fn calls(kernel: bool) -> Calls {
     if kernel { Calls::Direct } else { Calls::Pure }
@@ -27,20 +35,28 @@ impl<'d> Gen<'_, 'd> {
         v
     }
     pub(super) fn stage_function(
-        &self,
+        &mut self,
         heads: &[String],
         stmts: &[Stmt<'d>],
         uncurried: bool,
+        lift: Option<StageLift<'_>>,
     ) -> Js<'d> {
-        let (outer, own) = if uncurried {
-            (&[][..], heads.join(", "))
+        let (outer, own_slice) = if uncurried {
+            (&[][..], heads)
         } else {
             let at = heads.len().saturating_sub(1);
-            (&heads[..at], heads[at..].join(", "))
+            (&heads[..at], &heads[at..])
         };
+        let own = own_slice.join(", ");
         let a = self.a;
         let mut text = if doc::stmt_flags(stmts) & YIELDS != 0 {
-            self.generator_function(&own, stmts)
+            if let Some(lifted) =
+                self.try_lift_generator(heads, outer, own_slice, &own, stmts, lift)
+            {
+                lifted
+            } else {
+                self.generator_function(&own, stmts)
+            }
         } else {
             let body = match stmts {
                 [only] if !only.multiline() && only.ret.is_some() => {
@@ -69,6 +85,43 @@ impl<'d> Gen<'_, 'd> {
             text = self.lambda_of(head, text);
         }
         text
+    }
+
+    fn try_lift_generator(
+        &mut self,
+        heads: &[String],
+        outer: &[String],
+        own_slice: &[String],
+        own: &str,
+        stmts: &[Stmt<'d>],
+        lift: Option<StageLift<'_>>,
+    ) -> Option<Js<'d>> {
+        if !self.kernel || (self.fn_depth == 0 && outer.is_empty()) {
+            return None;
+        }
+        let lift = lift?;
+        let captures = stage_captures(
+            lift.params,
+            heads,
+            outer.len(),
+            lift.looping,
+            lift.body,
+            &self.givens,
+        )?;
+        let id = self.stage_defs.len();
+        let name = format!("$g_{id}");
+        let mut all_params = Vec::with_capacity(captures.len() + own_slice.len());
+        all_params.extend(captures.iter().cloned());
+        all_params.extend(own_slice.iter().cloned());
+        let def = self.named_generator_function(&name, &all_params.join(", "), stmts);
+        self.stage_defs.push(def);
+        if captures.is_empty() {
+            Some(self.leaf(&name))
+        } else {
+            let args: Vec<Js<'d>> = all_params.iter().map(|p| self.leaf(p)).collect();
+            let called = call(self.a, self.leaf(&name), &args);
+            Some(self.lambda_of(own, called))
+        }
     }
     pub(super) fn kernel_run(&mut self, owner: Option<String>, js: Js<'d>) -> Js<'d> {
         let a = self.a;
@@ -108,9 +161,17 @@ impl<'d> Gen<'_, 'd> {
     }
     pub(super) fn try_at_once(&mut self, body: &Expr, arms: &[Arm]) -> Js<'d> {
         let tail = self.tail.take();
+        let had_owner = self.owner.is_some();
+        self.fn_depth += 1;
         let (stmts, ()) = self.block(|g| g.tail_expr(body));
+        self.fn_depth -= 1;
         self.tail = tail;
-        let thunk = self.stage_function(&[], &stmts, true);
+        let lift = (!had_owner).then_some(StageLift {
+            params: &[],
+            body,
+            looping: false,
+        });
+        let thunk = self.stage_function(&[], &stmts, true, lift);
         let error = self.temp();
         let handler = self.handlers(&error, arms);
         let tr = self.rt("trySync");

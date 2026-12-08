@@ -18,6 +18,9 @@
 pub mod attach;
 #[forbid(unsafe_code)]
 pub mod debug;
+#[forbid(unsafe_code)]
+#[cfg(not(target_arch = "wasm32"))]
+pub mod embed;
 pub mod ffi;
 #[forbid(unsafe_code)]
 pub mod image;

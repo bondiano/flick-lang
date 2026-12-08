@@ -76,6 +76,23 @@ impl Checker<'_> {
         {
             return self.check_func_ref(e, f, full);
         }
+        if let Type::App(h, inner) = expected
+            && **h == prelude("Once")
+        {
+            return self.check_once(e, inner, full);
+        }
+        let t = self.infer(e)?;
+        self.fit(e, &t, full)
+    }
+
+    /// (Once-In): a lambda, recursive function, or task checks directly
+    /// against `inner`; any other term infers and widens reusable callables
+    /// or tasks to `Once inner` via subsumption.
+    fn check_once(&mut self, e: &Term, inner: &Type, full: &Type) -> Check<()> {
+        if matches!(e, Term::Lam(..) | Term::Fix(..) | Term::Task(_)) {
+            let target = self.rewrap_qualifiers(full, inner.clone());
+            return self.check(e, &target);
+        }
         let t = self.infer(e)?;
         self.fit(e, &t, full)
     }

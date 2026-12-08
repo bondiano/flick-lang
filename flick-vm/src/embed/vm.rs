@@ -1,0 +1,242 @@
+//! [`EmbeddedVm`]: lifecycle, image loading, host registration, and export lookup.
+
+use std::fs;
+use std::path::Path;
+
+use flick_core::iface::Namespace;
+use flick_core::ir::memory::Name;
+use flick_core::types::{Type, show_type};
+
+use super::error::{
+    CallHandle, EmbedError, ExportedFunction, HostCallContext, HostCallOutcome, HostTaskId,
+};
+use super::host::HostRegistry;
+use super::signature::{collect_image_host_bindings, decompose_function_type};
+use super::value::EmbedValue;
+use crate::image::{LoadReport, VmImage};
+use crate::sandbox::{CapabilitySet, ResourceLimits, SandboxConfig, verify_image_bytes};
+use crate::session::VmSession;
+use crate::tier0::{HostMode, SuspendedSessionEval, list_pending_embed_host_tasks};
+
+pub(super) struct ActiveEmbedCall {
+    #[expect(dead_code, reason = "retained for call handle identity tracking")]
+    pub(super) handle: CallHandle,
+    pub(super) suspended: Option<Box<SuspendedSessionEval>>,
+    #[expect(dead_code, reason = "retained for post-call type inspection")]
+    pub(super) return_type: Type,
+}
+
+/// Safe Rust embedding handle wrapping a sandboxed [`VmSession`], registered
+/// host callbacks, and a host-owned non-blocking fiber scheduler.
+pub struct EmbeddedVm {
+    pub(super) session: VmSession,
+    pub(super) host_registry: HostRegistry,
+    pub(super) active_call: Option<ActiveEmbedCall>,
+    pub(super) next_call_id: u64,
+    pub(super) last_stdout: String,
+    pub(super) last_stderr: String,
+}
+
+impl EmbeddedVm {
+    /// Creates a new embedded VM governed by `sandbox`.
+    #[must_use]
+    pub fn new(sandbox: SandboxConfig) -> Self {
+        Self::with_host_mode(HostMode::LiveOs, sandbox)
+    }
+
+    /// Creates a new embedded VM with an explicit [`HostMode`] and [`SandboxConfig`].
+    #[must_use]
+    pub fn with_host_mode(host_mode: HostMode, sandbox: SandboxConfig) -> Self {
+        Self {
+            session: VmSession::with_sandbox(host_mode, sandbox),
+            host_registry: HostRegistry::new(),
+            active_call: None,
+            next_call_id: 1,
+            last_stdout: String::new(),
+            last_stderr: String::new(),
+        }
+    }
+
+    /// Returns the active [`SandboxConfig`].
+    #[must_use]
+    pub const fn sandbox(&self) -> &SandboxConfig {
+        self.session.sandbox()
+    }
+
+    /// Replaces the active [`SandboxConfig`] for subsequent loads and calls.
+    pub fn set_sandbox(&mut self, sandbox: SandboxConfig) {
+        self.session.set_sandbox(sandbox);
+    }
+
+    /// Returns the granted [`CapabilitySet`].
+    #[must_use]
+    pub const fn capabilities(&self) -> CapabilitySet {
+        self.session.capabilities()
+    }
+
+    /// Returns the active [`ResourceLimits`].
+    #[must_use]
+    pub const fn limits(&self) -> &ResourceLimits {
+        self.session.limits()
+    }
+
+    /// Returns the currently live counted-heap byte usage.
+    #[must_use]
+    pub const fn heap_live_bytes(&self) -> usize {
+        self.session.heap_live_bytes()
+    }
+
+    /// Returns stdout captured during the most recent completed call.
+    #[must_use]
+    pub fn last_stdout(&self) -> &str {
+        &self.last_stdout
+    }
+
+    /// Returns stderr captured during the most recent completed call.
+    #[must_use]
+    pub fn last_stderr(&self) -> &str {
+        &self.last_stderr
+    }
+
+    /// Returns `true` while a cooperative call started by [`Self::start_call`] is active.
+    #[must_use]
+    pub const fn has_active_call(&self) -> bool {
+        self.active_call.is_some()
+    }
+
+    /// Returns all currently parked [`HostTaskId`]s in deterministic ascending order.
+    #[must_use]
+    pub fn pending_host_tasks(&self) -> Vec<HostTaskId> {
+        self.active_call
+            .as_ref()
+            .and_then(|c| c.suspended.as_deref())
+            .map_or_default(list_pending_embed_host_tasks)
+            .into_iter()
+            .map(HostTaskId::new)
+            .collect()
+    }
+
+    /// Registers a synchronous or suspending host callback for
+    /// `foreign … from "<from>" "<name>"`.
+    ///
+    /// If an image declaring `(from, name)` is already loaded, validates
+    /// `signature` against the image's closed Flick type before mutating the
+    /// registry.
+    pub fn register_host_fn<F>(
+        &mut self,
+        from: impl Into<String>,
+        name: impl Into<String>,
+        signature: impl Into<String>,
+        callback: F,
+    ) -> Result<(), EmbedError>
+    where
+        F: FnMut(&mut HostCallContext<'_>, &[EmbedValue]) -> Result<HostCallOutcome, String>
+            + 'static,
+    {
+        self.host_registry
+            .register(from.into(), name.into(), signature.into(), callback)
+    }
+
+    /// Verifies, validates host-binding signatures, and links `image` into this VM.
+    pub fn load_image(&mut self, image: &VmImage) -> Result<LoadReport, EmbedError> {
+        if self.active_call.is_some() {
+            return Err(EmbedError::HostError(
+                "cannot load an image while a call is in progress".to_owned(),
+            ));
+        }
+        let host_bindings = collect_image_host_bindings(image, &self.session.modules);
+        self.host_registry.validate_image_bindings(&host_bindings)?;
+        let report = self.session.load_image(image).map_err(EmbedError::from)?;
+        self.host_registry.add_required_bindings(host_bindings);
+        Ok(report)
+    }
+
+    /// Verifies, decodes, and links raw `.fvm` image bytes into this VM.
+    pub fn load_image_bytes(&mut self, bytes: &[u8]) -> Result<LoadReport, EmbedError> {
+        let image = verify_image_bytes(bytes).map_err(EmbedError::from)?;
+        self.load_image(&image)
+    }
+
+    /// Reads, verifies, decodes, and links a `.fvm` image file from disk.
+    pub fn load_image_file(&mut self, path: impl AsRef<Path>) -> Result<LoadReport, EmbedError> {
+        let path_ref = path.as_ref();
+        let bytes = fs::read(path_ref)
+            .map_err(|err| EmbedError::Io(format!("{}: {err}", path_ref.display())))?;
+        self.load_image_bytes(&bytes)
+    }
+
+    /// Looks up an exported callable function or `Eff` task by module and name.
+    pub fn lookup_export(&self, module: &str, name: &str) -> Result<ExportedFunction, EmbedError> {
+        let Some(iface) = self.session.module_interface(module) else {
+            return Err(EmbedError::MissingExport {
+                module: module.to_owned(),
+                name: name.to_owned(),
+            });
+        };
+        let Some(export) = iface.find(Namespace::Value, name) else {
+            return Err(EmbedError::MissingExport {
+                module: module.to_owned(),
+                name: name.to_owned(),
+            });
+        };
+        let global_name = Name::new(module, name);
+        if !self
+            .session
+            .program
+            .program()
+            .globals
+            .iter()
+            .any(|g| g.name == global_name)
+        {
+            return Err(EmbedError::MissingExport {
+                module: module.to_owned(),
+                name: name.to_owned(),
+            });
+        }
+        let Some(scheme) = export.scheme.as_ref() else {
+            return Err(EmbedError::NotAFunction {
+                module: module.to_owned(),
+                name: name.to_owned(),
+                actual: "<untyped>".to_owned(),
+            });
+        };
+        let display_type = show_type(scheme);
+        let Some(sig) = decompose_function_type(scheme, &self.session.modules) else {
+            return Err(EmbedError::NotAFunction {
+                module: module.to_owned(),
+                name: name.to_owned(),
+                actual: display_type,
+            });
+        };
+        if sig.has_constraints {
+            return Err(EmbedError::NotAFunction {
+                module: module.to_owned(),
+                name: name.to_owned(),
+                actual: format!("{display_type} (constrained class export)"),
+            });
+        }
+        Ok(ExportedFunction {
+            module: module.to_owned(),
+            name: name.to_owned(),
+            scheme: scheme.clone(),
+            display_type,
+            params: sig.params,
+            return_type: sig.return_type,
+            returns_eff: sig.returns_eff,
+        })
+    }
+
+    /// Abandons any active call, releases all persistent heap roots, and
+    /// verifies zero leaked heap slots.
+    pub fn shutdown(&mut self) -> Result<(), EmbedError> {
+        let abandon_res = self.abandon_call();
+        let session_res = self.session.shutdown().map_err(EmbedError::Vm);
+        abandon_res.and(session_res)
+    }
+}
+
+impl Drop for EmbeddedVm {
+    fn drop(&mut self) {
+        let _ = self.shutdown();
+    }
+}

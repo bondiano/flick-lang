@@ -22,6 +22,7 @@ pub enum Question {
 }
 
 impl Checker<'_> {
+    #[allow(clippy::too_many_lines)]
     pub fn question(&mut self, node: &Node, operand: &Node) -> Type {
         let ty = self.infer(operand);
         let span = self.span(node);
@@ -64,6 +65,13 @@ impl Checker<'_> {
                     return item;
                 }
                 self.typing.questions.insert(range(span), Question::Option);
+                let floor = self
+                    .cx
+                    .ownership
+                    .closures
+                    .last()
+                    .map_or(0, |f| f.outer_mark);
+                self.ownership_check_early_exit(floor, span);
                 item
             }
             [_, value] if head.is_lang(Lang::Result) => {

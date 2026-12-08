@@ -10,6 +10,7 @@ impl Checker<'_> {
         // the operators before the binding hold none of its variables
         let operands = (self.cx.operators.len(), self.equalities.len());
         let wanted = self.wanted_mark();
+        let check_mark = self.cx.ownership.checks.len();
         self.store.level += 1;
         let saved = mem::take(&mut self.cx.runtime);
         let signed = mem::take(&mut self.gadt.signed);
@@ -72,7 +73,9 @@ impl Checker<'_> {
             if self.store.level > 0 {
                 self.lower_cells(&ty);
             }
-            let ty = self.generalize_since(&ty, operands, wanted);
+            let prev_in_body = mem::replace(&mut self.cx.ownership.in_body, true);
+            let ty = self.generalize_since(&ty, operands, wanted, check_mark);
+            self.cx.ownership.in_body = prev_in_body;
             // an annotation was checked as the value's type already
             if let (None, Some(body)) = (parts.header, parts.body) {
                 self.polymorphic_cell(Some(name), &ty, self.span(body));

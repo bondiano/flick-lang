@@ -14,7 +14,7 @@ stdlib/decimals # no native for `from_integer` (flick:rt decimalFromInteger)
 stdlib/devtools/devtools # no native for `got` (./server.mjs got)
 stdlib/devtools/headers # no native for `start` (./handshake.mjs start)
 stdlib/effect/arbitrary # no native for `map` (flick:Arbitrary map)
-stdlib/effect/array # no native for `take_right` (flick:Array takeRight)
+stdlib/effect/array # no native for `take_right` (flick:Array flickTakeRight)
 stdlib/effect/bytesize # no native for `is_finite` (global Number.isFinite)
 stdlib/effect/bytesize_text # no native for `is_finite` (global Number.isFinite)
 stdlib/effect/cache # no native for `make` (flick:Cache flickMake)
@@ -51,8 +51,8 @@ stdlib/effect/function # no native for `not_` (flick:Boolean not)
 stdlib/effect/graph # no native for `directed` (flick:Graph directed)
 stdlib/effect/graph_algorithms # no native for `directed` (flick:Graph directed)
 stdlib/effect/hash_map # no native for `canonical` (flick:rt eqHashCanonical)
-stdlib/effect/hash_ring # no native for `max` (flick:Number max)
-stdlib/effect/hash_ring_places # no native for `max` (flick:Number max)
+stdlib/effect/hash_ring # no native for `any` (flick:rt listAny)
+stdlib/effect/hash_ring_places # no native for `any` (flick:rt listAny)
 stdlib/effect/hash_set # no native for `canonical` (flick:rt eqHashCanonical)
 stdlib/effect/hmac # no native for `from_string` (flick:Crypto flickUtf8Encode)
 stdlib/effect/json_schema # no native for `meta_schema_uri_draft_04` (flick:JsonSchema META_SCHEMA_URI_DRAFT_04)
@@ -62,7 +62,7 @@ stdlib/effect/layer_finalizer_services # no native for `from_build` (flick:Layer
 stdlib/effect/layer_map # no native for `make` (flick:LayerMap flickMake)
 stdlib/effect/logger # no native for `make` (flick:Logger flickMake)
 stdlib/effect/metric # no native for `counter` (flick:Metric flickCounter)
-stdlib/effect/number # no native for `sum` (flick:Number sum)
+stdlib/effect/number # no native for `sum` (flick:Number flickSum)
 stdlib/effect/observe # no native for `with_loggers` (flick:Logger flickWithLoggers)
 stdlib/effect/option # no native for `any` (flick:rt listAny)
 stdlib/effect/option_pairs # no native for `floor` (global Math.floor)
@@ -94,8 +94,8 @@ stdlib/effect/stream_web # no native for `aborting` (global AbortSignal.timeout)
 stdlib/effect/string # no native for `trim` (flick:String trim)
 stdlib/effect/string_locale # no native for `locale_compare` (flick:String flickLocaleCompare)
 stdlib/effect/tracer # no native for `parent_span` (flick:Tracer flickParentSpan)
-stdlib/effect/trie # no native for `char_code_at` (flick:String charCodeAt)
-stdlib/effect/trie_keys # no native for `char_code_at` (flick:String charCodeAt)
+stdlib/effect/trie # no native for `char_code_at` (flick:String flickCharCodeAt)
+stdlib/effect/trie_keys # no native for `char_code_at` (flick:String flickCharCodeAt)
 stdlib/effect/txchunk # no native for `from_iterable` (flick:TxChunk fromIterable)
 stdlib/effect/txdeferred # no native for `make` (flick:TxDeferred make)
 stdlib/effect/txhashmap # no native for `canonical` (flick:rt eqHashCanonical)
@@ -115,7 +115,7 @@ stdlib/http/client # no native for `make` (flick:http/HttpClientRequest flickMak
 stdlib/http/derive # the row primitive `Lacks "forget" { profile : { headers : Unit; path : { name : String }; payload : Unit; query : Unit } ->{r; NotFound} { name : String } }`
 stdlib/http/drain_outcomes # the row primitive `Lacks "work" {}`
 stdlib/http/error_cases # the row primitive `Lacks "users" {}`
-stdlib/http/error_cases_opaque # `Record.label` has no λFlick form
+stdlib/http/error_cases_opaque # the model's (⊆) rejects `App.Main.register`
 stdlib/http/forms # no native for `post` (flick:http/HttpClientRequest post)
 stdlib/http/handlers # no native for `post` (flick:http/HttpClientRequest post)
 stdlib/http/headers # no native for `from_input` (flick:http/Headers fromInput)
@@ -148,15 +148,15 @@ stdlib/process/child_process # no native for `node_of` (flick:FileSystem flickNo
 stdlib/process/wait_large_output # no native for `make` (flick:ChildProcess flickMake)
 stdlib/reactivity/atom # no native for `layer_of` (flick:reactivity/Atom flickLayer)
 stdlib/rpc/auth # the row primitive `Lacks "me" {}`
-stdlib/rpc/local # `Record.label` has no λFlick form
+stdlib/rpc/local # the model's (⊆) rejects `App.Main.double`
 stdlib/rpc/middleware # the row primitive `Lacks "me" {}`
-stdlib/rpc/router # `Record.label` has no λFlick form
-stdlib/rpc/rpc # `Record.label` has no λFlick form
-stdlib/rpc/serializations # `Record.label` has no λFlick form
-stdlib/rpc/stdio # `Record.label` has no λFlick form
-stdlib/rpc/tcp # `Record.label` has no λFlick form
-stdlib/rpc/websocket # `Record.label` has no λFlick form
-stdlib/rpc/worker # `Record.label` has no λFlick form
+stdlib/rpc/router # the row primitive `Lacks "double" {}`
+stdlib/rpc/rpc # the model's (⊆) rejects `App.Main.get_user`
+stdlib/rpc/serializations # the model's (⊆) rejects `App.Main.double`
+stdlib/rpc/stdio # the model's (⊆) rejects `App.Main.double`
+stdlib/rpc/tcp # the model's (⊆) rejects `App.Main.double`
+stdlib/rpc/websocket # the model's (⊆) rejects `App.Main.double`
+stdlib/rpc/worker # the model's (⊆) rejects `App.Main.double`
 stdlib/seq # no native for `from_seq` (flick:Stream fromIterable)
 stdlib/server/auth # no native for `ran` (./auth.mjs ran)
 stdlib/server/origin # the row primitive `Lacks "greet" {}`

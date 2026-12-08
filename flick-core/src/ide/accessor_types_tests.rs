@@ -37,13 +37,25 @@ fn an_accessor_has_the_type_of_its_explicit_function() {
         shown.strip_prefix(": ").unwrap_or(shown).to_owned()
     };
     for (accessor, function, want) in [
-        ("a", "b", "{ address : { city : a | b } | d } -> a"),
-        ("c", "d", "{ value : a | b } -> a"),
+        (
+            "a",
+            "b",
+            "forall (linear a) (affine b) (affine d). { address : { city : a | b } | d } -> a",
+        ),
+        (
+            "c",
+            "d",
+            "forall (linear a) (affine b). { value : a | b } -> a",
+        ),
         // a closure keeps what it captures
         ("e", "f", "(Unit -> String)^c"),
         // a polymorphic field is used at an instance
         ("g", "h", "a -> a"),
-        ("i", "j", "{ id : a | b } -> a"),
+        (
+            "i",
+            "j",
+            "forall (linear a) (affine b). { id : a | b } -> a",
+        ),
     ] {
         let (shown, explicit) = (hint(accessor), hint(function));
         assert_eq!(shown, explicit, "`{accessor}` and `{function}`");

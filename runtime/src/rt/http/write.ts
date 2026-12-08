@@ -8,7 +8,9 @@
 import type * as Http from "node:http";
 import type { Readable } from "node:stream";
 
-import { toSetCookieHeaders } from "../effect/http/Cookies.ts";
+import { empty as cookiesEmpty, toSetCookieHeaders } from "../effect/http/Cookies.ts";
+import { type Run, asExit, exitOf } from "../fiber.ts";
+import { writeStreamToNodeWritable } from "../node/streams.ts";
 import { type ServerResponse, emptyResponse, omitsBody } from "./model.ts";
 
 type OutHeaders = Record<string, string | Array<string>>;
@@ -137,11 +139,12 @@ const end = (request: Http.IncomingMessage, out: Http.ServerResponse, chunk?: st
 };
 
 /** Pipes the body, failing when its length is not the one the head gave. */
-const pipeTo = (readable: Readable, out: Http.ServerResponse, headers: OutHeaders, signal: AbortSignal): Promise<void> => {
+const pipeTo = (readable: Readable, out: Http.ServerResponse, headers: OutHeaders, signal?: AbortSignal): Promise<void> => {
   const { pipeline } = nodePipeline();
   const { Transform } = nodeStream();
   const contentLength = headers["content-length"];
-  if (typeof contentLength !== "string") return pipeline(readable, out, { signal });
+  const opts = signal === undefined ? undefined : { signal };
+  if (typeof contentLength !== "string") return opts === undefined ? pipeline(readable, out) : pipeline(readable, out, opts);
   let remaining = Number(contentLength);
   const mismatch = (): Error => new Error(`Response body doesn't match content-length of ${contentLength}`);
   const counted = new Transform({
@@ -153,11 +156,69 @@ const pipeTo = (readable: Readable, out: Http.ServerResponse, headers: OutHeader
       callback(remaining > 0 ? mismatch() : null);
     },
   });
-  return pipeline(readable, counted, out, { signal });
+  return opts === undefined ? pipeline(readable, counted, out) : pipeline(readable, counted, out, opts);
 };
 
 const piped = (request: Http.IncomingMessage, out: Http.ServerResponse, sending: Promise<void>): Promise<void> =>
   sending.catch(() => failed(request, out));
+
+const prepareOutHeaders = (response: ServerResponse): OutHeaders => {
+  let headers: OutHeaders = response.headers;
+  if (response.status === 204 || response.status === 205) {
+    headers = Object.fromEntries(Object.entries(headers).filter(([name]) => name !== "content-length"));
+  }
+  if (response.cookies !== cookiesEmpty) {
+    const cookies = toSetCookieHeaders(response.cookies);
+    if (cookies.length > 0) {
+      const set = headers["set-cookie"];
+      headers = { ...headers, "set-cookie": set === undefined ? [...cookies] : [...cookies, String(set)] };
+    }
+  }
+  return headers;
+};
+
+/**
+ * Sends a `Stream` response body directly on the request fiber with `drain`
+ * backpressure; interrupting the fiber closes the stream's scope once.
+ */
+export function* writeStreamResponse(
+  request: Http.IncomingMessage,
+  out: Http.ServerResponse,
+  method: string,
+  response: ServerResponse,
+): Run {
+  if (out.writableEnded || out.destroyed) return undefined;
+  const body = response.body;
+  if (body._tag !== "Stream") return undefined;
+  const headers = prepareOutHeaders(response);
+  if (method === "HEAD" || omitsBody(response)) {
+    try {
+      writeHead(request, out, response, headers);
+      out.end();
+    } catch {
+      failed(request, out);
+    }
+    return undefined;
+  }
+  out.strictContentLength = true;
+  const contentLength =
+    typeof headers["content-length"] === "string"
+      ? Number(headers["content-length"])
+      : body.contentLength;
+  const exit = asExit(
+    yield exitOf(() =>
+      writeStreamToNodeWritable(body.stream, out, {
+        mode: body.mode,
+        contentLength: contentLength !== undefined && Number.isFinite(contentLength) ? contentLength : undefined,
+        onBeforeFirstWrite: () => writeHead(request, out, response, headers, true),
+      }),
+    ),
+  );
+  if (exit.cause !== undefined) {
+    failed(request, out);
+  }
+  return undefined;
+}
 
 /**
  * Sends `response` to the request: `undefined` when it is done, or a
@@ -168,18 +229,10 @@ export const writeResponse = (
   out: Http.ServerResponse,
   method: string,
   response: ServerResponse,
-  signal: AbortSignal,
+  signal?: AbortSignal,
 ): Promise<void> | undefined => {
   if (out.writableEnded) return undefined;
-  let headers: OutHeaders = response.headers;
-  if (response.status === 204 || response.status === 205) {
-    headers = Object.fromEntries(Object.entries(headers).filter(([name]) => name !== "content-length"));
-  }
-  const cookies = toSetCookieHeaders(response.cookies);
-  if (cookies.length > 0) {
-    const set = headers["set-cookie"];
-    headers = { ...headers, "set-cookie": set === undefined ? [...cookies] : [...cookies, String(set)] };
-  }
+  const headers = prepareOutHeaders(response);
   try {
     return send(request, out, method, response, headers, signal);
   } catch {
@@ -195,7 +248,7 @@ const send = (
   method: string,
   response: ServerResponse,
   headers: OutHeaders,
-  signal: AbortSignal,
+  signal?: AbortSignal,
 ): Promise<void> | undefined => {
   // nothing reaches a client that went away, and writing would throw or never finish
   if (out.destroyed) {
@@ -238,6 +291,10 @@ const send = (
       if (!(stream instanceof nodeStreamWeb().ReadableStream)) return end(request, out);
       return piped(request, out, pipeTo(nodeStream().Readable.fromWeb(stream), out, formHeaders, signal));
     }
+    case "Stream":
+      // Stream bodies are driven directly by the request fiber in `node.ts` (#1082).
+      writeHead(request, out, response, headers, true);
+      return end(request, out);
   }
   return undefined;
 };

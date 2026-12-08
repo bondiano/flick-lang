@@ -34,6 +34,7 @@ impl Session {
         let mut referenced_mods = BTreeSet::new();
         for spec in modules {
             if spec.name.starts_with("Repl.") {
+                self.observe_remote_repl_module(&spec.name);
                 continue;
             }
             for exp in spec
@@ -84,6 +85,29 @@ impl Session {
         let refs_vec: Vec<String> = referenced_mods.into_iter().collect();
         self.add_qualified_module_imports(&refs_vec);
         self.rebuild_extra_interfaces();
+    }
+
+    /// Advances local phrase and redef numbering past any `Repl.P<n>` or
+    /// `Repl.Redef<n>` modules already present on an attached VM process so
+    /// sequential clients never collide with earlier clients' module names.
+    pub fn advance_phrase_offset_past(&mut self, modules: &[String]) {
+        for mod_name in modules {
+            self.observe_remote_repl_module(mod_name);
+        }
+    }
+
+    fn observe_remote_repl_module(&mut self, mod_name: &str) {
+        if let Some(n) = mod_name
+            .strip_prefix("Repl.P")
+            .and_then(|rest| rest.parse::<usize>().ok())
+        {
+            self.phrase_offset = self.phrase_offset.max(n);
+        } else if let Some(n) = mod_name
+            .strip_prefix("Repl.Redef")
+            .and_then(|rest| rest.parse::<usize>().ok())
+        {
+            self.query_counter = self.query_counter.max(n);
+        }
     }
 
     /// Registers qualified `import <M>` headers for built-in/stdlib modules
@@ -266,5 +290,47 @@ impl Session {
             Some(cache),
         );
         (diagnostics, compilation)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn attached_session_advances_phrase_and_redef_numbers_past_remote_repl_modules() {
+        let mut session = Session::with_target("vm");
+        session.seed_attached_modules(&[
+            AttachedModuleSpec {
+                name: "Repl.P2".to_owned(),
+                package: None,
+                interface: Interface {
+                    module: "Repl.P2".to_owned(),
+                    ..Interface::default()
+                },
+                declarations: Interface {
+                    module: "Repl.P2".to_owned(),
+                    ..Interface::default()
+                },
+            },
+            AttachedModuleSpec {
+                name: "Repl.Redef4".to_owned(),
+                package: None,
+                interface: Interface {
+                    module: "Repl.Redef4".to_owned(),
+                    ..Interface::default()
+                },
+                declarations: Interface {
+                    module: "Repl.Redef4".to_owned(),
+                    ..Interface::default()
+                },
+            },
+        ]);
+        session.advance_phrase_offset_past(&["Repl.P3".to_owned(), "Repl.Redef5".to_owned()]);
+
+        assert_eq!(session.next_phrase_number(), 4);
+        assert_eq!(session.next_query_id(), 6);
+        let accepted = session.enter("1 + 2").expect("enter expression");
+        assert_eq!(accepted.phrase.module, "Repl.P4");
     }
 }

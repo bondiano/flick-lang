@@ -86,6 +86,9 @@ change needs.
 | [Breakpoints and stepping in the REPL](#breakpoints-and-stepping-in-the-repl) | no | — |
 | [VM Tier 1 runs six preparation-time bytecode optimizations](#vm-tier-1-runs-six-preparation-time-bytecode-optimizations) | no | — |
 | [Standalone `flick-vm run --stats-json` and VM performance budgets](#standalone-flick-vm-run---stats-json-and-vm-performance-budgets) | no | — |
+| [Embed `flick-vm` in Rust and C applications](#embed-flick-vm-in-rust-and-c-applications) | no | — |
+| [Browser VM instantiates Tier-2 native regions via WebAssembly](#browser-vm-instantiates-tier-2-native-regions-via-webassembly) | no | — |
+| [Warm `.fvm` images on VM tiers 1 and 2 and `:image save` over `--attach`](#warm-fvm-images-on-vm-tiers-1-and-2-and-image-save-over---attach) | no | — |
 
 `flick check --fix page.md` rewrites the `flick` code blocks of a Markdown
 page, each checked on its own.
@@ -1205,9 +1208,9 @@ across tiers 0, 1 and 2, without Node.js or wrapper generation (see
   the binding's span when missing), `--deny ffi` / `--deny-capability ffi` blocks
   native C FFI before `dlopen`, and `wasm32` or builds without `ffi` reject native
   C bindings during target checking (`FLICK-P012`).
-- Interface version is now 45 and `.fvm` image format version is 2; rebuild cached
-  interfaces and `.fvm` images together with the compiler. Existing Flick sources
-  require no edits.
+- Interface version bumped to 45 and `.fvm` `memory_ir_hash` changed (container
+  `IMAGE_FORMAT_VERSION` remains 1); rebuild cached interfaces and `.fvm` images
+  together with the compiler. Existing Flick sources require no edits.
 
 ## VM Tier 1 runs six preparation-time bytecode optimizations
 
@@ -1252,3 +1255,75 @@ zero-tolerance deterministic counter budgets in `tools/perf/budgets.json` (with
 independent checksum verification across VM, JS release, Go, and TypeScript +
 Effect comparison points, ratcheted by `just ratchet`). Existing Flick sources
 require no edits.
+
+## Embed `flick-vm` in Rust and C applications
+
+Native host applications can now embed `flick-vm` directly without spawning a
+CLI process or using native C FFI `dlopen`:
+
+- **`"host"` / `"host:<ns>"` foreign bindings.** On `--target vm`, `foreign`
+  declarations targeting `from "host" "<name>"` or `from "host:<ns>" "<name>"`
+  bypass C-ABI scalar restrictions and pass arbitrary Flick data (scalars,
+  strings, bytes, lists, tuples, records, and variants) between guest code and
+  host callbacks. Host callbacks run without requiring `Capability::Ffi`, while
+  unregistered host bindings and signature mismatches are rejected before
+  execution.
+- **Safe Rust API (`flick_vm::embed`).** `EmbeddedVm` wraps a sandboxed
+  `VmSession` with checked `EmbedValue` marshalling, `lookup_export`,
+  `register_host_fn` (supporting synchronous returns, typed Flick errors, and
+  suspending `HostTaskId` callbacks), and a host-owned non-blocking scheduler
+  (`start_call`, `step(fuel)`, `run_until_idle`, `wake_host_task`,
+  `fail_host_task`, `abandon_call`, `shutdown`). `flick_vm::embed` is gated to
+  non-`wasm32` targets so `flick_vm_wasm.wasm` stays unchanged.
+- **Thin C99 ABI (`flick-vm-c`).** The sibling crate `flick-vm-c` exports a
+  checked-in C99 header (`flick-vm-c/include/flick_vm.h`) with opaque handles,
+  stable `flick_status_t` error codes, value constructors and inspectors,
+  sync and suspending host callbacks, cooperative stepping, and atomic
+  live-handle counters (`flick_vm_global_live_handles`, `flick_vm_live_handles`)
+  for zero-leak verification.
+- **Examples.** Runnable Rust (`examples/embed-rust` +
+  `flick-vm/examples/embed_rust.rs`) and two-turn C (`examples/embed-c`)
+  embedding examples are verified by `just vm-embed`. Existing Flick sources
+  require no edits.
+
+## Browser VM instantiates Tier-2 native regions via WebAssembly
+
+`flick-vm` splits core WebAssembly region emission (`wasm-region-emit`, pulling
+only pure-Rust `wasm-encoder` with `default-features = false`) from native
+`wasmtime` + `wasmparser` instantiation (`native-regions`) behind a pluggable
+`flick_vm::tier2::backend::RegionBackend` and `ArenaHost` trait seam:
+
+- `flick-vm-wasm` registers a browser WebAssembly backend that compiles and
+  instantiates emitted integer-loop and pure-region modules synchronously via
+  `WebAssembly.Module` + `WebAssembly.Instance` behind a lazy compile-cost
+  threshold, with zero `wasmtime`, `wasmparser`, or OS-crate dependencies on
+  `wasm32-unknown-unknown`.
+- Cooperative `VmSession` and `ReplVmSession` evaluations execute on Tier 1 +
+  Tier 2 with `regions: true` enabled by default (`set_regions_enabled(bool)`
+  toggles between Tier 2 and Tier 1, `region_stats()` and
+  `active_region_handles()` report live counters and handles, and
+  `swap_definitions_from_image(...)` performs live IR hot swaps with region
+  cache invalidation).
+- All JS module handles are released deterministically from Rust `Drop` impls
+  on hot swap, module unload, session reset, and shutdown, and any guard
+  failure, trap, 64 MiB arena limit, or deep recursion bails out cleanly to
+  Tier 1 bytecode with unmodified inputs. Existing Flick sources require no
+  edits.
+
+## Warm `.fvm` images on VM tiers 1 and 2 and `:image save` over `--attach`
+
+Warm `.fvm` images with pre-initialized globals and heap objects now execute
+directly on VM Tier 1 and Tier 2 (`flick run --target vm <image.fvm>` and
+`flick-vm run <image.fvm>`) without requiring `--vm-tier 0`. Warm runs disable
+compile-time closed-dictionary folding of pre-initialized globals and keep warm
+HTTP callbacks on the owner VM so restored `Ref` state is always observed.
+
+`flick-attach/0.1` adds the `saveImage` method so `:image save <file.fvm>`
+works from `flick repl --attach`, omitting live OS host resources (such as
+`Http.Server.listener`) and listing them in the save summary (`:image load`
+remains unavailable on an attached REPL). `:redef type ... with <fn>` also
+scans project-loaded modules' `Ref` globals (including private bindings in the
+active `:module`) alongside REPL phrases and deduplicates `:redef` targets when
+a type signature accompanies `let`. See
+[Hot-reloading an HTTP server on the VM](../hot-reload-http/). Existing Flick
+sources require no edits.

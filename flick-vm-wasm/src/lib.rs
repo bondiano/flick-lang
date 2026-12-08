@@ -7,12 +7,17 @@
 //! callbacks to the JS host, and steps long-running or infinite Flick
 //! computations in bounded fuel slices (`start_eval` / `step` / `abandon`).
 
+#![forbid(unsafe_code)]
+
 mod config;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod disasm_tests;
 mod host;
 #[cfg(all(feature = "vm-plugins", target_arch = "wasm32"))]
 mod plugins;
+mod regions;
+#[cfg(target_arch = "wasm32")]
+mod regions_js;
 mod repl;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod repl_debug_tests;
@@ -31,15 +36,18 @@ pub use repl::ReplVmSession;
 use flick_core::ir::memory::Name;
 use flick_vm::image::{compiler_hash, format_hash, memory_ir_hash};
 use flick_vm::sandbox::verify_image_bytes;
-use flick_vm::session::VmSession as InnerSession;
+use flick_vm::session::{
+    ExecutionTier, SwapBinding, SwapDefinitionsRequest, VmSession as InnerSession,
+};
 use flick_vm::tier1::{prepare, prepare_rooted};
 use serde_json::{from_str, json};
 use wasm_bindgen::prelude::*;
 use wire::{NameJson, decode_memory_program_b64};
 
 use config::{
-    encode_eval_outcome, encode_fetch_response, encode_load_report, encode_step_outcome,
-    encode_test_results, encode_unload_report, parse_fetch_request, parse_session_config,
+    encode_eval_outcome, encode_fetch_response, encode_load_report, encode_region_stats,
+    encode_step_outcome, encode_test_results, encode_unload_report, parse_fetch_request,
+    parse_session_config,
 };
 #[cfg(target_arch = "wasm32")]
 use flick_vm::stdlib::HostCallbacks;
@@ -62,6 +70,13 @@ pub fn image_compiler_hash() -> String {
 #[wasm_bindgen]
 pub fn image_memory_ir_hash() -> String {
     format_hash(&memory_ir_hash())
+}
+
+/// Returns the total number of live browser WebAssembly loop and pure-region
+/// module handles currently retained across all sessions.
+#[wasm_bindgen]
+pub fn active_region_handles() -> u32 {
+    regions::active_browser_region_handles()
 }
 
 /// Prepares a base64 CBOR `memory::Program` on tier 1 without executing it and
@@ -137,20 +152,100 @@ impl VmSession {
     #[wasm_bindgen(constructor)]
     #[allow(clippy::needless_pass_by_value)]
     pub fn new(config_json: Option<String>) -> Result<Self, JsValue> {
+        regions::ensure_browser_region_backend();
         let resolved =
             parse_session_config(config_json.as_deref()).map_err(|err| JsValue::from_str(&err))?;
         let mut inner = InnerSession::with_sandbox(resolved.host_mode, resolved.sandbox);
         inner.set_program_args(resolved.program_args);
+        inner.set_tier(if resolved.regions {
+            ExecutionTier::Tier2
+        } else {
+            ExecutionTier::Tier1
+        });
+        inner.set_force_region_guard_fail(resolved.force_region_guard_fail);
         Ok(Self { inner })
     }
 
-    /// Replaces the session's sandbox limits, capabilities, and program args.
+    /// Replaces the session's sandbox limits, capabilities, region toggle, and program args.
     pub fn set_config(&mut self, config_json: &str) -> Result<(), JsValue> {
         let resolved =
             parse_session_config(Some(config_json)).map_err(|err| JsValue::from_str(&err))?;
         self.inner.set_sandbox(resolved.sandbox);
         self.inner.set_program_args(resolved.program_args);
+        self.inner.set_tier(if resolved.regions {
+            ExecutionTier::Tier2
+        } else {
+            ExecutionTier::Tier1
+        });
+        self.inner
+            .set_force_region_guard_fail(resolved.force_region_guard_fail);
         Ok(())
+    }
+
+    /// Enables or disables browser WebAssembly Tier-2 regions (`Tier2` vs `Tier1`).
+    pub fn set_regions_enabled(&mut self, enabled: bool) {
+        self.inner.set_tier(if enabled {
+            ExecutionTier::Tier2
+        } else {
+            ExecutionTier::Tier1
+        });
+    }
+
+    /// Returns whether browser WebAssembly Tier-2 regions are enabled on this session.
+    #[must_use]
+    pub fn regions_enabled(&self) -> bool {
+        self.inner.tier() == ExecutionTier::Tier2
+    }
+
+    /// Test hook: forces Wasm guard bailouts in Tier-2 pure regions so callers
+    /// can verify transparent bytecode fallback.
+    pub fn set_force_region_guard_fail(&mut self, enabled: bool) {
+        self.inner.set_force_region_guard_fail(enabled);
+    }
+
+    /// Returns JSON counters, cache size, invalidations, and live handle counts
+    /// for browser WebAssembly Tier-2 regions.
+    #[must_use]
+    pub fn region_stats(&self) -> String {
+        encode_region_stats(&self.inner).to_string()
+    }
+
+    /// Atomically hot-swaps the named top-level bindings (`[{ module, name }]`)
+    /// from an encoded `.fvm` image into this live session, invalidating any
+    /// affected cached Tier-2 region instances.
+    pub fn swap_definitions_from_image(
+        &mut self,
+        bytes: &[u8],
+        targets_json: &str,
+    ) -> Result<String, JsValue> {
+        let image = verify_image_bytes(bytes).map_err(|err| JsValue::from_str(&err.to_string()))?;
+        let raw_targets: Vec<NameJson> = from_str(targets_json)
+            .map_err(|err| JsValue::from_str(&format!("invalid swap targets JSON: {err}")))?;
+        let targets: Vec<SwapBinding> = raw_targets
+            .into_iter()
+            .map(|n| SwapBinding {
+                name: n.into_name(),
+                new_scheme: None,
+            })
+            .collect();
+        let req = SwapDefinitionsRequest::new(image.program().clone(), targets).deferred();
+        let report = self
+            .inner
+            .swap_definitions_ir(req)
+            .map_err(|err| JsValue::from_str(&err.to_string()))?;
+        Ok(json!({
+            "swapped": report
+                .swapped_bindings
+                .iter()
+                .map(|n| json!({ "module": n.module, "name": n.name }))
+                .collect::<Vec<_>>(),
+            "invalidated": report
+                .invalidated_bindings
+                .iter()
+                .map(|n| json!({ "module": n.module, "name": n.name }))
+                .collect::<Vec<_>>(),
+        })
+        .to_string())
     }
 
     /// Installs or clears the JS host callback object (`writeStdout`,

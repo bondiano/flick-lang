@@ -88,6 +88,7 @@ mod module_signature;
 mod mutation;
 mod optional_paths;
 mod options;
+mod ownership;
 #[cfg(test)]
 mod use_tests;
 pub(crate) use module_signature::normalize_module_interface;
@@ -202,14 +203,16 @@ pub use services::{OpClass, Operation};
 pub(crate) use ts_forms::describe_targets;
 pub(crate) use ts_forms::is_reserved_core_attribute;
 pub use ty::level::*;
-pub use ty::{Binder, Effects, Elided, MetaOccurrence, Row, Scope, ScopeId, Stage, Type, stage_of};
+pub use ty::{
+    Binder, Effects, Elided, MetaOccurrence, Ownership, Row, Scope, ScopeId, Stage, Type, stage_of,
+};
 pub(crate) use type_let::termination::admits as admits_recursion;
 pub use type_let::{BudgetKind, EvalBudget, EvalStats};
 pub use typing::{
     Constructor, ForeignInfo, ForeignOwnerNode, ForeignOwnerPolicy, GenericInfo, Identity,
     InstanceInfo, Lift, Owner, OwnerAbstract, OwnerProductivity, OwnerRawHead, OwnerTypeExpr,
-    OwnerTypeKind, OwnerTypeTemplates, Range, Ref, StageKey, Typing, default_method,
-    passes_dictionary,
+    OwnerTypeKind, OwnerTypeTemplates, Range, Ref, StageKey, StorageSpreadInfo, Typing,
+    default_method, passes_dictionary,
 };
 pub use variance::{
     Variance, decl_param_names, format_interface_summary, format_markdown,

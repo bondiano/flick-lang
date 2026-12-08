@@ -27,53 +27,83 @@ mod adapter;
 mod binary;
 mod bridge;
 mod call;
+#[cfg(feature = "release-opt")]
+mod call_builtin;
+#[cfg(feature = "release-opt")]
+mod call_compare;
+#[cfg(feature = "release-opt")]
+mod call_rt;
+mod captures;
 mod control;
 mod decide;
 mod decl;
+mod decl_dict;
 mod doc;
+mod emit;
+#[cfg(feature = "release-opt")]
+mod eq;
+#[cfg(feature = "release-opt")]
+mod eq_emit;
 mod exports;
 mod expr;
+mod expr_ops;
 mod foreign;
+#[cfg(feature = "release-opt")]
+mod foreign_classify;
 mod function;
 mod generator;
 mod group;
 mod handle;
 mod imports;
+#[cfg(feature = "release-opt")]
+mod inline_loops;
+#[cfg(feature = "release-opt")]
+mod inline_loops_schema;
+#[cfg(feature = "release-opt")]
+mod inline_loops_search;
 mod items;
+mod items_instance;
 mod kernel;
 mod labels;
 mod lift;
 mod literal;
+#[cfg(feature = "release-opt")]
+mod local_uncurry;
 mod paths;
 mod pattern;
+#[cfg(feature = "release-opt")]
 mod release;
 mod services;
 mod storage;
+#[cfg(feature = "release-opt")]
+mod unbox_option;
+#[cfg(feature = "release-opt")]
+mod unbox_option_check;
+#[cfg(feature = "release-opt")]
+mod unbox_option_expr;
 pub use paths::relative;
 mod view;
 
 pub use adapter::collect_adapter_stubs;
-pub use release::{direct_methods, exported_worker};
+pub(crate) use emit::runtime_exports;
+#[cfg(feature = "release-opt")]
+pub use foreign::collect_sync_foreigns;
+#[cfg(feature = "release-opt")]
+pub use release::{direct_methods, exported_worker, exported_worker_for};
 
 use crate::effects::bindings;
-use flick_ir::Namespace;
+#[cfg(feature = "release-opt")]
+use flick_ir::{IrType, TypeDecl};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-#[cfg(feature = "component")]
-use std::fmt::Write as _;
-#[cfg(any(feature = "component", not(target_arch = "wasm32")))]
-use std::mem;
-use std::slice;
 
-#[cfg(feature = "source-maps")]
-use flick_pretty::Position;
-use flick_pretty::{Document, DocumentArena, docvec};
+use flick_pretty::DocumentArena;
 
-use super::exports::reexports;
 use super::tail::{Callee, Target};
 use super::{Options, Output, names};
-use crate::ir::{Item, ItemKind, Label, Module};
-use doc::{Js, Stmt, WIDTH, lines};
-use exports::sync_exports;
+#[cfg(not(feature = "release-opt"))]
+use crate::ir::Stmt as IrStmt;
+use crate::ir::{Expr, Label, Module};
+use doc::{Js, Stmt};
 #[cfg(feature = "source-maps")]
 use flick_ir::Span;
 
@@ -110,7 +140,7 @@ pub(crate) fn js_at(
     physical: &str,
     location: &dyn Fn(&str, &str) -> Option<String>,
 ) -> Output {
-    js_at_inner(module, options, physical, location)
+    emit::js_at_inner(module, options, physical, location)
 }
 
 #[cfg(feature = "component")]
@@ -121,325 +151,7 @@ pub(crate) fn js_at_with_format(
     location: &dyn Fn(&str, &str) -> Option<String>,
     format: ModuleFormat,
 ) -> Output {
-    js_at_inner(module, options, physical, location, format)
-}
-
-fn js_at_inner(
-    module: &Module,
-    options: &Options,
-    physical: &str,
-    location: &dyn Fn(&str, &str) -> Option<String>,
-    #[cfg(feature = "component")] format: ModuleFormat,
-) -> Output {
-    let arena = DocumentArena::new();
-    let a = &arena;
-    #[cfg(feature = "component")]
-    let mut g = Gen::new(module, options, a, format);
-    #[cfg(not(feature = "component"))]
-    let mut g = Gen::new(module, options, a);
-    g.physical = physical;
-    g.location = location;
-    if !options.rt {
-        g.sync_exports = sync_exports(&module.exports);
-        // the wrapper of a Sync export is the runtime's
-        g.runtime |= !g.sync_exports.is_empty();
-    }
-    #[cfg(any(feature = "component", not(target_arch = "wasm32")))]
-    let mut typed = options
-        .typescript
-        .and_then(|modules| modules.get(physical))
-        .cloned();
-    #[cfg(any(feature = "component", not(target_arch = "wasm32")))]
-    if let Some(typed) = &mut typed {
-        g.annotations = mem::take(&mut typed.annotations);
-    }
-    let body = g.items(&module.items);
-    let mut header = Vec::new();
-    #[cfg(any(feature = "component", not(target_arch = "wasm32")))]
-    if let Some(typed) = &typed
-        && !typed.imports.is_empty()
-    {
-        header.push(text(a, &typed.imports));
-    }
-    let here = options.path(physical);
-    header.extend(g.imports_of(&here));
-    let mut sections = Vec::new();
-    if !header.is_empty() {
-        sections.push(lines(a, header));
-    }
-    for preamble in &module.preambles {
-        if !preamble.code.trim().is_empty() {
-            sections.push(raw_lines(a, &preamble.code));
-        }
-    }
-    #[cfg(any(feature = "component", not(target_arch = "wasm32")))]
-    sections.extend(
-        typed
-            .iter()
-            .flat_map(|t| &t.declarations)
-            .map(|d| text(a, d)),
-    );
-    for (alias, code) in &g.inline_foreign {
-        let annot = if options.typescript() { ": any" } else { "" };
-        sections.push(docvec![
-            a,
-            "const ",
-            a.alloc_str(alias),
-            annot,
-            " = (",
-            a.line(),
-            raw_lines(a, code),
-            a.line(),
-            ");"
-        ]);
-    }
-    sections.extend(body);
-    let mut code = a.join(sections, a.lines(2));
-    // a module exposing what it imports: JS consumers find it here too
-    let mut barrel = Vec::new();
-    if physical == module.name && !options.builtins.contains(&module.name.as_str()) {
-        #[cfg(feature = "component")]
-        let (lines, modules) = module_reexports(module, options, &here, format);
-        #[cfg(not(feature = "component"))]
-        let (lines, modules) = module_reexports(module, options, &here);
-        if !lines.is_empty() {
-            code = docvec![a, code, a.line(), text(a, &lines)];
-        }
-        barrel = modules;
-    }
-    let mut output = print(
-        docvec![a, code, a.line()],
-        // Release preserves its compact list layout; debug is laid out for reading.
-        if options.release { usize::MAX } else { WIDTH },
-        #[cfg(feature = "source-maps")]
-        &g.spans,
-        #[cfg(feature = "source-maps")]
-        &g.names,
-    );
-    output.imports = g.imports.into_iter().collect();
-    #[cfg(any(feature = "component", not(target_arch = "wasm32")))]
-    output
-        .imports
-        .extend(typed.into_iter().flat_map(|t| t.modules));
-    output.imports.extend(barrel);
-    output
-}
-
-/// Lines of text another part of the compiler wrote, without the newline
-/// that ends them.
-fn text<'d>(a: &'d DocumentArena<'d>, lines: &str) -> Document<'d> {
-    a.text(a.alloc_str(lines.trim_end_matches('\n')))
-}
-
-fn module_reexports(
-    module: &Module,
-    options: &Options,
-    here: &str,
-    #[cfg(feature = "component")] format: ModuleFormat,
-) -> (String, Vec<String>) {
-    #[cfg(feature = "component")]
-    if format != ModuleFormat::Esm {
-        return module_reexports_non_esm(module, options, here, format);
-    }
-    let path = |m: &str| relative(here, &options.path(m));
-    let entities: Vec<(&str, Namespace, &str)> = (module.exports.reexports.iter())
-        .filter(|r| r.namespace != Namespace::Type || options.typescript())
-        .map(|r| (r.module.as_str(), r.namespace, r.name.as_str()))
-        .collect();
-    reexports(&entities, &path)
-}
-
-#[cfg(feature = "component")]
-fn module_reexports_non_esm(
-    module: &Module,
-    options: &Options,
-    here: &str,
-    format: ModuleFormat,
-) -> (String, Vec<String>) {
-    let target = if format == ModuleFormat::Cjs {
-        "exports"
-    } else {
-        "$exp"
-    };
-    let req = if format == ModuleFormat::Cjs {
-        "require"
-    } else {
-        "$req"
-    };
-    let mut by_mod: BTreeMap<&str, Vec<String>> = BTreeMap::new();
-    for r in &module.exports.reexports {
-        if r.namespace == Namespace::Type {
-            continue;
-        }
-        by_mod
-            .entry(r.module.as_str())
-            .or_default()
-            .push(names::ident(&r.name));
-    }
-    let mut out = String::new();
-    let mut modules = Vec::new();
-    for (i, (m, ids)) in by_mod.into_iter().enumerate() {
-        let spec = if format == ModuleFormat::Cjs {
-            relative(here, &options.path(m))
-        } else {
-            m.to_owned()
-        };
-        let _ = writeln!(out, "const $re{i} = {req}({});", names::string(&spec));
-        for id in ids {
-            let _ = writeln!(out, "{target}.{id} = $re{i}.{id};");
-        }
-        modules.push(m.to_owned());
-    }
-    (out, modules)
-}
-
-/// Multi-line raw foreign code emitted line-by-line via `a.line()` so source
-/// map line numbers stay exact without adding indentation.
-fn raw_lines<'d>(a: &'d DocumentArena<'d>, code: &str) -> Document<'d> {
-    let trimmed = code.trim_end_matches('\n');
-    let lines = trimmed.split('\n').map(|line| a.text(a.alloc_str(line)));
-    a.join(lines, a.line()).set_nesting(a, 0)
-}
-
-impl<'a, 'd> Gen<'a, 'd> {
-    fn new(
-        module: &'a Module,
-        options: &'a Options<'a>,
-        a: &'d DocumentArena<'d>,
-        #[cfg(feature = "component")] format: ModuleFormat,
-    ) -> Self {
-        let calls = kernel::calls(options.rt);
-        let groups = group::groups(&module.name, &module.items, calls);
-        let grouped = group::grouped(&module.name, &module.items, &groups, calls);
-        Gen {
-            a,
-            module: &module.name,
-            physical: &module.name,
-            location: &|_, _| None,
-            options,
-            #[cfg(feature = "component")]
-            format,
-            labels: &module.labels,
-            #[cfg(feature = "source-maps")]
-            names: HashMap::new(),
-            imports: BTreeSet::new(),
-            foreign: Vec::new(),
-            inline_foreign: Vec::new(),
-            runtime: false,
-            effect: false,
-            kernel: options.rt,
-            temps: 0,
-            givens: Vec::new(),
-            #[cfg(feature = "source-maps")]
-            spans: Vec::new(),
-            buf: Vec::new(),
-            generator: false,
-            sync: false,
-            limit: None,
-            collector: None,
-            owner: None,
-            tail: None,
-            groups,
-            grouped,
-            views: HashMap::new(),
-            vars: HashSet::new(),
-            rests: HashMap::new(),
-            #[cfg(any(feature = "component", not(target_arch = "wasm32")))]
-            annotations: HashMap::new(),
-            sync_exports: HashMap::new(),
-            workers: if options.release {
-                let exported = |name: &str| {
-                    #[cfg(any(feature = "component", not(target_arch = "wasm32")))]
-                    let is_host = module.exports.host.iter().any(|h| h.name == name);
-                    #[cfg(not(any(feature = "component", not(target_arch = "wasm32"))))]
-                    let is_host = false;
-                    module.exports.values.iter().any(|v| v.name == name)
-                        || is_host
-                        || module
-                            .initialization
-                            .prefixes
-                            .iter()
-                            .any(|p| p.bindings.iter().any(|n| n == name))
-                };
-                let exported_arity = |name: &str| options.worker(&module.name, name);
-                release::workers(&module.name, &module.items, &exported, &exported_arity)
-            } else {
-                HashMap::new()
-            },
-            aliases: HashMap::new(),
-            constructors: module
-                .items
-                .iter()
-                .filter_map(|item| match &item.kind {
-                    ItemKind::Constructor(c) => Some(names::ident(&c.name)),
-                    _ => None,
-                })
-                .collect(),
-            direct_foreigns: if options.release && !options.typescript() {
-                foreign::plain_foreigns(&module.items, &module.name, options)
-            } else {
-                HashMap::new()
-            },
-            direct: if options.release {
-                release::direct_constants(&module.items)
-            } else {
-                HashMap::new()
-            },
-            has_local_missing_adapter: options.rt
-                && !options.effect_bridge.available()
-                && module.items.iter().any(|item| {
-                    matches!(&item.kind, ItemKind::Foreign(f) if adapter::foreign_missing_message(&module.name, f, options.resolved).is_some())
-                }),
-            local_adapter_stubs: if options.adapter_stubs.is_none() {
-                adapter::collect_adapter_stubs(
-                    slice::from_ref(module),
-                    options.resolved,
-                    options.rt,
-                    options.effect_bridge,
-                )
-            } else {
-                HashMap::new()
-            },
-        }
-    }
-}
-
-/// The module's code, printed once, with the position of each source
-/// cursor as a mapping: the span and Flick name of its mark.
-fn print(
-    code: Document<'_>,
-    width: usize,
-    #[cfg(feature = "source-maps")] spans: &[Span],
-    #[cfg(feature = "source-maps")] names: &HashMap<usize, String>,
-) -> Output {
-    let mut out = String::new();
-    #[cfg(feature = "source-maps")]
-    {
-        let mut mappings = Vec::new();
-        let mut observe = |mark: usize, at: Position| {
-            mappings.push((
-                u32::try_from(at.line).unwrap_or(u32::MAX),
-                u32::try_from(at.utf16_column).unwrap_or(u32::MAX),
-                spans[mark],
-                names.get(&mark).cloned(),
-            ));
-        };
-        // writing into a `String` cannot fail
-        let _ = code.pretty_print_observed(width, &mut out, &mut observe);
-        Output {
-            code: out,
-            mappings,
-            imports: Vec::new(),
-        }
-    }
-    #[cfg(not(feature = "source-maps"))]
-    {
-        let _ = code.pretty_print(width, &mut out);
-        Output {
-            code: out,
-            imports: Vec::new(),
-        }
-    }
+    emit::js_at_inner(module, options, physical, location, format)
 }
 
 /// Where a tail call jumps: the function, or the members of its group (see
@@ -517,15 +229,22 @@ struct Gen<'a, 'd> {
     /// the offset it starts at.
     rests: HashMap<String, (usize, String)>,
     /// Release: the top-level functions of the module with a worker taking
-    /// all their arguments at once, by name, with its arity and whether its
-    /// curried form is still needed.
-    workers: HashMap<String, (usize, bool)>,
+    /// all their dictionaries and arguments at once, by name, with `(dicts,
+    /// arity, curried_needed)`.
+    #[cfg(feature = "release-opt")]
+    workers: HashMap<String, (usize, usize, bool)>,
     /// Release: the methods of the module's canonical instances emitted as
     /// constants of their own, by instance and method.
+    #[cfg(feature = "release-opt")]
     direct: HashMap<(String, String), String>,
     /// Release, JS: the plain pure foreigns of the module (see
     /// [`foreign::plain`]), by name, with their arity and import alias.
+    #[cfg(feature = "release-opt")]
     direct_foreigns: HashMap<String, (usize, String)>,
+    /// Release, JS: pure unbridged foreigns with multi-arg pure callbacks
+    /// (#1070): name -> `(arity, alias, callback_arities)`.
+    #[cfg(feature = "release-opt")]
+    callback_foreigns: HashMap<String, (usize, String, Vec<Option<usize>>)>,
     /// The name each imported module goes by (see [`Gen::alias`]).
     aliases: HashMap<String, String>,
     /// The constructors of the module, which a module alias must not shadow.
@@ -538,19 +257,84 @@ struct Gen<'a, 'd> {
     sync_exports: HashMap<String, usize>,
     has_local_missing_adapter: bool,
     local_adapter_stubs: HashMap<(String, String), String>,
+    /// Type declarations of the current module (fallback when `options.types` is `None`).
+    #[cfg(feature = "release-opt")]
+    module_types: HashMap<&'a str, &'a TypeDecl>,
+    /// Per-module `$eq_<n>` helper names generated for closed types in release (#1068).
+    #[cfg(feature = "release-opt")]
+    eq_helpers: HashMap<IrType, String>,
+    /// Statements defining those `$eq_<n>` helpers.
+    #[cfg(feature = "release-opt")]
+    eq_defs: Vec<Stmt<'d>>,
+    /// Hoisted closed dictionary bindings (`key -> (name, is_lazy)`) in release (#1071).
+    #[cfg(feature = "release-opt")]
+    dict_helpers: HashMap<String, (String, bool)>,
+    /// Hoisted closed direct-method bindings (`key -> (name, is_lazy)`) in release (#1071).
+    #[cfg(feature = "release-opt")]
+    method_helpers: HashMap<String, (String, bool)>,
+    /// Module-level statements defining hoisted dictionaries and direct methods (#1071).
+    #[cfg(feature = "release-opt")]
+    dict_defs: Vec<Stmt<'d>>,
+    /// Hoisted service operation bindings (`key -> (name, is_lazy)`) on rt (#1076).
+    op_helpers: HashMap<String, (String, bool)>,
+    /// Hoisted operation definitions waiting to be emitted before the item that uses them (#1076).
+    pending_op_defs: Vec<Stmt<'d>>,
+    /// Top-level JS item names already emitted in this module, for eager-safe op hoisting (#1076).
+    emitted_items: HashSet<String>,
+    /// Enclosing JS function nesting depth, for lifting nested generator stages (#1074).
+    fn_depth: usize,
+    /// Module-level lifted `function* $g_<n>` definitions (#1074).
+    stage_defs: Vec<Stmt<'d>>,
+    /// Non-escaping local `List (Option Prim)` bindings stored as `Prim | null`.
+    #[cfg(feature = "release-opt")]
+    unboxed_option_lists: HashSet<String>,
+    /// Local `Option Prim` bindings (JS ident) currently stored as `Prim | null`.
+    #[cfg(feature = "release-opt")]
+    unboxed_options: HashSet<String>,
+    /// Non-escaping local functions (`Stmt::Fun`) emitted uncurried in release, by name -> arity.
+    #[cfg(feature = "release-opt")]
+    local_uncurried: HashMap<String, usize>,
+    /// Hoisted module constants `$c_* = Some <lit>`, mapped to their payload expression.
+    #[cfg(feature = "release-opt")]
+    hoisted_somes: HashMap<String, Expr>,
 }
 
-/// Includes optional release workers and direct instance methods, whose
-/// physical owner is the same as the binding that defines them.
-pub(crate) fn runtime_exports(item: &Item) -> Vec<String> {
-    let mut names = items::defined(item);
-    if let Some((name, arity)) = release::exported_worker(item) {
-        names.push(format!("{}${arity}", self::names::ident(name)));
+impl Gen<'_, '_> {
+    #[cfg_attr(
+        not(feature = "release-opt"),
+        expect(
+            clippy::unused_self,
+            reason = "matches release-opt signature for unboxed option queries"
+        )
+    )]
+    fn is_unboxed_option(&self, name: &str) -> bool {
+        #[cfg(feature = "release-opt")]
+        {
+            self.unboxed_options.contains(name)
+        }
+        #[cfg(not(feature = "release-opt"))]
+        {
+            let _ = name;
+            false
+        }
     }
-    names.extend(
-        release::direct_methods(item)
-            .into_iter()
-            .map(|(instance, method)| format!("{}${method}", self::names::instance(instance))),
-    );
-    names
+}
+
+#[cfg(not(feature = "release-opt"))]
+pub(super) struct BlockScopes;
+
+#[cfg(not(feature = "release-opt"))]
+impl Gen<'_, '_> {
+    pub(super) fn emit_block_stmts(&mut self, stmts: &[IrStmt], _result: &Expr) -> BlockScopes {
+        for stmt in stmts {
+            self.stmt(stmt);
+        }
+        BlockScopes
+    }
+
+    #[expect(
+        clippy::unused_self,
+        reason = "matches release-opt signature for block scope cleanup"
+    )]
+    pub(super) fn pop_block_scopes(&mut self, _scopes: &BlockScopes) {}
 }

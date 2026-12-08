@@ -10,6 +10,7 @@ use crate::debug::{
     Armed, Breakpoint, BreakpointId, BreakpointSpec, DebugRun, SourceLines, StepMode, StopReason,
 };
 
+use super::step::ActiveEval;
 use super::stepper::SuspendedTask;
 use super::{
     DebugSnapshot, EvalOutcome, ExecutionTier, HotSwapError, StepEvalOutcome, StepTaskId, VmSession,
@@ -36,6 +37,10 @@ pub enum DebugOutcome {
 }
 
 impl Debugger {
+    pub(super) fn is_armed(&self) -> bool {
+        !self.breakpoints.is_empty() || self.break_on_failure
+    }
+
     /// The line of `file` that contains byte `offset`, 1-based.
     fn line_of(starts: &[u32], offset: u32) -> u32 {
         u32::try_from(starts.partition_point(|&start| start <= offset)).unwrap_or(u32::MAX)
@@ -271,24 +276,29 @@ impl VmSession {
     /// [`Self::step`] or [`Self::step_repl_phrase`], stopping on this
     /// session's breakpoints and failure mode. `false` without one.
     pub fn debug_active_eval(&mut self, mode: StepMode) -> bool {
-        let Some(mut state) = self.active_eval.take() else {
+        let Some(ActiveEval::Tier0(mut state)) = self.active_eval.take() else {
             return false;
         };
         state.debug = self.debug_run_for(state.debug.take(), mode);
-        self.active_eval = Some(state);
+        self.active_eval = Some(ActiveEval::Tier0(state));
         true
     }
 
     /// The stop the active cooperative evaluation is paused on, if any.
     #[must_use]
     pub fn active_stop(&self) -> Option<&StopReason> {
-        self.active_eval.as_deref()?.debug.as_deref()?.stop()
+        let Some(ActiveEval::Tier0(state)) = self.active_eval.as_ref() else {
+            return None;
+        };
+        state.debug.as_deref()?.stop()
     }
 
     /// Reads the selected frame of the active cooperative evaluation.
     #[must_use]
     pub fn active_debug_snapshot(&self, frame: usize) -> Option<DebugSnapshot> {
-        let state = self.active_eval.as_deref()?;
+        let Some(ActiveEval::Tier0(state)) = self.active_eval.as_ref() else {
+            return None;
+        };
         let limited = self.sandbox.limits.fuel.is_some();
         Some(state.debug_snapshot(&self.heap, self.program.program(), frame, limited))
     }

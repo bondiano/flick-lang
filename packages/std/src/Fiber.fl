@@ -6,6 +6,7 @@ module Fiber exposing (
   Outlives,
   Provided,
   spawn,
+  spawn_once,
   join,
   await_,
   await_all,
@@ -37,41 +38,60 @@ class Provided (r : ServiceRow) (s : Region)
 
 /// Starts `task` as a child of `owner`; `supervisor` observes its failure.
 /// Both may hold only what outlives the owner.
-spawn : Owner s -> (Failure e ->{Scope s | r} Unit)^c -> (Eff {Scope s | r} e a)^c ->{r} Fiber e a
+spawn :
+  forall (s : Region) (r : ServiceRow) (e : ErrorRow) (c : CaptureRow) (linear a).
+  Owner s -> (Failure e ->{Scope s | r} Unit)^c -> (Eff {Scope s | r} e a)^c ->{r} Fiber e a
 foreign effect spawn from "flick:rt" "fiberSpawn"
   retention owner
 
+/// Starts a one-shot `task` (which may capture affine or linear owners) as a
+/// child of `owner`, transferring its captures atomically into the child fiber.
+spawn_once :
+  forall (s : Region) (r : ServiceRow) (e : ErrorRow) (c : CaptureRow) (linear a).
+  Owner s -> (Failure e ->{Scope s | r} Unit)^c -> Once ((Eff {Scope s | r} e a)^c) ->{r} Fiber e a
+foreign effect spawn_once from "flick:rt" "fiberSpawn"
+  retention owner
+  owned 2
+
 /// Waits for the child: its result, or its failure with the original cause.
-join : Fiber e a ->{Async; e} a
+join : forall (e : ErrorRow) (linear a). Fiber e a ->{Async; e} a
 foreign effect join from "flick:rt" "fiberJoin"
+  owned 0
 
 /// Waits for the child and gives how it ended, without failing.
-await_ : Fiber e a ->{Async} Exit e a
+await_ : forall (e : ErrorRow) (linear a). Fiber e a ->{Async} Exit e a
 foreign effect await_ from "flick:Fiber" "flickAwait"
+  owned 0
 
 /// Waits for every child; how each ended, in order.
-await_all : List (Fiber e a) ->{Async} List (Exit e a)
+await_all : forall (e : ErrorRow) (linear a). List (Fiber e a) ->{Async} List (Exit e a)
 foreign effect await_all from "flick:Fiber" "flickAwaitAll"
+  owned 0
 
 /// Waits for every child: their results in order, or the first failure.
-join_all : List (Fiber e a) ->{Async; e} List a
+join_all : forall (e : ErrorRow) (linear a). List (Fiber e a) ->{Async; e} List a
 foreign effect join_all from "flick:Fiber" "flickJoinAll"
+  owned 0
 
 /// Interrupts the child and waits until it ended; its supervisor sees the
 /// interruption.
-interrupt : Fiber e a ->{Async} Unit
+interrupt : forall (e : ErrorRow) (affine a). Fiber e a ->{Async} Unit
 foreign effect interrupt from "flick:Fiber" "flickInterrupt"
+  owned 0
 
 /// `interrupt`, naming the fiber id of the interruption.
-interrupt_as : Option Float -> Fiber e a ->{Async} Unit
+interrupt_as : forall (e : ErrorRow) (affine a). Option Float -> Fiber e a ->{Async} Unit
 foreign effect interrupt_as from "flick:Fiber" "flickInterruptAs"
   arity 1
+  owned 1
 
 /// Interrupts every child and waits until they ended.
-interrupt_all : List (Fiber e a) ->{Async} Unit
+interrupt_all : forall (e : ErrorRow) (affine a). List (Fiber e a) ->{Async} Unit
 foreign effect interrupt_all from "flick:Fiber" "flickInterruptAll"
+  owned 0
 
 /// `interrupt_all`, naming the fiber id of the interruption.
-interrupt_all_as : Float -> List (Fiber e a) ->{Async} Unit
+interrupt_all_as : forall (e : ErrorRow) (affine a). Float -> List (Fiber e a) ->{Async} Unit
 foreign effect interrupt_all_as from "flick:Fiber" "flickInterruptAllAs"
   arity 1
+  owned 1

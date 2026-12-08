@@ -9,11 +9,11 @@ fn class_definition() -> TypeDef {
             defaults: vec![],
             default_sigs: vec![],
             derive: false,
-        },
+         param_ownership: Vec::new(), },
         variance: Vec::new(),
         native: None,
         waits: Vec::new(),
-    }
+     ownership: Ownership::Unrestricted, }
 }
 
 fn class_support_interface(class_support: bool, dictionary_support: bool) -> Interface {
@@ -42,7 +42,7 @@ fn class_support_interface(class_support: bool, dictionary_support: bool) -> Int
                 variance: Vec::new(),
                 native: None,
                 waits: Vec::new(),
-            },
+             ownership: Ownership::Unrestricted, },
             dictionary_support,
         ),
     ] {
@@ -157,7 +157,7 @@ fn identified_nested_real_class_retains_nominal_dictionary_authority() {
         variance: Vec::new(),
         native: None,
         waits: Vec::new(),
-    });
+     ownership: Ownership::Unrestricted, });
     assert!(read(write(&interface).expect("publishable interface").as_bytes(), "Provider").is_err());
     let mut abstract_view = interface.clone();
     let Form::ModuleContract { requirements } = &mut abstract_view.exports[0]
@@ -223,7 +223,7 @@ fn public_service_projections_do_not_acquire_support_authority() {
                 variance: Vec::new(),
                 native: None,
                 waits: Vec::new(),
-            }),
+             ownership: Ownership::Unrestricted, }),
             blocked: None,
             at: None,
             via: Vec::new(),
@@ -291,7 +291,7 @@ fn nested_nominal_views_establish_companions_not_global_definition_equality() {
                 variance: Vec::new(),
                 native: None,
                 waits: Vec::new(),
-            },
+             ownership: Ownership::Unrestricted, },
             owner_path: vec![],
         }],
         ..Interface::default()
@@ -326,12 +326,12 @@ fn witness_registration_is_owned_types_only_and_tracks_distinct_manifest_provena
                 params: vec![Binder {
                     name: "a".into(),
                     kind: Kind::Type,
-                }],
+                 ownership: Ownership::Unrestricted, }],
                 manifest: Some(Type::app(
                     Type::con("Prelude", "List"),
                     Type::Var("a".into()),
                 )),
-            },
+             ownership: Ownership::Unrestricted, },
             ModuleRequirement::Value {
                 name: "value".into(),
                 ty: Type::con("Prelude", "Int"),
