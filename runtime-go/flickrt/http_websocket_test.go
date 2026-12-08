@@ -3,6 +3,7 @@ package flickrt
 import (
 	"bufio"
 	"encoding/binary"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -557,6 +558,7 @@ func TestWebSocketResponseChecksTheHandshake(t *testing.T) {
 		{"version 8", "GET /ws HTTP/1.1\r\nHost: " + address + "\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 8\r\n\r\n", 426, "13"},
 		{"a short key", "GET /ws HTTP/1.1\r\nHost: " + address + "\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: c2hvcnQ=\r\nSec-WebSocket-Version: 13\r\n\r\n", 400, ""},
 		{"a token list", "GET /ws HTTP/1.1\r\nHost: " + address + "\r\nUpgrade: h2c, websocket\r\nConnection: keep-alive\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n", 101, ""},
+		{"a version list", "GET /ws HTTP/1.1\r\nHost: " + address + "\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13, 8\r\n\r\n", 101, ""},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -626,18 +628,53 @@ func TestWebSocketReceiveNoneOnAPeerClose(t *testing.T) {
 // The server's shutdown closes the connection, so a handler waiting for a
 // message ends instead of leaking.
 func TestWebSocketShutdownWakesAWaitingHandler(t *testing.T) {
-	writing := make(chan struct{}, 1)
+	waking := make(chan string, 1)
 	address, stop := serveSockets(t, socketHandler(func(fb *Fiber, socket Value) Value {
-		defer func() { writing <- struct{}{} }()
-		WebSocketReceive(fb, socket)
+		outcome := ""
+		func() {
+			defer func() {
+				// A panic is the handler's failure, not the wake-up this test
+				// looks for: report it, then let the runtime end the fiber as
+				// it would have.
+				if r := recover(); r != nil {
+					waking <- fmt.Sprintf("the handler panicked: %v", r)
+					panic(r)
+				}
+			}()
+			if WebSocketReceive(fb, socket) != None {
+				outcome = "the handler got a message instead of a close"
+			}
+		}()
+		waking <- outcome
 		return Unit
 	}))
 	client := wsTestClient(t, address)
 	defer client.conn.Close()
 	stop()
 	select {
-	case <-writing:
+	case outcome := <-waking:
+		if outcome != "" {
+			t.Fatal(outcome)
+		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("the handler was left waiting for a message")
+	}
+}
+
+// A send after the close frame went out fails, as it does on Go's socket.
+func TestWebSocketSendAfterCloseFails(t *testing.T) {
+	local, remote := net.Pipe()
+	defer remote.Close()
+	go io.Copy(io.Discard, remote)
+	socket := newSocket(local, bufio.NewReader(strings.NewReader("")))
+	socket.shut(1000)
+	failed := true
+	func() {
+		defer func() { failed = recover() != nil }()
+		WebSocketSendText(rootFiber(), socket, "late")
+		failed = false
+	}()
+	if !failed {
+		t.Fatal("a send after the close went out succeeded")
 	}
 }

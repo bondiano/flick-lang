@@ -84,12 +84,18 @@ export class WebSocket {
 
   /** Sends `text` as a text message. */
   sendText(text: string): Effect.Effect<void, Data> {
-    return Effect.mapError(this.#writer.write(text), toFlick);
+    return this.#send(text);
   }
 
-  /** Sends `bytes` as a binary message. */
+  /** Sends `bytes` as a binary message; each element is a byte, 0 to 255. */
   sendBytes(bytes: ReadonlyArray<number>): Effect.Effect<void, Data> {
-    return Effect.mapError(this.#writer.write(Uint8Array.from(bytes)), toFlick);
+    return this.#send(Uint8Array.from(bytes));
+  }
+
+  /** Writes a message, failing once the close frame went out. */
+  #send(data: string | Uint8Array): Effect.Effect<void, Data> {
+    if (this.#closed) return Effect.fail(toFlick(new Error("the connection is closed")));
+    return Effect.mapError(this.#writer.write(data), toFlick);
   }
 
   /** Closes the connection with the code 1000. */
@@ -120,7 +126,9 @@ export const flickWebsocket = (onSocket: OnSocket) =>
     const socket: Socket = upgraded.success;
     const reader = yield* Effect.result(socket.reader);
     if (reader._tag === "Failure") return REFUSED;
-    const writer = yield* socket.writer;
+    const written = yield* Effect.result(socket.writer);
+    if (written._tag === "Failure") return REFUSED;
+    const writer = written.success;
     const ws = new WebSocket(reader.success, writer);
     // A handler's failure is its connection's: `Exit` keeps it from the server.
     const served = yield* Effect.forkScoped(Effect.ensuring(Effect.exit(onSocket(ws)), ws.close()));

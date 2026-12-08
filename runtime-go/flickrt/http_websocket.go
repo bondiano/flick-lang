@@ -24,6 +24,7 @@ var (
 	wsBinaryTag  = Tag("Http.WebSocket.Message.Binary")
 	wsNotSocket  = errors.New("not a WebSocket request")
 	wsBusySocket = errors.New("another fiber of the handler reads this connection")
+	wsClosed     = errors.New("the connection is closed")
 )
 
 // wsSocket is a WebSocket a handler serves.
@@ -81,7 +82,7 @@ func (s *wsSocket) next(fb *Fiber) ([]byte, byte, error) {
 // send writes a message: text for text, binary otherwise.
 func (s *wsSocket) send(data []byte, text bool) error {
 	if s.closed.Load() {
-		return net.ErrClosed
+		return wsClosed
 	}
 	op := byte(2)
 	if text {
@@ -130,7 +131,8 @@ func WebSocketResponse(fb *Fiber, handler Value) Value {
 	if key == "" || !headerHasToken(upgrade, "websocket") || !headerHasToken(connection, "upgrade") {
 		return bodyResponse(noOptions, 400, nil, *textBody(wsNotSocket.Error(), "text/plain"))
 	}
-	if version := request.Header.Get("Sec-WebSocket-Version"); strings.TrimSpace(version) != "13" {
+	versions := strings.Join(request.Header.Values("Sec-WebSocket-Version"), ",")
+	if !headerHasToken(versions, "13") {
 		headers := record(Rec("Sec-WebSocket-Version", "13"))
 		return bodyResponse(noOptions, 426, headers, *textBody("unsupported WebSocket version", "text/plain"))
 	}

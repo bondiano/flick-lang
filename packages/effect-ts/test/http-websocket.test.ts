@@ -3,7 +3,7 @@ import { test } from "node:test";
 
 import { Effect, Exit, Fiber } from "effect";
 import * as Headers from "effect/http/Headers";
-import type { Reader, Writer } from "effect/socket/Socket";
+import { type CloseEvent, type Reader, type Writer } from "effect/socket/Socket";
 
 import { isWebSocketUpgrade, WebSocket } from "../src/effect/http/HttpWebSocket.ts";
 
@@ -25,6 +25,26 @@ test("a second fiber reading a WebSocket fails instead of hanging", async () => 
     return outcome;
   })));
   assert.equal(Exit.isFailure(second), true, "the second reader is refused");
+});
+
+test("a WebSocket fails to send once it closed", async () => {
+  const written: Array<Uint8Array | string | CloseEvent> = [];
+  const reader: Reader = {
+    pull: Effect.never,
+    upgrade: () => Effect.void,
+  };
+  const writer: Writer = {
+    write: (chunk) => {
+      written.push(chunk);
+      return Effect.void;
+    },
+    writeAll: () => Effect.void,
+  };
+  const socket = new WebSocket(reader, writer);
+  await Effect.runPromise(socket.close());
+  const outcome = await Effect.runPromise(Effect.exit(socket.sendText("late")));
+  assert.equal(Exit.isFailure(outcome), true, "a send after the close fails");
+  assert.equal(written.length, 1, "only the close frame went out");
 });
 
 test("only a WebSocket upgrade is a WebSocket request", () => {
