@@ -115,7 +115,10 @@ fn pack_tarball_installs_via_flick_add_url_and_dependent_builds() {
         &[
             (
                 "flick.toml",
-                "schema-version = 1\n\n[project]\nkind = \"app\"\nentry = \"App.Main\"\n",
+                &format!(
+                    "schema-version = 1\n\n[project]\nkind = \"app\"\nentry = \"App.Main\"\n\n{}",
+                    crate::common::local_std()
+                ),
             ),
             (
                 "src/App/Main.fl",

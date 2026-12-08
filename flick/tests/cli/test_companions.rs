@@ -50,7 +50,10 @@ fn library(name: &str, companion: Option<&str>) -> PathBuf {
     let mut files = vec![
         (
             "flick.toml",
-            "schema-version = 1\n\n[tools]\n\"flick/go\" = [\"go\"]\n\n[project]\nkind = \"lib\"\n",
+            concat!(
+                "schema-version = 1\n\n[tools]\n\"flick/go\" = [\"go\"]\n\n[project]\nkind = \"lib\"\n",
+                crate::official_packages!()
+            ),
         ),
         ("package.json", "{ \"name\": \"@acme/users\" }\n"),
         ("src/Lib/Users.fl", USERS),

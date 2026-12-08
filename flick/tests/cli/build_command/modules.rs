@@ -33,7 +33,10 @@ fn explicit_module_result_keeps_client_server_reachability_diagnostics() {
         &[
             (
                 "flick.toml",
-                "schema-version = 1\n[project]\nkind = \"app\"\nentries = { web = { module = \"App.Web\", target = \"client\" } }\n",
+                concat!(
+                    "schema-version = 1\n[project]\nkind = \"app\"\nentries = { web = { module = \"App.Web\", target = \"client\" } }\n",
+                    crate::official_packages!()
+                ),
             ),
             (
                 "src/App/Db.fl",

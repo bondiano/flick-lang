@@ -380,8 +380,9 @@ let tests =
 "#;
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/tmp/prove_contracts_test_cmd");
     let _ = fs::remove_dir_all(&dir);
+    let lib = format!("{LIB}{}", crate::common::PACKAGES);
     for (file, contents) in [
-        ("flick.toml", LIB),
+        ("flick.toml", lib.as_str()),
         ("src/App/Inventory.fl", CONSUME_BAD),
         ("test/Test/Inventory.fl", suite),
     ] {

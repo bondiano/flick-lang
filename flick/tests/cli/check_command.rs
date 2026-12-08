@@ -239,7 +239,10 @@ let hidden = ui {
     let files = [
         (
             "flick.toml",
-            "schema-version = 1\n[project]\nkind = \"lib\"\n",
+            concat!(
+                "schema-version = 1\n[project]\nkind = \"lib\"\n",
+                crate::official_packages!()
+            ),
         ),
         ("src/App/Page.fl", text),
     ];
@@ -307,7 +310,10 @@ let listed rows = ui { fragment rows }
     let files = [
         (
             "flick.toml",
-            "schema-version = 1\n[project]\nkind = \"lib\"\n",
+            concat!(
+                "schema-version = 1\n[project]\nkind = \"lib\"\n",
+                crate::official_packages!()
+            ),
         ),
         ("src/App/Page.fl", text),
     ];

@@ -14,8 +14,14 @@ use std::process::{Command, Output};
 
 use common::{flick_in, project};
 
-const LIB: &str = "schema-version = 1\n[project]\nkind = \"lib\"\n";
-const GO_LIB: &str = "schema-version = 1\n[tools]\n\"flick/go\" = [\"go\"]\n[project]\nkind = \"lib\"\n[build]\ntarget = \"go\"\n";
+const LIB: &str = concat!(
+    "schema-version = 1\n[project]\nkind = \"lib\"\n",
+    crate::official_packages!()
+);
+const GO_LIB: &str = concat!(
+    "schema-version = 1\n[tools]\n\"flick/go\" = [\"go\"]\n[project]\nkind = \"lib\"\n[build]\ntarget = \"go\"\n",
+    crate::official_packages!()
+);
 
 fn stderr(out: &Output) -> String {
     String::from_utf8_lossy(&out.stderr).into_owned()
@@ -343,8 +349,10 @@ let answer = 42
     assert!(!fail_dir.join("api/index.md").exists());
 
     // `--target go` overrides a default JS project's doc example backend.
-    let js_with_go_grant =
-        "schema-version = 1\n[tools]\n\"flick/go\" = [\"go\"]\n[project]\nkind = \"lib\"\n";
+    let js_with_go_grant = concat!(
+        "schema-version = 1\n[tools]\n\"flick/go\" = [\"go\"]\n[project]\nkind = \"lib\"\n",
+        crate::official_packages!()
+    );
     let override_dir = project(
         "doc_run_target_override",
         &[("flick.toml", js_with_go_grant), ("src/Lib/Api.fl", ok_src)],

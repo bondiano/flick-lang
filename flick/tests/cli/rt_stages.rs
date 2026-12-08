@@ -190,7 +190,11 @@ fn a_new_project_builds_runs_and_tests_on_rt_without_effect() {
 
 /// An app in `name/app` over the library `name/ctl` by path; the app's directory.
 fn with_library(name: &str, build_section: &str, main: &str) -> PathBuf {
-    let config = format!("{APP}{build_section}\n[dependencies]\nctl = {{ path = \"../ctl\" }}\n");
+    let dependencies = "[dependencies]\nctl = { path = \"../ctl\" }\n";
+    let config = format!(
+        "{}{build_section}",
+        APP.replace("[dependencies]\n", dependencies)
+    );
     project(
         name,
         &[

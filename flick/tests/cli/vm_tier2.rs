@@ -214,7 +214,8 @@ fn build_and_run_fvm_loop_image_with_vm_tier_2() {
 
 #[test]
 fn manifest_target_vm_tier_2_executes_integer_loop() {
-    let manifest = "\
+    let manifest = concat!(
+        "\
 schema-version = 1
 
 [project]
@@ -226,7 +227,9 @@ target = \"vm\"
 
 [target.vm]
 tier = \"2\"
-";
+",
+        crate::official_packages!()
+    );
     let dir = project(
         "vm_manifest_tier2",
         &[("flick.toml", manifest), ("src/App/Main.fl", LOOP_MAIN_SRC)],

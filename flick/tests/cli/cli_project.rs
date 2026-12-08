@@ -21,7 +21,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{self, Output, Stdio};
 
-use common::{APP, flick_in, project};
+use common::{APP, BARE_APP, flick_in, project};
 use flick_core::build::runner_path;
 use flick_core::diagnostics::codes::REGISTRY;
 use flick_core::implicit_packages::IMPLICIT_PACKAGES;
@@ -97,7 +97,10 @@ fn explain_reads_a_plugins_code_in_its_package() {
         &[
             (
                 "app/flick.toml",
-                &format!("{APP}\n[dependencies]\ntool = {{ path = \"../tool\" }}\n"),
+                &APP.replace(
+                    "[dependencies]\n",
+                    "[dependencies]\ntool = { path = \"../tool\" }\n",
+                ),
             ),
             ("app/src/App/Main.fl", MAIN),
             ("tool/explain/X001.md", "What X001 means.\n"),
@@ -292,7 +295,7 @@ fn a_wrong_pnpm_or_a_missing_lockfile_changes_nothing() {
     );
     let dir = project(
         "cli_locked",
-        &[("flick.toml", APP), ("package.json", &pinned)],
+        &[("flick.toml", BARE_APP), ("package.json", &pinned)],
     );
     let out = flick_in(&dir, &["--diagnostics", "json", "install", "--locked"]);
     assert_eq!(code(&out), Some(2), "{out:?}");
@@ -429,11 +432,17 @@ fn module_store_persists_plugin_blocks_and_derives_across_cli_runs() {
     let schema = "module App.Schema exposing (Users, User, user_json)\n\nimport Codec\n\nsql table Users \"users\" {\n  id : bigint primary key as BigInt\n  name : text not null as String\n}\n\ntype alias User = { name : String } deriving Schema\n\nuser_json : PureCodec Json User\nlet user_json = codec User.schema {\n  name = field \"name\" String.json\n}\n";
     let ui = "module App.View exposing (badge)\n\nimport Ui\n\nbadge : String -> Ui\nlet badge label = ui { text label }\n";
     let api = "module App.Api exposing (Public)\n\nimport HttpApi.Derive exposing (..)\n\ntype alias Public = {\n  ping : Get \"/ping\" {} Unit {};\n} deriving HttpApi\n";
+    let module_store_app = format!(
+        "{BARE_APP}\n{}ui = \"{v}\"\nhttp = \"{v}\"\ncli = \"{v}\"\n",
+        crate::std_without_prelude!(),
+        v = env!("CARGO_PKG_VERSION")
+    );
     let main = "module App.Main exposing (main, greet, query, check_api)\n\nimport App.Api exposing (Public)\nimport App.Schema exposing (Users)\nimport App.View exposing (badge)\n\ncheck_api : Public -> Public\nlet check_api p = p\n\nlet query = sql {\n  from u in Users\n  select { id = u.id; name = u.name }\n}\n\ngreet : Cli.Command {Host.Console} none\nlet greet = cli \"greet\" {\n  handle fun {} -> Platform.stdout_line \"hi\"\n}\n\nmain : Unit ->{Host.Console; AppError} Unit\nlet main () =\n  let _ = badge \"ok\"\n  Platform.stdout_line \"ok\"\n";
     let dir = project(
         "cli_module_store_plugins",
         &[
-            ("app/flick.toml", APP),
+            // what is checked is the project's: `std` without its prelude
+            ("app/flick.toml", &module_store_app),
             ("app/src/App/Schema.fl", schema),
             ("app/src/App/View.fl", ui),
             ("app/src/App/Api.fl", api),

@@ -427,7 +427,10 @@ fn pack_writes_the_sources_of_a_library() {
 #[ignore = "needs Node and the installed runtime"]
 fn json_reporter_and_json_diagnostics_keep_their_streams() {
     let suite = "module Test.Noisy exposing (tests)\n\nnote : String ->{Host.Console} Unit\nlet note = Platform.stderr_line\n\ntests : List Test.Test\nlet tests = [Test.effect_test \"logs\" (task { note \"to stderr\" })]\n";
-    let config = "schema-version = 1\n\n[project]\nkind = \"lib\"\n";
+    let config = concat!(
+        "schema-version = 1\n\n[project]\nkind = \"lib\"\n",
+        crate::official_packages!()
+    );
     let dir = project(
         "test_streams",
         &[("flick.toml", config), ("test/Test/Noisy.fl", suite)],
@@ -468,7 +471,10 @@ fn the_spec_examples_and_the_ci_set_pass() {
         Some(0)
     );
     let app = root.join("my-app");
+    // `App.Domain` below names `HttpApi` of `http`, which the template does not declare
     let config = fs::read_to_string(app.join("flick.toml")).expect("config");
+    let http = format!("[dependencies]\nhttp = \"{}\"\n", env!("CARGO_PKG_VERSION"));
+    let config = config.replace("[dependencies]\n", &http);
     fs::write(
         app.join("flick.toml"),
         format!("{config}\n[target.js]\nruntime = \"effect\"\n"),

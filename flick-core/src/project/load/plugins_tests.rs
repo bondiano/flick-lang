@@ -36,6 +36,7 @@ mod wrapped;
 
 use super::{check, compile};
 use crate::diagnostics::{Diagnostic, Severity};
+use crate::implicit_packages::IMPLICIT_PACKAGES;
 use crate::ir;
 use crate::plugin::reach::Outside;
 use crate::plugin::source::BlockSource;
@@ -143,6 +144,12 @@ impl Memory {
 }
 
 impl Host for Memory {
+    // its programs name official packages no manifest declares
+
+    fn packages(&self) -> Option<&'static [&'static str]> {
+        Some(IMPLICIT_PACKAGES)
+    }
+
     fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
         self.files
             .borrow()

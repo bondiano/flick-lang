@@ -8,7 +8,8 @@ use std::fs;
 
 use crate::common::{flick_in, project};
 
-const MANIFEST: &str = "\
+const MANIFEST: &str = concat!(
+    "\
 schema-version = 1
 
 [project]
@@ -21,7 +22,9 @@ environment = \"vm/native\"
 
 [lint]
 short-functions = \"warn\"
-";
+",
+    crate::official_packages!()
+);
 
 const MAIN: &str = "\
 module App.Main exposing (main)

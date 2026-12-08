@@ -23,13 +23,15 @@ spin = [\"@spin\"]
 
 const LIB: &str = "schema-version = 1\n[project]\nkind = \"lib\"\n";
 
-const APP: &str = "schema-version = 1
+const APP: &str = concat!(
+    "schema-version = 1
 [project]
 kind = \"app\"
 entries = { main = \"Main\", other = \"Other\" }
-[dependencies]
-lib = { path = \"../lib\" }
-";
+",
+    crate::official_packages!(),
+    "lib = { path = \"../lib\" }\n"
+);
 
 fn answer(n: u32) -> String {
     format!("module Shared.Answer exposing (answer)\n\nanswer : Float\nlet answer = {n}\n")

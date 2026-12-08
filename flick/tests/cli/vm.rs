@@ -54,7 +54,8 @@ fn run_standalone_corpus_cases_without_node_or_go() {
 
 #[test]
 fn run_project_with_vm_manifest_and_tier_selection() {
-    let manifest = "\
+    let manifest = concat!(
+        "\
 schema-version = 1
 
 [project]
@@ -67,7 +68,9 @@ environment = \"vm/native\"
 
 [target.vm]
 tier = \"0\"
-";
+",
+        crate::official_packages!()
+    );
     let main = "\
 module App.Main exposing (main)
 
@@ -284,7 +287,8 @@ let tests = [
 
 #[test]
 fn reachable_js_only_use_fails_with_span_while_unused_import_succeeds() {
-    let manifest = "\
+    let manifest = concat!(
+        "\
 schema-version = 1
 
 [project]
@@ -293,7 +297,9 @@ entry = \"App.Main\"
 
 [build]
 target = \"vm\"
-";
+",
+        crate::official_packages!()
+    );
     let unused_main = "\
 module App.Main exposing (main)
 
@@ -364,16 +370,18 @@ module VmOnly.Greeting exposing (message)
 message : String
 let message = \"from vm-only module\"
 ";
-    let app_manifest = "\
+    let app_manifest = concat!(
+        "\
 schema-version = 1
 
 [project]
 kind = \"app\"
 entry = \"App.Main\"
 
-[dependencies]
-vm-only-pkg = { path = \"pkg\" }
-";
+",
+        crate::official_packages!(),
+        "vm-only-pkg = { path = \"pkg\" }\n"
+    );
     let app_main = "\
 module App.Main exposing (main)
 

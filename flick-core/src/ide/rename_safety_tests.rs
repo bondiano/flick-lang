@@ -2,6 +2,7 @@
 
 use super::tests::{Fixture, fixture_of};
 use crate::diagnostics::{Severity, codes};
+use crate::implicit_packages::IMPLICIT_PACKAGES;
 #[cfg(feature = "native-project")]
 use crate::project::Analysis;
 #[cfg(feature = "native-project")]
@@ -253,6 +254,11 @@ fn pairs_fixture(user: &str, pairs: &str) -> (Analysis, SourceMap) {
 
     struct Memory(BTreeMap<PathBuf, String>);
     impl Host for Memory {
+        // its programs name official packages no manifest declares
+        fn packages(&self) -> Option<&'static [&'static str]> {
+            Some(IMPLICIT_PACKAGES)
+        }
+
         fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
             self.0
                 .get(path)

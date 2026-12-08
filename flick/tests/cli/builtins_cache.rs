@@ -59,7 +59,10 @@ fn a_changed_std_is_checked_again() {
         &[
             (
                 "flick.toml",
-                "schema-version = 1\n\n[project]\nkind = \"lib\"\n",
+                concat!(
+                    "schema-version = 1\n\n[project]\nkind = \"lib\"\n",
+                    crate::official_packages!()
+                ),
             ),
             ("src/App/Main.fl", main),
         ],
@@ -95,7 +98,10 @@ fn moved_sources_and_go_tables_invalidate_cached_interfaces_and_build_inputs() {
         &[
             (
                 "flick.toml",
-                "schema-version = 1\n[project]\nkind = \"lib\"\n",
+                concat!(
+                    "schema-version = 1\n[project]\nkind = \"lib\"\n",
+                    crate::official_packages!()
+                ),
             ),
             (
                 "src/App/Main.fl",
@@ -356,7 +362,10 @@ fn a_changed_std_is_lowered_again() {
     let _ = fs::remove_dir_all(&root);
     let std = copy_packages(&root);
     let cache = root.join("cache");
-    let manifest = "schema-version = 1\n\n[project]\nkind = \"lib\"\n";
+    let manifest = concat!(
+        "schema-version = 1\n\n[project]\nkind = \"lib\"\n",
+        crate::official_packages!()
+    );
     let main = |call: &str| format!("module App.Main exposing (x)\n\nx : String\nlet x = {call}\n");
     let app = project(
         "builtins_cache_lowered/app",
@@ -405,7 +414,10 @@ fn a_cache_cut_short_is_checked_again() {
         &[
             (
                 "flick.toml",
-                "schema-version = 1\n\n[project]\nkind = \"lib\"\n",
+                concat!(
+                    "schema-version = 1\n\n[project]\nkind = \"lib\"\n",
+                    crate::official_packages!()
+                ),
             ),
             (
                 "src/App/Main.fl",

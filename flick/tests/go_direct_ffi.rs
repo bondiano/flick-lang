@@ -79,13 +79,15 @@ fn setup_direct_abi_fixture(base: &Path) -> (PathBuf, PathBuf, PathBuf) {
     fs::write(
         app_dir.join("flick.toml"),
         format!(
-            "{APP}\n\
+            "{}\n\
              [build]\n\
              target = \"go\"\n\n\
-             [dependencies]\n\
-             helper = {{ path = \"../helper\" }}\n\n\
              [target.go.dependencies]\n\
-             \"example.com/flicktest/abi\" = \"v1.0.0\"\n"
+             \"example.com/flicktest/abi\" = \"v1.0.0\"\n",
+            APP.replace(
+                "[dependencies]\n",
+                "[dependencies]\nhelper = { path = \"../helper\" }\n"
+            )
         ),
     )
     .expect("app toml");

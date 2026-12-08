@@ -77,7 +77,13 @@ use std::path::Path;
 
 use common::{flick_in, project};
 
-const CONFIG: &str = "schema-version = 1\n[project]\nkind = \"app\"\nentry = \"App\"\n";
+/// An app `App` that declares every official package, `std` without its
+/// prelude: a program of the fixture backend is its own modules.
+const CONFIG: &str = concat!(
+    "schema-version = 1\n[project]\nkind = \"app\"\nentry = \"App\"\n",
+    crate::std_without_prelude!(),
+    crate::optional_packages!()
+);
 
 fn pinned() -> String {
     format!(

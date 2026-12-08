@@ -82,7 +82,10 @@ fn go_projects_pack_without_node_or_pnpm_and_enforce_checks() {
         &[
             (
                 "flick.toml",
-                "schema-version = 1\n\n[package]\nname = \"goapp\"\nversion = \"1.0.0\"\n\n[project]\nkind = \"app\"\nentry = \"App.Main\"\n\n[build]\ntarget = \"go\"\n",
+                &format!(
+                    "schema-version = 1\n\n[package]\nname = \"goapp\"\nversion = \"1.0.0\"\n\n[project]\nkind = \"app\"\nentry = \"App.Main\"\n\n[build]\ntarget = \"go\"\n\n{}",
+                    crate::common::local_std()
+                ),
             ),
             (
                 "src/App/Main.fl",
@@ -362,7 +365,10 @@ fn go_packed_tarball_installs_via_add_url_and_builds_native_go_without_node() {
         &[
             (
                 "flick.toml",
-                "schema-version = 1\n\n[tools]\n\"flick/go\" = [\"go\"]\n\n[project]\nkind = \"app\"\nentry = \"App.Main\"\n\n[build]\ntarget = \"go\"\n",
+                &format!(
+                    "schema-version = 1\n\n[tools]\n\"flick/go\" = [\"go\"]\n\n[project]\nkind = \"app\"\nentry = \"App.Main\"\n\n[build]\ntarget = \"go\"\n\n{}",
+                    crate::common::local_std()
+                ),
             ),
             (
                 "src/App/Main.fl",

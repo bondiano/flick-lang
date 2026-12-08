@@ -39,7 +39,7 @@ fn a_newer_patch_is_refused_by_the_exact_pin() {
     let manifest = format!("{{ \"name\": \"patch\", \"packageManager\": \"pnpm@{pin}\" }}\n");
     let dir = project(
         "cli_pnpm_newer_patch",
-        &[("flick.toml", APP), ("package.json", &manifest)],
+        &[("flick.toml", BARE_APP), ("package.json", &manifest)],
     );
     let (bin, marker) = fake_pnpm(&dir, "12.16.2");
     let out = flick_with_path(&dir, bin.to_str().expect("utf-8"), &["add", "left-pad"]);
@@ -80,7 +80,7 @@ fn the_pinned_version_passes_the_gate_and_runs_pnpm() {
     let manifest = format!("{{ \"name\": \"patched\", \"packageManager\": \"pnpm@{pin}\" }}\n");
     let dir = project(
         "cli_pnpm_pinned",
-        &[("flick.toml", APP), ("package.json", &manifest)],
+        &[("flick.toml", BARE_APP), ("package.json", &manifest)],
     );
     let (bin, marker) = fake_pnpm(&dir, pin);
     let out = flick_with_path(&dir, bin.to_str().expect("utf-8"), &["add", "left-pad"]);
@@ -134,7 +134,7 @@ fn a_stale_lockfile_is_refused_and_pnpm_speaks_ndjson() {
     let dir = project(
         "cli_stale_lock",
         &[
-            ("flick.toml", APP),
+            ("flick.toml", BARE_APP),
             ("package.json", &manifest),
             ("pnpm-lock.yaml", lock),
             ("pnpm-workspace.yaml", "packages: []\npmOnFail: download\n"),
@@ -176,7 +176,7 @@ fn the_pinned_pnpm_installs_offline_and_keeps_a_frozen_lockfile() {
     let dir = project(
         "cli_pnpm_install",
         &[
-            ("flick.toml", APP),
+            ("flick.toml", BARE_APP),
             ("package.json", &manifest),
             ("pnpm-workspace.yaml", "packages: []\npmOnFail: download\n"),
             ("fixture-dep/package.json", dependency),

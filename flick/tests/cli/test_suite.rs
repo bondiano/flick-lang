@@ -40,7 +40,10 @@ fn project() -> PathBuf {
     fs::create_dir_all(dir.join("src")).expect("dir");
     fs::write(
         dir.join("flick.toml"),
-        "schema-version = 1\n\n[tools]\n\"flick/go\" = [\"go\"]\n\n[project]\nkind = \"lib\"\n",
+        concat!(
+            "schema-version = 1\n\n[tools]\n\"flick/go\" = [\"go\"]\n\n[project]\nkind = \"lib\"\n",
+            crate::official_packages!()
+        ),
     )
     .expect("write");
     fs::write(dir.join("package.json"), "{ \"name\": \"@acme/suite\" }\n").expect("write");

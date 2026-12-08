@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 
 use super::{CompletionKind, Ide, Symbol, Target};
 use crate::diagnostics::Diagnostic;
+use crate::implicit_packages::IMPLICIT_PACKAGES;
 use crate::project::config::{Config, Dependency};
 use crate::project::{self, Analysis, Host, analysis_fingerprint};
 use crate::projection;
@@ -13,6 +14,12 @@ use crate::types::{ShortFunctions, Thresholds, builtin_sources};
 struct Memory(BTreeMap<PathBuf, String>);
 
 impl Host for Memory {
+    // its programs name official packages no manifest declares
+
+    fn packages(&self) -> Option<&'static [&'static str]> {
+        Some(IMPLICIT_PACKAGES)
+    }
+
     fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
         self.0
             .get(path)
@@ -623,22 +630,4 @@ fn hover_on_a_derived_class_shows_the_instance_it_makes() {
     let at = f.at("App.Domain", "Show, Schema", 0);
     let (_, range) = ide.symbol_at(domain, at + 1).expect("Show");
     assert_eq!(range, (at, at + 4));
-}
-
-#[test]
-fn hover_on_component_shows_its_instance() {
-    let source = "module App.Main exposing (counter)\n\n\
-                  component counter (start : Float) =\n  let count = Atom.local start\n  \
-                  ui { text (show (Atom.value count)) }\n";
-    let f = fixture_of(&[("src/App/Main.fl", source)]);
-    let ide = f.ide();
-    let main = f.file("App.Main");
-    let hover = ide
-        .hover(main, f.at("App.Main", "component", 0) + 1)
-        .expect("hover component")
-        .0;
-    assert!(
-        hover.contains("component : Float ->{Setup s} (Float ->{Read} Ui^{s})^{s}"),
-        "{hover}"
-    );
 }

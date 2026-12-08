@@ -15,7 +15,8 @@ fn app(name: &str, runner: &str, main: &str) -> PathBuf {
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(dir.join("src/App")).expect("dir");
     let config = format!(
-        "schema-version = 1\n\n[project]\nkind = \"app\"\nentry = \"App.Main\"\nrunner = \"{runner}\"\n"
+        "schema-version = 1\n\n[project]\nkind = \"app\"\nentry = \"App.Main\"\nrunner = \"{runner}\"\n{}",
+        crate::common::PACKAGES
     );
     fs::write(dir.join("flick.toml"), config).expect("write");
     // These host runners belong to the optional Effect adapter.
@@ -68,7 +69,8 @@ fn the_runtimes_own_runners_run_main_without_the_adapter() {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(dir.join("src/App")).expect("dir");
         let config = format!(
-            "schema-version = 1\n\n[project]\nkind = \"app\"\nentry = \"App.Main\"\nrunner = \"{runner}\"\n"
+            "schema-version = 1\n\n[project]\nkind = \"app\"\nentry = \"App.Main\"\nrunner = \"{runner}\"\n{}",
+            crate::common::PACKAGES
         );
         fs::write(dir.join("flick.toml"), config).expect("write");
         fs::write(dir.join("src/App/Main.fl"), NODE_MAIN).expect("write");
@@ -112,7 +114,7 @@ fn workers_and_cli(name: &str) -> PathBuf {
     fs::write(dir.join("package.json"), ADAPTER).expect("manifest");
     fs::write(
         dir.join("flick.toml"),
-        "schema-version = 1\n\n[project]\nkind = \"app\"\nrunner = \"Runner.Node\"\nentries = { web = { module = \"App.Worker\", runner = \"Runner.Cloudflare\" }, cli = \"App.Cli\" }\n",
+        concat!("schema-version = 1\n\n[project]\nkind = \"app\"\nrunner = \"Runner.Node\"\nentries = { web = { module = \"App.Worker\", runner = \"Runner.Cloudflare\" }, cli = \"App.Cli\" }\n", crate::official_packages!()),
     )
     .expect("write");
     fs::write(dir.join("src/App/Worker.fl"), WORKER).expect("write");
@@ -207,7 +209,8 @@ let main () =
             let _ = fs::remove_dir_all(&dir);
             fs::create_dir_all(dir.join("src/App")).expect("dir");
             let config = format!(
-                "schema-version = 1\n\n[project]\nkind = \"app\"\nentry = \"App.Main\"\nrunner = \"{runner}\"\n"
+                "schema-version = 1\n\n[project]\nkind = \"app\"\nentry = \"App.Main\"\nrunner = \"{runner}\"\n{}",
+                crate::common::PACKAGES
             );
             fs::write(dir.join("flick.toml"), config).expect("write");
             if with_adapter {

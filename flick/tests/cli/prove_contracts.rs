@@ -331,7 +331,7 @@ where
     let dir = project(
         "prove_contracts_unsupported",
         &[
-            ("flick.toml", LIB),
+            ("flick.toml", &format!("{LIB}{}", crate::common::PACKAGES)),
             ("src/App/Unsupported.fl", unsupported),
             ("src/App/Cyclic.fl", cyclic),
         ],
