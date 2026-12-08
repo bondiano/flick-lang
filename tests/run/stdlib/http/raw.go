@@ -261,9 +261,7 @@ func watchReceive(ctx flickrt.Context, client flickrt.Value) flickrt.Value {
 
 // closeClient closes the connection from the client side.
 func closeClient(_ flickrt.Context, client flickrt.Value) flickrt.Value {
-	c := clientOf(client)
-	c.writeFrame(8, binary.BigEndian.AppendUint16(nil, 1000))
-	c.conn.Close()
+	clientOf(client).writeFrame(8, binary.BigEndian.AppendUint16(nil, 1000))
 	return flickrt.Unit
 }
 
