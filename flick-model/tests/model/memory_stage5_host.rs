@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::{fs, io, process};
 
 use flick_core::diagnostics::Severity;
+use flick_core::implicit_packages::IMPLICIT_PACKAGES;
 use flick_core::project::{self, Compiled};
 use flick_core::source::SourceMap;
 use flick_model::run::{compile, counted_main, counted_main_with_bridge, main_of};
@@ -31,6 +32,11 @@ impl project::Host for FsHost {
 
     fn display(&self, p: &Path) -> String {
         p.display().to_string()
+    }
+
+    // the examples' configurations here are made up, without their packages
+    fn packages(&self) -> Option<&'static [&'static str]> {
+        Some(IMPLICIT_PACKAGES)
     }
 }
 
