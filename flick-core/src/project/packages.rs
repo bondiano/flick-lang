@@ -15,6 +15,7 @@ use super::{Host, Project};
 use crate::diagnostics::{Diagnostic, Severity, codes};
 use crate::implicit_packages::{STD, is_implicit_package};
 use crate::source::{SourceMap, Span};
+mod host;
 mod plugin;
 
 pub use plugin::library_plugin;
@@ -133,6 +134,11 @@ impl Packages {
             });
         }
         packages.extend(installed);
+        Self::with(host, packages)
+    }
+
+    /// `packages`, with whether the `std` among them has `Std.Prelude`.
+    fn with(host: &dyn Host, packages: Vec<Package>) -> Self {
         let std_has_prelude = (packages.iter()).any(|p| {
             p.name == STD
                 && (p.source_dir.as_ref())
