@@ -41,8 +41,11 @@ test("a WebSocket fails to send once it closed", async () => {
     writeAll: () => Effect.void,
   };
   const socket = new WebSocket(reader, writer);
+  // The effect is made before the close, as a handler that holds one and runs
+  // it in a retry or a loop does, so only a check at run time sees the close.
+  const prepared = socket.sendText("late");
   await Effect.runPromise(socket.close());
-  const outcome = await Effect.runPromise(Effect.exit(socket.sendText("late")));
+  const outcome = await Effect.runPromise(Effect.exit(prepared));
   assert.equal(Exit.isFailure(outcome), true, "a send after the close fails");
   assert.equal(written.length, 1, "only the close frame went out");
 });

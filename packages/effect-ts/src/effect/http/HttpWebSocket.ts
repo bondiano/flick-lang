@@ -94,8 +94,10 @@ export class WebSocket {
 
   /** Writes a message, failing once the close frame went out. */
   #send(data: string | Uint8Array): Effect.Effect<void, Data> {
-    if (this.#closed) return Effect.fail(toFlick(new Error("the connection is closed")));
-    return Effect.mapError(this.#writer.write(data), toFlick);
+    return Effect.suspend(() => {
+      if (this.#closed) return Effect.fail(toFlick(new Error("the connection is closed")));
+      return Effect.mapError(this.#writer.write(data), toFlick);
+    });
   }
 
   /** Closes the connection with the code 1000. */

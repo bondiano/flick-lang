@@ -805,19 +805,36 @@ func TestWebSocketReceiveNoneOnAPeerClose(t *testing.T) {
 	}
 }
 
+// isInterruption is whether a recovered panic is the runtime's interruption
+// of a fiber, not a defect of the handler. A test that lets an interruption
+// pass has to say so, or a real panic reads as one.
+func isInterruption(r any) bool {
+	failure, ok := r.(*Failure)
+	return ok && failure != nil && causeInterrupted(failure.Cause)
+}
+
 // The server's shutdown closes the connection, so a handler waiting for a
-// message ends instead of leaking.
+// message ends instead of leaking. Its stop closes the socket and interrupts
+// the handler's fiber, which races: a waiting receive ends with the close
+// (`None`) or with the interruption, and both are the contract. Any other
+// panic is a defect, and so is a message that arrives instead.
 func TestWebSocketShutdownWakesAWaitingHandler(t *testing.T) {
 	waking := make(chan string, 1)
 	address, stop := serveSockets(t, socketHandler(func(fb *Fiber, socket Value) Value {
 		outcome := ""
 		func() {
 			defer func() {
-				// A panic is the handler's failure, not the wake-up this test
-				// looks for: report it, then let the runtime end the fiber as
-				// it would have.
-				if r := recover(); r != nil {
+				r := recover()
+				switch {
+				case r == nil:
+					waking <- outcome
+				case isInterruption(r):
+					waking <- ""
+				default:
 					waking <- fmt.Sprintf("the handler panicked: %v", r)
+				}
+				if r != nil {
+					// the runtime ends the fiber as it would have
 					panic(r)
 				}
 			}()
@@ -825,7 +842,6 @@ func TestWebSocketShutdownWakesAWaitingHandler(t *testing.T) {
 				outcome = "the handler got a message instead of a close"
 			}
 		}()
-		waking <- outcome
 		return Unit
 	}))
 	client := wsTestClient(t, address)
@@ -848,13 +864,24 @@ func TestWebSocketSendAfterCloseFails(t *testing.T) {
 	go io.Copy(io.Discard, remote)
 	socket := newSocket(local, bufio.NewReader(strings.NewReader("")))
 	socket.shut(1000)
-	failed := true
+	var panicked any
 	func() {
-		defer func() { failed = recover() != nil }()
+		defer func() { panicked = recover() }()
 		WebSocketSendText(rootFiber(), socket, "late")
-		failed = false
 	}()
-	if !failed {
+	if panicked == nil {
 		t.Fatal("a send after the close went out succeeded")
+	}
+	// The failure is the socket's own `WebSocketError`, not a defect.
+	failure, ok := panicked.(*Failure)
+	if !ok {
+		t.Fatalf("a send after the close panicked with %v, want a failure", panicked)
+	}
+	reason := failure.Cause.firstOf(causeFail)
+	if reason == nil {
+		t.Fatalf("a send after the close failed with %v, want a typed failure", failure)
+	}
+	if data, ok := reason.err.(*Data); !ok || data.Tag != wsErrorTag {
+		t.Fatalf("a send after the close failed with %v, want a WebSocketError", reason.err)
 	}
 }

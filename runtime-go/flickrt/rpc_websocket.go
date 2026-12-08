@@ -294,31 +294,13 @@ func validCloseCode(code uint16) bool {
 // WebSocket whose messages carry the calls of its client; the server's
 // stopping closes it.
 func (s *rpcServer) websocket(ser *rpcSerialization, q *ServerRequest) Value {
-	hr := q.src.r
-	if hr == nil || hr.Method != http.MethodGet || hr.ProtoMajor != 1 || hr.ProtoMinor != 1 ||
-		!headerHasToken(strings.Join(hr.Header.Values("Upgrade"), ","), "websocket") ||
-		!headerHasToken(strings.Join(hr.Header.Values("Connection"), ","), "upgrade") ||
-		hr.Header.Get("Sec-WebSocket-Key") == "" {
-		return bodyResponse(noOptions, 400, nil, *textBody("not a WebSocket request", "text/plain"))
+	var hr *http.Request
+	if q.src != nil {
+		hr = q.src.r
 	}
-	if version := hr.Header.Get("Sec-WebSocket-Version"); strings.TrimSpace(version) != "13" {
-		headers := record(Rec("Sec-WebSocket-Version", "13"))
-		return bodyResponse(noOptions, 426, headers, *textBody("unsupported WebSocket version", "text/plain"))
-	}
-	key := hr.Header.Get("Sec-WebSocket-Key")
-	if decoded, err := base64.StdEncoding.DecodeString(key); err != nil || len(decoded) != 16 {
-		return bodyResponse(noOptions, 400, nil, *textBody("not a WebSocket request", "text/plain"))
-	}
-	// The body of the request is not a WebSocket frame: read it, so none of
-	// it is left for the socket's reader.
-	if hr.Body != nil {
-		n, err := io.Copy(io.Discard, io.LimitReader(hr.Body, wsMaxMessage+1))
-		if err != nil {
-			return bodyResponse(noOptions, 400, nil, *textBody("not a WebSocket request", "text/plain"))
-		}
-		if n > wsMaxMessage {
-			return bodyResponse(noOptions, 413, nil, *textBody("the request body is too big", "text/plain"))
-		}
+	key, refused := wsRequest(hr)
+	if refused != nil {
+		return refused
 	}
 	headers := headerPairs(q.headerRecord())
 	resp := newResponse(101, "", false, nil, nil, nil, false)
