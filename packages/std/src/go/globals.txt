@@ -4,33 +4,6 @@
 # written with its Go types, `Name(float64) float64`, takes and gives them,
 # not values: they are the Go types of the binding's parameters and result.
 
-[global Float]
-pi Pi
-infinity Inf
-nan NaN
-is_nan FloatIsNaN(float64) bool
-is_finite FloatIsFinite(float64) bool
-is_integer FloatIsInteger(float64) bool
-is_safe_integer FloatIsSafeInteger(float64) bool
-abs FloatAbs(float64) float64
-floor FloatFloor(float64) float64
-ceil FloatCeil(float64) float64
-round FloatRound(float64) float64
-trunc FloatTrunc(float64) float64
-sqrt FloatSqrt(float64) float64
-log FloatLog(float64) float64
-
-[global Int]
-to_float IntToFloat(int32) float64
-
 [global BigInt]
 to_number FloatOfBigInt(*big.Int) float64
 to_string BigIntString(*big.Int) string
-
-[global Numeric]
-bigint_of BigIntOfInt(int32) *big.Int
-float_of_bigint FloatOfBigInt(*big.Int) float64
-
-[global Instances]
-float_of_int IntToFloat(int32) float64
-bigint_of_int BigIntOfInt(int32) *big.Int

@@ -71,6 +71,10 @@ class Numeric a => Floating a =
 bigint_of : Int -> BigInt
 foreign pure bigint_of from global "BigInt"
 
+/// Converts a 32-bit `Int` exactly to a `Float`.
+float_of_int : Int -> Float
+foreign pure float_of_int from global "Number"
+
 /// Rounds a `BigInt` to binary64 `Float`, with ties to even. Magnitudes beyond
 /// the rounding range yield a signed infinity.
 float_of_bigint : BigInt -> Float
@@ -85,7 +89,7 @@ instance Numeric Int =
   let pow a b = a ** b
   let negate a = -a
   let from_int n = n
-  let to_float n = Int.to_float n
+  let to_float n = float_of_int n
   let lt a b = a < b
   let le a b = a <= b
   let gt a b = a > b
@@ -99,7 +103,7 @@ instance Numeric Float =
   let rem a b = a % b
   let pow a b = a ** b
   let negate a = -a
-  let from_int n = Int.to_float n
+  let from_int n = float_of_int n
   let to_float x = x
   let lt a b = a < b
   let le a b = a <= b
