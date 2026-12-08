@@ -2,14 +2,23 @@ package flickrt
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/binary"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
+)
+
+// The key and the accept of RFC 6455, 1.3: the handshake of every test
+// client, so that a wrong `wsAccept` never passes.
+const (
+	rfcKey    = "dGhlIHNhbXBsZSBub25jZQ=="
+	rfcAccept = "s3pPLMBiTxaQ9kYGzzhZRbK+xOo="
 )
 
 // wsTestClient dials the server's address and completes the handshake by
@@ -21,7 +30,7 @@ func wsTestClient(t *testing.T, addr string) *wsConn {
 		t.Fatalf("dial: %v", err)
 	}
 	request := "GET /ws HTTP/1.1\r\nHost: " + addr + "\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n" +
-		"Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n"
+		"Sec-WebSocket-Key: " + rfcKey + "\r\nSec-WebSocket-Version: 13\r\n\r\n"
 	if _, err := conn.Write([]byte(request)); err != nil {
 		conn.Close()
 		t.Fatalf("write handshake: %v", err)
@@ -35,6 +44,12 @@ func wsTestClient(t *testing.T, addr string) *wsConn {
 	if head.StatusCode != http.StatusSwitchingProtocols {
 		conn.Close()
 		t.Fatalf("handshake answered %d", head.StatusCode)
+	}
+	// The RFC's example key and the accept it must be answered with, so a
+	// wrong wsAccept fails here and not only in a browser.
+	if accept := head.Header.Get("Sec-WebSocket-Accept"); accept != rfcAccept {
+		conn.Close()
+		t.Fatalf("Sec-WebSocket-Accept %q, want %q", accept, rfcAccept)
 	}
 	return &wsConn{conn: conn, r: r, client: true}
 }
@@ -446,6 +461,135 @@ func TestWebSocketServerRejectsRSV(t *testing.T) {
 	expectClientClose(t, client, 1002)
 }
 
+// The accept key is the RFC's, byte for byte.
+func TestTheAcceptKeyMatchesRFC6455(t *testing.T) {
+	if accept := wsAccept(rfcKey); accept != rfcAccept {
+		t.Fatalf("accept %q, want %q", accept, rfcAccept)
+	}
+}
+
+// A message of 126 or 65536 bytes echoes whole: both extended lengths of a
+// frame are written and read.
+func TestWebSocketServerEchoesExtendedLengths(t *testing.T) {
+	for _, size := range []int{125, 126, 65535, 65536} {
+		t.Run(strconv.Itoa(size), func(t *testing.T) {
+			address, stop := serveSockets(t, socketHandler(echoSocket))
+			defer stop()
+			client := wsTestClient(t, address)
+			defer client.conn.Close()
+			payload := bytes.Repeat([]byte("a"), size)
+			writeClientFrame(t, client.conn, 1, payload, true, true)
+			client.conn.SetReadDeadline(time.Now().Add(10 * time.Second))
+			op, echoed := readFrame(t, client.r)
+			if op != 1 || !bytes.Equal(echoed, payload) {
+				t.Fatalf("echo op %d, %d bytes, want text of %d", op, len(echoed), size)
+			}
+		})
+	}
+}
+
+// The application close codes are the endpoint's to send.
+func TestWebSocketServerAcceptsAnApplicationCloseCode(t *testing.T) {
+	address, stop := serveSockets(t, socketHandler(echoSocket))
+	defer stop()
+	client := wsTestClient(t, address)
+	defer client.conn.Close()
+	writeClientFrame(t, client.conn, 8, binary.BigEndian.AppendUint16(nil, 3000), true, true)
+	expectClientClose(t, client, 3000)
+}
+
+// Only close, ping and pong are control opcodes.
+func TestWebSocketServerRejectsAReservedControlOpcode(t *testing.T) {
+	address, stop := serveSockets(t, socketHandler(echoSocket))
+	defer stop()
+	client := wsTestClient(t, address)
+	defer client.conn.Close()
+	writeClientFrame(t, client.conn, 11, []byte("x"), true, true)
+	expectClientClose(t, client, 1002)
+}
+
+// A rune that the last fragment leaves unfinished is not text (8.1).
+func TestWebSocketServerRejectsATruncatedRuneInTheFinalFragment(t *testing.T) {
+	address, stop := serveSockets(t, socketHandler(echoSocket))
+	defer stop()
+	client := wsTestClient(t, address)
+	defer client.conn.Close()
+	// "€" is 0xe2 0x82 0xac: the last fragment ends after its second byte
+	writeClientFrame(t, client.conn, 1, []byte{0xe2}, false, true)
+	writeClientFrame(t, client.conn, 0, []byte{0x82}, true, true)
+	expectClientClose(t, client, 1007)
+}
+
+// The body of the upgrade request is not a frame: the handler reads the
+// message that follows it.
+func TestWebSocketResponseDrainsTheRequestBody(t *testing.T) {
+	address, stop := serveSockets(t, socketHandler(echoSocket))
+	defer stop()
+	conn, err := net.Dial("tcp", address)
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	defer conn.Close()
+	body := "\x81\x83\x00\x00\x00\x00abc"
+	request := "GET /ws HTTP/1.1\r\nHost: " + address + "\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n" +
+		"Sec-WebSocket-Key: " + rfcKey + "\r\nSec-WebSocket-Version: 13\r\n" +
+		"Content-Length: " + strconv.Itoa(len(body)) + "\r\n\r\n" + body
+	if _, err := conn.Write([]byte(request)); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	r := bufio.NewReader(conn)
+	if _, err := http.ReadResponse(r, nil); err != nil {
+		t.Fatalf("read handshake: %v", err)
+	}
+	client := &wsConn{conn: conn, r: r, client: true}
+	if err := client.write([]byte("real"), true); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	op, echoed := readFrame(t, r)
+	if op != 1 || string(echoed) != "real" {
+		t.Fatalf("echo %d %q, want the message after the body", op, echoed)
+	}
+}
+
+// A client masks what it writes, and the mask it announces restores the
+// payload: checked with no reader of the package in between.
+func TestTheClientMasksItsFrames(t *testing.T) {
+	local, peer := net.Pipe()
+	defer peer.Close()
+	wire := make(chan []byte, 1)
+	go func() {
+		var head [2]byte
+		if _, err := io.ReadFull(peer, head[:]); err != nil {
+			wire <- nil
+			return
+		}
+		// a client's frame carries a four-byte mask before its payload
+		rest := make([]byte, 4+int(head[1]&0x7f))
+		if _, err := io.ReadFull(peer, rest); err != nil {
+			wire <- nil
+			return
+		}
+		wire <- append(head[:], rest...)
+	}()
+	client := &wsConn{conn: local, client: true}
+	if err := client.write([]byte("hi"), true); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	frame := <-wire
+	if len(frame) != 8 {
+		t.Fatalf("frame %v, want a head and two masked bytes", frame)
+	}
+	if frame[1]&0x80 == 0 {
+		t.Fatal("a client's frame is unmasked")
+	}
+	mask := frame[2:6]
+	unmasked := []byte{frame[6] ^ mask[0], frame[7] ^ mask[1]}
+	if string(unmasked) != "hi" {
+		t.Fatalf("the mask restored %q, want %q", unmasked, "hi")
+	}
+}
+
 // A server never masks its frames: a masked one is a protocol error.
 func TestWebSocketClientRejectsAMaskedFrame(t *testing.T) {
 	local, peer := net.Pipe()
@@ -568,6 +712,42 @@ func TestWebSocketResponseChecksTheHandshake(t *testing.T) {
 			}
 			if got := response.Header.Get("Sec-WebSocket-Version"); got != c.version {
 				t.Fatalf("Sec-WebSocket-Version %q, want %q", got, c.version)
+			}
+		})
+	}
+}
+
+// The RPC socket checks the same handshake the HTTP one does: a request
+// that is not a GET, or whose key is not 16 base64 bytes, is refused.
+func TestRPCWebSocketResponseChecksTheHandshake(t *testing.T) {
+	request := func(method, key string) *http.Request {
+		return &http.Request{
+			Method:     method,
+			ProtoMajor: 1,
+			ProtoMinor: 1,
+			Header: http.Header{
+				"Upgrade":               {"websocket"},
+				"Connection":            {"Upgrade"},
+				"Sec-Websocket-Key":     {key},
+				"Sec-Websocket-Version": {"13"},
+			},
+		}
+	}
+	cases := []struct {
+		name   string
+		req    *http.Request
+		status int32
+	}{
+		{"a POST", request("POST", rfcKey), 400},
+		{"a short key", request("GET", "c2hvcnQ="), 400},
+		{"a key that is not base64", request("GET", "not base 64 at all!!"), 400},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			srv := &rpcServer{}
+			response := srv.websocket(nil, &ServerRequest{src: &requestSource{r: c.req}}).(*ServerResponse)
+			if response.status != c.status {
+				t.Fatalf("status %d, want %d", response.status, c.status)
 			}
 		})
 	}

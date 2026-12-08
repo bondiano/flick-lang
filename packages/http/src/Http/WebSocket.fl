@@ -5,10 +5,13 @@
 /// is answered by the platform and never reaches the handler. The largest
 /// message is 16 MiB plus a frame's headroom; a larger one fails the
 /// connection with the close code `1009`. The handler's failure ends its
-/// connection with its close code, and leaves the server and the other
-/// connections as they were. The platform does not check `Origin`: an
-/// application that authenticates browser clients with cookies must check
-/// it itself, since a `ServerRequest` has its headers.
+/// connection, and leaves the server and the other connections as they
+/// were; every close the platform sends is `1000`, since a
+/// `WebSocketError` carries no code. No subprotocol is negotiated: a client
+/// that asks for one with `Sec-WebSocket-Protocol` gets no answer, which a
+/// browser reports by closing the connection. The platform does not check
+/// `Origin` either: an application that authenticates browser clients with
+/// cookies must check it itself, since a `ServerRequest` has its headers.
 module Http.WebSocket exposing (..)
 
 /// A connection to a client.

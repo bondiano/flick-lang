@@ -295,7 +295,7 @@ func validCloseCode(code uint16) bool {
 // stopping closes it.
 func (s *rpcServer) websocket(ser *rpcSerialization, q *ServerRequest) Value {
 	hr := q.src.r
-	if hr == nil ||
+	if hr == nil || hr.Method != http.MethodGet || hr.ProtoMajor != 1 || hr.ProtoMinor != 1 ||
 		!headerHasToken(strings.Join(hr.Header.Values("Upgrade"), ","), "websocket") ||
 		!headerHasToken(strings.Join(hr.Header.Values("Connection"), ","), "upgrade") ||
 		hr.Header.Get("Sec-WebSocket-Key") == "" {
@@ -305,10 +305,25 @@ func (s *rpcServer) websocket(ser *rpcSerialization, q *ServerRequest) Value {
 		headers := record(Rec("Sec-WebSocket-Version", "13"))
 		return bodyResponse(noOptions, 426, headers, *textBody("unsupported WebSocket version", "text/plain"))
 	}
+	key := hr.Header.Get("Sec-WebSocket-Key")
+	if decoded, err := base64.StdEncoding.DecodeString(key); err != nil || len(decoded) != 16 {
+		return bodyResponse(noOptions, 400, nil, *textBody("not a WebSocket request", "text/plain"))
+	}
+	// The body of the request is not a WebSocket frame: read it, so none of
+	// it is left for the socket's reader.
+	if hr.Body != nil {
+		n, err := io.Copy(io.Discard, io.LimitReader(hr.Body, wsMaxMessage+1))
+		if err != nil {
+			return bodyResponse(noOptions, 400, nil, *textBody("not a WebSocket request", "text/plain"))
+		}
+		if n > wsMaxMessage {
+			return bodyResponse(noOptions, 413, nil, *textBody("the request body is too big", "text/plain"))
+		}
+	}
 	headers := headerPairs(q.headerRecord())
 	resp := newResponse(101, "", false, nil, nil, nil, false)
 	resp.upgrade = func(conn net.Conn, rw *bufio.ReadWriter, stopping <-chan struct{}) {
-		accept := wsAccept(hr.Header.Get("Sec-WebSocket-Key"))
+		accept := wsAccept(key)
 		rw.WriteString("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: " + accept + "\r\n\r\n")
 		if rw.Flush() != nil {
 			return
