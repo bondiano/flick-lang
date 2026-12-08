@@ -28,7 +28,7 @@ default = ["release-opt"]
 # (which emits debug REPL phrases) disables it to stay within its bundle budget.
 release-opt = ["flick-backend-support/typed-ir"]
 source-maps = []
-component = ["release-opt", "source-maps", "dep:flick-backend", "flick-backend/session", "dep:ciborium", "dep:flick-diagnostics", "dep:flick-ffi", "flick-ir/cbor"]
+component = ["release-opt", "source-maps", "flick-backend-support/opt", "dep:flick-backend", "flick-backend/session", "dep:ciborium", "dep:flick-diagnostics", "dep:flick-ffi", "flick-ir/cbor"]
 guest = ["component"]
 
 [dependencies]

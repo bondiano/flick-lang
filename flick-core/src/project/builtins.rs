@@ -159,8 +159,32 @@ fn build_builtin_module(idx: usize, stages_by_class: bool) -> LoweredBuiltin {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+fn builtin_from_bundle(bundle: &BuiltinModules, idx: usize) -> LoweredBuiltin {
+    let mut module = bundle.modules[idx].clone();
+    module.each_span_mut(&mut |span| span.file = FileId::new(0));
+    let mut alternatives = bundle.alternatives[idx].clone();
+    for alternative in &mut alternatives {
+        alternative.each_span_mut(&mut |span| span.file = FileId::new(0));
+    }
+    let source = &bundle.sources[idx];
+    LoweredBuiltin {
+        module,
+        source: BuiltinSource {
+            name: source.name.clone(),
+            text: source.text.clone(),
+        },
+        alternatives,
+        declarations: Arc::clone(&bundle.declarations[idx]),
+    }
+}
+
 /// Lowers and caches the built-in module at `idx` in [`types::builtin_sources`]
 /// for the default JS environment without lowering the rest of the standard library.
+///
+/// When a host has installed a persistent [`BuiltinStore`] (native CLI disk
+/// cache), reads from the cached bundle instead of re-checking and re-lowering
+/// individual stdlib modules from scratch on every invocation.
 pub fn builtin_module_at(idx: usize, stages_by_class: bool) -> Option<&'static LoweredBuiltin> {
     let len = types::builtin_sources().len();
     if idx >= len {
@@ -199,7 +223,13 @@ pub fn builtin_module_at(idx: usize, stages_by_class: bool) -> Option<&'static L
             [OnceLock::new(), OnceLock::new()];
         let slots = SLOTS[usize::from(stages_by_class)]
             .get_or_init(|| (0..len).map(|_| OnceLock::new()).collect());
-        Some(slots[idx].get_or_init(build_one))
+        Some(slots[idx].get_or_init(|| {
+            if BUILTIN_STORE.get().is_some() {
+                builtin_from_bundle(builtin_bundle_of(stages_by_class), idx)
+            } else {
+                build_one()
+            }
+        }))
     }
 }
 
