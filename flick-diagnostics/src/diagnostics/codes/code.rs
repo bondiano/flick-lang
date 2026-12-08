@@ -5,6 +5,7 @@ use std::{fmt, str};
 
 /// A part of the diagnostic code registry: defines constants, a `named` lookup
 /// and a `PART_REGISTRY` slice.
+#[cfg(all(feature = "explain", not(target_arch = "wasm32")))]
 macro_rules! codes_part {
     ($($name:ident = $area:ident $number:literal, $title:literal $(as $spelling:literal)?;)*) => {
         $(pub const $name: Code = Code { area: Area::$area, number: $number };)*
@@ -22,10 +23,29 @@ macro_rules! codes_part {
         },)*];
     };
 }
+#[cfg(not(all(feature = "explain", not(target_arch = "wasm32"))))]
+macro_rules! codes_part {
+    ($($name:ident = $area:ident $number:literal, $title:literal $(as $spelling:literal)?;)*) => {
+        $(pub const $name: Code = Code { area: Area::$area, number: $number };)*
+
+        pub(super) fn named(code: Code) -> Option<&'static str> {
+            let _ = code;
+            $($(if code == $name { return Some($spelling); })?)*
+            None
+        }
+
+        pub(super) const PART_REGISTRY: &[CodeInfo] = &[$(CodeInfo {
+            code: $name,
+            title: $title,
+            explain: "",
+        },)*];
+    };
+}
 pub(super) use codes_part;
 
 /// The primary registry in `codes.rs`: defines constants, merges `platform`'s
 /// registry, and publishes `REGISTRY` and `named`.
+#[cfg(all(feature = "explain", not(target_arch = "wasm32")))]
 macro_rules! codes {
     ($($name:ident = $area:ident $number:literal, $title:literal $(as $spelling:literal)?;)*) => {
         $(pub const $name: Code = Code { area: Area::$area, number: $number };)*
@@ -39,6 +59,41 @@ macro_rules! codes {
             code: $name,
             title: $title,
             explain: include_str!(concat!("explain/", stringify!($name), ".md")),
+        },)*];
+
+        const REGISTRY_LEN: usize = CORE_REGISTRY.len() + platform::PART_REGISTRY.len();
+        const MERGED_REGISTRY: [CodeInfo; REGISTRY_LEN] = {
+            let mut out = [CORE_REGISTRY[0]; REGISTRY_LEN];
+            let mut i = 0;
+            while i < CORE_REGISTRY.len() {
+                out[i] = CORE_REGISTRY[i];
+                i += 1;
+            }
+            let mut j = 0;
+            while j < platform::PART_REGISTRY.len() {
+                out[i + j] = platform::PART_REGISTRY[j];
+                j += 1;
+            }
+            out
+        };
+
+        pub static REGISTRY: &[CodeInfo] = &MERGED_REGISTRY;
+    };
+}
+#[cfg(not(all(feature = "explain", not(target_arch = "wasm32"))))]
+macro_rules! codes {
+    ($($name:ident = $area:ident $number:literal, $title:literal $(as $spelling:literal)?;)*) => {
+        $(pub const $name: Code = Code { area: Area::$area, number: $number };)*
+
+        pub(super) fn named(code: Code) -> Option<&'static str> {
+            $($(if code == $name { return Some($spelling); })?)*
+            platform::named(code)
+        }
+
+        const CORE_REGISTRY: &[CodeInfo] = &[$(CodeInfo {
+            code: $name,
+            title: $title,
+            explain: "",
         },)*];
 
         const REGISTRY_LEN: usize = CORE_REGISTRY.len() + platform::PART_REGISTRY.len();

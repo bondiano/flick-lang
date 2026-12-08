@@ -12,17 +12,19 @@ publish.workspace = true
 workspace = true
 
 [features]
+default = ["portable-unicode-paths"]
+portable-unicode-paths = ["dep:caseless", "dep:unicode-normalization"]
 session = []
 host = ["dep:wasmtime", "session"]
 
 [dependencies]
-caseless = "0.2.2"
+caseless = { version = "0.2.2", optional = true }
 ciborium = "0.2.2"
 flick-ir = { path = "../flick-ir", features = ["cbor"] }
 semver = "1.0.28"
 serde = { version = "1.0.229", features = ["derive"] }
 sha2 = "0.10.9"
-unicode-normalization = "0.1.25"
+unicode-normalization = { version = "0.1.25", optional = true }
 wit-bindgen = "0.63.0"
 wasmtime = { workspace = true, optional = true }
 

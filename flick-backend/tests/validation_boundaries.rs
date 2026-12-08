@@ -120,6 +120,7 @@ fn runtime_pins_are_validated_even_when_request_and_result_agree() {
     assert_eq!(validate(&request, &result), Ok(vec![]));
 }
 
+#[cfg(feature = "portable-unicode-paths")]
 #[test]
 fn unicode_case_aliases_collide_with_each_other_and_host_owned_paths() {
     for (left, right) in [
@@ -152,6 +153,7 @@ fn unicode_case_aliases_collide_with_each_other_and_host_owned_paths() {
     assert_eq!(validate(&request(), &result), Ok(vec![]));
 }
 
+#[cfg(feature = "portable-unicode-paths")]
 #[test]
 fn superscript_windows_devices_are_not_regular_output_files() {
     for path in ["COM¹.txt", "x/LPT²", "lpt³.o"] {
@@ -164,6 +166,39 @@ fn superscript_windows_devices_are_not_regular_output_files() {
         result.artifacts[0].path = path.into();
         assert_eq!(validate(&request(), &result), Ok(vec![]), "{path}");
     }
+}
+
+#[cfg(not(feature = "portable-unicode-paths"))]
+#[test]
+fn ascii_fallback_folds_ascii_case_and_rejects_non_ascii_and_control_paths() {
+    for (left, right) in [("App.js", "app.js"), ("Lib", "lib/Main.js")] {
+        let request = request();
+        let mut result = result();
+        result.artifacts[0].path = left.into();
+        let mut other = result.artifacts[0].clone();
+        other.id = "other".into();
+        other.path = right.into();
+        result.artifacts.push(other);
+        assert!(validate(&request, &result).is_err(), "{left} and {right}");
+        result.artifacts.remove(0);
+        let policy = Policy {
+            toolchains: &[],
+            environment: &[],
+            reserved_paths: &[left.into()],
+            authorize_step: &common::authorize,
+            authorize_launch: &common::authorize_launch,
+            limits: Limits::default(),
+        };
+        assert!(validate_result(&request, &result, &policy, &mut inputs(&request)).is_err());
+    }
+    for bad in ["λ/雪.o", "é.txt", "a\x01b.js", "a\nb.js"] {
+        let mut result = result();
+        result.artifacts[0].path = bad.into();
+        assert!(validate(&request(), &result).is_err(), "{bad:?}");
+    }
+    let mut result = result();
+    result.artifacts[0].path = "foo/Bar_1.js".into();
+    assert_eq!(validate(&request(), &result), Ok(vec![]));
 }
 
 struct CountingInputs(usize);
@@ -224,7 +259,9 @@ fn filename_components_fit_common_byte_and_unicode_limits() {
     }
     for path in [
         "x".repeat(255),
+        #[cfg(feature = "portable-unicode-paths")]
         format!("{}a", "é".repeat(127)),
+        #[cfg(feature = "portable-unicode-paths")]
         format!("{}abc", "ᾂ".repeat(63)),
     ] {
         let mut result = result();
@@ -255,6 +292,7 @@ fn launch_identity_includes_the_kind_and_name() {
     assert!(validate(&request, &result).is_err());
 }
 
+#[cfg(feature = "portable-unicode-paths")]
 #[test]
 fn hfs_ignorable_characters_cannot_bypass_output_ownership() {
     for code in [

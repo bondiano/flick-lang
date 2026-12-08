@@ -4,8 +4,6 @@
 //! list. A result that is not certain to match JS, or that JS would throw,
 //! stays a run-time computation.
 
-use std::fmt::Write as _;
-
 use crate::Known;
 use crate::consteval::Op as K;
 use crate::consteval::{self, Const};
@@ -170,90 +168,7 @@ pub(super) fn display(instance: &str, c: Const) -> Option<String> {
     }
 }
 
-/// JS `String(x)`, but `-0` for negative zero like the runtime `show`.
-/// Rust's `{:e}` gives the same shortest digits; only the layout differs.
-#[allow(
-    clippy::cast_possible_truncation,
-    clippy::cast_possible_wrap,
-    clippy::cast_sign_loss,
-    reason = "at most 17 digits, and each cast follows its range check"
-)]
-pub fn js_number(x: f64) -> String {
-    if x.is_nan() {
-        return "NaN".to_owned();
-    }
-    let sign = if x.is_sign_negative() { "-" } else { "" };
-    if x.is_infinite() {
-        return format!("{sign}Infinity");
-    }
-    if x == 0.0 {
-        return format!("{sign}0");
-    }
-    let sci = format!("{:e}", x.abs());
-    let (mantissa, exp) = sci.split_once('e').unwrap_or((&sci, "0"));
-    let digits = even_tie(x.abs(), mantissa.replace('.', ""), exp);
-    let k = digits.len() as i32;
-    // the decimal point sits after `n` digits
-    let n = exp.parse::<i32>().unwrap_or(0) + 1;
-    let body = if k <= n && n <= 21 {
-        format!("{digits}{}", "0".repeat((n - k) as usize))
-    } else if 0 < n && n <= 21 {
-        let (int, frac) = digits.split_at(n as usize);
-        format!("{int}.{frac}")
-    } else if -6 < n && n <= 0 {
-        format!("0.{}{digits}", "0".repeat((-n) as usize))
-    } else {
-        let (first, rest) = digits.split_at(1);
-        let dot = if rest.is_empty() { "" } else { "." };
-        let e = n - 1;
-        format!(
-            "{first}{dot}{rest}e{}{}",
-            if e < 0 { "-" } else { "+" },
-            e.abs()
-        )
-    };
-    format!("{sign}{body}")
-}
-
-/// Rust breaks an exact tie between two shortest spellings upwards, JS
-/// towards the even one: `…562.25` is `…562.3` in Rust, `…562.2` in JS.
-fn even_tie(x: f64, digits: String, exp: &str) -> String {
-    let Some(last) = digits.bytes().last().filter(|d| d % 2 == 1) else {
-        return digits;
-    };
-    let mut lower = digits[..digits.len() - 1].to_owned();
-    lower.push(char::from(last - 1));
-    // 800 places hold every digit of any f64 exactly
-    let exact = format!("{x:.800e}");
-    let (exact, exact_exp) = exact.split_once('e').unwrap_or((&exact, ""));
-    let exact = exact.replace('.', "");
-    let tie = exact_exp == exp && exact.trim_end_matches('0') == format!("{lower}5");
-    let reads_back = format!("{}.{}e{exp}", &lower[..1], &lower[1..]).parse() == Ok(x);
-    if tie && reads_back { lower } else { digits }
-}
-
-/// `JSON.stringify` of a string.
-pub fn json_string(s: &str) -> String {
-    let mut out = String::with_capacity(s.len() + 2);
-    out.push('"');
-    for c in s.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\u{8}' => out.push_str("\\b"),
-            '\u{c}' => out.push_str("\\f"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            c if c < ' ' => {
-                let _ = write!(out, "\\u{:04x}", c as u32);
-            }
-            c => out.push(c),
-        }
-    }
-    out.push('"');
-    out
-}
+pub use crate::js_fmt::{js_number, json_string};
 
 pub(super) fn token(op: BinOp) -> Option<K> {
     Some(match op {

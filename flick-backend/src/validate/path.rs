@@ -1,11 +1,14 @@
 use std::collections::BTreeSet;
 
+#[cfg(feature = "portable-unicode-paths")]
 use caseless::Caseless;
+#[cfg(feature = "portable-unicode-paths")]
 use unicode_normalization::UnicodeNormalization;
 
 use super::{Limits, string};
 
 /// Validate a portable relative path and return its canonical collision key.
+#[cfg(feature = "portable-unicode-paths")]
 fn canonical_key(path: &str, limits: Limits) -> Result<String, String> {
     string(path, limits)?;
     if path.is_empty()
@@ -74,6 +77,53 @@ fn canonical_key(path: &str, limits: Limits) -> Result<String, String> {
     Ok(key)
 }
 
+/// Validate an ASCII-only portable relative path and return its canonical
+/// lowercase collision key when `portable-unicode-paths` is disabled.
+#[cfg(not(feature = "portable-unicode-paths"))]
+fn canonical_key(path: &str, limits: Limits) -> Result<String, String> {
+    string(path, limits)?;
+    if path.is_empty()
+        || !path.is_ascii()
+        || path.bytes().any(|b| {
+            b.is_ascii_control()
+                || matches!(b, b'\\' | b':' | b'<' | b'>' | b'"' | b'|' | b'?' | b'*')
+        })
+    {
+        return Err(format!("invalid backend output path `{path}`"));
+    }
+    for part in path.split('/') {
+        if part.len() > 255 {
+            return Err(format!(
+                "backend output path component exceeds its portable length: `{path}`"
+            ));
+        }
+        let base = part
+            .split('.')
+            .next()
+            .unwrap_or_default()
+            .trim_end_matches(' ')
+            .to_ascii_uppercase();
+        let device_digit = base
+            .strip_prefix("COM")
+            .or_else(|| base.strip_prefix("LPT"));
+        let reserved = matches!(
+            base.as_str(),
+            "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+        ) || device_digit.is_some_and(|digit| {
+            matches!(digit, "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9")
+        });
+        if part.is_empty()
+            || matches!(part, "." | "..")
+            || part.ends_with(['.', ' '])
+            || reserved
+            || dos_short_name(part)
+        {
+            return Err(format!("invalid backend output path `{path}`"));
+        }
+    }
+    Ok(path.to_ascii_lowercase())
+}
+
 fn collides_with_file_prefix(key: &str, paths: &BTreeSet<String>) -> bool {
     let mut prefix = String::new();
     for part in key.split('/') {
@@ -139,6 +189,7 @@ pub(crate) fn check_unowned(
 
 /// The 16 formatting characters ignored by TN1150's `FastUnicodeCompare`.
 /// <https://developer.apple.com/library/archive/technotes/tn/tn1150.html>
+#[cfg(feature = "portable-unicode-paths")]
 fn hfs_ignorable(character: char) -> bool {
     matches!(character, '\u{200c}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{206a}'..='\u{206f}' | '\u{feff}')
 }

@@ -111,6 +111,7 @@ lean:
 feature-check:
     cargo clippy -p flick-core --all-targets --no-default-features -- -D warnings
     for feature in native-js native-project ide contracts; do cargo clippy -p flick-core --all-targets --no-default-features --features "$feature" -- -D warnings || exit $?; done
+    cargo clippy -p flick-backend --all-targets --no-default-features -- -D warnings
     cargo clippy -p flick-ffi --all-targets --no-default-features -- -D warnings
     cargo clippy -p flick-vm --all-targets --no-default-features -- -D warnings
     cargo clippy -p flick-vm --all-targets --no-default-features --features "native-host,record-shapes" -- -D warnings
@@ -121,6 +122,7 @@ feature-check:
 feature-test:
     cargo test -p flick-core --no-default-features --features embedded-std --lib --test features
     for feature in native-js native-project ide contracts; do cargo test -p flick-core --no-default-features --test features --features "embedded-std,$feature" || exit $?; done
+    cargo test -p flick-backend --no-default-features --lib --tests
     cargo test -p flick-ffi --no-default-features
     cargo test -p flick-vm --no-default-features --features "native-host,record-shapes" --lib --test tier2_loops --test tier2_regions --test wasm_deps
 
