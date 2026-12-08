@@ -7,15 +7,15 @@ use std::process::{Command, Output};
 
 use crate::common::{APP, flick_in, project};
 
-fn stdout(out: &Output) -> String {
+pub(crate) fn stdout(out: &Output) -> String {
     String::from_utf8_lossy(&out.stdout).into_owned()
 }
 
-fn stderr(out: &Output) -> String {
+pub(crate) fn stderr(out: &Output) -> String {
     String::from_utf8_lossy(&out.stderr).into_owned()
 }
 
-fn flick_no_path(dir: &Path, args: &[&str]) -> Output {
+pub(crate) fn flick_no_path(dir: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_flick"))
         .args(args)
         .current_dir(dir)

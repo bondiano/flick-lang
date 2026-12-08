@@ -46,6 +46,10 @@ impl Machine<'_, '_> {
         if self.control_intrinsic(kind, binding)? {
             return Ok(());
         }
+        if matches!(kind, Intrinsic::Debug(DebugIntrinsic::Echo)) {
+            let value = self.echo()?;
+            return self.primitive_result(binding, value);
+        }
         if stdlib::is_metered_primitive(kind) {
             return self.metered_primitive(kind, binding);
         }
@@ -217,6 +221,20 @@ impl Machine<'_, '_> {
             &mut FuelCounter(&mut self.fuel),
         )?;
         self.primitive_result(binding, value)
+    }
+
+    /// `echo` writes to the program's stderr, so it needs the console hooks
+    /// a metered primitive does not get.
+    fn echo(&mut self) -> Result<Value, Error> {
+        let mut hooks = HostContext::new(&mut self.fuel, self.host_mode, &mut self.stdout)
+            .with_stderr(&mut self.stderr);
+        if let Some(cb) = self.host_callbacks.as_deref_mut() {
+            hooks = hooks.with_host_callbacks(cb);
+        }
+        if let Some(sink) = self.console_sink.as_deref_mut() {
+            hooks = hooks.with_console_sink(sink);
+        }
+        stdlib::eval_echo(self.heap, &self.scratch, &mut hooks)
     }
 
     fn host_primitive(&mut self, primitive: HostPrimitive) -> Result<Value, Error> {

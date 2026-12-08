@@ -10,8 +10,8 @@ use flick_core::ir::{BinOp, Lit, Pat};
 use flick_core::types::OpClass;
 
 use flick_core::ir::memory::{
-    self, Block, CliIntrinsic, CodeId, DebugSite, Exit, HostPrimitive, HostServiceIntrinsic,
-    Instruction, Intrinsic, Local, Name, Operation, Program,
+    self, Block, CliIntrinsic, CodeId, DebugIntrinsic, DebugSite, Exit, HostPrimitive,
+    HostServiceIntrinsic, Instruction, Intrinsic, Local, Name, Operation, Program,
 };
 
 #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
