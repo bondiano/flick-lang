@@ -7,7 +7,8 @@ use serde::Deserialize;
 use toml::Spanned;
 
 use super::WorkspacePlugin;
-use super::deps::{RawDependency, RawGrants, grants, source};
+use super::dependency::{RawDependency, source};
+use super::deps::{RawGrants, grants};
 use crate::diagnostics::{Diagnostic, codes};
 use crate::source::Span;
 

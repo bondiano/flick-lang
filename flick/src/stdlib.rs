@@ -11,7 +11,7 @@ use std::sync::OnceLock;
 use std::{env, fs};
 
 use flick_core::implicit_packages::{IMPLICIT_PACKAGES, is_implicit_package};
-use flick_core::project::config::{Dependency, Source};
+use flick_core::project::config::{Dependency, Source, official_source};
 use flick_core::project::{self, Project, store};
 use flick_core::source::{FileId, SourceMap, Span};
 use flick_core::types;
@@ -21,22 +21,10 @@ use crate::progress::{Mode, Progress};
 use crate::sources::FsHost;
 use crate::toolchain;
 
-/// The repository whose tags publish the implicit packages.
-const REPOSITORY: &str = "https://github.com/bondiano/flick-lang";
-
-/// The implicit package `name` of this compiler's release.
-fn default_source(name: &str) -> Source {
-    Source::Git {
-        url: REPOSITORY.to_owned(),
-        tag: format!("std-v{}", toolchain::COMPILER),
-        subdir: Some(format!("packages/{name}")),
-    }
-}
-
 fn dependency(name: &str) -> Dependency {
     Dependency {
         name: name.to_owned(),
-        source: default_source(name),
+        source: official_source(name, toolchain::COMPILER),
         span: Span::new(FileId::default(), 0, 0),
     }
 }

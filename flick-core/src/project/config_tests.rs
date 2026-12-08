@@ -328,8 +328,13 @@ fn rejects_invalid_workspaces_and_scripts() {
             codes::P005,
         ),
         (
-            "schema-version = 1\n[project]\nkind = \"lib\"\n[dependencies]\nx = { version = \"1\" }\n",
+            "schema-version = 1\n[project]\nkind = \"lib\"\n[dependencies]\nx = { verison = \"1\" }\n",
             codes::P005,
+        ),
+        // a version alone names an official package, and `x` is none
+        (
+            "schema-version = 1\n[project]\nkind = \"lib\"\n[dependencies]\nx = { version = \"1\" }\n",
+            codes::P032,
         ),
     ] {
         let err = manifest(text).expect_err(text);

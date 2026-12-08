@@ -342,6 +342,7 @@ mod keep_ir_tests {
                 proof_dir: "proofs".into(),
                 entries: Vec::new(),
                 dependencies: Vec::new(),
+                std_prelude: true,
                 target_dependencies: Vec::new(),
                 package: None,
                 host: None,
