@@ -264,6 +264,47 @@ func expectClose(t *testing.T, r *bufio.Reader, code uint16) {
 	}
 }
 
+// expectClientClose is [`expectClose`] with a deadline, so a frame the server
+// never sends fails the test instead of hanging it.
+func expectClientClose(t *testing.T, client *wsConn, code uint16) {
+	t.Helper()
+	client.conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	expectClose(t, client.r, code)
+}
+
+// writeClientFrame writes one frame of `op` with `payload`, optionally final
+// and masked as a client's frames are.
+func writeClientFrame(t *testing.T, conn net.Conn, op byte, payload []byte, fin, masked bool) {
+	t.Helper()
+	first := op
+	if fin {
+		first |= 0x80
+	}
+	head := []byte{first}
+	switch n := len(payload); {
+	case n < 126:
+		head = append(head, byte(n))
+	case n <= 0xffff:
+		head = append(head, 126, byte(n>>8), byte(n))
+	default:
+		head = append(head, 127)
+		head = binary.BigEndian.AppendUint64(head, uint64(n))
+	}
+	if masked {
+		mask := [4]byte{1, 2, 3, 4}
+		head[1] |= 0x80
+		head = append(head, mask[:]...)
+		masked := make([]byte, len(payload))
+		for i := range payload {
+			masked[i] = payload[i] ^ mask[i%4]
+		}
+		payload = masked
+	}
+	if _, err := conn.Write(append(head, payload...)); err != nil {
+		t.Fatalf("write frame: %v", err)
+	}
+}
+
 // A client frame that does not mask its payload is a protocol error.
 func TestWebSocketServerRejectsAnUnmaskedFrame(t *testing.T) {
 	address, stop := serveSockets(t, socketHandler(echoSocket))
@@ -310,6 +351,98 @@ func TestWebSocketServerRejectsAnInterleavedDataFrame(t *testing.T) {
 		t.Fatalf("write: %v", err)
 	}
 	expectClose(t, client.r, 1002)
+}
+
+// A text message that is not UTF-8 fails the connection with 1007.
+func TestWebSocketServerRejectsInvalidText(t *testing.T) {
+	address, stop := serveSockets(t, socketHandler(echoSocket))
+	defer stop()
+	client := wsTestClient(t, address)
+	defer client.conn.Close()
+	writeClientFrame(t, client.conn, 1, []byte{0xff, 0xfe}, true, true)
+	expectClientClose(t, client, 1007)
+}
+
+// A rune split between fragments is still valid text.
+func TestWebSocketServerAcceptsASplitRune(t *testing.T) {
+	address, stop := serveSockets(t, socketHandler(echoSocket))
+	defer stop()
+	client := wsTestClient(t, address)
+	defer client.conn.Close()
+	// "é" is 0xc3 0xa9, one byte in each fragment
+	writeClientFrame(t, client.conn, 1, []byte{0xc3}, false, true)
+	writeClientFrame(t, client.conn, 0, []byte{0xa9}, true, true)
+	client.conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	op, payload := readFrame(t, client.r)
+	if op != 1 || string(payload) != "é" {
+		t.Fatalf("echo %d %q, want text %q", op, payload, "é")
+	}
+}
+
+// A ping is unfragmented and at most 125 bytes.
+func TestWebSocketServerRejectsAFragmentedPing(t *testing.T) {
+	address, stop := serveSockets(t, socketHandler(echoSocket))
+	defer stop()
+	client := wsTestClient(t, address)
+	defer client.conn.Close()
+	writeClientFrame(t, client.conn, 9, []byte("x"), false, true)
+	expectClientClose(t, client, 1002)
+}
+
+func TestWebSocketServerRejectsAnOversizedPing(t *testing.T) {
+	address, stop := serveSockets(t, socketHandler(echoSocket))
+	defer stop()
+	client := wsTestClient(t, address)
+	defer client.conn.Close()
+	writeClientFrame(t, client.conn, 9, make([]byte, 126), true, true)
+	expectClientClose(t, client, 1002)
+}
+
+// A close body of one byte, or a code an endpoint may not send, is a
+// protocol error.
+func TestWebSocketServerRejectsAOneByteClose(t *testing.T) {
+	address, stop := serveSockets(t, socketHandler(echoSocket))
+	defer stop()
+	client := wsTestClient(t, address)
+	defer client.conn.Close()
+	writeClientFrame(t, client.conn, 8, []byte{0x03}, true, true)
+	expectClientClose(t, client, 1002)
+}
+
+func TestWebSocketServerRejectsAReservedCloseCode(t *testing.T) {
+	address, stop := serveSockets(t, socketHandler(echoSocket))
+	defer stop()
+	client := wsTestClient(t, address)
+	defer client.conn.Close()
+	writeClientFrame(t, client.conn, 8, binary.BigEndian.AppendUint16(nil, 1005), true, true)
+	expectClientClose(t, client, 1002)
+}
+
+// The reason of a close is text too.
+func TestWebSocketServerRejectsAnInvalidCloseReason(t *testing.T) {
+	address, stop := serveSockets(t, socketHandler(echoSocket))
+	defer stop()
+	client := wsTestClient(t, address)
+	defer client.conn.Close()
+	body := append(binary.BigEndian.AppendUint16(nil, 1000), 0xff)
+	writeClientFrame(t, client.conn, 8, body, true, true)
+	expectClientClose(t, client, 1007)
+}
+
+// RSV1-3 are reserved until an extension is negotiated.
+func TestWebSocketServerRejectsRSV(t *testing.T) {
+	address, stop := serveSockets(t, socketHandler(echoSocket))
+	defer stop()
+	client := wsTestClient(t, address)
+	defer client.conn.Close()
+	mask := [4]byte{1, 2, 3, 4}
+	frame := []byte{0xC1, 0x81}
+	frame = append(frame, mask[:]...)
+	frame = append(frame, 'A'^mask[0])
+	if _, err := client.conn.Write(frame); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	expectClientClose(t, client, 1002)
 }
 
 // A request that carries the key but does not ask to upgrade is answered

@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 // WebSockets as RFC 6455 has them, enough for the messages of RPC: text
@@ -110,13 +111,21 @@ func (c *wsConn) read() ([]byte, error) {
 func (c *wsConn) readMessage() (byte, []byte, error) {
 	var message []byte
 	opening := byte(0)
+	text := false
+	var pending []byte
 	for {
 		var head [2]byte
 		if _, err := io.ReadFull(c.r, head[:]); err != nil {
 			return 0, nil, err
 		}
+		fin := head[0]&0x80 != 0
 		op, n := head[0]&0x0F, uint64(head[1]&0x7F)
-		// A client masks every frame it sends (RFC 6455, 5.1).
+		if head[0]&0x70 != 0 {
+			// No extension is negotiated, so RSV1-3 must be clear (5.2).
+			c.shut(1002)
+			return 0, nil, errBadFrame
+		}
+		// A client masks every frame it sends (5.1).
 		masked := head[1]&0x80 != 0
 		if !c.client && !masked {
 			c.shut(1002)
@@ -135,6 +144,12 @@ func (c *wsConn) readMessage() (byte, []byte, error) {
 				return 0, nil, err
 			}
 			n = binary.BigEndian.Uint64(b[:])
+		}
+		if op >= 8 && (!fin || n > 125 || op > 10) {
+			// A control frame is unfragmented, at most 125 bytes, and one
+			// of close, ping or pong (5.5).
+			c.shut(1002)
+			return 0, nil, errBadFrame
 		}
 		if n > wsMaxMessage || uint64(len(message))+n > wsMaxMessage {
 			c.shut(1009)
@@ -157,9 +172,18 @@ func (c *wsConn) readMessage() (byte, []byte, error) {
 		}
 		switch op {
 		case 8:
-			code := uint16(1000)
-			if len(payload) >= 2 {
-				code = binary.BigEndian.Uint16(payload)
+			code, ok := closeCode(payload)
+			if !ok {
+				c.shut(1002)
+				return 0, nil, errBadFrame
+			}
+			var reason []byte
+			if len(payload) > 2 {
+				reason = payload[2:]
+			}
+			if !utf8.Valid(reason) {
+				c.shut(1007)
+				return 0, nil, errBadFrame
 			}
 			c.shut(code)
 			return 0, nil, io.EOF
@@ -176,15 +200,76 @@ func (c *wsConn) readMessage() (byte, []byte, error) {
 				return 0, nil, errBadFrame
 			}
 			opening = op
+			text = op == 1
 		} else if op != 0 {
-			// The frames after it continue that message (RFC 6455, 5.4).
+			// The frames after it continue that message (5.4).
 			c.shut(1002)
 			return 0, nil, errBadFrame
 		}
+		if text {
+			var ok bool
+			pending, ok = textChunk(pending, payload, fin)
+			if !ok {
+				c.shut(1007)
+				return 0, nil, errBadFrame
+			}
+		}
 		message = append(message, payload...)
-		if head[0]&0x80 != 0 {
+		if fin {
 			return opening, message, nil
 		}
+	}
+}
+
+// textChunk checks the next fragment of a text message: `pending` is the
+// incomplete rune the fragment before left, and `final` whether this one
+// ends the message. It returns the bytes still incomplete, or false when
+// the message is not UTF-8 (8.1).
+func textChunk(pending, fragment []byte, final bool) ([]byte, bool) {
+	buf := make([]byte, 0, len(pending)+len(fragment))
+	buf = append(buf, pending...)
+	buf = append(buf, fragment...)
+	for len(buf) > 0 {
+		if !utf8.FullRune(buf) {
+			if final {
+				return nil, false
+			}
+			return buf, true
+		}
+		r, size := utf8.DecodeRune(buf)
+		if r == utf8.RuneError && size == 1 {
+			return nil, false
+		}
+		buf = buf[size:]
+	}
+	return nil, true
+}
+
+// closeCode is the code of a close frame's body, 1000 when it has none, and
+// whether the endpoint may send it (5.5.1, 7.4).
+func closeCode(body []byte) (uint16, bool) {
+	switch len(body) {
+	case 0:
+		return 1000, true
+	case 1:
+		return 0, false
+	}
+	code := binary.BigEndian.Uint16(body)
+	return code, validCloseCode(code)
+}
+
+// validCloseCode is whether `code` may go in a close frame: the protocol's
+// codes, the registered ones, and the application ranges (7.4).
+func validCloseCode(code uint16) bool {
+	switch {
+	case code >= 1000 && code <= 1003:
+		return true
+	case code >= 1007 && code <= 1014:
+		return true
+	case code >= 3000 && code <= 4999:
+		return true
+	default:
+		return false
 	}
 }
 
