@@ -41,6 +41,8 @@ bitAnd @flick-lang/runtime/core/text
 bitNot @flick-lang/runtime/core/text
 bitOr @flick-lang/runtime/core/text
 bitXor @flick-lang/runtime/core/text
+borrowOwned @flick-lang/runtime/rt/builtins
+borrowRead @flick-lang/runtime/rt/builtins
 bracket @flick-lang/runtime/rt/owner
 bytesDecodeBase64Url @flick-lang/runtime/core/bytes
 bytesDecodeUtf8 @flick-lang/runtime/core/bytes

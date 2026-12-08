@@ -405,13 +405,15 @@ function* offerAllStep(q: Queue, messages: ReadonlyArray<unknown>): Run {
   return o.left;
 }
 
+function* offerOwnedStep(message: unknown, q: Queue): Run {
+  const accepted: unknown = yield offer(message)(q);
+  return accepted === true ? ok(undefined) : err(message);
+}
+
 export const flickOfferOwned =
   (message: unknown) =>
   (q: Queue): Run =>
-    (function* (): Run {
-      const accepted: unknown = yield offer(message)(q);
-      return accepted === true ? ok(undefined) : err(message);
-    })();
+    offerOwnedStep(message, q);
 
 export const offerAll =
   (messages: ReadonlyArray<unknown>) =>
