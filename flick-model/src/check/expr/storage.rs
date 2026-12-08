@@ -133,6 +133,53 @@ impl Checker<'_> {
         Ok(Some(residual))
     }
 
+    fn storage_receiver_row(&mut self, owner: &CheckedOwner, handle: &Term) -> Check<Type> {
+        let receiver = self.infer(handle)?;
+        match owner {
+            CheckedOwner::Local(s) => {
+                let row = self.fresh();
+                self.unify(
+                    &receiver,
+                    &Type::app(Type::app(prelude("Local"), (**s).clone()), row.clone()),
+                )?;
+                Ok(row)
+            }
+            CheckedOwner::Confined => Ok(receiver),
+            CheckedOwner::Exclusive => {
+                let row = self.fresh();
+                self.unify(&receiver, &Type::app(prelude("Owned"), row.clone()))?;
+                Ok(row)
+            }
+        }
+    }
+
+    fn storage_atomic_load(
+        &mut self,
+        owner: &StorageOwner,
+        field: &Name,
+        handle: &Term,
+    ) -> Check<Type> {
+        let owner = self.storage_owner(owner)?;
+        let row = self.storage_receiver_row(&owner, handle)?;
+        let slot = self.field(&row, field)?;
+        let Type::App(ctor, value) = self.resolve(&slot) else {
+            return error("Storage", "atomic load requires an atomic field");
+        };
+        if *ctor != Type::con("$storage", "Atomic") {
+            return error("Storage", "atomic load requires an atomic field");
+        }
+        self.storage_effect(&owner)?;
+        let ty = (*value).clone();
+        if let CheckedOwner::Local(region) = owner
+            && self.can_hide_storage(&ty)
+        {
+            let caps = self.reach(&region);
+            Ok(Self::qualify_hidden(ty, &[caps]))
+        } else {
+            Ok(ty)
+        }
+    }
+
     pub(super) fn storage_application(&mut self, op: &Storage, args: &[&Term]) -> Check<Type> {
         match (op, args) {
             (Storage::Block(s), [Term::Lam(_, body)]) => self.mut_block(s, body, None),
@@ -179,26 +226,13 @@ impl Checker<'_> {
                     CheckedOwner::Exclusive => Type::app(prelude("Owned"), record),
                 })
             }
+            (Storage::AtomicLoad(owner, field), [handle]) => {
+                self.storage_atomic_load(owner, field, handle)
+            }
             (Storage::Load(owner, field), [handle])
             | (Storage::Store(owner, field), [handle, _]) => {
                 let owner = self.storage_owner(owner)?;
-                let receiver = self.infer(handle)?;
-                let row = match &owner {
-                    CheckedOwner::Local(s) => {
-                        let row = self.fresh();
-                        self.unify(
-                            &receiver,
-                            &Type::app(Type::app(prelude("Local"), (**s).clone()), row.clone()),
-                        )?;
-                        row
-                    }
-                    CheckedOwner::Confined => receiver,
-                    CheckedOwner::Exclusive => {
-                        let row = self.fresh();
-                        self.unify(&receiver, &Type::app(prelude("Owned"), row.clone()))?;
-                        row
-                    }
-                };
+                let row = self.storage_receiver_row(&owner, handle)?;
                 let slot = self.field(&row, field)?;
                 let (mutable, ty) = match self.resolve(&slot) {
                     Type::App(head, value) if *head == Type::con("$storage", "Mutable") => {

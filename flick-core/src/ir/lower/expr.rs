@@ -1,5 +1,6 @@
 //! Expressions, blocks and match arms.
 
+use std::collections::HashMap;
 use std::mem;
 
 use super::Lower;
@@ -9,13 +10,15 @@ use crate::ir::{Arm, BinOp, Expr, ExprKind, Handler, Lit, Param, Pat, Stage, Stm
 use crate::numeric::Arith;
 use crate::source::Span;
 use crate::syntax::cst::Node;
+use crate::syntax::fields::FieldMode;
 use crate::syntax::kind::SyntaxKind as K;
 use crate::syntax::sugar::on_use_application;
 use crate::types::handle::{arm_pattern, failed_pattern, operation_path};
 use crate::types::lang::{self, Lang};
 use crate::types::{
-    Constructor, Dict, Identity, Owner, Range, Ref, StageKey, app_hole, applied_order, children,
-    composed_key, composition, is_pattern, let_parts, param_key, result_key, right_application,
+    Constructor, Dict, Identity, Owner, Range, Ref, StageKey, StorageSpreadInfo, app_hole,
+    applied_order, children, composed_key, composition, is_pattern, let_parts, param_key,
+    result_key, right_application,
 };
 
 impl Lower<'_> {

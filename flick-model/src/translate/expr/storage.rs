@@ -82,6 +82,22 @@ impl Tr<'_> {
                 };
                 apply(Storage::Load(o, field.as_str().into()), self.expr(cell))
             }
+            (
+                StorageOp::Atomic {
+                    owner: o,
+                    field,
+                    access: flick_ir::AtomicAccess::Load(_),
+                },
+                [cell],
+            ) => {
+                let Some(o) = owner(o) else {
+                    return stuck("non-private atomic storage load");
+                };
+                apply(
+                    Storage::AtomicLoad(o, field.as_str().into()),
+                    self.expr(cell),
+                )
+            }
             (StorageOp::Borrow { region }, [cell, callback]) => {
                 let borrow = apply(Storage::Borrow(region.as_str().into()), self.expr(cell));
                 Term::app(borrow, self.expr(callback))

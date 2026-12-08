@@ -211,8 +211,8 @@ pub use type_let::{BudgetKind, EvalBudget, EvalStats};
 pub use typing::{
     Constructor, ForeignInfo, ForeignOwnerNode, ForeignOwnerPolicy, GenericInfo, Identity,
     InstanceInfo, Lift, Owner, OwnerAbstract, OwnerProductivity, OwnerRawHead, OwnerTypeExpr,
-    OwnerTypeKind, OwnerTypeTemplates, Range, Ref, StageKey, Typing, default_method,
-    passes_dictionary,
+    OwnerTypeKind, OwnerTypeTemplates, Range, Ref, StageKey, StorageSpreadInfo, Typing,
+    default_method, passes_dictionary,
 };
 pub use variance::{
     Variance, decl_param_names, format_interface_summary, format_markdown,

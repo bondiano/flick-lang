@@ -20,6 +20,7 @@ use super::typing::range;
 use super::{Checker, Elem};
 
 mod reach;
+mod spread;
 
 const STORAGE_MODULE: &str = "$storage";
 const STATE: &str = "$storage.State";
@@ -356,8 +357,13 @@ impl Checker<'_> {
         });
     }
 
-    fn storage_operation(&mut self, shape: &StorageShape, at: Span, needs_effect: bool) {
-        let owner = match &shape.owner {
+    pub(super) fn resolve_storage_owner(
+        &mut self,
+        shape: &StorageShape,
+        at: Span,
+        needs_effect: bool,
+    ) -> StorageOwner {
+        match &shape.owner {
             ShapeOwner::Local(region) => {
                 if needs_effect {
                     self.require_local(region, at);
@@ -378,7 +384,11 @@ impl Checker<'_> {
                 }
                 StorageOwner::Exclusive
             }
-        };
+        }
+    }
+
+    fn storage_operation(&mut self, shape: &StorageShape, at: Span, needs_effect: bool) {
+        let owner = self.resolve_storage_owner(shape, at, needs_effect);
         self.typing.storage_accesses.insert(range(at), owner);
     }
 
@@ -387,11 +397,7 @@ impl Checker<'_> {
             return false;
         };
         if node.nodes().any(|n| n.kind == K::RecordSpread) {
-            self.error(
-                codes::T003,
-                self.span(node),
-                "a storage allocation needs an initializer for each field",
-            );
+            self.check_storage_spread(node, expected);
             return true;
         }
         let at = self.span(node);

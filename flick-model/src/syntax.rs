@@ -119,6 +119,7 @@ pub enum Storage {
     Borrow(Name),
     Alloc(StorageOwner, Rc<[(Name, StorageFieldMode)]>),
     Load(StorageOwner, Name),
+    AtomicLoad(StorageOwner, Name),
     Store(StorageOwner, Name),
 }
 

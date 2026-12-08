@@ -19,6 +19,7 @@ use crate::iface::Entity;
 use crate::iface::Interface;
 use crate::numeric::Num;
 use crate::source::Span;
+use crate::syntax::fields::FieldMode;
 use crate::types::lang::Lang;
 use flick_ir::Label;
 
@@ -51,6 +52,14 @@ pub fn range(span: Span) -> Range {
     (span.start, span.end)
 }
 
+/// Checked layout of a fresh shallow update (`{ ...r; f = v }`) on a mutable
+/// or atomic storage record.
+#[derive(Debug, Clone)]
+pub struct StorageSpreadInfo {
+    pub owner: flick_ir::StorageOwner,
+    pub slots: Vec<(String, FieldMode)>,
+}
+
 #[derive(Debug, Default)]
 pub struct Typing {
     /// Every top-level entity of the module with its type (see
@@ -66,6 +75,8 @@ pub struct Typing {
     pub mutable_reads: HashSet<Range>,
     /// Qualified allocation, field load or assignment at a source site.
     pub storage_accesses: HashMap<Range, flick_ir::StorageOwner>,
+    /// Fresh shallow spreads `{ ...r; f = v }` on mutable/atomic storage records.
+    pub storage_spreads: HashMap<Range, StorageSpreadInfo>,
     /// Fresh region bound by a block and abstract region supplied by a helper.
     pub storage_blocks: HashMap<Range, String>,
     pub storage_helpers: HashMap<Range, String>,
