@@ -6,6 +6,7 @@ pub mod bridge_select;
 pub mod effects;
 pub mod exports;
 pub mod inline_span;
+pub mod js_fmt;
 pub mod kernel;
 mod lang;
 pub mod loops;
@@ -24,6 +25,7 @@ pub mod consteval;
 pub mod decision;
 pub mod layout;
 pub mod numeric;
+#[cfg(any(feature = "opt", test))]
 pub mod opt;
 #[cfg(any(feature = "specialize", test))]
 pub mod specialize;

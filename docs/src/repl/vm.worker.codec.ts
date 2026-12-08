@@ -2,7 +2,8 @@
 
 import { format_repl_value } from "../playground/wasm/flick_wasm.js";
 import type {
-  CompiledPhrasePayload,
+  CompiledJsRequest,
+  CompiledSessionPayload,
   DocLink,
   HandlerStylePayload,
   JsChunkPayload,
@@ -55,8 +56,9 @@ export interface RawSubmitOk {
       readonly val_entry: MemoryName;
       readonly binder_entries: ReadonlyArray<MemoryName>;
     } | null;
-  };
-  readonly js: JsChunkPayload;
+  } | null;
+  readonly js: JsChunkPayload | null;
+  readonly js_request?: CompiledJsRequest | null;
 }
 
 export interface RawSubmitErr {
@@ -97,11 +99,11 @@ export interface VmStepJson {
 /** The expression phrase a debugger stop paused, until it ends. */
 export interface PausedPhrase {
   readonly raw: RawSubmitOk;
-  readonly compiled: CompiledPhrasePayload;
+  readonly compiled: CompiledSessionPayload;
 }
 
-export const buildCompiledPayload = (raw: RawSubmitOk, source: string): CompiledPhrasePayload => {
-  const kind: CompiledPhrasePayload["kind"] = raw.command === "handle"
+export const buildCompiledPayload = (raw: RawSubmitOk, source: string): CompiledSessionPayload => {
+  const kind: CompiledSessionPayload["kind"] = raw.command === "handle"
     ? "handle"
     : raw.command === "provide"
       ? "provide"
@@ -125,7 +127,8 @@ export const buildCompiledPayload = (raw: RawSubmitOk, source: string): Compiled
     handler_style: raw.phrase.meta?.style,
     handled_effects: raw.phrase.meta?.handled_effects,
     provided_services: raw.phrase.meta?.provided_services,
-    js: raw.js,
+    js: raw.js ?? null,
+    js_request: raw.js_request ?? null,
   };
 };
 

@@ -6,7 +6,7 @@
 //! switch, `:restart`, or automatic crash recovery so they remain visible to
 //! `:t`, `:i`, and completion while failing at use with a `:rerun <N>` hint.
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
 use flick_ir::{Dict, Expr, ExprKind, Item, ItemKind, Module};
 
@@ -17,6 +17,7 @@ use crate::diagnostics::Diagnostic;
 use crate::iface::{Export, Namespace};
 use crate::project::Compilation;
 use crate::resolve::{Import, declarations};
+use crate::sort::sort_dyn;
 use crate::source::FileId;
 use crate::syntax::cst::Node;
 use crate::types::{Type, show_type};
@@ -256,7 +257,7 @@ impl Session {
         if self.lost_modules.is_empty() {
             return None;
         }
-        let modules: BTreeMap<&str, &Module> = compilation
+        let modules: HashMap<&str, &Module> = compilation
             .modules
             .iter()
             .filter(|m| m.name == root_module || m.name.starts_with("Repl.P"))
@@ -264,13 +265,15 @@ impl Session {
             .collect();
         let root_ir = modules.get(root_module)?;
 
-        let mut visited: BTreeSet<(String, String)> = BTreeSet::new();
+        let mut visited: HashSet<(String, String)> = HashSet::new();
         let mut queue: VecDeque<(String, String)> = VecDeque::new();
-        let mut initial_refs = BTreeSet::new();
+        let mut initial_refs = HashSet::new();
         for item in &root_ir.items {
             item.each_body(&mut |expr| collect_expr_refs(expr, &mut initial_refs));
         }
-        for target in initial_refs {
+        let mut initial_targets: Vec<(String, String)> = initial_refs.into_iter().collect();
+        sort_dyn(&mut initial_targets, &mut Ord::cmp);
+        for target in initial_targets {
             if let Some(lost) = self.lost_modules.get(&target) {
                 return Some(lost.clone());
             }
@@ -283,13 +286,15 @@ impl Session {
             let Some(ir_mod) = modules.get(mod_name.as_str()) else {
                 continue;
             };
-            let mut next_refs = BTreeSet::new();
+            let mut next_refs = HashSet::new();
             for item in &ir_mod.items {
                 if item_matches_name(item, &item_name) {
                     item.each_body(&mut |expr| collect_expr_refs(expr, &mut next_refs));
                 }
             }
-            for target in next_refs {
+            let mut next_targets: Vec<(String, String)> = next_refs.into_iter().collect();
+            sort_dyn(&mut next_targets, &mut Ord::cmp);
+            for target in next_targets {
                 if let Some(lost) = self.lost_modules.get(&target) {
                     return Some(lost.clone());
                 }
@@ -379,7 +384,7 @@ fn pat_binds(pat: &flick_ir::Pat, target: &str) -> bool {
     }
 }
 
-fn collect_expr_refs(expr: &Expr, out: &mut BTreeSet<(String, String)>) {
+fn collect_expr_refs(expr: &Expr, out: &mut HashSet<(String, String)>) {
     match &expr.kind {
         ExprKind::Global { module, name, .. } if module.starts_with("Repl.P") => {
             out.insert((module.clone(), name.clone()));
@@ -395,7 +400,7 @@ fn collect_expr_refs(expr: &Expr, out: &mut BTreeSet<(String, String)>) {
     expr.each_child(&mut |child| collect_expr_refs(child, out));
 }
 
-fn collect_dict_refs(dict: &Dict, out: &mut BTreeSet<(String, String)>) {
+fn collect_dict_refs(dict: &Dict, out: &mut HashSet<(String, String)>) {
     match dict {
         Dict::Instance { module, name, args } => {
             if module.starts_with("Repl.P") {

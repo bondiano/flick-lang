@@ -4,6 +4,7 @@ use super::{Ide, hints::strip, tree};
 use crate::iface::{Decl, Namespace};
 use crate::plugin::blocks_under;
 use crate::resolve::declarations;
+use crate::sort::sort_unstable_dyn;
 use crate::source::FileId;
 use crate::syntax::cst::Node;
 use crate::syntax::kind::{FOREIGN_MODES, SyntaxKind as K};
@@ -141,7 +142,9 @@ impl Ide<'_> {
         contextual_keywords(&m.tree, &mut out);
         heads(&m.tree, &mut out);
         // of tokens at one place the head of a plugin's blocks wins
-        out.sort_unstable_by_key(|&(start, end, kind)| (start, kind != MACRO, end, kind));
+        sort_unstable_dyn(&mut out, &mut |&(s1, e1, k1), &(s2, e2, k2)| {
+            (s1, k1 != MACRO, e1, k1).cmp(&(s2, k2 != MACRO, e2, k2))
+        });
         out.dedup_by_key(|t| t.0);
         out
     }
@@ -165,7 +168,7 @@ impl Ide<'_> {
         }
         fold(&m.tree, &mut out);
         out.retain(|(s, e)| text[*s as usize..*e as usize].contains('\n'));
-        out.sort_unstable();
+        sort_unstable_dyn(&mut out, &mut |a, b| a.cmp(b));
         out.dedup();
         out
     }

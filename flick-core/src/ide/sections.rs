@@ -9,6 +9,7 @@ use std::collections::HashMap;
 
 use super::{Ide, tree};
 use crate::diagnostics::{Safety, codes};
+use crate::sort::{sort_dyn, sort_strings, sort_strs};
 use crate::source::FileId;
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
@@ -199,7 +200,7 @@ fn instances(range: (u32, u32), dicts: &HashMap<(u32, u32), Vec<Dict>>) -> Strin
             _ => None,
         })
         .collect();
-    names.sort_unstable();
+    sort_strs(&mut names);
     names.dedup();
     if names.is_empty() {
         String::new()
@@ -308,7 +309,7 @@ fn captures(section: &Node, names: &HashMap<(u32, u32), Ref>, text: &str) -> Vec
         .map(|(&(s, e), _)| text[s as usize..e as usize].to_owned())
         .filter(|name| !bound.contains(&name.as_str()) && !name.starts_with('_'))
         .collect();
-    out.sort();
+    sort_strings(&mut out);
     out.dedup();
     out
 }
@@ -322,7 +323,9 @@ pub(super) fn explicit(node: &Node, text: &str, taken: &[String]) -> Option<(Vec
     // `written` with each hole in `holes` replaced by its parameter's name
     let substituted = |mut holes: Vec<((u32, u32), u32)>, names: &[String]| {
         let mut body = written.clone();
-        holes.sort_by_key(|&(range, _)| Reverse(range));
+        sort_dyn(&mut holes, &mut |&(r1, _), &(r2, _)| {
+            Reverse(r1).cmp(&Reverse(r2))
+        });
         for ((from, to), index) in holes {
             let name = names.get(index as usize - 1)?;
             body.replace_range((from - start) as usize..(to - start) as usize, name);
@@ -413,7 +416,9 @@ pub(super) fn nested_function(node: &Node, text: &str, taken: &mut Vec<String>) 
         };
         edits.push((owner.range(), with));
     }
-    edits.sort_by_key(|&(range, _)| Reverse(range));
+    sort_dyn(&mut edits, &mut |&(r1, _), &(r2, _)| {
+        Reverse(r1).cmp(&Reverse(r2))
+    });
     let mut body = node.text(text);
     for ((from, to), with) in edits {
         body.replace_range((from - start) as usize..(to - start) as usize, &with);

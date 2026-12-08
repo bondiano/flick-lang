@@ -33,7 +33,7 @@ pub type Local = u32;
 pub type CodeId = u32;
 
 /// Qualified identities stay separate; generated names may contain dots.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct Name {
     pub module: String,
     pub name: String,

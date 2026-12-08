@@ -10,6 +10,8 @@
 
 mod compile;
 mod debug;
+#[cfg(test)]
+mod engine_tests;
 mod js_emit;
 #[cfg(test)]
 mod measure_tests;
@@ -23,6 +25,7 @@ mod session_state;
 mod session_state_tests;
 #[cfg(test)]
 mod tests;
+mod wire_value;
 
 use std::collections::BTreeSet;
 use std::slice;
@@ -41,10 +44,49 @@ use crate::utf16::byte_offset;
 
 use compile::{
     AcceptedMeta, VmPayload, build_accepted_response, diagnostics_json, doc_links_json,
-    fix_plan_json, handler_style_json, internal_error_json, js_chunk_json, lower_vm_payload,
+    fix_plan_json, handler_style_json, internal_error_json, js_outcome_fields, lower_vm_payload,
     memory_name_json,
 };
-use js_emit::{PhraseEmitKind, emit_js_phrase};
+use js_emit::{PhraseEmitKind, PreparedJs, prepare_js_phrase};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum EngineMode {
+    Vm,
+    Js,
+    Both,
+}
+
+impl EngineMode {
+    pub(super) fn parse(engine: &str) -> Result<Self, String> {
+        match engine {
+            "vm" => Ok(Self::Vm),
+            "js" => Ok(Self::Js),
+            "both" => Ok(Self::Both),
+            _ => Err(format!(
+                "invalid REPL engine `{engine}`: expected \"vm\", \"js\", or \"both\""
+            )),
+        }
+    }
+
+    pub(super) fn default_for_target() -> Self {
+        #[cfg(target_arch = "wasm32")]
+        {
+            Self::Vm
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            Self::Both
+        }
+    }
+
+    pub(super) const fn needs_vm(self) -> bool {
+        matches!(self, Self::Vm | Self::Both)
+    }
+
+    pub(super) const fn needs_js(self) -> bool {
+        matches!(self, Self::Js | Self::Both)
+    }
+}
 
 /// Persistent browser REPL session over [`flick_core::repl::Session`].
 #[wasm_bindgen]
@@ -56,6 +98,9 @@ pub struct ReplSession {
     js_emitted_builtins: BTreeSet<String>,
     /// Monotonic chunk counter so re-submitted phrases get distinct ES module paths.
     chunk_seq: u64,
+    /// Monotonic counter for non-committing `:time` / `:alloc` JS chunks so
+    /// repeated measurements never collide in the browser `linkCache`.
+    measure_seq: u32,
 }
 
 impl Default for ReplSession {
@@ -75,6 +120,17 @@ impl ReplSession {
             js_phrase_paths: Vec::new(),
             js_emitted_builtins: BTreeSet::new(),
             chunk_seq: 0,
+            measure_seq: 0,
+        }
+    }
+
+    /// Records built-in module names that were actually emitted by the JS
+    /// backend and evaluated into the browser runtime (ignoring malformed JSON).
+    pub fn confirm_js_builtins(&mut self, names_json: &str) {
+        if let Ok(names) = serde_json::from_str::<Vec<String>>(names_json) {
+            for name in names {
+                self.js_emitted_builtins.insert(name);
+            }
         }
     }
 
@@ -91,10 +147,17 @@ impl ReplSession {
     /// command), returning `true` when a phrase was removed and `false` when
     /// the session was already empty.
     pub fn drop_last(&mut self) -> bool {
+        let last_module = self.session.phrases().last().map(|p| p.module.clone());
         if !self.session.rollback_last() {
             return false;
         }
-        self.js_phrase_paths.pop();
+        if self
+            .js_phrase_paths
+            .last()
+            .is_some_and(|(m, _)| Some(m) == last_module.as_ref())
+        {
+            self.js_phrase_paths.pop();
+        }
         true
     }
 
@@ -129,11 +192,62 @@ impl ReplSession {
     }
 
     /// Submits one Flick phrase (declaration, expression, or `let!`) against
-    /// earlier phrases.
-    ///
-    /// Returns either `{ "ok": false, "diagnostics": [...], "fix": ... }` or
-    /// `{ "ok": true, "phrase": {...}, "diagnostics": [...], "vm": {...}, "js": {...} }`.
+    /// earlier phrases for the target's default engine (`"both"` on native,
+    /// `"vm"` on `wasm32`).
     pub fn submit(&mut self, input: &str) -> String {
+        self.submit_inner(input, EngineMode::default_for_target())
+    }
+
+    /// Submits one Flick phrase targeting the selected engine (`"vm" | "js" | "both"`).
+    pub fn submit_with_engine(&mut self, input: &str, engine: &str) -> String {
+        match EngineMode::parse(engine) {
+            Ok(mode) => self.submit_inner(input, mode),
+            Err(err) => internal_error_json(err).to_string(),
+        }
+    }
+
+    /// Submits `:handle <expr>` for the target's default engine.
+    pub fn submit_handle(&mut self, expr: &str) -> String {
+        self.submit_handle_inner(expr, EngineMode::default_for_target())
+    }
+
+    /// Submits `:handle <expr>` for the selected engine (`"vm" | "js" | "both"`).
+    pub fn submit_handle_with_engine(&mut self, expr: &str, engine: &str) -> String {
+        match EngineMode::parse(engine) {
+            Ok(mode) => self.submit_handle_inner(expr, mode),
+            Err(err) => internal_error_json(err).to_string(),
+        }
+    }
+
+    /// Submits `:provide <expr>` for the target's default engine.
+    pub fn submit_provide(&mut self, expr: &str) -> String {
+        self.submit_provide_inner(expr, EngineMode::default_for_target())
+    }
+
+    /// Submits `:provide <expr>` for the selected engine (`"vm" | "js" | "both"`).
+    pub fn submit_provide_with_engine(&mut self, expr: &str, engine: &str) -> String {
+        match EngineMode::parse(engine) {
+            Ok(mode) => self.submit_provide_inner(expr, mode),
+            Err(err) => internal_error_json(err).to_string(),
+        }
+    }
+
+    /// Submits `:bg <expr>` for the target's default engine.
+    pub fn submit_bg(&mut self, expr: &str) -> String {
+        self.submit_bg_inner(expr, EngineMode::default_for_target())
+    }
+
+    /// Submits `:bg <expr>` for the selected engine (`"vm" | "js" | "both"`).
+    pub fn submit_bg_with_engine(&mut self, expr: &str, engine: &str) -> String {
+        match EngineMode::parse(engine) {
+            Ok(mode) => self.submit_bg_inner(expr, mode),
+            Err(err) => internal_error_json(err).to_string(),
+        }
+    }
+}
+
+impl ReplSession {
+    fn submit_inner(&mut self, input: &str, mode: EngineMode) -> String {
         let phrase_index = self.session.phrases().len() + 1;
         let accepted = match self.session.enter(input) {
             Ok(accepted) => accepted,
@@ -167,12 +281,16 @@ impl ReplSession {
             meta.let_bang.as_ref(),
             own_value_entries,
         );
-        let (memory_ir_cbor_b64, root_layer) = match lower_vm_payload(&compilation, &vm_entries) {
-            Ok(pair) => pair,
-            Err(err) => {
-                self.session.rollback_last();
-                return internal_error_json(format!("VM lowering failed: {err}")).to_string();
+        let vm_state = if mode.needs_vm() {
+            match lower_vm_payload(&compilation, &vm_entries) {
+                Ok(pair) => Some(pair),
+                Err(err) => {
+                    self.session.rollback_last();
+                    return internal_error_json(format!("VM lowering failed: {err}")).to_string();
+                }
             }
+        } else {
+            None
         };
 
         let (emit_kind, js_entry, binders) = if let Some(plan) = meta.let_bang.as_ref() {
@@ -186,40 +304,45 @@ impl ReplSession {
         } else {
             (PhraseEmitKind::Declaration, None, &[][..])
         };
-        let js_chunk = match self.emit_and_record_js(
-            &compilation,
-            &meta.module,
-            emit_kind,
-            meta.is_task,
-            js_entry,
-            binders,
-        ) {
-            Ok(chunk) => chunk,
-            Err(err) => {
-                self.session.rollback_last();
-                return internal_error_json(format!("JS emit failed: {err}")).to_string();
+        let js_prepared = if mode.needs_js() {
+            match self.emit_and_record_js(
+                &compilation,
+                phrase_index,
+                &meta.module,
+                emit_kind,
+                meta.is_task,
+                js_entry,
+                meta.show_fn.as_deref(),
+                binders,
+            ) {
+                Ok(prepared) => Some(prepared),
+                Err(err) => {
+                    self.session.rollback_last();
+                    return internal_error_json(format!("JS emit failed: {err}")).to_string();
+                }
             }
+        } else {
+            None
         };
 
+        let vm_payload = vm_state.as_ref().map(|(cbor, root)| VmPayload {
+            entries: &vm_entries,
+            entry: vm_entry.as_ref(),
+            show_entry: show_entry.as_ref(),
+            root_layer: root.as_ref(),
+            memory_ir_cbor_b64: cbor.as_deref(),
+        });
         build_accepted_response(
             &self.session,
             &meta,
             &warnings,
-            &VmPayload {
-                entries: &vm_entries,
-                entry: vm_entry.as_ref(),
-                show_entry: show_entry.as_ref(),
-                root_layer: root_layer.as_ref(),
-                memory_ir_cbor_b64: memory_ir_cbor_b64.as_deref(),
-            },
-            &js_chunk,
+            vm_payload.as_ref(),
+            js_prepared.as_ref(),
         )
         .to_string()
     }
 
-    /// Submits `:handle <expr>` and returns either diagnostics or compiled VM
-    /// and JS payloads plus handled effects and handler calling convention.
-    pub fn submit_handle(&mut self, expr: &str) -> String {
+    fn submit_handle_inner(&mut self, expr: &str, mode: EngineMode) -> String {
         let accepted = match self.session.enter_handle(expr) {
             Ok(accepted) => accepted,
             Err(diagnostics) => return self.inspect_error(&diagnostics),
@@ -241,12 +364,11 @@ impl ReplSession {
                 "handled_effects": handled_effects,
                 "style": handler_style_json(style),
             }),
+            mode,
         )
     }
 
-    /// Submits `:provide <expr>` and returns either diagnostics or compiled VM
-    /// and JS payloads plus provided services.
-    pub fn submit_provide(&mut self, expr: &str) -> String {
+    fn submit_provide_inner(&mut self, expr: &str, mode: EngineMode) -> String {
         let accepted = match self.session.enter_provide(expr) {
             Ok(accepted) => accepted,
             Err(diagnostics) => return self.inspect_error(&diagnostics),
@@ -266,12 +388,11 @@ impl ReplSession {
             &json!({
                 "provided_services": provided_services,
             }),
+            mode,
         )
     }
 
-    /// Submits `:bg <expr>` and returns either diagnostics or compiled VM and
-    /// JS payloads plus task type/effect metadata.
-    pub fn submit_bg(&mut self, expr: &str) -> String {
+    fn submit_bg_inner(&mut self, expr: &str, mode: EngineMode) -> String {
         let accepted = match self.session.enter_bg(expr) {
             Ok(accepted) => accepted,
             Err(diagnostics) => return self.inspect_error(&diagnostics),
@@ -295,11 +416,10 @@ impl ReplSession {
                 "ok_type": ok_type,
                 "err_type": err_type,
             }),
+            mode,
         )
     }
-}
 
-impl ReplSession {
     pub(super) fn inspect_ok(&self, text: &str) -> String {
         let links = doc_links_json(text, &self.session.doc_links_for(text));
         json!({
@@ -318,34 +438,49 @@ impl ReplSession {
         .to_string()
     }
 
+    #[expect(clippy::too_many_arguments, reason = "REPL JS emit helper")]
     fn emit_and_record_js(
         &mut self,
         compilation: &Compilation,
+        phrase_index: usize,
         module: &str,
         kind: PhraseEmitKind,
         is_task: bool,
         entry: Option<&str>,
+        show_entry: Option<&str>,
         binders: &[String],
-    ) -> Result<js_emit::EmittedJsChunk, String> {
+    ) -> Result<PreparedJs, String> {
         let next_seq = self.chunk_seq + 1;
-        let js_chunk = emit_js_phrase(
+        let phrase_id = u32::try_from(phrase_index).unwrap_or(u32::MAX);
+        let prepared = prepare_js_phrase(
             compilation,
+            phrase_id,
             module,
             kind,
             is_task,
             entry,
+            show_entry,
             binders,
             &self.js_phrase_paths,
             next_seq,
             &self.js_emitted_builtins,
         )?;
         self.chunk_seq = next_seq;
-        self.js_phrase_paths
-            .push((js_chunk.module.clone(), js_chunk.path.clone()));
-        for builtin_name in &js_chunk.emitted_builtin_names {
-            self.js_emitted_builtins.insert(builtin_name.clone());
+        match &prepared {
+            #[cfg(not(target_arch = "wasm32"))]
+            PreparedJs::Chunk(chunk) => {
+                self.js_phrase_paths
+                    .push((chunk.module.clone(), chunk.path.clone()));
+                for builtin_name in &chunk.emitted_builtin_names {
+                    self.js_emitted_builtins.insert(builtin_name.clone());
+                }
+            }
+            #[cfg(target_arch = "wasm32")]
+            PreparedJs::Request { module, path, .. } => {
+                self.js_phrase_paths.push((module.clone(), path.clone()));
+            }
         }
-        Ok(js_chunk)
+        Ok(prepared)
     }
 
     #[expect(
@@ -361,49 +496,65 @@ impl ReplSession {
         compilation: &Compilation,
         warnings: &[Diagnostic],
         meta: &Value,
+        mode: EngineMode,
     ) -> String {
+        let phrase_index = self.session.phrases().len();
         let entry = MemoryName::new(module, global_name);
-        let (memory_ir_cbor_b64, root_layer) =
-            match lower_vm_payload(compilation, slice::from_ref(&entry)) {
-                Ok(pair) => pair,
-                Err(err) => {
-                    self.session.rollback_last();
-                    return internal_error_json(format!("VM lowering failed: {err}")).to_string();
-                }
-            };
-        let js_chunk = match self.emit_and_record_js(
-            compilation,
-            module,
-            PhraseEmitKind::SessionCommand,
-            is_task,
-            Some(global_name),
-            &[],
-        ) {
-            Ok(chunk) => chunk,
-            Err(err) => {
-                self.session.rollback_last();
-                return internal_error_json(format!("JS emit failed: {err}")).to_string();
-            }
-        };
-        let warning_events = diagnostics_json(&self.session, warnings);
-        json!({
-            "ok": true,
-            "command": command,
-            "phrase": {
-                "index": self.session.phrases().len(),
-                "module": module,
-                "global_name": global_name,
-                "meta": meta,
-            },
-            "diagnostics": warning_events,
-            "vm": {
+        let vm_json = if mode.needs_vm() {
+            let (memory_ir_cbor_b64, root_layer) =
+                match lower_vm_payload(compilation, slice::from_ref(&entry)) {
+                    Ok(pair) => pair,
+                    Err(err) => {
+                        self.session.rollback_last();
+                        return internal_error_json(format!("VM lowering failed: {err}"))
+                            .to_string();
+                    }
+                };
+            json!({
                 "module": module,
                 "entries": [memory_name_json(&entry)],
                 "entry": memory_name_json(&entry),
                 "root": root_layer.as_ref().map(memory_name_json),
                 "memory_ir_cbor_b64": memory_ir_cbor_b64,
+            })
+        } else {
+            Value::Null
+        };
+        let js_prepared = if mode.needs_js() {
+            match self.emit_and_record_js(
+                compilation,
+                phrase_index,
+                module,
+                PhraseEmitKind::SessionCommand,
+                is_task,
+                Some(global_name),
+                None,
+                &[],
+            ) {
+                Ok(prepared) => Some(prepared),
+                Err(err) => {
+                    self.session.rollback_last();
+                    return internal_error_json(format!("JS emit failed: {err}")).to_string();
+                }
+            }
+        } else {
+            None
+        };
+        let (js_json, js_request_json) = js_outcome_fields(js_prepared.as_ref());
+        let warning_events = diagnostics_json(&self.session, warnings);
+        json!({
+            "ok": true,
+            "command": command,
+            "phrase": {
+                "index": phrase_index,
+                "module": module,
+                "global_name": global_name,
+                "meta": meta,
             },
-            "js": js_chunk_json(&js_chunk),
+            "diagnostics": warning_events,
+            "vm": vm_json,
+            "js": js_json,
+            "js_request": js_request_json,
         })
         .to_string()
     }

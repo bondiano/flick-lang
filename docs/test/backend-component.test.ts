@@ -6,8 +6,6 @@ import { fileURLToPath } from "node:url";
 
 import {
   BackendComponent,
-  base64ToBytes,
-  bytesToBase64,
   extractCoreModule,
   sha256Hex,
   type BackendPin,
@@ -27,7 +25,13 @@ const loadPlaygroundWasm = async (): Promise<{
   readonly Session: new () => {
     update(source: string): string;
     prepare_emit(profile: string, includeDeclarations: boolean): string;
-    finish_emit(profile: string, includeDeclarations: boolean, resultJson: string): string;
+    take_prepared_blob(): Uint8Array;
+    finish_emit_with_bytes(
+      profile: string,
+      includeDeclarations: boolean,
+      resultJson: string,
+      artifactBlob: Uint8Array,
+    ): string;
   };
 }> => {
   const jsUrl = new URL("../src/playground/wasm/flick_wasm.js", import.meta.url).href;
@@ -36,7 +40,13 @@ const loadPlaygroundWasm = async (): Promise<{
     readonly Session: new () => {
       update(source: string): string;
       prepare_emit(profile: string, includeDeclarations: boolean): string;
-      finish_emit(profile: string, includeDeclarations: boolean, resultJson: string): string;
+      take_prepared_blob(): Uint8Array;
+      finish_emit_with_bytes(
+        profile: string,
+        includeDeclarations: boolean,
+        resultJson: string,
+        artifactBlob: Uint8Array,
+      ): string;
     };
   };
   const bgBytes = new Uint8Array(readFileSync(path.join(playgroundWasmDir, "flick_wasm_bg.wasm")));
@@ -122,7 +132,27 @@ test("declared input manifest refuses undeclared, unavailable, and tampered inpu
   assert.deepEqual(await reader("source/tampered"), { ok: false, code: 2 });
 });
 
-test("playground prepare_emit -> component.wasm -> finish_emit round-trips debug, release, and guest diagnostics", async () => {
+test("official JS component exposes session emitPhrase lazily and validates PhraseRequest boundary", async () => {
+  const backend = await BackendComponent.load(componentBytes, componentPin);
+  const res = await backend.emitPhrase({
+    backend: componentPin,
+    phrase_id: 1,
+    module: "Repl.P1",
+    kind: "Expression",
+    entry: "it",
+    is_task: false,
+    show_entry: null,
+    exports: [],
+    program: new Uint8Array([0xff]),
+    prior_phrases: [],
+    options: [{ key: "session.chunk_seq", value: "1" }],
+  });
+  assert.equal(res.ok, false);
+  assert.ok(res.diagnostics.length >= 1);
+  assert.equal(res.diagnostics[0]?.code, "P012");
+});
+
+test("playground prepare_emit -> component.wasm -> finish_emit_with_bytes round-trips debug, release, and guest diagnostics", async () => {
   if (!existsSync(path.join(playgroundWasmDir, "flick_wasm_bg.wasm"))) {
     // Only skipped when running `docs` tests standalone without `just docs-wasm`.
     return;
@@ -139,21 +169,24 @@ test("playground prepare_emit -> component.wasm -> finish_emit round-trips debug
           readonly status: "ready";
           readonly pin: BackendPin;
           readonly request: Omit<BuildRequest, "program"> & { readonly program: ReadonlyArray<number> };
-          readonly program_b64: string;
-          readonly inputs: Readonly<Record<string, string>>;
+          readonly program_range: readonly [number, number];
+          readonly input_ranges: Readonly<Record<string, readonly [number, number]>>;
         };
     if (prepared.status === "done") return prepared.emitted;
 
+    const preparedBlob = session.take_prepared_blob();
+    const [progStart, progLen] = prepared.program_range;
     const request: BuildRequest = {
       ...prepared.request,
-      program: base64ToBytes(prepared.program_b64),
+      program: new Uint8Array(preparedBlob.buffer, preparedBlob.byteOffset + progStart, progLen),
     };
     const inputs = new Map<string, Uint8Array>();
-    for (const [id, b64] of Object.entries(prepared.inputs)) {
-      inputs.set(id, base64ToBytes(b64));
+    for (const [id, [start, len]] of Object.entries(prepared.input_ranges)) {
+      inputs.set(id, new Uint8Array(preparedBlob.buffer, preparedBlob.byteOffset + start, len));
     }
     const checked = await backend.checkTarget(request, inputs);
     let reply: unknown;
+    let replyBlob = new Uint8Array(0);
     if (!checked.ok) {
       reply = { status: "err", descriptor: backend.descriptor, diagnostics: checked.diagnostics };
     } else {
@@ -161,18 +194,31 @@ test("playground prepare_emit -> component.wasm -> finish_emit round-trips debug
       if (!generated.ok) {
         reply = { status: "err", descriptor: backend.descriptor, diagnostics: generated.diagnostics };
       } else {
+        const artifacts = generated.value.artifacts;
+        let total = 0;
+        for (const a of artifacts) total += a.bytes.byteLength;
+        replyBlob = new Uint8Array(total);
+        const artifact_ranges: Array<readonly [number, number]> = [];
+        let offset = 0;
+        for (const a of artifacts) {
+          replyBlob.set(a.bytes, offset);
+          artifact_ranges.push([offset, a.bytes.byteLength]);
+          offset += a.bytes.byteLength;
+        }
         reply = {
           status: "ok",
           descriptor: backend.descriptor,
           result: {
             ...generated.value,
-            artifacts: generated.value.artifacts.map((a) => ({ id: a.id, path: a.path, kind: a.kind, bytes: [] })),
+            artifacts: artifacts.map((a) => ({ id: a.id, path: a.path, kind: a.kind, bytes: [] })),
           },
-          artifact_bytes_b64: generated.value.artifacts.map((a) => bytesToBase64(a.bytes)),
+          artifact_ranges,
         };
       }
     }
-    return JSON.parse(session.finish_emit(profile, includeDeclarations, JSON.stringify(reply))) as Record<string, unknown>;
+    return JSON.parse(
+      session.finish_emit_with_bytes(profile, includeDeclarations, JSON.stringify(reply), replyBlob),
+    ) as Record<string, unknown>;
   };
 
   const program = [

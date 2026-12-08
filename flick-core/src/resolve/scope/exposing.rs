@@ -1,7 +1,7 @@
 //! The interface a module's `exposing` list describes: its own definitions
 //! and the names it re-exports, each with the members that travel with it.
 
-use std::collections::BTreeSet;
+use std::collections::HashSet;
 
 use super::{Found, Scope};
 use crate::diagnostics::{Diagnostic, codes};
@@ -38,7 +38,7 @@ impl Scope<'_> {
                 }
             }
         }
-        let mut seen = BTreeSet::new();
+        let mut seen = HashSet::new();
         exports.retain(|e| seen.insert(e.entity.clone()));
         let hidden = self
             .defs

@@ -17,6 +17,7 @@ use flick_core::types::{
     EvalBudget, TypeQueryOptions, TypeQueryStatus, builtin_sources, builtins, evaluate_type_query,
 };
 
+use crate::utf16::Utf16Cursor;
 use crate::{Demo, Session, byte_offset, path, utf16_offset};
 
 #[derive(Serialize)]
@@ -116,11 +117,12 @@ impl Session {
                 analysis: &self.analysis,
                 sources: &self.sources,
             };
+            let mut cursor = Utf16Cursor::new(&self.text);
             ide.semantic_tokens(file)
                 .into_iter()
                 .map(|(start, end, kind)| SemanticToken {
-                    from: utf16_offset(&self.text, start),
-                    to: utf16_offset(&self.text, end),
+                    from: cursor.offset(start),
+                    to: cursor.offset(end),
                     kind: TOKEN_TYPES
                         .get(kind as usize)
                         .copied()
@@ -167,16 +169,17 @@ impl Session {
         let mut check = |candidate: &str| {
             let mut sources = SourceMap::default();
             let root = path();
-            let trial = project::analyze_with(
+            let trial = project::analyze_rt_editor_with(
                 &Demo(candidate),
                 &mut sources,
-                Some(&self.rt),
+                None,
                 slice::from_ref(&root),
                 &mut cache,
             );
             let edited = trial.modules.iter().find(|module| module.path == root)?;
             (sources.get(edited.file).text == candidate).then_some((sources, trial.diagnostics))
         };
+        let mut cursor = Utf16Cursor::new(&self.text);
         let actions: Vec<ActionObj> = ide
             .actions_with_analysis(file, start, end, &mut check)
             .into_iter()
@@ -187,8 +190,8 @@ impl Session {
                     .edits
                     .into_iter()
                     .map(|edit| EditObj {
-                        from: utf16_offset(&self.text, edit.span.start),
-                        to: utf16_offset(&self.text, edit.span.end),
+                        from: cursor.offset(edit.span.start),
+                        to: cursor.offset(edit.span.end),
                         text: edit.replacement,
                     })
                     .collect(),

@@ -4,7 +4,7 @@
 //! into a closed [`Type`] with generalized free type variables, and detects
 //! identifier/operator queries that should fall back to fuzzy name search.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 
 use crate::diagnostics::{Diagnostic, Severity, codes};
 use crate::source::{FileId, Span};
@@ -37,7 +37,7 @@ pub(super) enum ParsedQuery {
 pub(super) fn parse_search_query(
     raw: &str,
     file: FileId,
-    known_types: &BTreeSet<String>,
+    known_types: &HashSet<String>,
 ) -> Result<ParsedQuery, Vec<Diagnostic>> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
@@ -165,9 +165,9 @@ fn is_single_upper_con(s: &str) -> bool {
 
 pub(super) struct QueryConverter<'a> {
     pub(super) text: &'a str,
-    bound: BTreeSet<String>,
+    bound: HashSet<String>,
     free_vars: Vec<(String, Kind)>,
-    seen_free: BTreeSet<String>,
+    seen_free: HashSet<String>,
     wildcards: BTreeSet<String>,
     next_hole: u32,
 }
@@ -176,9 +176,9 @@ impl<'a> QueryConverter<'a> {
     fn new(text: &'a str) -> Self {
         Self {
             text,
-            bound: BTreeSet::new(),
+            bound: HashSet::new(),
             free_vars: Vec::new(),
-            seen_free: BTreeSet::new(),
+            seen_free: HashSet::new(),
             wildcards: BTreeSet::new(),
             next_hole: 0,
         }

@@ -16,7 +16,7 @@ import initVm, {
 import { createBrowserVmHost } from "./browser-host.ts";
 import type {
   BytecodeResult,
-  CompiledPhrasePayload,
+  CompiledSessionPayload,
   DisasmView,
   DocLink,
   EnterLostLetBangResult,
@@ -24,6 +24,7 @@ import type {
   LoadReplImageResult,
   MemoryName,
   PrintLimits,
+  ReplBackend,
   ReplSandboxConfig,
   RestoredLostBindingInfo,
   RestoredPhraseInfo,
@@ -177,6 +178,7 @@ const handleSubmit = async (
   evaluate: boolean,
   width: number,
   limits?: PrintLimits,
+  engine: ReplBackend = evaluate ? "vm" : "js",
 ): Promise<SubmitResult> => {
   if (compiler === undefined || vm === undefined) {
     throw new Error("VM worker not initialized");
@@ -184,7 +186,7 @@ const handleSubmit = async (
   if (paused !== undefined) {
     return evalInFrame(compiler, vm, input, width, limits);
   }
-  const raw = JSON.parse(compiler.submit(input)) as RawSubmit;
+  const raw = JSON.parse(compiler.submit_with_engine(input, engine)) as RawSubmit;
   if (!raw.ok) {
     return {
       outcome: { kind: "diagnostics", diagnostics: raw.diagnostics, fix: raw.fix ?? null },
@@ -199,8 +201,8 @@ const handleSubmit = async (
       warnings: raw.diagnostics,
     };
   }
-  const cbor = raw.vm.memory_ir_cbor_b64;
-  if (!cbor) {
+  const cbor = raw.vm?.memory_ir_cbor_b64;
+  if (!raw.vm || !cbor) {
     return {
       outcome: { kind: "declaration", stdout: "", stderr: "" },
       compiled,
@@ -258,7 +260,7 @@ const finishPhrase = (
   session: ReplSession,
   vmOutcome: VmOutcomeJson,
   raw: RawSubmitOk,
-  compiled: CompiledPhrasePayload,
+  compiled: CompiledSessionPayload,
   width: number,
 ): SubmitResult => {
   if (vmOutcome.kind === "stopped") {
@@ -347,21 +349,21 @@ const dispatch = async (req: VmWorkerRequest): Promise<unknown> => {
       } satisfies VmInitResult;
     case "submit":
       await ensureInit();
-      return handleSubmit(req.input, req.evaluate ?? true, req.width ?? 80, req.limits);
+      return handleSubmit(req.input, req.evaluate ?? true, req.width ?? 80, req.limits, "vm");
     case "debug":
       await ensureInit();
       return handleDebug(req.input, req.width ?? 80);
     case "submit_handle":
       await ensureInit();
-      return handleCommand(compiler, vm, "handle", req.expr, req.evaluate ?? true);
+      return handleCommand(compiler, vm, "handle", req.expr, req.evaluate ?? true, "vm");
     case "submit_provide":
       await ensureInit();
-      return handleCommand(compiler, vm, "provide", req.expr, req.evaluate ?? true);
+      return handleCommand(compiler, vm, "provide", req.expr, req.evaluate ?? true, "vm");
     case "compile_only": {
       await ensureInit();
-      if (req.kind === "handle") return handleCommand(compiler, vm, "handle", req.input, false);
-      if (req.kind === "provide") return handleCommand(compiler, vm, "provide", req.input, false);
-      return handleSubmit(req.input, false, 80);
+      if (req.kind === "handle") return handleCommand(compiler, vm, "handle", req.input, false, "js");
+      if (req.kind === "provide") return handleCommand(compiler, vm, "provide", req.input, false, "js");
+      return handleSubmit(req.input, false, 80, undefined, "js");
     }
     case "format_value": {
       await ensureInit();
@@ -393,7 +395,7 @@ const dispatch = async (req: VmWorkerRequest): Promise<unknown> => {
     case "compile_measure": {
       await ensureInit();
       if (compiler === undefined) throw new Error("compiler unavailable");
-      return JSON.parse(compiler.compile_measure(req.expr)) as unknown;
+      return JSON.parse(compiler.compile_measure_with_engine(req.expr, req.engine ?? "js")) as unknown;
     }
     case "measure_alloc": {
       await ensureInit();
@@ -551,6 +553,16 @@ const dispatch = async (req: VmWorkerRequest): Promise<unknown> => {
         paused = undefined;
       }
       return { backend: req.backend, debugging: vm?.debugging() ?? false };
+    case "confirm_js_builtins": {
+      await ensureInit();
+      if (compiler !== undefined) {
+        const withConfirm = compiler as ReplSession & {
+          confirm_js_builtins?: (namesJson: string) => void;
+        };
+        withConfirm.confirm_js_builtins?.(JSON.stringify(req.modules));
+      }
+      return { confirmed: req.modules.length };
+    }
   }
 };
 

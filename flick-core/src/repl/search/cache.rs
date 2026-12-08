@@ -1,6 +1,6 @@
 //! Per-interface-hash cache and interface extraction for [`super::SearchIndex`].
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::mem;
 use std::sync::Arc;
@@ -17,7 +17,7 @@ use crate::repl::let_bang::is_internal_binding;
 /// whenever any interface's hash changes or on explicit [`SearchCache::clear`].
 #[derive(Debug, Default)]
 pub struct SearchCache {
-    per_interface: BTreeMap<(String, ModuleOrigin), CachedInterface>,
+    per_interface: HashMap<(String, ModuleOrigin), CachedInterface>,
     combined_hash: Option<u64>,
     merged: SearchIndex,
 }
@@ -50,7 +50,7 @@ pub(super) fn build_index_direct<'a>(
 struct IndexBuilder {
     by_entity: HashMap<Entity, Arc<IndexedEntry>>,
     session_by_name: HashMap<(Namespace, String), Arc<IndexedEntry>>,
-    known_types: BTreeSet<String>,
+    known_types: HashSet<String>,
     seen_instances: HashSet<(String, String)>,
     class_env: ClassEnv,
 }

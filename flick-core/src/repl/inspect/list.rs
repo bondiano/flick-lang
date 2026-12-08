@@ -1,12 +1,13 @@
 //! Namespaces and visible symbols for native REPL inspection.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use std::fmt::Write as _;
 
 use crate::iface::{Export, Interface};
 use crate::repl::Session;
 use crate::repl::let_bang::is_internal_binding;
 use crate::repl::render::Space;
+use crate::sort::sort_dyn;
 use crate::types::builtins;
 
 impl Session {
@@ -38,7 +39,7 @@ impl Session {
         };
         exports
             .retain(|e| e.entity.name.starts_with(prefix) && !is_internal_binding(&e.entity.name));
-        exports.sort_by(|a, b| a.entity.name.cmp(&b.entity.name));
+        sort_dyn(&mut exports, &mut |a, b| a.entity.name.cmp(&b.entity.name));
 
         let children = child_namespaces(&modules, namespace, prefix);
         if exports.is_empty() && children.is_empty() {
@@ -64,9 +65,9 @@ impl Session {
 
     fn visible_scope_exports(&self) -> Vec<&Export> {
         let mut exports = Vec::new();
-        let mut occupied = BTreeSet::new();
+        let mut occupied = HashSet::new();
         for ((space, name), (_, module)) in &self.scope.names {
-            occupied.insert((*space, name.as_str()));
+            occupied.insert((space_key(*space), name.as_str()));
             if let Some(iface) = self.find_module_interface(module) {
                 exports.extend(
                     iface.exports.iter().filter(|e| {
@@ -112,8 +113,19 @@ impl Session {
     }
 }
 
-fn export_key(export: &Export) -> (Space, &str) {
-    (Space::of(export.entity.namespace), &export.entity.name)
+fn space_key(space: Space) -> u8 {
+    match space {
+        Space::Value => 0,
+        Space::Con => 1,
+        Space::Module => 2,
+    }
+}
+
+fn export_key(export: &Export) -> (u8, &str) {
+    (
+        space_key(Space::of(export.entity.namespace)),
+        &export.entity.name,
+    )
 }
 
 fn insert_module_paths(paths: &mut BTreeSet<String>, path: &str, iface: &Interface) {

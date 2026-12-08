@@ -11,6 +11,10 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+default = ["explain"]
+explain = []
+
 [dependencies]
 annotate-snippets = "0.12.17"
 flick-ir = { path = "../flick-ir" }

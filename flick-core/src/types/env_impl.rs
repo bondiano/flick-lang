@@ -8,6 +8,8 @@ impl<'b> Env<'b> {
         imported: &dyn Fn(&str) -> Option<Interface>,
         builtins: &'b Builtins,
     ) -> Env<'b> {
+        use crate::sort::sort_strings;
+
         let mut env = Env {
             module: module.to_owned(),
             builtins,
@@ -58,7 +60,7 @@ impl<'b> Env<'b> {
             .collect();
         // The interface map has no iteration order. Consult support owners
         // in a reproducible order before recording lookups or diagnostics.
-        pending.sort_unstable();
+        sort_strings(&mut pending);
         pending.dedup();
         let mut visited = HashSet::new();
         while let Some(owner) = pending.pop() {

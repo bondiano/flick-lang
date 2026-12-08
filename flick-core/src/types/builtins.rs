@@ -238,10 +238,12 @@ fn check_builtins(stages_by_class: bool) -> &'static [Interface] {
         }
         let (interfaces, reports) = check_builtins_on_cores(stages_by_class);
         for (name, diagnostics) in reports {
-            assert!(
-                diagnostics.is_empty(),
-                "built-in module {name} does not check: {diagnostics:?}"
-            );
+            if let Some(first) = diagnostics.first() {
+                panic!(
+                    "built-in module {name} does not check: {}: {}",
+                    first.code, first.message
+                );
+            }
         }
         interfaces
     }
@@ -276,10 +278,12 @@ fn check_builtins_on_cores(
 pub(crate) fn check_builtins_interface_only(stages_by_class: bool) -> Vec<Interface> {
     let mut report = |name: &str, mut diagnostics: Vec<Diagnostic>| {
         diagnostics.retain(|d| !ALLOWED.contains(&d.code));
-        assert!(
-            diagnostics.is_empty(),
-            "built-in module {name} does not check: {diagnostics:?}"
-        );
+        if let Some(first) = diagnostics.first() {
+            panic!(
+                "built-in module {name} does not check: {}: {}",
+                first.code, first.message
+            );
+        }
     };
     check_reporting_mode(
         builtin_sources(),
@@ -317,7 +321,10 @@ pub fn try_builtins(stages_by_class: bool) -> Result<&'static [Interface], Strin
 fn unfit(name: &str, diagnostics: &[Diagnostic]) -> Option<String> {
     let first = diagnostics.first()?;
     let Some(package) = implicit_package_of(name) else {
-        panic!("built-in module {name} does not check: {diagnostics:?}");
+        panic!(
+            "built-in module {name} does not check: {}: {}",
+            first.code, first.message
+        );
     };
     Some(format!("`{name}` of `{package}`: {}", first.message))
 }
@@ -383,10 +390,12 @@ fn check_allowing(
 ) -> Vec<Interface> {
     let mut report = |name: &str, mut diagnostics: Vec<Diagnostic>| {
         diagnostics.retain(|d| !allowed.contains(&d.code));
-        assert!(
-            diagnostics.is_empty(),
-            "built-in module {name} does not check: {diagnostics:?}"
-        );
+        if let Some(first) = diagnostics.first() {
+            panic!(
+                "built-in module {name} does not check: {}: {}",
+                first.code, first.message
+            );
+        }
     };
     check_reporting(
         modules,

@@ -43,6 +43,7 @@ use crate::project::config::{Checked, Config};
 use crate::project::{COMPANIONS, Project, companion_of};
 use crate::resolve::{self, Interface, ModuleSyntax};
 use crate::resolve::{Header, Import, Item, ItemKind};
+use crate::sort::{sort_str_pairs, sort_strings, sort_unstable_dyn};
 use crate::source::Span;
 use crate::source::{FileId, SourceMap};
 use crate::syntax::cst::{Element, Node};
@@ -83,6 +84,9 @@ pub struct ModuleCache {
     /// editor's run should do for nothing.
     reasons: Vec<(String, Reason)>,
     explain: bool,
+    /// Whether editor runs keep lowered IR in `entries` for a subsequent
+    /// `analyze_rt_with` on the same revision.
+    pub(super) keep_ir: bool,
     /// A mutation for tests: reuse a module whose own text is unchanged,
     /// whatever its imports became, which a replay against a run without
     /// a cache must catch.
@@ -125,6 +129,12 @@ impl ModuleCache {
             store: Some(store),
             ..Self::default()
         }
+    }
+
+    /// Whether later runs keep lowered IR in memory so a following
+    /// [`super::analyze_rt_with`] reuses it without re-checking or re-lowering.
+    pub fn keep_ir(&mut self, keep: bool) {
+        self.keep_ir = keep;
     }
 
     /// Drops the modules a run no longer loaded.
@@ -213,6 +223,7 @@ struct Key {
     #[cfg(not(target_arch = "wasm32"))]
     native_overrides: types::NativeOverrideEnv,
     lower: bool,
+    stages_by_class: bool,
     /// An editor's entry, without the IR, is none a build reads.
     cached_ir: CachedIr,
     /// Each import's interface, without where its names are declared and
@@ -320,7 +331,9 @@ impl Loader<'_> {
             // or build keeps full typed IR
             #[cfg(feature = "ide")]
             cached_ir: if self.ide.is_some() {
-                if self.project.is_none_or(|p| !p.config.has_selected_target()) {
+                if self.cache.as_ref().is_some_and(|c| c.keep_ir) {
+                    CachedIr::Kept
+                } else if self.project.is_none_or(|p| !p.config.has_selected_target()) {
                     CachedIr::Dropped
                 } else {
                     CachedIr::Untyped

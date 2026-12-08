@@ -15,9 +15,11 @@ use flick_core::types::{Elem, Row, Type, show_signature, show_type};
 use serde_json::{Map, Value, json};
 
 use crate::component::base64_encode;
-use crate::utf16::{positions_in_sources, utf16_offset};
+use crate::utf16::{Utf16Cursor, positions_in_sources};
 
+#[cfg(not(target_arch = "wasm32"))]
 use super::js_emit::EmittedJsChunk;
+use super::js_emit::PreparedJs;
 
 /// Encodes `diagnostics` in `flick check --diagnostics json` event format with
 /// UTF-16 `from`, `to`, and `at` offsets against `session.sources()`.
@@ -67,12 +69,13 @@ pub(super) fn fix_plan_json(plan: &FixPlan) -> Value {
 
 /// Converts UTF-8 byte [`DocLink`] spans in `text` to UTF-16 JSON objects.
 pub(super) fn doc_links_json(text: &str, links: &[DocLink]) -> Value {
+    let mut cursor = Utf16Cursor::new(text);
     let items: Vec<Value> = links
         .iter()
         .map(|link| {
             json!({
-                "from": utf16_offset(text, link.start),
-                "to": utf16_offset(text, link.end),
+                "from": cursor.offset(link.start),
+                "to": cursor.offset(link.end),
                 "target": link.target,
                 "kind": link.kind.as_str(),
             })
@@ -143,6 +146,7 @@ pub(super) fn encode_memory_ir_cbor_b64(program: &memory::Program) -> Result<Str
     Ok(base64_encode(&buf))
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(super) fn js_chunk_json(chunk: &EmittedJsChunk) -> Value {
     json!({
         "module": chunk.module,
@@ -152,6 +156,16 @@ pub(super) fn js_chunk_json(chunk: &EmittedJsChunk) -> Value {
         "entry_symbol": chunk.entry_symbol,
         "builtins": chunk.builtins,
     })
+}
+
+pub(super) fn js_outcome_fields(js: Option<&PreparedJs>) -> (Value, Value) {
+    match js {
+        None => (Value::Null, Value::Null),
+        #[cfg(not(target_arch = "wasm32"))]
+        Some(PreparedJs::Chunk(chunk)) => (js_chunk_json(chunk), Value::Null),
+        #[cfg(target_arch = "wasm32")]
+        Some(PreparedJs::Request { request, .. }) => (Value::Null, request.clone()),
+    }
 }
 
 pub(super) fn let_bang_vm_json(module: &str, plan: &LetBang) -> Value {
@@ -373,15 +387,27 @@ pub(super) fn build_accepted_response(
     session: &CoreSession,
     meta: &AcceptedMeta,
     warnings: &[Diagnostic],
-    vm: &VmPayload<'_>,
-    js_chunk: &EmittedJsChunk,
+    vm: Option<&VmPayload<'_>>,
+    js: Option<&PreparedJs>,
 ) -> Value {
     let type_links = meta.display_type.as_deref().map_or_else(
         || Value::Array(Vec::new()),
         |ty| doc_links_json(ty, &session.doc_links_for(ty)),
     );
     let warning_events = diagnostics_json(session, warnings);
-    let vm_entries_json: Vec<Value> = vm.entries.iter().map(memory_name_json).collect();
+    let vm_json = vm.map_or(Value::Null, |vm| {
+        let vm_entries_json: Vec<Value> = vm.entries.iter().map(memory_name_json).collect();
+        json!({
+            "module": meta.module,
+            "entries": vm_entries_json,
+            "entry": vm.entry.map(memory_name_json),
+            "show_entry": vm.show_entry.map(memory_name_json),
+            "root": vm.root_layer.map(memory_name_json),
+            "memory_ir_cbor_b64": vm.memory_ir_cbor_b64,
+            "let_bang": meta.let_bang.as_ref().map(|plan| let_bang_vm_json(&meta.module, plan)),
+        })
+    });
+    let (js_json, js_request_json) = js_outcome_fields(js);
 
     json!({
         "ok": true,
@@ -411,15 +437,8 @@ pub(super) fn build_accepted_response(
             })),
         },
         "diagnostics": warning_events,
-        "vm": {
-            "module": meta.module,
-            "entries": vm_entries_json,
-            "entry": vm.entry.map(memory_name_json),
-            "show_entry": vm.show_entry.map(memory_name_json),
-            "root": vm.root_layer.map(memory_name_json),
-            "memory_ir_cbor_b64": vm.memory_ir_cbor_b64,
-            "let_bang": meta.let_bang.as_ref().map(|plan| let_bang_vm_json(&meta.module, plan)),
-        },
-        "js": js_chunk_json(js_chunk),
+        "vm": vm_json,
+        "js": js_json,
+        "js_request": js_request_json,
     })
 }

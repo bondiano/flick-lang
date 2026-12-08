@@ -43,7 +43,7 @@ impl ModuleCache {
         let mut reasons: Vec<(String, String)> = (self.reasons.iter())
             .map(|(module, _)| (module.clone(), self.explained(module, 0)))
             .collect();
-        reasons.sort_unstable();
+        sort_str_pairs(&mut reasons);
         reasons
     }
 
@@ -95,7 +95,9 @@ impl Key {
             (self.text != current.text, "source"),
             (self.config != current.config || env_changed, "config"),
             (
-                self.lower != current.lower || self.cached_ir != current.cached_ir,
+                self.lower != current.lower
+                    || self.cached_ir != current.cached_ir
+                    || self.stages_by_class != current.stages_by_class,
                 "mode",
             ),
             (
@@ -148,6 +150,7 @@ impl Checking<'_> {
             #[cfg(not(target_arch = "wasm32"))]
             native_overrides: self.env_ctx.native_overrides().clone(),
             lower: self.lowers(loaded),
+            stages_by_class: self.stages_by_class,
             cached_ir: self.cached_ir,
             imports: loaded
                 .syntax
@@ -221,7 +224,7 @@ pub(super) fn changed_inputs(saved: &[(String, String)], now: &[(String, String)
     if named.iter().any(|l| l == "source") {
         named.retain(|l| l != "plugin output");
     }
-    named.sort_unstable();
+    sort_strings(&mut named);
     named.dedup();
     named
 }

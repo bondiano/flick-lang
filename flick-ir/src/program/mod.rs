@@ -20,6 +20,7 @@ use serde::de::{self, MapAccess, SeqAccess, Visitor};
 use serde::ser::SerializeStruct;
 use serde::{Deserialize, Serialize};
 
+use crate::sort::sort_dyn;
 use crate::ty::wire::{
     DecodeGuard, EncodeGuard, WireIrType, collect_table, decode_table, resolve_deferred_modules,
 };
@@ -216,7 +217,7 @@ impl Program {
                 span.file = FileId::new(at);
             });
         }
-        lang.sort_by(|a, b| a.lang.cmp(&b.lang));
+        sort_dyn(&mut lang, &mut |a, b| a.lang.cmp(&b.lang));
         Program {
             ir_version: VERSION.to_owned(),
             compiler: compiler.to_owned(),

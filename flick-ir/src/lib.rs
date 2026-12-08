@@ -58,3 +58,11 @@ pub use storage::{
 };
 pub use ty::{Constraint, IrType, TypeInterner, TypeRef};
 pub use validate::validate;
+
+pub(crate) mod sort {
+    use std::cmp::Ordering;
+
+    pub(crate) fn sort_dyn<T>(slice: &mut [T], cmp: &mut dyn FnMut(&T, &T) -> Ordering) {
+        slice.sort_by(cmp);
+    }
+}

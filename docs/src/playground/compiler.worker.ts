@@ -1,9 +1,10 @@
 // The compiler's JS glue and WASM are loaded only inside this persistent worker.
 // Code generation runs in a separate isolated worker hosting the pinned official
 // `flick/js` WebAssembly component (`backend.worker.ts`), loaded lazily on first emit.
-import init, { Session, compiler_version, explain } from "./wasm/flick_wasm.js";
+import init, { Session, compiler_version } from "./wasm/flick_wasm.js";
 import type { BackendPin, BuildRequest } from "./backend-component.ts";
 import type { BackendWorkerPayload, BackendWorkerReply, BackendWorkerRequest } from "./backend.worker.ts";
+import type { Action, Signature, Tokens } from "./ide-worker.ts";
 
 /** A change a fix makes, in UTF-16 offsets of the module. */
 export interface Edit {
@@ -75,8 +76,8 @@ type PrepareReply =
       readonly status: "ready";
       readonly pin: BackendPin;
       readonly request: Omit<BuildRequest, "program"> & { readonly program: ReadonlyArray<number> };
-      readonly program_b64: string;
-      readonly inputs: Readonly<Record<string, string>>;
+      readonly program_range: readonly [number, number];
+      readonly input_ranges: Readonly<Record<string, readonly [number, number]>>;
     };
 
 /** One profile's JavaScript and TypeScript declarations, with its diagnostics. */
@@ -113,8 +114,10 @@ export type Operation =
   | { readonly action: "hover"; readonly source: string; readonly at: number; readonly maxSteps?: number }
   | { readonly action: "definition"; readonly source: string; readonly at: number }
   | { readonly action: "complete"; readonly source: string; readonly at: number; readonly dotted: boolean }
-  | { readonly action: "format"; readonly source: string }
-  | { readonly action: "explain"; readonly code: string };
+  | { readonly action: "tokens"; readonly source: string }
+  | { readonly action: "signature"; readonly source: string; readonly at: number }
+  | { readonly action: "actions"; readonly source: string; readonly from: number; readonly to: number }
+  | { readonly action: "format"; readonly source: string };
 
 export type Request = Operation & { readonly id: number };
 export type Result =
@@ -126,6 +129,9 @@ export type Result =
   | DefinitionTarget
   | null
   | Array<Completion>
+  | Tokens
+  | Signature
+  | ReadonlyArray<Action>
   | { readonly text?: string };
 export type Reply = { readonly id: number; readonly result: Result } | { readonly error: string };
 
@@ -133,11 +139,16 @@ let ready: Promise<string> | undefined;
 // one analysis of each edit serves its check, the emits of either profile and a run
 let session: Session | undefined;
 
+interface BackendWorkerResponse {
+  readonly payload: BackendWorkerPayload;
+  readonly blob?: ArrayBuffer;
+}
+
 let backendWorker: Worker | undefined;
 let backendSeq = 0;
 const backendPending = new Map<
   number,
-  { readonly resolve: (payload: BackendWorkerPayload) => void; readonly reject: (error: Error) => void }
+  { readonly resolve: (reply: BackendWorkerResponse) => void; readonly reject: (error: Error) => void }
 >();
 
 const resetBackendWorker = (worker: Worker, error: Error): void => {
@@ -162,7 +173,7 @@ const getBackendWorker = (): Worker => {
     const call = backendPending.get(reply.id);
     if (call !== undefined) {
       backendPending.delete(reply.id);
-      call.resolve(reply.payload);
+      call.resolve({ payload: reply.payload, blob: reply.blob });
     }
   };
   worker.onerror = (event) => {
@@ -177,20 +188,27 @@ const getBackendWorker = (): Worker => {
 
 const invokeBackend = (
   prepared: Extract<PrepareReply, { readonly status: "ready" }>,
-): Promise<BackendWorkerPayload> => {
+  blob: Uint8Array,
+): Promise<BackendWorkerResponse> => {
   const worker = getBackendWorker();
   const id = ++backendSeq;
-  const { promise, resolve, reject } = Promise.withResolvers<BackendWorkerPayload>();
+  const { promise, resolve, reject } = Promise.withResolvers<BackendWorkerResponse>();
   backendPending.set(id, { resolve, reject });
+  const buf =
+    blob.byteOffset === 0 && blob.byteLength === blob.buffer.byteLength
+      ? (blob.buffer as ArrayBuffer)
+      : blob.slice().buffer;
   const message: BackendWorkerRequest = {
+    action: "build",
     id,
     pin: prepared.pin,
     request: prepared.request,
-    program_b64: prepared.program_b64,
-    inputs: prepared.inputs,
+    blob: buf,
+    programRange: prepared.program_range,
+    inputRanges: prepared.input_ranges,
   };
   try {
-    worker.postMessage(message);
+    worker.postMessage(message, [buf]);
   } catch (error) {
     resetBackendWorker(worker, error instanceof Error ? error : new Error(String(error)));
   }
@@ -223,16 +241,23 @@ const emitted = async (source: string, profile: string, declarations = false): P
   const current = session as Session;
   const prepared = JSON.parse(current.prepare_emit(profile, declarations)) as PrepareReply;
   if (prepared.status === "done") return prepared.emitted;
+  const preparedBlob = current.take_prepared_blob();
   let payload: BackendWorkerPayload;
+  let replyBlob: Uint8Array;
   try {
-    payload = await invokeBackend(prepared);
+    const reply = await invokeBackend(prepared, preparedBlob);
+    payload = reply.payload;
+    replyBlob = reply.blob !== undefined ? new Uint8Array(reply.blob) : new Uint8Array(0);
   } catch (error) {
     payload = {
       status: "transport_error",
       message: error instanceof Error ? error.message : String(error),
     };
+    replyBlob = new Uint8Array(0);
   }
-  return JSON.parse(current.finish_emit(profile, declarations, JSON.stringify(payload))) as Emitted;
+  return JSON.parse(
+    current.finish_emit_with_bytes(profile, declarations, JSON.stringify(payload), replyBlob),
+  ) as Emitted;
 };
 
 const generated = async (source: string, profile: string, declarations = false): Promise<Generated | CompiledExercise> => {
@@ -281,13 +306,22 @@ onmessage = async (event: MessageEvent<Request>) => {
         analysed(request.source);
         result = JSON.parse((session as Session).complete(request.at, request.dotted)) as Array<Completion>;
         break;
+      case "tokens":
+        analysed(request.source);
+        result = JSON.parse((session as Session).semantic_tokens()) as Tokens;
+        break;
+      case "signature":
+        analysed(request.source);
+        result = JSON.parse((session as Session).signature_help(request.at)) as Signature | null;
+        break;
+      case "actions":
+        analysed(request.source);
+        result = JSON.parse((session as Session).code_actions(request.from, request.to)) as ReadonlyArray<Action>;
+        break;
       case "format":
         // the canonical function forms the session verifies, then the layout
         session ??= new Session();
         result = JSON.parse(session.format(request.source)) as { readonly text?: string };
-        break;
-      case "explain":
-        result = explain(request.code);
         break;
     }
     postMessage({ id: request.id, result } satisfies Reply);

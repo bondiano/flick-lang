@@ -38,7 +38,10 @@ pub(crate) use load::check_file;
 #[cfg(feature = "contracts")]
 pub(crate) use load::prove_file;
 #[cfg(feature = "ide")]
-pub use load::{Analysis, Analyzed, analysis_fingerprint, analyze, analyze_rt, analyze_with};
+pub use load::{
+    Analysis, Analyzed, analysis_fingerprint, analyze, analyze_rt, analyze_rt_editor_with,
+    analyze_rt_with, analyze_with,
+};
 pub use load::{
     CachedModule, Compilation, Compiled, FormatPlugins, Fresh, MainKind, ModuleCache, PackageCache,
     check, check_with, compile, compile_for, compile_with, host_services, main_kind,

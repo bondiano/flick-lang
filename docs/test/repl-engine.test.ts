@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import type { BackendWorkerReply, BackendWorkerRequest } from "../src/playground/backend.worker.ts";
 import type { Namespace } from "../src/playground/loader.ts";
 import { buildValueDisplay, toDiagnosticViews } from "../src/repl/excerpt.ts";
 import { createJsReplRuntime } from "../src/repl/js-runtime.ts";
 import type {
+  CompiledJsRequest,
   CompiledPhrasePayload,
   JsWorkerEvent,
   JsWorkerRequest,
@@ -14,7 +16,7 @@ import type {
   VmWorkerRequest,
   WireValue,
 } from "../src/repl/protocol.ts";
-import { ReplSessionHost, type WorkerPort } from "../src/repl/session-host.ts";
+import { ReplSessionHost, emittedBuiltinModules, type WorkerPort } from "../src/repl/session-host.ts";
 import { formatWireValue, isPlainData, wireValueToFlickLiteral } from "../src/repl/value.ts";
 
 const toDataUrl = (code: string): string =>
@@ -650,4 +652,446 @@ test("ReplSessionHost measureAlloc requires VM backend and measureTime works acr
   assert.ok(timeJs.formatted.includes("backend: js"));
 
   host.dispose();
+});
+
+test("ReplSessionHost lazily delegates js_request to createBackendWorker for JS submit and measureTime", async () => {
+  const backendRequests: Array<BackendWorkerRequest> = [];
+  let backendSpawns = 0;
+  let backendTerminated = false;
+
+  const sampleJsRequest = (module: string, path: string): CompiledJsRequest => ({
+    backend: { identity: { id: "flick/js", version: "0.1.0" }, sha256: "00".repeat(32) },
+    phrase_id: 1,
+    module,
+    kind: "Expression",
+    entry: "it",
+    is_task: false,
+    show_entry: null,
+    exports: [],
+    program_b64: "",
+    prior_phrases: [],
+    options: [{ key: "session.chunk_seq", value: "1" }],
+    path,
+    emitted_builtin_names: [],
+  });
+
+  const makeBackendWorker = (): WorkerPort<BackendWorkerRequest, BackendWorkerReply> => {
+    backendSpawns++;
+    const port: WorkerPort<BackendWorkerRequest, BackendWorkerReply> = {
+      onmessage: null,
+      onerror: null,
+      terminate() {
+        backendTerminated = true;
+      },
+      postMessage(req: BackendWorkerRequest) {
+        backendRequests.push(req);
+        queueMicrotask(() => {
+          if (req.action === "emit_phrase") {
+            port.onmessage?.({
+              data: {
+                id: req.id,
+                payload: {
+                  status: "phrase_ok",
+                  chunk: {
+                    module: req.request.module,
+                    path: req.request.path,
+                    code: "export const __repl_eval_it = () => 42;",
+                    imports: [],
+                    entry_symbol: "__repl_eval_it",
+                    builtins: {},
+                  },
+                },
+              },
+            } as unknown as MessageEvent<BackendWorkerReply>);
+          }
+        });
+      },
+    };
+    return port;
+  };
+
+  const evaledChunks: Array<CompiledPhrasePayload> = [];
+  const host = new ReplSessionHost({
+    createVmWorker: () => {
+      const port: WorkerPort<VmWorkerRequest, VmWorkerEvent> = {
+        onmessage: null,
+        onerror: null,
+        terminate() {},
+        postMessage(req: VmWorkerRequest) {
+          const reply = (result: unknown): void => {
+            queueMicrotask(() => {
+              port.onmessage?.({ data: { id: req.id, ok: true, result } } as MessageEvent<VmWorkerEvent>);
+            });
+          };
+          if (req.action === "init") return reply({ ready: true });
+          if (req.action === "switch_backend") return reply({ backend: req.backend });
+          if (req.action === "format_value") return reply("42 : Int");
+          if (req.action === "compile_only") {
+            return reply({
+              outcome: { kind: "declaration", stdout: "", stderr: "" },
+              compiled: {
+                kind: "expression",
+                index: 1,
+                module: "Repl.P1",
+                source: req.input,
+                is_task: false,
+                display_type: "Int",
+                err_type: null,
+                show_fn: null,
+                type_descriptor: { display: "Int" },
+                let_bang_binders: [],
+                let_bang_binder_types: [],
+                js: null,
+                js_request: sampleJsRequest("Repl.P1", "Repl/P1_c1.js"),
+              },
+              warnings: [],
+            } satisfies SubmitResult);
+          }
+          if (req.action === "compile_measure") {
+            assert.equal(req.engine, "js");
+            return reply({
+              ok: true,
+              phrase: {
+                module: "Repl.P2",
+                is_task: false,
+                display_type: "Int",
+                err_type: null,
+                type_descriptor: { display: "Int" },
+                type_links: [],
+              },
+              vm: null,
+              js: null,
+              js_request: sampleJsRequest("Repl.P2", "Repl/P2_c2.js"),
+            });
+          }
+          return reply({});
+        },
+      };
+      return port;
+    },
+    createJsWorker: () => {
+      const port: WorkerPort<JsWorkerRequest, JsWorkerEvent> = {
+        onmessage: null,
+        onerror: null,
+        terminate() {},
+        postMessage(req: JsWorkerRequest) {
+          const reply = (result: unknown): void => {
+            queueMicrotask(() => {
+              port.onmessage?.({ data: { id: req.id, ok: true, result } } as MessageEvent<JsWorkerEvent>);
+            });
+          };
+          if (req.action === "init") return reply({ ready: true });
+          if (req.action === "eval_chunk") {
+            evaledChunks.push(req.compiled);
+            return reply({
+              kind: "value",
+              wireValue: { kind: "number", text: "42" },
+              formatted: "",
+              displayType: "Int",
+              typeLinks: [],
+              stdout: "",
+              stderr: "",
+            } satisfies ReplEvalOutcome);
+          }
+          return reply({});
+        },
+      };
+      return port;
+    },
+    createBackendWorker: makeBackendWorker,
+  });
+
+  // Backend worker stays unspawned until JS mode actually delegates a js_request.
+  await host.ready();
+  assert.equal(backendSpawns, 0);
+
+  await host.switchBackend("js");
+  assert.equal(backendSpawns, 0);
+
+  const sub = await host.submit("40 + 2");
+  assert.equal(sub.kind, "value");
+  if (sub.kind === "value") assert.equal(sub.formatted, "42 : Int");
+  assert.equal(backendSpawns, 1);
+  assert.equal(backendRequests.length, 1);
+  assert.equal(evaledChunks[0]?.js.path, "Repl/P1_c1.js");
+  assert.equal(evaledChunks[0]?.js.entry_symbol, "__repl_eval_it");
+
+  const timed = await host.measureTime("40 + 2", 2);
+  assert.equal(timed.ok, true);
+  assert.equal(backendSpawns, 1);
+  assert.equal(backendRequests.length, 2);
+  assert.equal(evaledChunks.length, 3);
+  assert.equal(evaledChunks[1]?.js.path, "Repl/P2_c2.js");
+
+  host.dispose();
+  assert.equal(backendTerminated, true);
+});
+
+test("ReplSessionHost confirms emitted JS builtins only after phrase commit and cleans up ephemeral :time chunks", async () => {
+  assert.deepEqual(
+    emittedBuiltinModules({
+      "List.js": "",
+      "List/Core.js": "",
+      "Repl/P1_c1.js": "",
+      "Repl/P1_c1.js.map": "",
+      "Option.js": "",
+    }),
+    ["List", "List.Core", "Option"],
+  );
+
+  const confirmedBatches: Array<ReadonlyArray<string>> = [];
+  const evalOptionsSeen: Array<{ readonly path: string; readonly ephemeral: boolean }> = [];
+  let failNextEmit = false;
+  let failNextEval = false;
+  let dropCalls = 0;
+
+  const sampleJsRequest = (module: string, p: string): CompiledJsRequest => ({
+    backend: { identity: { id: "flick/js", version: "0.1.0" }, sha256: "00".repeat(32) },
+    phrase_id: 1,
+    module,
+    kind: "Expression",
+    entry: "it",
+    is_task: false,
+    show_entry: null,
+    exports: [],
+    program_b64: "",
+    prior_phrases: [],
+    options: [{ key: "session.chunk_seq", value: "1" }],
+    path: p,
+    emitted_builtin_names: ["Instances", "Option"],
+  });
+
+  const host = new ReplSessionHost({
+    createVmWorker: () => {
+      const port: WorkerPort<VmWorkerRequest, VmWorkerEvent> = {
+        onmessage: null,
+        onerror: null,
+        terminate() {},
+        postMessage(req: VmWorkerRequest) {
+          const reply = (result: unknown): void => {
+            queueMicrotask(() => {
+              port.onmessage?.({ data: { id: req.id, ok: true, result } } as MessageEvent<VmWorkerEvent>);
+            });
+          };
+          if (req.action === "init") return reply({ ready: true });
+          if (req.action === "switch_backend") return reply({ backend: req.backend });
+          if (req.action === "format_value") return reply("42 : Int");
+          if (req.action === "drop_last") {
+            dropCalls++;
+            return reply({ dropped: true });
+          }
+          if (req.action === "confirm_js_builtins") {
+            confirmedBatches.push(req.modules);
+            return reply({ confirmed: req.modules.length });
+          }
+          if (req.action === "compile_only") {
+            return reply({
+              outcome: { kind: "declaration", stdout: "", stderr: "" },
+              compiled: {
+                kind: "expression",
+                index: 1,
+                module: "Repl.P1",
+                source: req.input,
+                is_task: false,
+                display_type: "Int",
+                err_type: null,
+                show_fn: null,
+                type_descriptor: { display: "Int" },
+                let_bang_binders: [],
+                let_bang_binder_types: [],
+                js: null,
+                js_request: sampleJsRequest("Repl.P1", "Repl/P1_c1.js"),
+              },
+              warnings: [],
+            } satisfies SubmitResult);
+          }
+          if (req.action === "compile_measure") {
+            return reply({
+              ok: true,
+              phrase: {
+                module: "Repl.P2",
+                is_task: false,
+                display_type: "Int",
+                err_type: null,
+                type_descriptor: { display: "Int" },
+                type_links: [],
+              },
+              vm: null,
+              js: null,
+              js_request: sampleJsRequest("Repl.P2", "Repl/P2_c2147483649.js"),
+            });
+          }
+          return reply({});
+        },
+      };
+      return port;
+    },
+    createBackendWorker: () => {
+      const port: WorkerPort<BackendWorkerRequest, BackendWorkerReply> = {
+        onmessage: null,
+        onerror: null,
+        terminate() {},
+        postMessage(req: BackendWorkerRequest) {
+          queueMicrotask(() => {
+            if (req.action !== "emit_phrase") return;
+            if (failNextEmit) {
+              failNextEmit = false;
+              port.onmessage?.({
+                data: {
+                  id: req.id,
+                  payload: { status: "transport_error", message: "emit failed" },
+                },
+              } as unknown as MessageEvent<BackendWorkerReply>);
+              return;
+            }
+            port.onmessage?.({
+              data: {
+                id: req.id,
+                payload: {
+                  status: "phrase_ok",
+                  chunk: {
+                    module: req.request.module,
+                    path: req.request.path,
+                    code: "export const __repl_eval_it = () => 42;",
+                    imports: [],
+                    entry_symbol: "__repl_eval_it",
+                    builtins: {
+                      "List.js": "export const id = 1;",
+                      "List/Core.js": "export const core = 1;",
+                    },
+                  },
+                },
+              },
+            } as unknown as MessageEvent<BackendWorkerReply>);
+          });
+        },
+      };
+      return port;
+    },
+    createJsWorker: () => {
+      const port: WorkerPort<JsWorkerRequest, JsWorkerEvent> = {
+        onmessage: null,
+        onerror: null,
+        terminate() {},
+        postMessage(req: JsWorkerRequest) {
+          const reply = (result: unknown): void => {
+            queueMicrotask(() => {
+              port.onmessage?.({ data: { id: req.id, ok: true, result } } as MessageEvent<JsWorkerEvent>);
+            });
+          };
+          if (req.action === "init") return reply({ ready: true });
+          if (req.action === "eval_chunk") {
+            evalOptionsSeen.push({ path: req.compiled.js.path, ephemeral: req.ephemeral === true });
+            if (failNextEval) {
+              failNextEval = false;
+              return reply({ kind: "typed_error", rendered: "boom", errorType: "Err", stdout: "", stderr: "" });
+            }
+            return reply({
+              kind: "value",
+              wireValue: { kind: "number", text: "42" },
+              formatted: "",
+              displayType: "Int",
+              typeLinks: [],
+              stdout: "",
+              stderr: "",
+            } satisfies ReplEvalOutcome);
+          }
+          return reply({});
+        },
+      };
+      return port;
+    },
+  });
+
+  await host.switchBackend("js");
+
+  // Failed emit_phrase drops the phrase and does NOT confirm builtins.
+  failNextEmit = true;
+  const failedEmit = await host.submit("1");
+  assert.equal(failedEmit.kind, "fault");
+  assert.equal(dropCalls, 1);
+  assert.deepEqual(confirmedBatches, []);
+
+  // Failed eval_chunk drops the phrase and does NOT confirm builtins.
+  failNextEval = true;
+  const failedEval = await host.submit("2");
+  assert.equal(failedEval.kind, "typed_error");
+  assert.equal(dropCalls, 2);
+  assert.deepEqual(confirmedBatches, []);
+
+  // Successful submit confirms ONLY the actually emitted builtins.
+  const okSub = await host.submit("3");
+  assert.equal(okSub.kind, "value");
+  assert.deepEqual(confirmedBatches, [["List", "List.Core"]]);
+  assert.deepEqual(evalOptionsSeen.at(-1), { path: "Repl/P1_c1.js", ephemeral: false });
+
+  // measureTime marks eval_chunk ephemeral and does NOT confirm builtins.
+  const timed = await host.measureTime("4", 1);
+  assert.equal(timed.ok, true);
+  assert.deepEqual(confirmedBatches, [["List", "List.Core"]]);
+  assert.deepEqual(evalOptionsSeen.at(-1), { path: "Repl/P2_c2147483649.js", ephemeral: true });
+
+  host.dispose();
+});
+
+test("js-runtime with ephemeral option cleans up temporary :time modules without stale cache hits", async () => {
+  const revoked: Array<string> = [];
+  let seq = 0;
+  const rt = createJsReplRuntime({
+    loadPackage: loadNodeRuntimePackage,
+    toModuleUrl: (code) => {
+      seq++;
+      return `data:text/javascript;base64,${Buffer.from(`${code}\n// seq=${seq}`, "utf8").toString("base64")}`;
+    },
+    revokeUrl: (url) => revoked.push(url),
+  });
+
+  const makeTimePhrase = (val: number): CompiledPhrasePayload => ({
+    kind: "expression",
+    index: 0,
+    module: "Repl.P1",
+    source: `${val}`,
+    is_task: false,
+    display_type: "Int",
+    err_type: null,
+    show_fn: null,
+    type_descriptor: { display: "Int" },
+    let_bang_binders: [],
+    let_bang_binder_types: [],
+    js: {
+      module: "Repl.P1",
+      // Deliberately reuse the same path to prove ephemeral cleanup prevents stale linkCache hits.
+      path: "Repl/P1_time.js",
+      code: `export let it;\nexport const __repl_eval_it = () => { it = ${val}; return it; };\n`,
+      imports: [],
+      entry_symbol: "__repl_eval_it",
+      builtins: {},
+    },
+  });
+
+  const r1 = await rt.evalChunk(makeTimePhrase(11), undefined, { ephemeral: true });
+  assert.equal(r1.kind, "value");
+  assert.deepEqual(r1.wireValue, { kind: "number", text: "11" });
+
+  const r2 = await rt.evalChunk(makeTimePhrase(22), undefined, { ephemeral: true });
+  assert.equal(r2.kind, "value");
+  assert.deepEqual(r2.wireValue, { kind: "number", text: "22" });
+
+  const r3 = await rt.evalChunk({
+    ...makeTimePhrase(33),
+    index: 1,
+    js: {
+      module: "Repl.P1",
+      path: "Repl/P1_c1.js",
+      code: `export let it;\nexport const __repl_eval_it = () => { it = 33; return it; };\n`,
+      imports: [],
+      entry_symbol: "__repl_eval_it",
+      builtins: {},
+    },
+  });
+  assert.equal(r3.kind, "value");
+  assert.deepEqual(r3.wireValue, { kind: "number", text: "33" });
+  assert.equal(revoked.length, 2);
+
+  await rt.reset();
 });

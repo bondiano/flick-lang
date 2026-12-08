@@ -1,6 +1,6 @@
 //! Checking and lowering for REPL-only `let! <pattern> = <expr>` phrases.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use std::path::Path;
 
 use super::analysis::{TaskInfo, inspect_task};
@@ -241,7 +241,7 @@ impl Session {
             self.scope_imports(&own, &[])
         );
 
-        let rhs_idents: BTreeSet<&str> = lex(rhs_src, file)
+        let rhs_idents: HashSet<&str> = lex(rhs_src, file)
             .0
             .into_iter()
             .filter(|t| t.kind == K::Ident)

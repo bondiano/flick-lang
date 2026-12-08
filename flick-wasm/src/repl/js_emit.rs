@@ -1,25 +1,32 @@
-//! Per-phrase `rt` JavaScript chunk emission for [`super::ReplSession`].
+//! Per-phrase `rt` JavaScript chunk preparation and emission for [`super::ReplSession`].
 //!
-//! Mirrors `backends/js/src/component/session.rs` directly over
-//! `flick_backend_js::codegen::js` so the browser JS worker engine receives
-//! identical ESM chunks (`export let it; export const __repl_eval_it = ...`,
-//! `export const __repl_let_bang_commit = ...`) plus reachable built-in modules.
+//! Builds a demand-driven IR [`Program`] (without touching [`build::builtin_bundle_of`]).
+//! On native targets, delegates directly in-process to `flick_backend_js::Javascript`.
+//! On `wasm32`, returns a `js_request` JSON payload matching `flick:backend/session@0.1.0#phrase-request`
+//! for isolated execution in `backend.worker.ts`.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::fmt::Write as _;
-use std::mem;
+#[cfg(not(target_arch = "wasm32"))]
+use std::collections::BTreeMap;
+use std::collections::{BTreeSet, HashMap, HashSet};
 
-use flick_backend_js::codegen::{self, EffectBridge, Known, Labels, Options, ident};
+#[cfg(not(target_arch = "wasm32"))]
+use flick_backend::OptionValue;
+#[cfg(not(target_arch = "wasm32"))]
+use flick_backend::session::{BackendSession, PhraseKind, PhraseRequest, PriorPhrase};
 use flick_core::build;
-use flick_core::ir::{self, Expr, ExprKind, Item, ItemKind, Lit, Module, Param, Pat, Stage, Stmt};
+use flick_core::ir::{self, Expr, ExprKind, ItemKind, Module, Pat, Stmt};
 use flick_core::project::Compilation;
+use flick_core::sort::sort_unstable_dyn;
+use flick_core::types;
+#[cfg(not(target_arch = "wasm32"))]
 use flick_core::types::NativeOverrideEnv;
+use flick_ir::Program;
+#[cfg(target_arch = "wasm32")]
+use serde_json::{Value, json};
 
-const LET_BANG_UNWRAP: &str = "__repl_let_bang_unwrap";
-const LET_BANG_VAL: &str = "__repl_let_bang_val";
-const LET_BANG_EXTRACT: &str = "__repl_let_bang_extract";
-const EVAL_HELPER: &str = "__repl_eval";
-const EVAL_IT_ENTRY: &str = "__repl_eval_it";
+#[cfg(target_arch = "wasm32")]
+use crate::component::base64_encode;
+use crate::component::js_backend_pin;
 
 /// Kind of REPL phrase being emitted to JavaScript.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -30,7 +37,8 @@ pub(super) enum PhraseEmitKind {
     SessionCommand,
 }
 
-/// Emitted `rt` JavaScript payload for one committed REPL phrase.
+/// Emitted `rt` JavaScript payload for one committed REPL phrase (native path).
+#[cfg(not(target_arch = "wasm32"))]
 pub(super) struct EmittedJsChunk {
     pub(super) module: String,
     pub(super) path: String,
@@ -41,104 +49,238 @@ pub(super) struct EmittedJsChunk {
     pub(super) emitted_builtin_names: Vec<String>,
 }
 
-/// Emits the `rt` JS chunk for `phrase_module` and any newly reachable built-in
-/// modules not yet listed in `emitted_builtins`.
+/// Result of preparing a JS phrase: either an emitted chunk (native) or a
+/// delegated `flick:backend/session@0.1.0#phrase-request` payload (`wasm32`).
+pub(super) enum PreparedJs {
+    #[cfg(not(target_arch = "wasm32"))]
+    Chunk(EmittedJsChunk),
+    #[cfg(target_arch = "wasm32")]
+    Request {
+        module: String,
+        path: String,
+        request: Value,
+    },
+}
+
+/// Prepares (and on native targets, emits) the `rt` JS payload for `phrase_module`
+/// and any newly reachable built-in modules not yet listed in `emitted_builtins`.
 #[expect(clippy::too_many_arguments, reason = "REPL JS phrase emit context")]
-pub(super) fn emit_js_phrase(
+pub(super) fn prepare_js_phrase(
     compilation: &Compilation,
+    phrase_id: u32,
     phrase_module: &str,
     kind: PhraseEmitKind,
     is_task: bool,
     entry: Option<&str>,
+    show_entry: Option<&str>,
     let_bang_binders: &[String],
     prior_phrase_paths: &[(String, String)],
     chunk_seq: u64,
     emitted_builtins: &BTreeSet<String>,
-) -> Result<EmittedJsChunk, String> {
-    let mut modules = build_js_module_closure(compilation, emitted_builtins);
-    let Some(phrase_pos) = modules.iter().position(|m| m.name == phrase_module) else {
-        return Err(format!(
-            "phrase IR does not contain module `{phrase_module}`"
-        ));
-    };
+) -> Result<PreparedJs, String> {
+    let (program, emitted_builtin_names) =
+        build_js_program(compilation, phrase_module, emitted_builtins)?;
+    let program_bytes = program.to_cbor();
 
-    let mut extra_tail = String::new();
-    let mut entry_symbol = entry.map(str::to_owned);
-
-    if kind == PhraseEmitKind::LetBang {
-        let binders = rewrite_let_bang(&mut modules[phrase_pos], let_bang_binders);
-        append_let_bang_commit(&mut extra_tail, &binders);
-    } else if kind == PhraseEmitKind::Expression
-        && !is_task
-        && entry == Some("it")
-        && rewrite_pure_expression(&mut modules[phrase_pos])
+    #[cfg(not(target_arch = "wasm32"))]
     {
-        extra_tail.push_str("\nexport let it;\nexport const ");
-        extra_tail.push_str(EVAL_IT_ENTRY);
-        extra_tail.push_str(" = () => {\n  it = ");
-        extra_tail.push_str(EVAL_HELPER);
-        extra_tail.push_str("(undefined);\n  return it;\n};\n");
-        entry_symbol = Some(EVAL_IT_ENTRY.to_owned());
+        let _ = emitted_builtin_names;
+        emit_native_js_phrase(
+            phrase_id,
+            phrase_module,
+            kind,
+            is_task,
+            entry,
+            show_entry,
+            let_bang_binders,
+            prior_phrase_paths,
+            chunk_seq,
+            program_bytes,
+        )
     }
 
-    let phrase_path = format!("{}_c{chunk_seq}.js", phrase_module.replace('.', "/"));
-    let lang_items = ir::lang_items();
-    let lang = Known::of(&lang_items);
-    let builtin_names: Vec<&str> = modules
-        .iter()
-        .filter(|m| m.name != phrase_module)
-        .map(|m| m.name.as_str())
-        .collect();
-    let paths = build_session_paths(&modules, phrase_module, &phrase_path, prior_phrase_paths);
-    let packages = BTreeMap::new();
-    let workers = HashMap::new();
-    let direct = HashSet::new();
-    let adapter_stubs = codegen::collect_adapter_stubs(&modules, &[], true, EffectBridge::Absent);
-
-    let options = Options {
-        builtins: &builtin_names,
-        paths: Some(&paths),
-        packages: &packages,
-        resolved: &[],
-        typescript: None,
-        release: false,
-        workers: &workers,
-        direct: &direct,
-        labels: Labels::None,
-        rt: true,
-        effect_bridge: EffectBridge::Absent,
-        lang: &lang,
-        adapter_stubs: Some(&adapter_stubs),
-        types: None,
-        sync_foreigns: None,
-    };
-
-    let phrase_out = codegen::js(&modules[phrase_pos], &options);
-    let mut code = phrase_out.code;
-    if !extra_tail.is_empty() {
-        code.push_str(&extra_tail);
+    #[cfg(target_arch = "wasm32")]
+    {
+        let phrase_path = format!("{}_c{chunk_seq}.js", phrase_module.replace('.', "/"));
+        Ok(build_wasm_js_request(
+            phrase_id,
+            phrase_module,
+            kind,
+            is_task,
+            entry,
+            show_entry,
+            let_bang_binders,
+            prior_phrase_paths,
+            chunk_seq,
+            &program_bytes,
+            phrase_path,
+            &emitted_builtin_names,
+        ))
     }
-    let imports = phrase_out.imports;
-
-    let (builtins, emitted_builtin_names) = emit_reachable_builtins(
-        &modules,
-        phrase_module,
-        &imports,
-        emitted_builtins,
-        &options,
-    );
-
-    Ok(EmittedJsChunk {
-        module: phrase_module.to_owned(),
-        path: phrase_path,
-        code,
-        imports,
-        entry_symbol,
-        builtins,
-        emitted_builtin_names,
-    })
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+#[expect(clippy::too_many_arguments, reason = "REPL JS phrase emit context")]
+fn emit_native_js_phrase(
+    phrase_id: u32,
+    phrase_module: &str,
+    kind: PhraseEmitKind,
+    is_task: bool,
+    entry: Option<&str>,
+    show_entry: Option<&str>,
+    let_bang_binders: &[String],
+    prior_phrase_paths: &[(String, String)],
+    chunk_seq: u64,
+    program_bytes: Vec<u8>,
+) -> Result<PreparedJs, String> {
+    let mut options = vec![OptionValue {
+        key: "session.chunk_seq".to_owned(),
+        value: chunk_seq.to_string(),
+    }];
+    if !let_bang_binders.is_empty() {
+        options.push(OptionValue {
+            key: "session.let_bang_binders".to_owned(),
+            value: let_bang_binders.join(","),
+        });
+    }
+    let prior_phrases = prior_phrase_paths
+        .iter()
+        .enumerate()
+        .map(|(idx, (module, path))| PriorPhrase {
+            id: u32::try_from(idx + 1).unwrap_or(u32::MAX),
+            module: module.clone(),
+            exports: Vec::new(),
+            artifact_path: Some(path.clone()),
+            interface: Vec::new(),
+        })
+        .collect();
+    let request = PhraseRequest {
+        backend: js_backend_pin(),
+        phrase_id,
+        module: phrase_module.to_owned(),
+        kind: match kind {
+            PhraseEmitKind::Expression => PhraseKind::Expression,
+            PhraseEmitKind::Declaration | PhraseEmitKind::SessionCommand => PhraseKind::Declaration,
+            PhraseEmitKind::LetBang => PhraseKind::LetBang,
+        },
+        entry: entry.map(str::to_owned),
+        is_task,
+        show_entry: show_entry.map(str::to_owned),
+        exports: Vec::new(),
+        program: program_bytes,
+        prior_phrases,
+        options,
+    };
+    let output = flick_backend_js::Javascript
+        .session_emit_phrase(&request)
+        .map_err(|diags| {
+            diags
+                .into_iter()
+                .map(|d| format!("FLICK-{}: {}", d.code, d.message))
+                .collect::<Vec<_>>()
+                .join("; ")
+        })?;
+    let mut code = None;
+    let mut builtins = BTreeMap::new();
+    let mut actual_emitted_names = Vec::new();
+    for artifact in output.artifacts {
+        let text = String::from_utf8(artifact.bytes).map_err(|err| {
+            format!(
+                "emitted JS artifact `{}` is not UTF-8: {err}",
+                artifact.path
+            )
+        })?;
+        if artifact.path == output.entry_artifact {
+            code = Some(text);
+        } else if let Some(stem) = artifact.path.strip_suffix(".js") {
+            actual_emitted_names.push(stem.replace('/', "."));
+            builtins.insert(artifact.path, text);
+        }
+    }
+    let Some(code) = code else {
+        return Err(format!(
+            "missing entry artifact `{}` from JS backend",
+            output.entry_artifact
+        ));
+    };
+    let imports = parse_js_imports(&code, &output.entry_artifact, prior_phrase_paths);
+    Ok(PreparedJs::Chunk(EmittedJsChunk {
+        module: phrase_module.to_owned(),
+        path: output.entry_artifact,
+        code,
+        imports,
+        entry_symbol: output.entry_symbol,
+        builtins,
+        emitted_builtin_names: actual_emitted_names,
+    }))
+}
+
+#[cfg(target_arch = "wasm32")]
+#[expect(clippy::too_many_arguments, reason = "REPL JS phrase request context")]
+fn build_wasm_js_request(
+    phrase_id: u32,
+    phrase_module: &str,
+    kind: PhraseEmitKind,
+    is_task: bool,
+    entry: Option<&str>,
+    show_entry: Option<&str>,
+    let_bang_binders: &[String],
+    prior_phrase_paths: &[(String, String)],
+    chunk_seq: u64,
+    program_bytes: &[u8],
+    phrase_path: String,
+    emitted_builtin_names: &[String],
+) -> PreparedJs {
+    let mut options = vec![json!({
+        "key": "session.chunk_seq",
+        "value": chunk_seq.to_string(),
+    })];
+    if !let_bang_binders.is_empty() {
+        options.push(json!({
+            "key": "session.let_bang_binders",
+            "value": let_bang_binders.join(","),
+        }));
+    }
+    let prior_phrases: Vec<Value> = prior_phrase_paths
+        .iter()
+        .enumerate()
+        .map(|(idx, (module, path))| {
+            json!({
+                "id": u32::try_from(idx + 1).unwrap_or(u32::MAX),
+                "module": module,
+                "exports": Vec::<String>::new(),
+                "artifact_path": path,
+            })
+        })
+        .collect();
+    let kind_str = match kind {
+        PhraseEmitKind::Expression => "Expression",
+        PhraseEmitKind::Declaration | PhraseEmitKind::SessionCommand => "Declaration",
+        PhraseEmitKind::LetBang => "LetBang",
+    };
+    let request = json!({
+        "backend": js_backend_pin(),
+        "phrase_id": phrase_id,
+        "module": phrase_module,
+        "kind": kind_str,
+        "entry": entry,
+        "is_task": is_task,
+        "show_entry": show_entry,
+        "exports": Vec::<String>::new(),
+        "program_b64": base64_encode(program_bytes),
+        "prior_phrases": prior_phrases,
+        "options": options,
+        "path": phrase_path,
+        "emitted_builtin_names": emitted_builtin_names,
+    });
+    PreparedJs::Request {
+        module: phrase_module.to_owned(),
+        path: phrase_path,
+        request,
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 fn browser_js_env() -> NativeOverrideEnv {
     let mut env = NativeOverrideEnv::official_js();
     let mut tags = BTreeSet::new();
@@ -149,275 +291,141 @@ fn browser_js_env() -> NativeOverrideEnv {
     env
 }
 
-fn build_js_module_closure(
+fn build_js_program(
     compilation: &Compilation,
+    phrase_module: &str,
     emitted_builtins: &BTreeSet<String>,
-) -> Vec<Module> {
-    let builtins = build::builtin_bundle_of(false);
-    let builtin_index: BTreeMap<&str, usize> = builtins
+) -> Result<(Program, Vec<String>), String> {
+    let Some(phrase_compiled) = compilation.modules.iter().find(|m| m.name == phrase_module) else {
+        return Err(format!(
+            "phrase IR does not contain module `{phrase_module}`"
+        ));
+    };
+    let phrase_ir = (*phrase_compiled.ir).clone();
+
+    let non_phrase_own: HashMap<&str, &Module> = compilation
         .modules
+        .iter()
+        .filter(|m| {
+            m.name != phrase_module && !is_phrase(&m.name) && !emitted_builtins.contains(&m.name)
+        })
+        .map(|m| (m.name.as_str(), &*m.ir))
+        .collect();
+
+    let builtin_sources = types::builtin_sources();
+    let builtin_index: HashMap<&str, usize> = builtin_sources
         .iter()
         .enumerate()
-        .map(|(i, m)| (m.name.as_str(), i))
+        .map(|(i, (name, _))| (*name, i))
         .collect();
+    #[cfg(not(target_arch = "wasm32"))]
     let js_env = browser_js_env();
 
-    let mut own_modules: Vec<Module> = compilation
-        .modules
-        .iter()
-        .map(|m| (*m.ir).clone())
-        .collect();
-    let own_names: BTreeSet<String> = own_modules.iter().map(|m| m.name.clone()).collect();
+    let mut visited: HashSet<String> = HashSet::new();
+    visited.insert(phrase_module.to_owned());
+    let mut queue: Vec<String> = referenced_modules(&phrase_ir).into_iter().collect();
+    let mut extra_own: Vec<Module> = Vec::new();
+    let mut builtin_modules: Vec<Module> = Vec::new();
 
-    let mut needed: BTreeSet<String> = BTreeSet::new();
-    let mut queue: Vec<String> = Vec::new();
-    for module in &own_modules {
-        for dep in referenced_modules(module) {
-            if !own_names.contains(&dep)
-                && !emitted_builtins.contains(&dep)
-                && builtin_index.contains_key(dep.as_str())
-                && needed.insert(dep.clone())
-            {
-                queue.push(dep);
-            }
-        }
-    }
-
-    let mut builtin_modules = Vec::new();
-    while let Some(name) = queue.pop() {
-        let Some(&idx) = builtin_index.get(name.as_str()) else {
+    while let Some(dep) = queue.pop() {
+        if is_phrase(&dep) || emitted_builtins.contains(&dep) || !visited.insert(dep.clone()) {
             continue;
-        };
-        let module = builtins.module_for(idx, Some(&js_env));
-        for dep in referenced_modules(&module) {
-            if !own_names.contains(&dep)
-                && !emitted_builtins.contains(&dep)
-                && builtin_index.contains_key(dep.as_str())
-                && needed.insert(dep.clone())
-            {
-                queue.push(dep);
-            }
         }
-        builtin_modules.push(module);
+        if let Some(&own_mod) = non_phrase_own.get(dep.as_str()) {
+            queue.extend(referenced_modules(own_mod));
+            extra_own.push(own_mod.clone());
+        } else if let Some(&idx) = builtin_index.get(dep.as_str()) {
+            let Some(builtin) = build::builtin_module_at(idx, false) else {
+                continue;
+            };
+            #[cfg(not(target_arch = "wasm32"))]
+            let module = builtin.module_for(Some(&js_env));
+            #[cfg(target_arch = "wasm32")]
+            let module = builtin.module.clone();
+            queue.extend(referenced_modules(&module));
+            builtin_modules.push(module);
+        }
     }
-    builtin_modules.sort_by(|a, b| a.name.cmp(&b.name));
-    own_modules.extend(builtin_modules);
-    own_modules
+
+    sort_unstable_dyn(&mut extra_own, &mut |a, b| a.name.cmp(&b.name));
+    sort_unstable_dyn(&mut builtin_modules, &mut |a, b| a.name.cmp(&b.name));
+
+    let mut emitted_builtin_names = Vec::with_capacity(extra_own.len() + builtin_modules.len());
+    for m in &extra_own {
+        emitted_builtin_names.push(m.name.clone());
+    }
+    for m in &builtin_modules {
+        emitted_builtin_names.push(m.name.clone());
+    }
+
+    let mut modules = Vec::with_capacity(1 + extra_own.len() + builtin_modules.len());
+    modules.push(phrase_ir);
+    modules.extend(extra_own);
+    modules.extend(builtin_modules);
+
+    let program = Program::new(
+        &format!("flick {}", flick_core::VERSION),
+        modules,
+        ir::lang_items(),
+        &|file| format!("<repl:{}>", file.index()),
+    );
+    Ok((program, emitted_builtin_names))
 }
 
-fn emit_reachable_builtins(
-    modules: &[Module],
-    phrase_module: &str,
-    initial_imports: &[String],
-    already_emitted: &BTreeSet<String>,
-    options: &Options<'_>,
-) -> (BTreeMap<String, String>, Vec<String>) {
-    let builtin_map: BTreeMap<&str, &Module> = modules
+#[cfg(not(target_arch = "wasm32"))]
+fn parse_js_imports(
+    code: &str,
+    entry_path: &str,
+    prior_phrase_paths: &[(String, String)],
+) -> Vec<String> {
+    let base_dir: Vec<&str> = match entry_path.rsplit_once('/') {
+        Some((dir, _)) if !dir.is_empty() => dir.split('/').collect(),
+        _ => Vec::new(),
+    };
+    let by_path: HashMap<&str, &str> = prior_phrase_paths
         .iter()
-        .filter(|m| m.name != phrase_module && !is_phrase(&m.name))
-        .map(|m| (m.name.as_str(), m))
+        .map(|(m, p)| (p.as_str(), m.as_str()))
         .collect();
-    let mut written: BTreeSet<String> = already_emitted.clone();
-    let mut pending: BTreeSet<String> = initial_imports.iter().cloned().collect();
-    let mut files = BTreeMap::new();
-    let mut emitted_names = Vec::new();
-
-    while let Some(name) = pending.pop_first() {
-        let Some(&module) = builtin_map.get(name.as_str()) else {
+    let mut imports = BTreeSet::new();
+    for line in code.lines() {
+        let trimmed = line.trim_start();
+        if !(trimmed.starts_with("import ") || trimmed.starts_with("export ")) {
+            continue;
+        }
+        let Some(after_from) = trimmed.split(" from \"").nth(1) else {
             continue;
         };
-        if !written.insert(name.clone()) {
+        let Some(spec) = after_from.split('"').next() else {
+            continue;
+        };
+        if !(spec.starts_with("./") || spec.starts_with("../")) {
             continue;
         }
-        let out = codegen::js(module, options);
-        for dep in out.imports {
-            if !written.contains(&dep) {
-                pending.insert(dep);
+        let mut parts: Vec<&str> = base_dir.clone();
+        for seg in spec.split('/') {
+            match seg {
+                "" | "." => {}
+                ".." => {
+                    parts.pop();
+                }
+                other => parts.push(other),
             }
         }
-        files.insert(flat_module_path(&module.name), out.code);
-        emitted_names.push(module.name.clone());
+        let resolved = parts.join("/");
+        if let Some(&module) = by_path.get(resolved.as_str()) {
+            imports.insert(module.to_owned());
+        } else if let Some(stem) = resolved.strip_suffix(".js") {
+            imports.insert(stem.replace('/', "."));
+        }
     }
-    (files, emitted_names)
+    imports.into_iter().collect()
 }
 
 /// A phrase's own module, `Repl.P<n>`, which the engine already holds; the
 /// modules a phrase declares, such as a functor application, ship on first use.
 fn is_phrase(module: &str) -> bool {
-    (module.strip_prefix("Repl.P")).is_some_and(|n| n.bytes().all(|b| b.is_ascii_digit()))
-}
-
-fn flat_module_path(module: &str) -> String {
-    format!("{}.js", module.replace('.', "/"))
-}
-
-fn build_session_paths(
-    modules: &[Module],
-    phrase_module: &str,
-    phrase_path: &str,
-    prior_phrase_paths: &[(String, String)],
-) -> BTreeMap<String, String> {
-    let mut paths: BTreeMap<String, String> = modules
-        .iter()
-        .map(|m| {
-            let p = if m.name == phrase_module {
-                phrase_path.to_owned()
-            } else {
-                flat_module_path(&m.name)
-            };
-            (m.name.clone(), p)
-        })
-        .collect();
-    for (module, path) in prior_phrase_paths {
-        paths.insert(module.clone(), path.clone());
-    }
-    paths
-}
-
-struct LetBangBinders {
-    names: Vec<String>,
-    use_extractor: bool,
-}
-
-fn rewrite_let_bang(module: &mut Module, hint_binders: &[String]) -> LetBangBinders {
-    let hint_set: BTreeSet<&str> = hint_binders.iter().map(String::as_str).collect();
-    let mut kept = Vec::with_capacity(module.items.len());
-    let mut found_binders = Vec::new();
-    let mut use_extractor = false;
-
-    for item in module.items.drain(..) {
-        let span = item.span;
-        match item.kind {
-            ItemKind::Value { ref name, .. } if name == LET_BANG_UNWRAP || name == LET_BANG_VAL => {
-            }
-            ItemKind::Value { ref name, .. } if hint_set.contains(name.as_str()) => {
-                found_binders.push(name.clone());
-            }
-            ItemKind::Destructure {
-                pattern,
-                binder_types,
-                ..
-            } => {
-                let mut names = Vec::new();
-                pattern.binders(&mut names);
-                let owned: Vec<String> = names.into_iter().map(str::to_owned).collect();
-                let result_expr = match owned.as_slice() {
-                    [] => Expr::new(ExprKind::Lit(Lit::Unit), span),
-                    [only] => Expr::new(ExprKind::Local(only.clone()), span),
-                    many => Expr::new(
-                        ExprKind::Tuple(
-                            many.iter()
-                                .map(|n| Expr::new(ExprKind::Local(n.clone()), span))
-                                .collect(),
-                        ),
-                        span,
-                    ),
-                };
-                let extract_body = Expr::new(
-                    ExprKind::Lambda {
-                        params: vec![Param {
-                            pat: Pat::Bind("__repl_v".to_owned()),
-                            ty: None,
-                            stage: Stage::Pure,
-                            binder_types: Vec::new(),
-                        }],
-                        body: Box::new(Expr::new(
-                            ExprKind::Block(
-                                vec![Stmt::Let {
-                                    pat: pattern,
-                                    binder_types,
-                                    value: Expr::new(ExprKind::Local("__repl_v".to_owned()), span),
-                                }],
-                                Box::new(result_expr),
-                            ),
-                            span,
-                        )),
-                    },
-                    span,
-                );
-                kept.push(Item {
-                    kind: ItemKind::Value {
-                        name: LET_BANG_EXTRACT.to_owned(),
-                        type_params: Vec::new(),
-                        dicts: Vec::new(),
-                        dict_constraints: Vec::new(),
-                        ty: None,
-                        body: extract_body,
-                    },
-                    span,
-                });
-                found_binders.extend(owned);
-                use_extractor = true;
-            }
-            other => kept.push(Item { kind: other, span }),
-        }
-    }
-    module.items = kept;
-    let names = if found_binders.is_empty() {
-        hint_binders.to_vec()
-    } else {
-        found_binders
-    };
-    LetBangBinders {
-        names,
-        use_extractor,
-    }
-}
-
-fn append_let_bang_commit(out: &mut String, binders: &LetBangBinders) {
-    let js_names: Vec<String> = binders.names.iter().map(|n| ident(n)).collect();
-    if !js_names.is_empty() {
-        let _ = write!(out, "\nexport let {};", js_names.join(", "));
-    }
-    out.push_str("\nexport const __repl_let_bang_commit = (__v) => {\n");
-    if binders.use_extractor {
-        match js_names.as_slice() {
-            [] => {
-                let _ = writeln!(out, "  {LET_BANG_EXTRACT}(__v);");
-            }
-            [only] => {
-                let _ = writeln!(out, "  {only} = {LET_BANG_EXTRACT}(__v);");
-            }
-            many => {
-                let _ = writeln!(out, "  const __r = {LET_BANG_EXTRACT}(__v);");
-                for (i, name) in many.iter().enumerate() {
-                    let _ = writeln!(out, "  {name} = __r[{i}];");
-                }
-            }
-        }
-    } else if let [only] = js_names.as_slice() {
-        let _ = writeln!(out, "  {only} = __v;");
-    }
-    out.push_str("};\n");
-}
-
-fn rewrite_pure_expression(module: &mut Module) -> bool {
-    for item in &mut module.items {
-        if let ItemKind::Value {
-            name, dicts, body, ..
-        } = &mut item.kind
-            && name == "it"
-            && dicts.is_empty()
-        {
-            let span = item.span;
-            let inner = mem::replace(body, Expr::new(ExprKind::Lit(Lit::Unit), span));
-            EVAL_HELPER.clone_into(name);
-            *body = Expr::new(
-                ExprKind::Lambda {
-                    params: vec![Param {
-                        pat: Pat::Bind("__repl_unit".to_owned()),
-                        ty: None,
-                        stage: Stage::Pure,
-                        binder_types: Vec::new(),
-                    }],
-                    body: Box::new(inner),
-                },
-                span,
-            );
-            return true;
-        }
-    }
-    false
+    (module.strip_prefix("Repl.P"))
+        .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
 }
 
 fn referenced_modules(module: &Module) -> BTreeSet<String> {

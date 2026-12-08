@@ -3,12 +3,14 @@
 //! mapping, name collisions and import cycles, then resolves each module
 //! against the interfaces of its imports.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use flick_plugin::PluginMetadata;
+
+use crate::sort::{sort_dyn, sort_unstable_dyn};
 
 mod checking;
 #[cfg(test)]
@@ -41,7 +43,10 @@ pub use checking::{ModuleStore, SavedModule};
 pub use entry::{MainKind, host_services, main_kind};
 pub use format_plugins::FormatPlugins;
 #[cfg(feature = "ide")]
-pub use ide::{Analysis, Analyzed, analysis_fingerprint, analyze, analyze_rt, analyze_with};
+pub use ide::{
+    Analysis, Analyzed, analysis_fingerprint, analyze, analyze_rt, analyze_rt_editor_with,
+    analyze_rt_with, analyze_with,
+};
 pub use output::{Compilation, Compiled};
 pub use precompiled::{CachedModule, Fresh, PackageCache};
 pub use target::stages_by_class;
@@ -149,9 +154,9 @@ struct Output {
 
 struct Loader<'a> {
     expression_serial: usize,
-    expressions_active: BTreeSet<String>,
+    expressions_active: HashSet<String>,
     /// Module expressions that failed and were already reported.
-    expressions_failed: BTreeSet<String>,
+    expressions_failed: HashSet<String>,
     host: &'a dyn Host,
     sources: &'a mut SourceMap,
     project: Option<&'a Project>,
@@ -308,8 +313,8 @@ fn run_in(
     let ide_foreign_backend = env_ctx.foreign_backend.clone();
     let mut loader = Loader {
         expression_serial: 0,
-        expressions_active: BTreeSet::new(),
-        expressions_failed: BTreeSet::new(),
+        expressions_active: HashSet::new(),
+        expressions_failed: HashSet::new(),
         host,
         sources,
         project,
@@ -348,7 +353,7 @@ fn run_in(
         .iter()
         .map(|p| (loader.root_of(&normalize(p)), normalize(p)))
         .collect();
-    roots.sort();
+    sort_unstable_dyn(&mut roots, &mut |a, b| a.cmp(b));
     roots.dedup();
     loader.selected_roots = roots.iter().map(|(_, path)| path.clone()).collect();
     for (_, path) in roots {
@@ -475,12 +480,14 @@ fn run_in(
         target::validate_official_exports(&compilation, &fallback_backend_id, &mut diagnostics);
     }
     // by path, not by load order, which follows the order of imports
-    diagnostics.sort_by_cached_key(|d| {
-        (
-            d.span.is_none(),
-            d.span
-                .map(|s| (sources.get(s.file).path.clone(), s.start, s.end)),
-        )
+    sort_dyn(&mut diagnostics, &mut |a, b| {
+        let key = |d: &Diagnostic| {
+            (
+                d.span.is_none(),
+                d.span.map(|s| (&sources.get(s.file).path, s.start, s.end)),
+            )
+        };
+        key(a).cmp(&key(b))
     });
     Output {
         diagnostics,

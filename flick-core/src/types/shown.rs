@@ -4,7 +4,7 @@
 //! It works without the environment, so a qualifier is left out only when the
 //! kinds of the binders are enough to tell: what cannot be told stays shown.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 
 use super::convert::callbacks::owner;
 use super::kinds::Kind;
@@ -57,13 +57,13 @@ fn implicit(vars: &[Binder], constraints: &[Type], body: &Type, store: &Store) -
     if vars.iter().any(|v| !v.ownership.is_unrestricted()) {
         return false;
     }
-    let mut used = BTreeSet::new();
-    let mut rigid = BTreeSet::new();
+    let mut used = HashSet::new();
+    let mut rigid = HashSet::new();
     constraints
         .iter()
         .chain([body])
         .for_each(|t| names(t, store, &mut used, &mut rigid));
-    let mut distinct: BTreeSet<&str> = BTreeSet::new();
+    let mut distinct: HashSet<&str> = HashSet::new();
     distinct.extend(vars.iter().map(|v| v.name.as_str()));
     distinct.len() == vars.len()
         && vars
@@ -73,7 +73,7 @@ fn implicit(vars: &[Binder], constraints: &[Type], body: &Type, store: &Store) -
 
 /// The variables of `t` outside a nested `forall`, and the rigid ones by the
 /// name they are shown with.
-fn names(t: &Type, store: &Store, used: &mut BTreeSet<String>, rigid: &mut BTreeSet<String>) {
+fn names(t: &Type, store: &Store, used: &mut HashSet<String>, rigid: &mut HashSet<String>) {
     match t {
         Type::Var(name) => {
             used.insert(name.clone());

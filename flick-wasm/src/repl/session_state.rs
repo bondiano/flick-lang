@@ -6,17 +6,17 @@ use std::io::Cursor;
 
 use flick_core::iface::Interface;
 use flick_core::repl::{Session as CoreSession, SessionPhraseKind};
+use flick_core::sort::{sort_strs, sort_unstable_dyn};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use wasm_bindgen::prelude::*;
 
-use super::ReplSession;
 use super::compile::{
     AcceptedMeta, VmPayload, build_accepted_response, diagnostics_json, internal_error_json,
     lower_vm_payload,
 };
 use super::js_emit::PhraseEmitKind;
-use super::plan_vm_entries;
+use super::{EngineMode, ReplSession, plan_vm_entries};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) enum SavedPhraseKind {
@@ -156,6 +156,53 @@ impl ReplSession {
     /// transitively references a lost `let!` binding, keeps its types in scope
     /// via `enter_lost_declaration` without emitting runtime code.
     pub fn submit_replay_declaration(&mut self, phrase_id: u32, input: &str) -> String {
+        self.submit_replay_declaration_inner(phrase_id, input, EngineMode::default_for_target())
+    }
+
+    /// Compiles a declaration phrase during `#1016` session replay for the
+    /// selected target (`"vm" | "js" | "both"`).
+    pub fn submit_replay_declaration_with_engine(
+        &mut self,
+        phrase_id: u32,
+        input: &str,
+        engine: &str,
+    ) -> String {
+        match EngineMode::parse(engine) {
+            Ok(mode) => self.submit_replay_declaration_inner(phrase_id, input, mode),
+            Err(err) => internal_error_json(err).to_string(),
+        }
+    }
+
+    /// Returns the source of committed phrase `phrase_id` (1-based) for `:rerun <N>`.
+    #[must_use]
+    pub fn phrase_source(&self, phrase_id: u32) -> Option<String> {
+        self.session
+            .phrase_by_id(phrase_id as usize)
+            .map(|p| p.source.clone())
+    }
+
+    /// Returns a JSON array of active root lost binding names in this session.
+    #[must_use]
+    pub fn lost_binding_names(&self) -> String {
+        let mut names: Vec<&str> = self
+            .session
+            .lost_bindings()
+            .values()
+            .filter(|l| l.origin_name.is_none())
+            .map(|l| l.name.as_str())
+            .collect();
+        sort_strs(&mut names);
+        json!(names).to_string()
+    }
+}
+
+impl ReplSession {
+    fn submit_replay_declaration_inner(
+        &mut self,
+        phrase_id: u32,
+        input: &str,
+        mode: EngineMode,
+    ) -> String {
         let next_index = self.session.phrases().len() + 1;
         let orig_id = if phrase_id == 0 {
             next_index
@@ -199,67 +246,53 @@ impl ReplSession {
             meta.let_bang.as_ref(),
             own_value_entries,
         );
-        let (memory_ir_cbor_b64, root_layer) = match lower_vm_payload(&compilation, &vm_entries) {
-            Ok(pair) => pair,
-            Err(err) => {
-                self.session.rollback_last();
-                return internal_error_json(format!("VM lowering failed: {err}")).to_string();
+        let vm_state = if mode.needs_vm() {
+            match lower_vm_payload(&compilation, &vm_entries) {
+                Ok(pair) => Some(pair),
+                Err(err) => {
+                    self.session.rollback_last();
+                    return internal_error_json(format!("VM lowering failed: {err}")).to_string();
+                }
             }
+        } else {
+            None
         };
-        let js_chunk = match self.emit_and_record_js(
-            &compilation,
-            &meta.module,
-            PhraseEmitKind::Declaration,
-            meta.is_task,
-            None,
-            &[],
-        ) {
-            Ok(chunk) => chunk,
-            Err(err) => {
-                self.session.rollback_last();
-                return internal_error_json(format!("JS emit failed: {err}")).to_string();
+        let js_prepared = if mode.needs_js() {
+            match self.emit_and_record_js(
+                &compilation,
+                next_index,
+                &meta.module,
+                PhraseEmitKind::Declaration,
+                meta.is_task,
+                None,
+                None,
+                &[],
+            ) {
+                Ok(prepared) => Some(prepared),
+                Err(err) => {
+                    self.session.rollback_last();
+                    return internal_error_json(format!("JS emit failed: {err}")).to_string();
+                }
             }
+        } else {
+            None
         };
+        let vm_payload = vm_state.as_ref().map(|(cbor, root)| VmPayload {
+            entries: &vm_entries,
+            entry: vm_entry.as_ref(),
+            show_entry: show_entry.as_ref(),
+            root_layer: root.as_ref(),
+            memory_ir_cbor_b64: cbor.as_deref(),
+        });
         build_accepted_response(
             &self.session,
             &meta,
             &warnings,
-            &VmPayload {
-                entries: &vm_entries,
-                entry: vm_entry.as_ref(),
-                show_entry: show_entry.as_ref(),
-                root_layer: root_layer.as_ref(),
-                memory_ir_cbor_b64: memory_ir_cbor_b64.as_deref(),
-            },
-            &js_chunk,
+            vm_payload.as_ref(),
+            js_prepared.as_ref(),
         )
         .to_string()
     }
-
-    /// Returns the source of committed phrase `phrase_id` (1-based) for `:rerun <N>`.
-    #[must_use]
-    pub fn phrase_source(&self, phrase_id: u32) -> Option<String> {
-        self.session
-            .phrase_by_id(phrase_id as usize)
-            .map(|p| p.source.clone())
-    }
-
-    /// Returns a JSON array of active root lost binding names in this session.
-    #[must_use]
-    pub fn lost_binding_names(&self) -> String {
-        let mut names: Vec<&str> = self
-            .session
-            .lost_bindings()
-            .values()
-            .filter(|l| l.origin_name.is_none())
-            .map(|l| l.name.as_str())
-            .collect();
-        names.sort_unstable();
-        json!(names).to_string()
-    }
-}
-
-impl ReplSession {
     pub(super) fn build_repl_meta(&self) -> ReplImageMeta {
         let mut meta = ReplImageMeta::default();
         for entry in self.session.phrase_log() {
@@ -378,7 +411,9 @@ impl ReplSession {
                 })
             })
             .collect();
-        lost_json.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
+        sort_unstable_dyn(&mut lost_json, &mut |a, b| {
+            a["name"].as_str().cmp(&b["name"].as_str())
+        });
 
         self.session = fresh;
         self.js_phrase_paths.clear();

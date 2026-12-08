@@ -12,8 +12,10 @@ publish.workspace = true
 workspace = true
 
 [features]
-default = ["typed-ir"]
+default = ["typed-ir", "opt"]
 native-project = []
+# Portable IR optimization passes; disabled in browser `flick-wasm` builds.
+opt = []
 # Ownership insertion and FBIP reuse for counted backends.
 perceus = []
 # Preserve and transform full IR 0.14.0 types during portable optimization.

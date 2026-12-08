@@ -1,6 +1,6 @@
 //! Structural type-unification and polarity-aware subsumption for `:search`.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use crate::types::Type;
 use crate::types::lang::{self, Lang};
@@ -42,7 +42,7 @@ pub(super) enum MType {
     },
     Tuple(Vec<MType>),
     Record {
-        fields: BTreeMap<String, MType>,
+        fields: HashMap<String, MType>,
         tail: Option<Box<MType>>,
     },
     Row(MRow),
@@ -100,10 +100,10 @@ impl RowKey {
 #[derive(Clone)]
 pub(super) struct Matcher {
     pub(super) query_wildcards: BTreeSet<String>,
-    pub(super) cand_bindings: BTreeMap<String, MType>,
-    pub(super) wild_bindings: BTreeMap<String, MType>,
-    pub(super) capture_only_vars: BTreeSet<String>,
-    pub(super) value_vars: BTreeSet<String>,
+    pub(super) cand_bindings: HashMap<String, MType>,
+    pub(super) wild_bindings: HashMap<String, MType>,
+    pub(super) capture_only_vars: HashSet<String>,
+    pub(super) value_vars: HashSet<String>,
     pub(super) subsumption_steps: u16,
 }
 
@@ -111,10 +111,10 @@ impl Matcher {
     pub(super) fn new(query_wildcards: &BTreeSet<String>) -> Self {
         Self {
             query_wildcards: query_wildcards.clone(),
-            cand_bindings: BTreeMap::new(),
-            wild_bindings: BTreeMap::new(),
-            capture_only_vars: BTreeSet::new(),
-            value_vars: BTreeSet::new(),
+            cand_bindings: HashMap::new(),
+            wild_bindings: HashMap::new(),
+            capture_only_vars: HashSet::new(),
+            value_vars: HashSet::new(),
             subsumption_steps: 0,
         }
     }
@@ -156,7 +156,7 @@ impl Matcher {
                 MType::Tuple(items.iter().map(|t| self.lower_cand(t, false)).collect())
             }
             Type::Record(row) => {
-                let mut fields = BTreeMap::new();
+                let mut fields = HashMap::new();
                 for (elem, field_ty) in &row.entries {
                     if let Some(name) = elem.name() {
                         fields.insert(name.to_owned(), self.lower_cand(field_ty, false));
@@ -217,7 +217,7 @@ impl Matcher {
             },
             Type::Tuple(items) => MType::Tuple(items.iter().map(|t| self.lower_query(t)).collect()),
             Type::Record(row) => {
-                let mut fields = BTreeMap::new();
+                let mut fields = HashMap::new();
                 for (elem, field_ty) in &row.entries {
                     if let Some(name) = elem.name() {
                         fields.insert(name.to_owned(), self.lower_query(field_ty));
@@ -418,13 +418,13 @@ impl Matcher {
 
     fn subsume_records(
         &mut self,
-        f1: &BTreeMap<String, MType>,
+        f1: &HashMap<String, MType>,
         t1: Option<&MType>,
-        f2: &BTreeMap<String, MType>,
+        f2: &HashMap<String, MType>,
         t2: Option<&MType>,
         polarity: Polarity,
     ) -> bool {
-        let mut extra_in_q = BTreeMap::new();
+        let mut extra_in_q = HashMap::new();
         for (k, v2) in f2 {
             if let Some(v1) = f1.get(k) {
                 if !self.subsume_m(v1, v2, polarity) {

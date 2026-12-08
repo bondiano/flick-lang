@@ -91,18 +91,89 @@ test("Markdown of the compiler reads as plain text: a paragraph's lines join, co
     "A type other than expected.\n\n- one\n- two\n\nlet a = 1\nlet b = 2",
   );
 });
-test("explainCode preserves compiler Markdown fences and inline code spans", async () => {
+test("explainCode fetches static markdown, maps named codes, caches hits, and retries failed fetches", async () => {
+  const originalFetch = globalThis.fetch;
+  const calls: Array<string> = [];
+  const md = "The signature needs `Log`.\n\n```flick\nload : Unit ->{Log} Unit\n```\n";
+  const awaitMd = "Needs `Awaitable`.\n";
+  let failOnce = true;
+
+  globalThis.fetch = (async (input: string | URL | Request) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    calls.push(url);
+    if (url === "/explain/E002.md") {
+      return new Response(md, { status: 200 });
+    }
+    if (url === "/explain/E021.md") {
+      return new Response(awaitMd, { status: 200 });
+    }
+    if (url === "/explain/T001.md") {
+      if (failOnce) {
+        failOnce = false;
+        return new Response("server error", { status: 500 });
+      }
+      return new Response("Unknown name.\n", { status: 200 });
+    }
+    return new Response("Not found", { status: 404 });
+  }) as typeof fetch;
+
+  try {
+    const bridge = await import(new URL("../src/playground/compiler.ts?explain-md", import.meta.url).href);
+    assert.equal(await bridge.explainCode("FLICK-E002"), md.trim());
+    // Cached hit does not re-fetch.
+    assert.equal(await bridge.explainCode("E002"), md.trim());
+    assert.equal(await bridge.explainCode("E-AWAITABLE-MISSING"), awaitMd.trim());
+    assert.equal(await bridge.explainCode("FLICK-E-AWAITABLE-MISSING"), awaitMd.trim());
+    // Invalid / plugin codes return "" without fetching.
+    assert.equal(await bridge.explainCode("std/L001"), "");
+    assert.equal(await bridge.explainCode("not-a-code"), "");
+    // 404 returns "".
+    assert.equal(await bridge.explainCode("FLICK-T999"), "");
+    // Transient 5xx error rejects and evicts the cache entry so retry succeeds.
+    await assert.rejects(bridge.explainCode("FLICK-T001"), /500/);
+    assert.equal(await bridge.explainCode("FLICK-T001"), "Unknown name.");
+
+    assert.deepEqual(calls, [
+      "/explain/E002.md",
+      "/explain/E021.md",
+      "/explain/T999.md",
+      "/explain/T001.md",
+      "/explain/T001.md",
+    ]);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("editor IDE queries route through the shared compiler worker queue with AbortSignal", async () => {
   const original = globalThis.Worker;
   globalThis.Worker = WorkerHarness as unknown as typeof Worker;
   WorkerHarness.instances = [];
   try {
-    const bridge = await import(new URL("../src/playground/compiler.ts?explain-md", import.meta.url).href);
-    const md = "The signature needs `Log`.\n\n```flick\nload : Unit ->{Log} Unit\n```\n";
-    const pending = bridge.explainCode("FLICK-E002");
-    const worker = WorkerHarness.instances[0];
-    assert.ok(worker);
-    worker.reply(worker.messages[0]!.id, md);
-    assert.equal(await pending, md.trim());
+    const bridge = await import(new URL("../src/playground/compiler.ts", import.meta.url).href);
+    const ideClient = await import(new URL("../src/playground/ide-client.ts", import.meta.url).href);
+    const tokens = { types: ["function"], tokens: [{ from: 4, to: 8, type: "function" }] };
+    const sig = { label: "f : Int -> Int", params: [{ from: 4, to: 7 }], active: 0 };
+    const actions = [{ title: "Add sig", kind: "quickfix", edits: [{ from: 0, to: 0, text: "f : Int\n" }] }];
+
+    const pTokens = ideClient.request({ action: "tokens", source: "let main = 1" });
+    const pSig = bridge.signatureHelp("f (1)", 3);
+    const pActions = bridge.codeActions("let x = 1", 0, 5);
+
+    assert.equal(WorkerHarness.instances.length, 1);
+    const worker = WorkerHarness.instances[0]!;
+    assert.equal(worker.messages.length, 1);
+    assert.equal(worker.messages[0]!.action, "tokens");
+    worker.reply(worker.messages[0]!.id, tokens);
+    assert.deepEqual(await pTokens, tokens);
+
+    assert.equal(worker.messages[1]!.action, "signature");
+    worker.reply(worker.messages[1]!.id, sig);
+    assert.deepEqual(await pSig, sig);
+
+    assert.equal(worker.messages[2]!.action, "actions");
+    worker.reply(worker.messages[2]!.id, actions);
+    assert.deepEqual(await pActions, actions);
   } finally {
     globalThis.Worker = original;
   }

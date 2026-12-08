@@ -1,6 +1,10 @@
 // Shared typed message protocol for the web REPL VM worker (#1028),
 // rt JS worker (#1029), and host session controller.
 
+import type { CompiledJsRequest } from "../playground/component-types.ts";
+
+export type { CompiledJsRequest };
+
 export type ReplBackend = "vm" | "js";
 
 export interface PrintLimits {
@@ -95,6 +99,11 @@ export interface CompiledPhrasePayload {
   readonly handled_effects?: ReadonlyArray<string> | undefined;
   readonly provided_services?: ReadonlyArray<string> | undefined;
   readonly js: JsChunkPayload;
+}
+
+export interface CompiledSessionPayload extends Omit<CompiledPhrasePayload, "js"> {
+  readonly js: JsChunkPayload | null;
+  readonly js_request?: CompiledJsRequest | null | undefined;
 }
 
 export interface ReplSandboxConfig {
@@ -254,8 +263,9 @@ export interface CompiledMeasurePayload {
     readonly entry: MemoryName;
     readonly root: MemoryName | null;
     readonly memory_ir_cbor_b64: string | null;
-  };
-  readonly js: JsChunkPayload;
+  } | null;
+  readonly js: JsChunkPayload | null;
+  readonly js_request?: CompiledJsRequest | null | undefined;
 }
 
 export interface DisasmStats {
@@ -372,7 +382,7 @@ export interface SwitchBackendReport {
 
 export interface SubmitResult {
   readonly outcome: ReplEvalOutcome;
-  readonly compiled?: CompiledPhrasePayload | undefined;
+  readonly compiled?: CompiledSessionPayload | undefined;
   readonly warnings: ReadonlyArray<unknown>;
   readonly taintedLost?: boolean | undefined;
   /** Where a paused phrase stopped, `Module.fn:42`; `null` once none is. */
@@ -499,6 +509,7 @@ export type VmWorkerOperation =
   | {
       readonly action: "compile_measure";
       readonly expr: string;
+      readonly engine?: ReplBackend | undefined;
     }
   | { readonly action: "complete"; readonly input: string; readonly at: number; readonly dotted: boolean }
   | { readonly action: "hover"; readonly input: string; readonly at: number }
@@ -526,7 +537,8 @@ export type VmWorkerOperation =
       readonly evaluate: boolean;
     }
   | { readonly action: "phrase_source"; readonly phraseId: number }
-  | { readonly action: "switch_backend"; readonly backend: ReplBackend };
+  | { readonly action: "switch_backend"; readonly backend: ReplBackend }
+  | { readonly action: "confirm_js_builtins"; readonly modules: ReadonlyArray<string> };
 
 export type VmWorkerRequest = VmWorkerOperation & { readonly id: number };
 
@@ -543,6 +555,7 @@ export type JsWorkerOperation =
       readonly action: "eval_chunk";
       readonly compiled: CompiledPhrasePayload;
       readonly limits?: PrintLimits | undefined;
+      readonly ephemeral?: boolean | undefined;
     }
   | { readonly action: "interrupt" }
   | { readonly action: "reset" };

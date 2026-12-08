@@ -23,7 +23,11 @@ const dispatch = async (req: JsWorkerRequest): Promise<unknown> => {
     case "init":
       return { ready: true };
     case "eval_chunk":
-      return runtime.evalChunk(req.compiled, req.limits);
+      return runtime.evalChunk(
+        req.compiled,
+        req.limits,
+        req.ephemeral === true ? { ephemeral: true } : undefined,
+      );
     case "interrupt":
       runtime.interrupt();
       return { signaled: true };
