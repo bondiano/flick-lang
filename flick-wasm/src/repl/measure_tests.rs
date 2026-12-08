@@ -73,4 +73,47 @@ fn compile_measure_search_list_scope_and_view_ir_do_not_mutate_session() {
     );
     assert_eq!(wasm.phrase_count(), count_before);
     assert_eq!(json(&wasm.type_of("it"))["ok"], false);
+
+    // compile_measure_with_engine must respect engine modes and never mutate chunk_seq / js_emitted_builtins.
+    let seq_before = wasm.chunk_seq;
+    let builtins_before = wasm.js_emitted_builtins.clone();
+    let paths_before = wasm.js_phrase_paths.clone();
+
+    let m_vm = json(&wasm.compile_measure_with_engine("test + 1", "vm"));
+    assert_eq!(m_vm["ok"], true, "{m_vm}");
+    assert!(m_vm["vm"]["memory_ir_cbor_b64"].is_string());
+    assert!(m_vm["js"].is_null());
+    assert!(m_vm["js_request"].is_null());
+
+    let m_js = json(&wasm.compile_measure_with_engine("test + 2", "js"));
+    assert_eq!(m_js["ok"], true, "{m_js}");
+    assert!(m_js["vm"].is_null());
+    assert!(m_js["js"]["code"].is_string());
+
+    let m_js_2 = json(&wasm.compile_measure_with_engine("test + 3", "js"));
+    assert_eq!(m_js_2["ok"], true, "{m_js_2}");
+    assert!(m_js_2["vm"].is_null());
+    assert!(m_js_2["js"]["code"].is_string());
+    assert_ne!(
+        m_js["js"]["path"], m_js_2["js"]["path"],
+        "consecutive :time compilations must emit distinct chunk paths so linkCache never collides"
+    );
+
+    let m_both = json(&wasm.compile_measure_with_engine("List.length [1, 2]", "both"));
+    assert_eq!(m_both["ok"], true, "{m_both}");
+    assert!(m_both["vm"]["memory_ir_cbor_b64"].is_string());
+    assert!(m_both["js"]["code"].is_string());
+    assert_ne!(m_js_2["js"]["path"], m_both["js"]["path"]);
+
+    assert_eq!(wasm.chunk_seq, seq_before);
+    assert_eq!(wasm.js_emitted_builtins, builtins_before);
+    assert_eq!(wasm.js_phrase_paths, paths_before);
+    assert_eq!(wasm.phrase_count(), count_before);
+
+    // Confirming JS builtins records valid module names without panicking on invalid JSON.
+    wasm.confirm_js_builtins(r#"["Custom.Mod","Option"]"#);
+    assert!(wasm.js_emitted_builtins.contains("Custom.Mod"));
+    assert!(wasm.js_emitted_builtins.contains("Option"));
+    wasm.confirm_js_builtins("not-valid-json");
+    assert_eq!(wasm.js_emitted_builtins.len(), builtins_before.len() + 2);
 }

@@ -1,4 +1,4 @@
-use std::cmp::Reverse;
+use std::cmp::{Ordering, Reverse};
 
 use serde::Serialize;
 
@@ -111,7 +111,11 @@ impl Diagnostic {
     /// function, so the sort is compiled once.
     #[inline(never)]
     pub fn sort_by_span(diagnostics: &mut [Diagnostic]) {
-        diagnostics.sort_by_key(|d| d.span.map(|s| (s.start, s.end)));
+        sort_dyn(diagnostics, &mut |a, b| {
+            a.span
+                .map(|s| (s.start, s.end))
+                .cmp(&b.span.map(|s| (s.start, s.end)))
+        });
     }
 
     #[inline(never)]
@@ -249,8 +253,14 @@ pub fn taken(fixes: Vec<&[Edit]>) -> Vec<&Edit> {
             taken.extend(fix);
         }
     }
-    taken.sort_by_key(|e| Reverse((e.span.start, e.span.end)));
+    sort_dyn(&mut taken, &mut |a, b| {
+        Reverse((a.span.start, a.span.end)).cmp(&Reverse((b.span.start, b.span.end)))
+    });
     taken
+}
+
+fn sort_dyn<T>(slice: &mut [T], cmp: &mut dyn FnMut(&T, &T) -> Ordering) {
+    slice.sort_by(cmp);
 }
 
 #[cfg(test)]

@@ -13,26 +13,23 @@
 //! The core counts in UTF-8 bytes and an editor in UTF-16 units, so every
 //! position crosses this boundary as a UTF-16 offset.
 
-use std::cell::{RefCell, RefMut};
+use std::cell::RefCell;
 use std::collections::BTreeMap;
-use std::io;
-use std::path::{Path, PathBuf};
 
-use flick_core::build;
 use flick_core::diagnostics::render::json_events;
 use flick_core::diagnostics::{Diagnostic, Severity, codes};
-use flick_core::ide::{CompletionKind, Ide};
-use flick_core::project::config::Config;
-use flick_core::project::{self, Analysis, Host, ModuleCache, Project};
+use flick_core::ide::Ide;
+use flick_core::project::{self, Analysis, ModuleCache};
 use flick_core::source::{FileId, SourceMap};
 use flick_core::types::EvalBudget;
-use serde_json::{Value, json};
+use serde_json::Value;
 use wasm_bindgen::prelude::*;
 
 mod component;
 mod format;
 mod ide;
 mod repl;
+mod session_support;
 mod utf16;
 
 pub use format::format;
@@ -41,6 +38,7 @@ pub use repl::ReplSession;
 pub use utf16::{byte_offset, positions, utf16_offset};
 
 use component::{ComponentReply, PrepareReply, PreparedEmit};
+use session_support::{DISPLAYED, Demo, Emitted, has_errors, kind, path};
 
 /// Version of the compiler in this build, e.g. `"0.1.0"`.
 #[wasm_bindgen]
@@ -55,22 +53,14 @@ pub struct Session {
     text: String,
     sources: SourceMap,
     analysis: Analysis,
-    /// The in-memory project the cached analysis is of, so that it stages
-    /// the built-in modules as a run on Flick's own runtime does.
-    rt: Project,
-    cache: ModuleCache,
-    /// The analysis `emit` builds from: a cached editor run drops IR, so
-    /// emission takes a cold run of the same text, kept until it changes.
+    cache: RefCell<ModuleCache>,
+    /// The analysis `emit` builds from: `Session::new`/`Session::analyse`
+    /// keeps IR in `cache` so `emitted_mut` reuses it without re-checking.
     emitted: RefCell<Option<Box<Emitted>>>,
     /// The most recent prepared `flick:backend@0.1.0` request awaiting `finish_emit`.
     prepared: RefCell<Option<Box<PreparedEmit>>>,
-}
-
-/// A cold analysis of the text it is of, with the sources its file ids name.
-struct Emitted {
-    text: String,
-    analysis: Analysis,
-    sources: SourceMap,
+    /// Contiguous packed `program` + declared inputs blob awaiting `take_prepared_blob`.
+    prepared_blob: RefCell<Option<Vec<u8>>>,
 }
 
 impl Default for Session {
@@ -84,19 +74,19 @@ impl Session {
     #[wasm_bindgen(constructor)]
     #[must_use]
     pub fn new() -> Session {
-        let rt = rt_project();
         let mut sources = SourceMap::default();
         let mut cache = ModuleCache::default();
+        cache.keep_ir(true);
         let analysis =
-            project::analyze_with(&Demo(""), &mut sources, Some(&rt), &[path()], &mut cache);
+            project::analyze_rt_editor_with(&Demo(""), &mut sources, None, &[path()], &mut cache);
         Session {
             text: String::new(),
             sources,
             analysis,
-            rt,
-            cache,
+            cache: RefCell::new(cache),
             emitted: RefCell::new(None),
             prepared: RefCell::new(None),
+            prepared_blob: RefCell::new(None),
         }
     }
 
@@ -109,12 +99,13 @@ impl Session {
             .to_string()
     }
 
-    /// Prepares a `flick:backend@0.1.0` `BuildRequest` and declared input
-    /// manifest for the pinned official `flick/js` component.
+    /// Prepares a `flick:backend@0.1.0` `BuildRequest` and packed binary blob
+    /// for the pinned official `flick/js` component.
     ///
     /// Returns either `{ "status": "done", "emitted": <Emitted> }` when the
     /// frontend already failed, or `{ "status": "ready", "pin", "request",
-    /// "program_b64", "inputs" }` to dispatch to the isolated backend worker.
+    /// "program_range", "input_ranges" }` to dispatch with [`Self::take_prepared_blob`]
+    /// to the isolated backend worker.
     pub fn prepare_emit(&self, profile: &str, include_declarations: bool) -> String {
         let mut emitted = self.emitted_mut();
         let Emitted {
@@ -123,24 +114,30 @@ impl Session {
         match component::prepare(profile, include_declarations, analysis, sources) {
             Ok(prepared) => {
                 let mut wire_request = prepared.request.clone();
-                let program_b64 = component::base64_encode(&wire_request.program);
+                let program_len = wire_request.program.len();
+                let total_input_len: usize = prepared.inputs.values().map(Vec::len).sum();
+                let mut blob = Vec::with_capacity(program_len + total_input_len);
+                blob.extend_from_slice(&wire_request.program);
                 wire_request.program.clear();
-                let inputs: BTreeMap<String, String> = prepared
-                    .inputs
-                    .iter()
-                    .map(|(k, v)| (k.clone(), component::base64_encode(v)))
-                    .collect();
+                let mut input_ranges = BTreeMap::new();
+                for (id, bytes) in &prepared.inputs {
+                    let offset = blob.len();
+                    blob.extend_from_slice(bytes);
+                    input_ranges.insert(id.clone(), [offset, bytes.len()]);
+                }
                 let reply = PrepareReply::Ready {
                     pin: prepared.request.backend.clone(),
                     request: Box::new(wire_request),
-                    program_b64,
-                    inputs,
+                    program_range: [0, program_len],
+                    input_ranges,
                 };
+                *self.prepared_blob.borrow_mut() = Some(blob);
                 *self.prepared.borrow_mut() = Some(Box::new(prepared));
                 serde_json::to_string(&reply).expect("prepare reply serializes")
             }
             Err((diagnostics, dts_diagnostics)) => {
                 *self.prepared.borrow_mut() = None;
+                *self.prepared_blob.borrow_mut() = None;
                 let mut out = Self::empty_output();
                 out["diagnostics"] = self.diagnostics(sources, &diagnostics);
                 out["dts_diagnostics"] = self.diagnostics(sources, &dts_diagnostics);
@@ -150,16 +147,25 @@ impl Session {
         }
     }
 
+    /// Returns and clears the packed binary `program` + declared inputs blob
+    /// from the most recent `"ready"` [`Self::prepare_emit`] call.
+    pub fn take_prepared_blob(&self) -> Vec<u8> {
+        self.prepared_blob.borrow_mut().take().unwrap_or_default()
+    }
+
     /// Validates the `flick:backend@0.1.0` `BuildResult` (or error diagnostics)
-    /// returned by the isolated backend worker and builds the playground
-    /// `Emitted` JSON payload with UTF-16 editor positions.
-    pub fn finish_emit(
+    /// returned by the isolated backend worker, slicing artifact bytes from
+    /// `artifact_blob` when `artifact_ranges` is present, and builds the
+    /// playground `Emitted` JSON payload with UTF-16 editor positions.
+    pub fn finish_emit_with_bytes(
         &self,
         profile: &str,
         include_declarations: bool,
         result_json: &str,
+        artifact_blob: &[u8],
     ) -> String {
         let prepared = self.prepared.borrow_mut().take();
+        *self.prepared_blob.borrow_mut() = None;
         let emitted = self.emitted_mut();
         let sources = &emitted.sources;
         let analysis = &emitted.analysis;
@@ -185,13 +191,13 @@ impl Session {
             out["dts_diagnostics"] = Value::Array(Vec::new());
             return out.to_string();
         }
-        let reply: ComponentReply = match serde_json::from_str(result_json) {
+        let reply = match ComponentReply::from_json_str(result_json) {
             Ok(reply) => reply,
             Err(error) => ComponentReply::TransportError {
                 message: format!("invalid backend worker reply JSON: {error}"),
             },
         };
-        let (artifacts, diagnostics) = component::finish(&prepared, reply);
+        let (artifacts, diagnostics) = component::finish(&prepared, reply, artifact_blob);
         let mut out = if has_errors(&diagnostics) {
             Self::empty_output()
         } else {
@@ -200,6 +206,18 @@ impl Session {
         out["diagnostics"] = self.diagnostics(sources, &diagnostics);
         out["dts_diagnostics"] = self.diagnostics(sources, &prepared.dts_diagnostics);
         out.to_string()
+    }
+
+    /// Validates the `flick:backend@0.1.0` `BuildResult` (or error diagnostics)
+    /// returned by the isolated backend worker and builds the playground
+    /// `Emitted` JSON payload with UTF-16 editor positions.
+    pub fn finish_emit(
+        &self,
+        profile: &str,
+        include_declarations: bool,
+        result_json: &str,
+    ) -> String {
+        self.finish_emit_with_bytes(profile, include_declarations, result_json, &[])
     }
 
     /// `{ "js", "dts", "files", "entry", "diagnostics", "dts_diagnostics" }`
@@ -276,94 +294,13 @@ impl Session {
             self.sources = SourceMap::default();
             self.emitted = RefCell::new(None);
             self.prepared = RefCell::new(None);
+            self.prepared_blob = RefCell::new(None);
             let text = &self.text;
             let sources = &mut self.sources;
-            let (rt, cache) = (&self.rt, &mut self.cache);
-            self.analysis = project::analyze_with(&Demo(text), sources, Some(rt), &[path()], cache);
+            let mut cache = self.cache.borrow_mut();
+            self.analysis =
+                project::analyze_rt_editor_with(&Demo(text), sources, None, &[path()], &mut cache);
         }
-    }
-
-    /// The cold analysis of the current text, made once for each revision.
-    fn emitted_mut(&self) -> RefMut<'_, Emitted> {
-        let stale = self
-            .emitted
-            .borrow()
-            .as_ref()
-            .is_none_or(|e| e.text != self.text);
-        if stale {
-            let mut sources = SourceMap::default();
-            let analysis = project::analyze_rt(&Demo(&self.text), &mut sources, None, &[path()]);
-            let emitted = Emitted {
-                text: self.text.clone(),
-                analysis,
-                sources,
-            };
-            *self.emitted.borrow_mut() = Some(Box::new(emitted));
-        }
-        RefMut::map(self.emitted.borrow_mut(), |slot| {
-            slot.as_deref_mut().expect("the analysis was just made")
-        })
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    fn emit_via_component(&self, profile: &str, include_declarations: bool) -> String {
-        let prepared_json = self.prepare_emit(profile, include_declarations);
-        let prepared_value: Value =
-            serde_json::from_str(&prepared_json).expect("prepare_emit returns valid JSON");
-        if prepared_value["status"] == "done" {
-            return prepared_value["emitted"].to_string();
-        }
-        let backend = flick_backend_js::Javascript;
-        let descriptor = flick_backend::Backend::describe(&backend);
-        let reply = {
-            let prepared_ref = self.prepared.borrow();
-            let prepared = prepared_ref
-                .as_ref()
-                .expect("prepare_emit stored prepared state");
-            let reserved_paths: Vec<String> =
-                prepared.shared_dts.iter().map(|a| a.path.clone()).collect();
-            let deny_step = |_step: &flick_backend::ToolchainStep| {
-                Err("browser host executes no toolchain steps".to_owned())
-            };
-            let deny_launch = |_launch: &flick_backend::Launch| {
-                Err("browser host executes no native launches".to_owned())
-            };
-            let policy = flick_backend::Policy {
-                toolchains: &[],
-                environment: &[],
-                reserved_paths: &reserved_paths,
-                authorize_step: &deny_step,
-                authorize_launch: &deny_launch,
-                limits: flick_backend::Limits::default(),
-            };
-            match flick_backend::generate(
-                &backend,
-                &prepared.request,
-                &policy,
-                |id| prepared.inputs.get(id).cloned(),
-                false,
-            ) {
-                Ok(generated) => json!({
-                    "status": "ok",
-                    "descriptor": descriptor,
-                    "result": generated.result(),
-                }),
-                Err(flick_backend::Failure::Rejected(diagnostics)) => json!({
-                    "status": "err",
-                    "descriptor": descriptor,
-                    "diagnostics": diagnostics,
-                }),
-                Err(why) => json!({
-                    "status": "transport_error",
-                    "message": why.to_string(),
-                }),
-            }
-        };
-        self.finish_emit(profile, include_declarations, &reply.to_string())
-    }
-
-    fn empty_output() -> Value {
-        json!({ "js": null, "dts": null, "files": null, "entry": null, "tests": null })
     }
 
     fn file(&self) -> Option<FileId> {
@@ -372,69 +309,6 @@ impl Session {
             .iter()
             .find(|m| m.path == path())
             .map(|m| m.file)
-    }
-
-    fn output(
-        artifacts: Vec<build::Artifact>,
-        include_declarations: bool,
-        analysis: &Analysis,
-    ) -> Value {
-        let stem = (analysis.compilation.modules.iter())
-            .find(|m| m.path == path())
-            .map(|m| m.name.replace('.', "/"));
-        let declaration_entry = if include_declarations {
-            stem.as_ref().map(|stem| format!("{stem}.d.ts"))
-        } else {
-            None
-        };
-        // `extend`, not `collect`: collecting into a map compiles a sort of
-        // its own into this module, where the map's `insert` is already there
-        let mut declarations = serde_json::Map::new();
-        if include_declarations {
-            declarations.extend(
-                (artifacts.iter())
-                    .filter(|a| {
-                        a.path.ends_with(".d.ts")
-                            && Some(a.path.as_str()) != declaration_entry.as_deref()
-                    })
-                    .map(|a| (a.path.clone(), Value::String(a.contents.clone()))),
-            );
-        }
-        let contents = |path: &str| {
-            (artifacts.iter())
-                .find(|a| a.path == path)
-                .map_or(Value::Null, |a| Value::String(a.contents.clone()))
-        };
-        let (js, dts) = stem.map_or((Value::Null, Value::Null), |stem| {
-            (
-                contents(&format!("{stem}.js")),
-                contents(&format!("{stem}.d.ts")),
-            )
-        });
-        let runner = build::runner_path(false);
-        let entry = (artifacts.iter())
-            .any(|a| a.path == runner)
-            .then(|| Value::String(runner.to_owned()));
-        let mut files = serde_json::Map::new();
-        files.extend(
-            (artifacts.into_iter())
-                .filter(|a| Path::new(&a.path).extension().is_some_and(|e| e == "js"))
-                .map(|a| (a.path, Value::String(a.contents))),
-        );
-        let mut output = json!({
-            "js": js,
-            "dts": dts,
-            "files": files,
-            "entry": entry.unwrap_or(Value::Null),
-            "tests": analysis.compilation.modules.iter()
-                .find(|m| m.path == path() && m.interface.exports_value("tests"))
-                .map(|m| json!({ "module": m.name, "entry": format!("{}.js", m.name.replace('.', "/")) })),
-        });
-        if include_declarations {
-            output["declarations"] = Value::Object(declarations);
-            output["declaration_entry"] = declaration_entry.map_or(Value::Null, Value::String);
-        }
-        output
     }
 
     fn diagnostics(&self, sources: &SourceMap, diagnostics: &[Diagnostic]) -> Value {
@@ -448,67 +322,10 @@ impl Session {
 
 /// What a diagnostic code means and what to do about it, as Markdown; empty
 /// for a code the compiler does not have.
+#[cfg(not(target_arch = "wasm32"))]
 #[wasm_bindgen]
 pub fn explain(code: &str) -> String {
     codes::lookup(code).map_or_else(String::new, |info| info.explain.to_owned())
-}
-
-fn has_errors(diagnostics: &[Diagnostic]) -> bool {
-    diagnostics.iter().any(|d| d.severity == Severity::Error)
-}
-
-fn kind(kind: CompletionKind) -> &'static str {
-    match kind {
-        CompletionKind::Local => "local",
-        CompletionKind::Value => "value",
-        CompletionKind::Constructor => "constructor",
-        CompletionKind::Type => "type",
-        CompletionKind::Module => "module",
-        CompletionKind::Field => "field",
-        CompletionKind::Operation => "operation",
-        CompletionKind::Keyword => "keyword",
-    }
-}
-
-/// The in-memory project of the playground: one file at the root, staged for
-/// Flick's own runtime, with no manifest on disk.
-fn rt_project() -> Project {
-    let config = Config {
-        source_dir: ".".to_owned(),
-        ..Config::default()
-    };
-    let mut sources = SourceMap::default();
-    let config_file = sources.add("/flick.toml".to_owned(), "");
-    Project {
-        root: PathBuf::from("/"),
-        config,
-        config_file,
-        workspace: None,
-    }
-}
-
-/// The one file of the playground, and how diagnostics name it.
-fn path() -> PathBuf {
-    PathBuf::from("/Main.fl")
-}
-
-const DISPLAYED: &str = "Main.fl";
-
-/// A file system holding only the playground's module.
-struct Demo<'a>(&'a str);
-
-impl Host for Demo<'_> {
-    fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
-        if path == self::path() {
-            Ok(self.0.as_bytes().to_vec())
-        } else {
-            Err(io::ErrorKind::NotFound.into())
-        }
-    }
-
-    fn display(&self, path: &Path) -> String {
-        path.strip_prefix("/").unwrap_or(path).display().to_string()
-    }
 }
 
 #[cfg(test)]
@@ -516,3 +333,6 @@ mod tests;
 
 #[cfg(test)]
 mod emit_tests;
+
+#[cfg(test)]
+mod emit_binary_tests;

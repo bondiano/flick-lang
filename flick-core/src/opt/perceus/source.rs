@@ -156,7 +156,7 @@ mod tests;
 #[cfg(test)]
 mod tests_host_foreign;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 #[cfg(not(target_arch = "wasm32"))]
 use flick_backend_support::specialize::SpecializedProgram;
@@ -177,7 +177,7 @@ use super::reuse::{self, CandidateShape};
 use super::{insert_fbip_with_hints, insert_without_reuse};
 use free::{free, given};
 
-type Env = BTreeMap<String, Local>;
+type Env = HashMap<String, Local>;
 
 /// Lowers the entry-reachable checked definitions, then inserts ownership
 /// operations in every generated function. Supply builtins as well as the
@@ -483,7 +483,7 @@ fn lower_in<'a>(
     let c_catalog = c_abi::CTypeCatalog::from_modules(&module_vec);
     #[cfg(target_arch = "wasm32")]
     let _ = allow_native_c_ffi;
-    let mut sources = BTreeMap::new();
+    let mut sources = HashMap::new();
     for module in module_vec {
         let mut missing = None;
         module.each_storage_requirement(|name, span| {
@@ -539,20 +539,20 @@ fn lower_in<'a>(
         enable_reuse,
         aggregates,
         current_in_fallback: false,
-        higher_rank_locals: BTreeMap::new(),
+        higher_rank_locals: HashMap::new(),
         bridge_families,
         module_dirs,
         sources,
         external_globals,
-        initializers: BTreeMap::new(),
+        initializers: HashMap::new(),
         program: Program::default(),
         next: 0,
         loop_counter: 0,
-        iterable_loops: BTreeMap::new(),
+        iterable_loops: HashMap::new(),
         active_for_loop: None,
-        in_for_each_body: BTreeSet::new(),
+        in_for_each_body: HashSet::new(),
         debug_owner: None,
-        debug_types: BTreeMap::new(),
+        debug_types: HashMap::new(),
         debug_entry: false,
     };
     for root in roots {
@@ -581,22 +581,22 @@ struct Lower<'a> {
     enable_reuse: bool,
     aggregates: AggregatePolicy,
     current_in_fallback: bool,
-    higher_rank_locals: BTreeMap<String, FallbackTarget>,
+    higher_rank_locals: HashMap<String, FallbackTarget>,
     bridge_families: foreign_bridge::BridgeFamilies,
     module_dirs: BTreeMap<String, String>,
-    sources: BTreeMap<Name, &'a Item>,
+    sources: HashMap<Name, &'a Item>,
     external_globals: BTreeSet<Name>,
-    initializers: BTreeMap<Name, CodeId>,
+    initializers: HashMap<Name, CodeId>,
     program: Program,
     next: CodeId,
     loop_counter: usize,
-    iterable_loops: BTreeMap<String, String>,
+    iterable_loops: HashMap<String, String>,
     active_for_loop: Option<String>,
-    in_for_each_body: BTreeSet<String>,
+    in_for_each_body: HashSet<String>,
     /// The global whose body is being lowered, for debugger names.
     debug_owner: Option<Name>,
     /// Checker types of the unique local names of `debug_owner`.
-    debug_types: BTreeMap<String, TypeRef>,
+    debug_types: HashMap<String, TypeRef>,
     /// Whether the next lambda is the function `debug_owner` binds.
     debug_entry: bool,
 }

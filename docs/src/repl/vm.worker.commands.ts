@@ -3,8 +3,10 @@
 import type { ReplSession } from "../playground/wasm/flick_wasm.js";
 import type { ReplVmSession } from "../playground/wasm/flick_vm_wasm.js";
 import type {
+  CompiledSessionPayload,
   MemoryName,
   PrintLimits,
+  ReplBackend,
   ReplEvalOutcome,
   SubmitResult,
   TypeDescriptor,
@@ -78,18 +80,40 @@ export const evalInFrame = (
   };
 };
 
+const finishPhrase = (
+  session: ReplSession,
+  vmOutcome: VmOutcomeJson,
+  raw: RawSubmitOk,
+  compiled: CompiledSessionPayload,
+  width: number,
+  label?: string,
+): SubmitResult => {
+  const { mapped, failed } = mapVmOutcome(vmOutcome, raw, width, label);
+  if (failed) {
+    session.drop_last();
+  }
+  return {
+    outcome: mapped,
+    compiled: failed ? undefined : compiled,
+    warnings: raw.diagnostics,
+  };
+};
+
 export const handleCommand = (
   compiler: ReplSession | undefined,
   vm: ReplVmSession | undefined,
   kind: "handle" | "provide",
   expr: string,
   evaluate: boolean,
+  engine: ReplBackend = evaluate ? "vm" : "js",
 ): SubmitResult => {
   if (compiler === undefined || vm === undefined) {
     throw new Error("VM worker not initialized");
   }
   const raw = JSON.parse(
-    kind === "handle" ? compiler.submit_handle(expr) : compiler.submit_provide(expr),
+    kind === "handle"
+      ? compiler.submit_handle_with_engine(expr, engine)
+      : compiler.submit_provide_with_engine(expr, engine),
   ) as RawSubmit;
   if (!raw.ok) {
     return {
@@ -98,7 +122,7 @@ export const handleCommand = (
     };
   }
   const compiled = buildCompiledPayload(raw, expr);
-  if (!evaluate || !raw.vm.memory_ir_cbor_b64 || !raw.vm.entry) {
+  if (!evaluate || !raw.vm?.memory_ir_cbor_b64 || !raw.vm?.entry) {
     return {
       outcome: { kind: "declaration", stdout: "", stderr: "" },
       compiled,
@@ -130,15 +154,7 @@ export const handleCommand = (
   const label = kind === "handle"
     ? `handling ${(raw.phrase.meta?.handled_effects ?? []).map((e) => e.split(".").pop() ?? e).join(", ")}`
     : `provided ${(raw.phrase.meta?.provided_services ?? []).map((s) => s.split(".").pop() ?? s).join(", ")}`;
-  const { mapped, failed } = mapVmOutcome(vmOutcome, raw, 80, label);
-  if (failed) {
-    compiler.drop_last();
-  }
-  return {
-    outcome: mapped,
-    compiled: failed ? undefined : compiled,
-    warnings: raw.diagnostics,
-  };
+  return finishPhrase(compiler, vmOutcome, raw, compiled, 80, label);
 };
 
 export const handleReplayDeclaration = (
@@ -147,11 +163,12 @@ export const handleReplayDeclaration = (
   phraseId: number,
   input: string,
   evaluate: boolean,
+  engine: ReplBackend = evaluate ? "vm" : "js",
 ): SubmitResult => {
   if (compiler === undefined || vm === undefined) {
     throw new Error("VM worker not initialized");
   }
-  const raw = JSON.parse(compiler.submit_replay_declaration(phraseId, input)) as
+  const raw = JSON.parse(compiler.submit_replay_declaration_with_engine(phraseId, input, engine)) as
     | (RawSubmitOk & { readonly tainted_lost?: undefined })
     | { readonly ok: true; readonly tainted_lost: true }
     | RawSubmitErr;
@@ -169,7 +186,7 @@ export const handleReplayDeclaration = (
     };
   }
   const compiled = buildCompiledPayload(raw, input);
-  if (!evaluate || !raw.vm.memory_ir_cbor_b64) {
+  if (!evaluate || !raw.vm?.memory_ir_cbor_b64) {
     return {
       outcome: { kind: "declaration", stdout: "", stderr: "" },
       compiled,
@@ -184,13 +201,5 @@ export const handleReplayDeclaration = (
       raw.vm.root == null ? undefined : JSON.stringify(raw.vm.root),
     ),
   ) as VmOutcomeJson;
-  const { mapped, failed } = mapVmOutcome(vmOutcome, raw, 80);
-  if (failed) {
-    compiler.drop_last();
-  }
-  return {
-    outcome: mapped,
-    compiled: failed ? undefined : compiled,
-    warnings: raw.diagnostics,
-  };
+  return finishPhrase(compiler, vmOutcome, raw, compiled, 80);
 };

@@ -133,6 +133,7 @@ mod tests {
     use flick_ir::{Exported, Namespace, Reexport};
 
     use crate::ir::tests::lower_text;
+    use crate::sort::sort_dyn;
 
     #[test]
     fn a_module_lists_its_own_values_and_what_it_exports_of_others() {
@@ -147,7 +148,7 @@ mod tests {
                     hidden : Unit ->{Atom.Read} Float\nlet hidden () = Atom.value count\n";
         let exports = lower_text("App", text).expect("lowers").exports;
         let mut values = exports.values;
-        values.sort_by(|a, b| a.name.cmp(&b.name));
+        sort_dyn(&mut values, &mut |a, b| a.name.cmp(&b.name));
         let value = |name: &str, sync| Exported {
             name: name.to_owned(),
             sync,

@@ -1,7 +1,7 @@
 //! Lowering module type declarations, constructor field types, and solved
 //! typing tables into IR types after type checking finishes.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use std::mem;
 
 use flick_ir::{ConstructorDecl, IrType, Rep, TypeDecl, TypeRef};
@@ -230,7 +230,7 @@ impl Checker<'_> {
     ) {
         let Some(root) = self.root else { return };
         let module = &self.env.module;
-        let mut seen = BTreeSet::new();
+        let mut seen = HashSet::new();
         let mut pending_attrs: Vec<&Node> = Vec::new();
         for decl in root.nodes() {
             if decl.kind == K::Attribute {

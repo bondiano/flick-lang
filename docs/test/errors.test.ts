@@ -1,6 +1,16 @@
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
-import { areaInventoryProblems, diagnosticAreaProblems, expectedPages, problems } from "../scripts/errors.mjs";
+import {
+  areaInventoryProblems,
+  diagnosticAreaProblems,
+  expectedPages,
+  expectedPublicExplanations,
+  problems,
+  writePublicExplanations,
+} from "../scripts/errors.mjs";
 
 test("every registered compiler error has current English and Russian pages", () => {
   assert.ok(expectedPages().size > 400);
@@ -65,4 +75,20 @@ test("an area with no codes is omitted from both indexes", () => {
   });
   assert.ok(shown.some((problem) => problem.startsWith("English index headings")), shown.join("\n"));
   assert.ok(shown.some((problem) => problem.startsWith("Russian index headings")), shown.join("\n"));
+});
+
+test("writePublicExplanations writes all registered explain files and prunes stale ones", () => {
+  const expected = expectedPublicExplanations();
+  assert.ok(expected.has("E002.md"));
+  assert.ok(expected.has("E021.md"));
+  const dir = mkdtempSync(path.join(tmpdir(), "flick-explain-test-"));
+  try {
+    writeFileSync(path.join(dir, "STALE.md"), "old");
+    const count = writePublicExplanations(dir);
+    assert.equal(count, expected.size);
+    assert.equal(readFileSync(path.join(dir, "E021.md"), "utf8"), expected.get("E021.md"));
+    assert.throws(() => readFileSync(path.join(dir, "STALE.md"), "utf8"));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

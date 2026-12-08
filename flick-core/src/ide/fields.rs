@@ -7,6 +7,7 @@ use super::provenance::{alias_record, declared_field};
 use super::{Ide, Location, tree};
 use crate::doc;
 use crate::iface::Namespace;
+use crate::sort::sort_strs;
 use crate::source::FileId;
 use crate::syntax::cst::{Node, foreign_words};
 use crate::syntax::kind::SyntaxKind as K;
@@ -88,7 +89,7 @@ impl Ide<'_> {
                 .collect()
         } else {
             let mut labels: Vec<&str> = fields.iter().map(|(l, _)| l.as_str()).collect();
-            labels.sort_unstable();
+            sort_strs(&mut labels);
             self.field_of(file, offset, record, label, &labels)
         };
         Some((range, fields, declared))
@@ -277,7 +278,7 @@ fn find_field(
                 .iter()
                 .filter_map(|f| tree::name_of(f, K::Ident, text))
                 .collect();
-            names.sort_unstable();
+            sort_strs(&mut names);
             if names == labels
                 && let Some(field) = fields
                     .iter()

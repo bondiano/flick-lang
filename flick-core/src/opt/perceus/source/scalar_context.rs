@@ -4,7 +4,7 @@
 //! supply the checked `Compiled.declarations` views, including private/open
 //! representations, together with the matching builtin declarations. Missing,
 //! incomplete, unresolved and conflicting facts fail closed before lowering.
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 #[cfg(not(target_arch = "wasm32"))]
 use crate::iface::C_FORM;
@@ -14,11 +14,11 @@ use crate::types::lang::Lang;
 use crate::types::{Atom, Binder, Elem, Form, Kind, Type, TypeDef};
 
 pub(super) struct ScalarContext<'a> {
-    values: BTreeMap<Name, &'a Type>,
-    definitions: BTreeMap<Name, &'a TypeDef>,
+    values: HashMap<Name, &'a Type>,
+    definitions: HashMap<Name, &'a TypeDef>,
     #[cfg(not(target_arch = "wasm32"))]
-    c_tags: BTreeMap<Name, &'a [String]>,
-    recursive: BTreeSet<Name>,
+    c_tags: HashMap<Name, &'a [String]>,
+    recursive: HashSet<Name>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -44,15 +44,15 @@ enum Domain {
 impl<'a> ScalarContext<'a> {
     pub(super) fn new(interfaces: impl IntoIterator<Item = &'a Interface>) -> Result<Self, String> {
         let mut context = Self {
-            values: BTreeMap::new(),
-            definitions: BTreeMap::new(),
+            values: HashMap::new(),
+            definitions: HashMap::new(),
             #[cfg(not(target_arch = "wasm32"))]
-            c_tags: BTreeMap::new(),
-            recursive: BTreeSet::new(),
+            c_tags: HashMap::new(),
+            recursive: HashSet::new(),
         };
         let roots: Vec<_> = interfaces.into_iter().collect();
-        let mut modules = BTreeSet::new();
-        let mut authoritative = BTreeSet::new();
+        let mut modules = HashSet::new();
+        let mut authoritative = HashSet::new();
         for interface in &roots {
             if !modules.insert(interface.module.as_str()) {
                 return Err(format!(
@@ -105,7 +105,7 @@ impl<'a> ScalarContext<'a> {
                 }
             }
             pending.extend(interface.modules.values());
-            let mut entities = BTreeSet::new();
+            let mut entities = HashSet::new();
             for export in &interface.exports {
                 if !entities.insert(&export.entity) {
                     return Err(format!("duplicate declaration fact {:?}", export.entity));
@@ -154,7 +154,7 @@ impl<'a> ScalarContext<'a> {
             .map_err(|message| format!("{key:?} definition kind: {message}"))?;
         if let Form::Alias { params, body, .. } = &definition.form {
             validate_type(body).map_err(|message| format!("{key:?} alias body: {message}"))?;
-            if params.iter().collect::<BTreeSet<_>>().len() != params.len() {
+            if params.iter().collect::<HashSet<_>>().len() != params.len() {
                 return Err(format!("duplicate alias parameters {key:?}"));
             }
         }

@@ -345,6 +345,60 @@ export interface BuildResult {
   readonly diagnostics: ReadonlyArray<BackendDiagnostic>;
 }
 
+export type PhraseKind = "Expression" | "Declaration" | "LetBang";
+
+export interface PriorPhrase {
+  readonly id: number;
+  readonly module: string;
+  readonly exports: ReadonlyArray<string>;
+  readonly artifact_path: string | null;
+  readonly interface: Uint8Array;
+}
+
+export interface PhraseRequest {
+  readonly backend: BackendPin;
+  readonly phrase_id: number;
+  readonly module: string;
+  readonly kind: PhraseKind;
+  readonly entry: string | null;
+  readonly is_task: boolean;
+  readonly show_entry: string | null;
+  readonly exports: ReadonlyArray<string>;
+  readonly program: Uint8Array;
+  readonly prior_phrases: ReadonlyArray<PriorPhrase>;
+  readonly options: ReadonlyArray<OptionValue>;
+}
+
+export interface PhraseOutput {
+  readonly artifacts: ReadonlyArray<Artifact>;
+  readonly entry_artifact: string;
+  readonly entry_symbol: string | null;
+  readonly diagnostics: ReadonlyArray<BackendDiagnostic>;
+}
+
+export interface CompiledPriorPhrase {
+  readonly id: number;
+  readonly module: string;
+  readonly exports: ReadonlyArray<string>;
+  readonly artifact_path: string | null;
+}
+
+export interface CompiledJsRequest {
+  readonly backend: BackendPin;
+  readonly phrase_id: number;
+  readonly module: string;
+  readonly kind: PhraseKind;
+  readonly entry: string | null;
+  readonly is_task: boolean;
+  readonly show_entry: string | null;
+  readonly exports: ReadonlyArray<string>;
+  readonly program_b64: string;
+  readonly prior_phrases: ReadonlyArray<CompiledPriorPhrase>;
+  readonly options: ReadonlyArray<OptionValue>;
+  readonly path: string;
+  readonly emitted_builtin_names: ReadonlyArray<string>;
+}
+
 export type BackendCallResult<T> =
   | { readonly ok: true; readonly value: T }
   | { readonly ok: false; readonly diagnostics: ReadonlyArray<BackendDiagnostic> };

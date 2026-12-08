@@ -15,12 +15,13 @@ mod rows;
 mod tests;
 mod unify;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use std::fmt::Write as _;
 use std::sync::Arc;
 
 use crate::diagnostics::Diagnostic;
 use crate::iface::{Entity, Interface};
+use crate::sort::sort_dyn;
 use crate::source::FileId;
 use crate::types::{Type, builtins, show_signature};
 
@@ -139,7 +140,7 @@ struct IndexedEntry {
 #[derive(Debug, Clone, Default)]
 pub struct SearchIndex {
     entries: Vec<Arc<IndexedEntry>>,
-    known_types: BTreeSet<String>,
+    known_types: HashSet<String>,
     class_env: ClassEnv,
 }
 
@@ -216,7 +217,7 @@ impl SearchIndex {
                 scored.push((dist, entry.as_ref()));
             }
         }
-        scored.sort_by(|(d1, e1), (d2, e2)| {
+        sort_dyn(&mut scored, &mut |(d1, e1), (d2, e2)| {
             d1.cmp(d2).then_with(|| tie_break(e1).cmp(&tie_break(e2)))
         });
 
@@ -243,7 +244,7 @@ impl SearchIndex {
                 scored.push((score, entry.as_ref()));
             }
         }
-        scored.sort_by(|(s1, e1), (s2, e2)| {
+        sort_dyn(&mut scored, &mut |(s1, e1), (s2, e2)| {
             s1.cmp(s2).then_with(|| tie_break(e1).cmp(&tie_break(e2)))
         });
 

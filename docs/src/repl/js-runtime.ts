@@ -29,8 +29,16 @@ export interface JsReplRuntimeOptions {
   readonly revokeUrl?: ((url: string) => void) | undefined;
 }
 
+export interface JsEvalOptions {
+  readonly ephemeral?: boolean | undefined;
+}
+
 export interface JsReplRuntime {
-  evalChunk(compiled: CompiledPhrasePayload, limits?: PrintLimits): Promise<ReplEvalOutcome>;
+  evalChunk(
+    compiled: CompiledPhrasePayload,
+    limits?: PrintLimits,
+    evalOptions?: JsEvalOptions,
+  ): Promise<ReplEvalOutcome>;
   interrupt(): void;
   reset(): Promise<void>;
 }
@@ -194,7 +202,9 @@ export const createJsReplRuntime = (options: JsReplRuntimeOptions): JsReplRuntim
   const evalChunk = async (
     compiled: CompiledPhrasePayload,
     limits?: PrintLimits,
+    evalOptions?: JsEvalOptions,
   ): Promise<ReplEvalOutcome> => {
+    const ephemeral = evalOptions?.ephemeral === true;
     captureStdout = "";
     captureStderr = "";
     capturing = true;
@@ -316,6 +326,14 @@ export const createJsReplRuntime = (options: JsReplRuntimeOptions): JsReplRuntim
       const message = error instanceof Error ? (error.stack ?? error.message) : String(error);
       return { kind: "fault", message, stdout: captureStdout, stderr: captureStderr };
     } finally {
+      if (ephemeral) {
+        delete files[compiled.js.path];
+        const linkedUrl = linkCache.linked.get(compiled.js.path);
+        if (linkedUrl !== undefined) {
+          linkCache.linked.delete(compiled.js.path);
+          options.revokeUrl?.(linkedUrl);
+        }
+      }
       capturing = false;
     }
   };

@@ -39,7 +39,6 @@ pub mod eval;
 mod fold;
 mod fuse;
 mod inline;
-mod js_math;
 mod known;
 mod lazy;
 #[cfg(feature = "native-project")]
@@ -66,8 +65,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
 
 use crate::ir::{Expr, ExprKind, Item, ItemKind, Module};
-pub use fold::{js_number, json_string};
-pub use js_math::js_log;
+pub use crate::js_fmt::{js_log, js_number, json_string};
 pub use simplify::simplify;
 use simplify::{atom, place_expr as place, simplify_with};
 #[cfg(test)]

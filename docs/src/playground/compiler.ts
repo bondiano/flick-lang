@@ -1,5 +1,6 @@
 // Compiler/worker interoperability only. Widget state and presentation live in Flick.
 import type { Built, CompiledExercise, Completion, DefinitionTarget, Diagnostic, Generated, Hover, Operation, Reply, Request, Result } from "./compiler.worker.ts";
+import type { Action, Signature, Tokens } from "./ide-worker.ts";
 import { packages } from "./loader.ts";
 import type { BrowserTestOptions, Message, Program } from "./runtime.ts";
 import { notify } from "./dom.ts";
@@ -162,12 +163,50 @@ export const definition = (source: string, at: number, signal?: AbortSignal): Pr
 export const complete = (source: string, at: number, dotted: boolean, signal?: AbortSignal): Promise<Array<Completion>> =>
   request<Array<Completion>>({ action: "complete", source, at, dotted }, signal);
 
+/** Resolved semantic tokens for `source`, in UTF-16 offsets. */
+export const semanticTokens = (source: string, signal?: AbortSignal): Promise<Tokens> =>
+  request<Tokens>({ action: "tokens", source }, signal);
+
+/** Signature help at UTF-16 offset `at` of `source`, or null. */
+export const signatureHelp = (source: string, at: number, signal?: AbortSignal): Promise<Signature | null> =>
+  request<Signature | null>({ action: "signature", source, at }, signal);
+
+/** Rewrites offered for UTF-16 range `from..to` of `source`. */
+export const codeActions = (source: string, from: number, to: number, signal?: AbortSignal): Promise<ReadonlyArray<Action>> =>
+  request<ReadonlyArray<Action>>({ action: "actions", source, from, to }, signal);
+
 /** `source` formatted, or the same text when it does not parse. */
 export const formatSource = async (source: string): Promise<string> =>
   (await request<{ readonly text?: string }>({ action: "format", source })).text ?? source;
 
+const EXPLAIN_SPELLING: Readonly<Record<string, string>> = {
+  "E-AWAITABLE-MISSING": "E021",
+};
+const explainCache = new Map<string, Promise<string>>();
+
+const fetchExplain = async (short: string, current: () => Promise<string>): Promise<string> => {
+  try {
+    const response = await fetch(`/explain/${short}.md`);
+    if (response.status === 404) return "";
+    if (!response.ok) throw new Error(`Failed to fetch explanation for ${short} (${response.status})`);
+    return (await response.text()).trim();
+  } catch (error) {
+    if (explainCache.get(short) === current()) explainCache.delete(short);
+    throw error;
+  }
+};
+
 /** What the diagnostic `code` means, as compiler Markdown; empty for a code the compiler does not have. */
-export const explainCode = async (code: string): Promise<string> => (await request<string>({ action: "explain", code })).trim();
+export const explainCode = (code: string): Promise<string> => {
+  const stripped = code.replace(/^FLICK-/, "");
+  const short = EXPLAIN_SPELLING[stripped] ?? stripped;
+  if (!/^[A-Z]\d{3}$/.test(short)) return Promise.resolve("");
+  const cached = explainCache.get(short);
+  if (cached !== undefined) return cached;
+  const pending = fetchExplain(short, () => pending);
+  explainCache.set(short, pending);
+  return pending;
+};
 
 let disposePreview: (() => void) | undefined;
 let previewMessages: Array<Line> = [];

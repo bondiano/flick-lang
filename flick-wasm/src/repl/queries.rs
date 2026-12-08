@@ -4,31 +4,31 @@
 
 use std::slice;
 
+#[cfg(not(target_arch = "wasm32"))]
 use flick_core::build;
 use flick_core::ir;
 use flick_core::ir::memory::Name as MemoryName;
 use flick_core::project::Compiled;
 use flick_core::repl::{
-    PrintOptions, PrintableValue, REPL_TOKEN_TYPES, SearchLimit, format_doc_sections,
-    format_value_with_type, lower_compilation,
+    PrintOptions, REPL_TOKEN_TYPES, SearchLimit, format_doc_sections, lower_compilation,
 };
 use flick_core::types::show_signature;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_json::{Value, json};
 use wasm_bindgen::prelude::*;
 
 use crate::ide::{
     CompletionObj, SemanticToken, hover_json, semantic_tokens_json, signature_help_json,
 };
-use crate::utf16::{byte_offset, utf16_offset};
+use crate::utf16::{Utf16Cursor, byte_offset};
 
-use super::ReplSession;
 use super::compile::{
     AcceptedMeta, diagnostics_json, doc_links_json, encode_memory_ir_cbor_b64, fix_plan_json,
-    internal_error_json, js_chunk_json, lower_vm_payload, memory_name_json,
+    internal_error_json, js_outcome_fields, lower_vm_payload, memory_name_json,
 };
 use super::debug::fail_message;
-use super::js_emit::{PhraseEmitKind, emit_js_phrase};
+use super::js_emit::{PhraseEmitKind, prepare_js_phrase};
+use super::{EngineMode, ReplSession};
 
 #[wasm_bindgen]
 impl ReplSession {
@@ -93,17 +93,22 @@ impl ReplSession {
     /// Non-committing `:ir [--opt] [--all] <phrase>` view against the live
     /// session without mutating session state.
     pub fn view_ir(&mut self, expr: &str, opt: bool, all: bool) -> String {
+        #[cfg(target_arch = "wasm32")]
+        if opt {
+            return fail_message(":ir --opt is not available in the browser REPL");
+        }
         let checked = match self.session.check_view(expr, None) {
             Ok(checked) => checked,
             Err(diagnostics) => return self.inspect_error(&diagnostics),
         };
         let modules = &checked.compilation.modules;
         let print_one = |module: &Compiled| {
+            #[cfg(not(target_arch = "wasm32"))]
             if opt {
-                ir::print(&build::optimized(modules, module, false))
-            } else {
-                ir::print(&module.ir)
+                return ir::print(&build::optimized(modules, module, false));
             }
+            let _ = opt;
+            ir::print(&module.ir)
         };
         let Some(view_module) = modules.iter().find(|m| m.name == checked.module) else {
             return fail_message(&format!(
@@ -243,98 +248,20 @@ impl ReplSession {
         .unwrap_or_default()
     }
 
-    /// Non-committing compilation for `:alloc` and `:time`: checks, lowers VM
-    /// memory IR, and emits an ephemeral JS chunk for `expr`, then rolls back
-    /// the phrase so session state and `it` are never mutated.
+    /// Non-committing compilation for `:alloc` and `:time`: checks and compiles
+    /// `expr` for the default target(s), then rolls back the phrase so session
+    /// state and `it` are never mutated.
     pub fn compile_measure(&mut self, expr: &str) -> String {
-        let phrase_index = self.session.phrases().len() + 1;
-        let accepted = match self.session.enter(expr) {
-            Ok(accepted) => accepted,
-            Err(diagnostics) => {
-                let events = diagnostics_json(&self.session, &diagnostics);
-                let fix = self.session.plan_last_fix().map(|p| fix_plan_json(&p));
-                return json!({
-                    "ok": false,
-                    "diagnostics": events,
-                    "fix": fix,
-                })
-                .to_string();
-            }
-        };
+        self.compile_measure_inner(expr, EngineMode::default_for_target())
+    }
 
-        let (meta, _own_value_entries, _warnings, compilation) =
-            AcceptedMeta::extract(accepted, phrase_index);
-
-        if let Some(lost) = self
-            .session
-            .check_uses_lost_binding(&compilation, &meta.module)
-        {
-            self.session.rollback_last();
-            return internal_error_json(lost.diagnostic_message()).to_string();
+    /// Non-committing compilation for `:alloc` and `:time` selecting the active
+    /// target (`"vm" | "js" | "both"`), rolling back the phrase immediately.
+    pub fn compile_measure_with_engine(&mut self, expr: &str, engine: &str) -> String {
+        match EngineMode::parse(engine) {
+            Ok(mode) => self.compile_measure_inner(expr, mode),
+            Err(err) => internal_error_json(err).to_string(),
         }
-
-        if !meta.expression || meta.let_bang.is_some() {
-            self.session.rollback_last();
-            return fail_message("measurement commands require an expression, not a declaration");
-        }
-
-        let entry = MemoryName::new(&meta.module, "it");
-        let (memory_ir_cbor_b64, root_layer) =
-            match lower_vm_payload(&compilation, slice::from_ref(&entry)) {
-                Ok(pair) => pair,
-                Err(err) => {
-                    self.session.rollback_last();
-                    return fail_message(&format!("VM lowering failed: {err}"));
-                }
-            };
-
-        let next_seq = self.chunk_seq + 1;
-        let js_chunk = match emit_js_phrase(
-            &compilation,
-            &meta.module,
-            PhraseEmitKind::Expression,
-            meta.is_task,
-            Some("it"),
-            &[],
-            &self.js_phrase_paths,
-            next_seq,
-            &self.js_emitted_builtins,
-        ) {
-            Ok(chunk) => {
-                self.chunk_seq = next_seq;
-                chunk
-            }
-            Err(err) => {
-                self.session.rollback_last();
-                return fail_message(&format!("JS emit failed: {err}"));
-            }
-        };
-
-        let type_links = meta.display_type.as_deref().map_or_else(
-            || Value::Array(Vec::new()),
-            |ty| doc_links_json(ty, &self.session.doc_links_for(ty)),
-        );
-        self.session.rollback_last();
-
-        json!({
-            "ok": true,
-            "phrase": {
-                "module": meta.module,
-                "is_task": meta.is_task,
-                "display_type": meta.display_type,
-                "err_type": meta.err_type,
-                "type_descriptor": meta.type_descriptor,
-                "type_links": type_links,
-            },
-            "vm": {
-                "module": meta.module,
-                "entry": memory_name_json(&entry),
-                "root": root_layer.as_ref().map(memory_name_json),
-                "memory_ir_cbor_b64": memory_ir_cbor_b64,
-            },
-            "js": js_chunk_json(&js_chunk),
-        })
-        .to_string()
     }
 
     /// Returns the `:fix` plan for the most recent failed phrase as JSON, or
@@ -393,13 +320,14 @@ impl ReplSession {
     /// offsets and coverage for REPL `:` commands and `let!`.
     #[must_use]
     pub fn semantic_tokens(&self, input: &str) -> String {
+        let mut cursor = Utf16Cursor::new(input);
         let tokens: Vec<SemanticToken> = self
             .session
             .semantic_tokens_pending(input)
             .into_iter()
             .map(|(start, end, kind)| SemanticToken {
-                from: utf16_offset(input, start),
-                to: utf16_offset(input, end),
+                from: cursor.offset(start),
+                to: cursor.offset(end),
                 kind,
             })
             .collect();
@@ -407,107 +335,107 @@ impl ReplSession {
     }
 }
 
-#[derive(Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-enum WireValueJson {
-    Unit,
-    Bool {
-        value: bool,
-    },
-    Number {
-        text: String,
-    },
-    String {
-        value: String,
-    },
-    List {
-        items: Vec<WireValueJson>,
-        #[serde(default)]
-        truncated: usize,
-    },
-    Tuple {
-        items: Vec<WireValueJson>,
-    },
-    Record {
-        fields: Vec<(String, WireValueJson)>,
-        #[serde(default)]
-        truncated: usize,
-    },
-    Constructor {
-        name: String,
-        fields: Vec<WireValueJson>,
-    },
-    Function,
-    Task,
-    Ref {
-        inner: Box<WireValueJson>,
-    },
-    Opaque {
-        type_name: String,
-    },
-    Shown {
-        text: String,
-    },
-    Cycle,
-    Ellipsis,
-}
-
-impl WireValueJson {
-    fn into_printable(self) -> PrintableValue {
-        match self {
-            Self::Unit => PrintableValue::Unit,
-            Self::Bool { value } => PrintableValue::Bool(value),
-            Self::Number { text } => PrintableValue::Number(text),
-            Self::String { value } => PrintableValue::String(value),
-            Self::List { items, truncated } => PrintableValue::List {
-                items: items.into_iter().map(Self::into_printable).collect(),
-                truncated,
-            },
-            Self::Tuple { items } => {
-                PrintableValue::Tuple(items.into_iter().map(Self::into_printable).collect())
+impl ReplSession {
+    fn compile_measure_inner(&mut self, expr: &str, mode: EngineMode) -> String {
+        let phrase_index = self.session.phrases().len() + 1;
+        let accepted = match self.session.enter(expr) {
+            Ok(accepted) => accepted,
+            Err(diagnostics) => {
+                let events = diagnostics_json(&self.session, &diagnostics);
+                let fix = self.session.plan_last_fix().map(|p| fix_plan_json(&p));
+                return json!({
+                    "ok": false,
+                    "diagnostics": events,
+                    "fix": fix,
+                })
+                .to_string();
             }
-            Self::Record { fields, truncated } => PrintableValue::Record {
-                fields: fields
-                    .into_iter()
-                    .map(|(k, v)| (k, v.into_printable()))
-                    .collect(),
-                truncated,
-            },
-            Self::Constructor { name, fields } => PrintableValue::Constructor {
-                name,
-                fields: fields.into_iter().map(Self::into_printable).collect(),
-            },
-            Self::Function => PrintableValue::Function,
-            Self::Task => PrintableValue::Task,
-            Self::Ref { inner } => PrintableValue::Ref(Box::new(inner.into_printable())),
-            Self::Opaque { type_name } => PrintableValue::Opaque(type_name),
-            Self::Shown { text } => PrintableValue::Shown(text),
-            Self::Cycle => PrintableValue::Cycle,
-            Self::Ellipsis => PrintableValue::Ellipsis,
-        }
-    }
-}
+        };
 
-/// Formats a protocol `WireValue` JSON tree (produced by either `flick-vm-wasm`
-/// or the browser `rt` JS worker) using `flick-core`'s exact `flick-pretty`
-/// `value : Type` printer so both engines produce byte-identical output.
-#[wasm_bindgen]
-#[allow(clippy::needless_pass_by_value)]
-pub fn format_repl_value(
-    wire_value_json: &str,
-    display_type: Option<String>,
-    width: Option<u32>,
-) -> Result<String, JsValue> {
-    let wire: WireValueJson = serde_json::from_str(wire_value_json)
-        .map_err(|err| JsValue::from_str(&format!("invalid WireValue JSON: {err}")))?;
-    let printable = wire.into_printable();
-    let mut options = PrintOptions::plain();
-    if let Some(cols) = width {
-        options = options.with_width(cols as usize);
+        let (meta, _own_value_entries, _warnings, compilation) =
+            AcceptedMeta::extract(accepted, phrase_index);
+
+        if let Some(lost) = self
+            .session
+            .check_uses_lost_binding(&compilation, &meta.module)
+        {
+            self.session.rollback_last();
+            return internal_error_json(lost.diagnostic_message()).to_string();
+        }
+
+        if !meta.expression || meta.let_bang.is_some() {
+            self.session.rollback_last();
+            return fail_message("measurement commands require an expression, not a declaration");
+        }
+
+        let entry = MemoryName::new(&meta.module, "it");
+        let vm_json = if mode.needs_vm() {
+            let (memory_ir_cbor_b64, root_layer) =
+                match lower_vm_payload(&compilation, slice::from_ref(&entry)) {
+                    Ok(pair) => pair,
+                    Err(err) => {
+                        self.session.rollback_last();
+                        return fail_message(&format!("VM lowering failed: {err}"));
+                    }
+                };
+            json!({
+                "module": meta.module,
+                "entry": memory_name_json(&entry),
+                "root": root_layer.as_ref().map(memory_name_json),
+                "memory_ir_cbor_b64": memory_ir_cbor_b64,
+            })
+        } else {
+            Value::Null
+        };
+
+        let js_prepared = if mode.needs_js() {
+            self.measure_seq = self.measure_seq.wrapping_add(1);
+            let next_seq = u64::from(0x8000_0000_u32.wrapping_add(self.measure_seq));
+            let phrase_id = u32::try_from(phrase_index).unwrap_or(u32::MAX);
+            match prepare_js_phrase(
+                &compilation,
+                phrase_id,
+                &meta.module,
+                PhraseEmitKind::Expression,
+                meta.is_task,
+                Some("it"),
+                meta.show_fn.as_deref(),
+                &[],
+                &self.js_phrase_paths,
+                next_seq,
+                &self.js_emitted_builtins,
+            ) {
+                Ok(prepared) => Some(prepared),
+                Err(err) => {
+                    self.session.rollback_last();
+                    return fail_message(&format!("JS emit failed: {err}"));
+                }
+            }
+        } else {
+            None
+        };
+        let (js_json, js_request_json) = js_outcome_fields(js_prepared.as_ref());
+
+        let type_links = meta.display_type.as_deref().map_or_else(
+            || Value::Array(Vec::new()),
+            |ty| doc_links_json(ty, &self.session.doc_links_for(ty)),
+        );
+        self.session.rollback_last();
+
+        json!({
+            "ok": true,
+            "phrase": {
+                "module": meta.module,
+                "is_task": meta.is_task,
+                "display_type": meta.display_type,
+                "err_type": meta.err_type,
+                "type_descriptor": meta.type_descriptor,
+                "type_links": type_links,
+            },
+            "vm": vm_json,
+            "js": js_json,
+            "js_request": js_request_json,
+        })
+        .to_string()
     }
-    Ok(format_value_with_type(
-        &printable,
-        display_type.as_deref(),
-        &options,
-    ))
 }

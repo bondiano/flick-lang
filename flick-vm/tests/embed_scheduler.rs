@@ -232,7 +232,9 @@ fn sandbox_fuel_heap_stack_and_wall_time_limits() {
         vm_heap
             .call(
                 &alloc_list,
-                &[EmbedValue::Int(2000), EmbedValue::List(vec![])]
+                // Peak live bytes during `[n] ++ acc` are ~32 * n bytes, so 2500
+                // (~80 KiB) exceeds the 64 KiB cap without relying on ambient globals.
+                &[EmbedValue::Int(2500), EmbedValue::List(vec![])]
             )
             .expect("heap"),
         CallOutcome::LimitExceeded(LimitKind::HeapMemory)

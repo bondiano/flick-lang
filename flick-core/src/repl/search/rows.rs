@@ -1,7 +1,7 @@
 //! Effect-row, error-row, and capture-row flattening, subsumption, and
 //! instantiation counting for `:search`.
 
-use std::collections::BTreeSet;
+use std::collections::HashSet;
 
 use crate::types::lang::Lang;
 use crate::types::{Atom, Elem, Type};
@@ -312,7 +312,7 @@ impl Matcher {
     ///   `CandVar`s onto the same `QueryRigid`, counts as 1 instantiation each.
     pub(super) fn instantiation_count(&self) -> u16 {
         let mut count = 0u16;
-        let mut used_rigids = BTreeSet::new();
+        let mut used_rigids = HashSet::new();
         for (var, bound) in &self.cand_bindings {
             let resolved = self.resolve_deep(bound);
             if !self.value_vars.contains(var)

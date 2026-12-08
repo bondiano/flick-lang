@@ -495,7 +495,7 @@ impl Checking<'_> {
                             .filter(|i| i.module == loaded.name)
                             .map(|i| i.name.clone()),
                     );
-                    bindings.sort();
+                    sort_strings(&mut bindings);
                     bindings.dedup();
                     ir.initialization.prefixes.push(flick_ir::Prefix {
                         before: scope.before,
@@ -503,7 +503,9 @@ impl Checking<'_> {
                     });
                 }
             }
-            ir.initialization.prefixes.sort_by_key(|p| p.before);
+            sort_unstable_dyn(&mut ir.initialization.prefixes, &mut |a, b| {
+                a.before.cmp(&b.before)
+            });
             ir.initialization.prefixes.dedup_by_key(|p| p.before);
         }
         if let Some(expansion) = &loaded.expansion {

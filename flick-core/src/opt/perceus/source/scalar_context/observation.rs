@@ -261,14 +261,14 @@ fn validate_kind(kind: &Kind) -> Result<(), String> {
 }
 
 // Iterative Kosaraju over original alias definitions, never instantiated Types.
-fn recursive_aliases(definitions: &BTreeMap<Name, &TypeDef>) -> BTreeSet<Name> {
+fn recursive_aliases(definitions: &HashMap<Name, &TypeDef>) -> HashSet<Name> {
     let aliases: Vec<_> = definitions
         .iter()
         .filter_map(|(name, definition)| {
             matches!(definition.form, Form::Alias { .. }).then_some(name)
         })
         .collect();
-    let index: BTreeMap<_, _> = aliases
+    let index: HashMap<_, _> = aliases
         .iter()
         .enumerate()
         .map(|(i, name)| (*name, i))
@@ -280,7 +280,7 @@ fn recursive_aliases(definitions: &BTreeMap<Name, &TypeDef>) -> BTreeSet<Name> {
             unreachable!("alias inventory")
         };
         let mut pending = vec![body];
-        let mut targets = BTreeSet::new();
+        let mut targets = HashSet::new();
         while let Some(ty) = pending.pop() {
             if let Type::Con { module, name } = ty
                 && let Some(&target) = index.get(&Name::new(module, name))
@@ -316,7 +316,7 @@ fn recursive_aliases(definitions: &BTreeMap<Name, &TypeDef>) -> BTreeSet<Name> {
         }
     }
     seen.fill(false);
-    let mut recursive = BTreeSet::new();
+    let mut recursive = HashSet::new();
     for root in order.into_iter().rev() {
         if seen[root] {
             continue;

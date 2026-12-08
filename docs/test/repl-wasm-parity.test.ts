@@ -4,22 +4,14 @@ import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import type { Namespace } from "../src/playground/loader.ts";
+import type { CompiledJsRequest } from "../src/playground/component-types.ts";
 import { createJsReplRuntime } from "../src/repl/js-runtime.ts";
-import type { CompiledPhrasePayload, WireValue } from "../src/repl/protocol.ts";
+import type { CompiledPhrasePayload, JsChunkPayload, WireValue } from "../src/repl/protocol.ts";
+import { emittedBuiltinModules } from "../src/repl/session-host.ts";
+import { createJsPhraseResolver, loadNodeRuntimePackage, toDataUrl } from "./helpers/repl-wasm.ts";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.join(here, "../..");
-
-const toDataUrl = (code: string): string =>
-  `data:text/javascript;base64,${Buffer.from(code, "utf8").toString("base64")}`;
-
-const loadNodeRuntimePackage = async (spec: string): Promise<Namespace> => {
-  if (spec.startsWith("@flick-lang/runtime")) {
-    return (await import(spec)) as Namespace;
-  }
-  throw new Error(`unexpected test package ${spec}`);
-};
 
 test("compiled wasm ReplSession + ReplVmSession + js-runtime print identical `value : Type` output", async (t) => {
   const compilerJs = path.join(repo, "docs/src/playground/wasm/flick_wasm.js");
@@ -31,9 +23,16 @@ test("compiled wasm ReplSession + ReplVmSession + js-runtime print identical `va
     return;
   }
 
+  const resolveJs = await createJsPhraseResolver(repo);
+
   const compilerMod = (await import(compilerJs)) as {
     default: (bytes: BufferSource) => Promise<unknown>;
-    ReplSession: new () => { submit(input: string): string; reset(): void };
+    ReplSession: new () => {
+      submit(input: string): string;
+      submit_with_engine(input: string, engine: string): string;
+      confirm_js_builtins?: (namesJson: string) => void;
+      reset(): void;
+    };
     format_repl_value: (json: string, displayType: string | undefined, width: number | undefined) => string;
   };
   const vmMod = (await import(vmJs)) as {
@@ -56,14 +55,27 @@ test("compiled wasm ReplSession + ReplVmSession + js-runtime print identical `va
     toModuleUrl: toDataUrl,
   });
 
+  // Default wasm32 submit runs in `"vm"` mode without preparing JS.
+  const vmOnly = JSON.parse(session.submit("1 + 1")) as {
+    ok: boolean;
+    js: JsChunkPayload | null;
+    js_request?: CompiledJsRequest | null;
+  };
+  assert.equal(vmOnly.ok, true);
+  assert.equal(vmOnly.js, null);
+  assert.equal(vmOnly.js_request ?? null, null);
+  session.reset();
+
   // Phrase 1: define a function `double`
-  const p1 = JSON.parse(session.submit("let double n = n * 2")) as {
+  const p1 = JSON.parse(session.submit_with_engine("let double n = n * 2", "both")) as {
     ok: boolean;
     phrase: { index: number; module: string };
     vm: { module: string; entries: ReadonlyArray<unknown>; root: unknown; memory_ir_cbor_b64: string };
-    js: CompiledPhrasePayload["js"];
+    js: JsChunkPayload | null;
+    js_request?: CompiledJsRequest | null;
   };
   assert.equal(p1.ok, true);
+  const p1Js = await resolveJs(p1.js, p1.js_request);
   const vmDecl = JSON.parse(
     vm.eval_declarations(
       p1.vm.memory_ir_cbor_b64,
@@ -85,12 +97,14 @@ test("compiled wasm ReplSession + ReplVmSession + js-runtime print identical `va
     type_descriptor: null,
     let_bang_binders: [],
     let_bang_binder_types: [],
-    js: p1.js,
+    js: p1Js,
   });
   assert.equal(jsDecl.kind, "declaration");
+  const p1Builtins = emittedBuiltinModules(p1Js.builtins);
+  if (p1Builtins.length > 0) session.confirm_js_builtins?.(JSON.stringify(p1Builtins));
 
   // Phrase 2: call `double 21` and assert BOTH VM and JS produce byte-identical `42 : Int`!
-  const p2 = JSON.parse(session.submit("double 21")) as {
+  const p2 = JSON.parse(session.submit_with_engine("double 21", "both")) as {
     ok: boolean;
     phrase: {
       index: number;
@@ -108,9 +122,11 @@ test("compiled wasm ReplSession + ReplVmSession + js-runtime print identical `va
       root: unknown;
       memory_ir_cbor_b64: string;
     };
-    js: CompiledPhrasePayload["js"];
+    js: JsChunkPayload | null;
+    js_request?: CompiledJsRequest | null;
   };
   assert.equal(p2.ok, true);
+  const p2Js = await resolveJs(p2.js, p2.js_request);
 
   const vmStart = JSON.parse(
     vm.start_phrase(
@@ -154,9 +170,11 @@ test("compiled wasm ReplSession + ReplVmSession + js-runtime print identical `va
     type_descriptor: p2.phrase.type_descriptor,
     let_bang_binders: [],
     let_bang_binder_types: [],
-    js: p2.js,
+    js: p2Js,
   });
   assert.equal(jsOutcome.kind, "value");
+  const p2Builtins = emittedBuiltinModules(p2Js.builtins);
+  if (p2Builtins.length > 0) session.confirm_js_builtins?.(JSON.stringify(p2Builtins));
   const jsFormatted = compilerMod.format_repl_value(
     JSON.stringify(jsOutcome.wireValue),
     jsOutcome.displayType ?? undefined,
@@ -185,7 +203,7 @@ test("compiled wasm32 ReplSession filters CLI-only commands and measures :alloc 
     ReplSession: new () => {
       submit(input: string): string;
       complete(input: string, at: number, dotted: boolean): string;
-      compile_measure(expr: string): string;
+      compile_measure_with_engine(expr: string, engine: string): string;
     };
     format_repl_value: (json: string, displayType: string | undefined, width: number | undefined) => string;
   };
@@ -240,7 +258,7 @@ test("compiled wasm32 ReplSession filters CLI-only commands and measures :alloc 
   ) as { kind: string };
   assert.equal(d1.kind, "declaration");
 
-  const compiled = JSON.parse(compiler.compile_measure("test")) as {
+  const compiled = JSON.parse(compiler.compile_measure_with_engine("test", "vm")) as {
     ok: boolean;
     phrase: { is_task: boolean; display_type: string | null; type_descriptor: unknown };
     vm: { entry: unknown; root: unknown; memory_ir_cbor_b64: string };

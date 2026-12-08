@@ -19,6 +19,7 @@ use super::{ComponentReply, PreparedEmit};
 pub(crate) fn finish(
     prepared: &PreparedEmit,
     reply: ComponentReply,
+    artifact_blob: &[u8],
 ) -> (Vec<FrontendArtifact>, Vec<Diagnostic>) {
     let mut diagnostics = prepared.diagnostics.clone();
     let pin = &prepared.request.backend;
@@ -63,6 +64,7 @@ pub(crate) fn finish(
             #[cfg(not(target_arch = "wasm32"))]
             descriptor,
             mut result,
+            artifact_ranges,
             artifact_bytes_b64,
         } => {
             #[cfg(not(target_arch = "wasm32"))]
@@ -72,7 +74,32 @@ pub(crate) fn finish(
                 diagnostics.push(protocol_error(why));
                 return (Vec::new(), diagnostics);
             }
-            if let Some(encoded) = artifact_bytes_b64 {
+            if let Some(ranges) = artifact_ranges {
+                if ranges.len() != result.artifacts.len() {
+                    diagnostics.push(protocol_error(
+                        "artifact range table length differs from artifact count".into(),
+                    ));
+                    return (Vec::new(), diagnostics);
+                }
+                for (artifact, (offset, len)) in result.artifacts.iter_mut().zip(ranges) {
+                    let Some(end) = offset.checked_add(len) else {
+                        diagnostics.push(protocol_error(format!(
+                            "artifact byte range overflow for `{}`",
+                            artifact.path
+                        )));
+                        return (Vec::new(), diagnostics);
+                    };
+                    if offset > end || end > artifact_blob.len() {
+                        diagnostics.push(protocol_error(format!(
+                            "artifact byte range [{offset}, {len}] out of bounds for `{}` (blob size {})",
+                            artifact.path,
+                            artifact_blob.len()
+                        )));
+                        return (Vec::new(), diagnostics);
+                    }
+                    artifact.bytes = artifact_blob[offset..end].to_vec();
+                }
+            } else if let Some(encoded) = artifact_bytes_b64 {
                 if encoded.len() != result.artifacts.len() {
                     diagnostics.push(protocol_error(
                         "artifact byte table length differs from artifact count".into(),

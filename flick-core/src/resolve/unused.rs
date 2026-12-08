@@ -1,7 +1,5 @@
 //! Imports nothing uses, and local names nothing refers to.
 
-use std::collections::BTreeSet;
-#[cfg(not(target_arch = "wasm32"))]
 use std::collections::HashSet;
 
 use flick_backend_support::suites::companion_of;
@@ -129,8 +127,8 @@ fn module_expression_paths(node: &Node, text: &str, out: &mut Vec<String>) {
     }
 }
 
-fn used_qualifiers<'a>(references: &'a [Reference], packed: &'a [String]) -> BTreeSet<&'a str> {
-    let mut qualifiers = BTreeSet::new();
+fn used_qualifiers<'a>(references: &'a [Reference], packed: &'a [String]) -> HashSet<&'a str> {
+    let mut qualifiers = HashSet::new();
     for q in references
         .iter()
         .filter_map(|r| r.qualifier.as_deref())
@@ -150,7 +148,7 @@ impl Scope<'_> {
     pub fn unused_imports(&self, references: &[Reference], diagnostics: &mut Vec<Diagnostic>) {
         let module = self.module();
         // `extend`, not `collect`: collecting compiles a sort of `&str` into the wasm compiler.
-        let mut names: BTreeSet<&str> = BTreeSet::new();
+        let mut names: HashSet<&str> = HashSet::new();
         names.extend(
             references
                 .iter()
@@ -261,7 +259,7 @@ impl Scope<'_> {
     }
 }
 
-fn used(item: &Item, interface: &Interface, names: &BTreeSet<&str>) -> bool {
+fn used(item: &Item, interface: &Interface, names: &HashSet<&str>) -> bool {
     match item.kind {
         // a module that did not parse in full may give any name it lost
         ItemKind::All | ItemKind::ConAll if interface.incomplete => true,

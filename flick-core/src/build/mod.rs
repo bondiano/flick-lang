@@ -46,11 +46,17 @@ use std::path::{Path, PathBuf};
 
 use paths::specifier;
 
+#[cfg(not(target_arch = "wasm32"))]
 use crate::codegen::{EffectBridge, Known, Labels};
+#[cfg(target_arch = "wasm32")]
+use crate::codegen::{EffectBridge, Labels};
+#[cfg(not(target_arch = "wasm32"))]
 use crate::project::Compiled;
 use crate::project::config::{BackendEnvironment, MAIN_ENTRY};
 use crate::source::FileId;
+#[cfg(not(target_arch = "wasm32"))]
 use crate::{ir, opt, types};
+#[cfg(not(target_arch = "wasm32"))]
 use flick_backend_support::opt::eval::{PrimitiveEval, ReviewedPrimitives};
 
 pub use crate::codegen::BUILTIN_DIR;
@@ -154,6 +160,7 @@ pub struct Extras {
 /// The function `name` of `module`, a module of the build or a built-in one,
 /// with its dictionary parameters and body: for the optimizer to copy, or,
 /// `kept`, also one that names what its module keeps, for the evaluator to run.
+#[cfg(not(target_arch = "wasm32"))]
 fn generic_of(
     modules: &[Compiled],
     module: &str,
@@ -175,6 +182,7 @@ fn generic_of(
 
 /// How many arguments `name` of `module` takes before its body runs, for
 /// the optimizer: a module of the build, else a built-in one.
+#[cfg(not(target_arch = "wasm32"))]
 fn arity_of(modules: &[Compiled], module: &str, name: &str, by_class: bool) -> Option<usize> {
     let items = match modules.iter().find(|m| m.name == module) {
         Some(m) => &m.ir.items,
@@ -202,6 +210,7 @@ pub fn js_ships(path: &str) -> bool {
 
 /// The IR of `module` of the build `modules` as a release build optimizes
 /// it, for every target alike; `by_class` is the mode the build is checked in.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn optimized(modules: &[Compiled], module: &Compiled, by_class: bool) -> ir::Module {
     let table = ir::lang_items();
     let known = Known::of(&table);
@@ -217,7 +226,7 @@ pub fn optimized(modules: &[Compiled], module: &Compiled, by_class: bool) -> ir:
     optimized_with_primitives(modules, module, by_class, &primitives)
 }
 
-#[cfg(feature = "native-js")]
+#[cfg(all(feature = "native-js", not(target_arch = "wasm32")))]
 pub(super) fn optimized_builtin_with_primitives(
     modules: &[Compiled],
     module: &ir::Module,
@@ -254,6 +263,7 @@ pub(super) fn optimized_builtin_with_primitives(
     ir
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(super) fn optimized_with_primitives(
     modules: &[Compiled],
     module: &Compiled,
@@ -263,6 +273,7 @@ pub(super) fn optimized_with_primitives(
     optimized_with_cost(modules, module, by_class, primitives, &opt::NoInlineCost).0
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(super) fn optimized_with_cost(
     modules: &[Compiled],
     module: &Compiled,
