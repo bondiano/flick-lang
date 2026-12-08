@@ -292,6 +292,26 @@ func TestWebSocketServerRejectsAReservedOpcode(t *testing.T) {
 	expectClose(t, client.r, 1002)
 }
 
+// A data frame of another op while a message is open is a protocol error.
+func TestWebSocketServerRejectsAnInterleavedDataFrame(t *testing.T) {
+	address, stop := serveSockets(t, socketHandler(echoSocket))
+	defer stop()
+	client := wsTestClient(t, address)
+	defer client.conn.Close()
+	mask := [4]byte{1, 2, 3, 4}
+	// text, FIN clear, "A", then binary, FIN set, "B"
+	frame := []byte{0x01, 0x80 | 1}
+	frame = append(frame, mask[:]...)
+	frame = append(frame, 'A'^mask[0])
+	frame = append(frame, 0x82, 0x80|1)
+	frame = append(frame, mask[:]...)
+	frame = append(frame, 'B'^mask[0])
+	if _, err := client.conn.Write(frame); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	expectClose(t, client.r, 1002)
+}
+
 // A request that carries the key but does not ask to upgrade is answered
 // with 400, not taken over.
 func TestWebSocketResponseNeedsAnUpgradeRequest(t *testing.T) {

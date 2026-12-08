@@ -176,6 +176,10 @@ func (c *wsConn) readMessage() (byte, []byte, error) {
 				return 0, nil, errBadFrame
 			}
 			opening = op
+		} else if op != 0 {
+			// The frames after it continue that message (RFC 6455, 5.4).
+			c.shut(1002)
+			return 0, nil, errBadFrame
 		}
 		message = append(message, payload...)
 		if head[0]&0x80 != 0 {
