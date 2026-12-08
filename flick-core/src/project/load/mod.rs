@@ -236,9 +236,10 @@ fn run_in(
     let stages_by_class = stages_by_class(host, project, rt);
     let mut diagnostics = Vec::new();
     #[cfg(feature = "native-project")]
-    let packages = project.map_or_else(Packages::default, |p| {
-        Packages::load(host, sources, p, &mut diagnostics)
-    });
+    let packages = match project {
+        Some(p) => Packages::load(host, sources, p, &mut diagnostics),
+        None => Packages::host_graph(host, sources, &mut diagnostics),
+    };
     #[cfg(feature = "native-project")]
     let target_dependencies =
         project.map_or_else(Vec::new, |p| super::target::closure(p, &packages));

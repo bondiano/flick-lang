@@ -206,3 +206,62 @@ fn a_std_release_without_its_prelude_imports_nothing() {
     );
     assert!(implicit(&found, "A.Use").is_empty());
 }
+
+#[test]
+fn a_project_module_named_like_a_built_in_module_of_std_is_its_own() {
+    let mut host = files(USE);
+    let app = "module App exposing (x)\n\nx : Int\nlet x = 1\n";
+    host.0.insert(PathBuf::from("/std/src/App.fl"), app.into());
+    host.0.insert(PathBuf::from("/p/src/App.fl"), app.into());
+    let mut sources = SourceMap::default();
+    let mut project = library(&mut sources);
+    project.config.dependencies.push(Dependency {
+        name: "std".into(),
+        source: Source::Path("../std".into()),
+        span: Span::new(project.config_file, 0, 0),
+    });
+    let roots = [PathBuf::from("/p/src/App.fl")];
+    let found = analyze(&host, &mut sources, Some(&project), &roots);
+    assert!(
+        found.diagnostics.is_empty(),
+        "{:?}",
+        shown(&found.diagnostics)
+    );
+}
+
+/// The files of [`Files`] on a host whose `std` stands at `/std`.
+struct Hosted(Files);
+
+impl Host for Hosted {
+    fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
+        self.0.read(path)
+    }
+
+    fn display(&self, path: &Path) -> String {
+        self.0.display(path)
+    }
+
+    fn std_override(&self) -> Option<PathBuf> {
+        Some(PathBuf::from("/std"))
+    }
+}
+
+#[test]
+fn a_run_without_a_project_has_std_with_its_prelude() {
+    let text = "module A.Use exposing (y, z, w)\n\nimport Extra exposing (twice)\n\ny : Int\nlet y = Extra.twice 2\n\nz : String\nlet z = greeting\n\nw : Int\nlet w = twice 1\n";
+    let host = Hosted(files(text));
+    let mut sources = SourceMap::default();
+    let roots = [PathBuf::from("/p/src/A/Use.fl")];
+    let found = analyze(&host, &mut sources, None, &roots);
+    assert!(
+        found.diagnostics.is_empty(),
+        "{:?}",
+        shown(&found.diagnostics)
+    );
+    assert_eq!(implicit(&found, "A.Use"), ["Std.Prelude"]);
+    assert!(implicit(&found, "Std.Prelude").is_empty());
+
+    // without a `std` on the host, the run has the language alone
+    let found = analyze(&files(text), &mut SourceMap::default(), None, &roots);
+    assert!(implicit(&found, "A.Use").is_empty());
+}

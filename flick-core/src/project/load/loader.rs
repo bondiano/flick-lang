@@ -163,7 +163,7 @@ impl Loader<'_> {
 
     /// Whether the modules of `root` import `Std.Prelude`: those of the
     /// project as its manifest says, those of a source package as its own,
-    /// when the declared `std` has it.
+    /// those of a run without a project always, when that `std` has it.
     fn imports_std_prelude(&self, root: &Root) -> bool {
         match root {
             Root::Source | Root::Test | Root::Proof => {
@@ -175,6 +175,9 @@ impl Loader<'_> {
             }
             #[cfg(feature = "native-project")]
             Root::Package(name) => self.packages.imports_std_prelude(name),
+            // a run without a project has the host's graph: `std` with its prelude
+            #[cfg(feature = "native-project")]
+            Root::Other(_) if self.project.is_none() => self.packages.std_has_prelude(),
             _ => false,
         }
     }
@@ -183,7 +186,11 @@ impl Loader<'_> {
     /// module paths are unique in a graph, so it does not shadow that one.
     #[cfg(feature = "native-project")]
     fn duplicate_of_package(&mut self, name: &str, at: Span) {
-        let Some(project) = self.project.filter(|_| !name.is_empty()) else {
+        // a built-in module never loads from the package, so it shadows nothing
+        let Some(project) = self
+            .project
+            .filter(|_| !name.is_empty() && !super::imports::built_in(name))
+        else {
             return;
         };
         let file = module_path(name);

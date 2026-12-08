@@ -185,6 +185,8 @@ impl Loader<'_> {
                 (Root::Test, Some(p)) => (vec![p.source_root(), p.test_root()], true),
                 (Root::Proof, Some(p)) => (vec![p.source_root(), p.proof_root()], true),
                 (Root::Package(_), _) => (Vec::new(), true),
+                // without a project, the host's graph
+                (Root::Other(dir), None) => (dir.iter().cloned().collect(), true),
                 (Root::Other(dir), _) => (dir.iter().cloned().collect(), false),
                 _ => (Vec::new(), false),
             };

@@ -163,11 +163,18 @@ fn package_modules(package: &str, output: &Path) -> io::Result<String> {
     let order = sources.join("modules.txt");
     println!("cargo:rerun-if-changed={}", order.display());
     let mut out = String::new();
-    for module in fs::read_to_string(&order)?
+    let listed: Vec<String> = fs::read_to_string(&order)?
         .lines()
         .map(str::trim)
         .filter(|l| !l.is_empty() && !l.starts_with('#'))
-    {
+        .map(str::to_owned)
+        .collect();
+    let mut modules = listed.clone();
+    // A host without a package loader has no graph to load the others from:
+    // they are built in there, so it still gets the whole package.
+    #[cfg(not(feature = "native-project"))]
+    modules.extend(unlisted_modules(&sources, &sources, &listed)?);
+    for module in &modules {
         let file = format!("{}.fl", module.replace('.', "/"));
         let path = if cfg!(feature = "native-project") {
             sources.join(&file)
@@ -181,6 +188,35 @@ fn package_modules(package: &str, output: &Path) -> io::Result<String> {
         );
     }
     Ok(out)
+}
+
+/// The modules under `dir` that `listed` does not name, by name. They depend
+/// on listed modules only.
+/// shortcut: sorted by name, not by their imports among themselves; order
+/// them by import once one ordinary module imports another.
+#[cfg(all(not(feature = "native-project"), feature = "embedded-std"))]
+fn unlisted_modules(root: &Path, dir: &Path, listed: &[String]) -> io::Result<Vec<String>> {
+    let mut found = Vec::new();
+    for entry in fs::read_dir(dir)? {
+        let path = entry?.path();
+        if path.is_dir() {
+            found.extend(unlisted_modules(root, &path, listed)?);
+        } else if path.extension().is_some_and(|e| e == "fl") {
+            let relative = path
+                .strip_prefix(root)
+                .expect("under the root")
+                .with_extension("");
+            let name = (relative.components())
+                .map(|c| c.as_os_str().to_string_lossy().into_owned())
+                .collect::<Vec<_>>()
+                .join(".");
+            if !listed.contains(&name) {
+                found.push(name);
+            }
+        }
+    }
+    found.sort();
+    Ok(found)
 }
 
 #[cfg(not(feature = "native-project"))]
