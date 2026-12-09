@@ -316,6 +316,9 @@ A module of `std` that its `src/modules.txt` does not list, such as
 module of the project named like a module of a package it declares is
 `FLICK-R002`: module paths are unique in a project and its packages.
 `FLICK_STD_PATH` stands for a declared `std` too, whatever its source.
+`flick install` fetches an official package once, for the project: its
+declaration serves the libraries that declare the package too, and while
+`FLICK_STD_PATH` stands for the official packages it fetches none of them.
 
 A module sees the modules of an official package when the manifest of its
 project, or of the source package it belongs to, declares that package, and
