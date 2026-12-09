@@ -5,6 +5,8 @@ use super::{
     Diagnostic, Edit, Loaded, Loader, ModuleSyntax, Path, PathBuf, Root, Severity, Span, codes,
     expected_name, io, module_path,
 };
+#[cfg(not(feature = "native-project"))]
+use crate::implicit_packages::STD;
 use crate::project::{COMPANION, COMPANIONS, companion_module, companion_of};
 use crate::resolve::{self, Header, Import, Interface, Item, ItemKind, TESTS};
 use crate::source::FileId;
@@ -164,11 +166,16 @@ impl Loader<'_> {
     /// Whether the modules of `root` import `Std.Prelude`: those of the
     /// project as its manifest says, and a file outside its roots that the
     /// run names with them; those of a source package as its own; those of a
-    /// run without a project always, when that `std` has it.
+    /// run without a project, or in the browser whose host selects `std`,
+    /// always, when that `std` has it.
     fn imports_std_prelude(&self, root: &Root) -> bool {
         match root {
             #[cfg(feature = "native-project")]
             Root::Package(name) => self.packages.imports_std_prelude(name),
+            // where no package loads, a host's selection stands for a made-up
+            // manifest that declares `std`, as a browser session's does
+            #[cfg(not(feature = "native-project"))]
+            _ if self.host.packages().is_some_and(|p| p.contains(&STD)) => self.std_has_prelude(),
             // a run without a project has the host's graph: `std` with its prelude
             Root::Other(_) if self.project.is_none() => self.std_has_prelude(),
             _ => {

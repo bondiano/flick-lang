@@ -433,3 +433,20 @@ mod modules;
 mod phrase_log;
 mod pretty_and_inspect;
 mod project_reload;
+
+/// Where no package loads, as in the browser, a session outside a project
+/// makes up a manifest that declares `std`, so it has its prelude: the
+/// modules it exposes and its names, but not std's other modules.
+#[cfg(not(feature = "native-project"))]
+#[test]
+fn a_session_without_packages_has_the_prelude_of_std() {
+    let mut session = Session::new();
+    accept(&mut session, "List.length [1, 2]");
+    accept(&mut session, "identity 3");
+    let diagnostics = reject(&mut session, "Ref.make 1");
+    assert!(
+        diagnostics.iter().any(|d| d.code == codes::R022),
+        "{}",
+        shown(&diagnostics)
+    );
+}
