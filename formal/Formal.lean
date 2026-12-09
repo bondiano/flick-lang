@@ -154,6 +154,7 @@ import Formal.Elab.Variance
 import Formal.Elab.TyRen
 import Formal.Elab.Unify
 import Formal.Elab.PreludeSchemes
+import Formal.Elab.StdSchemes
 import Formal.Elab.Hyp
 import Formal.Elab.Basic
 import Formal.Elab.Coherence
@@ -208,6 +209,7 @@ import Formal.Live.T4Live
 import Formal.Live.T1Regions
 import Formal.Live.Elide
 import Formal.Live.ElideSchemes
+import Formal.Live.ElideStdSchemes
 import Formal.Live.Install
 import Formal.LiveVariance
 import Formal.Axioms

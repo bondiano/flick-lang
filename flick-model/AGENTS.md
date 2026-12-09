@@ -10,7 +10,8 @@ traces and writes the generated Lean files of `formal/`.
 - `src/check/`, `src/eval/` — statics and dynamics, one function per rule
   of the formal docs, named after it.
 - `src/translate/` — checked IR to λFlick; a node with no λFlick form
-  becomes `Term::Stuck`. `translate/lean.rs` writes the Prelude schemes.
+  becomes `Term::Stuck`. `translate/lean.rs` writes the schemes of the
+  language package and of std.
 - `src/generate/`, `src/cert/` — well-typed program generator and the Lean
   certificates of its programs (`formal/FormalCert/`).
 - `src/rt/` — λRT trace monitor (`examples/rt_trace.rs`); `src/modules.rs` —

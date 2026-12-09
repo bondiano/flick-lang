@@ -115,7 +115,10 @@ the instances of those classes for the language's types live with them. The
 range hooks `seq_from`, `seq_range`, `seq_range_to` and `seq_to_list` live in
 the language's internal module `Flick.Seq`; `std`'s `Seq` has functions of
 the same names and schemes, and its `to_list` keeps fusion through the
-optimization role `seq_collect`. The case tables `String.CaseData` stay in
+optimization role `seq_collect`. `Flick.Seq` also holds what the formal
+elaboration and the reference model read `for` as, `flat_map`, `singleton`,
+`empty` and `each_effect`, without roles: the compiler lowers `for` to IR
+nodes of its own and calls none of them. The case tables `String.CaseData` stay in
 the language package, private to it: the type-level `Symbol.Upper` and
 `Symbol.Lower` read them, and `std`'s `String.Case` reads them too.
 
@@ -253,7 +256,7 @@ parallel work takes the same next code.
 | Interface entities | package-qualified | #1753 |
 | Runtime ABI (`flick:rt`, `flick.kernel`) | unchanged; trust restricted to providers | #1757 |
 | VM value tags | unchanged for language types | — |
-| Lean `PreludeSchemes.lean` | the generator reads the language package and the declared `std` instead of the process builtins; review `just formal-schemes`, run `just model` and `just lean` | #1754 |
+| Lean `PreludeSchemes.lean` | the generator reads the language package's modules into `PreludeSchemes.lean` and `std`'s into `StdSchemes.lean`, each module checked to be its package's; review `just formal-schemes`, run `just model` and `just lean` | #1755 |
 | Reference model | its builtin inputs follow the explicit graph | #1754 |
 | Cache keys | per-graph | #1753 |
 
