@@ -114,7 +114,10 @@ They live in `std`'s module `Std.Base`, which `Std.Prelude` re-exports, and
 the instances of those classes for the language's types live with them. The
 range hooks `seq_from`, `seq_range`, `seq_range_to` and `seq_to_list` live in
 the language's internal module `Flick.Seq`; `std`'s `Seq` has functions of
-the same names and schemes.
+the same names and schemes, and its `to_list` keeps fusion through the
+optimization role `seq_collect`. The case tables `String.CaseData` stay in
+the language package, private to it: the type-level `Symbol.Upper` and
+`Symbol.Lower` read them, and `std`'s `String.Case` reads them too.
 
 ## Role classification
 
