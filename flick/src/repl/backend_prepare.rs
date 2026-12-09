@@ -258,6 +258,13 @@ fn referenced_modules(module: &Module) -> BTreeSet<String> {
             }
             ItemKind::Instance { info, .. } => {
                 out.insert(info.class.0.clone());
+                // a superclass's instance may live in another module, as
+                // `Functor List` of `Traversable List` does
+                for (_, dict) in &info.supers {
+                    dict.each_global(&mut |_, module, _| {
+                        out.insert(module.to_owned());
+                    });
+                }
             }
             ItemKind::Value { .. } | ItemKind::Foreign(_) | ItemKind::Service { .. } => {}
         }
