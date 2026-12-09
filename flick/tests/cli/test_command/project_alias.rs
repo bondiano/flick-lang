@@ -14,7 +14,7 @@ fn run_and_test_accept_a_trusted_project_alias() {
             ),
             (
                 "real/test/Suite.fl",
-                "module Suite exposing (tests)\ntests : List Test.Test\nlet tests = [Test.test \"alias\" (fun () -> Test.Pass)]\n",
+                "module Suite exposing (tests)\n\nimport Test\ntests : List Test.Test\nlet tests = [Test.test \"alias\" (fun () -> Test.Pass)]\n",
             ),
         ],
     );

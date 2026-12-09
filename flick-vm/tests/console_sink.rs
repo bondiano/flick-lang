@@ -85,6 +85,9 @@ fn console_sink_delivers_ordered_events_without_buffering_and_buffered_mode_stil
     let source = r#"
 module Output exposing (main)
 
+import Host
+import Platform
+
 main : Unit ->{Host.Console} Unit
 let main () =
   Platform.stdout_line "A"

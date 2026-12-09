@@ -12,6 +12,8 @@ The block `cli "name" { … }` is the plugin `cli` of the `std` package (see
 
 ```flick
 import Cli
+import Host
+import Platform
 
 greet : Cli.Command {Host.Console} none
 let greet =
@@ -78,6 +80,10 @@ first, so the handler is checked against the options its clauses make. A
 pipeline written by hand reads as well:
 
 ```flick
+import Cli
+import Host
+import Platform
+
 greet : Cli.Command {Host.Console} none
 let greet =
   Cli.command "greet"
@@ -127,6 +133,10 @@ of help and version as well.
 
 ```flick
 # import App.Greet exposing (greet)
+# import Host
+# import Cli
+# import Platform
+# import App
 #
 main : Unit ->{Host.Environment, Host.Arguments, Host.Console, Async; AppError} Unit
 let main () =

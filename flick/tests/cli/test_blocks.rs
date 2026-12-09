@@ -13,6 +13,9 @@ use common::flick_in;
 
 const BLOCKS: &str = r#"module Test.Blocks
 
+import Platform
+import Test
+
 suite "Strings" {
   test "trims" {
     let text = String.trim "  Ada  "
@@ -33,6 +36,8 @@ test "alone" {}
 "#;
 
 const BY_HAND: &str = r#"module Test.ByHand exposing (tests)
+
+import Test
 
 tests : List Test.Test
 let tests = [Test.test "by hand" (fun () -> Test.equal 1 1)]

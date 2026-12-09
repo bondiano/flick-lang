@@ -10,6 +10,12 @@ fn cli_vm_run_live_sleep_elapses_real_monotonic_time_on_tiers_0_and_1() {
     let main = r"
 module App.Main exposing (main)
 
+import Host
+import Clock
+import Effect
+import Duration
+import Platform
+
 main : Unit ->{Async, Host.Console, Host.Clock} Unit
 let main () =
   let before = Clock.monotonic_time_nanos ()

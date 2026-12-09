@@ -157,7 +157,7 @@ pub use builtins::{Checked, check_after};
 pub use builtins::{
     ImplicitPackage, builtin_sources, builtins, builtins_of, check_each, check_one_for_lowering,
     has_implicit_packages, implicit_go_bindings, implicit_package_of, implicit_target_dependencies,
-    install_builtins, sees_module, set_implicit_packages, try_builtins,
+    install_builtins, official_modules_named, sees_module, set_implicit_packages, try_builtins,
 };
 pub use class_members::class_defaults;
 pub use classes::{Dict, Match, STRUCTURAL, match_type, which};
@@ -385,6 +385,9 @@ fn checker_in<'a>(
     context: StaticContext<'a>,
 ) -> Checker<'a> {
     let mut env = Env::new(module.name, module.syntax, imported, builtins);
+    if let Some(generated) = module.text.get(module.generated as usize..) {
+        env.reach_from_generated(generated);
+    }
     let support_errors = mem::take(&mut env.support_errors);
     let store = Store::default();
     let kinds = KindStore::for_witnesses(store.witness_authority());

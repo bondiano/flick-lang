@@ -4,6 +4,9 @@
 // checksums for independent verification across targets.
 module Bench.Validation exposing (main, run_unit_policy, run_scalar_policy)
 
+import Host
+import Platform
+
 effect Config =
   limit : Unit ->{} Int
 

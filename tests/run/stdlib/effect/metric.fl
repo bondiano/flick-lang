@@ -2,6 +2,11 @@
 // `value` and `snapshot`, and the metrics of the fiber runtime.
 module App.Main exposing (main)
 
+import Metric
+import Duration
+import Host
+import Platform
+
 none_options : Metric.GaugeOptions
 let none_options = { description = None; attributes = [] }
 

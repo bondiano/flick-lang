@@ -2,6 +2,9 @@
 // its right side, and a function made before it, see the top-level value.
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 type error Missing = Missing
 
 size : Unit -> Int

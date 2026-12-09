@@ -5,6 +5,7 @@ import Plugin.Author exposing (CompilerPlugin, Instance(..), emit, expand)
 import Plugin.Bindings as B exposing (ReadFile)
 import Plugin.Quote as Q
 import Plugin.Source as Source
+import Test
 
 type Greeting = Greeting
 

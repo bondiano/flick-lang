@@ -4,6 +4,8 @@
 module App.Main exposing (main, mix_twice)
 
 import VmFixture exposing (hot_mix, host_greet)
+import Host
+import Platform
 
 /// Pure: a native region compiles it, taking in the hot intrinsic.
 mix_twice : Int -> Int -> Int

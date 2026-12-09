@@ -2,6 +2,9 @@
 // so malformed expressions and division by zero fail cleanly without exceptions.
 module Main exposing (main)
 
+import Host
+import Platform
+
 type Token = Num Int | Add | Sub | Mul | Div
 
 step : List Int -> Token -> Result String (List Int)

@@ -316,6 +316,8 @@ entry: the launcher or the runner of `main`, a test runner, or a `provide`.
 The tour has a runnable [example](../../tour/host/).
 
 ```flick
+import Host
+
 mode : Unit ->{Host.Environment} Option String
 let mode () = Host.Environment.env "MODE"
 
@@ -393,6 +395,9 @@ whatever its row says:
   function may call the first or provide the second, whatever its own row:
 
 ```flick
+import Host
+import Platform
+
 printed_anyway : Unit ->{} Unit
 let printed_anyway () =
   provide Host.console { Platform.stdout_line "no row names this" }

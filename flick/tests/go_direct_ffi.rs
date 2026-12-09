@@ -238,7 +238,7 @@ fn out_of_table_go_types_fail_with_f013_and_legacy_sibling_go_keeps_working() {
             ("flick.toml", &format!("{APP}\n[build]\ntarget = \"go\"\n")),
             (
                 "src/App/Main.fl",
-                "module App.Main exposing (main)\n\
+                "module App.Main exposing (main)\n\nimport Host\nimport Platform\n\
                  read_x : { x : Int } -> Int\n\
                  foreign pure read_x from \"./legacy.mjs\" \"ReadX\"\n\
                  main : Unit ->{Host.Console; AppError} Unit\n\
@@ -283,7 +283,7 @@ fn unimported_go_dep_in_string_literal_builds_without_go_sum_failure() {
             ),
             (
                 "src/App/Main.fl",
-                "module App.Main exposing (main)\n\
+                "module App.Main exposing (main)\n\nimport Host\nimport Platform\n\
                  main : Unit ->{Host.Console; AppError} Unit\n\
                  let main () = Platform.stdout_line \"example.com/flicktest/unused\"\n",
             ),

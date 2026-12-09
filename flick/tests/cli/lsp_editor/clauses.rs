@@ -114,6 +114,9 @@ fn match_to_function_clauses_uses_the_open_buffer_and_utf16_edits() {
 fn match_to_function_clauses_checks_effects_inside_a_plugin_guard() {
     let source = r#"module App.Main exposing (main, plain)
 
+import Host
+import Platform
+
 log : Int ->{Host.Console} String
 let log n =
   Platform.stdout_line (show n)
@@ -156,6 +159,9 @@ let main () =
 #[test]
 fn match_to_function_clauses_preserves_polymorphism_in_the_expanded_project() {
     let source = r#"module App.Main exposing (main)
+
+import Host
+import Platform
 
 type alias Data = { label : String }
   deriving Schema

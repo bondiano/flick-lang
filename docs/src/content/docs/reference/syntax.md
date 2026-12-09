@@ -1148,6 +1148,8 @@ Applying `zip_results` to one argument returns a function. After the second argu
 A guard can use all the names in its row and values captured from the surrounding scope. It must be a pure `Bool`. A false guard continues the search. Unguarded rows must cover every possible input combination (`FLICK-T009`). An unreachable row produces `FLICK-T010`.
 
 ```flick
+# import Stream
+#
 # type alias Message = { sid : String; text : String }
 # type Event = Incoming Message | Closed
 #

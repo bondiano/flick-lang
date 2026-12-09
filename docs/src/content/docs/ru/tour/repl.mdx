@@ -2,7 +2,7 @@
 title: Проверка идей в REPL
 description: Выполняйте фразы, проверяйте типы, связывайте результаты эффектов через let!, переключайте движки и сохраняйте образы ВМ.
 tableOfContents: false
-source_hash: c92f9736ea60b059
+source_hash: ab5b1a5fb0c24a2a
 ---
 
 import TourLesson from "../../../../components/TourLesson.astro";
@@ -59,6 +59,7 @@ flick> (price 3, rate)
 чтобы следующие фразы читали его без повторного запуска эффекта:
 
 ```text
+flick> import Platform
 flick> let! roll =
 ..   Platform.stdout_line "rolling once"
 ..   6

@@ -20,6 +20,9 @@ await server.close();
 
 const SPANS: &str = "module App.Main exposing (main)
 
+import Tracer
+import Effect
+
 options : Tracer.SpanOptions
 let options =
   {
@@ -90,6 +93,11 @@ fn run_on_flicks_own_runtime_sends_the_spans_to_the_devtools() {
 #[ignore = "needs Node and the installed runtime"]
 fn run_on_flicks_own_runtime_without_devtools_listening_runs_as_without_them() {
     let main = "module App.Main exposing (main)
+
+import Host
+import Effect
+import Duration
+import Platform
 
 main : Unit ->{Host.Console, Async; AppError} Unit
 let main () =

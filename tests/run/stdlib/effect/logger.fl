@@ -3,6 +3,16 @@
 // time write to stderr: `Logger.with_log_to_stderr` and `with_console_error`.
 module App.Main exposing (main)
 
+import Duration
+import Logger
+import Log
+import Host
+import Platform
+import References
+import LogLevel
+import FileSystem
+import PlatformError
+
 ms : Float -> Duration.Duration
 let ms n = Result.with_default Duration.zero (Duration.millis n)
 

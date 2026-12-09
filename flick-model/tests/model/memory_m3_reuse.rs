@@ -217,6 +217,9 @@ pub(super) fn sweep_fuel_prefixes(
 const UNIQUE_LIST_PIPELINE_SOURCE: &str = r"
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 type IntList = Nil | Cons Int IntList
 
 build : Int -> IntList ->{} IntList
@@ -260,6 +263,9 @@ let main () =
 
 const SHARED_LIST_PIPELINE_SOURCE: &str = r#"
 module App.Main exposing (main)
+
+import Host
+import Platform
 
 type IntList = Nil | Cons Int IntList
 
@@ -356,6 +362,9 @@ fn constructor_reuse_tree_map_and_bst_insert_unique_and_shared() {
     let source = r#"
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 type Tree = Leaf | Node Tree Int Tree
 
 insert : Int -> Tree ->{} Tree
@@ -433,6 +442,9 @@ mapped2=100,300,400,500,700,800,900
 fn constructor_cross_tag_mismatched_layout_and_constrained_gadt_reuse() {
     let source = r#"
 module App.Main exposing (main)
+
+import Host
+import Platform
 
 type Color = Red Int Int | Black Int Int
 

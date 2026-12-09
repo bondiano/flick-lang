@@ -5,6 +5,8 @@ import Mtl.Identity as Identity exposing (Identity)
 import Mtl.ReaderT as ReaderT exposing (ReaderT)
 import Mtl.StateT as StateT exposing (StateT)
 import Mtl.WriterT as WriterT exposing (WriterT)
+import Test
+import Gen
 
 run_state : Float -> StateT Float Identity a -> (a, Float)
 let run_state initial action = Identity.run (StateT.run action initial)

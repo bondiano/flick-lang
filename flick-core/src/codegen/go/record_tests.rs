@@ -24,6 +24,9 @@ fn closed_record_uses_by_value_go_struct_direct_field_reads_and_stack_updates() 
     let out = build(
         r"module App exposing (main)
 
+import Host
+import Platform
+
 type alias Point = { x : Float; y : Float }
 
 make_record : Float -> Float -> Point
@@ -116,6 +119,9 @@ fn closed_record_packs_pointers_first_and_keeps_canonical_indices_and_go_equalit
     let out = build(
         r#"module App exposing (main)
 
+import Host
+import Platform
+
 type alias Packed = { flag : Bool; id : Int; items : List Int; label : String }
 
 make_packed : Bool -> Int -> List Int -> String -> Packed
@@ -155,6 +161,9 @@ let main () =
 fn closed_record_loops_mut_open_row_and_opaque_alias_boundaries() {
     let out = build(
         r"module App exposing (main)
+
+import Host
+import Platform
 
 opaque type alias UserId = Int
 
@@ -209,6 +218,9 @@ fn opaque_alias_fields_keep_typed_storage_across_type_changing_spreads() {
     let out = build(
         r#"module App exposing (main, change)
 
+import Host
+import Platform
+
 opaque type alias UserId = Int
 type alias User = { id : UserId; value : Int }
 
@@ -237,6 +249,9 @@ let main () =
 fn opaque_alias_load_view_and_scalar_display_interpolation() {
     let out = build(
         r#"module App exposing (main, load_view, format_scalars)
+
+import Host
+import Platform
 
 opaque type alias UserId = String
 
@@ -336,6 +351,9 @@ fn predict_block_propagates_typed_locals_across_let_and_var() {
     let non_tail = build(
         r#"module App exposing (main)
 
+import Host
+import Platform
+
 opaque type alias UserId = String
 type alias UserView = { id : UserId; title : String }
 
@@ -368,6 +386,9 @@ let main () = Platform.stdout_line (pick true { id = "1"; title = "hi" })
 #[test]
 fn release_optimized_ir_preserves_closed_record_structs() {
     let source = r"module App exposing (main, make_record, step)
+
+import Host
+import Platform
 
 type alias Point = { x : Float; y : Float }
 
@@ -416,6 +437,9 @@ let main () =
 #[test]
 fn block_yielding_record_literal_in_condition_is_parenthesized() {
     let source = r"module App exposing (main)
+
+import Host
+import Platform
 
 make_box : Bool -> { x : Bool }
 let make_box a =

@@ -3,6 +3,11 @@
 // order with what goes to stderr.
 module App.Main exposing (main)
 
+import Duration
+import Effect
+import Host
+import Platform
+
 nap : Float ->{Async} Unit
 let nap millis =
   match Duration.millis millis with

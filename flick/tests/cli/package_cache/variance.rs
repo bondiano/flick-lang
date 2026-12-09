@@ -27,6 +27,8 @@ const VARIANCE_APP: &str = "\
 module App.Main exposing (main, widen_box, narrow_sink, widen_wrapper, widen_tag, widen_err)
 
 import Geo exposing (Box, Sink, Wrapper(..), Tag(..), BoxErr(..))
+import Host
+import Platform
 
 widen_box : Box (Float -> Float) -> Box (Float ->{Async} Float)
 let widen_box b = b
@@ -216,6 +218,8 @@ instance Describe (Unit ->{Async} Unit) =
 module App.Main exposing (main, box_async, desc_pure)
 
 import Geo exposing (..)
+import Host
+import Platform
 
 box_async : Box (Unit ->{Async} Int)
 let box_async = default

@@ -4,6 +4,8 @@
 module App.Main exposing (main)
 
 import Numeric exposing (Floating, Numeric)
+import Host
+import Platform
 
 double : Numeric a => a -> a
 let double x = x + x

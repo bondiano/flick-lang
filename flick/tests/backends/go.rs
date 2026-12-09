@@ -7,7 +7,7 @@ use std::fs;
 use super::CONFIG;
 use super::common::{flick_in, project};
 
-const MAIN: &str = "module App exposing (main)\nmain : Unit ->{Host.Console} Unit\nlet main () = Platform.stdout_line (show (20 + 22))\n";
+const MAIN: &str = "module App exposing (main)\n\nimport Host\nimport Platform\nmain : Unit ->{Host.Console} Unit\nlet main () = Platform.stdout_line (show (20 + 22))\n";
 
 #[test]
 #[ignore = "requires Go"]
@@ -20,7 +20,7 @@ fn official_go_component_builds_runs_and_tests_with_independent_results() {
             ("src/App.fl", MAIN),
             (
                 "test/Suite.fl",
-                "module Suite exposing (tests)\ntests : List Test.Test\nlet tests = [Test.test \"arithmetic\" (fun () -> Test.equal 42 (20 + 22)), Test.test \"expected failure\" (fun () -> Test.Failed \"independent error\")]\n",
+                "module Suite exposing (tests)\n\nimport Test\ntests : List Test.Test\nlet tests = [Test.test \"arithmetic\" (fun () -> Test.equal 42 (20 + 22)), Test.test \"expected failure\" (fun () -> Test.Failed \"independent error\")]\n",
             ),
         ],
     );
@@ -59,7 +59,7 @@ fn official_go_component_builds_runs_and_tests_with_independent_results() {
     }
 
     let published = fs::read(root.join("dist/go/main/go.mod")).expect("published module");
-    let unsupported = "module App exposing (main)\nnow : Unit ->{} Float\nforeign now from global \"Date.now\"\nmain : Unit ->{Host.Console} Unit\nlet main () = Platform.stdout_line (show (now ()))\n";
+    let unsupported = "module App exposing (main)\n\nimport Host\nimport Platform\nnow : Unit ->{} Float\nforeign now from global \"Date.now\"\nmain : Unit ->{Host.Console} Unit\nlet main () = Platform.stdout_line (show (now ()))\n";
     fs::write(root.join("src/App.fl"), unsupported).expect("unsupported source");
     let refused = flick_in(&root, &["build", "--offline", "--diagnostics", "json"]);
     assert_eq!(refused.status.code(), Some(1), "{refused:?}");
@@ -186,7 +186,7 @@ fn go_dev_restarts_and_shuts_down_cleanly() {
 
     let waiting = |version: &str| {
         format!(
-            "module App exposing (main)\n\n\
+            "module App exposing (main)\n\nimport Host\nimport Resource\nimport Platform\nimport Effect\n\n\
              main : Unit ->{{Host.Console, Async; AppError}} Unit\n\
              let main () =\n  \
                scope {{\n    \
@@ -248,6 +248,7 @@ fn cross_target_go_override_in_js_project_invalidates_cache_on_go_file_edit() {
     let config = format!("{CONFIG}[tools]\n\"flick/go\" = [\"go\"]\n");
     let main = concat!(
         "module App exposing (main)\n\n",
+        "import Host\nimport Platform\n\n",
         "say : Unit ->{} String\n",
         "foreign say from \"./native.mjs\" \"say\"\n\n",
         "main : Unit ->{Host.Console} Unit\n",

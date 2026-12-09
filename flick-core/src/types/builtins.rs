@@ -104,6 +104,15 @@ pub fn implicit_package_of(module: &str) -> Option<&'static str> {
     owners.get(module).copied()
 }
 
+/// The built-in modules of official packages that the qualified names of
+/// `text` name, by their paths.
+pub fn official_modules_named(text: &str) -> impl Iterator<Item = &str> {
+    (text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '.')))
+        .filter(|path| path.starts_with(|c: char| c.is_ascii_uppercase()))
+        .flat_map(|path| path.match_indices('.').map(move |(at, _)| &path[..at]))
+        .filter(|module| implicit_package_of(module).is_some())
+}
+
 /// Whether a module that sees the official packages `packages`, all of them
 /// with `None`, sees the built-in module `module`: a core one always.
 pub fn sees_module(packages: Option<&[&str]>, module: &str) -> bool {

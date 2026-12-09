@@ -1,6 +1,6 @@
 ---
 title: "Тестирование"
-source_hash: 0f0ca1024691638f
+source_hash: e9112004065e6e7f
 ---
 
 Модуль тестового корня записывает свои тесты блоками: `suite "name" { … }`
@@ -190,6 +190,8 @@ test.only "being written" { Test.check (Test.equal 2 (1 + 1)) }
 ```flick
 module App.StoreTest
 
+import Platform
+
 suite "store" {
   before_all { Platform.stdout_line "open the store" }
   before_each { Platform.stdout_line "begin" }
@@ -264,6 +266,8 @@ name = expression` создаётся один раз на запуск набо
 ```flick
 module App.UsersTest
 
+import SynchronizedRef
+
 suite "users" {
   fixture shared names = SynchronizedRef.make ["Ada"]
   fixture count = List.length (SynchronizedRef.get (await names))
@@ -297,6 +301,7 @@ Fixture.cleanup release` освобождает значение в этот м�
 module App.AccountsTest
 
 import Resource exposing (Close(..), own)
+import Host
 
 say : String ->{} Unit
 let say = Host.raw_stdout_line

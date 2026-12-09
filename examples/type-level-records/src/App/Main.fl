@@ -8,6 +8,7 @@ import Platform
 import Records.Sql exposing (Person, ada, nobody)
 import Records.Dto exposing (User, public, rename, apply, upgrade)
 import Jobs.Jobs exposing (present, missing, late, clock, fetched)
+import Host
 
 person_text : Person -> String
 let person_text p =

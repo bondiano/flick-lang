@@ -2,6 +2,9 @@
 // layer before its body.
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 service Greeter =
   greet : String ->{} String
 

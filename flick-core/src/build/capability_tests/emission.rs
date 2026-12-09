@@ -147,10 +147,15 @@ fn adapter_only_builtin_modules_emit_pure_lazy_stubs_without_adapter() {
 fn stream_family_rule_keeps_rt_streams_native_and_switches_whole_family_on_pubsub() {
     let pure_stream = r"module App.Main exposing (main)
 
+import Stream
+
 main : Unit ->{} Unit
 let main () = ignore (Stream.run_collect (Stream.map (+ 1) (Stream.range 1 5)))
 ";
     let pubsub_stream = r"module App.Main exposing (main)
+
+import PubSub
+import Stream
 
 main : Unit ->{} Unit
 let main () =
@@ -229,6 +234,12 @@ let main () =
 #[test]
 fn server_with_fetch_client_keeps_http_server_on_rt() {
     let source = r#"module App.Main exposing (main)
+
+import Http.ServerRequest
+import Http.ServerResponse
+import Http.FetchClient
+import Http.Server
+import Http.Client
 
 handler : Http.ServerRequest.ServerRequest ->{} Http.ServerResponse.ServerResponse
 let handler _ = Http.ServerResponse.text "ok" Http.ServerResponse.defaults

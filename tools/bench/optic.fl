@@ -2,6 +2,10 @@
 // a prism and a traversal read and rebuild each point, three rounds.
 module App.Main exposing (main)
 
+import Optic
+import Host
+import Platform
+
 type alias Point = { x : Int; y : Int }
 
 type alias Shape = { id : Int; corner : Point; tags : List Int }

@@ -1,5 +1,8 @@
 module Main exposing (main, forecast)
 
+import Host
+import Platform
+
 type Temperature = Celsius Float
 
 forecast : Float -> String

@@ -1,6 +1,9 @@
 // `Option` and `Result`: options and results.
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 line : String -> String ->{Host.Console} Unit
 let line label text = Platform.stdout_line (label ++ ": " ++ text)
 

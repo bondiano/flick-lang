@@ -6,6 +6,8 @@
 /// The server mounts them all under `/api`.
 module Conduit.Route exposing (..)
 
+import Checks
+
 /// A user's name in a path.
 refined type Username = String where Checks.non_empty
   deriving Eq, Show, Schema

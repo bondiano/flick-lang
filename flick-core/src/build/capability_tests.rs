@@ -12,6 +12,10 @@ use crate::source::SourceMap;
 
 const CRON: &str = r#"module App.Main exposing (main)
 
+import Cron
+import DateTime
+import Schedule
+
 main : Unit ->{} Unit
 let main () =
   match Cron.parse (DateTime.zone_make_offset 0) "0 9 * * *" with
@@ -110,6 +114,9 @@ fn rt_accepts_cron_when_the_adapter_is_available() {
 fn rt_does_not_require_the_adapter_for_unused_schedule_bindings() {
     let source = r"module App.Main exposing (main)
 
+import Cron
+import Schedule
+
 unused : Cron.Cron ->{} Unit
 let unused cron = ignore (Schedule.cron cron)
 
@@ -125,6 +132,10 @@ let main () = ignore (Schedule.recurs 1)
 #[test]
 fn an_exported_library_binding_requires_its_runtime_capability() {
     let source = r"module App.Main exposing (cron)
+
+import Cron
+import Schedule
+import Duration
 
 cron : Cron.Cron -> Schedule.Schedule none none Int Duration.Duration
 let cron = Schedule.cron
@@ -173,7 +184,7 @@ fn a_custom_ui_provider_can_supply_an_export_missing_from_the_native_renderer() 
 
 #[test]
 fn a_route_link_needs_neither_the_adapter_nor_a_custom_renderer() {
-    let source = "module App.Main exposing (link)\nlink : Ui.RouteLinkProps a -> List (Ui^c) -> Ui^c\nlet link = Ui.route_link\n";
+    let source = "module App.Main exposing (link)\n\nimport Ui\nlink : Ui.RouteLinkProps a -> List (Ui^c) -> Ui^c\nlet link = Ui.route_link\n";
     let native = diagnostics_for(source, EffectBridge::Absent, false, false);
     assert!(native.is_empty(), "{native:?}");
 }
@@ -220,7 +231,7 @@ fn eager_dictionary_values_and_discarded_initializers_need_their_capabilities() 
         "let _ = DateTime.zone_make_offset 0\n",
     ] {
         let source = format!(
-            "module App.Main exposing (main)\n{declaration}\nmain : Unit ->{{}} Unit\nlet main () = ()\n"
+            "module App.Main exposing (main)\n\nimport DateTime\n{declaration}\nmain : Unit ->{{}} Unit\nlet main () = ()\n"
         );
         for release in [false, true] {
             let found = diagnostics(&source, EffectBridge::Absent, release);
@@ -237,13 +248,15 @@ fn eager_dictionary_values_and_discarded_initializers_need_their_capabilities() 
 
 #[test]
 fn an_unused_dictionary_function_does_not_run_at_initialization() {
-    let source = "module App.Main exposing (main)\nclass Seed a =\n  seed : Unit -> a\ninstance Seed DateTime.TimeZone =\n  let seed () = DateTime.zone_make_offset 0\nmain : Unit ->{} Unit\nlet main () = ()\n";
+    let source = "module App.Main exposing (main)\n\nimport DateTime\nclass Seed a =\n  seed : Unit -> a\ninstance Seed DateTime.TimeZone =\n  let seed () = DateTime.zone_make_offset 0\nmain : Unit ->{} Unit\nlet main () = ()\n";
     assert!(diagnostics(source, EffectBridge::Absent, false).is_empty());
 }
 
 #[test]
 fn rt_rejects_cli_prompt_node_without_the_effect_adapter() {
     let source = r"module App.Main exposing (main)
+
+import Cli.Prompt
 
 main : Unit ->{} Unit
 let main () = ignore Cli.Prompt.node

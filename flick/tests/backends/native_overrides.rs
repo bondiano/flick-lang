@@ -43,6 +43,7 @@ module App exposing (hypot, main)
 
 import Float
 import Platform
+import Host
 
 hypot : Float -> Float -> Float
 let hypot a b = Float.sqrt (a * a + b * b)
@@ -295,6 +296,7 @@ fn release_optimizer_treats_overridden_function_as_opaque_on_js_and_go() {
 module App exposing (bump, main)
 
 import Platform
+import Host
 
 bump : Int -> Int
 let bump x = x + 1
@@ -356,6 +358,7 @@ module App exposing (hypot, abs_f, starts_with, clamp01, main)
 import Float
 import Platform
 import String
+import Host
 
 hypot : Float -> Float -> Float
 let hypot a b = Float.sqrt (a * a + b * b)

@@ -378,6 +378,9 @@ export async function readBoxAsync(box) {
         r#"
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 type Box
 
 make_box : Int -> Box

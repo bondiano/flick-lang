@@ -2,6 +2,9 @@
 // argument is evaluated.
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 stage : Float ->{Host.Console} (Float -> Float)
 let stage x =
   Platform.stdout_line "stage 1"

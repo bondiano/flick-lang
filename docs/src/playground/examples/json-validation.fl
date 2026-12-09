@@ -2,6 +2,11 @@
 // Try a wrong field type below: a schema error carries the path of the field.
 module Main exposing (main)
 
+import Codec
+import Json
+import Host
+import Platform
+
 type alias Address = { city : String; postcode : String }
   deriving Schema
 

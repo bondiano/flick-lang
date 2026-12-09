@@ -221,7 +221,7 @@ fn js_app_pack_real_pnpm_tarball_has_expected_contents() {
             ),
             (
                 "src/App/Main.fl",
-                "module App.Main exposing (main, value)\n\nvalue : Int\nlet value = 42\n\nmain : Unit ->{Host.Console} Unit\nlet main () = Platform.stdout_line (show value)\n",
+                "module App.Main exposing (main, value)\n\nimport Host\nimport Platform\n\nvalue : Int\nlet value = 42\n\nmain : Unit ->{Host.Console} Unit\nlet main () = Platform.stdout_line (show value)\n",
             ),
         ],
     );

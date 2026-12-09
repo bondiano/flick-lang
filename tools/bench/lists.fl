@@ -2,6 +2,9 @@
 // reverse and zip, three rounds.
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 size : Int
 let size = 200000
 

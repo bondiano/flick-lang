@@ -4,6 +4,7 @@ import Bytes
 import Pairs.Ir as Pairs
 import Plugin.Ir as Ir
 import Plugin.Ir.Cbor as C
+import Test
 
 object : List (String, List Int) -> List Int
 let object fields =

@@ -4,7 +4,7 @@
 
 use super::tests::app;
 
-const WEIGHT: &str = "module App exposing (main)\n\n\
+const WEIGHT: &str = "module App exposing (main)\n\nimport Host\nimport Platform\n\n\
      type Color = Red | Green\n  deriving Show\n\n\
      class Weight a =\n  weight : a -> Int\n  label : a -> String\n  let label x = show (weight x)\n\n\
      instance Weight Color =\n  let weight c =\n    match c with\n    | Red -> 1\n    | Green -> 2\n\n";

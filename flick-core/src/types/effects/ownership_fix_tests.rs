@@ -174,7 +174,7 @@ fn e002_edits_own_local_cell_or_signature_not_unrelated_quiet_binding() {
 
 #[test]
 fn the_fix_of_g003_adds_provided_for_scoped_ref_set() {
-    let text = "module Probe exposing (..)\n\
+    let text = "module Probe exposing (..)\n\nimport ScopedRef\nimport Resource\n\
         service Greeter =\n  greet : String ->{} String\n\
         replace : ScopedRef.ScopedRef s String ->{Greeter} Unit\n\
         let replace r =\n  \

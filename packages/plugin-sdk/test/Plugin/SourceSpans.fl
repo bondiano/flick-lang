@@ -2,6 +2,7 @@ module Plugin.SourceSpans exposing (tests)
 
 import Plugin.Bindings as B
 import Plugin.Source as Source
+import Test
 
 span : UInt32 -> UInt32 -> B.Span
 let span start end = { start = start; end = end }

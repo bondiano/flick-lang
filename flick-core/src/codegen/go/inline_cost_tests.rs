@@ -259,6 +259,9 @@ fn option_release_typed_paths_keep_no_cheaper_inlined_option_calls() {
 fn opaque_alias_and_same_module_polymorphic_helpers_inline_without_boxing() {
     let src = r"module App.Main exposing (compute, main)
 
+import Host
+import Platform
+
 opaque type alias Score = Int
 
 fallback_pair : a -> Option a -> Option a -> (a, a)

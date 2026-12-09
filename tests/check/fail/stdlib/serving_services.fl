@@ -2,6 +2,9 @@
 // handler asks for `Users` cannot be served where no layer provides it.
 module App.ServingServices exposing (http, rpc)
 
+import HttpApi
+import Rpc
+
 service Users =
   count : Unit ->{} Float
 
@@ -37,5 +40,5 @@ let rpc () = scope s {
   ()
 }
 
-//~ FLICK-E002 @26:3-26:8 does not allow service `Users`
-//~ FLICK-C001 @34:43-34:50 does not hold
+//~ FLICK-E002 @29:3-29:8 does not allow service `Users`
+//~ FLICK-C001 @37:43-37:50 does not hold

@@ -23,7 +23,7 @@ fn abstract_class_requirement_method_runs_on_js_and_go() {
         ),
         (
             "Main.fl",
-            "module App.Main exposing (main)\nimport App.Parent.Chosen exposing (answer)\nmain : Unit ->{Host.Console} Unit\nlet main () = Platform.stdout_line (if answer == false then \"ok\" else \"wrong\")\n",
+            "module App.Main exposing (main)\nimport App.Parent.Chosen exposing (answer)\nimport Host\nimport Platform\nmain : Unit ->{Host.Console} Unit\nlet main () = Platform.stdout_line (if answer == false then \"ok\" else \"wrong\")\n",
         ),
     ] {
         fs::write(source.join(name), text).expect("write source");
@@ -91,7 +91,7 @@ fn unpack_uses_its_packed_dictionary_on_js_and_go() {
         ),
         (
             "Main.fl",
-            "module App.Main exposing (main)\nimport App.Contracts exposing (Policy)\nimport App.Argument as Argument\npacked : Module Policy\nlet packed = pack Argument as Policy\nmain : Unit ->{Host.Console} Unit\nlet main () = Platform.stdout_line (show (unpack packed as K in eq \"A\" \"A\"))\n",
+            "module App.Main exposing (main)\nimport App.Contracts exposing (Policy)\nimport App.Argument as Argument\nimport Host\nimport Platform\npacked : Module Policy\nlet packed = pack Argument as Policy\nmain : Unit ->{Host.Console} Unit\nlet main () = Platform.stdout_line (show (unpack packed as K in eq \"A\" \"A\"))\n",
         ),
     ] {
         fs::write(source.join(name), text).expect("write source");
@@ -165,7 +165,7 @@ fn existential_module_result_opens_on_js_and_go() {
         ),
         (
             "Main.fl",
-            "module App.Main exposing (main)\nimport App.Use exposing (answer)\nmain : Unit ->{Host.Console} Unit\nlet main () = Platform.stdout_line (show answer)\n",
+            "module App.Main exposing (main)\nimport App.Use exposing (answer)\nimport Host\nimport Platform\nmain : Unit ->{Host.Console} Unit\nlet main () = Platform.stdout_line (show answer)\n",
         ),
     ] {
         fs::write(source.join(name), text).expect("write source");
@@ -248,6 +248,8 @@ let box = Child.Box 3
     let main = "module App.Main exposing (main)
 
 import App.Parent exposing (Describe(..), pair, box)
+import Host
+import Platform
 
 main : Unit ->{Host.Console} Unit
 let main () = Platform.stdout_line (describe pair ++ \" \" ++ show pair ++ \" \" ++ describe box)
@@ -317,7 +319,7 @@ fn a_re_exported_type_keeps_its_companions_on_js_and_go() {
         // `Port` reaches the main module only through `Again`
         (
             "Main.fl",
-            "module App.Main exposing (main)\nimport App.Again as A\nas_port : Float -> Option A.Port\nlet as_port n = if n > 0 && n < 65536 then Some (A.Port.prove n) else None\nparsed : Float -> Option A.Port\nlet parsed n = match A.Port.parse n with\n  | Ok p -> Some p\n  | Err _ -> None\nmain : Unit ->{Host.Console} Unit\nlet main () =\n  Platform.stdout_line (show (as_port 8080))\n  Platform.stdout_line (show (parsed 70000))\n  Platform.stdout_line (show (Option.map A.Port.value (parsed 443)))\n",
+            "module App.Main exposing (main)\nimport App.Again as A\nimport Host\nimport Platform\nas_port : Float -> Option A.Port\nlet as_port n = if n > 0 && n < 65536 then Some (A.Port.prove n) else None\nparsed : Float -> Option A.Port\nlet parsed n = match A.Port.parse n with\n  | Ok p -> Some p\n  | Err _ -> None\nmain : Unit ->{Host.Console} Unit\nlet main () =\n  Platform.stdout_line (show (as_port 8080))\n  Platform.stdout_line (show (parsed 70000))\n  Platform.stdout_line (show (Option.map A.Port.value (parsed 443)))\n",
         ),
     ] {
         fs::write(source.join(name), text).expect("write source");

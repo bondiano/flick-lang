@@ -4,6 +4,8 @@
 // through `same`, so the runtime computes them, not the compiler.
 module Kernel.Arrays exposing (tests)
 
+import Test
+
 same : a -> a
 let same = identity
 

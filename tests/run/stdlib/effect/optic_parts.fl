@@ -2,6 +2,10 @@
 // where, and that a structure without the part comes back unchanged.
 module App.Main exposing (main)
 
+import Host
+import Platform
+import Optic
+
 type alias Point = { x : Float; y : Float }
 
 type alias Shape = { name : String; corner : Option Point }

@@ -3,6 +3,11 @@
 // so the hashes of strings, numbers and records must agree across targets.
 module Language.Collections exposing (tests)
 
+import Test
+import HashSet
+import EqHash
+import HashMap
+
 type alias Person = { name : String; age : Int }
 
 people : List Person

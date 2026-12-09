@@ -3,6 +3,9 @@
 // its `scope` and be used after the pool released it.
 module App.PoolUseLease exposing (..)
 
+import Pool
+import Resource
+
 type Raw
 
 make_conn : String ->{} Raw
@@ -33,4 +36,4 @@ let after_release () = ping (leaked_by_use ())
 
 // The functions these cases check keep their long form, which
 // `short-functions` reports (FLICK-T097).
-//~ FLICK-T097 @27:12-27:24
+//~ FLICK-T097 @30:12-30:24

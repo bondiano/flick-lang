@@ -319,7 +319,7 @@ fn target_go_override_on_default_js_project_builds_and_tests_with_non_rt_stages(
             ),
             (
                 "src/App.fl",
-                "module App exposing (main, compute)\n\
+                "module App exposing (main, compute)\n\nimport Host\nimport Platform\n\
                  compute : Int ->{Host.Console} Int\n\
                  let compute n =\n  Platform.stdout_line (show n)\n  n + 1\n\
                  main : Unit ->{Host.Console; AppError} Unit\n\
@@ -328,7 +328,7 @@ fn target_go_override_on_default_js_project_builds_and_tests_with_non_rt_stages(
             (
                 "test/Suite.fl",
                 "module Suite exposing (tests)\n\
-                 import App\n\
+                 import App\nimport Test\n\
                  tests : List Test.Test\n\
                  let tests = [Test.test \"go stage\" (fun () -> Test.equal 42 (21 + 21))]\n",
             ),

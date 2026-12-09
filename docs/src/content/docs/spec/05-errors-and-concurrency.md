@@ -1,6 +1,6 @@
 ---
 title: "Errors, services, resources and concurrency"
-source_hash: a38bd5dc7d523590
+source_hash: 59001ab4863bbb4c
 ---
 
 ## Expected errors
@@ -59,6 +59,9 @@ In the direct API, `Users.get` is a generated effectful operation: running it lo
 Services and errors get the qualified identity of their package and module; a service is the runtime key `M.S`. A service declaration lists the full signatures of the methods; the compiler generates the operations and the type of the implementation record:
 
 ```flick
+import Host
+import Clock
+
 service Time =
   now : Unit ->{Host.Clock} Float
 

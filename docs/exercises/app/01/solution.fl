@@ -1,5 +1,8 @@
 module Main exposing (main, summary)
 
+import Host
+import Platform
+
 module Books exposing (Book, add, finish, pages_left) =
   type alias Book = { title : String; pages : Int; read : Bool }
 

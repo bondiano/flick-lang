@@ -119,6 +119,12 @@ fn check_file_with(
             .cloned()
     };
     let mut diagnostics = checking.check(&modules[0], &builtin, &builtin).diagnostics;
+    super::unknown::official_qualifiers(
+        &modules[0].parse.tree,
+        file,
+        &modules[0].name,
+        &mut diagnostics,
+    );
     diagnostics.append(&mut derived);
     super::environment::validate_standalone_when(
         &modules[0].syntax,

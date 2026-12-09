@@ -1,5 +1,8 @@
 module Main exposing (main, flip)
 
+import Host
+import Platform
+
 type Coin = Heads | Tails
 
 flip : Bool -> String

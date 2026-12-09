@@ -3,6 +3,11 @@
 // `RPC_JSON`.
 module App.Main exposing (main)
 
+import Rpc
+import Codec
+import Host
+import Platform
+
 type alias User = { id : Float; name : String }
   deriving Schema
 

@@ -4,6 +4,10 @@
 // group "cases of --seed 42" lists them, and fails under another seed.
 module Language.Properties exposing (tests)
 
+import BigInt
+import Test
+import Gen
+
 /// A sorted list.
 sorted : List Int -> Bool
 let rec sorted xs =

@@ -2,6 +2,10 @@
 // over, and `Seq` is a `Monad` for `do`.
 module App.Main exposing (main)
 
+import Host
+import Platform
+import Stream
+
 line : Show a => Seq a -> String
 let line xs = show (Seq.to_list xs)
 

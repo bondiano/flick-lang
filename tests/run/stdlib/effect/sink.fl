@@ -2,6 +2,15 @@
 // gives and the elements it leaves over.
 module App.Main exposing (main)
 
+import Host
+import Platform
+import Sink
+import Channel
+import Filter
+import Duration
+import Queue
+import PubSub
+
 type error Boom = Boom String
 
 service Scale =

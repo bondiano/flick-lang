@@ -3,6 +3,7 @@
 module Language.Assertions
 
 import Test exposing (expect, to)
+import Effect
 
 type error NotFound = NotFound String
   deriving Eq, Show

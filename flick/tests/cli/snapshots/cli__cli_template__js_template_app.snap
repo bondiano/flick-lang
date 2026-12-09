@@ -121,6 +121,7 @@ let greet name = "Hello, " ++ name ++ "!"
 module App.Main exposing (main)
 
 import App.Greeting exposing (greet)
+import Host
 
 run : Unit ->{Host.Arguments, Host.Console} Unit
 let run () =

@@ -4,6 +4,11 @@
 // chosen witness stays chosen, and unused runtime calls still run.
 module App.Main exposing (main)
 
+import Host
+import Platform
+import HashSet
+import EqHash
+
 type Shape = Circle Float | Square Float
   deriving Eq, Hash, Show
 

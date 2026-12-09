@@ -19,6 +19,8 @@ Make each once with a top-level `let`, and one per key with `Atom.family`:
 action as data with `Action.with`.
 
 ```flick
+import Atom
+
 drafts : Atom.Family Float (Atom.Writable String)
 let drafts = Atom.family (fun _ -> Atom.make "")
 

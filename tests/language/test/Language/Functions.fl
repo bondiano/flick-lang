@@ -3,6 +3,8 @@
 // right.
 module Language.Functions exposing (tests)
 
+import Test
+
 add3 : Int -> Int -> Int -> Int
 let add3 a b c = a * 100 + b * 10 + c
 

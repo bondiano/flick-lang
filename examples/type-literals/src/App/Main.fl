@@ -5,6 +5,7 @@ module App.Main exposing (main)
 
 import Platform
 import Row exposing (Some, None)
+import Host
 
 /// The first scalar of a symbol, or `"?"` for an empty one.
 type First : Symbol -> Symbol

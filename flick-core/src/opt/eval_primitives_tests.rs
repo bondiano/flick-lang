@@ -317,6 +317,8 @@ module App exposing (
   preds, homonym, own_foreign, unreviewed, dyn_len, dyn_slice
 )
 
+import BigInt
+
 age : String -> Result String Int
 let age text =
   match Int.parse text with
@@ -503,6 +505,9 @@ fn reviewed_native_primitives_fold_in_release_go_and_preserve_boundaries() {
 
     let go_src = "\
 module App exposing (main)
+
+import Host
+import Platform
 
 main : Unit ->{Host.Console; AppError} Unit
 let main () =

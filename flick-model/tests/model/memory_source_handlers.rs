@@ -11,6 +11,8 @@ use flick_vm::tier0::{Error, Heap, ProgramOutcome, execute_program_outcome};
 
 const CAPTURES: &str = r#"module App.HandlerCaptures exposing (answer)
 
+import Host
+
 effect Read =
   read : String ->{} String
 
@@ -57,6 +59,8 @@ const CAPTURE_STDOUT: &str = "body\narm\nret\nfailing\narm\nerror\n";
 
 const BOUNDARIES: &str = r#"module App.HandlerErrors exposing (answer, uncaught)
 
+import Host
+
 effect Ask =
   ask : Unit ->{} String
 
@@ -92,6 +96,8 @@ let answer seed =
 "#;
 
 const ABORT: &str = r#"module App.HandlerAbort exposing (answer)
+
+import Host
 
 effect Exit =
   abort stop : forall a. String ->{} a

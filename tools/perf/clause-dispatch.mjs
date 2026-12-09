@@ -57,7 +57,7 @@ function options(root, tools, target, program, output) {
 try {
   linkRuntime(scratch, path.join(repo, "runtime"));
   mkdirSync(seed);
-  const seedSource = 'module App.Main exposing (main)\n\nmain : Unit ->{Host.Console} Unit\nlet main () = Platform.stdout_line "ready"\n';
+  const seedSource = 'module App.Main exposing (main)\n\nimport Host\nimport Platform\n\nmain : Unit ->{Host.Console} Unit\nlet main () = Platform.stdout_line "ready"\n';
   for (const target of ["js", "go"]) {
     measureBuild(options(path.join(scratch, "seed-" + target), seed, target, seedSource, "ready"));
   }

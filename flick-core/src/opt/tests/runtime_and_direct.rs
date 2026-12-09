@@ -188,7 +188,7 @@ fn release_rt_with_builtins(text: &str) -> String {
 #[test]
 fn pure_multi_arg_callbacks_call_uncurried_workers_and_stage_lambdas_keep_curried() {
     let js = release_rt_with_builtins(
-        "module App exposing (sum, zipped, by_var, partial, staged, reduced)\n\n\
+        "module App exposing (sum, zipped, by_var, partial, staged, reduced)\n\nimport HashMap\n\n\
          combine_with : Int -> Int -> Int -> Int\n\
          let combine_with k acc x = acc + x + k\n\n\
          sum : List Int -> Int\n\
@@ -306,7 +306,7 @@ fn primitive_list_sort_uses_numeric_helpers_and_custom_ord_stays_dynamic() {
 #[test]
 fn hoisted_constant_ctor_and_closed_dict_are_module_constants() {
     let js = release_rt_with_builtins(
-        "module App exposing (below, insert_pair)\n\n\
+        "module App exposing (below, insert_pair)\n\nimport HashMap\n\n\
          below : List (Option Int) -> Int\n\
          let below xs = List.count_by (fun o -> compare o (Some 500) == LT) xs\n\n\
          insert_pair : List Int -> Int\n\

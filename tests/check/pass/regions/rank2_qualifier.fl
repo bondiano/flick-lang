@@ -3,6 +3,8 @@
 // closed-row curried/rank-2 qualified expectations allow using their region.
 module App.Rank2QualifierPass exposing (..)
 
+import Resource
+
 type Handle (s : Region) = Handle
 
 open_handle : Unit ->{Scope s} Handle s

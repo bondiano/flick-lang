@@ -4,6 +4,9 @@
 // synchronously in the forcing fiber.
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 effect Value =
   get : Unit ->{} Int
 

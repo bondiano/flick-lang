@@ -45,6 +45,7 @@ const PLUGIN_PACKAGE: &str = "[package]\nname = \"NAME\"\nversion = \"0.1.0\"\np
 const MAIN: &str = "module App.Main exposing (main)
 
 import App.Greeting exposing (greet)
+import Host
 
 run : Unit ->{Host.Arguments, Host.Console} Unit
 let run () =
@@ -57,7 +58,11 @@ let main () = provide (Layer.merge Host.arguments Host.console) { run () }
 
 const CLI_MAIN: &str = "module App.Main exposing (main)
 
+import App
 import App.Greeting exposing (greet)
+import Cli
+import Host
+import Platform
 
 command : Cli.Command {Host.Console} none
 let command = cli \"NAME\" {

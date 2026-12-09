@@ -155,7 +155,7 @@ fn release_optimizes_reached_builtins_and_keeps_workers_and_direct_methods() {
             ("flick.toml", APP),
             (
                 "src/App/Main.fl",
-                "module App.Main exposing (main, keep_as, keep_max, check_contains, call_max)\n\
+                "module App.Main exposing (main, keep_as, keep_max, check_contains, call_max)\n\nimport Host\nimport Platform\n\
                  keep_as : a -> Option b -> Option a\n\
                  let keep_as = Option.as_\n\
                  keep_max : Ord a => List a -> Option a\n\
@@ -320,7 +320,7 @@ fn rt_callbacks_match_between_debug_and_release_across_curried_and_uncurried_for
             ("flick.toml", APP),
             (
                 "src/App/Main.fl",
-                "module App.Main exposing (main)\n\
+                "module App.Main exposing (main)\n\nimport Host\nimport Platform\n\
                  combine_with : Int -> Int -> Int -> Int\n\
                  let combine_with k acc x = acc + x + k\n\
                  by_var : (Int -> Int -> Int) -> List Int -> Int\n\

@@ -39,6 +39,9 @@ fn release_vm_preserves_closed_record_slots_in_the_image() {
 
     let source = r"module App.Main exposing (main, read_x, open_x, closed_total)
 
+import Host
+import Platform
+
 type alias Row = { a : Int; x : Int; z : Int }
 
 read_x : Row -> Int
@@ -171,6 +174,9 @@ fn build_target_vm_emits_fvm_image_and_run_executes_it_standalone() {
     let main = "\
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 main : Unit ->{Host.Console, Host.Arguments} Unit
 let main () =
   let args = Platform.args ()
@@ -247,7 +253,7 @@ fn build_target_vm_handles_standalone_fl_and_library_and_rejects_corrupt_images(
         "vm_build_standalone_and_corrupt",
         &[(
             "hello.fl",
-            "module Hello exposing (main)\n\nmain : Unit ->{Host.Console} Unit\nlet main () = Platform.stdout_line \"standalone fvm\"\n",
+            "module Hello exposing (main)\n\nimport Host\nimport Platform\n\nmain : Unit ->{Host.Console} Unit\nlet main () = Platform.stdout_line \"standalone fvm\"\n",
         )],
     );
 

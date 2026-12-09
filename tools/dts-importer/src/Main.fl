@@ -6,6 +6,12 @@ import Bump
 import Import
 import Surface
 import Cli
+import Host
+import FileSystem
+import Path
+import PlatformError
+import Platform
+import App
 
 import_command :
   Cli.Command

@@ -2,6 +2,11 @@
 // iterables, which only the JS target has.
 module App.Main exposing (main)
 
+import Channel
+import Host
+import Platform
+import Sink
+
 type error Boom = Boom String
 
 readable : List String ->{} Channel.ReadableStream String

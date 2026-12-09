@@ -10,6 +10,8 @@ the requested URL and in the browser after each navigation.
 ```flick
 module App.Pages exposing (..)
 # import App.Api
+# import Atom
+# import Codec
 
 type error NotFound = NotFound
   deriving Schema
@@ -108,6 +110,10 @@ the root that hydrates it agree:
 
 ```flick
 # import App.Pages
+# import Atom
+# import Stream
+# import Ui.Server
+# import Ui
 #
 page_html : String ->{Async;} List String
 let page_html url =

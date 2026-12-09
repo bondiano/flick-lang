@@ -3,6 +3,9 @@
 // child gets for itself is its own, and the one around it stays its parent's.
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 service Greeter =
   greet : String ->{} String
 

@@ -1,5 +1,8 @@
 module Main exposing (main)
 
+import Host
+import Platform
+
 is_some : Option a -> Bool
 let is_some = fun
   | Some _ -> true

@@ -18,6 +18,9 @@ use crate::types::{self, ShortFunctions, Thresholds};
 /// section, a reference, a partial application and an application hole.
 const LONG: &str = "module App.Main exposing (total, measured, lengths, shout)
 
+import Host
+import Platform
+
 /// One more.
 inc : Int -> Int
 let inc x = x + 1

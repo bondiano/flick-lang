@@ -28,6 +28,8 @@ import State exposing (
   Model,
   tr,
 )
+import Atom
+import Ui.Event
 
 /// Renders `source` splitting clickable `:doc` type links at UTF-16 spans.
 render_linked_text : Atom.Writable Model -> String -> List DocLink -> List Ui

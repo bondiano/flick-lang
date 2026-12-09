@@ -1,6 +1,9 @@
 // Each call allocates its own counter. Both calls must start at forty.
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 type alias Counter = { mut value : Int }
 
 new_counter : Int ->{mut s} Local s Counter

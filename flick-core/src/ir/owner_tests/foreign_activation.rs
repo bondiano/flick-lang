@@ -1,6 +1,6 @@
 #[test]
 fn original_scoped_foreign_alias_keeps_raw_activation_inside_callable() {
-    let text = "module Test exposing (alias)\nacquire : Unit ->{Scope s} Arena.Arena s\nforeign effect acquire from \"flick:rt\" \"arenaMake\"\n  retention call\nalias : Unit ->{Scope s} Arena.Arena s\nlet alias = acquire\n";
+    let text = "module Test exposing (alias)\n\nimport Arena\nacquire : Unit ->{Scope s} Arena.Arena s\nforeign effect acquire from \"flick:rt\" \"arenaMake\"\n  retention call\nalias : Unit ->{Scope s} Arena.Arena s\nlet alias = acquire\n";
     let module = lower_text("Test", text).unwrap_or_else(|d| panic!("{d:?}"));
     let raw = module
         .items
@@ -56,7 +56,7 @@ fn outer_abstract_row_uses_saved_entry_inside_fresh_scope_callback() {
 
 #[test]
 fn original_foreign_returned_task_is_wrapped_cold_not_run_at_factory_entry() {
-    let text = "module Test exposing (make)\nmake : Unit ->{} Eff {Scope s} none (Arena.Arena s)\nforeign effect make from \"flick:rt\" \"foreignAcquireTask\"\n";
+    let text = "module Test exposing (make)\n\nimport Arena\nmake : Unit ->{} Eff {Scope s} none (Arena.Arena s)\nforeign effect make from \"flick:rt\" \"foreignAcquireTask\"\n";
     let module = lower_text("Test", text).unwrap_or_else(|d| panic!("{d:?}"));
     let ir = print(&module);
     let wrapper = ir
@@ -84,7 +84,7 @@ fn original_foreign_returned_task_is_wrapped_cold_not_run_at_factory_entry() {
 fn original_scoped_foreign_type_alias_keeps_raw_activation() {
     for signature in ["Scoped s", "(Scoped s)^{}"] {
         let text = format!(
-            "module Test exposing (acquire)\ntype alias ScopeRow s = {{Scope s}}\ntype alias Scoped s = Unit ->{{...ScopeRow s}} Arena.Arena s\nacquire : {signature}\nforeign effect acquire from \"flick:rt\" \"arenaMake\"\n  retention call\n"
+            "module Test exposing (acquire)\n\nimport Arena\ntype alias ScopeRow s = {{Scope s}}\ntype alias Scoped s = Unit ->{{...ScopeRow s}} Arena.Arena s\nacquire : {signature}\nforeign effect acquire from \"flick:rt\" \"arenaMake\"\n  retention call\n"
         );
         let module = lower_text("Test", &text).unwrap_or_else(|d| panic!("{d:?}"));
         let ir = print(&module);
@@ -131,7 +131,7 @@ fn original_foreign_returned_executable_aliases_keep_future_scope_policy() {
         ),
     ] {
         let text = format!(
-            "module Test exposing (make)\n{alias}\nmake : {signature}\nforeign {mode} make from \"flick:rt\" \"aliasedExecutable\"\n{arity}"
+            "module Test exposing (make)\nimport Arena\n{alias}\nmake : {signature}\nforeign {mode} make from \"flick:rt\" \"aliasedExecutable\"\n{arity}"
         );
         let module = lower_text("Test", &text).unwrap_or_else(|d| panic!("{text}\n{d:?}"));
         let ir = print(&module);

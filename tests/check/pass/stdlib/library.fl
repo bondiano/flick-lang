@@ -2,6 +2,9 @@
 // import, classes over type constructors, `bind` for any monad.
 module App.Library exposing (..)
 
+import HashMap
+import EqHash
+
 increment : Ref Float ->{} Float
 let increment counter =
   Ref.modify counter (fun current ->

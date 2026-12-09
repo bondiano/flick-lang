@@ -4,6 +4,12 @@
 module App.Main exposing (main)
 
 import Stream.Core exposing (Stream)
+import Rpc
+import Codec
+import Stream
+import Stdio
+import Host
+import Platform
 
 script : Unit ->{} String
 foreign script from "./stdio.mjs" "script"

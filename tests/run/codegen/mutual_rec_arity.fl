@@ -4,6 +4,9 @@
 // partial calls, and effectful mutual tail calls.
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 type Box = Box { a : Int; b : Int }
 
 rec {

@@ -3,6 +3,14 @@
 // handler's finalizer, before the scope's close returns.
 module App.Main exposing (main)
 
+import Duration
+import Host
+import Platform
+import HttpApi
+import Deferred
+import Resource
+import Effect
+
 type error Oops = Oops
 
 start : String ->{} JsValue

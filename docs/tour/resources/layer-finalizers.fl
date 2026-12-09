@@ -1,5 +1,7 @@
 module Main exposing (main)
 
+import Host
+
 service Log =
   line : String ->{} Unit
 

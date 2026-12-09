@@ -3,6 +3,8 @@
 // OWN-11 (channels & fibers), and OWN-12 (reviewed FFI ownership contracts).
 module OwnershipRuntimeContracts exposing (..)
 
+import Queue
+
 linear type Ticket = Ticket Int
 
 affine type Lease = Lease Int

@@ -2,6 +2,9 @@
 // at runtime; `prove` lets the compiler verify the predicate statically.
 module Main exposing (main)
 
+import Host
+import Platform
+
 refined type Percent = Int where fun n -> n >= 0 && n <= 100
 
 apply_discount : Int -> Percent -> Int

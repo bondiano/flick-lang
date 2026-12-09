@@ -8,5 +8,7 @@ fix deletes it; `flick check --fix` deletes all of them. Turn the warning off wi
 `[lint]` in `flick.toml`.
 
 ```flick
+import Tracer
+
 let kinds = [Tracer.internal, Tracer.server]
 ```

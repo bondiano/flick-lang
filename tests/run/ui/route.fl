@@ -4,6 +4,17 @@
 // failure of the loader reaches the client as it is.
 module App.Main exposing (main)
 
+import Atom
+import Codec
+import Ui
+import Host
+import Platform
+import RawCause
+import Failure
+import Stream
+import Ui.Server
+import Ui.Dom
+
 type error NotFound = NotFound
   deriving Show, Schema
 

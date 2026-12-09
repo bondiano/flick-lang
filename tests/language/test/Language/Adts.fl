@@ -4,6 +4,10 @@
 module Language.Adts exposing (tests)
 
 import Language.Shapes exposing (Shape(..), area)
+import Test
+import HashMap
+import Codec
+import Json
 
 type Tree a = Leaf | Node (Tree a) a (Tree a)
   deriving Eq, Ord, Show

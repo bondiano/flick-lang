@@ -1,5 +1,7 @@
 module App.State exposing (fresh, pick)
 
+import Atom
+
 count : Atom.Writable Float
 let count = Atom.make 0
 

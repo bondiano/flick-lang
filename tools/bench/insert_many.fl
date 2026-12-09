@@ -2,6 +2,11 @@
 // keeping the base map persistent across rounds.
 module App.Main exposing (main)
 
+import Host
+import HashMap
+import EqHash
+import Platform
+
 base_size : Int
 let base_size = 10000
 

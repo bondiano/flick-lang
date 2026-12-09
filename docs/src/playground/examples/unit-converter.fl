@@ -2,6 +2,12 @@
 // or step buttons and watch Fahrenheit and Kelvin update immediately.
 module Main exposing (main)
 
+import Atom
+import Ui.Event
+import Host
+import Ui.Dom
+import App
+
 celsius : Atom.Writable Int
 let celsius = Atom.make 20
 

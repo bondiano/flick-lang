@@ -251,7 +251,7 @@ fn an_edited_projection_builds_again_the_module_that_inlined_it() {
         )
     };
     let main = "module App.Main exposing (main)\n\n\
-        import App.Lib exposing (User)\n\n\
+        import App.Lib exposing (User)\nimport Host\nimport Platform\n\n\
         main : Unit ->{Host.Arguments, Host.Console; AppError} Unit\n\
         let main () =\n  \
         let users = List.map ({ name = _1; nick = _1 ++ \"!\" }) (Platform.args ())\n  \

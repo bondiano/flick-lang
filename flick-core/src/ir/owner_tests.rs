@@ -74,7 +74,7 @@ fn assert_recursive_owner_adapter(module: &Module) {
 
 fn lower_body(body: &str) -> String {
     let text = format!(
-        "module Test exposing (main)\nservice Read =\n  read : Unit ->{{}} String\nmain : Unit ->{{}} Unit\nlet main () = {body}\n"
+        "module Test exposing (main)\nimport Arena\nservice Read =\n  read : Unit ->{{}} String\nmain : Unit ->{{}} Unit\nlet main () = {body}\n"
     );
     let module = lower_text("Test", &text).unwrap_or_else(|d| panic!("{text}\n{d:?}"));
     transport_invariants(&module);
@@ -168,7 +168,7 @@ fn higher_rank_owner_survives_nested_provider() {
 
 fn lower_retained(declarations: &str, call: &str) -> String {
     let text = format!(
-        "module Test exposing (main)\n\
+        "module Test exposing (main)\n\nimport Arena\nimport Host\nimport Platform\n\
          service Read =\n  read : Unit ->{{}} String\n\
          acquire : Unit ->{{Scope s}} Arena.Value s String\n\
          let acquire () = Arena.alloc (Arena.make ()) \"owned\"\n\

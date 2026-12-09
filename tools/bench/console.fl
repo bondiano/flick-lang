@@ -2,6 +2,9 @@
 // its operation: what a service operation costs on each target.
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 main : Unit ->{Host.Console} Unit
 let main () =
   let mut i = 0

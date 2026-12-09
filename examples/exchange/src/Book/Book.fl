@@ -5,6 +5,7 @@ module Book.Book exposing (Book, empty, step, best_bid, best_ask, resting, level
 import HashMap exposing (HashMap)
 import PriorityQueue exposing (PriorityQueue)
 import Book.Order exposing (Side(..), Price(..), Order, Command(..), Reason(..), Event(..))
+import EqHash
 
 /// A bid's price, ordered so that the highest bid leaves its queue first.
 type BidPrice = BidPrice Int

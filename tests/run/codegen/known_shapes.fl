@@ -3,6 +3,9 @@
 // matches, and an observable part of the data runs once, where it is written.
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 note : String -> Bool ->{Host.Console} Bool
 let note label value =
   Platform.stdout_line ("note " ++ label ++ " " ++ show value)

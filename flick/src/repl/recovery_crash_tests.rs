@@ -48,6 +48,10 @@ fn simulated_runner_crash_and_unresponsive_interrupt_recover_automatically_witho
     assert!(host.active_child_pid().is_none());
 
     assert!(matches!(
+        eval_plain(&mut host, "import Platform"),
+        EngineResponse::Output { .. }
+    ));
+    assert!(matches!(
         eval_plain(&mut host, "let base = 40"),
         EngineResponse::Output { .. }
     ));
@@ -92,15 +96,15 @@ fn simulated_runner_crash_and_unresponsive_interrupt_recover_automatically_witho
     assert!(
         notices.iter().any(|n| n.contains("crashed")
             && n.contains("restarted crash-live (live)")
-            && n.contains("restored 1 declaration, 1 value")
+            && n.contains("restored 2 declarations, 1 value")
             && n.contains("lost: cb")),
         "expected crash + restore notice on stderr, got: {notices:?}"
     );
     match eval_plain(&mut host, "cb 1") {
         EngineResponse::Error { message, .. } => {
             assert!(
-                message.contains("`cb`") && message.contains(":rerun 3"),
-                "expected :rerun 3 hint for lost `cb`, got: {message}"
+                message.contains("`cb`") && message.contains(":rerun 4"),
+                "expected :rerun 4 hint for lost `cb`, got: {message}"
             );
         }
         other => panic!("expected error using lost `cb`, got {other:?}"),

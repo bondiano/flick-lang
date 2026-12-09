@@ -5,6 +5,11 @@
 module App.Main exposing (main)
 
 import Stream.Core exposing (Stream)
+import Rpc
+import Codec
+import Host
+import Stream
+import Platform
 
 type alias User = { id : Float; name : String }
   deriving Schema

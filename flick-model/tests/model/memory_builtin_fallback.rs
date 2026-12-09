@@ -19,6 +19,9 @@ fn stdout(source: &str, expected: &str) {
 fn disjoint_app_entities_do_not_compete_with_builtin_app() {
     stdout(
         r#"module App exposing (main)
+
+import Host
+import Platform
 main : Unit ->{Host.Console} Unit
 let main () = Platform.stdout_line "kept"
 "#,
@@ -30,6 +33,9 @@ let main () = Platform.stdout_line "kept"
 fn explicit_app_value_overrides_the_matching_builtin_entity() {
     stdout(
         r"module App exposing (main)
+
+import Host
+import Platform
 fail : Int -> Int
 let fail value = value + 1
 main : Unit ->{Host.Console} Unit
@@ -43,6 +49,9 @@ let main () = Platform.stdout_line (show (fail 41))
 fn same_module_builtin_scalar_fallback_keeps_its_checked_declaration() {
     stdout(
         r"module BigInt exposing (main)
+
+import Host
+import Platform
 main : Unit ->{Host.Console} Unit
 let main () = Platform.stdout_line (show (BigInt.to_number 7n))
 ",
@@ -54,6 +63,9 @@ let main () = Platform.stdout_line (show (BigInt.to_number 7n))
 fn explicit_scalar_scheme_and_ir_override_together_without_losing_other_builtins() {
     stdout(
         r#"module BigInt exposing (main)
+
+import Host
+import Platform
 to_string : Int -> BigInt
 foreign pure to_string from global "BigInt"
 main : Unit ->{Host.Console} Unit

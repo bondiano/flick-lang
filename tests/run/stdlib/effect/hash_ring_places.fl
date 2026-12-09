@@ -2,6 +2,10 @@
 // after a node leaves or changes its weight, and at the least weights.
 module App.Main exposing (main)
 
+import Host
+import Platform
+import HashRing
+
 line : String -> String ->{Host.Console} Unit
 let line label text = Platform.stdout_line (label ++ ": " ++ text)
 

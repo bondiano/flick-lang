@@ -189,6 +189,12 @@ reproducible with `git grep "Lang::<Role>\b"` per area; this table groups it.
   `exposing` is an additive syntax form (`exposing (module List)` is a parse
   error today), so it is allowed after the freeze of #944. It still needs the
   parser, formatter, editor grammars and English/Russian documentation (#1753).
+- Any other module of an official package is reached by qualifier only
+  through an `import` of it or a module an import exposes as `module M`;
+  otherwise `FLICK-R022` with the fix that adds the import. Code that a
+  `deriving` or a block plugin generates names the modules of its package by
+  path without an import, as a macro's absolute paths do, and a signature a
+  fix writes imports the modules it names.
 - Instances travel through imports as for ordinary packages today. Language
   instances are global. A `Std.Prelude` import makes std's instances for its
   prelude modules visible.
@@ -247,9 +253,12 @@ parallel work takes the same next code.
 - `std-explicit`: declares `std` by path. `List.map`, `String.to_upper` and
   `identity` without import, `HashMap`, `Host` and `Platform` with one;
   `expected.stdout`.
-- `prelude-only-library-name` (`List.length` without `std`) and
-  `std-explicit-missing-import` (`Duration` without `import`) check today.
-  The cutover turns both into the errors above, and the test changes with it.
+- `prelude-only-library-name` (`List.length` without `std`) checks today.
+  The cutover turns it into the error above, and the test changes with it.
+- `std-explicit-missing-import` (`Duration` without `import`) is
+  `FLICK-R022` with the fix that adds `import Duration`: a qualifier reaches
+  a module of an official package only through an `import` of it, or a
+  module an imported one exposes as `module M`, `Std.Prelude` among them.
 - `prelude-only-std-module` (`Duration` without `std`) is `FLICK-R021`: a
   project sees the modules of an official package only when it declares it.
 

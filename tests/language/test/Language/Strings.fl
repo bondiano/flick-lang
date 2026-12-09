@@ -3,6 +3,8 @@
 // units, slicing may split it, and the halves join back into it.
 module Language.Strings exposing (tests)
 
+import Test
+
 concat : String -> String -> String
 let concat = (++)
 

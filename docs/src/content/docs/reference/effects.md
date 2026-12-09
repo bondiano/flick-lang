@@ -216,6 +216,8 @@ It also drops a trailing `;` before omitted errors. Generated signatures use
 the same short forms. Elsewhere `none` stays, as in `Eff none none a`.
 
 ```flick
+# import App
+#
 # service Log =
 #   info : String ->{} Unit
 #

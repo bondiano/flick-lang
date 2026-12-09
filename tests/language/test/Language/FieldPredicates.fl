@@ -1,5 +1,7 @@
 module Language.FieldPredicates exposing (tests)
 
+import Test
+
 overlay_witness : Record.ForFields (Record.Overlay {} { flag : Bool })
 let overlay_witness = Record.ForFields
 

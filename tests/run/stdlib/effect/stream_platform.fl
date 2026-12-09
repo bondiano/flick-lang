@@ -2,6 +2,17 @@
 // `Stdio`, and streams that hold a scoped handle, used inside its scope.
 module App.Main exposing (main)
 
+import Duration
+import FileSystem
+import Host
+import Platform
+import Stream
+import PlatformError
+import ByteSize
+import Effect
+import PubSub
+import Stdio
+
 ms50 : Duration.Duration
 let ms50 = Result.with_default Duration.zero (Duration.millis 50)
 

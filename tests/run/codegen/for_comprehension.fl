@@ -2,6 +2,9 @@
 // strict loop; a pattern that does not match skips the element.
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 line : Show a => Seq a -> String
 let line xs = show (Seq.to_list xs)
 

@@ -120,6 +120,11 @@ fn schema_encode_decode_and_json_schema_fuel_prefix_zero_leaks() {
     let source = r#"
 module Main exposing (main)
 
+import Host
+import Codec
+import Json
+import Platform
+
 type Expr = Num Float | Neg Expr
   deriving Eq, Show, Schema
 
@@ -141,6 +146,13 @@ let main () =
 fn check_and_route_fuel_prefix_zero_leaks() {
     let source = r#"
 module Main exposing (main)
+
+import Host
+import Check
+import Json
+import Codec
+import Route
+import Platform
 
 type Page = Home | User Float
   deriving Eq, Show, Schema, Url

@@ -3,6 +3,14 @@
 // render again, and the scope's end unmounts the root.
 module App.Main exposing (main)
 
+import Atom
+import Action
+import Host
+import Platform
+import RawCause
+import Failure
+import Ui.Dom
+
 setup : Unit ->{} Unit
 foreign setup from "./dom.mjs" "setup"
   arity 0

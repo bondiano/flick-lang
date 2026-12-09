@@ -2,6 +2,7 @@ module Main exposing (main)
 
 import Platform
 import Row exposing (Some, None)
+import Host
 
 // one step apart and back together, so every symbol is its own rebuild
 type Rebuild : Symbol -> Symbol

@@ -5,6 +5,7 @@ module Conduit.Client.PagesTest
 import Conduit.Client.Route exposing (Page(..), Tab(..), home)
 import Conduit.Client.View as View
 import Test exposing (expect, to)
+import Route
 
 /// Each page and its URL in the RealWorld spec.
 pages : List (Page, String)

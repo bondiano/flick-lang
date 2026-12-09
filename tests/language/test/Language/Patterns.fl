@@ -3,6 +3,8 @@
 // kind.
 module Language.Patterns exposing (tests)
 
+import Test
+
 type Expr = Num Int | Add Expr Expr | Mul Expr Expr | Neg Expr
   deriving Eq, Show
 

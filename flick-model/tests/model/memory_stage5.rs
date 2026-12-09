@@ -89,6 +89,8 @@ fn stage5_sql_raw_query_and_identifier_edge_cases_zero_leaks() {
 module App.Main exposing (main)
 
 import Sql
+import Host
+import Platform
 
 main : Unit ->{Host.Console} Unit
 let main () =

@@ -3,6 +3,9 @@
 // limit of two, are what the check accepts.
 module App.Policies exposing (..)
 
+import Atom
+import Ui.Event
+
 count : Atom.Writable Int
 let count = Atom.make 0
 
@@ -14,7 +17,7 @@ component counter () = ui {
     }
     (text (show (Atom.value count)))
 }
-//~ FLICK-U001 @13:33-13:34 the capacity of `Ui.Event.queue` must be a positive integer
+//~ FLICK-U001 @16:33-16:34 the capacity of `Ui.Event.queue` must be a positive integer
 
 ok : Ui.Handler Ui.ClickSnapshot
 let ok = Ui.Event.queue 1 (fun _ -> task { Atom.update count (+ 1) })

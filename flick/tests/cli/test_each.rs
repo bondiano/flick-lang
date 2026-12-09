@@ -10,6 +10,8 @@ use common::flick_in;
 
 const EACH: &str = r#"module App.Test
 
+import Test
+
 suite "math" {
   fixture base = 10
 

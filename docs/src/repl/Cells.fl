@@ -26,6 +26,8 @@ import Icons
 import PeerPanel exposing (peer_panel, peer_toggle)
 import Render exposing (render_cell_output, syntax_nodes)
 import State exposing (Backend(..), Cell, Model, running_text, status_text, submission_disabled, tr)
+import Atom
+import Ui.Event
 
 highlighted_phrase : Model -> String -> List Ui
 let highlighted_phrase m source =

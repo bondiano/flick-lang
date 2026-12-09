@@ -5,7 +5,7 @@ use serde_json::Value;
 
 use crate::Session;
 
-const SOURCE: &str = "module Main exposing (answer, main)\n// привет 😀\nanswer : String\nlet answer = \"first\"\nmain : Unit ->{Host.Console} Unit\nlet main () = Platform.stdout_line answer\n";
+const SOURCE: &str = "module Main exposing (answer, main)\n\nimport Host\nimport Platform\n// привет 😀\nanswer : String\nlet answer = \"first\"\nmain : Unit ->{Host.Console} Unit\nlet main () = Platform.stdout_line answer\n";
 
 fn json(text: &str) -> Value {
     serde_json::from_str(text).expect("JSON")

@@ -150,6 +150,8 @@ fn a_kernel_only_backend_passes_the_kernel_suite() {
 fn a_kernel_test_reaching_beyond_the_kernel_fails_the_build() {
     let suite = "\
 module Kernel.Beyond exposing (tests)
+
+import Test
 // π keeps UTF-8 offsets honest
 
 tests : List Test.Test

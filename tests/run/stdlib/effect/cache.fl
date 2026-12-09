@@ -3,6 +3,16 @@
 // Each resource logs when it is acquired and released.
 module App.Main exposing (main)
 
+import Duration
+import Host
+import Resource
+import Cache
+import ScopedCache
+import ScopedRef
+import RcMap
+import RcRef
+import Pool
+
 type error Missing = Missing String
   deriving Show
 

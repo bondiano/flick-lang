@@ -3,6 +3,9 @@
 // integer literal is an `Int` unless its use makes it a `Float` or `BigInt`.
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 big : Int
 let big = 2147483647
 

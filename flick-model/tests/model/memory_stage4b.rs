@@ -77,6 +77,10 @@ fn stage4b_sync_queue_pubsub_cache_pool_corpus_match_stdout_with_zero_leaks() {
 fn stage4b_fuel_prefix_sweeps_release_manual_scope_and_env_roots() {
     let src = r#"module App.Stage4bSweep exposing (main)
 
+import Queue
+import Resource
+import Pool
+
 main : Unit ->{Async} Unit
 let main () =
   scope s {

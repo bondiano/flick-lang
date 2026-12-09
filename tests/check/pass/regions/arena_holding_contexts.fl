@@ -3,6 +3,7 @@
 module App.ArenaHoldingContexts exposing (..)
 
 import Arena
+import Context
 
 service Holder =
   touch : Unit ->{} Unit

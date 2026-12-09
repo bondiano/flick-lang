@@ -3,6 +3,9 @@
 // that promise a defect through it.
 module Language.Defects exposing (tests)
 
+import Effect
+import Test
+
 same : a -> a
 let same = identity
 

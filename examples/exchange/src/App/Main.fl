@@ -6,6 +6,11 @@ import App.Exchange exposing (Exchange)
 import App.Session as Session exposing (Settings)
 import App.View as View
 import Cli
+import App
+import Host
+import Platform
+import Duration
+import Effect
 
 /// The settings, checked: a session needs a trader, and a number of
 /// commands that is not negative.

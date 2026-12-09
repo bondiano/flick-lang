@@ -3,6 +3,16 @@
 // or refuses what decoding decides beyond the wire type.
 module App.Main exposing (main)
 
+import Json
+import Codec
+import Host
+import Platform
+import Duration
+import BigDecimal
+import Chunk
+import HashSet
+import HashMap
+
 type alias Tagged = { label : String; size : Float }
   deriving Schema
 

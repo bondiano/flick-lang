@@ -42,6 +42,7 @@ default `close_exit`, which ignores the outcome.
 
 ```flick
 import Resource exposing (Close(..), own)
+import Host
 
 say : String ->{} Unit
 let say = Host.raw_stdout_line
@@ -95,6 +96,8 @@ The same holds on the Effect adapter, on Flick's own runtime and in Go
 ## Acquiring and deferring
 
 ```flick
+import Resource
+
 make :
   forall r s e a c.
   (Detached r, Fiber.Outlives c s, Fiber.Provided r s) =>
@@ -126,6 +129,9 @@ and a `control` operation, which no handler would answer by then, is
 function generic in them states them, as `make` does.
 
 ```flick
+import Host
+import Resource
+
 type error Refused = Refused String
 
 say : String ->{} Unit
@@ -229,6 +235,8 @@ acquisition: if acquiring a resource and registering its release must be
 atomic against cancellation, use `Resource.make`.
 
 ```flick
+import Host
+
 type error Failed = Failed String
 
 say : String ->{} Unit
@@ -256,6 +264,8 @@ boom
 ```
 
 ```flick fail G004
+import Host
+
 say : String ->{} Unit
 let say = Host.raw_stdout_line
 
@@ -344,6 +354,9 @@ have let the body go, so they perform no `control` or `abort` operation
   cleanup installs itself still answers.
 
 ```flick
+import Host
+import Effect
+
 effect Emit =
   control emit : String ->{} Unit
 

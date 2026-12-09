@@ -6,6 +6,7 @@ module Language.Seqs exposing (tests)
 import EqHash
 import HashMap
 import HashSet
+import Test
 
 same : a -> a
 let same = identity

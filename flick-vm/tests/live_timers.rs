@@ -138,6 +138,12 @@ fn live_idle_sleep_waits_for_real_monotonic_time_on_both_tiers() {
     let source = r"
 module Timer exposing (main)
 
+import Host
+import Clock
+import Effect
+import Duration
+import Platform
+
 main : Unit ->{Async, Host.Console, Host.Clock} Unit
 let main () =
   let before = Clock.monotonic_time_nanos ()
@@ -171,6 +177,13 @@ fn live_concurrent_work_runs_while_sleeper_waits_without_quantum_fast_forward() 
     // monotonic time (not fast-forwarded by QUANTUM_VIRTUAL_NS).
     let source = r#"
 module ConcurrentSleep exposing (main)
+
+import Host
+import Clock
+import Deferred
+import Effect
+import Duration
+import Platform
 
 spin : Int -> Int -> Int
 let rec spin n acc =
@@ -240,6 +253,13 @@ fn live_interrupted_sleeper_wakes_promptly_on_both_tiers() {
     let source = r#"
 module InterruptSleep exposing (main)
 
+import Host
+import Clock
+import Deferred
+import Effect
+import Platform
+import Duration
+
 main : Unit ->{Async, Host.Console, Host.Clock} Unit
 let main () =
   let t0 = Clock.monotonic_time_nanos ()
@@ -301,6 +321,11 @@ fn tier0_live_session_external_interrupt_wakes_long_sleep_promptly() {
     let source = r#"
 module SessionSleep exposing (it)
 
+import Host
+import Effect
+import Platform
+import Duration
+
 it : Eff {Async, Host.Console} none Unit
 let it = task {
   Effect.ensuring
@@ -345,6 +370,12 @@ fn deterministic_host_mode_still_fast_forwards_without_real_sleeping() {
     let source = r"
 module DetTimer exposing (main)
 
+import Host
+import Clock
+import Effect
+import Duration
+import Platform
+
 main : Unit ->{Async, Host.Console, Host.Clock} Unit
 let main () =
   let before = Clock.monotonic_time_nanos ()
@@ -377,6 +408,7 @@ module ClockSuite exposing (tests)
 import Clock
 import Duration
 import Test
+import Effect
 
 five_sec : Duration.Duration
 let five_sec = Result.with_default Duration.zero (Duration.seconds 5)

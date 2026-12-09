@@ -508,6 +508,8 @@ foreign hi from \"./greet.mjs\" \"hi\"
 const GREET_MAIN: &str = "module App.Main exposing (main)
 
 import Lib.Greet
+import Host
+import Platform
 
 main : Unit ->{Host.Console} Unit
 let main () = Platform.stdout_line (Lib.Greet.hi \"there\")

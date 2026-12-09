@@ -2,6 +2,10 @@
 // provided, and nothing renders with it once its `provide` ends.
 module App.Main exposing (outside, after)
 
+import Atom
+import Ui
+import Ui.Server
+
 count : Atom.Writable Float
 let count = Atom.make 0
 

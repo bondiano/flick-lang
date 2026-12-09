@@ -60,6 +60,9 @@ retry : Float -> Eff r e a ->{r; RetryExhausted (Errors e)} a
 Идентичность сервисов и ошибок включает пакет и модуль; сервис — ключ времени выполнения `M.S`. Объявление сервиса перечисляет полные сигнатуры методов; компилятор генерирует операции и тип записи с реализацией:
 
 ```flick
+import Host
+import Clock
+
 service Time =
   now : Unit ->{Host.Clock} Float
 

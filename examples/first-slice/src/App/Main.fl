@@ -4,6 +4,8 @@ module App.Main exposing (main)
 
 import App.Live exposing (users_live, log_live)
 import App.Users exposing (Users, Log, NotFound(..), user_id, load_view, load_two)
+import Host
+import Platform
 
 describe : String ->{Async, Users, Log} String
 let describe raw =

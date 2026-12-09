@@ -1,5 +1,8 @@
 module App.Channels exposing (..)
 
+import PubSub
+import Channel
+
 type alias Path = String
 
 type File (s : Region)
@@ -12,7 +15,7 @@ service Files =
 escaped : PubSub.PubSub Float ->{} Unit
 let escaped hub =
   let channel = scope { Channel.from_subscription (PubSub.subscribe hub) }
-  //~ FLICK-G002 @14:25-14:73 region `s` ends with its `scope`
+  //~ FLICK-G002 @17:25-17:73 region `s` ends with its `scope`
   ()
 
 /// A callback kept in a channel may hold a scoped resource it uses there.

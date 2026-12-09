@@ -1,6 +1,8 @@
 module Main exposing (main, count_words)
 
 import Test exposing (expect, to)
+import Host
+import Platform
 
 count_words : String -> Int
 let count_words text = List.length (String.split " " text)

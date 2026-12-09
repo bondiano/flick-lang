@@ -4,7 +4,7 @@ use super::tests::fixture_of;
 
 #[test]
 fn hover_on_component_shows_its_instance() {
-    let source = "module App.Main exposing (counter)\n\n\
+    let source = "module App.Main exposing (counter)\n\nimport Atom\n\n\
                   component counter (start : Float) =\n  let count = Atom.local start\n  \
                   ui { text (show (Atom.value count)) }\n";
     let f = fixture_of(&[("src/App/Main.fl", source)]);

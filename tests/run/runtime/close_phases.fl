@@ -5,6 +5,14 @@
 // in while masked interrupts as the mask ends.
 module App.Main exposing (main)
 
+import Host
+import Platform
+import Duration
+import Effect
+import Cause
+import Deferred
+import FiberSet
+
 type Res (s : Region)
 
 open_res : String ->{Scope s} Res s

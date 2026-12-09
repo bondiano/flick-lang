@@ -292,7 +292,10 @@ fn compare_pure_refuses_effectful_expression_before_running_backends() {
     let mut err = Vec::new();
     let summary = run_eval_phrases(
         &mut engine,
-        &[":compare --pure --backends vm Platform.stdout_line \"x\"".to_owned()],
+        &[
+            "import Platform".to_owned(),
+            ":compare --pure --backends vm Platform.stdout_line \"x\"".to_owned(),
+        ],
         &mut out,
         &mut err,
         &LoopOptions::default(),

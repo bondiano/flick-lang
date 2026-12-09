@@ -1,6 +1,9 @@
 // A list of text where numbers are expected: the compiler stops it before it runs.
 module Main exposing (main)
 
+import Host
+import Platform
+
 total : List Float -> Float
 let total = List.fold_left (+) 0 _
 

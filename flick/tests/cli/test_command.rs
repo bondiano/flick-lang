@@ -23,6 +23,12 @@ use serde_json::Value;
 
 const SUITE: &str = r#"module Test.Sample exposing (tests)
 
+import Host
+import Platform
+import Resource
+import Gen
+import Test
+
 type error Boom = Boom String
 
 crash : String ->{} Unit
@@ -227,7 +233,7 @@ fn test_preparation_reports_phases_without_changing_json() {
     let dir = project("progress");
     fs::write(
         dir.join("test/Test/Sample.fl"),
-        "module Test.Sample exposing (tests)\n\ntests : List Test.Test\nlet tests = [Test.test \"adds\" (fun () -> Test.equal 2 (1 + 1))]\n",
+        "module Test.Sample exposing (tests)\n\nimport Test\n\ntests : List Test.Test\nlet tests = [Test.test \"adds\" (fun () -> Test.equal 2 (1 + 1))]\n",
     )
     .expect("write suite");
     for emit in ["js", "go"] {
@@ -296,6 +302,12 @@ fn test_preparation_reports_phases_without_changing_json() {
 }
 
 const CLOCKS: &str = r#"module Test.Clocks exposing (tests)
+
+import Duration
+import Effect
+import Clock
+import Schedule
+import Test
 
 type error Again = Again
 
@@ -424,6 +436,10 @@ fn clock_tests_run_on_virtual_time_on_go() {
 /// Properties over `Schema.arbitrary`, each failing at once so its report
 /// shows what was drawn.
 const DRAWS: &str = r#"module Test.Sample exposing (tests)
+
+import Schema
+import Gen
+import Test
 
 type Tree = Leaf | Node Float (List Tree)
   deriving Show, Schema

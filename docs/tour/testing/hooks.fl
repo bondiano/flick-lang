@@ -1,5 +1,8 @@
 module Main
 
+import Platform
+import Effect
+
 suite "lifecycle" timeout 1000 {
   before_all { Platform.stdout_line "hook: before_all" }
   before_each { Platform.stdout_line "hook: before_each" }

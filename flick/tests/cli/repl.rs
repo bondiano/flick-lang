@@ -52,6 +52,7 @@ pub(super) fn run_repl_piped_args(args: &[&str], input: &str) -> Output {
 #[test]
 fn repl_persistent_bindings_and_host_effects() {
     let script = "\
+import Platform
 let n = 41
 n + 1
 Platform.stdout_line \"hi\"
@@ -164,7 +165,9 @@ fn repl_sigint_interrupts_infinite_loop_runs_finalizer_once_and_keeps_bindings()
     let mut reader = BufReader::new(child_stdout);
 
     // 1. Bind `n = 41` and warm up `Scope` + `Platform` in the VM cache.
+    writeln!(stdin, "import Platform").expect("write import");
     writeln!(stdin, "let n = 41").expect("write binding");
+    writeln!(stdin, "let say = Platform.stdout_line").expect("write Platform warmup");
     writeln!(stdin, "scope {{ Scope.add_finalizer (task {{ () }}); 1 }}").expect("write warmup");
     stdin.flush().expect("flush warmup");
 
@@ -242,6 +245,7 @@ fn repl_bg_jobs_and_kill_finalize_cleanly() {
     let child_stdout = child.stdout.take().expect("piped stdout");
     let mut reader = BufReader::new(child_stdout);
 
+    writeln!(stdin, "import Platform").expect("write import");
     // Start a looping background task with a scope finalizer; returns immediately.
     writeln!(
         stdin,
@@ -293,6 +297,7 @@ fn repl_bg_jobs_and_kill_finalize_cleanly() {
 #[test]
 fn repl_let_bang_evaluates_once_awaits_tasks_binds_patterns_rolls_back_and_shadows() {
     let script = "\
+import Platform
 effect Tick =
   next : Unit ->{} Int
 

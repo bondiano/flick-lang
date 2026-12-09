@@ -4,6 +4,15 @@
 // renderer scopes unmount their roots.
 module App.Main exposing (main)
 
+import Atom
+import Action
+import Failure
+import Cause
+import Host
+import Platform
+import RawCause
+import Ui.Dom
+
 setup : Unit ->{} Unit
 foreign setup from "./dom.mjs" "setup"
   arity 0

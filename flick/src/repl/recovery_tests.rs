@@ -197,6 +197,13 @@ fn restart_on_vm_restores_decls_and_plain_data_without_rerunning_effects_and_mar
         }
     );
     assert_eq!(
+        eval_plain(&mut host, "import Platform"),
+        EngineResponse::Output {
+            stdout: String::new(),
+            result: None,
+        }
+    );
+    assert_eq!(
         eval_plain(&mut host, "let double = (* 2)"),
         EngineResponse::Output {
             stdout: String::new(),
@@ -265,7 +272,7 @@ fn restart_on_vm_restores_decls_and_plain_data_without_rerunning_effects_and_mar
             );
             assert!(
                 summary.contains("restarted vm")
-                    && summary.contains("restored 2 declarations, 1 value")
+                    && summary.contains("restored 3 declarations, 1 value")
                     && summary.contains("lost: f, r"),
                 "unexpected :restart summary: {summary}"
             );
@@ -291,12 +298,12 @@ fn restart_on_vm_restores_decls_and_plain_data_without_rerunning_effects_and_mar
         }
     );
 
-    // Using lost binding `r` fails with `:rerun 4` hint; `f` fails with `:rerun 5`.
+    // Using lost binding `r` fails with `:rerun 5` hint; `f` fails with `:rerun 6`.
     match eval_plain(&mut host, "Ref.get r") {
         EngineResponse::Error { message, .. } => {
             assert!(
-                message.contains("`r`") && message.contains(":rerun 4"),
-                "expected :rerun 4 hint for lost `r`, got: {message}"
+                message.contains("`r`") && message.contains(":rerun 5"),
+                "expected :rerun 5 hint for lost `r`, got: {message}"
             );
         }
         other => panic!("expected error using lost `r`, got {other:?}"),
@@ -304,27 +311,27 @@ fn restart_on_vm_restores_decls_and_plain_data_without_rerunning_effects_and_mar
     match eval_plain(&mut host, "f 1") {
         EngineResponse::Error { message, .. } => {
             assert!(
-                message.contains("`f`") && message.contains(":rerun 5"),
-                "expected :rerun 5 hint for lost `f`, got: {message}"
+                message.contains("`f`") && message.contains(":rerun 6"),
+                "expected :rerun 6 hint for lost `f`, got: {message}"
             );
         }
         other => panic!("expected error using lost `f`, got {other:?}"),
     }
 
-    // Using tainted declaration `read_r` also reports `:rerun 4`.
+    // Using tainted declaration `read_r` also reports `:rerun 5`.
     match eval_plain(&mut host, "read_r ()") {
         EngineResponse::Error { message, .. } => {
             assert!(
-                message.contains("read_r") && message.contains(":rerun 4"),
-                "expected :rerun 4 hint for tainted `read_r`, got: {message}"
+                message.contains("read_r") && message.contains(":rerun 5"),
+                "expected :rerun 5 hint for tainted `read_r`, got: {message}"
             );
         }
         other => panic!("expected error using tainted `read_r`, got {other:?}"),
     }
 
-    // Running `:rerun 4` recreates `r` and makes `Ref.get r` succeed again!
+    // Running `:rerun 5` recreates `r` and makes `Ref.get r` succeed again!
     assert_eq!(
-        host.rerun(4, Arc::new(AtomicBool::new(false))),
+        host.rerun(5, Arc::new(AtomicBool::new(false))),
         EngineResponse::Output {
             stdout: String::new(),
             result: None,
@@ -358,7 +365,7 @@ fn switch_vm_to_literal_live_and_back_preserves_decls_plain_data_and_types_with_
     let mut host = SwitchingReplEngine::new_vm(PrintOptions::plain(), resolver);
 
     assert!(matches!(
-        eval_plain(&mut host, "let inc = (+ 1)"),
+        eval_plain(&mut host, "import Platform\nlet inc = (+ 1)"),
         EngineResponse::Output { .. }
     ));
     assert_eq!(

@@ -1,5 +1,8 @@
 module Main exposing (main, size_of)
 
+import Host
+import Platform
+
 size_of : Int -> Int
 let size_of text = String.length text
 

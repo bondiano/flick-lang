@@ -5,6 +5,12 @@
 // first.
 module Language.Effects exposing (tests)
 
+import Duration
+import Effect
+import Test
+import Cause
+import Resource
+
 type error NotFound = NotFound String
   deriving Show
 
@@ -136,7 +142,7 @@ let tests = [
               let assert [x] = List.range 0 2 as "one item"
               show x
             })
-        Test.check (Test.equal "defect: Language.Effects:136: one item: [0,1]" outcome)
+        Test.check (Test.equal "defect: Language.Effects:142: one item: [0,1]" outcome)
       }),
     Test.effect_test
       "exits"

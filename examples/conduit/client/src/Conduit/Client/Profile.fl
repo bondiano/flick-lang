@@ -10,6 +10,8 @@ import Conduit.Client.Article as Article
 import Conduit.Client.Route as Route exposing (Page(..), Tab(..))
 import Conduit.Client.Session as Session
 import Conduit.Client.View as View
+import Atom
+import HttpApi
 
 /// A profile as a reader sees it: their token, and the name.
 type Key = Key (Option String) String

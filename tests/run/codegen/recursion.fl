@@ -4,6 +4,9 @@
 // recursion runs through the runtime without growing the JS stack.
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 sum_to : Float -> Float -> Float
 let rec sum_to acc n = if n == 0 then acc else sum_to (acc + n) (n - 1)
 

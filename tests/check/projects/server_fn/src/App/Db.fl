@@ -1,5 +1,7 @@
 // What only the server can do.
 module App.Db exposing (save)
 
+import Server
+
 save : String ->{Server.Server} String
 let save item = item

@@ -8,6 +8,9 @@
 // one.
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 class Area a =
   area : a -> Int
   label : a -> String

@@ -4,6 +4,10 @@ module App.CollectionsPass exposing (..)
 
 import Arena
 import Collections exposing (Indexed(..), Keyed(..), Member(..), Sized(..), ToSeq(..))
+import Chunk
+import EqHash
+import HashMap
+import HashSet
 
 // A custom finite collection taking default `first`, `is_empty`, `last`, and
 // default-signature `Member`.

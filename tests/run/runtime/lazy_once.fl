@@ -3,6 +3,9 @@
 // runs its task.
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 type error Boom = Boom String
 
 type Ready = Ready Int

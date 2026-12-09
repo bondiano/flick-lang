@@ -1,6 +1,12 @@
 // Headers, methods and status codes; secret headers are masked by `show`.
 module App.Main exposing (main)
 
+import Host
+import Platform
+import Http.Headers
+import Http.Method
+import Http.Status
+
 line : String -> String ->{Host.Console} Unit
 let line label value = Platform.stdout_line (label ++ ": " ++ value)
 

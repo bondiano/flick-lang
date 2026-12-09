@@ -9,6 +9,8 @@ module App.Main exposing (main)
 
 import HttpApi.Derive exposing (..)
 import Codec
+import Host
+import Platform
 
 type error Unauthorized = Unauthorized String
   deriving Schema

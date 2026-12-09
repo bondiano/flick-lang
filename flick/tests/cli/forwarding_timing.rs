@@ -29,6 +29,9 @@ short-functions = \"warn\"
 const MAIN: &str = "\
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 type alias Item = { price : Float }
 
 traced : String -> Int ->{Host.Console} Int

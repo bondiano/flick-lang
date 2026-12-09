@@ -3,6 +3,8 @@ module App.RpcRouter exposing (..)
 import Http.Router exposing (Route)
 import Http.ServerRequest exposing (ServerRequest)
 import Http.ServerResponse exposing (ServerResponse)
+import Rpc
+import Http.Method
 
 // A route over the handler of `Rpc.handler` holds the region of its scope,
 // so it cannot outlive it.
@@ -13,5 +15,5 @@ let escaped group = scope s {
   Http.Router.route (Some Http.Method.POST) "/rpc" (fun request -> rpc request)
 }
 
-//~ FLICK-G001 @13:3-13:80 this value holds region `s`, but the expected type `Route {Async} none` holds no captures
-//~ FLICK-T097 @13:52-13:80 `(fun request -> rpc request)` is shorter with `rpc`
+//~ FLICK-G001 @15:3-15:80 this value holds region `s`, but the expected type `Route {Async} none` holds no captures
+//~ FLICK-T097 @15:52-15:80 `(fun request -> rpc request)` is shorter with `rpc`

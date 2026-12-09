@@ -2,6 +2,16 @@
 // and checked, and tasks run per element of a list.
 module App.Main exposing (main)
 
+import Duration
+import Effect
+import Cause
+import Host
+import Platform
+import Resource
+import Latch
+import Schedule
+import Tx
+
 type error Boom = Boom Float
   deriving Show
 

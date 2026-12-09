@@ -5,6 +5,11 @@
 // its acquisition, so a lease that gets a new number got a new item.
 module App.Main exposing (main)
 
+import Host
+import Duration
+import Effect
+import Pool
+
 type error Oops = Oops
 
 say : String ->{} Unit

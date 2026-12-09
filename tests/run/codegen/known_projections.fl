@@ -4,6 +4,9 @@
 // consumer of the whole record still gets every field.
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 type error Boom = Boom String
 
 type alias Info = { name : String }

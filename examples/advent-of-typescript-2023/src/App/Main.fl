@@ -28,6 +28,7 @@ import Advent.Day20
 import Advent.Day21
 import Advent.Day22
 import Advent.Day23
+import Host
 
 main : Unit ->{Host.Console} Unit
 let main () =

@@ -3,6 +3,10 @@
 // to the group's region, not to the innermost scope (`docs/formal/regions.md#scope-region-of-a-task-argument-is-resolved-after-the-call`).
 module App.SetAfterTask exposing (..)
 
+import FiberSet
+import FiberHandle
+import FiberMap
+
 type alias Path = String
 
 type File (s : Region)

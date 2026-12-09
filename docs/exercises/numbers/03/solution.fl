@@ -1,5 +1,8 @@
 module Main exposing (main, clamp)
 
+import Host
+import Platform
+
 clamp : Int -> Int -> Int -> Int
 let clamp low high x = if x < low then low else if x > high then high else x
 

@@ -169,6 +169,8 @@ fn tail_arm_failure_runs_inner_scope_finalizers_and_retires_arena() {
 module App.Main exposing (main)
 
 import Arena
+import Host
+import Platform
 
 type error Boom = Boom String
 
@@ -208,6 +210,9 @@ const SIGNALS_ABORT_CONTROL_SOURCE: &str = r#"
 module App.Main exposing (main)
 
 import Arena
+import Host
+import Platform
+import Effect
 
 type error ArmErr = ArmErr String
 
@@ -336,6 +341,9 @@ fn signal_abort_and_control_during_layer_build_close_partial_layer_finalizers_an
 module App.Main exposing (main)
 
 import Arena
+import Host
+import Context
+import Platform
 
 service Svc =
   name : Unit ->{} String
@@ -397,6 +405,11 @@ const RECOVERY_AND_CANCELLATION_SOURCE: &str = r#"
 module App.Main exposing (main)
 
 import Arena
+import Duration
+import Effect
+import Host
+import Deferred
+import Cause
 
 type error FailE = FailE String
 
@@ -544,6 +557,9 @@ fn persistent_contexts_and_dynamic_memo_layers_transport_owner_evidence_cleanly(
 module App.Main exposing (main)
 
 import Arena
+import Host
+import Context
+import Platform
 
 service TagA =
   tag_a : Unit ->{} String

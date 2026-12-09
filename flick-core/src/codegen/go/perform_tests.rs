@@ -4,7 +4,7 @@
 
 use super::tests::app;
 
-const GREETER: &str = "module App exposing (main)\n\n\
+const GREETER: &str = "module App exposing (main)\n\nimport Host\nimport Platform\n\n\
      service Greeter =\n  greet : String ->{} String\n  join : String -> String ->{} String\n\n\
      named : String -> Greeter.Impl\n\
      let named who = {\n  greet = fun n -> who ++ n\n  join = fun a b -> who ++ a ++ b\n}\n\n";

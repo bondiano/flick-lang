@@ -8,7 +8,7 @@ use std::{env, fs};
 
 use common::{APP, flick_in, project};
 
-const MAIN: &str = "module App.Main exposing (main)\n\nmain : Unit ->{Host.Console; AppError} Unit\nlet main () = Platform.stdout_line \"hi\"\n";
+const MAIN: &str = "module App.Main exposing (main)\n\nimport Host\nimport Platform\n\nmain : Unit ->{Host.Console; AppError} Unit\nlet main () = Platform.stdout_line \"hi\"\n";
 const EFFECT_APP: &str = concat!(
     "schema-version = 1\n[tools]\n\"flick/js\" = [\"pnpm\"]\n",
     crate::official_packages!(),

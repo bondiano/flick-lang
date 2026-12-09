@@ -2,6 +2,10 @@
 // of options and of records, 200 000 of each, and a HashMap keyed by pairs.
 module App.Main exposing (main)
 
+import Host
+import HashMap
+import Platform
+
 type alias Point = { x : Int; y : Int; label : String }
 
 size : Int

@@ -27,6 +27,8 @@ traceId; sampled }` brings in a span of another process to use as a
 parent or a link.
 
 ```flick
+import Tracer
+
 span_options : Tracer.SpanOptions
 let span_options =
   {
@@ -63,6 +65,8 @@ example, at the top level — then update it from runtime code.
 | `summary name options` | each quantile with its value, `maxAge` and `maxSize` bounding the inputs kept |
 
 ```flick
+import Metric
+
 checkouts : Metric.Counter
 let checkouts =
   Metric.counter "checkouts" { description = None; attributes = []; incremental = true }
@@ -103,6 +107,10 @@ exporting the counter as well requires `Otlp.layer` or a metrics layer.
 
 ```flick
 # import App.Telemetry exposing (span_options, checkouts)
+# import Host
+# import Otlp
+# import Tracer
+# import Metric
 #
 observe_checkout : Unit ->{Host.Environment} Unit
 let observe_checkout () =
@@ -132,6 +140,10 @@ collector.
 
 ```flick
 # import App.Telemetry exposing (span_options)
+# import Host
+# import Otlp
+# import Tracer
+# import Effect
 #
 audit : Unit ->{Host.Environment} Unit
 let audit () =
@@ -168,6 +180,12 @@ name or renames each. `Prometheus.route "/metrics"` is a route of
 a scraper:
 
 ```flick
+import Http.ServerRequest
+import Http.ServerError
+import Http.ServerResponse
+import Http.Router
+import Prometheus
+
 make_metrics_app :
   Unit ->{}
     (Http.ServerRequest.ServerRequest ->{; Http.ServerError.HttpServerError}
@@ -189,6 +207,8 @@ setting when mounted. `false` opts a root out inside an enabled parent.
 in a separate module, so an application that never enables it can drop that code.
 
 ```flick
+import Ui.Tracing
+
 observe_actions : (Eff r e a)^c ->{r; e} a
 let observe_actions = Ui.Tracing.with_action_spans true _
 ```

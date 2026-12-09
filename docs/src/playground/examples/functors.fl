@@ -3,6 +3,9 @@
 // checked signatures and zero runtime overhead.
 module Main exposing (main)
 
+import Host
+import Platform
+
 type module Identity =
   identity : forall a. a -> a
 

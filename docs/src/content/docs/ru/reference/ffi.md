@@ -1,6 +1,6 @@
 ---
 title: "Внешние функции"
-source_hash: dcfc46c250e25f1c
+source_hash: 3fab84354fa3150f
 ---
 
 Объявление `foreign` связывает функцию JS с сигнатурой Flick
@@ -12,6 +12,7 @@ source_hash: dcfc46c250e25f1c
 ```flick
 # import File exposing (Path)
 # import JsError as FsError
+# import JsError
 # type alias FsError = JsError.JsError
 #
 hypot : Float -> Float -> Float

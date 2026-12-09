@@ -76,6 +76,9 @@ The smallest program prints a line:
 ```flick
 module Main exposing (main)
 
+import Host
+import Platform
+
 main : Unit ->{Host.Console} Unit
 let main () =
   Platform.stdout_line "Hello from Flick"
@@ -107,6 +110,7 @@ flick run
 module App.Main exposing (main)
 
 import App.Greeting exposing (greet)
+import Host
 
 run : Unit ->{Host.Arguments, Host.Console} Unit
 let run () =

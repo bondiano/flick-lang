@@ -27,7 +27,7 @@ fn app(name: &str, runner: &str, main: &str) -> PathBuf {
     dir
 }
 
-const NODE_MAIN: &str = "module App.Main exposing (main)\n\nmain : Unit ->{Host.Console; AppError} Unit\nlet main () = Platform.stdout_line \"started by Runner.Node\"\n";
+const NODE_MAIN: &str = "module App.Main exposing (main)\n\nimport Host\nimport Platform\n\nmain : Unit ->{Host.Console; AppError} Unit\nlet main () = Platform.stdout_line \"started by Runner.Node\"\n";
 
 #[test]
 fn a_runner_module_starts_the_entry() {
@@ -95,6 +95,9 @@ const WORKER: &str = "module App.Worker exposing (main)
 import Host
 import Runner.Cloudflare exposing (Fetch, Env)
 import Http.ServerResponse exposing (ServerResponse)
+import Http.ServerRequest
+import Platform
+import App
 
 main : Fetch ->{Env, Host.Console; AppError} ServerResponse
 let main event =
@@ -120,7 +123,7 @@ fn workers_and_cli(name: &str) -> PathBuf {
     fs::write(dir.join("src/App/Worker.fl"), WORKER).expect("write");
     fs::write(
         dir.join("src/App/Cli.fl"),
-        "module App.Cli exposing (main)\n\nmain : Unit ->{Host.Console; AppError} Unit\nlet main () = Platform.stdout_line \"cli on node\"\n",
+        "module App.Cli exposing (main)\n\nimport Host\nimport Platform\n\nmain : Unit ->{Host.Console; AppError} Unit\nlet main () = Platform.stdout_line \"cli on node\"\n",
     )
     .expect("write");
     let out = flick_in(&dir, &["build"]);

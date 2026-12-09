@@ -1,6 +1,11 @@
 // Real FileSystem.node operations and an indirect call through a stored task.
 module App.Main exposing (main)
 
+import Host
+import Platform
+import FileSystem
+import PlatformError
+
 line : String -> String ->{Host.Console} Unit
 let line label text = Platform.stdout_line (label ++ ": " ++ text)
 

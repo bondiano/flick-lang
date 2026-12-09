@@ -2,6 +2,10 @@
 // combining, walking and rendering them; invalid input is a `GraphError`.
 module App.Main exposing (main)
 
+import Graph
+import Host
+import Platform
+
 type alias G = Graph.DirectedGraph String Float
 
 res : Show a => Result Graph.GraphError a -> String

@@ -1,6 +1,7 @@
 //! A module sees the built-in modules of an official package when the
 //! manifest of its package declares that package or one that uses it.
-//! Naming any other is `R021`.
+//! Naming any other is `R021`; naming a seen one without its `import` is
+//! `R022`.
 
 use std::collections::BTreeMap;
 use std::io::{self, ErrorKind};
@@ -28,11 +29,14 @@ impl Host for Files {
     }
 }
 
-/// A module of `std` by qualifier, one of `http` by import, one of `stream`
-/// that `http` uses, and one of `cli`, which nothing here uses.
+/// A module of `std`, one of `http`, one of `stream` that `http` uses, and
+/// one of `cli`, which nothing here uses.
 const USE: &str = "module A.Use exposing (d, m, s, c)
 
+import Cli
+import Duration
 import Http.Method
+import Stream.Core
 
 d : Result Duration.DurationError Duration.Duration
 let d = Duration.seconds 1.5
@@ -51,7 +55,12 @@ const PATH: &str = "/p/src/A/Use.fl";
 
 /// The analysis of [`USE`] in a project that declares `declared`.
 fn analysis(declared: &[&str]) -> Analysis {
-    let host = Files(BTreeMap::from([(PathBuf::from(PATH), USE.to_owned())]));
+    analysis_of(USE, declared)
+}
+
+/// The analysis of the module `text` in a project that declares `declared`.
+fn analysis_of(text: &str, declared: &[&str]) -> Analysis {
+    let host = Files(BTreeMap::from([(PathBuf::from(PATH), text.to_owned())]));
     let mut sources = SourceMap::default();
     let roots = [PathBuf::from(PATH)];
     let mut project = library(&mut sources);
@@ -109,6 +118,87 @@ fn a_declared_package_brings_the_official_packages_it_uses() {
     assert_eq!(undeclared(&found.diagnostics), Vec::<String>::new());
     assert!(
         (found.diagnostics.iter()).all(|d| d.code != codes::T001),
+        "{:?}",
+        found.diagnostics
+    );
+}
+
+#[test]
+fn a_seen_module_needs_its_import() {
+    let text = "module A.Use exposing (d)
+
+d : Result Duration.DurationError Duration.Duration
+let d = Duration.seconds 1.5
+";
+    let found = analysis_of(text, &["std"]);
+    let missing: Vec<&Diagnostic> = (found.diagnostics.iter())
+        .filter(|d| d.code == codes::R022)
+        .collect();
+    assert_eq!(missing.len(), 3, "{:?}", found.diagnostics);
+    for diagnostic in missing {
+        assert_eq!(
+            diagnostic.message,
+            "module `Duration` of the package `std` is not imported"
+        );
+        let fix = &diagnostic.fixes[0];
+        assert!(fix.safe, "{diagnostic:?}");
+        assert_eq!(fix.edits[0].replacement, "\n\nimport Duration");
+    }
+}
+
+#[test]
+fn the_code_a_derive_generates_reaches_the_modules_it_names() {
+    // the derived schema names `Schema` and `Codec.Derive`, which the module
+    // does not import
+    let text = "module A.Use exposing (Named)
+
+type alias Named = { name : String }
+  deriving Schema
+";
+    let found = analysis_of(text, &["std"]);
+    assert!(
+        (found.diagnostics.iter()).all(|d| d.code != codes::R022 && d.code != codes::T001),
+        "{:?}",
+        found.diagnostics
+    );
+}
+
+#[test]
+fn the_signature_a_fix_writes_imports_the_modules_it_names() {
+    let text = "module A.Use exposing (say)
+
+import Platform
+
+let say text = Platform.stdout_line text
+";
+    let found = analysis_of(text, &["std"]);
+    let unsigned = (found.diagnostics.iter())
+        .find(|d| d.code == codes::T004)
+        .unwrap_or_else(|| panic!("{:?}", found.diagnostics));
+    let written: Vec<&str> = (unsigned.fixes[0].edits.iter())
+        .map(|e| e.replacement.as_str())
+        .collect();
+    assert_eq!(
+        written,
+        ["say : String ->{Host.Console; a} Unit\n", "\nimport Host"],
+        "{unsigned:?}"
+    );
+}
+
+#[test]
+fn a_service_of_a_seen_module_needs_the_module_imported() {
+    let text = "module A.Use exposing (say)
+
+say : Unit ->{Host.Console} Unit
+let say () = Host.Console.stdout_line \"hi\"
+";
+    let found = analysis_of(text, &["std"]);
+    let missing: Vec<&str> = (found.diagnostics.iter())
+        .filter(|d| d.code == codes::R022)
+        .map(|d| d.message.as_str())
+        .collect();
+    assert_eq!(
+        missing, ["module `Host` of the package `std` is not imported"; 2],
         "{:?}",
         found.diagnostics
     );

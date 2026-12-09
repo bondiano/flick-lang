@@ -3,6 +3,8 @@
 module App.Main exposing (main)
 
 import Effect
+import Host
+import Platform
 
 bump : Ref Int ->{} Int
 let bump cell =

@@ -1,6 +1,6 @@
 ---
 title: "Регионы и захваты"
-source_hash: ec08a1f7924ae868
+source_hash: 908c6dbf2c61fc53
 ---
 
 `scope` освобождает полученные ресурсы, когда его тело завершается.
@@ -630,6 +630,8 @@ from_acquire :
 выпускают её значение наружу.
 
 ```flick
+# import ScopedRef
+#
 # type Conn
 #
 # ping : Conn^c ->{} String
@@ -670,6 +672,8 @@ let with_use r =
 квалификатор из того, что держит её значение.
 
 ```flick
+# import Resource
+#
 # type Conn
 # connect : String ->{} Conn
 # foreign effect connect from "./conn.js" "connect"

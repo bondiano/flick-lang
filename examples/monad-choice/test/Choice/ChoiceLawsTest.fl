@@ -6,6 +6,7 @@ import Choice.Class exposing (MonadChoice(..), MonadTrans(..))
 import Choice.Covariant as Covariant
 import Choice.Invariant as Invariant
 import Gen
+import Test
 
 small_ints : Gen.Gen Int
 let small_ints = Gen.int (0 - 25) 25

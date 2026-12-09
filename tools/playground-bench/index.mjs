@@ -207,7 +207,7 @@ try {
     // map, entry and diagnostics, for exact baseline/candidate comparison.
     const validation = [];
     const { worker, request } = await open();
-    const original = 'module Main exposing (answer, main)\n// привет 😀\nanswer : String\nlet answer = "first"\nmain : Unit ->{Host.Console} Unit\nlet main () = Platform.stdout_line answer\n';
+    const original = 'module Main exposing (answer, main)\n\nimport Host\nimport Platform\n// привет 😀\nanswer : String\nlet answer = "first"\nmain : Unit ->{Host.Console} Unit\nlet main () = Platform.stdout_line answer\n';
     const revisions = [original, original.replace('"first"', '"second 🎉"'), original.replace('"first"', '42'), original.replace('"first"', '"fixed"'), "", original];
     for (let revision = 0; revision < revisions.length; ++revision) {
       const source = revisions[revision];

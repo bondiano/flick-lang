@@ -17,6 +17,8 @@ import State exposing (
   is_expanded,
   tr,
 )
+import Atom
+import Ui.Event
 
 syntax_nodes : List SyntaxToken -> List Ui
 let syntax_nodes tokens =

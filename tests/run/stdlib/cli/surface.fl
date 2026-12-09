@@ -3,6 +3,16 @@
 // actions, settings and formatters, help documents and completions.
 module App.Main exposing (main)
 
+import DateTime
+import Host
+import Redacted
+import Platform
+import Cli
+import Config
+import Cli.Prompt
+import FileSystem
+import PlatformError
+
 type alias DeployOptions = {
   env : List (String, String)
   token : Option (Redacted String)

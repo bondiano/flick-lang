@@ -6,6 +6,9 @@
 // computes a method stay dictionaries.
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 type Color = Red | Green | Blue Int
   deriving Eq, Ord, Show
 

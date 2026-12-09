@@ -2,6 +2,9 @@
 // the module's interface, and the value is the base when the program runs.
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 module Ports exposing (Port, Positive) =
   refined type Port = Float where fun n -> n > 0 && n < 65536
     deriving Show

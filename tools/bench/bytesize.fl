@@ -2,6 +2,10 @@
 // the largest fitting one, read back from that text, compared and summed.
 module App.Main exposing (main)
 
+import ByteSize
+import Host
+import Platform
+
 size : Int
 let size = 100000
 

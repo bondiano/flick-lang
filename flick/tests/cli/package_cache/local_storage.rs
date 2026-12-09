@@ -30,6 +30,8 @@ let increment c =
 
 const CONSUMER: &str = "module App.Main exposing (main)
 import Geo exposing (counter, increment, keep)
+import Host
+import Platform
 answer : Int -> Int
 let answer seed = mut {
   let c = counter seed

@@ -24,6 +24,9 @@ const mainPath = "src/App/Main.fl";
 function main(imports, expression) {
   return `module App.Main exposing (main)
 
+import Host
+import Platform
+
 ${imports}
 
 main : Unit ->{Host.Console; AppError} Unit
@@ -140,6 +143,8 @@ let get = .name
   // keep the input dynamic. The first element gives an oracle with no arguments.
   const source = `module App.Main exposing (main)
 import App.Lib
+import Host
+import Platform
 
 user : String -> App.Lib.User
 let user name =
@@ -192,6 +197,8 @@ let choose first x y = if first then x else y
   const sum = Array.from({ length: instantiations }, (_, i) => `rec${i}.field${i}`).join(" + ");
   const source = `module App.Main exposing (main)
 import App.Lib
+import Host
+import Platform
 
 main : Unit ->{Host.Arguments, Host.Console; AppError} Unit
 let main () =

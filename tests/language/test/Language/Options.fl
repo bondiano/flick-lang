@@ -4,6 +4,11 @@
 module Language.Options exposing (tests)
 
 import Language.Shapes exposing (Shape(..))
+import Codec
+import Json
+import Test
+import HashMap
+import Schema
 
 type Boxed = Boxed Int
   deriving Eq, Ord, Hash, Show

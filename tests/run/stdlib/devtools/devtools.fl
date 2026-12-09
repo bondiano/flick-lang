@@ -2,6 +2,12 @@
 // DevTools server listening on a local port.
 module App.Main exposing (main)
 
+import Tracer
+import Host
+import DevTools
+import Effect
+import Platform
+
 start : Unit ->{Async} Float
 foreign start from "./server.mjs" "start"
   arity 0

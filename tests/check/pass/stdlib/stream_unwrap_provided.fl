@@ -2,6 +2,8 @@
 // stream both need the service the layer gives.
 module App.StreamUnwrapProvided exposing (..)
 
+import Stream
+
 service Greeter =
   greet : String ->{} String
 

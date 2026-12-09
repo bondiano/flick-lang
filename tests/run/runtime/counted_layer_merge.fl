@@ -1,6 +1,8 @@
 // Shared constant Layer graphs preserve right override and one run owner.
 module App.Main exposing (main)
 import Arena
+import Host
+import Platform
 service Read =
   read : Unit ->{} String
 service Other =

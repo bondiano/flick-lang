@@ -1,4 +1,8 @@
 module App.Main exposing (main)
+
+import Arena
+import Host
+import Platform
 service Read =
   read : Unit ->{} String
 layer : Layer none none {Read}

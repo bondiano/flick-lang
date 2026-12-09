@@ -10,6 +10,9 @@ problem lands under the input of the field its path names.
 ```flick
 module App.Signup exposing (..)
 # import App.Api
+# import Checks
+# import Action
+# import Ui.Event
 
 refined type Name = String where Checks.non_empty
   deriving Eq, Show, Schema

@@ -4,6 +4,15 @@
 // fiber ends with its interruption alone (docs/formal/runtime.md G7g, `docs/formal/runtime.md#an-interruption-that-skips-a-handler-erases-fail-effect`).
 module App.Main exposing (main)
 
+import Host
+import Platform
+import Duration
+import Effect
+import Deferred
+import Cause
+import Schedule
+import Stream
+
 type error A = A Float
   deriving Eq, Show
 

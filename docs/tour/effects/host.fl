@@ -1,5 +1,9 @@
 module Main exposing (main)
 
+import Host
+import Random
+import Platform
+
 flip : Unit ->{Host.Random} String
 let flip () = if Random.next_boolean () then "heads" else "tails"
 

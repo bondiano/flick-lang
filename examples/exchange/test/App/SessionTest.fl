@@ -8,6 +8,7 @@ import Book.Book as Book exposing (Book)
 import Book.Feed as Feed exposing (Malformed(..))
 import Book.Order exposing (Side(..), Price(..), Command(..))
 import Book.Tally as Tally exposing (Tally)
+import Host
 
 /// The first `n` commands of the feed applied one after another, with no
 /// traders and no queue.

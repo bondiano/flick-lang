@@ -2,6 +2,10 @@
 // then parsed and decoded directly via `Codec.fln`, five rounds.
 module App.Main exposing (main)
 
+import Fln.Codec
+import Host
+import Platform
+
 type alias Item = {
   id : Int
   name : String

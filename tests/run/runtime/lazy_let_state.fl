@@ -5,6 +5,9 @@
 // read replaces what the read kept.
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 type error Boom = Boom String
 
 step : Ref Int -> Int ->{; Boom} Int

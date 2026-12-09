@@ -2,6 +2,8 @@
 // it cannot leave the scope, directly or through generic code.
 module App.Acquired exposing (..)
 
+import Resource
+
 type Raw
 
 make_conn : String ->{} Raw
@@ -26,5 +28,5 @@ let generic () =
     pass c
   }
   ()
-//~ FLICK-G002 @19:24-19:85
-//~ FLICK-G002 @25:5-26:11
+//~ FLICK-G002 @21:24-21:85
+//~ FLICK-G002 @27:5-28:11

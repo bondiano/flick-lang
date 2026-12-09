@@ -1,5 +1,8 @@
 module Main exposing (main, total_age)
 
+import Host
+import Platform
+
 type error Invalid = Invalid String
 
 parse_age : String ->{} Int

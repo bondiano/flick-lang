@@ -139,7 +139,7 @@ fn hom_nominal_service_rows_follow_static_witness_substitution() {
             ),
             (
                 "Logged",
-                "module App.Logged(Base : App.Contracts.Repository) : Result\ntype module Result =\n  get : String ->{Base.Repo, Log.Log} String\n  layer : Layer none none {Base.Repo}\nget : String ->{Base.Repo, Log.Log} String\nlet get key =\n  Log.info key\n  Base.get key\nlayer : Layer none none {Base.Repo}\nlet layer = Base.layer\n",
+                "module App.Logged(Base : App.Contracts.Repository) : Result\nimport Log\ntype module Result =\n  get : String ->{Base.Repo, Log.Log} String\n  layer : Layer none none {Base.Repo}\nget : String ->{Base.Repo, Log.Log} String\nlet get key =\n  Log.info key\n  Base.get key\nlayer : Layer none none {Base.Repo}\nlet layer = Base.layer\n",
             ),
             (
                 "Root",

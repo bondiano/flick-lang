@@ -2,6 +2,9 @@
 // and independent expected outputs across JS (Effect + RT), Go, and λFlick.
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 type error Code = Code Int
 
 type error Tag = Tag String

@@ -2,6 +2,12 @@
 // or nothing, joined when nested, and run again after `Tx.retry`.
 module App.Main exposing (main)
 
+import TxRef
+import Tx
+import Deferred
+import Host
+import Platform
+
 type error Broke = Broke
 
 transfer : Float -> TxRef.TxRef Float -> TxRef.TxRef Float ->{Tx.Transaction; Broke} Unit

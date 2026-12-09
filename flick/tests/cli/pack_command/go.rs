@@ -89,7 +89,7 @@ fn go_projects_pack_without_node_or_pnpm_and_enforce_checks() {
             ),
             (
                 "src/App/Main.fl",
-                "module App.Main exposing (main)\n\nimport GoLib.Calc\n\nmain : Unit ->{Host.Console} Unit\nlet main () = Platform.stdout_line (show (GoLib.Calc.inc 41))\n",
+                "module App.Main exposing (main)\n\nimport GoLib.Calc\nimport Host\nimport Platform\n\nmain : Unit ->{Host.Console} Unit\nlet main () = Platform.stdout_line (show (GoLib.Calc.inc 41))\n",
             ),
         ],
     );
@@ -372,7 +372,7 @@ fn go_packed_tarball_installs_via_add_url_and_builds_native_go_without_node() {
             ),
             (
                 "src/App/Main.fl",
-                "module App.Main exposing (main)\n\nimport GoUtil\n\nmain : Unit ->{Host.Console} Unit\nlet main () = Platform.stdout_line (show GoUtil.answer)\n",
+                "module App.Main exposing (main)\n\nimport GoUtil\nimport Host\nimport Platform\n\nmain : Unit ->{Host.Console} Unit\nlet main () = Platform.stdout_line (show GoUtil.answer)\n",
             ),
         ],
     );

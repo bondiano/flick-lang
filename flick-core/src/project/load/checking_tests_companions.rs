@@ -14,11 +14,11 @@ fn companion_host(secret: &str) -> Memory {
         (PathBuf::from("/p/src/A/Base.fl"), base),
         (
             PathBuf::from("/p/src/A/Base.test.fl"),
-            "module A.Base\ntests : List Test.Test\nlet tests = [Test.test \"secret\" (fun () -> Test.equal 1 (secret (Hidden 1)))]\n".to_owned(),
+            "module A.Base\nimport Test\ntests : List Test.Test\nlet tests = [Test.test \"secret\" (fun () -> Test.equal 1 (secret (Hidden 1)))]\n".to_owned(),
         ),
         (
             PathBuf::from("/p/test/A/BaseTest.fl"),
-            "module A.BaseTest exposing (tests)\nimport A.Base exposing (x)\ntests : List Test.Test\nlet tests = [Test.test \"x\" (fun () -> Test.equal 1 x)]\n".to_owned(),
+            "module A.BaseTest exposing (tests)\nimport A.Base exposing (x)\nimport Test\ntests : List Test.Test\nlet tests = [Test.test \"x\" (fun () -> Test.equal 1 x)]\n".to_owned(),
         ),
     ]))
 }
@@ -72,7 +72,7 @@ fn a_module_of_the_test_root_sees_only_the_exports() {
     let mut host = companion_host(SECRET);
     host.0.insert(
         PathBuf::from("/p/test/A/BaseTest.fl"),
-        "module A.BaseTest exposing (tests)\nimport A.Base\ntests : List Test.Test\nlet tests = [Test.test \"secret\" (fun () -> Test.equal 1 (A.Base.secret (A.Base.Hidden 1)))]\n".to_owned(),
+        "module A.BaseTest exposing (tests)\nimport A.Base\nimport Test\ntests : List Test.Test\nlet tests = [Test.test \"secret\" (fun () -> Test.equal 1 (A.Base.secret (A.Base.Hidden 1)))]\n".to_owned(),
     );
     let mut sources = SourceMap::default();
     let project = library(&mut sources);

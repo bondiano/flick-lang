@@ -4,6 +4,15 @@
 // runs its handler on a submit and never reloads.
 module App.Main exposing (main)
 
+import Atom
+import Action
+import Host
+import Platform
+import RawCause
+import Failure
+import Ui.Server
+import Ui.Dom
+
 type Tab = Favorites
   deriving Eq, Show, Schema
 

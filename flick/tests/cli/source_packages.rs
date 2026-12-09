@@ -32,6 +32,8 @@ type alias Box = { label : String; shapes : List Shape }
 const API: &str = "module Shared.Api exposing (Handlers, api, get_box)
 
 import Shared.Types exposing (Box)
+import HttpApi
+import Codec
 
 get_box : HttpApi.Endpoint \"get_box\" (HttpApi.Request Unit Unit Unit Unit ->{r;} Box)
 let get_box =
@@ -50,6 +52,10 @@ const SERVER: &str = "module App.Main exposing (main)
 
 import Shared.Api exposing (Handlers, api)
 import Shared.Types exposing (Shape(..))
+import Host
+import HttpApi
+import Platform
+import Effect
 
 main : Unit ->{Host.Console, Async; AppError} Unit
 let main () =
@@ -79,6 +85,9 @@ const CLIENT: &str = "module App.Main exposing (main)
 
 import Shared.Api exposing (get_box)
 import Shared.Types exposing (Shape(..))
+import Host
+import Platform
+import HttpApi
 
 main : Unit ->{Host.Environment, Host.Console, Async; AppError} Unit
 let main () =

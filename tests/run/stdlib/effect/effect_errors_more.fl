@@ -2,6 +2,17 @@
 // logger gets, and `Effect`'s handlers and collections in their other forms.
 module App.Main exposing (main)
 
+import Effect
+import Tracer
+import Host
+import Platform
+import Cause
+import RawCause
+import Failure
+import Duration
+import Logger
+import LogLevel
+
 type error Boom = Boom Float
   deriving Show
 

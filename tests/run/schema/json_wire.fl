@@ -2,6 +2,11 @@
 // writes, what decoding accepts, and the issue a wrong input gives.
 module App.Main exposing (main)
 
+import Host
+import Platform
+import Codec
+import Json
+
 type Shape = Circle Float | Rect Float Float | Dot
   deriving Schema
 

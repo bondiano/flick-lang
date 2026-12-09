@@ -2,6 +2,9 @@
 // of a `try` catches it in either form.
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 type error Gone = Gone String
 
 type error Late = Late Float

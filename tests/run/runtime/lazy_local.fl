@@ -3,6 +3,9 @@
 // abort unwind, and matches debug output identically in release.
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 type error Boom = Boom String
 
 effect Stop =

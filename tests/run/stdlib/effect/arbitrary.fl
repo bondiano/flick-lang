@@ -3,6 +3,15 @@
 // typed error of the property, or run out of values.
 module App.Main exposing (main)
 
+import Arbitrary
+import Check
+import Codec
+import Host
+import Platform
+import Json
+import DateTime
+import App
+
 type error TooBig = TooBig Float
 
 type alias Point = { x : Float; tags : List String }

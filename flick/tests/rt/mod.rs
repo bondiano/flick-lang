@@ -237,6 +237,11 @@ const TARGETS: [(&str, &str); 2] = [("rt", "js"), ("Go", "go")];
 /// A program that prints a line and then sleeps for ten minutes.
 const SLEEPING: &str = "module App.Main exposing (main)
 
+import Host
+import Platform
+import Duration
+import Effect
+
 main : Unit ->{Host.Console, Async; AppError} Unit
 let main () =
   Platform.stdout_line \"before the sleep\"
@@ -250,6 +255,11 @@ let main () =
 /// `cleanup` as it closes.
 #[cfg(unix)]
 const WAITING: &str = "module App.Main exposing (main)
+
+import Host
+import Platform
+import Resource
+import Effect
 
 main : Unit ->{Host.Console, Async; AppError} Unit
 let main () =

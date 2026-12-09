@@ -19,6 +19,11 @@ use flick_core::build::go::executable;
 /// when its scope closes.
 const WAITING: &str = "module App.Main exposing (main)
 
+import Host
+import Resource
+import Platform
+import Effect
+
 main : Unit ->{Host.Console, Async; AppError} Unit
 let main () =
   scope {
@@ -52,7 +57,7 @@ fn lines(child: &mut Child) -> mpsc::Receiver<String> {
 #[test]
 #[ignore = "needs Go"]
 fn unchanged_go_build_reuses_and_restores_its_executable() {
-    let main = "module App.Main exposing (main)\nmain : Unit ->{Host.Console; AppError} Unit\nlet main () = Platform.stdout_line \"hi\"\n";
+    let main = "module App.Main exposing (main)\n\nimport Host\nimport Platform\nmain : Unit ->{Host.Console; AppError} Unit\nlet main () = Platform.stdout_line \"hi\"\n";
     let dir = project(
         "go_build_noop",
         &[("flick.toml", APP), ("src/App/Main.fl", main)],
@@ -87,7 +92,7 @@ fn unchanged_go_build_reuses_and_restores_its_executable() {
 #[test]
 #[ignore = "needs Go"]
 fn exit_codes_follow_the_outcome_and_signals() {
-    let fail = "module App.Main exposing (main)\n\nmain : Unit ->{; AppError} Unit\nlet main () = App.fail \"nope\"\n";
+    let fail = "module App.Main exposing (main)\n\nimport App\n\nmain : Unit ->{; AppError} Unit\nlet main () = App.fail \"nope\"\n";
     let done = WAITING.replace("Effect.never ()", "()");
     let mut cases: Vec<(&str, &str, Option<&str>, i32)> = vec![
         ("go_exit_ok", &done, None, 0),
@@ -135,10 +140,11 @@ fn exit_codes_follow_the_outcome_and_signals() {
 #[ignore = "needs Go"]
 fn run_and_test_use_the_go_executable() {
     let config = format!("{APP}test-dir = \"test\"\n\n[build]\ntarget = \"go\"\n");
-    let main = "module App.Main exposing (main)\n\nmain : Unit ->{Host.Arguments, Host.Console; AppError} Unit\nlet main () = Platform.stdout_line (String.join \",\" (Platform.args ()))\n";
+    let main = "module App.Main exposing (main)\n\nimport Host\nimport Platform\n\nmain : Unit ->{Host.Arguments, Host.Console; AppError} Unit\nlet main () = Platform.stdout_line (String.join \",\" (Platform.args ()))\n";
     let tests = "module App.MainTest exposing (tests)
 
 import Test exposing (..)
+import Gen
 
 tests : List Test
 let tests = [
@@ -182,6 +188,8 @@ fn failures_report_alike_on_both_targets() {
     let tests = "module App.MainTest exposing (tests)
 
 import Test exposing (..)
+import Resource
+import Gen
 
 type error Boom = Boom String Int
 
@@ -245,6 +253,10 @@ let tests = [
 #[ignore = "needs Go and Node"]
 fn human_results_stream_after_cleanup() {
     let tests = r#"module App.TestOutput exposing (tests)
+
+import Test
+import Resource
+import Platform
 
 tests : List Test.Test
 let tests =
@@ -313,8 +325,8 @@ let tests =
 #[test]
 #[ignore = "needs Go"]
 fn a_module_that_drops_out_leaves_no_go_file_behind() {
-    let with = "module A exposing (main)\nimport B\nmain : Unit ->{Host.Console; AppError} Unit\nlet main () = Platform.stdout_line (Int.to_string (B.twice 21))\n";
-    let without = "module A exposing (main)\nmain : Unit ->{Host.Console; AppError} Unit\nlet main () = Platform.stdout_line (Int.to_string 42)\n";
+    let with = "module A exposing (main)\nimport B\nimport Host\nimport Platform\nmain : Unit ->{Host.Console; AppError} Unit\nlet main () = Platform.stdout_line (Int.to_string (B.twice 21))\n";
+    let without = "module A exposing (main)\n\nimport Host\nimport Platform\nmain : Unit ->{Host.Console; AppError} Unit\nlet main () = Platform.stdout_line (Int.to_string 42)\n";
     let b = "module B exposing (twice)\ntwice : Int -> Int\nlet twice x = Int.max (x * 2) 0\n";
     let mine = ["out/notes.txt", "out/go/main/notes.txt"];
     let dir = project(

@@ -2,6 +2,9 @@
 // tail-call loop, and the arithmetic and comparisons between them.
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 fib : Int -> Int
 let rec fib n = if n < 2 then n else fib (n - 1) + fib (n - 2)
 

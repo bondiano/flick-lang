@@ -2,6 +2,10 @@
 // Flick declares them over the runtime.
 module App.Main exposing (main)
 
+import Failure
+import Host
+import Platform
+
 sleep : Float ->{Async} Unit
 foreign sleep from "./timers.mjs" "sleep"
 

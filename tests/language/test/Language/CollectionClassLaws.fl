@@ -2,6 +2,16 @@
 module Language.CollectionClassLaws exposing (tests)
 
 import Collections exposing (Indexed(..), Keyed(..), Member(..), Sized(..), ToSeq(..))
+import Bytes
+import Test
+import HashMap
+import EqHash
+import HashSet
+import Trie
+import PriorityQueue
+import OrderedMap
+import OrderedSet
+import Chunk
 
 bytes_of : List Int -> Bytes.Bytes
 let bytes_of xs = Bytes.from_list xs |> Result.with_default Bytes.empty

@@ -4,6 +4,9 @@
 // cancelled, so only C4 orders the lines, not how long that takes.
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 settle_later : String ->{Async} Unit
 foreign settle_later from "./calls.mjs" "settleLater"
   cancel signal

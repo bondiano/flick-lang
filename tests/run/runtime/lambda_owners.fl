@@ -3,6 +3,9 @@
 // has grown to name the region, and still gets that owner.
 module App.Main exposing (main)
 
+import Host
+import Resource
+
 /// Prints through the trusted host adapter: a finalizer that prints may
 /// outlive the caller's provider of `Host.Console` (`FLICK-G003`).
 say : String ->{} Unit

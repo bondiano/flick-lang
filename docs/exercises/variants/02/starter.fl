@@ -1,5 +1,8 @@
 module Main exposing (main, square_area)
 
+import Host
+import Platform
+
 type Shape = Square Int | Rect Int Int
 
 area : Shape -> Int

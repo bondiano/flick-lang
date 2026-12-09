@@ -5,7 +5,7 @@
 
 use super::report;
 
-const HEAD: &str = "module App.Main exposing (..)\n\nimport Pairs exposing (plugin kept, plugin leaky, plugin claimed, plugin stray, plugin companion, plugin wrapped)\n\n";
+const HEAD: &str = "module App.Main exposing (..)\n\nimport Pairs exposing (plugin kept, plugin leaky, plugin claimed, plugin stray, plugin companion, plugin wrapped)\nimport Checks\n\n";
 
 #[test]
 fn a_type_with_an_invariant_is_made_where_its_check_is_proved() {

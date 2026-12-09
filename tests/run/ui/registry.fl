@@ -3,6 +3,10 @@
 // provides it.
 module App.Main exposing (main)
 
+import Atom
+import Host
+import Platform
+
 count : Atom.Writable Float
 let count = Atom.make 1
 

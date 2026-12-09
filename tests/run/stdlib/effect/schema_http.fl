@@ -2,6 +2,16 @@
 // value and encodes it back; the strict exporter refuses them.
 module App.Main exposing (main)
 
+import Json
+import Codec
+import Host
+import Platform
+import Http.Headers
+import Http.Codecs
+import Http.UrlParams
+import Http.Cookies
+import Http.Url
+
 type alias Query = { name : String; age : Float }
   deriving Schema
 

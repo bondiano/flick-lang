@@ -2,6 +2,12 @@
 // `BigDecimal`, and redacted values from `Redacted`.
 module App.Main exposing (main)
 
+import Host
+import Platform
+import BigDecimal
+import BigInt
+import Redacted
+
 line : String -> String -> Unit ->{Host.Console} Unit
 let line label value () = Platform.stdout_line (label ++ ": " ++ value)
 

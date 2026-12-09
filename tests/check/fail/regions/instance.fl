@@ -3,6 +3,9 @@
 // atom cannot keep a value that holds a scope's resource past the scope.
 module App.Instance exposing (..)
 
+import Atom
+import Ui.Event
+
 type File (s : Region)
 
 service Files =
@@ -40,6 +43,6 @@ let keep () = scope s {
   Atom.set reader (fun () -> Files.read file)
 }
 
-//~ FLICK-G001 @27:51-27:56 holds `s`
-//~ FLICK-G001 @28:53-28:58 holds `s`
-//~ FLICK-G002 @40:30-40:45 this uses region `s`
+//~ FLICK-G001 @30:51-30:56 holds `s`
+//~ FLICK-G001 @31:53-31:58 holds `s`
+//~ FLICK-G002 @43:30-43:45 this uses region `s`

@@ -7,6 +7,9 @@
 // reads a reference as it is then.
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 traced : String -> Int ->{Host.Console} Int
 let traced label n =
   Platform.stdout_line label

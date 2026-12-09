@@ -5,6 +5,9 @@
 // in those services states it with `Fiber.Provided`.
 module App.Made exposing (..)
 
+import Host
+import Resource
+
 type File (s : Region) = File String
 
 service Files =

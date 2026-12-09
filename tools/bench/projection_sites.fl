@@ -3,6 +3,9 @@
 // to one record, called 200 rounds.
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 type alias Address = { zip : Int; street : Int; city : Int; country : Int }
 
 type alias Place = { code : Int; floor : Int; door : Int; address : Address }

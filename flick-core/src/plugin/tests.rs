@@ -517,7 +517,7 @@ fn a_built_in_module_expands_a_head_of_std_without_an_import_and_says_what_it_ca
         let codes: Vec<String> = diagnostics.iter().map(|d| d.code.to_string()).collect();
         (expansion.is_some(), codes)
     };
-    let one = "module Tool exposing (tool)\n\ntool : Cli.Command {Host.Console} none\nlet tool = cli \"tool\" { handle fun {} -> Platform.stdout_line \"hi\" }\n";
+    let one = "module Tool exposing (tool)\n\nimport Cli\nimport Host\nimport Platform\n\ntool : Cli.Command {Host.Console} none\nlet tool = cli \"tool\" { handle fun {} -> Platform.stdout_line \"hi\" }\n";
     assert_eq!(expand(one), (true, vec![]));
     // a block in the code of another expands in a later round, up to ROUNDS deep
     let nested = |depth: usize| {
@@ -527,7 +527,7 @@ fn a_built_in_module_expands_a_head_of_std_without_an_import_and_says_what_it_ca
             command = format!("cli \"c{i}\" {{ subcommand {command} }}");
         }
         format!(
-            "module Tool exposing (tool)\n\ntool : Cli.Command none none\nlet tool = {command}\n"
+            "module Tool exposing (tool)\n\nimport Cli\n\ntool : Cli.Command none none\nlet tool = {command}\n"
         )
     };
     assert_eq!(expand(&nested(1)), (true, vec![]));
@@ -542,7 +542,7 @@ fn standalone_component_checks_report_source_complexity() {
     use crate::diagnostics::codes;
     use crate::source::SourceMap;
     let source = format!(
-        "module App exposing (..)\ncomponent badge (p : Bool) = {}Ui.text \"нет\"\n",
+        "module App exposing (..)\n\nimport Ui\ncomponent badge (p : Bool) = {}Ui.text \"нет\"\n",
         "if p then Ui.text \"да\" else ".repeat(11)
     );
     let mut sources = SourceMap::default();

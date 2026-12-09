@@ -2,6 +2,18 @@
 // `FiberHandle`, races, caching, the scheduler and execution plans.
 module App.Main exposing (main)
 
+import Duration
+import Cause
+import Effect
+import Host
+import Platform
+import FiberSet
+import FiberMap
+import FiberHandle
+import Scheduler
+import ExecutionPlan
+import Schedule
+
 type error Boom = Boom Int
   deriving Show
 

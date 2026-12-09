@@ -3,6 +3,12 @@
 // whose hashes are equal; replacing a key keeps its place.
 module App.Main exposing (main)
 
+import Host
+import HashSet
+import EqHash
+import Platform
+import HashMap
+
 main : Unit ->{Host.Console} Unit
 let main () =
   let numbers = HashSet.from_list EqHash.canonical (List.range 0 40)

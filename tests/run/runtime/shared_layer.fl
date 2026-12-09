@@ -4,6 +4,10 @@
 // acquired, and each release runs once.
 module App.Main exposing (main)
 
+import Host
+import Effect
+import Deferred
+
 type error Boot = Boot String
   deriving Show
 

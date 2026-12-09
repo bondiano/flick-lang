@@ -8,6 +8,9 @@ use flick_model::run;
 use flick_model::syntax::{Lit, Path as ModelPath, Term};
 
 const PACKED_SIGNATURE_MISMATCH_SOURCE: &str = r#"module App.Main exposing (main)
+
+import Host
+import Platform
 module ChildA exposing (answer, Greeter, speak) =
   let answer = 42
   service Greeter =
@@ -81,6 +84,9 @@ let main () =
 #[test]
 fn packed_module_with_abstract_type_and_local_dictionary_checks_and_runs() {
     let text = r#"module App.Main exposing (main)
+
+import Host
+import Platform
 class Render a =
   render : a -> String
 

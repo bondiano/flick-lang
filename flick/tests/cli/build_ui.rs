@@ -17,7 +17,7 @@ fn build_ui_names_the_renderer_in_place_of_react() {
     .expect("write");
     fs::write(
         dir.join("src/App/Main.fl"),
-        "module App.Main exposing (main)\n\nmain : Unit -> Unit\nlet main () =\n  let _ = Ui.text \"hi\"\n  ()\n",
+        "module App.Main exposing (main)\n\nimport Ui\n\nmain : Unit -> Unit\nlet main () =\n  let _ = Ui.text \"hi\"\n  ()\n",
     )
     .expect("write");
     let out = flick_in(&dir, &["build"]);

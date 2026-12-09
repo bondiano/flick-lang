@@ -14,11 +14,27 @@ use std::process::{Command, Output};
 use flick_core::build::runner_path;
 use flick_core::ffi::module_part;
 
+/// `[dependencies]` of the official packages the projects here name: `std`,
+/// and `js` for `JsError`.
+macro_rules! official {
+    () => {
+        concat!(
+            "\n[dependencies]\nstd = \"",
+            env!("CARGO_PKG_VERSION"),
+            "\"\njs = \"",
+            env!("CARGO_PKG_VERSION"),
+            "\"\n"
+        )
+    };
+}
+
 const MAIN: &str = r#"module App.Main exposing (main)
 
 import Ffi.LookupLib exposing (lookup)
 import Ffi.LookupLib.Generated exposing (next_id, each)
 import JsError exposing (JsError(..))
+import Host
+import Platform
 
 name_of : String ->{Async;} String
 let name_of id =
@@ -84,7 +100,7 @@ fn project(name: &str) -> PathBuf {
         dir.join("flick.toml"),
         concat!(
             "schema-version = 1\n\n[project]\nkind = \"app\"\nentry = \"App.Main\"\n\n[tools]\n\"flick/js\" = [\"node\"]\n",
-            "[dependencies]\nstd = \"", env!("CARGO_PKG_VERSION"), "\"\njs = \"", env!("CARGO_PKG_VERSION"), "\"\n"
+            official!()
         ),
     )
     .expect("write");
@@ -272,7 +288,7 @@ fn identity_binding(
         dir.join("flick.toml"),
         concat!(
             "schema-version = 1\n\n[project]\nkind = \"app\"\nentry = \"App.Main\"\n\n[tools]\n\"flick/js\" = [\"node\"]\n",
-            "[dependencies]\nstd = \"", env!("CARGO_PKG_VERSION"), "\"\njs = \"", env!("CARGO_PKG_VERSION"), "\"\n"
+            official!()
         ),
     )
     .expect("project");
@@ -298,7 +314,7 @@ fn identity_binding(
         format!(
             "module App.Main exposing (main)\n\n\
              import Ffi.{part}.Generated as Generated\n\
-             import Ffi.Reviewed as Reviewed\n\n\
+             import Ffi.Reviewed as Reviewed\nimport Host\nimport Platform\n\n\
              main : Unit ->{{Host.Console; AppError}} Unit\n\
              let main () = Platform.stdout_line (show (Generated.answer (), Reviewed.answer ()))\n"
         ),
@@ -382,7 +398,7 @@ fn corpus_project() -> PathBuf {
         dir.join("flick.toml"),
         concat!(
             "schema-version = 1\n\n[project]\nkind = \"lib\"\n\n[tools]\n\"flick/js\" = [\"node\"]\n",
-            "[dependencies]\nstd = \"", env!("CARGO_PKG_VERSION"), "\"\njs = \"", env!("CARGO_PKG_VERSION"), "\"\n"
+            official!()
         ),
     )
     .expect("project");
@@ -464,7 +480,10 @@ fn the_backend_adds_ffi_and_a_go_project_names_who_does() {
 
     fs::write(
         dir.join("flick.toml"),
-        "schema-version = 1\n\n[project]\nkind = \"app\"\nentry = \"App.Main\"\n\n[build]\ntarget = \"go\"\n",
+        concat!(
+            "schema-version = 1\n\n[project]\nkind = \"app\"\nentry = \"App.Main\"\n\n[build]\ntarget = \"go\"\n",
+            official!()
+        ),
     )
     .expect("a Go project");
     let out = flick(&dir, &["content-mapper"]);

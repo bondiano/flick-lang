@@ -82,6 +82,7 @@ fn plain_redefinition_shadows_by_default_while_redef_updates_existing_closures()
 fn redef_updates_running_bg_task_without_restarting_while_shadow_does_not() {
     // 1) Plain shadowing leaves running `:bg` task printing `"a"`.
     let mut shadow_engine = VmReplEngine::new();
+    eval_ok(&mut shadow_engine, "import Platform");
     eval_ok(&mut shadow_engine, "let greet () = \"a\"");
     match shadow_engine.spawn_bg("task {\n  loop {\n    Platform.stdout_line (greet ())\n  }\n}") {
         EngineResponse::Output {
@@ -131,6 +132,7 @@ fn redef_updates_running_bg_task_without_restarting_while_shadow_does_not() {
 /// killed, still running.
 fn redef_running_task(wait: Duration) -> Vec<String> {
     let mut live_engine = VmReplEngine::new();
+    eval_ok(&mut live_engine, "import Platform");
     eval_ok(&mut live_engine, "let greet () = \"a\"");
     match live_engine.spawn_bg("task {\n  loop {\n    Platform.stdout_line (greet ())\n  }\n}") {
         EngineResponse::Output {

@@ -68,6 +68,7 @@ const MAIN: &str = "module App.Main exposing (run, keep, describe)
 
 import App.Domain exposing (User, Shape(..), greet, area)
 import Sql
+import Codec
 
 service Store =
   put : String ->{; StoreError} Unit

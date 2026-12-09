@@ -5,6 +5,11 @@
 // body that fails after an acquisition still releases it.
 module App.Main exposing (main)
 
+import Host
+import Duration
+import Effect
+import Resource
+
 type error Oops = Oops String
 
 /// Prints through the trusted host adapter, which a release may use.

@@ -2,6 +2,9 @@
 // what it does with the first happens before the next one is evaluated.
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 say : String ->{Host.Console} Unit
 let say = Platform.stdout_line
 

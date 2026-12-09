@@ -52,6 +52,7 @@ fn repl_backend_command_reports_vm_and_recovers_after_unavailable_backend() {
 #[test]
 fn repl_restart_and_rerun_follow_unified_three_step_policy() {
     let script = "\
+import Platform
 let triple = (* 3)
 let! xs = task { Platform.stdout_line \"once-cli\"; [1, 2, 3] }
 let! r = Ref.make 7
@@ -60,7 +61,7 @@ let! r = Ref.make 7
 :t r
 List.map triple xs
 Ref.get r
-:rerun 3
+:rerun 4
 Ref.get r
 :quit
 ";
@@ -81,7 +82,7 @@ Ref.get r
         "effectful `let!` must NOT re-run during `:restart`:\nstdout={out_text}\nstderr={err_text}"
     );
     assert!(
-        out_text.contains("restarted vm; restored 1 declaration, 1 value; lost: r"),
+        out_text.contains("restarted vm; restored 2 declarations, 1 value; lost: r"),
         "expected unified restore summary line:\nstdout={out_text}\nstderr={err_text}"
     );
     assert!(
@@ -94,12 +95,12 @@ Ref.get r
         "expected `:t r` to remain `Ref Int` before and after `:restart`:\nstdout={out_text}"
     );
     assert!(
-        err_text.contains("`r`") && err_text.contains(":rerun 3"),
-        "expected lost-binding diagnostic naming `:rerun 3` in stderr:\n{err_text}"
+        err_text.contains("`r`") && err_text.contains(":rerun 4"),
+        "expected lost-binding diagnostic naming `:rerun 4` in stderr:\n{err_text}"
     );
     assert!(
         out_text.contains("7 : Int"),
-        "expected `:rerun 3` to recreate `r` and evaluate `Ref.get r` -> `7 : Int`:\nstdout={out_text}\nstderr={err_text}"
+        "expected `:rerun 4` to recreate `r` and evaluate `Ref.get r` -> `7 : Int`:\nstdout={out_text}\nstderr={err_text}"
     );
 }
 
@@ -108,6 +109,7 @@ Ref.get r
 fn repl_backend_js_runs_live_node_session_end_to_end() {
     let script = "\
 :backend js
+import Platform
 let xs = [1, 2, 3]
 List.map (* 2) xs
 let! y = task { Platform.stdout_line \"once\"; 41 }
@@ -181,6 +183,8 @@ fn repl_backend_js_recovers_automatically_after_mid_phrase_process_exit() {
             "--eval",
             ":backend js",
             "--eval",
+            "import Platform",
+            "--eval",
             "let inc = (+ 1)",
             "--eval",
             "let! n = task { Platform.stdout_line \"once-js-exit\"; 41 }",
@@ -215,7 +219,7 @@ fn repl_backend_js_recovers_automatically_after_mid_phrase_process_exit() {
         "expected `inc n` -> `42 : Int` after automatic recovery:\nstdout={out_text}\nstderr={err_text}"
     );
     assert!(
-        err_text.contains("`f`") && err_text.contains(":rerun 3"),
-        "expected lost-binding `:rerun 3` hint for `f`:\nstderr={err_text}"
+        err_text.contains("`f`") && err_text.contains(":rerun 4"),
+        "expected lost-binding `:rerun 4` hint for `f`:\nstderr={err_text}"
     );
 }

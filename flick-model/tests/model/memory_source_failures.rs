@@ -76,6 +76,8 @@ let answer () =
 fn source_outcome_transfers_uncaught_payload_and_preserves_preceding_stdout() {
     let text = r#"module App.Uncaught exposing (main)
 
+import Host
+
 type error Gone = Gone String
 
 raise_gone : String ->{; Gone} Unit
@@ -124,6 +126,8 @@ let main () =
 fn source_outcome_fault_preserves_stdout_without_collecting_external_objects() {
     let text = r#"module App.FuelFault exposing (main)
 
+import Host
+
 burn : Int ->{} Unit
 let rec burn value =
   let next = value + 1
@@ -167,6 +171,8 @@ let main () =
 #[test]
 fn error_guards_and_handlers_run_outside_the_catch_that_selected_them() {
     let text = r#"module App.HandlerBoundary exposing (answer)
+
+import Host
 
 type error First = First Int
 type error Again = Again String
@@ -234,6 +240,8 @@ let answer () =
 fn returning_a_delayed_task_does_not_capture_the_surrounding_try() {
     let text = r#"module App.DelayedTry exposing (main)
 
+import Host
+
 type error Gone = Gone String
 
 make : Unit ->{; Gone} Eff {} {Gone} Unit
@@ -279,6 +287,8 @@ let main () =
 #[test]
 fn source_lowering_failure_does_not_start_execution_or_touch_external_roots() {
     let text = r#"module App.UnsupportedHost exposing (main)
+
+import Host
 
 external_call : Unit ->{} Unit
 foreign external_call from global "unmodeledHostOperation"

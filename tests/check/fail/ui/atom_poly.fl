@@ -1,5 +1,7 @@
 module App.AtomPoly exposing (..)
 
+import Atom
+
 let items = Atom.make []
 //          ^^^^^^^^^^^^ FLICK-U005 the atom `items` has the type `Writable (List a)` for every type its variables stand for
 
@@ -43,7 +45,7 @@ let set_any atom = Atom.set atom (Some 1)
 poke_argument : Unit ->{Atom.Write} Unit
 let poke_argument () = set_any (Atom.fresh None)
 
-//~ FLICK-T003 @27:19-27:29 expected `Option Int`, found `Option String`
-//~ FLICK-U005 @32:16-32:31 the atom `signed` has the type `Writable (Option a)` for every type
-//~ FLICK-U005 @37:56-37:71 this atom has the type `Writable (Option a)` for every type
-//~ FLICK-U005 @44:32-44:49 this atom has the type `Writable (Option a)` for every type
+//~ FLICK-T003 @29:19-29:29 expected `Option Int`, found `Option String`
+//~ FLICK-U005 @34:16-34:31 the atom `signed` has the type `Writable (Option a)` for every type
+//~ FLICK-U005 @39:56-39:71 this atom has the type `Writable (Option a)` for every type
+//~ FLICK-U005 @46:32-46:49 this atom has the type `Writable (Option a)` for every type

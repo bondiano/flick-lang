@@ -4,6 +4,8 @@
 // (`../../fail/regions/install.fl`). So the task `Ui.on_mount` starts may use `s`.
 module App.SetupRegion exposing (..)
 
+import Atom
+
 component search () =
   let found = Atom.local 0
   let _mounted = Ui.on_mount (task { Atom.set found 0 })

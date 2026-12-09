@@ -147,6 +147,10 @@ fn stage4a_runtime_and_effect_corpus_match_stdout_with_zero_leaks() {
 fn stage4a_fuel_prefix_sweeps_release_every_async_root() {
     let src = r#"module App.Stage4aSweep exposing (main)
 
+import Deferred
+import FiberSet
+import Effect
+
 service Tag =
   get : Unit ->{} String
 
