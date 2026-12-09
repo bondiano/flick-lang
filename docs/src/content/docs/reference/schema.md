@@ -11,6 +11,8 @@ never holds the input.
 ## Refined types
 
 ```flick
+import Checks
+
 refined type Port = Float where fun n -> n > 0 && n < 65536
   deriving Eq, Schema
 
@@ -164,6 +166,7 @@ A `codec` block is the plugin `codec` of `std`, which a file imports from
 
 ```flick
 import Codec
+import Checks
 # refined type Email = String where Checks.non_empty
 #   deriving Schema
 # type alias Profile = { email : Email; nickname : Option String }

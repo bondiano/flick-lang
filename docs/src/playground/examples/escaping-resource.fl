@@ -2,6 +2,9 @@
 // reads it cannot leave the scope: it would read a closed file.
 module Main exposing (main, reader)
 
+import Host
+import Platform
+
 type File (s : Region)
 
 service Files =

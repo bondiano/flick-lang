@@ -1,7 +1,7 @@
 ---
 title: Проектирование программы с эффектами
 description: Отделите логику предметной области от внешних вызовов, выберите реализации сервисов в точке входа и предоставьте тестовые реализации в тестах.
-source_hash: 92ef2085645a421a
+source_hash: bd491434a50b158b
 ---
 
 Поиск пользователя можно написать одной функцией: вызвать поиск из учебного
@@ -457,6 +457,9 @@ let load_two first_id second_id =
 пользователя:
 
 ```flick
+# import Host
+# import Platform
+#
 # opaque type alias UserId = String
 #   deriving Eq, Show
 #
@@ -631,6 +634,8 @@ let log_test lines =
 Модуль экспортирует три теста:
 
 ```flick
+# import Test
+#
 # opaque type alias UserId = String
 #   deriving Eq, Show
 #

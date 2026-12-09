@@ -1,6 +1,6 @@
 ---
 title: "Формы"
-source_hash: 30853921a189a8c0
+source_hash: f59dd0688a67013d
 ---
 
 Форма — тип-запись, которую пользователь заполняет текстом. `deriving Form`
@@ -12,6 +12,9 @@ source_hash: 30853921a189a8c0
 ```flick
 module App.Signup exposing (..)
 # import App.Api
+# import Checks
+# import Action
+# import Ui.Event
 
 refined type Name = String where Checks.non_empty
   deriving Eq, Show, Schema

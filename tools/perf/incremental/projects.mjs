@@ -74,9 +74,9 @@ export function lockedCopies(root, manifest) {
   const lock = 'version = 1\n[[package]]\nname = "geo"\nversion = "1.0.0"\n' +
     'source = "git+https://example.invalid/geo?tag=v1.0.0&subdir=lib#0123abcd"\nchecksum = "sha256:' + checksum + '"\n';
   const app = (value) => ({
-    "flick.toml": manifest + "\n[dependencies]\n" + dependency + "\n",
+    "flick.toml": manifest.replace("[dependencies]\n", "[dependencies]\n" + dependency + "\n"),
     "flick.lock": lock,
-    "src/App/Main.fl": "module App.Main exposing (main)\nimport Geo exposing (repeat)\n\n" +
+    "src/App/Main.fl": "module App.Main exposing (main)\nimport Geo exposing (repeat)\nimport Host\nimport Platform\n\n" +
       "main : Unit ->{Host.Console; AppError} Unit\nlet main () = Platform.stdout_line (show " +
       "(Option.with_default 0 (List.head (repeat " + value + "))))\n",
   });

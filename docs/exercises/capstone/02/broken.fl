@@ -1,5 +1,8 @@
 module Main exposing (main, most_common)
 
+import Host
+import Platform
+
 most_common : String -> String
 let most_common text =
   let words = String.split " " text

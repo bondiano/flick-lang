@@ -90,6 +90,9 @@ let load_balances user_id =
 `Ui` — чистое описание интерфейса с отложенными обработчиками. Задача обработчика только изменяет атомы через `Atom.Write`; другие сервисы она предоставляет себе сама и свои ошибки обрабатывает сама, поэтому у `Ui` нет строк сервисов и ошибок. Построение `Ui` не запускает обработчики, не читает состояние и не обращается к DOM.
 
 ```flick
+import Atom
+import Ui.Event
+
 type alias SaveButtonProps c = {
   label : String;
   disabled : Bool;
@@ -118,6 +121,9 @@ let save_button props = ui {
 `component name (props : P) = body` объявляет представление типа `Ui.View P`, которое размещает `Ui.render name props`. Тело — блок: его последнее выражение — рендер, который повторяется при изменении прочитанного атома или свойств; инструкции перед ним — настройка каждого экземпляра, которая выполняется один раз при монтировании экземпляра с сервисом `Setup s` региона экземпляра. Там `Atom.local` создаёт атом экземпляра, а конструкторы `Action` — его действия.
 
 ```flick
+import Atom
+import Action
+
 component counter (start : Float) =
   let count = Atom.local start
   let bump = Action.exhaust (fun _ -> task { Atom.update count (+ 1) })
@@ -154,6 +160,8 @@ component counter (start : Float) =
 
 ```flick
 import Cli
+import Host
+import Platform
 
 greet : Cli.Command {Host.Console} none
 let greet = cli "greet" {

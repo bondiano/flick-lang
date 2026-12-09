@@ -2,9 +2,11 @@ impl Env<'_> {
     /// Whether a qualifier reaches the built-in module `module` without an
     /// import: one of the language package does; one of an official package
     /// needs its `import`, or an imported module that exposes it, unless code
-    /// a plugin generated names it.
+    /// a plugin generated names it or it is the module's own name.
     fn sees(&self, module: &str) -> bool {
-        implicit_package_of(module).is_none() || self.generated.contains(module)
+        implicit_package_of(module).is_none()
+            || self.generated.contains(module)
+            || module == self.module
     }
 
     /// Lets the code plugins generated, `text`, name the modules of official

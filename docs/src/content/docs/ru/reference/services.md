@@ -1,6 +1,6 @@
 ---
 title: "Сервисы, слои и хост"
-source_hash: 455b0d82123aebff
+source_hash: 34806a0212e2864e
 ---
 
 Сервис — набор операций, реализацию которых программа находит там, где
@@ -328,6 +328,8 @@ let leaked () = scope {
 `provide`. Пример, который можно запустить, есть в [уроке тура](../../tour/host/).
 
 ```flick
+import Host
+
 mode : Unit ->{Host.Environment} Option String
 let mode () = Host.Environment.env "MODE"
 
@@ -409,6 +411,9 @@ let selected () =
   может вызвать первые или предоставить вторые, какой бы ни была её строка:
 
 ```flick
+import Host
+import Platform
+
 printed_anyway : Unit ->{} Unit
 let printed_anyway () =
   provide Host.console { Platform.stdout_line "no row names this" }

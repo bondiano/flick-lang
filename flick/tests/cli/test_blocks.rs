@@ -13,6 +13,9 @@ use common::flick_in;
 
 const BLOCKS: &str = r#"module Test.Blocks
 
+import Platform
+import Test
+
 suite "Strings" {
   test "trims" {
     let text = String.trim "  Ada  "

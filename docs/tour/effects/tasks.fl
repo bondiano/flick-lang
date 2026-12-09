@@ -1,5 +1,8 @@
 module Main exposing (main)
 
+import Host
+import Platform
+
 count : Ref Int ->{} Int
 let count runs =
   Ref.set runs (Ref.get runs + 1)

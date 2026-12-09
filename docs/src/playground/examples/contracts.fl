@@ -2,6 +2,9 @@
 // The checker verifies what it can statically and checks boundaries cleanly.
 module Main exposing (main)
 
+import Host
+import Platform
+
 withdraw : Int -> Int -> Int
 let withdraw balance amount
 where

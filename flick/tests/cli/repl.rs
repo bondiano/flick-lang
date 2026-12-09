@@ -167,6 +167,7 @@ fn repl_sigint_interrupts_infinite_loop_runs_finalizer_once_and_keeps_bindings()
     // 1. Bind `n = 41` and warm up `Scope` + `Platform` in the VM cache.
     writeln!(stdin, "import Platform").expect("write import");
     writeln!(stdin, "let n = 41").expect("write binding");
+    writeln!(stdin, "let say = Platform.stdout_line").expect("write Platform warmup");
     writeln!(stdin, "scope {{ Scope.add_finalizer (task {{ () }}); 1 }}").expect("write warmup");
     stdin.flush().expect("flush warmup");
 

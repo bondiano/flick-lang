@@ -1,6 +1,9 @@
 // These function clauses leave out `Paused`.
 module Main exposing (main)
 
+import Host
+import Platform
+
 type Status = Running | Paused | Done
 
 label : Status -> String

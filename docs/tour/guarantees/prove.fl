@@ -1,5 +1,8 @@
 module Main exposing (main)
 
+import Host
+import Platform
+
 refined type Port = Int where fun n -> n > 0 && n < 65536
 
 as_port : Int -> Option Port

@@ -2,6 +2,9 @@
 // Each iteration halves the interval; break returns the answer from loop.
 module Main exposing (main)
 
+import Host
+import Platform
+
 binary_search : Int -> List Int -> Option Int
 let binary_search target values =
   let mut low = 0

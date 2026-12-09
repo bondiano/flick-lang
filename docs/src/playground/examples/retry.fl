@@ -1,6 +1,11 @@
 // A schedule retries a task that fails, up to five times.
 module Main exposing (main)
 
+import Host
+import Platform
+import Effect
+import Schedule
+
 type error Flaky = Flaky Float
 
 flaky : Ref Float ->{Host.Console; Flaky} String

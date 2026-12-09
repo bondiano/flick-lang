@@ -60,7 +60,7 @@ async function observe(client, uri, text, version) {
 export async function runEditorCase({ binary, root }) {
   const src = path.join(root, "src", "Bench");
   mkdirSync(src, { recursive: true });
-  writeFileSync(path.join(root, "flick.toml"), 'schema-version = 1\n[project]\nkind = "lib"\nsource-dir = "src"\n');
+  writeFileSync(path.join(root, "flick.toml"), 'schema-version = 1\n[project]\nkind = "lib"\nsource-dir = "src"\n[dependencies]\nstd = "0.3.0"\n');
   const file = path.join(src, "Main.fl");
   writeFileSync(file, snapshots[0][1]);
   const uri = pathToFileURL(file).href;

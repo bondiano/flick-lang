@@ -1,6 +1,6 @@
 ---
 title: "TypeScript generation and the FFI boundary"
-source_hash: 9c5f9760447d4269
+source_hash: 3d479363d8d6a489
 ---
 
 The examples of generated code below are the output of the debug profile, the reference lowering; [Code generation](../../reference/codegen/) describes it in full.
@@ -312,6 +312,12 @@ Only an argument of the binding is adapted: a function inside a record, a list o
 ### Subscriptions and event handlers
 
 ```flick
+import Events
+import Host
+import Platform
+import RawCause
+import Failure
+
 type Emitter
 
 on : forall s. Emitter -> Events.Listener s Float ->{} Unit

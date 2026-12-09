@@ -1,6 +1,9 @@
 // A type with two shapes, and a function that takes either apart.
 module Main exposing (main)
 
+import Host
+import Platform
+
 type Shape = Circle Float | Rect Float Float
   deriving Eq, Show
 

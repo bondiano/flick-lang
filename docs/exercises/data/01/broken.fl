@@ -1,5 +1,8 @@
 module Main exposing (main, count_coins)
 
+import Host
+import Platform
+
 type Coin = Quarter | Dime | Nickel | Penny
 
 cents : Coin -> Int

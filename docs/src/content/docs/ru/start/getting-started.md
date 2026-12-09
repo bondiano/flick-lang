@@ -1,7 +1,7 @@
 ---
 title: Начало работы
 description: Установите инструменты, создайте приложение и запустите его.
-source_hash: 3087536d2596a83b
+source_hash: 246c932f4ec00375
 ---
 
 ## Установка
@@ -79,6 +79,9 @@ cargo build --release -p flick
 ```flick
 module Main exposing (main)
 
+import Host
+import Platform
+
 main : Unit ->{Host.Console} Unit
 let main () =
   Platform.stdout_line "Hello from Flick"
@@ -110,6 +113,7 @@ flick run
 module App.Main exposing (main)
 
 import App.Greeting exposing (greet)
+import Host
 
 run : Unit ->{Host.Arguments, Host.Console} Unit
 let run () =

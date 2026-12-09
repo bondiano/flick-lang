@@ -467,7 +467,7 @@ fn strict_export_refuses_what_it_cannot_state() {
     let stderr = String::from_utf8_lossy(&codec.stderr);
     assert!(stderr.contains("FLICK-D008"), "{stderr}");
     assert!(
-        stderr.contains("src/Lib/Wire.fl:10:"),
+        stderr.contains("src/Lib/Wire.fl:13:"),
         "expected source span at `let upload_json`:\n{stderr}"
     );
     assert!(
@@ -482,7 +482,7 @@ fn strict_export_refuses_what_it_cannot_state() {
     let stderr = String::from_utf8_lossy(&openapi.stderr);
     assert!(stderr.contains("FLICK-D008"), "{stderr}");
     assert!(
-        stderr.contains("src/Lib/Wire.fl:22:"),
+        stderr.contains("src/Lib/Wire.fl:25:"),
         "expected source span at `let api`:\n{stderr}"
     );
     assert!(

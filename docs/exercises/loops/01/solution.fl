@@ -1,5 +1,8 @@
 module Main exposing (main, sum_to)
 
+import Host
+import Platform
+
 sum_to : Int -> Int
 let sum_to n =
   let mut total = 0

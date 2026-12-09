@@ -9,6 +9,9 @@ requests an endpoint from the same value, and the strict JSON Schema
 exporter writes the API as OpenAPI 3.1.
 
 ```flick
+import HttpApi
+import Codec
+
 type alias User = { id : String; name : String }
   deriving Schema
 
@@ -89,6 +92,8 @@ of the group without `with_auth` for it is a defect when the group is made.
 # type error Unauthorized = Unauthorized { errors : { token : List String } }
 #   deriving Schema
 # import App.Auth exposing (credentials, token)
+# import HttpApi
+# import Codec
 #
 service Session =
   user : Unit ->{} Option String
@@ -124,6 +129,7 @@ written with the types of `HttpApi.Derive`:
 
 ```flick
 import HttpApi.Derive exposing (..)
+import Codec
 # type alias Credentials = { authorization : Option String }
 #   deriving Schema
 # type alias Name = { name : String }
@@ -178,6 +184,7 @@ and fails with errors every such endpoint declares.
 ```flick
 # import HttpApi.Derive exposing (..)
 # import App.Auth exposing (token, check, maybe)
+# import Codec
 # service Session =
 #   user : Unit ->{} String
 # type alias Credentials = { authorization : Option String }
@@ -217,6 +224,7 @@ instance or a path whose parameters are not the fields of its `path` part
 
 ```flick
 # import App.Users exposing (api, options, find_user)
+# import HttpApi
 #
 # let example = task {
 let server = HttpApi.listen options api { users = { get_user = find_user } }
@@ -250,6 +258,12 @@ for a dev server on another origin.
 
 ```flick
 # import App.Notes exposing (api, handlers, options)
+# import Http.StaticServer
+# import Http.Middleware
+# import Http.ServerError
+# import Http.Router
+# import HttpApi
+# import Http.Server
 #
 # let example = task {
 let files = Http.StaticServer.route { ...Http.StaticServer.static_options "dist"; spa = true } ""

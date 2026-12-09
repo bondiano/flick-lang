@@ -1,7 +1,7 @@
 ---
 title: Горячая перезагрузка HTTP-сервера на ВМ
 description: Подключение REPL к живому HTTP-серверу на ВМ, горячая замена обработчиков поверх keep-alive соединений, атомарная миграция состояния Ref и перезапуск из тёплого образа .fvm.
-source_hash: bb2efc3db0c3465e
+source_hash: 60a38d05672ba869
 ---
 
 ВМ Flick запускает нативные HTTP-серверы через `Http.Server.serve`, позволяет
@@ -31,6 +31,13 @@ TCP-сокетах.
 ```flick
 import Http.ServerRequest exposing (ServerRequest)
 import Http.ServerResponse exposing (ServerResponse)
+import Http.Method
+import Host
+import Platform
+import Http.Server
+import Effect
+import Http.ServerError
+import App
 
 type alias State = { visits : Int }
 
@@ -159,7 +166,8 @@ Globals in App.Main:
 Оставаясь в той же сессии `flick repl --attach` в Терминале 2, выделите в куче
 работающего сервера постоянную ячейку `Ref State` через `let!`, осмотрите её и
 выполните горячую замену `App.Main.handle` с маршрутами `GET /health`,
-`POST /visit` и `GET /stats`:
+`POST /visit` и `GET /stats`. Новый `handle` обращается к `Http.Method`,
+поэтому сессия сначала импортирует этот модуль:
 
 ```text
 flick> let! state = Ref.make initial_state
@@ -170,6 +178,7 @@ flick> Ref.get state
 { visits = 0 } : { visits : Int }
 flick> format_v2 : State -> String
 .. let format_v2 s = "{\"visits\":" ++ show s.visits ++ ",\"version\":\"v2\"}"
+flick> import Http.Method
 flick> :redef handle : Http.ServerRequest.ServerRequest ->{} Http.ServerResponse.ServerResponse
 .. let handle request = match (Http.ServerRequest.method request, Http.ServerRequest.url request) with | (Http.Method.GET, "/health") -> json_ok "{\"status\":\"ok\"}" | (Http.Method.POST, "/visit") -> json_ok (format_v2 (Ref.update_and_get state ({ ..._1; visits = _1.visits + 1 }))) | (Http.Method.GET, "/stats") -> json_ok (format_v2 (Ref.get state)) | _ -> json_not_found ()
 redefined handle : ServerRequest ->{} ServerResponse (0 cells migrated; 0 dependents re-linked)

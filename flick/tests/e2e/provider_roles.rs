@@ -278,6 +278,22 @@ fn provider_roles_live_and_fake_composition_runs_on_js_effect_and_go() {
     }
 }
 
+/// The app, of the official `std` and the fetched package `stores`.
+const APP_TOML: &str = "\
+schema-version = 1
+
+[tools]
+\"flick/go\" = [\"go\"]
+
+[project]
+kind = \"app\"
+entry = \"App.Main\"
+
+[dependencies]
+std = \"0.3.0\"
+stores = { git = \"https://example.com/stores\", tag = \"v1.0.0\", subdir = \"lib\" }
+";
+
 #[test]
 #[ignore = "needs Node and Go; run `just e2e-tests`"]
 fn package_exported_provider_roles_build_fresh_warm_offline_and_emit_distinct_dts() {
@@ -291,19 +307,6 @@ fn package_exported_provider_roles_build_fresh_warm_offline_and_emit_distinct_dt
     fs::create_dir_all(app.join("src/App")).expect("app src dir");
     fs::create_dir_all(pkg_src.join("Lib")).expect("pkg src dir");
 
-    let app_toml = "\
-schema-version = 1
-
-[tools]
-\"flick/go\" = [\"go\"]
-
-[project]
-kind = \"app\"
-entry = \"App.Main\"
-
-[dependencies]
-stores = { git = \"https://example.com/stores\", tag = \"v1.0.0\", subdir = \"lib\" }
-";
     let lock = format!(
         "version = 1\n\n[[package]]\nname = \"stores\"\nversion = \"1.0.0\"\nsource = \"git+https://example.com/stores?tag=v1.0.0&subdir=lib#0123abcd\"\nchecksum = \"sha256:{HASH}\"\n"
     );
@@ -317,7 +320,7 @@ version = \"1.0.0\"
 [project]
 kind = \"lib\"
 ";
-    fs::write(app.join("flick.toml"), app_toml).expect("app flick.toml");
+    fs::write(app.join("flick.toml"), APP_TOML).expect("app flick.toml");
     fs::write(app.join("flick.lock"), lock).expect("app flick.lock");
     fs::write(pkg_root.join("flick.toml"), lib_toml).expect("lib flick.toml");
     for (file, text) in PROVIDER_ROLES_PACKAGE_LIB_FILES {

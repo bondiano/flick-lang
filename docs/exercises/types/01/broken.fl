@@ -1,5 +1,8 @@
 module Main exposing (main, size_name)
 
+import Host
+import Platform
+
 type Size = Small | Medium | Large
   deriving Eq, Show
 

@@ -440,6 +440,9 @@ not rolled back. See the [concurrency contract](../../reference/runtime/#concurr
 user-facing response:
 
 ```flick
+# import Host
+# import Platform
+#
 # opaque type alias UserId = String
 #   deriving Eq, Show
 #
@@ -609,6 +612,8 @@ tests do not share recorded lines.
 The example then exports these three tests:
 
 ```flick
+# import Test
+#
 # opaque type alias UserId = String
 #   deriving Eq, Show
 #

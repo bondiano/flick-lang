@@ -2,7 +2,7 @@
 title: Программа сверху вниз
 description: Прочитайте программу на Flick целиком, прежде чем разбирать её части.
 tableOfContents: false
-source_hash: 1b60f5cafd6cf556
+source_hash: 992536565ef86914
 ---
 
 import TourLesson from "../../../../components/TourLesson.astro";
@@ -13,6 +13,10 @@ import TourLesson from "../../../../components/TourLesson.astro";
 
 - `module Main exposing (main)` объявляет модуль `Main` и экспортирует функцию
   `main`. С неё начинается выполнение программы.
+- `import Host` и `import Platform` подключают два модуля стандартной
+  библиотеки: `main` упоминает `Host.Console`, а `Platform.stdout_line`
+  выводит строку. Модуль импортирует каждый модуль библиотеки, к которому
+  обращается, кроме `List`, `String` и ещё нескольких, доступных везде.
 - `type alias Bird = { name : String; seen : Int }` задаёт псевдоним для типа
   записи — значения с именованными полями.
 - `total : List Bird -> Int` — это **сигнатура**: функция `total` принимает

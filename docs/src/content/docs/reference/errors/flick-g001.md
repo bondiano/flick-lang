@@ -10,6 +10,8 @@ Widen the qualifier of the expected type, or use the value where its region
 is live.
 
 ```flick
+# import Stream
+#
 # type Handle (s : Region) = Handle
 // was: same : Handle s -> (Stream.Stream none none Int)^{s} -> Stream.Stream none none Int
 same : Handle s -> (Stream.Stream none none Int)^{s} -> (Stream.Stream none none Int)^{s}

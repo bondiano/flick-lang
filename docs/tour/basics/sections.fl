@@ -1,5 +1,8 @@
 module Main exposing (main)
 
+import Host
+import Platform
+
 type alias Item = { name : String; price : Float }
 
 traced : String -> Int ->{Host.Console} Int

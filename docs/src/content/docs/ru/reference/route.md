@@ -1,6 +1,6 @@
 ---
 title: "Маршруты"
-source_hash: 0e9427fc83717b75
+source_hash: 41bf3f0df58e043e
 ---
 
 URL страницы — значение типа, который вы пишете. `deriving Url` даёт типу
@@ -11,6 +11,8 @@ URL страницы — значение типа, который вы пише
 ```flick
 module App.Pages exposing (..)
 # import App.Api
+# import Atom
+# import Codec
 
 type error NotFound = NotFound
   deriving Schema
@@ -110,6 +112,10 @@ URL нового значения добавляется в историю, а �
 
 ```flick
 # import App.Pages
+# import Atom
+# import Stream
+# import Ui.Server
+# import Ui
 #
 page_html : String ->{Async;} List String
 let page_html url =

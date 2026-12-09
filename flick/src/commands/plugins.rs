@@ -18,10 +18,10 @@ use sha2::{Digest, Sha256};
 use super::run::find_project;
 use crate::args::GlobalArguments;
 use crate::command::Outcome;
-use crate::fetch;
 #[cfg(feature = "wasm-plugins")]
 use crate::plugins as plugin_host;
 use crate::sources::FsHost;
+use crate::{fetch, stdlib};
 
 /// Lists the plugins of the project, one a line, the compiler's own first.
 pub fn plugins(global: &GlobalArguments) -> Outcome {
@@ -47,7 +47,8 @@ pub fn plugins(global: &GlobalArguments) -> Outcome {
     let inherited = inherited(&project);
     let mut listed = Vec::new();
     let mut diagnostics = Vec::new();
-    for dependency in &project.config.dependencies {
+    // an official package `FLICK_STD_PATH` stands for is not locked, and has no plugin
+    for dependency in (project.config.dependencies.iter()).filter(|d| !stdlib::stands_for(d)) {
         match plugin_of_dependency(&project.root, dependency, &lock, store.as_deref()) {
             Ok(Some(line)) => listed.push((dependency.name.clone(), line)),
             Ok(None) => {}

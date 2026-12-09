@@ -18,23 +18,32 @@ use std::process::{Command, Output};
 use super::trace;
 use crate::common::project;
 
-pub(super) const META_APP: &str = r#"schema-version = 1
+pub(super) const META_APP: &str = concat!(
+    r#"schema-version = 1
 
 [project]
 kind = "app"
 entry = "App.Main"
 
 [dependencies]
+std = ""#,
+    env!("CARGO_PKG_VERSION"),
+    r#""
 meta = { path = "../meta" }
-"#;
+"#
+);
 
-const META_APP_GO: &str = r#"schema-version = 1
+const META_APP_GO: &str = concat!(
+    r#"schema-version = 1
 
 [project]
 kind = "app"
 entry = "App.Main"
 
 [dependencies]
+std = ""#,
+    env!("CARGO_PKG_VERSION"),
+    r#""
 meta = { path = "../meta" }
 
 [build]
@@ -42,7 +51,8 @@ target = "go"
 
 [tools]
 "flick/go" = ["go"]
-"#;
+"#
+);
 
 /// Notice: NO `watch = [...]` in `flick.toml` — `Meta.guarded` comes purely from
 /// `metadata().watch`!

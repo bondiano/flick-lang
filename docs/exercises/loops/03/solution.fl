@@ -1,5 +1,8 @@
 module Main exposing (main, collatz)
 
+import Host
+import Platform
+
 collatz : Int -> Int
 let collatz n =
   let mut x = n

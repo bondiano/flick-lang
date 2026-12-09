@@ -57,6 +57,13 @@ import State exposing (
   wants_code,
 )
 import TestExtract
+import Atom
+import Effect
+import Duration
+import Host
+import RawCause
+import Failure
+import Platform
 
 load_highlighting : Unit ->{Async; JsError} Unit
 foreign load_highlighting from "./highlight.ts" "loadHighlighting"

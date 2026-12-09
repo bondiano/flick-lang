@@ -2,6 +2,9 @@
 // A negative number or a nonzero number ending in 0 cannot be a palindrome.
 module Main exposing (main)
 
+import Host
+import Platform
+
 is_palindrome : Int -> Bool
 let is_palindrome n =
   if n < 0 || (n != 0 && n % 10 == 0) then

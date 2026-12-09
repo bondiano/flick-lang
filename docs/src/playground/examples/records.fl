@@ -2,6 +2,9 @@
 // list, and `.title` is the function that reads a field.
 module Main exposing (main)
 
+import Host
+import Platform
+
 type alias Book = { title : String; pages : Int; read : Bool }
 
 finish : Book -> Book

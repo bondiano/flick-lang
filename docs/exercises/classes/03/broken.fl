@@ -1,6 +1,8 @@
 module Main exposing (main, sum_squares)
 
 import Numeric exposing (Numeric)
+import Host
+import Platform
 
 squares : Numeric a => List a -> a
 let squares xs = List.sum (List.map (_1 * _1) xs)

@@ -1,6 +1,6 @@
 ---
 title: "Справочник REPL"
-source_hash: 60713f17a5ddaccf
+source_hash: dabeefa02e9f3fcc
 ---
 
 `flick repl` запускает интерактивную сессию Flick фраза за фразой, сохраняя
@@ -93,6 +93,7 @@ flick> double it
 повторного запуска эффекта:
 
 ```text
+flick> import Host
 flick> let! t = Host.Clock.current_time_millis ()
 flick> t > 0.0
 true : Bool

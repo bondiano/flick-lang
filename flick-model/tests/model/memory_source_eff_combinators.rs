@@ -30,7 +30,7 @@ foreign pure map2_eff from "flick:rt" "map2Eff"
   retention call
 "#;
 fn program(body: &str, name: &str, release: bool) -> Program {
-    let source = format!("module App.Adapters exposing (..)\n{DECLARATIONS}\n{body}");
+    let source = format!("module App.Adapters exposing (..)\nimport Host\n{DECLARATIONS}\n{body}");
     let modules = run::compile_source(&source).expect("genuine checked source");
     let ir: Vec<_> = modules
         .iter()

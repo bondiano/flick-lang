@@ -57,7 +57,7 @@ fn playground_handles_defer_and_errdefer_hover_emit_and_utf16_updates() {
     assert!(
         hover1["text"]
             .as_str()
-            .is_some_and(|t| t.contains("`scope outer`") && t.contains("line 5, column 3")),
+            .is_some_and(|t| t.contains("`scope outer`") && t.contains("line 8, column 3")),
         "{hover1}"
     );
 

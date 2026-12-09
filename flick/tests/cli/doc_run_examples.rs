@@ -287,7 +287,10 @@ fn doc_runs_large_stdout_example_without_deadlocking() {
             (
                 "src/Lib/Api.fl",
                 &page(
-                    "/// repeat : Int -> String -> String\n\
+                    "/// import Host\n\
+                     /// import Platform\n\
+                     ///\n\
+                     /// repeat : Int -> String -> String\n\
                      /// let rec repeat n s =\n\
                      ///   if n <= 0 then s else repeat (n - 1) (s ++ s)\n\
                      ///\n\
@@ -308,6 +311,8 @@ fn doc_checks_and_runs_examples_on_go_target_without_node() {
 module Lib.Api exposing (answer)
 /// ```flick
 /// import Lib.Api exposing (answer)
+/// import Host
+/// import Platform
 ///
 /// main : Unit ->{Host.Console} Unit
 /// let main () = Platform.stdout_line (Int.to_string answer)
@@ -327,6 +332,8 @@ let answer = 42
     let fail_src = "\
 module Lib.Api exposing (answer)
 /// ```flick
+/// import App
+///
 /// main : Unit ->{; AppError} Unit
 /// let main () = App.fail \"go doc boom\"
 /// ```
@@ -343,7 +350,7 @@ let answer = 42
     assert!(err.contains("FLICK-P061"), "{err}");
     assert!(err.contains("go doc boom"), "{err}");
     assert!(
-        err.contains("src/Lib/Api.fl:4:"),
+        err.contains("src/Lib/Api.fl:6:"),
         "expected runtime span at `let main () = App.fail ...`:\n{err}"
     );
     assert!(!fail_dir.join("api/index.md").exists());

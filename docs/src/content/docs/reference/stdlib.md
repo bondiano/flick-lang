@@ -5,10 +5,15 @@ title: "Standard library"
 The standard library is Flick code over the runtime adapter (see [Higher-order functions and collection traversal](../../spec/04-higher-order/), [Schema and standard data types](../../spec/07-schema/), [Compiler CLI](../cli/)).
 Its modules are organized into official source packages, which a project
 declares in `[dependencies]` (see [Flick dependencies](../project/#flick-dependencies)).
-A program names their modules qualified without an import (`Duration.seconds`,
-`Ref.make`), or imports names from them like from any module
-(`import File exposing (FileSystem, OpenError)`). The
-Prelude is seen by every module without qualification. A service or type of
+A module imports one of their modules before it names it qualified
+(`import Duration`, then `Duration.seconds`), or imports names from it like
+from any module (`import File exposing (FileSystem, OpenError)`); naming one
+without an import is `FLICK-R022`, whose safe fix adds the import. The modules
+`Std.Prelude` exposes (`List`, `String`, `Option`, `Result`, `Int`, `Float` and
+`Seq`) and the language's own (`Ref.make`, `Scope`, `Layer`, `Fiber`, `Exit`)
+need no import, and the code a `deriving` or a block generates reaches the
+modules it names without one. The Prelude is seen by every module without
+qualification. A service or type of
 a program shadows a built-in module of the same name for its operations:
 with `service Log` declared, `Log.write` is the operation.
 
@@ -250,6 +255,9 @@ set's own witness, and `HashSet.union` of sets of two witnesses is a type
 error: `HashSet.rehash witness set` moves a set to another witness first.
 
 ```flick
+import EqHash
+import HashSet
+
 case_blind : Int
 let case_blind =
   EqHash.with
@@ -271,6 +279,10 @@ and drain unread output on `wait` and `exit_code`:
 Cases:
 
 ```flick
+import Host
+import PlatformError
+import ChildProcess
+
 // a. spawn, then only wait: 1 MiB nobody reads
 waits : Unit ->{Host.Process, Async; PlatformError.PlatformError} Int
 let waits () = scope {
@@ -301,6 +313,9 @@ by hand:
 
 ```flick
 module Test.Text exposing (tests)
+
+import Test
+import Gen
 
 tests : List Test.Test
 let tests =
@@ -339,6 +354,8 @@ in a container, and sends requests to the server's own router with
 # import Conduit.Server.App as Server
 # import Conduit.Server.Postgres as Postgres
 # import Conduit.Server.ApiTest exposing (send, at, ada)
+# import Crypto
+# import Test
 #
 # let example = task {
 let services = Layer.merge Postgres.layer (Layer.merge (Server.keys "test") Crypto.system)

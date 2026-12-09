@@ -9,6 +9,9 @@ equal. Declare the handler once as an `Action` at the top level and pass
 what differs between elements as data with `Action.with`.
 
 ```flick
+# import Atom
+# import Action
+#
 # type alias Item = { name : String }
 # items : Atom.Writable (List Item)
 # let items = Atom.make []

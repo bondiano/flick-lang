@@ -12,6 +12,10 @@ Here is a whole Flick program. Read it from the top.
 
 - `module Main exposing (main)` names the module and the one thing it lets
   others use. A program starts at `main`.
+- `import Host` and `import Platform` bring in two modules of the standard
+  library: `main` names `Host.Console`, and `Platform.stdout_line` prints. A
+  module imports each library module it names, except `List`, `String` and a
+  few others every module sees.
 - `type alias Bird = { name : String; seen : Int }` names a record type: a
   value with named fields.
 - `total : List Bird -> Int` is a **signature**: `total` takes a list of birds

@@ -1,6 +1,9 @@
 // Function clauses take apart an error value. A try expression catches the failure that produced it.
 module Main exposing (main, mapped)
 
+import Host
+import Platform
+
 type error NotFound = NotFound String
 type error Unavailable = Unavailable
 

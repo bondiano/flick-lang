@@ -365,11 +365,7 @@ fn switch_vm_to_literal_live_and_back_preserves_decls_plain_data_and_types_with_
     let mut host = SwitchingReplEngine::new_vm(PrintOptions::plain(), resolver);
 
     assert!(matches!(
-        eval_plain(&mut host, "import Platform"),
-        EngineResponse::Output { .. }
-    ));
-    assert!(matches!(
-        eval_plain(&mut host, "let inc = (+ 1)"),
+        eval_plain(&mut host, "import Platform\nlet inc = (+ 1)"),
         EngineResponse::Output { .. }
     ));
     assert_eq!(
@@ -406,7 +402,7 @@ fn switch_vm_to_literal_live_and_back_preserves_decls_plain_data_and_types_with_
             assert!(stdout.is_empty(), "effects must not re-run: {stdout:?}");
             assert!(
                 summary.contains("switched backend to literal-live (live)")
-                    && summary.contains("restored 2 declarations, 1 value")
+                    && summary.contains("restored 1 declaration, 1 value")
                     && summary.contains("lost: f"),
                 "unexpected switch summary: {summary}"
             );
@@ -427,8 +423,8 @@ fn switch_vm_to_literal_live_and_back_preserves_decls_plain_data_and_types_with_
     match eval_plain(&mut host, "f 1") {
         EngineResponse::Error { message, .. } => {
             assert!(
-                message.contains("`f`") && message.contains(":rerun 4"),
-                "expected :rerun 4 hint on switched backend, got: {message}"
+                message.contains("`f`") && message.contains(":rerun 3"),
+                "expected :rerun 3 hint on switched backend, got: {message}"
             );
         }
         other => panic!("expected error using lost `f`, got {other:?}"),
@@ -443,7 +439,7 @@ fn switch_vm_to_literal_live_and_back_preserves_decls_plain_data_and_types_with_
             assert!(stdout.is_empty(), "effects must not re-run: {stdout:?}");
             assert!(
                 summary.contains("switched backend to vm")
-                    && summary.contains("restored 2 declarations, 1 value")
+                    && summary.contains("restored 1 declaration, 1 value")
                     && summary.contains("lost: f"),
                 "unexpected switch-back summary: {summary}"
             );

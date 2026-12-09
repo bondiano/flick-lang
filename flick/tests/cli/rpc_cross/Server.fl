@@ -14,6 +14,9 @@ import Http.Server
 import Http.ServerError
 import Http.Router
 import Http.Method
+import Stream
+import Platform
+import Effect
 
 /// The session of a `user=<name>` cookie.
 by_cookie : Http.Headers.Headers ->{; Server.Unauthorized} Session.Impl

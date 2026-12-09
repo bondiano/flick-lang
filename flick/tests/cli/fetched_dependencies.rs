@@ -494,6 +494,7 @@ fn released(dir: &Path, store: &Path, args: &[&str]) -> Output {
 }
 
 include!("fetched_dependencies/source_split.rs");
+include!("fetched_dependencies/official.rs");
 
 #[cfg(all(feature = "wasm-plugins", feature = "vm"))]
 mod source_plugin;

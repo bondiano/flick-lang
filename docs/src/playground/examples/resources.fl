@@ -1,6 +1,10 @@
 // A resource opened in a scope is closed when the scope ends, in reverse order.
 module Main exposing (main)
 
+import Host
+import Platform
+import Resource
+
 open : String -> Eff {Host.Console} none String
 let open name = task {
   Platform.stdout_line "open \{name}"

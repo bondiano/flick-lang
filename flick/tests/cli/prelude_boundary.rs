@@ -10,7 +10,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{self, Command, Output};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -20,8 +20,8 @@ use crate::common::{flick_in, project};
 
 const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/boundary");
 
-/// Tests run in parallel and may copy the same fixture: each copy gets its own
-/// directory.
+/// Tests run in parallel, in one process or in several, and may copy the same
+/// fixture: each copy gets its own directory.
 static COPIES: AtomicUsize = AtomicUsize::new(0);
 
 /// A copy of `tests/boundary/<name>` in the target's temporary directory, its
@@ -51,8 +51,12 @@ fn fixture(name: &str) -> PathBuf {
     let borrowed: Vec<(&str, &str)> = (contents.iter())
         .map(|(file, text)| (file.as_str(), text.as_str()))
         .collect();
+    // nextest runs each test in a process of its own, which counts from zero
     let copy = COPIES.fetch_add(1, Ordering::Relaxed);
-    project(&format!("boundary-{name}-{copy}"), &borrowed)
+    project(
+        &format!("boundary-{name}-{}-{copy}", process::id()),
+        &borrowed,
+    )
 }
 
 fn expected(name: &str, file: &str) -> String {

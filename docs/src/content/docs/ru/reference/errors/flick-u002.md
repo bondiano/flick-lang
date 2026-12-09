@@ -1,11 +1,14 @@
 ---
 title: "FLICK-U002"
-source_hash: "d6fc07f6e8bbc913"
+source_hash: "020e367688cf2c88"
 ---
 
 Обработчик, созданный из `fun` внутри render `Ui.view`, является новым замыканием при каждом рендере представления. Слушатель, который React хранит, остаётся тем же, но замыкание выделяется заново, и пропсы, содержащие его, никогда не сравниваются как равные. Объявите обработчик один раз как `Action` на верхнем уровне и передавайте различающиеся данные между элементами с помощью `Action.with`.
 
 ```flick
+# import Atom
+# import Action
+#
 # type alias Item = { name : String }
 # items : Atom.Writable (List Item)
 # let items = Atom.make []

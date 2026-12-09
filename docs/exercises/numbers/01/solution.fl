@@ -1,5 +1,8 @@
 module Main exposing (main, percent)
 
+import Host
+import Platform
+
 percent : Int -> Int -> Float
 let percent part whole = Int.to_float part / Int.to_float whole * 100.0
 

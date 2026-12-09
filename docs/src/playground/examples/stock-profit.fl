@@ -2,6 +2,9 @@
 // Keep the cheapest earlier price and the best profit in one pass: O(n).
 module Main exposing (main)
 
+import Host
+import Platform
+
 max_profit : List Int -> Int
 let max_profit = fun
   | [] -> 0

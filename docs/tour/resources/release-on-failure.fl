@@ -1,6 +1,8 @@
 module Main exposing (main)
 
 import Resource exposing (Close(..), own)
+import Host
+import Platform
 
 type error Invalid = Invalid Int
 
