@@ -2,6 +2,9 @@
 // numbers, then splitting, replacing and case mapping the result.
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 /// `++` in a loop: a string that grows by a piece per step.
 grow : Int -> Int -> String -> String
 let rec grow i n acc = if i == n then acc else grow (i + 1) n (acc ++ show i ++ ";")

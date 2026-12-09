@@ -5,6 +5,7 @@ module App.Main exposing (main)
 import Platform
 import Basics.Logic
 import Basics.Vec exposing (pair, to_list)
+import Host
 
 main : Unit ->{Host.Console} Unit
 let main () =

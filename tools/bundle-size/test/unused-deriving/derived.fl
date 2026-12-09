@@ -2,6 +2,9 @@
 // not grow.
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 type Light = Red | Green
   deriving Show, Eq
 

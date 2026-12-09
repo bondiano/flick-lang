@@ -8,6 +8,9 @@ import Mtl.ReaderT as ReaderT exposing (ReaderT)
 import Mtl.StateT as StateT exposing (StateT)
 import Mtl.WriterT as WriterT exposing (WriterT)
 import Test exposing (expect, to)
+import Arbitrary
+import Check
+import Codec
 
 type error Offline = Offline Float
   deriving Eq, Show

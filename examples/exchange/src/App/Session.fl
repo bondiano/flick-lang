@@ -10,6 +10,8 @@ import Book.Feed as Feed exposing (Malformed(..))
 import Book.Tally as Tally exposing (Tally)
 import PriorityQueue exposing (PriorityQueue)
 import Queue exposing (Queue)
+import Host
+import App
 
 /// How many commands, and how many traders send them.
 type alias Settings = { orders : Int; traders : Int }

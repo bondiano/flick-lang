@@ -3,6 +3,13 @@
 module Conduit.Server.Migrate exposing (main)
 
 import Conduit.Server.Schema as Schema
+import Host
+import Config
+import App
+import Database
+import Effect
+import Database.Migrate
+import Platform
 
 /// The database to migrate.
 url : Unit ->{Host.Environment; Config.ConfigError} String

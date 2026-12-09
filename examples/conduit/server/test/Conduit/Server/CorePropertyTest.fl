@@ -2,6 +2,8 @@
 module Conduit.Server.CorePropertyTest exposing (tests)
 
 import Conduit.Server.Slug as Slug
+import Test
+import Gen
 
 /// Whether `text` is a slug's base: words of `a`–`z` and `0`–`9` joined by `-`.
 is_slug : String -> Bool

@@ -2,6 +2,9 @@
 // inserts of pseudo-random keys, then a lookup of each.
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 type Tree = Leaf | Node { left : Tree; key : Int; value : Int; right : Tree }
 
 insert : Int -> Int -> Tree -> Tree

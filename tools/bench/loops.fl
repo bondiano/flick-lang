@@ -2,6 +2,9 @@
 // cost on each target beside the same loop written as a tail call.
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 turns : Int
 let turns = 50000000
 

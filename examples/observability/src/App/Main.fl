@@ -5,6 +5,14 @@
 /// default.
 module App.Main exposing (main)
 
+import Host
+import Config
+import Tracer
+import Metric
+import Effect
+import Otlp
+import Platform
+
 /// Where the collector listens.
 endpoint : Unit ->{Host.Environment; Config.ConfigError} String
 let endpoint () =

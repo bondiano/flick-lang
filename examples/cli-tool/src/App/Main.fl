@@ -4,6 +4,13 @@ module App.Main exposing (main, first_note)
 
 import App.Notes as Notes
 import Cli
+import Host
+import Config
+import App
+import File
+import Platform
+import Cli.Prompt
+import Terminal
 
 /// `NOTES_FILE`, or `notes.txt` in the working directory.
 notes_file : Unit ->{Host.Environment; AppError} String

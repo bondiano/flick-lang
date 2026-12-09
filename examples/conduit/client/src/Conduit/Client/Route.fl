@@ -6,6 +6,8 @@
 /// `/profile/<name>/favorites` and `/article/<slug>`.
 module Conduit.Client.Route exposing (..)
 
+import Atom
+
 /// The tab of a profile beside its own articles.
 type Tab = Favorites
   deriving Eq, Hash, Show, Schema

@@ -4,6 +4,8 @@ import Mtl.Classes exposing (lift)
 import Mtl.ExceptT as ExceptT exposing (ExceptT)
 import Mtl.Identity as Identity exposing (Identity)
 import Mtl.WriterT as WriterT exposing (WriterT(..))
+import Gen
+import Test
 
 ints : Gen.Gen Float
 let ints = Gen.map Int.to_float (Gen.int (0 - 20) 20)

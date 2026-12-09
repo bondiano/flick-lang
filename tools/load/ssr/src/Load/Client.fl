@@ -3,6 +3,14 @@
 module Load.Client exposing (main)
 
 import Load.Page
+import Host
+import Console
+import RawCause
+import Failure
+import Ui.Dom
+import App
+import Atom
+import Function
 
 report : Failure e ->{Host.Console} Unit
 let report failure = Console.log ("supervisor: " ++ RawCause.describe (Failure.inspect failure))

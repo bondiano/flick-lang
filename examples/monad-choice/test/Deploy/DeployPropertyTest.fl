@@ -5,6 +5,7 @@ import Choice.Choices as Choices
 import Deploy.Domain as Domain exposing (Constraints, Tier(..))
 import Deploy.Interpreters as Interpreters
 import Gen
+import Test
 
 constraints_gen : Gen.Gen (Tier, Constraints)
 let constraints_gen =

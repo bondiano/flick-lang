@@ -2,6 +2,10 @@
 // it, and 2 000 shards spread over it.
 module App.Main exposing (main)
 
+import HashRing
+import Host
+import Platform
+
 type alias Node = { name : String; rack : Int }
 
 names : List Node

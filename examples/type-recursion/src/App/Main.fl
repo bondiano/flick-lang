@@ -7,6 +7,7 @@ import Platform
 import App.Folds exposing (Sum, Length)
 import App.Symbols exposing (SymbolChars)
 import App.Board exposing (Cell(..), Board, Ray)
+import Host
 
 /// A value labelled with a natural number.
 type Counted (n : Nat) = Counted String

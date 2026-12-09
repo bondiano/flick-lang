@@ -2,6 +2,10 @@
 // and a fold over what is left.
 module App.Main exposing (main)
 
+import Host
+import HashMap
+import Platform
+
 size : Int
 let size = 10000
 

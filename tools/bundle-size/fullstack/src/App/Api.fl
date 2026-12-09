@@ -6,6 +6,8 @@ import App.Db
 import App.Remote
 import App.Shared
 import Server
+import Host
+import Console
 
 main : Unit ->{Host.Console; AppError} Unit
 let main () = provide Server.node {

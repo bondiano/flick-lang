@@ -3,6 +3,8 @@ module App.Main exposing (main)
 
 import Interp.Check exposing (Term(..))
 import Interp.Value exposing (results)
+import Host
+import Platform
 
 terms : List Term
 let terms = [
