@@ -529,18 +529,41 @@ signature and golden certificates.
   one side only is a pair of the simulation (`Sim.projA`, `Sim.projC`, `Act.projA`), so a typed
   program ends with the literals its copy with the projection replaced by the field ends with
   (`Tm.unproj`, `Typ.unproj`, `Ends.unproj`), and `eta` of the field relates the copies. Not
-  covered: a superclass slot (`proj d (N.slot k)`) and a method field that is no value.
+  covered: a method field that is no value.
 - **Eta-reduction of a method of an instance with premises** (`Formal/Equiv/EtaInst.lean`): the
   dictionary is the instance's global applied to the dictionaries of its context,
   `proj (glob i d₁ … dₖ) l` (`tr_meth_inst`), the global's body `λ δ₁ … λ δₖ. drec c r`
   (`RealRun.inst`). `Equiv.eta_meth_inst` proves `fun x -> show x` and that projection
   contextually equivalent when each argument is such a dictionary (`InstDict`, nested contexts
-  included) and the field `l` of `r` is a value. A step of the dictionary (`DStep`: a global
+  included) and the field `l` of `r` is a value. A step of the dictionary (`DStep`,
+  `Formal/Equiv/DStep.lean`: a global
   unfolds, a β-redex on a record reduces, a record gives its field, inside an application or a
   projection) relates it to the next one both ways by the pairs of globals, β and methods under
   congruences and keeps its typing in any context; replacing the projection of a dictionary by the
   projection of the next one in a program is `Ends.unproj` again (`Unproj`), and after the last
   step `eta` relates the field.
+- **Eta-reduction of a method reached through a superclass slot** (`Formal/Equiv/EtaSuper.lean`):
+  a method of a superclass taken from the dictionary of a subclass is two projections,
+  `proj (proj d (N.slot k)) l` (`tr_meth_super`); T097 writes `let same x y = eq x y` under
+  `Ord a` as `let same = eq`. The slot of an instance's record is the superclass dictionary over
+  the instance's premises, a global applied to dictionaries or a slot of a premise, and no
+  value: a record evaluates a field only when it is projected. So a dictionary step may also run
+  in the field of a record about to be projected (`DStep.inField`, `Tm.putField`), related both
+  ways by the congruences of the simulation (`Sim.putField`) and keeping its typing.
+  `Equiv.eta_meth_dict` proves `fun x -> m x` and `proj D l` contextually equivalent for a
+  closed dictionary term `D` (`DictTm`: an instance or structural global applied to such terms,
+  nested contexts included, or a slot of one, along a chain of superclasses) when the globals'
+  bodies take their premises to records whose slots are dictionary terms over the premises and
+  whose method `l` is a value; `D` then steps to a record whose slots step to records again
+  (`Ready`, `DictTm.ready`), and the projections reach the method by dictionary steps
+  (`EtaHolds.steps`). `Equiv.eta_meth_super` is the case `proj (proj D s) l`. Not covered: `d` a
+  dictionary parameter of the declaration, the form T097 rewrites. A context may bind the
+  parameter to any record of its type, and a field is typed at the pure stage, which allows a
+  recursive call: in `(λ δ. □) (drec Ord {slot_Eq = loop ()})` the expansion is made at once while
+  the projections run forever, so the open form and its expansion are not contextually
+  equivalent in the core. The checker binds the parameter only to the dictionaries of closed
+  derivations, and eta holds of each of them. Nor is a primitive dictionary whose global is no
+  record covered.
 - **T6, the elaboration** (`Formal/Elab/`), with runtime stages `R r e` whose rows take
   variables, constructors whose values carry the dictionaries of their constraints with
   arms on them refined by the most general unifier, and **variance-directed class
@@ -591,7 +614,7 @@ only `propext` and `Quot.sound` (no `Classical.choice`). `Formal/Axioms.lean` pi
 `lzOnce`,
 `MutOk.lzDecl`, `LzSig.typ_run`, `MutOk.lzAwait`, `MutOk.lzWrite`,
 `Elab.Witness.lzSig`, `Equiv.o1a`, `Equiv.o1b`, `Equiv.o1c`, `Equiv.o1a_all`, `Equiv.o1c_all`,
-`Equiv.o2a_all`, `Equiv.EverySim.has`, `Equiv.o4`, `Equiv.o4_open`, `Equiv.eta`, `Equiv.eta_glob`, `Equiv.eta_glob_app`, `Equiv.eta_meth`, `Equiv.eta_meth_inst`, `Equiv.PSteps.det` and `Typ.pure_eval` with
+`Equiv.o2a_all`, `Equiv.EverySim.has`, `Equiv.o4`, `Equiv.o4_open`, `Equiv.eta`, `Equiv.eta_glob`, `Equiv.eta_glob_app`, `Equiv.eta_meth`, `Equiv.eta_meth_inst`, `Equiv.eta_meth_dict`, `Equiv.eta_meth_super`, `Equiv.PSteps.det` and `Typ.pure_eval` with
 `#guard_msgs`, so `lake build` fails on a `sorry` or a new axiom.
 
 T4.3 is the premise G11 of T5 in the form [the answering provide must be live](../docs/formal/runtime.md#the-provide-liveness-premise-is-stronger-than-typing-gives) gives it: an operation answered by a handler of the region `q` happens only while `q` is live.
@@ -1153,7 +1176,8 @@ and `Target`, typed by use as in the core. See [The core as the target](#the-cor
 | §1.5 a reference to a top-level function, whose body is a value, is contextually equivalent to its function | `Equiv.eta_glob` (`Equiv/EtaGlob.lean`); inlining a global, `Tm.inl`, `Typ.inl`, `Ends.inl` (`Equiv/Inline.lean`); the pairs `Sim.globA`, `Sim.globC` (`Equiv/Sim.lean`) |
 | §1.5 a partial application `g a` of a top-level function of two parameters to a value is contextually equivalent to its function | `Equiv.eta_glob_app` (`Equiv/EtaGlob.lean`); the pairs `Sim.betaA`, `Sim.betaC`, `Sim.etaRA`, `Sim.etaRC` (`Equiv/Sim.lean`), `Act.betaA` (`Equiv/ActDef.lean`) |
 | §1.5 an unapplied method of an instance without premises, whose field is a value, is contextually equivalent to its function | `Equiv.eta_meth`, `Tm.unproj`, `Unproj`, `Typ.unproj`, `Ends.unproj` (`Equiv/EtaMeth.lean`); the pairs `Sim.projA`, `Sim.projC` (`Equiv/Sim.lean`), `Act.projA` (`Equiv/ActDef.lean`) |
-| §1.5 an unapplied method of an instance with premises, whose arguments are instance dictionaries and whose field is a value, is contextually equivalent to its function | `Equiv.eta_meth_inst`, `tr_meth_inst`, `InstDict`, `DStep`, `DStep.sim`, `DStep.typ`, `EtaHolds.steps` (`Equiv/EtaInst.lean`); the pairs `Sim.betaA`, `Sim.betaC` (`Equiv/Sim.lean`) |
+| §1.5 an unapplied method of an instance with premises, whose arguments are instance dictionaries and whose field is a value, is contextually equivalent to its function | `Equiv.eta_meth_inst`, `tr_meth_inst`, `InstDict`, `EtaHolds.steps` (`Equiv/EtaInst.lean`); `DStep`, `DStep.sim`, `DStep.typ` (`Equiv/DStep.lean`); the pairs `Sim.betaA`, `Sim.betaC` (`Equiv/Sim.lean`) |
+| §1.5 a method reached through a superclass slot of a closed dictionary term of instance and structural globals, whose method is a value, is contextually equivalent to its function; not a dictionary parameter, which a context may bind to a record whose slot runs forever | `Equiv.eta_meth_super`, `Equiv.eta_meth_dict`, `tr_meth_super`, `DictTm`, `Ready`, `DictTm.ready` (`Equiv/EtaSuper.lean`); `DStep.inField`, `Tm.putField`, `Sim.putField` (`Equiv/DStep.lean`) |
 | Prelude methods and constants of Γ₀ the sugar uses | `Sugar` (`Elab/Sugar.lean`); the schemes of the exports of `Prelude`, `Seq`, `Option`, `Result` and `List` generated from the checker, those the model cannot write listed as skipped with a reason, none today (`Elab/PreludeSchemes.lean`, [Prelude scheme generator with skip list](../docs/formal/elaboration.md#the-scheme-generator-translated-only-the-sugar-names)) |
 | "≈ gives the same result" | the hypothesis `Sim` (`Elab/Hyp.lean`); from the steps of a target `Target.sim` (`Elab/Run.lean`), then `T6b_target` (`Elab/Close.lean`) |
 | §2.4 (Con-Dict), (Case-Dict): constructors with dictionaries, arms that bind them as givens, refined by the most general unifier or dropped | `Ctor`, `Prog.ctors`, `Ty.tcon` (`Elab/Syntax.lean`); `Eqs`, `Unify`, `Clash` (`Elab/Unify.lean`); `Exp.con`, `Exp.caseK`, `Tm.caseK`, `armS`, `armΔ`, `Elab.con`, `Elab.caseK`, `Elab.caseKDead` (`Elab/Source.lean`); the laws `con`, `caseK`, `caseKDead`, `armT` (`Elab/Target.lean`); `Elab.dbelow` (`Elab/T6a.lean`) |
