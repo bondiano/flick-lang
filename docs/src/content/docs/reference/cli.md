@@ -166,8 +166,8 @@ modification time or inode differs.
 
 Only a build the cache may keep, a clean one in a project without
 `--emit-ir`, asks the backend for its output twice, at the same time, and is
-stored only when both answers are equal. `inspect`, `test`, `--emit-ir` and
-builds outside a project ask once.
+stored only when both answers are equal. `run`, `test`, `inspect`, the REPL's
+`:js` and `:go`, `--emit-ir` and builds outside a project ask once.
 
 Checked packages can also come from a read-only replica. Set
 `FLICK_PACKAGE_CACHE_POLICY` to the absolute path of an operator-owned JSON
