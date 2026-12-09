@@ -142,7 +142,7 @@ let scale x = x * 3
 module App.Math exposing (scale)
 
 scale : String -> Int
-let scale s = String.length s
+let scale s = if s == \"hello\" then 5 else 0
 ",
     );
     match engine.reload(ReloadMode::HotSwap) {

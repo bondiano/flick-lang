@@ -429,7 +429,7 @@ fn doctor_notes_a_missing_git_rather_than_failing_on_it() {
 
 #[test]
 fn module_store_persists_plugin_blocks_and_derives_across_cli_runs() {
-    let schema = "module App.Schema exposing (Users, User, user_json)\n\nimport Codec\n\nsql table Users \"users\" {\n  id : bigint primary key as BigInt\n  name : text not null as String\n}\n\ntype alias User = { name : String } deriving Schema\n\nuser_json : PureCodec Json User\nlet user_json = codec User.schema {\n  name = field \"name\" String.json\n}\n";
+    let schema = "module App.Schema exposing (Users, User, user_json)\n\nimport Codec\nimport Std.Base exposing (field)\nimport String\n\nsql table Users \"users\" {\n  id : bigint primary key as BigInt\n  name : text not null as String\n}\n\ntype alias User = { name : String } deriving Schema\n\nuser_json : PureCodec Json User\nlet user_json = codec User.schema {\n  name = field \"name\" String.json\n}\n";
     let ui = "module App.View exposing (badge)\n\nimport Ui\n\nbadge : String -> Ui\nlet badge label = ui { text label }\n";
     let api = "module App.Api exposing (Public)\n\nimport HttpApi.Derive exposing (..)\n\ntype alias Public = {\n  ping : Get \"/ping\" {} Unit {};\n} deriving HttpApi\n";
     let module_store_app = format!(

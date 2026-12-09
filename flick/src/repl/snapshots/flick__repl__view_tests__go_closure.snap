@@ -13,7 +13,7 @@ func init_Repl_View() {
 				[]int32{int32(1), int32(2)},
 				func(fb *flickrt.Fiber, p0 int32) int32 {
 					var l__x24_section int32 = p0
-//line ../../../Repl/View.fl:3
+//line ../../../Repl/View.fl:5
 					return flickrt.AddInt(l__x24_section, int32(1))
 				},
 			),

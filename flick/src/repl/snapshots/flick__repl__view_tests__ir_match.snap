@@ -2,5 +2,6 @@
 source: flick/src/repl/view_tests.rs
 expression: matched
 ---
+… 1 line of session code
 module Repl.View
 let it = (match (Some 41) | (Some n) -> (n + 1) | None -> 0)

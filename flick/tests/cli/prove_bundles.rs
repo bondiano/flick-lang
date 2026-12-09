@@ -42,7 +42,7 @@ const LAWS: &str = "module App.Laws exposing (..)
 import App.Types exposing (..)
 
 proof box_identity (v : Box a)
-where equal (map identity v) v =
+where equal (map (fun x -> x) v) v =
   match v with
   | Box x -> refl
 
@@ -57,7 +57,7 @@ proof box where lawful Functor Box = {
 }
 
 proof good_identity (v : Bad a)
-where equal (good_map identity v) v =
+where equal (good_map (fun x -> x) v) v =
   match v with
   | Empty -> refl
   | Full x -> refl
@@ -103,7 +103,7 @@ fn lemmas_about_other_definitions_certify_no_instance() {
     assert_eq!(code, Some(1), "{stderr}");
     // each lemma's sides are not the law's at `Functor Bad`: unproved
     assert_eq!(stderr.matches("FLICK-T081").count(), 2, "{stderr}");
-    assert!(stderr.contains("`good_identity` proves `App.Types.good_map Prelude.identity v = v` of exactly the definitions it names"), "{stderr}");
+    assert!(stderr.contains("`good_identity` proves `App.Types.good_map (fun x0 -> x0) v = v` of exactly the definitions it names"), "{stderr}");
 }
 
 /// The lemmas of `Box` are not even stated over `Bad`.
@@ -425,7 +425,7 @@ fn a_bundle_over_a_type_variable_needs_lemmas_as_general_as_its_laws() {
 import App.Types exposing (..)
 
 proof pid (v : Pair a a)
-where equal (map identity v) v =
+where equal (map (fun x -> x) v) v =
   match v with
   | Pair e x -> refl
 
@@ -482,7 +482,7 @@ instance Functor Box =
 import App.Types exposing (..)
 
 proof box_identity (v : Box a)
-where equal (map identity v) v =
+where equal (map (fun x -> x) v) v =
   match v with
   | Box x -> refl
 
@@ -562,7 +562,7 @@ where equal (flat_map k (flat_map g v)) (flat_map (fun x -> flat_map k (g x)) v)
   | Kept x -> refl
 
 proof kept_identity (v : Mixed a)
-where equal (kept_map identity v) v =
+where equal (kept_map (fun x -> x) v) v =
   match v with
   | Gone -> refl
   | Kept x -> refl
@@ -609,7 +609,7 @@ fn a_broken_method_fails_its_laws() {
 import App.Mixed exposing (..)
 
 proof map_identity (v : Mixed a)
-where equal (map identity v) v =
+where equal (map (fun x -> x) v) v =
   match v with
   | Gone -> refl
   | Kept x -> refl

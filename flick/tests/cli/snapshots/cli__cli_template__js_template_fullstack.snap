@@ -226,6 +226,7 @@ let main () =
 module App.Store exposing (Store, memory)
 
 import App.Todo exposing (Todo)
+import Ref
 
 service Store =
   all : Unit ->{} List Todo

@@ -88,6 +88,8 @@ fn highlight_emits_ansi_only_when_color_enabled() {
 #[test]
 fn snapshot_ir_views() {
     let mut session = Session::new();
+    // `List` is a module of `std`: a session without packages imports it
+    session.enter("import List").expect("import List");
     let opts = CodeViewOptions::default();
     let opt_opts = CodeViewOptions {
         ir_stage: IrStage::Optimized,
@@ -124,6 +126,8 @@ fn snapshot_ir_views() {
 #[test]
 fn snapshot_bytecode_views() {
     let mut session = Session::with_target("vm");
+    // `List` is a module of `std`: a session without packages imports it
+    session.enter("import List").expect("import List");
     let opts = CodeViewOptions::default();
 
     let closure = render_plain(&mut session, CodeViewKind::Bytecode, CLOSURE_PHRASE, opts)
@@ -159,6 +163,8 @@ fn snapshot_bytecode_views() {
 #[test]
 fn snapshot_js_views() {
     let mut session = Session::new();
+    // `List` is a module of `std`: a session without packages imports it
+    session.enter("import List").expect("import List");
     let opts = CodeViewOptions::default();
 
     let closure = render_plain(&mut session, CodeViewKind::Js, CLOSURE_PHRASE, opts)
@@ -183,6 +189,8 @@ fn snapshot_js_views() {
 #[test]
 fn snapshot_go_views() {
     let mut session = Session::new();
+    // `List` is a module of `std`: a session without packages imports it
+    session.enter("import List").expect("import List");
     let opts = CodeViewOptions::default();
 
     let closure = render_plain(&mut session, CodeViewKind::Go, CLOSURE_PHRASE, opts)

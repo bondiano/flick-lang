@@ -161,10 +161,11 @@ the server over `flick-attach/0.1` and evaluates expressions at VM safe points.
 Keep the same `flick repl --attach` session open in Terminal 2. Allocate a
 persistent `Ref State` cell in the running server heap with `let!`, inspect it,
 and hot-swap `App.Main.handle` to serve `GET /health`, `POST /visit`, and
-`GET /stats`. The new `handle` names `Http.Method`, which the session imports
-first:
+`GET /stats`. The cell is a `Ref` of `std`, and the new `handle` names
+`Http.Method`: the session imports each module before it uses it:
 
 ```text
+flick> import Ref
 flick> let! state = Ref.make initial_state
 state = ref { visits = 0 } : Ref { visits : Int }
 flick> :t state

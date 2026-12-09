@@ -1,7 +1,7 @@
 ---
 title: Горячая перезагрузка HTTP-сервера на ВМ
 description: Подключение REPL к живому HTTP-серверу на ВМ, горячая замена обработчиков поверх keep-alive соединений, атомарная миграция состояния Ref и перезапуск из тёплого образа .fvm.
-source_hash: 60a38d05672ba869
+source_hash: 13b96ae30f411c33
 ---
 
 ВМ Flick запускает нативные HTTP-серверы через `Http.Server.serve`, позволяет
@@ -166,10 +166,12 @@ Globals in App.Main:
 Оставаясь в той же сессии `flick repl --attach` в Терминале 2, выделите в куче
 работающего сервера постоянную ячейку `Ref State` через `let!`, осмотрите её и
 выполните горячую замену `App.Main.handle` с маршрутами `GET /health`,
-`POST /visit` и `GET /stats`. Новый `handle` обращается к `Http.Method`,
-поэтому сессия сначала импортирует этот модуль:
+`POST /visit` и `GET /stats`. Ячейка — это `Ref` из `std`, а новый `handle`
+обращается к `Http.Method`: сессия импортирует каждый модуль до того, как к нему
+обратиться:
 
 ```text
+flick> import Ref
 flick> let! state = Ref.make initial_state
 state = ref { visits = 0 } : Ref { visits : Int }
 flick> :t state

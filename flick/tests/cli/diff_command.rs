@@ -36,7 +36,7 @@ fn diff_names_the_changes_since_a_tag_and_the_bump() {
     git(&dir, &["commit", "--quiet", "-m", "v1"]);
     git(&dir, &["tag", "v1.2.3"]);
 
-    let v2 = "module Lib.Api exposing (greet, shout)\n\ngreet : String -> Int -> String\nlet greet name times = String.repeat times name\n\nshout : String -> String\nlet shout s = s ++ \"!\"\n";
+    let v2 = "module Lib.Api exposing (greet, shout)\n\ngreet : String -> Int -> String\nlet greet name times = if times > 1 then name ++ name else name\n\nshout : String -> String\nlet shout s = s ++ \"!\"\n";
     fs::write(dir.join("src/Lib/Api.fl"), v2).expect("write");
     let out = flick_in(&dir, &["diff"]);
     let stdout = String::from_utf8_lossy(&out.stdout);

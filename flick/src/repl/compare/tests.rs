@@ -247,6 +247,10 @@ fn vm_prepare_compare_literalizes_data_let_bang_and_refuses_non_data_deps() {
         EngineResponse::Output { .. }
     ));
     assert!(matches!(
+        vm.eval("import Ref", Arc::clone(&interrupt)),
+        EngineResponse::Output { .. }
+    ));
+    assert!(matches!(
         vm.eval("let! r = Ref.make 7", Arc::clone(&interrupt)),
         EngineResponse::Output { .. }
     ));
@@ -260,7 +264,8 @@ fn vm_prepare_compare_literalizes_data_let_bang_and_refuses_non_data_deps() {
     let plan = vm
         .prepare_compare("x + 1")
         .expect("plain-data let! allowed");
-    assert_eq!(plan.preamble.len(), 1);
+    // the preamble keeps the session's `import Ref` beside the literal `x`
+    assert_eq!(plan.preamble.len(), 2);
 
     // Direct dependency on `r` is refused naming binding, type, and phrase.
     let err = vm
@@ -268,7 +273,7 @@ fn vm_prepare_compare_literalizes_data_let_bang_and_refuses_non_data_deps() {
         .expect_err("non-data Ref must be refused");
     assert!(err.contains("cannot compare: r"), "got: {err}");
     assert!(err.contains("Ref Int"), "got: {err}");
-    assert!(err.contains("phrase 2"), "got: {err}");
+    assert!(err.contains("phrase 3"), "got: {err}");
     assert!(err.contains("mutable Ref"), "got: {err}");
 
     // Indirect dependency through `read_r` is also caught and refused.
@@ -276,7 +281,7 @@ fn vm_prepare_compare_literalizes_data_let_bang_and_refuses_non_data_deps() {
         .prepare_compare("read_r ()")
         .expect_err("indirect non-data dependency must be refused");
     assert!(indirect.contains("cannot compare: r"), "got: {indirect}");
-    assert!(indirect.contains("phrase 2"), "got: {indirect}");
+    assert!(indirect.contains("phrase 3"), "got: {indirect}");
 
     let _ = vm.shutdown();
 }

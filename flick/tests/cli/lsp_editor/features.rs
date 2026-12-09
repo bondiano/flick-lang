@@ -101,6 +101,8 @@ let describe t x =
 
 const SOURCE: &str = "module App.Geo exposing (Shape(..), area, scaled, counted)
 
+import List
+
 type Shape = Circle Float | Square Float
 
 add3 : Float -> Float -> Float -> Float
@@ -179,7 +181,7 @@ fn outline_tokens_folding_hints_and_signature_help() {
             .as_array()
             .expect("folds")
             .iter()
-            .any(|f| f["startLine"] == 10),
+            .any(|f| f["startLine"] == 12),
         "{folds}"
     );
 
@@ -203,7 +205,7 @@ fn outline_tokens_folding_hints_and_signature_help() {
         "textDocument/typeDefinition",
         &json!({ "textDocument": doc, "position": at(SOURCE, "shape with") }),
     );
-    assert_eq!(typedef["result"]["range"]["start"]["line"], 2, "{typedef}");
+    assert_eq!(typedef["result"]["range"]["start"]["line"], 4, "{typedef}");
     lsp.close();
 }
 

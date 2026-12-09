@@ -53,6 +53,7 @@ fn repl_backend_command_reports_vm_and_recovers_after_unavailable_backend() {
 fn repl_restart_and_rerun_follow_unified_three_step_policy() {
     let script = "\
 import Platform
+import Ref
 let triple = (* 3)
 let! xs = task { Platform.stdout_line \"once-cli\"; [1, 2, 3] }
 let! r = Ref.make 7
@@ -61,7 +62,7 @@ let! r = Ref.make 7
 :t r
 List.map triple xs
 Ref.get r
-:rerun 4
+:rerun 5
 Ref.get r
 :quit
 ";
@@ -82,7 +83,7 @@ Ref.get r
         "effectful `let!` must NOT re-run during `:restart`:\nstdout={out_text}\nstderr={err_text}"
     );
     assert!(
-        out_text.contains("restarted vm; restored 2 declarations, 1 value; lost: r"),
+        out_text.contains("restarted vm; restored 3 declarations, 1 value; lost: r"),
         "expected unified restore summary line:\nstdout={out_text}\nstderr={err_text}"
     );
     assert!(
@@ -95,12 +96,12 @@ Ref.get r
         "expected `:t r` to remain `Ref Int` before and after `:restart`:\nstdout={out_text}"
     );
     assert!(
-        err_text.contains("`r`") && err_text.contains(":rerun 4"),
-        "expected lost-binding diagnostic naming `:rerun 4` in stderr:\n{err_text}"
+        err_text.contains("`r`") && err_text.contains(":rerun 5"),
+        "expected lost-binding diagnostic naming `:rerun 5` in stderr:\n{err_text}"
     );
     assert!(
         out_text.contains("7 : Int"),
-        "expected `:rerun 4` to recreate `r` and evaluate `Ref.get r` -> `7 : Int`:\nstdout={out_text}\nstderr={err_text}"
+        "expected `:rerun 5` to recreate `r` and evaluate `Ref.get r` -> `7 : Int`:\nstdout={out_text}\nstderr={err_text}"
     );
 }
 

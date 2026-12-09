@@ -62,7 +62,9 @@ fn alloc_list_map_range_1000_matches_standalone_tier0_exact_counts() {
     let expr = "List.map (+ 1) (List.range 0 1000)";
 
     // Reference standalone tier-0 execution of the exact same lowered expression.
+    // `List` is a module of `std`: a session without packages imports it
     let mut ref_session = Session::with_target("vm");
+    ref_session.enter("import List").expect("import List");
     let accepted = ref_session.enter(expr).expect("enter reference expr");
     let entry = MemoryName::new(&accepted.phrase.module, "it");
     let lowered = lower::lower(&accepted.compilation, slice::from_ref(&entry), false)
@@ -81,6 +83,7 @@ fn alloc_list_map_range_1000_matches_standalone_tier0_exact_counts() {
 
     // REPL `:alloc --check-leaks` must report the exact same tier-0 counts.
     let mut engine = VmReplEngine::with_print_options(PrintOptions::plain());
+    let _ = engine.eval("import List", Arc::new(AtomicBool::new(false)));
     let resp = engine.measure_alloc(
         &format!("--check-leaks {expr}"),
         Arc::new(AtomicBool::new(false)),

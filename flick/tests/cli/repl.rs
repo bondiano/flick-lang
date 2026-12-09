@@ -419,6 +419,7 @@ import OrderedMap
 OrderedMap.empty
 [OrderedMap.empty]
 List.range 0 10000
+import Ref
 type Node = Node (Ref (Option Node))
 let! r = Ref.make (None : Option Node)
 let! () = Ref.set r (Some (Node r))

@@ -42,10 +42,12 @@ where
   clamp_nonneg x
 ";
 
+    // `Int` is std's
+    let manifest = format!("{LIB}{PACKAGES}");
     let dir = project(
         "prove_contracts_cache_bypass",
         &[
-            ("flick.toml", LIB),
+            ("flick.toml", manifest.as_str()),
             ("src/App/Math.fl", helper_ok),
             ("src/App/Use.fl", main),
         ],
@@ -246,9 +248,14 @@ where
 =
   Option.filter (> 0) opt
 ";
+    // `Option.filter` is std's
+    let manifest = format!("{LIB}{PACKAGES}");
     let dir = project(
         "prove_contracts_foreign_span",
-        &[("flick.toml", LIB), ("src/App/BuiltinRefusal.fl", source)],
+        &[
+            ("flick.toml", &manifest),
+            ("src/App/BuiltinRefusal.fl", source),
+        ],
     );
 
     let out = flick_in(&dir, &["--diagnostics", "json", "prove"]);
@@ -449,7 +456,8 @@ where
 =
   twice x
 ";
-    let manifest = format!("{LIB}\n[lint]\nshort-functions = \"warn\"\n");
+    // `Int` is std's
+    let manifest = format!("{LIB}\n[lint]\nshort-functions = \"warn\"\n\n{PACKAGES}");
     let dir = project(
         "prove_contracts_shortened_helpers",
         &[("flick.toml", &manifest), ("src/App/Clamp.fl", source)],

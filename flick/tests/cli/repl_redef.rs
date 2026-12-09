@@ -85,6 +85,7 @@ call_greet ()
 #[test]
 fn repl_redef_type_migration_and_migrate_command_via_cli() {
     let script = "\
+import Ref
 type alias State = { count : Int }
 let! state = Ref.make { count = 1 }
 :redef type alias State = { count : Int; tag : String } with fun _ -> todo
