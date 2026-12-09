@@ -75,6 +75,7 @@ VM builds consume its portable IR and materialize their own target output.
 Executable files, platform-specific outputs and remote tool invocations
 are outside this protocol. The HTTPS reader accepts at most 1 MiB of
 catalog and 512 MiB per object, with a five-second request timeout.
+Each request carries `User-Agent: flick/<version>`, the version of the CLI.
 Plain HTTP is available on IPv4 loopback for local replication tests.
 
 The CLI fixture `checked_package_replica_requires_a_pinned_compatible_action`
