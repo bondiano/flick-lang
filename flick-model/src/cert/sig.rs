@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::rc::Rc;
 
 use flick_core::numeric::{Arith, Num};
+use flick_core::types::lang::{self, Lang};
 
 use crate::check::{elided, prim_scheme};
 use crate::decls::Decls;
@@ -269,6 +270,13 @@ fn signs(
         .collect()
 }
 
+/// `Some` or `None` of the language's `Option`, which generated programs use.
+fn option_constructor(p: &Path) -> bool {
+    [Lang::Some, Lang::None]
+        .into_iter()
+        .any(|c| lang::is(c, &p.module, &p.name))
+}
+
 impl Sig {
     pub fn of(decls: &Decls) -> Sig {
         let module = fixture_module();
@@ -278,8 +286,7 @@ impl Sig {
         });
         let mut ctors = BTreeMap::new();
         for (p, s) in &decls.constructors {
-            let ours = &*p.module == module
-                || (&*p.module == "Prelude" && ["Some", "None"].contains(&&*p.name));
+            let ours = &*p.module == module || option_constructor(p);
             if let (true, Some(c)) = (ours, ctor(s, &types)) {
                 ctors.insert(p.to_string(), c);
             }

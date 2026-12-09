@@ -4,13 +4,15 @@
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
+use flick_core::types::lang::{self, Lang};
+
 use super::{Env, caps, con, row, ty};
 use crate::syntax::Path;
 use crate::types::{Caps, Kind, Type};
 
 /// Types with hidden storage: the qualifier of a value is their first
 /// argument, as `appQ` of the scheme translation.
-const STORED: [&str; 1] = ["Seq"];
+const STORED: [Lang; 1] = [Lang::Seq];
 
 /// What a certificate's writer knows of the data types of its signature.
 #[derive(Default)]
@@ -74,7 +76,7 @@ pub(super) fn data(t: &Type, c: Option<&Caps>, env: &Env) -> Result<String, Stri
     args.reverse();
     // the owner of a region is the core's own type
     if let (Type::Con(p), [s]) = (head, &args[..])
-        && p.to_string() == "Fiber.Owner"
+        && lang::is(Lang::Owner, &p.module, &p.name)
     {
         return Ok(format!("(.owner {})", ty(s, env)?));
     }
@@ -85,7 +87,7 @@ pub(super) fn data(t: &Type, c: Option<&Caps>, env: &Env) -> Result<String, Stri
     };
     if let Type::Con(p) = head
         && (types.is_some_and(|ts| ts.stored.contains(p))
-            || c.is_some() && STORED.contains(&&*p.name))
+            || c.is_some() && STORED.iter().any(|s| lang::is(*s, &p.module, &p.name)))
     {
         out = format!(
             "(.tapp {out} (.caps {}))",

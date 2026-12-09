@@ -20,6 +20,7 @@ pub mod hotswap;
 pub mod hotswap_migrations;
 pub mod hotswap_vm_diff;
 pub mod ir_let_types;
+pub mod language_only;
 pub mod leaks;
 pub mod live;
 pub mod live_cases;
