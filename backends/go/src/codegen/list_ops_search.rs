@@ -11,7 +11,7 @@ use super::derive_ops::TypedMethod;
 use super::go_type::{GoType, OptRepr, Typed};
 use super::layout::{Code, call};
 use super::list_cb_emit::{cb_is_pure, has_var_assign};
-use super::list_ops::elem_value_box_fn;
+use super::list_ops::{elem_value_box_fn, slice_opt};
 use super::list_typed::elem_cmp_fn_expr;
 use super::scalar_ops::ScalarMethod;
 use super::typed::resolve_scalar_method_head;
@@ -162,15 +162,19 @@ impl<'a> Gen<'a> {
                 },
                 [self.context(), xs_doc, cb_doc],
             )),
-            OptRepr::Flag(_) => Code::call(call(
-                a,
-                if last {
+            OptRepr::Flag(_) => {
+                let f = if last {
                     "flickrt.ListFindLastOpt"
                 } else {
                     "flickrt.ListFindOpt"
-                },
-                [self.context(), xs_doc, cb_doc],
-            )),
+                };
+                slice_opt(
+                    a,
+                    call(a, f, [self.context(), xs_doc, cb_doc]),
+                    &elem,
+                    &repr,
+                )
+            }
             OptRepr::RefSentinel => {
                 let box_fn = elem_value_box_fn(&elem);
                 Code::call(call(

@@ -376,3 +376,30 @@ fn ac5_debug_and_release_give_identical_stdout_across_list_and_projection_corpus
         assert_eq!(rel_out, dbg_out, "{label} debug vs release stdout mismatch");
     }
 }
+
+/// Issue #1843: an `Option` of a fixed-width scalar carries a boxed payload
+/// while the list stays a typed slice, so `filter_map`, `find`, `find_last`
+/// and `get` convert between the two instead of emitting Go that does not compile.
+#[test]
+fn option_of_a_fixed_width_scalar_unwraps_into_and_out_of_a_typed_slice() {
+    let src = r#"module App.Main exposing (main)
+
+import Int64
+import Int8
+
+main : Unit ->{Host.Console; AppError} Unit
+let main () =
+  let xs = List.filter_map Int64.parse ["1", "x", "20"]
+  Platform.stdout_line (show (List.length (List.filter_map Int64.parse ["1", "2"])))
+  Platform.stdout_line (show (List.filter_map (fun _ -> Some 5i8) ["a"]))
+  Platform.stdout_line (show (List.find (> 1i64) xs, List.find_last (< 9i64) xs))
+  Platform.stdout_line (show (List.get 1 xs, List.get 2 xs))
+  Platform.stdout_line (show (Option.with_default 0i64 (List.get 1 (List.sort [3i64, 1i64, 2i64]))))
+"#;
+    let expected = "2\n[5]\n(Some 20, Some 1)\n(Some 20, None)\n2";
+    for release in [false, true] {
+        let (art, diags) = build_go_program(src, release);
+        assert!(diags.is_empty(), "{diags:#?}");
+        assert_eq!(run_emitted_go(&art).trim(), expected, "release={release}");
+    }
+}

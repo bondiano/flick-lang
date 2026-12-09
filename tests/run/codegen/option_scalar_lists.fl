@@ -1,0 +1,63 @@
+// `filter_map`, `find`, `find_last`, `get`, `head` and `last` over lists of
+// scalars other than `Int`, also lists `sort`, `sort_by` and `map` produce,
+// give back the element itself on every target, whether the `Option` of that
+// scalar carries it unboxed or boxed.
+module App.Main exposing (main)
+
+import Float32
+import Int64
+import Int8
+import UInt64
+
+flag : String -> Option Bool
+let flag s = if s == "t" then Some true else if s == "f" then Some false else None
+
+descending : Int64 -> Int64 -> Ordering
+let descending = (compare _2 _1)
+
+main : Unit ->{Host.Console; AppError} Unit
+let main () =
+  Platform.stdout_line (show (List.length (List.filter_map Int64.parse ["1", "2"])))
+  let i64s = List.filter_map Int64.parse ["7", "x", "30"]
+  Platform.stdout_line (show i64s)
+  Platform.stdout_line (show (List.filter_map (fun _ -> Some 5i64) ["a", "b"]))
+  Platform.stdout_line (show (List.filter_map Int64.from_bigint [1n, 99999999999999999999n, 3n]))
+  Platform.stdout_line (show (List.find (> 10i64) i64s))
+  Platform.stdout_line (show (List.find (> 99i64) i64s))
+  Platform.stdout_line (show (List.find_last (< 10i64) i64s))
+  Platform.stdout_line (show (List.get 1 i64s))
+  Platform.stdout_line (show (List.get 2 i64s))
+  Platform.stdout_line (show (List.head i64s, List.last i64s))
+  Platform.stdout_line (show (Option.with_default 0i64 (Int64.parse "5")))
+  let sorted = List.sort [3i64, 1i64, 2i64]
+  Platform.stdout_line (show (Option.with_default 0i64 (List.get 1 sorted)))
+  Platform.stdout_line (show (List.get 0 (List.sort_by descending [3i64, 1i64, 2i64])))
+  match List.get 1 (List.map (* 10i64) [1i64, 2i64]) with
+  | Some x -> Platform.stdout_line (show x)
+  | None -> Platform.stdout_line "none"
+  let floats = List.filter_map Float.parse ["1.5", "y", "2.25"]
+  Platform.stdout_line (show floats)
+  Platform.stdout_line (show (List.find (> 2.0) floats))
+  Platform.stdout_line (show (List.find_last (< 2.0) floats))
+  Platform.stdout_line (show (List.get 0 floats))
+  let bools = List.filter_map flag ["t", "?", "f"]
+  Platform.stdout_line (show bools)
+  Platform.stdout_line (show (List.find not bools))
+  Platform.stdout_line (show (List.find_last identity bools))
+  Platform.stdout_line (show (List.get 1 bools))
+  let i8s = List.filter_map Int8.parse ["5", "300", "12"]
+  Platform.stdout_line (show i8s)
+  Platform.stdout_line (show (List.find (> 5i8) i8s))
+  Platform.stdout_line (show (List.find_last (< 12i8) i8s))
+  Platform.stdout_line (show (List.get 1 i8s))
+  let u64s = List.filter_map UInt64.parse ["18446744073709551615", "-1", "4"]
+  Platform.stdout_line (show u64s)
+  Platform.stdout_line (show (List.find (< 5u64) u64s))
+  Platform.stdout_line (show (List.find_last (> 5u64) u64s))
+  Platform.stdout_line (show (List.get 0 u64s))
+  let f32s = List.filter_map Float32.parse ["0.5", "z", "2.5"]
+  Platform.stdout_line (show f32s)
+  Platform.stdout_line (show (List.find (> 1.0f32) f32s))
+  Platform.stdout_line (show (List.find_last (< 1.0f32) f32s))
+  Platform.stdout_line (show (List.get 1 f32s))
+  Platform.stdout_line (show (List.get 7 f32s))

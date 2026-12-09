@@ -2,11 +2,11 @@
 //! non-callback `"flick:rt"` list primitives.
 
 use flick_ir::{Binding as IrBinding, Expr, ExprKind, IrType, ItemKind, Stage};
-use flick_pretty::{Document, docvec};
+use flick_pretty::{Document, DocumentArena, docvec};
 
 use super::Gen;
 use super::arith::Native;
-use super::go_type::{GoType, OptRepr, Typed, Want};
+use super::go_type::{GoType, OptPayload, OptRepr, Typed, Want};
 use super::layout::{Code, call, list};
 use super::list_typed::{empty_list_doc, list_box_expr};
 
@@ -364,7 +364,7 @@ impl<'a> Gen<'a> {
 }
 
 pub(super) fn emit_get_opt<'a>(
-    a: &'a flick_pretty::DocumentArena<'a>,
+    a: &'a DocumentArena<'a>,
     idx: Document<'a>,
     xs: Document<'a>,
     elem: &GoType,
@@ -372,7 +372,7 @@ pub(super) fn emit_get_opt<'a>(
 ) -> Code<'a> {
     match repr {
         OptRepr::BoolSentinel => Code::call(call(a, "flickrt.ListGetBool", [idx, xs])),
-        OptRepr::Flag(_) => Code::call(call(a, "flickrt.ListGetOpt", [idx, xs])),
+        OptRepr::Flag(_) => slice_opt(a, call(a, "flickrt.ListGetOpt", [idx, xs]), elem, repr),
         OptRepr::RefSentinel => {
             let box_fn = elem_value_box_fn(elem);
             Code::call(call(
@@ -382,6 +382,24 @@ pub(super) fn emit_get_opt<'a>(
             ))
         }
     }
+}
+
+/// `opt`, the `Opt[T]` a slice helper returns for an element of type `elem`,
+/// in the representation `repr`. An `Option` of a scalar without a typed
+/// payload of its own, such as `Int64`, holds the boxed element instead.
+pub(super) fn slice_opt<'a>(
+    a: &'a DocumentArena<'a>,
+    opt: Document<'a>,
+    elem: &GoType,
+    repr: &OptRepr,
+) -> Code<'a> {
+    let OptRepr::Flag(OptPayload::Value) = repr else {
+        return Code::call(opt);
+    };
+    let box_fn = a.text(a.alloc_str(&elem_value_box_fn(elem)));
+    // `OptFlagMap` returns an unnamed struct of `Opt`'s layout; convert it back.
+    let boxed = call(a, "flickrt.OptFlagMap", [opt, box_fn]);
+    Code::call(call(a, "flickrt.Opt[flickrt.Value]", [boxed]))
 }
 
 pub(super) fn elem_value_box_fn(elem: &GoType) -> String {
