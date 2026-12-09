@@ -56,7 +56,8 @@ target = "go"
 
 /// Notice: NO `watch = [...]` in `flick.toml` — `Meta.guarded` comes purely from
 /// `metadata().watch`!
-const META_LIB_TOML: &str = r#"schema-version = 1
+const META_LIB_TOML: &str = concat!(
+    r#"schema-version = 1
 
 [package]
 name = "meta"
@@ -65,7 +66,13 @@ plugin = "meta.wasm"
 
 [project]
 kind = "lib"
-"#;
+
+[dependencies]
+std = ""#,
+    env!("CARGO_PKG_VERSION"),
+    r#""
+"#
+);
 
 const META_MODULE: &str = r#"module Meta exposing (..)
 
