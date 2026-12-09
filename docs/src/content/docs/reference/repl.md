@@ -88,6 +88,7 @@ auto-awaits an `Eff` task if needed, and binds the resulting pure value into
 the session so later phrases can read it without re-running the effect:
 
 ```text
+flick> import Host
 flick> let! t = Host.Clock.current_time_millis ()
 flick> t > 0.0
 true : Bool
