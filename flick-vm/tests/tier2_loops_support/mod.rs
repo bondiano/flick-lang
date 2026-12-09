@@ -53,6 +53,7 @@ module Loops.Test exposing (
 )
 
 import Ref
+import Std.Base exposing (timeout_option)
 
 overflow_add : Int -> Int -> Int
 let overflow_add count seed =

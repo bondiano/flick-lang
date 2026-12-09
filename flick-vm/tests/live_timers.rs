@@ -262,6 +262,7 @@ import Effect
 import Platform
 import Duration
 import Result
+import Std.Base exposing (timeout_option)
 
 main : Unit ->{Async, Host.Console, Host.Clock} Unit
 let main () =
