@@ -7,7 +7,7 @@
 //! it expects is not there. These are read as text: a workflow has no schema
 //! here, and the assertions are about the shape of the file.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -69,6 +69,22 @@ fn jobs(text: &str) -> BTreeMap<String, Vec<String>> {
         }
     }
     found
+}
+
+/// The jobs a job's `needs:` names, written `needs: a` or `needs: [a, b]`.
+fn needs(body: &[String]) -> Vec<String> {
+    body.iter()
+        .find_map(|line| line.strip_prefix("    needs:"))
+        .map(|list| {
+            list.trim()
+                .trim_start_matches('[')
+                .trim_end_matches(']')
+                .split(',')
+                .map(|job| job.trim().to_owned())
+                .filter(|job| !job.is_empty())
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// The `gh release create` of a workflow, its continued lines joined.
@@ -213,7 +229,27 @@ fn docs_deploys_independently_on_push_and_dispatch() {
         "`docs.yml` must not wait on the full CI workflow via `workflow_run`"
     );
     let jobs = jobs(&text);
-    let build = jobs.get("build").expect("a `build` job").join("\n");
+    let deploy = jobs.get("deploy").expect("a `deploy` job");
+    assert!(
+        deploy.join("\n").contains("actions/deploy-pages"),
+        "`docs.yml` `deploy` must deploy the Pages artifact"
+    );
+    // the jobs publication waits on, directly or through the jobs they need
+    let mut gated = BTreeSet::new();
+    let mut pending = needs(deploy);
+    while let Some(job) = pending.pop() {
+        let body = jobs
+            .get(&job)
+            .unwrap_or_else(|| panic!("`deploy` waits on `{job}`, which `docs.yml` lacks"));
+        if gated.insert(job) {
+            pending.extend(needs(body));
+        }
+    }
+    let checked = gated
+        .iter()
+        .map(|job| jobs[job].join("\n"))
+        .collect::<Vec<_>>()
+        .join("\n");
     for gate in [
         "docs/scripts/parity.mjs",
         "just docs-wasm",
@@ -222,16 +258,15 @@ fn docs_deploys_independently_on_push_and_dispatch() {
         "pnpm -C docs build",
         "docs/scripts/links.mjs",
         "docs/scripts/chunks.mjs",
-        "actions/upload-pages-artifact",
     ] {
         assert!(
-            build.contains(gate),
-            "`docs.yml` `build` must run `{gate}` before uploading the Pages artifact"
+            checked.contains(gate),
+            "`docs.yml` must run `{gate}` in a job `deploy` waits on: {gated:?}"
         );
     }
-    let deploy = jobs.get("deploy").expect("a `deploy` job").join("\n");
+    let build = jobs.get("build").expect("a `build` job").join("\n");
     assert!(
-        deploy.contains("needs: build") && deploy.contains("actions/deploy-pages"),
-        "`docs.yml` `deploy` must deploy the artifact built by `build`"
+        gated.contains("build") && build.contains("actions/upload-pages-artifact"),
+        "`docs.yml` `deploy` must deploy the artifact `build` uploads"
     );
 }

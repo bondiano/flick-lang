@@ -23,25 +23,94 @@ concurrency:
   group: pages-${{ github.ref }}
   cancel-in-progress: false
 
+# The playground's WASM, the compiler and the examples check run side by side;
+# the site is built from the first two, and publication waits on all of them.
+# One job doing everything in turn took 26 to 46 minutes in December 2026.
 jobs:
-  build:
+  # the browser compiler and VM, held to their size budgets
+  wasm:
     runs-on: ubuntu-26.04
-    # 22-34.5 minutes on 2026-12-05, about 10 of them e2e builds of the compiler
-    timeout-minutes: 50
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup show active-toolchain || rustup toolchain install
+      # CI's e2e jobs save this cache; a docs job builds only part of it
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: e2e
+          save-if: false
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just@1.59.0
+      # `just wasm` tests and runs the deduplication script
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .tool-versions
+      # the wasm-bindgen CLI `just docs-wasm` installs
+      - uses: actions/cache@v6
+        with:
+          path: target/tools
+          key: tools-${{ runner.os }}-wasm-bindgen-0.2.130
+      - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+      - name: Install the pinned WASM optimizer
+        run: |
+          binaryen=$(nix build --no-link --print-out-paths .#binaryen)
+          echo "$binaryen/bin" >> "$GITHUB_PATH"
+      - run: just docs-wasm
+      - uses: actions/upload-artifact@v7
+        with:
+          name: playground-wasm
+          path: docs/src/playground/wasm
+          retention-days: 1
+
+  # the compiler the site and the book's chapters run
+  compiler:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup show active-toolchain || rustup toolchain install
+      # the optimized `e2e` profile of CI, so Wasmtime compiles backend
+      # components quickly during `pnpm -C docs build`
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: e2e
+          save-if: false
+      # the binary only: the e2e test binary and `flick-vm` serve CI's suites
+      - run: cargo build --profile e2e -p flick --bin flick
+      - uses: actions/upload-artifact@v7
+        with:
+          name: compiler
+          path: target/e2e/flick
+          retention-days: 1
+
+  examples:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
     env:
+      FLICK_STD_PATH: ${{ github.workspace }}/packages/std
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: e2e
+          save-if: false
+      - run: cargo test --profile e2e -p flick-core --test corpus docs_examples_check
+
+  build:
+    needs: [wasm, compiler]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 35
+    env:
+      FLICK_BIN: ${{ github.workspace }}/target/e2e/flick
       FLICK_STD_PATH: ${{ github.workspace }}/packages/std
       FLICK_WASMTIME_CACHE_DIR: ${{ github.workspace }}/target/tmp/wasmtime-cache
     steps:
       - uses: actions/checkout@v7
-      - run: rustup show active-toolchain || rustup toolchain install
-      # share the optimized `e2e` compiler cache with CI so Wasmtime compiles
-      # backend components quickly during `pnpm -C docs build`
-      - uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: e2e
-      - uses: taiki-e/install-action@v2
-        with:
-          tool: just@1.59.0
       # version comes from `packageManager` in package.json
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
@@ -53,34 +122,28 @@ jobs:
           go-version-file: runtime-go/go.mod
           cache-dependency-path: runtime-go/go.sum
       - run: node docs/scripts/parity.mjs
-      # the wasm-bindgen CLI `just docs-wasm` installs
-      - uses: actions/cache@v6
-        with:
-          path: target/tools
-          key: tools-${{ runner.os }}-wasm-bindgen-0.2.130
       - run: pnpm install --frozen-lockfile
       - name: Test browser REPL room protocols
         run: node --test tools/repl-rooms/*.test.mjs docs/test/{peer-*,p2p-room,pipe-*,room-*}.test.ts
-      - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31
+      # what `just docs-wasm` built in `wasm`
+      - uses: actions/download-artifact@v8
         with:
-          extra_nix_config: |
-            experimental-features = nix-command flakes
-      - name: Install the pinned WASM optimizer
+          name: playground-wasm
+          path: docs/src/playground/wasm
+      - uses: actions/download-artifact@v8
+        with:
+          name: compiler
+          path: target/e2e
+      - name: Build the runtime packages
         run: |
-          binaryen=$(nix build --no-link --print-out-paths .#binaryen)
-          echo "$binaryen/bin" >> "$GITHUB_PATH"
-      - name: Build playground WASM and compiler
-        run: |
-          just docs-wasm
-          just e2e-compiler
+          # an artifact does not keep the executable bit
+          chmod +x "$FLICK_BIN"
           pnpm -C runtime build
           pnpm -C packages/effect-ts build
-      - name: Check documentation examples and build site
+      - name: Check the book's chapters and build the site
         env:
-          FLICK_BIN: ${{ github.workspace }}/target/e2e/flick
           PUBLIC_FLICK_REPL_ROOM_SERVER: ${{ vars.FLICK_REPL_ROOM_SERVER }}
         run: |
-          cargo test --profile e2e -p flick-core --test corpus docs_examples_check
           node --test docs/test/book-chapters.test.ts
           pnpm -C docs typecheck
           pnpm -C docs build
@@ -91,7 +154,7 @@ jobs:
           path: docs/dist
 
   deploy:
-    needs: build
+    needs: [build, examples]
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
