@@ -1,6 +1,7 @@
 // `filter_map`, `find`, `find_last`, `get`, `head` and `last` over lists of
-// scalars other than `Int` give back the element itself on every target,
-// whether the `Option` of that scalar carries it unboxed or boxed.
+// scalars other than `Int`, also lists `sort`, `sort_by` and `map` produce,
+// give back the element itself on every target, whether the `Option` of that
+// scalar carries it unboxed or boxed.
 module App.Main exposing (main)
 
 import Float32
@@ -10,6 +11,9 @@ import UInt64
 
 flag : String -> Option Bool
 let flag s = if s == "t" then Some true else if s == "f" then Some false else None
+
+descending : Int64 -> Int64 -> Ordering
+let descending = (compare _2 _1)
 
 main : Unit ->{Host.Console; AppError} Unit
 let main () =
@@ -24,6 +28,13 @@ let main () =
   Platform.stdout_line (show (List.get 1 i64s))
   Platform.stdout_line (show (List.get 2 i64s))
   Platform.stdout_line (show (List.head i64s, List.last i64s))
+  Platform.stdout_line (show (Option.with_default 0i64 (Int64.parse "5")))
+  let sorted = List.sort [3i64, 1i64, 2i64]
+  Platform.stdout_line (show (Option.with_default 0i64 (List.get 1 sorted)))
+  Platform.stdout_line (show (List.get 0 (List.sort_by descending [3i64, 1i64, 2i64])))
+  match List.get 1 (List.map (* 10i64) [1i64, 2i64]) with
+  | Some x -> Platform.stdout_line (show x)
+  | None -> Platform.stdout_line "none"
   let floats = List.filter_map Float.parse ["1.5", "y", "2.25"]
   Platform.stdout_line (show floats)
   Platform.stdout_line (show (List.find (> 2.0) floats))

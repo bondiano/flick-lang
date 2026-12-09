@@ -12,7 +12,7 @@ use super::adt::AdtShape;
 use super::arith::Native;
 use super::closures::{Call, callee};
 use super::expr::enum_literal;
-use super::go_type::{GoType, OptCon, OptRepr, Typed, Want};
+use super::go_type::{GoType, OptCon, OptPayload, OptRepr, Typed, Want};
 use super::layout::{Code, call};
 use super::shape::Types;
 use super::{Gen, Shape, names, own};
@@ -218,6 +218,11 @@ impl<'a> Gen<'a> {
             OptBuiltin::IsNone(OptRepr::Flag(_)) => "flickrt.IsNoneOpt",
             OptBuiltin::WithDefault(OptRepr::BoolSentinel) => "flickrt.WithDefaultOptBool",
             OptBuiltin::WithDefault(OptRepr::RefSentinel) => "flickrt.WithDefaultOptRef",
+            // A typed fallback, such as an `int64`, would make Go infer the
+            // wrong `T` for a boxed payload.
+            OptBuiltin::WithDefault(OptRepr::Flag(OptPayload::Value)) => {
+                "flickrt.WithDefaultOpt[flickrt.Value]"
+            }
             OptBuiltin::WithDefault(OptRepr::Flag(_)) => "flickrt.WithDefaultOpt",
             OptBuiltin::OrElse(OptRepr::BoolSentinel) => "flickrt.OrElseOptBool",
             OptBuiltin::OrElse(OptRepr::RefSentinel) => "flickrt.OrElseOptRef",
