@@ -8,6 +8,7 @@
 ///
 /// ```flick
 /// import HttpApi.Derive exposing (..)
+/// # import Codec
 /// # type alias Credentials = { authorization : Option String } deriving Schema
 /// # type alias UserBody = { name : String } deriving Schema
 /// # type alias ProfilePath = { username : String } deriving Schema

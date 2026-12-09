@@ -249,19 +249,22 @@ test("phrases bind it across declarations, and :t and :k inspect types and kinds
     timeout: 20_000,
   });
 
+  await submitRepl(page, "import Host");
+  await expect(page.locator(".fr-cell").nth(5)).not.toHaveClass(/fr-cell-err/, { timeout: 20_000 });
+
   await submitRepl(page, ':t Host.Console.stdout_line "NEVER_RUNS"');
-  const typeEffectCell = page.locator(".fr-cell").nth(5);
+  const typeEffectCell = page.locator(".fr-cell").nth(6);
   await expect(typeEffectCell.locator(".fr-inspect")).toContainText("Unit", { timeout: 20_000 });
   await expect(typeEffectCell.locator(".fr-cell-output")).not.toContainText("NEVER_RUNS");
   await expect(typeEffectCell.locator(".fr-stdout")).toHaveCount(0);
 
   await submitRepl(page, ":k Option");
-  await expect(page.locator(".fr-cell").nth(6).locator(".fr-inspect")).toHaveText("Type -> Type", {
+  await expect(page.locator(".fr-cell").nth(7).locator(".fr-inspect")).toHaveText("Type -> Type", {
     timeout: 20_000,
   });
 
   await submitRepl(page, ":k Result");
-  await expect(page.locator(".fr-cell").nth(7).locator(".fr-inspect")).toHaveText(
+  await expect(page.locator(".fr-cell").nth(8).locator(".fr-inspect")).toHaveText(
     "Type -> Type -> Type",
     { timeout: 20_000 },
   );
