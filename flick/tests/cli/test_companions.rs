@@ -30,6 +30,8 @@ let greet name = "Hello, " ++ title Ms ++ " " ++ trim name ++ "!"
 
 const COMPANION: &str = r#"module Lib.Users
 
+import Test
+
 suite "private helpers" {
   test "trim" { Test.check (Test.equal "Ada" (trim "  Ada ")) }
   test "title" { Test.check (Test.equal "Ms" (title Ms)) }
@@ -40,6 +42,8 @@ test "greet" { Test.check (Test.equal "Hello, Ms Ada!" (greet " Ada")) }
 
 // named `…_test` as Go names a test file: its Go file must stay in the build
 const BY_EXPORTS: &str = r#"module Lib.Users_test
+
+import Test
 
 import Lib.Users exposing (greet)
 

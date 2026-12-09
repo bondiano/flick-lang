@@ -81,7 +81,7 @@ fn numbers_match_js() {
     fs::write(
         &source,
         format!(
-            "module App.Main exposing (main)\n\nimport Host\n\nmain : Unit ->{{Host.Console; AppError}} Unit\nlet main () =\n{}\n",
+            "module App.Main exposing (main)\n\nimport Host\nimport Platform\n\nmain : Unit ->{{Host.Console; AppError}} Unit\nlet main () =\n{}\n",
             flick.join("\n")
         ),
     )

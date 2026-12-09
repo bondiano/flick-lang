@@ -219,7 +219,7 @@ fn repl_backend_js_recovers_automatically_after_mid_phrase_process_exit() {
         "expected `inc n` -> `42 : Int` after automatic recovery:\nstdout={out_text}\nstderr={err_text}"
     );
     assert!(
-        err_text.contains("`f`") && err_text.contains(":rerun 3"),
-        "expected lost-binding `:rerun 3` hint for `f`:\nstderr={err_text}"
+        err_text.contains("`f`") && err_text.contains(":rerun 4"),
+        "expected lost-binding `:rerun 4` hint for `f`:\nstderr={err_text}"
     );
 }

@@ -22,8 +22,9 @@ fn deep_main(n: usize) -> (String, String) {
 /// `main` prints the last of `lines` local bindings, each the one before
 /// plus its index: 1 + (1 + … + lines - 1).
 fn long_main(lines: usize) -> (String, String) {
-    let mut source =
-        String::from("module App exposing (main)\nrun : Float -> Float\nlet run x0 =\n");
+    let mut source = String::from(
+        "module App exposing (main)\nimport Host\nimport Platform\nrun : Float -> Float\nlet run x0 =\n",
+    );
     for i in 1..lines {
         let _ = writeln!(source, "  let x{i} = x{} + {i}", i - 1);
     }

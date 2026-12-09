@@ -3,6 +3,9 @@
 // programs of regions (docs/formal/regions.md) acquire and hold.
 module Fixture exposing (..)
 
+// the generator writes `Resource.acquire_release` for what a region acquires
+import Resource
+
 type error Oops = Oops Int
 
 type error Bad = Bad String

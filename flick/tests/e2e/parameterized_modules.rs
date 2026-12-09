@@ -232,11 +232,11 @@ fn parameterized_module_uses_its_argument_dictionary_on_js_and_go() {
         ),
         (
             "HashContracts.fl",
-            "module App.HashContracts exposing (Policy)\n\nimport Hash\ntype module Policy =\n  type Key = String\n  hashing : Hash.Dict Key\n  instance Hash Key from hashing\n",
+            "module App.HashContracts exposing (Policy)\ntype module Policy =\n  type Key = String\n  hashing : Hash.Dict Key\n  instance Hash Key from hashing\n",
         ),
         (
             "HashArgument.fl",
-            "module App.HashArgument exposing (Key, hashing)\n\nimport Hash\ntype alias Key = String\nhashing : Hash.Dict Key\nlet hashing = Hash.dictionary { Eq = Eq.dictionary { eq = fun _ _ -> false }; hash = fun _ -> 0 }\n",
+            "module App.HashArgument exposing (Key, hashing)\ntype alias Key = String\nhashing : Hash.Dict Key\nlet hashing = Hash.dictionary { Eq = Eq.dictionary { eq = fun _ _ -> false }; hash = fun _ -> 0 }\n",
         ),
         (
             "MakeHash.fl",

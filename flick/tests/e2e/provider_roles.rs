@@ -291,19 +291,13 @@ fn package_exported_provider_roles_build_fresh_warm_offline_and_emit_distinct_dt
     fs::create_dir_all(app.join("src/App")).expect("app src dir");
     fs::create_dir_all(pkg_src.join("Lib")).expect("pkg src dir");
 
-    let app_toml = "\
-schema-version = 1
-
-[tools]
-\"flick/go\" = [\"go\"]
-
-[project]
-kind = \"app\"
-entry = \"App.Main\"
-
-[dependencies]
-stores = { git = \"https://example.com/stores\", tag = \"v1.0.0\", subdir = \"lib\" }
-";
+    let app_toml = concat!(
+        "schema-version = 1\n\n[tools]\n\"flick/go\" = [\"go\"]\n\n",
+        "[project]\nkind = \"app\"\nentry = \"App.Main\"\n\n",
+        "[dependencies]\nstd = \"",
+        env!("CARGO_PKG_VERSION"),
+        "\"\nstores = { git = \"https://example.com/stores\", tag = \"v1.0.0\", subdir = \"lib\" }\n",
+    );
     let lock = format!(
         "version = 1\n\n[[package]]\nname = \"stores\"\nversion = \"1.0.0\"\nsource = \"git+https://example.com/stores?tag=v1.0.0&subdir=lib#0123abcd\"\nchecksum = \"sha256:{HASH}\"\n"
     );

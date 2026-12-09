@@ -105,7 +105,7 @@ fn a_project_builds_runs_and_tests_under_a_non_ascii_path() {
             "{emit}: {stderr}"
         );
         assert!(
-            stderr.contains("Main.fl:5"),
+            stderr.contains("Main.fl:8"),
             "{emit}: the stack names the .fl: {stderr}"
         );
         // Node names the source by its absolute path: the directory survives the source map
