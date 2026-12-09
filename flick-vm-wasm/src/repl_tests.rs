@@ -334,6 +334,12 @@ fn browser_host_streams_console_allows_clock_random_and_gates_fetch_and_fs() {
 
     let mut d = TestDriver::new(None);
     d.vm.set_native_host_callbacks(Some(Box::new(host)));
+    for module in ["Host", "FileSystem"] {
+        let import = format!("import {module}");
+        d.core
+            .enter(&import)
+            .unwrap_or_else(|e| panic!("{import}: {e:?}"));
+    }
 
     // Console output streams via host callbacks.
     let printed = d.eval(r#"Host.Console.stdout_line "hello browser""#);

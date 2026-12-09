@@ -18,6 +18,8 @@ const FUEL: u64 = 5_000_000;
 const HEAD: &str = "module App.Main exposing (main)
 
 import Generic exposing (Generic(..), Sum(..), Con(..), Field(..))
+import Host
+import Platform
 
 class GCount rep =
   gcount : rep -> Int
