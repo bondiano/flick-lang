@@ -159,6 +159,7 @@ seqAppend SeqAppend
 seqMap2 SeqMap2
 seqMap SeqMap
 seqFlatMap SeqFlatMap
+seqEachEffect *SeqEachEffect
 seqToList *SeqToList
 seqFold *SeqFold
 equals Equals

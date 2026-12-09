@@ -241,7 +241,6 @@ seqAny *SeqAny
 seqAll *SeqAll
 seqFind *SeqFind
 seqFirst *SeqFirst
-seqEachEffect *SeqEachEffect
 seqFoldEffect *SeqFoldEffect
 refMake RefMake
 refGet RefGet
