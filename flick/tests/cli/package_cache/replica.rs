@@ -1,4 +1,4 @@
-use std::io::{self, BufRead, BufReader, Read, Write};
+use std::io::{self, BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -6,8 +6,6 @@ use std::thread;
 use sha2::{Digest, Sha256};
 
 use super::*;
-
-const FLICK_USER_AGENT: &str = concat!("flick/", env!("CARGO_PKG_VERSION"));
 
 struct Replica {
     endpoint: String,
@@ -45,13 +43,9 @@ impl Replica {
                     if !reader.read_line(&mut line).is_ok_and(|size| size > 2) {
                         break;
                     }
-                    if let Some((name, value)) = line.split_once(':')
-                        && name.eq_ignore_ascii_case("user-agent")
-                    {
-                        from_flick = value.trim() == FLICK_USER_AGENT;
-                    }
+                    from_flick |= line.to_ascii_lowercase().starts_with("user-agent: flick/");
                 }
-                // Only flick's requests count: an editor may probe a port that starts listening.
+                // other programs, such as an editor's port forwarding, probe the port too
                 if from_flick {
                     log.lock().expect("request log").push(path.clone());
                 }
@@ -89,13 +83,13 @@ impl Drop for Replica {
     }
 }
 
-/// Asks the replica for `/` as an editor's port probe would, and waits for the answer.
+/// What an editor's port forwarding sends to a port that starts listening.
 fn probe(endpoint: &str) {
-    let mut stream = TcpStream::connect(endpoint).expect("probe");
+    let mut stream = TcpStream::connect(endpoint).expect("probe connection");
     stream
-        .write_all(b"GET / HTTP/1.1\r\nHost: localhost\r\nUser-Agent: port-probe\r\n\r\n")
+        .write_all(b"GET / HTTP/1.1\r\nHost: localhost\r\nUser-Agent: probe\r\n\r\n")
         .expect("probe request");
-    stream.read_to_end(&mut Vec::new()).expect("probe answer");
+    let _ = io::read_to_string(&mut stream);
 }
 
 fn pinned_replica(writer: &Path, binary: &Path) -> (Replica, String, String) {
@@ -135,6 +129,7 @@ fn checked_package_replica_requires_a_pinned_compatible_action() {
     let expected = fs::read(writer.join("app/dist/Geo/Shift.js")).expect("clean object output");
     let binary = Path::new(env!("CARGO_BIN_EXE_flick"));
     let (replica, pin, object) = pinned_replica(&writer, binary);
+    probe(&replica.endpoint);
     let policy = reader.join("policy.json");
     let pin_policy = |namespace: &str, builder: &str, digest: &str| {
         let config = json!({"endpoint": format!("http://{}", replica.endpoint), "namespace": namespace,
@@ -155,7 +150,6 @@ fn checked_package_replica_requires_a_pinned_compatible_action() {
     let saved_sources = reader.join("saved-src");
     fs::rename(local_sources, &saved_sources).expect("offline source package");
     pin_policy("integration", "ci", &pin);
-    probe(&replica.endpoint);
     let permitted = run(&build);
     assert!(permitted.status.success(), "{permitted:?}");
     let out = reader.join("app/dist/Geo/Shift.js");
