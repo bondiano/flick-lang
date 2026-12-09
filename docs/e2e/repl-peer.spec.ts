@@ -75,6 +75,8 @@ test("two browsers evaluate in the host's live VM and the guest can return to it
 
     const make = "let! shared = Ref.make 10";
     const increment = "Ref.update shared (+ 32)";
+    // `Ref` is a module of `std` that its prelude does not bring
+    await submit(guest, "import Ref");
     await submit(guest, make);
     await expect(cell(host, make).locator(".fr-cell-output")).toContainText("bound shared");
     await submit(guest, increment);
