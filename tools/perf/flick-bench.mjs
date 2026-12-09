@@ -5,6 +5,8 @@
 // - `bench.vm.ns_per_instr`: geometric mean over tasks of the VM
 //   interpreter's nanoseconds per dispatched instruction, from the slope
 //   between the small and small2 scales (cancels startup and image load);
+//   the runner computes the slope and keys it by the pair's first scale,
+//   `<task>/<level>@small`;
 // - `bench.<variant>.ratio`: geometric mean over single-threaded tasks of
 //   Flick's CPU time relative to Rust at the same level, for the VM
 //   interpreter, the VM with native regions, the Go and the JS targets;
@@ -16,7 +18,7 @@
 //
 // Per-task numbers go to target/perf-flick-bench.md, report only.
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 
 const VARIANTS = { "vm-interp": "vm.interp", "vm-native": "vm.native", go: "go", js: "js" };
@@ -60,7 +62,7 @@ export const aggregate = (doc) => {
   return values;
 };
 
-/** Builds the runner, measures the corpus, writes the Markdown report and returns the aggregates. */
+/** Builds the runner, measures the corpus (the runner writes the Markdown report beside the JSON) and returns the aggregates. */
 export const runFlickBench = ({ root, flick, vmRuntime }) => {
   const dir = flickBenchDir(root);
   execFileSync("cargo", ["build", "--release", "--quiet", "-p", "flick-bench"], { cwd: dir, stdio: "inherit" });
@@ -79,7 +81,5 @@ export const runFlickBench = ({ root, flick, vmRuntime }) => {
     "--min-runs", "1", "--max-runs", "3", "--budget-secs", "30", "--timeout-secs", "600", "--out", out,
   ];
   execFileSync(path.join(dir, "target/release/flick-bench"), args, { cwd: dir, env, stdio: ["ignore", "ignore", "inherit"] });
-  const doc = JSON.parse(readFileSync(out, "utf8"));
-  writeFileSync(path.join(root, "target/perf-flick-bench.md"), readFileSync(out.replace(/\.json$/, ".md"), "utf8"));
-  return aggregate(doc);
+  return aggregate(JSON.parse(readFileSync(out, "utf8")));
 };
