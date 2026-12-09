@@ -28,6 +28,7 @@ import Formal.Equiv.Eta
 import Formal.Equiv.EtaGlob
 import Formal.Equiv.EtaMeth
 import Formal.Equiv.EtaInst
+import Formal.Equiv.EtaSuper
 import Formal.RecordOrder
 import Formal.RecordSpread
 import Formal.RecordFields
@@ -297,6 +298,14 @@ prints, and `#guard_msgs` turns the difference into an error.
 /-- info: 'Flick.Equiv.eta_meth_inst' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Flick.Equiv.eta_meth_inst
+
+/-- info: 'Flick.Equiv.eta_meth_dict' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.Equiv.eta_meth_dict
+
+/-- info: 'Flick.Equiv.eta_meth_super' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.Equiv.eta_meth_super
 
 /-- info: 'Flick.Equiv.PSteps.det' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in

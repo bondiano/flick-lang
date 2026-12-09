@@ -145,6 +145,7 @@ import Formal.Equiv.Eta
 import Formal.Equiv.EtaGlob
 import Formal.Equiv.EtaMeth
 import Formal.Equiv.EtaInst
+import Formal.Equiv.EtaSuper
 import Formal.RT.T5
 import Formal.Decomp
 import Formal.Closed
