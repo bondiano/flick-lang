@@ -135,7 +135,7 @@ impl<'d> Gen<'_, 'd> {
         if !can_inline_loop_body(body) {
             return None;
         }
-        if let Some((from, until, range_piped)) = list_range_call(xs) {
+        if let Some((from, until, range_piped)) = list_range_call(xs, self.options.lang) {
             let _ = outer_piped;
             return Some(self.emit_inline_list_map_range(
                 &params[0],
@@ -145,7 +145,7 @@ impl<'d> Gen<'_, 'd> {
                 range_piped,
             ));
         }
-        if let Some((left, right, zip_piped)) = list_zip_call(xs)
+        if let Some((left, right, zip_piped)) = list_zip_call(xs, self.options.lang)
             && let Pat::Tuple(pats) = &params[0].pat
             && let [pa, pb] = pats.as_slice()
         {
@@ -339,7 +339,7 @@ impl<'d> Gen<'_, 'd> {
             return None;
         }
         let a = self.a;
-        if let Some((from, until, range_piped)) = list_range_call(xs) {
+        if let Some((from, until, range_piped)) = list_range_call(xs, self.options.lang) {
             let (init_js, raw_lo, raw_hi) = match (outer_piped, range_piped) {
                 (false, false) => {
                     let v = self.ordered(&[init, from, until]);

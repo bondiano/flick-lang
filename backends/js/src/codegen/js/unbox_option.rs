@@ -108,7 +108,7 @@ impl<'d> Gen<'_, 'd> {
         if !is_list_of_option_prim(value.ty.as_deref()?, self.options.lang) {
             return None;
         }
-        let (head, args, _) = pure_call_parts(value)?;
+        let (head, args, _) = pure_call_parts(value, self.options.lang)?;
         let (
             ExprKind::Global {
                 module,
@@ -154,7 +154,7 @@ impl<'d> Gen<'_, 'd> {
 
     fn emit_unboxed_list_map(&mut self, param: &Param, body: &Expr, xs: &Expr) -> Js<'d> {
         let a = self.a;
-        if let Some((from, until, range_piped)) = list_range_call(xs) {
+        if let Some((from, until, range_piped)) = list_range_call(xs, self.options.lang) {
             let (raw_lo, raw_hi) = self.ordered_pair(from, until, range_piped);
             let lo = self.spill(raw_lo);
             let hi = self.spill(raw_hi);
@@ -412,7 +412,7 @@ impl<'d> Gen<'_, 'd> {
     }
 
     fn emit_unboxed_option_all_map(&mut self, xs: &Expr) -> Option<Js<'d>> {
-        let (head, map_args, _) = pure_call_parts(xs)?;
+        let (head, map_args, _) = pure_call_parts(xs, self.options.lang)?;
         let (ExprKind::Global { module, name, .. }, [f, inner_xs]) =
             (&head.kind, map_args.as_slice())
         else {

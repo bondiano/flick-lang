@@ -61,6 +61,17 @@ pub fn lang_items() -> Vec<LangItem> {
         .collect()
 }
 
+/// [`lang_items`] of a program whose own modules, those it compiles from
+/// source, are `own`: an own module of a built-in name stands in that
+/// module's place and declares no role, so a backend never takes it for the
+/// built-in one.
+pub fn lang_items_of<S: AsRef<str>>(own: impl IntoIterator<Item = S>) -> Vec<LangItem> {
+    let own: Vec<S> = own.into_iter().collect();
+    let mut items = lang_items();
+    items.retain(|item| !own.iter().any(|m| m.as_ref() == item.module));
+    items
+}
+
 /// What the compiler names through lang items in the IR.
 pub trait ExprLang {
     /// The built-in value the lang item `item` names.

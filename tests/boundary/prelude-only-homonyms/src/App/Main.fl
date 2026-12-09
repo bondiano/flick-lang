@@ -1,0 +1,42 @@
+// A project without `std` whose own modules are named like modules of
+// `std`: each call is to the project's function, on every target and in
+// every profile. The values come from tasks, so a release build cannot fold
+// the calls away. `echo` writes to stderr; `show` makes each line the same
+// on every target.
+module App.Main exposing (main)
+
+import HashMap
+import Int
+import Json
+import List
+import String
+
+main : Unit ->{} Unit
+let main () =
+  let xs = await (task { [3, 1, 2] })
+  let n = await (task { 5 })
+  let s = await (task { "abc" })
+  let _ = echo (show (List.map (* 10) xs))
+  let _ = echo (show (List.map (+ 1) (List.map (* 2) xs)))
+  let _ = echo (show (List.fold_left (+) 0 xs))
+  let _ = echo (show (List.filter (> 1) xs))
+  let _ = echo (show (List.length xs))
+  let _ = echo (show (List.get 0 xs))
+  let _ = echo (show (List.range 1 n))
+  let _ = echo (show (List.map (+ 7) (List.range 1 n)))
+  let _ = echo (show (List.zip xs xs))
+  let _ = echo (show (List.sort_by compare xs))
+  let _ = echo (show (List.contains n xs))
+  let _ = echo (show (Json.parse s))
+  let _ = echo (show (Json.stringify s))
+  let _ = echo (show (Int.to_string n))
+  let _ = echo (show (Int.to_float n))
+  let _ = echo (show (Int.max 1 n))
+  let _ = echo (show (Int.truncate n))
+  let _ = echo (show (String.length s))
+  let _ = echo (show (String.slice 0 1 s))
+  let _ = echo (show (String.contains "a" s))
+  let _ = echo (show (String.to_upper s))
+  let _ = echo (show (String.join "," [s, s]))
+  let _ = echo (show (HashMap.size (HashMap.insert n s HashMap.empty)))
+  ()

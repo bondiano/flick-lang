@@ -39,6 +39,9 @@ pub struct Program {
     pub files: Vec<String>,
     pub modules: Vec<Module>,
     /// Where the modules declare each lang item, in the order of its role.
+    /// Only built-in modules, the language's and those of trusted official
+    /// packages, declare one, so none is in a module the program compiles
+    /// from source, even one of a built-in name.
     pub lang: Vec<LangItem>,
 }
 

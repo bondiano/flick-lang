@@ -212,8 +212,9 @@ pub fn js_ships(path: &str) -> bool {
 /// it, for every target alike; `by_class` is the mode the build is checked in.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn optimized(modules: &[Compiled], module: &Compiled, by_class: bool) -> ir::Module {
+    let own: Vec<&str> = modules.iter().map(|m| m.name.as_str()).collect();
     let table = ir::lang_items();
-    let known = Known::of(&table);
+    let known = Known::of_program(&table, &own);
     let is_builtin = |owner: &str| !modules.iter().any(|m| m.name == owner);
     let primitives = ReviewedPrimitives::for_js(
         builtin_modules_of(by_class),
@@ -251,8 +252,10 @@ pub(super) fn optimized_builtin_with_primitives(
     let generics = |m: &str, name: &str| generic_of(modules, m, name, by_class, false);
     let definitions = |m: &str, name: &str| generic_of(modules, m, name, by_class, true);
     let arity = |m: &str, name: &str| arity_of(modules, m, name, by_class);
+    let own: Vec<&str> = modules.iter().map(|m| m.name.as_str()).collect();
     let _ = opt::optimize_builtin_with_cost(
         &mut ir,
+        &own,
         &exported,
         &generics,
         &definitions,
@@ -299,8 +302,10 @@ pub(super) fn optimized_with_cost(
     let generics = |m: &str, name: &str| generic_of(modules, m, name, by_class, false);
     let definitions = |m: &str, name: &str| generic_of(modules, m, name, by_class, true);
     let arity = |m: &str, name: &str| arity_of(modules, m, name, by_class);
+    let own: Vec<&str> = modules.iter().map(|m| m.name.as_str()).collect();
     let report = opt::optimize_with_cost(
         &mut ir,
+        &own,
         &exported,
         &generics,
         &definitions,

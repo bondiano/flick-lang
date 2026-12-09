@@ -1,0 +1,23 @@
+// A map as a list of pairs, newest first; its size counts tens.
+module HashMap exposing (HashMap, empty, insert, size)
+
+type HashMap k v = Pairs (List (k, v))
+
+empty : HashMap k v
+let empty = Pairs []
+
+insert : k -> v -> HashMap k v -> HashMap k v
+let insert key value map =
+  match map with
+  | Pairs pairs -> Pairs ([(key, value)] ++ pairs)
+
+size : HashMap k v -> Int
+let size map =
+  match map with
+  | Pairs pairs -> 10 * count pairs
+
+count : List a -> Int
+let rec count xs =
+  match xs with
+  | [] -> 0
+  | [_, ...rest] -> 1 + count rest

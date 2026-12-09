@@ -67,10 +67,15 @@ pub(super) fn build_program(
         reachable_names.push(types::builtin_sources()[idx].0);
         modules.push(module);
     }
+    let own: Vec<&str> = compilation
+        .modules
+        .iter()
+        .map(|m| m.name.as_str())
+        .collect();
     let program = Program::new(
         &format!("flick {}", flick_core::VERSION),
         modules,
-        ir::lang_items(),
+        ir::lang_items_of(&own),
         &|file| {
             files.borrow_mut().push(file);
             sources.get(file).path.clone()

@@ -122,7 +122,8 @@ impl Checker<'_> {
             namespace: Namespace::Value,
             name: super::companion_name(name, "schema"),
         };
-        if self.env.value(&schema).is_some() {
+        // without `Codec.json`, which a trusted `std` declares, a schema is no codec
+        if self.env.value(&schema).is_some() && lang::table().find(Lang::CodecJson).is_some() {
             if let Some(merged) = self.merged_option(ty) {
                 let merged = self.show(&merged);
                 return Err(format!(

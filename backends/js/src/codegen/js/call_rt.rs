@@ -136,7 +136,7 @@ impl<'d> Gen<'_, 'd> {
 
     pub(super) fn emit_with_default(&mut self, fb: &Expr, val: &Expr, outer_piped: bool) -> Js<'d> {
         let a = self.a;
-        if let Some(get) = direct_get_call(val) {
+        if let Some(get) = direct_get_call(val, self.options.lang) {
             let (idx_e, src_e, get_piped, is_string) = match get {
                 DirectGet::List { idx, src, piped } => (idx, src, piped, false),
                 DirectGet::StringCode { idx, src, piped } => (idx, src, piped, true),
