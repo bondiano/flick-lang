@@ -75,7 +75,7 @@ fn jobs(text: &str) -> BTreeMap<String, Vec<String>> {
 fn needs(body: &[String]) -> Vec<String> {
     body.iter()
         .find_map(|line| line.strip_prefix("    needs:"))
-        .map(|list| {
+        .map_or_default(|list| {
             list.trim()
                 .trim_start_matches('[')
                 .trim_end_matches(']')
@@ -84,7 +84,6 @@ fn needs(body: &[String]) -> Vec<String> {
                 .filter(|job| !job.is_empty())
                 .collect()
         })
-        .unwrap_or_default()
 }
 
 /// The `gh release create` of a workflow, its continued lines joined.
