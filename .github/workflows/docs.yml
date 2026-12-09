@@ -23,9 +23,9 @@ concurrency:
   group: pages-${{ github.ref }}
   cancel-in-progress: false
 
-# The playground's WASM, the compiler and the examples check run side by side;
-# the site is built from the first two, and publication waits on all of them.
-# One job doing everything in turn took 26 to 46 minutes in December 2026.
+# The playground's WASM and the examples check run beside the site build,
+# which builds the compiler meanwhile; publication waits on all three. One job
+# doing everything in turn took 26 to 46 minutes on main in December 2026.
 jobs:
   # the browser compiler and VM, held to their size budgets
   wasm:
@@ -66,27 +66,6 @@ jobs:
           path: docs/src/playground/wasm
           retention-days: 1
 
-  # the compiler the site and the book's chapters run
-  compiler:
-    runs-on: ubuntu-26.04
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v7
-      - run: rustup show active-toolchain || rustup toolchain install
-      # the optimized `e2e` profile of CI, so Wasmtime compiles backend
-      # components quickly during `pnpm -C docs build`
-      - uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: e2e
-          save-if: false
-      # the binary only: the e2e test binary and `flick-vm` serve CI's suites
-      - run: cargo build --profile e2e -p flick --bin flick
-      - uses: actions/upload-artifact@v7
-        with:
-          name: compiler
-          path: target/e2e/flick
-          retention-days: 1
-
   examples:
     runs-on: ubuntu-26.04
     timeout-minutes: 30
@@ -102,15 +81,25 @@ jobs:
       - run: cargo test --profile e2e -p flick-core --test corpus docs_examples_check
 
   build:
-    needs: [wasm, compiler]
     runs-on: ubuntu-26.04
     timeout-minutes: 35
+    permissions:
+      contents: read
+      # to fetch the artifact of `wasm` while this run is in progress
+      actions: read
     env:
       FLICK_BIN: ${{ github.workspace }}/target/e2e/flick
       FLICK_STD_PATH: ${{ github.workspace }}/packages/std
       FLICK_WASMTIME_CACHE_DIR: ${{ github.workspace }}/target/tmp/wasmtime-cache
     steps:
       - uses: actions/checkout@v7
+      - run: rustup show active-toolchain || rustup toolchain install
+      # the optimized `e2e` profile of CI, so Wasmtime compiles backend
+      # components quickly during `pnpm -C docs build`
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: e2e
+          save-if: false
       # version comes from `packageManager` in package.json
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
@@ -125,26 +114,33 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Test browser REPL room protocols
         run: node --test tools/repl-rooms/*.test.mjs docs/test/{peer-*,p2p-room,pipe-*,room-*}.test.ts
-      # what `just docs-wasm` built in `wasm`
-      - uses: actions/download-artifact@v8
-        with:
-          name: playground-wasm
-          path: docs/src/playground/wasm
-      - uses: actions/download-artifact@v8
-        with:
-          name: compiler
-          path: target/e2e
-      - name: Build the runtime packages
+      # `flick` alone: the e2e test binary and the `flick-vm` binary serve CI's suites
+      - name: Build the compiler and the runtime packages
         run: |
-          # an artifact does not keep the executable bit
-          chmod +x "$FLICK_BIN"
+          cargo build --profile e2e -p flick --bin flick
           pnpm -C runtime build
           pnpm -C packages/effect-ts build
-      - name: Check the book's chapters and build the site
+      - run: node --test docs/test/book-chapters.test.ts
+      # what `just docs-wasm` built in `wasm`, which usually finishes before
+      # the compiler above; `needs: wasm` would instead hold this whole job
+      # back, and then queue it for a runner again
+      - name: Fetch the playground WASM
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          until gh run download "$GITHUB_RUN_ID" --name playground-wasm --dir docs/src/playground/wasm; do
+            conclusion=$(gh run view "$GITHUB_RUN_ID" --json jobs --jq '.jobs[] | select(.name == "wasm") | .conclusion' || true)
+            if [ -n "$conclusion" ]; then
+              echo "::error::job wasm ended ($conclusion) without the playground-wasm artifact"
+              exit 1
+            fi
+            sleep 20
+          done
+      - name: Check and build the site
         env:
           PUBLIC_FLICK_REPL_ROOM_SERVER: ${{ vars.FLICK_REPL_ROOM_SERVER }}
         run: |
-          node --test docs/test/book-chapters.test.ts
           pnpm -C docs typecheck
           pnpm -C docs build
           node docs/scripts/links.mjs
@@ -154,7 +150,7 @@ jobs:
           path: docs/dist
 
   deploy:
-    needs: [build, examples]
+    needs: [build, wasm, examples]
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
