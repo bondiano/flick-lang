@@ -45,7 +45,7 @@ the full hierarchy, laws, instance matrix and complexity bounds.
 | `List` | `map` (pure callback), `map_effect` (runtime callback, one element after another), `map_indexed`, `each_effect`, folds, `filter`, `find`, `sort` (stable, by `Ord`), `sort_by`, `get`, `slice`, `range`, `zip`, … |
 | `Seq` | lazy sequences that start over on each iteration: infinite `from`, `iterate`, `repeat`, `cycle`, `unfold`; `range`, `map`, `filter`, `flat_map`, `take`, `take_while`, `drop`, `zip`, `enumerate`, `scan`, `chunks`, `windows`, `find`, `first`, `to_list`, `fold`, `each_effect`; a `Monad` for `do`; `Stream.from_seq` streams one |
 | `Option`, `Result` | `map`, `bind`, `with_default` and conversions |
-| `Monoids` | `Sum` and `Product` of numbers, `First` and `Last` of an `Option`, `Min` and `Max` by `Ord`: `fold_map Sum xs` says how numbers combine |
+| `Monoids` | `Sum` and `Product` of numbers, `First` and `Last` of an `Option`, `Min` and `Max` by `Ord`: `fold_map Sum xs` says how numbers combine. An ordinary module of the `std` package: the project declares `std` in `[dependencies]` and writes `import Monoids` (see [Flick dependencies](../project/#flick-dependencies)) |
 | `Generic` | `Generic a rep` with `to_rep` and `from_rep`, which `deriving Generic` gives a type, and its representation `Sum`, `Con`, `Field` (see [Deriving](../classes/#deriving)) |
 | `Validation` | `Validation e a`, a `Result` whose `map2` combines the errors of both with their `Semigroup`: an `and` group of `do` reports every error; `valid`, `invalid`, `from_result`, `to_result` |
 | `Flick.Defect` | `defect`, which stops pure code with a message the nearest handler of defects receives, as `Int.unsafe_div` by zero does (see [the kernel](../kernel/#defects)) |

@@ -367,6 +367,9 @@ pub struct Env<'b> {
     scope: HashMap<(Namespace, String), Entity>,
     /// Names from `exposing (..)` imports.
     open: HashMap<(Namespace, String), Entity>,
+    /// Names from the imports the module does not write, `Std.Prelude`'s:
+    /// below its own imports and above the language prelude.
+    implicit: HashMap<(Namespace, String), Entity>,
     /// Whether the prelude's names are in scope: everywhere but the prelude.
     prelude: bool,
     /// Names the checker cannot attribute: two imports bring them as
@@ -418,6 +421,7 @@ impl<'b> Env<'b> {
             parents: HashMap::new(),
             scope: HashMap::new(),
             open: HashMap::new(),
+            implicit: HashMap::new(),
             prelude: true,
             ambiguous: HashSet::new(),
             qualifiers: HashMap::new(),

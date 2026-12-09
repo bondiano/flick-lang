@@ -48,6 +48,7 @@ pub(super) fn compiled(
             .imports
             .iter()
             .chain(&m.syntax.inline_imports)
+            .chain(&m.syntax.implicit)
             .filter(|i| !i.module.starts_with("$scope:"))
             .map(|i| i.module.clone())
             .chain(

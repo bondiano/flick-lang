@@ -537,6 +537,7 @@ pub(super) fn analyze_builtin(path: &Path, index: usize) -> Snapshot {
                 interface,
                 editing: Vec::new(),
                 expansion: None,
+                implicit: Vec::new(),
             }],
             compilation: Compilation::default(),
             diagnostics,

@@ -114,6 +114,10 @@ impl Loader<'_> {
                 .map(PathBuf::from);
         }
         let index = self.modules.len();
+        #[cfg(feature = "native-project")]
+        if companion.is_none() && matches!(root, Root::Source | Root::Test | Root::Proof) {
+            self.duplicate_of_package(&name, header.map_or(Span::new(file, 0, 0), |h| h.span));
+        }
         if !name.is_empty() {
             match self.by_name.get(&name) {
                 Some(&first) => {
@@ -136,12 +140,16 @@ impl Loader<'_> {
                 }
             }
         }
+        let mut syntax = companion_syntax(syntax, &name, file);
+        if name != STD_PRELUDE && self.imports_std_prelude(&root) {
+            syntax = with_std_prelude(&syntax, file);
+        }
         self.modules.push(Loaded {
             path: path.to_path_buf(),
             file,
             root,
             parse,
-            syntax: companion_syntax(syntax, &name, file),
+            syntax,
             name,
             expansion: None,
             editing: Vec::new(),
@@ -151,6 +159,74 @@ impl Loader<'_> {
             scope_of: None,
         });
         Ok(Some(index))
+    }
+
+    /// Whether the modules of `root` import `Std.Prelude`: those of the
+    /// project as its manifest says, those of a source package as its own,
+    /// those of a run without a project always, when that `std` has it.
+    fn imports_std_prelude(&self, root: &Root) -> bool {
+        match root {
+            Root::Source | Root::Test | Root::Proof => {
+                #[cfg(feature = "native-project")]
+                if !self.packages.std_has_prelude() {
+                    return false;
+                }
+                self.project.is_some_and(|p| p.config.imports_std_prelude())
+            }
+            #[cfg(feature = "native-project")]
+            Root::Package(name) => self.packages.imports_std_prelude(name),
+            // a run without a project has the host's graph: `std` with its prelude
+            #[cfg(feature = "native-project")]
+            Root::Other(_) if self.project.is_none() => self.packages.std_has_prelude(),
+            _ => false,
+        }
+    }
+
+    /// A module of the project named like a module of a package it declares:
+    /// module paths are unique in a graph, so it does not shadow that one.
+    #[cfg(feature = "native-project")]
+    fn duplicate_of_package(&mut self, name: &str, at: Span) {
+        // a built-in module never loads from the package, so it shadows nothing
+        let Some(project) = self
+            .project
+            .filter(|_| !name.is_empty() && !super::imports::built_in(name))
+        else {
+            return;
+        };
+        let file = module_path(name);
+        let declared = (self.packages.libraries())
+            .filter(|(package, dir, _)| {
+                project
+                    .config
+                    .dependencies
+                    .iter()
+                    .any(|d| d.name == *package)
+                    && self.host.read(&dir.join(&file)).is_ok()
+            })
+            .find_map(|(package, _, _)| {
+                (project.config.dependencies.iter()).find(|d| d.name == package)
+            });
+        let Some(dependency) = declared else {
+            return;
+        };
+        let package = &dependency.name;
+        self.diagnostics.push(
+            Diagnostic::error(
+                codes::R002,
+                format!("module `{name}` is also a module of the package `{package}`"),
+                at,
+            )
+            .with_related(
+                dependency.span,
+                format!("`{package}` is declared here and provides `{name}`"),
+            )
+            .with_fix(|| {
+                (
+                    "rename the module: a module path names one module in a project and its packages",
+                    Vec::new(),
+                )
+            }),
+        );
     }
 
     pub(super) fn root_of(&self, path: &Path) -> Root {
@@ -219,6 +295,28 @@ impl Loader<'_> {
             _ => {}
         }
     }
+}
+
+/// The module every module of a project that declares `std` imports.
+const STD_PRELUDE: &str = "Std.Prelude";
+
+/// The syntax of a module with `import Std.Prelude exposing (..)` among the
+/// imports it does not write.
+fn with_std_prelude(syntax: &ModuleSyntax, file: FileId) -> Arc<ModuleSyntax> {
+    let mut syntax = syntax.clone();
+    let span = (syntax.header.as_ref()).map_or(Span::new(file, 0, 0), |h| h.span);
+    syntax.implicit.push(Import {
+        module: STD_PRELUDE.to_owned(),
+        span,
+        alias: None,
+        exposing: vec![Item {
+            kind: ItemKind::All,
+            name: String::new(),
+            span,
+        }],
+        plugins: Vec::new(),
+    });
+    Arc::new(syntax)
 }
 
 /// The syntax of a module named `name`, its own; of a test companion, with

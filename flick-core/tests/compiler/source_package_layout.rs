@@ -63,9 +63,20 @@ fn standard_library_sources_have_one_dependency_ordered_package_owner() {
         }
         let mut files = BTreeSet::new();
         source_modules(&dir.join("src"), &dir.join("src"), &mut files);
+        // what `src/modules.txt` leaves out loads like any package's modules
+        let ordinary: BTreeSet<String> = files.difference(&listed).cloned().collect();
+        let expected_ordinary: BTreeSet<String> = ORDINARY
+            .iter()
+            .filter(|(owner, _)| owner == name)
+            .map(|(_, module)| (*module).to_owned())
+            .collect();
         assert_eq!(
-            listed, files,
-            "every source of {name} is listed exactly once"
+            ordinary, expected_ordinary,
+            "every source of {name} is listed exactly once, or loads as an ordinary module"
+        );
+        assert!(
+            listed.is_subset(&files),
+            "every listed module of {name} has its source"
         );
         for (_, module) in expected.iter().filter(|(owner, _)| owner == name) {
             assert!(listed.contains(*module), "{module} belongs to {name}");
@@ -77,6 +88,10 @@ fn standard_library_sources_have_one_dependency_ordered_package_owner() {
         "the source split preserves every standard-library module outside the core"
     );
 }
+
+/// The modules of an implicit package that are not built in: a project that
+/// declares the package imports them through the ordinary resolver.
+const ORDINARY: [(&str, &str); 2] = [("std", "Monoids"), ("std", "Std.Prelude")];
 
 fn source_modules(root: &Path, dir: &Path, modules: &mut BTreeSet<String>) {
     for entry in fs::read_dir(dir).expect("source directory") {

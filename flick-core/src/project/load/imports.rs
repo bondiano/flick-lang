@@ -9,9 +9,11 @@ use super::{
     StaticBinding, StaticCapture, StaticMember, Virtual, module_path,
 };
 use crate::diagnostics::{Diagnostic, codes};
+use crate::implicit_packages::is_implicit_package;
 use crate::resolve::{self, ItemKind, ModuleApplication};
 use crate::source::Span;
 use crate::syntax::{self, kind::SyntaxKind as K};
+use crate::types;
 
 impl Loader<'_> {
     /// Loads imported modules until the set is closed; returns the local
@@ -28,6 +30,7 @@ impl Loader<'_> {
                 .imports
                 .iter()
                 .chain(&self.modules[i].syntax.inline_imports)
+                .chain(&self.modules[i].syntax.implicit)
                 .cloned()
                 .collect::<Vec<_>>()
             {
@@ -174,22 +177,38 @@ impl Loader<'_> {
 
     #[allow(clippy::too_many_lines)]
     pub(super) fn find_module(&mut self, importer: usize, name: &str, span: Span) -> Option<usize> {
-        let packages = self.package_sources().into_iter().map(|(_, dir)| dir);
         // the project's own modules come before those of source packages
-        let dirs: Vec<PathBuf> = match (&self.modules[importer].root, self.project) {
-            (Root::Source, Some(p)) => [p.source_root()].into_iter().chain(packages).collect(),
-            (Root::Test, Some(p)) => [p.source_root(), p.test_root()]
+        let (own, reaches_packages): (Vec<PathBuf>, bool) =
+            match (&self.modules[importer].root, self.project) {
+                (Root::Source, Some(p)) => (vec![p.source_root()], true),
+                (Root::Test, Some(p)) => (vec![p.source_root(), p.test_root()], true),
+                (Root::Proof, Some(p)) => (vec![p.source_root(), p.proof_root()], true),
+                (Root::Package(_), _) => (Vec::new(), true),
+                // without a project, the host's graph
+                (Root::Other(dir), None) => (dir.iter().cloned().collect(), true),
+                (Root::Other(dir), _) => (dir.iter().cloned().collect(), false),
+                _ => (Vec::new(), false),
+            };
+        let packages: Vec<PathBuf> = if reaches_packages {
+            self.package_sources()
                 .into_iter()
-                .chain(packages)
-                .collect(),
-            (Root::Proof, Some(p)) => [p.source_root(), p.proof_root()]
-                .into_iter()
-                .chain(packages)
-                .collect(),
-            (Root::Package(_), _) => packages.collect(),
-            (Root::Other(dir), _) => dir.iter().cloned().collect(),
-            _ => Vec::new(),
+                .map(|(_, dir)| dir)
+                .collect()
+        } else {
+            Vec::new()
         };
+        // an implicit package checked as a project finds its built-in
+        // modules built in too, as its dependents do
+        let implicit = (self.project.and_then(|p| p.config.package.as_ref()))
+            .is_some_and(|p| is_implicit_package(&p.name));
+        let dirs_of = |module: &str| -> Vec<PathBuf> {
+            let built = built_in(module);
+            let own = own.iter().filter(|_| !(implicit && built));
+            own.chain(packages.iter().filter(|_| !built))
+                .cloned()
+                .collect()
+        };
+        let dirs = dirs_of(name);
         if !self.by_name.contains_key(name) {
             for dir in &dirs {
                 #[cfg(feature = "native-project")]
@@ -209,7 +228,7 @@ impl Loader<'_> {
         {
             let mut prefix = parent_name;
             while !self.by_name.contains_key(prefix) && !self.from_packages.contains_key(prefix) {
-                for dir in &dirs {
+                for dir in &dirs_of(prefix) {
                     #[cfg(feature = "native-project")]
                     if self.use_saved(dir, prefix) {
                         continue;
@@ -246,7 +265,9 @@ impl Loader<'_> {
                     self.from_packages.insert(name.to_owned(), builtin.clone());
                 }
                 None if self.expressions_failed.contains(name) => {}
-                None => self.diagnostics.push(self.unknown_module(name, span)),
+                None => self
+                    .diagnostics
+                    .push(self.unknown_module(importer, name, span)),
             }
         }
         let private = local
@@ -458,6 +479,13 @@ impl Loader<'_> {
             );
         }
     }
+}
+
+/// Whether `module` is one of the modules of an implicit package that the
+/// run has built in: a package directory never provides it again, so `std`
+/// loaded as a package adds only the modules its `src/modules.txt` leaves out.
+pub(super) fn built_in(module: &str) -> bool {
+    types::implicit_package_of(module).is_some()
 }
 
 include!("imports_application.rs");

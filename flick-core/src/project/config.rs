@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 
 use crate::codegen::Labels;
 use crate::diagnostics::Code;
+use crate::implicit_packages::STD;
 pub use crate::manifest::TargetDependency;
 pub use crate::plugin::reach::Grants;
 use crate::source::Span;
@@ -18,6 +19,8 @@ pub use backend::BackendEnvironment;
 #[cfg(feature = "native-project")]
 pub use backend::BackendPackage;
 
+#[cfg(feature = "native-project")]
+mod dependency;
 #[cfg(feature = "native-project")]
 mod deps;
 #[cfg(feature = "native-project")]
@@ -79,6 +82,19 @@ impl Dependency {
             Source::Path(path) => Some(path),
             _ => None,
         }
+    }
+}
+
+/// The repository whose `std-v*` tags publish the official packages.
+pub const OFFICIAL_REPOSITORY: &str = "https://github.com/bondiano/flick-lang";
+
+/// The release `version` of the official package `name`: the packages of a
+/// release share its `std-v` tag, each in its directory of `packages/`.
+pub fn official_source(name: &str, version: &str) -> Source {
+    Source::Git {
+        url: OFFICIAL_REPOSITORY.to_owned(),
+        tag: format!("std-v{version}"),
+        subdir: Some(format!("packages/{name}")),
     }
 }
 
@@ -183,6 +199,9 @@ pub struct Config {
     pub entries: Vec<Entry>,
     /// `[dependencies]`, by name.
     pub dependencies: Vec<Dependency>,
+    /// `prelude = false` on `std` in `[dependencies]` sets it false: the
+    /// modules do not import `Std.Prelude`.
+    pub std_prelude: bool,
     /// `[target.<name>.dependencies]`, by target and name.
     pub target_dependencies: Vec<TargetDependency>,
     /// `[package]`, which a library others fetch has.
@@ -309,6 +328,12 @@ impl Default for Checked {
 }
 
 impl Config {
+    /// Whether the modules of this project import `Std.Prelude`: it declares
+    /// `std`, from any source, and does not turn its prelude off.
+    pub fn imports_std_prelude(&self) -> bool {
+        self.std_prelude && self.dependencies.iter().any(|d| d.name == STD)
+    }
+
     pub fn checked(&self) -> Checked {
         Checked {
             limits: types::Limits {
@@ -373,6 +398,7 @@ impl Default for Config {
             proof_dir: "proofs".into(),
             entries: Vec::new(),
             dependencies: Vec::new(),
+            std_prelude: true,
             target_dependencies: Vec::new(),
             package: None,
             host: None,

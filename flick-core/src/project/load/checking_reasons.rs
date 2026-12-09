@@ -157,6 +157,7 @@ impl Checking<'_> {
                 .imports
                 .iter()
                 .chain(&loaded.syntax.inline_imports)
+                .chain(&loaded.syntax.implicit)
                 .map(|i| {
                     // a test companion or focused REPL phrase reads all its module declares
                     let private = self.sees_private_of(&loaded.name, i.module.as_str());

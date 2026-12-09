@@ -107,6 +107,7 @@ mod proof_data;
 mod proof_decls;
 mod proofs;
 mod qualified;
+pub(crate) use qualified::unknown_module_named;
 mod question;
 mod ranges;
 mod record_spread;

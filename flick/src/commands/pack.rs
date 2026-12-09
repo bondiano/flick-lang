@@ -69,7 +69,9 @@ pub fn pack(options: &PackArguments, global: &GlobalArguments) -> Outcome {
     let root = &project.root;
 
     // An implicit package's modules are built in, so building them as a user
-    // project would clash with themselves: checking them as built-in is the build.
+    // project would clash with themselves: checking them as built-in is the
+    // build. The modules its `src/modules.txt` leaves out load like those of
+    // any library, so they are checked as one.
     if project
         .config
         .package
@@ -83,6 +85,11 @@ pub fn pack(options: &PackArguments, global: &GlobalArguments) -> Outcome {
             };
         }
         let _ = types::builtins();
+        let ordinary = check_ordinary_slice(&project);
+        if report::code(&ordinary.diagnostics) != 0 {
+            return ordinary;
+        }
+        report::render(global, &ordinary.sources, &ordinary.diagnostics);
         return implicit_tarball(&project, &options.output.out_dir);
     }
 
@@ -502,6 +509,38 @@ fn pack_arguments(
 }
 
 /// Writes the deterministic source tarball of an implicit package.
+/// What checking the modules of an implicit package that are not built in
+/// says: those of its source root that its `src/modules.txt` does not list.
+fn check_ordinary_slice(project: &Project) -> Outcome {
+    let host = FsHost::new();
+    let mut sources = SourceMap::default();
+    let source_root = project.source_root();
+    let mut files = Vec::new();
+    let skip = host.skip_dirs(Some(project));
+    sources::source_files_skipping(&source_root.to_string_lossy(), &skip, &mut files);
+    let roots: Vec<PathBuf> = (files.iter())
+        .map(|f| project::normalize(&host.cwd.join(f)))
+        .filter(|path| {
+            let module = path.strip_prefix(&source_root).ok().and_then(|p| {
+                let name = p
+                    .with_extension("")
+                    .to_string_lossy()
+                    .replace(['/', '\\'], ".");
+                Some(name).filter(|n| !n.is_empty())
+            });
+            module.is_some_and(|m| types::implicit_package_of(&m).is_none())
+        })
+        .collect();
+    if roots.is_empty() {
+        return Outcome::default();
+    }
+    let diagnostics = project::check(&host, &mut sources, Some(project), &roots);
+    Outcome {
+        sources,
+        diagnostics,
+    }
+}
+
 fn implicit_tarball(project: &Project, out_dir: &str) -> Outcome {
     let Some(package) = &project.config.package else {
         return failure(

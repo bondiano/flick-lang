@@ -435,19 +435,24 @@ impl Checker<'_> {
                 Type::Error
             }
             None => {
-                self.error_guess(
-                    codes::T001,
-                    span,
-                    format!("unknown module `{qualifier}`"),
-                    |this| {
-                        closest(qualifier, this.env.qualifier_names())
-                            .map(|g| format!("{g}.{name}"))
-                    },
-                );
+                self.error_guess(codes::T001, span, unknown_module(qualifier), |this| {
+                    closest(qualifier, this.env.qualifier_names()).map(|g| format!("{g}.{name}"))
+                });
                 Type::Error
             }
         }
     }
+}
+
+/// What `T001` says of a qualifier that names no module a module sees.
+pub(crate) fn unknown_module(qualifier: &str) -> String {
+    format!("unknown module `{qualifier}`")
+}
+
+/// The qualifier of a message [`unknown_module`] wrote: the loader tells a
+/// module of a package from one that exists nowhere by it.
+pub(crate) fn unknown_module_named(message: &str) -> Option<&str> {
+    message.strip_prefix("unknown module `")?.strip_suffix('`')
 }
 
 /// `qualifier.candidate` for the candidate closest to a misspelt `name`.

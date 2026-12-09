@@ -542,6 +542,8 @@ mod section_completion_tests;
 mod section_tests;
 #[cfg(test)]
 mod set_tests;
+#[cfg(all(test, feature = "native-project"))]
+mod std_prelude_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

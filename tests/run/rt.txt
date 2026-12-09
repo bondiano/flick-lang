@@ -337,7 +337,7 @@ stdlib/http/websocket
 stdlib/http/websocket_errors
 stdlib/lists
 stdlib/markdown
-stdlib/monoids
+stdlib/maps_validation
 stdlib/observability/config
 stdlib/observability/otlp
 stdlib/observability/prometheus

@@ -165,8 +165,8 @@ impl CheckCommand {
 }
 
 /// Writes the safe fixes of `outcome` into those of its files that are
-/// `roots`, never into a dependency; whether a file changed, and the files
-/// that could not be written.
+/// `roots` or the manifest of their project, never into a dependency;
+/// whether a file changed, and the files that could not be written.
 fn write_fixes(
     outcome: &Outcome,
     roots: &[PathBuf],
@@ -190,7 +190,10 @@ fn write_fixes(
     for (file, edits) in by_file {
         let source = outcome.sources.get(file);
         let path = project::normalize(&cwd.join(&source.path));
-        if !roots.contains(&path) {
+        // a fix that declares a dependency edits the manifest the roots are under
+        let manifest = path.file_name().is_some_and(|n| n == project::CONFIG_FILE)
+            && (path.parent()).is_some_and(|dir| roots.iter().any(|r| r.starts_with(dir)));
+        if !roots.contains(&path) && !manifest {
             continue;
         }
         if fs::read_to_string(&path).ok().as_deref() != Some(source.text.as_str()) {

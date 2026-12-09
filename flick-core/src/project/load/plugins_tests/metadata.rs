@@ -325,6 +325,7 @@ fn project_with(sources: &mut SourceMap, deps: &[&str]) -> Project {
                     span: Span::new(FileId::default(), 0, 0),
                 })
                 .collect(),
+            std_prelude: true,
             target_dependencies: Vec::new(),
             package: None,
             host: None,

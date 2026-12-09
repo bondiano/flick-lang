@@ -150,6 +150,7 @@ impl Session {
             interface,
             editing: Vec::new(),
             expansion: None,
+            implicit: Vec::new(),
         });
         self.push_cached_module_stubs(&mut sources, empty_file, &mut modules);
 
@@ -288,5 +289,6 @@ fn stub_analyzed(
         interface,
         editing: Vec::new(),
         expansion: None,
+        implicit: Vec::new(),
     }
 }
