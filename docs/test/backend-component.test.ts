@@ -223,6 +223,8 @@ test("playground prepare_emit -> component.wasm -> finish_emit_with_bytes round-
 
   const program = [
     "module Main exposing (answer, main)",
+    "import Host",
+    "import Platform",
     "answer : Int",
     "let answer = 21 * 2",
     "main : Unit ->{Host.Console} Unit",
