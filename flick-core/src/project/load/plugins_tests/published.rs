@@ -14,6 +14,7 @@ const NOTES: &str = "module App.Notes exposing (..)\n\nimport Pairs exposing (pl
 
 const MAIN: &str = "module App.Main exposing (..)
 
+import String
 import Pairs exposing (plugin heard, plugin above)
 import App.Notes as N exposing (greeting)
 

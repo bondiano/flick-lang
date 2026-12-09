@@ -5,6 +5,7 @@ import HashMap
 import EqHash
 import Host
 import Platform
+import Ref
 
 sorted : HashMap.HashMap w String Float -> List (String, Float)
 let sorted m = List.sort (HashMap.to_list m)

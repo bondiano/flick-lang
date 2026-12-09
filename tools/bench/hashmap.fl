@@ -5,6 +5,8 @@ module App.Main exposing (main)
 import Host
 import HashMap
 import Platform
+import List
+import Option
 
 size : Int
 let size = 10000

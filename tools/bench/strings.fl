@@ -4,6 +4,8 @@ module App.Main exposing (main)
 
 import Host
 import Platform
+import List
+import String
 
 /// `++` in a loop: a string that grows by a piece per step.
 grow : Int -> Int -> String -> String

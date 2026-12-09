@@ -112,6 +112,7 @@ fn ac1_lists_bench_round_has_zero_value_slices_and_list_map_is_one_alloc() {
     // Verify 1-allocation `List.map` over 1,000 `Int`s and 0-allocation tail loop on emitted Go.
     let alloc_prog = r"module App.Main exposing (main, step, map_fn, map_lambda, sum_loop)
 
+import List
 import Host
 import Platform
 
@@ -181,6 +182,7 @@ func TestEmittedListMapOneAllocAndTailLoopZeroAlloc(t *testing.T) {
 fn ac2_projection_map_over_closed_records_reads_fields_directly_without_flickrt_field() {
     let src = r#"module App.Main exposing (main, project_abc)
 
+import List
 import Host
 import Platform
 
@@ -265,6 +267,8 @@ func PolyReverseErased(_ *flickrt.Fiber, v flickrt.Value) flickrt.Value {
 fn ac3_fallback_743_preserves_elements_order_show_json_and_records_conversions() {
     let src = r#"module App.Main exposing (main)
 
+import List
+import String
 import Codec
 import Schema
 import Json
@@ -345,6 +349,7 @@ let main () =
 fn ac4_typed_list_sort_and_sort_by_are_stable_across_debug_and_release() {
     let src = r#"module App.Main exposing (main)
 
+import List
 import Host
 import Platform
 

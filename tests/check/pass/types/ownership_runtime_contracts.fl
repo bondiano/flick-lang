@@ -4,6 +4,7 @@
 module OwnershipRuntimeContracts exposing (..)
 
 import Queue
+import Ref
 
 linear type Ticket = Ticket Int
 

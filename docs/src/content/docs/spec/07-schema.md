@@ -1,6 +1,6 @@
 ---
 title: "Schema and standard data types"
-source_hash: 4d0f5ddf9c7bdcba
+source_hash: 8a9e22f4e2450a1b
 ---
 
 ## The boundary between the language core and the library
@@ -238,6 +238,8 @@ a copy without storing it. A partial application of `set` or `modify` holds
 the cell and its captures; every write must preserve the invariant payload type.
 
 ```flick
+import Ref
+
 increment : Ref Float ->{} Float
 let increment counter =
   Ref.modify counter (fun current ->

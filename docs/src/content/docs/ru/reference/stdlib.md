@@ -1,6 +1,6 @@
 ---
 title: "Стандартная библиотека"
-source_hash: 4b65b205fcea376e
+source_hash: e05bc54ef9ee0c78
 ---
 
 Стандартная библиотека написана на Flick и использует адаптер среды выполнения
@@ -14,9 +14,10 @@ source_hash: 4b65b205fcea376e
 ошибка `FLICK-R022`, безопасное исправление которой добавляет импорт. Без
 импорта доступны модули, которые открывает `Std.Prelude` (`List`, `String`,
 `Option`, `Result`, `Int`, `Float` и `Seq`), и собственные модули языка
-(`Ref.make`, `Scope`, `Layer`, `Fiber`, `Exit`), а код, который порождают
-`deriving` или блок, обращается к нужным ему модулям и без импорта.
-Имена из Prelude доступны в каждом модуле без квалификатора.
+(`Scope`, `Layer`, `Fiber`, `Exit`), а код, который порождают `deriving` или
+блок, обращается к нужным ему модулям и без импорта. Имена из Prelude
+доступны в каждом модуле без квалификатора, а в проекте, который объявляет
+`std`, — и имена из `Std.Prelude`.
 Сервис или тип, объявленный в программе, затеняет операции одноимённого
 встроенного модуля: если объявлен `service Log`, то `Log.write` —
 операция этого сервиса.
@@ -28,23 +29,49 @@ source_hash: 4b65b205fcea376e
 
 Модули `Js.Array` и `JsError` описаны в разделе о [взаимодействии с JavaScript](../ffi/).
 
+## Язык и `std`
+
+Пакет языка входит в компилятор, и каждый модуль видит его без всяких
+зависимостей: его `Prelude` и модули `Instances`, `Row`, `Symbol`,
+`Services`, `Errors`, `Record`, `Enum`, `TypeEq`, `Numeric`, `CallSite`,
+`Fail`, `FuncRef`, `Flick.Defect`, `Flick.Debug`, `Flick.Seq`, `Fiber`,
+`Scope`, `Layer` и `Exit`. Все остальные модули принадлежат официальным
+пакетам, в том числе `std`: и `List`, `String`, `Option`, `Result`, `Int`,
+`Float`, `Seq`, `NonEmpty`, `Collections`, `Validation` и `Ref`. Проекту без
+`std` доступны типы и конструкторы из Prelude, такие как `List`, `Option` и
+`Some`, но не `List.map` и не `identity`: обращение к ним — ошибка
+`FLICK-R021`, исправление которой объявляет `std`.
+
 ## Prelude
 
 | Имя | Назначение |
 | - | - |
 | `Eq`, `Ord`, `Hash`, `Show` | каноническое равенство, полный порядок, хеширование, представление для вывода |
 | `Display` | текст для читателя, то, что подставляет дырка `\{e}` строки: `String` без кавычек |
-| `Into` | `into`, преобразование без потерь в тип, которого ждёт место: `Int` в `Float` или `BigInt` |
-| `Functor`, `Foldable`, `Traversable`, `Applicative`, `Monad` | классы для конструкторов типов `f : Type -> Type`: `map`, `fold` и `fold_map`, `traverse`, `pure` и `map2`, `flat_map` |
-| `Semigroup`, `Monoid`, `Alternative` | `combine` и `empty` (`String`, `List a`, обёртки из `Monoids`), `nothing` и `or_else` |
-| `bind`, `bind_eff` | последовательное выполнение для любой монады и для `Eff` с объединением строк |
+| `Functor`, `Applicative`, `Monad` | классы для конструкторов типов `f : Type -> Type`: `map`, `pure` и `map2`, `flat_map` |
+| `Alternative` | `nothing` и `or_else` |
 | `from_result` | `Result (Errors e) a ->{; e} a` |
-| `parallel`, `parallel_all`, `parallel_results`, `parallel_exits`, `race_success`, `race_first`, `timeout`, `timeout_option` | структурированная конкурентность, см. [среду выполнения](../runtime/) |
 | `Failure`, `Exit`, `RawCause`, `CauseReport` | непрозрачные исходы выполнения |
+
+## `Std.Prelude`
+
+Проекту, который объявляет `std`, эти имена доступны в каждом модуле без
+импорта, если зависимость не указывает `prelude = false`. Объявляет их модуль
+`Std.Base`.
+
+| Имя | Назначение |
+| - | - |
+| `Into` | `into`, преобразование без потерь в тип, которого ждёт место: `Int` в `Float` или `BigInt` |
+| `Foldable`, `Traversable` | `fold` и `fold_map`, `traverse` |
+| `Semigroup`, `Monoid` | `combine` и `empty` (`String`, `List a`, обёртки из `Monoids`) |
+| `identity` | функция, которая возвращает свой аргумент |
+| `bind`, `bind_eff` | последовательное выполнение для любой монады и для `Eff` с объединением строк |
+| `parallel`, `parallel_all`, `parallel_results`, `parallel_exits`, `race_success`, `race_first`, `timeout`, `timeout_option`, `TimeoutError` | структурированная конкурентность, см. [среду выполнения](../runtime/) |
+| `field`, `optional_field`, `field_effect`, `option_as_null`, `option_as_nullish`, `on_missing`, `on_missing_effect`, `ignore_extra_fields`, `FieldCodec` | поля блока `codec` |
 
 Для `Option`, `Result`, `List`, `Seq`, `NonEmpty`, `Chunk`, `NonEmptyChunk`,
 `HashMap`, `HashSet`, `Trie`, `PriorityQueue`, `OrderedMap`, `OrderedSet`,
-`Bytes` и `Eff r e` определены те экземпляры классов `Prelude` и
+`Bytes` и `Eff r e` определены те экземпляры перечисленных классов и
 `Collections`, чьи законы они выполняют; полная иерархия, законы, матрица
 экземпляров и оценки сложности приведены в разделе
 [классы типов для коллекций](../collections/).

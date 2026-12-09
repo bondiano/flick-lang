@@ -4,6 +4,7 @@ module App.Library exposing (..)
 
 import HashMap
 import EqHash
+import Ref
 
 increment : Ref Float ->{} Float
 let increment counter =

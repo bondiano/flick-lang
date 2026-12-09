@@ -351,6 +351,7 @@ let main () =
         source: r#"
 module App.Main exposing (main)
 
+import Ref
 import Host
 import Platform
 type SelfNode = SelfNode String (Ref (Option SelfNode))

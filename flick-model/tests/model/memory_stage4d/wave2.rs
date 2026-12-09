@@ -255,6 +255,7 @@ layer_add to the host [\"own\", \"from the host\"]\n\
 from_env missing\n";
 const LOG_SRC: &str = r#"module App.Stage4dLogger exposing (main)
 
+import Ref
 import Duration
 import Logger
 import Log

@@ -15,6 +15,7 @@ import Duration
 import Effect
 import Cause
 import Deferred
+import Ref
 
 type error A = A Int
   deriving Eq, Show

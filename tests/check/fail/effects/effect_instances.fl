@@ -4,6 +4,8 @@
 // through a row variable.
 module App.EffectInstances exposing (..)
 
+import Ref
+
 effect Store a =
   get : Unit ->{} a
 
@@ -95,15 +97,15 @@ let apart body =
 asks : Unit ->{} Int
 let asks () = apart (fun () -> Store.get () + 1)
 
-//~ FLICK-T003 @15:15-15:22 expected `Store Int`, found `Store Bool`: `Bool` is not `Int`
-//~ FLICK-T003 @22:35-22:39 expected `Store Int`, found `Store Bool`: `Bool` is not `Int`
-//~ FLICK-T003 @31:34-31:39 expected `Slot (Unit ->{Store Int} Int)`, found `Slot (Unit ->{Store Bool} Int)`: `Bool` is not `Int`
-//~ FLICK-T003 @39:6-39:15 expected `Store Int`, found `Store Bool`: `Bool` is not `Int`
-//~ FLICK-T003 @43:22-43:29 expected `Store Int`, found `Store Bool`: `Bool` is not `Int`
-//~ FLICK-T008 @58:26-58:35 expected `Unit ->{Store a} a`, found `Unit ->{Store Int} Int`: `a` stands for any type the caller chooses, so it cannot be `Int`
-//~ FLICK-T008 @58:26-58:35 expected `Store a`, found `Store Int`: `a` stands for any type the caller chooses, so it cannot be `Int`
-//~ FLICK-T002 @61:44-61:54 `-` takes an element out of a row variable by its name, and `Store Int` has arguments: take every instance out, `-Store`
-//~ FLICK-E002 @72:6-72:18 the signature of `leaks` does not allow service `Store Bool`, which its body needs
-//~ FLICK-E019 @77:3-77:6 `r` may hold `Store` at other arguments, and `Store Int` here would answer for it
-//~ FLICK-T003 @87:36-87:48 expected `Store Int`, found `Store Bool`: `Bool` is not `Int`
-//~ FLICK-E002 @96:32-96:44 the expected type `Unit ->{} Int` does not allow service `Store Int`, which this needs
+//~ FLICK-T003 @17:15-17:22 expected `Store Int`, found `Store Bool`: `Bool` is not `Int`
+//~ FLICK-T003 @24:35-24:39 expected `Store Int`, found `Store Bool`: `Bool` is not `Int`
+//~ FLICK-T003 @33:34-33:39 expected `Slot (Unit ->{Store Int} Int)`, found `Slot (Unit ->{Store Bool} Int)`: `Bool` is not `Int`
+//~ FLICK-T003 @41:6-41:15 expected `Store Int`, found `Store Bool`: `Bool` is not `Int`
+//~ FLICK-T003 @45:22-45:29 expected `Store Int`, found `Store Bool`: `Bool` is not `Int`
+//~ FLICK-T008 @60:26-60:35 expected `Unit ->{Store a} a`, found `Unit ->{Store Int} Int`: `a` stands for any type the caller chooses, so it cannot be `Int`
+//~ FLICK-T008 @60:26-60:35 expected `Store a`, found `Store Int`: `a` stands for any type the caller chooses, so it cannot be `Int`
+//~ FLICK-T002 @63:44-63:54 `-` takes an element out of a row variable by its name, and `Store Int` has arguments: take every instance out, `-Store`
+//~ FLICK-E002 @74:6-74:18 the signature of `leaks` does not allow service `Store Bool`, which its body needs
+//~ FLICK-E019 @79:3-79:6 `r` may hold `Store` at other arguments, and `Store Int` here would answer for it
+//~ FLICK-T003 @89:36-89:48 expected `Store Int`, found `Store Bool`: `Bool` is not `Int`
+//~ FLICK-E002 @98:32-98:44 the expected type `Unit ->{} Int` does not allow service `Store Int`, which this needs

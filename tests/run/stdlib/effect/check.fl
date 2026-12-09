@@ -12,6 +12,7 @@ import BigInt
 import BigDecimal
 import HashSet
 import EqHash
+import NonEmpty
 
 type alias Pair = (String, Float)
   deriving Schema

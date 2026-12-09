@@ -9,6 +9,7 @@ import Duration
 import Effect
 import Deferred
 import Latch
+import Ref
 
 type error Oops = Oops String
 

@@ -259,6 +259,7 @@ fn option_release_typed_paths_keep_no_cheaper_inlined_option_calls() {
 fn opaque_alias_and_same_module_polymorphic_helpers_inline_without_boxing() {
     let src = r"module App.Main exposing (compute, main)
 
+import Option
 import Host
 import Platform
 

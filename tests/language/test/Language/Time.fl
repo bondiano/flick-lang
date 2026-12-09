@@ -12,6 +12,8 @@ import Host
 import Random
 import Test
 import Clock
+import Ref
+import NonEmpty
 
 type error Flaky = Flaky Int
   deriving Show

@@ -330,6 +330,7 @@ let pick transform opt =
 #[test]
 fn a_section_in_a_plugin_hole_must_satisfy_its_expected_higher_rank_type() {
     let source = "import Host
+import Std.Base exposing (identity)
 
 apply : ((forall a. a -> a) -> Option Int -> Int) -> Int
 let apply f = f identity (Some 8)

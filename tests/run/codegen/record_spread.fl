@@ -3,6 +3,7 @@ module App.Main exposing (main)
 
 import Host
 import Platform
+import Ref
 
 source : String -> Int ->{Host.Console} { value : Int }
 let source label value =

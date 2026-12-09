@@ -15,6 +15,7 @@ import Deploy.Domain exposing (
 import Deploy.Interpreters as Interpreters
 import Terminal
 import Test exposing (expect, to)
+import Ref
 
 press : String -> Terminal.UserInput
 let press name = {

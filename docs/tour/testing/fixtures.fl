@@ -4,6 +4,7 @@ import Test exposing (expect, to)
 import Host
 import Platform
 import Fixture
+import Ref
 
 open_store : Unit ->{Host.Console} Ref (List String)
 let open_store () =

@@ -15,10 +15,10 @@ ed8ee388120ed3f8  03b-records-and-instances:62  type ConversionError = Conversio
 ecba8ed13060594d  03b-records-and-instances:73  class Collection c a | c -> a =
 1323aba26c1c0886  03b-records-and-instances:83  class Collection c a | c -> a =
 a1b4b4d4111482b2  03b-records-and-instances:118  import Sdk exposing (ExternalId)
-1336bb8a8a86841e  03c-generalization-and-monads:12  invalid : Unit ->{} String
-8e5624e4a3c33f25  03c-generalization-and-monads:26  make_empty : forall a. Unit ->{} Ref (Option a)
+1e2dd869acee4f9a  03c-generalization-and-monads:12  import Ref
+57eebb5025d13809  03c-generalization-and-monads:28  import Ref
 622d0debb0fed381  03c-generalization-and-monads:47  make_identity : Unit -> (a -> a)
-ce831b060f823d82  03c-generalization-and-monads:59  fresh_cell : forall a. Eff none none (Ref (Option a))
+e24e83dbe4ef37fe  03c-generalization-and-monads:62  import Ref
 659dd5e1c7324273  03c-generalization-and-monads:74  capture_cell : Ref (Option a) -> Eff none none (Ref (Option a))
 7644f905482ebdd8  04-higher-order:55  pair_optional : Option a -> Option b -> Option (a, b)
 3cbab87c79864e89  04-higher-order:68  pair_optional : Option a -> Option b -> Option (a, b)
@@ -40,7 +40,7 @@ d80e7a9e80161f46  06-typescript-and-ffi:204  import File exposing (Path)
 969c35e8a198d3e4  06-typescript-and-ffi:273  unboxed type UserId = UserId String
 abae2242294cc643  06-typescript-and-ffi:322  import Events
 0027637b2b681c4e  07-schema:112  type alias Preferences = {
-4fe0a456611fab95  07-schema:265  increment : Ref Float ->{} Float
+0b820211ab6ba879  07-schema:250  import Ref
 db39cdea80dbbc7c  07-schema:280  class Eq a => Hash a =
 390af6801f184082  08-type-programming-and-edsl:33  import Sql exposing (Pg, EncodeError, DbError, DecodeError)
 6b022eded196a994  08-type-programming-and-edsl:93  import Atom

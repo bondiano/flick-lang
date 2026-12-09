@@ -965,6 +965,8 @@ let inside u = show u
 ### A constrained signature over a runtime right-hand side
 
 ```flick
+import Ref
+
 main : Unit ->{; AppError} Unit
 let main () =
   let cell = Ref.make 0

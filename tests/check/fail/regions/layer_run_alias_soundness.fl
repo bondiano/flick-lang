@@ -2,6 +2,8 @@
 // through local aliases, pipes, holes, compositions, and higher-order wrappers (#1178).
 module App.LayerRunAliasSoundness exposing (..)
 
+import Ref
+
 service Greeter =
   greet : String ->{} String
 
@@ -309,47 +311,47 @@ let leaked_record_field_compose () = scope outer {
   run_g (fun () -> ignore (Fiber.spawn outer report (task { ignore (Greeter.greet "x") })))
 }
 
-//~ FLICK-G003 @57:28-57:39 the `provide` that builds `Greeter` releases it earlier
-//~ FLICK-G003 @65:30-65:41 the `provide` that builds `Greeter` releases it earlier
-//~ FLICK-G003 @72:20-72:39 the `provide` that builds `Greeter` releases it earlier
-//~ FLICK-G003 @80:3-80:14 the `provide` that builds `Greeter` releases it earlier
-//~ FLICK-G003 @87:3-87:95 the `provide` that builds `Greeter` releases it earlier
-//~ FLICK-G003 @94:28-94:39 the `provide` that builds `Greeter` releases it earlier
-//~ FLICK-G003 @101:30-101:41 the `provide` that builds `Greeter` releases it earlier
-//~ FLICK-G003 @108:48-108:59 the `provide` that builds `Greeter` releases it earlier
-//~ FLICK-G003 @114:54-114:65 the `provide` that builds `Greeter` releases it earlier
-//~ FLICK-G003 @120:48-120:59 the `provide` that builds `Greeter` releases it earlier
-//~ FLICK-G003 @126:28-126:39 the `provide` that builds `Greeter` releases it earlier
-//~ FLICK-G003 @133:28-133:39 the `provide` that builds `Greeter` releases it earlier
-//~ FLICK-G003 @141:27-141:38 the `provide` that builds `Greeter` releases it earlier
-//~ FLICK-G003 @148:33-148:44 the `provide` that builds `Greeter` releases it earlier
-//~ FLICK-G003 @157:30-157:41 the `provide` that builds `Greeter` releases it earlier
-//~ FLICK-G003 @165:30-165:41 the `provide` that builds `Greeter` releases it earlier
-//~ FLICK-G003 @173:48-173:59 the `provide` that builds `Greeter` releases it earlier
-//~ FLICK-G003 @181:28-181:39 the `provide` that builds `Greeter` releases it earlier
-//~ FLICK-G003 @188:32-188:43 the `provide` that builds `Greeter` releases it earlier
-//~ FLICK-E019 @195:11-195:15 `s` may hold `Store` at other arguments
-//~ FLICK-G002 @203:13-203:41 this uses region `s`
-//~ FLICK-G003 @209:54-209:65 the `provide` that builds `Greeter` releases it earlier
-//~ FLICK-G003 @215:56-215:67 the `provide` that builds `Greeter` releases it earlier
-//~ FLICK-G003 @222:35-222:46 the `provide` that builds `Greeter` releases it earlier
-//~ FLICK-G003 @228:39-228:50 the `provide` that builds `Greeter` releases it earlier
-//~ FLICK-G003 @234:99-234:116 the `provide` that builds `Greeter` releases it earlier
-//~ FLICK-G003 @242:24-242:35 the `provide` that builds `Greeter` releases it earlier
-//~ FLICK-G003 @250:30-250:41 the `provide` that builds `Greeter` releases it earlier
-//~ FLICK-G003 @258:28-258:39 the `provide` that builds `Greeter` releases it earlier
-//~ FLICK-G003 @266:3-266:14 the `provide` that builds `Greeter` releases it earlier
-//~ FLICK-G003 @278:30-278:41 the `provide` that builds `Greeter` releases it earlier
-//~ FLICK-G003 @285:3-285:97 the `provide` that builds `Greeter` releases it earlier
-//~ FLICK-G003 @293:32-293:43 the `provide` that builds `Greeter` releases it earlier
-//~ FLICK-G003 @301:36-301:47 the `provide` that builds `Greeter` releases it earlier
-//~ FLICK-G003 @309:28-309:39 the `provide` that builds `Greeter` releases it earlier
+//~ FLICK-G003 @59:28-59:39 the `provide` that builds `Greeter` releases it earlier
+//~ FLICK-G003 @67:30-67:41 the `provide` that builds `Greeter` releases it earlier
+//~ FLICK-G003 @74:20-74:39 the `provide` that builds `Greeter` releases it earlier
+//~ FLICK-G003 @82:3-82:14 the `provide` that builds `Greeter` releases it earlier
+//~ FLICK-G003 @89:3-89:95 the `provide` that builds `Greeter` releases it earlier
+//~ FLICK-G003 @96:28-96:39 the `provide` that builds `Greeter` releases it earlier
+//~ FLICK-G003 @103:30-103:41 the `provide` that builds `Greeter` releases it earlier
+//~ FLICK-G003 @110:48-110:59 the `provide` that builds `Greeter` releases it earlier
+//~ FLICK-G003 @116:54-116:65 the `provide` that builds `Greeter` releases it earlier
+//~ FLICK-G003 @122:48-122:59 the `provide` that builds `Greeter` releases it earlier
+//~ FLICK-G003 @128:28-128:39 the `provide` that builds `Greeter` releases it earlier
+//~ FLICK-G003 @135:28-135:39 the `provide` that builds `Greeter` releases it earlier
+//~ FLICK-G003 @143:27-143:38 the `provide` that builds `Greeter` releases it earlier
+//~ FLICK-G003 @150:33-150:44 the `provide` that builds `Greeter` releases it earlier
+//~ FLICK-G003 @159:30-159:41 the `provide` that builds `Greeter` releases it earlier
+//~ FLICK-G003 @167:30-167:41 the `provide` that builds `Greeter` releases it earlier
+//~ FLICK-G003 @175:48-175:59 the `provide` that builds `Greeter` releases it earlier
+//~ FLICK-G003 @183:28-183:39 the `provide` that builds `Greeter` releases it earlier
+//~ FLICK-G003 @190:32-190:43 the `provide` that builds `Greeter` releases it earlier
+//~ FLICK-E019 @197:11-197:15 `s` may hold `Store` at other arguments
+//~ FLICK-G002 @205:13-205:41 this uses region `s`
+//~ FLICK-G003 @211:54-211:65 the `provide` that builds `Greeter` releases it earlier
+//~ FLICK-G003 @217:56-217:67 the `provide` that builds `Greeter` releases it earlier
+//~ FLICK-G003 @224:35-224:46 the `provide` that builds `Greeter` releases it earlier
+//~ FLICK-G003 @230:39-230:50 the `provide` that builds `Greeter` releases it earlier
+//~ FLICK-G003 @236:99-236:116 the `provide` that builds `Greeter` releases it earlier
+//~ FLICK-G003 @244:24-244:35 the `provide` that builds `Greeter` releases it earlier
+//~ FLICK-G003 @252:30-252:41 the `provide` that builds `Greeter` releases it earlier
+//~ FLICK-G003 @260:28-260:39 the `provide` that builds `Greeter` releases it earlier
+//~ FLICK-G003 @268:3-268:14 the `provide` that builds `Greeter` releases it earlier
+//~ FLICK-G003 @280:30-280:41 the `provide` that builds `Greeter` releases it earlier
+//~ FLICK-G003 @287:3-287:97 the `provide` that builds `Greeter` releases it earlier
+//~ FLICK-G003 @295:32-295:43 the `provide` that builds `Greeter` releases it earlier
+//~ FLICK-G003 @303:36-303:47 the `provide` that builds `Greeter` releases it earlier
+//~ FLICK-G003 @311:28-311:39 the `provide` that builds `Greeter` releases it earlier
 
 // The functions these cases check keep their long form, which
 // `short-functions` reports (FLICK-T097).
-//~ FLICK-T097 @140:3-140:29
-//~ FLICK-T097 @154:3-154:25
-//~ FLICK-T097 @27:47-27:63
-//~ FLICK-T097 @125:15-125:27
-//~ FLICK-T097 @257:36-257:48
-//~ FLICK-T097 @308:15-308:27
+//~ FLICK-T097 @142:3-142:29
+//~ FLICK-T097 @156:3-156:25
+//~ FLICK-T097 @29:47-29:63
+//~ FLICK-T097 @127:15-127:27
+//~ FLICK-T097 @259:36-259:48
+//~ FLICK-T097 @310:15-310:27

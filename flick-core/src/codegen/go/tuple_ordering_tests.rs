@@ -245,6 +245,7 @@ func TestSwapAndOrderingZeroAllocs(t *testing.T) {{
 fn compare_int_eq_lt_compiles_to_integer_comparison_without_data() {
     let src = r"module App exposing (main, is_lt, is_not_gt, classify_ord, classify_expr)
 
+import List
 import Host
 import Platform
 
@@ -431,6 +432,8 @@ let main () =
 fn inline_cost_eliminates_tuple_boundary_boxing_and_debug_matches_release_stdout() {
     let src = r#"module App exposing (main, use_helpers)
 
+import Option
+import List
 import Host
 import Platform
 

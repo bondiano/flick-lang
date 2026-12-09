@@ -4,6 +4,7 @@ module App.Main exposing (main)
 
 import Host
 import Platform
+import Ref
 
 main : Unit ->{Host.Console; AppError} Unit
 let main () =

@@ -4,6 +4,7 @@
 module Language.TypeErrorRows exposing (tests)
 
 import Test
+import Ref
 
 type error Missing = Missing String
   deriving Show

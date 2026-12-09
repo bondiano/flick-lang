@@ -96,7 +96,7 @@ fn orelse_expands_hygienically_and_folds_back_from_exact_option_match() {
 #[test]
 fn orelse_refuses_semantic_changing_actions_and_unsafe_fixes() {
     // 1. Eager `Option.with_default` must never offer an automatic or safe-fix rewrite to lazy `orelse`.
-    let eager = "module App.Main exposing (pick)\n\npick : Option Int -> Int -> Int\nlet pick opt fallback = Option.with_default fallback opt\n";
+    let eager = "module App.Main exposing (pick)\n\nimport Option\n\npick : Option Int -> Int -> Int\nlet pick opt fallback = Option.with_default fallback opt\n";
     let (f, _) = main(eager);
     let at = f.at("App.Main", "with_default", 0) + 1;
     assert!(action(&f, at, at, "fold").is_none());

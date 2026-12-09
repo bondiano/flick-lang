@@ -12,6 +12,7 @@ import Duration
 import RcRef
 import RcMap
 import ScopedCache
+import Ref
 
 service Greeter =
   greet : String ->{} String

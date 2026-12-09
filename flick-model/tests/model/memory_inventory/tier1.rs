@@ -160,6 +160,7 @@ fn check_tier1_language_suites(fuel: u64, summary: &mut CorpusSummary) {
         config: project::Config {
             kind: project::config::Kind::App,
             sql_dialect: "postgres",
+            dependencies: crate::std_dependency(),
             ..project::Config::default()
         },
         config_file,

@@ -8,6 +8,7 @@ import Host
 import Resource
 import ScopedRef
 import ScopedCache
+import Ref
 
 /// Prints through the trusted host adapter: a finalizer that prints may
 /// outlive the caller's provider of `Host.Console` (`FLICK-G003`).

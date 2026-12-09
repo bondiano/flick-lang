@@ -244,7 +244,7 @@ fn an_argument_that_runs_code_is_not_given_with_the_one_before_it() {
 fn a_function_of_more_stages_than_a_word_has_bits_compiles() {
     let names: Vec<String> = (0..65).map(|i| format!("a{i}")).collect();
     let out = build(&format!(
-        "module App exposing (main)\n\nimport Host\nimport Platform\n\nmain : Unit ->{{Host.Console; AppError}} Unit\nlet main () =\n  \
+        "module App exposing (main)\n\nimport List\nimport Host\nimport Platform\n\nmain : Unit ->{{Host.Console; AppError}} Unit\nlet main () =\n  \
          let wide = fun {} -> 0\n  Platform.stdout_line (show (List.length [wide]))\n",
         names.join(" ")
     ));

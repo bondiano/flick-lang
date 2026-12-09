@@ -6,6 +6,7 @@ import Resource
 import RcRef
 import RcMap
 import Pool
+import Ref
 
 type Raw
 
@@ -62,6 +63,6 @@ let pool () = scope {
   }
   ()
 }
-//~ FLICK-T007 @28:21-28:27 the type variable `t` would escape
-//~ FLICK-T007 @42:21-42:27 the type variable `t` would escape
-//~ FLICK-T007 @56:21-56:27 the type variable `t` would escape
+//~ FLICK-T007 @29:21-29:27 the type variable `t` would escape
+//~ FLICK-T007 @43:21-43:27 the type variable `t` would escape
+//~ FLICK-T007 @57:21-57:27 the type variable `t` would escape

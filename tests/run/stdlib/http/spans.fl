@@ -15,6 +15,7 @@ import Http.Middleware
 import Platform
 import Http.Url
 import Http.Client
+import Ref
 
 type error Boom = Boom
   deriving Show

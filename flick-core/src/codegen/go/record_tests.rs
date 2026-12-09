@@ -250,6 +250,7 @@ fn opaque_alias_load_view_and_scalar_display_interpolation() {
     let out = build(
         r#"module App exposing (main, load_view, format_scalars)
 
+import String
 import Host
 import Platform
 
@@ -387,6 +388,7 @@ let main () = Platform.stdout_line (pick true { id = "1"; title = "hi" })
 fn release_optimized_ir_preserves_closed_record_structs() {
     let source = r"module App exposing (main, make_record, step)
 
+import List
 import Host
 import Platform
 

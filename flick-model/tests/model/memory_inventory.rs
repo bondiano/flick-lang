@@ -266,6 +266,7 @@ fn check_language_exports(fuel: u64, bridge: &mut HostBridge, summary: &mut Corp
         config: project::Config {
             kind: project::config::Kind::App,
             sql_dialect: "postgres",
+            dependencies: crate::std_dependency(),
             ..project::Config::default()
         },
         config_file,

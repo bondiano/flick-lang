@@ -1,6 +1,6 @@
 ---
 title: "Классы и экземпляры классов"
-source_hash: b92100115dcd5e83
+source_hash: 817b0700a4274500
 ---
 
 После вывода типов компилятор разрешает ограничения классов: для каждого
@@ -40,24 +40,26 @@ class Functor (f : Type -> Type) =
 встроенных типов, `List`, `Option` и `Result`. У `Ref` есть экземпляр `Eq`,
 который проверяет, что это одна и та же ячейка, но нет экземпляра `Hash`.
 `Display` (`display : a -> String`) подставляется в дырку `\{e}` строки;
-его экземпляры есть для `String`, `Int`, `Float` и `Bool`. `Into a b`
-(`into : a -> b`) называет преобразование без потерь: `Into Int Float` и
+его экземпляры есть для `String`, `Int`, `Float` и `Bool`. `std` объявляет
+`Into a b` (`into : a -> b`), который приносит его `Std.Prelude`, для
+преобразования без потерь: `Into Int Float` и
 `Into Int BigInt`. Функциональной зависимости у класса нет, поэтому `into`
 даёт тот тип, которого ждёт его место; если место его не задаёт, это
 `FLICK-C002`. Программа объявляет `Into` для своих типов, как любой класс.
 Примеры [`Display`](../../tour/display/) и [`Into`](../../tour/into/) есть в
 уроках тура.
 
-Для конструкторов типов `Prelude` объявляет `Functor` (`map`), `Foldable`
+Для конструкторов типов `Prelude` объявляет `Functor` (`map`),
+`Applicative` (`pure`, `map2`), `Monad` (`flat_map`), `Alternative`
+(`nothing`, `or_else`) и `Iterable` (`iter`, источники `x <- source` в
+`for`, закрытый класс), а `Std.Prelude` из `std` приносит `Foldable`
 (`fold`, `fold_map`), `Traversable` (`traverse` — эффектная функция,
-применяемая по порядку), `Applicative` (`pure`, `map2`), `Monad` (`flat_map`),
-`Alternative` (`nothing`, `or_else`) и `Iterable` (`iter`, источники
-`x <- source` в `for`, закрытый класс), а для значений — `Semigroup`
-(`combine`) и `Monoid` (`empty`). `do` работает через `Monad`, `Applicative`
-и `Alternative`, а `for` — через `Iterable` (см.
-[выражения](../syntax/#выражения)). Что удерживают их функции-аргументы,
-описано в разделе [квалификаторы](../regions/#квалификаторы). Модуль ядра
-`Collections` добавляет открытые классы возможностей коллекций (`ToSeq`,
+применяемая по порядку) и для значений — `Semigroup` (`combine`) и `Monoid`
+(`empty`). `do` работает через `Monad`, `Applicative` и `Alternative`, а
+`for` — через `Iterable` (см. [выражения](../syntax/#выражения)). Что
+удерживают их функции-аргументы, описано в разделе
+[квалификаторы](../regions/#квалификаторы). Модуль `Collections` из `std`
+добавляет открытые классы возможностей коллекций (`ToSeq`,
 `Sized`, `Indexed`, `Keyed`, `Member`) над конкретными типами коллекций; см.
 [классы типов для коллекций](../collections/).
 

@@ -4,6 +4,7 @@ module App.Tool exposing (tool)
 import Cli
 import Host
 import Platform
+import NonEmpty
 
 greet : Cli.Command {Host.Console} none
 let greet = cli "greet" {

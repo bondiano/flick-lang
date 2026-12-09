@@ -6,6 +6,8 @@ import Stream
 import Queue
 import Host
 import Platform
+import List
+import Ref
 
 /// Pure pipeline: range, map, filter, run_fold over 1 000 000 Ints.
 pure_part : Unit ->{} Int

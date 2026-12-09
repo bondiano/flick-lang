@@ -16,6 +16,7 @@ import Differ
 import JsonPatch
 import Json
 import Cache
+import Ref
 
 type ShowBox =
   | Show b => ShowBox b : ShowBox

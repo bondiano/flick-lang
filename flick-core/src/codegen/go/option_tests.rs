@@ -351,6 +351,7 @@ fn release_optimized_ir_preserves_unboxed_options() {
         "App",
         r"module App exposing (main, find_opt, use_opt)
 
+import List
 import Host
 import Platform
 

@@ -86,6 +86,8 @@ let twice n = n * 2
 
 const MAIN: &str = "module App.Main exposing (value)
 
+import String
+
 value : Int
 let value = Extra.twice (String.length greeting)
 ";

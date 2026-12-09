@@ -2,6 +2,7 @@ module Language.Chunk exposing (tests)
 
 import Test
 import Chunk
+import NonEmpty
 
 tests : List Test.Test
 let tests = [

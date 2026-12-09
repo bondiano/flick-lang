@@ -1,6 +1,6 @@
 ---
 title: "Связывания и локальное исполнение"
-source_hash: fbd7fd4e75a807c4
+source_hash: 75cdab9540a6c023
 ---
 
 ## Блоки
@@ -203,6 +203,8 @@ let rec depth = fun
 сервиса при этом можно обобщить.
 
 ```flick
+import Ref
+
 make_empty : forall a. Unit ->{} Ref (Option a)
 let make_empty () =
   Ref.make None

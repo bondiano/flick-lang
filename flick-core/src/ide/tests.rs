@@ -66,6 +66,7 @@ type Tagged (f : Type -> Type) a = Tagged a
 
 const MAIN: &str = "module App.Main exposing (run, keep, describe)
 
+import List
 import App.Domain exposing (User, Shape(..), greet, area)
 import Sql
 import Codec

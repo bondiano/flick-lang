@@ -5,6 +5,7 @@ module App.Main exposing (main)
 import Host
 import Platform
 import PubSub
+import NonEmpty
 
 say : String ->{Host.Console} Unit
 let say = Platform.stdout_line

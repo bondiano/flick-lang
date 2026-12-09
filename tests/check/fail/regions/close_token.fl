@@ -5,6 +5,7 @@
 module App.CloseToken exposing (..)
 
 import Resource exposing (Close(..), Closing, own)
+import Ref
 
 type Raw
 
@@ -69,9 +70,9 @@ type Stored (s : Region) = Stored (Ref (Option (Closing s)))
 
 instance Close (Stored s) =
   let close token (Stored cell) = Ref.set cell (Some token)
-//~ FLICK-T001 @25:9-25:25 is a type, not a constructor
-//~ FLICK-G001 @32:15-32:19 the expected type `Raw` holds no captures
-//~ FLICK-G001 @46:18-46:29 the expected type `Holder` holds no captures
-//~ FLICK-G002 @63:26-63:41 this uses `t`
-//~ FLICK-G002 @71:35-71:60 this uses `s`, which the signature of `close` does not keep live
-//~ FLICK-T008 @71:49-71:59 found `Option (Closing t)`
+//~ FLICK-T001 @26:9-26:25 is a type, not a constructor
+//~ FLICK-G001 @33:15-33:19 the expected type `Raw` holds no captures
+//~ FLICK-G001 @47:18-47:29 the expected type `Holder` holds no captures
+//~ FLICK-G002 @64:26-64:41 this uses `t`
+//~ FLICK-G002 @72:35-72:60 this uses `s`, which the signature of `close` does not keep live
+//~ FLICK-T008 @72:49-72:59 found `Option (Closing t)`

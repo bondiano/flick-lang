@@ -14,6 +14,8 @@ use crate::iface::{Entity, Namespace};
 fn kind_hover_and_definition_cover_type_let_signatures_pipes_partial_apps_and_packages() {
     let sonar = "module App.Sonar exposing (ParseNat)
 
+import List
+
 /// Parses a line into a count.
 type ParseNat : List Char -> Nat
 type let ParseNat cs = List.Length cs

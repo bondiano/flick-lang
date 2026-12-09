@@ -9,6 +9,7 @@ import Clock
 import Effect
 import Duration
 import Platform
+import NonEmpty
 
 draws : Unit ->{Host.Random} (Float, Bool, Int, Float, Int, List Float, String)
 let draws () =

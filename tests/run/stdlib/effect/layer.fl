@@ -9,6 +9,7 @@ import Effect
 import Cause
 import Tracer
 import Layer.Trace
+import Ref
 
 service Greeter =
   greet : String ->{} String

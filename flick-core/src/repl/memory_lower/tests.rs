@@ -44,6 +44,7 @@ fn repl_simple_expr_loads_only_minimal_builtin_subset() {
 #[test]
 fn repl_demand_driven_lowering_handles_stdlib_modules() {
     let mut session = Session::new();
+    session.enter("import List").expect("List imports");
     let accepted = session
         .enter("List.map (+ 1) [1, 2, 3]")
         .expect("List.map checks");
@@ -56,6 +57,7 @@ fn repl_demand_driven_lowering_handles_stdlib_modules() {
 #[test]
 fn repl_string_to_lower_lowers_with_demand_driven_builtins() {
     let mut session = Session::new();
+    session.enter("import String").expect("String imports");
     let accepted = session
         .enter("String.to_lower \"ABC\"")
         .expect("String.to_lower checks");

@@ -5,6 +5,7 @@ import Host
 import Platform
 import Effect
 import Schedule
+import Ref
 
 type error Flaky = Flaky Float
 

@@ -6,6 +6,7 @@ import Platform
 import Stream
 import Failure
 import Schedule
+import Ref
 
 type error Boom = Boom Float
 

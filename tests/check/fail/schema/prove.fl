@@ -3,6 +3,7 @@
 module App.Unproved exposing (..)
 
 import Checks
+import Ref
 
 refined type Email = String where Checks.email
 

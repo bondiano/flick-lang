@@ -10,10 +10,11 @@ A module imports one of their modules before it names it qualified
 from any module (`import File exposing (FileSystem, OpenError)`); naming one
 without an import is `FLICK-R022`, whose safe fix adds the import. The modules
 `Std.Prelude` exposes (`List`, `String`, `Option`, `Result`, `Int`, `Float` and
-`Seq`) and the language's own (`Ref.make`, `Scope`, `Layer`, `Fiber`, `Exit`)
-need no import, and the code a `deriving` or a block generates reaches the
-modules it names without one. The Prelude is seen by every module without
-qualification. A service or type of
+`Seq`) and the language's own (`Scope`, `Layer`, `Fiber`, `Exit`) need no
+import, and the code a `deriving` or a block generates reaches the modules it
+names without one. The Prelude is seen by every module without
+qualification, and so are the names of `Std.Prelude` in a project that
+declares `std`. A service or type of
 a program shadows a built-in module of the same name for its operations:
 with `service Log` declared, `Log.write` is the operation.
 
@@ -24,23 +25,49 @@ Signatures the specification gives are declared word for word;
 
 For `Js.Array` and `JsError`, see [JavaScript interop](../ffi/).
 
+## Language and `std`
+
+The language package is part of the compiler, and every module sees it with
+no dependency: its `Prelude` and the modules `Instances`, `Row`, `Symbol`,
+`Services`, `Errors`, `Record`, `Enum`, `TypeEq`, `Numeric`, `CallSite`,
+`Fail`, `FuncRef`, `Flick.Defect`, `Flick.Debug`, `Flick.Seq`, `Fiber`,
+`Scope`, `Layer` and `Exit`. Everything else is a module of an official
+package, `std` among them: `List`, `String`, `Option`, `Result`, `Int`,
+`Float`, `Seq`, `NonEmpty`, `Collections`, `Validation` and `Ref` too. A
+project without `std` has the types and constructors of the Prelude, such as
+`List`, `Option` and `Some`, but not `List.map` or `identity`: naming one is
+`FLICK-R021`, whose fix declares `std`.
+
 ## Prelude
 
 | Name | What it is |
 | - | - |
 | `Eq`, `Ord`, `Hash`, `Show` | canonical equality, the total order, hashing, display |
 | `Display` | text for a reader, what a hole `\{e}` of a string inserts: a `String` without quotes |
-| `Into` | `into`, a conversion that loses nothing to the type its place expects: `Int` to `Float` or `BigInt` |
-| `Functor`, `Foldable`, `Traversable`, `Applicative`, `Monad` | classes over `f : Type -> Type`: `map`, `fold` and `fold_map`, `traverse`, `pure` and `map2`, `flat_map` |
-| `Semigroup`, `Monoid`, `Alternative` | `combine` and `empty` (`String`, `List a`, the wrappers of `Monoids`), `nothing` and `or_else` |
-| `bind`, `bind_eff` | sequencing for any monad, and for `Eff` with the rows joined |
+| `Functor`, `Applicative`, `Monad` | classes over `f : Type -> Type`: `map`, `pure` and `map2`, `flat_map` |
+| `Alternative` | `nothing` and `or_else` |
 | `from_result` | `Result (Errors e) a ->{; e} a` |
-| `parallel`, `parallel_all`, `parallel_results`, `parallel_exits`, `race_success`, `race_first`, `timeout`, `timeout_option` | structured concurrency, see [runtime.md](../runtime/) |
 | `Failure`, `Exit`, `RawCause`, `CauseReport` | opaque outcomes |
+
+## `Std.Prelude`
+
+A project that declares `std` sees these names in every module without an
+import, unless the dependency says `prelude = false`. The module `Std.Base`
+declares them.
+
+| Name | What it is |
+| - | - |
+| `Into` | `into`, a conversion that loses nothing to the type its place expects: `Int` to `Float` or `BigInt` |
+| `Foldable`, `Traversable` | `fold` and `fold_map`, `traverse` |
+| `Semigroup`, `Monoid` | `combine` and `empty` (`String`, `List a`, the wrappers of `Monoids`) |
+| `identity` | the function that returns its argument |
+| `bind`, `bind_eff` | sequencing for any monad, and for `Eff` with the rows joined |
+| `parallel`, `parallel_all`, `parallel_results`, `parallel_exits`, `race_success`, `race_first`, `timeout`, `timeout_option`, `TimeoutError` | structured concurrency, see [runtime.md](../runtime/) |
+| `field`, `optional_field`, `field_effect`, `option_as_null`, `option_as_nullish`, `on_missing`, `on_missing_effect`, `ignore_extra_fields`, `FieldCodec` | the fields of a `codec` block |
 
 `Option`, `Result`, `List`, `Seq`, `NonEmpty`, `Chunk`, `NonEmptyChunk`,
 `HashMap`, `HashSet`, `Trie`, `PriorityQueue`, `OrderedMap`, `OrderedSet`,
-`Bytes` and `Eff r e` have instances of the Prelude and `Collections` classes
+`Bytes` and `Eff r e` have instances of the classes above and of `Collections`
 whose laws they satisfy; see [collection type classes](../collections/) for
 the full hierarchy, laws, instance matrix and complexity bounds.
 

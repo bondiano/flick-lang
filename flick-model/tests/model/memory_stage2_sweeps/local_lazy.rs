@@ -34,6 +34,7 @@ fn program_has_intrinsic(program: &Program, target: Intrinsic) -> bool {
 
 const LOCAL_LAZY_MEMORY_SRC: &str = r#"module App.LocalLazyMemory exposing (reclaim_capture, outcomes, cycle, try_compound_reset, catch_defect_compound_reset, ensuring_reset)
 
+import Ref
 import Host
 import Effect
 import Cause

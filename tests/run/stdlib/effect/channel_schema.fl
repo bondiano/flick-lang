@@ -8,6 +8,7 @@ import Platform
 import Channel
 import ChannelSchema
 import Json
+import NonEmpty
 
 type alias Point = { x : Float; y : Float }
   deriving Schema

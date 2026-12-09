@@ -12,6 +12,8 @@ import PriorityQueue
 import OrderedMap
 import OrderedSet
 import Chunk
+import NonEmpty
+import Ref
 
 bytes_of : List Int -> Bytes.Bytes
 let bytes_of xs = Bytes.from_list xs |> Result.with_default Bytes.empty

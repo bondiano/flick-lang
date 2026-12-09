@@ -81,6 +81,8 @@ fn for_over_an_unknown_list_or_an_unknown_body_stays_a_loop() {
     let src = "\
 module App exposing (scaled, shown, cube)
 
+import List
+
 scaled : List Int -> List Int
 let scaled xs = [for n <- xs yield n * 10]
 

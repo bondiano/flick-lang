@@ -132,6 +132,7 @@ fn compile_project_roots(project_dir: &Path, roots: Vec<PathBuf>) -> Vec<Compile
         config: project::Config {
             kind: project::config::Kind::App,
             sql_dialect: "postgres",
+            dependencies: crate::std_dependency(),
             ..project::Config::default()
         },
         config_file,
@@ -378,6 +379,7 @@ export async function readBoxAsync(box) {
         r#"
 module App.Main exposing (main)
 
+import Ref
 import Host
 import Platform
 

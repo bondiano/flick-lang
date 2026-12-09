@@ -1,6 +1,6 @@
 ---
 title: "Эффекты и ошибки"
-source_hash: 8fd72b1114b460d7
+source_hash: 0733672dcfbfd885
 ---
 
 Компилятор проверяет, где допустимы эффектные вызовы, какие сервисы и ошибки
@@ -726,6 +726,8 @@ let attempt body =
 созданной снаружи, он даёт `FLICK-G002`:
 
 ```flick fail G002
+# import Ref
+#
 # effect Emit a =
 #   control emit : a ->{} Unit
 # zero : Unit ->{} Int

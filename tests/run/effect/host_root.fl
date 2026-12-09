@@ -1,6 +1,7 @@
 module App.Main exposing (main)
 
 import Host
+import Ref
 
 /// Whether `vars` has a variable `name`.
 lists : String -> List (String, String) -> Bool

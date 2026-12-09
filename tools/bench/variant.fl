@@ -4,6 +4,7 @@ module App.Main exposing (main)
 
 import Host
 import Platform
+import Option
 
 type Tree = Leaf | Node Tree Int Int Tree
 

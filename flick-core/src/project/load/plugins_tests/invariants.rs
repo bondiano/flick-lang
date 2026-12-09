@@ -226,6 +226,8 @@ fn repeated_effectful_predicate_calls_do_not_establish_refinements() {
     let rejected = "\
 module App.Main exposing (..)
 
+import Ref
+
 refined type Positive = Int where fun n -> n > 0
 
 take_flag : Ref Bool ->{} Bool
@@ -252,6 +254,8 @@ let claim flag n =
     let unsigned_rejected = "\
 module App.Main exposing (Positive, claim)
 
+import Ref
+
 refined type Positive = Int where fun n -> n > 0
 
 let take_flag flag =
@@ -277,6 +281,8 @@ let claim flag n =
     // An effectful function behind a type alias is also not reusable.
     let aliased_rejected = "\
 module App.Main exposing (..)
+
+import Ref
 
 refined type Positive = Int where fun n -> n > 0
 
@@ -305,6 +311,8 @@ let claim flag n =
     // Reusing an immutable Boolean bound once and reusing pure predicates still succeed.
     let accepted = "\
 module App.Main exposing (..)
+
+import Ref
 
 refined type Positive = Int where fun n -> n > 0
 

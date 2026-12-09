@@ -1,8 +1,8 @@
 use crate::diagnostics::codes;
 use crate::types::lint_tests::{HEAD, assert_fix, check, fixed};
 
-const NUMS: &str = "f : List Float -> Option Float\n";
-const ANY: &str = "f : List Float -> Bool\n";
+const NUMS: &str = "import List\n\nf : List Float -> Option Float\n";
+const ANY: &str = "import List\n\nf : List Float -> Bool\n";
 
 #[test]
 fn the_head_of_a_filter_is_find() {

@@ -4,6 +4,7 @@ module App.Main exposing (main)
 import Trie
 import Host
 import Platform
+import Ref
 
 words : Trie.Trie Float
 let words = Trie.from_list [("she", 1), ("shells", 2), ("sea", 3), ("sells", 4)]

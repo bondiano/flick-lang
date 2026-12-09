@@ -58,6 +58,7 @@ let answer seed =
 "#;
 
 const CALLBACKS: &str = r#"module App.LayerCallbacks exposing (answer, uncaught)
+import Ref
 import Arena
 import Host
 

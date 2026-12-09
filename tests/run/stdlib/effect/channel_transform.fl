@@ -6,6 +6,8 @@ import Platform
 import Channel
 import Filter
 import Queue
+import NonEmpty
+import Ref
 
 type error Boom = Boom String
 

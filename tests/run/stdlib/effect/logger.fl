@@ -12,6 +12,7 @@ import References
 import LogLevel
 import FileSystem
 import PlatformError
+import Ref
 
 ms : Float -> Duration.Duration
 let ms n = Result.with_default Duration.zero (Duration.millis n)

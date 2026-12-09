@@ -10,6 +10,7 @@ module App.Main exposing (main)
 
 import Host
 import Platform
+import Ref
 
 counted : Ref Int -> Int ->{} Int
 let counted runs n =

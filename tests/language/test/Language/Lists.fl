@@ -4,6 +4,7 @@
 module Language.Lists exposing (tests)
 
 import Test
+import NonEmpty
 
 same : a -> a
 let same = identity

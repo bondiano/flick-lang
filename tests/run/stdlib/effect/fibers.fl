@@ -13,6 +13,8 @@ import FiberHandle
 import Scheduler
 import ExecutionPlan
 import Schedule
+import Ref
+import NonEmpty
 
 type error Boom = Boom Int
   deriving Show

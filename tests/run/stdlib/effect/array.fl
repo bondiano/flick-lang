@@ -3,6 +3,7 @@ module App.Main exposing (main)
 
 import Host
 import Platform
+import NonEmpty
 
 say : String -> List String -> Unit ->{Host.Console} Unit
 let say label parts () = Platform.stdout_line (label ++ ": " ++ List.join " " parts)

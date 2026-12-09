@@ -3,6 +3,8 @@
 // region of the scope.
 module App.Scopes exposing (..)
 
+import Ref
+
 type alias Path = String
 
 type File (s : Region)

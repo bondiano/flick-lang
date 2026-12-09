@@ -49,8 +49,10 @@ const openRepl = async (page: Page, engine: Engine) => {
 const sharedPhrases = async (page: Page, engine: Engine) => {
   const repl = await openRepl(page, engine);
   const { run, added, value } = repl;
+  // `identity` is std's, in its module `Std.Base`
+  await run("import Std.Base");
   for (const phrase of [IDENTITY, WRAPPER, MAKE]) await added(phrase);
-  await added("module Wrapped = Make(Prelude)");
+  await added("module Wrapped = Make(Std.Base)");
   await value('Wrapped.label "a"', '"wrapped(a)" : String');
   await value("Wrapped.double_apply 21", "21 : Int");
   const type = await run(":t Wrapped.label");
@@ -69,7 +71,7 @@ test("functors, classes and instances from earlier phrases evaluate on the VM, w
 }) => {
   const { run, added, value } = await sharedPhrases(page, "vm");
 
-  const failed = await run("module Unknown = Nope(Prelude)");
+  const failed = await run("module Unknown = Nope(Std.Base)");
   await expect(failed.locator(".fr-diag-code")).toHaveText(["error[FLICK-R003]"], { timeout: 20_000 });
   await expect(failed.locator(".fr-diag-msg")).toContainText("unknown module Nope");
   await expect(failed).not.toContainText("Repl.P");

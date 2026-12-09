@@ -5,6 +5,7 @@ import Effect
 import Duration
 import Platform
 import Deferred
+import Ref
 
 main : Unit ->{Host.Console, Async} Unit
 let main () =

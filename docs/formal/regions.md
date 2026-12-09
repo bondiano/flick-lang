@@ -759,6 +759,8 @@ let local () =
 Divergence: a child acquired into its owner's region while its type named another.
 
 ```flick
+import Ref
+
 elsewhere : Unit ->{} Unit
 let elsewhere () =
   scope inner {
@@ -863,6 +865,8 @@ Divergence: `⌈Errors ρ⌉ = ∅` contradicted `Errors {E} ≡ E`.
 Divergence: ⌈·⌉ left out the row variables of an error row, and the checker every argument of kind `ErrorRow` and `Errors` itself.
 
 ```flick
+import Ref
+
 keep : forall e. Errors e -> (Unit -> Unit)
 let keep x = fun () -> ignore x
 
@@ -926,6 +930,8 @@ let scoped_row u =
 Divergence: the bound `a^c` on a variable of the same `a` gave an infinite type.
 
 ```flick
+import Ref
+
 in_cell : Unit ->{; Bad} Int
 let in_cell () =
   let cell =
@@ -971,6 +977,8 @@ Divergence: (Lam) and (Task) did not see runtime forms in the body.
 Divergence: the model checked a value stored by `Ref.set` only against the outer of two qualifiers.
 
 ```flick
+import Ref
+
 leak : Unit ->{} Unit
 let leak () =
   let cell = Ref.make (task { () })
@@ -986,6 +994,8 @@ let leak () =
 Divergence: the checker and the model let a function or a task use what a value bound of its position allows.
 
 ```flick
+import Ref
+
 stash : Handle s -> Ref (Option (Unit ->{} Unit)) ->{} Unit
 let stash h cell = Ref.set cell (Some (fun () -> use h))
 ```

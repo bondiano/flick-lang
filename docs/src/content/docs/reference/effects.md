@@ -695,6 +695,8 @@ closes its scopes too; calling `resume` a second time is a defect.
 cell made outside, it is `FLICK-G002`:
 
 ```flick fail G002
+# import Ref
+#
 # effect Emit a =
 #   control emit : a ->{} Unit
 # zero : Unit ->{} Int

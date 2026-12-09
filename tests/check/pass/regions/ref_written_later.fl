@@ -3,6 +3,8 @@
 // reading a value of `a` uses nothing of what it holds.
 module App.RefWrittenLater exposing (..)
 
+import Ref
+
 read_later : a -> a^{} -> a ->{} (Eff none none Unit)^{}
 let read_later exemplar empty full =
   ignore exemplar

@@ -4,6 +4,7 @@
 module Language.TypeServices exposing (tests)
 
 import Test
+import Ref
 
 service Log =
   line : String ->{} Unit

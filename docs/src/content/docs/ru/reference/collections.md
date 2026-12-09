@@ -1,18 +1,19 @@
 ---
 title: "Классы типов для коллекций"
-source_hash: c192db54f91911c3
+source_hash: 77665892cfea9a98
 ---
 
 Flick разделяет общие операции над коллекциями на два уровня, полностью
 сохраняя квалифицированные API модулей (`List.map`, `Chunk.get`, `HashMap.get`,
 `HashSet.member`, `Trie.get`, `Bytes.get`, `Seq.take`, `NonEmpty.head`):
 
-- **Классы из `Prelude`** ([классы](../classes/#классы)) покрывают совместимое
-  отображение (`Functor`), левую свёртку (`Foldable`), последовательный
-  эффектный обход (`Traversable`), аппликативное и монадическое связывание
-  (`Applicative`, `Monad`, `Alternative`), закрытый обход в `for` (`Iterable`)
-  и ассоциативное объединение (`Semigroup`, `Monoid`).
-- **Модуль ядра `Collections`** задаёт пять небольших классов возможностей,
+- **Классы из `Prelude` и `Std.Prelude`** ([классы](../classes/#классы))
+  покрывают совместимое отображение (`Functor`), левую свёртку (`Foldable`),
+  последовательный эффектный обход (`Traversable`), аппликативное и
+  монадическое связывание (`Applicative`, `Monad`, `Alternative`), закрытый
+  обход в `for` (`Iterable`) и ассоциативное объединение (`Semigroup`,
+  `Monoid`).
+- **Модуль `Collections` из `std`** задаёт пять небольших классов возможностей,
   законы которых разделяют минимум две коллекции: `ToSeq`, `Sized`, `Indexed`,
   `Keyed` и `Member`.
 
@@ -329,6 +330,8 @@ let sample =
 `Functor`:
 
 ```flick fail C001
+import Collections
+
 let n = Collections.size (Seq.from 0)
 ```
 

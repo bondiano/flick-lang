@@ -65,6 +65,8 @@ let render_any item =
 fn ac3_all_743_fallback_forms_compile_and_run_in_go_release() {
     let src = r#"module App.Main exposing (main)
 
+import String
+import Option
 import App.FallbackLib exposing (
   AnyShown(..),
   Boxed,
@@ -76,6 +78,7 @@ import App.FallbackLib exposing (
 )
 import Host
 import Platform
+import Std.Base exposing (identity)
 
 poly_echo_opt : Option a -> Option a
 foreign pure poly_echo_opt from "./poly_ffi.mjs" "PolyEchoOpt"
@@ -150,7 +153,9 @@ let main () =
 fn ac4_local_and_unpacked_dictionaries_preserve_precedence_at_same_type() {
     let src = r##"module App.Main exposing (main)
 
+import List
 import EqHash
+import Std.Base exposing (identity)
 import HashSet
 import Host
 import Platform

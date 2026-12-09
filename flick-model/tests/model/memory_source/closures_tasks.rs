@@ -244,6 +244,7 @@ let answer () =
 fn root_cell_arena_breaks_closure_cycles_without_a_collector() {
     let text = r#"module App exposing (main)
 
+import Ref
 import Host
 
 nop : Unit ->{} Unit
@@ -284,6 +285,7 @@ let main = task { Host.raw_stdout_line "task main" }
 "#,
         r#"module App exposing (main)
 
+import Ref
 import Host
 main : Unit ->{} Eff {} none Unit
 let main () =
@@ -306,6 +308,7 @@ let main () =
 #[test]
 fn ref_modify_keeps_result_before_new_contents_and_retains_shared_values() {
     let text = r#"module App exposing (answer)
+import Ref
 answer : Unit ->{} String
 let answer () =
   let cell = Ref.make "old"
@@ -329,6 +332,8 @@ let answer () =
 #[test]
 fn cell_contents_keep_a_last_use_constructor_shared_for_fbip_fallback() {
     let text = r#"module App exposing (answer)
+
+import Ref
 
 replace : String -> (String, String) -> (String, String)
 let replace next (left, right) = (next, right)
@@ -358,6 +363,7 @@ let answer () =
 #[test]
 fn ref_same_and_existing_get_and_set_wrapper_preserve_identity_and_snapshot() {
     let text = r#"module App exposing (answer)
+import Ref
 answer : Unit ->{} String
 let answer () =
   let left = Ref.make "old"

@@ -4,6 +4,7 @@ module App.Leases exposing (..)
 
 import Resource
 import ScopedRef
+import Ref
 
 type Raw
 
@@ -44,10 +45,10 @@ let stashed () = scope {
       })
   ()
 }
-//~ FLICK-T007 @23:42-23:43
-//~ FLICK-G002 @31:51-31:63 this uses `t`
-//~ FLICK-T007 @42:23-42:29
+//~ FLICK-T007 @24:42-24:43
+//~ FLICK-G002 @32:51-32:63 this uses `t`
+//~ FLICK-T007 @43:23-43:29
 
 // The functions these cases check keep their long form, which
 // `short-functions` reports (FLICK-T097).
-//~ FLICK-T097 @23:32-23:44
+//~ FLICK-T097 @24:32-24:44

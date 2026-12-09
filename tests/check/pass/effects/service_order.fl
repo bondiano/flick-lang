@@ -3,6 +3,8 @@
 // makes the verdict independent of argument or branch order.
 module App.ServiceOrder exposing (..)
 
+import Ref
+
 type Handle (s : Region) = Handle
 
 read_handle : Handle s ->{} String

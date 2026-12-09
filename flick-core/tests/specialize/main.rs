@@ -26,6 +26,8 @@ fn ac1_sum_list_int_and_map_option_float_have_zero_boxed_cells() {
     let source = r"
 module App.Main exposing (run)
 
+import Option
+
 fold : (b -> a -> b) -> b -> List a -> b
 let rec fold f acc xs =
   match xs with
@@ -154,6 +156,8 @@ let run () = depth (Nest (Nest (Flat [[1, 2], [3]])))
 fn ac2b_higher_rank_callback_boxes_at_boundary_and_executes() {
     let source = r#"
 module App.Main exposing (run)
+
+import Std.Base exposing (identity)
 
 apply_pair : (forall a. a -> a) -> (Int, String) -> (Int, String)
 let apply_pair f pair =
