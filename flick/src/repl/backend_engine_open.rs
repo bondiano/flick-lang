@@ -1,6 +1,7 @@
 //! Constructors for [`BackendReplEngine`].
 
 use std::collections::BTreeSet;
+use std::env;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -17,6 +18,7 @@ use super::backend_session::{SessionRunner, TempSessionDir};
 use super::backend_types::capability_label;
 use super::compare::history::CompareHistory;
 use super::output::DEFAULT_MAX_VALUE_BYTES;
+use crate::sources::FsHost;
 
 impl BackendReplEngine {
     #[cfg(test)]
@@ -141,7 +143,12 @@ impl BackendReplEngine {
         session_dir: TempSessionDir,
         runner: SessionRunner,
     ) -> Self {
-        let session = session_for_backend(&backend.describe(), environment.clone(), &options);
+        let mut session = session_for_backend(&backend.describe(), environment.clone(), &options);
+        // phrases see the graph of a run without a manifest, `std` with its
+        // prelude, as the VM session's do outside a project
+        if let Some(dir) = project_root.clone().or_else(|| env::current_dir().ok()) {
+            session.attach_host(Arc::new(FsHost::without_backends_in(dir)));
+        }
         Self {
             name,
             backend,

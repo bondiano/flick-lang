@@ -203,11 +203,17 @@ impl Session {
     #[must_use]
     pub fn with_host(host: Arc<dyn Host + Send + Sync>, target: impl Into<String>) -> Self {
         let mut session = Self::with_target(target);
+        session.attach_host(host);
+        session
+    }
+
+    /// Backs a session outside any project with `host`, as [`Self::with_host`]
+    /// does, keeping the target it was made for.
+    pub fn attach_host(&mut self, host: Arc<dyn Host + Send + Sync>) {
         // phrases see the graph of a run without a manifest, as `:load` does
         #[cfg(feature = "native-project")]
-        (session.project.config.dependencies).extend(host_std(host.as_ref()));
-        session.external_host = Some(host);
-        session
+        (self.project.config.dependencies).extend(host_std(host.as_ref()));
+        self.external_host = Some(host);
     }
 
     /// Returns the virtual path for synthetic REPL module `module` (e.g. `Repl.P1`).
