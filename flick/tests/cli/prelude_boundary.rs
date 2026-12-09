@@ -51,6 +51,7 @@ fn fixture(name: &str) -> PathBuf {
     let borrowed: Vec<(&str, &str)> = (contents.iter())
         .map(|(file, text)| (file.as_str(), text.as_str()))
         .collect();
+    // nextest runs each test in a process of its own, which counts from zero
     let copy = COPIES.fetch_add(1, Ordering::Relaxed);
     project(
         &format!("boundary-{name}-{}-{copy}", process::id()),

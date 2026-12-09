@@ -161,8 +161,10 @@ pub(super) fn scaffold(request: &TemplateRequest) -> Result<Plan, Vec<Diagnostic
     plan.files = vec![
         File {
             path: "flick.toml".into(),
-            bytes: b"schema-version = 1\n\n[project]\nkind = \"app\"\nentry = \"App.Main\"\n"
-                .to_vec(),
+            bytes: format!(
+                "schema-version = 1\n\n[project]\nkind = \"app\"\nentry = \"App.Main\"\n\n[dependencies]\nstd = \"{compiler}\"\n"
+            )
+            .into_bytes(),
             executable: false,
         },
         File {

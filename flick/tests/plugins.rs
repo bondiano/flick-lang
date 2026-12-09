@@ -7,15 +7,20 @@ mod common;
 #[path = "plugin_listing/listing.rs"]
 mod listing;
 
-const APP: &str = "schema-version = 1
+const APP: &str = concat!(
+    "schema-version = 1
 
 [project]
 kind = \"app\"
 entry = \"App.Main\"
 
 [dependencies]
+std = \"",
+    env!("CARGO_PKG_VERSION"),
+    "\"
 pairs = { path = \"../lib\" }
-";
+"
+);
 
 const LIB: &str = "schema-version = 1
 

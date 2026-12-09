@@ -98,6 +98,13 @@ fn overridden() -> bool {
     env::var_os("FLICK_STD_PATH").is_some_and(|d| !d.is_empty())
 }
 
+/// Whether `FLICK_STD_PATH` stands for the dependency `dependency`, an
+/// official package from a source other than a path: `flick install`
+/// fetches nothing for it.
+pub fn stands_for(dependency: &Dependency) -> bool {
+    overridden() && is_implicit_package(&dependency.name) && dependency.path().is_none()
+}
+
 /// The directory `FLICK_STD_PATH` gives the implicit package `name`.
 fn overridden_dir(name: &str) -> Option<PathBuf> {
     let index = IMPLICIT_PACKAGES.iter().position(|p| *p == name)?;

@@ -2,7 +2,6 @@
 
 use super::tests::{Fixture, fixture_of};
 use crate::diagnostics::{Severity, codes};
-use crate::implicit_packages::IMPLICIT_PACKAGES;
 #[cfg(feature = "native-project")]
 use crate::project::Analysis;
 #[cfg(feature = "native-project")]
@@ -248,6 +247,7 @@ fn pairs_fixture(user: &str, pairs: &str) -> (Analysis, SourceMap) {
     use std::path::{Path, PathBuf};
     use std::sync::Arc;
 
+    use crate::implicit_packages::IMPLICIT_PACKAGES;
     use crate::plugin::{Expander, Native};
     use crate::project::{self, Host, Project, config};
     use flick_test_pairs::Pairs;

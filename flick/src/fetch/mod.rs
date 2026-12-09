@@ -15,6 +15,7 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::{env, fs};
 
+use flick_core::implicit_packages::is_implicit_package;
 use flick_core::project::config::{self, Dependency, Source};
 use flick_core::project::lock::{LOCK_FILE, Lock, Locked};
 use flick_core::project::{self, CONFIG_FILE, store};
@@ -23,7 +24,7 @@ use flick_core::source::SourceMap;
 use sha2::{Digest, Sha256};
 
 use crate::progress::Progress;
-use crate::saved;
+use crate::{saved, stdlib};
 
 /// How far `install` may go to get what the lock lacks.
 #[derive(Debug, Clone, Copy, Default)]
@@ -59,6 +60,10 @@ pub fn install(
         lock: Lock::default(),
         fetched: Vec::new(),
         seen: BTreeSet::new(),
+        official: (dependencies.iter())
+            .filter(|d| is_implicit_package(&d.name))
+            .map(|d| d.name.clone())
+            .collect(),
     };
     install.add(root, dependencies)?;
     let Install {
@@ -353,12 +358,22 @@ struct Install<'a> {
     fetched: Vec<String>,
     /// Libraries already followed, by directory.
     seen: BTreeSet<PathBuf>,
+    /// The official packages the project itself names.
+    official: BTreeSet<String>,
 }
 
 impl Install<'_> {
     /// The packages `dependencies` of the manifest in `dir` need, and theirs.
     fn add(&mut self, dir: &Path, dependencies: &[Dependency]) -> Result<(), String> {
         for dependency in dependencies {
+            if stdlib::stands_for(dependency) {
+                self.keep_pin(dependency);
+                continue;
+            }
+            // the project's official package serves its libraries too: a build has one of each
+            if dir != self.root && self.official.contains(&dependency.name) {
+                continue;
+            }
             let library = match &dependency.source {
                 Source::Path(path) => project::normalize(&dir.join(path)),
                 source => {
@@ -397,6 +412,17 @@ impl Install<'_> {
             }
         }
         Ok(())
+    }
+
+    /// Keeps the pin the old lock has of `dependency`, which nothing fetches.
+    fn keep_pin(&mut self, dependency: &Dependency) {
+        let pinned = (self.old.packages.iter())
+            .find(|p| p.name == dependency.name && p.pins(&dependency.source));
+        if let Some(pin) = pinned
+            && !self.lock.packages.iter().any(|p| p.name == pin.name)
+        {
+            self.lock.packages.push(pin.clone());
+        }
     }
 
     /// The pin of the fetched dependency `dependency`: the old one when its
