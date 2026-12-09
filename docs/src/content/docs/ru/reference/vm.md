@@ -1,6 +1,6 @@
 ---
 title: "Виртуальная машина"
-source_hash: 71f9a213da6d4b20
+source_hash: 9cb32f365b04438f
 ---
 
 Встроенный таргет `flick/vm` (`--target vm`) компилирует программы на Flick в IR владения с подсчётом ссылок (`flick-ir/src/memory/`) и исполняет их внутри процесса на `flick-vm` без Node.js и Go. Одна и та же среда выполнения ВМ обслуживает нативный CLI, автономные образы `.fvm`, самодостаточные исполняемые файлы Quickbin (`--exe`), интерактивные сессии REPL и `--attach` с горячей заменой, встраивание в приложения на Rust и C99, а также браузерные и Node.js-хосты на `wasm32` (`flick-vm-wasm`).
@@ -261,6 +261,8 @@ flick-vm run [--vm-tier <0|1|2>] [--entry <Module>] [--deny <cap>] [--stats-json
 - Исполняет проверенные образы `.fvm` (холодные и тёплые) с теми же `Platform.args ()`, окружением, потоковым вводом-выводом и кодами выхода, что `flick run --target vm`, отклоняя несовпадающие хеши с выводом обоих 64-символьных хешей в stderr.
 - `--stats-json <PATH|->` записывает детерминированные счётчики `RunStats` в JSON-файл или stderr (`-`): `tier`, `instructions_dispatched`, `allocations`, `frees`, `dups`, `drops`, `reuses`, `frames`, `native_calls`, `region_calls`, `loop_bailouts`, `region_bailouts` и `guard_fallbacks`.
 - Отслеживаемые бюджеты производительности и детерминированных счётчиков с нулевым допуском хранятся в [`tools/perf/budgets.json`](https://github.com/bondiano/flick-lang/blob/main/tools/perf/budgets.json) (`vm.runtime.binary`, `vm.dispatch`, `load.json.vm.*` и `vm.bench.{numeric,validation,mtl}` вместе с их `.dispatches`, `.allocations`, `.frames` и `.native_calls`) и проверяются в CI через [`.github/workflows/perf.yml`](https://github.com/bondiano/flick-lang/blob/main/.github/workflows/perf.yml) (`just perf`).
+- Корпус [flick-bench](https://github.com/bondiano/flick-bench), закреплённый в [`tools/perf/bench-pin.json`](https://github.com/bondiano/flick-lang/blob/main/tools/perf/bench-pin.json), добавляет `bench.vm.ns_per_instr` (наносекунды на интерпретируемую инструкцию по наклону между шкалами `small` и `small2`), `bench.{vm.interp,vm.native,go,js}.ratio` (средние геометрические отношения процессорного времени Flick к рукописному Rust) и детерминированный `bench.vm.dispatches`. Корпус также измеряет Go, JavaScript, Java, OCaml, Erlang, Python и Lua на раннерах GitHub и публикует результаты на [bondiano.github.io/flick-bench](https://bondiano.github.io/flick-bench/).
+- `just profile-vm <image.fvm> [tier]` собирает `flick-vm` в Cargo-профиле `profiling` (символы, указатели кадров) и записывает профиль CPU образа через `perf`.
 
 ### Исполняемые файлы Quickbin (`--exe` / `FLKQ`)
 
