@@ -337,6 +337,13 @@ perf:
     cargo build --release -p flick-vm --bin flick-vm
     node tools/perf/index.mjs target/release/flick
 
+# A sampling CPU profile of the standalone VM running a `.fvm` image, with symbols and frame
+# pointers (`perf` on Linux): `just profile-vm app.fvm 1 -- args`. Writes target/profile-vm.data.
+profile-vm image tier="1" *args:
+    RUSTFLAGS="-C force-frame-pointers=yes" cargo build --profile profiling -p flick-vm --bin flick-vm
+    perf record -e cpu-clock:u -g -o target/profile-vm.data target/profiling/flick-vm run --vm-tier {{tier}} {{image}} {{args}}
+    perf report -i target/profile-vm.data --stdio --no-children --sort symbol -g none | grep -v "^#" | head -40
+
 # The first function call of a fresh REPL, on a warm and on an empty cache; fails past 500 ms warm
 repl-bench:
     cargo build --release -p flick

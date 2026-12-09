@@ -56,6 +56,12 @@ lto = "thin"
 codegen-units = 1
 strip = true
 
+# The release build with symbols, for sampling profilers (`just profile-vm`).
+[profile.profiling]
+inherits = "release"
+strip = false
+debug = "line-tables-only"
+
 # The compiler the e2e suites build their thousands of programs with:
 # optimized, yet quick to build and with the checks of a debug build.
 [profile.e2e]

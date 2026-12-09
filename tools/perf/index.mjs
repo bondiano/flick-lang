@@ -26,6 +26,7 @@ import { startServer, startupTimes, stopServer } from "../load/server-start.mjs"
 import { perModuleRatio, scaling, stageMillis, timingsEvent } from "./build-scaling.mjs";
 import { replFirstEval } from "./repl.mjs";
 import { report } from "./metrics.mjs";
+import { runFlickBench } from "./flick-bench.mjs";
 import { formatVmComparisonTable, runVmBenchmarks } from "./vm-benches.mjs";
 
 export { phaseMillis, stageMillis, timingsEvent } from "./build-scaling.mjs";
@@ -286,6 +287,11 @@ const main = async () => {
       "JS release (node)": { rps: jsJson.rps, coldStart: jsJsonColdStart, rss: jsJson.rss },
     });
     writeFileSync(path.join(root, "target/perf-vm-comparison.md"), `${comparisonMd}\n`);
+
+    // the flick-bench corpus (bench-pin.json): VM ns per instruction and Flick's ratios to Rust
+    const corpus = runFlickBench({ root, flick, vmRuntime });
+    Object.assign(values, corpus);
+    console.log(`flick-bench: ${Object.entries(corpus).map(([k, v]) => `${k}=${v}`).join(", ")}`);
 
     // a service operation per line: the Go executable, and Flick's own runtime on Node
     const bench = ["tools/bench/console.fl", "--profile", "release"];
