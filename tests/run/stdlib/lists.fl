@@ -5,6 +5,7 @@ module App.Main exposing (main)
 
 import Host
 import Platform
+import Ref
 
 sleep : Float ->{Async} Unit
 foreign sleep from "../runtime/timers.mjs" "sleep"

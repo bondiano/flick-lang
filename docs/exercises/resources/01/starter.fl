@@ -3,6 +3,7 @@ module Main exposing (main, label)
 import Resource
 import Host
 import Platform
+import Ref
 
 label : String -> String
 let label name = "[\{name}]"

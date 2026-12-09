@@ -240,7 +240,7 @@ fn a_runtime_lazy_with_empty_rows_stays_in_the_loop() {
 
     let ir_ref = optimized(
         "module App exposing (..)\n\
-         run : Unit ->{Async} Int\n\
+         import Ref\nrun : Unit ->{Async} Int\n\
          let run () =\n  let r = Ref.make 0\n  let mut i = 0\n  let mut acc = 0\n  \
          while i < 3 do {\n    let l = lazy { Ref.set r (Ref.get r + 1); Ref.get r }\n    \
          acc = acc + await l\n    i = i + 1\n  }\n  acc\n",

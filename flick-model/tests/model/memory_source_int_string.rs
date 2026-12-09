@@ -145,7 +145,7 @@ let main () =
 
 fn zero_fault(operation: &str) {
     let source = format!(
-        "module App.IntFault exposing (main)\n\nimport Host\nimport Platform\n\nmain : Unit ->{{Host.Console}} Unit\nlet main () =\n  let kept = Ref.make \"held\"\n  Platform.stdout_line (Ref.get kept)\n  ignore (Int.{operation} 7 0)\n  Platform.stdout_line \"unreachable\"\n"
+        "module App.IntFault exposing (main)\n\nimport Ref\nimport Host\nimport Platform\n\nmain : Unit ->{{Host.Console}} Unit\nlet main () =\n  let kept = Ref.make \"held\"\n  Platform.stdout_line (Ref.get kept)\n  ignore (Int.{operation} 7 0)\n  Platform.stdout_line \"unreachable\"\n"
     );
     let modules = run::compile_source(&source).expect("defect source checks");
     let main = run::main_of(&modules).expect("main");

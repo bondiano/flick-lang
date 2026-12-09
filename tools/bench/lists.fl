@@ -4,6 +4,7 @@ module App.Main exposing (main)
 
 import Host
 import Platform
+import List
 
 size : Int
 let size = 200000

@@ -16,6 +16,7 @@ import Http.Method
 import Http.Platform
 import Http.Etag
 import Effect
+import Ref
 
 type alias Item = { label : String; size : Float }
   deriving Schema

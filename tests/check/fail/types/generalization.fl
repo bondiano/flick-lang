@@ -1,5 +1,7 @@
 module App.Generalization exposing (..)
 
+import Ref
+
 service Log =
   info : String ->{} Unit
 
@@ -52,12 +54,12 @@ let counted () =
   let n : Show Int => Int = Ref.modify cell (_1 + 1, _1 + 1)
   n
 
-//~ FLICK-T003 @11:31-11:36 expected `String`, found `Int`
-//~ FLICK-T008 @17:50-17:56 expected `Eff none none (Ref (Option Float))`, found `Eff
-//~ FLICK-T003 @28:11-28:16 expected `Option String`, found `Option Float`: `Float`
-//~ FLICK-T013 @31:1-31:27 `shared` is computed by a runtime call, so its value cannot
-//~ FLICK-E001 @31:14-31:27 this is a runtime call, but module initialization is pure
-//~ FLICK-T013 @35:41-35:54 this is computed by a runtime call, so it cannot have the polymorphic type
-//~ FLICK-T013 @40:15-40:28 this is computed by a runtime call, so it cannot have the polymorphic type
-//~ FLICK-T013 @47:28-47:43 this is computed by a runtime call, so it cannot have the polymorphic type
-//~ FLICK-T013 @52:29-52:61 this is computed by a runtime call, so it cannot have the constrained type `Show Int => Int`
+//~ FLICK-T003 @13:31-13:36 expected `String`, found `Int`
+//~ FLICK-T008 @19:50-19:56 expected `Eff none none (Ref (Option Float))`, found `Eff
+//~ FLICK-T003 @30:11-30:16 expected `Option String`, found `Option Float`: `Float`
+//~ FLICK-T013 @33:1-33:27 `shared` is computed by a runtime call, so its value cannot
+//~ FLICK-E001 @33:14-33:27 this is a runtime call, but module initialization is pure
+//~ FLICK-T013 @37:41-37:54 this is computed by a runtime call, so it cannot have the polymorphic type
+//~ FLICK-T013 @42:15-42:28 this is computed by a runtime call, so it cannot have the polymorphic type
+//~ FLICK-T013 @49:28-49:43 this is computed by a runtime call, so it cannot have the polymorphic type
+//~ FLICK-T013 @54:29-54:61 this is computed by a runtime call, so it cannot have the constrained type `Show Int => Int`

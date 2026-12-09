@@ -12,6 +12,7 @@ import ScopedRef
 import RcMap
 import RcRef
 import Pool
+import Ref
 
 type error Missing = Missing String
   deriving Show

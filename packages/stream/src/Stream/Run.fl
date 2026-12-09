@@ -6,6 +6,7 @@ module Stream.Run exposing (..)
 import PubSub
 import Queue
 import Stream.Core exposing (Stream)
+import NonEmpty
 
 /// The elements, once the stream ends.
 run_collect : (Stream r e a)^c ->{r; e} List a

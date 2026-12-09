@@ -5,6 +5,7 @@ module Main exposing (main)
 
 import Host
 import Platform
+import Std.Base
 
 type module Identity =
   identity : forall a. a -> a
@@ -20,7 +21,7 @@ module Make(K : Identity) : Wrapper =
   double_apply : a -> a
   let double_apply x = K.identity (K.identity x)
 
-module Wrapped = Make(Prelude)
+module Wrapped = Make(Std.Base)
 
 main : Unit ->{Host.Console} Unit
 let main () =

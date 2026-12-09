@@ -65,6 +65,7 @@ fn genuine_applicative_option_combines_left_then_right() {
 
 const CASES: &str = r#"module App.OptionMap2 exposing (matrix, cold, eager, combine, identity)
 
+import Ref
 import Host
 render : Option String -> String
 let render value = match value with | None -> "none" | Some text -> text

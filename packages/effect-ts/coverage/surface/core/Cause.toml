@@ -39,7 +39,7 @@ InterruptorStackTrace = "Cause.interruptor_stack_trace 492316d664e0a4c4"
 NoSuchElementError = "Cause.NoSuchElementError 6aec0dc1143d6e1d"
 IllegalArgumentError = "Cause.IllegalArgumentError 11b8266c361bbf11"
 UnknownError = "Cause.UnknownError b5693db4fd20288d"
-TimeoutError = "Prelude.TimeoutError 0a7290c3ef8aeab4"
+TimeoutError = "Std.Base.TimeoutError 0a7290c3ef8aeab4"
 ExceededCapacityError = "RcMap.ExceededCapacity 902d2e437aba0757"
 
 [excluded]

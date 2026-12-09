@@ -154,6 +154,7 @@ import FileSystem
 import PlatformError
 import Host
 import Platform
+import Ref
 
 main : Unit ->{Host.Random, Host.Console, Async; AppError} Unit
 let main () =

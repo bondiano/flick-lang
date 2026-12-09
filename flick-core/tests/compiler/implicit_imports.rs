@@ -112,8 +112,17 @@ fn the_javascript_of_an_implicit_package_imports_what_its_source_imports() {
             .contents;
         seen += 1;
         let imported = imports(text);
+        // a facade's parts (`List.Core`) are reached through its import
+        let reached = |target: &str| {
+            (imported.iter()).any(|m| {
+                target == m.as_str()
+                    || target
+                        .strip_prefix(m.as_str())
+                        .is_some_and(|rest| rest.starts_with('.'))
+            })
+        };
         for target in emitted(&file, code) {
-            if types::implicit_package_of(&target).is_some() && !imported.contains(&target) {
+            if types::implicit_package_of(&target).is_some() && !reached(&target) {
                 problems.push(format!("{name} -> {target}"));
             }
         }

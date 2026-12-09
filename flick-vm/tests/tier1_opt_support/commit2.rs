@@ -41,6 +41,8 @@ let run_plan_batch rounds =
 const POLY_DYN_HOIST_SRC: &str = r#"
 module PolyDynHoist exposing (Weight(..), sum_weighted, run_dyn)
 
+import List
+
 class Weight a =
   weight : a -> Int
   bonus : a -> Int -> Int

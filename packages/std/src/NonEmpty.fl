@@ -29,6 +29,7 @@ module NonEmpty exposing (
 )
 
 import NonEmpty.Support as Support
+import Std.Base exposing (Foldable, Semigroup, Traversable)
 
 /// A list with at least one element, represented as the list.
 type NonEmpty a
@@ -92,12 +93,12 @@ instance Functor NonEmpty =
   let map f xs = from_list_held (Prelude.map f (to_list_held xs))
 
 instance Foldable NonEmpty =
-  let fold f init xs = Prelude.fold f init (to_list xs)
+  let fold f init xs = Std.Base.fold f init (to_list xs)
 
 instance Traversable NonEmpty =
   let traverse f xs =
     let first = f (head xs)
-    let rest = Prelude.traverse f (tail xs)
+    let rest = Std.Base.traverse f (tail xs)
     cons first rest
 
 instance Applicative NonEmpty =

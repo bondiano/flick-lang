@@ -22,6 +22,8 @@ import HashMap
 import EqHash
 import HashSet
 import Trie
+import NonEmpty
+import Ref
 
 type error Stop = Stop Int
   deriving Eq, Show

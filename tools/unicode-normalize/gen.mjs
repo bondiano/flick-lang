@@ -1,4 +1,4 @@
-// Writes packages/core/src/String/NormalizeData.fl: the Unicode normalization
+// Writes packages/std/src/String/NormalizeData.fl: the Unicode normalization
 // tables (combining-class ranks, canonical and compatibility decompositions,
 // and primary composites; Hangul syllables U+AC00..U+D7A3 are algorithmic) as
 // Node (whose ICU the JS target uses) computes them, for the Flick body of
@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
 
-const out = "packages/core/src/String/NormalizeData.fl";
+const out = "packages/std/src/String/NormalizeData.fl";
 const isHangul = (cp) => cp >= 0xac00 && cp <= 0xd7a3;
 const cps = (s) => Array.from(s, (c) => c.codePointAt(0));
 

@@ -8,6 +8,7 @@ import Predicate
 import Filter
 import Bool
 import Function
+import Ref
 
 line : String -> String ->{Host.Console} Unit
 let line label text = Platform.stdout_line (label ++ ": " ++ text)

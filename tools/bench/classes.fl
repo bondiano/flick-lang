@@ -5,6 +5,8 @@ module App.Main exposing (main)
 import Host
 import HashMap
 import Platform
+import List
+import String
 
 type alias Point = { x : Int; y : Int; label : String }
 

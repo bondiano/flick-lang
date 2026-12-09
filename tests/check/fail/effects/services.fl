@@ -1,5 +1,7 @@
 module App.Services exposing (..)
 
+import Ref
+
 service Users =
   get : Float ->{} String
 
@@ -63,14 +65,14 @@ let crossed cell work = keep cell work
 ranked : (forall a. Unit ->{Store a} a) ->{Store Int} Int
 let ranked work = if work () then 1 else 0
 
-//~ FLICK-E006 @10:3-10:16 service operation `value` must be a runtime function: running it looks its handl
-//~ FLICK-E005 @12:21-12:39 the payload of error `Broken` holds `Ref Float`, a live value; an error carries
-//~ FLICK-E005 @14:21-14:47 the payload of error `Hidden` holds `Unknown`, a live value; an error carries da
-//~ FLICK-E005 @16:20-16:43 the payload of error `Thunk` holds `Unit ->{} Float`, a live value; an error ca
-//~ FLICK-E005 @20:21-20:31 the payload of error `Failed` holds `Eff none none Unit`, a live value; an error
-//~ FLICK-E004 @31:16-31:51 both layers build `Clock`: a merged environment has one implementation of each s
-//~ FLICK-T003 @34:46-34:47 expected `Unit ->{} Float`, found `Int`
-//~ FLICK-E003 @48:43-48:55 this argument runs a runtime call before `with_users` is applied, although `with
-//~ FLICK-E005 @50:19-50:42 the payload of error `Late` holds `Ref Float`, a live value; an error carries d
-//~ FLICK-T003 @61:35-61:39 expected `Store Int`, found `Store Bool`: `Bool` is not `Int`
-//~ FLICK-T003 @64:22-64:29 expected `Store Int`, found `Store Bool`: `Bool` is not `Int`
+//~ FLICK-E006 @12:3-12:16 service operation `value` must be a runtime function: running it looks its handl
+//~ FLICK-E005 @14:21-14:39 the payload of error `Broken` holds `Ref Float`, a live value; an error carries
+//~ FLICK-E005 @16:21-16:47 the payload of error `Hidden` holds `Unknown`, a live value; an error carries da
+//~ FLICK-E005 @18:20-18:43 the payload of error `Thunk` holds `Unit ->{} Float`, a live value; an error ca
+//~ FLICK-E005 @22:21-22:31 the payload of error `Failed` holds `Eff none none Unit`, a live value; an error
+//~ FLICK-E004 @33:16-33:51 both layers build `Clock`: a merged environment has one implementation of each s
+//~ FLICK-T003 @36:46-36:47 expected `Unit ->{} Float`, found `Int`
+//~ FLICK-E003 @50:43-50:55 this argument runs a runtime call before `with_users` is applied, although `with
+//~ FLICK-E005 @52:19-52:42 the payload of error `Late` holds `Ref Float`, a live value; an error carries d
+//~ FLICK-T003 @63:35-63:39 expected `Store Int`, found `Store Bool`: `Bool` is not `Int`
+//~ FLICK-T003 @66:22-66:29 expected `Store Int`, found `Store Bool`: `Bool` is not `Int`

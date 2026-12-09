@@ -214,11 +214,12 @@ pub(super) fn close(p: &mut Parser, opener: Tok, bare: bool, plain: bool) -> Opt
     let problem = if !plain {
         Some((whole, "an operator section or a type annotation owns no hole: write `(_ + 1)` or annotate inside".to_owned()))
     } else if bare {
+        // `identity` is std's, which a program may not declare
         repairs.push((
-            "write `identity`".to_owned(),
+            "write `fun x -> x`".to_owned(),
             vec![Edit {
                 span: whole,
-                replacement: "identity".to_owned(),
+                replacement: "fun x -> x".to_owned(),
             }],
         ));
         Some((

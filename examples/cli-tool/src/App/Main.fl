@@ -11,6 +11,7 @@ import File
 import Platform
 import Cli.Prompt
 import Terminal
+import NonEmpty
 
 /// `NOTES_FILE`, or `notes.txt` in the working directory.
 notes_file : Unit ->{Host.Environment; AppError} String

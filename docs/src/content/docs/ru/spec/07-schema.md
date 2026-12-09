@@ -247,6 +247,8 @@ Ref.modify : (Ref a)^c -> (a^c -> (b^x, a^c))^d ->{} b^x
 `modify` удерживает ячейку и её захваты; каждая запись сохраняет инвариантный тип данных.
 
 ```flick
+import Ref
+
 increment : Ref Float ->{} Float
 let increment counter =
   Ref.modify counter (fun current ->

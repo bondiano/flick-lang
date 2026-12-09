@@ -12,6 +12,7 @@ import Duration
 import Deferred
 import Cache
 import Events
+import NonEmpty
 
 type Query = UserName Float
   deriving Eq, Show

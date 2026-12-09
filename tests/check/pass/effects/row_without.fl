@@ -3,6 +3,8 @@
 // longer asked of the caller, and nothing is said of the rest.
 module App.RowWithout exposing (..)
 
+import Ref
+
 service Log =
   line : String ->{} Unit
 

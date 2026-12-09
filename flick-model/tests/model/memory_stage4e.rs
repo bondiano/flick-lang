@@ -147,6 +147,7 @@ fn stage5_corpus_fixes_match_stdout_with_zero_leaks() {
 fn stage5_lazy_shared_and_service_child_fuel_sweep_has_zero_leaks() {
     let source = r#"
 module App.Main exposing (main)
+import Ref
 import Deferred
 import Effect
 import Host
@@ -285,6 +286,7 @@ fn stage4e_streaming_fuel_prefix_sweep_has_zero_leaks() {
     let source = r#"
 module App.Main exposing (main)
 
+import Ref
 import Host
 import Channel
 import Stream

@@ -3,6 +3,7 @@ module Main exposing (main)
 import Test exposing (expect, to)
 import Host
 import Platform
+import Ref
 
 scripts : List (List String, Int)
 let scripts = [(["add Dune 412", "finish Dune"], 0), (["add Dune 412", "add Emma many"], 412)]

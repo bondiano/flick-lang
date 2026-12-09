@@ -179,7 +179,7 @@ fn captured_layer_keeps_one_memoized_identity_on_js_and_go() {
         ),
         (
             "Main",
-            "module App.Main exposing (main)\nimport App.Support as S\nimport App.Factory as Factory\nimport App.Instances.A as A\nimport App.Instances.B as B\nimport Host\nimport Platform\nmain : Unit ->{Host.Console} Unit\nlet main () =\n  let count = Ref.make 0\n  let acquire = Layer.succeed S.Acquire { next = fun () -> Ref.modify count (_1 + 1, _1 + 1) }\n  let before = Ref.get count\n  let layers = Layer.override (Layer.override A.layer B.layer) Factory.own_layer\n  let value = provide acquire { provide layers { S.Value.get () } }\n  Platform.stdout_line (show before ++ \" \" ++ show (Ref.get count) ++ \" \" ++ show value)\n",
+            "module App.Main exposing (main)\nimport App.Support as S\nimport App.Factory as Factory\nimport App.Instances.A as A\nimport App.Instances.B as B\nimport Host\nimport Platform\nimport Ref\nmain : Unit ->{Host.Console} Unit\nlet main () =\n  let count = Ref.make 0\n  let acquire = Layer.succeed S.Acquire { next = fun () -> Ref.modify count (_1 + 1, _1 + 1) }\n  let before = Ref.get count\n  let layers = Layer.override (Layer.override A.layer B.layer) Factory.own_layer\n  let value = provide acquire { provide layers { S.Value.get () } }\n  Platform.stdout_line (show before ++ \" \" ++ show (Ref.get count) ++ \" \" ++ show value)\n",
         ),
     ] {
         fs::write(source.join(format!("{name}.fl")), text).expect("source");

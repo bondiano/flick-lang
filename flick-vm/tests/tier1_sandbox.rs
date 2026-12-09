@@ -97,7 +97,7 @@ fn tier1_enforces_capability_set_and_allows_explicit_grants() {
 module App.Main exposing (main)
 
 import Host
-import Platform
+import Platform\nimport Option
 
 main : Unit ->{Host.Console, Host.Environment} Unit
 let main () =

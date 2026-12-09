@@ -3,6 +3,8 @@
 // awaiting a task of `Handle s`, may go where that region is not allowed.
 module App.EffResult exposing (..)
 
+import Ref
+
 type Handle (s : Region)
 
 service Files =
@@ -47,6 +49,6 @@ let in_row () = scope outer {
     ignore (Fiber.spawn outer report t)
   }
 }
-//~ FLICK-G002 @23:7-23:20 this uses region `inner`
-//~ FLICK-G002 @36:7-36:20 this uses region `inner`
-//~ FLICK-T008 @47:38-47:39
+//~ FLICK-G002 @25:7-25:20 this uses region `inner`
+//~ FLICK-G002 @38:7-38:20 this uses region `inner`
+//~ FLICK-T008 @49:38-49:39

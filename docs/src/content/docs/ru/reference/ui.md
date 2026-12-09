@@ -1,6 +1,6 @@
 ---
 title: "Пользовательские интерфейсы"
-source_hash: 68a53ceb36d055f6
+source_hash: 4a49cb5bad778ff4
 ---
 
 `Ui` описывает пользовательский интерфейс и обработчики его событий
@@ -524,6 +524,7 @@ let place = Atom.mutation ["orders"] Shop.place
 # import Atom
 # import Action
 # import Ui
+# import Ref
 #
 # count : Atom.Writable Float
 # let count = Atom.make 0

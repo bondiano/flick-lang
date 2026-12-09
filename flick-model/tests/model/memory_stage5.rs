@@ -146,6 +146,7 @@ fn compile_example_project(name: &str) -> Vec<Compiled> {
         config: project::Config {
             kind: project::config::Kind::App,
             sql_dialect: "postgres",
+            dependencies: crate::std_dependency(),
             ..project::Config::default()
         },
         config_file,

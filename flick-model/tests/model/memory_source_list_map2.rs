@@ -65,6 +65,7 @@ fn genuine_list_map2_combines_left_then_right() {
 use crate::causes;
 const CASES: &str = r#"module App.Map2 exposing (duplicates, cold, eager, combine, identity, order, eager_full, eager_f)
 
+import Ref
 import Host
 spin : Unit -> a
 let rec spin () = spin ()

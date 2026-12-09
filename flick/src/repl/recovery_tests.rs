@@ -197,7 +197,8 @@ fn restart_on_vm_restores_decls_and_plain_data_without_rerunning_effects_and_mar
         }
     );
     assert_eq!(
-        eval_plain(&mut host, "import Platform"),
+        // `Ref` and `List` are modules of `std`, which a session without packages imports
+        eval_plain(&mut host, "import Platform\nimport Ref\nimport List"),
         EngineResponse::Output {
             stdout: String::new(),
             result: None,

@@ -7,6 +7,8 @@ module App.Generalization exposing (
   use_tasks,
 )
 
+import Ref
+
 make_empty : Unit ->{} Ref (Option a)
 let make_empty () = Ref.make None
 

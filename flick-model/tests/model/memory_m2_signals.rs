@@ -6,6 +6,7 @@ use super::memory_m2_arenas::assert_source_and_fuel_sweep;
 const MEMO_ABORT_REBUILD_OVERLAPPING_SOURCE: &str = r#"
 module App.Main exposing (main)
 
+import Ref
 import Arena
 import Host
 import Effect

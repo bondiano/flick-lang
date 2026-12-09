@@ -92,6 +92,8 @@ fn issue_1224_normalize_lone_surrogates_and_mixed_all_forms_tier0_and_tier1() {
     let src = r#"
 module App.Main exposing (main)
 
+import String
+
 codes_of : String -> String
 let codes_of s =
   let n = String.length s
@@ -149,6 +151,9 @@ let main () =
 fn issue_1224_to_number_and_trim_utf16_and_js_whitespace_tier0_and_tier1() {
     let src = r#"
 module App.Main exposing (main)
+
+import String
+import Float
 
 show_opt_num : Option Float -> String
 let show_opt_num o =

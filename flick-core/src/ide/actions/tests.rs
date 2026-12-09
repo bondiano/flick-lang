@@ -347,7 +347,7 @@ fn a_let_mut_variable_is_neither_extracted_from_nor_inlined() {
 
 #[test]
 fn a_while_condition_cannot_be_cached_before_the_loop() {
-    let src = "module App.Main exposing (run)\nrun : Unit ->{} Unit\nlet run () =\n  let running = Ref.make true\n  while Ref.get running do Ref.set running false\n";
+    let src = "module App.Main exposing (run)\nimport Ref\nrun : Unit ->{} Unit\nlet run () =\n  let running = Ref.make true\n  while Ref.get running do Ref.set running false\n";
     let (f, _) = main(src);
     let at = f.at("App.Main", "Ref.get running", 0);
     assert!(action(&f, at, at + 15, "extract `value`").is_none());
@@ -382,6 +382,8 @@ fn removing_mut_cannot_invalidate_an_inline_function_annotation() {
 fn catch_and_try_rewrites_round_trip() {
     let base = "\
 module App.Main exposing (..)
+
+import String
 
 type error NotFound = NotFound String
 type error Timeout = Timeout

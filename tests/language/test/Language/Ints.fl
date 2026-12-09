@@ -4,6 +4,7 @@
 module Language.Ints exposing (tests)
 
 import Test
+import Ref
 
 add : Int -> Int -> Int
 let add = (+)

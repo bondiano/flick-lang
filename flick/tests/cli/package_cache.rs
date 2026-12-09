@@ -194,7 +194,10 @@ fn a_library_that_derives_is_saved_and_one_with_a_written_block_is_not() {
     declare_std(&root);
     let block = "\npoints : PureCodec Json Point\nlet points = codec Point.schema {\n  x = field \"x\" Float.json;\n  y = field \"y\" Float.json;\n}\n";
     let import = "import Geo.Shift exposing (by)";
-    let written = derived(block).replace(import, &format!("{import}\nimport Codec"));
+    let written = derived(block).replace(
+        import,
+        &format!("{import}\nimport Codec\nimport Float\nimport Std.Base exposing (field)"),
+    );
     fs::write(&geo, written).expect("write");
     let (status, stderr) = flick_output(&root, "cache", &["check"]);
     assert_eq!(status, Some(0), "{stderr}");

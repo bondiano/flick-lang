@@ -11,6 +11,11 @@ import Config
 import DateTime
 import Host
 import Redacted
+import Float
+import Int
+import List
+import NonEmpty
+import String
 
 /// A command ready to run.
 type Command (r : ServiceRow) (e : ErrorRow)

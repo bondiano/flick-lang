@@ -3,6 +3,7 @@ use super::*;
 const SOURCE: &str = "module App.Main exposing (..)
 
 import Cli
+import List
 
 refined type Minutes = Float
   where fun n -> n >= 0

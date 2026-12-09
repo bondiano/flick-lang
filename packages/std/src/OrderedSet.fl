@@ -28,6 +28,10 @@ module OrderedSet exposing (
 )
 
 import OrderedMap
+import Std.Base exposing (Foldable)
+import Collections
+import Option
+import Seq
 
 /// A set of elements `a`.
 opaque type OrderedSet a = OrderedSet (OrderedMap.OrderedMap a Unit)

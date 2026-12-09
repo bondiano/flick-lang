@@ -5,11 +5,13 @@ use super::{
     Diagnostic, Edit, Loaded, Loader, ModuleSyntax, Path, PathBuf, Root, Severity, Span, codes,
     expected_name, io, module_path,
 };
+#[cfg(not(feature = "native-project"))]
+use crate::implicit_packages::STD;
 use crate::project::{COMPANION, COMPANIONS, companion_module, companion_of};
 use crate::resolve::{self, Header, Import, Interface, Item, ItemKind, TESTS};
 use crate::source::FileId;
 use crate::syntax::{self, Parse};
-use crate::types;
+use crate::types::{self, STD_PRELUDE};
 
 impl Loader<'_> {
     /// The interfaces of the built-in modules, in the mode of this run.
@@ -162,23 +164,38 @@ impl Loader<'_> {
     }
 
     /// Whether the modules of `root` import `Std.Prelude`: those of the
-    /// project as its manifest says, those of a source package as its own,
-    /// those of a run without a project always, when that `std` has it.
+    /// project as its manifest says, and a file outside its roots that the
+    /// run names with them; those of a source package as its own; those of a
+    /// run without a project, or in the browser whose host selects `std`,
+    /// always, when that `std` has it.
     fn imports_std_prelude(&self, root: &Root) -> bool {
         match root {
-            Root::Source | Root::Test | Root::Proof => {
-                #[cfg(feature = "native-project")]
-                if !self.packages.std_has_prelude() {
-                    return false;
-                }
-                self.project.is_some_and(|p| p.config.imports_std_prelude())
-            }
             #[cfg(feature = "native-project")]
             Root::Package(name) => self.packages.imports_std_prelude(name),
+            // where no package loads, a host's selection stands for a made-up
+            // manifest that declares `std`, as a browser session's does
+            #[cfg(not(feature = "native-project"))]
+            _ if self.host.packages().is_some_and(|p| p.contains(&STD)) => self.std_has_prelude(),
             // a run without a project has the host's graph: `std` with its prelude
-            #[cfg(feature = "native-project")]
-            Root::Other(_) if self.project.is_none() => self.packages.std_has_prelude(),
-            _ => false,
+            Root::Other(_) if self.project.is_none() => self.std_has_prelude(),
+            _ => {
+                self.std_has_prelude()
+                    && self.project.is_some_and(|p| p.config.imports_std_prelude())
+            }
+        }
+    }
+
+    /// Whether the run's `std` has `Std.Prelude`: the package of the run, or
+    /// where no package loads, as in the playground, the built-in `std`.
+    #[cfg_attr(not(feature = "native-project"), allow(clippy::unused_self))]
+    fn std_has_prelude(&self) -> bool {
+        #[cfg(feature = "native-project")]
+        {
+            self.packages.std_has_prelude()
+        }
+        #[cfg(not(feature = "native-project"))]
+        {
+            types::std_prelude().is_some()
         }
     }
 
@@ -297,25 +314,11 @@ impl Loader<'_> {
     }
 }
 
-/// The module every module of a project that declares `std` imports.
-const STD_PRELUDE: &str = "Std.Prelude";
-
 /// The syntax of a module with `import Std.Prelude exposing (..)` among the
 /// imports it does not write.
-fn with_std_prelude(syntax: &ModuleSyntax, file: FileId) -> Arc<ModuleSyntax> {
+pub(super) fn with_std_prelude(syntax: &ModuleSyntax, file: FileId) -> Arc<ModuleSyntax> {
     let mut syntax = syntax.clone();
-    let span = (syntax.header.as_ref()).map_or(Span::new(file, 0, 0), |h| h.span);
-    syntax.implicit.push(Import {
-        module: STD_PRELUDE.to_owned(),
-        span,
-        alias: None,
-        exposing: vec![Item {
-            kind: ItemKind::All,
-            name: String::new(),
-            span,
-        }],
-        plugins: Vec::new(),
-    });
+    syntax.import_implicitly(STD_PRELUDE, file);
     Arc::new(syntax)
 }
 

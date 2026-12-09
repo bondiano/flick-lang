@@ -164,6 +164,8 @@ test("a class of twelve shares one host VM by invitation even when WebRTC is una
     await expect(link).toHaveJSProperty("readOnly", true);
     const invite = await link.inputValue();
     expect(new URL(invite).origin).toBe(new URL(classroomURL).origin);
+    // `Ref` is a module of `std` that its prelude does not bring
+    await submit(host, "import Ref");
     await submit(host, initialize);
     await expect(cell(host, initialize)).toContainText("bound shared", { timeout: 30_000 });
 
@@ -208,7 +210,7 @@ test("a class of twelve shares one host VM by invitation even when WebRTC is una
     await submit(host, "Ref.get shared");
     await Promise.all([host, ...guests].map(async page => {
       await expect(cell(page, "Ref.get shared")).toContainText("78 : Int", { timeout: 30_000 });
-      await expect(page.locator(".fr-cell")).toHaveCount(size + 2);
+      await expect(page.locator(".fr-cell")).toHaveCount(size + 3);
     }));
 
     await guests[0].locator("#fr-peer-leave").click();

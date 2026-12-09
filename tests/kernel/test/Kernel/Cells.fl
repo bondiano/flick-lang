@@ -5,6 +5,7 @@
 module Kernel.Cells exposing (tests)
 
 import Test
+import Ref
 
 tests : List Test.Test
 let tests = [

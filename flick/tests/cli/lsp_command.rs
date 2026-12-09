@@ -45,6 +45,7 @@ let greet user = \"Привет, \" ++ user.name
 const MAIN: &str = "module App.Main exposing (run)
 
 import App.Domain exposing (User, greet)
+import List
 
 run : User -> String
 let run user =

@@ -2,6 +2,7 @@
 module OwnershipRuntimeContractsFail exposing (..)
 
 import Queue
+import Ref
 
 linear type Ticket = Ticket Int
 
@@ -235,32 +236,32 @@ ffi_pure_mint_owned : Int -> Owned Counter
 foreign pure ffi_pure_mint_owned from "host-native" "mintCounter"
   reviewed "host-native@1.0.0"
 
-//~ FLICK-T108 @23:40-23:63 closure captures `t` of type `Ticket` and can only run once (`Once`)
-//~ FLICK-T106 @28:21-28:24 `job` of type `Once (Eff a b Int)` was already moved
-//~ FLICK-T107 @33:4-33:4 linear value `_job` of type `Once (Eff a b Int)` is not consumed
-//~ FLICK-T106 @38:51-38:55 `cell` of type `Lazy none none Ticket` was already moved
-//~ FLICK-T107 @43:4-43:4 linear value `cell` of type `Lazy _ _ Ticket` is not consumed
-//~ FLICK-T107 @46:35-46:58 `lazy` captures linear value `t` of type `Ticket` which would be discarded if never forced
-//~ FLICK-T107 @51:3-51:7 cannot overwrite unconsumed linear variable `cell`
-//~ FLICK-T003 @68:49-68:50 expected `Upload Sealed`, found `Upload Uncertain`
-//~ FLICK-T106 @79:18-79:19 `t` of type `Ticket` was already moved
-//~ FLICK-T106 @90:28-90:29 `t` of type `Ticket` is already captured by an active cleanup handler
-//~ FLICK-T106 @104:28-104:29 `t` of type `Ticket` is already captured by an active cleanup handler
-//~ FLICK-T106 @118:5-118:19 cannot run a fallible or runtime effect after moving `t` of type `Ticket` while `errdefer` holds abnormal cleanup
-//~ FLICK-T107 @123:1-130:4 linear value `t` of type `Ticket` is not consumed
-//~ FLICK-T007 @148:7-148:8 would escape the scope of its `forall`
-//~ FLICK-E001 @158:7-158:21 permits only mutation in its declared region
-//~ FLICK-E001 @169:7-169:20 requires local state in region `s`
-//~ FLICK-T106 @178:50-178:51 cannot use or transfer `c` of type `Owned Counter` while it is borrowed
-//~ FLICK-E001 @187:7-190:8 must be pure
-//~ FLICK-T106 @187:20-187:21 cannot use or transfer `c` of type `Owned Counter` while it is borrowed
-//~ FLICK-C001 @198:36-198:46 `Dup Ticket` does not hold
-//~ FLICK-C001 @201:40-201:54 `Discard Ticket` does not hold
-//~ FLICK-T106 @207:58-207:59 `t` of type `Ticket` was already moved
-//~ FLICK-T106 @210:88-210:89 `f` of type `Fiber none Ticket` was already moved
-//~ FLICK-T107 @213:1-213:28 linear value `f` of type `Fiber none Ticket` is not consumed
-//~ FLICK-F002 @218:1-219:31 needs `owned 0` (if consumed) or `retention call`
-//~ FLICK-F002 @222:1-223:10 requires `reviewed "<fingerprint>"`
-//~ FLICK-F002 @226:1-228:31 cannot be retained with `retention owner` without `owned 0`
-//~ FLICK-F001 @231:1-232:31 a `foreign pure` constant cannot have non-duplicable type `Ticket`
-//~ FLICK-F001 @235:1-236:31 a `foreign pure` function cannot mint mutable `Owned` storage
+//~ FLICK-T108 @24:40-24:63 closure captures `t` of type `Ticket` and can only run once (`Once`)
+//~ FLICK-T106 @29:21-29:24 `job` of type `Once (Eff a b Int)` was already moved
+//~ FLICK-T107 @34:4-34:4 linear value `_job` of type `Once (Eff a b Int)` is not consumed
+//~ FLICK-T106 @39:51-39:55 `cell` of type `Lazy none none Ticket` was already moved
+//~ FLICK-T107 @44:4-44:4 linear value `cell` of type `Lazy _ _ Ticket` is not consumed
+//~ FLICK-T107 @47:35-47:58 `lazy` captures linear value `t` of type `Ticket` which would be discarded if never forced
+//~ FLICK-T107 @52:3-52:7 cannot overwrite unconsumed linear variable `cell`
+//~ FLICK-T003 @69:49-69:50 expected `Upload Sealed`, found `Upload Uncertain`
+//~ FLICK-T106 @80:18-80:19 `t` of type `Ticket` was already moved
+//~ FLICK-T106 @91:28-91:29 `t` of type `Ticket` is already captured by an active cleanup handler
+//~ FLICK-T106 @105:28-105:29 `t` of type `Ticket` is already captured by an active cleanup handler
+//~ FLICK-T106 @119:5-119:19 cannot run a fallible or runtime effect after moving `t` of type `Ticket` while `errdefer` holds abnormal cleanup
+//~ FLICK-T107 @124:1-131:4 linear value `t` of type `Ticket` is not consumed
+//~ FLICK-T007 @149:7-149:8 would escape the scope of its `forall`
+//~ FLICK-E001 @159:7-159:21 permits only mutation in its declared region
+//~ FLICK-E001 @170:7-170:20 requires local state in region `s`
+//~ FLICK-T106 @179:50-179:51 cannot use or transfer `c` of type `Owned Counter` while it is borrowed
+//~ FLICK-E001 @188:7-191:8 must be pure
+//~ FLICK-T106 @188:20-188:21 cannot use or transfer `c` of type `Owned Counter` while it is borrowed
+//~ FLICK-C001 @199:36-199:46 `Dup Ticket` does not hold
+//~ FLICK-C001 @202:40-202:54 `Discard Ticket` does not hold
+//~ FLICK-T106 @208:58-208:59 `t` of type `Ticket` was already moved
+//~ FLICK-T106 @211:88-211:89 `f` of type `Fiber none Ticket` was already moved
+//~ FLICK-T107 @214:1-214:28 linear value `f` of type `Fiber none Ticket` is not consumed
+//~ FLICK-F002 @219:1-220:31 needs `owned 0` (if consumed) or `retention call`
+//~ FLICK-F002 @223:1-224:10 requires `reviewed "<fingerprint>"`
+//~ FLICK-F002 @227:1-229:31 cannot be retained with `retention owner` without `owned 0`
+//~ FLICK-F001 @232:1-233:31 a `foreign pure` constant cannot have non-duplicable type `Ticket`
+//~ FLICK-F001 @236:1-237:31 a `foreign pure` function cannot mint mutable `Owned` storage

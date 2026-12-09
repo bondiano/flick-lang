@@ -8,6 +8,7 @@ import Effect
 import Test
 import Deferred
 import Cause
+import Ref
 
 type error FailE = FailE String
   deriving Show

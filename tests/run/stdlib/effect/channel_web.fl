@@ -6,6 +6,7 @@ import Channel
 import Host
 import Platform
 import Sink
+import NonEmpty
 
 type error Boom = Boom String
 

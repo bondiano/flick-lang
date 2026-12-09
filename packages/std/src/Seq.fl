@@ -8,18 +8,15 @@ module Seq exposing (..)
 of_list : List a -> Seq a
 foreign pure of_list from "flick:rt" "seqOfList"
 
-@lang seq_from
 /// `n`, `n + 1`, … without end.
 from : Int -> Seq Int
 foreign pure from from "flick:rt" "seqFrom"
 
-@lang seq_range
 /// `[from, from + 1, …]` below `until`, as `List.range`.
 range : Int -> Int -> Seq Int
 foreign pure range from "flick:rt" "seqRange"
   arity 2
 
-@lang seq_range_to
 /// The numbers from `start` up to `end`, `end` too: what `start..end` is.
 range_to : Int -> Int -> Seq Int
 foreign pure range_to from "flick:rt" "seqRangeTo"
@@ -149,7 +146,7 @@ foreign pure windows from "flick:rt" "seqWindows"
   arity 2
   retention call
 
-@lang seq_to_list
+@lang seq_collect
 /// All the elements: never ends on an infinite sequence.
 to_list : (Seq a)^d -> List a
 foreign pure to_list from "flick:rt" "seqToList"

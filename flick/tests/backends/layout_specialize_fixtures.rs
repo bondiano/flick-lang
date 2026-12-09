@@ -55,6 +55,8 @@ module Fixture.LayoutSpecialize exposing (main, poly_bounce, apply_hr, render_bo
 
 import Host
 import Platform
+import List
+import Std.Base exposing (identity)
 
 // 1. Polymorphic recursion (compiles once over boxed cells)
 poly_bounce : forall a. Int -> a -> a

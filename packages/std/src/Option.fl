@@ -36,6 +36,7 @@ module Option exposing (
 )
 
 import List.Core
+import NonEmpty
 
 /// `Some (f x)` for `Some x`.
 map :

@@ -5,6 +5,9 @@ module App.Main exposing (main)
 import Fln.Codec
 import Host
 import Platform
+import Int
+import List
+import String
 
 type alias Item = {
   id : Int

@@ -7,6 +7,7 @@ import Platform
 import Duration
 import Queue
 import Effect
+import NonEmpty
 
 type error Broken = Broken String
 

@@ -47,6 +47,8 @@ module BigDecimal exposing (
 
 import BigDecimal.Decimal as Dec
 import BigInt
+import Float
+import List
 
 /// An exact decimal.
 type BigDecimal = Decimal BigInt Float

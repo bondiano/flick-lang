@@ -18,6 +18,8 @@ use crate::types::{self, ShortFunctions, Thresholds};
 /// section, a reference, a partial application and an application hole.
 const LONG: &str = "module App.Main exposing (total, measured, lengths, shout)
 
+import String
+import List
 import Host
 import Platform
 
@@ -178,7 +180,7 @@ fn a_declaration_the_rewrite_cannot_keep_stays_as_written() {
 fn methods_operations_and_imported_functions_take_their_shorter_forms() {
     let module = |body: &str| {
         format!(
-            "module App.Main exposing (main)\n\nservice Greeter =\n  greet : String ->{{}} String\n\n{body}main : Unit -> Int\nlet main () = 0\n"
+            "module App.Main exposing (main)\n\nimport Int\nimport List\nimport Option\n\nservice Greeter =\n  greet : String ->{{}} String\n\n{body}main : Unit -> Int\nlet main () = 0\n"
         )
     };
     for (written, short) in [

@@ -68,23 +68,28 @@ fn exported_class_variance_round_trips_and_applies() {
     assert_eq!(class_variance("Marker"), Some(json!(["bivariant"])));
     assert_eq!(class_variance("MyFunctor"), Some(json!(["invariant"])));
 
-    let prelude = types::builtins()
-        .iter()
-        .find(|i| i.module == "Prelude")
-        .expect("Prelude");
-    for (name, expected) in [
-        ("Eq", vec![Variance::Contravariant]),
-        ("Ord", vec![Variance::Contravariant]),
-        ("Show", vec![Variance::Contravariant]),
-        ("Into", vec![Variance::Contravariant, Variance::Covariant]),
-        ("Semigroup", vec![Variance::Invariant]),
-        ("Functor", vec![Variance::Invariant]),
+    let builtin = |module: &str| {
+        (types::builtins().iter())
+            .find(|i| i.module == module)
+            .expect(module)
+    };
+    for (module, name, expected) in [
+        ("Prelude", "Eq", vec![Variance::Contravariant]),
+        ("Prelude", "Ord", vec![Variance::Contravariant]),
+        ("Prelude", "Show", vec![Variance::Contravariant]),
+        (
+            "Std.Base",
+            "Into",
+            vec![Variance::Contravariant, Variance::Covariant],
+        ),
+        ("Std.Base", "Semigroup", vec![Variance::Invariant]),
+        ("Prelude", "Functor", vec![Variance::Invariant]),
     ] {
-        let def = prelude
+        let def = builtin(module)
             .find(Namespace::Type, name)
             .and_then(|e| e.definition.as_ref())
             .expect(name);
-        assert_eq!(def.variance, expected, "Prelude.{name}");
+        assert_eq!(def.variance, expected, "{module}.{name}");
     }
 
     let restored = read(json.as_bytes(), "App.Classes").expect("valid iface");

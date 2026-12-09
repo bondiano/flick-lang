@@ -6,6 +6,8 @@ import Test
 import Stream
 import Channel
 import Queue
+import Ref
+import NonEmpty
 
 type error StreamBoom = StreamBoom Int
 

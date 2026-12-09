@@ -9,7 +9,7 @@ for (const locale of ["", "ru/"]) {
     await expect(page).toHaveURL(new RegExp(`/${locale}api/string/$`));
     await expect(page.locator("main h1")).toHaveText("String");
     await expect(page.locator("main")).toContainText("length :");
-    const source = page.locator('main a[href*="/packages/core/src/String.fl#L"]').first();
-    await expect(source).toHaveAttribute("href", /github\.com\/bondiano\/flick-lang\/blob\/[a-f0-9]{40}\/packages\/core\/src\/String\.fl#L\d+/);
+    const source = page.locator('main a[href*="/packages/std/src/String.fl#L"]').first();
+    await expect(source).toHaveAttribute("href", /github\.com\/bondiano\/flick-lang\/blob\/[a-f0-9]{40}\/packages\/std\/src\/String\.fl#L\d+/);
   });
 }

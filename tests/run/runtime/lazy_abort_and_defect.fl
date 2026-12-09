@@ -8,6 +8,7 @@ import Host
 import Platform
 import Cause
 import Effect
+import Ref
 
 effect Stop =
   abort stop : forall a. String ->{} a

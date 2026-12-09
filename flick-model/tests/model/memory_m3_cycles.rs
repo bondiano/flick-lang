@@ -137,6 +137,7 @@ fn direct_self_cycle_through_ref_reclaims_cleanly_at_teardown_and_every_fuel_pre
     let source = r#"
 module App.Main exposing (main)
 
+import Ref
 import Host
 import Platform
 
@@ -175,6 +176,7 @@ fn mutual_ref_cycle_reclaims_cleanly_at_teardown_and_every_fuel_prefix() {
     let source = r#"
 module App.Main exposing (main)
 
+import Ref
 import Host
 import Platform
 
@@ -218,6 +220,7 @@ fn ref_through_closure_and_record_cycles_reclaim_cleanly_at_teardown() {
     let source = r#"
 module App.Main exposing (main)
 
+import Ref
 import Host
 import Platform
 
@@ -261,6 +264,7 @@ fn broken_cycle_via_overwrite_reclaims_old_cyclic_payload_immediately_before_tea
     let source = r#"
 module App.Main exposing (main)
 
+import Ref
 import Host
 import Platform
 

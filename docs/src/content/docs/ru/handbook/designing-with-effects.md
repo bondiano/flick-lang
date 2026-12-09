@@ -1,7 +1,7 @@
 ---
 title: Проектирование программы с эффектами
 description: Отделите логику предметной области от внешних вызовов, выберите реализации сервисов в точке входа и предоставьте тестовые реализации в тестах.
-source_hash: bd491434a50b158b
+source_hash: bf17510cd121e166
 ---
 
 Поиск пользователя можно написать одной функцией: вызвать поиск из учебного
@@ -574,6 +574,8 @@ let main () = provide Layer.merge users_live log_live { program () }
 сохраняются в `Ref`:
 
 ```flick
+# import Ref
+#
 # opaque type alias UserId = String
 #   deriving Eq, Show
 #
@@ -634,6 +636,7 @@ let log_test lines =
 Модуль экспортирует три теста:
 
 ```flick
+# import Ref
 # import Test
 #
 # opaque type alias UserId = String

@@ -96,6 +96,7 @@ fn an_expression_binds_it() {
     assert_eq!(type_of(&session, "it"), "Int");
     accept(&mut session, "it * 2");
     assert_eq!(type_of(&session, "it"), "Int");
+    accept(&mut session, "import Std.Base exposing (identity)");
     accept(&mut session, "identity");
     assert_eq!(type_of(&session, "it"), "a -> a");
 }
@@ -104,6 +105,7 @@ fn an_expression_binds_it() {
 fn expressions_ignore_an_unreferenced_constrained_it() {
     let mut session = Session::with_target("vm");
     accept(&mut session, "import Platform");
+    accept(&mut session, "import List");
     accept(&mut session, "map");
     accept(&mut session, "List.map (* 10) [1,2,3,4,5,6]");
     assert_eq!(type_of(&session, "it"), "List Int");
@@ -431,3 +433,20 @@ mod modules;
 mod phrase_log;
 mod pretty_and_inspect;
 mod project_reload;
+
+/// Where no package loads, as in the browser, a session outside a project
+/// makes up a manifest that declares `std`, so it has its prelude: the
+/// modules it exposes and its names, but not std's other modules.
+#[cfg(not(feature = "native-project"))]
+#[test]
+fn a_session_without_packages_has_the_prelude_of_std() {
+    let mut session = Session::new();
+    accept(&mut session, "List.length [1, 2]");
+    accept(&mut session, "identity 3");
+    let diagnostics = reject(&mut session, "Ref.make 1");
+    assert!(
+        diagnostics.iter().any(|d| d.code == codes::R022),
+        "{}",
+        shown(&diagnostics)
+    );
+}

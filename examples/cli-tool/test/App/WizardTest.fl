@@ -5,6 +5,7 @@ import App.Main exposing (first_note)
 import Cli.Prompt exposing (Tty)
 import Test exposing (expect, to)
 import Terminal
+import Ref
 
 press : String -> Option String -> Terminal.UserInput
 let press name input = {

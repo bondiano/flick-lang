@@ -53,7 +53,7 @@ fn show_folds_as_the_runtime_spells_it() {
 fn non_finite_floats_fold_to_the_js_globals() {
     let js = release(
         "module App exposing (shown, named, sum, neg)\n\n\
-         shown : String\nlet shown = show (1.0 / 0.0) ++ show (-1.0 / 0.0) ++ show (0.0 / 0.0)\n\n\
+         import Float\n\nshown : String\nlet shown = show (1.0 / 0.0) ++ show (-1.0 / 0.0) ++ show (0.0 / 0.0)\n\n\
          named : String\nlet named = show Float.infinity ++ show Float.nan\n\n\
          sum : Float\nlet sum = Float.infinity + 1.0\n\n\
          neg : Float\nlet neg = 0.0 - 1.0 / 0.0\n",
@@ -85,7 +85,7 @@ fn a_private_literal_constant_inlines_at_its_uses() {
 fn combinators_of_a_for_fuse_into_its_loop() {
     let js = release(
         "module App exposing (chain, listed, firsts, nested)\n\n\
-         chain : List Float -> List Float\n\
+         import Seq\nimport List\n\nchain : List Float -> List Float\n\
          let chain xs = Seq.to_list (Seq.map (fun x -> x * 10) (Seq.filter (fun x -> x > 1) (for { x <- xs } yield x)))\n\n\
          listed : List Float -> List Float\n\
          let listed xs = List.map (fun y -> y + 1) (List.filter (fun y -> y > 2) [for x <- xs yield x * 2])\n\n\
@@ -99,7 +99,7 @@ fn combinators_of_a_for_fuse_into_its_loop() {
 #[test]
 fn a_known_function_fuses_and_a_sync_for_is_left() {
     let js = release(
-        "module App exposing (doubled, read)\n\nimport Atom\n\n\
+        "module App exposing (doubled, read)\n\nimport List\nimport Seq\nimport Atom\n\n\
          double : Float -> Float\nlet double x = x * 2\n\n\
          doubled : List Float -> List Float\nlet doubled xs = List.map double [for x <- xs yield x + 1]\n\n\
          count : Atom.Writable Float\nlet count = Atom.make 1\n\n\
@@ -115,7 +115,7 @@ fn a_known_function_fuses_and_a_sync_for_is_left() {
 fn a_strict_for_that_may_throw_is_built_before_its_consumer() {
     let js = release(
         "module App exposing (first, powers, sums)\n\n\
-         first : Option BigInt\n\
+         import Seq\nimport List\n\nfirst : Option BigInt\n\
          let first = Seq.first (for x <- [for y <- [1n, 0n] yield 2n ** (0n - y)] yield x)\n\n\
          powers : List BigInt\n\
          let powers = List.map (fun x -> 2n ** (0n - x)) [for y <- [1n, 0n] yield 2n ** (0n - y)]\n\n\
@@ -155,7 +155,7 @@ fn a_numeric_function_is_copied_for_the_instances_it_is_called_with() {
 fn a_numeric_function_of_another_module_is_copied_too() {
     let js = release(
         "module App exposing (total)\n\n\
-         total : List Int -> Int\nlet total xs = List.sum xs\n",
+         import List\n\ntotal : List Int -> Int\nlet total xs = List.sum xs\n",
     );
     assert!(js.contains("List$Core$sum$Numeric_Int"), "{js}");
     assert!(js.contains("total + x | 0"), "{js}");

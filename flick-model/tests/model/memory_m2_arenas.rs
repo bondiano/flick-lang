@@ -168,6 +168,7 @@ fn tail_arm_failure_runs_inner_scope_finalizers_and_retires_arena() {
     let source = r#"
 module App.Main exposing (main)
 
+import Ref
 import Arena
 import Host
 import Platform
@@ -209,6 +210,7 @@ let main () =
 const SIGNALS_ABORT_CONTROL_SOURCE: &str = r#"
 module App.Main exposing (main)
 
+import Ref
 import Arena
 import Host
 import Platform
@@ -556,6 +558,7 @@ fn persistent_contexts_and_dynamic_memo_layers_transport_owner_evidence_cleanly(
     let source = r#"
 module App.Main exposing (main)
 
+import Ref
 import Arena
 import Host
 import Context

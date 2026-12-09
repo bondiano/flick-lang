@@ -1,9 +1,10 @@
 /// Shared collection capabilities: restartable `Seq` traversal, finite size,
 /// zero-based indexed access, keyed lookup, and membership.
 ///
-/// Prelude classes (`Functor`, `Foldable`, `Traversable`, `Semigroup`,
-/// `Monoid`) handle compatible mapping, folding, effectful traversal, and
-/// combination. Each class here captures one capability shared by at least two
+/// The classes of the Prelude and `Std.Prelude` (`Functor`, `Foldable`,
+/// `Traversable`, `Semigroup`, `Monoid`) handle compatible mapping, folding,
+/// effectful traversal, and combination. Each class here captures one
+/// capability shared by at least two
 /// collections under the same laws, so generic consumers request only what
 /// they need.
 module Collections exposing (
@@ -27,6 +28,11 @@ module Collections exposing (
   endpoints,
   nth_from_end,
 )
+
+import List
+import NonEmpty
+import Option
+import Seq
 
 /// Collections whose elements or entries can be traversed lazily from the
 /// start as a restartable `Seq`, preserving captures.

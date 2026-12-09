@@ -24,7 +24,9 @@ pub(super) type Files = &'static [(&'static str, &'static str)];
 /// declarations on the go target, and the `[target.<name>.dependencies]` of
 /// its manifest as `(target, name, version)`. An `untrusted` one comes from
 /// a source that may not declare what the compiler relies on: no world
-/// builds it in, and it loads as an ordinary source package instead.
+/// builds it in, and it loads as an ordinary source package instead. The
+/// `prelude` is the text of its `Std.Prelude`, which a file checked on its
+/// own imports.
 #[derive(Debug, Default, Hash)]
 pub struct ImplicitPackage {
     pub name: String,
@@ -32,6 +34,7 @@ pub struct ImplicitPackage {
     pub go_bindings: Vec<(String, String)>,
     pub target_dependencies: Vec<(String, String, String)>,
     pub untrusted: bool,
+    pub prelude: Option<String>,
 }
 
 /// An implicit package built into a world.
@@ -40,6 +43,7 @@ pub(super) struct Implicit {
     pub modules: Files,
     pub go_bindings: Files,
     pub target_dependencies: &'static [(&'static str, &'static str, &'static str)],
+    pub prelude: Option<&'static str>,
 }
 
 /// The implicit packages of a world: those built in, and the names of the
@@ -97,6 +101,7 @@ fn leak_all(packages: Vec<ImplicitPackage>) -> Packages {
                 .map(|(t, n, v)| (&*t.leak(), &*n.leak(), &*v.leak()))
                 .collect::<Vec<_>>()
                 .leak(),
+            prelude: package.prelude.map(|text| &*text.leak()),
         });
     }
     leaked
@@ -179,6 +184,8 @@ fn packages() -> &'static Packages {
                     modules,
                     go_bindings,
                     target_dependencies: &[],
+                    // where std is built in whole, its prelude is a built-in module
+                    prelude: None,
                 })
                 .collect(),
             untrusted: Vec::new(),
@@ -237,5 +244,6 @@ pub fn read_package(name: &str, dir: &Path) -> io::Result<ImplicitPackage> {
         go_bindings,
         target_dependencies: target_dependencies_in(dir),
         untrusted: false,
+        prelude: fs::read_to_string(sources.join("Std/Prelude.fl")).ok(),
     })
 }

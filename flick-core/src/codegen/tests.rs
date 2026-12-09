@@ -207,7 +207,7 @@ fn pure_functions_are_plain_js() {
 fn runtime_stages_yield_only_on_runtime_calls() {
     let js = compile(
         "module App.Users exposing (..)\n\
-         type alias User = { id : Float; name : String }\n\
+         import String\ntype alias User = { id : Float; name : String }\n\
          type error NotFound = NotFound Float\n\
          service Users =\n  get : Float ->{none; NotFound} User\n\
          service Log =\n  info : String ->{} Unit\n\
@@ -260,7 +260,7 @@ fn constructor_ids_name_package_module_and_type() {
 #[test]
 fn debug_imports_a_module_by_its_own_name_unless_taken() {
     let js = compile(
-        "module App.Main exposing (..)\n\nimport Host\nimport Platform\n\n\
+        "module App.Main exposing (..)\n\nimport Option\nimport Host\nimport Platform\n\n\
          type Shape = Option Float | Dot\n\n\
          line : Unit ->{Host.Console} Unit\nlet line _ = Platform.stdout_line (show (Option.with_default 0 (Some 1)))\n",
     );

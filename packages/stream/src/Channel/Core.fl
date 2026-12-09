@@ -7,6 +7,7 @@ import Chunk
 import PubSub
 import Queue
 import Schedule
+import NonEmpty
 
 /// A pull-based pipeline stage: it reads elements of `i` from upstream,
 /// which may fail with `ie` and end with `id`, and emits elements of `o`,

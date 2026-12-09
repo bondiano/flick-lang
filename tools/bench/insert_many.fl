@@ -6,6 +6,8 @@ import Host
 import HashMap
 import EqHash
 import Platform
+import List
+import Option
 
 base_size : Int
 let base_size = 10000

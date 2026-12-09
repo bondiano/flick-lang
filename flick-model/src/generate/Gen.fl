@@ -5,6 +5,8 @@ module Fixture exposing (..)
 
 // the generator writes `Resource.acquire_release` for what a region acquires
 import Resource
+// and `Ref.make`, `Ref.get` and `Ref.set` for its cells
+import Ref
 
 type error Oops = Oops Int
 

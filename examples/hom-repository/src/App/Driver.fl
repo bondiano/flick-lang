@@ -11,6 +11,8 @@ module App.Driver exposing (
   fetch,
 )
 
+import Ref
+
 type error Boot = Boot String
 
 type alias Connection = {

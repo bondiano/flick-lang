@@ -8,3 +8,6 @@ environment = "wasm/component"
 
 [target.wasm]
 wit = "world.wit"
+
+[dependencies]
+std = "0.3.0"

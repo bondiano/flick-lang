@@ -6,7 +6,7 @@ use std::fs;
 fn inspect_prints_each_representation() {
     let dir = project(
         "cli_inspect",
-        &[("flick.toml", LIB), ("src/Lib/Api.fl", API)],
+        &[("flick.toml", STD_LIB), ("src/Lib/Api.fl", API)],
     );
     for (args, expected) in [
         (&["inspect", "Lib.Api", "--emit", "ast"][..], "SourceFile"),
@@ -66,7 +66,7 @@ fn inspect_and_build_do_not_publish_a_broken_interface() {
 fn inspect_writes_a_readable_builtin_interface() {
     let dir = project(
         "cli_inspect_builtin_interface",
-        &[("flick.toml", LIB), ("src/Lib/Api.fl", API)],
+        &[("flick.toml", STD_LIB), ("src/Lib/Api.fl", API)],
     );
     let output = flick_in(&dir, &["inspect", "Prelude", "--emit", "iface"]);
     assert_eq!(code(&output), Some(0), "{output:?}");

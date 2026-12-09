@@ -74,30 +74,10 @@ def display (display string : Nat) : Scheme :=
   ⟨1, [⟨display, [.var 0]⟩],
     .arr .P (.var 0) (.con string) .cnil, .cnil, []⟩
 
-/-- `Prelude.into : forall a b. Into a b => a -> b` -/
-def into (into : Nat) : Scheme :=
-  ⟨2, [⟨into, [.var 0, .var 1]⟩],
-    .arr .P (.var 0) (.var 1) .cnil, .cnil, []⟩
-
 /-- `Prelude.map : forall f c d a b. Functor f => (forall v. a^v -> b)^c -> (f a)^d -> (f b)^(c + d)` -/
 def map (functor : Nat) : Scheme :=
   ⟨5, [⟨functor, [.var 0]⟩],
     .arr .P (.arr .P (.var 3) (.var 4) (.var 1)) (.arr .P (.app (.app (.var 0) (.var 2)) (.var 3)) (.app (.app (.var 0) (.cun (.var 1) (.var 2))) (.var 4)) .cnil) .cnil, .cnil, []⟩
-
-/-- `Prelude.fold : forall f c a b. Foldable f => (b -> a -> b)^c -> b^c -> f a -> b` -/
-def fold (foldable : Nat) : Scheme :=
-  ⟨5, [⟨foldable, [.var 0]⟩],
-    .arr .P (.arr .P (.var 3) (.arr .P (.var 2) (.var 3) .cnil) (.var 1)) (.arr .P (.var 3) (.arr .P (.app (.app (.var 0) (.var 4)) (.var 2)) (.var 3) .cnil) .cnil) .cnil, .cnil, [(.var 3, .var 1)]⟩
-
-/-- `Prelude.fold_map : forall f a m. (Foldable f, Monoid m) => (a -> m) -> f a -> m` -/
-def fold_map (foldable monoid : Nat) : Scheme :=
-  ⟨4, [⟨foldable, [.var 0]⟩, ⟨monoid, [.var 2]⟩],
-    .arr .P (.arr .P (.var 1) (.var 2) .cnil) (.arr .P (.app (.app (.var 0) (.var 3)) (.var 1)) (.var 2) .cnil) .cnil, .cnil, []⟩
-
-/-- `Prelude.traverse : forall f c a b r e. Traversable f => (a ->{r; e} b)^c -> f a ->{r; e} f b` -/
-def traverse (traversable : Nat) : Scheme :=
-  ⟨8, [⟨traversable, [.var 0]⟩],
-    .arr .P (.arr (.R (.var 4) (.var 5)) (.var 2) (.var 3) (.var 1)) (.arr (.R (.run (.cun (.cun (.var 1) (.var 6)) .cnil) (.var 4)) (.var 5)) (.app (.app (.var 0) (.var 6)) (.var 2)) (.app (.app (.var 0) (.var 7)) (.var 3)) .cnil) .cnil, .cnil, []⟩
 
 /-- `Prelude.pure : forall f c a. Applicative f => a^c -> (f a)^c` -/
 def pure (applicative : Nat) : Scheme :=
@@ -129,25 +109,10 @@ def iter (iterable seq : Nat) : Scheme :=
   ⟨3, [⟨iterable, [.var 0]⟩],
     .arr .P (.app (.app (.var 0) (.var 1)) (.var 2)) (.app (.app (.con seq) (.var 1)) (.var 2)) .cnil, .cnil, []⟩
 
-/-- `Prelude.combine : forall a. Semigroup a => a -> a -> a` -/
-def combine (semigroup : Nat) : Scheme :=
-  ⟨1, [⟨semigroup, [.var 0]⟩],
-    .arr .P (.var 0) (.arr .P (.var 0) (.var 0) .cnil) .cnil, .cnil, []⟩
-
-/-- `Prelude.empty : forall a. Monoid a => a` -/
-def empty (monoid : Nat) : Scheme :=
-  ⟨1, [⟨monoid, [.var 0]⟩],
-    .var 0, .cnil, []⟩
-
 /-- `Prelude.await : forall (linear t) r e (linear a). Awaitable t r e a => t ->{r; e} a` -/
 def await (awaitable : Nat) : Scheme :=
   ⟨4, [⟨awaitable, [.var 0, .var 1, .var 2, .var 3]⟩],
     .arr (.R (.var 1) (.var 2)) (.var 0) (.var 3) .cnil, .cnil, []⟩
-
-/-- `Prelude.TimeoutError : TimeoutError` -/
-def TimeoutError (timeouterror : Nat) : Scheme :=
-  ⟨0, [],
-    .con timeouterror, .cnil, []⟩
 
 /-- `Prelude.SchemaError : List { message : String; path : String } -> SchemaError` -/
 def SchemaError (list rec_message_path string schemaerror : Nat) : Scheme :=
@@ -158,11 +123,6 @@ def SchemaError (list rec_message_path string schemaerror : Nat) : Scheme :=
 def AppError (rec_details_message option string apperror : Nat) : Scheme :=
   ⟨0, [],
     .arr .P (.app (.app (.con rec_details_message) (.app (.con option) (.con string))) (.con string)) (.con apperror) .cnil, .cnil, []⟩
-
-/-- `Prelude.identity : forall (linear a). a -> a` -/
-def identity : Scheme :=
-  ⟨1, [],
-    .arr .P (.var 0) (.var 0) .cnil, .cnil, []⟩
 
 /-- `Prelude.from_result : forall e a. Result (Errors e) a ->{; e} a` -/
 def from_result (result errors : Nat) : Scheme :=
@@ -208,96 +168,6 @@ def borrow_owned (owned once state «local» : Nat) : Scheme :=
 def borrow_read (owned once «local» : Nat) : Scheme :=
   ⟨2, [],
     .arr .P (.app (.con owned) (.var 0)) (.arr .P (.app (.con once) (.all 1 (.arr .P (.app (.app (.con «local») (.var 0)) (.var 1)) (.var 2) .cnil))) (.var 1) .cnil) .cnil, .cnil, []⟩
-
-/-- `Prelude.parallel : forall r e a c b. Detached r => (Eff r e a)^c -> (Eff r e b)^c ->{r; e} (a, b)` -/
-def parallel (detached eff tup : Nat) : Scheme :=
-  ⟨6, [⟨detached, [.var 0]⟩],
-    .arr .P (.app (.app (.con eff) (.var 3)) (.var 2)) (.arr (.R (.run (.cun (.cun (.var 3) (.var 5)) .cnil) (.var 0)) (.var 1)) (.app (.app (.con eff) (.var 5)) (.var 4)) (.app (.app (.con tup) (.var 2)) (.var 4)) .cnil) .cnil, .cnil, []⟩
-
-/-- `Prelude.parallel_all : forall r e a c. Detached r => Int -> List (Eff r e a)^c ->{r; e} List a` -/
-def parallel_all (detached int list eff : Nat) : Scheme :=
-  ⟨4, [⟨detached, [.var 0]⟩],
-    .arr .P (.con int) (.arr (.R (.run (.cun (.var 3) .cnil) (.var 0)) (.var 1)) (.app (.con list) (.app (.app (.con eff) (.var 3)) (.var 2))) (.app (.con list) (.var 2)) .cnil) .cnil, .cnil, []⟩
-
-/-- `Prelude.parallel_results : forall r e a c. Detached r => List (Eff r e a)^c ->{r} List (Result (Errors e) a)` -/
-def parallel_results (detached list eff result errors : Nat) : Scheme :=
-  ⟨4, [⟨detached, [.var 0]⟩],
-    .arr (.R (.run (.cun (.var 3) .cnil) (.var 0)) .cnil) (.app (.con list) (.app (.app (.con eff) (.var 3)) (.var 2))) (.app (.con list) (.app (.app (.con result) (.app (.con errors) (.var 1))) (.var 2))) .cnil, .cnil, []⟩
-
-/-- `Prelude.parallel_exits : forall r e a c. Detached r => List (Eff r e a)^c ->{r} List (Exit e a)` -/
-def parallel_exits (detached list eff exit : Nat) : Scheme :=
-  ⟨4, [⟨detached, [.var 0]⟩],
-    .arr (.R (.run (.cun (.var 3) .cnil) (.var 0)) .cnil) (.app (.con list) (.app (.app (.con eff) (.var 3)) (.var 2))) (.app (.con list) (.app (.app (.con exit) (.var 1)) (.var 2))) .cnil, .cnil, []⟩
-
-/-- `Prelude.race_success : forall r e a c. Detached r => (Eff r e a)^c -> (Eff r e a)^c ->{r; e} a` -/
-def race_success (detached eff : Nat) : Scheme :=
-  ⟨5, [⟨detached, [.var 0]⟩],
-    .arr .P (.app (.app (.con eff) (.var 3)) (.var 2)) (.arr (.R (.run (.cun (.cun (.var 3) (.var 4)) .cnil) (.var 0)) (.var 1)) (.app (.app (.con eff) (.var 4)) (.var 2)) (.var 2) .cnil) .cnil, .cnil, []⟩
-
-/-- `Prelude.race_first : forall r e a c. Detached r => (Eff r e a)^c -> (Eff r e a)^c ->{r; e} a` -/
-def race_first (detached eff : Nat) : Scheme :=
-  ⟨5, [⟨detached, [.var 0]⟩],
-    .arr .P (.app (.app (.con eff) (.var 3)) (.var 2)) (.arr (.R (.run (.cun (.cun (.var 3) (.var 4)) .cnil) (.var 0)) (.var 1)) (.app (.app (.con eff) (.var 4)) (.var 2)) (.var 2) .cnil) .cnil, .cnil, []⟩
-
-/-- `Prelude.timeout : forall r e a c. Detached r => Float -> (Eff r e a)^c ->{r; TimeoutError | e} a` -/
-def timeout (detached float timeouterror eff : Nat) : Scheme :=
-  ⟨4, [⟨detached, [.var 0]⟩],
-    .arr .P (.con float) (.arr (.R (.run (.cun (.var 3) .cnil) (.var 0)) (.run (.rnm timeouterror (.con timeouterror)) (.var 1))) (.app (.app (.con eff) (.var 3)) (.var 2)) (.var 2) .cnil) .cnil, .cnil, []⟩
-
-/-- `Prelude.timeout_option : forall r e a c. Detached r => Float -> (Eff r e a)^c ->{r; e} Option a` -/
-def timeout_option (detached float eff option : Nat) : Scheme :=
-  ⟨4, [⟨detached, [.var 0]⟩],
-    .arr .P (.con float) (.arr (.R (.run (.cun (.var 3) .cnil) (.var 0)) (.var 1)) (.app (.app (.con eff) (.var 3)) (.var 2)) (.app (.con option) (.var 2)) .cnil) .cnil, .cnil, []⟩
-
-/-- `Prelude.bind : forall m a c b d. Monad m => (m a)^c -> (a -> (m b)^d)^d -> (m b)^(c + d)` -/
-def bind (monad : Nat) : Scheme :=
-  ⟨6, [⟨monad, [.var 0]⟩],
-    .arr .P (.app (.app (.var 0) (.var 2)) (.var 1)) (.arr .P (.arr .P (.var 1) (.app (.app (.var 0) (.var 4)) (.var 3)) (.var 5)) (.app (.app (.var 0) (.cun (.var 2) (.cun (.var 4) (.var 5)))) (.var 3)) .cnil) .cnil, .cnil, []⟩
-
-/-- `Prelude.bind_eff : forall r1 e1 a c r2 e2 b d. (Eff r1 e1 a)^c -> (a -> (Eff r2 e2 b)^d)^d -> (Eff (r1 + r2) (e1 + e2) b)^(c + d)` -/
-def bind_eff (eff : Nat) : Scheme :=
-  ⟨5, [],
-    .arr .P (.app (.app (.con eff) (.var 1)) (.var 0)) (.arr .P (.arr .P (.var 0) (.app (.app (.con eff) (.var 3)) (.var 2)) (.var 4)) (.app (.app (.con eff) (.cun (.var 1) (.cun (.var 3) (.var 4)))) (.var 2)) .cnil) .cnil, .cnil, []⟩
-
-/-- `Prelude.field : forall a. String -> PureCodec Json a -> FieldCodec none a` -/
-def field (string purecodec json fieldcodec : Nat) : Scheme :=
-  ⟨1, [],
-    .arr .P (.con string) (.arr .P (.app (.app (.con purecodec) (.con json)) (.var 0)) (.app (.app (.con fieldcodec) .cnil) (.var 0)) .cnil) .cnil, .cnil, []⟩
-
-/-- `Prelude.optional_field : forall a. String -> PureCodec Json a -> FieldCodec none (Option a)` -/
-def optional_field (string purecodec json fieldcodec option : Nat) : Scheme :=
-  ⟨1, [],
-    .arr .P (.con string) (.arr .P (.app (.app (.con purecodec) (.con json)) (.var 0)) (.app (.app (.con fieldcodec) .cnil) (.app (.con option) (.var 0))) .cnil) .cnil, .cnil, []⟩
-
-/-- `Prelude.field_effect : forall rd a. String -> Codec rd none Json a -> FieldCodec rd a` -/
-def field_effect (string codec json fieldcodec : Nat) : Scheme :=
-  ⟨2, [],
-    .arr .P (.con string) (.arr .P (.app (.app (.app (.app (.con codec) (.var 0)) .cnil) (.con json)) (.var 1)) (.app (.app (.con fieldcodec) (.var 0)) (.var 1)) .cnil) .cnil, .cnil, []⟩
-
-/-- `Prelude.option_as_null : forall a. PureCodec Json a -> PureCodec Json (Option a)` -/
-def option_as_null (purecodec json option : Nat) : Scheme :=
-  ⟨1, [],
-    .arr .P (.app (.app (.con purecodec) (.con json)) (.var 0)) (.app (.app (.con purecodec) (.con json)) (.app (.con option) (.var 0))) .cnil, .cnil, []⟩
-
-/-- `Prelude.option_as_nullish : forall a. PureCodec Json a -> PureCodec Json (Option a)` -/
-def option_as_nullish (purecodec json option : Nat) : Scheme :=
-  ⟨1, [],
-    .arr .P (.app (.app (.con purecodec) (.con json)) (.var 0)) (.app (.app (.con purecodec) (.con json)) (.app (.con option) (.var 0))) .cnil, .cnil, []⟩
-
-/-- `Prelude.on_missing : forall a c rd. (Unit -> a)^c -> FieldCodec rd a -> FieldCodec rd a` -/
-def on_missing (unit fieldcodec : Nat) : Scheme :=
-  ⟨3, [],
-    .arr .P (.arr .P (.con unit) (.var 0) (.var 1)) (.arr .P (.app (.app (.con fieldcodec) (.var 2)) (.var 0)) (.app (.app (.con fieldcodec) (.var 2)) (.var 0)) .cnil) .cnil, .cnil, []⟩
-
-/-- `Prelude.on_missing_effect : forall r a c rd. (Unit ->{r; SchemaError} a)^c -> FieldCodec rd a -> FieldCodec (rd + r) a` -/
-def on_missing_effect (schemaerror unit fieldcodec : Nat) : Scheme :=
-  ⟨4, [],
-    .arr .P (.arr (.R (.var 0) (.rnm schemaerror (.con schemaerror))) (.con unit) (.var 1) (.var 2)) (.arr .P (.app (.app (.con fieldcodec) (.var 3)) (.var 1)) (.app (.app (.con fieldcodec) (.run (.var 3) (.var 0))) (.var 1)) .cnil) .cnil, .cnil, []⟩
-
-/-- `Prelude.ignore_extra_fields : forall a. PureCodec Json a -> PureCodec Json a` -/
-def ignore_extra_fields (purecodec json : Nat) : Scheme :=
-  ⟨1, [],
-    .arr .P (.app (.app (.con purecodec) (.con json)) (.var 0)) (.app (.app (.con purecodec) (.con json)) (.var 0)) .cnil, .cnil, []⟩
 
 /-- `Seq.of_list : forall a. List a -> Seq a` -/
 def Seq.of_list (list seq : Nat) : Scheme :=

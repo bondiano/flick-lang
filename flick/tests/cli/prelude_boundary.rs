@@ -1,12 +1,11 @@
 //! The fixtures of `tests/boundary/` that pin the language boundary of
 //! `docs/architecture/prelude-boundary.md`: a project that declares no
 //! package, one that declares `std`, and variants that name what their graph
-//! lacks. A module of `std` without `std` declared, or one outside
-//! `Std.Prelude` without its `import`, is an error already; `List` without
-//! `std` still checks while it is a module of the compiler, and the cutover
-//! turns it into an error. The language-only fixtures also run with every
-//! implicit package empty, which is what a project without dependencies gets
-//! after the cutover.
+//! lacks. A module of `std`, `List` among them, or a name that left the
+//! language's `Prelude` for `std`, without `std` declared, is an error, as is
+//! a module outside `Std.Prelude` without its `import`. The language-only
+//! fixtures also run with every implicit package empty, which is what a
+//! project without dependencies gets after the cutover.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -81,13 +80,7 @@ fn echoed(out: &Output) -> String {
 
 #[test]
 fn boundary_fixtures_check_offline() {
-    for name in [
-        "prelude-only",
-        "std-explicit",
-        // Pinned old behavior: `List` is still a module of the compiler.
-        // After the cutover it needs `std` in `flick.toml`.
-        "prelude-only-library-name",
-    ] {
+    for name in ["prelude-only", "std-explicit"] {
         let out = flick_in(fixture(name), &["check", "--offline"]);
         assert_eq!(out.status.code(), Some(0), "{name}: {}", text(&out.stderr));
     }
@@ -101,6 +94,41 @@ fn a_module_of_std_needs_std_declared() {
     assert!(
         err.contains(
             "error[FLICK-R021]: module `Duration` belongs to the package `std`, which is not declared"
+        ),
+        "{err}"
+    );
+    let fix = format!(
+        "add `std = \"{}\"` to `[dependencies]`",
+        flick_core::VERSION
+    );
+    assert!(err.contains(&fix), "{err}");
+}
+
+#[test]
+fn a_library_module_needs_std_declared() {
+    let out = flick_in(
+        fixture("prelude-only-library-name"),
+        &["check", "--offline"],
+    );
+    let err = text(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{err}");
+    assert!(
+        err.contains(
+            "error[FLICK-R021]: module `List` belongs to the package `std`, which is not declared"
+        ),
+        "{err}"
+    );
+    assert!(err.contains("add `std = \""), "{err}");
+}
+
+#[test]
+fn a_name_that_left_the_prelude_needs_std_declared() {
+    let out = flick_in(fixture("prelude-only-moved-name"), &["check", "--offline"]);
+    let err = text(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{err}");
+    assert!(
+        err.contains(
+            "error[FLICK-R021]: `identity` belongs to the package `std`, which is not declared"
         ),
         "{err}"
     );

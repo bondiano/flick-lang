@@ -20,6 +20,14 @@ module Bytes exposing (
   equal,
 )
 
+import Std.Base exposing (Monoid, Semigroup)
+import Collections
+import Int
+import List
+import Option
+import Result
+import Seq
+
 @lang bytes
 /// An immutable sequence of bytes, with one byte of storage per element.
 type Bytes

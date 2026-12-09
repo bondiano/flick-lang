@@ -8,6 +8,8 @@ use crate::source::FileId;
 
 const MAIN: &str = "module App.Main exposing (..)
 
+import List
+
 type alias Address = { city : String }
 
 type alias User = { name : String; address : Address }

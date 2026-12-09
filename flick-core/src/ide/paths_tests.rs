@@ -12,6 +12,8 @@ use crate::types::show_type;
 
 const MAIN: &str = "module App.Main exposing (..)
 
+import List
+
 /// Where someone lives.
 type alias Address = {
   /// The city, as the post writes it.
@@ -310,6 +312,8 @@ fn labels_are_properties_and_an_accessor_no_module_path() {
 #[test]
 fn contextual_record_label_accessors_have_hover_tokens_and_actions() {
     let src = "module App.Main exposing (..)
+
+import List
 
 type alias Inner = { value : Int }
 type alias Box = { catch : Inner; orelse : String }

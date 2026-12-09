@@ -5,6 +5,10 @@ module App.Main exposing (main)
 import ByteSize
 import Host
 import Platform
+import Int
+import List
+import Option
+import String
 
 size : Int
 let size = 100000

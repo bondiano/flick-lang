@@ -6,9 +6,12 @@
 use super::super::{Ide, Symbol, tree};
 use super::{Action, edit};
 use crate::diagnostics::Edit;
+use crate::project::Analyzed;
+use crate::resolve::{import_edit, module_syntax};
 use crate::source::FileId;
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
+use crate::types::implicit_package_of;
 
 /// Expressions an application takes as an argument without parentheses.
 const ATOMIC: [K; 6] = [
@@ -120,13 +123,31 @@ impl Ide<'_> {
                 edits.push(edit(file, start, end, format!("(Ref.get {name})")));
             }
         }
+        if !self.qualifies(m, file, REF) {
+            edits.push(import_edit(&m.tree, file, REF));
+        }
         Some(Action {
             title: format!("keep `{name}` in a `Ref`"),
             kind: "refactor.rewrite",
             edits: separate(edits)?,
         })
     }
+
+    /// Whether `m` names `module` by its qualifier without another import: a
+    /// module of the language, or one it or its implicit imports bring.
+    fn qualifies(&self, m: &Analyzed, file: FileId, module: &str) -> bool {
+        let text = self.text(file);
+        implicit_package_of(module).is_none()
+            || (module_syntax(&m.tree, text, file).imports.iter()).any(|i| i.module == module)
+            || (m.implicit.iter()).any(|p| {
+                self.interface(p)
+                    .is_some_and(|i| i.qualifiers.iter().any(|q| q == module))
+            })
+    }
 }
+
+/// The module of `Ref.make`, `Ref.get` and `Ref.set`.
+const REF: &str = "Ref";
 
 /// The text of `node`, when it is on one line: parentheses around more
 /// lines could move them out of their layout.

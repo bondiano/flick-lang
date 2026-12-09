@@ -41,7 +41,7 @@ fn a_scalar_stays_in_its_go_type_through_a_choice_and_a_test() {
     }
 }
 
-const TYPED: &str = "module App exposing (main)\n\nimport Host\nimport Platform\n\n\
+const TYPED: &str = "module App exposing (main)\n\nimport List\nimport Host\nimport Platform\n\n\
 fib : Int -> Int\nlet rec fib n = if n < 2 then n else fib (n - 1) + fib (n - 2)\n\n\
 first : a -> b -> a\nlet first x _ = x\n\n\
 shout : Int -> List String -> Int\n\

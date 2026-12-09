@@ -2,6 +2,12 @@
 /// the checked forms return the error instead.
 module BigInt exposing (..)
 
+import Std.Base exposing (into)
+import Float
+import Int
+import List
+import String
+
 /// The integer a number holds exactly, if it is one.
 from_number : Float -> Option BigInt
 foreign pure from_number from "flick:rt" "bigintFromNumber"

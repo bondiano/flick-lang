@@ -424,6 +424,9 @@ fn release_evaluator_folds_reviewed_native_primitives_in_browser_build() {
     let source = "\
 module Main exposing (len_earth, len_lone, lone_slice, parsed, dyn_len)
 
+import Int
+import String
+
 len_earth : Int
 let len_earth = String.length \"a\\u{1F30D}b\"
 
@@ -477,6 +480,8 @@ let dyn_len s = String.length s
 fn release_evaluator_declines_user_foreign_homonym_in_browser_build() {
     let source = "\
 module Main exposing (parse, own_parsed, builtin_parsed)
+
+import Int
 
 parse : String -> Option Int
 foreign pure parse from \"flick:rt\" \"intParse\"

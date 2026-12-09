@@ -5,6 +5,7 @@ use super::{compare_fbip_vs_baseline, sweep_fuel_prefixes};
 const RECORD_REUSE_SOURCE: &str = r#"
 module App.Main exposing (main)
 
+import Ref
 import Arena
 import Host
 import Platform
@@ -122,6 +123,7 @@ fn partial_matches_guards_wildcards_nested_patterns_and_whole_alias_safety() {
     let source = r#"
 module App.Main exposing (main)
 
+import Ref
 import Host
 import Platform
 

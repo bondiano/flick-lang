@@ -4,6 +4,10 @@ module HashRing exposing (HashRing, make, add, add_many, remove, has, get, get_s
 
 import EqHash
 import HashMap
+import Float
+import Int
+import List
+import Option
 
 // Point ordering and shard allocation are derived from effect@4.1.2 HashRing (MIT).
 

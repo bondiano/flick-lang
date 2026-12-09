@@ -52,6 +52,9 @@ module Loops.Test exposing (
   spawn_loop,
 )
 
+import Ref
+import Std.Base exposing (timeout_option)
+
 overflow_add : Int -> Int -> Int
 let overflow_add count seed =
   let mut i = count

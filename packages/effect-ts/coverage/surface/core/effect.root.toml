@@ -1,6 +1,6 @@
 [wrapped]
 absurd = "Function.absurd 100c0d7e0aea5d8e"
-identity = "Prelude.identity 8cf967e5529da2ab"
+identity = "Std.Base.identity 8cf967e5529da2ab"
 
 [language]
 pipe = "`|>`: `x |> f |> g`"

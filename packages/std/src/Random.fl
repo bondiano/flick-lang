@@ -13,6 +13,11 @@ module Random exposing (
 )
 
 import Host
+import Float
+import Int
+import List
+import NonEmpty
+import Option
 
 /// A number in [0, 1).
 next : Unit ->{Host.Random} Float

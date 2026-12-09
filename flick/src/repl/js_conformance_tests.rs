@@ -363,3 +363,19 @@ fn js_live_session_supports_handle_provide_and_value_shapes() {
     );
     js.shutdown().expect("shutdown js");
 }
+
+/// `fold` of `std`'s `Foldable List`, whose `Traversable List` names the
+/// language's `Functor List`: the session loads that module of instances too.
+#[test]
+#[ignore = "needs Node and the installed runtime"]
+fn js_session_loads_the_module_of_a_superclass_instance() {
+    let mut js = open_pinned_js_engine(Duration::from_secs(2));
+    assert_eq!(
+        eval_ok(&mut js, "fold (+) 0 [1, 2, 3]"),
+        EngineResponse::Output {
+            stdout: String::new(),
+            result: Some("6 : Int".to_owned()),
+        }
+    );
+    js.shutdown().expect("shutdown js");
+}

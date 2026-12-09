@@ -68,6 +68,7 @@ fn a_tuple_from_a_cell_is_shown() {
     prints(
         "module App.Main exposing (main)
 
+import Ref
 import Host
 import Platform
 main : Unit ->{Host.Console} Unit

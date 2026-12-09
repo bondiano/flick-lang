@@ -196,6 +196,8 @@ helper may pass its callback to a function that runs it. The type arguments
 of a known service can still be generalized.
 
 ```flick
+import Ref
+
 make_empty : forall a. Unit ->{} Ref (Option a)
 let make_empty () =
   Ref.make None

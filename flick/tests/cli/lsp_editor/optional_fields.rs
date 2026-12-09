@@ -16,6 +16,7 @@ type alias User = { name : String; address : Option Address }
 const MAIN: &str = "module App.Main exposing (..)
 
 import App.Domain exposing (User)
+import List
 
 city : User -> Option (Option String)
 let city user = user.address.?city
@@ -167,10 +168,13 @@ fn an_optional_step_is_an_operator_with_its_own_hover() {
 /// which no alias is shown to be, as for a plain step.
 #[test]
 fn a_field_read_through_an_optional_step_is_renamed() {
-    let text = MAIN.replace(
-        "cities : List User -> List (Option (Option String))\nlet cities users = List.map .address.?city users\n\n",
-        "",
-    );
+    // without `cities`, nothing calls `List`
+    let text = MAIN
+        .replace(
+            "cities : List User -> List (Option (Option String))\nlet cities users = List.map .address.?city users\n\n",
+            "",
+        )
+        .replace("import List\n", "");
     let (mut lsp, main, _) = open("lsp_optional_rename", &text);
     let doc = json!({ "uri": uri(&main) });
     let at = text.find("user.address.?city").expect("occurs") + 14;

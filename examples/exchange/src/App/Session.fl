@@ -12,6 +12,7 @@ import PriorityQueue exposing (PriorityQueue)
 import Queue exposing (Queue)
 import Host
 import App
+import Ref
 
 /// How many commands, and how many traders send them.
 type alias Settings = { orders : Int; traders : Int }

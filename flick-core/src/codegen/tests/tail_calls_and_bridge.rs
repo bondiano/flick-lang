@@ -2,7 +2,7 @@
 fn a_tail_call_assigns_only_the_arguments_it_changes() {
     let js = compile(
         "module App.Loop exposing (..)\n\
-         find : (a -> Bool) -> List a -> Option a\n\
+         import List\nfind : (a -> Bool) -> List a -> Option a\n\
          let rec find p xs =\n  match xs with\n  | [] -> None\n  | [x, ...rest] -> if p x then Some x else find p (List.drop 1 rest)\n",
     );
     let find = export_of(&js, "find");

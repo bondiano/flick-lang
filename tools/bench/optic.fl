@@ -5,6 +5,7 @@ module App.Main exposing (main)
 import Optic
 import Host
 import Platform
+import List
 
 type alias Point = { x : Int; y : Int }
 

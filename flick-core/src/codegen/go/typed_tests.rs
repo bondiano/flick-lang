@@ -18,6 +18,9 @@ use crate::types::builtins;
 fn record_spreads_keep_overwritten_typed_option_calls_and_winning_types() {
     let go = app(r#"module App exposing (main)
 
+import Option
+import Int
+import String
 import Host
 import Platform
 
@@ -66,7 +69,7 @@ let main () =
 #[test]
 fn a_binding_of_numbers_takes_and_gives_them_in_their_go_type() {
     let go = app(
-        "module App exposing (main)\n\nimport Host\nimport Platform\n\n\
+        "module App exposing (main)\n\nimport Float\nimport Int\nimport List\nimport Host\nimport Platform\n\n\
          root : Int -> Float\nlet root n = Float.floor (Float.sqrt (Int.to_float n))\n\n\
          odd : Int -> Bool\nlet odd n = Int.bit_and n 1 == 1\n\n\
          apply1 : (a -> b) -> a -> b\nlet apply1 f x = f x\n\n\
@@ -174,7 +177,7 @@ fn mismatched_typed_binding_entry_fails_go_image_build_naming_entry() {
 
     let ir = lower_text(
         "App",
-        "module App exposing (main)\n\nimport Host\nimport Platform\n\
+        "module App exposing (main)\n\nimport String\nimport Host\nimport Platform\n\
          main : Unit ->{Host.Console} Unit\n\
          let main () = Platform.stdout_line (String.trim \" hi \")\n",
     )

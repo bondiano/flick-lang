@@ -58,7 +58,7 @@ Each submitted phrase is compiled incrementally as its own virtual module
   value. Re-declaring a name shadows the previous binding in later phrases while
   existing closures keep referencing the earlier definition.
 - **Modules** a phrase declares stay in scope under their own names: a
-  functor application (`module Wrapped = Make(Prelude)`), a module alias
+  functor application (`module Wrapped = Make(Std.Base)`), a module alias
   (`module L = List`) and a parameterized module
   (`module Make(K : Identity) : Wrapper =` with its members indented below).
   Declaring the name again replaces the module in later phrases. An inline

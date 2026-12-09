@@ -8,6 +8,8 @@ import Platform
 import Duration
 import Channel
 import Effect
+import Ref
+import NonEmpty
 
 type error Boom = Boom String
 

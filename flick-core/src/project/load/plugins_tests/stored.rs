@@ -144,7 +144,7 @@ fn modules_with_plugin_blocks_derives_and_watchers_are_saved_and_restored() {
         ),
         (
             "codec_and_schema",
-            "module App.Main exposing (User, user_json)\n\nimport Codec\n\ntype alias User = { name : String } deriving Schema\n\nuser_json : PureCodec Json User\nlet user_json = codec User.schema {\n  name = field \"name\" String.json\n}\n",
+            "module App.Main exposing (User, user_json)\n\nimport String\nimport Codec\nimport Std.Base exposing (field)\n\ntype alias User = { name : String } deriving Schema\n\nuser_json : PureCodec Json User\nlet user_json = codec User.schema {\n  name = field \"name\" String.json\n}\n",
         ),
         (
             "http_api",

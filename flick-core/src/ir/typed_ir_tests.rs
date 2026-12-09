@@ -15,6 +15,8 @@ use crate::types;
 const TYPED_PROGRAM: &str = "\
 module App exposing (..)
 
+import List
+
 type Shape =
   | Circle Float
   | Rect Float Float

@@ -40,12 +40,18 @@ fn check_file_with(
         .header
         .as_ref()
         .map_or(String::new(), |h| h.name.clone());
+    // a file on its own has the host's graph: `std` with its prelude
+    let prelude = types::std_prelude().filter(|_| name != types::STD_PRELUDE);
+    let syntax = match prelude {
+        Some(_) => super::loader::with_std_prelude(&syntax, file),
+        None => Arc::new(syntax),
+    };
     let loaded = Loaded {
         path: PathBuf::from(&sources.get(file).path),
         file,
         root: Root::Other(None),
         parse: Arc::new(parse),
-        syntax: Arc::new(syntax),
+        syntax,
         name: name.clone(),
         expansion: expansion.map(Arc::new),
         editing: Vec::new(),
@@ -113,8 +119,8 @@ fn check_file_with(
         repl_private_access: &BTreeMap::new(),
     };
     let builtin = |name: &str| {
-        types::builtins()
-            .iter()
+        (types::builtins().iter())
+            .chain(prelude)
             .find(|i| i.module == name && !i.private)
             .cloned()
     };

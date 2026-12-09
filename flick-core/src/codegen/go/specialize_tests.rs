@@ -161,6 +161,7 @@ pub(super) fn run_emitted_go(artifacts: &[Artifact]) -> String {
 fn ac1_list_sort_int_calls_no_method_no_apply2_and_makes_no_data() {
     let src = r"module App.Main exposing (main)
 
+import List
 import Host
 import Platform
 
@@ -216,6 +217,7 @@ let main () = Platform.stdout_line (show (sorted_ints [4, 1, 3, 2, 1]))
     // so `show` stays a call of the specialized instance.
     let big_src = r#"module App.Main exposing (main)
 
+import List
 import Host
 import Platform
 
@@ -253,6 +255,8 @@ fn ac2_option_with_default_and_contextual_show_specialize_typed_opt_int() {
     // so `show` stays a call of the specialized instance.
     let src = r#"module App.Main exposing (main)
 
+import List
+import Option
 import Host
 import Platform
 

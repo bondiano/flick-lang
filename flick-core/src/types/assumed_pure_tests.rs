@@ -395,7 +395,7 @@ fn t003_message_qualifies_foreign_service_in_annotated_pure_mismatch() {
     );
 
     // An omitted foreign service (`-Host.Console`) in a row also keeps its qualifier.
-    let without = "module Main exposing (main)\n\nimport Host\nimport Platform\n\n\
+    let without = "module Main exposing (main)\n\nimport Ref\nimport Host\nimport Platform\n\n\
         need_without : Ref (Unit ->{-Host.Console | r} Unit) -> Unit\n\
         let need_without _ = ()\n\n\
         say : Unit ->{Host.Console} Unit\n\

@@ -163,6 +163,9 @@ import Codec
 import Json
 import Arbitrary
 import Platform
+import Ref
+import List
+import String
 
 opaque type alias UserId = Int
 

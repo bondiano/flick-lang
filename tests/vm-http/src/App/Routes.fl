@@ -20,6 +20,8 @@ import Host
 import Platform
 import Http.Platform
 import Http.Etag
+import Option
+import Result
 
 type alias Item = { label : String; size : Float }
   deriving Schema

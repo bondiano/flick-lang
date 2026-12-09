@@ -91,6 +91,7 @@ including `Ref` cells and closures — into browser `IndexedDB`, and
 another compiler build is refused naming both builds rather than deleted:
 
 ```text
+flick> import Ref
 flick> let! counter = Ref.make 0
 flick> Ref.update counter (+ 1)
 () : Unit

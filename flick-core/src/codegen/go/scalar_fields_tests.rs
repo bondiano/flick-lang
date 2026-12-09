@@ -157,7 +157,7 @@ fn derived_eq_ord_hash_show_use_unboxed_fields_without_reboxing() {
 #[test]
 fn curried_constructors_use_nil_safe_field_unboxing() {
     let out = build(
-        "module App exposing (main)\n\nimport Host\nimport Platform\n\n\
+        "module App exposing (main)\n\nimport List\nimport Host\nimport Platform\n\n\
          type Pair = Pair Int Float\n\n\
          make : Int -> Float -> Pair\n\
          let make = Pair\n\n\
@@ -178,7 +178,7 @@ fn curried_constructors_use_nil_safe_field_unboxing() {
 #[test]
 fn patterns_handle_destructure_neg_zero_literal_and_mixed_or_bindings() {
     let out = build(
-        "module App exposing (main)\n\nimport Host\nimport Platform\n\n\
+        "module App exposing (main)\n\nimport Int\nimport Host\nimport Platform\n\n\
          type Pair = Pair Int Float (Int -> Int)\n\
          type Mix a = Num Int | Any a | Many (Int -> Int)\n\n\
          destr : Pair -> Float\n\

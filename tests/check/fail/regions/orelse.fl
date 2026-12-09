@@ -1,5 +1,7 @@
 module App.OrElseRegions exposing (..)
 
+import Ref
+
 type File (s : Region) = File String
 
 service Files =
@@ -38,8 +40,8 @@ let mut_capture opt =
   count = 1
   f ()
 
-//~ FLICK-G002 @11:5-12:20
-//~ FLICK-G002 @19:5-19:32
-//~ FLICK-T013 @25:41-25:66 this is computed by a runtime call, so it cannot have the polymorphic type
-//~ FLICK-T003 @32:17-32:25 expected `Option Int`, found `Option String`
-//~ FLICK-G005 @37:32-37:37
+//~ FLICK-G002 @13:5-14:20
+//~ FLICK-G002 @21:5-21:32
+//~ FLICK-T013 @27:41-27:66 this is computed by a runtime call, so it cannot have the polymorphic type
+//~ FLICK-T003 @34:17-34:25 expected `Option Int`, found `Option String`
+//~ FLICK-G005 @39:32-39:37

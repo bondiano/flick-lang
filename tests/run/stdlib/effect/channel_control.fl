@@ -12,6 +12,7 @@ import Failure
 import Schedule
 import Queue
 import PubSub
+import Ref
 
 type error Boom = Boom String
 

@@ -104,7 +104,7 @@ fn static_arguments_resolve_aliases_once_before_using_canonical_module_identitie
             ),
             (
                 "Root",
-                "module App.Root exposing (Chosen, other)\nimport Prelude as Actual\nimport App.Other as Prelude\nmodule Chosen = App.Make(Actual)\nother : String\nlet other = Prelude.unrelated\n",
+                "module App.Root exposing (Chosen, other)\nimport Std.Base as Actual\nimport App.Other as Prelude\nmodule Chosen = App.Make(Actual)\nother : String\nlet other = Prelude.unrelated\n",
             ),
         ],
         "Root",
@@ -133,7 +133,7 @@ fn inferred_factory_results_retain_explicitly_exported_adt_constructors() {
             ),
             (
                 "Root",
-                "module App.Root exposing (..)\nmodule Chosen = App.Factory(Prelude)\nimport App.Root.Chosen exposing (Color(..))\nvalue : Color\nlet value = Chosen.Red\nrender : Color -> String\nlet render color = match color with\n  | Red -> \"red\"\n  | Blue -> \"blue\"\n",
+                "module App.Root exposing (..)\nmodule Chosen = App.Factory(Std.Base)\nimport Std.Base\nimport App.Root.Chosen exposing (Color(..))\nvalue : Color\nlet value = Chosen.Red\nrender : Color -> String\nlet render color = match color with\n  | Red -> \"red\"\n  | Blue -> \"blue\"\n",
             ),
         ],
         "Root",

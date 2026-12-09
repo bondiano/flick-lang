@@ -65,6 +65,7 @@ fn genuine_range_is_ascending_and_half_open_in_both_profiles() {
 
 use crate::causes;
 const CASES: &str = r#"module App.Range exposing (bounds, eager, first_fault, second_fault, captured, identity, holding, cold)
+import Ref
 import Arena
 import Host
 bounds : Int -> Int -> List Int

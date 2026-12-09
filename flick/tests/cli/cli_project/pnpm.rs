@@ -226,7 +226,16 @@ fn check_and_build_run_no_code_of_the_program() {
 
 const LIB: &str = "schema-version = 1\n\n[project]\nkind = \"lib\"\n";
 
+/// [`LIB`] declaring `std` without its prelude, for [`API`], which imports
+/// its `List`.
+const STD_LIB: &str = concat!(
+    "schema-version = 1\n\n[project]\nkind = \"lib\"\n\n",
+    crate::std_without_prelude!()
+);
+
 const API: &str = "module Lib.Api exposing (Shape(..), Store, Named, measure, keep, fetch)
+
+import List
 
 /// A shape.
 type Shape = Circle Float | Square Float

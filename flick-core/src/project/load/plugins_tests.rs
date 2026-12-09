@@ -350,7 +350,7 @@ fn a_plugin_that_does_not_load_is_reported_on_its_import_and_each_block() {
         "{found:?}"
     );
     // a module of the project or a built-in one has no plugin
-    let main = "module App.Main exposing (x)\n\nimport App.Main exposing (plugin mine)\nimport List exposing (plugin list)\n\nlet x = 1\n";
+    let main = "module App.Main exposing (x)\n\nimport App.Main exposing (plugin mine)\nimport Fiber exposing (plugin fiber)\n\nlet x = 1\n";
     let found = report(main);
     assert!(
         found
@@ -361,7 +361,7 @@ fn a_plugin_that_does_not_load_is_reported_on_its_import_and_each_block() {
     assert!(
         found
             .iter()
-            .any(|f| f.contains("`plugin list`: `List` is a built-in module")),
+            .any(|f| f.contains("`plugin fiber`: `Fiber` is a built-in module")),
         "{found:?}"
     );
 }

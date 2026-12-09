@@ -16,6 +16,7 @@ import Http.ServerError
 import Http.Method
 import Http.Platform
 import Http.Etag
+import Ref
 
 type alias Client = JsValue
 

@@ -408,6 +408,7 @@ let main () =
     let cyclic_src = r#"
 module App.Main exposing (main)
 
+import Ref
 import Host
 
 type Node = Node String (Ref (Option Node))

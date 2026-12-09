@@ -8,6 +8,7 @@ import Chunk
 import EqHash
 import HashMap
 import HashSet
+import NonEmpty
 
 // A custom finite collection taking default `first`, `is_empty`, `last`, and
 // default-signature `Member`.

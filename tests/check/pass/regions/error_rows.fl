@@ -3,6 +3,8 @@
 // variable, and elsewhere a capture row names it.
 module App.ErrorRows exposing (..)
 
+import Ref
+
 type File (s : Region)
 
 type error Wrapped a = Wrapped a

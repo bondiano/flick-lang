@@ -5,6 +5,7 @@ module App.Main exposing (main)
 
 import Host
 import Platform
+import Ref
 
 type alias Counter = { name : String; mut value : Int }
 type alias Plain = { address : { city : String } }

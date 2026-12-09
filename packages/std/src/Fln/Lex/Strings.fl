@@ -2,6 +2,8 @@
 private module Fln.Lex.Strings exposing (..)
 
 import Fln.Lex.Text as Text
+import Option
+import String
 
 type Seg = SNil | SCons String Seg
 

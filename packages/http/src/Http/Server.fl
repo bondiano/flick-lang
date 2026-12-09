@@ -21,6 +21,7 @@ import Http.ServerError exposing (ServeError)
 import Http.ServerRequest exposing (ServerRequest)
 import Http.ServerResponse exposing (ServerResponse)
 import Layer
+import String
 
 /// A running server of region `s`.
 type Server (s : Region)

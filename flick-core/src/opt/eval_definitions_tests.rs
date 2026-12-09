@@ -8,6 +8,9 @@ use flick_backend_support::opt::eval::EvalConfig;
 const SOURCE: &str = "\
 module App exposing (adult, negative, word, empty, nested)
 
+import Int
+import List
+
 age : String -> Result String Int
 let age text =
   match Int.parse text with

@@ -3,6 +3,7 @@
 private module List.Slice exposing (..)
 
 import List.Core
+import NonEmpty
 
 /// The empty list.
 empty : List a

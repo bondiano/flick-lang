@@ -7,6 +7,7 @@ const SOURCE: &str = r#"module App.Ledger exposing (Accounts, label, same, user_
 import Sql exposing (Pg)
 import BigDecimal exposing (BigDecimal)
 import App.Ids as Ids exposing (UserId(..))
+import Std.Base exposing (identity)
 
 user_id : PureCodec BigInt UserId
 let user_id = Sql.codec (fun n -> Ok (UserId n)) (fun (UserId n) -> n)

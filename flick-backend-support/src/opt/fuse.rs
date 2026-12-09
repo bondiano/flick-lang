@@ -167,7 +167,7 @@ fn combinator(e: &mut Expr, fresh: &mut usize, lang: &Known<'_>) -> bool {
     let out_ty = e.ty.clone();
     // `Seq.to_list (for …)`
     if let Some((module, name, mut args)) = call(e, 1)
-        && lang.is(Lang::SeqToList, module, name)
+        && (lang.is(Lang::SeqToList, module, name) || lang.is(Lang::SeqCollect, module, name))
         && fusable(args[0], false)
     {
         let mut generate = mem::replace(args.remove(0), unit(span));

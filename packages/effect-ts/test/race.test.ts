@@ -40,7 +40,7 @@ test("timeout fails with TimeoutError after interrupting and awaiting the work",
   const exit = await Effect.runPromiseExit(timeout(5, loser(log, "work")));
   log.push("returned");
   assert.deepEqual(errorsOf(exit), [
-    { _tag: tag("Prelude.TimeoutError.TimeoutError") },
+    { _tag: tag("Std.Base.TimeoutError.TimeoutError") },
   ]);
   assert.deepEqual(log, ["work cleaned up", "returned"]);
 });

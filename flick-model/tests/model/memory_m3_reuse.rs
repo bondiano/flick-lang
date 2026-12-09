@@ -443,6 +443,7 @@ fn constructor_cross_tag_mismatched_layout_and_constrained_gadt_reuse() {
     let source = r#"
 module App.Main exposing (main)
 
+import Ref
 import Host
 import Platform
 

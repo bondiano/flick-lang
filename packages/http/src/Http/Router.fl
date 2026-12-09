@@ -9,6 +9,7 @@ import Http.Method
 import Http.ServerError exposing (HttpServerError)
 import Http.ServerRequest exposing (ServerRequest)
 import Http.ServerResponse exposing (ServerResponse)
+import List
 
 /// A route to a handler that needs the services `r` and may fail with `e`.
 type Route (r : ServiceRow) (e : ErrorRow)

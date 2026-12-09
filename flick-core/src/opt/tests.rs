@@ -307,7 +307,7 @@ fn a_plain_foreign_named_as_a_value_is_defined_in_its_module() {
     let workers = workers(&[("App", "join", 2)]);
     let js = release_with(
         "module App exposing (join, both, pick)\n\n\
-         join : String -> String -> String\nforeign pure join from \"./x.mjs\" \"join\"\n\n\
+         import List\n\njoin : String -> String -> String\nforeign pure join from \"./x.mjs\" \"join\"\n\n\
          upper : String -> String\nforeign pure upper from \"./x.mjs\" \"upper\"\n\n\
          both : List String -> List String\nlet both xs = List.map upper xs\n\n\
          pick : (String -> String -> String)\nlet pick = join\n",

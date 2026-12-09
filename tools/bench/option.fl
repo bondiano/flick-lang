@@ -4,6 +4,9 @@ module App.Main exposing (main)
 
 import Host
 import Platform
+import List
+import Option
+import String
 
 size : Int
 let size = 300000

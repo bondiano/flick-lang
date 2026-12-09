@@ -179,7 +179,7 @@ instance Functor Box =
     | f, Box x -> Box (f x)
 
 proof box_identity (v : Box a)
-where equal (map identity v) v =
+where equal (map (fun x -> x) v) v =
   match v with
   | Box x -> refl
 
@@ -208,7 +208,7 @@ instance Functor Box =
     | f, Box x -> Box (f x)
 
 proof box_identity (v : Box a)
-where equal (map identity v) v =
+where equal (map (fun x -> x) v) v =
   match v with
   | Box x -> refl
 
@@ -225,7 +225,7 @@ instance Functor Bag =
   let map _ _ = Empty
 
 proof bag_identity (v : Bag a)
-where equal (map identity v) v =
+where equal (map (fun x -> x) v) v =
   match v with
   | Empty -> refl
   | Full x -> refl

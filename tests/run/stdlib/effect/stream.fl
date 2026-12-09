@@ -10,6 +10,8 @@ import Queue
 import PubSub
 import SubscriptionRef
 import TxSubscriptionRef
+import Ref
+import NonEmpty
 
 type error Boom = Boom Float
 

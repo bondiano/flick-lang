@@ -5,6 +5,8 @@
 /// multiplying would both claim it: `fold_map Sum xs` says which.
 module Monoids exposing (..)
 
+import Std.Base exposing (Monoid, Semigroup)
+
 /// Numbers combined by `+`, from `0`.
 unboxed type Sum = Sum Float
   deriving Eq, Show

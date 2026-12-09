@@ -95,6 +95,7 @@ fn repl_compare_reuses_plain_data_let_bang_without_rerunning_effect_and_shows_re
 fn repl_compare_refuses_non_data_let_bang_naming_binding_type_and_phrase() {
     let out = run_repl_eval(
         &[
+            "import Ref",
             "let! cell = Ref.make 42",
             ":compare --backends vm,js Ref.get cell",
         ],
@@ -109,7 +110,7 @@ fn repl_compare_refuses_non_data_let_bang_naming_binding_type_and_phrase() {
         "non-data let! refusal must exit 1\nstdout:\n{stdout}\nstderr:\n{stderr}"
     );
     assert!(
-        stderr.contains("cannot compare: cell (Ref Int) from phrase 1 is a mutable Ref"),
+        stderr.contains("cannot compare: cell (Ref Int) from phrase 2 is a mutable Ref"),
         "expected exact non-data refusal naming binding, type, phrase, and reason:\n{stderr}"
     );
 }

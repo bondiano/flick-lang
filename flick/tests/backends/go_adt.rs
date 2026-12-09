@@ -20,6 +20,7 @@ type alias Entry = { id : Int; shape : Shape; outcome : Result String Int }
 const ALLOC_WORKER_FL: &str = r#"module Worker exposing (make_shape, make_result, make_entry, eval_entry, same_shape, same_result)
 
 import Types exposing (Shape(..), Entry)
+import Int
 
 make_shape : Float -> Float -> Shape
 let make_shape w h =
@@ -281,6 +282,8 @@ import HashMap
 import Codec
 import Json
 import Platform
+import Result
+import String
 
 id_poly : a -> a
 let id_poly x = /* a generic function of this module */ x

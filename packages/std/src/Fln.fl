@@ -18,6 +18,9 @@ import UInt16
 import UInt32
 import UInt64
 import UInt8
+import Std.Base exposing (into)
+import List
+import Result
 
 /// A source span in UTF-16 code-unit offsets and 1-based line/column positions.
 type alias Span = Lex.Span

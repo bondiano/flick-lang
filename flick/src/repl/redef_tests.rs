@@ -247,7 +247,10 @@ fn redef_mode_hotswap_routes_existing_bindings_and_renders_prompt_marker() {
 #[test]
 fn typed_state_migration_succeeds_once_and_rolls_back_atomically_on_failure() {
     let mut engine = VmReplEngine::new();
-    eval_ok(&mut engine, "type alias State = { count : Int }");
+    eval_ok(
+        &mut engine,
+        "import Int\nimport Ref\ntype alias State = { count : Int }",
+    );
     eval_ok(&mut engine, "let! state = Ref.make { count = 1 }");
     assert_eq!(
         eval_ok(&mut engine, "(Ref.get state).count").as_deref(),

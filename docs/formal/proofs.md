@@ -158,7 +158,7 @@ A statement may name the definitions of its module and of the built-in modules, 
   Each reports the definition and the reason (`FLICK-T082`).
 - **Unfolding.** Normalization unfolds an admitted definition where it is evaluated (δ).
 
-So `equal (map identity v) v` is proved by a split of `v` against the real `Functor Option`. A diverging definition never enters a proof, even as an argument a function ignores: `(fun _ -> None) (forever ())` is refused, not reduced to `None` (`tests/check/fail/proofs/definitions.fl`). Defining such functions stays legal; only the proofs that name them fail.
+So `equal (map (fun x -> x) v) v` is proved by a split of `v` against the real `Functor Option`. A diverging definition never enters a proof, even as an argument a function ignores: `(fun _ -> None) (forever ())` is refused, not reduced to `None` (`tests/check/fail/proofs/definitions.fl`). Defining such functions stays legal; only the proofs that name them fail.
 
 ## 7. Proof modules
 
@@ -175,9 +175,9 @@ So `equal (map identity v) v` is proved by a split of `v` against the real `Func
 
 | ID | Law |
 | - | - |
-| F1 | `map identity v = v` |
+| F1 | `map (fun x -> x) v = v` |
 | F2 | `map (compose g f) v = map g (map f v)` |
-| A1 | `ap (pure identity) v = v` |
+| A1 | `ap (pure (fun x -> x)) v = v` |
 | A2 | `ap (ap (ap (pure compose) fs) gs) xs = ap fs (ap gs xs)` |
 | A3 | `ap (pure f) (pure x) = pure (f x)` |
 | A4 | `ap fs (pure x) = ap (pure (fun f -> f x)) fs` |

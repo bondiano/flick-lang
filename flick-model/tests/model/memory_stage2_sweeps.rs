@@ -224,6 +224,7 @@ let answer () =
 fn lazy_caches_success_and_typed_error_retries_defect_and_rejects_cycle() {
     let text = r#"module App.LazyTest exposing (answer, cycle)
 
+import Ref
 import Host
 
 type error Boom = Boom String

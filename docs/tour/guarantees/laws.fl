@@ -11,7 +11,7 @@ instance Functor Maybe =
     | f, Full x -> Full (f x)
 
 proof maybe_identity (v : Maybe a)
-where equal (map identity v) v =
+where equal (map (fun x -> x) v) v =
   match v with
   | Empty -> refl
   | Full x -> refl

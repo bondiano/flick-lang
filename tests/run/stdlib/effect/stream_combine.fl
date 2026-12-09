@@ -8,6 +8,8 @@ import Stream
 import Schedule
 import Latch
 import Queue
+import NonEmpty
+import Ref
 
 ms1 : Duration.Duration
 let ms1 = Result.with_default Duration.zero (Duration.millis 1)

@@ -316,6 +316,7 @@ fn counted_filter_equals_strict_uses_structural_same_value_with_zero_leaks() {
     let source = r#"
 module App.Main exposing (main)
 
+import Ref
 import Codec
 import Host
 import Filter

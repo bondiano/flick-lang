@@ -327,6 +327,9 @@ let main () =
 fn closed_adt_erased_boundaries_and_release_optimization() {
     let src = r#"module App exposing (main, make_shape, area, make_res, read_res)
 
+import List
+import Int
+import Result
 import Host
 import Platform
 

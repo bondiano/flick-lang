@@ -106,15 +106,15 @@ pub enum Intrinsic {
     ExitIsSuccess,
     ExitIsFailure,
     ExitHasInterrupts,
-    /// Pure `Int` primitives (`packages/core/src/Int.fl`).
+    /// Pure `Int` primitives (`packages/std/src/Int.fl`).
     Int(IntIntrinsic),
     /// Pure fixed-width integer and binary32 float primitives (`flick:rt`).
     FixedWidth(FixedWidthIntrinsic),
-    /// Pure `Float` / `Math` / `Number` primitives (`packages/core/src/Float.fl`).
+    /// Pure `Float` / `Math` / `Number` primitives (`packages/std/src/Float.fl`).
     Float(FloatIntrinsic),
     /// Pure `BigInt` primitives (`packages/std/src/BigInt.fl`).
     BigInt(BigIntIntrinsic),
-    /// Pure `String` primitives (`packages/core/src/String.fl`).
+    /// Pure `String` primitives (`packages/std/src/String.fl`).
     String(StringIntrinsic),
     /// Pure non-callback `List` and `NonEmpty` primitives.
     List(ListIntrinsic),

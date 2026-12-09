@@ -258,6 +258,15 @@ fn referenced_modules(module: &Module) -> BTreeSet<String> {
             }
             ItemKind::Instance { info, .. } => {
                 out.insert(info.class.0.clone());
+                // the instances of its superclasses and default methods may
+                // live in other modules, as `Functor List` of `Traversable List`
+                let dicts = (info.supers.iter().map(|(_, d)| d))
+                    .chain(info.defaults.iter().flat_map(|(_, _, ds)| ds));
+                for dict in dicts {
+                    dict.each_global(&mut |_, module, _| {
+                        out.insert(module.to_owned());
+                    });
+                }
             }
             ItemKind::Value { .. } | ItemKind::Foreign(_) | ItemKind::Service { .. } => {}
         }

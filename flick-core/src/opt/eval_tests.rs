@@ -124,6 +124,8 @@ fn staged_trap_pipe_order_discarded_throw_and_dead_branch_preserve_semantics() {
     let src = "\
 module App exposing (ordinary_trap, piped_trap, piped_ok, discarded_throw, dead_branch)
 
+import Int
+
 staged : BigInt -> BigInt -> BigInt
 let staged x =
   let checked = 2n ** x

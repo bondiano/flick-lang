@@ -9,6 +9,8 @@ import Queue
 import Chunk
 import Schedule
 import PubSub
+import NonEmpty
+import Ref
 
 type error Boom = Boom String
 

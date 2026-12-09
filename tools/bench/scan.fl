@@ -4,6 +4,9 @@ module App.Main exposing (main)
 
 import Host
 import Platform
+import List
+import Option
+import String
 
 by_chars : String -> Bool
 let by_chars text =

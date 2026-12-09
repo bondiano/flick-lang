@@ -6,6 +6,7 @@ import Test
 import BigInt
 import Effect
 import Cause
+import Ref
 
 power : Int -> Int -> Int
 let power = (**)

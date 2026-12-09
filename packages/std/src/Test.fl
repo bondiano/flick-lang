@@ -9,6 +9,8 @@ import Exit
 import Fiber
 import Gen
 import Host
+import List
+import String
 
 type Test
 

@@ -8,6 +8,8 @@ import Platform
 import Stream
 import Sink
 import Channel
+import Ref
+import NonEmpty
 
 say : String ->{Host.Console} Unit
 let say = Platform.stdout_line

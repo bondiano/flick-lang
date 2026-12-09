@@ -7,7 +7,7 @@ module Laws.Option exposing (..)
 
 /// F1
 proof map_identity (v : Option a)
-where equal (map identity v) v =
+where equal (map (fun x -> x) v) v =
   match v with
   | None -> refl
   | Some x -> refl
@@ -21,7 +21,7 @@ where equal (map (fun x -> g (f x)) v) (map g (map f v)) =
 
 /// A1
 proof ap_identity (v : Option a)
-where equal (map2 (fun g x -> g x) (pure identity) v) v =
+where equal (map2 (fun g x -> g x) (pure (fun x -> x)) v) v =
   match v with
   | None -> refl
   | Some x -> refl

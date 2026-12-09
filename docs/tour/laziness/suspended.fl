@@ -2,6 +2,7 @@ module Main exposing (main)
 
 import Host
 import Platform
+import Ref
 
 twice : ~(Eff r e Int)^c ->{r; e} Int
 let twice job = await job + await job

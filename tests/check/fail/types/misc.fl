@@ -1,5 +1,7 @@
 module App.Misc exposing (..)
 
+import Ref
+
 unknown : Missing -> Float
 let unknown value = nowhere value
 
@@ -46,20 +48,20 @@ let literal_element () =
   | [_, b] -> b + 1
   | _ -> 0
 
-//~ FLICK-T001 @3:11-3:18 unknown type `Missing`
-//~ FLICK-T001 @4:21-4:28 cannot find value `nowhere`
-//~ FLICK-T001 @8:9-8:13 cannot find constructor `Nope`
-//~ FLICK-T001 @12:20-12:33 unknown module `Nowhere`
-//~ FLICK-T006 @14:1-14:27 the signature of `misplaced` must be right above its
-//~ FLICK-T016 @22:38-22:39 expected `_`, found `_ -> _`: the type would contain itself
-//~ FLICK-T013 @24:1-24:33 the type of `unknown_cell` is not fully known (`Ref (Option
-//~ FLICK-T003 @27:22-27:25 this is not a function: it has type `Float`, so it cannot
-//~ FLICK-T003 @39:22-39:25 this is not a function: it has type `Int`, so it cannot
-//~ FLICK-T003 @45:13-45:23 expected `Int`, found a function
-//~ E-AWAITABLE-MISSING @30:23-30:24 no Awaitable instance for `Float`
-//~ FLICK-T008 @33:18-33:31 expected `a`, found `List _`: `a` stands for any type the
-//~ FLICK-E001 @24:20-24:33 this is a runtime call, but module initialization is pure
+//~ FLICK-T001 @5:11-5:18 unknown type `Missing`
+//~ FLICK-T001 @6:21-6:28 cannot find value `nowhere`
+//~ FLICK-T001 @10:9-10:13 cannot find constructor `Nope`
+//~ FLICK-T001 @14:20-14:33 unknown module `Nowhere`
+//~ FLICK-T006 @16:1-16:27 the signature of `misplaced` must be right above its
+//~ FLICK-T016 @24:38-24:39 expected `_`, found `_ -> _`: the type would contain itself
+//~ FLICK-T013 @26:1-26:33 the type of `unknown_cell` is not fully known (`Ref (Option
+//~ FLICK-T003 @29:22-29:25 this is not a function: it has type `Float`, so it cannot
+//~ FLICK-T003 @41:22-41:25 this is not a function: it has type `Int`, so it cannot
+//~ FLICK-T003 @47:13-47:23 expected `Int`, found a function
+//~ E-AWAITABLE-MISSING @32:23-32:24 no Awaitable instance for `Float`
+//~ FLICK-T008 @35:18-35:31 expected `a`, found `List _`: `a` stands for any type the
+//~ FLICK-E001 @26:20-26:33 this is a runtime call, but module initialization is pure
 
 // The functions these cases check keep their long form, which
 // `short-functions` reports (FLICK-T097).
-//~ FLICK-T097 @22:26-22:40
+//~ FLICK-T097 @24:26-24:40

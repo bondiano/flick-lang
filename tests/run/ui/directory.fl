@@ -13,6 +13,7 @@ import Ui.Event
 import RawCause
 import Failure
 import Ui.Dom
+import NonEmpty
 
 type error Refused = Refused String
 

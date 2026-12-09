@@ -118,7 +118,7 @@ test("higher-order signatures retain dependent type names in browser hover", asy
 test("a higher-order module captures one prefix and updates after an edit", async ({ page }) => {
   await page.goto("/play/");
   await ready(page);
-  const source = "module Main exposing (main)\n\nimport Host\nimport Platform\n\ntype module Input =\n  identity : forall a. a -> a\n\ntype module Output =\n  answer : Int\n\noffset : Int\nlet offset = 1\n\nmodule Make(K : Input) : Output =\n  answer : Int\n  let answer = K.identity (41 + offset)\n\nmodule Chosen = Make(Prelude)\n\nmain : Unit ->{Host.Console} Unit\nlet main () = Platform.stdout_line (show Chosen.answer)\n";
+  const source = "module Main exposing (main)\n\nimport Host\nimport Platform\nimport Std.Base\n\ntype module Input =\n  identity : forall a. a -> a\n\ntype module Output =\n  answer : Int\n\noffset : Int\nlet offset = 1\n\nmodule Make(K : Input) : Output =\n  answer : Int\n  let answer = K.identity (41 + offset)\n\nmodule Chosen = Make(Std.Base)\n\nmain : Unit ->{Host.Console} Unit\nlet main () = Platform.stdout_line (show Chosen.answer)\n";
   for (const [text, expected] of [[source, "42"], [source.replace("offset = 1", "offset = 2"), "43"]] as const) {
     await page.locator(".cm-content").click();
     await page.keyboard.press("ControlOrMeta+A");

@@ -1,0 +1,470 @@
+/// The classes and functions of `std` that every module of a project
+/// declaring `std` sees without an import, through `Std.Prelude`: the
+/// classes `Into`, `Foldable`, `Traversable`, `Semigroup` and `Monoid` with
+/// their instances for the language's types, `identity`, the ways to run
+/// tasks together (`parallel`, `race_success`, `timeout`, …) and the fields
+/// of a `codec` block.
+module Std.Base exposing (
+  Into(..),
+  Foldable(..),
+  Traversable(..),
+  Semigroup(..),
+  Monoid(..),
+  TimeoutError(..),
+  FieldCodec,
+  identity,
+  parallel,
+  parallel_all,
+  parallel_results,
+  parallel_exits,
+  race_success,
+  race_first,
+  timeout,
+  timeout_option,
+  bind,
+  bind_eff,
+  field,
+  optional_field,
+  field_effect,
+  option_as_null,
+  option_as_nullish,
+  on_missing,
+  on_missing_effect,
+  ignore_extra_fields,
+)
+
+/// Conversions that lose nothing, named where they happen: `into n` with
+/// `n : Int` is a `Float` or a `BigInt`, whichever its place expects.
+class Into a b =
+  /// Converts to the type expected by the caller without losing information.
+  into : a -> b
+
+/// Containers folded from the first element to the last.
+class Foldable (f : Type -> Type) =
+  /// Works left to right, passing the accumulator and each element in that
+  /// order to the step function.
+  fold : forall c a b. (b -> a -> b)^c -> b^c -> f a -> b
+  /// The elements, each mapped by `f`, combined from `empty`.
+  fold_map : forall a m. Monoid m => (a -> m) -> f a -> m
+  let fold_map f xs = fold (fun acc x -> combine acc (f x)) empty xs
+
+/// Containers whose elements a runtime function maps, one after another
+/// from the first.
+class Functor f => Traversable (f : Type -> Type) =
+  /// Applies a runtime function to each element in order, preserving the
+  /// container's shape.
+  traverse : forall c a b r e. (a ->{r; e} b)^c -> f a ->{r; e} f b
+
+/// Values with an associative `combine`.
+class Semigroup a =
+  /// Combines two values associatively in argument order.
+  combine : a -> a -> a
+  law associativity (x : a) (y : a) (z : a)
+  where equal (combine (combine x y) z) (combine x (combine y z))
+
+/// A `Semigroup` whose `empty` changes nothing it is combined with.
+class Semigroup a => Monoid a =
+  /// Returns the identity for `combine` in either argument position.
+  empty : a
+  law left_identity (x : a) where equal (combine empty x) x
+  law right_identity (x : a) where equal (combine x empty) x
+
+/// The error of a computation that ran out of time.
+type error TimeoutError
+
+@stores
+/// One field of a `codec` block: its wire name, its codec and its policy for
+/// a missing key; decoding it may need the services `rd`.
+type FieldCodec (rd : ServiceRow) a
+
+@lang identity
+/// Returns its argument unchanged.
+identity : forall (linear a). a -> a
+let identity value = value
+
+/// Runs both, as children: on a failure the other one is interrupted and
+/// awaited. The results keep the order of the arguments.
+parallel : Detached r => (Eff r e a)^c -> (Eff r e b)^c ->{r; e} (a, b)
+foreign effect parallel from "flick:rt" "parallel"
+  retention call
+
+/// Runs every task, at most `limit` at a time; `limit` must be a positive
+/// finite integer. The results keep the order of the input.
+parallel_all : Detached r => Int -> List ((Eff r e a)^c) ->{r; e} List a
+foreign effect parallel_all from "flick:rt" "parallelAll"
+  retention call
+
+/// Each task's typed failure as an `Err`; a defect or an interruption still
+/// stops the group.
+parallel_results : Detached r => List ((Eff r e a)^c) ->{r} List (Result (Errors e) a)
+foreign effect parallel_results from "flick:rt" "parallelResults"
+  retention call
+
+/// The opaque exit of every task.
+parallel_exits : Detached r => List ((Eff r e a)^c) ->{r} List (Exit e a)
+foreign effect parallel_exits from "flick:rt" "parallelExits"
+  retention call
+
+/// The first task to succeed; the loser is interrupted and awaited.
+race_success : Detached r => (Eff r e a)^c -> (Eff r e a)^c ->{r; e} a
+foreign effect race_success from "flick:rt" "raceSuccess"
+  retention call
+
+/// The first task to end, however it ends.
+race_first : Detached r => (Eff r e a)^c -> (Eff r e a)^c ->{r; e} a
+foreign effect race_first from "flick:rt" "raceFirst"
+  retention call
+
+/// Fails with `TimeoutError` when `millis` pass before the task ends.
+timeout : Detached r => Float -> ~(Eff r e a)^c ->{r; TimeoutError | e} a
+foreign effect timeout from "flick:rt" "timeout"
+  retention call
+
+/// `None` when `millis` pass before the task ends; other failures stay.
+timeout_option : Detached r => Float -> ~(Eff r e a)^c ->{r; e} Option a
+foreign effect timeout_option from "flick:rt" "timeoutOption"
+  retention call
+
+/// `ma` followed by `f` of its value, for any monad.
+bind : Monad m => (m a)^c -> (a -> (m b)^d)^d -> (m b)^(c + d)
+let bind ma f = flat_map f ma
+
+/// A task followed by `f` of its value; the rows of both join.
+bind_eff : (Eff r1 e1 a)^c -> (a -> (Eff r2 e2 b)^d)^d -> (Eff (r1 + r2) (e1 + e2) b)^(c + d)
+foreign pure bind_eff from "flick:rt" "bindEff"
+  arity 2
+  retention call
+
+/// A field under the wire name `wire`: the key must be present.
+field : String -> PureCodec Json a -> FieldCodec none a
+foreign pure field from "flick:rt" "dslField"
+
+/// A field that may be missing: missing is `None`, `None` is not written.
+optional_field : String -> PureCodec Json a -> FieldCodec none (Option a)
+foreign pure optional_field from "flick:rt" "dslOptionalField"
+
+/// A field whose codec may need services to decode.
+field_effect : String -> Codec rd none Json a -> FieldCodec rd a
+foreign pure field_effect from "flick:rt" "dslFieldEffect"
+
+/// `null` is `None`; a missing key is an error.
+option_as_null : PureCodec Json a -> PureCodec Json (Option a)
+foreign pure option_as_null from "flick:rt" "codecOptionNull"
+
+/// `null` and a missing key are `None`; `None` is written as `null`.
+option_as_nullish : PureCodec Json a -> PureCodec Json (Option a)
+foreign pure option_as_nullish from "flick:rt" "codecOptionNullish"
+
+/// A missing key decodes to `default ()`, called once per decode; `null` or
+/// a wrong value is still an error.
+on_missing : (Unit -> a)^c -> FieldCodec rd a -> FieldCodec rd a
+foreign pure on_missing from "flick:rt" "dslOnMissing"
+  arity 2
+  retention call
+
+/// `on_missing` with a runtime default, whose services decoding then needs.
+on_missing_effect : (Unit ->{r; SchemaError} a)^c -> FieldCodec rd a -> FieldCodec (rd + r) a
+foreign pure on_missing_effect from "flick:rt" "dslOnMissingEffect"
+  arity 2
+  retention call
+
+/// The codec of a `codec` block, dropping keys it does not name instead of
+/// refusing them.
+ignore_extra_fields : PureCodec Json a -> PureCodec Json a
+foreign pure ignore_extra_fields from "flick:rt" "codecIgnoreExtra"
+
+fold_list : (b -> a -> b)^c -> b^c -> List a -> b
+let fold_list f z a = fold_seq f z (seq_of_list a)
+  @native "flick:rt" "listFold" when js || go || vm
+    arity 3
+    retention call
+
+fold_seq : (b -> a -> b)^c -> b^c -> Seq a -> b
+foreign pure fold_seq from "flick:rt" "seqFold"
+  arity 3
+  retention call
+
+append_seq : (Seq a)^d -> (Seq a)^d -> (Seq a)^d
+foreign pure append_seq from "flick:rt" "seqAppend"
+  arity 2
+  retention call
+
+seq_of_list : List a -> Seq a
+foreign pure seq_of_list from "flick:rt" "seqOfList"
+
+traverse_list : (a ->{r; e} b)^c -> List a ->{r; e} List b
+foreign effect traverse_list from "flick:rt" "listMapEffect"
+  retention call
+
+instance Foldable Option =
+  let fold f init value =
+    match value with
+    | None -> init
+    | Some x -> f init x
+
+instance Traversable Option =
+  let traverse f value =
+    match value with
+    | None -> None
+    | Some x -> Some (f x)
+
+instance Foldable (Result e) =
+  let fold f init value =
+    match value with
+    | Err _ -> init
+    | Ok x -> f init x
+
+instance Traversable (Result e) =
+  let traverse f value =
+    match value with
+    | Err e -> Err e
+    | Ok a -> Ok (f a)
+
+instance Foldable List =
+  let fold f init xs = fold_list f init xs
+
+instance Traversable List =
+  let traverse f xs = traverse_list f xs
+
+instance Semigroup String =
+  let combine x y = x ++ y
+
+instance Monoid String =
+  let empty = ""
+
+instance Semigroup (List a) =
+  let combine xs ys = xs ++ ys
+
+instance Monoid (List a) =
+  let empty = []
+
+instance Foldable Seq =
+  let fold f = fold_seq f
+
+instance Semigroup (Seq a) =
+  let combine xs ys = append_seq xs ys
+
+instance Monoid (Seq a) =
+  let empty = seq_of_list []
+
+float_of_int : Int -> Float
+foreign pure float_of_int from global "Number"
+
+bigint_of_int : Int -> BigInt
+foreign pure bigint_of_int from global "BigInt"
+
+int8_to_int16 : Int8 -> Int16
+foreign pure int8_to_int16 from "flick:rt" "toInt16"
+
+int8_to_int : Int8 -> Int
+foreign pure int8_to_int from "flick:rt" "toInt32"
+
+int8_to_int64 : Int8 -> Int64
+foreign pure int8_to_int64 from "flick:rt" "toInt64"
+
+int8_to_bigint : Int8 -> BigInt
+foreign pure int8_to_bigint from "flick:rt" "toBigInt"
+
+int8_to_float32 : Int8 -> Float32
+foreign pure int8_to_float32 from "flick:rt" "toFloat32"
+
+int8_to_float : Int8 -> Float
+foreign pure int8_to_float from "flick:rt" "toFloat64"
+
+int16_to_int : Int16 -> Int
+foreign pure int16_to_int from "flick:rt" "toInt32"
+
+int16_to_int64 : Int16 -> Int64
+foreign pure int16_to_int64 from "flick:rt" "toInt64"
+
+int16_to_bigint : Int16 -> BigInt
+foreign pure int16_to_bigint from "flick:rt" "toBigInt"
+
+int16_to_float32 : Int16 -> Float32
+foreign pure int16_to_float32 from "flick:rt" "toFloat32"
+
+int16_to_float : Int16 -> Float
+foreign pure int16_to_float from "flick:rt" "toFloat64"
+
+int_to_int64 : Int -> Int64
+foreign pure int_to_int64 from "flick:rt" "toInt64"
+
+int64_to_bigint : Int64 -> BigInt
+foreign pure int64_to_bigint from "flick:rt" "toBigInt"
+
+uint8_to_uint16 : UInt8 -> UInt16
+foreign pure uint8_to_uint16 from "flick:rt" "toUInt16"
+
+uint8_to_uint32 : UInt8 -> UInt32
+foreign pure uint8_to_uint32 from "flick:rt" "toUInt32"
+
+uint8_to_uint64 : UInt8 -> UInt64
+foreign pure uint8_to_uint64 from "flick:rt" "toUInt64"
+
+uint8_to_int16 : UInt8 -> Int16
+foreign pure uint8_to_int16 from "flick:rt" "toInt16"
+
+uint8_to_int : UInt8 -> Int
+foreign pure uint8_to_int from "flick:rt" "toInt32"
+
+uint8_to_int64 : UInt8 -> Int64
+foreign pure uint8_to_int64 from "flick:rt" "toInt64"
+
+uint8_to_bigint : UInt8 -> BigInt
+foreign pure uint8_to_bigint from "flick:rt" "toBigInt"
+
+uint8_to_float32 : UInt8 -> Float32
+foreign pure uint8_to_float32 from "flick:rt" "toFloat32"
+
+uint8_to_float : UInt8 -> Float
+foreign pure uint8_to_float from "flick:rt" "toFloat64"
+
+uint16_to_uint32 : UInt16 -> UInt32
+foreign pure uint16_to_uint32 from "flick:rt" "toUInt32"
+
+uint16_to_uint64 : UInt16 -> UInt64
+foreign pure uint16_to_uint64 from "flick:rt" "toUInt64"
+
+uint16_to_int : UInt16 -> Int
+foreign pure uint16_to_int from "flick:rt" "toInt32"
+
+uint16_to_int64 : UInt16 -> Int64
+foreign pure uint16_to_int64 from "flick:rt" "toInt64"
+
+uint16_to_bigint : UInt16 -> BigInt
+foreign pure uint16_to_bigint from "flick:rt" "toBigInt"
+
+uint16_to_float32 : UInt16 -> Float32
+foreign pure uint16_to_float32 from "flick:rt" "toFloat32"
+
+uint16_to_float : UInt16 -> Float
+foreign pure uint16_to_float from "flick:rt" "toFloat64"
+
+uint32_to_uint64 : UInt32 -> UInt64
+foreign pure uint32_to_uint64 from "flick:rt" "toUInt64"
+
+uint32_to_int64 : UInt32 -> Int64
+foreign pure uint32_to_int64 from "flick:rt" "toInt64"
+
+uint32_to_bigint : UInt32 -> BigInt
+foreign pure uint32_to_bigint from "flick:rt" "toBigInt"
+
+uint32_to_float : UInt32 -> Float
+foreign pure uint32_to_float from "flick:rt" "toFloat64"
+
+uint64_to_bigint : UInt64 -> BigInt
+foreign pure uint64_to_bigint from "flick:rt" "toBigInt"
+
+float32_to_float : Float32 -> Float
+foreign pure float32_to_float from "flick:rt" "toFloat64"
+
+instance Into Int Float =
+  let into n = float_of_int n
+
+instance Into Int BigInt =
+  let into n = bigint_of_int n
+
+instance Into Int Int64 =
+  let into n = int_to_int64 n
+
+instance Into Int8 Int16 =
+  let into n = int8_to_int16 n
+
+instance Into Int8 Int =
+  let into n = int8_to_int n
+
+instance Into Int8 Int64 =
+  let into n = int8_to_int64 n
+
+instance Into Int8 BigInt =
+  let into n = int8_to_bigint n
+
+instance Into Int8 Float32 =
+  let into n = int8_to_float32 n
+
+instance Into Int8 Float =
+  let into n = int8_to_float n
+
+instance Into Int16 Int =
+  let into n = int16_to_int n
+
+instance Into Int16 Int64 =
+  let into n = int16_to_int64 n
+
+instance Into Int16 BigInt =
+  let into n = int16_to_bigint n
+
+instance Into Int16 Float32 =
+  let into n = int16_to_float32 n
+
+instance Into Int16 Float =
+  let into n = int16_to_float n
+
+instance Into Int64 BigInt =
+  let into n = int64_to_bigint n
+
+instance Into UInt8 UInt16 =
+  let into n = uint8_to_uint16 n
+
+instance Into UInt8 UInt32 =
+  let into n = uint8_to_uint32 n
+
+instance Into UInt8 UInt64 =
+  let into n = uint8_to_uint64 n
+
+instance Into UInt8 Int16 =
+  let into n = uint8_to_int16 n
+
+instance Into UInt8 Int =
+  let into n = uint8_to_int n
+
+instance Into UInt8 Int64 =
+  let into n = uint8_to_int64 n
+
+instance Into UInt8 BigInt =
+  let into n = uint8_to_bigint n
+
+instance Into UInt8 Float32 =
+  let into n = uint8_to_float32 n
+
+instance Into UInt8 Float =
+  let into n = uint8_to_float n
+
+instance Into UInt16 UInt32 =
+  let into n = uint16_to_uint32 n
+
+instance Into UInt16 UInt64 =
+  let into n = uint16_to_uint64 n
+
+instance Into UInt16 Int =
+  let into n = uint16_to_int n
+
+instance Into UInt16 Int64 =
+  let into n = uint16_to_int64 n
+
+instance Into UInt16 BigInt =
+  let into n = uint16_to_bigint n
+
+instance Into UInt16 Float32 =
+  let into n = uint16_to_float32 n
+
+instance Into UInt16 Float =
+  let into n = uint16_to_float n
+
+instance Into UInt32 UInt64 =
+  let into n = uint32_to_uint64 n
+
+instance Into UInt32 Int64 =
+  let into n = uint32_to_int64 n
+
+instance Into UInt32 BigInt =
+  let into n = uint32_to_bigint n
+
+instance Into UInt32 Float =
+  let into n = uint32_to_float n
+
+instance Into UInt64 BigInt =
+  let into n = uint64_to_bigint n
+
+instance Into Float32 Float =
+  let into x = float32_to_float x

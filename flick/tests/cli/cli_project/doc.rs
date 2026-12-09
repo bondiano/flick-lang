@@ -3,7 +3,10 @@ use flick_core::doc;
 
 #[test]
 fn doc_shows_source_types_kinds_constraints_effects_and_captures() {
-    let dir = project("cli_doc", &[("flick.toml", LIB), ("src/Lib/Api.fl", API)]);
+    let dir = project(
+        "cli_doc",
+        &[("flick.toml", STD_LIB), ("src/Lib/Api.fl", API)],
+    );
     let out = flick_in(&dir, &["doc", "--out-dir", "api"]);
     assert_eq!(code(&out), Some(0), "{out:?}");
     let page = fs::read_to_string(dir.join("api/Lib.Api.md")).expect("page");
@@ -154,7 +157,7 @@ fn doc_ignored_module_example_must_still_parse() {
 fn doc_standard_library_uses_checked_builtin_interfaces() {
     let dir = project(
         "cli_doc_std",
-        &[("flick.toml", LIB), ("src/Lib/Api.fl", API)],
+        &[("flick.toml", STD_LIB), ("src/Lib/Api.fl", API)],
     );
     let out = flick_in(
         &dir,
@@ -171,10 +174,10 @@ fn doc_standard_library_uses_checked_builtin_interfaces() {
     let page = fs::read_to_string(dir.join("api/String.md")).expect("String page");
     assert!(page.contains("### `length`"), "{page}");
     assert!(
-        page.contains("https://example.test/std/packages/core/src/String.fl#L"),
+        page.contains("https://example.test/std/packages/std/src/String.fl#L"),
         "{page}"
     );
-    let relative = "packages/core/src/String.fl";
+    let relative = "packages/std/src/String.fl";
     assert!(
         Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("..")
@@ -226,7 +229,7 @@ fn doc_builtin_reexport_keeps_comment_without_inventing_project_source_url() {
     let dir = project(
         "cli_doc_builtin_reexport",
         &[
-            ("flick.toml", LIB),
+            ("flick.toml", STD_LIB),
             (
                 "src/Lib/Api.fl",
                 "module Lib.Api exposing (length)\nimport String exposing (length)\n",
@@ -246,7 +249,7 @@ fn doc_builtin_reexport_keeps_comment_without_inventing_project_source_url() {
     assert_eq!(code(&out), Some(0), "{out:?}");
     let page = fs::read_to_string(dir.join("api/Lib.Api.md")).expect("page");
     let source = fs::read_to_string(
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../packages/core/src/String.fl"),
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../packages/std/src/String.fl"),
     )
     .expect("test fixture");
     let comment = doc::comments(&source)

@@ -12,6 +12,7 @@ import Deferred
 import Cause
 import Schedule
 import Stream
+import Ref
 
 type error A = A Float
   deriving Eq, Show

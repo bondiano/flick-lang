@@ -5,6 +5,7 @@ module Language.Equality exposing (tests)
 
 import Test
 import HashMap
+import Ref
 
 type Box = Box Float
   deriving Eq, Ord, Show

@@ -12,6 +12,7 @@ import Config
 import Cli.Prompt
 import FileSystem
 import PlatformError
+import NonEmpty
 
 type alias DeployOptions = {
   env : List (String, String)

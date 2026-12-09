@@ -8,6 +8,7 @@ import Tx
 import Host
 import Platform
 import HashMap
+import Ref
 
 type error Stop = Stop
 

@@ -5,6 +5,7 @@ module Language.Ownership exposing (tests)
 
 import Test
 import Queue
+import Ref
 
 type error Boom = Boom String
 

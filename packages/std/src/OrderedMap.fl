@@ -32,6 +32,11 @@ module OrderedMap exposing (
   valid,
 )
 
+import Std.Base exposing (Foldable, Traversable)
+import Collections
+import Option
+import Seq
+
 /// A map from keys `k` to values `v`: a leaf, or a node with its binding, the
 /// keys before it on the left, those after it on the right, and the number of
 /// bindings it holds.

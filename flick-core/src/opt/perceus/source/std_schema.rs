@@ -274,7 +274,7 @@ fn schema_option(b: &ExprBuilder) -> Expr {
                         ],
                     ),
                 ),
-                b.app(b.global("Prelude", "option_as_null"), b.loc("ic")),
+                b.app(b.global("Std.Base", "option_as_null"), b.loc("ic")),
                 kind_con(b, "$Option", vec![b.loc("item")]),
                 b.none(),
             ),

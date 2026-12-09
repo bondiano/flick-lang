@@ -4,6 +4,7 @@ module App.UsersTest
 
 import App.Users exposing (User, Users, Log, NotFound(..), user_id, to_view, load_view, load_two)
 import Test exposing (expect, to)
+import Ref
 
 ada : User
 let ada = { id = user_id "u1"; name = "  Ada  " }

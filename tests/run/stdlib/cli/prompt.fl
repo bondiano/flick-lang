@@ -11,6 +11,7 @@ import Host
 import Platform
 import Redacted
 import Queue
+import Ref
 
 key : String -> Terminal.UserInput
 let key name = { input = None; key = { name = name; ctrl = false; meta = false; shift = false } }

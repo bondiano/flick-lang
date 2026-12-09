@@ -4,6 +4,7 @@
 module App.Rank2QualifierPass exposing (..)
 
 import Resource
+import Ref
 
 type Handle (s : Region) = Handle
 

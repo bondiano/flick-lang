@@ -7,6 +7,10 @@
 /// relative URLs.
 module Markdown exposing (to_html, escape)
 
+import List
+import Option
+import String
+
 /// `text` with `&`, `<`, `>`, `"` and `'` as entities.
 escape : String -> String
 let escape text =

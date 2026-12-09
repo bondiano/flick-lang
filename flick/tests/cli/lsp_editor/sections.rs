@@ -2,6 +2,8 @@ use super::*;
 
 const DOUBLED: &str = "module App.Main exposing (..)
 
+import List
+
 doubled : List Int -> List Int
 let doubled xs = List.map (fun x -> x * 2) xs
 ";
@@ -89,6 +91,8 @@ fn the_shortening_quick_fix_is_the_cli_fix_and_the_section_expands_back() {
 }
 
 const AREAS: &str = "module App.Main exposing (..)
+
+import List
 
 type alias Box = { width : Int; height : Int }
 

@@ -3,6 +3,7 @@ module App.RcRefAcquisition exposing (..)
 
 import RcRef
 import Resource
+import Ref
 
 type Raw
 
@@ -26,4 +27,4 @@ let stashed () = scope {
   }
   ()
 }
-//~ FLICK-G002 @22:21-22:31 this value holds `t`
+//~ FLICK-G002 @23:21-23:31 this value holds `t`

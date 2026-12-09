@@ -1,9 +1,36 @@
 /// The prelude of `std`. Every module of a project that declares `std`
 /// imports it, unless the dependency says `prelude = false`. It brings the
-/// modules a program names most by their qualifiers, as `List.map` or
-/// `String.length`, without an `import` of each; every other module of
-/// `std` needs its `import`.
+/// classes and functions of `Std.Base` by their names, as `identity`,
+/// `fold_map` or `timeout`, and the modules a program names most by their
+/// qualifiers, as `List.map` or `String.length`, without an `import` of
+/// each; every other module of `std` needs its `import`.
 module Std.Prelude exposing (
+  Into(..),
+  Foldable(..),
+  Traversable(..),
+  Semigroup(..),
+  Monoid(..),
+  TimeoutError(..),
+  FieldCodec,
+  identity,
+  parallel,
+  parallel_all,
+  parallel_results,
+  parallel_exits,
+  race_success,
+  race_first,
+  timeout,
+  timeout_option,
+  bind,
+  bind_eff,
+  field,
+  optional_field,
+  field_effect,
+  option_as_null,
+  option_as_nullish,
+  on_missing,
+  on_missing_effect,
+  ignore_extra_fields,
   module List,
   module String,
   module Option,
@@ -13,6 +40,7 @@ module Std.Prelude exposing (
   module Seq,
 )
 
+import Std.Base exposing (..)
 import List
 import String
 import Option

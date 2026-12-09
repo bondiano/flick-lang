@@ -3,6 +3,9 @@
 module Int32 exposing (..)
 
 import BigInt
+import Std.Base exposing (into)
+import Float
+import Int
 
 /// Smallest `Int32` value (`-2147483648`).
 min_value : Int32
