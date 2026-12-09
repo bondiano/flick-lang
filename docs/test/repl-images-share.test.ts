@@ -671,6 +671,8 @@ test("compiled wasm ReplSession + ReplVmSession round-trip live Ref state and ph
 
   const session1 = new compilerMod.ReplSession();
   const vm1 = new vmMod.ReplVmSession();
+  // `Ref` is a module of `std` that its prelude does not bring
+  assert.equal((JSON.parse(session1.submit("import Ref")) as { ok: boolean }).ok, true);
   assert.equal(runVmExpr(session1, vm1, "let! counter = Ref.make 10").kind, "letBang");
   assert.equal(runVmExpr(session1, vm1, "Ref.update counter (+ 32)").kind, "value");
 
@@ -689,7 +691,7 @@ test("compiled wasm ReplSession + ReplVmSession round-trip live Ref state and ph
   const metaJson = JSON.parse(session2.import_image_meta(metaBytes)) as {
     phrases: ReadonlyArray<{ source: string }>;
   };
-  assert.equal(metaJson.phrases.length, 2);
+  assert.equal(metaJson.phrases.length, 3);
   assert.equal((JSON.parse(session2.type_of("counter")) as { text: string }).text, "Ref Int");
 
   const readBack = runVmExpr(session2, vm2, "Ref.get counter") as {

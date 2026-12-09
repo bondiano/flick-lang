@@ -2,7 +2,7 @@
 title: Проверка идей в REPL
 description: Выполняйте фразы, проверяйте типы, связывайте результаты эффектов через let!, переключайте движки и сохраняйте образы ВМ.
 tableOfContents: false
-source_hash: ab5b1a5fb0c24a2a
+source_hash: 277c08f56129a07f
 ---
 
 import TourLesson from "../../../../components/TourLesson.astro";
@@ -94,6 +94,7 @@ flick> triple base
 хранилище:
 
 ```text
+flick> import Ref
 flick> let! counter = Ref.make 0
 flick> Ref.update counter (+ 1)
 () : Unit
