@@ -58,3 +58,15 @@ fn a_class_and_its_instance_reach_the_vm_and_a_later_call_uses_them() {
     let call = submit(&mut session, "area (Square 2.0)");
     assert_eq!(call["phrase"]["value_type"], "Float", "{call}");
 }
+
+/// `std`'s `Traversable List` names the language's `Functor List` as its
+/// superclass: a phrase that reaches `Std.Base` ships `Instances` too.
+#[test]
+fn a_phrase_ships_the_module_of_a_superclass_instance() {
+    let mut session = ReplSession::new();
+    submit(&mut session, "import Std.Base");
+    let used = submit(&mut session, "Std.Base.identity 3");
+    let builtins = used["js"]["builtins"].as_object().expect("builtins");
+    assert!(builtins.contains_key("Std/Base.js"), "{}", used["js"]);
+    assert!(builtins.contains_key("Instances.js"), "{}", used["js"]);
+}
