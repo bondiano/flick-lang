@@ -10,6 +10,9 @@ use super::common::{flick_in, project};
 
 const ALLOC_FLICK: &str = r#"module App exposing (main)
 
+import Host
+import Platform
+
 type Mark = Mark Int (Option Mark)
 
 opt_int_step : Bool -> Int -> Int
@@ -119,6 +122,9 @@ func TestCompiledTypedOptionZeroAllocs(t *testing.T) {
 "#;
 
 const OBSERVER_FLICK: &str = r#"module App exposing (main)
+
+import Host
+import Platform
 
 observe : a -> String
 foreign pure observe from "./obs.mjs" "observe"
@@ -248,6 +254,9 @@ fn erased_observer_and_ffi_roundtrip_distinguish_option_nesting() {
 }
 
 const EDGE_CASES_FLICK: &str = r#"module App exposing (main)
+
+import Host
+import Platform
 
 opaque type alias UserId = String
 opaque type alias Id a = a

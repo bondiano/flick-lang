@@ -221,7 +221,7 @@ fn generated_handler_programs_match_tier0_outcome_and_value_with_zero_leaks() {
             format!("resume (x + {bias}) + 1")
         };
         let source = format!(
-            "module App.GenHandlers exposing (main)\ntype error Boom = Boom Int\neffect Ask =\n  ask : Unit ->{{}} Int\neffect Stop =\n  abort stop : forall a. Int ->{{}} a\neffect Emit =\n  control emit : Int ->{{}} Int\nmain : Unit ->{{Host.Console}} Unit\nlet main () =\n  let res =\n    try\n      try\n        let a =\n          try\n            {inner}\n          with\n          | Ask.ask () -> {ask_in}\n          | Stop.stop n -> n + 3\n          | return v -> v + {ret_add}\n        a + Ask.ask ()\n      with\n      | Emit.emit x ->\n        {arm}\n      | Boom n -> n + 100\n    with\n    | Ask.ask () -> {ask_out}\n  Platform.stdout_line (\"res=\" ++ show res)\n"
+            "module App.GenHandlers exposing (main)\n\nimport Host\nimport Platform\ntype error Boom = Boom Int\neffect Ask =\n  ask : Unit ->{{}} Int\neffect Stop =\n  abort stop : forall a. Int ->{{}} a\neffect Emit =\n  control emit : Int ->{{}} Int\nmain : Unit ->{{Host.Console}} Unit\nlet main () =\n  let res =\n    try\n      try\n        let a =\n          try\n            {inner}\n          with\n          | Ask.ask () -> {ask_in}\n          | Stop.stop n -> n + 3\n          | return v -> v + {ret_add}\n        a + Ask.ask ()\n      with\n      | Emit.emit x ->\n        {arm}\n      | Boom n -> n + 100\n    with\n    | Ask.ask () -> {ask_out}\n  Platform.stdout_line (\"res=\" ++ show res)\n"
         );
         let modules = run::compile_source(&source)
             .unwrap_or_else(|e| panic!("seed {seed} compile failed: {e:?}\n{source}"));
@@ -246,6 +246,8 @@ fn cli_intrinsics_match_tier0_and_never_leak_across_fuel_prefixes() {
 module App.CliSweep exposing (main)
 
 import Cli
+import Host
+import Platform
 
 plan_cmd : Cli.Command {Host.Console} none
 let plan_cmd = cli \"plan\" {

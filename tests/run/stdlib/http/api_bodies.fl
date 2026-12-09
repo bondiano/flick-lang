@@ -5,6 +5,13 @@ module App.Main exposing (main)
 
 import Http.Multipart exposing (MultipartError, Part(..))
 import Stream.Core exposing (Stream)
+import HttpApi
+import Codec
+import Stream
+import Stream.Platform
+import Redacted
+import Host
+import Platform
 
 type alias Note = { title : String }
   deriving Schema

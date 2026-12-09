@@ -9,6 +9,8 @@ fn plugin_expanded_code_undergoes_ownership_checks() {
     let source = "\
 module App.PluginOwnership exposing (..)
 
+import Ui
+
 linear type Ticket = Ticket Int
 
 use_ticket : Ticket -> Int

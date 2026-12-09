@@ -6,6 +6,14 @@
 // write has finished, which it can only do once the root has closed.
 module App.Main exposing (main)
 
+import Atom
+import Host
+import Platform
+import Ui.Event
+import RawCause
+import Failure
+import Ui.Dom
+
 type error Refused = Refused String
 
 type alias User = { id : Float; name : String }

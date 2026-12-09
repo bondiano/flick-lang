@@ -2,6 +2,9 @@
 // Followed only by `pure e`, the block needs `Applicative` alone.
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 pair : Option Float -> Option String -> Option String
 let pair n s = do {
   x <- n and y <- s

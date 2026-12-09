@@ -1,6 +1,12 @@
 // Failures of `Stream`, what runs around a stream, and its services.
 module App.Main exposing (main)
 
+import Host
+import Platform
+import Stream
+import Failure
+import Schedule
+
 type error Boom = Boom Float
 
 type error Bang = Bang

@@ -2,6 +2,9 @@
 // or-patterns with bindings and guards.
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 type Shape = Circle Float | Rect Float Float | Empty
 
 classify : Shape -> String

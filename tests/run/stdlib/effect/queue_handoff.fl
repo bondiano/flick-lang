@@ -3,6 +3,12 @@
 // `offer_all` of small batches. No offer may lose its wake-up.
 module App.Main exposing (main)
 
+import Host
+import Platform
+import RawCause
+import Failure
+import Queue
+
 type error Broken = Broken String
 
 unexpected : Failure e ->{Host.Console} Unit

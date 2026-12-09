@@ -1,5 +1,7 @@
 module Language.Loops exposing (tests)
 
+import Test
+
 type error Missing = Missing
 
 count : Int -> Int

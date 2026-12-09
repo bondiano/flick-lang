@@ -3,6 +3,7 @@ use super::{run_repl_piped, run_repl_piped_args, stderr, stdout};
 #[test]
 fn repl_type_and_kind_commands_never_evaluate() {
     let script = "\
+import Platform
 :t List.map
 :t (eq _1 _1)
 :t Platform.stdout_line

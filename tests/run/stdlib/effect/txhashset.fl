@@ -2,6 +2,14 @@
 // `TxPriorityQueue`; sets are printed sorted for stable output.
 module App.Main exposing (main)
 
+import TxHashSet
+import EqHash
+import Tx
+import HashSet
+import Host
+import Platform
+import TxPriorityQueue
+
 type alias Names = TxHashSet.TxHashSet EqHash.Canonical String
 
 elements : TxHashSet.TxHashSet w String ->{Tx.Transaction} List String

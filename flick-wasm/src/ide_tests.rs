@@ -226,6 +226,9 @@ fn signature_help_reaches_the_call_under_the_parenthesis() {
 fn clause_action_uses_the_effects_of_the_expanded_playground_guard() {
     let source = r#"module Main exposing (main, log)
 
+import Host
+import Platform
+
 log : Int ->{Host.Console} String
 let log n =
   Platform.stdout_line (show n)

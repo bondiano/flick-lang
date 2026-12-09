@@ -3,6 +3,9 @@
 // Id80/Chain200: productive residual aliases; parser unchanged.
 module App.Main exposing (main)
 
+import Host
+import Platform exposing (stdout_line)
+
 opaque type alias Nonregular a s = Eff {Scope s} none (Nonregular (List a) s)
 opaque type alias RowGrow r s = Eff r none (RowGrow {Scope s | r} s)
 type alias Reveal a = Errors {a | none}
@@ -345,13 +348,13 @@ main : Unit ->{Host.Console} Unit
 let main () = scope outer {
   let layer = Layer.succeed Read { read = fun () -> "unused" }
   let nonregular1 = makeNonregular outer
-  Platform.stdout_line (inspect "nonregular" 0)
+  stdout_line (inspect "nonregular" 0)
   let nonregular2 = Layer.run layer (fun () -> await nonregular1)
   let nonregular3 = Layer.run layer (fun () -> await nonregular2)
   let _ = Layer.run layer (fun () -> await nonregular3)
-  Platform.stdout_line (inspect "nonregular" 3)
+  stdout_line (inspect "nonregular" 3)
   let row1 = makeRow outer
-  Platform.stdout_line (inspect "row" 0)
+  stdout_line (inspect "row" 0)
   let row2 =
     Layer.run layer (fun () ->
       let _ = await (mark_provider "row")
@@ -359,33 +362,33 @@ let main () = scope outer {
     )
   let row3 = Layer.run layer (fun () -> await row2)
   let _ = Layer.run layer (fun () -> await row3)
-  Platform.stdout_line (inspect "row" 3)
+  stdout_line (inspect "row" 3)
   let projected1 = makeProjected outer
-  Platform.stdout_line (inspect "projected" 0)
+  stdout_line (inspect "projected" 0)
   let projected2 = Layer.run layer (fun () -> await projected1)
   let projected3 = Layer.run layer (fun () -> await projected2)
   let _ = Layer.run layer (fun () -> await projected3)
-  Platform.stdout_line (inspect "projected" 3)
+  stdout_line (inspect "projected" 3)
   let longid1 = makeLongId outer
-  Platform.stdout_line (inspect "longid" 0)
+  stdout_line (inspect "longid" 0)
   let longid2 = Layer.run layer (fun () -> await longid1)
   let longid3 = Layer.run layer (fun () -> await longid2)
   let _ = Layer.run layer (fun () -> await longid3)
-  Platform.stdout_line (inspect "longid" 3)
+  stdout_line (inspect "longid" 3)
   let chain1 = makeChain outer
-  Platform.stdout_line (inspect "chain" 0)
+  stdout_line (inspect "chain" 0)
   let chain2 = Layer.run layer (fun () -> await chain1)
   let chain3 = Layer.run layer (fun () -> await chain2)
   let _ = Layer.run layer (fun () -> await chain3)
-  Platform.stdout_line (inspect "chain" 3)
+  stdout_line (inspect "chain" 3)
   let higher1 = makeHigher outer
-  Platform.stdout_line (inspect "higher" 0)
+  stdout_line (inspect "higher" 0)
   let higher2 = Layer.run layer (fun () -> await higher1)
   let higher3 = Layer.run layer (fun () -> await higher2)
   let _ = Layer.run layer (fun () -> await higher3)
-  Platform.stdout_line (inspect "higher" 3)
+  stdout_line (inspect "higher" 3)
   let idle1 = makeIdle outer
-  Platform.stdout_line (inspect "idle" 0)
+  stdout_line (inspect "idle" 0)
   let _ = Layer.run layer (fun () -> await idle1)
-  Platform.stdout_line (inspect "idle" 1)
+  stdout_line (inspect "idle" 1)
 }

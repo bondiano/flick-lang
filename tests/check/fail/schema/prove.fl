@@ -2,6 +2,8 @@
 // uses of it that are no application.
 module App.Unproved exposing (..)
 
+import Checks
+
 refined type Email = String where Checks.email
 
 refined type Name = String where Checks.non_empty

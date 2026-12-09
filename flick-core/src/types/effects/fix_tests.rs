@@ -9,6 +9,7 @@ use crate::source::SourceMap;
 fn fixed(signature: &str, program: &str) -> String {
     let text = format!(
         "module Probe exposing (..)\n\
+         import Resource\n\
          type error NotFound = NotFound Float\n\
          service Users =\n  get : Float ->{{; NotFound}} String\n\
          service Log =\n  line : String ->{{}} Unit\n\
@@ -517,6 +518,7 @@ fn the_fix_of_g001_adds_the_region_to_a_written_qualifier() {
     let text = |signature: &str| {
         format!(
             "module Probe exposing (..)\n\
+             import Stream\n\
              type Handle (s : Region) = Handle\n\
              {signature}\n\
              let f _ x = x\n"

@@ -4,6 +4,11 @@
 // outcome of the body.
 module App.Main exposing (main)
 
+import Host
+import Deferred
+import Cause
+import Effect
+
 type error Oops = Oops String
 
 /// Prints through the trusted host adapter: a finalizer that prints may

@@ -1,6 +1,9 @@
 // `List` and `NonEmpty`: lists and non-empty lists.
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 say : String -> List String -> Unit ->{Host.Console} Unit
 let say label parts () = Platform.stdout_line (label ++ ": " ++ List.join " " parts)
 

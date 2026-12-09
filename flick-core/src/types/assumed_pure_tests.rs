@@ -214,7 +214,7 @@ fn a_callback_applied_through_another_function_is_annotated() {
 /// errors.
 #[test]
 fn a_callback_using_a_host_service_names_the_module_in_fix_and_message() {
-    let before = "module Main exposing (main)\n\n\
+    let before = "module Main exposing (main)\n\nimport Host\nimport Platform\n\n\
         say : Unit ->{Host.Console} Unit\n\
         let say () = Platform.stdout_line \"hi\"\n\n\
         main : Unit ->{Host.Console} Unit\n\
@@ -228,7 +228,7 @@ fn a_callback_using_a_host_service_names_the_module_in_fix_and_message() {
     let after = fixed(before, "FLICK-T003").expect("T003 fix");
     assert_eq!(
         after,
-        "module Main exposing (main)\n\n\
+        "module Main exposing (main)\n\nimport Host\nimport Platform\n\n\
         say : Unit ->{Host.Console} Unit\n\
         let say () = Platform.stdout_line \"hi\"\n\n\
         main : Unit ->{Host.Console} Unit\n\
@@ -248,7 +248,7 @@ fn a_callback_using_a_host_service_names_the_module_in_fix_and_message() {
 #[test]
 fn a_callback_names_services_as_the_module_imports_them() {
     // Exposed from another module: uses its short name.
-    let exposed = "import Host exposing (Console)\n\n\
+    let exposed = "import Host exposing (Console)\nimport Platform\n\n\
         say : Unit ->{Console} Unit\n\
         let say () = Platform.stdout_line \"hi\"\n\n\
         apply : Unit ->{Console} Unit\n\
@@ -269,7 +269,7 @@ fn a_callback_names_services_as_the_module_imports_them() {
     );
 
     // Aliased import: uses the module's alias.
-    let aliased = "import Host as H\n\n\
+    let aliased = "import Host as H\nimport Platform\n\n\
         say : Unit ->{H.Console} Unit\n\
         let say () = Platform.stdout_line \"hi\"\n\n\
         apply : Unit ->{H.Console} Unit\n\
@@ -291,7 +291,7 @@ fn a_callback_names_services_as_the_module_imports_them() {
 
     // Local service of the same name shadows `Console`, so `Host.Console`
     // must stay qualified.
-    let shadowed = "service Console =\n  write : String ->{} Unit\n\n\
+    let shadowed = "import Host\nimport Platform\n\nservice Console =\n  write : String ->{} Unit\n\n\
         say : Unit ->{Host.Console} Unit\n\
         let say () = Platform.stdout_line \"hi\"\n\n\
         apply : Unit ->{Host.Console} Unit\n\
@@ -336,7 +336,7 @@ fn a_callback_names_services_as_the_module_imports_them() {
 /// foreign service are qualified in both the message and inserted fix.
 #[test]
 fn a_callback_names_foreign_param_return_error_and_impl_types() {
-    let foreign_types = "inspect : Duration.Duration ->{Host.Console; PlatformError.PlatformError} Duration.Duration\n\
+    let foreign_types = "import Duration\nimport Host\nimport PlatformError\nimport Platform\n\ninspect : Duration.Duration ->{Host.Console; PlatformError.PlatformError} Duration.Duration\n\
         let inspect d =\n  \
           Platform.stdout_line \"hi\"\n  \
           d\n\n\
@@ -357,7 +357,7 @@ fn a_callback_names_foreign_param_return_error_and_impl_types() {
         ),
     );
 
-    let service_impl = "use_impl : Host.Console.Impl ->{Host.Console} Unit\n\
+    let service_impl = "import Host\nimport Platform\n\nuse_impl : Host.Console.Impl ->{Host.Console} Unit\n\
         let use_impl _ = Platform.stdout_line \"hi\"\n\n\
         apply : Host.Console.Impl ->{Host.Console} Unit\n\
         let apply impl =\n  \
@@ -382,7 +382,7 @@ fn a_callback_names_foreign_param_return_error_and_impl_types() {
 /// foreign service row names the service as this module can name it.
 #[test]
 fn t003_message_qualifies_foreign_service_in_annotated_pure_mismatch() {
-    let text = "module Main exposing (main)\n\n\
+    let text = "module Main exposing (main)\n\nimport Host\nimport Platform\n\n\
         say : Unit ->{Host.Console} Unit\n\
         let say () = Platform.stdout_line \"hi\"\n\n\
         pure_only : (Unit -> Unit) -> Unit\n\
@@ -395,7 +395,7 @@ fn t003_message_qualifies_foreign_service_in_annotated_pure_mismatch() {
     );
 
     // An omitted foreign service (`-Host.Console`) in a row also keeps its qualifier.
-    let without = "module Main exposing (main)\n\n\
+    let without = "module Main exposing (main)\n\nimport Host\nimport Platform\n\n\
         need_without : Ref (Unit ->{-Host.Console | r} Unit) -> Unit\n\
         let need_without _ = ()\n\n\
         say : Unit ->{Host.Console} Unit\n\

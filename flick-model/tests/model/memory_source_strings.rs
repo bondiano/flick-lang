@@ -14,6 +14,7 @@ use flick_vm::tier0::{
 fn predicates_preserve_partial_application_aliases_and_unicode_in_both_profiles() {
     let text = r#"module App.StringPredicates exposing (answer)
 import String
+import Host
 answer : String ->{} Bool
 let answer subject =
   let prefix = String.starts_with "😀"
@@ -63,6 +64,8 @@ let answer subject =
 }
 
 const JOIN_SOURCE: &str = r#"module App.StringJoin exposing (answer, escaped, shared)
+
+import Host
 mark : String ->{} String
 let mark text =
   Host.raw_stdout_line text

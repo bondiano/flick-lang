@@ -373,6 +373,7 @@ fn flick_test_succeeds_on_false_contract_outside_prove() {
     let suite = r#"module Test.Inventory exposing (tests)
 
 import App.Inventory exposing (consume)
+import Test
 
 tests : List Test.Test
 let tests =

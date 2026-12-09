@@ -4,6 +4,9 @@
 module App.Main exposing (main)
 
 import App.Api exposing (..)
+import Host
+import Rpc
+import Server
 
 port_ : String ->{Host.Environment, Async} String
 let port_ name = Option.with_default "0" (Platform.env name)

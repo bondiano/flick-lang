@@ -1,6 +1,11 @@
 // `HashMap`: maps that keep the witness of their keys.
 module App.Main exposing (main)
 
+import HashMap
+import EqHash
+import Host
+import Platform
+
 sorted : HashMap.HashMap w String Float -> List (String, Float)
 let sorted m = List.sort (HashMap.to_list m)
 

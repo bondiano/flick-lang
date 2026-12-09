@@ -128,7 +128,7 @@ fn go_project_with_flick_libraries_builds_and_tests_without_node_or_pnpm() {
     fs::create_dir_all(app.join("test")).expect("test dir");
     fs::write(
         app.join("test/MathTest.fl"),
-        "module MathTest exposing (tests)\n\nimport Lib.Math\n\ntests : List Test.Test\nlet tests = [Test.test \"doubles\" (fun () -> Test.equal 42 (Lib.Math.double 21))]\n",
+        "module MathTest exposing (tests)\n\nimport Lib.Math\nimport Test\n\ntests : List Test.Test\nlet tests = [Test.test \"doubles\" (fun () -> Test.equal 42 (Lib.Math.double 21))]\n",
     )
     .expect("test");
 
@@ -189,7 +189,7 @@ fn js_project_compiles_npm_source_package_via_backend_reported_roots() {
             ),
             (
                 "src/App/Main.fl",
-                "module App.Main exposing (main)\n\nimport NpmLib\n\nmain : Unit ->{Host.Console} Unit\nlet main () = Platform.stdout_line (show NpmLib.answer)\n",
+                "module App.Main exposing (main)\n\nimport NpmLib\nimport Host\nimport Platform\n\nmain : Unit ->{Host.Console} Unit\nlet main () = Platform.stdout_line (show NpmLib.answer)\n",
             ),
         ],
     );
@@ -398,7 +398,7 @@ fn schema_export_reports_target_dependency_span_on_flick_toml_not_source_file() 
             ),
             (
                 "src/App/Types.fl",
-                "module App.Types exposing (User, user_json)\n\ntype alias User = { name : String }\n  deriving Schema\n\nuser_json : PureCodec Json User\nlet user_json = Codec.json User.schema\n",
+                "module App.Types exposing (User, user_json)\n\nimport Codec\n\ntype alias User = { name : String }\n  deriving Schema\n\nuser_json : PureCodec Json User\nlet user_json = Codec.json User.schema\n",
             ),
         ],
     );

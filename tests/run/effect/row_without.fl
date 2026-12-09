@@ -3,6 +3,9 @@
 // still owes of `r`, whether or not `r` holds `Log`.
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 type error Missing = Missing String
 
 type error Late = Late

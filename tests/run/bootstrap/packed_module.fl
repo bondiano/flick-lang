@@ -1,5 +1,8 @@
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 type module IdentityModule =
   identity : a -> a
 

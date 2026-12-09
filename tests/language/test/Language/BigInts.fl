@@ -2,6 +2,9 @@
 // `%` by zero give 0n, and `show` adds the `n` of a JS BigInt literal.
 module Language.BigInts exposing (tests)
 
+import Test
+import BigInt
+
 mul : BigInt -> BigInt -> BigInt
 let mul = (*)
 

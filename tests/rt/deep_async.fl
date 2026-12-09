@@ -3,6 +3,10 @@
 // a row variable, and one that suspends now and then.
 module App.Main exposing (main)
 
+import Effect
+import Host
+import Platform
+
 depth : Int
 let depth = 1000000
 

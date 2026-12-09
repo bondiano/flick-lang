@@ -5,6 +5,8 @@
 module App.Main exposing (main)
 
 import Enum exposing (Enum)
+import Host
+import Platform
 
 untagged type Method = Get = "GET" | Post = "POST" | Delete = "DELETE"
   deriving Eq, Ord, Show, Hash

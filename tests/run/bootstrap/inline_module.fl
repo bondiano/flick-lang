@@ -1,5 +1,8 @@
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 type Key = Key Int
 let base = 41
 

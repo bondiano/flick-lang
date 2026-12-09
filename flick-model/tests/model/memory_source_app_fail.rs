@@ -115,7 +115,7 @@ fn checked_non_string_inputs_fail_closed() {
 fn builtin_nonreturning_result_can_be_specialized_to_any_source_result() {
     for output in ["Unit", "Int", "String", "a"] {
         let source = format!(
-            "module App.CheckedFail exposing (stop)\nstop : String ->{{; AppError}} {output}\nlet stop message = App.fail message\n"
+            "module App.CheckedFail exposing (stop)\n\nimport App\nstop : String ->{{; AppError}} {output}\nlet stop message = App.fail message\n"
         );
         for release in [false, true] {
             let entry = Name::new("App.CheckedFail", "stop");
@@ -205,6 +205,8 @@ foreign effect stop from "flick:rt" "appFail"
 #[test]
 fn partial_application_is_cold_and_try_binds_the_native_record_payload() {
     let source = r#"module App.ColdFail exposing (cold, caught, callback_caught)
+
+import App
 cold : Unit -> (String ->{; AppError} Int)
 let cold () = App.fail
 caught : Unit ->{} String
@@ -246,6 +248,8 @@ let callback_caught () =
 #[test]
 fn a_user_app_module_keeps_its_own_fail_binding() {
     let source = r#"module App exposing (main, fail)
+
+import Host
 fail : String ->{} Unit
 let fail message = Host.raw_stdout_line ("user " ++ message)
 main : Unit ->{} Unit

@@ -172,7 +172,7 @@ fn an_import_of_a_head_of_std_is_needless_unless_a_block_needs_it() {
 #[test]
 fn a_head_of_std_inside_another_block_keeps_its_import() {
     // the body of `cli` is read only as it expands: `codec` there may need the import
-    let text = "module Probe exposing (tool)\n\nimport Codec exposing (plugin codec)\n\ntool : Cli.Command none none\nlet tool = cli \"tool\" { handle fun {} -> codec x }\n";
+    let text = "module Probe exposing (tool)\n\nimport Codec exposing (plugin codec)\nimport Cli\n\ntool : Cli.Command none none\nlet tool = cli \"tool\" { handle fun {} -> codec x }\n";
     let mut sources = SourceMap::default();
     let file = sources.add("Probe.fl", text);
     let warned: Vec<String> = (crate::check(&sources, file).iter())

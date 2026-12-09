@@ -15,6 +15,8 @@ use crate::common::{flick_in, project};
 const MAIN: &str = "module App.Main exposing (main)
 
 import Monoids exposing (Sum(..), Product(..), First(..), Last(..), Min(..), Max(..))
+import Host
+import Platform
 
 main : Unit ->{Host.Console} Unit
 let main () =
@@ -31,6 +33,9 @@ const PRINTED: &str = "Sum 14\nProduct 60\nFirst (Some 3)\nLast (Some 5)\nMin 1 
 
 /// `Monoids.Sum` named without the import of its module.
 const UNIMPORTED: &str = "module App.Main exposing (main)
+
+import Host
+import Platform
 
 main : Unit ->{Host.Console} Unit
 let main () = Platform.stdout_line (show (Monoids.Sum 2.0))
@@ -132,14 +137,17 @@ fn a_module_of_std_without_its_import_gets_the_import_fix() {
     );
     let fix = &missing["fixes"][0];
     assert_eq!(fix["safe"], true, "{fix}");
-    assert_eq!(fix["edits"][0]["replacement"], "\n\nimport Monoids");
+    assert_eq!(fix["edits"][0]["replacement"], "\nimport Monoids");
     assert!(
         found.iter().all(|d| d["code"] != "FLICK-T001"),
         "R022 stands for T001: {found:#?}"
     );
     let fixed = flick_in(&dir, &["check", "--offline", "--fix"]);
     let source = fs::read_to_string(dir.join("src/App/Main.fl")).expect("the module");
-    assert!(source.contains("\n\nimport Monoids\n"), "{source}");
+    assert!(
+        source.contains("\nimport Platform\nimport Monoids\n"),
+        "{source}"
+    );
     assert!(
         !text(&fixed.stderr).contains("FLICK-R022"),
         "{}",
@@ -179,6 +187,9 @@ fn monoids_without_std_declared_gets_the_dependency_fix() {
 #[test]
 fn std_prelude_is_imported_unless_the_dependency_turns_it_off() {
     let probe = "module App.Main exposing (main)
+
+import Host
+import Platform
 
 main : Unit ->{Host.Console} Unit
 let main () = Platform.stdout_line (show Std.Prelude.nothing_here)

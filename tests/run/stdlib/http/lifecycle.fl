@@ -2,6 +2,14 @@
 // finishes, with its handler's finalizer, before the scope's close returns.
 module App.Main exposing (main)
 
+import Duration
+import HttpApi
+import Deferred
+import Host
+import Resource
+import Platform
+import Effect
+
 start : String ->{} JsValue
 foreign start from "./raw.mjs" "start"
 

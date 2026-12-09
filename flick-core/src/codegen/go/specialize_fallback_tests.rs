@@ -74,6 +74,8 @@ import App.FallbackLib exposing (
   render_any,
   run_boxed,
 )
+import Host
+import Platform
 
 poly_echo_opt : Option a -> Option a
 foreign pure poly_echo_opt from "./poly_ffi.mjs" "PolyEchoOpt"
@@ -150,6 +152,8 @@ fn ac4_local_and_unpacked_dictionaries_preserve_precedence_at_same_type() {
 
 import EqHash
 import HashSet
+import Host
+import Platform
 
 type module CustomShow =
   type Item = Int

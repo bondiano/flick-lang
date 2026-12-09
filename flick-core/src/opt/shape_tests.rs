@@ -13,7 +13,7 @@ const NOTE: &str =
 /// `run` applies `pick` of `Language.Patterns`, local to it, to `arg`.
 fn pick(signature: &str, params: &str, arg: &str) -> String {
     format!(
-        "module App exposing (run)\n\n{NOTE}run : {signature}\nlet run {params} =\n  let pick = fun pair ->\n    match pair with\n    \
+        "module App exposing (run)\n\nimport Host\nimport Platform\n\n{NOTE}run : {signature}\nlet run {params} =\n  let pick = fun pair ->\n    match pair with\n    \
          | (Some n, Ok true) when n > 10 -> \"big and true\"\n    | (Some n, Ok _) -> \"some \" ++ show n\n    \
          | (None, Err e) -> \"error \" ++ e\n    | (_, Err _) -> \"some error\"\n    | (None, Ok b) -> \"none \" ++ show b\n  pick {arg}\n"
     )
@@ -23,7 +23,7 @@ fn pick(signature: &str, params: &str, arg: &str) -> String {
 fn matched(signature: &str, params: &str, scrutinee: &str, arms: &[&str]) -> String {
     let arms = (arms.iter()).fold(String::new(), |out, a| out + "  | " + a + "\n");
     format!(
-        "module App exposing (run)\n\n{NOTE}run : {signature}\nlet run {params} =\n  match {scrutinee} with\n{arms}"
+        "module App exposing (run)\n\nimport Host\nimport Platform\n\n{NOTE}run : {signature}\nlet run {params} =\n  match {scrutinee} with\n{arms}"
     )
 }
 

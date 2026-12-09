@@ -2,6 +2,14 @@
 // queues, hubs and schedules.
 module App.Main exposing (main)
 
+import Host
+import Platform
+import Channel
+import Queue
+import Chunk
+import Schedule
+import PubSub
+
 type error Boom = Boom String
 
 say : String ->{Host.Console} Unit

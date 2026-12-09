@@ -2,6 +2,9 @@
 // the runtime bind built after Layer.effect finishes its task.
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 service Store a =
   get : Unit ->{} a
 

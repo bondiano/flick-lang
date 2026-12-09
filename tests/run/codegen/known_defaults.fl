@@ -6,6 +6,8 @@
 module App.Main exposing (main)
 
 import Generic exposing (Generic(..), Sum(..), Con(..), Field(..))
+import Host
+import Platform
 
 /// The first constructor, each field its default.
 class Default a =

@@ -144,6 +144,9 @@ fn output_text(dir: &Path, out: &process::Output) -> String {
 fn swap_compiles_to_value_struct_with_zero_allocs() {
     let src = r#"module App exposing (main, swap, cmp_int)
 
+import Host
+import Platform
+
 swap : (Int, String) -> (String, Int)
 let swap (a, b) = (b, a)
 
@@ -242,6 +245,9 @@ func TestSwapAndOrderingZeroAllocs(t *testing.T) {{
 fn compare_int_eq_lt_compiles_to_integer_comparison_without_data() {
     let src = r"module App exposing (main, is_lt, is_not_gt, classify_ord, classify_expr)
 
+import Host
+import Platform
+
 is_lt : Int -> Int -> Bool
 let is_lt a b = compare a b == LT
 
@@ -321,6 +327,9 @@ let main () =
 #[test]
 fn tuples_and_ordering_in_options_records_adts_loops_and_custom_instances() {
     let src = r#"module App exposing (main, step_loop, custom_check, opt_pair_roundtrip, poly_node)
+
+import Host
+import Platform
 
 type Custom = Custom Int
 
@@ -422,6 +431,9 @@ let main () =
 fn inline_cost_eliminates_tuple_boundary_boxing_and_debug_matches_release_stdout() {
     let src = r#"module App exposing (main, use_helpers)
 
+import Host
+import Platform
+
 type Custom = Custom Int
 
 instance Eq Custom =
@@ -489,6 +501,8 @@ let main () =
 fn bigint_tuples_and_sign_emit_math_big_import_and_typed_ordering() {
     let src = r"module App exposing (main, step_big)
 import BigInt
+import Host
+import Platform
 
 poly_id : a -> a
 let poly_id x = x

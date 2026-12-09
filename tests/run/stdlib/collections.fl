@@ -1,6 +1,14 @@
 // Hash collections keep their witness; `Redacted` never shows its content.
 module App.Main exposing (main)
 
+import Host
+import HashSet
+import Platform
+import EqHash
+import HashMap
+import Redacted
+import Loop
+
 /// Strings equal when they agree ignoring case.
 folded : String -> Float
 let folded s = Int.to_float (String.length s)

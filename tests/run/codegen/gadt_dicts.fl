@@ -3,6 +3,9 @@
 // dictionaries.
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 type Showable =
   | Show b => Showable b : Showable
 

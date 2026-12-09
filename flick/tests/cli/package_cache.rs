@@ -45,6 +45,8 @@ const FETCHED: &str = "{ git = \"https://example.com/geo\", tag = \"v1.0.0\", su
 
 const MAIN: &str = "module App.Main exposing (main, start)
 
+import Host
+import Platform
 import Geo exposing (origin, shifted)
 
 start : Float
@@ -262,7 +264,7 @@ fn installed_private_module_public_facade_runs_on_js_and_go() {
                 "module Geo exposing (by)\nimport Geo.Shift exposing (by)\n",
             )
             .expect("public facade");
-            let main = "module App.Main exposing (main)\nimport Geo exposing (by)\n\
+            let main = "module App.Main exposing (main)\nimport Geo exposing (by)\nimport Host\nimport Platform\n\
                         main : Unit ->{Host.Console; AppError} Unit\n\
                         let main () = Platform.stdout_line (show (by 41.0))\n";
             let main_path = root.join("app/src/App/Main.fl");

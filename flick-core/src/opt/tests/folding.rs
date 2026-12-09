@@ -4,7 +4,7 @@ use crate::opt::js_number;
 #[test]
 fn show_of_a_literal_folds_into_the_string() {
     let js = release(
-        "module App exposing (main)\n\n\
+        "module App exposing (main)\n\nimport Host\nimport Platform\n\n\
          main : Unit ->{Host.Console; AppError} Unit\n\
          let main () =\n  let test = 2 + 3\n  Platform.stdout_line (\"Hello from Flick\" ++ show test)\n",
     );
@@ -99,7 +99,7 @@ fn combinators_of_a_for_fuse_into_its_loop() {
 #[test]
 fn a_known_function_fuses_and_a_sync_for_is_left() {
     let js = release(
-        "module App exposing (doubled, read)\n\n\
+        "module App exposing (doubled, read)\n\nimport Atom\n\n\
          double : Float -> Float\nlet double x = x * 2\n\n\
          doubled : List Float -> List Float\nlet doubled xs = List.map double [for x <- xs yield x + 1]\n\n\
          count : Atom.Writable Float\nlet count = Atom.make 1\n\n\

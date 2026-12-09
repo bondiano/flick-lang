@@ -1,6 +1,14 @@
 // `Stream` with sinks, channels and an execution plan.
 module App.Main exposing (main)
 
+import Host
+import Platform
+import Stream
+import Sink
+import Channel
+import Schedule
+import ExecutionPlan
+
 type error Boom = Boom Float
 
 service Greeter =

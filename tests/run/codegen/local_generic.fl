@@ -2,6 +2,9 @@
 // types, on both targets. Its callback may call a service.
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 main : Unit ->{Host.Console; AppError} Unit
 let main () =
   let same = identity

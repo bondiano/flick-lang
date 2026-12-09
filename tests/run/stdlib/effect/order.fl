@@ -2,6 +2,15 @@
 // `Ordering`, `Equivalence`, `Combiner`, `Reducer` and `Hash`.
 module App.Main exposing (main)
 
+import Order
+import Equivalence
+import Host
+import Platform
+import Reducer
+import Ordering
+import Combiner
+import Hash
+
 type alias Person = { name : String; age : Float }
 
 by_age : Order.Order Person

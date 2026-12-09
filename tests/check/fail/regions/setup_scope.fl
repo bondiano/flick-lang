@@ -4,10 +4,12 @@
 // disciplines ask it of `Ui.on_mount` and `Ui.watch` (`Fiber.Outlives`).
 module App.SetupScope exposing (..)
 
+import PubSub
+
 component feed (hub : PubSub.PubSub Float) =
   let _mounted = scope inner {
     let sub = PubSub.subscribe hub
     Ui.on_mount (task { ignore (PubSub.take sub) })
   }
   ui { text "feed" }
-//~ FLICK-G003 @10:5-10:16 the child holds region `inner`
+//~ FLICK-G003 @12:5-12:16 the child holds region `inner`

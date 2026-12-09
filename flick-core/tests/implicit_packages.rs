@@ -119,8 +119,8 @@ fn a_second_implicit_package_is_one_more_entry_and_directory() {
         [("extra", "js", "left-pad", "^1.3.0")]
     );
 
-    // a program qualifies its modules as it does any built-in one
-    let main = "module Main exposing (answer)\n\nanswer : Int\nlet answer = Extra.Base.one\n";
+    // a program imports its modules as it does those of any official package
+    let main = "module Main exposing (answer)\n\nimport Extra.Base\n\nanswer : Int\nlet answer = Extra.Base.one\n";
     let mut sources = SourceMap::default();
     let (diagnostics, compilation) = project::compile(
         &Program(main),

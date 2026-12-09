@@ -2,6 +2,9 @@
 // field at the type its constructor builds.
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 type Ty a =
   | TInt : Ty Int
   | TStr : Ty String

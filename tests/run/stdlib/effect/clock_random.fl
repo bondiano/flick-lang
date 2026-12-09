@@ -3,6 +3,13 @@
 // and each operation is made of `Host.Random.next` draws, which a fake fixes.
 module App.Main exposing (main)
 
+import Host
+import Random
+import Clock
+import Effect
+import Duration
+import Platform
+
 draws : Unit ->{Host.Random} (Float, Bool, Int, Float, Int, List Float, String)
 let draws () =
   let x = Random.next ()

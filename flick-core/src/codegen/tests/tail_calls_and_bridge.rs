@@ -135,14 +135,14 @@ fn a_loop_walks_a_list_by_offset_unless_its_rest_escapes() {
 
 #[test]
 fn an_atom_write_names_its_place() {
-    let text = "module App.Counter exposing (..)\n\
+    let text = "module App.Counter exposing (..)\n\nimport Atom\nimport Action\nimport Ui\n\
          count : Atom.Writable Float\nlet count = Atom.make 0\n\
          reset : Action.Action Ui.ClickSnapshot\n\
          let reset = Action.exhaust (fun _ -> task {\n  Atom.set count 0\n  Atom.update count (+ 1)\n})\n";
     let code = compile(text);
     // each write's `CallSite` is the record of its own place
-    assert!(code.contains("place: \"App.Counter:6\""), "{code}");
-    assert!(code.contains("place: \"App.Counter:7\""), "{code}");
+    assert!(code.contains("place: \"App.Counter:10\""), "{code}");
+    assert!(code.contains("place: \"App.Counter:11\""), "{code}");
 }
 
 #[test]
@@ -159,7 +159,7 @@ foreign pure use from \"@flick-lang/effect-ts\" \"use\"\n  arity 2\n",
 #[test]
 fn effect_bridge_adapts_the_handler_record_of_an_rpc_group() {
     let code = on_rt_with_bridge(
-        "module App exposing (use)\n\nuse : Rpc.Group r hs -> hs -> Unit\n\
+        "module App exposing (use)\n\nimport Rpc\n\nuse : Rpc.Group r hs -> hs -> Unit\n\
 foreign pure use from \"@flick-lang/effect-ts\" \"use\"\n  arity 2\n",
         EffectBridge::Available,
     );
@@ -295,7 +295,7 @@ fn rt_hoists_closed_operations_and_keeps_local_dict_at_call_site() {
 
 #[test]
 fn rt_lifts_nested_generator_stages_and_keeps_mut_capture_nested() {
-    let scoped = "module App.Main exposing (main)\n\
+    let scoped = "module App.Main exposing (main)\n\nimport Host\nimport Platform\n\
                   run_scoped : Int ->{Host.Console} Int\n\
                   let run_scoped n =\n\
                   \x20 scope s {\n\
@@ -330,7 +330,7 @@ fn rt_lifts_nested_generator_stages_and_keeps_mut_capture_nested() {
     }
 
     // A stage capturing and assigning an outer `let mut` stays nested.
-    let mut_capture = "module App.Main exposing (main)\n\
+    let mut_capture = "module App.Main exposing (main)\n\nimport Host\nimport Platform\n\
                        main : Unit ->{Host.Console} Unit\n\
                        let main () =\n\
                        \x20 let mut total = 0\n\

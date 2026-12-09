@@ -32,6 +32,9 @@ const WORKLOADS: &[MeasuredWorkload] = &[
         name: "list_map (N=100)",
         source: r"
 module App.Main exposing (main)
+
+import Host
+import Platform
 type IntList = Nil | Cons Int IntList
 build : Int -> IntList ->{} IntList
 let rec build n acc = if n <= 0 then acc else build (n - 1) (Cons n acc)
@@ -54,6 +57,9 @@ let main () = Platform.stdout_line (show (sum (map_inc (build 100 Nil)) 0))
         name: "list_reverse (N=100)",
         source: r"
 module App.Main exposing (main)
+
+import Host
+import Platform
 type IntList = Nil | Cons Int IntList
 build : Int -> IntList ->{} IntList
 let rec build n acc = if n <= 0 then acc else build (n - 1) (Cons n acc)
@@ -76,6 +82,9 @@ let main () = Platform.stdout_line (show (sum (rev_into (build 100 Nil) Nil) 0))
         name: "list_filter (N=100, 50% kept)",
         source: r"
 module App.Main exposing (main)
+
+import Host
+import Platform
 type IntList = Nil | Cons Int IntList
 build : Int -> IntList ->{} IntList
 let rec build n acc = if n <= 0 then acc else build (n - 1) (Cons n acc)
@@ -101,6 +110,9 @@ let main () = Platform.stdout_line (show (sum (filter_even (build 100 Nil)) 0))
         name: "tree_map (depth=6, 63 nodes)",
         source: r"
 module App.Main exposing (main)
+
+import Host
+import Platform
 type Tree = Leaf | Node Tree Int Tree
 mk : Int -> Int ->{} Tree
 let rec mk d v = if d <= 0 then Leaf else Node (mk (d - 1) (v * 2)) v (mk (d - 1) (v * 2 + 1))
@@ -123,6 +135,9 @@ let main () = Platform.stdout_line (show (tsum (tmap (mk 6 1))))
         name: "bst_insert (N=40 inserts)",
         source: r"
 module App.Main exposing (main)
+
+import Host
+import Platform
 type Tree = Leaf | Node Tree Int Tree
 insert : Int -> Tree ->{} Tree
 let rec insert k t =
@@ -151,6 +166,9 @@ let main () = Platform.stdout_line (show (tcount (fill 40 Leaf)))
         name: "record_update (N=100 steps)",
         source: r#"
 module App.Main exposing (main)
+
+import Host
+import Platform
 type alias Point = { x : Int; y : Int }
 step : Int -> Point ->{} Point
 let rec step n p = if n <= 0 then p else step (n - 1) { ...p; x = p.x + 1; y = p.y + 2 }
@@ -171,6 +189,9 @@ let main () =
         name: "record_rebuild (N=100 steps)",
         source: r#"
 module App.Main exposing (main)
+
+import Host
+import Platform
 type alias Point = { x : Int; y : Int }
 step : Int -> Point ->{} Point
 let rec step n p =
@@ -195,6 +216,9 @@ let main () =
         name: "list_map_shared (N=50, alias checked)",
         source: r#"
 module App.Main exposing (main)
+
+import Host
+import Platform
 type IntList = Nil | Cons Int IntList
 build : Int -> IntList ->{} IntList
 let rec build n acc = if n <= 0 then acc else build (n - 1) (Cons n acc)
@@ -220,6 +244,9 @@ let main () =
         name: "record_update_shared (N=50, alias checked)",
         source: r#"
 module App.Main exposing (main)
+
+import Host
+import Platform
 type alias Point = { x : Int; y : Int }
 bump_shared : Int -> Point -> Int ->{} Int
 let rec bump_shared n orig acc =
@@ -245,6 +272,8 @@ let main () =
         name: "fallible_map_lifo_finalizers (N=20, fail@10)",
         source: r#"
 module App.Main exposing (main)
+
+import Host
 type IntList = Nil | Cons Int IntList
 type error BadItem = BadItem Int
 build : Int -> IntList ->{} IntList
@@ -282,6 +311,8 @@ let main () =
         name: "fallible_rev_lifo_finalizers (N=20, fail@10)",
         source: r#"
 module App.Main exposing (main)
+
+import Host
 type IntList = Nil | Cons Int IntList
 type error BadItem = BadItem Int
 build : Int -> IntList ->{} IntList
@@ -319,6 +350,9 @@ let main () =
         name: "ref_self_and_mutual_teardown (3 cells)",
         source: r#"
 module App.Main exposing (main)
+
+import Host
+import Platform
 type SelfNode = SelfNode String (Ref (Option SelfNode))
 type Peer = Peer String (Ref (Option Peer))
 main : Unit ->{Host.Console} Unit

@@ -4,6 +4,9 @@
 // is given.
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 type alias Address = { city : String; zip : Int }
 
 type alias User = { name : String; address : Address }

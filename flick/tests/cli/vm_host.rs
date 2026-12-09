@@ -152,6 +152,8 @@ module App.Main exposing (main)
 import File
 import FileSystem
 import PlatformError
+import Host
+import Platform
 
 main : Unit ->{Host.Random, Host.Console, Async; AppError} Unit
 let main () =
@@ -291,6 +293,8 @@ module App.Main exposing (main)
 import File
 import FileSystem
 import Vm.Host
+import Host
+import Platform
 
 main : Unit ->{Host.Random, Host.Console, Async; AppError} Unit
 let main () =
@@ -334,6 +338,8 @@ module App.Main exposing (main)
 
 import FileSystem
 import PlatformError
+import Host
+import Platform
 
 tag_of : PlatformError.PlatformError -> String
 let tag_of err =
@@ -530,6 +536,8 @@ const DETERMINISM_MAIN: &str = r"
 module App.Main exposing (main)
 
 import Random
+import Host
+import Platform
 
 main : Unit ->{Host.Random, Host.Console, Async; AppError} Unit
 let main () =

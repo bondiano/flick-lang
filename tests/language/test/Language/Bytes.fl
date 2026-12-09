@@ -1,5 +1,8 @@
 module Language.Bytes exposing (tests)
 
+import Bytes
+import Test
+
 bytes : Bytes.Bytes
 let bytes = Bytes.decode_base64url "AID_" |> Option.with_default Bytes.empty
 

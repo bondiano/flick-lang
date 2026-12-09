@@ -3,6 +3,17 @@
 // hydration mismatch, consumes the state script, and then runs as usual.
 module App.Main exposing (main)
 
+import Atom
+import Codec
+import Schema
+import Action
+import Host
+import Platform
+import RawCause
+import Failure
+import Ui.Server
+import Ui.Dom
+
 serve : String -> String ->{} Unit
 foreign serve from "./dom.mjs" "serve"
   arity 2

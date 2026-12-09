@@ -1,6 +1,9 @@
 // The operations of a mutable reference, on the runtime cells `Ref`.
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 main : Unit ->{Host.Console; AppError} Unit
 let main () =
   let cell = Ref.make 1

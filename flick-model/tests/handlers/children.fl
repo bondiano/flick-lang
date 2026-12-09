@@ -1,6 +1,9 @@
 // A child reaches the handlers around where it started.
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 service Named =
   name : Unit ->{} String
 

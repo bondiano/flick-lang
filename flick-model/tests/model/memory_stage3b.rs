@@ -125,6 +125,8 @@ fn std_monoids_combine_as_their_wrappers_say_with_zero_leaks() {
 const MONOIDS: &str = "module App.Main exposing (main)
 
 import Monoids exposing (Sum, Product, First, Last, Min, Max)
+import Host
+import Platform
 
 main : Unit ->{Host.Console; AppError} Unit
 let main () =
@@ -183,6 +185,8 @@ import Json
 import JsonPointer
 import RegExp
 import Version
+import Host
+import Platform
 
 main : Unit ->{Host.Console} Unit
 let main () =
@@ -224,6 +228,8 @@ import EqHash
 import HashMap
 import HashSet
 import Reducer
+import Host
+import Platform
 
 main : Unit ->{Host.Console} Unit
 let main () =
@@ -255,6 +261,8 @@ import Effect
 import Exit
 import Failure
 import Ref
+import Host
+import Platform
 
 type error Boom = Boom Int
   deriving Show

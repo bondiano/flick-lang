@@ -58,6 +58,8 @@ fn genuine_result_map2_combines_left_then_right() {
 }
 
 const CASES: &str = r#"module App.Map2 exposing (matrix, cold, eager, combine, identity, eager_full, eager_f)
+
+import Host
 render : Result String String -> String
 let render value = match value with | Ok text -> "ok:" ++ text | Err text -> "err:" ++ text
 pair : Result String String -> Result String String -> String

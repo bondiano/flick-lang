@@ -25,11 +25,14 @@ const GO_LIB: &str = concat!(
     crate::official_packages!()
 );
 
-const RT_WIRE: &str = "module Lib.Wire exposing (Item, item_json)\n\n\
+const RT_WIRE: &str = "module Lib.Wire exposing (Item, item_json)\n\nimport Codec\n\n\
 type alias Item = { id : String }\n  deriving Schema\n\n\
 item_json : PureCodec Json Item\nlet item_json = Codec.json Item.schema\n";
 
 const PORTABLE_API_WIRE: &str = r#"module Lib.Wire exposing (ItemPath, Item, item_json, get_item, api)
+
+import Codec
+import HttpApi
 
 type alias ItemPath = { id : String }
   deriving Schema
@@ -260,6 +263,9 @@ fn schema_export_succeeds_on_typescript_and_declarations_projects() {
 fn schema_export_succeeds_on_go_target_project() {
     let go_wire = "module Lib.Wire exposing (Item, item_json, get_item, api, checked_id)
 
+import Codec
+import HttpApi
+
 effect Ask =
   control ask : Int ->{} Int
 
@@ -343,7 +349,7 @@ fn export_bytes(dir: &Path, args: &[&str], out_file: &str, without_node: bool) -
 #[ignore = "needs Go and Node"]
 fn schema_export_is_byte_identical_across_js_rt_js_effect_and_go() {
     let effect_lib = format!("{LIB}\n[target.js]\nruntime = \"effect\"\n");
-    let item_wire = "module Lib.Wire exposing (Item, item_json)\n\n\
+    let item_wire = "module Lib.Wire exposing (Item, item_json)\n\nimport Codec\n\n\
 type alias Item = { id : String; count : Int }\n  deriving Schema\n\n\
 item_json : PureCodec Json Item\nlet item_json = Codec.json Item.schema\n";
 
@@ -405,6 +411,9 @@ item_json : PureCodec Json Item\nlet item_json = Codec.json Item.schema\n";
 }
 
 const WIRE: &str = r#"module Lib.Wire exposing (..)
+
+import Codec
+import HttpApi
 
 type alias Upload = { name : String; data : Unknown }
   deriving Schema

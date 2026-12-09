@@ -39,7 +39,7 @@ fn component_complexity_is_measured_on_the_source_body() {
 
 #[test]
 fn component_structure_uses_project_thresholds_and_suppression() {
-    let source = "module App.Main exposing (..)\ncomponent badge (p : Bool) =\n  let label = if p then \"да\" else \"нет\"\n  Ui.text (if p then label else \"—\")\n";
+    let source = "module App.Main exposing (..)\n\nimport Ui\ncomponent badge (p : Bool) =\n  let label = if p then \"да\" else \"нет\"\n  Ui.text (if p then label else \"—\")\n";
     let run = |limits: Thresholds, allow: Vec<Code>| {
         let mut sources = SourceMap::default();
         let mut project = library(&mut sources);

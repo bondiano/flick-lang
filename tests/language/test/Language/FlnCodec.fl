@@ -2,6 +2,12 @@
 // ADTs, Option, Result, Unit, Bool, BigInt, and fixed-width numeric types.
 module Language.FlnCodec exposing (tests)
 
+import Fln
+import Test
+import Arbitrary
+import Float32
+import Fln.Codec
+
 type Shape = Circle Float | Rect Float Float | Dot
   deriving Eq, Show, Schema
 

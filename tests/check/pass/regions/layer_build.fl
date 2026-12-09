@@ -3,6 +3,10 @@
 // built into (`docs/formal/regions.md`, `Fiber.Provided`).
 module App.LayerBuild exposing (..)
 
+import Context
+import LayerRef
+import LayerMap
+
 service Greeter =
   greet : String ->{} String
 

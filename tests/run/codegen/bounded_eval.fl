@@ -4,6 +4,9 @@
 // unsupported branches, and known Option/Result values.
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 type Formula = Input | Number Int | Add Formula Formula | Times Formula Formula
 
 eval : Formula -> Int -> Int

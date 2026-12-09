@@ -34,6 +34,8 @@ test "alone" {}
 
 const BY_HAND: &str = r#"module Test.ByHand exposing (tests)
 
+import Test
+
 tests : List Test.Test
 let tests = [Test.test "by hand" (fun () -> Test.equal 1 1)]
 "#;

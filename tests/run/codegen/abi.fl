@@ -2,6 +2,11 @@
 // them; matching, derived instances and schemas follow the representation.
 module App.Main exposing (main)
 
+import Host
+import Platform
+import Codec
+import Json
+
 unboxed type UserId = UserId String
   deriving Eq, Ord, Hash, Show, Schema
 

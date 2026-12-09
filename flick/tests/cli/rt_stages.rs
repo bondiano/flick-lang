@@ -38,6 +38,8 @@ let plain x = x + 1
 const LIB_MAIN: &str = "module App.Main exposing (main)
 
 import Ctl exposing (Ask, twice)
+import Host
+import Platform
 
 use : Unit ->{Ask;} Int
 let use () = twice () + Ask.ask 3
@@ -54,6 +56,8 @@ let main () =
 const PLAIN_MAIN: &str = "module App.Main exposing (main, plain_too)
 
 import Ctl exposing (plain)
+import Host
+import Platform
 
 plain_too : Int ->{} Int
 let plain_too x = plain x
@@ -74,6 +78,8 @@ let twice () = Ask.ask 1 + Ask.ask 2
 const CTL_MAIN: &str = "module App.Main exposing (main)
 
 import App.Ctl exposing (Ask, twice)
+import Host
+import Platform
 
 use : Unit ->{Ask;} Int
 let use () = twice () + Ask.ask 3
@@ -269,7 +275,7 @@ fn optional_effect_arguments_cross_the_bridge_only_when_present() {
             ),
             (
                 "src/App/Main.fl",
-                "module App.Main exposing (main)\n\n\
+                "module App.Main exposing (main)\n\nimport Host\nimport Platform\n\n\
              pick : Option (Eff none none Float) ->{} Float\n\
              foreign effect pick from \"./bindings.mjs\" \"pick\"\n  optional 0\n\n\
              main : Unit ->{Host.Console, Async; AppError} Unit\n\

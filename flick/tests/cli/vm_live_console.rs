@@ -12,6 +12,9 @@ fn cli_vm_run_preserves_stdout_stderr_order_on_merged_stream() {
     let main = r#"
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 main : Unit ->{Host.Console} Unit
 let main () =
   Platform.stdout_line "A"
@@ -57,6 +60,11 @@ let main () =
 fn cli_vm_run_streams_stdout_before_process_exit_on_tiers_0_and_1() {
     let main = r#"
 module App.Main exposing (main)
+
+import Host
+import Platform
+import Effect
+import Duration
 
 main : Unit ->{Async, Host.Console} Unit
 let main () =

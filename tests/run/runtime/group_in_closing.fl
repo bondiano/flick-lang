@@ -3,6 +3,11 @@
 // (C1, R2). `docs/formal/runtime.md#js-a-group-made-while-its-owner-closes-runs-nothing`.
 module App.Main exposing (main)
 
+import Host
+import Deferred
+import FiberSet
+import Effect
+
 /// Prints through the trusted host adapter: a finalizer that prints may
 /// outlive the caller's provider of `Host.Console` (`FLICK-G003`).
 say : String ->{} Unit

@@ -5,6 +5,12 @@
 // so the finalizer goes on after the request reached it.
 module App.Main exposing (main)
 
+import Host
+import Platform
+import Cause
+import Deferred
+import Effect
+
 say : String ->{Host.Console} Unit
 let say = Platform.stdout_line
 

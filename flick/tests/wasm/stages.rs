@@ -71,7 +71,7 @@ fn a_wasm_plugin_rewrites_what_flick_build_writes() {
 fn a_wasm_plugin_rewrites_the_ir_a_build_compiles() {
     let main = |text: &str| {
         format!(
-            "module App.Main exposing (main)\n\nmain : Unit ->{{Host.Console; AppError}} Unit\nlet main () = Platform.stdout_line \"{text}\"\n"
+            "module App.Main exposing (main)\n\nimport Host\nimport Platform\n\nmain : Unit ->{{Host.Console; AppError}} Unit\nlet main () = Platform.stdout_line \"{text}\"\n"
         )
     };
     let root = app("plugins-ir", &main("hello"));
@@ -125,7 +125,7 @@ fn a_wasm_plugin_rewrites_the_ir_a_build_compiles() {
     // is rejected before layout / code generation
     let con_main = |trigger: &str| {
         format!(
-            "module App.Main exposing (main)\n\n\
+            "module App.Main exposing (main)\n\nimport Host\nimport Platform\n\n\
              type Box a = Box a\n\n\
              main : Unit ->{{Host.Console; AppError}} Unit\n\
              let main () =\n  \

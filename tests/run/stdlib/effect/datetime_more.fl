@@ -3,6 +3,10 @@
 // times a transition skips or repeats, and the forms `make` reads.
 module App.Main exposing (main)
 
+import DateTime
+import Host
+import Platform
+
 keep : DateTime.ZoneOptions
 let keep = { adjustForTimeZone = None; disambiguation = None }
 

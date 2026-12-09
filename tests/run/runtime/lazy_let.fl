@@ -3,6 +3,9 @@
 // never runs its value. Its function alone reads it, so no `Async`.
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 counted : Ref Int -> Int ->{} Int
 let counted runs n =
   Ref.set runs (Ref.get runs + 1)

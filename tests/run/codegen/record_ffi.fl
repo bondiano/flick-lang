@@ -5,6 +5,11 @@
 module App.Main exposing (main)
 
 import Codec
+import Host
+import Platform
+import Json
+import Combiner
+import Reducer
 
 type alias Pair = { z : Int; a : Int }
   deriving Schema

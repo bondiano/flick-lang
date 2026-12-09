@@ -2,6 +2,16 @@
 // server answers, and named with a prefix or renamed by `format_with`.
 module App.Main exposing (main)
 
+import Metric
+import Host
+import Http.ServerRequest
+import Http.ServerError
+import Http.ServerResponse
+import Http.Router
+import Prometheus
+import Http.Server
+import Platform
+
 scrape : String ->{Async} String
 foreign scrape from "./scrape.mjs" "scrape"
   arity 1

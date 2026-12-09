@@ -3,6 +3,16 @@
 // refuses one.
 module App.Main exposing (main)
 
+import Json
+import Codec
+import Check
+import Host
+import Platform
+import BigInt
+import BigDecimal
+import HashSet
+import EqHash
+
 type alias Pair = (String, Float)
   deriving Schema
 

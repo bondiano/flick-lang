@@ -8,6 +8,9 @@ use crate::common::{APP, example, project};
 const LOOP_MAIN_SRC: &str = "\
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 sum_loop : Int -> Int -> Int -> Int
 let sum_loop n divisor seed =
   let mut i = n

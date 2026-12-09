@@ -2,6 +2,9 @@
 // what decoding accepts, and the text of each issue, by path.
 module Language.Schemas exposing (tests)
 
+import Json
+import Test
+
 type Shape = Circle Float | Rect Float Float | Dot
   deriving Eq, Show, Schema
 

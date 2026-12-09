@@ -4,6 +4,9 @@
 // A default task runs at each `await`, as any task does.
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 class Counter a =
   start : a
   next : a -> a

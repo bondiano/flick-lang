@@ -316,7 +316,10 @@ fn settings(entries: &[(String, String)]) -> Settings<'_> {
 
 /// A function of `lines` lets that `main` runs, so every target reaches it.
 fn long_program(lines: usize) -> String {
-    let function = long_function(lines).replace("App.Long exposing (run)", "Main exposing (main)");
+    let function = long_function(lines).replace(
+        "App.Long exposing (run)",
+        "Main exposing (main)\n\nimport Host\nimport Platform",
+    );
     format!(
         "{function}\nmain : Unit ->{{Host.Console}} Unit\nlet main () = Platform.stdout_line (show (run 1))\n"
     )

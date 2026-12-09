@@ -2,6 +2,11 @@
 // iterables and event targets, which only the JS target has.
 module App.Main exposing (main)
 
+import Host
+import Stream
+import JsError
+import Platform
+
 /// An async iterable and a readable stream of the values.
 readable : List JsValue ->{} JsValue
 foreign readable from "./streams.mjs" "readable"

@@ -81,6 +81,9 @@ let main () = c_call_on_pthread (fun x -> x + 1) 41
 fn missing_library_and_missing_symbol_fail_at_load_time_with_binding_span_and_deny_ffi_blocks() {
     let missing_lib_src = r#"module App.Main exposing (main)
 
+import Host
+import Platform
+
 bad_lib_call : Int -> Int
 foreign pure bad_lib_call from "./definitely_missing_c_lib_987.so" "nope"
 
@@ -141,6 +144,9 @@ let main () =
     // Missing symbol in an existing C library also fails at load time with the binding's span.
     let missing_sym = compile_vm_source(
         r#"module App.Main exposing (main)
+
+import Host
+import Platform
 
 missing_sym_fn : Int -> Int
 foreign pure missing_sym_fn from "__FIXTURE_LIB__" "symbol_that_does_not_exist_987"

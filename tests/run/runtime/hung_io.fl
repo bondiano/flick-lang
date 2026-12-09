@@ -3,6 +3,10 @@
 // has ended.
 module App.Main exposing (main)
 
+import Host
+import Platform
+import Resource
+
 hang : Unit ->{Async} Unit
 foreign hang from "./timers.mjs" "hang"
   cancel signal

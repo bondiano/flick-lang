@@ -1,6 +1,10 @@
 // A provider owns its build, not allocations in the callback's outer Scope s.
 module App.Main exposing (main)
 
+import Arena
+import Host
+import Platform
+
 service Read =
   read : Unit ->{} String
 

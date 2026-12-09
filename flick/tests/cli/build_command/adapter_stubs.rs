@@ -21,6 +21,13 @@ import Http.Router
 import Http.Server
 import Http.ServerRequest exposing (ServerRequest)
 import Http.ServerResponse exposing (ServerResponse)
+import Http.Body
+import Host
+import Http.ServerError
+import Http.Method
+import Platform
+import Deferred
+import App
 
 ping : ServerRequest ->{; Http.Body.HttpBodyError} ServerResponse
 let ping _ = Http.ServerResponse.text "pong" Http.ServerResponse.defaults
@@ -66,7 +73,7 @@ fn rt_rejects_adapter_only_without_adapter_and_builds_fs_and_http_without_packag
         assert!(!rejected.join("dist/flick-main.js").exists());
     }
 
-    let uses_fs_node = "module App.Main exposing (main)\nmain : Unit ->{} Unit\nlet main () = ignore FileSystem.node\n";
+    let uses_fs_node = "module App.Main exposing (main)\n\nimport FileSystem\nmain : Unit ->{} Unit\nlet main () = ignore FileSystem.node\n";
     let fs_app = project(
         "adapter_stubs/filesystem_node_rt",
         &[("flick.toml", APP), ("src/App/Main.fl", uses_fs_node)],

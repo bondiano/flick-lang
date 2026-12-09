@@ -8,6 +8,14 @@ import Http.Router exposing (RouteContext)
 import Http.ServerRequest exposing (ServerRequest)
 import Http.ServerResponse exposing (ServerResponse)
 import Http.WebSocket exposing (WebSocket)
+import Host
+import Platform
+import Http.Server
+import Http.Headers
+import Http.ServerError
+import Http.Method
+import Http.Platform
+import Http.Etag
 
 /// A client of the raw connection, as `./raw.mjs` and `./raw.go` make one.
 type alias Client = JsValue

@@ -5,6 +5,12 @@
 // first.
 module Language.Effects exposing (tests)
 
+import Duration
+import Effect
+import Test
+import Cause
+import Resource
+
 type error NotFound = NotFound String
   deriving Show
 

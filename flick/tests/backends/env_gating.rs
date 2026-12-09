@@ -130,13 +130,13 @@ fn flick_test_on_js_skips_go_only_test_suite() {
             ),
             (
                 "test/JsSuite.fl",
-                "@when \"js\"\nmodule JsSuite exposing (tests)\nimport Ui\n\
+                "@when \"js\"\nmodule JsSuite exposing (tests)\nimport Ui\nimport Test\n\
                  tests : List Test.Test\n\
                  let tests = [Test.test \"js suite runs\" (fun () ->\n  let _ = Ui.text \"ok\"\n  Test.Pass)]\n",
             ),
             (
                 "test/GoSuite.fl",
-                "@when \"go\"\nmodule GoSuite exposing (tests)\n\
+                "@when \"go\"\nmodule GoSuite exposing (tests)\n\nimport Test\n\
                  tests : List Test.Test\n\
                  let tests = [Test.test \"go suite must be skipped\" (fun () -> Test.Failed \"ran on js\")]\n",
             ),
@@ -172,13 +172,13 @@ fn flick_test_on_go_skips_js_only_test_suite_using_ui() {
             ),
             (
                 "test/JsSuite.fl",
-                "@when \"js\"\nmodule JsSuite exposing (tests)\nimport Ui\n\
+                "@when \"js\"\nmodule JsSuite exposing (tests)\nimport Ui\nimport Test\n\
                  tests : List Test.Test\n\
                  let tests = [Test.test \"js suite must be skipped\" (fun () ->\n  let _ = Ui.text \"no go\"\n  Test.Failed \"ran on go\")]\n",
             ),
             (
                 "test/GoSuite.fl",
-                "@when \"go\"\nmodule GoSuite exposing (tests)\n\
+                "@when \"go\"\nmodule GoSuite exposing (tests)\n\nimport Test\n\
                  tests : List Test.Test\n\
                  let tests = [Test.test \"go suite runs\" (fun () -> Test.equal 42 (20 + 22))]\n",
             ),

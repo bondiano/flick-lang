@@ -8,6 +8,8 @@ module App.Main exposing (main)
 import Deferred
 import Duration
 import Effect
+import Host
+import Platform
 
 nap : Float ->{Async} Unit
 let nap millis =

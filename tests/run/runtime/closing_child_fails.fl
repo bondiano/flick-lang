@@ -4,6 +4,13 @@
 // first (C1), and its child opens the deferred they wait for.
 module App.Main exposing (main)
 
+import Host
+import Platform
+import Deferred
+import FiberSet
+import Effect
+import Cause
+
 type error Oops = Oops String
   deriving Show
 

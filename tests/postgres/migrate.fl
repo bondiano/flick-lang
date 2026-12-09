@@ -8,6 +8,9 @@ module App.Migrate exposing (main)
 import Sql exposing (Pg, EncodeError, DbError, DecodeError)
 import Database exposing (Database)
 import Database.Migrate exposing (Migration, MigrationError(..))
+import Codec
+import Host
+import Platform
 
 type alias Count = { n : Int }
   deriving Schema

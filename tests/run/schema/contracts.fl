@@ -6,6 +6,11 @@
 module App.Main exposing (main)
 
 import Codec
+import Checks
+import Redacted
+import Host
+import Platform
+import App
 
 type Tree = Leaf Float | Branch (List Tree)
   deriving Schema

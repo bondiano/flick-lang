@@ -4,6 +4,8 @@
 // tests/run/runtime/ref_linearizable checks across fibers).
 module Kernel.Cells exposing (tests)
 
+import Test
+
 tests : List Test.Test
 let tests = [
   Test.effect_test

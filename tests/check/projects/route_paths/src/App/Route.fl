@@ -1,6 +1,8 @@
 // The paths of an API as one route type, for `deriving HttpApi` elsewhere.
 module App.Route exposing (..)
 
+import Checks
+
 refined type Username = String where Checks.non_empty
   deriving Eq, Show, Schema
 

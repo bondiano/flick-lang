@@ -149,7 +149,7 @@ mod tests {
     #[test]
     fn a_vm_without_http_rejects_the_servers_of_a_program_at_their_call() {
         let found = uses(
-            "module App.Main exposing (main)\n\n\
+            "module App.Main exposing (main)\n\nimport Http.ServerError\nimport Http.Server\nimport Http.ServerResponse\n\n\
              main : Unit ->{Async; Http.ServerError.ServeError} Unit\n\
              let main () = scope s {\n  \
                let _ = Http.Server.serve { host = \"127.0.0.1\"; port = 0; gracefulShutdownTimeout = None } (fun _ -> Http.ServerResponse.text \"ok\" Http.ServerResponse.defaults)\n  \

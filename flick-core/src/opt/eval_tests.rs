@@ -305,7 +305,10 @@ fn release_source_map_preserves_call_site_span_and_go_folds_formula() {
     let go_source = format!(
         "{FORMULA_SOURCE}\nmain : Unit ->{{Host.Console; AppError}} Unit\nlet main () = Platform.stdout_line (show total)\n"
     )
-    .replace("exposing (price, total)", "exposing (main, price, total)");
+    .replace(
+        "exposing (price, total)",
+        "exposing (main, price, total)\n\nimport Host\nimport Platform",
+    );
     let (mut go_ir, go_iface) = check_text("App", &go_source).expect("lowers");
     super::optimize(
         &mut go_ir,

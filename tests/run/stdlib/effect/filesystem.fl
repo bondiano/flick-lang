@@ -2,6 +2,11 @@
 // removes, and `PlatformError` for what fails.
 module App.Main exposing (main)
 
+import FileSystem
+import Host
+import Platform
+import PlatformError
+
 plain : FileSystem.WriteOptions
 let plain = { flag = None; mode = None }
 

@@ -12,7 +12,7 @@ use super::common::{flick_in, project};
 fn deep_main(n: usize) -> (String, String) {
     let terms: Vec<String> = (0..n).map(|i| format!("\"{}\"", i % 10)).collect();
     let source = format!(
-        "module App exposing (main)\nmain : Unit ->{{Host.Console}} Unit\nlet main () = Platform.stdout_line ({})\n",
+        "module App exposing (main)\n\nimport Host\nimport Platform\nmain : Unit ->{{Host.Console}} Unit\nlet main () = Platform.stdout_line ({})\n",
         terms.join(" ++ ")
     );
     let expected: String = (0..n).map(|i| (i % 10).to_string()).collect();

@@ -1,5 +1,8 @@
 module Main exposing (main)
 
+import Host
+import Platform
+
 nested_for : Unit -> Int
 let nested_for () =
   let mut total = 0

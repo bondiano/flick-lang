@@ -1,6 +1,9 @@
 // Guards, handlers and unmatched typed failures propagate outside the selected try.
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 type error First = First Int
 type error Again = Again String
 

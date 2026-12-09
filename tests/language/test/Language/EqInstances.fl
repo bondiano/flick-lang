@@ -13,6 +13,7 @@ import HashMap
 import OrderedMap
 import OrderedSet
 import Trie
+import Test
 
 type Tag = Tag Int String
 

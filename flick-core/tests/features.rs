@@ -140,7 +140,7 @@ fn optional_outputs_have_real_artifacts_only_when_enabled() {
 #[cfg(feature = "native-js")]
 #[test]
 fn shared_browser_and_sql_programs_compile_without_server_modules() {
-    let browser = "module Main exposing (view, fetch, main)\n\
+    let browser = "module Main exposing (view, fetch, main)\n\nimport Ui\nimport Http.Client\nimport Http.ClientError\nimport Http.ClientResponse\nimport Host\nimport Platform\n\
         view : Ui\nlet view = Ui.text \"browser\"\n\
         fetch : String ->{Async, Http.Client.HttpClient; Http.ClientError.HttpClientError} Http.ClientResponse.ClientResponse\n\
         let fetch url = Http.Client.get url\n\
@@ -170,7 +170,7 @@ fn server_fns_and_cli_blocks_are_plugins_of_std_in_every_build() {
     );
     assert!(compilation.modules[0].interface.exports_value("ping"));
     // `cli` is a plugin of std, which every build has
-    let cli = "module Main exposing (command)\nimport Cli\n\
+    let cli = "module Main exposing (command)\nimport Cli\nimport Platform\n\
         let command = cli \"hello\" { handle fun _ -> Platform.stdout_line \"hello\" }\n";
     let (diagnostics, _, compilation) = compile(cli);
     assert!(

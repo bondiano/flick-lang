@@ -3,6 +3,9 @@
 pub(super) const SPECIALIZED_AND_LAYOUTS_SOURCE: &str = r#"
 module Fixture.LayoutSpecialize exposing (main, opt_map, fold_sum)
 
+import Host
+import Platform
+
 type Shape =
   | Circle Float
   | Rect Float Float
@@ -49,6 +52,9 @@ let main () =
 
 pub(super) const FALLBACK_FORMS_SOURCE: &str = r##"
 module Fixture.LayoutSpecialize exposing (main, poly_bounce, apply_hr, render_box, use_open_row)
+
+import Host
+import Platform
 
 // 1. Polymorphic recursion (compiles once over boxed cells)
 poly_bounce : forall a. Int -> a -> a
@@ -138,6 +144,9 @@ let main () =
 
 pub(super) const BUDGET_EXCEEDED_SOURCE: &str = r"
 module Fixture.LayoutSpecialize exposing (main)
+
+import Host
+import Platform
 
 f0 : a -> Int
 let f0 _ = 1

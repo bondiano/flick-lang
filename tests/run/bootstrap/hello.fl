@@ -1,5 +1,8 @@
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 main : Unit ->{Host.Console; AppError} Unit
 let main () =
   Platform.stdout_line "hello, world"

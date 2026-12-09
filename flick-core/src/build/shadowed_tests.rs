@@ -188,6 +188,9 @@ fn shadowed_builtin_module_foreign_homonym_is_never_folded_in_go_release() {
     let go_source = "\
 module Int exposing (main, parse, earth_len)
 
+import Host
+import Platform
+
 parse : String -> String
 foreign pure parse from \"./custom.mjs\" \"myParse\"
 

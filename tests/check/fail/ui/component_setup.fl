@@ -4,6 +4,9 @@
 // reads no atom, and a render makes no atom of its own.
 module App.ComponentSetup exposing (..)
 
+import Atom
+import Platform
+
 top : Atom.Writable Float
 let top = Atom.local 0
 
@@ -42,10 +45,10 @@ component grabbing () =
     text "grab"
   }
 
-//~ FLICK-E001 @8:11-8:23 module initialization is pure
-//~ FLICK-E002 @11:16-11:28 does not allow service `Setup _`
-//~ FLICK-U004 @14:15-14:27 before a component's last expression
-//~ FLICK-U006 @21:17-21:26 while rendering makes another one
-//~ FLICK-U004 @26:18-26:68 service `Setup _` is not allowed here
-//~ FLICK-E002 @32:15-32:31 a component's setup runs once per instance
-//~ FLICK-U004 @40:11-40:25 reach the DOM in a task
+//~ FLICK-E001 @11:11-11:23 module initialization is pure
+//~ FLICK-E002 @14:16-14:28 does not allow service `Setup _`
+//~ FLICK-U004 @17:15-17:27 before a component's last expression
+//~ FLICK-U006 @24:17-24:26 while rendering makes another one
+//~ FLICK-U004 @29:18-29:68 service `Setup _` is not allowed here
+//~ FLICK-E002 @35:15-35:31 a component's setup runs once per instance
+//~ FLICK-U004 @43:11-43:25 reach the DOM in a task

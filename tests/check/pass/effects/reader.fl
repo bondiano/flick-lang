@@ -2,6 +2,8 @@
 // it, passed to a function that consumes it, or built as a list.
 module App.Reader exposing (..)
 
+import Atom
+
 count : Atom.Writable Float
 let count = Atom.make 7
 

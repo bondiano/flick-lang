@@ -281,7 +281,8 @@ fn check_fixtures() {
 }
 
 /// The first example of the UI reference, in English and Russian, is code of
-/// a passing fixture: the page shows what the checker accepts.
+/// a passing fixture: the page shows what the checker accepts. Its imports
+/// are among the fixture's.
 #[test]
 fn ui_reference_example_is_a_checked_fixture() {
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
@@ -294,6 +295,17 @@ fn ui_reference_example_is_a_checked_fixture() {
             .nth(1)
             .and_then(|rest| rest.split("```").next())
             .unwrap_or_else(|| panic!("{page} has no flick example"));
+        let mut example = example;
+        while let Some((import, rest)) = example.split_once('\n')
+            && import.starts_with("import ")
+        {
+            assert!(
+                fixture.lines().any(|line| line == import),
+                "save_button.fl lacks `{import}` of {page}"
+            );
+            example = rest;
+        }
+        let example = example.trim_start_matches('\n');
         assert!(
             fixture.contains(example),
             "the first example of {page} is not in save_button.fl:\n{example}"

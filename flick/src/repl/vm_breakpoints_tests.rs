@@ -172,6 +172,7 @@ fn abort_inside_a_scope_runs_its_finalizers_exactly_once() {
 #[test]
 fn a_line_breakpoint_and_an_operation_breakpoint_stop() {
     let mut engine = VmReplEngine::new();
+    ok(&mut engine, "import Host");
     ok(&mut engine, FACT);
     ok(&mut engine, ":break op Console.stdout_line");
     let stop = ok(&mut engine, "Host.Console.stdout_line (show (fact 2))");

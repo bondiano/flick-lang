@@ -1,6 +1,12 @@
 // `ByteSize`: sizes in bytes.
 module App.Main exposing (main)
 
+import Host
+import Platform
+import ByteSize
+import Reducer
+import Combiner
+
 line : String -> String -> Unit ->{Host.Console} Unit
 let line label value () = Platform.stdout_line (label ++ ": " ++ value)
 

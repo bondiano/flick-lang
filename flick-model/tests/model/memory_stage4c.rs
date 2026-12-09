@@ -79,6 +79,10 @@ fn stage4c_stm_corpus_and_effect_core_match_stdout_with_zero_leaks() {
 fn stage4c_stm_fuel_prefix_sweeps_release_journal_and_waiter_roots() {
     let src = r"module App.Stage4cSweep exposing (main)
 
+import TxRef
+import Tx
+import Effect
+
 type error Boom = Boom
 
 quiet : Failure e ->{} Unit

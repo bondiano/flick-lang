@@ -3,6 +3,9 @@
 // written, whether it is selected or not, even when the result is None.
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 type error Boom = Boom String
 
 type alias Mon = { name : String; hp : Int }

@@ -122,7 +122,7 @@ fn pack_tarball_installs_via_flick_add_url_and_dependent_builds() {
             ),
             (
                 "src/App/Main.fl",
-                "module App.Main exposing (main)\n\nimport Math.Double\n\nmain : Unit ->{Host.Console} Unit\nlet main () = Platform.stdout_line (show (Math.Double.twice 21))\n",
+                "module App.Main exposing (main)\n\nimport Math.Double\nimport Host\nimport Platform\n\nmain : Unit ->{Host.Console} Unit\nlet main () = Platform.stdout_line (show (Math.Double.twice 21))\n",
             ),
         ],
     );

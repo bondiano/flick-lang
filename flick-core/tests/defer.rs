@@ -38,6 +38,8 @@ fn formatter_preserves_defer_errdefer_and_reaches_fixed_point() {
         // Single-line and multi-line defer/errdefer with comments
         r#"module App.Main exposing (main)
 
+import Host
+
 say : String ->{} Unit
 let say s = Host.raw_stdout_line s
 
@@ -134,6 +136,8 @@ fn ir_lowers_defer_and_errdefer_with_explicit_owner_evidence_and_hygiene() {
     let src = "\
 module App.Lower exposing (run)
 
+import Host
+
 service S =
   noop : Unit ->{} Unit
 
@@ -209,6 +213,8 @@ mod ide_tests {
         let src = "\
 module App.Hover exposing (run)
 
+import Host
+
 service S =
   noop : Unit ->{} Unit
 
@@ -245,7 +251,7 @@ let run () =
         assert_eq!(range, (defer_at, defer_at + 5));
         assert!(text.contains("defer { … } : Unit"), "{text}");
         assert!(text.contains("`scope owner`"), "{text}");
-        assert!(text.contains("line 12, column 3"), "{text}");
+        assert!(text.contains("line 14, column 3"), "{text}");
         assert!(text.contains("every close"), "{text}");
 
         let errdefer_at = offset_of(src, "errdefer { Host.raw_stdout_line \"e\" }");
@@ -253,7 +259,7 @@ let run () =
         assert_eq!(range, (errdefer_at, errdefer_at + 8));
         assert!(text.contains("errdefer { … } : Unit"), "{text}");
         assert!(text.contains("`scope owner`"), "{text}");
-        assert!(text.contains("line 12, column 3"), "{text}");
+        assert!(text.contains("line 14, column 3"), "{text}");
         assert!(text.contains("body fails"), "{text}");
 
         let inner_defer_at = offset_of(src, "defer { Host.raw_stdout_line \"inner\" }");
@@ -261,7 +267,7 @@ let run () =
             .hover(file, inner_defer_at + 1)
             .expect("hover on inner defer");
         assert!(
-            text.contains("Owned by `scope` at line 18, column 5"),
+            text.contains("Owned by `scope` at line 20, column 5"),
             "{text}"
         );
 
@@ -389,10 +395,11 @@ let outside () =
         );
     }
 
-    #[test]
-    fn code_actions_expand_simplify_keep_in_ref_and_avoid_unsafe_fixes() {
-        let src = "\
+    /// The scope and the generic helper whose `defer`s the actions rewrite.
+    const ACTIONS: &str = "\
 module App.Actions exposing (run, generic_helper)
+
+import Host
 
 run : Unit ->{} Unit
 let run () = scope {
@@ -406,6 +413,10 @@ generic_helper : Unit ->{Scope s} Unit
 let generic_helper () =
   Scope.defer (fun _ -> Host.raw_stdout_line \"g\")
 ";
+
+    #[test]
+    fn code_actions_expand_simplify_keep_in_ref_and_avoid_unsafe_fixes() {
+        let src = ACTIONS;
         let (sources, file, analysis) = analyze(src);
         assert!(
             analysis.diagnostics.is_empty(),
@@ -554,6 +565,8 @@ let run () = scope outer {
     fn cross_feature_defer_with_result_catch_let_else_orelse_and_holes() {
         let ok_src = "\
 module App.Cross exposing (run)
+
+import Host
 
 type error Boom = Boom
 

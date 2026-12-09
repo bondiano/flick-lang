@@ -3,6 +3,8 @@
 // come in as arguments, so the runtime computes them, not the compiler.
 module Language.Ints exposing (tests)
 
+import Test
+
 add : Int -> Int -> Int
 let add = (+)
 

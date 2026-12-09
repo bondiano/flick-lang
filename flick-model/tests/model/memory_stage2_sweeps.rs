@@ -108,6 +108,8 @@ let answer () = first ++ ":" ++ show second
 fn local_mutation_labeled_loops_and_scope_finalizers_release_roots_at_every_fuel_prefix() {
     let text = r#"module App.Loops exposing (answer)
 
+import Host
+
 answer : Unit ->{} Int
 let answer () =
   let mut acc = 0
@@ -181,6 +183,8 @@ let answer () =
 fn control_handler_discontinue_and_resume_release_roots_at_every_fuel_prefix() {
     let text = r#"module App.ControlTest exposing (answer)
 
+import Host
+
 effect Emit =
   control emit : Int ->{} Unit
 
@@ -219,6 +223,8 @@ let answer () =
 #[test]
 fn lazy_caches_success_and_typed_error_retries_defect_and_rejects_cycle() {
     let text = r#"module App.LazyTest exposing (answer, cycle)
+
+import Host
 
 type error Boom = Boom String
 
@@ -281,6 +287,9 @@ let cycle () =
 fn resource_acquire_release_bracket_and_exit_predicates_release_roots_at_every_prefix() {
     let text = r#"module App.ResourceTest exposing (answer)
 
+import Resource
+import Host
+
 type error Fail = Fail String
 
 bracketed : Unit ->{} String
@@ -341,6 +350,8 @@ let answer () =
 #[test]
 fn defer_and_errdefer_statements_preserve_lifo_and_snapshot_at_every_fuel_prefix() {
     let text = r#"module App.DeferStmtTest exposing (answer)
+
+import Host
 
 type error Boom = Boom String
 

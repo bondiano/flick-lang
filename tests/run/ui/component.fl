@@ -3,6 +3,12 @@
 // each instance makes its own state once and renders with it.
 module App.Main exposing (main)
 
+import Atom
+import Action
+import Platform
+import Host
+import Ui.Server
+
 greeting : Atom.Writable String
 let greeting = Atom.make "Hello"
 

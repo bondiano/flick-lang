@@ -2,6 +2,9 @@
 // as a `component` always could; a `Ui.view` written so is FLICK-U002.
 module App.ComponentHandler exposing (..)
 
+import Atom
+import Ui.Event
+
 count : Atom.Writable Int
 let count = Atom.make 0
 

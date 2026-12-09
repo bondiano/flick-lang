@@ -5,6 +5,16 @@
 // them.
 module App.Main exposing (main)
 
+import Action
+import Platform
+import Clock
+import Random
+import Host
+import RawCause
+import Failure
+import Ui.Dom
+import Atom
+
 setup : Unit ->{} Unit
 foreign setup from "./dom.mjs" "setup"
   arity 0

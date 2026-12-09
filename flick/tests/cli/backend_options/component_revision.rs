@@ -37,7 +37,7 @@ fn write_lock(app: &Path, installation: &Path) {
 #[test]
 #[ignore = "needs Go"]
 fn a_js_component_revision_invalidates_only_js_builds() {
-    let source = "module App.Main exposing (main)\nmain : Unit ->{Host.Console} Unit\nlet main () = Platform.stdout_line \"hello\"\n";
+    let source = "module App.Main exposing (main)\n\nimport Host\nimport Platform\nmain : Unit ->{Host.Console} Unit\nlet main () = Platform.stdout_line \"hello\"\n";
     let app = project(
         "component_revision_app",
         &[("flick.toml", APP), ("src/App/Main.fl", source)],

@@ -5,6 +5,15 @@
 // recorded counter.
 module App.Main exposing (main)
 
+import Tracer
+import Metric
+import Host
+import Otlp
+import Platform
+import Logger
+import Effect
+import Prometheus
+
 start : Unit ->{Async} Float
 foreign start from "./receiver.mjs" "start"
   arity 0

@@ -7,6 +7,9 @@
 module App.Main exposing (main)
 
 import Codec
+import HttpApi
+import Host
+import Platform
 
 /// Refused credentials, in the body RealWorld answers with.
 type error Unauthorized = Unauthorized { errors : { token : List String } }

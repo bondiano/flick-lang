@@ -2,6 +2,9 @@
 // it; an instance's own definition replaces it.
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 class Pretty a =
   pretty : a -> String
   verbose : a -> String

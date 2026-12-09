@@ -23,7 +23,7 @@ fn file<'a>(files: &'a [(String, String)], suffix: &str) -> &'a str {
 #[test]
 fn scalar_fields_pack_pointers_first_and_expose_runtime_boundaries() {
     let out = build(
-        "module App exposing (main)\n\n\
+        "module App exposing (main)\n\nimport Host\nimport Platform\n\n\
          type Entry = Entry Int Float Bool String | Mixed Bool (Option Int) Int String\n\n\
          read_entry : Entry -> String\n\
          let read_entry e =\n  match e with\n  | Entry i f b s -> show i ++ show f ++ show b ++ s\n  \
@@ -78,7 +78,7 @@ fn scalar_fields_pack_pointers_first_and_expose_runtime_boundaries() {
 #[test]
 fn polymorphic_and_mixed_constructors_unbox_only_declaration_site_scalars() {
     let out = build(
-        "module App exposing (main)\n\n\
+        "module App exposing (main)\n\nimport Host\nimport Platform\n\n\
          type Box a = Box a\n\
          type Tagged a = Tagged Int a\n\n\
          unbox_poly : Box a -> a\n\
@@ -115,7 +115,7 @@ fn polymorphic_and_mixed_constructors_unbox_only_declaration_site_scalars() {
 #[test]
 fn derived_eq_ord_hash_show_use_unboxed_fields_without_reboxing() {
     let out = build(
-        "module App exposing (main)\n\n\
+        "module App exposing (main)\n\nimport Host\nimport Platform\n\n\
          type Item = Empty | Num Int Float | Flag Bool String\n  deriving Eq, Ord, Hash, Show\n\n\
          main : Unit ->{Host.Console; AppError} Unit\n\
          let main () =\n  let a = Num 1 2.5\n  let b = Flag true \"x\"\n  \
@@ -157,7 +157,7 @@ fn derived_eq_ord_hash_show_use_unboxed_fields_without_reboxing() {
 #[test]
 fn curried_constructors_use_nil_safe_field_unboxing() {
     let out = build(
-        "module App exposing (main)\n\n\
+        "module App exposing (main)\n\nimport Host\nimport Platform\n\n\
          type Pair = Pair Int Float\n\n\
          make : Int -> Float -> Pair\n\
          let make = Pair\n\n\
@@ -178,7 +178,7 @@ fn curried_constructors_use_nil_safe_field_unboxing() {
 #[test]
 fn patterns_handle_destructure_neg_zero_literal_and_mixed_or_bindings() {
     let out = build(
-        "module App exposing (main)\n\n\
+        "module App exposing (main)\n\nimport Host\nimport Platform\n\n\
          type Pair = Pair Int Float (Int -> Int)\n\
          type Mix a = Num Int | Any a | Many (Int -> Int)\n\n\
          destr : Pair -> Float\n\
@@ -207,7 +207,7 @@ fn patterns_handle_destructure_neg_zero_literal_and_mixed_or_bindings() {
 fn optimized_release_ir_preserves_scalar_field_unboxing() {
     let mut ir = lower_text(
         "App",
-        "module App exposing (main, area, measure)\n\n\
+        "module App exposing (main, area, measure)\n\nimport Host\nimport Platform\n\n\
          type Shape = Dot | Circle Float | Rect Float Float\n  deriving Eq, Ord, Hash, Show\n\n\
          area : Shape -> Float\n\
          let area s =\n  match s with\n  | Dot -> 0.0\n  | Circle r -> r * r\n  | Rect w h -> w * h\n\n\

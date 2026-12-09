@@ -51,7 +51,11 @@ fn adt_module(variants: usize, usage: AdtUse) -> String {
 
 /// The match and `Show` print `V{last} 42`; the declaration prints a blank line.
 fn adt_program(variants: usize, usage: AdtUse) -> String {
-    let mut out = adt_module(variants, usage).replacen("inspect)", "inspect, main)", 1);
+    let mut out = adt_module(variants, usage).replacen(
+        "inspect)\n",
+        "inspect, main)\n\nimport Host\nimport Platform\n",
+        1,
+    );
     let _ = writeln!(
         out,
         "\nmain : Unit ->{{Host.Console}} Unit\nlet main () = Platform.stdout_line (inspect (V{} 42))",

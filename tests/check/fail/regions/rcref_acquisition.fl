@@ -1,6 +1,9 @@
 // An RcRef's acquisition owns a fresh region, shorter than the reference's.
 module App.RcRefAcquisition exposing (..)
 
+import RcRef
+import Resource
+
 type Raw
 
 make_raw : Unit ->{} Raw
@@ -23,4 +26,4 @@ let stashed () = scope {
   }
   ()
 }
-//~ FLICK-G002 @19:21-19:31 this value holds `t`
+//~ FLICK-G002 @22:21-22:31 this value holds `t`

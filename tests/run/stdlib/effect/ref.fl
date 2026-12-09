@@ -2,6 +2,13 @@
 // whose updates may run tasks.
 module App.Main exposing (main)
 
+import SynchronizedRef
+import Effect
+import Duration
+import SubscriptionRef
+import Host
+import Platform
+
 type error Refused = Refused Float
 
 /// `n - k` while it stays positive.

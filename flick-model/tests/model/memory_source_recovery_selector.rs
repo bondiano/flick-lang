@@ -26,6 +26,8 @@ fn nested_guard_false_or_shadow_and_ref_capture_keep_original_suffix_environment
         };
         let text = format!(
             r#"module App.RecoveryProtocol exposing (answer)
+
+import Host
 effect Gate =
   gate : Unit ->{{}} Bool
 type error Denied = Denied String

@@ -19,6 +19,8 @@ const MAIN: &str = r#"module App.Main exposing (main)
 import Ffi.LookupLib exposing (lookup)
 import Ffi.LookupLib.Generated exposing (next_id, each)
 import JsError exposing (JsError(..))
+import Host
+import Platform
 
 name_of : String ->{Async;} String
 let name_of id =
@@ -292,7 +294,7 @@ fn identity_binding(
         format!(
             "module App.Main exposing (main)\n\n\
              import Ffi.{part}.Generated as Generated\n\
-             import Ffi.Reviewed as Reviewed\n\n\
+             import Ffi.Reviewed as Reviewed\nimport Host\nimport Platform\n\n\
              main : Unit ->{{Host.Console; AppError}} Unit\n\
              let main () = Platform.stdout_line (show (Generated.answer (), Reviewed.answer ()))\n"
         ),

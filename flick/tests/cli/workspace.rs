@@ -40,12 +40,17 @@ fn answer(n: u32) -> String {
 const MAIN: &str = "module Main exposing (main)
 
 import Shared.Answer
+import Host
+import Platform
 
 main : Unit ->{Host.Console} Unit
 let main () = Platform.stdout_line (show Shared.Answer.answer)
 ";
 
 const OTHER: &str = "module Other exposing (main)
+
+import Host
+import Platform
 
 main : Unit ->{Host.Console} Unit
 let main () = Platform.stdout_line \"other\"

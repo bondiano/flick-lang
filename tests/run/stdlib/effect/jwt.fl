@@ -6,6 +6,10 @@ module App.Main exposing (main)
 
 import Codec
 import Host
+import Platform
+import Bytes
+import Crypto
+import Jwt
 
 type alias Claims = { sub : String; admin : Bool }
   deriving Schema

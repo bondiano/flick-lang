@@ -4,6 +4,7 @@
 module Language.BigDecimalRounding exposing (tests)
 
 import BigDecimal exposing (BigDecimal, DecimalError(..), RoundingMode(..))
+import Test
 
 dec : String -> BigDecimal
 let dec s = Result.with_default (BigDecimal.from_integer 0n) (BigDecimal.from_string s)

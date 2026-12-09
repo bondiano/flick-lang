@@ -3,6 +3,9 @@
 // default satisfies; an instance with its own definition needs none.
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 class Describe a =
   describe : a -> String
   describe : Show a => a -> String

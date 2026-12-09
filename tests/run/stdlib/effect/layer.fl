@@ -2,6 +2,14 @@
 // services as a `Context`, references and finalizers of a scope.
 module App.Main exposing (main)
 
+import Host
+import Platform
+import Context
+import Effect
+import Cause
+import Tracer
+import Layer.Trace
+
 service Greeter =
   greet : String ->{} String
 

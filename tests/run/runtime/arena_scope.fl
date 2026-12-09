@@ -2,6 +2,8 @@
 module App.Main exposing (main)
 
 import Arena
+import Host
+import Platform
 
 main : Unit ->{Host.Console; AppError} Unit
 let main () =

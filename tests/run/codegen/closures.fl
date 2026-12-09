@@ -3,6 +3,9 @@
 // recursion, record update and results.
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 type Pair = Pair Int String
   deriving Show
 

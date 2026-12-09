@@ -10,7 +10,7 @@ use super::tests::release;
 /// `summarize` is a private helper that builds a record.
 fn app(exposed: &str, decls: &str) -> String {
     format!(
-        "module App exposing ({exposed})\n\ntype error Boom = Boom String\n\n\
+        "module App exposing ({exposed})\n\nimport Host\nimport Platform\n\ntype error Boom = Boom String\n\n\
          note : Int ->{{Host.Console}} Int\nlet note n =\n  Platform.stdout_line (show n)\n  n\n\n\
          boom : String ->{{; Boom}} Int\nlet boom label = Fail.fail (Boom label)\n\n\
          spin : Int -> Int\nlet rec spin n = spin n\n\n\

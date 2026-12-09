@@ -2,6 +2,8 @@
 module App.Nested exposing (tool)
 
 import Cli
+import Host
+import Platform
 
 tool : Cli.Command {Host.Console} none
 let tool = cli "tool" {

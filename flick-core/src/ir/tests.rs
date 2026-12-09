@@ -132,7 +132,7 @@ fn every_passing_fixture_lowers() {
 fn ir_makes_stages_dictionaries_and_lifts_explicit() {
     let ir = lower_text(
         "App",
-        "module App exposing (..)\n\
+        "module App exposing (..)\n\nimport Host\nimport Platform\n\
          type error NotFound = NotFound Float\n\
          service Users =\n  get : Float ->{; NotFound} String\n\
          type Shape = Circle Float | Square Float\n  deriving Eq\n\

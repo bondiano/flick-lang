@@ -1,6 +1,7 @@
 module Language.RecordVisitors exposing (tests)
 
 import Language.Invoice exposing (CsvCell(..), invoice_cells)
+import Test
 
 instance CsvCell Bool =
   let csv_cell paid = if paid then "yes" else "no"

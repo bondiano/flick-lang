@@ -8,6 +8,9 @@
 module App.Main exposing (main)
 
 import Resource exposing (Close(..), own)
+import Host
+import Deferred
+import Effect
 
 type error Boom = Boom String
 

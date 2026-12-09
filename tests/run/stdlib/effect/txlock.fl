@@ -3,6 +3,14 @@
 // closes.
 module App.Main exposing (main)
 
+import Duration
+import TxReentrantLock
+import Tx
+import TxSemaphore
+import Host
+import Platform
+import Effect
+
 ms : Float -> Duration.Duration
 let ms n = Result.with_default Duration.zero (Duration.millis n)
 

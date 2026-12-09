@@ -248,6 +248,8 @@ fn external_codec_derive_executes_on_js_and_go_with_rename_skip_and_default() {
     let main = r#"module App.Main exposing (main, User(..))
 
 import Meta
+import Host
+import Platform
 
 /// Account payload
 @meta.prefix "usr"
@@ -400,6 +402,8 @@ fn external_cli_form_derive_uses_docs_attributes_and_source_index_order() {
     let main = r#"module App.Main exposing (main, Form(..), Command(..))
 
 import Meta
+import Host
+import Platform
 
 /// Deployment form options
 @tag "form"
@@ -476,6 +480,8 @@ fn external_wasm_declared_heads_watch_and_derive_cache_invalidation() {
     let main = r#"module App.Main exposing (main, Item(..))
 
 import Meta exposing (plugin route, plugin widget, plugin ref_of)
+import Host
+import Platform
 
 route fn ping = "pong"
 

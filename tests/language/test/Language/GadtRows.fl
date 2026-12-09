@@ -2,6 +2,7 @@
 module Language.GadtRows exposing (tests)
 
 import Scope
+import Test
 
 service Db =
   get : Int ->{} Int

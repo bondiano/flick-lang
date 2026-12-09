@@ -4,6 +4,8 @@
 // outlive it, `FLICK-G002` when escaping its scope or stored without one).
 module App.Rank2QualifierFail exposing (..)
 
+import Resource
+
 type Handle (s : Region) = Handle
 
 use_handle : Handle s ->{} Unit
@@ -368,62 +370,62 @@ swap_class_ref :
   Ref (forall a. Show a => a ->{} Unit) ->
   Ref (forall a. Eq a => a ->{} Unit)
 let swap_class_ref r = r
-//~ FLICK-G003 @14:16-14:27
-//~ FLICK-G003 @20:17-20:28
-//~ FLICK-T097 @20:29-20:51 is shorter with `(f v _)`
-//~ FLICK-G003 @26:20-26:31
-//~ FLICK-G003 @31:22-31:33
-//~ FLICK-G003 @37:26-37:37
-//~ FLICK-G003 @44:3-44:14
-//~ FLICK-G003 @51:24-51:35
-//~ FLICK-G003 @57:25-57:36
-//~ FLICK-G003 @64:27-64:38
-//~ FLICK-G003 @72:27-72:38
-//~ FLICK-G003 @77:31-77:50
-//~ FLICK-G003 @83:28-83:39
-//~ FLICK-G003 @89:22-89:33
-//~ FLICK-G003 @100:37-100:48
-//~ FLICK-G002 @111:34-111:40 this uses region `s`, which the type of this function does not keep live
-//~ FLICK-G002 @116:3-116:19 this uses region `s`, which the expected type `Unit ->{} Unit` does not keep live
-//~ FLICK-G002 @121:54-121:66 this uses `s`, which the expected type `Int -> Unit ->{} Unit` does not keep live
-//~ FLICK-G003 @127:34-127:45
-//~ FLICK-G003 @132:32-132:43
-//~ FLICK-G002 @142:13-142:19
-//~ FLICK-G002 @148:3-148:6
-//~ FLICK-G002 @154:3-154:64
-//~ FLICK-G002 @161:45-161:50
-//~ FLICK-G002 @167:46-167:51
-//~ FLICK-G002 @174:16-174:17
-//~ FLICK-G002 @177:44-177:45
-//~ FLICK-G002 @182:16-182:17
-//~ FLICK-G002 @186:44-186:45
-//~ FLICK-G002 @190:53-190:65
-//~ FLICK-G002 @194:45-194:57
-//~ FLICK-G002 @201:16-201:28
-//~ FLICK-G002 @207:16-207:28
-//~ FLICK-G002 @214:16-214:28
-//~ FLICK-G002 @220:16-220:28
-//~ FLICK-G002 @240:5-241:55
-//~ FLICK-G002 @243:3-243:12
-//~ FLICK-G002 @248:5-249:62
-//~ FLICK-G002 @251:3-251:12
-//~ FLICK-G002 @256:5-257:65
-//~ FLICK-G002 @259:3-259:15
-//~ FLICK-G003 @268:3-268:14
-//~ FLICK-G003 @275:3-275:14
-//~ FLICK-G002 @280:5-281:22
-//~ FLICK-G002 @283:3-283:12
-//~ FLICK-G002 @292:18-292:19
-//~ FLICK-G002 @301:18-301:19
-//~ FLICK-G001 @312:18-312:19
-//~ FLICK-G002 @322:18-322:19
-//~ FLICK-G002 @331:18-331:19
-//~ FLICK-G002 @336:45-336:50
-//~ FLICK-G002 @339:50-339:55
-//~ FLICK-G001 @342:48-342:53
-//~ FLICK-G002 @345:46-345:51
-//~ FLICK-G002 @349:47-349:52
-//~ FLICK-T003 @355:23-355:24
-//~ FLICK-T003 @360:19-360:20
-//~ FLICK-T003 @365:27-365:28
-//~ FLICK-T003 @370:24-370:25
+//~ FLICK-G003 @16:16-16:27
+//~ FLICK-G003 @22:17-22:28
+//~ FLICK-T097 @22:29-22:51 is shorter with `(f v _)`
+//~ FLICK-G003 @28:20-28:31
+//~ FLICK-G003 @33:22-33:33
+//~ FLICK-G003 @39:26-39:37
+//~ FLICK-G003 @46:3-46:14
+//~ FLICK-G003 @53:24-53:35
+//~ FLICK-G003 @59:25-59:36
+//~ FLICK-G003 @66:27-66:38
+//~ FLICK-G003 @74:27-74:38
+//~ FLICK-G003 @79:31-79:50
+//~ FLICK-G003 @85:28-85:39
+//~ FLICK-G003 @91:22-91:33
+//~ FLICK-G003 @102:37-102:48
+//~ FLICK-G002 @113:34-113:40 this uses region `s`, which the type of this function does not keep live
+//~ FLICK-G002 @118:3-118:19 this uses region `s`, which the expected type `Unit ->{} Unit` does not keep live
+//~ FLICK-G002 @123:54-123:66 this uses `s`, which the expected type `Int -> Unit ->{} Unit` does not keep live
+//~ FLICK-G003 @129:34-129:45
+//~ FLICK-G003 @134:32-134:43
+//~ FLICK-G002 @144:13-144:19
+//~ FLICK-G002 @150:3-150:6
+//~ FLICK-G002 @156:3-156:64
+//~ FLICK-G002 @163:45-163:50
+//~ FLICK-G002 @169:46-169:51
+//~ FLICK-G002 @176:16-176:17
+//~ FLICK-G002 @179:44-179:45
+//~ FLICK-G002 @184:16-184:17
+//~ FLICK-G002 @188:44-188:45
+//~ FLICK-G002 @192:53-192:65
+//~ FLICK-G002 @196:45-196:57
+//~ FLICK-G002 @203:16-203:28
+//~ FLICK-G002 @209:16-209:28
+//~ FLICK-G002 @216:16-216:28
+//~ FLICK-G002 @222:16-222:28
+//~ FLICK-G002 @242:5-243:55
+//~ FLICK-G002 @245:3-245:12
+//~ FLICK-G002 @250:5-251:62
+//~ FLICK-G002 @253:3-253:12
+//~ FLICK-G002 @258:5-259:65
+//~ FLICK-G002 @261:3-261:15
+//~ FLICK-G003 @270:3-270:14
+//~ FLICK-G003 @277:3-277:14
+//~ FLICK-G002 @282:5-283:22
+//~ FLICK-G002 @285:3-285:12
+//~ FLICK-G002 @294:18-294:19
+//~ FLICK-G002 @303:18-303:19
+//~ FLICK-G001 @314:18-314:19
+//~ FLICK-G002 @324:18-324:19
+//~ FLICK-G002 @333:18-333:19
+//~ FLICK-G002 @338:45-338:50
+//~ FLICK-G002 @341:50-341:55
+//~ FLICK-G001 @344:48-344:53
+//~ FLICK-G002 @347:46-347:51
+//~ FLICK-G002 @351:47-351:52
+//~ FLICK-T003 @357:23-357:24
+//~ FLICK-T003 @362:19-362:20
+//~ FLICK-T003 @367:27-367:28
+//~ FLICK-T003 @372:24-372:25

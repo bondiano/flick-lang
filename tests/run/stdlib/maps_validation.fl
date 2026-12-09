@@ -5,6 +5,11 @@
 module App.Main exposing (main)
 
 import Validation exposing (Validation)
+import Host
+import HashMap
+import EqHash
+import Platform
+import HashSet
 
 type alias Form = { name : String; age : Float }
 

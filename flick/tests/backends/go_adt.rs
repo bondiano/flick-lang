@@ -59,6 +59,8 @@ const ALLOC_APP_FL: &str = r#"module App exposing (main)
 
 import Types
 import Worker
+import Host
+import Platform
 
 keep : a -> Int
 foreign pure keep from inline "func(_ *flickrt.Fiber, _ flickrt.Value) flickrt.Value { return int32(0) }"
@@ -274,6 +276,11 @@ instance Show Custom =
 const SEMANTICS_APP_FL: &str = r#"module App exposing (main)
 
 import Types exposing (Color(..), Shape(..), Note, Envelope(..), Custom(..))
+import Host
+import HashMap
+import Codec
+import Json
+import Platform
 
 id_poly : a -> a
 let id_poly x = /* a generic function of this module */ x

@@ -2,6 +2,9 @@
 // `Resource` lives in the rest of the block, as in the explicit callback.
 module App.UseLeases exposing (..)
 
+import Resource
+import ScopedRef
+
 type Raw
 
 make_conn : String ->{} Raw

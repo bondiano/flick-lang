@@ -5,6 +5,13 @@
 // built in a `ui { }` block that escapes the scope of the file it holds.
 module App.Children exposing (..)
 
+import Ui.Event
+import Effect
+import Ui.Dom
+import Atom
+import Host
+import File
+
 type error Refused = Refused String
 
 // a plain list may be empty
@@ -23,7 +30,7 @@ let input_children =
   Ui.input { value = ""; placeholder = ""; on_input = Ui.Event.latest (fun _ -> Effect.void) } [
     Ui.text "x",
   ]
-//~ FLICK-T003 @23:3-25:4 this is not a function: it has type `Ui`,
+//~ FLICK-T003 @30:3-32:4 this is not a function: it has type `Ui`,
 
 // named places are exact fields
 panel_no_header : Ui
@@ -50,7 +57,7 @@ let refusing n = ui {
     {
       disabled = false;
       on_click = Ui.Event.exhaust (fun _ -> task { Fail.fail (Refused "no") });
-      //~ FLICK-E002 @52:52-52:76 does not allow error `Refused`
+      //~ FLICK-E002 @59:52-59:76 does not allow error `Refused`
     }
 }
 
@@ -76,7 +83,7 @@ let escaping path = scope {
           });
       }
   }
-  //~ FLICK-G001 @66:3-78:4 this value holds region `s`, but the expected
+  //~ FLICK-G001 @73:3-85:4 this value holds region `s`, but the expected
 }
 
 // bound to a local first, it still cannot leave
@@ -97,5 +104,5 @@ let escaping_bound path = scope {
       }
   }
   view
-  //~ FLICK-G001 @99:3-99:7 this value holds region `s`
+  //~ FLICK-G001 @106:3-106:7 this value holds region `s`
 }

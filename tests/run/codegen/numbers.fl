@@ -2,6 +2,9 @@
 // `==` is SameValueZero.
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 line : Bool -> String
 let line = show
 

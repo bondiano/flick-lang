@@ -1,5 +1,8 @@
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 module Outer exposing (answer) =
   let seed = 41
 

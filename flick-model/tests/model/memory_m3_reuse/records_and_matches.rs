@@ -6,6 +6,8 @@ const RECORD_REUSE_SOURCE: &str = r#"
 module App.Main exposing (main)
 
 import Arena
+import Host
+import Platform
 
 type alias Point = { x : Int; y : Int }
 type alias Point3 = { x : Int; y : Int; z : Int }
@@ -119,6 +121,9 @@ dropz=10,5
 fn partial_matches_guards_wildcards_nested_patterns_and_whole_alias_safety() {
     let source = r#"
 module App.Main exposing (main)
+
+import Host
+import Platform
 
 type Boxed = Box Int | EmptyBox
 type PairBox = PairBox Boxed Boxed | EmptyPair

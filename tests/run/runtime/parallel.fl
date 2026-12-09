@@ -4,6 +4,12 @@
 // out of time are interrupted.
 module App.Main exposing (main)
 
+import Host
+import Platform
+import Duration
+import Effect
+import Deferred
+
 type error Oops = Oops String
 
 say : String ->{Host.Console} Unit

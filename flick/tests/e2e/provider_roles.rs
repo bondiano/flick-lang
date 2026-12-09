@@ -78,6 +78,8 @@ module App.Main exposing (main)
 import App.Env.Primary as Primary
 import App.Env.Replica as Replica
 import App.Service as Service
+import Host
+import Platform
 
 fake_primary : Ref (List String) -> Layer none none {Primary.Store}
 let fake_primary trace =
@@ -171,6 +173,8 @@ module App.Main exposing (read_both, main)
 
 import Lib.Env.Primary as Primary
 import Lib.Env.Replica as Replica
+import Host
+import Platform
 
 read_both : String ->{Primary.Store, Replica.Store} String
 let read_both key =

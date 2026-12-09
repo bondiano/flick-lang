@@ -1,5 +1,8 @@
 module App.RpcFlipped exposing (..)
 
+import Codec
+import Rpc
+
 // Both sides remain Json, but binary encoding must retain the structured
 // dictionary schema on the decoded side of json_string before flipping.
 flipped : PureCodec Json Json

@@ -2,6 +2,11 @@
 // view reading an atom as a server does, the same HTML on every call.
 module App.Main exposing (main)
 
+import Atom
+import Host
+import Platform
+import Ui.Server
+
 greeting : Atom.Writable String
 let greeting = Atom.make "Hello"
 

@@ -31,6 +31,11 @@ const HTTP_ATTACH_MAIN: &str = r#"module App.Main exposing (main, greeting, hand
 import Http.Server
 import Http.ServerRequest exposing (ServerRequest)
 import Http.ServerResponse exposing (ServerResponse)
+import Host
+import Platform
+import Effect
+import Http.ServerError
+import App
 
 greeting : String
 let greeting = "hello"
@@ -304,6 +309,8 @@ fn assert_http_attach_hotswap(
 const TCP_ATTACH_MAIN: &str = r#"module App.Main exposing (greeting, main)
 
 import Host
+import Effect
+import Duration
 
 greeting : String
 let greeting = "hello"
@@ -460,6 +467,8 @@ fn without_attach_flag_no_socket_is_opened_in_debug_or_release() {
     let main_src = r#"module App.Main exposing (main)
 
 import Host
+import Effect
+import Duration
 
 main : Unit ->{Host.Console, Async, Host.Clock} Unit
 let main () =

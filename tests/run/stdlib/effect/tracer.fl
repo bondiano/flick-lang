@@ -2,6 +2,11 @@
 // links, attributes and status, and the references that steer tracing.
 module App.Main exposing (main)
 
+import Tracer
+import Host
+import Platform
+import LogLevel
+
 options : Tracer.SpanOptions
 let options = {
   attributes = [("user", "ada")]

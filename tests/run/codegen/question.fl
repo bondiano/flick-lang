@@ -3,6 +3,9 @@
 // error.
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 type error Invalid = Invalid String
 
 half : Float -> Option Float

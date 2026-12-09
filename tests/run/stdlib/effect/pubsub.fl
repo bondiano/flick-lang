@@ -2,6 +2,10 @@
 // subscriptions that belong to a `scope`.
 module App.Main exposing (main)
 
+import Host
+import Platform
+import PubSub
+
 say : String ->{Host.Console} Unit
 let say = Platform.stdout_line
 

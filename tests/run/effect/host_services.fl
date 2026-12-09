@@ -2,6 +2,8 @@ module App.Main exposing (main)
 
 import Host
 import Log
+import Platform
+import Random
 
 inspect : Unit ->{Host.Clock, Host.Random, Host.Environment, Host.Arguments, Host.Console} Unit
 let inspect () =

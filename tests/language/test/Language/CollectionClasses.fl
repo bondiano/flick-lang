@@ -15,6 +15,13 @@ import Language.CollectionClassDefs exposing (
   generic_summary,
   packed_sized_override,
 )
+import Bytes
+import Test
+import Chunk
+import HashMap
+import EqHash
+import HashSet
+import Trie
 
 type error Stop = Stop Int
   deriving Eq, Show

@@ -272,6 +272,8 @@ where
 fn unsupported_ops_and_cyclic_contracts_report_t082_and_are_never_assumed() {
     let unsupported = r"module App.Unsupported exposing (mul_bad, div_bad, rec_bad, eff_bad)
 
+import Host
+
 mul_bad : Int -> Int -> Int
 let mul_bad a b
 where

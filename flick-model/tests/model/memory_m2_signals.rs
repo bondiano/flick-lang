@@ -7,6 +7,10 @@ const MEMO_ABORT_REBUILD_OVERLAPPING_SOURCE: &str = r#"
 module App.Main exposing (main)
 
 import Arena
+import Host
+import Effect
+import Deferred
+import Context
 
 effect Halt =
   abort halt : forall a. String ->{} a
@@ -133,6 +137,10 @@ const FAILING_TAIL_EXIT_CAUSE_SOURCE: &str = r#"
 module App.Main exposing (main)
 
 import Arena
+import Host
+import Context
+import Resource
+import Effect
 
 type error SigErr = SigErr String
 

@@ -3,6 +3,8 @@
 // generic `Scope.defer` helpers, and contextual identifiers.
 module App.DeferPass exposing (..)
 
+import Host
+
 type error Boom = Boom String
 
 service Outer =

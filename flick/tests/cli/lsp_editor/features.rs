@@ -211,6 +211,10 @@ fn outline_tokens_folding_hints_and_signature_help() {
 fn private_route_patterns_and_url_companion_have_hover_documentation() {
     let source = "module App.Pages exposing (profile)
 
+import Atom
+import Codec
+import Schema
+
 type error NotFound = NotFound
   deriving Schema
 

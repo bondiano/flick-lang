@@ -36,6 +36,10 @@ fn check_source(source: &str) -> Vec<(Path, TypeError)> {
 fn lowered_operand_before_with_owner_evidence_checks_rank_two_record_field() {
     let source = r#"module App.Main exposing (main)
 
+import RcMap
+import Duration
+import Host
+
 acquire : String ->{Scope s} String
 let acquire = identity
 
@@ -62,6 +66,10 @@ let main () =
 #[test]
 fn lowered_operand_with_effectful_sibling_field_and_pipe_checks_rank_two_field() {
     let source = r#"module App.Main exposing (main)
+
+import RcMap
+import Duration
+import Host
 
 acquire : String ->{Scope s} String
 let acquire = identity
@@ -121,6 +129,9 @@ fn stdlib_effect_cache_checks_in_model() {
 #[test]
 fn local_signatures_with_enclosing_tyvars_scopes_and_constraints_check() {
     let source = r#"module App.LocalSigs exposing (wrap_poly, nested_scopes, local_constrained, local_rec_capture, inline_rank2)
+
+import Resource
+import Host
 
 open_res : String ->{Scope s} String
 let open_res name =

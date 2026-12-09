@@ -2,6 +2,10 @@
 // patterns have independently specified results in the model and JS/Go.
 module App.Main exposing (main)
 
+import BigInt
+import Host
+import Platform
+
 multiply : BigInt -> BigInt -> BigInt
 let multiply = (*)
 

@@ -1,5 +1,8 @@
 module App.RenderEffects exposing (..)
 
+import Atom
+import App
+
 count : Atom.Writable Float
 let count = Atom.make 0
 
@@ -41,7 +44,7 @@ let suspends =
     ui { text "x" }
   )
 
-//~ FLICK-U004 @9:5-9:21 a view's render and a derived atom only read atoms: service `Write` is not allowed here
-//~ FLICK-U004 @16:5-16:28 service `Write` is not allowed here
-//~ FLICK-U004 @26:5-26:22 service `Log` is not allowed here
-//~ FLICK-U004 @33:5-33:18 error `AppError` is not allowed here
+//~ FLICK-U004 @12:5-12:21 a view's render and a derived atom only read atoms: service `Write` is not allowed here
+//~ FLICK-U004 @19:5-19:28 service `Write` is not allowed here
+//~ FLICK-U004 @29:5-29:22 service `Log` is not allowed here
+//~ FLICK-U004 @36:5-36:18 error `AppError` is not allowed here

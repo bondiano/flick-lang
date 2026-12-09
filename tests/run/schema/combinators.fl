@@ -3,6 +3,10 @@
 // errors and the same URLs, on each target.
 module App.Main exposing (main)
 
+import Json
+import Host
+import Platform
+
 type alias Point = {
   x : Int
   label : Option String

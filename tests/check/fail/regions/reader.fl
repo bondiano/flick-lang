@@ -3,6 +3,8 @@
 // that function, by its result, a closure or an atom.
 module App.Reader exposing (..)
 
+import Atom
+
 count : Atom.Writable Float
 let count = Atom.make 7
 
@@ -33,8 +35,8 @@ let partial =
     (fun | ys, () -> Seq.to_list ys) xs
   )
 
-//~ FLICK-G001 @10:38-10:77 holds the reader of a lazy `for`
-//~ FLICK-G001 @13:17-13:56 holds the reader of a lazy `for`
-//~ FLICK-G002 @19:5-19:29 cannot leave the function whose atoms it reads
-//~ FLICK-G002 @26:5-26:31 this function uses `xs`, which holds the reader
-//~ FLICK-G002 @33:6-33:36 this function holds the reader
+//~ FLICK-G001 @12:38-12:77 holds the reader of a lazy `for`
+//~ FLICK-G001 @15:17-15:56 holds the reader of a lazy `for`
+//~ FLICK-G002 @21:5-21:29 cannot leave the function whose atoms it reads
+//~ FLICK-G002 @28:5-28:31 this function uses `xs`, which holds the reader
+//~ FLICK-G002 @35:6-35:36 this function holds the reader

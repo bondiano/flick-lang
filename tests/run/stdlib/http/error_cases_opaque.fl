@@ -3,6 +3,11 @@
 // refused when it is made, not answered with the first case's status.
 module App.Main exposing (main)
 
+import Codec
+import HttpApi
+import Host
+import Platform
+
 type error Conflict = Conflict String
 
 type error Unprocessable = Unprocessable String

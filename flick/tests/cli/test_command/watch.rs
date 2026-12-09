@@ -12,6 +12,10 @@ use super::project;
 
 const SLOW: &str = r#"module Test.Slow exposing (tests)
 
+import Resource
+import Platform
+import Test
+
 sleep : Float ->{Async;} Unit
 foreign sleep from "./sleep.mjs" "sleep"
 

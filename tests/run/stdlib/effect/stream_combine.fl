@@ -1,6 +1,14 @@
 // `Stream`: streams combined, merged, zipped and split.
 module App.Main exposing (main)
 
+import Duration
+import Host
+import Platform
+import Stream
+import Schedule
+import Latch
+import Queue
+
 ms1 : Duration.Duration
 let ms1 = Result.with_default Duration.zero (Duration.millis 1)
 

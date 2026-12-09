@@ -68,6 +68,7 @@ fn repl_string_to_lower_lowers_with_demand_driven_builtins() {
 #[test]
 fn repl_combiner_bigint_max_lowers_with_demand_driven_builtins() {
     let mut session = Session::new();
+    session.enter("import Combiner").expect("Combiner imports");
     let accepted = session
         .enter("Combiner.combine Combiner.bigint_max 1n 2n")
         .expect("Combiner.combine Combiner.bigint_max checks");
@@ -79,12 +80,14 @@ fn repl_combiner_bigint_max_lowers_with_demand_driven_builtins() {
 
 #[test]
 fn repl_schema_redacted_and_datetime_lower_with_demand_driven_builtins() {
-    for expr in [
-        "Schema.redacted Schema.string",
-        "DateTime.from_epoch_seconds 0.0",
-        "BigDecimal.from_integer 42n",
+    for (module, expr) in [
+        ("Schema", "Schema.redacted Schema.string"),
+        ("DateTime", "DateTime.from_epoch_seconds 0.0"),
+        ("BigDecimal", "BigDecimal.from_integer 42n"),
     ] {
         let mut session = Session::new();
+        (session.enter(&format!("import {module}")))
+            .unwrap_or_else(|e| panic!("{module} failed to import: {e:?}"));
         let accepted = session
             .enter(expr)
             .unwrap_or_else(|e| panic!("{expr} failed to check: {e:?}"));

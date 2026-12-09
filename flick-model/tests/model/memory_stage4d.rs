@@ -105,6 +105,11 @@ fn stage4d_wave1_observability_request_crypto_corpus_match_stdout_with_zero_leak
 fn stage4d_fuel_prefix_sweeps_release_observability_metric_and_request_roots() {
     let src = r#"module App.Stage4dSweep exposing (main)
 
+import Tracer
+import Metric
+import RequestResolver
+import Request
+
 opts : Tracer.SpanOptions
 let opts = {
   attributes = [("k", "v")]

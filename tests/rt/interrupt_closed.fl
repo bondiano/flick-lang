@@ -1,6 +1,10 @@
 // Scheduler preemption does not require an Async operation in a function's row.
 module App.Main exposing (main)
 
+import Host
+import Effect
+import Platform
+
 effect Probe =
   tail ping : Unit ->{} Unit
 

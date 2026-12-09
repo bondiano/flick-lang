@@ -5,6 +5,9 @@
 // a class constraint.
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 effect Ask =
   ask : Int ->{} Int
 

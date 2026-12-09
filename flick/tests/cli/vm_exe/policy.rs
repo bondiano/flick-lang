@@ -183,7 +183,7 @@ fn mismatched_hashes_and_missing_runtime_are_refused_naming_both_hashes() {
         "vm_exe_hash_mismatch",
         &[(
             "hello.fl",
-            "module Hello exposing (main)\n\nmain : Unit ->{Host.Console} Unit\nlet main () = Platform.stdout_line \"ok\"\n",
+            "module Hello exposing (main)\n\nimport Host\nimport Platform\n\nmain : Unit ->{Host.Console} Unit\nlet main () = Platform.stdout_line \"ok\"\n",
         )],
     );
     assert!(
@@ -254,6 +254,9 @@ fn mismatched_hashes_and_missing_runtime_are_refused_naming_both_hashes() {
 fn verify_capability_grants_exe(isolated: &Path) {
     let env_src = "\
 module App.Main exposing (main)
+
+import Host
+import Platform
 
 main : Unit ->{Host.Console, Host.Environment} Unit
 let main () =
@@ -328,6 +331,9 @@ fn build_time_capabilities_and_limits_are_enforced_in_standalone_executables() {
     let spin_src = "\
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 spin : Int -> Int
 let rec spin n = spin (n + 1)
 
@@ -375,6 +381,9 @@ let main () =
     let deep_toml = format!("{APP}\n[target.vm]\nexe = true\nmax-stack-depth = \"20\"\n");
     let deep_src = "\
 module App.Main exposing (main)
+
+import Host
+import Platform
 
 depth : Int -> Int
 let rec depth n = if n <= 0 then 0 else 1 + depth (n - 1)

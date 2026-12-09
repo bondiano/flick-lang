@@ -7,6 +7,11 @@ use flick_core::build::runner_path;
 
 const AOT_APP: &str = r#"module Main exposing (main)
 
+import Codec
+import Host
+import Json
+import Platform
+
 type alias Point = { x : Float; y : Float }
   deriving Schema
 

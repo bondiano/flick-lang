@@ -74,6 +74,9 @@ tier = \"0\"
     let main = "\
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 main : Unit ->{Host.Console} Unit
 let main () =
   Platform.stdout_line \"hello from vm project\"
@@ -304,6 +307,8 @@ target = \"vm\"
 module App.Main exposing (main)
 
 import Ui
+import Host
+import Platform
 
 main : Unit ->{Host.Console} Unit
 let main () = Platform.stdout_line \"ok\"
@@ -386,6 +391,8 @@ entry = \"App.Main\"
 module App.Main exposing (main)
 
 import VmOnly.Greeting
+import Host
+import Platform
 
 main : Unit ->{Host.Console} Unit
 let main () = Platform.stdout_line VmOnly.Greeting.message
@@ -511,6 +518,9 @@ fn run_tier1_executes_effects_and_reports_p012_with_span_for_unsupported() {
     let async_task = "\
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 main : Unit ->{Host.Console} Unit
 let main () =
   let n = await (task { 7 })
@@ -530,6 +540,9 @@ let main () =
 
     let unsupported = "\
 module App.Main exposing (main)
+
+import Host
+import Platform
 
 custom_ext : Int -> Int
 foreign pure custom_ext from \"custom:ext\" \"customExt\"
@@ -611,6 +624,9 @@ fn run_tier1_control_handlers_and_result_unwind_match_tier0() {
 
     let main = "\
 module App.Main exposing (main)
+
+import Host
+import Platform
 
 type error Boom = Boom String
 

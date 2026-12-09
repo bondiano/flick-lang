@@ -2,6 +2,9 @@
 // fails as its dictionary is made fails there, before anything else runs.
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 class Named a =
   named : a -> String
 

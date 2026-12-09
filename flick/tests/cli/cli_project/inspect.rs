@@ -78,6 +78,7 @@ fn inspect_writes_a_readable_builtin_interface() {
 fn inspect_output_release_matches_build_release() {
     let source = concat!(
         "module App.Main exposing (main, helper)\n\n",
+        "import Host\nimport Platform\n\n",
         "helper : Int -> Int\n",
         "let helper x = Option.with_default 0 (Some (x + 1))\n\n",
         "main : Unit ->{Host.Console; AppError} Unit\n",

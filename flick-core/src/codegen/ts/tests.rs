@@ -138,7 +138,7 @@ fn a_gadt_is_a_union_of_its_cases_without_dictionaries() {
 #[test]
 fn unit_never_and_empty_rows_have_distinct_typescript_types() {
     let out = project(
-        "module App.Shapes exposing (..)\n\
+        "module App.Shapes exposing (..)\n\nimport Effect\n\
          type error Oops = Oops\n\
          skip : Unit -> Unit\nlet skip u = u\n\
          absurd : Never -> Float\nlet absurd n = 1\n\

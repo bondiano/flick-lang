@@ -367,6 +367,9 @@ fn check_validates_standalone_fln_files() {
 fn t051_fix_does_not_eagerly_evaluate_field_receiver_fallback() {
     let text = r#"module App.Main exposing (main)
 
+import Host
+import Platform
+
 fallback : Ref Int ->{} { value : Int }
 let fallback calls =
   Ref.update calls (+ 1)
@@ -409,6 +412,9 @@ let main () =
 #[test]
 fn t047_fix_does_not_short_circuit_partial_filter_predicate() {
     let text = r#"module App.Main exposing (main)
+
+import Host
+import Platform
 
 only_first : Option Int -> Bool
 let only_first item =

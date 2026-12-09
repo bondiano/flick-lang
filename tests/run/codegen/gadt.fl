@@ -5,6 +5,8 @@
 module App.Main exposing (main)
 
 import TypeEq exposing (TypeEq(..))
+import Host
+import Platform
 
 type Expr a =
   | IntLit Int : Expr Int

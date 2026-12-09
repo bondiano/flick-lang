@@ -26,6 +26,8 @@ const BASE: &str = "module App.Base exposing (x, Point(..))\n\ntype Point = Poin
 const MAIN: &str = "module App.Main exposing (main)
 
 import App.Base exposing (x)
+import Host
+import Platform
 
 main : Unit ->{Host.Console; AppError} Unit
 let main () = Platform.stdout_line (show (x + 1.0))

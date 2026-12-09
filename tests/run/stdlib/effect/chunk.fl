@@ -1,6 +1,10 @@
 // `Chunk` and non-empty chunks.
 module App.Main exposing (main)
 
+import Host
+import Platform
+import Chunk
+
 line : String -> String ->{Host.Console} Unit
 let line label text = Platform.stdout_line (label ++ ": " ++ text)
 

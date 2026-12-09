@@ -1,5 +1,8 @@
 module Main exposing (main)
 
+import Host
+import Platform
+
 stop_before_source : Bool ->{Host.Console} Unit
 let stop_before_source flag =
   for _ <- (if flag then break else [1]) do Platform.stdout_line "unreachable"

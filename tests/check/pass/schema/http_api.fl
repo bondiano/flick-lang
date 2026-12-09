@@ -4,6 +4,7 @@
 module App.Api exposing (..)
 
 import HttpApi.Derive exposing (..)
+import Codec
 
 type alias Name = { name : String }
   deriving Schema

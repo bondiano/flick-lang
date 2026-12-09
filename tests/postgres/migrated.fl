@@ -8,6 +8,8 @@ module App.Migrated exposing (main)
 import Sql exposing (Pg, EncodeError, DbError, DecodeError)
 import Database exposing (Database)
 import Database.Migrate exposing (MigrationError(..))
+import Host
+import Platform
 
 sql migration 1 "people" {
   create table people (

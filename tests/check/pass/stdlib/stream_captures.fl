@@ -2,6 +2,9 @@
 // the stream holds the callback's region, and consuming it there is fine.
 module App.StreamCaptures exposing (..)
 
+import PubSub
+import Stream
+
 /// Each element plus the next value of a subscription.
 summed : PubSub.PubSub Int ->{} List Int
 let summed hub = scope {

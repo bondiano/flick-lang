@@ -5,6 +5,9 @@
 // top of an arm or inside it.
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 type error NotFound = NotFound String
 
 type error Timeout = Timeout Float

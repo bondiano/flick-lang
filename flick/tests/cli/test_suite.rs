@@ -12,6 +12,10 @@ use common::flick_in;
 
 const SUITE: &str = r#"module Test.Sample exposing (tests)
 
+import Host
+import Platform
+import Test
+
 service Box =
   value : Unit ->{} String
 

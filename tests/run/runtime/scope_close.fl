@@ -3,6 +3,9 @@
 // failing release joins the body's failure.
 module App.Main exposing (main)
 
+import Host
+import Resource
+
 type error Oops = Oops String
 
 /// Prints through the trusted host adapter: a finalizer that prints may

@@ -3,6 +3,9 @@
 // `provide` that replaces the service.
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 service Tag =
   primary : String ->{} String
   secondary : String ->{} String

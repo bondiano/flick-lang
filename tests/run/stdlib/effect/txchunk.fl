@@ -1,6 +1,12 @@
 // Transactional chunks from `TxChunk`.
 module App.Main exposing (main)
 
+import TxChunk
+import Tx
+import Chunk
+import Host
+import Platform
+
 type error Stop = Stop
 
 contents : TxChunk.TxChunk Float ->{Tx.Transaction} List Float

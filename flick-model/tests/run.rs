@@ -385,6 +385,9 @@ fn a_case_the_model_does_not_run_says_why() {
 #[test]
 fn nested_labeled_loop_break_outer() {
     let text = r"module Main exposing (main)
+
+import Host
+import Platform
 main : Unit ->{Host.Console} Unit
 let main () =
   let result =
@@ -408,6 +411,9 @@ let main () =
 #[test]
 fn nested_labeled_loop_continue_outer() {
     let text = r"module Main exposing (main)
+
+import Host
+import Platform
 main : Unit ->{Host.Console} Unit
 let main () =
   let mut outer_count = 0
@@ -433,6 +439,9 @@ let main () =
 #[test]
 fn three_level_nested_labeled_loop_break_ancestor() {
     let text = r"module Main exposing (main)
+
+import Host
+import Platform
 main : Unit ->{Host.Console} Unit
 let main () =
   let mut trace = 0
@@ -459,6 +468,9 @@ let main () =
 #[test]
 fn nested_labeled_loop_break_across_try() {
     let text = r"module Main exposing (main)
+
+import Host
+import Platform
 type error Missing = Missing
 
 main : Unit ->{Host.Console} Unit
@@ -483,6 +495,9 @@ let main () =
 #[test]
 fn nested_labeled_loops_support_distinct_types_for_and_try() {
     let text = r#"module Main exposing (main)
+
+import Host
+import Platform
 type error Missing = Missing
 
 main : Unit ->{Host.Console} Unit

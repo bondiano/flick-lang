@@ -3,6 +3,9 @@
 // returns into the `result { ... }` boundary.
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 type error Boom = Boom Int
   deriving Eq, Show
 

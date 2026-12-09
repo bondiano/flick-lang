@@ -5,7 +5,7 @@
 
 use super::tests::app;
 
-const SHAPE: &str = "module App exposing (main)\n\n\
+const SHAPE: &str = "module App exposing (main)\n\nimport Host\nimport Platform\n\n\
      type Shape =\n  | Dot\n  | Line Int\n  | Pair Shape Shape\n\n";
 
 #[test]

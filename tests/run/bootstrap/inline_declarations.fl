@@ -1,5 +1,8 @@
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 module Child exposing (Tag(..), describe, Greeter, speak) =
   type Tag = Tag Int
 

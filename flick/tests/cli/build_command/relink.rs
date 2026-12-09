@@ -10,6 +10,8 @@ use super::{APP, flick_in, project};
 const MAIN: &str = r#"module App.Main exposing (main)
 
 import App.Lib
+import Host
+import Platform
 
 main : Unit ->{Host.Arguments, Host.Console; AppError} Unit
 let main () =

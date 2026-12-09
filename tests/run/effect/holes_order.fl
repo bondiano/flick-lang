@@ -3,6 +3,9 @@
 // whereas `f y x` evaluates `f`, `y`, then `x`.
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 say : String ->{Host.Console} Unit
 let say = Platform.stdout_line
 

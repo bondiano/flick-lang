@@ -3,6 +3,8 @@
 // needs (`../../pass/regions/stream_of_param.fl`).
 module App.StreamLate exposing (..)
 
+import Stream
+
 type File (s : Region)
 
 type error ReadError = ReadError String
@@ -18,5 +20,5 @@ late : String ->{Files; ReadError} List String
 let late path =
   let stream = scope { lines (Files.open_scoped path) }
   Stream.run_collect stream
-//~ FLICK-G002 @19:24-19:54 region `s` ends with its `scope`, so the value cannot leave it
-//~ FLICK-G002 @20:22-20:28 this value holds region `s`
+//~ FLICK-G002 @21:24-21:54 region `s` ends with its `scope`, so the value cannot leave it
+//~ FLICK-G002 @22:22-22:28 this value holds region `s`

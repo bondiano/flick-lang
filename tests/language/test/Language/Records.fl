@@ -3,6 +3,10 @@
 // labels in sorted order, whatever order the value was built in.
 module Language.Records exposing (tests)
 
+import Codec
+import Json
+import Test
+
 type alias Point = { x : Int; y : Int }
   deriving Schema
 

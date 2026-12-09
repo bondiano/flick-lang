@@ -3,6 +3,12 @@
 // `Record`.
 module App.Main exposing (main)
 
+import Combiner
+import Host
+import Platform
+import Reducer
+import Bool
+
 type alias Stats = { hits : Float; tags : List String }
 
 sum : Combiner.Combiner Float

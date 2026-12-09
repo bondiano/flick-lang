@@ -248,6 +248,7 @@ const UNWIND_SCENARIO_SOURCE: &str = r#"
 module App.Main exposing (main)
 
 import Arena
+import Host
 
 type error Boom = Boom String
 type Inner = Inner String Int
@@ -395,6 +396,8 @@ fn m4_boundary_ref_cycle_root_arena_retention_vs_prompt_acyclic_release() {
     let acyclic_src = r#"
 module App.Main exposing (main)
 
+import Host
+
 type Box = Box String
 
 main : Unit ->{Host.Console} Unit
@@ -404,6 +407,8 @@ let main () =
 "#;
     let cyclic_src = r#"
 module App.Main exposing (main)
+
+import Host
 
 type Node = Node String (Ref (Option Node))
 

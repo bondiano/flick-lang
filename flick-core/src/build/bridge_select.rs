@@ -47,7 +47,7 @@ mod tests {
 
     #[test]
     fn explicit_action_spans_select_the_adapter_ui_context() {
-        let module = lower_text("App", "module App exposing (run)\nrun : Unit ->{} Unit\nlet run () = Ui.Tracing.with_action_spans true (task { () })\n").expect("lowers");
+        let module = lower_text("App", "module App exposing (run)\n\nimport Ui.Tracing\nrun : Unit ->{} Unit\nlet run () = Ui.Tracing.with_action_spans true (task { () })\n").expect("lowers");
         assert_eq!(
             select_modules(once(&module), EffectBridge::Available),
             EffectBridge::AvailableWithUi
@@ -58,7 +58,7 @@ mod tests {
     fn a_native_atom_keeps_the_ui_free_of_effect() {
         let module = lower_text(
             "App",
-            "module App exposing (state)\nlet state = Atom.make 0\n",
+            "module App exposing (state)\n\nimport Atom\nlet state = Atom.make 0\n",
         )
         .expect("lowers");
         assert_eq!(
@@ -71,7 +71,7 @@ mod tests {
     fn a_serializable_atom_keeps_the_ui_free_of_effect() {
         let module = lower_text(
             "App",
-            "module App exposing (count, draft, item)\n\
+            "module App exposing (count, draft, item)\n\nimport Atom\nimport Codec\nimport Schema\n\
              let count = Atom.serializable (Codec.json Schema.number) (Atom.make 0)\n\
              draft : String -> Atom.Writable String\n\
              let draft = Atom.serializable_family (Codec.json Schema.string) (fun _ -> Atom.make \"\")\n\
@@ -90,6 +90,9 @@ mod tests {
         let module = lower_text(
             "App",
             r"module App exposing (page, to)
+
+import Atom
+import Ui
 type Page = Home | User Float
   deriving Eq, Show, Schema, Url
 page : Atom.Writable Page
@@ -109,7 +112,7 @@ let to target children = Ui.route_link { route = page; url = Page.url; to = targ
     fn a_stream_query_keeps_the_ui_free_of_effect() {
         let module = lower_text(
             "App",
-            "module App exposing (latest)\n\
+            "module App exposing (latest)\n\nimport Atom\nimport Stream\n\
              latest : Atom.Atom (Atom.Async Float none)\n\
              let latest = Atom.query_stream [\"stock\"] (Stream.from_list [7, 8])\n",
         )
@@ -126,7 +129,7 @@ let to target children = Ui.route_link { route = page; url = Page.url; to = targ
     #[test]
     fn a_client_of_a_procedure_keeps_rpc_on_flicks_runtime() {
         let text = format!(
-            "module App exposing (run)\n{PROCEDURE}run : Unit ->{{Async; Rpc.ClientError}} String\nlet run () = Rpc.call \"/rpc\" greet \"Ada\"\n"
+            "module App exposing (run)\n\nimport Codec\nimport Rpc\nimport Schema\n{PROCEDURE}run : Unit ->{{Async; Rpc.ClientError}} String\nlet run () = Rpc.call \"/rpc\" greet \"Ada\"\n"
         );
         let module = lower_text("App", &text).expect("lowers");
         assert_eq!(
@@ -138,7 +141,7 @@ let to target children = Ui.route_link { route = page; url = Page.url; to = targ
     #[test]
     fn a_server_takes_every_web_binding_from_the_adapter() {
         let text = format!(
-            "module App exposing (port, run)\n{PROCEDURE}run : Unit ->{{Async; Rpc.ClientError}} String\nlet run () = Rpc.call \"/rpc\" greet \"Ada\"\nport : Rpc.Server s -> Float\nlet port = Rpc.port\n"
+            "module App exposing (port, run)\n\nimport Codec\nimport Rpc\nimport Schema\n{PROCEDURE}run : Unit ->{{Async; Rpc.ClientError}} String\nlet run () = Rpc.call \"/rpc\" greet \"Ada\"\nport : Rpc.Server s -> Float\nlet port = Rpc.port\n"
         );
         let module = lower_text("App", &text).expect("lowers");
         assert_eq!(
@@ -150,7 +153,7 @@ let to target children = Ui.route_link { route = page; url = Page.url; to = targ
     #[test]
     fn an_http_response_on_rt_keeps_the_rpc_client_on_flicks_runtime() {
         let text = format!(
-            "module App exposing (page, run)\n{PROCEDURE}run : Unit ->{{Async; Rpc.ClientError}} String\nlet run () = Rpc.call \"/rpc\" greet \"Ada\"\npage : Http.ClientResponse.ClientResponse -> Http.ServerResponse.ServerResponse\nlet page = Http.ServerResponse.from_client_response\n"
+            "module App exposing (page, run)\n\nimport Codec\nimport Rpc\nimport Http.ClientResponse\nimport Http.ServerResponse\nimport Schema\n{PROCEDURE}run : Unit ->{{Async; Rpc.ClientError}} String\nlet run () = Rpc.call \"/rpc\" greet \"Ada\"\npage : Http.ClientResponse.ClientResponse -> Http.ServerResponse.ServerResponse\nlet page = Http.ServerResponse.from_client_response\n"
         );
         let module = lower_text("App", &text).expect("lowers");
         assert_eq!(
@@ -163,7 +166,7 @@ let to target children = Ui.route_link { route = page; url = Page.url; to = targ
     fn a_reexported_stream_renderer_keeps_the_ui_free_of_effect() {
         let module = lower_text(
             "App",
-            "module App exposing (stream)\nstream : String -> Ui -> Stream.Core.Stream {Async, Reactivity.Atom.Registry} none String\nlet stream = Ui.Server.stream\n",
+            "module App exposing (stream)\n\nimport Stream.Core\nimport Reactivity.Atom\nimport Ui.Server\nstream : String -> Ui -> Stream.Core.Stream {Async, Reactivity.Atom.Registry} none String\nlet stream = Ui.Server.stream\n",
         )
         .expect("lowers");
         assert_eq!(
@@ -177,7 +180,7 @@ let to target children = Ui.route_link { route = page; url = Page.url; to = targ
     }
     #[test]
     fn a_cloudflare_runner_owns_web_values_without_a_source_reference_to_its_run() {
-        let module = lower_text("App", "module App exposing (main)\nmain : Unit -> Http.ServerResponse.ServerResponse\nlet main () = Http.ServerResponse.empty Http.ServerResponse.defaults\n").expect("lowers");
+        let module = lower_text("App", "module App exposing (main)\n\nimport Http.ServerResponse\nmain : Unit -> Http.ServerResponse.ServerResponse\nlet main () = Http.ServerResponse.empty Http.ServerResponse.defaults\n").expect("lowers");
         assert_eq!(
             select_modules_with_roots(
                 once(&module),
@@ -192,7 +195,7 @@ let to target children = Ui.route_link { route = page; url = Page.url; to = targ
     fn pure_streams_stay_on_rt_without_effect_adapter() {
         let module = lower_text(
             "App",
-            "module App exposing (main)\n\
+            "module App exposing (main)\n\nimport Stream\n\
              main : Unit ->{} List Int\n\
              let main () = Stream.run_collect (Stream.map (+ 1) (Stream.range 1 5))\n",
         )
@@ -208,6 +211,9 @@ let to target children = Ui.route_link { route = page; url = Page.url; to = targ
         let module = lower_text(
             "App",
             r"module App exposing (main)
+
+import PubSub
+import Stream
 main : Unit ->{} List Int
 let main () =
   let hub : PubSub.PubSub Int = PubSub.unbounded { replay = None }

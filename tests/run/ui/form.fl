@@ -4,6 +4,17 @@
 // the name on input is interrupted when the user types again.
 module App.Main exposing (main)
 
+import Checks
+import Action
+import Ui
+import Ui.Event
+import Host
+import Platform
+import RawCause
+import Failure
+import Ui.Dom
+import Atom
+
 refined type Name = String where Checks.non_empty
   deriving Eq, Show, Schema
 

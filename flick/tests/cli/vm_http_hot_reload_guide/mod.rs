@@ -165,6 +165,7 @@ fn verify_step3_hotswap(repl: &mut LiveProcess, conn: &mut TcpStream) {
     repl.send_line(
         "let format_v2 s = \"{\\\"visits\\\":\" ++ show s.visits ++ \",\\\"version\\\":\\\"v2\\\"}\"",
     );
+    repl.send_line("import Http.Method");
     repl.send_line(
         ":redef handle : Http.ServerRequest.ServerRequest ->{} Http.ServerResponse.ServerResponse",
     );

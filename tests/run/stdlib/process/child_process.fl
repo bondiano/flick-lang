@@ -5,6 +5,12 @@
 module App.Main exposing (main)
 
 import Stream.Core exposing (Stream)
+import ChildProcess
+import Host
+import Platform
+import PlatformError
+import Stream
+import FileSystem
 
 /// The command line `script` in the system's shell.
 shell : Bool -> String -> ChildProcess.Command

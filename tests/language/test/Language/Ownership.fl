@@ -3,6 +3,9 @@
 // and one-shot fibers.
 module Language.Ownership exposing (tests)
 
+import Test
+import Queue
+
 type error Boom = Boom String
 
 linear type Ticket = Ticket Int

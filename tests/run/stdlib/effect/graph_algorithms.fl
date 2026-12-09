@@ -2,6 +2,10 @@
 // flows; invalid weights or nodes are a `GraphError`, never a defect.
 module App.Main exposing (main)
 
+import Graph
+import Host
+import Platform
+
 res : Show a => Result Graph.GraphError a -> String
 let res r =
   match r with

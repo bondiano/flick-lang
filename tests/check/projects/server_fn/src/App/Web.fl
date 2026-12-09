@@ -3,6 +3,8 @@
 module App.Web exposing (main)
 
 import App.Api
+import Rpc
+import App
 
 main : Unit ->{Async; AppError} Unit
 let main () =

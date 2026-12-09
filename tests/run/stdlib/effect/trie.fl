@@ -1,6 +1,10 @@
 // A trie: string keys in order, prefix queries, persistent updates.
 module App.Main exposing (main)
 
+import Trie
+import Host
+import Platform
+
 words : Trie.Trie Float
 let words = Trie.from_list [("she", 1), ("shells", 2), ("sea", 3), ("sells", 4)]
 

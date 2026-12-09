@@ -4,6 +4,9 @@
 // outcome reaches the caller.
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 open_raw : String ->{} String
 foreign effect open_raw from "./resources.mjs" "open"
 

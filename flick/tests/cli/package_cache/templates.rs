@@ -33,7 +33,7 @@ fn independent_projects_reuse_a_go_specialization_template() {
         (&b, 37, "debug", &b.join("generic-cache"), "generic", None),
     ] {
         let main = format!(
-            "module App.Main exposing (main)\nimport Geo exposing (repeat)\n\nmain : Unit ->{{Host.Console; AppError}} Unit\nlet main () = Platform.stdout_line (show (Option.with_default 0 (List.head (repeat {value}))))\n"
+            "module App.Main exposing (main)\nimport Geo exposing (repeat)\nimport Host\nimport Platform\n\nmain : Unit ->{{Host.Console; AppError}} Unit\nlet main () = Platform.stdout_line (show (Option.with_default 0 (List.head (repeat {value}))))\n"
         );
         fs::write(root.join("app/src/App/Main.fl"), main).expect("project-specific entry");
         let (status, stderr) = flick_output(

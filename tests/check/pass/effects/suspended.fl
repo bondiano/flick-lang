@@ -3,6 +3,8 @@
 // `Eff` value or a call that builds one is passed as it is.
 module App.Suspended exposing (..)
 
+import Effect
+
 type error Missing = Missing
 
 service Users =

@@ -4,6 +4,9 @@ use crate::types::builtin_sources;
 
 const MAIN: &str = "module App.Main exposing (..)
 
+import Ui
+import Check
+
 /// A person.
 type alias User =
   {
@@ -150,6 +153,7 @@ fn a_codec_label_shows_its_field_type() {
     let source = "module App.Main exposing (..)
 
 import Codec
+import Checks
 
 refined type Email = String where Checks.email
   deriving Schema

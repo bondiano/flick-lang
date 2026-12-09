@@ -4,6 +4,8 @@
 // signature without `^{s}`.
 module App.ElidedFormsFail exposing (..)
 
+import Resource
+
 type Raw
 
 make_conn : String ->{} Raw

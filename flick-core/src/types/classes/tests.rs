@@ -112,7 +112,7 @@ fn explicit_class_dictionary_has_the_class_method_shape() {
 
 #[test]
 fn explicit_superclass_dictionary_has_a_named_slot() {
-    let src = "module App.Dict exposing (hashing)\n\
+    let src = "module App.Dict exposing (hashing)\n\nimport Hash\n\
                hashing : Hash.Dict String\n\
                let hashing = Hash.dictionary { Eq = Eq.dictionary { eq = fun _ _ -> false }; hash = fun _ -> 0 }\n";
     let (diagnostics, _) = check_all(&[("App.Dict", src)]);
@@ -121,7 +121,7 @@ fn explicit_superclass_dictionary_has_a_named_slot() {
 
 #[test]
 fn explicit_superclass_dictionary_requires_its_superclass_slot() {
-    let src = "module App.Dict exposing (hashing)\n\
+    let src = "module App.Dict exposing (hashing)\n\nimport Hash\n\
                hashing : Hash.Dict String\n\
                let hashing = Hash.dictionary { hash = fun _ -> 0 }\n";
     let (diagnostics, _) = check_all(&[("App.Dict", src)]);

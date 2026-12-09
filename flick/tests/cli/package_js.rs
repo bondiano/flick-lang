@@ -253,6 +253,8 @@ entry = \"Main\"
 const LIB_MAIN: &str = "module Main exposing (main)
 
 import Lib.Greet
+import Host
+import Platform
 
 main : Unit ->{Host.Console} Unit
 let main () = Platform.stdout_line (Lib.Greet.hi \"there\")
