@@ -143,15 +143,7 @@ const ADAPTERS: &[Adapter] = &[
         // `go --version` is no flag of `go`
         version: &["version"],
         version_on_stderr: false,
-        parse: |out| {
-            let version = out.split_whitespace().nth(2)?.strip_prefix("go")?;
-            // Go before 1.21 names a first release `go1.20`
-            Some(if version.matches('.').count() == 1 {
-                format!("{version}.0")
-            } else {
-                version.to_owned()
-            })
-        },
+        parse: parse_go_version,
         inherit: &[
             "GOPATH",
             "GOCACHE",
@@ -224,6 +216,29 @@ const ADAPTERS: &[Adapter] = &[
         fixed: &[],
     },
 ];
+
+/// Parses `go version` output into a SemVer string, preserving any `-X:...`
+/// `GOEXPERIMENT` suffix as build metadata (`+X....`).
+fn parse_go_version(out: &str) -> Option<String> {
+    let raw = out.split_whitespace().nth(2)?.strip_prefix("go")?;
+    let (base, experiment) = match raw.split_once("-X:") {
+        Some((base, exp)) => (base, Some(exp)),
+        None => (raw, None),
+    };
+    // Go before 1.21 names a first release `go1.20`
+    let base = if base.matches('.').count() == 1 {
+        format!("{base}.0")
+    } else {
+        base.to_owned()
+    };
+    match experiment {
+        Some(exp) if !exp.is_empty() => {
+            let exp = exp.replace([':', ','], ".");
+            Some(format!("{base}+X.{exp}"))
+        }
+        _ => Some(base),
+    }
+}
 
 /// The version `x.y.z` that follows `prefix` at the start of `out`.
 fn semver_after(out: &str, prefix: &str) -> Option<String> {
