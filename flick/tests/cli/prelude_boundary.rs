@@ -10,7 +10,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{self, Command, Output};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -51,8 +51,10 @@ fn fixture(name: &str) -> PathBuf {
     let borrowed: Vec<(&str, &str)> = (contents.iter())
         .map(|(file, text)| (file.as_str(), text.as_str()))
         .collect();
+    // nextest runs each test in a process of its own, which counts from zero
     let copy = COPIES.fetch_add(1, Ordering::Relaxed);
-    project(&format!("boundary-{name}-{copy}"), &borrowed)
+    let id = process::id();
+    project(&format!("boundary-{name}-{id}-{copy}"), &borrowed)
 }
 
 fn expected(name: &str, file: &str) -> String {
