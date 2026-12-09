@@ -50,7 +50,7 @@ const sharedPhrases = async (page: Page, engine: Engine) => {
   const repl = await openRepl(page, engine);
   const { run, added, value } = repl;
   // `identity` is std's, in its module `Std.Base`
-  await run("import Std.Base");
+  await added("import Std.Base");
   for (const phrase of [IDENTITY, WRAPPER, MAKE]) await added(phrase);
   await added("module Wrapped = Make(Std.Base)");
   await value('Wrapped.label "a"', '"wrapped(a)" : String');
@@ -80,7 +80,7 @@ test("functors, classes and instances from earlier phrases evaluate on the VM, w
 
   await added("module L = List");
   await value("L.reverse [1, 2, 3]", "[3, 2, 1] : List Int");
-  await added("module L = Prelude");
+  await added("module L = Std.Base");
   await value("L.identity 5", "5 : Int");
 
   await added("let base = 40");
