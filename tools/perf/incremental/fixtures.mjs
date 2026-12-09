@@ -13,6 +13,9 @@ profile = "release"
 
 [tools]
 "flick/go" = ["go"]
+
+[dependencies]
+std = "0.3.0"
 `;
 
 const libPath = "src/App/Lib.fl";
