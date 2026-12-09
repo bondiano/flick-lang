@@ -69,6 +69,11 @@ test("a Pages invitation shares one browser VM with twelve guests over encrypted
     const secret = fragment.get("invite");
     expect(secret).toBeTruthy();
 
+    // `Ref` is a module of std outside `Std.Prelude`
+    const imported = "import Ref";
+    await submit(host, imported);
+    await expect(cell(host, imported)).toBeVisible({ timeout: 45_000 });
+    await expect(cell(host, imported)).not.toHaveClass(/fr-cell-err/);
     const init = "let! sharedClassCounter = Ref.make 0";
     await submit(host, init);
     await expect(cell(host, init)).toContainText("bound sharedClassCounter", { timeout: 45_000 });
@@ -100,7 +105,7 @@ test("a Pages invitation shares one browser VM with twelve guests over encrypted
     await submit(host, read);
     await Promise.all([host, ...guests].map(async page => {
       await expect(cell(page, read)).toContainText("78 : Int", { timeout: 30_000 });
-      await expect(page.locator(".fr-cell")).toHaveCount(size + 2);
+      await expect(page.locator(".fr-cell")).toHaveCount(size + 3);
     }));
     expect(payloads.length).toBeGreaterThan(size);
     for (const marker of [secret!, "sharedClassCounter", "78 : Int"]) {
