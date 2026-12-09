@@ -65,7 +65,7 @@ impl<'a> Gen<'a> {
         };
         if !matches!(
             module.as_str(),
-            "List" | "List.Core" | "List.Search" | "Instances" | "NonEmpty"
+            "List" | "List.Core" | "List.Search" | "Instances" | "Std.Base" | "NonEmpty"
         ) {
             return None;
         }
