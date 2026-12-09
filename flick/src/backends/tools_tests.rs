@@ -97,6 +97,14 @@ fn go_names_its_first_releases_without_a_patch() {
         (adapter("go").parse)("go version go1.20 linux/amd64\n").as_deref(),
         Some("1.20.0")
     );
+    assert_eq!(
+        (adapter("go").parse)("go version go1.27.4-X:nodwarf5 linux/amd64\n").as_deref(),
+        Some("1.27.4+X.nodwarf5")
+    );
+    assert_eq!(
+        (adapter("go").parse)("go version go1.27-X:nodwarf5,arenas linux/amd64\n").as_deref(),
+        Some("1.27.0+X.nodwarf5.arenas")
+    );
 }
 
 #[test]
