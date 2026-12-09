@@ -63,7 +63,7 @@ test("the filter selects cases by full name, and repeated runs use fresh workers
 test("a module without suites says so in Tests mode, and Main still runs main", async ({ page }) => {
   await page.goto("/tour/each/");
   await ready(page);
-  await replaceSource(page, 'module Main exposing (main)\n\nmain : Unit ->{Host.Console} Unit\nlet main () = Platform.stdout_line "only main"\n');
+  await replaceSource(page, 'module Main exposing (main)\n\nimport Host\nimport Platform\n\nmain : Unit ->{Host.Console} Unit\nlet main () = Platform.stdout_line "only main"\n');
   await expect(page.locator(".fp-status")).toContainText("Type-checked", { timeout: 30_000 });
   await button(page, "Run").click();
   await expect(page.locator(".fp-exit")).toContainText("No test suites in this module.", { timeout: 30_000 });

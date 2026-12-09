@@ -747,6 +747,8 @@ test("Flick ReplPhrases splits declarations, strips module headers, pairs signat
   const replLesson = readFileSync(path.join(docs, "tour/repl/repl.fl"), "utf8");
   const splitLesson = mod.split_for_repl(replLesson);
   assert.deepEqual(splitLesson.declarations, [
+    "import Host",
+    "import Platform",
     "type alias Item = { name : String; cents : Int; count : Int }",
     "line_total : Item -> Int\nlet line_total item = item.cents * item.count",
     'receipt_line : Item -> String\nlet receipt_line item = "\\{item.name} x\\{item.count}: \\{line_total item}c"',
