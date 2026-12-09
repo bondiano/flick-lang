@@ -83,7 +83,7 @@ fn unavailable_declared_inputs_cannot_make_a_cacheable_fallback() {
         true,
     )
     .expect("all declared bytes are available");
-    assert!(generated.cache_key().is_some());
+    assert!(generated.cache_key(&request).is_some());
     assert_eq!(backend.calls.get(), 2);
 }
 
@@ -420,7 +420,7 @@ fn the_complete_request_budget_is_checked_before_loading_inputs() {
         true,
     )
     .expect("valid envelope");
-    assert!(generated.cache_key().is_some());
+    assert!(generated.cache_key(&base).is_some());
     assert_eq!(backend.calls.get(), 2);
 }
 

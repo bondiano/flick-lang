@@ -214,6 +214,7 @@ fn emit_backend_artifact(
             ..Extras::default()
         },
         release,
+        cacheable: false,
     };
     let emission = artifacts(host, session.sources_mut(), None, compilation, &plan);
     if emission

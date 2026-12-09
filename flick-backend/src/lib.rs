@@ -13,7 +13,7 @@ mod value_abi;
 mod wit;
 
 #[cfg(not(target_arch = "wasm32"))]
-pub use driver::{CallTimings, StageTimings, generate_with_timings};
+pub use driver::{CallTimings, GenerateCall, StageTimings, generate_with_timings};
 pub use driver::{Failure, Generated, generate};
 pub use handshake::{handshake, validate_foreign_metadata, validate_options, validate_tags};
 pub use inputs::{DeclaredInputs, Inputs, sha256};
@@ -206,6 +206,19 @@ pub trait Backend {
         request: &BuildRequest,
         inputs: &mut dyn Inputs,
     ) -> Result<BuildResult, Vec<Diagnostic>>;
+    /// `generate` twice on one request, for the determinism replay. The
+    /// replay matters only when the first call succeeds, so this one skips
+    /// it then. A host whose calls share no state may run both at once.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn generate_twice(
+        &self,
+        request: &BuildRequest,
+        inputs: &mut dyn Inputs,
+    ) -> (GenerateCall, Option<GenerateCall>) {
+        let first = GenerateCall::run(self, request, inputs);
+        let replay = (first.outcome.is_ok()).then(|| GenerateCall::run(self, request, inputs));
+        (first, replay)
+    }
     /// The files of a project the backend reads to report its packages.
     fn package_files(&self) -> Vec<String> {
         Vec::new()

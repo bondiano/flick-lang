@@ -71,6 +71,7 @@ fn prepare_fixture(
             ..build::Extras::default()
         },
         release,
+        cacheable: false,
     };
     let (native, diagnostics) = with_settings(
         host,

@@ -30,6 +30,7 @@ fn plan(name: &str) -> BuildPlan {
         suites: vec![],
         extras: Extras::default(),
         release: false,
+        cacheable: false,
     }
 }
 

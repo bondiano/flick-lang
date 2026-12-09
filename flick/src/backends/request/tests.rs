@@ -109,6 +109,7 @@ fn go_dependency_fingerprints_describe_the_published_go_interfaces() {
         suites: vec![],
         extras: Extras::default(),
         release: false,
+        cacheable: false,
     };
     let go_desc = go_test_descriptor();
     let js_desc = Javascript.describe();
@@ -222,6 +223,7 @@ fn a_backend_receives_a_closed_graph_with_real_source_provenance() {
         suites: vec![],
         extras: build::Extras::default(),
         release: false,
+        cacheable: false,
     };
     let js_desc = Javascript.describe();
     let prepared = Prepared::new(
@@ -331,6 +333,7 @@ fn plan_for(target: &str, options: ResolvedOptions) -> BuildPlan {
         suites: vec![],
         extras: Extras::default(),
         release: false,
+        cacheable: false,
     }
 }
 

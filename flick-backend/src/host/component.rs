@@ -14,8 +14,8 @@ use crate::session::{
 };
 use crate::{
     Backend, BackendPin, BuildRequest, BuildResult, CallTimings, DeclaredInputs, Descriptor,
-    Diagnostic, Inputs, Limits, OptionValue, Packages, ProjectFile, Severity, TargetSupport,
-    sha256,
+    Diagnostic, GenerateCall, Inputs, Limits, OptionValue, Packages, ProjectFile, Severity,
+    TargetSupport, sha256,
 };
 
 #[allow(clippy::all, clippy::pedantic)]
@@ -25,6 +25,7 @@ pub mod bindings {
 
 crate::wit_conversions!(bindings::flick::backend::types);
 
+mod generation;
 mod image;
 
 use image::Image;
@@ -471,39 +472,27 @@ impl Backend for WasmBackend {
         request: &BuildRequest,
         inputs: &mut dyn Inputs,
     ) -> Result<BuildResult, Vec<Diagnostic>> {
-        if request.backend != self.pin {
-            return Err(self.failure(
-                "generation",
-                "request backend pin differs from the loaded component",
-            ));
-        }
         let started = Instant::now();
-        let state = State::new(Some(request), inputs, self.budget, &self.cancellation)
-            .map_err(|e| self.failure("generation", &e))?;
-        self.cancellation
-            .check()
-            .map_err(|e| self.failure("generation", &e))?;
+        let state = self.prepare_generation(request, inputs)?;
         let request = convert::request(request);
         let mut timed = CallTimings {
             prepare: started.elapsed(),
             ..CallTimings::default()
         };
-        let outcome = self.image.call_timed(
-            state,
-            self.budget,
-            &self.cancellation,
-            |i, store| i.call_generate(store, &request),
-            &mut timed,
-        );
+        let outcome = self.call_generation(&request, state, &mut timed);
         *self
             .last_call
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = Some(timed);
-        match outcome {
-            Ok(Ok(result)) => Ok(convert::result(result)),
-            Ok(Err(diagnostics)) => Err(convert::diagnostics(diagnostics)),
-            Err(error) => Err(self.failure("generation", &error)),
-        }
+        outcome
+    }
+
+    fn generate_twice(
+        &self,
+        request: &BuildRequest,
+        inputs: &mut dyn Inputs,
+    ) -> (GenerateCall, Option<GenerateCall>) {
+        self.generate_at_once(request, inputs)
     }
 }
 

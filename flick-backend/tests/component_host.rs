@@ -19,8 +19,8 @@ use wasmtime::Engine;
 use flick_backend::command::TemplateRequest;
 use flick_backend::host::{Budget, WasmBackend, runtime};
 use flick_backend::{
-    Backend, BackendPin, BuildRequest, Failure, Generated, InputError, Inputs, Limits, Mode,
-    OptionValue, Policy, generate, sha256,
+    Backend, BackendPin, BuildRequest, DeclaredInputs, Failure, Generated, InputError, Inputs,
+    Limits, Mode, OptionValue, Policy, generate, sha256,
 };
 use flick_ir::{ExprKind, ItemKind, Program, Stage};
 use flick_test_backend::Literal;
@@ -236,7 +236,7 @@ fn each_call_has_fresh_guest_state_even_when_compiled_code_is_cached() {
             .bytes,
         [0; 4]
     );
-    assert!(result.cache_key().is_some());
+    assert!(result.cache_key(&request).is_some());
 }
 
 #[test]
@@ -300,6 +300,32 @@ fn cancellation_stops_an_active_component_loop() {
     );
     let (unrelated, request) = fixture(Budget::default());
     compile(&unrelated, &request).expect("another store on the same engine is unaffected");
+}
+
+#[test]
+#[ignore = "build the real component fixture with `just wasm-backends`"]
+fn cancellation_stops_both_calls_of_a_replayed_generation() {
+    let (backend, mut request) = fixture(Budget::default());
+    let cancellation = backend.cancellation();
+    request.target.options.push(OptionValue {
+        key: "fixture.case".into(),
+        value: "fuel".into(),
+    });
+    let worker = thread::spawn(move || {
+        let mut inputs =
+            DeclaredInputs::new(&request.inputs, |_| Some(common::TEXT.as_bytes().to_vec()))
+                .expect("declared inputs");
+        backend.generate_twice(&request, &mut inputs)
+    });
+    // both calls loop until cancelled
+    thread::sleep(Duration::from_millis(200));
+    cancellation.cancel();
+    let (first, replay) = worker.join().expect("worker");
+    for call in [Some(first), replay] {
+        let call = call.expect("both calls ran");
+        let error = call.outcome.expect_err("a cancelled call");
+        assert!(error[0].message.contains("cancelled"), "{error:?}");
+    }
 }
 
 #[test]

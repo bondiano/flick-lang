@@ -95,6 +95,7 @@ fn go_plan(out_dir: PathBuf) -> BuildPlan {
         suites: vec![],
         extras: Extras::default(),
         release: false,
+        cacheable: false,
     }
 }
 
