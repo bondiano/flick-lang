@@ -7,7 +7,7 @@ use flick_pretty::docvec;
 
 use super::Gen;
 use super::arith::Native;
-use super::go_type::{GoType, OptRepr, Typed};
+use super::go_type::{GoType, OptPayload, OptRepr, Typed};
 use super::layout::{Code, block, call, statement};
 use super::list_cb_emit::{cb_is_pure, cb_return_ty, has_var_assign};
 use super::list_typed_loops::TypedBinaryCb;
@@ -194,6 +194,9 @@ impl<'a> Gen<'a> {
                 a.text("o == flickrt.OptBoolTrue"),
                 a.text("o != flickrt.OptBoolNone"),
             ),
+            OptRepr::Flag(OptPayload::Value) => {
+                (out_elem.unbox_doc(a, a.text("o.Val")), a.text("o.Ok"))
+            }
             OptRepr::Flag(_) => (a.text("o.Val"), a.text("o.Ok")),
             OptRepr::RefSentinel => (
                 out_elem.unbox_doc(a, a.text("o.Unwrap()")),

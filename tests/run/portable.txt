@@ -17,6 +17,7 @@ codegen/apply_order
 codegen/applicative_do
 codegen/bigints
 codegen/fixed_width
+codegen/option_scalar_lists
 codegen/category_classes
 codegen/classes
 codegen/closures
