@@ -80,7 +80,7 @@ let eval invocation =
     else
       ""
   let source =
-    "module PairsEvalGen exposing (main)\n\n"
+    "module PairsEvalGen exposing (main)\n\nimport App\nimport Host\nimport Platform\n"
       ++ imported
       ++ "main : Unit ->{Host.Console; AppError} Unit\nlet main () =\n  "
       ++ body

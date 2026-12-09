@@ -90,7 +90,7 @@ fn run_eval(invocation: &Invocation) -> Plan {
         .any(|f| f.path.ends_with("App/Main.fl"));
     let import = if has_main { "import App.Main\n\n" } else { "" };
     let source = format!(
-        "module PairsEvalGen exposing (main)\n\n{import}main : Unit ->{{Host.Console; AppError}} Unit\nlet main () =\n  {body}\n"
+        "module PairsEvalGen exposing (main)\n\nimport App\nimport Host\nimport Platform\n{import}main : Unit ->{{Host.Console; AppError}} Unit\nlet main () =\n  {body}\n"
     );
     let origin = invocation
         .inputs
