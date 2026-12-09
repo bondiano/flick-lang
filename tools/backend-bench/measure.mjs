@@ -216,6 +216,9 @@ const setupMtl = (root, runtime) => {
 
 const SMALL_SOURCE = `module Main exposing (sum, main)
 
+import Host
+import Platform
+
 sum : Int -> Int -> Int
 let rec sum acc n =
   if n <= 0 then acc else sum (acc + n) (n - 1)

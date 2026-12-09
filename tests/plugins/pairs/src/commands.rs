@@ -170,7 +170,7 @@ pub(super) fn scaffold(request: &TemplateRequest) -> Result<Plan, Vec<Diagnostic
         File {
             path: "src/App/Main.fl".into(),
             bytes: format!(
-                "module App.Main exposing (main)\n\nmain : Unit ->{{Host.Console; AppError}} Unit\nlet main () = Platform.stdout_line \"pairs template {name}\"\n"
+                "module App.Main exposing (main)\n\nimport Host\nimport Platform\n\nmain : Unit ->{{Host.Console; AppError}} Unit\nlet main () = Platform.stdout_line \"pairs template {name}\"\n"
             )
             .into_bytes(),
             executable: false,

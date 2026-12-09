@@ -67,6 +67,9 @@ export function verifyCooperativeSteppingAndAbandon(runChecked, vmWasm, flickBin
       "App/Coop.fl": [
         "module App.Coop exposing (main, infinite_with_finalizers, after_abandon)",
         "",
+        "import Host",
+        "import Platform",
+        "",
         "infinite_with_finalizers : Unit ->{Host.Console} Int",
         "let infinite_with_finalizers () = scope {",
         '  Scope.add_finalizer (task { Platform.stdout_line "fin-1" })',
@@ -192,6 +195,11 @@ export function verifyHostCallbacksLimitsAndImages(runChecked, vmWasm, flickBin,
     {
       "App/HostDemo.fl": [
         "module App.HostDemo exposing (main, host_probe, saved_answer, spin_forever)",
+        "",
+        "import Clock",
+        "import Host",
+        "import Platform",
+        "import Random",
         "",
         "host_probe : Unit ->{Host.Clock, Host.Random, Host.Environment} String",
         "let host_probe () =",

@@ -147,7 +147,7 @@ let scaffold request =
         ++ request.compiler
         ++ "\"\n"
     let source =
-      "module App.Main exposing (main)\n\nmain : Unit ->{Host.Console; AppError} Unit\nlet main () = Platform.stdout_line \"pairs template "
+      "module App.Main exposing (main)\n\nimport Host\nimport Platform\n\nmain : Unit ->{Host.Console; AppError} Unit\nlet main () = Platform.stdout_line \"pairs template "
         ++ request.name
         ++ "\"\n"
     let notes =
