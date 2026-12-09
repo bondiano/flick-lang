@@ -1,6 +1,12 @@
 // A counter: an atom holds the state, a click updates it, the view shows it.
 module Main exposing (main)
 
+import Atom
+import Ui.Event
+import Host
+import Ui.Dom
+import App
+
 count : Atom.Writable Int
 let count = Atom.make 0
 

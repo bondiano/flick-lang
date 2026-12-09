@@ -18,6 +18,10 @@ fixed argument lists; a program passes its own:
 
 ```flick
 # import App.Greet exposing (greet)
+# import Host
+# import Cli
+# import Platform
+# import App
 #
 main : Unit ->{Host.Environment, Host.Arguments, Host.Console, Async; AppError} Unit
 let main () =

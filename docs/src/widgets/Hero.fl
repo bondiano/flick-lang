@@ -2,6 +2,15 @@ module Hero exposing (main, initial_view, honest_source, lying_source)
 
 import Elements exposing (attributes, render_inline_code)
 import JsError exposing (JsError(..))
+import Atom
+import Ui.Event
+import Effect
+import Host
+import Platform
+import RawCause
+import Failure
+import Ui.Dom
+import App
 
 type alias Diagnostic = { code : String; severity : String; message : String; at : String }
 

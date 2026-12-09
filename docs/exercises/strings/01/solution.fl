@@ -1,5 +1,8 @@
 module Main exposing (main, greet)
 
+import Host
+import Platform
+
 greet : String -> String
 let greet name = "Hello, \{name}!"
 

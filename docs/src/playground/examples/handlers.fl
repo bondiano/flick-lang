@@ -1,6 +1,9 @@
 // An effect declares operations; `try … with` decides what each one does.
 module Main exposing (main)
 
+import Host
+import Platform
+
 effect Ask =
   ask : String ->{} Int
 

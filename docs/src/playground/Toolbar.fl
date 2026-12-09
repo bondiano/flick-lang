@@ -16,6 +16,8 @@ import Dom exposing (attributes, notify)
 import Examples exposing (Example)
 import Icons
 import State exposing (Model, Profile(..), RunMode(..), Tab(..), errors, has_tests, tr)
+import Atom
+import Ui.Event
 
 choice : String -> Bool -> Bool -> (Unit ->{Atom.Write} Unit) -> Ui
 let choice label active disabled act =

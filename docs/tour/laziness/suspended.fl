@@ -1,5 +1,8 @@
 module Main exposing (main)
 
+import Host
+import Platform
+
 twice : ~(Eff r e Int)^c ->{r; e} Int
 let twice job = await job + await job
 

@@ -1,5 +1,8 @@
 module Main exposing (main, area)
 
+import Host
+import Platform
+
 area : Int -> String -> Int
 let area width height = width * height
 

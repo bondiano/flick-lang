@@ -1,5 +1,8 @@
 module Main exposing (main, safe_div)
 
+import Host
+import Platform
+
 divide : Int -> Int -> Option Int
 let divide = (if _2 == 0 then None else _1 / _2)
 

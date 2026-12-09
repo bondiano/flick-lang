@@ -1,6 +1,9 @@
 // A class names what a type can do; an instance says how one type does it.
 module Main exposing (main)
 
+import Host
+import Platform
+
 class Describe a =
   describe : a -> String
 

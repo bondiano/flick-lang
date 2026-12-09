@@ -1,5 +1,8 @@
 module Main exposing (main)
 
+import Host
+import Platform
+
 main : Unit ->{Host.Console} Unit
 let main () =
   let numbers = [5, 3, 8, 1]

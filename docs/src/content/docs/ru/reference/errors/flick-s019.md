@@ -1,6 +1,6 @@
 ---
 title: "FLICK-S019"
-source_hash: "4adfb5e062ef9185"
+source_hash: "fb757f72e40290a8"
 ---
 
 `let!` — это форма связывания только для REPL (`let! <pattern> = <expr>`),
@@ -20,6 +20,9 @@ let! x = 1 + 2
 
 ```flick
 module App.Example exposing (main)
+
+import Host
+import Platform
 
 main : Unit ->{Host.Console} Unit
 let main () =

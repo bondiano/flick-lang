@@ -32,6 +32,8 @@ parameters, the services it needs and its errors. Only the last arrow runs:
 `String -> Float ->{Server.Server} String` takes two parameters. Callers see another type:
 
 ```flick
+# import Rpc
+#
 # type alias Order = { item : String; count : Float }
 # type error OutOfStock = OutOfStock String
 #
@@ -68,6 +70,9 @@ server from a variable reads it itself and names `Host.Environment` in its row:
 
 ```flick
 # import Server
+# import Rpc
+# import Host
+# import Platform
 # type alias Order = { item : String; count : Float }
 # type error OutOfStock = OutOfStock String
 #
@@ -111,6 +116,9 @@ Mount the handler on `Http.Router` as a POST of `Server.path`:
 ```flick
 # import Http.ServerRequest exposing (ServerRequest)
 # import Http.ServerResponse exposing (ServerResponse)
+# import Http.Router
+# import Http.Method
+# import Server
 #
 # route : (ServerRequest ->{} ServerResponse) -> Http.Router.Route none none
 let route = Http.Router.route (Some Http.Method.POST) Server.path _
@@ -147,6 +155,7 @@ guarding one that does not list `Server.Unauthorized`, is `FLICK-E011`.
 # import Http.ServerRequest exposing (ServerRequest)
 # import Http.ServerResponse exposing (ServerResponse)
 # import Server
+# import Http.Headers
 #
 service Session =
   user : Unit ->{} String

@@ -1,5 +1,8 @@
 module Main exposing (main)
 
+import Host
+import Platform
+
 min_max : List Int -> (Int, Int)
 let min_max values = (
   Option.with_default 0 (List.minimum values),

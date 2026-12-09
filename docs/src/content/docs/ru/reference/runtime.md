@@ -1,6 +1,6 @@
 ---
 title: "Среда выполнения и адаптер Effect"
-source_hash: 3297ff46ee93b59e
+source_hash: c180df9b7a772439
 ---
 
 По умолчанию скомпилированный код работает на собственной среде выполнения
@@ -437,6 +437,7 @@ span'ы программы по WebSocket в Effect DevTools, которые с�
 
 ```flick
 # import Schedule exposing (Schedule)
+# import Duration
 #
 /// Recurs forever, each step the duration after the previous one ended.
 spaced : Duration.Duration -> Schedule none none i Float

@@ -186,6 +186,8 @@ nested suites' included:
 ```flick
 module App.StoreTest
 
+import Platform
+
 suite "store" {
   before_all { Platform.stdout_line "open the store" }
   before_each { Platform.stdout_line "begin" }
@@ -257,6 +259,8 @@ scope: it is a `Lazy` (see [effects](../effects/#lazy)).
 ```flick
 module App.UsersTest
 
+import SynchronizedRef
+
 suite "users" {
   fixture shared names = SynchronizedRef.make ["Ada"]
   fixture count = List.length (SynchronizedRef.get (await names))
@@ -289,6 +293,7 @@ setup. A transaction rolls back that way when its case fails:
 module App.AccountsTest
 
 import Resource exposing (Close(..), own)
+import Host
 
 say : String ->{} Unit
 let say = Host.raw_stdout_line

@@ -1,5 +1,8 @@
 module Main exposing (main, birthday)
 
+import Host
+import Platform
+
 type alias Person = { name : String; age : Int }
 
 older : Person -> Person

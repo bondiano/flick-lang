@@ -1,6 +1,6 @@
 ---
 title: "Ресурсы и их освобождение"
-source_hash: 7e8443f9c1658682
+source_hash: 405425d0e6275a85
 ---
 
 `scope` владеет тем, что получено в нём, и освобождает это, когда его тело
@@ -45,6 +45,7 @@ own : forall s a. Close a => a^{} ->{Async, Scope s} a^{s}
 
 ```flick
 import Resource exposing (Close(..), own)
+import Host
 
 say : String ->{} Unit
 let say = Host.raw_stdout_line
@@ -100,6 +101,8 @@ Flick, и в Go (`tests/run/runtime/owned_close.fl`,
 ## Получение и отложенная очистка
 
 ```flick
+import Resource
+
 make :
   forall r s e a c.
   (Detached r, Fiber.Outlives c s, Fiber.Provided r s) =>
@@ -132,6 +135,9 @@ defer :
 указывает их явно, как это делает `make`.
 
 ```flick
+import Host
+import Resource
+
 type error Refused = Refused String
 
 say : String ->{} Unit
@@ -238,6 +244,8 @@ LIFO-стеке финализаторов области без ручного 
 используйте `Resource.make`.
 
 ```flick
+import Host
+
 type error Failed = Failed String
 
 say : String ->{} Unit
@@ -265,6 +273,8 @@ boom
 ```
 
 ```flick fail G004
+import Host
+
 say : String ->{} Unit
 let say = Host.raw_stdout_line
 
@@ -354,6 +364,9 @@ let twice () = scope {
   Обработчик, который очистка установила сама, по-прежнему отвечает.
 
 ```flick
+import Host
+import Effect
+
 effect Emit =
   control emit : String ->{} Unit
 

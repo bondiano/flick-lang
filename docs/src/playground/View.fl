@@ -16,6 +16,8 @@ import Results exposing (current_problems, diagnostic_label, output_pane)
 import State exposing (Model, Tab(..), has_tests, list_key, tr)
 import TestsView
 import Toolbar exposing (choice)
+import Atom
+import Ui.Event
 
 /// The result panel: what a run printed, the read-only test list, the
 /// diagnostics, and what the compiler writes for the current profile.

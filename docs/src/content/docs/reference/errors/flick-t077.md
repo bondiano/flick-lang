@@ -12,6 +12,8 @@ Check it first, or use `T.parse v`, which checks it when the program runs
 and gives a `Result`.
 
 ```flick fail T077
+import Checks
+
 refined type Email = String where Checks.email
 
 as_email : String -> Email
@@ -21,6 +23,8 @@ let as_email = Email.prove _
 is
 
 ```flick
+import Checks
+
 refined type Email = String where Checks.email
 
 as_email : String -> Option Email

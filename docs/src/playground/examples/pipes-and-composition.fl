@@ -2,6 +2,9 @@
 // into a single readable pipeline.
 module Main exposing (main)
 
+import Host
+import Platform
+
 scale : Int -> Int -> Int
 let scale = (_2 * _1)
 

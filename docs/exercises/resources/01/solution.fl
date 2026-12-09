@@ -1,5 +1,9 @@
 module Main exposing (main, label)
 
+import Resource
+import Host
+import Platform
+
 label : String -> String
 let label name = "[\{name}]"
 

@@ -28,6 +28,13 @@ to `Http.Server.serve`:
 ```flick
 import Http.ServerRequest exposing (ServerRequest)
 import Http.ServerResponse exposing (ServerResponse)
+import Http.Method
+import Host
+import Platform
+import Http.Server
+import Effect
+import Http.ServerError
+import App
 
 type alias State = { visits : Int }
 
@@ -154,7 +161,8 @@ the server over `flick-attach/0.1` and evaluates expressions at VM safe points.
 Keep the same `flick repl --attach` session open in Terminal 2. Allocate a
 persistent `Ref State` cell in the running server heap with `let!`, inspect it,
 and hot-swap `App.Main.handle` to serve `GET /health`, `POST /visit`, and
-`GET /stats`:
+`GET /stats`. The new `handle` names `Http.Method`, which the session imports
+first:
 
 ```text
 flick> let! state = Ref.make initial_state
@@ -165,6 +173,7 @@ flick> Ref.get state
 { visits = 0 } : { visits : Int }
 flick> format_v2 : State -> String
 .. let format_v2 s = "{\"visits\":" ++ show s.visits ++ ",\"version\":\"v2\"}"
+flick> import Http.Method
 flick> :redef handle : Http.ServerRequest.ServerRequest ->{} Http.ServerResponse.ServerResponse
 .. let handle request = match (Http.ServerRequest.method request, Http.ServerRequest.url request) with | (Http.Method.GET, "/health") -> json_ok "{\"status\":\"ok\"}" | (Http.Method.POST, "/visit") -> json_ok (format_v2 (Ref.update_and_get state ({ ..._1; visits = _1.visits + 1 }))) | (Http.Method.GET, "/stats") -> json_ok (format_v2 (Ref.get state)) | _ -> json_not_found ()
 redefined handle : ServerRequest ->{} ServerResponse (0 cells migrated; 0 dependents re-linked)

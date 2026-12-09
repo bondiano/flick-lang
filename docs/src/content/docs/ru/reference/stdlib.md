@@ -1,16 +1,21 @@
 ---
 title: "Стандартная библиотека"
-source_hash: d1323639f2ba4d55
+source_hash: 4b65b205fcea376e
 ---
 
 Стандартная библиотека написана на Flick и использует адаптер среды выполнения
 (см. [Функции высшего порядка и обход коллекций](../../spec/04-higher-order/), [Schema и стандартные типы данных](../../spec/07-schema/), [CLI компилятора](../cli/)).
 Её модули распределены по официальным пакетам исходников, которые проект
 объявляет в `[dependencies]` (см. [Зависимости Flick](../project/#зависимости-flick)).
-К их модулям можно обращаться по полному имени без импорта
-(`Duration.seconds`, `Ref.make`) или импортировать отдельные имена, как из
-любого другого модуля
-(`import File exposing (FileSystem, OpenError)`).
+Модуль сначала импортирует такой модуль, а затем обращается к нему по
+полному имени (`import Duration`, затем `Duration.seconds`), или импортирует
+из него отдельные имена, как из любого другого модуля
+(`import File exposing (FileSystem, OpenError)`). Полное имя без импорта —
+ошибка `FLICK-R022`, безопасное исправление которой добавляет импорт. Без
+импорта доступны модули, которые открывает `Std.Prelude` (`List`, `String`,
+`Option`, `Result`, `Int`, `Float` и `Seq`), и собственные модули языка
+(`Ref.make`, `Scope`, `Layer`, `Fiber`, `Exit`), а код, который порождают
+`deriving` или блок, обращается к нужным ему модулям и без импорта.
 Имена из Prelude доступны в каждом модуле без квалификатора.
 Сервис или тип, объявленный в программе, затеняет операции одноимённого
 встроенного модуля: если объявлен `service Log`, то `Log.write` —
@@ -265,6 +270,9 @@ hash body` создаёт свидетельство с новой иденти�
 с помощью `HashSet.rehash witness set`.
 
 ```flick
+import EqHash
+import HashSet
+
 case_blind : Int
 let case_blind =
   EqHash.with
@@ -286,6 +294,10 @@ let case_blind =
 Примеры:
 
 ```flick
+import Host
+import PlatformError
+import ChildProcess
+
 // a. spawn и только wait: 1 МиБ, который никто не читает
 waits : Unit ->{Host.Process, Async; PlatformError.PlatformError} Int
 let waits () = scope {
@@ -317,6 +329,9 @@ let chatty () =
 
 ```flick
 module Test.Text exposing (tests)
+
+import Test
+import Gen
 
 tests : List Test.Test
 let tests =
@@ -355,6 +370,8 @@ let tests =
 # import Conduit.Server.App as Server
 # import Conduit.Server.Postgres as Postgres
 # import Conduit.Server.ApiTest exposing (send, at, ada)
+# import Crypto
+# import Test
 #
 # let example = task {
 let services = Layer.merge Postgres.layer (Layer.merge (Server.keys "test") Crypto.system)

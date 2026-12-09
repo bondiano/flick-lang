@@ -1,5 +1,8 @@
 module Main exposing (main, is_even)
 
+import Host
+import Platform
+
 is_even : Int -> Bool
 let is_even n = n % 2 == 0
 

@@ -1,5 +1,8 @@
 module Main exposing (main, add_tax)
 
+import Host
+import Platform
+
 add : Int -> Int -> Int
 let add = (+)
 

@@ -1,6 +1,6 @@
 ---
 title: "Классы типов для коллекций"
-source_hash: ae5d5138a3826470
+source_hash: c192db54f91911c3
 ---
 
 Flick разделяет общие операции над коллекциями на два уровня, полностью
@@ -333,5 +333,8 @@ let n = Collections.size (Seq.from 0)
 ```
 
 ```flick fail C001
+import EqHash
+import HashSet
+
 let bad = map (+ 1) (HashSet.from_list EqHash.canonical [1, 2])
 ```

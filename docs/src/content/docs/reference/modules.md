@@ -122,11 +122,18 @@ declaring `App.Main` imports `App.Util` from `x/App/Util.fl`.
 
 A source module imports source modules; a test module imports source and test
 modules. Otherwise the module comes from an installed package (see
-[project.md](../project/#packages)).
+[project.md](../project/#packages)). A qualifier reaches a module of a package,
+`std` included, only through an import of it or of a module that re-exports it
+as `module M`: `Std.Prelude`, which a project that declares `std` imports
+without writing it, re-exports `List`, `String`, `Option`, `Result`, `Int`,
+`Float` and `Seq`. The language's own modules, such as `Ref`, `Scope`, `Layer`,
+`Fiber` and `Exit`, need no import.
 
 | Situation | Diagnostic |
 | - | - |
 | no file and no package provides the module | `FLICK-R003`, with where a local module goes and `flick add` |
+| a module of an official package the manifest does not declare | `FLICK-R021`, with the safe fix that declares the package |
+| `M.name` for a module of a declared package that the module does not import | `FLICK-R022`, with the safe fix that adds `import M` |
 | a dependency in `package.json` is not installed | `FLICK-P009`, with `flick install` (exit code `2`) |
 | `exposing (name)` or `M.name` for a name the module does not export | `FLICK-R004` |
 | `exposing (Type(..))` for a type exported without constructors, `exposing (Ctor)` or `M.Ctor` for a constructor that is not exported | `FLICK-R005` |

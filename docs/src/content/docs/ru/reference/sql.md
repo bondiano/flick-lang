@@ -1,6 +1,6 @@
 ---
 title: "Запросы SQL"
-source_hash: 21ed46f33bdbe260
+source_hash: 6d389325bab62889
 ---
 
 Flick проверяет запросы к PostgreSQL по объявлениям таблиц в исходном коде.
@@ -450,6 +450,9 @@ backend держит программа и как долго.
 Эти строки декодирует `decoder`.
 
 ```flick
+# import Sql
+# import Codec
+#
 # type alias Count = { n : Int }
 #   deriving Schema
 # count_rows : Sql.Identifier -> Sql.Query Sql.Pg Count

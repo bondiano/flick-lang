@@ -1,6 +1,8 @@
 module Main
 
 import Test exposing (expect, to)
+import HttpApi
+import Codec
 
 type alias Book = { id : String; title : String }
   deriving Schema

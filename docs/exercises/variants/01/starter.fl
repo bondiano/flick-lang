@@ -1,5 +1,8 @@
 module Main exposing (main, next_light)
 
+import Host
+import Platform
+
 type Light = Red | Yellow | Green
   deriving Show
 

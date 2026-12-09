@@ -319,6 +319,12 @@ untagged type Key = ByNumber Float | ByName String | ByPath (List String)
 ### Подписки и обработчики событий
 
 ```flick
+import Events
+import Host
+import Platform
+import RawCause
+import Failure
+
 type Emitter
 
 on : forall s. Emitter -> Events.Listener s Float ->{} Unit

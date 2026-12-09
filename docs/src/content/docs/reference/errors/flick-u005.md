@@ -14,6 +14,8 @@ it variables is rejected the same way. A function making an atom per call
 may stay polymorphic.
 
 ```flick
+import Atom
+
 items : Atom.Writable (List Float)
 let items = Atom.make []
 
