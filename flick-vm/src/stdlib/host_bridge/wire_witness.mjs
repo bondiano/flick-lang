@@ -126,7 +126,7 @@ export function initWellKnownTags(tagFn) {
     "Prelude.Ordering.GT",
     "Prelude.Ordering.LT",
     "Prelude.SchemaError.SchemaError",
-    "Prelude.TimeoutError.TimeoutError",
+    "Std.Base.TimeoutError.TimeoutError",
     "Queue.Strategy.Dropping",
     "Queue.Strategy.Sliding",
     "Queue.Strategy.Suspend",

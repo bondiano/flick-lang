@@ -4,6 +4,10 @@ module UInt64 exposing (..)
 
 import BigInt
 import Int64
+import Std.Base exposing (into)
+import Float
+import Int
+import Option
 
 /// Smallest `UInt64` value (`0`).
 min_value : UInt64

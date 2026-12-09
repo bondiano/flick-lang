@@ -1,4 +1,4 @@
-//! Lazy, repeatable sequences (`packages/core/src/Seq.fl`, `runtime/src/core/seq.ts`,
+//! Lazy, repeatable sequences (`packages/std/src/Seq.fl`, `runtime/src/core/seq.ts`,
 //! `runtime-go/flickrt/seq.go`) in the reference model.
 //!
 //! A `Seq a` value is `Term::Apply(Head::Const(Const::SeqThunk), [step])`, where

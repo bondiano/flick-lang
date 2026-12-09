@@ -335,7 +335,7 @@ impl Machine<'_, '_> {
                 TimeoutKind::ThrowError => {
                     let err = self
                         .heap
-                        .construct("Prelude.TimeoutError.TimeoutError", vec![])?;
+                        .construct("Std.Base.TimeoutError.TimeoutError", vec![])?;
                     let cause = self.heap.cause(&[Reason::Fail(&err)], &mut self.fuel);
                     self.heap.drop_value(err)?;
                     self.wake_fiber_with_failure(parent, cause?)

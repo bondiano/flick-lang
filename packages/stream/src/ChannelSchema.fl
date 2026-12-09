@@ -3,6 +3,7 @@
 module ChannelSchema exposing (..)
 
 import Channel exposing (Channel)
+import NonEmpty
 
 /// Decodes each chunk of wire values.
 decode :

@@ -53,7 +53,7 @@ fn pack_checks_named_module_against_its_contract() {
 
 #[test]
 fn pack_lowers_to_a_record_of_public_values() {
-    let src = "module App.Contracts exposing (S, packed)\ntype module S =\n  type Int\n  identity : a -> a\npacked : Module S\nlet packed = pack Prelude as S\n";
+    let src = "module App.Contracts exposing (S, packed)\nimport Std.Base\ntype module S =\n  type TimeoutError\n  identity : a -> a\npacked : Module S\nlet packed = pack Std.Base as S\n";
     let mut map = SourceMap::default();
     let file = map.add("App/Contracts.fl", src);
     let parsed = parse_ok(src);
@@ -66,7 +66,8 @@ fn pack_lowers_to_a_record_of_public_values() {
         syntax: &syntax,
         generated: resolve::NO_GENERATED,
     };
-    let (mut interface, resolved) = resolve::resolve(&module, &|_| None);
+    let builtin = |m: &str| types::builtins().iter().find(|i| i.module == m).cloned();
+    let (mut interface, resolved) = resolve::resolve(&module, &builtin);
     assert!(resolved.is_empty(), "{resolved:?}");
     let local = |_: &str| true;
     let watched = types::Watched::none();
@@ -84,19 +85,19 @@ fn pack_lowers_to_a_record_of_public_values() {
     };
     let (checked, typing) = types::check_typed(
         &module,
-        &|_| None,
+        &builtin,
         types::builtins(),
         options,
         &mut interface,
     );
     assert!(checked.is_empty(), "{checked:?}");
     let ir = ir::lower(&module, &typing).expect("packed module lowers");
-    assert!(ir.items.iter().any(|item| matches!(&item.kind, ir::ItemKind::Value { name, body, .. } if name == "packed" && matches!(&body.kind, ir::ExprKind::Record(fields) if matches!(&fields[..], [(field, value)] if field == "identity" && matches!(&value.kind, ir::ExprKind::Global { module, name, .. } if module == "Prelude" && name == "identity"))))), "{ir:?}");
+    assert!(ir.items.iter().any(|item| matches!(&item.kind, ir::ItemKind::Value { name, body, .. } if name == "packed" && matches!(&body.kind, ir::ExprKind::Record(fields) if matches!(&fields[..], [(field, value)] if field == "identity" && matches!(&value.kind, ir::ExprKind::Global { module, name, .. } if module == "Std.Base" && name == "identity"))))), "{ir:?}");
 }
 
 #[test]
 fn unpack_opens_public_values_in_a_lexical_scope() {
-    let src = "module App.Contracts exposing (S, packed, answer)\ntype module S =\n  identity : a -> a\npacked : Module S\nlet packed = pack Prelude as S\nanswer : Int\nlet answer = unpack packed as K in K.identity 42\n";
+    let src = "module App.Contracts exposing (S, packed, answer)\nimport Std.Base\ntype module S =\n  identity : a -> a\npacked : Module S\nlet packed = pack Std.Base as S\nanswer : Int\nlet answer = unpack packed as K in K.identity 42\n";
     let mut map = SourceMap::default();
     let file = map.add("App/Contracts.fl", src);
     let diagnostics = crate::check(&map, file);

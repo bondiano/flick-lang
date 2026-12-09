@@ -44,6 +44,9 @@ module Float exposing (
   json,
 )
 
+import Std.Base exposing (into)
+import String
+
 /// JS `===`: `NaN` differs from itself, `0` equals `-0`.
 strict_equal : Float -> Float -> Bool
 let strict_equal a b = a <= b && a >= b

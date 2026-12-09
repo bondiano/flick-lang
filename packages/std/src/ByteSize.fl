@@ -56,6 +56,11 @@ module ByteSize exposing (
 import BigInt
 import Combiner
 import Reducer
+import Float
+import Int
+import List
+import Option
+import String
 
 /// A number of bytes, a `BigInt` at run time.
 opaque unboxed type ByteSize = ByteSize BigInt

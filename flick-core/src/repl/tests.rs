@@ -96,6 +96,7 @@ fn an_expression_binds_it() {
     assert_eq!(type_of(&session, "it"), "Int");
     accept(&mut session, "it * 2");
     assert_eq!(type_of(&session, "it"), "Int");
+    accept(&mut session, "import Std.Base exposing (identity)");
     accept(&mut session, "identity");
     assert_eq!(type_of(&session, "it"), "a -> a");
 }
@@ -104,6 +105,7 @@ fn an_expression_binds_it() {
 fn expressions_ignore_an_unreferenced_constrained_it() {
     let mut session = Session::with_target("vm");
     accept(&mut session, "import Platform");
+    accept(&mut session, "import List");
     accept(&mut session, "map");
     accept(&mut session, "List.map (* 10) [1,2,3,4,5,6]");
     assert_eq!(type_of(&session, "it"), "List Int");

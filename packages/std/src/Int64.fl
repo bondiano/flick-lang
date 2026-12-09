@@ -4,6 +4,10 @@
 module Int64 exposing (..)
 
 import BigInt
+import Std.Base exposing (into)
+import Float
+import Int
+import Option
 
 /// Smallest `Int64` value (`-9223372036854775808`).
 min_value : Int64

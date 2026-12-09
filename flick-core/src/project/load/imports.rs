@@ -267,9 +267,7 @@ impl Loader<'_> {
         }
         if local.is_none() && !self.from_packages.contains_key(name) {
             match self.builtins().iter().find(|i| i.module == name) {
-                Some(builtin) => {
-                    self.from_packages.insert(name.to_owned(), builtin.clone());
-                }
+                Some(builtin) => self.add_built_in(name, builtin),
                 None if self.expressions_failed.contains(name) => {}
                 None => self
                     .diagnostics

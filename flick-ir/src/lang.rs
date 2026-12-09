@@ -219,6 +219,9 @@ lang_items! {
     SeqFlatMap = "seq_flat_map",
     SeqTake = "seq_take",
     SeqToList = "seq_to_list",
+    // `std`'s own `Seq.to_list`, which fusion takes in as it does the
+    // language's `seq_to_list`
+    SeqCollect = "seq_collect",
     ListMap = "list_map",
     ListFilter = "list_filter",
     RecordLabel = "record_label",
@@ -284,4 +287,6 @@ lang_items! {
     SymbolSplit = "symbol_split",
     ServicesHasName = "services_has_name",
     ErrorsHasName = "errors_has_name",
+    // the function a lint offers for `fun x -> x`
+    Identity = "identity",
 }

@@ -82,8 +82,9 @@ fn exports_have_typescript_types_without_any() {
 fn first_class_module_projects_its_public_values_to_typescript() {
     let out = project(
         "module App.Shapes exposing (S, packed)\n\
+         import Std.Base\n\
          type module S =\n  identity : a -> a\n\
-         packed : Module S\nlet packed = pack Prelude as S\n",
+         packed : Module S\nlet packed = pack Std.Base as S\n",
     );
     assert!(
         out.contains("packed: { readonly identity: <A>(arg: A) => A }"),
@@ -443,7 +444,7 @@ fn a_release_build_in_typescript_types_a_constructed_value_as_its_constructor_do
 fn class_with_capture_polymorphic_methods_emits_typescript_interface() {
     let out = project(
         "module App.Shapes exposing (..)\n\
-         class Walk c a | c -> a =\n  walk : forall d. c^d -> (Seq a)^d\n  peek : forall d. c^d -> Option a\n\
+         import Seq\nclass Walk c a | c -> a =\n  walk : forall d. c^d -> (Seq a)^d\n  peek : forall d. c^d -> Option a\n\
          take_one : Walk c a => c^d -> (Seq a)^d\n\
          let take_one xs = Seq.take 1 (walk xs)\n",
     );

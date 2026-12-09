@@ -19,6 +19,7 @@ use flick_plugin::{
 use flick_test_meta::Meta;
 
 use super::{LIBRARY, show};
+use crate::implicit_packages::IMPLICIT_PACKAGES;
 use crate::plugin::source::BlockSource;
 use crate::plugin::{Expander, Failure, Native};
 use crate::project::config::{Build, Config, Dependency, Kind, Source};
@@ -30,6 +31,10 @@ use crate::source::{FileId, SourceMap, Span};
 use crate::types::Thresholds;
 
 const META_LIB: &str = r#"module Meta exposing (..)
+
+import String
+import List
+import Int
 
 @derive
 class Codec a =
@@ -278,6 +283,11 @@ impl MetaHost {
 }
 
 impl Host for MetaHost {
+    // its library names modules of `std`, which its manifest does not declare
+    fn packages(&self) -> Option<&'static [&'static str]> {
+        Some(IMPLICIT_PACKAGES)
+    }
+
     fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
         self.files
             .borrow()

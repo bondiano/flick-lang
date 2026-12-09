@@ -7,6 +7,9 @@ import Fln.Codec
 import Fln.Lex
 import OrderedMap
 import Schema
+import List
+import Option
+import Seq
 
 /// Policy for components whose constructor tag is not registered in a `Registry`.
 type UnknownComponents = RejectUnknown | IgnoreUnknown | PreserveUnknown

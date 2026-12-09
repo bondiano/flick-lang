@@ -6,6 +6,7 @@ module ExecutionPlan exposing (..)
 
 import Duration
 import Schedule
+import NonEmpty
 
 /// A plan of steps providing `p` from `r`, failing with `e`, for a task
 /// whose errors are `i`.

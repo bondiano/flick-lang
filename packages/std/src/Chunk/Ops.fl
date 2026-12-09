@@ -18,6 +18,12 @@ import Chunk.Core exposing (
   to_chunk,
   to_list,
 )
+import Std.Base exposing (Foldable, Monoid, Semigroup, Traversable)
+import Collections
+import List
+import Option
+import Result
+import Seq
 import Chunk.Tree as Tree
 
 /// The elements that satisfy `p`.
@@ -379,7 +385,7 @@ instance Foldable Chunk =
   let fold f init chunk = reduce init f chunk
 
 instance Traversable Chunk =
-  let traverse f chunk = from_list (Prelude.traverse f (to_list chunk))
+  let traverse f chunk = from_list (Std.Base.traverse f (to_list chunk))
 
 instance Applicative Chunk =
   let pure x = pure_chunk_held x
@@ -429,7 +435,7 @@ instance Foldable NonEmptyChunk =
 instance Traversable NonEmptyChunk =
   let traverse f chunk =
     let first = f (head_non_empty chunk)
-    let rest = Prelude.traverse f (to_list (Chunk.Core.tail_non_empty chunk))
+    let rest = Std.Base.traverse f (to_list (Chunk.Core.tail_non_empty chunk))
     Chunk.Core.prepend first (from_list rest)
 
 instance Semigroup (NonEmptyChunk a) =

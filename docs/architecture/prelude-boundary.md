@@ -110,6 +110,12 @@ helpers (`field`, `optional_field`, `field_effect`, `option_as_null`,
 `ignore_extra_fields`, `FieldCodec`), and the classes `Into`, `Foldable`,
 `Traversable`, `Semigroup` and `Monoid` with their instances.
 
+They live in `std`'s module `Std.Base`, which `Std.Prelude` re-exports, and
+the instances of those classes for the language's types live with them. The
+range hooks `seq_from`, `seq_range`, `seq_range_to` and `seq_to_list` live in
+the language's internal module `Flick.Seq`; `std`'s `Seq` has functions of
+the same names and schemes.
+
 ## Role classification
 
 Classes:
@@ -253,8 +259,11 @@ parallel work takes the same next code.
 - `std-explicit`: declares `std` by path. `List.map`, `String.to_upper` and
   `identity` without import, `HashMap`, `Host` and `Platform` with one;
   `expected.stdout`.
-- `prelude-only-library-name` (`List.length` without `std`) checks today.
-  The cutover turns it into the error above, and the test changes with it.
+- `prelude-only-library-name` (`List.length` without `std`) is `FLICK-R021`
+  with the manifest fix: `List` is a module of `std`.
+- `prelude-only-moved-name` (`identity` without `std`) is `FLICK-R021` too:
+  the compiler's table of the names that left the language Prelude says
+  which package has it.
 - `std-explicit-missing-import` (`Duration` without `import`) is
   `FLICK-R022` with the fix that adds `import Duration`: a qualifier reaches
   a module of an official package only through an `import` of it, or a

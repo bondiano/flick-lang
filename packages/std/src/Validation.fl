@@ -5,6 +5,9 @@
 /// the value of an earlier one.
 module Validation exposing (..)
 
+import Std.Base exposing (Semigroup, combine)
+import Result
+
 /// A `Result` whose `map2` collects errors.
 unboxed type Validation e a = Validation (Result e a)
 

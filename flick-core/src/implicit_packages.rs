@@ -46,6 +46,50 @@ pub fn moved_to(module: &str) -> Option<&'static str> {
     (MOVED.iter()).find(|(m, _)| *m == module).map(|(_, p)| *p)
 }
 
+/// The names that left the language's `Prelude` for `std`, which
+/// `Std.Prelude` brings: a program that names one without declaring `std`
+/// is told to declare it.
+const MOVED_NAMES: [&str; 32] = [
+    "Into",
+    "into",
+    "Foldable",
+    "fold",
+    "fold_map",
+    "Traversable",
+    "traverse",
+    "Semigroup",
+    "combine",
+    "Monoid",
+    "empty",
+    "TimeoutError",
+    "FieldCodec",
+    "identity",
+    "parallel",
+    "parallel_all",
+    "parallel_results",
+    "parallel_exits",
+    "race_success",
+    "race_first",
+    "timeout",
+    "timeout_option",
+    "bind",
+    "bind_eff",
+    "field",
+    "optional_field",
+    "field_effect",
+    "option_as_null",
+    "option_as_nullish",
+    "on_missing",
+    "on_missing_effect",
+    "ignore_extra_fields",
+];
+
+/// The official package a name that left the language's `Prelude` now
+/// belongs to.
+pub fn name_moved_to(name: &str) -> Option<&'static str> {
+    MOVED_NAMES.contains(&name).then_some(STD)
+}
+
 /// Whether the package `name` is implicit.
 pub fn is_implicit_package(name: &str) -> bool {
     IMPLICIT_PACKAGES.contains(&name)

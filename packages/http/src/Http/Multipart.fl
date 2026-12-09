@@ -9,6 +9,7 @@ import Channel exposing (Channel)
 import Http.ServerError
 import Http.ServerRequest
 import Stream.Core exposing (Stream)
+import NonEmpty
 
 /// A file of a form, written to `path` until the scope closes.
 type alias PersistedFile = { key : String; name : String; contentType : String; path : String }

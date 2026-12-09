@@ -44,7 +44,12 @@ pub(crate) fn check_text_at(
     let mut sources = SourceMap::default();
     let file = sources.add(format!("{name}.fl"), text);
     let parse = syntax::parse(text, file);
-    let syntax = resolve::module_syntax(&parse.tree, text, file);
+    let mut syntax = resolve::module_syntax(&parse.tree, text, file);
+    // a file on its own imports `std`'s prelude, as a run without a project does
+    let prelude = types::std_prelude().filter(|_| builtins.iter().any(|b| b.module == "Std.Base"));
+    if prelude.is_some() {
+        syntax.import_implicitly(types::STD_PRELUDE, file);
+    }
     let module_name = syntax.header.as_ref().map_or(name, |h| h.name.as_str());
     let (expansion, derived) = builtin_expansion(text, file, &parse.tree, module_name, &syntax);
     assert!(derived.is_empty(), "{derived:?}");
@@ -56,7 +61,13 @@ pub(crate) fn check_text_at(
         syntax: &syntax,
         generated: expansion.as_ref().map_or(resolve::NO_GENERATED, |e| e.len),
     };
-    let builtin = |name: &str| builtins.iter().find(|i| i.module == name).cloned();
+    let builtin = |name: &str| {
+        builtins
+            .iter()
+            .chain(prelude)
+            .find(|i| i.module == name)
+            .cloned()
+    };
     let (mut interface, mut diagnostics) = resolve::resolve(&module, &builtin);
     let local = |n: &str| n == module_name;
     let options = types::Options {
@@ -419,7 +430,7 @@ fn compositions_lower_to_one_closure_and_left_pipes_to_calls() {
     let ir = lower_text(
         "App",
         "module App exposing (..)\n\
-         say_n : Int ->{} Int\nforeign say_n from \"./io.js\" \"sayN\"\n\
+         import List\nsay_n : Int ->{} Int\nforeign say_n from \"./io.js\" \"sayN\"\n\
          inc : Int -> Int\nlet inc n = n + 1\n\
          left : List Int -> List Int\nlet left xs = List.map inc <| xs\n\
          atoms : Int -> Int\nlet atoms = inc >> inc\n\

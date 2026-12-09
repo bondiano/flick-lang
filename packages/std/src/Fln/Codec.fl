@@ -7,6 +7,9 @@ import Codec
 import Fln
 import Fln.Lex
 import Fln.Path
+import List
+import Result
+import String
 
 /// How unknown record fields are handled during typed FLN decoding.
 type UnknownFields = Strict | Ignore | Preserve

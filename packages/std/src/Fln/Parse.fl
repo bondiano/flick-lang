@@ -3,6 +3,7 @@ module Fln.Parse exposing (..)
 
 import Fln.Lex
 import Fln.Number
+import String
 
 type alias Builders a = Fln.Number.Builders a
 

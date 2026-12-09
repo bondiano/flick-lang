@@ -27,6 +27,10 @@ module PriorityQueue exposing (
   to_list,
 )
 
+import Std.Base exposing (Monoid, Semigroup)
+import Collections
+import Seq
+
 /// A leftist heap: no node leaves after its children, and the right spine
 /// below each node, `rank` nodes long, is no longer than the left one.
 type Heap p a =

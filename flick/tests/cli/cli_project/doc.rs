@@ -171,10 +171,10 @@ fn doc_standard_library_uses_checked_builtin_interfaces() {
     let page = fs::read_to_string(dir.join("api/String.md")).expect("String page");
     assert!(page.contains("### `length`"), "{page}");
     assert!(
-        page.contains("https://example.test/std/packages/core/src/String.fl#L"),
+        page.contains("https://example.test/std/packages/std/src/String.fl#L"),
         "{page}"
     );
-    let relative = "packages/core/src/String.fl";
+    let relative = "packages/std/src/String.fl";
     assert!(
         Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("..")
@@ -246,7 +246,7 @@ fn doc_builtin_reexport_keeps_comment_without_inventing_project_source_url() {
     assert_eq!(code(&out), Some(0), "{out:?}");
     let page = fs::read_to_string(dir.join("api/Lib.Api.md")).expect("page");
     let source = fs::read_to_string(
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../packages/core/src/String.fl"),
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../packages/std/src/String.fl"),
     )
     .expect("test fixture");
     let comment = doc::comments(&source)

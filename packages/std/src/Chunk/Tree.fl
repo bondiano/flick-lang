@@ -2,6 +2,9 @@
 /// backend has none of its own: the `rt` runtime's, node for node.
 private module Chunk.Tree exposing (..)
 
+import List
+import Seq
+
 /// A leaf of up to 32 concatenated elements (or any list passed to `from_list`),
 /// or a balanced branch caching total length, height, and left subtree length.
 type Node a = Leaf (List a) | Branch Int Int Int (Node a) (Node a)

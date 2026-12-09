@@ -9,7 +9,7 @@ constUndefined = "Function.const_void 5cf8c1ff150b93ca"
 constVoid = "Function.const_void fb5beb6156ec75ce"
 constant = "Function.constant db16ad302034c0a3"
 flip = "Function.flip e6622af2d46ee25e"
-identity = "Prelude.identity 8cf967e5529da2ab"
+identity = "Std.Base.identity 8cf967e5529da2ab"
 tupled = "Function.tupled 4a41ab9a0d2df54a"
 untupled = "Function.untupled efd5718a1a0d828a"
 

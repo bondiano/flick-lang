@@ -4,6 +4,7 @@ module Effect.Collections exposing (..)
 
 import Cause
 import Effect.Core exposing (Concurrency)
+import NonEmpty
 
 /// Every typed error of `validate`, in the order of the elements.
 type error ValidationError (e : ErrorRow) = ValidationError (NonEmpty.NonEmpty (Errors e))

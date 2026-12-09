@@ -10,6 +10,7 @@ import Filter
 import Queue
 import Schedule
 import Stream.Core exposing (Stream, HaltStrategy)
+import NonEmpty
 
 /// `first` and then `second`: `first |> Stream.concat second`.
 concat : (Stream r2 e2 a)^c -> (Stream r e a)^c -> (Stream (r + r2) (e + e2) a)^c

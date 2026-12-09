@@ -36,6 +36,25 @@ pub struct ModuleSyntax {
     pub packages: Option<Vec<&'static str>>,
 }
 
+impl ModuleSyntax {
+    /// Imports `module` with `exposing (..)` among the imports the module
+    /// does not write, at its header.
+    pub fn import_implicitly(&mut self, module: &str, file: FileId) {
+        let span = (self.header.as_ref()).map_or(Span::new(file, 0, 0), |h| h.span);
+        self.implicit.push(Import {
+            module: module.to_owned(),
+            span,
+            alias: None,
+            exposing: vec![Item {
+                kind: ItemKind::All,
+                name: String::new(),
+                span,
+            }],
+            plugins: Vec::new(),
+        });
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Header {
     pub name: String,

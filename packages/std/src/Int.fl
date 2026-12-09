@@ -4,6 +4,8 @@
 /// overflow and division by zero instead.
 module Int exposing (..)
 
+import String
+
 /// The error of a checked integer operation.
 type error ArithmeticError = ArithmeticError String
   deriving Eq, Show

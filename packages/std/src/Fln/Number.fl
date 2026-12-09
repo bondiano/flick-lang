@@ -3,6 +3,10 @@ module Fln.Number exposing (..)
 
 import Float32
 import Fln.Lex
+import Std.Base exposing (into)
+import Float
+import Option
+import String
 
 type alias Builders a = {
   unit : Fln.Lex.Span -> a

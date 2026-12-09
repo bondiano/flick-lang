@@ -3,6 +3,7 @@
 private module List.Search exposing (..)
 
 import List.Core
+import NonEmpty
 
 /// The last element that satisfies `p`.
 find_last : (a -> Bool)^c -> List a -> Option a

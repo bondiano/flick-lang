@@ -3,6 +3,8 @@
 /// `Codec.json_schema` with `Json.json` to get one.
 module JsonSchema exposing (..)
 
+import NonEmpty
+
 /// A JSON Schema, a JSON value.
 type alias JsonSchema = Json
 

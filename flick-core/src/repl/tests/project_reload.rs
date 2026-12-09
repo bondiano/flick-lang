@@ -216,14 +216,14 @@ fn incompatible_reload_reports_definition_and_dependents_and_deduplicates_errors
     accept(&mut session, "let g x = f x + 1");
     accept(&mut session, "let unrelated s = App.Util.label s");
 
-    // Change App.Math.scale from Int -> Int to String -> Int (incompatible!).
+    // Change App.Math.scale from Int -> Int to Bool -> Int (incompatible!).
     host.set(
         &math_path,
         "\
 module App.Math exposing (scale)
 
-scale : String -> Int
-let scale s = String.length s
+scale : Bool -> Int
+let scale b = if b then 1 else 0
 ",
     );
     match session.plan_reload() {

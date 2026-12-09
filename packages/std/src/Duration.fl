@@ -2,6 +2,8 @@
 /// explicit.
 module Duration exposing (..)
 
+import List
+
 /// A length of time, finite or `infinity`, never negative.
 type Duration
 

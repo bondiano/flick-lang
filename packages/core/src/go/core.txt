@@ -3,154 +3,10 @@
 # `[global Module]`, a JS global's binding in that module (see the tables of
 # `packages/std/src/go/` for the format).
 
-[flick:Number]
-flickMin NumberMin(float64, float64) float64
-flickMax NumberMax(float64, float64) float64
-flickSum NumberSum(float64, float64) float64
-flickSubtract NumberSubtract(float64, float64) float64
-flickMultiply NumberMultiply(float64, float64) float64
-flickDivide NumberDivide(float64, float64) flickrt.Opt[float64]
-flickRemainder NumberRemainder(float64, float64) float64
-increment NumberIncrement(float64) float64
-decrement NumberDecrement(float64) float64
-sumAll NumberSumAll(flickrt.Value) float64
-multiplyAll NumberMultiplyAll(flickrt.Value) float64
-flickIsLessThan NumberLess(float64, float64) bool
-flickIsLessThanOrEqualTo NumberLessEq(float64, float64) bool
-flickIsGreaterThan NumberGreater(float64, float64) bool
-flickIsGreaterThanOrEqualTo NumberGreaterEq(float64, float64) bool
-flickBetween NumberBetween(flickrt.Value, float64) bool
-flickClamp NumberClamp(flickrt.Value, float64) float64
-flickSign NumberSign(float64) flickrt.Ord
-nextPow2 NumberNextPow2(float64) float64
-flickRound NumberRoundTo(float64, float64) float64
-parse NumberParse(string) flickrt.Opt[float64]
-
 [flick:String]
-flickLocaleCompare LocaleCompare(string, string, string) flickrt.Ord
-flickLines Lines(string) flickrt.Value
-flickLinesWithSeparators LinesWithSeparators(string) flickrt.Value
-stripMargin StripMargin(string) string
-flickStripMarginWith StripMarginWith(string, string) string
-snakeToCamel SnakeToCamel(string) string
-snakeToPascal SnakeToPascal(string) string
-snakeToKebab SnakeToKebab(string) string
-camelToSnake CamelToSnake(string) string
-pascalToSnake PascalToSnake(string) string
-kebabToSnake KebabToSnake(string) string
-noCase NoCase(string) string
-pascalCase PascalCase(string) string
-camelCase CamelCase(string) string
-constantCase ConstantCase(string) string
-configCase ConfigCase(string) string
-kebabCase KebabCase(string) string
-snakeCase SnakeCase(string) string
-flickToLocaleUpperCase ToLocaleUpperCase(string, string) string
-flickToLocaleLowerCase ToLocaleLowerCase(string, string) string
-flickNormalize Normalize(flickrt.Value, string) string
-trim Trim(string) string
-trimStart TrimStart(string) string
-trimEnd TrimEnd(string) string
-length *Length(string) int32
-isNonEmpty IsNonEmpty(string) bool
-flickSplit Split(string, string) flickrt.Value
 flickIncludes Includes(string, string) bool
 flickStartsWith StartsWith(string, string) bool
-flickEndsWith EndsWith(string, string) bool
 flickIndexOf *IndexOf(string, string) flickrt.Opt[int32]
-flickLastIndexOf *LastIndexOf(string, string) flickrt.Opt[int32]
-toUpperCase ToUpperCase(string) string
-toLowerCase ToLowerCase(string) string
-capitalize Capitalize(string) string
-uncapitalize Uncapitalize(string) string
-flickSlice *Slice(int32, int32, string) string
-flickSubstring *Substring(int32, int32, string) string
-flickTakeLeft *TakeLeft(int32, string) string
-flickTakeRight *TakeRight(int32, string) string
-flickAt *StringAt(int32, string) flickrt.Opt[string]
-flickCharAt *CharAt(int32, string) flickrt.Opt[string]
-flickCharCodeAt *CharCodeAt(int32, string) flickrt.Opt[int32]
-flickCodePointAt *CodePointAt(int32, string) flickrt.Opt[int32]
-flickPadStart *PadStart(int32, string, string) string
-flickPadEnd *PadEnd(int32, string, string) string
-flickRepeat Repeat(int32, string) string
-
-[flick:Array]
-flickFindLast *ArrayFindLast
-flickFindLastIndex *ArrayFindLastIndex(flickrt.Value, flickrt.Value) flickrt.Opt[int32]
-flickFindFirstWithIndex *ArrayFindFirstWithIndex
-flickCountBy *ArrayCountBy(flickrt.Value, flickrt.Value) int32
-flickContainsWith *ArrayContainsWith(flickrt.Value, flickrt.Value, flickrt.Value) bool
-flickDedupeWith *ArrayDedupeWith
-flickDedupeAdjacentWith *ArrayDedupeAdjacentWith
-flickDifferenceWith *ArrayDifferenceWith
-flickIntersectionWith *ArrayIntersectionWith
-flickUnionWith *ArrayUnionWith
-flickGroupBy *ArrayGroupBy
-flickJoin ArrayJoin(string, flickrt.Value) string
-flickTakeRight ArrayTakeRight
-flickDropRight ArrayDropRight
-flickTakeWhile *ArrayTakeWhile
-flickDropWhile *ArrayDropWhile
-flickTakeWhileFilter *ArrayTakeWhileFilter
-flickDropWhileFilter *ArrayDropWhileFilter
-flickSpan *ArraySpan
-flickSplitAt ArraySplitAt
-flickSplit ArraySplit
-flickSplitWhere *ArraySplitWhere
-flickChunksOf ArrayChunksOf
-flickWindow ArrayWindow
-flickChop *ArrayChop
-tail ArrayTail
-init ArrayInit
-flickPad ArrayPad
-flickRotate ArrayRotate
-flickInsertAt ArrayInsertAt
-flickRemove ArrayRemove
-flickModify *ArrayModify
-flickReplace *ArrayReplace
-flickIntersperse ArrayIntersperse
-flickAppendAll ArrayAppendAll
-flickCartesian *ArrayCartesian
-flickCartesianWith *ArrayCartesianWith
-flickZipWith *ArrayZipWith
-flickMapAccum *ArrayMapAccum
-flickScan *ArrayScan
-flickScanRight *ArrayScanRight
-flickExtend *ArrayExtend
-getSomes ArrayGetSomes
-getFailures ArrayGetFailures
-getSuccesses ArrayGetSuccesses
-separate *ArraySeparate
-flickPartition *ArrayPartition
-unfold *ArrayUnfold
-flickLiftOption *ArrayLiftOption
-flickLiftPredicate *ArrayLiftPredicate
-flickLiftResult *ArrayLiftResult
-flickMatch *ArrayMatch
-flickAppend ArrayAppend
-makeBy *ArrayMakeBy
-range ArrayRange
-flickReplicate *ArrayReplicate
-lastNonEmpty NonEmptyLast
-tailNonEmpty NonEmptyTail
-initNonEmpty NonEmptyInit
-flickModifyHeadNonEmpty *NonEmptyModifyHead
-flickSetHeadNonEmpty *NonEmptySetHead
-flickModifyLastNonEmpty *NonEmptyModifyLast
-flickSetLastNonEmpty *NonEmptySetLast
-flickSplitAtNonEmpty NonEmptySplitAt
-unappend NonEmptyUnappend
-unprepend NonEmptyUnprepend
-flickGroupWith *NonEmptyGroupWith
-flickArrayMax *NonEmptyMax
-flickArrayMin *NonEmptyMin
-flickArrayMatchLeft *ArrayMatchLeft
-flickArrayMatchRight *ArrayMatchRight
-
-[flick:Iterable]
-flickFilterMapWhile *ArrayFilterMapWhile
-flickRepeat ArrayRepeat
 
 [flick:Record]
 collect *RecordCollect
@@ -190,26 +46,6 @@ union *RecordUnion
 values RecordValues
 toEntries RecordToEntries
 fromEntries RecordFromEntries
-
-[flick:Option]
-flickProductMany OptionProductMany
-
-[flick:Result]
-all ResultAll
-failVoid ResultFailVoid
-flickFilterOrFail *ResultFilterOrFail
-flip ResultFlip
-getFailure ResultGetFailure
-flickLiftPredicate *ResultLiftPredicate
-flickMapBoth *ResultMapBoth
-flickMatch *ResultMatch
-merge ResultMerge
-flickOrElse *ResultOrElse
-succeedNone ResultSucceedNone
-succeedSome ResultSucceedSome
-transposeOption *ResultTransposeOption
-flickTransposeMapOption *ResultTransposeMapOption
-void ResultVoid
 
 [flick:Struct]
 Record RecordFromKeys
@@ -254,33 +90,10 @@ flickMapBoth *ExitMapBoth
 flickAsVoid ExitAsVoid
 flickAsVoidAll ExitAsVoidAll
 
-[global Float]
-pi Pi
-infinity Inf
-nan NaN
-is_nan FloatIsNaN(float64) bool
-is_finite FloatIsFinite(float64) bool
-is_integer FloatIsInteger(float64) bool
-is_safe_integer FloatIsSafeInteger(float64) bool
-abs FloatAbs(float64) float64
-floor FloatFloor(float64) float64
-ceil FloatCeil(float64) float64
-round FloatRound(float64) float64
-trunc FloatTrunc(float64) float64
-sqrt FloatSqrt(float64) float64
-log FloatLog(float64) float64
-
-[global Int]
-to_float IntToFloat(int32) float64
-
 [global Numeric]
 bigint_of BigIntOfInt(int32) *big.Int
 float_of_int IntToFloat(int32) float64
 float_of_bigint FloatOfBigInt(*big.Int) float64
-
-[global Instances]
-float_of_int IntToFloat(int32) float64
-bigint_of_int BigIntOfInt(int32) *big.Int
 
 [flick:Layer]
 empty LayerEmpty
@@ -321,32 +134,10 @@ recordGet RecordGet
 recordExtend RecordExtend
 recordRemove RecordRemove
 recordMergeDisjoint RecordMergeDisjoint
-listFoldEffect *ListFoldEffect
-numberSafeInteger NumberSafeInteger(float64) flickrt.Opt[float64]
-codecInt CodecInt
-codecNumberFinite CodecNumberFinite
-codecNumberLossless CodecNumberLossless
-codecString CodecString
-codecIgnoreExtra CodecIgnoreExtra
-dslField DslField
-dslOptionalField DslOptionalField
-dslFieldEffect DslFieldEffect
-dslOnMissing DslOnMissing
-dslOnMissingEffect DslOnMissingEffect
-codecOptionNull CodecOptionNull
-codecOptionNullish CodecOptionNullish
 exitValue ExitValue
 exitFailure ExitFailure
-parallelExits *ParallelExits
 fiberSpawn *FiberSpawn
 fiberJoin *FiberJoin
-parallel *ParallelPair
-parallelAll *ParallelAll
-parallelResults *ParallelResults
-raceSuccess *RaceSuccess
-raceFirst *RaceFirst
-timeout *Timeout
-timeoutOption *TimeoutOption
 layerSucceed LayerSucceed
 layerMerge LayerMerge
 layerOverride LayerMerge
@@ -354,49 +145,22 @@ succeed Succeed
 mapEff MapEff
 flatMapEff FlatMapEff
 map2Eff Map2Eff
-bindEff BindEff
-listMapEffect *ListMapEffect
 layerRun *LayerRun
 scopeRun *ScopeRun
 scopeCurrent *ScopeCurrent
 fromResult FromResult
 recordLabels RecordLabels
 recordProject RecordProject
-bigintFromNumber BigIntOfFloat(float64) flickrt.Opt[*big.Int]
-validationMap2 *ValidationMap2
 seqOfList SeqOfList
 seqFrom SeqFrom
 seqRange SeqRange
-seqRangeBy SeqRangeBy
 seqRangeTo SeqRangeTo
-seqIterate SeqIterate
-seqRepeat SeqRepeat
-seqCycle SeqCycle
-seqUnfold SeqUnfold
 seqAppend SeqAppend
 seqMap2 SeqMap2
 seqMap SeqMap
-seqFilter SeqFilter
-seqFilterMap SeqFilterMap
 seqFlatMap SeqFlatMap
-seqTake SeqTake
-seqTakeWhile SeqTakeWhile
-seqDrop SeqDrop
-seqDropWhile SeqDropWhile
-seqZip SeqZip
-seqZipWith SeqZipWith
-seqEnumerate SeqEnumerate
-seqScan SeqScan
-seqChunks SeqChunks
-seqWindows SeqWindows
 seqToList *SeqToList
 seqFold *SeqFold
-seqAny *SeqAny
-seqAll *SeqAll
-seqFind *SeqFind
-seqFirst *SeqFirst
-seqEachEffect *SeqEachEffect
-seqFoldEffect *SeqFoldEffect
 equals Equals
 compare Compare
 hash Hash
@@ -410,23 +174,15 @@ flickTodo Todo
 defect RaiseDefect
 flickAssert Assert
 flickEcho Echo
-refMake RefMake
-refGet RefGet
-refSame RefSame
-refSet RefSet
-refModify *RefModify
 awaitEff *Run
 lazyMake LazyMake
 lazyMakeLocal LazyMakeLocal
 lazyForce *LazyForce
 lazyDone LazyDone
-stringFromNumber ShowNumber(float64) string
-Int.to_string ShowInt(int32) string
 showInt64 ShowInt64(int64) string
 showUInt64 ShowUInt64(uint64) string
 toInt8 ToInt8
 toInt16 ToInt16
-toInt32 ToInt32
 toInt64 ToInt64
 toUInt8 ToUInt8
 toUInt16 ToUInt16
@@ -434,17 +190,9 @@ toUInt32 ToUInt32
 toUInt64 ToUInt64
 toFloat32 ToFloat32
 toFloat64 ToFloat64
-Instances.float32_to_float Float32ToFloat64(float32) float64
 Numeric.float32_to_float Float32ToFloat64(float32) float64
 Numeric.float32_from_int Int32ToFloat32(int32) float32
 Numeric.float32_from_float Float64ToFloat32(float64) float32
-Instances.int8_to_bigint Int8ToBigInt(int8) *big.Int
-Instances.int16_to_bigint Int16ToBigInt(int16) *big.Int
-Instances.int64_to_bigint Int64ToBigInt(int64) *big.Int
-Instances.uint8_to_bigint UInt8ToBigInt(uint8) *big.Int
-Instances.uint16_to_bigint UInt16ToBigInt(uint16) *big.Int
-Instances.uint32_to_bigint UInt32ToBigInt(uint32) *big.Int
-Instances.uint64_to_bigint UInt64ToBigInt(uint64) *big.Int
 Numeric.int8_to_bigint Int8ToBigInt(int8) *big.Int
 Numeric.int16_to_bigint Int16ToBigInt(int16) *big.Int
 Numeric.int64_to_bigint Int64ToBigInt(int64) *big.Int
@@ -453,63 +201,11 @@ Numeric.uint16_to_bigint UInt16ToBigInt(uint16) *big.Int
 Numeric.uint32_to_bigint UInt32ToBigInt(uint32) *big.Int
 Numeric.uint64_to_bigint UInt64ToBigInt(uint64) *big.Int
 toBigInt ToBigInt
-intParse IntParse(string) flickrt.Opt[int32]
-intFromFloat IntFromFloat(float64) flickrt.Opt[int32]
-intTruncate IntTruncate(float64) int32
-intAbs IntAbs(int32) int32
-intCheckedAdd IntCheckedAdd(int32, int32) flickrt.Value
-intCheckedSub IntCheckedSub(int32, int32) flickrt.Value
-intCheckedMul IntCheckedMul(int32, int32) flickrt.Value
-intCheckedDiv IntCheckedDiv(int32, int32) flickrt.Value
-intCheckedRem IntCheckedRem(int32, int32) flickrt.Value
-intUnsafeDiv IntUnsafeDiv(int32, int32) int32
-intUnsafeRem IntUnsafeRem(int32, int32) int32
-bitAnd BitAnd(int32, int32) int32
-bitOr BitOr(int32, int32) int32
-bitXor BitXor(int32, int32) int32
-bitNot BitNot(int32) int32
-shiftLeft ShiftLeft(int32, int32) int32
-shiftRight ShiftRight(int32, int32) int32
-shiftRightUnsignedInt ShiftRightUnsignedInt(int32, int32) int32
-numberStrictEqual NumberStrictEqual(float64, float64) bool
-numberSameValue NumberSameValue(float64, float64) bool
 listMap *ListMap
-listMapIndexed *ListMapIndexed
-listEachEffect *ListEachEffect
 listFold *ListFold
-listFoldRight *ListFoldRight
-listFilter *ListFilter
-listFilterMap *ListFilterMap
 listFlatMap *ListFlatMap
 listMap2 *ListMap2
 optionMap2 *OptionMap2
 resultMap2 *ResultMap2
-listFind *ListFind
-listFindIndex *ListFindIndex(flickrt.Value, flickrt.Value) flickrt.Opt[int32]
-listAny *ListAny(flickrt.Value, flickrt.Value) bool
-listAll *ListAll(flickrt.Value, flickrt.Value) bool
-listPartition *ListPartition
-listSortBy *ListSortBy
 listLength ListLength(flickrt.Value) int32
 listGet ListGet(int32, flickrt.Value) flickrt.Value
-listSet ListSet
-listSingleton ListSingleton
-listRepeat ListRepeat
-listRange ListRange(int32, int32) flickrt.Value
-listInitialize *ListInitialize
-listReverse ListReverse
-listConcat ListConcatAll
-listTake ListTake(int32, flickrt.Value) flickrt.Value
-listDrop ListDrop(int32, flickrt.Value) flickrt.Value
-listSlice ListSlice(int32, int32, flickrt.Value) flickrt.Value
-listZip ListZip
-listUnzip ListUnzip
-stringJoin StringJoin(string, flickrt.Value) string
-stringReplaceAll StringReplaceAll(string, string, string) string
-stringChars Chars(string) flickrt.Value
-stringToNumber StringToNumber(string) flickrt.Opt[float64]
-nonEmptyFromList NonEmptyFromList
-nonEmptyCons NonEmptyCons
-nonEmptyHead NonEmptyHead
-bytesFromList BytesFromList
-bytesDecodeUtf8 BytesDecodeUtf8(flickrt.Value) flickrt.Opt[string]

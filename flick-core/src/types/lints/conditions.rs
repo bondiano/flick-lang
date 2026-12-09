@@ -62,7 +62,7 @@ impl Checker<'_> {
                         "this `if` returns its condition".to_owned(),
                         at,
                         |this| {
-                            if this.prelude_identity(section) {
+                            if this.std_identity(section) {
                                 let edit = this.replace(section, "identity");
                                 ("write `identity`", vec![edit], true)
                             } else {

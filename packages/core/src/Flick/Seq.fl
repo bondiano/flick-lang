@@ -1,0 +1,28 @@
+/// What a range compiles to: `[a..]`, `[a..b]` and `[a..<b]` are sequences
+/// of these, and a range in a list or a strict `for` is its `to_list`.
+/// Programs write the ranges, not these names; the module `Seq` of `std` has
+/// the same functions to call.
+module Flick.Seq exposing (from, range, range_to, to_list)
+
+@lang seq_from
+/// `n`, `n + 1`, … without end.
+from : Int -> Seq Int
+foreign pure from from "flick:rt" "seqFrom"
+
+@lang seq_range
+/// `[from, from + 1, …]` below `until`.
+range : Int -> Int -> Seq Int
+foreign pure range from "flick:rt" "seqRange"
+  arity 2
+
+@lang seq_range_to
+/// The numbers from `start` up to `end`, `end` too: what `start..end` is.
+range_to : Int -> Int -> Seq Int
+foreign pure range_to from "flick:rt" "seqRangeTo"
+  arity 2
+
+@lang seq_to_list
+/// All the elements: never ends on an infinite sequence.
+to_list : (Seq a)^d -> List a
+foreign pure to_list from "flick:rt" "seqToList"
+  retention call

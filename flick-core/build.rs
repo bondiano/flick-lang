@@ -52,12 +52,7 @@ fn main() -> io::Result<()> {
 
     #[cfg(not(feature = "native-project"))]
     {
-        let wasm32 = env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("wasm32");
-        strip_core_tree(
-            Path::new("../packages/core/src"),
-            &output.join("core"),
-            wasm32,
-        )?;
+        strip_tree(Path::new("../packages/core/src"), &output.join("core"))?;
         #[cfg(feature = "embedded-std")]
         for package in IMPLICIT_PACKAGES {
             let sources = Path::new("../packages").join(package).join("src");
@@ -179,7 +174,10 @@ fn package_modules(package: &str, output: &Path) -> io::Result<String> {
     .concat();
     #[cfg(feature = "native-project")]
     let modules = listed;
-    for module in &modules {
+    for module in modules
+        .iter()
+        .filter(|m| !(wasm32() && WASM32_LEFT_OUT.contains(&m.as_str())))
+    {
         let file = format!("{}.fl", module.replace('.', "/"));
         let path = if cfg!(feature = "native-project") {
             sources.join(&file)
@@ -224,18 +222,22 @@ fn unlisted_modules(root: &Path, dir: &Path, listed: &[String]) -> io::Result<Ve
     Ok(found)
 }
 
-#[cfg(not(feature = "native-project"))]
-fn strip_core_tree(input: &Path, output: &Path, wasm32: bool) -> io::Result<()> {
-    strip_tree_inner(input, input, output, wasm32)
+/// Whether the build is for wasm32, whose browser hosts have `normalize` of
+/// their own: std's `String` calls it there instead of the Unicode tables.
+fn wasm32() -> bool {
+    env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("wasm32")
 }
 
-#[cfg(all(not(feature = "native-project"), feature = "embedded-std"))]
+/// The modules of std a wasm32 build leaves out, with [`wasm32`].
+const WASM32_LEFT_OUT: [&str; 2] = ["String.Normalize", "String.NormalizeData"];
+
+#[cfg(not(feature = "native-project"))]
 fn strip_tree(input: &Path, output: &Path) -> io::Result<()> {
-    strip_tree_inner(input, input, output, false)
+    strip_tree_inner(input, input, output, wasm32())
 }
 
 #[cfg(not(feature = "native-project"))]
-fn strip_tree_inner(root: &Path, input: &Path, output: &Path, wasm32_core: bool) -> io::Result<()> {
+fn strip_tree_inner(root: &Path, input: &Path, output: &Path, wasm32: bool) -> io::Result<()> {
     println!("cargo:rerun-if-changed={}", input.display());
     fs::create_dir_all(output)?;
     let mut paths = fs::read_dir(input)?
@@ -248,7 +250,7 @@ fn strip_tree_inner(root: &Path, input: &Path, output: &Path, wasm32_core: bool)
                 root,
                 &path,
                 &output.join(path.file_name().expect("directory entry has a name")),
-                wasm32_core,
+                wasm32,
             )?;
         } else if path.extension().is_some_and(|extension| extension == "fl") {
             println!("cargo:rerun-if-changed={}", path.display());
@@ -256,7 +258,8 @@ fn strip_tree_inner(root: &Path, input: &Path, output: &Path, wasm32_core: bool)
                 .strip_prefix(root)
                 .map_or_default(|p| p.to_string_lossy().replace('\\', "/"));
             let out_file = output.join(path.file_name().expect("directory entry has a name"));
-            if wasm32_core
+            if wasm32
+                && root.ends_with("std/src")
                 && matches!(
                     rel.as_str(),
                     "String/Normalize.fl" | "String/NormalizeData.fl"
@@ -268,8 +271,8 @@ fn strip_tree_inner(root: &Path, input: &Path, output: &Path, wasm32_core: bool)
                 continue;
             }
             let mut text = fs::read_to_string(&path)?;
-            if wasm32_core && rel == "String.fl" {
-                text = rewrite_wasm32_core_string(&text)?;
+            if wasm32 && root.ends_with("std/src") && rel == "String.fl" {
+                text = rewrite_wasm32_string(&text)?;
             }
             let stripped = builtin_source::without_docs(&text)
                 .map_err(|problem| io::Error::other(format!("{}: {problem}", path.display())))?;
@@ -280,13 +283,13 @@ fn strip_tree_inner(root: &Path, input: &Path, output: &Path, wasm32_core: bool)
 }
 
 #[cfg(not(feature = "native-project"))]
-fn rewrite_wasm32_core_string(text: &str) -> io::Result<String> {
+fn rewrite_wasm32_string(text: &str) -> io::Result<String> {
     let nl = if text.contains("\r\n") { "\r\n" } else { "\n" };
     let import_needle = format!("import String.Normalize{nl}");
     let import_count = text.matches(&import_needle).count();
     if import_count != 1 {
         return Err(io::Error::other(format!(
-            "expected exactly 1 `import String.Normalize` in core String.fl for wasm32 rewrite, found {import_count}"
+            "expected exactly 1 `import String.Normalize` in std String.fl for wasm32 rewrite, found {import_count}"
         )));
     }
     let without_import = text.replacen(&import_needle, "", 1);
@@ -303,7 +306,7 @@ fn rewrite_wasm32_core_string(text: &str) -> io::Result<String> {
     let normalize_count = without_import.matches(&normalize_snippet).count();
     if normalize_count != 1 {
         return Err(io::Error::other(format!(
-            "expected exactly 1 `let normalize` body in core String.fl for wasm32 rewrite, found {normalize_count}"
+            "expected exactly 1 `let normalize` body in std String.fl for wasm32 rewrite, found {normalize_count}"
         )));
     }
     Ok(without_import.replacen(

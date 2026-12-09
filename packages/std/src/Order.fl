@@ -3,6 +3,7 @@
 module Order exposing (..)
 
 import Reducer
+import List
 
 /// An order: `LT` when `self` comes before `that`.
 type alias Order a = a -> a -> Ordering

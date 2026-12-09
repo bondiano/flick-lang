@@ -12,8 +12,8 @@ use crate::iface::{Decl, Export, Interface, Namespace};
 use crate::resolve::module_syntax;
 use crate::syntax::parse;
 use crate::types::{
-    EvalBudget, Form, Kind, Operation, Type, TypeDef, TypeQueryOptions, TypeQueryReport, builtins,
-    evaluate_type_query,
+    EvalBudget, Form, Kind, Operation, STD_PRELUDE, Type, TypeDef, TypeQueryOptions,
+    TypeQueryReport, builtins, evaluate_type_query, std_prelude,
 };
 
 mod doc_and_format;
@@ -150,10 +150,17 @@ impl Session {
         let head = self.command_head(&module, &BTreeSet::new());
         let head_file = self.sources.add(format!("repl:kind-head:{q}"), &head);
         let parsed_head = parse(&head, head_file);
-        let syntax = module_syntax(&parsed_head.tree, &head, head_file);
+        let mut syntax = module_syntax(&parsed_head.tree, &head, head_file);
+        // a session outside a project, or in one with std's prelude, has it
+        let prelude = std_prelude()
+            .filter(|_| !self.has_external_project || self.project.config.imports_std_prelude());
+        if prelude.is_some() {
+            syntax.import_implicitly(STD_PRELUDE, head_file);
+        }
         let imported = |name: &str| {
-            self.phrase_interface(name)
+            (self.phrase_interface(name))
                 .or_else(|| self.loaded_module_interface(name))
+                .or_else(|| builtins().iter().chain(prelude).find(|i| i.module == name))
                 .cloned()
         };
         let opts = TypeQueryOptions {

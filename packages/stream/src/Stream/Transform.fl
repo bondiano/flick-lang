@@ -8,6 +8,7 @@ import Duration
 import Filter
 import Queue
 import Stream.Core exposing (Stream)
+import NonEmpty
 
 /// What `throttle` does with a chunk over the budget: drop it, or delay it.
 type ThrottleStrategy = Enforce | Shape

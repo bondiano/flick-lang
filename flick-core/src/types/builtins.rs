@@ -17,6 +17,7 @@ use super::implicit::implicit;
 use crate::clock::{micros, timed};
 use crate::diagnostics::{Code, Diagnostic, codes};
 use crate::iface::Interface;
+use crate::implicit_packages::STD;
 use crate::resolve::Module;
 use crate::world::PerWorld;
 
@@ -385,6 +386,38 @@ pub(super) fn are_builtins(interfaces: &[Interface]) -> Option<bool> {
             .is_some_and(|b| ptr::eq(*b, interfaces))
     })
 }
+
+/// The interface of `std`'s `Std.Prelude`, which a file checked on its own
+/// imports as a run without a project does: the built-in module where std
+/// is built in whole, else its text checked against the built-in modules.
+/// `None` when no implicit `std` has one.
+pub fn std_prelude() -> Option<&'static Interface> {
+    static PRELUDE: PerWorld<Option<&'static Interface>> = PerWorld::new();
+    *PRELUDE.get_or_init(|| {
+        let interfaces = builtins();
+        if let Some(built_in) = interfaces.iter().find(|i| i.module == STD_PRELUDE) {
+            return Some(built_in);
+        }
+        let text = (implicit().iter()).find(|p| p.name == STD)?.prelude?;
+        let interface = lazy::check_builtin_step(
+            STD_PRELUDE,
+            text,
+            builtin_sources(),
+            interfaces,
+            builtin_env(false),
+            false,
+            true,
+            false,
+            super::BuiltinCheckMode::InterfaceOnly,
+            super::NativeOverrideEnv::builtins(),
+            &mut |_, _, _| {},
+        );
+        Some(Box::leak(Box::new(interface)))
+    })
+}
+
+/// The module of `std` that every module of a project declaring it imports.
+pub const STD_PRELUDE: &str = "Std.Prelude";
 
 /// What every module knows of the built-in modules in a mode.
 pub(super) fn builtin_env(stages_by_class: bool) -> &'static Builtins {

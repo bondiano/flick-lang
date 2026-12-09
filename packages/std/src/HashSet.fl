@@ -3,6 +3,10 @@ module HashSet exposing (..)
 
 import EqHash
 import HashMap.Trie as Trie
+import Std.Base exposing (Foldable, Monoid, Semigroup)
+import Collections
+import List
+import Seq
 
 /// A set of elements `a` under the witness `w`.
 type HashSet w a = SetTrie (EqHash.EqHash w a) (Trie.Node a Unit) Int

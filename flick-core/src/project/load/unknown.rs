@@ -8,7 +8,7 @@ use super::{Loader, Root};
 use crate::diagnostics::suggest::closest;
 use crate::diagnostics::{Diagnostic, Edit, codes};
 use crate::iface::Namespace;
-use crate::implicit_packages::moved_to;
+use crate::implicit_packages::{moved_to, name_moved_to};
 use crate::project::module_path;
 use crate::resolve::{import_edit, import_line_edit};
 use crate::source::{FileId, Span};
@@ -74,13 +74,31 @@ impl Loader<'_> {
         if seen {
             return None;
         }
-        let diagnostic = Diagnostic::error(
-            codes::R021,
-            format!("module `{module}` belongs to the package `{package}`, which is not declared"),
-            span,
-        );
+        let message =
+            format!("module `{module}` belongs to the package `{package}`, which is not declared");
+        Some(self.undeclared(importer, package, message, span))
+    }
+
+    /// `R021` for `name`, which left the language's `Prelude` for an
+    /// official package the importer's manifest does not declare.
+    fn undeclared_name(&self, importer: usize, name: &str, span: Span) -> Option<Diagnostic> {
+        let package = name_moved_to(name).filter(|p| !self.declares(importer, p))?;
+        let message = format!("`{name}` belongs to the package `{package}`, which is not declared");
+        Some(self.undeclared(importer, package, message, span))
+    }
+
+    /// `R021` saying `message` of something of `package`, with the fix that
+    /// declares the release of this compiler in the project's manifest.
+    fn undeclared(
+        &self,
+        importer: usize,
+        package: &str,
+        message: String,
+        span: Span,
+    ) -> Diagnostic {
+        let diagnostic = Diagnostic::error(codes::R021, message, span);
         let version = crate::VERSION;
-        Some(match self.project.filter(|_| !self.is_package(importer)) {
+        match self.project.filter(|_| !self.is_package(importer)) {
             Some(project) => {
                 let text = &self.sources.get(project.config_file).text;
                 let edit = dependency_edit(text, project.config_file, package, version);
@@ -101,7 +119,7 @@ impl Loader<'_> {
                     Vec::new(),
                 )
             }),
-        })
+        }
     }
 
     /// Whether the manifest of the importer's package declares `package`: the
@@ -153,6 +171,12 @@ impl Loader<'_> {
             }
         }
         for diagnostic in diagnostics.iter_mut().filter(|d| d.code == codes::T001) {
+            if let (Some(name), Some(span)) = (unknown_name(&diagnostic.message), diagnostic.span)
+                && let Some(undeclared) = self.undeclared_name(i, name, span)
+            {
+                *diagnostic = undeclared;
+                continue;
+            }
             let (Some(qualifier), Some(span)) = (
                 types::unknown_module_named(&diagnostic.message),
                 diagnostic.span,
@@ -199,6 +223,19 @@ impl Loader<'_> {
             None
         }
     }
+}
+
+/// The name a `T001` for an unqualified value, constructor, type or class
+/// names.
+fn unknown_name(message: &str) -> Option<&str> {
+    [
+        "cannot find value `",
+        "cannot find constructor `",
+        "unknown type `",
+    ]
+    .iter()
+    .find_map(|prefix| message.strip_prefix(prefix)?.strip_suffix('`'))
+    .filter(|name| !name.contains(['.', '`']))
 }
 
 /// `R022` for `qualifier`, a module of `package` that the module `tree` of

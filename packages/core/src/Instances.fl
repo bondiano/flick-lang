@@ -333,228 +333,6 @@ instance Display UInt64 =
 instance Display Float32 =
   let display x = show_prim x
 
-float_of_int : Int -> Float
-foreign pure float_of_int from global "Number"
-
-bigint_of_int : Int -> BigInt
-foreign pure bigint_of_int from global "BigInt"
-
-int8_to_int16 : Int8 -> Int16
-foreign pure int8_to_int16 from "flick:rt" "toInt16"
-
-int8_to_int : Int8 -> Int
-foreign pure int8_to_int from "flick:rt" "toInt32"
-
-int8_to_int64 : Int8 -> Int64
-foreign pure int8_to_int64 from "flick:rt" "toInt64"
-
-int8_to_bigint : Int8 -> BigInt
-foreign pure int8_to_bigint from "flick:rt" "toBigInt"
-
-int8_to_float32 : Int8 -> Float32
-foreign pure int8_to_float32 from "flick:rt" "toFloat32"
-
-int8_to_float : Int8 -> Float
-foreign pure int8_to_float from "flick:rt" "toFloat64"
-
-int16_to_int : Int16 -> Int
-foreign pure int16_to_int from "flick:rt" "toInt32"
-
-int16_to_int64 : Int16 -> Int64
-foreign pure int16_to_int64 from "flick:rt" "toInt64"
-
-int16_to_bigint : Int16 -> BigInt
-foreign pure int16_to_bigint from "flick:rt" "toBigInt"
-
-int16_to_float32 : Int16 -> Float32
-foreign pure int16_to_float32 from "flick:rt" "toFloat32"
-
-int16_to_float : Int16 -> Float
-foreign pure int16_to_float from "flick:rt" "toFloat64"
-
-int_to_int64 : Int -> Int64
-foreign pure int_to_int64 from "flick:rt" "toInt64"
-
-int64_to_bigint : Int64 -> BigInt
-foreign pure int64_to_bigint from "flick:rt" "toBigInt"
-
-uint8_to_uint16 : UInt8 -> UInt16
-foreign pure uint8_to_uint16 from "flick:rt" "toUInt16"
-
-uint8_to_uint32 : UInt8 -> UInt32
-foreign pure uint8_to_uint32 from "flick:rt" "toUInt32"
-
-uint8_to_uint64 : UInt8 -> UInt64
-foreign pure uint8_to_uint64 from "flick:rt" "toUInt64"
-
-uint8_to_int16 : UInt8 -> Int16
-foreign pure uint8_to_int16 from "flick:rt" "toInt16"
-
-uint8_to_int : UInt8 -> Int
-foreign pure uint8_to_int from "flick:rt" "toInt32"
-
-uint8_to_int64 : UInt8 -> Int64
-foreign pure uint8_to_int64 from "flick:rt" "toInt64"
-
-uint8_to_bigint : UInt8 -> BigInt
-foreign pure uint8_to_bigint from "flick:rt" "toBigInt"
-
-uint8_to_float32 : UInt8 -> Float32
-foreign pure uint8_to_float32 from "flick:rt" "toFloat32"
-
-uint8_to_float : UInt8 -> Float
-foreign pure uint8_to_float from "flick:rt" "toFloat64"
-
-uint16_to_uint32 : UInt16 -> UInt32
-foreign pure uint16_to_uint32 from "flick:rt" "toUInt32"
-
-uint16_to_uint64 : UInt16 -> UInt64
-foreign pure uint16_to_uint64 from "flick:rt" "toUInt64"
-
-uint16_to_int : UInt16 -> Int
-foreign pure uint16_to_int from "flick:rt" "toInt32"
-
-uint16_to_int64 : UInt16 -> Int64
-foreign pure uint16_to_int64 from "flick:rt" "toInt64"
-
-uint16_to_bigint : UInt16 -> BigInt
-foreign pure uint16_to_bigint from "flick:rt" "toBigInt"
-
-uint16_to_float32 : UInt16 -> Float32
-foreign pure uint16_to_float32 from "flick:rt" "toFloat32"
-
-uint16_to_float : UInt16 -> Float
-foreign pure uint16_to_float from "flick:rt" "toFloat64"
-
-uint32_to_uint64 : UInt32 -> UInt64
-foreign pure uint32_to_uint64 from "flick:rt" "toUInt64"
-
-uint32_to_int64 : UInt32 -> Int64
-foreign pure uint32_to_int64 from "flick:rt" "toInt64"
-
-uint32_to_bigint : UInt32 -> BigInt
-foreign pure uint32_to_bigint from "flick:rt" "toBigInt"
-
-uint32_to_float : UInt32 -> Float
-foreign pure uint32_to_float from "flick:rt" "toFloat64"
-
-uint64_to_bigint : UInt64 -> BigInt
-foreign pure uint64_to_bigint from "flick:rt" "toBigInt"
-
-float32_to_float : Float32 -> Float
-foreign pure float32_to_float from "flick:rt" "toFloat64"
-
-instance Into Int Float =
-  let into n = float_of_int n
-
-instance Into Int BigInt =
-  let into n = bigint_of_int n
-
-instance Into Int Int64 =
-  let into n = int_to_int64 n
-
-instance Into Int8 Int16 =
-  let into n = int8_to_int16 n
-
-instance Into Int8 Int =
-  let into n = int8_to_int n
-
-instance Into Int8 Int64 =
-  let into n = int8_to_int64 n
-
-instance Into Int8 BigInt =
-  let into n = int8_to_bigint n
-
-instance Into Int8 Float32 =
-  let into n = int8_to_float32 n
-
-instance Into Int8 Float =
-  let into n = int8_to_float n
-
-instance Into Int16 Int =
-  let into n = int16_to_int n
-
-instance Into Int16 Int64 =
-  let into n = int16_to_int64 n
-
-instance Into Int16 BigInt =
-  let into n = int16_to_bigint n
-
-instance Into Int16 Float32 =
-  let into n = int16_to_float32 n
-
-instance Into Int16 Float =
-  let into n = int16_to_float n
-
-instance Into Int64 BigInt =
-  let into n = int64_to_bigint n
-
-instance Into UInt8 UInt16 =
-  let into n = uint8_to_uint16 n
-
-instance Into UInt8 UInt32 =
-  let into n = uint8_to_uint32 n
-
-instance Into UInt8 UInt64 =
-  let into n = uint8_to_uint64 n
-
-instance Into UInt8 Int16 =
-  let into n = uint8_to_int16 n
-
-instance Into UInt8 Int =
-  let into n = uint8_to_int n
-
-instance Into UInt8 Int64 =
-  let into n = uint8_to_int64 n
-
-instance Into UInt8 BigInt =
-  let into n = uint8_to_bigint n
-
-instance Into UInt8 Float32 =
-  let into n = uint8_to_float32 n
-
-instance Into UInt8 Float =
-  let into n = uint8_to_float n
-
-instance Into UInt16 UInt32 =
-  let into n = uint16_to_uint32 n
-
-instance Into UInt16 UInt64 =
-  let into n = uint16_to_uint64 n
-
-instance Into UInt16 Int =
-  let into n = uint16_to_int n
-
-instance Into UInt16 Int64 =
-  let into n = uint16_to_int64 n
-
-instance Into UInt16 BigInt =
-  let into n = uint16_to_bigint n
-
-instance Into UInt16 Float32 =
-  let into n = uint16_to_float32 n
-
-instance Into UInt16 Float =
-  let into n = uint16_to_float n
-
-instance Into UInt32 UInt64 =
-  let into n = uint32_to_uint64 n
-
-instance Into UInt32 Int64 =
-  let into n = uint32_to_int64 n
-
-instance Into UInt32 BigInt =
-  let into n = uint32_to_bigint n
-
-instance Into UInt32 Float =
-  let into n = uint32_to_float n
-
-instance Into UInt64 BigInt =
-  let into n = uint64_to_bigint n
-
-instance Into Float32 Float =
-  let into x = float32_to_float x
-
 instance Show Unit =
   let show _x = "()"
 
@@ -614,10 +392,6 @@ let fold_list f z a = fold_seq f z (seq_of_list a)
   @native "flick:rt" "listFold" when js || go || vm
     arity 3
     retention call
-
-traverse_list : (a ->{r; e} b)^c -> List a ->{r; e} List b
-foreign effect traverse_list from "flick:rt" "listMapEffect"
-  retention call
 
 flat_map_list : (a^v -> (List b)^(c + v))^c -> (List a)^d -> (List b)^(c + d)
 let flat_map_list f a =
@@ -720,18 +494,6 @@ instance Functor Option =
     | None -> None
     | Some x -> Some (f x)
 
-instance Foldable Option =
-  let fold f init value =
-    match value with
-    | None -> init
-    | Some x -> f init x
-
-instance Traversable Option =
-  let traverse f value =
-    match value with
-    | None -> None
-    | Some x -> Some (f x)
-
 instance Applicative Option =
   let pure x = Some x
   let map2 f left right =
@@ -751,18 +513,6 @@ instance Functor (Result e) =
     | Err e -> Err e
     | Ok x -> Ok (f x)
 
-instance Foldable (Result e) =
-  let fold f init value =
-    match value with
-    | Err _ -> init
-    | Ok x -> f init x
-
-instance Traversable (Result e) =
-  let traverse f value =
-    match value with
-    | Err e -> Err e
-    | Ok a -> Ok (f a)
-
 instance Applicative (Result e) =
   let pure x = Ok x
   let map2 f = map2_result f
@@ -775,12 +525,6 @@ instance Monad (Result e) =
 
 instance Functor List =
   let map f xs = map_list f xs
-
-instance Foldable List =
-  let fold f init xs = fold_list f init xs
-
-instance Traversable List =
-  let traverse f xs = traverse_list f xs
 
 instance Applicative List =
   let pure x = [x]
@@ -816,18 +560,6 @@ instance Alternative List =
   let nothing = []
   let or_else xs ys = xs ++ ys
 
-instance Semigroup String =
-  let combine x y = x ++ y
-
-instance Monoid String =
-  let empty = ""
-
-instance Semigroup (List a) =
-  let combine xs ys = xs ++ ys
-
-instance Monoid (List a) =
-  let empty = []
-
 instance Iterable List =
   let iter xs = seq_of_list_held xs
 
@@ -836,9 +568,6 @@ instance Iterable Seq =
 
 instance Functor Seq =
   let map f = map_seq f
-
-instance Foldable Seq =
-  let fold f = fold_seq f
 
 instance Applicative Seq =
   let pure x = seq_of_list_held [x]
@@ -850,12 +579,6 @@ instance Monad Seq =
 instance Alternative Seq =
   let nothing = seq_of_list []
   let or_else xs ys = append_seq xs ys
-
-instance Semigroup (Seq a) =
-  let combine xs ys = append_seq xs ys
-
-instance Monoid (Seq a) =
-  let empty = seq_of_list []
 
 instance Eq SchemaError =
   let eq x y =

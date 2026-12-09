@@ -3,6 +3,8 @@
 module Codec exposing (..)
 
 import Fln
+import List
+import NonEmpty
 
 /// A codec contract that strict JSON Schema export cannot state, with the
 /// path of the node: `Profile.session -> JSON Schema: …`.
