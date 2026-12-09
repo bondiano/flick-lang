@@ -125,6 +125,7 @@ const OBSERVER_FLICK: &str = r#"module App exposing (main)
 
 import Host
 import Platform
+import String
 
 observe : a -> String
 foreign pure observe from "./obs.mjs" "observe"
@@ -257,6 +258,7 @@ const EDGE_CASES_FLICK: &str = r#"module App exposing (main)
 
 import Host
 import Platform
+import String
 
 opaque type alias UserId = String
 opaque type alias Id a = a

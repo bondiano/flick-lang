@@ -80,6 +80,8 @@ import App.Env.Replica as Replica
 import App.Service as Service
 import Host
 import Platform
+import Ref
+import String
 
 fake_primary : Ref (List String) -> Layer none none {Primary.Store}
 let fake_primary trace =

@@ -154,7 +154,7 @@ fn go_replay_type_fn_and_serializable_let_bang_runs_effect_once_and_reuses_liter
 fn go_replay_non_data_let_bang_prints_notice_and_refuses_under_replay_effects_refuse() {
     let mut go = open_pinned_go_engine(Vec::new(), Duration::from_secs(2));
     assert!(matches!(
-        eval_ok(&mut go, "import Platform"),
+        eval_ok(&mut go, "import Platform\nimport Ref"),
         EngineResponse::Output { .. }
     ));
 

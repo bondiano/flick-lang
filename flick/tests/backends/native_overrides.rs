@@ -166,7 +166,7 @@ fn builtin_item_kind(root: &Path, module: &str, name: &str) -> String {
 #[ignore = "requires just wasm-backends"]
 fn a_built_in_native_clause_is_selected_for_the_build_environment() {
     let source = "\
-module App exposing (main)
+module App exposing (main)\n\nimport List
 
 main : Unit -> Unit
 let main () = ignore (List.map (fun x -> x + 1) [1, 2])

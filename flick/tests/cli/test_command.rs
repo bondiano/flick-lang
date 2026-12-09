@@ -28,6 +28,7 @@ import Platform
 import Resource
 import Gen
 import Test
+import List
 
 type error Boom = Boom String
 
@@ -308,6 +309,8 @@ import Effect
 import Clock
 import Schedule
 import Test
+import Result
+import Ref
 
 type error Again = Again
 
@@ -440,6 +443,8 @@ const DRAWS: &str = r#"module Test.Sample exposing (tests)
 import Schema
 import Gen
 import Test
+import List
+import Result
 
 type Tree = Leaf | Node Float (List Tree)
   deriving Show, Schema

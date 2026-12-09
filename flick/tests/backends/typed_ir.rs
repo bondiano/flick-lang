@@ -12,7 +12,7 @@ use super::common::{flick_in, project};
 use super::pinned;
 
 const MODULE_SOURCE: &str = "\
-module Fixture.TypedIr exposing (main, poly, use_all, rewritten)
+module Fixture.TypedIr exposing (main, poly, use_all, rewritten)\n\nimport List
 
 type Shape =
   | Circle Float
