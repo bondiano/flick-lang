@@ -57,6 +57,7 @@ pub mod sort {
     }
 }
 pub mod types;
+pub mod world;
 
 #[cfg(test)]
 mod builtin_source;
