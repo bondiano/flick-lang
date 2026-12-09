@@ -33,6 +33,7 @@ import Effect
 import Deferred
 import Http.Method
 import App
+import Result
 
 ok : Http.ServerResponse.Options
 let ok = Http.ServerResponse.defaults

@@ -20,7 +20,12 @@ fn check(text: &str, imported: &[Interface]) -> (Interface, Vec<Diagnostic>) {
     let mut sources = SourceMap::default();
     let file = sources.add("capture.fl", text);
     let parsed = syntax::parse(text, file);
-    let syntax = resolve::module_syntax(&parsed.tree, text, file);
+    let mut syntax = resolve::module_syntax(&parsed.tree, text, file);
+    // the sources are modules of projects that declare `std`, so they see its prelude
+    let prelude = types::std_prelude();
+    if prelude.is_some() {
+        syntax.import_implicitly(types::STD_PRELUDE, file);
+    }
     let module = resolve::Module {
         name: syntax.header.as_ref().expect("module header").name.as_str(),
         file,
@@ -33,6 +38,7 @@ fn check(text: &str, imported: &[Interface]) -> (Interface, Vec<Diagnostic>) {
         imported
             .iter()
             .chain(types::builtins())
+            .chain(prelude)
             .find(|i| i.module == name)
             .cloned()
     };
@@ -486,6 +492,7 @@ fn a_task_that_reads_a_cell_uses_nothing_it_holds() {
         };
         let source = format!(
             r"module App.RefCapacity exposing (..)
+import Ref
 unsafe : forall c a. a^c -> a^{{}} ->{{}} (Eff none none Unit)^{{}}
 let unsafe full empty =
   let ref = Ref.make empty

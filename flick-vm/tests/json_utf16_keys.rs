@@ -158,6 +158,7 @@ module App.Main exposing (main)
 
 import Formatter
 import Json
+import String
 
 format_case : Int -> String -> String
 let format_case indent raw =
@@ -196,6 +197,8 @@ import Formatter
 import Json
 import Record
 import Schema
+import String
+import List
 
 main : Unit -> String
 let main () =

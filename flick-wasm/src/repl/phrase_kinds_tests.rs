@@ -13,6 +13,8 @@ fn submit(session: &mut ReplSession, input: &str) -> Value {
 #[test]
 fn a_functor_application_ships_its_module_to_the_js_engine_once() {
     let mut session = ReplSession::new();
+    // `identity` is std's, in its module `Std.Base`
+    submit(&mut session, "import Std.Base");
     submit(
         &mut session,
         "type module Identity =\n  identity : forall a. a -> a\n",
@@ -25,22 +27,22 @@ fn a_functor_application_ships_its_module_to_the_js_engine_once() {
         &mut session,
         "module Make(K : Identity) : Wrapper =\n  label : String -> String\n  let label name = \"wrapped(\" ++ K.identity name ++ \")\"\n",
     );
-    submit(&mut session, "module Wrapped = Make(Prelude)");
+    submit(&mut session, "module Wrapped = Make(Std.Base)");
     let used = submit(&mut session, "Wrapped.label \"a\"");
     let imports = used["js"]["imports"].as_array().expect("imports");
     assert!(
-        imports.iter().any(|i| i == "Repl.P4.Wrapped"),
+        imports.iter().any(|i| i == "Repl.P5.Wrapped"),
         "{}",
         used["js"]
     );
-    let module = &used["js"]["builtins"]["Repl/P4/Wrapped.js"];
+    let module = &used["js"]["builtins"]["Repl/P5/Wrapped.js"];
     assert!(
         module.as_str().is_some_and(|code| code.contains("label")),
         "{}",
         used["js"]
     );
     let again = submit(&mut session, "Wrapped.label \"b\"");
-    assert!(again["js"]["builtins"].get("Repl/P4/Wrapped.js").is_none());
+    assert!(again["js"]["builtins"].get("Repl/P5/Wrapped.js").is_none());
 }
 
 /// A class method signature has no code of its own, so a phrase declaring a

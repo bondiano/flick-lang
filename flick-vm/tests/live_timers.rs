@@ -143,6 +143,7 @@ import Clock
 import Effect
 import Duration
 import Platform
+import Result
 
 main : Unit ->{Async, Host.Console, Host.Clock} Unit
 let main () =
@@ -184,6 +185,7 @@ import Deferred
 import Effect
 import Duration
 import Platform
+import Result
 
 spin : Int -> Int -> Int
 let rec spin n acc =
@@ -259,6 +261,7 @@ import Deferred
 import Effect
 import Platform
 import Duration
+import Result
 
 main : Unit ->{Async, Host.Console, Host.Clock} Unit
 let main () =
@@ -325,6 +328,7 @@ import Host
 import Effect
 import Platform
 import Duration
+import Result
 
 it : Eff {Async, Host.Console} none Unit
 let it = task {
@@ -375,6 +379,7 @@ import Clock
 import Effect
 import Duration
 import Platform
+import Result
 
 main : Unit ->{Async, Host.Console, Host.Clock} Unit
 let main () =
@@ -409,6 +414,7 @@ import Clock
 import Duration
 import Test
 import Effect
+import Result
 
 five_sec : Duration.Duration
 let five_sec = Result.with_default Duration.zero (Duration.seconds 5)

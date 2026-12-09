@@ -174,6 +174,8 @@ fn stepping_over_a_perform_stops_in_the_handler_arm_and_then_after_resume() {
 
 const SCOPED: &str = r#"module Main exposing (run)
 
+import Ref
+
 type error Oops = Oops Int
 
 risky : Ref (List String) -> Int ->{; Oops} Int
