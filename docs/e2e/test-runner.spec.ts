@@ -76,7 +76,7 @@ test("Stop interrupts a suite that never ends, and the next run starts clean", a
   await page.goto("/tour/hooks/");
   await ready(page);
   await expect(page.locator(".fp-output")).toContainText("hook: after_all", { timeout: 30_000 });
-  await replaceSource(page, 'module Main\n\nsuite "slow" {\n  test "forever" timeout 60000 { Effect.never () }\n}\n');
+  await replaceSource(page, 'module Main\n\nimport Effect\n\nsuite "slow" {\n  test "forever" timeout 60000 { Effect.never () }\n}\n');
   await expect(page.locator(".fp-status")).toContainText("Type-checked", { timeout: 30_000 });
   await expect(button(page, "Stop")).toBeVisible({ timeout: 30_000 });
   await button(page, "Stop").click();

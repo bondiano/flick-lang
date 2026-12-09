@@ -70,8 +70,11 @@ test("a share link opened in a fresh isolated context replays declarations and s
   await page.goto("/repl/");
   await expect(page.locator(".fr-status")).toContainText("Ready", { timeout: 60_000 });
 
+  await submitPhrase(page, "import Host");
+  await expect(page.locator(".fr-cell").nth(0)).not.toHaveClass(/fr-cell-err/, { timeout: 20_000 });
+
   await submitPhrase(page, "let triple x = x * 3");
-  await expect(page.locator(".fr-cell").nth(0)).toContainText("Added to the session", {
+  await expect(page.locator(".fr-cell").nth(1)).toContainText("Added to the session", {
     timeout: 20_000,
   });
 
@@ -79,18 +82,18 @@ test("a share link opened in a fresh isolated context replays declarations and s
     page,
     'let make_secret x =\n  Host.Console.stdout_line "SIDE_EFFECT_EXECUTED"\n  Ref.make (triple x)',
   );
-  await expect(page.locator(".fr-cell").nth(1)).toContainText("Added to the session", {
+  await expect(page.locator(".fr-cell").nth(2)).toContainText("Added to the session", {
     timeout: 20_000,
   });
 
   await submitPhrase(page, "triple 14");
-  await expect(page.locator(".fr-cell").nth(2)).toContainText("42 : Int", { timeout: 20_000 });
+  await expect(page.locator(".fr-cell").nth(3)).toContainText("42 : Int", { timeout: 20_000 });
 
   await submitPhrase(page, "let! secret = make_secret 5");
-  await expect(page.locator(".fr-cell").nth(3)).toContainText("SIDE_EFFECT_EXECUTED", {
+  await expect(page.locator(".fr-cell").nth(4)).toContainText("SIDE_EFFECT_EXECUTED", {
     timeout: 20_000,
   });
-  await expect(page.locator(".fr-cell").nth(3)).toContainText("bound secret", { timeout: 20_000 });
+  await expect(page.locator(".fr-cell").nth(4)).toContainText("bound secret", { timeout: 20_000 });
 
   // Click Share in the toolbar to populate `#session=...` in the URL.
   await page.locator("#fr-share-btn").click();
@@ -109,13 +112,13 @@ test("a share link opened in a fresh isolated context replays declarations and s
       timeout: 60_000,
     });
 
-    // Declarations and pure expressions replayed automatically.
-    await expect(recipient.locator(".fr-cell").nth(0)).toContainText("Added to the session");
+    // The import, declarations and pure expressions replayed automatically.
     await expect(recipient.locator(".fr-cell").nth(1)).toContainText("Added to the session");
-    await expect(recipient.locator(".fr-cell").nth(2)).toContainText("42 : Int");
+    await expect(recipient.locator(".fr-cell").nth(2)).toContainText("Added to the session");
+    await expect(recipient.locator(".fr-cell").nth(3)).toContainText("42 : Int");
 
     // The `let!` phrase was NOT run automatically: no stdout side effect, and "Run" button is shown.
-    const pendingCell = recipient.locator(".fr-cell").nth(3);
+    const pendingCell = recipient.locator(".fr-cell").nth(4);
     await expect(pendingCell).not.toContainText("SIDE_EFFECT_EXECUTED");
     await expect(pendingCell).not.toContainText("bound secret");
     const runBtn = pendingCell.getByRole("button", { name: "Run", exact: true });
@@ -123,7 +126,7 @@ test("a share link opened in a fresh isolated context replays declarations and s
 
     // Replayed declaration `triple` is already live in the recipient's session.
     await submitPhrase(recipient, "triple 10");
-    await expect(recipient.locator(".fr-cell").nth(4)).toContainText("30 : Int", {
+    await expect(recipient.locator(".fr-cell").nth(5)).toContainText("30 : Int", {
       timeout: 20_000,
     });
 
@@ -133,7 +136,7 @@ test("a share link opened in a fresh isolated context replays declarations and s
     await expect(pendingCell).toContainText("bound secret", { timeout: 20_000 });
 
     await submitPhrase(recipient, "Ref.get secret");
-    await expect(recipient.locator(".fr-cell").nth(5)).toContainText("15 : Int", {
+    await expect(recipient.locator(".fr-cell").nth(6)).toContainText("15 : Int", {
       timeout: 20_000,
     });
 
@@ -141,7 +144,7 @@ test("a share link opened in a fresh isolated context replays declarations and s
     const ruUrl = sharedUrl.replace("/repl/", "/ru/repl/");
     const ruPage = await freshContext.newPage();
     await ruPage.goto(ruUrl);
-    const ruPending = ruPage.locator(".fr-cell").nth(3);
+    const ruPending = ruPage.locator(".fr-cell").nth(4);
     await expect(ruPending.getByRole("button", { name: "Запустить", exact: true })).toBeVisible({
       timeout: 60_000,
     });
