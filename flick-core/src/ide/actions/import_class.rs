@@ -7,7 +7,7 @@ use super::super::{Ide, tree};
 use super::{Action, edit};
 use crate::diagnostics::codes;
 use crate::iface::{Decl, Namespace};
-use crate::resolve::import_edit;
+use crate::resolve::import_line_edit;
 use crate::resolve::{ItemKind, module_syntax};
 use crate::source::FileId;
 use crate::syntax::kind::SyntaxKind as K;
@@ -92,13 +92,7 @@ impl Ide<'_> {
                     ),
                 }
             } else {
-                let whole = import_edit(&m.tree, file, &module);
-                edit(
-                    file,
-                    whole.span.start,
-                    whole.span.end,
-                    format!("{} exposing ({name})", whole.replacement),
-                )
+                import_line_edit(&m.tree, file, &format!("import {module} exposing ({name})"))
             };
             actions.push(Action {
                 title: format!("import `{name}` from `{module}`"),

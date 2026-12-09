@@ -1,15 +1,30 @@
 impl Env<'_> {
     /// Whether a qualifier reaches the built-in module `module` without an
-    /// import: a core one always, one of an official package when the
-    /// module sees that package.
+    /// import: one of the language package does; one of an official package
+    /// needs its `import`, or an imported module that exposes it, unless code
+    /// a plugin generated names it.
     fn sees(&self, module: &str) -> bool {
-        sees_module(self.packages.as_deref(), module)
+        implicit_package_of(module).is_none() || self.generated.contains(module)
     }
 
-    /// Whether `module` is a built-in module of an official package the
-    /// module does not see.
+    /// Lets the code plugins generated, `text`, name the modules of official
+    /// packages it names by their paths without an import of each, as a
+    /// macro's absolute paths do: a `deriving` or a block names modules of
+    /// its package the module need not import.
+    // shortcut: the module's own code, and the user's code in a block's
+    // holes, reach those modules too; scope them to generated code once the
+    // checker tells a hole from the code around it
+    pub fn reach_from_generated(&mut self, text: &str) {
+        self.generated
+            .extend(official_modules_named(text).map(str::to_owned));
+    }
+
+    /// Whether `module` is a built-in module of an official package that no
+    /// import brings.
     pub fn hides(&self, module: &str) -> bool {
-        self.builtins.interfaces.contains_key(module) && !self.sees(module)
+        self.builtins.interfaces.contains_key(module)
+            && !self.qualifiers.contains_key(module)
+            && !self.sees(module)
     }
 
     /// The shortest qualifier that names `module`.

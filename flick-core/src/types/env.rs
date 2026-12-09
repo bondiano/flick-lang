@@ -19,7 +19,7 @@ mod shared;
 mod support;
 mod witness;
 
-use crate::types::{lang, sees_module};
+use crate::types::{implicit_package_of, lang, official_modules_named};
 pub use shared::Builtins;
 use shared::learn_exports;
 
@@ -378,11 +378,11 @@ pub struct Env<'b> {
     ambiguous: HashSet<(Namespace, String)>,
     /// Import qualifiers, by qualifier; built-in modules are their own.
     qualifiers: HashMap<String, String>,
-    /// The official packages whose built-in modules it sees, as its syntax
-    /// says; `None`, all of them.
-    packages: Option<Vec<&'static str>>,
     /// The qualifiers of the module's imports.
     imported: HashSet<String>,
+    /// The modules of official packages that the code plugins generated
+    /// into the module names: they reach it without an import.
+    generated: HashSet<String>,
     interfaces: HashMap<String, Option<Interface>>,
     /// Some open import could not be loaded, so a missing name may exist.
     open_unknown: bool,
@@ -428,8 +428,8 @@ impl<'b> Env<'b> {
             prelude: true,
             ambiguous: HashSet::new(),
             qualifiers: HashMap::new(),
-            packages: None,
             imported: HashSet::new(),
+            generated: HashSet::new(),
             interfaces: HashMap::new(),
             open_unknown: false,
             lost_unknown: false,

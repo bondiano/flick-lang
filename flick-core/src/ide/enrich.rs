@@ -12,7 +12,7 @@ use crate::resolve::import_edit;
 use crate::source::FileId;
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
-use crate::types::{builtins, sees_module};
+use crate::types::{builtins, implicit_package_of, sees_module};
 
 /// The sort group of names that need a qualifier or an import.
 const ELSEWHERE: u8 = 4;
@@ -61,8 +61,8 @@ impl Ide<'_> {
     }
 
     /// Values and constructors of modules the file does not import that
-    /// start with the word at `offset`, as `Module.name`; a project
-    /// module also gets its `import`, a built-in one needs none.
+    /// start with the word at `offset`, as `Module.name`, with the `import`
+    /// the module needs: a module of the language package needs none.
     pub(super) fn auto_imports(
         &self,
         file: FileId,
@@ -108,7 +108,7 @@ impl Ide<'_> {
                     && !matches!(i.module.as_str(), "Prelude" | "Instances")
                     && sees(m, &i.module)
             })
-            .map(|i| (i.module.clone(), false));
+            .map(|i| (i.module.clone(), implicit_package_of(&i.module).is_some()));
         let mut seen: HashSet<Entity> = HashSet::new();
         let mut out = Vec::new();
         for (module, needs_import) in project.chain(builtin) {

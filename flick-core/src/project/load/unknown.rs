@@ -7,10 +7,12 @@ use std::path::Path;
 use super::{Loader, Root};
 use crate::diagnostics::suggest::closest;
 use crate::diagnostics::{Diagnostic, Edit, codes};
+use crate::iface::Namespace;
 use crate::implicit_packages::moved_to;
 use crate::project::module_path;
-use crate::resolve::import_edit;
+use crate::resolve::{import_edit, import_line_edit};
 use crate::source::{FileId, Span};
+use crate::syntax::cst::Node;
 use crate::types;
 
 impl Loader<'_> {
@@ -63,8 +65,13 @@ impl Loader<'_> {
     /// declare. Its safe fix declares the release of this compiler in the
     /// project's manifest.
     fn undeclared_package(&self, importer: usize, module: &str, span: Span) -> Option<Diagnostic> {
-        let package = types::implicit_package_of(module).or_else(|| moved_to(module))?;
-        if self.declares(importer, package) {
+        let (package, seen) = if let Some(package) = types::implicit_package_of(module) {
+            (package, self.sees(importer, module))
+        } else {
+            let package = moved_to(module)?;
+            (package, self.declares(importer, package))
+        };
+        if seen {
             return None;
         }
         let diagnostic = Diagnostic::error(
@@ -124,8 +131,27 @@ impl Loader<'_> {
     /// The diagnostics of checking module `i`, with each `T001` for a
     /// qualifier no module provides made precise: `R021` for a module of an
     /// undeclared official package, `R022` for a module of a declared package
-    /// the module does not import, with a fix that imports it.
+    /// the module does not import, with a fix that imports it. The signature a
+    /// `T004` fix writes imports the modules of official packages it names.
     pub(super) fn packaged_qualifiers(&self, i: usize, diagnostics: &mut [Diagnostic]) {
+        let module = &self.modules[i];
+        for diagnostic in diagnostics.iter_mut().filter(|d| d.code == codes::T004) {
+            for fix in &mut diagnostic.fixes {
+                let written = fix.edits.iter().map(|e| e.replacement.as_str());
+                let mut missing: Vec<&str> = written
+                    .flat_map(types::official_modules_named)
+                    .filter(|m| !module.syntax.imports.iter().any(|i| i.module == *m))
+                    .collect();
+                missing.sort_unstable();
+                missing.dedup();
+                if !missing.is_empty() {
+                    let lines: Vec<String> =
+                        missing.iter().map(|m| format!("import {m}")).collect();
+                    let edit = import_line_edit(&module.parse.tree, module.file, &lines.join("\n"));
+                    fix.edits.push(edit);
+                }
+            }
+        }
         for diagnostic in diagnostics.iter_mut().filter(|d| d.code == codes::T001) {
             let (Some(qualifier), Some(span)) = (
                 types::unknown_module_named(&diagnostic.message),
@@ -133,26 +159,25 @@ impl Loader<'_> {
             ) else {
                 continue;
             };
-            let qualifier = qualifier.to_owned();
+            let qualifier = official_module(qualifier).unwrap_or(qualifier).to_owned();
             if let Some(undeclared) = self.undeclared_package(i, &qualifier, span) {
                 *diagnostic = undeclared;
             } else if let Some(package) = self.package_providing(i, &qualifier) {
                 let module = &self.modules[i];
-                let edit = import_edit(&module.parse.tree, module.file, &qualifier);
-                *diagnostic = Diagnostic::error(
-                    codes::R022,
-                    format!("module `{qualifier}` of the package `{package}` is not imported"),
-                    span,
-                )
-                .with_safe_fix(|| (format!("add `import {qualifier}`"), vec![edit]));
+                *diagnostic =
+                    not_imported(&module.parse.tree, module.file, &qualifier, &package, span);
             }
         }
     }
 
-    /// The package the importer declares, or is, whose source directory has
-    /// the module `module`; a built-in module needs no import.
-    #[cfg_attr(not(feature = "native-project"), allow(clippy::unused_self))]
+    /// The package the importer declares, or is, that has the module
+    /// `module`: an official one that builds it in, or one whose source
+    /// directory has it. A module of the language package needs no import,
+    /// and a project's own module is not a package's.
     fn package_providing(&self, importer: usize, module: &str) -> Option<String> {
+        if let Some(official) = types::implicit_package_of(module) {
+            return (!self.by_name.contains_key(module)).then(|| official.to_owned());
+        }
         #[cfg(feature = "native-project")]
         {
             if super::imports::built_in(module) {
@@ -174,6 +199,67 @@ impl Loader<'_> {
             None
         }
     }
+}
+
+/// `R022` for `qualifier`, a module of `package` that the module `tree` of
+/// `file` names at `span` without importing it, with the fix that imports it.
+fn not_imported(
+    tree: &Node,
+    file: FileId,
+    qualifier: &str,
+    package: &str,
+    span: Span,
+) -> Diagnostic {
+    let edit = import_edit(tree, file, qualifier);
+    Diagnostic::error(
+        codes::R022,
+        format!("module `{qualifier}` of the package `{package}` is not imported"),
+        span,
+    )
+    .with_safe_fix(|| (format!("add `import {qualifier}`"), vec![edit]))
+}
+
+/// The diagnostics of checking the file `file` on its own, whose module is
+/// `own` and its tree `tree`, with each `T001` for a qualifier that names a
+/// module of an official package made `R022`: such a file sees them all.
+pub(super) fn official_qualifiers(
+    tree: &Node,
+    file: FileId,
+    own: &str,
+    diagnostics: &mut [Diagnostic],
+) {
+    for diagnostic in diagnostics.iter_mut().filter(|d| d.code == codes::T001) {
+        let (Some(qualifier), Some(span)) = (
+            types::unknown_module_named(&diagnostic.message),
+            diagnostic.span,
+        ) else {
+            continue;
+        };
+        let Some(module) = official_module(qualifier).filter(|m| *m != own) else {
+            continue;
+        };
+        if let Some(package) = types::implicit_package_of(module) {
+            *diagnostic = not_imported(tree, file, module, package, span);
+        }
+    }
+}
+
+/// The module of an official package that `qualifier` is, or starts with
+/// and declares the next part of: `Host` of `Host.Console`, a service of it.
+fn official_module(qualifier: &str) -> Option<&str> {
+    if types::implicit_package_of(qualifier).is_some() {
+        return Some(qualifier);
+    }
+    let mut parts = qualifier.match_indices('.').map(|(at, _)| at).rev();
+    parts.find_map(|at| {
+        let module = &qualifier[..at];
+        types::implicit_package_of(module)?;
+        let next = qualifier[at + 1..].split('.').next().unwrap_or_default();
+        let interface = types::builtins().iter().find(|i| i.module == module)?;
+        let declares =
+            interface.find(Namespace::Type, next).is_some() || interface.modules.contains_key(next);
+        declares.then_some(module)
+    })
 }
 
 /// The edit that declares `package = "version"` in the manifest `text`: a

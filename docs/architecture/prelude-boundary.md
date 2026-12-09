@@ -247,9 +247,12 @@ parallel work takes the same next code.
 - `std-explicit`: declares `std` by path. `List.map`, `String.to_upper` and
   `identity` without import, `HashMap`, `Host` and `Platform` with one;
   `expected.stdout`.
-- `prelude-only-library-name` (`List.length` without `std`) and
-  `std-explicit-missing-import` (`Duration` without `import`) check today.
-  The cutover turns both into the errors above, and the test changes with it.
+- `prelude-only-library-name` (`List.length` without `std`) checks today.
+  The cutover turns it into the error above, and the test changes with it.
+- `std-explicit-missing-import` (`Duration` without `import`) is
+  `FLICK-R022` with the fix that adds `import Duration`: a qualifier reaches
+  a module of an official package only through an `import` of it, or a
+  module an imported one exposes as `module M`, `Std.Prelude` among them.
 - `prelude-only-std-module` (`Duration` without `std`) is `FLICK-R021`: a
   project sees the modules of an official package only when it declares it.
 

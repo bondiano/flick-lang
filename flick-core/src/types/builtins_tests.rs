@@ -77,9 +77,6 @@ mod fixes {
 #[test]
 fn implicit_packages_use_each_other_through_imports() {
     let core = |name: &str| super::CORE.iter().any(|(n, _)| *n == name);
-    // the uses no import can say yet: `Bool` names the type `Reducer.Reducer`, and a
-    // module with a build without Effect imports only others that have one
-    let unwritten = [("Bool", "Reducer")];
     let mut seen: BTreeSet<String> = BTreeSet::new();
     let mut missing: Vec<(String, BTreeSet<String>)> = Vec::new();
     super::check_each(super::builtin_sources(), false, |module, _| {
@@ -94,9 +91,6 @@ fn implicit_packages_use_each_other_through_imports() {
                     .rev();
                 for prefix in prefixes {
                     if imported(prefix) || prefix == module.name || core(prefix) {
-                        return None;
-                    }
-                    if unwritten.contains(&(module.name, prefix)) {
                         return None;
                     }
                     if seen.contains(prefix) {

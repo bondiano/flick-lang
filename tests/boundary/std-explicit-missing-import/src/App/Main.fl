@@ -1,5 +1,5 @@
-// `Duration` is a module of `std` outside its prelude: naming it needs
-// `import Duration` even though the project declares `std`.
+// `Duration` is a module of `std` outside its prelude: naming it without
+// `import Duration` is `FLICK-R022` even though the project declares `std`.
 module App.Main exposing (main)
 
 import Host

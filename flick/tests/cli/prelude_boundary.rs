@@ -1,12 +1,12 @@
 //! The fixtures of `tests/boundary/` that pin the language boundary of
 //! `docs/architecture/prelude-boundary.md`: a project that declares no
 //! package, one that declares `std`, and variants that name what their graph
-//! lacks. A module of `std` without `std` declared is an error already; the
-//! other variants still check while `List` is a module of the compiler and a
-//! declared `std`'s modules need no import, and the cutover turns them into
-//! errors. The language-only fixtures also run with every implicit package
-//! empty, which is what a project without dependencies gets after the
-//! cutover.
+//! lacks. A module of `std` without `std` declared, or one outside
+//! `Std.Prelude` without its `import`, is an error already; `List` without
+//! `std` still checks while it is a module of the compiler, and the cutover
+//! turns it into an error. The language-only fixtures also run with every
+//! implicit package empty, which is what a project without dependencies gets
+//! after the cutover.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -80,12 +80,9 @@ fn boundary_fixtures_check_offline() {
     for name in [
         "prelude-only",
         "std-explicit",
-        // Pinned old behavior: `List` is still a module of the compiler, and
-        // a declared `std`'s `Duration` needs no import. After the cutover
-        // the first needs `std` in `flick.toml` and the second
-        // `import Duration`.
+        // Pinned old behavior: `List` is still a module of the compiler.
+        // After the cutover it needs `std` in `flick.toml`.
         "prelude-only-library-name",
-        "std-explicit-missing-import",
     ] {
         let out = flick_in(fixture(name), &["check", "--offline"]);
         assert_eq!(out.status.code(), Some(0), "{name}: {}", text(&out.stderr));
@@ -108,6 +105,21 @@ fn a_module_of_std_needs_std_declared() {
         flick_core::VERSION
     );
     assert!(err.contains(&fix), "{err}");
+}
+
+#[test]
+fn a_module_of_std_needs_its_import() {
+    let out = flick_in(
+        fixture("std-explicit-missing-import"),
+        &["check", "--offline"],
+    );
+    let err = text(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{err}");
+    assert!(
+        err.contains("error[FLICK-R022]: module `Duration` of the package `std` is not imported"),
+        "{err}"
+    );
+    assert!(err.contains("help: add `import Duration`"), "{err}");
 }
 
 #[test]
