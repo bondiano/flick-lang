@@ -108,6 +108,7 @@ mod proof_decls;
 mod proofs;
 mod qualified;
 pub(crate) use qualified::unknown_module_named;
+mod implicit;
 mod question;
 mod ranges;
 mod record_spread;
@@ -150,14 +151,12 @@ pub use bindings::{LetParts, let_parts, signature_name};
 use builtins::builtin_env;
 #[cfg(test)]
 pub(crate) use builtins::check_sources;
-#[cfg(feature = "native-project")]
-pub use builtins::read_package;
 #[cfg(not(target_arch = "wasm32"))]
 pub use builtins::{Checked, check_after};
 pub use builtins::{
-    ImplicitPackage, builtin_sources, builtins, builtins_of, check_each, check_one_for_lowering,
-    has_implicit_packages, implicit_go_bindings, implicit_package_of, implicit_target_dependencies,
-    install_builtins, official_modules_named, sees_module, set_implicit_packages, try_builtins,
+    builtin_sources, builtins, builtins_of, check_each, check_one_for_lowering,
+    implicit_go_bindings, implicit_package_of, implicit_target_dependencies, install_builtins,
+    official_modules_named, sees_module, try_builtins,
 };
 pub use class_members::class_defaults;
 pub use classes::{Dict, Match, STRUCTURAL, match_type, which};
@@ -179,6 +178,12 @@ pub use generalize::without_value_captures;
 #[cfg(feature = "ide")]
 pub(crate) use handlers::catch_to_try_text;
 pub use holes::{app_hole, has_hole};
+#[cfg(feature = "native-project")]
+pub use implicit::read_package;
+pub use implicit::{
+    ImplicitPackage, enter_packages, has_implicit_packages, is_untrusted_package,
+    set_implicit_packages,
+};
 pub use interpolation::{hole_key, holes};
 pub use kinds::Kind;
 #[cfg(not(target_arch = "wasm32"))]

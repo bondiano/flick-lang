@@ -365,6 +365,13 @@ as the `std` above does. Keep the complete lock:
 updating pins or reaching the network. A compiler built from a checkout takes
 that checkout's packages instead of the release. An incompatible implicit module is `FLICK-P043`.
 
+The compiler builds an official package in, and lets its modules declare
+`@lang` items and bind `flick:` exports of the runtime, only from a trusted
+source: an official release, `FLICK_STD_PATH`, or the checkout the compiler
+is built from. Any other source of it, such as a copy or a fork by path, git
+or tarball, loads as an ordinary package, and so do the official packages
+that use it; its `@lang` items and `flick:` bindings are `FLICK-R016`.
+
 For a source override, `FLICK_STD_PATH` names `packages/std`. The other
 implicit packages must be its siblings, each with `src/modules.txt`.
 To override packages individually, give each its own path, git or tarball entry

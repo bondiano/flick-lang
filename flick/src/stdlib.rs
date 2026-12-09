@@ -6,16 +6,23 @@
 //! for a dependency that names this compiler's release.
 //! `FLICK_STD_PATH` names a directory to use for the first of them instead,
 //! the others beside it, as this repository's own builds do.
+//!
+//! A package is built in only from a trusted source: an official release,
+//! a checkout's own, or `FLICK_STD_PATH`. Any other source of it, a copy or a
+//! fork, loads as an ordinary source package, and so do the packages that use
+//! it.
 
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Mutex, PoisonError};
 use std::{env, fs};
 
-use flick_core::implicit_packages::{IMPLICIT_PACKAGES, is_implicit_package};
+use flick_core::implicit_packages::{IMPLICIT_PACKAGES, is_implicit_package, with_uses};
 use flick_core::project::config::{Dependency, Source, official_source};
+use flick_core::project::trust::{is_checkout_package, is_trusted};
 use flick_core::project::{self, Project, store};
 use flick_core::source::{FileId, SourceMap, Span};
-use flick_core::types;
+use flick_core::types::{self, ImplicitPackage};
+use flick_core::world::{self, PerWorld, World};
 
 use crate::fetch;
 use crate::progress::{Mode, Progress};
@@ -47,47 +54,114 @@ pub fn with_implicit(dependencies: &[Dependency]) -> Vec<Dependency> {
 /// Sets the implicit packages for this run, from the project the working
 /// directory or `--project` names, or from the store outside a project.
 pub fn prepare(explicit: Option<&str>) -> Result<(), String> {
-    if overridden() {
-        let packages = IMPLICIT_PACKAGES
-            .iter()
-            .map(|name| {
-                let dir = overridden_dir(name).expect("the override was checked");
-                types::read_package(name, &dir).map_err(|error| {
-                    format!(
-                        "`FLICK_STD_PATH` cannot read `{name}` at `{}`: {error}",
-                        dir.display()
-                    )
-                })
-            })
-            .collect::<Result<_, _>>()?;
-        types::set_implicit_packages(packages);
-        return Ok(());
-    }
     let host = FsHost::new();
     let mut sources = SourceMap::default();
     let project = project::discover(&host, &mut sources, &host.cwd, explicit.map(Path::new))
         .ok()
         .flatten();
-    let packages = IMPLICIT_PACKAGES
-        .iter()
-        .map(|name| {
-            let dir = match &project {
-                Some(project) => in_project(project, name)?,
-                None => local_package(&host.cwd, name).map_or_else(|| outside_project(name), Ok)?,
-            };
-            if *name == IMPLICIT_PACKAGES[0] {
-                let _ = READ_FROM.set(dir.clone());
-            }
-            types::read_package(name, &dir)
-                .map_err(|e| format!("cannot read `{name}` at `{}`: {e}", dir.display()))
-        })
-        .collect::<Result<_, _>>()?;
+    let providers = providers(project.as_ref(), &host.cwd)?;
+    let packages = packages_of(&providers)?;
+    if let Some(std) = providers.first() {
+        let _ = READ_FROM.set_in(World::FIRST, std.dir.clone());
+    }
     types::set_implicit_packages(packages);
     Ok(())
 }
 
-/// The directory of the first implicit package, as [`prepare`] chose it.
-static READ_FROM: OnceLock<PathBuf> = OnceLock::new();
+/// Enters the world of the implicit packages of `project`, or of a run
+/// without one in `dir`, as [`prepare`] would choose them for it: an editor
+/// serves projects that declare different releases of `std` in one process.
+/// `FLICK_STD_PATH` stands for every project's.
+pub fn enter_project(project: Option<&Project>, dir: &Path) -> Result<World, String> {
+    /// Each package's name, directory and trust.
+    type Key = Vec<(&'static str, PathBuf, bool)>;
+    static ENTERED: Mutex<Vec<(Key, World)>> = Mutex::new(Vec::new());
+    if overridden() {
+        world::enter_world(World::FIRST);
+        return Ok(World::FIRST);
+    }
+    let providers = providers(project, dir)?;
+    let key: Vec<_> = (providers.iter())
+        .map(|p| (p.name, p.dir.clone(), p.trusted))
+        .collect();
+    let mut entered = ENTERED.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some((_, world)) = entered.iter().find(|(k, _)| *k == key) {
+        world::enter_world(*world);
+        return Ok(*world);
+    }
+    let world = types::enter_packages(packages_of(&providers)?)?;
+    // shortcut: two directories whose built-in modules are the same share a
+    // world and the first one's `std` directory; key worlds by directory too
+    // when their ordinary modules can differ
+    if let Some(std) = providers.first() {
+        let _ = READ_FROM.set(std.dir.clone());
+    }
+    entered.push((key, world));
+    Ok(world)
+}
+
+/// Where an implicit package of a run comes from, and whether that source
+/// may declare what the compiler relies on.
+struct Provider {
+    name: &'static str,
+    dir: PathBuf,
+    trusted: bool,
+}
+
+/// The providers of the implicit packages of `project`, or of a run without
+/// one in `cwd`.
+fn providers(project: Option<&Project>, cwd: &Path) -> Result<Vec<Provider>, String> {
+    IMPLICIT_PACKAGES
+        .iter()
+        .map(|name| {
+            if let Some(dir) = overridden_dir(name) {
+                return Ok(Provider {
+                    name,
+                    dir,
+                    trusted: true,
+                });
+            }
+            let (dir, trusted) = match project {
+                Some(project) => in_project(project, name)?,
+                None => match local_package(cwd, name) {
+                    Some(dir) => (dir, true),
+                    None => (outside_project(name)?, true),
+                },
+            };
+            Ok(Provider { name, dir, trusted })
+        })
+        .collect()
+}
+
+/// The implicit packages `providers` give: a trusted one is built in when
+/// the packages it uses are, and any other loads as a source package.
+fn packages_of(providers: &[Provider]) -> Result<Vec<ImplicitPackage>, String> {
+    let trusted = |name: &str| providers.iter().any(|p| p.name == name && p.trusted);
+    (providers.iter())
+        .map(|provider| {
+            let name = provider.name;
+            if !with_uses([name]).into_iter().all(trusted) {
+                return Ok(ImplicitPackage {
+                    name: name.to_owned(),
+                    untrusted: true,
+                    ..ImplicitPackage::default()
+                });
+            }
+            types::read_package(name, &provider.dir).map_err(|error| {
+                let dir = provider.dir.display();
+                if overridden() {
+                    format!("`FLICK_STD_PATH` cannot read `{name}` at `{dir}`: {error}")
+                } else {
+                    format!("cannot read `{name}` at `{dir}`: {error}")
+                }
+            })
+        })
+        .collect()
+}
+
+/// The directory of the first implicit package of each world, as
+/// [`prepare`] or [`enter_project`] chose it.
+static READ_FROM: PerWorld<PathBuf> = PerWorld::new();
 
 /// The directory `std` was read from in this run, when it is known.
 pub fn std_dir() -> Option<PathBuf> {
@@ -127,7 +201,7 @@ pub fn package_dir(name: &str, explicit: Option<&str>) -> Result<PathBuf, String
         .ok()
         .flatten();
     match project {
-        Some(project) => in_project(&project, name),
+        Some(project) => in_project(&project, name).map(|(dir, _)| dir),
         None if is_implicit_package(name) => {
             local_package(&host.cwd, name).map_or_else(|| outside_project(name), Ok)
         }
@@ -152,40 +226,42 @@ fn local_package(dir: &Path, name: &str) -> Option<PathBuf> {
 fn checkout_package(cwd: &Path, name: &str) -> Option<PathBuf> {
     cwd.ancestors().find_map(|root| {
         let package = root.join("packages").join(name);
-        (root.join("flick-core/Cargo.toml").is_file()
-            && root.join(".cargo/config.toml").is_file()
-            && package.join("src/modules.txt").is_file())
-        .then_some(package)
+        is_checkout_package(name, &package).then_some(package)
     })
 }
 
 /// The directory of the package `name` the project depends on, or of the
-/// project itself.
-fn in_project(project: &Project, name: &str) -> Result<PathBuf, String> {
+/// project itself, and whether that source is trusted.
+fn in_project(project: &Project, name: &str) -> Result<(PathBuf, bool), String> {
+    // the checkout the run develops the compiler in is trusted
+    let checkout = local_package(&project.root, name);
     if (project.config.package.as_ref()).is_some_and(|p| p.name == name) {
-        return Ok(project.root.clone());
+        let trusted = checkout.as_deref() == Some(project.root.as_path());
+        return Ok((project.root.clone(), trusted));
     }
     // a checkout's own release stands for the one of its version
     let this_release = official_source(name, toolchain::COMPILER);
     if is_implicit_package(name)
         && (project.config.dependencies.iter()).all(|d| d.name != name || d.source == this_release)
-        && let Some(package) = local_package(&project.root, name)
+        && let Some(package) = checkout.clone()
     {
-        return Ok(package);
+        return Ok((package, true));
     }
     let dependencies = with_implicit(&project.config.dependencies);
     let dependency = (dependencies.iter())
         .find(|d| d.name == name)
         .ok_or_else(|| format!("the project has no dependency `{name}`"))?;
-    if let Source::Path(path) = &dependency.source {
-        return Ok(project::normalize(&project.root.join(path)));
-    }
-    stored(&project.root, dependency).ok_or_else(|| {
-        format!(
-            "`{name}` from `{}` is not installed: run `flick install`",
-            dependency.source.key()
-        )
-    })
+    let dir = match &dependency.source {
+        Source::Path(path) => project::normalize(&project.root.join(path)),
+        _ => stored(&project.root, dependency).ok_or_else(|| {
+            format!(
+                "`{name}` from `{}` is not installed: run `flick install`",
+                dependency.source.key()
+            )
+        })?,
+    };
+    let trusted = is_trusted(name, &dependency.source, &dir, checkout.as_deref());
+    Ok((dir, trusted))
 }
 
 /// The directory of `dependency` the lock at `root` pins, when the store

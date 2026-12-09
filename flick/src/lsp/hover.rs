@@ -228,6 +228,7 @@ impl Server {
         let thread = thread::Builder::new()
             .name("flick-lsp-hover".into())
             .spawn(move || {
+                snapshot.enter();
                 let res = ide(&snapshot).hover_with_options(file, offset, budget, Some(&stop));
                 if let Some(wake) = wake {
                     wake();

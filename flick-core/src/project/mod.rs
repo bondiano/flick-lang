@@ -23,6 +23,8 @@ pub(crate) mod target_preflight;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod target_preflight_tests;
 #[cfg(feature = "native-project")]
+pub mod trust;
+#[cfg(feature = "native-project")]
 pub mod workspace;
 
 #[cfg(feature = "native-project")]

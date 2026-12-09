@@ -5,7 +5,7 @@
 
 use std::num::NonZero;
 use std::path::PathBuf;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 use std::time::Instant;
 use std::{fs, thread};
 
@@ -14,6 +14,7 @@ use flick_core::diagnostics::{Diagnostic, Severity, codes};
 use flick_core::iface::{IFACE_VERSION, Interface};
 use flick_core::ir;
 use flick_core::types;
+use flick_core::world::PerWorld;
 use flick_ir::Program;
 use serde::{Deserialize, Serialize};
 
@@ -41,7 +42,7 @@ pub fn prepare() -> Result<(), Diagnostic> {
 /// of its own. Once a process for each: a watching command, the passes of
 /// `--fix` and a build inside `run` ask again.
 pub fn prepare_in(stages_by_class: bool) -> Result<(), Diagnostic> {
-    static PREPARED: [OnceLock<Result<(), Diagnostic>>; 2] = [OnceLock::new(), OnceLock::new()];
+    static PREPARED: [PerWorld<Result<(), Diagnostic>>; 2] = [PerWorld::new(), PerWorld::new()];
     PREPARED[usize::from(stages_by_class)]
         .get_or_init(|| read_or_check(stages_by_class))
         .clone()
@@ -284,7 +285,7 @@ fn location(stages_by_class: bool) -> Option<(PathBuf, String, String)> {
 /// package and of the tables that bind them on go: what a cache of anything
 /// checked or emitted against them keys on.
 pub fn implicit_hash() -> &'static str {
-    static HASH: OnceLock<String> = OnceLock::new();
+    static HASH: PerWorld<String> = PerWorld::new();
     HASH.get_or_init(|| {
         let mut hasher = Sha256::new();
         for (name, text) in types::builtin_sources() {

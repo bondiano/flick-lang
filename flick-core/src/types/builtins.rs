@@ -2,96 +2,27 @@
 //! (the built-in types every module sees) and small modules a program may
 //! qualify without an import (`Ref.make`, `String.trim`, `Layer.succeed`, …).
 //! The core modules are part of the compiler; the others come from the
-//! implicit packages the host hands over with [`set_implicit_packages`]
+//! implicit packages the host hands over with [`super::set_implicit_packages`]
 //! before any module is checked.
 
 use std::collections::HashMap;
-#[cfg(feature = "native-project")]
-use std::env;
-#[cfg(feature = "native-project")]
-use std::path::Path;
 use std::ptr;
-use std::sync::OnceLock;
-#[cfg(feature = "native-project")]
-use std::{fs, io};
 
 use tracing::debug;
 
 use super::Typing;
 use super::builtin_sources::{CORE, CORE_GO};
 use super::env::Builtins;
+use super::implicit::implicit;
 use crate::clock::{micros, timed};
 use crate::diagnostics::{Code, Diagnostic, codes};
 use crate::iface::Interface;
-#[cfg(feature = "native-project")]
-use crate::implicit_packages::IMPLICIT_PACKAGES;
-#[cfg(feature = "native-project")]
-use crate::manifest::target_dependencies_in;
 use crate::resolve::Module;
-
-/// The files of a package, as `(name, text)`.
-type Files = &'static [(&'static str, &'static str)];
-
-/// What the compiler reads of an implicit package: its modules, in the order
-/// of its `src/modules.txt`, the tables of `src/go/` that bind its foreign
-/// declarations on the go target, and the `[target.<name>.dependencies]` of
-/// its manifest as `(target, name, version)`.
-#[derive(Debug, Default)]
-pub struct ImplicitPackage {
-    pub name: String,
-    pub modules: Vec<(String, String)>,
-    pub go_bindings: Vec<(String, String)>,
-    pub target_dependencies: Vec<(String, String, String)>,
-}
-
-/// An implicit package this run uses.
-struct Implicit {
-    name: &'static str,
-    modules: Files,
-    go_bindings: Files,
-    target_dependencies: &'static [(&'static str, &'static str, &'static str)],
-}
-
-static IMPLICIT: OnceLock<Vec<Implicit>> = OnceLock::new();
-
-fn leak(files: Vec<(String, String)>) -> Files {
-    let leaked: Vec<(&'static str, &'static str)> = files
-        .into_iter()
-        .map(|(name, text)| (&*name.leak(), &*text.leak()))
-        .collect();
-    leaked.leak()
-}
-
-fn leak_all(packages: Vec<ImplicitPackage>) -> Vec<Implicit> {
-    packages
-        .into_iter()
-        .map(|package| Implicit {
-            name: package.name.leak(),
-            modules: leak(package.modules),
-            go_bindings: leak(package.go_bindings),
-            target_dependencies: (package.target_dependencies.into_iter())
-                .map(|(t, n, v)| (&*t.leak(), &*n.leak(), &*v.leak()))
-                .collect::<Vec<_>>()
-                .leak(),
-        })
-        .collect()
-}
-
-/// Uses `packages` as the implicit ones, in that order; false once they are
-/// set.
-pub fn set_implicit_packages(packages: Vec<ImplicitPackage>) -> bool {
-    IMPLICIT.set(leak_all(packages)).is_ok()
-}
-
-/// Whether the modules of the implicit packages are known: set, built in or
-/// found at `FLICK_STD_PATH`.
-pub fn has_implicit_packages() -> bool {
-    !implicit().is_empty()
-}
+use crate::world::PerWorld;
 
 /// The implicit package `module` belongs to.
 pub fn implicit_package_of(module: &str) -> Option<&'static str> {
-    static OWNERS: OnceLock<HashMap<&'static str, &'static str>> = OnceLock::new();
+    static OWNERS: PerWorld<HashMap<&'static str, &'static str>> = PerWorld::new();
     let owners = OWNERS.get_or_init(|| {
         let mut owners = HashMap::new();
         for package in implicit() {
@@ -136,84 +67,10 @@ pub fn implicit_target_dependencies()
     })
 }
 
-/// The implicit packages: those set, else those at `FLICK_STD_PATH`, else the
-/// ones built in, else none. The variable comes before what is built in: a
-/// workspace build unifies the playground's `embedded-std` into every binary.
-fn implicit() -> &'static [Implicit] {
-    IMPLICIT.get_or_init(|| {
-        #[cfg(feature = "native-project")]
-        if let Some(packages) = env::var_os("FLICK_STD_PATH")
-            .filter(|dir| !dir.is_empty())
-            .and_then(|dir| read_implicit(Path::new(&dir)).ok())
-        {
-            return leak_all(packages);
-        }
-        #[cfg(feature = "embedded-std")]
-        return (super::builtin_sources::IMPLICIT.iter())
-            .map(|&(name, modules, go_bindings)| Implicit {
-                name,
-                modules,
-                go_bindings,
-                target_dependencies: &[],
-            })
-            .collect();
-        #[allow(unreachable_code, reason = "a host without a project hands them over")]
-        Vec::new()
-    })
-}
-
-/// Each implicit package, the first in the directory `first` and the others
-/// beside it.
-#[cfg(feature = "native-project")]
-fn read_implicit(first: &Path) -> io::Result<Vec<ImplicitPackage>> {
-    (IMPLICIT_PACKAGES.iter().enumerate())
-        .map(|(i, name)| {
-            if i == 0 {
-                return read_package(name, first);
-            }
-            let parent = first.parent().unwrap_or(first);
-            read_package(name, &parent.join(name))
-        })
-        .collect()
-}
-
-/// The implicit package `name` in `dir`.
-#[cfg(feature = "native-project")]
-pub fn read_package(name: &str, dir: &Path) -> io::Result<ImplicitPackage> {
-    let sources = dir.join("src");
-    let order = fs::read_to_string(sources.join("modules.txt"))?;
-    let modules = order
-        .lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty() && !l.starts_with('#'))
-        .map(|module| {
-            let file = sources.join(format!("{}.fl", module.replace('.', "/")));
-            Ok((module.to_owned(), fs::read_to_string(file)?))
-        })
-        .collect::<io::Result<_>>()?;
-    let mut go_bindings = Vec::new();
-    if let Ok(entries) = fs::read_dir(sources.join("go")) {
-        for entry in entries {
-            let path = entry?.path();
-            if path.extension().is_some_and(|e| e == "txt") {
-                let file = path.file_name().map(|n| n.to_string_lossy().into_owned());
-                go_bindings.push((file.unwrap_or_default(), fs::read_to_string(&path)?));
-            }
-        }
-    }
-    go_bindings.sort();
-    Ok(ImplicitPackage {
-        name: name.to_owned(),
-        modules,
-        go_bindings,
-        target_dependencies: target_dependencies_in(dir),
-    })
-}
-
 /// Names and sources of the built-in modules, in dependency order: the
 /// core modules, then those of each implicit package.
 pub fn builtin_sources() -> &'static [(&'static str, &'static str)] {
-    static ALL: OnceLock<Vec<(&str, &str)>> = OnceLock::new();
+    static ALL: PerWorld<Vec<(&str, &str)>> = PerWorld::new();
     ALL.get_or_init(|| {
         let implicit = implicit().iter().flat_map(|package| package.modules);
         CORE.iter().chain(implicit).copied().collect()
@@ -223,7 +80,7 @@ pub fn builtin_sources() -> &'static [(&'static str, &'static str)] {
 /// The interfaces of the built-in modules in each mode of `stages_by_class`.
 /// They live for the process: a full check of each module borrows the ones
 /// before it while they are checked.
-static BUILTINS: [OnceLock<&'static [Interface]>; 2] = [OnceLock::new(), OnceLock::new()];
+static BUILTINS: [PerWorld<&'static [Interface]>; 2] = [PerWorld::new(), PerWorld::new()];
 
 /// Interfaces of the built-in modules.
 pub fn builtins() -> &'static [Interface] {
@@ -357,7 +214,7 @@ fn unfit(name: &str, diagnostics: &[Diagnostic]) -> Option<String> {
 
 /// [`try_builtins`] one module after another, as wasm32 and one core check.
 fn try_builtins_in_turn(
-    slot: &'static OnceLock<&'static [Interface]>,
+    slot: &'static PerWorld<&'static [Interface]>,
     stages_by_class: bool,
 ) -> Result<&'static [Interface], String> {
     let mut problem = None;
@@ -531,7 +388,7 @@ pub(super) fn are_builtins(interfaces: &[Interface]) -> Option<bool> {
 
 /// What every module knows of the built-in modules in a mode.
 pub(super) fn builtin_env(stages_by_class: bool) -> &'static Builtins {
-    static ENV: [OnceLock<Builtins>; 2] = [OnceLock::new(), OnceLock::new()];
+    static ENV: [PerWorld<Builtins>; 2] = [PerWorld::new(), PerWorld::new()];
     ENV[usize::from(stages_by_class)].get_or_init(|| {
         let interfaces = builtins_of(stages_by_class);
         let (env, elapsed) = timed(|| Builtins::borrowing(interfaces));

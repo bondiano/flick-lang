@@ -374,6 +374,7 @@ impl Loader<'_> {
                 .insert(self.modules[i].path.clone(), (key, output.clone(), reads));
         }
         self.packaged_qualifiers(i, &mut output.diagnostics);
+        self.provider_rules(i, &mut output.diagnostics);
         self.diagnostics.extend(output.diagnostics);
         if i < self.verified_contracts.len() {
             self.verified_contracts[i] = output.contracts;

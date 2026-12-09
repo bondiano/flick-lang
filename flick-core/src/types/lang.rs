@@ -5,14 +5,13 @@
 
 #[cfg(test)]
 use std::cell::Cell;
-use std::sync::OnceLock;
-
 use tracing::debug;
 
 use crate::clock::{micros, timed};
 use crate::iface::{Entity, Namespace};
 use crate::source::SourceMap;
 use crate::syntax::{self, attr::attr_parts, cst::Node, kind::SyntaxKind as K};
+use crate::world::PerWorld;
 
 pub use crate::syntax::lang::Lang;
 
@@ -179,7 +178,7 @@ fn may_declare(text: &str) -> bool {
 
 /// The lang items of the built-in modules.
 pub fn table() -> &'static Table {
-    static TABLE: OnceLock<Table> = OnceLock::new();
+    static TABLE: PerWorld<Table> = PerWorld::new();
     #[cfg(test)]
     if let Some(table) = OVERRIDE.with(Cell::get) {
         return table;

@@ -14,7 +14,7 @@ pub use target::{target, target_in};
 use flick_plugin::{Block, DeriveTarget};
 
 use std::collections::{BTreeMap, HashMap};
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 use super::expansion::{Expanded, Expansion};
 use super::render::render;
@@ -29,6 +29,7 @@ use crate::syntax::cst::{Element, Node, Token};
 use crate::syntax::kind::SyntaxKind as K;
 use crate::syntax::parse;
 use crate::types::{Thresholds, builtin_sources, is_type};
+use crate::world::PerWorld;
 
 /// A class a module declares with `@derive`, or a type such as `Schema`
 /// whose companions a plugin derives, and the package its attribute names,
@@ -41,7 +42,7 @@ pub struct Derived {
 
 /// The classes the built-in module `module` marks `@derive`, read once.
 pub fn builtin_derived(module: &str) -> &'static [Derived] {
-    static ALL: OnceLock<HashMap<&'static str, Vec<Derived>>> = OnceLock::new();
+    static ALL: PerWorld<HashMap<&'static str, Vec<Derived>>> = PerWorld::new();
     let all = ALL.get_or_init(|| {
         (builtin_sources().iter())
             .filter(|(_, text)| text.contains("@derive"))

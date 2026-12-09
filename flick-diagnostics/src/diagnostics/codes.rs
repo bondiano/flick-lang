@@ -53,7 +53,7 @@ codes! {
     R013 = Resolve 13, "unused variable";
     R014 = Resolve 14, "unused private definition";
     R015 = Resolve 15, "local shadows another local";
-    R016 = Resolve 16, "lang item outside the built-in modules";
+    R016 = Resolve 16, "lang item or runtime binding outside the built-in modules";
     R017 = Resolve 17, "private module belongs to another package";
     R018 = Resolve 18, "inline module is private to its source file";
     R019 = Resolve 19, "static module application inside an inline module";
