@@ -82,7 +82,10 @@ fn project(name: &str) -> PathBuf {
     fs::create_dir_all(dir.join("src/Ffi/LookupLib")).expect("dir");
     fs::write(
         dir.join("flick.toml"),
-        "schema-version = 1\n\n[project]\nkind = \"app\"\nentry = \"App.Main\"\n\n[tools]\n\"flick/js\" = [\"node\"]\n",
+        concat!(
+            "schema-version = 1\n\n[project]\nkind = \"app\"\nentry = \"App.Main\"\n\n[tools]\n\"flick/js\" = [\"node\"]\n",
+            "[dependencies]\nstd = \"", env!("CARGO_PKG_VERSION"), "\"\njs = \"", env!("CARGO_PKG_VERSION"), "\"\n"
+        ),
     )
     .expect("write");
     fs::write(
@@ -267,7 +270,10 @@ fn identity_binding(
     }
     fs::write(
         dir.join("flick.toml"),
-        "schema-version = 1\n\n[project]\nkind = \"app\"\nentry = \"App.Main\"\n\n[tools]\n\"flick/js\" = [\"node\"]\n",
+        concat!(
+            "schema-version = 1\n\n[project]\nkind = \"app\"\nentry = \"App.Main\"\n\n[tools]\n\"flick/js\" = [\"node\"]\n",
+            "[dependencies]\nstd = \"", env!("CARGO_PKG_VERSION"), "\"\njs = \"", env!("CARGO_PKG_VERSION"), "\"\n"
+        ),
     )
     .expect("project");
     let dependency = if module_specifier == package_name
@@ -374,7 +380,10 @@ fn corpus_project() -> PathBuf {
     fs::create_dir_all(dir.join("src")).expect("dir");
     fs::write(
         dir.join("flick.toml"),
-        "schema-version = 1\n\n[project]\nkind = \"lib\"\n\n[tools]\n\"flick/js\" = [\"node\"]\n",
+        concat!(
+            "schema-version = 1\n\n[project]\nkind = \"lib\"\n\n[tools]\n\"flick/js\" = [\"node\"]\n",
+            "[dependencies]\nstd = \"", env!("CARGO_PKG_VERSION"), "\"\njs = \"", env!("CARGO_PKG_VERSION"), "\"\n"
+        ),
     )
     .expect("project");
     let installed = root().join("tools/dts-importer/node_modules");

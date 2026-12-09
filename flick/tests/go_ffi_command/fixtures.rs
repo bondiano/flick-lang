@@ -1,7 +1,13 @@
 //! Offline Go module fixtures, Flick test programs, and report assertions for
 //! `go_ffi_command`.
 
-pub(super) const GO_APP: &str = "schema-version = 1\n\n[project]\nkind = \"app\"\nentry = \"App.Main\"\n\n[build]\ntarget = \"go\"\n";
+/// A Go app that declares `std`, whose modules its programs and the
+/// importer's bindings name.
+pub(super) const GO_APP: &str = concat!(
+    "schema-version = 1\n\n[project]\nkind = \"app\"\nentry = \"App.Main\"\n\n[build]\ntarget = \"go\"\n\n[dependencies]\nstd = \"",
+    env!("CARGO_PKG_VERSION"),
+    "\"\n"
+);
 
 pub(super) const STRINGS_MAIN_FL: &str = r#"module App.Main exposing (main)
 

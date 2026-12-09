@@ -15,6 +15,12 @@ export function findSingleFvm(distDir) {
   return path.join(distDir, files[0]);
 }
 
+// The version of the checkout's `std`, which `FLICK_STD_PATH` stands for.
+function stdVersion() {
+  const manifest = readFileSync(new URL("../../packages/std/flick.toml", import.meta.url), "utf8");
+  return manifest.match(/^version = "(.+)"$/m)[1];
+}
+
 function buildFlickAppFvm(runChecked, flickBin, workDir, entryModule, files, env) {
   const projDir = path.join(workDir, "proj");
   const srcDir = path.join(projDir, "src");
@@ -33,6 +39,9 @@ function buildFlickAppFvm(runChecked, flickBin, workDir, entryModule, files, env
       'out-dir = "dist"',
       'profile = "debug"',
       'target = "vm"',
+      "",
+      "[dependencies]",
+      `std = "${stdVersion()}"`,
       "",
     ].join("\n"),
   );
