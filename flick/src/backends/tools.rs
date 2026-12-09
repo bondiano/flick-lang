@@ -217,7 +217,7 @@ const ADAPTERS: &[Adapter] = &[
     },
 ];
 
-/// Parses `go version` output into a SemVer string, preserving any `-X:...`
+/// Parses `go version` output into a `SemVer` string, preserving any `-X:...`
 /// `GOEXPERIMENT` suffix as build metadata (`+X....`).
 fn parse_go_version(out: &str) -> Option<String> {
     let raw = out.split_whitespace().nth(2)?.strip_prefix("go")?;
