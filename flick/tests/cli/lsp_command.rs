@@ -14,6 +14,7 @@ mod logging;
 #[path = "lsp_editor/mod.rs"]
 mod lsp_editor;
 mod scopes;
+mod worlds;
 
 use std::fmt::Write as _;
 use std::fs;

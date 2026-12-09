@@ -1,11 +1,16 @@
 //! Which official packages the modules of a run see: a module sees the
 //! built-in modules of those its package's manifest declares, with the ones
-//! they use.
+//! they use. And what only a trusted provider declares.
 
 use std::sync::Arc;
 
 use super::{Loader, Root};
-use crate::implicit_packages::with_uses;
+use crate::diagnostics::{Diagnostic, codes};
+use crate::implicit_packages::{is_implicit_package, with_uses};
+use crate::source::{FileId, Span};
+use crate::syntax::cst::Node;
+use crate::syntax::kind::SyntaxKind as K;
+use crate::syntax::literal;
 use crate::types;
 
 impl Loader<'_> {
@@ -50,6 +55,59 @@ impl Loader<'_> {
             && let Some(packages) = self.packages_of(&self.modules[i].root)
         {
             Arc::make_mut(&mut self.modules[i].syntax).packages = Some(packages);
+        }
+    }
+
+    /// What module `i` of a source package that is no trusted provider may
+    /// not declare: a `flick:` binding, which reaches the compiler's runtime,
+    /// beside the `@lang` its check already rejects. For an official package
+    /// of an untrusted source, the error says why it is one.
+    pub(super) fn provider_rules(&self, i: usize, diagnostics: &mut Vec<Diagnostic>) {
+        let Root::Package(package) = &self.modules[i].root else {
+            return;
+        };
+        let official = is_implicit_package(package);
+        if official && !types::is_untrusted_package(package) {
+            return;
+        }
+        let module = &self.modules[i];
+        let text = &self.sources.get(module.file).text;
+        let mut bindings = Vec::new();
+        runtime_bindings(&module.parse.tree, text, module.file, &mut bindings);
+        diagnostics.extend(bindings.into_iter().map(|at| {
+            Diagnostic::error(
+                codes::R016,
+                "a `flick:` binding reaches the compiler's runtime, from a trusted provider only",
+                at,
+            )
+        }));
+        if official {
+            let why = format!(
+                ": this `{package}` is read from a source the compiler does not trust, \
+                 neither an official release nor `FLICK_STD_PATH` nor the checkout it is built from"
+            );
+            for diagnostic in diagnostics.iter_mut().filter(|d| d.code == codes::R016) {
+                if !diagnostic.message.ends_with(&why) {
+                    diagnostic.message.push_str(&why);
+                }
+            }
+        }
+    }
+}
+
+/// The places of the `from "flick:…"` sources under `node`.
+fn runtime_bindings(node: &Node, text: &str, file: FileId, out: &mut Vec<Span>) {
+    for child in node.nodes() {
+        if child.kind == K::ForeignSource {
+            let runtime = !child.child_tokens().any(|t| t.kind == K::Ident)
+                && (child.child_tokens().find(|t| t.kind == K::String))
+                    .is_some_and(|t| literal::string_value(t.text(text)).starts_with("flick:"));
+            if runtime {
+                let (start, end) = child.range();
+                out.push(Span::new(file, start, end));
+            }
+        } else {
+            runtime_bindings(child, text, file, out);
         }
     }
 }

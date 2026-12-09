@@ -15,6 +15,7 @@ use super::{Host, Project};
 use crate::diagnostics::{Diagnostic, Severity, codes};
 use crate::implicit_packages::{STD, is_implicit_package};
 use crate::source::{SourceMap, Span};
+use crate::types;
 mod host;
 mod plugin;
 
@@ -499,9 +500,11 @@ impl Libraries<'_> {
 /// Whether the dependency `name` loads as a source package. The other
 /// implicit packages are built in: the host hands their modules to the
 /// checker. `std` is both: the modules its `src/modules.txt` lists are built
-/// in, and the others load from its directory like any package's.
+/// in, and the others load from its directory like any package's. An
+/// implicit package from an untrusted source is built in nowhere and loads
+/// whole.
 fn loads_as_library(name: &str) -> bool {
-    name == STD || !is_implicit_package(name)
+    name == STD || !is_implicit_package(name) || types::is_untrusted_package(name)
 }
 
 /// Whether `path` is a non-empty relative path made solely of normal segments.

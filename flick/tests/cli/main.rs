@@ -73,6 +73,7 @@ pub mod rt_stages;
 pub mod schema_export;
 pub mod source_packages;
 pub mod std_resolver;
+pub mod std_trust;
 pub mod test_blocks;
 pub mod test_command;
 pub mod test_companions;

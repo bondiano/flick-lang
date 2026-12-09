@@ -55,6 +55,7 @@ impl Server {
         let Some(snapshot) = latest.and_then(|context| self.snapshots.get(context)) else {
             return json!([]);
         };
+        snapshot.enter();
         let mut found = features::symbols(snapshot, query);
         let context = snapshot.context.clone();
         let Context::Project(dir) = &context else {
