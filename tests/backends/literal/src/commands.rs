@@ -374,7 +374,7 @@ pub(super) fn scaffold(request: &TemplateRequest) -> Result<Plan, Vec<Diagnostic
                 file(
                     "src/App/Main.fl",
                     &format!(
-                        "module App.Main exposing (main)\n\nmain : Unit ->{{Host.Console; AppError}} Unit\nlet main () = Platform.stdout_line \"hello from {name}\"\n"
+                        "module App.Main exposing (main, greeting)\n\n// a manifest that declares no package: the language alone\ngreeting : String\nlet greeting = \"hello from {name}\"\n\nmain : Unit -> Unit\nlet main () = ()\n"
                     ),
                 ),
                 file(

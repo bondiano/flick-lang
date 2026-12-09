@@ -25,7 +25,11 @@ use std::time::{Duration, Instant};
 use common::{flick_in, project};
 use serde_json::{Value, json};
 
-const LIB: &str = "schema-version = 1\n\n[project]\nkind = \"lib\"\n";
+const LIB: &str = concat!(
+    "schema-version = 1\n\n[project]\nkind = \"lib\"\n\n",
+    crate::std_without_prelude!(),
+    crate::optional_packages!()
+);
 
 const DOMAIN: &str = "module App.Domain exposing (User, greet)
 

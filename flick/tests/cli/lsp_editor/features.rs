@@ -313,7 +313,10 @@ let profile =
 fn lsp_hover_shows_data_variance_after_edit_and_for_installed_package() {
     let dep_manifest = "schema-version = 1\n[package]\nname = \"geo\"\nversion = \"1.0.0\"\n[project]\nkind = \"lib\"\n";
     let dep_src = "module Geo exposing (Box, Sink)\nopaque type Box a = Box { value : a }\nopaque type Sink a = Sink (a -> Unit)\n";
-    let app_manifest = format!("{LIB}\n[dependencies]\ngeo = {{ path = \"../dep\" }}\n");
+    let app_manifest = LIB.replace(
+        "[dependencies]\n",
+        "[dependencies]\ngeo = { path = \"../dep\" }\n",
+    );
     let main_v1 = "module App.Main exposing (LocalBox, use_pkg, use_local)\nimport Geo exposing (Box, Sink)\nopaque type LocalBox a = LocalBox a\nuse_pkg : Box Int -> Sink Int -> Unit\nlet use_pkg _ _ = ()\nuse_local : LocalBox Int -> LocalBox Int\nlet use_local x = x\n";
     let main_v2 = main_v1.replace(
         "opaque type LocalBox a = LocalBox a",
@@ -391,9 +394,8 @@ type Tag a =
   | TagVal a : Tag a
 type error BoxErr a = BoxErr (Inner a)
 ";
-    let app_manifest = format!(
-        "{LIB}\n[dependencies]\ngeo = {{ git = \"https://example.com/geo\", tag = \"v1.0.0\", subdir = \"lib\" }}\n"
-    );
+    let geo = "[dependencies]\ngeo = { git = \"https://example.com/geo\", tag = \"v1.0.0\", subdir = \"lib\" }\n";
+    let app_manifest = LIB.replace("[dependencies]\n", geo);
     let lock = format!(
         "version = 1\n\n[[package]]\nname = \"geo\"\nversion = \"1.0.0\"\nsource = \"git+https://example.com/geo?tag=v1.0.0&subdir=lib#0123abcd\"\nchecksum = \"sha256:{hash}\"\n"
     );

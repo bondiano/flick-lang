@@ -105,9 +105,92 @@ pub fn example(example: &str, name: &str) -> path::PathBuf {
     dir
 }
 
+/// The entries of `[dependencies]` naming the optional official packages,
+/// each the release of this compiler.
+#[macro_export]
+macro_rules! optional_packages {
+    () => {
+        concat!(
+            "stream = \"",
+            env!("CARGO_PKG_VERSION"),
+            "\"\n",
+            "process = \"",
+            env!("CARGO_PKG_VERSION"),
+            "\"\n",
+            "ui = \"",
+            env!("CARGO_PKG_VERSION"),
+            "\"\n",
+            "http = \"",
+            env!("CARGO_PKG_VERSION"),
+            "\"\n",
+            "rpc = \"",
+            env!("CARGO_PKG_VERSION"),
+            "\"\n",
+            "observability = \"",
+            env!("CARGO_PKG_VERSION"),
+            "\"\n",
+            "cli = \"",
+            env!("CARGO_PKG_VERSION"),
+            "\"\n",
+            "js = \"",
+            env!("CARGO_PKG_VERSION"),
+            "\"\n",
+        )
+    };
+}
+
+/// `[dependencies]` naming every official package, each the release of this
+/// compiler: a project sees the modules of those it declares.
+#[macro_export]
+macro_rules! official_packages {
+    () => {
+        concat!(
+            "[dependencies]\nstd = \"",
+            env!("CARGO_PKG_VERSION"),
+            "\"\n",
+            $crate::optional_packages!(),
+        )
+    };
+}
+
+/// `[dependencies]` naming `std` without its prelude, whose own modules a
+/// project then loads only when it imports them: what a test counts of the
+/// modules or packages checked, or completes, stays the project's.
+#[macro_export]
+macro_rules! std_without_prelude {
+    () => {
+        concat!(
+            "[dependencies]\nstd = { version = \"",
+            env!("CARGO_PKG_VERSION"),
+            "\", prelude = false }\n"
+        )
+    };
+}
+
+/// [`official_packages`] as a value, for a manifest written at run time.
+#[allow(dead_code, reason = "not every test file uses it")]
+pub const PACKAGES: &str = official_packages!();
+
+/// `[dependencies]` naming this checkout's `std` by path, which `flick
+/// install` and `flick add` do not fetch, as they fetch a release.
+#[allow(dead_code, reason = "not every test file uses it")]
+pub fn local_std() -> String {
+    let std = path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../packages/std");
+    let std = std.to_string_lossy().replace('\\', "/");
+    format!("[dependencies]\nstd = {{ path = \"{std}\" }}\n")
+}
+
 /// An app project's `flick.toml`.
 #[allow(dead_code, reason = "not every test file uses it")]
 /// A project that may build for Go or manage JS packages: `[tools]` grants
-/// `go` to `flick/go` and `pnpm` to `flick/js`. The table comes first, so text
-/// appended goes to `[project]`.
-pub const APP: &str = "schema-version = 1\n\n[tools]\n\"flick/go\" = [\"go\"]\n\"flick/js\" = [\"pnpm\"]\n\n[project]\nkind = \"app\"\nentry = \"App.Main\"\n";
+/// `go` to `flick/go` and `pnpm` to `flick/js`, and it declares every official
+/// package. The tables come first, so text appended goes to `[project]`.
+pub const APP: &str = concat!(
+    "schema-version = 1\n\n[tools]\n\"flick/go\" = [\"go\"]\n\"flick/js\" = [\"pnpm\"]\n\n",
+    official_packages!(),
+    "\n[project]\nkind = \"app\"\nentry = \"App.Main\"\n"
+);
+
+/// [`APP`] without its dependencies, for what checks no module.
+#[allow(dead_code, reason = "not every test file uses it")]
+pub const BARE_APP: &str = "schema-version = 1\n\n[tools]\n\"flick/go\" = [\"go\"]\n\"flick/js\" = [\"pnpm\"]\n\n[project]\nkind = \"app\"\nentry = \"App.Main\"\n";

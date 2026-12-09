@@ -279,8 +279,10 @@ target = "vm"
 environment = "vm/native"
 
 [dependencies]
+std = "{}"
 vm-host = {{ path = "{}" }}
 "#,
+        env!("CARGO_PKG_VERSION"),
         vm_host_pkg.display()
     );
     let main = r#"

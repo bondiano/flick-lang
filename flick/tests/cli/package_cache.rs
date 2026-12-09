@@ -26,7 +26,8 @@ use flick_core::iface::IFACE_VERSION;
 use flick_core::project::config::MAIN_ENTRY;
 use serde_json::{Value, json};
 
-const APP: &str = "schema-version = 1
+const APP: &str = concat!(
+    "schema-version = 1
 
 [tools]
 \"flick/go\" = [\"go\"]
@@ -35,9 +36,10 @@ const APP: &str = "schema-version = 1
 kind = \"app\"
 entry = \"App.Main\"
 
-[dependencies]
-geo = DEPENDENCY
-";
+",
+    crate::std_without_prelude!(),
+    "geo = DEPENDENCY\n"
+);
 
 const FETCHED: &str = "{ git = \"https://example.com/geo\", tag = \"v1.0.0\", subdir = \"lib\" }";
 
@@ -109,6 +111,14 @@ fn fetched(name: &str) -> (PathBuf, PathBuf) {
     (root, geo)
 }
 
+/// Declares `std` in the manifest of `geo` under `root`: `deriving Schema`
+/// names a module of `std`.
+fn declare_std(root: &Path) {
+    let manifest = root.join(format!("store/{HASH}/lib/flick.toml"));
+    let with_std = format!("{LIB}\n{}", crate::std_without_prelude!());
+    fs::write(manifest, with_std).expect("write");
+}
+
 /// `flick args` in `root/app` with the store and cache of `root`, or the
 /// cache `cache`; the exit code.
 fn flick(root: &Path, cache: &str, args: &[&str]) -> Option<i32> {
@@ -170,6 +180,7 @@ fn derived(tail: &str) -> String {
 fn a_library_that_derives_is_saved_and_one_with_a_written_block_is_not() {
     // what the compiler's own plugin derives is a function of the sources
     let (root, geo) = fetched("package-cache-derived");
+    declare_std(&root);
     fs::write(&geo, derived("")).expect("write");
     let (status, stderr) = flick_output(&root, "cache", &["check"]);
     assert_eq!(status, Some(0), "{stderr}");
@@ -178,6 +189,7 @@ fn a_library_that_derives_is_saved_and_one_with_a_written_block_is_not() {
 
     // a block written out may read what no key of the package holds
     let (root, geo) = fetched("package-cache-block");
+    declare_std(&root);
     let block = "\npoints : PureCodec Json Point\nlet points = codec Point.schema {\n  x = field \"x\" Float.json;\n  y = field \"y\" Float.json;\n}\n";
     let import = "import Geo.Shift exposing (by)";
     let written = derived(block).replace(import, &format!("{import}\nimport Codec"));
@@ -307,6 +319,7 @@ fn a_build_from_saved_modules_is_the_build_from_sources() {
 
 fn same_build(name: &str, geo_text: &str) {
     let (root, geo) = fetched(name);
+    declare_std(&root);
     fs::write(&geo, geo_text).expect("write");
     let main = root.join("app/src/App/Main.fl");
     assert_eq!(

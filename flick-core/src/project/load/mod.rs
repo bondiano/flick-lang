@@ -24,6 +24,7 @@ mod ide;
 mod imports;
 mod lexical;
 mod loader;
+mod official;
 mod output;
 mod plugins;
 // the plugin of a module is its package's, which needs packages

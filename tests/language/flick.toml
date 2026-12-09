@@ -16,3 +16,8 @@ runtime = "effect"
 
 [tools]
 "flick/go" = ["go"]
+
+[dependencies]
+std = "0.3.0"
+stream = "0.3.0"
+rpc = "0.3.0"

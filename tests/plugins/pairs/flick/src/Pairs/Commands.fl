@@ -142,7 +142,10 @@ let scaffold request =
           ++ "`; available templates:\n  pair-app — Minimal project from the pairs plugin"),
     ]
   else
-    let config = "schema-version = 1\n\n[project]\nkind = \"app\"\nentry = \"App.Main\"\n"
+    let config =
+      "schema-version = 1\n\n[project]\nkind = \"app\"\nentry = \"App.Main\"\n\n[dependencies]\nstd = \""
+        ++ request.compiler
+        ++ "\"\n"
     let source =
       "module App.Main exposing (main)\n\nmain : Unit ->{Host.Console; AppError} Unit\nlet main () = Platform.stdout_line \"pairs template "
         ++ request.name

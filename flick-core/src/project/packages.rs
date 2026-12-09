@@ -64,6 +64,8 @@ pub struct Library {
     pub origin: Option<String>,
     pub checksum: Option<String>,
     pub dependencies: Vec<String>,
+    /// Every package its manifest declares, official ones among them.
+    pub declares: Vec<String>,
     /// The target ecosystem packages it needs under `[target.<name>.dependencies]`.
     pub target_dependencies: Vec<TargetDependency>,
 }
@@ -247,6 +249,12 @@ impl Packages {
     /// `Std.Prelude`: its own manifest declares `std` with its prelude.
     pub fn imports_std_prelude(&self, name: &str) -> bool {
         self.std_has_prelude && (self.packages.iter()).any(|p| p.name == name && p.std_prelude)
+    }
+
+    /// The packages the manifest of the library `name` declares; `None` for
+    /// a package the backend reports, whose manifest is not read.
+    pub fn declared_by(&self, name: &str) -> Option<&[String]> {
+        (self.libraries()).find_map(|(n, _, library)| (n == name).then_some(&library.declares[..]))
     }
 
     /// Whether the declared `std` has `Std.Prelude` to import.
@@ -467,6 +475,9 @@ impl Libraries<'_> {
                 origin: locked.map(|entry| entry.source.clone()),
                 checksum: locked.map(|entry| entry.checksum.clone()),
                 dependencies,
+                declares: (library.dependencies.iter())
+                    .map(|d| d.name.clone())
+                    .collect(),
                 target_dependencies: library.target_dependencies,
             }),
             plugin,

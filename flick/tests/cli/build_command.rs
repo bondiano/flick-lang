@@ -178,7 +178,10 @@ fn build_writes_modules_maps_builtins_and_the_runner() {
     fs::create_dir_all(dir.join("src/App")).expect("dir");
     fs::write(
         dir.join("flick.toml"),
-        "schema-version = 1\n\n[project]\nkind = \"app\"\nentry = \"App.Main\"\n",
+        concat!(
+            "schema-version = 1\n\n[project]\nkind = \"app\"\nentry = \"App.Main\"\n",
+            crate::official_packages!()
+        ),
     )
     .expect("write");
     fs::write(dir.join("package.json"), "{ \"name\": \"@acme/hello\" }\n").expect("write");
@@ -373,7 +376,7 @@ fn several_entries_build_a_runner_each() {
     fs::create_dir_all(dir.join("src/App")).expect("dir");
     fs::write(
         dir.join("flick.toml"),
-        "schema-version = 1\n\n[project]\nkind = \"app\"\nentries = { server = \"App.Server\", cli = \"App\" }\n",
+        concat!("schema-version = 1\n\n[project]\nkind = \"app\"\nentries = { server = \"App.Server\", cli = \"Tool\" }\n", crate::official_packages!()),
     )
     .expect("write");
     fs::write(
@@ -386,10 +389,10 @@ fn several_entries_build_a_runner_each() {
         "module App.Cli exposing (main)\n\nmain : Unit -> Unit\nlet main () = ()\n",
     )
     .expect("write");
-    // a facade: its `main` is the one of App.Cli
+    // a facade: its `main` is the one of App.Cli; `App` is a module of `std`
     fs::write(
-        dir.join("src/App.fl"),
-        "module App exposing (main)\n\nimport App.Cli exposing (main)\n",
+        dir.join("src/Tool.fl"),
+        "module Tool exposing (main)\n\nimport App.Cli exposing (main)\n",
     )
     .expect("write");
     let out = flick_in(&dir, &["build"]);
@@ -416,7 +419,10 @@ fn an_output_directory_holding_the_project_is_refused_before_anything_is_written
     fs::create_dir_all(dir.join("src/App")).expect("dir");
     fs::write(
         dir.join("flick.toml"),
-        "schema-version = 1\n\n[project]\nkind = \"app\"\nentry = \"App.Main\"\n",
+        concat!(
+            "schema-version = 1\n\n[project]\nkind = \"app\"\nentry = \"App.Main\"\n",
+            crate::official_packages!()
+        ),
     )
     .expect("write");
     let manifest = "{ \"name\": \"@acme/kept\", \"private\": true }\n";

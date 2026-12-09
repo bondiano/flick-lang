@@ -23,7 +23,7 @@ use flick_core::source::{FileId, SourceMap};
 #[cfg(feature = "wasm-backends")]
 use crate::backends;
 use crate::backends::options;
-use crate::{fetch, plugins, vm};
+use crate::{fetch, plugins, stdlib, vm};
 
 mod snapshot;
 
@@ -147,6 +147,12 @@ impl Host for FsHost {
 
     fn outside(&self) -> Option<Arc<dyn Outside>> {
         Some(plugins::outside(false))
+    }
+
+    /// The `std` the run built in, as [`stdlib`] chose it: its other modules
+    /// come from there too.
+    fn std_override(&self) -> Option<PathBuf> {
+        stdlib::std_dir()
     }
 
     #[cfg(feature = "wasm-backends")]

@@ -157,7 +157,7 @@ pub use builtins::{Checked, check_after};
 pub use builtins::{
     ImplicitPackage, builtin_sources, builtins, builtins_of, check_each, check_one_for_lowering,
     has_implicit_packages, implicit_go_bindings, implicit_package_of, implicit_target_dependencies,
-    install_builtins, set_implicit_packages, try_builtins,
+    install_builtins, sees_module, set_implicit_packages, try_builtins,
 };
 pub use class_members::class_defaults;
 pub use classes::{Dict, Match, STRUCTURAL, match_type, which};

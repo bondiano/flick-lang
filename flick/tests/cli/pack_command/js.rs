@@ -210,7 +210,10 @@ fn js_app_pack_real_pnpm_tarball_has_expected_contents() {
         &[
             (
                 "flick.toml",
-                "schema-version = 1\n\n[tools]\n\"flick/js\" = [\"pnpm\"]\n\n[project]\nkind = \"app\"\nentry = \"App.Main\"\n\n[target.js]\ndeclarations = true\n",
+                concat!(
+                    "schema-version = 1\n\n[tools]\n\"flick/js\" = [\"pnpm\"]\n\n[project]\nkind = \"app\"\nentry = \"App.Main\"\n\n[target.js]\ndeclarations = true\n",
+                    crate::official_packages!()
+                ),
             ),
             (
                 "package.json",

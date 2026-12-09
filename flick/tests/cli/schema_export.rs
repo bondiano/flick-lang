@@ -16,8 +16,14 @@ use std::process::{Command, Output};
 
 use common::{flick_in, project};
 
-const LIB: &str = "schema-version = 1\n\n[project]\nkind = \"lib\"\n";
-const GO_LIB: &str = "schema-version = 1\n\n[tools]\n\"flick/go\" = [\"go\"]\n\n[project]\nkind = \"lib\"\n\n[build]\ntarget = \"go\"\n";
+const LIB: &str = concat!(
+    "schema-version = 1\n\n[project]\nkind = \"lib\"\n\n",
+    crate::official_packages!()
+);
+const GO_LIB: &str = concat!(
+    "schema-version = 1\n\n[tools]\n\"flick/go\" = [\"go\"]\n\n[project]\nkind = \"lib\"\n\n[build]\ntarget = \"go\"\n\n",
+    crate::official_packages!()
+);
 
 const RT_WIRE: &str = "module Lib.Wire exposing (Item, item_json)\n\n\
 type alias Item = { id : String }\n  deriving Schema\n\n\

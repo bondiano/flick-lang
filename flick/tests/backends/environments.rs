@@ -311,8 +311,11 @@ fn target_go_override_on_default_js_project_builds_and_tests_with_non_rt_stages(
         &[
             (
                 "flick.toml",
-                "schema-version = 1\n[project]\nkind = \"app\"\nentry = \"App\"\n\
-                 [tools]\n\"flick/go\" = [\"go\"]\n",
+                concat!(
+                    "schema-version = 1\n[project]\nkind = \"app\"\nentry = \"App\"\n\
+                     [tools]\n\"flick/go\" = [\"go\"]\n",
+                    crate::std_without_prelude!()
+                ),
             ),
             (
                 "src/App.fl",

@@ -13,7 +13,7 @@ use flick_core::build::go::executable;
 
 #[cfg(unix)]
 use super::{git, serve_tarball, stderr, stdout, tar_entries};
-use crate::common::{flick_in, project};
+use crate::common::{flick_in, local_std, project};
 
 /// AC #3 & AC #4: In a Go project (lib and app), `flick pack` writes only the
 /// deterministic Flick source tarball without Node, pnpm, or `go` on PATH.
@@ -82,7 +82,10 @@ fn go_projects_pack_without_node_or_pnpm_and_enforce_checks() {
         &[
             (
                 "flick.toml",
-                "schema-version = 1\n\n[package]\nname = \"goapp\"\nversion = \"1.0.0\"\n\n[project]\nkind = \"app\"\nentry = \"App.Main\"\n\n[build]\ntarget = \"go\"\n",
+                &format!(
+                    "schema-version = 1\n\n[package]\nname = \"goapp\"\nversion = \"1.0.0\"\n\n[project]\nkind = \"app\"\nentry = \"App.Main\"\n\n[build]\ntarget = \"go\"\n\n{}",
+                    local_std()
+                ),
             ),
             (
                 "src/App/Main.fl",
@@ -362,7 +365,10 @@ fn go_packed_tarball_installs_via_add_url_and_builds_native_go_without_node() {
         &[
             (
                 "flick.toml",
-                "schema-version = 1\n\n[tools]\n\"flick/go\" = [\"go\"]\n\n[project]\nkind = \"app\"\nentry = \"App.Main\"\n\n[build]\ntarget = \"go\"\n",
+                &format!(
+                    "schema-version = 1\n\n[tools]\n\"flick/go\" = [\"go\"]\n\n[project]\nkind = \"app\"\nentry = \"App.Main\"\n\n[build]\ntarget = \"go\"\n\n{}",
+                    local_std()
+                ),
             ),
             (
                 "src/App/Main.fl",

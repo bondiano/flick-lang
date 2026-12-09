@@ -118,7 +118,11 @@ fn flick_test_on_js_skips_go_only_test_suite() {
         &[
             (
                 "flick.toml",
-                "schema-version = 1\n[project]\nkind = \"app\"\nentry = \"App\"\n",
+                concat!(
+                    "schema-version = 1\n[project]\nkind = \"app\"\nentry = \"App\"\n",
+                    crate::std_without_prelude!(),
+                    crate::optional_packages!()
+                ),
             ),
             (
                 "src/App.fl",
@@ -155,8 +159,12 @@ fn flick_test_on_go_skips_js_only_test_suite_using_ui() {
         &[
             (
                 "flick.toml",
-                "schema-version = 1\n[project]\nkind = \"app\"\nentry = \"App\"\n\
-                 [tools]\n\"flick/go\" = [\"go\"]\n",
+                concat!(
+                    "schema-version = 1\n[project]\nkind = \"app\"\nentry = \"App\"\n\
+                     [tools]\n\"flick/go\" = [\"go\"]\n",
+                    crate::std_without_prelude!(),
+                    crate::optional_packages!()
+                ),
             ),
             (
                 "src/App.fl",

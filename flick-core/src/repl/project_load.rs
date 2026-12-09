@@ -65,6 +65,8 @@ pub(super) struct SessionHost<'a> {
     pub(super) pinned: Option<&'a BTreeMap<PathBuf, String>>,
     pub(super) source_root: PathBuf,
     pub(super) external: Option<&'a (dyn Host + Send + Sync)>,
+    /// The official packages every module sees, as the session selects.
+    pub(super) packages: Option<&'static [&'static str]>,
 }
 
 impl Host for SessionHost<'_> {
@@ -120,6 +122,10 @@ impl Host for SessionHost<'_> {
 
     fn outside(&self) -> Option<Arc<dyn Outside>> {
         self.external.and_then(Host::outside)
+    }
+
+    fn packages(&self) -> Option<&'static [&'static str]> {
+        self.packages
     }
 
     #[cfg(feature = "native-project")]
@@ -403,6 +409,7 @@ impl Session {
             pinned: None,
             source_root: self.project.source_root(),
             external: self.external_host.as_deref(),
+            packages: self.selected_packages(),
         }
     }
 

@@ -1,5 +1,6 @@
 //! A module of a project that declares `std` imports `Std.Prelude` without
-//! writing it: completion and a plugin's names in scope offer what it brings.
+//! writing it: completion and a plugin's names in scope offer what it brings,
+//! and nothing of a package the project does not declare.
 
 use std::collections::BTreeMap;
 use std::io::{self, ErrorKind};
@@ -35,6 +36,11 @@ impl Host for Files {
 /// The analysis of `files` under `/p`, the last of them the root, in a
 /// project that declares the `std` at `/p/std`.
 fn fixture(files: &[(&str, &str)]) -> Fixture {
+    analysis(files, true)
+}
+
+/// [`fixture`], declaring `std` or nothing.
+fn analysis(files: &[(&str, &str)], declares_std: bool) -> Fixture {
     let host = Files(
         (files.iter())
             .map(|(path, text)| (Path::new("/p").join(path), (*text).to_owned()))
@@ -52,7 +58,7 @@ fn fixture(files: &[(&str, &str)]) -> Fixture {
         config_file,
         workspace: None,
         config: Config {
-            dependencies: vec![std],
+            dependencies: if declares_std { vec![std] } else { Vec::new() },
             ..Config::default()
         },
     };
@@ -114,4 +120,27 @@ fn completion_offers_what_std_prelude_brings() {
     let values: Vec<&str> = scope.values.iter().map(|(name, _)| name.as_str()).collect();
     assert!(values.contains(&"greeting"), "{values:?}");
     assert!(values.contains(&"Extra.twice"), "{values:?}");
+}
+
+#[test]
+fn completion_offers_no_module_of_an_undeclared_package() {
+    let main = "module App.Main exposing (value)\n\nvalue : Int\nlet value = secon\n";
+    for declares_std in [true, false] {
+        let f = analysis(
+            &[
+                ("std/flick.toml", STD),
+                ("std/src/Std/Prelude.fl", PRELUDE),
+                ("std/src/Extra.fl", EXTRA),
+                ("src/App/Main.fl", main),
+            ],
+            declares_std,
+        );
+        let ide = f.ide();
+        let at = f.at("App.Main", "secon", 0) + 5;
+        let offered: Vec<String> = (ide.complete(f.file("App.Main"), at, false).into_iter())
+            .filter_map(|c| c.snippet)
+            .collect();
+        let seconds = offered.iter().any(|s| s == "Duration.seconds");
+        assert_eq!(seconds, declares_std, "{offered:?}");
+    }
 }

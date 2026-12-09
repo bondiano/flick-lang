@@ -25,6 +25,7 @@ impl<'b> Env<'b> {
             prelude: module != lang::prelude(),
             ambiguous: HashSet::new(),
             qualifiers: HashMap::new(),
+            packages: syntax.packages.clone(),
             imported: HashSet::new(),
             interfaces: HashMap::new(),
             open_unknown: false,
@@ -356,10 +357,8 @@ impl<'b> Env<'b> {
 
     /// Every import qualifier and built-in module name.
     pub fn qualifier_names(&self) -> impl Iterator<Item = &str> {
-        self.qualifiers
-            .keys()
-            .chain(self.builtins.interfaces.keys())
-            .map(String::as_str)
+        let builtin = self.builtins.interfaces.keys().filter(|m| self.sees(m));
+        self.qualifiers.keys().chain(builtin).map(String::as_str)
     }
 
     fn prelude_names(&self) -> &HashMap<(Namespace, String), Entity> {
@@ -413,7 +412,8 @@ impl<'b> Env<'b> {
             None => self
                 .builtins
                 .interfaces
-                .get_key_value(qualifier)?
+                .get_key_value(qualifier)
+                .filter(|_| self.sees(qualifier))?
                 .0
                 .as_str(),
         };

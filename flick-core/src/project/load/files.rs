@@ -164,6 +164,7 @@ impl Loader<'_> {
             bodiless: Vec::new(),
             tests: None,
             implicit: Vec::new(),
+            packages: None,
         };
         (Arc::new(syntax::parse("", file)), Arc::new(syntax))
     }

@@ -11,12 +11,19 @@ use super::{
     module_path, normalize,
 };
 use crate::diagnostics::{Severity, codes};
+use crate::implicit_packages::IMPLICIT_PACKAGES;
 use crate::source::SourceMap;
 use crate::types::Thresholds;
 
 struct Memory(BTreeMap<PathBuf, String>);
 
 impl Host for Memory {
+    // its programs name official packages no manifest declares
+
+    fn packages(&self) -> Option<&'static [&'static str]> {
+        Some(IMPLICIT_PACKAGES)
+    }
+
     fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
         #[cfg(not(feature = "native-project"))]
         assert!(

@@ -12,7 +12,7 @@ use std::path::Path;
 use std::process::{Command, Output};
 use std::{fs, thread};
 
-use crate::common::{flick_in, project};
+use crate::common::{flick_in, local_std, project};
 
 #[cfg(unix)]
 pub(super) fn stderr(out: &Output) -> String {
@@ -115,7 +115,10 @@ fn pack_tarball_installs_via_flick_add_url_and_dependent_builds() {
         &[
             (
                 "flick.toml",
-                "schema-version = 1\n\n[project]\nkind = \"app\"\nentry = \"App.Main\"\n",
+                &format!(
+                    "schema-version = 1\n\n[project]\nkind = \"app\"\nentry = \"App.Main\"\n\n{}",
+                    local_std()
+                ),
             ),
             (
                 "src/App/Main.fl",

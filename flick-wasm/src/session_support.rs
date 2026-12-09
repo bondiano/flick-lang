@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use flick_core::build;
 use flick_core::diagnostics::{Diagnostic, Severity};
 use flick_core::ide::CompletionKind;
+use flick_core::implicit_packages::IMPLICIT_PACKAGES;
 use flick_core::project::{self, Analysis, Host};
 use flick_core::source::SourceMap;
 use serde_json::{Value, json};
@@ -216,5 +217,11 @@ impl Host for Demo<'_> {
 
     fn display(&self, path: &Path) -> String {
         path.strip_prefix("/").unwrap_or(path).display().to_string()
+    }
+
+    // shortcut: the playground sees every official package until it selects
+    // them per program (#1759)
+    fn packages(&self) -> Option<&'static [&'static str]> {
+        Some(IMPLICIT_PACKAGES)
     }
 }

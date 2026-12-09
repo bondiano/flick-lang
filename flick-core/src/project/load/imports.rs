@@ -22,6 +22,7 @@ impl Loader<'_> {
         let mut edges = Vec::new();
         let mut i = 0;
         while i < self.modules.len() {
+            self.select_packages(i);
             self.materialize_expression_body(i);
             self.scope_imports(i);
             let mut targets = Vec::new();
@@ -259,6 +260,11 @@ impl Loader<'_> {
             }
         }
         let local = self.by_name.get(name).copied();
+        if local.is_none() && !self.sees(importer, name) {
+            self.diagnostics
+                .push(self.unknown_module(importer, name, span));
+            return None;
+        }
         if local.is_none() && !self.from_packages.contains_key(name) {
             match self.builtins().iter().find(|i| i.module == name) {
                 Some(builtin) => {

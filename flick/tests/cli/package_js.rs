@@ -234,7 +234,8 @@ func hi(fb *flickrt.Fiber, name flickrt.Value) flickrt.Value {
 }
 ";
 
-const LIB_APP: &str = "schema-version = 1
+const LIB_APP: &str = concat!(
+    "schema-version = 1
 
 [tools]
 \"flick/go\" = [\"go\"]
@@ -244,9 +245,10 @@ const LIB_APP: &str = "schema-version = 1
 kind = \"app\"
 entry = \"Main\"
 
-[dependencies]
-lib = { path = \"../lib\" }
-";
+",
+    crate::official_packages!(),
+    "lib = { path = \"../lib\" }\n"
+);
 
 const LIB_MAIN: &str = "module Main exposing (main)
 

@@ -77,6 +77,10 @@ impl Host for OverlayHost<'_> {
         self.base.outside()
     }
 
+    fn std_override(&self) -> Option<PathBuf> {
+        self.base.std_override()
+    }
+
     fn foreign(&self, project: &Project) -> Foreign {
         self.base.foreign(project)
     }

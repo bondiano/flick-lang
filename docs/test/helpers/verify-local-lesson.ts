@@ -1,10 +1,19 @@
 // Native tour examples use real project entry points, never a live network or database.
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { Lesson } from "../../tour/load.ts";
 import { flick, repo } from "./verify-example.ts";
+
+/** The official packages: a lesson names any of them, as the playground lets it. */
+const officialPackages = ["std", "stream", "process", "ui", "http", "rpc", "observability", "cli", "js"];
+
+/** `[dependencies]` declaring every official package of this compiler's release. */
+const officialDependencies = (): string => {
+  const version = execFileSync(flick, ["--version"], { encoding: "utf8" }).trim().split(" ").at(-1) ?? "";
+  return `[dependencies]\n${officialPackages.map((p) => `${p} = "${version}"\n`).join("")}`;
+};
 
 export const verifyLocalLesson = (lesson: Lesson): void => {
   const check = lesson.local;
@@ -16,7 +25,7 @@ export const verifyLocalLesson = (lesson: Lesson): void => {
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/KEY|SECRET|TOKEN|PASSWORD/i.test(key)));
   env.FLICK_STD_PATH = path.join(repo, "packages/std");
   try {
-    writeFileSync(path.join(dir, "flick.toml"), 'schema-version = 1\n[project]\nkind = "lib"\n[tools]\n"flick/go" = ["go"]\n');
+    writeFileSync(path.join(dir, "flick.toml"), `schema-version = 1\n[project]\nkind = "lib"\n[tools]\n"flick/go" = ["go"]\n${officialDependencies()}`);
     writeFileSync(path.join(dir, "package.json"), JSON.stringify({
       name: "@flick-tour/local",
       private: true,

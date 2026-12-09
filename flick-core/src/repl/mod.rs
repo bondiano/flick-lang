@@ -93,6 +93,7 @@ pub use view::{CheckedView, VIEW_MODULE};
 
 use crate::diagnostics::{Diagnostic, Severity};
 use crate::iface::{Export, Interface};
+use crate::implicit_packages::IMPLICIT_PACKAGES;
 use crate::project::config::Config;
 use crate::project::{Compilation, Host, ModuleCache, Project, TargetOverride};
 use crate::source::{FileId, SourceMap, Span};
@@ -268,6 +269,12 @@ impl Session {
             lost_modules: BTreeMap::new(),
             lost_only_modules: BTreeSet::new(),
         }
+    }
+
+    /// The official packages its modules see whatever a manifest declares:
+    /// every one outside a project, whose manifest the session makes up.
+    pub(super) fn selected_packages(&self) -> Option<&'static [&'static str]> {
+        (!self.has_external_project).then_some(IMPLICIT_PACKAGES)
     }
 
     pub(super) fn next_query_id(&mut self) -> usize {

@@ -12,6 +12,7 @@ use flick_test_pairs::Pairs;
 
 use super::super::{Mode, ModuleCache, ModuleStore, SavedModule, run};
 use super::{Memory, blocks, host, library, roots};
+use crate::implicit_packages::IMPLICIT_PACKAGES;
 use crate::ir;
 use crate::plugin::reach::Outside;
 use crate::plugin::source::BlockSource;
@@ -236,6 +237,12 @@ struct SwappableHost {
 }
 
 impl Host for SwappableHost {
+    // its programs name official packages no manifest declares
+
+    fn packages(&self) -> Option<&'static [&'static str]> {
+        Some(IMPLICIT_PACKAGES)
+    }
+
     fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
         self.base.read(path)
     }

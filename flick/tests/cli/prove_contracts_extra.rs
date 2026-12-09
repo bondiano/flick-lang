@@ -8,7 +8,7 @@ use std::path::Path;
 
 use serde_json::Value;
 
-use crate::common::{flick_in, project};
+use crate::common::{PACKAGES, flick_in, project};
 use crate::prove_contracts::{CONSUME_BAD, CONSUME_OK, LIB, json_diagnostics, parse_int_binding};
 
 #[test]
@@ -380,8 +380,9 @@ let tests =
 "#;
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/tmp/prove_contracts_test_cmd");
     let _ = fs::remove_dir_all(&dir);
+    let lib = format!("{LIB}{PACKAGES}");
     for (file, contents) in [
-        ("flick.toml", LIB),
+        ("flick.toml", lib.as_str()),
         ("src/App/Inventory.fl", CONSUME_BAD),
         ("test/Test/Inventory.fl", suite),
     ] {

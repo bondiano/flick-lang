@@ -10,6 +10,10 @@ source-dir = "src"
 test-dir = "test"
 
 [dependencies]
+std = "0.3.0"
+process = "0.3.0"
+http = "0.3.0"
+rpc = "0.3.0"
 contract = { path = "../contract" }
 
 [build]

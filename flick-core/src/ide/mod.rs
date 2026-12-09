@@ -493,6 +493,8 @@ mod clause_tests;
 #[cfg(test)]
 mod companion_tests;
 #[cfg(test)]
+mod component_hover_tests;
+#[cfg(test)]
 mod contract_hover_tests;
 #[cfg(test)]
 mod enum_hover_tests;

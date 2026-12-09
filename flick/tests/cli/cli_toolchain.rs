@@ -11,6 +11,13 @@ use common::{APP, flick_in, project};
 const MAIN: &str = "module App.Main exposing (main)\n\nmain : Unit ->{Host.Console; AppError} Unit\nlet main () = Platform.stdout_line \"hi\"\n";
 const EFFECT_APP: &str = concat!(
     "schema-version = 1\n[tools]\n\"flick/js\" = [\"pnpm\"]\n",
+    crate::official_packages!(),
+    "[project]\nkind = \"app\"\nentry = \"App.Main\"\n",
+    "[target.js]\nruntime = \"effect\"\n"
+);
+/// [`EFFECT_APP`] without dependencies, for what checks no module.
+const BARE_EFFECT_APP: &str = concat!(
+    "schema-version = 1\n[tools]\n\"flick/js\" = [\"pnpm\"]\n",
     "[project]\nkind = \"app\"\nentry = \"App.Main\"\n",
     "[target.js]\nruntime = \"effect\"\n"
 );
@@ -262,7 +269,7 @@ fn locked_offline_install_checks_the_adapter_without_changing_manifests() {
     let dir = project(
         "cli_adapter_locked_offline",
         &[
-            ("flick.toml", EFFECT_APP),
+            ("flick.toml", BARE_EFFECT_APP),
             ("package.json", package),
             ("pnpm-lock.yaml", lock),
             (

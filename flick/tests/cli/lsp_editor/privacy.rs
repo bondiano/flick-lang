@@ -9,7 +9,10 @@ fn private_module_completion_survives_editor_changes() {
         &[
             (
                 "app/flick.toml",
-                &format!("{LIB}\n[dependencies]\nlib = {{ path = \"../lib\" }}\n"),
+                &LIB.replace(
+                    "[dependencies]\n",
+                    "[dependencies]\nlib = { path = \"../lib\" }\n",
+                ),
             ),
             ("app/src/App/Main.fl", &initial),
             (

@@ -105,6 +105,9 @@ omitted) or from a third-party package named by `--from` (which conflicts with
 contributor declares one, or the sole template if it declares only one.
 Requesting an unsupported template fails with `FLICK-P060` (exit code `2`) and
 lists every available template with its summary.
+The templates of the official backends declare `std` of the compiler's
+release in `[dependencies]`, with the official packages their modules use:
+`cli` for `cli`, and `ui`, `http` and `rpc` for `fullstack`.
 
 Third-party template packages (`--from <source>`) accept a local directory
 (`--from ./my-templates`), a gzipped tarball URL with its digest

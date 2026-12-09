@@ -1,11 +1,24 @@
 impl Env<'_> {
+    /// Whether a qualifier reaches the built-in module `module` without an
+    /// import: a core one always, one of an official package when the
+    /// module sees that package.
+    fn sees(&self, module: &str) -> bool {
+        sees_module(self.packages.as_deref(), module)
+    }
+
+    /// Whether `module` is a built-in module of an official package the
+    /// module does not see.
+    pub fn hides(&self, module: &str) -> bool {
+        self.builtins.interfaces.contains_key(module) && !self.sees(module)
+    }
+
     /// The shortest qualifier that names `module`.
     pub fn qualifier_of(&self, module: &str) -> Option<&str> {
         let builtin = self
             .builtins
             .interfaces
             .get_key_value(module)
-            .filter(|(q, i)| !i.private && !self.qualifiers.contains_key(*q))
+            .filter(|(q, i)| !i.private && !self.qualifiers.contains_key(*q) && self.sees(q))
             .map(|(q, _)| q.as_str());
         self.qualifiers
             .iter()
@@ -69,7 +82,7 @@ impl Env<'_> {
             }
         }
         for (q, iface) in &self.builtins.interfaces {
-            if !iface.private && !self.qualifiers.contains_key(q) {
+            if !iface.private && !self.qualifiers.contains_key(q) && self.sees(q) {
                 visit(self, q, iface.as_ref(), &exports, shadowed, &mut best);
             }
         }

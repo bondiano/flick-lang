@@ -79,6 +79,12 @@ entries = { server = "App.Server", web = { module = "App.Web", runner = "Runner.
 source-dir = "src"
 test-dir = "test"
 
+[dependencies]
+std = "0.3.0"
+ui = "0.3.0"
+http = "0.3.0"
+rpc = "0.3.0"
+
 [build]
 out-dir = "dist"
 profile = "debug"

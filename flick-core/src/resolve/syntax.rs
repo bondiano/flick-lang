@@ -30,6 +30,11 @@ pub struct ModuleSyntax {
     /// below those of the written imports, and no rule of written imports,
     /// unused or clashing, applies to it.
     pub implicit: Vec<Import>,
+    /// The official packages whose built-in modules it sees, by `import`
+    /// and by qualifier: those its manifest declares, with those they use,
+    /// or the host's. `None`, all of them: a built-in module, or a file
+    /// checked on its own.
+    pub packages: Option<Vec<&'static str>>,
 }
 
 #[derive(Debug, Clone)]
@@ -465,6 +470,7 @@ pub fn module_syntax(tree: &Node, text: &str, file: FileId) -> ModuleSyntax {
         bodiless,
         tests: test_blocks(tree, text, file),
         implicit: Vec::new(),
+        packages: None,
     }
 }
 
