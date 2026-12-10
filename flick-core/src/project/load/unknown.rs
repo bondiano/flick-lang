@@ -60,15 +60,15 @@ impl Loader<'_> {
             })
     }
 
-    /// `R021` for `module`, a module of an official package, built in or
-    /// moved there from the compiler, that the importer's manifest does not
-    /// declare. Its safe fix declares the release of this compiler in the
-    /// project's manifest.
+    /// `R021` for `module`, a module of an official package, built in, moved
+    /// there from the compiler or of a package the run does not build in,
+    /// that the importer's manifest does not declare. Its safe fix declares
+    /// the release of this compiler in the project's manifest.
     fn undeclared_package(&self, importer: usize, module: &str, span: Span) -> Option<Diagnostic> {
         let (package, seen) = if let Some(package) = types::implicit_package_of(module) {
             (package, self.sees(importer, module))
         } else {
-            let package = moved_to(module)?;
+            let package = moved_to(module).or_else(|| types::absent_package_of(module))?;
             (package, self.declares(importer, package))
         };
         if seen {

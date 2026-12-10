@@ -11,3 +11,7 @@ abi = { "flick.javascript-ffi" = "^0.1.0" }
 
 [project]
 kind = "lib"
+
+[dependencies]
+std = "0.3.0"
+stream = "0.3.0"

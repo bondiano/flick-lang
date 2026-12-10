@@ -42,14 +42,16 @@ fn browser_build_prunes_dead_node_fs_helper_and_go_only_module() {
     assert!(build.status.success(), "browser build failed: {build:?}");
 
     // Gated-out `@when "js && node"` and `@when "go"` modules must not be emitted at all.
-    assert!(!dir.join("dist/_flick/NodeFs.js").exists());
+    // `App` is a module of the project's own: it declares no `std`, whose `App` would
+    // be built in.
+    assert!(!dir.join("dist/NodeFs.js").exists());
     assert!(!dir.join("dist/NodeFs.iface").exists());
-    assert!(!dir.join("dist/_flick/GoOnly.js").exists());
-    assert!(!dir.join("dist/_flick/GoOnly.js.map").exists());
+    assert!(!dir.join("dist/GoOnly.js").exists());
+    assert!(!dir.join("dist/GoOnly.js.map").exists());
     assert!(!dir.join("dist/GoOnly.iface").exists());
 
     // Surviving `App.js` must not statically import `NodeFs` or `node:fs` or emit `dead_node`.
-    let app_js = fs::read_to_string(dir.join("dist/_flick/App.js")).expect("App.js");
+    let app_js = fs::read_to_string(dir.join("dist/App.js")).expect("App.js");
     assert!(
         !app_js.contains("NodeFs") && !app_js.contains("node:fs") && !app_js.contains("dead_node"),
         "dead node helper leaked into App.js:\n{app_js}"
@@ -105,9 +107,9 @@ fn effect_build_prunes_gated_rt_module_containing_control_handler() {
         build.status.success(),
         "effect build should prune gated @when \"rt\" control handler: {build:?}"
     );
-    assert!(!dir.join("dist/_flick/RtControl.js").exists());
+    assert!(!dir.join("dist/RtControl.js").exists());
     assert!(!dir.join("dist/RtControl.iface").exists());
-    assert!(dir.join("dist/_flick/App.js").is_file());
+    assert!(dir.join("dist/App.js").is_file());
 }
 
 #[test]

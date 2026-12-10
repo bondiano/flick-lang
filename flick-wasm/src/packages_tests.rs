@@ -4,8 +4,9 @@
 use std::fs;
 use std::path::PathBuf;
 
-use flick_core::implicit_packages::{IMPLICIT_PACKAGES, STD, with_uses};
+use flick_core::implicit_packages::{IMPLICIT_PACKAGES, STD};
 use flick_core::syntax::when;
+use flick_core::types::with_uses;
 
 use super::{PLAYGROUND, REPL, names, selection};
 

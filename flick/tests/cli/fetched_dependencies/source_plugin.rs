@@ -11,7 +11,9 @@ use flick_core::source::FileId;
 use flick_wit::builtin;
 use sha2::{Digest, Sha256};
 
-use super::{IMPLICIT_PACKAGES, official_release, project, released, serve_once};
+use super::{
+    IMPLICIT_PACKAGES, official_release, project, released, released_dependency, serve_once,
+};
 
 /// Publish a real source archive at a one-shot loopback URL.
 fn publish(package: &Path, scratch: &Path) -> String {
@@ -85,7 +87,11 @@ let expand block _ = Ok (Q.finish (Q.text (S.whole block) "published" Q.empty))
         ],
     );
     // Official packages are trusted only as releases of the official repository.
-    let (official, implicit) = official_release(&root);
+    let official = official_release().to_path_buf();
+    let implicit: String = IMPLICIT_PACKAGES
+        .iter()
+        .map(|name| released_dependency(name))
+        .collect();
     let sdk = publish(&repo.join("packages/plugin-sdk"), &root);
     let author = root.join("library/author");
     fs::write(author.join("flick.toml"), format!("schema-version = 1\n[project]\nkind = \"lib\"\n[build]\nenvironment = \"wasm/component\"\n[target.wasm]\nworld = \"plugin\"\n[dependencies]\nplugin-sdk = {sdk}\n{implicit}")).expect("author manifest");

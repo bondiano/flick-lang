@@ -116,22 +116,20 @@ fn a_role_declared_twice_or_by_another_package_does_not_fit() {
     let stray = packages_with("providers_stray", "http", "src/HttpApi/Derive.fl", |text| {
         text + "\n@lang queue\ntype Stray = Stray\n"
     });
-    for (std, expected) in [
+    let main = "module App.Main exposing (x)\n\nx : Int\nlet x = 1\n";
+    for (std, declared, expected) in [
         (
             &twice,
+            &["std"][..],
             "`@lang codec_json` is declared twice, in `Codec` and `Codec`",
         ),
         (
             &stray,
+            &["std", "http"][..],
             "`HttpApi.Derive` of the package `http` declares `@lang queue`, a role of the package `std`",
         ),
     ] {
-        let dir = app(
-            "providers_misplaced",
-            LIB,
-            &["std"],
-            "module App.Main exposing (x)\n\nx : Int\nlet x = 1\n",
-        );
+        let dir = app("providers_misplaced", LIB, declared, main);
         let (out, found) = diagnostics(&dir, Some(std));
         assert_eq!(codes(&found), ["FLICK-P043"], "{out:?}");
         assert!(
@@ -139,6 +137,11 @@ fn a_role_declared_twice_or_by_another_package_does_not_fit() {
             "{found:#?}"
         );
     }
+    // a project builds in only the packages of its graph: `http` is none of
+    // a project that declares `std` alone
+    let dir = app("providers_misplaced_elsewhere", LIB, &["std"], main);
+    let (out, found) = diagnostics(&dir, Some(&stray));
+    assert_eq!(found, Vec::<Value>::new(), "{out:?}");
 }
 
 #[test]

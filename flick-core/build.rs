@@ -2,7 +2,6 @@
 #![allow(dead_code, unused_imports)]
 
 use std::env;
-#[cfg(feature = "embedded-std")]
 use std::fmt::Write as _;
 use std::fs;
 use std::io;
@@ -60,6 +59,9 @@ fn main() -> io::Result<()> {
         }
     }
 
+    #[cfg(not(feature = "embedded-std"))]
+    official_modules(&output)?;
+
     #[cfg(feature = "embedded-std")]
     implicit_sources(&output)?;
 
@@ -88,7 +90,6 @@ fn remove_stale_implicit_outputs(output: &Path) -> io::Result<()> {
 
 /// Writes `contents` to `path` only when the bytes on disk differ, preserving
 /// output mtimes across doc-only edits or unchanged generated inventories.
-#[cfg(any(not(feature = "native-project"), feature = "embedded-std"))]
 fn write_if_changed(path: &Path, contents: &str) -> io::Result<()> {
     if fs::read(path).ok().as_deref() == Some(contents.as_bytes()) {
         return Ok(());
@@ -96,8 +97,41 @@ fn write_if_changed(path: &Path, contents: &str) -> io::Result<()> {
     fs::write(path, contents)
 }
 
-/// `implicit_sources.rs`: `IMPLICIT`, each implicit package with its modules
-/// and, with `native-project`, the tables of its `src/go`.
+/// `official_modules.rs`: `OFFICIAL_MODULES`, each module the `modules.txt`
+/// of an official package lists, with that package: what this compiler
+/// knows of a package that a run does not build in. With `embedded-std`,
+/// the embedded packages know it.
+#[cfg(not(feature = "embedded-std"))]
+fn official_modules(output: &Path) -> io::Result<()> {
+    let mut out = String::from("pub(super) const OFFICIAL_MODULES: &[(&str, &str)] = &[\n");
+    for package in IMPLICIT_PACKAGES {
+        for module in listed_modules(package)? {
+            let _ = writeln!(out, "    ({module:?}, {package:?}),");
+        }
+    }
+    out.push_str("];\n");
+    write_if_changed(&output.join("official_modules.rs"), &out)
+}
+
+/// The modules `packages/<package>/src/modules.txt` lists, in its order.
+fn listed_modules(package: &str) -> io::Result<Vec<String>> {
+    let manifest = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").expect("Cargo supplies it"));
+    let order = manifest
+        .join("../packages")
+        .join(package)
+        .join("src/modules.txt");
+    println!("cargo:rerun-if-changed={}", order.display());
+    Ok(fs::read_to_string(&order)?
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .map(str::to_owned)
+        .collect())
+}
+
+/// `implicit_sources.rs`: `IMPLICIT`, each implicit package with its modules,
+/// with `native-project` the tables of its `src/go`, and the official
+/// packages its manifest declares.
 #[cfg(feature = "embedded-std")]
 fn implicit_sources(output: &Path) -> io::Result<()> {
     let mut out = String::from("pub(super) const IMPLICIT: &[Embedded] = &[\n");
@@ -107,10 +141,40 @@ fn implicit_sources(output: &Path) -> io::Result<()> {
         let go = package_go_tables(package)?;
         #[cfg(not(feature = "native-project"))]
         let go = String::new();
-        let _ = writeln!(out, "    ({package:?}, &[\n{modules}    ], &[\n{go}    ]),");
+        let uses = package_uses(package)?;
+        let _ = writeln!(
+            out,
+            "    ({package:?}, &[\n{modules}    ], &[\n{go}    ], &{uses:?}),"
+        );
     }
     out.push_str("];\n");
     write_if_changed(&output.join("implicit_sources.rs"), &out)
+}
+
+/// The official packages the `[dependencies]` of the manifest of
+/// `packages/<package>` name. The script has no TOML parser: an official
+/// manifest writes each dependency on a line of its own, `name = …`.
+#[cfg(feature = "embedded-std")]
+fn package_uses(package: &str) -> io::Result<Vec<String>> {
+    let manifest = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").expect("Cargo supplies it"));
+    let path = manifest
+        .join("../packages")
+        .join(package)
+        .join("flick.toml");
+    println!("cargo:rerun-if-changed={}", path.display());
+    let mut inside = false;
+    let mut uses = Vec::new();
+    for line in fs::read_to_string(&path)?.lines().map(str::trim) {
+        if line.starts_with('[') {
+            inside = line == "[dependencies]";
+        } else if let Some((name, _)) = line.split_once('=').filter(|_| inside) {
+            let name = name.trim().trim_matches('"');
+            if IMPLICIT_PACKAGES.contains(&name) {
+                uses.push(name.to_owned());
+            }
+        }
+    }
+    Ok(uses)
 }
 
 /// The tables of `packages/<package>/src/go`, by file name, as array items; a
@@ -155,15 +219,8 @@ fn package_go_tables(package: &str) -> io::Result<String> {
 fn package_modules(package: &str, output: &Path) -> io::Result<String> {
     let manifest = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").expect("Cargo supplies it"));
     let sources = manifest.join("../packages").join(package).join("src");
-    let order = sources.join("modules.txt");
-    println!("cargo:rerun-if-changed={}", order.display());
     let mut out = String::new();
-    let listed: Vec<String> = fs::read_to_string(&order)?
-        .lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty() && !l.starts_with('#'))
-        .map(str::to_owned)
-        .collect();
+    let listed = listed_modules(package)?;
     // A host without a package loader has no graph to load the others from:
     // they are built in there, so it still gets the whole package.
     #[cfg(not(feature = "native-project"))]

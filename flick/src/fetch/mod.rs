@@ -492,7 +492,7 @@ impl Install<'_> {
 }
 
 /// The `flick.toml` of the library in `dir`, when it has a valid one.
-fn manifest(dir: &Path) -> Option<config::Config> {
+pub(crate) fn manifest(dir: &Path) -> Option<config::Config> {
     let path = dir.join(CONFIG_FILE);
     let text = fs::read_to_string(&path).ok()?;
     let mut sources = SourceMap::default();

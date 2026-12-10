@@ -1,7 +1,8 @@
 //! The official packages a browser host offers its programs, and the one
 //! selection a session checks, completes, emits and runs them against.
 
-use flick_core::implicit_packages::{STD, with_uses};
+use flick_core::implicit_packages::STD;
+use flick_core::types::with_uses;
 use wasm_bindgen::prelude::*;
 
 /// What the playground's picker offers: the official packages whose modules

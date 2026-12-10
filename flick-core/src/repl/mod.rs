@@ -93,12 +93,12 @@ pub use view::{CheckedView, VIEW_MODULE};
 
 use crate::diagnostics::{Diagnostic, Severity};
 use crate::iface::{Export, Interface};
-use crate::implicit_packages::{STD, with_uses};
+use crate::implicit_packages::STD;
 use crate::project::config::Config;
 use crate::project::{Compilation, Host, ModuleCache, PackageSelection, Project, TargetOverride};
 use crate::source::{FileId, SourceMap, Span};
 use crate::syntax::parse_repl_phrase;
-use crate::types::Type;
+use crate::types::{Type, with_uses};
 
 /// One accepted input.
 #[derive(Debug, Clone)]
