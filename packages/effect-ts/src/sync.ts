@@ -33,11 +33,14 @@ export const sync = <A>(f: () => A): Effect.Effect<A> =>
  * once, as before; a caller from TypeScript is outside one and gets an
  * `Effect` that reads the fiber's services, as its declared type says.
  */
-export const syncExport = (f: unknown, stages: number): unknown => (arg: unknown) => {
-  if (typeof f !== "function") throw new TypeError("a Sync export is a function");
-  if (stages > 1) return syncExport(Reflect.apply(f, undefined, [arg]), stages - 1);
-  const call = (): unknown => Reflect.apply(f, undefined, [arg]);
-  return current === OUTSIDE ? sync(call) : call();
+export const syncExport = (f: unknown, stages: number): unknown => {
+  const stage = (arg: unknown): unknown => {
+    if (typeof f !== "function") throw new TypeError("a Sync export is a function");
+    if (stages > 1) return syncExport(Reflect.apply(f, undefined, [arg]), stages - 1);
+    const call = (): unknown => Reflect.apply(f, undefined, [arg]);
+    return current === OUTSIDE ? sync(call) : call();
+  };
+  return typeof f === "function" && f.length === 0 ? (...[arg]: [unknown?]) => stage(arg) : stage;
 };
 
 /** A runtime call in a Sync stage: runs at once with the context's services. */

@@ -172,7 +172,7 @@ impl<'a> Gen<'a> {
                 {
                     let init = self.coerce(
                         Typed {
-                            code: self.code(head),
+                            code: self.code(if types.nullary { "flickrt.Unit" } else { head }),
                             ty: types.param(i).cloned(),
                         },
                         loop_ty.as_ref(),

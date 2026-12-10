@@ -63,6 +63,7 @@ impl<'a> Gen<'a> {
                 let f = names::func(module, name);
                 // a function of values is a value as it is; one that takes
                 // or gives a Go type is wrapped in one that converts them
+                let nullary = types.nullary;
                 let plain = n == 0 && effects == 0 && !types.any();
                 match params {
                     0 => Code::call(call(
@@ -70,6 +71,9 @@ impl<'a> Gen<'a> {
                         f,
                         iter::once(self.context()).chain(dicts.into_iter().map(|d| d.doc)),
                     )),
+                    1 if plain && nullary => {
+                        call(a, "flickrt.Curry0", [a.text(a.alloc_str(&f))]).into()
+                    }
                     1 if plain => self.code(&f),
                     // the Go function itself is the value: nothing wraps it
                     2 | 3 if plain => call(
@@ -86,6 +90,7 @@ impl<'a> Gen<'a> {
                             dicts,
                             params,
                             effects,
+                            nullary,
                             &mut || self.temp(),
                         )
                     }
@@ -109,12 +114,14 @@ impl<'a> Gen<'a> {
                     )
                 } else {
                     self.record_types_conv(&types, 0);
+                    let nullary = types.nullary;
                     curried(
                         a,
                         &callee(a, &f, n, types),
                         given,
                         params,
                         effects,
+                        nullary,
                         &mut || self.temp(),
                     )
                     .doc
@@ -393,16 +400,15 @@ impl<'a> Gen<'a> {
                 want,
             },
         );
-        let typed = self.typed_head(head).filter(|(_, types, _)| types.any());
+        let typed = self
+            .typed_head(head)
+            .filter(|(_, types, _)| types.any() || types.nullary);
         let exprs: Vec<&Expr> = args.iter().map(|(arg, _)| *arg).collect();
         let wants: Vec<Option<GoType>> = (0..exprs.len())
             .map(|i| target.arg_want(typed.as_ref(), total_args, i))
             .collect();
-        let mut values: Vec<(Code<'a>, Stage)> = self
-            .ordered_into(&exprs, &wants)
-            .into_iter()
-            .zip(args.iter().map(|(_, s)| *s))
-            .collect();
+        let nullary = typed.as_ref().is_some_and(|(_, types, _)| types.nullary);
+        let mut values = self.call_arguments(&args, &exprs, &wants, nullary, &mut target.given);
         let mut quiet: Vec<bool> = exprs.iter().map(|e| quiet(e)).collect();
         quiet.extend(first.iter().map(|_| true));
         if let Some((first_val, stage)) = first {
@@ -433,6 +439,35 @@ impl<'a> Gen<'a> {
         }
     }
 
+    /// A computed Unit still runs before its nullary callee. A piped
+    /// argument has already been evaluated and spilled by the caller.
+    fn call_arguments(
+        &mut self,
+        args: &[(&Expr, Stage)],
+        exprs: &[&Expr],
+        wants: &[Option<GoType>],
+        nullary: bool,
+        given: &mut [Code<'a>],
+    ) -> Vec<(Code<'a>, Stage)> {
+        let mut values = Vec::with_capacity(args.len());
+        let start = if nullary && let Some((arg, stage)) = args.first() {
+            for dict in given {
+                *dict = self.spill(*dict);
+            }
+            self.discard(arg);
+            values.push((self.code("flickrt.Unit"), *stage));
+            1
+        } else {
+            0
+        };
+        values.extend(
+            self.ordered_into(&exprs[start..], &wants[start..])
+                .into_iter()
+                .zip(args[start..].iter().map(|(_, stage)| *stage)),
+        );
+        values
+    }
+
     fn curried_app(&mut self, target: AppTarget<'a>, values: Vec<(Code<'a>, Stage)>) -> Typed<'a> {
         let taken = values.len();
         let given: Vec<Code<'a>> = target
@@ -448,6 +483,7 @@ impl<'a> Gen<'a> {
                 given,
                 target.arity - taken,
                 target.effects >> taken,
+                false,
                 &mut || self.temp(),
             ),
             ty: None,
