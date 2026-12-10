@@ -2,12 +2,14 @@
 //! built-in modules of those its package's manifest declares, with the ones
 //! they use. And what only a trusted provider declares.
 
+use std::path::Path;
 use std::sync::Arc;
 
 use super::{Loader, Root};
 use crate::diagnostics::{Diagnostic, codes};
 use crate::iface::Interface;
 use crate::implicit_packages::is_implicit_package;
+use crate::project::module_name;
 use crate::source::{FileId, Span};
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
@@ -49,6 +51,19 @@ impl Loader<'_> {
                 self.packages_of(&self.modules[importer].root).as_deref(),
                 module,
             )
+    }
+
+    /// Whether the file `path` of the project is a module of its own package
+    /// that the run builds in: an official package is its own root too, and
+    /// its built-in modules were checked in, not loaded as the project's.
+    pub(super) fn built_in_own(&self, path: &Path) -> bool {
+        let Some(project) = self.project else {
+            return false;
+        };
+        let own = project.config.package.as_ref().map(|p| p.name.as_str());
+        (path.strip_prefix(project.source_root()).ok())
+            .and_then(module_name)
+            .is_some_and(|module| own.is_some() && types::implicit_package_of(&module) == own)
     }
 
     /// Takes the built-in module `name`, `builtin`, into the run, with the
