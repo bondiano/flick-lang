@@ -54,7 +54,12 @@ signature and golden certificates.
   `error_exit_safe` that an escaping error passes the export test.
   `passes_local` shows that a function passing its row through, instantiated
   with local state alone, runs only local steps and raises, and
-  `own_step_survives` that a step of its own stays whatever the row becomes. See [the boundary conditions](../docs/formal/regions.md#local-state).
+  `own_step_survives` that a step of its own stays whatever the row becomes.
+  Local arrays (`Formal/LocalArray.lean`): `set_outside` and `first_invalid`
+  show that an index outside the array fails and leaves it as it was,
+  `get_set_same` and `get_set_other` that a write changes its own slot alone,
+  `make_shares` why elements are unrestricted, and `summed_fresh` and
+  `summed_independent` that each call writes an array of its own. See [the boundary conditions](../docs/formal/regions.md#local-state).
 
 - **Source ownership, loans, and handoff** (`Formal/Ownership.lean`,
   [`ownership.md`](../docs/formal/ownership.md)). Models source-level

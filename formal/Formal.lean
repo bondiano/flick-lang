@@ -217,6 +217,7 @@ import Formal.Axioms
 
 import Formal.LocalState
 import Formal.LocalControl
+import Formal.LocalArray
 import Formal.Memory
 import Formal.MemoryPass
 import Formal.MemoryInsert
