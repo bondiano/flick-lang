@@ -97,6 +97,11 @@ impl Validator<'_> {
                             self.storage_result(&ty, result);
                         }
                     }
+                    StorageOp::AtOnce => {
+                        if let Some(ty) = self.effective_expr_type(&args[0]) {
+                            self.storage_result(&ty, result);
+                        }
+                    }
                     StorageOp::Borrow { .. }
                     | StorageOp::Region { .. }
                     | StorageOp::RegionParam { .. } => unreachable!(),

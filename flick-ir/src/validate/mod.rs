@@ -305,7 +305,9 @@ impl Validator<'_> {
                         self.push_pat(&p.pat, &p.binder_types);
                     }
                 }
-                self.storage_lambda_entry = params.last().is_some_and(|p| p.stage == Stage::Sync);
+                // a local arrow is Sync, or a runtime arrow when it may fail
+                // or needs other services beside its region
+                self.storage_lambda_entry = params.last().is_some_and(|p| p.stage != Stage::Pure);
                 if !self.storage_lambda_entry
                     && params.last().is_some_and(|p| p.stage == Stage::Pure)
                 {

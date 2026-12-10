@@ -89,6 +89,10 @@ impl Checker<'_> {
                             (Some(left), Some(right)) => self.unify(left, right)?,
                             _ => return Err(Mismatch::Types(a.clone(), e.clone())),
                         }
+                        // with the regions one, the rest compares as any arrow's rows
+                        let site = self.expected_site(&e, self.row_place_at(y, span));
+                        self.sub_row(&x.services, &y.services, site, span, false);
+                        self.sub_row(&x.errors, &y.errors, site, span, true);
                     }
                     (Some(x), Some(y)) => {
                         self.tighten_closed_subsumed(&x.services, &y.services);

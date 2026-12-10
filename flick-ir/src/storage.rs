@@ -107,6 +107,10 @@ pub enum StorageOp {
     },
     /// Consume the exclusive input and transfer its owner contract unchanged.
     Transfer,
+    /// Local code in a pure or Sync context that raises or handles typed
+    /// errors. It never suspends and leaves no error unhandled, so its one
+    /// operand runs to completion here, taking its runtime steps at once.
+    AtOnce,
     /// Run a synchronous callback with a loan scoped to its parameter.
     Borrow {
         region: String,
@@ -129,7 +133,7 @@ impl StorageOp {
     /// Capability required of each backend that receives this instruction.
     pub fn capability(&self) -> &'static str {
         match self {
-            Self::Region { .. } | Self::RegionParam { .. } => "storage.local",
+            Self::Region { .. } | Self::RegionParam { .. } | Self::AtOnce => "storage.local",
             Self::Alloc { owner, .. } | Self::Load { owner, .. } | Self::Store { owner, .. } => {
                 match owner {
                     StorageOwner::Local(_) => "storage.local",
@@ -156,7 +160,9 @@ impl StorageOp {
     /// backends, including per-slot atomic loads.
     pub fn is_private_operation(&self) -> bool {
         match self {
-            Self::Region { .. } | Self::RegionParam { .. } | Self::Borrow { .. } => true,
+            Self::Region { .. } | Self::RegionParam { .. } | Self::Borrow { .. } | Self::AtOnce => {
+                true
+            }
             Self::Alloc { owner, .. } | Self::Load { owner, .. } | Self::Store { owner, .. } => {
                 !matches!(owner, StorageOwner::Shared)
             }
@@ -175,6 +181,7 @@ impl StorageOp {
             | Self::RegionParam { .. }
             | Self::Load { .. }
             | Self::Transfer
+            | Self::AtOnce
             | Self::Atomic {
                 access: AtomicAccess::Load(_) | AtomicAccess::Observe(_),
                 ..

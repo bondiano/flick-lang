@@ -80,6 +80,9 @@ pub struct Typing {
     /// Fresh region bound by a block and abstract region supplied by a helper.
     pub storage_blocks: HashMap<Range, String>,
     pub storage_helpers: HashMap<Range, String>,
+    /// Local code in a pure or Sync context that raises or handles errors:
+    /// a `mut` block, or a local arrow's function, that runs at once.
+    pub storage_at_once: HashSet<Range>,
     /// Bounded callback borrows `borrow_owned` / `borrow_read`, keyed by 2-arg call range.
     pub storage_borrows: HashMap<Range, String>,
     /// Fresh skolem region names assigned to rank-2 callback borrows.

@@ -254,6 +254,8 @@ impl Checker<'_> {
             Site::Signature(name, _) => format!("the signature of `{name}`"),
             Site::Expected(ty, _) => format!("the expected type `{}`", self.show(ty)),
             Site::Inferred => "the type of this function".to_owned(),
+            Site::Pure(Some(name)) => format!("the pure function `{name}`"),
+            Site::Pure(None) => "this pure function".to_owned(),
             Site::DeferCleanup { is_errdefer, .. } => {
                 if *is_errdefer {
                     "this `errdefer` cleanup block".to_owned()

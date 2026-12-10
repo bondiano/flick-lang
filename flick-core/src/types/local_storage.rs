@@ -4,6 +4,8 @@
 //! payload in the ordinary type tree makes substitution, row unification and
 //! interface publication preserve each field's mode and each arrow's region.
 
+use std::mem;
+
 use crate::diagnostics::codes;
 use crate::iface::{Entity, Namespace};
 use crate::source::Span;
@@ -12,19 +14,20 @@ use crate::syntax::fields::FieldMode;
 use crate::syntax::kind::SyntaxKind as K;
 use flick_ir::StorageOwner;
 
+use super::Checker;
 use super::convert::TyVar;
 use super::kinds::Kind;
 use super::lang::Lang;
-use super::ty::{Effects, Row, Type};
+use super::ty::{Row, Type};
 use super::typing::range;
-use super::{Checker, Elem};
 
 mod reach;
 mod spread;
+mod state;
+
+pub(super) use state::{STATE, state_entry, state_region, without_state};
 
 const STORAGE_MODULE: &str = "$storage";
-const STATE: &str = "$storage.State";
-
 #[derive(Clone, Debug, Default)]
 pub(super) struct Permissions {
     pub bound: Vec<Type>,
@@ -32,6 +35,11 @@ pub(super) struct Permissions {
     /// Operations whose regions are still visible outside a nested block.
     pub observed: Vec<Type>,
     pub infer: bool,
+    /// A step here runs on the runtime, a raise or a `try`: in a pure or
+    /// Sync context its local code runs at once.
+    pub at_once: bool,
+    /// A local call or a raise here may fail.
+    pub raises: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -88,27 +96,6 @@ pub(super) fn slot_parts(ty: &Type) -> (FieldMode, &Type) {
         }
     }
     (FieldMode::Plain, ty)
-}
-
-impl Effects {
-    pub(super) fn local(region: Type) -> Self {
-        let state = Type::app(Type::con(STORAGE_MODULE, "State"), region);
-        let services = Type::Row(Row::closed(vec![(Elem::named(STATE), state)]));
-        Self {
-            sync: true,
-            ..Self::new(services, Type::empty_row())
-        }
-    }
-
-    pub(super) fn local_region(&self) -> Option<&Type> {
-        if self.sync
-            && let Type::Row(row) = &self.services
-            && let Some(Type::App { arg, .. }) = row.get(STATE)
-        {
-            return Some(arg);
-        }
-        None
-    }
 }
 
 impl Checker<'_> {
@@ -179,7 +166,16 @@ impl Checker<'_> {
             .open_storage
             .push((id, self.cx.locals.len()));
         self.cx.stage.storage.bound.push(region.clone());
+        // in a pure context the block runs a raise or a `try` at once
+        let local = self.cx.stage.pure.is_some();
+        let outer_at_once = mem::take(&mut self.cx.stage.storage.at_once);
         let result = self.block(body, expected);
+        let at_once = mem::replace(&mut self.cx.stage.storage.at_once, outer_at_once);
+        if at_once && local {
+            self.typing.storage_at_once.insert(node.range());
+        } else {
+            self.cx.stage.storage.at_once |= at_once;
+        }
         self.cx.stage.storage.bound.pop();
         self.cx.regions.open_storage.pop();
         let operations = self.cx.stage.storage.observed.split_off(observed);
@@ -200,6 +196,15 @@ impl Checker<'_> {
                 .last()
                 .map_or_else(|| self.span(body), |value| self.span(value));
             self.region_escape(escaped, "the returned value holds a local region", at);
+        }
+        let errors = self.cx.stage.errors.clone();
+        if let Err(escaped) = self.store.leave(&errors) {
+            let at = self.span(body);
+            self.region_escape(
+                escaped,
+                "an error leaving the block holds a local region",
+                at,
+            );
         }
         self.note_value(node.range(), &result);
         result
