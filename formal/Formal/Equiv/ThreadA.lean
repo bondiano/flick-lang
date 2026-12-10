@@ -108,6 +108,23 @@ theorem pure_sim {root : Roots} {μ μ₂ : List Tm} {τ : Option (Nat × Nat)}
   · exact (dec_act (τ := τ) (Λ := []) hE hst hR hglob hcl₁ hcl₁' hcl₂ hrun hdone₁ hdone₂ hzl hzr
       (.pure hE hh) hd).2
   · have hR' : W'.R = root := hj.le.R.symm.trans hR
+    by_cases hp : ∃ e l w v, r = .proj e l ∧ e.field l = some w ∧ ¬ Value w ∧ Gives W'.R w v ∧
+        Value r₂ ∧ Sim W' .any v r₂
+    · -- a method of a dictionary projected on the left only, whose field is no value: the left
+      -- runs the field while the right side waits
+      obtain ⟨e, l, w, v, rfl, hw, hnw, hg, hv₂, hs'⟩ := hp
+      obtain ⟨hB, -⟩ : W'.B ∧ W'.E := by
+        rcases hs.inv_proj with ⟨e', rfl, -⟩ | ⟨hB, hE, -⟩
+        · cases hv₂
+        · exact ⟨hB, hE⟩
+      cases hh with
+      | proj _ hf =>
+        rw [hw] at hf; cases hf
+        rcases hg with ⟨rfl, hv⟩ | ⟨hcw, -, -, hpe, hps, hv⟩
+        · exact (hnw hv).elim
+        · exact ⟨W', μ₂', plug E₂ r₂, hj.le, hj.ksteps.ans (hj.le.B.2 hB),
+            .inr (.inr ⟨E, E₂, _, v, r₂, rfl, rfl, hE, hE₂, hfr, hB, hcw, hnw, hpe, hps, hv, hs'⟩),
+            hj.st _ hst, fun _ _ _ _ _ h => h⟩
     obtain ⟨W₁, μ₁, a₂, r₂', hj₁, hh₂, hs₂⟩ := phead_sim hh hs hav μ₂' (hj.st _ hst)
       (fun _ => ⟨plug_closed hcl₁, plug_closed (hcl₂ _ _ hj.ksteps)⟩)
       (hmvl.plug_inner hE)
@@ -117,6 +134,7 @@ theorem pure_sim {root : Roots} {μ μ₂ : List Tm} {τ : Option (Nat × Nat)}
       (fun h => hzl (h.plug E))
       (fun _ _ _ ha hp hz => hzr _ _ (hj.ksteps.trans ((ha.plug hE₂).ksR.trans
         (.step (fun _ => ⟨_, .pure hE₂ hp⟩) .refl))) (hz.plug E₂))
+      (fun e l w v he hw hnw hg hv₂ hs' => hp ⟨e, l, w, v, he, hw, hnw, hg, hv₂, hs'⟩)
     refine ⟨W₁, μ₁, plug E₂ r₂', hj.le.trans hj₁.le, ?_,
       .inl ((hfr.mono hj₁.le).plugs hs₂), hj₁.st _ (hj.st _ hst), fun _ _ _ _ _ h => h⟩
     rcases hh₂ with hh₂ | ⟨hB, rfl⟩

@@ -120,10 +120,11 @@ theorem Sim.rename {x : Pos} {a b : Tm} (h : Sim W x a b) :
     exact .aconsD (hd.imp (·.rename _) (·.rename _)) (Tm.NoIns.rename _ hn) (ih ξ)
   | globA hB hE hg hc hv hv' hn _ ih =>
     intro ξ; simp only [Tm.rename]
-    exact .globA hB hE hg hc hv hv'.rename (Tm.NoIns.rename ξ hn) (by simpa [hc.rename] using ih ξ)
+    exact .globA hB hE hg hc hv hv'.rename (Tm.NoIns.rename ξ hn)
+      (by simpa [(hv.closed hc).rename] using ih ξ)
   | globC hB hE hg hc hv hv' hn _ ih =>
     intro ξ; simp only [Tm.rename]
-    exact .globC hB hE hg hc hv.rename hv' hn (by simpa [hc.rename] using ih ξ)
+    exact .globC hB hE hg hc hv.rename hv' hn (by simpa [(hv'.closed hc).rename] using ih ξ)
   | betaA hB hE ha hv _ hr ih =>
     intro ξ; simp only [Tm.rename]
     have h := ih ξ; rw [subst_inst_rename] at h
@@ -146,10 +147,10 @@ theorem Sim.rename {x : Pos} {a b : Tm} (h : Sim W x a b) :
       (Tm.NoIns.rename _ hb) (Tm.NoIns.rename ξ hn)
   | projA hB hE hw hv hv' _ ih =>
     intro ξ; simp only [Tm.rename]
-    exact .projA hB hE (Tm.field_rename ξ hw) hv.rename hv'.rename (ih ξ)
+    exact .projA hB hE (Tm.field_rename ξ hw) (hv.rename ξ) hv'.rename (ih ξ)
   | projC hB hE hw hv hv' hn _ ih =>
     intro ξ; simp only [Tm.rename]
-    exact .projC hB hE (Tm.field_rename ξ hw) hv.rename hv'.rename (Tm.NoIns.rename ξ hn) (ih ξ)
+    exact .projC hB hE (Tm.field_rename ξ hw) (hv.rename ξ) hv'.rename (Tm.NoIns.rename ξ hn) (ih ξ)
   | _ =>
     intro ξ; simp only [Tm.rename]
     constructor <;> first | assumption | exact Tm.NoIns.rename _ ‹_› | apply_assumption

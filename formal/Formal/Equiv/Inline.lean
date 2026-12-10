@@ -257,9 +257,9 @@ theorem Ends.inl {root : Roots} {g : Nat} {v C : Tm} (p : Prog S root C) (hs : C
   have p' := p.inl hs hg hv
   have hc : Ctx (.glob g) v C (C.inl g v) := Ctx.of_inl hs
   have hA : ∀ {x : Pos}, Sim (World.empty root True True) x (.glob g) v :=
-    .globA trivial trivial hg hcv hv hv hsv.noIns (Sim.refl hsv _ (by decide))
+    .globA trivial trivial hg hcv (.of_value hv) hv hsv.noIns (Sim.refl hsv _ (by decide))
   have hC : ∀ {x : Pos}, Sim (World.empty root True True) x v (.glob g) :=
-    .globC trivial trivial hg hcv hv hv hsv.noIns (Sim.refl hsv _ (by decide))
+    .globC trivial trivial hg hcv hv (.of_value hv) hsv.noIns (Sim.refl hsv _ (by decide))
   exact ⟨Ends.sim (hc.sim_of (fun _ _ _ => hA) hsv (by decide) p.noLzTop p'.noLzTop) p p'
       hs.noSettle (Tm.Src.inl hsv hs).noSettle,
     Ends.sim (hc.symm.sim_of (fun _ _ _ => hC) trivial (by decide) p'.noLzTop p.noLzTop) p' p

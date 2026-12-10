@@ -125,15 +125,19 @@ theorem glob_sim {root : Roots} (hroot : root.Src) {μ μ₂ : List Tm}
   · exact (dec_act (τ := τ) (Λ := []) hE hst hR hroot.2 hcl₁ hcl₁' hcl₂ hrun hdone₁ hdone₂ hzl hzr
       (.glob hE hg) hd).2
   · have hR' : W'.R = root := hj.le.R.symm.trans hR
-    rcases hs.inv_glob with rfl | ⟨hB, -, v₀, hg₀, -, -, -, -, hs₀⟩
+    rcases hs.inv_glob with rfl | ⟨hB, -, b₀, v₀, hg₀, -, hgv, -, -, hs₀⟩
     · exact ⟨W', μ₂', plug E₂ v, hj.le,
         .inl (hj.ksteps.pos ⟨_, _, fun _ => ⟨_, .glob hE₂ hg⟩, .refl⟩),
         .inl (hfr.plugs (Sim.refl (hroot.2 _ _ hg) _ (by decide))), hj.st _ hst,
         fun _ _ _ _ _ h => h⟩
     · -- a global unfolded on the right only: the left unfolds it while the right waits
       rw [hR', hg] at hg₀; cases hg₀
-      exact ⟨W', μ₂', plug E₂ r₂, hj.le, hj.ksteps.ans (hj.le.B.2 hB), .inl (hfr.plugs hs₀),
-        hj.st _ hst, fun _ _ _ _ _ h => h⟩
+      refine ⟨W', μ₂', plug E₂ r₂, hj.le, hj.ksteps.ans (hj.le.B.2 hB), ?_, hj.st _ hst,
+        fun _ _ _ _ _ h => h⟩
+      rcases hgv with ⟨rfl, -⟩ | ⟨hcb, -, hnb, hpe, hps, hv₀⟩
+      · exact .inl (hfr.plugs hs₀)
+      · -- a body that is no value: the left runs it while the right side waits
+        exact .inr (.inr ⟨E, E₂, _, v₀, r₂, rfl, rfl, hE, hE₂, hfr, hB, hcb, hnb, hpe, hps, hv₀, hs₀⟩)
   · cases h'
 
 end Flick.Equiv

@@ -218,8 +218,10 @@ theorem thread_reflect {S : Sig} {root : Roots} {l : Lbl} {Λ Λ₂ : List Rgn} 
     {τ : Option (Nat × Nat)} {t t₂ : Tm} {o₂ : Out} (ht : ThR W μ τ t t₂) (hst : StR W μ μ₂)
     (hrg : RgsR W μ none Λ Λ₂) (hB : ¬ W.B) (hty : TypedT S t)
     (hs₂ : Step root l Λ₂ μ₂ t₂ o₂) : Moves root Λ μ t ∨ RCatch W μ τ μ₂ t t₂ := by
-  rcases ht with ht | ⟨E, E', n, e, e', rfl, rfl, hE, -, -, -, hc, -⟩
-  case inr => exact .inl (.inl ⟨_, _, .rt hE (.forcePending hc)⟩)
+  rcases ht with ht | ⟨E, E', n, e, e', rfl, rfl, hE, -, -, -, hc, -⟩ |
+    ⟨-, -, -, -, -, -, -, -, -, -, hB', -⟩
+  case inr.inl => exact .inl (.inl ⟨_, _, .rt hE (.forcePending hc)⟩)
+  case inr.inr => exact (hB hB').elim
   by_cases hf : Final t
   · obtain ⟨W', μ₂', b', rj, hb', s⟩ := ht.fcu rfl hf μ₂ hst (fun h => (hB h).elim)
     rcases rj.pot with ⟨-, rfl⟩ | hlt | hlt

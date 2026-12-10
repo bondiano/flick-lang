@@ -166,7 +166,8 @@ theorem Sim.vcu_sz : ∀ (n : Nat) {W : World} {x : Pos} {a b : Tm}, b.sz ≤ n 
       subst hx
       exact ⟨W', μ, _, RJ.refl _ _, .lam, .etaC (hW.B.1 hB) (hW.E.1 hE) hbe hf hf' (hs.mono hW) hn⟩
     | globC hB hE hg hc _ hv' _ hs =>
-      exact ⟨W', μ, _, RJ.glob (hW.R ▸ hg) (hW.B.1 hB) (hW.E.1 hE) hc, hv', hs.mono hW⟩
+      exact ⟨W', μ, _, (RJ.glob (hW.R ▸ hg) (hW.B.1 hB) (hW.E.1 hE) hc).trans
+        (RJ.gives (hW.R ▸ hv') (hW.B.1 hB) (hW.E.1 hE) hc), hv'.value, hs.mono hW⟩
     | betaC hB hE hva _ _ _ hs hr =>
       subst hx
       have hcl' := (hcl (hW.B.1 hB)).2
@@ -174,9 +175,12 @@ theorem Sim.vcu_sz : ∀ (n : Nat) {W : World} {x : Pos} {a b : Tm}, b.sz ≤ n 
       exact ⟨W', μ, _, RJ.pureE (.beta hva') (hW.B.1 hB) (hW.E.1 hE) closed_beta, hr,
         hs.mono hW⟩
     | betaA => exact absurd ha not_value_beta
-    | projC hB hE hw hv _ _ hs =>
-      exact ⟨W', μ, _, RJ.pureE (.proj .drec hw) (hW.B.1 hB) (hW.E.1 hE)
-        (fun hc j hj => hc j (by simp only [Tm.Free]; exact Tm.free_of_field hw hj)), hv, hs.mono hW⟩
+    | @projC _ c r w _ _ l hB hE hw hv _ _ hs =>
+      have hcw : (Tm.proj (.drec c r) l).Closed → w.Closed :=
+        fun hc j hj => hc j (by simp only [Tm.Free]; exact Tm.free_of_field hw hj)
+      exact ⟨W', μ, _, (RJ.pureE (.proj .drec hw) (hW.B.1 hB) (hW.E.1 hE) hcw).trans
+        (RJ.gives (hW.R ▸ hv) (hW.B.1 hB) (hW.E.1 hE) (hcw (hcl (hW.B.1 hB)).2)), hv.value,
+        hs.mono hW⟩
     | etaRA hB hE hva hf hl hs hn =>
       exact ⟨W', μ, _, RJ.refl _ _, .lam, .etaRA (hW.B.1 hB) (hW.E.1 hE) hva hf hl (hs.mono hW) hn⟩
     | etaRC hB hE hva hf hr hs hb hn =>

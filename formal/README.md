@@ -508,7 +508,8 @@ signature and golden certificates.
 - **Eta-reduction of a global** (`Formal/Equiv/EtaGlob.lean`, `Formal/Equiv/Inline.lean`):
   `Equiv.eta_glob` proves `fun x -> g x` and `glob g` contextually equivalent (`CtxEquiv`) when
   every typed root gives `g` a value as its body, a function definition; a body that is no value
-  runs when the global is named. A global steps to its body: unfolding it on one side only is a
+  runs when the global is named, and module initialization (below) covers it when it runs purely
+  to a value. A global steps to its body: unfolding it on one side only is a
   pair of the simulation (`Sim.globA`, `Sim.globC`, beside the pairs of eta), the other side
   waiting, or catching up by the unfolding (`AStar.glob`, `RJ.glob`). So a typed source program
   ends with the literals its copy with `g` inlined ends with (`Tm.inl`, `Typ.inl`, `Ends.inl`),
@@ -528,8 +529,8 @@ signature and golden certificates.
   `l` is a value. After the global is inlined, the projection steps to its field; projecting on
   one side only is a pair of the simulation (`Sim.projA`, `Sim.projC`, `Act.projA`), so a typed
   program ends with the literals its copy with the projection replaced by the field ends with
-  (`Tm.unproj`, `Typ.unproj`, `Ends.unproj`), and `eta` of the field relates the copies. Not
-  covered: a method field that is no value.
+  (`Tm.unproj`, `Typ.unproj`, `Ends.unproj`), and `eta` of the field relates the copies. A field
+  that is no value but runs purely to a value is covered by module initialization (below).
 - **Eta-reduction of a method of an instance with premises** (`Formal/Equiv/EtaInst.lean`): the
   dictionary is the instance's global applied to the dictionaries of its context,
   `proj (glob i d₁ … dₖ) l` (`tr_meth_inst`), the global's body `λ δ₁ … λ δₖ. drec c r`
@@ -564,6 +565,32 @@ signature and golden certificates.
   equivalent in the core. The checker binds the parameter only to the dictionaries of closed
   derivations, and eta holds of each of them. Nor is a primitive dictionary whose global is no
   record covered.
+- **Module initialization** (`Formal/Equiv/Init.lean`, `Formal/Equiv/EtaInit.lean`,
+  `Formal/Equiv/Gives.lean`): `docs/formal/core.md` makes top-level declarations nested lets,
+  initialized once in dependency order at the pure stage, as both runtimes do, while the core
+  unfolds `glob g` to its body at every reference (`Step.glob`). The two agree when the body runs
+  purely to a value, a total run (`PSteps`), not only `PureEval`: `Equiv.Ends.init` proves that a
+  typed program ends with the literals of its copy whose references to `g` read that value
+  (`Tm.inl`), the program initialized once after `let g = body` has bound it. The pairs of globals
+  and methods take a body or a field that gives a value without effects (`Gives`: the value
+  itself, or a closed term that is no value and runs purely to it). The left side unfolds the
+  global or projects the field and runs it while the right side waits, a thread state of its own
+  (`Run`, `run_sim`: such a thread steps only inside the term it runs, `PureEval.step_plug`); the
+  right side runs it as it catches up (`RJ.gives`). The value is typed as the body is
+  (`Typ.psteps`, for any store typing and stage), so the roots with the body replaced by it are
+  typed (`RootTy.init`), and pure steps keep source code source code (`PSteps.src`).
+  `Equiv.eta_glob_init` proves `fun x -> g x` and `glob g` contextually equivalent when every
+  typed root gives `g` a body that runs purely to a value, such as `pipeline = compose show
+  double`, which T097 names in `let render = pipeline`; `Equiv.eta_meth_init` proves `fun x ->
+  show x` and `proj (glob i) l` contextually equivalent when the field `l` of the record that is
+  the body of `i` runs purely to a value, a method defined by an expression such as
+  `let show = render_with defaults`, which the dictionary initializes once at module load. The
+  copy with the projection replaced by that value is typed where the projection is: a closed term
+  is typed in the empty context wherever it is typed (`Typ.strengthen`, from `Typ.renameF`,
+  `Formal/WeakenFree.lean`), and the run keeps its typing there. Each holds per root too, for the
+  programs of one root whose body or field terminates (`EtaHolds.glob_init`,
+  `EtaHolds.meth_init`). Not covered: a body or a field that runs forever, for which eta is false
+  in the core, as the expansion is made at once while naming the global runs it.
 - **T6, the elaboration** (`Formal/Elab/`), with runtime stages `R r e` whose rows take
   variables, constructors whose values carry the dictionaries of their constraints with
   arms on them refined by the most general unifier, and **variance-directed class
@@ -614,7 +641,7 @@ only `propext` and `Quot.sound` (no `Classical.choice`). `Formal/Axioms.lean` pi
 `lzOnce`,
 `MutOk.lzDecl`, `LzSig.typ_run`, `MutOk.lzAwait`, `MutOk.lzWrite`,
 `Elab.Witness.lzSig`, `Equiv.o1a`, `Equiv.o1b`, `Equiv.o1c`, `Equiv.o1a_all`, `Equiv.o1c_all`,
-`Equiv.o2a_all`, `Equiv.EverySim.has`, `Equiv.o4`, `Equiv.o4_open`, `Equiv.eta`, `Equiv.eta_glob`, `Equiv.eta_glob_app`, `Equiv.eta_meth`, `Equiv.eta_meth_inst`, `Equiv.eta_meth_dict`, `Equiv.eta_meth_super`, `Equiv.PSteps.det` and `Typ.pure_eval` with
+`Equiv.o2a_all`, `Equiv.EverySim.has`, `Equiv.o4`, `Equiv.o4_open`, `Equiv.eta`, `Equiv.eta_glob`, `Equiv.eta_glob_app`, `Equiv.eta_meth`, `Equiv.eta_meth_inst`, `Equiv.eta_meth_dict`, `Equiv.eta_meth_super`, `Equiv.Ends.init`, `Equiv.eta_glob_init`, `Equiv.eta_meth_init`, `Equiv.PSteps.det` and `Typ.pure_eval` with
 `#guard_msgs`, so `lake build` fails on a `sorry` or a new axiom.
 
 T4.3 is the premise G11 of T5 in the form [the answering provide must be live](../docs/formal/runtime.md#the-provide-liveness-premise-is-stronger-than-typing-gives) gives it: an operation answered by a handler of the region `q` happens only while `q` is live.
@@ -1177,6 +1204,8 @@ and `Target`, typed by use as in the core. See [The core as the target](#the-cor
 | §1.5 a partial application `g a` of a top-level function of two parameters to a value is contextually equivalent to its function | `Equiv.eta_glob_app` (`Equiv/EtaGlob.lean`); the pairs `Sim.betaA`, `Sim.betaC`, `Sim.etaRA`, `Sim.etaRC` (`Equiv/Sim.lean`), `Act.betaA` (`Equiv/ActDef.lean`) |
 | §1.5 an unapplied method of an instance without premises, whose field is a value, is contextually equivalent to its function | `Equiv.eta_meth`, `Tm.unproj`, `Unproj`, `Typ.unproj`, `Ends.unproj` (`Equiv/EtaMeth.lean`); the pairs `Sim.projA`, `Sim.projC` (`Equiv/Sim.lean`), `Act.projA` (`Equiv/ActDef.lean`) |
 | §1.5 an unapplied method of an instance with premises, whose arguments are instance dictionaries and whose field is a value, is contextually equivalent to its function | `Equiv.eta_meth_inst`, `tr_meth_inst`, `InstDict`, `EtaHolds.steps` (`Equiv/EtaInst.lean`); `DStep`, `DStep.sim`, `DStep.typ` (`Equiv/DStep.lean`); the pairs `Sim.betaA`, `Sim.betaC` (`Equiv/Sim.lean`) |
+| §1.5 a reference to a top-level value whose body runs purely to a value, initialized once, is contextually equivalent to its function; a program ends as its copy whose references read that value | `Equiv.eta_glob_init`, `Equiv.Ends.init`, `Prog.init`, `RootTy.init`, `PSteps.src`, `EtaHolds.glob_init` (`Equiv/Init.lean`); `Gives` (`Equiv/Gives.lean`); the pairs `Sim.globA`, `Sim.globC` (`Equiv/Sim.lean`), the thread state `Run` (`Equiv/Thread.lean`), `run_sim` (`Equiv/ThreadSim.lean`), `RJ.gives` (`Equiv/CatchUp.lean`) |
+| §1.5 an unapplied method of an instance without premises, whose field runs purely to a value, is contextually equivalent to its function | `Equiv.eta_meth_init`, `Unproj.run`, `proj_run_typ`, `EtaHolds.meth_init` (`Equiv/EtaInit.lean`); `Typ.strengthen`, `Typ.renameF` (`WeakenFree.lean`); the pairs `Sim.projA`, `Sim.projC` (`Equiv/Sim.lean`), `Act.projA` (`Equiv/ActDef.lean`) |
 | §1.5 a method reached through a superclass slot of a closed dictionary term of instance and structural globals, whose method is a value, is contextually equivalent to its function; not a dictionary parameter, which a context may bind to a record whose slot runs forever | `Equiv.eta_meth_super`, `Equiv.eta_meth_dict`, `tr_meth_super`, `DictTm`, `Ready`, `DictTm.ready` (`Equiv/EtaSuper.lean`); `DStep.inField`, `Tm.putField`, `Sim.putField` (`Equiv/DStep.lean`) |
 | Prelude methods and constants of Γ₀ the sugar uses | `Sugar` (`Elab/Sugar.lean`); the schemes of the exports of `Prelude`, `Seq`, `Option`, `Result` and `List` generated from the checker, those the model cannot write listed as skipped with a reason, none today (`Elab/PreludeSchemes.lean`, [Prelude scheme generator with skip list](../docs/formal/elaboration.md#the-scheme-generator-translated-only-the-sugar-names)) |
 | "≈ gives the same result" | the hypothesis `Sim` (`Elab/Hyp.lean`); from the steps of a target `Target.sim` (`Elab/Run.lean`), then `T6b_target` (`Elab/Close.lean`) |
