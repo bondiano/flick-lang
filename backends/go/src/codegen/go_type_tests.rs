@@ -26,6 +26,7 @@ fn lang_type(role: Lang, name: &str) -> LangItem {
         module: "Prelude".into(),
         namespace: Namespace::Type,
         name: name.into(),
+        package: None,
     }
 }
 
@@ -174,6 +175,7 @@ fn record_field_option_matches_record_ref_sentinel() {
             module: "Record".into(),
             namespace: Namespace::Type,
             name: "Field".into(),
+            package: None,
         },
     ];
     let lang = Known::of(&items);
@@ -365,12 +367,14 @@ fn adt_lang_items() -> Vec<LangItem> {
             module: "Prelude".into(),
             namespace: Namespace::Value,
             name: "Err".into(),
+            package: None,
         },
         LangItem {
             lang: Lang::Ok.name().into(),
             module: "Prelude".into(),
             namespace: Namespace::Value,
             name: "Ok".into(),
+            package: None,
         },
     ]
 }

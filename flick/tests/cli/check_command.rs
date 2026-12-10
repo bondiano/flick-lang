@@ -267,7 +267,10 @@ fn code_after_the_body_of_a_one_line_ui_block_is_refused_not_dropped() {
     let files = [
         (
             "flick.toml",
-            "schema-version = 1\n[project]\nkind = \"lib\"\n",
+            concat!(
+                "schema-version = 1\n[project]\nkind = \"lib\"\n",
+                crate::official_packages!()
+            ),
         ),
         ("src/App/Page.fl", text),
     ];

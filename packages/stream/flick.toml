@@ -4,6 +4,7 @@ schema-version = 1
 name = "stream"
 version = "0.3.0"
 flick = ">=0.3, <0.4"
+roles = 1
 
 [project]
 kind = "lib"

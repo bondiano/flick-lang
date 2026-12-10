@@ -56,6 +56,7 @@ pub fn lang_items() -> Vec<LangItem> {
                     Namespace::Constructor => IrNamespace::Constructor,
                 },
                 name: found.name.clone(),
+                package: found.package.clone(),
             })
         })
         .collect()

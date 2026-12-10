@@ -12,8 +12,9 @@ use super::{failure, value_abi};
 use crate::codegen::{Bindings, is_relative};
 use crate::{exports, foreign_meta, inline};
 
-/// The Go binding tables of the implicit packages: resource inputs whose id
-/// starts so, one table each.
+/// The Go binding tables of the implicit packages: resource inputs (options
+/// of a REPL phrase) whose id starts so, one table each, named
+/// `go/bindings/<package>/<file>` by the package that owns it.
 pub(super) const BINDINGS: &str = "go/bindings/";
 /// Declared `[target.go.dependencies]` pairs (`<module> <version>\n`).
 pub(super) const GO_DEPENDENCIES: &str = "go/dependencies";
@@ -148,8 +149,9 @@ impl Data {
         {
             let text = String::from_utf8(read(&input.id, "binding table")?)
                 .map_err(|e| failure("P012", format!("binding table encoding: {e}")))?;
-            tables.push(text);
+            tables.push((input.id.as_str(), text));
         }
+        let bindings = binding_tables(tables)?;
         let mut sources = Vec::with_capacity(request.sources.len());
         for source in &request.sources {
             let text = String::from_utf8(read(&source.input, "source")?)
@@ -170,7 +172,7 @@ impl Data {
                 .collect(),
             sources,
             foreign,
-            bindings: Bindings::parse(tables.iter().map(String::as_str)),
+            bindings,
             command: parsed.command,
             windows: parsed.windows,
             cgo: parsed.cgo,
@@ -352,4 +354,53 @@ fn read_go_deps_and_sum(
         None
     };
     Ok(GoDepInputs { deps, go_sum })
+}
+
+/// The bindings of the tables `tables` give by id, each kept by the package
+/// and file its id names: two packages may name a table alike.
+pub(super) fn binding_tables<'t>(
+    tables: impl IntoIterator<Item = (&'t str, String)>,
+) -> Result<Bindings, Vec<Diagnostic>> {
+    let mut by_package = BTreeMap::new();
+    for (id, text) in tables {
+        let owner = (id.strip_prefix(BINDINGS))
+            .and_then(|rest| rest.split_once('/'))
+            .filter(|(package, file)| !package.is_empty() && !file.is_empty());
+        let Some((package, file)) = owner else {
+            return Err(failure(
+                "P012",
+                format!("the binding table `{id}` names no package and file"),
+            ));
+        };
+        by_package.insert((package, file), text);
+    }
+    Ok(Bindings::parse(by_package.values().map(String::as_str)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::binding_tables;
+
+    #[test]
+    fn same_named_tables_of_two_packages_stay_distinct() {
+        let std = "[flick:FileSystem]\nflickNode FileSystemNode\n".to_owned();
+        let http = "[flick:http/Url]\nflickHref UrlHref\n".to_owned();
+        let bindings = binding_tables([
+            ("go/bindings/std/http.txt", std),
+            ("go/bindings/http/http.txt", http),
+        ])
+        .expect("one table of each package");
+        let node = bindings.lookup(
+            "FileSystem",
+            "node_of",
+            Some("flick:FileSystem"),
+            "flickNode",
+        );
+        assert_eq!(node.map(|(go, _)| go), Some("flickrt.FileSystemNode"));
+        let href = bindings.lookup("Http.Url", "href", Some("flick:http/Url"), "flickHref");
+        assert_eq!(href.map(|(go, _)| go), Some("flickrt.UrlHref"));
+        // a table names the package that owns it
+        let unowned = binding_tables([("go/bindings/http.txt", String::new())]);
+        assert!(unowned.is_err_and(|d| d[0].code == "P012"));
+    }
 }

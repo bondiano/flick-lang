@@ -189,6 +189,7 @@ pub(super) fn base_program(modules: Vec<Module>) -> Program {
         module: "Prelude".to_owned(),
         namespace: Namespace::Type,
         name: name.to_owned(),
+        package: None,
     };
     Program {
         ir_version: flick_ir::VERSION.to_owned(),

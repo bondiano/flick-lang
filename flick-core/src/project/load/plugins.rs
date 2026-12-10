@@ -43,6 +43,13 @@ use crate::types;
 /// The plugin of each package a module imports, or why it does not load.
 type Plugins = HashMap<String, Result<Arc<dyn Expander>, String>>;
 
+/// The heads of a module by the package of each, and the linked ones that
+/// do not apply, by the official package it does not see, if any.
+pub(super) struct Heads {
+    heads: HashMap<String, String>,
+    undeclared: HashMap<String, Option<&'static str>>,
+}
+
 /// Collected block state and reach inputs per `(group, package)`.
 pub(super) type GroupStates = HashMap<(String, String), (Vec<u8>, Vec<Used>)>;
 
@@ -232,18 +239,27 @@ impl Loader<'_> {
     /// The heads of `m`, each with the package of its plugin: those of the
     /// plugins linked into the compiler, which need no import, and those its
     /// imports expose, loading each plugin once; why one does not load goes
-    /// to `diagnostics`.
-    fn heads(
-        &self,
-        m: &Loaded,
-        plugins: &mut Plugins,
-        diagnostics: &mut Vec<Diagnostic>,
-    ) -> HashMap<String, String> {
+    /// to `diagnostics`. A linked head applies where the module sees its
+    /// package.
+    fn heads(&self, m: &Loaded, plugins: &mut Plugins, diagnostics: &mut Vec<Diagnostic>) -> Heads {
         let std = first_party::PACKAGE;
-        let mut heads: HashMap<String, String> = (first_party::head_catalog().rules().iter())
+        let seen = self.packages_of(&m.root);
+        let mut heads = HashMap::new();
+        let mut undeclared = HashMap::new();
+        for rule in first_party::head_catalog()
+            .rules()
+            .iter()
             .filter(|r| r.implicit)
-            .map(|r| (r.head.clone(), std.to_owned()))
-            .collect();
+        {
+            match first_party::applies(seen.as_deref(), &rule.module) {
+                Ok(()) => {
+                    heads.insert(rule.head.clone(), std.to_owned());
+                }
+                Err(owner) => {
+                    undeclared.insert(rule.head.clone(), owner);
+                }
+            }
+        }
         plugins.entry(std.to_owned()).or_insert_with(|| {
             first_party::plugin(std).ok_or_else(|| format!("`{std}` has no linked plugin"))
         });
@@ -312,7 +328,7 @@ impl Loader<'_> {
                 }
             }
         }
-        heads
+        Heads { heads, undeclared }
     }
 
     /// The code each block of `found` stands for, from its plugin: each

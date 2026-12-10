@@ -365,6 +365,7 @@ fn run_in(
             loader.diagnostics.push(diagnostic);
         }
     }
+    loader.load_runners();
     let edges = loader.load_imports();
     loader.import_cycles(&edges);
     loader.expand_plugins();

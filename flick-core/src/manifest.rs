@@ -1,11 +1,16 @@
-//! What of a manifest the layers below the project read: its name, and its
-//! `[target.<name>.dependencies]`, which an implicit package has too.
+//! What of a manifest the layers below the project read: its name, its
+//! `[target.<name>.dependencies]`, which an implicit package has too, and
+//! the `roles` an implicit package names.
 
+#[cfg(feature = "native-project")]
+mod roles;
 #[cfg(feature = "native-project")]
 mod target;
 
 #[cfg(feature = "native-project")]
-pub(crate) use target::target_dependencies_in;
+pub(crate) use roles::roles_in;
+#[cfg(feature = "native-project")]
+pub(crate) use target::{package_abi_in, target_dependencies_in};
 
 use crate::source::Span;
 

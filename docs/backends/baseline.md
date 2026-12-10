@@ -10,7 +10,7 @@ boundaries. The [numeric review](numeric-policy.md) confirms the existing
 ordinary/checked/unsafe policy and identifies its independent boundary tests.
 The [GADT row contract](../formal/gadt-rows.md) records the E10 transition
 on top of E11 type congruence. The [ABI and IR stability decision](stability.md)
-records why `flick:backend@0.1.0` and IR `0.21.0` remain `0.x` and lists every
+records why `flick:backend@0.1.0` and IR `0.22.0` remain `0.x` and lists every
 remaining semantic obligation before a `1.0.0` freeze.
 
 ## Data used by the existing build
@@ -46,10 +46,11 @@ The Go emitter lives in `backends/go/src/codegen` and its component in
 `backends/go/src/component`. It receives the whole program in one request:
 the IR, a `flick.go@0.1.0` projection per own module (its exported values
 and the path its `//line` directives give), each foreign `.go` file as a
-`flick.go-ffi@0.1.0` binding, and the binding tables of the implicit packages
-as resource inputs under `go/bindings/`. It returns the Go modules with the
-embedded runtime as artifacts and one `go build` step per program, whose
-executable output is the program's launch.
+`flick.go-ffi@0.1.0` binding, and the binding tables of the official packages
+as resource inputs `go/bindings/<package>/<file>`, each owned by its package
+(a REPL phrase carries them as options of the same names). It returns the Go
+modules with the embedded runtime as artifacts and one `go build` step per
+program, whose executable output is the program's launch.
 
 The Rust JS emitter now lives in `backends/js/src/codegen`; its dependencies
 contain neither the checker nor the project driver. `flick-core::codegen`
@@ -61,7 +62,7 @@ declarations remain in the frontend. The native source-map adapter supplies
 plain UTF-16 positions to the emitter. This source move does not establish
 the production WIT component path or the browser component loader.
 
-`Program` (IR 0.21.0) carries host-named exports (`Module.exports.host`), fixed-width numeric types, inline foreign bindings and module preambles, the `retention` of each foreign binding, and layout-relevant types — `Module.types` data and
+`Program` (IR 0.22.0) carries host-named exports (`Module.exports.host`), fixed-width numeric types, inline foreign bindings and module preambles, the `retention` of each foreign binding, and layout-relevant types — `Module.types` data and
 constructor declarations, constructor field types, binder/expression types and
 instantiation `type_args` — shared via `Arc` and interned on the wire, while
 leaving out effect, service and region rows as well as the checker's UI

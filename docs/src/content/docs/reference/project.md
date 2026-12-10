@@ -353,9 +353,17 @@ packages its template uses.
 `Config` belongs with `Server` because secret configuration needs its
 server-only capability. Source ownership does not select a runtime: a program
 that uses only RT-supported bindings needs no Effect adapter. Stream and other
-adapter-backed bindings still require `@flick-lang/effect-ts`; mixed programs
-must match the installed adapter manifest's runtime ABI and exact dependency
-versions. Existing target restrictions and plugin diagnostic codes still apply.
+adapter-backed bindings still require `@flick-lang/effect-ts`: without it, a
+reachable one is `FLICK-P064`, which names the package that binds it. A mixed
+program, one on `rt` whose `package.json` declares the adapter, must match the
+installed adapter manifest's runtime ABI and exact dependency versions, or the
+build fails with `FLICK-P015`. Existing target restrictions and plugin
+diagnostic codes still apply.
+
+Each package carries what its bindings need. The Go tables of its `src/go/`
+reach the go backend as resources of that package, named by package and file,
+in a build and in a REPL session alike, and the content of each is part of the
+build cache key.
 
 `flick install` fetches each package from the compiler release's
 `std-v<version>` tag, with `subdir = "packages/<name>"`, and pins it in
@@ -371,6 +379,21 @@ source: an official release, `FLICK_STD_PATH`, or the checkout the compiler
 is built from. Any other source of it, such as a copy or a fork by path, git
 or tarball, loads as an ordinary package, and so do the official packages
 that use it; its `@lang` items and `flick:` bindings are `FLICK-R016`.
+
+An official package names the version of the roles its modules declare,
+`roles = 1` in `[package]` beside `flick`. The compiler builds it in only when
+that is its own version of the roles; another one is `FLICK-P068`, before any
+module is checked. A broken set of roles, such as a role declared twice or by
+a package that does not own it, is `FLICK-P043`.
+
+What an official package's plugin gives belongs to that package: its blocks,
+such as `ui { … }`, `cli`, `server fn` or `test`, its derives, such as
+`deriving Cli.Value`, and its checks of calls. They work in a project that
+declares the package, and a block or derive of an undeclared one is
+`FLICK-R021` with the fix that declares it. So is a runner of an undeclared
+package, as `runner = "Runner.Cloudflare"` without `http`. A runner of a
+declared package needs no import. The `result { … }` block is the language's
+own.
 
 For a source override, `FLICK_STD_PATH` names `packages/std`. The other
 implicit packages must be its siblings, each with `src/modules.txt`.
@@ -400,6 +423,8 @@ every active package (the root package and any dependency whose `[package] when`
 condition holds) has its matching entry checked against the active backend's
 published `descriptor.value-abi`; an incompatible version fails with
 `FLICK-F014` at the manifest entry instead of issuing a silent foreign call.
+An official package built into the compiler is checked as well, at the
+dependency that brings it in: `ui` requires `flick.javascript-ffi` `^0.1.0`.
 
 A library that provides a plugin names its WebAssembly component, a path
 inside the library (see [plugins.md](../plugins/)):

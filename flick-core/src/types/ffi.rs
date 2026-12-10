@@ -383,6 +383,8 @@ impl Checker<'_> {
             .as_ref()
             .and_then(|abi| abi.catch_lang_item.as_deref())
             .and_then(Lang::from_name)
+            // a role this run's packages do not declare is no type to catch into
+            .filter(|&role| lang::table().find(role).is_some())
             .unwrap_or(Lang::JsValue);
         #[cfg(target_arch = "wasm32")]
         let catch_lang = {

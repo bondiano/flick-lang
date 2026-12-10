@@ -14,7 +14,7 @@ use crate::plugin::derive::{Declared, Named, target_in};
 use crate::plugin::reach::Reach;
 use crate::plugin::render::{Rendered, render};
 use crate::plugin::source::{BlockSource, token_kind};
-use crate::plugin::{Expander, Failure};
+use crate::plugin::{Expander, Failure, first_party};
 use crate::source::Span;
 use crate::syntax::cst::Node;
 use crate::types::is_type;
@@ -125,6 +125,21 @@ impl Call<'_, '_> {
         let loader = self.loader;
         let m = &loader.modules[self.module];
         let at = Span::new(m.file, class.span.0, class.span.1);
+        // a class of a built-in module named without an import, as
+        // `Cli.Value`, is derived only where its package is declared
+        let imported = (m.syntax.imports.iter()).any(|i| i.qualifier() == class.qualifier);
+        if !class.qualifier.is_empty()
+            && !imported
+            && let Err(Some(owner)) =
+                first_party::applies(loader.packages_of(&m.root).as_deref(), &class.qualifier)
+        {
+            let message = format!(
+                "the derive `{}.{}` belongs to the package `{owner}`, which is not declared",
+                class.qualifier, class.name
+            );
+            diagnostics.push(loader.undeclared(self.module, owner, message, at));
+            return None;
+        }
         let Some((package, qualified)) = loader.derive_of(m, &class.qualifier, &class.name) else {
             if !keep {
                 let message = format!(
