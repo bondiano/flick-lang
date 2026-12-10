@@ -77,6 +77,52 @@ main : Unit ->{Host.Console} Unit
 let main () = Platform.stdout_line "ready"
 ```
 
+### SQLite (`Vm.Sqlite`)
+
+`Vm.Sqlite`, the other module of `packages/vm-host`, gives a program one SQLite connection through the `Sqlite` service. It needs a `flick` or `flick-vm` built with the `sqlite` Cargo feature, which compiles SQLite from source and links it statically; official releases do not enable it. Without it, on the deterministic host and on `wasm32`, opening a database fails with the reason `Unavailable` and a message saying why. On the JS and Go targets the module is gated by `@when "vm"`, so a use of it is `FLICK-P064`.
+
+- `memory`, `file path` and `layer config` open the connection, and the end of their `provide` closes it. `config path` is read-write, creates a missing file and has no timeout; `":memory:"` is a private database in memory.
+- `query sql params` returns the column names and rows of one statement, and `execute sql params` how many rows it inserted, updated or deleted. Parameters are positional (`?`, `?NNN`). Values are `Null`, `Integer Int64`, `Real Float`, `Text String` and `Blob Bytes`, as SQLite stores them. A statement is prepared, run and finalized within the call, so nothing of it outlives the call.
+- `transaction body` commits when `body` succeeds and rolls back when it fails or is interrupted. Inside another transaction it is a savepoint, so its failure undoes only its own writes. Statements other fibers run on the connection wait until the transaction ends.
+- A failure is `SqliteError { reason, code, message }`: `reason` is `Unavailable`, `AccessDenied`, `Interrupted`, `Busy`, `Constraint` or `Failed`, and `code` is SQLite's extended result code, or `0` when the host refused before SQLite ran.
+- A database file needs the `fs` capability, which the host checks before SQLite opens or creates anything; a database in memory needs none. A statement cannot open another file: `ATTACH` of a file, `VACUUM INTO`, the `temp_store_directory` and `data_store_directory` pragmas and `load_extension` fail with `AccessDenied` before SQLite touches the file. `ATTACH ':memory:'` and a plain `VACUUM` work.
+- Statements run on the VM thread. A long one stops when the VM's host interruption is raised (`SIGINT` or `SIGTERM` under `flick run` and Quickbins, or an embedder's flag) when `statement_timeout_ms` of its `config` passes, or when the sandbox's `wall_time` budget runs out; the VM then interrupts its fiber or ends, and an open transaction rolls back. `Fiber.interrupt` or a `timeout` from another fiber cannot stop a statement that is running and takes effect when it returns. A connection waits up to 5 seconds for a lock another connection holds, then fails with `Busy`.
+
+```flick
+# import Bytes exposing (Bytes)
+# type Value = Null | Integer Int64 | Real Float | Text String | Blob Bytes
+# instance Show Value =
+#   let show _ = "value"
+# type alias Rows = { columns : List String; rows : List (List Value) }
+# type alias Failure = { code : Int; message : String }
+# type error SqliteError = SqliteError Failure
+# service Sqlite =
+#   run_query : String -> List Value ->{Async; SqliteError} Rows
+#   run_execute : String -> List Value ->{Async; SqliteError} Int
+# file : String -> Layer none {SqliteError} {Sqlite}
+# let file _ = Layer.effect Sqlite (task { Fail.fail (SqliteError { code = 0; message = "" }) })
+# query : String -> List Value ->{Async, Sqlite; SqliteError} Rows
+# let query = Sqlite.run_query
+# execute : String -> List Value ->{Async, Sqlite; SqliteError} Int
+# let execute = Sqlite.run_execute
+# transaction : (Eff {Sqlite | r} e a)^c ->{Async, Sqlite | r; SqliteError | e} a
+# let transaction body = await body
+#
+@when "vm"
+module App.Notes exposing (main)
+
+main : Unit ->{Host.Console, Async; AppError} Unit
+let main () =
+  try
+    provide file "notes.db" {
+      ignore (execute "CREATE TABLE IF NOT EXISTS notes (body TEXT)" [])
+      transaction (task { ignore (execute "INSERT INTO notes VALUES (?)" [Text "hello"]) })
+      Platform.stdout_line (show (query "SELECT count(*) FROM notes" []).rows)
+    }
+  with
+  | SqliteError failure -> Platform.stdout_line failure.message
+```
+
 ### Cargo features
 
 | Crate & feature | Default | Capability |
@@ -84,11 +130,12 @@ let main () = Platform.stdout_line "ready"
 | `flick-vm`: `native-host` | yes | Native OS services (`rustix`, filesystem, child processes, attach sockets, live wall clock). Disabled on `wasm32`. |
 | `flick-vm`: `record-shapes` | yes | Structural record shape tables and shape-transition caches. Enabled in `flick-vm-wasm`. |
 | `flick-vm`: `http` | yes | Native `Http.Server` listener and worker threads (implies `native-host`). Without it, `Http.Server.serve` fails at target check (`FLICK-P012`). |
+| `flick-vm`: `sqlite` | no | `Vm.Sqlite`: SQLite 3.54 compiled from source by `rusqlite` and linked statically (implies `native-host`; needs a C compiler; about 2 MB of the binary). Without it, opening a database fails with `Unavailable`. |
 | `flick-vm`: `ffi` | yes | In-process Unix C shared library FFI (`libloading`, `libffi`, `flick.c-ffi@0.1.0`; implies `native-host`). Without it or on `wasm32`, C FFI bindings fail at target check (`FLICK-P012`). |
 | `flick-vm`: `wasm-region-emit` | via `native-regions` | Pure-Rust `wasm-encoder` emitter and pluggable `RegionBackend` seam for Tier-2 loops and pure regions (no `wasmtime`/`wasmparser` dependency). Enabled in `flick-vm-wasm`. |
 | `flick-vm`: `native-regions` | yes | Native Tier-2 execution via `wasmparser` validation and `wasmtime` + Cranelift compilation (implies `wasm-region-emit`). |
 | `flick-vm`: `vm-plugins` | no (`flick` enables via `vm`) | `flick:vm-plugin@0.1.0` component host (`wasmtime` component model on native; JS-transpiled `jco` bridge in `flick-vm-wasm`). |
-| `flick`: `vm`, `http`, `ffi`, `native-regions` | `vm`, `http` (default) | CLI integration for `--target vm`. A `flick` built with `--no-default-features` excludes the VM and reports `FLICK-P013` on `--target vm`. |
+| `flick`: `vm`, `http`, `ffi`, `native-regions`, `sqlite` | `vm`, `http` (default) | CLI integration for `--target vm`; `sqlite` turns on `flick-vm`'s `sqlite` for `flick run --target vm`, while a Quickbin takes SQLite from the `flick-vm` it is packed onto. A `flick` built with `--no-default-features` excludes the VM and reports `FLICK-P013` on `--target vm`. |
 
 ### Native vs. browser `wasm32` runtime
 
@@ -129,6 +176,7 @@ Every guarantee below states its exact verification status:
 | Tier 2 browser WebAssembly regions vs. Tier 1 / Tier 0 (bailouts, invalidation & handle cleanup) | **Differential** | [`tools/vm-wasm/index.mjs`](https://github.com/bondiano/flick-lang/blob/main/tools/vm-wasm/index.mjs), [`tools/vm-wasm/regions_checks.mjs`](https://github.com/bondiano/flick-lang/blob/main/tools/vm-wasm/regions_checks.mjs), [`docs/test/repl-wasm-parity.test.ts`](https://github.com/bondiano/flick-lang/blob/main/docs/test/repl-wasm-parity.test.ts), [`docs/e2e/repl-regions.spec.ts`](https://github.com/bondiano/flick-lang/blob/main/docs/e2e/repl-regions.spec.ts) (`just vm-wasm`) |
 | `.fvm` save/load roundtrip equivalence vs. uninterrupted Tier 0 (350 generated seeds, DAG sharing, `Ref` cycles, zero leaks) | **Differential** | [`flick-model/tests/model/memory_image_roundtrip.rs`](https://github.com/bondiano/flick-lang/blob/main/flick-model/tests/model/memory_image_roundtrip.rs), [`flick-vm/src/image/tests.rs`](https://github.com/bondiano/flick-lang/blob/main/flick-vm/src/image/tests.rs), [`flick-vm/src/image/tests_modules.rs`](https://github.com/bondiano/flick-lang/blob/main/flick-vm/src/image/tests_modules.rs) |
 | Hot-swap & migration runtime parity against `flick-model` session oracle | **Differential** | [`flick-model/tests/model/hotswap_vm_diff/mod.rs`](https://github.com/bondiano/flick-lang/blob/main/flick-model/tests/model/hotswap_vm_diff/mod.rs), [`flick-model/tests/model/hotswap.rs`](https://github.com/bondiano/flick-lang/blob/main/flick-model/tests/model/hotswap.rs), [`flick-model/tests/model/hotswap_migrations.rs`](https://github.com/bondiano/flick-lang/blob/main/flick-model/tests/model/hotswap_migrations.rs) |
+| `Vm.Sqlite`: parameters, memory and file databases read by a fresh `flick-vm` process and Quickbin, transactions, interruption and timeouts, file policy, and the runtime without the feature | **Tested** | [`flick-vm/tests/sqlite.rs`](https://github.com/bondiano/flick-lang/blob/main/flick-vm/tests/sqlite.rs) |
 | HTTP server, connection/timeout limits, worker certification, graceful shutdown & keep-alive relink on hot swap | **Tested** | [`flick-vm/tests/http_server.rs`](https://github.com/bondiano/flick-lang/blob/main/flick-vm/tests/http_server.rs), [`flick-vm/tests/http_limits.rs`](https://github.com/bondiano/flick-lang/blob/main/flick-vm/tests/http_limits.rs), [`flick/tests/cli/vm_http.rs`](https://github.com/bondiano/flick-lang/blob/main/flick/tests/cli/vm_http.rs), [`flick/tests/cli/vm_http_hot_reload_guide/mod.rs`](https://github.com/bondiano/flick-lang/blob/main/flick/tests/cli/vm_http_hot_reload_guide/mod.rs) |
 | Warm `.fvm` image execution across Tiers 0, 1, and 2 & CLI image loading | **Tested** | [`flick-vm/tests/warm_image_tiers.rs`](https://github.com/bondiano/flick-lang/blob/main/flick-vm/tests/warm_image_tiers.rs), [`flick/tests/cli/vm_image.rs`](https://github.com/bondiano/flick-lang/blob/main/flick/tests/cli/vm_image.rs) |
 | Runtime hot-swap invalidation, two-version execution, atomic migration rollback & REPL `:redef` / `:migrate` | **Tested** | [`flick-vm/tests/hot_swap.rs`](https://github.com/bondiano/flick-lang/blob/main/flick-vm/tests/hot_swap.rs), [`flick-vm/tests/hot_swap_migrations.rs`](https://github.com/bondiano/flick-lang/blob/main/flick-vm/tests/hot_swap_migrations.rs), [`flick-vm/tests/hot_swap_invalidation.rs`](https://github.com/bondiano/flick-lang/blob/main/flick-vm/tests/hot_swap_invalidation.rs), [`flick-vm/tests/hot_swap_handlers.rs`](https://github.com/bondiano/flick-lang/blob/main/flick-vm/tests/hot_swap_handlers.rs), [`flick-vm/tests/hot_swap_edge_cases.rs`](https://github.com/bondiano/flick-lang/blob/main/flick-vm/tests/hot_swap_edge_cases.rs), [`flick/tests/cli/repl_redef.rs`](https://github.com/bondiano/flick-lang/blob/main/flick/tests/cli/repl_redef.rs) |

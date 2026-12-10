@@ -422,3 +422,46 @@ let update orig = { ...orig; count = 2 }
     let problems = validate_module(&module);
     assert!(problems.is_empty(), "post-opt: {problems:?}");
 }
+
+/// A generic local-state helper calls itself with the region of its own
+/// signature: that region is one of its type arguments, in binder order.
+#[test]
+fn recursive_local_helpers_pass_their_own_region() {
+    let src = "module App exposing (count)\n\
+               type alias Slot a = { mut value : a }\n\
+               type Cells (s : Region) a = Done | More (Local s (Slot a)) (Cells s a)\n\
+               slot : a ->{mut s} Local s (Slot a)\n\
+               let slot x = { value = x }\n\
+               fill : Int -> (Int -> a)^c -> Cells s a ->{mut s} Cells s a\n\
+               let rec fill i f acc = if i < 0 then acc else fill (i - 1) f (More (slot (f i)) acc)\n\
+               count : Unit -> Int\n\
+               let count () = mut {\n  match fill 1 (fun i -> i) Done with\n  | Done -> 0\n  | More _ _ -> 1\n}\n";
+    let module = lower_text("App", src).expect("a recursive generic local helper");
+    assert_eq!(validate_module(&module), Vec::<String>::new());
+    let mut exprs = Vec::new();
+    collect_exprs(find_body(&module, "fill"), &mut exprs);
+    let recursive: Vec<Vec<String>> = exprs
+        .iter()
+        .filter_map(|e| match &e.kind {
+            ExprKind::Global {
+                name, type_args, ..
+            } if name == "fill" => Some(type_args.iter().map(ToString::to_string).collect()),
+            _ => None,
+        })
+        .collect();
+    let own = module
+        .items
+        .iter()
+        .find_map(|item| match &item.kind {
+            ItemKind::Value {
+                name, type_params, ..
+            } if name == "fill" => Some(type_params.clone()),
+            _ => None,
+        })
+        .expect("`fill` is lowered");
+    assert!(
+        own.contains(&"s".to_owned()),
+        "the region is a parameter: {own:?}"
+    );
+    assert_eq!(recursive, [own]);
+}

@@ -1,0 +1,95 @@
+// A bundle of a named dictionary is about the fields it holds, so a lemma
+// about another method or another superclass certifies nothing, whatever
+// class head or builder the two dictionaries share. A dictionary with no
+// definition to read, a parameter or foreign code, gets no bundle.
+module App.NamedKeysBroken exposing (..)
+
+class KeyEq a =
+  key_eq : a -> a -> Bool
+  law reflexive (x : a) where holds (key_eq x x)
+
+class KeyEq a => KeyHash a =
+  key_hash : a -> Bool
+  law respects (x : a) (y : a) (same : holds (key_eq x y)) where equal (key_hash x) (key_hash y)
+
+all_equal : Bool -> Bool -> Bool
+let all_equal _ _ = true
+
+constant_hash : Bool -> Bool
+let constant_hash _ = false
+
+equality : KeyEq.Dict Bool
+let equality = KeyEq.dictionary { key_eq = all_equal }
+
+mk : KeyEq.Dict Bool -> (Bool -> Bool) -> KeyHash.Dict Bool
+let mk e h = KeyHash.dictionary { KeyEq = e; key_hash = h }
+
+proof all_reflexive (x : Bool) where holds (all_equal x x) = refl
+
+proof constant_respects (x : Bool) (y : Bool) (same : holds (all_equal x y))
+where equal (constant_hash x) (constant_hash y) = refl
+
+// the hash is `identity`: the lemma of `constant_hash` proves nothing of it,
+// and the law itself is false at `true` and `false`
+by_identity : KeyHash.Dict Bool
+let by_identity = mk equality identity
+
+proof identity_laws
+where lawful KeyHash Bool from by_identity = {
+  KeyEq = { reflexive = all_reflexive }
+  respects = constant_respects
+}
+
+proof identity_respects (x : Bool) (y : Bool) (same : holds (all_equal x y))
+where equal (identity x) (identity y) =
+  match x with
+  | true ->
+    match y with
+    | true -> refl
+    | false -> refl
+  | false -> refl
+
+// the superclass never holds: reflexivity fails though the hash is constant
+never : KeyEq.Dict Bool
+let never = KeyEq.dictionary { key_eq = fun _ _ -> false }
+
+broken : KeyHash.Dict Bool
+let broken = mk never constant_hash
+
+proof broken_laws
+where lawful KeyHash Bool from broken = {
+  KeyEq = { reflexive = all_reflexive }
+  respects = constant_respects
+}
+
+proof never_reflexive (x : Bool) where holds ((fun _ _ -> false) x x) = refl
+
+// no definition to read
+proof given (d : KeyHash.Dict Bool)
+where lawful KeyHash Bool from d = {
+  KeyEq = { reflexive = all_reflexive }
+  respects = constant_respects
+}
+
+proof unnamed
+where lawful KeyHash Bool from mk equality constant_hash = {
+  KeyEq = { reflexive = all_reflexive }
+  respects = constant_respects
+}
+
+supplied : KeyEq.Dict Bool
+foreign pure supplied from "./keys.mjs" "supplied"
+
+proof foreign_laws
+where lawful KeyEq Bool from supplied = {
+  reflexive = all_reflexive
+}
+
+//~ FLICK-T081 @40:14-40:31 does not close the goal `Prelude.identity x = Prelude.identity y`
+//~ FLICK-T090 @49:16-49:20 needs `true = false`
+//~ FLICK-T081 @61:25-61:38 does not close the goal `false = true`; `all_reflexive` proves
+//~ FLICK-T081 @62:14-62:31 `same` proves `false = true`
+//~ FLICK-T080 @65:73-65:77 `never_reflexive` is false
+//~ FLICK-T082 @68:1-72:2 `d` is no top-level value: name the dictionary
+//~ FLICK-T082 @74:1-78:2 `mk equality constant_hash` is no top-level value
+//~ FLICK-T082 @83:1-86:2 `App.NamedKeysBroken.supplied` is foreign code

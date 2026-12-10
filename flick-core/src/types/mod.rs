@@ -187,7 +187,7 @@ pub use patterns::is_pattern;
 pub use pipes::{
     applied_order, composed_key, composition, param_key, result_key, right_application,
 };
-pub use proof_bundles::record;
+pub use proof_bundles::{named_subject, record};
 pub use proof_decls::{
     Bundle, GoalSyntax, GoalType, Law, LawObligation, ProofEvidence, ProofInfo, ProofStatus,
     goal_syntax,
