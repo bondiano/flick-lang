@@ -7,7 +7,7 @@ use flick_core::types::OpClass;
 
 use super::verify_bytecode::BytecodeVerifyError;
 use super::verify_bytecode_instr::{check_slot, check_source};
-use crate::tier1::opcode::{CompiledHandlerOp, Instr, MAX_TAIL_ARGS, Prepared};
+use crate::engine::opcode::{CompiledHandlerOp, Instr, MAX_TAIL_ARGS, Prepared};
 
 fn check_pc(
     func_idx: usize,

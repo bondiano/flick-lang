@@ -3,7 +3,7 @@
 //! - [`stdlib`] is the tier-neutral standard primitive library, Stage 4
 //!   cooperative runtime helpers, Stage 5 host modes and `HostBridge`, and the
 //!   caller-supplied fuel/allocation accounting hooks shared by all VM tiers.
-//! - [`tier0`] is the reference counted heap and executor specified in
+//! - [`reference`] is the reference counted heap and executor specified in
 //!   `docs/formal/memory.md`, executing `dup`/`drop`/`reuse` directly without
 //!   relying on Rust `Rc` or a tracing collector, and delegating all primitive
 //!   and host operations to [`stdlib`].
@@ -21,6 +21,8 @@ pub mod debug;
 #[forbid(unsafe_code)]
 #[cfg(not(target_arch = "wasm32"))]
 pub mod embed;
+#[forbid(unsafe_code)]
+pub mod engine;
 pub mod ffi;
 #[forbid(unsafe_code)]
 pub mod image;
@@ -36,6 +38,8 @@ mod quickbin_stamp;
 #[forbid(unsafe_code)]
 pub mod record_shapes;
 #[forbid(unsafe_code)]
+pub mod reference;
+#[forbid(unsafe_code)]
 #[cfg(not(target_arch = "wasm32"))]
 pub mod runner;
 #[forbid(unsafe_code)]
@@ -44,12 +48,6 @@ pub mod sandbox;
 pub mod session;
 #[forbid(unsafe_code)]
 pub mod stdlib;
-#[forbid(unsafe_code)]
-pub mod tier0;
-#[forbid(unsafe_code)]
-pub mod tier1;
-#[forbid(unsafe_code)]
-pub mod tier2;
 
 /// Returns `true` when this `flick-vm` build supports in-process native C FFI
 /// (`dlopen` + `libffi` on Unix targets).

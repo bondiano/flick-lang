@@ -14,8 +14,8 @@ use std::iter;
 
 use flick_core::ir::memory::{MemorySpan, Name};
 
-use crate::tier0::causes::StoredReason;
-use crate::tier0::{CauseToken, Error, Heap};
+use crate::reference::causes::StoredReason;
+use crate::reference::{CauseToken, Error, Heap};
 
 pub use frames::{DebugContinuation, DebugFrame, DebugHandler, DebugSnapshot, DebugValue};
 pub(crate) use frames::{FrameNames, preview};

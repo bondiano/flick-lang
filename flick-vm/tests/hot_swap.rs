@@ -1,8 +1,8 @@
 //! Integration tests for live VM hot swap (#990):
 //! - two-version execution (suspended frame inside old `render` completes on old
 //!   code; next call enters swapped `render`; pre-swap closures keep old code)
-//!   on both Tier 0 and Tier 1;
-//! - Tier 1 fused bytecode cache invalidation + `RegionInvalidator` hook;
+//!   on both Reference and the Engine;
+//! - the Engine fused bytecode cache invalidation + `RegionInvalidator` hook;
 //! - incompatible swap atomic refusal listing EVERY transitively dependent
 //!   binding across multi-module chains;
 //! - bytecode verification before committing any swap.
@@ -22,11 +22,11 @@ use flick_core::ir::{BinOp, Lit};
 use flick_core::numeric::{Arith, Num};
 use flick_core::types::{Atom, Binder, Elem, Elided, Kind, Row, Type};
 
+use flick_vm::reference::HostMode;
 use flick_vm::session::{
     EvalOutcome, ExecutionTier, HandlerKind, HotSwapError, RegionInvalidator, StepEvalOutcome,
     SwapBinding, SwapDefinitionsRequest, VmSession,
 };
-use flick_vm::tier0::HostMode;
 use support::{
     add_const_program, int_task_phrase, int_ty, named_row, pure_fun, render_handler_program,
     render_two_version_program, rt_fun, unit_ty,
@@ -62,8 +62,8 @@ fn run_two_version_render_scenario(tier: ExecutionTier) {
         .start_step_existing(&Name::new("App", "driver"), tier)
         .expect("start driver task");
     let pause_steps = match tier {
-        ExecutionTier::Tier0 => 7,
-        ExecutionTier::Tier1 | ExecutionTier::Tier2 => 6,
+        ExecutionTier::Reference => 7,
+        ExecutionTier::Engine | ExecutionTier::EngineNative => 6,
     };
     assert!(matches!(
         session
@@ -96,17 +96,17 @@ fn run_two_version_render_scenario(tier: ExecutionTier) {
 }
 
 #[test]
-fn suspended_frame_and_captured_closure_preserve_two_version_semantics_on_tier0_and_tier1() {
-    run_two_version_render_scenario(ExecutionTier::Tier0);
-    run_two_version_render_scenario(ExecutionTier::Tier1);
-    run_two_version_render_scenario(ExecutionTier::Tier2);
+fn suspended_frame_and_captured_closure_preserve_two_version_semantics_on_reference_and_engine() {
+    run_two_version_render_scenario(ExecutionTier::Reference);
+    run_two_version_render_scenario(ExecutionTier::Engine);
+    run_two_version_render_scenario(ExecutionTier::EngineNative);
 }
 
 #[test]
 #[allow(clippy::too_many_lines)]
-fn tier1_fused_bytecode_invalidates_and_notifies_region_invalidator() {
+fn engine_fused_bytecode_invalidates_and_notifies_region_invalidator() {
     let mut session = VmSession::with_host_mode(HostMode::Deterministic);
-    session.set_tier(ExecutionTier::Tier1);
+    session.set_tier(ExecutionTier::Engine);
 
     let log = Arc::new(Mutex::new(Vec::new()));
     session.register_region_invalidator(Box::new(RecordingInvalidator {
@@ -158,17 +158,17 @@ fn tier1_fused_bytecode_invalidates_and_notifies_region_invalidator() {
     });
     let caller = Name::new("B", "caller");
     assert_eq!(
-        session.eval_phrase_on_tier(ExecutionTier::Tier1, &prog, &caller),
+        session.eval_phrase_on_tier(ExecutionTier::Engine, &prog, &caller),
         EvalOutcome::Value {
             rendered: "18".to_owned(),
             stdout: String::new(),
         }
     );
     let stats = session
-        .cached_tier1_stats(&caller)
-        .expect("caller cached on tier 1");
+        .cached_engine_stats(&caller)
+        .expect("caller cached on the Engine");
     assert!(stats.fused_compute > 0);
-    assert_eq!(session.tier1_cache_len(), 1);
+    assert_eq!(session.engine_cache_len(), 1);
 
     let report = session
         .swap_definitions(SwapDefinitionsRequest::new(
@@ -180,7 +180,7 @@ fn tier1_fused_bytecode_invalidates_and_notifies_region_invalidator() {
         ))
         .expect("swap A.helper");
     assert!(report.bytecode_verified);
-    assert_eq!(session.tier1_cache_len(), 0);
+    assert_eq!(session.engine_cache_len(), 0);
     assert_eq!(
         report.invalidated_bindings,
         vec![Name::new("A", "helper"), Name::new("B", "caller")]
@@ -227,8 +227,9 @@ fn tier1_fused_bytecode_invalidates_and_notifies_region_invalidator() {
         ..Default::default()
     };
     let t1_res =
-        session.eval_phrase_on_tier(ExecutionTier::Tier1, &probe, &Name::new("Probe", "run"));
-    let t0_res = session.eval_existing_on_tier(ExecutionTier::Tier0, &Name::new("Probe", "run"));
+        session.eval_phrase_on_tier(ExecutionTier::Engine, &probe, &Name::new("Probe", "run"));
+    let t0_res =
+        session.eval_existing_on_tier(ExecutionTier::Reference, &Name::new("Probe", "run"));
     assert_eq!(t1_res, t0_res);
     assert_eq!(
         t1_res,

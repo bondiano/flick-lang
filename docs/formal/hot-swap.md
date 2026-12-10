@@ -96,7 +96,7 @@ and `Quot.sound`):
 
 ### Out of scope
 
-- Runtime `VmSession` hot-swap execution, Tier-1/Tier-2 prepared-cache and
+- Runtime `VmSession` hot-swap execution, the Engine's prepared-cache and
   native-region invalidation, REPL `:redef` / `:migrate` / `--attach`, and
   `.fvm` image save/load are outside the Lean model and are verified
   differentially against `check_scheme_compatibility`, `generate_session`, and

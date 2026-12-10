@@ -4,7 +4,7 @@
 use std::path::Path;
 
 use flick_model::run;
-use flick_vm::tier0::{Error, Heap, ProgramOutcome, Value};
+use flick_vm::reference::{Error, Heap, ProgramOutcome, Value};
 
 use super::check_fixture;
 

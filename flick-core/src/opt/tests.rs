@@ -285,7 +285,7 @@ fn matches_test_each_tag_once_and_skip_the_last_test() {
     assert!(!js.contains("s._tag === \"Dot#"), "{js}");
     assert!(js.contains("{ _tag: \"Rect#"), "{js}");
     assert!(js.contains("_0: 2, _1: 3 }"), "{js}");
-    assert!(js.contains("export const unit = ($_) => 6;"), "{js}");
+    assert!(js.contains("export const unit = () => 6;"), "{js}");
 }
 
 #[test]

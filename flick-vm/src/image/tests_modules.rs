@@ -11,8 +11,8 @@ use flick_core::types::Type;
 
 use super::tests::{adder_module_program, apply_global_program, partial_consumer_program};
 use super::{ImageError, SaveSelection, VmImage};
+use crate::reference::{Data, HostMode, Value};
 use crate::session::{EvalOutcome, VmSession};
-use crate::tier0::{Data, HostMode, Value};
 
 fn mk_interface(
     module: &str,

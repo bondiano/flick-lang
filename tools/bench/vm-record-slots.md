@@ -1,10 +1,10 @@
-# Tier 1 closed-record reads
+# Closed-record reads on the Engine
 
 With 32-field records, slot reads at the middle and last positions took 15.6% and 26.6% less time in the median matched run. All seven runs favored the slot at both positions. First-field reads on both widths and the four-field middle and last reads had smaller changes with mixed signs. The two-round projection workload favored slots in four of seven matched runs.
 
-The follow-up measures open-field reads, record construction and structural edits on shared layouts. [Shared record shapes and Tier 1 field caches](vm-record-shapes.md)
+The follow-up measures open-field reads, record construction and structural edits on shared layouts. [Shared record shapes and the Engine field caches](vm-record-shapes.md)
 
-The baseline for #1338 is `3e66eaad8d81d55b5ab4718f45c912f29d620385`. The candidate was built from that revision with the closed-record slot changes in this patch. Both CLI executables used Rust 1.100.1 and the optimized Cargo `e2e` profile on an Apple M4 Max with 64 GiB, macOS 26.6.2 arm64. Each compiler built its own release-mode VM images. Node 26.13.1 ran the harness. Timed executions used Tier 1 with counters off.
+The baseline for #1338 is `3e66eaad8d81d55b5ab4718f45c912f29d620385`. The candidate was built from that revision with the closed-record slot changes in this patch. Both CLI executables used Rust 1.100.1 and the optimized Cargo `e2e` profile on an Apple M4 Max with 64 GiB, macOS 26.6.2 arm64. Each compiler built its own release-mode VM images. Node 26.13.1 ran the harness. Timed executions used the Engine with counters off.
 
 | Measured executable | SHA-256 |
 | --- | --- |
@@ -30,7 +30,7 @@ Cells show median (IQR). IQR is the 75th minus the 25th percentile using linear 
 
 ## Cold bytecode preparation
 
-For each decoded image the control example times seven pairs of Tier 1 preparations in one process. Each call validates the memory IR and builds fresh bytecode for the same entry (`App.Main.main`) and service root (`Host.live`). The order alternates between slot first and name first. Timing excludes file access, image decoding, control creation, destruction of the prepared bytecode and VM execution. The OS and allocator caches may be warm.
+For each decoded image the control example times seven pairs of the Engine preparations in one process. Each call validates the memory IR and builds fresh bytecode for the same entry (`App.Main.main`) and service root (`Host.live`). The order alternates between slot first and name first. Timing excludes file access, image decoding, control creation, destruction of the prepared bytecode and VM execution. The OS and allocator caches may be warm.
 
 | Fixture | Named, ms (IQR) | Indexed, ms (IQR) | Indexed vs name, % (IQR) |
 | --- | ---: | ---: | ---: |
@@ -70,7 +70,7 @@ One full source-to-exit run of the unchanged 200-round `projection_sites.fl` on 
 
 ## Field-read counts
 
-Tier 1 disassembly showed 96 `field` instructions in the baseline field fixture and 304 in the baseline projection fixture. The candidate emitted `field_slot` at all 400 sites.
+The Engine disassembly showed 96 `field` instructions in the baseline field fixture and 304 in the baseline projection fixture. The candidate emitted `field_slot` at all 400 sites.
 
 The fields fixture contained 96 static slot operations. Outside the timing window, the instrumented candidate executed 606,144 indexed reads, 0 slot fallbacks and 0 named reads. The same-binary control executed 606,144 named reads. Both dispatched 1,668,210 instructions and entered 38,074 frames.
 
@@ -89,7 +89,7 @@ FLICK_STD_PATH="$PWD/packages/std" node tools/bench/vm-record-slots.mjs \
   --samples 7 --reads 100000 --sites-rounds 2 > samples.json
 ```
 
-The harness emits every sample and computes the summaries above. The loop checksums for an even read count `n` and slot `k` are `n × (k + 1.5)`. The full source workload runs with `flick run --target vm --vm-tier 1 --profile release tools/bench/projection_sites.fl`.
+The harness emits every sample and computes the summaries above. The loop checksums for an even read count `n` and slot `k` are `n × (k + 1.5)`. The full source workload runs with `flick run --target vm --vm-the Engine --profile release tools/bench/projection_sites.fl`.
 
 <details>
 <summary>Raw paired timings</summary>

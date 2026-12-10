@@ -59,7 +59,7 @@ impl VmReplEngine {
         let lowered = lower::lower(&checked.compilation, slice::from_ref(&entry), false)?;
         let id = self
             .vm
-            .start_debug_eval(&lowered.program, &entry, ExecutionTier::Tier1)
+            .start_debug_eval(&lowered.program, &entry, ExecutionTier::Engine)
             .map_err(|error| error.to_string())?;
         self.debug_task = Some(DebugTask {
             id,

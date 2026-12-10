@@ -14,9 +14,9 @@ use super::host::HostRegistry;
 use super::signature::{collect_image_host_bindings, decompose_function_type};
 use super::value::EmbedValue;
 use crate::image::{LoadReport, VmImage};
+use crate::reference::{HostMode, SuspendedSessionEval, list_pending_embed_host_tasks};
 use crate::sandbox::{CapabilitySet, ResourceLimits, SandboxConfig, verify_image_bytes};
 use crate::session::VmSession;
-use crate::tier0::{HostMode, SuspendedSessionEval, list_pending_embed_host_tasks};
 
 pub(super) struct ActiveEmbedCall {
     #[expect(dead_code, reason = "retained for call handle identity tracking")]

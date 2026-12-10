@@ -12,9 +12,9 @@ use flick_core::types::Type;
 use serde_json::Value;
 
 use crate::image::{compiler_hash, memory_ir_hash};
+use crate::reference::ProgramOutcome;
 use crate::sandbox::{SandboxConfig, SandboxError, check_program_capabilities};
 use crate::session::{EvalOutcome, PrintableEvalOutcome, VmSession};
-use crate::tier0::ProgramOutcome;
 
 use super::config::AttachDiagnosticSink;
 use super::handler_swap::{

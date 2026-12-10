@@ -14,10 +14,10 @@ use flick_core::ir::{BinOp, Lit};
 use flick_core::numeric::{Arith, Num};
 use flick_core::types::OpClass;
 
+use flick_vm::reference::HostMode;
 use flick_vm::session::{
     EvalOutcome, ExecutionTier, StepEvalOutcome, SwapBinding, SwapDefinitionsRequest, VmSession,
 };
-use flick_vm::tier0::HostMode;
 use support::{add_const_program, int_global_program};
 
 fn fn_def(params: Vec<u32>, instructions: Vec<Instruction>, ret: u32) -> Function {
@@ -207,8 +207,8 @@ fn run_active_handler_swap_scenario(tier: ExecutionTier) {
         .start_step_existing(&Name::new("App", "run_handler"), tier)
         .expect("start running handler");
     let pause_steps = match tier {
-        ExecutionTier::Tier0 => 13,
-        ExecutionTier::Tier1 | ExecutionTier::Tier2 => 11,
+        ExecutionTier::Reference => 13,
+        ExecutionTier::Engine | ExecutionTier::EngineNative => 11,
     };
     assert!(matches!(
         session
@@ -240,9 +240,9 @@ fn run_active_handler_swap_scenario(tier: ExecutionTier) {
 
 #[test]
 fn running_in_language_handler_picks_up_swapped_render_while_suspended_frame_finishes_old() {
-    run_active_handler_swap_scenario(ExecutionTier::Tier0);
-    run_active_handler_swap_scenario(ExecutionTier::Tier1);
-    run_active_handler_swap_scenario(ExecutionTier::Tier2);
+    run_active_handler_swap_scenario(ExecutionTier::Reference);
+    run_active_handler_swap_scenario(ExecutionTier::Engine);
+    run_active_handler_swap_scenario(ExecutionTier::EngineNative);
 }
 
 #[test]
@@ -250,9 +250,9 @@ fn running_in_language_handler_picks_up_swapped_render_while_suspended_frame_fin
     clippy::too_many_lines,
     reason = "inline IR setup for unboxed StaticClosure pinning regression"
 )]
-fn tier1_pinned_static_closure_survives_hot_swap_and_escapes_to_heap() {
+fn engine_pinned_static_closure_survives_hot_swap_and_escapes_to_heap() {
     let mut session = VmSession::with_host_mode(HostMode::Deterministic);
-    session.set_tier(ExecutionTier::Tier1);
+    session.set_tier(ExecutionTier::Engine);
 
     let base = Program {
         functions: BTreeMap::from([
@@ -341,7 +341,7 @@ fn tier1_pinned_static_closure_survives_hot_swap_and_escapes_to_heap() {
     let _ = session.eval_declarations(&base, "Ui", &[Name::new("Ui", "f")], None, None);
 
     let task = session
-        .start_step_existing(&Name::new("App", "hold"), ExecutionTier::Tier1)
+        .start_step_existing(&Name::new("App", "hold"), ExecutionTier::Engine)
         .expect("start App.hold");
     assert!(matches!(
         session

@@ -1,4 +1,4 @@
-//! Browser WebAssembly engine [`flick_vm::tier2::backend::RegionBackend`] bridge.
+//! Browser WebAssembly engine [`flick_vm::engine::native::backend::RegionBackend`] bridge.
 //!
 //! Instantiates `flick-vm`'s emitted core WebAssembly loop and pure-region
 //! modules synchronously via `new WebAssembly.Module(bytes)` +
@@ -21,13 +21,13 @@ mod wasm_impl {
         region_set_user_global, region_write_bytes, region_write_u32, region_write_u64,
         register_region_bridge,
     };
-    use flick_vm::tier2::backend::{
+    use flick_vm::engine::native::backend::{
         ArenaHost, LoopCallResult, LoopInstance, RegionBackend, RegionExecution, RegionHostData,
         RegionInstantiateSpec, RegionModuleHandle, RegionTables, dispatch_prim_binary,
         dispatch_prim_intrinsic, dispatch_prim_match, dispatch_prim_record_update,
         register_region_backend,
     };
-    use flick_vm::tier2::{MAX_INPUTS, RegionBailoutKind};
+    use flick_vm::engine::native::{MAX_INPUTS, RegionBailoutKind};
     use wasm_bindgen::prelude::*;
 
     // Standalone table for active region host state during re-entrant
@@ -149,7 +149,7 @@ mod wasm_impl {
 
     /// Conservative Wasm call-frame ceiling on browser/Node V8 stacks so deep
     /// non-tail or mutual recursion bails out cleanly through `GL_STACK_BUDGET`
-    /// to Tier 1 before hitting a JS `RangeError` stack overflow.
+    /// to the Engine before hitting a JS `RangeError` stack overflow.
     const MAX_BROWSER_STACK_BUDGET: i32 = 512;
 
     struct EntryHostGuard<'a> {

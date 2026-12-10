@@ -14,11 +14,11 @@ use super::{
     GlobalEntry, ImageError, ImageManifest, ModuleRecord, PreparedMetadata, VmImage, compiler_hash,
     memory_ir_hash,
 };
+use crate::engine;
 use crate::session::VmSession;
 use crate::session::program::collect_block_codes;
-use crate::tier1;
 
-const TIER1_METADATA_VERSION: u32 = 1;
+const ENGINE_METADATA_VERSION: u32 = 1;
 
 /// Selects which modules of a [`VmSession`] to capture in an image.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -286,12 +286,12 @@ pub fn build_static_image(
 }
 
 fn try_prepare_metadata(program: &Program, entry: &Name) -> Option<PreparedMetadata> {
-    let prepared = tier1::prepare(program, entry).ok()?;
+    let prepared = engine::prepare(program, entry).ok()?;
     let stats = prepared.stats();
     let ir_bytes = cbor_encode(program, "memory-ir").ok()?;
     Some(PreparedMetadata {
         entry: entry.clone(),
-        tier1_version: TIER1_METADATA_VERSION,
+        engine_version: ENGINE_METADATA_VERSION,
         functions: stats.functions,
         instructions: stats.instructions,
         fused_compute: stats.fused_compute,

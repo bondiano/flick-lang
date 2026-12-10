@@ -1,4 +1,4 @@
-//! In-process `flick run --target vm` execution on `flick_vm::{tier0, tier1, tier2}`.
+//! In-process `flick run --target vm` execution on `flick_vm::{reference, engine, engine::native}`.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -10,16 +10,16 @@ use flick_core::diagnostics::{Diagnostic, Severity, codes};
 use flick_core::ir::memory::Name as MemoryName;
 use flick_core::project::{self, Compiled, Project};
 use flick_core::source::{FileId, SourceMap, Span};
+use flick_vm::engine::{self, native};
 use flick_vm::ffi::link_program;
 use flick_vm::image::IMAGE_MAGIC;
-use flick_vm::sandbox::CapabilitySet;
-use flick_vm::stdlib::HostBridge;
-use flick_vm::tier0::{
+use flick_vm::reference::{
     Heap, HostMode, execute_main_program_outcome_with_bridge,
     execute_main_program_outcome_with_sink, execute_rooted_main_program_outcome_with_bridge,
     execute_rooted_main_program_outcome_with_sink,
 };
-use flick_vm::{tier1, tier2};
+use flick_vm::sandbox::CapabilitySet;
+use flick_vm::stdlib::HostBridge;
 
 use super::run_attach::{execute_with_attach, has_foreign_calls, render_ffi_link_error};
 use super::run_image::{StdioConsoleSink, finish_report, run_image};
@@ -331,13 +331,13 @@ fn dispatch_lowered_run(
         );
     }
     let needs_bridge = has_foreign_calls(&lowered.program);
-    let explicit_bytecode_tier = matches!(tier, VmTier::Tier1 | VmTier::Tier2)
+    let explicit_bytecode_tier = matches!(tier, VmTier::Engine | VmTier::EngineNative)
         && (options.vm_tier.is_some()
             || project_ref
                 .and_then(|p| p.config.targets.get("vm"))
                 .is_some_and(|t| t.contains_key("tier")));
-    if needs_bridge && (tier == VmTier::Tier0 || !explicit_bytecode_tier) {
-        return execute_tier0_with_bridge(lowered, entry, sources, global);
+    if needs_bridge && (tier == VmTier::Reference || !explicit_bytecode_tier) {
+        return execute_reference_with_bridge(lowered, entry, sources, global);
     }
     execute_lowered(tier, lowered, entry, options.args.clone(), sources, global)
 }
@@ -351,11 +351,11 @@ fn execute_lowered(
     global: &GlobalArguments,
 ) -> ExitCode {
     match tier {
-        VmTier::Tier0 => execute_tier0(lowered, entry, program_args),
-        VmTier::Tier1 | VmTier::Tier2 => execute_bytecode_tier(
+        VmTier::Reference => execute_reference(lowered, entry, program_args),
+        VmTier::Engine | VmTier::EngineNative => execute_bytecode_tier(
             lowered,
             entry,
-            tier == VmTier::Tier2,
+            tier == VmTier::EngineNative,
             program_args,
             sources,
             global,
@@ -400,7 +400,7 @@ fn find_entry_module(
     }
 }
 
-fn execute_tier0(
+fn execute_reference(
     lowered: &lower::LoweredProgram,
     entry: &MemoryName,
     program_args: Vec<String>,
@@ -431,7 +431,7 @@ fn execute_tier0(
     finish_report(&mut heap, report)
 }
 
-fn execute_tier0_with_bridge(
+fn execute_reference_with_bridge(
     lowered: &lower::LoweredProgram,
     entry: &MemoryName,
     sources: &SourceMap,
@@ -472,15 +472,15 @@ fn execute_tier0_with_bridge(
 fn execute_bytecode_tier(
     lowered: &lower::LoweredProgram,
     entry: &MemoryName,
-    use_tier2: bool,
+    use_native: bool,
     program_args: Vec<String>,
     sources: &SourceMap,
     global: &GlobalArguments,
 ) -> ExitCode {
     let mut heap = Heap::new();
     let mut console_sink = StdioConsoleSink;
-    let (result, signal) = interruptible(|| match (use_tier2, &lowered.root) {
-        (true, Some(root)) => tier2::execute_rooted_main_program_outcome_with_sink(
+    let (result, signal) = interruptible(|| match (use_native, &lowered.root) {
+        (true, Some(root)) => native::execute_rooted_main_program_outcome_with_sink(
             &mut heap,
             &lowered.program,
             entry,
@@ -490,7 +490,7 @@ fn execute_bytecode_tier(
             program_args,
             &mut console_sink,
         ),
-        (true, None) => tier2::execute_main_program_outcome_with_sink(
+        (true, None) => native::execute_main_program_outcome_with_sink(
             &mut heap,
             &lowered.program,
             entry,
@@ -499,7 +499,7 @@ fn execute_bytecode_tier(
             program_args,
             &mut console_sink,
         ),
-        (false, Some(root)) => tier1::execute_rooted_main_program_outcome_with_sink(
+        (false, Some(root)) => engine::execute_rooted_main_program_outcome_with_sink(
             &mut heap,
             &lowered.program,
             entry,
@@ -509,7 +509,7 @@ fn execute_bytecode_tier(
             program_args,
             &mut console_sink,
         ),
-        (false, None) => tier1::execute_main_program_outcome_with_sink(
+        (false, None) => engine::execute_main_program_outcome_with_sink(
             &mut heap,
             &lowered.program,
             entry,

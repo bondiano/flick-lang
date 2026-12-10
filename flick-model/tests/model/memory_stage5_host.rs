@@ -15,7 +15,7 @@ use flick_core::source::SourceMap;
 use flick_model::run::{compile, counted_main, counted_main_with_bridge, main_of};
 use flick_model::syntax::Path as ModelPath;
 use flick_test_support::files as fixture_files;
-use flick_vm::tier0::{
+use flick_vm::reference::{
     Error as MemoryError, Heap, HostBridge, HostMode, ProgramOutcome, Reason, Value,
     execute_tests_program_with_bridge,
 };

@@ -1,4 +1,4 @@
-//! In-process `flick test --target vm` execution on `flick_vm::{tier0, tier1, tier2}`.
+//! In-process `flick test --target vm` execution on `flick_vm::{reference, engine, engine::native}`.
 
 use std::io::{self, Write as _};
 use std::path::PathBuf;
@@ -10,13 +10,13 @@ use flick_core::diagnostics::{Diagnostic, Severity, codes};
 use flick_core::ir::memory::Name as MemoryName;
 use flick_core::project;
 use flick_core::source::{FileId, SourceMap, Span};
+use flick_vm::engine::{self, native};
 use flick_vm::ffi::link_program;
-use flick_vm::sandbox::CapabilitySet;
-use flick_vm::tier0::{
+use flick_vm::reference::{
     DiscoveredTest, Heap, HostMode, OnlyMode, TestCaseResult, TestRunOptions, TestRunOutcome,
     discover_tests_program_with_host, execute_tests_program_with_options, format_forbid_only,
 };
-use flick_vm::{tier1, tier2};
+use flick_vm::sandbox::CapabilitySet;
 
 use super::test_report::{ReportItem, emit_report, push_suite_results};
 use super::{VmTier, lower, resolve_tier_with_options, target_override};
@@ -171,7 +171,7 @@ fn default_seed() -> u32 {
 }
 
 fn render_prepare_error(
-    err: &tier1::PrepareError,
+    err: &engine::PrepareError,
     sources: &SourceMap,
     global: &GlobalArguments,
 ) -> ExitCode {
@@ -188,9 +188,9 @@ fn render_prepare_error(
 }
 
 enum PreparedSuite {
-    Tier0,
-    Tier1(Box<tier1::Prepared>),
-    Tier2(tier2::Prepared),
+    Reference,
+    Engine(Box<engine::Prepared>),
+    EngineNative(native::Prepared),
 }
 
 struct DiscoveredSuite<'a> {
@@ -210,31 +210,31 @@ fn discover_suites<'a>(
     let mut discovered = Vec::with_capacity(entries.len());
     for entry in entries {
         let prepared = match tier {
-            VmTier::Tier0 => PreparedSuite::Tier0,
-            VmTier::Tier1 => {
+            VmTier::Reference => PreparedSuite::Reference,
+            VmTier::Engine => {
                 let image = match lowered.root.as_ref() {
-                    Some(root) => tier1::prepare_rooted(&lowered.program, entry, root),
-                    None => tier1::prepare(&lowered.program, entry),
+                    Some(root) => engine::prepare_rooted(&lowered.program, entry, root),
+                    None => engine::prepare(&lowered.program, entry),
                 };
                 match image {
-                    Ok(image) => PreparedSuite::Tier1(Box::new(image)),
+                    Ok(image) => PreparedSuite::Engine(Box::new(image)),
                     Err(err) => return Err(render_prepare_error(&err, sources, global)),
                 }
             }
-            VmTier::Tier2 => {
+            VmTier::EngineNative => {
                 let image = match lowered.root.as_ref() {
-                    Some(root) => tier2::prepare_rooted(&lowered.program, entry, root),
-                    None => tier2::prepare(&lowered.program, entry),
+                    Some(root) => native::prepare_rooted(&lowered.program, entry, root),
+                    None => native::prepare(&lowered.program, entry),
                 };
                 match image {
-                    Ok(image) => PreparedSuite::Tier2(image),
+                    Ok(image) => PreparedSuite::EngineNative(image),
                     Err(err) => return Err(render_prepare_error(&err, sources, global)),
                 }
             }
         };
         let mut heap = Heap::new();
         let cases_res = match &prepared {
-            PreparedSuite::Tier0 => discover_tests_program_with_host(
+            PreparedSuite::Reference => discover_tests_program_with_host(
                 &mut heap,
                 &lowered.program,
                 entry,
@@ -244,7 +244,7 @@ fn discover_suites<'a>(
                 options.timeout,
                 HostMode::LiveOs,
             ),
-            PreparedSuite::Tier1(image) => tier1::discover_prepared_tests(
+            PreparedSuite::Engine(image) => engine::discover_prepared_tests(
                 &mut heap,
                 image,
                 u64::MAX,
@@ -252,7 +252,7 @@ fn discover_suites<'a>(
                 options.timeout,
                 HostMode::LiveOs,
             ),
-            PreparedSuite::Tier2(image) => tier2::discover_prepared_tests(
+            PreparedSuite::EngineNative(image) => native::discover_prepared_tests(
                 &mut heap,
                 image,
                 u64::MAX,
@@ -380,7 +380,7 @@ fn run_discovered_suite(
 ) -> Result<Vec<TestCaseResult>, ExitCode> {
     let mut heap = Heap::new();
     let run_res = match &suite.prepared {
-        PreparedSuite::Tier0 => execute_tests_program_with_options(
+        PreparedSuite::Reference => execute_tests_program_with_options(
             &mut heap,
             &lowered.program,
             suite.entry,
@@ -390,7 +390,7 @@ fn run_discovered_suite(
             run_options,
             HostMode::LiveOs,
         ),
-        PreparedSuite::Tier1(image) => tier1::execute_prepared_tests_with_options(
+        PreparedSuite::Engine(image) => engine::execute_prepared_tests_with_options(
             &mut heap,
             image,
             seed_i32,
@@ -398,7 +398,7 @@ fn run_discovered_suite(
             run_options,
             HostMode::LiveOs,
         ),
-        PreparedSuite::Tier2(image) => tier2::execute_prepared_tests_with_options(
+        PreparedSuite::EngineNative(image) => native::execute_prepared_tests_with_options(
             &mut heap,
             image,
             seed_i32,

@@ -288,8 +288,9 @@ runtime values:
 ```
 
 Restart the server directly from `server-state.fvm` on the default VM tier
-(Tier 2 on native hosts, or `--vm-tier 1` / `--vm-tier 0` — no `--vm-tier 0`
-override is required for warm images), using either `flick run --target vm` or
+(the Engine, with native code on native hosts, or `--native off` /
+`--vm-tier reference` — no `--vm-tier reference` override is required for
+warm images), using either `flick run --target vm` or
 the standalone `flick-vm run` runtime (`:image load` is intentionally disabled
 on an attached REPL so the process reopens host resources cleanly on restart):
 
@@ -346,7 +347,8 @@ kernel process table and cannot be copied into a portable image file.
 - `:image save` snapshots all loaded modules, hot-swapped bytecode/IR, pure
   globals, closures, and live `Ref` cells, while omitting active host resources
   and printing them in the summary.
-- Warm `.fvm` images execute directly on Tier 0, Tier 1, and Tier 2 (disabling
+- Warm `.fvm` images execute directly on Reference and on the Engine, with or
+  without native code (disabling
   compile-time closed-dictionary folding of pre-initialized globals and keeping
   warm HTTP callbacks on the owner VM so migrated state is always observed).
 - When `flick run --target vm server-state.fvm` starts, the VM restores the
@@ -373,7 +375,7 @@ kernel process table and cannot be copied into a portable image file.
 - **Capabilities and bounded execution**: Every `eval` and `hotSwap` payload
   passes CBOR depth/size budgets, memory-IR validation, sandbox capability
   checks (`net`, `env`, `fs`, `process`, `clock`, `random`, `ffi`, `plugins`),
-  and Tier-1 register-bytecode verification before executing at a VM safe point.
+  and Engine register-bytecode verification before executing at a VM safe point.
   This example requires `net` (for `Http.Server.serve`) and `env` (for
   `Platform.env "PORT"`); denying either capability on a standalone run (for
   example `flick-vm run --deny net server-state.fvm`) rejects the image before

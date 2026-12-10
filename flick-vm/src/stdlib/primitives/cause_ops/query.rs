@@ -7,7 +7,7 @@ use flick_core::ir::Lit;
 use super::super::outcome_ops::{ReasonKind, describe_defect, expect_cause_reasons, matches_kind};
 use super::super::{Data, Error, Fuel, Heap, ObjectId, Value, charge};
 use super::{drop_stored, snapshot_reasons};
-use crate::tier0::causes::{CauseData, StoredReason};
+use crate::reference::causes::{CauseData, StoredReason};
 
 pub(super) fn cause_find_reason(
     heap: &mut Heap,

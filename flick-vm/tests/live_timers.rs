@@ -1,4 +1,4 @@
-//! Regression tests for live host monotonic timer scheduling on VM Tiers 0 and 1 (#1219).
+//! Regression tests for live host monotonic timer scheduling on VM Reference and the Engine (#1219).
 
 #![cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
 //!
@@ -7,7 +7,7 @@
 //! 2. Concurrent runnable work executing alongside a live sleeper without
 //!    advancing the sleeper's deadline via virtual quantum ticks,
 //! 3. Prompt cancellation of a long sleeper via `Fiber.interrupt`, `timeout_option`,
-//!    and Tier-0 `VmSession` external interruption,
+//!    and Reference `VmSession` external interruption,
 //! 4. Deterministic (`HostMode::Deterministic`) and `Test.clock_test` virtual
 //!    time still fast-forwarding cleanly without real sleeping.
 
@@ -23,9 +23,9 @@ use flick_core::ir::memory::{Name, Program};
 use flick_core::opt::perceus;
 use flick_core::source::SourceMap;
 use flick_core::{build, project};
+use flick_vm::engine;
+use flick_vm::reference::{self, Heap, HostMode, ProgramOutcome};
 use flick_vm::session::{EvalOutcome, VmSession};
-use flick_vm::tier0::{self, Heap, HostMode, ProgramOutcome};
-use flick_vm::tier1;
 
 struct MemHost<'a>(&'a str);
 
@@ -81,7 +81,7 @@ fn run_main_both_tiers(
 ) -> [(String, Duration); 2] {
     let mut h0 = Heap::new();
     let t0 = Instant::now();
-    let r0 = tier0::execute_rooted_main_program_outcome_with_host(
+    let r0 = reference::execute_rooted_main_program_outcome_with_host(
         &mut h0,
         program,
         entry,
@@ -92,16 +92,16 @@ fn run_main_both_tiers(
     let d0 = t0.elapsed();
     assert!(
         matches!(r0.outcome, ProgramOutcome::Returned(_)),
-        "tier0 failed: {:?}",
+        "reference failed: {:?}",
         r0.outcome
     );
-    r0.outcome.release(&mut h0).expect("release tier0");
-    let stats0 = h0.finish().expect("zero leaks tier0");
+    r0.outcome.release(&mut h0).expect("release reference");
+    let stats0 = h0.finish().expect("zero leaks reference");
     assert_eq!(stats0.live_objects, 0);
 
     let mut h1 = Heap::new();
     let t1 = Instant::now();
-    let r1 = tier1::execute_rooted_main_program_outcome_with_args(
+    let r1 = engine::execute_rooted_main_program_outcome_with_args(
         &mut h1,
         program,
         entry,
@@ -110,15 +110,15 @@ fn run_main_both_tiers(
         host_mode,
         Vec::new(),
     )
-    .expect("tier1 prepare");
+    .expect("engine prepare");
     let d1 = t1.elapsed();
     assert!(
         matches!(r1.outcome, ProgramOutcome::Returned(_)),
-        "tier1 failed: {:?}",
+        "engine failed: {:?}",
         r1.outcome
     );
-    r1.outcome.release(&mut h1).expect("release tier1");
-    let stats1 = h1.finish().expect("zero leaks tier1");
+    r1.outcome.release(&mut h1).expect("release engine");
+    let stats1 = h1.finish().expect("zero leaks engine");
     assert_eq!(stats1.live_objects, 0);
     assert_eq!(stats1.allocations, stats1.frees);
 
@@ -297,7 +297,7 @@ let main () =
 }
 
 #[test]
-fn tier0_live_session_external_interrupt_wakes_long_sleep_promptly() {
+fn reference_live_session_external_interrupt_wakes_long_sleep_promptly() {
     let source = r#"
 module SessionSleep exposing (it)
 
@@ -401,7 +401,7 @@ let tests = [
     for host_mode in [HostMode::Deterministic, HostMode::LiveOs] {
         let mut h0 = Heap::new();
         let t0 = Instant::now();
-        let r0 = tier0::execute_tests_program_with_host(
+        let r0 = reference::execute_tests_program_with_host(
             &mut h0,
             &program,
             &entry,
@@ -411,22 +411,22 @@ let tests = [
             &[],
             host_mode,
         )
-        .expect("tier0 test runner");
+        .expect("reference test runner");
         let d0 = t0.elapsed();
         assert_eq!(r0.len(), 1);
         assert!(
             r0[0].passed,
-            "tier0 clock_test failed ({host_mode:?}): {r0:?}"
+            "reference clock_test failed ({host_mode:?}): {r0:?}"
         );
         assert!(
             d0 < Duration::from_secs(1),
-            "tier0 Test.clock_test slept in real time ({host_mode:?}, {d0:?})"
+            "reference Test.clock_test slept in real time ({host_mode:?}, {d0:?})"
         );
-        assert_eq!(h0.finish().expect("zero leaks tier0").live_objects, 0);
+        assert_eq!(h0.finish().expect("zero leaks reference").live_objects, 0);
 
         let mut h1 = Heap::new();
         let t1 = Instant::now();
-        let r1 = tier1::execute_tests_program_with_host(
+        let r1 = engine::execute_tests_program_with_host(
             &mut h1,
             &program,
             &entry,
@@ -436,18 +436,18 @@ let tests = [
             &[],
             host_mode,
         )
-        .expect("tier1 prepare")
-        .expect("tier1 test runner");
+        .expect("engine prepare")
+        .expect("engine test runner");
         let d1 = t1.elapsed();
         assert_eq!(r1.len(), 1);
         assert!(
             r1[0].passed,
-            "tier1 clock_test failed ({host_mode:?}): {r1:?}"
+            "engine clock_test failed ({host_mode:?}): {r1:?}"
         );
         assert!(
             d1 < Duration::from_secs(1),
-            "tier1 Test.clock_test slept in real time ({host_mode:?}, {d1:?})"
+            "engine Test.clock_test slept in real time ({host_mode:?}, {d1:?})"
         );
-        assert_eq!(h1.finish().expect("zero leaks tier1").live_objects, 0);
+        assert_eq!(h1.finish().expect("zero leaks engine").live_objects, 0);
     }
 }
