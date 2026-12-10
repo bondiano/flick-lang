@@ -159,7 +159,7 @@ pub(crate) fn descriptor() -> Descriptor {
             version: env!("CARGO_PKG_VERSION").into(),
         },
         backend_api: range("0.1.0", "0.2.0"),
-        ir: range("0.21.0", "0.22.0"),
+        ir: range("0.22.0", "0.23.0"),
         language: range("0.3.0", "0.4.0"),
         runtime_abis: Vec::new(),
         environments: vec![Environment {

@@ -215,6 +215,7 @@ fn lang_item(lang: &str, module: &str, name: &str) -> LangItem {
         module: module.into(),
         namespace: Namespace::Value,
         name: name.into(),
+        package: None,
     }
 }
 

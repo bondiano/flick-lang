@@ -74,6 +74,7 @@ mod tests {
             module: module.to_owned(),
             namespace: Namespace::Constructor,
             name: name.to_owned(),
+            package: None,
         }
     }
 

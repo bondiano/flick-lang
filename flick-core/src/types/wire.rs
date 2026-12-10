@@ -123,7 +123,12 @@ impl Checker<'_> {
             name: super::companion_name(name, "schema"),
         };
         // without `Codec.json`, which a trusted `std` declares, a schema is no codec
-        if self.env.value(&schema).is_some() && lang::table().find(Lang::CodecJson).is_some() {
+        if self.env.value(&schema).is_some() && lang::table().find(Lang::CodecJson).is_none() {
+            return Err(format!(
+                "`{shown}`'s schema is its JSON codec through `std`'s `Codec.json`, which the `std` of this run does not declare: name a `PureCodec Json` of it after it in its module"
+            ));
+        }
+        if self.env.value(&schema).is_some() {
             if let Some(merged) = self.merged_option(ty) {
                 let merged = self.show(&merged);
                 return Err(format!(
