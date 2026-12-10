@@ -1,0 +1,74 @@
+// A bundle of a named dictionary reads each law at the fields the
+// dictionary holds: its method and its superclass as the builder `mk`
+// filled them in. An alias of the value, a type alias and a superclass
+// written inline are read through.
+module App.NamedKeys exposing (..)
+
+class KeyEq a =
+  key_eq : a -> a -> Bool
+  law reflexive (x : a) where holds (key_eq x x)
+
+class KeyEq a => KeyHash a =
+  key_hash : a -> Bool
+  law respects (x : a) (y : a) (same : holds (key_eq x y)) where equal (key_hash x) (key_hash y)
+
+all_equal : Bool -> Bool -> Bool
+let all_equal _ _ = true
+
+constant_hash : Bool -> Bool
+let constant_hash _ = false
+
+equality : KeyEq.Dict Bool
+let equality = KeyEq.dictionary { key_eq = all_equal }
+
+mk : KeyEq.Dict Bool -> (Bool -> Bool) -> KeyHash.Dict Bool
+let mk e h = KeyHash.dictionary { KeyEq = e; key_hash = h }
+
+good : KeyHash.Dict Bool
+let good = mk equality constant_hash
+
+proof all_reflexive (x : Bool) where holds (all_equal x x) = refl
+
+proof constant_respects (x : Bool) (y : Bool) (same : holds (all_equal x y))
+where equal (constant_hash x) (constant_hash y) = refl
+
+proof good_laws
+where lawful KeyHash Bool from good = {
+  KeyEq = { reflexive = all_reflexive }
+  respects = constant_respects
+}
+
+proof equality_laws
+where lawful KeyEq Bool from equality = {
+  reflexive = all_reflexive
+}
+
+// an alias of the value and of the type are the same dictionary
+type alias Key = Bool
+
+hashing : KeyHash.Dict Key
+let hashing = good
+
+proof hashing_laws
+where lawful KeyHash Key from hashing = {
+  KeyEq = { reflexive = all_reflexive }
+  respects = constant_respects
+}
+
+// a builder of a builder, with the superclass written inline
+with_hash : (Bool -> Bool) -> KeyHash.Dict Bool
+let with_hash h = mk (KeyEq.dictionary { key_eq = fun _ _ -> true }) h
+
+built : KeyHash.Dict Bool
+let built = with_hash constant_hash
+
+proof true_reflexive (x : Bool) where holds ((fun _ _ -> true) x x) = refl
+
+proof true_respects (x : Bool) (y : Bool) (same : holds ((fun _ _ -> true) x y))
+where equal (constant_hash x) (constant_hash y) = refl
+
+proof built_laws
+where lawful KeyHash Bool from built = {
+  KeyEq = { reflexive = true_reflexive }
+  respects = true_respects
+}

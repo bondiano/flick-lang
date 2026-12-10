@@ -54,6 +54,7 @@ pub mod prove_command;
 pub mod prove_contracts;
 pub mod prove_contracts_extra;
 pub mod prove_lints;
+pub mod prove_named_bundles;
 pub mod repl;
 #[cfg(feature = "vm")]
 pub mod repl_attach;

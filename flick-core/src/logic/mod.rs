@@ -35,7 +35,7 @@ pub use defs::{Admitted, Program, admit};
 pub use search::{ProofSearchRequest, ProofSearchResult, ProofSearchStatus};
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use search::{SEARCH_CANDIDATES, SEARCH_NORMALIZATION, SEARCH_PROBE_STEPS};
-pub use term::{Ctor, Def, LEMMAS, Literal, Pat, RULES, Refused, TUPLES, Term, term};
+pub use term::{Arm, Ctor, Def, LEMMAS, Literal, Pat, RULES, Refused, TUPLES, Term, term};
 pub use trace::{ProofStep, show_equation, show_goal};
 
 /// The domain every statement is about, and the version of its checker.
