@@ -185,6 +185,7 @@ fn standalone_checker<'a>(interfaces: &[Interface], builtins: &'a Builtins) -> C
         signatures: Vec::new(),
         equalities: Vec::new(),
         recs: Vec::new(),
+        row_steps: super::passes::RowSteps::default(),
         top: toplevel::TopLevel::default(),
         options: Options {
             local: &all_local,

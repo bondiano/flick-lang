@@ -176,10 +176,14 @@ impl Checker<'_> {
             );
         } else if let Some(e) = effects {
             let e = self.live_call(ty, &e);
-            if self.in_local_stage() && self.raises(head) {
+            let local = self.in_local_stage();
+            if local && self.raises(head) {
                 self.raise_locally(&e, span);
+            } else if local && self.local_pass(head, &e, span) {
             } else {
+                self.mark_pass(self.raises(head));
                 self.call_effects(&e, span);
+                self.clear_pass();
             }
         }
         let is_layer_arg = self.layer_parts(&param).is_some();

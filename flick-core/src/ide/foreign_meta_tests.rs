@@ -189,6 +189,7 @@ fn completion_offers_only_core_and_js_adapter_words_for_js_backend() {
             "nullable",
             "optional",
             "owned",
+            "passes",
             "retention",
             "reviewed",
             "this",
@@ -239,6 +240,7 @@ fn completion_offers_go_adapter_words_and_cancel_choices_for_go_backend() {
             "nullable",
             "optional",
             "owned",
+            "passes",
             "retention",
             "reviewed",
             "this",
@@ -287,6 +289,7 @@ fn completion_offers_only_active_custom_backend_adapter_words() {
             "nullable",
             "optional",
             "owned",
+            "passes",
             "retention",
             "reviewed",
         ]

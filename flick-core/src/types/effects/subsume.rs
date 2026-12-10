@@ -87,6 +87,8 @@ impl Checker<'_> {
                     {
                         match (x.local_region(), y.local_region()) {
                             (Some(left), Some(right)) => self.unify(left, right)?,
+                            // a row variable still open takes `mut s` as an element
+                            _ if self.open_row(&x.services) || self.open_row(&y.services) => {}
                             _ => return Err(Mismatch::Types(a.clone(), e.clone())),
                         }
                         // with the regions one, the rest compares as any arrow's rows

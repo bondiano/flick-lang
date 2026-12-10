@@ -115,4 +115,20 @@ impl Checker<'_> {
             }
         }
     }
+
+    /// The rows each foreign function passes through, which an interface
+    /// checked without bodies carries too.
+    pub(super) fn foreign_row_passes(&mut self) {
+        for i in 0..self.top.items.len() {
+            let item = &self.top.items[i];
+            if item.decl.kind != K::ForeignDecl {
+                continue;
+            }
+            let (decl, scheme) = (item.decl, item.scheme.clone());
+            let Some(((scheme, _), name)) = scheme.zip(item.names.first().cloned()) else {
+                continue;
+            };
+            self.foreign_passes(&name, decl, &scheme);
+        }
+    }
 }
