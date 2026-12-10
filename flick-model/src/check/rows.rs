@@ -221,6 +221,12 @@ impl Checker<'_> {
             Stage::Runtime(r, e) => Stage::Runtime(self.split_provided(r)?, e.clone()),
             Stage::Pure => Stage::Pure,
         };
+        if let Stage::Runtime(row, _) = s
+            && !row.elems.contains_key(&super::expr::fails())
+            && let Some(block) = self.local_blocks.last_mut()
+        {
+            block.2 = true;
+        }
         self.raised(s);
         self.lexical_owner(s)?;
         self.stage = match (self.stage.clone(), s) {

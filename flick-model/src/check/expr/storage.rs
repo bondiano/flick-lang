@@ -46,7 +46,7 @@ fn failing(errors: &Row) -> Stage {
 
 impl Checker<'_> {
     pub(in crate::check) fn storage_steps(&self) -> u64 {
-        self.local_blocks.iter().map(|(_, steps)| steps).sum()
+        self.local_blocks.iter().map(|(_, steps, _)| steps).sum()
     }
 
     pub(in crate::check) fn captured_storage(&self, term: &Term) -> Caps {
@@ -54,7 +54,7 @@ impl Checker<'_> {
         for name in free_vars(term) {
             if let Some((_, scheme)) = self.locals.iter().rev().find(|(n, _)| *n == name) {
                 let regions = self.free_regions(&scheme.body);
-                for (region, _) in &self.local_blocks {
+                for (region, _, _) in &self.local_blocks {
                     if let Type::Var(v @ Var::Named(s)) = region
                         && regions.contains(s)
                     {
@@ -74,7 +74,7 @@ impl Checker<'_> {
         let mut captured = Caps::default();
         for t in contents {
             let reaches = self.free_regions(t);
-            for (region, _) in &self.local_blocks {
+            for (region, _, _) in &self.local_blocks {
                 if let Type::Var(v @ Var::Named(name)) = region
                     && reaches.contains(name)
                     && !visible.contains(name)
@@ -129,7 +129,7 @@ impl Checker<'_> {
             r => self
                 .local_blocks
                 .iter()
-                .rposition(|(t, _)| self.resolve(t) == r),
+                .rposition(|(t, _, _)| self.resolve(t) == r),
         };
         let Some(index) = active else { return Ok(None) };
         let active = self.local_blocks[index].0.clone();
@@ -320,7 +320,7 @@ impl Checker<'_> {
             self.infer(value)?
         };
         let footprint = self.free_regions(&actual);
-        for (active, _) in self.local_blocks.iter().rev() {
+        for (active, _, _) in self.local_blocks.iter().rev() {
             if owner.is_some_and(|o| self.resolve(o) == *active) {
                 break;
             }

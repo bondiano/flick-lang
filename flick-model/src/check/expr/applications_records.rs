@@ -124,8 +124,12 @@ impl Checker<'_> {
             }
             // a raise in local code only fails: its stage is taken apart
             let outer = mem::replace(&mut c.stage, Stage::Pure);
+            let raw = c.local_blocks.last().map(|(_, _, raw)| *raw);
             let applied = rest.iter().try_fold(t, |t, a| c.apply(&t, a));
             let raised = mem::replace(&mut c.stage, outer);
+            if let (Some(block), Some(raw)) = (c.local_blocks.last_mut(), raw) {
+                block.2 = raw;
+            }
             c.perform(&c.raise_stage(&raised))?;
             applied
         })
