@@ -372,6 +372,21 @@ is built from. Any other source of it, such as a copy or a fork by path, git
 or tarball, loads as an ordinary package, and so do the official packages
 that use it; its `@lang` items and `flick:` bindings are `FLICK-R016`.
 
+An official package names the version of the roles its modules declare,
+`roles = 1` in `[package]` beside `flick`. The compiler builds it in only when
+that is its own version of the roles; another one is `FLICK-P068`, before any
+module is checked. A broken set of roles, such as a role declared twice or by
+a package that does not own it, is `FLICK-P043`.
+
+What an official package's plugin gives belongs to that package: its blocks,
+such as `ui { … }`, `cli`, `server fn` or `test`, its derives, such as
+`deriving Cli.Value`, and its checks of calls. They work in a project that
+declares the package, and a block or derive of an undeclared one is
+`FLICK-R021` with the fix that declares it. So is a runner of an undeclared
+package, as `runner = "Runner.Cloudflare"` without `http`. A runner of a
+declared package needs no import. The `result { … }` block is the language's
+own.
+
 For a source override, `FLICK_STD_PATH` names `packages/std`. The other
 implicit packages must be its siblings, each with `src/modules.txt`.
 To override packages individually, give each its own path, git or tarball entry

@@ -21,7 +21,8 @@ use flick_plugin_ui::{block as ui_block, calls, component};
 
 use super::{Expander, Native};
 use crate::implicit_packages::is_implicit_package;
-use crate::syntax::{HeadCatalog, std_head_catalog, std_metadata};
+use crate::syntax::{HeadCatalog, std_head_catalog, std_metadata, std_parts};
+use crate::types;
 
 /// The logical owner of the plugin linked into the compiler. Its source
 /// modules may live in different implicit packages.
@@ -40,10 +41,42 @@ pub fn head_catalog() -> &'static HeadCatalog {
 }
 
 /// The standard-library source packages share the linked plugin's logical
-/// owner. A host-supplied extra package does not acquire it. Moving a module
-/// does not rename its plugin or its diagnostics.
+/// owner. A host-supplied extra package does not acquire it, nor does an
+/// official one from an untrusted source, which loads as an ordinary
+/// package. Moving a module does not rename its plugin or its diagnostics.
 pub fn has_plugin(package: &str) -> bool {
-    is_implicit_package(package)
+    is_implicit_package(package) && !types::is_untrusted_package(package)
+}
+
+/// The official package whose part of the linked plugin a head, derive or
+/// watch of the module `module` is: the one that has the module built into
+/// this run. None when no trusted package has it, and then the part does
+/// not apply.
+pub fn owner(module: &str) -> Option<&'static str> {
+    types::implicit_package_of(module)
+}
+
+/// Whether the part of the linked plugin of the package that has `module`
+/// applies to a module that sees the official packages `seen`, all of them
+/// with `None`: the package is built in and seen. Otherwise the package that
+/// is not seen, if one is.
+pub fn applies(seen: Option<&[&str]>, module: &str) -> Result<(), Option<&'static str>> {
+    let owner = owner(module).ok_or(None)?;
+    if seen.is_none_or(|seen| seen.contains(&owner)) {
+        Ok(())
+    } else {
+        Err(Some(owner))
+    }
+}
+
+/// The names the linked plugin watches in modules that see the official
+/// packages `seen`, all of them with `None`: those of the parts whose
+/// packages apply.
+pub fn watched(seen: Option<&[&str]>) -> types::Watched {
+    let parts = std_parts()
+        .iter()
+        .filter(|part| (part.heads.first()).is_none_or(|head| applies(seen, &head.module).is_ok()));
+    types::Watched::new(parts.flat_map(|part| part.watch.iter().map(String::as_str)))
 }
 
 /// The logical plugin owner of a physical source package.

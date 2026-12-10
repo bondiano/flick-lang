@@ -29,7 +29,7 @@ fn copy(from: &Path, to: &Path) {
 }
 
 /// A complete override: the first implicit package and all its siblings.
-fn copy_packages(root: &Path) -> PathBuf {
+pub fn copy_packages(root: &Path) -> PathBuf {
     let packages = Path::new(env!("CARGO_MANIFEST_DIR")).join("../packages");
     for name in IMPLICIT_PACKAGES {
         copy(&packages.join(name), &root.join(name));
