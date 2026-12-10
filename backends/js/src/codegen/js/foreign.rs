@@ -228,7 +228,7 @@ impl<'d> Gen<'_, 'd> {
             .filter(|w| w.dicts == dicts.len() && w.arity == params.len())
         {
             let worker_id = format!("{id}${}", w.total());
-            let curried = self.curried(&worker_id, w.dicts, w.arity);
+            let curried = self.curried(&worker_id, w.dicts, w.arity, |_| false);
             let worker = if plain {
                 self.export(&worker_id, self.leaf(target))
             } else {
@@ -254,7 +254,7 @@ impl<'d> Gen<'_, 'd> {
                 self.constant(&worker_id, worker)
             };
             if curried_needed {
-                let curried = self.curried(&worker_id, d, n);
+                let curried = self.curried(&worker_id, d, n, |_| false);
                 return Some(vec![worker, self.export(id, curried)]);
             }
             return Some(vec![worker]);
