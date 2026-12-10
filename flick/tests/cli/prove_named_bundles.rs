@@ -4,6 +4,7 @@
 //! of that definition, so a changed method or superclass is checked again.
 
 use std::fs;
+use std::path::Path;
 
 use crate::common;
 
@@ -67,7 +68,7 @@ proof hashing_laws where lawful KeyHash Bool from App.Keys.hashing = {
 ";
 
 /// `flick prove` in `dir`: its exit code and what it says.
-fn prove(dir: &std::path::Path) -> (Option<i32>, String) {
+fn prove(dir: &Path) -> (Option<i32>, String) {
     let proved = flick_in(dir, &["prove"]);
     (
         proved.status.code(),
