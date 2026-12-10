@@ -11,9 +11,9 @@ use flick_core::diagnostics::Severity;
 use flick_core::ir::memory::{Name, Program};
 use flick_core::source::SourceMap;
 use flick_core::{project, repl};
-use flick_vm::stdlib::ConsoleSink;
-use flick_vm::reference::{Heap, HostMode, ProgramOutcome};
 use flick_vm::engine;
+use flick_vm::reference::{Heap, HostMode, ProgramOutcome};
+use flick_vm::stdlib::ConsoleSink;
 
 const APP: &str = include_str!("fixtures/sqlite_app.fl");
 const SQLITE: &str = include_str!("../../packages/vm-host/src/Vm/Sqlite.fl");
