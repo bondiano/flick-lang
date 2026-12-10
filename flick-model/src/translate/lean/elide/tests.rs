@@ -2,23 +2,28 @@
 
 use std::{env, fs};
 
-/// `ElideSchemes.lean` is what the model generates; with
-/// `FLICK_FORMAL_SCHEMES` set the test writes it.
+/// `ElideSchemes.lean` and `ElideStdSchemes.lean` are what the model
+/// generates; with `FLICK_FORMAL_SCHEMES` set the test writes them.
 #[test]
 fn elide_schemes_are_generated() {
-    let path = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../formal/Formal/Live/ElideSchemes.lean"
-    );
-    let text = super::elide_schemes();
-    if env::var_os("FLICK_FORMAL_SCHEMES").is_some() {
-        fs::write(path, &text).expect("write ElideSchemes.lean");
+    let files = [
+        ("ElideSchemes", super::elide_schemes()),
+        ("ElideStdSchemes", super::elide_std_schemes()),
+    ];
+    for (file, text) in files {
+        let path = format!(
+            "{}/../formal/Formal/Live/{file}.lean",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        if env::var_os("FLICK_FORMAL_SCHEMES").is_some() {
+            fs::write(&path, &text).expect("write the elided schemes");
+        }
+        let committed = fs::read_to_string(&path).unwrap_or_default();
+        assert!(
+            committed == text,
+            "{file}.lean is stale: run `just formal-schemes`"
+        );
     }
-    let committed = fs::read_to_string(path).unwrap_or_default();
-    assert!(
-        committed == text,
-        "ElideSchemes.lean is stale: run `just formal-schemes`"
-    );
 }
 
 /// Rule 1 reads a bound on a variable of the scheme as a fact; a bound

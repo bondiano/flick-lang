@@ -12,7 +12,7 @@ A tuple of the values of a group `p₁ <- e₁ and … and pₙ <- eₙ` is nest
 `((a₁, a₂), …, aₙ)`, built by `map2 pair`; `λ(p₁, …, pₙ). e` is `unc n (λp₁ … pₙ. e)` with a
 constant `unc n : (a₁ → … → aₙ → r) → T_n → r` for each `n ≥ 1`.
 
-The schemes are the checker's types of the Prelude (`Prelude.fl`, `Seq.fl`) translated by
+The schemes are the checker's types of the language package (`Prelude.fl`, `Flick/Seq.fl`) translated by
 With `CRow` qualifiers (`elaboration.md`, Prelude schemes): a type with hidden storage (`Eff`, `Seq`) and the variable of a class over containers
 take the qualifier of the value as their first argument, `(T ā)^q ↦ T q ā` (`appQ`), and data
 without storage drops it. The core has no (≤-Cap) on that argument, so a qualifier the
@@ -65,14 +65,14 @@ def uncSch (tup n : Nat) : Scheme :=
 
 /-- `each_φ`, the loop of `for … do` at the stage `φ` (`docs/formal/elaboration.md#the-loop-rule-l-was-missing`):
 `each_P : ∀c d a. (a →P^c Unit) →P (Seq d a →P^c Unit)`, and for every `R r e` the one
-`Seq.each_loop : ∀a r e c d. (a →R⟨r;e⟩^c Unit) →P (Seq d a →R⟨Live c + r; e⟩ Unit)`, used at
-the rows of the loop. `each_P` has no Prelude name; `Seq.each_loop` is `Seq.each_effect` read as
+`Flick.Seq.each_loop : ∀a r e c d. (a →R⟨r;e⟩^c Unit) →P (Seq d a →R⟨Live c + r; e⟩ Unit)`, used at
+the rows of the loop. `each_P` has no Prelude name; `Flick.Seq.each_loop` is `Flick.Seq.each_effect` read as
 the checker's `for_loop` reads a loop, its body live and nothing of the source, generated with
 the other schemes (`PreludeSchemes`). -/
 def eachSch (unit seq : Nat) : Stage → Scheme
   | .P => ⟨3, [], arrP (.arr .P (.var 2) (.con unit) (.var 0))
       (.arr .P (appQ (.con seq) (.var 1) (.var 2)) (.con unit) (.var 0)), .cnil, []⟩
-  | .R _ _ => PreludeSchemes.Seq.each_loop unit seq
+  | .R _ _ => PreludeSchemes.Flick.Seq.each_loop unit seq
 
 /-- The Prelude classes and methods, the constants of Γ₀ and the types the sugar uses. -/
 structure Sugar (P : Prog) where
@@ -120,14 +120,14 @@ structure Sugar (P : Prog) where
   /-- `unc n`, a constant of the model: no Prelude name (`docs/formal/elaboration.md#the-loop-rule-l-was-missing`, README simplification 9) -/
   hUnc : ∀ n, 0 < n → P.consts (unc n) = some (uncSch tup n)
   hNone : P.consts noneC = some ⟨1, [], optTy (.var 0), .cnil, []⟩
-  /-- `Seq.flat_map : ∀c d a b e. bindTy Seq c d a b e` (`Seq.fl`) -/
-  hSeqFlatMap : P.consts seqFlatMap = some (PreludeSchemes.Seq.flat_map seq)
+  /-- `Flick.Seq.flat_map : ∀c d a b e. bindTy Seq c d a b e` (`Flick/Seq.fl`) -/
+  hSeqFlatMap : P.consts seqFlatMap = some (PreludeSchemes.Flick.Seq.flat_map seq)
   /-- `singleton : ∀a r. a →P Seq r a` (`a → Seq a`) -/
-  hSingleton : P.consts singleton = some (PreludeSchemes.Seq.singleton seq)
+  hSingleton : P.consts singleton = some (PreludeSchemes.Flick.Seq.singleton seq)
   /-- `empty : ∀a r. Seq r a` (`Seq a`) -/
-  hEmpty : P.consts empty = some (PreludeSchemes.Seq.empty seq)
+  hEmpty : P.consts empty = some (PreludeSchemes.Flick.Seq.empty seq)
   /-- `to_list : ∀d a. Seq d a →P List a` (`∀d a. (Seq a)^d → List a`) -/
-  hToList : P.consts toList = some (PreludeSchemes.Seq.to_list seq list)
+  hToList : P.consts toList = some (PreludeSchemes.Flick.Seq.to_list seq list)
   /-- `each_φ` (`eachSch`) -/
   hEach : ∀ φ, P.consts (each φ) = some (eachSch unit seq φ)
   hUnitV : P.consts unitV = some ⟨0, [], .con unit, .cnil, []⟩
