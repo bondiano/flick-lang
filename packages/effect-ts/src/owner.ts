@@ -8,12 +8,12 @@ import { closeArenas, ownedArena } from "@flick-lang/runtime/rt/arena-owner";
 import { Cause, Context, Effect, Exit, Fiber, Scope } from "effect";
 import type { Arena } from "@flick-lang/runtime/core/Arena";
 
-import { type OwnerEvidence, traceSites, withOwnerEvidence } from "./owner_evidence.ts";
+import { type OwnerEvidence, withOwnerEvidence } from "./owner_evidence.ts";
 export { readOwnerEvidence, withOwnerEvidence } from "./owner_evidence.ts";
 export type { OwnerEvidence } from "./owner_evidence.ts";
 
 import { Failure, dropSignalsOnDie } from "./cause.ts";
-import { spawnedChild, traceChild, traceEvent, traceId, tracing } from "./trace.ts";
+import { spawnedChild, traceChild, traceEvent, traceId, traceSites, tracing } from "./trace.ts";
 
 /** The owner of the innermost scope; the entry runner's root owner outside one. */
 export const CurrentOwner = /*#__PURE__*/ Context.Reference<Owner | undefined>("@flick-lang/runtime/CurrentOwner", {
@@ -374,14 +374,12 @@ const UNTRACED: Effect.Effect<Effect.Effect<void>> = /*#__PURE__*/ Effect.succee
  * owner's: the effect to run as it starts writes that it ran.
  */
 export const traceFinalizer = (resources: Scope.Scope, api: string): Effect.Effect<Effect.Effect<void>> =>
-  !tracing ? UNTRACED : Effect.flatMap(Effect.service(CurrentOwner), (owner) => {
-    if (owner === undefined || owner.trace === 0 || owner.resources !== resources) return UNTRACED;
-    return Effect.withFiber((fiber) => {
-      const at = traceSites.get(fiber);
-      const event = { o: owner.trace, i: ++owner.fins };
-      traceEvent({ e: owner.finalizing ? "now" : "fin", ...event, api, ...(at === undefined ? {} : { at }) });
-      return Effect.succeed(Effect.sync(() => traceEvent({ e: "run", ...event })));
-    });
+  !tracing ? UNTRACED : Effect.map(Effect.service(CurrentOwner), (owner) => {
+    if (owner === undefined || owner.trace === 0 || owner.resources !== resources) return Effect.void;
+    const at = traceSites.read?.();
+    const event = { o: owner.trace, i: ++owner.fins };
+    traceEvent({ e: owner.finalizing ? "now" : "fin", ...event, api, ...(at === undefined ? {} : { at }) });
+    return Effect.sync(() => traceEvent({ e: "run", ...event }));
   });
 
 /** `bracket`: `release` runs after `use` and may fail with a typed error. */

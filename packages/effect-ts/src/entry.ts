@@ -8,7 +8,7 @@ import { versionProblems } from "./capabilities.ts";
 import { env, offSignal, onSignal, setExitCode, writeStderr } from "./host.ts";
 import { reportedDefects, traceExit, withOwner } from "./owner.ts";
 import { stressed } from "./stress.ts";
-import { traceEvent, tracing } from "./trace.ts";
+import { installTraceSites, traceEvent, tracing } from "./trace.ts";
 
 const SIGNALS = { SIGINT: 130, SIGTERM: 143 } as const;
 
@@ -134,6 +134,9 @@ export interface RunOptions {
  * cleanup succeeded, 2 when the installed Effect is not the one the
  * runtime supports. A shutdown that takes long is reported on stderr.
  */
+/** Where a traced run notes a site that no fiber runs. */
+const OUTSIDE_FIBERS = {};
+
 export const runMain = async (
   main: Main<undefined>,
   options: RunOptions = {},
@@ -144,6 +147,7 @@ export const runMain = async (
     setExitCode(2);
     return;
   }
+  installTraceSites(() => Fiber.getCurrent() ?? OUTSIDE_FIBERS);
   const notice = options.shutdownNotice ?? Number(env("FLICK_SHUTDOWN_NOTICE_MS") ?? 2000);
   const run: { fiber?: Fiber.Fiber<unknown, unknown>; signal?: Signal; timer?: NodeJS.Timeout } = {};
   // installed before main starts: it may run up to a wait for the signal at once

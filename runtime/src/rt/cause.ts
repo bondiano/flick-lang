@@ -355,42 +355,22 @@ let traceIds = 0;
 /** A fresh id of an owner, a child, a layer or a foreign call. */
 export const traceId = (): number => ++traceIds;
 
-/** Writes one event. */
-export const traceEvent = (event: Readonly<Record<string, string | number>>): void => {
+/** Writes one event; a field that is `undefined` is left out. */
+export const traceEvent = (event: Readonly<Record<string, string | number | undefined>>): void => {
   if (traceFile !== undefined) nodeFs().writeSync(traceFile, `${JSON.stringify(event)}\n`);
 };
 
 /**
- * By fiber, the site of what it acquires in a traced run: the Flick line of
- * the last call that passed it owner evidence (`traceCaller`).
+ * The sites of a traced run, which only the Node entries install
+ * (`trace_sites.ts`), so a browser bundle keeps none of their code: `note`
+ * records on the running fiber the Flick line, `path:line`, of the call of
+ * `callee` running now, and `read` is the line it recorded last: the site of
+ * what it acquires.
  */
-export const traceSites: WeakMap<object, string> = /*#__PURE__*/ new WeakMap<object, string>();
-
-/**
- * The Flick line, `path:line`, of the call of `callee` running now, as the
- * source map names it; "" when that call is not Flick code, as in the
- * standard library, whose output has no source map.
- */
-export const traceCaller = (callee: unknown): string => {
-  // V8's `Error.captureStackTrace`: the stack above `callee`, not a host API;
-  // one frame, as each one costs a source map lookup
-  const capture: unknown = Reflect.get(Error, "captureStackTrace");
-  if (typeof capture !== "function") return "";
-  const limit: unknown = Reflect.get(Error, "stackTraceLimit");
-  const holder: { stack?: string } = {};
-  Reflect.set(Error, "stackTraceLimit", 1);
-  try {
-    Reflect.apply(capture, Error, [holder, callee]);
-  } finally {
-    Reflect.set(Error, "stackTraceLimit", limit);
-  }
-  const frame = holder.stack?.split("\n", 2)[1]?.trim() ?? "";
-  // `at name (place)` or `at place`
-  const open = frame.indexOf(" (");
-  const place = frame.slice(open === -1 ? 3 : open + 2, frame.endsWith(")") ? -1 : undefined);
-  const site = /^(.+\.fl):(\d+):\d+$/.exec(place);
-  return site === null ? "" : `${site[1]}:${site[2]}`;
-};
+export const traceSites: {
+  note?: (callee: (...args: never[]) => unknown) => void;
+  read?: () => string | undefined;
+} = {};
 
 const tracedLayers = /*#__PURE__*/ new WeakMap<object, number>();
 

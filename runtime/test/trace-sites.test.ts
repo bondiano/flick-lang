@@ -12,9 +12,11 @@ test("a finalizer names its binding and, when Flick code passed the owner eviden
   try {
     // `flick` stands for compiled Flick code: its frames name a .fl file, as a source map does
     const script = `
-      import { fork, currentCtx, withOwnerEvidence } from "./dist/rt/fiber.js";
+      import { fork, currentCtx, currentFiber, withOwnerEvidence } from "./dist/rt/fiber.js";
       import { acquireRelease, scopeRun } from "./dist/rt/owner.js";
       import { flickAddFinalizer } from "./dist/rt/effect/Scope.js";
+      import { installTraceSites } from "./dist/rt/trace_sites.js";
+      installTraceSites(currentFiber);
       const flick = eval("(owner, thunk) => withOwnerEvidence(owner, thunk)\\n//# sourceURL=/app/src/main.fl");
       const same = await new Promise((resolve, reject) => {
         const f = fork(() => scopeRun(function* (owner) {

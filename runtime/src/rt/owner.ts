@@ -288,28 +288,19 @@ export const within = (owner: OwnerEvidence, call: () => unknown): unknown => {
   throw new Error("owner evidence is absent or belongs to another runtime");
 };
 
-/** The trace event of a finalizer `api` adds, with the site of the acquisition when it is known. */
-const finalizerEvent = (e: string, o: number, i: number, api: string): Record<string, string | number> => {
-  if (api === "") return { e, o, i };
-  const at = traceSites.get(currentFiber());
-  return at === undefined ? { e, o, i, api } : { e, o, i, api, at };
-};
-
 /**
  * A finalizer on the stack of `owner`, or run at once when its finalizers have
  * started. The trace has what Flick adds, by the binding `api`; `silent` is
  * one of the runtime's own.
  */
-export const addTo = (owner: Owner | undefined, run: (exit: Exit) => unknown, silent = false, api = ""): unknown => {
+export const addTo = (owner: Owner | undefined, run: (exit: Exit) => unknown, silent = false, api?: string): unknown => {
   if (owner === undefined) return undefined;
   const traced = !silent && owner.trace !== 0;
   const place = traced ? ++owner.fins : 0;
   const finalizer: Finalizer = { c: currentCtx(), r: run, p: place };
-  if (owner.finalizing) {
-    if (traced) traceEvent(finalizerEvent("now", owner.trace, place, api));
-    return runFinalizer(finalizer, owner, owner.exit ?? OK_UNIT);
-  }
-  if (traced) traceEvent(finalizerEvent("fin", owner.trace, place, api));
+  // with the site of the acquisition; a field that is unknown is left out
+  if (traced) traceEvent({ e: owner.finalizing ? "now" : "fin", o: owner.trace, i: place, api, at: traceSites.read?.() });
+  if (owner.finalizing) return runFinalizer(finalizer, owner, owner.exit ?? OK_UNIT);
   (owner._f ??= []).push(finalizer);
   return undefined;
 };

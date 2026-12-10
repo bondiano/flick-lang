@@ -47,9 +47,12 @@ test("a finalizer names its binding and, when Flick code passed the owner eviden
       "--input-type=module",
       "--eval",
       `
-        import { Effect } from "effect";
+        import { Effect, Fiber } from "effect";
         import { acquireRelease, readOwnerEvidence, scope, withOwnerEvidence } from "@flick-lang/effect-ts";
         import { flickAddFinalizer } from "@flick-lang/effect-ts/effect/Scope";
+        import { installTraceSites } from "@flick-lang/runtime/rt/trace";
+        const outside = {};
+        installTraceSites(() => Fiber.getCurrent() ?? outside);
         const flick = eval("(owner, thunk) => withOwnerEvidence(owner, thunk)\\n//# sourceURL=/app/src/main.fl");
         const same = await Effect.runPromise(scope(() => Effect.gen(function* () {
           yield* flickAddFinalizer(Effect.void);

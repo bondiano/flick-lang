@@ -42,7 +42,14 @@ export const PROGRAMS = [
 
   { name: "atoms", source: "tests/run/ui/atoms.fl", budget: 117, unused: ["effect/dist/Graph.js"] },
   // the same atoms on Flick's own runtime, no Effect at all
-  { name: "atoms-rt", source: "tests/run/ui/atoms.fl", rt: true, budget: 80, effectFree: true },
+  {
+    name: "atoms-rt",
+    source: "tests/run/ui/atoms.fl",
+    rt: true,
+    budget: 81,
+    effectFree: true,
+    reason: "The trace-site installer of `flick run --resources` filled the former 80 KB: gzip 81,780 B before it, 81,965 B after. It is Node-only and runs only with FLICK_TRACE set, dead code in a browser; the owner set 81 KB, as for counter-rt.",
+  },
   // a browser client of a procedure keeps no Node server
   {
     name: "rpc",
