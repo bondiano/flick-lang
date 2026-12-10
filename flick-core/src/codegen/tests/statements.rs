@@ -1,6 +1,6 @@
 //! Statement, block, conditional, match, and loop lowering in JavaScript emission.
 
-use super::{Labels, compile, compile_with, on_rt};
+use super::{Labels, compile, compile_with, in_typescript, on_rt};
 use std::process::Command;
 
 #[test]
@@ -205,5 +205,38 @@ fn release_inlines_single_use_constructor_fields_in_tree_traversal() {
     assert!(
         super::export_of(&release, "twice").contains("const value ="),
         "{release}"
+    );
+}
+
+#[test]
+fn an_applied_unit_lambda_is_called_without_an_argument() {
+    // TypeScript rejects an argument to the zero-parameter arrow (TS2554)
+    let source = "module App exposing (..)\n\
+        double : Int -> Int\nlet double x = x * 2\n\
+        composed : Int -> Int\nlet composed n = ((fun () -> n) >> double) ()\n\
+        unit_of : Int -> Unit\nlet unit_of _ = ()\n\
+        applied : Int -> Int\nlet applied n = (fun () -> n + 1) (unit_of n)\n";
+    for release in [false, true] {
+        let js = compile_with(source, release, Labels::default()).code;
+        for arrow in ["() => n)(", "() => n + 1 | 0)("] {
+            let passed = js.split(arrow).skip(1).any(|rest| !rest.starts_with(')'));
+            assert!(!passed, "{js}");
+        }
+    }
+    let debug = compile(source);
+    assert!(debug.contains("(() => n)()"), "{debug}");
+    // the argument still runs, before the call
+    assert!(debug.contains("unit_of(n);"), "{debug}");
+    assert!(debug.contains("(() => n + 1 | 0)()"), "{debug}");
+    let ts = in_typescript(source);
+    assert!(ts.contains("((): any => n)()"), "{ts}");
+    // TypeScript types any other inline callee itself: it becomes `any`
+    let picked = in_typescript(
+        "module App exposing (..)\n\
+         pick : Bool -> Int\nlet pick c = (if c then fun () -> 1 else fun () -> 2) ()\n",
+    );
+    assert!(
+        picked.contains("((c ? (): any => 1 : (): any => 2) as any)(undefined)"),
+        "{picked}"
     );
 }
