@@ -281,6 +281,15 @@ fn a_locked_offline_install_keeps_the_shorthand_pinned() {
     assert_eq!(checked.status.code(), Some(0), "{}", text(&checked.stderr));
 }
 
+/// An official package is a project of its own too: its modules that the
+/// run builds in are checked in, not loaded again as the project's.
+#[test]
+fn an_official_package_checks_as_its_own_root() {
+    let process = std_dir().with_file_name("process");
+    let checked = flick_in(&process, &["check", "--offline"]);
+    assert_eq!(checked.status.code(), Some(0), "{}", text(&checked.stderr));
+}
+
 #[test]
 fn pack_of_std_checks_the_modules_it_does_not_build_in() {
     let package = "schema-version = 1\n\n[package]\nname = \"std\"\nversion = \"0.3.0\"\n\n[project]\nkind = \"lib\"\n";
@@ -308,6 +317,20 @@ fn pack_of_std_checks_the_modules_it_does_not_build_in() {
     assert!(!out.exists(), "no tarball of a package that does not check");
 
     fs::remove_file(dir.join("src/Broken.fl")).expect("the broken module");
+    // the ordinary pack of a library: a `todo` left in it is refused
+    let unfinished =
+        "module Later exposing (later)\n\nlater : Int -> Int\nlet later n = todo \"later\"\n";
+    fs::write(dir.join("src/Later.fl"), unfinished).expect("an unfinished module");
+    let refused = flick_in(&dir, &["pack", "--out-dir", &out_dir]);
+    assert!(!refused.status.success(), "{}", text(&refused.stdout));
+    assert!(
+        text(&refused.stderr).contains("FLICK-P024"),
+        "{}",
+        text(&refused.stderr)
+    );
+    assert!(!out.exists(), "no tarball of a package with a `todo`");
+
+    fs::remove_file(dir.join("src/Later.fl")).expect("the unfinished module");
     let packed = flick_in(&dir, &["pack", "--out-dir", &out_dir]);
     assert!(packed.status.success(), "{}", text(&packed.stderr));
     assert!(

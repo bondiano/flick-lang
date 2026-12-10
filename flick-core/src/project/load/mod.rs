@@ -357,6 +357,7 @@ fn run_in(
         .collect();
     sort_unstable_dyn(&mut roots, &mut |a, b| a.cmp(b));
     roots.dedup();
+    roots.retain(|(root, path)| !(matches!(root, Root::Source) && loader.built_in_own(path)));
     loader.selected_roots = roots.iter().map(|(_, path)| path.clone()).collect();
     for (_, path) in roots {
         if let Err(err) = loader.load(&path) {

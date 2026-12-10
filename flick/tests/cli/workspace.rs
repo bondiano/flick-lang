@@ -251,3 +251,36 @@ fn flick_plugins_shows_where_each_comes_from_and_its_build() {
     fs::write(root.join("pairs/pairs.wasm"), "another build").expect("rebuild");
     assert!(listed(&app).contains("another build than `flick.lock` pins"));
 }
+
+/// A run builds in only the official packages of its graph, and the members
+/// of a workspace run in the world of its root: it builds in what each of
+/// them declares, beside the root project's own.
+#[test]
+fn a_member_gets_the_packages_it_declares_beside_the_root_project() {
+    let version = env!("CARGO_PKG_VERSION");
+    let root = format!(
+        "schema-version = 1\n\n[workspace]\nmembers = [\"web\"]\n\n[project]\nkind = \"lib\"\n\n[dependencies]\nstd = \"{version}\"\n"
+    );
+    let web = format!(
+        "schema-version = 1\n\n[project]\nkind = \"lib\"\n\n[dependencies]\nhttp = \"{version}\"\n"
+    );
+    let dir = project(
+        "workspace_member_packages",
+        &[
+            ("flick.toml", &root),
+            (
+                "src/Root.fl",
+                "module Root exposing (n)\n\nn : Int\nlet n = List.length [1]\n",
+            ),
+            ("web/flick.toml", &web),
+            (
+                "web/src/Web.fl",
+                "module Web exposing (get)\n\nimport Http.Method\n\nget : String\nlet get = Http.Method.to_string Http.Method.GET\n",
+            ),
+        ],
+    );
+    for args in [&["check"][..], &["check", "--package", "web"]] {
+        let out = flick_in(&dir, args);
+        assert!(out.status.success(), "{args:?}: {out:?}");
+    }
+}

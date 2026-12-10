@@ -59,9 +59,9 @@ pub fn owner(module: &str) -> Option<&'static str> {
 /// Whether the part of the linked plugin of the package that has `module`
 /// applies to a module that sees the official packages `seen`, all of them
 /// with `None`: the package is built in and seen. Otherwise the package that
-/// is not seen, if one is.
+/// is not seen, if one is, a package the run does not build in among them.
 pub fn applies(seen: Option<&[&str]>, module: &str) -> Result<(), Option<&'static str>> {
-    let owner = owner(module).ok_or(None)?;
+    let owner = owner(module).ok_or_else(|| types::absent_package_of(module))?;
     if seen.is_none_or(|seen| seen.contains(&owner)) {
         Ok(())
     } else {

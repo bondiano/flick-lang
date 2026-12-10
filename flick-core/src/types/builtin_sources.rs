@@ -60,14 +60,38 @@ pub(super) const CORE_GO: &[(&str, &str)] = &[(
 pub(super) const CORE_GO: &[(&str, &str)] = &[];
 
 /// An implicit package in the binary: its name, its modules in the order of
-/// its `modules.txt`, and the go binding tables of its `src/go`.
+/// its `modules.txt`, the go binding tables of its `src/go`, and the
+/// official packages its manifest declares.
 #[cfg(feature = "embedded-std")]
 pub(super) type Embedded = (
     &'static str,
     &'static [(&'static str, &'static str)],
     &'static [(&'static str, &'static str)],
+    &'static [&'static str],
 );
 
 // `IMPLICIT`: each implicit package
 #[cfg(feature = "embedded-std")]
 include!(concat!(env!("OUT_DIR"), "/implicit_sources.rs"));
+
+// `OFFICIAL_MODULES`: each module an official package of this compiler's
+// release builds in, with that package
+#[cfg(not(feature = "embedded-std"))]
+include!(concat!(env!("OUT_DIR"), "/official_modules.rs"));
+
+/// The official package of this compiler's release that builds in `module`.
+#[cfg(not(feature = "embedded-std"))]
+pub(super) fn official_owner(module: &str) -> Option<&'static str> {
+    (OFFICIAL_MODULES.iter())
+        .find(|(m, _)| *m == module)
+        .map(|(_, package)| *package)
+}
+
+/// The official package of this compiler's release that builds in `module`:
+/// the binary holds them all.
+#[cfg(feature = "embedded-std")]
+pub(super) fn official_owner(module: &str) -> Option<&'static str> {
+    (IMPLICIT.iter())
+        .find(|(_, modules, _, _)| modules.iter().any(|(m, _)| *m == module))
+        .map(|(package, ..)| *package)
+}

@@ -113,7 +113,8 @@ fn inspect_variance_covers_the_classes_of_std_base() {
     let source = "module Lib.Var exposing (one)\n\none : Int\nlet one = 1\n";
     let dir = project(
         "cli_inspect_variance_std_base",
-        &[("flick.toml", LIB), ("src/Lib/Var.fl", source)],
+        // a project inspects the modules of the packages it declares
+        &[("flick.toml", STD_LIB), ("src/Lib/Var.fl", source)],
     );
     let base = flick_in(&dir, &["inspect", "Std.Base", "--emit", "variance"]);
     assert_eq!(code(&base), Some(0), "{base:?}");

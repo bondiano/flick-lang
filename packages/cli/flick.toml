@@ -8,3 +8,7 @@ roles = 1
 
 [project]
 kind = "lib"
+
+[dependencies]
+std = "0.3.0"
+rpc = "0.3.0"

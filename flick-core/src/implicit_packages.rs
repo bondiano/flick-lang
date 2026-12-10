@@ -22,20 +22,6 @@ pub const IMPLICIT_PACKAGES: &[&str] = &[
 /// prelude its dependents import.
 pub const STD: &str = "std";
 
-/// The official packages whose modules each official package's modules
-/// import. A manifest that declares one sees these too.
-// shortcut: a table of the compiler, until each package declares them in its
-// own `[dependencies]` (#1758)
-const USES: &[(&str, &[&str])] = &[
-    ("stream", &[STD]),
-    ("process", &[STD, "stream"]),
-    ("ui", &[STD, "stream"]),
-    ("http", &[STD, "stream"]),
-    ("rpc", &[STD, "stream", "http"]),
-    ("observability", &[STD, "http"]),
-    ("cli", &[STD, "rpc"]),
-];
-
 /// The modules that left the compiler for an official package, with that
 /// package: a program that names one without declaring the package is told
 /// to declare it.
@@ -97,34 +83,68 @@ pub fn is_implicit_package(name: &str) -> bool {
 
 /// The official packages among `declared`, with those they use, in the
 /// order of [`IMPLICIT_PACKAGES`]: the ones a manifest declaring `declared`
-/// sees the modules of.
-pub fn with_uses<'a>(declared: impl IntoIterator<Item = &'a str>) -> Vec<&'static str> {
-    let mut pending: Vec<&str> = declared.into_iter().collect();
+/// sees the modules of. `uses` names the official packages the manifest of
+/// one declares.
+pub fn with_uses<'a, U>(
+    declared: impl IntoIterator<Item = &'a str>,
+    uses: impl Fn(&str) -> U,
+) -> Vec<&'static str>
+where
+    U: IntoIterator,
+    U::Item: AsRef<str>,
+{
+    let official = |name: &str| IMPLICIT_PACKAGES.iter().copied().find(|p| *p == name);
+    let mut pending: Vec<&'static str> = declared.into_iter().filter_map(official).collect();
     let mut seen = Vec::new();
-    while let Some(name) = pending.pop() {
-        if let Some(&package) = IMPLICIT_PACKAGES.iter().find(|p| **p == name)
-            && !seen.contains(&package)
-        {
+    while let Some(package) = pending.pop() {
+        if !seen.contains(&package) {
             seen.push(package);
-            let uses = USES.iter().find(|(p, _)| *p == package);
-            pending.extend(uses.map_or(&[][..], |(_, u)| *u));
+            pending.extend(
+                uses(package)
+                    .into_iter()
+                    .filter_map(|u| official(u.as_ref())),
+            );
         }
     }
     seen.sort_by_key(|p| IMPLICIT_PACKAGES.iter().position(|q| q == p));
     seen
 }
 
+/// Whether the official package `name` may declare `used`: one before it in
+/// [`IMPLICIT_PACKAGES`], so that their graph has no cycle and each is
+/// checked after those it uses.
+pub fn may_use(name: &str, used: &str) -> bool {
+    IMPLICIT_PACKAGES
+        .iter()
+        .take_while(|p| **p != name)
+        .any(|p| *p == used)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::with_uses;
+    use super::{may_use, with_uses};
 
     #[test]
     fn a_declared_package_brings_those_it_uses_and_nothing_else() {
+        let uses = |package: &str| match package {
+            "cli" => vec!["std", "rpc"],
+            "rpc" => vec!["std", "stream", "http"],
+            "http" | "stream" => vec!["std"],
+            _ => Vec::new(),
+        };
         assert_eq!(
-            with_uses(["cli", "geo"]),
+            with_uses(["cli", "geo"], uses),
             ["std", "stream", "http", "rpc", "cli"]
         );
-        assert_eq!(with_uses(["std", "js"]), ["std", "js"]);
-        assert!(with_uses(["geo"]).is_empty());
+        assert_eq!(with_uses(["std", "js"], uses), ["std", "js"]);
+        assert!(with_uses(["geo"], uses).is_empty());
+    }
+
+    #[test]
+    fn an_official_package_uses_only_those_before_it() {
+        assert!(may_use("http", "stream"));
+        assert!(!may_use("stream", "http"));
+        assert!(!may_use("std", "std"));
+        assert!(!may_use("http", "geo"));
     }
 }
