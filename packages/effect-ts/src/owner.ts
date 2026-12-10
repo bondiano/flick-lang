@@ -366,14 +366,16 @@ export const traceExit = (exit: Exit.Exit<unknown, unknown>): string => {
   return Cause.hasFails(exit.cause) || Cause.hasDies(exit.cause) ? "fail" : "int";
 };
 
+const UNTRACED: Effect.Effect<Effect.Effect<void>> = /*#__PURE__*/ Effect.succeed(Effect.void);
+
 /**
  * Writes a finalizer the binding `api` adds to `resources` to the trace,
  * with the site of the acquisition when it is known, when they are a traced
  * owner's: the effect to run as it starts writes that it ran.
  */
 export const traceFinalizer = (resources: Scope.Scope, api: string): Effect.Effect<Effect.Effect<void>> =>
-  Effect.flatMap(Effect.service(CurrentOwner), (owner) => {
-    if (!tracing || owner === undefined || owner.trace === 0 || owner.resources !== resources) return Effect.succeed(Effect.void);
+  !tracing ? UNTRACED : Effect.flatMap(Effect.service(CurrentOwner), (owner) => {
+    if (owner === undefined || owner.trace === 0 || owner.resources !== resources) return UNTRACED;
     return Effect.withFiber((fiber) => {
       const at = traceSites.get(fiber);
       const event = { o: owner.trace, i: ++owner.fins };
