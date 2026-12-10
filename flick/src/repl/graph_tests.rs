@@ -1,6 +1,7 @@
 //! A backend or `:compare` session sees the packages the project it opens in
 //! declares, and outside a project the language with `std`.
 
+use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::{env, fs, process};
 
@@ -24,14 +25,11 @@ fn fresh(label: &str) -> PathBuf {
 
 /// A library project in `dir` that declares the official packages `names`.
 fn project(dir: &Path, names: &[&str]) {
-    let dependencies: String = (names.iter())
-        .map(|n| {
-            format!(
-                "{n} = {{ path = {:?} }}\n",
-                package(n).display().to_string()
-            )
-        })
-        .collect();
+    let mut dependencies = String::new();
+    for name in names {
+        let dir = package(name).display().to_string();
+        let _ = writeln!(dependencies, "{name} = {{ path = {dir:?} }}");
+    }
     let manifest = format!(
         "schema-version = 1\n\n[package]\nname = \"demo\"\nversion = \"0.1.0\"\n\n[project]\nkind = \"lib\"\n\n[dependencies]\n{dependencies}"
     );
