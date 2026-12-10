@@ -209,7 +209,7 @@ func serveEndpoint(fb *Fiber, e *apiEndpoint, handler Value, services *env, r Va
 	if !apiAuthorized(e.security, requestOf(r)) {
 		return apiJSON(401, Rec("error", "Unauthorized"))
 	}
-	return owned(fb, func(fb *Fiber, _ *Owner) Value {
+	return ownedAs(fb, "request", func(fb *Fiber, _ *Owner) Value {
 		request, c := catch(func() Value { return apiRequest(fb, e, r) })
 		if c != nil {
 			if err, ok := typedFailure(c); ok {

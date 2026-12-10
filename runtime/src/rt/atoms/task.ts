@@ -43,7 +43,7 @@ export const taskAtom = (make: (reading: Reading) => () => unknown): Atom<AsyncR
     readable((reading) => {
       const task = make(reading);
       const previous = reading.self();
-      const fiber = forkNow(() => withOwner(() => task()), reading.registry.ctx);
+      const fiber = forkNow(() => withOwner(() => task(), "atom"), reading.registry.ctx);
       if (fiber.exit !== undefined) return resultOf(fiber.exit, previous);
       fiber.observe((exit) => reading.setSelf(resultOf(exit, previous)));
       reading.addFinalizer(() => fiber.interrupt(-1));

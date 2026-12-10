@@ -28,7 +28,7 @@ func RpcCallLocal(fb *Fiber, group, handlers, proc, payload Value) Value {
 }
 
 func localUnary(fb *Fiber, p *rpcProc, handler, payload Value) Value {
-	return owned(fb, func(fb *Fiber, _ *Owner) Value {
+	return ownedAs(fb, "request", func(fb *Fiber, _ *Owner) Value {
 		out, _ := localCall(fb, p, handler, payload)
 		return out
 	})

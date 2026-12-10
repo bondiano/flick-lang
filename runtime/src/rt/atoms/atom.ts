@@ -339,7 +339,7 @@ const streamAtom = (run: (element: (value: unknown) => void) => unknown, empty: 
         if (exit.cause !== undefined) return { _tag: "Failure", cause: exit.cause, previous: last, waiting: false };
         return last === undefined ? { _tag: "Failure", cause: empty(), previous: undefined, waiting: false } : { _tag: "Success", value: last.value, waiting: false };
       };
-      const fiber = forkNow(() => withOwner(() => run(element)), r.registry.ctx);
+      const fiber = forkNow(() => withOwner(() => run(element), "atom"), r.registry.ctx);
       if (fiber.exit !== undefined) return ended(fiber.exit);
       started = true;
       fiber.observe((exit) => r.setSelf(ended(exit)));

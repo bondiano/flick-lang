@@ -166,7 +166,7 @@ export const launch = (self: Layer): Run =>
   withOwner(function* (owner: Owner): Run {
     yield buildWith(self, currentMemo(), owner);
     return yield new Suspend(() => undefined);
-  });
+  }, "launch");
 
 /** The owner of the call: the innermost `scope`'s. */
 const here = (): Owner => {
