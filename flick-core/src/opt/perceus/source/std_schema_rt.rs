@@ -125,12 +125,14 @@ fn fixed_width_intrinsic_by_name(name: &str) -> Option<FixedWidthIntrinsic> {
     Some(match name {
         "ToInt8" => F::ToInt8,
         "ToInt16" => F::ToInt16,
+        "ToInt32" => F::ToInt32,
         "ToInt64" => F::ToInt64,
         "ToUInt8" => F::ToUInt8,
         "ToUInt16" => F::ToUInt16,
         "ToUInt32" => F::ToUInt32,
         "ToUInt64" => F::ToUInt64,
         "ToFloat32" => F::ToFloat32,
+        "ToFloat64" => F::ToFloat64,
         _ => return None,
     })
 }

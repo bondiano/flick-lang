@@ -1,7 +1,8 @@
 //! `Vm.Sqlite` on the native host: the program of `fixtures/sqlite_app.fl`
 //! in process, in fresh processes of the `flick-vm` runner and of a
 //! Quickbin, under interruption, and on a runtime without the `sqlite`
-//! feature.
+//! feature; and the checked queries of `fixtures/sqlite_typed_app.fl`, a
+//! project whose `[sql] dialect` is SQLite, against a real database.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -9,6 +10,7 @@ use std::sync::mpsc::Sender;
 
 use flick_core::diagnostics::Severity;
 use flick_core::ir::memory::{Name, Program};
+use flick_core::project::Project;
 use flick_core::source::SourceMap;
 use flick_core::{project, repl};
 use flick_vm::engine;
@@ -17,16 +19,24 @@ use flick_vm::stdlib::ConsoleSink;
 
 const APP: &str = include_str!("fixtures/sqlite_app.fl");
 const SQLITE: &str = include_str!("../../packages/vm-host/src/Vm/Sqlite.fl");
+const TYPED: &str = include_str!("fixtures/sqlite_typed_app.fl");
+#[cfg(feature = "sqlite")]
+const MANIFEST: &str = "[sql]\ndialect = \"sqlite\"\n";
 
 struct MemHost;
 
 impl project::Host for MemHost {
     fn read(&self, p: &Path) -> io::Result<Vec<u8>> {
-        [("App/Main.fl", APP), ("Vm/Sqlite.fl", SQLITE)]
-            .iter()
-            .find(|(path, _)| p == Path::new(path))
-            .map(|(_, source)| source.as_bytes().to_vec())
-            .ok_or_else(|| io::ErrorKind::NotFound.into())
+        [
+            ("App/Main.fl", APP),
+            ("Vm/Sqlite.fl", SQLITE),
+            ("src/App/Main.fl", TYPED),
+            ("src/Vm/Sqlite.fl", SQLITE),
+        ]
+        .iter()
+        .find(|(path, _)| p == Path::new(path))
+        .map(|(_, source)| source.as_bytes().to_vec())
+        .ok_or_else(|| io::ErrorKind::NotFound.into())
     }
 
     fn display(&self, p: &Path) -> String {
@@ -42,7 +52,37 @@ fn main_name() -> Name {
 fn lower() -> (Program, Name) {
     let mut sources = SourceMap::default();
     let roots = [PathBuf::from("App/Main.fl"), PathBuf::from("Vm/Sqlite.fl")];
-    let (diags, comp) = project::compile(&MemHost, &mut sources, None, &roots);
+    lowered(&mut sources, None, &roots)
+}
+
+/// The typed fixture lowered in its SQLite project.
+#[cfg(feature = "sqlite")]
+fn lower_typed() -> (Program, Name) {
+    use flick_core::project::Config;
+
+    let mut sources = SourceMap::default();
+    let project = Project {
+        root: PathBuf::new(),
+        config: Config {
+            sql_dialect: "sqlite",
+            ..Config::default()
+        },
+        config_file: sources.add("flick.toml", MANIFEST),
+        workspace: None,
+    };
+    let roots = [
+        PathBuf::from("src/App/Main.fl"),
+        PathBuf::from("src/Vm/Sqlite.fl"),
+    ];
+    lowered(&mut sources, Some(&project), &roots)
+}
+
+fn lowered(
+    sources: &mut SourceMap,
+    project: Option<&Project>,
+    roots: &[PathBuf],
+) -> (Program, Name) {
+    let (diags, comp) = project::compile(&MemHost, sources, project, roots);
     assert!(
         diags.iter().all(|d| d.severity != Severity::Error),
         "compile failed: {diags:?}"
@@ -140,7 +180,9 @@ mod with_sqlite {
     use flick_vm::sandbox::{Capability, CapabilitySet, ResourceLimits, SandboxConfig};
     use flick_vm::stdlib::with_host_interrupt;
 
-    use super::{Heap, HostMode, Output, Path, PathBuf, execute, lower, main_name, run};
+    use super::{
+        Heap, HostMode, Output, Path, PathBuf, execute, lower, lower_typed, main_name, run,
+    };
 
     fn temp_dir(name: &str) -> PathBuf {
         let dir = env::temp_dir().join(format!("flick-vm-sqlite-{name}-{}", process::id()));
@@ -151,6 +193,58 @@ mod with_sqlite {
 
     fn text(path: &Path) -> &str {
         path.to_str().expect("a UTF-8 path")
+    }
+
+    /// A typed write and read bound and run against SQLite, each row
+    /// decoded as the types the compiler inferred, a nullable result among
+    /// them.
+    #[test]
+    fn checked_queries_run_against_sqlite_and_decode_their_rows() {
+        let (program, root) = lower_typed();
+        let (out, ended) = execute(&program, &root, &["typed"], Output::default());
+        assert!(ended, "{out}");
+        assert_eq!(
+            out,
+            "added [1]\n\
+             inserted 1\n\
+             first Some 1.5 3 true\n\
+             second None 9000000000 false\n\
+             first Some 1.5 3 true\n\
+             changed 1\n\
+             count 2\n\
+             SELECT \"n\".\"body\" AS \"body\", \"n\".\"score\" AS \"score\", \
+             \"n\".\"level\" AS \"level\", \"n\".\"pinned\" AS \"pinned\" FROM \"notes\" AS \"n\" \
+             WHERE ((\"n\".\"id\" >= ?1) AND (((?2 IS NULL) OR (\"n\".\"score\" >= ?3)))) \
+             ORDER BY \"n\".\"id\"\n"
+        );
+    }
+
+    /// A stored value that does not fit its result is a typed decode error
+    /// naming the column: a TEXT SQLite keeps in an INTEGER column, a value
+    /// the column's codec refuses, `NULL` in a result that is no `Option`,
+    /// and an integer other than 0 and 1 read as a `Bool`.
+    #[test]
+    fn a_stored_value_that_does_not_fit_is_a_decode_error() {
+        let (program, root) = lower_typed();
+        for (case, expected) in [
+            (
+                "mistyped",
+                "decode error level: expected INTEGER, got TEXT\n",
+            ),
+            (
+                "refused",
+                "decode error level: its codec refused the value\n",
+            ),
+            ("null", "decode error body: unexpected NULL\n"),
+            (
+                "boolean",
+                "decode error pinned: expected the INTEGER 0 or 1 of a boolean\n",
+            ),
+        ] {
+            let (out, ended) = execute(&program, &root, &[case], Output::default());
+            assert!(ended, "{case}: {out}");
+            assert_eq!(out, expected, "{case}");
+        }
     }
 
     #[test]

@@ -1,8 +1,8 @@
 /// Typed SQL for PostgreSQL and SQLite, as `[sql] dialect` of the project
 /// says. A `sql table` block describes a table; a `sql params { … }` block
 /// is a checked `Template` whose parameters and result row the compiler
-/// infers. Building and binding a query is pure: only `Database.query`
-/// talks to the database.
+/// infers. Building and binding a query is pure: only `Database.query`, or
+/// `Vm.Sqlite.fetch` for SQLite, talks to the database.
 module Sql exposing (..)
 
 import BigDecimal exposing (BigDecimal)

@@ -1,0 +1,129 @@
+// The program of the typed tests of `tests/sqlite.rs`, compiled in a project
+// whose `[sql] dialect` is SQLite: checked queries bound and run through
+// `Vm.Sqlite`, their rows decoded by the types the compiler inferred.
+module App.Main exposing (main)
+
+import Sql exposing (Sqlite)
+import Vm.Sqlite exposing (SqliteError(..))
+
+type Level = Level Int64
+
+level : PureCodec Int64 Level
+let level =
+  Sql.codec
+    (fun n ->
+      if n >= 0i64 then
+        Ok (Level n)
+      else
+        Err (SchemaError [{ path = "(root)"; message = "a negative level" }])
+    )
+    (fun (Level n) -> n)
+
+sql table Notes "notes" {
+  id : integer primary key as Int64
+  body : text not null as String
+  score : real as Float
+  level : integer not null as Level via level
+  pinned : boolean not null as Bool
+}
+
+add :
+  Sql.Template
+    Sqlite
+    { body : String; score : Option Float; level : Level; pinned : Bool }
+    { id : Int64 }
+let add = sql p {
+  insert_into Notes
+  values { body = p.body; score = p.score; level = p.level; pinned = p.pinned }
+  returning Notes.id
+}
+
+from_id :
+  Option Float ->
+  Sql.Template
+    Sqlite
+    { since : Int64 }
+    {
+      body : String
+      score : Option Float
+      level : Level
+      pinned : Bool
+    }
+let from_id floor = sql p {
+  from n in Notes
+  where n.id >= p.since && (is_null $floor || n.score >= $floor)
+  order_by n.id
+  select { body = n.body; score = n.score; level = n.level; pinned = n.pinned }
+}
+
+tally : Sql.Template Sqlite {} { n : Int64 }
+let tally = sql { from n in Notes; select { n = count_all } }
+
+unpin : String -> Sql.Template Sqlite {} {}
+let unpin body = sql { update Notes; set { pinned = false }; where Notes.body == $body }
+
+say : String ->{Host.Console} Unit
+let say = Platform.stdout_line
+
+/// The rows read from `since` on, and above `floor` when there is one.
+show_rows :
+  Int64 ->
+  Option Float ->{Async, Vm.Sqlite.Sqlite, Host.Console; SqliteError, Sql.EncodeError, Sql.DecodeError}
+  Unit
+let show_rows since floor =
+  let found = Vm.Sqlite.fetch (Sql.bind (from_id floor) { since = since })
+  for row <- found do {
+    match row.level with
+    | Level n -> say (row.body ++ " " ++ show row.score ++ " " ++ show n ++ " " ++ show row.pinned)
+  }
+
+typed :
+  Unit ->{Async, Vm.Sqlite.Sqlite, Host.Console; SqliteError, Sql.EncodeError, Sql.DecodeError} Unit
+let typed () =
+  ignore (Vm.Sqlite.execute
+    "CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT NOT NULL, score REAL, level INTEGER NOT NULL, pinned BOOLEAN NOT NULL)"
+    [])
+  let first =
+    Vm.Sqlite.fetch
+      (Sql.bind add { body = "first"; score = Some 1.5; level = Level 3i64; pinned = true })
+  say ("added " ++ show (List.map .id first))
+  let second =
+    Sql.bind add { body = "second"; score = None; level = Level 9000000000i64; pinned = false }
+  say ("inserted " ++ show (Vm.Sqlite.apply second))
+  show_rows 1i64 None
+  show_rows 1i64 (Some 1.0)
+  say ("changed " ++ show (Vm.Sqlite.apply (Sql.bind (unpin "first") {})))
+  match Vm.Sqlite.fetch (Sql.bind tally {}) with
+  | [count] -> say ("count " ++ show count.n)
+  | _ -> say "no count"
+  say (Sql.text (Sql.bind (from_id None) { since = 1i64 }))
+
+/// A row that does not fit the types of `from_id`, written as raw SQL into
+/// a table without its constraints, read back: the first result it breaks
+/// is a typed decode error.
+misfit : String ->{Async, Vm.Sqlite.Sqlite, Host.Console; SqliteError, Sql.EncodeError} Unit
+let misfit values =
+  ignore (Vm.Sqlite.execute
+    "CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT, score REAL, level INTEGER, pinned BOOLEAN)"
+    [])
+  ignore (Vm.Sqlite.execute ("INSERT INTO notes (body, score, level, pinned) VALUES " ++ values) [])
+  try show_rows 0i64 None with
+  | Sql.DecodeError e -> say ("decode error " ++ e.column ++ ": " ++ e.message)
+
+run : List String ->{Async, Host.Console; SqliteError, Sql.EncodeError, Sql.DecodeError} Unit
+let run args =
+  match args with
+  | ["typed"] -> provide Vm.Sqlite.memory { typed () }
+  // a text SQLite cannot read as a number stays a TEXT in an INTEGER column
+  | ["mistyped"] -> provide Vm.Sqlite.memory { misfit "('odd', NULL, 'high', 0)" }
+  | ["refused"] -> provide Vm.Sqlite.memory { misfit "('odd', NULL, -1, 0)" }
+  | ["null"] -> provide Vm.Sqlite.memory { misfit "(NULL, NULL, 1, 0)" }
+  | ["boolean"] -> provide Vm.Sqlite.memory { misfit "('odd', NULL, 1, 2)" }
+  | _ -> say "usage: typed | mistyped | refused | null | boolean"
+
+main : Unit ->{Host.Console, Host.Arguments, Async; AppError} Unit
+let main () =
+  try run (Platform.args ()) with
+  | SqliteError f -> say ("error " ++ show f.reason ++ ": " ++ f.message)
+  | Sql.EncodeError e -> say ("encode error " ++ e.parameter ++ ": " ++ e.message)
+  | Sql.DecodeError e -> say ("decode error " ++ e.column ++ ": " ++ e.message)
