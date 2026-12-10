@@ -1,6 +1,6 @@
 use super::*;
 #[cfg(feature = "wasm-backends")]
-use flick_core::types::builtin_sources;
+use flick_core::types::{builtin_sources, implicit_package_of};
 use std::str;
 
 #[test]
@@ -311,8 +311,14 @@ fn ir_files_are_owned_outputs_without_polluting_the_normal_build_cache() {
         }
         .expect("portable IR");
         let mut expected = vec!["Main"];
+        // the language's own: a project that declares no official package
+        // builds in none
         #[cfg(feature = "wasm-backends")]
-        expected.extend(builtin_sources().iter().map(|(name, _)| *name));
+        expected.extend(
+            (builtin_sources().iter())
+                .map(|(name, _)| *name)
+                .filter(|name| implicit_package_of(name).is_none()),
+        );
         expected.sort_unstable();
         let mut actual: Vec<_> = ir
             .modules

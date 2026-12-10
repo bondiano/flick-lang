@@ -19,7 +19,7 @@ mod shared;
 mod support;
 mod witness;
 
-use crate::types::{implicit_package_of, lang, official_modules_named};
+use crate::types::{absent_package_of, implicit_package_of, lang, official_modules_named};
 pub use shared::Builtins;
 use shared::learn_exports;
 

@@ -11,7 +11,6 @@ use super::config::TargetDependency;
 use super::packages::Packages;
 use super::{Host, Project};
 use crate::diagnostics::{Diagnostic, codes};
-use crate::implicit_packages::with_uses;
 use crate::source::{FileId, SourceMap, Span};
 use crate::types;
 
@@ -51,7 +50,7 @@ impl Wanted {
 /// file of this run, so its requirement points at no place of it.
 pub(super) fn closure(project: &Project, packages: &Packages) -> Vec<Wanted> {
     let own = project.config.target_dependencies.iter();
-    let graph = with_uses(project.config.dependencies.iter().map(|d| d.name.as_str()));
+    let graph = types::with_uses(project.config.dependencies.iter().map(|d| d.name.as_str()));
     let implicit = (types::implicit_target_dependencies())
         .filter(|(by, ..)| graph.contains(by))
         .map(|(by, target, name, version)| Wanted {

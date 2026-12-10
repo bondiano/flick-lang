@@ -181,8 +181,8 @@ pub use holes::{app_hole, has_hole};
 #[cfg(feature = "native-project")]
 pub use implicit::read_package;
 pub use implicit::{
-    ImplicitPackage, enter_packages, has_implicit_packages, is_untrusted_package, roles_mismatch,
-    set_implicit_packages, world_digest,
+    ImplicitPackage, absent_package_of, enter_packages, has_implicit_packages,
+    is_untrusted_package, roles_mismatch, set_implicit_packages, with_uses, world_digest,
 };
 pub use interpolation::{hole_key, holes};
 pub use kinds::Kind;

@@ -22,11 +22,11 @@ impl Env<'_> {
     }
 
     /// Whether `module` is a built-in module of an official package that no
-    /// import brings.
+    /// import brings, or a module of one the run does not build in.
     pub fn hides(&self, module: &str) -> bool {
-        self.builtins.interfaces.contains_key(module)
-            && !self.qualifiers.contains_key(module)
-            && !self.sees(module)
+        !self.qualifiers.contains_key(module)
+            && ((self.builtins.interfaces.contains_key(module) && !self.sees(module))
+                || absent_package_of(module).is_some())
     }
 
     /// The shortest qualifier that names `module`.

@@ -322,8 +322,9 @@ declaration serves the libraries that declare the package too, and while
 
 A module sees the modules of an official package when the manifest of its
 project, or of the source package it belongs to, declares that package, and
-those of the packages in its Uses column below, until each package declares
-them itself. Their Flick module names stay the same: `Stream`, `HttpApi` and
+those of the packages that package depends on, its Depends on column below:
+each official package declares them in the `[dependencies]` of its own
+manifest. Their Flick module names stay the same: `Stream`, `HttpApi` and
 `Rpc` need no new import spelling. Naming a module of a package the manifest
 does not declare is `FLICK-R021`, whose safe fix adds the package to
 `[dependencies]`. The compiler's own modules, such as the `Prelude`, `List`,
@@ -338,7 +339,7 @@ http = "0.3.0" # also brings `stream`
 `flick new` writes `std` of its release into the manifest, with the
 packages its template uses.
 
-| Package | Source modules | Uses |
+| Package | Source modules | Depends on |
 | - | - | - |
 | `std` | values, effects, resources and concurrency | compiler core |
 | `stream` | `Channel`, `Sink`, `Stream` and their parts | `std` |
@@ -365,10 +366,11 @@ reach the go backend as resources of that package, named by package and file,
 in a build and in a REPL session alike, and the content of each is part of the
 build cache key.
 
-`flick install` fetches each package from the compiler release's
-`std-v<version>` tag, with `subdir = "packages/<name>"`, and pins it in
-`flick.lock`. An entry of that name in `[dependencies]` picks another source,
-as the `std` above does. Keep the complete lock:
+`flick install` fetches the official packages the project declares, with
+those their manifests declare, and pins each in `flick.lock`; the project
+builds in only these. It fetches no other official package, and naming a
+module of one is `FLICK-R021`. The project's own entry of a name picks its
+source for the whole graph, as the `std` above does. Keep the complete lock:
 `flick install --locked --offline` reuses its installed packages without
 updating pins or reaching the network. A compiler built from a checkout takes
 that checkout's packages instead of the release. An incompatible implicit module is `FLICK-P043`.
@@ -396,7 +398,8 @@ declared package needs no import. The `result { … }` block is the language's
 own.
 
 For a source override, `FLICK_STD_PATH` names `packages/std`. The other
-implicit packages must be its siblings, each with `src/modules.txt`.
+official packages a project uses must be its siblings, each with
+`src/modules.txt`.
 To override packages individually, give each its own path, git or tarball entry
 in `[dependencies]`.
 

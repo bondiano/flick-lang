@@ -5,7 +5,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use semver::{Version, VersionReq};
 
 use crate::diagnostics::{Diagnostic, codes};
-use crate::implicit_packages::with_uses;
 use crate::project::Project;
 use crate::project::packages::Packages;
 use crate::source::Span;
@@ -117,7 +116,7 @@ pub(super) fn check_package_abis(
     let Some(project) = project else { return };
     let mut seen = BTreeSet::new();
     for dependency in &project.config.dependencies {
-        for name in with_uses([dependency.name.as_str()]) {
+        for name in types::with_uses([dependency.name.as_str()]) {
             let loaded = packages.package_abi().any(|(loaded, ..)| loaded == name);
             if loaded || !seen.insert(name) {
                 continue;

@@ -8,11 +8,13 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 #[cfg(feature = "native-project")]
 use std::{env, fs, io};
 
+use super::builtin_sources::official_owner;
 use super::lang::{self, Lang, ROLES_ABI};
+use crate::implicit_packages::with_uses as closure;
 #[cfg(feature = "native-project")]
-use crate::implicit_packages::IMPLICIT_PACKAGES;
+use crate::implicit_packages::{IMPLICIT_PACKAGES, may_use};
 #[cfg(feature = "native-project")]
-use crate::manifest::{package_abi_in, roles_in, target_dependencies_in};
+use crate::manifest::{dependencies_in, package_abi_in, roles_in, target_dependencies_in};
 use crate::world::{MAX, PerWorld, World, current_world, enter_world};
 
 /// The files of a package, as `(name, text)`.
@@ -28,7 +30,8 @@ pub(super) type Files = &'static [(&'static str, &'static str)];
 /// source package instead. The
 /// `prelude` is the text of its `Std.Prelude`, which a file checked on its
 /// own imports. `roles` is the version of the roles it declares, as its
-/// manifest names it.
+/// manifest names it. `uses` names the official packages its manifest
+/// declares, which a project that declares it sees too.
 #[derive(Debug, Default, Hash)]
 pub struct ImplicitPackage {
     pub name: String,
@@ -40,6 +43,7 @@ pub struct ImplicitPackage {
     pub untrusted: bool,
     pub prelude: Option<String>,
     pub roles: Option<u32>,
+    pub uses: Vec<String>,
 }
 
 /// An implicit package built into a world.
@@ -54,11 +58,12 @@ pub(super) struct Implicit {
     pub roles: Option<u32>,
 }
 
-/// The implicit packages of a world: those built in, and the names of the
-/// untrusted ones.
+/// The implicit packages of a world: those built in, the names of the
+/// untrusted ones, and the official packages each of them uses.
 struct Packages {
     built_in: Vec<Implicit>,
     untrusted: Vec<&'static str>,
+    uses: Vec<(&'static str, &'static [&'static str])>,
 }
 
 static PACKAGES: PerWorld<Packages> = PerWorld::new();
@@ -94,9 +99,12 @@ fn leak_all(packages: Vec<ImplicitPackage>) -> Packages {
     let mut leaked = Packages {
         built_in: Vec::new(),
         untrusted: Vec::new(),
+        uses: Vec::new(),
     };
     for package in packages {
         let name: &'static str = package.name.leak();
+        let uses = package.uses.into_iter().map(|u| &*u.leak()).collect();
+        leaked.uses.push((name, Vec::leak(uses)));
         if package.untrusted {
             leaked.untrusted.push(name);
             continue;
@@ -183,6 +191,27 @@ pub fn roles_mismatch() -> Option<(&'static str, Option<u32>)> {
         .map(|p| (p.name, p.roles))
 }
 
+/// The official packages among `declared`, with those they use as the
+/// manifests of this world's packages declare, in dependency order: the
+/// ones a manifest declaring `declared` sees the modules of.
+pub fn with_uses<'a>(declared: impl IntoIterator<Item = &'a str>) -> Vec<&'static str> {
+    let uses = &packages().uses;
+    closure(declared, |name| {
+        (uses.iter())
+            .find(|(package, _)| *package == name)
+            .map_or(&[][..], |(_, uses)| *uses)
+    })
+}
+
+/// The official package of this compiler's release that has the module
+/// `module` built in, when this world has no package of that name at all:
+/// what a module of a package that a project does not declare names, so
+/// that it is told to declare it.
+pub fn absent_package_of(module: &str) -> Option<&'static str> {
+    let package = official_owner(module)?;
+    (!packages().uses.iter().any(|(p, _)| *p == package)).then_some(package)
+}
+
 /// Whether the implicit package `name` comes from an untrusted source in
 /// this world, so that it loads as an ordinary source package.
 pub fn is_untrusted_package(name: &str) -> bool {
@@ -214,7 +243,7 @@ fn packages() -> &'static Packages {
         #[cfg(feature = "embedded-std")]
         return Packages {
             built_in: (super::builtin_sources::IMPLICIT.iter())
-                .map(|&(name, modules, go_bindings)| Implicit {
+                .map(|&(name, modules, go_bindings, _)| Implicit {
                     name,
                     modules,
                     go_bindings,
@@ -228,28 +257,41 @@ fn packages() -> &'static Packages {
                 })
                 .collect(),
             untrusted: Vec::new(),
+            uses: (super::builtin_sources::IMPLICIT.iter())
+                .map(|&(name, _, _, uses)| (name, uses))
+                .collect(),
         };
         #[allow(unreachable_code, reason = "a host without a project hands them over")]
         Packages {
             built_in: Vec::new(),
             untrusted: Vec::new(),
+            uses: Vec::new(),
         }
     })
 }
 
-/// Each implicit package, the first in the directory `first` and the others
-/// beside it.
+/// Each implicit package there is, the first in the directory `first` and
+/// the others beside it: a sibling that is not there is a package the run
+/// goes without, unless one that is there uses it.
 #[cfg(feature = "native-project")]
 fn read_implicit(first: &Path) -> io::Result<Vec<ImplicitPackage>> {
-    (IMPLICIT_PACKAGES.iter().enumerate())
-        .map(|(i, name)| {
-            if i == 0 {
-                return read_package(name, first);
-            }
-            let parent = first.parent().unwrap_or(first);
-            read_package(name, &parent.join(name))
-        })
-        .collect()
+    let parent = first.parent().unwrap_or(first);
+    let mut read: Vec<ImplicitPackage> = Vec::new();
+    for (i, name) in IMPLICIT_PACKAGES.iter().enumerate() {
+        let dir = if i == 0 { first } else { &parent.join(name) };
+        if i > 0 && !dir.join("src/modules.txt").is_file() {
+            continue;
+        }
+        let package = read_package(name, dir)?;
+        if let Some(missing) = (package.uses.iter()).find(|u| read.iter().all(|p| p.name != **u)) {
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                format!("`{name}` uses `{missing}`, which is not beside it"),
+            ));
+        }
+        read.push(package);
+    }
+    Ok(read)
 }
 
 /// The implicit package `name` in `dir`.
@@ -277,6 +319,21 @@ pub fn read_package(name: &str, dir: &Path) -> io::Result<ImplicitPackage> {
         }
     }
     go_bindings.sort();
+    let uses = dependencies_in(dir).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+    if let Some(used) = uses.iter().find(|used| !may_use(name, used)) {
+        let before = IMPLICIT_PACKAGES.iter().take_while(|p| **p != name);
+        let before: Vec<String> = before.map(|p| format!("`{p}`")).collect();
+        let message = format!(
+            "its `[dependencies]` name `{used}`: an official package depends only on the official \
+             packages before it, {}, so that they form no cycle",
+            if before.is_empty() {
+                "none".to_owned()
+            } else {
+                before.join(", ")
+            }
+        );
+        return Err(io::Error::new(io::ErrorKind::InvalidData, message));
+    }
     let (abi, when) = package_abi_in(dir);
     Ok(ImplicitPackage {
         name: name.to_owned(),
@@ -288,5 +345,6 @@ pub fn read_package(name: &str, dir: &Path) -> io::Result<ImplicitPackage> {
         untrusted: false,
         prelude: fs::read_to_string(sources.join("Std/Prelude.fl")).ok(),
         roles: roles_in(dir),
+        uses,
     })
 }

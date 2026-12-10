@@ -252,13 +252,15 @@ fn a_std_that_does_not_check_is_a_diagnostic() {
     let markdown = std.join("src/Markdown.fl");
     let text = fs::read_to_string(&markdown).expect("Markdown.fl");
     fs::write(&markdown, text + "\nbroken : Int\nlet broken = \"text\"\n").expect("write");
+    // a project builds in the `std` it declares
+    let manifest = format!(
+        "schema-version = 1\n\n[project]\nkind = \"lib\"\n\n[dependencies]\nstd = \"{}\"\n",
+        env!("CARGO_PKG_VERSION")
+    );
     let app = project(
         "builtins_cache_unfit/app",
         &[
-            (
-                "flick.toml",
-                "schema-version = 1\n\n[project]\nkind = \"lib\"\n",
-            ),
+            ("flick.toml", &manifest),
             (
                 "src/App/Main.fl",
                 "module App.Main exposing (x)\n\nx : Int\nlet x = 1\n",

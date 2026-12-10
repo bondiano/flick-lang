@@ -7,7 +7,7 @@ use std::sync::Arc;
 use super::{Loader, Root};
 use crate::diagnostics::{Diagnostic, codes};
 use crate::iface::Interface;
-use crate::implicit_packages::{is_implicit_package, with_uses};
+use crate::implicit_packages::is_implicit_package;
 use crate::source::{FileId, Span};
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
@@ -29,14 +29,16 @@ impl Loader<'_> {
             && let Some(declared) = self.packages.declared_by(name)
         {
             let declared = declared.iter().map(String::as_str);
-            return Some(with_uses([name.as_str()].into_iter().chain(declared)));
+            return Some(types::with_uses(
+                [name.as_str()].into_iter().chain(declared),
+            ));
         }
         #[cfg(not(feature = "native-project"))]
         let _ = root;
         let project = self.project?;
         let own = (project.config.package.as_ref()).map(|p| p.name.as_str());
         let declared = project.config.dependencies.iter().map(|d| d.name.as_str());
-        Some(with_uses(own.into_iter().chain(declared)))
+        Some(types::with_uses(own.into_iter().chain(declared)))
     }
 
     /// Whether module `importer` sees the built-in module `module`: a core
