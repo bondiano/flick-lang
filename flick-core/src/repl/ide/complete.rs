@@ -12,7 +12,7 @@ use crate::repl::let_bang::is_internal_binding;
 use crate::source::FileId;
 use crate::syntax::kind::SyntaxKind as K;
 use crate::syntax::lexer::lex;
-use crate::types::{builtin_sources, builtins};
+use crate::types::{builtin_sources, builtins, sees_module};
 
 /// Sort group for `auto_imports` in `crate::ide::enrich` (`ELSEWHERE = 4`,
 /// `MISFIT = 5`), excluded from unqualified REPL completions so unimported
@@ -131,6 +131,7 @@ impl Session {
             if !iface.private
                 && !iface.module.contains('.')
                 && !matches!(iface.module.as_str(), "Prelude" | "Instances")
+                && sees_module(self.selected_packages(), &iface.module)
             {
                 modules.insert(iface.module.clone());
             }

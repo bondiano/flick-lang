@@ -15,7 +15,7 @@ use crate::iface::{Export, Namespace};
 use crate::repl::Session;
 use crate::repl::let_bang::is_internal_binding;
 use crate::repl::render::Space;
-use crate::types::{Form, TypeDef, builtin_sources, builtins, show_signature};
+use crate::types::{Form, TypeDef, builtin_sources, builtins, sees_module, show_signature};
 
 const VIEW_COMMANDS: &[&str] = &[":js", ":go", ":ir", ":bc", ":bytecode"];
 
@@ -224,7 +224,7 @@ impl Session {
         let mut names = BTreeSet::new();
         names.insert("Repl".to_owned());
         for iface in builtins() {
-            if !iface.private {
+            if !iface.private && sees_module(self.selected_packages(), &iface.module) {
                 names.insert(iface.module.clone());
             }
         }

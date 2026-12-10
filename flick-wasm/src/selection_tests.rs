@@ -136,3 +136,23 @@ fn a_repl_session_sees_its_selection_and_keeps_it_on_reset() {
         "FLICK-R021"
     ));
 }
+
+/// Whether a REPL session offers the module `module` to complete an empty input.
+fn offers(session: &ReplSession, module: &str) -> bool {
+    let items = json(&session.complete("", 0, false));
+    (items.as_array().expect("completions").iter()).any(|item| item["label"] == module)
+}
+
+#[test]
+fn a_repl_session_completes_the_modules_of_its_selection_only() {
+    let mut session = ReplSession::new();
+    assert!(offers(&session, "HashMap"));
+    assert!(!offers(&session, "HttpApi"));
+
+    session.select_packages(names(&["http"]));
+    assert!(offers(&session, "HttpApi"));
+    assert!(offers(&session, "Stream"), "with the packages http uses");
+
+    session.select_packages(Vec::new());
+    assert!(!offers(&session, "HashMap"));
+}

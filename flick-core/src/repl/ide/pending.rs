@@ -30,6 +30,8 @@ struct OverlayFiles<'a> {
     external: Option<&'a (dyn Host + Send + Sync)>,
     pending_path: &'a Path,
     pending_text: &'a str,
+    /// The official packages the phrases see, as the session selects.
+    packages: Option<&'a [&'static str]>,
 }
 
 impl Host for OverlayFiles<'_> {
@@ -43,6 +45,10 @@ impl Host for OverlayFiles<'_> {
         } else {
             Err(ErrorKind::NotFound.into())
         }
+    }
+
+    fn packages(&self) -> Option<&[&'static str]> {
+        self.packages
     }
 
     fn display(&self, path: &Path) -> String {
@@ -151,7 +157,7 @@ impl Session {
             editing: Vec::new(),
             expansion: None,
             implicit: Vec::new(),
-            packages: None,
+            packages: self.selected_packages().map(<[_]>::to_vec),
         });
         self.push_cached_module_stubs(&mut sources, empty_file, &mut modules);
 
@@ -223,7 +229,11 @@ impl Session {
                     .find(|(iface, _)| iface.module == module)
                     .map(|(iface, _)| iface)
             })
-            .or_else(|| builtin_ifaces.iter().find(|i| i.module == module))
+            .or_else(|| {
+                (builtin_ifaces.iter())
+                    .find(|i| i.module == module)
+                    .filter(|_| types::sees_module(self.selected_packages(), module))
+            })
     }
 
     fn has_auxiliary_module_file(&self, module: &str) -> bool {
@@ -242,6 +252,7 @@ impl Session {
             external: self.external_host.as_deref(),
             pending_path,
             pending_text: &layout.text,
+            packages: self.selected_packages(),
         };
         let mut sources = SourceMap::default();
         let roots = [pending_path.to_path_buf()];
