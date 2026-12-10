@@ -7,6 +7,9 @@ inductive Effect where
   | state (region : Nat)
   | runtime
   | error (tag : Nat)
+  /-- A step at the row variable `row` of a signature: a call of an
+  argument there, which an instantiation of the row replaces. -/
+  | call (row : Nat)
   deriving DecidableEq
 
 def discharge (s : Nat) (effects : List Effect) : List Effect :=
@@ -62,6 +65,45 @@ theorem local_block_pure (s : Nat) (handled : List Nat) (effects : List Effect)
   rcases h x mem with own | ⟨e, he, rfl⟩
   · exact notState own
   · exact unhandled e he rfl
+
+/-- The effects of a body whose row variable `r` is instantiated with `rs`. -/
+def inst (r : Nat) (rs : List Effect) : List Effect → List Effect
+  | [] => []
+  | x :: rest => (if x = .call r then rs else [x]) ++ inst r rs rest
+
+/-- A function passes `r` through: each step of its own is at `r` or a raise. -/
+def Passes (r : Nat) (body : List Effect) : Prop :=
+  ∀ x ∈ body, x = .call r ∨ ∃ e, x = .error e
+
+/-- Instantiated with local state alone, a function that passes its row
+through runs local code and raises, which a block of a pure function may. -/
+theorem passes_local (r : Nat) (rs body : List Effect) (hp : Passes r body)
+    (hl : ∀ x ∈ rs, ∃ t, x = .state t) :
+    ∀ x ∈ inst r rs body, (∃ t, x = .state t) ∨ ∃ e, x = .error e := by
+  induction body with
+  | nil => simp [inst]
+  | cons y rest ih =>
+    intro x hx
+    simp only [inst, List.mem_append] at hx
+    have hrest : Passes r rest := fun z hz => hp z (List.mem_cons_of_mem y hz)
+    rcases hx with hy | hx
+    · rcases hp y (List.mem_cons_self) with rfl | ⟨e, rfl⟩
+      · exact Or.inl (hl x (by simpa using hy))
+      · simp at hy
+        exact Or.inr ⟨e, hy⟩
+    · exact ih hrest x hx
+
+/-- A step of its own stays whatever the row becomes, so a function that
+takes one is still rejected in local code. -/
+theorem own_step_survives (r : Nat) (rs body : List Effect)
+    (h : .runtime ∈ body) : .runtime ∈ inst r rs body := by
+  induction body with
+  | nil => simp at h
+  | cons y rest ih =>
+    simp only [inst, List.mem_append]
+    rcases List.mem_cons.mp h with rfl | hrest
+    · left; simp
+    · right; exact ih hrest
 
 inductive Value where
   | scalar
