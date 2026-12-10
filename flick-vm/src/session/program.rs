@@ -11,7 +11,7 @@ use flick_core::ir::memory::{
     Block, CodeId, Exit, Function, Global, Instruction, Name, Operation, Program, ValueRep,
 };
 
-use crate::tier0::SessionSyntheticCodes;
+use crate::reference::SessionSyntheticCodes;
 
 pub(crate) const CODE_AWAIT_THUNK: CodeId = 0;
 pub(crate) const CODE_APPLY_THUNK: CodeId = 1;

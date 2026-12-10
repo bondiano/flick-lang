@@ -1,4 +1,4 @@
-# Shared record shapes and Tier 1 field caches
+# Shared record shapes and Engine field caches
 
 Flick's release VM uses guarded static slots for known closed records. This experiment evaluates sharing the names of structural record fields and caching reads whose slot the compiler cannot determine. The ordinary heap keeps per-instance named fields. Embedders can try the shared representation with `Heap::with_record_shapes(RecordShapeConfig::Shared { read_cache, cache_transitions })`. The two caches can be selected independently. [Closed-slot baseline](vm-record-slots.md)
 
@@ -12,7 +12,7 @@ The standard `flick-vm` crate includes the `record-shapes` Cargo feature. Embedd
 
 ## Single-site reads
 
-One Tier 1 function reads `r.x` from sixteen live records in rotation. Each call reaches the same bytecode instruction. The enclosing loop includes tuple access, a function call, addition and ownership operations. Moving `x` among different slot positions distinguishes shape hits from accidental reuse of a slot. The static control uses a guarded `field_slot` on a single known layout. In the release CLI fixture a recursive, row-polymorphic accessor stays open through optimization and runs alongside closed projections.
+One Engine function reads `r.x` from sixteen live records in rotation. Each call reaches the same bytecode instruction. The enclosing loop includes tuple access, a function call, addition and ownership operations. Moving `x` among different slot positions distinguishes shape hits from accidental reuse of a slot. The static control uses a guarded `field_slot` on a single known layout. In the release CLI fixture a recursive, row-polymorphic accessor stays open through optimization and runs alongside closed projections.
 
 The table gives median nanoseconds per read with the interquartile range in parentheses. Each cell has seven matched fresh-process trials after one excluded process. The VM clock surrounds 65,536 reads after 1,024 warm-up reads. Times use ordinary execution. A separate instrumented process counts all 66,560 reads including warm-up. Every timed run returned the independent checksum 2,424,832. [Timing samples](record-shapes/reads.csv) · [Counters](record-shapes/reads-counts.csv)
 

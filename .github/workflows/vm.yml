@@ -83,7 +83,7 @@ jobs:
       - run: just vm-wasm
       - run: just vm-wasm-plugins
 
-  # differential check running BOTH Tier 0 and Tier 1 on the full corpus,
+  # differential check running BOTH Reference and the Engine on the full corpus,
   # generated programs, language test suites, and examples/mtl; fails on any
   # outcome, stdout, or live-heap difference between tiers
   vm-tier-diff:
@@ -106,16 +106,16 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm -C runtime build
       - run: pnpm -C packages/effect-ts build
-      - name: Tier 0 vs Tier 1 corpus and generated differential suite
+      - name: Reference vs the Engine corpus and generated differential suite
         run: |
           cargo test --release -p flick-model --test model -- --include-ignored memory_tier1_diff memory_language tier1_full_corpus_inventory
-      - name: Tier 0 vs Tier 1 CLI test suite parity
+      - name: Reference vs the Engine CLI test suite parity
         run: |
           just e2e-compiler
           FLICK="$PWD/target/e2e/flick"
-          (cd tests/language && "$FLICK" test --target vm --vm-tier 0 --seed 42 --reporter json > ../../target/language-vm-t0.txt)
-          (cd tests/language && "$FLICK" test --target vm --vm-tier 1 --seed 42 --reporter json > ../../target/language-vm-t1.txt)
+          (cd tests/language && "$FLICK" test --target vm --vm-tier reference --seed 42 --reporter json > ../../target/language-vm-t0.txt)
+          (cd tests/language && "$FLICK" test --target vm --vm-tier engine --native off --seed 42 --reporter json > ../../target/language-vm-t1.txt)
           diff -u target/language-vm-t0.txt target/language-vm-t1.txt
-          (cd examples/mtl && "$FLICK" test --target vm --vm-tier 0 --seed 7 --reporter json > ../../target/mtl-vm-t0.txt)
-          (cd examples/mtl && "$FLICK" test --target vm --vm-tier 1 --seed 7 --reporter json > ../../target/mtl-vm-t1.txt)
+          (cd examples/mtl && "$FLICK" test --target vm --vm-tier reference --seed 7 --reporter json > ../../target/mtl-vm-t0.txt)
+          (cd examples/mtl && "$FLICK" test --target vm --vm-tier engine --native off --seed 7 --reporter json > ../../target/mtl-vm-t1.txt)
           diff -u target/mtl-vm-t0.txt target/mtl-vm-t1.txt

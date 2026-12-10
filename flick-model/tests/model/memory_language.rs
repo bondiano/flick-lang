@@ -10,8 +10,8 @@ use std::slice;
 use flick_core::ir::memory::Name as MemoryName;
 use flick_model::run;
 use flick_model::syntax::Path as ModelPath;
-use flick_vm::tier0::{Heap, execute_tests_program};
-use flick_vm::tier1;
+use flick_vm::engine;
+use flick_vm::reference::{Heap, execute_tests_program};
 
 const STAGE3_PURE_SUITES: &[&str] = &[
     "Adts",
@@ -88,7 +88,7 @@ fn stage3_language_suites_pass_with_zero_leaks() {
             );
 
             let mut heap1 = Heap::new();
-            let results1 = tier1::execute_tests_program(
+            let results1 = engine::execute_tests_program(
                 &mut heap1,
                 &program,
                 &entry,
@@ -164,7 +164,7 @@ fn stage3_language_recursion_stress_with_zero_leaks() {
         assert_eq!(stats.allocations, stats.frees);
 
         let mut heap1 = Heap::new();
-        let results1 = tier1::execute_tests_program(
+        let results1 = engine::execute_tests_program(
             &mut heap1,
             &program,
             &entry,

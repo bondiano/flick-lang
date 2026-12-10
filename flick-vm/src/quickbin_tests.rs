@@ -64,7 +64,11 @@ fn quickbin_round_trip_preserves_image_tier_and_sandbox() {
         .with_heap_bytes(1024 * 1024)
         .with_wall_time_ms(2_500)
         .with_max_stack_depth(128);
-    for tier in [VmExecTier::Tier0, VmExecTier::Tier1, VmExecTier::Tier2] {
+    for tier in [
+        VmExecTier::Reference,
+        VmExecTier::Engine,
+        VmExecTier::EngineNative,
+    ] {
         let packed = pack_quickbin(&rt, &image_bytes, tier, &sandbox).expect("pack quickbin");
         assert!(has_quickbin_trailer(&packed));
 
@@ -109,4 +113,20 @@ fn quickbin_reports_compiler_and_ir_hash_mismatches() {
             found: wrong_compiler,
         }
     );
+}
+
+#[test]
+fn quickbin_tiers_keep_the_encoding_from_before_the_rename() {
+    for (tier, written) in [
+        (VmExecTier::Reference, "Tier0"),
+        (VmExecTier::Engine, "Tier1"),
+        (VmExecTier::EngineNative, "Tier2"),
+    ] {
+        let (mut new, mut old) = (Vec::new(), Vec::new());
+        ciborium::into_writer(&tier, &mut new).expect("encode tier");
+        ciborium::into_writer(&written, &mut old).expect("encode name");
+        assert_eq!(new, old, "{tier:?}");
+        let decoded: VmExecTier = ciborium::from_reader(old.as_slice()).expect("decode tier");
+        assert_eq!(decoded, tier);
+    }
 }

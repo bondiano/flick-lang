@@ -11,12 +11,12 @@ use super::heap_types::{
     SnapCliMultiplicity, SnapCliSpec, SnapCronData, SnapDefectCode, SnapDictValue, SnapExitData,
     SnapGraphData, SnapLayerData, SnapStoredReason, SnapTimeZoneData, SnapValue,
 };
-use crate::stdlib::cli::{CliMultiplicity, CliParam, CliSpec};
-use crate::tier0::causes::{CauseData, StoredReason};
-use crate::tier0::{
+use crate::reference::causes::{CauseData, StoredReason};
+use crate::reference::{
     CronData, Data, DefectCode, DictLabelId, DictionaryValue, ExitData, GraphData, GraphEdge,
     GraphNode, LayerData, TimeZoneData, Value,
 };
+use crate::stdlib::cli::{CliMultiplicity, CliParam, CliSpec};
 
 pub(super) const fn restore_cli_multi(multi: SnapCliMultiplicity) -> CliMultiplicity {
     match multi {

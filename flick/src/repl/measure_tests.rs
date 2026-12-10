@@ -54,14 +54,14 @@ fn measure_arg_parsers_and_median_iqr_handle_flags_and_edge_cases() {
 
 #[cfg(feature = "vm")]
 #[test]
-fn alloc_list_map_range_1000_matches_standalone_tier0_exact_counts() {
-    use flick_vm::tier0::{Heap, execute_program};
+fn alloc_list_map_range_1000_matches_standalone_reference_exact_counts() {
+    use flick_vm::reference::{Heap, execute_program};
 
     use crate::vm::lower;
 
     let expr = "List.map (+ 1) (List.range 0 1000)";
 
-    // Reference standalone tier-0 execution of the exact same lowered expression.
+    // Standalone Reference execution of the exact same lowered expression.
     let mut ref_session = Session::with_target("vm");
     let accepted = ref_session.enter(expr).expect("enter reference expr");
     let entry = MemoryName::new(&accepted.phrase.module, "it");
@@ -75,11 +75,11 @@ fn alloc_list_map_range_1000_matches_standalone_tier0_exact_counts() {
         Vec::new(),
         u64::MAX,
     )
-    .expect("tier0 execute");
+    .expect("reference execute");
     ref_heap.drop_value(executed.value).expect("drop value");
     let expected = ref_heap.finish().expect("zero leaks on reference heap");
 
-    // REPL `:alloc --check-leaks` must report the exact same tier-0 counts.
+    // REPL `:alloc --check-leaks` must report the exact same Reference counts.
     let mut engine = VmReplEngine::with_print_options(PrintOptions::plain());
     let resp = engine.measure_alloc(
         &format!("--check-leaks {expr}"),
@@ -102,7 +102,7 @@ fn alloc_list_map_range_1000_matches_standalone_tier0_exact_counts() {
             );
             assert!(
                 text.contains(&expected_line),
-                "expected exact tier-0 counts:\n  {expected_line}\ngot:\n{text}"
+                "expected exact Reference counts:\n  {expected_line}\ngot:\n{text}"
             );
         }
         other => panic!("expected Output from :alloc, got {other:?}"),

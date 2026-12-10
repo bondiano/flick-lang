@@ -7,8 +7,8 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
+use flick_vm::reference::{ExecutionReport, Heap, ProgramOutcome};
 use flick_vm::stdlib::with_host_interrupt;
-use flick_vm::tier0::{ExecutionReport, Heap, ProgramOutcome};
 use signal_hook::consts::{SIGINT, SIGTERM};
 use signal_hook::{flag, low_level};
 

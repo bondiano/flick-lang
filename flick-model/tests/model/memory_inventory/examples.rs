@@ -14,11 +14,11 @@ use flick_core::source::SourceMap;
 use flick_model::run;
 use flick_model::syntax::Path as ModelPath;
 use flick_test_support::files as fixture_files;
-use flick_vm::tier0::{
+use flick_vm::engine;
+use flick_vm::reference::{
     Error as MemoryError, Heap, HostBridge, HostMode, ProgramOutcome, Value, execute_tests_program,
     execute_tests_program_with_bridge,
 };
-use flick_vm::tier1;
 
 use super::helpers::FsHost;
 use super::{CorpusSummary, verify_tier1_main_diff};
@@ -387,7 +387,7 @@ pub(super) fn verify_tier1_tests_diff(
     }
 
     let mut heap1 = Heap::new();
-    let res1 = tier1::execute_tests_program_with_host(
+    let res1 = engine::execute_tests_program_with_host(
         &mut heap1,
         &closed.program,
         &closed.entry,

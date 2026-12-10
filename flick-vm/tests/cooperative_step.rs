@@ -11,10 +11,10 @@ use flick_core::ir::memory::{
 use flick_core::ir::{BinOp, Lit};
 use flick_core::numeric::{Arith, Num};
 use flick_vm::image::build_static_image;
+use flick_vm::reference::{Error, HostMode};
 use flick_vm::sandbox::{Capability, LimitKind, ResourceLimits, SandboxConfig};
 use flick_vm::session::{EvalOutcome, StepOutcome, VmSession};
 use flick_vm::stdlib::{HostCallbacks, HostFetchRequest, HostFetchResponse};
-use flick_vm::tier0::{Error, HostMode};
 
 fn fn_def(params: Vec<u32>, instructions: Vec<Instruction>, ret: u32) -> Function {
     Function {

@@ -41,7 +41,7 @@ fn measure<const EXCLUSIVE: bool, const SNAPSHOT: bool>(
         } else {
             update_labels(&mut heap, &mut operands, &fields, &mut fuel)?
         };
-        // Same release operation as Tier 1 finish_primitive/release_operands.
+        // Same release operation as the Engine's finish_primitive/release_operands.
         heap.drop_values(operands)?;
         if let Some(old) = snapshot {
             let previous = read_int(&heap, &old, "x")?;

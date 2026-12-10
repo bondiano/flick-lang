@@ -101,7 +101,7 @@ projections or target artifacts emitted from that analysis.
   <rect class="arch-box" x="376" y="420" width="430" height="88"/>
   <rect class="arch-bar-green" x="376" y="420" width="4" height="88"/>
   <text class="arch-title" x="388" y="440">In-Process VM &amp; Formal Oracles</text>
-  <text class="arch-mono" x="388" y="459">flick-vm (.fvm): tier1 bytecode (default) &amp; tier0</text>
+  <text class="arch-mono" x="388" y="459">flick-vm (.fvm): Engine (default) &amp; Reference</text>
   <text class="arch-sub" x="388" y="476">stdlib kernel · repl · hot swap · flick-vm-wasm</text>
   <text class="arch-sub" x="388" y="493">Differential parity: flick-model &amp; Lean 4 (formal/)</text>
   <circle class="arch-station" cx="708" cy="118" r="5"/>
@@ -126,7 +126,7 @@ projections or target artifacts emitted from that analysis.
 | Backend support & optimizer | `flick-backend-support/src/{consteval,opt,decision,layout,specialize,kernel}` | JS-exact constant folding; portable release passes (specialization, inlining, stream/list fusion, scalar replacement, closed-expression evaluation, lazy-cell rewrites O1–O4, workers, direct dictionary calls); pattern decision trees; `LayoutEngine` niche/field packing; `flick.kernel@0.1.0` primitive inventory (see [Release profile](../../reference/codegen/#release-profile)) |
 | Perceus ownership lowering | `flick-core/src/opt/perceus` | backward liveness over lowered IR, layout-aware `dup`/`drop` insertion, frame-limited FBIP constructor reuse (`DropReuse`/`Reuse`/`ReuseRecord`) and inline `ValueRep` aggregate projections |
 | Component host & backends | `flick-backend/`, `flick/src/{component.rs,backends/}`, `backends/{js,go}` | `flick:backend@0.1.0` Wasmtime host (`inputs.read`-only capability, two-run `generate` determinism gate, `[tools]` staging runner, `SIGINT` cancellation) and standalone WASM backends: `flick/js` (`runtime/` RT default, optional `packages/effect-ts/`), `flick/go` (`runtime-go/flickrt` with unboxed records/ADTs/options) and external `[build.backend]` components (see [Backends](../../reference/backends/)) |
-| Virtual machine & REPL | `flick-vm/`, `flick-vm-wasm/`, `flick-core/src/repl`, `flick/src/{vm,repl}/` | `.fvm` (`FLKM`) self-framing images; `tier1` register bytecode VM (default for `run`/`test --target vm`) and `tier0` reference-counted oracle (default for `flick repl`) over shared `stdlib`; `CapabilitySet` + fuel/heap/time/stack caps; safe-point live hot swap with atomic two-version `Ref` migrations; `wasm32` `VmSession` |
+| Virtual machine & REPL | `flick-vm/`, `flick-vm-wasm/`, `flick-core/src/repl`, `flick/src/{vm,repl}/` | `.fvm` (`FLKM`) self-framing images; the Engine, a register bytecode VM optionally running native code (default for `run`/`test --target vm`), and Reference, the reference-counted oracle and executable specification (default for `flick repl`), over shared `stdlib`; `CapabilitySet` + fuel/heap/time/stack caps; safe-point live hot swap with atomic two-version `Ref` migrations; `wasm32` `VmSession` |
 | TypeScript & interfaces | `flick-core/src/codegen/ts`, `flick-core/src/iface.rs`, `flick-core/src/build` | versioned `.iface` JSON (`IFACE_VERSION = 35`) with module `template`s, data/dictionary ABI and transitive fingerprints (see [Interfaces](../../reference/iface/)); strict `.d.ts`, `--typescript` and `--promise-facade` without `any` |
 | FFI & foreign inspection | `flick-ffi/`, `tools/dts-importer`, `backends/js/src/component/ffi.rs`, `backends/go/src/component/ffi/` | `js:ffi import` / `js:ffi check` over `.d.ts` via TypeScript and `go:ffi import` / `go:ffi check` via an embedded Go `go/types` inspector; backend-declared `foreign-adapters`, `value-abi` tables (`FLICK-F013`/`FLICK-F014`), `@native` overrides and `@ts` / `@go` attributes (see [FFI](../../reference/ffi/)) |
 | Editor, LSP & playground | `flick-core/src/{ide,projection.rs}`, `flick/src/lsp`, `backends/js/src/component/mapper.rs`, `flick-wasm/` | incremental `flick lsp --stdio` with background analysis worker; `.d.fl.ts` TypeScript span projections via `js:content-mapper`; `flick-wasm` + `backend.worker.ts` running the compiler and official `flick/js` component in the browser (see [Editors](../../reference/editor/)) |
@@ -203,7 +203,7 @@ that prevent non-TypeScript `codegen` adapters from touching `types`, `iface`,
   <rect class="arch-bar-cobalt" x="546" y="146" width="4" height="112"/>
   <text class="arch-title" x="558" y="166">Virtual Machine Crates</text>
   <text class="arch-mono" x="558" y="186">flick-vm · flick-vm-wasm</text>
-  <text class="arch-sub" x="558" y="205">tier1 bytecode &amp; tier0 oracle</text>
+  <text class="arch-sub" x="558" y="205">Engine &amp; Reference oracle</text>
   <text class="arch-sub" x="558" y="222">Shared stdlib &amp; CapabilitySet</text>
   <text class="arch-sub" x="558" y="239">wasm32 fuel-sliced step()</text>
   <rect class="arch-box-sandbox" x="546" y="272" width="260" height="82"/>
@@ -306,7 +306,7 @@ once in the frontend rather than re-implementing them inside every backend.
   <text class="arch-sub" x="568" y="195">Perceus dup/drop (no tracing GC)</text>
   <text class="arch-sub" x="568" y="212">Inline ValueRep scalars &amp; tuples</text>
   <text class="arch-sub" x="568" y="229">In-place DropReuse / Reuse cells</text>
-  <text class="arch-mono" x="568" y="248">tier1 bytecode &amp; tier0 oracle</text>
+  <text class="arch-mono" x="568" y="248">Engine &amp; Reference oracle</text>
   <text class="arch-muted" x="568" y="266">LIFO C0-C6 scopes &amp; Arena</text>
   <rect class="arch-box" x="14" y="292" width="792" height="50"/>
   <rect class="arch-bar-cobalt" x="14" y="292" width="4" height="50"/>
@@ -457,7 +457,7 @@ explicit ownership and memory IR (`flick-ir/src/memory/`) executed directly by
 
 <figure class="arch-figure">
 <div class="arch-scroll">
-<svg viewBox="0 0 820 376" role="img" aria-label="Layout engine and Perceus lowering into ownership IR and .fvm images, executed by flick-vm tier1 and tier0 over shared stdlib, alongside Lean 4 mechanization and differential test gates">
+<svg viewBox="0 0 820 376" role="img" aria-label="Layout engine and Perceus lowering into ownership IR and .fvm images, executed by the flick-vm Engine and Reference over shared stdlib, alongside Lean 4 mechanization and differential test gates">
   <path class="arch-rail arch-violet" d="M 266 67 L 284 67"/>
   <path class="arch-rail arch-coral" d="M 536 67 L 554 67"/>
   <path class="arch-rail-thin arch-violet" d="M 277 62 L 283 67 L 277 72"/>
@@ -483,11 +483,11 @@ explicit ownership and memory IR (`flick-ir/src/memory/`) executed directly by
   <text class="arch-mono" x="566" y="94">verify_image &amp; verify_bytecode</text>
   <rect class="arch-box" x="14" y="136" width="252" height="116"/>
   <rect class="arch-bar-green" x="14" y="136" width="4" height="116"/>
-  <text class="arch-title" x="26" y="156">tier1 Register VM (Default)</text>
+  <text class="arch-title" x="26" y="156">Engine Register VM (Default)</text>
   <text class="arch-sub" x="26" y="175">Intra-block fusion &amp; tail reuse</text>
   <text class="arch-sub" x="26" y="192">Effects, fibers, layers, Cli</text>
   <text class="arch-sub" x="26" y="209">Unsupported op -&gt; FLICK-P012</text>
-  <text class="arch-muted" x="26" y="232">Zero silent fallback to tier0</text>
+  <text class="arch-muted" x="26" y="232">Zero silent fallback to Reference</text>
   <rect class="arch-box" x="284" y="136" width="252" height="116"/>
   <rect class="arch-bar-cobalt" x="284" y="136" width="4" height="116"/>
   <text class="arch-title" x="296" y="156">Shared stdlib &amp; Sandbox</text>
@@ -497,8 +497,8 @@ explicit ownership and memory IR (`flick-ir/src/memory/`) executed directly by
   <text class="arch-muted" x="296" y="232">flick-vm-wasm step() slices</text>
   <rect class="arch-box" x="554" y="136" width="252" height="116"/>
   <rect class="arch-bar-violet" x="554" y="136" width="4" height="116"/>
-  <text class="arch-title" x="566" y="156">tier0 Oracle &amp; Hot Swap</text>
-  <text class="arch-sub" x="566" y="175">tier0: counted heap &amp; repl</text>
+  <text class="arch-title" x="566" y="156">Reference Oracle &amp; Hot Swap</text>
+  <text class="arch-sub" x="566" y="175">Reference: counted heap &amp; repl</text>
   <text class="arch-sub" x="566" y="192">Asserts 0 leaked slots/handles</text>
   <text class="arch-sub" x="566" y="209">Scheme subsumption check</text>
   <text class="arch-muted" x="566" y="232">Atomic 2-version Ref migration</text>
@@ -530,11 +530,13 @@ explicit ownership and memory IR (`flick-ir/src/memory/`) executed directly by
   module `.iface`s, memory IR and optional prepared metadata into self-framing
   `FLKM` (`.fvm`) images. Header `compiler_hash` and `memory_ir_hash` digests
   guard version compatibility, while `verify_image` and `verify_bytecode` form
-  the actual security boundary for untrusted images. `tier1` is the default
-  register bytecode VM for `flick run` and `flick test --target vm` (reporting
-  `FLICK-P012` on any unsupported operation rather than silently falling back to
-  `tier0`), while `tier0` serves as the reference-counted heap oracle (and
-  default `flick repl` tier), asserting zero leaked heap slots and zero leaked
+  the actual security boundary for untrusted images. The Engine is the default
+  register bytecode VM for `flick run` and `flick test --target vm`, optionally
+  compiling hot loops and pure regions to native code (reporting `FLICK-P012` on
+  any unsupported operation rather than silently falling back to Reference),
+  while Reference, the executable specification whose rules match Lean one to
+  one, serves as the reference-counted heap oracle (and default `flick repl`
+  tier), asserting zero leaked heap slots and zero leaked
   host handles after every suite. Both tiers share `stdlib`, gated by
   `CapabilitySet` (`fs`, `net`, `process`, `env`, `clock`, `random`, `ffi`,
   `plugins`) and deterministic resource budgets (`fuel`, `heap_bytes`,
@@ -568,7 +570,7 @@ explicit ownership and memory IR (`flick-ir/src/memory/`) executed directly by
 | Parser | Hand-written recursive descent with Pratt parsing for operators in `flick-syntax/src/syntax/`; a lossless CST (trivia kept) for `fmt` and the LSP, paired with `fln`/`fln-literals` (`flick/src/fln_files.rs`) and pure-Flick `std` `Fln` modules for `.fln` files |
 | Incrementality & caching | Persistent multi-level caches instead of a heavyweight query framework: user-level caches under `$XDG_CACHE_HOME/flick` (`~/.cache/flick` or `%LOCALAPPDATA%\flick`) keep checked dependency packages (`packages/`), up to 1,024 recent project modules (`modules/` + `module-inputs/` via `ModuleStore`, with `--timings` miss reasons), compiled Wasmtime components (`wasmtime/`) and fetched packages (`pkg/`), while project-local `.flick/cache/` caches complete target builds by a 128-bit labeled FNV key over all inputs (see [Outputs and the cache](../../reference/cli/#outputs-and-the-cache) and [Timings](../../reference/cli/#timings)). Native builds check independent DAG levels in parallel; `flick lsp` uses incremental document sync and a debounced background worker |
 | Spans | UTF-8 byte ranges throughout compiler tables and JSON diagnostics (see [Streams and exit codes](../../reference/cli/#streams-and-exit-codes)); the LSP and browser playground translate them to UTF-16 code units |
-| Snapshot & differential tests | `insta` snapshots for diagnostics, IR and generated code, paired with differential execution across JS (`rt` and `effect`), Go (`flickrt`), `flick-vm` (`tier1` and `tier0`) and `flick-model` (see [Testing](../testing/)) |
+| Snapshot & differential tests | `insta` snapshots for diagnostics, IR and generated code, paired with differential execution across JS (`rt` and `effect`), Go (`flickrt`), `flick-vm` (the Engine and Reference) and `flick-model` (see [Testing](../testing/)) |
 | Node host | Node.js `24.18.0` is the minimum supported version for the JS target, owned by `backends/js` and checked by `flick js:doctor` |
 | Browser host | `@flick-lang/runtime`, `@flick-lang/effect-ts`, `flick-wasm` (`4,963,000` B raw WASM cap after `wasm-opt -Oz`) and `flick-vm-wasm` (`2,000,000` B gzipped WASM cap) load without Node.js. Node-specific operations load built-ins lazily when called and report an explicit Node-only error in browsers |
 | pnpm | Pinned in JS project templates via `packageManager` (`pnpm@12.16.1`) inside `backends/js` and checked by `flick js:doctor`. Dependency commands disable Corepack auto-bootstrapping and manager-field rewrites before invoking pnpm so a refused `--frozen-lockfile` install never dirties `package.json` or `pnpm-lock.yaml` |
@@ -615,7 +617,7 @@ and specified in full in the reference.
 | FFI overrides | `js:ffi import` and `go:ffi import` write only `<Pkg>/Generated.fl`; user-maintained wrapper modules (`<Pkg>.fl`) hold idiomatic or `@native` bindings stamped with `reviewed "<pkg>@<ver> sha256:…"` and re-export the rest, verified in CI by `js:ffi check` / `go:ffi check` (see [Reviewed bindings and `ffi check`](../../reference/ffi/#reviewed-bindings-and-ffi-check)) |
 | Shadowing and ambiguity | Local bindings shadow outer names silently. A top-level definition colliding with an explicit `import … exposing (name)` is `FLICK-R009`, while names from `exposing (..)` are shadowed silently. Two explicit imports of different entities under the same name fail immediately with `FLICK-R010`; `(..)` collisions report `FLICK-R010` only at use sites; re-exports of the same underlying entity never conflict, and import order never changes resolution (see [Shadowing and ambiguity](../../reference/modules/#shadowing-and-ambiguity)) |
 | HTTP | Library combinators (`Http.*`, `HttpApi.*`) rather than dedicated grammar (see [The boundary of the language core](../../spec/05-errors-and-concurrency/#the-boundary-of-the-language-core)), with path, query, header and body codecs derived from `Schema a` (see [Typed HTTP APIs](../../reference/http-api/)) |
-| CLI eDSL | `cli "name" { … }` (`plugins/cli`) with `description`, `flag`, `arg`, `subcommand` and `handle` elaborates into `Cli.*` combinators that run natively across the default `rt` runtime, the Effect adapter, Go (`flickrt`) and `flick-vm` `tier1` (see [CLI eDSL](../../reference/cli-dsl/) and the [specification](../../spec/08-type-programming-and-edsl/#cli-edsl-flags-arguments-and-subcommands)) |
+| CLI eDSL | `cli "name" { … }` (`plugins/cli`) with `description`, `flag`, `arg`, `subcommand` and `handle` elaborates into `Cli.*` combinators that run natively across the default `rt` runtime, the Effect adapter, Go (`flickrt`) and the `flick-vm` Engine (see [CLI eDSL](../../reference/cli-dsl/) and the [specification](../../spec/08-type-programming-and-edsl/#cli-edsl-flags-arguments-and-subcommands)) |
 | Class methods | Methods use plain signatures `name : T` (`val` is rejected as `FLICK-S010`). Placing `let name … =` immediately below a signature inside the `class` block defines a default implementation; signatures without a body are abstract and required in every `instance` (`FLICK-C011`, see [Instances](../../reference/classes/#instances)) |
 | Packages with Flick modules | Dependents compile Flick source packages directly (from a path, git tag or sha256-pinned tarball fetched by `flick install` into the package store and locked in `flick.lock`), never trusting prebuilt third-party `.iface` binaries; checked packages and workspace modules are reused locally through `PackageCache` and `ModuleStore` (see [Flick dependencies](../../reference/project/#flick-dependencies)) |
 

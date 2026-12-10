@@ -12,8 +12,8 @@ use flick_core::ir::memory::{Name, Program};
 use flick_core::source::SourceMap;
 use flick_core::{project, repl};
 use flick_vm::stdlib::ConsoleSink;
-use flick_vm::tier0::{Heap, HostMode, ProgramOutcome};
-use flick_vm::tier1;
+use flick_vm::reference::{Heap, HostMode, ProgramOutcome};
+use flick_vm::engine;
 
 const APP: &str = include_str!("fixtures/sqlite_app.fl");
 const SQLITE: &str = include_str!("../../packages/vm-host/src/Vm/Sqlite.fl");
@@ -81,7 +81,7 @@ fn run(args: &[&str]) -> (String, bool) {
 
 fn execute(program: &Program, root: &Name, args: &[&str], mut out: Output) -> (String, bool) {
     let mut heap = Heap::new();
-    let report = tier1::execute_rooted_main_program_outcome_with_sink(
+    let report = engine::execute_rooted_main_program_outcome_with_sink(
         &mut heap,
         program,
         &main_name(),
@@ -134,7 +134,7 @@ mod with_sqlite {
     use std::time::Duration;
 
     use flick_vm::image::{
-        VmImage, build_static_image, execute_sandboxed_image_main_tier1_with_sink,
+        VmImage, build_static_image, execute_sandboxed_image_main_engine_with_sink,
     };
     use flick_vm::quickbin::{VmExecTier, pack_quickbin};
     use flick_vm::sandbox::{Capability, CapabilitySet, ResourceLimits, SandboxConfig};
@@ -210,7 +210,7 @@ mod with_sqlite {
         let packed = pack_quickbin(
             &fs::read(runtime).expect("runtime"),
             &image(),
-            VmExecTier::Tier1,
+            VmExecTier::Engine,
             &SandboxConfig::unrestricted(),
         )
         .expect("pack");
@@ -299,7 +299,7 @@ mod with_sqlite {
             .with_capabilities(CapabilitySet::all().deny(Capability::Fs));
         let mut heap = Heap::new();
         let mut out = Output::default();
-        let report = execute_sandboxed_image_main_tier1_with_sink(
+        let report = execute_sandboxed_image_main_engine_with_sink(
             &mut heap,
             &image,
             &main_name(),
@@ -335,7 +335,7 @@ mod with_sqlite {
         let mut heap = Heap::new();
         let mut out = Output::default();
         // the run ends over its budget rather than with the query
-        let ended = execute_sandboxed_image_main_tier1_with_sink(
+        let ended = execute_sandboxed_image_main_engine_with_sink(
             &mut heap,
             &image,
             &main_name(),

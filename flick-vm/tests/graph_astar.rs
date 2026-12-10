@@ -4,8 +4,8 @@
 use std::slice;
 
 use flick_core::ir::memory::{GraphIntrinsic, Intrinsic, ListIntrinsic};
+use flick_vm::reference::{Heap, Value};
 use flick_vm::stdlib::{FuelCounter, eval_primitive};
-use flick_vm::tier0::{Heap, Value};
 
 fn drop_all(heap: &mut Heap, values: impl IntoIterator<Item = Value>) {
     for value in values {

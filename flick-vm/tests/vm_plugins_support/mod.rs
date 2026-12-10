@@ -17,15 +17,15 @@ use flick_core::project::{self, Host};
 use flick_core::repl::lower_compilation;
 use flick_core::source::SourceMap;
 use flick_test_vm_fixture as fixture;
+use flick_vm::engine::{self, native};
 use flick_vm::plugins::{
     ComponentPin, Descriptor, Function, Linked, PluginError, PluginHost, PluginValue, Plugins,
     WasmtimePlugin,
 };
+use flick_vm::reference::{self, ExecutionReport, Heap, HostMode, ProgramOutcome};
 use flick_vm::sandbox::{CapabilitySet, SandboxConfig};
-use flick_vm::tier0::{self, ExecutionReport, Heap, HostMode, ProgramOutcome};
-use flick_vm::{tier1, tier2};
 
-pub const EXPECTED_TIER0: &str = "unprepared: hello, vm, 159\n";
+pub const EXPECTED_REFERENCE: &str = "unprepared: hello, vm, 159\n";
 pub const EXPECTED_PREPARED: &str = "prepared: hello, vm, 159\n";
 
 fn fixture_dir() -> PathBuf {
@@ -98,9 +98,9 @@ pub fn link(host: Arc<dyn PluginHost>, lowered: &Lowered) -> Result<Linked, Plug
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Tier {
-    Zero,
-    One,
-    Two,
+    Reference,
+    Engine,
+    EngineNative,
 }
 
 pub fn run(tier: Tier, lowered: &Lowered, plugins: &Linked) -> Result<String, String> {
@@ -117,13 +117,13 @@ pub fn run_in(
     let (program, entry, root) = (&lowered.program, &lowered.entry, lowered.root.as_ref());
     let mode = HostMode::Deterministic;
     let report = match tier {
-        Tier::Zero => Ok(tier0::execute_main_with_plugins(
+        Tier::Reference => Ok(reference::execute_main_with_plugins(
             &mut heap, program, entry, root, mode, sandbox, plugins,
         )),
-        Tier::One => tier1::execute_main_with_plugins(
+        Tier::Engine => engine::execute_main_with_plugins(
             &mut heap, program, entry, root, mode, sandbox, plugins,
         ),
-        Tier::Two => tier2::execute_main_with_plugins(
+        Tier::EngineNative => native::execute_main_with_plugins(
             &mut heap, program, entry, root, mode, sandbox, plugins,
         ),
     }

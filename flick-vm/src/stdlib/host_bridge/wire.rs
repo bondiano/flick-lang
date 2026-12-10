@@ -4,7 +4,7 @@
 //! Flick ADTs/lists never overflow the Rust call stack or `serde_json`'s
 //! recursion limit, and every partial decode failure drops all allocated slots.
 
-use crate::tier0::{CellHandle, Error, Heap, ObjectId};
+use crate::reference::{CellHandle, Error, Heap, ObjectId};
 
 mod decode;
 mod decode_nodes;

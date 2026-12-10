@@ -1,6 +1,6 @@
 ---
 title: "Проект"
-source_hash: 247c4215c1abb62c
+source_hash: dd65f9a98935820d
 ---
 
 Проект — каталог с `flick.toml` (см. [CLI компилятора](../cli/)).
@@ -101,7 +101,8 @@ max-params = 5
 | `target.js.ui` | спецификатор модуля, который рисует и монтирует представления вместо React (экспортирует все имена, которые `Ui` и `Action` берут из `@flick-lang/effect-ts/ui` и `@flick-lang/effect-ts/ui/react`; относительный путь — от корня проекта) | React |
 | `target.go.cgo` | логическое значение; включить cgo (`CGO_ENABLED=1`) при сборке исполняемых файлов Go | `false` |
 | `target.go.kind` | `"app"` или `"library"` (режим `"library"` объявлен, но пока отклоняется `flick/go` с `FLICK-P012`) | `"app"` |
-| `target.vm.tier` | `"0"`, `"tier0"`, `"1"`, `"tier1"`, `"2"` или `"tier2"`; уровень исполнения ВМ (`flick run`, `flick test` и `flick build --target vm --exe` по умолчанию используют уровень 2 в нативных сборках с включённой фичей `native-regions` и откатываются на `"1"` при отключённой `native-regions`; `"1"` / `"tier1"` выбирает байткод-ВМ уровня 1; `"0"` / `"tier0"` выбирает эталонный оракул уровня 0; `flick repl` по умолчанию использует уровень 0); переопределяется флагом `--vm-tier` / `--tier` | `"2"` (нативно с `native-regions`) / `"1"` |
+| `target.vm.tier` | `"reference"` или `"engine"`; уровень исполнения ВМ (`"engine"` исполняет проверенный регистровый байткод и используется по умолчанию в `flick run`, `flick test` и `flick build --target vm --exe`; `"reference"` выбирает оракул Эталон, исполняемую спецификацию, на которой всегда работает `flick repl`); значение, бывшее до переименования (`"0"`, `"tier0"`, `"1"`, `"tier1"`, `"2"`, `"tier2"`), завершается ошибкой `FLICK-P058` с названием замены; переопределяется флагом `--vm-tier` / `--tier` | `"engine"` |
+| `target.vm.native` | логическое значение; исполняет ли Движок ещё и нативный код (циклы и чистые регионы, скомпилированные Cranelift); Эталон его не учитывает; переопределяется флагом `--native on\|off` | `true` с `native-regions`, иначе `false` |
 | `target.vm.exe` | логическое значение; собирать для каждого входа `flick build --target vm` самодостаточный исполняемый файл Quickbin (`flick-<entry>`) на базе рантайма `flick-vm` | `false` |
 | `target.vm.capabilities` | `"all"`, `"pure"` или `"untrusted"`; базовый набор возможностей хоста, встраиваемый в исполняемый файл `--exe` | `"all"` |
 | `target.vm.allow-capability` | список имён возможностей (`"fs"`, `"net"`, `"process"`, `"env"`, `"clock"`, `"random"`, `"ffi"`, `"plugins"`), разрешаемых в `--exe` | `[]` |

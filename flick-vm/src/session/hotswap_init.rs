@@ -1,13 +1,13 @@
-//! Staged hot-swap initializer execution, rollback, and verified Tier-1 bytecode preparation.
+//! Staged hot-swap initializer execution, rollback, and verified Engine bytecode preparation.
 
 use std::collections::BTreeSet;
 
 use flick_core::ir::memory::{CodeId, Name, Program};
 
+use crate::engine::opcode::Prepared;
+use crate::engine::session as engine_session;
+use crate::reference::{ProgramOutcome, SessionRunSpec, Value, execute_session_step};
 use crate::sandbox::verify_bytecode;
-use crate::tier0::{ProgramOutcome, SessionRunSpec, Value, execute_session_step};
-use crate::tier1::opcode::Prepared;
-use crate::tier1::session as tier1_session;
 
 use super::hotswap_types::HotSwapError;
 use super::program::SessionProgram;
@@ -97,14 +97,14 @@ impl VmSession {
     }
 }
 
-/// Prepares and structurally verifies a tier-1 [`Prepared`] image (`#992`).
-pub(super) fn prepare_verified_tier1(
+/// Prepares and structurally verifies an Engine [`Prepared`] image (`#992`).
+pub(super) fn prepare_verified_engine(
     program: &Program,
     entry: &Name,
     root: Option<&Name>,
     extra_codes: &BTreeSet<CodeId>,
 ) -> Result<Prepared, HotSwapError> {
-    let prepared = tier1_session::prepare_session(program, entry, root, extra_codes)
+    let prepared = engine_session::prepare_session(program, entry, root, extra_codes)
         .map_err(|e| HotSwapError::InvalidIr(e.to_string()))?;
     verify_bytecode(&prepared).map_err(HotSwapError::BytecodeVerification)?;
     Ok(prepared)

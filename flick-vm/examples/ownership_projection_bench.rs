@@ -1,4 +1,4 @@
-//! Times the named-layout heap operations used by Tier 1, outside bytecode dispatch.
+//! Times the named-layout heap operations used by the Engine, outside bytecode dispatch.
 //! The candidate selects a bounded borrow by construction. The shared workload
 //! retains an escaping result and runs the same owned path in both modes.
 //! Run `ownership_projection_bench <baseline|candidate> <local|shared> <iterations>`.
@@ -7,7 +7,7 @@ use std::error::Error;
 use std::hint::black_box;
 use std::time::Instant;
 
-use flick_vm::tier0::{Error as VmError, Heap, Stats, Value};
+use flick_vm::reference::{Error as VmError, Heap, Stats, Value};
 use serde_json::json;
 
 const TAGS: [&str; 2] = ["ABC", "ABCDEFG"];
@@ -19,7 +19,7 @@ fn row(heap: &mut Heap, tag: &str) -> Result<Value, VmError> {
     heap.record(vec![(FIELD.to_owned(), child)])
 }
 
-// The uninstrumented Tier 1 named-layout path returns a counted token.
+// The uninstrumented Engine named-layout path returns a counted token.
 fn project_owned(heap: &mut Heap, row: &Value) -> Result<usize, VmError> {
     let child = heap.project_named(row, FIELD)?;
     let len = heap.tag(&child)?.len();

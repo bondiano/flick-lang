@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // The fixture VM plugin in the browser build of the VM, through jco: the
 // pinned component of tests/plugins/vm_fixture, transpiled, runs the
-// fixture's image on tiers 0 and 1 with the results the native VM gives
+// fixture's image on Reference and the Engine with the results the native VM gives
 // (flick-vm/tests/vm_plugins.rs), and a sandbox without `plugins` loads
 // none of it.
 //
@@ -65,7 +65,7 @@ try {
   const denied = JSON.parse(vm.run_image_with_plugins(image, 1, [plugin], JSON.stringify({ capabilities: [] })));
   assert.equal(denied.ok, false);
   assert.match(denied.message, /does not grant the capability `plugins`/);
-  console.log("vm-wasm plugins: the fixture plugin through jco on tiers 0 and 1, and the sandbox denying it: passed");
+  console.log("vm-wasm plugins: the fixture plugin through jco on Reference and the Engine, and the sandbox denying it: passed");
 } finally {
   rmSync(work, { recursive: true, force: true });
 }

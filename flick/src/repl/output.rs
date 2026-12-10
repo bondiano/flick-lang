@@ -212,7 +212,7 @@ fn count_lines(text: &str) -> usize {
 }
 
 /// Rewrites stdlib `List.Core.range` in a lowered REPL VM program to use
-/// `Intrinsic::ListRange` directly, avoiding millions of Tier-0 closure calls
+/// `Intrinsic::ListRange` directly, avoiding millions of Reference closure calls
 /// on large ranges such as `List.range 0 10000000`.
 #[cfg(feature = "vm")]
 pub(super) fn accelerate_list_range(program: &mut Program) {

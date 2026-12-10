@@ -21,7 +21,7 @@ use rusqlite::{Connection, ErrorCode, OpenFlags, params_from_iter};
 use crate::sandbox::{Capability, WallDeadline};
 use crate::stdlib::hooks::VmHooks;
 use crate::stdlib::runtime::interrupt::host_interrupt;
-use crate::tier0::{Error, Heap, Value};
+use crate::reference::{Error, Heap, Value};
 
 use super::HostMode;
 use super::error_map::{expect_bool, expect_float, handle_id, ok, option_some, record_field};

@@ -3,7 +3,7 @@
 
 use flick_core::ir::Lit;
 
-use crate::tier0::{Error, Heap, Value};
+use crate::reference::{Error, Heap, Value};
 
 /// A constructor of `Vm.Sqlite.Reason`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

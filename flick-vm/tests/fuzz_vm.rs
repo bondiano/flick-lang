@@ -1,5 +1,5 @@
 //! Mutation fuzzer and checked-in malformed corpus for the VM image loader
-//! (`verify_image_bytes` / `VmImage::decode`) and tier-1 bytecode verifier
+//! (`verify_image_bytes` / `VmImage::decode`) and Engine bytecode verifier
 //! (`verify_bytecode`).
 //!
 //! Mirrors `flick-core/tests/fuzz.rs` and honors `FLICK_FUZZ_ITERATIONS`
@@ -18,16 +18,16 @@ use flick_core::ir::memory::{
 use flick_core::ir::{BinOp, Lit};
 use flick_core::numeric::{Arith, Num};
 use flick_core::types::OpClass;
+use flick_vm::engine::{self, Prepared};
 use flick_vm::image::{
     IMAGE_FORMAT_VERSION, IMAGE_MAGIC, VmImage, build_static_image, compiler_hash, memory_ir_hash,
 };
+use flick_vm::reference::HostMode;
 use flick_vm::sandbox::bytecode_fuzz::{
     fuzz_mutate_and_verify_bytecode, malformed_bytecode_corpus,
 };
 use flick_vm::sandbox::{verify_bytecode, verify_image_bytes};
 use flick_vm::session::VmSession;
-use flick_vm::tier0::HostMode;
-use flick_vm::tier1::{self, Prepared};
 
 struct Rng(u64);
 
@@ -237,7 +237,7 @@ fn valid_image_seeds() -> Vec<Vec<u8>> {
 fn valid_bytecode_seeds() -> Vec<Prepared> {
     valid_seed_programs()
         .into_iter()
-        .map(|(prog, entry)| tier1::prepare(&prog, &entry).expect("prepare seed"))
+        .map(|(prog, entry)| engine::prepare(&prog, &entry).expect("prepare seed"))
         .collect()
 }
 

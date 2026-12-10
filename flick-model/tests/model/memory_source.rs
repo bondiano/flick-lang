@@ -10,7 +10,7 @@ use flick_core::ir::memory::{self, Name};
 use flick_core::ir::{Expr, ExprKind, ItemKind, Lit, Pat, Stage, Stmt};
 use flick_core::opt::perceus;
 use flick_model::run;
-use flick_vm::tier0::{Error, Heap, Value, execute_program};
+use flick_vm::reference::{Error, Heap, Value, execute_program};
 
 fn source_program(text: &str, release: bool, entry: &Name) -> memory::Program {
     let modules = run::compile_source(text).expect("source checks");

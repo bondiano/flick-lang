@@ -1,7 +1,7 @@
 //! Host console output primitives (`stdout_line`, `stderr_line`, `stdout_write`).
 
+use crate::reference::{Error, Heap, Value};
 use crate::stdlib::hooks::VmHooks;
-use crate::tier0::{Error, Heap, Value};
 
 pub(super) fn stderr_line(
     heap: &Heap,

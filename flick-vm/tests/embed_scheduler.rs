@@ -9,10 +9,10 @@ use embed_rust_support::compile_library_image;
 use flick_vm::embed::{
     CallOutcome, EmbedError, EmbedStepOutcome, EmbedValue, EmbeddedVm, HostCallOutcome, HostTaskId,
 };
+use flick_vm::reference::HostMode;
 use flick_vm::sandbox::{
     Capability, LimitKind, MockWallClock, ResourceLimits, SandboxConfig, WallClock,
 };
-use flick_vm::tier0::HostMode;
 
 const SCHED_SRC: &str = r#"
 module Sched exposing (work, fetch_twice, fetch_or_default)

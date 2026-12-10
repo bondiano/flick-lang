@@ -1,7 +1,7 @@
 # VM tiers, live sessions, and images
 
-This page specifies the guarantee boundary across `flick-vm`'s three execution
-tiers, interactive REPL sessions (`Repl.P<n>`, `let!`, shadowing, and `it`),
+This page specifies the guarantee boundary across `flick-vm`'s two execution
+tiers, Reference and the Engine (with and without native code), interactive REPL sessions (`Repl.P<n>`, `let!`, shadowing, and `it`),
 live hot swap and state-cell migrations, and `.fvm` (`FLKM`) module and session
 images. It complements the memory-lowering and bytecode contract in
 [Phase M](memory.md) and the λFlick hot-swap calculus in
@@ -21,21 +21,31 @@ images. It complements the memory-lowering and bytecode contract in
 
 ## 1. Execution tiers: proved vs. differential guarantees
 
-All three tiers execute over the shared counted `tier0::Heap` and delegate
+Both tiers execute over the shared counted `reference::Heap` and delegate
 primitives and host services to the tier-neutral `flick_vm::stdlib` library
 ([`memory.md` §1](memory.md#tier-neutral-shared-primitive-library-flick-vmsrcstdlib)).
+**Reference** is the executable specification: its rules are one to one with
+the Lean memory machine (namespace `Flick.MemoryMachine`,
+`Formal/MemoryMachine.lean`), and it is the oracle of every differential test.
+**The Engine** runs verified register bytecode, whose translation and
+preparation passes the Lean namespace `Flick.Bytecode` (`Formal/Bytecode.lean`)
+specifies; with native code on, it also compiles eligible loops and pure
+regions, which no Lean model covers. The Lean namespaces keep their names;
+the tiers were called tier 0 (Reference), tier 1 (the Engine without native
+code) and tier 2 (the Engine with native code) before.
 
 | Tier | Execution mechanism | Proved in Lean (`just lean`, pinned in `Formal/Axioms.lean`) | Checked differentially or by certificates (not proved in Lean) |
 | - | - | - | - |
-| **Tier 0** (`flick-vm/src/tier0/`) | Reference-counted AST/CFG executor stepping `flick_ir::memory::Program` rules directly | `Formal/MemoryMachine.lean` (`formal/Formal/Axioms/Memory.lean`): `Flick.MemoryMachine.step_deterministic`, `Flick.MemoryMachine.multiStep_deterministic`, `Flick.MemoryMachine.progress_validated`, `Flick.MemoryMachine.closeOwner_c0_c6_lifo`, `Flick.MemoryMachine.finalization_lifo_exact_once_all_exits`, `Flick.MemoryMachine.control_resume_twice_defects`, `Flick.MemoryMachine.control_discontinue_triggers_discard`, `Flick.MemoryMachine.every_memOp_has_rule`, `Flick.MemoryMachine.every_instr_has_rule`, `Flick.MemoryMachine.checkMachineTrace_sound`, `Flick.MemoryMachine.corrupted_non_lifo_trace_rejected`, `Flick.MemoryMachine.corrupted_premature_retire_rejected`, `Flick.MemoryMachine.corrupted_dropped_step_rejected`, and `Flick.MemoryMachine.corrupted_wrong_rule_rejected` | Rust `tier0` implementation correspondence: per-execution step traces replayed in Lean by `just model-certs` (`flick-model/tests/memory_certs.rs::memory_ir_traces_certify_in_lean`), exhaustive op-to-rule coverage (`flick-vm/tests/lean_rules_coverage.rs::every_memory_ir_operation_has_a_lean_rule_and_matches_lean_syntax`, `tier0_emits_continuous_step_trace_with_lean_rules`), and the 1,064-profile counted corpus inventory (`memory_inventory::counted_corpus_inventory`) |
-| **Tier 1** (`flick-vm/src/tier1/`) | Flat register bytecode VM with `prepare_base` translation, six preparation optimizations (`#981`), and intra-block peephole fusion | `Formal/Bytecode.lean` (`formal/Formal/Axioms/Bytecode.lean`, imported by `Formal/Axioms.lean`): base translation correctness `Flick.Bytecode.translate_correct` (`Flick.Bytecode.run_forward`, `Flick.Bytecode.run_backward`, `Flick.Bytecode.step_rel`, `Flick.Bytecode.stepOp_rel`, `Flick.Bytecode.start_rel`) plus the six preparation-pass simulation and end-to-end composition lemmas in `Formal/Bytecode/Opt/` (`Flick.Bytecode.PassSim.compose_translate`, `Flick.Bytecode.poolClosedDicts_sim`, `Flick.Bytecode.poolClosedDicts_translate_correct`, `Flick.Bytecode.specializeClosures_sim`, `Flick.Bytecode.specializeClosures_translate_correct`, `Flick.Bytecode.shortApply_sim`, `Flick.Bytecode.shortApply_translate_correct`, `Flick.Bytecode.ownedProjection_sim`, `Flick.Bytecode.ownedProjection_translate_correct`, `Flick.Bytecode.scalarHandlers_sim`, `Flick.Bytecode.scalarHandlers_translate_correct`, `Flick.Bytecode.tryUnitArm_sim`, `Flick.Bytecode.tryUnitArm_translate_correct`, `Flick.Bytecode.optimizeAll_sim`, `Flick.Bytecode.optimizeAll_translate_correct`) | Per-program recomputation of `tier1::prepare_base` in Lean (`just model-certs`, `flick-model/tests/bytecode_certs.rs::base_translation_certificates_for_lean`), constructor parity (`flick-vm/src/tier1/lean_cert_tests.rs::every_instruction_has_a_lean_bytecode_constructor`), preparation-pass counter benchmarks and forced guard-fallback suites (`flick-vm/tests/tier1_opt_benches.rs`), intra-block peephole fusion and Rust `tier1` executor parity against Tier 0 and `flick-model` (`flick-model/tests/model/memory_tier1_diff.rs`, `memory_tier1_diff_gen.rs`, `flick-vm/tests/tier1_{prepare,effects,unwinding,async_scopes,generators_layers,numeric,race_timeout,test_runner}.rs`, `flick-vm/tests/fuzz_vm.rs`, `just language-vm`, `just vm-cases`, `just vm-wasm`) |
-| **Tier 2** (`flick-vm/src/tier2/`) | Standalone `wasmparser`-validated core Wasm compiled via `wasmtime` + Cranelift for eligible 32-bit integer loops and pure regions (64 MiB arena cap), bailing out cleanly to Tier 1 on guards, fuel boundaries, traps, or active scheduler state | **None** (Tier 2 Wasm generation, Cranelift compilation, linear-memory bump arena compaction, and bailout replay lie outside the Lean models) | Differential execution and forced/natural bailout suites against Tier 0 with zero heap leaks: `flick-vm/tests/tier2_loops.rs` (`differential_overflow_divisors_and_edge_iterations`, `numeric_policy_boundary_values_match_specification`, `forced_bailout_hooks_cover_every_kind_with_original_inputs_and_zero_leaks`, `real_fuel_exhaustion_bails_out_to_tier1_with_zero_leaks`, `bailouts::*`), `flick-vm/tests/tier2_regions.rs` (`standalone_wasm_validates_strictly_flick_vm_imports_and_64mib_cap`, `differential_curried_closures_nominal_records_and_numeric_semantics`, `bailouts::forced_and_natural_bailouts_cover_all_region_bailout_kinds_with_zero_leaks`, `mtl::examples_mtl_planner_all_8_cases_execute_in_pure_regions_and_match_tier0`, `regressions::*`, `regressions_tail_scope::*`), `flick/tests/cli/vm_tier2.rs`, and `just language-vm` |
+| **Reference** (`flick-vm/src/reference/`) | Reference-counted AST/CFG executor stepping `flick_ir::memory::Program` rules directly | `Formal/MemoryMachine.lean` (`formal/Formal/Axioms/Memory.lean`): `Flick.MemoryMachine.step_deterministic`, `Flick.MemoryMachine.multiStep_deterministic`, `Flick.MemoryMachine.progress_validated`, `Flick.MemoryMachine.closeOwner_c0_c6_lifo`, `Flick.MemoryMachine.finalization_lifo_exact_once_all_exits`, `Flick.MemoryMachine.control_resume_twice_defects`, `Flick.MemoryMachine.control_discontinue_triggers_discard`, `Flick.MemoryMachine.every_memOp_has_rule`, `Flick.MemoryMachine.every_instr_has_rule`, `Flick.MemoryMachine.checkMachineTrace_sound`, `Flick.MemoryMachine.corrupted_non_lifo_trace_rejected`, `Flick.MemoryMachine.corrupted_premature_retire_rejected`, `Flick.MemoryMachine.corrupted_dropped_step_rejected`, and `Flick.MemoryMachine.corrupted_wrong_rule_rejected` | Rust Reference implementation correspondence: per-execution step traces replayed in Lean by `just model-certs` (`flick-model/tests/memory_certs.rs::memory_ir_traces_certify_in_lean`), exhaustive op-to-rule coverage (`flick-vm/tests/lean_rules_coverage.rs::every_memory_ir_operation_has_a_lean_rule_and_matches_lean_syntax`, `reference_emits_continuous_step_trace_with_lean_rules`), and the 1,064-profile counted corpus inventory (`memory_inventory::counted_corpus_inventory`) |
+| **Engine** (`flick-vm/src/engine/`) | Flat register bytecode VM with `prepare_base` translation, six preparation optimizations (`#981`), and intra-block peephole fusion | `Formal/Bytecode.lean` (`formal/Formal/Axioms/Bytecode.lean`, imported by `Formal/Axioms.lean`): base translation correctness `Flick.Bytecode.translate_correct` (`Flick.Bytecode.run_forward`, `Flick.Bytecode.run_backward`, `Flick.Bytecode.step_rel`, `Flick.Bytecode.stepOp_rel`, `Flick.Bytecode.start_rel`) plus the six preparation-pass simulation and end-to-end composition lemmas in `Formal/Bytecode/Opt/` (`Flick.Bytecode.PassSim.compose_translate`, `Flick.Bytecode.poolClosedDicts_sim`, `Flick.Bytecode.poolClosedDicts_translate_correct`, `Flick.Bytecode.specializeClosures_sim`, `Flick.Bytecode.specializeClosures_translate_correct`, `Flick.Bytecode.shortApply_sim`, `Flick.Bytecode.shortApply_translate_correct`, `Flick.Bytecode.ownedProjection_sim`, `Flick.Bytecode.ownedProjection_translate_correct`, `Flick.Bytecode.scalarHandlers_sim`, `Flick.Bytecode.scalarHandlers_translate_correct`, `Flick.Bytecode.tryUnitArm_sim`, `Flick.Bytecode.tryUnitArm_translate_correct`, `Flick.Bytecode.optimizeAll_sim`, `Flick.Bytecode.optimizeAll_translate_correct`) | Per-program recomputation of `engine::prepare_base` in Lean (`just model-certs`, `flick-model/tests/bytecode_certs.rs::base_translation_certificates_for_lean`), constructor parity (`flick-vm/src/engine/lean_cert_tests.rs::every_instruction_has_a_lean_bytecode_constructor`), preparation-pass counter benchmarks and forced guard-fallback suites (`flick-vm/tests/engine_opt_benches.rs`), intra-block peephole fusion and Rust Engine executor parity against Reference and `flick-model` (`flick-model/tests/model/memory_tier1_diff.rs`, `memory_tier1_diff_gen.rs`, `flick-vm/tests/engine_{prepare,effects,unwinding,async_scopes,generators_layers,numeric,race_timeout,test_runner}.rs`, `flick-vm/tests/fuzz_vm.rs`, `just language-vm`, `just vm-cases`, `just vm-wasm`) |
+| **Engine, native code** (`flick-vm/src/engine/native/`) | Standalone `wasmparser`-validated core Wasm compiled via `wasmtime` + Cranelift for eligible 32-bit integer loops and pure regions (64 MiB arena cap), bailing out cleanly to the interpreted Engine on guards, fuel boundaries, traps, or active scheduler state | **None** (native Wasm generation, Cranelift compilation, linear-memory bump arena compaction, and bailout replay lie outside the Lean models) | Differential execution and forced/natural bailout suites against Reference with zero heap leaks: `flick-vm/tests/native_loops.rs` (`differential_overflow_divisors_and_edge_iterations`, `numeric_policy_boundary_values_match_specification`, `forced_bailout_hooks_cover_every_kind_with_original_inputs_and_zero_leaks`, `real_fuel_exhaustion_bails_out_to_engine_with_zero_leaks`, `bailouts::*`), `flick-vm/tests/native_regions.rs` (`standalone_wasm_validates_strictly_flick_vm_imports_and_64mib_cap`, `differential_curried_closures_nominal_records_and_numeric_semantics`, `bailouts::forced_and_natural_bailouts_cover_all_region_bailout_kinds_with_zero_leaks`, `mtl::examples_mtl_planner_all_8_cases_execute_in_pure_regions_and_match_reference`, `regressions::*`, `regressions_tail_scope::*`), `flick/tests/cli/vm_native.rs`, and `just language-vm` |
 
-Tier 1 never falls back silently to Tier 0: any reachable operation outside the
-prepared Tier-1 target contract fails `tier1::prepare` up front with its source
-span (`FLICK-P012`). Tier 2 compiles exclusively from `verify_bytecode`-verified
-Tier-1 functions and replays cleanly on Tier 1 with unmodified inputs whenever a
-runtime guard or resource boundary fires. Native C FFI (`flick-vm/src/ffi/`,
+The Engine never falls back silently to Reference: any reachable operation
+outside its prepared target contract fails `engine::prepare` up front with its
+source span (`FLICK-P012`). Its native code compiles exclusively from
+`verify_bytecode`-verified bytecode functions and replays cleanly on the
+interpreted Engine with unmodified inputs whenever a runtime guard or resource
+boundary fires. Native C FFI (`flick-vm/src/ffi/`,
 `#987`) and VM plugins (`flick-vm/src/plugins/`) also lie outside the Lean
 models and are validated by `flick-vm/tests/c_ffi.rs`,
 `flick-vm/tests/c_ffi_callbacks.rs`, `flick-vm/tests/c_ffi_safety.rs`, and
@@ -170,12 +180,12 @@ live-session calculus specified in [`hot-swap.md`](hot-swap.md) and proved in
 ### Differential and runtime VM verification (not proved in Lean)
 
 The Lean theorems prove soundness of the λFlick hot-swap model; they do not
-certify Rust `VmSession` mutation, Tier-1 dictionary/bytecode cache eviction, or
-Tier-2 Cranelift `NativeRegionCache` invalidation. Those runtime mechanisms are
+certify Rust `VmSession` mutation, Engine dictionary/bytecode cache eviction, or
+the Engine's Cranelift `NativeRegionCache` invalidation. Those runtime mechanisms are
 checked differentially against the `#989` reference-model oracle and by targeted
 VM/CLI suites:
 
-- **Differential Tier-0 & Tier-1 VM vs. `flick-model` session oracle**:
+- **Differential Reference & Engine VM vs. `flick-model` session oracle**:
   `flick-model/tests/model/hotswap_vm_diff/mod.rs`
   (`hot_swap_vm_tier0_and_tier1_match_model_oracle_on_duplicate_cell_batch_rollback`,
   `hot_swap_vm_tier0_and_tier1_match_model_oracle_across_deterministic_seeds`,
@@ -187,13 +197,13 @@ VM/CLI suites:
   `accepts_effect_narrowing_and_rejects_effect_widening`,
   `enforces_contravariant_and_covariant_capture_region_qualifiers`,
   `checks_pure_migration_function_scheme`, `enforces_class_constraint_subsumption`).
-- **VM two-version execution, atomic migration rollback & Tier-1/Tier-2 cache invalidation**:
+- **VM two-version execution, atomic migration rollback & Engine bytecode and native-region cache invalidation**:
   `flick-vm/tests/hot_swap.rs`
-  (`suspended_frame_and_captured_closure_preserve_two_version_semantics_on_tier0_and_tier1`,
-  `tier1_fused_bytecode_invalidates_and_notifies_region_invalidator`,
+  (`suspended_frame_and_captured_closure_preserve_two_version_semantics_on_reference_and_engine`,
+  `engine_fused_bytecode_invalidates_and_notifies_region_invalidator`,
   `incompatible_swap_is_refused_atomically_and_lists_all_transitive_dependents`,
-  `live_region_invalidator_swaps_definition_used_by_tier2_region_and_tier1_bytecode`,
-  `tier2_paused_pre_swap_frame_completes_old_while_post_swap_call_uses_new_and_respects_global_swap`),
+  `live_region_invalidator_swaps_definition_used_by_native_region_and_engine_bytecode`,
+  `native_paused_pre_swap_frame_completes_old_while_post_swap_call_uses_new_and_respects_global_swap`),
   `flick-vm/tests/hot_swap_migrations.rs`
   (`typed_state_migration_updates_live_cell_and_preserves_two_version_ref_safety`,
   `failing_diverging_and_partial_batch_migrations_roll_back_atomically_with_zero_leaks`),
@@ -216,7 +226,7 @@ live `VmSession` into a self-framing `FLKM` binary container:
    - `interfaces`: closed `flick_core::iface::Interface` records and import
      fingerprints;
    - `memory-ir`: `flick_ir::memory::Program`;
-   - `prepared` (optional): Tier-1 preparation metadata bound to the SHA-256
+   - `prepared` (optional): Engine preparation metadata bound to the SHA-256
      digest of `memory-ir`;
    - `globals`: global initializers and snapshotted persistent values;
    - `heap-snapshot`: a DAG-sharing and cycle-preserving snapshot of heap
@@ -256,7 +266,7 @@ are **tested guarantees, not Lean theorems**:
   `flick-model/tests/model/memory_image_roundtrip.rs`
   (`generated_programs_save_and_load_match_uninterrupted_tier0_with_zero_leaks` —
   350 generated seeds across cold and mid-execution snapshots in debug and
-  release vs. uninterrupted Tier 0 with zero leaked slots — and
+  release vs. uninterrupted Reference with zero leaked slots — and
   `flick_source_closures_partial_application_and_shared_ref_counter_survive_save_load`).
 - **Exact-hash mismatch, DAG sharing, `Ref` cycles & record shapes**:
   `flick-vm/src/image/tests.rs`

@@ -1,4 +1,4 @@
-//! CLI integration tests for Tier 1 std intrinsics and `examples/mtl` CLI parity.
+//! CLI integration tests for the Engine std intrinsics and `examples/mtl` CLI parity.
 
 use std::fs;
 use std::path::Path;
@@ -24,7 +24,7 @@ fn flick_no_path(dir: &Path, args: &[&str]) -> Output {
 }
 
 #[test]
-fn run_tier1_executes_std_schema_json_temporal_numeric_and_arbitrary() {
+fn run_engine_executes_std_schema_json_temporal_numeric_and_arbitrary() {
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
     for rel in [
         "tests/run/schema/derive.fl",
@@ -47,16 +47,28 @@ fn run_tier1_executes_std_schema_json_temporal_numeric_and_arbitrary() {
         let path = repo.join(rel);
         let expected = fs::read_to_string(path.with_extension("stdout"))
             .unwrap_or_else(|e| panic!("read expected stdout for {rel}: {e}"));
-        let out = flick_no_path(&repo, &["run", "--target", "vm", "--vm-tier", "1", rel]);
+        let out = flick_no_path(
+            &repo,
+            &[
+                "run",
+                "--target",
+                "vm",
+                "--vm-tier",
+                "engine",
+                "--native",
+                "off",
+                rel,
+            ],
+        );
         assert!(
             out.status.success(),
-            "{rel} (--vm-tier 1) failed:\n{}",
+            "{rel} (--vm-tier engine --native off) failed:\n{}",
             stderr(&out)
         );
         assert_eq!(
             stdout(&out),
             expected,
-            "{rel} (--vm-tier 1) stdout mismatch"
+            "{rel} (--vm-tier engine --native off) stdout mismatch"
         );
     }
 }
@@ -176,7 +188,7 @@ const MTL_CASES: &[MtlCase] = &[
 ];
 
 #[test]
-fn run_mtl_example_cli_on_tier0_and_tier1() {
+fn run_mtl_example_cli_on_reference_and_engine() {
     let dir = example("mtl", "examples/mtl-vm-cli");
 
     let build = flick_no_path(&dir, &["build", "--target", "vm", "--out-dir", "dist-vm"]);
@@ -188,37 +200,38 @@ fn run_mtl_example_cli_on_tier0_and_tier1() {
     let image = dir.join("dist-vm/main.fvm");
     let image_str = image.to_string_lossy().into_owned();
 
-    let run_tier = |tier: &str, args: &[&str]| -> Output {
-        let mut full = vec!["run", "--target", "vm", "--vm-tier", tier, &image_str, "--"];
-        full.extend_from_slice(args);
-        flick_no_path(&dir, &full)
+    let run_tier = |tier: &[&str], args: &[&str]| -> Output {
+        flick_no_path(
+            &dir,
+            &[&["run", "--target", "vm"], tier, &[&image_str, "--"], args].concat(),
+        )
     };
 
     for case in MTL_CASES {
-        let t0 = run_tier("0", case.args);
-        let t1 = run_tier("1", case.args);
+        let t0 = run_tier(&["--vm-tier", "reference"], case.args);
+        let t1 = run_tier(&["--vm-tier", "engine", "--native", "off"], case.args);
         assert_eq!(
             t0.status.code(),
             Some(case.code),
-            "tier0 {:?} status: {t0:?}",
+            "reference {:?} status: {t0:?}",
             case.args
         );
         assert_eq!(
             t1.status.code(),
             Some(case.code),
-            "tier1 {:?} status: {t1:?}",
+            "engine {:?} status: {t1:?}",
             case.args
         );
         assert_eq!(
             stdout(&t0),
             stdout(&t1),
-            "tier0 vs tier1 stdout mismatch for {:?}",
+            "reference vs engine stdout mismatch for {:?}",
             case.args
         );
         assert_eq!(
             stderr(&t0),
             stderr(&t1),
-            "tier0 vs tier1 stderr mismatch for {:?}",
+            "reference vs engine stderr mismatch for {:?}",
             case.args
         );
         let out_text = stdout(&t1);
@@ -239,24 +252,34 @@ fn run_mtl_example_cli_on_tier0_and_tier1() {
         }
     }
 
-    // Also run directly from source (without pre-building `.fvm`) on tier 1.
+    // Also run directly from source (without pre-building `.fvm`) on the Engine.
     let direct = flick_no_path(
         &dir,
-        &["run", "--target", "vm", "--vm-tier", "1", "--", "catalog"],
+        &[
+            "run",
+            "--target",
+            "vm",
+            "--vm-tier",
+            "engine",
+            "--native",
+            "off",
+            "--",
+            "catalog",
+        ],
     );
     assert!(
         direct.status.success(),
-        "direct tier1 run failed:\n{}",
+        "direct engine run failed:\n{}",
         stderr(&direct)
     );
     assert!(stdout(&direct).contains("docs: 20 min"));
 }
 
 #[test]
-fn test_mtl_example_all_suites_on_default_tier_and_tier0_oracle() {
+fn test_mtl_example_all_suites_on_default_tier_and_reference_oracle() {
     let dir = example("mtl", "examples/mtl-vm-tests");
 
-    // Default `--target vm` runs on the default VM tier (Tier 2 when `native-regions` is enabled) with empty PATH (no Node/Go).
+    // Default `--target vm` runs on the default VM tier (native code when `native-regions` is enabled) with empty PATH (no Node/Go).
     let t1 = flick_no_path(
         &dir,
         &[
@@ -295,7 +318,7 @@ fn test_mtl_example_all_suites_on_default_tier_and_tier0_oracle() {
         "expected all 8 Mtl.EffLawsTest cases (including 100-draw properties)"
     );
 
-    // Tier 0 oracle (`--vm-tier 0`) produces the exact same JSON report.
+    // The Reference oracle (`--vm-tier reference`) produces the exact same JSON report.
     let t0 = flick_no_path(
         &dir,
         &[
@@ -303,7 +326,7 @@ fn test_mtl_example_all_suites_on_default_tier_and_tier0_oracle() {
             "--target",
             "vm",
             "--vm-tier",
-            "0",
+            "reference",
             "--seed",
             "7",
             "--reporter",
@@ -312,13 +335,13 @@ fn test_mtl_example_all_suites_on_default_tier_and_tier0_oracle() {
     );
     assert!(
         t0.status.success(),
-        "examples/mtl `flick test --target vm --vm-tier 0` failed:\n{}",
+        "examples/mtl `flick test --target vm --vm-tier reference` failed:\n{}",
         stderr(&t0)
     );
     assert_eq!(
         stdout(&t1),
         stdout(&t0),
-        "examples/mtl default VM tier vs Tier 0 JSON report mismatch"
+        "examples/mtl default VM tier vs Reference JSON report mismatch"
     );
 }
 
@@ -478,12 +501,12 @@ fn run_seeded_property_parity(name: &str, check_js_go: bool) {
             "json",
         ],
     );
-    assert_eq!(vm_t1.status.code(), Some(1), "vm tier1: {vm_t1:?}");
+    assert_eq!(vm_t1.status.code(), Some(1), "vm engine: {vm_t1:?}");
     let vm_t1_json: serde_json::Value =
-        serde_json::from_str(&stdout(&vm_t1)).expect("valid vm tier1 JSON");
+        serde_json::from_str(&stdout(&vm_t1)).expect("valid vm engine JSON");
     assert_seeded_property_report(&vm_t1_json);
 
-    // Tier 0 oracle must match Tier 1 identically.
+    // The Reference oracle must match the Engine identically.
     let vm_t0 = flick_no_path(
         &dir,
         &[
@@ -491,18 +514,18 @@ fn run_seeded_property_parity(name: &str, check_js_go: bool) {
             "--target",
             "vm",
             "--vm-tier",
-            "0",
+            "reference",
             "--seed",
             "42",
             "--reporter",
             "json",
         ],
     );
-    assert_eq!(vm_t0.status.code(), Some(1), "vm tier0: {vm_t0:?}");
+    assert_eq!(vm_t0.status.code(), Some(1), "vm reference: {vm_t0:?}");
     assert_eq!(
         stdout(&vm_t1),
         stdout(&vm_t0),
-        "VM tier 1 vs tier 0 seeded property/shrink report mismatch"
+        "VM Engine vs Reference seeded property/shrink report mismatch"
     );
 
     if check_js_go {
@@ -529,7 +552,7 @@ fn run_seeded_property_parity(name: &str, check_js_go: bool) {
             assert_eq!(
                 stdout(&vm_t1),
                 stdout(&out),
-                "VM (tier 1) vs {target} seeded property draw/shrink report mismatch (stderr={})",
+                "VM Engine vs {target} seeded property draw/shrink report mismatch (stderr={})",
                 stderr(&out)
             );
         }
@@ -537,8 +560,8 @@ fn run_seeded_property_parity(name: &str, check_js_go: bool) {
 }
 
 #[test]
-fn seeded_property_draws_and_shrunk_counterexample_match_tier0_and_tier1() {
-    run_seeded_property_parity("vm_seeded_prop_tier01", false);
+fn seeded_property_draws_and_shrunk_counterexample_match_reference_and_engine() {
+    run_seeded_property_parity("vm_seeded_prop_reference_engine", false);
 }
 
 #[test]

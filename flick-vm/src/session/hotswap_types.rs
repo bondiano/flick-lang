@@ -9,21 +9,23 @@ use flick_core::ir::memory::{MemorySpan, Name, Program};
 use flick_core::types::Type;
 use flick_core::types::hot_swap::SchemeCompatibilityError;
 
+use crate::reference::ObjectId;
 use crate::sandbox::{BytecodeVerifyError, Capability, ResourceLimits};
-use crate::tier0::ObjectId;
 
 use super::EvalOutcome;
 
 /// Execution tier selected for a [`super::VmSession`] evaluation or stepped task.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum ExecutionTier {
-    /// Reference-counted memory-IR tree/block interpreter (full host/FFI support).
+    /// Reference: the reference-counted memory-IR tree/block interpreter
+    /// (full host/FFI support).
     #[default]
-    Tier0,
-    /// Fused, verified register bytecode VM with cached prepared images.
-    Tier1,
-    /// Cranelift-compiled native integer loops and pure regions layered over Tier 1.
-    Tier2,
+    Reference,
+    /// The Engine: fused, verified register bytecode with cached prepared images.
+    Engine,
+    /// The Engine with native code: Cranelift-compiled integer loops and pure
+    /// regions, replaying on the interpreted Engine when they bail out.
+    EngineNative,
 }
 
 /// Hook notified whenever a live hot swap commits so prepared code caches and
@@ -151,7 +153,7 @@ pub struct SwapReport {
     /// Bindings whose global cells were updated.
     pub swapped_bindings: Vec<Name>,
     /// All affected bindings (swapped + transitive dependents) invalidated in
-    /// tier-1 caches and reported to every registered [`RegionInvalidator`].
+    /// Engine caches and reported to every registered [`RegionInvalidator`].
     pub invalidated_bindings: Vec<Name>,
     /// State cells migrated atomically during this transaction.
     pub migrated_cells: Vec<MigratedCellReport>,
@@ -188,7 +190,7 @@ pub enum HotSwapError {
         compatibility: Box<SchemeCompatibilityError>,
         dependents: Vec<Name>,
     },
-    /// Replacement or migration IR failed ownership validation or tier-1 prep.
+    /// Replacement or migration IR failed ownership validation or Engine prep.
     InvalidIr(String),
     /// Replacement bytecode failed structural verification (`#992`).
     BytecodeVerification(BytecodeVerifyError),

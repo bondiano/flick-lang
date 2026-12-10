@@ -1,8 +1,8 @@
 //! Caller-supplied fuel, allocation, and host environment hooks for the
 //! tier-neutral stdlib interface.
 
+use crate::reference::{Error, Heap};
 use crate::sandbox::{CapabilitySet, WallDeadline};
-use crate::tier0::{Error, Heap};
 
 use super::host::{HostMode, HostServices};
 use super::host_callbacks::{ConsoleSink, HostCallbacks, HostFetchRequest, HostFetchResponse};
@@ -11,7 +11,7 @@ use super::primitives::IsaacRng;
 /// Fuel and allocation accounting hook supplied by any VM tier calling into
 /// [`crate::stdlib`].
 ///
-/// Tier 0 implements this directly over its `&mut u64` fuel counter so fuel and
+/// Reference implements this directly over its `&mut u64` fuel counter so fuel and
 /// allocation counts stay bit-for-bit identical. Higher tiers (bytecode VM, JIT)
 /// supply their own metering or budget hooks against the same primitive library.
 pub trait Accounting {
@@ -141,7 +141,7 @@ pub(crate) fn with_alloc_accounting<R>(
     result
 }
 
-/// Exact `u64` fuel counter adapter used by `tier0`'s program executor.
+/// Exact `u64` fuel counter adapter used by `reference`'s program executor.
 pub struct FuelCounter<'a>(pub &'a mut u64);
 
 impl Accounting for FuelCounter<'_> {
@@ -152,7 +152,7 @@ impl Accounting for FuelCounter<'_> {
     }
 }
 
-/// Unmetered accounting adapter for standalone `tier0::execute(Function)` and
+/// Unmetered accounting adapter for standalone `reference::execute(Function)` and
 /// unfueled unit probes.
 pub struct Unmetered;
 

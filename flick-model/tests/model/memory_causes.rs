@@ -9,7 +9,7 @@ use flick_core::{
     numeric::{Arith, Num},
     opt::perceus,
 };
-use flick_vm::tier0::{
+use flick_vm::reference::{
     DefectClass, DefectCode, Error, Heap, LanguageExit, ProgramOutcome, Reason, Value,
     execute_program_outcome,
 };

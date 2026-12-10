@@ -8,7 +8,7 @@ use flick_core::{
     opt::perceus,
 };
 use flick_model::run;
-use flick_vm::tier0::{Error, Heap, ProgramOutcome, Value, execute_program_outcome};
+use flick_vm::reference::{Error, Heap, ProgramOutcome, Value, execute_program_outcome};
 use std::panic::catch_unwind;
 
 fn program(source: &str, entry: &Name, release: bool) -> Program {
