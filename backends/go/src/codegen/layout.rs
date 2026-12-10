@@ -283,6 +283,9 @@ pub(super) fn signature<S: Borrow<str>>(names: &[S]) -> String {
 /// dictionaries, then parameters of `types`: each of the Go type it has
 /// there, a `Value` when it has none.
 pub(super) fn typed_signature(names: &[&str], dicts: usize, types: &Types) -> String {
+    if types.nullary {
+        return signature(&names[..dicts]);
+    }
     if !types.any() {
         return signature(names);
     }

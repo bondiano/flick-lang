@@ -5,7 +5,7 @@ import { test } from "node:test";
 
 import { Context, Effect } from "effect";
 
-import { runIn, seqIn, service, sync, syncAbi, syncIn, syncOperation } from "../src/index.ts";
+import { runIn, seqIn, service, sync, syncAbi, syncExport, syncIn, syncOperation } from "../src/index.ts";
 
 interface NameImpl {
   readonly name: (greeting: string) => unknown;
@@ -59,4 +59,17 @@ test("each step of a Sync sequence reads the context it was built with, again on
     break;
   }
   assert.equal(ran, 2);
+});
+
+const callable = (value: unknown): value is (...args: unknown[]) => unknown => typeof value === "function";
+
+test("a Sync export preserves the arity of each curried stage", () => {
+  const first = syncExport((n: number) => () => n, 2);
+  assert.ok(callable(first));
+  assert.equal(first.length, 1);
+  const last = first(42);
+  assert.ok(callable(last));
+  assert.equal(last.length, 0);
+  const context = Context.make(Name, { name: () => "", [syncAbi]: true });
+  assert.equal(syncIn(context, () => last()), 42);
 });

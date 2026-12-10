@@ -37,35 +37,50 @@ struct TypedSig {
 /// passed to or returned by the function is not boxed into `flickrt.Value`
 /// for the call.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct Types(Option<Arc<TypedSig>>);
+pub struct Types {
+    signature: Option<Arc<TypedSig>>,
+    /// The one Flick stage is written `()`. Its direct Go entry takes only
+    /// context and dictionaries, while higher-order callers still apply Unit.
+    pub(super) nullary: bool,
+}
 
 impl Types {
+    pub(super) fn closure(params: &[Param]) -> Self {
+        Self {
+            nullary: unit_parameter(params),
+            ..Self::default()
+        }
+    }
+
     pub(super) fn of(result: Option<GoType>, params: &[Option<GoType>]) -> Types {
         if result.is_none() && params.iter().all(Option::is_none) {
-            return Types(None);
+            return Types::default();
         }
-        Types(Some(Arc::new(TypedSig {
-            result,
-            params: params.to_vec(),
-        })))
+        Types {
+            signature: Some(Arc::new(TypedSig {
+                result,
+                params: params.to_vec(),
+            })),
+            nullary: false,
+        }
     }
 
     pub(super) fn result(&self) -> Option<&GoType> {
-        self.0.as_ref()?.result.as_ref()
+        self.signature.as_ref()?.result.as_ref()
     }
 
     pub(super) fn param(&self, i: usize) -> Option<&GoType> {
-        self.0.as_ref()?.params.get(i)?.as_ref()
+        self.signature.as_ref()?.params.get(i)?.as_ref()
     }
 
     pub(super) fn param_len(&self) -> usize {
-        self.0.as_ref().map_or(0, |s| s.params.len())
+        self.signature.as_ref().map_or(0, |s| s.params.len())
     }
 
     /// Whether the function has a parameter or a result of a typed Go
     /// representation, so that it is not itself a function of values.
     pub(super) fn any(&self) -> bool {
-        self.0.is_some()
+        self.signature.is_some()
     }
 }
 
@@ -77,12 +92,15 @@ impl Shape {
                 dicts,
                 params,
                 effects,
-                ..
+                types,
             } => Shape::Func {
                 dicts,
                 params,
                 effects,
-                types: Types::default(),
+                types: Types {
+                    nullary: types.nullary,
+                    ..Types::default()
+                },
             },
             Shape::Var(_) => Shape::Var(None),
         }
@@ -100,6 +118,10 @@ fn effects(stages: impl IntoIterator<Item = bool>) -> u64 {
         .into_iter()
         .enumerate()
         .fold(0, |mask, (i, effectful)| mask | u64::from(effectful) << i)
+}
+
+pub(super) fn unit_parameter(params: &[Param]) -> bool {
+    matches!(params, [p] if matches!(p.pat, Pat::Lit(flick_ir::Lit::Unit)))
 }
 
 /// The shape of a Go function taking `dicts` dictionaries, then `params`,
@@ -127,10 +149,13 @@ pub(super) fn function(
         dicts,
         params: params.len(),
         effects: effects(params.iter().map(|p| p.stage != Stage::Pure)),
-        types: Types::of(
-            GoType::of(input.lang, decls, body.ty.as_deref()),
-            &param_types,
-        ),
+        types: Types {
+            nullary: unit_parameter(params),
+            ..Types::of(
+                GoType::of(input.lang, decls, body.ty.as_deref()),
+                &param_types,
+            )
+        },
     }
 }
 
