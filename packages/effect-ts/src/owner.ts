@@ -8,7 +8,7 @@ import { closeArenas, ownedArena } from "@flick-lang/runtime/rt/arena-owner";
 import { Cause, Context, Effect, Exit, Fiber, Scope } from "effect";
 import type { Arena } from "@flick-lang/runtime/core/Arena";
 
-import { type OwnerEvidence, withOwnerEvidence } from "./owner_evidence.ts";
+import { type OwnerEvidence, TraceSite, withOwnerEvidence } from "./owner_evidence.ts";
 export { readOwnerEvidence, withOwnerEvidence } from "./owner_evidence.ts";
 export type { OwnerEvidence } from "./owner_evidence.ts";
 
@@ -350,7 +350,9 @@ export const acquireRelease = <A, E, R, R2>(
     ? Effect.flatMap(Effect.scope, (resources) =>
         Effect.map(
           Effect.acquireRelease(
-            Effect.flatMap(acquire, (resource) => Effect.map(traceFinalizer(resources), (ran) => ({ resource, ran }))),
+            Effect.flatMap(acquire, (resource) =>
+              Effect.map(traceFinalizer(resources, "acquire_release"), (ran) => ({ resource, ran })),
+            ),
             ({ resource, ran }) => Effect.andThen(ran, release(resource)),
           ),
           ({ resource }) => resource,
@@ -365,15 +367,18 @@ export const traceExit = (exit: Exit.Exit<unknown, unknown>): string => {
 };
 
 /**
- * Writes a finalizer Flick adds to `resources` to the trace, when they are
- * a traced owner's: the effect to run as it starts writes that it ran.
+ * Writes a finalizer the binding `api` adds to `resources` to the trace,
+ * with the site of the acquisition when it is known, when they are a traced
+ * owner's: the effect to run as it starts writes that it ran.
  */
-export const traceFinalizer = (resources: Scope.Scope): Effect.Effect<Effect.Effect<void>> =>
-  Effect.map(Effect.service(CurrentOwner), (owner) => {
-    if (!tracing || owner === undefined || owner.trace === 0 || owner.resources !== resources) return Effect.void;
-    const event = { o: owner.trace, i: ++owner.fins };
-    traceEvent({ e: owner.finalizing ? "now" : "fin", ...event });
-    return Effect.sync(() => traceEvent({ e: "run", ...event }));
+export const traceFinalizer = (resources: Scope.Scope, api: string): Effect.Effect<Effect.Effect<void>> =>
+  Effect.flatMap(Effect.service(CurrentOwner), (owner) => {
+    if (!tracing || owner === undefined || owner.trace === 0 || owner.resources !== resources) return Effect.succeed(Effect.void);
+    return Effect.map(Effect.service(TraceSite), (at) => {
+      const event = { o: owner.trace, i: ++owner.fins };
+      traceEvent({ e: owner.finalizing ? "now" : "fin", ...event, api, ...(at === "" ? {} : { at }) });
+      return Effect.sync(() => traceEvent({ e: "run", ...event }));
+    });
   });
 
 /** `bracket`: `release` runs after `use` and may fail with a typed error. */

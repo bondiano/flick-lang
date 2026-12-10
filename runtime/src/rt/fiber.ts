@@ -18,6 +18,9 @@ import {
   raise,
   stressing,
   succeeded,
+  traceCaller,
+  traceSiteTag,
+  tracing,
   withInterruption,
 } from "./cause.ts";
 import type { Owner } from "./owner.ts";
@@ -115,8 +118,13 @@ export const lookup = (tag: object): unknown => {
 
 export const readOwnerEvidence = (): OwnerEvidence => currentCtx().stageOwner;
 
-export const withOwnerEvidence = (owner: OwnerEvidence, thunk: () => unknown): Under =>
-  new Under(evidenced(context, owner), thunk);
+export const withOwnerEvidence = (owner: OwnerEvidence, thunk: () => unknown): Under => {
+  const ctx = evidenced(context, owner);
+  if (!tracing) return new Under(ctx, thunk);
+  // a traced run notes where a Flick call passed the evidence: the site of what it acquires
+  const site = traceCaller(withOwnerEvidence);
+  return new Under(site === "" ? ctx : extend(ctx, traceSiteTag, site), thunk);
+};
 
 /** Calls `f` with `ctx` as the evidence. */
 export const inCtx = <A>(ctx: Ctx, f: () => A): A => {

@@ -360,6 +360,35 @@ export const traceEvent = (event: Readonly<Record<string, string | number>>): vo
   if (traceFile !== undefined) nodeFs().writeSync(traceFile, `${JSON.stringify(event)}\n`);
 };
 
+/** The evidence tag of the site of what a fiber acquires (`traceCaller`). */
+export const traceSiteTag: object = {};
+
+/**
+ * The Flick line, `path:line`, of the call of `callee` running now, as the
+ * source map names it; "" when that call is not Flick code, as in the
+ * standard library, whose output has no source map.
+ */
+export const traceCaller = (callee: unknown): string => {
+  // V8's `Error.captureStackTrace`: the stack above `callee`, not a host API;
+  // one frame, as each one costs a source map lookup
+  const capture: unknown = Reflect.get(Error, "captureStackTrace");
+  if (typeof capture !== "function") return "";
+  const limit: unknown = Reflect.get(Error, "stackTraceLimit");
+  const holder: { stack?: string } = {};
+  Reflect.set(Error, "stackTraceLimit", 1);
+  try {
+    Reflect.apply(capture, Error, [holder, callee]);
+  } finally {
+    Reflect.set(Error, "stackTraceLimit", limit);
+  }
+  const frame = holder.stack?.split("\n", 2)[1]?.trim() ?? "";
+  // `at name (place)` or `at place`
+  const open = frame.indexOf(" (");
+  const place = frame.slice(open === -1 ? 3 : open + 2, frame.endsWith(")") ? -1 : undefined);
+  const site = /^(.+\.fl):(\d+):\d+$/.exec(place);
+  return site === null ? "" : `${site[1]}:${site[2]}`;
+};
+
 const tracedLayers = /*#__PURE__*/ new WeakMap<object, number>();
 
 /** The id of a layer, given when it first builds. */

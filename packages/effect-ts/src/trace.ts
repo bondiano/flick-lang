@@ -7,7 +7,7 @@
 // shortcut: finalizers Effect adds itself (of layers, channels, servers) are not seen here, so neither runtime writes them; trace them when the monitor needs them
 import { traceId } from "@flick-lang/runtime/rt/trace";
 
-export { traceEvent, traceId, traceLayer, tracing } from "@flick-lang/runtime/rt/trace";
+export { traceCaller, traceEvent, traceId, traceLayer, tracing } from "@flick-lang/runtime/rt/trace";
 
 const children = /*#__PURE__*/ new WeakMap<object, number>();
 

@@ -10,6 +10,7 @@ export {
   setExitCode,
   stressing,
   takeEnv,
+  traceCaller,
   traceEvent,
   traceId,
   traceLayer,

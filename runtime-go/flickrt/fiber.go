@@ -262,6 +262,15 @@ func ReadOwnerEvidence(fb *Fiber) Value {
 // WithOwnerEvidence derives a fiber changing only its lexical candidate.
 // In particular, closed owners can be transported without reopening them.
 func WithOwnerEvidence(fb *Fiber, owner Value) *Fiber {
+	// a traced run notes where a Flick call passed the evidence
+	if tracing {
+		if site := traceCaller(); site != "" {
+			inner := *fb
+			inner.candidate = owner
+			inner.env = fb.env.with(traceSiteKey, site)
+			return &inner
+		}
+	}
 	// Opaque host evidence can be non-comparable. Only native owner tokens
 	// and absence (nil internally, Unit at the value boundary) participate
 	// in the context-preserving fast path.

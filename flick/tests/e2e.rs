@@ -168,6 +168,10 @@ fn run_case_with(
                 .map_or("signal".into(), |c| c.to_string()),
         ),
         monitor,
+        expected(case, "resources").and_then(|report| {
+            let root = case.parent().expect("a case in a directory");
+            compare("resources", &report, &trace::resources(out_dir, root))
+        }),
     ]
     .into_iter()
     .flatten()

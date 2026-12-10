@@ -21,6 +21,7 @@ pub mod cli_devtools;
 pub mod cli_entries;
 pub mod cli_fullstack;
 pub mod cli_project;
+pub mod cli_resources;
 pub mod cli_run;
 pub mod cli_run_client;
 pub mod cli_template;

@@ -92,6 +92,44 @@ first: the closes `own` registers and the releases of `Resource.make` and
 The same holds on the Effect adapter, on Flick's own runtime and in Go
 (`tests/run/runtime/owned_close.fl`, `tests/run/runtime/defer_make.fl`).
 
+## Seeing what a run acquired
+
+`flick run --resources` runs the app as usual, with the same stdout and
+exit code, then prints on stderr the regions of the run as a tree: `main`,
+each `scope` and `provide`, named by their place (`1.1` is the first region
+opened inside `main`). Under each region are the resources acquired into
+it, numbered in the order they were added, each with the binding that added
+its release and the source line of the acquisition, then the order the
+region closed them:
+
+```text
+resources:
+main 1
+  scope 1.1
+    opened #1 acquire_release src/App/Main.fl:19
+    opened #2 add_finalizer src/App/Main.fl:37
+    scope 1.1.1
+      opened #1 add_close src/App/Main.fl:39
+      closed #1
+    closed #2 #1
+exit ok
+```
+
+The binding is `acquire_release`, `add_finalizer`, `add_finalizer_exit`, or
+`add_close`, which `Resource.make`, `Resource.own` and `Scope.defer` use. A
+resource belongs to the region its `Scope s` names, which need not be the
+innermost one. The site is the innermost call of the app's code that passed
+the region on: for a helper that calls `Resource.acquire_release`, the line
+in the helper; for `Resource.make`, the line of the call, as the standard
+library has no lines of its own. A resource acquired where no Flick code
+passed the region, as from a host language, is `site unknown`. A region
+whose close did not finish says the phase it reached, and resources it did
+not close are listed as `not closed`. Owners other than `main`, `scope` and
+`provide`, such as those of UI atoms, are not in the report.
+
+The report reads the runtime trace (`FLICK_TRACE`), so it needs the `js` or
+`go` target; `tests/run/runtime/resource_report.fl` pins one on both.
+
 ## Acquiring and deferring
 
 ```flick

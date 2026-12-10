@@ -37,3 +37,36 @@ test("a traced scope writes its open, its finalizer, its close phases and the ru
     ["open", "fin", "C0", "C1", "C2", "C3", "C4", "C5", "run", "C6"],
   );
 });
+
+test("a finalizer names its binding and, when Flick code passed the owner evidence, that line", () => {
+  const path = join(mkdtempSync(join(tmpdir(), "flick-trace-")), "trace");
+  // `flick` stands for compiled Flick code: its frames name a .fl file, as a source map does
+  const result = spawnSync(
+    process.execPath,
+    [
+      "--input-type=module",
+      "--eval",
+      `
+        import { Effect } from "effect";
+        import { acquireRelease, scope, withOwnerEvidence } from "@flick-lang/effect-ts";
+        import { flickAddFinalizer } from "@flick-lang/effect-ts/effect/Scope";
+        const flick = eval("(owner, thunk) => withOwnerEvidence(owner, thunk)\\n//# sourceURL=/app/src/main.fl");
+        await Effect.runPromise(scope(() => Effect.andThen(
+          flickAddFinalizer(Effect.void),
+          flick(undefined, () => acquireRelease(Effect.succeed(1), () => Effect.void)),
+        )));
+      `,
+    ],
+    { env: { ...process.env, FLICK_TRACE: path }, encoding: "utf8" },
+  );
+  assert.equal(result.status, 0, result.stderr);
+  const added = readFileSync(path, "utf8")
+    .trim()
+    .split("\n")
+    .map((line): unknown => JSON.parse(line))
+    .filter((e) => typeof e === "object" && e !== null && Reflect.get(e, "e") === "fin");
+  assert.deepEqual(added, [
+    { e: "fin", o: 1, i: 1, api: "add_finalizer" },
+    { e: "fin", o: 1, i: 2, api: "acquire_release", at: "/app/src/main.fl:1" },
+  ]);
+});

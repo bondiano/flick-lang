@@ -869,6 +869,7 @@ dependencies = [
  "flick-plugin",
  "flick-test-backend",
  "flick-test-support",
+ "flick-trace",
  "flick-vm",
  "flick-wasm",
  "flick-wit",
@@ -1074,6 +1075,7 @@ dependencies = [
  "flick-core",
  "flick-ir",
  "flick-test-support",
+ "flick-trace",
  "flick-vm",
  "num-bigint",
  "proptest",
@@ -1216,6 +1218,13 @@ name = "flick-test-wasm-peer"
 version = "0.1.0"
 dependencies = [
  "wit-bindgen",
+]
+
+[[package]]
+name = "flick-trace"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
 ]
 
 [[package]]

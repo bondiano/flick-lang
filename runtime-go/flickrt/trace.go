@@ -2,7 +2,9 @@ package flickrt
 
 import (
 	"os"
+	"runtime"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 )
@@ -25,8 +27,10 @@ import (
 //	end o f x      a child ends: ok, fail (a typed failure or a defect) or int
 //	sup o f        its supervisor is called
 //	watched o f    its watcher is done
-//	fin o i        a finalizer is added to the stack
-//	now o i        a finalizer is added after C5 and runs at once
+//	fin o i api at a finalizer is added to the stack by the binding `api`
+//	               (acquire_release, add_finalizer, add_finalizer_exit,
+//	               add_close), acquired at `at`, `path:line`, when known
+//	now o i api at a finalizer is added after C5 and runs at once
 //	run o i        a finalizer starts
 //	track o t      the owner waits for a foreign call
 //	settle o t     the call settled
@@ -104,6 +108,31 @@ func (o *Owner) tracePhase(phase string) {
 	if tracing && o.trace != 0 {
 		traceEvent("phase", "o", o.trace, "c", phase)
 	}
+}
+
+// traceSiteKey keys, in the services of a fiber, the site of what it
+// acquires: the Flick line of the innermost call that passed owner
+// evidence. Only a traced run adds it, and no service has this key.
+const traceSiteKey = "\x00site"
+
+// traceCaller is the Flick line, `path:line`, that calls the caller of
+// traceCaller, as the `//line` directives of the generated code name it;
+// "" when that is not Flick code, as in the standard library.
+func traceCaller() string {
+	_, file, line, ok := runtime.Caller(2)
+	if !ok || !strings.HasSuffix(file, ".fl") {
+		return ""
+	}
+	return file + ":" + strconv.Itoa(line)
+}
+
+// traceSite is the site of what `fb` acquires, or "" when no Flick call
+// passed it owner evidence.
+func traceSite(fb *Fiber) string {
+	if site, ok := fb.env.get(traceSiteKey); ok {
+		return site.(string)
+	}
+	return ""
 }
 
 // traceChild is the id of a child, given at its spawn.

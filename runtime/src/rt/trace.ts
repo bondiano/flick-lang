@@ -1,1 +1,1 @@
-export { traceEvent, traceId, traceLayer, tracing } from "./host.ts";
+export { traceCaller, traceEvent, traceId, traceLayer, tracing } from "./host.ts";

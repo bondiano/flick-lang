@@ -36,3 +36,43 @@ func TestATracedScopeWritesItsSteps(t *testing.T) {
 		t.Errorf("the steps in order: found %d of %d in\n%s", at, len(want), text)
 	}
 }
+
+// A finalizer names the binding that added it and, when Flick code passed
+// the owner evidence, the Flick line of that call, as the `//line`
+// directives of the generated code name it.
+func TestAFinalizerNamesItsBindingAndSite(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "trace")
+	tracePath, tracing, traceFile = path, true, nil
+	defer func() {
+		_ = traceFile.Close()
+		tracePath, tracing, traceFile = "", false, nil
+	}()
+	unit := Eff(func(*Fiber) Value { return Unit })
+	Scope(rootFiber(), func(fb *Fiber, owner, _ Value) Value {
+		AddFinalizer(WithOwnerEvidence(fb, owner), unit)
+		return AcquireRelease(fromFlick(fb, owner), unit, Fn(func(*Fiber, Value) Value { return unit }))
+	})
+	text, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var added []string
+	for _, line := range strings.Split(strings.TrimSpace(string(text)), "\n") {
+		if strings.HasPrefix(line, `{"e":"fin",`) {
+			added = append(added, line)
+		}
+	}
+	if len(added) != 2 ||
+		!strings.HasSuffix(added[0], `"i":1,"api":"add_finalizer"}`) ||
+		!strings.Contains(added[1], `"i":2,"api":"acquire_release","at":"`) ||
+		!strings.HasSuffix(added[1], `main.fl:7"}`) {
+		t.Errorf("an unsited add_finalizer, then acquire_release at main.fl:7, in\n%s", text)
+	}
+}
+
+// fromFlick passes owner evidence as the generated code of a Flick call
+// does; it stays last, as its directive names the lines after it.
+func fromFlick(fb *Fiber, owner Value) *Fiber {
+//line main.fl:7
+	return WithOwnerEvidence(fb, owner)
+}
