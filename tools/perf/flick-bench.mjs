@@ -23,6 +23,8 @@ import path from "node:path";
 
 const VARIANTS = { "vm-interp": "vm.interp", "vm-native": "vm.native", go: "go", js: "js" };
 
+const GATED_TASKS = ["aoc2024-d06", "render-keyed-diff", "mt-histogram"];
+
 const geomean = (xs) => Math.exp(xs.reduce((a, x) => a + Math.log(x), 0) / xs.length);
 
 /** The checkout of flick-bench at the pinned revision, cloned into target/ unless FLICK_BENCH_DIR is set. */
@@ -76,8 +78,11 @@ export const runFlickBench = ({ root, flick, vmRuntime }) => {
     FLICK_LABEL: "checkout",
   };
   // Fast level only: the VM needs minutes for some idiomatic programs (#1835).
+  // The budgets were calibrated on these three tasks; gating more of the
+  // corpus needs new budgets.
   const args = [
-    "run", "--scale", "small,small2", "--lang", "rust,flick", "--level", "fast", "--threads", "1",
+    "run", "--task", GATED_TASKS.join(","), "--scale", "small,small2", "--lang", "rust,flick",
+    "--level", "fast", "--threads", "1",
     "--min-runs", "1", "--max-runs", "3", "--budget-secs", "30", "--timeout-secs", "600", "--out", out,
   ];
   execFileSync(path.join(dir, "target/release/flick-bench"), args, { cwd: dir, env, stdio: ["ignore", "ignore", "inherit"] });
