@@ -21,6 +21,8 @@ pub struct FormatPlugins<'h> {
     host: &'h dyn Host,
     #[cfg(feature = "native-project")]
     packages: Packages,
+    /// `[sql] dialect`, which tables are laid out for.
+    sql_dialect: &'static str,
     /// Each package asked for and its plugin, `None` when it has none or
     /// does not load: its blocks stay as written.
     loaded: HashMap<String, Option<Arc<dyn Expander>>>,
@@ -35,11 +37,12 @@ impl<'h> FormatPlugins<'h> {
             Packages::load(host, sources, p, &mut Vec::new())
         });
         #[cfg(not(feature = "native-project"))]
-        let _ = (sources, project);
+        let _ = sources;
         FormatPlugins {
             host,
             #[cfg(feature = "native-project")]
             packages,
+            sql_dialect: project.map_or("", |p| p.config.sql_dialect),
             loaded: HashMap::new(),
         }
     }
@@ -89,8 +92,8 @@ impl<'h> FormatPlugins<'h> {
         let component = self.packages.plugin(package);
         #[cfg(not(feature = "native-project"))]
         let component = None;
-        let plugin =
-            first_party::plugin(package).or_else(|| self.host.plugin(package, component).ok());
+        let plugin = first_party::plugin_for(package, self.sql_dialect)
+            .or_else(|| self.host.plugin(package, component).ok());
         self.loaded.insert(package.to_owned(), plugin.clone());
         plugin
     }

@@ -4,5 +4,5 @@ schema-version = 1
 kind = "lib"
 
 [sql]
-dialect = "sqlite"
-#         ^^^^^^^^ FLICK-P022 the SQL dialect `sqlite` is not supported yet
+dialect = "mysql"
+#         ^^^^^^^ FLICK-P022 the SQL dialect `mysql` is not supported yet
