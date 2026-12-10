@@ -64,6 +64,7 @@ pub(super) fn data_decl(
 
 pub(super) fn make_module(name: &str, types: Vec<TypeDecl>) -> Module {
     Module {
+        builtin: false,
         name: name.to_owned(),
         items: Vec::new(),
         types,

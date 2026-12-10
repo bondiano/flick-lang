@@ -18,6 +18,7 @@ use super::fixture;
 fn phrase_ir_cbor() -> Vec<u8> {
     let span = Span::new(FileId::new(0), 0, 0);
     let module = Module {
+        builtin: false,
         name: "Repl.P1".into(),
         items: vec![Item {
             kind: ItemKind::Value {

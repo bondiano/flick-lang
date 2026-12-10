@@ -86,6 +86,7 @@ fn a_summary_carries_the_types_and_a_reader_takes_only_its_version() {
 #[cfg(any(feature = "json", feature = "cbor"))]
 fn module(exports: Exports) -> Module {
     Module {
+        builtin: false,
         name: "App".to_owned(),
         items: Vec::new(),
         types: Vec::new(),

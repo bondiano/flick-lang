@@ -221,6 +221,7 @@ fn literal_abi_mismatch_request(
     use flick_ir::{Exports, Initialization, Module, Program};
 
     let module = Module {
+        builtin: false,
         name: "App".into(),
         types: vec![],
         preambles: vec![],

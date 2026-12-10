@@ -28,6 +28,7 @@ fn program(x: f64) -> Program {
         span,
     };
     let module = Module {
+        builtin: false,
         name: "App".to_owned(),
         items: vec![item],
         types: Vec::new(),
@@ -192,7 +193,7 @@ fn a_reader_takes_only_its_own_minor_version_before_1_0() {
     assert!(!compatible("0.18.0"));
     assert!(!compatible("0.19.0"));
     assert!(!compatible("0.20.0"));
-    for incompatible in ["0.20.0", "0.23.0"] {
+    for incompatible in ["0.20.0", "0.24.0"] {
         let mut p = program(1.0);
         p.ir_version = incompatible.into();
         let error = Error::Version {
@@ -257,6 +258,7 @@ fn foreign_adapter_words_round_trip_and_remap_spans() {
         ty: None,
     };
     let module = Module {
+        builtin: false,
         name: "App".into(),
         items: vec![
             Item {

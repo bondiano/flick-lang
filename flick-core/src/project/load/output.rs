@@ -141,6 +141,7 @@ pub(super) fn collect_compiled(
                     interface.parameterized.as_ref()?;
                     Some((
                         Arc::new(ir::Module {
+                            builtin: false,
                             name: m.name.clone(),
                             items: Vec::new(),
                             preambles: Vec::new(),

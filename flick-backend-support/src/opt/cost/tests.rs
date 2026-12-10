@@ -120,6 +120,7 @@ fn value_item(name: &str, type_params: Vec<String>, params: Vec<Param>, body: Ex
 
 fn test_module(items: Vec<Item>) -> Module {
     Module {
+        builtin: false,
         name: "App".into(),
         items,
         types: vec![],
