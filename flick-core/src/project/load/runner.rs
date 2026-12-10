@@ -1,15 +1,41 @@
 //! The runner of an app: a module that exports `Main`, the type `main` of
 //! each entry has, and `run`, which starts it on its host.
 
-use super::Loader;
+use super::{Loader, Root};
 use crate::diagnostics::{Diagnostic, Severity, codes};
 use crate::iface::Namespace;
+use crate::plugin::first_party;
+use crate::project::module_path;
 use crate::resolve::{self, Interface};
 use crate::source::Span;
 use crate::types::{Form, Watched, show_type};
 use crate::{syntax, types};
 
 impl Loader<'_> {
+    /// Loads the runner each entry of the project names from the source
+    /// packages that have it: a runner is a dependency root of its entry
+    /// even where no module imports it. A built-in runner is checked
+    /// against the declared packages instead.
+    pub(super) fn load_runners(&mut self) {
+        let Some(project) = self.project else {
+            return;
+        };
+        let mut runners: Vec<&str> = (project.config.entries.iter())
+            .filter_map(|e| e.runner.as_ref().map(|(r, _)| r.as_str()))
+            .collect();
+        runners.sort_unstable();
+        runners.dedup();
+        for runner in runners {
+            if self.by_name.contains_key(runner) || super::imports::built_in(runner) {
+                continue;
+            }
+            for (_, dir) in self.package_sources() {
+                // a package without it is simply not a candidate
+                let _ = self.load(&dir.join(module_path(runner)));
+            }
+        }
+    }
+
     /// The interface of the runner `name`: a module of the program, of an
     /// installed package or a built-in one.
     fn runner_interface(
@@ -40,6 +66,15 @@ impl Loader<'_> {
         interfaces: &[Option<Interface>],
     ) {
         let error = |message: String, at: Span| Diagnostic::error(codes::P026, message, at);
+        let seen = self.packages_of(&Root::Source);
+        if let Err(Some(owner)) = first_party::applies(seen.as_deref(), runner) {
+            let message = format!(
+                "runner `{runner}` belongs to the package `{owner}`, which is not declared"
+            );
+            let undeclared = self.undeclared_by_project(owner, message, runner_at);
+            self.diagnostics.push(undeclared);
+            return;
+        }
         let Some(interface) = self.runner_interface(runner, interfaces) else {
             let message = format!(
                 "runner `{runner}` not found: a built-in runner module, or a module of the program or of an installed package"

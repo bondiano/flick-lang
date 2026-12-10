@@ -33,24 +33,28 @@ fn specialize_handles_mixed_erased_and_typed_call_sites() {
             module: "Numeric".into(),
             namespace: Namespace::Type,
             name: "Numeric".into(),
+            package: None,
         },
         LangItem {
             lang: "int".into(),
             module: "Prelude".into(),
             namespace: Namespace::Type,
             name: "Int".into(),
+            package: None,
         },
         LangItem {
             lang: "string".into(),
             module: "Prelude".into(),
             namespace: Namespace::Type,
             name: "String".into(),
+            package: None,
         },
         LangItem {
             lang: "add".into(),
             module: "Numeric".into(),
             namespace: Namespace::Value,
             name: "add".into(),
+            package: None,
         },
     ];
     let known = Known::of(&lang);

@@ -114,6 +114,7 @@ fn full_lang(
         module: module.into(),
         namespace,
         name: name.into(),
+        package: None,
     })
     .collect()
 }

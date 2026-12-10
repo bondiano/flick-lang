@@ -177,8 +177,25 @@ reproducible with `git grep "Lang::<Role>\b"` per area; this table groups it.
   name). `Program.lang` names only items of built-in modules, and
   `Known::of_program` takes the program's own modules: a role, or a
   function a fast path knows by name (`Known::builtin`), counts only in a
-  built-in module (#1755). `LangItem` keeps its shape: a package in it would
-  be none for every item while trusted packages are package-less in the IR.
+  built-in module (#1755). `LangItem` also names the official package that
+  provides the role, none for a role of the language (#1756, IR `0.22.0`):
+  the role table binds each role to its owner, and only that package may
+  declare it. Modules stay package-less in the IR, so the field informs a
+  backend and does not identify the item.
+- Each role is the language's or a provider's, in `lang_items!`
+  (`flick-ir/src/lang.rs`). The role table reports, before checking, a role
+  declared twice, by a package that does not own it, a family of roles
+  declared in part (`generic` without `generic_sum`), or a language role the
+  language does not declare (`FLICK-P043`). A provider's `flick.toml` names
+  the roles version it declares for, `roles = 1` beside `flick`; another one
+  is `FLICK-P068`. A use of a provider's feature without its role is a
+  diagnostic at the use; an optimization role leaves ordinary code.
+- A rule of the plugin linked into the compiler, a block head, a derive or a
+  watched name, and a runner, apply only where the module sees the official
+  package that has their module; otherwise a head, derive or runner is
+  `FLICK-R021` with the manifest fix. A runner of a declared source package
+  is loaded as a dependency root without an import. `result { … }` stays the
+  parser's.
 - A role declaration is accepted when the declaring package is the language
   package, or an official package whose locked source is official or
   trusted for development (see the decision table). Otherwise `FLICK-R016`, with a note naming the trust
@@ -299,6 +316,6 @@ without dependencies gets after the cutover.
 | - | - |
 | The manifest spelling of development trust | #1756 |
 | The `exposing (module M)` form, or a manifest list, for `Std.Prelude`'s qualifiers | #1753 |
-| UI roles: delete, or move to `ui` with #474 | #1756 |
+| UI roles: bound to `ui` by #1756; delete them, or keep them with #474 | #474 |
 | Signatures or content identity (#1483) instead of source-based trust | after the epic |
 | Optimizer rewrite rules checked by the model, for third-party libraries | after the epic |

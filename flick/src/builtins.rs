@@ -34,7 +34,9 @@ mod tests;
 
 /// Installs the saved interfaces, or checks the built-in modules and saves
 /// them. A failure to read or save only means they are checked again; an
-/// implicit package that does not check with this compiler is `FLICK-P043`.
+/// implicit package that does not check with this compiler, or whose roles do
+/// not fit it, is `FLICK-P043`, and one that declares its roles for another
+/// version of them `FLICK-P068`.
 pub fn prepare() -> Result<(), Diagnostic> {
     prepare_in(false)
 }
@@ -45,8 +47,37 @@ pub fn prepare() -> Result<(), Diagnostic> {
 pub fn prepare_in(stages_by_class: bool) -> Result<(), Diagnostic> {
     static PREPARED: [PerWorld<Result<(), Diagnostic>>; 2] = [PerWorld::new(), PerWorld::new()];
     PREPARED[usize::from(stages_by_class)]
-        .get_or_init(|| read_or_check(stages_by_class))
+        .get_or_init(|| roles_fit().and_then(|()| read_or_check(stages_by_class)))
         .clone()
+}
+
+/// Whether the roles the implicit packages declare fit this compiler: their
+/// version is its own, and the role table they make has no problem. Checked
+/// before anything else reads the role table.
+fn roles_fit() -> Result<(), Diagnostic> {
+    if let Some((package, declared)) = types::roles_mismatch() {
+        let declared = declared.map_or_else(
+            || "names no version of its roles".to_owned(),
+            |version| format!("declares its roles for version {version}"),
+        );
+        let from =
+            stdlib::std_dir().map_or_else(String::new, |d| format!(" beside `{}`", d.display()));
+        let message = format!(
+            "the official package `{package}`{from} {declared}, and flick {} reads version {} of them",
+            toolchain::COMPILER,
+            types::lang::ROLES_ABI
+        );
+        return Err(Diagnostic::new(codes::P068, Severity::Error, message).with_fix(|| {
+            (
+                "use the release of the package made for this compiler, or the packages of its checkout",
+                Vec::new(),
+            )
+        }));
+    }
+    match types::lang::problems().first() {
+        Some(problem) => Err(unfit(problem)),
+        None => Ok(()),
+    }
 }
 
 fn read_or_check(stages_by_class: bool) -> Result<(), Diagnostic> {
@@ -291,9 +322,10 @@ pub fn go_binding_tables() -> impl Iterator<Item = (String, &'static str)> {
 }
 
 /// The hash of the names and texts of the built-in modules of every implicit
-/// package, of the tables that bind them on go, each with its package, and of
-/// what their manifests require: what a cache of anything checked or emitted
-/// against them keys on.
+/// package, of the tables that bind them on go, each with its package, of
+/// what their manifests require and of which packages are trusted: the
+/// providers and the role table of the run, what a cache of anything checked
+/// or emitted against them keys on.
 pub fn implicit_hash() -> &'static str {
     static HASH: PerWorld<String> = PerWorld::new();
     HASH.get_or_init(|| {
@@ -321,6 +353,11 @@ pub fn implicit_hash() -> &'static str {
                 hasher.update(part.as_bytes());
                 hasher.update([0]);
             }
+        }
+        // the providers of the run: an untrusted official package loads as an
+        // ordinary one, and its roles are no longer the compiler's
+        for name in IMPLICIT_PACKAGES {
+            hasher.update([u8::from(types::is_untrusted_package(name))]);
         }
         // what the package check reads of them
         for package in IMPLICIT_PACKAGES {

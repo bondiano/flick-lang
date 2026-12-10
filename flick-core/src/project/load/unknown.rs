@@ -9,9 +9,9 @@ use crate::diagnostics::suggest::closest;
 use crate::diagnostics::{Diagnostic, Edit, codes};
 use crate::iface::Namespace;
 use crate::implicit_packages::{moved_to, name_moved_to};
-use crate::project::module_path;
+use crate::project::{Project, module_path};
 use crate::resolve::{import_edit, import_line_edit};
-use crate::source::{FileId, Span};
+use crate::source::{FileId, SourceMap, Span};
 use crate::syntax::cst::Node;
 use crate::types;
 
@@ -89,18 +89,42 @@ impl Loader<'_> {
 
     /// `R021` saying `message` of something of `package`, with the fix that
     /// declares the release of this compiler in the project's manifest.
-    fn undeclared(
+    pub(super) fn undeclared(
         &self,
         importer: usize,
         package: &str,
         message: String,
         span: Span,
     ) -> Diagnostic {
+        if self.is_package(importer) {
+            return Self::undeclared_in(None, package, message, span, self.sources);
+        }
+        self.undeclared_by_project(package, message, span)
+    }
+
+    /// [`Self::undeclared`] of something the project's own manifest or
+    /// modules name.
+    pub(super) fn undeclared_by_project(
+        &self,
+        package: &str,
+        message: String,
+        span: Span,
+    ) -> Diagnostic {
+        Self::undeclared_in(self.project, package, message, span, self.sources)
+    }
+
+    fn undeclared_in(
+        project: Option<&Project>,
+        package: &str,
+        message: String,
+        span: Span,
+        sources: &SourceMap,
+    ) -> Diagnostic {
         let diagnostic = Diagnostic::error(codes::R021, message, span);
         let version = crate::VERSION;
-        match self.project.filter(|_| !self.is_package(importer)) {
+        match project {
             Some(project) => {
-                let text = &self.sources.get(project.config_file).text;
+                let text = &sources.get(project.config_file).text;
                 let edit = dependency_edit(text, project.config_file, package, version);
                 diagnostic.with_safe_fix(|| {
                     (

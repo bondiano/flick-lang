@@ -8,13 +8,12 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 #[cfg(feature = "native-project")]
 use std::{env, fs, io};
 
+use super::lang::{self, Lang, ROLES_ABI};
 #[cfg(feature = "native-project")]
 use crate::implicit_packages::IMPLICIT_PACKAGES;
 #[cfg(feature = "native-project")]
-use crate::manifest::{package_abi_in, target_dependencies_in};
-#[cfg(feature = "native-project")]
-use crate::world::current_world;
-use crate::world::{MAX, PerWorld, World, enter_world};
+use crate::manifest::{package_abi_in, roles_in, target_dependencies_in};
+use crate::world::{MAX, PerWorld, World, current_world, enter_world};
 
 /// The files of a package, as `(name, text)`.
 pub(super) type Files = &'static [(&'static str, &'static str)];
@@ -28,7 +27,8 @@ pub(super) type Files = &'static [(&'static str, &'static str)];
 /// compiler relies on: no world builds it in, and it loads as an ordinary
 /// source package instead. The
 /// `prelude` is the text of its `Std.Prelude`, which a file checked on its
-/// own imports.
+/// own imports. `roles` is the version of the roles it declares, as its
+/// manifest names it.
 #[derive(Debug, Default, Hash)]
 pub struct ImplicitPackage {
     pub name: String,
@@ -39,6 +39,7 @@ pub struct ImplicitPackage {
     pub when: Option<String>,
     pub untrusted: bool,
     pub prelude: Option<String>,
+    pub roles: Option<u32>,
 }
 
 /// An implicit package built into a world.
@@ -50,6 +51,7 @@ pub(super) struct Implicit {
     pub abi: Files,
     pub when: Option<&'static str>,
     pub prelude: Option<&'static str>,
+    pub roles: Option<u32>,
 }
 
 /// The implicit packages of a world: those built in, and the names of the
@@ -110,6 +112,7 @@ fn leak_all(packages: Vec<ImplicitPackage>) -> Packages {
             abi: leak(package.abi),
             when: package.when.map(|when| &*when.leak()),
             prelude: package.prelude.map(|text| &*text.leak()),
+            roles: package.roles,
         });
     }
     leaked
@@ -150,10 +153,34 @@ pub fn enter_packages(packages: Vec<ImplicitPackage>) -> Result<World, String> {
     Ok(world)
 }
 
+/// The digest of this world's implicit packages, their sources, trust and
+/// roles, which its built-in modules and role table come from; none for
+/// packages built into the binary, which every run of it shares.
+pub fn world_digest() -> Option<u64> {
+    let _ = packages();
+    keys().get(current_world().0).copied().flatten()
+}
+
 /// Whether the modules of the implicit packages are known: set, built in or
 /// found at `FLICK_STD_PATH`.
 pub fn has_implicit_packages() -> bool {
     !implicit().is_empty()
+}
+
+/// The first package built into this world whose roles are not of this
+/// compiler's version, [`ROLES_ABI`], with the version it names: another
+/// one, or none while it declares roles.
+pub fn roles_mismatch() -> Option<(&'static str, Option<u32>)> {
+    let declares = |package: &str| {
+        let owned = |role: &Lang| lang::table().find(*role).and_then(|i| i.package.as_deref());
+        Lang::ALL.iter().any(|role| owned(role) == Some(package))
+    };
+    (implicit().iter())
+        .find(|p| {
+            p.roles
+                .map_or_else(|| declares(p.name), |roles| roles != ROLES_ABI)
+        })
+        .map(|p| (p.name, p.roles))
 }
 
 /// Whether the implicit package `name` comes from an untrusted source in
@@ -196,6 +223,8 @@ fn packages() -> &'static Packages {
                     when: None,
                     // where std is built in whole, its prelude is a built-in module
                     prelude: None,
+                    // the sources of the compiler's own checkout
+                    roles: Some(ROLES_ABI),
                 })
                 .collect(),
             untrusted: Vec::new(),
@@ -258,5 +287,6 @@ pub fn read_package(name: &str, dir: &Path) -> io::Result<ImplicitPackage> {
         when,
         untrusted: false,
         prelude: fs::read_to_string(sources.join("Std/Prelude.fl")).ok(),
+        roles: roles_in(dir),
     })
 }

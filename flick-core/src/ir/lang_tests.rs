@@ -130,7 +130,13 @@ const RETAINED: &str = "module Main exposing (keep)\n\n\
 #[test]
 fn a_program_gives_its_backend_every_lang_item() {
     let items: Vec<String> = (lang_items().iter())
-        .map(|i| format!("{} {:?} {}.{}", i.lang, i.namespace, i.module, i.name))
+        .map(|i| {
+            let package = (i.package.as_ref()).map_or_else(String::new, |p| format!(" in {p}"));
+            format!(
+                "{} {:?} {}.{}{package}",
+                i.lang, i.namespace, i.module, i.name
+            )
+        })
         .collect();
     for role in Lang::ALL {
         assert!(

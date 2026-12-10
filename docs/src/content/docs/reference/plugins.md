@@ -51,10 +51,13 @@ The compiler comes with the plugin of `std`, whose heads are `cli` (see
 [server functions](../server-fn/)) and `codec` (see
 [the codec DSL](../schema/#the-codec-dsl)), `sql`, and `suite` and `test` (see
 [testing](../testing/)), which are heads only at the start of a top-level
-declaration. Every module has these
+declaration. A module has these
 heads without an import: `cli "x" { … }`, with its body, and `server fn f x =
 …` or `server f` are blocks of `std`'s plugin, and the words stay ordinary
-names elsewhere. Only a block without `{`, such as `cli Main`, needs `import
+names elsewhere. Each head belongs to the official package of its module,
+`cli` to `cli`, `server` to `rpc`, `ui` and `component` to `ui` and the others
+to `std`, and works where the project declares that package; elsewhere its
+block is `FLICK-R021` with the fix that declares it. Only a block without `{`, such as `cli Main`, needs `import
 Cli exposing (plugin cli)`; elsewhere such an import is `FLICK-R012`, which
 `flick check --fix` removes. Another plugin may not give these heads:
 `FLICK-P044`.
@@ -581,7 +584,7 @@ modules but with where they declare each lang item, after the checks of
 effects pass it and before the build optimizes
 it, in `flick build`, `run` and `test`, never in `flick check` or the editor.
 Its `transform` gives the program the build compiles instead. The compiler
-checks it for form and type consistency (`0.21.0`): the version of the IR,
+checks it for form and type consistency (`0.22.0`): the version of the IR,
 every module of the build and no other, the lang items as it got them, every
 local bound where it is used, every global of a module there is, every span of
 a file the build read, well-formed IR types and type argument counts, and

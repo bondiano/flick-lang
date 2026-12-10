@@ -43,8 +43,14 @@ fn program(x: f64) -> Program {
         module: "Prelude".to_owned(),
         namespace,
         name: name.to_owned(),
+        package: None,
     };
     let lang = vec![
+        LangItem {
+            module: "Stream.Core".to_owned(),
+            package: Some("stream".to_owned()),
+            ..item("stream", Namespace::Type, "Stream")
+        },
         item("some", Namespace::Constructor, "Just"),
         item("option", Namespace::Type, "Maybe"),
     ];
@@ -56,8 +62,13 @@ fn program(x: f64) -> Program {
 #[test]
 fn the_lang_items_are_in_the_order_of_their_roles() {
     let p = program(1.0);
-    let lang: Vec<&str> = p.lang.iter().map(|i| i.lang.as_str()).collect();
-    assert_eq!(lang, ["option", "some"]);
+    let lang: Vec<(&str, Option<&str>)> = (p.lang.iter())
+        .map(|i| (i.lang.as_str(), i.package.as_deref()))
+        .collect();
+    assert_eq!(
+        lang,
+        [("option", None), ("some", None), ("stream", Some("stream"))]
+    );
 }
 
 #[test]
@@ -192,7 +203,8 @@ fn a_reader_takes_only_its_own_minor_version_before_1_0() {
     assert!(!compatible("0.18.0"));
     assert!(!compatible("0.19.0"));
     assert!(!compatible("0.20.0"));
-    for incompatible in ["0.20.0", "0.22.0"] {
+    assert!(!compatible("0.21.0"));
+    for incompatible in ["0.21.0", "0.23.0"] {
         let mut p = program(1.0);
         p.ir_version = incompatible.into();
         let error = Error::Version {

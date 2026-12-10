@@ -23,6 +23,8 @@ pub struct Item {
     pub name: String,
     /// `module.name`, as a service row spells it.
     pub label: String,
+    /// The official package that declares it, none for the language.
+    pub package: Option<String>,
 }
 
 impl Item {
@@ -82,6 +84,25 @@ pub fn primitive_arity(op: Lang) -> Option<usize> {
         .find_map(|&(lang, arity)| (lang == op).then_some(arity))
 }
 
+/// The version of the roles this compiler reads: their names, the package
+/// that owns each, and their schemes. An official package names the version
+/// it declares its roles for, `roles` in `[package]` of its manifest, and is
+/// built in only with this one. A change to a role a provider declares bumps
+/// it.
+pub const ROLES_ABI: u32 = 1;
+
+/// Roles the compiler reads together: a provider declares all of a family or
+/// none of it.
+const FAMILIES: [&[Lang]; 2] = [
+    &[
+        Lang::Generic,
+        Lang::GenericSum,
+        Lang::GenericCon,
+        Lang::GenericField,
+    ],
+    &[Lang::Server, Lang::ServerFunction, Lang::ServerGuarded],
+];
+
 /// The lang items of a set of modules, indexed by [`Lang`], and the
 /// services they mark `@sync`.
 #[derive(Debug)]
@@ -90,17 +111,32 @@ pub struct Table {
     /// Grouped by module so head reduction skips ordinary constructors cheaply.
     row_operations: Vec<(String, Vec<(String, Lang)>)>,
     pub sync: Vec<Sync>,
+    /// Why the modules cannot serve as the built-in ones: a role declared
+    /// twice, by a package that does not own it, or only in part, or a role
+    /// of the language that the language does not declare.
+    pub problems: Vec<String>,
 }
 
 impl Table {
-    /// The lang items the modules `sources` declare, as `(module, text)`.
+    /// The lang items the modules `sources` declare, as `(module, text)`,
+    /// each a module of the language.
     pub fn of(sources: &[(&str, &str)]) -> Table {
+        Self::provided(sources.iter().map(|&(module, text)| (None, module, text)))
+    }
+
+    /// The lang items the modules `sources` declare, as `(package, module,
+    /// text)` with no package for a module of the language. A role counts
+    /// only from the package that owns it, and once.
+    pub fn provided<'s>(
+        sources: impl IntoIterator<Item = (Option<&'s str>, &'s str, &'s str)>,
+    ) -> Table {
         let mut table = Table {
             items: vec![None; Lang::ALL.len()],
             row_operations: Vec::new(),
             sync: Vec::new(),
+            problems: Vec::new(),
         };
-        for &(module, text) in sources {
+        for (package, module, text) in sources {
             // most modules declare none: only one that may is parsed
             if !may_declare(text) {
                 continue;
@@ -110,20 +146,49 @@ impl Table {
             let parse = syntax::parse(text, file);
             table.sync.extend(sync_services(&parse.tree, text, module));
             for (lang, namespace, name) in declared(&parse.tree, text) {
+                if lang.package() != package {
+                    table.problems.push(format!(
+                        "`{module}` of {} declares `@lang {}`, a role of {}",
+                        owner(package),
+                        lang.name(),
+                        owner(lang.package())
+                    ));
+                    continue;
+                }
+                if let Some(old) = &table.items[lang as usize] {
+                    let twice = format!(
+                        "`@lang {}` is declared twice, in `{}` and `{module}`",
+                        lang.name(),
+                        old.module
+                    );
+                    table.problems.push(twice);
+                    continue;
+                }
                 let name = name.unwrap_or_else(|| module.to_owned());
-                let item = Item {
+                table.items[lang as usize] = Some(Item {
                     label: format!("{module}.{name}"),
                     module: module.to_owned(),
                     namespace,
                     name,
-                };
-                if let Some(old) = table.items[lang as usize].replace(item) {
-                    panic!(
-                        "lang item `{}` is declared twice, in {} and {module}",
-                        lang.name(),
-                        old.module
-                    );
-                }
+                    package: package.map(str::to_owned),
+                });
+            }
+        }
+        for family in FAMILIES {
+            let (declared, missing): (Vec<Lang>, Vec<Lang>) =
+                family.iter().partition(|&&lang| table.find(lang).is_some());
+            if let (Some(first), Some(gap)) = (declared.first(), missing.first()) {
+                table.problems.push(format!(
+                    "{} declares `@lang {}` without `@lang {}`",
+                    owner(first.package()),
+                    first.name(),
+                    gap.name()
+                ));
+            }
+        }
+        for &lang in Lang::ALL {
+            if lang.package().is_none() && table.find(lang).is_none() {
+                (table.problems).push(format!("the language declares no `@lang {}`", lang.name()));
             }
         }
         for (role, _) in PRIMITIVES {
@@ -164,6 +229,14 @@ impl Table {
     }
 }
 
+/// Who declares a role: the language, or the official package `package`.
+fn owner(package: Option<&str>) -> String {
+    package.map_or_else(
+        || "the language".to_owned(),
+        |package| format!("the package `{package}`"),
+    )
+}
+
 /// Whether `text` may hold a `@lang` or a `@sync` attribute: an `@` whose
 /// next word is one of them, however they are spaced, or one that no word
 /// follows, which only parsing tells apart.
@@ -184,7 +257,9 @@ pub fn table() -> &'static Table {
         return table;
     }
     TABLE.get_or_init(|| {
-        let (table, elapsed) = timed(|| Table::of(super::builtin_sources()));
+        let sources = (super::builtin_sources().iter())
+            .map(|&(module, text)| (super::implicit_package_of(module), module, text));
+        let (table, elapsed) = timed(|| Table::provided(sources));
         debug!(?elapsed, micros = micros(elapsed), "lang items found");
         table
     })
@@ -204,6 +279,12 @@ pub fn with_table<R>(table: Table, f: impl FnOnce() -> R) -> R {
     let out = f();
     OVERRIDE.with(|o| o.set(old));
     out
+}
+
+/// Why the built-in modules of this world cannot serve this compiler: what
+/// their roles do not fit.
+pub fn problems() -> &'static [String] {
+    &table().problems
 }
 
 /// The declaration of `lang` among the built-in modules.
@@ -382,135 +463,5 @@ pub fn lang_of(attribute: &Node, text: &str) -> Option<Lang> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{Lang, Table, may_declare, table};
-
-    /// A module is parsed for its lang items however the parser may read
-    /// the attribute, and not for an `@` of something else.
-    #[test]
-    fn a_lang_attribute_is_found_however_it_is_spaced() {
-        for spelling in ["@lang owner", "@ lang owner", "@\tlang owner"] {
-            let text =
-                format!("module Fiber exposing (Owner)\n\n{spelling}\ntype Owner (s : Region)\n");
-            let table = Table::of(&[("Fiber", &text)]);
-            let found = table.find(Lang::Owner).map(|item| item.name.as_str());
-            assert_eq!(found, Some("Owner"), "{spelling}");
-        }
-        assert!(may_declare("@"));
-        assert!(!may_declare(
-            "foreign f from \"@flick-lang/effect-ts\" \"f\""
-        ));
-        assert!(!may_declare("@language of the page"));
-    }
-
-    /// Without the `std` that declares `@lang owner`, as a host that hands
-    /// over no implicit package checks, a named `scope` is a diagnostic, not a
-    /// panic.
-    #[test]
-    fn a_named_scope_without_the_owner_of_std_is_a_diagnostic() {
-        use crate::diagnostics::codes;
-        use crate::source::SourceMap;
-        use crate::types::{builtin_sources, builtins_of};
-        // the built-in modules are checked once, with every lang item
-        let _ = builtins_of(false);
-        let sources: Vec<(&str, String)> = (builtin_sources().iter())
-            .map(|(module, text)| (*module, text.replace("@lang owner", "")))
-            .collect();
-        let sources: Vec<(&str, &str)> = sources.iter().map(|(m, t)| (*m, t.as_str())).collect();
-        let text = "module M exposing (f)\n\nf : Unit ->{} Int\nlet f () = scope s {\n  1\n}\n";
-        let mut map = SourceMap::default();
-        let file = map.add("M.fl".to_owned(), text);
-        let said = super::with_table(Table::of(&sources), || crate::check(&map, file));
-        let found: Vec<_> = (said.iter())
-            .map(|d| (d.code, &text[d.span.expect("a span").range()]))
-            .collect();
-        assert_eq!(found, [(codes::T001, "s")], "{said:?}");
-    }
-
-    /// A service is Sync by its mark, read from the modules as the lang
-    /// items are: the standard library marks its own two.
-    #[test]
-    fn a_service_marked_sync_runs_at_once_and_a_reader_is_lent() {
-        use crate::types::ty::{Row, Type, sync_rows};
-        use crate::types::{Elem, builtin_sources};
-        let marked: Vec<(&str, bool)> = (table().sync.iter())
-            .map(|s| (s.label.as_str(), s.reader))
-            .collect();
-        assert_eq!(marked, [("Prelude.Setup", false), ("Atom.Read", true)]);
-        let text = "module Clock exposing (..)\n\n@sync\nservice Tick =\n  now : Unit ->{} Float\n\n@sync reader\nservice Peek =\n  see : Unit ->{} Float\n\nservice Late =\n  wait : Unit ->{} Float\n";
-        let table = Table::of(&[("Clock", text)]);
-        let found: Vec<(&str, bool)> = (table.sync.iter())
-            .map(|s| (s.label.as_str(), s.reader))
-            .collect();
-        assert_eq!(found, [("Clock.Tick", false), ("Clock.Peek", true)]);
-        // a closed row of marked services and no errors is a Sync stage
-        let row = |labels: &[&str]| {
-            Type::Row(Row {
-                entries: (labels.iter())
-                    .map(|l| {
-                        (
-                            Elem::named(*l),
-                            Type::con("Clock", l.rsplit('.').next().unwrap_or(l)),
-                        )
-                    })
-                    .collect(),
-                tail: None,
-                ..Row::default()
-            })
-        };
-        let none = Type::empty_row();
-        let sources: Vec<(&str, &str)> = (builtin_sources().iter().copied())
-            .chain([("Clock", text)])
-            .collect();
-        super::with_table(Table::of(&sources), || {
-            assert!(sync_rows(&row(&["Clock.Tick"]), &none));
-            assert!(sync_rows(&row(&["Clock.Tick", "Clock.Peek"]), &none));
-            assert!(!sync_rows(&row(&["Clock.Late"]), &none));
-            assert!(!sync_rows(&row(&["Clock.Tick", "Clock.Late"]), &none));
-        });
-        // without the mark the service is no Sync one
-        assert!(!sync_rows(&row(&["Clock.Tick"]), &none));
-    }
-
-    /// Each lang item names one declaration of the built-in modules.
-    #[test]
-    fn every_lang_item_is_declared() {
-        let table = table();
-        for &lang in Lang::ALL {
-            let item = table.get(lang);
-            assert!(!item.name.is_empty(), "{lang:?}");
-            assert_eq!(Lang::from_name(lang.name()), Some(lang));
-        }
-        assert_eq!(table.get(Lang::Some).name, "Some");
-        assert_eq!(table.get(Lang::FlatMap).module, "Prelude");
-        assert_eq!(table.get(Lang::Instances).name, "Instances");
-    }
-
-    #[test]
-    fn namespaced_sync_and_lang_attributes_are_ignored_and_stacked_variant_lang_is_found() {
-        use crate::iface::Namespace;
-        use crate::source::FileId;
-        use crate::syntax::parse;
-
-        let text = "module M exposing (..)\n\n@sync.reader\nservice NotSync =\n  ping : Unit ->{} Int\n\n@lang.owner\ntype FakeOwner = FakeOwner\n\ntype Opt a =\n  | @alias \"n\"\n    @lang none\n    MyNone\n  | @lang.some\n    MySome a\n";
-        let table = Table::of(&[("M", text)]);
-        assert!(table.sync.is_empty(), "{:?}", table.sync);
-        assert_eq!(table.find(Lang::Owner), None);
-        assert_eq!(table.find(Lang::Some), None);
-        assert_eq!(
-            table.find(Lang::None).map(|item| item.name.as_str()),
-            Some("MyNone")
-        );
-
-        let parsed = parse(text, FileId::default());
-        let found = super::declared(&parsed.tree, text);
-        assert_eq!(
-            found,
-            vec![(
-                Lang::None,
-                Namespace::Constructor,
-                Some("MyNone".to_owned()),
-            )]
-        );
-    }
-}
+#[path = "lang_tests.rs"]
+mod tests;

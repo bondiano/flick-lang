@@ -218,6 +218,10 @@ struct Key {
     config: Option<Config>,
     /// The official packages whose built-in modules it sees.
     packages: Option<Vec<&'static str>>,
+    /// The digest of the world's implicit packages: the providers and the
+    /// role table the module is checked against, which a host serving
+    /// projects of several worlds tells apart.
+    world: Option<u64>,
     #[cfg(not(target_arch = "wasm32"))]
     foreign_backend: types::ForeignBackendSpec,
     #[cfg(not(target_arch = "wasm32"))]
@@ -374,6 +378,12 @@ impl Loader<'_> {
                 .insert(self.modules[i].path.clone(), (key, output.clone(), reads));
         }
         self.packaged_qualifiers(i, &mut output.diagnostics);
+        // a derive of an undeclared package said it first, of the class's module
+        let said = |d: &Diagnostic| {
+            d.code == codes::R021
+                && (self.diagnostics.iter()).any(|e| e.code == d.code && e.span == d.span)
+        };
+        output.diagnostics.retain(|d| !said(d));
         self.provider_rules(i, &mut output.diagnostics);
         self.diagnostics.extend(output.diagnostics);
         if i < self.verified_contracts.len() {

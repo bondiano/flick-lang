@@ -102,6 +102,7 @@ fn codec() -> (Store<()>, Instance) {
             namespace,
             module: "Example".into(),
             name: name.into(),
+            package: None,
         });
     }
     let ctor = |name: &str, fields| ConstructorDecl {

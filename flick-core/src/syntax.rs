@@ -8,6 +8,24 @@ pub use flick_syntax::syntax::*;
 
 use crate::source::FileId;
 
+/// The metadata of each first-party plugin crate the linked `std` plugin is
+/// made of, read once. It is the same in every world: which of its parts
+/// apply follows the packages a module sees.
+#[must_use]
+pub fn std_parts() -> &'static [PluginMetadata] {
+    static PARTS: OnceLock<[PluginMetadata; 6]> = OnceLock::new();
+    PARTS.get_or_init(|| {
+        [
+            flick_plugin_cli::metadata(),
+            flick_plugin_derive::metadata(),
+            flick_plugin_sql::metadata(),
+            flick_plugin_ui::metadata(),
+            flick_plugin_refined::metadata(),
+            flick_plugin_test::metadata(),
+        ]
+    })
+}
+
 /// Aggregated metadata of all first-party `std` plugins, built once from each
 /// plugin crate's `metadata()`.
 #[must_use]
@@ -15,14 +33,7 @@ pub fn std_metadata() -> &'static PluginMetadata {
     static META: OnceLock<PluginMetadata> = OnceLock::new();
     META.get_or_init(|| {
         let mut combined = PluginMetadata::default();
-        for part in [
-            flick_plugin_cli::metadata(),
-            flick_plugin_derive::metadata(),
-            flick_plugin_sql::metadata(),
-            flick_plugin_ui::metadata(),
-            flick_plugin_refined::metadata(),
-            flick_plugin_test::metadata(),
-        ] {
+        for part in std_parts().iter().cloned() {
             combined.heads.extend(part.heads);
             combined.watch.extend(part.watch);
             combined.derives.extend(part.derives);

@@ -67,6 +67,7 @@ fn lang_items() -> Vec<LangItem> {
         module: "Prelude".into(),
         namespace,
         name: name.into(),
+        package: None,
     })
     .collect()
 }
