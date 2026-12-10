@@ -64,7 +64,7 @@ impl<'d> Gen<'_, 'd> {
         let args: Vec<Js<'d>> = [k.to_string()]
             .iter()
             .chain(heads)
-            .map(|arg| self.leaf(arg))
+            .map(|arg| self.leaf(if arg.is_empty() { "undefined" } else { arg }))
             .collect();
         Some(call(self.a, self.leaf(&self.groups[g].name), &args))
     }

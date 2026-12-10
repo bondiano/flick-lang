@@ -5,8 +5,8 @@ use std::slice;
 use flick_core::ir::Lit;
 use flick_core::ir::memory::{Intrinsic, RecordIntrinsic};
 use flick_vm::record_shapes::{RecordReadCache, RecordShapeConfig};
+use flick_vm::reference::{Error, Heap, LimitKind, Value};
 use flick_vm::stdlib::{FuelCounter, eval_primitive};
-use flick_vm::tier0::{Error, Heap, LimitKind, Value};
 
 fn shared(cache_transitions: bool) -> RecordShapeConfig {
     RecordShapeConfig::Shared {

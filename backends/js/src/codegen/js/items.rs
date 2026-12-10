@@ -5,6 +5,8 @@ use std::collections::{BTreeSet, HashMap};
 use std::mem;
 
 use flick_ir::{Constructor, Dict, Rep};
+#[cfg(feature = "release-opt")]
+use flick_ir::{Lit, Pat};
 use flick_pretty::{Document, docvec};
 
 use super::doc::{After, Before, Head, Js, Stmt, call, lines, object};
@@ -97,7 +99,9 @@ impl<'d> Gen<'_, 'd> {
                     .get(name)
                     .is_some_and(|&(_, _, curried)| curried)
                 {
-                    let curried = self.curried(&worker_id, dicts.len(), params.len());
+                    let curried = self.curried(&worker_id, dicts.len(), params.len(), |i| {
+                        matches!(params[i].pat, Pat::Lit(Lit::Unit))
+                    });
                     stmts.push(self.export(&id, curried));
                 }
                 stmts
@@ -224,17 +228,28 @@ impl<'d> Gen<'_, 'd> {
     /// The curried form of the worker `worker` of `dicts` dictionaries and
     /// `arity` value parameters.
     #[cfg(feature = "release-opt")]
-    pub(super) fn curried(&self, worker: &str, dicts: usize, arity: usize) -> Js<'d> {
+    pub(super) fn curried(
+        &self,
+        worker: &str,
+        dicts: usize,
+        arity: usize,
+        unit: impl Fn(usize) -> bool,
+    ) -> Js<'d> {
         let dict_heads: Vec<String> = (0..dicts).map(|i| format!("$d{i}")).collect();
         let arg_heads: Vec<String> = (0..arity).map(|i| format!("$a{i}")).collect();
         let args: Vec<Js<'d>> = dict_heads
             .iter()
-            .chain(arg_heads.iter())
             .map(|h| self.leaf(h))
+            .chain(
+                arg_heads
+                    .iter()
+                    .enumerate()
+                    .map(|(i, h)| self.leaf(if unit(i) { "undefined" } else { h })),
+            )
             .collect();
         let mut curried = call(self.a, self.leaf(worker), &args);
-        for head in arg_heads.iter().rev() {
-            curried = self.lambda_of(head, curried);
+        for (i, head) in arg_heads.iter().enumerate().rev() {
+            curried = self.lambda_of(if unit(i) { "" } else { head }, curried);
         }
         if !dict_heads.is_empty() {
             curried = self.lambda_of(&dict_heads.join(", "), curried);

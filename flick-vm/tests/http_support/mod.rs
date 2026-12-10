@@ -17,9 +17,9 @@ use flick_core::ir::memory::{Name, Program};
 use flick_core::opt::perceus;
 use flick_core::source::SourceMap;
 use flick_core::{build, project};
+use flick_vm::engine;
+use flick_vm::reference::{Heap, HostMode, ProgramOutcome};
 use flick_vm::stdlib::{ConsoleSink, http_counters, with_host_interrupt};
-use flick_vm::tier0::{Heap, HostMode, ProgramOutcome};
-use flick_vm::tier1;
 
 pub const WAIT: Duration = Duration::from_secs(30);
 pub const IO: Duration = Duration::from_secs(5);
@@ -107,7 +107,7 @@ impl ConsoleSink for Lines {
     }
 }
 
-/// A VM running `entry` of `program` on tier 1 on a thread of its own.
+/// A VM running `entry` of `program` on the Engine on a thread of its own.
 pub struct Server {
     pub interrupt: Arc<AtomicBool>,
     lines: Receiver<String>,
@@ -128,7 +128,7 @@ impl Server {
             };
             let root = Name::new("Host", "live");
             let report = with_host_interrupt(flag, || {
-                tier1::execute_rooted_main_program_outcome_with_sink(
+                engine::execute_rooted_main_program_outcome_with_sink(
                     &mut heap,
                     &program,
                     &entry,

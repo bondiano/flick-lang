@@ -232,12 +232,20 @@ impl<'a> Gen<'a> {
     }
 
     pub(super) fn typed_head(&self, head: &Expr) -> Option<(&'a str, Types, usize)> {
+        let method;
         let (module, name, dicts) = match &head.kind {
             ExprKind::Global { module, name, .. } => (module, name, 0),
             ExprKind::Dicts(inner, dicts) => match &inner.kind {
                 ExprKind::Global { module, name, .. } => (module, name, dicts.len()),
                 _ => return None,
             },
+            ExprKind::Method { dict, name, .. } => {
+                method = self.direct_method(dict, name)?;
+                let flick_ir::Dict::Instance { args, .. } = dict else {
+                    return None;
+                };
+                (&method.0, &method.1, args.len())
+            }
             _ => return None,
         };
         let (params, _, types) = self.direct_shape(module, name, dicts)?;
@@ -331,7 +339,11 @@ impl<'a> Gen<'a> {
         };
         let mut wrong = differs(types.result(), e);
         let mut args = vec![self.context()];
-        for (i, arg) in all.iter().enumerate() {
+        for (i, arg) in all
+            .iter()
+            .enumerate()
+            .take(if types.nullary { dicts } else { all.len() })
+        {
             if let Some(p) = i.checked_sub(dicts)
                 && let (Some(go_ty), Some(of)) = (types.param(p), exprs.get(p))
             {

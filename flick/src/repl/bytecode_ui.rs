@@ -1,4 +1,4 @@
-//! Interactive inspector for a prepared tier-1 bytecode image, in the Elm
+//! Interactive inspector for a prepared Engine bytecode image, in the Elm
 //! architecture: [`input::message`] turns a terminal event into a message,
 //! [`update::update`] alone changes the [`model::Model`] and names what the
 //! runtime does next, and [`view::draw`] makes the frame from the model,

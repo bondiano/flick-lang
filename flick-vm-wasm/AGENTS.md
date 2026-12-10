@@ -4,7 +4,7 @@ The `wasm-bindgen` runtime wrapper around `flick-vm` (`default-features = false`
 `features = ["record-shapes", "wasm-region-emit"]`) for browsers and Node.js.
 Exposes single-threaded cooperative `VmSession` and `ReplVmSession` hosts that
 verify and load/save `.fvm` images from `Uint8Array` buffers, instantiate
-emitted Tier-2 integer loops and pure regions synchronously via the host
+emitted native integer loops and pure regions synchronously via the host
 browser/Node `WebAssembly.Module` + `WebAssembly.Instance` engine (`src/regions.rs`),
 enforce `#992` capabilities and resource limits (with wall-time deadlines backed
 by JS `performance.now()` on `wasm32`), bridge console/clock/random/env/fetch

@@ -1,4 +1,4 @@
-// The VM's bytecode dispatch on tier 1: calls that are not tail calls, a
+// The VM's bytecode dispatch on the Engine: calls that are not tail calls, a
 // tail-call loop, and the arithmetic and comparisons between them.
 module App.Main exposing (main)
 

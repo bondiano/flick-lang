@@ -15,7 +15,7 @@ pub enum CodeViewKind {
     Go,
     /// Portable IR (`:ir` / `:ir --opt`).
     Ir,
-    /// Prepared tier-1 VM bytecode (`:bc`).
+    /// Prepared Engine VM bytecode (`:bc`).
     Bytecode,
 }
 

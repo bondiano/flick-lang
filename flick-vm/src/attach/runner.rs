@@ -7,20 +7,20 @@ use std::time::Duration;
 
 use flick_core::ir::memory::{CodeId, Name, Program};
 
+use crate::engine::opcode::{PrepareOpts, Prepared};
+use crate::engine::session as engine_session;
+use crate::engine::stepper::{EngineStepResult, SuspendedEngine};
+use crate::reference::{
+    ClosureParts, Error, ExecutionReport, Heap, MainReferenceSliceResult, ProgramOutcome,
+    SessionRunSpec, SuspendedMainReference, Value, abort_main_reference, execute_session_step,
+    start_main_reference, step_main_reference,
+};
 use crate::sandbox::verify_bytecode;
 use crate::session::program_swap::StagedProgramSwap;
 use crate::session::{ExecutionTier, HotSwapError, SessionProgram, VmSession};
 #[cfg(all(feature = "ffi", not(target_arch = "wasm32")))]
 use crate::stdlib::HostBridge;
 use crate::stdlib::{ConsoleSink, format_uncaught_cause, format_uncaught_raised};
-use crate::tier0::{
-    ClosureParts, Error, ExecutionReport, Heap, MainTier0SliceResult, ProgramOutcome,
-    SessionRunSpec, SuspendedMainTier0, Value, abort_main_tier0, execute_session_step,
-    start_main_tier0, step_main_tier0,
-};
-use crate::tier1::opcode::{PrepareOpts, Prepared};
-use crate::tier1::session as tier1_session;
-use crate::tier1::stepper::{SuspendedTier1, Tier1StepResult};
 
 /// Optional Node FFI host bridge type passed to [`VmSession::run_main_with_attach`].
 #[cfg(all(feature = "ffi", not(target_arch = "wasm32")))]
@@ -44,22 +44,22 @@ pub struct AttachMainOutcome {
 }
 
 pub(crate) enum ActiveMainTask {
-    Tier0(Box<SuspendedMainTier0>),
-    Tier1(Box<SuspendedTier1>),
+    Reference(Box<SuspendedMainReference>),
+    Engine(Box<SuspendedEngine>),
 }
 
 impl ActiveMainTask {
     pub(crate) fn pinned_codes(&self) -> BTreeSet<CodeId> {
         match self {
-            Self::Tier0(t0) => t0.pinned_codes(),
-            Self::Tier1(t1) => t1.pinned_codes(),
+            Self::Reference(t0) => t0.pinned_codes(),
+            Self::Engine(t1) => t1.pinned_codes(),
         }
     }
 
     pub(crate) fn active_host_resources(&self) -> Vec<(String, String, String)> {
         match self {
-            Self::Tier0(t0) => t0.active_host_resources(),
-            Self::Tier1(t1) => t1.active_host_resources(),
+            Self::Reference(t0) => t0.active_host_resources(),
+            Self::Engine(t1) => t1.active_host_resources(),
         }
     }
 
@@ -70,8 +70,8 @@ impl ActiveMainTask {
         bridge: Option<&mut AttachBridge>,
     ) -> Result<(), Error> {
         match self {
-            Self::Tier0(t0) => abort_main_tier0(*t0, heap, program, bridge),
-            Self::Tier1(t1) => t1.abort(heap),
+            Self::Reference(t0) => abort_main_reference(*t0, heap, program, bridge),
+            Self::Engine(t1) => t1.abort(heap),
         }
     }
 }
@@ -147,7 +147,7 @@ impl VmSession {
         staged: Option<&StagedProgramSwap>,
         target_names: &[Name],
     ) -> Result<Option<Prepared>, HotSwapError> {
-        let Some(ActiveMainTask::Tier1(t1)) = &self.active_main else {
+        let Some(ActiveMainTask::Engine(t1)) = &self.active_main else {
             return Ok(None);
         };
         let extra_codes = self.all_pinned_codes();
@@ -185,14 +185,14 @@ impl VmSession {
             .collect();
         let vm_error = |e: Error| HotSwapError::Vm(e.to_string());
         match (&mut self.active_main, staged_main_ext) {
-            (Some(ActiveMainTask::Tier1(t1)), ext) => {
+            (Some(ActiveMainTask::Engine(t1)), ext) => {
                 if let Some(ext) = ext {
                     t1.commit_hot_swap(ext);
                 }
                 t1.relink_host_handlers(&mut self.heap, &relinks)
                     .map_err(vm_error)
             }
-            (Some(ActiveMainTask::Tier0(t0)), _) => {
+            (Some(ActiveMainTask::Reference(t0)), _) => {
                 let mut swapped_vals: Vec<(Name, Value)> = Vec::new();
                 for name in target_names {
                     if let Some(val) = self.persistent.globals.get(name) {
@@ -312,7 +312,7 @@ impl VmSession {
         console_sink: Option<&mut (dyn ConsoleSink + 'static)>,
         process_interrupt: Option<Arc<AtomicBool>>,
     ) -> Result<ActiveMainTask, Box<ExecutionReport>> {
-        if self.tier == ExecutionTier::Tier1 && bridge.is_none() {
+        if self.tier == ExecutionTier::Engine && bridge.is_none() {
             let extra_codes = self.all_pinned_codes();
             // Keep session `CodeId`s canonical (no synthetic specialization IDs
             // leaking into persistent globals or `:image save`) and avoid folding
@@ -322,17 +322,17 @@ impl VmSession {
                 closure_spec: false,
                 ..PrepareOpts::all()
             };
-            tier1_session::prepare_session_with_opts(
+            engine_session::prepare_session_with_opts(
                 self.program.program(),
                 entry,
                 root,
                 &extra_codes,
                 opts,
             )
-            .map_err(|_| Error::UnsupportedOperation("unsupported operation on tier 1"))
+            .map_err(|_| Error::UnsupportedOperation("unsupported operation on the Engine"))
             .and_then(|img| {
                 verify_bytecode(&img).map_err(|e| Error::VerificationFailed(e.to_string()))?;
-                SuspendedTier1::start_main(
+                SuspendedEngine::start_main(
                     &mut self.heap,
                     img,
                     self.execution,
@@ -344,7 +344,7 @@ impl VmSession {
                     console_sink,
                 )
             })
-            .map(|t1| ActiveMainTask::Tier1(Box::new(t1)))
+            .map(|t1| ActiveMainTask::Engine(Box::new(t1)))
             .map_err(|err| {
                 Box::new(ExecutionReport {
                     outcome: ProgramOutcome::Fault(err),
@@ -353,7 +353,7 @@ impl VmSession {
                 })
             })
         } else {
-            start_main_tier0(
+            start_main_reference(
                 &mut self.heap,
                 self.program.program(),
                 self.execution,
@@ -369,7 +369,7 @@ impl VmSession {
                 console_sink,
                 self.host_callbacks.as_deref_mut(),
             )
-            .map(|t0| ActiveMainTask::Tier0(Box::new(t0)))
+            .map(|t0| ActiveMainTask::Reference(Box::new(t0)))
         }
     }
 
@@ -380,7 +380,7 @@ impl VmSession {
         console_sink: Option<&mut (dyn ConsoleSink + 'static)>,
     ) -> MainPoll {
         match main_task {
-            ActiveMainTask::Tier0(t0) => match step_main_tier0(
+            ActiveMainTask::Reference(t0) => match step_main_reference(
                 t0,
                 &mut self.heap,
                 self.program.program(),
@@ -390,19 +390,19 @@ impl VmSession {
                 console_sink,
                 self.host_callbacks.as_deref_mut(),
             ) {
-                MainTier0SliceResult::Running => MainPoll::Running,
-                MainTier0SliceResult::Idle => MainPoll::Idle,
-                MainTier0SliceResult::Finished(report) => MainPoll::Finished(report),
+                MainReferenceSliceResult::Running => MainPoll::Running,
+                MainReferenceSliceResult::Idle => MainPoll::Idle,
+                MainReferenceSliceResult::Finished(report) => MainPoll::Finished(report),
             },
-            ActiveMainTask::Tier1(t1) => match t1.step_n_with_sink(
+            ActiveMainTask::Engine(t1) => match t1.step_n_with_sink(
                 &mut self.heap,
                 &mut self.persistent,
                 MAIN_SAFE_POINT_SLICE_STEPS,
                 console_sink,
             ) {
-                Tier1StepResult::Running { .. } => MainPoll::Running,
-                Tier1StepResult::Idle => MainPoll::Idle,
-                Tier1StepResult::Finished(report) => MainPoll::Finished(report),
+                EngineStepResult::Running { .. } => MainPoll::Running,
+                EngineStepResult::Idle => MainPoll::Idle,
+                EngineStepResult::Finished(report) => MainPoll::Finished(report),
             },
         }
     }

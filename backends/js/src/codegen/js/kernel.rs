@@ -112,7 +112,7 @@ impl<'d> Gen<'_, 'd> {
         let name = format!("$g_{id}");
         let mut all_params = Vec::with_capacity(captures.len() + own_slice.len());
         all_params.extend(captures.iter().cloned());
-        all_params.extend(own_slice.iter().cloned());
+        all_params.extend(own_slice.iter().filter(|p| !p.is_empty()).cloned());
         let def = self.named_generator_function(&name, &all_params.join(", "), stmts);
         self.stage_defs.push(def);
         if captures.is_empty() {

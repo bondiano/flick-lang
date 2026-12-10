@@ -1,7 +1,7 @@
 use std::time::{Duration, Instant};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
-use flick_vm::tier1::{
+use flick_vm::engine::{
     DisasmFunction, DisasmGlobal, DisasmInstr, DisasmPools, DisasmStats, DisasmView,
 };
 use ratatui::Terminal;

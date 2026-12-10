@@ -1,4 +1,4 @@
-//! Checked allocation of [`EmbedValue`] onto [`crate::tier0::Heap`] against
+//! Checked allocation of [`EmbedValue`] onto [`crate::reference::Heap`] against
 //! closed [`flick_core::types::Type`] metadata.
 
 use std::collections::BTreeMap;
@@ -11,7 +11,7 @@ use super::EmbedError;
 use super::value::{
     EmbedValue, MAX_VALUE_DEPTH, map_heap_err, normalize_type, strip_wrappers, subst_type,
 };
-use crate::tier0::{Data, Heap, Value};
+use crate::reference::{Data, Heap, Value};
 
 /// Allocates `value` on `heap` after validating it against `expected` (when supplied).
 /// On any validation or allocation error, releases every intermediate heap slot.

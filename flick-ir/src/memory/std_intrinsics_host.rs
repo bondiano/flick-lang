@@ -85,6 +85,16 @@ pub enum HostServiceIntrinsic {
     /// The handler a server serves now: the one `HttpBind` was given, or the
     /// value a hot swap of that handler's binding put in its place.
     HttpHandler,
+
+    // SQLite connections (`packages/vm-host/src/Vm/Sqlite.fl`)
+    /// Opens a connection from a `Vm.Sqlite.Config`.
+    SqliteOpen,
+    /// Closes a connection; closing twice is a no-op.
+    SqliteClose,
+    /// Runs a statement with its parameters and answers its rows.
+    SqliteQuery,
+    /// Runs a statement with its parameters and answers the rows it changed.
+    SqliteExecute,
 }
 
 impl HostServiceIntrinsic {
@@ -122,7 +132,9 @@ impl HostServiceIntrinsic {
             | Self::ProcessOutputLines
             | Self::HttpClose
             | Self::HttpAccept
-            | Self::HttpHandler => 1,
+            | Self::HttpHandler
+            | Self::SqliteOpen
+            | Self::SqliteClose => 1,
 
             Self::FileWrite
             | Self::FsAccess
@@ -156,7 +168,9 @@ impl HostServiceIntrinsic {
             | Self::FsSeek
             | Self::FsReadAlloc
             | Self::ProcessPrefix
-            | Self::HttpBind => 3,
+            | Self::HttpBind
+            | Self::SqliteQuery
+            | Self::SqliteExecute => 3,
 
             Self::HttpRouteMatch => 4,
         }

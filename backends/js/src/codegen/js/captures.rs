@@ -35,7 +35,9 @@ pub(super) fn stage_captures(
             bind_pat(&p.pat, &mut collector.bound_locals);
         }
         for head in &heads[..outer_count] {
-            collector.add_capture(head.clone());
+            if !head.is_empty() {
+                collector.add_capture(head.clone());
+            }
         }
     } else {
         for (p, head) in params[..outer_count].iter().zip(&heads[..outer_count]) {

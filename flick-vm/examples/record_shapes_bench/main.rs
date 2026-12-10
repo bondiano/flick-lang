@@ -8,9 +8,9 @@ use std::env;
 use std::error::Error;
 use std::result;
 
+use flick_vm::engine::EngineMetrics;
 use flick_vm::record_shapes::{RecordReadCache, RecordShapeConfig};
-use flick_vm::tier0::Heap;
-use flick_vm::tier1::Tier1Metrics;
+use flick_vm::reference::Heap;
 use serde_json::{Value as Json, json};
 
 type Result<T> = result::Result<T, Box<dyn Error>>;
@@ -60,7 +60,7 @@ impl Mode {
     }
 }
 
-fn metrics(m: Tier1Metrics) -> Json {
+fn metrics(m: EngineMetrics) -> Json {
     json!({
         "dispatches": m.dispatches, "frames": m.frames,
         "namedLookups": m.record_name_reads, "staticReads": m.record_slot_reads,

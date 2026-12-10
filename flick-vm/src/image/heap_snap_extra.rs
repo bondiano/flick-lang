@@ -13,12 +13,12 @@ use super::heap_types::{
     SnapGraphData, SnapGraphEdge, SnapGraphNode, SnapLayerData, SnapLazyState, SnapObject,
     SnapStoredReason, SnapTimeZoneData, SnapValue,
 };
-use crate::stdlib::cli::{CliMultiplicity, CliSpec};
-use crate::tier0::causes::StoredReason;
-use crate::tier0::{
+use crate::reference::causes::StoredReason;
+use crate::reference::{
     CronData, Data, DefectCode, ExitData, GraphData, GraphEdge, GraphNode, LayerData, LazyState,
     TimeZoneData, Value,
 };
+use crate::stdlib::cli::{CliMultiplicity, CliSpec};
 
 impl HeapSnapper<'_> {
     pub(super) fn snap_lazy(

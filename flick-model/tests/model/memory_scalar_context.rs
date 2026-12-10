@@ -13,7 +13,7 @@ use flick_core::{
     types::{Form, Kind, Type},
 };
 use flick_model::run;
-use flick_vm::tier0::{Heap, ProgramOutcome, Value, execute_program_outcome};
+use flick_vm::reference::{Heap, ProgramOutcome, Value, execute_program_outcome};
 use std::sync::Arc;
 use std::{fmt::Write as _, path::Path};
 

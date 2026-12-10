@@ -507,3 +507,14 @@ mod scalar_tests;
 
 #[path = "trim_tests.rs"]
 mod trim_tests;
+
+#[test]
+fn explicit_unit_functions_take_only_the_execution_context() {
+    let go = app("module App exposing (main)\n\
+        answer : Unit -> Int\nlet answer () = 42\n\
+        apply : (Unit -> Int) -> Int\nlet apply f = f ()\n\
+        main : Unit ->{Host.Console} Unit\nlet main () = Platform.stdout_line (show (answer () + apply answer))\n");
+    assert!(go.contains("func F_App__main(fb *flickrt.Fiber)"), "{go}");
+    assert!(go.contains("func F_App__answer(fb *flickrt.Fiber)"), "{go}");
+    assert!(go.contains("F_App__answer(fb)"), "{go}");
+}

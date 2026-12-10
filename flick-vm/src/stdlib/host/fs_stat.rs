@@ -6,7 +6,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use flick_core::ir::Lit;
 
-use crate::tier0::{Error, Heap, Value};
+use crate::reference::{Error, Heap, Value};
 
 use super::error_map::{opt_none, opt_some};
 

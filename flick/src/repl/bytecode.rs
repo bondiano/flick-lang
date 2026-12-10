@@ -6,7 +6,7 @@ use std::sync::atomic::AtomicBool;
 use flick_core::ir::memory::Name;
 use flick_core::project::TargetOverride;
 use flick_core::repl::{Session, render_diagnostics};
-use flick_vm::tier1::{self, DisasmScope, DisasmView, Prepared};
+use flick_vm::engine::{self, DisasmScope, DisasmView, Prepared};
 
 use super::bytecode_ui::{self, Exit};
 use super::engine::ReplEngine;
@@ -14,7 +14,7 @@ use super::terminal::Screen;
 use super::view::{CodeViewOptions, ViewProfile, ViewScope};
 use crate::vm::lower;
 
-/// A checked phrase and its complete tier-1 bytecode report.
+/// A checked phrase and its complete Engine bytecode report.
 #[derive(Debug)]
 pub struct BytecodeView {
     pub phrase: String,
@@ -136,9 +136,9 @@ fn prepare(
         .ok_or("phrase defines no value binding to disassemble")?;
     let lowered = lower::lower(&checked.compilation, &entries, release)?;
     let prepared = if let Some(root) = &lowered.root {
-        tier1::prepare_rooted(&lowered.program, entry, root)
+        engine::prepare_rooted(&lowered.program, entry, root)
     } else {
-        tier1::prepare(&lowered.program, entry)
+        engine::prepare(&lowered.program, entry)
     }
     .map_err(|error| format!("bytecode preparation error: {error}"))?;
     Ok(PreparedPhrase {

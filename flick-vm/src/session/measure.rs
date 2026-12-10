@@ -8,20 +8,20 @@ use flick_core::ir::memory::{Name, Program};
 use flick_core::repl::{PrintLimits, TypePrintContext};
 use flick_core::types::Type;
 
-use crate::tier0::{
+use crate::engine::profile::{
+    DEFAULT_SAMPLE_INTERVAL, EngineMetrics, ProfileData, execute_session_prepared_measured,
+};
+use crate::reference::{
     ExecutionReport, ProgramOutcome, SessionHandlerKind, SessionRunSpec, Value,
     execute_session_step_ephemeral,
 };
-use crate::tier1::profile::{
-    DEFAULT_SAMPLE_INTERVAL, ProfileData, Tier1Metrics, execute_session_prepared_measured,
-};
 
 use super::format::extract_value;
-use super::hotswap::prepare_verified_tier1;
+use super::hotswap::prepare_verified_engine;
 use super::program::SessionProgram;
 use super::{EvalOutcome, PrintableEvalOutcome, VmSession};
 
-/// Exact tier-0 heap allocation, free, FBIP reuse, RC, peak-live, and leak counts
+/// Exact Reference heap allocation, free, FBIP reuse, RC, peak-live, and leak counts
 /// for one measured expression (`:alloc`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct AllocStats {
@@ -39,10 +39,10 @@ pub struct AllocStats {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TimeReport {
     pub outcome: PrintableEvalOutcome,
-    pub metrics: Option<Tier1Metrics>,
+    pub metrics: Option<EngineMetrics>,
 }
 
-/// Result of one `:alloc` measurement run on tier 0 of [`VmSession`].
+/// Result of one `:alloc` measurement run on Reference of [`VmSession`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AllocReport {
     pub outcome: PrintableEvalOutcome,
@@ -50,7 +50,7 @@ pub struct AllocReport {
     pub leak_check_error: Option<String>,
 }
 
-/// Result of one `:profile` sampling run on tier 1 of [`VmSession`].
+/// Result of one `:profile` sampling run on the Engine of [`VmSession`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProfileReport {
     pub outcome: PrintableEvalOutcome,
@@ -58,7 +58,7 @@ pub struct ProfileReport {
 }
 
 impl VmSession {
-    /// Runs `entry` ephemerally on the counted tier-0 heap and reports exact
+    /// Runs `entry` ephemerally on the counted Reference heap and reports exact
     /// allocation, free, FBIP reuse, RC inc/dec, peak live, and leak counts.
     #[allow(clippy::too_many_arguments)]
     pub fn measure_alloc(
@@ -118,9 +118,9 @@ impl VmSession {
         }
     }
 
-    /// Runs `entry` ephemerally on tier 1 with instruction/frame counters
-    /// enabled (falling back cleanly to tier 0 without VM counters when
-    /// session handlers or tier-0-only operations are present).
+    /// Runs `entry` ephemerally on the Engine with instruction/frame counters
+    /// enabled (falling back cleanly to Reference without VM counters when
+    /// session handlers or Reference-only operations are present).
     #[allow(clippy::too_many_arguments)]
     pub fn measure_time(
         &mut self,
@@ -150,7 +150,7 @@ impl VmSession {
 
         let (report, metrics) = if self.handlers.is_empty() {
             let extra_codes = self.all_pinned_codes();
-            match prepare_verified_tier1(self.program.program(), entry, None, &extra_codes) {
+            match prepare_verified_engine(self.program.program(), entry, None, &extra_codes) {
                 Ok(image) => {
                     let provided_reps: Vec<Value> = self
                         .layers
@@ -190,7 +190,7 @@ impl VmSession {
         TimeReport { outcome, metrics }
     }
 
-    /// Runs `entry` ephemerally on tier 1 with deterministic fixed-interval
+    /// Runs `entry` ephemerally on the Engine with deterministic fixed-interval
     /// frame stack sampling (`:profile`).
     #[allow(clippy::too_many_arguments)]
     pub fn measure_profile(
@@ -220,14 +220,14 @@ impl VmSession {
             };
         }
         let extra_codes = self.all_pinned_codes();
-        let image = match prepare_verified_tier1(self.program.program(), entry, None, &extra_codes)
+        let image = match prepare_verified_engine(self.program.program(), entry, None, &extra_codes)
         {
             Ok(image) => image,
             Err(err) => {
                 self.rollback_module(&entry.module);
                 return ProfileReport {
                     outcome: PrintableEvalOutcome::Other(EvalOutcome::Fault {
-                        message: format!("`:profile` requires tier-1 bytecode: {err}"),
+                        message: format!("`:profile` requires Engine bytecode: {err}"),
                         stdout: String::new(),
                     }),
                     profile: ProfileData::default(),

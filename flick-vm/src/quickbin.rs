@@ -24,12 +24,12 @@ use std::io::{Cursor, Read as _, Seek as _, SeekFrom};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
+use crate::engine::native::is_native_regions_enabled;
 use crate::image::{ImageError, ImageHash, VmImage, compiler_hash, memory_ir_hash};
 use crate::quickbin_stamp;
 use crate::sandbox::{
     CapabilitySet, MAX_IMAGE_BYTES, ResourceLimits, SandboxConfig, verify_cbor_budget,
 };
-use crate::tier2::is_native_regions_enabled;
 
 pub use quickbin_stamp::{
     RUNTIME_STAMP_BYTES, build_runtime_stamp, build_runtime_stamp_with_hashes, const_compiler_hash,
@@ -49,49 +49,70 @@ pub const QUICKBIN_TRAILER_BYTES: usize = 136;
 const MAX_QUICKBIN_META_BYTES: usize = 64 * 1024;
 
 /// VM execution tier selected for standalone image or Quickbin execution.
+///
+/// The serde names are the ones Quickbin headers were written with before
+/// the tiers were renamed, so the header encoding is unchanged.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum VmExecTier {
-    /// Reference-counted interpreter (`flick_vm::tier0`).
-    Tier0,
-    /// Register bytecode VM (`flick_vm::tier1`).
+    /// Reference, the counted-heap interpreter (`flick_vm::reference`).
+    #[serde(rename = "Tier0")]
+    Reference,
+    /// The Engine interpreting register bytecode (`flick_vm::engine`).
     #[default]
-    Tier1,
-    /// Cranelift-compiled native-loop VM (`flick_vm::tier2`; falls back cleanly
-    /// to tier 1 when `flick-vm` is built without `native-regions`).
-    Tier2,
+    #[serde(rename = "Tier1")]
+    Engine,
+    /// The Engine with native code (`flick_vm::engine::native`); a build
+    /// without `native-regions` runs it interpreted.
+    #[serde(rename = "Tier2")]
+    EngineNative,
 }
 
 impl VmExecTier {
-    /// Default standalone execution tier: tier 2 when `native-regions` is enabled
-    /// on this host, falling back cleanly to tier 1 otherwise.
+    /// The default: the Engine, with native code where `native-regions` is
+    /// built.
     #[must_use]
     pub const fn default_tier() -> Self {
-        if is_native_regions_enabled() {
-            Self::Tier2
+        Self::engine(is_native_regions_enabled())
+    }
+
+    /// The Engine with or without native code.
+    #[must_use]
+    pub const fn engine(native: bool) -> Self {
+        if native {
+            Self::EngineNative
         } else {
-            Self::Tier1
+            Self::Engine
         }
     }
 
-    /// Parses `"0"`, `"tier0"`, `"1"`, `"tier1"`, `"2"`, or `"tier2"`.
+    /// Selects the tier `name` names (`reference` or `engine`); `native`
+    /// switches the Engine's native code and Reference ignores it.
     #[must_use]
-    pub fn parse(raw: &str) -> Option<Self> {
-        match raw {
-            "0" | "tier0" => Some(Self::Tier0),
-            "1" | "tier1" => Some(Self::Tier1),
-            "2" | "tier2" => Some(Self::Tier2),
+    pub fn parse(name: &str, native: Option<bool>) -> Option<Self> {
+        match name {
+            "reference" => Some(Self::Reference),
+            "engine" => Some(native.map_or_else(Self::default_tier, Self::engine)),
             _ => None,
         }
     }
 
-    /// Canonical CLI name (`"tier0"`, `"tier1"`, or `"tier2"`).
+    /// The command line that replaces a tier from before the rename (`0`,
+    /// `1` or `2`, each also written with a `tier` prefix), after `flag`.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Tier0 => "tier0",
-            Self::Tier1 => "tier1",
-            Self::Tier2 => "tier2",
-        }
+    pub fn renamed(raw: &str, flag: &str) -> Option<String> {
+        let replacement = match raw.strip_prefix("tier").unwrap_or(raw) {
+            "0" => "reference",
+            "1" => "engine --native off",
+            "2" => "engine",
+            _ => return None,
+        };
+        Some(format!("{flag} {replacement}"))
+    }
+
+    /// Whether this tier runs native code.
+    #[must_use]
+    pub const fn native(self) -> bool {
+        matches!(self, Self::EngineNative)
     }
 }
 

@@ -11,8 +11,8 @@ use flick_core::source::SourceMap;
 use flick_model::run;
 use flick_model::syntax::Path as ModelPath;
 use flick_test_support::files as fixture_files;
-use flick_vm::tier0::{Heap, HostMode};
-use flick_vm::tier1;
+use flick_vm::engine;
+use flick_vm::reference::{Heap, HostMode};
 
 use super::helpers::{FsHost, describe_outcome_detail};
 use super::{CorpusSummary, DEBUG_FUEL, examples, outcome_tag, repo};
@@ -55,7 +55,7 @@ pub(super) fn verify_tier1_main_diff(
 
     let mut heap1 = Heap::new();
     let res1 = match &closed.root {
-        Some(root) => tier1::execute_rooted_main_program_outcome_with_args(
+        Some(root) => engine::execute_rooted_main_program_outcome_with_args(
             &mut heap1,
             &closed.program,
             &closed.entry,
@@ -64,7 +64,7 @@ pub(super) fn verify_tier1_main_diff(
             HostMode::Deterministic,
             Vec::new(),
         ),
-        None => tier1::execute_main_program_outcome_with_args(
+        None => engine::execute_main_program_outcome_with_args(
             &mut heap1,
             &closed.program,
             &closed.entry,

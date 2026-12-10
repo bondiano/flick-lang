@@ -6,8 +6,8 @@ use std::io::{self, Read as _, Write as _};
 use flick_core::ir::Lit;
 use flick_core::ir::memory::HostServiceIntrinsic;
 
+use crate::reference::{Error, Heap, Value};
 use crate::stdlib::hooks::VmHooks;
-use crate::tier0::{Error, Heap, Value};
 
 use super::HostMode;
 use super::error_map::{

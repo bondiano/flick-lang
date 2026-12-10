@@ -30,6 +30,11 @@ type Value = any
 // Fn is a function of one stage, evaluated in its caller's fiber.
 type Fn = func(*Fiber, Value) Value
 
+// Curry0 adapts a native nullary entry to Flick's higher-order Unit stage.
+func Curry0(f func(*Fiber) Value) Fn {
+	return func(fb *Fiber, _ Value) Value { return f(fb) }
+}
+
 // Poly is a value that takes the dictionaries of its constraints first.
 type Poly = func(*Fiber, ...Value) Value
 

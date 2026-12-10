@@ -164,7 +164,7 @@ const REPL_COMMANDS: &[(&str, &str)] = &[
     ),
     (
         ":alloc",
-        "measure exact tier-0 VM allocations, frees, FBIP reuse, RC ops, and peak live objects",
+        "measure exact Reference VM allocations, frees, FBIP reuse, RC ops, and peak live objects",
     ),
     #[cfg(not(target_arch = "wasm32"))]
     (

@@ -1,6 +1,6 @@
 //! Edge-case regressions for live VM hot swap and typed state migrations (#990):
-//! - mid-initialization hot swap on Tier 1 preserving the new global with zero leaks;
-//! - two-version `Ref` state migration with a suspended Tier-1 reader;
+//! - mid-initialization hot swap on the Engine preserving the new global with zero leaks;
+//! - two-version `Ref` state migration with a suspended Engine reader;
 //! - direct value state cells (`is_ref: false`), duplicate-cell batch rejection,
 //!   and transitive purity enforcement across session globals;
 //! - multi-target atomic incompatibility refusal and duplicate target rejection.
@@ -16,11 +16,11 @@ use flick_core::ir::memory::{
 use flick_core::ir::{BinOp, Lit};
 use flick_core::numeric::{Arith, Num};
 
+use flick_vm::reference::HostMode;
 use flick_vm::session::{
     EvalOutcome, ExecutionTier, HotSwapError, MigrationBatchRequest, StateCellSpec, StateMigration,
     StepEvalOutcome, SwapBinding, SwapDefinitionsRequest, VmSession,
 };
-use flick_vm::tier0::HostMode;
 use support::{
     add_const_program, bool_ty, int_global_program, int_ty, migrate_int_to_pair_program, pair_ty,
     pure_fun, unary_closure_program,
@@ -49,9 +49,9 @@ fn add_int(left: u32, right: u32) -> Operation {
 }
 
 #[test]
-fn mid_initialization_swap_on_tier1_preserves_new_global_with_zero_leaks() {
+fn mid_initialization_swap_on_engine_preserves_new_global_with_zero_leaks() {
     let mut session = VmSession::with_host_mode(HostMode::Deterministic);
-    session.set_tier(ExecutionTier::Tier1);
+    session.set_tier(ExecutionTier::Engine);
 
     let init = Program {
         functions: BTreeMap::from([(
@@ -83,7 +83,7 @@ fn mid_initialization_swap_on_tier1_preserves_new_global_with_zero_leaks() {
     );
 
     let task = session
-        .start_step_existing(&Name::new("App", "slow"), ExecutionTier::Tier1)
+        .start_step_existing(&Name::new("App", "slow"), ExecutionTier::Engine)
         .expect("start App.slow");
     assert!(matches!(
         session
@@ -131,7 +131,7 @@ fn mid_initialization_swap_on_tier1_preserves_new_global_with_zero_leaks() {
         }
     );
     assert_eq!(
-        session.eval_existing_on_tier(ExecutionTier::Tier1, &Name::new("App", "slow")),
+        session.eval_existing_on_tier(ExecutionTier::Engine, &Name::new("App", "slow")),
         EvalOutcome::Value {
             rendered: "\"new-v2\"".to_owned(),
             stdout: String::new(),
@@ -141,9 +141,9 @@ fn mid_initialization_swap_on_tier1_preserves_new_global_with_zero_leaks() {
 }
 
 #[test]
-fn two_version_ref_migration_preserves_suspended_tier1_reader() {
+fn two_version_ref_migration_preserves_suspended_engine_reader() {
     let mut session = VmSession::with_host_mode(HostMode::Deterministic);
-    session.set_tier(ExecutionTier::Tier1);
+    session.set_tier(ExecutionTier::Engine);
 
     let prog = Program {
         functions: BTreeMap::from([
@@ -209,8 +209,8 @@ fn two_version_ref_migration_preserves_suspended_tier1_reader() {
         .expect("declare counter");
 
     let task = session
-        .start_step_existing(&Name::new("App", "old_reader"), ExecutionTier::Tier1)
-        .expect("start Tier1 old_reader");
+        .start_step_existing(&Name::new("App", "old_reader"), ExecutionTier::Engine)
+        .expect("start Engine old_reader");
     assert!(matches!(
         session.step_eval(task, 2).expect("pause after loading Ref"),
         StepEvalOutcome::Running { .. }
@@ -538,7 +538,7 @@ fn multi_target_atomic_refusal_and_duplicate_target_rejection() {
         other => panic!("expected Incompatible, got {other:?}"),
     }
     assert_eq!(
-        session.eval_existing_on_tier(ExecutionTier::Tier0, &Name::new("M", "a")),
+        session.eval_existing_on_tier(ExecutionTier::Reference, &Name::new("M", "a")),
         EvalOutcome::Value {
             rendered: "1".to_owned(),
             stdout: String::new(),

@@ -4,7 +4,7 @@ use std::str;
 
 use flick_core::ir::Lit;
 
-use crate::tier0::{Error, Heap, Value};
+use crate::reference::{Error, Heap, Value};
 
 use super::error_map::{expect_bool, expect_int, list_slice, option_some, record_field};
 
