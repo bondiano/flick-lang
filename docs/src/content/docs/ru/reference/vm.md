@@ -1,6 +1,6 @@
 ---
 title: "Виртуальная машина"
-source_hash: 9cb32f365b04438f
+source_hash: 8bf708bbd7d21f38
 ---
 
 Встроенный таргет `flick/vm` (`--target vm`) компилирует программы на Flick в IR владения с подсчётом ссылок (`flick-ir/src/memory/`) и исполняет их внутри процесса на `flick-vm` без Node.js и Go. Одна и та же среда выполнения ВМ обслуживает нативный CLI, автономные образы `.fvm`, самодостаточные исполняемые файлы Quickbin (`--exe`), интерактивные сессии REPL и `--attach` с горячей заменой, встраивание в приложения на Rust и C99, а также браузерные и Node.js-хосты на `wasm32` (`flick-vm-wasm`).
@@ -78,6 +78,52 @@ main : Unit ->{Host.Console} Unit
 let main () = Platform.stdout_line "ready"
 ```
 
+### SQLite (`Vm.Sqlite`)
+
+`Vm.Sqlite`, второй модуль `packages/vm-host`, даёт программе одно соединение с SQLite через сервис `Sqlite`. Ему нужен `flick` или `flick-vm`, собранный с Cargo-фичей `sqlite`: она компилирует SQLite из исходников и линкует его статически; официальные релизы её не включают. Без неё, на детерминированном хосте и на `wasm32` открытие базы завершается ошибкой с причиной `Unavailable` и сообщением, объясняющим почему. На таргетах JS и Go модуль ограничен `@when "vm"`, поэтому его использование даёт `FLICK-P064`.
+
+- `memory`, `file path` и `layer config` открывают соединение, а конец их `provide` его закрывает. `config path` открывает базу на чтение и запись, создаёт недостающий файл и не задаёт таймаута; `":memory:"` — отдельная база в памяти.
+- `query sql params` возвращает имена столбцов и строки одной инструкции, а `execute sql params` — сколько строк она вставила, изменила или удалила. Параметры позиционные (`?`, `?NNN`). Значения — `Null`, `Integer Int64`, `Real Float`, `Text String` и `Blob Bytes`, как их хранит SQLite. Инструкция подготавливается, выполняется и финализируется внутри вызова, так что ничего от неё не переживает вызов.
+- `transaction body` фиксируется, когда `body` завершается успешно, и откатывается, когда он падает или прерывается. Внутри другой транзакции это точка сохранения: её ошибка отменяет только её собственные записи. Инструкции, которые другие файберы выполняют на том же соединении, ждут конца транзакции.
+- Ошибка — `SqliteError { reason, code, message }`: `reason` — это `Unavailable`, `AccessDenied`, `Interrupted`, `Busy`, `Constraint` или `Failed`, а `code` — расширенный код результата SQLite или `0`, если хост отказал до запуска SQLite.
+- Файлу базы нужна возможность `fs`, и хост проверяет её до того, как SQLite что-либо откроет или создаст; базе в памяти не нужно ничего. Инструкция не может открыть другой файл: `ATTACH` файла, `VACUUM INTO`, прагмы `temp_store_directory` и `data_store_directory` и `load_extension` завершаются с `AccessDenied` раньше, чем SQLite коснётся файла. `ATTACH ':memory:'` и обычный `VACUUM` работают.
+- Инструкции выполняются в потоке ВМ. Долгая инструкция останавливается, когда поднято прерывание хоста ВМ (`SIGINT` или `SIGTERM` под `flick run` и в Quickbin либо флаг встраивающего приложения) истёк `statement_timeout_ms` её `config` или исчерпан бюджет `wall_time` песочницы; после этого ВМ прерывает свой файбер или завершается, и открытая транзакция откатывается. `Fiber.interrupt` или `timeout` из другого файбера не останавливает уже выполняющуюся инструкцию и срабатывает, когда она вернётся. Соединение до 5 секунд ждёт блокировку, которую держит другое соединение, а затем завершается с `Busy`.
+
+```flick
+# import Bytes exposing (Bytes)
+# type Value = Null | Integer Int64 | Real Float | Text String | Blob Bytes
+# instance Show Value =
+#   let show _ = "value"
+# type alias Rows = { columns : List String; rows : List (List Value) }
+# type alias Failure = { code : Int; message : String }
+# type error SqliteError = SqliteError Failure
+# service Sqlite =
+#   run_query : String -> List Value ->{Async; SqliteError} Rows
+#   run_execute : String -> List Value ->{Async; SqliteError} Int
+# file : String -> Layer none {SqliteError} {Sqlite}
+# let file _ = Layer.effect Sqlite (task { Fail.fail (SqliteError { code = 0; message = "" }) })
+# query : String -> List Value ->{Async, Sqlite; SqliteError} Rows
+# let query = Sqlite.run_query
+# execute : String -> List Value ->{Async, Sqlite; SqliteError} Int
+# let execute = Sqlite.run_execute
+# transaction : (Eff {Sqlite | r} e a)^c ->{Async, Sqlite | r; SqliteError | e} a
+# let transaction body = await body
+#
+@when "vm"
+module App.Notes exposing (main)
+
+main : Unit ->{Host.Console, Async; AppError} Unit
+let main () =
+  try
+    provide file "notes.db" {
+      ignore (execute "CREATE TABLE IF NOT EXISTS notes (body TEXT)" [])
+      transaction (task { ignore (execute "INSERT INTO notes VALUES (?)" [Text "hello"]) })
+      Platform.stdout_line (show (query "SELECT count(*) FROM notes" []).rows)
+    }
+  with
+  | SqliteError failure -> Platform.stdout_line failure.message
+```
+
 ### Cargo-фичи
 
 | Крейт и фича | По умолчанию | Возможность |
@@ -85,11 +131,12 @@ let main () = Platform.stdout_line "ready"
 | `flick-vm`: `native-host` | да | Нативные сервисы ОС (`rustix`, файловая система, дочерние процессы, сокеты attach, нативные часы). Отключена на `wasm32`. |
 | `flick-vm`: `record-shapes` | да | Таблицы форм структурных записей и кеши переходов форм. Включена в `flick-vm-wasm`. |
 | `flick-vm`: `http` | да | Нативный слушатель и рабочие потоки `Http.Server` (включает `native-host`). Без неё `Http.Server.serve` отклоняется при проверке таргета (`FLICK-P012`). |
+| `flick-vm`: `sqlite` | нет | `Vm.Sqlite`: SQLite 3.54, скомпилированный из исходников через `rusqlite` и слинкованный статически (включает `native-host`; нужен компилятор C; около 2 МБ бинарника). Без неё открытие базы завершается с `Unavailable`. |
 | `flick-vm`: `ffi` | да | Внутрипроцессный Unix C FFI к разделяемым библиотекам (`libloading`, `libffi`, `flick.c-ffi@0.1.0`; включает `native-host`). Без неё или на `wasm32` привязки C FFI отклоняются при проверке таргета (`FLICK-P012`). |
 | `flick-vm`: `wasm-region-emit` | через `native-regions` | Эмиттер core WebAssembly на чистом Rust (`wasm-encoder`) и подключаемый интерфейс `RegionBackend` для циклов и чистых регионов уровня 2 (без зависимостей от `wasmtime`/`wasmparser`). Включена в `flick-vm-wasm`. |
 | `flick-vm`: `native-regions` | да | Нативное исполнение уровня 2 через проверку `wasmparser` и компиляцию `wasmtime` + Cranelift (включает `wasm-region-emit`). |
 | `flick-vm`: `vm-plugins` | нет (`flick` включает через `vm`) | Хост компонентов `flick:vm-plugin@0.1.0` (компонентная модель `wasmtime` нативно; JS-мост `jco` в `flick-vm-wasm`). |
-| `flick`: `vm`, `http`, `ffi`, `native-regions` | `vm`, `http` (по умолчанию) | Интеграция `--target vm` в CLI. Сборка `flick` с `--no-default-features` исключает ВМ и сообщает `FLICK-P013` при выборе `--target vm`. |
+| `flick`: `vm`, `http`, `ffi`, `native-regions`, `sqlite` | `vm`, `http` (по умолчанию) | Интеграция `--target vm` в CLI; `sqlite` включает фичу `sqlite` у `flick-vm` для `flick run --target vm`, а Quickbin берёт SQLite из того `flick-vm`, на который он упакован. Сборка `flick` с `--no-default-features` исключает ВМ и сообщает `FLICK-P013` при выборе `--target vm`. |
 
 ### Нативный и браузерный (`wasm32`) рантаймы
 
@@ -130,6 +177,7 @@ let main () = Platform.stdout_line "ready"
 | Браузерные WebAssembly-регионы уровня 2 против уровня 1 и уровня 0 (откаты, инвалидация и очистка дескрипторов) | **Дифференциально** | [`tools/vm-wasm/index.mjs`](https://github.com/bondiano/flick-lang/blob/main/tools/vm-wasm/index.mjs), [`tools/vm-wasm/regions_checks.mjs`](https://github.com/bondiano/flick-lang/blob/main/tools/vm-wasm/regions_checks.mjs), [`docs/test/repl-wasm-parity.test.ts`](https://github.com/bondiano/flick-lang/blob/main/docs/test/repl-wasm-parity.test.ts), [`docs/e2e/repl-regions.spec.ts`](https://github.com/bondiano/flick-lang/blob/main/docs/e2e/repl-regions.spec.ts) (`just vm-wasm`) |
 | Эквивалентность цикла сохранения и загрузки `.fvm` непрерывному исполнению на уровне 0 (350 сгенерированных зёрен, разделяемые DAG, циклы `Ref`, ноль утечек) | **Дифференциально** | [`flick-model/tests/model/memory_image_roundtrip.rs`](https://github.com/bondiano/flick-lang/blob/main/flick-model/tests/model/memory_image_roundtrip.rs), [`flick-vm/src/image/tests.rs`](https://github.com/bondiano/flick-lang/blob/main/flick-vm/src/image/tests.rs), [`flick-vm/src/image/tests_modules.rs`](https://github.com/bondiano/flick-lang/blob/main/flick-vm/src/image/tests_modules.rs) |
 | Соответствие рантайма горячей замены и миграций оракулу сессий `flick-model` | **Дифференциально** | [`flick-model/tests/model/hotswap_vm_diff/mod.rs`](https://github.com/bondiano/flick-lang/blob/main/flick-model/tests/model/hotswap_vm_diff/mod.rs), [`flick-model/tests/model/hotswap.rs`](https://github.com/bondiano/flick-lang/blob/main/flick-model/tests/model/hotswap.rs), [`flick-model/tests/model/hotswap_migrations.rs`](https://github.com/bondiano/flick-lang/blob/main/flick-model/tests/model/hotswap_migrations.rs) |
+| `Vm.Sqlite`: параметры, базы в памяти и в файле, которые читает новый процесс `flick-vm` и Quickbin, транзакции, прерывание и таймауты, политика файлов и рантайм без фичи | **Протестировано** | [`flick-vm/tests/sqlite.rs`](https://github.com/bondiano/flick-lang/blob/main/flick-vm/tests/sqlite.rs) |
 | HTTP-сервер, лимиты соединений и таймаутов, сертификация воркеров, плавное завершение и перепривязка keep-alive при горячей замене | **Протестировано** | [`flick-vm/tests/http_server.rs`](https://github.com/bondiano/flick-lang/blob/main/flick-vm/tests/http_server.rs), [`flick-vm/tests/http_limits.rs`](https://github.com/bondiano/flick-lang/blob/main/flick-vm/tests/http_limits.rs), [`flick/tests/cli/vm_http.rs`](https://github.com/bondiano/flick-lang/blob/main/flick/tests/cli/vm_http.rs), [`flick/tests/cli/vm_http_hot_reload_guide/mod.rs`](https://github.com/bondiano/flick-lang/blob/main/flick/tests/cli/vm_http_hot_reload_guide/mod.rs) |
 | Исполнение тёплых образов `.fvm` на уровнях 0, 1 и 2 и загрузка образов через CLI | **Протестировано** | [`flick-vm/tests/warm_image_tiers.rs`](https://github.com/bondiano/flick-lang/blob/main/flick-vm/tests/warm_image_tiers.rs), [`flick/tests/cli/vm_image.rs`](https://github.com/bondiano/flick-lang/blob/main/flick/tests/cli/vm_image.rs) |
 | Инвалидация кэшей при горячей замене, двухверсионное исполнение, атомарный откат миграций и команды REPL `:redef` / `:migrate` | **Протестировано** | [`flick-vm/tests/hot_swap.rs`](https://github.com/bondiano/flick-lang/blob/main/flick-vm/tests/hot_swap.rs), [`flick-vm/tests/hot_swap_migrations.rs`](https://github.com/bondiano/flick-lang/blob/main/flick-vm/tests/hot_swap_migrations.rs), [`flick-vm/tests/hot_swap_invalidation.rs`](https://github.com/bondiano/flick-lang/blob/main/flick-vm/tests/hot_swap_invalidation.rs), [`flick-vm/tests/hot_swap_handlers.rs`](https://github.com/bondiano/flick-lang/blob/main/flick-vm/tests/hot_swap_handlers.rs), [`flick-vm/tests/hot_swap_edge_cases.rs`](https://github.com/bondiano/flick-lang/blob/main/flick-vm/tests/hot_swap_edge_cases.rs), [`flick/tests/cli/repl_redef.rs`](https://github.com/bondiano/flick-lang/blob/main/flick/tests/cli/repl_redef.rs) |

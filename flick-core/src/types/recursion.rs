@@ -148,6 +148,38 @@ impl Checker<'_> {
         }
     }
 
+    /// The instantiation of `scheme` at a recursive use in its own body:
+    /// `args` instantiates what [`Self::own_regions`] kept, and each region
+    /// or capture-row binder it replaced takes its skolem back, so code
+    /// generation pairs every argument with its binder.
+    pub(super) fn own_region_args(
+        &self,
+        scheme: &Type,
+        skolems: &[(String, Type)],
+        args: Vec<(Kind, Type)>,
+    ) -> Vec<(Kind, Type)> {
+        let vars = match self.store.resolve(scheme) {
+            Type::Captured { ty, .. } | Type::Bounded { ty, .. } => {
+                return self.own_region_args(&ty, skolems, args);
+            }
+            Type::Forall { vars, .. } => vars,
+            _ => return args,
+        };
+        let mut kept = args.into_iter();
+        let mut all = Vec::with_capacity(vars.len());
+        for b in vars {
+            let own = matches!(b.kind, Kind::Region | Kind::CaptureRow)
+                .then(|| skolems.iter().find(|(n, _)| *n == b.name))
+                .flatten();
+            match own {
+                Some((_, skolem)) => all.push((b.kind, skolem.clone())),
+                None => all.extend(kept.next()),
+            }
+        }
+        all.extend(kept);
+        all
+    }
+
     /// What `var` stands for; a capture row of its own skolem alone is that
     /// skolem, as the use of a callable `^c` holds it in an entry.
     fn lone_skolem(&self, var: &Type) -> Type {

@@ -25,6 +25,7 @@ mod bundles;
 mod evidence;
 #[cfg(not(target_arch = "wasm32"))]
 mod lints;
+mod named;
 #[cfg(test)]
 mod replay;
 
@@ -157,7 +158,7 @@ impl Lower<'_> {
             premise: patterns_premise,
             sides,
             body,
-            subject: lawful.and_then(|g| self.dictionaries(g.range()).into_iter().next()),
+            subject: lawful.and_then(|g| self.subject(g)),
             fields,
         }
     }

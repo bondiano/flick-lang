@@ -10,6 +10,7 @@ use std::slice;
 
 use flick_ir::{Dict, Expr, ExprKind};
 
+use super::named::{Reading, named};
 use super::{Field, Proven, statement};
 use crate::diagnostics::Diagnostic;
 use crate::logic::{self, Arg, Cert, Failure, Lemma, Rule, Statement, Term, Ty};
@@ -335,7 +336,14 @@ impl Checking<'_, '_> {
         if let GoalType::Equal(t) = &info.goal {
             stated.goal = GoalType::Equal(at_bundle(t));
         }
-        statement(&at, &stated)
+        let stated = statement(&at, &stated)?;
+        if !named(dict) {
+            return Ok(stated);
+        }
+        // a named dictionary's methods are the fields it holds
+        Reading::new(self.program, self.span)
+            .statement(stated)
+            .map_err(Failure::Refused)
     }
 
     /// The law of `bundle`'s class at `dict`, by the lemma of `field`.

@@ -1,7 +1,7 @@
 //! Caller-supplied fuel, allocation, and host environment hooks for the
 //! tier-neutral stdlib interface.
 
-use crate::sandbox::CapabilitySet;
+use crate::sandbox::{CapabilitySet, WallDeadline};
 use crate::tier0::{Error, Heap};
 
 use super::host::{HostMode, HostServices};
@@ -67,6 +67,12 @@ pub trait HostEnv {
     /// Defaults to [`CapabilitySet::all`] for backward compatibility.
     fn capabilities(&self) -> CapabilitySet {
         CapabilitySet::all()
+    }
+
+    /// The wall-clock deadline of the sandboxed execution, which a host
+    /// operation that blocks, such as a SQLite statement, stops at.
+    fn wall_deadline(&self) -> Option<&WallDeadline> {
+        None
     }
 
     /// Optional embedder-provided wall-clock milliseconds (`HostMode::LiveOs`).
@@ -205,6 +211,7 @@ pub struct HostContext<'a> {
     host_callbacks: Option<&'a mut (dyn HostCallbacks + 'static)>,
     console_sink: Option<&'a mut (dyn ConsoleSink + 'static)>,
     capabilities: CapabilitySet,
+    wall_deadline: Option<&'a WallDeadline>,
 }
 
 impl<'a> HostContext<'a> {
@@ -221,6 +228,7 @@ impl<'a> HostContext<'a> {
             host_callbacks: None,
             console_sink: None,
             capabilities: CapabilitySet::all(),
+            wall_deadline: None,
         }
     }
 
@@ -239,6 +247,12 @@ impl<'a> HostContext<'a> {
     #[must_use]
     pub fn with_capabilities(mut self, capabilities: CapabilitySet) -> Self {
         self.capabilities = capabilities;
+        self
+    }
+
+    #[must_use]
+    pub fn with_wall_deadline(mut self, deadline: Option<&'a WallDeadline>) -> Self {
+        self.wall_deadline = deadline;
         self
     }
 
@@ -323,6 +337,10 @@ impl HostEnv for HostContext<'_> {
 
     fn capabilities(&self) -> CapabilitySet {
         self.capabilities
+    }
+
+    fn wall_deadline(&self) -> Option<&WallDeadline> {
+        self.wall_deadline
     }
 
     fn host_wall_time_millis(&mut self) -> Option<f64> {
