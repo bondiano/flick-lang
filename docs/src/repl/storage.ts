@@ -63,6 +63,8 @@ export interface StoredAutosaveSession {
   readonly cells: ReadonlyArray<StoredAutosaveCell>;
   readonly history: ReadonlyArray<string>;
   readonly savedAt: number;
+  /** The official packages the phrases saw; absent in a session saved before the picker, `std`. */
+  readonly packages?: ReadonlyArray<string> | undefined;
 }
 
 export type StorageResult<T> =
@@ -228,6 +230,9 @@ const normalizeAutosave = (raw: unknown): StoredAutosaveSession | null => {
       ? rec.history.filter((item): item is string => typeof item === "string")
       : [],
     savedAt: typeof rec.savedAt === "number" ? rec.savedAt : 0,
+    ...(Array.isArray(rec.packages)
+      ? { packages: rec.packages.filter((item): item is string => typeof item === "string") }
+      : {}),
   };
 };
 

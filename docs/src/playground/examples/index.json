@@ -48,7 +48,7 @@
     {
       "id": "practical", "en": "Working with data", "ru": "Работа с данными",
       "examples": [
-        { "id": "pokeapi", "en": "PokéAPI: HTTP and JSON", "ru": "PokéAPI: HTTP и JSON", "expect": "run", "packages": ["std", "http"] },
+        { "id": "pokeapi", "en": "PokéAPI: HTTP and JSON", "ru": "PokéAPI: HTTP и JSON", "expect": "run" },
         { "id": "json-validation", "en": "Validate and serialize JSON", "ru": "Проверка и сериализация JSON", "expect": "run" },
         { "id": "sales-report", "en": "Group and sort orders", "ru": "Группировка и сортировка заказов", "expect": "run" },
         { "id": "state-machine", "en": "An order state machine", "ru": "Автомат состояний заказа", "expect": "run" },
@@ -69,9 +69,9 @@
     {
       "id": "ui", "en": "Interface", "ru": "Интерфейс",
       "examples": [
-        { "id": "counter", "en": "A counter", "ru": "Счётчик", "expect": "ui", "packages": ["std", "ui"] },
-        { "id": "todo-list", "en": "Interactive todo list", "ru": "Интерактивный список задач", "expect": "ui", "packages": ["std", "ui"] },
-        { "id": "unit-converter", "en": "Live temperature converter", "ru": "Конвертер температур", "expect": "ui", "packages": ["std", "ui"] }
+        { "id": "counter", "en": "A counter", "ru": "Счётчик", "expect": "ui" },
+        { "id": "todo-list", "en": "Interactive todo list", "ru": "Интерактивный список задач", "expect": "ui" },
+        { "id": "unit-converter", "en": "Live temperature converter", "ru": "Конвертер температур", "expect": "ui" }
       ]
     }
   ]

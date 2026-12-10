@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -31,6 +31,26 @@ test("the signature on the landing page holds, and taking Log out of it is FLICK
   assert.equal(lie.status, 1);
   assert.match(lie.stderr, /FLICK-E002/);
   assert.match(lie.stderr, /service `Log`/);
+});
+
+test("the landing page's hovers select the official packages its samples import", () => {
+  const samples = path.join(here, "../src/widgets/samples");
+  const selected = JSON.parse(readFileSync(path.join(samples, "packages.json"), "utf8")) as Array<string>;
+  const packages = path.join(repo, "packages");
+  const owner = new Map<string, string>();
+  for (const name of readdirSync(packages)) {
+    const list = path.join(packages, name, "src/modules.txt");
+    if (!existsSync(list)) continue;
+    for (const line of readFileSync(list, "utf8").split("\n")) {
+      if (line.trim() !== "" && !line.startsWith("#")) owner.set(line.trim(), name);
+    }
+  }
+  for (const name of readdirSync(samples).filter((file) => file.endsWith(".fl"))) {
+    for (const [, module] of readFileSync(path.join(samples, name), "utf8").matchAll(/^import ([A-Z][\w.]*)/gm)) {
+      const needed = owner.get(module ?? "");
+      if (needed !== undefined) assert.ok(selected.includes(needed), `${name} imports ${module} of ${needed}`);
+    }
+  }
 });
 
 test("the code samples on the landing page compile", () => {

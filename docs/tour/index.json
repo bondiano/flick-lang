@@ -132,7 +132,7 @@
       "id": "programs", "en": "Real programs", "ru": "Настоящие программы",
       "lessons": [
         { "id": "schema", "expect": "run" },
-        { "id": "config", "expect": "run" },
+        { "id": "config", "expect": "run", "packages": ["std", "rpc"] },
         { "id": "bytes", "expect": "run" },
         { "id": "sql", "expect": "local", "local": {"adapter": true, "command": "run", "exit": 0, "contains": ["SELECT \"b\".\"title\" AS \"title\", \"b\".\"pages\" AS \"pages\" FROM \"books\" AS \"b\" WHERE (\"b\".\"pages\" > $1) ORDER BY \"b\".\"pages\" DESC", "parameters: 1"], "targets": ["js", "go"]} },
         { "id": "cli", "expect": "local", "local": {"adapter": true, "command": "test", "exit": 0, "contains": ["HELLO, ADA", "2 passed", "0 failed"], "targets": ["js", "go"]} },
@@ -148,7 +148,7 @@
         { "id": "app-store", "expect": "run" },
         { "id": "app-commands", "expect": "run" },
         { "id": "app-tests", "expect": "run", "local": {"command": "test", "exit": 0, "contains": ["3 passed", "0 failed"], "flags": ["--forbid-only"]} },
-        { "id": "app-ui", "expect": "ui" },
+        { "id": "app-ui", "expect": "ui", "packages": ["std", "ui"] },
         { "id": "app-practice", "exercise": "app/01" }
       ]
     }

@@ -1,7 +1,7 @@
 // The compiler's JS glue and WASM are loaded only inside this persistent worker.
 // Code generation runs in a separate isolated worker hosting the pinned official
 // `flick/js` WebAssembly component (`backend.worker.ts`), loaded lazily on first emit.
-import init, { Session, compiler_version } from "./wasm/flick_wasm.js";
+import init, { Session, compiler_version, offered_packages } from "./wasm/flick_wasm.js";
 import type { BackendPin, BuildRequest } from "./backend-component.ts";
 import type { BackendWorkerPayload, BackendWorkerReply, BackendWorkerRequest } from "./backend.worker.ts";
 import type { Action, Signature, Tokens } from "./ide-worker.ts";
@@ -108,6 +108,7 @@ export interface CompiledExercise extends Generated {
 
 export type Operation =
   | { readonly action: "load" }
+  | { readonly action: "offered" }
   | { readonly action: "check"; readonly source: string }
   | { readonly action: "compile"; readonly source: string; readonly profile: string; readonly declarations?: boolean }
   | { readonly action: "build"; readonly source: string; readonly profile: string }
@@ -119,7 +120,8 @@ export type Operation =
   | { readonly action: "actions"; readonly source: string; readonly from: number; readonly to: number }
   | { readonly action: "format"; readonly source: string };
 
-export type Request = Operation & { readonly id: number };
+/** Each request names the official packages its module sees, so that a respawned worker sees them too. */
+export type Request = Operation & { readonly id: number; readonly packages: ReadonlyArray<string> };
 export type Result =
   | string
   | Array<Diagnostic>
@@ -129,6 +131,7 @@ export type Result =
   | DefinitionTarget
   | null
   | Array<Completion>
+  | Array<string>
   | Tokens
   | Signature
   | ReadonlyArray<Action>
@@ -215,10 +218,22 @@ const invokeBackend = (
   return promise;
 };
 
-const analysed = (source: string): Array<Event> => {
+// the selection the session has, as the requests name it
+let selected = "std";
+
+/** The session, seeing the official packages `packages`: one selection serves its check, queries and emit. */
+const select = (packages: ReadonlyArray<string>): Session => {
   session ??= new Session();
-  return JSON.parse(session.update(source)) as Array<Event>;
+  const key = packages.join(",");
+  if (key !== selected) {
+    session.select_packages([...packages]);
+    selected = key;
+  }
+  return session;
 };
+
+const analysed = (source: string, packages: ReadonlyArray<string>): Array<Event> =>
+  JSON.parse(select(packages).update(source)) as Array<Event>;
 
 const diagnostics = (events: ReadonlyArray<Event>): Array<Diagnostic> => events.map((event) => ({
   code: event.code,
@@ -236,8 +251,8 @@ const diagnostics = (events: ReadonlyArray<Event>): Array<Diagnostic> => events.
     })),
 }));
 
-const emitted = async (source: string, profile: string, declarations = false): Promise<Emitted> => {
-  analysed(source);
+const emitted = async (source: string, packages: ReadonlyArray<string>, profile: string, declarations = false): Promise<Emitted> => {
+  analysed(source, packages);
   const current = session as Session;
   const prepared = JSON.parse(current.prepare_emit(profile, declarations)) as PrepareReply;
   if (prepared.status === "done") return prepared.emitted;
@@ -260,8 +275,8 @@ const emitted = async (source: string, profile: string, declarations = false): P
   ) as Emitted;
 };
 
-const generated = async (source: string, profile: string, declarations = false): Promise<Generated | CompiledExercise> => {
-  const result = await emitted(source, profile, declarations);
+const generated = async (source: string, packages: ReadonlyArray<string>, profile: string, declarations = false): Promise<Generated | CompiledExercise> => {
+  const result = await emitted(source, packages, profile, declarations);
   const generated: Generated = { code: result.js ?? "", dts: result.dts ?? "", declarations: result.declarations, declarationEntry: result.declaration_entry, diagnostics: diagnostics(result.diagnostics) };
   return declarations
     ? { ...generated, built: { files: result.files, entry: result.entry, tests: result.tests, diagnostics: generated.diagnostics } }
@@ -277,19 +292,22 @@ onmessage = async (event: MessageEvent<Request>) => {
       case "load":
         result = version;
         break;
+      case "offered":
+        result = offered_packages("js");
+        break;
       case "check":
-        result = diagnostics(analysed(request.source));
+        result = diagnostics(analysed(request.source, request.packages));
         break;
       case "compile":
-        result = await generated(request.source, request.profile, request.declarations);
+        result = await generated(request.source, request.packages, request.profile, request.declarations);
         break;
       case "build": {
-        const built = await emitted(request.source, request.profile);
+        const built = await emitted(request.source, request.packages, request.profile);
         result = { files: built.files, entry: built.entry, tests: built.tests, diagnostics: diagnostics(built.diagnostics) };
         break;
       }
       case "hover": {
-        analysed(request.source);
+        analysed(request.source, request.packages);
         const current = session as Session;
         const raw =
           request.maxSteps !== undefined
@@ -299,23 +317,23 @@ onmessage = async (event: MessageEvent<Request>) => {
         break;
       }
       case "definition":
-        analysed(request.source);
+        analysed(request.source, request.packages);
         result = JSON.parse((session as Session).definition(request.at)) as DefinitionTarget | null;
         break;
       case "complete":
-        analysed(request.source);
+        analysed(request.source, request.packages);
         result = JSON.parse((session as Session).complete(request.at, request.dotted)) as Array<Completion>;
         break;
       case "tokens":
-        analysed(request.source);
+        analysed(request.source, request.packages);
         result = JSON.parse((session as Session).semantic_tokens()) as Tokens;
         break;
       case "signature":
-        analysed(request.source);
+        analysed(request.source, request.packages);
         result = JSON.parse((session as Session).signature_help(request.at)) as Signature | null;
         break;
       case "actions":
-        analysed(request.source);
+        analysed(request.source, request.packages);
         result = JSON.parse((session as Session).code_actions(request.from, request.to)) as ReadonlyArray<Action>;
         break;
       case "format":

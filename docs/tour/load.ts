@@ -17,6 +17,8 @@ export interface Lesson {
   readonly file?: string;
   /** What a `run` lesson prints, in both profiles. */
   readonly stdout?: string;
+  /** The official packages its program selects in the browser; `std` alone when absent. */
+  readonly packages?: ReadonlyArray<string>;
   readonly exercise?: string;
   /** Native checks, separate from the browser's single-module main runner. */
   readonly local?: LocalCheck;
@@ -39,6 +41,7 @@ export interface LocalCheck {
 interface Entry {
   readonly id: string;
   readonly expect?: string;
+  readonly packages?: ReadonlyArray<string>;
   readonly example?: string;
   readonly exercise?: string;
   readonly local?: LocalCheck;
@@ -56,11 +59,11 @@ export const lessons = (): ReadonlyArray<Lesson> => {
   // From the site's root, as `exercises/load.ts` reads its files: prerendering moves this module.
   const site = process.cwd();
   const gallery = path.join(site, "src/playground/examples");
-  const examples = new Map(
-    read<{ groups: ReadonlyArray<{ examples: ReadonlyArray<{ id: string; expect: string }> }> }>(path.join(gallery, "index.json"))
-      .groups.flatMap((group) => group.examples)
-      .map((entry) => [entry.id, entry.expect]),
-  );
+  const index = read<{
+    groups: ReadonlyArray<{ examples: ReadonlyArray<{ id: string; expect: string; packages?: ReadonlyArray<string> }> }>;
+  }>(path.join(gallery, "index.json")).groups.flatMap((group) => group.examples);
+  const examples = new Map(index.map((entry) => [entry.id, entry.expect]));
+  const selections = new Map(index.map((entry) => [entry.id, entry.packages]));
   return read<Index>(path.join(site, "tour/index.json")).chapters.flatMap(({ lessons: entries, ...chapter }) =>
     entries.map((entry): Lesson => {
       if (entry.exercise !== undefined) return { id: entry.id, chapter, expect: "", exercise: entry.exercise };
@@ -69,7 +72,8 @@ export const lessons = (): ReadonlyArray<Lesson> => {
         ? [path.join(site, "tour", chapter.id, `${entry.id}.fl`), entry.expect ?? ""]
         : [path.join(gallery, `${entry.example}.fl`), examples.get(entry.example) ?? ""];
       if (expect === "") throw new Error(`tour lesson ${entry.id}: no expectation`);
-      return { id: entry.id, chapter, expect, file, ...(expect === "run" ? { stdout: file.replace(/\.fl$/, ".stdout") } : {}), ...(entry.local ? { local: entry.local } : {}) };
+      const packages = entry.example === undefined ? entry.packages : selections.get(entry.example);
+      return { id: entry.id, chapter, expect, file, ...(packages ? { packages } : {}), ...(expect === "run" ? { stdout: file.replace(/\.fl$/, ".stdout") } : {}), ...(entry.local ? { local: entry.local } : {}) };
     }),
   );
 };

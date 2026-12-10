@@ -8,6 +8,7 @@ module Actions exposing (
   edit,
   edited,
   choose,
+  toggle_package,
   format,
   explain,
   focus_editor,
@@ -47,6 +48,7 @@ import State exposing (
   emit_key,
   empty_execution,
   errors,
+  first_packages,
   first_source,
   is_stale,
   list_key,
@@ -79,6 +81,15 @@ load : Unit ->{Async; JsError} String
 foreign load from "./compiler.ts" "load"
   arity 0
   catch JsError.from_js
+
+offered_packages : Unit ->{Async; JsError} List String
+foreign offered_packages from "./compiler.ts" "offeredPackages"
+  arity 0
+  catch JsError.from_js
+
+select_packages : List String ->{} Unit
+foreign select_packages from "./compiler.ts" "selectPackages"
+  arity 1
 
 check : String ->{Async; JsError} List Diagnostic
 foreign check from "./compiler.ts" "check"
@@ -121,27 +132,27 @@ set_editor_text : String ->{} Unit
 foreign set_editor_text from "./editor.ts" "setEditorText"
   arity 1
 
-restore_draft : Unit ->{Async; JsError} { source : String; status : String }
+restore_draft : Unit ->{Async; JsError} { source : String; status : String; packages : List String }
 foreign restore_draft from "./drafts.ts" "restoreSource"
   arity 0
   catch JsError.from_js
 
-save_draft : String ->{} Unit
+save_draft : String -> List String ->{} Unit
 foreign save_draft from "./drafts.ts" "saveDraft"
-  arity 1
+  arity 2
 
 clear_draft : Unit ->{} Unit
 foreign clear_draft from "./drafts.ts" "clearDraft"
   arity 0
 
-share_source : String ->{Async; JsError} String
+share_source : String -> List String ->{Async; JsError} String
 foreign share_source from "./drafts.ts" "shareSource"
-  arity 1
+  arity 2
   catch JsError.from_js
 
-open_repl_session : Bool -> List String ->{Async; JsError} String
+open_repl_session : Bool -> List String -> List String ->{Async; JsError} String
 foreign open_repl_session from "./drafts.ts" "openReplSession"
-  arity 2
+  arity 3
   catch JsError.from_js
 
 download_source : String ->{} Unit
@@ -458,9 +469,17 @@ let load_compiler model =
   })
   try
     let version = load ()
+    let offered = offered_packages ()
     // a link's `?tab=` takes effect here, after hydration, and its tabs need the compiler
     let tab = requested_tab (tab_in_address ())
-    update model ({ ..._; loading = false; checking = true; version = version; tab = tab })
+    update model (fun m -> {
+      ...m
+      loading = false
+      checking = true
+      version = version
+      tab = tab
+      offered = offered
+    })
     adopt_source model
     notify "fp-compile"
   with
@@ -470,7 +489,28 @@ let load_compiler model =
 edit : Atom.Writable Model -> String ->{Atom.Write} Unit
 let edit model source =
   update model ({ ..._; source = source; lesson_result = "" })
-  save_draft source
+  save_draft source (Atom.current model).packages
+  notify "fp-compile"
+
+/// Makes `packages` the official packages the source sees, for its check,
+/// the editor, what the compiler writes and a run alike.
+use_packages : Atom.Writable Model -> List String ->{Atom.Write} Unit
+let use_packages model packages =
+  select_packages packages
+  update model ({ ..._; packages = packages; ran_source = "" })
+
+/// Adds the official package `name` to the selection, or takes it out, and
+/// checks the source again.
+toggle_package : Atom.Writable Model -> String ->{Atom.Write} Unit
+let toggle_package model name =
+  let m = Atom.current model
+  let packages =
+    if List.contains name m.packages then
+      List.filter (!= name) m.packages
+    else
+      List.filter (_1 == name || List.contains _1 m.packages) m.offered
+  use_packages model packages
+  save_draft m.source packages
   notify "fp-compile"
 
 /// Takes in what the reader typed into the editor.
@@ -491,7 +531,7 @@ let restore_source model =
     if restored.status != "" then update model ({ ..._; autorun = false })
     if restored.source != "" && (Atom.current model).revision == 0 then
       set_editor_text restored.source
-      update model ({ ..._; source = restored.source; revision = 1 })
+      update model ({ ..._; source = restored.source; packages = restored.packages; revision = 1 })
       notify "fp-compile"
     if restored.status == "invalid-link" then
       update model (fun m -> {
@@ -500,13 +540,15 @@ let restore_source model =
       })
   with
   | JsError _ -> ()
+  // every request names the selection, so it is the compiler's before the first one
+  select_packages (Atom.current model).packages
 
 open_in_repl : Atom.Writable Model ->{Async, Atom.Write} Unit
 let open_in_repl model =
   let m = Atom.current model
   let phrases = to_repl_phrases m.source
   let outcome =
-    try open_repl_session (m.locale == State.Ru) phrases with
+    try open_repl_session (m.locale == State.Ru) phrases m.packages with
     | JsError _ -> "unavailable"
   if outcome == "too-large" then
     update model (fun m -> {
@@ -531,7 +573,7 @@ share : Atom.Writable Model ->{Async, Atom.Write} Unit
 let share model =
   let m = Atom.current model
   let outcome =
-    try share_source m.source with
+    try share_source m.source m.packages with
     | JsError _ -> "unavailable"
   let message =
     if outcome == "copied" then
@@ -554,6 +596,7 @@ discard_draft : Atom.Writable Model ->{Atom.Write} Unit
 let discard_draft model =
   clear_draft ()
   let source = first_source (Atom.current model).examples
+  use_packages model (first_packages (Atom.current model).examples)
   set_editor_text source
   update model (fun m -> {
     ...m
@@ -639,6 +682,7 @@ let show_lesson_solution model =
 
 reset_lesson : Atom.Writable Model ->{Atom.Write} Unit
 let reset_lesson model =
+  use_packages model (first_packages (Atom.current model).examples)
   replace model (first_source (Atom.current model).examples)
   update model ({ ..._; lesson_result = ""; lesson_hints_shown = 0; lesson_choice = -1 })
 
@@ -664,6 +708,7 @@ let choose model example =
       tab = Output
     }
   )
+  use_packages model example.packages
   replace model example.source
 
 /// Shows what the code of the diagnostic `key` means, or hides it when it is shown.

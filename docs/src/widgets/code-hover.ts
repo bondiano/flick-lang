@@ -1,6 +1,7 @@
 // Browser and compiler interop only, as the playground's `hoverTooltip`: a Flick panel of the page
 // shows what the compiler says about the name under the pointer. Nothing loads before the first ask.
-import { hover } from "../playground/compiler.ts";
+import { hover, selectPackages } from "../playground/compiler.ts";
+import samplePackages from "./samples/packages.json" with { type: "json" };
 
 type Hover = NonNullable<Awaited<ReturnType<typeof hover>>>;
 interface Asked { readonly panel: HTMLElement; readonly at: number }
@@ -54,6 +55,8 @@ const within = (range: Range, x: number, y: number): boolean =>
 export const watch = (): void => {
   const data = document.getElementById("flick-samples")?.textContent;
   if (!data) return;
+  // the official packages the samples import, as a project of them would declare
+  selectPackages(samplePackages);
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the page writes it from `sampleSources`
   const sources = JSON.parse(data) as Record<string, string>;
   const tip = document.createElement("div");

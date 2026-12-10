@@ -394,6 +394,8 @@ export interface VmInitResult {
   readonly compilerVersion: string;
   readonly compilerHash: string;
   readonly memoryIrHash: string;
+  /** The official packages the REPL's picker offers, `std` first. */
+  readonly offeredPackages: ReadonlyArray<string>;
 }
 
 export interface SaveReplImageResult {
@@ -441,6 +443,8 @@ export type VmWorkerOperation =
       readonly action: "init";
       readonly config?: ReplSandboxConfig | undefined;
       readonly interruptBuffer?: SharedArrayBuffer | undefined;
+      /** The official packages a new session sees, so that a respawned worker keeps the selection. */
+      readonly packages?: ReadonlyArray<string> | undefined;
     }
   | {
       readonly action: "submit";
@@ -520,6 +524,7 @@ export type VmWorkerOperation =
   | { readonly action: "interrupt" }
   | { readonly action: "drop_last" }
   | { readonly action: "reset"; readonly config?: ReplSandboxConfig | undefined }
+  | { readonly action: "select_packages"; readonly packages: ReadonlyArray<string> }
   | { readonly action: "set_fetch_enabled"; readonly enabled: boolean }
   | { readonly action: "save_image" }
   | { readonly action: "load_image"; readonly bytes: Uint8Array }
