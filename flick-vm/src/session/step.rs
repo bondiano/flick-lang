@@ -9,50 +9,50 @@ use flick_core::ir::memory::{CodeId, Name, Program};
 use super::hotswap_types::ExecutionTier;
 use super::program::SessionProgram;
 use super::{EvalOutcome, VmSession};
-use crate::sandbox::LimitKind;
-use crate::tier0::{
+use crate::engine::native::RegionBailoutHook;
+use crate::engine::opcode::Prepared as EnginePrepared;
+use crate::engine::session_step::{EngineSessionStartSpec, SuspendedSessionEngine};
+use crate::engine::stepper::NativeCode;
+use crate::engine::{self, native};
+use crate::reference::{
     Error, ExecutionReport, Heap, ProgramOutcome, SessionHandlerKind, SessionRunSpec,
     SessionStepStatus, SuspendedSessionEval, TestCaseResult, Value, abandon_session_eval,
     execute_tests_program_with_host, start_session_eval, step_session_eval,
 };
-use crate::tier1::opcode::Prepared as Tier1Prepared;
-use crate::tier1::session_step::{SuspendedSessionTier1, Tier1SessionStartSpec};
-use crate::tier1::stepper::NativeCode;
-use crate::tier2::RegionBailoutHook;
-use crate::{tier1, tier2};
+use crate::sandbox::LimitKind;
 
-/// Active cooperative session evaluation running on either Tier 0 or Tier 1/2.
+/// Active cooperative session evaluation running on either Reference or Engine.
 pub(crate) enum ActiveEval {
-    Tier0(Box<SuspendedSessionEval>),
-    Tier1(Box<SuspendedSessionTier1>),
+    Reference(Box<SuspendedSessionEval>),
+    Engine(Box<SuspendedSessionEngine>),
 }
 
 impl ActiveEval {
     pub(crate) fn stdout(&self) -> &str {
         match self {
-            Self::Tier0(s) => s.stdout(),
-            Self::Tier1(s) => s.stdout(),
+            Self::Reference(s) => s.stdout(),
+            Self::Engine(s) => s.stdout(),
         }
     }
 
     pub(crate) fn stderr(&self) -> &str {
         match self {
-            Self::Tier0(s) => s.stderr(),
-            Self::Tier1(s) => s.stderr(),
+            Self::Reference(s) => s.stderr(),
+            Self::Engine(s) => s.stderr(),
         }
     }
 
     pub(crate) fn rollback_module(&self) -> Option<&str> {
         match self {
-            Self::Tier0(s) => s.rollback_module.as_deref(),
-            Self::Tier1(s) => s.rollback_module.as_deref(),
+            Self::Reference(s) => s.rollback_module.as_deref(),
+            Self::Engine(s) => s.rollback_module.as_deref(),
         }
     }
 
     pub(crate) fn pinned_codes(&self) -> BTreeSet<CodeId> {
         match self {
-            Self::Tier0(s) => s.pinned_codes(),
-            Self::Tier1(s) => s.pinned_codes(),
+            Self::Reference(s) => s.pinned_codes(),
+            Self::Engine(s) => s.pinned_codes(),
         }
     }
 }
@@ -175,10 +175,10 @@ impl VmSession {
         main_protocol: bool,
         rollback_module: Option<String>,
     ) -> Result<(), EvalOutcome> {
-        if self.tier != ExecutionTier::Tier0
+        if self.tier != ExecutionTier::Reference
             && self.handlers.is_empty()
             && !self.debugger.is_armed()
-            && let Some((image, native)) = self.try_prepare_coop_tier1(entry)
+            && let Some((image, native)) = self.try_prepare_coop_engine(entry)
         {
             let provided_reps: Vec<Value> = self
                 .layers
@@ -190,7 +190,7 @@ impl VmSession {
             } else {
                 RegionBailoutHook::None
             };
-            let spec = Tier1SessionStartSpec {
+            let spec = EngineSessionStartSpec {
                 entry,
                 await_task,
                 main_protocol,
@@ -205,7 +205,7 @@ impl VmSession {
                 native,
                 region_hook,
             };
-            return match SuspendedSessionTier1::start(
+            return match SuspendedSessionEngine::start(
                 &mut self.heap,
                 image,
                 self.execution,
@@ -214,7 +214,7 @@ impl VmSession {
                 self.host_callbacks.as_deref_mut(),
             ) {
                 Ok(suspended) => {
-                    self.active_eval = Some(ActiveEval::Tier1(suspended));
+                    self.active_eval = Some(ActiveEval::Engine(suspended));
                     Ok(())
                 }
                 Err(report) => {
@@ -261,7 +261,7 @@ impl VmSession {
             self.host_callbacks.as_deref_mut(),
         ) {
             Ok(suspended) => {
-                self.active_eval = Some(ActiveEval::Tier0(suspended));
+                self.active_eval = Some(ActiveEval::Reference(suspended));
                 Ok(())
             }
             Err(report) => {
@@ -274,23 +274,27 @@ impl VmSession {
         }
     }
 
-    fn try_prepare_coop_tier1(
+    fn try_prepare_coop_engine(
         &mut self,
         entry: &Name,
-    ) -> Option<(Arc<Tier1Prepared>, Option<NativeCode>)> {
+    ) -> Option<(Arc<EnginePrepared>, Option<NativeCode>)> {
         match self.tier {
-            ExecutionTier::Tier0 => None,
-            ExecutionTier::Tier1 => self
-                .get_or_prepare_tier1(entry, None)
+            ExecutionTier::Reference => None,
+            ExecutionTier::Engine => self
+                .get_or_prepare_engine(entry, None)
                 .ok()
                 .map(|image| (image, None)),
-            ExecutionTier::Tier2 => self.get_or_prepare_tier2(entry, None).ok().map(|compiled| {
-                let native = NativeCode {
-                    loops: Arc::clone(&compiled.loops),
-                    regions: Arc::clone(&compiled.regions),
-                };
-                (Arc::clone(&compiled.bytecode), Some(native))
-            }),
+            ExecutionTier::EngineNative => {
+                self.get_or_prepare_native(entry, None)
+                    .ok()
+                    .map(|compiled| {
+                        let native = NativeCode {
+                            loops: Arc::clone(&compiled.loops),
+                            regions: Arc::clone(&compiled.regions),
+                        };
+                        (Arc::clone(&compiled.bytecode), Some(native))
+                    })
+            }
         }
     }
 
@@ -303,7 +307,7 @@ impl VmSession {
                 stdout: String::new(),
                 stderr: String::new(),
             }),
-            Some(ActiveEval::Tier0(t0)) => {
+            Some(ActiveEval::Reference(t0)) => {
                 let mut slot = Some(t0);
                 let status = step_session_eval(
                     &mut self.heap,
@@ -314,11 +318,11 @@ impl VmSession {
                     self.host_callbacks.as_deref_mut(),
                 );
                 if let Some(next) = slot {
-                    self.active_eval = Some(ActiveEval::Tier0(next));
+                    self.active_eval = Some(ActiveEval::Reference(next));
                 }
                 status
             }
-            Some(ActiveEval::Tier1(t1)) => {
+            Some(ActiveEval::Engine(t1)) => {
                 let (next, out) = t1.step_slice(
                     &mut self.heap,
                     &mut self.persistent,
@@ -326,10 +330,10 @@ impl VmSession {
                     self.host_callbacks.as_deref_mut(),
                 );
                 if let Some(suspended) = next {
-                    self.active_eval = Some(ActiveEval::Tier1(suspended));
+                    self.active_eval = Some(ActiveEval::Engine(suspended));
                 }
                 if let Some(counters) = out.counters {
-                    self.last_tier2_counters = Some(counters);
+                    self.last_native_counters = Some(counters);
                 }
                 out.status
             }
@@ -361,7 +365,7 @@ impl VmSession {
         };
         let rollback_module = active.rollback_module().map(str::to_owned);
         let report = match active {
-            ActiveEval::Tier0(mut state) => {
+            ActiveEval::Reference(mut state) => {
                 // Finalizers run to the end: no debugger stops them.
                 state.debug = None;
                 abandon_session_eval(
@@ -372,7 +376,7 @@ impl VmSession {
                     self.host_callbacks.as_deref_mut(),
                 )
             }
-            ActiveEval::Tier1(state) => state.abandon(
+            ActiveEval::Engine(state) => state.abandon(
                 &mut self.heap,
                 &mut self.persistent,
                 self.host_callbacks.as_deref_mut(),
@@ -446,7 +450,7 @@ impl VmSession {
         let mut heap = Heap::new();
         let skip_refs: Vec<&str> = skip_groups.iter().map(String::as_str).collect();
         let results = match self.tier {
-            ExecutionTier::Tier0 => execute_tests_program_with_host(
+            ExecutionTier::Reference => execute_tests_program_with_host(
                 &mut heap,
                 self.program.program(),
                 entry,
@@ -456,7 +460,7 @@ impl VmSession {
                 &skip_refs,
                 self.host_mode,
             ),
-            ExecutionTier::Tier1 => match tier1::execute_tests_program_with_host(
+            ExecutionTier::Engine => match engine::execute_tests_program_with_host(
                 &mut heap,
                 self.program.program(),
                 entry,
@@ -478,7 +482,7 @@ impl VmSession {
                     self.host_mode,
                 ),
             },
-            ExecutionTier::Tier2 => match tier2::execute_tests_program_with_host(
+            ExecutionTier::EngineNative => match native::execute_tests_program_with_host(
                 &mut heap,
                 self.program.program(),
                 entry,

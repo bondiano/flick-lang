@@ -6,7 +6,7 @@ use std::process::{Child, Command, Stdio};
 
 use flick_core::ir::Lit;
 
-use crate::tier0::{Error, Heap, Value};
+use crate::reference::{Error, Heap, Value};
 
 use super::error_map::{
     list_slice, opt_none, opt_some, option_some, string_list_to_vec, vec_to_string_list,

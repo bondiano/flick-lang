@@ -3,8 +3,8 @@
 use std::collections::BTreeSet;
 
 use super::verify_bytecode::BytecodeVerifyError;
-use crate::tier1::machine_scalar_handlers::{MAX_SCALAR_SLOTS, ScalarSrc, UnfoldedScalarOp};
-use crate::tier1::opcode::{PoolNodeKind, PoolVal, Prepared};
+use crate::engine::machine_scalar_handlers::{MAX_SCALAR_SLOTS, ScalarSrc, UnfoldedScalarOp};
+use crate::engine::opcode::{PoolNodeKind, PoolVal, Prepared};
 
 fn check_scalar_reg(label: &str, r: u8) -> Result<(), BytecodeVerifyError> {
     if usize::from(r) >= MAX_SCALAR_SLOTS {

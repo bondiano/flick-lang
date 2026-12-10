@@ -11,13 +11,13 @@ use flick_core::ir::memory::{Name, Program};
 use super::format::{describe_cause, extract_unhandled_effect, is_interrupt_cause, render_value};
 use super::program::SessionProgram;
 use super::{HandlerKind, VmSession};
-use crate::sandbox::{SandboxConfig, check_program_capabilities};
-use crate::tier0::{
+use crate::reference::{
     Heap, HostMode, ProgramOutcome, SessionHandlerKind, SessionPersistentState, SessionRunSpec,
     SessionStepStatus, SuspendedSessionEval, Value, allocate_execution_id,
     build_session_layer_value, execute_session_step, shutdown_persistent_state, start_session_eval,
     step_session_eval,
 };
+use crate::sandbox::{SandboxConfig, check_program_capabilities};
 
 /// Monotonic background job identifier (`1, 2, ...`).
 pub type JobId = u64;

@@ -25,9 +25,15 @@ let main () =
 
     for (label, extra_args) in [
         ("default", &[][..]),
-        ("tier2-explicit", &["--vm-tier", "2"][..]),
-        ("tier1-explicit", &["--vm-tier", "1"][..]),
-        ("tier0", &["--vm-tier", "0"][..]),
+        (
+            "native-explicit",
+            &["--vm-tier", "engine", "--native", "on"][..],
+        ),
+        (
+            "engine-explicit",
+            &["--vm-tier", "engine", "--native", "off"][..],
+        ),
+        ("reference", &["--vm-tier", "reference"][..]),
     ] {
         let (mut reader, writer) = io::pipe().expect("os pipe");
         let stderr_writer = writer.try_clone().expect("clone pipe writer");
@@ -54,7 +60,7 @@ let main () =
 }
 
 #[test]
-fn cli_vm_run_streams_stdout_before_process_exit_on_tiers_0_and_1() {
+fn cli_vm_run_streams_stdout_before_process_exit_on_reference_and_the_engine() {
     let main = r#"
 module App.Main exposing (main)
 
@@ -70,8 +76,8 @@ let main () =
     );
 
     for (label, extra_args) in [
-        ("tier1-default", &[][..]),
-        ("tier0", &["--vm-tier", "0"][..]),
+        ("engine-default", &[][..]),
+        ("reference", &["--vm-tier", "reference"][..]),
     ] {
         let mut child = Command::new(env!("CARGO_BIN_EXE_flick"))
             .args(["--quiet", "--offline", "run", "--target", "vm"])

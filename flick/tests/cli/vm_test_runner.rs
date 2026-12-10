@@ -1,11 +1,12 @@
 //! CLI regression tests for `flick test --target vm` discovery, `--list`,
-//! `--filter`, `Test.only`, `Test.skip`, and `--forbid-only` across Tier 0 and Tier 1.
+//! `--filter`, `Test.only`, `Test.skip`, and `--forbid-only` on every VM tier.
 
 use std::fs;
 use std::path::Path;
 use std::process::{Command, Output};
 
 use crate::common::{APP, project};
+use crate::vm::VM_TIERS;
 
 fn stdout(out: &Output) -> String {
     String::from_utf8_lossy(&out.stdout).into_owned()
@@ -15,8 +16,9 @@ fn stderr(out: &Output) -> String {
     String::from_utf8_lossy(&out.stderr).into_owned()
 }
 
-fn vm_test(dir: &Path, tier: &str, extra: &[&str]) -> Output {
-    let mut args = vec!["test", "--target", "vm", "--vm-tier", tier];
+fn vm_test(dir: &Path, tier: &[&str], extra: &[&str]) -> Output {
+    let mut args = vec!["test", "--target", "vm"];
+    args.extend_from_slice(tier);
     args.extend_from_slice(extra);
     Command::new(env!("CARGO_BIN_EXE_flick"))
         .args(&args)
@@ -67,16 +69,16 @@ let tests = [
     fs::create_dir_all(dir.join("test/App")).expect("test dir");
     fs::write(dir.join("test/App/SelectTest.fl"), suite).expect("write suite");
 
-    for tier in ["0", "1", "2"] {
+    for tier in VM_TIERS {
         let _ = fs::remove_file(&marker);
 
         // 1. `--list --filter selected` must print only `selected` and run ZERO bodies.
         let listed = vm_test(&dir, tier, &["--list", "--filter", "selected"]);
-        assert!(listed.status.success(), "tier {tier}: {}", stderr(&listed));
+        assert!(listed.status.success(), "{tier:?}: {}", stderr(&listed));
         assert_eq!(stdout(&listed), "App.SelectTest > selected\n");
         assert!(
             !marker.exists(),
-            "tier {tier}: --list --filter executed unselected `noise` body and created marker"
+            "{tier:?}: --list --filter executed unselected `noise` body and created marker"
         );
 
         // 2. `--forbid-only --filter selected` (positive control when no `only` exists)
@@ -94,11 +96,7 @@ let tests = [
                 "json",
             ],
         );
-        assert!(
-            filtered.status.success(),
-            "tier {tier}: {}",
-            stderr(&filtered)
-        );
+        assert!(filtered.status.success(), "{tier:?}: {}", stderr(&filtered));
         let report = json_report(&filtered);
         assert_eq!(report["passed"], 1);
         assert_eq!(report["failed"], 0);
@@ -106,7 +104,7 @@ let tests = [
         assert_eq!(report["tests"][0]["name"], "App.SelectTest > selected");
         assert!(
             !marker.exists(),
-            "tier {tier}: --filter selected executed unselected `noise` body"
+            "{tier:?}: --filter selected executed unselected `noise` body"
         );
 
         // 3. Positive control: `--filter noise` runs `noise` and creates the marker.
@@ -117,13 +115,13 @@ let tests = [
         );
         assert!(
             noise.status.success(),
-            "tier {tier}: stdout={}\nstderr={}",
+            "{tier:?}: stdout={}\nstderr={}",
             stdout(&noise),
             stderr(&noise)
         );
         assert!(
             marker.exists(),
-            "tier {tier}: positive control `--filter noise` should create marker"
+            "{tier:?}: positive control `--filter noise` should create marker"
         );
         let _ = fs::remove_file(&marker);
     }
@@ -165,7 +163,7 @@ let tests = [
     fs::create_dir_all(dir.join("test/App")).expect("test dir");
     fs::write(dir.join("test/App/OnlyTest.fl"), suite).expect("write suite");
 
-    for tier in ["0", "1", "2"] {
+    for tier in VM_TIERS {
         let _ = fs::remove_file(&marker_only);
         let _ = fs::remove_file(&marker_other);
 
@@ -174,52 +172,52 @@ let tests = [
         assert_eq!(
             forbidden.status.code(),
             Some(1),
-            "tier {tier}: expected exit 1:\nstdout={}\nstderr={}",
+            "{tier:?}: expected exit 1:\nstdout={}\nstderr={}",
             stdout(&forbidden),
             stderr(&forbidden)
         );
         assert_eq!(
             stdout(&forbidden),
             "--forbid-only: 1 test is marked only\n  App.OnlyTest > selected\n",
-            "tier {tier}: --forbid-only output mismatch"
+            "{tier:?}: --forbid-only output mismatch"
         );
         assert!(
             !marker_only.exists() && !marker_other.exists(),
-            "tier {tier}: --forbid-only must not run any test body"
+            "{tier:?}: --forbid-only must not run any test body"
         );
 
         // 2. `--list` with `Test.only` lists only the `only` case and runs ZERO bodies.
         let listed = vm_test(&dir, tier, &["--list"]);
-        assert!(listed.status.success(), "tier {tier}: {}", stderr(&listed));
+        assert!(listed.status.success(), "{tier:?}: {}", stderr(&listed));
         assert_eq!(stdout(&listed), "App.OnlyTest > selected\n");
         assert!(
             !marker_only.exists() && !marker_other.exists(),
-            "tier {tier}: --list must not run any test body"
+            "{tier:?}: --list must not run any test body"
         );
 
         // 3. Normal run with `Test.only` runs ONLY `selected` and skips `ordinary`.
         let ran = vm_test(&dir, tier, &["--seed", "5", "--reporter", "json"]);
         assert!(
             ran.status.success(),
-            "tier {tier}: stdout={}\nstderr={}",
+            "{tier:?}: stdout={}\nstderr={}",
             stdout(&ran),
             stderr(&ran)
         );
         let report = json_report(&ran);
-        assert_eq!(report["passed"], 1, "tier {tier}: {report}");
-        assert_eq!(report["failed"], 0, "tier {tier}: {report}");
-        assert_eq!(report["skipped"], 1, "tier {tier}: {report}");
+        assert_eq!(report["passed"], 1, "{tier:?}: {report}");
+        assert_eq!(report["failed"], 0, "{tier:?}: {report}");
+        assert_eq!(report["skipped"], 1, "{tier:?}: {report}");
         assert_eq!(report["tests"][0]["name"], "App.OnlyTest > selected");
         assert_eq!(report["tests"][0]["status"], "passed");
         assert_eq!(report["tests"][1]["name"], "App.OnlyTest > ordinary");
         assert_eq!(report["tests"][1]["status"], "skipped");
         assert!(
             marker_only.exists(),
-            "tier {tier}: expected `selected` only test to execute"
+            "{tier:?}: expected `selected` only test to execute"
         );
         assert!(
             !marker_other.exists(),
-            "tier {tier}: ordinary test body must NOT execute when another test is `Test.only`"
+            "{tier:?}: ordinary test body must NOT execute when another test is `Test.only`"
         );
     }
 }
@@ -264,40 +262,36 @@ let tests = [
     fs::write(dir.join("test/App/ATest.fl"), mod_a).expect("write ATest");
     fs::write(dir.join("test/App/BTest.fl"), mod_b).expect("write BTest");
 
-    for tier in ["0", "1", "2"] {
+    for tier in VM_TIERS {
         let _ = fs::remove_file(&marker_a);
 
         // `--forbid-only` must see BTest's `only` tests before executing ATest.
         let forbidden = vm_test(&dir, tier, &["--forbid-only", "--filter", "side_effect"]);
-        assert_eq!(
-            forbidden.status.code(),
-            Some(1),
-            "tier {tier}: {forbidden:?}"
-        );
+        assert_eq!(forbidden.status.code(), Some(1), "{tier:?}: {forbidden:?}");
         assert_eq!(
             stdout(&forbidden),
             "--forbid-only: 2 tests are marked only\n  App.BTest > focused > one\n  App.BTest > focused > two\n"
         );
         assert!(
             !marker_a.exists(),
-            "tier {tier}: --forbid-only ran earlier module before rejecting later module's only"
+            "{tier:?}: --forbid-only ran earlier module before rejecting later module's only"
         );
 
         // Without `--forbid-only`, ATest's test must be skipped without executing its body.
         let ran = vm_test(&dir, tier, &["--seed", "9", "--reporter", "json"]);
-        assert!(ran.status.success(), "tier {tier}: {}", stderr(&ran));
+        assert!(ran.status.success(), "{tier:?}: {}", stderr(&ran));
         let report = json_report(&ran);
-        assert_eq!(report["passed"], 2, "tier {tier}: {report}");
-        assert_eq!(report["failed"], 0, "tier {tier}: {report}");
-        assert_eq!(report["skipped"], 1, "tier {tier}: {report}");
+        assert_eq!(report["passed"], 2, "{tier:?}: {report}");
+        assert_eq!(report["failed"], 0, "{tier:?}: {report}");
+        assert_eq!(report["skipped"], 1, "{tier:?}: {report}");
         assert!(
             !marker_a.exists(),
-            "tier {tier}: ordinary test in earlier module ran despite Test.only in later module"
+            "{tier:?}: ordinary test in earlier module ran despite Test.only in later module"
         );
     }
 }
 
-fn assert_timeout_case(dir: &Path, tier: &str, filter: &str, expected_msg: &str) {
+fn assert_timeout_case(dir: &Path, tier: &[&str], filter: &str, expected_msg: &str) {
     let out = vm_test(
         dir,
         tier,
@@ -306,13 +300,13 @@ fn assert_timeout_case(dir: &Path, tier: &str, filter: &str, expected_msg: &str)
     assert_eq!(
         out.status.code(),
         Some(1),
-        "tier {tier} ({filter}): expected exit 1:\nstdout={}\nstderr={}",
+        "{tier:?} ({filter}): expected exit 1:\nstdout={}\nstderr={}",
         stdout(&out),
         stderr(&out)
     );
     let report = json_report(&out);
-    assert_eq!(report["passed"], 0, "tier {tier} ({filter}): {report}");
-    assert_eq!(report["failed"], 1, "tier {tier} ({filter}): {report}");
+    assert_eq!(report["passed"], 0, "{tier:?} ({filter}): {report}");
+    assert_eq!(report["failed"], 1, "{tier:?} ({filter}): {report}");
     assert_eq!(report["tests"][0]["status"], "failed");
     assert_eq!(report["tests"][0]["kind"], "timeout");
     assert_eq!(report["tests"][0]["message"], expected_msg);
@@ -374,12 +368,12 @@ let tests = [
     fs::create_dir_all(dir.join("test/App")).expect("test dir");
     fs::write(dir.join("test/App/TimeoutTest.fl"), suite).expect("write TimeoutTest");
 
-    for tier in ["0", "1", "2"] {
+    for tier in VM_TIERS {
         let _ = fs::remove_file(&cleanup_marker);
         assert_timeout_case(&dir, tier, "explicit_slow", "timed out after 1 ms");
         assert!(
             cleanup_marker.exists(),
-            "tier {tier}: timed-out effect test must run scope finalizers"
+            "{tier:?}: timed-out effect test must run scope finalizers"
         );
         assert_timeout_case(&dir, tier, "cli_default_slow", "timed out after 5 ms");
 
@@ -398,7 +392,7 @@ let tests = [
             );
             assert!(
                 out.status.success(),
-                "tier {tier} ({passing_filter}): stdout={}\nstderr={}",
+                "{tier:?} ({passing_filter}): stdout={}\nstderr={}",
                 stdout(&out),
                 stderr(&out)
             );

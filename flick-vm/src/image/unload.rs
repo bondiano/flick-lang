@@ -6,10 +6,10 @@ use std::mem;
 use flick_core::ir::memory::Name;
 
 use super::ImageError;
+use crate::reference::{Data, LazyState};
 use crate::session::VmSession;
-use crate::tier0::{Data, LazyState};
 
-/// Per-module count of currently live slots on a session's counted [`crate::tier0::Heap`].
+/// Per-module count of currently live slots on a session's counted [`crate::reference::Heap`].
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct HeapInventory {
     pub by_module: BTreeMap<String, usize>,

@@ -11,13 +11,13 @@ use flick_core::numeric::{
 };
 use flick_core::opt::{js_number, json_string};
 
-use crate::stdlib::hooks::{Fuel, VmHooks, charge};
-use crate::stdlib::host;
-use crate::tier0::causes::StoredReason;
-use crate::tier0::{
+use crate::reference::causes::StoredReason;
+use crate::reference::{
     CronData, Data, DateTimeData, DurationData, Error, ExitData, GraphData, GraphEdge, GraphNode,
     GraphWalkerData, Heap, ObjectId, ObjectToken, TimeZoneData, Value, tagged_boundary,
 };
+use crate::stdlib::hooks::{Fuel, VmHooks, charge};
+use crate::stdlib::host;
 
 mod arbitrary_fmt;
 mod arbitrary_ops;

@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value as Json, json};
 
-use crate::tier0::Error;
+use crate::reference::Error;
 
 pub(crate) mod wire;
 

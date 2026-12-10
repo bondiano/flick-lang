@@ -6,7 +6,7 @@
 //! - **Verifier is the security boundary**: `#988`'s `compiler_hash` and
 //!   `memory_ir_hash` header digests are *compatibility* checks only (preventing
 //!   accidental cross-version loading), NOT a security boundary. Untrusted
-//!   images and tier-1 bytecode must pass [`verify_image`] / [`verify_image_bytes`]
+//!   images and Engine bytecode must pass [`verify_image`] / [`verify_image_bytes`]
 //!   and [`verify_bytecode`] before loading or execution.
 //! - **Future native regions**: Any future native/JIT compilation tier must
 //!   compile exclusively from [`verify_bytecode`]-verified bytecode and cap
@@ -68,7 +68,7 @@ pub enum SandboxError {
         binding: String,
         span: Option<MemorySpan>,
     },
-    /// Tier-1 register bytecode failed structural verification.
+    /// Engine register bytecode failed structural verification.
     BytecodeVerification(BytecodeVerifyError),
     /// A `VmImage` failed structural or security verification.
     ImageVerification(ImageVerifyError),

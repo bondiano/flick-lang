@@ -6,7 +6,7 @@
 use flick_backend::{Abi, AbiConversion, AbiDirection, ValueAbi, ValueAbiEntry, ValueAbiRefusal};
 
 use super::{PluginError, PluginValue};
-use crate::tier0::{Data, Error, Heap, Value};
+use crate::reference::{Data, Error, Heap, Value};
 
 pub const VALUE_ABI_NAME: &str = "flick.vm-plugin";
 pub const VALUE_ABI_VERSION: &str = "0.1.0";

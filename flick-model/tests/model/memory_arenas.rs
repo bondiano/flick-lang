@@ -4,7 +4,7 @@ use flick_core::ir::memory::{
     Block, Exit, Function, Global, Instruction, Intrinsic, Name, Operation, Program, ValueRep,
 };
 use flick_core::opt::perceus;
-use flick_vm::tier0::{Error, Heap, execute_program};
+use flick_vm::reference::{Error, Heap, execute_program};
 use std::collections::BTreeMap;
 
 fn bind(binding: u32, value: Operation) -> Instruction {

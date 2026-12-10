@@ -1,4 +1,4 @@
-//! Resumable CLI runner state machine shared between tier 0 and tier 1.
+//! Resumable CLI runner state machine shared between Reference and the Engine.
 //!
 //! All argument parsing, `Cli.Value` dictionary method resolution, `Result`
 //! unwrapping, options-record construction, and `CliError` formatting live
@@ -10,8 +10,8 @@ use std::mem;
 
 use flick_core::ir::Lit;
 
+use crate::reference::{Data, DictionaryValue, Error, Heap, Value};
 use crate::stdlib::hooks::{VmHooks, charge};
-use crate::tier0::{Data, DictionaryValue, Error, Heap, Value};
 
 use super::args::{self, Action};
 use super::{CliMultiplicity, expect_spec, read_string_list};

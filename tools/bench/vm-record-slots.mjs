@@ -90,7 +90,7 @@ function build(binary, input, out) {
 
 async function execute(binary, image) {
   const start = performance.now();
-  const child = spawn(binary, ["run", "--target", "vm", "--vm-tier", "1", image, "--", "1"]);
+  const child = spawn(binary, ["run", "--target", "vm", "--vm-tier", "engine", "--native", "off", image, "--", "1"]);
   const lines = [];
   let readyMs;
   let error = "";

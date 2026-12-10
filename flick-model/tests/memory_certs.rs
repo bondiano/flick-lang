@@ -1,4 +1,4 @@
-//! Lean trace-checking certificates for `flick_vm::tier0` executions (#979).
+//! Lean trace-checking certificates for `flick_vm::reference` executions (#979).
 //!
 //! Emits Lean trace certificates for:
 //! 1. All 49 `memory_source.rs` corpus cases;
@@ -10,7 +10,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use flick_model::run::{self, CountedMain};
-use flick_vm::tier0::{
+use flick_vm::reference::{
     ExecutionTrace, Heap, LeanRule, execute_main_program_traced, execute_rooted_main_program_traced,
 };
 use memory_cases::{MEMORY_SOURCE_CASES, generated_programs, sanitize_ident};

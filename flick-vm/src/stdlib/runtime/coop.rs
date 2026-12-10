@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::tier0::{Data, Error, ExitData, Heap, Value};
+use crate::reference::{Data, Error, ExitData, Heap, Value};
 
 /// Default deterministic virtual clock start time (2025-06-15T17:46:40Z in ns).
 pub const DEFAULT_VIRTUAL_NOW_NS: u64 = 1_750_000_000_000_000_000;

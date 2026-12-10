@@ -112,7 +112,7 @@ fn status(model: &Debugger, palette: Palette) -> Vec<Span<'static>> {
     };
     let mut rest = String::new();
     if model.outcome.is_none() {
-        let _ = write!(rest, " · tier 1 · fiber {}", model.snapshot.fiber);
+        let _ = write!(rest, " · Engine · fiber {}", model.snapshot.fiber);
         if let Some(fuel) = model.snapshot.fuel {
             let _ = write!(rest, " · fuel {fuel}");
         }

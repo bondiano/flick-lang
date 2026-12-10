@@ -16,10 +16,10 @@ use flick_core::ir::memory::{Name, Program};
 use flick_core::project::{self, Host, TargetOverride};
 use flick_core::repl::lower_compilation;
 use flick_core::source::SourceMap;
+use flick_vm::engine::{self, native};
+use flick_vm::reference::{self, ExecutionReport, Heap, HostMode, ProgramOutcome, Value};
 use flick_vm::runner::StdioConsoleSink;
 use flick_vm::sandbox::SandboxConfig;
-use flick_vm::tier0::{self, ExecutionReport, Heap, HostMode, ProgramOutcome, Value};
-use flick_vm::{tier1, tier2};
 
 static FIXTURE_LIB: OnceLock<PathBuf> = OnceLock::new();
 static C_STATE_MUTEX: Mutex<()> = Mutex::new(());
@@ -154,32 +154,38 @@ pub fn compile_vm_source(source: &str) -> LoweredVm {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ExecTier {
-    Tier0,
-    Tier1,
-    Tier2,
+    Reference,
+    Engine,
+    EngineNative,
 }
 
-pub const ALL_TIERS: [ExecTier; 3] = [ExecTier::Tier0, ExecTier::Tier1, ExecTier::Tier2];
+pub const ALL_TIERS: [ExecTier; 3] = [
+    ExecTier::Reference,
+    ExecTier::Engine,
+    ExecTier::EngineNative,
+];
 
 pub fn run_on_tier(lowered: &LoweredVm, tier: ExecTier) -> (Heap, ExecutionReport) {
     let mut heap = Heap::new();
     let report = match (tier, lowered.root.as_ref()) {
-        (ExecTier::Tier0, Some(root)) => tier0::execute_rooted_main_program_outcome_with_host(
+        (ExecTier::Reference, Some(root)) => {
+            reference::execute_rooted_main_program_outcome_with_host(
+                &mut heap,
+                &lowered.program,
+                &lowered.entry,
+                root,
+                u64::MAX,
+                HostMode::LiveOs,
+            )
+        }
+        (ExecTier::Reference, None) => reference::execute_main_program_outcome_with_host(
             &mut heap,
             &lowered.program,
             &lowered.entry,
-            root,
             u64::MAX,
             HostMode::LiveOs,
         ),
-        (ExecTier::Tier0, None) => tier0::execute_main_program_outcome_with_host(
-            &mut heap,
-            &lowered.program,
-            &lowered.entry,
-            u64::MAX,
-            HostMode::LiveOs,
-        ),
-        (ExecTier::Tier1, Some(root)) => tier1::execute_rooted_main_program_outcome_with_args(
+        (ExecTier::Engine, Some(root)) => engine::execute_rooted_main_program_outcome_with_args(
             &mut heap,
             &lowered.program,
             &lowered.entry,
@@ -188,34 +194,36 @@ pub fn run_on_tier(lowered: &LoweredVm, tier: ExecTier) -> (Heap, ExecutionRepor
             HostMode::LiveOs,
             Vec::new(),
         )
-        .expect("tier1 prepare"),
-        (ExecTier::Tier1, None) => tier1::execute_main_program_outcome_with_host(
+        .expect("engine prepare"),
+        (ExecTier::Engine, None) => engine::execute_main_program_outcome_with_host(
             &mut heap,
             &lowered.program,
             &lowered.entry,
             u64::MAX,
             HostMode::LiveOs,
         )
-        .expect("tier1 prepare"),
-        (ExecTier::Tier2, Some(root)) => tier2::execute_rooted_main_program_outcome_with_args(
+        .expect("engine prepare"),
+        (ExecTier::EngineNative, Some(root)) => {
+            native::execute_rooted_main_program_outcome_with_args(
+                &mut heap,
+                &lowered.program,
+                &lowered.entry,
+                root,
+                u64::MAX,
+                HostMode::LiveOs,
+                Vec::new(),
+            )
+            .expect("native prepare")
+        }
+        (ExecTier::EngineNative, None) => native::execute_main_program_outcome_with_args(
             &mut heap,
             &lowered.program,
             &lowered.entry,
-            root,
             u64::MAX,
             HostMode::LiveOs,
             Vec::new(),
         )
-        .expect("tier2 prepare"),
-        (ExecTier::Tier2, None) => tier2::execute_main_program_outcome_with_args(
-            &mut heap,
-            &lowered.program,
-            &lowered.entry,
-            u64::MAX,
-            HostMode::LiveOs,
-            Vec::new(),
-        )
-        .expect("tier2 prepare"),
+        .expect("native prepare"),
     };
     (heap, report)
 }
@@ -228,14 +236,14 @@ pub fn run_sandboxed_on_tier(
     let mut heap = Heap::new();
     let mut sink = StdioConsoleSink;
     let report = match tier {
-        ExecTier::Tier0 => tier0::execute_sandboxed_main_program_outcome(
+        ExecTier::Reference => reference::execute_sandboxed_main_program_outcome(
             &mut heap,
             &lowered.program,
             &lowered.entry,
             HostMode::LiveOs,
             sandbox,
         ),
-        ExecTier::Tier1 => tier1::execute_sandboxed_main_program_outcome_with_sink(
+        ExecTier::Engine => engine::execute_sandboxed_main_program_outcome_with_sink(
             &mut heap,
             &lowered.program,
             &lowered.entry,
@@ -245,8 +253,8 @@ pub fn run_sandboxed_on_tier(
             &mut sink,
             sandbox,
         )
-        .expect("tier1 sandboxed prepare"),
-        ExecTier::Tier2 => tier2::execute_sandboxed_main_program_outcome_with_sink(
+        .expect("engine sandboxed prepare"),
+        ExecTier::EngineNative => native::execute_sandboxed_main_program_outcome_with_sink(
             &mut heap,
             &lowered.program,
             &lowered.entry,
@@ -256,7 +264,7 @@ pub fn run_sandboxed_on_tier(
             &mut sink,
             sandbox,
         )
-        .expect("tier2 sandboxed prepare"),
+        .expect("native sandboxed prepare"),
     };
     (heap, report)
 }

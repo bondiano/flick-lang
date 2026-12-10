@@ -1,16 +1,16 @@
-//! Differential checks comparing `flick_vm::tier1` against `flick_vm::tier0`
+//! Differential checks comparing `flick_vm::engine` against `flick_vm::reference`
 //! on generated programs, generated effect-handler programs, and CLI fuel-prefix sweeps.
 
 use flick_model::generate;
 use flick_model::run;
 use flick_model::syntax::Path as ModelPath;
 use flick_model::types::Type;
-use flick_vm::stdlib;
-use flick_vm::tier0::{
+use flick_vm::engine;
+use flick_vm::reference::{
     Error as MemoryError, Heap, HostMode, ProgramOutcome, Value,
     execute_program_outcome as tier0_exec_program,
 };
-use flick_vm::tier1;
+use flick_vm::stdlib;
 
 use crate::memory_tier1_diff::is_tier1_subset;
 
@@ -103,7 +103,7 @@ fn compare_generated_profile(
     };
     let mut heap1 = Heap::new();
     let r1 = if is_unit_fn {
-        tier1::execute_main_program_outcome_with_host(
+        engine::execute_main_program_outcome_with_host(
             &mut heap1,
             &counted.program,
             &counted.entry,
@@ -111,7 +111,7 @@ fn compare_generated_profile(
             HostMode::Deterministic,
         )
     } else {
-        tier1::execute_program_outcome(&mut heap1, &counted.program, &counted.entry, vec![], fuel)
+        engine::execute_program_outcome(&mut heap1, &counted.program, &counted.entry, vec![], fuel)
     }
     .unwrap_or_else(|err| {
         panic!("seed {seed} (release={release}) tier1 prepare failed: {err}\n{source}")
@@ -286,7 +286,7 @@ let main () =
         let mut h0 = Heap::new();
         let r0 = counted.execute(&mut h0, 2_000_000);
         let mut h1 = Heap::new();
-        let r1 = tier1::execute_main_program_outcome_with_host(
+        let r1 = engine::execute_main_program_outcome_with_host(
             &mut h1,
             &counted.program,
             &counted.entry,
@@ -322,7 +322,7 @@ let main () =
                 .unwrap_or_else(|e| panic!("tier0 leak at fuel={fuel} (release={release}): {e}"));
 
             let mut ph1 = Heap::new();
-            let pr1 = tier1::execute_main_program_outcome_with_host(
+            let pr1 = engine::execute_main_program_outcome_with_host(
                 &mut ph1,
                 &counted.program,
                 &counted.entry,

@@ -1,4 +1,4 @@
-//! Tier-1 and tier-2 standalone execution of cold and warm [`VmImage`]s.
+//! Engine and native standalone execution of cold and warm [`VmImage`]s.
 
 use std::slice;
 
@@ -6,20 +6,20 @@ use flick_core::ir::memory::Name;
 
 use super::load::{restore_standalone_persistent, verify_hashes};
 use super::{ImageError, VmImage};
+use crate::engine::native;
+use crate::engine::{self, PrepareOpts, RunStats, session as engine_session};
+use crate::reference::{
+    Error, ExecutionReport, Heap, HostMode, ProgramOutcome, SessionPersistentState,
+    allocate_execution_id, shutdown_persistent_state,
+};
 use crate::sandbox::{
     SandboxConfig, SandboxError, check_program_capabilities, verify_bytecode, verify_image,
 };
 use crate::stdlib::ConsoleSink;
-use crate::tier0::{
-    Error, ExecutionReport, Heap, HostMode, ProgramOutcome, SessionPersistentState,
-    allocate_execution_id, shutdown_persistent_state,
-};
-use crate::tier1::{self, PrepareOpts, RunStats, session as tier1_session};
-use crate::tier2;
 
 /// Executes `entry` in a standalone [`VmImage`] (cold or warm) using the `main`
-/// protocol on tier 1, streaming console writes to `console_sink`.
-pub fn execute_image_main_tier1_with_sink(
+/// protocol on the Engine, streaming console writes to `console_sink`.
+pub fn execute_image_main_engine_with_sink(
     heap: &mut Heap,
     image: &VmImage,
     entry: &Name,
@@ -42,9 +42,9 @@ pub fn execute_image_main_tier1_with_sink(
 }
 
 /// Executes `entry` in a standalone [`VmImage`] (cold or warm) using the `main`
-/// protocol on tier 2 (Cranelift loops + pure regions over tier 1), streaming
+/// protocol with native code (Cranelift loops + pure regions over the Engine), streaming
 /// console writes to `console_sink`.
-pub fn execute_image_main_tier2_with_sink(
+pub fn execute_image_main_native_with_sink(
     heap: &mut Heap,
     image: &VmImage,
     entry: &Name,
@@ -67,8 +67,8 @@ pub fn execute_image_main_tier2_with_sink(
 }
 
 /// Executes `entry` in a standalone [`VmImage`] (cold or warm) using the `main`
-/// protocol on tier 1 under `sandbox`, streaming console writes to `console_sink`.
-pub fn execute_sandboxed_image_main_tier1_with_sink(
+/// protocol on the Engine under `sandbox`, streaming console writes to `console_sink`.
+pub fn execute_sandboxed_image_main_engine_with_sink(
     heap: &mut Heap,
     image: &VmImage,
     entry: &Name,
@@ -92,8 +92,8 @@ pub fn execute_sandboxed_image_main_tier1_with_sink(
 }
 
 /// Executes `entry` in a standalone [`VmImage`] (cold or warm) using the `main`
-/// protocol on tier 2 under `sandbox`, streaming console writes to `console_sink`.
-pub fn execute_sandboxed_image_main_tier2_with_sink(
+/// protocol with native code under `sandbox`, streaming console writes to `console_sink`.
+pub fn execute_sandboxed_image_main_native_with_sink(
     heap: &mut Heap,
     image: &VmImage,
     entry: &Name,
@@ -117,9 +117,9 @@ pub fn execute_sandboxed_image_main_tier2_with_sink(
 }
 
 /// Executes `entry` in a standalone [`VmImage`] (cold or warm) using the `main`
-/// protocol on tier 1 under `sandbox`, streaming console writes to `console_sink`
+/// protocol on the Engine under `sandbox`, streaming console writes to `console_sink`
 /// and returning deterministic [`RunStats`].
-pub fn execute_sandboxed_image_main_tier1_with_sink_measured(
+pub fn execute_sandboxed_image_main_engine_with_sink_measured(
     heap: &mut Heap,
     image: &VmImage,
     entry: &Name,
@@ -143,9 +143,9 @@ pub fn execute_sandboxed_image_main_tier1_with_sink_measured(
 }
 
 /// Executes `entry` in a standalone [`VmImage`] (cold or warm) using the `main`
-/// protocol on tier 2 under `sandbox`, streaming console writes to `console_sink`
+/// protocol with native code under `sandbox`, streaming console writes to `console_sink`
 /// and returning deterministic [`RunStats`].
-pub fn execute_sandboxed_image_main_tier2_with_sink_measured(
+pub fn execute_sandboxed_image_main_native_with_sink_measured(
     heap: &mut Heap,
     image: &VmImage,
     entry: &Name,
@@ -184,20 +184,19 @@ fn sandbox_error_to_vm_error(err: SandboxError) -> Error {
 
 #[expect(
     clippy::too_many_arguments,
-    reason = "internal tier-1/2 standalone measured image runner"
+    reason = "internal Engine standalone measured image runner"
 )]
 fn execute_image_main_bytecode_measured(
     heap: &mut Heap,
     image: &VmImage,
     entry: &Name,
-    use_tier2: bool,
+    use_native: bool,
     fuel: u64,
     host_mode: HostMode,
     program_args: Vec<String>,
     console_sink: Option<&mut (dyn ConsoleSink + 'static)>,
     sandbox: Option<&SandboxConfig>,
 ) -> Result<(ExecutionReport, RunStats), ImageError> {
-    let tier_label = if use_tier2 { "tier2" } else { "tier1" };
     verify_hashes(image)?;
     verify_image(image)?;
     if let Some(cfg) = sandbox
@@ -213,7 +212,7 @@ fn execute_image_main_bytecode_measured(
                 stdout: String::new(),
                 stderr: String::new(),
             },
-            RunStats::from_heap_only(tier_label, heap.stats()),
+            RunStats::from_heap_only("engine", use_native, heap.stats()),
         ));
     }
 
@@ -222,15 +221,15 @@ fn execute_image_main_bytecode_measured(
     let execution = allocate_execution_id();
     let mut persistent = restore_image_persistent(heap, image, is_warm, execution, sandbox)?;
 
-    if use_tier2 {
-        let t2 = match tier2::compile_prepared(bytecode) {
+    if use_native {
+        let t2 = match native::compile_prepared(bytecode) {
             Ok(prepared) => prepared,
             Err(err) => {
                 let _ = shutdown_persistent_state(heap, &mut persistent);
                 return Err(ImageError::Vm(err.to_string()));
             }
         };
-        Ok(tier1::execute_prepared_main_with_persistent_measured(
+        Ok(engine::execute_prepared_main_with_persistent_measured(
             heap,
             &t2.bytecode,
             Some((&t2.loops, &t2.regions)),
@@ -244,7 +243,7 @@ fn execute_image_main_bytecode_measured(
             sandbox,
         ))
     } else {
-        Ok(tier1::execute_prepared_main_with_persistent_measured(
+        Ok(engine::execute_prepared_main_with_persistent_measured(
             heap,
             &bytecode,
             None,
@@ -264,17 +263,17 @@ fn prepare_image_bytecode(
     image: &VmImage,
     entry: &Name,
     is_warm: bool,
-) -> Result<tier1::Prepared, ImageError> {
+) -> Result<engine::Prepared, ImageError> {
     let bytecode = if is_warm {
         let extra_codes = image.heap.referenced_codes();
         // Pre-initialized/migrated globals in a warm image may differ from
         // their static initializers, so disable compile-time closed-dict
-        // global folding while keeping all other tier-1 optimizations active.
+        // global folding while keeping all other Engine optimizations active.
         let opts = PrepareOpts {
             closed_dict_pool: false,
             ..PrepareOpts::all()
         };
-        tier1_session::prepare_session_with_opts(
+        engine_session::prepare_session_with_opts(
             image.program(),
             entry,
             image.root_layer(),
@@ -284,8 +283,8 @@ fn prepare_image_bytecode(
         .map_err(|err| ImageError::Vm(err.to_string()))?
     } else {
         match image.root_layer() {
-            Some(root) => tier1::prepare_rooted(image.program(), entry, root),
-            None => tier1::prepare(image.program(), entry),
+            Some(root) => engine::prepare_rooted(image.program(), entry, root),
+            None => engine::prepare(image.program(), entry),
         }
         .map_err(|err| ImageError::Vm(err.to_string()))?
     };
@@ -321,13 +320,13 @@ fn restore_image_persistent(
 
 #[expect(
     clippy::too_many_arguments,
-    reason = "internal tier-1/2 standalone image runner"
+    reason = "internal Engine standalone image runner"
 )]
 fn execute_image_main_bytecode(
     heap: &mut Heap,
     image: &VmImage,
     entry: &Name,
-    use_tier2: bool,
+    use_native: bool,
     fuel: u64,
     host_mode: HostMode,
     program_args: Vec<String>,
@@ -355,15 +354,15 @@ fn execute_image_main_bytecode(
     let execution = allocate_execution_id();
     let mut persistent = restore_image_persistent(heap, image, is_warm, execution, sandbox)?;
 
-    if use_tier2 {
-        let t2 = match tier2::compile_prepared(bytecode) {
+    if use_native {
+        let t2 = match native::compile_prepared(bytecode) {
             Ok(prepared) => prepared,
             Err(err) => {
                 let _ = shutdown_persistent_state(heap, &mut persistent);
                 return Err(ImageError::Vm(err.to_string()));
             }
         };
-        Ok(tier1_session::execute_prepared_main_with_persistent(
+        Ok(engine_session::execute_prepared_main_with_persistent(
             heap,
             &t2.bytecode,
             Some((&t2.loops, &t2.regions)),
@@ -377,7 +376,7 @@ fn execute_image_main_bytecode(
             sandbox,
         ))
     } else {
-        Ok(tier1_session::execute_prepared_main_with_persistent(
+        Ok(engine_session::execute_prepared_main_with_persistent(
             heap,
             &bytecode,
             None,

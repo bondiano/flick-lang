@@ -20,7 +20,7 @@ use flick_core::ir::memory::{
 use flick_core::ir::{BinOp, Lit};
 use flick_core::opt::perceus::{self, AggregatePolicy};
 use flick_model::run;
-use flick_vm::tier0::{Error, Heap, ProgramOutcome, Value, execute_program_outcome};
+use flick_vm::reference::{Error, Heap, ProgramOutcome, Value, execute_program_outcome};
 
 fn lower_source_with_policy(
     source: &str,

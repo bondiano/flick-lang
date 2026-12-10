@@ -17,6 +17,8 @@ use std::{fs, str};
 
 use common::flick_in;
 
+use crate::vm::VM_TIERS;
+
 fn success(dir: &Path, args: &[&str]) {
     let out = flick_in(dir, args);
     assert!(out.status.success(), "{args:?} failed: {out:?}");
@@ -213,7 +215,7 @@ fn the_mtl_planner_runs_pure_transformers_and_validates_cli_minutes() {
 
 #[test]
 #[ignore = "needs Node and the installed runtime"]
-fn the_mtl_planner_matches_js_on_vm_tier0_and_tier1() {
+fn the_mtl_planner_matches_js_on_vm_reference_and_engine() {
     let dir = common::example("mtl", "examples/mtl-vm-js-parity");
     #[cfg(unix)]
     {
@@ -248,22 +250,19 @@ fn the_mtl_planner_matches_js_on_vm_tier0_and_tier1() {
         let mut js_args = vec!["run", "--target", "js", "--"];
         js_args.extend_from_slice(args);
         let js = flick_in(&dir, &js_args);
-        for tier in ["0", "1", "2"] {
-            let mut vm_args = vec![
-                "run",
-                "--target",
-                "vm",
-                "--vm-tier",
+        for tier in VM_TIERS {
+            let vm_args = [
+                &["run", "--target", "vm"],
                 tier,
-                &vm_image_str,
-                "--",
-            ];
-            vm_args.extend_from_slice(args);
+                &[&vm_image_str, "--"],
+                args,
+            ]
+            .concat();
             let vm = flick_in(&dir, &vm_args);
             assert_eq!(
                 vm.status.code(),
                 js.status.code(),
-                "exit code mismatch for {args:?} (tier {tier}): vm={:?} js={:?}\nvm_err={}\njs_err={}",
+                "exit code mismatch for {args:?} ({tier:?}): vm={:?} js={:?}\nvm_err={}\njs_err={}",
                 vm.status,
                 js.status,
                 String::from_utf8_lossy(&vm.stderr),
@@ -272,12 +271,12 @@ fn the_mtl_planner_matches_js_on_vm_tier0_and_tier1() {
             assert_eq!(
                 String::from_utf8_lossy(&vm.stdout),
                 String::from_utf8_lossy(&js.stdout),
-                "stdout mismatch for {args:?} (tier {tier})"
+                "stdout mismatch for {args:?} ({tier:?})"
             );
             assert_eq!(
                 String::from_utf8_lossy(&vm.stderr),
                 String::from_utf8_lossy(&js.stderr),
-                "stderr mismatch for {args:?} (tier {tier})"
+                "stderr mismatch for {args:?} ({tier:?})"
             );
         }
     }
@@ -311,46 +310,37 @@ fn assert_mtl_tests_and_capabilities_match_js(dir: &Path) {
     );
     assert!(js_capabilities.status.success(), "{js_capabilities:?}");
 
-    for tier in ["0", "1", "2"] {
+    for tier in VM_TIERS {
         let vm_plan_tests = flick_in(
             dir,
             &[
-                "test",
-                "test/App/PlanTest.fl",
-                "--target",
-                "vm",
-                "--vm-tier",
+                &["test", "test/App/PlanTest.fl", "--target", "vm"],
                 tier,
-                "--seed",
-                "7",
-                "--reporter",
-                "json",
-            ],
+                &["--seed", "7", "--reporter", "json"],
+            ]
+            .concat(),
         );
         assert!(vm_plan_tests.status.success(), "{vm_plan_tests:?}");
         assert_eq!(
             String::from_utf8_lossy(&vm_plan_tests.stdout),
             String::from_utf8_lossy(&js_plan_tests.stdout),
-            "PlanTest JSON mismatch vs js on tier {tier}"
+            "PlanTest JSON mismatch vs js on {tier:?}"
         );
 
         let vm_capabilities = flick_in(
             dir,
             &[
-                "run",
-                "--target",
-                "vm",
-                "--vm-tier",
+                &["run", "--target", "vm"],
                 tier,
-                "--entry",
-                "App.Capabilities",
-            ],
+                &["--entry", "App.Capabilities"],
+            ]
+            .concat(),
         );
         assert!(vm_capabilities.status.success(), "{vm_capabilities:?}");
         assert_eq!(
             String::from_utf8_lossy(&vm_capabilities.stdout),
             String::from_utf8_lossy(&js_capabilities.stdout),
-            "App.Capabilities stdout mismatch vs js on tier {tier}"
+            "App.Capabilities stdout mismatch vs js on {tier:?}"
         );
     }
 }

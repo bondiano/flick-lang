@@ -3,7 +3,7 @@
 //!
 //! A [`VmImage`] captures a selected set of modules (or an entire live
 //! [`crate::session::VmSession`]): closed type interfaces, memory-IR slices,
-//! optional tier-1 prepared bytecode metadata, global table entries, and a
+//! optional Engine prepared bytecode metadata, global table entries, and a
 //! sharing- and cycle-preserving snapshot of heap values reachable from those
 //! globals.
 
@@ -43,11 +43,11 @@ pub use save::{
     save_session_modules,
 };
 pub use tier_run::{
-    execute_image_main_tier1_with_sink, execute_image_main_tier2_with_sink,
-    execute_sandboxed_image_main_tier1_with_sink,
-    execute_sandboxed_image_main_tier1_with_sink_measured,
-    execute_sandboxed_image_main_tier2_with_sink,
-    execute_sandboxed_image_main_tier2_with_sink_measured,
+    execute_image_main_engine_with_sink, execute_image_main_native_with_sink,
+    execute_sandboxed_image_main_engine_with_sink,
+    execute_sandboxed_image_main_engine_with_sink_measured,
+    execute_sandboxed_image_main_native_with_sink,
+    execute_sandboxed_image_main_native_with_sink_measured,
 };
 pub use unload::{
     HeapInventory, UnloadReport, reclaim_unloaded, session_heap_inventory, unload_module,
@@ -124,11 +124,14 @@ pub struct ModuleRecord {
     pub foreign_schemes: BTreeMap<String, Type>,
 }
 
-/// Optional tier-1 preparation metadata bundled when the entry is tier-1-preparable.
+/// Optional Engine preparation metadata bundled when the entry is Engine-preparable.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PreparedMetadata {
     pub entry: Name,
-    pub tier1_version: u32,
+    /// Stored under the key images were written with before the tiers were
+    /// renamed, so the image encoding is unchanged.
+    #[serde(rename = "tier1_version")]
+    pub engine_version: u32,
     pub functions: usize,
     pub instructions: usize,
     pub fused_compute: usize,
@@ -217,7 +220,7 @@ impl VmImage {
         &self.program
     }
 
-    /// Returns optional tier-1 prepared bytecode metadata if present.
+    /// Returns optional Engine prepared bytecode metadata if present.
     #[must_use]
     pub fn prepared(&self) -> Option<&PreparedMetadata> {
         self.prepared.as_ref()

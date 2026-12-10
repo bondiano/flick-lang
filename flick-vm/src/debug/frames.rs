@@ -47,8 +47,8 @@ pub struct DebugContinuation {
 pub struct DebugFrame {
     /// The global the function belongs to, such as `Main.fact`.
     pub function: String,
-    /// The next instruction, a bytecode `pc` on tier 1 and a memory-IR
-    /// instruction index of the current block on tier 0.
+    /// The next instruction, a bytecode `pc` on the Engine and a memory-IR
+    /// instruction index of the current block on Reference.
     pub next_pc: usize,
     /// Where the frame is in the source.
     pub span: Option<MemorySpan>,
@@ -71,7 +71,7 @@ pub struct DebugSnapshot {
     pub total_frames: usize,
     pub selected_frame: usize,
     /// Available bytecode around the selected frame's next instruction
-    /// (tier 1 only).
+    /// (the Engine only).
     pub instructions: Vec<(usize, String)>,
     pub registers: Vec<(usize, String)>,
     pub stdout: String,

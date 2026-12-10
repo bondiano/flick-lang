@@ -162,7 +162,7 @@ mod tests {
     use super::super::completions_ps::ps_quote;
     use super::super::{CliMultiplicity, CliParam, CliSpec};
     use super::*;
-    use crate::tier0::Value;
+    use crate::reference::Value;
 
     fn command(name: &str) -> CliSpec {
         CliSpec {

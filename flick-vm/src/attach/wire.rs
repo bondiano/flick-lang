@@ -15,13 +15,13 @@ use flick_core::types::Type;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
+use crate::engine::opcode::PrepareError;
+use crate::engine::session as engine_session;
 use crate::image::ImageHash;
 use crate::sandbox::{verify_bytecode, verify_cbor_budget};
 use crate::session::{
     EvalOutcome, MigrationBatchRequest, StateMigration, SwapBinding, SwapDefinitionsRequest,
 };
-use crate::tier1::opcode::PrepareError;
-use crate::tier1::session as tier1_session;
 
 /// Wire protocol version identifier negotiated during `describe`.
 pub const PROTOCOL_VERSION: &str = "flick-attach/0.1";
@@ -81,11 +81,11 @@ pub fn decode_cbor_b64<T: DeserializeOwned>(encoded: &str, label: &str) -> Resul
         .map_err(|err| format!("CBOR deserialization failed in {label}: {err}"))
 }
 
-/// Compiles and verifies Tier-1 register bytecode on the client (or server) for
+/// Compiles and verifies Engine register bytecode on the client (or server) for
 /// `program`, stubbing any `external_globals` that live on the remote VM session.
 ///
-/// Returns `Ok(true)` when Tier-1 preparation and [`verify_bytecode`] succeed,
-/// `Ok(false)` when `program` uses a Tier-0-only operation (such as `ForeignCall`),
+/// Returns `Ok(true)` when Engine preparation and [`verify_bytecode`] succeed,
+/// `Ok(false)` when `program` uses a Reference-only operation (such as `ForeignCall`),
 /// or `Err` if IR validation or bytecode verification fails.
 ///
 /// # Errors
@@ -133,7 +133,7 @@ pub fn prepare_client_bytecode(
         }
     }
     let extra = BTreeSet::new();
-    match tier1_session::prepare_session(&standalone, entry, None, &extra) {
+    match engine_session::prepare_session(&standalone, entry, None, &extra) {
         Ok(prepared) => {
             verify_bytecode(&prepared)
                 .map_err(|err| format!("bytecode verification failed: {err}"))?;

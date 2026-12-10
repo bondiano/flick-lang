@@ -10,8 +10,8 @@ use flick_core::ir::Lit;
 use flick_core::ir::memory::HostServiceIntrinsic;
 use num_traits::ToPrimitive as _;
 
+use crate::reference::{ClosureParts, Data, DurationData, Error, Heap, Value};
 use crate::stdlib::hooks::VmHooks;
-use crate::tier0::{ClosureParts, Data, DurationData, Error, Heap, Value};
 
 use super::error_map::{expect_float, option_some, record_field};
 use super::http_route::match_route;
@@ -285,7 +285,7 @@ mod tests {
 
     use super::super::HostServices;
     use super::{HttpServer, HttpServerEntry};
-    use crate::tier0::{Data, Heap, Value};
+    use crate::reference::{Data, Heap, Value};
 
     fn function(heap: &mut Heap, code: u32) -> Value {
         heap.allocate(Data::Closure {
