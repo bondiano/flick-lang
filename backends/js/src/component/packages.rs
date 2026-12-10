@@ -159,7 +159,10 @@ pub(super) fn packages(
                     && option("option.schema-aot") != Some("true")
             }
         };
-        let check = check_runtime_diagnostics(&mut known, rt, compiler, boundary);
+        // a program on `rt` routes the bindings only the adapter has to the
+        // adapter its project declares, which must then fit as on `effect`
+        let mixed = names(&project, &["dependencies", "optionalDependencies"]).contains(ADAPTER);
+        let check = check_runtime_diagnostics(&mut known, rt && !mixed, compiler, boundary);
         return Packages {
             name: project["name"].as_str().map(str::to_owned),
             version: project["version"].as_str().map(str::to_owned),

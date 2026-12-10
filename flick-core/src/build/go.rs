@@ -352,7 +352,7 @@ pub(crate) fn unsupported(u: Unsupported) -> Diagnostic {
 /// JS exports to, read once.
 pub(crate) fn bindings() -> &'static Bindings {
     static BINDINGS: PerWorld<Bindings> = PerWorld::new();
-    BINDINGS.get_or_init(|| Bindings::parse(types::implicit_go_bindings().map(|(_, text)| *text)))
+    BINDINGS.get_or_init(|| Bindings::parse(types::implicit_go_bindings().map(|(.., text)| text)))
 }
 
 /// The [`FILES`] of the Go module `dir`: the paths of `out` in it.

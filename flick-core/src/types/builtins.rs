@@ -13,7 +13,7 @@ use tracing::debug;
 use super::Typing;
 use super::builtin_sources::{CORE, CORE_GO};
 use super::env::Builtins;
-use super::implicit::implicit;
+use super::implicit::{Files, implicit};
 use crate::clock::{micros, timed};
 use crate::diagnostics::{Code, Diagnostic, codes};
 use crate::iface::Interface;
@@ -51,12 +51,19 @@ pub fn sees_module(packages: Option<&[&str]>, module: &str) -> bool {
     packages.is_none_or(|seen| implicit_package_of(module).is_none_or(|p| seen.contains(&p)))
 }
 
+/// The package of the core modules: `packages/core`, built into the compiler.
+const CORE_PACKAGE: &str = "core";
+
 /// The tables that bind the foreign declarations of the core modules and the
-/// implicit packages on the go target.
-pub fn implicit_go_bindings() -> impl Iterator<Item = &'static (&'static str, &'static str)> {
-    CORE_GO
+/// implicit packages on the go target, as `(package, file, text)`: a table is
+/// its package's resource, and two packages may name theirs alike.
+pub fn implicit_go_bindings() -> impl Iterator<Item = (&'static str, &'static str, &'static str)> {
+    let core = CORE_GO
         .iter()
-        .chain(implicit().iter().flat_map(|package| package.go_bindings))
+        .map(|&(file, text)| (CORE_PACKAGE, file, text));
+    core.chain(implicit().iter().flat_map(|package| {
+        (package.go_bindings.iter()).map(|&(file, text)| (package.name, file, text))
+    }))
 }
 
 /// The packages of backends' ecosystems each implicit package names, as
@@ -66,6 +73,14 @@ pub fn implicit_target_dependencies()
     implicit().iter().flat_map(|package| {
         (package.target_dependencies.iter()).map(|(t, n, v)| (package.name, *t, *n, *v))
     })
+}
+
+/// The `[package] abi` of the implicit package `name` built into this world,
+/// as `(abi, requirement)`, with the `[package] when` it holds under.
+pub fn implicit_package_abi(name: &str) -> Option<(Files, Option<&'static str>)> {
+    (implicit().iter())
+        .find(|package| package.name == name)
+        .map(|package| (package.abi, package.when))
 }
 
 /// Names and sources of the built-in modules, in dependency order: the

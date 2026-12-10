@@ -166,6 +166,47 @@ fn rt_build_does_not_require_or_cache_effect() {
     assert_eq!(cached(&dir), 1, "Effect does not affect an RT build");
 }
 
+/// A program on `rt` routes the bindings only the adapter has to the adapter
+/// its project declares: that one is held to its contract as on `effect`.
+#[test]
+fn a_mixed_rt_consumer_needs_a_compatible_adapter() {
+    let adapter = |effect: &str| {
+        format!(
+            r#"{{"name":"@flick-lang/effect-ts","version":"0.3.0","dependencies":{{"effect":"{effect}"}}}}"#
+        )
+    };
+    let dir = project(
+        "cli_mixed_rt_adapter",
+        &[
+            ("flick.toml", APP),
+            ("src/App/Main.fl", MAIN),
+            (
+                "package.json",
+                r#"{"type":"module","dependencies":{"@flick-lang/effect-ts":"0.3.0"}}"#,
+            ),
+            (
+                "node_modules/@flick-lang/effect-ts/package.json",
+                &adapter("4.3.0"),
+            ),
+            (
+                "node_modules/@flick-lang/effect-ts/node_modules/effect/package.json",
+                r#"{"version":"4.2.0"}"#,
+            ),
+        ],
+    );
+    let out = flick_in(&dir, &["build"]);
+    assert_eq!(code(&out), Some(2), "{out:?}");
+    assert!(stderr(&out).contains("FLICK-P015"), "{out:?}");
+    assert!(stderr(&out).contains("4.3.0"), "{out:?}");
+    fs::write(
+        dir.join("node_modules/@flick-lang/effect-ts/package.json"),
+        adapter("4.2.0"),
+    )
+    .expect("write manifest");
+    let out = flick_in(&dir, &["build"]);
+    assert_eq!(code(&out), Some(0), "{out:?}");
+}
+
 #[test]
 fn adapter_owns_its_effect_requirement() {
     let dir = project(

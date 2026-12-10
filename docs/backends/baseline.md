@@ -46,10 +46,11 @@ The Go emitter lives in `backends/go/src/codegen` and its component in
 `backends/go/src/component`. It receives the whole program in one request:
 the IR, a `flick.go@0.1.0` projection per own module (its exported values
 and the path its `//line` directives give), each foreign `.go` file as a
-`flick.go-ffi@0.1.0` binding, and the binding tables of the implicit packages
-as resource inputs under `go/bindings/`. It returns the Go modules with the
-embedded runtime as artifacts and one `go build` step per program, whose
-executable output is the program's launch.
+`flick.go-ffi@0.1.0` binding, and the binding tables of the official packages
+as resource inputs `go/bindings/<package>/<file>`, each owned by its package
+(a REPL phrase carries them as options of the same names). It returns the Go
+modules with the embedded runtime as artifacts and one `go build` step per
+program, whose executable output is the program's launch.
 
 The Rust JS emitter now lives in `backends/js/src/codegen`; its dependencies
 contain neither the checker nor the project driver. `flick-core::codegen`

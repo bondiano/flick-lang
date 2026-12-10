@@ -11,7 +11,7 @@ use std::{env, fs, io};
 #[cfg(feature = "native-project")]
 use crate::implicit_packages::IMPLICIT_PACKAGES;
 #[cfg(feature = "native-project")]
-use crate::manifest::target_dependencies_in;
+use crate::manifest::{package_abi_in, target_dependencies_in};
 #[cfg(feature = "native-project")]
 use crate::world::current_world;
 use crate::world::{MAX, PerWorld, World, enter_world};
@@ -22,9 +22,11 @@ pub(super) type Files = &'static [(&'static str, &'static str)];
 /// What the compiler reads of an implicit package: its modules, in the order
 /// of its `src/modules.txt`, the tables of `src/go/` that bind its foreign
 /// declarations on the go target, and the `[target.<name>.dependencies]` of
-/// its manifest as `(target, name, version)`. An `untrusted` one comes from
-/// a source that may not declare what the compiler relies on: no world
-/// builds it in, and it loads as an ordinary source package instead. The
+/// its manifest as `(target, name, version)`, and its `[package] abi`, as
+/// `(abi, requirement)`, with the `[package] when` it holds under. An
+/// `untrusted` one comes from a source that may not declare what the
+/// compiler relies on: no world builds it in, and it loads as an ordinary
+/// source package instead. The
 /// `prelude` is the text of its `Std.Prelude`, which a file checked on its
 /// own imports.
 #[derive(Debug, Default, Hash)]
@@ -33,6 +35,8 @@ pub struct ImplicitPackage {
     pub modules: Vec<(String, String)>,
     pub go_bindings: Vec<(String, String)>,
     pub target_dependencies: Vec<(String, String, String)>,
+    pub abi: Vec<(String, String)>,
+    pub when: Option<String>,
     pub untrusted: bool,
     pub prelude: Option<String>,
 }
@@ -43,6 +47,8 @@ pub(super) struct Implicit {
     pub modules: Files,
     pub go_bindings: Files,
     pub target_dependencies: &'static [(&'static str, &'static str, &'static str)],
+    pub abi: Files,
+    pub when: Option<&'static str>,
     pub prelude: Option<&'static str>,
 }
 
@@ -101,6 +107,8 @@ fn leak_all(packages: Vec<ImplicitPackage>) -> Packages {
                 .map(|(t, n, v)| (&*t.leak(), &*n.leak(), &*v.leak()))
                 .collect::<Vec<_>>()
                 .leak(),
+            abi: leak(package.abi),
+            when: package.when.map(|when| &*when.leak()),
             prelude: package.prelude.map(|text| &*text.leak()),
         });
     }
@@ -184,6 +192,8 @@ fn packages() -> &'static Packages {
                     modules,
                     go_bindings,
                     target_dependencies: &[],
+                    abi: &[],
+                    when: None,
                     // where std is built in whole, its prelude is a built-in module
                     prelude: None,
                 })
@@ -238,11 +248,14 @@ pub fn read_package(name: &str, dir: &Path) -> io::Result<ImplicitPackage> {
         }
     }
     go_bindings.sort();
+    let (abi, when) = package_abi_in(dir);
     Ok(ImplicitPackage {
         name: name.to_owned(),
         modules,
         go_bindings,
         target_dependencies: target_dependencies_in(dir),
+        abi,
+        when,
         untrusted: false,
         prelude: fs::read_to_string(sources.join("Std/Prelude.fl")).ok(),
     })

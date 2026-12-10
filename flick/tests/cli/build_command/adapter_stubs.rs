@@ -67,7 +67,8 @@ fn rt_rejects_adapter_only_without_adapter_and_builds_fs_and_http_without_packag
         assert_eq!(out.status.code(), Some(1), "{profile}: {out:?}");
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert!(
-            stderr.contains("FLICK-P064") && stderr.contains("ByteSize.json"),
+            stderr.contains("FLICK-P064")
+                && stderr.contains("`ByteSize.json` (from package `std`)"),
             "{profile}: {stderr}"
         );
         assert!(!rejected.join("dist/flick-main.js").exists());

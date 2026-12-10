@@ -353,9 +353,17 @@ packages its template uses.
 `Config` belongs with `Server` because secret configuration needs its
 server-only capability. Source ownership does not select a runtime: a program
 that uses only RT-supported bindings needs no Effect adapter. Stream and other
-adapter-backed bindings still require `@flick-lang/effect-ts`; mixed programs
-must match the installed adapter manifest's runtime ABI and exact dependency
-versions. Existing target restrictions and plugin diagnostic codes still apply.
+adapter-backed bindings still require `@flick-lang/effect-ts`: without it, a
+reachable one is `FLICK-P064`, which names the package that binds it. A mixed
+program, one on `rt` whose `package.json` declares the adapter, must match the
+installed adapter manifest's runtime ABI and exact dependency versions, or the
+build fails with `FLICK-P015`. Existing target restrictions and plugin
+diagnostic codes still apply.
+
+Each package carries what its bindings need. The Go tables of its `src/go/`
+reach the go backend as resources of that package, named by package and file,
+in a build and in a REPL session alike, and the content of each is part of the
+build cache key.
 
 `flick install` fetches each package from the compiler release's
 `std-v<version>` tag, with `subdir = "packages/<name>"`, and pins it in
@@ -400,6 +408,8 @@ every active package (the root package and any dependency whose `[package] when`
 condition holds) has its matching entry checked against the active backend's
 published `descriptor.value-abi`; an incompatible version fails with
 `FLICK-F014` at the manifest entry instead of issuing a silent foreign call.
+An official package built into the compiler is checked as well, at the
+dependency that brings it in: `ui` requires `flick.javascript-ffi` `^0.1.0`.
 
 A library that provides a plugin names its WebAssembly component, a path
 inside the library (see [plugins.md](../plugins/)):
