@@ -319,6 +319,7 @@ impl Machine<'_> {
                 Err(why) => return Err(stuck(why)),
             },
             (Const::Region(p, op), args) => return self.region_step(p, *op, args),
+            (Const::LocalArray(_, op), args) => return self.local_array(*op, args),
             (
                 Const::Perform {
                     id,
