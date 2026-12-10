@@ -20,9 +20,10 @@ import {
   writeStderr,
   writeStdout,
 } from "./cause.ts";
-import { Under, currentCtx, extend, forkNow, readOwnerEvidence } from "./fiber.ts";
+import { Under, currentCtx, currentFiber, extend, forkNow, readOwnerEvidence } from "./fiber.ts";
 import { service } from "./handle.ts";
 import { reportedDefects, traceExit, withOwner, within } from "./owner.ts";
+import { installTraceSites } from "./trace_sites.ts";
 
 type Signal = "SIGINT" | "SIGTERM";
 
@@ -92,6 +93,7 @@ export const mainHooks: Array<() => Promise<void>> = [];
  * cleanup succeeded. A shutdown that takes long is reported on stderr.
  */
 export const runMain = async (main: (input: undefined) => unknown): Promise<void> => {
+  installTraceSites(currentFiber);
   const fiber = forkNow(() => withOwner(() => main(undefined), "main"), currentCtx());
   let { exit } = fiber;
   let signalled: Signal | undefined;
