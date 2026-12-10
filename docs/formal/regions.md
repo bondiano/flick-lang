@@ -1305,3 +1305,21 @@ and new value before updating the slot in place, so aliases observe the
 write. In the source corpus, two calls to `answer ()` in
 [`local_state_counter.fl`](../../tests/run/codegen/local_state_counter.fl)
 each allocate an independent counter and return 42.
+
+A local array (`Formal/LocalArray.lean`) is a length fixed when it is made
+and a slot for each index below it. `get` and `set` check the index and fail
+with `IndexError` and the length outside it: `LocalArray.set_outside` shows
+that a failed `set` leaves the array as it was, and
+`LocalArray.first_invalid` applies it to `-1` and the length.
+`LocalArray.get_set_same` and `LocalArray.get_set_other` show that an
+in-bounds write changes its own slot alone, and `LocalArray.make_empty` that
+a length below 1 makes an empty array. `LocalArray.make_shares` shows that
+`make` puts its one value in two slots, which is why elements must be
+unrestricted. An array's handle is a `handle` value of its block's region,
+so `LocalArray.handle_stays` keeps it from crossing the block's boundary.
+`LocalArray.summed_fresh` runs a block that makes four slots of 1, writes
+two and sums them to 43, allocating one new array and keeping every older
+one; `LocalArray.summed_independent` runs it twice, and the second call
+neither sees nor changes the first call's array. The corpus case
+[`local_array.fl`](../../tests/run/codegen/local_array.fl) checks the same
+outcomes on every backend.

@@ -14,7 +14,7 @@ language that implements this world.
 ## Status
 
 This is an initial 0.x contract and validation library. It explicitly keeps
-`flick:backend@0.1.0` and portable IR `0.22.0` on `0.x` rather than freezing
+`flick:backend@0.1.0` and portable IR `0.23.0` on `0.x` rather than freezing
 IR 1.0; see the [ABI and IR stability decision](stability.md) for the complete
 list of resolved and outstanding semantic prerequisites. Ordinary JS/TS and Go
 `build/run/dev/test/inspect` select the distributed `flick/js` or `flick/go`
@@ -129,7 +129,13 @@ Source aliases share one retained input buffer and line index during validation.
 
 Programs carry the capabilities of their storage instructions in
 `TargetRequest.required-capabilities` at version `0.1.0`. The host checks these
-against the program and the descriptor before generation. JS, Go and the counted VM advertise
+against the program and the descriptor before generation. They are those of the
+modules the program runs (`Program::storage_requirements`): every module of its
+own, each lang item's module, and each built-in module, which the host marks
+`Module.builtin` (IR 0.23), that a module it runs refers to by a global or a
+dictionary, directly or through other built-ins. The host and request
+validation share that rule, so `Local.Array`, a built-in every program carries,
+demands `storage.local` only of a program that calls it. JS, Go and the counted VM advertise
 `storage.local`, `storage.confined`, `storage.exclusive`, `storage.borrow`, and
 `storage.atomic` (for private atomic-slot allocation and per-slot `Load` on `Local`,
 `Confined`, and `Exclusive` handles). `Shared` storage, atomic RMW/stores,
@@ -151,7 +157,7 @@ republication can invalidate the comparison.
 
 Consumers of 0.20 IR recompile from source for the new minor version.
 
-In IR 0.22.0, `Program` carries host-named exports (`Module.exports.host`:
+In IR 0.23.0, `Program` carries host-named exports (`Module.exports.host`:
 `Vec<HostExport>` for `@export "name"` on top-level functions, also surfaced on
 `BuildRequest.exports` alongside `BuildRequest.headers`), fixed-width numeric types (`Int8`, `Int16`,
 `Int64`, `UInt8`, `UInt16`, `UInt32`, `UInt64`, `Float32`) as first-class `Lang`,
