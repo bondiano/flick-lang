@@ -2,17 +2,32 @@
 //! for [`super::backend_engine`].
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+use std::sync::Arc;
 
 use flick_backend::{Descriptor, Diagnostic as BackendDiagnostic, Environment, OptionValue};
 use flick_core::build;
 use flick_core::ir;
-use flick_core::project::{Compilation, TargetOverride};
+use flick_core::project::{self, Compilation, TargetOverride};
 use flick_core::repl::Session;
 use flick_core::source::{FileId, SourceMap};
 use flick_ir::{Expr, ExprKind, ItemKind, Module, Pat, Program, Stmt};
 
 use crate::backends::options;
+use crate::sources::FsHost;
 use crate::toolchain;
+
+/// Backs `session` with the package graph of `dir`: the manifest of the
+/// project there, as a VM session's inside one; else the host's graph, the
+/// language with `std`. A manifest that does not read leaves the latter.
+pub(super) fn attach_graph(session: &mut Session, dir: &Path) {
+    let host = FsHost::without_backends_in(dir.to_path_buf());
+    let mut sources = SourceMap::default();
+    match project::discover(&host, &mut sources, dir, None) {
+        Ok(Some(project)) => session.attach_project(project, sources, Arc::new(host)),
+        Ok(None) | Err(_) => session.attach_host(Arc::new(host)),
+    }
+}
 
 /// Builds a typechecking [`Session`] configured with the backend descriptor's
 /// tags, axes, and session environment so `@when` checks reject inactive

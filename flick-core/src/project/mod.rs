@@ -117,9 +117,10 @@ pub trait Host {
         None
     }
     /// The official packages every module sees, whatever manifests declare:
-    /// a host's own selection, as the playground's. `None`: a project's
-    /// modules see what its manifest declares, the others the host graph.
-    fn packages(&self) -> Option<&'static [&'static str]> {
+    /// a host's own selection, as the playground's picker or a REPL's outside
+    /// a project. `None`: a project's modules see what its manifest declares,
+    /// the others the host graph.
+    fn packages(&self) -> Option<&[&'static str]> {
         None
     }
     /// The directory that stands for a declared `std`, so that its modules

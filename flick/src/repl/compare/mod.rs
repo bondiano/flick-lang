@@ -19,12 +19,12 @@ use flick_core::repl::{PrintOptions, PrintableValue};
 use flick_core::types::Type;
 
 use super::backend_engine::BackendReplEngine;
+#[cfg(feature = "vm")]
+use super::backend_prepare::attach_graph;
 use super::backend_switch::BackendResolver;
 use super::engine::{EngineResponse, ReplEngine};
 #[cfg(feature = "vm")]
 use super::vm_engine::VmReplEngine;
-#[cfg(feature = "vm")]
-use crate::sources::FsHost;
 
 /// Candidate component backend names probed during default `:compare` discovery.
 const DEFAULT_COMPONENT_BACKENDS: &[&str] = &["js", "go"];
@@ -235,11 +235,10 @@ fn open_one_target(
 #[cfg(feature = "vm")]
 fn open_vm_target(config: &CompareConfig) -> TargetBackend {
     let mut vm = VmReplEngine::with_print_options(config.print_options);
-    // phrases see the graph of a run without a manifest, `std` with its
+    // phrases see what the project declares, or outside one `std` with its
     // prelude, as the other backends' sessions do
     if let Ok(dir) = env::current_dir() {
-        vm.session
-            .attach_host(Arc::new(FsHost::without_backends_in(dir)));
+        attach_graph(&mut vm.session, &dir);
     }
     vm.set_max_value_bytes(config.max_value_bytes);
     vm.set_timeout(config.timeout);

@@ -93,7 +93,7 @@ pub use view::{CheckedView, VIEW_MODULE};
 
 use crate::diagnostics::{Diagnostic, Severity};
 use crate::iface::{Export, Interface};
-use crate::implicit_packages::IMPLICIT_PACKAGES;
+use crate::implicit_packages::{STD, with_uses};
 use crate::project::config::Config;
 use crate::project::{Compilation, Host, ModuleCache, Project, TargetOverride};
 use crate::source::{FileId, SourceMap, Span};
@@ -180,6 +180,8 @@ pub struct Session {
     external_host: Option<Arc<dyn Host + Send + Sync>>,
     /// True when opened inside a real external Flick project (`flick.toml`).
     has_external_project: bool,
+    /// The official packages the phrases see outside a project.
+    packages: Vec<&'static str>,
     /// Project source roots discovered at startup or refreshed on reload.
     project_roots: Vec<PathBuf>,
     /// Standalone `.fl` files added via `:load`.
@@ -245,6 +247,7 @@ impl Session {
             target: None,
             external_host: None,
             has_external_project: false,
+            packages: with_uses([STD]),
             project_roots: Vec::new(),
             loaded_files: Vec::new(),
             loaded_modules: BTreeMap::new(),
@@ -272,9 +275,22 @@ impl Session {
     }
 
     /// The official packages its modules see whatever a manifest declares:
-    /// every one outside a project, whose manifest the session makes up.
-    pub(super) fn selected_packages(&self) -> Option<&'static [&'static str]> {
-        (!self.has_external_project).then_some(IMPLICIT_PACKAGES)
+    /// outside a project, whose manifest the session makes up, its selection.
+    pub(super) fn selected_packages(&self) -> Option<&[&'static str]> {
+        (!self.has_external_project).then_some(&self.packages[..])
+    }
+
+    /// Selects the official packages the phrases see outside a project, with
+    /// those they use; a name that is no official package is left out. The
+    /// session starts with `std`.
+    pub fn select_packages<'a>(&mut self, names: impl IntoIterator<Item = &'a str>) {
+        self.packages = with_uses(names);
+    }
+
+    /// The official packages the phrases see outside a project.
+    #[must_use]
+    pub fn selection(&self) -> &[&'static str] {
+        &self.packages
     }
 
     pub(super) fn next_query_id(&mut self) -> usize {

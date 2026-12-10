@@ -12,13 +12,12 @@ use flick_backend::{BackendPin, Environment, OptionValue, Profile};
 use flick_core::repl::PrintOptions;
 
 use super::backend_engine::BackendReplEngine;
-use super::backend_prepare::session_for_backend;
+use super::backend_prepare::{attach_graph, session_for_backend};
 use super::backend_replay::ReplayState;
 use super::backend_session::{SessionRunner, TempSessionDir};
 use super::backend_types::capability_label;
 use super::compare::history::CompareHistory;
 use super::output::DEFAULT_MAX_VALUE_BYTES;
-use crate::sources::FsHost;
 
 impl BackendReplEngine {
     #[cfg(test)]
@@ -144,10 +143,10 @@ impl BackendReplEngine {
         runner: SessionRunner,
     ) -> Self {
         let mut session = session_for_backend(&backend.describe(), environment.clone(), &options);
-        // phrases see the graph of a run without a manifest, `std` with its
-        // prelude, as the VM session's do outside a project
+        // phrases see what the project declares, or outside one `std` with
+        // its prelude, as the VM session's do
         if let Some(dir) = project_root.clone().or_else(|| env::current_dir().ok()) {
-            session.attach_host(Arc::new(FsHost::without_backends_in(dir)));
+            attach_graph(&mut session, &dir);
         }
         Self {
             name,

@@ -135,9 +135,9 @@ impl ReplSession {
     }
 
     /// Resets the session to its initial empty state, discarding all committed
-    /// phrases, bindings, and emitted JS builtin tracking.
+    /// phrases, bindings, and emitted JS builtin tracking; its packages stay.
     pub fn reset(&mut self) {
-        self.session = CoreSession::with_target("vm");
+        self.session = self.fresh_session();
         self.js_phrase_paths.clear();
         self.js_emitted_builtins.clear();
         self.chunk_seq = 0;

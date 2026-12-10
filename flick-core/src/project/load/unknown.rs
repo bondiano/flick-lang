@@ -97,6 +97,9 @@ impl Loader<'_> {
         span: Span,
     ) -> Diagnostic {
         let diagnostic = Diagnostic::error(codes::R021, message, span);
+        if self.host.packages().is_some() && !self.is_package(importer) {
+            return diagnostic.with_fix(|| (selection_hint(package), Vec::new()));
+        }
         let version = crate::VERSION;
         match self.project.filter(|_| !self.is_package(importer)) {
             Some(project) => {
@@ -223,6 +226,22 @@ impl Loader<'_> {
             None
         }
     }
+}
+
+/// How a module of a host that selects the official packages gets `package`,
+/// which no manifest of its can declare: in the browser, where no package
+/// loads, from the picker of the playground or the REPL.
+#[cfg(not(feature = "native-project"))]
+fn selection_hint(package: &str) -> String {
+    format!("add `{package}` in the package picker")
+}
+
+/// How a module of a host that selects the official packages gets `package`,
+/// which no manifest of its can declare: a REPL outside a project sees `std`
+/// only.
+#[cfg(feature = "native-project")]
+fn selection_hint(package: &str) -> String {
+    format!("start the REPL in a project whose `flick.toml` declares `{package}`")
 }
 
 /// The name a `T001` for an unqualified value, constructor, type or class

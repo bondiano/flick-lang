@@ -9,7 +9,6 @@ use std::path::{Path, PathBuf};
 use flick_core::build;
 use flick_core::diagnostics::{Diagnostic, Severity};
 use flick_core::ide::CompletionKind;
-use flick_core::implicit_packages::IMPLICIT_PACKAGES;
 use flick_core::project::{self, Analysis, Host};
 use flick_core::source::SourceMap;
 use serde_json::{Value, json};
@@ -36,7 +35,7 @@ impl Session {
             let mut sources = SourceMap::default();
             let mut cache = self.cache.borrow_mut();
             let analysis = project::analyze_rt_with(
-                &Demo(&self.text),
+                &Demo(&self.text, &self.packages),
                 &mut sources,
                 None,
                 &[path()],
@@ -203,8 +202,9 @@ pub(crate) fn path() -> PathBuf {
 
 pub(crate) const DISPLAYED: &str = "Main.fl";
 
-/// A file system holding only the playground's module.
-pub(crate) struct Demo<'a>(pub(crate) &'a str);
+/// A file system holding only the playground's module, which sees the
+/// official packages selected.
+pub(crate) struct Demo<'a>(pub(crate) &'a str, pub(crate) &'a [&'static str]);
 
 impl Host for Demo<'_> {
     fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
@@ -219,9 +219,7 @@ impl Host for Demo<'_> {
         path.strip_prefix("/").unwrap_or(path).display().to_string()
     }
 
-    // shortcut: the playground sees every official package until it selects
-    // them per program (#1759)
-    fn packages(&self) -> Option<&'static [&'static str]> {
-        Some(IMPLICIT_PACKAGES)
+    fn packages(&self) -> Option<&[&'static str]> {
+        Some(self.1)
     }
 }

@@ -66,7 +66,7 @@ pub(super) struct SessionHost<'a> {
     pub(super) source_root: PathBuf,
     pub(super) external: Option<&'a (dyn Host + Send + Sync)>,
     /// The official packages every module sees, as the session selects.
-    pub(super) packages: Option<&'static [&'static str]>,
+    pub(super) packages: Option<&'a [&'static str]>,
 }
 
 impl Host for SessionHost<'_> {
@@ -124,7 +124,7 @@ impl Host for SessionHost<'_> {
         self.external.and_then(Host::outside)
     }
 
-    fn packages(&self) -> Option<&'static [&'static str]> {
+    fn packages(&self) -> Option<&[&'static str]> {
         self.packages
     }
 
@@ -191,11 +191,23 @@ impl Session {
         target: impl Into<String>,
     ) -> Self {
         let mut session = Self::with_target(target);
-        session.project = project;
-        session.sources = sources;
-        session.external_host = Some(host);
-        session.has_external_project = true;
+        session.attach_project(project, sources, host);
         session
+    }
+
+    /// Backs a session with `project`, its manifest among `sources`, read
+    /// through `host`, as [`Self::with_project`] does, keeping the target it
+    /// was made for: its phrases see the packages the manifest declares.
+    pub fn attach_project(
+        &mut self,
+        project: Project,
+        sources: SourceMap,
+        host: Arc<dyn Host + Send + Sync>,
+    ) {
+        self.project = project;
+        self.sources = sources;
+        self.external_host = Some(host);
+        self.has_external_project = true;
     }
 
     /// Creates an empty session backed by `host` (for standalone `:load <file>`

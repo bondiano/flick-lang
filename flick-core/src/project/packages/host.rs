@@ -12,9 +12,9 @@ use crate::source::{FileId, SourceMap, Span};
 
 impl Packages {
     /// The packages of a run without a project, the host's graph: `std`
-    /// with its prelude, which the run's modules import.
-    /// shortcut: only where `FLICK_STD_PATH` names `std`, as checkout builds
-    /// and tests do; a release CLI names its own once hosts pick their graph (#1759).
+    /// with its prelude, which the run's modules import. The host names that
+    /// `std` ([`Host::std_override`]): the CLI the one it built in, from
+    /// `FLICK_STD_PATH`, a checkout or the store of its release.
     pub fn host_graph(
         host: &dyn Host,
         sources: &mut SourceMap,
@@ -48,7 +48,7 @@ pub(crate) fn host_std(host: &dyn Host) -> Option<Dependency> {
     std_of(host).map(|(_, std)| std)
 }
 
-/// The directory of the `std` that `FLICK_STD_PATH` names, and a path
+/// The directory of the `std` the host names, and a path
 /// dependency on it, where `host` can read it.
 fn std_of(host: &dyn Host) -> Option<(PathBuf, Dependency)> {
     let dir = normalize(&host.std_override().filter(|d| !d.as_os_str().is_empty())?);

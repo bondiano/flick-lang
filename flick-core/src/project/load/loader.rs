@@ -173,9 +173,12 @@ impl Loader<'_> {
             #[cfg(feature = "native-project")]
             Root::Package(name) => self.packages.imports_std_prelude(name),
             // where no package loads, a host's selection stands for a made-up
-            // manifest that declares `std`, as a browser session's does
+            // manifest, as a browser session's does: one without `std` has
+            // no prelude of it
             #[cfg(not(feature = "native-project"))]
-            _ if self.host.packages().is_some_and(|p| p.contains(&STD)) => self.std_has_prelude(),
+            _ if self.host.packages().is_some() => {
+                self.host.packages().is_some_and(|p| p.contains(&STD)) && self.std_has_prelude()
+            }
             // a run without a project has the host's graph: `std` with its prelude
             Root::Other(_) if self.project.is_none() => self.std_has_prelude(),
             _ => {

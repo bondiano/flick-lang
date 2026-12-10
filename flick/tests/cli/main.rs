@@ -62,6 +62,7 @@ pub mod repl_compare;
 pub mod repl_completion;
 pub mod repl_editor;
 pub mod repl_errors;
+pub mod repl_packages;
 pub mod repl_phrases;
 pub mod repl_project;
 pub mod repl_redef;
