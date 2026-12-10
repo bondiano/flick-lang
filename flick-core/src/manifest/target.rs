@@ -50,6 +50,27 @@ fn named(manifest: &str) -> Vec<(String, String, String)> {
     )
 }
 
+/// The `[package] abi` requirements of the manifest in `dir`, as
+/// `(abi, requirement)`, and its `[package] when`: what the package check of
+/// an implicit package reads, as it reads them of any dependency's.
+pub(crate) fn package_abi_in(dir: &Path) -> (Vec<(String, String)>, Option<String>) {
+    #[derive(Deserialize)]
+    struct Package {
+        #[serde(default)]
+        abi: BTreeMap<String, String>,
+        when: Option<String>,
+    }
+    #[derive(Deserialize)]
+    struct Manifest {
+        package: Option<Package>,
+    }
+    let text = fs::read_to_string(dir.join(CONFIG_FILE)).unwrap_or_default();
+    toml::from_str::<Manifest>(&text)
+        .ok()
+        .and_then(|manifest| manifest.package)
+        .map_or_else(Default::default, |p| (p.abi.into_iter().collect(), p.when))
+}
+
 #[cfg(test)]
 mod tests {
     use super::named;

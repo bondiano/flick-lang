@@ -2,7 +2,8 @@
 //! each Go binding table is a resource of the package that carries it, two
 //! packages may name theirs alike, an edited table rebinds a cached build,
 //! and the Go REPL session binds with the tables of its packages rather than
-//! ones built into the backend.
+//! ones built into the backend. A built-in official package's
+//! `[package] abi` meets the backend's value ABI like any dependency's.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -147,4 +148,35 @@ fn the_go_repl_session_binds_with_the_tables_of_its_packages() {
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
     let printed = text(&out.stdout);
     assert!(printed.contains("\"ab\""), "{printed}");
+}
+
+/// A built-in official package's `[package] abi` is checked like any
+/// dependency's, at the dependency of the project that brings it in.
+#[test]
+fn an_official_package_meets_the_backend_value_abi() {
+    let packages = packages_copy("std-bindings-abi-packages");
+    let stream = packages.join("stream/flick.toml");
+    let written = fs::read_to_string(&stream).expect("stream's manifest");
+    let requires = "abi = { \"flick.javascript-ffi\" = \">=9\" }\nflick = ";
+    fs::write(&stream, written.replacen("flick = ", requires, 1)).expect("edit the manifest");
+    let version = env!("CARGO_PKG_VERSION");
+    let dependencies = format!("std = \"{version}\"\nstream = \"{version}\"\n");
+    let main = "module App.Main exposing (main)\n\nmain : Unit ->{} Unit\nlet main () = ()\n";
+    let app = project(
+        "std-bindings-abi-app",
+        &[
+            ("flick.toml", &manifest(&dependencies)),
+            ("src/App/Main.fl", main),
+        ],
+    );
+    let out = flick_with_std(&app, &packages.join("std"), &["check", "--offline"]);
+    let err = text(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{err}");
+    assert!(
+        err.contains(
+            "error[FLICK-F014]: package `stream` requires value ABI `flick.javascript-ffi` `>=9`"
+        ),
+        "{err}"
+    );
+    assert!(err.contains("stream = \""), "at the dependency: {err}");
 }

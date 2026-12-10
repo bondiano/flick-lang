@@ -13,7 +13,7 @@ use tracing::debug;
 use super::Typing;
 use super::builtin_sources::{CORE, CORE_GO};
 use super::env::Builtins;
-use super::implicit::implicit;
+use super::implicit::{Files, implicit};
 use crate::clock::{micros, timed};
 use crate::diagnostics::{Code, Diagnostic, codes};
 use crate::iface::Interface;
@@ -73,6 +73,14 @@ pub fn implicit_target_dependencies()
     implicit().iter().flat_map(|package| {
         (package.target_dependencies.iter()).map(|(t, n, v)| (package.name, *t, *n, *v))
     })
+}
+
+/// The `[package] abi` of the implicit package `name` built into this world,
+/// as `(abi, requirement)`, with the `[package] when` it holds under.
+pub fn implicit_package_abi(name: &str) -> Option<(Files, Option<&'static str>)> {
+    (implicit().iter())
+        .find(|package| package.name == name)
+        .map(|package| (package.abi, package.when))
 }
 
 /// Names and sources of the built-in modules, in dependency order: the
