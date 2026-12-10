@@ -18,7 +18,7 @@ use super::heap_types::{
     HeapSnapshot, SnapDateTimeData, SnapDurationData, SnapId, SnapLazyState, SnapObject,
     SnapSeqData, SnapValue,
 };
-use crate::tier0::{
+use crate::reference::{
     CauseToken, Data, DateTimeData, DefectSpec, DurationData, GraphWalkerData, Heap, LazyState,
     ObjectId, ObjectToken, SeqData, Value,
 };

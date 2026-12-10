@@ -4,7 +4,7 @@
 use std::ops::Range;
 
 use crossterm::event::KeyCode;
-use flick_vm::tier1::{DisasmFunction, DisasmInstr, DisasmPools, DisasmView};
+use flick_vm::engine::{DisasmFunction, DisasmInstr, DisasmPools, DisasmView};
 
 use crate::repl::bytecode::BytecodeView;
 use crate::repl::view::ViewScope;

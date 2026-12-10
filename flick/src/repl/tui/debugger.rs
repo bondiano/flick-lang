@@ -1,4 +1,4 @@
-//! The stepped tier-1 debugger of `:debug` and `:tui <expr>`, in the Elm
+//! The stepped Engine debugger of `:debug` and `:tui <expr>`, in the Elm
 //! architecture: [`message`] maps a terminal event, [`update`] alone changes
 //! the [`Debugger`] and names what the VM is asked next, and the runtime
 //! feeds the VM's reply back as [`Msg::Reply`]. `debugger_view` draws it.

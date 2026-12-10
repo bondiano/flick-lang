@@ -746,9 +746,9 @@ signature names one is refused when it loads.
 
 | Tier | Intrinsics and host functions | Passes | Hot intrinsics |
 | - | - | - | - |
-| 0 | called through the component | not run: tier 0 prepares no bytecode | — |
-| 1 | called through the component | run on the prepared bytecode | — |
-| 2 | called through the component | run before regions compile | called inside a native region |
+| Reference | called through the component | not run: Reference prepares no bytecode | — |
+| Engine, `--native off` | called through the component | run on the prepared bytecode | — |
+| Engine, `--native on` | called through the component | run before regions compile | called inside a native region |
 
 A pass gets the prepared bytecode as the VM's CBOR of it and returns the
 same encoding; its form follows the VM's revision. The VM runs each pass
@@ -757,11 +757,11 @@ what it returns with the bytecode verifier; either refusal names the plugin
 and the pass. Passes run in the order the plugins were loaded.
 
 An intrinsic over `Int`s may also ship as a core wasm module that exports
-it, which a native region of tier 2 takes in as one of its own functions
+it, which a native region of the Engine takes in as one of its own functions
 instead of crossing into the component. The module may define types,
 functions and exports only, so it computes and does nothing else; each call
-has a budget, and a call that spends it bails out to tier 1, which calls the
-component.
+has a budget, and a call that spends it bails out to the interpreted Engine,
+which calls the component.
 
 A component is pinned as an official backend is: `component.wasm` beside
 `vm-plugin.json`, which records its id, version, sha256 and the range of
@@ -776,11 +776,11 @@ and a linked program calls none.
 The wasm32 build of the VM takes plugins as JS objects over components jco
 transpiled (`run_image_with_plugins` of `flick-vm-wasm`, built with the
 feature `vm-plugins`; `just vm-wasm-plugins` runs the fixture through it).
-It runs tiers 0 and 1, so it runs no hot intrinsic.
+It runs Reference and the interpreted Engine, so it runs no hot intrinsic.
 
 `flick run`, `flick test` and the REPL load no plugin of the VM yet; an
-embedder loads and links them with `flick_vm::plugins`, and tier 1 without
-them refuses a plugin's call with `FLICK-P012`.
+embedder loads and links them with `flick_vm::plugins`, and the Engine
+without them refuses a plugin's call with `FLICK-P012`.
 
 ## Commands
 

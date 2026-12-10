@@ -12,11 +12,11 @@ use flick_model::hotswap::{
     ActionObservation, SessionAction, SessionOracleReport, SessionOutcomeSummary, SessionScenario,
     generate_session, run_session_oracle,
 };
+use flick_vm::reference::HostMode;
 use flick_vm::session::{
     EvalOutcome, ExecutionTier, RegionInvalidator, StateCellSpec, StepEvalOutcome, SwapBinding,
     SwapDefinitionsRequest, VmSession,
 };
-use flick_vm::tier0::HostMode;
 use proptest::collection::vec;
 use proptest::prelude::*;
 
@@ -80,8 +80,8 @@ fn replay_on_vm(scenario: &SessionScenario, oracle: &SessionOracleReport, tier: 
         .expect("start entry task");
     let mut entry_finished: Option<EvalOutcome> = None;
     let initial_pause_steps = match tier {
-        ExecutionTier::Tier0 => 9,
-        ExecutionTier::Tier1 | ExecutionTier::Tier2 => 8,
+        ExecutionTier::Reference => 9,
+        ExecutionTier::Engine | ExecutionTier::EngineNative => 8,
     };
     let paused = session
         .step_eval(task_id, initial_pause_steps)
@@ -275,8 +275,8 @@ fn hot_swap_vm_tier0_and_tier1_match_model_oracle_on_duplicate_cell_batch_rollba
         ];
         let oracle = run_session_oracle(decls, program, &scenario)
             .expect("oracle must roll back duplicate-cell batch cleanly");
-        replay_on_vm(&scenario, &oracle, ExecutionTier::Tier0);
-        replay_on_vm(&scenario, &oracle, ExecutionTier::Tier1);
+        replay_on_vm(&scenario, &oracle, ExecutionTier::Reference);
+        replay_on_vm(&scenario, &oracle, ExecutionTier::Engine);
     });
 }
 
@@ -290,8 +290,8 @@ fn hot_swap_vm_tier0_and_tier1_match_model_oracle_across_deterministic_seeds() {
             let scenario = generate_session(&choices);
             let oracle = run_session_oracle(decls, program, &scenario)
                 .unwrap_or_else(|e| panic!("seed {seed} failed oracle: {e}"));
-            replay_on_vm(&scenario, &oracle, ExecutionTier::Tier0);
-            replay_on_vm(&scenario, &oracle, ExecutionTier::Tier1);
+            replay_on_vm(&scenario, &oracle, ExecutionTier::Reference);
+            replay_on_vm(&scenario, &oracle, ExecutionTier::Engine);
         }
     });
 }
@@ -308,7 +308,7 @@ proptest! {
         let oracle = GEN
             .with(|(decls, program)| run_session_oracle(decls, program, &scenario))
             .expect("oracle succeeds on generated scenario");
-        replay_on_vm(&scenario, &oracle, ExecutionTier::Tier0);
-        replay_on_vm(&scenario, &oracle, ExecutionTier::Tier1);
+        replay_on_vm(&scenario, &oracle, ExecutionTier::Reference);
+        replay_on_vm(&scenario, &oracle, ExecutionTier::Engine);
     }
 }

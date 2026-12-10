@@ -3,7 +3,7 @@
 use flick_core::ir::Lit;
 use rusqlite::types::Value as SqlValue;
 
-use crate::tier0::{Data, Error, Heap, Value};
+use crate::reference::{Data, Error, Heap, Value};
 
 use super::error_map::{expect_float, list_slice, vec_to_string_list};
 

@@ -19,11 +19,11 @@ use flick_core::ir::{BinOp, Lit};
 use flick_core::numeric::{Arith, Num};
 use flick_core::types::Type;
 
+use flick_vm::reference::HostMode;
 use flick_vm::session::{
     EvalOutcome, ExecutionTier, HotSwapError, MigrationBatchRequest, StateCellSpec, StateMigration,
     StepEvalOutcome, SwapBinding, SwapDefinitionsRequest, VmSession,
 };
-use flick_vm::tier0::HostMode;
 use support::{
     add_const_program, bool_ty, int_global_program, int_ty, migrate_die_program,
     migrate_int_to_pair_program, migrate_raise_program, migrate_side_effect_program, named_row,
@@ -241,7 +241,7 @@ fn typed_state_migration_updates_live_cell_and_preserves_two_version_ref_safety(
         .expect("declare counter");
 
     let task = session
-        .start_step_existing(&Name::new("App", "old_reader"), ExecutionTier::Tier0)
+        .start_step_existing(&Name::new("App", "old_reader"), ExecutionTier::Reference)
         .expect("start old_reader");
     assert!(matches!(
         session.step_eval(task, 3).expect("step old_reader"),
@@ -289,7 +289,7 @@ fn typed_state_migration_updates_live_cell_and_preserves_two_version_ref_safety(
         })
     );
     assert_eq!(
-        session.eval_existing_on_tier(ExecutionTier::Tier0, &Name::new("App", "version_tag")),
+        session.eval_existing_on_tier(ExecutionTier::Reference, &Name::new("App", "version_tag")),
         EvalOutcome::Value {
             rendered: "2".to_owned(),
             stdout: String::new(),
@@ -468,7 +468,7 @@ fn failing_diverging_and_partial_batch_migrations_roll_back_atomically_with_zero
         })
     );
     assert_eq!(
-        session.eval_existing_on_tier(ExecutionTier::Tier0, &Name::new("App", "version_tag")),
+        session.eval_existing_on_tier(ExecutionTier::Reference, &Name::new("App", "version_tag")),
         EvalOutcome::Value {
             rendered: "1".to_owned(),
             stdout: String::new(),

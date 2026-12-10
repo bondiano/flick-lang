@@ -1,7 +1,7 @@
 //! Regressions for live VM hot-swap cache/pool invalidation (#990):
 //! - swapping a dictionary global with a new helper global & extended dictionary
-//!   field pool invalidates Tier-1 caches and matches Tier 0;
-//! - stale Tier-1 cached `Prepared` detects new live heap closure `CodeId`s and
+//!   field pool invalidates Engine caches and matches Reference;
+//! - stale Engine cached `Prepared` detects new live heap closure `CodeId`s and
 //!   re-prepares cleanly.
 
 use std::collections::BTreeMap;
@@ -14,10 +14,10 @@ use flick_core::ir::memory::{
 use flick_core::ir::{BinOp, Lit};
 use flick_core::numeric::{Arith, Num};
 
+use flick_vm::reference::HostMode;
 use flick_vm::session::{
     EvalOutcome, ExecutionTier, RegionInvalidator, SwapBinding, SwapDefinitionsRequest, VmSession,
 };
-use flick_vm::tier0::HostMode;
 
 struct RecordingInvalidator {
     calls: Arc<Mutex<Vec<Vec<Name>>>>,
@@ -56,9 +56,9 @@ fn add_int(left: u32, right: u32) -> Operation {
 
 #[test]
 #[allow(clippy::too_many_lines)]
-fn swap_with_new_helper_global_and_dictionary_pool_invalidates_tier1_and_matches_tier0() {
+fn swap_with_new_helper_global_and_dictionary_pool_invalidates_engine_and_matches_reference() {
     let mut session = VmSession::with_host_mode(HostMode::Deterministic);
-    session.set_tier(ExecutionTier::Tier1);
+    session.set_tier(ExecutionTier::Engine);
     let log = Arc::new(Mutex::new(Vec::new()));
     session.register_region_invalidator(Box::new(RecordingInvalidator {
         calls: Arc::clone(&log),
@@ -208,7 +208,7 @@ fn swap_with_new_helper_global_and_dictionary_pool_invalidates_tier1_and_matches
 
     assert_eq!(
         session.eval_phrase_on_tier(
-            ExecutionTier::Tier1,
+            ExecutionTier::Engine,
             &call_probe("P1"),
             &Name::new("P1", "it")
         ),
@@ -303,12 +303,12 @@ fn swap_with_new_helper_global_and_dictionary_pool_invalidates_tier1_and_matches
             .invalidated_bindings
             .contains(&Name::new("App", "run_fn"))
     );
-    assert_eq!(session.tier1_cache_len(), 0);
+    assert_eq!(session.engine_cache_len(), 0);
     assert_eq!(log.lock().expect("log lock").len(), 1);
 
     let p2 = call_probe("P2");
-    let t1 = session.eval_phrase_on_tier(ExecutionTier::Tier1, &p2, &Name::new("P2", "it"));
-    let t0 = session.eval_existing_on_tier(ExecutionTier::Tier0, &Name::new("P2", "it"));
+    let t1 = session.eval_phrase_on_tier(ExecutionTier::Engine, &p2, &Name::new("P2", "it"));
+    let t0 = session.eval_existing_on_tier(ExecutionTier::Reference, &Name::new("P2", "it"));
     assert_eq!(t1, t0);
     assert_eq!(
         t1,
@@ -325,9 +325,9 @@ fn swap_with_new_helper_global_and_dictionary_pool_invalidates_tier1_and_matches
     clippy::too_many_lines,
     reason = "inline IR setup for Ref-stored closure cache regression"
 )]
-fn tier1_cached_entry_reprepares_when_ref_receives_new_closure_code() {
+fn engine_cached_entry_reprepares_when_ref_receives_new_closure_code() {
     let mut session = VmSession::with_host_mode(HostMode::Deterministic);
-    session.set_tier(ExecutionTier::Tier1);
+    session.set_tier(ExecutionTier::Engine);
 
     let base = Program {
         functions: BTreeMap::from([
@@ -415,13 +415,13 @@ fn tier1_cached_entry_reprepares_when_ref_receives_new_closure_code() {
     let _ = session.eval_declarations(&base, "App", &[Name::new("App", "slot")], None, None);
 
     assert_eq!(
-        session.eval_existing_on_tier(ExecutionTier::Tier1, &Name::new("App", "invoke")),
+        session.eval_existing_on_tier(ExecutionTier::Engine, &Name::new("App", "invoke")),
         EvalOutcome::TypedError {
             rendered: "\"first-fail\"".to_owned(),
             stdout: String::new(),
         }
     );
-    assert_eq!(session.tier1_cache_len(), 1);
+    assert_eq!(session.engine_cache_len(), 1);
 
     let set_prog = Program {
         functions: BTreeMap::from([
@@ -470,15 +470,15 @@ fn tier1_cached_entry_reprepares_when_ref_receives_new_closure_code() {
         ..Default::default()
     };
     assert_eq!(
-        session.eval_phrase_on_tier(ExecutionTier::Tier0, &set_prog, &Name::new("Set", "go")),
+        session.eval_phrase_on_tier(ExecutionTier::Reference, &set_prog, &Name::new("Set", "go")),
         EvalOutcome::Value {
             rendered: "()".to_owned(),
             stdout: String::new(),
         }
     );
 
-    let t1 = session.eval_existing_on_tier(ExecutionTier::Tier1, &Name::new("App", "invoke"));
-    let t0 = session.eval_existing_on_tier(ExecutionTier::Tier0, &Name::new("App", "invoke"));
+    let t1 = session.eval_existing_on_tier(ExecutionTier::Engine, &Name::new("App", "invoke"));
+    let t0 = session.eval_existing_on_tier(ExecutionTier::Reference, &Name::new("App", "invoke"));
     assert_eq!(t1, t0);
     assert_eq!(
         t1,

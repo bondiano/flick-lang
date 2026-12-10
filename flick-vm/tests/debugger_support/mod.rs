@@ -11,10 +11,10 @@ use flick_core::opt::perceus;
 use flick_core::source::SourceMap;
 use flick_core::{build, project};
 use flick_vm::debug::{BreakpointSpec, DebugFrame, DebugValue, StepMode, StopReason};
+use flick_vm::reference::HostMode;
 use flick_vm::session::{
     DebugOutcome, DebugSnapshot, EvalOutcome, ExecutionTier, StepTaskId, VmSession,
 };
-use flick_vm::tier0::HostMode;
 
 struct MemHost<'a>(&'a str);
 
@@ -169,4 +169,4 @@ pub fn locals(snapshot: &DebugSnapshot) -> Vec<String> {
         .collect()
 }
 
-pub const TIERS: [ExecutionTier; 2] = [ExecutionTier::Tier0, ExecutionTier::Tier1];
+pub const TIERS: [ExecutionTier; 2] = [ExecutionTier::Reference, ExecutionTier::Engine];

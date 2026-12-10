@@ -2,7 +2,7 @@
 
 use std::fmt::Write as _;
 
-use flick_vm::tier1::DisasmFunction;
+use flick_vm::engine::DisasmFunction;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::Style;

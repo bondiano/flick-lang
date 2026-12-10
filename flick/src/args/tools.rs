@@ -66,7 +66,7 @@ pub struct RunArguments {
     #[arg(long, value_name = "NAME")]
     pub target: Option<String>,
 
-    /// VM execution tier for `--target vm` (`0`, `tier0`, `1`, `tier1`, `2`, or `tier2`; defaults to tier 2 on native builds).
+    /// VM execution tier for `--target vm`: `reference` or `engine` (the default; `--native on|off` switches its native code).
     #[arg(long = "vm-tier", value_name = "TIER")]
     pub vm_tier: Option<String>,
 
@@ -106,7 +106,7 @@ pub struct ReplArguments {
     #[arg(long, value_name = "NAME")]
     pub target: Option<String>,
 
-    /// VM execution tier for `--target vm` (`0` or `tier0`; defaults to tier 0 for REPL).
+    /// VM execution tier for `--target vm`: only `reference`, the default.
     #[arg(long = "vm-tier", value_name = "TIER")]
     pub vm_tier: Option<String>,
 

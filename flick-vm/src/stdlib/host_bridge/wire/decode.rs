@@ -2,8 +2,8 @@
 
 use serde_json::Value as Json;
 
-use crate::tier0::causes::{CauseData, StoredReason};
-use crate::tier0::{CauseToken, Data, DefectSpec, Error, Heap, Value};
+use crate::reference::causes::{CauseData, StoredReason};
+use crate::reference::{CauseToken, Data, DefectSpec, Error, Heap, Value};
 
 use super::decode_nodes::build_decoded_node;
 

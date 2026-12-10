@@ -14,7 +14,7 @@ const cellOf = async (page: Page, index: number, source: string): Promise<Locato
   return cell;
 };
 
-test("the browser VM REPL executes Tier-2 integer loops, pure closure regions, and redefinitions cleanly", async ({
+test("the browser VM REPL executes native integer loops, pure closure regions, and redefinitions cleanly", async ({
   page,
 }) => {
   test.setTimeout(180_000);
@@ -28,7 +28,7 @@ test("the browser VM REPL executes Tier-2 integer loops, pure closure regions, a
   let index = 0;
   const run = (source: string): Promise<Locator> => cellOf(page, index++, source);
 
-  // 1. Hot integer while loop (instantiated in browser WebAssembly Tier 2).
+  // 1. Hot integer while loop (native code, instantiated as browser WebAssembly).
   await expect(
     await run(
       "let sum_mod n =\n  let mut acc = 0\n  let mut i = n\n  while i > 0 do\n    acc = acc + i % 7\n    i = i - 1\n  acc",

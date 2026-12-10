@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use crate::common::{APP, project};
 
 #[test]
-fn cli_vm_run_live_sleep_elapses_real_monotonic_time_on_tiers_0_and_1() {
+fn cli_vm_run_live_sleep_elapses_real_monotonic_time_on_reference_and_the_engine() {
     let main = r"
 module App.Main exposing (main)
 
@@ -23,9 +23,12 @@ let main () =
     );
 
     for (label, extra_args) in [
-        ("tier1-default", &[][..]),
-        ("tier1-explicit", &["--vm-tier", "1"][..]),
-        ("tier0", &["--vm-tier", "0"][..]),
+        ("engine-default", &[][..]),
+        (
+            "engine-explicit",
+            &["--vm-tier", "engine", "--native", "off"][..],
+        ),
+        ("reference", &["--vm-tier", "reference"][..]),
     ] {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_flick"));
         cmd.args(["run", "--target", "vm"])

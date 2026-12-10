@@ -287,7 +287,7 @@ impl ReplVmSession {
         encode_eval_outcome(&outcome).to_string()
     }
 
-    /// Evaluates one ephemeral expression on tier-0 and measures exact
+    /// Evaluates one ephemeral expression on Reference and measures exact
     /// allocations, frees, FBIP reuse, RC ops, peak live objects, and leaks
     /// without mutating committed session bindings or globals.
     pub fn measure_alloc(&mut self, cbor_b64: &str, request_json: &str) -> String {

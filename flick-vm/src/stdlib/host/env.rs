@@ -6,8 +6,8 @@ use std::env;
 
 use flick_core::ir::Lit;
 
+use crate::reference::{Error, Heap, Value};
 use crate::stdlib::hooks::VmHooks;
-use crate::tier0::{Error, Heap, Value};
 
 use super::HostMode;
 

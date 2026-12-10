@@ -7,7 +7,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use flick_model::run::{compile, compile_files, counted_main_with_bridge, main_of};
-use flick_vm::tier0::{
+use flick_vm::reference::{
     Error as MemoryError, Heap, HostBridge, HostMode, ProgramOutcome, Reason, Value,
 };
 

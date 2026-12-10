@@ -17,8 +17,9 @@ def build(scratch):
         if archive.wait() != 0:
             raise RuntimeError(f"could not export {BASE}")
 
-    tier0 = scratch / "flick-vm/src/tier0"
-    update = tier0 / "record_update.rs"
+    # The pinned revision predates the rename of `tier0` to `reference`.
+    vm_heap = scratch / "flick-vm/src/tier0"
+    update = vm_heap / "record_update.rs"
     if hashlib.sha256(update.read_bytes()).hexdigest() != SOURCE_HASH:
         raise RuntimeError("record_update.rs differs from the pinned baseline")
 
@@ -33,8 +34,8 @@ def build(scratch):
     with update.open("a") as out:
         out.write('\n' + specialized + '\n#[path = "ownership_reuse_probe.rs"]\nmod probe;\n')
         out.write('pub use probe::run_ownership_reuse;\n')
-    shutil.copyfile(HERE / "reuse_probe.rs", tier0 / "ownership_reuse_probe.rs")
-    with tier0.with_suffix(".rs").open("a") as out:
+    shutil.copyfile(HERE / "reuse_probe.rs", vm_heap / "ownership_reuse_probe.rs")
+    with vm_heap.with_suffix(".rs").open("a") as out:
         out.write("\npub use record_update::run_ownership_reuse;\n")
     binary = scratch / "flick-vm/src/bin/ownership-reuse-probe.rs"
     binary.write_text("fn main() -> Result<(), Box<dyn std::error::Error>> {\n"

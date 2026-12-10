@@ -7,7 +7,7 @@ use std::sync::Arc;
 use flick_core::ir::memory::{CodeId, MemorySpan};
 
 use super::{BreakpointId, StepMode, StopReason};
-use crate::tier0::ObjectId;
+use crate::reference::ObjectId;
 
 /// Line starts (byte offsets, ascending, the first `0`) of each source file.
 pub(crate) type SourceLines = BTreeMap<u32, Arc<[u32]>>;

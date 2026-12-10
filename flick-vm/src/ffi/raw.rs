@@ -27,7 +27,7 @@ use super::marshal::{read_c_value, write_callback_return};
 use super::{
     CallbackInvoker, CallbackOutcome, CallbackTrap, FOREIGN_THREAD_CALLBACK_MESSAGE, FfiCallOutcome,
 };
-use crate::tier0::{DefectSpec, Error, Value};
+use crate::reference::{DefectSpec, Error, Value};
 
 /// 8-byte aligned byte storage for `libffi` arguments and return slots.
 #[derive(Debug, Clone)]

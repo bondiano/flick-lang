@@ -19,11 +19,11 @@ use flick_core::ir::memory::{
     Block, Exit, Function, Global, Instruction, Name, Operation, Program,
 };
 use flick_core::repl::{PrintLimits, TypePrintContext};
+use flick_vm::engine;
 use flick_vm::image::{VmImage, build_static_image};
+use flick_vm::reference::HostMode;
 use flick_vm::sandbox::ResourceLimits;
 use flick_vm::session::{PrintableEvalOutcome, VmSession};
-use flick_vm::tier0::HostMode;
-use flick_vm::tier1;
 use serde_json::{Value, json};
 
 fn remove_hints(block: &mut Block) -> usize {
@@ -99,7 +99,7 @@ fn counts(image: &VmImage) -> Result<Value, Box<dyn Error>> {
     let PrintableEvalOutcome::Value { stdout, .. } = report.outcome else {
         return Err(format!("benchmark execution failed: {:?}", report.outcome).into());
     };
-    let metrics = report.metrics.ok_or("benchmark requires Tier 1")?;
+    let metrics = report.metrics.ok_or("benchmark requires the Engine")?;
     Ok(json!({
         "slotReads": metrics.record_slot_reads, "fallbacks": metrics.record_slot_fallbacks,
         "nameReads": metrics.record_name_reads, "dispatches": metrics.dispatches, "frames": metrics.frames,
@@ -111,11 +111,11 @@ fn counts(image: &VmImage) -> Result<Value, Box<dyn Error>> {
 fn preparation_ns(image: &VmImage, control_program: &Program) -> Result<Value, Box<dyn Error>> {
     let entry = image.entry().ok_or("benchmark image has no entry")?;
     let root = image.root_layer();
-    let elapsed = |program: &Program| -> Result<u128, tier1::PrepareError> {
+    let elapsed = |program: &Program| -> Result<u128, engine::PrepareError> {
         let start = Instant::now();
         let prepared = match root {
-            Some(root) => tier1::prepare_rooted(program, entry, root)?,
-            None => tier1::prepare(program, entry)?,
+            Some(root) => engine::prepare_rooted(program, entry, root)?,
+            None => engine::prepare(program, entry)?,
         };
         let ns = start.elapsed().as_nanos();
         drop(black_box(prepared));

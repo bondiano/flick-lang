@@ -49,8 +49,9 @@ rustPlatform.buildRustPackage {
   # The full suite needs node, pnpm, Docker and network access (CI runs it).
   # These targets are self-contained: the checker fixtures (including their
   # checked-in node_modules), the syntax corpus, stdlib signatures, builds and
-  # fuzzing. consteval_node is left out: it shells out to node. scaling is left
-  # out: its wall-clock ratios are not stable inside the build sandbox.
+  # fuzzing. consteval_node is left out: it shells out to node, and so does the
+  # one library test skipped below. scaling is left out: its wall-clock ratios
+  # are not stable inside the build sandbox.
   doCheck = true;
   nativeCheckInputs = [ go ];
   # Go codegen fixtures compile and run emitted modules without a writable HOME.
@@ -75,6 +76,11 @@ rustPlatform.buildRustPackage {
     "stdlib_signatures"
     "--test"
     "transformer_captures"
+  ];
+
+  checkFlags = [
+    "--skip"
+    "codegen::tests::statements::explicit_unit_stages_have_zero_javascript_parameters"
   ];
 
   postCheck = ''

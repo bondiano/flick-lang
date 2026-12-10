@@ -4,10 +4,10 @@
 
 use std::sync::Arc;
 
+use flick_vm::engine;
 use flick_vm::plugins::{Descriptor, PluginHost, PluginValue, Plugins};
+use flick_vm::reference::{self, Heap, ProgramOutcome};
 use flick_vm::sandbox::verify_image_bytes;
-use flick_vm::tier0::{self, Heap, ProgramOutcome};
-use flick_vm::tier1;
 use serde_json::json;
 use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
@@ -85,7 +85,7 @@ impl PluginHost for JsPlugin {
     }
 }
 
-/// Runs `main` of the `.fvm` image `image` on tier 0 or 1 with `plugins`,
+/// Runs `main` of the `.fvm` image `image` on Reference or the Engine with `plugins`,
 /// under the sandbox of `config_json`, which must grant `plugins`. Returns
 /// `{ "ok": true, "stdout": … }` or `{ "ok": false, "message": … }`.
 #[wasm_bindgen]
@@ -127,7 +127,7 @@ fn run(
     let (program, root) = (image.program(), image.root_layer());
     let mut heap = Heap::new();
     let report = match tier {
-        0 => tier0::execute_main_with_plugins(
+        0 => reference::execute_main_with_plugins(
             &mut heap,
             program,
             &entry,
@@ -136,7 +136,7 @@ fn run(
             &config.sandbox,
             &linked,
         ),
-        _ => tier1::execute_main_with_plugins(
+        _ => engine::execute_main_with_plugins(
             &mut heap,
             program,
             &entry,

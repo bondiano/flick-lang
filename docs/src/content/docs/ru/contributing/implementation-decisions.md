@@ -1,6 +1,6 @@
 ---
 title: "Решения по реализации"
-source_hash: 081c007740be5547
+source_hash: e8e0881cbc754817
 ---
 
 ## Архитектура компилятора
@@ -103,7 +103,7 @@ Go проверяет лишь проекции и целевые артефак
   <rect class="arch-box" x="376" y="420" width="430" height="88"/>
   <rect class="arch-bar-green" x="376" y="420" width="4" height="88"/>
   <text class="arch-title" x="388" y="440">Встроенная ВМ и формальные оракулы</text>
-  <text class="arch-mono" x="388" y="459">flick-vm (.fvm): байткод tier1 и оракул tier0</text>
+  <text class="arch-mono" x="388" y="459">flick-vm (.fvm): Движок и оракул Эталон</text>
   <text class="arch-sub" x="388" y="476">ядро stdlib · repl · hot swap · flick-vm-wasm</text>
   <text class="arch-sub" x="388" y="493">Сверка семантики: flick-model и Lean 4 (formal/)</text>
   <circle class="arch-station" cx="708" cy="118" r="5"/>
@@ -128,7 +128,7 @@ Go проверяет лишь проекции и целевые артефак
 | Поддержка бэкендов и оптимизатор | `flick-backend-support/src/{consteval,opt,decision,layout,specialize,kernel}` | свёртка констант по точной семантике JS; переносимые проходы `release` (специализация, встраивание, слияние потоков и списков, скалярная замена, вычисление замкнутых выражений, перезаписи ленивых ячеек O1–O4, воркеры, прямые вызовы словарей); деревья решений сопоставления с образцом; упаковка ниш и полей в `LayoutEngine`; реестр примитивов `flick.kernel@0.1.0` (см. [Профиль выпуска](../../reference/codegen/#профиль-выпуска)) |
 | Понижение владения Perceus | `flick-core/src/opt/perceus` | обратный анализ живости над пониженным IR, расстановка `dup`/`drop` с учётом раскладки, внутрикадровое переиспользование конструкторов FBIP (`DropReuse`/`Reuse`/`ReuseRecord`) и встроенные проекции распакованных `ValueRep` |
 | Хост компонентов и бэкенды | `flick-backend/`, `flick/src/{component.rs,backends/}`, `backends/{js,go}` | Wasmtime-хост `flick:backend@0.1.0` (единственный импорт `inputs.read`, двойной прогон `generate`, запуск шагов `[tools]` в изолированном каталоге, кооперативная отмена по `SIGINT`) и автономные WASM-генераторы: `flick/js` (`runtime/` RT по умолчанию, опционально `packages/effect-ts/`), `flick/go` (`runtime-go/flickrt` со структурами записей, значенческими ADT и `Opt*`) и внешние компоненты `[build.backend]` (см. [Бэкенды](../../reference/backends/)) |
-| Виртуальная машина и REPL | `flick-vm/`, `flick-vm-wasm/`, `flick-core/src/repl`, `flick/src/{vm,repl}/` | самоописываемые образы `.fvm` (`FLKM`); регистровая байткодовая ВМ `tier1` (по умолчанию для `run`/`test --target vm`) и счётный оракул `tier0` (по умолчанию для `flick repl`) поверх общей `stdlib`; `CapabilitySet` и лимиты топлива, кучи, времени и стека; горячая замена в безопасных точках с двухверсионной миграцией `Ref`; сессия `VmSession` на `wasm32` |
+| Виртуальная машина и REPL | `flick-vm/`, `flick-vm-wasm/`, `flick-core/src/repl`, `flick/src/{vm,repl}/` | самоописываемые образы `.fvm` (`FLKM`); регистровая байткодовая ВМ Движок, при необходимости исполняющий нативный код (по умолчанию для `run`/`test --target vm`), и счётный оракул Эталон, исполняемая спецификация (по умолчанию для `flick repl`), поверх общей `stdlib`; `CapabilitySet` и лимиты топлива, кучи, времени и стека; горячая замена в безопасных точках с двухверсионной миграцией `Ref`; сессия `VmSession` на `wasm32` |
 | TypeScript и интерфейсы | `flick-core/src/codegen/ts`, `flick-core/src/iface.rs`, `flick-core/src/build` | версионируемый JSON `.iface` (`IFACE_VERSION = 35`) с шаблонами модулей `template`, ABI данных и словарей и транзитивными отпечатками (см. [Интерфейсы](../../reference/iface/)); строгие `.d.ts`, `--typescript` и `--promise-facade` без подстановки `any` |
 | FFI и инспекция внешних пакетов | `flick-ffi/`, `tools/dts-importer`, `backends/js/src/component/ffi.rs`, `backends/go/src/component/ffi/` | `js:ffi import` / `js:ffi check` по `.d.ts` через TypeScript и `go:ffi import` / `go:ffi check` через встроенный инспектор `go/types`; адаптеры `foreign-adapters`, таблицы `value-abi` (`FLICK-F013`/`FLICK-F014`), переопределения `@native` и атрибуты `@ts` / `@go` (см. [FFI](../../reference/ffi/)) |
 | Редактор, LSP и песочница | `flick-core/src/{ide,projection.rs}`, `flick/src/lsp`, `backends/js/src/component/mapper.rs`, `flick-wasm/` | инкрементальный `flick lsp --stdio` с фоновым потоком анализа; карты позиций `.d.fl.ts` для TypeScript через `js:content-mapper`; `flick-wasm` и `backend.worker.ts`, запускающие компилятор и штатный компонент `flick/js` прямо в браузере (см. [Редакторы](../../reference/editor/)) |
@@ -206,7 +206,7 @@ Go проверяет лишь проекции и целевые артефак
   <rect class="arch-bar-cobalt" x="546" y="146" width="4" height="112"/>
   <text class="arch-title" x="558" y="166">Крейты виртуальной машины</text>
   <text class="arch-mono" x="558" y="186">flick-vm · flick-vm-wasm</text>
-  <text class="arch-sub" x="558" y="205">байткод tier1 и оракул tier0</text>
+  <text class="arch-sub" x="558" y="205">Движок и оракул Эталон</text>
   <text class="arch-sub" x="558" y="222">Общая stdlib и CapabilitySet</text>
   <text class="arch-sub" x="558" y="239">пошаговый step() на wasm32</text>
   <rect class="arch-box-sandbox" x="546" y="272" width="260" height="82"/>
@@ -309,7 +309,7 @@ Go проверяет лишь проекции и целевые артефак
   <text class="arch-sub" x="568" y="195">Perceus dup/drop (без трасс. GC)</text>
   <text class="arch-sub" x="568" y="212">Встроенные скаляры и ValueRep</text>
   <text class="arch-sub" x="568" y="229">Переиспользование DropReuse / Reuse</text>
-  <text class="arch-mono" x="568" y="248">Байткод tier1 и оракул tier0</text>
+  <text class="arch-mono" x="568" y="248">Движок и оракул Эталон</text>
   <text class="arch-muted" x="568" y="266">Области LIFO C0-C6 и Arena</text>
   <rect class="arch-box" x="14" y="292" width="792" height="50"/>
   <rect class="arch-bar-cobalt" x="14" y="292" width="4" height="50"/>
@@ -466,7 +466,7 @@ WASI-доступа к файловой системе, сети, часам, г
 
 <figure class="arch-figure">
 <div class="arch-scroll">
-<svg viewBox="0 0 820 376" role="img" aria-label="Движок раскладки данных и понижение Perceus в IR памяти и образы .fvm, исполнение в flick-vm tier1 и tier0 поверх общей stdlib, а также механизация в Lean 4 и дифференциальные тесты">
+<svg viewBox="0 0 820 376" role="img" aria-label="Движок раскладки данных и понижение Perceus в IR памяти и образы .fvm, исполнение в Движке и Эталоне flick-vm поверх общей stdlib, а также механизация в Lean 4 и дифференциальные тесты">
   <path class="arch-rail arch-violet" d="M 266 67 L 284 67"/>
   <path class="arch-rail arch-coral" d="M 536 67 L 554 67"/>
   <path class="arch-rail-thin arch-violet" d="M 277 62 L 283 67 L 277 72"/>
@@ -492,11 +492,11 @@ WASI-доступа к файловой системе, сети, часам, г
   <text class="arch-mono" x="566" y="94">verify_image и verify_bytecode</text>
   <rect class="arch-box" x="14" y="136" width="252" height="116"/>
   <rect class="arch-bar-green" x="14" y="136" width="4" height="116"/>
-  <text class="arch-title" x="26" y="156">Регистровая ВМ tier1</text>
+  <text class="arch-title" x="26" y="156">Регистровая ВМ Движка</text>
   <text class="arch-sub" x="26" y="175">Слияние инструкций и TCO кадра</text>
   <text class="arch-sub" x="26" y="192">Эффекты, файберы, слои, Cli</text>
   <text class="arch-sub" x="26" y="209">Вне подмножества -&gt; FLICK-P012</text>
-  <text class="arch-muted" x="26" y="232">Без скрытого отката на tier0</text>
+  <text class="arch-muted" x="26" y="232">Без скрытого отката на Эталон</text>
   <rect class="arch-box" x="284" y="136" width="252" height="116"/>
   <rect class="arch-bar-cobalt" x="284" y="136" width="4" height="116"/>
   <text class="arch-title" x="296" y="156">Общая stdlib и песочница</text>
@@ -506,8 +506,8 @@ WASI-доступа к файловой системе, сети, часам, г
   <text class="arch-muted" x="296" y="232">Пошаговый step() в flick-vm-wasm</text>
   <rect class="arch-box" x="554" y="136" width="252" height="116"/>
   <rect class="arch-bar-violet" x="554" y="136" width="4" height="116"/>
-  <text class="arch-title" x="566" y="156">Оракул tier0 и hot swap</text>
-  <text class="arch-sub" x="566" y="175">tier0: куча со счётчиками и repl</text>
+  <text class="arch-title" x="566" y="156">Оракул Эталон и hot swap</text>
+  <text class="arch-sub" x="566" y="175">Эталон: куча со счётчиками и repl</text>
   <text class="arch-sub" x="566" y="192">Проверка 0 утечек кучи и дескр.</text>
   <text class="arch-sub" x="566" y="209">Проверка поглощения схем типов</text>
   <text class="arch-muted" x="566" y="232">Двухверсионная миграция Ref</text>
@@ -541,10 +541,12 @@ WASI-доступа к файловой системе, сети, часам, г
   `FLKM` (`.fvm`). Хеши заголовка `compiler_hash` и `memory_ir_hash` служат
   только проверкой совместимости версий, а границей безопасности для недоверенных
   образов выступают структурные верификаторы `verify_image` и `verify_bytecode`.
-  Регистровая байткодовая ВМ `tier1` используется по умолчанию в `flick run` и
-  `flick test --target vm` (любая операция вне поддерживаемого подмножества явно
-  отклоняется с кодом `FLICK-P012` без скрытого отката на `tier0`), а `tier0`
-  служит эталонным интерпретатором со счётной кучей (и тиром по умолчанию в
+  Движок, регистровая байткодовая ВМ, при необходимости компилирующая горячие
+  циклы и чистые регионы в нативный код, используется по умолчанию в `flick run`
+  и `flick test --target vm` (любая операция вне поддерживаемого подмножества
+  явно отклоняется с кодом `FLICK-P012` без скрытого отката на Эталон), а Эталон,
+  исполняемая спецификация, правила которой один к одному соответствуют Lean,
+  служит интерпретатором со счётной кучей (и тиром по умолчанию в
   `flick repl`), проверяющим отсутствие живых ячеек кучи и незакрытых
   дескрипторов хоста по завершении набора тестов. Оба тира делят реализацию
   `stdlib`, управляемую набором прав `CapabilitySet` (`fs`, `net`, `process`,
@@ -581,7 +583,7 @@ WASI-доступа к файловой системе, сети, часам, г
 | Парсер | Рукописный рекурсивный спуск и метод Пратта для операторов в `flick-syntax/src/syntax/`; CST без потерь сохраняет пробелы и комментарии для `fmt` и LSP, а файлы `.fln` обрабатываются крейтами `fln`/`fln-literals` (`flick/src/fln_files.rs`) и чистыми модулями `Fln` из `std` |
 | Инкрементальность и кеширование | Многоуровневые постоянные кеши вместо тяжёлого фреймворка запросов: пользовательский каталог `$XDG_CACHE_HOME/flick` (`~/.cache/flick` или `%LOCALAPPDATA%\flick`) хранит проверенные пакеты зависимостей (`packages/`), до 1 024 недавних модулей проекта (`modules/` и `module-inputs/` через `ModuleStore`, с отчётом причин промаха в `--timings`), скомпилированные компоненты Wasmtime (`wasmtime/`) и скачанные пакеты (`pkg/`), а проектный каталог `.flick/cache/` кеширует готовую сборку целиком по 128-битному помеченному FNV-ключу (см. [Выходные файлы и кеш](../../reference/cli/#выходные-файлы-и-кеш) и [Тайминги](../../reference/cli/#тайминги)). На нативных хостах независимые уровни DAG модулей проверяются параллельно; `flick lsp` использует инкрементальную синхронизацию текста и фоновый воркер с подавлением дребезга |
 | Диапазоны исходного кода | Байтовые диапазоны UTF-8 во всех таблицах компилятора и JSON-диагностике (см. [Потоки и коды выхода](../../reference/cli/#потоки-и-коды-выхода)); LSP и браузерная песочница переводят их в кодовые единицы UTF-16 |
-| Снимочные и дифференциальные тесты | Снимки `insta` для диагностики, IR и сгенерированного кода в сочетании со сквозной сверкой исполнения между JS (`rt` и `effect`), Go (`flickrt`), `flick-vm` (`tier1` и `tier0`) и `flick-model` (см. [Тестирование](../testing/)) |
+| Снимочные и дифференциальные тесты | Снимки `insta` для диагностики, IR и сгенерированного кода в сочетании со сквозной сверкой исполнения между JS (`rt` и `effect`), Go (`flickrt`), `flick-vm` (Движок и Эталон) и `flick-model` (см. [Тестирование](../testing/)) |
 | Платформа Node | Node.js `24.18.0` — минимальная поддерживаемая версия для JS-таргета; закреплена в `backends/js` и проверяется командой `flick js:doctor` |
 | Браузерная среда | `@flick-lang/runtime`, `@flick-lang/effect-ts`, `flick-wasm` (бюджет `4 963 000` байт сырого WASM после `wasm-opt -Oz`) и `flick-vm-wasm` (бюджет `2 000 000` байт после gzip) загружаются без Node.js. Встроенные модули Node подгружаются лениво при вызове конкретной операции, а в браузере выдают явную ошибку о необходимости Node.js |
 | pnpm | Версия закреплена через `packageManager` (`pnpm@12.16.1`) в шаблонах `backends/js` и сверяется в `flick js:doctor`. Команды управления зависимостями отключают автозагрузку Corepack и перезапись поля менеджера до запуска pnpm, поэтому отказ установки с `--frozen-lockfile` не меняет `package.json` и `pnpm-lock.yaml` |
@@ -630,7 +632,7 @@ WASI-доступа к файловой системе, сети, часам, г
 | Переопределения FFI | `js:ffi import` и `go:ffi import` перезаписывают только `<Pkg>/Generated.fl`; ручной модуль-обёртка (`<Pkg>.fl`) хранит идиоматичные или `@native`-привязки со штампом `reviewed "<pkg>@<ver> sha256:…"` и реэкспортирует остальное, а `js:ffi check` / `go:ffi check` проверяют актуальность отпечатка в CI (см. [Проверенные привязки и `ffi check`](../../reference/ffi/#проверенные-привязки-и-ffi-check)) |
 | Затенение и неоднозначность | Локальные связывания затеняют внешние имена без диагностики. Совпадение имени верхнего уровня с явным `import … exposing (name)` даёт `FLICK-R009`, а имена из `exposing (..)` затеняются молча. Два явных импорта разных сущностей под одним именем сразу дают `FLICK-R010`; конфликт между `(..)`-импортами даёт `FLICK-R010` только в месте обращения; повторный экспорт одной и той же сущности конфликта не создаёт, и порядок строк `import` ни на что не влияет (см. [Затенение и неоднозначность](../../reference/modules/#затенение-и-неоднозначность)) |
 | HTTP | Библиотечные комбинаторы (`Http.*`, `HttpApi.*`) без отдельной грамматики в ядре языка (см. [Граница языкового ядра](../../spec/05-errors-and-concurrency/#граница-языкового-ядра)); кодеки пути, параметров запроса, заголовков и тела строятся из `Schema a` (см. [Типизированные HTTP API](../../reference/http-api/)) |
-| CLI eDSL | Блок `cli "name" { … }` (`plugins/cli`) с секциями `description`, `flag`, `arg`, `subcommand` и `handle` раскрывается в библиотечные комбинаторы `Cli.*`, которые штатно исполняются в среде `rt`, с адаптером Effect, на Go (`flickrt`) и в `flick-vm` `tier1` (см. [CLI eDSL](../../reference/cli-dsl/) и [спецификацию](../../spec/08-type-programming-and-edsl/#cli-edsl-флаги-аргументы-и-подкоманды)) |
+| CLI eDSL | Блок `cli "name" { … }` (`plugins/cli`) с секциями `description`, `flag`, `arg`, `subcommand` и `handle` раскрывается в библиотечные комбинаторы `Cli.*`, которые штатно исполняются в среде `rt`, с адаптером Effect, на Go (`flickrt`) и в Движке `flick-vm` (см. [CLI eDSL](../../reference/cli-dsl/) и [спецификацию](../../spec/08-type-programming-and-edsl/#cli-edsl-флаги-аргументы-и-подкоманды)) |
 | Методы класса | Метод объявляется обычной сигнатурой `name : T` (устаревшее `val` отвергается с кодом `FLICK-S010`). Определение `let name … =` сразу под сигнатурой внутри `class` задаёт реализацию по умолчанию; сигнатура без тела остаётся абстрактной и обязательна в каждом `instance` (`FLICK-C011`, см. [Экземпляры классов](../../reference/classes/#экземпляры-классов)) |
 | Пакеты с модулями Flick | Зависимый проект компилирует библиотеки Flick напрямую из исходников (по пути, git-тегу или tar-архиву с `sha256`, скачанному `flick install` в хранилище пакетов и закреплённому в `flick.lock`), не доверяя чужим предсобранным `.iface`; проверенные пакеты и модули текущего рабочего пространства переиспользуются локально через `PackageCache` и `ModuleStore` (см. [Зависимости Flick](../../reference/project/#зависимости-flick)) |
 

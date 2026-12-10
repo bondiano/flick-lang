@@ -1,6 +1,6 @@
 //! Styled instruction rows and lightweight operand tokenization.
 
-use flick_vm::tier1::{DisasmFunction, DisasmInstr};
+use flick_vm::engine::{DisasmFunction, DisasmInstr};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 

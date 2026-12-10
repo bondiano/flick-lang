@@ -1,4 +1,4 @@
-//! Embedder host-function registry, signature validation, and `tier0` callback bridge.
+//! Embedder host-function registry, signature validation, and `reference` callback bridge.
 
 use std::collections::BTreeMap;
 
@@ -10,8 +10,8 @@ use super::error::{EmbedError, HostCallContext, HostCallOutcome};
 use super::marshal::to_heap_value;
 use super::signature::{RequiredHostBinding, same_signature};
 use super::value::{EmbedValue, from_heap_value};
+use crate::reference::{EmbedHostBridge, EmbedHostResult, Error, Heap, Value};
 use crate::sandbox::is_embed_host_module;
-use crate::tier0::{EmbedHostBridge, EmbedHostResult, Error, Heap, Value};
 
 type HostCallback =
     Box<dyn FnMut(&mut HostCallContext<'_>, &[EmbedValue]) -> Result<HostCallOutcome, String>>;
@@ -210,13 +210,13 @@ impl EmbedHostBridge for HostDispatch<'_> {
                 let context = format!("return value of host function `{from}`.`{}`", spec.name);
                 let heap_val =
                     to_heap_value(heap, &val, expected_ret.as_ref(), self.interfaces, &context)
-                        .map_err(embed_err_to_tier0)?;
+                        .map_err(embed_err_to_reference)?;
                 Ok(EmbedHostResult::Ready(heap_val))
             }
             HostCallOutcome::TypedError(err_val) => {
                 let context = format!("typed error of host function `{from}`.`{}`", spec.name);
                 let heap_val = to_heap_value(heap, &err_val, None, self.interfaces, &context)
-                    .map_err(embed_err_to_tier0)?;
+                    .map_err(embed_err_to_reference)?;
                 Ok(EmbedHostResult::TypedError(heap_val))
             }
             HostCallOutcome::Suspend(task_id) => {
@@ -239,7 +239,7 @@ impl EmbedHostBridge for HostDispatch<'_> {
     }
 }
 
-fn embed_err_to_tier0(err: EmbedError) -> Error {
+fn embed_err_to_reference(err: EmbedError) -> Error {
     match err {
         EmbedError::LimitExceeded(kind) => Error::LimitExceeded(kind),
         EmbedError::CapabilityDenied {
