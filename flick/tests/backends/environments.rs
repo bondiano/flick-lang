@@ -86,9 +86,10 @@ fn fixture_backend_with_two_host_packages_selects_modules_and_checks_reachabilit
     let (root, sha) = setup_literal_host_project(app_alpha);
 
     // 1. `literal/alpha-host`: Host.Alpha is reachable, Host.Beta is unused -> passes.
+    // `App` is the project's own: it declares no `std`, whose `App` would be built in.
     assert!(flick_in(&root, &["check"]).status.success());
     assert!(flick_in(&root, &["build"]).status.success());
-    let emitted = fs::read_to_string(root.join("dist/_flick/App.js")).expect("App.js");
+    let emitted = fs::read_to_string(root.join("dist/App.js")).expect("App.js");
     assert!(
         emitted.starts_with(
             "// env: literal/alpha-host tags: alpha,alpha-host,console,literal host: host-alpha\n"
@@ -144,7 +145,7 @@ fn fixture_backend_with_two_host_packages_selects_modules_and_checks_reachabilit
     fs::write(root.join("src/App.fl"), app_beta).expect("beta app");
     assert!(flick_in(&root, &["check"]).status.success());
     assert!(flick_in(&root, &["build"]).status.success());
-    let emitted = fs::read_to_string(root.join("dist/_flick/App.js")).expect("App.js");
+    let emitted = fs::read_to_string(root.join("dist/App.js")).expect("App.js");
     assert!(
         emitted.starts_with(
             "// env: literal/beta-host tags: beta,beta-host,literal,web host: host-beta\n"

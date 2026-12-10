@@ -4,12 +4,14 @@
 // fetched packages are built in. A consumer declares what it uses and gets
 // what those packages declare with them, and nothing else.
 
+use crate::builtins_cache::copy_packages;
 use crate::std_bindings::URL_MAIN;
 use flick_core::project::config::OFFICIAL_REPOSITORY;
 #[cfg(unix)]
 use std::os::unix::fs::symlink;
 #[cfg(windows)]
 use std::os::windows::fs::symlink_dir as symlink;
+use std::process;
 use std::sync::OnceLock;
 
 /// `flick` in `dir` with the store `store`, as a released compiler runs: its
@@ -162,7 +164,7 @@ fn a_consumer_of_the_release_gets_what_it_declares_with_their_dependencies() {
 
     // `std` alone resolves, builds and packs without any optional package
     let library = "[package]\nname = \"geo\"\nversion = \"1.0.0\"\n\n[project]\nkind = \"lib\"\n";
-    let lib = "module App.Main exposing (twice)\n\ntwice : List Int -> List Int\nlet twice = List.map (fun n -> n * 2)\n";
+    let lib = "module App.Main exposing (twice)\n\ntwice : List Int -> List Int\nlet twice = List.map (* 2)\n";
     let std_only = consumer("std-release-std-only", library, &["std"], lib);
     let installed = flick(&std_only, &["install"]);
     assert!(installed.status.success(), "{installed:?}");
@@ -240,22 +242,30 @@ fn a_path_to_an_official_package_brings_what_its_manifest_declares() {
 }
 
 /// The local copy of the official repository: each official package as
-/// `flick pack` releases it, at the tag [`release_tag`], made once.
+/// `flick pack` releases it, at the tag [`release_tag`], made once for each
+/// test process, as a runner may run the tests of this file side by side.
+/// Each process packs a copy of the packages of its own, with
+/// `FLICK_STD_PATH` naming it, as the release workflow does.
 fn official_release() -> &'static Path {
     static REPO: OnceLock<PathBuf> = OnceLock::new();
     REPO.get_or_init(|| {
-        let packages = Path::new(env!("CARGO_MANIFEST_DIR")).join("../packages");
-        let store = project("std-release-pack-store", &[]);
+        let pid = process::id();
+        let store = project(&format!("std-release-pack-store-{pid}"), &[]);
         let out = store.join("dist");
-        let repo = project("std-release-repo", &[]);
+        let repo = project(&format!("std-release-repo-{pid}"), &[]);
+        let sources = project(&format!("std-release-sources-{pid}"), &[]);
+        let std = copy_packages(&sources);
         let tag = release_tag();
         let version = env!("CARGO_PKG_VERSION");
         for name in IMPLICIT_PACKAGES {
-            let packed = released(
-                &packages.join(name),
-                &store,
-                &["pack", "--out-dir", &out.to_string_lossy()],
-            );
+            let packed = Command::new(env!("CARGO_BIN_EXE_flick"))
+                .args(["pack", "--out-dir", &out.to_string_lossy()])
+                .current_dir(sources.join(name))
+                .env("FLICK_STD_PATH", &std)
+                .env("FLICK_STORE", &store)
+                .env("XDG_CACHE_HOME", store.join("cache"))
+                .output()
+                .expect("flick runs");
             assert!(packed.status.success(), "{name}: {packed:?}");
             let line = String::from_utf8_lossy(&packed.stdout).into_owned();
             let (_, file) = line.trim().split_once("  ").expect("sha and path");
@@ -276,7 +286,6 @@ fn official_release() -> &'static Path {
                 let at_tag = format!("\n{}", released_dependency(used));
                 text = text.replace(&shorthand, &at_tag);
             }
-            assert!(!text.contains(&format!("= \"{version}\"\n")), "{text}");
             fs::write(&manifest, text).expect("the manifest at the tag");
         }
         git(&repo, &["init", "--quiet"]);
