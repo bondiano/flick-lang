@@ -80,9 +80,7 @@ fn open(heap: &mut Heap, config: &Value, hooks: &mut dyn VmHooks) -> Result<Valu
     let path = heap.string_lossy(record_field(heap, config, "path")?)?;
     let read_only = expect_bool(record_field(heap, config, "read_only")?)?;
     let timeout = match option_some(heap, record_field(heap, config, "statement_timeout_ms")?)? {
-        Some(ms) => {
-            Some(Duration::try_from_secs_f64(expect_float(ms)? / 1000.0).unwrap_or(Duration::ZERO))
-        }
+        Some(ms) => timeout_of(expect_float(ms)?),
         None => None,
     };
     // The host grants a database file with the `fs` capability; checking it
@@ -283,4 +281,29 @@ fn failure(
         _ => message,
     };
     sqlite_err(heap, reason, code, &message)
+}
+
+/// The timeout of `ms` milliseconds: none for one too long to reach, and an
+/// immediate one for one that is negative or not a number.
+fn timeout_of(ms: f64) -> Option<Duration> {
+    match Duration::try_from_secs_f64(ms / 1000.0) {
+        Ok(timeout) => Some(timeout),
+        Err(_) if ms > 0.0 => None,
+        Err(_) => Some(Duration::ZERO),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::timeout_of;
+
+    #[test]
+    fn a_timeout_too_long_to_reach_is_none_and_a_negative_one_is_immediate() {
+        assert_eq!(timeout_of(1500.0), Some(Duration::from_millis(1500)));
+        assert_eq!(timeout_of(f64::INFINITY), None);
+        assert_eq!(timeout_of(-1.0), Some(Duration::ZERO));
+        assert_eq!(timeout_of(f64::NAN), Some(Duration::ZERO));
+    }
 }
