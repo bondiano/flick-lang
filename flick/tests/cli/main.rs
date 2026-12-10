@@ -72,6 +72,7 @@ pub mod rt_js_output;
 pub mod rt_stages;
 pub mod schema_export;
 pub mod source_packages;
+pub mod std_bindings;
 pub mod std_resolver;
 pub mod std_trust;
 pub mod test_blocks;
