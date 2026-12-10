@@ -266,7 +266,7 @@ impl Loader<'_> {
             return None;
         }
         if local.is_none() && !self.from_packages.contains_key(name) {
-            match self.builtins().iter().find(|i| i.module == name) {
+            match self.built_in_interface(name) {
                 Some(builtin) => self.add_built_in(name, builtin),
                 None if self.expressions_failed.contains(name) => {}
                 None => self

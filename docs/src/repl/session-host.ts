@@ -169,6 +169,8 @@ export class ReplSessionHost {
   private autosavePhrases: Array<StoredAutosavePhrase> = [];
   private vmAppliedIds = new Set<number>();
   private jsAppliedIds = new Set<number>();
+  private selectedPackages: ReadonlyArray<string> = ["std"];
+  private offered: ReadonlyArray<string> = [];
 
   constructor(options: ReplSessionHostOptions = {}) {
     this.config = options.config;
@@ -193,6 +195,31 @@ export class ReplSessionHost {
 
   get backend(): ReplBackend {
     return this.currentBackend;
+  }
+
+  /** The official packages the phrases see. */
+  get packages(): ReadonlyArray<string> {
+    return this.selectedPackages;
+  }
+
+  /** The official packages the picker offers, once the compiler is loaded. */
+  async offeredPackages(): Promise<ReadonlyArray<string>> {
+    await this.ensureVm();
+    return this.offered;
+  }
+
+  /**
+   * Selects the official packages the phrases see, of those offered, with
+   * the ones they use, and starts the session again: its phrases saw others.
+   */
+  async selectPackages(packages: ReadonlyArray<string>): Promise<ReadonlyArray<string>> {
+    await this.reset();
+    await this.ensureVm();
+    this.selectedPackages = await this.vmClient.request<ReadonlyArray<string>>({
+      action: "select_packages",
+      packages,
+    });
+    return this.selectedPackages;
   }
 
   get storageAvailable(): boolean {
@@ -225,7 +252,9 @@ export class ReplSessionHost {
       action: "init",
       config: this.config,
       interruptBuffer: this.interruptBuffer,
+      packages: this.selectedPackages,
     });
+    if (Array.isArray(init.offeredPackages)) this.offered = init.offeredPackages;
     if (
       typeof init.compilerVersion === "string" &&
       typeof init.compilerHash === "string" &&
@@ -865,6 +894,7 @@ export class ReplSessionHost {
       cells,
       history,
       savedAt: Date.now(),
+      packages: this.selectedPackages,
     });
     this.isStorageAvailable = res.ok;
     return res.ok;
@@ -895,6 +925,9 @@ export class ReplSessionHost {
     if (saved === null || (saved.phrases.length === 0 && saved.cells.length === 0)) {
       return { kind: "empty", storageAvailable: true };
     }
+    // the phrases saw these packages, so the session sees them before they come back
+    const packages = saved.packages ?? ["std"];
+    if (packages.join(",") !== this.selectedPackages.join(",")) await this.selectPackages(packages);
 
     if (saved.backend === "vm" && saved.imageBytes !== null) {
       const compat = checkImageCompatibility(

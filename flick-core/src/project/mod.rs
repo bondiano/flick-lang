@@ -90,6 +90,18 @@ use crate::source::SourceMap;
 #[cfg(feature = "native-project")]
 pub use crate::manifest::CONFIG_FILE;
 
+/// How a host whose [`Host::packages`] selects official packages presents that
+/// selection in place of a `flick.toml` manifest.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PackageSelection {
+    /// A browser playground or browser REPL with an interactive package picker:
+    /// the selection stands for the manifest, including `Std.Prelude`.
+    Picker,
+    /// A CLI REPL outside a project, where adding packages requires a project
+    /// manifest.
+    CliRepl,
+}
+
 /// File access for the project model; paths are absolute.
 pub trait Host {
     fn read(&self, path: &Path) -> io::Result<Vec<u8>>;
@@ -117,9 +129,15 @@ pub trait Host {
         None
     }
     /// The official packages every module sees, whatever manifests declare:
-    /// a host's own selection, as the playground's. `None`: a project's
-    /// modules see what its manifest declares, the others the host graph.
-    fn packages(&self) -> Option<&'static [&'static str]> {
+    /// a host's own selection, as the playground's picker or a REPL's outside
+    /// a project. `None`: a project's modules see what its manifest declares,
+    /// the others the host graph.
+    fn packages(&self) -> Option<&[&'static str]> {
+        None
+    }
+    /// How this host presents [`Self::packages`] when it stands in for a
+    /// manifest; `None` when [`Self::packages`] only supplies visibility.
+    fn package_selection(&self) -> Option<PackageSelection> {
         None
     }
     /// The directory that stands for a declared `std`, so that its modules

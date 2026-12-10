@@ -1,7 +1,7 @@
 //! The editor features of a session: the offsets an editor sees, the
 //! diagnostics and the build a reused cache must not change.
 
-use std::fs::{read_dir, read_to_string};
+use std::fs::read_to_string;
 use std::num::NonZero;
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -15,16 +15,19 @@ use flick_core::project::{self, Analysis};
 use flick_core::source::SourceMap;
 use flick_core::types;
 
-use crate::{Demo, Session, path, positions};
+use crate::{Demo, Session, packages, path, positions};
 
 fn json(text: &str) -> Value {
     serde_json::from_str(text).expect("JSON")
 }
 
-/// The diagnostics of `text` from a run that keeps nothing.
-fn cold(text: &str) -> Value {
+/// The diagnostics of `text`, which sees the official packages `names`, from
+/// a run that keeps nothing.
+fn cold(text: &str, names: &[String]) -> Value {
     let mut sources = SourceMap::default();
-    let analysis: Analysis = project::analyze_rt(&Demo(text), &mut sources, None, &[path()]);
+    let selected = packages::selection(packages::PLAYGROUND, names);
+    let host = Demo(text, &selected);
+    let analysis: Analysis = project::analyze_rt(&host, &mut sources, None, &[path()]);
     let mut events =
         serde_json::to_value(json_events(&sources, &analysis.diagnostics).collect::<Vec<_>>())
             .expect("diagnostic events serialize");
@@ -32,24 +35,29 @@ fn cold(text: &str) -> Value {
     events
 }
 
-/// The sources of the playground examples, as the site ships them.
-fn examples() -> Vec<(String, String)> {
+/// The sources of the playground examples, as the site ships them in the
+/// order of its index, with the official packages each selects, `std` alone
+/// unless its entry names others.
+fn examples() -> Vec<(String, String, Vec<String>)> {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs/src/playground/examples");
-    let mut out: Vec<(String, String)> = read_dir(dir)
-        .expect("the playground examples")
-        .filter_map(|entry| {
-            let entry = entry.expect("entry");
-            let path = entry.path();
-            (path.extension().is_some_and(|e| e == "fl")).then(|| {
-                (
-                    entry.file_name().to_string_lossy().into_owned(),
-                    read_to_string(&path).expect("example"),
-                )
-            })
+    let index = json(&read_to_string(dir.join("index.json")).expect("the gallery index"));
+    let groups = index["groups"].as_array().expect("groups").iter();
+    (groups.flat_map(|g| g["examples"].as_array().expect("examples")))
+        .map(|entry| {
+            let file = format!("{}.fl", entry["id"].as_str().expect("an id"));
+            let names = entry["packages"].as_array().map_or_else(
+                || vec!["std".to_owned()],
+                |names| {
+                    names
+                        .iter()
+                        .filter_map(|n| Some(n.as_str()?.to_owned()))
+                        .collect()
+                },
+            );
+            let source = read_to_string(dir.join(&file)).expect("the example");
+            (file, source, names)
         })
-        .collect();
-    out.sort();
-    out
+        .collect()
 }
 
 #[test]
@@ -122,13 +130,16 @@ fn source_after(source: &str, at: usize) -> String {
     String::new()
 }
 
-fn for_each_example(examples: &[(String, String)], check: impl Fn(&str, &str) + Sync) {
+fn for_each_example(
+    examples: &[(String, String, Vec<String>)],
+    check: impl Fn(&str, &str, &[String]) + Sync,
+) {
     let workers = thread::available_parallelism()
         .map_or(1, NonZero::get)
         .min(examples.len());
     if workers <= 1 {
-        for (name, source) in examples {
-            check(name, source);
+        for (name, source, names) in examples {
+            check(name, source, names);
         }
         return;
     }
@@ -141,10 +152,10 @@ fn for_each_example(examples: &[(String, String)], check: impl Fn(&str, &str) + 
                 scope.spawn(move || {
                     loop {
                         let idx = next.fetch_add(1, Ordering::Relaxed);
-                        let Some((name, source)) = examples.get(idx) else {
+                        let Some((name, source, names)) = examples.get(idx) else {
                             break;
                         };
-                        check(name, source);
+                        check(name, source, names);
                     }
                 })
             })
@@ -159,10 +170,11 @@ fn for_each_example(examples: &[(String, String)], check: impl Fn(&str, &str) + 
 fn a_reused_cache_reports_what_a_cold_run_reports() {
     let examples = examples();
     let _ = types::builtins_of(true);
-    for_each_example(&examples, |name, source| {
+    for_each_example(&examples, |name, source, names| {
         let mut session = Session::new();
+        session.select_packages(names.to_vec());
         let first = json(&session.update(source));
-        assert_eq!(first, cold(source), "{name}: first analysis");
+        assert_eq!(first, cold(source, names), "{name}: first analysis");
 
         // an edit and its undo: the cache of the first analysis is reused
         let edited = source.replace(
@@ -170,9 +182,9 @@ fn a_reused_cache_reports_what_a_cold_run_reports() {
             "module Main exposing (main)\n",
         );
         let analysed = json(&session.update(&edited));
-        assert_eq!(analysed, cold(&edited), "{name}: after an edit");
+        assert_eq!(analysed, cold(&edited, names), "{name}: after an edit");
         let again = json(&session.update(source));
-        assert_eq!(again, cold(source), "{name}: after the undo");
+        assert_eq!(again, cold(source, names), "{name}: after the undo");
         // the revision count is not in the report, but the cache is: every
         // update goes through the same `ModuleCache` the session owns, which
         // `checking.rs` retains by path, so the second analysis of the same
@@ -186,8 +198,9 @@ fn emission_is_the_same_after_the_cache_was_reused() {
     let examples = examples();
     let _ = types::builtins_of(true);
     let _ = build::builtin_modules_of(true);
-    for_each_example(&examples, |name, source| {
+    for_each_example(&examples, |name, source, names| {
         let mut session = Session::new();
+        session.select_packages(names.to_vec());
         session.update(source);
         session.update(&source.replace(
             "module Main exposing (main)",
@@ -195,6 +208,7 @@ fn emission_is_the_same_after_the_cache_was_reused() {
         ));
         session.update(source);
         let mut fresh = Session::new();
+        fresh.select_packages(names.to_vec());
         fresh.update(source);
         for profile in ["debug", "release"] {
             let reused: Value = json(&session.emit(profile));
@@ -248,6 +262,8 @@ let main () = Platform.stdout_line (show (pick (Some 8)))
 "#;
     let pure = source.replace("text (log n)", "text (show n)");
     let mut session = Session::new();
+    // `ui { }` is a head of the `ui` package's plugin
+    session.select_packages(vec!["std".to_owned(), "ui".to_owned()]);
     for (text, expected) in [(source, false), (pure.as_str(), true), (source, false)] {
         assert_eq!(json(&session.update(text)), Value::Array(Vec::new()));
         let at = u32::try_from(text.find("match opt").expect("match")).expect("ASCII offset");

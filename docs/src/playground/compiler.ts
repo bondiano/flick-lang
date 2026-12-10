@@ -24,6 +24,8 @@ interface Execution {
 
 let compiler: Worker | undefined;
 let ready: Promise<string> | undefined;
+// the official packages the module sees, which every request names
+let selectedPackages: ReadonlyArray<string> = ["std"];
 let sequence = 0;
 let active: number | undefined;
 const pending = new Map<number, Pending>();
@@ -108,7 +110,7 @@ const request = <T>(operation: Operation, signal?: AbortSignal): Promise<T> => {
     reject(signal?.reason ?? new DOMException("The operation was aborted", "AbortError"));
   };
   pending.set(id, {
-    message: { ...operation, id },
+    message: { ...operation, id, packages: selectedPackages },
     resolve: (result) => { cleanup(); resolve(result as T); },
     reject: (error) => { cleanup(); reject(error); },
   });
@@ -126,6 +128,14 @@ export const load = async (): Promise<string> => {
     if (ready === loading) ready = undefined;
     throw error;
   }
+};
+
+/** The official packages the picker offers, `std` first. */
+export const offeredPackages = (): Promise<Array<string>> => request<Array<string>>({ action: "offered" });
+
+/** Selects the official packages the module of every later request sees. */
+export const selectPackages = (selected: ReadonlyArray<string>): void => {
+  selectedPackages = [...selected];
 };
 
 /** The diagnostics of `source`: an analysis, which is quick, and no emit. */

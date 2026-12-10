@@ -458,6 +458,7 @@ const createRealWasmHost = (
               compilerVersion: compilerMod.compiler_version(),
               compilerHash: vmMod.image_compiler_hash(),
               memoryIrHash: vmMod.image_memory_ir_hash(),
+              offeredPackages: ["std"],
             } satisfies VmInitResult;
           case "submit":
             return runSubmit(req.input, req.evaluate ?? true, req.width ?? 80, "vm");
@@ -854,7 +855,7 @@ test("Open in REPL encodes SplitSession through #1031 share links for EN and RU 
         },
       },
     });
-    const status = await openReplSession(false, phrases);
+    const status = await openReplSession(false, phrases, ["std", "http"]);
     assert.equal(status, "opened");
   } finally {
     Object.assign(globalThis, { window: prevWindow, location: prevLocation });
@@ -867,6 +868,7 @@ test("Open in REPL encodes SplitSession through #1031 share links for EN and RU 
   if (decoded.status !== "ok") return;
   assert.equal(decoded.session.backend, "vm");
   assert.deepEqual(decoded.session.phrases, phrases);
+  assert.deepEqual(decoded.session.packages, ["std", "http"], "the playground's selection comes along");
   assert.equal(isLetBangPhrase(phrases.at(-1) ?? ""), true);
 
   const engines = await loadWasmEngines();

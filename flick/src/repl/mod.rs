@@ -31,6 +31,8 @@ pub mod editor;
 pub mod engine;
 #[cfg(all(test, feature = "wasm-backends"))]
 mod go_conformance_tests;
+#[cfg(test)]
+mod graph_tests;
 mod help;
 pub mod highlighter;
 pub mod history;

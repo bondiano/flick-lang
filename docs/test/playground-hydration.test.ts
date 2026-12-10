@@ -20,8 +20,8 @@ const repo = path.join(here, "../..");
 const flick = process.env.FLICK_BIN ?? path.join(process.env.CARGO_TARGET_DIR ?? path.join(repo, "target"), "debug/flick");
 
 const examples = [
-  { id: "hello", group: "Basics", group_ru: "Основы", name: "Hello", name_ru: "Привет", source: "module Main exposing (main)\n" },
-  { id: "other", group: "Types", group_ru: "Типы", name: "Other", name_ru: "Другое", source: "module Other exposing (x)\n" },
+  { id: "hello", group: "Basics", group_ru: "Основы", name: "Hello", name_ru: "Привет", source: "module Main exposing (main)\n", packages: ["std"] },
+  { id: "other", group: "Types", group_ru: "Типы", name: "Other", name_ru: "Другое", source: "module Other exposing (x)\n", packages: ["std"] },
 ];
 interface Playground {
   initial_view: (config: { locale: string; examples: typeof examples }) => Ui;

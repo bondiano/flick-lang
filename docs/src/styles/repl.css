@@ -114,6 +114,26 @@ main:has(#flick-repl) .sl-container { max-width: none; margin: 0; }
 .fr-toolbar-actions { flex-wrap: wrap; }
 .fr-backends { margin-inline-start: auto; }
 
+/* The package picker is a native popover: Escape and a click outside close it. */
+.fr-packages-trigger { anchor-name: --fr-packages; font-family: var(--sl-font-mono); }
+.fr-packages-menu {
+  flex-wrap: wrap;
+  max-width: calc(100vw - 2rem);
+  margin: 12vh auto auto;
+  color: var(--sl-color-white);
+}
+.fr-packages-menu:popover-open { display: flex; }
+.fr-packages-menu::backdrop { background: transparent; }
+@supports (position-area: bottom span-left) {
+  .fr-packages-menu {
+    position-anchor: --fr-packages;
+    position-area: bottom span-left;
+    position-try-fallbacks: flip-inline, flip-block;
+    inset: auto;
+    margin: 0.375rem 0 0;
+  }
+}
+
 .fr-segmented {
   padding: 2px;
   gap: 2px;

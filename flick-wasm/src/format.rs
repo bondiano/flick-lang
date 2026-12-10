@@ -32,7 +32,7 @@ impl Session {
 #[wasm_bindgen]
 pub fn format(source: &str) -> String {
     let mut sources = SourceMap::default();
-    let file = sources.add(Demo("").display(&path()), source);
+    let file = sources.add(Demo("", &[]).display(&path()), source);
     match fmt::format(source, file) {
         Ok(text) => json!({ "text": text }),
         Err(diagnostics) => {

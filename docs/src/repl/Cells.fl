@@ -17,6 +17,7 @@ import Actions exposing (
   submit_pending,
   switch_backend,
   sync_from_cell_editor,
+  toggle_package,
   sync_from_editor,
   sync_peer,
   update_edit_text,
@@ -64,6 +65,53 @@ let backend_choice model m target label =
         on_click = Ui.Event.exhaust (fun _ -> task { switch_backend model target })
       }
       [Ui.text label])
+
+/// The popover of the package picker.
+packages_menu : String
+let packages_menu = "fr-packages-menu"
+
+package_choice : Atom.Writable Model -> Model -> String -> Ui
+let package_choice model m name =
+  let active = List.contains name m.packages
+  Ui.keyed
+    name
+    (Ui.with_host
+      {
+        ...Ui.host
+        class_name = Some (if active then "fr-choice fr-on" else "fr-choice")
+        aria_pressed = Some active
+      }
+      (Ui.button
+        {
+          disabled = m.running || m.loading || m.peer.role != "local" || m.peer.phase != "idle"
+          on_click = Ui.Event.exhaust (fun _ -> task { toggle_package model name })
+        }
+        [Ui.text name]))
+
+/// The package picker: a button that names the official packages the
+/// phrases see opens a popover of those the REPL offers.
+packages_view : Atom.Writable Model -> Model -> Ui
+let packages_view model m =
+  let label = tr m.locale "Packages" "Пакеты"
+  let current =
+    if List.is_empty m.packages then tr m.locale "none" "нет" else String.join ", " m.packages
+  ui {
+    div { class_name = "fr-packages" }
+      attributes
+        [("popoverTarget", packages_menu)]
+        Ui.with_host {
+          ...Ui.host
+          class_name = Some "fr-btn fr-packages-trigger"
+          aria_label = Some (label ++ ": " ++ current)
+        }
+          button { disabled = false; on_click = Ui.Event.latest (fun _ -> task { () }) }
+            text (label ++ ": " ++ current)
+      attributes
+        [("popover", "auto")]
+        Ui.with_host { ...Ui.host; id = Some packages_menu; aria_label = Some label }
+          div { class_name = "fr-packages-menu fr-segmented" }
+            List.map (package_choice model m) m.offered
+  }
 
 status_class : Model -> String
 let status_class m =
@@ -136,6 +184,7 @@ let toolbar model m = ui {
       div { class_name = "fr-backends fr-segmented" }
         backend_choice model m Vm "VM"
         backend_choice model m Js "JS"
+    if List.is_empty m.offered then empty else packages_view model m
 }
 
 cell_class : Cell -> String

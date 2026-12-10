@@ -9,7 +9,7 @@ use crate::diagnostics::suggest::closest;
 use crate::diagnostics::{Diagnostic, Edit, codes};
 use crate::iface::Namespace;
 use crate::implicit_packages::{moved_to, name_moved_to};
-use crate::project::{Project, module_path};
+use crate::project::{PackageSelection, Project, module_path};
 use crate::resolve::{import_edit, import_line_edit};
 use crate::source::{FileId, SourceMap, Span};
 use crate::syntax::cst::Node;
@@ -110,6 +110,17 @@ impl Loader<'_> {
         message: String,
         span: Span,
     ) -> Diagnostic {
+        // a host that selects the packages has no manifest to add one to
+        if self.host.packages().is_some() {
+            let diagnostic = Diagnostic::error(codes::R021, message, span);
+            let hint = match self.host.package_selection() {
+                Some(PackageSelection::Picker) => format!("add `{package}` in the package picker"),
+                Some(PackageSelection::CliRepl) | None => {
+                    format!("start the REPL in a project whose `flick.toml` declares `{package}`")
+                }
+            };
+            return diagnostic.with_fix(|| (hint, Vec::new()));
+        }
         Self::undeclared_in(self.project, package, message, span, self.sources)
     }
 

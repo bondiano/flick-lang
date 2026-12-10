@@ -10,6 +10,7 @@ import Actions exposing (
   set_run_mode,
   set_test_filter,
   share,
+  toggle_package,
   update,
 )
 import Dom exposing (attributes, notify)
@@ -164,6 +165,43 @@ let examples_view model m =
         [("popover", "auto")]
         Ui.with_host { ...Ui.host; id = Some gallery; aria_label = Some examples }
           div { class_name = "fp-gallery" } (List.map (group_view model m) (groups m.examples))
+  }
+
+/// The popover of the package picker.
+packages_menu : String
+let packages_menu = "fp-packages-menu"
+
+package_choice : Atom.Writable Model -> Model -> String -> Ui
+let package_choice model m name =
+  Ui.keyed
+    name
+    (choice name (List.contains name m.packages) m.running (fun () -> toggle_package model name))
+
+/// The package picker: a button that names the official packages the source
+/// sees opens a popover of those the playground offers.
+packages_view : Atom.Writable Model -> Model -> Ui
+let packages_view model m =
+  let label = tr m.locale "Packages" "Пакеты"
+  let current =
+    if List.is_empty m.packages then tr m.locale "none" "нет" else String.join ", " m.packages
+  ui {
+    div { class_name = "fp-packages" }
+      attributes
+        [("popoverTarget", packages_menu)]
+        Ui.with_host {
+          ...Ui.host
+          class_name = Some "fp-packages-button"
+          aria_label = Some (label ++ ": " ++ current)
+        }
+          (button
+            { disabled = false; on_click = Ui.Event.latest (fun _ -> task { () }) }
+            (text current)
+            Icons.chevron_down)
+      attributes
+        [("popover", "auto")]
+        Ui.with_host { ...Ui.host; id = Some packages_menu; aria_label = Some label }
+          div { class_name = "fp-packages-menu fp-example-options" }
+            List.map (package_choice model m) m.offered
   }
 
 run_button : Atom.Writable Model -> Model -> Ui
@@ -337,6 +375,7 @@ let view model m =
         if is_gallery then examples_view model m else empty
         run_button model m
         if has_tests m then modes_view model m else empty
+        if List.is_empty m.offered then empty else packages_view model m
       if is_gallery then
         gallery_utils model m fmt_disabled
       else if m.lesson then

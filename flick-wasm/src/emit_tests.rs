@@ -299,6 +299,7 @@ fn reachable_builtins_cover_stdlib_imports_and_update_across_edits() {
         ),
     ];
     let mut session = Session::new();
+    session.select_packages(vec!["std".to_owned(), "ui".to_owned()]);
     for (name, source, expected_file, excluded_file) in cases {
         assert_reachable_emit_case(&mut session, name, source, expected_file, excluded_file);
     }

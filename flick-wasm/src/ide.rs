@@ -170,7 +170,7 @@ impl Session {
             let mut sources = SourceMap::default();
             let root = path();
             let trial = project::analyze_rt_editor_with(
-                &Demo(candidate),
+                &Demo(candidate, &self.packages),
                 &mut sources,
                 None,
                 slice::from_ref(&root),

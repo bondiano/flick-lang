@@ -258,9 +258,8 @@ impl Checking<'_> {
             return Some(format!("package {package}"));
         }
         let builtin = types::builtins_of(self.stages_by_class);
-        builtin
-            .iter()
-            .any(|i| i.module == name)
+        (builtin.iter().any(|i| i.module == name)
+            || (name == types::STD_PRELUDE && types::std_prelude().is_some()))
             .then(|| "built-in".to_owned())
     }
 

@@ -16,6 +16,7 @@ module State exposing (
   wants_code,
   empty_execution,
   first_source,
+  first_packages,
   tr,
   profile_name,
   generated,
@@ -99,6 +100,11 @@ type alias Model = {
   locale : Locale
   examples : List Example
   source : String
+  /// The official packages the source sees: one selection for its check, the
+  /// editor, what the compiler writes and a run.
+  packages : List String
+  /// The official packages the picker offers, once the compiler has loaded.
+  offered : List String
   revision : Float
   profile : Profile
   tab : Tab
@@ -179,13 +185,13 @@ type alias Model = {
 empty_generated : Generated
 let empty_generated = { code = ""; dts = ""; diagnostics = [] }
 
-/// What an emit of the current source and profile is filed under.
+/// What an emit of the current source, packages and profile is filed under.
 emit_key : Model -> String
-let emit_key m = profile_name m.profile ++ "\n" ++ m.source
+let emit_key m = profile_name m.profile ++ "\n" ++ String.join "," m.packages ++ "\n" ++ m.source
 
 /// What a dry-run test listing is filed under.
 list_key : Model -> String
-let list_key m = m.test_filter ++ "\n" ++ m.source
+let list_key m = m.test_filter ++ "\n" ++ String.join "," m.packages ++ "\n" ++ m.source
 
 /// Whether the tab shown needs what the compiler writes, not only its check.
 wants_code : Model -> Bool
@@ -200,6 +206,13 @@ let first_source examples =
   match examples with
   | [first, ..._] -> first.source
   | [] -> ""
+
+/// The official packages the playground opens with: the first example's.
+first_packages : List Example -> List String
+let first_packages examples =
+  match examples with
+  | [first, ..._] -> first.packages
+  | [] -> ["std"]
 
 tr : Locale -> String -> String -> String
 let tr locale english russian = if locale == Ru then russian else english
@@ -299,6 +312,8 @@ let initial_model config =
     locale = if config.locale == "ru" then Ru else En
     examples = config.examples
     source = first_source config.examples
+    packages = first_packages config.examples
+    offered = []
     revision = 0
     profile = Debug
     tab = Output

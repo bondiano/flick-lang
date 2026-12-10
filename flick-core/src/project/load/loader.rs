@@ -5,9 +5,8 @@ use super::{
     Diagnostic, Edit, Loaded, Loader, ModuleSyntax, Path, PathBuf, Root, Severity, Span, codes,
     expected_name, io, module_path,
 };
-#[cfg(not(feature = "native-project"))]
 use crate::implicit_packages::STD;
-use crate::project::{COMPANION, COMPANIONS, companion_module, companion_of};
+use crate::project::{COMPANION, COMPANIONS, PackageSelection, companion_module, companion_of};
 use crate::resolve::{self, Header, Import, Interface, Item, ItemKind, TESTS};
 use crate::source::FileId;
 use crate::syntax::{self, Parse};
@@ -17,6 +16,15 @@ impl Loader<'_> {
     /// The interfaces of the built-in modules, in the mode of this run.
     pub(super) fn builtins(&self) -> &'static [Interface] {
         types::builtins_of(self.stages_by_class)
+    }
+
+    /// The built-in interface named `name`, including `Std.Prelude` when no
+    /// source `std` package is loaded from disk.
+    pub(super) fn built_in_interface(&self, name: &str) -> Option<&'static Interface> {
+        self.builtins()
+            .iter()
+            .find(|i| i.module == name)
+            .or_else(|| (name == STD_PRELUDE).then(types::std_prelude).flatten())
     }
 
     /// The diagnostics of the run without the warnings it does not report:
@@ -166,16 +174,28 @@ impl Loader<'_> {
     /// Whether the modules of `root` import `Std.Prelude`: those of the
     /// project as its manifest says, and a file outside its roots that the
     /// run names with them; those of a source package as its own; those of a
-    /// run without a project, or in the browser whose host selects `std`,
-    /// always, when that `std` has it.
+    /// run without a project, or whose host selects `std`, when that `std`
+    /// has it.
     fn imports_std_prelude(&self, root: &Root) -> bool {
+        #[cfg(feature = "native-project")]
+        if let Root::Package(name) = root {
+            return self.packages.imports_std_prelude(name);
+        }
+        // a host with an interactive package picker has no manifest of its
+        // own: its selection stands for one, and one without `std` has no
+        // prelude of it
+        if self.host.package_selection() == Some(PackageSelection::Picker)
+            && let Some(selected) = self.host.packages()
+        {
+            return selected.contains(&STD) && self.std_has_prelude();
+        }
+        // where no package loads, a host's selection stands for a made-up
+        // manifest: one without `std` has no prelude of it
+        #[cfg(not(feature = "native-project"))]
+        if let Some(selected) = self.host.packages() {
+            return selected.contains(&STD) && self.std_has_prelude();
+        }
         match root {
-            #[cfg(feature = "native-project")]
-            Root::Package(name) => self.packages.imports_std_prelude(name),
-            // where no package loads, a host's selection stands for a made-up
-            // manifest that declares `std`, as a browser session's does
-            #[cfg(not(feature = "native-project"))]
-            _ if self.host.packages().is_some_and(|p| p.contains(&STD)) => self.std_has_prelude(),
             // a run without a project has the host's graph: `std` with its prelude
             Root::Other(_) if self.project.is_none() => self.std_has_prelude(),
             _ => {
@@ -191,7 +211,13 @@ impl Loader<'_> {
     fn std_has_prelude(&self) -> bool {
         #[cfg(feature = "native-project")]
         {
-            self.packages.std_has_prelude()
+            if self.packages.has(STD) {
+                return self.packages.std_has_prelude();
+            }
+            if self.host.package_selection() == Some(PackageSelection::Picker) {
+                return types::std_prelude().is_some();
+            }
+            false
         }
         #[cfg(not(feature = "native-project"))]
         {

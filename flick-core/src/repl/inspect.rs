@@ -9,6 +9,7 @@ use super::value::PrintOptions;
 
 use crate::diagnostics::{Diagnostic, Severity};
 use crate::iface::{Decl, Export, Interface, Namespace};
+use crate::implicit_packages::STD;
 use crate::resolve::module_syntax;
 use crate::syntax::parse;
 use crate::types::{
@@ -151,9 +152,12 @@ impl Session {
         let head_file = self.sources.add(format!("repl:kind-head:{q}"), &head);
         let parsed_head = parse(&head, head_file);
         let mut syntax = module_syntax(&parsed_head.tree, &head, head_file);
-        // a session outside a project, or in one with std's prelude, has it
-        let prelude = std_prelude()
-            .filter(|_| !self.has_external_project || self.project.config.imports_std_prelude());
+        // a session outside a project that selects `std`, or in one with
+        // std's prelude, has it
+        let prelude = std_prelude().filter(|_| match self.selected_packages() {
+            Some(selected) => selected.contains(&STD),
+            None => self.project.config.imports_std_prelude(),
+        });
         if prelude.is_some() {
             syntax.import_implicitly(STD_PRELUDE, head_file);
         }

@@ -25,6 +25,11 @@ In a terminal, the prompt appears at once and the standard library loads
 in the background while you type. After each phrase, the right side of the
 prompt shows the backend and how long the phrase took.
 
+Inside a project, phrases see the packages its `flick.toml` declares, on every
+backend and in `:compare`. Outside a project, they see the language and `std`
+with its prelude; a module of another official package, such as `Http.Method`,
+is `FLICK-R021` until you start the REPL in a project that declares it.
+
 ### Options
 
 | Option | Behavior |
@@ -421,7 +426,9 @@ The [browser REPL](../../repl/) runs the WebAssembly compiler (`ReplSession`)
 against a sandboxed `flick-vm-wasm` worker (with fuel, memory, and wall-time
 limits and a browser host without filesystem or C ABI) and can switch to a live
 `rt` JavaScript worker with `:backend js` or the toolbar toggle using the same
-plain-data `let!` transfer rules.
+plain-data `let!` transfer rules. Its phrases see `std` until you add other
+official packages in the toolbar's **Packages** picker; a change starts the
+session again, and a share link keeps the selection.
 
 The transcript exposes an ARIA `log` region with polite live announcements, and
 focus returns to the phrase input after submitting, stopping, or resetting.
