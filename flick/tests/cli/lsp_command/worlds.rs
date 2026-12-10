@@ -80,9 +80,10 @@ let page = ui {
 
 fn declaring(packages: &[&str]) -> String {
     let version = env!("CARGO_PKG_VERSION");
-    let declared: String = (packages.iter())
+    let declared = (packages.iter())
         .map(|p| format!("{p} = \"{version}\"\n"))
-        .collect();
+        .collect::<Vec<_>>()
+        .concat();
     format!("schema-version = 1\n\n[project]\nkind = \"lib\"\n\n[dependencies]\n{declared}")
 }
 

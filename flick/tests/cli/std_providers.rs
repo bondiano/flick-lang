@@ -56,9 +56,10 @@ fn codes(found: &[Value]) -> Vec<&str> {
 /// A project of `name` declaring `dependencies`, its module `App.Main`.
 fn app(name: &str, manifest: &str, dependencies: &[&str], main: &str) -> PathBuf {
     let version = env!("CARGO_PKG_VERSION");
-    let declared: String = (dependencies.iter())
+    let declared = (dependencies.iter())
         .map(|d| format!("{d} = \"{version}\"\n"))
-        .collect();
+        .collect::<Vec<_>>()
+        .concat();
     let manifest =
         format!("schema-version = 1\n\n[project]\n{manifest}\n[dependencies]\n{declared}");
     project(
