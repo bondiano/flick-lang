@@ -6,7 +6,7 @@ use flick_core::iface::{Interface, Namespace};
 use flick_core::types::{Form, Row, Type};
 
 use super::EmbedError;
-use crate::tier0::{Data, Error, Heap, Value};
+use crate::reference::{Data, Error, Heap, Value};
 
 pub(crate) const MAX_VALUE_DEPTH: usize = 256;
 const MAX_ALIAS_DEPTH: usize = 16;

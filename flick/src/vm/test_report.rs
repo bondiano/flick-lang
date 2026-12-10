@@ -4,7 +4,7 @@ use std::io::{self, IsTerminal as _, Write as _};
 use std::process::ExitCode;
 use std::{env, fmt::Write as _};
 
-use flick_vm::tier0::TestCaseResult;
+use flick_vm::reference::TestCaseResult;
 
 use crate::args::{Color, GlobalArguments, Reporter, TestArguments};
 

@@ -11,7 +11,7 @@ use flick_core::ir::{
 use flick_core::numeric::{Arith, Num};
 use flick_core::opt::perceus;
 use flick_core::types::OpClass;
-use flick_vm::tier0::{Error, Heap, ProgramOutcome, Value, execute_program_outcome};
+use flick_vm::reference::{Error, Heap, ProgramOutcome, Value, execute_program_outcome};
 use std::collections::BTreeMap;
 
 fn bind(binding: Local, value: Operation) -> Instruction {

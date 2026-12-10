@@ -9,7 +9,7 @@ use super::format::{
     describe_cause, extract_unhandled_effect, extract_value, is_interrupt_cause, render_value,
 };
 use super::{EvalOutcome, VmSession};
-use crate::tier0::{Error, ExecutionReport, ProgramOutcome};
+use crate::reference::{Error, ExecutionReport, ProgramOutcome};
 
 impl VmSession {
     /// Evaluates a REPL `let! <pattern> = <expr>` binding once, awaiting its task

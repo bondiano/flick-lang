@@ -125,7 +125,7 @@ fn the_frame_shows_where_it_stopped_its_values_and_panes_to_click() {
     let text = screen_text(&terminal);
     for expected in [
         "◆ Debugger",
-        "Paused · tier 1 · fiber 1",
+        "Paused · Engine · fiber 1",
         "fact 3",
         "· breakpoint 1",
         "▶ 0001  lt_int r2, r0, r1",

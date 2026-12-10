@@ -39,7 +39,8 @@ Commands:
   run   Run a compiled Flick VM image (`.fvm`)
 
 Options for `run`:
-  --vm-tier <TIER>       Select VM execution tier (`0`, `tier0`, `1`, `tier1`, `2`, `tier2`)
+  --vm-tier <TIER>       Select the VM tier: `reference` or `engine` (the default)
+  --native <on|off>      Run the Engine with or without native code (on by default where built)
   --entry <MODULE>       Override the module whose `main` runs
   --deny <CAP>           Revoke a host capability (`fs`, `net`, `process`, `env`, `clock`, `random`, `ffi`, `plugins`)
   --stats-json <PATH|->  Write deterministic execution counter JSON to `<PATH>` or stderr (`-`)
@@ -90,6 +91,25 @@ Options for `run`:
         }
     }
 
+    /// The option among `names` that `arg` spells, as `--name value` (the
+    /// value at `args[i + 1]`) or `--name=value`, with its value if present.
+    fn option_value<'a>(
+        args: &'a [String],
+        i: usize,
+        arg: &'a str,
+        names: &[&'static str],
+    ) -> Option<(&'static str, Option<&'a str>)> {
+        names.iter().find_map(|&name| {
+            if arg == name {
+                Some((name, args.get(i + 1).map(String::as_str)))
+            } else {
+                arg.strip_prefix(name)
+                    .and_then(|rest| rest.strip_prefix('='))
+                    .map(|value| (name, Some(value)))
+            }
+        })
+    }
+
     #[expect(
         clippy::too_many_lines,
         reason = "standalone flick-vm CLI argument parser and execution dispatcher"
@@ -98,7 +118,8 @@ Options for `run`:
         let mut image_path: Option<&str> = None;
         let mut entry_override: Option<&str> = None;
         let mut stats_json: Option<&str> = None;
-        let mut tier = VmExecTier::default_tier();
+        let mut tier_name: Option<&str> = None;
+        let mut native: Option<bool> = None;
         let mut sandbox = SandboxConfig::unrestricted();
         let mut program_args: Vec<String> = Vec::new();
 
@@ -113,35 +134,35 @@ Options for `run`:
                 println!("{HELP}");
                 return ExitCode::SUCCESS;
             }
-            if arg == "--vm-tier" || arg == "--tier" {
-                let Some(val) = args.get(i + 1) else {
-                    eprintln!(
-                        "error: `{arg}` requires a value (`0`, `tier0`, `1`, `tier1`, `2`, or `tier2`)"
-                    );
+            if let Some((flag, val)) = option_value(args, i, arg, &["--vm-tier", "--tier"]) {
+                let Some(val) = val else {
+                    eprintln!("error: `{flag}` requires a value (`reference` or `engine`)");
                     return ExitCode::from(2);
                 };
-                let Some(parsed) = VmExecTier::parse(val) else {
+                if let Some(replacement) = VmExecTier::renamed(val, flag) {
+                    eprintln!("error: VM tier `{val}` was renamed: use `{replacement}`");
+                    return ExitCode::from(2);
+                }
+                if !matches!(val, "reference" | "engine") {
                     eprintln!(
-                        "error: invalid VM tier `{val}` for `{arg}`; expected one of: `0`, `tier0`, `1`, `tier1`, `2`, `tier2`"
+                        "error: invalid VM tier `{val}` for `{flag}`; expected `reference` or `engine`"
                     );
                     return ExitCode::from(2);
-                };
-                tier = parsed;
-                i += 2;
+                }
+                tier_name = Some(val);
+                i += if arg.contains('=') { 1 } else { 2 };
                 continue;
             }
-            if let Some(val) = arg
-                .strip_prefix("--vm-tier=")
-                .or_else(|| arg.strip_prefix("--tier="))
-            {
-                let Some(parsed) = VmExecTier::parse(val) else {
-                    eprintln!(
-                        "error: invalid VM tier `{val}`; expected one of: `0`, `tier0`, `1`, `tier1`, `2`, `tier2`"
-                    );
-                    return ExitCode::from(2);
+            if let Some((_, val)) = option_value(args, i, arg, &["--native"]) {
+                native = match val {
+                    Some("on") => Some(true),
+                    Some("off") => Some(false),
+                    _ => {
+                        eprintln!("error: `--native` takes `on` or `off`");
+                        return ExitCode::from(2);
+                    }
                 };
-                tier = parsed;
-                i += 1;
+                i += if arg.contains('=') { 1 } else { 2 };
                 continue;
             }
             if arg == "--entry" {
@@ -218,6 +239,10 @@ Options for `run`:
             return ExitCode::from(2);
         }
 
+        let tier = match tier_name {
+            Some("reference") => VmExecTier::Reference,
+            _ => native.map_or_else(VmExecTier::default_tier, VmExecTier::engine),
+        };
         let Some(path) = image_path else {
             eprintln!("error: missing `<IMAGE>` path for `flick-vm run`\n\n{HELP}");
             return ExitCode::from(2);

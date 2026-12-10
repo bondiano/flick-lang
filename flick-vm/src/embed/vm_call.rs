@@ -14,15 +14,15 @@ use super::marshal::to_heap_value;
 use super::signature::reachable_host_calls;
 use super::value::{EmbedValue, from_heap_value, map_heap_err};
 use super::vm::{ActiveEmbedCall, EmbeddedVm};
-use crate::sandbox::{LimitKind, check_program_capabilities};
-use crate::session::EvalOutcome;
-use crate::session::format::describe_cause;
-use crate::session::program::SessionProgram;
-use crate::tier0::{
+use crate::reference::{
     EmbedCallStep, Error, ExecutionReport, ProgramOutcome, Value, abandon_embed_call,
     fail_embed_host_task, has_pending_embed_host_task, start_embed_call, step_embed_call,
     wake_embed_host_task,
 };
+use crate::sandbox::{LimitKind, check_program_capabilities};
+use crate::session::EvalOutcome;
+use crate::session::format::describe_cause;
+use crate::session::program::SessionProgram;
 
 /// Fuel slice used internally by [`EmbeddedVm::run_until_idle`] between loop iterations.
 const RUN_UNTIL_IDLE_SLICE_FUEL: u64 = 65_536;

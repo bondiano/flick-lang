@@ -1,4 +1,4 @@
-//! The VM debugger core on tiers 0, 1 and 2: line and function breakpoints,
+//! The VM debugger core on every tier: line and function breakpoints,
 //! stepping through handlers, typed frames, break-on-failure before
 //! finalizers, and native regions bailing out under a breakpoint.
 
@@ -6,9 +6,9 @@ mod debugger_support;
 
 use flick_core::ir::memory::Name;
 use flick_vm::debug::{BreakpointSpec, DebugValue, StepMode, StopReason};
+use flick_vm::engine::native::is_native_regions_enabled;
+use flick_vm::reference::HostMode;
 use flick_vm::session::{DebugOutcome, EvalOutcome, ExecutionTier, StepOutcome, VmSession};
-use flick_vm::tier0::HostMode;
-use flick_vm::tier2::is_native_regions_enabled;
 
 use debugger_support::{
     TIERS, advance, compile, finished, line_breakpoint, locals, session, start, stop,
@@ -235,7 +235,7 @@ fn without_breakpoints_a_debugged_call_runs_to_its_value() {
 #[test]
 fn a_breakpoint_on_a_line_without_code_moves_to_the_next_line_with_code() {
     let compiled = compile(FACT);
-    let mut session = session(&compiled, ExecutionTier::Tier1);
+    let mut session = session(&compiled, ExecutionTier::Engine);
     let line = BreakpointSpec::Line {
         module: "Main".to_owned(),
         file: compiled.file,
@@ -261,14 +261,14 @@ let run () = sum_to 0 100 + sum_to 0 10
 #[test]
 fn a_breakpoint_in_a_native_region_stops_and_the_result_is_unchanged() {
     let compiled = compile(REGION);
-    let tier = ExecutionTier::Tier2;
+    let tier = ExecutionTier::EngineNative;
     let mut session = session(&compiled, tier);
     let task = start(&mut session, "run", tier);
     let plain = finished(advance(&mut session, task, StepMode::Continue));
     assert_eq!(plain, "5105");
     let native = session
-        .last_tier2_counters()
-        .expect("tier-2 counters")
+        .last_native_counters()
+        .expect("native counters")
         .clone();
     if !is_native_regions_enabled() {
         return;
@@ -286,7 +286,7 @@ fn a_breakpoint_in_a_native_region_stops_and_the_result_is_unchanged() {
     assert!(session.remove_breakpoint(id));
     let outcome = advance(&mut session, task, StepMode::Continue);
     assert_eq!(finished(outcome), plain, "the result is unchanged");
-    let after = session.last_tier2_counters().expect("tier-2 counters");
+    let after = session.last_native_counters().expect("native counters");
     assert!(
         after.region_calls > 0,
         "the next call runs natively again: {after:?}"
@@ -296,9 +296,9 @@ fn a_breakpoint_in_a_native_region_stops_and_the_result_is_unchanged() {
 #[test]
 fn a_finished_debugged_call_has_no_stop() {
     let compiled = compile(FACT);
-    let mut session = session(&compiled, ExecutionTier::Tier0);
+    let mut session = session(&compiled, ExecutionTier::Reference);
     line_breakpoint(&mut session, &compiled, 5);
-    let task = start(&mut session, "run", ExecutionTier::Tier0);
+    let task = start(&mut session, "run", ExecutionTier::Reference);
     session.remove_breakpoint(session.breakpoints()[0].id);
     assert!(matches!(
         advance(&mut session, task, StepMode::Continue),

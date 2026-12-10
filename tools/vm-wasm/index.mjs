@@ -3,7 +3,7 @@
 //
 // Verifies:
 // 1. `tests/language` corpus parity between `flick_vm_wasm.wasm` and native
-//    Tier 0 (`flick test --target vm`), with an explicit documented allowlist
+//    Reference (`flick test --target vm`), with an explicit documented allowlist
 //    for host-only OS cases (none currently needed in `tests/language`).
 // 2. Cooperative single-threaded stepping (issue #997 AC 3): an infinite loop
 //    with LIFO `Scope.add_finalizer` hooks yields control back to JS after each
@@ -191,7 +191,7 @@ function normalizeCaseStatus(rawCase) {
 async function verifyLanguageCorpus(vmWasm, flickBin, workDir, seed, env) {
   const languageDir = path.join(repoRoot, "tests", "language");
 
-  // 1. Run native Tier 0 baseline.
+  // 1. Run native Reference baseline.
   const nativeRun = runChecked(
     flickBin,
     ["test", "--target", "vm", "--seed", String(seed), "--reporter", "json"],
@@ -289,7 +289,7 @@ async function verifyLanguageCorpus(vmWasm, flickBin, workDir, seed, env) {
   }
   assert.ok(suiteCount >= 30, `expected >= 30 Language test suites, got ${suiteCount}`);
 
-  // 4. Compare wasm32 results against native Tier 0.
+  // 4. Compare wasm32 results against native Reference.
   const mismatches = [];
   const usedAllowlist = new Set();
   for (const [name, nativeStatus] of nativeByName.entries()) {
@@ -304,7 +304,7 @@ async function verifyLanguageCorpus(vmWasm, flickBin, workDir, seed, env) {
   }
   for (const name of wasmByName.keys()) {
     if (!nativeByName.has(name)) {
-      mismatches.push(`${name}: present in wasm32 but missing from native Tier 0`);
+      mismatches.push(`${name}: present in wasm32 but missing from native Reference`);
     }
   }
   for (const allowed of HOST_ONLY_ALLOWLIST.keys()) {
@@ -315,12 +315,12 @@ async function verifyLanguageCorpus(vmWasm, flickBin, workDir, seed, env) {
   assert.equal(
     mismatches.length,
     0,
-    `wasm32 vs Tier 0 language corpus mismatches:\n${mismatches.join("\n")}\nfailures:\n${wasmFailures.join("\n")}`,
+    `wasm32 vs Reference language corpus mismatches:\n${mismatches.join("\n")}\nfailures:\n${wasmFailures.join("\n")}`,
   );
   assert.equal(wasmFailures.length, 0, `unexpected wasm32 failures:\n${wasmFailures.join("\n")}`);
 
   console.log(
-    `vm-wasm language corpus: ${wasmByName.size}/${nativeByName.size} cases matched Tier 0 across ${suiteCount} suites (allowlisted host-only: ${HOST_ONLY_ALLOWLIST.size})`,
+    `vm-wasm language corpus: ${wasmByName.size}/${nativeByName.size} cases matched Reference across ${suiteCount} suites (allowlisted host-only: ${HOST_ONLY_ALLOWLIST.size})`,
   );
 }
 

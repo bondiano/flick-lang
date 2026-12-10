@@ -5,7 +5,7 @@ use std::mem;
 
 use flick_core::ir::memory::LayerIntrinsic;
 
-use crate::tier0::{Data, DefectSpec, Error, Heap, Value};
+use crate::reference::{Data, DefectSpec, Error, Heap, Value};
 
 use super::coop::{HOST_CTX_KEY, clone_list_values, concat_host_context_lists, extract_opt_value};
 

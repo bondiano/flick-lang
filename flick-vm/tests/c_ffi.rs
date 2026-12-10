@@ -1,4 +1,4 @@
-//! End-to-end native C FFI tests on Tier 0, Tier 1, and Tier 2 (`#987`).
+//! End-to-end native C FFI tests on Reference, the Engine, and native code (`#987`).
 #![cfg(all(feature = "ffi", unix, not(target_arch = "wasm32")))]
 
 mod c_ffi_support;
@@ -6,12 +6,12 @@ mod c_ffi_support;
 use c_ffi_support::{
     ALL_TIERS, assert_int_on_all_tiers, compile_vm_source, lock_c_state, run_on_tier,
 };
+use flick_vm::engine::native;
 use flick_vm::ffi::link_program;
+use flick_vm::reference::{ProgramOutcome, Value};
 use flick_vm::sandbox::CapabilitySet;
 use flick_vm::session::VmSession;
 use flick_vm::stdlib::format_uncaught_cause;
-use flick_vm::tier0::{ProgramOutcome, Value};
-use flick_vm::tier2;
 
 #[test]
 fn scalars_strings_bytes_and_raw_pointers_round_trip_across_all_tiers() {
@@ -186,10 +186,10 @@ let main () =
   if dot == 10.0 && chk == 1913i64 && score == 53.5 && score_unboxed == 53.5 && hot == 55 then 42 else 0
 "#,
     );
-    let prepared_t2 = tier2::prepare(&lowered.program, &lowered.entry).expect("tier2 prepare");
+    let prepared_t2 = native::prepare(&lowered.program, &lowered.entry).expect("native prepare");
     assert!(
         prepared_t2.compiled_regions() > 0,
-        "pure helper alongside native C FFI should compile to a Tier 2 region"
+        "pure helper alongside native C FFI should compile to a native region"
     );
     assert_int_on_all_tiers(&lowered, 42);
 }

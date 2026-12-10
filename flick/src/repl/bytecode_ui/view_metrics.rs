@@ -1,7 +1,7 @@
 //! The metrics of the image: frames, peephole fusion, Perceus RC and native
 //! regions, with bars where a share says more than a count.
 
-use flick_vm::tier1::{DisasmFunction, DisasmStats};
+use flick_vm::engine::{DisasmFunction, DisasmStats};
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};

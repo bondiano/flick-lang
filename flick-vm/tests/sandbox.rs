@@ -9,7 +9,9 @@ use flick_core::ir::memory::{
 };
 use flick_core::ir::{Adapter, ForeignMode, Lit};
 use flick_core::types::OpClass;
+use flick_vm::engine;
 use flick_vm::image::{ImageError, VmImage, build_static_image};
+use flick_vm::reference::{Error, Heap, HostMode, ProgramOutcome, Value};
 use flick_vm::sandbox::bytecode_fuzz::malformed_bytecode_corpus;
 use flick_vm::sandbox::{
     Capability, CapabilitySet, NATIVE_REGION_ARENA_LIMIT, SandboxConfig, SandboxError,
@@ -18,8 +20,6 @@ use flick_vm::sandbox::{
 };
 use flick_vm::session::{EvalOutcome, VmSession};
 use flick_vm::stdlib::{HostContext, eval_host_primitive, eval_host_service, eval_intrinsic};
-use flick_vm::tier0::{Error, Heap, HostMode, ProgramOutcome, Value};
-use flick_vm::tier1;
 
 fn fn_def(params: Vec<u32>, instructions: Vec<Instruction>, ret: u32) -> Function {
     Function {
@@ -372,11 +372,11 @@ fn bytecode_and_image_verifiers_enforce_security_boundary_and_constants() {
     assert_eq!(NATIVE_REGION_ARENA_LIMIT, 64 * 1024 * 1024);
 
     let (prog, entry) = int_phrase("Verify.Ok", "main", 123);
-    let prepared = tier1::prepare(&prog, &entry).expect("prepare");
+    let prepared = engine::prepare(&prog, &entry).expect("prepare");
     verify_bytecode(&prepared).expect("valid bytecode verifies");
 
     let mut heap = Heap::new();
-    let report = tier1::execute_prepared_outcome(
+    let report = engine::execute_prepared_outcome(
         &mut heap,
         &prepared,
         vec![],
@@ -398,7 +398,7 @@ fn bytecode_and_image_verifiers_enforce_security_boundary_and_constants() {
         );
         let mut h = Heap::new();
         let rep =
-            tier1::execute_prepared_outcome(&mut h, &bad, vec![], 100, HostMode::Deterministic);
+            engine::execute_prepared_outcome(&mut h, &bad, vec![], 100, HostMode::Deterministic);
         assert!(
             matches!(
                 rep.outcome,

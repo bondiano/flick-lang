@@ -5,7 +5,7 @@ use std::fs;
 use std::path::Path;
 
 use crate::common::project;
-use crate::vm::{flick_no_path, stderr, stdout};
+use crate::vm::{VM_TIERS, flick_no_path, stderr, stdout};
 
 #[test]
 fn echo_writes_place_and_value_to_stderr_on_every_tier() {
@@ -17,21 +17,17 @@ fn echo_writes_place_and_value_to_stderr_on_every_tier() {
     };
     let (expected, wanted) = (read("stdout"), read("stderr.contains"));
     for profile in ["debug", "release"] {
-        for tier in ["0", "1", "2"] {
+        for tier in VM_TIERS {
             let args = [
-                "run",
-                "--target",
-                "vm",
-                "--profile",
-                profile,
-                "--vm-tier",
+                &["run", "--target", "vm", "--profile", profile],
                 tier,
-                rel,
-            ];
+                &[rel],
+            ]
+            .concat();
             let out = flick_no_path(&repo, &args);
             let err = stderr(&out);
-            assert_eq!(out.status.code(), Some(1), "{profile} tier {tier}: {err}");
-            assert_eq!(stdout(&out), expected, "{profile} tier {tier}");
+            assert_eq!(out.status.code(), Some(1), "{profile} {tier:?}: {err}");
+            assert_eq!(stdout(&out), expected, "{profile} {tier:?}");
             // The VM prints the `todo` failure without the `Error: ` prefix of
             // JS and Go, so only the echo lines and the failure's text count.
             let wanted = wanted
@@ -40,7 +36,7 @@ fn echo_writes_place_and_value_to_stderr_on_every_tier() {
             for line in wanted.filter(|line| !line.is_empty()) {
                 assert!(
                     err.contains(line),
-                    "{profile} tier {tier}: no `{line}` in\n{err}"
+                    "{profile} {tier:?}: no `{line}` in\n{err}"
                 );
             }
         }

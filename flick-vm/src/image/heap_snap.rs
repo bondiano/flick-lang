@@ -14,8 +14,8 @@ use super::heap_types::{
     HeapSnapshot, SnapDateTimeData, SnapDictValue, SnapDurationData, SnapId, SnapNode, SnapObject,
     SnapSeqData, SnapValue, host_resource_tag_kind,
 };
-use crate::tier0::causes::CauseData;
-use crate::tier0::{
+use crate::reference::causes::CauseData;
+use crate::reference::{
     Data, DateTimeData, DictionaryValue, DurationData, GraphWalkerData, Heap, ObjectId, SeqData,
     Value,
 };

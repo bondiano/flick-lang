@@ -188,6 +188,11 @@ fn decode_toml_value(
                             Ok(Some(vec![text.clone()]))
                         }
                     }
+                    // A switch spelled `on`/`off` on the command line is a
+                    // boolean in `flick.toml`.
+                    TargetValue::Bool(on) if opt.choices == ["on", "off"] => {
+                        Ok(Some(vec![if *on { "on" } else { "off" }.to_owned()]))
+                    }
                     TargetValue::Bool(true) if opt.implicit_value.is_some() => {
                         Ok(Some(vec![opt.implicit_value.clone().expect("checked")]))
                     }

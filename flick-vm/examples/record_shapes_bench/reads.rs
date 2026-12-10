@@ -9,8 +9,8 @@ use flick_core::ir::memory::{
 use flick_core::ir::{BinOp, Lit};
 use flick_core::numeric::{Arith, Num};
 use flick_core::opt::perceus;
-use flick_vm::tier0::{HostMode, ProgramOutcome, Value};
-use flick_vm::tier1::{self, DisasmScope, Tier1Metrics};
+use flick_vm::engine::{self, DisasmScope, EngineMetrics};
+use flick_vm::reference::{HostMode, ProgramOutcome, Value};
 use serde_json::{Value as Json, json};
 
 use super::{Mode, Result, heap_stats, inputs, metrics};
@@ -165,7 +165,7 @@ fn validate_counts(
     width: usize,
     shapes: usize,
     reads: usize,
-    m: Tier1Metrics,
+    m: EngineMetrics,
 ) -> Result<()> {
     let count = u64::try_from(reads + WARM_READS)?;
     let probes_per_cycle: usize = (0..shapes).map(|id| inputs::slot(width, id) + 1).sum();
@@ -218,7 +218,7 @@ pub(super) fn sample(
     let entry = Name::new("Bench", "main");
     let program = micro_program(&entry, width, reads, mode.static_slots())?;
     let start = Instant::now();
-    let prepared = tier1::prepare(&program, &entry)?;
+    let prepared = engine::prepare(&program, &entry)?;
     let prepare_ns = start.elapsed().as_nanos();
     let text = prepared.disassemble("Bench", DisasmScope::All);
     let opcode = if mode.static_slots() {
@@ -238,7 +238,7 @@ pub(super) fn sample(
     let batch = heap.construct("Batch", rows)?;
     let start = Instant::now();
     let (report, counters) = if counted {
-        let (report, m) = tier1::execute_prepared_outcome_measured(
+        let (report, m) = engine::execute_prepared_outcome_measured(
             &mut heap,
             &prepared,
             vec![batch],
@@ -248,7 +248,7 @@ pub(super) fn sample(
         (report, Some(m))
     } else {
         (
-            tier1::execute_prepared_outcome(
+            engine::execute_prepared_outcome(
                 &mut heap,
                 &prepared,
                 vec![batch],

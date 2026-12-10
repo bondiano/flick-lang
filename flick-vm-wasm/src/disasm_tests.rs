@@ -1,4 +1,4 @@
-//! Native unit tests for [`crate::disassemble_bytecode`] Tier-1 disassembly bridge.
+//! Native unit tests for [`crate::disassemble_bytecode`] Engine disassembly bridge.
 
 use std::slice;
 

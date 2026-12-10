@@ -13,7 +13,7 @@ use flick_core::types::show_type;
 
 use super::value_abi::{from_plugin, to_plugin};
 use super::{PluginError, Plugins, plugin_of};
-use crate::tier0::{Error, Heap, Value};
+use crate::reference::{Error, Heap, Value};
 
 /// Plugins linked to one program; the tiers run it with them.
 #[derive(Debug, Clone)]

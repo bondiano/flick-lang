@@ -1,7 +1,7 @@
 //! Regression tests for issue #1217: preserving distinct lone-surrogate UTF-16
 //! keys through `Json.parse`, VM object representation, `Record`/`Schema`
 //! operations, structural equality, `Json.stringify`, and `Formatter.format_json`
-//! across both Tier 0 and Tier 1.
+//! across both Reference and the Engine.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -13,9 +13,9 @@ use flick_core::ir::{BinOp, Lit};
 use flick_core::opt::perceus;
 use flick_core::source::SourceMap;
 use flick_core::{build, project};
+use flick_vm::engine;
+use flick_vm::reference::{self, Heap, Value};
 use flick_vm::stdlib::{FuelCounter, eval_binary, eval_primitive};
-use flick_vm::tier0::{self, Heap, Value};
-use flick_vm::tier1;
 
 struct MemHost<'a>(&'a str);
 
@@ -65,21 +65,29 @@ fn run_both_tiers_string(src: &str) -> String {
     let program = lower_source(src, &entry);
 
     let mut heap0 = Heap::new();
-    let exec0 = tier0::execute_main_program(&mut heap0, &program, &entry, 2_000_000)
-        .expect("tier0 execute");
-    let out0 = heap0.string(&exec0.value).expect("tier0 string").to_owned();
-    heap0.drop_value(exec0.value).expect("drop tier0 result");
-    heap0.finish().expect("tier0 zero leaks");
+    let exec0 = reference::execute_main_program(&mut heap0, &program, &entry, 2_000_000)
+        .expect("reference execute");
+    let out0 = heap0
+        .string(&exec0.value)
+        .expect("reference string")
+        .to_owned();
+    heap0
+        .drop_value(exec0.value)
+        .expect("drop reference result");
+    heap0.finish().expect("reference leaked");
 
     let mut heap1 = Heap::new();
-    let exec1 = tier1::execute_main_program(&mut heap1, &program, &entry, 2_000_000)
-        .expect("tier1 prepare")
-        .expect("tier1 execute");
-    let out1 = heap1.string(&exec1.value).expect("tier1 string").to_owned();
-    heap1.drop_value(exec1.value).expect("drop tier1 result");
-    heap1.finish().expect("tier1 zero leaks");
+    let exec1 = engine::execute_main_program(&mut heap1, &program, &entry, 2_000_000)
+        .expect("engine prepare")
+        .expect("engine execute");
+    let out1 = heap1
+        .string(&exec1.value)
+        .expect("engine string")
+        .to_owned();
+    heap1.drop_value(exec1.value).expect("drop engine result");
+    heap1.finish().expect("engine zero leaks");
 
-    assert_eq!(out0, out1, "tier0 and tier1 must agree");
+    assert_eq!(out0, out1, "reference and engine must agree");
     out1
 }
 
@@ -135,7 +143,7 @@ fn stringify_val(heap: &mut Heap, val: &Value, fuel: &mut u64) -> String {
 }
 
 #[test]
-fn issue_1217_distinct_lone_surrogate_keys_tier0_and_tier1() {
+fn issue_1217_distinct_lone_surrogate_keys_reference_and_engine() {
     let src = r#"
 module App.Main exposing (main)
 
@@ -152,7 +160,7 @@ let main () =
 }
 
 #[test]
-fn issue_1217_indented_duplicate_surrogate_pair_and_fffd_tier0_and_tier1() {
+fn issue_1217_indented_duplicate_surrogate_pair_and_fffd_reference_and_engine() {
     let src = r#"
 module App.Main exposing (main)
 

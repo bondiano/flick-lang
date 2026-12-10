@@ -5,8 +5,8 @@ use std::mem;
 
 use flick_core::ir::memory::LayerIntrinsic;
 
+use crate::reference::{Data, Error, Heap, LayerData, Value};
 use crate::stdlib::hooks::{Fuel, charge};
-use crate::tier0::{Data, Error, Heap, LayerData, Value};
 
 use super::context::{clone_context_map, expect_context_map, service_tag_key};
 use super::coop::{HOST_CTX_KEY, clone_list_values, concat_host_context_lists};
