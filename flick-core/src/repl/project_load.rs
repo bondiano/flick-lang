@@ -19,7 +19,7 @@ use crate::project::ResolvedEnvironment;
 use crate::project::config::BackendEnvironment;
 #[cfg(feature = "native-project")]
 use crate::project::target::Wanted;
-use crate::project::{BackendTags, Compilation, Host, Project, normalize};
+use crate::project::{BackendTags, Compilation, Host, PackageSelection, Project, normalize};
 #[cfg(feature = "native-project")]
 use crate::project::{Foreign, host_std};
 use crate::source::{FileId, SourceMap};
@@ -67,6 +67,7 @@ pub(super) struct SessionHost<'a> {
     pub(super) external: Option<&'a (dyn Host + Send + Sync)>,
     /// The official packages every module sees, as the session selects.
     pub(super) packages: Option<&'a [&'static str]>,
+    pub(super) package_selection: Option<PackageSelection>,
 }
 
 impl Host for SessionHost<'_> {
@@ -126,6 +127,10 @@ impl Host for SessionHost<'_> {
 
     fn packages(&self) -> Option<&[&'static str]> {
         self.packages
+    }
+
+    fn package_selection(&self) -> Option<PackageSelection> {
+        self.package_selection
     }
 
     #[cfg(feature = "native-project")]
@@ -428,6 +433,7 @@ impl Session {
             source_root: self.project.source_root(),
             external: self.external_host.as_deref(),
             packages: self.selected_packages(),
+            package_selection: (!self.has_external_project).then_some(self.package_selection),
         }
     }
 

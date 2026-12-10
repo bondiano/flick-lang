@@ -358,7 +358,7 @@ impl Loader<'_> {
         }
         if !self.by_name.contains_key(name)
             && !self.from_packages.contains_key(name)
-            && let Some(builtin) = self.builtins().iter().find(|i| i.module == name)
+            && let Some(builtin) = self.built_in_interface(name)
         {
             self.from_packages.insert(name.to_owned(), builtin.clone());
         }

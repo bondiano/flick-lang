@@ -340,6 +340,7 @@ impl ReplSession {
     /// selected.
     pub(super) fn fresh_session(&self) -> CoreSession {
         let mut fresh = CoreSession::with_target("vm");
+        fresh.use_package_picker();
         fresh.select_packages(self.session.selection().iter().copied());
         fresh
     }

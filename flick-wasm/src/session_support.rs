@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use flick_core::build;
 use flick_core::diagnostics::{Diagnostic, Severity};
 use flick_core::ide::CompletionKind;
-use flick_core::project::{self, Analysis, Host};
+use flick_core::project::{self, Analysis, Host, PackageSelection};
 use flick_core::source::SourceMap;
 use serde_json::{Value, json};
 
@@ -221,5 +221,9 @@ impl Host for Demo<'_> {
 
     fn packages(&self) -> Option<&[&'static str]> {
         Some(self.1)
+    }
+
+    fn package_selection(&self) -> Option<PackageSelection> {
+        Some(PackageSelection::Picker)
     }
 }

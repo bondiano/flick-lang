@@ -95,7 +95,7 @@ use crate::diagnostics::{Diagnostic, Severity};
 use crate::iface::{Export, Interface};
 use crate::implicit_packages::{STD, with_uses};
 use crate::project::config::Config;
-use crate::project::{Compilation, Host, ModuleCache, Project, TargetOverride};
+use crate::project::{Compilation, Host, ModuleCache, PackageSelection, Project, TargetOverride};
 use crate::source::{FileId, SourceMap, Span};
 use crate::syntax::parse_repl_phrase;
 use crate::types::Type;
@@ -182,6 +182,8 @@ pub struct Session {
     has_external_project: bool,
     /// The official packages the phrases see outside a project.
     packages: Vec<&'static str>,
+    /// How this session presents package selection outside a project.
+    package_selection: PackageSelection,
     /// Project source roots discovered at startup or refreshed on reload.
     project_roots: Vec<PathBuf>,
     /// Standalone `.fl` files added via `:load`.
@@ -248,6 +250,7 @@ impl Session {
             external_host: None,
             has_external_project: false,
             packages: with_uses([STD]),
+            package_selection: PackageSelection::CliRepl,
             project_roots: Vec::new(),
             loaded_files: Vec::new(),
             loaded_modules: BTreeMap::new(),
@@ -291,6 +294,11 @@ impl Session {
     #[must_use]
     pub fn selection(&self) -> &[&'static str] {
         &self.packages
+    }
+
+    /// Directs package selection and R021 hints to a browser package picker.
+    pub fn use_package_picker(&mut self) {
+        self.package_selection = PackageSelection::Picker;
     }
 
     pub(super) fn next_query_id(&mut self) -> usize {

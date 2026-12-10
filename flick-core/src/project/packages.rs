@@ -263,6 +263,11 @@ impl Packages {
         self.std_has_prelude
     }
 
+    /// Whether `name` was loaded as a package in this graph.
+    pub fn has(&self, name: &str) -> bool {
+        self.packages.iter().any(|p| p.name == name)
+    }
+
     /// Each dependency package that declares `[host]`.
     pub fn hosts(&self) -> impl Iterator<Item = (&str, &HostConfig)> {
         self.packages

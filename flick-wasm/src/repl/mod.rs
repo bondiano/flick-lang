@@ -115,8 +115,10 @@ impl ReplSession {
     #[wasm_bindgen(constructor)]
     #[must_use]
     pub fn new() -> Self {
+        let mut session = CoreSession::with_target("vm");
+        session.use_package_picker();
         Self {
-            session: CoreSession::with_target("vm"),
+            session,
             js_phrase_paths: Vec::new(),
             js_emitted_builtins: BTreeSet::new(),
             chunk_seq: 0,
