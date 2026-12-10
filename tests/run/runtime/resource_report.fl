@@ -1,0 +1,47 @@
+// The regions of a run, the resources acquired into each with the line of
+// the call that acquired them, and the order each region released them:
+// what `flick run --resources` reports, in resource_report.resources. A
+// resource belongs to the region its `Scope s` names, which need not be
+// the innermost one; a region releases last first, its inner regions
+// before its own resources; a failing region still releases.
+module App.Main exposing (main)
+
+type error Oops = Oops String
+
+/// Prints through the trusted host adapter: a finalizer that prints may
+/// outlive the caller's provider of `Host.Console` (`FLICK-G003`).
+say : String ->{} Unit
+let say = Host.raw_stdout_line
+
+/// A file its region closes; its site is the `acquire_release` call.
+open_file : String ->{Scope s} String
+let open_file name =
+  Resource.acquire_release
+    (task {
+      say ("open " ++ name)
+      name
+    })
+    (fun n -> say ("close " ++ n))
+
+upload : Unit ->{; Oops} Unit
+let upload () = scope {
+  let _ = open_file "upload"
+  Fail.fail (Oops "upload failed")
+}
+
+main : Unit ->{; AppError} Unit
+let main () = scope app {
+  keep : String ->{Scope app} String
+  let keep = open_file _
+  let _ = open_file "config"
+  Scope.add_finalizer (task { say "flush log" })
+  scope request {
+    let _ = Resource.make (task { "connection" }) (fun c _ -> say ("return " ++ c))
+    let _ = keep "cache"
+    Scope.defer (fun _ -> say "request done")
+    say "handling"
+  }
+  try upload () with
+  | Oops text -> say text
+  say "app done"
+}

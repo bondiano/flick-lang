@@ -1,0 +1,15 @@
+[package]
+name = "flick-trace"
+description = "The runtime traces of Flick programs: their events, the projection the JS and Go runs must share, and the resource report of `flick run --resources`"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+serde_json = { workspace = true }
