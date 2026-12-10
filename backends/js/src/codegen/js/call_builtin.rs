@@ -101,7 +101,7 @@ impl<'d> Gen<'_, 'd> {
         if !self.options.release {
             return None;
         }
-        let (head, args, piped) = pure_call_parts(e)?;
+        let (head, args, piped) = pure_call_parts(e, self.options.lang)?;
         let out = match (&head.kind, args.as_slice()) {
             // `List.sort [Ord Prim] xs`
             (ExprKind::Dicts(inner, ds), [xs])
@@ -253,18 +253,18 @@ impl<'d> Gen<'_, 'd> {
             [f, xs]
                 if matches!(module, "List.Core" | "List")
                     && name == "map"
-                    && list_range_call(xs).is_some() =>
+                    && list_range_call(xs, self.options.lang).is_some() =>
             {
-                let (from, until, range_piped) = list_range_call(xs)?;
+                let (from, until, range_piped) = list_range_call(xs, self.options.lang)?;
                 Some(self.emit_list_map_range(f, from, until, piped, range_piped))
             }
             // `List.fold_left (fun acc i -> ...) init (List.range a b)` -> `$rt_listFoldRange`
             [f, init, xs]
                 if matches!(module, "List.Core" | "List")
                     && name == "fold_left"
-                    && list_range_call(xs).is_some() =>
+                    && list_range_call(xs, self.options.lang).is_some() =>
             {
-                let (from, until, range_piped) = list_range_call(xs)?;
+                let (from, until, range_piped) = list_range_call(xs, self.options.lang)?;
                 self.emit_list_fold_range(f, init, from, until, piped, range_piped)
             }
             // `Int.to_float x` -> `x` (Int is already a JS number)

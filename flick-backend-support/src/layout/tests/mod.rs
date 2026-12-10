@@ -127,6 +127,10 @@ pub(super) fn standard_lang() -> Vec<LangItem> {
         ty("string", "String"),
         ty("list", "List"),
         ty("option", "Option"),
+        LangItem {
+            module: "Bytes".to_owned(),
+            ..ty("bytes", "Bytes")
+        },
     ]
 }
 

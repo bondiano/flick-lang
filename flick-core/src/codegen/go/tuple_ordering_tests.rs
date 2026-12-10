@@ -74,6 +74,7 @@ fn build_release(src: &str) -> Output {
     let exported = |name: &str| iface.exports_value(name);
     opt::optimize_with_cost(
         &mut ir,
+        &[],
         &exported,
         &builtin_generic,
         &builtin_generic,

@@ -96,8 +96,9 @@ pub fn emit_with_specialize(
         return (Vec::new(), diagnostics, reports);
     }
     let modules = &compilation.modules;
-    let lang = ir::lang_items();
-    let known = Known::of(&lang);
+    let own: Vec<&str> = modules.iter().map(|m| m.name.as_str()).collect();
+    let lang = ir::lang_items_of(&own);
+    let known = Known::of_program(&lang, &own);
     let go_bindings = bindings();
     let is_builtin = |owner: &str| !modules.iter().any(|m| m.name == owner);
     let primitives = settings.release.then(|| {

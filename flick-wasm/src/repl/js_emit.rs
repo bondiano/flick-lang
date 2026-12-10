@@ -358,15 +358,21 @@ fn build_js_program(
         emitted_builtin_names.push(m.name.clone());
     }
 
-    let mut modules = Vec::with_capacity(1 + extra_own.len() + builtin_modules.len());
+    let own_count = 1 + extra_own.len();
+    let mut modules = Vec::with_capacity(own_count + builtin_modules.len());
     modules.push(phrase_ir);
     modules.extend(extra_own);
     modules.extend(builtin_modules);
+    let own: Vec<&str> = modules[..own_count]
+        .iter()
+        .map(|m| m.name.as_str())
+        .collect();
+    let lang = ir::lang_items_of(&own);
 
     let program = Program::new(
         &format!("flick {}", flick_core::VERSION),
         modules,
-        ir::lang_items(),
+        lang,
         &|file| format!("<repl:{}>", file.index()),
     );
     Ok((program, emitted_builtin_names))

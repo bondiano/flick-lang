@@ -6,6 +6,7 @@ use flick_pretty::docvec;
 use super::call::pure_call_parts;
 use super::doc::{After, Before, Js, Stmt, block_js, call};
 use super::{Gen, names};
+use crate::codegen::Known;
 use crate::ir::{Expr, ExprKind, Lit};
 
 impl<'d> Gen<'_, 'd> {
@@ -23,7 +24,7 @@ impl<'d> Gen<'_, 'd> {
         }
         let mut parsed: Vec<(String, StaticSchema)> = Vec::with_capacity(items.len());
         for item in items {
-            let (head, args, _) = pure_call_parts(item)?;
+            let (head, args, _) = pure_call_parts(item, self.options.lang)?;
             let (ExprKind::Global { module, name, .. }, [label_e, schema_e]) =
                 (&head.kind, args.as_slice())
             else {
@@ -41,7 +42,7 @@ impl<'d> Gen<'_, 'd> {
             if parsed.iter().any(|(existing, _)| existing == label) {
                 return None;
             }
-            let kind = classify_static_schema(schema_e)?;
+            let kind = classify_static_schema(schema_e, self.options.lang)?;
             parsed.push((label.clone(), kind));
         }
         // Canonical UTF-16 key order, matching `schemaRecordOf`.
@@ -205,11 +206,11 @@ fn classify_prim_schema(e: &Expr) -> Option<PrimSchema> {
     }
 }
 
-fn classify_static_schema(e: &Expr) -> Option<StaticSchema> {
+fn classify_static_schema(e: &Expr, lang: &Known<'_>) -> Option<StaticSchema> {
     if let Some(p) = classify_prim_schema(e) {
         return Some(StaticSchema::Prim(p));
     }
-    let (head, args, _) = pure_call_parts(e)?;
+    let (head, args, _) = pure_call_parts(e, lang)?;
     let (ExprKind::Global { module, name, .. }, [inner]) = (&head.kind, args.as_slice()) else {
         return None;
     };

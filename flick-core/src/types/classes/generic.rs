@@ -73,7 +73,7 @@ impl<'n> Checker<'_> {
         }
         let rep =
             (reps.into_iter().rev()).reduce(|rest, c| Type::apps(lang_type(inl), [c, rest]))?;
-        let generic = lang::table().get(Lang::Generic);
+        let generic = lang::table().find(Lang::Generic)?;
         let target = Type::apps(
             Type::con(&module, name),
             params.iter().map(|p| Type::Var(p.name.clone())),

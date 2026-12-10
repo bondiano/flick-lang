@@ -2,7 +2,7 @@
 //! by name: core modules that rename them still check, and a program over
 //! them checks and lowers.
 
-use super::lang_items;
+use super::{lang_items, lang_items_of};
 use crate::diagnostics::codes;
 use crate::types::lang::{self, Lang, Table};
 use crate::types::{builtin_sources, check_sources, implicit_package_of};
@@ -141,4 +141,19 @@ fn a_program_gives_its_backend_every_lang_item() {
     }
     assert_eq!(items.len(), Lang::BACKEND.len());
     insta::assert_snapshot!(items.join("\n"));
+}
+
+/// A program's own module of a built-in name stands in that module's place,
+/// so the program's lang items name none of its entities.
+#[test]
+fn an_own_module_of_a_built_in_name_declares_no_lang_item() {
+    let list = lang::module_of(Lang::ListMap).expect("std's `List` declares `list_map`");
+    let all = lang_items();
+    let own = lang_items_of([list, "App.Main"]);
+    assert!(all.iter().any(|item| item.module == list));
+    assert!(own.iter().all(|item| item.module != list));
+    assert_eq!(
+        own.len(),
+        all.iter().filter(|item| item.module != list).count()
+    );
 }

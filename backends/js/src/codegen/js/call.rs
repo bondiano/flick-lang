@@ -11,6 +11,8 @@ use super::Gen;
 use super::doc::{After, Before, Form, Head, Js, MULTILINE, YIELD_TEXT, YIELDS, call};
 #[cfg(feature = "release-opt")]
 use super::names;
+#[cfg(feature = "release-opt")]
+use crate::codegen::Known;
 use crate::ir::{Expr, Stage};
 #[cfg(feature = "release-opt")]
 use crate::ir::{ExprKind, Param};
@@ -386,8 +388,11 @@ pub(super) enum DirectGet<'e> {
 }
 
 #[cfg(feature = "release-opt")]
-pub(super) fn list_range_call(e: &Expr) -> Option<(&Expr, &Expr, bool)> {
-    let (head, args, piped) = pure_call_parts(e)?;
+pub(super) fn list_range_call<'e>(
+    e: &'e Expr,
+    lang: &Known<'_>,
+) -> Option<(&'e Expr, &'e Expr, bool)> {
+    let (head, args, piped) = pure_call_parts(e, lang)?;
     let (ExprKind::Global { module, name, .. }, [from, until]) = (&head.kind, args.as_slice())
     else {
         return None;
@@ -397,8 +402,11 @@ pub(super) fn list_range_call(e: &Expr) -> Option<(&Expr, &Expr, bool)> {
 }
 
 #[cfg(feature = "release-opt")]
-pub(super) fn list_zip_call(e: &Expr) -> Option<(&Expr, &Expr, bool)> {
-    let (head, args, piped) = pure_call_parts(e)?;
+pub(super) fn list_zip_call<'e>(
+    e: &'e Expr,
+    lang: &Known<'_>,
+) -> Option<(&'e Expr, &'e Expr, bool)> {
+    let (head, args, piped) = pure_call_parts(e, lang)?;
     let (ExprKind::Global { module, name, .. }, [left, right]) = (&head.kind, args.as_slice())
     else {
         return None;
@@ -408,8 +416,8 @@ pub(super) fn list_zip_call(e: &Expr) -> Option<(&Expr, &Expr, bool)> {
 }
 
 #[cfg(feature = "release-opt")]
-pub(super) fn direct_get_call(e: &Expr) -> Option<DirectGet<'_>> {
-    let (head, args, piped) = pure_call_parts(e)?;
+pub(super) fn direct_get_call<'e>(e: &'e Expr, lang: &Known<'_>) -> Option<DirectGet<'e>> {
+    let (head, args, piped) = pure_call_parts(e, lang)?;
     let (ExprKind::Global { module, name, .. }, [idx, src]) = (&head.kind, args.as_slice()) else {
         return None;
     };
@@ -422,8 +430,15 @@ pub(super) fn direct_get_call(e: &Expr) -> Option<DirectGet<'_>> {
     None
 }
 
+/// The head, arguments and pipe of a pure call, unless its head is a global
+/// of one of the program's own modules: every fast path knows built-in
+/// functions by their module and name, and an own module of a built-in name,
+/// as a project's `List` without `std`, is ordinary code.
 #[cfg(feature = "release-opt")]
-pub(super) fn pure_call_parts(e: &Expr) -> Option<(&Expr, Vec<&Expr>, bool)> {
+pub(super) fn pure_call_parts<'e>(
+    e: &'e Expr,
+    lang: &Known<'_>,
+) -> Option<(&'e Expr, Vec<&'e Expr>, bool)> {
     let (mut head, mut piped_arg) = (e, None);
     if let ExprKind::App {
         func,
@@ -450,6 +465,15 @@ pub(super) fn pure_call_parts(e: &Expr) -> Option<(&Expr, Vec<&Expr>, bool)> {
     let piped = piped_arg.is_some();
     if let Some(a) = piped_arg {
         args.push(a);
+    }
+    let callee = match &head.kind {
+        ExprKind::Dicts(inner, _) => inner,
+        _ => head,
+    };
+    if let ExprKind::Global { module, .. } = &callee.kind
+        && !lang.builtin(module)
+    {
+        return None;
     }
     (!args.is_empty()).then_some((head, args, piped))
 }

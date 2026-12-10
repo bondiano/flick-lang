@@ -5,7 +5,8 @@
 //! language's `Prelude` for `std`, without `std` declared, is an error, as is
 //! a module outside `Std.Prelude` without its `import`. The language-only
 //! fixtures also run with every implicit package empty, which is what a
-//! project without dependencies gets after the cutover.
+//! project without dependencies gets after the cutover; one of them names
+//! its own modules like modules of `std`.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -262,5 +263,38 @@ fn language_only_fixture_runs_on_js_and_go_without_std() {
             expected("prelude-only", "expected.stderr"),
             "{target}"
         );
+    }
+}
+
+/// `flick run` of the fixture `prelude-only-homonyms` on `target` in
+/// `profile`, with the language package alone, and what it echoed.
+fn homonyms(target: &str, profile: &str) -> String {
+    let dir = fixture("prelude-only-homonyms");
+    let args = ["run", "--offline", "--target", target, "--profile", profile];
+    let out = language_only(&dir, &args);
+    let at = format!("{target} {profile}");
+    assert_eq!(out.status.code(), Some(0), "{at}: {}", text(&out.stderr));
+    echoed(&out)
+}
+
+/// A project's own modules named like modules of `std`, `List`, `String`,
+/// `Int`, `Json` and `HashMap`, are ordinary code: no fast path, fusion or
+/// folding takes their functions for std's.
+#[test]
+fn own_modules_named_like_std_ones_are_ordinary_on_the_vm() {
+    let expected = expected("prelude-only-homonyms", "expected.stderr");
+    for profile in ["debug", "release"] {
+        assert_eq!(homonyms("vm", profile), expected, "vm {profile}");
+    }
+}
+
+#[test]
+#[ignore = "needs Node and Go"]
+fn own_modules_named_like_std_ones_are_ordinary_on_js_and_go() {
+    let expected = expected("prelude-only-homonyms", "expected.stderr");
+    for target in ["js", "go"] {
+        for profile in ["debug", "release"] {
+            assert_eq!(homonyms(target, profile), expected, "{target} {profile}");
+        }
     }
 }

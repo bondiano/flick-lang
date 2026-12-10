@@ -101,12 +101,17 @@ pub(super) fn program(
         module.each_span_mut(&mut |s| s.file = builtin_files[s.file.index() as usize]);
         modules.push(module);
     }
+    let own: Vec<&str> = compilation
+        .modules
+        .iter()
+        .map(|m| m.name.as_str())
+        .collect();
     // Target optimization belongs in the component. This boundary always
     // exports the reference lowering, with its original source spans.
     let program = Program::new(
         &format!("flick {}", toolchain::COMPILER),
         modules,
-        ir::lang_items(),
+        ir::lang_items_of(&own),
         &|file| {
             files.borrow_mut().push(file);
             sources.get(file).path.clone()

@@ -163,12 +163,13 @@ pub(super) fn build_phrase_program(
         key: "session.own_modules".to_owned(),
         value: own_csv.join(","),
     });
+    let lang = ir::lang_items_of(&own_csv);
     own_modules.extend(builtin_modules);
 
     let program = Program::new(
         &format!("flick {}", toolchain::COMPILER),
         own_modules,
-        ir::lang_items(),
+        lang,
         &|file| {
             let idx = file.index() as usize;
             if let Some(sf) = sources.files().nth(idx) {

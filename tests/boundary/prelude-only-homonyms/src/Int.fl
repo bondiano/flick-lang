@@ -1,0 +1,13 @@
+module Int exposing (to_string, to_float, max, truncate)
+
+to_string : Int -> String
+let to_string _n = "int"
+
+to_float : Int -> Int
+let to_float n = n + 1
+
+max : Int -> Int -> Int
+let max _a _b = 0
+
+truncate : Int -> Int
+let truncate n = n * 2

@@ -166,9 +166,16 @@ reproducible with `git grep "Lang::<Role>\b"` per area; this table groups it.
 
 ## Identity, trust and the backend contract
 
-- `LangItem` gains `package`, and `Known` matches all three parts. The
-  backend components' copy of `Program.lang` changes shape, so the js, go and
-  wasm components are rebuilt in the same PR (#1755).
+- An entity belongs to a trusted provider when its module is built in: the
+  language's, or a trusted official package's, which the IR keeps
+  package-less. A program's own module may bear a built-in name, as a
+  project's `List` without `std` does, and a root module is package-less
+  too, so the identity a backend can check is (built in or own, module,
+  name). `Program.lang` names only items of built-in modules, and
+  `Known::of_program` takes the program's own modules: a role, or a
+  function a fast path knows by name (`Known::builtin`), counts only in a
+  built-in module (#1755). `LangItem` keeps its shape: a package in it would
+  be none for every item while trusted packages are package-less in the IR.
 - A role declaration is accepted when the declaring package is the language
   package, or an official package whose locked source is official or
   trusted for development (see the decision table). Otherwise `FLICK-R016`, with a note naming the trust
@@ -242,7 +249,7 @@ parallel work takes the same next code.
 
 | Contract | Change | Owner |
 | - | - | - |
-| IR `LangItem`, `Program.lang` | gains `package` | #1755 |
+| IR `Program.lang` | names only items of built-in modules | #1755 |
 | Interface entities | package-qualified | #1753 |
 | Runtime ABI (`flick:rt`, `flick.kernel`) | unchanged; trust restricted to providers | #1757 |
 | VM value tags | unchanged for language types | — |
@@ -273,6 +280,10 @@ parallel work takes the same next code.
   module an imported one exposes as `module M`, `Std.Prelude` among them.
 - `prelude-only-std-module` (`Duration` without `std`) is `FLICK-R021`: a
   project sees the modules of an official package only when it declares it.
+- `prelude-only-homonyms` has its own modules `List`, `String`, `Int`,
+  `Json` and `HashMap`, whose functions mean something else than std's. With
+  every implicit package empty it echoes its own results on the VM, JS and Go
+  in debug and release: no fast path, fusion or folding takes them for std's.
 
 Both programs run on the VM, JS and Go. `prelude-only` also runs, and
 `prelude-only-escape` is rejected with `FLICK-G002`, with every implicit
