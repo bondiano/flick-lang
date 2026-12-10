@@ -1,0 +1,198 @@
+/// SQLite databases on the `vm/native` host: one connection to a database in
+/// memory or in a file, statements with positional parameters, typed errors
+/// and scoped transactions. The connection closes with the `provide` of its
+/// layer. A runtime built without the `sqlite` feature fails every open with
+/// `Unavailable` and says why.
+@when "vm"
+module Vm.Sqlite exposing (
+  Value(..),
+  Rows,
+  Reason(..),
+  Failure,
+  SqliteError(..),
+  Config,
+  Connection,
+  Sqlite,
+  config,
+  layer,
+  memory,
+  file,
+  query,
+  execute,
+  transaction,
+)
+
+import Layer
+import Bytes exposing (Bytes)
+import Semaphore exposing (Semaphore)
+
+/// A value SQLite stores: `INTEGER` as `Int64`, `REAL` as `Float`, `TEXT`
+/// as `String`, `BLOB` as `Bytes`, and `NULL`.
+type Value = Null | Integer Int64 | Real Float | Text String | Blob Bytes
+  deriving Eq
+
+/// A blob shows its size, not its bytes.
+instance Show Value =
+  let show value =
+    match value with
+    | Null -> "Null"
+    | Integer n -> "Integer " ++ show n
+    | Real x -> "Real " ++ show x
+    | Text text -> "Text " ++ show text
+    | Blob bytes -> "Blob <" ++ show (Bytes.length bytes) ++ " bytes>"
+
+/// The rows of a statement, each with one value per column.
+type alias Rows = { columns : List String; rows : List (List Value) }
+
+/// Why a call failed.
+type Reason =
+  /// This runtime has no SQLite: built without the `sqlite` feature, or the
+  /// deterministic host.
+  | Unavailable
+  /// The host refused a file: the database itself without the `fs`
+  /// capability, or another file a statement would open (`ATTACH`,
+  /// `VACUUM INTO`).
+  | AccessDenied
+  /// The VM was interrupted, or the statement ran past its timeout.
+  | Interrupted
+  /// Another connection holds the lock the statement needs.
+  | Busy
+  /// A constraint failed.
+  | Constraint
+  /// Any other error of SQLite.
+  | Failed
+  deriving Eq, Show
+
+/// What failed, as inert data: the reason, SQLite's extended result code
+/// (`0` when the host refused before SQLite ran) and the message.
+type alias Failure = { reason : Reason; code : Int; message : String }
+
+/// A failed open or statement.
+type error SqliteError = SqliteError Failure
+  deriving Eq, Show
+
+/// Where the database is (`":memory:"` for a private one in memory),
+/// whether it is opened read-only, and how long one statement may run before
+/// it is interrupted.
+type alias Config = {
+  path : String
+  read_only : Bool
+  statement_timeout_ms : Option Float
+}
+
+/// The database at `path`, read-write and created when missing, without a
+/// timeout.
+config : String -> Config
+let config path = { path = path; read_only = false; statement_timeout_ms = None }
+
+/// An open connection of the host.
+type Handle
+
+/// The connection a `Sqlite` runs on, and the lock its statements take
+/// outside a transaction: `None` inside one, whose fiber holds it.
+opaque type Connection = Connection { handle : Handle; lock : Option Semaphore }
+
+service Sqlite =
+  /// Runs one statement with its parameters (`?` or `?NNN`) and returns its
+  /// rows.
+  run_query : String -> List Value ->{Async; SqliteError} Rows
+  /// Runs one statement with its parameters and returns how many rows it
+  /// inserted, updated or deleted.
+  run_execute : String -> List Value ->{Async; SqliteError} Int
+  /// The connection the statements run on, which `transaction` takes.
+  connection : Unit ->{} Connection
+
+raw_open : Config ->{; SqliteError} Handle
+foreign effect raw_open from "flick:vm/Sqlite" "open"
+
+raw_close : Handle ->{} Unit
+foreign effect raw_close from "flick:vm/Sqlite" "close"
+
+raw_query : Handle -> String -> List Value ->{; SqliteError} Rows
+foreign effect raw_query from "flick:vm/Sqlite" "query"
+
+raw_execute : Handle -> String -> List Value ->{; SqliteError} Int
+foreign effect raw_execute from "flick:vm/Sqlite" "execute"
+
+/// `work` holding `lock`, if any.
+locked : Option Semaphore -> (Eff r e a)^c ->{r; e} a
+let locked lock work =
+  match lock with
+  | Some permits -> Semaphore.with_permit permits work
+  | None -> await work
+
+/// The operations on `conn`.
+operations : Connection -> Sqlite.Impl
+let operations conn =
+  match conn with
+  | Connection c -> {
+    run_query = fun sql params -> locked c.lock (task { raw_query c.handle sql params })
+    run_execute = fun sql params -> locked c.lock (task { raw_execute c.handle sql params })
+    connection = fun () -> conn
+  }
+
+/// A connection to the database of `settings`, closed when the `provide` of
+/// the layer ends. A file needs the `fs` capability; the host checks it
+/// before SQLite opens or creates anything.
+layer : Config -> Layer none {SqliteError} {Sqlite}
+let layer settings =
+  Layer.from_build (fun _ ->
+    let handle =
+      Effect.uninterruptible
+        (task {
+          let handle = raw_open settings
+          Scope.add_finalizer (task { raw_close handle })
+          handle
+        })
+    let conn = Connection { handle = handle; lock = Some (Semaphore.make 1) }
+    Context.make Sqlite (operations conn)
+  )
+
+/// A private database in memory, gone when its connection closes.
+memory : Layer none {SqliteError} {Sqlite}
+let memory = layer (config ":memory:")
+
+/// The database in the file at `path`, created when missing.
+file : String -> Layer none {SqliteError} {Sqlite}
+let file path = layer (config path)
+
+/// Runs one statement with its parameters and returns its rows.
+query : String -> List Value ->{Async, Sqlite; SqliteError} Rows
+let query sql params = Sqlite.run_query sql params
+
+/// Runs one statement with its parameters and returns how many rows it
+/// changed.
+execute : String -> List Value ->{Async, Sqlite; SqliteError} Int
+let execute sql params = Sqlite.run_execute sql params
+
+/// Undoes the writes since the innermost open transaction began and ends
+/// it. SQLite may have rolled the whole transaction back already, as after
+/// an interrupted write, so a failure here is ignored.
+roll_back : Handle ->{} Unit
+let roll_back handle =
+  try
+    ignore (raw_execute handle "ROLLBACK TO flick_tx" [])
+    ignore (raw_execute handle "RELEASE flick_tx" [])
+  with
+  | SqliteError _ -> ()
+
+/// `body` as one transaction: committed when it succeeds, rolled back when
+/// it fails or is interrupted. Statements other fibers run on the
+/// connection meanwhile wait until it ends. Inside another transaction it
+/// is a savepoint: its failure undoes only its own writes.
+transaction : (Eff {Sqlite | r} e a)^c ->{Async, Sqlite | r; SqliteError | e} a
+let transaction body =
+  match Sqlite.connection () with
+  | Connection c ->
+    let inner = operations (Connection { handle = c.handle; lock = None })
+    locked
+      c.lock
+      (task {
+        scope {
+          ignore (raw_execute c.handle "SAVEPOINT flick_tx" [])
+          errdefer { roll_back c.handle }
+          let value = provide Sqlite inner { await body }
+          ignore (raw_execute c.handle "RELEASE flick_tx" [])
+          value
+        }
+      })

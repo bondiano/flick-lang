@@ -289,7 +289,11 @@ pub fn required_capability_for_host_service(
         H::HttpBind | H::HttpClose | H::HttpAccept | H::HttpRespond | H::HttpHandler => {
             Some((Capability::Net, format!("Http.Server.{op:?}")))
         }
-        H::HttpRouteMatch => None,
+        // a SQLite database file needs `fs`, which the open checks itself
+        // so that a connection in memory needs nothing
+        H::HttpRouteMatch | H::SqliteOpen | H::SqliteClose | H::SqliteQuery | H::SqliteExecute => {
+            None
+        }
         _ => Some((Capability::Fs, format!("FileSystem.{op:?}"))),
     }
 }

@@ -266,6 +266,7 @@ impl Machine<'_, '_> {
             .with_program_args(&self.program_args)
             .with_host_services(&mut self.host_services)
             .with_capabilities(self.sandbox.capabilities);
+        hooks = hooks.with_wall_deadline(self.sandbox.wall_deadline.as_ref());
         if let Some(cb) = self.host_callbacks.as_deref_mut() {
             hooks = hooks.with_host_callbacks(cb);
         }
