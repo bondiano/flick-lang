@@ -12,7 +12,7 @@ use flick_core::ir::memory::{
 };
 use flick_core::ir::{Adapter, BinOp, ForeignMode, Lit, Pat};
 use flick_core::numeric::Num;
-use flick_vm::tier0::{
+use flick_vm::reference::{
     Heap, LeanRule, ProgramOutcome, Value, execute_program_traced, lean_rule_for_exit,
     lean_rule_for_instruction, lean_rule_for_intrinsic, lean_rule_for_operation,
 };
@@ -413,7 +413,7 @@ fn every_memory_ir_operation_has_a_lean_rule_and_matches_lean_syntax() {
 }
 
 #[test]
-fn tier0_emits_continuous_step_trace_with_lean_rules() {
+fn reference_emits_continuous_step_trace_with_lean_rules() {
     let mut program = Program::default();
     program.functions.insert(
         0,

@@ -34,12 +34,12 @@ pub use plugins::run_image_with_plugins;
 pub use repl::ReplVmSession;
 
 use flick_core::ir::memory::Name;
+use flick_vm::engine::{prepare, prepare_rooted};
 use flick_vm::image::{compiler_hash, format_hash, memory_ir_hash};
 use flick_vm::sandbox::verify_image_bytes;
 use flick_vm::session::{
     ExecutionTier, SwapBinding, SwapDefinitionsRequest, VmSession as InnerSession,
 };
-use flick_vm::tier1::{prepare, prepare_rooted};
 use serde_json::{from_str, json};
 use wasm_bindgen::prelude::*;
 use wire::{NameJson, decode_memory_program_b64};
@@ -79,7 +79,7 @@ pub fn active_region_handles() -> u32 {
     regions::active_browser_region_handles()
 }
 
-/// Prepares a base64 CBOR `memory::Program` on tier 1 without executing it and
+/// Prepares a base64 CBOR `memory::Program` on the Engine without executing it and
 /// returns `{ "ok": true, "view": DisasmView }` or `{ "ok": false, "message" }`.
 #[wasm_bindgen]
 #[allow(clippy::needless_pass_by_value)]
@@ -157,10 +157,10 @@ impl VmSession {
             parse_session_config(config_json.as_deref()).map_err(|err| JsValue::from_str(&err))?;
         let mut inner = InnerSession::with_sandbox(resolved.host_mode, resolved.sandbox);
         inner.set_program_args(resolved.program_args);
-        inner.set_tier(if resolved.regions {
-            ExecutionTier::Tier2
+        inner.set_tier(if resolved.native {
+            ExecutionTier::EngineNative
         } else {
-            ExecutionTier::Tier1
+            ExecutionTier::Engine
         });
         inner.set_force_region_guard_fail(resolved.force_region_guard_fail);
         Ok(Self { inner })
@@ -172,39 +172,40 @@ impl VmSession {
             parse_session_config(Some(config_json)).map_err(|err| JsValue::from_str(&err))?;
         self.inner.set_sandbox(resolved.sandbox);
         self.inner.set_program_args(resolved.program_args);
-        self.inner.set_tier(if resolved.regions {
-            ExecutionTier::Tier2
+        self.inner.set_tier(if resolved.native {
+            ExecutionTier::EngineNative
         } else {
-            ExecutionTier::Tier1
+            ExecutionTier::Engine
         });
         self.inner
             .set_force_region_guard_fail(resolved.force_region_guard_fail);
         Ok(())
     }
 
-    /// Enables or disables browser WebAssembly Tier-2 regions (`Tier2` vs `Tier1`).
-    pub fn set_regions_enabled(&mut self, enabled: bool) {
+    /// Runs the Engine with or without native code, the browser WebAssembly
+    /// regions (`ExecutionTier::EngineNative` or `ExecutionTier::Engine`).
+    pub fn set_native_enabled(&mut self, enabled: bool) {
         self.inner.set_tier(if enabled {
-            ExecutionTier::Tier2
+            ExecutionTier::EngineNative
         } else {
-            ExecutionTier::Tier1
+            ExecutionTier::Engine
         });
     }
 
-    /// Returns whether browser WebAssembly Tier-2 regions are enabled on this session.
+    /// Returns whether browser WebAssembly regions are enabled on this session.
     #[must_use]
-    pub fn regions_enabled(&self) -> bool {
-        self.inner.tier() == ExecutionTier::Tier2
+    pub fn native_enabled(&self) -> bool {
+        self.inner.tier() == ExecutionTier::EngineNative
     }
 
-    /// Test hook: forces Wasm guard bailouts in Tier-2 pure regions so callers
+    /// Test hook: forces Wasm guard bailouts in native pure regions so callers
     /// can verify transparent bytecode fallback.
     pub fn set_force_region_guard_fail(&mut self, enabled: bool) {
         self.inner.set_force_region_guard_fail(enabled);
     }
 
     /// Returns JSON counters, cache size, invalidations, and live handle counts
-    /// for browser WebAssembly Tier-2 regions.
+    /// for browser WebAssembly regions.
     #[must_use]
     pub fn region_stats(&self) -> String {
         encode_region_stats(&self.inner).to_string()
@@ -212,7 +213,7 @@ impl VmSession {
 
     /// Atomically hot-swaps the named top-level bindings (`[{ module, name }]`)
     /// from an encoded `.fvm` image into this live session, invalidating any
-    /// affected cached Tier-2 region instances.
+    /// affected cached native region instances.
     pub fn swap_definitions_from_image(
         &mut self,
         bytes: &[u8],

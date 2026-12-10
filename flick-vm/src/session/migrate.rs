@@ -9,11 +9,11 @@ use flick_core::ir::memory::{Name, Program};
 use flick_core::types::hot_swap::{check_migration_scheme, types_mutually_compatible};
 use flick_core::types::{Type, show_type};
 
-use crate::sandbox::{CapabilitySet, SandboxConfig, SandboxError, check_program_capabilities};
-use crate::tier0::{
+use crate::reference::{
     Data, Heap, ObjectId, ProgramOutcome, SessionRunSpec, Value, execute_session_apply_unary,
     execute_session_step,
 };
+use crate::sandbox::{CapabilitySet, SandboxConfig, SandboxError, check_program_capabilities};
 
 use super::format::render_value;
 use super::hotswap_types::{

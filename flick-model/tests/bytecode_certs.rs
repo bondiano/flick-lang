@@ -11,7 +11,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use flick_model::run;
-use flick_vm::tier1::{TranslationCertificate, render_lean_certificates, translation_certificate};
+use flick_vm::engine::{TranslationCertificate, render_lean_certificates, translation_certificate};
 use memory_cases::{MEMORY_SOURCE_CASES, generated_programs, sanitize_ident};
 
 #[path = "support/memory_cases.rs"]

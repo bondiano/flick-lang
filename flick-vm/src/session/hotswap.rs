@@ -9,12 +9,12 @@ use flick_core::ir::memory::{CodeId, Name};
 use flick_core::types::hot_swap::check_scheme_subsumes;
 use flick_core::types::{Type, builtins};
 
+use crate::engine::opcode::{PrepareError, Prepared};
+use crate::engine::session as engine_session;
 use crate::sandbox::{SandboxError, check_program_capabilities, verify_bytecode};
-use crate::tier1::opcode::{PrepareError, Prepared};
-use crate::tier1::session as tier1_session;
 
 use super::VmSession;
-pub(super) use super::hotswap_init::prepare_verified_tier1;
+pub(super) use super::hotswap_init::prepare_verified_engine;
 use super::hotswap_types::{
     ExecutionTier, HotSwapError, MigrationBatchRequest, RegionInvalidator, SwapDefinitionsRequest,
     SwapReport,
@@ -75,7 +75,7 @@ impl VmSession {
     ///
     /// Enforces exact scheme subsumption (`σ_new ≤ σ_old`), verifies
     /// replacement bytecode through `#992`'s bytecode verifier, invalidates
-    /// cached tier-1 bytecode and registered [`RegionInvalidator`] hooks, and
+    /// cached Engine bytecode and registered [`RegionInvalidator`] hooks, and
     /// preserves old code for active frames and pre-swap closures.
     ///
     /// # Errors
@@ -220,9 +220,9 @@ impl VmSession {
             Vec::new()
         };
 
-        // Phase 6: Stage extended Tier-1 Prepared images for paused Tier-1 tasks.
-        let staged_tier1_extensions =
-            match self.stage_tier1_task_extensions(staged_swap.as_ref(), &target_names) {
+        // Phase 6: Stage extended Engine Prepared images for paused Engine tasks.
+        let staged_engine_extensions =
+            match self.stage_engine_task_extensions(staged_swap.as_ref(), &target_names) {
                 Ok(exts) => exts,
                 Err(err) => {
                     self.drop_staged_swap_values(staged_swap_values);
@@ -285,8 +285,8 @@ impl VmSession {
 
         let (migrated_cells, mutated_cells) = self.commit_staged_migrations(staged_migrations)?;
 
-        for (task_id, extended) in staged_tier1_extensions {
-            if let Some(SuspendedTask::Tier1(t1)) = self.step_tasks.get_mut(&task_id) {
+        for (task_id, extended) in staged_engine_extensions {
+            if let Some(SuspendedTask::Engine(t1)) = self.step_tasks.get_mut(&task_id) {
                 t1.commit_hot_swap(extended);
             }
         }
@@ -345,7 +345,7 @@ impl VmSession {
             return;
         }
         let affected_set: BTreeSet<&Name> = affected.iter().collect();
-        self.tier1_cache.retain(|(entry, _), cached| {
+        self.engine_cache.retain(|(entry, _), cached| {
             !affected_set.contains(entry) && !cached.deps.iter().any(|d| affected_set.contains(d))
         });
         for invalidator in &mut self.region_invalidators {
@@ -419,7 +419,7 @@ impl VmSession {
         let extra_codes = self.all_pinned_codes();
         let mut all_verified = true;
         for temp_name in &staged.temp_globals {
-            match tier1_session::prepare_session(
+            match engine_session::prepare_session(
                 self.program.program(),
                 temp_name,
                 None,
@@ -428,7 +428,7 @@ impl VmSession {
                 Ok(prepared) => {
                     verify_bytecode(&prepared).map_err(HotSwapError::BytecodeVerification)?;
                 }
-                Err(PrepareError::Unsupported { .. }) if self.tier == ExecutionTier::Tier0 => {
+                Err(PrepareError::Unsupported { .. }) if self.tier == ExecutionTier::Reference => {
                     all_verified = false;
                 }
                 Err(err) => {
@@ -439,14 +439,14 @@ impl VmSession {
         Ok(all_verified)
     }
 
-    fn stage_tier1_task_extensions(
+    fn stage_engine_task_extensions(
         &self,
         staged: Option<&StagedProgramSwap>,
         target_names: &[Name],
     ) -> Result<Vec<(super::StepTaskId, Prepared)>, HotSwapError> {
         let extra_codes = self.all_pinned_codes();
         let has_t1 = self.step_tasks.values().any(|task| {
-            matches!(task, SuspendedTask::Tier1(t1) if staged.is_some() || t1.needs_code_extension(&extra_codes))
+            matches!(task, SuspendedTask::Engine(t1) if staged.is_some() || t1.needs_code_extension(&extra_codes))
         });
         if !has_t1 {
             return Ok(Vec::new());
@@ -461,7 +461,7 @@ impl VmSession {
         }
         let mut extensions = Vec::new();
         for (&task_id, task) in &self.step_tasks {
-            if let SuspendedTask::Tier1(t1) = task
+            if let SuspendedTask::Engine(t1) = task
                 && (staged.is_some() || t1.needs_code_extension(&extra_codes))
             {
                 let ext = t1

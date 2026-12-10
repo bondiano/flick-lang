@@ -2,8 +2,8 @@ use std::mem::size_of;
 use std::sync::Arc;
 
 use super::{RecordShapeStats, canonical_record_key_cmp};
+use crate::reference::{Data, Error, Heap, ObjectId, RecordShape, Value};
 use crate::stdlib::Accounting;
-use crate::tier0::{Data, Error, Heap, ObjectId, RecordShape, Value};
 
 const MAX_TRANSITIONS: usize = 32;
 const MAX_TARGET_BYTES: usize = 8 * 1024;

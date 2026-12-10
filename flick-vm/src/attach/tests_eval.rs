@@ -13,13 +13,13 @@ use flick_core::repl::{PrintLimits, PrintableValue};
 use serde_json::{Value, json};
 
 use crate::image::{
-    compiler_hash, execute_image_main_tier1_with_sink, execute_image_main_tier2_with_sink,
+    compiler_hash, execute_image_main_engine_with_sink, execute_image_main_native_with_sink,
     memory_ir_hash,
 };
+use crate::reference::{Heap, HostMode, ProgramOutcome, Value as VmValue};
 use crate::sandbox::{CapabilitySet, ResourceLimits, SandboxConfig, verify_image_bytes};
 use crate::session::VmSession;
 use crate::stdlib::ConsoleSink;
-use crate::tier0::{Heap, HostMode, ProgramOutcome, Value as VmValue};
 
 use super::tests::{RecordingSink, make_env_program, make_infinite_loop_program, make_int_program};
 use super::*;
@@ -350,7 +350,7 @@ impl ConsoleSink for NullSink {
 }
 
 #[test]
-fn attach_save_image_returns_verified_warm_image_runnable_on_tier1_and_tier2() {
+fn attach_save_image_returns_verified_warm_image_runnable_on_engine_and_native() {
     let config = AttachConfig::tcp("127.0.0.1:0", None);
     let server = AttachServer::bind(config).expect("bind server");
     let (addr, token_path) = server.endpoint().tcp_info().expect("tcp");
@@ -398,11 +398,11 @@ fn attach_save_image_returns_verified_warm_image_runnable_on_tier1_and_tier2() {
         let bytes = decode_bytes_b64(&parsed.image_b64, "saveImage.image").expect("base64");
         let image = verify_image_bytes(&bytes).expect("verify saved image");
         let entry = Name::new("App.Main", "main");
-        for tier in [1_u8, 2] {
+        for tier in ["engine", "native code"] {
             let mut heap = Heap::new();
             let mut sink = NullSink;
-            let report = if tier == 1 {
-                execute_image_main_tier1_with_sink(
+            let report = if tier == "engine" {
+                execute_image_main_engine_with_sink(
                     &mut heap,
                     &image,
                     &entry,
@@ -412,7 +412,7 @@ fn attach_save_image_returns_verified_warm_image_runnable_on_tier1_and_tier2() {
                     &mut sink,
                 )
             } else {
-                execute_image_main_tier2_with_sink(
+                execute_image_main_native_with_sink(
                     &mut heap,
                     &image,
                     &entry,

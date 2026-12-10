@@ -1,5 +1,5 @@
 
-/* `:bc` Tier-1 register VM bytecode inspector — station-enamel instrument panel. */
+/* `:bc` Engine register VM bytecode inspector — station-enamel instrument panel. */
 .fr-cell-output-bc { padding: 0; gap: 0; }
 .fr-cell-output-bc > .fr-stdout,
 .fr-cell-output-bc > .fr-stderr {

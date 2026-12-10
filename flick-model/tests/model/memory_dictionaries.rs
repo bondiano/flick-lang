@@ -8,7 +8,7 @@ use flick_core::ir::{
     },
 };
 use flick_core::opt::perceus;
-use flick_vm::tier0::{
+use flick_vm::reference::{
     Error, Heap, ProgramOutcome, Value, execute_program, execute_program_outcome,
 };
 use std::collections::BTreeMap;

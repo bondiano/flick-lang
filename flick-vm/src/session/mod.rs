@@ -37,7 +37,7 @@ use flick_core::repl::PrintableValue;
 use flick_core::types::Type;
 
 pub use crate::debug::{DebugFrame, DebugSnapshot};
-pub use crate::tier1::{DEFAULT_SAMPLE_INTERVAL, ProfileData, ProfileFrame, Tier1Metrics};
+pub use crate::engine::{DEFAULT_SAMPLE_INTERVAL, EngineMetrics, ProfileData, ProfileFrame};
 pub use debug::DebugOutcome;
 use debug::Debugger;
 pub use format::{extract_value, render_value};
@@ -58,19 +58,19 @@ use stepper::{CachedPrepared, SuspendedTask};
 
 #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
 use crate::attach::ActiveMainTask;
-use crate::tier2::{ExecutionCounters, NativeRegionCache};
+use crate::engine::native::{ExecutionCounters, NativeRegionCache};
 
 use crate::image::{
     self, HeapInventory, ImageError, LoadReport, SaveSelection, UnloadReport, VmImage,
+};
+use crate::reference::{
+    Error, Heap, HostMode, SessionHandlerKind, SessionPersistentState, Value,
+    allocate_execution_id, shutdown_persistent_state,
 };
 use crate::sandbox::{
     Capability, CapabilitySet, LimitKind, ResourceLimits, SandboxConfig, verify_image_bytes,
 };
 use crate::stdlib::{HostCallbacks, HostFetchRequest, HostFetchResponse};
-use crate::tier0::{
-    Error, Heap, HostMode, SessionHandlerKind, SessionPersistentState, Value,
-    allocate_execution_id, shutdown_persistent_state,
-};
 use step::ActiveEval;
 
 /// Calling convention of a `:handle` closure installed on [`VmSession`].
@@ -170,9 +170,9 @@ pub struct VmSession {
     pub(crate) tier: ExecutionTier,
     pub(crate) binding_schemes: BTreeMap<Name, Type>,
     pub(crate) state_cells: BTreeMap<Name, StateCellRecord>,
-    pub(crate) tier1_cache: BTreeMap<(Name, Option<Name>), CachedPrepared>,
-    pub(crate) tier2_cache: NativeRegionCache,
-    pub(crate) last_tier2_counters: Option<ExecutionCounters>,
+    pub(crate) engine_cache: BTreeMap<(Name, Option<Name>), CachedPrepared>,
+    pub(crate) native_cache: NativeRegionCache,
+    pub(crate) last_native_counters: Option<ExecutionCounters>,
     pub(crate) force_region_guard_fail: bool,
     pub(crate) region_invalidators: Vec<Box<dyn RegionInvalidator>>,
     pub(crate) step_tasks: BTreeMap<StepTaskId, SuspendedTask>,
@@ -215,9 +215,9 @@ impl VmSession {
     /// Creates a live VM session with an explicit [`HostMode`] and [`SandboxConfig`].
     pub fn with_sandbox(host_mode: HostMode, sandbox: SandboxConfig) -> Self {
         let fuel = sandbox.limits.fuel.unwrap_or(u64::MAX);
-        let tier2_cache = NativeRegionCache::new();
+        let native_cache = NativeRegionCache::new();
         let region_invalidators: Vec<Box<dyn RegionInvalidator>> =
-            vec![Box::new(tier2_cache.clone())];
+            vec![Box::new(native_cache.clone())];
         Self {
             heap: Heap::new(),
             execution: allocate_execution_id(),
@@ -232,12 +232,12 @@ impl VmSession {
             root_layer_name: None,
             layers: Vec::new(),
             handlers: Vec::new(),
-            tier: ExecutionTier::Tier0,
+            tier: ExecutionTier::Reference,
             binding_schemes: BTreeMap::new(),
             state_cells: BTreeMap::new(),
-            tier1_cache: BTreeMap::new(),
-            tier2_cache,
-            last_tier2_counters: None,
+            engine_cache: BTreeMap::new(),
+            native_cache,
+            last_native_counters: None,
             force_region_guard_fail: false,
             region_invalidators,
             step_tasks: BTreeMap::new(),
@@ -256,13 +256,13 @@ impl VmSession {
         }
     }
 
-    /// Enables or disables forced Wasm guard bailouts in Tier-2 pure regions
+    /// Enables or disables forced Wasm guard bailouts in native pure regions
     /// (test hook for verifying transparent bytecode fallback).
     pub fn set_force_region_guard_fail(&mut self, enabled: bool) {
         self.force_region_guard_fail = enabled;
     }
 
-    /// Returns whether Tier-2 pure regions currently force Wasm guard bailouts.
+    /// Returns whether native pure regions currently force Wasm guard bailouts.
     #[must_use]
     pub const fn force_region_guard_fail(&self) -> bool {
         self.force_region_guard_fail
@@ -471,8 +471,8 @@ impl VmSession {
         if self.active_eval.is_some() {
             let _ = self.abandon();
         }
-        self.tier1_cache.clear();
-        self.tier2_cache.clear();
+        self.engine_cache.clear();
+        self.native_cache.clear();
         self.shutdown_done = true;
         let bg_res = self.jobs.kill_all();
         let mut heap_err: Option<Error> = None;

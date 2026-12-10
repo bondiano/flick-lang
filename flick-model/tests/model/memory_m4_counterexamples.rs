@@ -28,7 +28,7 @@ use flick_core::ir::memory::{
 use flick_core::ir::{BinOp, Lit};
 use flick_core::opt::perceus::{self, AggregatePolicy};
 use flick_model::run::{CountedMain, compile_source, counted_main, main_of};
-use flick_vm::tier0::{
+use flick_vm::reference::{
     Error, Heap, ProgramOutcome, Stats, Value, execute, execute_program_outcome,
 };
 

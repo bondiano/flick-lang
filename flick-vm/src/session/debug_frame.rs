@@ -13,7 +13,7 @@ use flick_core::types::Type;
 use super::format::extract_value;
 use super::step::ActiveEval;
 use super::{EvalOutcome, PrintableEvalOutcome, VmSession};
-use crate::tier0::{ProgramOutcome, Value};
+use crate::reference::{ProgramOutcome, Value};
 
 fn fault(message: String, stdout: String) -> PrintableEvalOutcome {
     PrintableEvalOutcome::Other(EvalOutcome::Fault { message, stdout })
@@ -40,7 +40,7 @@ impl VmSession {
         limits: &PrintLimits,
         interrupt: Option<Arc<AtomicBool>>,
     ) -> PrintableEvalOutcome {
-        let Some(ActiveEval::Tier0(state)) = self.active_eval.as_ref() else {
+        let Some(ActiveEval::Reference(state)) = self.active_eval.as_ref() else {
             return fault("no evaluation is paused".to_owned(), String::new());
         };
         // Such a global would start initializing again, and run its effects twice.
@@ -80,8 +80,8 @@ impl VmSession {
         }
         self.program.load(incoming);
         // The paused evaluation holds the session's globals while it runs.
-        let Some(ActiveEval::Tier0(mut paused)) = self.active_eval.take() else {
-            unreachable!("checked Tier0 active evaluation above");
+        let Some(ActiveEval::Reference(mut paused)) = self.active_eval.take() else {
+            unreachable!("checked Reference active evaluation above");
         };
         paused.lend_persistent(&mut self.persistent);
         let report = self.run_apply(entry, argument, interrupt);
@@ -103,7 +103,7 @@ impl VmSession {
         // The phrase's module only served this call.
         let _ = self.unload_module(&entry.module);
         paused.reclaim_persistent(&mut self.persistent);
-        self.active_eval = Some(ActiveEval::Tier0(paused));
+        self.active_eval = Some(ActiveEval::Reference(paused));
         outcome
     }
 }

@@ -30,7 +30,7 @@ prompt shows the backend and how long the phrase took.
 | Option | Behavior |
 | - | - |
 | `--target <name>` | Selects the execution backend (`vm` by default; `js`, `go`, or an external pinned `[build.backend]`). |
-| `--vm-tier <tier>` | Selects the VM execution tier for `--target vm` (`0` or `tier0`; defaults to tier 0 for REPL). |
+| `--vm-tier <tier>` | Selects the VM execution tier for `--target vm` (`reference`, the REPL's default and only tier; `engine` fails with `FLICK-P012`, and `0` or `tier0` fails with `FLICK-P058` naming `reference`). |
 | `--eval <phrase>` | Evaluates a phrase non-interactively (repeatable). Uses a 60-second default per-phrase timeout unless changed with `:set timeout`. |
 | `--keep-going` | Continues evaluating remaining `--eval` or piped phrases after an error instead of stopping on the first failure; still exits with code `1` when any phrase failed. |
 | `--project <path>`, `-p <name>` | Runs in the named project directory (or nearest enclosing `flick.toml` by default) or workspace member; automatically loads project modules on the VM target and scopes history per canonical project root. |
@@ -225,7 +225,7 @@ List.map : (a -> b)^c -> List a -> List b
   - `:ir [--opt] [--all] <phrase>`: shows lowered portable IR (or optimized IR
     with `--opt`).
   - `:bc [--all] [--debug|--release] <phrase>` (alias `:bytecode`) opens the
-    tier-1 bytecode inspector. It shows the phrase signature, functions,
+    Engine bytecode inspector. It shows the phrase signature, functions,
     instructions, and references. Piped input and `--eval` print the
     disassembly directly.
 - **Cross-backend comparison (`:compare`)**:
@@ -362,7 +362,7 @@ backends:
   `:image save|load <file.fvm>` persists and restores live VM images.
 - **Measurement and profiling**: `:time [--runs <n>] <expr>` measures wall time
   (with median/IQR, VM dispatch/frame counts, or replay build/run split);
-  `:alloc [--check-leaks] <expr>` measures exact tier-0 VM allocations, frees,
+  `:alloc [--check-leaks] <expr>` measures exact Reference VM allocations, frees,
   FBIP reuse, RC ops, and peak live objects; `:profile [--interval <n>]
   [--folded <file>] <expr>` samples VM frames with source locations and optional
   flamegraph folded output.
@@ -432,7 +432,7 @@ or enables temporary `Tab` focus movement out of a non-empty prompt.
 
 `:bc [--all] [--debug|--release] <phrase>` (alias `:bytecode`) compiles the
 phrase without committing it or evaluating effects and opens an interactive
-Tier-1 register VM inspector regardless of which execution backend is active.
+Engine register VM inspector regardless of which execution backend is active.
 Each cell shows function frames, slot counts, native-region classifications
 (`candidate`, `loop-candidate`, `vm-only`), jump targets, opcode families,
 peephole-fusion markers, Perceus reference-counting annotations (`reuse`,
@@ -555,7 +555,7 @@ Run `flick repl --eval ':?'` to print the command guide.
 | `:rerun <n>` | — | Re-run recorded phrase `<n>` (e.g. to recreate a lost `let!` binding). |
 | `:compare [opts] <expr>` | — | Compare an expression across backends (`--backends`, `--pure`). |
 | `:time [--runs <n>] <expr>` | — | Measure wall time (and VM counts or replay build/run split). |
-| `:alloc [--check-leaks] <expr>` | — | Measure exact tier-0 VM heap allocations, frees, FBIP reuse, RC ops, and peak live objects. |
+| `:alloc [--check-leaks] <expr>` | — | Measure exact Reference VM heap allocations, frees, FBIP reuse, RC ops, and peak live objects. |
 | `:profile [--interval <n>] [--folded <f>] <expr>` | — | Sample VM frame stack with source-mapped profile and optional flamegraph output. |
 | `:save <file.fl> [Mod]` | — | Save latest declarations and `let!` session to a checked `.fl` module. |
 | `:stash <file>` | — | Write the raw session transcript (including failed phrases) to a file. |

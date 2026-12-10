@@ -99,8 +99,8 @@ mod tests {
     use flick_core::ir::memory::Intrinsic;
 
     use super::bigint_text;
+    use crate::reference::Heap;
     use crate::stdlib::{HostContext, HostMode, eval_intrinsic};
-    use crate::tier0::Heap;
 
     #[test]
     fn bigint_show_adds_n_without_changing_numeric_normalization_or_input_storage() {

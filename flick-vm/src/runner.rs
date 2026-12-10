@@ -9,17 +9,17 @@ use std::process::ExitCode;
 
 use flick_core::ir::memory::Name;
 
+use crate::engine::RunStats;
 use crate::image::{
-    VmImage, execute_sandboxed_image_main_tier1_with_sink,
-    execute_sandboxed_image_main_tier1_with_sink_measured,
-    execute_sandboxed_image_main_tier2_with_sink,
-    execute_sandboxed_image_main_tier2_with_sink_measured, execute_sandboxed_image_main_with_sink,
+    VmImage, execute_sandboxed_image_main_engine_with_sink,
+    execute_sandboxed_image_main_engine_with_sink_measured,
+    execute_sandboxed_image_main_native_with_sink,
+    execute_sandboxed_image_main_native_with_sink_measured, execute_sandboxed_image_main_with_sink,
 };
 use crate::quickbin::VmExecTier;
+use crate::reference::{ExecutionReport, Heap, HostMode, ProgramOutcome};
 use crate::sandbox::SandboxConfig;
 use crate::stdlib::{ConsoleSink, format_uncaught_cause, format_uncaught_raised};
-use crate::tier0::{ExecutionReport, Heap, HostMode, ProgramOutcome};
-use crate::tier1::RunStats;
 
 /// Destination for `--stats-json` execution counter output.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -85,7 +85,7 @@ pub fn run_standalone_image_with_stats(
     let mut heap = Heap::new();
     let mut console_sink = StdioConsoleSink;
     match tier {
-        VmExecTier::Tier0 => {
+        VmExecTier::Reference => {
             match execute_sandboxed_image_main_with_sink(
                 &mut heap,
                 image,
@@ -98,7 +98,7 @@ pub fn run_standalone_image_with_stats(
                 Ok(report) => {
                     let exit = finish_execution_report(&mut heap, report);
                     if let Some(target) = stats_target {
-                        let stats = RunStats::from_heap_only("tier0", heap.stats());
+                        let stats = RunStats::from_heap_only("reference", false, heap.stats());
                         return emit_stats(target, &stats, exit);
                     }
                     exit
@@ -109,10 +109,10 @@ pub fn run_standalone_image_with_stats(
                 }
             }
         }
-        VmExecTier::Tier1 | VmExecTier::Tier2 => {
+        VmExecTier::Engine | VmExecTier::EngineNative => {
             if let Some(target) = stats_target {
-                let result = if tier == VmExecTier::Tier2 {
-                    execute_sandboxed_image_main_tier2_with_sink_measured(
+                let result = if tier == VmExecTier::EngineNative {
+                    execute_sandboxed_image_main_native_with_sink_measured(
                         &mut heap,
                         image,
                         &entry,
@@ -122,7 +122,7 @@ pub fn run_standalone_image_with_stats(
                         sandbox,
                     )
                 } else {
-                    execute_sandboxed_image_main_tier1_with_sink_measured(
+                    execute_sandboxed_image_main_engine_with_sink_measured(
                         &mut heap,
                         image,
                         &entry,
@@ -144,8 +144,8 @@ pub fn run_standalone_image_with_stats(
                     }
                 };
             }
-            let result = if tier == VmExecTier::Tier2 {
-                execute_sandboxed_image_main_tier2_with_sink(
+            let result = if tier == VmExecTier::EngineNative {
+                execute_sandboxed_image_main_native_with_sink(
                     &mut heap,
                     image,
                     &entry,
@@ -155,7 +155,7 @@ pub fn run_standalone_image_with_stats(
                     sandbox,
                 )
             } else {
-                execute_sandboxed_image_main_tier1_with_sink(
+                execute_sandboxed_image_main_engine_with_sink(
                     &mut heap,
                     image,
                     &entry,

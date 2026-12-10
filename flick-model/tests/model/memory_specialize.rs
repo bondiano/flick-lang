@@ -12,7 +12,7 @@ use flick_core::ir::{Lit, lang_items};
 use flick_core::opt::perceus;
 use flick_ir::{IrType, Program as IrProgram, TypeRef};
 use flick_model::run;
-use flick_vm::tier0::{Error, Heap, ProgramOutcome, Value, execute_program_outcome};
+use flick_vm::reference::{Error, Heap, ProgramOutcome, Value, execute_program_outcome};
 
 mod record_slots;
 

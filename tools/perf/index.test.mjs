@@ -144,7 +144,8 @@ test("VM benchmark checksums reject any stdout mismatch", () => {
 
 test("parseVmStats validates deterministic counters and rejects leaks or missing fields", () => {
   const valid = JSON.stringify({
-    tier: "tier2",
+    tier: "engine",
+    native: true,
     instructions_dispatched: 42,
     allocations: 10,
     frees: 10,
@@ -168,7 +169,9 @@ test("parseVmStats validates deterministic counters and rejects leaks or missing
 
   const leaked = JSON.stringify({ ...parsed, frees: 9 });
   assert.throws(() => parseVmStats("numeric", leaked), /VM heap leak detected/);
-  assert.throws(() => parseVmStats("numeric", '{"tier":"tier2"}'), /missing non-negative VM stat/);
+  assert.throws(() => parseVmStats("numeric", '{"tier":"engine"}'), /missing non-negative VM stat/);
+  assert.throws(() => parseVmStats("numeric", JSON.stringify({ ...parsed, tier: "native" })), /must report `tier`/);
+  assert.throws(() => parseVmStats("numeric", JSON.stringify({ ...parsed, native: undefined })), /boolean `native`/);
   assert.throws(() => parseVmStats("numeric", "not-json"), /invalid --stats-json output/);
 });
 

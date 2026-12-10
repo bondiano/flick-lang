@@ -7,10 +7,10 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 use flick_core::ir::Shape;
 use serde_json::{Value as Json, json};
 
-use crate::stdlib::primitives;
-use crate::tier0::{
+use crate::reference::{
     Data, DictionaryValue, DurationData, Error, ExitData, Heap, ObjectId, TimeZoneData, Value,
 };
+use crate::stdlib::primitives;
 
 use super::WireRegistrar;
 use super::encode::{EncFrame, emit, encode_cause, encode_layer, store_slot};

@@ -4,7 +4,7 @@
 use std::{fs, path::Path};
 
 use flick_model::run;
-use flick_vm::tier0::{Heap, ProgramOutcome};
+use flick_vm::reference::{Heap, ProgramOutcome};
 
 #[test]
 fn a_runner_less_main_gets_the_host_root_in_both_profiles() {

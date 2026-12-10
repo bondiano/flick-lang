@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 use flick_core::ir::memory::Name as MemoryName;
 use flick_model::run;
 use flick_model::syntax::Path as ModelPath;
-use flick_vm::tier0::{Heap, execute_tests_program};
+use flick_vm::reference::{Heap, execute_tests_program};
 
 fn discover_kernel_suites(kernel_root: &Path) -> Vec<(String, PathBuf)> {
     let dir = kernel_root.join("test/Kernel");

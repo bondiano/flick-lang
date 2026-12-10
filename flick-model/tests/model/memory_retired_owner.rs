@@ -7,7 +7,7 @@ use flick_core::ir::{
     },
 };
 use flick_core::opt::perceus;
-use flick_vm::tier0::{Error, Heap, Value, execute_program};
+use flick_vm::reference::{Error, Heap, Value, execute_program};
 use std::collections::BTreeMap;
 
 fn bind(binding: u32, value: Operation) -> Instruction {

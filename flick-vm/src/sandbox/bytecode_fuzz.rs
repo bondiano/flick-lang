@@ -9,11 +9,11 @@ use flick_core::numeric::{Arith, Num};
 use flick_core::types::OpClass;
 
 use super::verify_bytecode::{BytecodeVerifyError, verify_bytecode};
-use crate::tier0::DictLabelId;
-use crate::tier1::opcode::{
+use crate::engine::opcode::{
     CompiledFunction, CompiledHandlerOp, FunctionDebug, Immediate, Instr, MAX_TAIL_ARGS, Prepared,
     PreparedOp, ValueSource,
 };
+use crate::reference::DictLabelId;
 
 fn minimal_valid_prepared() -> Prepared {
     Prepared {

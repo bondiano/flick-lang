@@ -9,10 +9,10 @@ use flick_core::repl::{
 };
 use flick_core::types::Type;
 
-use crate::stdlib::primitives;
-use crate::tier0::{
+use crate::reference::{
     CauseToken, Data, DefectCode, Error, Heap, ObjectId, ObjectToken, Reason, Value,
 };
+use crate::stdlib::primitives;
 
 /// Renders a live heap value without type metadata in plain Flick syntax.
 pub fn render_value(heap: &Heap, value: &Value) -> Result<String, Error> {

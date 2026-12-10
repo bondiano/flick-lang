@@ -100,11 +100,11 @@ pub(super) fn execute_with_attach(
     let mut session = VmSession::new();
     session.set_program_args(program_args);
     session.set_tier(if needs_bridge {
-        ExecutionTier::Tier0
+        ExecutionTier::Reference
     } else {
         match tier {
-            VmTier::Tier0 => ExecutionTier::Tier0,
-            VmTier::Tier1 | VmTier::Tier2 => ExecutionTier::Tier1,
+            VmTier::Reference => ExecutionTier::Reference,
+            VmTier::Engine | VmTier::EngineNative => ExecutionTier::Engine,
         }
     });
     session.load_program(&lowered.program);
@@ -195,11 +195,11 @@ pub(super) fn execute_image_with_attach(
     }
     let needs_bridge = has_foreign_calls(image.program());
     session.set_tier(if needs_bridge {
-        ExecutionTier::Tier0
+        ExecutionTier::Reference
     } else {
         match tier {
-            VmTier::Tier0 => ExecutionTier::Tier0,
-            VmTier::Tier1 | VmTier::Tier2 => ExecutionTier::Tier1,
+            VmTier::Reference => ExecutionTier::Reference,
+            VmTier::Engine | VmTier::EngineNative => ExecutionTier::Engine,
         }
     });
     let mut bridge = if needs_bridge {

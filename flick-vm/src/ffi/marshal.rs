@@ -11,7 +11,7 @@ use super::layout::{struct_layout, type_layout};
 pub(super) use super::marshal_read::{read_c_value, write_callback_return};
 use super::raw::{ActiveTrampoline, AlignedBuf, RawFinalizer};
 use super::{CallbackTrap, NativeHandle};
-use crate::tier0::{Data, DefectSpec, Error, Heap, Value};
+use crate::reference::{Data, DefectSpec, Error, Heap, Value};
 
 pub(super) const OPTION_NONE_TAG: &str = "Prelude.Option.None";
 pub(super) const OPTION_SOME_TAG: &str = "Prelude.Option.Some";

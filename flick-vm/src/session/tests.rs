@@ -14,7 +14,7 @@ use flick_core::ir::{BinOp, Lit};
 use flick_core::numeric::{Arith, Num};
 
 use super::{EvalOutcome, VmSession};
-use crate::tier0::HostMode;
+use crate::reference::HostMode;
 
 fn int_program(module: &str, name: &str, value: i32) -> Program {
     let mut functions = BTreeMap::new();
@@ -310,7 +310,7 @@ fn extract_value_truncates_huge_list_detects_ref_cycle_and_bounds_depth() {
     use flick_core::repl::{PrintLimits, PrintableValue, TypePrintContext};
 
     use super::extract_value;
-    use crate::tier0::{Data, Heap, Value};
+    use crate::reference::{Data, Heap, Value};
 
     let mut heap = Heap::new();
     let ctx = TypePrintContext::default();

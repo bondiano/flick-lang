@@ -3,7 +3,7 @@
 
 use super::outcome_ops::{describe_defect, expect_cause_reasons};
 use super::{Data, DurationData, Error, Fuel, Heap, Value, charge};
-use crate::tier0::causes::{CauseToken, Reason, StoredReason};
+use crate::reference::causes::{CauseToken, Reason, StoredReason};
 
 /// Bit-for-bit port of `runtime-go/flickrt/random.go` `isaac` (`ISAAC_CSPRNG`).
 #[derive(Clone, Debug)]
