@@ -1,0 +1,22 @@
+// A module contract asks for a proof only as `proof name where lawful C T
+// from value`, about a dictionary it requires, once.
+module App.ContractRequirements exposing (..)
+
+class KeyEq a =
+  key_eq : a -> a -> Bool
+  law reflexive (x : a) where holds (key_eq x x)
+
+type module Broken =
+  type Key
+  equality : KeyEq.Dict Key
+  flag : Bool
+  proof equation (x : Key) where equal x x
+  proof wrong_value where lawful KeyEq Key from flag
+  proof unknown where lawful KeyEq Key from missing
+  proof twice where lawful KeyEq Key from equality
+  proof twice where lawful KeyEq Key from equality
+
+//~ FLICK-T082 @13:3-13:43 a module contract requires a proof only as `proof name where lawful C T from value`
+//~ FLICK-T065 @14:3-14:53 `proof wrong_value` requires a declared value `flag`
+//~ FLICK-T065 @15:3-15:52 `proof unknown` requires a declared value `missing`
+//~ FLICK-R008 @17:3-17:51 `twice` is required more than once

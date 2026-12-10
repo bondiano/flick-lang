@@ -202,6 +202,17 @@ impl ModuleSignature {
                     continue;
                 }
                 R::Dictionary { .. } => continue,
+                // the abstract module certifies what its contract requires
+                R::Proof { name, head, from } => {
+                    interface.certificates.push(Certificate {
+                        proof: name.clone(),
+                        head: substitute_contract_type(head, &subst),
+                        module: path.into(),
+                        value: from.clone(),
+                    });
+                    interface.proofs.push(name.clone());
+                    continue;
+                }
             };
             interface.exports.push(Export {
                 entity: Entity {

@@ -1,0 +1,7 @@
+module App.Table(K : App.Hashing.CertifiedKeys) : Out
+
+type module Out =
+  size : Int
+
+size : Int
+let size = 0

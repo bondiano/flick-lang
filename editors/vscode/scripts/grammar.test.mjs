@@ -53,6 +53,9 @@ test("contextual effect, sql, and control keywords receive expected TextMate sco
   assert.ok(scopesFor("proof same where same_type a a = refl", "proof").includes("keyword.other.flick"));
   assert.ok(scopesFor("proof same where same_type a a = refl", "same").includes("entity.name.function.flick"));
   assert.ok(scopesFor("  law kept (v : f a) where equal v v", "law").includes("keyword.other.flick"));
+  // a module contract's proof requirement, indented in `type module`
+  assert.ok(scopesFor("  proof order_laws where lawful Ord Key from order", "proof").includes("keyword.other.flick"));
+  assert.ok(scopesFor("  proof order_laws where lawful Ord Key from order", "order_laws").includes("entity.name.function.flick"));
   assert.ok(scopesFor("  require (x > 0)", "require").includes("keyword.other.flick"));
   assert.ok(scopesFor("let inc x where ensure (fun y -> y > x) = x + 1", "ensure").includes("keyword.other.flick"));
   assert.ok(scopesFor('  test.skip "trims" {', "test").includes("keyword.other.flick"));

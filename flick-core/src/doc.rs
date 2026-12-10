@@ -161,6 +161,22 @@ fn expanded_signature(name: &str, signature: &ModuleSignature, out: &mut String)
     );
 }
 
+/// A contract's dictionary or proof requirement, as its source writes it.
+fn evidence_line(requirement: &ModuleRequirement) -> String {
+    match requirement {
+        ModuleRequirement::Dictionary { head, from } => {
+            format!("  instance {} from {from}", show_type(head))
+        }
+        ModuleRequirement::Proof { name, head, from } => {
+            format!(
+                "  proof {name} where lawful {} from {from}",
+                show_type(head)
+            )
+        }
+        _ => String::new(),
+    }
+}
+
 fn module_contract(name: &str, requirements: &[ModuleRequirement], out: &mut String) {
     if requirements.iter().any(|r| {
         matches!(
@@ -251,8 +267,8 @@ fn module_contract(name: &str, requirements: &[ModuleRequirement], out: &mut Str
                     format!("  {keyword} {name}")
                 }
             }
-            ModuleRequirement::Dictionary { head, from } => {
-                format!("  instance {} from {from}", show_type(head))
+            evidence @ (ModuleRequirement::Dictionary { .. } | ModuleRequirement::Proof { .. }) => {
+                evidence_line(evidence)
             }
         });
     }

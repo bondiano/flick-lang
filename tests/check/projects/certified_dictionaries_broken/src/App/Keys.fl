@@ -1,0 +1,35 @@
+// The builder and the lemmas of a sound dictionary, with `identity` for
+// its hash: the certificate fails here and wherever a contract asks for it.
+module App.Keys exposing (..)
+
+import App.Hashing exposing (..)
+
+type alias Key = Bool
+
+all_equal : Bool -> Bool -> Bool
+let all_equal _ _ = true
+
+constant_hash : Bool -> Bool
+let constant_hash _ = false
+
+equality : KeyEq.Dict Bool
+let equality = KeyEq.dictionary { key_eq = all_equal }
+
+mk : KeyEq.Dict Bool -> (Bool -> Bool) -> KeyHash.Dict Bool
+let mk e h = KeyHash.dictionary { KeyEq = e; key_hash = h }
+
+hashing : KeyHash.Dict Key
+let hashing = mk equality identity
+
+proof all_reflexive (x : Bool) where holds (all_equal x x) = refl
+
+proof constant_respects (x : Bool) (y : Bool) (same : holds (all_equal x y))
+where equal (constant_hash x) (constant_hash y) = refl
+
+proof hashing_laws
+where lawful KeyHash Key from hashing = {
+  KeyEq = { reflexive = all_reflexive }
+  respects = constant_respects
+}
+
+//~ FLICK-T081 @32:14-32:31 does not close the goal `Prelude.identity x = Prelude.identity y`

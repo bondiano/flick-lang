@@ -1,0 +1,10 @@
+// Asks for the operations and their certificate as one argument.
+module App.Table(K : App.Hashing.CertifiedKeys) : Out
+
+import App.Hashing exposing (..)
+
+type module Out =
+  bucket : K.Key -> Bool
+
+bucket : K.Key -> Bool
+let bucket = key_hash

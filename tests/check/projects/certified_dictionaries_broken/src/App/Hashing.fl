@@ -1,0 +1,17 @@
+// Classes whose laws a hashed collection needs, and a contract that asks
+// for a dictionary together with its certificate.
+module App.Hashing exposing (..)
+
+class KeyEq a =
+  key_eq : a -> a -> Bool
+  law reflexive (x : a) where holds (key_eq x x)
+
+class KeyEq a => KeyHash a =
+  key_hash : a -> Bool
+  law respects (x : a) (y : a) (same : holds (key_eq x y)) where equal (key_hash x) (key_hash y)
+
+type module CertifiedKeys =
+  type Key
+  hashing : KeyHash.Dict Key
+  instance KeyHash Key from hashing
+  proof hashing_laws where lawful KeyHash Key from hashing
