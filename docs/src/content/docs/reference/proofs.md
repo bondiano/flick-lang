@@ -231,8 +231,101 @@ where equal (map identity v) v =
   | Full x -> refl
 ```
 
-`lawful C T from d` names a dictionary value instead of an instance, and is
-outside the domain: a bundle is about an instance.
+### Named dictionaries
+
+`lawful C T from d` certifies the dictionary that the top-level value `d`
+holds, instead of an instance. Each law is read at the fields that
+dictionary has. The compiler follows the definition of `d` to the
+`C.dictionary { … }` that builds it, through an alias of another value, a
+function that builds the dictionary, and the `let`s on the way. It then
+puts that dictionary's methods and superclass fields in place of the
+class's, so a lemma states the law of those fields.
+
+```flick
+class KeyEq a =
+  key_eq : a -> a -> Bool
+  law reflexive (x : a) where holds (key_eq x x)
+
+class KeyEq a => KeyHash a =
+  key_hash : a -> Bool
+  law respects (x : a) (y : a) (same : holds (key_eq x y))
+  where equal (key_hash x) (key_hash y)
+
+all_equal : Bool -> Bool -> Bool
+let all_equal _ _ = true
+
+constant_hash : Bool -> Bool
+let constant_hash _ = false
+
+equality : KeyEq.Dict Bool
+let equality = KeyEq.dictionary { key_eq = all_equal }
+
+mk : KeyEq.Dict Bool -> (Bool -> Bool) -> KeyHash.Dict Bool
+let mk e h = KeyHash.dictionary { KeyEq = e; key_hash = h }
+
+good : KeyHash.Dict Bool
+let good = mk equality constant_hash
+
+proof all_reflexive (x : Bool)
+where holds (all_equal x x) = refl
+
+proof constant_respects
+  (x : Bool) (y : Bool) (same : holds (all_equal x y))
+where equal (constant_hash x) (constant_hash y) = refl
+
+proof good_laws where lawful KeyHash Bool from good = {
+  KeyEq = { reflexive = all_reflexive }
+  respects = constant_respects
+}
+```
+
+The certificate is about the fields, not the builder or the class head:
+with `mk equality identity` the lemma of `constant_hash` proves nothing, and
+`respects` is false of `identity` at `true` and `false`. A superclass whose
+`key_eq` answers `false` fails `reflexive`, whatever the hash.
+
+```flick fail T081
+# class KeyEq a =
+#   key_eq : a -> a -> Bool
+#   law reflexive (x : a) where holds (key_eq x x)
+#
+# class KeyEq a => KeyHash a =
+#   key_hash : a -> Bool
+#   law respects (x : a) (y : a) (same : holds (key_eq x y))
+#   where equal (key_hash x) (key_hash y)
+#
+# all_equal : Bool -> Bool -> Bool
+# let all_equal _ _ = true
+#
+# constant_hash : Bool -> Bool
+# let constant_hash _ = false
+#
+# equality : KeyEq.Dict Bool
+# let equality = KeyEq.dictionary { key_eq = all_equal }
+#
+# mk : KeyEq.Dict Bool -> (Bool -> Bool) -> KeyHash.Dict Bool
+# let mk e h = KeyHash.dictionary { KeyEq = e; key_hash = h }
+#
+# proof all_reflexive (x : Bool)
+# where holds (all_equal x x) = refl
+#
+# proof constant_respects
+#   (x : Bool) (y : Bool) (same : holds (all_equal x y))
+# where equal (constant_hash x) (constant_hash y) = refl
+
+by_identity : KeyHash.Dict Bool
+let by_identity = mk equality identity
+
+proof identity_laws where lawful KeyHash Bool from by_identity = {
+  KeyEq = { reflexive = all_reflexive }
+  respects = constant_respects
+}
+```
+
+A dictionary with no definition to read is outside the domain
+(`FLICK-T082`): a parameter, a call written in the goal, or foreign code.
+Name the dictionary first, as `good` above. The module is checked again on
+every run, so an edit of a definition the bundle reads is checked again.
 
 ## Proof modules and `flick prove`
 

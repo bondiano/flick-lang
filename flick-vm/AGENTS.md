@@ -47,6 +47,11 @@ bytecode, interpreted or with native code (`engine::native`).
   `src/engine/http_certify.rs` decides which callbacks a worker VM may run;
   `src/engine/http_worker.rs` snapshots them at `HttpBind` and runs them in
   instruction batches on a worker's private heap.
+- `src/stdlib/host/sqlite*.rs` — `Vm.Sqlite` of `packages/vm-host`: the
+  `sqlite` feature's connections, authorizer file policy and progress-handler
+  interruption (`sqlite.rs`), value and row conversion (`sqlite_values.rs`),
+  and the typed errors a runtime without the feature fails with too
+  (`sqlite_error.rs`). `tests/sqlite.rs` runs `tests/fixtures/sqlite_app.fl`.
 - `src/reference.rs`, `src/reference/` — Reference: the reference counted heap,
   pattern matcher, and program/fiber/scope/layer executor. Re-exports `HostBridge`, `HostMode`, and
   deterministic host constants from `stdlib` for API compatibility.

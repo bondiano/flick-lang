@@ -35,6 +35,9 @@ jobs:
       - run: just vm-cases
       # VM plugins: the pinned fixture on every tier, link, pass and sandbox checks
       - run: cargo test -p flick-vm --features vm-plugins --lib --test vm_plugins
+      # `Vm.Sqlite` with SQLite linked in: files across processes and a Quickbin,
+      # transactions, interruption and the file policy
+      - run: cargo test -p flick-vm --features sqlite --test sqlite
       # Rust and C VM embedding API, non-blocking scheduler, C99 header ABI, and examples
       - run: just vm-embed
 
