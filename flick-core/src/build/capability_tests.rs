@@ -213,7 +213,7 @@ fn a_scoped_foreign_keeps_its_source_name_in_capability_diagnostics() {
         assert!(
             diagnostic
                 .message
-                .starts_with("`FiberHandle.make` requires"),
+                .starts_with("`FiberHandle.make` (from package `std`) requires"),
             "{}",
             diagnostic.message
         );
