@@ -146,7 +146,7 @@ fn unit_never_and_empty_rows_have_distinct_typescript_types() {
          failing : Eff none {Oops} Never\nlet failing = task { from_result (Err Oops) }\n",
     );
     for expected in [
-        "skip: (arg: undefined) => undefined",
+        "skip: (arg?: undefined) => undefined",
         "absurd: (arg: never) => number",
         "quiet: $Effect.Effect<undefined, never, never>",
         "failing: $Effect.Effect<never, Oops, never>",

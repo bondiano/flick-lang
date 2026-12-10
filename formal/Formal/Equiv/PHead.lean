@@ -45,7 +45,9 @@ theorem phead_sim {r r' r₂ : Tm} (hh : PHead r r') (h : Sim W .top r r₂) (ha
     (hmvl : r.MatchVals) (hmvr : ∀ μ' a, AStar W.R μ r₂ μ' a → a.MatchVals)
     (hel : r.EtaInv) (her : ∀ μ' a, AStar W.R μ r₂ μ' a → a.EtaInv)
     (hzl : ¬ r'.LzTop .any)
-    (hzr : ∀ μ' a r₂', AStar W.R μ r₂ μ' a → PHead a r₂' → ¬ r₂'.LzTop .any) :
+    (hzr : ∀ μ' a r₂', AStar W.R μ r₂ μ' a → PHead a r₂' → ¬ r₂'.LzTop .any)
+    (hrun : ∀ e l w v, r = .proj e l → e.field l = some w → ¬ Value w → Gives W.R w v →
+      Value r₂ → Sim W .any v r₂ → False) :
     ∃ W' μ' a₂ r₂', RJ W μ r₂ W' μ' a₂ ∧ (PHead a₂ r₂' ∨ (W.B ∧ r₂' = a₂)) ∧
       Sim W' .any r' r₂' := by
   cases hh with
@@ -109,11 +111,14 @@ theorem phead_sim {r r' r₂ : Tm} (hh : PHead r r') (h : Sim W .top r r₂) (ha
     exact ⟨W, μ, _, _, RJ.refl _ _, .inl .letrec,
       h₂.subst _ _ (SubR.inst (.cons (Sim.sub (Sim.fix (x := .any) h₁ hn) .fix .fix) .nil))⟩
   | @proj v l w hv hf =>
-    rcases h.inv_proj with ⟨e', rfl, h₁⟩ | ⟨hB, -, w₀, hw₀, -, hs⟩
+    rcases h.inv_proj with ⟨e', rfl, h₁⟩ | ⟨hB, -, w₀, v₀, hw₀, hg, hv₂, hs⟩
     case inr =>
-      -- a method of a dictionary projected on the left only: the right side waits
+      -- a method of a dictionary projected on the left only: the right side waits; a field
+      -- that is no value runs in the thread (`Run`), so it is not answered here
       rw [hf] at hw₀; cases hw₀
-      exact ⟨W, μ, r₂, r₂, RJ.refl _ _, .inr ⟨hB, rfl⟩, hs⟩
+      rcases hg with ⟨rfl, -⟩ | hg'
+      · exact ⟨W, μ, r₂, r₂, RJ.refl _ _, .inr ⟨hB, rfl⟩, hs⟩
+      · exact (hrun v l _ v₀ rfl hf hg'.2.2.1 (.inr hg') hv₂ hs).elim
     obtain ⟨W₁, μ₁', v', r₁, hv', s₁⟩ := vcu_frame h₁ rfl hv μ hst (F := .proj l) trivial
       (fun hB => let ⟨a, b⟩ := hcl hB; ⟨closed_frame_inner (F := .proj _) a, closed_frame_inner (F := .proj _) b⟩)
     obtain ⟨w', hw', hw⟩ := ((s₁.value_any hv hv' .top).field rfl (fun _ _ => hel.1)

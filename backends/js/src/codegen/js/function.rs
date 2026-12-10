@@ -89,6 +89,7 @@ impl<'d> Gen<'_, 'd> {
         for (i, p) in params.iter().enumerate() {
             let name = match &p.pat {
                 Pat::Bind(n) => names::ident(n),
+                Pat::Lit(Lit::Unit) if !uncurried => String::new(),
                 // one arrow takes every parameter of a worker: names must differ
                 Pat::Wild | Pat::Lit(Lit::Unit) if uncurried && heads.iter().any(|h| h == "$_") => {
                     format!("$_{i}")
@@ -201,8 +202,10 @@ impl<'d> Gen<'_, 'd> {
         let (vars, offsets) = (tail.vars.clone(), tail.offsets.clone());
         let (inner, ()) = self.block(|g| {
             for (head, var) in heads.iter().zip(&vars) {
-                let c = g.constant(head, g.leaf(var));
-                g.buf.push(c);
+                if !head.is_empty() {
+                    let c = g.constant(head, g.leaf(var));
+                    g.buf.push(c);
+                }
             }
             for (pat, t) in destructure {
                 g.destructure(pat, t);
@@ -213,11 +216,26 @@ impl<'d> Gen<'_, 'd> {
                 g.tail = None;
             });
         });
-        let loop_heads: Vec<String> = heads.iter().map(|h| format!("{h}$")).collect();
+        let loop_heads: Vec<String> = heads
+            .iter()
+            .map(|h| {
+                if h.is_empty() {
+                    String::new()
+                } else {
+                    format!("{h}$")
+                }
+            })
+            .collect();
         let mut init: Vec<String> = vars
             .iter()
             .zip(&loop_heads)
-            .map(|(v, h)| format!("{v} = {h}"))
+            .map(|(v, h)| {
+                if h.is_empty() {
+                    format!("{v} = undefined")
+                } else {
+                    format!("{v} = {h}")
+                }
+            })
             .collect();
         init.extend(offsets.iter().flatten().map(|o| format!("{o} = 0")));
         *heads = loop_heads;

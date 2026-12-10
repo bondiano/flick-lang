@@ -221,13 +221,15 @@ inductive Sim (W : World) : Pos → Tm → Tm → Prop
   | etaC {x : Pos} {f f' b' : Tm} : W.B → W.E → b' = .app (f'.rename (· + 1)) (.var 0) →
       ((∃ j, f = .var j) ∨ Value f) → ((∃ j, f' = .var j) ∨ Value f') → Sim W .any f f' → f'.NoIns →
       Sim W x f (.lam b')
-  /-- A global unfolded on the right only: its body is a closed value, related to the right side
-  (`World.R`). The left unfolds it while the right side waits, as for eta (`World.E`). -/
-  | globA {x : Pos} {g : Nat} {v v' : Tm} : W.B → W.E → W.R.glob g = some v → v.Closed →
-      Value v → Value v' → v'.NoIns → Sim W .any v v' → Sim W x (.glob g) v'
-  /-- A global unfolded on the left only: the right side unfolds it as it catches up. -/
-  | globC {x : Pos} {g : Nat} {v v' : Tm} : W.B → W.E → W.R.glob g = some v' → v'.Closed →
-      Value v → Value v' → v'.NoIns → Sim W .any v v' → Sim W x v (.glob g)
+  /-- A global unfolded on the right only: its body, closed, gives a value related to the right
+  side (`World.R`, `Gives`). The left unfolds it and runs the body while the right side waits, as
+  for eta (`World.E`). -/
+  | globA {x : Pos} {g : Nat} {b v v' : Tm} : W.B → W.E → W.R.glob g = some b → b.Closed →
+      Gives W.R b v → Value v' → v'.NoIns → Sim W .any v v' → Sim W x (.glob g) v'
+  /-- A global unfolded on the left only: the right side unfolds it and runs its body as it
+  catches up. -/
+  | globC {x : Pos} {g : Nat} {v b' v' : Tm} : W.B → W.E → W.R.glob g = some b' → b'.Closed →
+      Value v → Gives W.R b' v' → v'.NoIns → Sim W .any v v' → Sim W x v (.glob g)
   /-- β on the left only, when it gives a value: the redex `(λb) a` steps to `b[a]` (a λ for a
   function of two parameters, a record for the dictionary of an instance), related to the right
   side, which waits. -/
@@ -248,12 +250,14 @@ inductive Sim (W : World) : Pos → Tm → Tm → Prop
       f = .app (.lam (.lam b)) a → r = .app (f.rename (· + 1)) (.var 0) →
       Sim W .any c (b.subst (liftS 1 (inst [a]))) → b.NoIns → a.NoIns → Sim W x (.lam c) (.lam r)
   /-- The method of a dictionary, projected on the left only: `proj (drec c r) l` steps to the
-  field, a value, related to the right side, which waits. -/
-  | projA {x : Pos} {c : Nat} {r w e' : Tm} {l : Label} : W.B → W.E → r.field l = some w →
-      Value w → Value e' → Sim W .any w e' → Sim W x (.proj (.drec c r) l) e'
-  /-- The projection the other way round: the right side projects as it catches up. -/
-  | projC {x : Pos} {c : Nat} {r w e : Tm} {l : Label} : W.B → W.E → r.field l = some w →
-      Value w → Value e → r.NoIns → Sim W .any e w → Sim W x e (.proj (.drec c r) l)
+  field, which gives a value related to the right side (`Gives`); the left runs the field while
+  the right side waits. -/
+  | projA {x : Pos} {c : Nat} {r w v e' : Tm} {l : Label} : W.B → W.E → r.field l = some w →
+      Gives W.R w v → Value e' → Sim W .any v e' → Sim W x (.proj (.drec c r) l) e'
+  /-- The projection the other way round: the right side projects and runs the field as it
+  catches up. -/
+  | projC {x : Pos} {c : Nat} {r w w' e : Tm} {l : Label} : W.B → W.E → r.field l = some w →
+      Gives W.R w w' → Value e → r.NoIns → Sim W .any e w' → Sim W x e (.proj (.drec c r) l)
 
 /-- A β-redex is no value. -/
 theorem not_value_beta {b a : Tm} : ¬ Value (.app (.lam b) a) := by

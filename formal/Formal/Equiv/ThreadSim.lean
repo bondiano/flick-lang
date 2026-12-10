@@ -62,6 +62,24 @@ theorem sim_case {root : Roots} (hroot : root.Src) {l : Lbl} {Λ Λ' Λ₂ : Lis
   | glob hE hg => exact .inr ⟨rfl, glob_sim hroot hE hg ht hst hR hcl₁ hcl₁' hcl₂ hrun hdone₁ hdone₂ hzl hzk⟩
 
 
+/-- **A thread that runs a body or a field** steps inside it, purely; the right side waits, and
+when the run reaches its value the threads are related by `Sim` again. -/
+theorem run_sim {root : Roots} {l : Lbl} {Λ Λ' : List Rgn} {μ μ' μ₂ : List Tm}
+    {τ : Option (Nat × Nat)} {t t₂ t' : Tm} (h : Run W t t₂) (hst : StR W μ μ₂) (hR : W.R = root)
+    (hcl' : t'.Closed) (hs : Step root l Λ μ t (.cfg Λ' μ' t')) :
+    Λ' = Λ ∧ KAns root W τ μ₂ t₂ μ μ' t t' := by
+  obtain ⟨E, E', a, v, a', rfl, rfl, hE, hE', hfr, hB, hca, hna, hpe, hps, hv, hva⟩ := h
+  subst hR
+  obtain ⟨-, rfl, rfl, a₁, hp, rfl⟩ := PureEval.step_plug hE hpe hna hs
+  have hps₁ := hps.rest hv hp
+  refine ⟨rfl, W, μ₂, plug E' a', World.le.refl _, .inr ⟨rfl, rfl, Zero.of_B hB⟩, ?_, hst,
+    fun _ _ _ _ _ h => h⟩
+  by_cases hv₁ : Value a₁
+  · obtain rfl := hps₁.of_value hv₁
+    exact .inl (hfr.plugs hva)
+  · exact .inr (.inr ⟨E, E', a₁, v, a', rfl, rfl, hE, hE', hfr, hB, plug_closed hcl', hv₁,
+      hpe.step hp, hps₁, hv, hva⟩)
+
 /-- **A step of a thread** of the left side is answered by the right side. -/
 theorem thread_sim {root : Roots} (hroot : root.Src) {l : Lbl} {Λ Λ' Λ₂ : List Rgn}
     {μ μ' μ₂ : List Tm} {τ : Option (Nat × Nat)} {t t₂ t' : Tm} (ht : ThR W μ τ t t₂)
@@ -76,9 +94,10 @@ theorem thread_sim {root : Roots} (hroot : root.Src) {l : Lbl} {Λ Λ' Λ₂ : L
     (hrg : RgsR W μ τ Λ Λ₂) (hpos : ThreadAt τ Λ t) (hs : Step root l Λ μ t (.cfg Λ' μ' t'))
     (hzl : ¬ t'.LzTop .any) (hzr : ∀ Λ' μ'' t'', TAns root Λ₂ μ₂ t₂ Λ' μ'' t'' → ¬ t''.LzTop .any) :
     TRes root W τ Λ₂ μ₂ t₂ μ Λ' μ' t' ∨ (Λ' = Λ ∧ KAns root W τ μ₂ t₂ μ μ' t t') := by
-  rcases ht with ht | hos
+  rcases ht with ht | hos | hr
   · exact sim_case hroot ht hst hR hcl₁ hcl₁' hcl₂ hmvl hmvr hel her hcell hrun hdone₁ hdone₂ hrg hpos hs hzl hzr
   · exact .inr (oneshot_sim hos hst hs)
+  · exact .inr (run_sim hr hst hR hcl₁' hs)
 
 /-- An answer of at least one step: steps that keep the regions, then one more, or at least one
 that keeps them. -/

@@ -19,8 +19,9 @@ variable {W : World}
 theorem ThR.forces {μ μ₂ : List Tm} {τ : Option (Nat × Nat)} {t t₂ : Tm} (h : ThR W μ τ t t₂)
     (hst : StR W μ μ₂) (hB : ¬ W.B) {E : List Frame} {n : Nat} (hE : OkE E)
     (ht : t = plug E (.force (.loc n))) (hn : W.J₁ n) : W.O n τ ∧ ∃ e, μ[n]? = some (.lazy e) := by
-  rcases h with h | ⟨E', E₂, m, e, e', rfl, -, hE', -, -, ho, hc, -⟩
+  rcases h with h | ⟨E', E₂, m, e, e', rfl, -, hE', -, -, ho, hc, -⟩ | ⟨-, -, -, -, -, -, -, -, -, -, hB', -⟩
   · exact (h.no_force hst hB hE ht hn).elim
+  case inr.inr => exact (hB hB').elim
   · obtain ⟨-, h⟩ := decomp_eq (force_redex m) (force_redex n) hE' hE ht
     cases h
     exact ⟨ho, e, hc⟩

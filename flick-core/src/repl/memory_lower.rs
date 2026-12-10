@@ -39,6 +39,13 @@ pub struct LoweredProgram {
     pub root: Option<MemoryName>,
 }
 
+/// Checks the built-in interfaces and lowers the built-in modules every
+/// phrase reaches. Both are cached for the process, so a host that calls this
+/// before its first phrase spares that phrase the wait; no session changes.
+pub fn prepare_builtins() {
+    reachable_builtins(&[], &[], &[], &[]);
+}
+
 /// Lowers `entries` (plus `Host.live` when present) from `compilation` to
 /// `flick_ir::memory::Program`.
 ///

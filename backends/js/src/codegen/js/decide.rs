@@ -11,6 +11,8 @@
 
 #[cfg(feature = "release-opt")]
 use flick_pretty::docvec;
+#[cfg(feature = "release-opt")]
+use std::borrow::Cow;
 
 use super::doc::Js;
 #[cfg(feature = "release-opt")]
@@ -153,8 +155,15 @@ impl<'d> Gen<'_, 'd> {
                 self.node(w, *otherwise, fall, end);
             }
             Node::Leaf { arm, binds } => {
+                let body = &w.arms[*arm].body;
+                #[cfg(feature = "release-opt")]
+                if self.options.release {
+                    let body = self.inline_arm_fields(w, binds, body);
+                    self.arm_body(&body, w.result, end);
+                    return;
+                }
                 self.bind_arm(w, binds);
-                self.arm_body(&w.arms[*arm].body, w.result, end);
+                self.arm_body(body, w.result, end);
             }
             Node::Fail => {}
         }
@@ -325,6 +334,35 @@ impl<'d> Gen<'_, 'd> {
         self.chain_in_parens(&t.conds, " || ")
     }
 
+    /// Inline a single eager read from an immutable constructor payload. Other
+    /// places can read mutable records or allocate a list slice at match time.
+    #[cfg(feature = "release-opt")]
+    fn inline_arm_fields<'e>(
+        &mut self,
+        w: &mut Walk<'_>,
+        binds: &[(&str, Place)],
+        body: &'e Expr,
+    ) -> Cow<'e, Expr> {
+        let mut result = Cow::Borrowed(body);
+        for &(name, place) in binds {
+            let path = self.place(w, place);
+            if let Some((0, Step::Field(_, _))) = w.graph.places[place]
+                && let Some((root, field)) = path.split_once('.')
+                && Some(root) == w.places[0].as_deref()
+                && names::is_property(root)
+                && names::is_property(field)
+                && !self.vars.contains(root)
+                && body.uses(name) == 1
+                && replace_field_read(result.to_mut(), name, root, field)
+            {
+                continue;
+            }
+            let stmt = self.constant(&names::ident(name), self.leaf(&path));
+            self.buf.push(stmt);
+        }
+        result
+    }
+
     /// Binds the names of an arm to their places.
     fn bind_arm(&mut self, w: &mut Walk<'_>, binds: &[(&str, Place)]) {
         for (name, place) in binds {
@@ -360,5 +398,41 @@ impl<'d> Gen<'_, 'd> {
         js.push_str(close);
         w.places[place] = Some(js.clone());
         js
+    }
+}
+
+/// Only substitute ordinary eager operands. In particular, keep the local
+/// for a callee (a JS member call would acquire a receiver), a capture, or
+/// a name carried in dictionary or ownership metadata.
+#[cfg(feature = "release-opt")]
+fn replace_field_read(e: &mut Expr, name: &str, root: &str, field: &str) -> bool {
+    use flick_ir::ExprKind;
+    match &mut e.kind {
+        ExprKind::Local(n) if n == name => {
+            let base = Expr::new(ExprKind::Local(root.to_owned()), e.span);
+            e.kind = ExprKind::Field(Box::new(base), field.into());
+            true
+        }
+        ExprKind::App { func, arg, .. } => {
+            // Search earlier arguments of a curried call as well.
+            (matches!(func.kind, ExprKind::App { .. })
+                && replace_field_read(func, name, root, field))
+                || replace_field_read(arg, name, root, field)
+        }
+        ExprKind::Binary(..)
+        | ExprKind::List(_)
+        | ExprKind::Tuple(_)
+        | ExprKind::Record(_)
+        | ExprKind::Field(..)
+        | ExprKind::Neg(..)
+        | ExprKind::Not(_)
+        | ExprKind::If(..) => {
+            let mut found = false;
+            e.each_child_mut(&mut |child| {
+                found = found || replace_field_read(child, name, root, field);
+            });
+            found
+        }
+        _ => false,
     }
 }

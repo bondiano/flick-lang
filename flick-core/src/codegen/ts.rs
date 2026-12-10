@@ -111,6 +111,16 @@ impl Projection<'_> {
         names::module_alias(module, 't')
     }
 
+    /// JS supplies undefined when the caller omits its Unit argument.
+    fn parameter(&self, t: &Type, vars: &Vars) -> Result<String, String> {
+        let ty = self.ty(t, vars)?;
+        Ok(if ty == "undefined" {
+            "arg?: undefined".to_owned()
+        } else {
+            format!("arg: {ty}")
+        })
+    }
+
     /// The type of a value of type `scheme`.
     pub fn value(&self, scheme: &Type) -> Result<String, String> {
         self.value_in(&stages::exported(scheme), &Vars::new())
@@ -200,7 +210,7 @@ impl Projection<'_> {
                 effects,
                 result,
             } => {
-                let param = self.ty(param, vars)?;
+                let param = self.parameter(param, vars)?;
                 let result = match effects {
                     // a Sync function returns its value, read in the context the runtime set
                     None => self.ty(result, vars)?,
@@ -212,7 +222,7 @@ impl Projection<'_> {
                         effect(&a, &e_row, &r_row, self.rt)
                     }
                 };
-                Ok(format!("(arg: {param}) => {result}"))
+                Ok(format!("({param}) => {result}"))
             }
             Type::Tuple(items) => {
                 let items: Result<Vec<String>, String> =

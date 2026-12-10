@@ -87,9 +87,9 @@ test("the REPL editor shows a visible caret, readable completions in dark and li
   await page.keyboard.press("ControlOrMeta+a");
   await page.keyboard.insertText("1 + 2");
   await page.keyboard.press("Enter");
-  // Ready means the compiler and VM have loaded; the first phrase also checks
-  // and lowers the standard library modules it needs, once per session.
-  await expect(page.locator(".fr-cell").first()).toContainText("3 : Int", { timeout: 30_000 });
+  // The worker prepares the standard library before Ready, so the first phrase
+  // gets the bound of the later ones.
+  await expect(page.locator(".fr-cell").first()).toContainText("3 : Int", { timeout: 15_000 });
 
   await page.keyboard.insertText("let! x = 10 + 10");
   await page.keyboard.press("Enter");
