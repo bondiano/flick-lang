@@ -1,0 +1,155 @@
+// The program of `tests/sqlite.rs`: its arguments pick what it does with
+// `Vm.Sqlite`, and it prints what it saw, one line per step.
+module App.Main exposing (main)
+
+import Bytes
+import Vm.Sqlite exposing (Value(..), SqliteError(..))
+
+type error Boom = Boom
+
+say : String ->{Host.Console} Unit
+let say = Platform.stdout_line
+
+/// The rows of `sql`, shown.
+rows : String ->{Async, Vm.Sqlite.Sqlite; SqliteError} String
+let rows sql = show (Vm.Sqlite.query sql []).rows
+
+/// What `body` did, or why it failed.
+attempt :
+  String ->
+  (Unit ->{Async, Vm.Sqlite.Sqlite, Host.Console; SqliteError} Unit) ->{Async, Vm.Sqlite.Sqlite, Host.Console}
+  Unit
+let attempt label body =
+  let got =
+    try
+      body ()
+      "ok"
+    with
+    | SqliteError f -> show f.reason ++ " " ++ f.message
+  say (label ++ ": " ++ got)
+
+create : Unit ->{Async, Vm.Sqlite.Sqlite; SqliteError} Unit
+let create () =
+  ignore (Vm.Sqlite.execute
+    "CREATE TABLE IF NOT EXISTS notes (id INTEGER PRIMARY KEY, body TEXT, score REAL, raw BLOB)"
+    [])
+
+/// Every kind of value through parameters, and transactions that commit,
+/// roll back on a typed error, and nest.
+values : Unit ->{Async, Vm.Sqlite.Sqlite, Host.Console; SqliteError} Unit
+let values () =
+  create ()
+  let inserted =
+    Vm.Sqlite.execute "INSERT INTO notes (body, score, raw) VALUES (?, ?, ?), (?, ?, ?)" [
+      Text "first",
+      Real 1.5,
+      Blob (Bytes.encode_utf8 "hi"),
+      Text "second",
+      Null,
+      Null,
+    ]
+  say ("inserted " ++ show inserted)
+  Vm.Sqlite.transaction
+    (task { ignore (Vm.Sqlite.execute "INSERT INTO notes (body) VALUES (?)" [Text "committed"]) })
+  let failed =
+    try
+      Vm.Sqlite.transaction
+        (task {
+          ignore (Vm.Sqlite.execute "INSERT INTO notes (body) VALUES (?)" [Text "rolled back"])
+          Fail.fail Boom
+        })
+    with
+    | Boom -> "failed"
+  say ("transaction " ++ failed)
+  Vm.Sqlite.transaction
+    (task {
+      ignore (Vm.Sqlite.execute "INSERT INTO notes (body) VALUES (?)" [Text "outer"])
+      try
+        Vm.Sqlite.transaction
+          (task {
+            ignore (Vm.Sqlite.execute "INSERT INTO notes (body) VALUES (?)" [Text "inner"])
+            Fail.fail Boom
+          })
+      with
+      | Boom -> ()
+    })
+  let found =
+    Vm.Sqlite.query "SELECT id, body, score, raw FROM notes WHERE id >= ? ORDER BY id" [
+      Integer 1i64,
+    ]
+  say (show found.columns)
+  for row <- found.rows do { say (show row) }
+  say
+    ("changed "
+      ++ show (Vm.Sqlite.execute "UPDATE notes SET score = ? WHERE score IS NULL" [Real 0.0]))
+
+forever : String
+let forever =
+  "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c) SELECT count(*) FROM c"
+
+/// Statements that would open other files, which the host refuses.
+hostile : String ->{Async, Vm.Sqlite.Sqlite, Host.Console} Unit
+let hostile dir =
+  attempt "attach" (fun () ->
+    ignore (Vm.Sqlite.execute ("ATTACH '" ++ dir ++ "/other.db' AS other") [])
+  )
+  attempt "vacuum into" (fun () ->
+    ignore (Vm.Sqlite.execute ("VACUUM INTO '" ++ dir ++ "/copy.db'") [])
+  )
+  attempt "attach memory" (fun () -> ignore (Vm.Sqlite.execute "ATTACH ':memory:' AS mem" []))
+  attempt "vacuum" (fun () -> ignore (Vm.Sqlite.execute "VACUUM" []))
+  attempt "constraint" (fun () ->
+    ignore (Vm.Sqlite.execute "CREATE TABLE u (k INTEGER PRIMARY KEY)" [])
+    ignore (Vm.Sqlite.execute "INSERT INTO u VALUES (1), (1)" [])
+  )
+
+/// Holds the file's lock until the connection closes.
+exclusive : String ->{Async; SqliteError} Unit
+let exclusive path = provide Vm.Sqlite.file path {
+  ignore (Vm.Sqlite.query "PRAGMA locking_mode = EXCLUSIVE" [])
+  create ()
+  ignore (Vm.Sqlite.execute "INSERT INTO notes (body) VALUES (?)" [Text "exclusive"])
+}
+
+run : List String ->{Async, Host.Console; SqliteError} Unit
+let run args =
+  match args with
+  | ["memory"] -> provide Vm.Sqlite.memory { values () }
+  | ["write", path] -> provide Vm.Sqlite.file path {
+    create ()
+    Vm.Sqlite.transaction
+      (task {
+        ignore (Vm.Sqlite.execute "INSERT INTO notes (body) VALUES (?), (?)" [Text "a", Text "b"])
+      })
+    say ("wrote " ++ rows "SELECT count(*) FROM notes")
+  }
+  | ["read", path] -> provide Vm.Sqlite.file path {
+    say ("read " ++ rows "SELECT body FROM notes ORDER BY id")
+  }
+  | ["forever", path] -> provide Vm.Sqlite.file path {
+    create ()
+    Vm.Sqlite.transaction
+      (task {
+        ignore (Vm.Sqlite.execute "INSERT INTO notes (body) VALUES (?)" [Text "never"])
+        say "running"
+        ignore (Vm.Sqlite.query forever [])
+      })
+  }
+  | ["timeout"] ->
+    let settings = { ...Vm.Sqlite.config ":memory:"; statement_timeout_ms = Some 100.0 }
+    provide Vm.Sqlite.layer settings {
+      attempt "timeout" (fun () -> ignore (Vm.Sqlite.query forever []))
+    }
+  | ["hostile", dir] -> provide Vm.Sqlite.file (dir ++ "/main.db") { hostile dir }
+  | ["reopen", path] ->
+    exclusive path
+    exclusive path
+    say "reopened"
+  | _ ->
+    say
+      "usage: memory | write PATH | read PATH | forever PATH | timeout | hostile DIR | reopen PATH"
+
+main : Unit ->{Host.Console, Host.Arguments, Async; AppError} Unit
+let main () =
+  try run (Platform.args ()) with
+  | SqliteError f -> say ("error " ++ show f.reason ++ ": " ++ f.message)
