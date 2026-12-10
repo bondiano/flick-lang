@@ -156,3 +156,21 @@ fn a_repl_session_completes_the_modules_of_its_selection_only() {
     session.select_packages(Vec::new());
     assert!(!offers(&session, "HashMap"));
 }
+
+#[test]
+fn a_ui_block_needs_ui_in_the_selection() {
+    let source =
+        "module Main exposing (greeting)\ngreeting : Ui\nlet greeting = ui { text \"hi\" }\n";
+    let mut session = Session::new();
+    let events = json(&session.update(source));
+    assert!(
+        errors(&events).contains(&"FLICK-R021".to_owned()),
+        "{events}"
+    );
+    assert!(
+        events.to_string().contains("in the package picker"),
+        "{events}"
+    );
+    session.select_packages(names(&["ui"]));
+    assert_eq!(json(&session.update(source)), serde_json::json!([]));
+}

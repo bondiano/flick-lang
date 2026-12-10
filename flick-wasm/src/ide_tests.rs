@@ -262,6 +262,8 @@ let main () = Platform.stdout_line (show (pick (Some 8)))
 "#;
     let pure = source.replace("text (log n)", "text (show n)");
     let mut session = Session::new();
+    // `ui { }` is a head of the `ui` package's plugin
+    session.select_packages(vec!["std".to_owned(), "ui".to_owned()]);
     for (text, expected) in [(source, false), (pure.as_str(), true), (source, false)] {
         assert_eq!(json(&session.update(text)), Value::Array(Vec::new()));
         let at = u32::try_from(text.find("match opt").expect("match")).expect("ASCII offset");
