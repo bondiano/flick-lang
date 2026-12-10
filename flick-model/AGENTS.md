@@ -13,7 +13,8 @@ traces and writes the generated Lean files of `formal/`.
   becomes `Term::Stuck`. `translate/lean.rs` writes the Prelude schemes.
 - `src/generate/`, `src/cert/` — well-typed program generator and the Lean
   certificates of its programs (`formal/FormalCert/`).
-- `src/rt/` — λRT trace monitor (`examples/rt_trace.rs`); `src/modules.rs` —
+- `src/rt/` — λRT trace monitor (`examples/rt_trace.rs`) over the events
+  and projection of `flick-trace/`; `src/modules.rs` —
   the executable counterpart of `formal/Formal/HigherModules.lean`. The
   counted heap and ownership-IR executor live in `flick-vm` (`flick-vm/src/tier0/`),
   exercised from `src/run.rs` and `tests/model/memory*.rs`.

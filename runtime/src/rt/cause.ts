@@ -355,10 +355,22 @@ let traceIds = 0;
 /** A fresh id of an owner, a child, a layer or a foreign call. */
 export const traceId = (): number => ++traceIds;
 
-/** Writes one event. */
-export const traceEvent = (event: Readonly<Record<string, string | number>>): void => {
+/** Writes one event; a field that is `undefined` is left out. */
+export const traceEvent = (event: Readonly<Record<string, string | number | undefined>>): void => {
   if (traceFile !== undefined) nodeFs().writeSync(traceFile, `${JSON.stringify(event)}\n`);
 };
+
+/**
+ * The sites of a traced run, which only the Node entries install
+ * (`trace_sites.ts`), so a browser bundle keeps none of their code: `note`
+ * records on the running fiber the Flick line, `path:line`, of the call of
+ * `callee` running now, and `read` is the line it recorded last: the site of
+ * what it acquires.
+ */
+export const traceSites: {
+  note?: (callee: (...args: never[]) => unknown) => void;
+  read?: () => string | undefined;
+} = {};
 
 const tracedLayers = /*#__PURE__*/ new WeakMap<object, number>();
 

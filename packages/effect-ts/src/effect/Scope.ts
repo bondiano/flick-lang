@@ -12,7 +12,7 @@ export * from "effect/Scope";
 export const flickAddFinalizer = <R>(finalizer: Effect.Effect<void, never, R>): Effect.Effect<void, never, R | Scope.Scope> =>
   Effect.flatMap(Effect.context<R>(), (context) =>
     Effect.flatMap(Effect.scope, (scope) =>
-      Effect.flatMap(traceFinalizer(scope), (ran) =>
+      Effect.flatMap(traceFinalizer(scope, "add_finalizer"), (ran) =>
         Scope.addFinalizer(scope, Effect.andThen(ran, Effect.provideContext(finalizer, context))),
       ),
     ),
@@ -24,7 +24,7 @@ export const flickAddFinalizerExit = <R>(
 ): Effect.Effect<void, never, R | Scope.Scope> =>
   Effect.flatMap(Effect.context<R>(), (context) =>
     Effect.flatMap(Effect.scope, (scope) =>
-      Effect.flatMap(traceFinalizer(scope), (ran) =>
+      Effect.flatMap(traceFinalizer(scope, "add_finalizer_exit"), (ran) =>
         Scope.addFinalizerExit(scope, (exit) =>
           Effect.andThen(
             ran,
@@ -44,7 +44,7 @@ export const flickAddClose = <R>(
 ): Effect.Effect<void, never, R | Scope.Scope> =>
   Effect.flatMap(Effect.context<R>(), (context) =>
     Effect.flatMap(Effect.scope, (scope) =>
-      Effect.flatMap(traceFinalizer(scope), (ran) =>
+      Effect.flatMap(traceFinalizer(scope, "add_close"), (ran) =>
         Scope.addFinalizerExit(scope, (exit) =>
           Effect.andThen(ran, Effect.provideContext(finalizer(flickExit(exit)), context)),
         ),
