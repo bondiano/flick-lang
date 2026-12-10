@@ -110,7 +110,7 @@ let packages_view model m =
         [("popover", "auto")]
         Ui.with_host { ...Ui.host; id = Some packages_menu; aria_label = Some label }
           div { class_name = "fr-packages-menu fr-segmented" }
-            (List.map (package_choice model m) m.offered)
+            List.map (package_choice model m) m.offered
   }
 
 status_class : Model -> String
