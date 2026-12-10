@@ -11,6 +11,7 @@ use super::config::TargetDependency;
 use super::packages::Packages;
 use super::{Host, Project};
 use crate::diagnostics::{Diagnostic, codes};
+use crate::implicit_packages::with_uses;
 use crate::source::{FileId, SourceMap, Span};
 use crate::types;
 
