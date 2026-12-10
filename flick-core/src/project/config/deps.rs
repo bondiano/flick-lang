@@ -20,6 +20,7 @@ pub(super) struct RawPackage {
     name: String,
     version: String,
     flick: Option<String>,
+    roles: Option<u32>,
     plugin: Option<String>,
     #[serde(rename = "plugin-source")]
     plugin_source: Option<String>,
@@ -95,6 +96,7 @@ pub(super) fn package(
         name,
         version,
         flick,
+        roles,
         plugin,
         plugin_source,
         plugin_sha256,
@@ -110,12 +112,11 @@ pub(super) fn package(
             "`version = \"{version}\"` is not a semver version: {e}"
         ))
     })?;
-    if let Some(flick) = &flick {
-        semver::VersionReq::parse(flick).map_err(|e| {
-            error(format!(
-                "`flick = \"{flick}\"` is not a version requirement: {e}"
-            ))
-        })?;
+    if let Some(flick) = &flick
+        && let Err(e) = semver::VersionReq::parse(flick)
+    {
+        let message = format!("`flick = \"{flick}\"` is not a version requirement: {e}");
+        return Err(error(message));
     }
     validate_plugin(
         plugin.as_deref(),
@@ -181,6 +182,7 @@ pub(super) fn package(
         name,
         version,
         flick,
+        roles,
         plugin,
         plugin_source,
         plugin_sha256,

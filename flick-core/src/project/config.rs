@@ -146,6 +146,9 @@ pub struct Package {
     pub version: String,
     /// `flick = "…"`: a semver requirement on the compiler.
     pub flick: Option<String>,
+    /// `roles = 1`: the version of the roles an official package's modules
+    /// declare, which the compiler builds it in only with its own.
+    pub roles: Option<u32>,
     /// `plugin = "…"`: the WebAssembly component of the plugin the library
     /// provides, relative to its directory.
     pub plugin: Option<String>,
