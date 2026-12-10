@@ -325,9 +325,9 @@ theorem Unproj.field {root : Roots} {c : Nat} {r w : Tm} {l : Label} (hw : r.fie
   wSrc := Tm.Src.field (r := .drec c r) hds hw
   dClosed := hdc
   wClosed := fun j hj => hdc j (Tm.free_of_field (r := .drec c r) hw hj)
-  simA _ := .projA trivial trivial hw hv hv (Sim.refl (Tm.Src.field (r := .drec c r) hds hw) _
+  simA _ := .projA trivial trivial hw (.of_value hv) hv (Sim.refl (Tm.Src.field (r := .drec c r) hds hw) _
     (by decide))
-  simC _ := .projC trivial trivial hw hv hv (show Tm.Src r from hds).noIns
+  simC _ := .projC trivial trivial hw (.of_value hv) hv (show Tm.Src r from hds).noIns
     (Sim.refl (Tm.Src.field (r := .drec c r) hds hw) _ (by decide))
 
 /-- **Eta-reduction of a method**: `fun x -> show x` and `show` are contextually equivalent,

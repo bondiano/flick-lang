@@ -300,8 +300,8 @@ theorem DStep.sim (hroot : RootTy S root) (hR : ∀ g v, root.glob g = some v �
   | glob hg hv =>
     intro _ x _
     have hs := hR _ _ hg
-    exact ⟨.globA trivial trivial hg (hroot.glob_closed hg) hv hv hs.noIns (Sim.refl hs _ (by decide)),
-      .globC trivial trivial hg (hroot.glob_closed hg) hv hv hs.noIns (Sim.refl hs _ (by decide))⟩
+    exact ⟨.globA trivial trivial hg (hroot.glob_closed hg) (.of_value hv) hv hs.noIns (Sim.refl hs _ (by decide)),
+      .globC trivial trivial hg (hroot.glob_closed hg) hv (.of_value hv) hs.noIns (Sim.refl hs _ (by decide))⟩
   | beta ha hr =>
     intro hs x _
     have hs' := (DStep.beta (root := root) ha hr).src hR hs
@@ -311,8 +311,8 @@ theorem DStep.sim (hroot : RootTy S root) (hR : ∀ g v, root.glob g = some v �
   | @field c r _ _ hw hv =>
     intro hs x _
     have hws := Tm.Src.field (r := .drec c r) hs hw
-    exact ⟨.projA trivial trivial hw hv hv (Sim.refl hws _ (by decide)),
-      .projC trivial trivial hw hv hv (show Tm.Src _ from hs).noIns (Sim.refl hws _ (by decide))⟩
+    exact ⟨.projA trivial trivial hw (.of_value hv) hv (Sim.refl hws _ (by decide)),
+      .projC trivial trivial hw (.of_value hv) hv (show Tm.Src _ from hs).noIns (Sim.refl hws _ (by decide))⟩
   | appL _ ih =>
     intro hs x hx
     exact ⟨.app hx (ih hs.1 hx).1 (Sim.refl hs.2 _ hx), .app hx (ih hs.1 hx).2 (Sim.refl hs.2 _ hx)⟩

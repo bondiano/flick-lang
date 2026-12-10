@@ -115,7 +115,9 @@ theorem die_sim {root : Roots} {l : Lbl} {Λ Λ₂ : List Rgn} {μ μ₂ : List 
     {τ : Option (Nat × Nat)} {t t₂ : Tm} (ht : ThR W μ τ t t₂) (hst : StR W μ μ₂) (hB : ¬ W.B)
     (hs : Step root l Λ μ t .die) :
     ∃ W' μ₂' t₂' l', RJ W μ₂ t₂ W' μ₂' t₂' ∧ Step root l' Λ₂ μ₂' t₂' .die ∧ Sim W' .any t t₂' := by
-  rcases ht with ht | ⟨E, E', n, e, e', rfl, rfl, hE, -, -, -, -, -⟩
+  rcases ht with ht | ⟨E, E', n, e, e', rfl, rfl, hE, -, -, -, -, -⟩ |
+    ⟨-, -, -, -, -, -, -, -, -, -, hB', -⟩
+  case inr.inr => exact (hB hB').elim
   · cases hs with
     | todo hE =>
       rcases ht.dec todo_redex.1 (fun _ _ h => by cases h) (fun _ _ _ h => by cases h)

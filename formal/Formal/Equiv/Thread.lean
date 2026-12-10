@@ -4,7 +4,9 @@ import Formal.Equiv.RHead
 # Contextual equivalence: related threads and regions
 
 A thread is related to a thread (`ThR`) by `Sim`, or it is about to force a left cell it has just
-allocated for O1c (`OneShot`): only that thread may (`World.O`), so the cell is still pending.
+allocated for O1c (`OneShot`): only that thread may (`World.O`), so the cell is still pending, or
+it runs the body of a global or the field of a dictionary to the value it gives while the right
+side waits (`Run`, after `Sim.globA` or `Sim.projA`).
 Regions are related one by one (`RgsR`): their liveness, their children as threads (but the one
 that steps, `ex`), and their finalizers. The right side answers a step of a thread by steps that
 keep the regions and at most one last step (`TAns`).
@@ -21,9 +23,16 @@ def OneShot (W : World) (μ₁ : List Tm) (τ : Option (Nat × Nat)) (t t' : Tm)
   ∃ E E' n e e', t = plug E (.force (.loc n)) ∧ t' = plug E' e' ∧ OkE E ∧ OkE E' ∧ FrL W E E' ∧
     W.O n τ ∧ μ₁[n]? = some (.lazy e) ∧ Sim W .any e e'
 
+/-- A left thread that runs a closed pure term `a`, which is no value, to the value `v` it gives,
+in frames related to those of the right side, which holds a term related to `v` and waits: the
+body of a global or the field of a dictionary that is no value (`Sim.globA`, `Sim.projA`). -/
+def Run (W : World) (t t' : Tm) : Prop :=
+  ∃ E E' a v a', t = plug E a ∧ t' = plug E' a' ∧ OkE E ∧ OkE E' ∧ FrL W E E' ∧ W.B ∧
+    a.Closed ∧ ¬ Value a ∧ PureEval W.R a ∧ PSteps W.R a v ∧ Value v ∧ Sim W .any v a'
+
 /-- Related threads. -/
 def ThR (W : World) (μ₁ : List Tm) (τ : Option (Nat × Nat)) (t t' : Tm) : Prop :=
-  Sim W .any t t' ∨ OneShot W μ₁ τ t t'
+  Sim W .any t t' ∨ OneShot W μ₁ τ t t' ∨ Run W t t'
 
 /-- Related regions; `ex` is a thread not related here. A finished child of a live region, and a
 finished finalizer, is related to a finished one. -/

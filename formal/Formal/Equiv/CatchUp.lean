@@ -210,4 +210,22 @@ theorem RJ.doneR {μ : List Tm} {l' : Nat} {v' : Tm} (hl' : μ[l']? = some (.don
   RJ.head (fun _ => .forceDone hl') (fun _ h => h)
     (by simp [Tm.pot, hv'.pot_zero]) (fun _ => hcv')
 
+
+/-- A pure run is a run of steps that read no region and unfoldings of globals. -/
+theorem AStar.psteps {root : Roots} {μ : List Tm} {a b : Tm} (h : PSteps root a b) :
+    AStar root μ a μ b := by
+  induction h with
+  | refl => exact .refl
+  | step s _ ih =>
+    cases s with
+    | head hE hh => exact .step ⟨_, _, _, hE, rfl, rfl, .inl ⟨hh, rfl⟩⟩ ih
+    | glob hE hg => exact .glob hE hg ih
+
+/-- **The right side runs a term to the value it gives** (`Gives`), with the pairs of eta, which
+put the body of a global or the field of a dictionary there (`Sim.globC`, `Sim.projC`). -/
+theorem RJ.gives {μ : List Tm} {a v : Tm} (h : Gives W.R a v) (hB : W.B) (hE : W.E)
+    (hcl : a.Closed) : RJ W μ a W μ v :=
+  ⟨AStar.psteps h.psteps, World.le.refl _, fun _ h => h, fun _ h => h, fun _ _ h => h,
+    .inr (.inr ⟨hB, hE⟩), fun _ => h.closed hcl⟩
+
 end Flick.Equiv

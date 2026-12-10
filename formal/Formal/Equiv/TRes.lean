@@ -23,13 +23,20 @@ def TRes (root : Roots) (W : World) (τ : Option (Nat × Nat)) (Λ₂ : List Rgn
     ThR W' μ' τ t' t₂' ∧
     StR W' μ' μ₂' ∧ KeepO W τ μ μ' ∧ RgsR W' μ' τ Λ' Λ₂'
 
+theorem Run.mono {W' : World} {t t' : Tm} (h : Run W t t') (hW : W.le W') : Run W' t t' := by
+  obtain ⟨E, E', a, v, a', h₁, h₂, h₃, h₄, h₅, hB, hc, hn, hp, hs, hv, hva⟩ := h
+  exact ⟨E, E', a, v, a', h₁, h₂, h₃, h₄, h₅.mono hW, hW.B.1 hB, hc, hn, hW.R ▸ hp, hW.R ▸ hs, hv,
+    hva.mono hW⟩
+
 theorem ThR.keep {W' : World} {τ : Option (Nat × Nat)} {μ μ' : List Tm} {t t' : Tm}
     (h : ThR W μ τ t t') (hW : W.le W')
     (hk : ∀ n e, W.O n τ → μ[n]? = some (.lazy e) → μ'[n]? = some (.lazy e)) :
     ThR W' μ' τ t t' := by
-  rcases h with h | ⟨E, E', n, e, e', h₁, h₂, h₃, h₄, h₅, h₆, h₇, h₈⟩
+  rcases h with h | ⟨E, E', n, e, e', h₁, h₂, h₃, h₄, h₅, h₆, h₇, h₈⟩ | h
   · exact .inl (h.mono hW)
-  · exact .inr ⟨E, E', n, e, e', h₁, h₂, h₃, h₄, h₅.mono hW, hW.O _ _ h₆, hk _ _ h₆ h₇, h₈.mono hW⟩
+  · exact .inr (.inl ⟨E, E', n, e, e', h₁, h₂, h₃, h₄, h₅.mono hW, hW.O _ _ h₆, hk _ _ h₆ h₇,
+      h₈.mono hW⟩)
+  · exact .inr (.inr (h.mono hW))
 
 theorem RgsR.keep {W' : World} {τ : Option (Nat × Nat)} {μ μ' : List Tm} {Λ Λ₂ : List Rgn}
     (h : RgsR W μ τ Λ Λ₂) (hW : W.le W') (hk : KeepO W τ μ μ') : RgsR W' μ' τ Λ Λ₂ := by
