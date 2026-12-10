@@ -22,7 +22,7 @@ import {
   succeeded,
   traceEvent,
   traceId,
-  traceSiteTag,
+  traceSites,
   tracing,
 } from "./cause.ts";
 import {
@@ -37,7 +37,6 @@ import {
   awaitFiber,
   currentCtx,
   isRun,
-  lookup,
   currentFiber,
   exitOf,
   fork,
@@ -292,8 +291,8 @@ export const within = (owner: OwnerEvidence, call: () => unknown): unknown => {
 /** The trace event of a finalizer `api` adds, with the site of the acquisition when it is known. */
 const finalizerEvent = (e: string, o: number, i: number, api: string): Record<string, string | number> => {
   if (api === "") return { e, o, i };
-  const at = lookup(traceSiteTag);
-  return typeof at === "string" ? { e, o, i, api, at } : { e, o, i, api };
+  const at = traceSites.get(currentFiber());
+  return at === undefined ? { e, o, i, api } : { e, o, i, api, at };
 };
 
 /**

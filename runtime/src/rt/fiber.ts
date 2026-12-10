@@ -19,7 +19,7 @@ import {
   stressing,
   succeeded,
   traceCaller,
-  traceSiteTag,
+  traceSites,
   tracing,
   withInterruption,
 } from "./cause.ts";
@@ -119,11 +119,12 @@ export const lookup = (tag: object): unknown => {
 export const readOwnerEvidence = (): OwnerEvidence => currentCtx().stageOwner;
 
 export const withOwnerEvidence = (owner: OwnerEvidence, thunk: () => unknown): Under => {
-  const ctx = evidenced(context, owner);
-  if (!tracing) return new Under(ctx, thunk);
-  // a traced run notes where a Flick call passed the evidence: the site of what it acquires
-  const site = traceCaller(withOwnerEvidence);
-  return new Under(site === "" ? ctx : extend(ctx, traceSiteTag, site), thunk);
+  // a traced run notes, by fiber, where a Flick call passed the evidence: the site of what it acquires
+  if (tracing) {
+    const site = traceCaller(withOwnerEvidence);
+    if (site !== "") traceSites.set(currentFiber(), site);
+  }
+  return new Under(evidenced(context, owner), thunk);
 };
 
 /** Calls `f` with `ctx` as the evidence. */

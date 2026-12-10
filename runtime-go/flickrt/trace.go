@@ -110,11 +110,6 @@ func (o *Owner) tracePhase(phase string) {
 	}
 }
 
-// traceSiteKey keys, in the services of a fiber, the site of what it
-// acquires: the Flick line of the innermost call that passed owner
-// evidence. Only a traced run adds it, and no service has this key.
-const traceSiteKey = "\x00site"
-
 // traceCaller is the Flick line, `path:line`, that calls the caller of
 // traceCaller, as the `//line` directives of the generated code name it;
 // "" when that is not Flick code, as in the standard library.
@@ -126,14 +121,9 @@ func traceCaller() string {
 	return file + ":" + strconv.Itoa(line)
 }
 
-// traceSite is the site of what `fb` acquires, or "" when no Flick call
-// passed it owner evidence.
-func traceSite(fb *Fiber) string {
-	if site, ok := fb.env.get(traceSiteKey); ok {
-		return site.(string)
-	}
-	return ""
-}
+// traceSite is the site of what `fb` acquires: the Flick line of the last
+// call that passed it owner evidence, or "" when none did.
+func traceSite(fb *Fiber) string { return fb.state.site }
 
 // traceChild is the id of a child, given at its spawn.
 func traceChild(c *child) int64 {

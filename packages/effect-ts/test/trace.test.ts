@@ -48,18 +48,24 @@ test("a finalizer names its binding and, when Flick code passed the owner eviden
       "--eval",
       `
         import { Effect } from "effect";
-        import { acquireRelease, scope, withOwnerEvidence } from "@flick-lang/effect-ts";
+        import { acquireRelease, readOwnerEvidence, scope, withOwnerEvidence } from "@flick-lang/effect-ts";
         import { flickAddFinalizer } from "@flick-lang/effect-ts/effect/Scope";
         const flick = eval("(owner, thunk) => withOwnerEvidence(owner, thunk)\\n//# sourceURL=/app/src/main.fl");
-        await Effect.runPromise(scope(() => Effect.andThen(
-          flickAddFinalizer(Effect.void),
-          flick(undefined, () => acquireRelease(Effect.succeed(1), () => Effect.void)),
-        )));
+        const same = await Effect.runPromise(scope(() => Effect.gen(function* () {
+          yield* flickAddFinalizer(Effect.void);
+          yield* flick(undefined, () => acquireRelease(Effect.succeed(1), () => Effect.void));
+          // noting the site changes nothing a program sees: a call that keeps the owner keeps its context
+          const owner = yield* readOwnerEvidence();
+          const plain = yield* Effect.context();
+          return plain === (yield* flick(owner, () => Effect.context()));
+        })));
+        process.stdout.write(String(same));
       `,
     ],
     { env: { ...process.env, FLICK_TRACE: path }, encoding: "utf8" },
   );
   assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout, "true", "a traced call keeps the context of an untraced one");
   const added = readFileSync(path, "utf8")
     .trim()
     .split("\n")

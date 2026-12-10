@@ -8,11 +8,17 @@ export const OwnerEvidenceContext = /*#__PURE__*/ Context.Reference<OwnerEvidenc
   defaultValue: () => undefined,
 });
 export const readOwnerEvidence = (): Effect.Effect<OwnerEvidence> => Effect.service(OwnerEvidenceContext);
-/** The site of what a fiber acquires in a traced run: the Flick line, `path:line`, of the innermost call that passed owner evidence. */
-export const TraceSite = /*#__PURE__*/ Context.Reference<string>("@flick-lang/runtime/TraceSite", { defaultValue: () => "" });
+/** By fiber, the site of what it acquires in a traced run: the Flick line, `path:line`, of the last call that passed it owner evidence. */
+export const traceSites: WeakMap<object, string> = /*#__PURE__*/ new WeakMap<object, string>();
 export const withOwnerEvidence = <A, E, R>(owner: OwnerEvidence, thunk: () => Effect.Effect<A, E, R>): Effect.Effect<A, E, R> => {
   const site = tracing ? traceCaller(withOwnerEvidence) : "";
-  const task = site === "" ? Effect.suspend(thunk) : Effect.provideService(Effect.suspend(thunk), TraceSite, site);
+  // noted on the fiber that runs the call, which keeps its context
+  const task = site === ""
+    ? Effect.suspend(thunk)
+    : Effect.withFiber((fiber) => {
+        traceSites.set(fiber, site);
+        return Effect.suspend(thunk);
+      });
   return Effect.flatMap(readOwnerEvidence(), (current) => current === owner
     ? task
     : Effect.provideService(task, OwnerEvidenceContext, owner));

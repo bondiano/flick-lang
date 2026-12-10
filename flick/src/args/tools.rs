@@ -94,7 +94,7 @@ pub struct RunArguments {
     /// After the app ends, print on stderr the regions it opened, the
     /// resources acquired into each with the source line of the
     /// acquisition, and the order each region closed them (only for `run`,
-    /// on the js and go targets).
+    /// on a target whose runtime writes the trace).
     #[arg(long)]
     pub resources: bool,
 

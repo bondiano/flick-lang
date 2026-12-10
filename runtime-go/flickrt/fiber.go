@@ -87,6 +87,7 @@ type fiberState struct {
 	cut       uint64                 // the newest handler a cleanup off the normal path cuts off (handle.go)
 	ops       opCache                // the implementations its operations found last (service.go)
 	str       stringCache            // the last strings its UTF-16 operations indexed (string_cursor.go)
+	site      string                 // in a traced run, the site of what it acquires (trace.go)
 }
 
 var fibers atomic.Int64
@@ -262,13 +263,11 @@ func ReadOwnerEvidence(fb *Fiber) Value {
 // WithOwnerEvidence derives a fiber changing only its lexical candidate.
 // In particular, closed owners can be transported without reopening them.
 func WithOwnerEvidence(fb *Fiber, owner Value) *Fiber {
-	// a traced run notes where a Flick call passed the evidence
+	// a traced run notes where a Flick call passed the evidence, in place:
+	// a fiber that keeps its owner stays the same one
 	if tracing {
 		if site := traceCaller(); site != "" {
-			inner := *fb
-			inner.candidate = owner
-			inner.env = fb.env.with(traceSiteKey, site)
-			return &inner
+			fb.state.site = site
 		}
 	}
 	// Opaque host evidence can be non-comparable. Only native owner tokens

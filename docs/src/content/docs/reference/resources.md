@@ -118,11 +118,12 @@ exit ok
 The binding is `acquire_release`, `add_finalizer`, `add_finalizer_exit`, or
 `add_close`, which `Resource.make`, `Resource.own` and `Scope.defer` use. A
 resource belongs to the region its `Scope s` names, which need not be the
-innermost one. The site is the innermost call of the app's code that passed
-the region on: for a helper that calls `Resource.acquire_release`, the line
-in the helper; for `Resource.make`, the line of the call, as the standard
-library has no lines of its own. A resource acquired where no Flick code
-passed the region, as from a host language, is `site unknown`. A region
+innermost one. The site is the last call of the app's code that passed a
+region on before the acquisition: for a helper that calls
+`Resource.acquire_release`, the line in the helper; for `Resource.make`, the
+line of the call, as the standard library has no lines of its own. A
+resource acquired where no Flick code passed a region, as from a host
+language, is `site unknown`. A region
 whose close did not finish says the phase it reached, and resources it did
 not close are listed as `not closed`. Owners other than `main`, `scope` and
 `provide`, such as those of UI atoms, are not in the report.

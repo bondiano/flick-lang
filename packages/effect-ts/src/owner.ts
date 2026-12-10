@@ -8,7 +8,7 @@ import { closeArenas, ownedArena } from "@flick-lang/runtime/rt/arena-owner";
 import { Cause, Context, Effect, Exit, Fiber, Scope } from "effect";
 import type { Arena } from "@flick-lang/runtime/core/Arena";
 
-import { type OwnerEvidence, TraceSite, withOwnerEvidence } from "./owner_evidence.ts";
+import { type OwnerEvidence, traceSites, withOwnerEvidence } from "./owner_evidence.ts";
 export { readOwnerEvidence, withOwnerEvidence } from "./owner_evidence.ts";
 export type { OwnerEvidence } from "./owner_evidence.ts";
 
@@ -374,10 +374,11 @@ export const traceExit = (exit: Exit.Exit<unknown, unknown>): string => {
 export const traceFinalizer = (resources: Scope.Scope, api: string): Effect.Effect<Effect.Effect<void>> =>
   Effect.flatMap(Effect.service(CurrentOwner), (owner) => {
     if (!tracing || owner === undefined || owner.trace === 0 || owner.resources !== resources) return Effect.succeed(Effect.void);
-    return Effect.map(Effect.service(TraceSite), (at) => {
+    return Effect.withFiber((fiber) => {
+      const at = traceSites.get(fiber);
       const event = { o: owner.trace, i: ++owner.fins };
-      traceEvent({ e: owner.finalizing ? "now" : "fin", ...event, api, ...(at === "" ? {} : { at }) });
-      return Effect.sync(() => traceEvent({ e: "run", ...event }));
+      traceEvent({ e: owner.finalizing ? "now" : "fin", ...event, api, ...(at === undefined ? {} : { at }) });
+      return Effect.succeed(Effect.sync(() => traceEvent({ e: "run", ...event })));
     });
   });
 

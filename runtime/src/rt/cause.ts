@@ -360,8 +360,11 @@ export const traceEvent = (event: Readonly<Record<string, string | number>>): vo
   if (traceFile !== undefined) nodeFs().writeSync(traceFile, `${JSON.stringify(event)}\n`);
 };
 
-/** The evidence tag of the site of what a fiber acquires (`traceCaller`). */
-export const traceSiteTag: object = {};
+/**
+ * By fiber, the site of what it acquires in a traced run: the Flick line of
+ * the last call that passed it owner evidence (`traceCaller`).
+ */
+export const traceSites: WeakMap<object, string> = /*#__PURE__*/ new WeakMap<object, string>();
 
 /**
  * The Flick line, `path:line`, of the call of `callee` running now, as the

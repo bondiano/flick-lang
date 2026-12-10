@@ -49,8 +49,13 @@ func TestAFinalizerNamesItsBindingAndSite(t *testing.T) {
 	}()
 	unit := Eff(func(*Fiber) Value { return Unit })
 	Scope(rootFiber(), func(fb *Fiber, owner, _ Value) Value {
-		AddFinalizer(WithOwnerEvidence(fb, owner), unit)
-		return AcquireRelease(fromFlick(fb, owner), unit, Fn(func(*Fiber, Value) Value { return unit }))
+		fb = WithOwnerEvidence(fb, owner)
+		AddFinalizer(fb, unit)
+		// noting the site changes nothing a program sees: the fiber stays the same one
+		if fromFlick(fb, owner) != fb {
+			t.Error("a traced call that keeps the owner made another fiber")
+		}
+		return AcquireRelease(fb, unit, Fn(func(*Fiber, Value) Value { return unit }))
 	})
 	text, err := os.ReadFile(path)
 	if err != nil {
