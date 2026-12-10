@@ -109,7 +109,8 @@ main:has(#flick-playground):not(:has(.tour-lesson)) .sl-container { max-width: n
 }
 
 .fp-examples { display: flex; align-items: center; }
-.fp .fp-gallery-button {
+.fp .fp-gallery-button,
+.fp .fp-packages-button {
   display: inline-flex;
   align-items: center;
   gap: 0.45rem;
@@ -118,7 +119,8 @@ main:has(#flick-playground):not(:has(.tour-lesson)) .sl-container { max-width: n
   color: var(--sl-color-white);
   font-weight: 600;
 }
-.fp-gallery-button svg { flex-shrink: 0; color: var(--sl-color-gray-3); transition: transform 160ms ease-out; }
+.fp-gallery-button svg,
+.fp-packages-button svg { flex-shrink: 0; color: var(--sl-color-gray-3); transition: transform 160ms ease-out; }
 .fp-gallery-button { anchor-name: --fp-gallery; height: 2.125rem; }
 .fp-examples:has(:popover-open) .fp-gallery-button { border-color: var(--sl-color-accent-high); }
 .fp-examples:has(:popover-open) .fp-gallery-button .fp-icon { transform: translateY(-0.125rem) rotate(180deg); }
@@ -299,7 +301,7 @@ main:has(#flick-playground):not(:has(.tour-lesson)) .sl-container { max-width: n
 /* Overflow menu popover for Tour and Course secondary actions. */
 /* The package picker is a native popover beside its button, as the gallery is. */
 .fp-packages { display: flex; align-items: center; }
-.fp .fp-packages-button { anchor-name: --fp-packages; font-family: var(--sl-font-mono); }
+.fp .fp-packages-button { anchor-name: --fp-packages; height: 2.125rem; font-family: var(--sl-font-mono); }
 .fp-packages:has(:popover-open) .fp-packages-button { border-color: var(--sl-color-accent-high); }
 .fp-packages-menu {
   max-width: min(28rem, calc(100vw - 2rem));
@@ -1397,7 +1399,8 @@ main:has(.tour-lesson) .sl-container { max-width: none; }
   .fp-toolbar .fp-primary,
   .fp-toolbar .fp-secondary-run,
   .fp-toolbar .fp-tool-btn,
-  .fp-toolbar .fp-gallery-button { height: 2.5rem; }
+  .fp-toolbar .fp-gallery-button,
+  .fp-toolbar .fp-packages-button { height: 2.5rem; }
   .fp .fp-test-row { min-height: 2.75rem; }
   .fp-example-options button { height: 100%; overflow-wrap: anywhere; }
   .fp-toolbar { gap: 0.5rem; padding: 0.6rem; }
@@ -1409,5 +1412,5 @@ main:has(.tour-lesson) .sl-container { max-width: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .fp button, .fp-split::before, .fp-gallery-button svg, .fp-next-cta { transition: none; }
+  .fp button, .fp-split::before, .fp-gallery-button svg, .fp-packages-button svg, .fp-next-cta { transition: none; }
 }

@@ -120,8 +120,12 @@ export type Operation =
   | { readonly action: "actions"; readonly source: string; readonly from: number; readonly to: number }
   | { readonly action: "format"; readonly source: string };
 
-/** Each request names the official packages its module sees, so that a respawned worker sees them too. */
-export type Request = Operation & { readonly id: number; readonly packages: ReadonlyArray<string> };
+/**
+ * Each request names the official packages its module sees, so that a
+ * respawned worker sees them too; one that names none, as a caller from before
+ * the picker, sees `std`.
+ */
+export type Request = Operation & { readonly id: number; readonly packages?: ReadonlyArray<string> };
 export type Result =
   | string
   | Array<Diagnostic>
@@ -222,7 +226,7 @@ const invokeBackend = (
 let selected = "std";
 
 /** The session, seeing the official packages `packages`: one selection serves its check, queries and emit. */
-const select = (packages: ReadonlyArray<string>): Session => {
+const select = (packages: ReadonlyArray<string> = ["std"]): Session => {
   session ??= new Session();
   const key = packages.join(",");
   if (key !== selected) {
@@ -232,7 +236,7 @@ const select = (packages: ReadonlyArray<string>): Session => {
   return session;
 };
 
-const analysed = (source: string, packages: ReadonlyArray<string>): Array<Event> =>
+const analysed = (source: string, packages?: ReadonlyArray<string>): Array<Event> =>
   JSON.parse(select(packages).update(source)) as Array<Event>;
 
 const diagnostics = (events: ReadonlyArray<Event>): Array<Diagnostic> => events.map((event) => ({
@@ -251,7 +255,7 @@ const diagnostics = (events: ReadonlyArray<Event>): Array<Diagnostic> => events.
     })),
 }));
 
-const emitted = async (source: string, packages: ReadonlyArray<string>, profile: string, declarations = false): Promise<Emitted> => {
+const emitted = async (source: string, packages: ReadonlyArray<string> | undefined, profile: string, declarations = false): Promise<Emitted> => {
   analysed(source, packages);
   const current = session as Session;
   const prepared = JSON.parse(current.prepare_emit(profile, declarations)) as PrepareReply;
@@ -275,7 +279,7 @@ const emitted = async (source: string, packages: ReadonlyArray<string>, profile:
   ) as Emitted;
 };
 
-const generated = async (source: string, packages: ReadonlyArray<string>, profile: string, declarations = false): Promise<Generated | CompiledExercise> => {
+const generated = async (source: string, packages: ReadonlyArray<string> | undefined, profile: string, declarations = false): Promise<Generated | CompiledExercise> => {
   const result = await emitted(source, packages, profile, declarations);
   const generated: Generated = { code: result.js ?? "", dts: result.dts ?? "", declarations: result.declarations, declarationEntry: result.declaration_entry, diagnostics: diagnostics(result.diagnostics) };
   return declarations

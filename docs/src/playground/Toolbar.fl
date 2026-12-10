@@ -190,7 +190,7 @@ let packages_view model m =
         [("popoverTarget", packages_menu)]
         Ui.with_host {
           ...Ui.host
-          class_name = Some "fp-gallery-button fp-packages-button"
+          class_name = Some "fp-packages-button"
           aria_label = Some (label ++ ": " ++ current)
         }
           (button
