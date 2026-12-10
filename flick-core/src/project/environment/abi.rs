@@ -5,7 +5,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use semver::{Version, VersionReq};
 
 use crate::diagnostics::{Diagnostic, codes};
-use crate::implicit_packages::with_uses;
 use crate::project::Project;
 use crate::project::packages::Packages;
 use crate::source::Span;
