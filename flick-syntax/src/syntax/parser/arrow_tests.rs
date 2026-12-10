@@ -57,7 +57,7 @@ fn local_state_syntax_preserves_region_names_and_old_arrows() {
                   let f = mut outer { mut inner { mut { 1 } } }";
     assert_eq!(
         sexp(source),
-        "(Signature increment : (ArrowType (AppType (NameType Local) (NameType heap) (NameType Counter)) -> (EffectAnnot { mut (NameType heap) }) (NameType Unit)))\n\
+        "(Signature increment : (ArrowType (AppType (NameType Local) (NameType heap) (NameType Counter)) -> (EffectAnnot { (Row (LocalRow mut (NameType heap))) }) (NameType Unit)))\n\
          (LetDecl let (VarPat f) = (Block (MutExpr mut outer { (Block (MutExpr mut inner { (Block (MutExpr mut { (Block (Literal 1)) })) })) })))"
     );
     let parsed = parse_str(source);
@@ -75,6 +75,30 @@ fn local_state_syntax_preserves_region_names_and_old_arrows() {
             .contains("(Row (AppType (NameType local) (NameType s)))")
     );
     assert!(sexp("let f = use_it mut s { 42 }").contains("(AppExpr (NameExpr use_it) (MutExpr"));
+}
+
+#[test]
+fn local_state_is_an_element_of_a_row_of_services() {
+    for (source, row) in [
+        (
+            "f : A ->{mut s; E} B",
+            "(EffectAnnot { (Row (LocalRow mut (NameType s))) ; (Row (NameType E)) })",
+        ),
+        (
+            "f : A ->{Console, mut s | r; E} B",
+            "(EffectAnnot { (Row (NameType Console) , (LocalRow mut (NameType s)) (RowTail | (NameType r))) ; (Row (NameType E)) })",
+        ),
+        (
+            "f : Eff {mut s, Async} {E} B",
+            "(RowType { (LocalRow mut (NameType s)) , (NameType Async) })",
+        ),
+    ] {
+        let ast = sexp(source);
+        assert!(ast.contains(row), "{source}: {ast}");
+    }
+    // a row of errors holds no local state, and a record field keeps its mode
+    assert_eq!(parse_str("f : A ->{; mut s} B").diagnostics.len(), 1);
+    assert!(sexp("f : { mut value : Int } -> Int").contains("RecordType"));
 }
 
 #[test]

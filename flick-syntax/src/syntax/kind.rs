@@ -435,6 +435,8 @@ syntax_kinds! {
         SuspendedType,
         EffectAnnot,
         Row,
+        /// `mut s` in a row of services: the local state of region `s`.
+        LocalRow,
         RowTail,
         RowSpread,
         RowOmit,

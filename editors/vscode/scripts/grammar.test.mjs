@@ -328,3 +328,13 @@ test("local state blocks keep mut reserved while local is an ordinary name", () 
   }
   assert.ok(!scopesFor("let x = local { value = 42 }", "local").includes("keyword.other.flick"));
 });
+
+test("mut s is one element of a row: its region ends at the next separator", () => {
+  const local = grammar.repository["effect-row"].patterns[0];
+  assert.ok(new RegExp(local.begin).test("mut s"));
+  const end = new RegExp(local.end);
+  for (const rest of ["; Full}", ", Async; E}", " | r}", "}"]) {
+    assert.ok(end.test(rest), rest);
+  }
+  assert.ok(!end.test(" s"));
+});

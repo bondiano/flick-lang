@@ -138,7 +138,7 @@
         {
           "begin": "(?<![.\\w])(mut)\\b",
           "beginCaptures": { "1": { "name": "keyword.other.flick" } },
-          "end": "(?=\\})",
+          "end": "(?=[,;|}])",
           "contentName": "meta.effect-row.local.flick",
           "patterns": [{ "include": "#comments" }, { "include": "#names" }]
         },
