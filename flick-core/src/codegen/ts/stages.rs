@@ -52,8 +52,8 @@ impl Projection<'_> {
         };
         let mut out = with(last, self.ty(stages[last].0, vars)?);
         for i in (0..last).rev() {
-            let param = self.ty(stages[i].1, vars)?;
-            out = with(i, format!("(arg: {param}) => {out}"));
+            let param = self.parameter(stages[i].1, vars)?;
+            out = with(i, format!("({param}) => {out}"));
         }
         Ok(out)
     }

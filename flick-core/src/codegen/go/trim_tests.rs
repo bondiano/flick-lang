@@ -25,7 +25,7 @@ package main
 
 import \"flick.app/flickrt\"
 
-func F_App__main(fb *flickrt.Fiber, _ flickrt.Value) flickrt.Value {
+func F_App__main(fb *flickrt.Fiber) flickrt.Value {
 \treturn F_Platform__stdout_line(fb, \"Hello from Flick\")
 }
 ";

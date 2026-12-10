@@ -3,7 +3,7 @@
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::{mem, slice};
+use std::{iter, mem, slice};
 
 use flick_backend_support::reach::{self, Key};
 use flick_backend_support::suites::suite_name;
@@ -61,6 +61,7 @@ fn go_with_mode(input: &Input, specialized: bool) -> Output {
     let Some(Shape::Func {
         dicts: 0,
         params: 1,
+        types,
         ..
     }) = main_shape
     else {
@@ -77,8 +78,8 @@ fn go_with_mode(input: &Input, specialized: bool) -> Output {
         };
     };
     let fb = a.text("fb");
-    let unit = a.text("flickrt.Unit");
-    let start = call(a, names::func(&main.0, &main.1), [fb, unit]);
+    let unit = (!types.nullary).then(|| a.text("flickrt.Unit"));
+    let start = call(a, names::func(&main.0, &main.1), iter::once(fb).chain(unit));
     let entry = input.entry.to_owned();
     compile(
         input,
