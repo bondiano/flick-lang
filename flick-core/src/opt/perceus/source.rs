@@ -37,6 +37,7 @@ mod lazy_scope;
 mod list_collections;
 mod list_range;
 mod list_show;
+mod local_array;
 mod loops;
 mod lower_error;
 pub use lower_error::LowerError;

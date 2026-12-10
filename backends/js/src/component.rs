@@ -292,7 +292,7 @@ impl Backend for Javascript {
                 version: "0.3.0".into(),
             },
             backend_api: range("0.1.0", "0.2.0"),
-            ir: range("0.22.0", "0.23.0"),
+            ir: range("0.23.0", "0.24.0"),
             language: range("0.3.0", "0.4.0"),
             runtime_abis: runtime_abis(),
             environments: ["node", "browser", "bun", "cloudflare"]

@@ -35,6 +35,7 @@ fn program() -> Program {
         result_args: None,
     };
     let module = Module {
+        builtin: false,
         name: "Maybe".into(),
         items: vec![],
         types: vec![
