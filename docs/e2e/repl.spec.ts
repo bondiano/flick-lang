@@ -144,11 +144,11 @@ test("the REPL :bc inspector and :doc Markdown view render rich interactive outp
   await expect(docCell.locator(".fr-doc-body pre code")).toContainText("double 21");
   expect(await docCell.locator(".fr-doc-body").textContent()).not.toContain("```");
 
-  // `:bc double 21` opens the interactive Tier-1 register VM inspector.
+  // `:bc double 21` opens the interactive Engine register VM inspector.
   await page.keyboard.insertText(":bc double 21");
   await page.keyboard.press("Enter");
   const bcCell = page.locator(".fr-cell").nth(2);
-  await expect(bcCell.locator(".fr-bc-station")).toContainText("TIER-1 VM", { timeout: 20_000 });
+  await expect(bcCell.locator(".fr-bc-station")).toContainText("ENGINE VM", { timeout: 20_000 });
   await expect(bcCell.locator(".fr-bc-profile")).toHaveText("DEBUG");
   await expect(bcCell.locator(".fr-bc-fn").first()).toBeVisible();
   await expect(bcCell.locator(".fr-bc-ins").first()).toBeVisible();
@@ -740,7 +740,7 @@ test("all browser REPL commands and aliases work end-to-end, while typos like :d
 
   // :bc and :bytecode (including --all --release --debug flags on record call)
   const bcCell = await run(':bc describe { name="test"; seen=2 }');
-  await expect(bcCell.locator(".fr-bc-station")).toContainText("TIER-1 VM", { timeout: 25_000 });
+  await expect(bcCell.locator(".fr-bc-station")).toContainText("ENGINE VM", { timeout: 25_000 });
   const bytecodeCell = await run(':bytecode --release --all describe { name = "test"; seen = 2 }');
   await expect(bytecodeCell.locator(".fr-bc-profile")).toHaveText("RELEASE", { timeout: 25_000 });
 

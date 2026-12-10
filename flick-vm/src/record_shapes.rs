@@ -5,7 +5,7 @@ use std::cmp::Ordering;
 mod transitions;
 pub(crate) use transitions::ShapeTransitions;
 
-/// Maximum number of shapes remembered by a named Tier 1 field instruction.
+/// Maximum number of shapes remembered by a named Engine field instruction.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum RecordReadCache {
     #[default]

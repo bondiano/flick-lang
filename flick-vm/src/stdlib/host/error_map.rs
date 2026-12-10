@@ -6,7 +6,7 @@ use std::io::{self, ErrorKind};
 
 use flick_core::ir::Lit;
 
-use crate::tier0::{Data, Error, Heap, Value};
+use crate::reference::{Data, Error, Heap, Value};
 
 pub(super) use super::error_format::record_field;
 

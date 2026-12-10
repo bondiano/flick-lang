@@ -3,9 +3,9 @@
 use std::{fs, mem, path::Path, time::Instant};
 
 use flick_core::ir::memory::{Block, Exit, Instruction, Operation};
+use flick_vm::engine;
 use flick_vm::image::VmImage;
-use flick_vm::tier0::{HostMode, ProgramOutcome, Value};
-use flick_vm::tier1;
+use flick_vm::reference::{HostMode, ProgramOutcome, Value};
 use serde_json::{Value as Json, json};
 
 use super::{Mode, Result, heap_stats, metrics};
@@ -45,14 +45,14 @@ pub(super) fn sample(mode: Mode, path: &Path, counted: bool) -> Result<Json> {
     }
     let start = Instant::now();
     let prepared = match image.root_layer() {
-        Some(root) => tier1::prepare_rooted(&program, entry, root)?,
-        None => tier1::prepare(&program, entry)?,
+        Some(root) => engine::prepare_rooted(&program, entry, root)?,
+        None => engine::prepare(&program, entry)?,
     };
     let prepare_ns = start.elapsed().as_nanos();
     let mut heap = mode.heap();
     let start = Instant::now();
     let (report, counters) = if counted {
-        let (report, m) = tier1::execute_prepared_main_outcome_measured(
+        let (report, m) = engine::execute_prepared_main_outcome_measured(
             &mut heap,
             &prepared,
             u64::MAX,
@@ -61,7 +61,7 @@ pub(super) fn sample(mode: Mode, path: &Path, counted: bool) -> Result<Json> {
         (report, Some(m))
     } else {
         (
-            tier1::execute_prepared_main_outcome_with_host(
+            engine::execute_prepared_main_outcome_with_host(
                 &mut heap,
                 &prepared,
                 u64::MAX,

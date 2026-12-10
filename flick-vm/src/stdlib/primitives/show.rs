@@ -1,4 +1,4 @@
-use crate::tier0::RecordFields;
+use crate::reference::RecordFields;
 
 pub fn show_value(heap: &Heap, value: &Value) -> Result<String, Error> {
     match value {

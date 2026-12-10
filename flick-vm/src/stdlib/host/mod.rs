@@ -49,16 +49,16 @@ use std::time::Instant;
 
 use flick_core::ir::memory::{HostPrimitive, HostServiceIntrinsic};
 
-use crate::sandbox::{
-    required_capability_for_host_primitive, required_capability_for_host_service,
-};
 #[cfg(all(
     feature = "native-host",
     not(feature = "http"),
     not(target_arch = "wasm32")
 ))]
-use crate::tier0::ClosureParts;
-use crate::tier0::{Error, Heap, Value};
+use crate::reference::ClosureParts;
+use crate::reference::{Error, Heap, Value};
+use crate::sandbox::{
+    required_capability_for_host_primitive, required_capability_for_host_service,
+};
 
 use super::hooks::VmHooks;
 use super::primitives::IsaacRng;

@@ -2,7 +2,7 @@
 //! `wasm32-unknown-unknown` pull in zero OS-only or native-codegen runtime
 //! dependencies (`tokio`, `hyper`, `wasmtime`, `wasmparser`, `libffi`,
 //! `rustix`, `mio`). Pure-Rust `wasm-encoder` (`default-features = false`)
-//! is permitted on `wasm32` so browser Tier-2 regions emit core Wasm bytes.
+//! is permitted on `wasm32` so browser native regions emit core Wasm bytes.
 
 #![cfg(not(target_arch = "wasm32"))]
 

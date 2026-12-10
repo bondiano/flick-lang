@@ -14,7 +14,7 @@ use super::marshal::{
 };
 use super::raw::{RawFinalizer, read_c_string_at};
 use super::{CallbackTrap, NativeHandle};
-use crate::tier0::{Data, Error, Heap, Value};
+use crate::reference::{Data, Error, Heap, Value};
 
 fn read_usize(src: &[u8]) -> usize {
     let mut bytes = [0u8; size_of::<usize>()];

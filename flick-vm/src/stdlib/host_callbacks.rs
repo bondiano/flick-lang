@@ -28,7 +28,7 @@ pub struct HostFetchResponse {
 ///
 /// When installed on a VM execution, console writes are delivered directly to
 /// this sink in execution order instead of being buffered in
-/// [`crate::tier0::ExecutionReport`].
+/// [`crate::reference::ExecutionReport`].
 pub trait ConsoleSink: fmt::Debug {
     /// Delivers a chunk of standard output immediately.
     fn write_stdout(&mut self, text: &str);

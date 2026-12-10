@@ -1,4 +1,4 @@
-//! Built-in in-process VM target (`--target vm`) on `flick_vm::{tier0, tier1, tier2}`.
+//! Built-in in-process VM target (`--target vm`) on `flick_vm::{reference, engine, engine::native}`.
 
 #[cfg(feature = "vm")]
 mod build;
@@ -35,6 +35,8 @@ use flick_core::project::TargetOverride;
 use flick_core::project::{Compilation, Project};
 #[cfg(not(feature = "vm"))]
 use flick_core::source::SourceMap;
+#[cfg(any(test, feature = "vm"))]
+use flick_core::source::Span;
 
 pub(crate) use descriptor::{descriptor, runtime_cache_fingerprint};
 
@@ -44,42 +46,109 @@ use crate::commands::build::{BuildPlan, Emission};
 #[cfg(not(feature = "vm"))]
 use crate::report;
 
-/// Supported VM execution tiers.
+/// Supported VM execution tiers: Reference, and the Engine with or without
+/// native code.
 #[cfg(any(test, feature = "vm"))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum VmTier {
-    /// Reference counted tier-0 executor (`flick_vm::tier0`).
-    Tier0,
-    /// Register bytecode tier-1 executor (`flick_vm::tier1`).
-    Tier1,
-    /// Cranelift-compiled native-loop tier-2 executor (`flick_vm::tier2`).
-    Tier2,
+    /// Reference, the counted-heap executor (`flick_vm::reference`).
+    Reference,
+    /// The Engine interpreting register bytecode (`flick_vm::engine`).
+    Engine,
+    /// The Engine with native code (`flick_vm::engine::native`).
+    EngineNative,
 }
+
+/// Whether the Engine runs native code when nothing says otherwise: where
+/// `native-regions` is built.
+#[cfg(any(test, feature = "vm"))]
+const NATIVE_BY_DEFAULT: bool = cfg!(all(feature = "native-regions", not(target_arch = "wasm32")));
 
 #[cfg(any(test, feature = "vm"))]
 impl VmTier {
-    const VALID: [&str; 6] = ["0", "tier0", "1", "tier1", "2", "tier2"];
+    const NAMES: [&str; 2] = ["reference", "engine"];
 
-    fn parse(raw: &str) -> Option<Self> {
-        match raw {
-            "0" | "tier0" => Some(Self::Tier0),
-            "1" | "tier1" => Some(Self::Tier1),
-            "2" | "tier2" => Some(Self::Tier2),
+    /// Selects the tier `name` names; `native` switches the Engine's native
+    /// code and Reference ignores it.
+    fn select(name: &str, native: Option<bool>) -> Option<Self> {
+        match name {
+            "reference" => Some(Self::Reference),
+            "engine" => Some(Self::engine(native.unwrap_or(NATIVE_BY_DEFAULT))),
             _ => None,
         }
     }
 
-    /// Default tier for native runs and tests: tier 2 when `native-regions` is
-    /// enabled, falling back cleanly to tier 1 otherwise.
+    const fn engine(native: bool) -> Self {
+        if native {
+            Self::EngineNative
+        } else {
+            Self::Engine
+        }
+    }
+
+    /// The tier a value from before the rename selected: `0`, `1` or `2`,
+    /// each also written with a `tier` prefix.
+    fn renamed(raw: &str) -> Option<Self> {
+        match raw.strip_prefix("tier").unwrap_or(raw) {
+            "0" => Some(Self::Reference),
+            "1" => Some(Self::Engine),
+            "2" => Some(Self::EngineNative),
+            _ => None,
+        }
+    }
+
+    /// The default tier for runs and tests: the Engine, with native code
+    /// where `native-regions` is built.
     pub(crate) const fn default_tier() -> Self {
-        #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
-        {
-            Self::Tier2
+        Self::engine(NATIVE_BY_DEFAULT)
+    }
+}
+
+/// The diagnostic for a tier `raw` given to `flag`; a value from before the
+/// rename names its replacement.
+#[cfg(any(test, feature = "vm"))]
+fn invalid_tier(raw: &str, flag: &str, span: Option<Span>) -> Diagnostic {
+    let message = match VmTier::renamed(raw) {
+        Some(tier) => {
+            let (cli, manifest) = match tier {
+                VmTier::Reference => ("reference", "tier = \"reference\""),
+                VmTier::Engine => (
+                    "engine --native off",
+                    "tier = \"engine\"` and `native = false",
+                ),
+                VmTier::EngineNative => ("engine", "tier = \"engine\""),
+            };
+            format!(
+                "VM tier `{raw}` was renamed: use `{flag} {cli}` \
+                 (in `[target.vm]`: `{manifest}`)"
+            )
         }
-        #[cfg(not(all(feature = "native-regions", not(target_arch = "wasm32"))))]
-        {
-            Self::Tier1
-        }
+        None => format!("invalid VM tier `{raw}` for `{flag}`; expected `reference` or `engine`"),
+    };
+    let mut diag = match span {
+        Some(span) => Diagnostic::error(codes::P058, message, span),
+        None => Diagnostic::new(codes::P058, Severity::Error, message),
+    };
+    if VmTier::renamed(raw).is_none()
+        && let Some(closest) = suggest::closest(raw, VmTier::NAMES)
+    {
+        diag = diag.with_fix(|| (format!("did you mean `{flag} {closest}`?"), Vec::new()));
+    }
+    diag
+}
+
+/// Resolves the `tier` and `native` options of `flick/vm`; `span` locates a
+/// tier written in `flick.toml`.
+#[cfg(any(test, feature = "vm"))]
+pub(crate) fn tier_from_options(
+    tier: Option<&str>,
+    native: Option<&str>,
+    span: Option<Span>,
+) -> Result<VmTier, Diagnostic> {
+    let native = native.map(|value| value == "on");
+    match tier {
+        None => Ok(native.map_or_else(VmTier::default_tier, VmTier::engine)),
+        Some(raw) => VmTier::select(raw, native).ok_or_else(|| invalid_tier(raw, "--tier", span)),
     }
 }
 
@@ -105,50 +174,23 @@ pub(crate) fn resolve_tier_with_options(
     backend_options: &BTreeMap<String, Vec<String>>,
     project: Option<&Project>,
 ) -> Result<VmTier, Vec<Diagnostic>> {
-    let desc = descriptor();
-    let mut diagnostics = Vec::new();
-    let resolved = match options::resolve(&desc, verb, project, backend_options) {
-        Ok(resolved) => Some(resolved),
-        Err(mut errs) => {
-            diagnostics.append(&mut errs);
-            None
-        }
-    };
-
-    let cli_parsed = match cli_tier {
-        Some(raw) => {
-            if let Some(tier) = VmTier::parse(raw) {
-                Some(tier)
-            } else {
-                let mut diag = Diagnostic::new(
-                    codes::P058,
-                    Severity::Error,
-                    format!(
-                        "invalid VM tier `{raw}` for `--vm-tier`; \
-                         expected one of: `0`, `tier0`, `1`, `tier1`, `2`, `tier2`"
-                    ),
-                );
-                if let Some(closest) = suggest::closest(raw, VmTier::VALID) {
-                    diag = diag
-                        .with_fix(|| (format!("did you mean `--vm-tier {closest}`?"), Vec::new()));
-                }
-                diagnostics.push(diag);
-                None
-            }
-        }
-        None => None,
-    };
-
-    if !diagnostics.is_empty() {
-        return Err(diagnostics);
+    let resolved = options::resolve(&descriptor(), verb, project, backend_options)?;
+    let native = resolved.get("native");
+    if let Some(raw) = cli_tier {
+        let native = native.map(|value| value == "on");
+        return VmTier::select(raw, native)
+            .ok_or_else(|| vec![invalid_tier(raw, "--vm-tier", None)]);
     }
-    let resolved_tier = resolved
-        .as_ref()
-        .and_then(|r| r.get("tier"))
-        .and_then(VmTier::parse);
-    Ok(cli_parsed
-        .or(resolved_tier)
-        .unwrap_or_else(VmTier::default_tier))
+    // A tier from `--tier` has no span; one from `flick.toml` points at its value.
+    let span = if backend_options.contains_key("tier") {
+        None
+    } else {
+        project
+            .and_then(|p| p.config.targets.get("vm"))
+            .and_then(|table| table.get("tier"))
+            .map(|entry| entry.value_span)
+    };
+    tier_from_options(resolved.get("tier"), native, span).map_err(|diag| vec![diag])
 }
 
 /// Builds the compiler `TargetOverride` for the `vm` target.
@@ -246,7 +288,7 @@ pub(crate) fn doctor_lines() -> Vec<(Option<bool>, String, String)> {
         vec![(
             Some(true),
             "backend".to_owned(),
-            "flick/vm (in-process, tier 2 default with Cranelift native loops; tier 1 and tier 0 oracle available)"
+            "flick/vm (in-process, the Engine with native code by default; `--native off` and Reference available)"
                 .to_owned(),
         )]
     }
@@ -258,7 +300,8 @@ pub(crate) fn doctor_lines() -> Vec<(Option<bool>, String, String)> {
         vec![(
             Some(true),
             "backend".to_owned(),
-            "flick/vm (in-process, tier 1 default; tier 0 oracle available)".to_owned(),
+            "flick/vm (in-process, the Engine without native code by default; Reference available)"
+                .to_owned(),
         )]
     }
     #[cfg(not(feature = "vm"))]
@@ -321,8 +364,22 @@ mod tests {
         }
     }
 
+    fn vm_project(table: &str) -> Project {
+        project_from(&format!(
+            "schema-version = 1\n[project]\nkind = \"lib\"\n[build]\ntarget = \"vm\"\n\
+             [target.vm]\n{table}"
+        ))
+    }
+
+    fn cli(options: &[(&str, &str)]) -> BTreeMap<String, Vec<String>> {
+        options
+            .iter()
+            .map(|(key, value)| ((*key).to_owned(), vec![(*value).to_owned()]))
+            .collect()
+    }
+
     #[test]
-    fn resolve_tier_accepts_default_and_tier0_and_rejects_invalid() {
+    fn resolve_tier_accepts_default_and_reference_and_rejects_invalid() {
         let default = VmTier::default_tier();
         assert_eq!(resolve_tier(None, None), Ok(default));
         let proj_default = project_from(
@@ -330,48 +387,107 @@ mod tests {
         );
         assert_eq!(resolve_tier(None, Some(&proj_default)), Ok(default));
 
-        let proj = project_from(
-            "schema-version = 1\n[project]\nkind = \"lib\"\n[build]\ntarget = \"vm\"\n\
-             [target.vm]\ntier = \"tier0\"\n",
-        );
-        assert_eq!(resolve_tier(None, Some(&proj)), Ok(VmTier::Tier0));
-        assert_eq!(resolve_tier(Some("0"), Some(&proj)), Ok(VmTier::Tier0));
-        assert_eq!(resolve_tier(Some("tier0"), None), Ok(VmTier::Tier0));
-        assert_eq!(resolve_tier(Some("1"), Some(&proj)), Ok(VmTier::Tier1));
-        assert_eq!(resolve_tier(Some("tier1"), None), Ok(VmTier::Tier1));
-        assert_eq!(resolve_tier(Some("2"), Some(&proj)), Ok(VmTier::Tier2));
-        assert_eq!(resolve_tier(Some("tier2"), None), Ok(VmTier::Tier2));
+        let proj = vm_project("tier = \"reference\"\n");
+        assert_eq!(resolve_tier(None, Some(&proj)), Ok(VmTier::Reference));
+        assert_eq!(resolve_tier(Some("reference"), None), Ok(VmTier::Reference));
+        assert_eq!(resolve_tier(Some("engine"), Some(&proj)), Ok(default));
 
-        let proj_t1 = project_from(
-            "schema-version = 1\n[project]\nkind = \"lib\"\n[build]\ntarget = \"vm\"\n\
-             [target.vm]\ntier = \"tier1\"\n",
+        let proj_engine = vm_project("tier = \"engine\"\n");
+        assert_eq!(resolve_tier(None, Some(&proj_engine)), Ok(default));
+        assert_eq!(
+            resolve_tier(Some("reference"), Some(&proj_engine)),
+            Ok(VmTier::Reference)
         );
-        assert_eq!(resolve_tier(None, Some(&proj_t1)), Ok(VmTier::Tier1));
-        assert_eq!(resolve_tier(Some("0"), Some(&proj_t1)), Ok(VmTier::Tier0));
-        assert_eq!(resolve_tier(Some("2"), Some(&proj_t1)), Ok(VmTier::Tier2));
 
-        let proj_t2 = project_from(
-            "schema-version = 1\n[project]\nkind = \"lib\"\n[build]\ntarget = \"vm\"\n\
-             [target.vm]\ntier = \"tier2\"\n",
-        );
-        assert_eq!(resolve_tier(None, Some(&proj_t2)), Ok(VmTier::Tier2));
-        assert_eq!(resolve_tier(Some("1"), Some(&proj_t2)), Ok(VmTier::Tier1));
-
-        let bad_cli = resolve_tier(Some("tier9"), None).expect_err("bad cli tier");
+        let bad_cli = resolve_tier(Some("enigne"), None).expect_err("bad cli tier");
         assert_eq!(bad_cli[0].code, codes::P058);
-
-        let bad_toml = project_from(
-            "schema-version = 1\n[project]\nkind = \"lib\"\n[target.vm]\ntier = \"3\"\n",
+        assert!(
+            bad_cli[0]
+                .message
+                .contains("expected `reference` or `engine`")
         );
+
+        let bad_toml = vm_project("tier = \"3\"\n");
         let errs = resolve_tier(None, Some(&bad_toml)).expect_err("bad toml tier");
         assert_eq!(errs[0].code, codes::P058);
         assert!(errs[0].span.is_some());
 
-        let unknown_key = project_from(
-            "schema-version = 1\n[project]\nkind = \"lib\"\n[target.vm]\ntire = \"0\"\n",
-        );
+        let unknown_key = vm_project("tire = \"reference\"\n");
         let errs = resolve_tier(None, Some(&unknown_key)).expect_err("unknown key");
         assert_eq!(errs[0].code, codes::P058);
         assert!(errs[0].span.is_some());
+    }
+
+    #[test]
+    fn native_switches_the_engine_and_reference_ignores_it() {
+        let run = |cli_tier, options: &[(&str, &str)], project: Option<&Project>| {
+            resolve_tier_with_options(Verb::Run, cli_tier, &cli(options), project)
+        };
+        assert_eq!(run(None, &[("native", "off")], None), Ok(VmTier::Engine));
+        assert_eq!(
+            run(None, &[("native", "on")], None),
+            Ok(VmTier::EngineNative)
+        );
+        assert_eq!(
+            run(Some("engine"), &[("native", "off")], None),
+            Ok(VmTier::Engine)
+        );
+        assert_eq!(
+            run(Some("reference"), &[("native", "on")], None),
+            Ok(VmTier::Reference)
+        );
+        assert_eq!(
+            run(None, &[("tier", "engine"), ("native", "on")], None),
+            Ok(VmTier::EngineNative)
+        );
+
+        let off = vm_project("tier = \"engine\"\nnative = false\n");
+        assert_eq!(run(None, &[], Some(&off)), Ok(VmTier::Engine));
+        assert_eq!(
+            run(None, &[("native", "on")], Some(&off)),
+            Ok(VmTier::EngineNative)
+        );
+        let on = vm_project("native = true\n");
+        assert_eq!(run(None, &[], Some(&on)), Ok(VmTier::EngineNative));
+        let text = vm_project("native = \"yes\"\n");
+        assert_eq!(
+            run(None, &[], Some(&text)).expect_err("bad native")[0].code,
+            codes::P058
+        );
+    }
+
+    #[test]
+    fn every_tier_from_before_the_rename_names_its_replacement() {
+        for (digit, cli, manifest) in [
+            ("0", "--vm-tier reference", "tier = \"reference\""),
+            (
+                "1",
+                "--vm-tier engine --native off",
+                "tier = \"engine\"` and `native = false",
+            ),
+            ("2", "--vm-tier engine", "tier = \"engine\""),
+        ] {
+            for old in [digit.to_owned(), format!("tier{digit}")] {
+                let errs = resolve_tier(Some(&old), None).expect_err("renamed tier");
+                assert_eq!(errs[0].code, codes::P058);
+                let message = &errs[0].message;
+                assert!(
+                    message.contains(&format!("VM tier `{old}` was renamed")),
+                    "{message}"
+                );
+                assert!(message.contains(&format!("`{cli}`")), "{message}");
+                assert!(message.contains(manifest), "{message}");
+
+                let proj = vm_project(&format!("tier = \"{old}\"\n"));
+                let errs = resolve_tier(None, Some(&proj)).expect_err("renamed manifest tier");
+                assert!(errs[0].span.is_some());
+                let flag = cli.replace("--vm-tier", "--tier");
+                assert!(
+                    errs[0].message.contains(&format!("`{flag}`")),
+                    "{}",
+                    errs[0].message
+                );
+            }
+        }
     }
 }

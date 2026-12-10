@@ -12,11 +12,11 @@ use super::format::{extract_string, extract_value};
 use super::{
     EvalOutcome, HandlerKind, InstalledHandler, InstalledLayer, PrintableEvalOutcome, VmSession,
 };
-use crate::sandbox::{SandboxError, check_program_capabilities};
-use crate::tier0::{
+use crate::reference::{
     ExecutionReport, ProgramOutcome, SessionHandlerKind, SessionRunSpec, Value,
     build_session_layer_value, execute_session_apply, execute_session_step,
 };
+use crate::sandbox::{SandboxError, check_program_capabilities};
 
 impl VmSession {
     pub(super) fn check_link_capabilities(

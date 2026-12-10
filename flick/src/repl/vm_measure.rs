@@ -9,7 +9,9 @@ use std::time::Instant;
 use flick_core::ir::memory::Name as MemoryName;
 use flick_core::repl::PrintableValue;
 use flick_core::types::{Type, show_type};
-use flick_vm::session::{AllocStats, EvalOutcome, PrintableEvalOutcome, ProfileData, Tier1Metrics};
+use flick_vm::session::{
+    AllocStats, EngineMetrics, EvalOutcome, PrintableEvalOutcome, ProfileData,
+};
 
 use super::engine::EngineResponse;
 use super::measure::{
@@ -92,7 +94,7 @@ impl VmReplEngine {
         let mut wall_secs = Vec::with_capacity(parsed.runs);
         let mut first_stdout = String::new();
         let mut first_value: Option<PrintableValue> = None;
-        let mut last_metrics: Option<Tier1Metrics> = None;
+        let mut last_metrics: Option<EngineMetrics> = None;
 
         for run_idx in 0..parsed.runs {
             if interrupt.load(Ordering::Acquire) {

@@ -57,7 +57,7 @@ errors and time-zone names differently.
 | [`flick-backend-js`](./backends/js/) | Sandboxed `flick/js` component emitter, JS FFI adapter and TypeScript content mapper |
 | [`flick-backend-go`](./backends/go/) | Sandboxed `flick/go` component emitter over `flickrt` and embedded `go:ffi` package inspector |
 | [`flick-backend-wasm`](./backends/wasm/) | WebAssembly emitter for WIT components, WASI commands and Node/browser modules |
-| [`flick-vm`](./flick-vm/) | In-process `.fvm` virtual machine: `tier1` register bytecode VM, `tier0` reference-counted oracle, shared `stdlib` kernel and live hot swap |
+| [`flick-vm`](./flick-vm/) | In-process `.fvm` virtual machine: the Engine (`engine`, register bytecode, optionally with native code), Reference (`reference`, the reference-counted oracle), shared `stdlib` kernel and live hot swap |
 | [`flick-vm-wasm`](./flick-vm-wasm/) | Browser/host-embeddable `wasm32` build of `flick-vm` with fuel-sliced cooperative stepping |
 | [`flick`](./flick/) | The `flick` CLI, language server, REPL driver and Wasmtime component host |
 | [`flick-wasm`](./flick-wasm/) | The compiler and IDE core built for the in-browser playground |

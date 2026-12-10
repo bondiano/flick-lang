@@ -92,7 +92,7 @@ formal-proofs:
 formal-certs:
     FLICK_FORMAL_CERTS=1 cargo test -p flick-model --test certs the_certificates_are_fresh
 
-# Certify a run of generated programs, memory-IR Tier 0 traces and tier 1's base translation, and check them with Lean
+# Certify a run of generated programs, memory-IR traces of Reference and the Engine's base translation, and check them with Lean
 model-certs: lean
     cargo test -p flick-model --test certs -- --ignored
     cd formal && ls ../target/certs/Batch/*.lean | xargs -n 1 -P 4 lake env lean
@@ -124,7 +124,7 @@ feature-test:
     for feature in native-js native-project ide contracts; do cargo test -p flick-core --no-default-features --test features --features "embedded-std,$feature" || exit $?; done
     cargo test -p flick-backend --no-default-features --lib --tests
     cargo test -p flick-ffi --no-default-features
-    cargo test -p flick-vm --no-default-features --features "native-host,record-shapes" --lib --test tier2_loops --test tier2_regions --test wasm_deps
+    cargo test -p flick-vm --no-default-features --features "native-host,record-shapes" --lib --test native_loops --test native_regions --test wasm_deps
 
 # The Go runtime of the go target: vet and its unit tests.
 go-test:
@@ -297,12 +297,12 @@ vm-embed: e2e-compiler
     ./target/embed-examples/c/embed-c-host target/embed-examples/c/Game.Score.fvm
     cargo test -p flick-vm-c
 
-# Verify `flick-vm-wasm` in Node: `tests/language` corpus parity against Tier 0,
+# Verify `flick-vm-wasm` in Node: `tests/language` corpus parity against Reference,
 # cooperative stepping / abandon() (AC 3), JS host callbacks, and .fvm round-trip
 vm-wasm: e2e-compiler wasm
     node tools/vm-wasm/index.mjs
 
-# The fixture VM plugin in the wasm32 VM through jco, on tiers 0 and 1
+# The fixture VM plugin in the wasm32 VM through jco, on Reference and the Engine
 vm-wasm-plugins wasm-bindgen="wasm-bindgen": e2e-compiler
     pnpm install --frozen-lockfile
     node --test tools/vm-wasm/plugin_bridge.test.mjs
@@ -338,10 +338,11 @@ perf:
     node tools/perf/index.mjs target/release/flick
 
 # A sampling CPU profile of the standalone VM running a `.fvm` image, with symbols and frame
-# pointers (`perf` on Linux): `just profile-vm app.fvm 1 -- args`. Writes target/profile-vm.data.
-profile-vm image tier="1" *args:
+# pointers (`perf` on Linux): `just profile-vm app.fvm engine off -- args` (tier, then native code
+# `on` or `off`). Writes target/profile-vm.data.
+profile-vm image tier="engine" native="off" *args:
     RUSTFLAGS="-C force-frame-pointers=yes" cargo build --profile profiling -p flick-vm --bin flick-vm
-    perf record -e cpu-clock:u -g -o target/profile-vm.data target/profiling/flick-vm run --vm-tier {{tier}} {{image}} {{args}}
+    perf record -e cpu-clock:u -g -o target/profile-vm.data target/profiling/flick-vm run --vm-tier {{tier}} --native {{native}} {{image}} {{args}}
     perf report -i target/profile-vm.data --stdio --no-children --sort symbol -g none | grep -v "^#" | head -40
 
 # The first function call of a fresh REPL, on a warm and on an empty cache; fails past 500 ms warm

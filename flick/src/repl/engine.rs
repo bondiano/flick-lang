@@ -423,7 +423,7 @@ pub trait ReplEngine {
         }
     }
 
-    /// Measures exact tier-0 VM heap allocations, frees, FBIP reuse, RC ops, and peak live objects (`:alloc`).
+    /// Measures exact Reference VM heap allocations, frees, FBIP reuse, RC ops, and peak live objects (`:alloc`).
     fn measure_alloc(&mut self, _args: &str, _interrupt: Arc<AtomicBool>) -> EngineResponse {
         EngineResponse::Error {
             stdout: String::new(),

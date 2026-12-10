@@ -2,8 +2,8 @@
 
 use flick_backend_support::specialize::SpecExprKind;
 use flick_core::ir::memory::{Instruction, Operation};
-use flick_vm::tier0::{Heap, Value};
-use flick_vm::tier1;
+use flick_vm::engine;
+use flick_vm::reference::{Heap, Value};
 
 use super::specialize_and_lower_source;
 
@@ -56,7 +56,7 @@ let main row = row.x
             ("x".into(), Value::Float(7.0)),
         ])
         .expect("record");
-    let value = tier1::execute_program(&mut heap, &program, &entry, vec![row], 500)
+    let value = engine::execute_program(&mut heap, &program, &entry, vec![row], 500)
         .expect("prepare specialized read")
         .expect("execute specialized read")
         .value;

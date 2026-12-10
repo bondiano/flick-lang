@@ -1,13 +1,13 @@
 //! Tier-neutral CLI command specification, argument parsing, help rendering,
 //! shell completion generation, and resumable command execution.
 //!
-//! Both tier 0 and tier 1 delegate every [`CliIntrinsic`] directly to this
-//! module over [`crate::tier0::Heap`].
+//! Both Reference and the Engine delegate every [`CliIntrinsic`] directly to this
+//! module over [`crate::reference::Heap`].
 
 use flick_core::ir::memory::CliIntrinsic;
 
+use crate::reference::{Data, Error, Heap, Value};
 use crate::stdlib::hooks::{Fuel, VmHooks, charge};
-use crate::tier0::{Data, Error, Heap, Value};
 
 mod args;
 mod completions;

@@ -29,13 +29,13 @@ use flick_model::types::Type;
 use flick_vm::image::{
     SaveSelection, VmImage, build_static_image, execute_image_main_with_args, execute_image_program,
 };
-use flick_vm::session::{EvalOutcome, VmSession};
-use flick_vm::stdlib;
-use flick_vm::tier0::{
+use flick_vm::reference::{
     Error as MemoryError, ExecutionReport, Heap, HostMode, ProgramOutcome, Value,
     execute_main_program_outcome_with_host as tier0_exec_main,
     execute_program_outcome as tier0_exec_program,
 };
+use flick_vm::session::{EvalOutcome, VmSession};
+use flick_vm::stdlib;
 
 fn values_structurally_equal(h0: &Heap, v0: &Value, h1: &Heap, v1: &Value) -> Result<bool, String> {
     match (v0, v1) {

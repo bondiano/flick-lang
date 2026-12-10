@@ -8,9 +8,9 @@ use c_ffi_support::{
     run_sandboxed_on_tier,
 };
 use flick_vm::ffi::{FOREIGN_THREAD_CALLBACK_MESSAGE, FfiLinkErrorKind, link_program};
+use flick_vm::reference::{Error, ProgramOutcome};
 use flick_vm::sandbox::{Capability, CapabilitySet, SandboxConfig};
 use flick_vm::stdlib::format_uncaught_cause;
-use flick_vm::tier0::{Error, ProgramOutcome};
 
 #[test]
 fn funcref_callbacks_run_repeatedly_on_owning_thread_and_refuse_foreign_pthread() {
@@ -125,7 +125,11 @@ let main () =
     let denied_link = link_program(&missing_lib.program, denied_sandbox.capabilities)
         .expect_err("denied ffi must fail before dlopen");
     assert_eq!(denied_link.kind, FfiLinkErrorKind::CapabilityDenied);
-    for tier in [ExecTier::Tier0, ExecTier::Tier1, ExecTier::Tier2] {
+    for tier in [
+        ExecTier::Reference,
+        ExecTier::Engine,
+        ExecTier::EngineNative,
+    ] {
         let (mut heap, report) = run_sandboxed_on_tier(&missing_lib, tier, &denied_sandbox);
         assert_eq!(report.stdout, "");
         match &report.outcome {

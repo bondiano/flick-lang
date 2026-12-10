@@ -1,4 +1,4 @@
-//! Inline JavaScript bridge for browser WebAssembly Tier-2 loop and
+//! Inline JavaScript bridge for browser WebAssembly loop and
 //! pure-region module instantiation and arena memory access.
 
 use wasm_bindgen::prelude::*;

@@ -1,0 +1,238 @@
+//! Backend-agnostic native pure-region instantiation, entry execution,
+//! `reference::Heap` marshaling/unmarshaling with `CellHandle` identity preservation,
+//! and zero-leak Engine bailout replay.
+
+#![cfg(feature = "wasm-region-emit")]
+
+use std::sync::Arc;
+
+use super::RegionEntryMeta;
+use super::emit::encode_and_validate_region_module;
+use super::facts::RegionFacts;
+use super::layout::{
+    BAILOUT_ARENA_LIMIT, BAILOUT_CELL_IDENTITY, BAILOUT_TRAP, BAILOUT_UNREPRESENTABLE,
+    HOOK_FORCE_ARENA_LIMIT, HOOK_FORCE_GUARD, HOOK_FORCE_TRAP, RegionTables, val_initializing,
+    val_uninit,
+};
+use super::runtime_marshal::marshal_reg;
+use super::runtime_unmarshal::unmarshal_reg;
+use super::select::RegionPlan;
+use crate::engine::machine_state::{GlobalState, RegVal};
+use crate::engine::native::backend::{
+    RegionBackend, RegionExecution, RegionInstantiateSpec, RegionModuleHandle,
+};
+use crate::engine::native::hooks::{RegionBailoutHook, RegionBailoutKind};
+use crate::engine::opcode::Prepared as EnginePrepared;
+use crate::reference::Heap;
+
+const HEAVY_BOUNDARY_NODES: usize = 1024;
+
+pub(crate) enum RegionRunOutcome {
+    Completed {
+        result: RegVal,
+        remaining_fuel: u64,
+        heavy_boundary: bool,
+    },
+    Bailout {
+        kind: RegionBailoutKind,
+        heavy_boundary: bool,
+    },
+}
+
+pub(crate) fn encode_and_instantiate_plan(
+    bytecode: &EnginePrepared,
+    plan: &RegionPlan,
+    backend: &dyn RegionBackend,
+) -> Result<(Vec<u8>, Box<dyn RegionModuleHandle>), String> {
+    let facts = RegionFacts::analyze(bytecode, plan);
+    let mut tables = RegionTables::build(bytecode, plan);
+    let wasm_bytes = encode_and_validate_region_module(bytecode, plan, &facts, &mut tables)?;
+    let spec = RegionInstantiateSpec {
+        referenced_globals: plan.referenced_globals.clone(),
+        entries: plan
+            .entries
+            .iter()
+            .map(|entry| (entry.code, entry.param_count))
+            .collect(),
+    };
+    let handle = backend.instantiate_region(&wasm_bytes, &spec, Arc::new(tables))?;
+    Ok((wasm_bytes, handle))
+}
+
+#[expect(
+    clippy::too_many_lines,
+    clippy::too_many_arguments,
+    reason = "marshaling boundary executes entry and handles bailout paths"
+)]
+pub(crate) fn execute_region_entry(
+    handle: &dyn RegionModuleHandle,
+    meta: &RegionEntryMeta,
+    heap: &mut Heap,
+    bytecode: &EnginePrepared,
+    execution: usize,
+    globals: &[GlobalState],
+    args: &[RegVal],
+    fuel: u64,
+    stack_budget: i32,
+    hook: RegionBailoutHook,
+) -> RegionRunOutcome {
+    let mut outcome = RegionRunOutcome::Bailout {
+        kind: RegionBailoutKind::Trap,
+        heavy_boundary: false,
+    };
+    let acquired = handle.with_execution(&mut |exec: &mut dyn RegionExecution| {
+        exec.host_data_mut().reset();
+        let fuel_i64 = if fuel == u64::MAX {
+            i64::MAX
+        } else {
+            i64::try_from(fuel).unwrap_or(i64::MAX)
+        };
+        let flags = match hook {
+            RegionBailoutHook::ForceWasmTrap => HOOK_FORCE_TRAP,
+            RegionBailoutHook::ForceArenaLimit => HOOK_FORCE_ARENA_LIMIT,
+            RegionBailoutHook::ForceWasmGuard => HOOK_FORCE_GUARD,
+            _ => 0,
+        };
+        if !exec.reset_state(fuel_i64, flags, stack_budget) {
+            outcome = RegionRunOutcome::Bailout {
+                kind: RegionBailoutKind::Trap,
+                heavy_boundary: false,
+            };
+            return;
+        }
+
+        // Seed referenced globals from live Machine::globals so VmSession hot swaps
+        // and persistent/migrated globals are strictly observed.
+        for &gid in &meta.referenced_globals {
+            let gval = match globals.get(gid) {
+                Some(GlobalState::Initializing) => val_initializing(),
+                Some(GlobalState::Ready(reg)) => {
+                    match marshal_reg(exec, heap, bytecode, execution, reg) {
+                        Ok(v) => v,
+                        Err(kind) => {
+                            outcome = RegionRunOutcome::Bailout {
+                                kind,
+                                heavy_boundary: exec.host_data().boundary_nodes
+                                    > HEAVY_BOUNDARY_NODES,
+                            };
+                            return;
+                        }
+                    }
+                }
+                _ => val_uninit(),
+            };
+            exec.set_user_global(gid, gval);
+        }
+
+        let mut inline_args = [0_u64; 8];
+        let mut overflow_args = Vec::new();
+        let arg_slice: &[u64] = if args.len() <= inline_args.len() {
+            for (idx, arg) in args.iter().enumerate() {
+                match marshal_reg(exec, heap, bytecode, execution, arg) {
+                    Ok(v) => inline_args[idx] = v,
+                    Err(kind) => {
+                        outcome = RegionRunOutcome::Bailout {
+                            kind,
+                            heavy_boundary: exec.host_data().boundary_nodes > HEAVY_BOUNDARY_NODES,
+                        };
+                        return;
+                    }
+                }
+            }
+            &inline_args[..args.len()]
+        } else {
+            overflow_args.reserve(args.len());
+            for arg in args {
+                match marshal_reg(exec, heap, bytecode, execution, arg) {
+                    Ok(v) => overflow_args.push(v),
+                    Err(kind) => {
+                        outcome = RegionRunOutcome::Bailout {
+                            kind,
+                            heavy_boundary: exec.host_data().boundary_nodes > HEAVY_BOUNDARY_NODES,
+                        };
+                        return;
+                    }
+                }
+            }
+            &overflow_args
+        };
+
+        let Some(ret_bits) = exec.call_entry(meta.code, arg_slice) else {
+            outcome = RegionRunOutcome::Bailout {
+                kind: RegionBailoutKind::Trap,
+                heavy_boundary: exec.host_data().boundary_nodes > HEAVY_BOUNDARY_NODES,
+            };
+            return;
+        };
+
+        let bailout_code = exec.bailout_code();
+        if bailout_code != 0 {
+            let kind = match bailout_code {
+                BAILOUT_ARENA_LIMIT => RegionBailoutKind::ArenaLimit,
+                BAILOUT_UNREPRESENTABLE => RegionBailoutKind::UnrepresentableValue,
+                BAILOUT_CELL_IDENTITY => RegionBailoutKind::CellIdentity,
+                BAILOUT_TRAP => RegionBailoutKind::Trap,
+                _ => RegionBailoutKind::Guard,
+            };
+            outcome = RegionRunOutcome::Bailout {
+                kind,
+                heavy_boundary: exec.host_data().boundary_nodes > HEAVY_BOUNDARY_NODES,
+            };
+            return;
+        }
+        if exec.unwind_loop() >= 0 {
+            outcome = RegionRunOutcome::Bailout {
+                kind: RegionBailoutKind::Guard,
+                heavy_boundary: exec.host_data().boundary_nodes > HEAVY_BOUNDARY_NODES,
+            };
+            return;
+        }
+
+        let mut unmarshal_nodes = 0usize;
+        let result = match unmarshal_reg(
+            exec,
+            heap,
+            bytecode,
+            execution,
+            ret_bits,
+            &mut unmarshal_nodes,
+        ) {
+            Ok(reg) => reg,
+            Err(kind) => {
+                outcome = RegionRunOutcome::Bailout {
+                    kind,
+                    heavy_boundary: exec
+                        .host_data()
+                        .boundary_nodes
+                        .saturating_add(unmarshal_nodes)
+                        > HEAVY_BOUNDARY_NODES,
+                };
+                return;
+            }
+        };
+
+        let remaining_fuel = if fuel == u64::MAX {
+            u64::MAX
+        } else {
+            u64::try_from(exec.fuel().max(0)).unwrap_or(0)
+        };
+
+        outcome = RegionRunOutcome::Completed {
+            result,
+            remaining_fuel,
+            heavy_boundary: exec
+                .host_data()
+                .boundary_nodes
+                .saturating_add(unmarshal_nodes)
+                > HEAVY_BOUNDARY_NODES,
+        };
+    });
+
+    if !acquired {
+        return RegionRunOutcome::Bailout {
+            kind: RegionBailoutKind::Trap,
+            heavy_boundary: false,
+        };
+    }
+    outcome
+}

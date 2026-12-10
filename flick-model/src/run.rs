@@ -19,7 +19,7 @@ use crate::decls::Decls;
 use crate::eval::{Machine, Outcome, Program};
 use crate::syntax::{Name, Path, Term};
 use crate::translate;
-use flick_vm::tier0::{
+use flick_vm::reference::{
     Error as MemoryError, ExecutionReport, Heap, HostBridge, HostMode, ProgramOutcome, Stats,
     Value, execute_main_program_outcome_with_host, execute_main_with_bridge_and_inits,
     execute_rooted_main_program_outcome_with_host,
