@@ -21,6 +21,7 @@ codegen/call_site
 codegen/eval_order
 codegen/local_functions
 codegen/local_generic
+codegen/local_array
 codegen/local_state_counter
 codegen/local_state_errors
 codegen/local_state_passes

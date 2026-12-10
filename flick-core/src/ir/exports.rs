@@ -106,7 +106,8 @@ fn projection(module: &Module, name: &str) -> Option<Projection> {
     })
 }
 
-/// The supplied arrows of an exported value whose last stage is Sync.
+/// The supplied arrows of an exported value whose last stage is Sync and
+/// reads services: a stage of local state alone needs none and runs at once.
 fn sync_stages(scheme: &Type) -> Option<usize> {
     let mut ty = scheme;
     let mut stages = 0;
@@ -120,7 +121,9 @@ fn sync_stages(scheme: &Type) -> Option<usize> {
                 stages += 1;
                 match effects {
                     None => ty = result,
-                    Some(effects) => return effects.sync.then_some(stages),
+                    Some(effects) => {
+                        return (effects.sync && effects.local_arrow().is_none()).then_some(stages);
+                    }
                 }
             }
             _ => return None,
@@ -174,6 +177,24 @@ mod tests {
                 name: "Enum".to_owned(),
             }]
         );
+    }
+
+    /// A stage of local state alone reads no services: a pure caller in
+    /// another module runs it at once, so it is not a Sync export.
+    #[test]
+    fn a_local_function_is_not_a_sync_export() {
+        let text = "module App exposing (Cell, cell, bump)\n\n\
+                    type alias Cell = { mut value : Int }\n\n\
+                    cell : Int ->{mut s} Local s Cell\nlet cell n = { value = n }\n\n\
+                    bump : Local s Cell -> Unit ->{mut s} Unit\n\
+                    let bump c () = c.value = c.value + 1\n";
+        let exports = lower_text("App", text).expect("lowers").exports;
+        assert!(
+            exports.values.iter().all(|v| v.sync.is_none()),
+            "{:?}",
+            exports.values
+        );
+        assert_eq!(exports.values.len(), 2);
     }
 
     /// An exported projection, the accessor or the explicit `fun` alike,
