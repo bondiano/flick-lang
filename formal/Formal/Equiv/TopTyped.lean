@@ -270,10 +270,10 @@ theorem kont_app_not_pure {Θ p ℓ u t} (h : Typ S [] Θ [] (.app (.kont p ℓ)
   obtain ⟨_, _, _, _, hl, -⟩ := hf.kont_arrow
   simp at hl
 
-/-- A pure step preserves typing at the pure stage in the empty store. -/
-theorem _root_.Flick.Typ.pstep {root Θ e e' t} (hroot : RootTy S root)
-    (h : Typ S [] Θ [] e (.ex t .pure)) (hs : PStep root e e') :
-    Typ S [] Θ [] e' (.ex t .pure) := by
+/-- A pure step preserves the typing of a closed term. -/
+theorem _root_.Flick.Typ.pstep {root Ψ Θ e e' t φ} (hroot : RootTy S root)
+    (h : Typ S Ψ Θ [] e (.ex t φ)) (hs : PStep root e e') :
+    Typ S Ψ Θ [] e' (.ex t φ) := by
   cases hs with
   | head hE hh =>
     obtain ⟨_, _, _, _, hr, _, _, back, -⟩ := ctx_typing _ hE hh.not_value h
@@ -284,9 +284,9 @@ theorem _root_.Flick.Typ.pstep {root Θ e e' t} (hroot : RootTy S root)
     have h' := back.id [] _ (by simpa using glob_preservation hroot hr hg)
     simpa using h'
 
-theorem _root_.Flick.Typ.psteps {root Θ e e' t} (hroot : RootTy S root)
-    (h : Typ S [] Θ [] e (.ex t .pure)) (hs : PSteps root e e') :
-    Typ S [] Θ [] e' (.ex t .pure) := by
+theorem _root_.Flick.Typ.psteps {root Ψ Θ e e' t φ} (hroot : RootTy S root)
+    (h : Typ S Ψ Θ [] e (.ex t φ)) (hs : PSteps root e e') :
+    Typ S Ψ Θ [] e' (.ex t φ) := by
   induction hs with
   | refl => exact h
   | step s _ ih => exact ih (h.pstep hroot s)

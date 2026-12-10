@@ -508,3 +508,13 @@ fn typed_holes_fix_preview_let_bang_drop_last_and_reset() {
     assert!(!wasm.drop_last());
     assert_eq!(json(&wasm.type_of("answer"))["ok"], false);
 }
+
+#[test]
+fn a_session_prepared_before_its_first_phrase_still_starts_at_p1() {
+    let mut wasm = ReplSession::new();
+    ReplSession::prepare();
+    assert_eq!(wasm.phrase_count(), 0);
+    let first = json(&wasm.submit("1 + 2"));
+    assert_eq!(first["ok"], true, "{first}");
+    assert_eq!(first["phrase"]["module"], "Repl.P1");
+}

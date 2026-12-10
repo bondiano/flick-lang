@@ -9,17 +9,30 @@ use flick_core::project::Compilation;
 use flick_core::repl::{
     Accepted, DocLink, FixPlan, HandlerStyle, LetBang, Session as CoreSession, TypePrintContext,
     collapse_repeated_notes, format_fix_diff, format_fix_report, lower_compilation,
+    prepare_builtins,
 };
 use flick_core::source::SourceMap;
 use flick_core::types::{Elem, Row, Type, show_signature, show_type};
 use serde_json::{Map, Value, json};
+use wasm_bindgen::prelude::*;
 
 use crate::component::base64_encode;
 use crate::utf16::{Utf16Cursor, positions_in_sources};
 
+use super::ReplSession;
 #[cfg(not(target_arch = "wasm32"))]
 use super::js_emit::EmittedJsChunk;
 use super::js_emit::PreparedJs;
+
+#[wasm_bindgen]
+impl ReplSession {
+    /// Checks the built-in interfaces and lowers the built-in modules every
+    /// phrase reaches, so the first phrase answers as fast as later ones.
+    /// They are shared by every session, whose phrases stay as they were.
+    pub fn prepare() {
+        prepare_builtins();
+    }
+}
 
 /// Encodes `diagnostics` in `flick check --diagnostics json` event format with
 /// UTF-16 `from`, `to`, and `at` offsets against `session.sources()`.

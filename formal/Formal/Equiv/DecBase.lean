@@ -119,7 +119,8 @@ theorem Sim.dec_base_sz : ∀ (n : Nat) {W : World} {x : Pos} {r t : Tm}, t.sz �
     | etaA => exact (hrv .lam).elim
     | globC _ _ _ _ hv => exact (hrv hv).elim
     | betaC _ _ _ hv | projC _ _ _ _ hv => exact (hrv hv).elim
-    | projA hB hE hw _ _ hs => exact Dec.act rfl (.projA (hW.B.1 hB) (hW.E.1 hE) hw (hs.mono hW))
+    | projA hB hE hw hg _ hs =>
+      exact Dec.act rfl (.projA (hW.B.1 hB) (hW.E.1 hE) hw (hW.R ▸ hg) (hs.mono hW))
     | etaRA | etaRC => exact (hrv .lam).elim
     | betaA hB hE ha _ hs => exact Dec.act rfl (.betaA (hW.B.1 hB) (hW.E.1 hE) ha (hs.mono hW))
     | globA hB hE hg hc hv hv' hn hs =>

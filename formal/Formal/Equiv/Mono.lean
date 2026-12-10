@@ -232,15 +232,15 @@ theorem Sim.mono {W' : World} (hW : W.le W') {x : Pos} {a b : Tm} (h : Sim W x a
   | etaA hB hE hb hf hf' _ hn ih => exact .etaA (hW.B.1 hB) (hW.E.1 hE) hb hf hf' ih hn
   | etaC hB hE hb hf hf' _ hn ih => exact .etaC (hW.B.1 hB) (hW.E.1 hE) hb hf hf' ih hn
   | globA hB hE hg hc hv hv' hn _ ih =>
-    exact .globA (hW.B.1 hB) (hW.E.1 hE) (hW.R ▸ hg) hc hv hv' hn ih
+    exact .globA (hW.B.1 hB) (hW.E.1 hE) (hW.R ▸ hg) hc (hW.R ▸ hv) hv' hn ih
   | globC hB hE hg hc hv hv' hn _ ih =>
-    exact .globC (hW.B.1 hB) (hW.E.1 hE) (hW.R ▸ hg) hc hv hv' hn ih
+    exact .globC (hW.B.1 hB) (hW.E.1 hE) (hW.R ▸ hg) hc hv (hW.R ▸ hv') hn ih
   | betaA hB hE ha hv _ hr ih => exact .betaA (hW.B.1 hB) (hW.E.1 hE) ha hv ih hr
   | betaC hB hE ha hv hb hn _ hr ih => exact .betaC (hW.B.1 hB) (hW.E.1 hE) ha hv hb hn ih hr
   | etaRA hB hE ha hf hl _ hn ih => exact .etaRA (hW.B.1 hB) (hW.E.1 hE) ha hf hl ih hn
   | etaRC hB hE ha hf hr _ hb hn ih => exact .etaRC (hW.B.1 hB) (hW.E.1 hE) ha hf hr ih hb hn
-  | projA hB hE hw hv hv' _ ih => exact .projA (hW.B.1 hB) (hW.E.1 hE) hw hv hv' ih
-  | projC hB hE hw hv hv' hn _ ih => exact .projC (hW.B.1 hB) (hW.E.1 hE) hw hv hv' hn ih
+  | projA hB hE hw hv hv' _ ih => exact .projA (hW.B.1 hB) (hW.E.1 hE) hw (hW.R ▸ hv) hv' ih
+  | projC hB hE hw hv hv' hn _ ih => exact .projC (hW.B.1 hB) (hW.E.1 hE) hw (hW.R ▸ hv) hv' hn ih
   | _ => constructor <;> assumption
 
 theorem FrS.mono {W' : World} (hW : W.le W') {F F' : Frame} (h : FrS W F F') : FrS W' F F' := by

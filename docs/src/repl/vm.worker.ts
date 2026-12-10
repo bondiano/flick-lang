@@ -104,6 +104,8 @@ const ensureInit = async (
   }
   if (compiler === undefined) {
     compiler = new ReplSession();
+    // Before "Ready", so the first phrase does not check and lower the standard library.
+    ReplSession.prepare();
   }
   if (vm === undefined) {
     const cfgJson = config === undefined ? undefined : JSON.stringify(config);

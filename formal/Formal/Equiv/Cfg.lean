@@ -149,13 +149,24 @@ theorem OneShot.not_final {μ : List Tm} {τ : Option (Nat × Nat)} {t t' : Tm}
   · cases hf
   all_goals cases h
 
+/-- A thread that runs a body or a field is not finished: the term it runs raises nothing and
+unwinds nothing. -/
+theorem Run.not_final {t t' : Tm} (h : Run W t t') : ¬ Final t := by
+  obtain ⟨E, -, a, -, -, rfl, -, -, -, -, -, -, hna, hpe, -⟩ := h
+  intro hf
+  obtain ⟨rfl, hf | ⟨v, hv, rfl⟩ | ⟨p, ℓ, c, rfl⟩⟩ := final_plug hna hf
+  · exact hna hf
+  · exact hpe.no_raise .refl [] v OkE.nil hv rfl
+  · exact hpe.no_unw .refl [] p ℓ c OkE.nil rfl
+
 /-- A child that the left side finishes is caught up on the right. -/
 theorem ThR.fcu {μ μ₂ : List Tm} {τ : Option (Nat × Nat)} {k k₂ : Tm} (h : ThR W μ τ k k₂)
     (hf : Final k) (hst : StR W μ μ₂) (hcl : W.B → k.Closed ∧ k₂.Closed) :
     ∃ W' μ₂' k₂', RJ W μ₂ k₂ W' μ₂' k₂' ∧ Final k₂' ∧ ThR W' μ τ k k₂' ∧ StR W' μ μ₂' := by
-  rcases h with h | h
+  rcases h with h | h | h
   · obtain ⟨W', μ₂', k₂', r, hk, s⟩ := h.fcu rfl hf μ₂ hst hcl
     exact ⟨W', μ₂', k₂', r, hk, .inl s, r.st _ hst⟩
+  · exact (h.not_final hf).elim
   · exact (h.not_final hf).elim
 
 theorem ThR.mono {W' : World} {μ : List Tm} {τ : Option (Nat × Nat)} {t t' : Tm}
