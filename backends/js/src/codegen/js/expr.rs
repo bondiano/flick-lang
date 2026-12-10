@@ -182,11 +182,19 @@ impl<'d> Gen<'_, 'd> {
     }
 
     fn with_owner_evidence(&mut self, owner: &Expr, body: &Expr) -> Js<'d> {
+        #[cfg(feature = "source-maps")]
+        let span = body.span;
         let owner = self.expr(owner);
         let body = self.gen_block(body);
         let thunk = if self.kernel { body } else { self.thunk(body) };
         let with = self.rt("withOwnerEvidence");
         let called = call(self.a, with, &[owner, thunk]);
+        // a traced run names what the call acquires by the line of this call
+        #[cfg(feature = "source-maps")]
+        let called = {
+            let mark = self.mark(span);
+            called.marked_by(self.a, Some(mark))
+        };
         self.run(None, called)
     }
 

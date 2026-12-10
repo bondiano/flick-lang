@@ -3,9 +3,9 @@
 import type { FileHandle } from "node:fs/promises";
 
 import { tag } from "../tags.ts";
-import type { Run } from "./fiber.ts";
+import { type Run, currentCtx } from "./fiber.ts";
 import { nodeFs } from "./host.ts";
-import { addFinalizer, foreignAsync } from "./owner.ts";
+import { addTo, foreignAsync } from "./owner.ts";
 
 type Kind = "OpenError" | "ReadError" | "WriteError";
 
@@ -28,7 +28,8 @@ const isHandle = (value: unknown): value is FileHandle =>
 export function* fileOpen(path: string): Run {
   const handle: unknown = yield foreignAsync(() => nodeFs().promises.open(path, "r"), failure("OpenError"));
   if (!isHandle(handle)) throw new TypeError("node:fs returned no file handle");
-  yield addFinalizer(() => foreignAsync(() => handle.close()));
+  // traced as the adapter and Go trace it: an `acquire_release`
+  yield addTo(currentCtx().owner, () => foreignAsync(() => handle.close()), false, "acquire_release");
   return handle;
 }
 

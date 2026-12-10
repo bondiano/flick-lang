@@ -2,7 +2,9 @@ package flickrt
 
 import (
 	"os"
+	"runtime"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 )
@@ -25,8 +27,10 @@ import (
 //	end o f x      a child ends: ok, fail (a typed failure or a defect) or int
 //	sup o f        its supervisor is called
 //	watched o f    its watcher is done
-//	fin o i        a finalizer is added to the stack
-//	now o i        a finalizer is added after C5 and runs at once
+//	fin o i api at a finalizer is added to the stack by the binding `api`
+//	               (acquire_release, add_finalizer, add_finalizer_exit,
+//	               add_close), acquired at `at`, `path:line`, when known
+//	now o i api at a finalizer is added after C5 and runs at once
 //	run o i        a finalizer starts
 //	track o t      the owner waits for a foreign call
 //	settle o t     the call settled
@@ -105,6 +109,21 @@ func (o *Owner) tracePhase(phase string) {
 		traceEvent("phase", "o", o.trace, "c", phase)
 	}
 }
+
+// traceCaller is the Flick line, `path:line`, that calls the caller of
+// traceCaller, as the `//line` directives of the generated code name it;
+// "" when that is not Flick code, as in the standard library.
+func traceCaller() string {
+	_, file, line, ok := runtime.Caller(2)
+	if !ok || !strings.HasSuffix(file, ".fl") {
+		return ""
+	}
+	return file + ":" + strconv.Itoa(line)
+}
+
+// traceSite is the site of what `fb` acquires: the Flick line of the last
+// call that passed it owner evidence, or "" when none did.
+func traceSite(fb *Fiber) string { return fb.state.site }
 
 // traceChild is the id of a child, given at its spawn.
 func traceChild(c *child) int64 {
