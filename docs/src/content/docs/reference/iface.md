@@ -62,6 +62,7 @@ later arguments do not enter that lexical environment.
 | `exports` | the module's interface, in the order of its `exposing` list |
 | `hidden` | constructors of exported types that are not exported, so an import of one gets a precise `FLICK-R005`; omitted when empty |
 | `docs` | the `///` comment of each export the module declares, by name, which its `.d.ts` carries as JSDoc; omitted when empty |
+| `passes` | the service rows each exported value passes through: it takes no runtime step of its own beyond calls at those rows and raises, so a `mut` block of a pure function may call it with local callbacks; omitted when empty |
 | `instances` | the instances of the module and of every module it depends on, except built-in ones; omitted when empty |
 | `invariants` | the invariant of each exported type with one the compiler proves, such as a refined type, of the module and of every module it depends on: the type, its hidden constructor, its `check` and `value`, the member that proves one, the base and the check as a formula; an importer checks it against the exports before `T.prove` reads it; omitted when empty |
 | `proofs` | the names of the proofs the module declares, which a proof of an importer may use as `M.name`: the importer replays each one before it relies on it, so no success is read from the interface; omitted when empty |
