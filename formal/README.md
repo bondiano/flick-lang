@@ -46,7 +46,12 @@ signature and golden certificates.
   exactly which effects survive a block. `export_safe` characterizes a
   footprint check for handles inside aggregates, closure environments and
   polymorphic values. `counter_fresh` shows that two increments return the
-  initial value plus two and preserve every older cell. See [the boundary conditions](../docs/formal/regions.md#local-state).
+  initial value plus two and preserve every older cell. With typed errors,
+  `discharge_handle_comm` shows that catching inside or around a block
+  agrees, `mem_discharge_error` and `runtime_survives_discharge` that errors
+  and `->{}` steps outlive it, `local_block_pure` that a block of a pure
+  function whose errors are all handled leaves nothing, and
+  `error_exit_safe` that an escaping error passes the export test. See [the boundary conditions](../docs/formal/regions.md#local-state).
 
 - **Source ownership, loans, and handoff** (`Formal/Ownership.lean`,
   [`ownership.md`](../docs/formal/ownership.md)). Models source-level

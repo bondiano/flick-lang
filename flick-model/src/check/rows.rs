@@ -26,7 +26,9 @@ impl Checker<'_> {
     }
 
     fn within_deferred(&mut self, a: &Row, b: &Row, defer: bool) -> Check<()> {
-        let (a, b) = (self.zonk_row(a), self.zonk_row(b));
+        let (mut a, b) = (self.zonk_row(a), self.zonk_row(b));
+        // failing needs no service: the errors are checked on their own
+        a.elems.remove(&super::expr::fails());
         if self.row_implied(&a, &b) {
             return Ok(());
         }
@@ -228,12 +230,32 @@ impl Checker<'_> {
                 Stage::Runtime(self.sum(&r, r2)?, self.sum(&e, e2)?)
             }
         };
+        self.stage = self.settle_fails(&self.stage.clone());
         Ok(())
+    }
+
+    /// A stage that only fails, with no error left, is pure.
+    pub(super) fn settle_fails(&self, s: &Stage) -> Stage {
+        match s {
+            Stage::Runtime(r, e) => {
+                let (r, e) = (self.zonk_row(r), self.zonk_row(e));
+                // `->{}` is a runtime step: only the marker makes one pure
+                let only_fails = r.vars.is_empty()
+                    && r.elems.len() == 1
+                    && r.elems.contains_key(&super::expr::fails());
+                if only_fails && e.is_none() {
+                    Stage::Pure
+                } else {
+                    s.clone()
+                }
+            }
+            Stage::Pure => Stage::Pure,
+        }
     }
 
     /// `φ ⊑ φ'`: `R⟨…⟩ ⋢ P` (`FLICK-E001`), and rows include.
     pub(super) fn stage_within(&mut self, a: &Stage, b: &Stage) -> Check<()> {
-        match (a, b) {
+        match (&self.settle_fails(a), b) {
             (Stage::Pure, _) => Ok(()),
             (Stage::Runtime(..), Stage::Pure) => error(
                 "⊑",

@@ -30,6 +30,20 @@ fn state() -> Path {
     Path::new("$storage", "State")
 }
 
+/// Marks a step that, besides its errors, only runs local code: a raise or a
+/// local arrow's call once its region is discharged. A `try` that handles
+/// its errors leaves nothing of it, while a `->{}` step stays a runtime step.
+pub(in crate::check) fn fails() -> Path {
+    Path::new("$storage", "Fails")
+}
+
+/// A stage that does no more than fail with `errors`.
+fn failing(errors: &Row) -> Stage {
+    let mut row = Row::none();
+    row.elems.insert(fails(), Rc::from([]));
+    Stage::Runtime(row, errors.clone())
+}
+
 impl Checker<'_> {
     pub(in crate::check) fn storage_steps(&self) -> u64 {
         self.local_blocks.iter().map(|(_, steps)| steps).sum()
@@ -127,10 +141,28 @@ impl Checker<'_> {
         }
         let residual = if row.is_none() && errors.is_none() {
             Stage::Pure
+        } else if row.is_none() {
+            failing(errors)
         } else {
             Stage::Runtime(row, errors.clone())
         };
         Ok(Some(residual))
+    }
+
+    /// Whether the code being checked is local: in a `mut` block, or the body
+    /// of a local arrow, whose services are `mut s` alone.
+    pub(in crate::check) fn in_local_code(&self) -> bool {
+        !self.local_blocks.is_empty()
+            || matches!(&self.stage_bound, Some(Stage::Runtime(row, _))
+                if row.elems.len() == 1 && row.elems.contains_key(&state()) && row.vars.is_empty())
+    }
+
+    /// The stage of a raise in local code, which only fails.
+    pub(in crate::check) fn raise_stage(&self, stage: &Stage) -> Stage {
+        match stage {
+            Stage::Runtime(row, errors) if self.zonk_row(row).is_none() => failing(errors),
+            other => other.clone(),
+        }
     }
 
     fn storage_receiver_row(&mut self, owner: &CheckedOwner, handle: &Term) -> Check<Type> {
