@@ -155,8 +155,8 @@ pub(crate) use builtins::check_sources;
 pub use builtins::{Checked, check_after};
 pub use builtins::{
     STD_PRELUDE, builtin_sources, builtins, builtins_of, check_each, check_one_for_lowering,
-    implicit_go_bindings, implicit_package_of, implicit_target_dependencies, install_builtins,
-    official_modules_named, sees_module, std_prelude, try_builtins,
+    implicit_go_bindings, implicit_package_abi, implicit_package_of, implicit_target_dependencies,
+    install_builtins, official_modules_named, sees_module, std_prelude, try_builtins,
 };
 pub use class_members::class_defaults;
 pub use classes::{Dict, Match, STRUCTURAL, match_type, which};

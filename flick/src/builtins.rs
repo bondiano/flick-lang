@@ -313,10 +313,19 @@ fn location(stages_by_class: bool) -> Option<(PathBuf, String, String)> {
     Some((dir, binary, name))
 }
 
+/// The go binding tables of the run's packages, each a resource of its
+/// package named `go/bindings/<package>/<file>`: a build and a REPL session
+/// hand them to the go backend alike.
+pub fn go_binding_tables() -> impl Iterator<Item = (String, &'static str)> {
+    (types::implicit_go_bindings())
+        .map(|(package, file, text)| (format!("go/bindings/{package}/{file}"), text))
+}
+
 /// The hash of the names and texts of the built-in modules of every implicit
-/// package, of the tables that bind them on go and of which packages are
-/// trusted: the providers and the role table of the run, what a cache of
-/// anything checked or emitted against them keys on.
+/// package, of the tables that bind them on go, each with its package, of
+/// what their manifests require and of which packages are trusted: the
+/// providers and the role table of the run, what a cache of anything checked
+/// or emitted against them keys on.
 pub fn implicit_hash() -> &'static str {
     static HASH: PerWorld<String> = PerWorld::new();
     HASH.get_or_init(|| {
@@ -333,11 +342,11 @@ pub fn implicit_hash() -> &'static str {
             hasher.update(text.as_bytes());
             hasher.update([0]);
         }
-        for (name, text) in types::implicit_go_bindings() {
-            hasher.update(name.as_bytes());
-            hasher.update([0]);
-            hasher.update(text.as_bytes());
-            hasher.update([0]);
+        for (package, file, text) in types::implicit_go_bindings() {
+            for part in [package, file, text] {
+                hasher.update(part.as_bytes());
+                hasher.update([0]);
+            }
         }
         for (package, target, name, version) in types::implicit_target_dependencies() {
             for part in [package, target, name, version] {
@@ -349,6 +358,18 @@ pub fn implicit_hash() -> &'static str {
         // ordinary one, and its roles are no longer the compiler's
         for name in IMPLICIT_PACKAGES {
             hasher.update([u8::from(types::is_untrusted_package(name))]);
+        }
+        // what the package check reads of them
+        for package in IMPLICIT_PACKAGES {
+            let Some((abi, when)) = types::implicit_package_abi(package) else {
+                continue;
+            };
+            for part in abi.iter().flat_map(|(abi, req)| [abi, req]) {
+                hasher.update(part.as_bytes());
+                hasher.update([0]);
+            }
+            hasher.update(when.unwrap_or_default().as_bytes());
+            hasher.update([0]);
         }
         fetch::hex(&hasher.finalize())
     })

@@ -6,6 +6,8 @@ version = "0.3.0"
 flick = ">=0.3, <0.4"
 roles = 1
 when = "js"
+# its runtime half takes Flick values as the JS backend hands them over
+abi = { "flick.javascript-ffi" = "^0.1.0" }
 
 [project]
 kind = "lib"

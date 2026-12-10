@@ -3,6 +3,7 @@
 // official repository, whose URL a local copy answers here. A release is a
 // trusted source, so the fetched packages are built in.
 
+use crate::std_bindings::URL_MAIN;
 use flick_core::project::config::OFFICIAL_REPOSITORY;
 use std::fmt::Write as _;
 #[cfg(unix)]
@@ -68,6 +69,19 @@ fn released_source_packages_are_fetched_pinned_and_run_offline_without_the_adapt
     );
     let emitted = fs::read_to_string(app.join("dist/App/Main.js")).expect("emitted program");
     assert!(!emitted.contains("@flick-lang/effect-ts"), "{emitted}");
+
+    // Go binds with the tables the fetched packages carry, `std` and `http`
+    // each with an `http.txt` of its own.
+    fs::write(app.join("src/App/Main.fl"), URL_MAIN).expect("a program of both packages");
+    let tools = "[tools]\n\"flick/go\" = [\"go\"]\n\n[project]";
+    fs::write(app.join("flick.toml"), manifest.replacen("[project]", tools, 1))
+        .expect("Go allowed");
+    let go = flick(&app, &["run", "--target", "go"]);
+    assert!(go.status.success(), "{go:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&go.stdout).trim(),
+        "https://flick.dev/a#x"
+    );
 
     // The same pinned source packages also work with the real installed
     // adapter. Its manifest supplies exact production pins and runtime ABI.

@@ -72,7 +72,9 @@ pub(super) fn adapter_requirements(known: &Known<'_>) -> Result<Vec<(String, Str
         .collect()
 }
 
-/// `P015` for a runtime ABI mismatch or an unsatisfied installed adapter contract.
+/// `P015` for a runtime ABI mismatch or an unsatisfied installed adapter
+/// contract; `rt` checks the runtime alone, for a program that takes nothing
+/// from the adapter.
 pub(super) fn check_runtime_diagnostics(
     known: &mut Known<'_>,
     rt: bool,
