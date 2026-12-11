@@ -2,9 +2,10 @@
 
 | Directory | What |
 | - | - |
-| `vscode/` | VS Code extension: TextMate grammar, brackets, comments, spaces-only indentation |
+| `vscode/` | VS Code extension: TextMate grammar, LSP client, Proof Goals view, and project REPL client |
 | `tree-sitter-flick/` | Token-level tree-sitter grammar (brackets nest, everything else is flat) |
-| `zed/` | Zed extension built on `tree-sitter-flick` |
+| `zed/` | Zed extension built on `tree-sitter-flick` with LSP launcher, `/flick-repl` slash command, and REPL tasks |
+| `emacs/` | Emacs package (`flick-repl.el`) connecting `*Flick: <project>*` comint buffers to the project REPL |
 
 Both highlight lexically; precise highlighting (types vs constructors,
 definitions) is meant to come from the language server's semantic tokens.
@@ -57,6 +58,31 @@ The `Release` workflow publishes `flick` archives for macOS, Linux and Windows
 (aarch64 and x86_64) when a `v*` tag is pushed. The tag must match the versions
 in `flick/Cargo.toml`, `zed/Cargo.toml` and `zed/extension.toml`: the extension
 downloads that exact release, not the latest one.
+
+Copy `editors/zed/tasks.json` into your Zed tasks configuration to open a
+streaming project REPL terminal (`flick repl --connect --start`) and send the
+phrase at cursor, selection, file, interrupt, or restart. The extension also
+provides the `/flick-repl` slash command (`eval`, `status`, `interrupt`,
+`restart`, `backend`).
+
+## Emacs
+
+`editors/emacs/flick-repl.el` targets GNU Emacs 29.1+ using only built-in
+libraries (`comint`, `json`, `project`, optional `treesit`). Load it and enable
+`flick-repl-mode` in `.fl` buffers:
+
+```elisp
+(add-to-list 'load-path "/path/to/flick-lang/editors/emacs")
+(require 'flick-repl)
+```
+
+It attaches to the project's `flick repl --listen` socket/TCP endpoint (found by
+nearest `flick.toml`) or spawns `flick repl --listen stdio`, provides the
+`*Flick: <project>*` comint buffer, shows backend and busy state in the mode
+line, renders inline result overlays and exact buffer-line diagnostic overlays,
+and binds `C-c C-z`, `C-c C-e`, `C-c C-n`, `C-c C-r`, `C-c C-b`, `C-c C-c`, and
+`C-c C-k`. Run `just emacs` (or `FLICK_BIN=$PWD/target/e2e/flick just emacs`)
+to byte-compile with warnings as errors into `target/emacs/` and run ERT tests.
 
 ## Language server
 

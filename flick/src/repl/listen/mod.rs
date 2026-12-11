@@ -5,8 +5,12 @@
 //! or directly over `stdio` with LSP-shared `Content-Length` JSON-RPC framing.
 
 pub mod connect;
+mod connect_oneshot;
+mod connect_stream;
 mod handlers;
+mod handlers_spans;
 pub mod hub;
+pub mod phrase;
 #[cfg(test)]
 mod tests;
 pub mod transport;

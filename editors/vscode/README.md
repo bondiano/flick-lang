@@ -38,6 +38,12 @@ no `node_modules` and no other npm package.
 - **Flick: Restart Language Server** (`flick.restartServer`) restarts the language server process.
 - **Flick: Show Language Server Output** (`flick.showOutput`) opens the Flick output channel.
 - **Flick: Find Proof** (`flick.searchProof`) previews checked proof terms for the goal at the cursor. Select a term to insert it.
+- **Flick: Start REPL** (`flick.repl.start`) attaches to the project's running `flick repl --listen` server or spawns `flick repl --listen stdio`.
+- **Flick: Send Phrase** (`flick.repl.sendPhrase`, `Shift+Enter`) sends the enclosing top-level declaration or expression at the cursor and shows the result inline and in the **Flick REPL** output channel.
+- **Flick: Send Selection** (`flick.repl.sendSelection`) evaluates the active selection (or phrase at cursor when empty).
+- **Flick: Send File** (`flick.repl.sendFile`) evaluates all top-level declarations and bare expressions in the file.
+- **Flick: Interrupt** (`flick.repl.interrupt`) interrupts an active REPL evaluation without stopping the session.
+- **Flick: Restart** (`flick.repl.restart`) restarts the REPL session, restoring declarations and clearing stale inline results and diagnostics.
 
 Files ending in `.fl` are recognized as Flick, with spaces-only indentation,
 and are formatted by the server on save.
