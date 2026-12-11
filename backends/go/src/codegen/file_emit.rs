@@ -84,6 +84,45 @@ impl<'a> Gen<'a> {
         self.render_go_file(extra_imports, decls, init_doc)
     }
 
+    /// Formats only the dictionary variables, per-item initializers, and any
+    /// newly created `once` helpers for live zero-context instances in `indices`.
+    pub(super) fn live_instance_dict_decls(
+        &mut self,
+        module: &Module,
+        indices: &[usize],
+    ) -> String {
+        let a = self.a;
+        let prev_once = self.once.len();
+        let mut decls = Vec::new();
+        for &i in indices {
+            let item = &module.items[i];
+            let ItemKind::Instance { info, methods } = &item.kind else {
+                continue;
+            };
+            let mut statements = Vec::new();
+            self.instance_dict_only(info, methods, item.span, &mut decls, &mut statements);
+            if !statements.is_empty() {
+                let initializer = docvec![
+                    a,
+                    "func ",
+                    names::item_init(self.module, i),
+                    "() ",
+                    block(a, statements)
+                ];
+                decls.push((initializer, false));
+            }
+        }
+        let sections: Vec<Document<'a>> = decls
+            .into_iter()
+            .map(|(decl, _)| decl)
+            .chain(self.once_decls_from(prev_once))
+            .collect();
+        if sections.is_empty() {
+            return String::new();
+        }
+        print(docvec![a, a.join(sections, a.lines(2)), a.line()])
+    }
+
     /// Formats a Go module file, emitting `import "flick.app/flickrt"` only
     /// when `flickrt.` is actually referenced outside imports and preserving
     /// exact line numbers for `//line` restoration directives.
@@ -192,6 +231,7 @@ pub(super) fn main_run_call<'a>(
     decls: &go_type::TypeDecls<'_>,
     index: &HashMap<Key, (usize, usize)>,
     reached: &HashSet<(usize, usize)>,
+    skipped_instance_dicts: &HashSet<(usize, usize)>,
     item_initializers: bool,
     roots: &[String],
     deps: &HashMap<String, BTreeSet<String>>,
@@ -201,7 +241,10 @@ pub(super) fn main_run_call<'a>(
     let inits: Vec<_> = if item_initializers {
         initialization_order(modules, index, reached)
             .into_iter()
-            .filter(|&(m, i)| has_initializer(input, decls, &modules[m].items[i].kind))
+            .filter(|&(m, i)| {
+                !skipped_instance_dicts.contains(&(m, i))
+                    && has_initializer(input, decls, &modules[m].items[i].kind)
+            })
             .map(|(m, i)| statement(a, docvec![a, names::item_init(&modules[m].name, i), "()"]))
             .collect()
     } else {

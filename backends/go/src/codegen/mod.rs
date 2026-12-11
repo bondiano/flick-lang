@@ -223,6 +223,12 @@ struct Gen<'a> {
     go_extra_imports: Vec<(Option<String>, String)>,
     conv: list_conv::ConvTracker,
     list_conversions: Vec<ListConversionSite>,
+    /// Zero-context instance names in `self.module` whose dictionary variable
+    /// and initializer are omitted because no live Go code references them.
+    skip_instance_dicts: Option<&'a HashSet<String>>,
+    /// Zero-context instance dictionaries `(module, name)` referenced by
+    /// emitted Go code in `self.module`.
+    used_instance_dicts: HashSet<Key>,
 }
 
 impl<'a> Gen<'a> {
@@ -272,6 +278,8 @@ impl<'a> Gen<'a> {
             go_extra_imports: Vec::new(),
             conv: list_conv::ConvTracker::default(),
             list_conversions: Vec::new(),
+            skip_instance_dicts: None,
+            used_instance_dicts: HashSet::new(),
         }
     }
 

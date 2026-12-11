@@ -221,3 +221,15 @@ func ListSortLess(xs Value, less func(a, b Value) bool) Value {
 	sortStable(out, less)
 	return out
 }
+
+func orderOf(cmp Value) func(*Fiber, Value, Value) int {
+	return func(fb *Fiber, a, b Value) int {
+		switch Apply2(fb, cmp, a, b).(*Data).Tag {
+		case LT.(*Data).Tag:
+			return -1
+		case GT.(*Data).Tag:
+			return 1
+		}
+		return 0
+	}
+}

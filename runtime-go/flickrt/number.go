@@ -6,6 +6,9 @@ import (
 	"strings"
 )
 
+// maxSafe is JS `Number.MAX_SAFE_INTEGER` (2^53 - 1).
+const maxSafe = 1<<53 - 1
+
 // The Float values a literal cannot spell in Go.
 var (
 	NaN     Value = math.NaN()

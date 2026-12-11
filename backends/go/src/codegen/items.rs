@@ -96,34 +96,69 @@ impl<'a> Gen<'a> {
                 self.conv.suppress = false;
             }
             ItemKind::Instance { info, methods } => {
-                self.set_conv_item(&info.name, Some(item.span));
-                decls.extend(self.method_functions(&item.kind));
-                let id = a.alloc_str(&names::instance(self.module, &info.name));
-                let dicts = self.bind_givens(&info.context);
-                let context = self.context.replace("fb");
-                let (mut stmts, ()) = self.block(|g| g.instance(info, methods, item.span));
-                self.context = context;
-                self.givens.clear();
-                stmts.push(statement(a, "return d").into());
-                let body = block(a, stmts);
-                if dicts.is_empty() {
-                    decls.push((docvec![a, "var ", id, " flickrt.Value"], false));
-                    let make = docvec![
-                        a,
-                        id,
-                        " = func(fb *flickrt.Fiber) flickrt.Value ",
-                        body,
-                        "(nil)"
-                    ];
-                    init.push(statement(a, make));
-                } else {
-                    let params = signature(&dicts);
-                    let decl = docvec![a, "func ", id, "(", params, ") flickrt.Value ", body];
-                    decls.push((decl, self.lines > lines));
-                }
+                self.instance_item(info, methods, item, decls, init);
             }
             // a service is its key, written where it is used
             ItemKind::Constructor(_) | ItemKind::Service { .. } => {}
+        }
+    }
+
+    fn instance_item(
+        &mut self,
+        info: &InstanceInfo,
+        methods: &[(String, Expr)],
+        item: &Item,
+        decls: &mut Decls<'a>,
+        init: &mut Vec<Document<'a>>,
+    ) {
+        self.set_conv_item(&info.name, Some(item.span));
+        decls.extend(self.method_functions(&item.kind));
+        if info.context.is_empty()
+            && self
+                .skip_instance_dicts
+                .is_some_and(|skip| skip.contains(&info.name))
+        {
+            return;
+        }
+        self.instance_dict_only(info, methods, item.span, decls, init);
+    }
+
+    /// Emits the dictionary variable/function and initializer for an instance
+    /// item (without re-emitting its direct method functions).
+    pub(super) fn instance_dict_only(
+        &mut self,
+        info: &InstanceInfo,
+        methods: &[(String, Expr)],
+        span: Span,
+        decls: &mut Decls<'a>,
+        init: &mut Vec<Document<'a>>,
+    ) {
+        let a = self.a;
+        let lines = self.lines;
+        self.go_types.clear();
+        self.set_conv_item(&info.name, Some(span));
+        let id = a.alloc_str(&names::instance(self.module, &info.name));
+        let dicts = self.bind_givens(&info.context);
+        let context = self.context.replace("fb");
+        let (mut stmts, ()) = self.block(|g| g.instance(info, methods, span));
+        self.context = context;
+        self.givens.clear();
+        stmts.push(statement(a, "return d").into());
+        let body = block(a, stmts);
+        if dicts.is_empty() {
+            decls.push((docvec![a, "var ", id, " flickrt.Value"], false));
+            let make = docvec![
+                a,
+                id,
+                " = func(fb *flickrt.Fiber) flickrt.Value ",
+                body,
+                "(nil)"
+            ];
+            init.push(statement(a, make));
+        } else {
+            let params = signature(&dicts);
+            let decl = docvec![a, "func ", id, "(", params, ") flickrt.Value ", body];
+            decls.push((decl, self.lines > lines));
         }
     }
 
@@ -341,6 +376,8 @@ impl<'a> Gen<'a> {
                 self.reads(module);
                 let id = names::instance(module, name);
                 if args.is_empty() {
+                    self.used_instance_dicts
+                        .insert((module.clone(), name.clone()));
                     self.code(&id)
                 } else {
                     let args: Vec<Document<'a>> = args.iter().map(|d| self.dict(d).doc).collect();

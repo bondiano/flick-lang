@@ -13,7 +13,7 @@ use flick_pretty::{Document, DocumentArena, Documentable};
 use super::file_emit::{InitMode, finish_output, main_run_call, root_keys};
 use super::layout::{call, list};
 use super::main_file::item_order;
-use super::order::{TypeShapes, collect_shapes};
+use super::order::{TypeShapes, close_live_instance_dicts, collect_shapes, is_prunable_instance};
 use super::shape::{Shape, shape};
 use super::{Gen, Input, Output, Unsupported, adt_derive, foreign_sig, go_type, names, own};
 
@@ -184,6 +184,223 @@ fn tests_start<'a>(a: &'a DocumentArena<'a>, suites: &[String]) -> Document<'a> 
     call(a, "flickrt.RunTests", [a.text("fb"), suites])
 }
 
+/// Per-module codegen outputs kept separate until any newly-live prunable
+/// zero-context instances have their dictionary declarations appended.
+struct ModuleEmit {
+    code: String,
+    has_init: bool,
+    has_runtime_import: bool,
+    once: Vec<String>,
+    modules: BTreeSet<String>,
+    sources: BTreeMap<String, String>,
+    go_imports: BTreeSet<String>,
+    list_conversions: Vec<super::ListConversionSite>,
+    diagnostics: Vec<Unsupported>,
+    type_shapes: TypeShapes,
+    used_instance_dicts: HashSet<Key>,
+}
+
+struct ModuleEmitCtx<'a> {
+    input: &'a Input<'a>,
+    shapes: &'a HashMap<Key, Shape>,
+    settled: &'a HashSet<Key>,
+    records: &'a own::Records,
+    fields: &'a own::CtorFields,
+    decls: &'a go_type::TypeDecls<'a>,
+    derived: &'a adt_derive::DerivedInstances,
+    specialized: bool,
+    init_mode: InitMode,
+}
+
+fn emit_module(
+    ctx: &ModuleEmitCtx<'_>,
+    m: usize,
+    module: &Module,
+    order: &[usize],
+    skip_instance_dicts: Option<&HashSet<String>>,
+) -> ModuleEmit {
+    let arena = DocumentArena::new();
+    let mut g = Gen::new(&module.name, ctx.shapes, ctx.input, &arena);
+    g.conv.is_own = m < ctx.input.own.len();
+    g.specialized = ctx.specialized;
+    g.settled = Some(ctx.settled);
+    g.records = Some(ctx.records);
+    g.fields = Some(ctx.fields);
+    g.decls = Some(ctx.decls);
+    g.derived = Some(ctx.derived);
+    g.init_mode = ctx.init_mode;
+    g.skip_instance_dicts = skip_instance_dicts;
+    let code = g.module(module, order);
+    // the spans of a built-in module are in no source of the build
+    let diagnostics = mem::take(&mut g.errors)
+        .into_iter()
+        .map(|(message, span)| Unsupported {
+            message,
+            span: span.filter(|_| m < ctx.input.own.len()),
+        })
+        .collect();
+    let mut type_shapes = TypeShapes::default();
+    type_shapes.absorb_gen(&mut g);
+    let runtime_import_line = format!("import \"{}\"", super::RUNTIME_PACKAGE);
+    let has_runtime_import =
+        g.go_import_idents.contains("flickrt") || code.contains(&runtime_import_line);
+    ModuleEmit {
+        code,
+        has_init: g.has_init,
+        has_runtime_import,
+        once: g.once,
+        modules: g.modules,
+        sources: g.sources,
+        go_imports: g.go_imports.into_keys().collect(),
+        list_conversions: g.list_conversions,
+        diagnostics,
+        type_shapes,
+        used_instance_dicts: g.used_instance_dicts,
+    }
+}
+
+/// Emits and appends only the dictionary declarations and initializers for
+/// live prunable zero-context instances of `module`, avoiding full module
+/// re-emission.
+fn append_live_instance_dicts(
+    ctx: &ModuleEmitCtx<'_>,
+    m: usize,
+    module: &Module,
+    indices: &[usize],
+    emitted: &mut ModuleEmit,
+) {
+    let arena = DocumentArena::new();
+    let mut g = Gen::new(&module.name, ctx.shapes, ctx.input, &arena);
+    g.conv.is_own = m < ctx.input.own.len();
+    g.specialized = ctx.specialized;
+    g.settled = Some(ctx.settled);
+    g.records = Some(ctx.records);
+    g.fields = Some(ctx.fields);
+    g.decls = Some(ctx.decls);
+    g.derived = Some(ctx.derived);
+    g.init_mode = ctx.init_mode;
+    g.once = mem::take(&mut emitted.once);
+    let extra = g.live_instance_dict_decls(module, indices);
+    emitted.type_shapes.absorb_gen(&mut g);
+    emitted.once = g.once;
+    emitted.modules.extend(g.modules);
+    emitted
+        .diagnostics
+        .extend(
+            mem::take(&mut g.errors)
+                .into_iter()
+                .map(|(message, span)| Unsupported {
+                    message,
+                    span: span.filter(|_| m < ctx.input.own.len()),
+                }),
+        );
+    if extra.is_empty() {
+        return;
+    }
+    if !emitted.has_runtime_import {
+        let header = "package main";
+        if let Some(rest) = emitted.code.strip_prefix(header) {
+            emitted.code = format!("{header}\n\nimport \"{}\"{rest}", super::RUNTIME_PACKAGE);
+            emitted.has_runtime_import = true;
+        }
+    }
+    if !emitted.code.ends_with('\n') {
+        emitted.code.push('\n');
+    }
+    emitted.code.push('\n');
+    emitted.code.push_str(&extra);
+}
+
+struct EmittedProgram {
+    modules: Vec<(usize, ModuleEmit)>,
+    skipped_instance_dicts: HashSet<(usize, usize)>,
+}
+
+/// Emits every reached module and, in release mode, omits dictionary variables
+/// and initializers for pure zero-context instances no live Go code references.
+fn emit_all_modules(
+    ctx: &ModuleEmitCtx<'_>,
+    modules: &[&Module],
+    index: &HashMap<Key, (usize, usize)>,
+    reached: &HashSet<(usize, usize)>,
+) -> EmittedProgram {
+    let mut prunable_by_key: HashMap<Key, (usize, usize)> = HashMap::new();
+    let mut prunable_by_mod: HashMap<usize, HashSet<String>> = HashMap::new();
+    if ctx.specialized {
+        for &(m, i) in reached {
+            let item = &modules[m].items[i];
+            if is_prunable_instance(ctx.input, &item.kind, ctx.settled, ctx.shapes)
+                && let ItemKind::Instance { info, .. } = &item.kind
+            {
+                prunable_by_key.insert((modules[m].name.clone(), info.name.clone()), (m, i));
+                prunable_by_mod
+                    .entry(m)
+                    .or_default()
+                    .insert(info.name.clone());
+            }
+        }
+    }
+
+    let mut seen = HashSet::new();
+    let mut emitted_modules: Vec<(usize, Vec<usize>, ModuleEmit)> = Vec::new();
+    for (m, module) in modules.iter().enumerate() {
+        let items: Vec<usize> = (0..module.items.len())
+            .filter(|&i| reached.contains(&(m, i)))
+            .collect();
+        if items.is_empty() || !seen.insert(module.name.clone()) {
+            continue;
+        }
+        let order = item_order(module, &items, index);
+        let emitted = emit_module(ctx, m, module, &order, prunable_by_mod.get(&m));
+        emitted_modules.push((m, order, emitted));
+    }
+
+    let mut skipped_instance_dicts: HashSet<(usize, usize)> = HashSet::new();
+    if !prunable_by_key.is_empty() {
+        let mut live_dicts: HashSet<Key> = HashSet::new();
+        for (_, _, emitted) in &emitted_modules {
+            live_dicts.extend(emitted.used_instance_dicts.iter().cloned());
+        }
+        close_live_instance_dicts(modules, &prunable_by_key, &mut live_dicts);
+        for (key, &at) in &prunable_by_key {
+            if !live_dicts.contains(key) {
+                skipped_instance_dicts.insert(at);
+            }
+        }
+        for (m, order, emitted) in &mut emitted_modules {
+            let Some(prunable_names) = prunable_by_mod.get(m) else {
+                continue;
+            };
+            let module = modules[*m];
+            let live_indices: Vec<usize> = order
+                .iter()
+                .copied()
+                .filter(|&i| {
+                    matches!(
+                        &module.items[i].kind,
+                        ItemKind::Instance { info, .. }
+                            if prunable_names.contains(&info.name)
+                                && live_dicts.contains(&(module.name.clone(), info.name.clone()))
+                    )
+                })
+                .collect();
+            if live_indices.is_empty() {
+                continue;
+            }
+            append_live_instance_dicts(ctx, *m, module, &live_indices, emitted);
+        }
+    }
+
+    let modules = emitted_modules
+        .into_iter()
+        .map(|(m, _, emitted)| (m, emitted))
+        .collect();
+    EmittedProgram {
+        modules,
+        skipped_instance_dicts,
+    }
+}
+
 /// The program of the items `roots` reach, whose `main.go`, of documents
 /// of `a`, initializes the modules of `roots` and runs `start`.
 fn compile<'a>(
@@ -209,6 +426,32 @@ fn compile<'a>(
     let settled = super::shape::settled(reached_items, &shapes);
     let derived = adt_derive::derived_instances(modules, input.lang);
     let item_initializers = specialized || modules.iter().any(|m| !m.initialization.is_empty());
+    let init_mode = if item_initializers {
+        InitMode::PerItem
+    } else {
+        InitMode::ModuleWhenNonEmpty
+    };
+    let (records, fields) = (
+        own::records(modules, input.lang, decls),
+        own::fields(input.own, input.lang, decls),
+    );
+    let ctx = ModuleEmitCtx {
+        input,
+        shapes: &shapes,
+        settled: &settled,
+        records: &records,
+        fields: &fields,
+        decls,
+        derived: &derived,
+        specialized,
+        init_mode,
+    };
+
+    let EmittedProgram {
+        modules: emitted_modules,
+        skipped_instance_dicts,
+    } = emit_all_modules(&ctx, modules, index, &reached);
+
     let mut files = Vec::new();
     let mut sources = BTreeMap::new();
     let mut go_imports = BTreeSet::new();
@@ -216,51 +459,19 @@ fn compile<'a>(
     // the modules each module's initialization reads
     let mut deps: HashMap<String, BTreeSet<String>> = HashMap::new();
     let mut has_init: HashSet<String> = HashSet::new();
-    let mut seen = HashSet::new();
-    let (mut type_shapes, records, fields) = (
-        TypeShapes::default(),
-        own::records(modules, input.lang, decls),
-        own::fields(input.own, input.lang, decls),
-    );
-    for (m, module) in modules.iter().enumerate() {
-        let items: Vec<usize> = (0..module.items.len())
-            .filter(|&i| reached.contains(&(m, i)))
-            .collect();
-        if items.is_empty() || !seen.insert(module.name.clone()) {
-            continue;
+    let mut type_shapes = TypeShapes::default();
+    for (m, emitted) in emitted_modules {
+        let mod_name = &modules[m].name;
+        diagnostics.extend(emitted.diagnostics);
+        if emitted.has_init {
+            has_init.insert(mod_name.clone());
         }
-        let arena = DocumentArena::new();
-        let mut g = Gen::new(&module.name, &shapes, input, &arena);
-        g.conv.is_own = m < input.own.len();
-        g.specialized = specialized;
-        g.settled = Some(&settled);
-        g.records = Some(&records);
-        g.fields = Some(&fields);
-        g.decls = Some(decls);
-        g.derived = Some(&derived);
-        g.init_mode = if item_initializers {
-            InitMode::PerItem
-        } else {
-            InitMode::ModuleWhenNonEmpty
-        };
-        let order = item_order(module, &items, index);
-        let code = g.module(module, &order);
-        // the spans of a built-in module are in no source of the build
-        diagnostics.extend(mem::take(&mut g.errors).into_iter().map(|(message, span)| {
-            Unsupported {
-                message,
-                span: span.filter(|_| m < input.own.len()),
-            }
-        }));
-        if g.has_init {
-            has_init.insert(module.name.clone());
-        }
-        type_shapes.absorb_gen(&mut g);
-        deps.insert(module.name.clone(), g.modules);
-        sources.extend(g.sources);
-        go_imports.extend(g.go_imports.into_keys());
-        list_conversions.extend(g.list_conversions);
-        files.push((names::file(&module.name), code));
+        type_shapes.merge(emitted.type_shapes);
+        deps.insert(mod_name.clone(), emitted.modules);
+        sources.extend(emitted.sources);
+        go_imports.extend(emitted.go_imports);
+        list_conversions.extend(emitted.list_conversions);
+        files.push((names::file(mod_name), emitted.code));
     }
     list_conversions.sort();
     list_conversions.dedup();
@@ -271,6 +482,7 @@ fn compile<'a>(
         decls,
         index,
         &reached,
+        &skipped_instance_dicts,
         item_initializers,
         roots,
         &deps,

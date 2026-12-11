@@ -112,3 +112,36 @@ func CryptoBase64UrlDecode(text Value) Value {
 	}
 	return Some(byteList(b))
 }
+
+// byteString is the bytes of a `List Int`, each number taken modulo 256 as
+// a Uint8Array takes it.
+func byteString(list Value) string {
+	xs := List(list)
+	b := make([]byte, len(xs))
+	for i, x := range xs {
+		b[i] = byte(x.(int32))
+	}
+	return string(b)
+}
+
+func byteList(b []byte) Value {
+	out := make([]Value, len(b))
+	for i, x := range b {
+		out[i] = int32(x)
+	}
+	return out
+}
+
+func decodeBase64(s string, enc *base64.Encoding) ([]byte, bool) {
+	b, err := enc.DecodeString(strings.NewReplacer("\n", "", "\r", "").Replace(s))
+	return b, err == nil
+}
+
+// decodeBase64Url decodes URL-safe base64: padding optional.
+func decodeBase64Url(s string) ([]byte, bool) {
+	s = strings.NewReplacer("\n", "", "\r", "").Replace(s)
+	if len(s)%4 == 1 {
+		return nil, false
+	}
+	return decodeBase64(strings.TrimRight(s, "="), base64.RawURLEncoding)
+}
