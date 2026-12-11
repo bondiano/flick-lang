@@ -85,7 +85,7 @@ func (r *httpOutReader) Read(p []byte) (int, error) {
 		select {
 		case <-r.out.more:
 		case <-r.conn.done:
-		case <-r.fb.state.signal:
+		case <-r.fb.state.signalChan():
 			return 0, errClientGone
 		}
 	}
@@ -152,7 +152,7 @@ func (o *httpOut) await(fb *Fiber, done <-chan struct{}) {
 	select {
 	case <-o.ready:
 	case <-done:
-	case <-fb.state.signal:
+	case <-fb.state.signalChan():
 		if fb.state.mask == 0 {
 			panic(fb.state.stopped())
 		}

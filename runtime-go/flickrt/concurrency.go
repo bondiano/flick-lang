@@ -176,6 +176,7 @@ func FiberSpawn(fb *Fiber, owner, supervisor, task Value) Value {
 		}
 		panic(Defect{"Error: the owner is closing: it admits no new children"})
 	}
+	o.hadChild = true
 	o.watchers.Add(1)
 	watcher := *fb
 	watcher.state, watcher.owner, watcher.candidate = newState(), o, o
@@ -284,12 +285,13 @@ func all(fb *Fiber, tasks []Value, limit int) []Value {
 
 // takePermit takes one of the permits, or fails with the fiber's interruption.
 func takePermit(fb *Fiber, permits chan struct{}) {
+	signal := fb.state.signalChan()
 	if tc := parking(fb); tc != nil {
-		defer tc.park(func() bool { return len(permits) < cap(permits) || isClosed(fb.state.signal) })()
+		defer tc.park(func() bool { return len(permits) < cap(permits) || isClosed(signal) })()
 	}
 	select {
 	case permits <- struct{}{}:
-	case <-fb.state.signal:
+	case <-signal:
 		panic(fb.state.stopped())
 	}
 }

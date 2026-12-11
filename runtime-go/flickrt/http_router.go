@@ -22,8 +22,11 @@ const (
 type segment struct {
 	kind    int
 	text    string
+	nameVal Value
 	pattern *routePattern
 }
+
+var wildcardNameVal Value = "*"
 
 // A route: its method ("" for every one), its path, the prefix it was put
 // under, and the segments of its pattern without the wildcard.
@@ -106,41 +109,96 @@ type routerConfig struct {
 	maxParam                            int32
 }
 
-func configOf(v Value) routerConfig {
-	o := record(v)
-	flag := func(name string, otherwise bool) bool {
-		if b, ok := some(o.Get(name)); ok {
-			return b.(bool)
-		}
-		return otherwise
+func configFlag(o RecordView, name string, otherwise bool) bool {
+	if b, ok := some(o.Get(name)); ok {
+		return b.(bool)
 	}
-	c := routerConfig{flag("ignoreTrailingSlash", true), flag("ignoreDuplicateSlashes", true), flag("caseSensitive", false), 100}
+	return otherwise
+}
+
+func configOf(v Value) routerConfig {
+	o := AsRecord(v)
+	c := routerConfig{
+		trailing:      configFlag(o, "ignoreTrailingSlash", true),
+		duplicates:    configFlag(o, "ignoreDuplicateSlashes", true),
+		caseSensitive: configFlag(o, "caseSensitive", false),
+		maxParam:      100,
+	}
 	if n, ok := some(o.Get("maxParamLength")); ok {
 		c.maxParam = n.(int32)
 	}
 	return c
 }
 
-// pathSegments are the segments of the path of a request URL, as
-// find-my-way normalizes it.
-func (c routerConfig) pathSegments(url string) []string {
+// appendPathSegments appends the normalized path segments of a request URL
+// onto `dst` (typically a stack array) without allocating a slice via Split.
+func (c routerConfig) appendPathSegments(dst []string, url string) []string {
 	if !strings.HasPrefix(url, "/") {
 		url = removeHost(url)
 	}
-	if i := strings.IndexAny(url, "?;#"); i >= 0 {
-		url = url[:i]
+	for i := 0; i < len(url); i++ {
+		if b := url[i]; b == '?' || b == ';' || b == '#' {
+			url = url[:i]
+			break
+		}
+	}
+	if len(url) <= 1 {
+		return append(dst, "")
 	}
 	if c.duplicates {
-		url = collapseSlashes(url)
+		i := 0
+		for i < len(url) && url[i] == '/' {
+			i++
+		}
+		if i == len(url) {
+			return append(dst, "")
+		}
+		for i < len(url) {
+			start := i
+			for i < len(url) && url[i] != '/' {
+				i++
+			}
+			dst = append(dst, url[start:i])
+			if i == len(url) {
+				break
+			}
+			for i < len(url) && url[i] == '/' {
+				i++
+			}
+			if i == len(url) {
+				if !c.trailing {
+					dst = append(dst, "")
+				}
+				break
+			}
+		}
+		return dst
 	}
-	if c.trailing && len(url) > 1 && strings.HasSuffix(url, "/") {
+	if c.trailing && url[len(url)-1] == '/' {
 		url = url[:len(url)-1]
 	}
-	return strings.Split(url[1:], "/")
+	s := url[1:]
+	for {
+		i := strings.IndexByte(s, '/')
+		if i < 0 {
+			return append(dst, s)
+		}
+		dst = append(dst, s[:i])
+		s = s[i+1:]
+	}
+}
+
+// pathSegments are the segments of the path of a request URL, as
+// find-my-way normalizes it.
+func (c routerConfig) pathSegments(url string) []string {
+	return c.appendPathSegments(nil, url)
 }
 
 // decoded is a segment percent-decoded, or as it is if it cannot be.
 func decoded(s string) string {
+	if strings.IndexByte(s, '%') < 0 {
+		return s
+	}
 	if d, ok := decodeURIComponent(s); ok {
 		return d
 	}
@@ -163,11 +221,14 @@ func (rt *route) match(c routerConfig, method string, path []string, params []ro
 		p := path[i]
 		switch s.kind {
 		case segParam:
-			v := decoded(p)
-			if p == "" || stringLength(v) > c.maxParam {
+			if p == "" {
 				return nil, false
 			}
-			params = append(params, routeParam{s.text, v})
+			v := decoded(p)
+			if int32(len(v)) > c.maxParam && stringLength(v) > c.maxParam {
+				return nil, false
+			}
+			params = append(params, routeParam{s.nameVal, s.text, v})
 		case segConstrained:
 			v := decoded(p)
 			var ok bool
@@ -176,20 +237,25 @@ func (rt *route) match(c routerConfig, method string, path []string, params []ro
 				return nil, false
 			}
 		default:
-			if !c.same(s.text, p) && !c.same(s.text, decoded(p)) {
-				return nil, false
+			if !c.same(s.text, p) {
+				if strings.IndexByte(p, '%') < 0 || !c.same(s.text, decoded(p)) {
+					return nil, false
+				}
 			}
 		}
 	}
 	if rt.wildcard && len(path) > len(segs) {
-		params = append(params, routeParam{"*", decoded(strings.Join(path[len(segs):], "/"))})
+		params = append(params, routeParam{wildcardNameVal, "*", decoded(strings.Join(path[len(segs):], "/"))})
 	}
 	return params, true
 }
 
 func (c routerConfig) same(a, b string) bool {
+	if a == b {
+		return true
+	}
 	if c.caseSensitive {
-		return a == b
+		return false
 	}
 	return strings.EqualFold(a, b)
 }
@@ -266,10 +332,66 @@ func (rt *route) sharesNodes(c routerConfig, other *route, through int) bool {
 	return true
 }
 
-func find(c routerConfig, routes []Value, method string, path []string) (*route, []Value) {
+var (
+	routeContextKeys      = []string{"params"}
+	emptyRouteParams      = []Value{}
+	routeContextParamsEff = Value(Eff(func(fb *Fiber) Value {
+		impl, ok := fb.env.get(routeContextKey)
+		if !ok {
+			panic(Defect{"Service not found: " + routeContextKey})
+		}
+		if rc, ok := impl.(*routeContext); ok {
+			return rc.values
+		}
+		return Run(fb, Apply(fb, AsRecord(impl).Get("params"), Unit))
+	}))
+	routeContextParamsFn = Value(Fn(func(*Fiber, Value) Value {
+		return routeContextParamsEff
+	}))
+	emptyRouteContext = &routeContext{values: emptyRouteParams}
+)
+
+// routeContext implements RecordView for Http.Router.RouteContext without
+// allocating a *Record, closure, or pair slices per matched request.
+type routeContext struct {
+	fiber  Fiber
+	env    env
+	values []Value
+	valBuf [3]Value // single-param [outer, key, value] backing slab
+}
+
+func (rc *routeContext) Get(k string) Value {
+	if k == "params" {
+		return routeContextParamsFn
+	}
+	panic(Defect{"record has no `" + k + "`"})
+}
+
+func (rc *routeContext) Lookup(k string) (Value, bool) {
+	if k == "params" {
+		return routeContextParamsFn, true
+	}
+	return nil, false
+}
+
+func (rc *routeContext) Keys() []string { return routeContextKeys }
+func (rc *routeContext) Len() int       { return 1 }
+func (rc *routeContext) At(i int) Value {
+	if i == 0 {
+		return routeContextParamsFn
+	}
+	panic(Defect{"record index out of range"})
+}
+
+// routeFrame pairs a derived Fiber and env node in one small allocation for
+// 0-parameter routes that share emptyRouteContext.
+type routeFrame struct {
+	fiber Fiber
+	env   env
+}
+
+func findRaw(c routerConfig, routes []Value, method string, path []string, scratch, selected []routeParam) (*route, []routeParam) {
 	var best *route
-	var first, second [8]routeParam
-	scratch, selected := first[:0], second[:0]
 	for _, r := range routes {
 		rt := r.(*route)
 		if best != nil && !rt.before(best, c, routes, method) {
@@ -279,6 +401,12 @@ func find(c routerConfig, routes []Value, method string, path []string) (*route,
 			best, selected, scratch = rt, values, selected[:0]
 		}
 	}
+	return best, selected
+}
+
+func find(c routerConfig, routes []Value, method string, path []string) (*route, []Value) {
+	var first, second [8]routeParam
+	best, selected := findRaw(c, routes, method, path, first[:0], second[:0])
 	params := make([]Value, len(selected))
 	for i, p := range selected {
 		params[i] = []Value{p.name, p.value}
@@ -291,10 +419,13 @@ func find(c routerConfig, routes []Value, method string, path []string) (*route,
 // the service RouteContext.
 func HttpRouter(fb *Fiber, config, routes, request Value) Value {
 	q, c := requestOf(request), configOf(config)
-	path := c.pathSegments(q.url)
-	best, params := find(c, List(routes), q.method, path)
+	var segBuf [16]string
+	path := c.appendPathSegments(segBuf[:0], q.url)
+	routeList := List(routes)
+	var first, second [8]routeParam
+	best, selected := findRaw(c, routeList, q.method, path, first[:0], second[:0])
 	if best == nil && q.method == "HEAD" {
-		best, params = find(c, List(routes), "GET", path)
+		best, selected = findRaw(c, routeList, "GET", path, first[:0], second[:0])
 	}
 	if best == nil {
 		return Fail(NewData(serverErrorTag, NewData(routeMissingTag, q.details(fb, None))))
@@ -303,8 +434,34 @@ func HttpRouter(fb *Fiber, config, routes, request Value) Value {
 		q = q.modified()
 		q.url = sliceUrl(q.url, prefixSegments(best.prefix, c.duplicates), c.duplicates)
 	}
-	context := Rec("params", Fn(func(*Fiber, Value) Value { return Succeed(params) }))
-	return withEnv(fb, routeContextKey, context, Apply(fb, best.handler, q))
+	if len(selected) == 0 {
+		frame := &routeFrame{
+			fiber: *fb,
+			env:   env{key: routeContextKey, v: emptyRouteContext, next: fb.env},
+		}
+		frame.fiber.env = &frame.env
+		return Run(&frame.fiber, Apply(&frame.fiber, best.handler, q))
+	}
+	rc := &routeContext{fiber: *fb}
+	if len(selected) == 1 {
+		rc.valBuf[1] = selected[0].name
+		rc.valBuf[2] = selected[0].value
+		rc.valBuf[0] = rc.valBuf[1:3:3]
+		rc.values = rc.valBuf[:1:1]
+	} else {
+		n := len(selected)
+		slab := make([]Value, n*3)
+		for i, p := range selected {
+			pair := slab[n+2*i : n+2*i+2 : n+2*i+2]
+			pair[0] = p.name
+			pair[1] = p.value
+			slab[i] = pair
+		}
+		rc.values = slab[:n:n]
+	}
+	rc.env = env{key: routeContextKey, v: rc, next: fb.env}
+	rc.fiber.env = &rc.env
+	return Run(&rc.fiber, Apply(&rc.fiber, best.handler, q))
 }
 
 // prefixSegments is how many segments of a URL the prefix takes.
@@ -344,7 +501,10 @@ func routeParams(fb *Fiber) []Value {
 	if !ok {
 		panic(Defect{"Service not found: " + routeContextKey})
 	}
-	return List(Run(fb, Apply(fb, record(impl).Get("params"), Unit)))
+	if rc, ok := impl.(*routeContext); ok {
+		return rc.values
+	}
+	return List(Run(fb, Apply(fb, AsRecord(impl).Get("params"), Unit)))
 }
 
 func RouterParamsUnknown(pairs Value) Value {

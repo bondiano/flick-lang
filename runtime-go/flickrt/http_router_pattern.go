@@ -11,13 +11,18 @@ import (
 type routePattern struct {
 	expr        *regexp.Regexp
 	names       []string
+	nameVals    []Value
 	prefix      string
 	suffix      string
 	literals    []string
 	constrained bool
 }
 
-type routeParam struct{ name, value string }
+type routeParam struct {
+	name    Value
+	nameStr string
+	value   string
+}
 
 // patternSegments splits paths only outside a parameter's regexp.
 func patternSegments(path string) []string {
@@ -100,8 +105,9 @@ func routeSegment(pattern string) segment {
 		}
 		name := pattern[start+1 : end]
 		p.names = append(p.names, name)
+		p.nameVals = append(p.nameVals, name)
 		if end == len(pattern) && start == 0 && len(p.names) == 1 {
-			return segment{kind: segParam, text: name}
+			return segment{kind: segParam, text: name, nameVal: name}
 		}
 		if end < len(pattern) && pattern[end] == '(' {
 			plain, safe = false, true
@@ -177,7 +183,7 @@ func (p *routePattern) match(c routerConfig, value string, params []routeParam) 
 			return nil, false
 		}
 		if name := i/2 - 1; name < len(p.names) {
-			params = append(params, routeParam{p.names[name], captured})
+			params = append(params, routeParam{p.nameVals[name], p.names[name], captured})
 		}
 	}
 	return params, true
@@ -202,7 +208,7 @@ func (p *routePattern) matchPlain(c routerConfig, value string, index, start int
 		if stringLength(captured) > c.maxParam || !p.plainCapture(index, captured) {
 			return nil, false
 		}
-		return append(params, routeParam{p.names[index], captured}), true
+		return append(params, routeParam{p.nameVals[index], p.names[index], captured}), true
 	}
 	for end := start; end <= len(value); end++ {
 		at := strings.Index(value[end:], separator)
@@ -215,7 +221,7 @@ func (p *routePattern) matchPlain(c routerConfig, value string, index, start int
 			break
 		}
 		if p.plainCapture(index, captured) {
-			next := append(params, routeParam{p.names[index], captured})
+			next := append(params, routeParam{p.nameVals[index], p.names[index], captured})
 			if out, ok := p.matchPlain(c, value, index+1, end+len(separator), next); ok {
 				return out, true
 			}

@@ -280,7 +280,7 @@ func (r *socketResponses) next(fb *Fiber) Value {
 		select {
 		case m = <-r.f.ch:
 		case m = <-r.f.failure:
-		case <-fb.state.signal:
+		case <-fb.state.signalChan():
 			panic(fb.state.stopped())
 		}
 	}

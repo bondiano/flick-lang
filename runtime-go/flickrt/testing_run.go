@@ -313,9 +313,10 @@ func runLeaf(fb *Fiber, t named, seed int64, runs map[*test]*suiteRun) testResul
 	// stopping the run interrupts each running test
 	done := make(chan struct{})
 	defer close(done)
+	signal := fb.state.signalChan()
 	go func() {
 		select {
-		case <-fb.state.signal:
+		case <-signal:
 			inner.state.interrupt(fb.state.id)
 		case <-done:
 		}

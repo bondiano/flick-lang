@@ -72,7 +72,10 @@ func (r *ServerResponse) withBody(headers *Record, owned bool) *Record {
 
 // bodyResponse is a response of a body made with it: one allocation.
 func bodyResponse(options Value, status int32, headers *Record, body Body) *ServerResponse {
-	o := record(options)
+	return bodyResponseView(AsRecord(options), status, headers, body)
+}
+
+func bodyResponseView(o RecordView, status int32, headers *Record, body Body) *ServerResponse {
 	r := &ServerResponse{status: status, body: emptyBody}
 	r.own = body
 	r.body = &r.own
@@ -86,7 +89,7 @@ func bodyResponse(options Value, status int32, headers *Record, body Body) *Serv
 	return r
 }
 
-func (r *ServerResponse) setOptions(o *Record) {
+func (r *ServerResponse) setOptions(o RecordView) {
 	if s, ok := some(o.Get("status")); ok {
 		r.status = s.(int32)
 	}
@@ -96,7 +99,7 @@ func (r *ServerResponse) setOptions(o *Record) {
 }
 
 // optionHeaders are the headers the options give, nil for none.
-func optionHeaders(o *Record) *Record {
+func optionHeaders(o RecordView) *Record {
 	if h, ok := some(o.Get("headers")); ok {
 		return headersOf(HeadersFromInput(h))
 	}
@@ -105,7 +108,7 @@ func optionHeaders(o *Record) *Record {
 
 // contentTypeOf is the content type of a body the options make: theirs, or
 // that of their headers.
-func contentTypeOf(o *Record, headers *Record, otherwise string) string {
+func contentTypeOf(o RecordView, headers *Record, otherwise string) string {
 	if t, ok := some(o.Get("contentType")); ok && t != "" {
 		return t.(string)
 	}
@@ -115,6 +118,14 @@ func contentTypeOf(o *Record, headers *Record, otherwise string) string {
 		}
 	}
 	return otherwise
+}
+
+func textBodyValue(text, contentType string) Body {
+	return Body{kind: bodyBytes, text: true, hasType: true, contentType: contentType, length: int64(len(text)), data: text}
+}
+
+func bytesBodyValue(data, contentType string) Body {
+	return Body{kind: bodyBytes, hasType: true, contentType: contentType, length: int64(len(data)), data: data}
 }
 
 // headerRecord is the response's headers, those of its body included.
@@ -128,8 +139,7 @@ func (r *ServerResponse) headerRecord() *Record {
 	return r.withBody(headersOf(HeadersEmpty), true)
 }
 
-func optionsResponse(options Value, status int32, headers *Record, body *Body) *ServerResponse {
-	o := record(options)
+func optionsResponseView(o RecordView, status int32, headers *Record, body *Body) *ServerResponse {
 	r := newResponse(status, "", false, headers, nil, body, false)
 	r.setOptions(o)
 	if c, ok := some(o.Get("cookies")); ok {
@@ -139,40 +149,42 @@ func optionsResponse(options Value, status int32, headers *Record, body *Body) *
 }
 
 func ResponseEmpty(options Value) Value {
-	return optionsResponse(options, 204, optionHeaders(record(options)), nil)
+	o := AsRecord(options)
+	return optionsResponseView(o, 204, optionHeaders(o), nil)
 }
 
 func ResponseRedirect(location, options Value) Value {
+	o := AsRecord(options)
 	headers := headersOf(HeadersEmpty).set("location", location)
-	if h := optionHeaders(record(options)); h != nil {
+	if h := optionHeaders(o); h != nil {
 		headers = headersOf(HeadersMerge(h, headers))
 	}
-	return optionsResponse(options, 302, headers, nil)
+	return optionsResponseView(o, 302, headers, nil)
 }
 
 func ResponseUint8Array(list, options Value) Value {
-	o := record(options)
+	o := AsRecord(options)
 	h := optionHeaders(o)
-	return bodyResponse(options, 200, h, *bytesBody(byteString(list), contentTypeOf(o, h, "application/octet-stream")))
+	return bodyResponseView(o, 200, h, bytesBodyValue(byteString(list), contentTypeOf(o, h, "application/octet-stream")))
 }
 
 func ResponseText(text, options Value) Value {
-	o := record(options)
+	o := AsRecord(options)
 	h := optionHeaders(o)
-	return bodyResponse(options, 200, h, *textBody(text.(string), contentTypeOf(o, h, "text/plain")))
+	return bodyResponseView(o, 200, h, textBodyValue(text.(string), contentTypeOf(o, h, "text/plain")))
 }
 
 // noOptions are options that set nothing.
 var noOptions = Rec("status", None, "statusText", None, "headers", None, "cookies", None, "contentType", None)
 
 func ResponseHtml(markup Value) Value {
-	return bodyResponse(noOptions, 200, nil, *textBody(markup.(string), "text/html"))
+	return bodyResponseView(noOptions.(*Record), 200, nil, textBodyValue(markup.(string), "text/html"))
 }
 
 func ResponseJson(_ *Fiber, json, options Value) Value {
-	o := record(options)
+	o := AsRecord(options)
 	h := optionHeaders(o)
-	return bodyResponse(options, 200, h, *textBody(JsonStringify(json).(string), contentTypeOf(o, h, "application/json")))
+	return bodyResponseView(o, 200, h, textBodyValue(JsonStringify(json).(string), contentTypeOf(o, h, "application/json")))
 }
 
 // ResponseSchemaJson is the JSON of a value of a codec: a canonical JSON
@@ -187,19 +199,20 @@ func ResponseSchemaJson(fb *Fiber, c, v, options Value) Value {
 	if issues := w.write(fb, &b, v); issues != nil {
 		return Fail(schemaErrorOf(issues))
 	}
-	o := record(options)
+	o := AsRecord(options)
 	h := optionHeaders(o)
-	return bodyResponse(options, 200, h, *textBody(b.String(), contentTypeOf(o, h, "application/json")))
+	return bodyResponseView(o, 200, h, textBodyValue(b.String(), contentTypeOf(o, h, "application/json")))
 }
 
 func ResponseUrlParams(params, options Value) Value {
-	o := record(options)
+	o := AsRecord(options)
 	h := optionHeaders(o)
-	return bodyResponse(options, 200, h, *textBody(formEncode(paramsOf(params)), contentTypeOf(o, h, "application/x-www-form-urlencoded")))
+	return bodyResponseView(o, 200, h, textBodyValue(formEncode(paramsOf(params)), contentTypeOf(o, h, "application/x-www-form-urlencoded")))
 }
 
 func ResponseFormData(pairs, options Value) Value {
-	return optionsResponse(options, 200, optionHeaders(record(options)), bodyOf(BodyFormData(pairs)))
+	o := AsRecord(options)
+	return optionsResponseView(o, 200, optionHeaders(o), bodyOf(BodyFormData(pairs)))
 }
 
 func ResponseStatus(r Value) Value { return responseOf(r).status }

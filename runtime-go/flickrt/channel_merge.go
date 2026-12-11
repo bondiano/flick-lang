@@ -137,10 +137,7 @@ func takeOrFail(fb *Fiber, permits *Semaphore, pulling *child) {
 		}
 		wake := permits.wake
 		permits.mu.Unlock()
-		var signal <-chan struct{}
-		if fb.state.mask == 0 {
-			signal = fb.state.signal
-		}
+		signal := signalOf(fb)
 		switch firstClosed(fb, wake, joined, signal) {
 		case 1:
 			if pulling.cause != nil {

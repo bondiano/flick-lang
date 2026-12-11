@@ -320,7 +320,7 @@ func causeOf(r any) *Cause {
 // release, a metric) does not, as a mask stops the skipping there.
 func skipHandler(fb *Fiber, c *Cause) {
 	s := fb.state
-	if !s.requested.Load() || s.mask != 0 {
+	if !s.isRequested() || s.mask != 0 {
 		return
 	}
 	var out *Cause

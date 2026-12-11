@@ -17,6 +17,7 @@ type Owner struct {
 	finalizing bool
 	exit       *Cause
 	children   map[*child]struct{}
+	hadChild   bool // true once FiberSpawn has registered a child/watcher on this owner
 	watchers   sync.WaitGroup
 	pending    []<-chan struct{} // foreign calls still running after an interruption
 	hooks      []func(fb *Fiber)
@@ -234,6 +235,15 @@ func (o *Owner) runHooks(fb *Fiber) (cause *Cause) {
 // the cause they fail with, without the body's.
 func (o *Owner) closeFinalizers(fb *Fiber, exit *Cause) (cause *Cause) {
 	o.mu.Lock()
+	if !o.hadChild && len(o.hooks) == 0 && len(o.children) == 0 && len(o.pending) == 0 &&
+		len(o.finalizers) == 0 && len(o.arenas) == 0 && (!tracing || o.trace == 0) {
+		o.open = false
+		o.finalizing, o.exit = true, exit
+		o.arenasClosed = true
+		o.mu.Unlock()
+		suspended(fb.state)
+		return nil
+	}
 	o.open = false
 	o.tracePhase("C0")
 	o.mu.Unlock()
@@ -311,7 +321,7 @@ func region(fb *Fiber, body func(fb *Fiber, owner *Owner) Value) Value {
 		cause := Sequential(exit, o.closeFinalizers(fb, exit))
 		// (Unmask): the close ran masked, and a request that came in during it
 		// is delivered on leaving it, at depth zero
-		if s := fb.state; s.requested.Load() && s.mask == 0 && !causeInterrupted(cause) {
+		if s := fb.state; s.isRequested() && s.mask == 0 && !causeInterrupted(cause) {
 			cause = Sequential(cause, s.stopped().Cause)
 		}
 		return cause
