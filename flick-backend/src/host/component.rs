@@ -2,10 +2,10 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
 
+use flick_wasmtime_host::{Cancellation, MemoryLimits, memory_limits, verify_sha256_pin};
 use wasmtime::{Engine, Error, Store};
 
 use super::command as commands;
-use super::runtime::{Cancellation, MemoryLimits, memory_limits};
 use super::session as host_session;
 use crate::command;
 use crate::request::validate_size;
@@ -15,7 +15,7 @@ use crate::session::{
 use crate::{
     Backend, BackendPin, BuildRequest, BuildResult, CallTimings, DeclaredInputs, Descriptor,
     Diagnostic, GenerateCall, Inputs, Limits, OptionValue, Packages, ProjectFile, Severity,
-    TargetSupport, sha256,
+    TargetSupport,
 };
 
 #[allow(clippy::all, clippy::pedantic)]
@@ -176,9 +176,8 @@ impl WasmBackend {
         if cancellation.is_cancelled() {
             return Err("component call cancelled".into());
         }
-        if sha256(bytes) != pin.sha256 {
-            return Err("backend component digest does not match its project pin".into());
-        }
+        verify_sha256_pin(bytes, &pin.sha256)
+            .map_err(|_| "backend component digest does not match its project pin".to_owned())?;
         let image = Image::load(engine, &pin.sha256, bytes)?;
         let mut no_inputs = DeclaredInputs::new(&[], |_| None)?;
         let state = State::new(None, &mut no_inputs, budget, &cancellation)?;

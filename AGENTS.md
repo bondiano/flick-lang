@@ -25,6 +25,7 @@ editing there, and follow it where it is more specific.
 | FFI binding import and check | `flick-ffi/src/ffi/` |
 | Lowering and shared IR | `flick-core/src/ir/`, `flick-ir/` |
 | Optimization and backends | `flick-core/src/{opt,codegen}/`, `backends/`, `flick-backend/` |
+| Shared Wasmtime host | `flick-wasmtime-host/` |
 | CLI, project execution, LSP | `flick/src/`, `flick-core/src/{project,ide}/` |
 | Browser compiler | `flick-wasm/` |
 | Standard library and plugins | `packages/`, `plugins/`, `flick-plugin/` |

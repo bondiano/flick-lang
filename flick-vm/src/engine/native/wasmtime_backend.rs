@@ -12,9 +12,9 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::{Arc, Mutex, OnceLock};
 
+use flick_wasmtime_host::{EngineSpec, OptLevel, build_engine};
 use wasmtime::{
-    Caller, Config, Engine, Func, Global, Instance, Linker, Memory, Module, OptLevel, Store,
-    Strategy, TypedFunc, Val,
+    Caller, Engine, Func, Global, Instance, Linker, Memory, Module, Store, TypedFunc, Val,
 };
 
 use super::MAX_INPUTS;
@@ -38,29 +38,31 @@ pub(crate) fn wasmtime_backend() -> Arc<dyn RegionBackend> {
 
 fn shared_loop_engine() -> Result<&'static Engine, String> {
     static ENGINE: OnceLock<Result<Engine, String>> = OnceLock::new();
-    let result = ENGINE.get_or_init(|| {
-        let mut config = Config::new();
-        config
-            .strategy(Strategy::Cranelift)
-            .cranelift_opt_level(OptLevel::Speed)
-            .wasm_multi_value(true);
-        Engine::new(&config).map_err(|err| err.to_string())
-    });
-    result.as_ref().map_err(Clone::clone)
+    ENGINE
+        .get_or_init(|| {
+            build_engine(&EngineSpec {
+                opt_level: Some(OptLevel::Speed),
+                multi_value: Some(true),
+                ..EngineSpec::default()
+            })
+        })
+        .as_ref()
+        .map_err(Clone::clone)
 }
 
 fn shared_region_engine() -> Result<&'static Engine, String> {
     static ENGINE: OnceLock<Result<Engine, String>> = OnceLock::new();
-    let res = ENGINE.get_or_init(|| {
-        let mut config = Config::new();
-        config
-            .strategy(Strategy::Cranelift)
-            .cranelift_opt_level(OptLevel::Speed)
-            .wasm_multi_value(true)
-            .wasm_tail_call(true);
-        Engine::new(&config).map_err(|err| err.to_string())
-    });
-    res.as_ref().map_err(Clone::clone)
+    ENGINE
+        .get_or_init(|| {
+            build_engine(&EngineSpec {
+                opt_level: Some(OptLevel::Speed),
+                multi_value: Some(true),
+                tail_call: Some(true),
+                ..EngineSpec::default()
+            })
+        })
+        .as_ref()
+        .map_err(Clone::clone)
 }
 
 struct WasmtimeLoopInstance {

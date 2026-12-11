@@ -18,7 +18,7 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use flick_core::plugin::source::BlockSource;
 use flick_core::plugin::{Expander, Failure};
 use flick_plugin::Compiler;
-use sha2::{Digest, Sha256};
+use flick_wasmtime_host::sha256_hex;
 use wasmtime::Store;
 use wasmtime::component::{Component, HasSelf, Linker};
 
@@ -28,8 +28,6 @@ use crate::component::{MemoryLimits, engine, memory_limits, prepare, why};
 
 mod commands;
 pub use commands::contributor;
-
-use crate::fetch;
 
 wasmtime::component::bindgen!({
     world: "plugin",
@@ -91,7 +89,7 @@ fn read(package: &str, path: &Path) -> Result<Wasm, String> {
             )
         })?,
     }
-    let id = format!("{package} {}", fetch::hex(&Sha256::digest(&bytes)));
+    let id = format!("{package} {}", sha256_hex(&bytes));
     Ok(Wasm {
         id,
         bytes,
