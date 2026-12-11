@@ -39,18 +39,6 @@ func CombinerFlip(c Value) Value {
 	return combiner(func(fb *Fiber, a, b Value) Value { return f(fb, b, a) })
 }
 
-func orderOf(cmp Value) func(*Fiber, Value, Value) int {
-	return func(fb *Fiber, a, b Value) int {
-		switch Apply2(fb, cmp, a, b).(*Data).Tag {
-		case LT.(*Data).Tag:
-			return -1
-		case GT.(*Data).Tag:
-			return 1
-		}
-		return 0
-	}
-}
-
 func CombinerMin(cmp Value) Value {
 	o := orderOf(cmp)
 	return combiner(func(fb *Fiber, a, b Value) Value {
