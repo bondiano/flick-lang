@@ -87,8 +87,14 @@ impl Checker<'_> {
                     {
                         match (x.local_region(), y.local_region()) {
                             (Some(left), Some(right)) => self.unify(left, right)?,
+                            // a row variable still open takes `mut s` as an element
+                            _ if self.open_row(&x.services) || self.open_row(&y.services) => {}
                             _ => return Err(Mismatch::Types(a.clone(), e.clone())),
                         }
+                        // with the regions one, the rest compares as any arrow's rows
+                        let site = self.expected_site(&e, self.row_place_at(y, span));
+                        self.sub_row(&x.services, &y.services, site, span, false);
+                        self.sub_row(&x.errors, &y.errors, site, span, true);
                     }
                     (Some(x), Some(y)) => {
                         self.tighten_closed_subsumed(&x.services, &y.services);

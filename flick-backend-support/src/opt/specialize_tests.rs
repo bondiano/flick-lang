@@ -212,6 +212,7 @@ fn specialize_handles_mixed_erased_and_typed_call_sites() {
             ]
         };
         let mut module = Module {
+            builtin: false,
             name: "App".into(),
             items,
             types: Vec::new(),

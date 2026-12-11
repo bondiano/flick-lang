@@ -8,7 +8,7 @@ use flick_core::types::{self, ImplicitPackage};
 use flick_model::eval::Outcome;
 use flick_model::run;
 use flick_model::syntax::{Lit, Term};
-use flick_vm::tier0::{Heap, ProgramOutcome};
+use flick_vm::reference::{Heap, ProgramOutcome};
 
 const PROGRAM: &str = r"module Main exposing (main)
 

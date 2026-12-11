@@ -403,11 +403,12 @@ test("activate registers commands, watchers, output channel, and status bar read
 
   await h.extension.activate(context);
 
-  assert.equal(h.createdChannels.length, 1);
+  assert.equal(h.createdChannels.length, 2);
   assert.equal(h.createdChannels[0].name, "Flick");
   assert.deepEqual(h.createdChannels[0].options, { log: true });
+  assert.equal(h.createdChannels[1].name, "Flick REPL");
 
-  assert.equal(h.createdStatusBars.length, 1);
+  assert.equal(h.createdStatusBars.length, 2);
   const bar = h.createdStatusBars[0];
   assert.equal(bar.id, "flick.statusBar");
   assert.equal(bar.visible, true);
@@ -415,8 +416,18 @@ test("activate registers commands, watchers, output channel, and status bar read
   assert.equal(bar.command, "flick.showOutput");
   assert.ok(bar.tooltip);
 
+  const replBar = h.createdStatusBars[1];
+  assert.equal(replBar.id, "flick.replStatusBar");
+  assert.equal(replBar.visible, true);
+
   assert.ok(h.registeredCommands.has("flick.restartServer"));
   assert.ok(h.registeredCommands.has("flick.showOutput"));
+  assert.ok(h.registeredCommands.has("flick.repl.start"));
+  assert.ok(h.registeredCommands.has("flick.repl.sendPhrase"));
+  assert.ok(h.registeredCommands.has("flick.repl.sendSelection"));
+  assert.ok(h.registeredCommands.has("flick.repl.sendFile"));
+  assert.ok(h.registeredCommands.has("flick.repl.interrupt"));
+  assert.ok(h.registeredCommands.has("flick.repl.restart"));
 
   assert.equal(h.createdClients.length, 1);
   const client = h.createdClients[0];
@@ -441,7 +452,9 @@ test("activate registers commands, watchers, output channel, and status bar read
   await h.extension.deactivate();
   assert.equal(client.disposeCalls, 1);
   assert.equal(bar.disposed, true);
+  assert.equal(replBar.disposed, true);
   assert.equal(h.createdChannels[0].disposed, true);
+  assert.equal(h.createdChannels[1].disposed, true);
   assert.ok(h.createdWatchers.every((w) => w.disposed));
 });
 

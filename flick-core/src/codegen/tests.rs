@@ -16,18 +16,28 @@ fn compile(text: &str) -> String {
 }
 
 pub(super) fn compile_with(text: &str, release: bool, labels: Labels) -> super::Output {
+    emit(text, release, labels, false)
+}
+
+/// The code of `text` with TypeScript annotations, in debug.
+fn in_typescript(text: &str) -> String {
+    emit(text, false, Labels::default(), true).code
+}
+
+fn emit(text: &str, release: bool, labels: Labels, typescript: bool) -> super::Output {
     let ir = lower_text("App", text).expect("lowers");
     let packages = BTreeMap::from([("App.Users".to_owned(), "@acme/users".to_owned())]);
     // as a build on Effect has it: a key is the module of the adapter
     let resolved = resolved_by(&ir, &effect_specifier);
     let lang = lang_items();
     let known = Known::of(&lang);
+    let untyped = BTreeMap::new();
     let options = Options {
         builtins: &[],
         paths: None,
         packages: &packages,
         resolved: &resolved,
-        typescript: None,
+        typescript: typescript.then_some(&untyped),
         release,
         workers: &HashMap::new(),
         direct: &HashSet::new(),

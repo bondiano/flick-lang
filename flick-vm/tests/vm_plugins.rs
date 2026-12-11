@@ -10,30 +10,30 @@ use flick_backend::{
     BackendId, Descriptor as BackendDescriptor, Environment, Mode, Profile, VersionRange,
     validate_value_abi,
 };
+use flick_vm::engine::DisasmScope;
+use flick_vm::engine::{self, native};
 use flick_vm::plugins::{ComponentPin, PluginError, Plugins, WasmtimePlugin, value_abi};
 use flick_vm::sandbox::{Capability, CapabilitySet, SandboxConfig};
-use flick_vm::tier1::DisasmScope;
-use flick_vm::{tier1, tier2};
 use vm_plugins_support::{
-    EXPECTED_PREPARED, EXPECTED_TIER0, Native, Tier, component, fixture_pass, link, lower_fixture,
-    run, run_in, wasmtime_fixture,
+    EXPECTED_PREPARED, EXPECTED_REFERENCE, Native, Tier, component, fixture_pass, link,
+    lower_fixture, run, run_in, wasmtime_fixture,
 };
 
 #[test]
 fn the_fixture_changes_results_on_each_tier() {
     let lowered = lower_fixture();
     let plugins = link(wasmtime_fixture(), &lowered).expect("the fixture links");
-    // tier 0 prepares no bytecode, so the pass does not run there
+    // Reference prepares no bytecode, so the pass does not run there
     assert_eq!(
-        run(Tier::Zero, &lowered, &plugins).as_deref(),
-        Ok(EXPECTED_TIER0)
+        run(Tier::Reference, &lowered, &plugins).as_deref(),
+        Ok(EXPECTED_REFERENCE)
     );
     assert_eq!(
-        run(Tier::One, &lowered, &plugins).as_deref(),
+        run(Tier::Engine, &lowered, &plugins).as_deref(),
         Ok(EXPECTED_PREPARED)
     );
     assert_eq!(
-        run(Tier::Two, &lowered, &plugins).as_deref(),
+        run(Tier::EngineNative, &lowered, &plugins).as_deref(),
         Ok(EXPECTED_PREPARED)
     );
 }
@@ -41,22 +41,22 @@ fn the_fixture_changes_results_on_each_tier() {
 #[test]
 fn a_hot_intrinsic_in_a_native_region_skips_the_component() {
     let lowered = lower_fixture();
-    let tier1 = link(wasmtime_fixture(), &lowered).expect("the fixture links");
+    let engine = link(wasmtime_fixture(), &lowered).expect("the fixture links");
     assert_eq!(
-        run(Tier::One, &lowered, &tier1).as_deref(),
+        run(Tier::Engine, &lowered, &engine).as_deref(),
         Ok(EXPECTED_PREPARED)
     );
     // two calls of hot_mix and one of host_greet cross into the component
-    assert_eq!(tier1.plugins().boundary_calls(), 3);
+    assert_eq!(engine.plugins().boundary_calls(), 3);
 
-    let tier2 = link(wasmtime_fixture(), &lowered).expect("the fixture links");
-    let prepared = tier2::prepare_with_plugins(
+    let native = link(wasmtime_fixture(), &lowered).expect("the fixture links");
+    let prepared = native::prepare_with_plugins(
         &lowered.program,
         &lowered.entry,
         lowered.root.as_ref(),
-        &tier2,
+        &native,
     )
-    .expect("tier 2 prepares the fixture");
+    .expect("native code prepares the fixture");
     assert!(
         prepared.compiled_regions() > 0,
         "mix_twice compiles to a region"
@@ -64,7 +64,7 @@ fn a_hot_intrinsic_in_a_native_region_skips_the_component() {
     prepared
         .validate_region_wasm()
         .expect("the spliced region is valid wasm");
-    let listing = prepared.tier1().disassemble("App.Main", DisasmScope::All);
+    let listing = prepared.engine().disassemble("App.Main", DisasmScope::All);
     assert!(
         listing.contains("intrinsic vm_fixture.hot_mix("),
         "{listing}"
@@ -74,11 +74,11 @@ fn a_hot_intrinsic_in_a_native_region_skips_the_component() {
         "{listing}"
     );
     assert_eq!(
-        run(Tier::Two, &lowered, &tier2).as_deref(),
+        run(Tier::EngineNative, &lowered, &native).as_deref(),
         Ok(EXPECTED_PREPARED)
     );
     // the region computes hot_mix itself: only host_greet crosses
-    assert_eq!(tier2.plugins().boundary_calls(), 1);
+    assert_eq!(native.plugins().boundary_calls(), 1);
 }
 
 #[test]
@@ -103,10 +103,10 @@ fn a_host_function_of_another_type_fails_to_link_naming_the_binding() {
 }
 
 #[test]
-fn without_linked_plugins_tier1_refuses_a_plugin_call() {
+fn without_linked_plugins_engine_refuses_a_plugin_call() {
     let lowered = lower_fixture();
     let root = lowered.root.as_ref().expect("Host.live");
-    let refused = tier1::prepare_rooted(&lowered.program, &lowered.entry, root)
+    let refused = engine::prepare_rooted(&lowered.program, &lowered.entry, root)
         .expect_err("no plugins are linked");
     assert!(refused.to_string().contains("ForeignCall("), "{refused}");
 }
@@ -131,7 +131,7 @@ fn a_pass_returning_invalid_bytecode_is_refused_naming_the_plugin() {
         &lowered,
     )
     .expect("the plugin links");
-    let error = run(Tier::One, &lowered, &plugins).expect_err("the pass is refused");
+    let error = run(Tier::Engine, &lowered, &plugins).expect_err("the pass is refused");
     assert!(
         error.contains("VM plugin `vm_fixture`: pass `mark_prepared` returned invalid bytecode"),
         "{error}"
@@ -145,7 +145,7 @@ fn a_pass_returning_invalid_bytecode_is_refused_naming_the_plugin() {
         out
     };
     let plugins = link(Arc::new(Native::new(out_of_range)), &lowered).expect("the plugin links");
-    let error = run(Tier::Two, &lowered, &plugins).expect_err("the verifier refuses it");
+    let error = run(Tier::EngineNative, &lowered, &plugins).expect_err("the verifier refuses it");
     assert!(
         error.contains("pass `mark_prepared` returned invalid bytecode"),
         "{error}"
@@ -180,7 +180,7 @@ fn a_pass_differing_between_runs_is_refused_naming_the_plugin() {
         out
     };
     let plugins = link(Arc::new(Native::new(flaky)), &lowered).expect("the plugin links");
-    let error = run(Tier::One, &lowered, &plugins).expect_err("the pass is refused");
+    let error = run(Tier::Engine, &lowered, &plugins).expect_err("the pass is refused");
     assert!(
         error.contains(
             "VM plugin `vm_fixture`: pass `mark_prepared` returned different bytecode on two runs"
@@ -201,7 +201,7 @@ fn the_sandbox_denies_any_plugin() {
     let lowered = lower_fixture();
     let plugins = link(Arc::new(Native::new(fixture_pass)), &lowered).expect("links");
     let sandbox = SandboxConfig::unrestricted().with_capabilities(without);
-    for tier in [Tier::Zero, Tier::One, Tier::Two] {
+    for tier in [Tier::Reference, Tier::Engine, Tier::EngineNative] {
         let error = run_in(tier, &lowered, &plugins, &sandbox).expect_err("denied");
         assert!(
             error.contains("capability `plugins` denied"),
@@ -217,7 +217,7 @@ fn a_failing_host_function_faults_naming_the_plugin_and_leaks_nothing() {
     let mut host = Native::new(fixture_pass);
     host.host_fails = true;
     let plugins = link(Arc::new(host), &lowered).expect("links");
-    for tier in [Tier::Zero, Tier::One, Tier::Two] {
+    for tier in [Tier::Reference, Tier::Engine, Tier::EngineNative] {
         let error = run(tier, &lowered, &plugins).expect_err("the host function fails");
         assert!(
             error.contains("VM plugin `vm_fixture`: `host_greet` failed: the host is down"),
@@ -280,7 +280,7 @@ fn the_value_abi_is_a_valid_table() {
             version: "0.3.0".to_owned(),
         },
         backend_api: range("0.1.0", "0.2.0"),
-        ir: range("0.22.0", "0.23.0"),
+        ir: range("0.24.0", "0.25.0"),
         language: range("0.3.0", "0.4.0"),
         runtime_abis: Vec::new(),
         environments: vec![Environment {

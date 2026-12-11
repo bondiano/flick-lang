@@ -67,7 +67,7 @@
         { "id": "invariants", "expect": "run" },
         { "id": "fn-contracts", "expect": "run" },
         { "id": "proofs", "expect": "run", "local": {"command": "prove", "exit": 0, "contains": []} },
-        { "id": "laws", "expect": "run", "local": {"command": "prove", "exit": 0, "contains": []} },
+        { "id": "laws", "expect": "run", "compiler": "main", "local": {"command": "prove", "exit": 0, "contains": []} },
         { "id": "guards", "exercise": "guarantees/01" }
       ]
     },

@@ -1,6 +1,6 @@
 //! Regression tests for executing warm `.fvm` images (pre-initialized globals,
 //! mutated `Ref` cells, migrated records, migrated pure globals, and heap
-//! closures) across Tier 0, Tier 1, and Tier 2 with zero heap leaks.
+//! closures) across Reference, the Engine, and native code with zero heap leaks.
 
 #[path = "warm_image_support/mod.rs"]
 mod support;
@@ -9,11 +9,12 @@ use std::process::ExitCode;
 
 use flick_core::ir::memory::{Name, Operation};
 use flick_vm::image::{
-    VmImage, execute_image_main_tier1_with_sink, execute_image_main_tier2_with_sink,
-    execute_image_main_with_sink, execute_sandboxed_image_main_tier1_with_sink,
-    execute_sandboxed_image_main_tier2_with_sink,
+    VmImage, execute_image_main_engine_with_sink, execute_image_main_native_with_sink,
+    execute_image_main_with_sink, execute_sandboxed_image_main_engine_with_sink,
+    execute_sandboxed_image_main_native_with_sink,
 };
 use flick_vm::quickbin::VmExecTier;
+use flick_vm::reference::{Error, Heap, HostMode, ProgramOutcome, Value};
 use flick_vm::runner::run_standalone_image;
 use flick_vm::sandbox::{
     Capability, CapabilitySet, LimitKind, ResourceLimits, SandboxConfig, verify_image,
@@ -23,7 +24,6 @@ use flick_vm::session::{
     SwapDefinitionsRequest, VmSession,
 };
 use flick_vm::stdlib::ConsoleSink;
-use flick_vm::tier0::{Error, Heap, HostMode, ProgramOutcome, Value};
 
 use support::{
     build_program, closure_capture_program, env_cap_program, fn_body, int_ty, let_,
@@ -48,11 +48,11 @@ impl ConsoleSink for CaptureSink {
 }
 
 fn assert_all_tiers_int(image: &VmImage, entry: &Name, expected: i32) {
-    for tier in [0_u8, 1, 2] {
+    for tier in ["reference", "engine", "native code"] {
         let mut heap = Heap::new();
         let mut sink = CaptureSink::default();
         let report = match tier {
-            0 => execute_image_main_with_sink(
+            "reference" => execute_image_main_with_sink(
                 &mut heap,
                 image,
                 entry,
@@ -61,7 +61,7 @@ fn assert_all_tiers_int(image: &VmImage, entry: &Name, expected: i32) {
                 Vec::new(),
                 &mut sink,
             ),
-            1 => execute_image_main_tier1_with_sink(
+            "engine" => execute_image_main_engine_with_sink(
                 &mut heap,
                 image,
                 entry,
@@ -70,7 +70,7 @@ fn assert_all_tiers_int(image: &VmImage, entry: &Name, expected: i32) {
                 Vec::new(),
                 &mut sink,
             ),
-            2 => execute_image_main_tier2_with_sink(
+            "native code" => execute_image_main_native_with_sink(
                 &mut heap,
                 image,
                 entry,
@@ -81,17 +81,17 @@ fn assert_all_tiers_int(image: &VmImage, entry: &Name, expected: i32) {
             ),
             _ => unreachable!(),
         }
-        .unwrap_or_else(|err| panic!("tier {tier} image execution failed: {err}"));
+        .unwrap_or_else(|err| panic!("{tier} image execution failed: {err}"));
 
         match report.outcome {
             ProgramOutcome::Returned(val) => {
-                assert_eq!(val, Value::Int(expected), "tier {tier} value mismatch");
+                assert_eq!(val, Value::Int(expected), "{tier} value mismatch");
                 heap.drop_value(val).expect("drop return value");
             }
-            other => panic!("tier {tier} expected Returned({expected}), got {other:?}"),
+            other => panic!("{tier} expected Returned({expected}), got {other:?}"),
         }
         heap.finish()
-            .unwrap_or_else(|leak| panic!("tier {tier} leaked heap objects: {leak}"));
+            .unwrap_or_else(|leak| panic!("{tier} leaked heap objects: {leak}"));
     }
 }
 
@@ -147,7 +147,11 @@ fn warm_image_preserves_mutated_ref_and_drops_unused_globals_across_all_tiers() 
     assert_all_tiers_int(&decoded, &main_entry, 13);
 
     let sandbox = SandboxConfig::unrestricted();
-    for tier in [VmExecTier::Tier0, VmExecTier::Tier1, VmExecTier::Tier2] {
+    for tier in [
+        VmExecTier::Reference,
+        VmExecTier::Engine,
+        VmExecTier::EngineNative,
+    ] {
         assert_eq!(
             run_standalone_image(&decoded, None, tier, &sandbox, Vec::new()),
             ExitCode::SUCCESS,
@@ -258,7 +262,7 @@ fn warm_image_restores_heap_closure_with_captures_across_all_tiers() {
 }
 
 #[test]
-fn warm_image_sandbox_enforces_limits_without_leaks_on_tiers_1_and_2() {
+fn warm_image_sandbox_enforces_limits_without_leaks_on_the_engine() {
     let mut session = VmSession::new();
     let prog = ref_counter_program();
     let entry = Name::new("App", "main");
@@ -279,11 +283,11 @@ fn warm_image_sandbox_enforces_limits_without_leaks_on_tiers_1_and_2() {
         limits: fuel_limits,
     };
 
-    for tier in [1_u8, 2] {
+    for tier in ["engine", "native code"] {
         let mut heap = Heap::new();
         let mut sink = CaptureSink::default();
-        let res = if tier == 1 {
-            execute_sandboxed_image_main_tier1_with_sink(
+        let res = if tier == "engine" {
+            execute_sandboxed_image_main_engine_with_sink(
                 &mut heap,
                 &decoded,
                 &entry,
@@ -293,7 +297,7 @@ fn warm_image_sandbox_enforces_limits_without_leaks_on_tiers_1_and_2() {
                 &tiny_heap,
             )
         } else {
-            execute_sandboxed_image_main_tier2_with_sink(
+            execute_sandboxed_image_main_native_with_sink(
                 &mut heap,
                 &decoded,
                 &entry,
@@ -303,13 +307,13 @@ fn warm_image_sandbox_enforces_limits_without_leaks_on_tiers_1_and_2() {
                 &tiny_heap,
             )
         };
-        assert!(res.is_err(), "tier {tier} must reject warm heap over limit");
+        assert!(res.is_err(), "{tier} must reject warm heap over limit");
         heap.finish().expect("zero leaks on heap limit");
 
         let mut heap2 = Heap::new();
         let mut sink2 = CaptureSink::default();
-        let rep = if tier == 1 {
-            execute_sandboxed_image_main_tier1_with_sink(
+        let rep = if tier == "engine" {
+            execute_sandboxed_image_main_engine_with_sink(
                 &mut heap2,
                 &decoded,
                 &entry,
@@ -319,7 +323,7 @@ fn warm_image_sandbox_enforces_limits_without_leaks_on_tiers_1_and_2() {
                 &tiny_fuel,
             )
         } else {
-            execute_sandboxed_image_main_tier2_with_sink(
+            execute_sandboxed_image_main_native_with_sink(
                 &mut heap2,
                 &decoded,
                 &entry,
@@ -335,7 +339,7 @@ fn warm_image_sandbox_enforces_limits_without_leaks_on_tiers_1_and_2() {
                 rep.outcome,
                 ProgramOutcome::Fault(Error::LimitExceeded(LimitKind::Fuel))
             ),
-            "tier {tier} expected fuel limit fault, got {:?}",
+            "{tier} expected fuel limit fault, got {:?}",
             rep.outcome
         );
         heap2.finish().expect("zero leaks on fuel exhaustion");
@@ -345,7 +349,7 @@ fn warm_image_sandbox_enforces_limits_without_leaks_on_tiers_1_and_2() {
 }
 
 #[test]
-fn warm_image_sandbox_denies_capabilities_without_leaks_on_tiers_1_and_2() {
+fn warm_image_sandbox_denies_capabilities_without_leaks_on_the_engine() {
     let cap_entry = Name::new("Cap", "main");
     let mut cap_session = VmSession::new();
     cap_session.load_program(&env_cap_program());
@@ -356,11 +360,11 @@ fn warm_image_sandbox_denies_capabilities_without_leaks_on_tiers_1_and_2() {
         capabilities: CapabilitySet::pure(),
         limits: ResourceLimits::default(),
     };
-    for tier in [1_u8, 2] {
+    for tier in ["engine", "native code"] {
         let mut heap = Heap::new();
         let mut sink = CaptureSink::default();
-        let rep = if tier == 1 {
-            execute_sandboxed_image_main_tier1_with_sink(
+        let rep = if tier == "engine" {
+            execute_sandboxed_image_main_engine_with_sink(
                 &mut heap,
                 &cap_img,
                 &cap_entry,
@@ -370,7 +374,7 @@ fn warm_image_sandbox_denies_capabilities_without_leaks_on_tiers_1_and_2() {
                 &pure,
             )
         } else {
-            execute_sandboxed_image_main_tier2_with_sink(
+            execute_sandboxed_image_main_native_with_sink(
                 &mut heap,
                 &cap_img,
                 &cap_entry,
@@ -389,7 +393,7 @@ fn warm_image_sandbox_denies_capabilities_without_leaks_on_tiers_1_and_2() {
                     ..
                 })
             ),
-            "tier {tier} expected CapabilityDenied(Env), got {:?}",
+            "{tier} expected CapabilityDenied(Env), got {:?}",
             rep.outcome
         );
         heap.finish().expect("zero leaks on denied capability");

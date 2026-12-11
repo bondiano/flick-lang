@@ -108,6 +108,9 @@ pub struct Decls {
     pub kind_positivity_errors: Vec<PositivityError>,
     /// The values a `foreign` declaration gives.
     pub foreign: HashSet<Path>,
+    /// The values that pass their service rows through, as the checker
+    /// judged them or a foreign binding declares.
+    pub passes: HashSet<Path>,
     /// The types without constructors with hidden storage: an opaque ADT
     /// whose fields hide captures, or a foreign type marked `@stores`.
     pub hidden: HashSet<Path>,
@@ -151,6 +154,9 @@ impl Decls {
     }
     pub fn add(&mut self, interface: &Interface) {
         self.add_kinds(interface);
+        for (name, _) in &interface.passes {
+            self.passes.insert(Path::new(&interface.module, name));
+        }
         for export in &interface.exports {
             let path = Path::new(&export.entity.module, &export.entity.name);
             match export.entity.namespace {

@@ -66,7 +66,7 @@ pub struct RunArguments {
     #[arg(long, value_name = "NAME")]
     pub target: Option<String>,
 
-    /// VM execution tier for `--target vm` (`0`, `tier0`, `1`, `tier1`, `2`, or `tier2`; defaults to tier 2 on native builds).
+    /// VM execution tier for `--target vm`: `reference` or `engine` (the default; `--native on|off` switches its native code).
     #[arg(long = "vm-tier", value_name = "TIER")]
     pub vm_tier: Option<String>,
 
@@ -91,6 +91,13 @@ pub struct RunArguments {
     #[arg(long = "attach-token-file", value_name = "PATH")]
     pub attach_token_file: Option<PathBuf>,
 
+    /// After the app ends, print on stderr the regions it opened, the
+    /// resources acquired into each with the source line of the
+    /// acquisition, and the order each region closed them (only for `run`,
+    /// on a target whose runtime writes the trace).
+    #[arg(long)]
+    pub resources: bool,
+
     /// Backend-declared options parsed from the command line.
     #[arg(skip)]
     pub backend_options: BTreeMap<String, Vec<String>>,
@@ -101,12 +108,13 @@ pub struct RunArguments {
 }
 
 #[derive(Args)]
+#[expect(clippy::struct_excessive_bools, reason = "one per command-line flag")]
 pub struct ReplArguments {
     /// Execution backend for the REPL (`vm`; defaults to `vm`).
     #[arg(long, value_name = "NAME")]
     pub target: Option<String>,
 
-    /// VM execution tier for `--target vm` (`0` or `tier0`; defaults to tier 0 for REPL).
+    /// VM execution tier for `--target vm`: only `reference`, the default.
     #[arg(long = "vm-tier", value_name = "TIER")]
     pub vm_tier: Option<String>,
 
@@ -141,6 +149,62 @@ pub struct ReplArguments {
         conflicts_with_all = ["listen", "attach"]
     )]
     pub connect: Option<String>,
+
+    /// Start a background project `flick repl --listen` server automatically when `--connect` finds none running.
+    #[arg(long = "start", requires = "connect")]
+    pub start: bool,
+
+    /// Source file for one-shot `--connect --file <path> --line <n>` phrase evaluation.
+    #[arg(
+        long = "file",
+        value_name = "PATH",
+        requires = "connect",
+        requires = "line",
+        conflicts_with_all = ["eval", "eval_file", "interrupt", "restart", "status"]
+    )]
+    pub file: Option<PathBuf>,
+
+    /// 1-based line number within `--file` whose enclosing top-level phrase should be evaluated.
+    #[arg(
+        long = "line",
+        value_name = "LINE",
+        requires = "connect",
+        requires = "file"
+    )]
+    pub line: Option<usize>,
+
+    /// Evaluate all top-level declarations and bare expressions of a `.fl` file over `--connect`.
+    #[arg(
+        long = "eval-file",
+        value_name = "PATH",
+        requires = "connect",
+        conflicts_with_all = ["eval", "file", "interrupt", "restart", "status"]
+    )]
+    pub eval_file: Option<PathBuf>,
+
+    /// Send a non-blocking `interrupt` RPC to the connected REPL server and exit.
+    #[arg(
+        long = "interrupt",
+        requires = "connect",
+        conflicts_with_all = ["eval", "file", "eval_file", "restart", "status"]
+    )]
+    pub interrupt: bool,
+
+    /// Send a `restart` RPC to the connected REPL server and exit.
+    #[arg(
+        long = "restart",
+        requires = "connect",
+        conflicts_with_all = ["eval", "file", "eval_file", "interrupt", "status"]
+    )]
+    pub restart: bool,
+
+    /// Query the connected REPL server status (`describe`) and exit.
+    #[arg(
+        long = "status",
+        requires = "connect",
+        conflicts_with_all = ["eval", "file", "eval_file", "interrupt", "restart"]
+    )]
+    pub status: bool,
 
     /// Attach to a running VM process started with `flick run --target vm --attach` (`<socket-path>`, `tcp://host:port`, or `auto`).
     #[arg(

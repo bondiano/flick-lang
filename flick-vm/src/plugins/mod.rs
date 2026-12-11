@@ -6,7 +6,7 @@
 //! "<name>"`: `foreign pure` binds an intrinsic, a `foreign` of no mode a
 //! host function. [`Plugins::link`] checks every such binding against the
 //! plugin's declaration and the program's interfaces before anything runs;
-//! the tiers then call the plugin through [`Linked`]. Tier 0 runs no pass.
+//! the tiers then call the plugin through [`Linked`]. Reference runs no pass.
 
 mod link;
 mod passes;
@@ -20,9 +20,9 @@ use std::{error, fmt};
 
 use serde::{Deserialize, Serialize};
 
-use crate::sandbox::{Capability, CapabilitySet};
 #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
-use crate::tier2::region::hot::HotFunction;
+use crate::engine::native::region::hot::HotFunction;
+use crate::sandbox::{Capability, CapabilitySet};
 
 pub use link::Linked;
 pub(crate) use passes::apply_passes;

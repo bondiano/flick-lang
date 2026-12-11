@@ -545,9 +545,9 @@ Sketches:
 
 T5 speaks about paths, but the runtimes show only output. So both runtimes write a trace: with `FLICK_TRACE=<file>`, each step of the owner contract is one JSON line. Events and fields are the same in JS and Go (the list is in `runtime-go/flickrt/trace.go`):
 
-- an owner `main`, `scope` or `provide` opened, and its phases C0–C6;
+- an owner opened, and its phases C0–C6: `main`, `scope`, `provide`, `request` (a request of an HTTP or RPC server), `launch` (a launched layer), and on JS `atom` (a UI atom's task) and the runner's `task`, `facade`, `repl`;
 - a child: registration with its watcher, end with an outcome, the supervisor call, the end of the watcher, refusal in a closed owner, the C2 request;
-- a finalizer added by Flick (`acquire_release`, `Scope.add_finalizer`, `add_finalizer_exit`): onto the stack or at once (Fin-Now), and its run;
+- a finalizer added by Flick (`acquire_release`, `Scope.add_finalizer`, `add_finalizer_exit`, `add_close`): onto the stack or at once (Fin-Now), and its run. Its event names the binding (`api`) and, when known, the site of the acquisition (`at`, `path:line`): the Flick line of the last call of compiled Flick code that passed owner evidence in the fiber, which the runtime notes on the fiber as the evidence passes, leaving the evidence and the fiber's context as they are (JS through the source map, Go through the `//line` directive the backend writes before the call; such a path may stay relative to the generated code). The standard library has neither, so an acquisition inside it takes the site of the app's call; an acquisition in a fiber no Flick call passed evidence in has no `at`;
 - a foreign call the owner waits for, and its settling;
 - the build of a memoizable layer and its release, the end of `main`.
 
@@ -555,15 +555,17 @@ A disabled trace costs one check per point.
 
 The monitor `flick-model/src/rt/monitor.rs` replays a trace and reports the first step λRT does not admit, with the preceding steps of the same owner. It checks I1–I3, R1–R4, and R6 and I6 as far as they are visible without memo maps: each build is released at most once and is released by the end of `main`. The trace does not check I4: it does not record which fiber took a step. The cause-law properties (`cause_laws.fl`) check I5 and R5; R7 is not traced, nor are the C1 hooks.
 
-The projection `flick-model/src/rt/project.rs` is what JS and Go must agree on. Owners are named by their place in the tree: each among its siblings by order of opening. For each: the kind, how far closing got, the outcomes of children, the finalizers and the order they ran in. The projection excludes fiber numbers, the global order of steps, foreign calls (Go puts a call into `P` only after it is interrupted, §1.3) and C2 requests (only a child that has not yet finished receives one).
+The projection `flick-trace/src/project.rs` is what JS and Go must agree on. Owners are named by their place in the tree: each among its siblings by order of opening. For each: the kind, how far closing got, the outcomes of children, the finalizers with their binding and the file name and line of their site, and the order they ran in. The projection excludes fiber numbers, the global order of steps, foreign calls (Go puts a call into `P` only after it is interrupted, §1.3) and C2 requests (only a child that has not yet finished receives one).
 
-`flick/tests/e2e.rs` writes the trace of every run and checks each with the monitor. For the cases in `tests/run/runtime/`, the projection of both Go profiles must equal the projection of debug JS. For the other portable cases the projections legitimately differ: each runtime's standard library builds its own layers and adds its own finalizers. Their traces pass the monitor.
+`flick/tests/e2e.rs` writes the trace of every run and checks each with the monitor. For the cases in `tests/run/runtime/`, the projection of both Go profiles must equal the projection of debug JS. A case with a `.resources` file expects the resource report of `flick run --resources` (`flick-trace/src/report.rs`) from every run: `resource_report` pins regions, sites and close order on both runtimes. For the other portable cases the projections legitimately differ: each runtime's standard library builds its own layers and adds its own finalizers. Their traces pass the monitor.
 
 Limitations (`shortcut:` in the code):
 
 - JS does not see finalizers that Effect itself adds (layers, channels, servers). So R1 and R2 are checked on Flick finalizers, and Go does not write its internal ones either;
 - an owner opened by a fiber outside the `main` tree (an internal Go owner) is a root of the projection (`stdlib/http/lifecycle`);
 - interruption delivery is not traced, only the C2 request;
+- the sites name the last Flick call that passed owner evidence in the fiber, not the call that started the region;
+- the Effect adapter opens no owner for a request, a launched layer or an atom, which Effect's own scopes hold: what they acquire is traced on Flick's own runtime and in Go only, so no case under `tests/run/runtime/` uses them;
 - the JS trace counts each composite layer as a build, since Effect memoizes them too, and the Go trace counts only memoizable layers. So a case with a composite layer is not under `tests/run/runtime/`.
 
 `just stress` runs every case of `tests/run/runtime/` N times on both runtimes with `FLICK_STRESS=<seed>` and checks every trace with the monitor. In Go, interruption points and fiber start yield or sleep at random, and turns are off. In JS, `main` runs under a scheduler that shuffles the tasks of a round within a priority and yields at random. A violation is printed with the case, the runtime, the seed and the command to reproduce it. CI does not run the recipe.
@@ -574,7 +576,7 @@ Each law below names the cases that exercise it, under `tests/run/runtime/` unle
 
 | Law | Cases | Targets | Checked by |
 | - | - | - | - |
-| R1 | `scope_close`, `scope_releases`, `abort_closes_scopes`, `interrupt_in_finalizer`, `closed_owner` | both | trace, output |
+| R1 | `scope_close`, `scope_releases`, `abort_closes_scopes`, `interrupt_in_finalizer`, `closed_owner`, `resource_report` (the order each region released) | both | trace, output |
 | R1, a discontinued body | `discontinued_body`, `discontinued_fiber` | Go and `effect = "rt"`; JS on Effect waits for `control` arms (`FLICK-P012`) | trace, output |
 | (Clean-Cut), cleanup off the normal path | `cleanup_control` | Go and `effect = "rt"`; JS on Effect waits for `control` arms (`FLICK-P012`) | output |
 | R2 | `close_phases`, `scope_owners`, `closing_hooks`, `settling_calls`, `closing_child_fails`, `interrupt_in_finalizer`, `abort_stops_children` | both | trace, output. Group children are not traced: output only |

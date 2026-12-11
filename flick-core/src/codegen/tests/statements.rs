@@ -1,6 +1,7 @@
 //! Statement, block, conditional, match, and loop lowering in JavaScript emission.
 
-use super::{Labels, compile, compile_with, on_rt};
+use super::{Labels, compile, compile_with, in_typescript, on_rt};
+use std::process::Command;
 
 #[test]
 fn record_literals_emit_canonical_key_order_while_preserving_source_evaluation_order() {
@@ -144,4 +145,99 @@ fn a_while_nothing_leaves_is_a_plain_loop_in_javascript() {
         "    i = i - 1\n    if acc > 100 then break\n",
     ));
     assert!(left.contains("$loop"), "{left}");
+}
+
+#[test]
+fn explicit_unit_stages_have_zero_javascript_parameters() {
+    let source = "module App exposing (..)\n\
+        answer : Unit -> Int\nlet answer () = 42\n\
+        ignored : Int -> Int\nlet ignored _ = 7\n\
+        later : Int -> Unit -> Int\nlet later n () = n\n";
+    for release in [false, true] {
+        let js = super::compile_with(source, release, super::Labels::default()).code;
+        assert!(js.contains("answer = () => 42"), "{js}");
+        let probe = format!(
+            "{js}\nif (answer.length !== 0 || ignored.length !== 1 || later.length !== 1 || later(6).length !== 0 || later(6)() !== 6) throw Error('incorrect arity or result');"
+        );
+        let run = Command::new("node")
+            .args(["--input-type=module", "-e", &probe])
+            .output()
+            .expect("run JS");
+        assert!(
+            run.status.success(),
+            "{}",
+            String::from_utf8_lossy(&run.stderr)
+        );
+        assert!(
+            js.contains("() => n") || js.contains("() => later$2("),
+            "{js}"
+        );
+    }
+    let js = super::on_rt(
+        "module App exposing (main)\n\n\
+        import Host\nimport Platform\n\n\
+        main : Unit ->{Host.Console} Unit\nlet main () =\n  Platform.stdout_line \"a\"\n  Platform.stdout_line \"b\"\n",
+    );
+    assert!(js.contains("main = function* ()"), "{js}");
+}
+
+#[test]
+fn release_inlines_single_use_constructor_fields_in_tree_traversal() {
+    let source = "module App exposing (..)\n\
+        type Tree a = Leaf | Node (Tree a) a (Tree a)\n\
+        to_list : Tree a -> List a\nlet rec to_list = fun\n  | Leaf -> []\n  | Node left value right -> to_list left ++ [value] ++ to_list right\n\
+        twice : Tree Int -> Int\nlet twice = fun\n  | Leaf -> 0\n  | Node _ value _ -> value + value\n";
+    let debug = super::compile(source);
+    assert!(debug.contains("const left = $clause._0;"), "{debug}");
+    let release = super::compile_with(source, true, super::Labels::default()).code;
+    let traversal = super::export_of(&release, "to_list");
+    for name in ["left", "value", "right"] {
+        assert!(
+            !traversal.contains(&format!("const {name} =")),
+            "{traversal}"
+        );
+    }
+    for field in ["_0", "_1", "_2"] {
+        assert!(
+            traversal.contains(&format!("$clause.{field}")),
+            "{traversal}"
+        );
+    }
+    assert!(
+        super::export_of(&release, "twice").contains("const value ="),
+        "{release}"
+    );
+}
+
+#[test]
+fn an_applied_unit_lambda_is_called_without_an_argument() {
+    // TypeScript rejects an argument to the zero-parameter arrow (TS2554)
+    let source = "module App exposing (..)\n\
+        double : Int -> Int\nlet double x = x * 2\n\
+        composed : Int -> Int\nlet composed n = ((fun () -> n) >> double) ()\n\
+        unit_of : Int -> Unit\nlet unit_of _ = ()\n\
+        applied : Int -> Int\nlet applied n = (fun () -> n + 1) (unit_of n)\n";
+    for release in [false, true] {
+        let js = compile_with(source, release, Labels::default()).code;
+        for arrow in ["() => n)(", "() => n + 1 | 0)("] {
+            let passed = js.split(arrow).skip(1).any(|rest| !rest.starts_with(')'));
+            assert!(!passed, "{js}");
+        }
+    }
+    let debug = compile(source);
+    assert!(debug.contains("(() => n)()"), "{debug}");
+    // the argument still runs, before the call
+    assert!(debug.contains("unit_of(n);"), "{debug}");
+    assert!(debug.contains("(() => n + 1 | 0)()"), "{debug}");
+    let ts = in_typescript(source);
+    assert!(ts.contains("((): any => n)()"), "{ts}");
+    // TypeScript types any other inline callee itself: it becomes `any`
+    let picked = in_typescript(
+        "module App exposing (..)\n\
+         pick : Bool -> Int\nlet pick c = (if c then fun () -> 1 else fun () -> 2) ()\n",
+    );
+    assert!(
+        picked.contains("((c ? (): any => 1 : (): any => 2) as any)(undefined)"),
+        "{picked}"
+    );
 }

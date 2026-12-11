@@ -1,6 +1,6 @@
 ---
 title: "Доказательства"
-source_hash: 93740e692ea25dcc
+source_hash: 43a2c65c82fdd00e
 ---
 
 `proof` формулирует свойство определений модуля и доказывает его.
@@ -234,8 +234,104 @@ where equal (map (fun x -> x) v) v =
   | Full x -> refl
 ```
 
-`lawful C T from d` называет значение-словарь вместо экземпляра и лежит вне
-области: набор говорит об экземпляре.
+### Именованные словари
+
+`lawful C T from d` удостоверяет словарь, который хранит значение верхнего
+уровня `d`, вместо экземпляра. Каждый закон читается на полях этого
+словаря. Компилятор следует определению `d` до `C.dictionary { … }`,
+который его строит: через псевдоним другого значения, функцию, строящую
+словарь, и `let` по пути. Затем он ставит методы и поля суперклассов этого
+словаря на место методов класса, так что лемма формулирует закон этих полей.
+
+```flick
+class KeyEq a =
+  key_eq : a -> a -> Bool
+  law reflexive (x : a) where holds (key_eq x x)
+
+class KeyEq a => KeyHash a =
+  key_hash : a -> Bool
+  law respects (x : a) (y : a) (same : holds (key_eq x y))
+  where equal (key_hash x) (key_hash y)
+
+all_equal : Bool -> Bool -> Bool
+let all_equal _ _ = true
+
+constant_hash : Bool -> Bool
+let constant_hash _ = false
+
+equality : KeyEq.Dict Bool
+let equality = KeyEq.dictionary { key_eq = all_equal }
+
+mk : KeyEq.Dict Bool -> (Bool -> Bool) -> KeyHash.Dict Bool
+let mk e h = KeyHash.dictionary { KeyEq = e; key_hash = h }
+
+good : KeyHash.Dict Bool
+let good = mk equality constant_hash
+
+proof all_reflexive (x : Bool)
+where holds (all_equal x x) = refl
+
+proof constant_respects
+  (x : Bool) (y : Bool) (same : holds (all_equal x y))
+where equal (constant_hash x) (constant_hash y) = refl
+
+proof good_laws where lawful KeyHash Bool from good = {
+  KeyEq = { reflexive = all_reflexive }
+  respects = constant_respects
+}
+```
+
+Сертификат говорит о полях, а не о строителе или голове класса: для
+`mk equality identity` лемма о `constant_hash` ничего не доказывает, а
+`respects` ложен для `identity` на `true` и `false`. Суперкласс, чей
+`key_eq` отвечает `false`, не выполняет `reflexive`, каким бы ни был хеш.
+
+```flick fail T081
+# class KeyEq a =
+#   key_eq : a -> a -> Bool
+#   law reflexive (x : a) where holds (key_eq x x)
+#
+# class KeyEq a => KeyHash a =
+#   key_hash : a -> Bool
+#   law respects (x : a) (y : a) (same : holds (key_eq x y))
+#   where equal (key_hash x) (key_hash y)
+#
+# all_equal : Bool -> Bool -> Bool
+# let all_equal _ _ = true
+#
+# constant_hash : Bool -> Bool
+# let constant_hash _ = false
+#
+# equality : KeyEq.Dict Bool
+# let equality = KeyEq.dictionary { key_eq = all_equal }
+#
+# mk : KeyEq.Dict Bool -> (Bool -> Bool) -> KeyHash.Dict Bool
+# let mk e h = KeyHash.dictionary { KeyEq = e; key_hash = h }
+#
+# proof all_reflexive (x : Bool)
+# where holds (all_equal x x) = refl
+#
+# proof constant_respects
+#   (x : Bool) (y : Bool) (same : holds (all_equal x y))
+# where equal (constant_hash x) (constant_hash y) = refl
+
+by_identity : KeyHash.Dict Bool
+let by_identity = mk equality identity
+
+proof identity_laws where lawful KeyHash Bool from by_identity = {
+  KeyEq = { reflexive = all_reflexive }
+  respects = constant_respects
+}
+```
+
+Словарь без определения, которое можно прочитать, лежит вне области
+(`FLICK-T082`): параметр, вызов, записанный в цели, или внешний код.
+Сначала назовите словарь, как `good` выше. Модуль проверяется заново при
+каждом запуске, поэтому правка определения, которое читает набор, тоже
+проверяется заново.
+[Контракт модуля](../modules/#контракты-модулей-и-параметризованные-модули)
+может требовать словарь вместе с его сертификатом:
+`proof name where lawful C T from value`.
 
 ## Модули доказательств и `flick prove`
 

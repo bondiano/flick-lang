@@ -27,33 +27,14 @@ func BytesFromGo(b []byte) Value {
 	return packedBytes(string(b))
 }
 
-// ListToGo copies a Flick List into a fresh Go slice []T, converting each element.
-func ListToGo[T any](v Value, elem func(Value) T) []T {
-	xs := List(v)
-	out := make([]T, len(xs))
-	for i, item := range xs {
-		out[i] = elem(item)
-	}
-	return out
-}
-
-// ListFromGo copies a Go slice []T into a fresh Flick List, converting each element.
-func ListFromGo[T any](xs []T, elem func(T) Value) Value {
-	out := make([]Value, len(xs))
-	for i, item := range xs {
-		out[i] = elem(item)
-	}
-	return out
-}
-
-func FromInt(v int32) Value         { return v }
-func FromFloat(v float64) Value     { return v }
-func FromBool(v bool) Value         { return v }
-func FromString(v string) Value     { return v }
-func FromUnit(_ struct{}) Value     { return Unit }
-func AsUnit(_ Value) struct{}       { return struct{}{} }
-func IdentityValue(v Value) Value   { return v }
-func Ptr[T any](v T) *T             { return &v }
+func FromInt(v int32) Value       { return v }
+func FromFloat(v float64) Value   { return v }
+func FromBool(v bool) Value       { return v }
+func FromString(v string) Value   { return v }
+func FromUnit(_ struct{}) Value   { return Unit }
+func AsUnit(_ Value) struct{}     { return struct{}{} }
+func IdentityValue(v Value) Value { return v }
+func Ptr[T any](v T) *T           { return &v }
 func OptToPtr[T any](o Opt[T]) *T {
 	if !o.Ok {
 		return nil

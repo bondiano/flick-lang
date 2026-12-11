@@ -15,6 +15,7 @@ use crate::iface::Namespace;
 use crate::resolve::Interface;
 
 mod calls;
+mod records;
 mod storage;
 
 /// Whether a type parameter or argument of kind `kind` affects value layout.
@@ -191,12 +192,12 @@ impl<'a, 'c> IrTypeLower<'a, 'c> {
             .map(|d| kind_params(&d.kind));
         let mut out = Vec::with_capacity(args.len());
         for (i, arg) in args.iter().enumerate() {
-            let keep = kinds
-                .as_ref()
-                .and_then(|ks| ks.get(i))
-                .is_none_or(|k| is_layout_kind(k));
-            if keep {
-                out.push(self.convert(arg, depth + 1)?);
+            match kinds.as_ref().and_then(|ks| ks.get(i)) {
+                Some(kind) if is_layout_kind(kind) => {
+                    out.push(self.convert_layout_arg(kind, arg, depth + 1)?);
+                }
+                Some(_) => {}
+                None => out.push(self.convert(arg, depth + 1)?),
             }
         }
         Some(out)
@@ -300,29 +301,6 @@ impl<'a, 'c> IrTypeLower<'a, 'c> {
                 }))
             }
         }
-    }
-
-    fn convert_record(&mut self, row: &super::ty::Row, depth: u8) -> Option<TypeRef> {
-        let norm = self.checker.store.normalize(&Type::Row(row.clone()));
-        let mut fields = Vec::with_capacity(norm.entries.len());
-        for (elem, fty) in &norm.entries {
-            let Some(label) = elem.name() else {
-                continue;
-            };
-            fields.push((label.to_owned(), self.convert_slot(fty, depth + 1)?));
-        }
-        let mut tail = None;
-        for t in norm.tails {
-            match t {
-                Type::Var(v) if tail.is_none() => tail = Some(v),
-                Type::Skolem(id) if tail.is_none() => {
-                    tail = Some(self.checker.store.skolem_name(id).to_owned());
-                }
-                Type::Meta(_) | Type::Error => return None,
-                _ => {}
-            }
-        }
-        Some(self.interner.record(fields, tail))
     }
 
     fn convert_named(

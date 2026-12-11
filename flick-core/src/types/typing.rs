@@ -80,12 +80,18 @@ pub struct Typing {
     /// Fresh region bound by a block and abstract region supplied by a helper.
     pub storage_blocks: HashMap<Range, String>,
     pub storage_helpers: HashMap<Range, String>,
+    /// Local code in a pure or Sync context that raises or handles errors:
+    /// a `mut` block, or a local arrow's function, that runs at once.
+    pub storage_at_once: HashSet<Range>,
     /// Bounded callback borrows `borrow_owned` / `borrow_read`, keyed by 2-arg call range.
     pub storage_borrows: HashMap<Range, String>,
     /// Fresh skolem region names assigned to rank-2 callback borrows.
     pub borrow_regions: HashMap<u32, String>,
     /// The public runtime values captured by each `pack M as Sig`.
     pub packs: HashMap<Range, Vec<(String, String, String)>>,
+    /// Where a contract asks for a proof: the module that declares it and
+    /// its name, replayed against that module's definitions.
+    pub certified: Vec<(Span, String, String)>,
     /// The binder of each name of the user's code that is a local, where an
     /// editor cannot find it in the tree: in a block, generated code decides
     /// which binder a name sees.
@@ -116,6 +122,9 @@ pub struct Typing {
     pub builtin_awaits: HashMap<Range, Lang>,
     /// The parameters each top-level signature marks `~`, by position.
     pub suspended: Vec<(String, Vec<usize>)>,
+    /// The service rows each value passes through: its own runtime steps
+    /// are at those rows alone, so it runs only what its arguments run.
+    pub passes: Vec<(String, Vec<String>)>,
     /// Arguments passed unstarted to a parameter marked `~`: the task of each.
     pub suspends: HashSet<Range>,
     /// `await`s of a `let lazy`, which read the variable of its state.

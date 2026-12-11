@@ -168,6 +168,8 @@ fn run_case_with(
                 .map_or("signal".into(), |c| c.to_string()),
         ),
         monitor,
+        expected(case, "resources")
+            .and_then(|report| compare("resources", &report, &trace::resources(out_dir))),
     ]
     .into_iter()
     .flatten()

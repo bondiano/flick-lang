@@ -313,7 +313,9 @@ pub fn sync_rows(services: &Type, errors: &Type) -> bool {
         !l.is_empty()
             && l.iter().all(|l| {
                 let sync = &lang::table().sync;
-                sync.iter().any(|s| l.name() == Some(&s.label))
+                // local state never suspends either
+                l.name() == Some(super::local_storage::STATE)
+                    || sync.iter().any(|s| l.name() == Some(&s.label))
             })
     }) && closed_labels(errors).is_some_and(|l| l.is_empty())
 }

@@ -306,6 +306,7 @@ fn module_type_member(p: &mut Parser) {
             p.complete(m, K::ModuleInstanceReq);
         }
         K::Ident if p.nth(1) == K::Colon => signature(p),
+        _ if super::proofs::at_proof(p) => super::proofs::proof_requirement(p),
         K::ClassKw | K::ServiceKw
             if p.nth(1) == K::Con && p.nth(2) == K::Eq && p.nth(3) == K::Con =>
         {
@@ -319,7 +320,7 @@ fn module_type_member(p: &mut Parser) {
         K::ClassKw => class_decl(p),
         K::ServiceKw => service_decl(p),
         _ => {
-            p.error_expected("a module requirement: `type`, a value signature, `class`, `service`, or `instance ... from name`");
+            p.error_expected("a module requirement: `type`, a value signature, `class`, `service`, `instance ... from name`, or `proof name where ...`");
             p.recover();
         }
     }

@@ -118,13 +118,16 @@ fn lemmas_of_another_type_certify_no_instance() {
     );
 }
 
+/// A named dictionary's laws are read at the `map` it holds, which drops
+/// every value: lemmas of `good_map` prove nothing of it.
 #[test]
-fn a_named_dictionary_is_outside_the_domain() {
+fn a_named_dictionary_is_read_at_its_fields() {
     let bundle = "proof named_bad where lawful Functor Bad from named = {\n  identity = good_identity\n  composition = good_composition\n}\n";
     let (code, stderr) = prove("bundle_from_named", bundle);
     assert_eq!(code, Some(1), "{stderr}");
+    assert_eq!(stderr.matches("FLICK-T081").count(), 2, "{stderr}");
     assert!(
-        stderr.contains("FLICK-T082") && stderr.contains("a named dictionary"),
+        stderr.contains("does not close the goal `Empty = v`"),
         "{stderr}"
     );
 }

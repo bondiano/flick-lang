@@ -32,6 +32,8 @@ pub(crate) mod hooks;
 #[cfg(any(test, feature = "native-backends-development"))]
 mod js_artifacts;
 mod native;
+mod plan;
+pub use plan::{BuildPlan, Purpose};
 mod progress;
 mod publication;
 pub use publication::write;
@@ -42,7 +44,7 @@ pub(crate) mod settings;
 #[cfg(test)]
 mod snapshot_tests;
 pub(crate) use settings::target_override;
-pub use settings::{BuildPlan, Emission, Purpose, release};
+pub use settings::{Emission, release};
 use settings::{stale_diagnostic, stale_inputs};
 #[cfg(any(
     test,
@@ -403,7 +405,7 @@ impl BuildCommand {
                 }
             }
         };
-        let output = self.plan(
+        let mut output = self.plan(
             host,
             project.as_ref(),
             entries,
@@ -413,6 +415,8 @@ impl BuildCommand {
             &resolved,
             stages_by_class,
         );
+        // only a clean build is stored
+        output.cacheable &= diagnostics.is_empty();
         progress.stage("Emitting backend output");
         let emit_project = if standalone_no_js_manifest && output.target == "js" {
             None
@@ -539,6 +543,8 @@ impl BuildCommand {
                 },
             },
             release: release(self.options.profile, config),
+            // a cached build has no IR to write
+            cacheable: project.is_some() && self.options.emit_ir.is_none(),
         }
     }
 }

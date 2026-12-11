@@ -223,7 +223,7 @@ fn wildcard_tailrec_carry_is_a_valid_go_local() {
             let line = line.trim();
             let declaration = line.strip_prefix("var ")?;
             declaration
-                .contains("flickrt.Value = t")
+                .contains("flickrt.Value = flickrt.Unit")
                 .then(|| declaration.split_whitespace().next().expect("loop carry"))
         })
         .expect("wildcard loop-carried temporary");

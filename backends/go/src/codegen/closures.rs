@@ -30,6 +30,7 @@ pub(super) fn callee<'a>(
 ) -> Call<'a> {
     let f = a.alloc_str(f);
     Box::new(move |fb, args: &[Code<'a>]| {
+        let args = if types.nullary { &args[..dicts] } else { args };
         let args = args.iter().enumerate().map(|(i, arg)| {
             match i.checked_sub(dicts).and_then(|p| types.param(p)) {
                 Some(gt) => gt.unbox_doc(a, arg.doc),
@@ -80,6 +81,7 @@ pub(super) fn curried<'a>(
     given: Vec<Code<'a>>,
     n: usize,
     effects: u64,
+    nullary: bool,
     temp: &mut dyn FnMut() -> &'a str,
 ) -> Code<'a> {
     let heads: Vec<&'a str> = (0..n).map(|_| temp()).collect();
@@ -99,6 +101,14 @@ pub(super) fn curried<'a>(
     } else {
         make("fb", &args).doc
     };
+    if nullary {
+        let stage = closure(
+            a,
+            "func(fb *flickrt.Fiber) flickrt.Value",
+            returning(a, body),
+        );
+        return call(a, "flickrt.Curry0", [stage]).into();
+    }
     if let Some(wrap) = at_once(n, effects) {
         let head = format!("func({}) flickrt.Value", signature(&heads));
         return call(a, wrap, [closure(a, head, returning(a, body))]).into();
@@ -254,7 +264,8 @@ impl<'a> Gen<'a> {
             mem::replace(&mut self.fiber, last_effectful.then_some("fb")),
             self.context.replace("fb"),
         );
-        let (heads, stmts) = self.function_body(params, body, target, &Types::default());
+        let types = Types::closure(params);
+        let (heads, stmts) = self.function_body(params, body, target, &types);
         (self.fiber, self.context) = saved;
         let body = if last_effectful {
             let task = docvec![a, "func(fb *flickrt.Fiber) flickrt.Value ", block(a, stmts)];
@@ -262,6 +273,10 @@ impl<'a> Gen<'a> {
         } else {
             block(a, stmts)
         };
+        if types.nullary {
+            let stage = docvec![a, "func(fb *flickrt.Fiber) flickrt.Value ", body];
+            return call(a, "flickrt.Curry0", [stage]).into();
+        }
         // only the first three stages matter to a function of up to three
         let effects = params
             .iter()

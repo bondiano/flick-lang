@@ -1,6 +1,8 @@
 mod common;
 #[path = "contract/launch.rs"]
 mod launch;
+#[path = "contract/replay.rs"]
+mod replay;
 #[path = "contract/storage.rs"]
 mod storage;
 #[path = "contract/timings.rs"]
@@ -70,7 +72,7 @@ fn handshake_rejects_each_incompatible_dimension() {
         let mut descriptor = descriptor.clone();
         match field {
             "api" => target.backend_api = "1.0.0".into(),
-            "ir" => target.ir_version = "0.23.0".into(),
+            "ir" => target.ir_version = "0.25.0".into(),
             "ir-old" => target.ir_version = "0.15.0".into(),
             "language" => target.language_version = "0.4.0".into(),
             "runtime" => target.runtime_abis[0].version = "0.4.0".into(),
@@ -462,7 +464,7 @@ fn unstable_generation_is_rejected_and_unchecked_generation_is_uncacheable() {
         false,
     )
     .expect("uncached");
-    assert_eq!(generated.cache_key(), None);
+    assert_eq!(generated.cache_key(&request), None);
 }
 
 #[test]
@@ -490,7 +492,7 @@ fn stable_validated_results_become_cacheable_after_two_generations() {
     )
     .expect("stable generation");
     assert_eq!(backend.calls.get(), 2);
-    assert_eq!(generated.cache_key(), Some(cache_key(&request).as_str()));
+    assert_eq!(generated.cache_key(&request), Some(cache_key(&request)));
     assert_eq!(generated.result(), &result());
     assert!(generated.execution_order().is_empty());
 }
@@ -503,7 +505,7 @@ fn incompatible_handshake_reads_no_inputs_and_never_generates() {
         unstable: false,
     };
     let mut request = request();
-    request.target.ir_version = "0.23.0".into();
+    request.target.ir_version = "0.25.0".into();
     let policy = Policy {
         authorize_step: &common::authorize,
         authorize_launch: &common::authorize_launch,

@@ -8,6 +8,7 @@
 //! bindings retain their let and evaluation order.
 
 mod await_call;
+mod local_array;
 mod patterns;
 mod storage;
 pub(in crate::translate) use storage::under_block;

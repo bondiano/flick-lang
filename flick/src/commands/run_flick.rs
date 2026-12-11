@@ -192,6 +192,7 @@ pub(crate) fn run_compiled(
             ..Extras::default()
         },
         release: false,
+        cacheable: false,
     };
     let emission = emit(host, sources, project, compilation, &plan);
     if emission

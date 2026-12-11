@@ -37,13 +37,18 @@ impl Replica {
                 if path == "/stop" {
                     break;
                 }
+                let mut from_flick = false;
                 loop {
                     line.clear();
                     if !reader.read_line(&mut line).is_ok_and(|size| size > 2) {
                         break;
                     }
+                    from_flick |= line.to_ascii_lowercase().starts_with("user-agent: flick/");
                 }
-                log.lock().expect("request log").push(path.clone());
+                // other programs, such as an editor's port forwarding, probe the port too
+                if from_flick {
+                    log.lock().expect("request log").push(path.clone());
+                }
                 let (status, body) = if path == "/catalog.json" {
                     ("200 OK", catalog.as_slice())
                 } else if path == format!("/objects/{object}") {
@@ -76,6 +81,15 @@ impl Drop for Replica {
             server.join().expect("server thread");
         }
     }
+}
+
+/// What an editor's port forwarding sends to a port that starts listening.
+fn probe(endpoint: &str) {
+    let mut stream = TcpStream::connect(endpoint).expect("probe connection");
+    stream
+        .write_all(b"GET / HTTP/1.1\r\nHost: localhost\r\nUser-Agent: probe\r\n\r\n")
+        .expect("probe request");
+    let _ = io::read_to_string(&mut stream);
 }
 
 fn pinned_replica(writer: &Path, binary: &Path) -> (Replica, String, String) {
@@ -115,6 +129,7 @@ fn checked_package_replica_requires_a_pinned_compatible_action() {
     let expected = fs::read(writer.join("app/dist/Geo/Shift.js")).expect("clean object output");
     let binary = Path::new(env!("CARGO_BIN_EXE_flick"));
     let (replica, pin, object) = pinned_replica(&writer, binary);
+    probe(&replica.endpoint);
     let policy = reader.join("policy.json");
     let pin_policy = |namespace: &str, builder: &str, digest: &str| {
         let config = json!({"endpoint": format!("http://{}", replica.endpoint), "namespace": namespace,

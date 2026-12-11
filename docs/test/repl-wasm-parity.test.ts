@@ -293,7 +293,7 @@ test("compiled wasm32 ReplSession filters CLI-only commands and measures :alloc 
   vm.shutdown();
 });
 
-test("compiled wasm32 ReplVmSession runs browser WebAssembly Tier-2 loops/regions with guard-bailout parity and cleanup", async (t) => {
+test("compiled wasm32 ReplVmSession runs browser WebAssembly loops/regions with guard-bailout parity and cleanup", async (t) => {
   const compilerJs = path.join(repo, "docs/src/playground/wasm/flick_wasm.js");
   const compilerWasm = path.join(repo, "docs/src/playground/wasm/flick_wasm_bg.wasm");
   const vmJs = path.join(repo, "docs/src/playground/wasm/flick_vm_wasm.js");
@@ -315,8 +315,8 @@ test("compiled wasm32 ReplVmSession runs browser WebAssembly Tier-2 loops/region
       eval_declarations(cbor: string, mod: string, entries: string, root?: string): string;
       start_phrase(cbor: string, req: string): string;
       step_phrase(fuel: number): string;
-      regions_enabled(): boolean;
-      set_regions_enabled(enabled: boolean): void;
+      native_enabled(): boolean;
+      set_native_enabled(enabled: boolean): void;
       set_force_region_guard_fail(enabled: boolean): void;
       region_stats(): string;
       shutdown(): void;
@@ -329,7 +329,7 @@ test("compiled wasm32 ReplVmSession runs browser WebAssembly Tier-2 loops/region
 
   const compiler = new compilerMod.ReplSession();
   const vm = new vmMod.ReplVmSession(JSON.stringify({ fuel: 100_000_000, wallTimeMs: 30_000 }));
-  assert.equal(vm.regions_enabled(), true);
+  assert.equal(vm.native_enabled(), true);
 
   interface SubmitJson {
     readonly ok: boolean;
@@ -432,14 +432,14 @@ test("compiled wasm32 ReplVmSession runs browser WebAssembly Tier-2 loops/region
   );
   assert.equal(loopStats.lastCounters.loopBailouts, 0);
 
-  // Compare against Tier 1 (`regions: false`).
-  vm.set_regions_enabled(false);
-  assert.equal(vm.regions_enabled(), false);
+  // Compare against the interpreted Engine (`native: false`).
+  vm.set_native_enabled(false);
+  assert.equal(vm.native_enabled(), false);
   const loopT1 = evalExpr("sum_mod 200000");
   assert.equal(loopT2, loopT1);
 
   // 2. Pure higher-order state/closure region + forced guard bailout replay.
-  vm.set_regions_enabled(true);
+  vm.set_native_enabled(true);
   evalDecl(
     [
       "let bind_s m k s =",

@@ -32,8 +32,8 @@ optional package, written only for a program that reaches it.
   `just check-component go` through `just wasm-plugins`.
 - Behavior follows [docs/formal/runtime.md](../docs/formal/runtime.md).
   `flickrt/trace.go` lists the trace events that
-  `runtime/src/rt/trace.ts`, `packages/effect-ts/src/trace.ts` and
-  `flick-model/src/rt/` share; change them together.
+  `runtime/src/rt/trace.ts`, `packages/effect-ts/src/trace.ts`,
+  `flick-trace/` and `flick-model/src/rt/` share; change them together.
 
 ## Checks
 

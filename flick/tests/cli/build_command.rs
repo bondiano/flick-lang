@@ -11,6 +11,8 @@ mod ir;
 mod modules;
 #[path = "build_command/relink.rs"]
 mod relink;
+#[path = "build_command/replay.rs"]
+mod replay;
 #[path = "build_command/schema_aot.rs"]
 mod schema_aot;
 #[path = "build_command/target_preflight.rs"]

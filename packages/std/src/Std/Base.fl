@@ -195,6 +195,7 @@ foreign pure seq_of_list from "flick:rt" "seqOfList"
 traverse_list : (a ->{r; e} b)^c -> List a ->{r; e} List b
 foreign effect traverse_list from "flick:rt" "listMapEffect"
   retention call
+  passes r
 
 instance Foldable Option =
   let fold f init value =

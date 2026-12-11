@@ -39,6 +39,7 @@ pub(super) fn cached_prepare(
         suites: Vec::new(),
         extras: Extras::default(),
         release: false,
+        cacheable: false,
     };
     if current {
         cache::record(&project.root, out, publication_paths(&artifacts)).ok()?;

@@ -7,7 +7,7 @@ use std::fs;
 use std::path::Path;
 
 use flick_model::run;
-use flick_vm::tier0::{Error, Heap, ProgramOutcome, Reason, Value};
+use flick_vm::reference::{Error, Heap, ProgramOutcome, Reason, Value};
 
 mod wave2;
 

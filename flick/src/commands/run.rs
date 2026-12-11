@@ -17,6 +17,7 @@ use flick_core::diagnostics::{Diagnostic, Severity, codes};
 use flick_core::project::config::MAIN_ENTRY;
 use flick_core::project::{self, ModuleCache, Project, cache};
 use flick_core::source::SourceMap;
+use flick_trace::report as resources;
 #[cfg(unix)]
 use rustix::io::Errno;
 #[cfg(unix)]
@@ -289,12 +290,14 @@ pub fn build_into_generation_for(
     Ok(generation)
 }
 
-/// Starts the runner and records its child PID for cleanup after an orphaned CLI.
+/// Starts the runner and records its child PID for cleanup after an
+/// orphaned CLI; the runtime writes its trace to `trace` when given.
 pub fn launch(
     generation: &Generation,
     name: &str,
     options: &RunArguments,
     global: &GlobalArguments,
+    trace: Option<&Path>,
 ) -> Option<Running> {
     #[cfg(feature = "wasm-backends")]
     let command = generation.backend.as_ref().map(|pin| {
@@ -320,6 +323,9 @@ pub fn launch(
         }
     };
     command.args(&options.args);
+    if let Some(trace) = trace {
+        command.env("FLICK_TRACE", trace);
+    }
     match child::spawn(&mut command, global, "application-stderr") {
         Ok(running) => {
             let _ = append_pid(&generation.path().join(".lock"), running.child.id());
@@ -380,6 +386,15 @@ pub fn run(options: &RunArguments, global: &GlobalArguments) -> ExitCode {
         return code;
     }
     if vm::is_vm_target(options.target.as_deref(), found.as_ref().ok()) {
+        if options.resources {
+            let diag = Diagnostic::new(
+                codes::P012,
+                Severity::Error,
+                "`--resources` needs the js or go target, whose runtimes trace regions",
+            );
+            report::render(global, &SourceMap::default(), &[diag]);
+            return ExitCode::from(2);
+        }
         return vm::run(options, global);
     }
     if options.attach.is_some() || options.attach_token_file.is_some() {
@@ -413,11 +428,25 @@ pub fn run(options: &RunArguments, global: &GlobalArguments) -> ExitCode {
         Ok(g) => g,
         Err(code) => return ExitCode::from(code),
     };
-    let Some(running) = launch(&generation, &name, options, global) else {
+    let trace = (options.resources).then(|| generation.path().join("resources.jsonl"));
+    let Some(running) = launch(&generation, &name, options, global, trace.as_deref()) else {
         return ExitCode::from(2);
     };
     let code = finish(running, &signals);
+    if let Some(trace) = trace {
+        eprint!("{}", resource_report(&trace, &project.root));
+    }
     ExitCode::from(code)
+}
+
+/// The report of the trace a run wrote to `trace`, with sites relative to
+/// the project's `root`.
+fn resource_report(trace: &Path, root: &Path) -> String {
+    let text = fs::read_to_string(trace).unwrap_or_default();
+    match flick_trace::parse(&text) {
+        Ok(events) => resources::report(&events, &root.to_string_lossy()),
+        Err(e) => format!("resources: the trace is unreadable: {e}\n"),
+    }
 }
 
 /// Waits for the app, forwarding signals; its exit code.

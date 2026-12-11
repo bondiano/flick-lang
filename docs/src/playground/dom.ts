@@ -41,6 +41,8 @@ export const configuration = (): Configuration => {
     done,
     autorun: root.dataset.autorun === "true",
     run_mode: root.dataset.runMode ?? "",
+    allow_release: root.dataset.allowRelease === "true",
+    release_tag: root.dataset.releaseTag ?? "",
     next_href: root.dataset.nextHref ?? "",
     next_title: root.dataset.nextTitle ?? "",
   };
@@ -48,6 +50,12 @@ export const configuration = (): Configuration => {
 
 /** The tab a link names in its query, such as the old Transpile page's `?tab=js`. */
 export const tabInAddress = (): string => new URLSearchParams(location.search).get("tab") ?? "";
+
+/** The compiler channel a link asks for (`main` or `release`), via query or hash. */
+export const compilerInAddress = (): string =>
+  new URLSearchParams(location.search).get("compiler")
+    ?? new URLSearchParams(location.hash.slice(1)).get("compiler")
+    ?? "";
 
 /** Read native text entered before hydration; Flick adopts it into its model. */
 export const sourceValue = (): string => {

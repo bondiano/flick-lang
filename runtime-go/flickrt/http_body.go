@@ -54,25 +54,6 @@ func orType(contentType Value, otherwise string) string {
 	return otherwise
 }
 
-// byteString is the bytes of a `List Int`, each number taken modulo 256 as
-// a Uint8Array takes it.
-func byteString(list Value) string {
-	xs := List(list)
-	b := make([]byte, len(xs))
-	for i, x := range xs {
-		b[i] = byte(x.(int32))
-	}
-	return string(b)
-}
-
-func byteList(b []byte) Value {
-	out := make([]Value, len(b))
-	for i, x := range b {
-		out[i] = int32(x)
-	}
-	return out
-}
-
 func BodyUint8Array(list, contentType Value) Value {
 	return bytesBody(byteString(list), orType(contentType, "application/octet-stream"))
 }

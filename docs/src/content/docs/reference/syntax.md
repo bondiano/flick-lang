@@ -26,6 +26,9 @@ The core grammar is frozen at revision `79d14d09f` (`main`, 2026-12-07).
   `type` and binder relaxations `(linear a)` / `(affine a)` (`#565`), as well
   as local-state blocks `mut { … }` / `mut s { … }` and region-indexed arrows
   `->{mut s}` (`#1263`), were settled against this boundary as additive forms.
+  `mut s` became an element of any row of services (`#1297`), so
+  `->{mut s; E}` and `->{mut s, Async; E}` parse; at the freeze `mut` in a
+  row was a parse error everywhere but `->{mut s}`, whose meaning is kept.
 
 ## Lexical structure
 
@@ -655,7 +658,9 @@ type        = "forall" name { name } "." type
             | "fun" atom_pattern { atom_pattern } "->" index_block
             | "if" type "then" index_block "else" index_block
             | "match" type "with" { "|" pattern "->" index_block }
-effects     = "{" ( "mut" name | [row] [";" [row]] ) "}"     // written `->{` with no space
+effects     = "{" [services] [";" [row]] "}"   // written `->{` with no space
+services    = element { "," element } ["|" union]  // a row of services
+element     = "mut" name | union               // `mut s`: the local state of region `s`
 row         = union { "," union } ["|" union]  // `none`, `r`, `Users, Log | r`
 union       = app { op app }                   // `+`: row or capture union, or a sum
             // other operators of the operator table except `orelse`, on indices,
@@ -666,7 +671,7 @@ atom        = name | Con { "." Con } | "none" | "(" ")" | "(" type ")"
             | "(" type "," type { "," type } ")"
             | ["-"] number | char | "[" [type { "," type }] "]"   // indices
             | "{" slot { (";" | line break) slot } ["|" union] "}"
-            | "{" [union { "," union }] ["|" union] "}"
+            | "{" [services] [";" [row]] "}"       // a row of services, and its errors
 slot        = { attr } ["mut" | "atomic"] field ":" type
 ```
 
@@ -826,6 +831,8 @@ region in its signature.
 | `answer : Unit -> Int` | Return a pure result, including one computed inside a private `mut` block. |
 | `tick : Unit ->{} Unit` | Run an effectful operation with empty service and error rows. |
 | `increment : Local s Counter ->{mut s} Unit` | Update a counter in the region `s` supplied by its caller. |
+| `bump : Local s Counter ->{mut s; Full} Unit` | Update it, or fail with `Full`, which a `try` handles. |
+| `log : Local s Counter ->{mut s, Log; Full} Unit` | A runtime call that also needs the region `s`. |
 
 ## Expressions
 

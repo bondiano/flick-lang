@@ -24,6 +24,7 @@ vm = ["dep:flick-vm", "flick-vm?/vm-plugins", "ffi", "native-regions"]
 # `http` rejects HTTP servers at the target check
 native-regions = ["flick-vm?/native-regions"]
 http = ["flick-vm?/http"]
+sqlite = ["flick-vm?/sqlite"]
 ffi = ["flick-vm?/ffi"]
 
 [dependencies]
@@ -40,6 +41,7 @@ flick-backend-support = { path = "../flick-backend-support", default-features = 
 flick-backend-js = { path = "../backends/js", features = ["component"] }
 flick-ir = { path = "../flick-ir", features = ["json", "cbor"] }
 flick-plugin = { path = "../flick-plugin" }
+flick-trace = { path = "../flick-trace" }
 flick-vm = { path = "../flick-vm", default-features = false, features = ["native-host", "record-shapes"], optional = true }
 fln = { workspace = true }
 ratatui = { version = "0.30.2", default-features = false, features = ["crossterm"] }

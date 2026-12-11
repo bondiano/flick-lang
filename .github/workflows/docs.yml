@@ -23,25 +23,143 @@ concurrency:
   group: pages-${{ github.ref }}
   cancel-in-progress: false
 
+# The playground's WASM and the examples check run beside the site build,
+# which builds the compiler meanwhile; publication waits on all three. One job
+# doing everything in turn took 26 to 46 minutes on main in December 2026.
 jobs:
+  # the browser compiler and VM, held to their size budgets
+  wasm:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup show active-toolchain || rustup toolchain install
+      # CI's e2e jobs save this cache; a docs job builds only part of it
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: e2e
+          save-if: false
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just@1.59.0
+      # `just wasm` tests and runs the deduplication script
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .tool-versions
+      # the wasm-bindgen CLI `just docs-wasm` installs
+      - uses: actions/cache@v6
+        with:
+          path: target/tools
+          key: tools-${{ runner.os }}-wasm-bindgen-0.2.130
+      - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+      - name: Install the pinned WASM optimizer
+        run: |
+          binaryen=$(nix build --no-link --print-out-paths .#binaryen)
+          echo "$binaryen/bin" >> "$GITHUB_PATH"
+      - name: Build main playground WASM
+        env:
+          FLICK_SKIP_RELEASE_WASM: '1'
+        run: just docs-wasm
+      - uses: actions/upload-artifact@v7
+        with:
+          name: playground-wasm
+          path: docs/src/playground/wasm
+          retention-days: 1
+
+  # the latest tagged release's browser compiler, cached by tag so it builds once per release
+  wasm-release:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .tool-versions
+      - name: Resolve latest release tag
+        id: release-tag
+        run: |
+          tag=$(node --input-type=module -e 'import { resolveLatestReleaseTag } from "./docs/scripts/build-release-wasm.mjs"; console.log(resolveLatestReleaseTag());')
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "Latest compiler release tag: ${tag:-<none>}"
+      - name: Cache release playground WASM
+        if: steps.release-tag.outputs.tag != ''
+        id: release-cache
+        uses: actions/cache@v6
+        with:
+          path: docs/public/compiler/release
+          key: release-wasm-${{ runner.os }}-${{ steps.release-tag.outputs.tag }}
+      - if: steps.release-tag.outputs.tag != '' && steps.release-cache.outputs.cache-hit != 'true'
+        run: rustup show active-toolchain || rustup toolchain install
+      - if: steps.release-tag.outputs.tag != '' && steps.release-cache.outputs.cache-hit != 'true'
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: e2e
+          save-if: false
+      - if: steps.release-tag.outputs.tag != '' && steps.release-cache.outputs.cache-hit != 'true'
+        uses: actions/cache@v6
+        with:
+          path: target/tools
+          key: tools-${{ runner.os }}-wasm-bindgen-0.2.130
+      - if: steps.release-tag.outputs.tag != '' && steps.release-cache.outputs.cache-hit != 'true'
+        uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+      - name: Install the pinned WASM optimizer
+        if: steps.release-tag.outputs.tag != '' && steps.release-cache.outputs.cache-hit != 'true'
+        run: |
+          binaryen=$(nix build --no-link --print-out-paths .#binaryen)
+          echo "$binaryen/bin" >> "$GITHUB_PATH"
+      - name: Build or download release playground WASM
+        if: steps.release-tag.outputs.tag != '' && steps.release-cache.outputs.cache-hit != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FLICK_RELEASE_REPO: ${{ github.repository }}
+        run: node docs/scripts/build-release-wasm.mjs --tag "${{ steps.release-tag.outputs.tag }}"
+      - uses: actions/upload-artifact@v7
+        if: steps.release-tag.outputs.tag != ''
+        with:
+          name: playground-release-wasm
+          path: docs/public/compiler/release
+          retention-days: 1
+
+  examples:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    env:
+      FLICK_STD_PATH: ${{ github.workspace }}/packages/std
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: e2e
+          save-if: false
+      - run: cargo test --profile e2e -p flick-core --test corpus docs_examples_check
+
   build:
     runs-on: ubuntu-26.04
-    # 22-34.5 minutes on 2026-12-05, about 10 of them e2e builds of the compiler
-    timeout-minutes: 50
+    timeout-minutes: 35
+    permissions:
+      contents: read
+      # to fetch the artifact of `wasm` while this run is in progress
+      actions: read
     env:
+      FLICK_BIN: ${{ github.workspace }}/target/e2e/flick
       FLICK_STD_PATH: ${{ github.workspace }}/packages/std
       FLICK_WASMTIME_CACHE_DIR: ${{ github.workspace }}/target/tmp/wasmtime-cache
     steps:
       - uses: actions/checkout@v7
       - run: rustup show active-toolchain || rustup toolchain install
-      # share the optimized `e2e` compiler cache with CI so Wasmtime compiles
-      # backend components quickly during `pnpm -C docs build`
+      # the optimized `e2e` profile of CI, so Wasmtime compiles backend
+      # components quickly during `pnpm -C docs build`
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: e2e
-      - uses: taiki-e/install-action@v2
-        with:
-          tool: just@1.59.0
+          save-if: false
       # version comes from `packageManager` in package.json
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
@@ -53,35 +171,53 @@ jobs:
           go-version-file: runtime-go/go.mod
           cache-dependency-path: runtime-go/go.sum
       - run: node docs/scripts/parity.mjs
-      # the wasm-bindgen CLI `just docs-wasm` installs
-      - uses: actions/cache@v6
-        with:
-          path: target/tools
-          key: tools-${{ runner.os }}-wasm-bindgen-0.2.130
       - run: pnpm install --frozen-lockfile
       - name: Test browser REPL room protocols
         run: node --test tools/repl-rooms/*.test.mjs docs/test/{peer-*,p2p-room,pipe-*,room-*}.test.ts
-      - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31
-        with:
-          extra_nix_config: |
-            experimental-features = nix-command flakes
-      - name: Install the pinned WASM optimizer
+      # `flick` alone: the e2e test binary and the `flick-vm` binary serve CI's suites
+      - name: Build the compiler and the runtime packages
         run: |
-          binaryen=$(nix build --no-link --print-out-paths .#binaryen)
-          echo "$binaryen/bin" >> "$GITHUB_PATH"
-      - name: Build playground WASM and compiler
-        run: |
-          just docs-wasm
-          just e2e-compiler
+          cargo build --profile e2e -p flick --bin flick
           pnpm -C runtime build
           pnpm -C packages/effect-ts build
-      - name: Check documentation examples and build site
+      - run: node --test docs/test/book-chapters.test.ts
+      # what `just docs-wasm` built in `wasm`, which usually finishes before
+      # the compiler above; `needs: wasm` would instead hold this whole job
+      # back, and then queue it for a runner again
+      - name: Fetch the playground WASM
         env:
-          FLICK_BIN: ${{ github.workspace }}/target/e2e/flick
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          until gh run download "$GITHUB_RUN_ID" --name playground-wasm --dir docs/src/playground/wasm; do
+            conclusion=$(gh run view "$GITHUB_RUN_ID" --json jobs --jq '.jobs[] | select(.name == "wasm") | .conclusion' || true)
+            if [ -n "$conclusion" ]; then
+              echo "::error::job wasm ended ($conclusion) without the playground-wasm artifact"
+              exit 1
+            fi
+            sleep 20
+          done
+      - name: Fetch the release playground WASM
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          until gh run download "$GITHUB_RUN_ID" --name playground-release-wasm --dir docs/public/compiler/release; do
+            conclusion=$(gh run view "$GITHUB_RUN_ID" --json jobs --jq '.jobs[] | select(.name == "wasm-release") | .conclusion' || true)
+            if [ -n "$conclusion" ]; then
+              if [ "$conclusion" = "success" ]; then
+                echo "job wasm-release succeeded without an artifact (no release tag)"
+                break
+              fi
+              echo "::error::job wasm-release ended ($conclusion) without the playground-release-wasm artifact"
+              exit 1
+            fi
+            sleep 15
+          done
+      - name: Check and build the site
+        env:
           PUBLIC_FLICK_REPL_ROOM_SERVER: ${{ vars.FLICK_REPL_ROOM_SERVER }}
         run: |
-          cargo test --profile e2e -p flick-core --test corpus docs_examples_check
-          node --test docs/test/book-chapters.test.ts
           pnpm -C docs typecheck
           pnpm -C docs build
           node docs/scripts/links.mjs
@@ -91,7 +227,7 @@ jobs:
           path: docs/dist
 
   deploy:
-    needs: build
+    needs: [build, wasm, wasm-release, examples]
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:

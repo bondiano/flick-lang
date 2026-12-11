@@ -19,6 +19,7 @@
 bootstrap/app_fail
 codegen/bigints
 codegen/fixed_width
+codegen/option_scalar_lists
 bootstrap/debug
 bootstrap/hello
 bootstrap/inline_declarations
@@ -103,7 +104,12 @@ codegen/lift
 codegen/literals
 codegen/local_functions
 codegen/local_generic
+codegen/local_array
+codegen/local_row_spread
 codegen/local_state_counter
+codegen/local_state_errors
+codegen/local_state_passes
+codegen/local_state_recursion
 codegen/local_storage_order
 codegen/storage_modes_and_writes
 codegen/match_graph
@@ -439,3 +445,4 @@ codegen/known_lists
 codegen/known_projections
 runtime/control_kernel
 codegen/record_spread
+runtime/resource_report

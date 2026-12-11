@@ -1,10 +1,7 @@
 package flickrt
 
 import (
-	"math"
-	"math/big"
 	"slices"
-	"strconv"
 	"strings"
 )
 
@@ -228,36 +225,4 @@ func StringReplaceAll(p, r, text string) string {
 		return strings.ReplaceAll(text, p, r)
 	}
 	return fromUnits(utf16Units(strings.ReplaceAll(text, p, r)))
-}
-
-var (
-	decimal = lazyRegexp{pattern: `^[+-]?(Infinity|([0-9]+\.?[0-9]*|\.[0-9]+)([eE][+-]?[0-9]+)?)$`}
-	radix   = lazyRegexp{pattern: `^0([xX][0-9a-fA-F]+|[oO][0-7]+|[bB][01]+)$`}
-)
-
-// StringToNumber is the number `s` spells in JS syntax, as `Number(s)`
-// reads it; blank and malformed text are `None`.
-func StringToNumber(s string) Opt[float64] {
-	text := strings.TrimFunc(s, isJSSpace)
-	switch {
-	case text == "":
-		return Opt[float64]{}
-	case text == "NaN":
-		return Opt[float64]{Val: math.NaN(), Ok: true}
-	case radix.re().MatchString(text):
-		n, _ := new(big.Int).SetString(text, 0)
-		f, _ := new(big.Float).SetInt(n).Float64()
-		return Opt[float64]{Val: f, Ok: true}
-	case decimal.re().MatchString(text):
-		if strings.HasSuffix(text, "Infinity") {
-			return Opt[float64]{Val: math.Inf(1 - 2*boolInt(text[0] == '-')), Ok: true}
-		}
-		// ParseFloat reads "5." and ".5" and rounds as JS does; out of range is ±Infinity
-		f, err := strconv.ParseFloat(text, 64)
-		if err != nil && !math.IsInf(f, 0) {
-			return Opt[float64]{}
-		}
-		return Opt[float64]{Val: f, Ok: true}
-	}
-	return Opt[float64]{}
 }

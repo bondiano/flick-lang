@@ -9,6 +9,8 @@ use std::process::{Command, Output};
 
 #[cfg(unix)]
 use crate::common::{APP, project};
+#[cfg(unix)]
+use crate::vm::VM_TIERS;
 
 #[cfg(unix)]
 fn stdout(out: &Output) -> String {
@@ -142,14 +144,14 @@ let tests = [
     assert!(cc_out.status.success(), "cc failed:\n{}", stderr(&cc_out));
 
     let expected_line = "42:hello from C:23:53.5:17:1:10\n";
-    for tier in ["0", "1", "2"] {
-        let out = flick_no_path(&dir, &["run", "--target", "vm", "--vm-tier", tier]);
+    for tier in VM_TIERS {
+        let out = flick_no_path(&dir, &[&["run", "--target", "vm"], tier].concat());
         assert!(
             out.status.success(),
-            "flick run --target vm --vm-tier {tier} failed:\n{}",
+            "flick run --target vm {tier:?} failed:\n{}",
             stderr(&out)
         );
-        assert_eq!(stdout(&out), expected_line, "tier {tier} stdout mismatch");
+        assert_eq!(stdout(&out), expected_line, "{tier:?} stdout mismatch");
     }
 
     let test_out = flick_no_path(&dir, &["test", "--target", "vm", "--reporter", "json"]);

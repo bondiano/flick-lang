@@ -168,6 +168,22 @@ costs strictly less: fewer tokens, or as many and an earlier family. `flick fmt`
 | a partial application `g a` of a top-level function `λ y. λ x. b` to a value is contextually equivalent to its function | `Flick.Equiv.eta_glob_app` (`Formal/Equiv/EtaGlob.lean`) |
 | an unapplied method `proj d l` of an instance without premises, whose field is a value, is contextually equivalent to its function | `Flick.Equiv.eta_meth` (`Formal/Equiv/EtaMeth.lean`) |
 | an unapplied method `proj (glob i d₁ … dₖ) l` of an instance with premises, nested contexts included, is contextually equivalent to its function when the arguments are instance dictionaries and the field is a value | `Flick.Equiv.eta_meth_inst` (`Formal/Equiv/EtaInst.lean`) |
+| a method `proj (proj D s) l` reached through a superclass slot is contextually equivalent to its function when `D` is a closed dictionary term of instance and structural globals, whose slots are such terms over their premises and whose method is a value; a slot is stepped to its record inside the record that holds it before it is projected | `Flick.Equiv.eta_meth_super`, `Flick.Equiv.eta_meth_dict` (`Formal/Equiv/EtaSuper.lean`) |
+| a program ends with the same literals as its copy whose references to a global read the value its body gives, when the body runs purely to a value: module initialization, which binds each top-level declaration once (§2.6 of `core.md`), agrees with unfolding `glob g` at every reference | `Flick.Equiv.Ends.init` (`Formal/Equiv/Init.lean`) |
+| a reference to a top-level value whose body is no value but runs purely to one, `let render = pipeline` with `pipeline = compose show double`, is contextually equivalent to its function | `Flick.Equiv.eta_glob_init` (`Formal/Equiv/Init.lean`) |
+| an unapplied method of an instance without premises whose field is no value but runs purely to one, as for `let show = render_with defaults` in the instance, is contextually equivalent to its function | `Flick.Equiv.eta_meth_init` (`Formal/Equiv/EtaInit.lean`) |
+
+A method of a superclass reached through a dictionary parameter, `let same = eq` under `Ord a`,
+is `proj (proj δ (N.slot k)) l` with `δ` bound by the declaration. In the core this open form is
+not contextually equivalent to its expansion: a context may bind `δ` to any record of its type,
+and a field is typed at the pure stage, which allows a recursive call. In
+`(λ δ. □) (drec Ord {slot_Eq = loop ()})` the expansion is made at once while the projections run
+forever. The checker binds the parameter only to the dictionaries of closed derivations, and
+`eta_meth_super` covers each of them. A primitive dictionary whose global is no record is not
+covered either. Nor is a global body or a method field that runs forever: in the core the expansion
+is made at once while naming the global or projecting the method runs it, so the two are not
+contextually equivalent. A program whose module initialization ends has run each of them to a
+value.
 
 Choosing a rewrite and checking its preconditions is implementation-only: the families and costs
 of `canonical.rs`, `made_by_nothing` and `retyped` of `canonical/forwarding.rs`, the identity form,

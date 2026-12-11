@@ -71,12 +71,13 @@ impl Checker<'_> {
             let scheme = self.env.value(&entity).cloned().unwrap_or(Type::Error);
             // in its own body a value goes through the regions of its signature
             let own = self.top.current == Some(i);
-            let scheme = if own {
-                self.own_regions(&scheme, &self.recs[rec].skolems)
+            let (ty, args) = if own {
+                let skolems = &self.recs[rec].skolems.clone();
+                let (ty, kept) = self.instantiate_args(&self.own_regions(&scheme, skolems), span);
+                (ty, self.own_region_args(&scheme, skolems, kept))
             } else {
-                scheme
+                self.instantiate_args(&scheme, span)
             };
-            let (ty, args) = self.instantiate_args(&scheme, span);
             self.recs[rec].uses.push((ty.clone(), span, own));
             return (ty, args);
         }
@@ -112,6 +113,22 @@ impl Checker<'_> {
                     );
                 }
             }
+        }
+    }
+
+    /// The rows each foreign function passes through, which an interface
+    /// checked without bodies carries too.
+    pub(super) fn foreign_row_passes(&mut self) {
+        for i in 0..self.top.items.len() {
+            let item = &self.top.items[i];
+            if item.decl.kind != K::ForeignDecl {
+                continue;
+            }
+            let (decl, scheme) = (item.decl, item.scheme.clone());
+            let Some(((scheme, _), name)) = scheme.zip(item.names.first().cloned()) else {
+                continue;
+            };
+            self.foreign_passes(&name, decl, &scheme);
         }
     }
 }

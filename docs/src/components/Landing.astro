@@ -275,7 +275,14 @@ const names: Record<Stop, string> = {
     <footer class="home-footer">
       <Brand href={`${prefix}/`} label={text("Flick home", "Flick — главная")} />
       <p>{text("A language for whole apps.", "Один язык для всего приложения.")}</p>
-      <a href={repository}><Icon name="github" /> GitHub</a>
+      <nav class="home-footer-links" aria-label={text("Footer links", "Ссылки в подвале")}>
+        <a href={`${prefix}/tour/`}>{text("Tour", "Тур")}</a>
+        <a href={`${prefix}/start/`}>{text("Docs", "Документация")}</a>
+        <a href={`${prefix}/play/`}>{text("Playground", "Песочница")}</a>
+        <a href={`${prefix}/repl/`}>REPL</a>
+        <a href={`${prefix}/snippet/`}>{text("Code image", "Картинка с кодом")}</a>
+        <a href={repository}><Icon name="github" /> GitHub</a>
+      </nav>
     </footer>
     <script type="application/json" id="flick-samples" set:html={sampleSources()} />
     <script>

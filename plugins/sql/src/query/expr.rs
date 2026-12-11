@@ -12,6 +12,7 @@ use super::{
     AMBIGUOUS, Alias, At, Cx, Form, Known, MISPLACED, NO_COLUMN, NO_TABLE, Phase, Scope, Val, W,
     select,
 };
+use crate::dialect::Dialect;
 use crate::table::MALFORMED;
 
 const FUNCTIONS: &str = "is_null, is_not_null, is_not_distinct_from, coalesce, count, \
@@ -106,9 +107,10 @@ fn path(cx: &mut Cx, scope: &Scope, words: &[Tok], span: Span, phase: Phase) -> 
     match texts[..] {
         ["count_all"] => {
             aggregate_allowed(cx, phase, span);
-            let mut v = Val::plain(Sql::text("COUNT(*)"), W::Call("counted", vec![W::Unit]));
+            let (counted, known) = cx.counted();
+            let mut v = Val::plain(Sql::text("COUNT(*)"), W::Call(counted, vec![W::Unit]));
             v.agg = true;
-            v.known = Known::Kind("bigint".into(), "BigInt".into());
+            v.known = known;
             v
         }
         [name] if name.starts_with(|c: char| c.is_ascii_lowercase()) => {
@@ -274,6 +276,11 @@ fn call(cx: &mut Cx, scope: &Scope, name: &Tok, args: &[E], span: Span, phase: P
         cx.error(MALFORMED, span, message);
         return Val::error();
     }
+    // PostgreSQL's casts give their results the types `Sql.Numeric` says
+    if cx.dialect == Dialect::Sqlite && matches!(name.text.as_str(), "sum" | "avg") {
+        cx.unsupported(name.span, &format!("`{}`", name.text));
+        return Val::error();
+    }
     match name.text.as_str() {
         "exists" | "is_in" => membership(cx, scope, name, args, phase),
         "is_null" | "is_not_null" => {
@@ -351,6 +358,11 @@ fn template(cx: &mut Cx, e: &E) -> Option<(Sql, W)> {
     let E::Capture { inner, span } = e else {
         return None;
     };
+    // the runtimes renumber the `$n` of a spliced template only
+    if cx.dialect == Dialect::Sqlite {
+        cx.unsupported(*span, "a template used as a subquery");
+        return Some((Sql::default(), W::Error));
+    }
     let text = cx.block.text_of(*span).to_owned();
     let k = cx.template(text, *span, *inner);
     let row = W::Call("subquery", vec![W::Raw(format!("c{k}"))]);
@@ -431,13 +443,10 @@ fn aggregate(cx: &mut Cx, scope: &Scope, name: &str, arg: &E, span: Span, phase:
     let upper = name.to_uppercase();
     let sql = Sql::wrap(&format!("{upper}("), v.sql, ")");
     let (sql, w, null, form, known) = match name {
-        "count" => (
-            sql,
-            W::Call("counted", vec![v.w]),
-            false,
-            None,
-            Known::Kind("bigint".into(), "BigInt".into()),
-        ),
+        "count" => {
+            let (counted, known) = cx.counted();
+            (sql, W::Call(counted, vec![v.w]), false, None, known)
+        }
         "min" | "max" => (sql, v.w, true, v.form, v.known),
         _ => {
             // a column without a codec says its type: SQL sums only numbers

@@ -2,7 +2,7 @@
 // a copy of examples/mtl after an edit and to hit its build cache, the
 // language server's hover latency, the throughput of the load servers of
 // tools/load at concurrency 16 and the size of the Go one, the size of the
-// VM runtime and the time its tier 1 takes to run tools/perf/vm-dispatch.fl,
+// VM runtime and the time its Engine takes to run tools/perf/vm-dispatch.fl,
 // the resident memory of the language server and those servers at their
 // peak, and the time tools/bench/console.fl takes, as a Go executable and on
 // Flick's own runtime, to print its lines through a service operation, and
@@ -26,6 +26,7 @@ import { startServer, startupTimes, stopServer } from "../load/server-start.mjs"
 import { perModuleRatio, scaling, stageMillis, timingsEvent } from "./build-scaling.mjs";
 import { replFirstEval } from "./repl.mjs";
 import { report } from "./metrics.mjs";
+import { runFlickBench } from "./flick-bench.mjs";
 import { formatVmComparisonTable, runVmBenchmarks } from "./vm-benches.mjs";
 
 export { phaseMillis, stageMillis, timingsEvent } from "./build-scaling.mjs";
@@ -209,9 +210,9 @@ const main = async () => {
       vmRuntime = path.join(root, "target/release", vmExe);
     }
     values["vm.runtime.binary"] = statSync(vmRuntime).size;
-    // bytecode dispatch with no debugger attached, on tier 1 of the runtime
+    // bytecode dispatch with no debugger attached, on the Engine of the runtime
     build(".", ["tools/perf/vm-dispatch.fl", "--profile", "release", "--target", "vm", "--out-dir", "target/perf/vm"]);
-    values["vm.dispatch"] = processTime(vmRuntime, ["run", "--vm-tier", "1", path.join(root, "target/perf/vm/main.fvm")]);
+    values["vm.dispatch"] = processTime(vmRuntime, ["run", "--vm-tier", "engine", "--native", "off", path.join(root, "target/perf/vm/main.fvm")]);
 
     values["repl.first_eval"] = replFirstEval(flick);
     values["repl.first_eval.cold"] = replFirstEval(flick, { cold: true });
@@ -286,6 +287,11 @@ const main = async () => {
       "JS release (node)": { rps: jsJson.rps, coldStart: jsJsonColdStart, rss: jsJson.rss },
     });
     writeFileSync(path.join(root, "target/perf-vm-comparison.md"), `${comparisonMd}\n`);
+
+    // the flick-bench corpus (bench-pin.json): VM ns per instruction and Flick's ratios to Rust
+    const corpus = runFlickBench({ root, flick, vmRuntime });
+    Object.assign(values, corpus);
+    console.log(`flick-bench: ${Object.entries(corpus).map(([k, v]) => `${k}=${v}`).join(", ")}`);
 
     // a service operation per line: the Go executable, and Flick's own runtime on Node
     const bench = ["tools/bench/console.fl", "--profile", "release"];

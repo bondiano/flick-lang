@@ -124,6 +124,11 @@ export const parseVmStats = (benchmark, rawJson) => {
       throw new Error(`${benchmark}: missing non-negative VM stat \`${field}\` in --stats-json output`);
     }
   }
+  if (!["reference", "engine"].includes(stats.tier) || typeof stats.native !== "boolean") {
+    throw new Error(
+      `${benchmark}: --stats-json must report \`tier\` (\`reference\` or \`engine\`) and a boolean \`native\``,
+    );
+  }
   if (stats.allocations !== stats.frees) {
     throw new Error(
       `${benchmark}: VM heap leak detected in --stats-json (allocations=${stats.allocations}, frees=${stats.frees})`,
@@ -137,7 +142,7 @@ export const benchCounterValues = (name, stats) => ({
   [`vm.bench.${name}.dispatches`]: stats.instructions_dispatched,
   [`vm.bench.${name}.allocations`]: stats.allocations,
   [`vm.bench.${name}.frames`]: stats.frames,
-  // Count both Cranelift integer loops and pure regions as Tier-2 native calls.
+  // Count both Cranelift integer loops and pure regions as native calls.
   [`vm.bench.${name}.native_calls`]: stats.native_calls + stats.region_calls,
 });
 
@@ -245,7 +250,7 @@ export const runVmBenchmarks = ({ root, flick, vmRuntime, withGo, vmRuns = 11, c
     });
     const stats = collectVmStats(w.name, vmRuntime, fvmPath, w.expected, { cwd: root });
     if (stats.loop_bailouts !== 0) {
-      throw new Error(`${w.name}: unexpected Tier-2 loop bailouts (loop_bailouts=${stats.loop_bailouts})`);
+      throw new Error(`${w.name}: unexpected native loop bailouts (loop_bailouts=${stats.loop_bailouts})`);
     }
 
     const jsMs = measureCommand(w.name, "js", process.execPath, [jsPath], w.expected, {

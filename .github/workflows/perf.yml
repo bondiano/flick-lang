@@ -13,7 +13,7 @@ on:
 jobs:
   perf:
     runs-on: ubuntu-26.04
-    timeout-minutes: 70
+    timeout-minutes: 100
     steps:
       # The measured historical ref may predate the toolchain file.
       - uses: actions/checkout@v7

@@ -1,32 +1,37 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::iter;
 
-use super::ValueId;
-
-use ciborium::Value;
 use flick_ir::{Arm, BinOp, Expr, ExprKind, IrType, Lit, Pat, Stage, Stmt, TypeRef};
+use fln_literals::bigint_to_decimal;
+
+use super::ValueId;
+use super::cbor::CborValue;
 
 /// Arrays have a fixed variant tag and positional fields. No maps, Rust enum
 /// discriminants, native-width integers, or interner indices enter the wire.
-fn node<const N: usize>(tag: u8, fields: [Value; N]) -> Value {
-    Value::Array(iter::once(tag.into()).chain(fields).collect())
+fn node<const N: usize>(tag: u8, fields: [CborValue; N]) -> CborValue {
+    CborValue::Array(iter::once(CborValue::from(tag)).chain(fields).collect())
 }
 
-fn list<T>(items: &[T], f: impl FnMut(&T) -> Option<Value>) -> Option<Value> {
-    items.iter().map(f).collect::<Option<_>>().map(Value::Array)
+fn list<T>(items: &[T], f: impl FnMut(&T) -> Option<CborValue>) -> Option<CborValue> {
+    items
+        .iter()
+        .map(f)
+        .collect::<Option<_>>()
+        .map(CborValue::Array)
 }
 
-fn stage(stage: Stage) -> Value {
+fn stage(stage: Stage) -> CborValue {
     match stage {
-        Stage::Pure => 0.into(),
-        Stage::Sync => 1.into(),
-        Stage::Runtime => 2.into(),
+        Stage::Pure => CborValue::Unsigned(0),
+        Stage::Sync => CborValue::Unsigned(1),
+        Stage::Runtime => CborValue::Unsigned(2),
     }
 }
 
-fn position(names: &[String], name: &str) -> Option<Value> {
+fn position(names: &[String], name: &str) -> Option<CborValue> {
     let index = names.iter().rev().position(|bound| bound == name)?;
-    Some(u64::try_from(index).ok()?.into())
+    Some(CborValue::Unsigned(u64::try_from(index).ok()?))
 }
 
 pub(super) struct Encoder<'a> {
@@ -46,16 +51,16 @@ impl<'a> Encoder<'a> {
         }
     }
 
-    fn symbol(&self, module: &str, name: &str) -> Option<Value> {
+    fn symbol(&self, module: &str, name: &str) -> Option<CborValue> {
         let origin = self.origins.get(module)?;
-        Some(Value::Array(vec![
+        Some(CborValue::Array(vec![
             origin.as_str().into(),
             module.into(),
             name.into(),
         ]))
     }
 
-    fn ty(&self, ty: &TypeRef) -> Option<Value> {
+    fn ty(&self, ty: &TypeRef) -> Option<CborValue> {
         Some(match &**ty {
             IrType::Named { module, name, args } => {
                 node(0, [self.symbol(module, name)?, list(args, |t| self.ty(t))?])
@@ -71,7 +76,7 @@ impl<'a> Encoder<'a> {
             IrType::Record { fields, tail: None } => node(
                 5,
                 [list(fields, |(label, t)| {
-                    Some(Value::Array(vec![label.as_str().into(), self.ty(t)?]))
+                    Some(CborValue::Array(vec![label.as_str().into(), self.ty(t)?]))
                 })?],
             ),
             IrType::Record { tail: Some(_), .. }
@@ -80,11 +85,11 @@ impl<'a> Encoder<'a> {
         })
     }
 
-    pub(super) fn optional_type(&self, ty: Option<&TypeRef>) -> Option<Value> {
-        ty.map_or(Some(Value::Null), |t| self.ty(t))
+    pub(super) fn optional_type(&self, ty: Option<&TypeRef>) -> Option<CborValue> {
+        ty.map_or(Some(CborValue::Null), |t| self.ty(t))
     }
 
-    fn pattern(&mut self, pat: &Pat) -> Option<Value> {
+    fn pattern(&mut self, pat: &Pat) -> Option<CborValue> {
         Some(match pat {
             Pat::Wild => node(0, []),
             Pat::Bind(name) => {
@@ -98,43 +103,46 @@ impl<'a> Encoder<'a> {
                 [
                     list(parts, |p| self.pattern(p))?,
                     rest.as_deref()
-                        .map_or(Some(Value::Null), |p| self.pattern(p))?,
+                        .map_or(Some(CborValue::Null), |p| self.pattern(p))?,
                 ],
             ),
             Pat::Record(fields) => node(
                 5,
                 [list(fields, |(name, p)| {
-                    Some(Value::Array(vec![name.as_str().into(), self.pattern(p)?]))
+                    Some(CborValue::Array(vec![
+                        name.as_str().into(),
+                        self.pattern(p)?,
+                    ]))
                 })?],
             ),
             Pat::Con(..) | Pat::Or(_) => return None,
         })
     }
 
-    fn bindings(&self, entries: &[(String, TypeRef)]) -> Option<Value> {
+    fn bindings(&self, entries: &[(String, TypeRef)]) -> Option<CborValue> {
         list(entries, |(name, ty)| {
-            Some(Value::Array(vec![
+            Some(CborValue::Array(vec![
                 position(&self.locals, name)?,
                 self.ty(ty)?,
             ]))
         })
     }
 
-    fn arm(&mut self, arm: &Arm) -> Option<Value> {
+    fn arm(&mut self, arm: &Arm) -> Option<CborValue> {
         let depth = self.locals.len();
-        let fields = Value::Array(vec![
+        let fields = CborValue::Array(vec![
             self.pattern(&arm.pat)?,
             self.bindings(&arm.binder_types)?,
             arm.guard
                 .as_ref()
-                .map_or(Some(Value::Null), |g| self.expr(g))?,
+                .map_or(Some(CborValue::Null), |g| self.expr(g))?,
             self.expr(&arm.body)?,
         ]);
         self.locals.truncate(depth);
         Some(fields)
     }
 
-    fn statement(&mut self, stmt: &Stmt) -> Option<Value> {
+    fn statement(&mut self, stmt: &Stmt) -> Option<CborValue> {
         Some(match stmt {
             Stmt::Let {
                 pat,
@@ -155,15 +163,15 @@ impl<'a> Encoder<'a> {
         })
     }
 
-    pub(super) fn expr(&mut self, expr: &Expr) -> Option<Value> {
+    pub(super) fn expr(&mut self, expr: &Expr) -> Option<CborValue> {
         let depth = self.locals.len();
         let ty = self.optional_type(expr.ty.as_ref())?;
         let kind = self.kind(&expr.kind)?;
         self.locals.truncate(depth);
-        Some(Value::Array(vec![ty, kind]))
+        Some(CborValue::Array(vec![ty, kind]))
     }
 
-    fn kind(&mut self, kind: &ExprKind) -> Option<Value> {
+    fn kind(&mut self, kind: &ExprKind) -> Option<CborValue> {
         use ExprKind as E;
         Some(match kind {
             E::Lit(lit) => node(0, [literal(lit)?]),
@@ -195,7 +203,7 @@ impl<'a> Encoder<'a> {
             ),
             E::Lambda { params, body } => {
                 let args = list(params, |p| {
-                    Some(Value::Array(vec![
+                    Some(CborValue::Array(vec![
                         self.pattern(&p.pat)?,
                         stage(p.stage),
                         self.optional_type(p.ty.as_ref())?,
@@ -214,7 +222,7 @@ impl<'a> Encoder<'a> {
             E::Record(fields) => node(
                 11,
                 [list(fields, |(label, e)| {
-                    Some(Value::Array(vec![label.as_str().into(), self.expr(e)?]))
+                    Some(CborValue::Array(vec![label.as_str().into(), self.expr(e)?]))
                 })?],
             ),
             E::Binary(op, a, b) => node(12, [operator(*op), self.expr(a)?, self.expr(b)?]),
@@ -238,7 +246,7 @@ impl<'a> Encoder<'a> {
                     (*sync).into(),
                     limit
                         .as_deref()
-                        .map_or(Some(Value::Null), |e| self.expr(e))?,
+                        .map_or(Some(CborValue::Null), |e| self.expr(e))?,
                 ],
             ),
             E::Yield(e) => node(19, [self.expr(e)?]),
@@ -247,15 +255,28 @@ impl<'a> Encoder<'a> {
     }
 }
 
-fn operator(op: BinOp) -> Value {
+fn operator(op: BinOp) -> CborValue {
     if let BinOp::Arith(_, num) = op {
-        Value::Array(vec![op.symbol().into(), num.lang().name().into()])
+        CborValue::Array(vec![op.symbol().into(), num.lang().name().into()])
     } else {
         op.symbol().into()
     }
 }
 
-fn literal(lit: &Lit) -> Option<Value> {
+fn bigint_literal(raw: &str) -> Option<CborValue> {
+    let (negative, unsigned) = match raw.strip_prefix('-') {
+        Some(rest) => (true, rest),
+        None => (false, raw),
+    };
+    let decimal = bigint_to_decimal(unsigned)?;
+    if negative {
+        CborValue::bigint_from_decimal(&format!("-{decimal}")).ok()
+    } else {
+        CborValue::bigint_from_decimal(&decimal).ok()
+    }
+}
+
+fn literal(lit: &Lit) -> Option<CborValue> {
     Some(match lit {
         Lit::Int(n) => node(0, [(*n).into()]),
         Lit::Int8(n) => node(1, [(*n).into()]),
@@ -265,21 +286,11 @@ fn literal(lit: &Lit) -> Option<Value> {
         Lit::UInt16(n) => node(5, [(*n).into()]),
         Lit::UInt32(n) => node(6, [(*n).into()]),
         Lit::UInt64(n) => node(7, [(*n).into()]),
-        Lit::Float(n) => node(
-            8,
-            [Value::Bytes(
-                if n.is_nan() { f64::NAN } else { *n }.to_be_bytes().into(),
-            )],
-        ),
-        Lit::Float32(n) => node(
-            9,
-            [Value::Bytes(
-                if n.is_nan() { f32::NAN } else { *n }.to_be_bytes().into(),
-            )],
-        ),
+        Lit::Float(n) => CborValue::float64(*n),
+        Lit::Float32(n) => CborValue::float32(*n),
         Lit::String(s) => node(10, [s.as_str().into()]),
         Lit::Bool(b) => node(11, [(*b).into()]),
         Lit::Unit => node(12, []),
-        Lit::BigInt(_) => return None,
+        Lit::BigInt(raw) => bigint_literal(raw)?,
     })
 }

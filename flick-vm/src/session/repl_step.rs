@@ -8,7 +8,7 @@ use flick_core::types::Type;
 
 use super::format::{extract_string, extract_value};
 use super::{EvalOutcome, VmSession};
-use crate::tier0::{ProgramOutcome, SessionStepStatus};
+use crate::reference::{ProgramOutcome, SessionStepStatus};
 
 /// Result of advancing a cooperative REPL phrase or `let!` evaluation by one
 /// bounded fuel slice.

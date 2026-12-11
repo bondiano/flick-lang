@@ -69,6 +69,8 @@ pub const PURE_OVER_CAPABILITY: &[(&str, &str)] = &[
     ("Rpc", "port"),
     // the address fixed when the server started listening
     ("Http.Server", "address"),
+    // the length fixed when the local array was made
+    ("Local.Array", "size"),
 ];
 
 impl Checker<'_> {
@@ -93,7 +95,10 @@ impl Checker<'_> {
         };
         let params = self.params_of(&body);
         let stages = self.arrow_stages(scheme);
-        if stages.contains(&Stage::Sync) && !self.options.stages_by_class {
+        if stages.contains(&Stage::Sync)
+            && !self.options.stages_by_class
+            && !self.storage_primitive(decl)
+        {
             self.bad_meta(
                 decl,
                 "a foreign function returns an Effect, so its arrows cannot be Sync (`->{Atom.Read}`): define the Sync function in Flick around a foreign",

@@ -111,6 +111,8 @@ import Formal.Refine.Numbers
 import Formal.FixedWidth
 import Formal.Proofs.CheckSound
 import Formal.Proofs.Examples
+import Formal.Proofs.Bundles
+import Formal.Proofs.BundleExamples
 import Formal.RecordHandler
 import Formal.Examples
 import Formal.RowEquivExamples
@@ -145,6 +147,9 @@ import Formal.Equiv.Eta
 import Formal.Equiv.EtaGlob
 import Formal.Equiv.EtaMeth
 import Formal.Equiv.EtaInst
+import Formal.Equiv.EtaSuper
+import Formal.Equiv.Init
+import Formal.Equiv.EtaInit
 import Formal.RT.T5
 import Formal.Decomp
 import Formal.Closed
@@ -216,6 +221,7 @@ import Formal.Axioms
 
 import Formal.LocalState
 import Formal.LocalControl
+import Formal.LocalArray
 import Formal.Memory
 import Formal.MemoryPass
 import Formal.MemoryInsert

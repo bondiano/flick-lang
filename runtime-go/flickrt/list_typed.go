@@ -157,6 +157,25 @@ func FieldListCast[T any](v Value) []T {
 	return AsListCast[T](v)
 }
 
+// ListToGo copies a Flick List into a fresh Go slice []T, converting each element.
+func ListToGo[T any](v Value, elem func(Value) T) []T {
+	xs := List(v)
+	out := make([]T, len(xs))
+	for i, item := range xs {
+		out[i] = elem(item)
+	}
+	return out
+}
+
+// ListFromGo copies a Go slice []T into a fresh Flick List, converting each element.
+func ListFromGo[T any](xs []T, elem func(T) Value) Value {
+	out := make([]Value, len(xs))
+	for i, item := range xs {
+		out[i] = elem(item)
+	}
+	return out
+}
+
 // FieldListToGo unboxes `v` into `[]T`, returning `nil` when `v == nil` so
 // zero-value probing on closed aggregate adapters stays panic-free.
 func FieldListToGo[T any](v Value, elem func(Value) T) []T {

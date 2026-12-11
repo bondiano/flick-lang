@@ -133,23 +133,28 @@ func catch(f func() Value) (out Value, cause *Cause) {
 // finalizers have started. A child still running while the owner closes
 // adds to the stack, released after it ended.
 func (o *Owner) add(fb *Fiber, run func(fb *Fiber, exit *Cause) Value) {
-	o.addTraced(fb, run, false)
+	o.addTraced(fb, run, "")
 }
 
 // addTraced is [Owner.add] that writes the finalizer to the trace when
-// `traced`: one Flick adds, as the JS runtime sees them.
-func (o *Owner) addTraced(fb *Fiber, run func(fb *Fiber, exit *Cause) Value, traced bool) {
+// `api`, the binding that adds it, is one Flick calls, as the JS runtime
+// sees them; with the site of the acquisition when it is known.
+func (o *Owner) addTraced(fb *Fiber, run func(fb *Fiber, exit *Cause) Value, api string) {
 	armSignals()
 	f := finalizer{added: fb, run: run}
 	o.mu.Lock()
-	if traced && tracing && o.trace != 0 {
+	if api != "" && tracing && o.trace != 0 {
 		o.fins++
 		f.owner, f.place = o, o.fins
 		event := "fin"
 		if o.finalizing {
 			event = "now"
 		}
-		traceEvent(event, "o", o.trace, "i", f.place)
+		if site := traceSite(fb); site != "" {
+			traceEvent(event, "o", o.trace, "i", f.place, "api", api, "at", site)
+		} else {
+			traceEvent(event, "o", o.trace, "i", f.place, "api", api)
+		}
 	}
 	if !o.finalizing {
 		o.finalizers = append(o.finalizers, f)
@@ -286,6 +291,18 @@ func owned(fb *Fiber, body func(fb *Fiber, owner *Owner) Value) Value {
 	return ownedWith(fb, (*Owner).close, body)
 }
 
+// ownedAs is [owned] for an owner the trace names by `kind`: a request or a
+// launched layer, which no lexical region opens.
+func ownedAs(fb *Fiber, kind string, body func(fb *Fiber, owner *Owner) Value) Value {
+	parent := fb.owner
+	return owned(fb, func(fb *Fiber, owner *Owner) Value {
+		if tracing {
+			traceOpen(owner, parent, kind)
+		}
+		return body(fb, owner)
+	})
+}
+
 // region is `owned` for a lexical region of Flick (`scope`, `provide`,
 // `main`): its owner's close joins the body's cause and the finalizers'
 // with `Cause.combine`, as owner.ts does, electing no defect.
@@ -352,7 +369,7 @@ func Within(fb *Fiber, owner Value) *Fiber {
 // AcquireRelease is a resource released when the owner of the call closes.
 func AcquireRelease(fb *Fiber, acquire, release Value) Value {
 	v := masked(fb, fb.state.mask+1, func() Value { return Run(fb, acquire) })
-	fb.owner.addTraced(fb, func(fb *Fiber, _ *Cause) Value { return Run(fb, Apply(fb, release, v)) }, true)
+	fb.owner.addTraced(fb, func(fb *Fiber, _ *Cause) Value { return Run(fb, Apply(fb, release, v)) }, "acquire_release")
 	return v
 }
 
@@ -373,7 +390,7 @@ func Bracket(fb *Fiber, acquire, use, release Value) Value {
 // AddFinalizer is `Scope.add_finalizer`: `finalizer` runs when the
 // innermost owner closes.
 func AddFinalizer(fb *Fiber, finalizer Value) Value {
-	fb.owner.addTraced(fb, func(fb *Fiber, _ *Cause) Value { return Run(fb, finalizer) }, true)
+	fb.owner.addTraced(fb, func(fb *Fiber, _ *Cause) Value { return Run(fb, finalizer) }, "add_finalizer")
 	return Unit
 }
 
@@ -386,7 +403,7 @@ func AddFinalizerExit(fb *Fiber, finalizer Value) Value {
 			o = Some(exit)
 		}
 		return Run(fb, Apply(fb, finalizer, o))
-	}, true)
+	}, "add_finalizer_exit")
 	return Unit
 }
 
@@ -395,6 +412,6 @@ func AddFinalizerExit(fb *Fiber, finalizer Value) Value {
 func AddClose(fb *Fiber, finalizer Value) Value {
 	fb.owner.addTraced(fb, func(fb *Fiber, exit *Cause) Value {
 		return Run(fb, Apply(fb, finalizer, &Exit{value: Unit, cause: exit}))
-	}, true)
+	}, "add_close")
 	return Unit
 }

@@ -35,13 +35,17 @@ is `FLICK-R021` until you start the REPL in a project that declares it.
 | Option | Behavior |
 | - | - |
 | `--target <name>` | Selects the execution backend (`vm` by default; `js`, `go`, or an external pinned `[build.backend]`). |
-| `--vm-tier <tier>` | Selects the VM execution tier for `--target vm` (`0` or `tier0`; defaults to tier 0 for REPL). |
+| `--vm-tier <tier>` | Selects the VM execution tier for `--target vm` (`reference`, the REPL's default and only tier; `engine` fails with `FLICK-P012`, and `0` or `tier0` fails with `FLICK-P058` naming `reference`). |
 | `--eval <phrase>` | Evaluates a phrase non-interactively (repeatable). Uses a 60-second default per-phrase timeout unless changed with `:set timeout`. |
 | `--keep-going` | Continues evaluating remaining `--eval` or piped phrases after an error instead of stopping on the first failure; still exits with code `1` when any phrase failed. |
 | `--project <path>`, `-p <name>` | Runs in the named project directory (or nearest enclosing `flick.toml` by default) or workspace member; automatically loads project modules on the VM target and scopes history per canonical project root. |
 | `--watch` | Watches project and `:load`ed `.fl` files and hot-swaps compatible edits on save without disturbing the active prompt. |
 | `--listen [stdio\|<path>\|tcp]` | Serves one shared project session over the versioned `flick-repl/0.1` Content-Length JSON-RPC protocol (`0600` Unix socket in the project cache directory by default, localhost TCP with a bearer token on Windows or `--listen tcp`, or `--listen stdio` for editor-spawned servers). |
-| `--connect [<path>\|tcp]` | Attaches a terminal or piped client to a running `flick repl --listen` server. |
+| `--connect [<path>\|tcp]` | Attaches a streaming terminal or one-shot client to a running `flick repl --listen` server; streams broadcast `output`, `=> <value> : <type>` results, `file:line:col` diagnostics, and `[<backend>]` state updates, and forwards `Ctrl-C` (`SIGINT`) as a non-blocking `interrupt` RPC without closing the terminal. |
+| `--start` | With `--connect`, starts a background project `flick repl --listen` server automatically when none is listening. |
+| `--file <path> --line <n>` | With `--connect`, extracts the top-level declaration or bare expression covering 1-based line `<n>` of `<path>` and evaluates it with its original file span. |
+| `--eval-file <path>` | With `--connect`, evaluates all top-level declarations and bare expressions of `<path>` in order via `evalBuffer`. |
+| `--interrupt`, `--restart`, `--status` | One-shot `--connect` control flags sending `interrupt`, `restart`, or `describe` RPCs. |
 | `--attach [<addr>]` | Connects to a running VM process started with `flick run --target vm --attach` (owner-only Unix socket by default, `<socket-path>`, or `tcp://host:port`). |
 | `--attach-token-file <path>` | Reads the owner-only authentication token file when connecting to a TCP `--attach` endpoint. |
 | `--color auto\|always\|never`, `--diagnostics human\|json` | Controls ANSI styling and diagnostic formatting (see [Command line](../cli/)). |
@@ -231,7 +235,7 @@ List.map : (a -> b)^c -> List a -> List b
   - `:ir [--opt] [--all] <phrase>`: shows lowered portable IR (or optimized IR
     with `--opt`).
   - `:bc [--all] [--debug|--release] <phrase>` (alias `:bytecode`) opens the
-    tier-1 bytecode inspector. It shows the phrase signature, functions,
+    Engine bytecode inspector. It shows the phrase signature, functions,
     instructions, and references. Piped input and `--eval` print the
     disassembly directly.
 - **Cross-backend comparison (`:compare`)**:
@@ -368,14 +372,19 @@ backends:
   `:image save|load <file.fvm>` persists and restores live VM images.
 - **Measurement and profiling**: `:time [--runs <n>] <expr>` measures wall time
   (with median/IQR, VM dispatch/frame counts, or replay build/run split);
-  `:alloc [--check-leaks] <expr>` measures exact tier-0 VM allocations, frees,
+  `:alloc [--check-leaks] <expr>` measures exact Reference VM allocations, frees,
   FBIP reuse, RC ops, and peak live objects; `:profile [--interval <n>]
   [--folded <file>] <expr>` samples VM frames with source locations and optional
   flamegraph folded output.
-- **Editor protocol (`--listen` / `--connect`)**: serves one shared project
-  session over `flick-repl/0.1` Content-Length JSON-RPC (`describe`, `eval`,
-  `evalBuffer`, `complete`, `typeAt`/`hover`, `inspect`, `interrupt`, `restart`,
-  `setBackend`, `history`, `shutdown`).
+- **Editor protocol (`--listen` / `--connect`) and clients**: serves one shared
+  project session over `flick-repl/0.1` Content-Length JSON-RPC (`describe`,
+  `eval`, `evalBuffer`, `phraseAt`, `complete`, `typeAt`/`hover`, `inspect`,
+  `interrupt`, `restart`, `setBackend`, `history`, `shutdown`), evaluating both
+  declarations and bare expressions in order with exact file spans. First-party
+  clients ship for VS Code (`editors/vscode/`), Zed (`editors/zed/` slash
+  command `/flick-repl` and `tasks.json`), and Emacs
+  (`editors/emacs/flick-repl.el`); see [Editors — Interactive
+  REPL](../editor/#interactive-repl).
 - **Process attach (`--attach`)**: connects to a live VM process started with
   `flick run --target vm --attach [addr]` (off by default in all profiles; uses
   an owner-only `0600` Unix socket checking peer UID by default, or an explicit
@@ -440,7 +449,7 @@ or enables temporary `Tab` focus movement out of a non-empty prompt.
 
 `:bc [--all] [--debug|--release] <phrase>` (alias `:bytecode`) compiles the
 phrase without committing it or evaluating effects and opens an interactive
-Tier-1 register VM inspector regardless of which execution backend is active.
+Engine register VM inspector regardless of which execution backend is active.
 Each cell shows function frames, slot counts, native-region classifications
 (`candidate`, `loop-candidate`, `vm-only`), jump targets, opcode families,
 peephole-fusion markers, Perceus reference-counting annotations (`reuse`,
@@ -563,7 +572,7 @@ Run `flick repl --eval ':?'` to print the command guide.
 | `:rerun <n>` | — | Re-run recorded phrase `<n>` (e.g. to recreate a lost `let!` binding). |
 | `:compare [opts] <expr>` | — | Compare an expression across backends (`--backends`, `--pure`). |
 | `:time [--runs <n>] <expr>` | — | Measure wall time (and VM counts or replay build/run split). |
-| `:alloc [--check-leaks] <expr>` | — | Measure exact tier-0 VM heap allocations, frees, FBIP reuse, RC ops, and peak live objects. |
+| `:alloc [--check-leaks] <expr>` | — | Measure exact Reference VM heap allocations, frees, FBIP reuse, RC ops, and peak live objects. |
 | `:profile [--interval <n>] [--folded <f>] <expr>` | — | Sample VM frame stack with source-mapped profile and optional flamegraph output. |
 | `:save <file.fl> [Mod]` | — | Save latest declarations and `let!` session to a checked `.fl` module. |
 | `:stash <file>` | — | Write the raw session transcript (including failed phrases) to a file. |

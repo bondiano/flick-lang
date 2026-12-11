@@ -47,6 +47,12 @@ export const METRICS = {
   "console.rt": { unit: "ms", better: "lower" },
   "repl.first_eval": { unit: "ms", better: "lower" },
   "repl.first_eval.cold": { unit: "ms", better: "lower" },
+  "bench.vm.ns_per_instr": { unit: "ns", better: "lower" },
+  "bench.vm.interp.ratio": { unit: "x", better: "lower" },
+  "bench.vm.native.ratio": { unit: "x", better: "lower" },
+  "bench.go.ratio": { unit: "x", better: "lower" },
+  "bench.js.ratio": { unit: "x", better: "lower" },
+  "bench.vm.dispatches": { unit: "count", better: "lower" },
 };
 
 /**

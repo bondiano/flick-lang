@@ -89,6 +89,7 @@ change needs.
 | [Embed `flick-vm` in Rust and C applications](#embed-flick-vm-in-rust-and-c-applications) | no | — |
 | [Browser VM instantiates Tier-2 native regions via WebAssembly](#browser-vm-instantiates-tier-2-native-regions-via-webassembly) | no | — |
 | [Warm `.fvm` images on VM tiers 1 and 2 and `:image save` over `--attach`](#warm-fvm-images-on-vm-tiers-1-and-2-and-image-save-over---attach) | no | — |
+| [The VM tiers are Reference and the Engine](#the-vm-tiers-are-reference-and-the-engine) | no: rename the tier | `FLICK-P058` |
 | [Explicit `std` dependencies and imports](#explicit-std-dependencies-and-imports) | yes: `flick migrate explicit-std --write` | `FLICK-R021`, `FLICK-R022`, `FLICK-R016`, `FLICK-P033`, `FLICK-P043`, `FLICK-P068` |
 
 `flick check --fix page.md` rewrites the `flick` code blocks of a Markdown
@@ -1439,3 +1440,44 @@ Commit the updated `flick.toml`, `flick.lock`, and `.fl` files. Subsequent offli
 ### Project templates
 
 Official `plugin` and new `prelude` templates (`flick new demo --template prelude`, available for both JS and Go) declare zero `[dependencies]` and check and build offline without `std`. The `app`, `cli`, `lib`, and `fullstack` templates pin the default `std` release version (decoupled from the compiler version) alongside any extra official packages they use.
+
+## The VM tiers are Reference and the Engine
+
+The tiers of `--target vm` are named for their job. **Reference**, tier 0
+before, is the executable specification: its rules are one to one with the
+Lean memory machine, and it is the oracle of every differential test. **The
+Engine**, tiers 1 and 2 before, runs verified register bytecode; `--native`
+decides whether it also compiles eligible loops and pure regions to native
+code, which is what tier 2 added. Each value from before the rename fails
+with `FLICK-P058` naming its replacement:
+
+| Before | After |
+| - | - |
+| `--vm-tier 0`, `--vm-tier tier0` | `--vm-tier reference` |
+| `--vm-tier 1`, `--vm-tier tier1` | `--vm-tier engine --native off` |
+| `--vm-tier 2`, `--vm-tier tier2` | `--vm-tier engine` (native code is on by default where `native-regions` is built) |
+| `flick build --target vm --tier 0\|1\|2` | `--tier reference`, `--tier engine --native off`, `--tier engine` |
+| `[target.vm] tier = "0"` or `"tier0"` | `tier = "reference"` |
+| `[target.vm] tier = "1"` or `"tier1"` | `tier = "engine"` and `native = false` |
+| `[target.vm] tier = "2"` or `"tier2"` | `tier = "engine"` (`native = true` is the default) |
+| `flick-vm run --vm-tier 0\|1\|2` | `flick-vm run --vm-tier reference\|engine [--native on\|off]` |
+| `--stats-json`: `"tier": "tier0"`, `"tier1"` or `"tier2"` | `"tier": "reference"` or `"engine"`, and `"native": true` or `false` |
+
+`flick run`, `flick test` and `flick build --target vm` default to the
+Engine, with native code where `native-regions` is built and without it
+elsewhere; `flick repl` still runs on Reference only. Quickbin headers and
+`.fvm` images keep their encoding.
+
+Rust embedders rename modules and types: `flick_vm::tier0` is
+`flick_vm::reference`, `flick_vm::tier1` is `flick_vm::engine` and
+`flick_vm::tier2` is `flick_vm::engine::native`. Types named `Tier0…`,
+`Tier1…` and `Tier2…` are `Reference…`, `Engine…` and `Native…` (such as
+`Tier1Metrics` → `EngineMetrics` and `Tier2ExecutionReport` →
+`NativeExecutionReport`), and
+functions with `tier0_`, `tier1_` and `tier2_` in their names take
+`reference_`, `engine_` and `native_` (such as
+`execute_image_main_tier1_with_sink` → `execute_image_main_engine_with_sink`).
+`ExecutionTier` and `VmExecTier` have the variants `Reference`, `Engine` and
+`EngineNative`. In `flick-vm-wasm` the session option `regions` is `native`,
+and `set_regions_enabled` and `regions_enabled` are `set_native_enabled` and
+`native_enabled`. Flick sources need no edits.

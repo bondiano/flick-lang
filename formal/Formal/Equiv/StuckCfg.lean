@@ -25,12 +25,13 @@ def CfgTyped (S : Sig) (c : Cfg) : Prop :=
 theorem ThR.lit_rev {μ μ₂ : List Tm} {τ : Option (Nat × Nat)} {a : Tm} {o : Lit}
     (h : ThR W μ τ a (.lit o)) (hst : StR W μ μ₂) (hB : ¬ W.B) : a = .lit o ∨ LStep μ a := by
   rcases h.final_rev (.inl .lit) hst hB with hf | hs
-  · rcases h with h | ⟨E, E', n, e, e', rfl, -, hE, -, -, -, hc, -⟩
+  · rcases h with h | ⟨E, E', n, e, e', rfl, -, hE, -, -, -, hc, -⟩ | h
     · rcases hf with hv | ⟨v, -, rfl⟩ | ⟨p, ℓ, c, rfl⟩
       · exact .inl (h.value_any hv .lit .top).rinv_lit
       · cases h
       · cases h
     · exact .inr ⟨_, _, E, _, _, hE, rfl, rfl, .inr fun _ => .forcePending hc⟩
+    · exact (h.not_final hf).elim
   · exact .inr hs
 
 /-- A right child that catches up alone, in its slot. -/

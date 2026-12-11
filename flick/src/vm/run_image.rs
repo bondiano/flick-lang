@@ -10,12 +10,12 @@ use flick_core::ir::memory::Name as MemoryName;
 use flick_core::source::SourceMap;
 use flick_vm::ffi::link_program;
 use flick_vm::image::{
-    VmImage, execute_image_main_tier1_with_sink, execute_image_main_tier2_with_sink,
+    VmImage, execute_image_main_engine_with_sink, execute_image_main_native_with_sink,
     execute_image_main_with_sink,
 };
+use flick_vm::reference::{ExecutionReport, Heap, HostMode, ProgramOutcome};
 use flick_vm::sandbox::CapabilitySet;
 use flick_vm::stdlib::{ConsoleSink, format_uncaught_cause, format_uncaught_raised};
-use flick_vm::tier0::{ExecutionReport, Heap, HostMode, ProgramOutcome};
 
 use super::VmTier;
 use super::signals::{finish_signalled, interruptible};
@@ -107,7 +107,7 @@ pub(super) fn run_image(
     let mut heap = Heap::new();
     let mut console_sink = StdioConsoleSink;
     match tier {
-        VmTier::Tier0 => {
+        VmTier::Reference => {
             let (result, signal) = interruptible(|| {
                 execute_image_main_with_sink(
                     &mut heap,
@@ -129,7 +129,7 @@ pub(super) fn run_image(
             };
             finish_signalled(&mut heap, report, signal)
         }
-        VmTier::Tier1 => execute_image_bytecode_tier(
+        VmTier::Engine => execute_image_bytecode_tier(
             &mut heap,
             &image,
             &entry,
@@ -138,7 +138,7 @@ pub(super) fn run_image(
             sources,
             global,
         ),
-        VmTier::Tier2 => execute_image_bytecode_tier(
+        VmTier::EngineNative => execute_image_bytecode_tier(
             &mut heap,
             &image,
             &entry,
@@ -154,15 +154,15 @@ fn execute_image_bytecode_tier(
     heap: &mut Heap,
     image: &VmImage,
     entry: &MemoryName,
-    use_tier2: bool,
+    use_native: bool,
     program_args: Vec<String>,
     sources: &SourceMap,
     global: &GlobalArguments,
 ) -> ExitCode {
     let mut console_sink = StdioConsoleSink;
     let (result, signal) = interruptible(|| {
-        if use_tier2 {
-            execute_image_main_tier2_with_sink(
+        if use_native {
+            execute_image_main_native_with_sink(
                 heap,
                 image,
                 entry,
@@ -172,7 +172,7 @@ fn execute_image_bytecode_tier(
                 &mut console_sink,
             )
         } else {
-            execute_image_main_tier1_with_sink(
+            execute_image_main_engine_with_sink(
                 heap,
                 image,
                 entry,

@@ -40,9 +40,9 @@ use flick_core::ir::memory::{ForeignCallSpec, MemorySpan};
 pub use link::{link_program, link_specs};
 
 #[cfg(not(target_arch = "wasm32"))]
-use crate::sandbox::Capability;
+use crate::reference::{CauseToken, DefectSpec, Error, Heap, Value};
 #[cfg(not(target_arch = "wasm32"))]
-use crate::tier0::{CauseToken, DefectSpec, Error, Heap, Value};
+use crate::sandbox::Capability;
 
 /// Documented defect message raised when C invokes a `FuncRef` trampoline from
 /// an OS thread other than the owning VM thread.
@@ -343,7 +343,7 @@ pub(super) enum CallbackTrap {
     Fault(Error),
 }
 
-/// Callback execution hook implemented by Tier 0 and Tier 1 VM machines.
+/// Callback execution hook implemented by Reference and the Engine VM machines.
 #[forbid(unsafe_code)]
 #[cfg(not(target_arch = "wasm32"))]
 pub trait CallbackInvoker {

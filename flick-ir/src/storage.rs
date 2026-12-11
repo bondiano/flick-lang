@@ -107,6 +107,33 @@ pub enum StorageOp {
     },
     /// Consume the exclusive input and transfer its owner contract unchanged.
     Transfer,
+    /// Local code in a pure or Sync context that raises or handles typed
+    /// errors. It never suspends and leaves no error unhandled, so its one
+    /// operand runs to completion here, taking its runtime steps at once.
+    AtOnce,
+    /// A fresh fixed-length array of the owner: the length, at least 0, and
+    /// the value of every element, evaluated once.
+    ArrayMake {
+        owner: StorageOwner,
+    },
+    /// A fresh array of the owner holding the elements of a list.
+    ArrayFromList {
+        owner: StorageOwner,
+    },
+    /// The length of an array, fixed when it is made.
+    ArrayLength,
+    /// The array, then an index in its bounds, which the caller checked.
+    ArrayLoad {
+        owner: StorageOwner,
+    },
+    /// The array, an index in its bounds, then the value. The result is Unit.
+    ArrayStore {
+        owner: StorageOwner,
+    },
+    /// An independent list of the array's current elements.
+    ArrayToList {
+        owner: StorageOwner,
+    },
     /// Run a synchronous callback with a loan scoped to its parameter.
     Borrow {
         region: String,
@@ -129,15 +156,22 @@ impl StorageOp {
     /// Capability required of each backend that receives this instruction.
     pub fn capability(&self) -> &'static str {
         match self {
-            Self::Region { .. } | Self::RegionParam { .. } => "storage.local",
-            Self::Alloc { owner, .. } | Self::Load { owner, .. } | Self::Store { owner, .. } => {
-                match owner {
-                    StorageOwner::Local(_) => "storage.local",
-                    StorageOwner::Confined => "storage.confined",
-                    StorageOwner::Exclusive => "storage.exclusive",
-                    StorageOwner::Shared => "storage.atomic",
-                }
+            Self::Region { .. } | Self::RegionParam { .. } | Self::AtOnce | Self::ArrayLength => {
+                "storage.local"
             }
+            Self::Alloc { owner, .. }
+            | Self::Load { owner, .. }
+            | Self::Store { owner, .. }
+            | Self::ArrayMake { owner }
+            | Self::ArrayFromList { owner }
+            | Self::ArrayLoad { owner }
+            | Self::ArrayStore { owner }
+            | Self::ArrayToList { owner } => match owner {
+                StorageOwner::Local(_) => "storage.local",
+                StorageOwner::Confined => "storage.confined",
+                StorageOwner::Exclusive => "storage.exclusive",
+                StorageOwner::Shared => "storage.atomic",
+            },
             Self::Atomic {
                 access:
                     AtomicAccess::Observe(_)
@@ -151,16 +185,38 @@ impl StorageOp {
         }
     }
 
+    /// Whether this is an operation on a local array.
+    pub fn is_array(&self) -> bool {
+        matches!(
+            self,
+            Self::ArrayMake { .. }
+                | Self::ArrayFromList { .. }
+                | Self::ArrayLength
+                | Self::ArrayLoad { .. }
+                | Self::ArrayStore { .. }
+                | Self::ArrayToList { .. }
+        )
+    }
+
     /// Whether this instruction is supported on single-owner private storage
     /// handles (`Local`, `Confined`, `Exclusive`) by the JS, Go, and VM
     /// backends, including per-slot atomic loads.
     pub fn is_private_operation(&self) -> bool {
         match self {
-            Self::Region { .. } | Self::RegionParam { .. } | Self::Borrow { .. } => true,
-            Self::Alloc { owner, .. } | Self::Load { owner, .. } | Self::Store { owner, .. } => {
-                !matches!(owner, StorageOwner::Shared)
-            }
-            Self::Atomic {
+            Self::Region { .. }
+            | Self::RegionParam { .. }
+            | Self::Borrow { .. }
+            | Self::AtOnce
+            | Self::ArrayLength => true,
+            Self::Alloc { owner, .. }
+            | Self::Load { owner, .. }
+            | Self::Store { owner, .. }
+            | Self::ArrayMake { owner }
+            | Self::ArrayFromList { owner }
+            | Self::ArrayLoad { owner }
+            | Self::ArrayStore { owner }
+            | Self::ArrayToList { owner }
+            | Self::Atomic {
                 owner,
                 access: AtomicAccess::Load(_),
                 ..
@@ -175,19 +231,26 @@ impl StorageOp {
             | Self::RegionParam { .. }
             | Self::Load { .. }
             | Self::Transfer
+            | Self::AtOnce
+            | Self::ArrayFromList { .. }
+            | Self::ArrayLength
+            | Self::ArrayToList { .. }
             | Self::Atomic {
                 access: AtomicAccess::Load(_) | AtomicAccess::Observe(_),
                 ..
             } => 1,
             Self::Alloc { labels, .. } => labels.len(),
-            Self::Store { .. }
+            Self::ArrayMake { .. }
+            | Self::ArrayLoad { .. }
+            | Self::Store { .. }
             | Self::Borrow { .. }
             | Self::Atomic {
                 access:
                     AtomicAccess::Store(_) | AtomicAccess::Publish(_) | AtomicAccess::FetchAdd(_),
                 ..
             } => 2,
-            Self::Atomic {
+            Self::ArrayStore { .. }
+            | Self::Atomic {
                 access: AtomicAccess::CompareExchange { .. } | AtomicAccess::ComparePublish { .. },
                 ..
             } => 3,
@@ -445,9 +508,13 @@ impl crate::Module {
 }
 
 impl crate::Program {
+    /// The storage capabilities of the modules the program runs: a built-in
+    /// module it never reaches demands none. The host and request validation
+    /// both count them so.
     pub fn storage_requirements(&self) -> BTreeSet<&'static str> {
         let mut names = BTreeSet::new();
-        for module in &self.modules {
+        let reached = self.reached_modules();
+        for (module, _) in self.modules.iter().zip(reached).filter(|(_, r)| *r) {
             module.each_storage_requirement(|name, _| {
                 names.insert(name);
             });

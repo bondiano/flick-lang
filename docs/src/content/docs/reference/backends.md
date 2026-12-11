@@ -111,7 +111,7 @@ At component boundaries the Canonical ABI converts records, variants, options, r
 
 The generator supports signed and unsigned 8-, 16-, 32- and 64-bit integers, `Float32` and `Float64`, and checked and wrapping integer conversions. It compiles concrete records, tuples, algebraic data types and pattern matching, strings, lists, bytes, closures with captures, partial application and tail calls.
 
-A `mut` region requires the `storage.local` backend capability. The Wasm seed rejects that requirement before writing an artifact.
+A `mut` region, or a call of `Local.Array`, requires the `storage.local` backend capability. The Wasm seed rejects that requirement before writing an artifact. A program that never calls `Local.Array` does not require it, though every program carries the module.
 
 Checking covers the code reachable from entries and exports. `FLICK-P012` identifies operations outside the current profile. These include `BigInt` arithmetic, floating-point power and remainder, `Show` for floats and strings, open records, runtime type-class dictionaries whose concrete types have been erased, streaming generators, suspension and effect handlers, and arbitrary FFI. Plugins can use synchronous WIT imports. [Writing a plugin in Flick](../plugins/#writing-one-in-flick)
 
@@ -191,7 +191,7 @@ The portable backend delivery contract versions its surfaces independently (`0.x
 | Surface | Current version | Compatibility rule |
 | - | - | - |
 | Backend WIT ABI (`flick:backend`) | `0.1.0` | Checked against `descriptor.backend-api` range during handshake. |
-| Portable IR (`flick-ir`) | `0.22.0` | Checked against `descriptor.ir` range; memory and UI metadata evolve independently of the WIT package version. |
+| Portable IR (`flick-ir`) | `0.24.0` | Checked against `descriptor.ir` range; memory and UI metadata evolve independently of the WIT package version. |
 | Contributed commands (`flick:command`) | `0.1.0` | Shared between backends and plugins; plan validation runs before any step executes. |
 | Primitive kernel (`flick.kernel`) | `0.1.0` | Checked via `TargetRequest.runtime-abis`; verified by `just kernel` across targets. |
 
@@ -203,7 +203,7 @@ The portable backend delivery contract versions its surfaces independently (`0.x
 | `flick/lua@0.1.0` | External Lua component ([`bondiano/flick-lua`](https://github.com/bondiano/flick-lua)) | Explicit `[build.backend]` pin or `FLICK_BACKENDS_PATH` | `whole-program` | `lua/love`, `lua/wow-retail`, `lua/wow-forever`, custom `[host]` |
 | Third-party component (`[build.backend]`) | External backend | CLI Wasmtime host (`inputs.read` only, pinned SHA-256) | `per-module` and/or `whole-program` as declared | Any `<backend>/<host>` declared by `describe` |
 | Native Rust `flick_backend::Backend` | Development & parity adapter | In-process Rust tests only (never a silent production fallback) | Matches component contract | Development/parity suites |
-| `flick-vm-wasm` | Browser & Node.js VM runtime | `wasm-bindgen` (`wasm32-unknown-unknown`) over `flick-vm` (`--no-default-features --features record-shapes,wasm-region-emit`) | Executes verified `.fvm` images on Tier 1 + browser WebAssembly Tier-2 regions | Browser & Node.js hosts with JS callbacks |
+| `flick-vm-wasm` | Browser & Node.js VM runtime | `wasm-bindgen` (`wasm32-unknown-unknown`) over `flick-vm` (`--no-default-features --features record-shapes,wasm-region-emit`) | Executes verified `.fvm` images on the Engine, with native code as browser WebAssembly regions | Browser & Node.js hosts with JS callbacks |
 
 ## Lua backend repository (`bondiano/flick-lua`)
 
@@ -486,7 +486,7 @@ Go.
 `flick-vm` builds cleanly for `wasm32-unknown-unknown` (both with default features and `--no-default-features`) without pulling OS-only or native-codegen runtime dependencies (`tokio`, `hyper`, `wasmtime`, `wasmparser`, `libffi`, `rustix`, or `mio`). The `flick-vm-wasm` crate exposes a `wasm-bindgen` `VmSession` and `ReplVmSession` for browsers and Node.js:
 
 - **Byte-buffer images:** `load_image(bytes)` verifies and links `.fvm` images from `Uint8Array` buffers, and `save_image()` snapshots live session state back to `Uint8Array`.
-- **Browser WebAssembly Tier-2 regions (`wasm-region-emit`):** `flick-vm-wasm` emits the same core WebAssembly integer-loop and pure-region modules via pure-Rust `wasm-encoder` (`default-features = false`) and instantiates them synchronously through the host browser or Node.js `WebAssembly.Module` + `WebAssembly.Instance` engine once a lazy compile-cost threshold is met (with `"flick_vm"` host imports bridged back to Rust via `RegionPrimBridge`). Enabled by default (`regions: true` in session config, toggleable via `set_regions_enabled(bool)`), with `region_stats()`, `active_region_handles()`, live `swap_definitions_from_image(...)` invalidation, deterministic `Drop` cleanup of JS module handles on hot swap, unload, reset, and shutdown, and transparent Tier-1 bytecode fallback on guard failure, trap, 64 MiB arena limit, or deep recursion.
+- **The Engine's native code as browser WebAssembly regions (`wasm-region-emit`):** `flick-vm-wasm` emits the same core WebAssembly integer-loop and pure-region modules via pure-Rust `wasm-encoder` (`default-features = false`) and instantiates them synchronously through the host browser or Node.js `WebAssembly.Module` + `WebAssembly.Instance` engine once a lazy compile-cost threshold is met (with `"flick_vm"` host imports bridged back to Rust via `RegionPrimBridge`). Enabled by default (`native: true` in session config, toggleable via `set_native_enabled(bool)`), with `region_stats()`, `active_region_handles()`, live `swap_definitions_from_image(...)` invalidation, deterministic `Drop` cleanup of JS module handles on hot swap, unload, reset, and shutdown, and transparent fallback to the interpreted Engine bytecode on guard failure, trap, 64 MiB arena limit, or deep recursion.
 - **Sandboxing and limits:** `VmSession` enforces the same capability sets (`CapabilitySet`) and resource limits (`fuel`, `heapBytes`, `wallTimeMs`, `maxStackDepth`) as native `flick-vm`, with `wallTimeMs` backed by JS `performance.now()`. Default sessions start with the untrusted preset (pure computation and console only).
 - **JS host callbacks:** embedders plug optional JS callbacks via `set_host_callbacks` for `writeStdout`, `writeStderr`, `currentTimeMillis`, `currentTimeNanos`, `monotonicTimeNanos`, `randomNext`, `envVar`, `envVars`, and capability-gated `fetch` (requiring `"net"`).
 - **Single-threaded cooperative stepping:** `start_eval(module, name, mainProtocol)` begins an evaluation that advances in bounded fuel slices via `step(fuel)` (returning `yielded`, `completed`, `limitExceeded`, or `faulted`). Calling `abandon()` unwinds open scopes and runs LIFO finalizers without leaking heap slots or corrupting the session for subsequent evaluations.

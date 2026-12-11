@@ -543,3 +543,46 @@ let pick o =
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(!stderr.contains("T051"), "{stderr}");
 }
+
+#[test]
+fn t097_fix_keeps_parentheses_around_numbered_placeholder_argument() {
+    let text = "\
+module App.Main exposing (count)
+
+import List
+
+count : List Int -> List Int -> Int
+let count allowed xs = List.length (List.filter (List.contains _1 allowed) xs) + 1
+";
+    let want = "\
+module App.Main exposing (count)
+
+import List
+
+count : List Int -> List Int -> Int
+let count allowed xs = List.length (List.filter (List.contains _ allowed) xs) + 1
+";
+    let files = [
+        (
+            "flick.toml",
+            concat!(
+                "schema-version = 1\n[project]\nkind = \"lib\"\n\n",
+                crate::std_without_prelude!()
+            ),
+        ),
+        ("src/App/Main.fl", text),
+    ];
+    let dir = common::project("check_fix_t097_section_arg_parens", &files);
+    let fixed_out = common::flick_in(&dir, &["check", "--fix"]);
+    assert_eq!(fixed_out.status.code(), Some(0), "{fixed_out:?}");
+    let after = fs::read_to_string(dir.join("src/App/Main.fl")).expect("source");
+    assert_eq!(after, want);
+
+    let recheck = common::flick_in(&dir, &["check", "--color", "never"]);
+    assert_eq!(recheck.status.code(), Some(0), "{recheck:?}");
+    assert!(
+        recheck.stderr.is_empty(),
+        "recheck after T097 fix must emit zero diagnostics: {}",
+        String::from_utf8_lossy(&recheck.stderr)
+    );
+}

@@ -153,8 +153,44 @@ jobs:
           path: target/vsix/*.vsix
           if-no-files-found: error
 
+  playground-wasm:
+    needs: [version, checks]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: e2e
+          save-if: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .tool-versions
+      - uses: actions/cache@v6
+        with:
+          path: target/tools
+          key: tools-${{ runner.os }}-wasm-bindgen-0.2.130
+      - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+      - name: Install the pinned WASM optimizer
+        run: |
+          binaryen=$(nix build --no-link --print-out-paths .#binaryen)
+          echo "$binaryen/bin" >> "$GITHUB_PATH"
+      - name: Build and package playground WASM
+        run: |
+          node docs/scripts/build-release-wasm.mjs --current-dir --force --tag "$GITHUB_REF_NAME" --out target/playground-wasm
+          tar -czf "flick-playground-wasm-${GITHUB_REF_NAME}.tar.gz" -C target/playground-wasm .
+      - uses: actions/upload-artifact@v7
+        with:
+          name: playground-wasm
+          path: flick-playground-wasm-*.tar.gz
+          if-no-files-found: error
+
   release:
-    needs: [checks, build, npm, vsix]
+    needs: [checks, build, npm, vsix, playground-wasm]
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     permissions:

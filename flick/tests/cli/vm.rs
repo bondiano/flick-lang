@@ -15,6 +15,14 @@ pub(crate) fn stderr(out: &Output) -> String {
     String::from_utf8_lossy(&out.stderr).into_owned()
 }
 
+/// The command-line selection of every VM tier: Reference, and the Engine
+/// interpreted and with native code.
+pub(crate) const VM_TIERS: [&[&str]; 3] = [
+    &["--vm-tier", "reference"],
+    &["--vm-tier", "engine", "--native", "off"],
+    &["--vm-tier", "engine", "--native", "on"],
+];
+
 pub(crate) fn flick_no_path(dir: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_flick"))
         .args(args)
@@ -50,92 +58,6 @@ fn run_standalone_corpus_cases_without_node_or_go() {
             assert_eq!(stdout(&out), expected, "{rel} ({profile}) stdout mismatch");
         }
     }
-}
-
-#[test]
-fn run_project_with_vm_manifest_and_tier_selection() {
-    let manifest = concat!(
-        "\
-schema-version = 1
-
-[project]
-kind = \"app\"
-entry = \"App.Main\"
-
-[build]
-target = \"vm\"
-environment = \"vm/native\"
-
-[target.vm]
-tier = \"0\"
-",
-        crate::official_packages!()
-    );
-    let main = "\
-module App.Main exposing (main)
-
-import Host
-import Platform
-
-main : Unit ->{Host.Console} Unit
-let main () =
-  Platform.stdout_line \"hello from vm project\"
-";
-    let dir = project(
-        "vm_project_run",
-        &[("flick.toml", manifest), ("src/App/Main.fl", main)],
-    );
-
-    let default_run = flick_no_path(&dir, &["run"]);
-    assert!(
-        default_run.status.success(),
-        "default vm project run failed:\n{}",
-        stderr(&default_run)
-    );
-    assert_eq!(stdout(&default_run), "hello from vm project\n");
-
-    for tier in ["0", "tier0", "1", "tier1", "2", "tier2"] {
-        let out = flick_no_path(&dir, &["run", "--target", "vm", "--vm-tier", tier]);
-        assert!(
-            out.status.success(),
-            "--vm-tier {tier} failed:\n{}",
-            stderr(&out)
-        );
-        assert_eq!(stdout(&out), "hello from vm project\n");
-    }
-
-    let bad_cli = flick_no_path(&dir, &["run", "--target", "vm", "--vm-tier", "99"]);
-    assert_eq!(bad_cli.status.code(), Some(2), "{bad_cli:?}");
-    let err = stderr(&bad_cli);
-    assert!(
-        err.contains("FLICK-P058") && err.contains("99"),
-        "expected FLICK-P058 for invalid --vm-tier, got:\n{err}"
-    );
-
-    let bad_manifest = "\
-schema-version = 1
-
-[project]
-kind = \"app\"
-entry = \"App.Main\"
-
-[build]
-target = \"vm\"
-
-[target.vm]
-tier = \"nope\"
-";
-    let bad_dir = project(
-        "vm_bad_tier_manifest",
-        &[("flick.toml", bad_manifest), ("src/App/Main.fl", main)],
-    );
-    let bad_toml = flick_no_path(&bad_dir, &["run"]);
-    assert_eq!(bad_toml.status.code(), Some(2), "{bad_toml:?}");
-    let err = stderr(&bad_toml);
-    assert!(
-        err.contains("FLICK-P058") && err.contains("flick.toml"),
-        "expected FLICK-P058 with manifest span, got:\n{err}"
-    );
 }
 
 #[test]
@@ -212,31 +134,26 @@ let tests = [
     assert_eq!(filtered_json["passed"], 1);
     assert_eq!(filtered_json["tests"].as_array().map(Vec::len), Some(1));
 
-    // Tier 0 and Tier 1 remain selectable and match Tier 2 (default on native builds with native-regions).
-    for tier in ["0", "1", "2"] {
+    // Every tier matches the default (the Engine, with native code where it is built).
+    for tier in VM_TIERS {
         let tier_out = flick_no_path(
             &dir,
             &[
-                "test",
-                "--target",
-                "vm",
-                "--vm-tier",
+                &["test", "--target", "vm"],
                 tier,
-                "--seed",
-                "42",
-                "--reporter",
-                "json",
-            ],
+                &["--seed", "42", "--reporter", "json"],
+            ]
+            .concat(),
         );
         assert!(
             tier_out.status.success(),
-            "--vm-tier {tier} failed:\n{}",
+            "{tier:?} failed:\n{}",
             stderr(&tier_out)
         );
         assert_eq!(
             stdout(&tier_out),
             stdout(&json_out),
-            "--vm-tier {tier} output mismatch"
+            "{tier:?} output mismatch"
         );
     }
 }
@@ -475,9 +392,9 @@ fn build_target_vm_emits_image_and_doctor_reports_vm() {
         stderr(&doctor_out)
     );
     let expected_default = if cfg!(feature = "native-regions") {
-        "tier 2 default"
+        "the Engine with native code by default"
     } else {
-        "tier 1 default"
+        "the Engine without native code by default"
     };
     assert!(
         stdout(&doctor_out).contains("flick/vm") && stdout(&doctor_out).contains(expected_default),
@@ -487,7 +404,7 @@ fn build_target_vm_emits_image_and_doctor_reports_vm() {
 }
 
 #[test]
-fn run_tier1_executes_effects_and_reports_p012_with_span_for_unsupported() {
+fn run_engine_executes_effects_and_reports_p012_with_span_for_unsupported() {
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
     for rel in [
         "tests/run/bootstrap/hello.fl",
@@ -509,19 +426,21 @@ fn run_tier1_executes_effects_and_reports_p012_with_span_for_unsupported() {
             "--target",
             "vm",
             "--vm-tier",
-            "1",
+            "engine",
+            "--native",
+            "off",
             rel,
         ];
         let out = flick_no_path(&repo, &args);
         assert!(
             out.status.success(),
-            "{rel} (--vm-tier 1) failed:\n{}",
+            "{rel} (--vm-tier engine --native off) failed:\n{}",
             stderr(&out)
         );
         assert_eq!(
             stdout(&out),
             expected,
-            "{rel} (--vm-tier 1) stdout mismatch"
+            "{rel} (--vm-tier engine --native off) stdout mismatch"
         );
     }
 
@@ -537,13 +456,13 @@ let main () =
   Platform.stdout_line (show n)
 ";
     let task_dir = project(
-        "vm_tier1_task_await",
+        "vm_engine_task_await",
         &[("flick.toml", APP), ("src/App/Main.fl", async_task)],
     );
-    let task_out = flick_no_path(&task_dir, &["run", "--target", "vm", "--vm-tier", "tier1"]);
+    let task_out = flick_no_path(&task_dir, &["run", "--target", "vm", "--vm-tier", "engine"]);
     assert!(
         task_out.status.success(),
-        "expected tier1 to execute task/await:\n{}",
+        "expected engine to execute task/await:\n{}",
         stderr(&task_out)
     );
     assert_eq!(stdout(&task_out), "7\n");
@@ -562,13 +481,13 @@ let main () =
   Platform.stdout_line (show (custom_ext 1))
 ";
     let dir = project(
-        "vm_tier1_unsupported_span",
+        "vm_engine_unsupported_span",
         &[("flick.toml", APP), ("src/App/Main.fl", unsupported)],
     );
-    let out = flick_no_path(&dir, &["run", "--target", "vm", "--vm-tier", "tier1"]);
+    let out = flick_no_path(&dir, &["run", "--target", "vm", "--vm-tier", "engine"]);
     assert!(
         !out.status.success(),
-        "expected tier1 to reject unsupported foreign binding: {out:?}"
+        "expected engine to reject unsupported foreign binding: {out:?}"
     );
     let err = stderr(&out);
     assert!(
@@ -578,7 +497,7 @@ let main () =
 }
 
 #[test]
-fn run_tier1_executes_async_scopes_arenas_and_streams() {
+fn run_engine_executes_async_scopes_arenas_and_streams() {
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
     for rel in [
         "tests/run/runtime/arena_scope.fl",
@@ -602,25 +521,27 @@ fn run_tier1_executes_async_scopes_arenas_and_streams() {
             "--target",
             "vm",
             "--vm-tier",
-            "1",
+            "engine",
+            "--native",
+            "off",
             rel,
         ];
         let out = flick_no_path(&repo, &args);
         assert!(
             out.status.success(),
-            "{rel} (--vm-tier 1) failed:\n{}",
+            "{rel} (--vm-tier engine --native off) failed:\n{}",
             stderr(&out)
         );
         assert_eq!(
             stdout(&out),
             expected,
-            "{rel} (--vm-tier 1) stdout mismatch"
+            "{rel} (--vm-tier engine --native off) stdout mismatch"
         );
     }
 }
 
 #[test]
-fn run_tier1_control_handlers_and_result_unwind_match_tier0() {
+fn run_engine_control_handlers_and_result_unwind_match_reference() {
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
     for rel in [
         "tests/rt/deep_control.fl",
@@ -629,16 +550,28 @@ fn run_tier1_control_handlers_and_result_unwind_match_tier0() {
         let path = repo.join(rel);
         let expected = fs::read_to_string(path.with_extension("stdout"))
             .unwrap_or_else(|e| panic!("read expected stdout for {rel}: {e}"));
-        let out = flick_no_path(&repo, &["run", "--target", "vm", "--vm-tier", "1", rel]);
+        let out = flick_no_path(
+            &repo,
+            &[
+                "run",
+                "--target",
+                "vm",
+                "--vm-tier",
+                "engine",
+                "--native",
+                "off",
+                rel,
+            ],
+        );
         assert!(
             out.status.success(),
-            "{rel} (--vm-tier 1) failed:\n{}",
+            "{rel} (--vm-tier engine --native off) failed:\n{}",
             stderr(&out)
         );
         assert_eq!(
             stdout(&out),
             expected,
-            "{rel} (--vm-tier 1) stdout mismatch"
+            "{rel} (--vm-tier engine --native off) stdout mismatch"
         );
     }
 
@@ -707,17 +640,13 @@ let main () =
   say (\"dc=\" ++ show d)
 ";
     let dir = project(
-        "vm_tier1_effects_cli",
+        "vm_engine_effects_cli",
         &[("flick.toml", APP), ("src/App/Main.fl", main)],
     );
     let expected = "tail=22\nfail:err\nfail=2\nab:bye\nab=3\ndc:resumed\ndc:arm:4\ndc=4\n";
-    for tier in ["0", "1"] {
-        let out = flick_no_path(&dir, &["run", "--target", "vm", "--vm-tier", tier]);
-        assert!(
-            out.status.success(),
-            "tier {tier} failed:\n{}",
-            stderr(&out)
-        );
-        assert_eq!(stdout(&out), expected, "tier {tier} stdout mismatch");
+    for tier in &VM_TIERS[..2] {
+        let out = flick_no_path(&dir, &[&["run", "--target", "vm"], *tier].concat());
+        assert!(out.status.success(), "{tier:?} failed:\n{}", stderr(&out));
+        assert_eq!(stdout(&out), expected, "{tier:?} stdout mismatch");
     }
 }

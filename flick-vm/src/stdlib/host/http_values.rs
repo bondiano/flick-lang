@@ -3,7 +3,7 @@
 
 use flick_core::ir::Lit;
 
-use crate::tier0::{Error, Heap, Value};
+use crate::reference::{Error, Heap, Value};
 
 use super::error_map::{
     bytes_from_int_list, decode_utf8_bom, expect_int, int_list_from_bytes, list_slice, option_some,

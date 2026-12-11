@@ -41,7 +41,7 @@ pub fn repl(options: &ReplArguments, global: &GlobalArguments) -> ExitCode {
     let project_root = repl::listen::resolve_project_root(global.project.as_deref().map(Path::new));
 
     if let Some(connect_raw) = options.connect.as_deref() {
-        return run_connect_mode(connect_raw, &project_root, options);
+        return run_connect_mode(connect_raw, &project_root, options, global);
     }
 
     let target = options.target.as_deref().unwrap_or("vm");
@@ -210,14 +210,36 @@ fn run_listen_mode(engine: SwitchingReplEngine, listen_raw: &str, project_root: 
     }
 }
 
-fn run_connect_mode(connect_raw: &str, project_root: &Path, options: &ReplArguments) -> ExitCode {
+fn run_connect_mode(
+    connect_raw: &str,
+    project_root: &Path,
+    options: &ReplArguments,
+    global: &GlobalArguments,
+) -> ExitCode {
     let target = repl::listen::parse_listen_target(connect_raw);
-    match repl::listen::connect::run_connect(
-        &target,
-        project_root,
-        &options.eval,
-        options.keep_going,
-    ) {
+    let action = if options.interrupt {
+        repl::listen::connect::ConnectAction::Interrupt
+    } else if options.restart {
+        repl::listen::connect::ConnectAction::Restart
+    } else if options.status {
+        repl::listen::connect::ConnectAction::Status
+    } else if let Some(path) = options.eval_file.clone() {
+        repl::listen::connect::ConnectAction::EvalFile(path)
+    } else if let (Some(file), Some(line)) = (options.file.clone(), options.line) {
+        repl::listen::connect::ConnectAction::EvalPhraseAt { file, line }
+    } else if !options.eval.is_empty() {
+        repl::listen::connect::ConnectAction::Eval(options.eval.clone())
+    } else {
+        repl::listen::connect::ConnectAction::Interactive
+    };
+    let connect_opts = repl::listen::connect::ConnectOptions {
+        action,
+        auto_start: options.start,
+        keep_going: options.keep_going,
+        target_backend: options.target.clone(),
+        explicit_project: global.project.as_deref().map(PathBuf::from),
+    };
+    match repl::listen::connect::run_connect(&target, project_root, &connect_opts) {
         Ok(true) => ExitCode::from(1),
         Ok(false) => ExitCode::SUCCESS,
         Err(err) => {
@@ -266,18 +288,13 @@ fn start_vm_engine(
 
     #[cfg(feature = "vm")]
     {
-        match vm::resolve_tier(options.vm_tier.as_deref().or(Some("0")), None) {
-            Ok(vm::VmTier::Tier0) => {}
-            Ok(tier @ (vm::VmTier::Tier1 | vm::VmTier::Tier2)) => {
-                let num = match tier {
-                    vm::VmTier::Tier1 => 1,
-                    vm::VmTier::Tier2 => 2,
-                    vm::VmTier::Tier0 => unreachable!(),
-                };
+        match vm::resolve_tier(options.vm_tier.as_deref().or(Some("reference")), None) {
+            Ok(vm::VmTier::Reference) => {}
+            Ok(vm::VmTier::Engine | vm::VmTier::EngineNative) => {
                 let diag = Diagnostic::new(
                     codes::P012,
                     Severity::Error,
-                    format!("`flick repl --vm-tier {num}` is not supported yet; use `--vm-tier 0`"),
+                    "`flick repl --vm-tier engine` is not supported yet; use `--vm-tier reference`",
                 );
                 report::render(global, &SourceMap::default(), &[diag]);
                 return Err(ExitCode::from(2));

@@ -1,13 +1,13 @@
-// Browser/Node WebAssembly Tier-2 loop & pure-region verification for `flick-vm-wasm` (#1032).
+// Browser/Node WebAssembly loop & pure-region verification for `flick-vm-wasm` (#1032).
 //
 // Verifies:
 // 1. Real WebAssembly integer-loop instantiation & execution (`nativeCalls > 0`,
-//    `loopBailouts === 0`) with parity and wall-time comparison (`regions: true` vs `false`).
+//    `loopBailouts === 0`) with parity and wall-time comparison (`native: true` vs `false`).
 // 2. Real `examples/mtl` higher-order pure-region instantiation & execution (`regionCalls > 0`,
-//    `regionBailouts === 0`) with parity and wall-time comparison (`regions: true` vs `false`).
+//    `regionBailouts === 0`) with parity and wall-time comparison (`native: true` vs `false`).
 // 3. Forced guard-failure bailout hook (`set_force_region_guard_fail(true)` and config
 //    `forceRegionGuardFail: true`): triggers real Wasm guard bailout (`regionBailouts > 0`)
-//    and replays cleanly on Tier 1 bytecode with identical output and zero heap leaks.
+//    and replays cleanly on the Engine bytecode with identical output and zero heap leaks.
 // 4. Live hot-swap invalidation (`swap_definitions_from_image`) and `unload_module` /
 //    `shutdown()` cleanup: evicts stale cached region handles, runs updated code via
 //    recompiled browser Wasm, and leaks zero JS `Map` handles (`active_region_handles() === 0`).
@@ -182,11 +182,11 @@ function verifyNumericLoopRegions(runChecked, vmWasm, flickBin, workDir, env) {
     "release",
   );
 
-  // Baseline: Tier 1 bytecode (`regions: false`).
+  // Baseline: the Engine bytecode (`native: false`).
   const t1Session = new vmWasm.VmSession(
-    JSON.stringify({ preset: "unrestricted", regions: false }),
+    JSON.stringify({ preset: "unrestricted", native: false }),
   );
-  assert.equal(t1Session.regions_enabled(), false);
+  assert.equal(t1Session.native_enabled(), false);
   t1Session.load_image(fvmBytes);
   const t1Start = performance.now();
   const t1Result = evalToCompletion(t1Session, "App.NumLoop", "run_loop", true, 500_000);
@@ -197,9 +197,9 @@ function verifyNumericLoopRegions(runChecked, vmWasm, flickBin, workDir, env) {
   t1Session.shutdown();
   t1Session.free();
 
-  // Browser WebAssembly Tier 2 (`regions: true`, default).
+  // Browser WebAssembly (`native: true`, default).
   const t2Session = new vmWasm.VmSession(JSON.stringify({ preset: "unrestricted" }));
-  assert.equal(t2Session.regions_enabled(), true);
+  assert.equal(t2Session.native_enabled(), true);
   t2Session.load_image(fvmBytes);
 
   const t2ColdStart = performance.now();
@@ -211,11 +211,11 @@ function verifyNumericLoopRegions(runChecked, vmWasm, flickBin, workDir, env) {
   const t2WarmMs = performance.now() - t2WarmStart;
 
   const t2Stats = JSON.parse(t2Session.region_stats());
-  assert.equal(t2ColdResult, t1Result, "Tier-2 cold loop output must match Tier 1");
-  assert.equal(t2WarmResult, t1Result, "Tier-2 warm loop output must match Tier 1");
+  assert.equal(t2ColdResult, t1Result, "native cold loop output must match the Engine");
+  assert.equal(t2WarmResult, t1Result, "native warm loop output must match the Engine");
   assert.equal(t2Stats.enabled, true);
   assert.equal(t2Stats.available, true);
-  assert.ok(t2Stats.cacheLen >= 1, `expected cached Tier-2 loop, got ${JSON.stringify(t2Stats)}`);
+  assert.ok(t2Stats.cacheLen >= 1, `expected cached native loop, got ${JSON.stringify(t2Stats)}`);
   assert.ok(
     t2Stats.activeHandles >= 1,
     `expected active browser Wasm loop handle, got ${JSON.stringify(t2Stats)}`,
@@ -240,16 +240,16 @@ function verifyNumericLoopRegions(runChecked, vmWasm, flickBin, workDir, env) {
 
   const speedup = t2WarmMs > 0 ? t1Ms / t2WarmMs : 0;
   console.log(
-    `vm-wasm Tier-2 numeric loop (5M iters): result=${t1Result}, regions=false ${t1Ms.toFixed(1)} ms, regions=true cold ${t2ColdMs.toFixed(1)} ms / warm ${t2WarmMs.toFixed(1)} ms (${speedup.toFixed(1)}x), nativeCalls=${t2Stats.lastCounters.nativeCalls}`,
+    `vm-wasm native numeric loop (5M iters): result=${t1Result}, native=false ${t1Ms.toFixed(1)} ms, native=true cold ${t2ColdMs.toFixed(1)} ms / warm ${t2WarmMs.toFixed(1)} ms (${speedup.toFixed(1)}x), nativeCalls=${t2Stats.lastCounters.nativeCalls}`,
   );
 }
 
 function verifyMtlPureRegionsAndGuardBailout(runChecked, vmWasm, flickBin, repoRoot, workDir, env) {
   const fvmBytes = buildMtlBenchFvm(runChecked, flickBin, repoRoot, workDir, env);
 
-  // 1. Tier 1 (`regions: false`).
+  // 1. The Engine (`native: false`).
   const t1Session = new vmWasm.VmSession(
-    JSON.stringify({ preset: "unrestricted", regions: false }),
+    JSON.stringify({ preset: "unrestricted", native: false }),
   );
   t1Session.load_image(fvmBytes);
   const t1Start = performance.now();
@@ -258,9 +258,9 @@ function verifyMtlPureRegionsAndGuardBailout(runChecked, vmWasm, flickBin, repoR
   t1Session.shutdown();
   t1Session.free();
 
-  // 2. Browser WebAssembly Tier 2 (`regions: true`).
+  // 2. Browser WebAssembly (`native: true`).
   const t2Session = new vmWasm.VmSession(
-    JSON.stringify({ preset: "unrestricted", regions: true }),
+    JSON.stringify({ preset: "unrestricted", native: true }),
   );
   t2Session.load_image(fvmBytes);
   const t2ColdStart = performance.now();
@@ -272,8 +272,8 @@ function verifyMtlPureRegionsAndGuardBailout(runChecked, vmWasm, flickBin, repoR
   const t2WarmMs = performance.now() - t2WarmStart;
 
   const t2Stats = JSON.parse(t2Session.region_stats());
-  assert.equal(t2ColdResult, t1Result, "Tier-2 cold MTL output must match Tier 1");
-  assert.equal(t2WarmResult, t1Result, "Tier-2 warm MTL output must match Tier 1");
+  assert.equal(t2ColdResult, t1Result, "native cold MTL output must match the Engine");
+  assert.equal(t2WarmResult, t1Result, "native warm MTL output must match the Engine");
   assert.equal(t2Stats.enabled, true);
   assert.equal(t2Stats.available, true);
   assert.ok(
@@ -290,7 +290,7 @@ function verifyMtlPureRegionsAndGuardBailout(runChecked, vmWasm, flickBin, repoR
     `expected zero region bailouts on normal MTL run, got ${JSON.stringify(t2Stats)}`,
   );
 
-  // 3. Forced guard failure hook: must trigger Wasm guard bailout and replay identically on Tier 1.
+  // 3. Forced guard failure hook: must trigger Wasm guard bailout and replay identically on the Engine.
   const singleExpected = evalToCompletion(t2Session, "App.MtlBench", "run_single_plan", true);
   t2Session.set_force_region_guard_fail(true);
   const heapBeforeBailout = t2Session.heap_live_bytes();
@@ -317,7 +317,7 @@ function verifyMtlPureRegionsAndGuardBailout(runChecked, vmWasm, flickBin, repoR
 
   // Also test `forceRegionGuardFail: true` directly through constructor JSON config.
   const cfgBailSession = new vmWasm.VmSession(
-    JSON.stringify({ preset: "unrestricted", regions: true, forceRegionGuardFail: true }),
+    JSON.stringify({ preset: "unrestricted", native: true, forceRegionGuardFail: true }),
   );
   cfgBailSession.load_image(fvmBytes);
   const cfgBailedResult = evalToCompletion(cfgBailSession, "App.MtlBench", "run_single_plan", true);
@@ -338,7 +338,7 @@ function verifyMtlPureRegionsAndGuardBailout(runChecked, vmWasm, flickBin, repoR
 
   const speedup = t2WarmMs > 0 ? t1Ms / t2WarmMs : 0;
   console.log(
-    `vm-wasm Tier-2 examples/mtl batch (400x3 plans): result=${t1Result}, regions=false ${t1Ms.toFixed(1)} ms, regions=true cold ${t2ColdMs.toFixed(1)} ms / warm ${t2WarmMs.toFixed(1)} ms (${speedup.toFixed(2)}x), regionCalls=${t2Stats.lastCounters.regionCalls}, forcedGuardBailouts=${bailedStats.lastCounters.regionBailouts}`,
+    `vm-wasm native examples/mtl batch (400x3 plans): result=${t1Result}, native=false ${t1Ms.toFixed(1)} ms, native=true cold ${t2ColdMs.toFixed(1)} ms / warm ${t2WarmMs.toFixed(1)} ms (${speedup.toFixed(2)}x), regionCalls=${t2Stats.lastCounters.regionCalls}, forcedGuardBailouts=${bailedStats.lastCounters.regionBailouts}`,
   );
 }
 
@@ -379,7 +379,7 @@ function verifyHotSwapInvalidationAndCleanup(runChecked, vmWasm, flickBin, workD
   );
 
   const session = new vmWasm.VmSession(
-    JSON.stringify({ preset: "unrestricted", regions: true }),
+    JSON.stringify({ preset: "unrestricted", native: true }),
   );
   session.load_image(v1Bytes);
 
@@ -390,7 +390,7 @@ function verifyHotSwapInvalidationAndCleanup(runChecked, vmWasm, flickBin, workD
   assert.ok(
     statsV1.lastCounters !== null &&
       (statsV1.lastCounters.regionCalls >= 1 || statsV1.lastCounters.nativeCalls >= 1),
-    `expected Tier-2 execution before hot swap, got ${JSON.stringify(statsV1)}`,
+    `expected native execution before hot swap, got ${JSON.stringify(statsV1)}`,
   );
   assert.ok(statsV1.activeHandles >= 1, `expected live handle before swap, got ${JSON.stringify(statsV1)}`);
   assert.equal(statsV1.invalidations, 0);
@@ -434,7 +434,7 @@ function verifyHotSwapInvalidationAndCleanup(runChecked, vmWasm, flickBin, workD
   assert.ok(
     statsV2.lastCounters !== null &&
       (statsV2.lastCounters.regionCalls >= 1 || statsV2.lastCounters.nativeCalls >= 1),
-    `expected recompiled Tier-2 execution after hot swap, got ${JSON.stringify(statsV2)}`,
+    `expected recompiled native execution after hot swap, got ${JSON.stringify(statsV2)}`,
   );
   assert.ok(statsV2.activeHandles >= 1);
 
@@ -455,7 +455,7 @@ function verifyHotSwapInvalidationAndCleanup(runChecked, vmWasm, flickBin, workD
     "active_region_handles() must return 0 after shutdown + free",
   );
   console.log(
-    `vm-wasm Tier-2 hot-swap invalidation & cleanup: v1=9900 -> swap(scale) invalidated ${statsAfterSwap.invalidations} region(s) -> v2=14950 -> unload/shutdown activeHandles=0`,
+    `vm-wasm native hot-swap invalidation & cleanup: v1=9900 -> swap(scale) invalidated ${statsAfterSwap.invalidations} region(s) -> v2=14950 -> unload/shutdown activeHandles=0`,
   );
 }
 

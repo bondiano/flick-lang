@@ -5,7 +5,7 @@
 //!   UTF-16 lone-surrogate strings,
 //! - `String.to_number`, `Float.parse`, and `String.trim*` using the exact
 //!   ECMAScript whitespace set (rejecting U+0085 while accepting U+FEFF, U+00A0,
-//!   etc.), across both Tier 0 and Tier 1.
+//!   etc.), across both Reference and the Engine.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -17,9 +17,9 @@ use flick_core::ir::memory::{FloatIntrinsic, Intrinsic, Name, Program, StringInt
 use flick_core::opt::perceus;
 use flick_core::source::SourceMap;
 use flick_core::{build, project};
+use flick_vm::engine;
+use flick_vm::reference::{self, Heap, Value};
 use flick_vm::stdlib::{FuelCounter, eval_primitive, parse_float, parse_number};
-use flick_vm::tier0::{self, Heap, Value};
-use flick_vm::tier1;
 
 struct MemHost<'a>(&'a str);
 
@@ -69,26 +69,34 @@ fn run_both_tiers_string(src: &str) -> String {
     let program = lower_source(src, &entry);
 
     let mut heap0 = Heap::new();
-    let exec0 = tier0::execute_main_program(&mut heap0, &program, &entry, 2_000_000)
-        .expect("tier0 execute");
-    let out0 = heap0.string(&exec0.value).expect("tier0 string").to_owned();
-    heap0.drop_value(exec0.value).expect("drop tier0 result");
-    heap0.finish().expect("tier0 zero leaks");
+    let exec0 = reference::execute_main_program(&mut heap0, &program, &entry, 2_000_000)
+        .expect("reference execute");
+    let out0 = heap0
+        .string(&exec0.value)
+        .expect("reference string")
+        .to_owned();
+    heap0
+        .drop_value(exec0.value)
+        .expect("drop reference result");
+    heap0.finish().expect("reference leaked");
 
     let mut heap1 = Heap::new();
-    let exec1 = tier1::execute_main_program(&mut heap1, &program, &entry, 2_000_000)
-        .expect("tier1 prepare")
-        .expect("tier1 execute");
-    let out1 = heap1.string(&exec1.value).expect("tier1 string").to_owned();
-    heap1.drop_value(exec1.value).expect("drop tier1 result");
-    heap1.finish().expect("tier1 zero leaks");
+    let exec1 = engine::execute_main_program(&mut heap1, &program, &entry, 2_000_000)
+        .expect("engine prepare")
+        .expect("engine execute");
+    let out1 = heap1
+        .string(&exec1.value)
+        .expect("engine string")
+        .to_owned();
+    heap1.drop_value(exec1.value).expect("drop engine result");
+    heap1.finish().expect("engine zero leaks");
 
-    assert_eq!(out0, out1, "tier0 and tier1 must agree");
+    assert_eq!(out0, out1, "reference and engine must agree");
     out1
 }
 
 #[test]
-fn issue_1224_normalize_lone_surrogates_and_mixed_all_forms_tier0_and_tier1() {
+fn issue_1224_normalize_lone_surrogates_and_mixed_all_forms_reference_and_engine() {
     let src = r#"
 module App.Main exposing (main)
 
@@ -148,7 +156,7 @@ let main () =
 }
 
 #[test]
-fn issue_1224_to_number_and_trim_utf16_and_js_whitespace_tier0_and_tier1() {
+fn issue_1224_to_number_and_trim_utf16_and_js_whitespace_reference_and_engine() {
     let src = r#"
 module App.Main exposing (main)
 

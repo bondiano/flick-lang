@@ -125,6 +125,9 @@ struct Checker<'a> {
     /// range, for the lints of `sugar_lints`.
     sugar: Vec<(typing::Range, Type)>,
     recs: Vec<Rec>,
+    /// The runtime steps of the signed value being checked, against the
+    /// service rows its signature quantifies.
+    row_steps: passes::RowSteps,
     top: toplevel::TopLevel<'a>,
     options: Options<'a>,
     classes: classes::State,

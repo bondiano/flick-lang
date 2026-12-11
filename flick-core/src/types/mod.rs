@@ -89,6 +89,7 @@ mod mutation;
 mod optional_paths;
 mod options;
 mod ownership;
+mod passes;
 #[cfg(test)]
 mod use_tests;
 pub(crate) use module_signature::normalize_module_interface;
@@ -194,7 +195,7 @@ pub use patterns::is_pattern;
 pub use pipes::{
     applied_order, composed_key, composition, param_key, result_key, right_application,
 };
-pub use proof_bundles::record;
+pub use proof_bundles::{named_subject, record};
 pub use proof_decls::{
     Bundle, GoalSyntax, GoalType, Law, LawObligation, ProofEvidence, ProofInfo, ProofStatus,
     goal_syntax,
@@ -427,6 +428,7 @@ fn checker_in<'a>(
         signatures: Vec::new(),
         equalities: Vec::new(),
         recs: Vec::new(),
+        row_steps: passes::RowSteps::default(),
         top: toplevel::TopLevel::default(),
         options,
         classes: classes::State::default(),

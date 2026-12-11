@@ -8,6 +8,7 @@ use super::{
     Caps, Check, Checker, Name, Path, Row, Stage, Term, Type, Var, error, free_vars, prelude,
 };
 use crate::check::Inst;
+use crate::check::regions::{arg_caps, live_service};
 use crate::syntax::{Storage, StorageOwner};
 use flick_ir::StorageFieldMode;
 
@@ -30,9 +31,23 @@ fn state() -> Path {
     Path::new("$storage", "State")
 }
 
+/// Marks a step that, besides its errors, only runs local code: a raise or a
+/// local arrow's call once its region is discharged. A `try` that handles
+/// its errors leaves nothing of it, while a `->{}` step stays a runtime step.
+pub(in crate::check) fn fails() -> Path {
+    Path::new("$storage", "Fails")
+}
+
+/// A stage that does no more than fail with `errors`.
+fn failing(errors: &Row) -> Stage {
+    let mut row = Row::none();
+    row.elems.insert(fails(), Rc::from([]));
+    Stage::Runtime(row, errors.clone())
+}
+
 impl Checker<'_> {
     pub(in crate::check) fn storage_steps(&self) -> u64 {
-        self.local_blocks.iter().map(|(_, steps)| steps).sum()
+        self.local_blocks.iter().map(|(_, steps, _)| steps).sum()
     }
 
     pub(in crate::check) fn captured_storage(&self, term: &Term) -> Caps {
@@ -40,7 +55,7 @@ impl Checker<'_> {
         for name in free_vars(term) {
             if let Some((_, scheme)) = self.locals.iter().rev().find(|(n, _)| *n == name) {
                 let regions = self.free_regions(&scheme.body);
-                for (region, _) in &self.local_blocks {
+                for (region, _, _) in &self.local_blocks {
                     if let Type::Var(v @ Var::Named(s)) = region
                         && regions.contains(s)
                     {
@@ -60,7 +75,7 @@ impl Checker<'_> {
         let mut captured = Caps::default();
         for t in contents {
             let reaches = self.free_regions(t);
-            for (region, _) in &self.local_blocks {
+            for (region, _, _) in &self.local_blocks {
                 if let Type::Var(v @ Var::Named(name)) = region
                     && reaches.contains(name)
                     && !visible.contains(name)
@@ -115,7 +130,7 @@ impl Checker<'_> {
             r => self
                 .local_blocks
                 .iter()
-                .rposition(|(t, _)| self.resolve(t) == r),
+                .rposition(|(t, _, _)| self.resolve(t) == r),
         };
         let Some(index) = active else { return Ok(None) };
         let active = self.local_blocks[index].0.clone();
@@ -125,12 +140,131 @@ impl Checker<'_> {
         if let Type::Var(Var::Named(s)) = active {
             self.discharge_live(&mut row, &s);
         }
+        // what else a local step needs live, its block keeps live: no
+        // runtime step is left of it
+        if row.vars.is_empty() && row.elems.keys().all(|name| *name == live_service()) {
+            row.elems.clear();
+        }
         let residual = if row.is_none() && errors.is_none() {
             Stage::Pure
+        } else if row.is_none() {
+            failing(errors)
         } else {
             Stage::Runtime(row, errors.clone())
         };
         Ok(Some(residual))
+    }
+
+    /// The end of the `mut` block of region `s` discharges its `mut s` and
+    /// `Live s` that arrived after their steps, when a row variable resolved.
+    /// In a pure function a row variable left open holds nothing more.
+    pub(in crate::check) fn discharge_block(
+        &mut self,
+        stage: &Stage,
+        s: &Name,
+        pure: bool,
+    ) -> Check<Stage> {
+        let Stage::Runtime(row, errors) = stage else {
+            return Ok(Stage::Pure);
+        };
+        let mut row = self.zonk_row(row);
+        let region = Type::Var(Var::Named(s.clone()));
+        if let Some([r]) = row.elems.get(&state()).map(AsRef::as_ref)
+            && self.resolve(r) == region
+        {
+            row.elems.remove(&state());
+        }
+        self.discharge_live(&mut row, s);
+        if pure {
+            for var in row.vars.clone() {
+                if let Var::Meta(m) = var {
+                    self.bind_row(m, Row::none())?;
+                    row.vars.remove(&var);
+                }
+            }
+            // captures not yet known name no region that must stay live
+            if let Some(args) = row.elems.get(&live_service())
+                && self.zonk_caps(&arg_caps(&args[0])).atoms.is_empty()
+            {
+                row.elems.remove(&live_service());
+            }
+            for var in self.zonk_row(errors).vars {
+                if let Var::Meta(m) = var {
+                    self.bind_row(m, Row::none())?;
+                }
+            }
+        }
+        let errors = self.zonk_row(errors);
+        // only local code ran: what is left is its errors
+        let only_local = pure && row.vars.is_empty() && row.elems.keys().all(|n| *n == fails());
+        Ok(if only_local && errors.is_none() {
+            Stage::Pure
+        } else if only_local {
+            failing(&errors)
+        } else {
+            Stage::Runtime(row, errors)
+        })
+    }
+
+    /// A call that only runs local code and fails: a raise, or a function
+    /// that passes its row through, called in local code.
+    pub(in crate::check) fn only_fails(stage: &Stage) -> Stage {
+        match stage {
+            Stage::Runtime(row, errors) => {
+                let mut row = row.clone();
+                row.elems.insert(fails(), Rc::from([]));
+                Stage::Runtime(row, errors.clone())
+            }
+            Stage::Pure => Stage::Pure,
+        }
+    }
+
+    /// Whether the global `p` is a function each of whose runtime arrows
+    /// needs one row variable alone, beside what is live.
+    pub(in crate::check) fn row_function(&self, p: &Path) -> bool {
+        fn arrows(t: &Type, runtime: &mut bool) -> bool {
+            match t {
+                Type::Captured(t, _) => arrows(t, runtime),
+                Type::Fun(_, Stage::Pure, result) => arrows(result, runtime),
+                Type::Fun(_, Stage::Runtime(row, _), result) => {
+                    *runtime = true;
+                    let live = row.elems.keys().all(|name| *name == live_service());
+                    live && row.vars.len() == 1 && arrows(result, runtime)
+                }
+                _ => true,
+            }
+        }
+        let mut runtime = false;
+        self.decls
+            .values
+            .get(p)
+            .is_some_and(|scheme| arrows(&scheme.body, &mut runtime) && runtime)
+    }
+
+    /// Whether the code being checked runs local code alone: a `mut` block
+    /// of a pure function, or the body of a local arrow.
+    pub(in crate::check) fn in_local_stage(&self) -> bool {
+        let local_arrow = matches!(&self.stage_bound, Some(Stage::Runtime(row, _))
+            if row.elems.len() == 1 && row.elems.contains_key(&state()) && row.vars.is_empty());
+        local_arrow
+            || (!self.local_blocks.is_empty()
+                && matches!(self.stage_bound, None | Some(Stage::Pure)))
+    }
+
+    /// Whether the code being checked is local: in a `mut` block, or the body
+    /// of a local arrow, whose services are `mut s` alone.
+    pub(in crate::check) fn in_local_code(&self) -> bool {
+        !self.local_blocks.is_empty()
+            || matches!(&self.stage_bound, Some(Stage::Runtime(row, _))
+                if row.elems.len() == 1 && row.elems.contains_key(&state()) && row.vars.is_empty())
+    }
+
+    /// The stage of a raise in local code, which only fails.
+    pub(in crate::check) fn raise_stage(&self, stage: &Stage) -> Stage {
+        match stage {
+            Stage::Runtime(row, errors) if self.zonk_row(row).is_none() => failing(errors),
+            other => other.clone(),
+        }
     }
 
     fn storage_receiver_row(&mut self, owner: &CheckedOwner, handle: &Term) -> Check<Type> {
@@ -288,7 +422,7 @@ impl Checker<'_> {
             self.infer(value)?
         };
         let footprint = self.free_regions(&actual);
-        for (active, _) in self.local_blocks.iter().rev() {
+        for (active, _, _) in self.local_blocks.iter().rev() {
             if owner.is_some_and(|o| self.resolve(o) == *active) {
                 break;
             }

@@ -28,7 +28,7 @@ editing there, and follow it where it is more specific.
 | CLI, project execution, LSP | `flick/src/`, `flick-core/src/{project,ide}/` |
 | Browser compiler | `flick-wasm/` |
 | Standard library and plugins | `packages/`, `plugins/`, `flick-plugin/` |
-| JS and Go runtimes | `runtime/`, `runtime-go/` |
+| JS and Go runtimes, their traces | `runtime/`, `runtime-go/`, `flick-trace/` |
 | Virtual machine and reference model | `flick-vm/`, `flick-model/`, `formal/`, `docs/formal/` |
 | Fixtures and integration tests | `tests/`, `flick-core/tests/`, `flick/tests/` |
 | Site and playground | `docs/src/`, `tools/astro-flick/` |

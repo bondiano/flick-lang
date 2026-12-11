@@ -123,10 +123,24 @@ pub enum Storage {
     Store(StorageOwner, Name),
 }
 
+/// An operation on a local array: the IR operation that lowering puts in
+/// place of a core primitive, typed by that primitive's signature.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ArrayOp {
+    Make,
+    FromList,
+    Length,
+    Load,
+    Store,
+    ToList,
+}
+
 /// `c`: a constant of Γ₀ (§1.5).
 #[derive(Clone, Debug)]
 pub enum Const {
     Storage(Storage),
+    /// A local array operation of the core primitive `Path`.
+    LocalArray(Path, ArrayOp),
     /// A record field label value `Record.Label l`.
     Label(Name),
     /// Compiler-solved row-field witness (`HasField`, `HasMutableField`, `HasAtomicField`).
@@ -229,6 +243,11 @@ impl Const {
             },
             Const::Native(n) => n.arity,
             Const::Region(_, op) => op.arity(),
+            Const::LocalArray(_, op) => match op {
+                ArrayOp::Store => 3,
+                ArrayOp::Make | ArrayOp::Load => 2,
+                ArrayOp::FromList | ArrayOp::Length | ArrayOp::ToList => 1,
+            },
             Const::Perform { arity, .. } => *arity,
         }
     }

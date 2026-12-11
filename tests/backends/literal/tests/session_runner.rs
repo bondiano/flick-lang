@@ -112,6 +112,7 @@ fn scope_loop_program_cbor() -> Vec<u8> {
         span,
     );
     let module = Module {
+        builtin: false,
         name: "Repl.P1".into(),
         items: vec![Item {
             kind: ItemKind::Value {
@@ -304,6 +305,7 @@ fn subprocess_interrupt_finalizes_scope_and_keeps_runner_alive() {
     // Also verify a trivial value expression after interrupt works cleanly.
     let ok_span = Span::new(FileId::new(0), 0, 0);
     let ok_mod = Module {
+        builtin: false,
         name: "Repl.P2".into(),
         items: vec![Item {
             kind: ItemKind::Value {

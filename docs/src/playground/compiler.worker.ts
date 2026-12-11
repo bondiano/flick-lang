@@ -59,6 +59,11 @@ export interface Completion {
   readonly detail: string | null;
 }
 
+export interface InlayHint {
+  readonly at: number;
+  readonly label: string;
+}
+
 interface Emitted {
   readonly js: string | null;
   readonly dts: string | null;
@@ -116,6 +121,7 @@ export type Operation =
   | { readonly action: "definition"; readonly source: string; readonly at: number }
   | { readonly action: "complete"; readonly source: string; readonly at: number; readonly dotted: boolean }
   | { readonly action: "tokens"; readonly source: string }
+  | { readonly action: "inlay_hints"; readonly source: string }
   | { readonly action: "signature"; readonly source: string; readonly at: number }
   | { readonly action: "actions"; readonly source: string; readonly from: number; readonly to: number }
   | { readonly action: "format"; readonly source: string };
@@ -136,6 +142,7 @@ export type Result =
   | null
   | Array<Completion>
   | Array<string>
+  | Array<InlayHint>
   | Tokens
   | Signature
   | ReadonlyArray<Action>
@@ -331,6 +338,10 @@ onmessage = async (event: MessageEvent<Request>) => {
       case "tokens":
         analysed(request.source, request.packages);
         result = JSON.parse((session as Session).semantic_tokens()) as Tokens;
+        break;
+      case "inlay_hints":
+        analysed(request.source, request.packages);
+        result = JSON.parse((session as Session).inlay_hints()) as Array<InlayHint>;
         break;
       case "signature":
         analysed(request.source, request.packages);

@@ -293,7 +293,6 @@ listSet ListSet
 listSingleton ListSingleton
 listRepeat ListRepeat
 listRange ListRange(int32, int32) flickrt.Value
-listInitialize *ListInitialize
 listReverse ListReverse
 listConcat ListConcatAll
 listTake ListTake(int32, flickrt.Value) flickrt.Value

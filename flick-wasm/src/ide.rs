@@ -54,6 +54,12 @@ pub(crate) struct CompletionObj {
     pub(crate) detail: Option<String>,
 }
 
+#[derive(Serialize)]
+pub(crate) struct InlayHintObj {
+    pub(crate) at: u32,
+    pub(crate) label: String,
+}
+
 #[inline(never)]
 pub(crate) fn hover_json(src: &str, text: &str, start: u32, end: u32) -> String {
     let text_json = serde_json::to_string(text).unwrap_or_default();
@@ -85,6 +91,11 @@ pub(crate) fn semantic_tokens_json(
     serde_json::to_string(&SemanticTokens { types, tokens }).unwrap_or_default()
 }
 
+#[inline(never)]
+pub(crate) fn inlay_hints_json(hints: &[InlayHintObj]) -> String {
+    serde_json::to_string(hints).unwrap_or_default()
+}
+
 #[derive(Serialize)]
 struct EditObj {
     from: u32,
@@ -105,6 +116,9 @@ mod field_tests;
 #[cfg(test)]
 #[path = "ide_tests.rs"]
 mod ide_tests;
+#[cfg(test)]
+#[path = "inlay_hints_tests.rs"]
+mod inlay_hints_tests;
 
 #[wasm_bindgen]
 impl Session {
@@ -131,6 +145,27 @@ impl Session {
                 .collect()
         });
         semantic_tokens_json(&TOKEN_TYPES, tokens)
+    }
+
+    /// A JSON array of `{ "at", "label" }`: inferred types the code leaves out,
+    /// positioned at UTF-16 offsets in source order.
+    #[must_use]
+    pub fn inlay_hints(&self) -> String {
+        let hints = self.file().map_or_else(Vec::new, |file| {
+            let ide = Ide {
+                analysis: &self.analysis,
+                sources: &self.sources,
+            };
+            let mut cursor = Utf16Cursor::new(&self.text);
+            ide.inlay_hints(file)
+                .into_iter()
+                .map(|(offset, label)| InlayHintObj {
+                    at: cursor.offset(offset),
+                    label,
+                })
+                .collect()
+        });
+        inlay_hints_json(&hints)
     }
 
     /// `{ "label", "params": [{ "from", "to" }], "active" }` for the call at

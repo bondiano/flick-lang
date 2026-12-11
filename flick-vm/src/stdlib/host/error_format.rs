@@ -1,9 +1,9 @@
 //! Formatting of uncaught Flick values and causes for host stderr, matching
 //! JS `entry.ts` and Go `platform.go`.
 
+use crate::reference::{CauseToken, Data, Error, Heap, Reason, Value};
 use crate::stdlib::primitives::describe_defect;
 use crate::stdlib::show_value;
-use crate::tier0::{CauseToken, Data, Error, Heap, Reason, Value};
 
 pub(super) fn record_field<'a>(
     heap: &'a Heap,

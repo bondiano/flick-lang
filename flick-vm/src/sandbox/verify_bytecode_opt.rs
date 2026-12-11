@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use super::verify_bytecode::BytecodeVerifyError;
 use super::verify_bytecode_instr::check_slot;
-use crate::tier1::opcode::{ClosureSpecOp, CompiledFunction, Instr, Prepared, TryCallOp};
+use crate::engine::opcode::{ClosureSpecOp, CompiledFunction, Instr, Prepared, TryCallOp};
 
 #[expect(
     clippy::too_many_lines,

@@ -61,6 +61,7 @@ fn local(name: &str) -> Expr {
 
 fn program(entries: Vec<(&str, Expr)>) -> Program {
     let module = Module {
+        builtin: false,
         name: "Example".into(),
         items: entries
             .into_iter()

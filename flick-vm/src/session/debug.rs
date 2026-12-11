@@ -221,7 +221,7 @@ impl VmSession {
     }
 
     /// Links a fresh debugger module and suspends evaluation of `entry` on
-    /// `tier` before its first instruction. On tier 2 it enters native
+    /// `tier` before its first instruction. With native code it enters native
     /// regions where no breakpoint or step needs bytecode. Call
     /// [`Self::close_debug_eval`] even after completion.
     pub fn start_debug_eval(
@@ -276,18 +276,18 @@ impl VmSession {
     /// [`Self::step`] or [`Self::step_repl_phrase`], stopping on this
     /// session's breakpoints and failure mode. `false` without one.
     pub fn debug_active_eval(&mut self, mode: StepMode) -> bool {
-        let Some(ActiveEval::Tier0(mut state)) = self.active_eval.take() else {
+        let Some(ActiveEval::Reference(mut state)) = self.active_eval.take() else {
             return false;
         };
         state.debug = self.debug_run_for(state.debug.take(), mode);
-        self.active_eval = Some(ActiveEval::Tier0(state));
+        self.active_eval = Some(ActiveEval::Reference(state));
         true
     }
 
     /// The stop the active cooperative evaluation is paused on, if any.
     #[must_use]
     pub fn active_stop(&self) -> Option<&StopReason> {
-        let Some(ActiveEval::Tier0(state)) = self.active_eval.as_ref() else {
+        let Some(ActiveEval::Reference(state)) = self.active_eval.as_ref() else {
             return None;
         };
         state.debug.as_deref()?.stop()
@@ -296,7 +296,7 @@ impl VmSession {
     /// Reads the selected frame of the active cooperative evaluation.
     #[must_use]
     pub fn active_debug_snapshot(&self, frame: usize) -> Option<DebugSnapshot> {
-        let Some(ActiveEval::Tier0(state)) = self.active_eval.as_ref() else {
+        let Some(ActiveEval::Reference(state)) = self.active_eval.as_ref() else {
             return None;
         };
         let limited = self.sandbox.limits.fuel.is_some();
@@ -313,12 +313,12 @@ impl VmSession {
         let program = self.program.program();
         let limited = self.sandbox.limits.fuel.is_some();
         match self.step_tasks.get(&id) {
-            Some(SuspendedTask::Tier1(task)) => {
+            Some(SuspendedTask::Engine(task)) => {
                 Ok(task.debug_snapshot(&self.heap, &program.debug, frame, limited))
             }
-            Some(SuspendedTask::Tier0(task)) => task
+            Some(SuspendedTask::Reference(task)) => task
                 .debug_snapshot(&self.heap, program, frame, limited)
-                .ok_or_else(|| HotSwapError::Vm("the tier-0 task has finished".to_owned())),
+                .ok_or_else(|| HotSwapError::Vm("the Reference task has finished".to_owned())),
             None => Err(HotSwapError::UnknownTask(id)),
         }
     }

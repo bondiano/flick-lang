@@ -1,0 +1,33 @@
+// A generic helper that recurses under its own `->{mut s}` signature passes
+// the caller's region on each call, for an `Int` and a `String` slot alike.
+module App.Main exposing (main)
+
+import Host
+import Platform
+
+type alias Slot a = { mut value : List a }
+
+slot : Unit ->{mut s} Local s (Slot a)
+let slot () = { value = [] }
+
+push_n : Int -> a -> Local s (Slot a) ->{mut s} Unit
+let rec push_n n x cell =
+  if n <= 0 then
+    ()
+  else
+    cell.value = [x] ++ cell.value
+    push_n (n - 1) x cell
+
+answer : Unit -> Int
+let answer () = mut {
+  let numbers = slot ()
+  push_n 3 7 numbers
+  let words = slot ()
+  push_n 2 "b" words
+  List.sum numbers.value + List.length words.value
+}
+
+main : Unit ->{Host.Console; AppError} Unit
+let main () =
+  Platform.stdout_line (show (answer ()))
+  Platform.stdout_line (show (answer ()))

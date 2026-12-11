@@ -108,7 +108,24 @@ impl Checker<'_> {
                 args[1..].iter().try_fold(t, |t, a| c.apply(&t, a))
             });
         }
+        // local code calls a function of a row variable only when it
+        // passes its row through, taking no runtime step of its own
+        if let Term::Global(p) = head
+            && self.in_local_stage()
+            && self.row_function(p)
+            && !self.decls.passes.contains(p)
+        {
+            return error(
+                "Local",
+                format!("`{p}` takes runtime steps of its own, which local code cannot run"),
+            );
+        }
         // the spine is one call
+        let raise = matches!(head, Term::Global(p)
+            if *p == Path::new("Fail", "fail") || *p == Path::new("Prelude", "from_result"))
+            && self.in_local_code();
+        let passes = matches!(head, Term::Global(p)
+            if self.in_local_stage() && self.row_function(p) && self.decls.passes.contains(p));
         self.call(|c| {
             let (t, rest) = match head {
                 Term::Lam(x, body) if c.redex_of(x, body) => {
@@ -116,7 +133,21 @@ impl Checker<'_> {
                 }
                 _ => (c.infer(head)?, &args[..]),
             };
-            rest.iter().try_fold(t, |t, a| c.apply(&t, a))
+            if !raise && !passes {
+                return rest.iter().try_fold(t, |t, a| c.apply(&t, a));
+            }
+            // a raise or a call that passes its row through, in local code,
+            // only runs local code and fails: its stage is taken apart
+            let outer = mem::replace(&mut c.stage, Stage::Pure);
+            let raw = c.local_blocks.last().map(|(_, _, raw)| *raw);
+            let applied = rest.iter().try_fold(t, |t, a| c.apply(&t, a));
+            let raised = mem::replace(&mut c.stage, outer);
+            if let (Some(block), Some(raw)) = (c.local_blocks.last_mut(), raw) {
+                block.2 = raw;
+            }
+            let local = if raise { c.raise_stage(&raised) } else { Self::only_fails(&raised) };
+            c.perform(&local)?;
+            applied
         })
     }
 

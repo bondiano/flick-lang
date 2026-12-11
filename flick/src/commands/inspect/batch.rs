@@ -327,6 +327,7 @@ fn emit_for_target(
             ..Extras::default()
         },
         release: false,
+        cacheable: false,
     };
     let emission = artifacts(host, &mut sources, None, &compilation, &plan);
     if has_errors(&emission.diagnostics) {

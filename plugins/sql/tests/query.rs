@@ -25,7 +25,7 @@ sql table Accounts \"accounts\" {
 /// What the query `query`, the last block of a module with the tables,
 /// stands for.
 fn last(query: &str) -> Result<String, Vec<String>> {
-    let mut found = expand(&Sql, &format!("{TABLES}\n{query}\n"));
+    let mut found = expand(&Sql::default(), &format!("{TABLES}\n{query}\n"));
     found.pop().expect("the query")
 }
 

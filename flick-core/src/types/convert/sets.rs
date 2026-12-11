@@ -16,6 +16,7 @@ use crate::types::Elem;
 use crate::types::env::Form;
 use crate::types::kinds::Kind;
 use crate::types::lang::{self, Lang};
+use crate::types::local_storage;
 use crate::types::ty::{self, Norm, Row, Shape, Type, Written};
 
 /// One side of `;`, before anything is taken out of it.
@@ -117,9 +118,11 @@ impl Checker<'_> {
                         .next()
                         .is_some_and(|t| t.kind == K::Ident))
         };
+        let locals: Vec<&Node> = node.nodes().filter(|n| n.kind == K::LocalRow).collect();
         if let [item] = items[..]
             && tail.is_none()
             && spreads.is_empty()
+            && locals.is_empty()
             && single_row(item)
         {
             let row = match take_fails(self.ty(item, kind, free), &mut fails) {
@@ -186,6 +189,14 @@ impl Checker<'_> {
             };
             named.push(label.clone());
             self.add_entry(&mut entries, label, ty, item);
+        }
+        for local in locals {
+            let Some(name) = local.nodes().next() else {
+                continue;
+            };
+            let (label, ty) = local_storage::state_entry(self.ty(name, &Kind::Region, free));
+            named.push(label.clone());
+            self.add_entry(&mut entries, label, ty, local);
         }
         for (spread, item) in spreads {
             let Some(set) = self.set_of(spread, item, free) else {

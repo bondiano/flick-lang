@@ -3,7 +3,7 @@
 //!
 //! Exercises the numeric, float formatting, string UTF-16/UTF-8, and record-row
 //! boundaries of `docs/backends/numeric-policy.md` and `reference/kernel.md`
-//! without going through `tier0::execute_program`, proving that any VM tier can
+//! without going through `reference::execute_program`, proving that any VM tier can
 //! call `flick_vm::stdlib` directly with its own `Accounting` / `VmHooks`.
 
 use std::slice;
@@ -13,11 +13,11 @@ use flick_core::ir::memory::{
 };
 use flick_core::ir::{BinOp, Lit};
 use flick_core::numeric::{Arith, Num};
+use flick_vm::reference::{Error, Heap, Value};
 use flick_vm::stdlib::{
     CountingHooks, FuelCounter, HostContext, HostMode, eval_binary, eval_intrinsic, eval_neg,
     eval_not, eval_primitive, eval_string_predicate,
 };
-use flick_vm::tier0::{Error, Heap, Value};
 
 fn eval_bin(
     heap: &mut Heap,

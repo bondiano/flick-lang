@@ -13,9 +13,9 @@ use super::doc::{After, Before, Form, Head, Js, MULTILINE, YIELD_TEXT, YIELDS, c
 use super::names;
 #[cfg(feature = "release-opt")]
 use crate::codegen::Known;
-use crate::ir::{Expr, Stage};
 #[cfg(feature = "release-opt")]
-use crate::ir::{ExprKind, Param};
+use crate::ir::Param;
+use crate::ir::{Expr, ExprKind, Lit, Pat, Stage};
 #[cfg(feature = "release-opt")]
 use flick_ir::Dict;
 
@@ -73,16 +73,43 @@ impl<'d> Gen<'_, 'd> {
             let js = self.ordered(&[func, arg]);
             (js[0], js[1])
         };
-        let [f, x] = <[Js<'d>; 2]>::try_from(self.before_sync(stage, owner.is_some(), vec![f, x]))
-            .expect("two operands");
+        let lambda = match &func.kind {
+            ExprKind::Lambda { params, .. } => Some(params),
+            _ => None,
+        };
+        // `(fun () -> e) x`, which a composition lowers to: the arrow takes no
+        // parameter, so its call passes none; the argument still runs first
+        let nullary = lambda.is_some_and(|params| {
+            matches!(params.first().map(|p| &p.pat), Some(Pat::Lit(Lit::Unit)))
+        });
+        let operands = if nullary {
+            if x.atom().is_none() {
+                let ran = self.expr_stmt(x);
+                self.buf.push(ran);
+            }
+            vec![f]
+        } else {
+            vec![f, x]
+        };
+        let mut operands = self.before_sync(stage, owner.is_some(), operands);
+        let f = operands.remove(0);
         // `(x) => (y)` ends with `)` too, yet needs parentheses to be called
         let f = if f.atom().is_some() || f.form == Form::Call {
             f
         } else {
-            let doc = docvec![a, "(", f.at(a, Before::Delimiter, After::Delimiter), ")"];
+            // TypeScript types any other inline callee itself, and a `() =>`
+            // in it, as in a conditional of arrows, refuses the argument
+            let (open, close) = if self.options.typescript() && lambda.is_none() {
+                ("((", ") as any)")
+            } else {
+                ("(", ")")
+            };
+            let doc = docvec![a, open, f.at(a, Before::Delimiter, After::Delimiter), close];
             Js::code(doc, f.after_paren(), &[f])
         };
-        let applied = call(a, f, &[x]).call().marked_by(a, mark!(self, e.span));
+        let applied = call(a, f, &operands)
+            .call()
+            .marked_by(a, mark!(self, e.span));
         #[cfg(feature = "release-opt")]
         if owner.is_none() && stage != Stage::Pure && self.is_sync_foreign(e) {
             return applied;

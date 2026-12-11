@@ -1,0 +1,27 @@
+---
+import "../styles/snippet.css";
+import { runPromise } from "@flick-lang/runtime/rt";
+import { uiRenderStatic } from "@flick-lang/runtime/rt/ui/react";
+import type { Ui } from "@flick-lang/runtime/ui/react/nodes";
+import { renderToString } from "react-dom/server";
+import { initial_view } from "../snippet/Snippet.fl";
+
+interface Props {
+  locale: "en" | "ru";
+}
+
+const { locale } = Astro.props;
+const markup = renderToString(uiRenderStatic(await runPromise<Ui>(() => initial_view({ locale }))));
+---
+
+<div id="flick-snippet" class="not-content flick-snippet-shell" data-locale={locale} data-flick-ssr data-pagefind-ignore set:html={markup}></div>
+<noscript>
+  <p class="sn-noscript">{locale === "ru" ? "Для генерации изображений с кодом в браузере нужен JavaScript." : "Generating code images in the browser requires JavaScript."}</p>
+</noscript>
+
+<script>
+  import { run } from "@flick-lang/runtime/rt/runner/browser";
+  import { main } from "../snippet/Snippet.fl";
+
+  void run(main);
+</script>

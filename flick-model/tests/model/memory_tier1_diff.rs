@@ -1,4 +1,4 @@
-//! Differential checks comparing `flick_vm::tier1` against `flick_vm::tier0`.
+//! Differential checks comparing `flick_vm::engine` against `flick_vm::reference`.
 //!
 //! 1. Every `tests/run` (and selected `tests/rt`) case in tier 1's synchronous,
 //!    effects/handlers, and scope-finalizer subset prepares on tier 1, matches
@@ -13,8 +13,8 @@ use std::path::{Path, PathBuf};
 use flick_core::ir::memory::{Block, CodeId, Exit, Instruction, Name, Operation, Program};
 use flick_model::run;
 use flick_test_support::files as fixture_files;
-use flick_vm::tier0::{Error as MemoryError, Heap, ProgramOutcome, Value};
-use flick_vm::tier1;
+use flick_vm::engine;
+use flick_vm::reference::{Error as MemoryError, Heap, ProgramOutcome, Value};
 
 fn repo() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("..")
@@ -117,7 +117,7 @@ fn check_run_profile(
 
     let mut heap1 = Heap::new();
     let r1_res = match &counted.root {
-        Some(root) => tier1::execute_rooted_main_program_outcome(
+        Some(root) => engine::execute_rooted_main_program_outcome(
             &mut heap1,
             &counted.program,
             &counted.entry,
@@ -125,7 +125,7 @@ fn check_run_profile(
             fuel,
         ),
         None => {
-            tier1::execute_main_program_outcome(&mut heap1, &counted.program, &counted.entry, fuel)
+            engine::execute_main_program_outcome(&mut heap1, &counted.program, &counted.entry, fuel)
         }
     };
     let r1 = match r1_res {

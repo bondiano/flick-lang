@@ -5,6 +5,7 @@
 import {
   BackendComponent,
   base64ToBytes,
+  bytesToBase64,
   type BackendDiagnostic,
   type BackendPin,
   type BuildRequest,
@@ -18,6 +19,12 @@ const textDecoder = new TextDecoder("utf-8", { fatal: true });
 
 export type BackendWorkerRequest =
   | {
+      readonly action: "configure";
+      readonly id: number;
+      readonly pinUrl: string;
+      readonly wasmUrl: string;
+    }
+  | {
       readonly action?: "build";
       readonly id: number;
       readonly pin: BackendPin;
@@ -25,6 +32,14 @@ export type BackendWorkerRequest =
       readonly blob: ArrayBuffer;
       readonly programRange: readonly [number, number];
       readonly inputRanges: Readonly<Record<string, readonly [number, number]>>;
+    }
+  | {
+      readonly action: "build_b64";
+      readonly id: number;
+      readonly pin: BackendPin;
+      readonly request: Omit<BuildRequest, "program"> & { readonly program: ReadonlyArray<number> };
+      readonly program_b64: string;
+      readonly inputs: Readonly<Record<string, string>>;
     }
   | {
       readonly action: "emit_phrase";
@@ -48,7 +63,8 @@ export type BackendWorkerPayload =
       readonly result: Omit<BuildResult, "artifacts"> & {
         readonly artifacts: ReadonlyArray<Omit<BuildResult["artifacts"][number], "bytes"> & { readonly bytes: ReadonlyArray<number> }>;
       };
-      readonly artifact_ranges: ReadonlyArray<readonly [number, number]>;
+      readonly artifact_ranges?: ReadonlyArray<readonly [number, number]>;
+      readonly artifact_bytes_b64?: ReadonlyArray<string>;
     }
   | {
       readonly status: "phrase_ok";
@@ -69,11 +85,13 @@ export type BackendWorkerReply =
   | { readonly id: number; readonly error: string };
 
 let loaded: Promise<BackendComponent> | undefined;
+let pinAssetUrl: string | URL = new URL("./wasm/backend.json", import.meta.url);
+let wasmAssetUrl: string | URL = new URL("./wasm/component.wasm", import.meta.url);
 
 const loadComponent = async (): Promise<BackendComponent> => {
   const [pinResponse, wasmResponse] = await Promise.all([
-    fetch(new URL("./wasm/backend.json", import.meta.url)),
-    fetch(new URL("./wasm/component.wasm", import.meta.url)),
+    fetch(pinAssetUrl),
+    fetch(wasmAssetUrl),
   ]);
   if (!pinResponse.ok) {
     throw new Error(`Failed to fetch backend pin (${pinResponse.status})`);
@@ -106,6 +124,12 @@ const sliceBlob = (blob: ArrayBuffer, range: readonly [number, number], label: s
 
 onmessage = async (event: MessageEvent<BackendWorkerRequest>) => {
   const message = event.data;
+  if (message.action === "configure") {
+    pinAssetUrl = message.pinUrl;
+    wasmAssetUrl = message.wasmUrl;
+    loaded = undefined;
+    return;
+  }
   try {
     const backend = await component();
     if (message.action === "emit_phrase") {
@@ -185,6 +209,62 @@ onmessage = async (event: MessageEvent<BackendWorkerRequest>) => {
             entry_symbol: emitted.value.entry_symbol,
             builtins,
           },
+        },
+      } satisfies BackendWorkerReply);
+      return;
+    }
+
+    if (message.action === "build_b64") {
+      const request: BuildRequest = {
+        ...message.request,
+        program: base64ToBytes(message.program_b64),
+      };
+      const inputs = new Map<string, Uint8Array>();
+      for (const [id, b64] of Object.entries(message.inputs)) {
+        inputs.set(id, base64ToBytes(b64));
+      }
+      const checked = await backend.checkTarget(request, inputs);
+      if (!checked.ok) {
+        postMessage({
+          id: message.id,
+          payload: {
+            status: "err",
+            descriptor: backend.descriptor,
+            diagnostics: checked.diagnostics,
+          },
+        } satisfies BackendWorkerReply);
+        return;
+      }
+      const generated = await backend.generate(request, inputs);
+      if (!generated.ok) {
+        postMessage({
+          id: message.id,
+          payload: {
+            status: "err",
+            descriptor: backend.descriptor,
+            diagnostics: generated.diagnostics,
+          },
+        } satisfies BackendWorkerReply);
+        return;
+      }
+      const artifacts = generated.value.artifacts;
+      const artifactBytes = artifacts.map((artifact) => bytesToBase64(artifact.bytes));
+      const wireResult = {
+        ...generated.value,
+        artifacts: artifacts.map((artifact) => ({
+          id: artifact.id,
+          path: artifact.path,
+          kind: artifact.kind,
+          bytes: [],
+        })),
+      };
+      postMessage({
+        id: message.id,
+        payload: {
+          status: "ok",
+          descriptor: backend.descriptor,
+          result: wireResult,
+          artifact_bytes_b64: artifactBytes,
         },
       } satisfies BackendWorkerReply);
       return;

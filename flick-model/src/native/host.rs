@@ -5,7 +5,7 @@
 //! model observes stdout only, so what goes to stderr is dropped. The
 //! counted executor answers the same primitives with the same values.
 
-pub use flick_vm::tier0::{DRAW, MILLIS, MONOTONIC_NANOS, NANOS};
+pub use flick_vm::reference::{DRAW, MILLIS, MONOTONIC_NANOS, NANOS};
 use num_bigint::BigInt;
 
 use super::{data, prelude};

@@ -1,9 +1,10 @@
 ---
 source: flick-core/src/iface/tests.rs
+assertion_line: 149
 expression: json
 ---
 {
-  "iface-version": 49,
+  "iface-version": 50,
   "compiler": "0.3.0",
   "module": "App.Shapes",
   "exports": [

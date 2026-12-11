@@ -138,6 +138,9 @@ impl Lower<'_> {
     /// owner entries its stages registered.
     pub(super) fn lambda_of(&mut self, params: Vec<Param>, mut body: Expr, span: Span) -> Expr {
         let key = (span.start, span.end);
+        if self.typing.storage_at_once.contains(&key) {
+            body = super::expr::at_once(body);
+        }
         if let Some(region) = self.typing.storage_helpers.get(&key) {
             let ty = body.ty.clone();
             let op = flick_ir::StorageOp::RegionParam {

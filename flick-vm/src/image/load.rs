@@ -8,13 +8,13 @@ use flick_core::ir::memory::{CodeId, Name};
 use super::save::canonical_closed_interface;
 use super::{ImageError, VmImage, compiler_hash, memory_ir_hash};
 use crate::ffi::LinkedFfi;
-use crate::sandbox::{SandboxConfig, check_program_capabilities, verify_image};
-use crate::session::VmSession;
-use crate::stdlib::ConsoleSink;
-use crate::tier0::{
+use crate::reference::{
     ExecutionReport, Heap, HostMode, SessionPersistentState, Value, allocate_execution_id,
     execute_main_with_persistent_state, execute_program_with_persistent_state,
 };
+use crate::sandbox::{SandboxConfig, check_program_capabilities, verify_image};
+use crate::session::VmSession;
+use crate::stdlib::ConsoleSink;
 
 /// Summary returned by [`load_image_into_session`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -156,7 +156,7 @@ pub fn load_image_into_session(
 }
 
 /// Executes `entry` in a standalone [`VmImage`] using the `main` protocol on
-/// tier 0, restoring any pre-initialized globals/heap snapshot before running.
+/// Reference, restoring any pre-initialized globals/heap snapshot before running.
 pub fn execute_image_main_with_args(
     heap: &mut Heap,
     image: &VmImage,
@@ -178,7 +178,7 @@ pub fn execute_image_main_with_args(
 }
 
 /// Executes `entry` in a standalone [`VmImage`] using the `main` protocol on
-/// tier 0, streaming console writes directly to `console_sink` in execution order.
+/// Reference, streaming console writes directly to `console_sink` in execution order.
 pub fn execute_image_main_with_sink(
     heap: &mut Heap,
     image: &VmImage,
@@ -201,7 +201,7 @@ pub fn execute_image_main_with_sink(
 }
 
 /// Executes `entry` in a standalone [`VmImage`] using the `main` protocol on
-/// tier 0 under `sandbox`, streaming console writes to `console_sink`.
+/// Reference under `sandbox`, streaming console writes to `console_sink`.
 pub fn execute_sandboxed_image_main_with_sink(
     heap: &mut Heap,
     image: &VmImage,
@@ -257,7 +257,7 @@ fn execute_image_main_opt_sink(
     ))
 }
 
-/// Executes `entry` with `arguments` in a standalone [`VmImage`] on tier 0,
+/// Executes `entry` with `arguments` in a standalone [`VmImage`] on Reference,
 /// restoring any pre-initialized globals/heap snapshot before running.
 pub fn execute_image_program(
     heap: &mut Heap,

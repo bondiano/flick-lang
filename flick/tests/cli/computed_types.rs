@@ -104,8 +104,8 @@ fn a_computed_record_builds_as_the_written_one_on_go() {
 #[cfg(feature = "vm")]
 #[test]
 fn a_computed_record_builds_as_the_written_one_on_the_release_vm() {
+    use flick_vm::engine::{self, DisasmScope};
     use flick_vm::image::VmImage;
-    use flick_vm::tier1::{self, DisasmScope};
 
     let args = ["--target", "vm", "--profile", "release"];
     same_build("vm", &args);
@@ -113,8 +113,8 @@ fn a_computed_record_builds_as_the_written_one_on_the_release_vm() {
     let image = VmImage::decode(&files["main.fvm"]).expect("a release image");
     let entry = image.entry().expect("an entry");
     let prepared = match image.root_layer() {
-        Some(root) => tier1::prepare_rooted(image.program(), entry, root),
-        None => tier1::prepare(image.program(), entry),
+        Some(root) => engine::prepare_rooted(image.program(), entry, root),
+        None => engine::prepare(image.program(), entry),
     }
     .expect("release bytecode");
     let code = prepared.disassemble("App.Main", DisasmScope::All);

@@ -2,8 +2,8 @@
 //! A pass runs twice on the same input and must return the same bytes;
 //! what it returns must decode and pass the bytecode verifier.
 
+use crate::engine::Prepared;
 use crate::sandbox::verify_bytecode;
-use crate::tier1::Prepared;
 
 use super::{Linked, PluginError};
 

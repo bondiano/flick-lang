@@ -24,6 +24,7 @@ var (
 	wsBinaryTag  = Tag("Http.WebSocket.Message.Binary")
 	wsNotSocket  = errors.New("not a WebSocket request")
 	wsBusySocket = errors.New("another fiber of the handler reads this connection")
+	wsClosed     = errors.New("the connection is closed")
 )
 
 // wsSocket is a WebSocket a handler serves.
@@ -81,7 +82,7 @@ func (s *wsSocket) next(fb *Fiber) ([]byte, byte, error) {
 // send writes a message: text for text, binary otherwise.
 func (s *wsSocket) send(data []byte, text bool) error {
 	if s.closed.Load() {
-		return net.ErrClosed
+		return wsClosed
 	}
 	op := byte(2)
 	if text {
@@ -111,6 +112,51 @@ func headerHasToken(header, token string) bool {
 	return false
 }
 
+// wsRequest checks the handshake of a request that asks for a WebSocket, the
+// way RFC 6455, 4.2.1 has it, and gives its key. It answers with the refusal
+// otherwise: 400 for a request that is not one, 426 for a version it does
+// not speak. Both paths that take a connection over - `websocket` of a
+// response and of RPC's sockets - come through here, so neither is weaker.
+//
+// Upgrade and Connection may list other protocols, and a header may come in
+// more than one line, so both are read as token lists.
+func wsRequest(request *http.Request) (string, *ServerResponse) {
+	refuse := func() (string, *ServerResponse) {
+		return "", bodyResponse(noOptions, 400, nil, *textBody(wsNotSocket.Error(), "text/plain"))
+	}
+	if request == nil || request.Method != http.MethodGet || request.ProtoMajor != 1 || request.ProtoMinor != 1 {
+		return refuse()
+	}
+	upgrade := strings.Join(request.Header.Values("Upgrade"), ",")
+	connection := strings.Join(request.Header.Values("Connection"), ",")
+	// Exactly one key (4.2.1): a request with two cannot be answered with
+	// one accept.
+	keys := request.Header.Values("Sec-WebSocket-Key")
+	if len(keys) != 1 || !headerHasToken(upgrade, "websocket") || !headerHasToken(connection, "upgrade") {
+		return refuse()
+	}
+	key := keys[0]
+	if versions := strings.Join(request.Header.Values("Sec-WebSocket-Version"), ","); !headerHasToken(versions, "13") {
+		headers := record(Rec("Sec-WebSocket-Version", "13"))
+		return "", bodyResponse(noOptions, 426, headers, *textBody("unsupported WebSocket version", "text/plain"))
+	}
+	if decoded, err := base64.StdEncoding.DecodeString(key); err != nil || len(decoded) != 16 {
+		return refuse()
+	}
+	// The body of the request before the upgrade is not a WebSocket frame:
+	// read it, so none of it is left for the socket's reader.
+	if request.Body != nil {
+		n, err := io.Copy(io.Discard, io.LimitReader(request.Body, wsMaxMessage+1))
+		if err != nil {
+			return refuse()
+		}
+		if n > wsMaxMessage {
+			return "", bodyResponse(noOptions, 413, nil, *textBody("the request body is too big", "text/plain"))
+		}
+	}
+	return key, nil
+}
+
 // WebSocketResponse is `Http.ServerResponse.websocket`: the response that
 // takes the request's connection over. A request that asks for no WebSocket
 // is answered with 400, as RPC's sockets are.
@@ -119,34 +165,9 @@ func WebSocketResponse(fb *Fiber, handler Value) Value {
 	if v, ok := fb.env.get(serverRequestKey); ok {
 		request = requestOf(v).src.r
 	}
-	if request == nil || request.Method != http.MethodGet || request.ProtoMajor != 1 || request.ProtoMinor != 1 {
-		return bodyResponse(noOptions, 400, nil, *textBody(wsNotSocket.Error(), "text/plain"))
-	}
-	// Upgrade and Connection may list other protocols, and each may come in
-	// more than one header line.
-	upgrade := strings.Join(request.Header.Values("Upgrade"), ",")
-	connection := strings.Join(request.Header.Values("Connection"), ",")
-	key := request.Header.Get("Sec-WebSocket-Key")
-	if key == "" || !headerHasToken(upgrade, "websocket") || !headerHasToken(connection, "upgrade") {
-		return bodyResponse(noOptions, 400, nil, *textBody(wsNotSocket.Error(), "text/plain"))
-	}
-	if version := request.Header.Get("Sec-WebSocket-Version"); strings.TrimSpace(version) != "13" {
-		headers := record(Rec("Sec-WebSocket-Version", "13"))
-		return bodyResponse(noOptions, 426, headers, *textBody("unsupported WebSocket version", "text/plain"))
-	}
-	if decoded, err := base64.StdEncoding.DecodeString(key); err != nil || len(decoded) != 16 {
-		return bodyResponse(noOptions, 400, nil, *textBody(wsNotSocket.Error(), "text/plain"))
-	}
-	// The body of the request before the upgrade is not a WebSocket frame:
-	// read it, so none of it is left for wsConn.r.
-	if request.Body != nil {
-		n, err := io.Copy(io.Discard, io.LimitReader(request.Body, wsMaxMessage+1))
-		if err != nil {
-			return bodyResponse(noOptions, 400, nil, *textBody(wsNotSocket.Error(), "text/plain"))
-		}
-		if n > wsMaxMessage {
-			return bodyResponse(noOptions, 413, nil, *textBody("the request body is too big", "text/plain"))
-		}
+	key, refused := wsRequest(request)
+	if refused != nil {
+		return refused
 	}
 	resp := newResponse(101, "", false, nil, nil, nil, true)
 	resp.upgrade = func(conn net.Conn, rw *bufio.ReadWriter, stopping <-chan struct{}) {

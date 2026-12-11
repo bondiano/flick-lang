@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use super::verify_bytecode::BytecodeVerifyError;
 use super::verify_bytecode_ctrl::verify_control_and_call_instr;
-use crate::tier1::opcode::{CompiledFunction, Instr, Prepared, ValueSource};
+use crate::engine::opcode::{CompiledFunction, Instr, Prepared, ValueSource};
 
 pub(super) fn check_slot(
     func_idx: usize,

@@ -1,5 +1,6 @@
 //! Native Rust VM lowering for std host services (`File`, `FileSystem`,
-//! `ChildProcess`, and `Host.Process.spawn`).
+//! `ChildProcess`, and `Host.Process.spawn`) and `Vm.Sqlite` of
+//! `packages/vm-host`.
 //!
 //! Only active in closed-world VM lowering (`!self.allow_foreign_bridge`);
 //! `HostBridge`-enabled model executions keep routing these bindings through
@@ -112,10 +113,25 @@ impl Lower<'_> {
             ("flick:ChildProcess", "flickOutputLines", ForeignMode::Effect, 1) => {
                 fallible_1(&b, "HostService.ProcessOutputLines")
             }
+            ("flick:vm/Sqlite", _, _, _) => sqlite_foreign(&b, bind, value.mode, stages)?,
             _ => return None,
         };
         Some(self.expr(&expr, &Env::new(), block))
     }
+}
+
+/// The bindings of `Vm.Sqlite` (`packages/vm-host`): the connection's
+/// open, close and statements.
+fn sqlite_foreign(b: &ExprBuilder, bind: &str, mode: ForeignMode, stages: usize) -> Option<Expr> {
+    Some(match (bind, mode, stages) {
+        ("open", ForeignMode::Effect, 1) => fallible_1(b, "HostService.SqliteOpen"),
+        ("close", ForeignMode::Effect, 1) => {
+            b.lam(&["h"], b.app(rt(b, "HostService.SqliteClose"), b.loc("h")))
+        }
+        ("query", ForeignMode::Effect, 3) => fallible_3(b, "HostService.SqliteQuery"),
+        ("execute", ForeignMode::Effect, 3) => fallible_3(b, "HostService.SqliteExecute"),
+        _ => return None,
+    })
 }
 
 fn unwrap_result(b: &ExprBuilder, call: Expr) -> Expr {
@@ -313,6 +329,10 @@ pub(super) fn host_service_intrinsic_by_name(name: &str) -> Option<HostServiceIn
         "HttpRespond" => H::HttpRespond,
         "HttpRouteMatch" => H::HttpRouteMatch,
         "HttpHandler" => H::HttpHandler,
+        "SqliteOpen" => H::SqliteOpen,
+        "SqliteClose" => H::SqliteClose,
+        "SqliteQuery" => H::SqliteQuery,
+        "SqliteExecute" => H::SqliteExecute,
         _ => return None,
     })
 }

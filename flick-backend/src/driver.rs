@@ -2,6 +2,8 @@
 use std::time::{Duration, Instant};
 use std::{error, fmt};
 
+#[cfg(not(target_arch = "wasm32"))]
+use crate::Inputs;
 use crate::request::validate_size;
 use crate::validate::diagnostics;
 use crate::{
@@ -39,7 +41,7 @@ impl error::Error for Failure {}
 pub struct Generated {
     result: BuildResult,
     order: Vec<usize>,
-    cache_key: Option<String>,
+    replayed: bool,
 }
 
 impl Generated {
@@ -49,8 +51,38 @@ impl Generated {
     pub fn execution_order(&self) -> &[usize] {
         &self.order
     }
-    pub fn cache_key(&self) -> Option<&str> {
-        self.cache_key.as_deref()
+    /// The cache key of `request`, the request this generation answered,
+    /// once a replay of it gave an equal result. Computed on each call.
+    pub fn cache_key(&self, request: &BuildRequest) -> Option<String> {
+        self.replayed.then(|| cache_key(request))
+    }
+}
+
+/// One `generate` call made for [`Backend::generate_twice`].
+#[cfg(not(target_arch = "wasm32"))]
+pub struct GenerateCall {
+    pub outcome: Result<BuildResult, Vec<Diagnostic>>,
+    /// From the start of the request's preparation to the call's return.
+    pub took: Duration,
+    /// Its parts, from a host that measures its calls.
+    pub parts: Option<CallTimings>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl GenerateCall {
+    /// One `generate` of `backend`, timed.
+    pub fn run(
+        backend: &(impl Backend + ?Sized),
+        request: &BuildRequest,
+        inputs: &mut dyn Inputs,
+    ) -> Self {
+        let started = Instant::now();
+        let outcome = backend.generate(request, inputs);
+        Self {
+            outcome,
+            took: started.elapsed(),
+            parts: backend.last_call_timings(),
+        }
     }
 }
 
@@ -83,12 +115,14 @@ pub struct StageTimings {
     pub generate_first: Duration,
     /// Host validation of the first `BuildResult` (`validate_result`).
     pub result_validation: Duration,
-    /// Determinism replay `generate` call (guest CBOR decode #4 and emission).
+    /// How much longer the determinism replay (guest CBOR decode #4 and
+    /// emission) kept the build waiting after the first call returned. A
+    /// host that runs both calls at once makes it the difference between them.
     pub generate_replay: Duration,
     /// Host validation of the replay `BuildResult` and equality comparison.
     pub replay_validation: Duration,
-    /// Deterministic request cache key computation (`cache_key`).
-    pub cache_key: Duration,
+    /// Whether the generation was replayed.
+    pub replayed: bool,
     /// The parts of `check_target`, when the backend measures its calls.
     pub check_target_call: Option<CallTimings>,
     /// The parts of the first `generate`, when the backend measures its calls.
@@ -98,7 +132,9 @@ pub struct StageTimings {
 }
 
 /// Run static handshake, target preflight and generation in that order.
-/// Cache eligibility requires a second independent, identical generation.
+/// Cache eligibility requires a second independent, identical generation:
+/// `verify_determinism` asks for it, which only a result that may be
+/// stored needs.
 pub fn generate(
     backend: &dyn Backend,
     request: &BuildRequest,
@@ -241,14 +277,21 @@ fn generate_inner(
         record.check_target_call = backend.last_call_timings();
     }
 
-    let t_gen1 = timings.is_some().then(Instant::now);
-    let result = backend
-        .generate(request, &mut inputs)
-        .map_err(|d| refused(d, &mut inputs))?;
-    if let (Some(t), Some(record)) = (t_gen1, timings.as_deref_mut()) {
-        record.generate_first = t.elapsed();
-        record.generate_first_call = backend.last_call_timings();
+    let t_generate = timings.is_some().then(Instant::now);
+    let (first, replay) = if verify_determinism {
+        backend.generate_twice(request, &mut inputs)
+    } else {
+        (GenerateCall::run(backend, request, &mut inputs), None)
+    };
+    if let (Some(t), Some(record)) = (t_generate, timings.as_deref_mut()) {
+        record.generate_first = first.took;
+        record.generate_first_call = first.parts;
+        record.generate_replay = t.elapsed().saturating_sub(first.took);
+        record.generate_replay_call = replay.as_ref().and_then(|r| r.parts);
+        record.replayed = replay.is_some();
     }
+    // the first call's failure wins, so the reported error stays deterministic
+    let result = first.outcome.map_err(|d| refused(d, &mut inputs))?;
 
     let t_val1 = timings.is_some().then(Instant::now);
     if result
@@ -265,35 +308,24 @@ fn generate_inner(
     }
 
     if verify_determinism {
-        let t_gen2 = timings.is_some().then(Instant::now);
-        let repeated = backend
-            .generate(request, &mut inputs)
-            .map_err(|d| refused(d, &mut inputs))?;
-        if let (Some(t), Some(record)) = (t_gen2, timings.as_deref_mut()) {
-            record.generate_replay = t.elapsed();
-            record.generate_replay_call = backend.last_call_timings();
-        }
-
         let t_val2 = timings.is_some().then(Instant::now);
+        let repeated = replay
+            .ok_or_else(|| protocol("backend skipped the determinism replay".into()))?
+            .outcome
+            .map_err(|d| refused(d, &mut inputs))?;
         validate_result(request, &repeated, policy, &mut inputs).map_err(protocol)?;
         if result != repeated {
             return Err(Failure::Unstable);
         }
-        if let (Some(t), Some(record)) = (t_val2, timings.as_deref_mut()) {
+        if let (Some(t), Some(record)) = (t_val2, timings) {
             record.replay_validation = t.elapsed();
         }
-    }
-
-    let t_key = timings.is_some().then(Instant::now);
-    let key = verify_determinism.then(|| cache_key(request));
-    if let (Some(t), Some(record)) = (t_key, timings) {
-        record.cache_key = t.elapsed();
     }
 
     Ok(Generated {
         result,
         order,
-        cache_key: key,
+        replayed: verify_determinism,
     })
 }
 
@@ -390,7 +422,7 @@ fn generate_wasm(
     Ok(Generated {
         result,
         order,
-        cache_key: verify_determinism.then(|| cache_key(request)),
+        replayed: verify_determinism,
     })
 }
 

@@ -920,6 +920,9 @@ impl<'c> Checker<'c> {
             outer,
         } = *open;
         let inner = mem::replace(&mut self.cx.stage, outer);
+        if inner.storage.at_once && inner.pure.is_some() && !inner.storage.bound.is_empty() {
+            self.typing.storage_at_once.insert(node.range());
+        }
         self.typing.owner_stack.truncate(owner_mark);
         if inferred_result && self.unify(&returns, &result).is_err() {
             let (returns, result) = (self.show(&returns), self.show(&result));

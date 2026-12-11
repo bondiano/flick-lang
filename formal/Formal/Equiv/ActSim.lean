@@ -69,8 +69,8 @@ theorem act_sim {root : Roots} {l : Lbl} {Λ Λ' : List Rgn} {μ μ' μ₂ : Lis
     · cases hh
       have hW := World.le_addO W μ.length τ
       refine ⟨rfl, _, μ₂, _, hW, .inr ⟨rfl, rfl, fun _ => ⟨?_, ?_⟩⟩,
-        .inr ⟨E₁, E₂, μ.length, e, _, rfl, rfl, hE₁, hE₂, hfr.mono hW, .inr ⟨rfl, rfl⟩,
-          by simp, hc.mono hW⟩, hst.allocO _ τ, KeepO.append hst _⟩
+        .inr (.inl ⟨E₁, E₂, μ.length, e, _, rfl, rfl, hE₁, hE₂, hfr.mono hW, .inr ⟨rfl, rfl⟩,
+          by simp, hc.mono hW⟩), hst.allocO _ τ, KeepO.append hst _⟩
       · have hx : xpot (W.addO μ.length τ) (μ ++ [.lazy e]) (plug E₁ (.force (.loc μ.length))) =
             e.pot := xpot_eq (q := (E₁, μ.length, e)) ⟨hE₁, rfl, .inr rfl, by simp⟩
         have := pot_plug E₁ (.force (.loc μ.length)) (.force (.lazy e))
@@ -244,11 +244,14 @@ theorem act_sim {root : Roots} {l : Lbl} {Λ Λ' : List Rgn} {μ μ' μ₂ : Lis
       exact ⟨rfl, W, μ₂, _, World.le.refl _, .inr ⟨rfl, rfl, Zero.of_B hB⟩, .inl (hfr.plugs hs'),
         hst, keep⟩
     · cases hh
-  | @projA c r w e' l hB _ hw hs' =>
+  | @projA c r w v e' l hB _ hw hg hs' =>
     rcases Step.simple hE₁ (PHead.proj .drec hw).redex trivial hs with ⟨_, hh, rfl, rfl, rfl⟩ | ⟨_, hh, -⟩
     · obtain rfl := PHead.det hh (.proj .drec hw)
-      exact ⟨rfl, W, μ₂, _, World.le.refl _, .inr ⟨rfl, rfl, Zero.of_B hB⟩, .inl (hfr.plugs hs'),
-        hst, keep⟩
+      refine ⟨rfl, W, μ₂, _, World.le.refl _, .inr ⟨rfl, rfl, Zero.of_B hB⟩, ?_, hst, keep⟩
+      rcases hg with ⟨rfl, -⟩ | ⟨hcw, -, hnw, hpe, hps, hv⟩
+      · exact .inl (hfr.plugs hs')
+      · -- a field that is no value runs on the left while the right side waits
+        exact .inr (.inr ⟨E₁, E₂, _, v, _, rfl, rfl, hE₁, hE₂, hfr, hB, hcw, hnw, hpe, hps, hv, hs'⟩)
     · cases hh
   | @o4Bind l₀ c c' hB hc =>
     rcases Step.simple hE₁ (let_redex .loc) trivial hs with ⟨_, hh, rfl, rfl, rfl⟩ | ⟨_, hh, -⟩

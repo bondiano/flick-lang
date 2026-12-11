@@ -18,13 +18,6 @@ use crate::types::{Checker, ty};
 impl Checker<'_> {
     /// `{r; e}` of a runtime arrow; `{}` leaves both rows empty.
     pub(super) fn effects(&mut self, node: &Node, free: Free) -> Effects {
-        if node.has_token(K::MutKw) {
-            let region = node
-                .nodes()
-                .find(|n| n.kind == K::NameType)
-                .map_or(Type::Error, |n| self.ty(n, &Kind::Region, free));
-            return Effects::local(region);
-        }
         let mut rows = node.nodes().filter(|n| n.kind == K::Row);
         let (services, errors) = (rows.next(), rows.next());
         let (services, errors) = self.slots(services, errors, free);
@@ -100,7 +93,7 @@ impl Checker<'_> {
         let errors = node.nodes().find(|n| n.kind == K::Row);
         let first_side = node
             .nodes()
-            .any(|n| is_type(n.kind) || matches!(n.kind, K::RowSpread | K::RowOmit));
+            .any(|n| is_type(n.kind) || matches!(n.kind, K::RowSpread | K::RowOmit | K::LocalRow));
         let set_syntax = errors.is_some()
             || node
                 .nodes()

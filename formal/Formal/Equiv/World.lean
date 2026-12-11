@@ -1,4 +1,5 @@
 import Formal.Equiv.Rot
+import Formal.Equiv.Gives
 
 /-!
 # Contextual equivalence: related terms of two runs

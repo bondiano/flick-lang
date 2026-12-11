@@ -3,6 +3,9 @@
 extension.js
 proof-view.js
 proof-search.js
+repl-protocol.js
+repl-phrase.js
+repl-client.js
 scripts/**
 node_modules/**
 **/*.map

@@ -40,6 +40,7 @@ pub(super) const CORE: &[(&str, &str)] = &[
     ),
     ("Flick.Seq", builtin_source!("core", "Flick/Seq.fl")),
     ("Fail", builtin_source!("core", "Fail.fl")),
+    ("Local.Array", builtin_source!("core", "Local/Array.fl")),
     ("CallSite", builtin_source!("core", "CallSite.fl")),
     ("Flick.Debug", builtin_source!("core", "Flick/Debug.fl")),
     ("Fiber", builtin_source!("core", "Fiber.fl")),

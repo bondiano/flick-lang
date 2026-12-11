@@ -74,6 +74,7 @@ pub(super) fn lam(name: &str, pty: TypeRef, body: Expr) -> Expr {
 
 pub(super) fn empty_mod(name: &str, items: Vec<Item>, types: Vec<TypeDecl>) -> Module {
     Module {
+        builtin: false,
         name: name.to_owned(),
         items,
         types,

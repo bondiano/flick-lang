@@ -1,13 +1,18 @@
-/// Typed SQL for PostgreSQL. A `sql table` block describes a table; a
-/// `sql params { … }` block is a checked `Template` whose parameters and
-/// result row the compiler infers. Building and binding a query is pure:
-/// only `Database.query` talks to the database.
+/// Typed SQL for PostgreSQL and SQLite, as `[sql] dialect` of the project
+/// says. A `sql table` block describes a table; a `sql params { … }` block
+/// is a checked `Template` whose parameters and result row the compiler
+/// infers. Building and binding a query is pure: only `Database.query`, or
+/// `Vm.Sqlite.fetch` for SQLite, talks to the database.
 module Sql exposing (..)
 
 import BigDecimal exposing (BigDecimal)
+import Bytes exposing (Bytes)
 
 /// The PostgreSQL dialect.
 type Pg
+
+/// The SQLite dialect.
+type Sqlite
 
 /// Whether a column or an expression may be SQL `NULL`.
 kind Nullability = NonNull | Nullable
@@ -55,7 +60,8 @@ foreign pure codec from "flick:sql" "sqlCodec"
 bind : Template d p r -> p -> Query d r
 foreign pure bind from "flick:sql" "sqlBind"
 
-/// The SQL text of a query, with `$n` placeholders for its parameters.
+/// The SQL text of a query, with placeholders for its parameters: `$n` for
+/// PostgreSQL, `?n` for SQLite.
 text : Query d r -> String
 foreign pure text from "flick:sql" "sqlText"
 
@@ -321,6 +327,112 @@ instance Param (Option Json) Json =
   let cast_close p =
     match p with
     | Proxy _ -> " AS json)"
+
+/// A type a placeholder of a SQLite query carries: `a` as the program holds
+/// it, `t` as the query compares it. An `Option t` is a `t` that may be
+/// `NULL`; SQLite needs no cast to type it.
+class SqliteParam a t | a -> t =
+  /// How the runtime passes a value: `integer` (`Int64`), `int` (`Int`),
+  /// `real`, `text`, `blob` or `bool` (the integers 0 and 1).
+  sqlite_kind_of : Proxy a -> String
+  /// Whether a value may be `NULL`.
+  sqlite_nullable_of : Proxy a -> Bool
+
+instance SqliteParam Int Int =
+  let sqlite_kind_of p =
+    match p with
+    | Proxy _ -> "int"
+  let sqlite_nullable_of p =
+    match p with
+    | Proxy _ -> false
+
+instance SqliteParam (Option Int) Int =
+  let sqlite_kind_of p =
+    match p with
+    | Proxy _ -> "int"
+  let sqlite_nullable_of p =
+    match p with
+    | Proxy _ -> true
+
+instance SqliteParam Int64 Int64 =
+  let sqlite_kind_of p =
+    match p with
+    | Proxy _ -> "integer"
+  let sqlite_nullable_of p =
+    match p with
+    | Proxy _ -> false
+
+instance SqliteParam (Option Int64) Int64 =
+  let sqlite_kind_of p =
+    match p with
+    | Proxy _ -> "integer"
+  let sqlite_nullable_of p =
+    match p with
+    | Proxy _ -> true
+
+instance SqliteParam Float Float =
+  let sqlite_kind_of p =
+    match p with
+    | Proxy _ -> "real"
+  let sqlite_nullable_of p =
+    match p with
+    | Proxy _ -> false
+
+instance SqliteParam (Option Float) Float =
+  let sqlite_kind_of p =
+    match p with
+    | Proxy _ -> "real"
+  let sqlite_nullable_of p =
+    match p with
+    | Proxy _ -> true
+
+instance SqliteParam String String =
+  let sqlite_kind_of p =
+    match p with
+    | Proxy _ -> "text"
+  let sqlite_nullable_of p =
+    match p with
+    | Proxy _ -> false
+
+instance SqliteParam (Option String) String =
+  let sqlite_kind_of p =
+    match p with
+    | Proxy _ -> "text"
+  let sqlite_nullable_of p =
+    match p with
+    | Proxy _ -> true
+
+instance SqliteParam Bool Bool =
+  let sqlite_kind_of p =
+    match p with
+    | Proxy _ -> "bool"
+  let sqlite_nullable_of p =
+    match p with
+    | Proxy _ -> false
+
+instance SqliteParam (Option Bool) Bool =
+  let sqlite_kind_of p =
+    match p with
+    | Proxy _ -> "bool"
+  let sqlite_nullable_of p =
+    match p with
+    | Proxy _ -> true
+
+instance SqliteParam Bytes Bytes =
+  let sqlite_kind_of p =
+    match p with
+    | Proxy _ -> "blob"
+  let sqlite_nullable_of p =
+    match p with
+    | Proxy _ -> false
+
+instance SqliteParam (Option Bytes) Bytes =
+  let sqlite_kind_of p =
+    match p with
+    | Proxy _ -> "blob"
+  let sqlite_nullable_of p =
+    match p with
+    | Proxy _ -> true
 
 /// A type `sum` and `avg` of a query take, `s` and `v` the types of their
 /// results, each with the cast that gives it.

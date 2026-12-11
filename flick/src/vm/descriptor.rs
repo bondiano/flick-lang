@@ -23,6 +23,8 @@ use flick_vm::sandbox::{Capability, CapabilitySet, SandboxConfig};
 use sha2::{Digest as _, Sha256};
 
 #[cfg(feature = "vm")]
+use super::VmTier;
+#[cfg(feature = "vm")]
 use crate::backends::options::ResolvedOptions;
 
 const CAPABILITY_CHOICES: &[&str] = &[
@@ -64,14 +66,25 @@ fn vm_options() -> Vec<OptionDescriptor> {
             &[Verb::Build],
             "Pack the VM image onto the prebuilt `flick-vm` runtime as a standalone executable.",
         ),
+        // No fixed choices: a tier name from before the rename gets an error
+        // that names its replacement, not a list of choices.
         opt(
             "tier",
             ValueKind::Text,
             false,
             None,
-            &["0", "tier0", "1", "tier1", "2", "tier2"],
+            &[],
             &[Verb::Build, Verb::Run, Verb::Test],
-            "VM execution tier (`0`, `tier0`, `1`, `tier1`, `2`, or `tier2`; defaults to `tier2` when `native-regions` is enabled, otherwise `tier1`).",
+            "VM execution tier: `reference` or `engine` (the default).",
+        ),
+        opt(
+            "native",
+            ValueKind::Text,
+            false,
+            None,
+            &["on", "off"],
+            &[Verb::Build, Verb::Run, Verb::Test],
+            "Whether the Engine runs native code (`on` or `off`; `native = true` or `false` in `[target.vm]`); on by default where `native-regions` is built.",
         ),
         opt(
             "capabilities",
@@ -159,7 +172,7 @@ pub(crate) fn descriptor() -> Descriptor {
             version: env!("CARGO_PKG_VERSION").into(),
         },
         backend_api: range("0.1.0", "0.2.0"),
-        ir: range("0.22.0", "0.23.0"),
+        ir: range("0.24.0", "0.25.0"),
         language: range("0.3.0", "0.4.0"),
         runtime_abis: Vec::new(),
         environments: vec![Environment {
@@ -291,22 +304,13 @@ pub(super) fn read_runtime_binary() -> Result<(PathBuf, Vec<u8>), Diagnostic> {
 
 #[cfg(feature = "vm")]
 pub(super) fn parse_exec_tier(options: &ResolvedOptions) -> Result<VmExecTier, Diagnostic> {
-    let Some(raw) = options.get("tier") else {
-        return Ok(VmExecTier::default_tier());
-    };
-    match raw {
-        "0" | "tier0" => Ok(VmExecTier::Tier0),
-        "1" | "tier1" => Ok(VmExecTier::Tier1),
-        "2" | "tier2" => Ok(VmExecTier::Tier2),
-        other => Err(Diagnostic::new(
-            codes::P058,
-            Severity::Error,
-            format!(
-                "invalid value `{other}` for option `tier` of `flick/vm`; \
-                 expected one of: `0`, `tier0`, `1`, `tier1`, `2`, `tier2`"
-            ),
-        )),
-    }
+    Ok(
+        match super::tier_from_options(options.get("tier"), options.get("native"), None)? {
+            VmTier::Reference => VmExecTier::Reference,
+            VmTier::Engine => VmExecTier::Engine,
+            VmTier::EngineNative => VmExecTier::EngineNative,
+        },
+    )
 }
 
 #[cfg(feature = "vm")]

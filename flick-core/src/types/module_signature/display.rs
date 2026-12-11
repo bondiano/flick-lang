@@ -106,6 +106,9 @@ impl ModuleSignature {
                     R::Dictionary { head, from } => {
                         format!("instance {} from {from}", display_type(head))
                     }
+                    R::Proof { name, head, from } => {
+                        format!("proof {name} where lawful {} from {from}", display_type(head))
+                    }
                     R::Nominal {
                         name,
                         category,

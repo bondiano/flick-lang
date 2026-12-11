@@ -1,0 +1,6 @@
+43
+43
+index -1 outside 0; index 0 outside 0; unchanged unchanged; []
+index -1 outside 3; index 3 outside 3; unchanged unchanged; [0, 10, 20]
+(5, 2)
+[1, 2, 7, 2, 1, 2]

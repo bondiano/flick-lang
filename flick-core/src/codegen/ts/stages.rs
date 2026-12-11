@@ -52,8 +52,8 @@ impl Projection<'_> {
         };
         let mut out = with(last, self.ty(stages[last].0, vars)?);
         for i in (0..last).rev() {
-            let param = self.ty(stages[i].1, vars)?;
-            out = with(i, format!("(arg: {param}) => {out}"));
+            let param = self.parameter(stages[i].1, vars)?;
+            out = with(i, format!("({param}) => {out}"));
         }
         Ok(out)
     }
@@ -66,8 +66,9 @@ fn mentions(t: &Type, name: &str) -> bool {
     found
 }
 
-/// `scheme` with its last stage a runtime one when it is Sync: what an
-/// exported Sync function is called as from TypeScript.
+/// `scheme` with its last stage a runtime one when it is Sync and reads
+/// services: what an exported Sync function is called as from TypeScript.
+/// A stage of local state alone runs at once there too.
 pub fn exported(scheme: &Type) -> Type {
     match scheme {
         Type::Forall {
@@ -107,7 +108,7 @@ pub fn exported(scheme: &Type) -> Type {
             param,
             effects: Some(e),
             result,
-        } if e.sync => Type::Fun {
+        } if e.sync && e.local_arrow().is_none() => Type::Fun {
             param: param.clone(),
             effects: Some(Box::new(Effects {
                 sync: false,

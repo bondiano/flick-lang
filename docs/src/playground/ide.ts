@@ -46,6 +46,7 @@ class Label extends WidgetType {
 
 const showTokens = StateEffect.define<{ text: string; tokens: Tokens }>();
 const showSignature = StateEffect.define<{ text: string; at: number; help: Signature | null }>();
+export const refreshIdeEffect = StateEffect.define<null>();
 
 const inRange = (at: number, length: number): number => Math.max(0, Math.min(at, length));
 
@@ -180,7 +181,13 @@ class Editor implements PluginValue {
   }
 
   update(update: ViewUpdate): void {
-    if (update.docChanged || update.selectionSet) this.schedule();
+    if (
+      update.docChanged
+      || update.selectionSet
+      || update.transactions.some((tr) => tr.effects.some((effect) => effect.is(refreshIdeEffect)))
+    ) {
+      this.schedule();
+    }
   }
 
   destroy(): void {

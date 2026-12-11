@@ -313,6 +313,13 @@ pub const CORE_FOREIGN_META: &[CoreForeignMeta] = &[
         keyword_choices: &[],
     },
     CoreForeignMeta {
+        name: "passes",
+        synopsis: "passes <r>",
+        doc: "The foreign function takes no runtime step of its own beyond calling its arguments at the service row `r`; trusted, for a binding with no Flick body.",
+        snippet: Some("passes ${1:r}"),
+        keyword_choices: &[],
+    },
+    CoreForeignMeta {
         name: "owned",
         synopsis: "owned <i>",
         doc: "Argument `i` (0-based) transfers ownership to the foreign call.",

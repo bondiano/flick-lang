@@ -57,6 +57,7 @@ mod list_ops_search;
 mod list_spec;
 mod list_typed;
 mod list_typed_loops;
+mod local_array;
 mod loops;
 mod main_file;
 pub(crate) mod names;
@@ -222,6 +223,12 @@ struct Gen<'a> {
     go_extra_imports: Vec<(Option<String>, String)>,
     conv: list_conv::ConvTracker,
     list_conversions: Vec<ListConversionSite>,
+    /// Zero-context instance names in `self.module` whose dictionary variable
+    /// and initializer are omitted because no live Go code references them.
+    skip_instance_dicts: Option<&'a HashSet<String>>,
+    /// Zero-context instance dictionaries `(module, name)` referenced by
+    /// emitted Go code in `self.module`.
+    used_instance_dicts: HashSet<Key>,
 }
 
 impl<'a> Gen<'a> {
@@ -271,6 +278,8 @@ impl<'a> Gen<'a> {
             go_extra_imports: Vec::new(),
             conv: list_conv::ConvTracker::default(),
             list_conversions: Vec::new(),
+            skip_instance_dicts: None,
+            used_instance_dicts: HashSet::new(),
         }
     }
 
@@ -331,13 +340,20 @@ impl<'a> Gen<'a> {
     /// traces then name by the Flick source of `span`.
     fn line(&mut self, span: Span) {
         self.conv.span = Some(span);
-        if let Some(path) = self.input.paths.get(self.module) {
-            let starts = self.input.lines[span.file.index() as usize];
-            let line = starts.partition_point(|&start| start <= span.start);
-            let line = u32::try_from(line).expect("fewer than 2^32 lines");
-            self.buf.push(StmtItem::Doc(directive(self.a, path, line)));
-            self.lines += 1;
+        if let Some(d) = self.line_directive(span) {
+            self.buf.push(StmtItem::Doc(d));
         }
+    }
+
+    /// A `//line` directive naming the Flick line of `span`, in a module
+    /// with a source path.
+    fn line_directive(&mut self, span: Span) -> Option<Document<'a>> {
+        let path = self.input.paths.get(self.module)?;
+        let starts = self.input.lines[span.file.index() as usize];
+        let line = starts.partition_point(|&start| start <= span.start);
+        let line = u32::try_from(line).expect("fewer than 2^32 lines");
+        self.lines += 1;
+        Some(directive(self.a, path, line))
     }
 
     /// Notes that the code reads a top-level value of `module`.

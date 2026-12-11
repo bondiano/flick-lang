@@ -10,18 +10,40 @@ import Actions exposing (
   set_run_mode,
   set_test_filter,
   share,
+  switch_compiler,
   toggle_package,
   update,
 )
 import Dom exposing (attributes, notify)
 import Examples exposing (Example)
 import Icons
-import State exposing (Model, Profile(..), RunMode(..), Tab(..), errors, has_tests, tr)
 import Atom
+import State exposing (
+  Compiler(..),
+  Model,
+  Profile(..),
+  RunMode(..),
+  Tab(..),
+  errors,
+  has_tests,
+  tr,
+)
 import Ui.Event
 
 choice : String -> Bool -> Bool -> (Unit ->{Atom.Write} Unit) -> Ui
 let choice label active disabled act =
+  Ui.with_host
+    {
+      ...Ui.host
+      class_name = Some (if active then "fp-choice fp-on" else "fp-choice")
+      aria_pressed = Some active
+    }
+    (Ui.button { disabled = disabled; on_click = Ui.Event.latest (fun _ -> task { act () }) } [
+      Ui.text label,
+    ])
+
+choice_async : String -> Bool -> Bool -> (Unit ->{Async, Atom.Write} Unit) -> Ui
+let choice_async label active disabled act =
   Ui.with_host
     {
       ...Ui.host
@@ -138,6 +160,27 @@ let profile_group model m = ui {
       set_profile model m Debug
       set_profile model m Release
 }
+
+compiler_group : Atom.Writable Model -> Model -> Ui
+let compiler_group model m =
+  if not m.allow_release || m.release_tag == "" then
+    Ui.fragment []
+  else
+    ui {
+      Ui.with_host
+        {
+          ...Ui.host
+          role = Some "group"
+          aria_label = Some (tr m.locale "Compiler version" "Версия компилятора")
+        }
+        div { class_name = "fp-profiles fp-compilers fp-segmented" }
+          choice_async "main" (m.compiler == MainCompiler) m.running (fun () ->
+            switch_compiler model MainCompiler
+          )
+          choice_async m.release_tag (m.compiler == ReleaseCompiler) m.running (fun () ->
+            switch_compiler model ReleaseCompiler
+          )
+    }
 
 /// The gallery: a button with the current example's name opens a native
 /// popover of every example, by group.
@@ -339,12 +382,14 @@ let gallery_utils model m fmt_disabled = ui {
       icon_button (tr m.locale "Clear draft" "Удалить черновик") Icons.reset false (fun () ->
         discard_draft model
       )
+    compiler_group model m
     profile_group model m
 }
 
 lesson_utils : Atom.Writable Model -> Model -> Bool -> Ui
 let lesson_utils model m fmt_disabled = ui {
   div { class_name = "fp-toolbar-utils" }
+    compiler_group model m
     labeled_button (tr m.locale "Format" "Форматировать") Icons.format fmt_disabled (fun () ->
       format model
     )
@@ -354,6 +399,7 @@ let lesson_utils model m fmt_disabled = ui {
 tour_utils : Atom.Writable Model -> Model -> Bool -> Ui
 let tour_utils model m fmt_disabled = ui {
   div { class_name = "fp-toolbar-utils" }
+    compiler_group model m
     icon_button (tr m.locale "Format" "Форматировать") Icons.format fmt_disabled (fun () ->
       format model
     )

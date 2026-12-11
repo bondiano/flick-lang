@@ -325,6 +325,32 @@ type module Answer =
   answer : Bool
 ```
 
+A contract can also ask for a dictionary together with its certificate.
+`proof name where lawful C T from value` requires the module to declare the
+proof `name`: a [bundle of the dictionary](../proofs/#named-dictionaries)
+that its value `value` holds, as the contract states it. That value must be
+one the contract requires, of the class's dictionary type (`FLICK-T065`).
+
+```text
+type module CertifiedKeys =
+  type Key
+  hashing : KeyHash.Dict Key
+  instance KeyHash Key from hashing
+  proof hashing_laws where lawful KeyHash Key from hashing
+```
+
+The module must certify that very value:
+
+- a module without the proof is `FLICK-T060`;
+- a certificate of another value, even one built by the same function with
+  the same class, is `FLICK-T061`.
+
+Where the contract is used, at a parameterized module's application and at
+`pack`, the compiler checks the proof again against the definitions of the
+module that declares it (`FLICK-T083`). A required proof has no value, so
+neither a module argument nor a packed module carries anything for it at
+run time.
+
 ### Generative result types
 
 This example applies the same parameterized module to the same argument twice. Each block

@@ -14,3 +14,5 @@ playwright-report/
 .api-stage-*/
 # Diagnostic explanations copied by `node scripts/errors.mjs --public`
 public/explain/
+# Latest release browser compiler built by `just docs-wasm-release`
+public/compiler/release/

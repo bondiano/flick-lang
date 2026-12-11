@@ -1,7 +1,7 @@
 ---
 title: Переход на версию 0.2
 description: Изменения после Flick 0.1.0 и инструкции по обновлению проекта до версии 0.2.
-source_hash: f09d47d3e4df3155
+source_hash: 535c4e24a9692ac8
 ---
 
 До версии 1.0 минорные выпуски могут содержать несовместимые изменения.
@@ -93,6 +93,7 @@ flick check --fix
 | [Браузерная ВМ исполняет регионы уровня 2 через WebAssembly](#браузерная-вм-исполняет-регионы-уровня-2-через-webassembly) | нет | — |
 | [Тёплые образы `.fvm` на уровнях 1 и 2 ВМ и `:image save` через `--attach`](#тёплые-образы-fvm-на-уровнях-1-и-2-вм-и-image-save-через---attach) | нет | — |
 | [Явные зависимости и импорты `std`](#явные-зависимости-и-импорты-std) | да: `flick migrate explicit-std --write` | `FLICK-R021`, `FLICK-R022`, `FLICK-R016`, `FLICK-P033`, `FLICK-P043`, `FLICK-P068` |
+| [Уровни ВМ называются Эталон и Движок](#уровни-вм-называются-эталон-и-движок) | нет: переименуйте уровень | `FLICK-P058` |
 
 Команда `flick check --fix page.md` исправляет блоки кода `flick` на странице
 Markdown. Каждый блок проверяется отдельно.
@@ -1515,3 +1516,43 @@ let main () =
 ### Шаблоны проектов
 
 Официальные шаблоны `plugin` и новый `prelude` (`flick new demo --template prelude`, доступен для JS и Go) не объявляют `[dependencies]` и проверяются и собираются офлайн без `std`. Шаблоны `app`, `cli`, `lib` и `fullstack` закрепляют версию выпуска `std` по умолчанию (независимо от версии компилятора) вместе с дополнительными официальными пакетами, которые они используют.
+
+## Уровни ВМ называются Эталон и Движок
+
+Уровни `--target vm` названы по назначению. **Эталон**, прежде уровень 0, —
+исполняемая спецификация: его правила один к одному соответствуют машине
+памяти в Lean, и он служит оракулом всех дифференциальных тестов. **Движок**,
+прежде уровни 1 и 2, исполняет проверенный регистровый байткод; `--native`
+решает, компилирует ли он ещё и подходящие циклы и чистые регионы в нативный
+код, — именно это добавлял уровень 2. Каждое значение, бывшее до
+переименования, завершается ошибкой `FLICK-P058` с названием замены:
+
+| Было | Стало |
+| - | - |
+| `--vm-tier 0`, `--vm-tier tier0` | `--vm-tier reference` |
+| `--vm-tier 1`, `--vm-tier tier1` | `--vm-tier engine --native off` |
+| `--vm-tier 2`, `--vm-tier tier2` | `--vm-tier engine` (нативный код включён по умолчанию там, где собрана `native-regions`) |
+| `flick build --target vm --tier 0\|1\|2` | `--tier reference`, `--tier engine --native off`, `--tier engine` |
+| `[target.vm] tier = "0"` или `"tier0"` | `tier = "reference"` |
+| `[target.vm] tier = "1"` или `"tier1"` | `tier = "engine"` и `native = false` |
+| `[target.vm] tier = "2"` или `"tier2"` | `tier = "engine"` (`native = true` по умолчанию) |
+| `flick-vm run --vm-tier 0\|1\|2` | `flick-vm run --vm-tier reference\|engine [--native on\|off]` |
+| `--stats-json`: `"tier": "tier0"`, `"tier1"` или `"tier2"` | `"tier": "reference"` или `"engine"` и `"native": true` или `false` |
+
+`flick run`, `flick test` и `flick build --target vm` по умолчанию используют
+Движок, с нативным кодом там, где собрана `native-regions`, и без него в
+остальных случаях; `flick repl` по-прежнему работает только на Эталоне.
+Заголовки Quickbin и образы `.fvm` сохраняют свою кодировку.
+
+Встраивающим программам на Rust нужно переименовать модули и типы:
+`flick_vm::tier0` теперь `flick_vm::reference`, `flick_vm::tier1` —
+`flick_vm::engine`, а `flick_vm::tier2` — `flick_vm::engine::native`. Типы
+`Tier0…`, `Tier1…` и `Tier2…` стали `Reference…`, `Engine…` и `Native…`
+(например, `Tier1Metrics` → `EngineMetrics` и `Tier2ExecutionReport` →
+`NativeExecutionReport`), а функции с `tier0_`, `tier1_` и `tier2_` в имени получили
+`reference_`, `engine_` и `native_` (например,
+`execute_image_main_tier1_with_sink` → `execute_image_main_engine_with_sink`).
+У `ExecutionTier` и `VmExecTier` варианты `Reference`, `Engine` и
+`EngineNative`. В `flick-vm-wasm` опция сессии `regions` стала `native`, а
+`set_regions_enabled` и `regions_enabled` — `set_native_enabled` и
+`native_enabled`. Правки кода на Flick не требуются.

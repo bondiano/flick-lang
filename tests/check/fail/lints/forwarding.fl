@@ -37,5 +37,13 @@ discounted : Item -> Float
 let discounted = .price >> (* 0.9)
 //               ^^^^^^^^^^^^^^^^^ FLICK-T097 is shorter with `(_.price * 0.9)`
 
+filtered : List Int -> List Int -> List Int
+let filtered allowed xs = List.filter (List.contains _1 allowed) xs
+//                                    ^^^^^^^^^^^^^^^^^^^^^^^^^^ FLICK-T097 is shorter with `(List.contains _ allowed)`
+
+section_applied : List Int -> List Int
+let section_applied xs = List.map (add 1 _1) xs
+//                                ^^^^^^^^^^ FLICK-T097 is shorter with `(add 1)`
+
 negate : Int -> Int
 let negate x = 0 - x

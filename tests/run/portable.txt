@@ -17,6 +17,7 @@ codegen/apply_order
 codegen/applicative_do
 codegen/bigints
 codegen/fixed_width
+codegen/option_scalar_lists
 codegen/category_classes
 codegen/classes
 codegen/closures
@@ -85,7 +86,12 @@ codegen/lift
 codegen/literals
 codegen/local_functions
 codegen/local_generic
+codegen/local_array
+codegen/local_row_spread
 codegen/local_state_counter
+codegen/local_state_errors
+codegen/local_state_passes
+codegen/local_state_recursion
 codegen/local_storage_order
 codegen/storage_modes_and_writes
 codegen/match_graph
@@ -371,3 +377,4 @@ runtime/control_kernel
 codegen/record_spread
 codegen/use_callbacks
 runtime/use_leases
+runtime/resource_report

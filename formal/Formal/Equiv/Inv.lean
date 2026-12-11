@@ -71,12 +71,12 @@ theorem Sim.inv_rcons {l : Label} {e : Tm} {r : Tm} {r₂ : Tm} (h : Sim W .top 
 left only. -/
 theorem Sim.inv_proj {e : Tm} {l : Label} {r₂ : Tm} (h : Sim W .top (.proj e l) r₂) :
     (∃ e', r₂ = (.proj e' l) ∧ Sim W .any e e') ∨
-      (W.B ∧ W.E ∧ ∃ w, e.field l = some w ∧ Value r₂ ∧ Sim W .any w r₂) := by
+      (W.B ∧ W.E ∧ ∃ w v, e.field l = some w ∧ Gives W.R w v ∧ Value r₂ ∧ Sim W .any v r₂) := by
   generalize hx : Pos.top = x at h
   cases h with
   | proj =>
     subst hx; exact .inl ⟨_, rfl, ‹_›⟩
-  | projA hB hE hw _ hv' hs => exact .inr ⟨hB, hE, _, hw, hv', hs⟩
+  | projA hB hE hw hg hv' hs => exact .inr ⟨hB, hE, _, _, hw, hg, hv', hs⟩
   | _ => first | (cases hx; done) | vov_absurd | (subst hx; contradiction)
 
 theorem Sim.inv_update {e : Tm} {l : Label} {a : Tm} {r₂ : Tm} (h : Sim W .top (.update e l a) r₂) :
@@ -309,14 +309,15 @@ theorem Sim.inv_own {p : Nat} {r₂ : Tm} (h : Sim W .top (.own p) r₂) (hr : W
   | globC hB hE | betaC hB hE | projC hB hE => exact (hng hB hE trivial).elim
   | _ => first | (cases hx; done) | vov_absurd | (subst hx; contradiction)
 
-/-- A global at `top`: the same global, or (`Sim.globA`) a value related to its body. -/
+/-- A global at `top`: the same global, or (`Sim.globA`) a value related to the value its body
+gives. -/
 theorem Sim.inv_glob {g : Nat} {r₂ : Tm} (h : Sim W .top (.glob g) r₂) :
-    r₂ = (.glob g) ∨ W.B ∧ W.E ∧ ∃ v, W.R.glob g = some v ∧ v.Closed ∧ Value v ∧ Value r₂ ∧
-      r₂.NoIns ∧ Sim W .any v r₂ := by
+    r₂ = (.glob g) ∨ W.B ∧ W.E ∧ ∃ b v, W.R.glob g = some b ∧ b.Closed ∧ Gives W.R b v ∧
+      Value r₂ ∧ r₂.NoIns ∧ Sim W .any v r₂ := by
   generalize hx : Pos.top = x at h
   cases h with
   | glob => exact .inl rfl
-  | globA hB hE hg hc hv hv' hn hs => exact .inr ⟨hB, hE, _, hg, hc, hv, hv', hn, hs⟩
+  | globA hB hE hg hc hv hv' hn hs => exact .inr ⟨hB, hE, _, _, hg, hc, hv, hv', hn, hs⟩
   | _ => first | (cases hx; done) | vov_absurd | (subst hx; contradiction)
 
 theorem Sim.inv_hole {p : Nat} {r₂ : Tm} (h : Sim W .top (.hole p) r₂) : r₂ = (.hole p) := by

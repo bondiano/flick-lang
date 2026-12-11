@@ -3,9 +3,9 @@
 use flick_core::ir::Shape;
 use serde_json::{Value as Json, json};
 
+use crate::reference::causes::{CauseData, StoredReason};
+use crate::reference::{Data, Error, Heap, LayerData, Value};
 use crate::stdlib::primitives;
-use crate::tier0::causes::{CauseData, StoredReason};
-use crate::tier0::{Data, Error, Heap, LayerData, Value};
 
 use super::WireRegistrar;
 use super::encode_obj::encode_object;
@@ -488,7 +488,7 @@ pub(super) fn encode_cause(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tier0::{CellHandle, ObjectId};
+    use crate::reference::{CellHandle, ObjectId};
 
     struct NoopRegistrar;
 

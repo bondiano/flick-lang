@@ -191,6 +191,73 @@ theorem check_sound {P : Prog} (hP : P.WF) {k : Nat} {L : List Stmt}
       rw [hlhs, hrhs, hty, Tm.subst_subst, Tm.subst_subst, Ty.subst_subst]
       exact ((fundamental hG hlt θ' _ _ hrel).trans hc).trans
         (fundamental hG hrt θ' _ _ hrel).symm
+  | lemmaF i ts args hs =>
+    intro s h θ γ hV hF
+    cases hl : L[i]? with
+    | none => simp [check, hl] at h
+    | some l =>
+      simp only [check, hl, Bool.and_eq_true, beq_iff_eq, List.all_eq_true, List.mem_range] at h
+      obtain ⟨⟨⟨⟨⟨⟨⟨hst, hlen⟩, hhs⟩, hlhs⟩, hrhs⟩, hty⟩, hargs⟩, hfacts⟩ := h
+      obtain ⟨hHolds, hlt, hrt, hlf⟩ := hL l (List.mem_of_getElem? hl)
+      obtain ⟨_, _, hsf⟩ := Stmt.typed?_sound hst
+      let θ' : Nat → Ty := fun n => (tyInst ts n).subst θ
+      -- each argument evaluates to a value of its type
+      have arg : ∀ j t, l.ctx[j]? = some t →
+          ∃ v, Eval P.bodies ((argSubst args j).subst γ) v ∧ R P.bodies (t.subst θ') v v := by
+        intro j t hj
+        have hjl : j < args.length := hlen ▸ (List.getElem?_eq_some_iff.mp hj).1
+        have hT := infer_sound (hargs j hjl)
+        have hgd : l.ctx.getD j .unit = t := by simp [List.getD, hj]
+        rw [hgd] at hT
+        obtain ⟨v, v', ev, ev', r⟩ := fundamental hG hT θ γ γ hV.rs
+        have hsub : argSubst args j = args.getD j .unit := by
+          simp [argSubst, List.getD, List.getElem?_eq_getElem hjl]
+        rw [Ty.subst_subst] at r
+        cases ev.det ev'
+        exact ⟨v, hsub ▸ ev, r⟩
+      let va : Nat → Tm := fun j =>
+        if hj : j < l.ctx.length then
+          Classical.choose (arg j l.ctx[j] (List.getElem?_eq_getElem hj))
+        else .var j
+      have hva : ∀ j t, l.ctx[j]? = some t →
+          Eval P.bodies ((argSubst args j).subst γ) (va j) ∧ R P.bodies (t.subst θ') (va j) (va j) := by
+        intro j t hj
+        obtain ⟨hlt, hget⟩ := List.getElem?_eq_some_iff.mp hj
+        subst hget
+        simp only [va, dif_pos hlt]
+        exact Classical.choose_spec (arg j l.ctx[j] (List.getElem?_eq_getElem hlt))
+      have hVa : Vals P.bodies θ' l.ctx va := fun j t hj => (hva j t hj).2
+      have hrel : RS P.bodies θ' l.ctx (fun j => (argSubst args j).subst γ) va :=
+        fun j t hj => E.of_value (hva j t hj).1 (hva j t hj).2 |>.symm
+      -- each premise of the lemma is a fact of the statement, by normal forms
+      have hFa : l.FactsHold P.bodies θ' va := by
+        intro g hg
+        obtain ⟨j, hj, hjg⟩ := List.getElem_of_mem hg
+        subst hjg
+        have hj' := hfacts j (hhs ▸ hj)
+        rw [List.getElem?_eq_getElem hj] at hj'
+        split at hj'
+        · rename_i f g' hf hg'
+          simp only [Option.some.injEq] at hg'
+          subst hg'
+          simp only [factProves, factAt, Bool.and_eq_true, beq_iff_eq] at hj'
+          obtain ⟨⟨⟨⟨hfty, hgl⟩, hgr⟩, hnl⟩, hnr⟩ := hj'
+          obtain ⟨tfl, tfr⟩ := hsf f (List.mem_of_getElem? hf)
+          obtain ⟨tgl, tgr⟩ := hlf _ hg
+          rw [hfty] at tfl tfr
+          have eqL := same_normal_form hP tfl (infer_sound hgl) k hnl θ γ γ hV.rs
+          have eqR := same_normal_form hP tfr (infer_sound hgr) k hnr θ γ γ hV.rs
+          have hf₀ := hF f (List.mem_of_getElem? hf)
+          rw [hfty] at hf₀
+          rw [Tm.subst_subst, Ty.subst_subst] at eqL eqR
+          rw [Ty.subst_subst] at hf₀
+          exact (((fundamental hG tgl θ' _ _ hrel).symm.trans eqL.symm).trans hf₀).trans
+            (eqR.trans (fundamental hG tgr θ' _ _ hrel))
+        · simp at hj'
+      have hc := hHolds θ' va hVa hFa
+      rw [hlhs, hrhs, hty, Tm.subst_subst, Tm.subst_subst, Ty.subst_subst]
+      exact ((fundamental hG hlt θ' _ _ hrel).trans hc).trans
+        (fundamental hG hrt θ' _ _ hrel).symm
 
 /-! ## Programs and lists of statements -/
 

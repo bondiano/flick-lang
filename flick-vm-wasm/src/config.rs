@@ -2,12 +2,12 @@
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
+use flick_vm::engine::native::is_region_execution_available;
 use flick_vm::image::{LoadReport, UnloadReport};
+use flick_vm::reference::{HostMode, TestCaseResult};
 use flick_vm::sandbox::{Capability, CapabilitySet, ResourceLimits, SandboxConfig};
 use flick_vm::session::{EvalOutcome, ExecutionTier, StepOutcome, VmSession};
 use flick_vm::stdlib::{HostFetchRequest, HostFetchResponse};
-use flick_vm::tier0::{HostMode, TestCaseResult};
-use flick_vm::tier2::is_region_execution_available;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -43,10 +43,10 @@ pub struct SessionConfigJson {
     /// Optional CLI arguments exposed through `Host.Arguments.args`.
     #[serde(default)]
     pub program_args: Option<Vec<String>>,
-    /// Enables Tier-2 WebAssembly loops and pure regions (default: `true`).
+    /// Runs the Engine with native code: WebAssembly loops and pure regions (default: `true`).
     #[serde(default)]
-    pub regions: Option<bool>,
-    /// Test hook: forces a Wasm guard bailout in Tier-2 pure regions to verify
+    pub native: Option<bool>,
+    /// Test hook: forces a Wasm guard bailout in native pure regions to verify
     /// transparent bytecode fallback (default: `false`).
     #[serde(default)]
     pub force_region_guard_fail: Option<bool>,
@@ -57,7 +57,7 @@ pub struct ResolvedSessionConfig {
     pub host_mode: HostMode,
     pub sandbox: SandboxConfig,
     pub program_args: Vec<String>,
-    pub regions: bool,
+    pub native: bool,
     pub force_region_guard_fail: bool,
 }
 
@@ -120,13 +120,13 @@ pub fn parse_session_config(raw: Option<&str>) -> Result<ResolvedSessionConfig, 
         host_mode,
         sandbox,
         program_args: cfg.program_args.unwrap_or_default(),
-        regions: cfg.regions.unwrap_or(true),
+        native: cfg.native.unwrap_or(true),
         force_region_guard_fail: cfg.force_region_guard_fail.unwrap_or(false),
     })
 }
 
 pub fn encode_region_stats(session: &VmSession) -> Value {
-    let last = session.last_tier2_counters().map(|c| {
+    let last = session.last_native_counters().map(|c| {
         json!({
             "nativeCalls": c.native_calls,
             "loopBailouts": c.loop_bailouts,
@@ -136,11 +136,11 @@ pub fn encode_region_stats(session: &VmSession) -> Value {
         })
     });
     json!({
-        "enabled": session.tier() == ExecutionTier::Tier2,
+        "enabled": session.tier() == ExecutionTier::EngineNative,
         "available": is_region_execution_available(),
         "forceGuardFail": session.force_region_guard_fail(),
-        "cacheLen": session.tier2_cache_len(),
-        "invalidations": session.tier2_invalidations(),
+        "cacheLen": session.native_cache_len(),
+        "invalidations": session.native_invalidations(),
         "activeHandles": active_browser_region_handles(),
         "lastCounters": last,
     })

@@ -9,26 +9,36 @@ use super::convert::Free;
 use super::kinds::Kind;
 use super::module_contract::dictionary_type;
 use super::proof_decls::GoalType;
+use super::sugar_lints::unparen;
 use super::ty::Type;
+use super::typing::Ref;
 use crate::logic;
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
 
 /// The classes a bundle covers: a class with its arguments as types of
 /// the domain, and the bundle of each superclass by its dictionary field.
+/// `head` is the constraint, and `subject` the top-level value a bundle of
+/// a named dictionary is about, as its module and name.
 #[derive(Debug, Clone)]
 pub struct Bundle {
     pub module: String,
     pub class: String,
     pub args: Vec<logic::Ty>,
     pub supers: Vec<(String, Bundle)>,
+    pub head: Type,
+    pub subject: Option<(String, String)>,
 }
+
+/// The constraint of a `lawful` goal and the value it names, or why it is
+/// outside the domain.
+pub(super) type Lawful = Result<(Type, Option<(String, String)>), String>;
 
 impl Checker<'_> {
     /// The constraint of a `lawful` goal, wanted where the goal is so that
     /// its dictionary is the bundle's subject, with its record's lemmas
     /// typed; or why it is outside the domain.
-    pub(super) fn lawful_goal(&mut self, goal: &Node, body: Option<&Node>) -> Result<Type, String> {
+    pub(super) fn lawful_goal(&mut self, goal: &Node, body: Option<&Node>) -> Lawful {
         let mut parts = goal.nodes();
         let constraint = match parts.next() {
             Some(head) => self.ty(head, &Kind::Constraint, Free::Reject),
@@ -41,27 +51,35 @@ impl Checker<'_> {
             if let Some(dictionary) = dictionary_type(&constraint) {
                 self.check(from, &dictionary);
             }
-            return Err(
-                "a named dictionary is outside the domain: a bundle is about an instance".into(),
-            );
+            // a bundle of a named dictionary is about the definition of a
+            // top-level value; one supplied at run time has none to read
+            let named = unparen(from);
+            return match self.typing.names.get(&named.range()) {
+                Some(Ref::Value { module, name }) if named.kind == K::NameExpr => {
+                    Ok((constraint, Some((module.clone(), name.clone()))))
+                }
+                _ => Err(format!(
+                    "`{}` is no top-level value: name the dictionary, since a bundle reads \
+                     the definition of the value it is about",
+                    from.text(self.text).trim()
+                )),
+            };
         }
         if constraint != Type::Error {
             self.want(constraint.clone(), self.span(goal));
         }
-        Ok(constraint)
+        Ok((constraint, None))
     }
 
     /// What a `lawful` goal states, once its types are settled.
-    pub(super) fn bundle_goal(
-        &mut self,
-        lawful: Result<Type, String>,
-        data: &mut logic::Data,
-    ) -> GoalType {
+    pub(super) fn bundle_goal(&mut self, lawful: Lawful, data: &mut logic::Data) -> GoalType {
         match lawful {
-            Ok(constraint) => {
+            Ok((constraint, subject)) => {
                 let constraint = self.zonk(&constraint);
                 self.bundle(&constraint, data)
-                    .map_or(GoalType::Malformed, GoalType::Lawful)
+                    .map_or(GoalType::Malformed, |bundle| {
+                        GoalType::Lawful(Bundle { subject, ..bundle })
+                    })
             }
             Err(why) => GoalType::Outside(why),
         }
@@ -82,12 +100,20 @@ impl Checker<'_> {
                 self.bundle(&s.substitute(&subst), data)?,
             ));
         }
-        let args = args.iter().map(|a| self.logic_type(a, data)).collect();
+        // a transparent alias is the type it stands for, as a lemma states it
+        let args = (args.iter())
+            .map(|a| {
+                let a = self.unaliased(a);
+                self.logic_type(&a, data)
+            })
+            .collect();
         Some(Bundle {
             module,
             class,
             args,
             supers,
+            head: constraint.clone(),
+            subject: None,
         })
     }
 
@@ -106,6 +132,12 @@ impl Checker<'_> {
             }
         }
     }
+}
+
+/// The named dictionary of a `lawful C T from d` goal, `d` without its
+/// parentheses.
+pub fn named_subject(goal: &Node) -> Option<&Node> {
+    goal.nodes().nth(1).map(unparen)
 }
 
 /// The record `node` is, through the blocks that hold it.

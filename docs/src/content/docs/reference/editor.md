@@ -344,8 +344,72 @@ verified with (7.1.0-beta), and the Flick checker never depends on it.
 
 ## Interactive REPL
 
-For interactive exploration alongside editor workflows, run `flick repl` in a
-terminal or use the [browser REPL](../../repl/). See the
+VS Code, Zed, and Emacs all connect to the per-project REPL over the
+`flick-repl/0.1` Content-Length JSON-RPC protocol (`flick repl --listen` /
+`--connect`). Each client locates the project root by the nearest `flick.toml`,
+attaches to an existing project socket (`<cache>/flick/repl/session-<key>.sock`
+on Unix or `<cache>/flick/repl/session-<key>.json` TCP discovery with bearer
+token authentication), or starts a project session automatically. See the
 [REPL reference](../repl/) for the full command list, `reedline` keybindings,
-Emacs/Vi edit modes, `:paste`, `:fix`, and multi-backend `:compare` sessions.
-Dedicated editor REPL client integration over `--listen` is not yet available.
+`:paste`, `:fix`, and multi-backend `:compare` sessions, or try the
+[browser REPL](../../repl/).
+
+### VS Code REPL
+
+The VS Code extension manages one REPL session per project root (attaching to a
+running project socket or spawning `flick repl --listen stdio`) with a dedicated
+status bar item showing the active backend and busy/idle state, a **Flick REPL**
+output channel, inline ` => <value> : <type>` decorations at the end of sent
+phrases (cleared on edit or restart), and a `flick-repl` diagnostic collection
+mapped to exact buffer lines (cleared on successful re-evaluation or restart).
+
+| Command | Keybinding | Action |
+| - | - | - |
+| **Flick: Start REPL** (`flick.repl.start`) | — | Attach to or start the project REPL and open the **Flick REPL** output channel. |
+| **Flick: Send Phrase** (`flick.repl.sendPhrase`) | `Shift+Enter` | Send the enclosing top-level declaration or expression at the cursor (grouping leading `///` docs, `@attributes`, and signatures with `let`/`foreign`). |
+| **Flick: Send Selection** (`flick.repl.sendSelection`) | — | Evaluate the selected text (or the phrase at cursor when empty). |
+| **Flick: Send File** (`flick.repl.sendFile`) | — | Evaluate all top-level declarations and bare expressions in the buffer. |
+| **Flick: Interrupt** (`flick.repl.interrupt`) | — | Send a non-blocking `interrupt` RPC to stop a running expression such as `loop ()`. |
+| **Flick: Restart** (`flick.repl.restart`) | — | Restart the session, restoring declarations and clearing stale decorations and diagnostics. |
+
+### Zed REPL
+
+The Zed extension registers the `/flick-repl` slash command (`eval <expr>`,
+`status`, `interrupt`, `restart`, `backend <name>`) and ships ready-to-copy
+tasks in `editors/zed/tasks.json` backed by `flick repl --connect`:
+
+- **Flick: Open REPL Terminal** runs
+  `flick --project "$ZED_WORKTREE_ROOT" repl --connect --start`, opening a
+  streaming terminal that auto-starts the project server if needed, displays
+  all broadcast `output`, `=> <value> : <type>` results, `file:line:col`
+  diagnostics, and `[<backend>] busy/idle/restarted` state transitions, and
+  forwards `Ctrl-C` (`SIGINT`) as a non-blocking `interrupt` RPC without
+  closing the terminal.
+- **Flick: Send Phrase to REPL** (`--file "$ZED_FILE" --line "$ZED_ROW"`),
+  **Flick: Send Selection to REPL** (`--eval "$ZED_SELECTED_TEXT"`),
+  **Flick: Send File to REPL** (`--eval-file "$ZED_FILE"`),
+  **Flick: Interrupt REPL** (`--interrupt`), and
+  **Flick: Restart REPL** (`--restart`) run against the same shared project
+  session and stream results into the open REPL terminal.
+
+### Emacs REPL
+
+`editors/emacs/flick-repl.el` (GNU Emacs 29.1+ built-ins only: `comint`,
+`json`, `project`, optional `treesit`) opens a comint buffer named
+`*Flick: <project>*` speaking `flick-repl/0.1` over an existing project socket,
+TCP discovery endpoint, or spawned `flick repl --listen stdio` process.
+
+Enable `flick-repl-mode` in `.fl` buffers for the mode-line backend/busy
+indicator (`Flick[vm]` / `Flick[vm:busy]`), inline ` => <value> : <type>`
+overlays (cleared on edit or restart), exact UTF-16 buffer diagnostic overlays
+(cleared on success or restart), and keybindings:
+
+| Key | Command | Action |
+| - | - | - |
+| `C-c C-z` | `flick-repl-switch-to-repl` | Switch to `*Flick: <project>*`, starting or attaching if needed. |
+| `C-c C-e` | `flick-repl-send-phrase` | Send the top-level phrase at point. |
+| `C-c C-n` | `flick-repl-send-phrase-and-next` | Send the top-level phrase at point and move to the next phrase. |
+| `C-c C-r` | `flick-repl-send-region` | Send the active region. |
+| `C-c C-b` | `flick-repl-send-buffer` | Send the entire buffer via `evalBuffer`. |
+| `C-c C-c` | `flick-repl-interrupt` | Interrupt the active evaluation without killing the session. |
+| `C-c C-k` | `flick-repl-restart` | Restart the session, restoring declarations and clearing stale overlays. |

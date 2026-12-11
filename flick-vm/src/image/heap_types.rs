@@ -24,7 +24,7 @@ pub(crate) struct SnapNode {
     pub(crate) data: SnapObject,
 }
 
-/// Serialized representation of [`crate::tier0::Value`].
+/// Serialized representation of [`crate::reference::Value`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SnapValue {
     Unit,
@@ -210,7 +210,7 @@ pub(crate) struct SnapCliSpec {
     pub(crate) handler: Option<SnapValue>,
 }
 
-/// Serialized representation of serializable [`crate::tier0::Data`] heap objects.
+/// Serialized representation of serializable [`crate::reference::Data`] heap objects.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) enum SnapObject {
     String(String),

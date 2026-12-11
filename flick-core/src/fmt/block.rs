@@ -207,6 +207,10 @@ impl<'a> Printer<'a> {
     /// proof follows its `=` as the body of a `let` does.
     pub fn proof(&mut self, n: &'a Node) -> Doc<'a> {
         let a = self.a;
+        // a contract's requirement states a proof without giving one
+        if position(n, K::Eq).is_none() {
+            return self.law(n);
+        }
         let (Some(at), Some(eq), Some(block)) = (
             position(n, K::WhereKw),
             position(n, K::Eq),

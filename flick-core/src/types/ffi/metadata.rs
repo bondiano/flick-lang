@@ -119,6 +119,12 @@ impl Checker<'_> {
                     Some(i) => info.adapter.owned.push(i),
                     None => self.bad_meta(item, "`owned` takes the position of an argument, from 0"),
                 },
+                "passes" if is_native => self.bad_meta(
+                    item,
+                    "an `@native` body's own Flick body tells which rows it passes through",
+                ),
+                // read with the signature by `foreign_passes`, which an interface needs
+                "passes" => {}
                 "retention" => match word(0) {
                     Some("call") => retention = Some(Retention::Call),
                     Some("owner") => retention = Some(Retention::Owner),

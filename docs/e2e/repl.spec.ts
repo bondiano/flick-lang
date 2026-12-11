@@ -87,9 +87,9 @@ test("the REPL editor shows a visible caret, readable completions in dark and li
   await page.keyboard.press("ControlOrMeta+a");
   await page.keyboard.insertText("1 + 2");
   await page.keyboard.press("Enter");
-  // Ready means the compiler and VM have loaded; the first phrase also checks
-  // and lowers the standard library modules it needs, once per session.
-  await expect(page.locator(".fr-cell").first()).toContainText("3 : Int", { timeout: 30_000 });
+  // The worker prepares the standard library before Ready, so the first phrase
+  // gets the bound of the later ones.
+  await expect(page.locator(".fr-cell").first()).toContainText("3 : Int", { timeout: 15_000 });
 
   await page.keyboard.insertText("let! x = 10 + 10");
   await page.keyboard.press("Enter");
@@ -144,11 +144,11 @@ test("the REPL :bc inspector and :doc Markdown view render rich interactive outp
   await expect(docCell.locator(".fr-doc-body pre code")).toContainText("double 21");
   expect(await docCell.locator(".fr-doc-body").textContent()).not.toContain("```");
 
-  // `:bc double 21` opens the interactive Tier-1 register VM inspector.
+  // `:bc double 21` opens the interactive Engine register VM inspector.
   await page.keyboard.insertText(":bc double 21");
   await page.keyboard.press("Enter");
   const bcCell = page.locator(".fr-cell").nth(2);
-  await expect(bcCell.locator(".fr-bc-station")).toContainText("TIER-1 VM", { timeout: 20_000 });
+  await expect(bcCell.locator(".fr-bc-station")).toContainText("ENGINE VM", { timeout: 20_000 });
   await expect(bcCell.locator(".fr-bc-profile")).toHaveText("DEBUG");
   await expect(bcCell.locator(".fr-bc-fn").first()).toBeVisible();
   await expect(bcCell.locator(".fr-bc-ins").first()).toBeVisible();
@@ -747,7 +747,7 @@ test("all browser REPL commands and aliases work end-to-end, while typos like :d
 
   // :bc and :bytecode (including --all --release --debug flags on record call)
   const bcCell = await run(':bc describe { name="test"; seen=2 }');
-  await expect(bcCell.locator(".fr-bc-station")).toContainText("TIER-1 VM", { timeout: 25_000 });
+  await expect(bcCell.locator(".fr-bc-station")).toContainText("ENGINE VM", { timeout: 25_000 });
   const bytecodeCell = await run(':bytecode --release --all describe { name = "test"; seen = 2 }');
   await expect(bytecodeCell.locator(".fr-bc-profile")).toHaveText("RELEASE", { timeout: 25_000 });
 

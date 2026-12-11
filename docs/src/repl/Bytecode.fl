@@ -115,7 +115,7 @@ let render_bc_header model m cell_id bc raw_text =
   ui {
     div { class_name = "fr-bc-head" }
       div { class_name = "fr-bc-title" }
-        span { class_name = "fr-bc-station" } (text (tr m.locale "TIER-1 VM" "ВМ TIER-1"))
+        span { class_name = "fr-bc-station" } (text (tr m.locale "ENGINE VM" "ДВИЖОК ВМ"))
         span {
           class_name = if bc.release then "fr-bc-profile fr-bc-profile-rel" else "fr-bc-profile"
         }

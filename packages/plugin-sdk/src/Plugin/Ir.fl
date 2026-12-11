@@ -49,7 +49,7 @@ let compatible_version version =
     if start == end_ then None else digits start 0u64
   match String.split "." version with
   | [major, minor, patch, ..._] ->
-    number major == Some 0u64 && number minor == Some 22u64 && Option.is_some (number patch)
+    number major == Some 0u64 && number minor == Some 24u64 && Option.is_some (number patch)
   | _ -> false
 
 decode : Bytes.Bytes -> Result String Snapshot

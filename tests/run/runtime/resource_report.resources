@@ -1,0 +1,15 @@
+resources:
+main 1
+  scope 1.1
+    opened #1 acquire_release tests/run/runtime/resource_report.fl:22
+    opened #2 add_finalizer tests/run/runtime/resource_report.fl:40
+    opened #3 acquire_release tests/run/runtime/resource_report.fl:22
+    scope 1.1.1
+      opened #1 add_close tests/run/runtime/resource_report.fl:42
+      opened #2 add_close tests/run/runtime/resource_report.fl:44
+      closed #2 #1
+    scope 1.1.2
+      opened #1 acquire_release tests/run/runtime/resource_report.fl:22
+      closed #1
+    closed #3 #2 #1
+exit ok

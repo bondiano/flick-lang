@@ -37,6 +37,11 @@ mod process;
 #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
 mod process_cmd;
 mod random;
+#[cfg(all(feature = "sqlite", not(target_arch = "wasm32")))]
+mod sqlite;
+mod sqlite_error;
+#[cfg(all(feature = "sqlite", not(target_arch = "wasm32")))]
+mod sqlite_values;
 
 #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
 use std::collections::{BTreeMap, BTreeSet};
@@ -49,16 +54,16 @@ use std::time::Instant;
 
 use flick_core::ir::memory::{HostPrimitive, HostServiceIntrinsic};
 
-use crate::sandbox::{
-    required_capability_for_host_primitive, required_capability_for_host_service,
-};
 #[cfg(all(
     feature = "native-host",
     not(feature = "http"),
     not(target_arch = "wasm32")
 ))]
-use crate::tier0::ClosureParts;
-use crate::tier0::{Error, Heap, Value};
+use crate::reference::ClosureParts;
+use crate::reference::{Error, Heap, Value};
+use crate::sandbox::{
+    required_capability_for_host_primitive, required_capability_for_host_service,
+};
 
 use super::hooks::VmHooks;
 use super::primitives::IsaacRng;
@@ -74,6 +79,8 @@ use http::{HttpConnEntry, HttpServerEntry};
 use http_server::CallbackFactory;
 #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
 use process::ProcessEntry;
+#[cfg(all(feature = "sqlite", not(target_arch = "wasm32")))]
+use sqlite::SqliteEntry;
 
 /// The deterministic wall clock, in milliseconds since the epoch: 2025-06-15T17:46:40Z.
 pub const MILLIS: f64 = 1_750_000_000_000.0;
@@ -122,6 +129,8 @@ pub struct HostServices {
     /// The workers' callbacks of the server the next `HttpBind` starts.
     #[cfg(all(feature = "http", not(target_arch = "wasm32")))]
     pub(crate) http_callbacks: Option<Arc<dyn CallbackFactory>>,
+    #[cfg(all(feature = "sqlite", not(target_arch = "wasm32")))]
+    pub(crate) sqlite: BTreeMap<i64, SqliteEntry>,
     #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
     pub(crate) monotonic_start: Instant,
     pub(crate) os_rng: Option<IsaacRng>,
@@ -152,6 +161,8 @@ impl HostServices {
             http_conns: BTreeMap::new(),
             #[cfg(all(feature = "http", not(target_arch = "wasm32")))]
             http_callbacks: None,
+            #[cfg(all(feature = "sqlite", not(target_arch = "wasm32")))]
+            sqlite: BTreeMap::new(),
             #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
             monotonic_start: Instant::now(),
             os_rng: None,
@@ -166,7 +177,8 @@ impl HostServices {
     }
 
     /// Returns the number of currently live native OS handles (open files,
-    /// filesystem file handles, scoped temp paths, child processes, and HTTP sockets).
+    /// filesystem file handles, scoped temp paths, child processes, HTTP
+    /// sockets, and SQLite connections).
     #[must_use]
     pub fn live_handle_count(&self) -> usize {
         #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
@@ -175,6 +187,8 @@ impl HostServices {
                 + self.fs_files.len()
                 + self.scoped_temps.len()
                 + self.processes.len();
+            #[cfg(feature = "sqlite")]
+            let base = base + self.sqlite.len();
             #[cfg(feature = "http")]
             {
                 base + self.http_servers.len() + self.http_conns.len()
@@ -233,6 +247,14 @@ impl HostServices {
                         "live child process handle is not serialized".to_owned(),
                     ));
                 }
+                #[cfg(feature = "sqlite")]
+                for id in self.sqlite.keys() {
+                    out.push((
+                        format!("sqlite#{id}"),
+                        "Vm.Sqlite.Connection".to_owned(),
+                        "open SQLite connection is not serialized".to_owned(),
+                    ));
+                }
             }
             out
         }
@@ -268,6 +290,8 @@ impl Drop for HostServices {
     fn drop(&mut self) {
         self.files.clear();
         self.fs_files.clear();
+        #[cfg(feature = "sqlite")]
+        self.sqlite.clear();
         #[cfg(feature = "http")]
         {
             self.http_conns.clear();
@@ -425,6 +449,30 @@ pub(crate) fn run_service_with_hooks(
                 ))
             }
         }
+
+        H::SqliteOpen | H::SqliteClose | H::SqliteQuery | H::SqliteExecute => {
+            #[cfg(feature = "sqlite")]
+            {
+                sqlite::run(heap, op, args, hooks)
+            }
+            #[cfg(not(feature = "sqlite"))]
+            {
+                sqlite_unavailable(heap, op)
+            }
+        }
+    }
+}
+
+/// A runtime without SQLite fails an open with a typed `Unavailable`, so a
+/// program learns why; no other operation can be reached without a handle.
+#[cfg(not(all(feature = "sqlite", not(target_arch = "wasm32"))))]
+fn sqlite_unavailable(heap: &mut Heap, op: HostServiceIntrinsic) -> Result<Value, Error> {
+    if op == HostServiceIntrinsic::SqliteOpen {
+        sqlite_error::unavailable(heap, sqlite_error::NOT_BUILT)
+    } else {
+        Err(Error::UnsupportedOperation(
+            "SQLite requires building flick-vm with the `sqlite` feature",
+        ))
     }
 }
 
@@ -443,6 +491,15 @@ pub(crate) fn run_service_with_hooks(
             capability,
             binding,
         });
+    }
+    if matches!(
+        op,
+        HostServiceIntrinsic::SqliteOpen
+            | HostServiceIntrinsic::SqliteClose
+            | HostServiceIntrinsic::SqliteQuery
+            | HostServiceIntrinsic::SqliteExecute
+    ) {
+        return sqlite_unavailable(heap, op);
     }
     Err(Error::UnsupportedOperation(
         "host filesystem and process services require native-host",

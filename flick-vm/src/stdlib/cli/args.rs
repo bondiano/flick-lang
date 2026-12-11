@@ -480,8 +480,8 @@ pub(super) fn bool_value(value: &str) -> Option<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::reference::Value;
     use crate::stdlib::cli::CliParam;
-    use crate::tier0::Value;
 
     fn spec() -> CliSpec {
         CliSpec {

@@ -99,6 +99,7 @@ pub(super) fn program(
         // its `@native` clauses as the build's environment selects them
         let mut module = builtins.module_for(i, compilation.native_overrides.as_ref());
         module.each_span_mut(&mut |s| s.file = builtin_files[s.file.index() as usize]);
+        module.builtin = true;
         modules.push(module);
     }
     let own: Vec<&str> = compilation

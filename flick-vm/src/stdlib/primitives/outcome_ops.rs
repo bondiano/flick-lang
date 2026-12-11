@@ -6,7 +6,7 @@ use flick_core::ir::memory::OutcomeIntrinsic;
 use super::cause_ops::{append_cause_reasons, drop_stored, run_cause};
 use super::list_ops::slice_reps;
 use super::{Data, Error, ExitData, Fuel, Heap, Value, charge};
-use crate::tier0::causes::{CauseData, Reason, StoredReason};
+use crate::reference::causes::{CauseData, Reason, StoredReason};
 
 pub(super) fn run(
     heap: &mut Heap,

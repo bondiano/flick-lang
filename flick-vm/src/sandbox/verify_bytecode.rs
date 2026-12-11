@@ -1,6 +1,6 @@
-//! Security verifier for tier-1 register bytecode ([`Prepared`]).
+//! Security verifier for Engine register bytecode ([`Prepared`]).
 //!
-//! Validates every structural invariant before tier-1 execution or future
+//! Validates every structural invariant before Engine execution or future
 //! native-region compilation:
 //! - function / `ir_codes` / `code_indices` table consistency
 //! - entry and global initializer indices (and zero-parameter initializers)
@@ -19,9 +19,9 @@ use flick_core::ir::memory::{HostPrimitive, Intrinsic};
 
 use super::verify_bytecode_instr::verify_instr;
 use super::verify_bytecode_opt_tables::verify_opt_tables;
-use crate::tier1::opcode::{CompiledFunction, Instr, Prepared};
+use crate::engine::opcode::{CompiledFunction, Instr, Prepared};
 
-/// Structured error returned when tier-1 register bytecode fails verification.
+/// Structured error returned when Engine register bytecode fails verification.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BytecodeVerifyError {
     pub function: Option<usize>,
@@ -68,7 +68,7 @@ impl fmt::Display for BytecodeVerifyError {
 impl error::Error for BytecodeVerifyError {}
 
 /// Verifies every table, index, register/var slot bound, branch target, arity,
-/// and handler-frame invariant of a tier-1 [`Prepared`] bytecode image.
+/// and handler-frame invariant of an Engine [`Prepared`] bytecode image.
 ///
 /// # Errors
 /// Returns [`BytecodeVerifyError`] identifying the offending function and PC on

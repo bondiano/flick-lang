@@ -536,3 +536,27 @@ let main () =
         "unexpected stdout: {stdout}"
     );
 }
+
+#[test]
+fn explicit_unit_calls_evaluate_arguments_and_preserve_higher_order_stages() {
+    let source = r#"module App exposing (main)
+
+import Host
+import Platform
+
+answer : Unit -> Int
+let answer () = 42
+
+apply : (Unit -> Int) -> Int
+let apply f = f ()
+
+main : Unit ->{Host.Console} Unit
+let main () =
+  let n = answer (Platform.stdout_line "argument")
+  let m = apply (fun () -> n + 1)
+  Platform.stdout_line (show (m + apply answer))
+"#;
+    for output in [build(source), build_release(source)] {
+        assert_eq!(run_go(&write_go_project(&output, &[])), "argument\n85\n");
+    }
+}

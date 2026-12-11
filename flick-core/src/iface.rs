@@ -13,10 +13,14 @@ use serde::{Deserialize, Serialize};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::types::Form;
 pub use crate::types::Variance;
-use crate::types::{EnumLit, Instance, ModuleSignature, Type, TypeDef};
+use crate::types::{Instance, ModuleSignature, Type, TypeDef};
 
+mod abi;
+mod certificate;
 mod invariant;
 mod template;
+pub use abi::{Abi, ConstructorAbi, Data, Dictionary, Summary, Target};
+pub use certificate::{Certificate, certificates};
 pub use invariant::{CheckOf, Invariant};
 pub use template::{
     BindingOrigin, CalleeOrigin, ExpansionFrame, LexicalScope, ModuleTemplate, StaticArgument,
@@ -24,7 +28,7 @@ pub use template::{
 };
 
 /// Bumped for schema changes or incompatible embedded-IR execution contracts.
-pub const IFACE_VERSION: u32 = 49;
+pub const IFACE_VERSION: u32 = 50;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -200,6 +204,10 @@ pub struct Interface {
     /// compiler a sort and a map's code.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub suspended: Vec<(String, Vec<usize>)>,
+    /// The service rows each value passes through: it takes no runtime step
+    /// of its own beyond calls at those rows and raises.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub passes: Vec<(String, Vec<String>)>,
     /// The parameters each exported value's definition names, where it
     /// names some: `let f a b = …` names two. Applying `f` to fewer
     /// arguments only builds a function, so an importer's canonical form
@@ -219,6 +227,9 @@ pub struct Interface {
     /// as `M.name` (`docs/formal/proofs.md` §7). A proof is no value.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub proofs: Vec<String>,
+    /// Which of `proofs` certify a named dictionary, for module contracts.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub certificates: Vec<Certificate>,
     /// How compiled code represents what the module defines; written by a build.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub abi: Option<Abi>,
@@ -251,82 +262,6 @@ pub struct Interface {
 #[allow(clippy::trivially_copy_pass_by_ref)]
 fn is_false(value: &bool) -> bool {
     !*value
-}
-
-/// A target compiled code of a module exists for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Target {
-    Js,
-    Go,
-}
-
-/// The ABI of a compiled module.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Abi {
-    /// The constructors of each type and error the module declares.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub data: Vec<Data>,
-    /// The dictionary of each instance the module declares.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub dictionaries: Vec<Dictionary>,
-    /// Summaries of the module's top-level values.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub values: Vec<Summary>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Data {
-    #[serde(rename = "type")]
-    pub ty: String,
-    pub constructors: Vec<ConstructorAbi>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ConstructorAbi {
-    pub name: String,
-    /// The qualified id: package, module, type and name.
-    pub id: String,
-    /// The `_tag` of its values: the name and a hash of the id; absent for
-    /// an `unboxed` or `untagged` type, whose values are their field.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub tag: Option<String>,
-    /// Fields `_0` … `_{arity - 1}`.
-    pub arity: usize,
-    /// The dictionaries a value of a GADT holds after its fields: `$0` … in
-    /// JS, the fields after the others in Go.
-    #[serde(default, skip_serializing_if = "is_zero")]
-    pub dicts: usize,
-    /// The literal its value is, for a constructor of an enum.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub literal: Option<EnumLit>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Dictionary {
-    /// The instance head, as `Dict::Instance` names it.
-    pub instance: String,
-    /// The JS export of the dictionary.
-    pub export: String,
-    /// Dictionaries of the context it takes.
-    pub context: usize,
-    pub methods: Vec<String>,
-    /// Superclasses it has a getter `$Class` for.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub supers: Vec<String>,
-}
-
-/// What an optimizing importer may rely on about a value.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Summary {
-    pub name: String,
-    /// One character per parameter of its definition: `.` pure, `!` runtime.
-    pub stages: String,
-    /// Dictionaries it takes before its parameters.
-    pub dicts: usize,
-    /// Whether applying it to all its parameters may throw or not end;
-    /// `false` only when that is certain.
-    pub partial: bool,
 }
 
 /// A fingerprint of the interface: equal fingerprints mean importers
@@ -465,12 +400,6 @@ pub fn read(bytes: &[u8], module: &str) -> Result<Interface, String> {
     }
     support::validate(&file.interface)?;
     Ok(file.interface)
-}
-
-/// Whether a count is left out of the interface file.
-#[allow(clippy::trivially_copy_pass_by_ref)]
-fn is_zero(n: &usize) -> bool {
-    *n == 0
 }
 
 #[cfg(test)]

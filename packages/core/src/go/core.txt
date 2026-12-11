@@ -210,3 +210,4 @@ optionMap2 *OptionMap2
 resultMap2 *ResultMap2
 listLength ListLength(flickrt.Value) int32
 listGet ListGet(int32, flickrt.Value) flickrt.Value
+listInitialize *ListInitialize

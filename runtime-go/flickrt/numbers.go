@@ -2,7 +2,6 @@ package flickrt
 
 import (
 	"math"
-	"math/big"
 	"strconv"
 	"strings"
 )
@@ -36,14 +35,12 @@ func StringFromNumber(n Value) Value {
 	}
 }
 
-var digits = lazyRegexp{pattern: `^[+-]?[0-9]+$`}
-
 // IntParse is `Int.parse`: optional ASCII sign and decimal ASCII digits only,
 // in ECMAScript white space and line terminators, in signed 32-bit range, with
 // -0 normalized to 0.
 func IntParse(s string) Opt[int32] {
 	text := strings.TrimFunc(s, isJSSpace)
-	if !digits.re().MatchString(text) {
+	if !isDecimalInt(text) {
 		return Opt[int32]{}
 	}
 	n, err := strconv.ParseInt(text, 10, 32)
@@ -136,24 +133,6 @@ func ShiftRightUnsignedInt(a, b int32) int32 {
 
 func NumberStrictEqual(a, b float64) bool { return a == b }
 
-func BigIntOfInt(n int32) *big.Int { return bigFromInt64(int64(n)) }
-
-// BigIntOfFloat is `BigInt.from_number`: the integer a number holds
-// exactly, of any size, and None for a fraction, NaN or an infinity.
-func BigIntOfFloat(x float64) Opt[*big.Int] {
-	if !FloatIsInteger(x) {
-		return Opt[*big.Int]{}
-	}
-	if math.Abs(x) <= 1<<53-1 {
-		return Opt[*big.Int]{Val: bigFromInt64(int64(x)), Ok: true}
-	}
-	n, _ := new(big.Float).SetFloat64(x).Int(newBig())
-	return Opt[*big.Int]{Val: n, Ok: true}
-}
-
-// BigIntString is JS `String(n)`: the decimal digits without `n`.
-func BigIntString(n *big.Int) string { return normBig(n).String() }
-
 func isDecimalInt(s string) bool {
 	if len(s) == 0 {
 		return false
@@ -172,26 +151,36 @@ func isDecimalInt(s string) bool {
 	return true
 }
 
-// BigIntParse is `BigInt.parse`: optional sign and decimal digits only,
-// in JS white space.
-func BigIntParse(s string) Opt[*big.Int] {
-	text := strings.TrimFunc(s, isJSSpace)
-	if !isDecimalInt(text) {
-		return Opt[*big.Int]{}
+func isRadixInt(s string) bool {
+	if len(s) < 3 || s[0] != '0' {
+		return false
 	}
-	if len(text) <= 18 {
-		if n, err := strconv.ParseInt(text, 10, 64); err == nil {
-			return Opt[*big.Int]{Val: bigFromInt64(n), Ok: true}
+	digits := s[2:]
+	switch s[1] {
+	case 'x', 'X':
+		for i := 0; i < len(digits); i++ {
+			c := digits[i]
+			if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
+				return false
+			}
 		}
+		return true
+	case 'o', 'O':
+		for i := 0; i < len(digits); i++ {
+			if digits[i] < '0' || digits[i] > '7' {
+				return false
+			}
+		}
+		return true
+	case 'b', 'B':
+		for i := 0; i < len(digits); i++ {
+			if digits[i] != '0' && digits[i] != '1' {
+				return false
+			}
+		}
+		return true
 	}
-	n, _ := newBig().SetString(text, 10)
-	return Opt[*big.Int]{Val: n, Ok: true}
-}
-
-// FloatOfBigInt is JS `Number(n)`: the nearest Float.
-func FloatOfBigInt(n *big.Int) float64 {
-	f, _ := normBig(n).Float64()
-	return f
+	return false
 }
 
 func FloatIsNaN(x float64) bool    { return math.IsNaN(x) }

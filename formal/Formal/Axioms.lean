@@ -20,7 +20,6 @@ import Formal.Lazy
 import Formal.Refine
 import Formal.Refine.Numbers
 import Formal.FixedWidth
-import Formal.Proofs.CheckSound
 import Formal.RT.LazyCell
 import Formal.Equiv.Context
 import Formal.Equiv.All
@@ -28,6 +27,8 @@ import Formal.Equiv.Eta
 import Formal.Equiv.EtaGlob
 import Formal.Equiv.EtaMeth
 import Formal.Equiv.EtaInst
+import Formal.Equiv.EtaSuper
+import Formal.Equiv.EtaInit
 import Formal.RecordOrder
 import Formal.RecordSpread
 import Formal.RecordFields
@@ -35,6 +36,7 @@ import Formal.TypeLiterals
 import Formal.Axioms.Memory
 import Formal.Axioms.Bytecode
 import Formal.Axioms.TypeIndex
+import Formal.Axioms.Proofs
 import Formal.HotSwap
 import Formal.Ownership
 
@@ -226,22 +228,6 @@ prints, and `#guard_msgs` turns the difference into an error.
 #guard_msgs in
 #print axioms Flick.Refine.numbers_sound
 
-/-- info: 'Flick.PT.fundamental' depends on axioms: [propext] -/
-#guard_msgs in
-#print axioms Flick.PT.fundamental
-
-/-- info: 'Flick.PT.terminates' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in
-#print axioms Flick.PT.terminates
-
-/-- info: 'Flick.PT.check_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in
-#print axioms Flick.PT.check_sound
-
-/-- info: 'Flick.PT.checkAll_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in
-#print axioms Flick.PT.checkAll_sound
-
 /-- info: 'Flick.Equiv.o1a' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Flick.Equiv.o1a
@@ -297,6 +283,26 @@ prints, and `#guard_msgs` turns the difference into an error.
 /-- info: 'Flick.Equiv.eta_meth_inst' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Flick.Equiv.eta_meth_inst
+
+/-- info: 'Flick.Equiv.eta_meth_dict' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.Equiv.eta_meth_dict
+
+/-- info: 'Flick.Equiv.eta_meth_super' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.Equiv.eta_meth_super
+
+/-- info: 'Flick.Equiv.Ends.init' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.Equiv.Ends.init
+
+/-- info: 'Flick.Equiv.eta_glob_init' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.Equiv.eta_glob_init
+
+/-- info: 'Flick.Equiv.eta_meth_init' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.Equiv.eta_meth_init
 
 /-- info: 'Flick.Equiv.PSteps.det' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in

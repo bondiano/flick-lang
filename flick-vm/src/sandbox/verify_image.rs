@@ -11,7 +11,7 @@
 //! - validates header, section bounds, manifest/interface consistency,
 //!   memory-IR function bodies, all `CodeId`/global indices and call arities,
 //!   `op_spans` bounds, heap snapshot indices/tags/field counts/acyclicity,
-//!   and embedded tier-1 prepared bytecode metadata when present
+//!   and embedded Engine prepared bytecode metadata when present
 //! - future native regions compile only from [`super::verify_bytecode`]-verified
 //!   bytecode under [`super::NATIVE_REGION_ARENA_LIMIT`] (64 MiB).
 
@@ -22,14 +22,14 @@ use flick_core::ir::memory::{self, Block, CodeId, Exit, Function, Instruction, N
 
 use super::verify_bytecode::verify_bytecode;
 pub use super::verify_cbor::{MAX_CBOR_DEPTH, verify_cbor_budget};
+use crate::engine::{self, MAX_SPEC_FUNCTIONS};
 use crate::image::{ImageError, VmImage};
-use crate::tier1::{self, MAX_SPEC_FUNCTIONS};
 
 /// Maximum permitted raw `.fvm` container size (64 MiB).
 pub const MAX_IMAGE_BYTES: usize = 64 * 1024 * 1024;
 
-/// Supported tier-1 embedded metadata version.
-const TIER1_METADATA_VERSION: u32 = 1;
+/// Supported Engine embedded metadata version.
+const ENGINE_METADATA_VERSION: u32 = 1;
 
 /// Structured error produced by [`verify_image`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -391,13 +391,13 @@ fn verify_prepared_metadata(image: &VmImage) -> Result<(), ImageError> {
     let Some(meta) = &image.prepared else {
         return Ok(());
     };
-    if meta.tier1_version != TIER1_METADATA_VERSION {
+    if meta.engine_version != ENGINE_METADATA_VERSION {
         return Err(ImageError::Corrupt(
             ImageVerifyError::new(
                 "prepared",
                 format!(
-                    "unsupported tier-1 bytecode metadata version {} (expected {TIER1_METADATA_VERSION})",
-                    meta.tier1_version
+                    "unsupported Engine bytecode metadata version {} (expected {ENGINE_METADATA_VERSION})",
+                    meta.engine_version
                 ),
             )
             .to_string(),
@@ -440,11 +440,11 @@ fn verify_prepared_metadata(image: &VmImage) -> Result<(), ImageError> {
         ));
     }
     if image.manifest.external_imports.is_empty() {
-        let prepared = tier1::prepare(&image.program, &meta.entry).map_err(|err| {
+        let prepared = engine::prepare(&image.program, &meta.entry).map_err(|err| {
             ImageError::Corrupt(
                 ImageVerifyError::new(
                     "prepared",
-                    format!("embedded tier-1 entry failed preparation: {err}"),
+                    format!("embedded Engine entry failed preparation: {err}"),
                 )
                 .to_string(),
             )

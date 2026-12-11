@@ -30,6 +30,7 @@ mod refined;
 mod short_declarations;
 mod short_function_families;
 mod short_functions;
+mod short_functions_parens;
 mod stored;
 mod structure;
 mod wrapped;

@@ -18,13 +18,13 @@ use image::SaveSummary;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 use std::sync::Arc;
 
+use flick_vm::reference::HostMode;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 use flick_vm::sandbox::WallClock;
 use flick_vm::sandbox::{Capability, SandboxConfig, verify_image_bytes};
 use flick_vm::session::{ExecutionTier, VmSession as InnerSession};
 #[cfg(any(target_arch = "wasm32", test))]
 use flick_vm::stdlib::HostCallbacks;
-use flick_vm::tier0::HostMode;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 use serde_json::Value;
 use serde_json::json;
@@ -49,7 +49,7 @@ pub struct ReplVmSession {
     host_mode: HostMode,
     sandbox: SandboxConfig,
     program_args: Vec<String>,
-    regions: bool,
+    native: bool,
     force_region_guard_fail: bool,
     active: Option<ActiveReplEval>,
     debugger: WebDebugger,
@@ -69,10 +69,10 @@ impl ReplVmSession {
             parse_repl_config(config_json.as_deref()).map_err(|err| JsValue::from_str(&err))?;
         let mut inner = InnerSession::with_sandbox(resolved.host_mode, resolved.sandbox.clone());
         inner.set_program_args(resolved.program_args.clone());
-        inner.set_tier(if resolved.regions {
-            ExecutionTier::Tier2
+        inner.set_tier(if resolved.native {
+            ExecutionTier::EngineNative
         } else {
-            ExecutionTier::Tier1
+            ExecutionTier::Engine
         });
         inner.set_force_region_guard_fail(resolved.force_region_guard_fail);
         Ok(Self {
@@ -80,7 +80,7 @@ impl ReplVmSession {
             host_mode: resolved.host_mode,
             sandbox: resolved.sandbox,
             program_args: resolved.program_args,
-            regions: resolved.regions,
+            native: resolved.native,
             force_region_guard_fail: resolved.force_region_guard_fail,
             active: None,
             debugger: WebDebugger::default(),
@@ -97,44 +97,45 @@ impl ReplVmSession {
         self.host_mode = resolved.host_mode;
         self.sandbox = resolved.sandbox.clone();
         self.program_args.clone_from(&resolved.program_args);
-        self.regions = resolved.regions;
+        self.native = resolved.native;
         self.force_region_guard_fail = resolved.force_region_guard_fail;
         self.inner.set_sandbox(resolved.sandbox);
         self.inner.set_program_args(resolved.program_args);
-        self.inner.set_tier(if resolved.regions {
-            ExecutionTier::Tier2
+        self.inner.set_tier(if resolved.native {
+            ExecutionTier::EngineNative
         } else {
-            ExecutionTier::Tier1
+            ExecutionTier::Engine
         });
         self.inner
             .set_force_region_guard_fail(resolved.force_region_guard_fail);
         Ok(())
     }
 
-    /// Enables or disables browser WebAssembly Tier-2 regions (`Tier2` vs `Tier1`).
-    pub fn set_regions_enabled(&mut self, enabled: bool) {
-        self.regions = enabled;
+    /// Runs the Engine with or without native code, the browser WebAssembly
+    /// regions (`ExecutionTier::EngineNative` or `ExecutionTier::Engine`).
+    pub fn set_native_enabled(&mut self, enabled: bool) {
+        self.native = enabled;
         self.inner.set_tier(if enabled {
-            ExecutionTier::Tier2
+            ExecutionTier::EngineNative
         } else {
-            ExecutionTier::Tier1
+            ExecutionTier::Engine
         });
     }
 
-    /// Returns whether browser WebAssembly Tier-2 regions are enabled on this REPL session.
+    /// Returns whether browser WebAssembly regions are enabled on this REPL session.
     #[must_use]
-    pub fn regions_enabled(&self) -> bool {
-        self.regions
+    pub fn native_enabled(&self) -> bool {
+        self.native
     }
 
-    /// Test hook: forces Wasm guard bailouts in Tier-2 pure regions.
+    /// Test hook: forces Wasm guard bailouts in native pure regions.
     pub fn set_force_region_guard_fail(&mut self, enabled: bool) {
         self.force_region_guard_fail = enabled;
         self.inner.set_force_region_guard_fail(enabled);
     }
 
     /// Returns JSON counters, cache size, invalidations, and live handle counts
-    /// for browser WebAssembly Tier-2 regions.
+    /// for browser WebAssembly regions.
     #[must_use]
     pub fn region_stats(&self) -> String {
         encode_region_stats(&self.inner).to_string()
@@ -278,10 +279,10 @@ impl ReplVmSession {
     pub(super) fn fresh_inner(&self) -> InnerSession {
         let mut fresh = InnerSession::with_sandbox(self.host_mode, self.sandbox.clone());
         fresh.set_program_args(self.program_args.clone());
-        fresh.set_tier(if self.regions {
-            ExecutionTier::Tier2
+        fresh.set_tier(if self.native {
+            ExecutionTier::EngineNative
         } else {
-            ExecutionTier::Tier1
+            ExecutionTier::Engine
         });
         fresh.set_force_region_guard_fail(self.force_region_guard_fail);
         #[cfg(target_arch = "wasm32")]
@@ -343,10 +344,10 @@ impl ReplVmSession {
         let resolved = parse_repl_config(config_json)?;
         let mut inner = InnerSession::with_sandbox(resolved.host_mode, resolved.sandbox.clone());
         inner.set_program_args(resolved.program_args.clone());
-        inner.set_tier(if resolved.regions {
-            ExecutionTier::Tier2
+        inner.set_tier(if resolved.native {
+            ExecutionTier::EngineNative
         } else {
-            ExecutionTier::Tier1
+            ExecutionTier::Engine
         });
         inner.set_force_region_guard_fail(resolved.force_region_guard_fail);
         Ok(Self {
@@ -354,7 +355,7 @@ impl ReplVmSession {
             host_mode: resolved.host_mode,
             sandbox: resolved.sandbox,
             program_args: resolved.program_args,
-            regions: resolved.regions,
+            native: resolved.native,
             force_region_guard_fail: resolved.force_region_guard_fail,
             active: None,
             debugger: WebDebugger::default(),

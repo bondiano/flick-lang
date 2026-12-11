@@ -84,6 +84,7 @@ fn emit_body(body: Expr, result_ty: TypeRef) -> String {
     let lang_items = language_items();
     let lang = Known::of(&lang_items);
     let module = Module {
+        builtin: false,
         name: "App".into(),
         items: vec![Item {
             kind: ItemKind::Value {

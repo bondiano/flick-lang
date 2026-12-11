@@ -170,7 +170,7 @@ fn js_parts_inner(
                 || items
                     .iter()
                     .any(|item| matches!(&item.kind, ItemKind::Foreign(f) if f.binding.inline().is_some()));
-            let part = Module {
+            let part = Module { builtin: false,
                 name: module.name.clone(),
                 types: module.types.clone(),
                 items,

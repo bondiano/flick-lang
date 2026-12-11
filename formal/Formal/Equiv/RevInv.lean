@@ -343,7 +343,8 @@ theorem Sim.unw_rev {x : Pos} {a b : Tm} (h : Sim W x a b) (hx : x = .any) {p �
 not. -/
 theorem ThR.final_rev {μ μ₂ : List Tm} {τ : Option (Nat × Nat)} {a b : Tm} (h : ThR W μ τ a b)
     (hb : Final b) (hst : StR W μ μ₂) (hB : ¬ W.B) : Final a ∨ LStep μ a := by
-  rcases h with h | ⟨E, E', n, e, e', rfl, -, hE, -, -, -, hc, -⟩
+  rcases h with h | ⟨E, E', n, e, e', rfl, -, hE, -, -, -, hc, -⟩ | ⟨-, -, -, -, -, -, -, -, -, -, hB', -⟩
+  case inr.inr => exact (hB hB').elim
   · rcases hb with hv | ⟨v, hv, rfl⟩ | ⟨p, ℓ, c, rfl⟩
     · exact (h.value_rev rfl hv hB μ hst).imp .inl id
     · exact h.raise_rev rfl rfl hv hB μ hst

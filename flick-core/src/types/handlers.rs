@@ -176,6 +176,9 @@ impl Checker<'_> {
         let inner = mem::replace(&mut self.cx.stage, outer);
         self.cx.stage.runtime |= inner.runtime;
         self.cx.stage.calls = inner.calls;
+        // a local stage handles its errors on the runtime, at once
+        let local = self.in_local_stage();
+        self.cx.stage.storage.at_once |= inner.storage.at_once || local;
         let mut errors = Caught::default();
         // the handlers run in a JS function of their own
         let returns = self.cx.stage.returns.take();
@@ -214,7 +217,7 @@ impl Checker<'_> {
             self.leave_resume(&ty, node);
         }
         self.cx.stage.returns = returns;
-        if !errors.all && self.cx.stage.pure.is_none() {
+        if !errors.all && (self.cx.stage.pure.is_none() || local) {
             self.unhandled_errors(&raised, errors.handled, span);
         }
         if let Some(needed) = needed

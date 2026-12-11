@@ -8,8 +8,8 @@ use flick_core::numeric::{Arith, Num};
 
 use super::heap_types::{HeapSnapshot, SnapNode, SnapObject, SnapValue};
 use super::{IMAGE_MAGIC, ImageError, VmImage, compiler_hash, format_hash, memory_ir_hash};
+use crate::reference::{Data, Heap, HostMode};
 use crate::session::{EvalOutcome, VmSession};
-use crate::tier0::{Data, Heap, HostMode};
 
 /// Builds module `M` with `make_adder` (`fun x -> fun y -> x + y`) and `tag` (`"secret-payload"`).
 pub(super) fn adder_module_program(module: &str) -> Program {
@@ -455,7 +455,7 @@ fn shared_dag_aliasing_ref_cycles_and_partial_applications_survive_reload() {
 #[cfg(feature = "record-shapes")]
 fn record_shape_snapshots_preserve_order_sharing_and_load_in_either_mode() {
     use crate::record_shapes::{RecordReadCache, RecordShapeConfig};
-    use crate::tier0::Value;
+    use crate::reference::Value;
 
     let shaped = RecordShapeConfig::Shared {
         read_cache: RecordReadCache::Off,

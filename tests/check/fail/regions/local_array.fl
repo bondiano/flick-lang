@@ -1,0 +1,84 @@
+module App.LocalArrayFail exposing (..)
+
+linear type Ticket = Ticket Int
+
+affine type Lease = Lease Int
+
+type alias Counter = { mut value : Int }
+
+counter : Int ->{mut s} Local s Counter
+let counter n = { value = n }
+
+// the array leaves its block
+escaped : Unit -> Unit
+let escaped () =
+  let a = mut { Local.Array.make 2 0 }
+  ignore a
+//~ FLICK-G002 @15:17-15:37
+
+// a closure that reads the array leaves its block
+viewed : Unit -> (Unit -> Int)
+let viewed () = mut {
+  let a = Local.Array.make 2 0
+  fun () -> Local.Array.length a + 1
+}
+//~ FLICK-G002 @23:3-23:37
+
+// a record holding the array leaves its block
+held : Unit -> Unit
+let held () =
+  let r = mut { { items = Local.Array.make 2 0 } }
+  ignore r
+//~ FLICK-G002 @30:17-30:49
+
+// `make` copies its one value into every slot: a linear one cannot be copied
+tickets : Unit -> Int
+let tickets () = mut {
+  let a = Local.Array.make 2 (Ticket 1)
+  Local.Array.length a
+}
+//~ FLICK-C001 @37:11-37:27
+//~ FLICK-C001 @38:3-38:21
+
+// nor an affine one
+leases : Unit -> Int
+let leases () = mut {
+  let a = Local.Array.make 2 (Lease 1)
+  Local.Array.length a
+}
+//~ FLICK-C001 @46:11-46:27
+//~ FLICK-C001 @47:3-47:21
+
+// an index outside the array fails, and a pure function must handle it
+unhandled : Unit -> Int
+let unhandled () = mut {
+  let a = Local.Array.make 2 0
+  Local.Array.get a 5
+}
+//~ FLICK-E002 @56:3-56:22
+
+// an element of an inner block cannot be stored in an outer array
+outlived : Unit -> Int
+let outlived () = mut outer {
+  let a = Local.Array.make 1 (counter 0)
+  mut inner {
+    let c = counter 5
+    try Local.Array.set a 0 c with
+    | Local.Array.IndexError _ -> ()
+  }
+  Local.Array.length a
+}
+//~ FLICK-T003 @66:29-66:30
+
+// reading an array needs its block
+outside : Local.Array.Array s Int -> Int
+let outside a =
+  try Local.Array.get a 0 with
+  | Local.Array.IndexError _ -> 0
+//~ FLICK-E001 @76:7-76:26
+
+// the storage primitives belong to the core
+forged : Int -> Int ->{mut s} Local.Array.Array s Int
+foreign forged from "flick:storage" "arrayMake"
+  retention call
+//~ FLICK-F001 @82:1-83:17

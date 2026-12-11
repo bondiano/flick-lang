@@ -1,4 +1,5 @@
-//! The invariants of refined types, as an interface carries them to importers.
+//! The invariants of refined types an interface carries
+//! (`docs/formal/refinements.md` §6).
 
 use serde::{Deserialize, Serialize};
 

@@ -1,7 +1,7 @@
 //! Tier-neutral standard primitive library, cooperative runtime helpers, and
 //! host modes shared across all Flick VM tiers.
 //!
-//! Callers (such as [`crate::tier0`] or future bytecode/JIT tiers) supply a
+//! Callers (such as [`crate::reference`] or future bytecode/JIT tiers) supply a
 //! [`VmHooks`] / [`Accounting`] implementation for fuel metering, allocation
 //! observation, stdout capture, virtual clocks, and seeded randomness. Values
 //! enter borrowed and exit owned on the caller's [`Heap`], preserving exact
@@ -11,7 +11,7 @@ use flick_core::ir::BinOp;
 use flick_core::ir::memory::{HostPrimitive, HostServiceIntrinsic, Intrinsic};
 use flick_core::numeric::Num;
 
-use crate::tier0::{Error, Heap, Value};
+use crate::reference::{Error, Heap, Value};
 
 pub(crate) mod cli;
 mod hooks;

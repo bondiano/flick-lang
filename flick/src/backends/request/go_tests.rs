@@ -36,7 +36,7 @@ fn go_descriptor() -> Descriptor {
             version: "0.3.0".into(),
         },
         backend_api: range("0.1.0", "0.2.0"),
-        ir: range("0.22.0", "0.23.0"),
+        ir: range("0.24.0", "0.25.0"),
         language: range("0.3.0", "0.4.0"),
         runtime_abis: vec![NamedRange {
             name: "flickrt".into(),
@@ -95,6 +95,7 @@ fn go_plan(out_dir: PathBuf) -> BuildPlan {
         suites: vec![],
         extras: Extras::default(),
         release: false,
+        cacheable: false,
     }
 }
 

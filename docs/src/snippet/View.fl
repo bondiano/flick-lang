@@ -1,0 +1,489 @@
+module View exposing (view)
+
+import Actions exposing (
+  analyze_now,
+  apply_preset,
+  copy_image,
+  download,
+  fit_width,
+  format_source,
+  open_playground,
+  reanalyze,
+  repaint,
+  set_background,
+  set_code,
+  set_custom_bg,
+  set_filename,
+  set_font,
+  set_font_size,
+  set_padding,
+  set_scale,
+  set_theme,
+  set_width,
+  toggle_errors,
+  toggle_inlay_hints,
+  toggle_ligatures,
+  toggle_line_numbers,
+  toggle_window_bar,
+)
+import Dom exposing (attributes, canvas_node, inline_code)
+import State exposing (
+  BackgroundOption,
+  FontOption,
+  Model,
+  Preset,
+  ThemeOption,
+  backgrounds,
+  fonts,
+  png_name,
+  presets,
+  themes,
+  tr,
+)
+import Atom
+import Ui.Event
+
+check_svg : Ui
+let check_svg =
+  Ui.html
+    (Ui.trusted_html
+      "<svg class='sn-check-icon' xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' width='12' height='12' fill='none' stroke='currentColor' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round' aria-hidden='true'><path d='M3.5 8.5 6.5 11.5 12.5 4.5'/></svg>")
+
+toggle_row : String -> Bool -> (Unit ->{Atom.Write} Unit) -> Ui
+let toggle_row label checked act =
+  attributes
+    [("role", "checkbox"), ("aria-checked", if checked then "true" else "false")]
+    (Ui.with_host
+      { ...Ui.host; class_name = Some (if checked then "sn-toggle sn-toggle-on" else "sn-toggle") }
+      (Ui.button { disabled = false; on_click = Ui.Event.latest (fun _ -> task { act () }) } [
+        Ui.span { class_name = "sn-checkbox-box" } [if checked then check_svg else Ui.empty],
+        Ui.span { class_name = "sn-toggle-label" } [Ui.text label],
+      ]))
+
+scale_button : Atom.Writable Model -> Model -> Int -> Ui
+let scale_button model m value =
+  let active = m.scale == value
+  Ui.with_host
+    {
+      ...Ui.host
+      class_name = Some (if active then "sn-pill sn-pill-on" else "sn-pill")
+      aria_pressed = Some active
+    }
+    (Ui.button
+      { disabled = false; on_click = Ui.Event.latest (fun _ -> task { set_scale model value }) }
+      [Ui.text (show value ++ "x")])
+
+font_button : Atom.Writable Model -> Model -> FontOption -> Ui
+let font_button model m font =
+  let active = m.font_id == font.id
+  Ui.keyed
+    font.id
+    (Ui.with_host
+      {
+        ...Ui.host
+        class_name = Some (if active then "sn-font-pill sn-pill-on" else "sn-font-pill")
+        aria_pressed = Some active
+      }
+      (Ui.button
+        { disabled = false; on_click = Ui.Event.latest (fun _ -> task { set_font model font.id }) }
+        [Ui.text font.label]))
+
+theme_button : Atom.Writable Model -> Model -> ThemeOption -> Ui
+let theme_button model m theme =
+  let active = m.theme_id == theme.id
+  Ui.keyed
+    theme.id
+    (Ui.with_host
+      {
+        ...Ui.host
+        class_name = Some (if active then "sn-theme-pill sn-pill-on" else "sn-theme-pill")
+        aria_pressed = Some active
+      }
+      (Ui.button
+        {
+          disabled = false
+          on_click = Ui.Event.latest (fun _ -> task { set_theme model theme.id })
+        }
+        [
+          Ui.span { class_name = "sn-theme-dot sn-td-" ++ theme.id } [],
+          Ui.span { class_name = "sn-theme-name" } [Ui.text theme.label],
+        ]))
+
+bg_swatch : Atom.Writable Model -> Model -> BackgroundOption -> Ui
+let bg_swatch model m bg =
+  let active = m.background_id == bg.id
+  let title = tr m.locale bg.label bg.label_ru
+  Ui.keyed
+    bg.id
+    (attributes
+      [("title", title)]
+      (Ui.with_host
+        {
+          ...Ui.host
+          class_name =
+            Some
+              (
+                if active then
+                  "sn-swatch sn-swatch-on sn-bg-" ++ bg.id
+                else
+                  "sn-swatch sn-bg-" ++ bg.id
+              )
+          aria_label = Some title
+          aria_pressed = Some active
+        }
+        (Ui.button
+          {
+            disabled = false
+            on_click = Ui.Event.latest (fun _ -> task { set_background model bg.id })
+          }
+          [])))
+
+preset_button : Atom.Writable Model -> Model -> Preset -> Ui
+let preset_button model m preset =
+  let active = m.code == preset.code
+  Ui.keyed
+    preset.id
+    (Ui.with_host
+      {
+        ...Ui.host
+        class_name = Some (if active then "sn-preset sn-pill-on" else "sn-preset")
+        aria_pressed = Some active
+      }
+      (Ui.button
+        {
+          disabled = false
+          on_click = Ui.Event.latest (fun _ -> task { apply_preset model preset })
+        }
+        [Ui.text (tr m.locale preset.label preset.label_ru)]))
+
+dimensions_text : Model -> String
+let dimensions_text m =
+  let dims =
+    if m.pixel_height > 0 then
+      " · " ++ show m.pixel_width ++ " × " ++ show m.pixel_height ++ " px"
+    else
+      ""
+  png_name m.filename ++ dims
+
+code_section : Atom.Writable Model -> Model -> Ui
+let code_section model m = ui {
+  div { class_name = "sn-field" }
+    span { class_name = "sn-label" } (text (tr m.locale "Code" "Код"))
+    (keyed
+      (show m.code_revision)
+      (attributes
+        [("rows", "14")]
+        (Ui.with_host
+          {
+            ...Ui.host
+            class_name = Some "sn-textarea"
+            aria_label = Some (tr m.locale "Flick source code" "Исходный код Flick")
+            auto_capitalize = Some false
+            auto_correct = Some false
+            wrap = Some false
+          }
+          (textarea {
+            value = m.code
+            placeholder = "module Main exposing (main)"
+            on_input = Ui.Event.latest (fun ev -> task { set_code model ev.value })
+          }))))
+    div { class_name = "sn-code-actions" }
+      Ui.with_host { ...Ui.host; class_name = Some "sn-btn" }
+        button {
+          disabled = m.formatting
+          on_click = Ui.Event.exhaust (fun _ -> task { format_source model })
+        }
+          (text
+            (if m.formatting then
+              tr m.locale "Formatting…" "Форматирую…"
+            else
+              tr m.locale "Format" "Форматировать"))
+      span { class_name = "sn-hint-inline" }
+        (text
+          (if m.compiler_ready then
+            tr m.locale "Compiler ready in browser." "Компилятор готов в браузере."
+          else
+            tr m.locale "Loading browser compiler…" "Загрузка компилятора в браузер…"))
+    paragraph
+      (text (tr m.locale "Put " "Напишите "))
+      (inline_code "sn-code-chip" "//  ^?")
+      (text (tr m.locale " under a name to pin its type, " " под именем, чтобы показать его тип, "))
+      (inline_code "sn-code-chip" "// ---cut---")
+      (text (tr m.locale " to hide setup lines above, and " " чтобы скрыть код выше, и "))
+      (inline_code "sn-code-chip" "// ---cut-after---")
+      (text (tr m.locale " to hide lines below." " чтобы скрыть код ниже."))
+}
+
+appearance_section : Atom.Writable Model -> Model -> Ui
+let appearance_section model m = ui {
+  div { class_name = "sn-field" }
+    span { class_name = "sn-label" } (text (tr m.locale "File name" "Имя файла"))
+    (keyed
+      (show m.filename_revision)
+      (Ui.with_host
+        {
+          ...Ui.host
+          class_name = Some "sn-input"
+          aria_label = Some (tr m.locale "File name" "Имя файла")
+        }
+        (input {
+          value = m.filename
+          placeholder = "Main.fl"
+          on_input = Ui.Event.latest (fun ev -> task { set_filename model ev.value })
+        })))
+
+  div { class_name = "sn-field" }
+    span { class_name = "sn-label" } (text (tr m.locale "Syntax theme" "Тема подсветки"))
+    Ui.with_host
+      {
+        ...Ui.host
+        role = Some "group"
+        aria_label = Some (tr m.locale "Syntax theme" "Тема подсветки")
+      }
+      div { class_name = "sn-theme-grid" } (List.map (theme_button model m) themes)
+
+  div { class_name = "sn-field" }
+    span { class_name = "sn-label" } (text (tr m.locale "Font" "Шрифт"))
+    Ui.with_host
+      { ...Ui.host; role = Some "group"; aria_label = Some (tr m.locale "Font" "Шрифт") }
+      div { class_name = "sn-font-grid" } (List.map (font_button model m) fonts)
+    div { class_name = "sn-font-meta" }
+      div { class_name = "sn-inline-number" }
+        span { class_name = "sn-sublabel" } (text (tr m.locale "Size" "Размер"))
+        (attributes
+          [("type", "number"), ("min", "11"), ("max", "24"), ("step", "1")]
+          (Ui.with_host
+            {
+              ...Ui.host
+              class_name = Some "sn-input sn-input-compact"
+              aria_label = Some (tr m.locale "Font size" "Размер шрифта")
+            }
+            (input {
+              value = show m.font_size
+              placeholder = "15"
+              on_input = Ui.Event.latest (fun ev -> task { set_font_size model ev.value })
+            })))
+      (toggle_row (tr m.locale "Ligatures" "Лигатуры") m.ligatures (fun () ->
+        toggle_ligatures model
+      ))
+}
+
+layout_section : Atom.Writable Model -> Model -> Ui
+let layout_section model m = ui {
+  div { class_name = "sn-grid-two" }
+    div { class_name = "sn-field" }
+      span { class_name = "sn-label" } (text (tr m.locale "Width" "Ширина"))
+      (keyed
+        (show m.width_revision)
+        (attributes
+          [("type", "number"), ("min", "360"), ("max", "2400"), ("step", "10")]
+          (Ui.with_host
+            {
+              ...Ui.host
+              class_name = Some "sn-input"
+              aria_label = Some (tr m.locale "Width" "Ширина")
+            }
+            (input {
+              value = show m.width
+              placeholder = "880"
+              on_input = Ui.Event.latest (fun ev -> task { set_width model ev.value })
+            }))))
+      Ui.with_host { ...Ui.host; class_name = Some "sn-btn sn-btn-fit" }
+        button { disabled = false; on_click = Ui.Event.latest (fun _ -> task { fit_width model }) }
+          (text (tr m.locale "Fit to code" "Подогнать под код"))
+
+    div { class_name = "sn-field" }
+      span { class_name = "sn-label" } (text (tr m.locale "Padding" "Отступ"))
+      (keyed
+        ("n-" ++ show m.padding_revision)
+        (attributes
+          [("type", "number"), ("min", "0"), ("max", "180"), ("step", "4")]
+          (Ui.with_host
+            {
+              ...Ui.host
+              class_name = Some "sn-input"
+              aria_label = Some (tr m.locale "Padding" "Отступ")
+            }
+            (input {
+              value = show m.padding
+              placeholder = "56"
+              on_input = Ui.Event.latest (fun ev -> task { set_padding model ev.value false })
+            }))))
+      (keyed
+        ("r-" ++ show m.padding_revision)
+        (attributes
+          [("type", "range"), ("min", "0"), ("max", "180"), ("step", "4")]
+          (Ui.with_host
+            {
+              ...Ui.host
+              class_name = Some "sn-range"
+              aria_label = Some (tr m.locale "Padding slider" "Ползунок отступа")
+            }
+            (input {
+              value = show m.padding
+              placeholder = ""
+              on_input = Ui.Event.latest (fun ev -> task { set_padding model ev.value true })
+            }))))
+}
+
+options_section : Atom.Writable Model -> Model -> Ui
+let options_section model m = ui {
+  div { class_name = "sn-field" }
+    span { class_name = "sn-label" } (text (tr m.locale "Background" "Фон"))
+    div { class_name = "sn-swatches" }
+      (Ui.each backgrounds (bg_swatch model m))
+      (attributes
+        [
+          ("type", "color"),
+          ("title", tr m.locale "Custom background color" "Свой цвет фона"),
+        ]
+        (Ui.with_host
+          {
+            ...Ui.host
+            class_name =
+              Some
+                (if m.background_id == "custom" then
+                  "sn-color-picker sn-swatch-on"
+                else
+                  "sn-color-picker")
+            aria_label = Some (tr m.locale "Custom background color" "Свой цвет фона")
+          }
+          (input {
+            value = m.custom_bg
+            placeholder = "#5b3fd6"
+            on_input = Ui.Event.latest (fun ev -> task { set_custom_bg model ev.value })
+          })))
+
+  div { class_name = "sn-toggles" }
+    (toggle_row (tr m.locale "Line numbers" "Номера строк") m.show_line_numbers (fun () ->
+      toggle_line_numbers model
+    ))
+    (toggle_row
+      (tr m.locale "Window bar with file name" "Шапка окна с именем файла")
+      m.show_window_bar
+      (fun () -> toggle_window_bar model))
+    (toggle_row
+      (tr m.locale "Errors from the compiler" "Ошибки компилятора")
+      m.show_errors
+      (fun () -> toggle_errors model))
+    (toggle_row
+      (tr m.locale "Inlay type hints" "Подсказки выведенных типов")
+      m.show_inlay_hints
+      (fun () -> toggle_inlay_hints model))
+
+  div { class_name = "sn-field" }
+    span { class_name = "sn-label" } (text (tr m.locale "Export scale" "Масштаб экспорта"))
+    Ui.with_host
+      {
+        ...Ui.host
+        role = Some "group"
+        aria_label = Some (tr m.locale "Export scale" "Масштаб экспорта")
+      }
+      div { class_name = "sn-scale-group" }
+        scale_button model m 1
+        scale_button model m 2
+        scale_button model m 3
+}
+
+controls_panel : Atom.Writable Model -> Model -> Ui
+let controls_panel model m = ui {
+  div { class_name = "sn-controls" }
+    code_section model m
+    appearance_section model m
+    layout_section model m
+    options_section model m
+}
+
+preview_panel : Atom.Writable Model -> Model -> Ui
+let preview_panel model m = ui {
+  div { class_name = "sn-preview-col" }
+    div { class_name = "sn-preview-bar" }
+      span { class_name = "sn-dims" } (text (dimensions_text m))
+      div { class_name = "sn-export-actions" }
+        Ui.with_host { ...Ui.host; class_name = Some "sn-btn" }
+          button {
+            disabled = false
+            on_click = Ui.Event.exhaust (fun _ -> task { open_playground model })
+          }
+            (text (tr m.locale "Open in Playground" "Открыть в песочнице"))
+        Ui.with_host { ...Ui.host; class_name = Some "sn-btn" }
+          button {
+            disabled = false
+            on_click = Ui.Event.exhaust (fun _ -> task { copy_image model })
+          }
+            (text (tr m.locale "Copy PNG" "Копировать PNG"))
+        Ui.with_host { ...Ui.host; class_name = Some "sn-btn sn-btn-primary" }
+          button {
+            disabled = false
+            on_click = Ui.Event.exhaust (fun _ -> task { download model })
+          }
+            (text (tr m.locale "Download PNG" "Скачать PNG"))
+    (
+      if m.notice != "" then
+        Ui.with_host
+          { ...Ui.host; role = Some "status"; aria_live = Some Ui.Polite }
+          paragraph (text m.notice)
+      else
+        empty
+    )
+    (
+      if m.fault != "" then
+        Ui.with_host
+          { ...Ui.host; role = Some "alert" }
+          div { class_name = "sn-error-banner" } (text m.fault)
+      else
+        empty
+    )
+    div { class_name = "sn-canvas-stage" }
+      div { class_name = "sn-canvas-wrap" } (canvas_node "flick-snippet-canvas" "sn-canvas")
+}
+
+view : Atom.Writable Model -> Model -> Ui
+let view model m = ui {
+  div { class_name = "sn" }
+    // Hidden microtask triggers keep canvas repaints and debounced compiler queries cancelable under `latest`.
+    Ui.with_host
+      {
+        ...Ui.host
+        id = Some "sn-render"
+        class_name = Some "sn-hidden-trigger"
+        aria_hidden = Some true
+        tab_index = Some (-1)
+      }
+      button { disabled = false; on_click = Ui.Event.latest (fun _ -> task { repaint model }) }
+    Ui.with_host
+      {
+        ...Ui.host
+        id = Some "sn-analyze"
+        class_name = Some "sn-hidden-trigger"
+        aria_hidden = Some true
+        tab_index = Some (-1)
+      }
+      button { disabled = false; on_click = Ui.Event.latest (fun _ -> task { reanalyze model }) }
+    Ui.with_host
+      {
+        ...Ui.host
+        id = Some "sn-analyze-now"
+        class_name = Some "sn-hidden-trigger"
+        aria_hidden = Some true
+        tab_index = Some (-1)
+      }
+      button { disabled = false; on_click = Ui.Event.latest (fun _ -> task { analyze_now model }) }
+
+    div { class_name = "sn-header" }
+      span { class_name = "sn-eyebrow" } (text (tr m.locale "Snippet" "Сниппет"))
+      heading (text (tr m.locale "Code image" "Картинка с кодом"))
+      paragraph
+        (text
+          (tr
+            m.locale
+            "Paste Flick, format it, choose a font and theme, pin types or compiler errors, and export a crisp PNG."
+            "Вставьте код на Flick, отформатируйте его, выберите шрифт и тему подсветки, закрепите типы или ошибки компилятора и скачайте PNG."))
+      div { class_name = "sn-presets" }
+        span { class_name = "sn-presets-label" } (text (tr m.locale "Examples:" "Примеры:"))
+        (Ui.each presets (preset_button model m))
+
+    div { class_name = "sn-layout" }
+      controls_panel model m
+      preview_panel model m
+}

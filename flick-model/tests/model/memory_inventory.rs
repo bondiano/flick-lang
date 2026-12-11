@@ -15,7 +15,7 @@ use flick_core::source::SourceMap;
 use flick_model::run;
 use flick_model::syntax::Path as ModelPath;
 use flick_test_support::files as fixture_files;
-use flick_vm::tier0::{
+use flick_vm::reference::{
     Error as MemoryError, ExecutionReport, Heap, HostBridge, HostMode, ProgramOutcome, Value,
 };
 

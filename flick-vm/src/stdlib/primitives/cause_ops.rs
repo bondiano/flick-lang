@@ -7,7 +7,7 @@ use super::outcome_ops::{
     ReasonKind, cause_of_single, decode_fiber_id, expect_cause_reasons, expect_reason, matches_kind,
 };
 use super::{Data, Error, Fuel, Heap, Value, charge};
-use crate::tier0::causes::{CauseData, CauseToken, Reason, StoredReason};
+use crate::reference::causes::{CauseData, CauseToken, Reason, StoredReason};
 
 #[path = "cause_ops/query.rs"]
 mod query;

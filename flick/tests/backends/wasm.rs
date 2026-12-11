@@ -54,29 +54,41 @@ fn a_flick_export_runs_as_a_typed_component_on_runtime_inputs() {
     }
 }
 
+/// A `mut` block, or a call of `Local.Array`, needs local storage; the
+/// built-in `Local.Array` alone does not, so other builds still succeed.
 #[test]
 fn wasm_refuses_local_storage_before_writing_an_artifact() {
-    let root = project(
-        "wasm_local_storage_capability",
-        &[
-            (
-                "flick.toml",
-                concat!(
-                    "schema-version = 1\n[project]\nkind = \"app\"\nentry = \"App.Main\"\n[build]\nenvironment = \"wasm/node\"\n",
-                    crate::official_packages!()
+    let cases = [
+        (
+            "wasm_local_storage_capability",
+            include_str!("../../../tests/run/codegen/local_state_counter.fl"),
+        ),
+        (
+            "wasm_local_array_capability",
+            include_str!("../../../tests/run/codegen/local_array.fl"),
+        ),
+    ];
+    for (name, source) in cases {
+        let root = project(
+            name,
+            &[
+                (
+                    "flick.toml",
+                    concat!(
+                        "schema-version = 1\n[project]\nkind = \"app\"\nentry = \"App.Main\"\n[build]\nenvironment = \"wasm/node\"\n",
+                        crate::official_packages!()
+                    ),
                 ),
-            ),
-            (
-                "src/App/Main.fl",
-                include_str!("../../../tests/run/codegen/local_state_counter.fl"),
-            ),
-        ],
-    );
-    let build = flick_in(&root, &["--offline", "build"]);
-    let stderr = String::from_utf8_lossy(&build.stderr);
-    assert!(!build.status.success(), "{stderr}");
-    assert!(stderr.contains("storage.local"), "{stderr}");
-    assert!(!root.join("dist/program.wasm").exists());
+                ("src/App/Main.fl", source),
+            ],
+        );
+        let build = flick_in(&root, &["--offline", "build"]);
+        let stderr = String::from_utf8_lossy(&build.stderr);
+        assert!(!build.status.success(), "{stderr}");
+        assert!(stderr.contains("FLICK-P013"), "{stderr}");
+        assert!(stderr.contains("storage.local"), "{stderr}");
+        assert!(!root.join("dist/program.wasm").exists());
+    }
 }
 
 type Nested = Result<Vec<String>, Option<String>>;

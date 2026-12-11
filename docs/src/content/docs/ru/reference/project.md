@@ -1,6 +1,6 @@
 ---
 title: "Проект"
-source_hash: d8ef2ba14ebebc1d
+source_hash: c6a2bcf600d82125
 ---
 
 Проект — каталог с `flick.toml` (см. [CLI компилятора](../cli/)).
@@ -66,7 +66,7 @@ max-params = 5
 | `build.solver-steps` | число шагов разрешения экземпляров классов для одного определения | `100000` |
 | `build.solver-depth` | глубина вложенности ограничений классов | `256` |
 | `build.labels` | что release-сборка помечает `Module.name` для инструментов отладки: `"all"` (значения всех типов с `@label`: атомы, представления, actions), `"components"` (значения вида `component`: представления и actions) или `"none"`; debug помечает всё; `flick build --labels` переопределяет | `"all"` |
-| `sql.dialect` | диалект SQL для `sql table` и `sql { … }` (см. [запросы SQL](../sql/)): `"postgresql"`; `"mysql"`, `"sqlite"`, `"clickhouse"` и `"oracle"` распознаются, но пока не поддерживаются | `"postgresql"` |
+| `sql.dialect` | диалект SQL для `sql table` и `sql { … }` (см. [запросы SQL](../sql/)): `"postgresql"` или `"sqlite"`; `"mysql"`, `"clickhouse"` и `"oracle"` распознаются, но пока не поддерживаются | `"postgresql"` |
 | `lint.allow` | коды предупреждений, о которых не сообщается, например `"FLICK-T021"`; ошибки отключить нельзя | `[]` |
 | `lint.no-let-assert` | `true` делает каждый `let assert` ошибкой (`FLICK-T027`) в `flick check`, `build`, `test` и в редакторе | `false` |
 | `lint.short-functions` | `"require"` делает `fun`, секцию, дырку применения или композицию, у которой есть более короткая равносильная форма (сама функция, аксессор, оператор, частичное применение, секция оператора или выражения, дырка применения), ошибкой с безопасным исправлением (`FLICK-T097`), `"warn"` — предупреждением, `"off"` ничего не сообщает | `"require"` |
@@ -104,7 +104,8 @@ max-params = 5
 | `target.js.ui` | спецификатор модуля, который рисует и монтирует представления вместо React (экспортирует все имена, которые `Ui` и `Action` берут из `@flick-lang/effect-ts/ui` и `@flick-lang/effect-ts/ui/react`; относительный путь — от корня проекта) | React |
 | `target.go.cgo` | логическое значение; включить cgo (`CGO_ENABLED=1`) при сборке исполняемых файлов Go | `false` |
 | `target.go.kind` | `"app"` или `"library"` (режим `"library"` объявлен, но пока отклоняется `flick/go` с `FLICK-P012`) | `"app"` |
-| `target.vm.tier` | `"0"`, `"tier0"`, `"1"`, `"tier1"`, `"2"` или `"tier2"`; уровень исполнения ВМ (`flick run`, `flick test` и `flick build --target vm --exe` по умолчанию используют уровень 2 в нативных сборках с включённой фичей `native-regions` и откатываются на `"1"` при отключённой `native-regions`; `"1"` / `"tier1"` выбирает байткод-ВМ уровня 1; `"0"` / `"tier0"` выбирает эталонный оракул уровня 0; `flick repl` по умолчанию использует уровень 0); переопределяется флагом `--vm-tier` / `--tier` | `"2"` (нативно с `native-regions`) / `"1"` |
+| `target.vm.tier` | `"reference"` или `"engine"`; уровень исполнения ВМ (`"engine"` исполняет проверенный регистровый байткод и используется по умолчанию в `flick run`, `flick test` и `flick build --target vm --exe`; `"reference"` выбирает оракул Эталон, исполняемую спецификацию, на которой всегда работает `flick repl`); значение, бывшее до переименования (`"0"`, `"tier0"`, `"1"`, `"tier1"`, `"2"`, `"tier2"`), завершается ошибкой `FLICK-P058` с названием замены; переопределяется флагом `--vm-tier` / `--tier` | `"engine"` |
+| `target.vm.native` | логическое значение; исполняет ли Движок ещё и нативный код (циклы и чистые регионы, скомпилированные Cranelift); Эталон его не учитывает; переопределяется флагом `--native on\|off` | `true` с `native-regions`, иначе `false` |
 | `target.vm.exe` | логическое значение; собирать для каждого входа `flick build --target vm` самодостаточный исполняемый файл Quickbin (`flick-<entry>`) на базе рантайма `flick-vm` | `false` |
 | `target.vm.capabilities` | `"all"`, `"pure"` или `"untrusted"`; базовый набор возможностей хоста, встраиваемый в исполняемый файл `--exe` | `"all"` |
 | `target.vm.allow-capability` | список имён возможностей (`"fs"`, `"net"`, `"process"`, `"env"`, `"clock"`, `"random"`, `"ffi"`, `"plugins"`), разрешаемых в `--exe` | `[]` |
@@ -159,7 +160,7 @@ max-params = 5
 
 - `flick/js` публикует тег `js`, взаимоисключающую ось `runtime` (`rt` по умолчанию, `effect`), аддитивную ось `adapter` (`effect-adapter`, активен при наличии `@flick-lang/effect-ts` в зависимостях проекта) и встроенные хосты `node`, `browser`, `bun` и `cloudflare`.
 - `flick/go` публикует тег `go`, аддитивную ось `cgo` (`cgo`, активен при `[target.go] cgo = true`) и встроенный хост `native`.
-- `flick/vm` публикует тег `vm` и встроенный хост `native` (`vm/native`, также оформленный в пакете `packages/vm-host`), предоставляя нативные Rust-сервисы хоста `Console`, `Clock`, `Random`, `Environment`, `Arguments`, `File`, `FileSystem` и `Process` и позволяя ограничивать пакеты и модули условиями `when = "vm"` / `@when "vm"`. Встраиваемые сессии ВМ также поддерживают изоляцию по возможностям (`fs`, `net`, `process`, `env`, `clock`, `random`, `ffi`, `plugins`), лимиты ресурсов (`fuel`, `heap_bytes`, `wall_time_ms`, `max_stack_depth`) и верификацию образов и байткода до загрузки, единую для нативных и `wasm32`-хостов (см. [Виртуальная машина](../vm/)).
+- `flick/vm` публикует тег `vm` и встроенный хост `native` (`vm/native`, также оформленный в пакете `packages/vm-host`), предоставляя нативные Rust-сервисы хоста `Console`, `Clock`, `Random`, `Environment`, `Arguments`, `File`, `FileSystem` и `Process` (а в ВМ, собранной с фичей `sqlite`, ещё сервис `Sqlite` модуля `Vm.Sqlite`) и позволяя ограничивать пакеты и модули условиями `when = "vm"` / `@when "vm"`. Встраиваемые сессии ВМ также поддерживают изоляцию по возможностям (`fs`, `net`, `process`, `env`, `clock`, `random`, `ffi`, `plugins`), лимиты ресурсов (`fuel`, `heap_bytes`, `wall_time_ms`, `max_stack_depth`) и верификацию образов и байткода до загрузки, единую для нативных и `wasm32`-хостов (см. [Виртуальная машина](../vm/)).
 - Сторонние бэкенды публикуют собственные теги, оси и хосты по той же схеме дескриптора (см. [Бэкенды](../backends/)).
 
 Библиотека (`kind = "lib"`) может также объявить раздел `[host]`, задавая именованный хост `<backend>/<name>` и дополнительные теги:

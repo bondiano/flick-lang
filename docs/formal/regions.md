@@ -1273,6 +1273,30 @@ indexed by a different region fails. The existing `scope` rules govern
 resource acquisition and finalization. A legacy `let mut` variable keeps
 its lexical binding and assignment semantics.
 
+`mut s` is an element of a row of services, beside other services and an
+error row: `->{mut s; E}` and `->{mut s, Log; E}`. A local arrow, whose
+services are `mut s` alone, and a block in a pure function may raise and
+handle typed errors but take no other runtime step. Discharge removes only
+`state(s)`: `LocalState.mem_discharge_error` keeps every error and
+`LocalState.runtime_survives_discharge` every `runtime` step, so a pure
+context still rejects them. `LocalState.discharge_handle_comm` shows that a
+`try` inside the block or around it leaves the same effects, and
+`LocalState.local_block_pure` that a body whose effects are its own state
+and handled errors leaves nothing for a pure context. An error that leaves a
+block carries its payload across the boundary like a result, so
+`LocalState.error_exit_safe` admits it on the same footprint test. Such a
+block runs its body at once (`StorageOp::AtOnce`): nothing in it can
+suspend, and no error is left for the runtime to deliver.
+
+A function of a row variable may run there when it passes the row through:
+each step of its own is a `call` at that row or a raise. The checker records
+the rows of a value's steps and judges them once its group's rows are
+solved; a foreign binding with no Flick body declares it with `passes r`.
+`LocalState.passes_local` shows that such a function, its row instantiated
+with local state alone, takes only state steps and raises, and
+`LocalState.own_step_survives` that a `runtime` step of its own survives
+every instantiation, so local code keeps rejecting it.
+
 An eager allocation inside a block contributes a state effect to its own
 `let` right-hand side. Its result has one monomorphic slot type even when
 the enclosing block can eventually discharge that effect.
@@ -1291,3 +1315,21 @@ and new value before updating the slot in place, so aliases observe the
 write. In the source corpus, two calls to `answer ()` in
 [`local_state_counter.fl`](../../tests/run/codegen/local_state_counter.fl)
 each allocate an independent counter and return 42.
+
+A local array (`Formal/LocalArray.lean`) is a length fixed when it is made
+and a slot for each index below it. `get` and `set` check the index and fail
+with `IndexError` and the length outside it: `LocalArray.set_outside` shows
+that a failed `set` leaves the array as it was, and
+`LocalArray.first_invalid` applies it to `-1` and the length.
+`LocalArray.get_set_same` and `LocalArray.get_set_other` show that an
+in-bounds write changes its own slot alone, and `LocalArray.make_empty` that
+a length below 1 makes an empty array. `LocalArray.make_shares` shows that
+`make` puts its one value in two slots, which is why elements must be
+unrestricted. An array's handle is a `handle` value of its block's region,
+so `LocalArray.handle_stays` keeps it from crossing the block's boundary.
+`LocalArray.summed_fresh` runs a block that makes four slots of 1, writes
+two and sums them to 43, allocating one new array and keeping every older
+one; `LocalArray.summed_independent` runs it twice, and the second call
+neither sees nor changes the first call's array. The corpus case
+[`local_array.fl`](../../tests/run/codegen/local_array.fl) checks the same
+outcomes on every backend.

@@ -12,12 +12,12 @@ use flick_core::ir::memory::{Name, Program};
 use flick_core::opt::perceus;
 use flick_core::source::SourceMap;
 use flick_core::{build, project};
+use flick_vm::engine::native;
+use flick_vm::engine::{self, RunStats};
 use flick_vm::image::build_static_image;
+use flick_vm::reference::{Heap, HostMode, ProgramOutcome};
 use flick_vm::sandbox::SandboxConfig;
 use flick_vm::stdlib::ConsoleSink;
-use flick_vm::tier0::{Heap, HostMode, ProgramOutcome};
-use flick_vm::tier1::{self, RunStats};
-use flick_vm::tier2;
 
 struct MemHost<'a>(&'a str);
 
@@ -102,39 +102,40 @@ fn lower_loop_program() -> (Program, Name, Name) {
 }
 
 #[test]
-fn measured_sandboxed_tier1_and_tier2_report_deterministic_counters_with_zero_leaks() {
+fn measured_sandboxed_engine_and_native_report_deterministic_counters_with_zero_leaks() {
     let (program, entry, root) = lower_loop_program();
     let sandbox = SandboxConfig::unrestricted();
     // Closed form for sum_{i=1}^{10000} (i % 7): floor(10000/7)*21 + 4*5/2 = 1428*21 + 10 = 29998.
     let expected = "29998\n";
 
-    let run_tier1 = || {
+    let run_engine = || {
         let mut heap = Heap::new();
         let mut sink = CaptureSink::default();
-        let (report, mut stats) = tier1::execute_sandboxed_main_program_outcome_with_sink_measured(
-            &mut heap,
-            &program,
-            &entry,
-            Some(&root),
-            HostMode::Deterministic,
-            Vec::new(),
-            &mut sink,
-            &sandbox,
-        )
-        .expect("tier1 measured");
+        let (report, mut stats) =
+            engine::execute_sandboxed_main_program_outcome_with_sink_measured(
+                &mut heap,
+                &program,
+                &entry,
+                Some(&root),
+                HostMode::Deterministic,
+                Vec::new(),
+                &mut sink,
+                &sandbox,
+            )
+            .expect("engine measured");
         assert!(matches!(report.outcome, ProgramOutcome::Returned(_)));
         let _ = report.outcome.release(&mut heap);
-        heap.finish().expect("tier1 zero heap leaks");
+        heap.finish().expect("engine zero heap leaks");
         stats.refresh_heap(heap.stats());
         assert_eq!(sink.stdout, expected);
         assert!(sink.stderr.is_empty());
         stats
     };
 
-    let t1_a = run_tier1();
-    let t1_b = run_tier1();
-    assert_eq!(t1_a, t1_b, "tier1 counters must be deterministic");
-    assert_eq!(t1_a.tier, "tier1");
+    let t1_a = run_engine();
+    let t1_b = run_engine();
+    assert_eq!(t1_a, t1_b, "engine counters must be deterministic");
+    assert_eq!((t1_a.tier.as_str(), t1_a.native), ("engine", false));
     assert_eq!(t1_a.allocations, t1_a.frees);
     assert!(t1_a.instructions_dispatched > 10_000);
     assert!(t1_a.frames >= 1);
@@ -144,42 +145,43 @@ fn measured_sandboxed_tier1_and_tier2_report_deterministic_counters_with_zero_le
     assert_eq!(t1_a.region_bailouts, 0);
     assert_eq!(t1_a.guard_fallbacks, 0);
 
-    let run_tier2 = || {
+    let run_native = || {
         let mut heap = Heap::new();
         let mut sink = CaptureSink::default();
-        let (report, mut stats) = tier2::execute_sandboxed_main_program_outcome_with_sink_measured(
-            &mut heap,
-            &program,
-            &entry,
-            Some(&root),
-            HostMode::Deterministic,
-            Vec::new(),
-            &mut sink,
-            &sandbox,
-        )
-        .expect("tier2 measured");
+        let (report, mut stats) =
+            native::execute_sandboxed_main_program_outcome_with_sink_measured(
+                &mut heap,
+                &program,
+                &entry,
+                Some(&root),
+                HostMode::Deterministic,
+                Vec::new(),
+                &mut sink,
+                &sandbox,
+            )
+            .expect("native measured");
         assert!(matches!(report.outcome, ProgramOutcome::Returned(_)));
         let _ = report.outcome.release(&mut heap);
-        heap.finish().expect("tier2 zero heap leaks");
+        heap.finish().expect("native zero heap leaks");
         stats.refresh_heap(heap.stats());
         assert_eq!(sink.stdout, expected);
         assert!(sink.stderr.is_empty());
         stats
     };
 
-    let t2_a = run_tier2();
-    let t2_b = run_tier2();
-    assert_eq!(t2_a, t2_b, "tier2 counters must be deterministic");
-    assert_eq!(t2_a.tier, "tier2");
+    let t2_a = run_native();
+    let t2_b = run_native();
+    assert_eq!(t2_a, t2_b, "native counters must be deterministic");
+    assert_eq!((t2_a.tier.as_str(), t2_a.native), ("engine", true));
     assert_eq!(t2_a.allocations, t2_a.frees);
     assert_eq!(t2_a.loop_bailouts, 0);
     assert_eq!(t2_a.region_bailouts, 0);
     assert_eq!(t2_a.guard_fallbacks, 0);
-    if tier2::is_native_regions_enabled() {
+    if native::is_native_regions_enabled() {
         assert_eq!(t2_a.native_calls, 1);
         assert!(
             t2_a.instructions_dispatched < t1_a.instructions_dispatched,
-            "tier2 native loop should dispatch far fewer bytecode instructions than tier1 ({} vs {})",
+            "a loop in native code should dispatch far fewer bytecode instructions than the interpreted Engine ({} vs {})",
             t2_a.instructions_dispatched,
             t1_a.instructions_dispatched,
         );
@@ -202,10 +204,11 @@ fn flick_vm_cli_stats_json_writes_file_or_stderr_without_polluting_stdout() {
     fs::write(&img_path, encoded).expect("write loop.fvm");
 
     let bin = Path::new(env!("CARGO_BIN_EXE_flick-vm"));
+    let interpreted = ["run", "--vm-tier", "engine", "--native", "off"];
 
     // 1. Default run without `--stats-json`: clean stdout, empty stderr.
     let plain = Command::new(bin)
-        .args(["run", "--vm-tier", "1"])
+        .args(interpreted)
         .arg(&img_path)
         .output()
         .expect("run plain flick-vm");
@@ -215,7 +218,8 @@ fn flick_vm_cli_stats_json_writes_file_or_stderr_without_polluting_stdout() {
 
     // 2. `--stats-json -` emits JSON on stderr while keeping stdout exact.
     let stderr_a = Command::new(bin)
-        .args(["run", "--vm-tier", "1", "--stats-json", "-"])
+        .args(interpreted)
+        .args(["--stats-json", "-"])
         .arg(&img_path)
         .output()
         .expect("run stats stderr A");
@@ -223,60 +227,69 @@ fn flick_vm_cli_stats_json_writes_file_or_stderr_without_polluting_stdout() {
     assert_eq!(String::from_utf8_lossy(&stderr_a.stdout), "29998\n");
     let stats_a: RunStats =
         serde_json::from_slice(&stderr_a.stderr).expect("parse RunStats from stderr");
-    assert_eq!(stats_a.tier, "tier1");
+    assert_eq!((stats_a.tier.as_str(), stats_a.native), ("engine", false));
+    assert_eq!((stats_a.native_calls, stats_a.region_calls), (0, 0));
     assert_eq!(stats_a.allocations, stats_a.frees);
     assert!(stats_a.instructions_dispatched > 10_000);
     assert!(stats_a.frames >= 1);
 
     let stderr_b = Command::new(bin)
-        .args(["run", "--vm-tier", "1", "--stats-json=-"])
+        .args(interpreted)
+        .arg("--stats-json=-")
         .arg(&img_path)
         .output()
         .expect("run stats stderr B");
     assert!(stderr_b.status.success(), "{stderr_b:?}");
     let stats_b: RunStats =
         serde_json::from_slice(&stderr_b.stderr).expect("parse RunStats from stderr B");
-    assert_eq!(
-        stats_a, stats_b,
-        "CLI tier1 stats JSON must be deterministic"
-    );
+    assert_eq!(stats_a, stats_b, "CLI stats JSON must be deterministic");
 
-    // 3. `--stats-json <path>` writes JSON file with empty stderr on tier 2.
-    let stats_file = dir.join("tier2-stats.json");
+    // 3. `--stats-json <path>` writes JSON file with empty stderr with native code.
+    let stats_file = dir.join("native-stats.json");
     let file_out = Command::new(bin)
-        .args(["run", "--vm-tier", "2", "--stats-json"])
+        .args([
+            "run",
+            "--vm-tier",
+            "engine",
+            "--native",
+            "on",
+            "--stats-json",
+        ])
         .arg(&stats_file)
         .arg(&img_path)
         .output()
-        .expect("run stats file tier2");
+        .expect("run stats file native");
     assert!(file_out.status.success(), "{file_out:?}");
     assert_eq!(String::from_utf8_lossy(&file_out.stdout), "29998\n");
     assert!(file_out.stderr.is_empty());
     let stats_t2: RunStats =
         serde_json::from_str(&fs::read_to_string(&stats_file).expect("read stats file"))
             .expect("parse RunStats from file");
-    assert_eq!(stats_t2.tier, "tier2");
+    assert_eq!((stats_t2.tier.as_str(), stats_t2.native), ("engine", true));
     assert_eq!(stats_t2.allocations, stats_t2.frees);
     assert_eq!(stats_t2.loop_bailouts, 0);
-    if tier2::is_native_regions_enabled() {
+    if native::is_native_regions_enabled() {
         assert_eq!(stats_t2.native_calls, 1);
         assert!(stats_t2.instructions_dispatched < stats_a.instructions_dispatched);
     }
 
-    // 4. `--vm-tier 0 --stats-json <path>` reports tier0 heap stats cleanly.
-    let t0_file = dir.join("tier0-stats.json");
+    // 4. `--vm-tier reference --stats-json <path>` reports reference heap stats cleanly.
+    let t0_file = dir.join("reference-stats.json");
     let t0_out = Command::new(bin)
-        .args(["run", "--vm-tier", "0", "--stats-json"])
+        .args(["run", "--vm-tier", "reference", "--stats-json"])
         .arg(&t0_file)
         .arg(&img_path)
         .output()
-        .expect("run stats file tier0");
+        .expect("run stats file reference");
     assert!(t0_out.status.success(), "{t0_out:?}");
     assert_eq!(String::from_utf8_lossy(&t0_out.stdout), "29998\n");
     let stats_t0: RunStats =
         serde_json::from_str(&fs::read_to_string(&t0_file).expect("read t0 stats"))
-            .expect("parse tier0 RunStats");
-    assert_eq!(stats_t0.tier, "tier0");
+            .expect("parse reference RunStats");
+    assert_eq!(
+        (stats_t0.tier.as_str(), stats_t0.native),
+        ("reference", false)
+    );
     assert_eq!(stats_t0.allocations, stats_t0.frees);
 
     // 5. Missing value for `--stats-json` exits with usage error code 2.
@@ -287,4 +300,27 @@ fn flick_vm_cli_stats_json_writes_file_or_stderr_without_polluting_stdout() {
     assert_eq!(bad.status.code(), Some(2));
 
     let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn flick_vm_cli_names_the_replacement_of_a_tier_from_before_the_rename() {
+    let bin = Path::new(env!("CARGO_BIN_EXE_flick-vm"));
+    for (digit, replacement) in [
+        ("0", "--vm-tier reference"),
+        ("1", "--vm-tier engine --native off"),
+        ("2", "--vm-tier engine"),
+    ] {
+        for old in [digit.to_owned(), format!("tier{digit}")] {
+            let out = Command::new(bin)
+                .args(["run", "--vm-tier", &old, "missing.fvm"])
+                .output()
+                .expect("run renamed tier");
+            assert_eq!(out.status.code(), Some(2), "{out:?}");
+            let err = String::from_utf8_lossy(&out.stderr);
+            assert!(
+                err.contains(&format!("VM tier `{old}` was renamed: use `{replacement}`")),
+                "{err}"
+            );
+        }
+    }
 }

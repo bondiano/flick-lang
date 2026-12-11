@@ -1,5 +1,5 @@
 //! Integration tests for [`ConsoleSink`] live streaming and buffered
-//! [`ExecutionReport`] capture across VM Tiers 0 and 1 (#1221).
+//! [`ExecutionReport`] capture across VM Reference and the Engine (#1221).
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -9,9 +9,9 @@ use flick_core::ir::memory::{Name, Program};
 use flick_core::opt::perceus;
 use flick_core::source::SourceMap;
 use flick_core::{build, project};
+use flick_vm::engine;
+use flick_vm::reference::{self, Heap, HostMode, ProgramOutcome};
 use flick_vm::stdlib::ConsoleSink;
-use flick_vm::tier0::{self, Heap, HostMode, ProgramOutcome};
-use flick_vm::tier1;
 
 struct MemHost<'a>(&'a str);
 
@@ -105,10 +105,10 @@ let main () =
         Event::Stdout("C\n".to_owned()),
     ];
 
-    // Tier 0 with live sink: exact ordered events, empty buffered report.
+    // Reference with live sink: exact ordered events, empty buffered report.
     let mut sink0 = RecordingSink::default();
     let mut h0 = Heap::new();
-    let r0 = tier0::execute_rooted_main_program_outcome_with_sink(
+    let r0 = reference::execute_rooted_main_program_outcome_with_sink(
         &mut h0,
         &program,
         &entry,
@@ -121,20 +121,20 @@ let main () =
     assert!(matches!(r0.outcome, ProgramOutcome::Returned(_)));
     assert!(
         r0.stdout.is_empty(),
-        "tier0 should not double-buffer stdout"
+        "reference should not double-buffer stdout"
     );
     assert!(
         r0.stderr.is_empty(),
-        "tier0 should not double-buffer stderr"
+        "reference should not double-buffer stderr"
     );
     assert_eq!(sink0.events, expected_events);
-    r0.outcome.release(&mut h0).expect("release tier0");
-    assert_eq!(h0.finish().expect("zero leaks tier0").live_objects, 0);
+    r0.outcome.release(&mut h0).expect("release reference");
+    assert_eq!(h0.finish().expect("zero leaks reference").live_objects, 0);
 
-    // Tier 1 with live sink: exact ordered events, empty buffered report.
+    // The Engine with live sink: exact ordered events, empty buffered report.
     let mut sink1 = RecordingSink::default();
     let mut h1 = Heap::new();
-    let r1 = tier1::execute_rooted_main_program_outcome_with_sink(
+    let r1 = engine::execute_rooted_main_program_outcome_with_sink(
         &mut h1,
         &program,
         &entry,
@@ -144,25 +144,25 @@ let main () =
         Vec::new(),
         &mut sink1,
     )
-    .expect("tier1 prepare");
+    .expect("engine prepare");
     assert!(matches!(r1.outcome, ProgramOutcome::Returned(_)));
     assert!(
         r1.stdout.is_empty(),
-        "tier1 should not double-buffer stdout"
+        "engine should not double-buffer stdout"
     );
     assert!(
         r1.stderr.is_empty(),
-        "tier1 should not double-buffer stderr"
+        "engine should not double-buffer stderr"
     );
     assert_eq!(sink1.events, expected_events);
-    r1.outcome.release(&mut h1).expect("release tier1");
-    let stats1 = h1.finish().expect("zero leaks tier1");
+    r1.outcome.release(&mut h1).expect("release engine");
+    let stats1 = h1.finish().expect("zero leaks engine");
     assert_eq!(stats1.live_objects, 0);
     assert_eq!(stats1.allocations, stats1.frees);
 
     // Programmatic buffered mode (no sink) retains full per-stream capture on both tiers.
     let mut hb0 = Heap::new();
-    let rb0 = tier0::execute_rooted_main_program_outcome_with_args(
+    let rb0 = reference::execute_rooted_main_program_outcome_with_args(
         &mut hb0,
         &program,
         &entry,
@@ -173,11 +173,11 @@ let main () =
     );
     assert_eq!(rb0.stdout, "A\nP:C\n");
     assert_eq!(rb0.stderr, "B\n");
-    rb0.outcome.release(&mut hb0).expect("release tier0 buf");
-    assert_eq!(hb0.finish().expect("zero leaks tier0 buf").live_objects, 0);
+    rb0.outcome.release(&mut hb0).expect("release ref buf");
+    assert_eq!(hb0.finish().expect("zero leaks ref buf").live_objects, 0);
 
     let mut hb1 = Heap::new();
-    let rb1 = tier1::execute_rooted_main_program_outcome_with_args(
+    let rb1 = engine::execute_rooted_main_program_outcome_with_args(
         &mut hb1,
         &program,
         &entry,
@@ -186,9 +186,9 @@ let main () =
         HostMode::LiveOs,
         Vec::new(),
     )
-    .expect("tier1 prepare buf");
+    .expect("engine prepare buf");
     assert_eq!(rb1.stdout, "A\nP:C\n");
     assert_eq!(rb1.stderr, "B\n");
-    rb1.outcome.release(&mut hb1).expect("release tier1 buf");
-    assert_eq!(hb1.finish().expect("zero leaks tier1 buf").live_objects, 0);
+    rb1.outcome.release(&mut hb1).expect("release engine buf");
+    assert_eq!(hb1.finish().expect("zero leaks engine buf").live_objects, 0);
 }

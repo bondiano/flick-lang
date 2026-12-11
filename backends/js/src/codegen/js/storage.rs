@@ -2,7 +2,7 @@ use flick_ir::{AtomicAccess, Expr, ExprKind, IrType, Stage, StorageExpr, Storage
 use flick_pretty::docvec;
 
 use super::Gen;
-use super::doc::{After, Before, Js, Stmt, object};
+use super::doc::{After, Before, Js, Stmt, call, object};
 use super::expr::key;
 
 fn borrow_callback_stage(cb: &Expr) -> Stage {
@@ -23,6 +23,25 @@ impl<'d> Gen<'_, 'd> {
         let args = &storage.operands;
         match &storage.op {
             StorageOp::Region { .. } | StorageOp::RegionParam { .. } => self.expr(&args[0]),
+            StorageOp::AtOnce if self.generator => self.expr(&args[0]),
+            StorageOp::AtOnce => {
+                // nothing to wait for and no error left: the task runs now;
+                // Flick's own runtime makes a task a thunk of its generator
+                let mut task = self.gen_block(&args[0]);
+                if self.kernel {
+                    let callable = if task.atom().is_some() {
+                        task
+                    } else {
+                        task.in_parens()
+                    };
+                    task = call(a, callable, &[]);
+                }
+                let run_in = self.rt("runIn");
+                let name = self.temp();
+                self.buf
+                    .push(self.constant(&name, call(a, run_in, &[task])));
+                self.leaf(&name)
+            }
             StorageOp::Alloc { labels, .. } => {
                 let values = self.ordered(&args.iter().collect::<Vec<_>>());
                 let entries = labels
@@ -72,6 +91,12 @@ impl<'d> Gen<'_, 'd> {
                 let stage = borrow_callback_stage(&args[1]);
                 self.app(expr, &args[1], &args[0], stage, true)
             }
+            StorageOp::ArrayMake { .. }
+            | StorageOp::ArrayFromList { .. }
+            | StorageOp::ArrayLength
+            | StorageOp::ArrayLoad { .. }
+            | StorageOp::ArrayStore { .. }
+            | StorageOp::ArrayToList { .. } => self.local_array(storage),
             StorageOp::Transfer | StorageOp::Atomic { .. } => {
                 unreachable!("backend storage capabilities checked before emission")
             }

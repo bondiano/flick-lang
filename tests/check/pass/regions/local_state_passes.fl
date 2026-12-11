@@ -1,0 +1,67 @@
+module App.LocalStatePasses exposing (..)
+
+type error Full = Full Int
+
+type alias Counter = { mut value : Int }
+
+service Probe =
+  note : Int ->{} Unit
+
+counter : Int ->{mut s} Local s Counter
+let counter n = { value = n }
+
+add : Local s Counter -> Int ->{mut s; Full} Unit
+let add c n = if c.value + n > 10 then Fail.fail (Full n) else c.value = c.value + n
+
+// takes no runtime step of its own: it passes `r` through
+each : (a ->{r; e} Unit)^c -> List a ->{r; e} Unit
+let rec each f xs =
+  match xs with
+  | [] -> ()
+  | [x, ...rest] ->
+    f x
+    each f rest
+
+// calling another such function at its own row, and raising, keep it so
+twice_each : (a ->{r; e} Unit)^c -> List a ->{r; Full | e} Unit
+let twice_each f xs = if List.is_empty xs then Fail.fail (Full 0) else List.each_effect f (xs ++ xs)
+
+summed : List Int -> Int
+let summed xs = mut {
+  let c = counter 0
+  try each (add c) xs with
+  | Full n -> c.value = -n
+  c.value
+}
+
+doubled : List Int -> Int
+let doubled xs = mut {
+  let c = counter 0
+  try twice_each (add c) xs with
+  | Full n -> c.value = c.value * 100 + n
+  c.value
+}
+
+mapped : List Int -> List Int
+let mapped xs = mut {
+  let c = counter 0
+  List.map_effect
+    (fun n ->
+      c.value = c.value + n
+      c.value
+    )
+    xs
+}
+
+// a runtime function's block may call it with any row
+noted : List Int ->{Probe} Int
+let noted xs = mut {
+  let c = counter 0
+  List.each_effect
+    (fun n ->
+      Probe.note n
+      c.value = c.value + n
+    )
+    xs
+  c.value
+}

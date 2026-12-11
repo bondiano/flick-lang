@@ -103,6 +103,7 @@ pub(super) fn materialize_specialized_modules(
             let idx = out.len();
             mod_index.insert(target_mod.clone(), idx);
             out.push(Module {
+                builtin: false,
                 name: target_mod,
                 items: vec![new_item],
                 types: Vec::new(),

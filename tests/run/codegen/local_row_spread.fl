@@ -1,0 +1,31 @@
+// An unsigned local function that updates a record with a spread keeps its open
+// row tail in backend IR and can be instantiated at multiple record shapes.
+module App.Main exposing (main)
+
+import Host
+import Platform
+
+type alias Node = { id : Int; lead : Bool; commit : Int }
+
+step_down : Int -> List Node -> List Node
+let step_down id nodes =
+  let clear node = if node.id == id then ({ ...node; lead = false }) else node
+  List.map clear nodes
+
+main : Unit ->{Host.Console; AppError} Unit
+let main () =
+  let nodes = step_down 0 [{ id = 0; lead = true; commit = 3 }]
+  Platform.stdout_line (show (List.map .commit nodes))
+  let mixed = step_down 1 [{ id = 1; lead = true; commit = 7 }, { id = 2; lead = true; commit = 9 }]
+  Platform.stdout_line (show (List.map .commit mixed))
+  Platform.stdout_line (show (List.map .lead mixed))
+  let demote r = if r.id == 0 then ({ ...r; lead = false }) else r
+  let d1 = demote { id = 0; lead = true; commit = 3 }
+  let d2 = demote { id = 0; lead = true; name = "alpha" }
+  Platform.stdout_line (show d1.commit ++ ":" ++ show d1.lead)
+  Platform.stdout_line (d2.name ++ ":" ++ show d2.lead)
+  let mark r = if r.id >= 0 then ({ ...r; tagged = true }) else ({ ...r; tagged = false })
+  let m1 = mark { id = 1; tagged = 0; note = "overwritten" }
+  let m2 = mark { id = -1; score = 42 }
+  Platform.stdout_line (m1.note ++ ":" ++ show m1.id ++ ":" ++ show m1.tagged)
+  Platform.stdout_line (show m2.score ++ ":" ++ show m2.id ++ ":" ++ show m2.tagged)

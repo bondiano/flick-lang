@@ -57,6 +57,7 @@ impl Session {
             let mut private_view = build_private_view(&spec.interface, &spec.declarations);
             private_view.private = false;
             let empty_ir = Arc::new(ir::Module {
+                builtin: false,
                 name: spec.name.clone(),
                 items: Vec::new(),
                 preambles: Vec::new(),

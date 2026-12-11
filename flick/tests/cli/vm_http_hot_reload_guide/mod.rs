@@ -249,8 +249,17 @@ fn verify_step5_save_image(repl: &mut LiveProcess, image_path: &Path, image_str:
 fn verify_step5_warm_restarts(work_dir: &Path, image_str: &str) {
     let tier_args: [&[&str]; 3] = [
         &["run", "--target", "vm", image_str],
-        &["run", "--target", "vm", "--vm-tier", "1", image_str],
-        &["run", "--target", "vm", "--vm-tier", "0", image_str],
+        &[
+            "run",
+            "--target",
+            "vm",
+            "--vm-tier",
+            "engine",
+            "--native",
+            "off",
+            image_str,
+        ],
+        &["run", "--target", "vm", "--vm-tier", "reference", image_str],
     ];
     for args in tier_args {
         let mut restarted = LiveProcess::spawn(work_dir, args, &[("PORT", "0")], false);

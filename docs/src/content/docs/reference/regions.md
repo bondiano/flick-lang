@@ -122,6 +122,120 @@ over that copy. The cell `c` and a closure that retains it must stay in
 the block. Putting the cell in a record or hiding its type in a constructor
 preserves this restriction.
 
+### Local state that fails
+
+`mut s` is an element of a row of services, so a local arrow may also fail:
+`->{mut s; Full}`. `capped 0` is `2`; `capped 2` is `30`, because the
+second `bump` fails and the handler runs on the same counter.
+
+```flick
+type error Full = Full Int
+
+type alias Counter = { mut value : Int }
+
+counter : Int ->{mut s} Local s Counter
+let counter value = { value = value }
+
+bump : Local s Counter ->{mut s; Full} Unit
+let bump c = if c.value >= 3 then Fail.fail (Full c.value) else c.value = c.value + 1
+
+capped : Int -> Int
+let capped start = mut {
+  let c = counter start
+  try
+    bump c
+    bump c
+  with
+  | Full n -> c.value = n * 10
+  c.value
+}
+```
+
+- A local arrow, `->{mut s}` or `->{mut s; E}`, runs local code alone. In its
+  body, and in a `mut` block of a pure function, the block's storage
+  operations, calls of local arrows, `Fail.fail` and `try` are allowed. Any
+  other runtime call, `Ref.get` and other `->{}` steps included, is
+  `FLICK-E001`.
+- In a pure function every error must be handled inside the block:
+  one that leaves it is `FLICK-E002`. In a local arrow it must fit the
+  arrow's own errors.
+- `->{mut s, Log; E}` is an ordinary runtime arrow that also needs the
+  region `s`. Only the `mut` block that made `s` discharges `mut s`; its other
+  services and errors go on to the enclosing function. An error that leaves
+  a block may not hold one of its cells (`FLICK-G002`).
+- A row holds one `mut` element: `->{mut s, mut t}` is `FLICK-T003`.
+
+### Functions of a row variable
+
+A function of a row variable, such as `List.each_effect`, may run local
+callbacks in a `mut` block of a pure function when it passes its row
+through: each runtime step it takes of its own is a call at that row or a
+raise. The checker decides it from the function's body, and a foreign
+binding with no Flick body declares it with `passes r` (`List.each_effect`,
+`List.map_effect`, `List.fold_effect`). A call is accepted when the row then
+holds local state of the block alone; otherwise it is `FLICK-E001`.
+
+```flick
+type alias Tally = { mut total : Int }
+
+tally : Int ->{mut s} Local s Tally
+let tally n = { total = n }
+
+total : List Int -> Int
+let total xs = mut {
+  let t = tally 0
+  List.each_effect (if _1 > 0 then t.total = t.total + _1) xs
+  t.total
+}
+```
+
+A function that also takes a step of its own, such as a `Ref.set`, does not
+pass its row through: a block of a pure function cannot call it. In a
+runtime function, a block provides `mut s` to the rows of its calls, so any
+such function may run its callbacks there.
+
+### Local arrays
+
+`Local.Array` keeps a fixed number of elements in the local state of a
+`mut` block. `make n x` has `n` elements, each `x`; `initialize n f` has
+`f 0`, …, `f (n - 1)`; `from_list xs` copies a list. A length below 1 makes
+an empty array. `get` and `set` take an index from `0` to `length a - 1`. Any
+other index, the first invalid ones `-1` and `length a` included, fails with
+`IndexError { index; length }`, and a failed `set` leaves every element as it
+was. `to_list` copies the current elements. Each call of `summed ()` makes an
+array of its own and returns `43`.
+
+```flick
+summed : Unit -> Int
+let summed () = mut {
+  let a = Local.Array.make 4 1
+  try
+    Local.Array.set a 1 20
+    Local.Array.set a 3 21
+    List.sum (Local.Array.to_list a)
+  with
+  | Local.Array.IndexError _ -> -1
+}
+```
+
+- `Array s a` belongs to the region `s` of its block. The array, a closure
+  that reads it, or a record that holds it cannot leave the block
+  (`FLICK-G002`), and outside the block an operation needs `->{mut s}`
+  (`FLICK-E001`).
+- `get` and `set` are `->{mut s; IndexError}`. A pure function handles
+  `IndexError` inside its block (`FLICK-E002`); a helper may pass it on.
+- Elements are unrestricted values: `make` puts its one value in every slot,
+  a mutable handle included, and `get` reads an element without removing it.
+  A `linear` or `affine` element is `FLICK-C001`. An element may be a handle
+  of the array's block or of an outer one, but not of an inner block
+  (`FLICK-T003`).
+- The function of `initialize` is pure, so it cannot allocate local state;
+  `make` the array, then `set` its elements.
+- JS keeps the elements in a JavaScript array and Go in a `[]Value`, so
+  `get`, `set` and `length` take constant time. Both VM tiers, Reference and
+  the Engine, keep them in a list in a cell for now: there `set` copies the
+  elements and takes time proportional to the length.
+
 ## Scoped arenas
 
 `Arena s` (`import Arena`) allocates values into storage owned by the region
@@ -305,8 +419,8 @@ let preserve_shared_record () =
 and `Formal/MemorySoundness.lean`) prove ownership balance, unboxed-aggregate
 and `CellLayout`-checked reuse rules, source-to-memory semantic equivalence,
 LIFO scope/arena close, and zero-live-object teardown for the **abstract memory
-model**. They do not certify the Rust compiler (`flick-core`), the tier-0
-counted VM (`flick-vm`), or the JS/Effect-TS/Go/future native runtimes, whose
+model**. They do not certify the Rust compiler (`flick-core`), the counted
+Reference VM (`flick-vm`), or the JS/Effect-TS/Go/future native runtimes, whose
 correspondence is validated independently by executable compiler, model,
 counterexample, and runtime test suites.
 

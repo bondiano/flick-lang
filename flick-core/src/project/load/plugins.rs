@@ -5,12 +5,12 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::mem;
-use std::path::Path;
 use std::sync::Arc;
 
 use flick_plugin::Block;
 
 mod cache;
+mod config;
 mod derive;
 mod enums;
 mod groups;
@@ -261,7 +261,8 @@ impl Loader<'_> {
             }
         }
         plugins.entry(std.to_owned()).or_insert_with(|| {
-            first_party::plugin(std).ok_or_else(|| format!("`{std}` has no linked plugin"))
+            first_party::plugin_for(std, self.sql_dialect())
+                .ok_or_else(|| format!("`{std}` has no linked plugin"))
         });
         for import in m.syntax.imports.iter().filter(|i| !i.plugins.is_empty()) {
             let module = &import.module;
@@ -448,44 +449,4 @@ fn refusal(found: &Found, package: &str, d: &flick_plugin::Diagnostic) -> Diagno
     let frame = Span::new(source.file(), source.start(), source.end());
     // a declaration of another module has no place here but the block
     placed(d, package, frame, found.whole, source.foreign())
-}
-
-impl Loader<'_> {
-    /// The component of the plugin of the dependency `package`.
-    #[cfg_attr(not(feature = "native-project"), allow(clippy::unused_self))]
-    pub(super) fn component(&self, package: &str) -> Option<&Path> {
-        #[cfg(feature = "native-project")]
-        return self.packages.plugin(package);
-        #[cfg(not(feature = "native-project"))]
-        {
-            let _ = package;
-            None
-        }
-    }
-}
-
-impl Loader<'_> {
-    /// `P042` at `at` when the manifest disables `what`, a head or a class, of
-    /// the plugin of `package`.
-    #[cfg_attr(not(feature = "native-project"), allow(clippy::unused_self))]
-    pub(super) fn disabled(&self, package: &str, what: &str, at: Span) -> Option<Diagnostic> {
-        #[cfg(not(feature = "native-project"))]
-        {
-            let _ = (package, what, at);
-            None
-        }
-        #[cfg(feature = "native-project")]
-        {
-            let grants = self.project?.config.plugins.get(package)?;
-            if !grants.disable.iter().any(|d| d == what) {
-                return None;
-            }
-            let message = format!("the manifest disables `{what}` of the plugin of `{package}`");
-            let d = Diagnostic::error(codes::P042, message, at);
-            Some(match grants.span {
-                Some(span) => d.with_related(span, "disabled here"),
-                None => d,
-            })
-        }
-    }
 }
