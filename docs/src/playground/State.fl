@@ -265,7 +265,10 @@ status : Model -> String
 let status m =
   if m.loading then
     if m.compiler == ReleaseCompiler && m.release_tag != "" then
-      tr m.locale ("Loading Flick " ++ m.release_tag ++ "…") ("Загрузка Flick " ++ m.release_tag ++ "…")
+      tr
+        m.locale
+        ("Loading Flick " ++ m.release_tag ++ "…")
+        ("Загрузка Flick " ++ m.release_tag ++ "…")
     else
       tr m.locale "Loading compiler…" "Загрузка компилятора…"
   else if m.checking then

@@ -16,7 +16,16 @@ import Actions exposing (
 import Dom exposing (attributes, notify)
 import Examples exposing (Example)
 import Icons
-import State exposing (Compiler(..), Model, Profile(..), RunMode(..), Tab(..), errors, has_tests, tr)
+import State exposing (
+  Compiler(..),
+  Model,
+  Profile(..),
+  RunMode(..),
+  Tab(..),
+  errors,
+  has_tests,
+  tr,
+)
 
 choice : String -> Bool -> Bool -> (Unit ->{Atom.Write} Unit) -> Ui
 let choice label active disabled act =
@@ -162,12 +171,12 @@ let compiler_group model m =
           aria_label = Some (tr m.locale "Compiler version" "Версия компилятора")
         }
         div { class_name = "fp-profiles fp-compilers fp-segmented" }
-          (choice_async "main" (m.compiler == MainCompiler) m.running (fun () ->
+          choice_async "main" (m.compiler == MainCompiler) m.running (fun () ->
             switch_compiler model MainCompiler
-          ))
-          (choice_async m.release_tag (m.compiler == ReleaseCompiler) m.running (fun () ->
+          )
+          choice_async m.release_tag (m.compiler == ReleaseCompiler) m.running (fun () ->
             switch_compiler model ReleaseCompiler
-          ))
+          )
     }
 
 /// The gallery: a button with the current example's name opens a native
