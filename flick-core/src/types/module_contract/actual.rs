@@ -241,7 +241,9 @@ impl<K: Kinding, I: Identities> Actual<'_, K, I> {
                     }
                 }
                 R::Value { ty, .. } => *ty = self.ty(ty, &Kind::Type)?,
-                R::Dictionary { head, .. } => *head = self.ty(head, &Kind::Constraint)?,
+                R::Dictionary { head, .. } | R::Proof { head, .. } => {
+                    *head = self.ty(head, &Kind::Constraint)?;
+                }
                 R::Nominal {
                     identity,
                     definition,

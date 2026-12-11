@@ -8,13 +8,13 @@ use flick_plugin::{
     Block, Compiler, Completion, Hole, HoleKind, Hover, Namespace, Piece, Span, Token,
 };
 
-use crate::dialect::{self, ATTRIBUTES, TITLE};
+use crate::dialect::{ATTRIBUTES, Dialect};
 use crate::table::{self, Column, Table};
 
 /// One column a line, one level in; none for a table with a wrong column,
 /// which stays as written.
-pub fn format(block: &Block, compiler: &mut dyn Compiler) -> Option<Vec<Piece>> {
-    let (table, wrong) = table::read(block, Some(compiler));
+pub fn format(block: &Block, dialect: Dialect, compiler: &mut dyn Compiler) -> Option<Vec<Piece>> {
+    let (table, wrong) = table::read(block, dialect, Some(compiler));
     let table = table.filter(|_| wrong.is_empty())?;
     let args = block.arguments();
     let text = |t: &str| Piece::Text(t.to_owned());
@@ -80,9 +80,10 @@ fn covers(span: Span, offset: u32) -> bool {
     span.start <= offset && offset < span.end
 }
 
-pub fn hover(block: &Block, offset: u32) -> Option<Hover> {
-    let (table, _) = table::read(block, None);
+pub fn hover(block: &Block, dialect: Dialect, offset: u32) -> Option<Hover> {
+    let (table, _) = table::read(block, dialect, None);
     let table = table?;
+    let title = dialect.title();
     let args = block.arguments();
     let (row, companion) = declarations(block, &table);
     let at = |span: Span, markdown: String| Some(Hover { markdown, span });
@@ -90,14 +91,14 @@ pub fn hover(block: &Block, offset: u32) -> Option<Hover> {
         if covers(word.span, offset) {
             let doc = format!(
                 "Declares the row type `{0}` and the table `{0}.table`, which queries name `{0}`: \
-                 `from row in {0}`. Dialect: {TITLE}.",
+                 `from row in {0}`. Dialect: {title}.",
                 table.name
             );
             return at(word.span, md(&format!("{row}\n{companion}"), "flick", &doc));
         }
         if covers(name.span, offset) {
             let doc = format!(
-                "A row of the {TITLE} table `{}`; in a query `{}` names the table.",
+                "A row of the {title} table `{}`; in a query `{}` names the table.",
                 table.sql, table.name
             );
             return at(name.span, md(&row, "flick", &doc));
@@ -113,7 +114,7 @@ pub fn hover(block: &Block, offset: u32) -> Option<Hover> {
     let c = table.columns.iter().find(|c| covers(c.line, offset))?;
     if covers(c.sql_at, offset) {
         let doc = format!(
-            "{TITLE} `{}`: Flick value `{}` (before a `via` codec).",
+            "{title} `{}`: Flick value `{}` (before a `via` codec).",
             c.sql.words, c.sql.flick
         );
         return at(c.sql_at, md(c.sql.words, "sql", &doc));
@@ -143,7 +144,12 @@ pub fn hover(block: &Block, offset: u32) -> Option<Hover> {
     at(word.span, md(block.text_of(word.span), "flick", &doc))
 }
 
-pub fn complete(block: &Block, offset: u32, compiler: &mut dyn Compiler) -> Vec<Completion> {
+pub fn complete(
+    block: &Block,
+    dialect: Dialect,
+    offset: u32,
+    compiler: &mut dyn Compiler,
+) -> Vec<Completion> {
     let line: Vec<Token> = (block.body().rest().iter())
         .copied()
         .filter(|t| t.span.end <= offset)
@@ -162,7 +168,7 @@ pub fn complete(block: &Block, offset: u32, compiler: &mut dyn Compiler) -> Vec<
         return Vec::new();
     };
     if let Some(via) = at("via") {
-        let sql = dialect::column_type(&words[colon + 1..]);
+        let sql = dialect.column_type(&words[colon + 1..]);
         let ty = at("as")
             .and_then(|a| words.get(a + 1..via))
             .filter(|t| !t.is_empty());
@@ -182,8 +188,8 @@ pub fn complete(block: &Block, offset: u32, compiler: &mut dyn Compiler) -> Vec<
         snippet: None,
     };
     let written = &words[colon + 1..];
-    let Some(sql) = dialect::column_type(written) else {
-        return (dialect::TYPES.iter())
+    let Some(sql) = dialect.column_type(written) else {
+        return (dialect.types().iter())
             .map(|t| item(t.words, t.flick))
             .collect();
     };
@@ -205,7 +211,9 @@ pub fn complete(block: &Block, offset: u32, compiler: &mut dyn Compiler) -> Vec<
     }
     let mut out: Vec<Completion> = (ATTRIBUTES.iter())
         .filter(|(w, _, conflicts)| {
-            !present.contains(w) && !conflicts.iter().any(|c| present.contains(c))
+            dialect.has_attribute(w)
+                && !present.contains(w)
+                && !conflicts.iter().any(|c| present.contains(c))
         })
         .map(|(w, doc, _)| item(w, doc))
         .collect();

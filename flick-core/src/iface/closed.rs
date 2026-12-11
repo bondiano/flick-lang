@@ -217,7 +217,9 @@ fn requirement_is_closed(req: &ModuleRequirement) -> bool {
             definition.as_deref().is_none_or(def_is_closed)
                 && methods.iter().all(|(_, ty)| type_is_closed(ty))
         }
-        ModuleRequirement::Dictionary { head, .. } => type_is_closed(head),
+        ModuleRequirement::Dictionary { head, .. } | ModuleRequirement::Proof { head, .. } => {
+            type_is_closed(head)
+        }
     }
 }
 

@@ -89,6 +89,9 @@ pub struct Typing {
     pub borrow_regions: HashMap<u32, String>,
     /// The public runtime values captured by each `pack M as Sig`.
     pub packs: HashMap<Range, Vec<(String, String, String)>>,
+    /// Where a contract asks for a proof: the module that declares it and
+    /// its name, replayed against that module's definitions.
+    pub certified: Vec<(Span, String, String)>,
     /// The binder of each name of the user's code that is a local, where an
     /// editor cannot find it in the tree: in a block, generated code decides
     /// which binder a name sees.

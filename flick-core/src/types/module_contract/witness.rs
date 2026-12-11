@@ -51,7 +51,9 @@ impl super::Checker<'_> {
                     }
                     continue;
                 }
-                ModuleRequirement::Value { .. } | ModuleRequirement::Dictionary { .. } => continue,
+                ModuleRequirement::Value { .. }
+                | ModuleRequirement::Dictionary { .. }
+                | ModuleRequirement::Proof { .. } => continue,
             };
             let export = identity.map_or_else(
                 || view.find(Namespace::Type, name),

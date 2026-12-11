@@ -28,7 +28,7 @@ use super::{
 };
 use crate::clock::{micros, timed};
 use crate::diagnostics::{Diagnostic, Severity, codes};
-use crate::iface::{Decl, Namespace, closed};
+use crate::iface::{Decl, Namespace, certificates, closed};
 #[cfg(feature = "native-project")]
 use crate::iface::{IFACE_VERSION, ModuleTemplate};
 use crate::ir;
@@ -52,6 +52,8 @@ use crate::types;
 
 include!("checking_file.rs");
 
+#[cfg(test)]
+mod declaration_reference_tests;
 mod graph;
 mod proof_reads;
 mod reads;
@@ -463,6 +465,7 @@ struct Checking<'a> {
 include!("checking_core.rs");
 include!("checking_reasons.rs");
 include!("checking_contracts.rs");
+include!("checking_certificates.rs");
 include!("checking_lexical.rs");
 
 include!("checking_inline.rs");
