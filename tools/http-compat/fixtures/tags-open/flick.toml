@@ -1,0 +1,7 @@
+schema-version = 1
+
+[project]
+kind = "lib"
+
+[target.js]
+runtime = "effect"

@@ -16,6 +16,7 @@ node_modules/
 /tools/dts-importer/.flick/
 /tools/bundle-size/none/.flick/
 /tools/bundle-size/fullstack/.flick/
+/tools/http-compat/fixtures/*/.flick/
 /editors/zed/target/
 /docs/research/
 /editors/vscode/dist/

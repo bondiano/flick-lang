@@ -1,0 +1,66 @@
+module Opaque.Api exposing (transform_result_api, schema_opaque_api, schema_unknown_api)
+
+import Codec
+import Schema
+
+type alias TagSlug = { slug : String }
+  deriving Schema
+
+type alias UnknownBox = { payload : Unknown }
+  deriving Schema
+
+slug_codec : PureCodec Json TagSlug
+let slug_codec =
+  Codec.transform_result
+    (fun s ->
+      if String.is_empty s then
+        Err (SchemaError [{ path = "slug"; message = "blank" }])
+      else
+        Ok { slug = s }
+    )
+    .slug
+    String.json
+
+opaque_schema : Schema String
+let opaque_schema = Schema.opaque "OpaqueToken" "custom opaque token has no JSON Schema form"
+
+opaque_codec : PureCodec Json String
+let opaque_codec = Codec.json opaque_schema
+
+unknown_codec : PureCodec Json UnknownBox
+let unknown_codec = Codec.json UnknownBox.schema
+
+ep_transform : HttpApi.Endpoint "list" (HttpApi.Request Unit Unit Unit Unit ->{r} TagSlug)
+let ep_transform =
+  HttpApi.endpoint HttpApi.Get "/api/slug" (Record.label : Record.Label "list")
+  |> HttpApi.with_success 200 slug_codec
+
+ep_opaque : HttpApi.Endpoint "list" (HttpApi.Request Unit Unit Unit Unit ->{r} String)
+let ep_opaque =
+  HttpApi.endpoint HttpApi.Get "/api/opaque" (Record.label : Record.Label "list")
+  |> HttpApi.with_success 200 opaque_codec
+
+ep_unknown : HttpApi.Endpoint "list" (HttpApi.Request Unit Unit Unit Unit ->{r} UnknownBox)
+let ep_unknown =
+  HttpApi.endpoint HttpApi.Get "/api/unknown" (Record.label : Record.Label "list")
+  |> HttpApi.with_success 200 unknown_codec
+
+transform_result_api :
+  HttpApi.Api r { tags : { list : HttpApi.Request Unit Unit Unit Unit ->{r} TagSlug } }
+let transform_result_api =
+  HttpApi.api "Opaque"
+  |> HttpApi.add_group
+    (HttpApi.group (Record.label : Record.Label "tags") |> HttpApi.add ep_transform)
+
+schema_opaque_api :
+  HttpApi.Api r { tags : { list : HttpApi.Request Unit Unit Unit Unit ->{r} String } }
+let schema_opaque_api =
+  HttpApi.api "Opaque"
+  |> HttpApi.add_group (HttpApi.group (Record.label : Record.Label "tags") |> HttpApi.add ep_opaque)
+
+schema_unknown_api :
+  HttpApi.Api r { tags : { list : HttpApi.Request Unit Unit Unit Unit ->{r} UnknownBox } }
+let schema_unknown_api =
+  HttpApi.api "Opaque"
+  |> HttpApi.add_group
+    (HttpApi.group (Record.label : Record.Label "tags") |> HttpApi.add ep_unknown)

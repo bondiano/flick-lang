@@ -451,6 +451,15 @@ conduit-e2e:
     CARGO_TARGET_DIR=target/own cargo build -p flick
     cd examples/conduit && PATH="$PWD/../../target/own/debug:$PATH" ../../target/own/debug/flick run e2e
 
+# Check released and candidate HTTP contracts in both deployment directions
+# (`old_client -> new_server` and `new_client -> old_server`) against pinned
+# fixtures, real JS/Go Flick decoders, and `examples/conduit/server` (`oasdiff 1.38.0`)
+http-compat:
+    cargo build -p flick --profile e2e --bin flick
+    pnpm -C runtime build
+    pnpm -C packages/effect-ts build
+    FLICK_BIN={{flick}} node --test tools/http-compat/*.test.mjs
+
 # Mutation-fuzz the parser and VM verifiers (the nightly CI job runs 1 000 000 inputs)
 fuzz iterations="1000000":
     FLICK_FUZZ_ITERATIONS={{iterations}} cargo test --release -p flick-core --test fuzz

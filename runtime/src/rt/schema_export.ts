@@ -109,7 +109,7 @@ const exportSchema = (schema: Witness, path: string, defs: Map<string, JsonSchem
       const properties = Object.fromEntries(description.fields.map(([, field]) =>
         [field.wire, exportSchema(field.codec, at(path, field.wire), defs)]));
       const required = description.fields.filter(([, field]) =>
-        !field.optional && field.onMissing === undefined && field.codec.kind !== "option-nullish")
+        !field.optional && field.onMissing === undefined && field.onMissingEffect === undefined && field.codec.kind !== "option-nullish")
         .map(([, field]) => field.wire);
       return {
         type: "object", properties, required,
