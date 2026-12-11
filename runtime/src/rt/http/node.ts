@@ -26,7 +26,7 @@ import {
   isRun,
   owned,
 } from "../fiber.ts";
-import { Owner, closeOwn } from "../owner.ts";
+import { Owner, closeOwn, traceOpen } from "../owner.ts";
 import {
   CLIENT_ABORT,
   type RequestSource,
@@ -317,6 +317,7 @@ export function* ownedServer(options: ServeOptions, app: App): Run {
       }
       const request = fromNode(req, out);
       const reqOwner = new Owner(owner.defects);
+      traceOpen(reqOwner, owner, "request");
       const fiber = forkNow(() => respond(app, request, req, out, reqOwner), owned(ctx, reqOwner), 1);
       if (fiber.exit === undefined) {
         if (!http1) out.once("finish", onFinish);

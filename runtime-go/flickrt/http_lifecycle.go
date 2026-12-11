@@ -90,7 +90,10 @@ func (g *httpRequests) serve(q *servedRequest, w http.ResponseWriter, r *http.Re
 			// The response handled q.exit; cleanup still observes that original
 			// outcome. Only transport failures and cleanup failures escape.
 			return finalized(exit, owner.closeFinalizers(fb, Sequential(q.exit, exit)))
-		}, func(fb *Fiber, _ *Owner) Value {
+		}, func(fb *Fiber, owner *Owner) Value {
+			if tracing {
+				traceOpen(owner, q.fiber.owner, "request")
+			}
 			return q.respond(fb, w, handler)
 		})
 	})

@@ -75,6 +75,37 @@ func TestAFinalizerNamesItsBindingAndSite(t *testing.T) {
 	}
 }
 
+// A request or a launched layer opens an owner of its own, which the trace
+// names by its kind, inside the owner of its caller, and closes it.
+func TestARequestOwnerIsTraced(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "trace")
+	tracePath, tracing, traceFile = path, true, nil
+	defer func() {
+		_ = traceFile.Close()
+		tracePath, tracing, traceFile = "", false, nil
+	}()
+	unit := Eff(func(*Fiber) Value { return Unit })
+	Scope(rootFiber(), func(fb *Fiber, _, _ Value) Value {
+		return ownedAs(fb, "request", func(fb *Fiber, _ *Owner) Value { return AddFinalizer(fb, unit) })
+	})
+	text, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(text)), "\n")
+	scope := strings.TrimSuffix(strings.TrimPrefix(lines[0], `{"e":"open","o":`), `,"p":0,"k":"scope"}`)
+	want := []string{`,"p":` + scope + `,"k":"request"}`, `{"e":"fin",`, `"c":"C0"}`, `"c":"C6"}`}
+	at := 0
+	for _, line := range lines[1:] {
+		if at < len(want) && strings.Contains(line, want[at]) {
+			at++
+		}
+	}
+	if at != len(want) {
+		t.Errorf("a request owner inside scope %s: found %d of %d in\n%s", scope, at, len(want), text)
+	}
+}
+
 // fromFlick passes owner evidence as the generated code of a Flick call
 // does; it stays last, as its directive names the lines after it.
 func fromFlick(fb *Fiber, owner Value) *Fiber {

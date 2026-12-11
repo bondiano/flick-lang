@@ -19,7 +19,9 @@ import (
 // Events, with `o` an owner, `f` a child, `i` the place of a finalizer
 // among those of its owner, `l` a layer, `t` a foreign call:
 //
-//	open o p k     an owner `k` (main, scope, provide) opens inside `p` (0: none)
+//	open o p k     an owner `k` opens inside `p` (0: none): main, scope,
+//	               provide, request (of an HTTP or RPC server), launch (a
+//	               launched layer); on JS also atom, task, facade, repl
 //	phase o c      its close reaches phase `c` (C0…C6, §3.3)
 //	spawn o f      a child and its watcher are registered
 //	refuse o       a spawn into a closing owner fails
