@@ -1,5 +1,6 @@
 dist/
 .flick/
+.compat-artifacts/
 test-results/
 playwright-report/
 *.d.fl.ts
