@@ -16,6 +16,7 @@ use super::super::holes::has_hole;
 use super::super::pipes::composes;
 use super::super::sections::section_holes;
 use std::fmt::Write as _;
+use std::ptr;
 
 use super::super::{Checker, ShortFunctions};
 use super::single;
@@ -65,6 +66,12 @@ impl Family {
             Family::Reference | Family::PartialApplication => Safety::ProvenSafe,
             _ => Safety::DesugaringEquivalent,
         }
+    }
+
+    /// Whether this family's unparenthesized spelling is an application
+    /// (`f a` or `f a _`), which needs parentheses in a tighter syntactic position.
+    fn is_application(self) -> bool {
+        matches!(self, Family::PartialApplication | Family::ApplicationHole)
     }
 }
 
@@ -180,14 +187,15 @@ impl Checker<'_> {
         let (start, end) = declaration.unwrap_or_else(|| whole.range());
         let written = self.text[start as usize..end as usize].trim().to_owned();
         let before = (tokens(&written), family);
+        let needs_parens = declaration.is_none() && self.needs_parens(whole);
         let Some((form, after)) = forms
             .into_iter()
             .map(|(text, family)| {
                 let text = if declaration.is_some() {
                     format!("= {text}")
-                } else if whole.kind == K::ParenExpr && text.contains(' ') && !text.starts_with('(')
-                {
-                    // `f a` or `f a _` keeps the parentheses it replaces
+                } else if needs_parens && family.is_application() {
+                    // `f a` or `f a _` needs parentheses where a surrounding
+                    // call or postfix step binds tighter than application
                     format!("({text})")
                 } else {
                     text
@@ -227,6 +235,18 @@ impl Checker<'_> {
             .with_span(self.span(whole))
             .with_rewrite(format!("write `{form}`"), edit, rewrite);
         self.diagnostic(diagnostic);
+    }
+
+    /// Whether an unparenthesized application (`f a` or `f a _`) needs outer
+    /// parentheses where `whole` stands in the syntax tree.
+    fn needs_parens(&self, whole: &Node) -> bool {
+        match self.root.and_then(|root| parent_of(root, whole)) {
+            Some(parent) => matches!(
+                parent.kind,
+                K::AppExpr | K::FieldExpr | K::QuestionExpr | K::MetaItem | K::OpenExpr
+            ),
+            None => matches!(whole.kind, K::ParenExpr | K::SectionExpr),
+        }
     }
 
     /// `fun x y -> e` with plain parameters, none rebound inside `e`.
@@ -451,6 +471,24 @@ impl Checker<'_> {
     }
 }
 
+/// The immediate parent node of `target` under `root`.
+fn parent_of<'n>(root: &'n Node, target: &Node) -> Option<&'n Node> {
+    if ptr::eq(root, target) {
+        return None;
+    }
+    let (start, end) = target.range();
+    let mut at = root;
+    loop {
+        if at.nodes().any(|child| ptr::eq(child, target)) {
+            return Some(at);
+        }
+        at = at.nodes().find(|child| {
+            let (s, e) = child.range();
+            s < e && s <= start && end <= e
+        })?;
+    }
+}
+
 /// Calls `f` on `node` and every node under it.
 fn walk(node: &Node, f: &mut impl FnMut(&Node)) {
     f(node);
@@ -464,3 +502,7 @@ fn tokens(text: &str) -> usize {
     let (tokens, _) = lexer::lex(text, FileId::default());
     tokens.iter().filter(|t| !t.kind.is_trivia()).count()
 }
+
+#[cfg(test)]
+#[path = "canonical_tests.rs"]
+mod tests;
