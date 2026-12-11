@@ -27,6 +27,7 @@ mod body;
 mod cbor;
 mod closed;
 mod logical;
+mod provenance;
 pub use address::{
     ActionKey, AddressError, ArtifactHash, BodyHash, CodeHash, EvidenceHash, FactHash,
     InstanceHash, InterfaceHash, LayoutHash, ManifestHash, ProofHash, QueryKey, SemanticRef,
@@ -39,7 +40,11 @@ pub use cbor::{
     encode_frame,
 };
 pub use closed::{CodeRef, ValueId, closed_code, visit_code_groups};
-pub use logical::{DefId, ModuleId, ModuleIdentity, TypeId};
+pub use logical::{DefId, ModuleId, ModuleIdentity, TypeId, is_valid_logical_package};
+pub use provenance::{
+    ModuleRecord, PackageOrigins, SiteOrigin, builtin_provenance, extract_provenance,
+    interface_def_ids, interface_type_ids,
+};
 #[cfg(test)]
 mod tests;
 
@@ -114,3 +119,6 @@ mod address_tests;
 
 #[cfg(test)]
 mod cbor_tests;
+
+#[cfg(test)]
+mod logical_tests;

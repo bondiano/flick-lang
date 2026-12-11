@@ -70,20 +70,95 @@ cargo test --locked -p flick-core --lib published_semantic_hash_vectors
 The native Rust API distinguishes the logical name of a declaration (`DefId`),
 the name of a nominal type (`TypeId`), a query, a fully specified action and
 its results. `DefId::from_export` looks up the export's **defining** module
-in the resolver's provenance map. The entry supplies its locked package and
+in the resolver's provenance map (`Compilation::module_provenance` /
+`extract_provenance`). The entry supplies its locked logical package and
 canonical module name and, for an instance, the applying package and stable
-application name. The ID also includes the declaration's name, namespace and
-form. A facade can re-export the same ID across packages. Different sites
-and different applying packages generate distinct IDs. A named source module
-retains its declared name, including a name such as `Parent.HomExpression1`.
-For a materialized application the loader's name only selects the template
-and stable site from the map. Renumbering it leaves the ID unchanged. The
-producer must omit anonymous or ambiguous applications for which it cannot
-supply a unique stable site. A missing entry, mismatched source name or
-incomplete package/module identity yields no ID and keeps the enclosing
-compiler result as the reuse boundary. `TypeId` accepts a resolved ADT, opaque or abstract type, error or
-service. A transparent alias refers to its underlying type. These logical names are independent of their
-structural semantic hashes and executable layouts. [Logical IDs](../../flick-core/src/ir/identity/logical.rs)
+application name. Logical package origins are validated by
+`is_valid_logical_package` and never admit filesystem paths, checkout roots,
+relative path segments or `file:` URIs. The ID also includes the declaration's
+name, namespace and form. A facade can re-export the same ID across packages.
+Different sites and different applying packages generate distinct IDs. A named
+source module retains its declared name, including a name such as
+`Parent.HomExpression1`. For a materialized application the loader's name only
+selects the template and stable site from the map. Renumbering it leaves the ID
+unchanged. The producer conservatively omits anonymous or ambiguous applications
+(`HomExpressionN` intermediates without an explicit named site, or sites whose
+enclosing chain or template is anonymous) rather than hashing process-local
+serials. A missing entry, mismatched source name or incomplete package/module
+identity yields no ID and keeps the enclosing compiler result as the reuse
+boundary. `TypeId` accepts a resolved ADT, opaque or abstract type, error or
+service. A transparent alias refers to its underlying type. These logical names
+are independent of their structural semantic hashes and executable layouts.
+[Logical IDs](../../flick-core/src/ir/identity/logical.rs)
+[Logical provenance](../../flick-core/src/ir/identity/provenance.rs)
+[Logical identity tests](../../flick-core/src/ir/identity/logical_tests.rs)
+
+### Nominal and module-application identity (Q3, v1)
+
+Logical identities serialize with the D04 deterministic CBOR profile and derive
+stable BLAKE3-256 digests and typed `address.rs` keys (`TypeHash`, `QueryKey`):
+
+- `ModuleId`: `["flick:module-id:v1", 1, [package, name]]`
+- `ModuleIdentity`: `["flick:module-identity:v1", 1, [0, [package, name]]]` for
+  `Source`, or `[1, [template_package, template_name], [site_package, site_name]]`
+  for `Application`
+- `DefId`: `["flick:def-id:v1", 1, [origin, module, namespace_tag, name, decl_tag, application_or_null]]`,
+  where `namespace_tag` is `0` (`Value`), `1` (`Type`) or `2` (`Constructor`),
+  `decl_tag` is the fixed wire tag `0..=15` for `iface::Decl`, and
+  `application_or_null` is `null` for source declarations or
+  `[site_package, site_name]` for generative module applications
+- `TypeId`: `["flick:type-id:v1", 1, <DefId payload>]`, validating
+  `Namespace::Type` and a nominal `Decl` (`Adt`, `Opaque`, `Abstract`, `Error`
+  or `Service`). `TypeId::type_hash` hashes the framed `TypeId` bytes under
+  `TypeHash::from_payload` (`01 01 02 01`); `DefId::query_key` and
+  `TypeId::query_key` hash `[query, payload]` under `QueryKey::from_payload`
+  (`01 01 0c 01`).
+
+#### Identity inputs by declaration and site form
+
+| Declaration / site form | `DefId` | `TypeId` | Identity inputs | Excluded (invariant) inputs |
+| --- | --- | --- | --- | --- |
+| Nominal ADT (`type T = …`, `Decl::Adt`) | Yes | Yes | Defining logical package, defining module name, `Namespace::Type`, declaration name, `Decl::Adt`, `application = None` | Checkout root, file path, spans, traversal order, constructor layout |
+| Opaque declaration (`opaque type alias T = …`, `Decl::Opaque`) | Yes | Yes | Defining logical package, defining module name, `Namespace::Type`, declaration name, `Decl::Opaque`, `application = None` | Underlying representation/layout (two opaque wrappers of `Int` keep distinct `TypeId`s), checkout path |
+| Nominal error / service (`type error E`, `service S`, `Decl::Error` / `Decl::Service`) | Yes | Yes | Defining logical package, defining module name, `Namespace::Type`, declaration name, `Decl::Error` or `Decl::Service`, `application` (`None` in source module, `Some(site)` inside generative application) | Checkout path, member ordering, traversal order |
+| Transparent alias (`type alias A = …`, `Decl::Alias`) | Yes | No (`None`) | Defining logical package, defining module name, `Namespace::Type`, alias name, `Decl::Alias`, `application` | Aliased target type (transparent aliases refer to their underlying type rather than introducing a nominal `TypeId`) |
+| Values, constructors, classes, kinds, contracts (`Decl::Let`, `Constructor`, `Class`, `Kind`, `ModuleType`, `TypeLet`, …) | Yes | No (`None`) | Defining logical package, defining module name, `Namespace`, declaration name, `Decl`, `application` | Checkout path, source order, traversal order |
+| Re-export through a facade (`import Defs exposing (T)` + `exposing (T)`) | Defining `DefId` | Defining `TypeId` | Same inputs as the **defining** declaration (`export.entity.module` selects the defining provenance entry) | Re-exporting facade's package name, facade module name, import aliases |
+| Named generative module application (`module SiteA = Make(Arg)`) | Yes | Yes (for nominal/sealed types such as `Token` or `service Store`) | Template's logical package (`origin`), canonical template module name (`entity.module`), `Namespace`, declaration name, `Decl`, plus `application = Some(ModuleId { package: applying_package, name: site_module })` | Checkout root, file path, loader `expression_serial`, module traversal order; re-querying the same site reproduces identical `DefId`/`TypeId`/`TypeHash`/`QueryKey` |
+| Annotated / sealed named application (`module Sealed : Sig = Make(Arg)`) | Yes | Yes (for sealed abstract/nominal types) | Resolves the underlying named template through `materialized_body` with `application = Some(ModuleId { package: applying_package, name: Sealed })` | Internal anonymous intermediate `HomExpressionN` (omitted from provenance map) |
+| Anonymous / untracked application (`HomExpressionN` without explicit named site, or nested inside / templating from an anonymous intermediate) | Omitted (`None`) | Omitted (`None`) | None (conservatively withheld so process-local serials never enter persistent identities) | Process-local `expression_serial` |
+| Named source file literally named `Parent.HomExpression1` | Yes | Yes (if nominal) | Treated as `ModuleIdentity::Source(ModuleId { package, name: "Parent.HomExpression1" })` because it has no `virtual_of` capture | Checkout path, traversal order |
+
+#### Q3 v1 rename, move, package, and namespace policy
+
+In v1 (RFC Q3), logical declaration identity is determined directly by the
+resolved logical tuple above with no side-channel rename map or persistent
+UUID table:
+
+- **Renaming a declaration** in the same module changes its `DefId` and (if
+  nominal) its `TypeId` and `TypeHash`.
+- **Moving a declaration** to a different defining module changes its `DefId`
+  and nominal `TypeId`.
+- **Changing the defining or applying package origin** (for example publishing
+  under a different package name or applying a functor from another package)
+  changes `DefId` and nominal `TypeId`.
+- **Changing namespace or declaration kind** (for example `Namespace::Type` vs
+  `Namespace::Constructor`, or `Decl::Adt` vs `Decl::Opaque` vs `Decl::Alias`)
+  changes `DefId` and whether a nominal `TypeId` exists.
+- **Renaming or moving a generative application site** (`SiteA` to `SiteB`, or
+  moving `module SiteA = Make(Arg)` to another module or package) changes
+  `application` and produces a distinct abstract `TypeId`.
+- **Re-exporting** a declaration or generative application member through a
+  facade module (within the same package or across packages) **preserves** the
+  exact defining `DefId` and `TypeId`.
+- **Relocating a locked checkout** to another directory path or **varying
+  module traversal / map insertion order** **preserves** byte-identical
+  `DefId`, `TypeId`, canonical CBOR bytes, BLAKE3 digests, `TypeHash`, and
+  `QueryKey`.
+
+Any future rename-preserving continuity policy beyond Q3 v1 must introduce an
+explicit provenance input and bump the domain or schema version rather than
+silently changing v1 logical IDs.
 
 Each content address carries four one-byte tags, followed by its 32 digest
 bytes in standard BLAKE3 order. The first byte identifies the envelope protocol
