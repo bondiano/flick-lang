@@ -1,0 +1,51 @@
+---
+import EditLink from "@astrojs/starlight/components/EditLink.astro";
+import LastUpdated from "@astrojs/starlight/components/LastUpdated.astro";
+import Pagination from "@astrojs/starlight/components/Pagination.astro";
+import Icon from "./Icon.astro";
+
+const { lang } = Astro.locals.starlightRoute;
+const ru = lang === "ru";
+const base = import.meta.env.BASE_URL.replace(/\/$/, "");
+const prefix = `${base}${ru ? "/ru" : ""}`;
+const links = [
+  { label: ru ? "Тур" : "Tour", href: `${prefix}/tour/` },
+  { label: ru ? "Песочница" : "Playground", href: `${prefix}/play/` },
+  { label: "REPL", href: `${prefix}/repl/` },
+  { label: ru ? "Картинка с кодом" : "Code image", href: `${prefix}/snippet/` },
+];
+---
+
+<footer class="sl-flex">
+  <div class="meta sl-flex">
+    <EditLink />
+    <LastUpdated />
+  </div>
+  <Pagination />
+  <div class="site-doc-footer not-content" data-pagefind-ignore>
+    <nav class="site-doc-footer-links" aria-label={ru ? "Ссылки в подвале" : "Footer links"}>
+      {links.map(({ label, href }) => <a href={href}>{label}</a>)}
+      <a class="site-doc-footer-github" href="https://github.com/bondiano/flick-lang"><Icon name="github" size={16} /> GitHub</a>
+    </nav>
+  </div>
+</footer>
+
+<style>
+  @layer starlight.core {
+    footer {
+      flex-direction: column;
+      gap: 1.5rem;
+    }
+    .meta {
+      gap: 0.75rem 3rem;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      margin-top: 3rem;
+      font-size: var(--sl-text-sm);
+      color: var(--sl-color-gray-3);
+    }
+    .meta > :global(p:only-child) {
+      margin-inline-start: auto;
+    }
+  }
+</style>
