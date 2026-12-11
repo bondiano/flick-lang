@@ -98,6 +98,46 @@
         "title": "Find Proof",
         "category": "Flick",
         "enablement": "editorLangId == flick"
+      },
+      {
+        "command": "flick.repl.start",
+        "title": "Start REPL",
+        "category": "Flick"
+      },
+      {
+        "command": "flick.repl.sendPhrase",
+        "title": "Send Phrase",
+        "category": "Flick",
+        "enablement": "editorLangId == flick"
+      },
+      {
+        "command": "flick.repl.sendSelection",
+        "title": "Send Selection",
+        "category": "Flick",
+        "enablement": "editorLangId == flick"
+      },
+      {
+        "command": "flick.repl.sendFile",
+        "title": "Send File",
+        "category": "Flick",
+        "enablement": "editorLangId == flick"
+      },
+      {
+        "command": "flick.repl.interrupt",
+        "title": "Interrupt",
+        "category": "Flick"
+      },
+      {
+        "command": "flick.repl.restart",
+        "title": "Restart",
+        "category": "Flick"
+      }
+    ],
+    "keybindings": [
+      {
+        "command": "flick.repl.sendPhrase",
+        "key": "shift+enter",
+        "when": "editorTextFocus && editorLangId == flick"
       }
     ],
     "configuration": {

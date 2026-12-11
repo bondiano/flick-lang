@@ -36,7 +36,11 @@ prompt shows the backend and how long the phrase took.
 | `--project <path>`, `-p <name>` | Runs in the named project directory (or nearest enclosing `flick.toml` by default) or workspace member; automatically loads project modules on the VM target and scopes history per canonical project root. |
 | `--watch` | Watches project and `:load`ed `.fl` files and hot-swaps compatible edits on save without disturbing the active prompt. |
 | `--listen [stdio\|<path>\|tcp]` | Serves one shared project session over the versioned `flick-repl/0.1` Content-Length JSON-RPC protocol (`0600` Unix socket in the project cache directory by default, localhost TCP with a bearer token on Windows or `--listen tcp`, or `--listen stdio` for editor-spawned servers). |
-| `--connect [<path>\|tcp]` | Attaches a terminal or piped client to a running `flick repl --listen` server. |
+| `--connect [<path>\|tcp]` | Attaches a streaming terminal or one-shot client to a running `flick repl --listen` server; streams broadcast `output`, `=> <value> : <type>` results, `file:line:col` diagnostics, and `[<backend>]` state updates, and forwards `Ctrl-C` (`SIGINT`) as a non-blocking `interrupt` RPC without closing the terminal. |
+| `--start` | With `--connect`, starts a background project `flick repl --listen` server automatically when none is listening. |
+| `--file <path> --line <n>` | With `--connect`, extracts the top-level declaration or bare expression covering 1-based line `<n>` of `<path>` and evaluates it with its original file span. |
+| `--eval-file <path>` | With `--connect`, evaluates all top-level declarations and bare expressions of `<path>` in order via `evalBuffer`. |
+| `--interrupt`, `--restart`, `--status` | One-shot `--connect` control flags sending `interrupt`, `restart`, or `describe` RPCs. |
 | `--attach [<addr>]` | Connects to a running VM process started with `flick run --target vm --attach` (owner-only Unix socket by default, `<socket-path>`, or `tcp://host:port`). |
 | `--attach-token-file <path>` | Reads the owner-only authentication token file when connecting to a TCP `--attach` endpoint. |
 | `--color auto\|always\|never`, `--diagnostics human\|json` | Controls ANSI styling and diagnostic formatting (see [Command line](../cli/)). |
@@ -366,10 +370,15 @@ backends:
   FBIP reuse, RC ops, and peak live objects; `:profile [--interval <n>]
   [--folded <file>] <expr>` samples VM frames with source locations and optional
   flamegraph folded output.
-- **Editor protocol (`--listen` / `--connect`)**: serves one shared project
-  session over `flick-repl/0.1` Content-Length JSON-RPC (`describe`, `eval`,
-  `evalBuffer`, `complete`, `typeAt`/`hover`, `inspect`, `interrupt`, `restart`,
-  `setBackend`, `history`, `shutdown`).
+- **Editor protocol (`--listen` / `--connect`) and clients**: serves one shared
+  project session over `flick-repl/0.1` Content-Length JSON-RPC (`describe`,
+  `eval`, `evalBuffer`, `phraseAt`, `complete`, `typeAt`/`hover`, `inspect`,
+  `interrupt`, `restart`, `setBackend`, `history`, `shutdown`), evaluating both
+  declarations and bare expressions in order with exact file spans. First-party
+  clients ship for VS Code (`editors/vscode/`), Zed (`editors/zed/` slash
+  command `/flick-repl` and `tasks.json`), and Emacs
+  (`editors/emacs/flick-repl.el`); see [Editors — Interactive
+  REPL](../editor/#interactive-repl).
 - **Process attach (`--attach`)**: connects to a live VM process started with
   `flick run --target vm --attach [addr]` (off by default in all profiles; uses
   an owner-only `0600` Unix socket checking peer UID by default, or an explicit

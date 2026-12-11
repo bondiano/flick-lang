@@ -451,6 +451,15 @@ conduit-e2e:
     CARGO_TARGET_DIR=target/own cargo build -p flick
     cd examples/conduit && PATH="$PWD/../../target/own/debug:$PATH" ../../target/own/debug/flick run e2e
 
+# Check released and candidate HTTP contracts in both deployment directions
+# (`old_client -> new_server` and `new_client -> old_server`) against pinned
+# fixtures, real JS/Go Flick decoders, and `examples/conduit/server` (`oasdiff 1.38.0`)
+http-compat:
+    cargo build -p flick --profile e2e --bin flick
+    pnpm -C runtime build
+    pnpm -C packages/effect-ts build
+    FLICK_BIN={{flick}} node --test tools/http-compat/*.test.mjs
+
 # Mutation-fuzz the parser and VM verifiers (the nightly CI job runs 1 000 000 inputs)
 fuzz iterations="1000000":
     FLICK_FUZZ_ITERATIONS={{iterations}} cargo test --release -p flick-core --test fuzz
@@ -537,6 +546,12 @@ check: lint test
 # Check that the Zed extension (and its language server launcher) compiles
 zed:
     cd editors/zed && CARGO_TARGET_DIR=../../target/zed cargo build --release --target wasm32-wasip2
+
+# Byte-compile the Emacs REPL package with warnings as errors into target/emacs and run ERT tests
+emacs:
+    mkdir -p target/emacs
+    emacs --batch -Q --eval '(setq byte-compile-error-on-warn t byte-compile-dest-file-function (lambda (f) (expand-file-name (concat (file-name-base f) ".elc") "target/emacs")))' -L target/emacs -L editors/emacs -f batch-byte-compile editors/emacs/flick-repl-protocol.el editors/emacs/flick-repl-lex.el editors/emacs/flick-repl-phrase.el editors/emacs/flick-repl-overlays.el editors/emacs/flick-repl-transport.el editors/emacs/flick-repl.el editors/emacs/flick-repl-test.el
+    emacs --batch -Q -L target/emacs -L editors/emacs -l flick-repl-test -f ert-run-tests-batch-and-exit
 
 # Regenerate the tree-sitter grammar Zed uses and run its corpus tests
 tree-sitter:

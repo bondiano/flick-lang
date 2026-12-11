@@ -123,6 +123,13 @@ const object = (properties: Record<string, JsonSchema>, required: ReadonlyArray<
   ...(closed ? { additionalProperties: false } : {}),
 });
 
+const isOptionalWire = (ast: SchemaAST.AST): boolean => {
+  for (let cur: SchemaAST.AST | undefined = ast; cur !== undefined; cur = wireEnd(cur)) {
+    if (cur.context?.isOptional === true) return true;
+  }
+  return false;
+};
+
 /** The properties of a struct, written under `wires` names. */
 const objectOf = (
   ast: SchemaAST.Objects,
@@ -136,7 +143,7 @@ const objectOf = (
     const label = String(p.name);
     const key = wires?.[label] ?? label;
     const inner = variant && key !== "_tag" ? at(at(path, variant), key) : at(path, key);
-    return { key, schema: schemaOf(p.type, inner, defs), optional: p.type.context?.isOptional === true };
+    return { key, schema: schemaOf(p.type, inner, defs), optional: isOptionalWire(p.type) };
   });
   return object(
     Object.fromEntries(entries.map((e) => [e.key, e.schema])),
@@ -202,6 +209,8 @@ const body = (ast: SchemaAST.AST, path: string, defs: Defs): JsonSchema => {
       // a literal encoded otherwise is written as its wire end
       const literals = members.flatMap((t) => (t._tag === "Literal" && !wireEnd(t) ? [t.literal] : []));
       if (literals.length === members.length) return { enum: literals };
+      const [only] = members;
+      if (only !== undefined && members.length === 1 && !notes["flick/oneOf"]) return schemaOf(only, path, defs);
       return { [notes["flick/oneOf"] ? "oneOf" : "anyOf"]: members.map((t) => schemaOf(t, path, defs)) };
     }
     case "Suspend":

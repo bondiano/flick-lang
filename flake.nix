@@ -116,6 +116,7 @@
               cargo-nextest
               binaryen
               jq
+              oasdiff
             ]
             # a sampling profiler for the compiler: `perf record -e cpu-clock:u`
             ++ lib.optionals stdenv.hostPlatform.isLinux [ perf ];

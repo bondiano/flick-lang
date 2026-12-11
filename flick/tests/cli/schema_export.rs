@@ -16,8 +16,8 @@ use std::process::{Command, Output};
 
 use common::{flick_in, project};
 
-const LIB: &str = "schema-version = 1\n\n[project]\nkind = \"lib\"\n";
-const GO_LIB: &str = "schema-version = 1\n\n[tools]\n\"flick/go\" = [\"go\"]\n\n[project]\nkind = \"lib\"\n\n[build]\ntarget = \"go\"\n";
+pub(super) const LIB: &str = "schema-version = 1\n\n[project]\nkind = \"lib\"\n";
+pub(super) const GO_LIB: &str = "schema-version = 1\n\n[tools]\n\"flick/go\" = [\"go\"]\n\n[project]\nkind = \"lib\"\n\n[build]\ntarget = \"go\"\n";
 
 const RT_WIRE: &str = "module Lib.Wire exposing (Item, item_json)\n\n\
 type alias Item = { id : String }\n  deriving Schema\n\n\
@@ -323,7 +323,12 @@ let api =
     assert!(!dir.join("src/FlickSchemaExport.fl").exists());
 }
 
-fn export_bytes(dir: &Path, args: &[&str], out_file: &str, without_node: bool) -> Vec<u8> {
+pub(super) fn export_bytes(
+    dir: &Path,
+    args: &[&str],
+    out_file: &str,
+    without_node: bool,
+) -> Vec<u8> {
     let out = if without_node {
         flick_in_without_node(dir, args)
     } else {

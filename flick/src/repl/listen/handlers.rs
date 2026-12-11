@@ -5,24 +5,21 @@ use std::fs;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 
-use flick_core::repl::{SearchLimit, split_fl_declarations};
+use flick_core::repl::SearchLimit;
 use serde_json::{Value, json};
 
 use super::PROTOCOL_VERSION;
+use super::handlers_spans::{
+    OriginSpan, collect_diagnostics, emit_output, extract_eval_source, format_eval_response,
+    resolve_cursor_offset, split_value_and_type,
+};
 use super::hub::broadcast;
+use super::phrase::{extract_top_level_phrases, phrase_at_line};
 use crate::lsp::protocol;
-use crate::repl::engine::{EngineResponse, ReplEngine, StructuredDiag};
+use crate::repl::engine::{EngineResponse, ReplEngine};
 
-const MAX_OUTPUT_CHUNK_BYTES: usize = 64 * 1024;
 pub(super) const ERR_INVALID_PARAMS: i64 = -32602;
 pub(super) const ERR_METHOD_NOT_FOUND: i64 = -32601;
-
-pub(crate) struct OriginSpan {
-    pub(crate) file: String,
-    pub(crate) range: Value,
-    pub(crate) full_text: Option<String>,
-    pub(crate) base_offset: u32,
-}
 
 pub(super) fn handle_describe<E: ReplEngine>(engine: &E) -> Value {
     json!({
@@ -33,6 +30,7 @@ pub(super) fn handle_describe<E: ReplEngine>(engine: &E) -> Value {
         "capabilities": {
             "eval": true,
             "evalBuffer": true,
+            "phraseAt": true,
             "complete": true,
             "typeAt": true,
             "hover": true,
@@ -53,18 +51,19 @@ pub(super) fn handle_eval<E: ReplEngine>(
     clients: &Arc<Mutex<BTreeMap<u64, mpsc::Sender<Value>>>>,
 ) -> Result<Value, (i64, String)> {
     let (phrase, origin) = extract_eval_source(params)?;
-    broadcast(clients, "state", &json!({ "status": "busy" }));
+    let backend = engine.backend_name().to_owned();
+    broadcast(
+        clients,
+        "state",
+        &json!({ "status": "busy", "backend": backend }),
+    );
     interrupt.store(false, Ordering::Release);
     let response = eval_phrase_or_command(engine, &phrase, Arc::clone(interrupt));
     interrupt.store(false, Ordering::Release);
-    broadcast(clients, "state", &json!({ "status": "idle" }));
-    Ok(format_eval_response(
-        engine,
-        &phrase,
-        origin.as_ref(),
-        response,
-        clients,
-    ))
+    let interrupted = matches!(response, EngineResponse::Interrupted { .. });
+    let payload = format_eval_response(engine, &phrase, origin.as_ref(), response, clients);
+    broadcast_idle_state(clients, engine.backend_name(), interrupted);
+    Ok(payload)
 }
 
 fn eval_phrase_or_command<E: ReplEngine>(
@@ -88,6 +87,87 @@ pub(super) fn handle_eval_buffer<E: ReplEngine>(
     interrupt: &Arc<AtomicBool>,
     clients: &Arc<Mutex<BTreeMap<u64, mpsc::Sender<Value>>>>,
 ) -> Result<Value, (i64, String)> {
+    let (file, text) = read_buffer_source(params)?;
+    let phrases = extract_top_level_phrases(&text);
+    let backend = engine.backend_name().to_owned();
+    broadcast(
+        clients,
+        "state",
+        &json!({ "status": "busy", "backend": backend }),
+    );
+    let mut evaluated = 0usize;
+    let mut all_diags: Vec<Value> = Vec::new();
+    let mut all_results: Vec<Value> = Vec::new();
+    let mut all_ok = true;
+    let mut was_interrupted = false;
+
+    for phrase in &phrases {
+        let range = protocol::range(&text, phrase.start, phrase.end);
+        let origin = file.as_ref().map(|f| OriginSpan {
+            file: f.clone(),
+            range: range.clone(),
+            full_text: Some(text.clone()),
+            base_offset: phrase.start,
+        });
+        let span_json = file.as_ref().map(|f| json!({ "file": f, "range": range }));
+        interrupt.store(false, Ordering::Release);
+        let resp = eval_phrase_or_command(engine, &phrase.text, Arc::clone(interrupt));
+        interrupt.store(false, Ordering::Release);
+        match resp {
+            EngineResponse::Output { stdout, result } => {
+                emit_output(clients, &stdout);
+                let (value, ty) = result.as_deref().map_or((None, None), split_value_and_type);
+                let payload = json!({
+                    "ok": true,
+                    "display": result,
+                    "value": value,
+                    "type": ty,
+                    "stdout": stdout,
+                    "span": span_json,
+                });
+                broadcast(clients, "result", &payload);
+                all_results.push(payload);
+                evaluated += 1;
+            }
+            EngineResponse::Interrupted { stdout } => {
+                emit_output(clients, &stdout);
+                all_ok = false;
+                was_interrupted = true;
+                break;
+            }
+            EngineResponse::Error { stdout, message }
+            | EngineResponse::TypedError { stdout, message }
+            | EngineResponse::UnhandledEffect {
+                stdout,
+                hint: message,
+                ..
+            } => {
+                emit_output(clients, &stdout);
+                let diags = collect_diagnostics(engine, &phrase.text, origin.as_ref(), &message);
+                all_diags.extend(diags);
+                all_ok = false;
+            }
+        }
+    }
+    if !all_diags.is_empty() {
+        broadcast(
+            clients,
+            "diagnostics",
+            &json!({ "file": file, "diagnostics": all_diags }),
+        );
+    }
+    broadcast_idle_state(clients, engine.backend_name(), was_interrupted);
+    Ok(json!({
+        "ok": all_ok,
+        "interrupted": was_interrupted,
+        "evaluated": evaluated,
+        "file": file,
+        "results": all_results,
+        "diagnostics": all_diags,
+    }))
+}
+
+fn read_buffer_source(params: &Value) -> Result<(Option<String>, String), (i64, String)> {
     let file = params
         .get("file")
         .and_then(Value::as_str)
@@ -108,70 +188,60 @@ pub(super) fn handle_eval_buffer<E: ReplEngine>(
             )
         })?
     };
-    let decls = split_fl_declarations(&text).map_err(|err| (ERR_INVALID_PARAMS, err))?;
-    broadcast(clients, "state", &json!({ "status": "busy" }));
-    let mut evaluated = 0usize;
-    let mut all_diags: Vec<Value> = Vec::new();
-    let mut search_from = 0usize;
-    let mut all_ok = true;
+    Ok((file, text))
+}
 
-    for decl in &decls {
-        let base_off = text[search_from..]
-            .find(decl.as_str())
-            .map_or(search_from, |rel| search_from + rel);
-        let end_off = base_off + decl.len();
-        search_from = end_off;
-        let origin = file.as_ref().map(|f| OriginSpan {
-            file: f.clone(),
-            range: protocol::range(
-                &text,
-                u32::try_from(base_off).unwrap_or(u32::MAX),
-                u32::try_from(end_off).unwrap_or(u32::MAX),
-            ),
-            full_text: Some(text.clone()),
-            base_offset: u32::try_from(base_off).unwrap_or(u32::MAX),
-        });
-        interrupt.store(false, Ordering::Release);
-        let resp = engine.eval(decl, Arc::clone(interrupt));
-        interrupt.store(false, Ordering::Release);
-        match resp {
-            EngineResponse::Output { stdout, .. } => {
-                emit_output(clients, &stdout);
-                evaluated += 1;
-            }
-            EngineResponse::Interrupted { stdout } => {
-                emit_output(clients, &stdout);
-                all_ok = false;
-                break;
-            }
-            EngineResponse::Error { stdout, message }
-            | EngineResponse::TypedError { stdout, message }
-            | EngineResponse::UnhandledEffect {
-                stdout,
-                hint: message,
-                ..
-            } => {
-                emit_output(clients, &stdout);
-                let diags = collect_diagnostics(engine, decl, origin.as_ref(), &message);
-                all_diags.extend(diags);
-                all_ok = false;
-            }
-        }
+fn broadcast_idle_state(
+    clients: &Arc<Mutex<BTreeMap<u64, mpsc::Sender<Value>>>>,
+    backend: &str,
+    interrupted: bool,
+) {
+    let payload = if interrupted {
+        json!({ "status": "idle", "backend": backend, "interrupted": true })
+    } else {
+        json!({ "status": "idle", "backend": backend })
+    };
+    broadcast(clients, "state", &payload);
+}
+
+pub(super) fn handle_phrase_at(params: &Value) -> Result<Value, (i64, String)> {
+    let file = params.get("file").and_then(Value::as_str);
+    let text = if let Some(t) = params.get("text").and_then(Value::as_str) {
+        t.to_owned()
+    } else {
+        let Some(path) = file else {
+            return Err((
+                ERR_INVALID_PARAMS,
+                "`phraseAt` requires `text` or `file`".to_owned(),
+            ));
+        };
+        fs::read_to_string(path).map_err(|err| {
+            (
+                ERR_INVALID_PARAMS,
+                format!("failed to read `{path}`: {err}"),
+            )
+        })?
+    };
+    let line_u64 = params
+        .get("line")
+        .and_then(Value::as_u64)
+        .or_else(|| params.pointer("/position/line").and_then(Value::as_u64))
+        .ok_or_else(|| {
+            (
+                ERR_INVALID_PARAMS,
+                "`phraseAt` requires 0-based `line` or `position.line`".to_owned(),
+            )
+        })?;
+    let line = usize::try_from(line_u64).unwrap_or(usize::MAX);
+    match phrase_at_line(&text, line) {
+        Some(phrase) => Ok(json!({
+            "found": true,
+            "text": phrase.text,
+            "range": phrase.lsp_range(&text),
+            "file": file,
+        })),
+        None => Ok(json!({ "found": false, "file": file })),
     }
-    broadcast(clients, "state", &json!({ "status": "idle" }));
-    if !all_diags.is_empty() {
-        broadcast(
-            clients,
-            "diagnostics",
-            &json!({ "file": file, "diagnostics": all_diags }),
-        );
-    }
-    Ok(json!({
-        "ok": all_ok,
-        "evaluated": evaluated,
-        "file": file,
-        "diagnostics": all_diags,
-    }))
 }
 
 pub(super) fn handle_complete<E: ReplEngine>(
@@ -379,237 +449,4 @@ pub(super) fn handle_history<E: ReplEngine>(engine: &E, params: &Value) -> Value
         .map(|(id, source)| json!({ "id": id, "source": source }))
         .collect();
     json!({ "entries": list })
-}
-
-pub(crate) fn extract_eval_source(
-    params: &Value,
-) -> Result<(String, Option<OriginSpan>), (i64, String)> {
-    let file = params.get("file").and_then(Value::as_str);
-    let range = params.get("range").filter(|v| v.is_object());
-    let text = params.get("text").and_then(Value::as_str);
-
-    if let (Some(file), Some(range)) = (file, range) {
-        if let Some(explicit_text) = text {
-            return Ok((
-                explicit_text.to_owned(),
-                Some(OriginSpan {
-                    file: file.to_owned(),
-                    range: range.clone(),
-                    full_text: None,
-                    base_offset: 0,
-                }),
-            ));
-        }
-        let full = fs::read_to_string(file).map_err(|err| {
-            (
-                ERR_INVALID_PARAMS,
-                format!("failed to read `{file}`: {err}"),
-            )
-        })?;
-        let start = protocol::offset(&full, &range["start"]) as usize;
-        let end = protocol::offset(&full, &range["end"]) as usize;
-        let clamped_start = start.min(full.len());
-        let clamped_end = end.clamp(clamped_start, full.len());
-        let slice = full[clamped_start..clamped_end].to_owned();
-        return Ok((
-            slice,
-            Some(OriginSpan {
-                file: file.to_owned(),
-                range: range.clone(),
-                full_text: Some(full),
-                base_offset: u32::try_from(clamped_start).unwrap_or(u32::MAX),
-            }),
-        ));
-    }
-
-    if let Some(text) = text {
-        let origin = file.map(|f| OriginSpan {
-            file: f.to_owned(),
-            range: protocol::range(text, 0, u32::try_from(text.len()).unwrap_or(u32::MAX)),
-            full_text: Some(text.to_owned()),
-            base_offset: 0,
-        });
-        return Ok((text.to_owned(), origin));
-    }
-
-    Err((
-        ERR_INVALID_PARAMS,
-        "`eval` requires `text` or `{ file, range }`".to_owned(),
-    ))
-}
-
-fn resolve_cursor_offset(text: &str, params: &Value) -> u32 {
-    if let Some(off) = params.get("offset").and_then(Value::as_u64) {
-        return u32::try_from(off).unwrap_or(u32::MAX);
-    }
-    if let Some(pos) = params.get("position").filter(|v| v.is_object()) {
-        return protocol::offset(text, pos);
-    }
-    u32::try_from(text.len()).unwrap_or(u32::MAX)
-}
-
-fn emit_output(clients: &Arc<Mutex<BTreeMap<u64, mpsc::Sender<Value>>>>, stdout: &str) {
-    if stdout.is_empty() {
-        return;
-    }
-    let truncated = stdout.len() > MAX_OUTPUT_CHUNK_BYTES;
-    let slice = if truncated {
-        let mut end = MAX_OUTPUT_CHUNK_BYTES;
-        while end > 0 && !stdout.is_char_boundary(end) {
-            end -= 1;
-        }
-        &stdout[..end]
-    } else {
-        stdout
-    };
-    broadcast(
-        clients,
-        "output",
-        &json!({ "stream": "stdout", "text": slice, "truncated": truncated }),
-    );
-}
-
-fn format_eval_response<E: ReplEngine>(
-    engine: &E,
-    phrase: &str,
-    origin: Option<&OriginSpan>,
-    response: EngineResponse,
-    clients: &Arc<Mutex<BTreeMap<u64, mpsc::Sender<Value>>>>,
-) -> Value {
-    let span_json = origin.map(|o| json!({ "file": o.file, "range": o.range }));
-    match response {
-        EngineResponse::Output { stdout, result } => {
-            emit_output(clients, &stdout);
-            let (value, ty) = result.as_deref().map_or((None, None), split_value_and_type);
-            let payload = json!({
-                "ok": true,
-                "display": result,
-                "value": value,
-                "type": ty,
-                "stdout": stdout,
-                "span": span_json,
-            });
-            broadcast(clients, "result", &payload);
-            payload
-        }
-        EngineResponse::Interrupted { stdout } => {
-            emit_output(clients, &stdout);
-            json!({
-                "ok": false,
-                "interrupted": true,
-                "stdout": stdout,
-                "span": span_json,
-            })
-        }
-        EngineResponse::Error { stdout, message }
-        | EngineResponse::TypedError { stdout, message }
-        | EngineResponse::UnhandledEffect {
-            stdout,
-            hint: message,
-            ..
-        } => {
-            emit_output(clients, &stdout);
-            let diags = collect_diagnostics(engine, phrase, origin, &message);
-            let file_opt = origin.map(|o| o.file.as_str());
-            broadcast(
-                clients,
-                "diagnostics",
-                &json!({ "file": file_opt, "diagnostics": diags }),
-            );
-            json!({
-                "ok": false,
-                "error": message,
-                "stdout": stdout,
-                "span": span_json,
-                "diagnostics": diags,
-            })
-        }
-    }
-}
-
-fn split_value_and_type(display: &str) -> (Option<&str>, Option<&str>) {
-    display
-        .rsplit_once(" : ")
-        .map_or((Some(display), None), |(v, t)| (Some(v), Some(t)))
-}
-
-fn collect_diagnostics<E: ReplEngine>(
-    engine: &E,
-    phrase: &str,
-    origin: Option<&OriginSpan>,
-    fallback_msg: &str,
-) -> Vec<Value> {
-    let structured = engine.last_diagnostics();
-    if structured.is_empty() {
-        let range = origin.map_or_else(
-            || protocol::range(phrase, 0, u32::try_from(phrase.len()).unwrap_or(u32::MAX)),
-            |o| o.range.clone(),
-        );
-        let line = range["start"]["line"].as_u64().unwrap_or(0) + 1;
-        let column = range["start"]["character"].as_u64().unwrap_or(0) + 1;
-        return vec![json!({
-            "severity": "error",
-            "message": fallback_msg,
-            "file": origin.map(|o| o.file.as_str()),
-            "line": line,
-            "column": column,
-            "range": range,
-        })];
-    }
-    structured
-        .iter()
-        .map(|d| map_structured_diag(d, phrase, origin))
-        .collect()
-}
-
-pub(crate) fn map_structured_diag(
-    diag: &StructuredDiag,
-    phrase: &str,
-    origin: Option<&OriginSpan>,
-) -> Value {
-    let range = match origin {
-        Some(OriginSpan {
-            full_text: Some(full),
-            base_offset,
-            ..
-        }) => protocol::range(
-            full,
-            base_offset.saturating_add(diag.start),
-            base_offset.saturating_add(diag.end),
-        ),
-        Some(OriginSpan {
-            full_text: None,
-            range: base_range,
-            ..
-        }) => shift_range(
-            &protocol::range(phrase, diag.start, diag.end),
-            base_range["start"]["line"].as_u64().unwrap_or(0),
-            base_range["start"]["character"].as_u64().unwrap_or(0),
-        ),
-        None => protocol::range(phrase, diag.start, diag.end),
-    };
-    let line = range["start"]["line"].as_u64().unwrap_or(0) + 1;
-    let column = range["start"]["character"].as_u64().unwrap_or(0) + 1;
-    json!({
-        "code": diag.code,
-        "severity": diag.severity,
-        "message": diag.message,
-        "file": origin.map(|o| o.file.as_str()),
-        "line": line,
-        "column": column,
-        "range": range,
-    })
-}
-
-fn shift_range(rel: &Value, base_line: u64, base_char: u64) -> Value {
-    let shift_pos = |pos: &Value| {
-        let l = pos["line"].as_u64().unwrap_or(0);
-        let c = pos["character"].as_u64().unwrap_or(0);
-        let new_c = if l == 0 { base_char + c } else { c };
-        json!({ "line": base_line + l, "character": new_c })
-    };
-    json!({
-        "start": shift_pos(&rel["start"]),
-        "end": shift_pos(&rel["end"]),
-    })
 }

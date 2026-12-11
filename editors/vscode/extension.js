@@ -3,6 +3,7 @@ const vscode = require("vscode");
 const { LanguageClient, State, CloseAction, ErrorAction } = require("vscode-languageclient/node");
 const { createProofView } = require("./proof-view.js");
 const { createProofSearch } = require("./proof-search.js");
+const { createReplClient } = require("./repl-client.js");
 
 const DEFAULT_START_TIMEOUT_MS = 15_000;
 
@@ -13,6 +14,7 @@ let stateDisposable;
 let proofStateDisposable;
 let proofView;
 let proofSearch;
+let replClient;
 let extensionDisposables = [];
 let fileWatchers = [];
 let lifecycleQueue = Promise.resolve();
@@ -464,12 +466,19 @@ function activate(context) {
   const readyClient = () => activeState === State.Running ? client : undefined;
   proofView = createProofView(vscode, readyClient, logError);
   proofSearch = createProofSearch(vscode, readyClient, logError);
+  replClient = createReplClient(vscode, () => readConfig().command);
 
   const restartCommand = vscode.commands.registerCommand("flick.restartServer", () => restartServer());
   const showOutputCommand = vscode.commands.registerCommand("flick.showOutput", () => {
     outputChannel?.show?.(true);
   });
   const searchProofCommand = vscode.commands.registerCommand("flick.searchProof", proofSearch.run);
+  const replStartCommand = vscode.commands.registerCommand("flick.repl.start", () => replClient?.start());
+  const replSendPhraseCommand = vscode.commands.registerCommand("flick.repl.sendPhrase", () => replClient?.sendPhrase());
+  const replSendSelectionCommand = vscode.commands.registerCommand("flick.repl.sendSelection", () => replClient?.sendSelection());
+  const replSendFileCommand = vscode.commands.registerCommand("flick.repl.sendFile", () => replClient?.sendFile());
+  const replInterruptCommand = vscode.commands.registerCommand("flick.repl.interrupt", () => replClient?.interrupt());
+  const replRestartCommand = vscode.commands.registerCommand("flick.repl.restart", () => replClient?.restart());
 
   const configListener = vscode.workspace.onDidChangeConfiguration((event) => {
     if (isDeactivated || !event.affectsConfiguration("flick")) {
@@ -484,7 +493,18 @@ function activate(context) {
     }
   });
 
-  extensionDisposables = [restartCommand, showOutputCommand, searchProofCommand, configListener];
+  extensionDisposables = [
+    restartCommand,
+    showOutputCommand,
+    searchProofCommand,
+    replStartCommand,
+    replSendPhraseCommand,
+    replSendSelectionCommand,
+    replSendFileCommand,
+    replInterruptCommand,
+    replRestartCommand,
+    configListener,
+  ];
   if (Array.isArray(context?.subscriptions)) {
     context.subscriptions.push(
       outputChannel,
@@ -492,9 +512,16 @@ function activate(context) {
       restartCommand,
       showOutputCommand,
       searchProofCommand,
+      replStartCommand,
+      replSendPhraseCommand,
+      replSendSelectionCommand,
+      replSendFileCommand,
+      replInterruptCommand,
+      replRestartCommand,
       configListener,
       proofView,
       proofSearch,
+      replClient,
     );
   }
 
@@ -510,7 +537,10 @@ function deactivate() {
   proofView = undefined;
   proofSearch?.dispose();
   proofSearch = undefined;
+  const activeRepl = replClient;
+  replClient = undefined;
   return enqueue(async () => {
+    await activeRepl?.dispose?.();
     await stopCurrentClient();
     statusBar?.dispose?.();
     statusBar = undefined;
