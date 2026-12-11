@@ -1,0 +1,428 @@
+// Lazy persistent worker for the latest tagged release browser compiler.
+// Loads `/compiler/release/manifest.json` + its wasm-bindgen JS glue and WASM
+// only when the visitor switches the compiler channel from `main` to release.
+import type { BackendPin, BuildRequest } from "./backend-component.ts";
+import type { BackendWorkerPayload, BackendWorkerReply, BackendWorkerRequest } from "./backend.worker.ts";
+import type {
+  CompiledExercise,
+  Completion,
+  DefinitionTarget,
+  Diagnostic,
+  Generated,
+  Hover,
+  InlayHint,
+  Reply,
+  Request,
+  Result,
+  TestEntry,
+} from "./compiler.worker.ts";
+import type { Action, Signature, Tokens } from "./ide-worker.ts";
+
+interface ReleaseManifest {
+  readonly tag: string;
+  readonly version: string;
+  readonly protocol: "b64" | "blob";
+  readonly wasm: string;
+  readonly glue: string;
+  readonly backendWasm: string;
+  readonly backendPin: string;
+}
+
+interface ReleaseSession {
+  update(source: string): string;
+  prepare_emit(profile: string, include_declarations: boolean): string;
+  take_prepared_blob?(): Uint8Array;
+  finish_emit?(profile: string, include_declarations: boolean, result_json: string): string;
+  finish_emit_with_bytes?(
+    profile: string,
+    include_declarations: boolean,
+    result_json: string,
+    reply_blob: Uint8Array,
+  ): string;
+  hover(at: number): string;
+  hover_with_budget?(at: number, max_steps: number): string;
+  definition?(at: number): string;
+  complete(at: number, dotted: boolean): string;
+  semantic_tokens?(): string;
+  inlay_hints?(): string;
+  signature_help?(at: number): string;
+  code_actions?(from: number, to: number): string;
+  format(source: string): string;
+}
+
+interface ReleaseModule {
+  readonly default: (input: { readonly module_or_path: string }) => Promise<unknown>;
+  readonly Session: new () => ReleaseSession;
+  readonly compiler_version: () => string;
+}
+
+interface Located {
+  readonly from?: number;
+  readonly to?: number;
+}
+
+interface Event extends Located {
+  readonly code: string;
+  readonly severity: string;
+  readonly message: string;
+  readonly at?: string;
+  readonly fixes?: Array<{ readonly message: string; readonly edits: Array<Located & { readonly replacement: string }> }>;
+}
+
+interface Emitted {
+  readonly js: string | null;
+  readonly dts: string | null;
+  readonly declarations?: Record<string, string>;
+  readonly declaration_entry?: string;
+  readonly files: Record<string, string> | null;
+  readonly entry: string | null;
+  readonly tests: TestEntry | null;
+  readonly diagnostics: Array<Event>;
+}
+
+type PrepareReply =
+  | { readonly status: "done"; readonly emitted: Emitted }
+  | {
+      readonly status: "ready";
+      readonly pin: BackendPin;
+      readonly request: Omit<BuildRequest, "program"> & { readonly program: ReadonlyArray<number> };
+      readonly program_b64?: string;
+      readonly inputs?: Readonly<Record<string, string>>;
+      readonly program_range?: readonly [number, number];
+      readonly input_ranges?: Readonly<Record<string, readonly [number, number]>>;
+    };
+
+interface LoadedRelease {
+  readonly manifest: ReleaseManifest;
+  readonly mod: ReleaseModule;
+  readonly version: string;
+  readonly pinUrl: string;
+  readonly wasmUrl: string;
+}
+
+interface BackendWorkerResponse {
+  readonly payload: BackendWorkerPayload;
+  readonly blob?: ArrayBuffer;
+}
+
+let loaded: Promise<LoadedRelease> | undefined;
+let session: ReleaseSession | undefined;
+let backendWorker: Worker | undefined;
+let backendSeq = 0;
+const backendPending = new Map<
+  number,
+  { readonly resolve: (reply: BackendWorkerResponse) => void; readonly reject: (error: Error) => void }
+>();
+
+const basePrefix = (): string => {
+  const envBase = (import.meta as { readonly env?: { readonly BASE_URL?: string } }).env?.BASE_URL ?? "/";
+  return envBase.replace(/\/$/, "");
+};
+
+const releaseAssetUrl = (file: string): string =>
+  new URL(`${basePrefix()}/compiler/release/${file}`, self.location.origin).href;
+
+const initRelease = async (): Promise<LoadedRelease> => {
+  const manifestUrl = releaseAssetUrl("manifest.json");
+  const response = await fetch(manifestUrl);
+  if (!response.ok) {
+    throw new Error(`Failed to fetch release compiler manifest (${response.status})`);
+  }
+  const manifest = (await response.json()) as ReleaseManifest;
+  const glueUrl = releaseAssetUrl(manifest.glue);
+  const wasmUrl = releaseAssetUrl(manifest.wasm);
+  const mod = (await import(/* @vite-ignore */ glueUrl)) as ReleaseModule;
+  await mod.default({ module_or_path: wasmUrl });
+  const version = mod.compiler_version();
+  return {
+    manifest,
+    mod,
+    version,
+    pinUrl: releaseAssetUrl(manifest.backendPin),
+    wasmUrl: releaseAssetUrl(manifest.backendWasm),
+  };
+};
+
+const ensureLoaded = async (): Promise<LoadedRelease> => {
+  const current = loaded ??= initRelease();
+  try {
+    return await current;
+  } catch (error) {
+    if (loaded === current) loaded = undefined;
+    throw error;
+  }
+};
+
+const resetBackendWorker = (worker: Worker, error: Error): void => {
+  if (backendWorker !== worker) return;
+  backendWorker = undefined;
+  worker.terminate();
+  for (const call of backendPending.values()) call.reject(error);
+  backendPending.clear();
+};
+
+const getBackendWorker = (release: LoadedRelease): Worker => {
+  if (backendWorker !== undefined) return backendWorker;
+  const worker = new Worker(new URL("./backend.worker.ts", import.meta.url), { type: "module" });
+  backendWorker = worker;
+  worker.onmessage = (event: MessageEvent<BackendWorkerReply>) => {
+    if (backendWorker !== worker) return;
+    const reply = event.data;
+    if ("error" in reply) {
+      resetBackendWorker(worker, new Error(reply.error));
+      return;
+    }
+    const call = backendPending.get(reply.id);
+    if (call !== undefined) {
+      backendPending.delete(reply.id);
+      call.resolve({ payload: reply.payload, blob: reply.blob });
+    }
+  };
+  worker.onerror = (event) => {
+    const message = event.error instanceof Error ? event.error.message : event.message;
+    resetBackendWorker(worker, new Error(message || "Release backend component worker crashed"));
+  };
+  worker.onmessageerror = () => {
+    resetBackendWorker(worker, new Error("Release backend component worker returned an unreadable message"));
+  };
+  const configMsg: BackendWorkerRequest = {
+    action: "configure",
+    id: 0,
+    pinUrl: release.pinUrl,
+    wasmUrl: release.wasmUrl,
+  };
+  worker.postMessage(configMsg);
+  return worker;
+};
+
+const invokeBackendBlob = (
+  release: LoadedRelease,
+  prepared: Extract<PrepareReply, { readonly status: "ready" }>,
+  blob: Uint8Array,
+): Promise<BackendWorkerResponse> => {
+  const worker = getBackendWorker(release);
+  const id = ++backendSeq;
+  const { promise, resolve, reject } = Promise.withResolvers<BackendWorkerResponse>();
+  backendPending.set(id, { resolve, reject });
+  const buf =
+    blob.byteOffset === 0 && blob.byteLength === blob.buffer.byteLength
+      ? (blob.buffer as ArrayBuffer)
+      : blob.slice().buffer;
+  const message: BackendWorkerRequest = {
+    action: "build",
+    id,
+    pin: prepared.pin,
+    request: prepared.request,
+    blob: buf,
+    programRange: prepared.program_range ?? [0, 0],
+    inputRanges: prepared.input_ranges ?? {},
+  };
+  try {
+    worker.postMessage(message, [buf]);
+  } catch (error) {
+    resetBackendWorker(worker, error instanceof Error ? error : new Error(String(error)));
+  }
+  return promise;
+};
+
+const invokeBackendB64 = (
+  release: LoadedRelease,
+  prepared: Extract<PrepareReply, { readonly status: "ready" }>,
+): Promise<BackendWorkerResponse> => {
+  const worker = getBackendWorker(release);
+  const id = ++backendSeq;
+  const { promise, resolve, reject } = Promise.withResolvers<BackendWorkerResponse>();
+  backendPending.set(id, { resolve, reject });
+  const message: BackendWorkerRequest = {
+    action: "build_b64",
+    id,
+    pin: prepared.pin,
+    request: prepared.request,
+    program_b64: prepared.program_b64 ?? "",
+    inputs: prepared.inputs ?? {},
+  };
+  try {
+    worker.postMessage(message);
+  } catch (error) {
+    resetBackendWorker(worker, error instanceof Error ? error : new Error(String(error)));
+  }
+  return promise;
+};
+
+const analysed = (release: LoadedRelease, source: string): Array<Event> => {
+  session ??= new release.mod.Session();
+  return JSON.parse(session.update(source)) as Array<Event>;
+};
+
+const diagnostics = (events: ReadonlyArray<Event>): Array<Diagnostic> => events.map((event) => ({
+  code: event.code,
+  severity: event.severity,
+  message: event.message,
+  at: event.at ?? "",
+  start: event.from ?? -1,
+  end: event.to ?? -1,
+  fixes: (event.fixes ?? [])
+    .filter((fix) => fix.edits.every((edit) => edit.from !== undefined))
+    .map((fix) => ({
+      message: fix.message,
+      edits: fix.edits.map((edit) => ({ start: edit.from ?? 0, end: edit.to ?? 0, insert: edit.replacement })),
+    })),
+}));
+
+const emitted = async (release: LoadedRelease, source: string, profile: string, declarations = false): Promise<Emitted> => {
+  analysed(release, source);
+  const current = session as ReleaseSession;
+  const prepared = JSON.parse(current.prepare_emit(profile, declarations)) as PrepareReply;
+  if (prepared.status === "done") return prepared.emitted;
+
+  if (release.manifest.protocol === "blob" && current.take_prepared_blob && current.finish_emit_with_bytes) {
+    const preparedBlob = current.take_prepared_blob();
+    let payload: BackendWorkerPayload;
+    let replyBlob: Uint8Array;
+    try {
+      const reply = await invokeBackendBlob(release, prepared, preparedBlob);
+      payload = reply.payload;
+      replyBlob = reply.blob !== undefined ? new Uint8Array(reply.blob) : new Uint8Array(0);
+    } catch (error) {
+      payload = {
+        status: "transport_error",
+        message: error instanceof Error ? error.message : String(error),
+      };
+      replyBlob = new Uint8Array(0);
+    }
+    return JSON.parse(
+      current.finish_emit_with_bytes(profile, declarations, JSON.stringify(payload), replyBlob),
+    ) as Emitted;
+  }
+
+  let payload: BackendWorkerPayload;
+  try {
+    const reply = await invokeBackendB64(release, prepared);
+    payload = reply.payload;
+  } catch (error) {
+    payload = {
+      status: "transport_error",
+      message: error instanceof Error ? error.message : String(error),
+    };
+  }
+  if (!current.finish_emit) {
+    throw new Error(`Release compiler ${release.manifest.tag} does not expose finish_emit`);
+  }
+  return JSON.parse(current.finish_emit(profile, declarations, JSON.stringify(payload))) as Emitted;
+};
+
+const generated = async (
+  release: LoadedRelease,
+  source: string,
+  profile: string,
+  declarations = false,
+): Promise<Generated | CompiledExercise> => {
+  const result = await emitted(release, source, profile, declarations);
+  const out: Generated = {
+    code: result.js ?? "",
+    dts: result.dts ?? "",
+    declarations: result.declarations,
+    declarationEntry: result.declaration_entry,
+    diagnostics: diagnostics(result.diagnostics),
+  };
+  return declarations
+    ? { ...out, built: { files: result.files, entry: result.entry, tests: result.tests, diagnostics: out.diagnostics } }
+    : out;
+};
+
+onmessage = async (event: MessageEvent<Request>) => {
+  const request = event.data;
+  try {
+    const release = await ensureLoaded();
+    let result: Result;
+    switch (request.action) {
+      case "load":
+        result = release.version;
+        break;
+      case "check":
+        result = diagnostics(analysed(release, request.source));
+        break;
+      case "compile":
+        result = await generated(release, request.source, request.profile, request.declarations);
+        break;
+      case "build": {
+        const built = await emitted(release, request.source, request.profile);
+        result = {
+          files: built.files,
+          entry: built.entry,
+          tests: built.tests,
+          diagnostics: diagnostics(built.diagnostics),
+        };
+        break;
+      }
+      case "hover": {
+        analysed(release, request.source);
+        const current = session as ReleaseSession;
+        const raw =
+          request.maxSteps !== undefined && typeof current.hover_with_budget === "function"
+            ? current.hover_with_budget(request.at, request.maxSteps)
+            : current.hover(request.at);
+        result = JSON.parse(raw) as Hover | null;
+        break;
+      }
+      case "definition": {
+        analysed(release, request.source);
+        const current = session as ReleaseSession;
+        result =
+          typeof current.definition === "function"
+            ? (JSON.parse(current.definition(request.at)) as DefinitionTarget | null)
+            : null;
+        break;
+      }
+      case "complete":
+        analysed(release, request.source);
+        result = JSON.parse((session as ReleaseSession).complete(request.at, request.dotted)) as Array<Completion>;
+        break;
+      case "tokens": {
+        analysed(release, request.source);
+        const current = session as ReleaseSession;
+        result =
+          typeof current.semantic_tokens === "function"
+            ? (JSON.parse(current.semantic_tokens()) as Tokens)
+            : { types: [], tokens: [] };
+        break;
+      }
+      case "inlay_hints": {
+        analysed(release, request.source);
+        const current = session as ReleaseSession;
+        result =
+          typeof current.inlay_hints === "function"
+            ? (JSON.parse(current.inlay_hints()) as Array<InlayHint>)
+            : [];
+        break;
+      }
+      case "signature": {
+        analysed(release, request.source);
+        const current = session as ReleaseSession;
+        result =
+          typeof current.signature_help === "function"
+            ? (JSON.parse(current.signature_help(request.at)) as Signature | null)
+            : null;
+        break;
+      }
+      case "actions": {
+        analysed(release, request.source);
+        const current = session as ReleaseSession;
+        result =
+          typeof current.code_actions === "function"
+            ? (JSON.parse(current.code_actions(request.from, request.to)) as ReadonlyArray<Action>)
+            : [];
+        break;
+      }
+      case "format":
+        session ??= new release.mod.Session();
+        result = JSON.parse(session.format(request.source)) as { readonly text?: string };
+        break;
+    }
+    postMessage({ id: request.id, result } satisfies Reply);
+  } catch (error) {
+    postMessage({ error: error instanceof Error ? (error.stack ?? error.message) : String(error) } satisfies Reply);
+  }
+};
+
+onmessageerror = () => postMessage({ error: "The release compiler received an unreadable message" } satisfies Reply);

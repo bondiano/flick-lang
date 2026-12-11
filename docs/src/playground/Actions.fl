@@ -5,6 +5,7 @@ module Actions exposing (
   refresh,
   rerun,
   load_compiler,
+  switch_compiler,
   edit,
   edited,
   choose,
@@ -32,11 +33,12 @@ module Actions exposing (
   reset_lesson,
 )
 
-import Dom exposing (load_markdown, notify, source_value, tab_in_address)
+import Dom exposing (compiler_in_address, load_markdown, notify, source_value, tab_in_address)
 import Examples exposing (Example)
 import JsError exposing (JsError(..))
 import ReplPhrases exposing (to_repl_phrases)
 import State exposing (
+  Compiler(..),
   Diagnostic,
   Execution,
   Generated,
@@ -44,8 +46,10 @@ import State exposing (
   SyntaxToken,
   Tab(..),
   RunMode(..),
+  compiler_name,
   emit_key,
   empty_execution,
+  empty_generated,
   errors,
   first_source,
   is_stale,
@@ -68,10 +72,14 @@ foreign highlight from "./highlight.ts" "highlight"
   arity 2
   catch JsError.from_js
 
-load : Unit ->{Async; JsError} String
-foreign load from "./compiler.ts" "load"
-  arity 0
+load_channel : String ->{Async; JsError} String
+foreign load_channel from "./compiler.ts" "loadChannel"
+  arity 1
   catch JsError.from_js
+
+set_compiler_channel : String ->{} Unit
+foreign set_compiler_channel from "./compiler.ts" "setCompilerChannel"
+  arity 1
 
 check : String ->{Async; JsError} List Diagnostic
 foreign check from "./compiler.ts" "check"
@@ -127,9 +135,9 @@ clear_draft : Unit ->{} Unit
 foreign clear_draft from "./drafts.ts" "clearDraft"
   arity 0
 
-share_source : String ->{Async; JsError} String
+share_source : String -> String ->{Async; JsError} String
 foreign share_source from "./drafts.ts" "shareSource"
-  arity 1
+  arity 2
   catch JsError.from_js
 
 open_repl_session : Bool -> List String ->{Async; JsError} String
@@ -153,6 +161,10 @@ foreign mark_diagnostics from "./editor.ts" "markDiagnostics"
 /// Focuses the editor; false when it is not open.
 focus_editor : Unit ->{} Bool
 foreign focus_editor from "./editor.ts" "focusEditor"
+  arity 0
+
+refresh_editor_ide : Unit ->{} Unit
+foreign refresh_editor_ide from "./editor.ts" "refreshEditorIde"
   arity 0
 
 /// Removes the preview a run of a program with an interface left open.
@@ -277,7 +289,8 @@ let refresh model =
     let result =
       try Ok (check m.source) with
       | JsError failure -> Err failure.message
-    if (Atom.current model).source != m.source then
+    let after = Atom.current model
+    if after.source != m.source || after.compiler != m.compiler then
       ()
     else
       match result with
@@ -422,7 +435,7 @@ let emit model =
     try Ok (compile m.source (profile_name m.profile)) with
     | JsError failure -> Err failure.message
   let current = Atom.current model
-  if current.source != m.source || current.profile != m.profile then
+  if current.source != m.source || current.profile != m.profile || current.compiler != m.compiler then
     ()
   else
     match result with
@@ -442,6 +455,7 @@ let emit model =
 
 load_compiler : Atom.Writable Model ->{Async, Atom.Write} Unit
 let load_compiler model =
+  let target = (Atom.current model).compiler
   update model (fun m -> {
     ...m
     loading = true
@@ -450,15 +464,61 @@ let load_compiler model =
     compile_error = ""
   })
   try
-    let version = load ()
-    // a link's `?tab=` takes effect here, after hydration, and its tabs need the compiler
-    let tab = requested_tab (tab_in_address ())
-    update model ({ ..._; loading = false; checking = true; version = version; tab = tab })
-    adopt_source model
-    notify "fp-compile"
+    let version = load_channel (compiler_name target)
+    if (Atom.current model).compiler == target then
+      // a link's `?tab=` takes effect here, after hydration, and its tabs need the compiler
+      let tab = requested_tab (tab_in_address ())
+      update model ({ ..._; loading = false; checking = true; version = version; tab = tab })
+      adopt_source model
+      refresh_editor_ide ()
+      notify "fp-compile"
   with
   | JsError failure ->
-    update model ({ ..._; loading = false; version = ""; load_error = failure.message })
+    if (Atom.current model).compiler == target then
+      update model ({ ..._; loading = false; version = ""; load_error = failure.message })
+
+/// Switches between `main` and the latest tagged release compiler (`vX.Y.Z`).
+switch_compiler : Atom.Writable Model -> Compiler ->{Async, Atom.Write} Unit
+let switch_compiler model target =
+  let m = Atom.current model
+  if m.compiler == target || not m.allow_release || m.release_tag == "" then
+    ()
+  else
+    close_preview ()
+    set_compiler_channel (compiler_name target)
+    update model (fun st -> {
+      ...st
+      compiler = target
+      loading = true
+      checking = false
+      version = ""
+      load_error = ""
+      compile_error = ""
+      diagnostics = []
+      emitted = empty_generated
+      emitted_key = ""
+      execution = empty_execution
+      listed_loading = false
+      listed_status = ""
+      listed_names = []
+      listed_error = ""
+      listed_key = ""
+      selected_test = ""
+      selected_test_tokens = []
+      explained = ""
+      explanation = ""
+    })
+    mark_diagnostics m.source []
+    try
+      let version = load_channel (compiler_name target)
+      if (Atom.current model).compiler == target then
+        update model ({ ..._; loading = false; checking = true; version = version })
+        refresh_editor_ide ()
+        notify "fp-compile"
+    with
+    | JsError failure ->
+      if (Atom.current model).compiler == target then
+        update model ({ ..._; loading = false; version = ""; load_error = failure.message })
 
 edit : Atom.Writable Model -> String ->{Atom.Write} Unit
 let edit model source =
@@ -478,6 +538,10 @@ let replace model source =
 
 restore_source : Atom.Writable Model ->{Async, Atom.Write} Unit
 let restore_source model =
+  let cur = Atom.current model
+  if cur.allow_release && cur.release_tag != "" && compiler_in_address () == "release" then
+    set_compiler_channel "release"
+    update model ({ ..._; compiler = ReleaseCompiler })
   try
     let restored = restore_draft ()
     // code from a link, or a broken link, never runs by itself
@@ -524,7 +588,7 @@ share : Atom.Writable Model ->{Async, Atom.Write} Unit
 let share model =
   let m = Atom.current model
   let outcome =
-    try share_source m.source with
+    try share_source m.source (compiler_name m.compiler) with
     | JsError _ -> "unavailable"
   let message =
     if outcome == "copied" then
@@ -707,6 +771,7 @@ let run_program model =
       tab = Output
       execution = empty_execution
       ran_source = m.source
+      ran_compiler = m.compiler
       ran_profile = m.profile
       ran_mode = m.run_mode
       ran_filter = m.test_filter

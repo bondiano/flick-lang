@@ -1,9 +1,11 @@
 // Compiler/worker interoperability only. Widget state and presentation live in Flick.
-import type { Built, CompiledExercise, Completion, DefinitionTarget, Diagnostic, Generated, Hover, Operation, Reply, Request, Result } from "./compiler.worker.ts";
+import type { Built, CompiledExercise, Completion, DefinitionTarget, Diagnostic, Generated, Hover, InlayHint, Operation, Reply, Request, Result } from "./compiler.worker.ts";
 import type { Action, Signature, Tokens } from "./ide-worker.ts";
 import { packages } from "./loader.ts";
 import type { BrowserTestOptions, Message, Program } from "./runtime.ts";
 import { notify } from "./dom.ts";
+
+export type CompilerChannel = "main" | "release";
 
 interface Line {
   readonly stream: string;
@@ -22,84 +24,111 @@ interface Execution {
   readonly diagnostics: Array<Diagnostic>;
 }
 
-let compiler: Worker | undefined;
-let ready: Promise<string> | undefined;
-let sequence = 0;
-let active: number | undefined;
-const pending = new Map<number, Pending>();
+interface ChannelSlot {
+  worker: Worker | undefined;
+  ready: Promise<string> | undefined;
+  sequence: number;
+  active: number | undefined;
+  readonly pending: Map<number, Pending>;
+}
+
+const createSlot = (): ChannelSlot => ({
+  worker: undefined,
+  ready: undefined,
+  sequence: 0,
+  active: undefined,
+  pending: new Map<number, Pending>(),
+});
+
+const channels: Record<CompilerChannel, ChannelSlot> = {
+  main: createSlot(),
+  release: createSlot(),
+};
+
+let activeChannel: CompilerChannel = "main";
+
+const normalizeChannel = (channel: string): CompilerChannel => (channel === "release" ? "release" : "main");
 
 const detail = (error: unknown): string => error instanceof Error ? (error.stack ?? error.message) : String(error);
 
 /** Discard a failed instance so the next explicit request can initialize afresh. */
-const fail = (worker: Worker, error: Error): void => {
-  if (compiler !== worker) return;
-  compiler = undefined;
-  ready = undefined;
-  active = undefined;
+const fail = (slot: ChannelSlot, worker: Worker, error: Error): void => {
+  if (slot.worker !== worker) return;
+  slot.worker = undefined;
+  slot.ready = undefined;
+  slot.active = undefined;
   worker.terminate();
-  for (const call of pending.values()) call.reject(error);
+  for (const call of slot.pending.values()) call.reject(error);
+  slot.pending.clear();
 };
 
 /** Backpressure keeps canceled queued work out of the worker entirely. */
-const dispatch = (worker: Worker): void => {
-  if (active !== undefined) return;
-  const next = pending.entries().next().value;
+const dispatch = (slot: ChannelSlot, worker: Worker): void => {
+  if (slot.active !== undefined) return;
+  const next = slot.pending.entries().next().value;
   if (next === undefined) return;
   const [id, call] = next;
-  active = id;
+  slot.active = id;
   try {
     worker.postMessage(call.message);
   } catch (error) {
-    fail(worker, new Error(detail(error)));
+    fail(slot, worker, new Error(detail(error)));
   }
 };
 
-const instance = (): Worker => {
-  if (compiler !== undefined) return compiler;
-  const worker = new Worker(new URL("./compiler.worker.ts", import.meta.url), { type: "module" });
-  compiler = worker;
+const spawnWorker = (channel: CompilerChannel): Worker =>
+  channel === "release"
+    ? new Worker(new URL("./release-compiler.worker.ts", import.meta.url), { type: "module" })
+    : new Worker(new URL("./compiler.worker.ts", import.meta.url), { type: "module" });
+
+const instance = (channel: CompilerChannel): Worker => {
+  const slot = channels[channel];
+  if (slot.worker !== undefined) return slot.worker;
+  const worker = spawnWorker(channel);
+  slot.worker = worker;
   worker.onmessage = (event: MessageEvent<Reply>) => {
-    if (compiler !== worker) return;
+    if (slot.worker !== worker) return;
     const reply = event.data;
-    if ("error" in reply) fail(worker, new Error(reply.error));
+    if ("error" in reply) fail(slot, worker, new Error(reply.error));
     else {
-      if (active === reply.id) active = undefined;
-      pending.get(reply.id)?.resolve(reply.result);
-      dispatch(worker);
+      if (slot.active === reply.id) slot.active = undefined;
+      slot.pending.get(reply.id)?.resolve(reply.result);
+      dispatch(slot, worker);
     }
   };
-  worker.onerror = (event) => fail(worker, new Error(event.error instanceof Error ? detail(event.error) : event.message));
-  worker.onmessageerror = () => fail(worker, new Error("The compiler returned an unreadable message"));
+  worker.onerror = (event) => fail(slot, worker, new Error(event.error instanceof Error ? detail(event.error) : event.message));
+  worker.onmessageerror = () => fail(slot, worker, new Error("The compiler returned an unreadable message"));
   return worker;
 };
 
-const request = <T>(operation: Operation, signal?: AbortSignal): Promise<T> => {
+const requestOn = <T>(channel: CompilerChannel, operation: Operation, signal?: AbortSignal): Promise<T> => {
   if (signal?.aborted) return Promise.reject(signal.reason ?? new DOMException("The operation was aborted", "AbortError"));
+  const slot = channels[channel];
   let worker: Worker;
   try {
-    worker = instance();
+    worker = instance(channel);
   } catch (error) {
     return Promise.reject(error);
   }
   const { promise, resolve, reject } = Promise.withResolvers<T>();
-  const id = ++sequence;
+  const id = ++slot.sequence;
   const cleanup = (): void => {
-    pending.delete(id);
+    slot.pending.delete(id);
     signal?.removeEventListener("abort", abort);
   };
   const abort = (): void => {
-    const wasActive = active === id;
+    const wasActive = slot.active === id;
     cleanup();
     // An active WASM hover reduction runs synchronously on the worker thread:
     // terminate the stuck worker and respawn it so remaining queued operations continue.
-    if (wasActive && operation.action === "hover" && compiler === worker) {
-      compiler = undefined;
-      ready = undefined;
-      active = undefined;
+    if (wasActive && operation.action === "hover" && slot.worker === worker) {
+      slot.worker = undefined;
+      slot.ready = undefined;
+      slot.active = undefined;
       worker.terminate();
-      if (pending.size > 0) {
+      if (slot.pending.size > 0) {
         try {
-          dispatch(instance());
+          dispatch(slot, instance(channel));
         } catch {
           // next explicit request will initialize afresh
         }
@@ -107,26 +136,47 @@ const request = <T>(operation: Operation, signal?: AbortSignal): Promise<T> => {
     }
     reject(signal?.reason ?? new DOMException("The operation was aborted", "AbortError"));
   };
-  pending.set(id, {
+  slot.pending.set(id, {
     message: { ...operation, id },
     resolve: (result) => { cleanup(); resolve(result as T); },
     reject: (error) => { cleanup(); reject(error); },
   });
   signal?.addEventListener("abort", abort, { once: true });
-  dispatch(worker);
+  dispatch(slot, worker);
   return promise;
 };
 
-/** Initialization and its language version are shared; a failure permits Retry. */
-export const load = async (): Promise<string> => {
-  const loading = ready ??= request<string>({ action: "load" });
+const request = <T>(operation: Operation, signal?: AbortSignal): Promise<T> =>
+  requestOn<T>(activeChannel, operation, signal);
+
+/** Selects which compiler worker (`main` or `release`) subsequent calls use. */
+export const setCompilerChannel = (channel: string): void => {
+  const next = normalizeChannel(channel);
+  if (next !== activeChannel) {
+    activeChannel = next;
+    closePreview();
+  }
+};
+
+/** The currently selected compiler channel (`main` or `release`). */
+export const compilerChannel = (): CompilerChannel => activeChannel;
+
+/** Initialization and its language version are shared per channel; a failure permits Retry. */
+export const loadChannel = async (channel: string): Promise<string> => {
+  const target = normalizeChannel(channel);
+  setCompilerChannel(target);
+  const slot = channels[target];
+  const loading = slot.ready ??= requestOn<string>(target, { action: "load" });
   try {
     return await loading;
   } catch (error) {
-    if (ready === loading) ready = undefined;
+    if (slot.ready === loading) slot.ready = undefined;
     throw error;
   }
 };
+
+/** Initialization of the currently active compiler channel. */
+export const load = (): Promise<string> => loadChannel(activeChannel);
 
 /** The diagnostics of `source`: an analysis, which is quick, and no emit. */
 export const check = (source: string, signal: AbortSignal): Promise<Array<Diagnostic>> =>
@@ -166,6 +216,10 @@ export const complete = (source: string, at: number, dotted: boolean, signal?: A
 /** Resolved semantic tokens for `source`, in UTF-16 offsets. */
 export const semanticTokens = (source: string, signal?: AbortSignal): Promise<Tokens> =>
   request<Tokens>({ action: "tokens", source }, signal);
+
+/** Inferred inlay type hints for `source`, in UTF-16 offsets. */
+export const inlayHints = (source: string, signal?: AbortSignal): Promise<Array<InlayHint>> =>
+  request<Array<InlayHint>>({ action: "inlay_hints", source }, signal);
 
 /** Signature help at UTF-16 offset `at` of `source`, or null. */
 export const signatureHelp = (source: string, at: number, signal?: AbortSignal): Promise<Signature | null> =>

@@ -1,0 +1,282 @@
+module Actions exposing (
+  boot,
+  repaint,
+  reanalyze,
+  analyze_now,
+  set_code,
+  set_filename,
+  set_font,
+  set_font_size,
+  toggle_ligatures,
+  set_theme,
+  set_background,
+  set_custom_bg,
+  set_width,
+  fit_width,
+  set_padding,
+  toggle_line_numbers,
+  toggle_window_bar,
+  toggle_errors,
+  toggle_inlay_hints,
+  set_scale,
+  apply_preset,
+  format_source,
+  download,
+  copy_image,
+  open_playground,
+  report,
+)
+
+import Dom exposing (
+  analyze_and_render,
+  copy_png,
+  download_png,
+  format_code,
+  notify,
+  open_in_playground,
+  parse_int_clamped,
+  render_preview,
+  warm_compiler,
+)
+import JsError exposing (JsError(..))
+import State exposing (Locale(..), Model, Preset, RenderOutput, to_render_input, tr)
+
+update : Atom.Writable Model -> (Model -> Model) ->{Atom.Write} Unit
+let update model f = Atom.update model f
+
+apply_metrics : Atom.Writable Model -> RenderOutput ->{Atom.Write} Unit
+let apply_metrics model out =
+  if out.pixel_width > 0 then
+    update model ({
+      ..._
+      pixel_width = out.pixel_width
+      pixel_height = out.pixel_height
+      fit_width = out.fit_width
+      fault = ""
+    })
+
+repaint : Atom.Writable Model ->{Async, Atom.Write} Unit
+let repaint model =
+  let input = to_render_input (Atom.current model)
+  try
+    let out = render_preview input
+    apply_metrics model out
+  with
+  | JsError failure -> update model ({ ..._; fault = failure.message })
+
+analyze_now : Atom.Writable Model ->{Async, Atom.Write} Unit
+let analyze_now model =
+  if (Atom.current model).compiler_ready then
+    let input = to_render_input (Atom.current model)
+    try
+      let out = analyze_and_render input
+      apply_metrics model out
+    with
+    | JsError _ -> ()
+
+reanalyze : Atom.Writable Model ->{Async, Atom.Write} Unit
+let reanalyze model =
+  if (Atom.current model).compiler_ready then
+    Effect.sleep (Result.with_default Duration.zero (Duration.millis 180))
+    analyze_now model
+
+boot : Atom.Writable Model ->{Async, Atom.Write} Unit
+let boot model =
+  repaint model
+  try
+    ignore (warm_compiler ())
+    update model ({ ..._; compiler_ready = true })
+    let out = analyze_and_render (to_render_input (Atom.current model))
+    apply_metrics model out
+  with
+  | JsError _ -> ()
+
+schedule_render : Unit ->{} Unit
+let schedule_render () = notify "sn-render"
+
+schedule_debounced : Unit ->{} Unit
+let schedule_debounced () =
+  notify "sn-render"
+  notify "sn-analyze"
+
+schedule_immediate : Unit ->{} Unit
+let schedule_immediate () =
+  notify "sn-render"
+  notify "sn-analyze-now"
+
+set_code : Atom.Writable Model -> String ->{Atom.Write} Unit
+let set_code model code =
+  update model ({ ..._; code = code; notice = "" })
+  schedule_debounced ()
+
+set_filename : Atom.Writable Model -> String ->{Atom.Write} Unit
+let set_filename model filename =
+  update model ({ ..._; filename = filename })
+  schedule_render ()
+
+set_font : Atom.Writable Model -> String ->{Atom.Write} Unit
+let set_font model font_id =
+  update model ({ ..._; font_id = font_id })
+  schedule_render ()
+
+set_font_size : Atom.Writable Model -> String ->{Atom.Write} Unit
+let set_font_size model raw =
+  let cur = Atom.current model
+  let next = parse_int_clamped raw cur.font_size 11 24
+  update model ({ ..._; font_size = next })
+  schedule_render ()
+
+toggle_ligatures : Atom.Writable Model ->{Atom.Write} Unit
+let toggle_ligatures model =
+  update model ({ ..._1; ligatures = not _1.ligatures })
+  schedule_render ()
+
+set_theme : Atom.Writable Model -> String ->{Atom.Write} Unit
+let set_theme model theme_id =
+  update model ({ ..._; theme_id = theme_id })
+  schedule_render ()
+
+set_background : Atom.Writable Model -> String ->{Atom.Write} Unit
+let set_background model bg_id =
+  update model ({ ..._; background_id = bg_id })
+  schedule_render ()
+
+set_custom_bg : Atom.Writable Model -> String ->{Atom.Write} Unit
+let set_custom_bg model color =
+  update model ({ ..._; background_id = "custom"; custom_bg = color })
+  schedule_render ()
+
+set_width : Atom.Writable Model -> String ->{Atom.Write} Unit
+let set_width model raw =
+  let cur = Atom.current model
+  let next = parse_int_clamped raw cur.width 360 2400
+  update model ({ ..._; width = next })
+  schedule_render ()
+
+fit_width : Atom.Writable Model ->{Atom.Write} Unit
+let fit_width model =
+  update model (fun m -> {
+    ...m
+    width = m.fit_width
+    width_revision = m.width_revision + 1
+  })
+  schedule_render ()
+
+set_padding : Atom.Writable Model -> String -> Bool ->{Atom.Write} Unit
+let set_padding model raw bump =
+  let cur = Atom.current model
+  let next = parse_int_clamped raw cur.padding 0 180
+  update model (fun m -> {
+    ...m
+    padding = next
+    padding_revision = if bump then m.padding_revision + 1 else m.padding_revision
+  })
+  schedule_render ()
+
+toggle_line_numbers : Atom.Writable Model ->{Atom.Write} Unit
+let toggle_line_numbers model =
+  update model ({ ..._1; show_line_numbers = not _1.show_line_numbers })
+  schedule_render ()
+
+toggle_window_bar : Atom.Writable Model ->{Atom.Write} Unit
+let toggle_window_bar model =
+  update model ({ ..._1; show_window_bar = not _1.show_window_bar })
+  schedule_render ()
+
+toggle_errors : Atom.Writable Model ->{Atom.Write} Unit
+let toggle_errors model =
+  update model ({ ..._1; show_errors = not _1.show_errors })
+  schedule_immediate ()
+
+toggle_inlay_hints : Atom.Writable Model ->{Atom.Write} Unit
+let toggle_inlay_hints model =
+  update model ({ ..._1; show_inlay_hints = not _1.show_inlay_hints })
+  schedule_immediate ()
+
+set_scale : Atom.Writable Model -> Int ->{Atom.Write} Unit
+let set_scale model scale =
+  update model ({ ..._; scale = scale })
+  schedule_render ()
+
+apply_preset : Atom.Writable Model -> Preset ->{Atom.Write} Unit
+let apply_preset model preset =
+  update model (fun m -> {
+    ...m
+    code = preset.code
+    code_revision = m.code_revision + 1
+    filename = preset.filename
+    filename_revision = m.filename_revision + 1
+    notice = ""
+  })
+  schedule_immediate ()
+
+format_source : Atom.Writable Model ->{Async, Atom.Write} Unit
+let format_source model =
+  let m = Atom.current model
+  if m.formatting then
+    ()
+  else
+    update model ({ ..._; formatting = true; notice = "" })
+    try
+      let formatted = format_code m.code
+      let current = Atom.current model
+      if current.code == m.code && formatted != m.code then
+        update model (fun st -> {
+          ...st
+          code = formatted
+          code_revision = st.code_revision + 1
+          formatting = false
+          notice = tr st.locale "Formatted." "Отформатировано."
+        })
+        schedule_immediate ()
+      else
+        update model (fun st -> {
+          ...st
+          formatting = false
+          notice = tr st.locale "Already formatted." "Код уже отформатирован."
+        })
+    with
+    | JsError failure ->
+      update model ({ ..._; formatting = false; fault = failure.message })
+
+download : Atom.Writable Model ->{Async, Atom.Write} Unit
+let download model =
+  let m = Atom.current model
+  try
+    download_png m.filename
+    update model ({ ..._; notice = tr m.locale "PNG downloaded." "PNG сохранён." })
+  with
+  | JsError failure -> update model ({ ..._; fault = failure.message })
+
+copy_image : Atom.Writable Model ->{Async, Atom.Write} Unit
+let copy_image model =
+  let m = Atom.current model
+  try
+    let status = copy_png ()
+    let msg =
+      if status == "copied" then
+        tr m.locale "PNG copied to clipboard." "PNG скопирован в буфер."
+      else
+        tr m.locale "Clipboard image copy is unsupported here." "Копирование картинки не поддерживается в этом браузере."
+    update model ({ ..._; notice = msg })
+  with
+  | JsError _ ->
+    update model (fun st -> {
+      ...st
+      notice =
+        tr st.locale "Could not copy image to clipboard." "Не удалось скопировать картинку в буфер."
+    })
+
+open_playground : Atom.Writable Model ->{Async, Atom.Write} Unit
+let open_playground model =
+  let m = Atom.current model
+  try
+    ignore (open_in_playground (m.locale == Ru) m.code)
+  with
+  | JsError failure -> update model ({ ..._; fault = failure.message })
+
+report : Atom.Writable Model -> Failure e ->{Host.Console, Atom.Write} Unit
+let report model failure =
+  let message = RawCause.describe (Failure.inspect failure)
+  update model ({ ..._; fault = message; formatting = false })
+  Platform.stderr_line message

@@ -8,6 +8,7 @@ module Dom exposing (
   source_value,
   notify,
   tab_in_address,
+  compiler_in_address,
 )
 
 import JsError exposing (JsError(..))
@@ -32,6 +33,11 @@ foreign notify from "./dom.ts" "notify"
 /// The `tab` of the page's query, or `""`.
 tab_in_address : Unit ->{} String
 foreign tab_in_address from "./dom.ts" "tabInAddress"
+  arity 0
+
+/// The `compiler` of the page's query or hash (`"release"` or `""`).
+compiler_in_address : Unit ->{} String
+foreign compiler_in_address from "./dom.ts" "compilerInAddress"
   arity 0
 
 /// Host attributes `Ui.Host` does not type, such as `popover`.
