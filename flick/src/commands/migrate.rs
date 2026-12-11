@@ -13,6 +13,8 @@ use flick_core::source::SourceMap;
 use flick_core::syntax;
 use serde_json::json;
 
+mod explicit_std;
+
 use crate::args::{MigrateArguments, Migration, NumberedPlaceholdersArguments};
 use crate::command::{Command, Outcome};
 use crate::lsp::snapshot;
@@ -21,11 +23,16 @@ use crate::sources::{self, FsHost};
 pub struct MigrateCommand {
     options: MigrateArguments,
     project: Option<String>,
+    offline: bool,
 }
 
 impl MigrateCommand {
-    pub fn new(options: MigrateArguments, project: Option<String>) -> Self {
-        Self { options, project }
+    pub fn new(options: MigrateArguments, project: Option<String>, offline: bool) -> Self {
+        Self {
+            options,
+            project,
+            offline,
+        }
     }
 }
 
@@ -34,6 +41,9 @@ impl Command for MigrateCommand {
         match &self.options.migration {
             Migration::NumberedPlaceholders(options) => {
                 numbered_placeholders(options, self.project.as_deref())
+            }
+            Migration::ExplicitStd(options) => {
+                explicit_std::run(options, self.project.as_deref(), self.offline)
             }
         }
     }
