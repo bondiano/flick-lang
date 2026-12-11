@@ -55,6 +55,8 @@ func TestIntParse(t *testing.T) {
 		{"+0", 0},
 		{"-0", 0},
 		{"000000000000000000000000036", 36},
+		{"-0000000000000000000000000", 0},
+		{"+0000000000000000000000000", 0},
 		{" \t\n\v\f\r 36 \r\f\v\n\t ", 36},
 		{"\uFEFF36", 36},
 		{"36\uFEFF", 36},
@@ -120,6 +122,8 @@ func TestIntParse(t *testing.T) {
 		"-2147483649",
 		"2147483648",
 		"+2147483648",
+		"000000000000000000002147483648",
+		"-000000000000000000002147483649",
 		"999999999999999999999999999999",
 		"4.5",
 		"36.0",
@@ -131,6 +135,31 @@ func TestIntParse(t *testing.T) {
 	for _, input := range rejected {
 		if got, ok := optionInt(t, IntParse(input)); ok {
 			t.Errorf("IntParse(%q) = Some(%d), want None", input, got)
+		}
+	}
+}
+
+func TestBigIntFromStringRadixAndDecimal(t *testing.T) {
+	accepted := map[string]string{
+		"0":                  "0",
+		"+42":                "42",
+		"-42":                "-42",
+		" \uFEFF0xff\u00A0 ": "255",
+		"0X1a":               "26",
+		"0o77":               "63",
+		"0O10":               "8",
+		"0b1010":             "10",
+		"0B11":               "3",
+	}
+	for input, want := range accepted {
+		if got := optionBig(BigIntFromString(input)); got != want {
+			t.Errorf("BigIntFromString(%q) = %s, want %s", input, got, want)
+		}
+	}
+	rejected := []string{"", "   ", "+0xff", "-0xff", "0x", "0X", "0o", "0o8", "0b", "0b2", "0x1g", "1.5", "1e2"}
+	for _, input := range rejected {
+		if got := optionBig(BigIntFromString(input)); got != "None" {
+			t.Errorf("BigIntFromString(%q) = %s, want None", input, got)
 		}
 	}
 }

@@ -6,6 +6,7 @@ use super::expr_builder::{ExprBuilder, arm};
 use super::lazy_scope::has_standard_shape;
 use super::std_codec::REFUSE_FALLIBLE;
 use super::std_schema_rt::{cat, extra_con, make_codec, meta_con, rt, str_lit};
+use super::std_sql_sqlite::{sqlite_expr, sqlite_helper_expr};
 use super::{Code, Env, Expr, ExprKind, Local, Lower, LowerError, Pat, Span, Stmt};
 
 impl Lower<'_> {
@@ -51,7 +52,7 @@ pub(super) fn sql_helper_expr(name: &str, span: Span) -> Option<Expr> {
     match name {
         "sql_renumber" => Some(sql_renumber_helper(&b)),
         "sql_shift_param" => Some(sql_shift_param_helper(&b)),
-        _ => None,
+        _ => sqlite_helper_expr(name, &b),
     }
 }
 
@@ -157,7 +158,7 @@ fn sql_template_expr(b: &ExprBuilder, bind: &str, stages: usize) -> Option<Expr>
         )),
         ("sqlRawQuery", 2) => Some(sql_raw_query(b)),
         ("sqlTemplate", 1) => Some(sql_template_splice(b)),
-        _ => None,
+        _ => sqlite_expr(b, bind, stages),
     }
 }
 

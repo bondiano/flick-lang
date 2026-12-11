@@ -35,6 +35,11 @@ impl<'a> Gen<'a> {
 
     /// The declarations of the variables the module's code named.
     pub(super) fn once_decls(&self) -> Vec<Document<'a>> {
+        self.once_decls_from(0)
+    }
+
+    /// The declarations of `once` variables appended starting at `start`.
+    pub(super) fn once_decls_from(&self, start: usize) -> Vec<Document<'a>> {
         let a = self.a;
         let declare = |(at, made): (usize, &String)| {
             let name = a.alloc_str(&names::once(self.module, at));
@@ -49,7 +54,12 @@ impl<'a> Gen<'a> {
                 docvec![a, "var ", name, " = ", made]
             }
         };
-        self.once.iter().enumerate().map(declare).collect()
+        self.once
+            .iter()
+            .enumerate()
+            .skip(start)
+            .map(declare)
+            .collect()
     }
 
     /// A literal as Go: a `BigInt` one is read from its digits once.

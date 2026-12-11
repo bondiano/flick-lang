@@ -3,9 +3,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::mem;
 
-use ciborium::Value;
 use flick_ir::{ItemKind, Module};
 
+use super::cbor::CborValue;
 use super::{BodyHash, CodeHash, canonical_body, frame};
 
 /// A runtime value's locked package, qualified module, and declaration name.
@@ -29,8 +29,8 @@ impl ValueId {
         })
     }
 
-    pub(super) fn wire(&self) -> Value {
-        Value::Array(vec![
+    pub(super) fn wire(&self) -> CborValue {
+        CborValue::Array(vec![
             self.origin.as_str().into(),
             self.module.as_str().into(),
             self.name.as_str().into(),
@@ -113,30 +113,34 @@ pub fn visit_code_groups(
             let def = definitions[i].as_ref()?;
             let read = |id: &ValueId| {
                 if let Some(&slot) = local.get(id) {
-                    Some(Value::Array(vec![
-                        0.into(),
+                    Some(CborValue::Array(vec![
+                        CborValue::Unsigned(0),
                         u32::try_from(slot).ok()?.into(),
                     ]))
                 } else {
                     let r: &CodeRef = closed.get(id)?;
-                    Some(Value::Array(vec![
-                        1.into(),
-                        Value::Bytes(r.group.as_bytes().to_vec()),
+                    Some(CborValue::Array(vec![
+                        CborValue::Unsigned(1),
+                        CborValue::Bytes(r.group.as_bytes().to_vec()),
                         r.member.into(),
                     ]))
                 }
             };
             let refs = def.reads.iter().map(read).collect::<Option<Vec<_>>>()?;
-            Some(Value::Array(vec![
+            Some(CborValue::Array(vec![
                 ids[i].wire(),
-                Value::Bytes(def.body.as_bytes().to_vec()),
-                Value::Array(refs),
+                CborValue::Bytes(def.body.as_bytes().to_vec()),
+                CborValue::Array(refs),
             ]))
         };
         let Some(members) = group.iter().map(member).collect::<Option<Vec<_>>>() else {
             continue;
         };
-        let Some(bytes) = frame(CodeHash::DOMAIN, CodeHash::SCHEMA, Value::Array(members)) else {
+        let Some(bytes) = frame(
+            CodeHash::DOMAIN,
+            CodeHash::SCHEMA,
+            &CborValue::Array(members),
+        ) else {
             continue;
         };
         let hash = CodeHash::from_frame(&bytes);
