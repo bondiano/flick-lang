@@ -125,8 +125,11 @@ line of the call, as the standard library has no lines of its own. A
 resource acquired where no Flick code passed a region, as from a host
 language, is `site unknown`. A region
 whose close did not finish says the phase it reached, and resources it did
-not close are listed as `not closed`. Owners other than `main`, `scope` and
-`provide`, such as those of UI atoms, are not in the report.
+not close are listed as `not closed`. Besides `main`, `scope` and `provide`,
+a request of an HTTP or RPC server, a layer `Layer.launch` holds and the
+task of a UI atom are regions of their own: `request`, `launch` and `atom`.
+The Effect adapter (`runtime = "effect"`) runs these in Effect's own scopes,
+so there they are not regions, and what they acquire is not listed.
 
 The report reads the runtime trace (`FLICK_TRACE`), so it needs the `js` or
 `go` target; `tests/run/runtime/resource_report.fl` pins one on both.

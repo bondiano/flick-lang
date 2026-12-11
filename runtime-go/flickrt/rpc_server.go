@@ -341,7 +341,7 @@ func (c *rpcConn) run(call *rpcCall, p *rpcProc, id, payload Value, headers []Va
 	}
 	fb.env = fb.env.with(parentSpanKey, openSpan(fb, "RpcServer."+p.name, Rec("parent", parent, "root", false)))
 	body := func() Value {
-		return owned(fb, func(fb *Fiber, _ *Owner) Value { return c.serve(fb, call, p, id, payload, headers) })
+		return ownedAs(fb, "request", func(fb *Fiber, _ *Owner) Value { return c.serve(fb, call, p, id, payload, headers) })
 	}
 	var out Value
 	var cause *Cause

@@ -525,7 +525,7 @@ func LayerFresh(self Value) Value {
 
 // LayerLaunch builds the layer and holds its services until interrupted.
 func LayerLaunch(fb *Fiber, self Value) Value {
-	return owned(fb, func(inner *Fiber, owner *Owner) Value {
+	return ownedAs(fb, "launch", func(inner *Fiber, owner *Owner) Value {
 		buildWith(inner, layerOf(self), currentMemo(inner), owner)
 		return EffectNever(inner)
 	})

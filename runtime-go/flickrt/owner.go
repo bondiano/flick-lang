@@ -291,6 +291,18 @@ func owned(fb *Fiber, body func(fb *Fiber, owner *Owner) Value) Value {
 	return ownedWith(fb, (*Owner).close, body)
 }
 
+// ownedAs is [owned] for an owner the trace names by `kind`: a request or a
+// launched layer, which no lexical region opens.
+func ownedAs(fb *Fiber, kind string, body func(fb *Fiber, owner *Owner) Value) Value {
+	parent := fb.owner
+	return owned(fb, func(fb *Fiber, owner *Owner) Value {
+		if tracing {
+			traceOpen(owner, parent, kind)
+		}
+		return body(fb, owner)
+	})
+}
+
 // region is `owned` for a lexical region of Flick (`scope`, `provide`,
 // `main`): its owner's close joins the body's cause and the finalizers'
 // with `Cause.combine`, as owner.ts does, electing no defect.
