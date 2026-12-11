@@ -4,7 +4,8 @@ title: "SQL"
 
 Flick checks queries for PostgreSQL and SQLite against tables declared in
 source. A query is a pure value: building and binding it does no I/O. Only
-`Database.query` and `Database.execute` talk to the database.
+`Database.query` and `Database.execute` talk to the database, or
+`Vm.Sqlite.fetch` and `Vm.Sqlite.apply` for SQLite.
 
 The dialect is `[sql] dialect` in `flick.toml` (see
 [project.md](../project/)): `postgresql`, the default, or `sqlite` (see
@@ -413,10 +414,13 @@ dialect = "sqlite"
 
 With `dialect = "sqlite"` the project's `sql table` and `sql { … }` blocks
 are checked for SQLite, and a template is a `Sql.Template Sqlite p r`:
-it cannot go to `Database.query`, which takes PostgreSQL's.
+it cannot go to `Database.query`, which takes PostgreSQL's. Checked queries
+run on the native VM through `Vm.Sqlite` of `packages/vm-host` (see
+[the VM reference](../vm/)), in a runtime built with the `sqlite` feature.
 
 ```flick ignore a SQLite example needs a project whose [sql] dialect is sqlite
 import Sql exposing (Sqlite)
+import Vm.Sqlite
 
 sql table Notes "notes" {
   id : integer primary key as Int64
@@ -429,6 +433,9 @@ let add = sql p { insert_into Notes; values { body = p.body; score = p.score }; 
 
 recent : Sql.Template Sqlite { since : Int64 } { body : String; score : Option Float }
 let recent = sql p { from n in Notes; where n.id >= p.since; select { body = n.body; score = n.score } }
+
+load : Int64 ->{Async, Vm.Sqlite.Sqlite; Vm.Sqlite.SqliteError, Sql.EncodeError, Sql.DecodeError} List { body : String; score : Option Float }
+let load since = Vm.Sqlite.fetch (Sql.bind recent { since = since })
 ```
 
 A column's SQL type gives its storage class, which fixes the Flick type of
@@ -456,6 +463,18 @@ A value of the program in a SQLite query is a type of the class
 an `Option` of each (`FLICK-C001` for another). The text numbers its
 placeholders `?1`, `?2`, … and casts nothing: SQLite types `?1 IS NULL`
 alone.
+
+`Vm.Sqlite.fetch query` runs a bound query and decodes each row by
+the names of its results; `Vm.Sqlite.apply query` returns the
+number of rows changed. SQLite tables keep values of any class in any
+column, so each value is checked against its result: an `Int64` reads only
+an `INTEGER`, a `Float` a `REAL` or an `INTEGER`, a `String` a `TEXT`, a
+`Bytes` a `BLOB`, a `Bool` the `INTEGER` 0 or 1, and `NULL` only where the
+result is an `Option`. Then the column's codec reads it. A value that does
+not fit is `Sql.DecodeError { column; message }`, as `expected INTEGER, got
+TEXT`; a parameter its codec refuses is `Sql.EncodeError`; what SQLite
+refuses is `Vm.Sqlite.SqliteError`. Statements share the connection and the
+transactions of `Vm.Sqlite.transaction`.
 
 The first SQLite release leaves out `sum` and `avg`, `union` and
 `union_all`, a template of the program used as a subquery
