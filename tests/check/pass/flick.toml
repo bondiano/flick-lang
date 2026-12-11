@@ -9,6 +9,8 @@ schema-version = 1
 [project]
 kind = "lib"
 source-dir = ".empty"
+test-dir = ".empty"
+proof-dir = ".empty"
 
 [dependencies]
 std = { path = "../../../packages/std" }

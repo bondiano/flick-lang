@@ -268,9 +268,11 @@ impl BuildCommand {
         let standalone_with_project = project.as_ref().is_some_and(|p| {
             !self.options.paths.is_empty()
                 && !roots.is_empty()
-                && roots
-                    .iter()
-                    .all(|r| !r.starts_with(p.source_root()) && !r.starts_with(p.test_root()))
+                && roots.iter().all(|r| {
+                    !r.starts_with(p.source_root())
+                        && !r.starts_with(p.test_root())
+                        && !r.starts_with(p.proof_root())
+                })
         });
         let cache_project = project.as_ref().filter(|_| !standalone_with_project);
         let cached_plan = cache_project.map(|p| {
