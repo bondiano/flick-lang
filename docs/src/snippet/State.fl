@@ -1,0 +1,326 @@
+module State exposing (
+  Locale(..),
+  Configuration,
+  FontOption,
+  ThemeOption,
+  BackgroundOption,
+  Preset,
+  RenderInput,
+  RenderOutput,
+  Model,
+  fonts,
+  themes,
+  backgrounds,
+  presets,
+  tr,
+  png_name,
+  to_render_input,
+  initial_model,
+)
+
+type Locale = En | Ru
+  deriving Eq
+
+type alias Configuration = { locale : String }
+
+type alias FontOption = { id : String; label : String }
+
+type alias ThemeOption = { id : String; label : String; dark : Bool }
+
+type alias BackgroundOption = { id : String; label : String; label_ru : String }
+
+type alias Preset = {
+  id : String
+  label : String
+  label_ru : String
+  filename : String
+  code : String
+}
+
+type alias RenderInput = {
+  code : String
+  filename : String
+  font_id : String
+  font_size : Int
+  ligatures : Bool
+  theme_id : String
+  background_id : String
+  custom_bg : String
+  width : Int
+  padding : Int
+  show_line_numbers : Bool
+  show_window_bar : Bool
+  show_errors : Bool
+  show_inlay_hints : Bool
+  scale : Int
+}
+
+type alias RenderOutput = { pixel_width : Int; pixel_height : Int; fit_width : Int }
+
+type alias Model = {
+  locale : Locale
+  code : String
+  code_revision : Int
+  filename : String
+  filename_revision : Int
+  font_id : String
+  font_size : Int
+  ligatures : Bool
+  theme_id : String
+  background_id : String
+  custom_bg : String
+  width : Int
+  width_revision : Int
+  padding : Int
+  padding_revision : Int
+  show_line_numbers : Bool
+  show_window_bar : Bool
+  show_errors : Bool
+  show_inlay_hints : Bool
+  scale : Int
+  pixel_width : Int
+  pixel_height : Int
+  fit_width : Int
+  compiler_ready : Bool
+  formatting : Bool
+  notice : String
+  fault : String
+}
+
+fonts : List FontOption
+let fonts = [
+  { id = "fira-code"; label = "Fira Code" },
+  { id = "jetbrains-mono"; label = "JetBrains Mono" },
+  { id = "ibm-plex-mono"; label = "IBM Plex Mono" },
+  { id = "cascadia-code"; label = "Cascadia Code" },
+  { id = "source-code-pro"; label = "Source Code Pro" },
+]
+
+themes : List ThemeOption
+let themes = [
+  { id = "flick-dark"; label = "Flick Dark"; dark = true },
+  { id = "flick-light"; label = "Flick Light"; dark = false },
+  { id = "tokyo-night"; label = "Tokyo Night"; dark = true },
+  { id = "catppuccin-mocha"; label = "Catppuccin Mocha"; dark = true },
+  { id = "catppuccin-latte"; label = "Catppuccin Latte"; dark = false },
+  { id = "github-dark-default"; label = "GitHub Dark"; dark = true },
+  { id = "github-light-default"; label = "GitHub Light"; dark = false },
+  { id = "dracula"; label = "Dracula"; dark = true },
+  { id = "one-dark-pro"; label = "One Dark Pro"; dark = true },
+  { id = "nord"; label = "Nord"; dark = true },
+  { id = "gruvbox-dark-medium"; label = "Gruvbox Dark"; dark = true },
+  { id = "rose-pine"; label = "Rosé Pine"; dark = true },
+  { id = "vesper"; label = "Vesper"; dark = true },
+  { id = "kanagawa-wave"; label = "Kanagawa Wave"; dark = true },
+]
+
+backgrounds : List BackgroundOption
+let backgrounds = [
+  { id = "violet"; label = "Violet"; label_ru = "Фиолетовый" },
+  { id = "transit"; label = "Cobalt & Green"; label_ru = "Кобальт и зелёный" },
+  { id = "midnight"; label = "Midnight"; label_ru = "Полночь" },
+  { id = "coral"; label = "Coral"; label_ru = "Коралловый" },
+  { id = "amber"; label = "Amber"; label_ru = "Янтарный" },
+  { id = "ink"; label = "Ink"; label_ru = "Чернила" },
+  { id = "stone"; label = "Stone"; label_ru = "Камень" },
+  { id = "paper"; label = "Paper"; label_ru = "Бумага" },
+  { id = "none"; label = "Transparent"; label_ru = "Прозрачный" },
+]
+
+preset_effects : String
+let preset_effects =
+  String.join
+    "\n"
+    [
+      "// Effects and services live in the signature.",
+      "module Main exposing (main, load_greeting)",
+      "",
+      "service Users =",
+      "  find : Int ->{; NotFound} String",
+      "",
+      "type error NotFound = NotFound Int",
+      "",
+      "load_greeting : Int ->{Users; NotFound} String",
+      "let load_greeting id =",
+      "  let name = Users.find id",
+      "  //  ^?",
+      "  \"Hello, \\{name}!\"",
+      "",
+      "main : Unit ->{Host.Console} Unit",
+      "let main () =",
+      "  let users = Layer.succeed Users { find = fun _ -> \"Ada\" }",
+      "  let msg =",
+      "    try provide users { load_greeting 1 } with",
+      "    | return s -> s",
+      "    | NotFound _ -> \"Guest\"",
+      "  Platform.stdout_line msg",
+    ]
+
+preset_error : String
+let preset_error =
+  String.join
+    "\n"
+    [
+      "// The compiler catches undeclared services.",
+      "module Main exposing (load_user)",
+      "",
+      "service Users =",
+      "  get : Int ->{} String",
+      "",
+      "service Log =",
+      "  info : String ->{} Unit",
+      "",
+      "load_user : Int ->{Users} String",
+      "let load_user id =",
+      "  let name = Users.get id",
+      "  Log.info \"Loaded \\{name}\"",
+      "  name",
+    ]
+
+preset_pipes : String
+let preset_pipes =
+  String.join
+    "\n"
+    [
+      "// Pipelines, sections and exhaustive pattern matching.",
+      "module Main exposing (main, total_area)",
+      "",
+      "type Shape",
+      "  = Circle Float",
+      "  | Rect Float Float",
+      "",
+      "area : Shape -> Float",
+      "let area shape =",
+      "  match shape with",
+      "  | Circle r -> 3.14159 * r * r",
+      "  | Rect w h -> w * h",
+      "",
+      "total_area : List Shape -> Float",
+      "let total_area shapes =",
+      "  shapes",
+      "    |> List.map area",
+      "    |> List.fold_left (+) 0.0",
+      "",
+      "main : Unit ->{Host.Console} Unit",
+      "let main () =",
+      "  let total = total_area [Circle 2.0, Rect 3.0 4.0]",
+      "  //  ^?",
+      "  Platform.stdout_line \"Area: \\{show total}\"",
+    ]
+
+preset_refined : String
+let preset_refined =
+  String.join
+    "\n"
+    [
+      "module Main exposing (main, Port)",
+      "// ---cut---",
+      "// Refined types checked at compile time.",
+      "refined type Port = Int where fun n -> n >= 1 && n <= 65535",
+      "",
+      "default_port : Port",
+      "let default_port = Port.prove 8080",
+      "",
+      "main : Unit ->{Host.Console} Unit",
+      "let main () =",
+      "  let p = Port.value default_port",
+      "  //  ^?",
+      "  Platform.stdout_line \"Listening on :\\{show p}\"",
+    ]
+
+presets : List Preset
+let presets = [
+  {
+    id = "effects"
+    label = "Effects & services"
+    label_ru = "Эффекты и сервисы"
+    filename = "Greeting.fl"
+    code = preset_effects
+  },
+  {
+    id = "error"
+    label = "Missing service"
+    label_ru = "Ошибка сервиса"
+    filename = "Audit.fl"
+    code = preset_error
+  },
+  {
+    id = "pipes"
+    label = "Pipes & patterns"
+    label_ru = "Конвейеры и образцы"
+    filename = "Shapes.fl"
+    code = preset_pipes
+  },
+  {
+    id = "refined"
+    label = "Refined types"
+    label_ru = "Уточнённые типы"
+    filename = "Port.fl"
+    code = preset_refined
+  },
+]
+
+tr : Locale -> String -> String -> String
+let tr locale english russian = if locale == Ru then russian else english
+
+png_name : String -> String
+let png_name filename =
+  let trimmed = String.trim filename
+  let base =
+    if trimmed == "" then
+      "snippet"
+    else if String.ends_with ".fl" trimmed then
+      String.slice 0 (String.length trimmed - 3) trimmed
+    else
+      trimmed
+  base ++ ".png"
+
+to_render_input : Model -> RenderInput
+let to_render_input m = {
+  code = m.code
+  filename = m.filename
+  font_id = m.font_id
+  font_size = m.font_size
+  ligatures = m.ligatures
+  theme_id = m.theme_id
+  background_id = m.background_id
+  custom_bg = m.custom_bg
+  width = m.width
+  padding = m.padding
+  show_line_numbers = m.show_line_numbers
+  show_window_bar = m.show_window_bar
+  show_errors = m.show_errors
+  show_inlay_hints = m.show_inlay_hints
+  scale = m.scale
+}
+
+initial_model : Configuration -> Model
+let initial_model config = {
+  locale = if config.locale == "ru" then Ru else En
+  code = preset_effects
+  code_revision = 0
+  filename = "Greeting.fl"
+  filename_revision = 0
+  font_id = "fira-code"
+  font_size = 15
+  ligatures = true
+  theme_id = "flick-dark"
+  background_id = "violet"
+  custom_bg = "#5b3fd6"
+  width = 880
+  width_revision = 0
+  padding = 56
+  padding_revision = 0
+  show_line_numbers = true
+  show_window_bar = true
+  show_errors = true
+  show_inlay_hints = false
+  scale = 2
+  pixel_width = 1760
+  pixel_height = 0
+  fit_width = 880
+  compiler_ready = false
+  formatting = false
+  notice = ""
+  fault = ""
+}

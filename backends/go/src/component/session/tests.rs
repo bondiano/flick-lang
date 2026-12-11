@@ -59,6 +59,7 @@ fn global_expr(module: &str, name: &str) -> Expr {
 
 fn sample_module(name: &str, items: Vec<Item>) -> Module {
     Module {
+        builtin: false,
         name: name.to_owned(),
         package: None,
         items,

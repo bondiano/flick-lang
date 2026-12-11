@@ -50,6 +50,7 @@ impl NativeAlternative {
         for items in self.clauses.iter_mut().chain([&mut self.fallback]) {
             // the IR walks the spans of a module's items
             let mut module = Module {
+                builtin: false,
                 name: String::new(),
                 items: mem::take(items),
                 types: Vec::new(),

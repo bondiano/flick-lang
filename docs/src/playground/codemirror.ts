@@ -6,7 +6,7 @@ import { Annotation, EditorState, RangeSetBuilder } from "@codemirror/state";
 import { Decoration, type DecorationSet, EditorView, hoverTooltip, keymap, lineNumbers, type PluginValue, ViewPlugin, type ViewUpdate } from "@codemirror/view";
 
 import { complete, definition, hover } from "./compiler.ts";
-import { ide } from "./ide.ts";
+import { ide, refreshIdeEffect } from "./ide.ts";
 import type { Diagnostic } from "./compiler.worker.ts";
 import { highlight } from "./highlight.ts";
 import { renderMarkdown } from "./markdown.ts";
@@ -332,4 +332,9 @@ export const mark = (view: EditorView, source: string, diagnostics: ReadonlyArra
       })),
     }));
   view.dispatch(setDiagnostics(view.state, shown));
+};
+
+/** Re-requests semantic tokens and clears stale lints after a compiler switch. */
+export const refreshIde = (view: EditorView): void => {
+  view.dispatch({ effects: refreshIdeEffect.of(null) });
 };

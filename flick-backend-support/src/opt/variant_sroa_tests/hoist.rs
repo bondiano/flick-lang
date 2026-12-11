@@ -23,6 +23,7 @@ fn hoist_constants_lifts_and_deduplicates_inside_functions() {
         )
     };
     let mut module = Module {
+        builtin: false,
         name: "App.Test".into(),
         items: vec![
             // Top-level constant should NOT be re-hoisted

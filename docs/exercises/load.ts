@@ -17,6 +17,8 @@ export interface ExerciseMetadata {
   readonly starter_error: string;
   /** A question to answer as well, by the index of its right choice. */
   readonly question?: Question;
+  /** Pin to `"main"` when the exercise requires unreleased features. */
+  readonly compiler?: "main";
 }
 export interface Question {
   readonly text: string;
@@ -60,12 +62,15 @@ export const parseExerciseMetadata = (source: string, id: string): ExerciseMetad
   }
   const starterError = config.starter_error ?? "FLICK-T003";
   if (typeof starterError !== "string" || !/^FLICK-[A-Z]\d{3}$/.test(starterError)) throw new Error(`${id}: invalid starter_error`);
+  const compiler = config.compiler;
+  if (compiler !== undefined && compiler !== "main") throw new Error(`${id}: invalid compiler`);
   return {
     check: { export: exported, argument_types: args, return_type: result, output: text("output", true), ...(runs ? { runs } : {}) },
     title: text("title"), title_ru: text("title_ru"), task: text("task"), task_ru: text("task_ru"),
     hints, hints_ru: hintsRu,
     starter_error: starterError,
     ...(question ? { question } : {}),
+    ...(compiler ? { compiler } : {}),
   };
 };
 

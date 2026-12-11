@@ -59,11 +59,71 @@ jobs:
         run: |
           binaryen=$(nix build --no-link --print-out-paths .#binaryen)
           echo "$binaryen/bin" >> "$GITHUB_PATH"
-      - run: just docs-wasm
+      - name: Build main playground WASM
+        env:
+          FLICK_SKIP_RELEASE_WASM: '1'
+        run: just docs-wasm
       - uses: actions/upload-artifact@v7
         with:
           name: playground-wasm
           path: docs/src/playground/wasm
+          retention-days: 1
+
+  # the latest tagged release's browser compiler, cached by tag so it builds once per release
+  wasm-release:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .tool-versions
+      - name: Resolve latest release tag
+        id: release-tag
+        run: |
+          tag=$(node --input-type=module -e 'import { resolveLatestReleaseTag } from "./docs/scripts/build-release-wasm.mjs"; console.log(resolveLatestReleaseTag());')
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "Latest compiler release tag: ${tag:-<none>}"
+      - name: Cache release playground WASM
+        if: steps.release-tag.outputs.tag != ''
+        id: release-cache
+        uses: actions/cache@v6
+        with:
+          path: docs/public/compiler/release
+          key: release-wasm-${{ runner.os }}-${{ steps.release-tag.outputs.tag }}
+      - if: steps.release-tag.outputs.tag != '' && steps.release-cache.outputs.cache-hit != 'true'
+        run: rustup show active-toolchain || rustup toolchain install
+      - if: steps.release-tag.outputs.tag != '' && steps.release-cache.outputs.cache-hit != 'true'
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: e2e
+          save-if: false
+      - if: steps.release-tag.outputs.tag != '' && steps.release-cache.outputs.cache-hit != 'true'
+        uses: actions/cache@v6
+        with:
+          path: target/tools
+          key: tools-${{ runner.os }}-wasm-bindgen-0.2.130
+      - if: steps.release-tag.outputs.tag != '' && steps.release-cache.outputs.cache-hit != 'true'
+        uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+      - name: Install the pinned WASM optimizer
+        if: steps.release-tag.outputs.tag != '' && steps.release-cache.outputs.cache-hit != 'true'
+        run: |
+          binaryen=$(nix build --no-link --print-out-paths .#binaryen)
+          echo "$binaryen/bin" >> "$GITHUB_PATH"
+      - name: Build or download release playground WASM
+        if: steps.release-tag.outputs.tag != '' && steps.release-cache.outputs.cache-hit != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FLICK_RELEASE_REPO: ${{ github.repository }}
+        run: node docs/scripts/build-release-wasm.mjs --tag "${{ steps.release-tag.outputs.tag }}"
+      - uses: actions/upload-artifact@v7
+        if: steps.release-tag.outputs.tag != ''
+        with:
+          name: playground-release-wasm
+          path: docs/public/compiler/release
           retention-days: 1
 
   examples:
@@ -137,6 +197,23 @@ jobs:
             fi
             sleep 20
           done
+      - name: Fetch the release playground WASM
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          until gh run download "$GITHUB_RUN_ID" --name playground-release-wasm --dir docs/public/compiler/release; do
+            conclusion=$(gh run view "$GITHUB_RUN_ID" --json jobs --jq '.jobs[] | select(.name == "wasm-release") | .conclusion' || true)
+            if [ -n "$conclusion" ]; then
+              if [ "$conclusion" = "success" ]; then
+                echo "job wasm-release succeeded without an artifact (no release tag)"
+                break
+              fi
+              echo "::error::job wasm-release ended ($conclusion) without the playground-release-wasm artifact"
+              exit 1
+            fi
+            sleep 15
+          done
       - name: Check and build the site
         env:
           PUBLIC_FLICK_REPL_ROOM_SERVER: ${{ vars.FLICK_REPL_ROOM_SERVER }}
@@ -150,7 +227,7 @@ jobs:
           path: docs/dist
 
   deploy:
-    needs: [build, wasm, examples]
+    needs: [build, wasm, wasm-release, examples]
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:

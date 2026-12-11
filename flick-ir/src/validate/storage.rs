@@ -97,6 +97,12 @@ impl Validator<'_> {
                             self.storage_result(&ty, result);
                         }
                     }
+                    StorageOp::ArrayMake { owner }
+                    | StorageOp::ArrayFromList { owner }
+                    | StorageOp::ArrayLoad { owner }
+                    | StorageOp::ArrayStore { owner }
+                    | StorageOp::ArrayToList { owner } => self.storage_array_owner(owner),
+                    StorageOp::ArrayLength => {}
                     StorageOp::AtOnce => {
                         if let Some(ty) = self.effective_expr_type(&args[0]) {
                             self.storage_result(&ty, result);
@@ -145,6 +151,15 @@ impl Validator<'_> {
             self.storage_problem("borrow requires exclusive ownership and a fresh, nonescaping loan of the same layout");
         }
         self.storage_result(out, result);
+    }
+
+    /// An array operation of a local region needs that region live.
+    fn storage_array_owner(&mut self, owner: &StorageOwner) {
+        if let StorageOwner::Local(region) = owner
+            && !self.storage_regions.contains(region)
+        {
+            self.storage_problem(&format!("local region '{region}' is not in scope"));
+        }
     }
 
     fn storage_owner(&mut self, expected: &StorageOwner, actual: &StorageOwner) {

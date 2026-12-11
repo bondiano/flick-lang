@@ -13,6 +13,7 @@
 mod exit;
 pub mod host;
 mod lazy;
+mod list_initialize;
 mod numbers;
 pub(crate) mod seq;
 mod show;
@@ -170,6 +171,7 @@ natives! {
     MODEL, "structEq", 3 => struct_ops::struct_eq;
     MODEL, "structCompare", 3 => struct_ops::struct_compare;
     MODEL, "seqListAt", 3 => seq::list_at;
+    RT, "listInitialize", 2 => list_initialize::initialize;
     MODEL, "seqFromStep", 2 => seq::from_step;
     MODEL, "seqRangeStep", 3 => seq::range_step;
     MODEL, "seqRangeToStep", 3 => seq::range_to_step;

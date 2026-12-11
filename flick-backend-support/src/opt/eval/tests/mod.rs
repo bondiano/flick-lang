@@ -110,6 +110,7 @@ pub(super) fn ctor(module: &str, ty: &str, name: &str, arity: usize) -> Construc
 
 pub(super) fn empty_module(name: &str, items: Vec<Item>) -> Module {
     Module {
+        builtin: false,
         name: name.to_owned(),
         types: Vec::new(),
         preambles: Vec::new(),

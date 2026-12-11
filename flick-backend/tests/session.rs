@@ -26,6 +26,7 @@ use flick_test_backend::session::LiteralSession;
 fn sample_program_cbor() -> Vec<u8> {
     let span = Span::new(FileId::new(0), 0, 0);
     let module = Module {
+        builtin: false,
         name: "Repl.P1".into(),
         items: vec![Item {
             kind: ItemKind::Value {

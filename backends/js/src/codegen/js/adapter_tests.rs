@@ -44,6 +44,7 @@ fn foreign_node_of() -> Item {
 
 fn fs_module() -> Module {
     Module {
+        builtin: false,
         name: "FileSystem".to_owned(),
         package: None,
         types: Vec::new(),
@@ -89,6 +90,7 @@ fn fs_module() -> Module {
 
 fn migrate_module() -> Module {
     Module {
+        builtin: false,
         name: "Database.Migrate".to_owned(),
         package: None,
         types: Vec::new(),

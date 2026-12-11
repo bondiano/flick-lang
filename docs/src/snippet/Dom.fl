@@ -1,0 +1,78 @@
+module Dom exposing (
+  attributes,
+  canvas_node,
+  configuration,
+  inline_code,
+  notify,
+  parse_int_clamped,
+  render_preview,
+  warm_compiler,
+  analyze_and_render,
+  format_code,
+  download_png,
+  copy_png,
+  open_in_playground,
+)
+
+import JsError exposing (JsError(..))
+import State exposing (Configuration, RenderInput, RenderOutput)
+
+configuration : Unit ->{} Configuration
+foreign configuration from "./dom.ts" "configuration"
+  arity 0
+
+attributes : List (String, String) -> Ui^c -> Ui^c
+foreign pure attributes from "./dom.ts" "attributes"
+  arity 2
+  retention call
+
+inline_code : String -> String -> Ui
+foreign pure inline_code from "./dom.ts" "inlineCode"
+  arity 2
+
+canvas_node : String -> String -> Ui
+foreign pure canvas_node from "./dom.ts" "canvasNode"
+  arity 2
+
+notify : String ->{} Unit
+foreign notify from "./dom.ts" "notify"
+  arity 1
+
+parse_int_clamped : String -> Int -> Int -> Int -> Int
+foreign pure parse_int_clamped from "./dom.ts" "parseIntClamped"
+  arity 4
+
+render_preview : RenderInput ->{Async; JsError} RenderOutput
+foreign render_preview from "./dom.ts" "renderPreview"
+  arity 1
+  catch JsError.from_js
+
+warm_compiler : Unit ->{Async; JsError} String
+foreign warm_compiler from "./dom.ts" "warmCompiler"
+  arity 0
+  catch JsError.from_js
+
+analyze_and_render : RenderInput ->{Async; JsError} RenderOutput
+foreign analyze_and_render from "./dom.ts" "analyzeAndRender"
+  arity 1
+  catch JsError.from_js
+
+format_code : String ->{Async; JsError} String
+foreign format_code from "./dom.ts" "formatCode"
+  arity 1
+  catch JsError.from_js
+
+download_png : String ->{Async; JsError} Unit
+foreign download_png from "./dom.ts" "downloadPng"
+  arity 1
+  catch JsError.from_js
+
+copy_png : Unit ->{Async; JsError} String
+foreign copy_png from "./dom.ts" "copyPng"
+  arity 0
+  catch JsError.from_js
+
+open_in_playground : Bool -> String ->{Async; JsError} String
+foreign open_in_playground from "./dom.ts" "openInPlayground"
+  arity 2
+  catch JsError.from_js

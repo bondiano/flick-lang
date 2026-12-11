@@ -118,6 +118,7 @@ export default defineConfig({
       routeMiddleware: "./src/routeData.ts",
       components: {
         Header: "./src/components/Header.astro",
+        Footer: "./src/components/Footer.astro",
         PageTitle: "./src/components/PageTitle.astro",
         PageFrame: "./src/components/DocFrame.astro",
         Sidebar: "./src/components/Sidebar.astro",

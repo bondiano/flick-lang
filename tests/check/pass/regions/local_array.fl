@@ -1,0 +1,60 @@
+module App.LocalArrayPass exposing (..)
+
+type alias Counter = { mut value : Int }
+
+counter : Int ->{mut s} Local s Counter
+let counter n = { value = n }
+
+// a helper over an array of any block, which passes its failure on
+swap : Local.Array.Array s a -> Int -> Int ->{mut s; Local.Array.IndexError} Unit
+let swap a i j =
+  let x = Local.Array.get a i
+  Local.Array.set a i (Local.Array.get a j)
+  Local.Array.set a j x
+
+mirror : Local.Array.Array s a -> Int -> Int ->{mut s; Local.Array.IndexError} Unit
+let mirror a n i = swap a i (n - 1 - i)
+
+// a pure function handles the failure inside its block
+reversed : List a -> List a
+let reversed xs = mut {
+  let a = Local.Array.from_list xs
+  let n = Local.Array.length a
+  try List.each_effect (mirror a n) (List.range 0 (n / 2)) with
+  | Local.Array.IndexError _ -> ()
+  Local.Array.to_list a
+}
+
+// a function that may fail lets the failure through to its caller
+first : List Int ->{; Local.Array.IndexError} Int
+let first xs = mut {
+  let a = Local.Array.from_list xs
+  Local.Array.get a 0
+}
+
+// local records of the array's own block as elements
+counters : Unit -> Int
+let counters () = mut {
+  let a = Local.Array.make 2 (counter 0)
+  try
+    Local.Array.set a 1 (counter 5)
+    (Local.Array.get a 0).value = 7
+    (Local.Array.get a 0).value + (Local.Array.get a 1).value
+  with
+  | Local.Array.IndexError _ -> 0
+}
+
+// an inner block reads and writes an outer array
+nested : Unit -> Int
+let nested () = mut outer {
+  let a = Local.Array.make 2 0
+  let total = mut inner {
+    let c = counter 1
+    try
+      Local.Array.set a 1 (c.value + 1)
+      Local.Array.get a 1
+    with
+    | Local.Array.IndexError _ -> 0
+  }
+  total + Local.Array.length a
+}

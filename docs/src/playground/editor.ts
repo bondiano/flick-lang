@@ -42,3 +42,8 @@ export const focusEditor = (): boolean => {
   view?.focus();
   return view !== undefined;
 };
+
+/** Prompts CodeMirror's IDE plugin to refresh semantic tokens after switching compilers. */
+export const refreshEditorIde = (): void => {
+  if (view !== undefined) editor?.refreshIde(view);
+};

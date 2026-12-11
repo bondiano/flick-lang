@@ -14,6 +14,7 @@ pub const TEXT: &str = "let main () = ()\n";
 pub fn request() -> BuildRequest {
     let span = flick_ir::Span::new(FileId::new(0), 0, 16);
     let module = Module {
+        builtin: false,
         name: "App".into(),
         types: vec![],
         preambles: vec![],
@@ -131,7 +132,7 @@ pub fn descriptor() -> Descriptor {
     Descriptor {
         identity: request().backend.identity,
         backend_api: range("0.1.0", "0.2.0"),
-        ir: range("0.22.0", "0.23.0"),
+        ir: range("0.23.0", "0.24.0"),
         language: range("0.3.0", "0.4.0"),
         runtime_abis: vec![
             NamedRange {

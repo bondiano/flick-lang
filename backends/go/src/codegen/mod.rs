@@ -57,6 +57,7 @@ mod list_ops_search;
 mod list_spec;
 mod list_typed;
 mod list_typed_loops;
+mod local_array;
 mod loops;
 mod main_file;
 pub(crate) mod names;

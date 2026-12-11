@@ -1,0 +1,72 @@
+// A pure function builds a local array, writes two slots and sums them; each
+// call has an array of its own. An index outside the array fails with
+// `IndexError` and leaves every element as it was.
+module App.Main exposing (main)
+
+type alias Counter = { mut value : Int }
+
+counter : Int ->{mut s} Local s Counter
+let counter n = { value = n }
+
+summed : Unit -> Int
+let summed () = mut {
+  let a = Local.Array.make 4 1
+  try
+    Local.Array.set a 1 20
+    Local.Array.set a 3 21
+    List.sum (Local.Array.to_list a)
+  with
+  | Local.Array.IndexError _ -> -1
+}
+
+probe : Local.Array.Array s Int -> Int ->{mut s} String
+let probe a i =
+  try show (Local.Array.get a i) with
+  | Local.Array.IndexError e -> "index " ++ show e.index ++ " outside " ++ show e.length
+
+poke : Local.Array.Array s Int -> Int ->{mut s} String
+let poke a i =
+  try
+    Local.Array.set a i 99
+    "set"
+  with
+  | Local.Array.IndexError _ -> "unchanged"
+
+edges : Int -> String
+let edges n = mut {
+  let a = Local.Array.initialize n (* 10)
+  let low = probe a (-1)
+  let high = probe a n
+  let below = poke a (-1)
+  let above = poke a n
+  low ++ "; " ++ high ++ "; " ++ below ++ " " ++ above ++ "; " ++ show (Local.Array.to_list a)
+}
+
+shared : Unit -> (Int, Int)
+let shared () = mut {
+  // `make` evaluates its value once: both slots hold the one counter
+  let a = Local.Array.make 2 (counter 0)
+  try
+    (Local.Array.get a 0).value = 5
+    ((Local.Array.get a 1).value, Local.Array.length a)
+  with
+  | Local.Array.IndexError _ -> (0, 0)
+}
+
+independent : List Int -> List Int
+let independent xs = mut {
+  let a = Local.Array.from_list xs
+  let before = Local.Array.to_list a
+  try Local.Array.set a 0 7 with
+  | Local.Array.IndexError _ -> ()
+  before ++ Local.Array.to_list a ++ xs
+}
+
+main : Unit ->{Host.Console; AppError} Unit
+let main () =
+  Platform.stdout_line (show (summed ()))
+  Platform.stdout_line (show (summed ()))
+  Platform.stdout_line (edges 0)
+  Platform.stdout_line (edges 3)
+  Platform.stdout_line (show (shared ()))
+  Platform.stdout_line (show (independent [1, 2]))

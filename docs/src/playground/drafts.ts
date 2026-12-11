@@ -68,21 +68,31 @@ export const saveDraft = (source: string): void => {
 };
 export const clearDraft = (): void => {
   try { localStorage.removeItem(key()); } catch { /* A disabled store is already empty. */ }
-  if (location.hash.startsWith("#code=")) history.replaceState(null, "", location.pathname + location.search);
+  const hashParams = new URLSearchParams(location.hash.slice(1));
+  if (hashParams.has("code")) history.replaceState(null, "", location.pathname + location.search);
 };
 
-export const shareSource = async (source: string): Promise<string> => {
+export const encodeCodeParam = async (source: string): Promise<string> => {
+  const input = new TextEncoder().encode(source);
+  if (input.length > maxSourceBytes) throw new RangeError("Shared code is too large");
+  const compressed = await bytes(new Blob([input]).stream().pipeThrough(new CompressionStream("gzip")));
+  return base64url(compressed);
+};
+
+export const shareSource = async (source: string, compiler = "main"): Promise<string> => {
   const input = new TextEncoder().encode(source);
   if (input.length > maxSourceBytes) return "too-large";
   try {
-    const compressed = await bytes(new Blob([input]).stream().pipeThrough(new CompressionStream("gzip")));
+    const encoded = await encodeCodeParam(source);
     const url = new URL(location.href);
-    url.hash = new URLSearchParams({ code: base64url(compressed) }).toString();
+    const params = new URLSearchParams({ code: encoded });
+    if (compiler === "release") params.set("compiler", "release");
+    url.hash = params.toString();
     history.replaceState(null, "", url);
     await navigator.clipboard.writeText(url.href);
     return "copied";
   } catch {
-    return location.hash.startsWith("#code=") ? "address-bar" : "unavailable";
+    return new URLSearchParams(location.hash.slice(1)).has("code") ? "address-bar" : "unavailable";
   }
 };
 

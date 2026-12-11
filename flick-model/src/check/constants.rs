@@ -107,6 +107,8 @@ impl Checker<'_> {
             // owner/callback row matching. Normalizing all foreign schemes
             // independently still needs a general row-instantiation rule.
             Const::Region(p, _) => return self.global(p),
+            // a storage primitive of the core, trusted at its signature
+            Const::LocalArray(p, _) => return self.declared_global(p),
             other => {
                 return error(
                     "Var",
