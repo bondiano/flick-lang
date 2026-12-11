@@ -46,6 +46,11 @@ foreign pure erase from "flick:rt" "identity"
 query : (p -> r) -> d -> Sql.Template Sql.Pg p r
 let query _ data = Sql.make_template data
 
+/// The template of a `sql { … }` block of a project whose `[sql] dialect`
+/// is SQLite.
+query_sqlite : (p -> r) -> d -> Sql.Template Sql.Sqlite p r
+let query_sqlite _ data = Sql.make_template data
+
 /// A proxy of the type `proxy` names, written where a method takes it.
 like : Sql.Proxy a -> Sql.Proxy a
 let like _ = Sql.Proxy ()
@@ -84,6 +89,10 @@ let maybe x = Some x
 param : Sql.Param a t => Sql.Proxy a -> a -> t
 let param _ _ = phantom ()
 
+/// A placeholder of a SQLite query of `a`, compared as `t`.
+sqlite_param : Sql.SqliteParam a t => Sql.Proxy a -> a -> t
+let sqlite_param _ _ = phantom ()
+
 /// The sum of values of `a`.
 sum : Sql.Numeric a s v => Sql.Proxy a -> a -> s
 let sum _ _ = phantom ()
@@ -107,6 +116,10 @@ let tested _ = true
 /// Gives the result type of SQL `count` when checking a template.
 counted : a -> BigInt
 let counted _ = 0
+
+/// Gives the result type of SQL `count` in SQLite, a 64-bit integer.
+counted_sqlite : a -> Int64
+let counted_sqlite _ = 0i64
 
 /// `limit` and `offset` take an `Int`.
 whole : Int -> Bool

@@ -48,7 +48,8 @@ impl Loader<'_> {
         plugins: &mut Plugins,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Vec<Watching> {
-        let mut out: Vec<_> = linked(plugins, diagnostics).into_iter().collect();
+        let mut out: Vec<_> =
+            (linked(plugins, self.sql_dialect(), diagnostics).into_iter()).collect();
         let mut merged: BTreeMap<String, Vec<String>> = BTreeMap::new();
         for (package, names) in self.watchers() {
             merged.entry(package).or_default().extend(names);
@@ -106,10 +107,15 @@ impl Loader<'_> {
 }
 
 /// std watches calls even when no block imports its plugin.
-fn linked(plugins: &mut Plugins, diagnostics: &mut Vec<Diagnostic>) -> Option<Watching> {
+fn linked(
+    plugins: &mut Plugins,
+    sql_dialect: &str,
+    diagnostics: &mut Vec<Diagnostic>,
+) -> Option<Watching> {
     let std = first_party::PACKAGE;
     let linked = plugins.entry(std.to_owned()).or_insert_with(|| {
-        first_party::plugin(std).ok_or_else(|| format!("`{std}` has no linked plugin"))
+        first_party::plugin_for(std, sql_dialect)
+            .ok_or_else(|| format!("`{std}` has no linked plugin"))
     });
     match linked {
         Ok(plugin) => Some(Watching {
@@ -139,7 +145,7 @@ mod tests {
         let mut plugins =
             Plugins::from([(first_party::PACKAGE.to_owned(), Err("unavailable".into()))]);
         let mut diagnostics = Vec::new();
-        assert!(linked(&mut plugins, &mut diagnostics).is_none());
+        assert!(linked(&mut plugins, "", &mut diagnostics).is_none());
         assert_eq!(diagnostics.len(), 1);
         assert_eq!(diagnostics[0].code, codes::P036);
         assert!(
@@ -152,7 +158,7 @@ mod tests {
     #[test]
     fn the_linked_watcher_needs_no_manifest() {
         let mut diagnostics = Vec::new();
-        let watcher = linked(&mut Plugins::new(), &mut diagnostics).expect("linked std");
+        let watcher = linked(&mut Plugins::new(), "", &mut diagnostics).expect("linked std");
         assert!(watcher.watched.holds("Ui.Event", "queue"));
         assert!(diagnostics.is_empty());
     }
