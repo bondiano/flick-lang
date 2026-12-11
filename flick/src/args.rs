@@ -266,6 +266,9 @@ pub enum Migration {
     /// Rename names spelled `_1`, `_2`, … from before they became numbered
     /// placeholders; only prints the edits without `--write`.
     NumberedPlaceholders(NumberedPlaceholdersArguments),
+    /// Declare official standard-library packages in `flick.toml` and insert
+    /// missing `import` lines for modules outside `Std.Prelude`.
+    ExplicitStd(ExplicitStdArguments),
 }
 
 #[derive(Args)]
@@ -277,6 +280,21 @@ pub struct NumberedPlaceholdersArguments {
     /// Write the edits.
     #[arg(long)]
     pub write: bool,
+
+    /// Print the outcome as JSON.
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Args)]
+pub struct ExplicitStdArguments {
+    /// Write the manifest, lockfile and source edits.
+    #[arg(long, conflicts_with = "dry_run")]
+    pub write: bool,
+
+    /// Preview planned edits without writing files (default).
+    #[arg(long, conflicts_with = "write")]
+    pub dry_run: bool,
 
     /// Print the outcome as JSON.
     #[arg(long)]

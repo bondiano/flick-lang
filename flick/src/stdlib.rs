@@ -325,6 +325,16 @@ pub fn stands_for(dependency: &Dependency) -> bool {
     overridden() && is_implicit_package(&dependency.name) && dependency.path().is_none()
 }
 
+/// Whether this checkout or `FLICK_STD_PATH` provides `dependency` locally.
+pub fn checkout_provides(dir: &Path, dependency: &Dependency) -> bool {
+    let Some(name) = official(&dependency.name) else {
+        return false;
+    };
+    overridden_dir(name).is_some()
+        || (dependency.source == official_source(name, DEFAULT_STD_VERSION)
+            && local_package(dir, name).is_some())
+}
+
 /// The directory `FLICK_STD_PATH` gives the implicit package `name`.
 fn overridden_dir(name: &str) -> Option<PathBuf> {
     let index = IMPLICIT_PACKAGES.iter().position(|p| *p == name)?;

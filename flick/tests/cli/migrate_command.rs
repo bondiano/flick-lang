@@ -1,5 +1,7 @@
-//! `flick migrate numbered-placeholders`: legacy `_1` names become ordinary
-//! names; modern placeholders, exposed names and ambiguous owners stay.
+//! `flick migrate numbered-placeholders` and `flick migrate explicit-std`.
+
+mod explicit_std;
+mod explicit_std_errors;
 
 use std::path::{Path, PathBuf};
 use std::{fs, path};

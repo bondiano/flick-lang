@@ -10,9 +10,9 @@ use std::{env, fs, io};
 
 use super::builtin_sources::official_owner;
 use super::lang::{self, Lang, ROLES_ABI};
-use crate::implicit_packages::with_uses as closure;
 #[cfg(feature = "native-project")]
 use crate::implicit_packages::{IMPLICIT_PACKAGES, may_use};
+use crate::implicit_packages::{STD, moved_to, with_uses as closure};
 #[cfg(feature = "native-project")]
 use crate::manifest::{
     compat_in, compiles_with, dependencies_in, package_abi_in, target_dependencies_in,
@@ -226,6 +226,16 @@ pub fn with_uses<'a>(declared: impl IntoIterator<Item = &'a str>) -> Vec<&'stati
 pub fn absent_package_of(module: &str) -> Option<&'static str> {
     let package = official_owner(module)?;
     (!packages().uses.iter().any(|(p, _)| *p == package)).then_some(package)
+}
+
+/// The official package of this compiler's release that owns `module`
+/// (built-in modules, `Std.Prelude`, and moved modules such as `Monoids`),
+/// independent of which packages the active world loaded.
+pub fn official_package_of(module: &str) -> Option<&'static str> {
+    if module == super::builtins::STD_PRELUDE {
+        return Some(STD);
+    }
+    official_owner(module).or_else(|| moved_to(module))
 }
 
 /// Whether the implicit package `name` comes from an untrusted source in

@@ -8,7 +8,10 @@ use std::time::Duration;
 use flick_core::diagnostics::{Diagnostic, Severity, codes};
 use flick_core::source::SourceMap;
 
-use crate::args::{CheckArguments, CommandArguments, Commands, GlobalArguments, ProveArguments};
+use crate::args::{
+    CheckArguments, CommandArguments, Commands, GlobalArguments, MigrateArguments, Migration,
+    ProveArguments,
+};
 use crate::command::{Command, Outcome, finish as report, run_command};
 use crate::commands::{
     AddLibraryCommand, BuildCommand, CheckCommand, FmtCommand, MigrateCommand, ScaffoldCommand,
@@ -113,28 +116,11 @@ fn run(args: CommandArguments, raw_argv: &[OsString]) -> ExitCode {
     plugins::set_offline(args.global.offline || env::var_os("CI").is_some());
     backends::allow_tools(args.global.allow_tool.clone());
     backends::set_offline(args.global.offline);
-    // what installs or edits the dependencies, or checks no module, needs no `std`
-    let needs_std = !matches!(
-        args.cmd,
-        Commands::Fmt(_)
-            | Commands::New(_)
-            | Commands::Init(_)
-            | Commands::Clean(_)
-            | Commands::Install(_)
-            | Commands::Add(_)
-            | Commands::Remove(_)
-            | Commands::Update(_)
-            | Commands::Deps(_)
-            | Commands::Plugins
-            | Commands::Explain(_)
-            | Commands::Doctor(_)
-            | Commands::External(_)
-    );
     let members = match workspace::members(&args) {
         Ok(members) => members,
         Err(outcome) => return report(outcome, &args.global),
     };
-    if needs_std {
+    if needs_upfront_std(&args.cmd) {
         let prepared = match &members {
             Some(members) => stdlib::prepare_members(members),
             None => stdlib::prepare(args.global.project.as_deref()),
@@ -148,29 +134,8 @@ fn run(args: CommandArguments, raw_argv: &[OsString]) -> ExitCode {
             return report(outcome, &args.global);
         }
     }
-    if !matches!(
-        args.cmd,
-        Commands::Fmt(_)
-            | Commands::New(_)
-            | Commands::Init(_)
-            | Commands::Clean(_)
-            | Commands::Build(_)
-            | Commands::Check(_)
-            | Commands::Prove(_)
-            | Commands::Test(_)
-            | Commands::Install(_)
-            | Commands::Add(_)
-            | Commands::Remove(_)
-            | Commands::Update(_)
-            | Commands::Deps(_)
-            | Commands::Pack(_)
-            | Commands::Plugins
-            | Commands::Explain(_)
-            | Commands::Doctor(_)
-            | Commands::External(_)
-            // after its logging starts
-            | Commands::Lsp(_)
-    ) && let Err(diagnostic) = builtins::prepare()
+    if needs_upfront_builtins(&args.cmd)
+        && let Err(diagnostic) = builtins::prepare()
     {
         let outcome = Outcome {
             sources: SourceMap::default(),
@@ -203,6 +168,59 @@ fn run(args: CommandArguments, raw_argv: &[OsString]) -> ExitCode {
         }
     }
     code
+}
+
+/// Commands that edit dependencies or check no module need no upfront `std`.
+fn needs_upfront_std(cmd: &Commands) -> bool {
+    !matches!(
+        cmd,
+        Commands::Fmt(_)
+            | Commands::New(_)
+            | Commands::Init(_)
+            | Commands::Clean(_)
+            | Commands::Install(_)
+            | Commands::Add(_)
+            | Commands::Remove(_)
+            | Commands::Update(_)
+            | Commands::Deps(_)
+            | Commands::Plugins
+            | Commands::Explain(_)
+            | Commands::Doctor(_)
+            | Commands::External(_)
+            | Commands::Migrate(MigrateArguments {
+                migration: Migration::ExplicitStd(_),
+            })
+    )
+}
+
+/// Commands that prepare built-in interfaces themselves (or need none).
+fn needs_upfront_builtins(cmd: &Commands) -> bool {
+    !matches!(
+        cmd,
+        Commands::Fmt(_)
+            | Commands::New(_)
+            | Commands::Init(_)
+            | Commands::Clean(_)
+            | Commands::Build(_)
+            | Commands::Check(_)
+            | Commands::Prove(_)
+            | Commands::Test(_)
+            | Commands::Install(_)
+            | Commands::Add(_)
+            | Commands::Remove(_)
+            | Commands::Update(_)
+            | Commands::Deps(_)
+            | Commands::Pack(_)
+            | Commands::Plugins
+            | Commands::Explain(_)
+            | Commands::Doctor(_)
+            | Commands::External(_)
+            | Commands::Migrate(MigrateArguments {
+                migration: Migration::ExplicitStd(_),
+            })
+            // after its logging starts
+            | Commands::Lsp(_)
+    )
 }
 
 /// Runs the command on its project.
@@ -259,7 +277,7 @@ fn dispatch(args: CommandArguments) -> ExitCode {
             run_command(&FmtCommand::new(options, global.project.clone()), global)
         }
         Commands::Migrate(options) => run_command(
-            &MigrateCommand::new(options, global.project.clone()),
+            &MigrateCommand::new(options, global.project.clone(), global.offline),
             global,
         ),
         Commands::Test(options) => commands::test(&options, global),

@@ -6,6 +6,8 @@
 
 use crate::common;
 
+mod release_templates;
+
 use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -53,7 +55,7 @@ fn snapshot_tree(dir: &Path) -> String {
 
 #[test]
 fn js_templates_match_their_snapshots() {
-    for template in ["app", "cli", "fullstack", "lib", "plugin"] {
+    for template in ["app", "cli", "fullstack", "lib", "plugin", "prelude"] {
         let root = project(&format!("js_template_snapshot_{template}"), &[]);
         fs::create_dir_all(&root).expect("dir");
         let out = flick_in(&root, &["new", "demo", "--template", template]);
@@ -211,7 +213,7 @@ fn agents_md_names_the_checks_and_init_keeps_a_repositorys_own() {
 
 #[test]
 fn go_templates_check_format_and_reject_unsupported() {
-    for template in ["app", "cli", "lib", "plugin"] {
+    for template in ["app", "cli", "lib", "plugin", "prelude"] {
         let root = project(&format!("go_template_{template}"), &[]);
         fs::create_dir_all(&root).expect("dir");
         let out = flick_in(
@@ -255,7 +257,7 @@ fn go_templates_check_format_and_reject_unsupported() {
         assert_eq!(out.status.code(), Some(2), "{bad}: {out:?}");
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert!(stderr.contains("FLICK-P060"), "{bad}: {stderr}");
-        for available in ["app", "cli", "lib", "plugin"] {
+        for available in ["app", "cli", "lib", "plugin", "prelude"] {
             assert!(
                 stderr.contains(available),
                 "{bad}: missing `{available}` in {stderr}"

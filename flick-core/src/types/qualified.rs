@@ -376,7 +376,12 @@ impl Checker<'_> {
                 .type_def(&e.module, &e.name)
                 .cloned()
                 .map(|d| (e.module, e.name, d)),
-            super::env::Found::Unknown => return Type::Error,
+            super::env::Found::Unknown => {
+                if self.env.hides(qualifier) {
+                    self.error(codes::T001, span, unknown_module(qualifier));
+                }
+                return Type::Error;
+            }
             super::env::Found::Missing => None,
         };
         match service.map(|(module, service, d)| (module, service, d.form)) {

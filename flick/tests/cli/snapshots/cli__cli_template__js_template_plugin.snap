@@ -112,9 +112,6 @@ kind = "lib"
 source-dir = "src"
 test-dir = "test"
 
-[dependencies]
-std = "0.3.0"
-
 [build]
 out-dir = "dist"
 profile = "debug"
