@@ -14,7 +14,8 @@ The rules are those of the compiler's kernel (`docs/formal/proofs.md` §4):
 `refl` compares normal forms without their annotations, `symm`, `trans`, `cong` of a context,
 `funext`, a split of a variable of a unit, product or sum type, a
 premise, and a lemma at an instance of its type variables. A lemma
-here has no premises of its own.
+with premises takes a fact of the statement for each (`lemmaF`), compared
+by normal forms, as a bundle applies a lemma to a law's own premises.
 -/
 
 namespace Flick.PT
@@ -148,10 +149,24 @@ inductive Cert where
   | fact (h : Nat)
   /-- Lemma `i` at the types `ts` and the values `args` of its variables. -/
   | lemma (i : Nat) (ts : List Ty) (args : List Tm)
+  /-- Lemma `i` with premises, each a fact `hs` names of the statement:
+  the premise at `ts` and `args` has the fact's normal forms. -/
+  | lemmaF (i : Nat) (ts : List Ty) (args : List Tm) (hs : List Nat)
   deriving Repr
 
 /-- The values of a lemma's variables, by position. -/
 def argSubst (args : List Tm) (n : Nat) : Tm := args.getD n (.var n)
+
+/-- A premise of a lemma at the types `ts` and the values `args` of its variables. -/
+def factAt (ts : List Ty) (args : List Tm) (f : Tm × Tm × Ty) : Tm × Tm × Ty :=
+  (f.1.subst (argSubst args), f.2.1.subst (argSubst args), f.2.2.subst (tyInst ts))
+
+/-- The fact `f` of a statement over `Γ` proves `g`: one type, both of
+`g`'s sides typed, and the sides' normal forms equal. -/
+def factProves (P : Prog) (k : Nat) (Γ : List Ty) (f g : Tm × Tm × Ty) : Bool :=
+  f.2.2 == g.2.2 && infer P.schemes Γ g.1 == some g.2.2 && infer P.schemes Γ g.2.1 == some g.2.2 &&
+    (norm P.bodies k f.1).erase == (norm P.bodies k g.1).erase &&
+    (norm P.bodies k f.2.1).erase == (norm P.bodies k g.2.1).erase
 
 /-- The premises of `s` in a context one variable longer. -/
 def shiftFacts (fs : List (Tm × Tm × Ty)) : List (Tm × Tm × Ty) :=
@@ -193,6 +208,19 @@ def check (P : Prog) (k : Nat) (L : List Stmt) : Stmt → Cert → Bool
         s.ty == l.ty.subst (tyInst ts) &&
         (List.range args.length).all fun j =>
           infer P.schemes s.ctx (args.getD j .unit) == some ((l.ctx.getD j .unit).subst (tyInst ts))
+    | none => false
+  | s, .lemmaF i ts args hs =>
+    match L[i]? with
+    | some l =>
+      s.typed? P.schemes && args.length == l.ctx.length && hs.length == l.facts.length &&
+        s.lhs == l.lhs.subst (argSubst args) && s.rhs == l.rhs.subst (argSubst args) &&
+        s.ty == l.ty.subst (tyInst ts) &&
+        ((List.range args.length).all fun j =>
+          infer P.schemes s.ctx (args.getD j .unit) == some ((l.ctx.getD j .unit).subst (tyInst ts))) &&
+        (List.range hs.length).all fun j =>
+          match s.facts[hs.getD j 0]?, l.facts[j]? with
+          | some f, some g => factProves P k s.ctx f (factAt ts args g)
+          | _, _ => false
     | none => false
 
 end Flick.PT
