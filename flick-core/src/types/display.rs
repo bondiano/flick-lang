@@ -259,6 +259,10 @@ impl Printer<'_, '_> {
     fn print_slot_or_app(&self, t: &Type, prec: Prec, out: &mut String) {
         let (mode, inner) = super::local_storage::slot_parts(t);
         match mode {
+            FieldMode::Plain if let Some(region) = super::local_storage::state_region(t) => {
+                out.push_str("mut ");
+                self.print(region, Prec::Arg, out);
+            }
             FieldMode::Plain => self.print_app(t, prec, out),
             FieldMode::Mutable => {
                 out.push_str("mut ");
@@ -286,11 +290,6 @@ impl Printer<'_, '_> {
         self.print(param, Prec::App, out);
         match effects {
             None => out.push_str(" -> "),
-            Some(e) if let Some(region) = e.local_region() => {
-                out.push_str(" ->{mut ");
-                self.print(region, Prec::Arg, out);
-                out.push_str("} ");
-            }
             Some(e) => {
                 out.push_str(" ->{");
                 if !is_empty(&e.services) {

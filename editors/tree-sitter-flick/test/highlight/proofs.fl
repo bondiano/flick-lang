@@ -31,3 +31,9 @@ where
 inc : Int -> Int
 let inc x where ensure (fun y -> y > x) = x + 1
 //              ^ keyword
+
+type module CertifiedOrder =
+  order : Ord.Dict Key
+  proof order_laws where lawful Ord Key from order
+//^ keyword
+//      ^ function

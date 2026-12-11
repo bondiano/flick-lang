@@ -143,21 +143,11 @@ fn effect_annot(p: &mut Parser) {
     let opener = p.raw();
     p.bump();
     p.push(Ctx::Bracket);
-    if p.eat(K::MutKw) {
-        // With a missing region and closing brace, keep the next signature intact.
-        let next_signature = p.raw().line_start && p.nth(1) == K::Colon;
-        if p.at(K::Ident) && !next_signature {
-            let name = p.start();
-            p.bump();
-            p.complete(name, K::NameType);
-        } else {
-            p.error_expected("a local state region name");
-        }
-    } else if p.raw().kind != K::RBrace {
+    if p.raw().kind != K::RBrace {
         // without `;` the errors are none, as in `->{A, B}`
-        row(p);
+        row(p, true);
         if !p.at(K::RBrace) && p.expect(K::Semi) {
-            row(p);
+            row(p, false);
         }
     }
     p.pop();
@@ -166,23 +156,24 @@ fn effect_annot(p: &mut Parser) {
 }
 
 /// One side of an effect annotation: `none`, `r`, `A, B | r`, `r1 + r2`, or
-/// nothing for an empty row, as in `->{; E}`.
-fn row(p: &mut Parser) {
+/// nothing for an empty row, as in `->{; E}`. Only a row of services holds
+/// local state.
+fn row(p: &mut Parser, services: bool) {
     let m = p.start();
     if !matches!(p.current(), K::Semi | K::RBrace) {
-        row_items(p);
+        row_items(p, services);
     }
     p.complete(m, K::Row);
 }
 
 /// The items of a row.
-fn row_items(p: &mut Parser) {
+fn row_items(p: &mut Parser, services: bool) {
     if matches!(p.current(), K::Semi | K::RBrace | K::Pipe) {
         p.error_expected("a row (write `none` for an empty row)");
     } else {
-        row_item(p);
+        row_item(p, services);
         while p.eat(K::Comma) {
-            row_item(p);
+            row_item(p, services);
         }
     }
     if p.at(K::Pipe) {
@@ -190,10 +181,11 @@ fn row_items(p: &mut Parser) {
     }
 }
 
-/// An element, `...Set` that merges a set, or `-Element` and `-...Set` that
-/// take out of the row.
-fn row_item(p: &mut Parser) {
+/// An element, `mut s` of local state, `...Set` that merges a set, or
+/// `-Element` and `-...Set` that take out of the row.
+fn row_item(p: &mut Parser, services: bool) {
     let kind = match p.current() {
+        K::MutKw if services => return local_row(p),
         K::DotDotDot => K::RowSpread,
         K::Minus => K::RowOmit,
         _ => {
@@ -208,6 +200,22 @@ fn row_item(p: &mut Parser) {
     }
     app(p);
     p.complete(m, kind);
+}
+
+/// `mut s`: the local state of region `s`.
+fn local_row(p: &mut Parser) {
+    let m = p.start();
+    p.bump();
+    // With a missing region and closing brace, keep the next signature intact.
+    let next_signature = p.raw().line_start && p.nth(1) == K::Colon;
+    if p.at(K::Ident) && !next_signature {
+        let name = p.start();
+        p.bump();
+        p.complete(name, K::NameType);
+    } else {
+        p.error_expected("a local state region name");
+    }
+    p.complete(m, K::LocalRow);
 }
 
 fn tail(p: &mut Parser) {
@@ -384,10 +392,10 @@ fn brace_type(p: &mut Parser) -> K {
     } else {
         p.push(Ctx::Bracket);
         if first.kind != K::Semi {
-            row_items(p);
+            row_items(p, true);
         }
         if p.eat(K::Semi) {
-            row(p);
+            row(p, false);
         }
     }
     p.pop();

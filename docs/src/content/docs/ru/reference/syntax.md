@@ -1,6 +1,6 @@
 ---
 title: "Синтаксис"
-source_hash: 5058376cd4f97077
+source_hash: a53778acf7fbf759
 ---
 
 Здесь описан синтаксис исходного кода, который принимают `flick check`
@@ -30,7 +30,10 @@ source_hash: 5058376cd4f97077
   `affine` перед `type` и ослабления параметров `(linear a)` / `(affine a)`
   (`#565`), а также блоки локального состояния `mut { … }` / `mut s { … }` и
   стрелки с регионом `->{mut s}` (`#1263`) согласованы на этой границе как
-  аддитивные формы.
+  аддитивные формы. `mut s` стал элементом любой строки сервисов (`#1297`),
+  поэтому разбираются `->{mut s; E}` и `->{mut s, Async; E}`; на ревизии
+  заморозки `mut` в строке был ошибкой разбора везде, кроме `->{mut s}`,
+  смысл которого сохранён.
 
 ## Лексическая структура
 
@@ -684,7 +687,9 @@ type        = "forall" name { name } "." type
             | "fun" atom_pattern { atom_pattern } "->" index_block
             | "if" type "then" index_block "else" index_block
             | "match" type "with" { "|" pattern "->" index_block }
-effects     = "{" ( "mut" name | [row] [";" [row]] ) "}"     // written `->{` with no space
+effects     = "{" [services] [";" [row]] "}"   // пишется `->{` без пробела
+services    = element { "," element } ["|" union]  // строка сервисов
+element     = "mut" name | union               // `mut s`: локальное состояние области `s`
 row         = union { "," union } ["|" union]  // `none`, `r`, `Users, Log | r`
 union       = app { op app }                   // `+`: объединение строк или захватов, либо сумма
             // остальные операторы таблицы операторов, кроме `orelse`, — над
@@ -695,7 +700,7 @@ atom        = name | Con { "." Con } | "none" | "(" ")" | "(" type ")"
             | "(" type "," type { "," type } ")"
             | ["-"] number | char | "[" [type { "," type }] "]"   // индексы
             | "{" slot { (";" | line break) slot } ["|" union] "}"
-            | "{" [union { "," union }] ["|" union] "}"
+            | "{" [services] [";" [row]] "}"       // строка сервисов и её ошибки
 slot        = { attr } ["mut" | "atomic"] field ":" type
 ```
 
@@ -861,6 +866,8 @@ save_with :
 | `answer : Unit -> Int` | Возвращает чистый результат, в том числе вычисленный внутри собственного блока `mut`. |
 | `tick : Unit ->{} Unit` | Выполняет эффектную операцию с пустыми строками сервисов и ошибок. |
 | `increment : Local s Counter ->{mut s} Unit` | Изменяет счётчик в области `s`, переданной вызывающим кодом. |
+| `bump : Local s Counter ->{mut s; Full} Unit` | Изменяет его или завершается ошибкой `Full`, которую обрабатывает `try`. |
+| `log : Local s Counter ->{mut s, Log; Full} Unit` | Вызов среды выполнения, которому тоже нужна область `s`. |
 
 ## Выражения
 

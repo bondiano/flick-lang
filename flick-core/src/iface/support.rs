@@ -306,7 +306,8 @@ fn collect(parts: Vec<Part<'_>>) -> BTreeSet<Entity> {
                     pending.extend(manifest.iter().map(Part::Type));
                 }
                 ModuleRequirement::Value { ty, .. }
-                | ModuleRequirement::Dictionary { head: ty, .. } => pending.push(Part::Type(ty)),
+                | ModuleRequirement::Dictionary { head: ty, .. }
+                | ModuleRequirement::Proof { head: ty, .. } => pending.push(Part::Type(ty)),
                 ModuleRequirement::Module { signature, .. } => {
                     pending.push(Part::Signature(signature));
                 }

@@ -109,6 +109,9 @@ impl Checker<'_> {
             });
         }
         // the spine is one call
+        let raise = matches!(head, Term::Global(p)
+            if *p == Path::new("Fail", "fail") || *p == Path::new("Prelude", "from_result"))
+            && self.in_local_code();
         self.call(|c| {
             let (t, rest) = match head {
                 Term::Lam(x, body) if c.redex_of(x, body) => {
@@ -116,7 +119,19 @@ impl Checker<'_> {
                 }
                 _ => (c.infer(head)?, &args[..]),
             };
-            rest.iter().try_fold(t, |t, a| c.apply(&t, a))
+            if !raise {
+                return rest.iter().try_fold(t, |t, a| c.apply(&t, a));
+            }
+            // a raise in local code only fails: its stage is taken apart
+            let outer = mem::replace(&mut c.stage, Stage::Pure);
+            let raw = c.local_blocks.last().map(|(_, _, raw)| *raw);
+            let applied = rest.iter().try_fold(t, |t, a| c.apply(&t, a));
+            let raised = mem::replace(&mut c.stage, outer);
+            if let (Some(block), Some(raw)) = (c.local_blocks.last_mut(), raw) {
+                block.2 = raw;
+            }
+            c.perform(&c.raise_stage(&raised))?;
+            applied
         })
     }
 

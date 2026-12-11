@@ -1,0 +1,11 @@
+// The certificate is checked again where the contract is used: at the
+// application and at `pack`.
+module App.Use exposing (Chosen, keys)
+
+import App.Hashing exposing (CertifiedKeys)
+import App.Keys
+
+module Chosen = App.Table(App.Keys)
+
+keys : Module CertifiedKeys
+let keys = pack App.Keys as CertifiedKeys

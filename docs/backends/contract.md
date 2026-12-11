@@ -14,7 +14,7 @@ language that implements this world.
 ## Status
 
 This is an initial 0.x contract and validation library. It explicitly keeps
-`flick:backend@0.1.0` and portable IR `0.21.0` on `0.x` rather than freezing
+`flick:backend@0.1.0` and portable IR `0.22.0` on `0.x` rather than freezing
 IR 1.0; see the [ABI and IR stability decision](stability.md) for the complete
 list of resolved and outstanding semantic prerequisites. Ordinary JS/TS and Go
 `build/run/dev/test/inspect` select the distributed `flick/js` or `flick/go`
@@ -151,7 +151,7 @@ republication can invalidate the comparison.
 
 Consumers of 0.20 IR recompile from source for the new minor version.
 
-In IR 0.21.0, `Program` carries host-named exports (`Module.exports.host`:
+In IR 0.22.0, `Program` carries host-named exports (`Module.exports.host`:
 `Vec<HostExport>` for `@export "name"` on top-level functions, also surfaced on
 `BuildRequest.exports` alongside `BuildRequest.headers`), fixed-width numeric types (`Int8`, `Int16`,
 `Int64`, `UInt8`, `UInt16`, `UInt32`, `UInt64`, `Float32`) as first-class `Lang`,

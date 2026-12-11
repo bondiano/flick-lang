@@ -46,7 +46,12 @@ signature and golden certificates.
   exactly which effects survive a block. `export_safe` characterizes a
   footprint check for handles inside aggregates, closure environments and
   polymorphic values. `counter_fresh` shows that two increments return the
-  initial value plus two and preserve every older cell. See [the boundary conditions](../docs/formal/regions.md#local-state).
+  initial value plus two and preserve every older cell. With typed errors,
+  `discharge_handle_comm` shows that catching inside or around a block
+  agrees, `mem_discharge_error` and `runtime_survives_discharge` that errors
+  and `->{}` steps outlive it, `local_block_pure` that a block of a pure
+  function whose errors are all handled leaves nothing, and
+  `error_exit_safe` that an escaping error passes the export test. See [the boundary conditions](../docs/formal/regions.md#local-state).
 
 - **Source ownership, loans, and handoff** (`Formal/Ownership.lean`,
   [`ownership.md`](../docs/formal/ownership.md)). Models source-level
@@ -387,8 +392,22 @@ signature and golden certificates.
   binders too, is an equality (`Step.sound`, `Reduce.lean`), as erasing annotations is.
   `check_sound`: every statement the certificate checker accepts, with `refl` by erased
   normal forms, `symm`, `trans`, `cong`, `funext`, splits of a unit, a pair or a sum, premises
-  and lemmas without premises, holds; `checkAll_sound` for a list checked in order
-  (`CheckSound.lean`). `Examples.lean` replays the identity law of `map` at `Option` by
+  and lemmas, holds; a lemma's premises are facts of the statement with the same erased normal
+  forms (`lemmaF`); `checkAll_sound` for a list checked in order (`CheckSound.lean`).
+  `bundle_sound` (`Bundles.lean`): a dictionary is a record, a chain of pairs whose fields are
+  its methods and the dictionaries of its superclasses, and a method call projects its field.
+  A law is a statement over its parameters and a variable for each method it names, which at a
+  dictionary `d` is the projection of `d` along that method's path (`Law.atDict`). The checker
+  reads the law at the fields instead: `head` follows `d` through a global, an application
+  with its argument in place, a `let` and a projection, to the pair that builds it, as the
+  compiler reads a named dictionary (`ir/lower/proofs/named.rs`) and a canonical instance's
+  superclass. Each of those is a reduction step, so a law that `checkLaw` accepts at the
+  fields, by a lemma whose premises are the law's facts, holds at the dictionary.
+  `BundleExamples.lean` certifies `mk equality constant_hash` and an alias of it by `decide`,
+  and refuses `mk equality identity` and a superclass whose equality never holds. A method
+  whose type has variables of its own, as `map` of `Functor`, would need a record field over
+  a scheme, which λPT's products do not have: its law is read at the instance's global as a
+  call resolves it, and that reading stays in the translation. `Examples.lean` replays the identity law of `map` at `Option` by
   `decide`. `FormalCert/Gen/Proofs.lean`, which `just formal-proofs` writes from the compiler's
   kernel, replays all twelve laws of `packages/core/proofs/Laws/Option.fl` over the five
   definitions they unfold (`Flick.PT.Gen.Option.sound`); a test of `flick-core` fails when the

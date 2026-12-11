@@ -1,0 +1,57 @@
+module App.LocalErrors exposing (..)
+
+type error Full = Full Int
+
+type error Leak = Leak (Unit -> Int)
+
+type alias Counter = { mut value : Int }
+
+counter : Int ->{mut s} Local s Counter
+let counter n = { value = n }
+
+bump : Local s Counter ->{mut s; Full} Unit
+let bump c = if c.value >= 3 then Fail.fail (Full c.value) else c.value = c.value + 1
+
+uncaught : Unit -> Int
+let uncaught () = mut {
+  let c = counter 0
+  bump c
+  c.value
+}
+//~ FLICK-E002 @18:3-18:9
+
+undeclared : Local s Counter ->{mut s} Unit
+let undeclared c = bump c
+//~ FLICK-E002 @24:20-24:26
+
+external_ref : Ref Int -> Int
+let external_ref r = mut {
+  let c = counter 0
+  try Ref.get r with
+  | Full _ -> c.value
+//~ FLICK-E001 @30:7-30:16
+}
+
+outside_block : Unit -> Int
+let outside_block () =
+  try Fail.fail (Full 1) with
+//~ FLICK-E001 @37:7-37:25
+  | Full n -> n
+
+two_regions : Local s Counter -> Local t Counter ->{mut s, mut t} Unit
+let two_regions _ _ = ()
+//~ FLICK-T003 @41:60-41:65
+
+leak : Unit ->{; Leak} Int
+let leak () = mut {
+  let c = counter 0
+  Fail.fail (Leak (fun () -> c.value))
+}
+//~ FLICK-E001 @48:30-48:37
+
+local_only : (Local s Counter ->{mut s} Unit) -> Local s Counter ->{mut s} Unit
+let local_only f c = f c
+
+fails_where_local_expected : Local s Counter ->{mut s} Unit
+let fails_where_local_expected c = local_only bump c
+//~ FLICK-E002 @56:47-56:51

@@ -17,9 +17,11 @@ impl Lower<'_> {
         span: Span,
     ) -> Result<Local, LowerError> {
         match (&storage.op, storage.operands.as_slice()) {
-            (StorageOp::Region { .. } | StorageOp::RegionParam { .. }, [body]) => {
-                self.expr(body, env, block)
-            }
+            // the VM runs each step in place, so running at once adds nothing
+            (
+                StorageOp::Region { .. } | StorageOp::RegionParam { .. } | StorageOp::AtOnce,
+                [body],
+            ) => self.expr(body, env, block),
             (StorageOp::Alloc { labels, .. }, values) if labels.len() == values.len() => {
                 let layout = ty.and_then(StorageLayout::from_type);
                 let mut fields = Vec::with_capacity(labels.len());

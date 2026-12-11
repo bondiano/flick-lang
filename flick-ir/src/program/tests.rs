@@ -192,7 +192,7 @@ fn a_reader_takes_only_its_own_minor_version_before_1_0() {
     assert!(!compatible("0.18.0"));
     assert!(!compatible("0.19.0"));
     assert!(!compatible("0.20.0"));
-    for incompatible in ["0.20.0", "0.22.0"] {
+    for incompatible in ["0.20.0", "0.23.0"] {
         let mut p = program(1.0);
         p.ir_version = incompatible.into();
         let error = Error::Version {

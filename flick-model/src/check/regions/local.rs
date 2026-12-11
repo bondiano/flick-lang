@@ -6,7 +6,7 @@ use super::super::expr::mono;
 use super::super::generalize::Inst;
 use super::super::{Check, Checker, error};
 use crate::syntax::{Name, Term};
-use crate::types::{Type, Var};
+use crate::types::{Row, Stage, Type, Var};
 
 impl Checker<'_> {
     pub(in crate::check) fn mut_block(
@@ -23,7 +23,7 @@ impl Checker<'_> {
         self.regions
             .scopes
             .insert(s.clone(), (self.level, self.regions.nest.last().cloned()));
-        self.local_blocks.push((region.clone(), 0));
+        self.local_blocks.push((region.clone(), 0, false));
         self.tyvars.push((name.clone(), Inst::Type(region)));
         // An erased dictionary or module is a record. Retain the actual
         // footprint for the escape test and check its public packing contract.
@@ -34,10 +34,17 @@ impl Checker<'_> {
             Ok(inferred)
         });
         self.tyvars.pop();
-        self.local_blocks.pop();
+        let raw = self.local_blocks.pop().is_some_and(|(_, _, raw)| raw);
         self.level -= 1;
         let (t, stage) = checked?;
         self.grow_holds()?;
+        // a runtime step of its own keeps the block a runtime step, though a
+        // `try` around it handled every error of the local code beside it
+        let stage = if raw && stage == Stage::Pure {
+            Stage::Runtime(Row::none(), Row::none())
+        } else {
+            stage
+        };
         let result = Type::fun(Type::con("Prelude", "Unit"), stage.clone(), t.clone());
         if self.free_regions(&result).contains(&s) {
             return error("Storage", format!("region `{name}` leaves its local block"));
@@ -67,7 +74,7 @@ impl Checker<'_> {
         self.regions
             .scopes
             .insert(s.clone(), (self.level, self.regions.nest.last().cloned()));
-        self.local_blocks.push((region.clone(), 0));
+        self.local_blocks.push((region.clone(), 0, false));
         self.tyvars.push((name.clone(), Inst::Type(region.clone())));
         let loan = Type::app(Type::app(Type::con("Prelude", "Local"), region), row);
         let checked = if let Term::Lam(x, body) = callback {
@@ -83,10 +90,17 @@ impl Checker<'_> {
             res
         };
         self.tyvars.pop();
-        self.local_blocks.pop();
+        let raw = self.local_blocks.pop().is_some_and(|(_, _, raw)| raw);
         self.level -= 1;
         let (t, stage) = checked?;
         self.grow_holds()?;
+        // a runtime step of its own keeps the block a runtime step, though a
+        // `try` around it handled every error of the local code beside it
+        let stage = if raw && stage == Stage::Pure {
+            Stage::Runtime(Row::none(), Row::none())
+        } else {
+            stage
+        };
         let result = Type::fun(Type::con("Prelude", "Unit"), stage.clone(), t.clone());
         if self.free_regions(&result).contains(&s) {
             return error("Storage", format!("region `{name}` leaves its borrow"));

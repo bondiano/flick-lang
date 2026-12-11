@@ -111,6 +111,8 @@ import Formal.Refine.Numbers
 import Formal.FixedWidth
 import Formal.Proofs.CheckSound
 import Formal.Proofs.Examples
+import Formal.Proofs.Bundles
+import Formal.Proofs.BundleExamples
 import Formal.RecordHandler
 import Formal.Examples
 import Formal.RowEquivExamples

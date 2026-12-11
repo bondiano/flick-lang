@@ -171,7 +171,10 @@ impl Lower<'_> {
 
     fn storage_block(&mut self, node: &Node, body: &Node) -> Expr {
         let region = self.typing.storage_blocks[&node.range()].clone();
-        let body = self.expr(body);
+        let mut body = self.expr(body);
+        if self.typing.storage_at_once.contains(&node.range()) {
+            body = at_once(body);
+        }
         self.storage_expr(flick_ir::StorageOp::Region { region }, vec![body], node)
     }
 
@@ -470,4 +473,15 @@ pub(super) fn with_dicts(expr: Expr, dicts: Vec<Dict>) -> Expr {
     let span = expr.span;
     let ty = expr.ty.clone();
     Expr::with_ty(ExprKind::Dicts(Box::new(expr), dicts), span, ty)
+}
+
+/// `body` run at once: local code of a pure or Sync context that raises or
+/// handles errors.
+pub(super) fn at_once(body: Expr) -> Expr {
+    let (span, ty) = (body.span, body.ty.clone());
+    let storage = flick_ir::StorageExpr {
+        op: flick_ir::StorageOp::AtOnce,
+        operands: vec![body],
+    };
+    Expr::with_ty(ExprKind::Storage(Box::new(storage)), span, ty)
 }
