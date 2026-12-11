@@ -170,6 +170,7 @@ map_effect :
 foreign effect map_effect from "flick:rt" "listMapEffect"
   retention call
   owned 1
+  passes r
 
 // Type-level functions on lists of indices. Each recursion takes the tail
 // of its list, or the predecessor of its count, at every call.

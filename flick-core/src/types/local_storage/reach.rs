@@ -140,6 +140,11 @@ impl Checker<'_> {
         }) {
             return;
         }
+        // a row variable still open takes the region of a callback as
+        // `mut s`, whose type then keeps it from leaving the block
+        if effects.local_region().is_none() && self.open_row(&effects.services) {
+            return;
+        }
         let mut held = self.captures_of(argument);
         if let Some(environment) = self.bound_captures(function) {
             self.capture_row(&environment, &mut held);

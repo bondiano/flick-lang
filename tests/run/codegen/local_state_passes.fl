@@ -1,0 +1,72 @@
+// Functions of a row variable that take no runtime step of their own run
+// local callbacks in a `mut` block of a pure function: the core list
+// combinators, and one written here. Each callback runs once per element,
+// in order, and a failure stops the walk where it happens.
+module App.Main exposing (main)
+
+type error Full = Full Int
+
+type alias Counter = { mut value : Int }
+
+counter : Int ->{mut s} Local s Counter
+let counter n = { value = n }
+
+add : Local s Counter -> Int ->{mut s; Full} Unit
+let add c n = if c.value + n > 10 then Fail.fail (Full n) else c.value = c.value + n
+
+/// Calls `f` on each of `xs` in order, taking no step of its own.
+each : (a ->{r; e} Unit)^c -> List a ->{r; e} Unit
+let rec each f xs =
+  match xs with
+  | [] -> ()
+  | [x, ...rest] ->
+    f x
+    each f rest
+
+summed : List Int -> Int
+let summed xs = mut {
+  let c = counter 0
+  try List.each_effect (add c) xs with
+  | Full n -> c.value = c.value * 100 + n
+  c.value
+}
+
+own_each : List Int -> Int
+let own_each xs = mut {
+  let c = counter 0
+  try each (add c) xs with
+  | Full n -> c.value = -n
+  c.value
+}
+
+numbered : List Int -> List Int
+let numbered xs = mut {
+  let c = counter 0
+  List.map_effect
+    (fun n ->
+      c.value = c.value + 1
+      n * 10 + c.value
+    )
+    xs
+}
+
+folded : List Int -> Int
+let folded xs = mut {
+  let c = counter 0
+  List.fold_effect
+    (fun total n ->
+      c.value = c.value + 1
+      total * 10 + n
+    )
+    c.value
+    xs
+}
+
+main : Unit ->{Host.Console; AppError} Unit
+let main () =
+  Platform.stdout_line (show (summed [1, 2, 3]))
+  Platform.stdout_line (show (summed [5, 6, 7]))
+  Platform.stdout_line (show (own_each [4, 5]))
+  Platform.stdout_line (show (own_each [4, 5, 6]))
+  Platform.stdout_line (show (numbered [7, 8, 9]))
+  Platform.stdout_line (show (folded [1, 2, 3]))

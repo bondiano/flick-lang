@@ -38,6 +38,8 @@ impl Checker<'_> {
         self.level -= 1;
         let (t, stage) = checked?;
         self.grow_holds()?;
+        let pure = matches!(self.stage_bound, None | Some(Stage::Pure));
+        let stage = self.discharge_block(&stage, &s, pure && !raw)?;
         // a runtime step of its own keeps the block a runtime step, though a
         // `try` around it handled every error of the local code beside it
         let stage = if raw && stage == Stage::Pure {
@@ -94,6 +96,8 @@ impl Checker<'_> {
         self.level -= 1;
         let (t, stage) = checked?;
         self.grow_holds()?;
+        let pure = matches!(self.stage_bound, None | Some(Stage::Pure));
+        let stage = self.discharge_block(&stage, &s, pure && !raw)?;
         // a runtime step of its own keeps the block a runtime step, though a
         // `try` around it handled every error of the local code beside it
         let stage = if raw && stage == Stage::Pure {

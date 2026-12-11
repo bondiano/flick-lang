@@ -95,6 +95,9 @@ natives! {
     RT, "listEquals", 3 => list_equals;
     RT, "listCompare", 3 => show::list_compare;
     RT, "listMap", 2 => list_map;
+    RT, "listMapEffect", 2 => list_map;
+    RT, "listEachEffect", 2 => list_each;
+    RT, "listFoldEffect", 3 => list_fold;
     RT, "listLength", 1 => list_length;
     RT, "listGet", 2 => list_get;
     RT, "listFlatMap", 2 => list_flat_map;
@@ -373,6 +376,15 @@ fn list_map(args: &[Term], _: &mut String) -> Result<Term, String> {
         .iter()
         .map(|x| Term::app(args[0].clone(), x.clone()));
     Ok(Term::List(calls.collect()))
+}
+
+/// `f` on each element, one after another, for what it does.
+fn list_each(args: &[Term], _: &mut String) -> Result<Term, String> {
+    let xs = list(&args[1])?;
+    Ok(xs.iter().rev().fold(Term::unit(), |rest, x| {
+        let call = Term::app(args[0].clone(), x.clone());
+        Term::Let("_".into(), None, Rc::new(call), Rc::new(rest))
+    }))
 }
 
 fn list_flat_map(args: &[Term], _: &mut String) -> Result<Term, String> {

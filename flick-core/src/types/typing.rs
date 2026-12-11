@@ -122,6 +122,9 @@ pub struct Typing {
     pub builtin_awaits: HashMap<Range, Lang>,
     /// The parameters each top-level signature marks `~`, by position.
     pub suspended: Vec<(String, Vec<usize>)>,
+    /// The service rows each value passes through: its own runtime steps
+    /// are at those rows alone, so it runs only what its arguments run.
+    pub passes: Vec<(String, Vec<String>)>,
     /// Arguments passed unstarted to a parameter marked `~`: the task of each.
     pub suspends: HashSet<Range>,
     /// `await`s of a `let lazy`, which read the variable of its state.

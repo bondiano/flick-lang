@@ -23,6 +23,7 @@ each_effect :
 foreign effect each_effect from "flick:rt" "listEachEffect"
   retention call
   owned 1
+  passes r
 
 /// Folds from the first element: `fold_left f init [a, b]` is `f (f init a) b`.
 fold_left : (b -> a -> b)^c -> b -> (List a -> b)^c
@@ -65,6 +66,7 @@ foreign effect fold_effect from "flick:rt" "listFoldEffect"
   retention call
   owned 1
   owned 2
+  passes r
 
 @lang list_filter
 /// The elements that satisfy `p`, in order.

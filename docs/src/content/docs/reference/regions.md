@@ -165,6 +165,35 @@ let capped start = mut {
   a block may not hold one of its cells (`FLICK-G002`).
 - A row holds one `mut` element: `->{mut s, mut t}` is `FLICK-T003`.
 
+### Functions of a row variable
+
+A function of a row variable, such as `List.each_effect`, may run local
+callbacks in a `mut` block of a pure function when it passes its row
+through: each runtime step it takes of its own is a call at that row or a
+raise. The checker decides it from the function's body, and a foreign
+binding with no Flick body declares it with `passes r` (`List.each_effect`,
+`List.map_effect`, `List.fold_effect`). A call is accepted when the row then
+holds local state of the block alone; otherwise it is `FLICK-E001`.
+
+```flick
+type alias Tally = { mut total : Int }
+
+tally : Int ->{mut s} Local s Tally
+let tally n = { total = n }
+
+total : List Int -> Int
+let total xs = mut {
+  let t = tally 0
+  List.each_effect (if _1 > 0 then t.total = t.total + _1) xs
+  t.total
+}
+```
+
+A function that also takes a step of its own, such as a `Ref.set`, does not
+pass its row through: a block of a pure function cannot call it. In a
+runtime function, a block provides `mut s` to the rows of its calls, so any
+such function may run its callbacks there.
+
 ## Scoped arenas
 
 `Arena s` (`import Arena`) allocates values into storage owned by the region

@@ -211,6 +211,7 @@ impl Checker<'_> {
 
     /// Records a runtime call needing `effects` at the current stage.
     pub fn perform(&mut self, services: &Type, errors: &Type, span: Span) {
+        self.note_step(services);
         let services = &self.settle_performed(services, span);
         let services = &self.lexical_owner(services, span);
         self.cx.regions.raised.push((errors.clone(), span));
@@ -288,6 +289,11 @@ impl Checker<'_> {
     /// the stage's row takes, and runs no other runtime step.
     pub(super) fn raise_locally(&mut self, effects: &Effects, span: Span) {
         self.local_errors(&effects.errors, span);
+        self.record_call(effects, super::typing::range(span));
+    }
+
+    /// Records a call of local code for code generation.
+    pub(super) fn record_local_call(&mut self, effects: &Effects, span: Span) {
         self.record_call(effects, super::typing::range(span));
     }
 

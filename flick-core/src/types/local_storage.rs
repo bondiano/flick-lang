@@ -169,7 +169,18 @@ impl Checker<'_> {
         // in a pure context the block runs a raise or a `try` at once
         let local = self.cx.stage.pure.is_some();
         let outer_at_once = mem::take(&mut self.cx.stage.storage.at_once);
+        // in a runtime context the block provides `mut s` to the rows of its
+        // calls, which may only name it once a row variable is solved
+        let outer_services = self.cx.stage.services.clone();
+        if !local {
+            self.cx.stage.services = Type::Row(Row {
+                entries: vec![state_entry(region.clone())],
+                tail: Some(Box::new(outer_services.clone())),
+                ..Row::default()
+            });
+        }
         let result = self.block(body, expected);
+        self.cx.stage.services = outer_services;
         let at_once = mem::replace(&mut self.cx.stage.storage.at_once, outer_at_once);
         if at_once && local {
             self.typing.storage_at_once.insert(node.range());
@@ -240,6 +251,14 @@ impl Checker<'_> {
             } else {
                 self.cx.stage.storage.required = Some(Box::new(needed));
             }
+            return;
+        }
+        // a function whose row is still open, as a callback of a row
+        // variable, needs `mut s` in that row
+        if self.cx.stage.pure.is_none() && self.open_row(&self.cx.stage.services) {
+            let state = Type::Row(Row::closed(vec![state_entry(needed)]));
+            let (bound, site) = (self.cx.stage.services.clone(), self.cx.stage.site);
+            self.sub_row(&state, &bound, site, span, false);
             return;
         }
         let name = self.show_exact(&needed);

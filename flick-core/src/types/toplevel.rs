@@ -108,6 +108,7 @@ impl<'a> Checker<'a> {
         self.declare_checks(&decls);
         self.declare_invariants(&decls);
         self.collect(&decls);
+        self.foreign_row_passes();
         if self.mode == super::BuiltinCheckMode::InterfaceOnly {
             for item in &mut self.top.items {
                 if item.scheme.is_some() {
@@ -160,6 +161,8 @@ impl<'a> Checker<'a> {
         self.record_atom_bindings(&decls);
         self.class_defaults(&decls);
         self.solve_rows();
+        self.settle_row_steps();
+        self.check_local_passes();
         self.solve_classes(true);
         self.settle_ownership();
         self.check_instances(&declared);
@@ -436,6 +439,7 @@ impl<'a> Checker<'a> {
             self.settle_operators();
         }
         self.solve_rows();
+        self.settle_row_steps();
         self.solve_classes(true);
         self.settle_ownership();
         let recs: Vec<usize> = members
@@ -478,7 +482,9 @@ impl<'a> Checker<'a> {
         };
         let entity = self.env.entity(Namespace::Value, &name);
         if let Some((scheme, _)) = scheme {
+            let outer = self.begin_row_steps(&scheme);
             let runtime = self.check_signed(decl, &parts, &scheme, rec, None);
+            self.end_row_steps(&name, outer);
             self.polymorphic_signature(&name, &scheme, runtime, decl, &parts);
             if let Some(binder) = parts.pattern {
                 self.note_type(self.span(binder), &scheme);

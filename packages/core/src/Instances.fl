@@ -618,6 +618,7 @@ let fold_list f z a = fold_seq f z (seq_of_list a)
 traverse_list : (a ->{r; e} b)^c -> List a ->{r; e} List b
 foreign effect traverse_list from "flick:rt" "listMapEffect"
   retention call
+  passes r
 
 flat_map_list : (a^v -> (List b)^(c + v))^c -> (List a)^d -> (List b)^(c + d)
 let flat_map_list f a =

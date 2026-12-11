@@ -1278,6 +1278,15 @@ block carries its payload across the boundary like a result, so
 block runs its body at once (`StorageOp::AtOnce`): nothing in it can
 suspend, and no error is left for the runtime to deliver.
 
+A function of a row variable may run there when it passes the row through:
+each step of its own is a `call` at that row or a raise. The checker records
+the rows of a value's steps and judges them once its group's rows are
+solved; a foreign binding with no Flick body declares it with `passes r`.
+`LocalState.passes_local` shows that such a function, its row instantiated
+with local state alone, takes only state steps and raises, and
+`LocalState.own_step_survives` that a `runtime` step of its own survives
+every instantiation, so local code keeps rejecting it.
+
 An eager allocation inside a block contributes a state effect to its own
 `let` right-hand side. Its result has one monomorphic slot type even when
 the enclosing block can eventually discharge that effect.

@@ -51,7 +51,10 @@ signature and golden certificates.
   agrees, `mem_discharge_error` and `runtime_survives_discharge` that errors
   and `->{}` steps outlive it, `local_block_pure` that a block of a pure
   function whose errors are all handled leaves nothing, and
-  `error_exit_safe` that an escaping error passes the export test. See [the boundary conditions](../docs/formal/regions.md#local-state).
+  `error_exit_safe` that an escaping error passes the export test.
+  `passes_local` shows that a function passing its row through, instantiated
+  with local state alone, runs only local steps and raises, and
+  `own_step_survives` that a step of its own stays whatever the row becomes. See [the boundary conditions](../docs/formal/regions.md#local-state).
 
 - **Source ownership, loans, and handoff** (`Formal/Ownership.lean`,
   [`ownership.md`](../docs/formal/ownership.md)). Models source-level

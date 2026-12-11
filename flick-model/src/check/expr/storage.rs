@@ -8,6 +8,7 @@ use super::{
     Caps, Check, Checker, Name, Path, Row, Stage, Term, Type, Var, error, free_vars, prelude,
 };
 use crate::check::Inst;
+use crate::check::regions::{arg_caps, live_service};
 use crate::syntax::{Storage, StorageOwner};
 use flick_ir::StorageFieldMode;
 
@@ -147,6 +148,102 @@ impl Checker<'_> {
             Stage::Runtime(row, errors.clone())
         };
         Ok(Some(residual))
+    }
+
+    /// The end of the `mut` block of region `s` discharges its `mut s` and
+    /// `Live s` that arrived after their steps, when a row variable resolved.
+    /// In a pure function a row variable left open holds nothing more.
+    pub(in crate::check) fn discharge_block(
+        &mut self,
+        stage: &Stage,
+        s: &Name,
+        pure: bool,
+    ) -> Check<Stage> {
+        let Stage::Runtime(row, errors) = stage else {
+            return Ok(Stage::Pure);
+        };
+        let mut row = self.zonk_row(row);
+        let region = Type::Var(Var::Named(s.clone()));
+        if let Some([r]) = row.elems.get(&state()).map(AsRef::as_ref)
+            && self.resolve(r) == region
+        {
+            row.elems.remove(&state());
+        }
+        self.discharge_live(&mut row, s);
+        if pure {
+            for var in row.vars.clone() {
+                if let Var::Meta(m) = var {
+                    self.bind_row(m, Row::none())?;
+                    row.vars.remove(&var);
+                }
+            }
+            // captures not yet known name no region that must stay live
+            if let Some(args) = row.elems.get(&live_service())
+                && self.zonk_caps(&arg_caps(&args[0])).atoms.is_empty()
+            {
+                row.elems.remove(&live_service());
+            }
+            for var in self.zonk_row(errors).vars {
+                if let Var::Meta(m) = var {
+                    self.bind_row(m, Row::none())?;
+                }
+            }
+        }
+        let errors = self.zonk_row(errors);
+        // only local code ran: what is left is its errors
+        let only_local = pure && row.vars.is_empty() && row.elems.keys().all(|n| *n == fails());
+        Ok(if only_local && errors.is_none() {
+            Stage::Pure
+        } else if only_local {
+            failing(&errors)
+        } else {
+            Stage::Runtime(row, errors)
+        })
+    }
+
+    /// A call that only runs local code and fails: a raise, or a function
+    /// that passes its row through, called in local code.
+    pub(in crate::check) fn only_fails(stage: &Stage) -> Stage {
+        match stage {
+            Stage::Runtime(row, errors) => {
+                let mut row = row.clone();
+                row.elems.insert(fails(), Rc::from([]));
+                Stage::Runtime(row, errors.clone())
+            }
+            Stage::Pure => Stage::Pure,
+        }
+    }
+
+    /// Whether the global `p` is a function each of whose runtime arrows
+    /// needs one row variable alone, beside what is live.
+    pub(in crate::check) fn row_function(&self, p: &Path) -> bool {
+        fn arrows(t: &Type, runtime: &mut bool) -> bool {
+            match t {
+                Type::Captured(t, _) => arrows(t, runtime),
+                Type::Fun(_, Stage::Pure, result) => arrows(result, runtime),
+                Type::Fun(_, Stage::Runtime(row, _), result) => {
+                    *runtime = true;
+                    let live = row.elems.keys().all(|name| *name == live_service());
+                    live && row.vars.len() == 1 && arrows(result, runtime)
+                }
+                _ => true,
+            }
+        }
+        let mut runtime = false;
+        self.decls
+            .values
+            .get(p)
+            .is_some_and(|scheme| arrows(&scheme.body, &mut runtime) && runtime)
+    }
+
+    /// Whether the code being checked runs local code alone: a `mut` block
+    /// of a pure function, or the body of a local arrow.
+    pub(in crate::check) fn in_local_stage(&self) -> bool {
+        let local_arrow = matches!(&self.stage_bound, Some(Stage::Runtime(row, _))
+            if row.elems.len() == 1 && row.elems.contains_key(&state()) && row.vars.is_empty());
+        local_arrow
+            || (!self.local_blocks.is_empty()
+                && matches!(self.stage_bound, None | Some(Stage::Pure)))
     }
 
     /// Whether the code being checked is local: in a `mut` block, or the body
