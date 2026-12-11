@@ -15,7 +15,7 @@ use flick_plugin::{
 use flick_plugin_cli::Cli;
 use flick_plugin_derive::{codec, server_fn};
 use flick_plugin_refined::block as refined;
-use flick_plugin_sql::Sql;
+use flick_plugin_sql::{Dialect, Sql};
 use flick_plugin_test::{Test, owns as test_head};
 use flick_plugin_ui::{block as ui_block, calls, component};
 
@@ -55,22 +55,46 @@ pub fn plugin_owner(package: &str) -> &str {
     }
 }
 
-/// The plugin linked into the compiler for `package`.
+/// The plugin linked into the compiler for `package`, its `sql` blocks for
+/// PostgreSQL.
 pub fn plugin(package: &str) -> Option<Arc<dyn Expander>> {
-    has_plugin(package).then(|| Arc::new(Native::new(PACKAGE, Std)) as Arc<dyn Expander>)
+    plugin_for(package, "")
+}
+
+/// The plugin linked into the compiler for `package`, its `sql` blocks for
+/// the dialect `[sql] dialect` names. Its id tells the dialects apart, so
+/// no cache holds the code of one for the other.
+pub fn plugin_for(package: &str, sql_dialect: &str) -> Option<Arc<dyn Expander>> {
+    has_plugin(package).then(|| {
+        let dialect = Dialect::named(sql_dialect);
+        let id = match dialect {
+            Dialect::Postgres => PACKAGE.to_owned(),
+            Dialect::Sqlite => format!("{PACKAGE}+sqlite"),
+        };
+        let std = Std {
+            sql: Sql { dialect },
+        };
+        Arc::new(Native::new(id, std)) as Arc<dyn Expander>
+    })
 }
 
 /// `std`'s first-party plugin as a contributor of CLI commands (`schema export`).
 #[cfg(feature = "commands")]
 pub fn std_commands() -> &'static (dyn Plugin + Send + Sync) {
-    static STD: Std = Std;
+    static STD: Std = Std {
+        sql: Sql {
+            dialect: Dialect::Postgres,
+        },
+    };
     &STD
 }
 
 /// The plugin of std: `cli` blocks and `deriving Cli.Value`, `server fn`,
 /// `codec`, `sql table`, `suite` and `test`, and the derives of the
 /// witnesses of the Prelude.
-struct Std;
+struct Std {
+    sql: Sql,
+}
 
 /// Whether `block` is a `cli` block.
 fn cli(block: &Block) -> bool {
@@ -102,7 +126,7 @@ impl Plugin for Std {
             .filter(|b| b.head == "sql")
             .cloned()
             .collect();
-        let mut state = Sql.collect(&sql, compiler);
+        let mut state = self.sql.collect(&sql, compiler);
         let tests = Test.collect(blocks, compiler);
         if !tests.is_empty() {
             state.push(0);
@@ -112,7 +136,7 @@ impl Plugin for Std {
     }
 
     fn publish(&self, state: &[u8]) -> Vec<Published> {
-        Sql.publish(split(state).0)
+        self.sql.publish(split(state).0)
     }
 
     fn expand(
@@ -124,7 +148,7 @@ impl Plugin for Std {
         match block.head.as_str() {
             "server" => server_fn::expand(block, compiler),
             "codec" => codec::expand(block, compiler),
-            "sql" => Sql.expand(block, split(state).0, compiler),
+            "sql" => self.sql.expand(block, split(state).0, compiler),
             head if test_head(head) => Test.expand(block, split(state).1, compiler),
             "component" => component::expand(block, compiler),
             "ui" => ui_block::expand(block, compiler),
@@ -136,7 +160,7 @@ impl Plugin for Std {
     fn check(&self, block: &Block, state: &[u8], facts: &[Fact]) -> Vec<Diagnostic> {
         match block.head.as_str() {
             "codec" => codec::check(block, facts),
-            "sql" => Sql.check(block, split(state).0, facts),
+            "sql" => self.sql.check(block, split(state).0, facts),
             _ => Vec::new(),
         }
     }
@@ -166,7 +190,7 @@ impl Plugin for Std {
         compiler: &mut dyn Compiler,
     ) -> Vec<Completion> {
         match block.head.as_str() {
-            "sql" => Sql.complete(block, split(state).0, offset, member, compiler),
+            "sql" => (self.sql).complete(block, split(state).0, offset, member, compiler),
             _ if cli(block) => Cli.complete(block, state, offset, member, compiler),
             _ => Vec::new(),
         }
@@ -175,7 +199,7 @@ impl Plugin for Std {
     fn hover(&self, block: &Block, state: &[u8], offset: u32, facts: &[Fact]) -> Option<Hover> {
         match block.head.as_str() {
             "codec" => codec::hover(block, offset, facts),
-            "sql" => Sql.hover(block, split(state).0, offset, facts),
+            "sql" => self.sql.hover(block, split(state).0, offset, facts),
             head if test_head(head) => Test.hover(block, split(state).1, offset, facts),
             "component" => component::hover(block, offset),
             "ui" => ui_block::hover(block, offset),
@@ -203,7 +227,7 @@ impl Plugin for Std {
     ) -> Option<Vec<Piece>> {
         match block.head.as_str() {
             "codec" => codec::format(block, compiler),
-            "sql" => Sql.format(block, split(state).0, compiler),
+            "sql" => self.sql.format(block, split(state).0, compiler),
             head if test_head(head) => Test.format(block, split(state).1, compiler),
             "component" => component::format(block, compiler),
             "ui" => ui_block::format(block, compiler),

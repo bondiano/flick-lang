@@ -102,13 +102,15 @@ impl<'a> Gen<'a> {
         let result = self.temp();
         self.emit(docvec![a, "var ", result, " flickrt.Value"]);
         self.emit_guard(result);
-        let stmts = [
-            StmtItem::from(statement(a, docvec![a, "fbe := ", region])),
-            StmtItem::Guard("fbe"),
-        ]
-        .into_iter()
-        .chain(stmts)
-        .chain([statement(a, docvec![a, result, " = ", value]).into()]);
+        let site = self.line_directive(inner.span).map(StmtItem::Doc);
+        let stmts = site
+            .into_iter()
+            .chain([
+                StmtItem::from(statement(a, docvec![a, "fbe := ", region])),
+                StmtItem::Guard("fbe"),
+            ])
+            .chain(stmts)
+            .chain([statement(a, docvec![a, result, " = ", value]).into()]);
         self.emit(block(a, stmts));
         self.code(result)
     }
@@ -121,12 +123,14 @@ impl<'a> Gen<'a> {
         let saved = (self.fiber.replace("fbe"), self.context.replace("fbe"));
         let (stmts, ()) = self.block(|g| g.discard(inner));
         (self.fiber, self.context) = saved;
-        let stmts = [
-            StmtItem::from(statement(a, docvec![a, "fbe := ", region])),
-            StmtItem::Guard("fbe"),
-        ]
-        .into_iter()
-        .chain(stmts);
+        let site = self.line_directive(inner.span).map(StmtItem::Doc);
+        let stmts = site
+            .into_iter()
+            .chain([
+                StmtItem::from(statement(a, docvec![a, "fbe := ", region])),
+                StmtItem::Guard("fbe"),
+            ])
+            .chain(stmts);
         self.emit(block(a, stmts));
     }
 

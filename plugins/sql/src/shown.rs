@@ -7,6 +7,7 @@
 use flick_plugin::{Block, Place};
 use serde::{Deserialize, Serialize};
 
+use crate::dialect::Dialect;
 use crate::migration::is_migration;
 use crate::table;
 
@@ -31,11 +32,11 @@ pub struct ShownColumn {
 pub type Named = (String, String, Shown);
 
 /// The tables the `sql table` blocks of `blocks` declare.
-pub fn tables(blocks: &[Block]) -> Vec<Named> {
+pub fn tables(blocks: &[Block], dialect: Dialect) -> Vec<Named> {
     let declared = (blocks.iter()).filter(|b| b.place == Place::Declaration);
     let mut out = Vec::new();
     for block in declared.filter(|b| !is_migration(b)) {
-        let (Some(table), _) = table::read(block, None) else {
+        let (Some(table), _) = table::read(block, dialect, None) else {
             continue;
         };
         let columns = (table.columns.iter())

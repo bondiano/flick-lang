@@ -13,6 +13,7 @@ export {
   traceEvent,
   traceId,
   traceLayer,
+  traceSites,
   tracing,
   vars,
   writeStderr,

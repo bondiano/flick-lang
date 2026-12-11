@@ -122,12 +122,16 @@ fn sql_dialect() {
     )
     .expect("valid");
     assert_eq!(pg.sql_dialect, "postgresql");
+    let sqlite =
+        parse_text("schema-version = 1\n[project]\nkind = \"lib\"\n[sql]\ndialect = \"sqlite\"\n")
+            .expect("valid");
+    assert_eq!(sqlite.sql_dialect, "sqlite");
     let err =
         parse_text("schema-version = 1\n[project]\nkind = \"lib\"\n[sql]\ndialect = \"oracle\"\n")
             .expect_err("unsupported");
     assert_eq!(
         err.message,
-        "the SQL dialect `oracle` is not supported yet; supported: `postgresql`"
+        "the SQL dialect `oracle` is not supported yet; supported: `postgresql`, `sqlite`"
     );
     let err = parse_text(
         "schema-version = 1\n[project]\nkind = \"lib\"\n[sql]\ndialect = \"postgres\"\n",

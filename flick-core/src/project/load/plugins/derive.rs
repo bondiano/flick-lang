@@ -217,10 +217,12 @@ impl Loader<'_> {
     ) -> Result<Arc<dyn Expander>, String> {
         plugins
             .entry(package.to_owned())
-            .or_insert_with(|| match first_party::plugin(package) {
-                Some(plugin) => Ok(plugin),
-                None => self.host.plugin(package, self.component(package)),
-            })
+            .or_insert_with(
+                || match first_party::plugin_for(package, self.sql_dialect()) {
+                    Some(plugin) => Ok(plugin),
+                    None => self.host.plugin(package, self.component(package)),
+                },
+            )
             .clone()
     }
 
