@@ -55,7 +55,7 @@ fn codes(found: &[Value]) -> Vec<&str> {
 
 /// A project of `name` declaring `dependencies`, its module `App.Main`.
 fn app(name: &str, manifest: &str, dependencies: &[&str], main: &str) -> PathBuf {
-    let version = env!("CARGO_PKG_VERSION");
+    let version = flick_core::DEFAULT_STD_VERSION;
     let declared = (dependencies.iter())
         .map(|d| format!("{d} = \"{version}\"\n"))
         .collect::<Vec<_>>()
@@ -193,7 +193,7 @@ fn package_blocks_derives_and_runners_need_their_package() {
         .filter(|d| d["code"] == "FLICK-R021")
         .filter_map(|d| Some((d["message"].as_str()?, d["fixes"][0]["message"].as_str()?)))
         .collect();
-    let version = env!("CARGO_PKG_VERSION");
+    let version = flick_core::DEFAULT_STD_VERSION;
     for (what, package) in [
         ("the derive `Cli.Value`", "cli"),
         ("the block `ui`", "ui"),

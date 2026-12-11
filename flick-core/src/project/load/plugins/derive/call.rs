@@ -131,7 +131,7 @@ impl Call<'_, '_> {
         if !class.qualifier.is_empty()
             && !imported
             && let Err(Some(owner)) =
-                first_party::applies(loader.packages_of(&m.root).as_deref(), &class.qualifier)
+                first_party::applies(Some(&loader.packages_of(&m.root)), &class.qualifier)
         {
             let message = format!(
                 "the derive `{}.{}` belongs to the package `{owner}`, which is not declared",

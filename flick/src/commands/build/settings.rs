@@ -1,15 +1,19 @@
 //! Shared host preparation of native and component frontend projections.
 
-use super::BuildPlan;
+use crate::args::ProfileArgument;
+use crate::artifact::Artifact;
 use crate::backends::Selected;
 use crate::backends::options::{self, ResolvedOptions, TargetChoice};
 use crate::sources::FsHost;
-use flick_core::build::{Backend, Settings};
+use flick_core::build::{Backend, Extras, Settings};
 use flick_core::codegen::EffectBridge;
+use flick_core::diagnostics::{Diagnostic, Severity, codes};
 use flick_core::project::TargetOverride;
+use flick_core::project::config::{Build, Profile};
 use flick_core::project::{self, Compilation, Project};
 use flick_core::source::FileId;
 use std::collections::{BTreeMap, HashMap};
+use std::io;
 use std::path::{Path, PathBuf};
 
 pub(crate) fn with_settings<R>(
@@ -101,4 +105,62 @@ pub(crate) fn target_override(
         external_interfaces: BTreeMap::new(),
         external_privates: BTreeMap::new(),
     }
+}
+
+pub(super) fn stale_inputs() -> io::Error {
+    io::Error::other("build inputs changed during compilation")
+}
+
+pub(super) fn stale_diagnostic(error: &io::Error) -> Diagnostic {
+    Diagnostic::new(codes::P013, Severity::Error, error.to_string())
+}
+
+/// Whether the build optimizes: `--profile`, else `build.profile`.
+pub fn release(profile: Option<ProfileArgument>, config: Option<&Build>) -> bool {
+    match profile {
+        Some(p) => p == ProfileArgument::Release,
+        None => config.is_some_and(|b| b.profile == Profile::Release),
+    }
+}
+
+/// Where and what a build writes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Purpose {
+    Build,
+    Run,
+    Dev,
+    Test,
+    Inspect,
+}
+
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "build plan flags mirror independent build dimensions"
+)]
+pub struct BuildPlan {
+    pub purpose: Purpose,
+    pub backend: Selected,
+    pub target: String,
+    #[cfg_attr(not(feature = "wasm-backends"), allow(dead_code))]
+    pub target_overridden: bool,
+    pub options: ResolvedOptions,
+    #[cfg_attr(not(feature = "wasm-backends"), allow(dead_code))]
+    pub inspect_module: Option<String>,
+    pub out_dir: PathBuf,
+    /// The entries a runner is written for, by name and module.
+    pub entries: Vec<(String, String)>,
+    pub typescript: bool,
+    /// Whether this build uses class-derived built-in stages.
+    pub stages_by_class: bool,
+    /// Test module names whose `tests` a test runner runs instead of entries.
+    #[cfg_attr(not(feature = "wasm-backends"), allow(dead_code))]
+    pub suites: Vec<String>,
+    pub extras: Extras,
+    pub release: bool,
+}
+
+/// Native emission keeps diagnostics and artifacts in named fields.
+pub struct Emission {
+    pub artifacts: Vec<Artifact>,
+    pub diagnostics: Vec<Diagnostic>,
 }

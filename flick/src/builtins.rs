@@ -34,9 +34,10 @@ mod tests;
 
 /// Installs the saved interfaces, or checks the built-in modules and saves
 /// them. A failure to read or save only means they are checked again; an
-/// implicit package that does not check with this compiler, or whose roles do
-/// not fit it, is `FLICK-P043`, and one that declares its roles for another
-/// version of them `FLICK-P068`.
+/// implicit package whose `[package] flick` range excludes this compiler is
+/// `FLICK-P033`, one that declares its roles for another version of them is
+/// `FLICK-P068`, and one that does not check with this compiler, or whose
+/// roles do not fit it, is `FLICK-P043`.
 pub fn prepare() -> Result<(), Diagnostic> {
     prepare_in(false)
 }
@@ -51,10 +52,25 @@ pub fn prepare_in(stages_by_class: bool) -> Result<(), Diagnostic> {
         .clone()
 }
 
-/// Whether the roles the implicit packages declare fit this compiler: their
-/// version is its own, and the role table they make has no problem. Checked
-/// before anything else reads the role table.
+/// Whether the implicit packages fit this compiler: their `[package] flick`
+/// requirement accepts its version, their roles version is its own, and the
+/// role table they make has no problem. Checked before anything else reads the
+/// role table.
 fn roles_fit() -> Result<(), Diagnostic> {
+    if let Some((package, requirement)) = types::flick_version_mismatch(toolchain::COMPILER) {
+        let message = format!(
+            "official package `{package}` needs flick {requirement}, and this is flick {}",
+            toolchain::COMPILER
+        );
+        return Err(
+            Diagnostic::new(codes::P033, Severity::Error, message).with_fix(|| {
+                (
+                    "use a release of the package that supports this compiler, or upgrade flick",
+                    Vec::new(),
+                )
+            }),
+        );
+    }
     if let Some((package, declared)) = types::roles_mismatch() {
         let declared = declared.map_or_else(
             || "names no version of its roles".to_owned(),

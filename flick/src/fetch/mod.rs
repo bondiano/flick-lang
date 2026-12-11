@@ -4,6 +4,7 @@
 
 mod download;
 mod plugin;
+pub(crate) mod seed;
 
 pub(crate) const PLUGIN_BUILD_STATE: &str = "FLICK_PLUGIN_BUILD_STATE";
 
@@ -18,6 +19,7 @@ use std::{env, fs};
 use flick_core::implicit_packages::is_implicit_package;
 use flick_core::project::config::{self, Dependency, Source};
 use flick_core::project::lock::{LOCK_FILE, Lock, Locked};
+use flick_core::project::trust::is_official_release;
 use flick_core::project::{self, CONFIG_FILE, store};
 use flick_core::source::SourceMap;
 #[cfg(feature = "wasm-backends")]
@@ -441,9 +443,41 @@ impl Install<'_> {
         }
         let reuse = !self.update.contains(name);
         let old = self.old.find(name, &dependency.source).filter(|_| reuse);
-        if let Some(old) = old.filter(|o| o.dir(self.store).exists()) {
+        if let Some(old) = old.filter(|o| fs::symlink_metadata(o.dir(self.store)).is_ok()) {
+            if is_official_release(name, &dependency.source) {
+                seed::verify_store_tree(&old.dir(self.store), &old.checksum)
+                    .map_err(|e| format!("dependency `{name}`: {e}"))?;
+            }
             self.lock.packages.push(old.clone());
             return Ok(old.clone());
+        }
+        if let Some(seeded) = seed::resolve_official(name, &dependency.source, self.store)
+            .map_err(|e| format!("dependency `{name}`: {e}"))?
+        {
+            if self.options.locked && old.is_none() {
+                return Err(format!(
+                    "`{name}` from `{}` is not in `{LOCK_FILE}`, and `--locked` leaves it as it is",
+                    dependency.source.key()
+                ));
+            }
+            if let Some(old) = old
+                && old.checksum != seeded.checksum
+            {
+                return Err(format!(
+                    "`{name}` from `{}` has other files than `{LOCK_FILE}` pins: it changed where it is \
+                     published; `flick update {name}` takes the new files",
+                    dependency.source.key()
+                ));
+            }
+            let locked = Locked {
+                name: name.clone(),
+                version: seeded.version,
+                source: seeded.source,
+                checksum: seeded.checksum,
+            };
+            self.fetched.push(name.clone());
+            self.lock.packages.push(locked.clone());
+            return Ok(locked);
         }
         if self.options.locked && old.is_none() {
             return Err(format!(

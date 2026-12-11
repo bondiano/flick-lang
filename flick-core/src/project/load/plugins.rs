@@ -251,7 +251,7 @@ impl Loader<'_> {
             .iter()
             .filter(|r| r.implicit)
         {
-            match first_party::applies(seen.as_deref(), &rule.module) {
+            match first_party::applies(Some(&seen), &rule.module) {
                 Ok(()) => {
                     heads.insert(rule.head.clone(), std.to_owned());
                 }

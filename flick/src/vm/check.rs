@@ -110,6 +110,7 @@ mod tests {
     use std::io;
     use std::path::{Path, PathBuf};
 
+    use flick_core::implicit_packages::IMPLICIT_PACKAGES;
     use flick_core::project;
     use flick_core::source::SourceMap;
 
@@ -128,6 +129,10 @@ mod tests {
 
         fn display(&self, path: &Path) -> String {
             path.display().to_string()
+        }
+
+        fn packages(&self) -> Option<&'static [&'static str]> {
+            Some(IMPLICIT_PACKAGES)
         }
     }
 

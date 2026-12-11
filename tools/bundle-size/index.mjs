@@ -131,7 +131,8 @@ export const build = (flick, source, out, profile, labels, rt = false) => {
   const options = [...(labels === undefined ? [] : ["--labels", labels]), "--runtime", rt ? "rt" : "effect"];
   const project = !source.endsWith(".fl");
   const file = project ? [] : [path.join(root, source)];
-  execFileSync(flick, ["build", ...file, "--out-dir", out, "--profile", profile, ...options, "--quiet", "--color", "never"], {
+  const projectArgs = project ? [] : ["--project", path.join(root, "tests/run/flick.toml")];
+  execFileSync(flick, ["build", ...projectArgs, ...file, "--out-dir", out, "--profile", profile, ...options, "--quiet", "--color", "never"], {
     cwd: project ? path.join(root, source) : root,
     stdio: ["ignore", "inherit", "inherit"],
   });

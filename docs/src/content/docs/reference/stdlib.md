@@ -36,7 +36,11 @@ package, `std` among them: `List`, `String`, `Option`, `Result`, `Int`,
 `Float`, `Seq`, `NonEmpty`, `Collections`, `Validation` and `Ref` too. A
 project without `std` has the types and constructors of the Prelude, such as
 `List`, `Option` and `Some`, but not `List.map` or `identity`: naming one is
-`FLICK-R021`, whose fix declares `std`.
+`FLICK-R021`, whose fix declares `std`. Outside a project (standalone `.fl`
+files and the REPL without a manifest), the host graph provides the language
+package plus `std` and `Std.Prelude` alone; optional official packages
+(`stream`, `process`, `ui`, `http`, `rpc`, `observability`, `cli`, `js`)
+always require a project declaring them in `[dependencies]`.
 
 ## Prelude
 

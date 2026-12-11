@@ -178,12 +178,12 @@ pub use generalize::without_value_captures;
 #[cfg(feature = "ide")]
 pub(crate) use handlers::catch_to_try_text;
 pub use holes::{app_hole, has_hole};
-#[cfg(feature = "native-project")]
-pub use implicit::read_package;
 pub use implicit::{
-    ImplicitPackage, absent_package_of, enter_packages, has_implicit_packages,
+    ImplicitPackage, absent_package_of, enter_packages, has_implicit_packages, is_built_in_package,
     is_untrusted_package, roles_mismatch, set_implicit_packages, with_uses, world_digest,
 };
+#[cfg(feature = "native-project")]
+pub use implicit::{flick_version_mismatch, read_package};
 pub use interpolation::{hole_key, holes};
 pub use kinds::Kind;
 #[cfg(not(target_arch = "wasm32"))]

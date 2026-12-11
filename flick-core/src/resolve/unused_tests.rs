@@ -2,9 +2,13 @@ use crate::source::SourceMap;
 
 /// `text` after the first fix of the first diagnostic with `code`.
 fn fixed(text: &str, code: &str) -> String {
+    fixed_with(text, code, &["std"])
+}
+
+fn fixed_with(text: &str, code: &str, packages: &[&str]) -> String {
     let mut sources = SourceMap::default();
     let file = sources.add("Probe.fl", text.to_owned());
-    let diagnostics = crate::check(&sources, file);
+    let diagnostics = crate::check_with_packages(&sources, file, packages);
     let d = diagnostics
         .iter()
         .find(|d| d.code.to_string() == code)
@@ -142,18 +146,18 @@ fn an_import_of_a_head_of_std_is_needless_unless_a_block_needs_it() {
     // `Cli.Command` uses the import, and `Codec` brings instances
     let text = format!("{head}import Cli exposing (plugin cli)\n{body}");
     assert_eq!(
-        fixed(&text, "FLICK-R012"),
+        fixed_with(&text, "FLICK-R012", &["std", "cli"]),
         format!("{head}import Cli\n{body}")
     );
     let text = format!("{head}import Codec exposing (plugin codec)\n{body}");
     assert_eq!(
-        fixed(&text, "FLICK-R012"),
+        fixed_with(&text, "FLICK-R012", &["std", "cli"]),
         format!("{head}import Codec\n{body}")
     );
     let typed = body.replace("Cli.Command", "Command");
     let text = format!("{head}import Cli exposing (Command, plugin cli)\n{typed}");
     assert_eq!(
-        fixed(&text, "FLICK-R012"),
+        fixed_with(&text, "FLICK-R012", &["std", "cli"]),
         format!("{head}import Cli exposing (Command)\n{typed}")
     );
     // a block without `{` is one only because of the import
@@ -162,7 +166,7 @@ fn an_import_of_a_head_of_std_is_needless_unless_a_block_needs_it() {
     );
     let mut sources = SourceMap::default();
     let file = sources.add("Probe.fl", text);
-    let warned: Vec<String> = (crate::check(&sources, file).iter())
+    let warned: Vec<String> = (crate::check_with_packages(&sources, file, &["std", "cli"]).iter())
         .filter(|d| d.code.to_string() == "FLICK-R012")
         .map(|d| d.message.clone())
         .collect();
@@ -175,7 +179,7 @@ fn a_head_of_std_inside_another_block_keeps_its_import() {
     let text = "module Probe exposing (tool)\n\nimport Codec exposing (plugin codec)\nimport Cli\n\ntool : Cli.Command none none\nlet tool = cli \"tool\" { handle fun {} -> codec x }\n";
     let mut sources = SourceMap::default();
     let file = sources.add("Probe.fl", text);
-    let warned: Vec<String> = (crate::check(&sources, file).iter())
+    let warned: Vec<String> = (crate::check_with_packages(&sources, file, &["std", "cli"]).iter())
         .filter(|d| d.code.to_string() == "FLICK-R012")
         .map(|d| d.message.clone())
         .collect();

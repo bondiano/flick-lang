@@ -502,7 +502,17 @@ fn run_tier1_executes_effects_and_reports_p012_with_span_for_unsupported() {
         let path = repo.join(rel);
         let expected = fs::read_to_string(path.with_extension("stdout"))
             .unwrap_or_else(|e| panic!("read expected stdout for {rel}: {e}"));
-        let out = flick_no_path(&repo, &["run", "--target", "vm", "--vm-tier", "1", rel]);
+        let args = [
+            "run",
+            "--project",
+            "tests/run/flick.toml",
+            "--target",
+            "vm",
+            "--vm-tier",
+            "1",
+            rel,
+        ];
+        let out = flick_no_path(&repo, &args);
         assert!(
             out.status.success(),
             "{rel} (--vm-tier 1) failed:\n{}",
@@ -585,7 +595,17 @@ fn run_tier1_executes_async_scopes_arenas_and_streams() {
         let path = repo.join(rel);
         let expected = fs::read_to_string(path.with_extension("stdout"))
             .unwrap_or_else(|e| panic!("read expected stdout for {rel}: {e}"));
-        let out = flick_no_path(&repo, &["run", "--target", "vm", "--vm-tier", "1", rel]);
+        let args = [
+            "run",
+            "--project",
+            "tests/run/flick.toml",
+            "--target",
+            "vm",
+            "--vm-tier",
+            "1",
+            rel,
+        ];
+        let out = flick_no_path(&repo, &args);
         assert!(
             out.status.success(),
             "{rel} (--vm-tier 1) failed:\n{}",

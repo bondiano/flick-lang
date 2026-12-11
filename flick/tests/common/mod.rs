@@ -194,3 +194,109 @@ pub const APP: &str = concat!(
 /// [`APP`] without its dependencies, for what checks no module.
 #[allow(dead_code, reason = "not every test file uses it")]
 pub const BARE_APP: &str = "schema-version = 1\n\n[tools]\n\"flick/go\" = [\"go\"]\n\"flick/js\" = [\"pnpm\"]\n\n[project]\nkind = \"app\"\nentry = \"App.Main\"\n";
+
+/// Computes the canonical SHA-256 tree hash matching `flick::fetch::seed::strict_tree_hash`.
+#[allow(dead_code, reason = "not every test file uses it")]
+pub fn seed_tree_hash(root: &path::Path) -> String {
+    use sha2::{Digest, Sha256};
+    use std::fmt::Write as _;
+
+    fn collect(root: &path::Path, dir: &path::Path, out: &mut Vec<String>) {
+        for entry in fs::read_dir(dir).expect("read dir") {
+            let entry = entry.expect("dir entry");
+            let p = entry.path();
+            if entry.file_type().expect("file type").is_dir() {
+                collect(root, &p, out);
+            } else {
+                let rel = p.strip_prefix(root).expect("under root");
+                let parts: Vec<String> = rel
+                    .components()
+                    .map(|c| c.as_os_str().to_string_lossy().into_owned())
+                    .collect();
+                out.push(parts.join("/"));
+            }
+        }
+    }
+
+    let mut files = Vec::new();
+    collect(root, root, &mut files);
+    files.sort();
+    let mut hasher = Sha256::new();
+    for rel in files {
+        let bytes = fs::read(root.join(&rel)).expect("read file");
+        hasher.update(rel.as_bytes());
+        hasher.update([0]);
+        hasher.update((bytes.len() as u64).to_le_bytes());
+        hasher.update(&bytes);
+    }
+    hasher.finalize().iter().fold(String::new(), |mut out, b| {
+        let _ = write!(out, "{b:02x}");
+        out
+    })
+}
+
+/// Builds a release-style `seed/` directory containing `packages` (copied from
+/// `../packages/<name>`) at `version`, applying optional `edit_manifest(name, text)`
+/// before computing canonical tree hashes and writing `seed.json`.
+#[allow(dead_code, reason = "not every test file uses it")]
+pub fn build_seed_dir(
+    label: &str,
+    packages: &[&str],
+    version: &str,
+    mut edit_manifest: impl FnMut(&str, String) -> String,
+) -> path::PathBuf {
+    use flick_core::project::config::official_source;
+
+    fn copy_pkg(from: &path::Path, to: &path::Path) {
+        fs::create_dir_all(to).expect("create dir");
+        for entry in fs::read_dir(from).expect("read pkg dir") {
+            let entry = entry.expect("entry");
+            let name = entry.file_name();
+            if matches!(name.to_str(), Some(".flick" | "dist" | "node_modules")) {
+                continue;
+            }
+            let src = entry.path();
+            let dst = to.join(&name);
+            if src.is_dir() {
+                copy_pkg(&src, &dst);
+            } else {
+                fs::copy(&src, &dst).expect("copy pkg file");
+            }
+        }
+    }
+
+    let seed_dir = project(label, &[]);
+    let repo_packages = path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../packages");
+    let mut entries = Vec::new();
+    for &name in packages {
+        let dst_pkg = seed_dir.join("packages").join(name);
+        copy_pkg(&repo_packages.join(name), &dst_pkg);
+        let manifest_path = dst_pkg.join("flick.toml");
+        let original = fs::read_to_string(&manifest_path).expect("read package flick.toml");
+        let edited = edit_manifest(name, original);
+        fs::write(&manifest_path, edited).expect("write package flick.toml");
+
+        // Hash a virtual root containing only `packages/<name>/...`.
+        let stage = project(&format!("{label}-hash-{name}"), &[]);
+        copy_pkg(&dst_pkg, &stage.join("packages").join(name));
+        let hash = seed_tree_hash(&stage);
+        let _ = fs::remove_dir_all(&stage);
+
+        entries.push(serde_json::json!({
+            "name": name,
+            "version": version,
+            "source": official_source(name, version).key(),
+            "tree_hash": hash,
+        }));
+    }
+    let manifest = serde_json::json!({
+        "version": 1,
+        "packages": entries,
+    });
+    fs::write(
+        seed_dir.join("seed.json"),
+        serde_json::to_string_pretty(&manifest).expect("seed json"),
+    )
+    .expect("write seed.json");
+    seed_dir
+}

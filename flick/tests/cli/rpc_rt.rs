@@ -10,12 +10,13 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 fn build(source: &str, out: &Path, rt: bool) {
-    let source = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/rpc_rt")
-        .join(source);
+    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let source = manifest_dir.join("tests/rpc_rt").join(source);
     let mut command = Command::new(env!("CARGO_BIN_EXE_flick"));
     command
         .arg("build")
+        .arg("--project")
+        .arg(manifest_dir.join("../tests/run/flick.toml"))
         .arg(source)
         .arg("--out-dir")
         .arg(out)

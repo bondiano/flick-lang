@@ -528,7 +528,7 @@ fn the_fix_of_g001_adds_the_region_to_a_written_qualifier() {
         let text = text(signature);
         let mut sources = SourceMap::default();
         let file = sources.add("Probe.fl", text.clone());
-        let diagnostics = crate::check(&sources, file);
+        let diagnostics = crate::check_with_packages(&sources, file, &["std", "stream"]);
         let edits: Vec<_> = (diagnostics.iter())
             .filter(|d| d.code == codes::G001)
             .flat_map(|d| &d.fixes)

@@ -38,8 +38,17 @@ export function generateApi(binary = process.env.FLICK_BIN ?? path.join(repo, "t
   const stage = mkdtempSync(path.join(docs, ".api-stage-"));
   try {
     const raw = path.join(stage, "raw");
+    const projectManifest = path.join(stage, "flick.toml");
+    const packages = ["std", "stream", "process", "ui", "http", "rpc", "observability", "cli", "js"];
+    const deps = packages
+      .map((name) => `${name} = { path = ${JSON.stringify(path.join(repo, "packages", name))} }`)
+      .join("\n");
+    writeFileSync(
+      projectManifest,
+      `schema-version = 1\n\n[project]\nkind = "lib"\nsource-dir = ".empty"\n\n[dependencies]\n${deps}\n`,
+    );
     const revision = execFileSync("git", ["rev-parse", "HEAD"], { cwd: repo, encoding: "utf8" }).trim();
-    execFileSync(binary, ["doc", "--std", "--check-examples", "--out-dir", raw, "--source-base-url", `https://github.com/bondiano/flick-lang/blob/${revision}`], { cwd: repo, stdio: "inherit", env: { ...process.env, FLICK_STD_PATH: path.join(repo, "packages/std") } });
+    execFileSync(binary, ["doc", "--std", "--project", projectManifest, "--check-examples", "--out-dir", raw, "--source-base-url", `https://github.com/bondiano/flick-lang/blob/${revision}`], { cwd: repo, stdio: "inherit", env: { ...process.env, FLICK_STD_PATH: path.join(repo, "packages/std") } });
     const pages = new Map(readdirSync(raw).filter((name) => name.endsWith(".md")).map((name) => [name, readFileSync(path.join(raw, name), "utf8")]));
     if (pages.size <= 1) throw new Error("flick doc produced no standard library modules");
     const ready = path.join(stage, "ready");

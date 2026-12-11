@@ -18,7 +18,7 @@ use flick_core::source::SourceMap;
 use flick_core::types::implicit_go_bindings;
 use flick_core::types::{Kind, Type};
 
-struct Module<'a>(&'a str);
+struct Module<'a>(&'a str, Option<&'static [&'static str]>);
 
 impl Host for Module<'_> {
     fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
@@ -32,12 +32,23 @@ impl Host for Module<'_> {
     fn display(&self, path: &Path) -> String {
         path.display().to_string()
     }
+
+    fn packages(&self) -> Option<&'static [&'static str]> {
+        self.1
+    }
 }
 
 fn compile(source: &str) -> (Vec<Diagnostic>, SourceMap, Compilation) {
+    compile_with(source, None)
+}
+
+fn compile_with(
+    source: &str,
+    packages: Option<&'static [&'static str]>,
+) -> (Vec<Diagnostic>, SourceMap, Compilation) {
     let mut sources = SourceMap::default();
     let (diagnostics, compilation) = project::compile(
-        &Module(source),
+        &Module(source, packages),
         &mut sources,
         None,
         &[PathBuf::from("/Main.fl")],
@@ -81,7 +92,16 @@ fn settings(release: bool) -> Settings<'static> {
 
 #[cfg(feature = "native-js")]
 fn emit(source: &str, settings: &Settings) -> (Vec<Artifact>, Vec<Diagnostic>) {
-    let (diagnostics, sources, compilation) = compile(source);
+    emit_with(source, None, settings)
+}
+
+#[cfg(feature = "native-js")]
+fn emit_with(
+    source: &str,
+    packages: Option<&'static [&'static str]>,
+    settings: &Settings,
+) -> (Vec<Artifact>, Vec<Diagnostic>) {
+    let (diagnostics, sources, compilation) = compile_with(source, packages);
     assert!(
         diagnostics.iter().all(|d| d.severity != Severity::Error),
         "{diagnostics:?}"
@@ -152,7 +172,8 @@ fn shared_browser_and_sql_programs_compile_without_server_modules() {
         let query = sql {\n  from user in Users\n  select { id = user.id }\n}\n";
     for source in [browser, sql] {
         for release in [false, true] {
-            let (artifacts, diagnostics) = emit(source, &settings(release));
+            let (artifacts, diagnostics) =
+                emit_with(source, Some(&["std", "ui", "http"]), &settings(release));
             assert_eq!(diagnostics, []);
             assert!(artifacts.iter().any(|artifact| artifact.path == "Main.js"));
         }
@@ -163,7 +184,7 @@ fn shared_browser_and_sql_programs_compile_without_server_modules() {
 fn server_fns_and_cli_blocks_are_plugins_of_std_in_every_build() {
     let server = "module Main exposing (ping)\nimport Server\n\
         ping : Unit ->{Server.Server;} Unit\nserver fn ping () = ()\n";
-    let (diagnostics, _, compilation) = compile(server);
+    let (diagnostics, _, compilation) = compile_with(server, Some(&["std", "rpc"]));
     assert!(
         diagnostics.iter().all(|d| d.severity != Severity::Error),
         "{diagnostics:?}"
@@ -172,7 +193,7 @@ fn server_fns_and_cli_blocks_are_plugins_of_std_in_every_build() {
     // `cli` is a plugin of std, which every build has
     let cli = "module Main exposing (command)\nimport Cli\nimport Platform\n\
         let command = cli \"hello\" { handle fun _ -> Platform.stdout_line \"hello\" }\n";
-    let (diagnostics, _, compilation) = compile(cli);
+    let (diagnostics, _, compilation) = compile_with(cli, Some(&["std", "cli"]));
     assert!(
         diagnostics.iter().all(|d| d.severity != Severity::Error),
         "{diagnostics:?}"
@@ -213,7 +234,7 @@ fn an_inferred_row_argument_takes_the_kind_of_its_parameter() {
                   greet : String ->{Server.Server} String\n\
                   server fn greet name = \"Hello, \" ++ name\n\n\
                   let functions = [server greet]\n";
-    let (diagnostics, _, compilation) = compile(source);
+    let (diagnostics, _, compilation) = compile_with(source, Some(&["std", "rpc"]));
     let errors: Vec<_> = diagnostics
         .iter()
         .filter(|d| d.severity == Severity::Error)

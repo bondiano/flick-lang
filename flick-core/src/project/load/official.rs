@@ -8,7 +8,7 @@ use std::sync::Arc;
 use super::{Loader, Root};
 use crate::diagnostics::{Diagnostic, codes};
 use crate::iface::Interface;
-use crate::implicit_packages::is_implicit_package;
+use crate::implicit_packages::{STD, is_implicit_package};
 use crate::project::module_name;
 use crate::source::{FileId, Span};
 use crate::syntax::cst::Node;
@@ -21,26 +21,26 @@ impl Loader<'_> {
     /// see: the host's selection; else those their manifest declares, with
     /// the ones those use, a package seeing itself. A package whose manifest
     /// the run does not read, one its backend reports, sees what the project
-    /// sees. `None`, every one: a module without a manifest.
-    pub(super) fn packages_of(&self, root: &Root) -> Option<Vec<&'static str>> {
+    /// sees. Outside a project, a module sees only `std` (and its prelude).
+    pub(super) fn packages_of(&self, root: &Root) -> Vec<&'static str> {
         if let Some(selected) = self.host.packages() {
-            return Some(selected.to_vec());
+            return selected.to_vec();
         }
         #[cfg(feature = "native-project")]
         if let Root::Package(name) = root
             && let Some(declared) = self.packages.declared_by(name)
         {
             let declared = declared.iter().map(String::as_str);
-            return Some(types::with_uses(
-                [name.as_str()].into_iter().chain(declared),
-            ));
+            return types::with_uses([name.as_str()].into_iter().chain(declared));
         }
         #[cfg(not(feature = "native-project"))]
         let _ = root;
-        let project = self.project?;
+        let Some(project) = self.project else {
+            return types::with_uses([STD]);
+        };
         let own = (project.config.package.as_ref()).map(|p| p.name.as_str());
         let declared = project.config.dependencies.iter().map(|d| d.name.as_str());
-        Some(types::with_uses(own.into_iter().chain(declared)))
+        types::with_uses(own.into_iter().chain(declared))
     }
 
     /// Whether module `importer` sees the built-in module `module`: a core
@@ -48,7 +48,7 @@ impl Loader<'_> {
     pub(super) fn sees(&self, importer: usize, module: &str) -> bool {
         types::implicit_package_of(module).is_none()
             || types::sees_module(
-                self.packages_of(&self.modules[importer].root).as_deref(),
+                Some(&self.packages_of(&self.modules[importer].root)),
                 module,
             )
     }
@@ -80,9 +80,8 @@ impl Loader<'_> {
     /// Records in the syntax of module `i` the official packages it sees,
     /// which its checker reads.
     pub(super) fn select_packages(&mut self, i: usize) {
-        if self.modules[i].syntax.packages.is_none()
-            && let Some(packages) = self.packages_of(&self.modules[i].root)
-        {
+        if self.modules[i].syntax.packages.is_none() {
+            let packages = self.packages_of(&self.modules[i].root);
             Arc::make_mut(&mut self.modules[i].syntax).packages = Some(packages);
         }
     }
@@ -96,7 +95,7 @@ impl Loader<'_> {
             return;
         };
         let official = is_implicit_package(package);
-        if official && !types::is_untrusted_package(package) {
+        if official && types::is_built_in_package(package) {
             return;
         }
         let module = &self.modules[i];

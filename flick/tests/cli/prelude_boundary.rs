@@ -16,7 +16,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use flick_core::implicit_packages::IMPLICIT_PACKAGES;
 
-use crate::common::{flick_in, project};
+use crate::common::{build_seed_dir, flick_in, project};
 
 const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/boundary");
 
@@ -100,7 +100,7 @@ fn a_module_of_std_needs_std_declared() {
     );
     let fix = format!(
         "add `std = \"{}\"` to `[dependencies]`",
-        flick_core::VERSION
+        flick_core::DEFAULT_STD_VERSION
     );
     assert!(err.contains(&fix), "{err}");
 }
@@ -135,7 +135,7 @@ fn a_name_that_left_the_prelude_needs_std_declared() {
     );
     let fix = format!(
         "add `std = \"{}\"` to `[dependencies]`",
-        flick_core::VERSION
+        flick_core::DEFAULT_STD_VERSION
     );
     assert!(err.contains(&fix), "{err}");
 }
@@ -297,4 +297,185 @@ fn own_modules_named_like_std_ones_are_ordinary_on_js_and_go() {
             assert_eq!(homonyms(target, profile), expected, "{target} {profile}");
         }
     }
+}
+
+/// Runs `flick` like an installed release binary: checkout fallback disabled
+/// (`FLICK_NO_CHECKOUT_STD=1`), `FLICK_STD_PATH` unset, isolated store and
+/// cache, and an explicit `FLICK_SEED_DIR`.
+fn release_cli(dir: &Path, store: &Path, seed: &Path, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_flick"))
+        .args(args)
+        .current_dir(dir)
+        .env("FLICK_NO_CHECKOUT_STD", "1")
+        .env_remove("FLICK_STD_PATH")
+        .env("FLICK_STORE", store)
+        .env("XDG_CACHE_HOME", store.join("cache"))
+        .env("FLICK_SEED_DIR", seed)
+        .output()
+        .expect("flick runs")
+}
+
+#[test]
+fn release_style_prelude_only_passes_offline_with_clean_empty_store() {
+    let store = project("release-prelude-only-store", &[]);
+    let empty_seed = project("release-prelude-only-empty-seed", &[]);
+    let language = fixture("prelude-only");
+
+    let checked = release_cli(&language, &store, &empty_seed, &["check", "--offline"]);
+    assert_eq!(checked.status.code(), Some(0), "{}", text(&checked.stderr));
+
+    let ran = release_cli(
+        &language,
+        &store,
+        &empty_seed,
+        &["run", "--offline", "--target", "vm"],
+    );
+    assert_eq!(ran.status.code(), Some(0), "{}", text(&ran.stderr));
+    assert_eq!(text(&ran.stdout), "");
+    assert_eq!(echoed(&ran), expected("prelude-only", "expected.stderr"));
+
+    let escape = release_cli(
+        &fixture("prelude-only-escape"),
+        &store,
+        &empty_seed,
+        &["check", "--offline"],
+    );
+    let err = text(&escape.stderr);
+    assert_eq!(escape.status.code(), Some(1), "{err}");
+    assert!(err.contains("error[FLICK-G002]"), "{err}");
+}
+
+#[test]
+fn release_style_seeded_store_runs_declared_std_and_rejects_omitted_packages() {
+    let version = flick_core::DEFAULT_STD_VERSION;
+    let seed = build_seed_dir(
+        "release-boundary-seed",
+        &["std", "stream", "http"],
+        version,
+        |_, text| text,
+    );
+    let store = project("release-boundary-store", &[]);
+
+    // Project declaring `std = "<DEFAULT_STD_VERSION>"` installs, checks and runs offline.
+    let app = project(
+        "release-boundary-std-app",
+        &[
+            (
+                "flick.toml",
+                &format!(
+                    "schema-version = 1\n\n[project]\nkind = \"app\"\nentry = \"App.Main\"\n\n\
+                     [dependencies]\nstd = \"{version}\"\n"
+                ),
+            ),
+            (
+                "src/App/Main.fl",
+                "module App.Main exposing (main)\n\nimport Host\nimport Platform\nimport Monoids exposing (Sum(..))\n\n\
+                 main : Unit ->{Host.Console} Unit\n\
+                 let main () = Platform.stdout_line (show (List.map (+ 1) [1, 2]) ++ \" \" ++ show (fold_map Sum [3, 4]))\n",
+            ),
+        ],
+    );
+    let installed = release_cli(&app, &store, &seed, &["install", "--offline"]);
+    assert!(installed.status.success(), "{}", text(&installed.stderr));
+    assert!(app.join("flick.lock").is_file());
+    assert!(store.join(format!("official/std-{version}")).is_file());
+
+    let checked = release_cli(&app, &store, &seed, &["check", "--offline"]);
+    assert_eq!(checked.status.code(), Some(0), "{}", text(&checked.stderr));
+    let ran = release_cli(&app, &store, &seed, &["run", "--offline", "--target", "vm"]);
+    assert_eq!(ran.status.code(), Some(0), "{}", text(&ran.stderr));
+    assert_eq!(text(&ran.stdout), "[2, 3] Sum 7\n");
+
+    // Omitting `http` in the same project reports `FLICK-R021` pointing to `http`.
+    fs::write(
+        app.join("src/App/Main.fl"),
+        "module App.Main exposing (main, m)\n\nimport Http.Method\n\nm : Http.Method.Method\nlet m = Http.Method.GET\n\nmain : Unit -> Unit\nlet main () = ()\n",
+    )
+    .expect("write omitted http");
+    let missing = release_cli(&app, &store, &seed, &["check", "--offline"]);
+    let err = text(&missing.stderr);
+    assert_eq!(missing.status.code(), Some(1), "{err}");
+    assert!(
+        err.contains("error[FLICK-R021]: module `Http.Method` belongs to the package `http`, which is not declared"),
+        "{err}"
+    );
+    assert!(
+        err.contains(&format!("add `http = \"{version}\"` to `[dependencies]`")),
+        "{err}"
+    );
+}
+
+#[test]
+fn release_style_manifestless_files_see_prelude_and_std_only() {
+    let version = flick_core::DEFAULT_STD_VERSION;
+    let seed = build_seed_dir("release-standalone-seed", &["std"], version, |_, text| text);
+    let store = project("release-standalone-store", &[]);
+    let dir = project(
+        "release-standalone-files",
+        &[
+            (
+                "uses_std.fl",
+                "module Main exposing (xs)\n\nimport Monoids exposing (Sum(..))\n\n\
+                 xs : (List Int, Sum)\n\
+                 let xs = (List.map identity [1, 2], Sum 1.0)\n",
+            ),
+            (
+                "missing_import.fl",
+                "module Main exposing (x)\n\nx : Monoids.Sum\nlet x = Monoids.Sum 1.0\n",
+            ),
+            (
+                "uses_http.fl",
+                "module Main exposing (x)\n\nimport Http.Method\n\nx : Http.Method.Method\nlet x = Http.Method.GET\n",
+            ),
+            (
+                "uses_ui_block.fl",
+                "module Main exposing (page)\n\npage : Ui\nlet page = ui {\n  heading (text \"hi\")\n}\n",
+            ),
+        ],
+    );
+
+    let ok = release_cli(&dir, &store, &seed, &["check", "--offline", "uses_std.fl"]);
+    assert_eq!(ok.status.code(), Some(0), "{}", text(&ok.stderr));
+
+    // Unimported `Monoids` is `R022` (std IS in the host graph), never `R021`.
+    let r022 = release_cli(
+        &dir,
+        &store,
+        &seed,
+        &["check", "--offline", "missing_import.fl"],
+    );
+    let err = text(&r022.stderr);
+    assert_eq!(r022.status.code(), Some(1), "{err}");
+    assert!(
+        err.contains("error[FLICK-R022]: module `Monoids` of the package `std` is not imported"),
+        "{err}"
+    );
+
+    // Optional packages (`http`, `ui`) are rejected with `R021` outside a project.
+    let http = release_cli(&dir, &store, &seed, &["check", "--offline", "uses_http.fl"]);
+    let err = text(&http.stderr);
+    assert_eq!(http.status.code(), Some(1), "{err}");
+    assert!(
+        err.contains("error[FLICK-R021]: module `Http.Method` belongs to the package `http`, which is not declared"),
+        "{err}"
+    );
+    assert!(
+        err.contains(&format!("declare `http = \"{version}\"`")),
+        "{err}"
+    );
+
+    let ui = release_cli(
+        &dir,
+        &store,
+        &seed,
+        &["check", "--offline", "uses_ui_block.fl"],
+    );
+    let err = text(&ui.stderr);
+    assert_eq!(ui.status.code(), Some(1), "{err}");
+    assert!(
+        err.contains(
+            "error[FLICK-R021]: the block `ui` belongs to the package `ui`, which is not declared"
+        ),
+        "{err}"
+    );
 }

@@ -14,7 +14,9 @@ use crate::implicit_packages::with_uses as closure;
 #[cfg(feature = "native-project")]
 use crate::implicit_packages::{IMPLICIT_PACKAGES, may_use};
 #[cfg(feature = "native-project")]
-use crate::manifest::{dependencies_in, package_abi_in, roles_in, target_dependencies_in};
+use crate::manifest::{
+    compat_in, compiles_with, dependencies_in, package_abi_in, target_dependencies_in,
+};
 use crate::world::{MAX, PerWorld, World, current_world, enter_world};
 
 /// The files of a package, as `(name, text)`.
@@ -43,6 +45,7 @@ pub struct ImplicitPackage {
     pub untrusted: bool,
     pub prelude: Option<String>,
     pub roles: Option<u32>,
+    pub flick: Option<String>,
     pub uses: Vec<String>,
 }
 
@@ -56,6 +59,8 @@ pub(super) struct Implicit {
     pub when: Option<&'static str>,
     pub prelude: Option<&'static str>,
     pub roles: Option<u32>,
+    #[cfg_attr(not(feature = "native-project"), expect(dead_code))]
+    pub flick: Option<&'static str>,
 }
 
 /// The implicit packages of a world: those built in, the names of the
@@ -121,6 +126,7 @@ fn leak_all(packages: Vec<ImplicitPackage>) -> Packages {
             when: package.when.map(|when| &*when.leak()),
             prelude: package.prelude.map(|text| &*text.leak()),
             roles: package.roles,
+            flick: package.flick.map(|req| &*req.leak()),
         });
     }
     leaked
@@ -175,6 +181,16 @@ pub fn has_implicit_packages() -> bool {
     !implicit().is_empty()
 }
 
+/// The first package built into this world whose `[package] flick` requirement
+/// does not include `compiler`, with that requirement.
+#[cfg(feature = "native-project")]
+pub fn flick_version_mismatch(compiler: &str) -> Option<(&'static str, &'static str)> {
+    implicit().iter().find_map(|p| {
+        let requirement = p.flick?;
+        (!compiles_with(requirement, compiler)).then_some((p.name, requirement))
+    })
+}
+
 /// The first package built into this world whose roles are not of this
 /// compiler's version, [`ROLES_ABI`], with the version it names: another
 /// one, or none while it declares roles.
@@ -218,6 +234,12 @@ pub fn is_untrusted_package(name: &str) -> bool {
     packages().untrusted.contains(&name)
 }
 
+/// Whether the implicit package `name` is built into this world from a trusted
+/// source.
+pub fn is_built_in_package(name: &str) -> bool {
+    implicit().iter().any(|p| p.name == name)
+}
+
 /// The implicit packages built into this world.
 pub(super) fn implicit() -> &'static [Implicit] {
     &packages().built_in
@@ -254,6 +276,7 @@ fn packages() -> &'static Packages {
                     prelude: None,
                     // the sources of the compiler's own checkout
                     roles: Some(ROLES_ABI),
+                    flick: None,
                 })
                 .collect(),
             untrusted: Vec::new(),
@@ -335,6 +358,7 @@ pub fn read_package(name: &str, dir: &Path) -> io::Result<ImplicitPackage> {
         return Err(io::Error::new(io::ErrorKind::InvalidData, message));
     }
     let (abi, when) = package_abi_in(dir);
+    let (roles, flick) = compat_in(dir);
     Ok(ImplicitPackage {
         name: name.to_owned(),
         modules,
@@ -344,7 +368,8 @@ pub fn read_package(name: &str, dir: &Path) -> io::Result<ImplicitPackage> {
         when,
         untrusted: false,
         prelude: fs::read_to_string(sources.join("Std/Prelude.fl")).ok(),
-        roles: roles_in(dir),
+        roles,
+        flick,
         uses,
     })
 }

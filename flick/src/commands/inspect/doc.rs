@@ -23,7 +23,7 @@ use crate::sources::FsHost;
 
 pub fn doc(options: &DocArguments, explicit: Option<&str>) -> Outcome {
     if options.std {
-        return doc_std(options);
+        return doc_std(options, explicit);
     }
     let (mut checked, prepared) = match prepare_project_doc(options, explicit) {
         Ok(pair) => pair,
@@ -260,10 +260,25 @@ fn check_project_examples(checked: &mut Checked, prepared: &PreparedTarget) -> V
     Vec::new()
 }
 
-fn doc_std(options: &DocArguments) -> Outcome {
+fn doc_std(options: &DocArguments, explicit: Option<&str>) -> Outcome {
     let host = FsHost::new();
+    let mut project_sources = SourceMap::default();
+    let project = match project::discover(
+        &host,
+        &mut project_sources,
+        &host.cwd,
+        explicit.map(Path::new),
+    ) {
+        Ok(project) => project,
+        Err(diagnostic) => {
+            return Outcome {
+                sources: project_sources,
+                diagnostics: vec![diagnostic],
+            };
+        }
+    };
     let prepared = if options.check_examples {
-        match run_flick::prepare_target(&host, None, options.target.as_deref()) {
+        match run_flick::prepare_target(&host, project.as_ref(), options.target.as_deref()) {
             Ok(prepared) => Some(prepared),
             Err((sources, diagnostics)) => {
                 return Outcome {
@@ -285,7 +300,7 @@ fn doc_std(options: &DocArguments) -> Outcome {
     let sources = builtin_sources();
     let interfaces = builtins();
     if let Some(prepared) = prepared.as_ref()
-        && let Some(outcome) = check_std_examples(host, prepared, interfaces, sources)
+        && let Some(outcome) = check_std_examples(host, project, prepared, interfaces, sources)
     {
         return outcome;
     }
@@ -295,6 +310,7 @@ fn doc_std(options: &DocArguments) -> Outcome {
 
 fn check_std_examples(
     host: FsHost,
+    project: Option<Project>,
     prepared: &PreparedTarget,
     interfaces: &[Interface],
     sources: &[(&str, &str)],
@@ -302,7 +318,7 @@ fn check_std_examples(
     let mut example_context = Checked {
         host,
         sources: SourceMap::default(),
-        project: None::<Project>,
+        project,
         compilation: Compilation::default(),
     };
     let mut builtin_files: BTreeMap<String, FileId> = BTreeMap::new();

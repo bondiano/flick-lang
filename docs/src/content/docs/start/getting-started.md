@@ -13,9 +13,9 @@ curl -fsSL https://flick-lang.dev/install.sh | sh
 flick --version
 ```
 
-The installer also fetches and checks the standard library once, so the first
-REPL phrase or build after it starts at once; offline, `flick` does this on
-first use instead.
+The release archive bundles the official standard library packages in `seed/`,
+and the installer seeds the local package store and pre-checks `std` once so
+the first REPL phrase or build starts at once offline.
 
 Run `flick upgrade` from any directory to update `flick` and `flick-vm` together.
 If your compiler predates this command, rerun the installer once to get a
@@ -29,11 +29,12 @@ With Homebrew, install with `brew install bondiano/tap/flick` and update with
 
 On Windows, extract the `.zip` and add the folder with `flick.exe` to `PATH`.
 
-`flick` also needs `git` on `PATH` and, the first time a project installs or
-checks, network access to github.com: it fetches the implicit `std` package
-from the `std-v<version>` tag of its release, and any `git` dependency, with
-`git`. A checkout of the repository, or `FLICK_STD_PATH` naming a local
-`packages/std`, removes that fetch; path dependencies need no network.
+Because release archives bundle the official packages, standalone runs and
+projects using the release's official packages work offline without `git`.
+`git` on `PATH` and network access to github.com are needed only when fetching
+`git` dependencies or official package versions not in the bundled seed. A
+checkout of the repository or `FLICK_STD_PATH` naming a local `packages/std`
+overrides the official packages locally; path dependencies need no network.
 
 A project pins pnpm in `package.json`, and `flick install` changes nothing
 when `pnpm --version` is another version. Activate the pinned one with

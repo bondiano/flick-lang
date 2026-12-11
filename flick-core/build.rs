@@ -49,6 +49,8 @@ fn main() -> io::Result<()> {
     println!("cargo:rerun-if-changed=build.rs");
     let output = PathBuf::from(env::var_os("OUT_DIR").expect("Cargo supplies OUT_DIR"));
 
+    default_std_version(&output)?;
+
     #[cfg(not(feature = "native-project"))]
     {
         strip_tree(Path::new("../packages/core/src"), &output.join("core"))?;
@@ -86,6 +88,47 @@ fn remove_stale_implicit_outputs(output: &Path) -> io::Result<()> {
         }
     }
     Ok(())
+}
+
+/// `default_std_version.rs`: string literal of the default `std` release
+/// version read from `[package] version` in `../packages/std/flick.toml`.
+fn default_std_version(output: &Path) -> io::Result<()> {
+    let manifest = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").expect("Cargo supplies it"));
+    let path = manifest.join("../packages/std/flick.toml");
+    println!("cargo:rerun-if-changed={}", path.display());
+    let text = fs::read_to_string(&path)?;
+    let mut in_package = false;
+    let mut version: Option<String> = None;
+    for line in text.lines().map(str::trim) {
+        if line.starts_with('[') {
+            in_package = line == "[package]";
+            continue;
+        }
+        if !in_package {
+            continue;
+        }
+        if let Some((key, value)) = line.split_once('=')
+            && key.trim() == "version"
+        {
+            let raw = value.split('#').next().unwrap_or(value).trim();
+            if let Some(unquoted) = raw.strip_prefix('"').and_then(|s| s.strip_suffix('"'))
+                && !unquoted.is_empty()
+            {
+                version = Some(unquoted.to_owned());
+                break;
+            }
+        }
+    }
+    let version = version.ok_or_else(|| {
+        io::Error::other(format!(
+            "missing `[package] version` in `{}`",
+            path.display()
+        ))
+    })?;
+    write_if_changed(
+        &output.join("default_std_version.rs"),
+        &format!("{version:?}\n"),
+    )
 }
 
 /// Writes `contents` to `path` only when the bytes on disk differ, preserving
