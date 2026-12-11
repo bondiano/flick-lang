@@ -1,0 +1,10 @@
+// The operations without their certificate.
+module App.Uncertified exposing (..)
+
+import App.Hashing exposing (..)
+import App.Keys exposing (equality, mk)
+
+type alias Key = Bool
+
+hashing : KeyHash.Dict Key
+let hashing = mk equality (fun _ -> false)

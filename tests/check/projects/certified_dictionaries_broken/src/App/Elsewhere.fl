@@ -1,0 +1,20 @@
+// A certificate of the right name about another value, built by the same
+// builder: it certifies `sound`, not `hashing`.
+module App.Elsewhere exposing (..)
+
+import App.Hashing exposing (..)
+import App.Keys as Keys exposing (constant_hash, equality, mk)
+
+type alias Key = Bool
+
+sound : KeyHash.Dict Key
+let sound = mk equality constant_hash
+
+hashing : KeyHash.Dict Key
+let hashing = mk equality identity
+
+proof hashing_laws
+where lawful KeyHash Key from sound = {
+  KeyEq = { reflexive = Keys.all_reflexive }
+  respects = Keys.constant_respects
+}

@@ -13,7 +13,7 @@ export { readOwnerEvidence, withOwnerEvidence } from "./owner_evidence.ts";
 export type { OwnerEvidence } from "./owner_evidence.ts";
 
 import { Failure, dropSignalsOnDie } from "./cause.ts";
-import { spawnedChild, traceChild, traceEvent, traceId, tracing } from "./trace.ts";
+import { spawnedChild, traceChild, traceEvent, traceId, traceSites, tracing } from "./trace.ts";
 
 /** The owner of the innermost scope; the entry runner's root owner outside one. */
 export const CurrentOwner = /*#__PURE__*/ Context.Reference<Owner | undefined>("@flick-lang/runtime/CurrentOwner", {
@@ -350,7 +350,9 @@ export const acquireRelease = <A, E, R, R2>(
     ? Effect.flatMap(Effect.scope, (resources) =>
         Effect.map(
           Effect.acquireRelease(
-            Effect.flatMap(acquire, (resource) => Effect.map(traceFinalizer(resources), (ran) => ({ resource, ran }))),
+            Effect.flatMap(acquire, (resource) =>
+              Effect.map(traceFinalizer(resources, "acquire_release"), (ran) => ({ resource, ran })),
+            ),
             ({ resource, ran }) => Effect.andThen(ran, release(resource)),
           ),
           ({ resource }) => resource,
@@ -364,15 +366,19 @@ export const traceExit = (exit: Exit.Exit<unknown, unknown>): string => {
   return Cause.hasFails(exit.cause) || Cause.hasDies(exit.cause) ? "fail" : "int";
 };
 
+const UNTRACED: Effect.Effect<Effect.Effect<void>> = /*#__PURE__*/ Effect.succeed(Effect.void);
+
 /**
- * Writes a finalizer Flick adds to `resources` to the trace, when they are
- * a traced owner's: the effect to run as it starts writes that it ran.
+ * Writes a finalizer the binding `api` adds to `resources` to the trace,
+ * with the site of the acquisition when it is known, when they are a traced
+ * owner's: the effect to run as it starts writes that it ran.
  */
-export const traceFinalizer = (resources: Scope.Scope): Effect.Effect<Effect.Effect<void>> =>
-  Effect.map(Effect.service(CurrentOwner), (owner) => {
-    if (!tracing || owner === undefined || owner.trace === 0 || owner.resources !== resources) return Effect.void;
+export const traceFinalizer = (resources: Scope.Scope, api: string): Effect.Effect<Effect.Effect<void>> =>
+  !tracing ? UNTRACED : Effect.map(Effect.service(CurrentOwner), (owner) => {
+    if (owner === undefined || owner.trace === 0 || owner.resources !== resources) return Effect.void;
+    const at = traceSites.read?.();
     const event = { o: owner.trace, i: ++owner.fins };
-    traceEvent({ e: owner.finalizing ? "now" : "fin", ...event });
+    traceEvent({ e: owner.finalizing ? "now" : "fin", ...event, api, ...(at === undefined ? {} : { at }) });
     return Effect.sync(() => traceEvent({ e: "run", ...event }));
   });
 

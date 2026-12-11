@@ -1,0 +1,57 @@
+// A project whose `[sql] dialect` is SQLite: its column types, the types the
+// compiler infers for a read and a write, and what it refuses.
+module App.Notes exposing (..)
+
+import Sql exposing (Sqlite)
+import Bytes exposing (Bytes)
+import BigDecimal exposing (BigDecimal)
+import Database exposing (Database)
+
+sql table Notes "notes" {
+  id : integer primary key as Int64
+  body : text not null as String
+  score : real as Float
+  raw : blob as Bytes
+}
+
+add : Sql.Template Sqlite { body : String; score : Option Float } { id : Int64 }
+let add = sql p { insert_into Notes; values { body = p.body; score = p.score }; returning Notes.id }
+
+// no signature: the parameter and the rows are inferred, `score` nullable,
+// and `inferred` states them
+let recent = sql p { from n in Notes; where n.id >= p.since; select { body = n.body; score = n.score } }
+
+inferred : Sql.Template Sqlite { since : Int64 } { body : String; score : Option Float }
+let inferred = recent
+
+counted : Sql.Template Sqlite {} { n : Int64 }
+let counted = sql { from n in Notes; where is_not_null n.raw; select { n = count_all } }
+
+// an unknown column, a parameter of another type than its column's, a
+// value without a SQLite form, what the first subset leaves out, and a
+// SQLite query given to the PostgreSQL service
+let unknown = sql { from n in Notes; select n.title }
+//                                          ^^^^^^^ std/Q001 `Notes` has no column `title`
+
+by_name : String -> Sql.Template Sqlite {} { body : String }
+let by_name name = sql { from n in Notes; where n.id == $name; select n.body }
+//                                                      ^^^^^ FLICK-C001 no instance for `SqliteParam String Int64`
+
+narrow : Sql.Template Sqlite { since : Int } { body : String }
+let narrow = sql p { from n in Notes; where n.id >= p.since; select n.body }
+//           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ FLICK-T003 expected `Template Sqlite { since : Int } { body : String }`, found `Template Sqlite { since : Int64 } { body : String }`
+
+priced : BigDecimal -> Sql.Template Sqlite {} { body : String }
+let priced price = sql { from n in Notes; where $price == $price; select n.body }
+//                                              ^^^^^^ FLICK-C001 no instance for `SqliteParam BigDecimal _`
+//                                                        ^^^^^^ FLICK-C001 no instance for `SqliteParam BigDecimal _`
+
+let total = sql { from n in Notes; select { s = sum n.score } }
+//                                              ^^^ std/Q014 `sum` is not supported for SQLite
+
+let both = sql { from n in Notes; select n.body; union_all (sql { from m in Notes; select m.body }) }
+//                                               ^^^^^^^^^ std/Q014 `union_all` is not supported for SQLite
+
+wrong_database : Unit ->{Async, Database; Sql.EncodeError, Sql.DbError, Sql.DecodeError} List { n : Int64 }
+let wrong_database () = Database.query (Sql.bind counted {})
+//                                      ^^^^^^^^^^^^^^^^^^^ FLICK-T003 expected `Query Pg _`, found `Query Sqlite { n : Int64 }`

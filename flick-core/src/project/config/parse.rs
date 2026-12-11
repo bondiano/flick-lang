@@ -509,7 +509,7 @@ fn is_entry_name(name: &str) -> bool {
 const DIALECTS: [(&str, bool); 5] = [
     ("postgresql", true),
     ("mysql", false),
-    ("sqlite", false),
+    ("sqlite", true),
     ("clickhouse", false),
     ("oracle", false),
 ];

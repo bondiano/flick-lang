@@ -65,9 +65,12 @@ impl Types<'_> {
                 fc::ModuleRequirement::Module { .. } => {
                     packable = false;
                 }
+                // a required proof has no value: the program the model runs
+                // is the same with or without it
                 fc::ModuleRequirement::Kind { .. }
                 | fc::ModuleRequirement::Value { .. }
-                | fc::ModuleRequirement::Dictionary { .. } => {}
+                | fc::ModuleRequirement::Dictionary { .. }
+                | fc::ModuleRequirement::Proof { .. } => {}
             }
         }
         let ctx = ContractEnv {

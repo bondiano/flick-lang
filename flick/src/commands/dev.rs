@@ -130,7 +130,7 @@ pub fn dev(options: &RunArguments, global: &GlobalArguments) -> ExitCode {
                 report::log(global, "dev: starting the new version");
                 let running: Vec<Running> = names
                     .iter()
-                    .filter_map(|name| launch(&generation, name, options, global))
+                    .filter_map(|name| launch(&generation, name, options, global, None))
                     .collect();
                 live = (!running.is_empty()).then_some(Live {
                     generation,
@@ -186,6 +186,15 @@ fn reject_unsupported_dev_flags(
             codes::P012,
             Severity::Error,
             "`--attach` is only supported on `flick run --target vm`",
+        );
+        report::render(global, &SourceMap::default(), &[diag]);
+        return Some(ExitCode::from(2));
+    }
+    if options.resources {
+        let diag = Diagnostic::new(
+            codes::P012,
+            Severity::Error,
+            "`--resources` is only supported on `flick run`",
         );
         report::render(global, &SourceMap::default(), &[diag]);
         return Some(ExitCode::from(2));

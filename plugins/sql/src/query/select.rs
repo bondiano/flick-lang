@@ -10,6 +10,7 @@ use super::parse::{self, Clause, E};
 use super::text::{Sql, quote};
 use super::write::write;
 use super::{Alias, Cx, Out, Phase, Query, Scope, TWICE, Table, UNGROUPED, Val, W};
+use crate::dialect::Dialect;
 use crate::shown::Shown;
 use crate::table::MALFORMED;
 
@@ -274,6 +275,11 @@ fn paging(
         }
     }
     for clause in clauses.iter().filter(|c| c.word.text.starts_with("union")) {
+        // SQLite takes no parentheses around the members of a union
+        if cx.dialect == Dialect::Sqlite {
+            cx.unsupported(clause.word.span, &format!("`{}`", clause.word.text));
+            continue;
+        }
         let Some(sub) = clause.items.first() else {
             continue;
         };

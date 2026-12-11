@@ -137,3 +137,8 @@ where equal (flat_map pure v) v =
 proof same where same_type a a = refl
 
 proof step (x : Bool) (h : equal x true) where holds x = h
+
+type module CertifiedOrder =
+  type Key
+  order : Ord.Dict Key
+  proof order_laws where lawful Ord Key from order

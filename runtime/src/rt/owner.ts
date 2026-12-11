@@ -22,6 +22,7 @@ import {
   succeeded,
   traceEvent,
   traceId,
+  traceSites,
   tracing,
 } from "./cause.ts";
 import {
@@ -289,18 +290,17 @@ export const within = (owner: OwnerEvidence, call: () => unknown): unknown => {
 
 /**
  * A finalizer on the stack of `owner`, or run at once when its finalizers have
- * started. The trace has what Flick adds; `silent` is one of the runtime's own.
+ * started. The trace has what Flick adds, by the binding `api`; `silent` is
+ * one of the runtime's own.
  */
-export const addTo = (owner: Owner | undefined, run: (exit: Exit) => unknown, silent = false): unknown => {
+export const addTo = (owner: Owner | undefined, run: (exit: Exit) => unknown, silent = false, api?: string): unknown => {
   if (owner === undefined) return undefined;
   const traced = !silent && owner.trace !== 0;
   const place = traced ? ++owner.fins : 0;
   const finalizer: Finalizer = { c: currentCtx(), r: run, p: place };
-  if (owner.finalizing) {
-    if (traced) traceEvent({ e: "now", o: owner.trace, i: place });
-    return runFinalizer(finalizer, owner, owner.exit ?? OK_UNIT);
-  }
-  if (traced) traceEvent({ e: "fin", o: owner.trace, i: place });
+  // with the site of the acquisition; a field that is unknown is left out
+  if (traced) traceEvent({ e: owner.finalizing ? "now" : "fin", o: owner.trace, i: place, api, at: traceSites.read?.() });
+  if (owner.finalizing) return runFinalizer(finalizer, owner, owner.exit ?? OK_UNIT);
   (owner._f ??= []).push(finalizer);
   return undefined;
 };
@@ -317,7 +317,7 @@ export function* acquireRelease(acquire: () => unknown, release: (resource: unkn
   fiber.mask++;
   try {
     const resource: unknown = yield acquire();
-    yield addTo(currentCtx().owner, () => release(resource));
+    yield addTo(currentCtx().owner, () => release(resource), false, "acquire_release");
     return resource;
   } finally {
     fiber.mask--;

@@ -223,6 +223,14 @@ pub enum ModuleRequirement {
         head: Type,
         from: String,
     },
+    /// `proof name where lawful C T from value`: the module declares the
+    /// proof `name` that the dictionary of its value `from` is lawful at
+    /// `head`, `C T`.
+    Proof {
+        name: String,
+        head: Type,
+        from: String,
+    },
 }
 
 /// A checked static module signature. Module arrows are distinct from value

@@ -12,6 +12,7 @@ impl Checker<'_> {
         let mut requirements = self.contract_requirements(&members, &bound);
         self.reject_contract_cycles(&members, &mut requirements);
         self.validate_contract_dictionaries(&members, &requirements);
+        self.validate_contract_proofs(&members, &requirements);
         self.default_contract_requirements(&mut requirements);
         self.contract_types.truncate(mark);
         self.opened_modules.truncate(module_mark);
@@ -163,6 +164,7 @@ impl Checker<'_> {
                     }
                 }
                 K::ClassDecl => self.class_contract_requirement(member, bound, &mut requirements),
+                K::ProofDecl => self.contract_proof(member, &mut requirements),
                 K::ServiceDecl => {
                     self.service_contract_requirement(member, bound, &mut requirements);
                 }
@@ -379,7 +381,9 @@ impl Checker<'_> {
                     definition.kind = self.kinds.zonk(&definition.kind, true);
                 }
                 ModuleRequirement::Value { ty, .. } => *ty = self.default_kinds(ty),
-                ModuleRequirement::Dictionary { head, .. } => *head = self.default_kinds(head),
+                ModuleRequirement::Dictionary { head, .. } | ModuleRequirement::Proof { head, .. } => {
+                    *head = self.default_kinds(head);
+                }
                 ModuleRequirement::Nominal {
                     definition,
                     methods,
