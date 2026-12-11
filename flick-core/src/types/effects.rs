@@ -12,7 +12,7 @@ mod solve;
 mod subsume;
 mod widen;
 
-use super::local_storage::Permissions;
+use super::local_storage::{Permissions, without_state};
 use super::ty::{Effects, Type, Written};
 use super::{Checker, Kind};
 use crate::diagnostics::codes;
@@ -74,6 +74,9 @@ pub enum Site {
     /// The cleanup block of a `defer { … }` or `errdefer { … }` statement,
     /// which must leave no unhandled typed errors.
     DeferCleanup { is_errdefer: bool, span: Span },
+    /// A pure function, named when it is one: a `mut` block in it handles
+    /// every error its local code fails with.
+    Pure(Option<String>),
 }
 
 impl Stage {
@@ -125,6 +128,25 @@ impl Checker<'_> {
         }
     }
 
+    /// The stage of a pure function's body. A `mut` block in it may fail
+    /// with what its own `try` handles, which the site names otherwise.
+    fn pure_stage(&mut self, name: Option<String>, node: &Node) -> Stage {
+        let mut stage = Stage::pure(match &name {
+            Some(name) => format!("`{name}` is pure: its signature has `->`, not `->{{…}}`"),
+            None if matches!(node.kind, K::DoExpr | K::BindStmt | K::BindGroup) => {
+                "the rest of a `do` block is the pure function of `flat_map`: bind the result of \
+                 a runtime call with `let` before the `do`"
+                    .to_owned()
+            }
+            None => {
+                "this function must be pure: the expected type has `->`, not `->{…}`".to_owned()
+            }
+        });
+        self.sites.push(Site::Pure(name));
+        stage.site = self.sites.len() - 1;
+        stage
+    }
+
     /// The stage of a function's body whose last parameter has an arrow of
     /// `effects`: pure, or bounded by its rows.
     pub(super) fn body_stage(
@@ -137,22 +159,7 @@ impl Checker<'_> {
             .then(|| super::bindings::let_parts(node, self.text).name)
             .flatten();
         match effects {
-            None => Stage::pure(match &name {
-                Some(name) => format!("`{name}` is pure: its signature has `->`, not `->{{…}}`"),
-                None if matches!(node.kind, K::DoExpr | K::BindStmt | K::BindGroup) => {
-                    "the rest of a `do` block is the pure function of `flat_map`: bind the result of \
-                     a runtime call with `let` before the `do`"
-                        .to_owned()
-                }
-                None => {
-                    "this function must be pure: the expected type has `->`, not `->{…}`".to_owned()
-                }
-            }),
-            Some(effects) if let Some(region) = effects.local_region() => {
-                let mut stage = Stage::pure("this arrow permits only mutation in its declared region");
-                stage.storage.bound.push(region.clone());
-                stage
-            }
+            None => self.pure_stage(name, node),
             Some(effects) => {
                 let at = self.span(node);
                 let site = match (name, expected) {
@@ -162,7 +169,16 @@ impl Checker<'_> {
                     }
                     (None, None) => Site::Inferred,
                 };
-                self.bounded_stage(effects.services.clone(), effects.errors.clone(), site)
+                let services = without_state(&effects.services);
+                let mut stage = self.bounded_stage(services, effects.errors.clone(), site);
+                if effects.local_arrow().is_some() {
+                    stage.pure = Some(
+                        "this arrow permits only mutation in its declared region and its errors"
+                            .to_owned(),
+                    );
+                }
+                stage.storage.bound.extend(effects.local_region().cloned());
+                stage
             }
         }
     }
@@ -179,7 +195,11 @@ impl Checker<'_> {
     /// The rows an inferred stage ended up with, if it ran a runtime call.
     pub fn stage_effects(stage: &Stage) -> Option<Box<Effects>> {
         if let Some(region) = &stage.storage.required {
-            return Some(Box::new(Effects::local((**region).clone())));
+            let local = Effects::local((**region).clone());
+            if !stage.storage.raises {
+                return Some(Box::new(local));
+            }
+            return Some(Box::new(Effects::new(local.services, stage.errors.clone())));
         }
         stage.runtime.then(|| {
             Box::new(Effects {
@@ -228,16 +248,62 @@ impl Checker<'_> {
     /// A call of `effects` at `span`: performed and recorded for code
     /// generation, unless the stage allows Sync calls alone.
     pub fn call_effects(&mut self, effects: &Effects, span: Span) {
-        if let Some(region) = effects.local_region() {
+        if let Some(region) = effects.local_arrow() {
             self.require_local(region, span);
+            self.local_errors(&effects.errors, span);
             self.record_call(effects, super::typing::range(span));
             return;
+        }
+        // `mut s` goes to the owner of its region, the rest to this stage
+        if let Some(region) = effects.local_region() {
+            self.require_local(region, span);
         }
         if !effects.sync && !self.runtime_allowed(span) {
             return;
         }
-        self.perform(&effects.services, &effects.errors, span);
+        // an open `mut` block, or the arrow that owns the region, keeps it live
+        let mut services = self.store.normalize(&without_state(&effects.services));
+        for region in self.cx.stage.storage.bound.clone() {
+            self.discharge_live(&mut services, &region);
+        }
+        self.perform(&services.into_type(), &effects.errors, span);
         self.record_call(effects, super::typing::range(span));
+    }
+
+    /// The errors a local step may fail with join the stage's, which a
+    /// `try` or the stage's own row must take. Failing runs on the runtime.
+    pub(super) fn local_errors(&mut self, errors: &Type, span: Span) {
+        let norm = self.store.normalize(errors);
+        if norm.entries.is_empty() && norm.tails.is_empty() {
+            return;
+        }
+        self.cx.stage.storage.at_once = true;
+        self.cx.stage.storage.raises = true;
+        let site = self.cx.stage.error_site.unwrap_or(self.cx.stage.site);
+        let bound = self.cx.stage.errors.clone();
+        self.sub_row(errors, &bound, site, span, true);
+    }
+
+    /// A raise in a local stage: it fails with its errors, which a `try` or
+    /// the stage's row takes, and runs no other runtime step.
+    pub(super) fn raise_locally(&mut self, effects: &Effects, span: Span) {
+        self.local_errors(&effects.errors, span);
+        self.record_call(effects, super::typing::range(span));
+    }
+
+    /// Whether `head` names `from_result` of the Prelude or `Fail.fail` of
+    /// the core: a raise, which fails with its errors and does nothing else.
+    pub(super) fn raises(&self, head: &Node) -> bool {
+        matches!(self.typing.names.get(&head.range()),
+            Some(super::typing::Ref::Value { module, name })
+                if super::lang::is(super::lang::Lang::FromResult, module, name)
+                    || (module == "Fail" && name == "fail"))
+    }
+
+    /// Whether this stage runs local code alone: a local arrow's body, or a
+    /// `mut` block where runtime calls are not allowed.
+    pub(super) fn in_local_stage(&self) -> bool {
+        self.cx.stage.pure.is_some() && !self.cx.stage.storage.bound.is_empty()
     }
 
     /// Whether a construct that runs on the Effect runtime (a runtime

@@ -105,6 +105,7 @@ codegen/literals
 codegen/local_functions
 codegen/local_generic
 codegen/local_state_counter
+codegen/local_state_errors
 codegen/local_state_recursion
 codegen/local_storage_order
 codegen/storage_modes_and_writes

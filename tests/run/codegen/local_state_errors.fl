@@ -1,0 +1,36 @@
+// A local arrow fails with a typed error that a `try` in the same pure
+// function handles: the counter keeps every write made before the failure.
+module App.Main exposing (main)
+
+type error Full = Full Int
+
+type alias Counter = { mut value : Int }
+
+counter : Int ->{mut s} Local s Counter
+let counter n = { value = n }
+
+bump : Local s Counter ->{mut s; Full} Unit
+let bump c = if c.value >= 3 then Fail.fail (Full c.value) else c.value = c.value + 1
+
+bump_or_reset : Local s Counter ->{mut s} Unit
+let bump_or_reset c =
+  try bump c with
+  | Full _ -> c.value = 0
+
+count : Int -> Int
+let count n = mut {
+  let c = counter n
+  try
+    bump c
+    bump c
+  with
+  | Full m -> c.value = m * 10
+  bump_or_reset c
+  c.value
+}
+
+main : Unit ->{Host.Console; AppError} Unit
+let main () =
+  Platform.stdout_line (show (count 0))
+  Platform.stdout_line (show (count 2))
+  Platform.stdout_line (show (count 3))

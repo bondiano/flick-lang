@@ -34,6 +34,8 @@ impl Tr<'_> {
                     )
                 }
             }
+            // the model runs every step in place: running at once adds nothing
+            (StorageOp::AtOnce, [body]) => self.expr(body),
             (StorageOp::Alloc { owner: o, labels }, values) if labels.len() == values.len() => {
                 let Some(o) = owner(o) else {
                     return stuck("non-private storage allocation");

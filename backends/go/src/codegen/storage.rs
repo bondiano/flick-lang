@@ -23,7 +23,7 @@ impl<'a> Gen<'a> {
         let a = self.a;
         let args = &storage.operands;
         match &storage.op {
-            StorageOp::Region { .. } if self.fiber.is_none() => {
+            StorageOp::Region { .. } | StorageOp::AtOnce if self.fiber.is_none() => {
                 let context = self.context();
                 let saved = (
                     self.fiber.replace("localFb"),
@@ -47,7 +47,10 @@ impl<'a> Gen<'a> {
                 self.emit(block(a, body));
                 self.code(result)
             }
-            StorageOp::Region { .. } | StorageOp::RegionParam { .. } => self.expr(&args[0]),
+            // Go calls the runtime directly: local code that fails runs in place
+            StorageOp::Region { .. } | StorageOp::RegionParam { .. } | StorageOp::AtOnce => {
+                self.expr(&args[0])
+            }
             StorageOp::Alloc { labels, .. } => {
                 let values = self.ordered(&args.iter().collect::<Vec<_>>());
                 let fields = labels

@@ -1,0 +1,66 @@
+module App.LocalStateErrors exposing (..)
+
+type error Full = Full Int
+
+type error Empty = Empty
+
+type alias Counter = { mut value : Int }
+
+service Probe =
+  note : Int ->{} Unit
+
+counter : Int ->{mut s} Local s Counter
+let counter n = { value = n }
+
+// a local arrow fails with its own errors, raised here or by a callee
+bump : Local s Counter ->{mut s; Full} Unit
+let bump c = if c.value >= 3 then Fail.fail (Full c.value) else c.value = c.value + 1
+
+drain : Local s Counter ->{mut s; Full, Empty} Unit
+let drain c = if c.value == 0 then Fail.fail Empty else bump c
+
+// a local arrow without errors handles its callee's
+bump_or_reset : Local s Counter ->{mut s} Unit
+let bump_or_reset c =
+  try bump c with
+  | Full _ -> c.value = 0
+
+// a pure function handles every error inside its block
+count : Int -> Int
+let count n = mut {
+  let c = counter n
+  try
+    drain c
+    bump c
+  with
+  | Full m -> c.value = m * 10
+  | Empty -> c.value = -1
+  bump_or_reset c
+  c.value
+}
+
+// an outer region's failing helper runs from an inner block
+nested : Int -> Int
+let nested n = mut outer {
+  let c : Local outer Counter = counter n
+  mut inner {
+    let d = counter 0
+    try bump c with
+    | Full _ -> d.value = 1
+    d.value + c.value
+  }
+}
+
+// a runtime arrow needs the region beside a service, and its errors go on
+noted : Local s Counter ->{mut s, Probe; Full} Unit
+let noted c =
+  Probe.note c.value
+  bump c
+
+runtime : Int ->{Probe; Full} Int
+let runtime n = mut {
+  let c = counter n
+  noted c
+  bump c
+  c.value
+}

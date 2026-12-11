@@ -122,6 +122,49 @@ over that copy. The cell `c` and a closure that retains it must stay in
 the block. Putting the cell in a record or hiding its type in a constructor
 preserves this restriction.
 
+### Local state that fails
+
+`mut s` is an element of a row of services, so a local arrow may also fail:
+`->{mut s; Full}`. `capped 0` is `2`; `capped 2` is `30`, because the
+second `bump` fails and the handler runs on the same counter.
+
+```flick
+type error Full = Full Int
+
+type alias Counter = { mut value : Int }
+
+counter : Int ->{mut s} Local s Counter
+let counter value = { value = value }
+
+bump : Local s Counter ->{mut s; Full} Unit
+let bump c = if c.value >= 3 then Fail.fail (Full c.value) else c.value = c.value + 1
+
+capped : Int -> Int
+let capped start = mut {
+  let c = counter start
+  try
+    bump c
+    bump c
+  with
+  | Full n -> c.value = n * 10
+  c.value
+}
+```
+
+- A local arrow, `->{mut s}` or `->{mut s; E}`, runs local code alone. In its
+  body, and in a `mut` block of a pure function, the block's storage
+  operations, calls of local arrows, `Fail.fail` and `try` are allowed. Any
+  other runtime call, `Ref.get` and other `->{}` steps included, is
+  `FLICK-E001`.
+- In a pure function every error must be handled inside the block:
+  one that leaves it is `FLICK-E002`. In a local arrow it must fit the
+  arrow's own errors.
+- `->{mut s, Log; E}` is an ordinary runtime arrow that also needs the
+  region `s`. Only the `mut` block that made `s` discharges `mut s`; its other
+  services and errors go on to the enclosing function. An error that leaves
+  a block may not hold one of its cells (`FLICK-G002`).
+- A row holds one `mut` element: `->{mut s, mut t}` is `FLICK-T003`.
+
 ## Scoped arenas
 
 `Arena s` (`import Arena`) allocates values into storage owned by the region

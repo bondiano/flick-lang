@@ -61,7 +61,7 @@ impl Checker<'_> {
             (None, Site::Signature(_, written) | Site::Expected(_, written)) => {
                 Some(self.editable_place(*written, c.span))
             }
-            (None, Site::Inferred | Site::DeferCleanup { .. }) => None,
+            (None, Site::Inferred | Site::DeferCleanup { .. } | Site::Pure(_)) => None,
         };
         let edits: Vec<Edit> = written
             .and_then(|w| w.adding(&added))
@@ -83,6 +83,19 @@ impl Checker<'_> {
             )
             .with_fix(|| (advice, edits)),
         );
+    }
+
+    /// A `mut` block of a pure function leaves an error unhandled.
+    fn report_pure_excess(&mut self, name: Option<&str>, list: &str, span: Span) {
+        let function = name.map_or_else(
+            || "this pure function".to_owned(),
+            |n| format!("the pure function `{n}`"),
+        );
+        let message = format!(
+            "{function} does not allow {list}, which its `mut` block needs: handle it with `try` inside the block"
+        );
+        self.diagnostics
+            .push(Diagnostic::error(codes::E002, message, span));
     }
 
     pub(super) fn report_excess(&mut self, e: &Excess) {
@@ -126,6 +139,10 @@ impl Checker<'_> {
                 )
             }
             Site::Inferred => ("the type of this function".to_owned(), "its body", None),
+            Site::Pure(name) => {
+                let name = name.clone();
+                return self.report_pure_excess(name.as_deref(), &list, e.span);
+            }
             Site::DeferCleanup { .. } => unreachable!("handled above"),
         };
         let mut diagnostic = Diagnostic::error(
