@@ -3,10 +3,14 @@
 // `Vm.Sqlite`, their rows decoded by the types the compiler inferred.
 module App.Main exposing (main)
 
+import Bytes exposing (Bytes)
+import Codec
 import Sql exposing (Sqlite)
 import Vm.Sqlite exposing (SqliteError(..))
 
 type Level = Level Int64
+
+type error Rollback = Rollback
 
 level : PureCodec Int64 Level
 let level =
@@ -19,12 +23,36 @@ let level =
     )
     (fun (Level n) -> n)
 
+strict_level : PureCodec Int64 Level
+let strict_level =
+  Codec.flip
+    (Sql.codec
+      (fun (Level n) ->
+        if n >= 0i64 then
+          Ok n
+        else
+          Err (SchemaError [{ path = "(root)"; message = "a negative level" }])
+      )
+      Level)
+
 sql table Notes "notes" {
   id : integer primary key as Int64
   body : text not null as String
   score : real as Float
   level : integer not null as Level via level
   pinned : boolean not null as Bool
+}
+
+sql table Blobs "blobs" {
+  id : integer primary key as Int64
+  payload : blob not null as Bytes
+  extra : blob as Bytes
+}
+
+sql table Levels "levels" {
+  id : integer primary key as Int64
+  first : integer not null as Level via strict_level
+  second : integer not null as Level via strict_level
 }
 
 add :
@@ -56,6 +84,52 @@ let from_id floor = sql p {
   select { body = n.body; score = n.score; level = n.level; pinned = n.pinned }
 }
 
+page : Sql.Template Sqlite { take : Int; skip : Int } { body : String }
+let page = sql p {
+  from n in Notes
+  order_by n.id
+  limit p.take
+  offset p.skip
+  select { body = n.body }
+}
+
+sum_ints : Option Int -> Sql.Template Sqlite { a : Int; b : Int } { total : Int }
+let sum_ints guard = sql p {
+  from n in Notes
+  where is_null $guard || $guard == p.a
+  limit 1
+  select { total = p.a + p.b }
+}
+
+add_blob : Sql.Template Sqlite { payload : Bytes; extra : Option Bytes } { id : Int64 }
+let add_blob = sql p {
+  insert_into Blobs
+  values { payload = p.payload; extra = p.extra }
+  returning Blobs.id
+}
+
+find_blob : Sql.Template Sqlite { payload : Bytes } { payload : Bytes; extra : Option Bytes }
+let find_blob = sql p {
+  from b in Blobs
+  where b.payload == p.payload
+  order_by b.id
+  select { payload = b.payload; extra = b.extra }
+}
+
+all_blobs : Sql.Template Sqlite {} { payload : Bytes; extra : Option Bytes }
+let all_blobs = sql {
+  from b in Blobs
+  order_by b.id
+  select { payload = b.payload; extra = b.extra }
+}
+
+add_levels : Sql.Template Sqlite { first : Level; second : Level } { id : Int64 }
+let add_levels = sql p {
+  insert_into Levels
+  values { first = p.first; second = p.second }
+  returning Levels.id
+}
+
 tally : Sql.Template Sqlite {} { n : Int64 }
 let tally = sql { from n in Notes; select { n = count_all } }
 
@@ -77,12 +151,16 @@ let show_rows since floor =
     | Level n -> say (row.body ++ " " ++ show row.score ++ " " ++ show n ++ " " ++ show row.pinned)
   }
 
-typed :
-  Unit ->{Async, Vm.Sqlite.Sqlite, Host.Console; SqliteError, Sql.EncodeError, Sql.DecodeError} Unit
-let typed () =
+create_notes : Unit ->{Async, Vm.Sqlite.Sqlite; SqliteError} Unit
+let create_notes () =
   ignore (Vm.Sqlite.execute
     "CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT NOT NULL, score REAL, level INTEGER NOT NULL, pinned BOOLEAN NOT NULL)"
     [])
+
+typed :
+  Unit ->{Async, Vm.Sqlite.Sqlite, Host.Console; SqliteError, Sql.EncodeError, Sql.DecodeError} Unit
+let typed () =
+  create_notes ()
   let first =
     Vm.Sqlite.fetch
       (Sql.bind add { body = "first"; score = Some 1.5; level = Level 3i64; pinned = true })
@@ -97,6 +175,125 @@ let typed () =
   | [count] -> say ("count " ++ show count.n)
   | _ -> say "no count"
   say (Sql.text (Sql.bind (from_id None) { since = 1i64 }))
+
+/// `limit`, `offset`, `Option Int` and `Int` parameter/result decoding, plus
+/// rejecting an INTEGER outside the 32-bit `Int` range.
+ints :
+  Unit ->{Async, Vm.Sqlite.Sqlite, Host.Console; SqliteError, Sql.EncodeError, Sql.DecodeError} Unit
+let ints () =
+  create_notes ()
+  for body <- ["one", "two", "three", "four"] do {
+    ignore (Vm.Sqlite.apply
+      (Sql.bind add { body = body; score = None; level = Level 1i64; pinned = false }))
+  }
+  let slice = Vm.Sqlite.fetch (Sql.bind page { take = 2; skip = 1 })
+  say ("page " ++ show (List.map .body slice))
+  let ok_none = Vm.Sqlite.fetch (Sql.bind (sum_ints None) { a = 10; b = 32 })
+  say ("sum none " ++ show (List.map .total ok_none))
+  let ok_some = Vm.Sqlite.fetch (Sql.bind (sum_ints (Some 10)) { a = 10; b = 32 })
+  say ("sum some " ++ show (List.map .total ok_some))
+  let miss_some = Vm.Sqlite.fetch (Sql.bind (sum_ints (Some 99)) { a = 10; b = 32 })
+  say ("sum miss " ++ show (List.map .total miss_some))
+  try
+    ignore (Vm.Sqlite.fetch (Sql.bind (sum_ints None) { a = 2000000000; b = 2000000000 }))
+  with
+  | Sql.DecodeError e -> say ("overflow " ++ e.column ++ ": " ++ e.message)
+
+/// An `INTEGER` stored in a column selected as `real` decodes as `Float`.
+int_in_real :
+  Unit ->{Async, Vm.Sqlite.Sqlite, Host.Console; SqliteError, Sql.EncodeError, Sql.DecodeError} Unit
+let int_in_real () =
+  ignore (Vm.Sqlite.execute
+    "CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT, score, level INTEGER, pinned BOOLEAN)"
+    [])
+  ignore (Vm.Sqlite.execute
+    "INSERT INTO notes (body, score, level, pinned) VALUES ('whole', 7, 1, 1)"
+    [])
+  say ("stored " ++ show (Vm.Sqlite.query "SELECT typeof(score), score FROM notes" []).rows)
+  show_rows 1i64 None
+
+/// `Bytes` (`BLOB`) parameter binding, row decoding, and storage-class mismatch.
+blobs :
+  Unit ->{Async, Vm.Sqlite.Sqlite, Host.Console; SqliteError, Sql.EncodeError, Sql.DecodeError} Unit
+let blobs () =
+  ignore (Vm.Sqlite.execute
+    "CREATE TABLE blobs (id INTEGER PRIMARY KEY, payload BLOB, extra BLOB)"
+    [])
+  let raw =
+    match Bytes.from_list [0, 127, 255] with
+    | Ok bs -> bs
+    | Err _ -> Bytes.empty
+  let hi = Bytes.encode_utf8 "hi"
+  let id1 = Vm.Sqlite.fetch (Sql.bind add_blob { payload = raw; extra = Some hi })
+  let id2 = Vm.Sqlite.fetch (Sql.bind add_blob { payload = hi; extra = None })
+  say ("ids " ++ show (List.map .id id1) ++ " " ++ show (List.map .id id2))
+  for row <- Vm.Sqlite.fetch (Sql.bind find_blob { payload = raw }) do {
+    say ("found " ++ show (Bytes.to_list row.payload) ++ " " ++ show (Option.map Bytes.to_list row.extra))
+  }
+  for row <- Vm.Sqlite.fetch (Sql.bind all_blobs {}) do {
+    say ("all " ++ show (Bytes.to_list row.payload) ++ " " ++ show (Option.map Bytes.to_list row.extra))
+  }
+  ignore (Vm.Sqlite.execute "DELETE FROM blobs" [])
+  ignore (Vm.Sqlite.execute "INSERT INTO blobs (payload, extra) VALUES ('not-a-blob', NULL)" [])
+  try ignore (Vm.Sqlite.fetch (Sql.bind all_blobs {})) with
+  | Sql.DecodeError e -> say ("blob mismatch " ++ e.column ++ ": " ++ e.message)
+
+/// A `via` codec refusing a parameter fails with `Sql.EncodeError` carrying
+/// the codec's message, and multiple failing parameters report the first.
+encode_refused :
+  Unit ->{Async, Vm.Sqlite.Sqlite, Host.Console; SqliteError, Sql.DecodeError} Unit
+let encode_refused () =
+  ignore (Vm.Sqlite.execute
+    "CREATE TABLE levels (id INTEGER PRIMARY KEY, first INTEGER NOT NULL, second INTEGER NOT NULL)"
+    [])
+  try
+    ignore (Vm.Sqlite.fetch (Sql.bind add_levels { first = Level (-1i64); second = Level (-2i64) }))
+  with
+  | Sql.EncodeError e -> say ("fetch encode error " ++ e.parameter ++ ": " ++ e.message)
+  try
+    ignore (Vm.Sqlite.apply (Sql.bind add_levels { first = Level 1i64; second = Level (-5i64) }))
+  with
+  | Sql.EncodeError e -> say ("apply encode error " ++ e.parameter ++ ": " ++ e.message)
+
+/// Checked `fetch` and `apply` inside `Vm.Sqlite.transaction`: committed,
+/// rolled back, and nested savepoint rollback.
+tx :
+  Unit ->{Async, Vm.Sqlite.Sqlite, Host.Console; SqliteError, Sql.EncodeError, Sql.DecodeError} Unit
+let tx () =
+  create_notes ()
+  let kept =
+    Vm.Sqlite.transaction
+      (task {
+        ignore (Vm.Sqlite.apply
+          (Sql.bind add { body = "applied"; score = Some 2.0; level = Level 1i64; pinned = true }))
+        let returned =
+          Vm.Sqlite.fetch
+            (Sql.bind add { body = "fetched"; score = None; level = Level 2i64; pinned = false })
+        try
+          Vm.Sqlite.transaction
+            (task {
+              ignore (Vm.Sqlite.apply
+                (Sql.bind add { body = "inner"; score = None; level = Level 3i64; pinned = false }))
+              Fail.fail Rollback
+            })
+        with
+        | Rollback -> ()
+        returned
+      })
+  say ("committed " ++ show (List.map .id kept))
+  try
+    Vm.Sqlite.transaction
+      (task {
+        ignore (Vm.Sqlite.apply
+          (Sql.bind add { body = "rolled-back"; score = None; level = Level 4i64; pinned = false }))
+        match Vm.Sqlite.fetch (Sql.bind tally {}) with
+        | [c] -> say ("inside rollback tx " ++ show c.n)
+        | _ -> ()
+        Fail.fail Rollback
+      })
+  with
+  | Rollback -> say "rolled back"
+  show_rows 1i64 None
 
 /// A row that does not fit the types of `from_id`, written as raw SQL into
 /// a table without its constraints, read back: the first result it breaks
@@ -114,12 +311,20 @@ run : List String ->{Async, Host.Console; SqliteError, Sql.EncodeError, Sql.Deco
 let run args =
   match args with
   | ["typed"] -> provide Vm.Sqlite.memory { typed () }
+  | ["ints"] -> provide Vm.Sqlite.memory { ints () }
+  | ["int-real"] -> provide Vm.Sqlite.memory { int_in_real () }
+  | ["blobs"] -> provide Vm.Sqlite.memory { blobs () }
+  | ["encode-refused"] -> provide Vm.Sqlite.memory { encode_refused () }
+  | ["tx"] -> provide Vm.Sqlite.memory { tx () }
   // a text SQLite cannot read as a number stays a TEXT in an INTEGER column
   | ["mistyped"] -> provide Vm.Sqlite.memory { misfit "('odd', NULL, 'high', 0)" }
   | ["refused"] -> provide Vm.Sqlite.memory { misfit "('odd', NULL, -1, 0)" }
   | ["null"] -> provide Vm.Sqlite.memory { misfit "(NULL, NULL, 1, 0)" }
   | ["boolean"] -> provide Vm.Sqlite.memory { misfit "('odd', NULL, 1, 2)" }
-  | _ -> say "usage: typed | mistyped | refused | null | boolean"
+  | ["multi-col"] -> provide Vm.Sqlite.memory { misfit "(NULL, NULL, -1, 2)" }
+  | ["multi-row"] ->
+    provide Vm.Sqlite.memory { misfit "('first', NULL, -1, 0), ('second', NULL, 1, 2)" }
+  | _ -> say "usage: typed | ints | int-real | blobs | encode-refused | tx | mistyped | refused | null | boolean | multi-col | multi-row"
 
 main : Unit ->{Host.Console, Host.Arguments, Async; AppError} Unit
 let main () =

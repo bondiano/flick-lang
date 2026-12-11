@@ -332,8 +332,8 @@ instance Param (Option Json) Json =
 /// it, `t` as the query compares it. An `Option t` is a `t` that may be
 /// `NULL`; SQLite needs no cast to type it.
 class SqliteParam a t | a -> t =
-  /// How the runtime passes a value: `integer`, `real`, `text`, `blob` or
-  /// `bool` (the integers 0 and 1).
+  /// How the runtime passes a value: `integer` (`Int64`), `int` (`Int`),
+  /// `real`, `text`, `blob` or `bool` (the integers 0 and 1).
   sqlite_kind_of : Proxy a -> String
   /// Whether a value may be `NULL`.
   sqlite_nullable_of : Proxy a -> Bool
@@ -341,7 +341,7 @@ class SqliteParam a t | a -> t =
 instance SqliteParam Int Int =
   let sqlite_kind_of p =
     match p with
-    | Proxy _ -> "integer"
+    | Proxy _ -> "int"
   let sqlite_nullable_of p =
     match p with
     | Proxy _ -> false
@@ -349,7 +349,7 @@ instance SqliteParam Int Int =
 instance SqliteParam (Option Int) Int =
   let sqlite_kind_of p =
     match p with
-    | Proxy _ -> "integer"
+    | Proxy _ -> "int"
   let sqlite_nullable_of p =
     match p with
     | Proxy _ -> true

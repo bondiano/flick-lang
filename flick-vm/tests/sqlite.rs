@@ -180,9 +180,7 @@ mod with_sqlite {
     use flick_vm::sandbox::{Capability, CapabilitySet, ResourceLimits, SandboxConfig};
     use flick_vm::stdlib::with_host_interrupt;
 
-    use super::{
-        Heap, HostMode, Output, Path, PathBuf, execute, lower, lower_typed, main_name, run,
-    };
+    use super::{Heap, HostMode, Output, Path, PathBuf, execute, lower, main_name, run};
 
     fn temp_dir(name: &str) -> PathBuf {
         let dir = env::temp_dir().join(format!("flick-vm-sqlite-{name}-{}", process::id()));
@@ -193,58 +191,6 @@ mod with_sqlite {
 
     fn text(path: &Path) -> &str {
         path.to_str().expect("a UTF-8 path")
-    }
-
-    /// A typed write and read bound and run against SQLite, each row
-    /// decoded as the types the compiler inferred, a nullable result among
-    /// them.
-    #[test]
-    fn checked_queries_run_against_sqlite_and_decode_their_rows() {
-        let (program, root) = lower_typed();
-        let (out, ended) = execute(&program, &root, &["typed"], Output::default());
-        assert!(ended, "{out}");
-        assert_eq!(
-            out,
-            "added [1]\n\
-             inserted 1\n\
-             first Some 1.5 3 true\n\
-             second None 9000000000 false\n\
-             first Some 1.5 3 true\n\
-             changed 1\n\
-             count 2\n\
-             SELECT \"n\".\"body\" AS \"body\", \"n\".\"score\" AS \"score\", \
-             \"n\".\"level\" AS \"level\", \"n\".\"pinned\" AS \"pinned\" FROM \"notes\" AS \"n\" \
-             WHERE ((\"n\".\"id\" >= ?1) AND (((?2 IS NULL) OR (\"n\".\"score\" >= ?3)))) \
-             ORDER BY \"n\".\"id\"\n"
-        );
-    }
-
-    /// A stored value that does not fit its result is a typed decode error
-    /// naming the column: a TEXT SQLite keeps in an INTEGER column, a value
-    /// the column's codec refuses, `NULL` in a result that is no `Option`,
-    /// and an integer other than 0 and 1 read as a `Bool`.
-    #[test]
-    fn a_stored_value_that_does_not_fit_is_a_decode_error() {
-        let (program, root) = lower_typed();
-        for (case, expected) in [
-            (
-                "mistyped",
-                "decode error level: expected INTEGER, got TEXT\n",
-            ),
-            (
-                "refused",
-                "decode error level: its codec refused the value\n",
-            ),
-            ("null", "decode error body: unexpected NULL\n"),
-            (
-                "boolean",
-                "decode error pinned: expected the INTEGER 0 or 1 of a boolean\n",
-            ),
-        ] {
-            let (out, ended) = execute(&program, &root, &[case], Output::default());
-            assert!(ended, "{case}: {out}");
-            assert_eq!(out, expected, "{case}");
-        }
     }
 
     #[test]
@@ -452,3 +398,7 @@ mod with_sqlite {
         let _ = fs::remove_dir_all(dir);
     }
 }
+
+#[cfg(feature = "sqlite")]
+#[path = "sqlite_support/typed.rs"]
+mod typed;

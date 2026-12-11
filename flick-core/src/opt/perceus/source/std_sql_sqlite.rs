@@ -10,7 +10,7 @@
 use flick_ir::{BinOp, Lit};
 
 use super::expr_builder::{ExprBuilder, arm};
-use super::std_schema_rt::{con_app, rt, str_lit};
+use super::std_schema_rt::{cat, con_app, rt, str_lit};
 use super::{Expr, ExprKind, Pat, Stmt};
 
 /// The lowering of the binding `bind` of `stages` arguments.
@@ -28,6 +28,7 @@ pub(super) fn sqlite_helper_expr(name: &str, b: &ExprBuilder) -> Option<Expr> {
         "sqlite_column" => Some(column(b)),
         "sqlite_encode" => Some(encode(b)),
         "sqlite_decode" => Some(decode(b)),
+        "sqlite_schema_error" => Some(schema_error_message(b)),
         _ => None,
     }
 }
@@ -245,6 +246,61 @@ fn failure(b: &ExprBuilder, label: &str, name: Expr, message: Expr) -> Expr {
     record(b, vec![(label, name), ("message", message)])
 }
 
+/// `fun err -> String`: formats a `SchemaError`'s issues as `path: message`
+/// joined with `"; "`, matching the PostgreSQL runtimes.
+fn schema_error_message(b: &ExprBuilder) -> Expr {
+    let se_con = ExprBuilder::con("Prelude", "SchemaError", "SchemaError", 1);
+    let shown_path = b.if_(
+        eq(b, b.loc("path"), str_lit(b, "")),
+        str_lit(b, "(root)"),
+        b.loc("path"),
+    );
+    let line = cat(
+        b,
+        shown_path,
+        cat(b, str_lit(b, ": "), b.field(b.loc("issue"), "message")),
+    );
+    let step = b.block(
+        [
+            b.let_("path", b.field(b.loc("issue"), "path")),
+            b.let_("line", line),
+            b.assign(
+                "out",
+                b.if_(
+                    eq(b, b.var("out"), str_lit(b, "")),
+                    b.loc("line"),
+                    cat(b, b.var("out"), cat(b, str_lit(b, "; "), b.loc("line"))),
+                ),
+            ),
+        ],
+        b.unit(),
+    );
+    let format_issues = b.block(
+        [
+            b.var_decl("out", str_lit(b, "")),
+            Stmt::Expr(b.each("issue", b.loc("issues"), step)),
+        ],
+        b.if_(
+            eq(b, b.var("out"), str_lit(b, "")),
+            str_lit(b, "its codec refused the value"),
+            b.var("out"),
+        ),
+    );
+    b.lam(
+        &["err"],
+        b.match_(
+            b.loc("err"),
+            [
+                arm(
+                    Pat::Con(se_con, vec![Pat::Bind(b.name("issues"))]),
+                    format_issues,
+                ),
+                arm(Pat::Wild, str_lit(b, "its codec refused the value")),
+            ],
+        ),
+    )
+}
+
 /// `fun q -> Result { parameter; message } (List Value)`.
 fn params(b: &ExprBuilder) -> Expr {
     // the value of a capture or literal, else the parameter of its name
@@ -265,8 +321,10 @@ fn params(b: &ExprBuilder) -> Expr {
             b.unit(),
         ),
     );
-    // the value `x`, through the column's codec when it has one
+    // the value `x`, through the column's codec when it has one; stops at
+    // the first parameter whose codec refuses it
     let coded = |x: &str| {
+        let send = |v: Expr| b.yield_(b.app2(rt(b, "Helper.sqlite_encode"), b.loc("kind"), v));
         let refused = b.block(
             [b.assign(
                 "failed",
@@ -274,12 +332,11 @@ fn params(b: &ExprBuilder) -> Expr {
                     b,
                     "parameter",
                     b.field(b.loc("p"), "name"),
-                    str_lit(b, "its codec refused the value"),
+                    b.app(rt(b, "Helper.sqlite_schema_error"), b.loc("se")),
                 )),
             )],
-            value_con(b, "Null", vec![]),
+            b.break_("$sqlp", b.unit()),
         );
-        let sent = |v: Expr| b.app2(rt(b, "Helper.sqlite_encode"), b.loc("kind"), v);
         b.match_(
             b.loc("codec"),
             [
@@ -288,27 +345,16 @@ fn params(b: &ExprBuilder) -> Expr {
                     b.match_(
                         b.app(b.app(rt(b, "Helper.codec_enc"), b.loc("c")), b.loc(x)),
                         [
-                            arm(b.ok_pat("w"), sent(b.loc("w"))),
-                            arm(Pat::Wild, refused),
+                            arm(b.ok_pat("w"), send(b.loc("w"))),
+                            arm(b.err_pat("se"), refused),
                         ],
                     ),
                 ),
-                arm(Pat::Wild, sent(b.loc(x))),
+                arm(Pat::Wild, send(b.loc(x))),
             ],
         )
     };
-    let value = b.if_(
-        b.field(b.loc("p"), "nullable"),
-        or_else(
-            b,
-            b.loc("raw"),
-            "y",
-            coded("y"),
-            value_con(b, "Null", vec![]),
-        ),
-        coded("raw"),
-    );
-    let each = b.block(
+    let step = b.block(
         [
             b.let_("raw", raw),
             Stmt::let_bind(
@@ -316,9 +362,19 @@ fn params(b: &ExprBuilder) -> Expr {
                 b.app2(rt(b, "Helper.sqlite_column"), b.loc("tpl"), b.loc("p")),
             ),
         ],
-        b.yield_(value),
+        b.if_(
+            b.field(b.loc("p"), "nullable"),
+            or_else(
+                b,
+                b.loc("raw"),
+                "y",
+                coded("y"),
+                b.yield_(value_con(b, "Null", vec![])),
+            ),
+            coded("raw"),
+        ),
     );
-    let values = b.gen_strict(b.each("p", b.field(b.loc("tpl"), "params"), each));
+    let values = b.gen_strict(b.for_ctrl("$sqlp", "p", b.field(b.loc("tpl"), "params"), step));
     b.lam(
         &["q"],
         b.block(
@@ -346,19 +402,17 @@ fn results(b: &ExprBuilder) -> Expr {
         [
             b.var_decl("i", b.int(0)),
             b.var_decl("at", b.none()),
-            Stmt::Expr(b.each(
+            Stmt::Expr(b.for_ctrl(
+                "$sqli",
                 "n",
                 b.field(b.loc("rs"), "columns"),
-                b.block(
-                    [
-                        Stmt::Expr(b.if_(
-                            eq(b, b.loc("n"), b.field(b.loc("c"), "name")),
-                            b.assign_e("at", b.some(b.var("i"))),
-                            b.unit(),
-                        )),
-                        b.assign("i", b.add_i(b.var("i"), b.int(1))),
-                    ],
-                    b.unit(),
+                b.if_(
+                    eq(b, b.loc("n"), b.field(b.loc("c"), "name")),
+                    b.block(
+                        [b.assign("at", b.some(b.var("i")))],
+                        b.break_("$sqli", b.unit()),
+                    ),
+                    b.assign_e("i", b.add_i(b.var("i"), b.int(1))),
                 ),
             )),
         ],
@@ -377,8 +431,8 @@ fn results(b: &ExprBuilder) -> Expr {
     ))
 }
 
-/// The entry `(label, value)` of `result` in the row `row`, or nothing
-/// once `failed` says why the value does not fit.
+/// The entry `(label, value)` of `result` in the row `row`, or breaking
+/// `"$sqlc"` once `failed` says why the first broken value does not fit.
 fn field(b: &ExprBuilder) -> Expr {
     let fail = |message: Expr| {
         b.block(
@@ -386,7 +440,7 @@ fn field(b: &ExprBuilder) -> Expr {
                 "failed",
                 b.some(failure(b, "column", b.field(b.loc("c"), "name"), message)),
             )],
-            b.unit(),
+            b.break_("$sqlc", b.unit()),
         )
     };
     let wrapped = b.if_(
@@ -404,7 +458,10 @@ fn field(b: &ExprBuilder) -> Expr {
                     b.app(b.app(rt(b, "Helper.codec_dec"), b.loc("k")), b.loc("base")),
                     [
                         arm(b.ok_pat("d"), kept.clone()),
-                        arm(Pat::Wild, fail(str_lit(b, "its codec refused the value"))),
+                        arm(
+                            b.err_pat("se"),
+                            fail(b.app(rt(b, "Helper.sqlite_schema_error"), b.loc("se"))),
+                        ),
                     ],
                 ),
             ),
@@ -454,14 +511,21 @@ fn field(b: &ExprBuilder) -> Expr {
 }
 
 /// `fun q rs -> Result { column; message } (List r)`: each row of `rs` a
-/// record of the results of `q`, each read from the column of its name.
+/// record of the results of `q`, each read from the column of its name,
+/// stopping at the first column of the first row that does not fit.
 fn rows(b: &ExprBuilder) -> Expr {
-    let entries = b.gen_strict(b.each("result", b.loc("results"), field(b)));
-    let decoded = b.gen_strict(b.each(
-        "row",
-        b.field(b.loc("rs"), "rows"),
-        b.yield_(b.app(rt(b, "Schema.RecordFromEntries"), entries)),
-    ));
+    let entries = b.gen_strict(b.for_ctrl("$sqlc", "result", b.loc("results"), field(b)));
+    let row_step = b.block(
+        [b.let_("entries", entries)],
+        or_else(
+            b,
+            b.var("failed"),
+            "_err",
+            b.break_("$sqlr", b.unit()),
+            b.yield_(b.app(rt(b, "Schema.RecordFromEntries"), b.loc("entries"))),
+        ),
+    );
+    let decoded = b.gen_strict(b.for_ctrl("$sqlr", "row", b.field(b.loc("rs"), "rows"), row_step));
     b.lam(
         &["q", "rs"],
         b.block(
