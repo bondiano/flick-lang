@@ -20,17 +20,23 @@
 //! ```
 use std::collections::{BTreeMap, BTreeSet};
 
-use ciborium::Value;
 use flick_ir::{Item, ItemKind};
 
 mod address;
 mod body;
+mod cbor;
 mod closed;
 mod logical;
 pub use address::{
     ActionKey, AddressError, ArtifactHash, BodyHash, CodeHash, EvidenceHash, FactHash,
-    InstanceHash, InterfaceHash, LayoutHash, ManifestHash, ProofHash, QueryKey, SourceHash,
-    SpecializationKey, TypeHash,
+    InstanceHash, InterfaceHash, LayoutHash, ManifestHash, ProofHash, QueryKey, SemanticRef,
+    SourceHash, SpecializationKey, TypeHash,
+};
+pub use cbor::{
+    CANONICAL_F32_NAN_BITS, CANONICAL_F64_NAN_BITS, CanonicalBigInt, CanonicalKey, CborError,
+    CborValue, DecodeLimits, DecodedFrame, FrameError, LimitKind, Sign, TAG_BIGINT, TAG_FLOAT32,
+    TAG_FLOAT64, decode_canonical, decode_frame, encode_canonical, encode_canonical_into,
+    encode_frame,
 };
 pub use closed::{CodeRef, ValueId, closed_code, visit_code_groups};
 pub use logical::{DefId, ModuleId, ModuleIdentity, TypeId};
@@ -57,14 +63,8 @@ impl CanonicalBody {
     }
 }
 
-fn frame(domain: &str, schema: u8, payload: Value) -> Option<Vec<u8>> {
-    let mut bytes = vec![];
-    ciborium::into_writer(
-        &Value::Array(vec![domain.into(), schema.into(), payload]),
-        &mut bytes,
-    )
-    .ok()?;
-    Some(bytes)
+fn frame(domain: &str, schema: u8, payload: &CborValue) -> Option<Vec<u8>> {
+    encode_frame(domain, schema, payload).ok()
 }
 
 /// Canonicalizes a checked value with resolved module origins.
@@ -92,8 +92,8 @@ pub fn canonical_body(item: &Item, origins: &BTreeMap<String, String>) -> Option
     let bytes = frame(
         BodyHash::DOMAIN,
         BodyHash::SCHEMA,
-        Value::Array(vec![
-            u64::try_from(type_params.len()).ok()?.into(),
+        &CborValue::Array(vec![
+            CborValue::Unsigned(u64::try_from(type_params.len()).ok()?),
             scheme,
             expression,
         ]),
@@ -111,3 +111,6 @@ mod vectors;
 
 #[cfg(test)]
 mod address_tests;
+
+#[cfg(test)]
+mod cbor_tests;

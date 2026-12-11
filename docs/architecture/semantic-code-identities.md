@@ -159,6 +159,129 @@ assembled deterministic CBOR. [Executable cases](../../flick-core/src/ir/identit
 | `01 01 0e 01` | `a15225030ece718f2441f0cd0918803c8c6440d5face87aeb264c07e46bc1773` |
 | `01 01 0d 01` | `47c813c24a23462c8f540d3afedfbcbb6c3a681125a0c50d7c3962ceec054b70` |
 
+## Canonical CBOR profile (D04, v1)
+
+Semantic objects use a strict RFC 8949 §4.2.1 deterministic CBOR codec with no
+external CBOR decoder quirks, bounded decoding before allocation, and
+byte-for-byte round-trip invariance (`encode_canonical(&decode_canonical(bytes,
+limits)?) == bytes`). Map insertion order and `TypeInterner` entry order do not
+change emitted bytes or BLAKE3 digests. [Canonical CBOR codec](../../flick-core/src/ir/identity/cbor.rs)
+
+### Major types and head encoding
+
+| Major type | Kind | D04 v1 rule |
+| --- | --- | --- |
+| `0` | Unsigned integer | Shortest head only: `0..=23` inline, `24..=255` (`ai=24`), `256..=65535` (`ai=25`), `65536..=2^32-1` (`ai=26`), `2^32..=2^64-1` (`ai=27`). |
+| `1` | Negative integer | Encodes `-1 - n` (`-1` through `-2^64`) using the same shortest-head thresholds on `n`. |
+| `2` | Byte string | Definite shortest-head length followed by exact octets. |
+| `3` | Text string | Definite shortest-head length followed by valid UTF-8 octets preserved verbatim (no implicit Unicode NFC/NFD normalization). |
+| `4` | Array | Definite shortest-head item count followed by positional items. |
+| `5` | Map | Definite shortest-head pair count; unique keys strictly sorted in ascending bytewise order of their canonical CBOR encodings (RFC 8949 §4.2.1). |
+| `6` | Semantic tag | Forbidden (`CborError::UnsupportedItem`). Domain tags are explicit array head elements. |
+| `7` | Simple / float | Only `false` (`0xf4`), `true` (`0xf5`), and `null` (`0xf6`) are allowed. Raw CBOR floats (`ai=25..=27`), `undefined` (`0xf7`), unassigned simples (`ai=0..=19, 24`), reserved `ai=28..=30`, and break (`0xff`) are rejected. |
+
+### Numeric tags, floats, `BigInt`, and typed references
+
+| Semantic value | Canonical CBOR form | Canonicalization and validation rules |
+| --- | --- | --- |
+| Fixed-width integers | `[0..=7, int]` in `body.rs` | Literal tags `0` (`Int`), `1` (`Int8`), `2` (`Int16`), `3` (`Int64`), `4` (`UInt8`), `5` (`UInt16`), `6` (`UInt32`), `7` (`UInt64`); integer encoded in major `0` or `1`. |
+| `Float` (`f64`) | `[8, bstr(8)]` | Big-endian IEEE 754 binary64 bits. `+0.0` (`00..00`) and `-0.0` (`80..00`) remain distinct. Every `NaN` bit pattern canonicalizes to `0x7ff8_0000_0000_0000`; non-canonical `NaN` payloads are rejected by `decode_float64`. |
+| `Float32` (`f32`) | `[9, bstr(4)]` | Big-endian IEEE 754 binary32 bits. `+0.0` (`00000000`) and `-0.0` (`80000000`) remain distinct. Every `NaN` bit pattern canonicalizes to `0x7fc0_0000`; non-canonical `NaN` payloads are rejected by `decode_float32`. |
+| `String`, `Bool`, `Unit` | `[10, text]`, `[11, bool]`, `[12]` | Literal tags `10`, `11`, and `12` in `body.rs`. |
+| `BigInt` | `[13, neg: bool, bstr]` | Minimal big-endian unsigned magnitude with no leading `0x00` bytes. Zero is always `[13, false, b""]` (`83 0d f4 40`). Negative zero (`[13, true, b""]`) and leading-zero magnitudes are rejected by `decode_bigint`. |
+| Nested typed reference (wire) | `bstr(36)` | Full 36-byte address envelope `[protocol=1, algo=1, domain=1..=15, schema=1, digest_32]`, validated via `decode_semantic_ref` (`SemanticRef::from_wire`) and narrowed with `TryFrom<SemanticRef>`. |
+| Nested typed reference (tuple) | `[domain_tag, schema, bstr(32)]` | Compact structured reference for schemas with an explicit reference slot, validated via `decode_semantic_ref_tuple` (`SemanticRef::from_parts`). |
+
+### Framing and `DecodeLimits`
+
+Every standalone semantic object is framed as the 3-element canonical CBOR array
+`[domain, schema, payload]`, where `domain` is a non-empty UTF-8 string and
+`schema` is a positive unsigned integer (`schema >= 1`). `encode_frame` rejects
+empty domains and `schema == 0`. `decode_frame` validates the canonical CBOR,
+the exact 3-element envelope, `domain == expected_domain`, and
+`1 <= schema <= max_supported_schema` before admitting the payload.
+
+`decode_canonical` enforces `DecodeLimits { max_bytes, max_depth, max_items }`
+(`DecodeLimits::DEFAULT`: 16 MiB, depth 64, 1,000,000 items) before allocating
+strings, vectors, or map nodes. Container length headers (arrays, maps, byte
+strings, text strings) are checked against the remaining item or byte budget
+before pre-allocation so adversarial headers such as `0x9b ff..ff` fail
+immediately with `CborError::LimitExceeded`.
+
+### Rejection matrix
+
+| Wire condition | Example | Rejection before admission |
+| --- | --- | --- |
+| Non-minimal integer or length head | `18 05`, `19 00 18`, `98 01 00` | `CborError::NonCanonicalHead` |
+| Indefinite length or break stop code | `9f ff`, `bf ff`, `7f ff`, `5f ff`, `ff` | `CborError::IndefiniteLength` |
+| Reserved additional info (`28..=30`, or `31` on ints/tags) | `1c`, `1f`, `fc` | `CborError::InvalidAdditionalInfo` |
+| Raw CBOR float, semantic tag, or disallowed simple | `f9 3c 00`, `fb ...`, `c2 41 01`, `f7` | `CborError::UnsupportedItem` |
+| Invalid UTF-8 in text string | `62 ff fe`, `63 ed a0 80` | `CborError::InvalidUtf8` |
+| Duplicate map key (builder or wire) | `a2 00 01 00 02` | `CborError::DuplicateKey` |
+| Out-of-order map keys | `a2 62 61 61 01 61 7a 02` | `CborError::UnsortedMapKey` |
+| Truncated input | `44 01 02`, `82 01` | `CborError::UnexpectedEof` |
+| Trailing bytes or concatenated frames | `00 00`, `<frame><frame>` | `CborError::TrailingBytes` |
+| Exceeds `max_bytes`, `max_depth`, or `max_items` | `9b ff..ff`, `bb ff..ff`, `5b ff..ff` | `CborError::LimitExceeded` |
+| Non-canonical `NaN`, `BigInt`, or invalid reference envelope | `83 0d f5 40`, wrong length/protocol/domain | `CborError::InvalidSemanticValue` / `CborError::InvalidReference` |
+| Wrong frame shape | `[domain, schema]` or non-array root | `FrameError::InvalidStructure` |
+| Wrong frame domain | `"flick:body:v2"` for `"flick:body:v1"` | `FrameError::UnknownDomain` |
+| `schema == 0` or `schema > max_supported_schema` | `["flick:fact:v1", 2, ...]` with max `1` | `FrameError::UnknownSchema` |
+
+### Pinned D04 vectors
+
+Positive and negative wire vectors live in
+[`cbor-d04-v1.json`](../../tests/semantic-identity/cbor-d04-v1.json) and were
+derived independently from RFC 8949 §4.2.1 with BLAKE3-256 digests cross-checked
+against the `v1.json` C-reference digests. [Executable codec tests](../../flick-core/src/ir/identity/cbor_tests.rs)
+
+| Vector | Canonical CBOR (hex) | BLAKE3-256 |
+| --- | --- | --- |
+| `u64::MAX` | `1bffffffffffffffff` | `d4497f705e0f66684f1ab9c851cc480967085304cd4d6673b894c4d9c7560d37` |
+| `i64::MIN` | `3b7fffffffffffffff` | `7c082d75d68bececfcab8067b1c0d3e701064bddb3bef5b830fa1e69663f4012` |
+| `BigInt(0)` | `830df440` | `e7d4e9a14312b879864306965102303c93d10fde6e6154c3122bbd4f6dde2da6` |
+| `BigInt(+2^128)` | `830df4510100000000000000000000000000000000` | `64aad47b0b550e80f143d64ea08396289e8e88fc7a9d73002b7904d78915b633` |
+| `BigInt(-2^128)` | `830df5510100000000000000000000000000000000` | `2b85c2080fe8ebae12080fdc7103f2a8c473cf12fa145715174c7dd29105d39e` |
+| `f64(+0.0)` | `8208480000000000000000` | `b942dad02bb04edd46ac87610c56414ee2e4be8e88376dab6358fd0ebbeddece` |
+| `f64(-0.0)` | `8208488000000000000000` | `dfc796a23a2d3530cf7d9065be608fd42d27d5adac3247d7ba49cc9afab78288` |
+| `f64(NaN)` | `8208487ff8000000000000` | `52ebcb117f7da940b425ab8851fae4a9c71cec034e80a2a8f90b5585b62aaf9f` |
+| `f32(+0.0)` | `82094400000000` | `bdd20d1024d2ad57e5ce6e5ca7f910163d31872156056f2cb322209a448e5742` |
+| `f32(-0.0)` | `82094480000000` | `e469a44797173b2087f823ad469f2e8686f989b050ae07cc2b033ed2b0d00e17` |
+| `f32(NaN)` | `8209447fc00000` | `1f75353c755ce822476e37c5f0bfd2ac9a489390cccb34137e738a6ce5897eaf` |
+| `TypeHash` 36-byte wire ref | `582401010201686cd24d4e9f438725b68a4d7820f569de1eea0751881b2edfcfe798402f440c` | `b445da357265ec14e81ca57bda12434a525fba998f514ad1e4423592e4e758f9` |
+| RFC 8949 §4.2.1 map order | `a80a011864022003617a046261610581186406812007f408` | `b8c47631e8df38f498a2d5301712d3e048cd4edaaf237a9ce7e28b2a34944efe` |
+
+### Unknown-schema rejection and migration adapter
+
+A consumer supporting only `schema = 1` passes `max_supported_schema = 1` to
+`decode_frame`. Any future `schema = 2` frame fails with
+`FrameError::UnknownSchema` before admission rather than silently ignoring extra
+fields. When a reader introduces `schema = 2` within the same domain, it raises
+`max_supported_schema` to `2` and maps `schema = 1` payloads explicitly:
+
+```rust
+let frame = decode_frame(bytes, "flick:fact:v1", 2, DecodeLimits::DEFAULT)?;
+let items = frame.payload.as_array().ok_or(FrameError::InvalidStructure)?;
+let record = match frame.schema {
+    1 => {
+        let [name, score] = items else { return Err(FrameError::InvalidStructure); };
+        FactRecordV2 { name: text(name)?, score: uint(score)?, tier: "legacy".into() }
+    }
+    2 => {
+        let [name, score, tier] = items else { return Err(FrameError::InvalidStructure); };
+        FactRecordV2 { name: text(name)?, score: uint(score)?, tier: text(tier)? }
+    }
+    found => return Err(FrameError::UnknownSchema {
+        domain: frame.domain,
+        found: u64::from(found),
+        max_supported: 2,
+    }),
+};
+```
+
+An incompatible change that alters the identity domain itself bumps the domain
+string (for example `"flick:fact:v2"`), which older readers reject with
+`FrameError::UnknownDomain`.
+
 ```sh
 cargo test --locked -p flick-core --lib ir::identity::
 cargo test --locked -p flick-core --doc ir::identity
