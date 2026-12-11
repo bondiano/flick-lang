@@ -465,3 +465,126 @@ fn recursive_local_helpers_pass_their_own_region() {
     );
     assert_eq!(recursive, [own]);
 }
+
+fn assert_open_local_spread(
+    module: &flick_ir::Module,
+    fn_name: &str,
+    local_name: &str,
+    param_required: &[&str],
+    result_required: &[&str],
+) {
+    let mut exprs = Vec::new();
+    collect_exprs(find_body(module, fn_name), &mut exprs);
+    let (type_params, ty, body) = exprs
+        .into_iter()
+        .find_map(|e| match &e.kind {
+            ExprKind::Block(stmts, _) => stmts.iter().find_map(|s| match s {
+                Stmt::Fun {
+                    name,
+                    type_params,
+                    ty,
+                    value,
+                    ..
+                } if name == local_name => Some((type_params.clone(), ty.clone(), value)),
+                _ => None,
+            }),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("missing local function `{local_name}` in `{fn_name}`"));
+    let ty = ty.unwrap_or_else(|| panic!("`{local_name}` has no lowered scheme"));
+    let IrType::Fun { param, result, .. } = &*ty else {
+        panic!("expected function scheme for `{local_name}`, got: {ty}");
+    };
+    let IrType::Record {
+        fields: param_fields,
+        tail: Some(tail),
+    } = &**param
+    else {
+        panic!("expected open record param in `{local_name}`, got: {param}");
+    };
+    assert!(
+        type_params.contains(tail),
+        "tail `{tail}` must be quantified in {type_params:?}"
+    );
+    for label in param_required {
+        assert!(
+            param_fields.iter().any(|(l, _)| l == label),
+            "expected `{label}` in `{local_name}` param: {param}"
+        );
+    }
+    let IrType::Record {
+        fields: result_fields,
+        tail: Some(result_tail),
+    } = &**result
+    else {
+        panic!("expected open record result in `{local_name}`, got: {result}");
+    };
+    assert_eq!(result_tail, tail);
+    for label in result_required {
+        assert!(
+            result_fields.iter().any(|(l, _)| l == label),
+            "expected `{label}` in `{local_name}` result: {result}"
+        );
+    }
+    let mut body_exprs = Vec::new();
+    collect_exprs(body, &mut body_exprs);
+    let overlay = body_exprs
+        .iter()
+        .find(|e| matches!(e.kind, ExprKind::RecordOverlay(..)))
+        .unwrap_or_else(|| panic!("`{local_name}` body contains no RecordOverlay"));
+    assert!(
+        matches!(overlay.ty.as_deref(), Some(IrType::Record { tail: Some(t), .. }) if t == tail),
+        "expected `{local_name}` RecordOverlay to keep open tail `{tail}`, got: {:?}",
+        overlay.ty
+    );
+}
+
+#[test]
+fn local_row_polymorphic_spread_keeps_record_tail_and_validates() {
+    let source = "\
+module App exposing (step_down, spread_poly)
+
+type alias Node = { id : Int; lead : Bool; commit : Int }
+
+step_down : Int -> List Node -> List Node
+let step_down id nodes =
+  let clear node = if node.id == id then ({ ...node; lead = false }) else node
+  List.map clear nodes
+
+spread_poly : Unit -> (Bool, Bool, Int, String, Bool)
+let spread_poly () =
+  let mark r = if r.id >= 0 then ({ ...r; tagged = true }) else ({ ...r; tagged = false })
+  let a = mark { id = 1; tagged = 0 }
+  let b = mark { id = -1; name = \"ok\" }
+  let tag r = { ...r; tagged = true }
+  let c = tag { extra = 7 }
+  (a.tagged, b.tagged, a.id, b.name, c.tagged)
+";
+    let mut module = lower_text("App", source).expect("lowers");
+    let problems = validate_module(&module);
+    assert!(
+        problems.is_empty(),
+        "pre-opt validation failed: {problems:?}"
+    );
+
+    assert_open_local_spread(
+        &module,
+        "step_down",
+        "clear",
+        &["id", "lead"],
+        &["id", "lead"],
+    );
+    assert_open_local_spread(&module, "spread_poly", "mark", &["id"], &["id", "tagged"]);
+
+    optimize(
+        &mut module,
+        &|n| n == "step_down" || n == "spread_poly",
+        &|_, _| None,
+        &|_, _| None,
+    );
+    let problems = validate_module(&module);
+    assert!(
+        problems.is_empty(),
+        "post-opt validation failed: {problems:?}"
+    );
+}
