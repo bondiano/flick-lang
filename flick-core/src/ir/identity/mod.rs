@@ -27,6 +27,7 @@ mod body;
 mod cbor;
 mod closed;
 mod logical;
+mod metadata;
 mod provenance;
 pub use address::{
     ActionKey, AddressError, ArtifactHash, BodyHash, CodeHash, EvidenceHash, FactHash,
@@ -41,6 +42,13 @@ pub use cbor::{
 };
 pub use closed::{CodeRef, ValueId, closed_code, visit_code_groups};
 pub use logical::{DefId, ModuleId, ModuleIdentity, TypeId, is_valid_logical_package};
+pub use metadata::{
+    ByteRange, ExpansionProvenance, MetadataError, ModuleMetadataInput, NodePath,
+    RemappedDebugLocations, RemappedExpansion, RemappedLocation, SOURCE_METADATA_DOMAIN,
+    SOURCE_METADATA_SCHEMA, SourceLocation, SourceMetadata, SourceMetadataKey, SourcePosition,
+    TextInputKind, TextObservation, debug_output_action_key, expansion_action_key,
+    semantic_query_key,
+};
 pub use provenance::{
     ModuleRecord, PackageOrigins, SiteOrigin, builtin_provenance, extract_provenance,
     interface_def_ids, interface_type_ids,
@@ -125,3 +133,6 @@ mod cbor_tests;
 
 #[cfg(test)]
 mod logical_tests;
+
+#[cfg(test)]
+mod metadata_tests;
