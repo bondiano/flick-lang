@@ -9,7 +9,7 @@ use super::{
     show_type,
 };
 use crate::api_diff::{canonical_type, canonical_type_in};
-use crate::iface::{Decl, Entity, Export, Interface, Namespace, support};
+use crate::iface::{Certificate, Decl, Entity, Export, Interface, Namespace, support};
 
 fn rename_module_reference(module: &str, from: &str, to: &str) -> Option<String> {
     if module == from {
@@ -183,7 +183,7 @@ fn map_requirement_types(requirement: &mut R, f: &mut dyn FnMut(&Type) -> Type) 
             }
             map_definition_types(definition, f);
         }
-        R::Dictionary { head, .. } => *head = f(head),
+        R::Dictionary { head, .. } | R::Proof { head, .. } => *head = f(head),
         R::Module { signature, .. } => signature.map_types(f),
         R::Nominal {
             identity,

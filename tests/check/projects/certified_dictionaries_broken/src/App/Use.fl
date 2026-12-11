@@ -1,0 +1,17 @@
+module App.Use exposing (Broken, Missing, Other, keys)
+
+import App.Hashing exposing (CertifiedKeys)
+import App.Keys
+
+module Broken = App.Table(App.Keys)
+//     ^^^^^^ FLICK-T083 the proof `hashing_laws` of `App.Keys` that the contract asks for does not check again
+
+module Missing = App.Table(App.Uncertified)
+//     ^^^^^^^ FLICK-T060 App.Uncertified: `hashing_laws` is not exported
+
+module Other = App.Table(App.Elsewhere)
+//     ^^^^^ FLICK-T061 App.Elsewhere: `hashing_laws` has the wrong kind, type or shape
+
+keys : Module CertifiedKeys
+let keys = pack App.Keys as CertifiedKeys
+//              ^^^^^^^^ FLICK-T083 the proof `hashing_laws` of `App.Keys` that the contract asks for does not check again

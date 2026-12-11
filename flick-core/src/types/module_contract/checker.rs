@@ -299,6 +299,13 @@ impl super::Checker<'_> {
                 })
                 .collect();
             self.typing.packs.insert(node.range(), fields);
+            let at = self.span(path);
+            for requirement in requirements {
+                if let ModuleRequirement::Proof { name, .. } = requirement {
+                    let used = (at, actual.module.clone(), name.clone());
+                    self.typing.certified.push(used);
+                }
+            }
             Type::app(Type::con("Prelude", "Module"), signature)
         }
     }

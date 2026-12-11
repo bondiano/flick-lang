@@ -77,3 +77,19 @@ fn the_word_law_stays_a_name() {
         "{tree}"
     );
 }
+
+#[test]
+fn a_module_contract_requires_a_proof_without_giving_one() {
+    let src = "type module Keys =\n  type Key\n  hashing : KeyHash.Dict Key\n  proof hashing_laws where lawful KeyHash Key from hashing\n";
+    let tree = sexp(src);
+    assert!(
+        tree.contains("(ProofDecl proof (VarPat hashing_laws) where (LawfulGoal lawful"),
+        "{tree}"
+    );
+    assert!(tree.contains("from (NameExpr hashing))"), "{tree}");
+    assert!(errors(src).is_empty());
+    // the words stay names of value requirements, as at the freeze
+    let tree = sexp("type module Words =\n  proof : Int\n  lawful : Bool\n");
+    assert!(!tree.contains("ProofDecl"), "{tree}");
+    assert_eq!(tree.matches("(Signature").count(), 2, "{tree}");
+}

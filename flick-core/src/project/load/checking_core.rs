@@ -445,6 +445,8 @@ impl Checking<'_> {
                 );
                 diagnostics.extend(found);
                 proofs = proven;
+                let certified = self.certificate_uses(loaded, &typing, lookup, contracts);
+                diagnostics.extend(ir::replay_certificates(&certified, &run));
             }
             #[cfg(not(target_arch = "wasm32"))]
             if !clean && let Some(evidence) = evidence {
@@ -461,6 +463,7 @@ impl Checking<'_> {
             typing.proof_evidence = proof_evidence;
         }
         interface.proofs = typing.proofs.iter().map(|p| p.name.clone()).collect();
+        interface.certificates = certificates(&typing.proofs);
         let mut declarations = typing.declarations.clone();
         let mut ir = self.lower_if_clean(
             loaded,

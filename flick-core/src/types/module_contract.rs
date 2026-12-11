@@ -39,6 +39,7 @@ pub(crate) enum Mismatch {
 }
 
 include!("module_contract/kinds.rs");
+include!("module_contract/certificates.rs");
 
 fn contract_subst(
     requirements: &[ModuleRequirement],
@@ -81,6 +82,7 @@ fn contract_subst(
             }
             ModuleRequirement::Value { .. }
             | ModuleRequirement::Dictionary { .. }
+            | ModuleRequirement::Proof { .. }
             | ModuleRequirement::Module { .. } => {}
         }
     }
@@ -204,6 +206,9 @@ pub(crate) fn check(contract: &TypeDef, actual: &Interface) -> Vec<Mismatch> {
                     errors.push(Mismatch::Missing(from.clone()));
                 }
             }
+            ModuleRequirement::Proof { name, head, from } => {
+                errors.extend(certificate_mismatch(actual, name, head, from, &same));
+            }
             ModuleRequirement::Kind { .. } => {}
         }
     }
@@ -245,17 +250,6 @@ fn matches_child(
     let mut child = child.clone();
     super::normalize_module_interface(&mut child, parent);
     signature.accepts(&child)
-}
-
-/// The value type that can supply a constraint's dictionary.
-pub(super) fn dictionary_type(head: &Type) -> Option<Type> {
-    let (class, args) = head.spine();
-    let dictionary = match class {
-        Type::Con { module, name } => Type::con(module, &format!("{name}$Dict")),
-        Type::Var(name) => Type::Var(format!("{name}$Dict")),
-        _ => return None,
-    };
-    Some(Type::apps(dictionary, args.into_iter().cloned()))
 }
 
 /// The part of an argument visible through a parameterized module parameter. Abstract
@@ -420,6 +414,13 @@ pub(crate) fn project(contract: &TypeDef, actual: &Interface) -> Interface {
                 }
             }
             ModuleRequirement::Dictionary { .. } => {}
+            ModuleRequirement::Proof { name, .. } => projected.certificates.extend(
+                actual
+                    .certificates
+                    .iter()
+                    .filter(|c| c.proof == *name)
+                    .cloned(),
+            ),
         }
     }
     let kept =

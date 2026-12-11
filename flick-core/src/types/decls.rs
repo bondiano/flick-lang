@@ -467,6 +467,7 @@ impl Checker<'_> {
 }
 
 include!("decls_contracts.rs");
+include!("decls_contract_proofs.rs");
 include!("decls_order.rs");
 include!("decls_signatures.rs");
 
