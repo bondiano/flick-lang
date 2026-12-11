@@ -1,7 +1,11 @@
+mod pat;
+mod storage;
+mod types;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::iter;
 
-use flick_ir::{Arm, BinOp, Expr, ExprKind, IrType, Lit, Pat, Stage, Stmt, TypeRef};
+use flick_ir::{BinOp, Dict, Expr, ExprKind, Lit, Param, Pat, RecordField, Stage, TypeRef};
 use fln_literals::bigint_to_decimal;
 
 use super::ValueId;
@@ -21,6 +25,10 @@ fn list<T>(items: &[T], f: impl FnMut(&T) -> Option<CborValue>) -> Option<CborVa
         .map(CborValue::Array)
 }
 
+fn count(len: usize) -> Option<CborValue> {
+    Some(CborValue::Unsigned(u64::try_from(len).ok()?))
+}
+
 fn stage(stage: Stage) -> CborValue {
     match stage {
         Stage::Pure => CborValue::Unsigned(0),
@@ -31,24 +39,132 @@ fn stage(stage: Stage) -> CborValue {
 
 fn position(names: &[String], name: &str) -> Option<CborValue> {
     let index = names.iter().rev().position(|bound| bound == name)?;
-    Some(CborValue::Unsigned(u64::try_from(index).ok()?))
+    count(index)
+}
+
+fn position_scoped(names: &[(String, u64)], name: &str) -> Option<(u64, u64)> {
+    let (index, (_, seq)) = names
+        .iter()
+        .rev()
+        .enumerate()
+        .find(|(_, (bound, _))| bound == name)?;
+    Some((u64::try_from(index).ok()?, *seq))
 }
 
 pub(super) struct Encoder<'a> {
     origins: &'a BTreeMap<String, String>,
-    params: &'a [String],
+    /// Value local binders (`0` = innermost).
     locals: Vec<String>,
+    /// Type variable binders (`0` = innermost), paired with lexical binding sequence.
+    type_vars: Vec<(String, u64)>,
+    /// Given class-dictionary binders (`0` = innermost) from `Abstract` and `Stmt::Fun`.
+    givens: Vec<String>,
+    /// Lexical control-loop labels (`0` = innermost) from `ControlLoop`.
+    loop_labels: Vec<String>,
+    /// Local storage region binders (`0` = innermost) from `Region`, `RegionParam`, and `Borrow`.
+    regions: Vec<(String, u64)>,
+    /// Existential module binders (`0` = innermost) from `IrType::Exists`.
+    existentials: Vec<String>,
+    /// Monotonic local sequence to disambiguate shadowing between `type_vars` and `regions`.
+    next_seq: u64,
     pub(super) references: BTreeSet<ValueId>,
 }
 
 impl<'a> Encoder<'a> {
     pub(super) fn new(origins: &'a BTreeMap<String, String>, params: &'a [String]) -> Self {
-        Self {
+        let mut encoder = Self {
             origins,
-            params,
-            locals: vec![],
+            locals: Vec::new(),
+            type_vars: Vec::with_capacity(params.len()),
+            givens: Vec::new(),
+            loop_labels: Vec::new(),
+            regions: Vec::new(),
+            existentials: Vec::new(),
+            next_seq: 0,
             references: BTreeSet::new(),
+        };
+        for param in params {
+            let seq = encoder.fresh_seq();
+            encoder.type_vars.push((param.clone(), seq));
         }
+        encoder
+    }
+
+    fn fresh_seq(&mut self) -> u64 {
+        let seq = self.next_seq;
+        self.next_seq += 1;
+        seq
+    }
+
+    fn with_locals<T>(&mut self, f: impl FnOnce(&mut Self) -> Option<T>) -> Option<T> {
+        let depth = self.locals.len();
+        let out = f(self);
+        self.locals.truncate(depth);
+        out
+    }
+
+    fn with_type_vars<T>(
+        &mut self,
+        vars: &[String],
+        f: impl FnOnce(&mut Self) -> Option<T>,
+    ) -> Option<T> {
+        let depth = self.type_vars.len();
+        for var in vars {
+            let seq = self.fresh_seq();
+            self.type_vars.push((var.clone(), seq));
+        }
+        let out = f(self);
+        self.type_vars.truncate(depth);
+        out
+    }
+
+    fn with_givens<T>(
+        &mut self,
+        dicts: &[String],
+        f: impl FnOnce(&mut Self) -> Option<T>,
+    ) -> Option<T> {
+        let depth = self.givens.len();
+        self.givens.extend(dicts.iter().cloned());
+        let out = f(self);
+        self.givens.truncate(depth);
+        out
+    }
+
+    fn with_loop_label<T>(
+        &mut self,
+        label: &str,
+        f: impl FnOnce(&mut Self) -> Option<T>,
+    ) -> Option<T> {
+        let depth = self.loop_labels.len();
+        self.loop_labels.push(label.to_owned());
+        let out = f(self);
+        self.loop_labels.truncate(depth);
+        out
+    }
+
+    fn with_region<T>(
+        &mut self,
+        region: &str,
+        seq: u64,
+        f: impl FnOnce(&mut Self) -> Option<T>,
+    ) -> Option<T> {
+        let depth = self.regions.len();
+        self.regions.push((region.to_owned(), seq));
+        let out = f(self);
+        self.regions.truncate(depth);
+        out
+    }
+
+    fn with_existential<T>(
+        &mut self,
+        binder: &str,
+        f: impl FnOnce(&mut Self) -> Option<T>,
+    ) -> Option<T> {
+        let depth = self.existentials.len();
+        self.existentials.push(binder.to_owned());
+        let out = f(self);
+        self.existentials.truncate(depth);
+        out
     }
 
     fn symbol(&self, module: &str, name: &str) -> Option<CborValue> {
@@ -60,115 +176,148 @@ impl<'a> Encoder<'a> {
         ]))
     }
 
-    fn ty(&self, ty: &TypeRef) -> Option<CborValue> {
-        Some(match &**ty {
-            IrType::Named { module, name, args } => {
-                node(0, [self.symbol(module, name)?, list(args, |t| self.ty(t))?])
-            }
-            IrType::Var(name) => node(1, [position(self.params, name)?]),
-            IrType::App { head, args } => node(2, [self.ty(head)?, list(args, |t| self.ty(t))?]),
-            IrType::Fun {
-                param,
-                stage: s,
-                result,
-            } => node(3, [self.ty(param)?, stage(*s), self.ty(result)?]),
-            IrType::Tuple(fields) => node(4, [list(fields, |t| self.ty(t))?]),
-            IrType::Record { fields, tail: None } => node(
-                5,
-                [list(fields, |(label, t)| {
-                    Some(CborValue::Array(vec![label.as_str().into(), self.ty(t)?]))
-                })?],
-            ),
-            IrType::Record { tail: Some(_), .. }
-            | IrType::Forall { .. }
-            | IrType::Exists { .. } => return None,
-        })
+    fn service_symbol(&self, key: &str) -> Option<CborValue> {
+        let (module, name) = key.rsplit_once('.')?;
+        self.symbol(module, name)
     }
 
-    pub(super) fn optional_type(&self, ty: Option<&TypeRef>) -> Option<CborValue> {
-        ty.map_or(Some(CborValue::Null), |t| self.ty(t))
-    }
-
-    fn pattern(&mut self, pat: &Pat) -> Option<CborValue> {
-        Some(match pat {
-            Pat::Wild => node(0, []),
-            Pat::Bind(name) => {
-                self.locals.push(name.clone());
-                node(1, [])
-            }
-            Pat::Lit(lit) => node(2, [literal(lit)?]),
-            Pat::Tuple(parts) => node(3, [list(parts, |p| self.pattern(p))?]),
-            Pat::List(parts, rest) => node(
-                4,
-                [
-                    list(parts, |p| self.pattern(p))?,
-                    rest.as_deref()
-                        .map_or(Some(CborValue::Null), |p| self.pattern(p))?,
-                ],
-            ),
-            Pat::Record(fields) => node(
-                5,
-                [list(fields, |(name, p)| {
-                    Some(CborValue::Array(vec![
-                        name.as_str().into(),
-                        self.pattern(p)?,
-                    ]))
-                })?],
-            ),
-            Pat::Con(..) | Pat::Or(_) => return None,
-        })
-    }
-
-    fn bindings(&self, entries: &[(String, TypeRef)]) -> Option<CborValue> {
-        list(entries, |(name, ty)| {
-            Some(CborValue::Array(vec![
-                position(&self.locals, name)?,
-                self.ty(ty)?,
-            ]))
-        })
-    }
-
-    fn arm(&mut self, arm: &Arm) -> Option<CborValue> {
-        let depth = self.locals.len();
-        let fields = CborValue::Array(vec![
-            self.pattern(&arm.pat)?,
-            self.bindings(&arm.binder_types)?,
-            arm.guard
-                .as_ref()
-                .map_or(Some(CborValue::Null), |g| self.expr(g))?,
-            self.expr(&arm.body)?,
-        ]);
-        self.locals.truncate(depth);
-        Some(fields)
-    }
-
-    fn statement(&mut self, stmt: &Stmt) -> Option<CborValue> {
-        Some(match stmt {
-            Stmt::Let {
-                pat,
-                binder_types,
-                value,
-            } => {
-                let rhs = self.expr(value)?;
-                node(0, [self.pattern(pat)?, self.bindings(binder_types)?, rhs])
-            }
-            Stmt::Var { name, ty, value } => {
-                let rhs = self.expr(value)?;
-                self.locals.push(name.clone());
-                node(1, [self.optional_type(ty.as_ref())?, rhs])
-            }
-            Stmt::Assign(name, rhs) => node(2, [position(&self.locals, name)?, self.expr(rhs)?]),
-            Stmt::Expr(e) => node(3, [self.expr(e)?]),
-            Stmt::Fun { .. } => return None,
+    fn named_exprs(&mut self, fields: &[(String, Expr)]) -> Option<CborValue> {
+        list(fields, |(label, e)| {
+            Some(CborValue::Array(vec![label.as_str().into(), self.expr(e)?]))
         })
     }
 
     pub(super) fn expr(&mut self, expr: &Expr) -> Option<CborValue> {
-        let depth = self.locals.len();
-        let ty = self.optional_type(expr.ty.as_ref())?;
-        let kind = self.kind(&expr.kind)?;
-        self.locals.truncate(depth);
-        Some(CborValue::Array(vec![ty, kind]))
+        self.with_locals(|this| {
+            let ty = this.optional_type(expr.ty.as_ref())?;
+            let kind = this.kind(&expr.kind)?;
+            Some(CborValue::Array(vec![ty, kind]))
+        })
+    }
+
+    fn field_expr(&mut self, receiver: &Expr, field: &RecordField) -> Option<CborValue> {
+        let receiver = self.expr(receiver)?;
+        match field.slot {
+            None => Some(node(17, [receiver, field.label.as_str().into()])),
+            Some(slot) => Some(node(
+                34,
+                [receiver, field.label.as_str().into(), count(slot)?],
+            )),
+        }
+    }
+
+    fn each_expr(
+        &mut self,
+        stop: Option<&Expr>,
+        pat: &Pat,
+        binder_types: &[(String, TypeRef)],
+        source: &Expr,
+        body: &Expr,
+    ) -> Option<CborValue> {
+        let stop = stop.map_or(Some(CborValue::Null), |e| self.expr(e))?;
+        let source = self.expr(source)?;
+        let pat = self.pattern(pat)?;
+        let bindings = self.bindings(binder_types)?;
+        let body = self.expr(body)?;
+        Some(node(25, [stop, source, pat, bindings, body]))
+    }
+
+    fn control_loop_expr(
+        &mut self,
+        id: &str,
+        condition: Option<&Expr>,
+        body: &Expr,
+        iterable: bool,
+    ) -> Option<CborValue> {
+        self.with_loop_label(id, |this| {
+            let cond = condition.map_or(Some(CborValue::Null), |e| this.expr(e))?;
+            let body = this.expr(body)?;
+            Some(node(27, [cond, body, iterable.into()]))
+        })
+    }
+
+    fn lambda_expr(&mut self, params: &[Param], body: &Expr) -> Option<CborValue> {
+        let args = list(params, |p| {
+            Some(CborValue::Array(vec![
+                self.pattern(&p.pat)?,
+                stage(p.stage),
+                self.optional_type(p.ty.as_ref())?,
+                self.bindings(&p.binder_types)?,
+            ]))
+        })?;
+        Some(node(5, [args, self.expr(body)?]))
+    }
+
+    fn global_expr(
+        &mut self,
+        module: &str,
+        name: &str,
+        type_args: &[TypeRef],
+    ) -> Option<CborValue> {
+        let id = ValueId::new(self.origins, module, name)?;
+        let symbol = id.wire();
+        self.references.insert(id);
+        Some(node(3, [symbol, list(type_args, |t| self.ty(t))?]))
+    }
+
+    fn app_expr(
+        &mut self,
+        func: &Expr,
+        arg: &Expr,
+        s: Stage,
+        arg_first: bool,
+    ) -> Option<CborValue> {
+        Some(node(
+            4,
+            [
+                self.expr(func)?,
+                self.expr(arg)?,
+                stage(s),
+                arg_first.into(),
+            ],
+        ))
+    }
+
+    fn generate_expr(
+        &mut self,
+        body: &Expr,
+        strict: bool,
+        sync: bool,
+        limit: Option<&Expr>,
+    ) -> Option<CborValue> {
+        let limit = limit.map_or(Some(CborValue::Null), |e| self.expr(e))?;
+        Some(node(
+            18,
+            [self.expr(body)?, strict.into(), sync.into(), limit],
+        ))
+    }
+
+    fn method_expr(&mut self, dict: &Dict, name: &str, type_args: &[TypeRef]) -> Option<CborValue> {
+        Some(node(
+            20,
+            [
+                self.dict(dict)?,
+                name.into(),
+                list(type_args, |t| self.ty(t))?,
+            ],
+        ))
+    }
+
+    fn perform_expr(&self, effect: &str, op: &str, stages: &[Stage]) -> Option<CborValue> {
+        Some(node(
+            22,
+            [
+                self.service_symbol(effect)?,
+                op.into(),
+                list(stages, |s| Some(stage(*s)))?,
+            ],
+        ))
+    }
+
+    fn loop_exit_expr(&mut self, id: &str, value: Option<&Expr>) -> Option<CborValue> {
+        let target = position(&self.loop_labels, id)?;
+        let value = value.map_or(Some(CborValue::Null), |e| self.expr(e))?;
+        Some(node(28, [target, value]))
     }
 
     fn kind(&mut self, kind: &ExprKind) -> Option<CborValue> {
@@ -181,37 +330,14 @@ impl<'a> Encoder<'a> {
                 module,
                 name,
                 type_args,
-            } => {
-                let id = ValueId::new(self.origins, module, name)?;
-                let symbol = id.wire();
-                self.references.insert(id);
-                node(3, [symbol, list(type_args, |t| self.ty(t))?])
-            }
+            } => self.global_expr(module, name, type_args)?,
             E::App {
                 func,
                 arg,
                 stage: s,
                 arg_first,
-            } => node(
-                4,
-                [
-                    self.expr(func)?,
-                    self.expr(arg)?,
-                    stage(*s),
-                    (*arg_first).into(),
-                ],
-            ),
-            E::Lambda { params, body } => {
-                let args = list(params, |p| {
-                    Some(CborValue::Array(vec![
-                        self.pattern(&p.pat)?,
-                        stage(p.stage),
-                        self.optional_type(p.ty.as_ref())?,
-                        self.bindings(&p.binder_types)?,
-                    ]))
-                })?;
-                node(5, [args, self.expr(body)?])
-            }
+            } => self.app_expr(func, arg, *s, *arg_first)?,
+            E::Lambda { params, body } => self.lambda_expr(params, body)?,
             E::Block(stmts, tail) => {
                 node(6, [list(stmts, |s| self.statement(s))?, self.expr(tail)?])
             }
@@ -219,38 +345,64 @@ impl<'a> Encoder<'a> {
             E::Match(e, arms) => node(8, [self.expr(e)?, list(arms, |a| self.arm(a))?]),
             E::Tuple(es) => node(9, [list(es, |e| self.expr(e))?]),
             E::List(es) => node(10, [list(es, |e| self.expr(e))?]),
-            E::Record(fields) => node(
-                11,
-                [list(fields, |(label, e)| {
-                    Some(CborValue::Array(vec![label.as_str().into(), self.expr(e)?]))
-                })?],
-            ),
+            E::Record(fields) => node(11, [self.named_exprs(fields)?]),
             E::Binary(op, a, b) => node(12, [operator(*op), self.expr(a)?, self.expr(b)?]),
             E::Not(e) => node(13, [self.expr(e)?]),
             E::Task(e) => node(14, [self.expr(e)?]),
             E::Await(e) => node(15, [self.expr(e)?]),
             E::Ignore(e) => node(16, [self.expr(e)?]),
-            E::Field(e, f) if f.slot.is_none() => {
-                node(17, [self.expr(e)?, f.label.as_str().into()])
-            }
+            E::Field(e, f) => self.field_expr(e, f)?,
             E::Generate {
                 body,
                 strict,
                 sync,
                 limit,
-            } => node(
-                18,
-                [
-                    self.expr(body)?,
-                    (*strict).into(),
-                    (*sync).into(),
-                    limit
-                        .as_deref()
-                        .map_or(Some(CborValue::Null), |e| self.expr(e))?,
-                ],
-            ),
+            } => self.generate_expr(body, *strict, *sync, limit.as_deref())?,
             E::Yield(e) => node(19, [self.expr(e)?]),
-            _ => return None,
+            E::Method {
+                dict,
+                name,
+                type_args,
+            } => self.method_expr(dict, name, type_args)?,
+            E::Con(ctor) => node(21, [self.constructor(ctor)?]),
+            E::Perform { effect, op, stages } => self.perform_expr(effect, op, stages)?,
+            E::ServiceTag(key) => node(23, [self.service_symbol(key)?]),
+            E::Label(label) => node(24, [label.as_str().into()]),
+            E::Each {
+                stop,
+                pat,
+                binder_types,
+                source,
+                body,
+            } => self.each_expr(stop.as_deref(), pat, binder_types, source, body)?,
+            E::Loop { condition, body } => node(26, [self.expr(condition)?, self.expr(body)?]),
+            E::ControlLoop {
+                id,
+                condition,
+                body,
+                iterable,
+            } => self.control_loop_expr(id, condition.as_deref(), body, *iterable)?,
+            E::LoopExit { id, value } => self.loop_exit_expr(id, value.as_deref())?,
+            E::Dicts(inner, dicts) => node(29, [self.expr(inner)?, list(dicts, |d| self.dict(d))?]),
+            E::Abstract(dicts, inner) => {
+                let body = self.with_givens(dicts, |this| this.expr(inner))?;
+                node(30, [count(dicts.len())?, body])
+            }
+            E::Dictionary(fields) => node(31, [self.named_exprs(fields)?]),
+            E::Update(base, fields) => node(32, [self.expr(base)?, self.named_exprs(fields)?]),
+            E::RecordOverlay(left, right) => node(33, [self.expr(left)?, self.expr(right)?]),
+            E::Unwrap(e) => node(35, [self.expr(e)?]),
+            E::Neg(num, e) => node(36, [num.lang().name().into(), self.expr(e)?]),
+            E::Within(owner, inner) => {
+                node(37, [position(&self.locals, owner)?, self.expr(inner)?])
+            }
+            E::ReadOwnerEvidence => node(38, []),
+            E::WithOwnerEvidence(owner, invocation) => {
+                node(39, [self.expr(owner)?, self.expr(invocation)?])
+            }
+            E::Handle(handler) => self.handler(handler)?,
+            E::Lift(inner, value) => node(41, [self.expr(inner)?, types::lift(value)]),
+            E::Storage(storage) => self.storage(storage)?,
         })
     }
 }

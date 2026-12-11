@@ -113,4 +113,7 @@ mod vectors;
 mod address_tests;
 
 #[cfg(test)]
+mod body_tests;
+
+#[cfg(test)]
 mod cbor_tests;
