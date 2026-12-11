@@ -36,6 +36,7 @@ and [Contributed commands](../commands/)).
 | `test [paths] [--target <name>] [--vm-tier <tier>] [--filter] [--list] [--forbid-only] [--jobs] [--seed] [--timeout] [--reporter human\|json] [--watch] [--profile] [--no-native-overrides] [<backend options>]` | runs the tests of the test root with the selected target backend (see [testing](../testing/)) |
 | `fmt [paths] [--check] [--layout-only] [--stdin --stdin-filepath f]` | writes Flick sources in their canonical form: first the shorter function forms `[lint] short-functions` asks for (the safe fixes of `FLICK-T097`, checked again in the project until none is left, in at most 10 passes; `FLICK-P003` reports forms that do not settle, and the files are then only laid out), then the canonical layout ([formatting](../syntax/#formatting)); `--layout-only` lays files out only, `--check` writes nothing and fails on either difference, and `--stdin-filepath` checks the editor's text in its project in place of the file; explicit `.fln` files (or `--stdin --stdin-filepath *.fln`) are laid out; without paths the source and test roots |
 | `migrate numbered-placeholders [paths] [--write] [--json]` | renames names spelled `_1`, `_2`, … from before they became numbered placeholders, with their uses, to fresh names such as `legacy_1`; a free `_1` in an expression is a placeholder and stays, an exposed name is reported for coordination with its dependents, and parentheses mixing both are reported as ambiguous; prints the edits, writes them with `--write` and then reports what still spells a name `_1`; without paths the source and test roots |
+| `migrate explicit-std [--write\|--dry-run] [--json]` | idempotent 2-pass migration for explicit `std`: Pass 1 adds minimal direct official `[dependencies]` pinned to the default `std` release (none for Prelude-only projects, preserving existing declarations), refreshes `flick.lock` (honoring `--offline`), and reloads the package world; Pass 2 inserts sorted, deduplicated `import` declarations for `FLICK-R022` modules and `Std.Base` moved names when `prelude = false`; previews without modifying files by default (or with `--dry-run`), writes with `--write`, and refuses unsafe rewrites on homonymous local modules (`FLICK-R002`), qualifier shadowing (`FLICK-R010`), parse errors, or untrusted official sources (`FLICK-R016`) |
 | `clean [--cache]` | removes the build artifacts; `--cache` also the build cache |
 | `install [--locked]` | installs Flick `[dependencies]` from `flick.lock` and delegates target package installation to the selected backend; at a workspace root, each member's |
 | `upgrade` | updates `flick` and `flick-vm` to the latest compiler release for an `install.sh` installation on macOS or Linux. Runs outside a project too |
@@ -53,8 +54,8 @@ and [Contributed commands](../commands/)).
 | `repl [--target <name>] [--vm-tier <tier>] [--eval <phrase>]… [--keep-going] [--watch] [--listen [stdio\|<path>\|tcp]] [--connect [<path>\|tcp]] [--attach [addr]] [--attach-token-file <path>]` | starts an interactive Flick REPL session (see the [REPL reference](../repl/)) on the in-process VM (`--target vm`, default), attaches to a running VM process started with `--attach` (`flick repl --attach`), or runs on any target backend exporting `flick:backend/session@0.1.0` (`live` or `replay` mode, with `:set replay-effects <warn\|refuse>` for `replay` backends; see the target sections below); automatically loads the active project (or `--project <path>`) on the VM target; evaluates declarations, expressions, and REPL-only `let! <pattern> = <expr>` effectful bindings with persistent state, `Host.live` services, auto-awaited `Eff` tasks, `<repl:N>` input-mapped diagnostics, typed holes (`_`), `SIGINT` interruption with scope finalization (restarting unresponsive runners after a 2 s grace period), panic-recovering worker restarts, automatic dead-child crash detection (exit status, closed pipe, failed heartbeat) and recovery, bounded value/stdout printing (`:output`, `:set print-depth`, `:set print-width`), per-phrase `:set timeout <dur\|off>`, interactive TTY editing (semantic highlighting, live-session `Tab` / `Shift-Tab` IDE completion menu, multi-line editing, per-project history, Emacs/Vi modes, `:paste`, `:set editmode <emacs\|vi>`), `--watch` auto-reload on file save, non-interactive `--eval` (60s default timeout) and piped stdin reading with zero ANSI escapes (exiting `1` on error unless `--keep-going` continues before exiting `1`), and session commands (`:?`, `:t`, `:k`, `:i`, `:ls`, `:browse`, `:doc`, `:search`, `:ir`, `:bc`, `:tui`, `:debug`, `:break`, `:breaks`, `:delete`, `:continue`, `:step`, `:next`, `:finish`, `:stack`, `:frame`, `:locals`, `:abort`, per-backend code views, `:fix`, `:fix!`, `:handle`, `:provide`, `:bg`, `:jobs`, `:kill`, `:backend [name]`, `:restart`, `:rerun <n>`, `:compare [--backends <list>] [--pure] <expr>`, `:time [--runs <n>] <expr>`, `:alloc [--check-leaks] <expr>`, `:profile [--interval <n>] [--folded <file>] <expr>`, `:save <file.fl> [Module]`, `:stash <file>`, `:load <file>`, `:reload`, `:reload!`, `:module [M\|-]`, `:redef <decl>`, `:migrate <cell> <fn>`, `:set redef-mode <shadow\|hotswap>`, `:edit [n]`, `:image save\|load <file.fvm>`, `:quit`); `--listen` serves one shared project session over the versioned `flick-repl/0.1` Content-Length JSON-RPC protocol (`0600` Unix domain socket in the project cache directory by default, localhost TCP with a random bearer token in a `0600` discovery file on Windows or `--listen tcp`, or `--listen stdio` for editor-spawned processes; a second `--listen` attaches to the running server, and `--connect` attaches a terminal/piped client), supporting `describe`, `eval` (`{ text }` or `{ file, range }` preserving file spans on values and diagnostics), `evalBuffer`, `complete`, `typeAt`/`hover`, `inspect`, non-blocking cross-client `interrupt`, `restart` (applying the 3-step restore policy and broadcasting `state` with `lostBindings`), `setBackend`, `history`, and `shutdown`, plus `output`, `result`, `diagnostics`, and `state` notifications (returning JSON-RPC `-32601` for unknown methods without crashing); `:backend` lists available engines with their mode (`live`/`replay`), version, and current marker, while `:backend <name>`, `:restart`, and automatic crash/interrupt recovery all apply one unified 3-step policy — imports, declarations, `:handle`, and `:provide` replay, serializable plain-data `let!` bindings restore as pure literals without re-running effects, and non-data `let!` bindings stay in scope for `:t`/completion marked lost with an actionable `:rerun <n>` hint; `:time` measures wall time on every engine (reporting median and interquartile range for `--runs <n>`, VM dispatch/frame/native-region counts on VM, and separate build vs run times on `replay` engines), `:alloc` measures exact tier-0 VM allocations, frees, FBIP reuse, RC increments/decrements, peak live objects, and optional `--check-leaks` verification, and `:profile` deterministically samples the VM frame stack at a fixed instruction interval to print a source-mapped self/total table and optional `--folded <file>` flamegraph stacks (engines without VM counters report `not available on <backend>` instead of zeros); `:compare` runs session declarations across selected or available `vm`/`live`/`replay` backends, passes plain-data `let!` values as literals without re-running earlier effects, refuses non-data `let!` dependencies naming binding, type, and phrase, prints an aligned comparison table with separate replay build time and difference highlighting (respecting float SameValueZero and exact integer rules), refuses effectful expressions under `--pure`, and exits non-zero in `--eval` mode when backends disagree; `:save` writes deduplicated imports, the latest version of each declaration in dependency order (synthesizing missing top-level signatures and dropping shadowed definitions), and `let!` phrases inside a generated `session` function with inferred effects/errors so the saved `.fl` passes `flick check` and runs once; `:stash` writes every phrase and command verbatim (commenting failed ones) for sharing or `:load` replay (which also loads `.fl` modules into the session); `:edit` opens phrase `n` (default: last phrase) in `$VISUAL`/`$EDITOR` as a temp `.fl` file and submits only when saved with non-empty changes; `:image save\|load` persists and restores the live VM heap, bytecode, and closed interfaces in `.fvm` format (restoring `let!` data without re-running effects, marking unserializable host resources lost with `:rerun <n>`, and rejecting mismatched compiler/IR hashes naming both hashes) |
 
 At the root of a workspace without `[project]`, `check`, `build`, `test`,
-`fmt` and `clean` without paths, and `install`, run on every member,
-dependencies first.
+`fmt` and `clean` without paths, `install`, and `migrate explicit-std` run on
+every member, dependencies first.
 
 `check`, `build` and the build steps of `run`, `dev` and `test` install
 nothing, run no `main` and load no foreign module. An installed runtime
@@ -105,9 +106,12 @@ omitted) or from a third-party package named by `--from` (which conflicts with
 contributor declares one, or the sole template if it declares only one.
 Requesting an unsupported template fails with `FLICK-P060` (exit code `2`) and
 lists every available template with its summary.
-The templates of the official backends declare `std` of the compiler's
-release in `[dependencies]`, with the official packages their modules use:
-`cli` for `cli`, and `ui`, `http` and `rpc` for `fullstack`.
+The `app`, `cli`, `lib` and `fullstack` templates of the official backends
+declare `std` pinned to the default `std` release in `[dependencies]`
+(decoupled from the compiler version), with the official packages their modules
+use: `cli` for `cli`, and `ui`, `http` and `rpc` for `fullstack`. The `plugin`
+and `prelude` templates declare zero `[dependencies]` and check and build
+offline with the language `Prelude` alone.
 
 Third-party template packages (`--from <source>`) accept a local directory
 (`--from ./my-templates`), a gzipped tarball URL with its digest
@@ -396,8 +400,9 @@ backend when no target is configured.
   `--ui <specifier>` (`build`, `run`, `dev`, `test`).
 - **Project templates**: `app`, `cli` (a [`cli` block](../cli-dsl/) entry),
   `fullstack` (server and client entries sharing a [`server fn`](../server-fn/)
-  module with Vite), `lib`, and `plugin` (a library with a [plugin](../plugins/)
-  crate in `plugin/`).
+  module with Vite), `lib`, `plugin` (a Prelude-only library with a
+  [plugin](../plugins/) crate in `plugin/` and zero Flick dependencies), and
+  `prelude` (a minimal Prelude-only library with zero Flick dependencies).
 - **Client runner**: client entries (`target = "client"`) run through Vite via
   the backend's `run-client` / `dev-client` commands (requiring `"node"` in
   `[tools]`).
@@ -449,9 +454,10 @@ Selected by `--target go` or `[build] target = "go"`.
 
 - **Options (`[target.go]`)**: `--cgo` (`build`, `run`, `dev`, `test`; enables
   `CGO_ENABLED=1`, default `false`).
-- **Project templates**: `app`, `cli`, `lib`, and `plugin` (with
-  `[build] target = "go"` and `[tools] "flick/go" = ["go"]`, and no
-  `package.json`).
+- **Project templates**: `app`, `cli`, `lib`, `plugin` (Prelude-only, zero
+  Flick dependencies), and `prelude` (minimal Prelude-only library with zero
+  Flick dependencies), all with `[build] target = "go"`,
+  `[tools] "flick/go" = ["go"]`, and no `package.json`.
 - **Dependencies**: manages no foreign packages of its own; `flick install`
   handles Flick `[dependencies]` without needing Node or pnpm, while target
   package operations such as `flick add <pkg>` (without `--path`, `--git` or

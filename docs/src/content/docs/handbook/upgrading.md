@@ -89,6 +89,7 @@ change needs.
 | [Embed `flick-vm` in Rust and C applications](#embed-flick-vm-in-rust-and-c-applications) | no | — |
 | [Browser VM instantiates Tier-2 native regions via WebAssembly](#browser-vm-instantiates-tier-2-native-regions-via-webassembly) | no | — |
 | [Warm `.fvm` images on VM tiers 1 and 2 and `:image save` over `--attach`](#warm-fvm-images-on-vm-tiers-1-and-2-and-image-save-over---attach) | no | — |
+| [Explicit `std` dependencies and imports](#explicit-std-dependencies-and-imports) | yes: `flick migrate explicit-std --write` | `FLICK-R021`, `FLICK-R022`, `FLICK-R016`, `FLICK-P033`, `FLICK-P043`, `FLICK-P068` |
 
 `flick check --fix page.md` rewrites the `flick` code blocks of a Markdown
 page, each checked on its own.
@@ -133,6 +134,8 @@ to return `User` cannot return a new field or a different field type unless
 its result type changes too. See [Records and instances](../../spec/03b-records-and-instances/).
 
 ## `std` comes from a package
+
+> For the subsequent cutover requiring explicit `[dependencies]` and explicit module imports outside `Std.Prelude`, see [Explicit `std` dependencies and imports](#explicit-std-dependencies-and-imports).
 
 In 0.1.0 `std` was built into the compiler. Now the compiler holds only the
 core modules, and `std` is a package. A project that does not name `std` in
@@ -1324,6 +1327,115 @@ works from `flick repl --attach`, omitting live OS host resources (such as
 remains unavailable on an attached REPL). `:redef type ... with <fn>` also
 scans project-loaded modules' `Ref` globals (including private bindings in the
 active `:module`) alongside REPL phrases and deduplicates `:redef` targets when
-a type signature accompanies `let`. See
-[Hot-reloading an HTTP server on the VM](../hot-reload-http/). Existing Flick
+a type signature accompanies `let`. See [Hot-reloading an HTTP server on the VM](../hot-reload-http/). Existing Flick
 sources require no edits.
+
+## Explicit `std` dependencies and imports
+
+Projects no longer depend on `std` or the other official packages (`stream`, `process`, `ui`, `http`, `rpc`, `observability`, `cli`, `js`) implicitly. Without `[dependencies]` entries, a project sees only the language's built-in `Prelude` (`Int`, `Float`, `Bool`, `String`, `Bytes`, `Char`, `Option`, `Result`, `List` type and constructors, `Array`, `Eq`, `Ord`, `Show`, `Num`, core effects) and builds offline with zero package dependencies.
+
+Declaring `std` directly in `[dependencies]` brings `Std.Prelude` (`List`, `String`, `Option`, `Result`, `Int`, `Float`, `Layer`, `Fail`, `identity`, `Semigroup`, `Monoid`, `Foldable`, `Traversable`, `Into`, `TimeoutError`, and `codec` helpers) into scope unless you opt out with `prelude = false`. Every other official module (`Host`, `Platform`, `Duration`, `HashMap`, `Test`, `Http.*`, `Ui`, `Cli`, `Server`, …) requires an explicit `import`.
+
+> `flick upgrade` remains the compiler self-update command (it updates the `flick` and `flick-vm` binaries). To migrate a project's manifests and imports, use `flick migrate explicit-std`.
+
+### Automated migration with `flick migrate explicit-std`
+
+Preview the planned manifest and source edits without changing files (default, or explicit `--dry-run`; pass `--json` for structured output):
+
+```sh
+flick migrate explicit-std
+flick migrate explicit-std --dry-run --json
+```
+
+Apply the migration, refresh `flick.lock` (pass `--offline` when installing from a local store or release seed), and verify:
+
+```sh
+flick migrate explicit-std --write
+flick check
+flick install --locked --offline
+```
+
+`flick migrate explicit-std` runs in two passes (and runs on every member from a workspace root):
+
+1. **Manifest dependencies & lockfile:** Scans `source-dir`, `test-dir`, `proof-dir`, and `*.test.fl` companions to add only the minimal direct official dependencies pinned to the default `std` release. Prelude-only projects receive no `std` entry, and existing entries (such as `{ path = ... }` or `{ version = ..., prelude = false }`) are preserved untouched. With `--write`, `flick.lock` is refreshed and the compiler reloads the updated package world before Pass 2.
+2. **Missing imports:** Re-checks all project modules in the updated world and inserts sorted, deduplicated `import` lines for every `FLICK-R022` module (and `import Std.Base exposing (...)` for moved Prelude names when `std` sets `prelude = false`). Running `flick migrate explicit-std --write` a second time makes zero edits.
+
+### Before and after
+
+Before (`flick.toml` without `std`, and a module relying on implicit imports):
+
+```toml
+schema-version = 1
+
+[project]
+kind = "app"
+entry = "App.Main"
+source-dir = "src"
+
+[build]
+target = "vm"
+```
+
+```flick fail R022
+module App.Main exposing (main)
+
+main : Unit ->{Host.Console} Unit
+let main () =
+  let label = if Duration.is_zero Duration.zero then "ok" else "no"
+  Platform.stdout_line (label ++ ":" ++ show (List.map (* 2) [1, 2]))
+```
+
+After `flick migrate explicit-std --write`:
+
+```toml
+schema-version = 1
+
+[project]
+kind = "app"
+entry = "App.Main"
+source-dir = "src"
+
+[dependencies]
+std = "0.3.0"
+
+[build]
+target = "vm"
+```
+
+```flick
+module App.Main exposing (main)
+
+import Duration
+import Host
+import Platform
+
+main : Unit ->{Host.Console} Unit
+let main () =
+  let label = if Duration.is_zero Duration.zero then "ok" else "no"
+  Platform.stdout_line (label ++ ":" ++ show (List.map (* 2) [1, 2]))
+```
+
+Commit the updated `flick.toml`, `flick.lock`, and `.fl` files. Subsequent offline and CI builds can verify the lockfile with `flick install --locked --offline`.
+
+### Diagnostic codes
+
+| Code | Meaning | How to resolve |
+| - | - | - |
+| `FLICK-R021` | Module, moved Prelude name (`identity`, `Monoid`, …), plugin block, or derive belongs to an official package not declared in `[dependencies]` | Run `flick migrate explicit-std --write` or add the suggested package version to `[dependencies]` |
+| `FLICK-R022` | Module of a declared official package outside `Std.Prelude` is used without an explicit `import` | Run `flick migrate explicit-std --write` or `flick check --fix` to insert `import <Module>` |
+| `FLICK-R016` | Official package comes from an untrusted source (cannot provide `@lang` or runtime bindings) | Declare the package from an official release, `FLICK_STD_PATH`, or the compiler checkout |
+| `FLICK-P033` | Package `[package] flick` constraint requires another compiler version | Align the pinned official package version with the installed compiler |
+| `FLICK-P068` | Official package declares a different `[package] roles` ABI version | Update the pinned official package version to match the compiler's roles version |
+| `FLICK-P043` | Official package (`std`) does not check against this compiler or its roles do not fit | Update the pinned official package (or local checkout path) to match the compiler |
+
+### Ambiguous cases and safety
+
+`flick migrate explicit-std` refuses unsafe automatic rewrites rather than silently corrupting files:
+
+- **Homonymous local modules (`FLICK-R002`):** If your project defines a local module with the same name as an official module in a package it also needs (for example `src/List.fl`, `src/Duration.fl`, `src/Monoids.fl`, or `src/Server.fl`), the migration reports the colliding module and file path and makes no edits. Rename the local module (for example `src/App/List.fl`) and re-run. Prelude-only projects that do not need `std` may keep local modules of any name.
+- **Qualifier shadowing (`FLICK-R010`):** If a file defines a local `type`, `service`, or `import Other as Foo` alias with the same name as an official module `Foo` it also references, the migration reports the exact location and skips inserting `import Foo`. Rename the local binding/alias or add an aliased import such as `import Duration as StdDuration`.
+- **Parse errors (`FLICK-S*`) and untrusted sources (`FLICK-R016`):** Any syntax error or untrusted official-package override aborts the migration before modifying files.
+
+### Project templates
+
+Official `plugin` and new `prelude` templates (`flick new demo --template prelude`, available for both JS and Go) declare zero `[dependencies]` and check and build offline without `std`. The `app`, `cli`, `lib`, and `fullstack` templates pin the default `std` release version (decoupled from the compiler version) alongside any extra official packages they use.
