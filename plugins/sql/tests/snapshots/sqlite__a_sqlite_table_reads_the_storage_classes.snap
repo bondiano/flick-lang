@@ -1,0 +1,7 @@
+---
+source: plugins/sql/tests/sqlite.rs
+expression: code
+---
+type alias Notes = { id : Int64; body : String; score : (Option Float); pinned : Bool; raw : (Option Bytes) }
+Notes$table : (Sql.Table "notes" { id : (Sql.Column Int64 Sql.NonNull Sql.Defaulted); body : (Sql.Column String Sql.NonNull Sql.Required); score : (Sql.Column Float Sql.Nullable Sql.Defaulted); pinned : (Sql.Column Bool Sql.NonNull Sql.Defaulted); raw : (Sql.Column Bytes Sql.Nullable Sql.Defaulted) })
+let Notes$table = (Sql.make_table ({ name = "notes"; columns = [(Sql.Derive.plain "id" "integer" false (Sql.Derive.same : (Sql.Derive.Same Int64 _))), (Sql.Derive.plain "body" "text" false (Sql.Derive.same : (Sql.Derive.Same String _))), (Sql.Derive.plain "score" "real" true (Sql.Derive.same : (Sql.Derive.Same Float _))), (Sql.Derive.plain "pinned" "bool" false (Sql.Derive.same : (Sql.Derive.Same Bool _))), (Sql.Derive.plain "raw" "blob" true (Sql.Derive.same : (Sql.Derive.Same Bytes _)))] } : _))

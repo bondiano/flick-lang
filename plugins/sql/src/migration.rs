@@ -14,7 +14,7 @@ use flick_plugin::{Arena, Block, Builder, Decl, Diagnostic, Expr, Field, NodeId,
 use serde::{Deserialize, Serialize};
 
 use crate::ddl::{self, located};
-use crate::dialect;
+use crate::dialect::Dialect;
 use crate::shown::{Named, Shown, ShownColumn};
 use crate::table::MALFORMED;
 
@@ -107,11 +107,13 @@ pub fn collect(blocks: &[Block]) -> State {
             let mut columns = Vec::new();
             for c in &t.columns {
                 let words: Vec<&str> = c.ty.iter().map(String::as_str).collect();
-                let known = dialect::column_type(&words)
+                let known = Dialect::Postgres
+                    .column_type(&words)
                     .filter(|sql| sql.words.split(' ').count() == words.len());
                 let Some(sql) = known else {
                     let (j, at) = located(c.range);
-                    let known: Vec<&str> = dialect::TYPES.iter().map(|t| t.words).collect();
+                    let known: Vec<&str> =
+                        Dialect::Postgres.types().iter().map(|t| t.words).collect();
                     let message = format!(
                         "unknown SQL type `{}`; known: {}",
                         c.ty.join(" "),

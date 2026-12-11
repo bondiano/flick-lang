@@ -21,6 +21,8 @@ mod write;
 
 use flick_plugin::{Arena, Block, Compiler, Diagnostic, Fact, Place, Span, TokenKind};
 
+use crate::UNSUPPORTED;
+use crate::dialect::Dialect;
 use crate::shown::{Shown, ShownColumn};
 use crate::table::MALFORMED;
 pub use format::format;
@@ -229,6 +231,7 @@ pub enum Phase {
 /// the tables and aliases, the terms that must be `Bool`, what is wrong.
 pub struct Cx<'b> {
     pub block: &'b Block,
+    pub dialect: Dialect,
     pub compiler: &'b mut dyn Compiler,
     pub binder: Option<String>,
     pub tables: Vec<Table>,
@@ -247,6 +250,24 @@ impl Cx<'_> {
     pub fn error(&mut self, code: &str, span: Span, message: impl Into<String>) {
         self.wrong
             .push(Diagnostic::error(message, span).with_code(code));
+    }
+
+    /// `what` at `span`, which the dialect does not support.
+    pub fn unsupported(&mut self, span: Span, what: &str) {
+        let message = format!("{what} is not supported for {}", self.dialect.title());
+        self.error(UNSUPPORTED, span, message);
+    }
+
+    /// The term and the kind of `count`: a 64-bit integer in SQLite, a
+    /// `BigInt` from PostgreSQL's `bigint`.
+    pub fn counted(&self) -> (&'static str, Known) {
+        match self.dialect {
+            Dialect::Postgres => ("counted", Known::Kind("bigint".into(), "BigInt".into())),
+            Dialect::Sqlite => (
+                "counted_sqlite",
+                Known::Kind("integer".into(), "Int64".into()),
+            ),
+        }
     }
 
     fn proxy(&mut self) -> usize {
@@ -341,7 +362,11 @@ impl Cx<'_> {
 }
 
 /// The code of the query `block`, or what is wrong with it.
-pub fn expand(block: &Block, compiler: &mut dyn Compiler) -> Result<Arena, Vec<Diagnostic>> {
+pub fn expand(
+    block: &Block,
+    dialect: Dialect,
+    compiler: &mut dyn Compiler,
+) -> Result<Arena, Vec<Diagnostic>> {
     let toks = parse::tokens(block, block.body().rest());
     let binder = (block.arguments().first())
         .filter(|t| t.kind == TokenKind::Ident)
@@ -353,6 +378,7 @@ pub fn expand(block: &Block, compiler: &mut dyn Compiler) -> Result<Arena, Vec<D
     let parsed = parse::query(binder, &toks, block.whole()).map_err(|d| vec![d])?;
     let mut cx = Cx {
         block,
+        dialect,
         compiler,
         binder: parsed.binder.as_ref().map(|b| b.text.clone()),
         tables: Vec::new(),
@@ -433,7 +459,7 @@ pub fn declared_types(block: &Block) -> Option<Vec<(String, String)>> {
 /// What only the types of the code show: arithmetic on a type SQL cannot
 /// compute, and a template in `is_in` whose row is not one column of the
 /// value's type.
-pub fn check(block: &Block, facts: &[Fact]) -> Vec<Diagnostic> {
+pub fn check(block: &Block, dialect: Dialect, facts: &[Fact]) -> Vec<Diagnostic> {
     let toks = parse::tokens(block, block.body().rest());
     let Ok(parsed) = parse::query(None, &toks, block.whole()) else {
         return Vec::new();
@@ -484,15 +510,24 @@ pub fn check(block: &Block, facts: &[Fact]) -> Vec<Diagnostic> {
         let Some(exact) = &fact.ty.exact else {
             continue;
         };
-        let numeric = matches!(
-            exact.as_str(),
-            "Prelude.Int" | "Prelude.Float" | "Prelude.BigInt" | "BigDecimal.BigDecimal"
-        );
+        let (numeric, names) = match dialect {
+            Dialect::Postgres => (
+                matches!(
+                    exact.as_str(),
+                    "Prelude.Int" | "Prelude.Float" | "Prelude.BigInt" | "BigDecimal.BigDecimal"
+                ),
+                "`Float`, `BigInt` or `BigDecimal`",
+            ),
+            Dialect::Sqlite => (
+                matches!(
+                    exact.as_str(),
+                    "Prelude.Int" | "Prelude.Int64" | "Prelude.Float"
+                ),
+                "`Int64` or `Float`",
+            ),
+        };
         if !numeric {
-            let message = format!(
-                "`{op}` in SQL takes `Float`, `BigInt` or `BigDecimal`, not `{}`",
-                fact.ty.shown
-            );
+            let message = format!("`{op}` in SQL takes {names}, not `{}`", fact.ty.shown);
             out.push(Diagnostic::error(message, span).with_code(MALFORMED));
         }
     }

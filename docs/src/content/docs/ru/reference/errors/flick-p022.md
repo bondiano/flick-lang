@@ -1,9 +1,9 @@
 ---
 title: "FLICK-P022"
-source_hash: "b5e80aeb7775784f"
+source_hash: "280086c03807d61f"
 ---
 
-`[sql] dialect` в `flick.toml` обозначает диалект SQL, известный Flick, но пока не проверяемый: `mysql`, `sqlite`, `clickhouse` или `oracle`. Поддерживается только `postgresql`; он также является значением по умолчанию.
+`[sql] dialect` в `flick.toml` обозначает диалект SQL, известный Flick, но пока не проверяемый: `mysql`, `clickhouse` или `oracle`. Поддерживаются `postgresql`, используемый по умолчанию, и `sqlite`.
 
 ```toml
 [sql]

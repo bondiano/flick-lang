@@ -1,6 +1,6 @@
 ---
 title: "Проект"
-source_hash: dd65f9a98935820d
+source_hash: 42cebae3447a5774
 ---
 
 Проект — каталог с `flick.toml` (см. [CLI компилятора](../cli/)).
@@ -63,7 +63,7 @@ max-params = 5
 | `build.solver-steps` | число шагов разрешения экземпляров классов для одного определения | `100000` |
 | `build.solver-depth` | глубина вложенности ограничений классов | `256` |
 | `build.labels` | что release-сборка помечает `Module.name` для инструментов отладки: `"all"` (значения всех типов с `@label`: атомы, представления, actions), `"components"` (значения вида `component`: представления и actions) или `"none"`; debug помечает всё; `flick build --labels` переопределяет | `"all"` |
-| `sql.dialect` | диалект SQL для `sql table` и `sql { … }` (см. [запросы SQL](../sql/)): `"postgresql"`; `"mysql"`, `"sqlite"`, `"clickhouse"` и `"oracle"` распознаются, но пока не поддерживаются | `"postgresql"` |
+| `sql.dialect` | диалект SQL для `sql table` и `sql { … }` (см. [запросы SQL](../sql/)): `"postgresql"` или `"sqlite"`; `"mysql"`, `"clickhouse"` и `"oracle"` распознаются, но пока не поддерживаются | `"postgresql"` |
 | `lint.allow` | коды предупреждений, о которых не сообщается, например `"FLICK-T021"`; ошибки отключить нельзя | `[]` |
 | `lint.no-let-assert` | `true` делает каждый `let assert` ошибкой (`FLICK-T027`) в `flick check`, `build`, `test` и в редакторе | `false` |
 | `lint.short-functions` | `"require"` делает `fun`, секцию, дырку применения или композицию, у которой есть более короткая равносильная форма (сама функция, аксессор, оператор, частичное применение, секция оператора или выражения, дырка применения), ошибкой с безопасным исправлением (`FLICK-T097`), `"warn"` — предупреждением, `"off"` ничего не сообщает | `"require"` |

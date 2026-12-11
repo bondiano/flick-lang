@@ -20,7 +20,10 @@ use crate::types::{GoalSyntax, GoalType, ProofInfo, Range, Typing, goal_syntax};
 use crate::types::{ProofEvidence, ProofStatus};
 use flick_ir::{Dict, InstanceInfo};
 
+pub use certificates::replay_certificates;
+
 mod bundles;
+mod certificates;
 #[cfg(not(target_arch = "wasm32"))]
 mod evidence;
 #[cfg(not(target_arch = "wasm32"))]

@@ -91,6 +91,13 @@ pub struct RunArguments {
     #[arg(long = "attach-token-file", value_name = "PATH")]
     pub attach_token_file: Option<PathBuf>,
 
+    /// After the app ends, print on stderr the regions it opened, the
+    /// resources acquired into each with the source line of the
+    /// acquisition, and the order each region closed them (only for `run`,
+    /// on a target whose runtime writes the trace).
+    #[arg(long)]
+    pub resources: bool,
+
     /// Backend-declared options parsed from the command line.
     #[arg(skip)]
     pub backend_options: BTreeMap<String, Vec<String>>,

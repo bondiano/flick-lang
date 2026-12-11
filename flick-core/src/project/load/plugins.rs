@@ -245,7 +245,8 @@ impl Loader<'_> {
             .map(|r| (r.head.clone(), std.to_owned()))
             .collect();
         plugins.entry(std.to_owned()).or_insert_with(|| {
-            first_party::plugin(std).ok_or_else(|| format!("`{std}` has no linked plugin"))
+            first_party::plugin_for(std, self.sql_dialect())
+                .ok_or_else(|| format!("`{std}` has no linked plugin"))
         });
         for import in m.syntax.imports.iter().filter(|i| !i.plugins.is_empty()) {
             let module = &import.module;
@@ -435,6 +436,12 @@ fn refusal(found: &Found, package: &str, d: &flick_plugin::Diagnostic) -> Diagno
 }
 
 impl Loader<'_> {
+    /// `[sql] dialect` of the project, which the plugin linked into the
+    /// compiler checks `sql` blocks for; PostgreSQL without a project.
+    pub(super) fn sql_dialect(&self) -> &'static str {
+        self.project.map_or("", |p| p.config.sql_dialect)
+    }
+
     /// The component of the plugin of the dependency `package`.
     #[cfg_attr(not(feature = "native-project"), allow(clippy::unused_self))]
     pub(super) fn component(&self, package: &str) -> Option<&Path> {

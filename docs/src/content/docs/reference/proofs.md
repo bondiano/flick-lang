@@ -326,6 +326,9 @@ A dictionary with no definition to read is outside the domain
 (`FLICK-T082`): a parameter, a call written in the goal, or foreign code.
 Name the dictionary first, as `good` above. The module is checked again on
 every run, so an edit of a definition the bundle reads is checked again.
+A [module contract](../modules/#module-contracts-and-parameterized-modules)
+can ask for a dictionary together with its certificate, as
+`proof name where lawful C T from value`.
 
 ## Proof modules and `flick prove`
 

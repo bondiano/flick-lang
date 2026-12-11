@@ -1,8 +1,9 @@
 //! `proof name params where goal = proof`, and `law name params where goal`
-//! in a class: a statement about the module's
-//! definitions and its proof, which the compiler checks and erases. The goal
-//! and the proof are ordinary expressions, except a `same_type` goal, whose
-//! two arguments are types, and a premise parameter `(h : goal)`.
+//! in a class: a statement about the module's definitions and its proof,
+//! which the compiler checks and erases. The goal and the proof are ordinary
+//! expressions, except a `same_type` goal, whose two arguments are types, and
+//! a premise parameter `(h : goal)`. A module contract states a proof the
+//! module must declare as `proof name params where goal`, without one.
 
 use super::{Ctx, Parser, expr, pattern, types};
 use crate::syntax::kind::SyntaxKind as K;
@@ -22,6 +23,15 @@ pub(super) fn proof_decl(p: &mut Parser) {
     if p.expect(K::Eq) {
         p.body(K::Block, expr::stmt);
     }
+    p.complete(m, K::ProofDecl);
+}
+
+/// `proof name params where goal` in a module contract: a statement the
+/// module must prove, with no proof of its own.
+pub(super) fn proof_requirement(p: &mut Parser) {
+    let m = p.start();
+    p.bump_as(K::ProofKw);
+    statement(p);
     p.complete(m, K::ProofDecl);
 }
 

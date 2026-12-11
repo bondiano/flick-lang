@@ -16,15 +16,19 @@ pub use crate::types::Variance;
 use crate::types::{Instance, ModuleSignature, Type, TypeDef};
 
 mod abi;
+mod certificate;
+mod invariant;
 mod template;
 pub use abi::{Abi, ConstructorAbi, Data, Dictionary, Summary, Target};
+pub use certificate::{Certificate, certificates};
+pub use invariant::{CheckOf, Invariant};
 pub use template::{
     BindingOrigin, CalleeOrigin, ExpansionFrame, LexicalScope, ModuleTemplate, StaticArgument,
     StaticBinding, StaticCapture, StaticMember,
 };
 
 /// Bumped for schema changes or incompatible embedded-IR execution contracts.
-pub const IFACE_VERSION: u32 = 48;
+pub const IFACE_VERSION: u32 = 49;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -118,53 +122,6 @@ pub struct Export {
 pub struct Hidden {
     pub name: String,
     pub parent: String,
-}
-
-/// The invariant of a type: the type, its hidden constructor, the
-/// companions of its check and value, the member that proves one, its base
-/// and what its check is of the parameter. An importer validates it against
-/// the exports before it proves anything with it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Invariant {
-    pub module: String,
-    pub ty: String,
-    pub constructor: String,
-    pub check: String,
-    pub value: String,
-    pub prove: String,
-    /// `Int`, `Float`, `String` or `Bool`.
-    pub base: String,
-    pub summary: CheckOf,
-}
-
-/// The check of an invariant, of its parameter, in the order it runs.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum CheckOf {
-    Const(bool),
-    Not(Box<CheckOf>),
-    And(Box<CheckOf>, Box<CheckOf>),
-    Or(Box<CheckOf>, Box<CheckOf>),
-    /// `f x` of a top-level function that takes no dictionary.
-    Call {
-        module: String,
-        name: String,
-    },
-    /// The parameter itself, a `Bool`.
-    Truth,
-    /// `x op c`: `<`, `<=`, `>`, `>=`; an `Int` or the bits of a finite `Float`.
-    Compare {
-        op: String,
-        int: Option<i32>,
-        float: Option<u64>,
-    },
-    /// `x == c`: a number by its bits, a text or a `Bool`.
-    Equals {
-        number: Option<u64>,
-        text: Option<String>,
-        boolean: Option<bool>,
-    },
-    Opaque,
 }
 
 /// A non-public definition required to interpret a public type. This does not
@@ -262,6 +219,9 @@ pub struct Interface {
     /// as `M.name` (`docs/formal/proofs.md` §7). A proof is no value.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub proofs: Vec<String>,
+    /// Which of `proofs` certify a named dictionary, for module contracts.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub certificates: Vec<Certificate>,
     /// How compiled code represents what the module defines; written by a build.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub abi: Option<Abi>,

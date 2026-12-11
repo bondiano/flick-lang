@@ -1,0 +1,91 @@
+---
+source: plugins/sql/tests/sqlite.rs
+expression: code
+---
+Sql.Derive.with (Sql.Proxy ()) (fun px0 ->
+  (Sql.Derive.with (Sql.Proxy ()) (fun px1 ->
+    (Sql.Derive.with (Sql.Proxy ()) (fun px2 ->
+      (Sql.Derive.with (Sql.Proxy ()) (fun px3 ->
+        (Sql.Derive.with floor (fun c0 ->
+          (Sql.Derive.with floor (fun c1 ->
+            (Sql.Derive.with 10 (fun l0 ->
+              (Sql.Derive.query_sqlite
+                ((fun p ->
+                  (Sql.Derive.with ((Sql.Derive.columns Notes.table) : _) (fun a0 ->
+                    (Sql.Derive.checked
+                      [
+                        (Sql.Derive.tested (Sql.Derive.sqlite_param px1 c0)),
+                        (Sql.Derive.equal
+                          (Sql.Derive.value (a0).score)
+                          (Sql.Derive.sqlite_param px2 c1)),
+                        (Sql.Derive.equal (Sql.Derive.value (a0).id) ((p).since : _)),
+                        true,
+                        (Sql.Derive.truth true),
+                        (Sql.Derive.whole l0),
+                        (Sql.Derive.typed_by px1 c0),
+                        (Sql.Derive.typed_by px2 c1),
+                        (Sql.Derive.typed_by px3 l0),
+                      ]
+                      {
+                        body = (Sql.Derive.value (a0).body)
+                        score = (Sql.Derive.maybe (Sql.Derive.value (a0).score))
+                      })
+                  ))
+                ) : ({ since : _ } -> _))
+                {
+                  text =
+                    "SELECT \"n\".\"body\" AS \"body\", \"n\".\"score\" AS \"score\" FROM \"notes\" AS \"n\" WHERE ((\"n\".\"id\" >= ?1) AND (((?2 IS NULL) OR (\"n\".\"score\" >= ?3)))) ORDER BY \"n\".\"id\" DESC LIMIT ?4"
+                  tables = [(Sql.Derive.erase Notes.table)]
+                  params = [
+                    (Sql.Derive.erase {
+                      name = "since"
+                      nullable = false
+                      table = 0
+                      column = "id"
+                      via = false
+                    }),
+                    (Sql.Derive.erase {
+                      name = "$floor"
+                      nullable = (Sql.sqlite_nullable_of (Sql.Derive.like px1))
+                      sql_kind = (Sql.sqlite_kind_of (Sql.Derive.like px1))
+                      value = c0
+                    }),
+                    (Sql.Derive.erase {
+                      name = "$floor"
+                      nullable = (Sql.sqlite_nullable_of (Sql.Derive.like px2))
+                      table = 0
+                      column = "score"
+                      via = false
+                      value = c1
+                    }),
+                    (Sql.Derive.erase {
+                      name = ""
+                      nullable = false
+                      sql_kind = (Sql.sqlite_kind_of (Sql.Derive.like px3))
+                      value = l0
+                    }),
+                  ]
+                  columns = [
+                    (Sql.Derive.erase {
+                      name = "body"
+                      nullable = false
+                      table = 0
+                      column = "body"
+                      via = false
+                    }),
+                    (Sql.Derive.erase {
+                      name = "score"
+                      nullable = true
+                      table = 0
+                      column = "score"
+                      via = false
+                    }),
+                  ]
+                })
+            ))
+          ))
+        ))
+      ))
+    ))
+  ))
+)
