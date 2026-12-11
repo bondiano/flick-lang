@@ -94,7 +94,7 @@ func (c *rpcSocketClient) ensure(fb *Fiber) (rpcSocket, *lockedParser) {
 			c.seen, c.pinged, c.stopPing = time.Now(), false, make(chan struct{})
 			parser, stop := c.parser, c.stopPing
 			c.mu.Unlock()
-			concurrent.Store(true)
+			markConcurrent()
 			go c.readLoop(sock, parser)
 			go c.pingLoop(sock, parser, stop)
 			return sock, parser

@@ -15,6 +15,7 @@ type Context = context.Context
 // call may still be running, so the innermost owner waits for it to end
 // before releasing resources, as the JS runtime waits for a promise.
 func ForeignAsync(fb *Fiber, call func(Context) Value) Value {
+	markConcurrent()
 	ctx, cancel := context.WithCancel(context.Background())
 	type result struct {
 		value Value

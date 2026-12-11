@@ -109,7 +109,7 @@ func equalValues(a, b Value, strictZero bool) bool {
 		// a dictionary a value of a GADT holds: the fields beside it decide
 		_, ok := b.(gadtDict)
 		return ok
-	case Fn, Fn2, Fn3, Poly:
+	case Fn, Fn2, Fn3, DirectOp1, DirectOp2, Poly:
 		// functions compare by identity on the JS target; Go cannot compare them
 		return false
 	case int8, int16, int32, int64, uint8, uint16, uint32, uint64, string, bool, UnitType:

@@ -29,14 +29,14 @@ var (
 
 func makeHostClock() *Record {
 	return record(Rec(
-		"current_time_millis", Fn(func(_ *Fiber, _ Value) Value {
-			return Eff(func(fb *Fiber) Value { return ClockCurrentTimeMillis(fb) })
+		"current_time_millis", DirectOp1(func(fb *Fiber, _ Value) Value {
+			return ClockCurrentTimeMillis(fb)
 		}),
-		"current_time_nanos", Fn(func(_ *Fiber, _ Value) Value {
-			return Eff(func(fb *Fiber) Value { return ClockCurrentTimeNanos(fb) })
+		"current_time_nanos", DirectOp1(func(fb *Fiber, _ Value) Value {
+			return ClockCurrentTimeNanos(fb)
 		}),
-		"monotonic_time_nanos", Fn(func(_ *Fiber, _ Value) Value {
-			return Eff(func(fb *Fiber) Value { return ClockMonotonicTimeNanos(fb) })
+		"monotonic_time_nanos", DirectOp1(func(fb *Fiber, _ Value) Value {
+			return ClockMonotonicTimeNanos(fb)
 		}),
 	))
 }

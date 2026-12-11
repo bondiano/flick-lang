@@ -572,7 +572,7 @@ func RpcListenTcp(fb *Fiber, options, group, handlers Value) Value {
 	if err != nil {
 		return Fail(rpcServeError(err.Error()))
 	}
-	concurrent.Store(true)
+	markConcurrent()
 	go func() {
 		for {
 			conn, err := l.Accept()

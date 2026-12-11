@@ -254,7 +254,7 @@ func previewJSON(v Value) (string, bool) {
 		return ShowNumber(x), true
 	case *big.Int:
 		return QuoteJSON(x.String() + "n"), true
-	case Fn, Fn2, Fn3, Poly:
+	case Fn, Fn2, Fn3, DirectOp1, DirectOp2, Poly:
 		return `"<function>"`, true
 	case *Redacted:
 		return `"<redacted>"`, true // its toJSON
@@ -472,6 +472,7 @@ type Suite struct {
 // `--watched` run, the end of stdin) stopped the run after every running
 // test's cleanup.
 func RunTests(fb *Fiber, suites []Suite) {
+	markConcurrent()
 	outMu.Lock()
 	outWriter()
 	outMu.Unlock()

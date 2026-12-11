@@ -65,6 +65,7 @@ impl<'a> Gen<'a> {
                 // or gives a Go type is wrapped in one that converts them
                 let nullary = types.nullary;
                 let plain = n == 0 && effects == 0 && !types.any();
+                let direct_eff = n == 0 && !nullary && !types.any();
                 match params {
                     0 => Code::call(call(
                         a,
@@ -75,6 +76,12 @@ impl<'a> Gen<'a> {
                         call(a, "flickrt.Curry0", [a.text(a.alloc_str(&f))]).into()
                     }
                     1 if plain => self.code(&f),
+                    1 if direct_eff && effects == 0b01 => {
+                        call(a, "flickrt.DirectOp1", [a.text(a.alloc_str(&f))]).into()
+                    }
+                    2 if direct_eff && effects == 0b10 => {
+                        call(a, "flickrt.DirectOp2", [a.text(a.alloc_str(&f))]).into()
+                    }
                     // the Go function itself is the value: nothing wraps it
                     2 | 3 if plain => call(
                         a,

@@ -366,8 +366,6 @@ var _ = registerHost("Host.Process", makeHostProcess)
 
 func makeHostProcess() *Record {
 	return record(Rec(
-		"spawn", Fn(func(_ *Fiber, command Value) Value {
-			return Eff(func(fb *Fiber) Value { return ChildProcessSpawn(fb, command) })
-		}),
+		"spawn", DirectOp1(ChildProcessSpawn),
 	))
 }

@@ -314,6 +314,7 @@ func failCaught(fb *Fiber, catchFn Value, recovered any) Value {
 // in a goroutine. Interruption cancels ctx immediately and tracks goroutine completion
 // on fb.owner; errors and panics are mapped through catchFn on the calling fiber.
 func ForeignAsyncCatch(fb *Fiber, call func(Context) (Value, error), catchFn Value) Value {
+	markConcurrent()
 	ctx, cancel := context.WithCancel(context.Background())
 	type result struct {
 		value    Value
