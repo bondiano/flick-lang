@@ -106,6 +106,7 @@ impl<'n> Checker<'_> {
             fields: None,
             generic: Some(info),
             enumerates: None,
+            via: None,
         })
     }
 

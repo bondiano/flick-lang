@@ -77,6 +77,7 @@ codegen/generic
 codegen/defaults
 codegen/default_signatures
 codegen/derive_default
+codegen/deriving_via
 codegen/value_defaults
 codegen/exports
 codegen/numbers

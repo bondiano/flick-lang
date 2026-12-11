@@ -8,6 +8,7 @@ use super::solve::Outcome;
 use super::{Dict, STRUCTURAL, has_metas, split, which};
 use crate::diagnostics::{Diagnostic, codes};
 use crate::iface::{Entity, Namespace};
+use crate::source::Span;
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
 use crate::types::Checker;
@@ -19,10 +20,13 @@ use crate::types::ty::{Binder, Type};
 
 impl<'n> Checker<'_> {
     pub(super) fn derive(&mut self, decl: &'n Node) -> Vec<Declared<'n>> {
-        let Some(clause) = decl.nodes().find(|n| n.kind == K::DerivingClause) else {
+        let clauses: Vec<&Node> = decl
+            .nodes()
+            .filter(|n| n.kind == K::DerivingClause)
+            .collect();
+        if clauses.is_empty() {
             return Vec::new();
-        };
-        let span = self.span(clause);
+        }
         let module = self.env.module.clone();
         let Some(name) = self.con_token(decl) else {
             return Vec::new();
@@ -30,11 +34,6 @@ impl<'n> Checker<'_> {
         let Some(def) = self.env.type_def(&module, &name).cloned() else {
             return Vec::new();
         };
-        let classes = self.derived_classes(clause);
-        if classes.is_empty() {
-            return Vec::new();
-        }
-        let has_eq = classes.iter().any(|(m, c)| lang::is(Lang::Eq, m, c));
         let mut kinds = Vec::new();
         let mut kind = def.kind.clone();
         while let Kind::Arrow(param, result) = kind {
@@ -48,12 +47,50 @@ impl<'n> Checker<'_> {
             .zip(kinds)
             .map(|(t, kind)| Binder::new(t.text(self.text).to_owned(), kind))
             .collect();
-        let Some(fields) = self.fields_of(decl, &name, &def.form, &params) else {
+        let mut out = Vec::new();
+        let mut generic = false;
+        for clause in clauses {
+            if clause.has_token(K::ViaKw) {
+                out.extend(self.derive_via(decl, clause, &name, &params));
+                continue;
+            }
+            out.extend(self.derive_clause(
+                decl,
+                clause,
+                &module,
+                &name,
+                &def.form,
+                &params,
+                &mut generic,
+            ));
+        }
+        out
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn derive_clause(
+        &mut self,
+        decl: &'n Node,
+        clause: &Node,
+        module: &str,
+        name: &str,
+        form: &Form,
+        params: &[Binder],
+        generic: &mut bool,
+    ) -> Vec<Declared<'n>> {
+        let span = self.span(clause);
+        let classes = self.derived_classes(clause);
+        if classes.is_empty() {
+            return Vec::new();
+        }
+        let has_eq = classes.iter().any(|(m, c)| lang::is(Lang::Eq, m, c));
+        let Some(fields) = self.fields_of(span, name, form, params) else {
             return Vec::new();
         };
         let mut out = Vec::new();
         // the instance `Generic` of the type, once: named, or for a default
-        let mut generic = (classes.iter()).any(|(m, c)| lang::is(Lang::Generic, m, c));
+        let names_generic = (classes.iter()).any(|(m, c)| lang::is(Lang::Generic, m, c));
+        let mut emitted_generic = *generic || names_generic;
         for (class_module, class) in classes {
             if Self::is_ownership_class(&class_module, &class).is_some() {
                 self.error(
@@ -66,13 +103,18 @@ impl<'n> Checker<'_> {
                 continue;
             }
             if lang::is(Lang::Generic, &class_module, &class) {
-                out.extend(self.generic_instance(decl, &name, &params, span));
+                if !*generic {
+                    *generic = true;
+                    out.extend(self.generic_instance(decl, name, params, span));
+                }
                 continue;
             }
             let structural = which(&STRUCTURAL, &class_module, &class).is_some();
-            if !structural && !generic && self.defaults_need_generic(&class_module, &class) {
-                generic = true;
-                out.extend(self.generic_instance(decl, &name, &params, span));
+            if !structural && !emitted_generic && self.defaults_need_generic(&class_module, &class)
+            {
+                emitted_generic = true;
+                *generic = true;
+                out.extend(self.generic_instance(decl, name, params, span));
             }
             if which(&[Lang::Hash, Lang::Ord], &class_module, &class).is_some() && !has_eq {
                 self.error(
@@ -88,7 +130,7 @@ impl<'n> Checker<'_> {
             let head = Type::app(
                 con.clone(),
                 Type::apps(
-                    Type::con(&module, &name),
+                    Type::con(module, name),
                     params.iter().map(|p| Type::Var(p.name.clone())),
                 ),
             );
@@ -99,9 +141,9 @@ impl<'n> Checker<'_> {
                 .collect();
             let instance = Instance {
                 implicit: false,
-                module: module.clone(),
+                module: module.to_owned(),
                 name: self.show_exact(&head),
-                vars: params.clone(),
+                vars: params.to_vec(),
                 context,
                 head,
             };
@@ -114,6 +156,7 @@ impl<'n> Checker<'_> {
                     fields: structural.then(|| fields.clone()),
                     generic: None,
                     enumerates: None,
+                    via: None,
                 });
             }
         }
@@ -134,15 +177,11 @@ impl<'n> Checker<'_> {
     /// cover; `None` after a diagnostic.
     fn fields_of(
         &mut self,
-        decl: &Node,
+        span: Span,
         name: &str,
         form: &Form,
         params: &[Binder],
     ) -> Option<Vec<Type>> {
-        let span = decl
-            .nodes()
-            .find(|n| n.kind == K::DerivingClause)
-            .map_or_else(|| self.span(decl), |c| self.span(c));
         let message = match form {
             Form::Adt { constructors, .. } => {
                 let mut fields = Vec::new();

@@ -109,10 +109,15 @@ impl Loader<'_> {
             for decl in tree.nodes() {
                 let (classes, keep) = match decl.kind {
                     K::TypeDecl | K::ErrorDecl => {
-                        match decl.nodes().find(|c| c.kind == K::DerivingClause) {
-                            Some(clause) => (named(clause, text), true),
-                            None => continue,
+                        let classes: Vec<_> = decl
+                            .nodes()
+                            .filter(|c| c.kind == K::DerivingClause)
+                            .flat_map(|clause| named(clause, text))
+                            .collect();
+                        if classes.is_empty() {
+                            continue;
                         }
+                        (classes, true)
                     }
                     K::DerivingDecl => (named(decl, text), false),
                     _ => continue,

@@ -160,7 +160,9 @@ pub use builtins::{
     install_builtins, official_modules_named, sees_module, std_prelude, try_builtins,
 };
 pub use class_members::class_defaults;
-pub use classes::{Dict, Match, STRUCTURAL, match_type, which};
+pub use classes::{
+    Dict, Match, STRUCTURAL, ViaDirection, ViaInstance, ViaMethod, ViaTransport, match_type, which,
+};
 pub use comprehension::{comprehension, for_parts};
 pub use contracts::ContractInfo;
 pub use convert::is_type;

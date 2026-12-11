@@ -1,0 +1,13 @@
+25 true
+0 true
+25 true
+25 true
+Some "degraded" true
+None true
+Some "healthy" true
+Some "degraded" true
+WireObj [("name", "api")]
+WireObj [("name", "api"), ("note", "v2")]
+true
+true
+Err "missing name"

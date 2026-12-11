@@ -329,6 +329,15 @@
           }
         },
         {
+          "comment": "`deriving C1, C2 via Strategy`: `via` is a keyword only in a `deriving` clause",
+          "match": "(?<![.\\w])(deriving)\\b([ \\t]+[A-Z][A-Za-z0-9_.]*(?:[ \\t]*,[ \\t]*[A-Z][A-Za-z0-9_.]*)*)[ \\t]+(via)\\b",
+          "captures": {
+            "1": { "name": "keyword.other.flick" },
+            "2": { "patterns": [{ "include": "#names" }, { "include": "#operators" }] },
+            "3": { "name": "keyword.other.flick" }
+          }
+        },
+        {
           "match": "(?<![.\\w])(from)[ \\t]+(global|inline)\\b",
           "captures": {
             "1": { "name": "keyword.other.flick" },

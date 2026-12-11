@@ -157,7 +157,9 @@ fn type_decl(p: &mut Parser) {
             } else if p.eat(K::Eq) {
                 variants(p, true);
             }
-            deriving(p);
+            while p.at(K::DerivingKw) {
+                deriving(p);
+            }
             super::native::type_override(p);
         }
     }

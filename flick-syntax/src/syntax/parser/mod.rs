@@ -634,6 +634,8 @@ mod contract_tests;
 #[cfg(test)]
 mod defer_tests;
 #[cfg(test)]
+mod deriving_tests;
+#[cfg(test)]
 mod exposing_tests;
 #[cfg(test)]
 mod field_mode_tests;

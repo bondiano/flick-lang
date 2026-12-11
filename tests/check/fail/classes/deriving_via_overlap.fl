@@ -1,0 +1,19 @@
+// A `deriving ... via ...` instance participates in canonical instance
+// coherence: a competing handwritten `instance Monoid RequestCount` overlaps.
+module App.DerivingViaOverlap exposing (..)
+
+unboxed type CountSum = CountSum Int
+
+instance Semigroup CountSum =
+  let combine (CountSum a) (CountSum b) = CountSum (a + b)
+
+instance Monoid CountSum =
+  let empty = CountSum 0
+
+unboxed type RequestCount = RequestCount Int
+  deriving Semigroup, Monoid via CountSum
+
+instance Monoid RequestCount =
+  let empty = RequestCount 1
+
+//~ FLICK-C003 @16:1-17:29 overlaps `Monoid RequestCount`: both apply to `Monoid RequestCount`, and instances may not overlap

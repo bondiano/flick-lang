@@ -1,0 +1,140 @@
+// `deriving ... via ...`: named aggregation and wire-format codec strategies
+// compared against handwritten forwarding instances across batches, empty,
+// reordered, and regrouped inputs.
+module App.Main exposing (main)
+
+import Monoids exposing (Last(..))
+
+unboxed type CountSum = CountSum Int
+
+instance Semigroup CountSum =
+  let combine (CountSum a) (CountSum b) = CountSum (a + b)
+
+instance Monoid CountSum =
+  let empty = CountSum 0
+
+unboxed type RequestCount = RequestCount Int
+  deriving Eq, Show
+  deriving Semigroup, Monoid via CountSum
+
+unboxed type LatestStatus = LatestStatus (Option String)
+  deriving Eq, Show
+  deriving Semigroup, Monoid via (Last String)
+
+// Handwritten forwarding controls for direct comparison.
+unboxed type HandRequestCount = HandRequestCount Int
+  deriving Eq, Show
+
+instance Semigroup HandRequestCount =
+  let combine (HandRequestCount a) (HandRequestCount b) =
+    let (CountSum out) = combine (CountSum a) (CountSum b)
+    HandRequestCount out
+
+instance Monoid HandRequestCount =
+  let empty =
+    let (CountSum z) = empty
+    HandRequestCount z
+
+unboxed type HandLatestStatus = HandLatestStatus (Option String)
+  deriving Eq, Show
+
+instance Semigroup HandLatestStatus =
+  let combine (HandLatestStatus a) (HandLatestStatus b) =
+    let (Last out) = combine (Last a) (Last b)
+    HandLatestStatus out
+
+instance Monoid HandLatestStatus =
+  let empty =
+    let (Last z) = empty
+    HandLatestStatus z
+
+// Reusable wire-format strategy omitting absent optional fields and returning
+// `Result` from decoding.
+type WireJson = WireObj (List (String, String))
+  deriving Eq, Show
+
+class WireCodec a =
+  encode_wire : a -> WireJson
+  decode_wire : WireJson -> Result String a
+
+unboxed type OmitMissing = OmitMissing { name : String; note : Option String }
+
+lookup : String -> List (String, String) -> Option String
+let rec lookup key entries =
+  match entries with
+  | [] -> None
+  | [(k, v), ...rest] -> if k == key then Some v else lookup key rest
+
+instance WireCodec OmitMissing =
+  let encode_wire (OmitMissing record) =
+    match record.note with
+    | Some note -> WireObj [("name", record.name), ("note", note)]
+    | None -> WireObj [("name", record.name)]
+
+  let decode_wire wire =
+    match wire with
+    | WireObj entries ->
+      match lookup "name" entries with
+      | Some name -> Ok (OmitMissing { name = name; note = lookup "note" entries })
+      | None -> Err "missing name"
+
+unboxed type ServiceMeta = ServiceMeta { name : String; note : Option String }
+  deriving Eq, Show
+  deriving WireCodec via OmitMissing
+
+main : Unit ->{Host.Console; AppError} Unit
+let main () =
+  let counts = [12, 8, 5, 0]
+  let counts_rev = [0, 5, 8, 12]
+  let counts_empty : List Int = []
+
+  let (RequestCount c_batches) = fold_map RequestCount counts
+  let (HandRequestCount hc_batches) = fold_map HandRequestCount counts
+  let (RequestCount c_empty) = fold_map RequestCount counts_empty
+  let (HandRequestCount hc_empty) = fold_map HandRequestCount counts_empty
+  let (RequestCount c_rev) = fold_map RequestCount counts_rev
+  let (HandRequestCount hc_rev) = fold_map HandRequestCount counts_rev
+  let (RequestCount c_group) =
+    combine (fold_map RequestCount [12, 8]) (fold_map RequestCount [5, 0])
+  let (HandRequestCount hc_group) =
+    combine (fold_map HandRequestCount [12, 8]) (fold_map HandRequestCount [5, 0])
+
+  Platform.stdout_line (show c_batches ++ " " ++ show (c_batches == hc_batches))
+  Platform.stdout_line (show c_empty ++ " " ++ show (c_empty == hc_empty))
+  Platform.stdout_line (show c_rev ++ " " ++ show (c_rev == hc_rev))
+  Platform.stdout_line (show c_group ++ " " ++ show (c_group == hc_group))
+
+  let statuses = [Some "healthy", None, Some "degraded", None]
+  let statuses_rev = [None, Some "degraded", None, Some "healthy"]
+  let statuses_empty : List (Option String) = []
+
+  let (LatestStatus s_batches) = fold_map LatestStatus statuses
+  let (HandLatestStatus hs_batches) = fold_map HandLatestStatus statuses
+  let (LatestStatus s_empty) = fold_map LatestStatus statuses_empty
+  let (HandLatestStatus hs_empty) = fold_map HandLatestStatus statuses_empty
+  let (LatestStatus s_rev) = fold_map LatestStatus statuses_rev
+  let (HandLatestStatus hs_rev) = fold_map HandLatestStatus statuses_rev
+  let (LatestStatus s_group) =
+    combine
+      (fold_map LatestStatus [Some "healthy", None])
+      (fold_map LatestStatus [Some "degraded", None])
+  let (HandLatestStatus hs_group) =
+    combine
+      (fold_map HandLatestStatus [Some "healthy", None])
+      (fold_map HandLatestStatus [Some "degraded", None])
+
+  Platform.stdout_line (show s_batches ++ " " ++ show (s_batches == hs_batches))
+  Platform.stdout_line (show s_empty ++ " " ++ show (s_empty == hs_empty))
+  Platform.stdout_line (show s_rev ++ " " ++ show (s_rev == hs_rev))
+  Platform.stdout_line (show s_group ++ " " ++ show (s_group == hs_group))
+
+  let plain = ServiceMeta { name = "api"; note = None }
+  let annotated = ServiceMeta { name = "api"; note = Some "v2" }
+  let plain_wire = encode_wire plain
+  let annotated_wire = encode_wire annotated
+  Platform.stdout_line (show plain_wire)
+  Platform.stdout_line (show annotated_wire)
+  Platform.stdout_line (show (decode_wire plain_wire == Ok plain))
+  Platform.stdout_line (show (decode_wire annotated_wire == Ok annotated))
+  let bad : Result String ServiceMeta = decode_wire (WireObj [])
+  Platform.stdout_line (show bad)

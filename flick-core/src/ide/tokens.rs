@@ -322,6 +322,7 @@ fn contextual_keywords(node: &Node, out: &mut Vec<(u32, u32, u32)>) {
                 | K::LawKw
                 | K::RequireKw
                 | K::EnsureKw
+                | K::ViaKw
                 | K::DeferKw
                 | K::ErrdeferKw
                 | K::ResultKw

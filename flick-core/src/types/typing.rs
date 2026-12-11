@@ -8,7 +8,7 @@ pub use flick_ir::{Constructor, GenericInfo, InstanceInfo, Lift, default_method}
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
-use super::classes::Dict;
+use super::classes::{Dict, ViaInstance};
 use super::env::Abi;
 #[cfg(not(target_arch = "wasm32"))]
 use super::kinds::Kind;
@@ -207,6 +207,9 @@ pub struct Typing {
     pub(super) pending_foreigns: Vec<super::ffi::PendingForeign>,
     /// Instances declared or derived in this module.
     pub instances: Vec<InstanceInfo>,
+    /// Compiler-internal lowering plans for `deriving ... via ...` instances,
+    /// keyed by `InstanceInfo::name`.
+    pub via_instances: HashMap<String, ViaInstance>,
     /// Compiler-generated `AllFields` visitors, with labels in dictionary argument order.
     pub all_fields_instances: BTreeMap<String, Vec<String>>,
     /// The codec each use of `HttpApi.Derive.wire_codec` stands for.

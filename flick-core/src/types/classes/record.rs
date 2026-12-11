@@ -13,15 +13,18 @@ impl Checker<'_> {
     /// After every instance is known: superclasses hold, derived fields have
     /// instances, and methods match the class.
     pub fn check_instances(&mut self, declared: &[Declared]) {
+        let mut via_checked = Vec::new();
         for d in declared {
             self.classes.steps = 0;
             let name = d.instance.name.clone();
             let mut supers = Vec::new();
-            let declared = self.supers_of(&d.instance.head);
-            for (i, s) in declared.iter().enumerate() {
+            let declared_supers = self.supers_of(&d.instance.head);
+            for (i, s) in declared_supers.iter().enumerate() {
                 let shown = self.show(s);
                 match self.entails(s, &d.instance.context) {
-                    Outcome::Solved(dict) => supers.push((super::super_slot(&declared, i), dict)),
+                    Outcome::Solved(dict) => {
+                        supers.push((super::super_slot(&declared_supers, i), dict));
+                    }
                     Outcome::Budget(_) => self.error(
                         codes::C009,
                         d.span,
@@ -37,14 +40,22 @@ impl Checker<'_> {
                     ),
                 }
             }
-            let (derived, defaults) = if let Some(fields) = &d.fields {
+            let (derived, defaults) = if let Some(via) = &d.via {
+                if let Some(checked) = self.check_via_instance(d, via) {
+                    via_checked.push((name, d.span, checked));
+                }
+                (None, Vec::new())
+            } else if let Some(fields) = &d.fields {
                 (Some(self.derived_fields(d, fields)), Vec::new())
             } else if d.generic.is_some() || d.enumerates.is_some() {
                 (None, Vec::new())
             } else {
-                (None, self.instance_methods(d.decl, &d.instance))
+                (None, self.instance_methods(d.decl, &d.instance, d.span))
             };
             self.record_instance(d, supers, derived, defaults);
+        }
+        if !via_checked.is_empty() {
+            self.finish_via_instances(via_checked);
         }
     }
 

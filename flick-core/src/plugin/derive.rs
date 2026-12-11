@@ -107,6 +107,9 @@ pub fn named<'n>(node: &'n Node, text: &str) -> Vec<Named<'n>> {
 }
 
 fn named_classes<'n>(node: &'n Node, text: &str) -> Vec<Named<'n>> {
+    if node.kind == K::DerivingClause && node.has_token(K::ViaKw) {
+        return Vec::new();
+    }
     let mut out = Vec::new();
     let mut path: Vec<Token> = Vec::new();
     let mut finish = |path: &mut Vec<Token>, args: Option<&'n Node>| {
@@ -189,29 +192,33 @@ pub fn builtin_expansion(
         summary: &summary,
     };
     for decl in declared {
-        let Some(clause) = decl.nodes().find(|c| c.kind == K::DerivingClause) else {
-            continue;
-        };
-        for class in named(clause, text) {
-            let source =
-                BlockSource::declaration(Arc::clone(&shared), file, decl, Arc::clone(&heads), true)
-                    .with_module(module);
-            let Some(target) =
-                target_in(decl, Some(tree), Some(syntax), text, source.block(), None)
-            else {
-                continue;
-            };
-            let of = (class.qualifier.as_str(), class.name.as_str());
-            let made = deriving.run(
-                decl,
-                &target,
-                source,
-                of,
-                class.span,
-                true,
-                &mut diagnostics,
-            );
-            blocks.extend(made);
+        for clause in decl.nodes().filter(|c| c.kind == K::DerivingClause) {
+            for class in named(clause, text) {
+                let source = BlockSource::declaration(
+                    Arc::clone(&shared),
+                    file,
+                    decl,
+                    Arc::clone(&heads),
+                    true,
+                )
+                .with_module(module);
+                let Some(target) =
+                    target_in(decl, Some(tree), Some(syntax), text, source.block(), None)
+                else {
+                    continue;
+                };
+                let of = (class.qualifier.as_str(), class.name.as_str());
+                let made = deriving.run(
+                    decl,
+                    &target,
+                    source,
+                    of,
+                    class.span,
+                    true,
+                    &mut diagnostics,
+                );
+                blocks.extend(made);
+            }
         }
     }
     // the classes of the types the blocks declared: the block is the

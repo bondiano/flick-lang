@@ -18,9 +18,10 @@ impl<'a> Printer<'a> {
         let deriving = node_position(n, K::DerivingClause);
         let native = node_position(n, K::NativeOverride);
         let rest = deriving.or(native).unwrap_or(n.children.len());
+        let derivings: Vec<&'a Node> = n.nodes().filter(|c| c.kind == K::DerivingClause).collect();
         let Some(eq) = position(n, K::Eq) else {
             let head = self.elements(n, &n.children[..rest]);
-            let deriving = self.deriving(n, deriving);
+            let deriving = self.deriving_clauses(&derivings);
             let native = self.deriving(n, native);
             return docvec![a, head, deriving, native];
         };
@@ -40,12 +41,14 @@ impl<'a> Printer<'a> {
             [record] if record.kind == K::RecordType => {
                 let record = self.node(record);
                 let doc = docvec![a, head, " ", record];
-                // after the `}` of a broken record, `deriving` ends its line
+                // after the `}` of a broken record, the first `deriving` ends its line
                 if !self.fits(doc)
-                    && let Some(Element::Node(d)) = deriving.and_then(|at| n.children.get(at))
+                    && let Some((&first, more)) = derivings.split_first()
                 {
-                    let d = self.node(d);
-                    return docvec![a, doc, " ", d];
+                    let first = self.node(first);
+                    let more = self.deriving_clauses(more);
+                    let native = self.deriving(n, native);
+                    return docvec![a, doc, " ", first, more, native];
                 }
                 doc
             }
@@ -55,13 +58,37 @@ impl<'a> Printer<'a> {
                 docvec![a, head, value].group(a)
             }
         };
-        let deriving = self.deriving(n, deriving);
+        let deriving = self.deriving_clauses(&derivings);
         let native = self.deriving(n, native);
         docvec![a, doc, deriving, native]
     }
 
-    /// `deriving …`, or `@native when …`, on its own line after a type
+    /// Each `deriving …` clause on its own indented line after a type
     /// declaration.
+    fn deriving_clauses(&mut self, clauses: &[&'a Node]) -> Doc<'a> {
+        let a = self.a;
+        if clauses.is_empty() {
+            return a.empty();
+        }
+        let docs: Vec<Doc<'a>> = clauses
+            .iter()
+            .map(|d| {
+                let comments = self.comments.leading(d.range().0);
+                let leading = if comments.is_empty() {
+                    a.empty()
+                } else {
+                    self.comment_lines(&comments)
+                };
+                let d = self.node(d);
+                docvec![a, a.line(), leading, d]
+                    .nest(a, INDENT)
+                    .force_break(a)
+            })
+            .collect();
+        a.concat(docs)
+    }
+
+    /// `@native when …` on its own line after a type declaration.
     fn deriving(&mut self, n: &'a Node, at: Option<usize>) -> Doc<'a> {
         let a = self.a;
         match at.and_then(|at| n.children.get(at)) {

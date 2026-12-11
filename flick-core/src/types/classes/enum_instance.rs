@@ -48,6 +48,7 @@ impl<'n> Checker<'_> {
             fields: None,
             generic: None,
             enumerates: Some(name),
+            via: None,
         })
     }
 

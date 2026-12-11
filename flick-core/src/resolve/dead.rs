@@ -151,7 +151,7 @@ fn api_codecs(decls: &[&Node], text: &str) -> Vec<(usize, String)> {
     for (i, decl) in decls.iter().enumerate() {
         let derives = decl
             .nodes()
-            .filter(|n| n.kind == K::DerivingClause)
+            .filter(|n| n.kind == K::DerivingClause && !n.has_token(K::ViaKw))
             .flat_map(Node::child_tokens)
             .any(|t| t.kind == K::Con && t.text(text) == "HttpApi");
         if !derives {

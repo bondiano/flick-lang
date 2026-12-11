@@ -141,8 +141,30 @@ impl Ide<'_> {
         let text = self.text(file);
         let path = tree::path_to(&m.tree, at.0);
         let i = path.iter().rposition(|n| n.kind == K::DerivingClause)?;
+        let clause = path[i];
         let decl = path.get(i.checked_sub(1)?)?;
         let name = tree::name_of(decl, K::Con, text)?;
+        if let Some(via) = clause.child_tokens().find(|t| t.kind == K::ViaKw) {
+            if at.0 >= via.end {
+                return None;
+            }
+            let instance = m.typing.instances.iter().find(|i| {
+                i.span.0 <= at.0 && at.1 <= i.span.1 && i.class.0 == module && i.class.1 == class
+            })?;
+            let context = match instance.context.as_slice() {
+                [] => String::new(),
+                [c] => format!("{c} => "),
+                cs => format!("({}) => ", cs.join(", ")),
+            };
+            let strategy = clause
+                .nodes()
+                .find(|n| n.kind != K::DerivingArgs)
+                .map_or_else(String::new, |n| n.text(text).trim().to_owned());
+            return Some((
+                format!("instance {context}{}", instance.name),
+                format!("Derived via `{strategy}`."),
+            ));
+        }
         // the instance as the checker derived it: its context follows the kinds of the parameters
         let instance = m.typing.instances.iter().find(|i| {
             i.span.0 <= at.0 && at.1 <= i.span.1 && i.class.0 == module && i.class.1 == class

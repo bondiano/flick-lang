@@ -5,6 +5,7 @@ mod fd_coherence;
 mod fd_resolution;
 mod variance;
 mod variance_regressions;
+mod via;
 
 use super::Dict;
 use crate::diagnostics::Diagnostic;

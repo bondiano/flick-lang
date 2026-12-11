@@ -1,0 +1,20 @@
+module App.Main exposing (..)
+
+import App.Hidden exposing (OpaqueCount, SecretCount, PublicCount(..))
+
+// `OpaqueCount` is declared `opaque`: its representation is hidden across modules.
+unboxed type ViaOpaque = ViaOpaque Int
+  deriving Semigroup, Monoid via OpaqueCount
+
+// `SecretCount` is not `opaque`, but its constructor is not exported (`exposing (SecretCount)`).
+unboxed type ViaSecret = ViaSecret Int
+  deriving Semigroup, Monoid via SecretCount
+
+// `PublicCount` exports its constructor (`PublicCount(..)`), so `via` succeeds.
+unboxed type ViaPublic = ViaPublic Int
+  deriving Semigroup, Monoid via PublicCount
+
+//~ FLICK-C013 @7:3-7:45 cannot derive `Semigroup ViaOpaque` via `OpaqueCount`
+//~ FLICK-C013 @7:3-7:45 cannot derive `Monoid ViaOpaque` via `OpaqueCount`
+//~ FLICK-C013 @11:3-11:45 cannot derive `Semigroup ViaSecret` via `SecretCount`: constructor of `SecretCount` is not visible
+//~ FLICK-C013 @11:3-11:45 cannot derive `Monoid ViaSecret` via `SecretCount`: constructor of `SecretCount` is not visible
