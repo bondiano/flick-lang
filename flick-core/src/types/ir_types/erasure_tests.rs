@@ -247,3 +247,69 @@ fn a_computed_record_lowers_as_the_written_one() {
     );
     assert_ne!(shapes("Patch { id : Int; name : Int }"), written);
 }
+
+#[test]
+fn record_lowering_and_instantiation_peel_without_tails() {
+    with_checker(|checker| {
+        let int = Type::lang(Lang::Int);
+        let bool_ty = Type::lang(Lang::Bool);
+        let without_var = Type::Without {
+            row: Box::new(Type::Var("r".into())),
+            gone: vec![Elem::named("lead")],
+        };
+        let rec = Type::Record(Row {
+            entries: vec![
+                (Elem::named("id"), int.clone()),
+                (Elem::named("lead"), bool_ty.clone()),
+            ],
+            tail: Some(Box::new(without_var.clone())),
+            ..Row::default()
+        });
+        let scheme = Type::Forall {
+            vars: vec![Binder {
+                name: "r".into(),
+                kind: Kind::Row(Box::new(Kind::Type)),
+                ownership: Ownership::Unrestricted,
+            }],
+            constraints: vec![],
+            body: Box::new(Type::pure_fun(rec.clone(), rec)),
+        };
+
+        let meta = checker.store.fresh();
+        let without_meta = Type::Without {
+            row: Box::new(meta),
+            gone: vec![Elem::named("lead")],
+        };
+        let meta_rec = Type::Record(Row {
+            entries: vec![(Elem::named("id"), int)],
+            tail: Some(Box::new(without_meta.clone())),
+            ..Row::default()
+        });
+
+        let mut lower = IrTypeLower::new(checker);
+        let (params, _, body) = lower
+            .lower_scheme(&scheme)
+            .expect("open record scheme with Without tail lowers");
+        assert_eq!(params, ["r"]);
+        assert_eq!(
+            body.to_string(),
+            "{id : Prelude.Int, lead : Prelude.Bool | r} -> {id : Prelude.Int, lead : Prelude.Bool | r}"
+        );
+        assert_eq!(
+            lower.lower(&meta_rec),
+            None,
+            "unresolved meta under Without must still erase"
+        );
+
+        let row_kind = Kind::Row(Box::new(Kind::Type));
+        let lowered_args = lower
+            .lower_instantiation(&[(row_kind.clone(), without_var)], || Some(&scheme))
+            .expect("Without row argument lowers");
+        assert_eq!(lowered_args, [lower.interner.var("r")]);
+        assert_eq!(
+            lower.lower_instantiation(&[(row_kind, without_meta)], || Some(&scheme)),
+            None,
+            "unresolved meta row arg under Without must erase"
+        );
+    });
+}

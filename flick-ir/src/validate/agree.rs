@@ -1,9 +1,8 @@
-//! Structural alpha-equality and scheme-instantiation matching for IR types.
-
-use std::collections::BTreeMap;
+//! Structural alpha-equality for IR types.
 
 use super::Validator;
 use super::decls::TypeIndex;
+pub(super) use super::scheme::matches_scheme;
 use crate::{IrType, Lang, TypeInterner, TypeRef};
 
 const NON_ERROR_LANGS: &[Lang] = &[
@@ -67,6 +66,15 @@ pub(super) fn types_agree(
     allow_var_refinement: bool,
 ) -> bool {
     types_agree_env(types, a, b, &[], allow_var_refinement, false, 0)
+}
+
+pub(super) fn types_agree_in_data(
+    types: &TypeIndex<'_>,
+    a: &IrType,
+    b: &IrType,
+    allow_var_refinement: bool,
+) -> bool {
+    types_agree_env(types, a, b, &[], allow_var_refinement, true, 0)
 }
 
 fn is_error_compatible(types: &TypeIndex<'_>, ty: &IrType) -> bool {
@@ -136,7 +144,7 @@ fn peel_forall(mut ty: &IrType) -> (Vec<String>, &IrType) {
 }
 
 #[allow(clippy::too_many_lines)]
-fn types_agree_env(
+pub(super) fn types_agree_env(
     types: &TypeIndex<'_>,
     a: &IrType,
     b: &IrType,
@@ -403,138 +411,4 @@ fn types_agree_env(
         return true;
     }
     false
-}
-
-/// Whether `actual` is a valid instantiation of `scheme` quantified over `params`.
-pub(super) fn matches_scheme(
-    types: &TypeIndex<'_>,
-    scheme: &IrType,
-    params: &[String],
-    actual: &IrType,
-    allow_var_refinement: bool,
-    in_data: bool,
-) -> bool {
-    let mut subst = SchemeBindings::default();
-    match_scheme_rec(
-        types,
-        scheme,
-        params,
-        actual,
-        &mut subst,
-        allow_var_refinement,
-        in_data,
-    ) || (subst.needs_scoped_match
-        && super::records::matches_nested_scheme(types, scheme, params, actual, in_data))
-}
-
-#[derive(Default)]
-struct SchemeBindings<'a> {
-    values: BTreeMap<&'a str, &'a IrType>,
-    needs_scoped_match: bool,
-}
-
-fn match_scheme_rec<'a>(
-    types: &TypeIndex<'_>,
-    scheme: &'a IrType,
-    params: &[String],
-    actual: &'a IrType,
-    subst: &mut SchemeBindings<'a>,
-    allow_var_refinement: bool,
-    in_data: bool,
-) -> bool {
-    if let IrType::Var(v) = scheme
-        && params.iter().any(|p| p == v)
-    {
-        if let Some(prev) = subst.values.get(v.as_str()) {
-            return types_agree_env(types, prev, actual, &[], allow_var_refinement, in_data, 0);
-        }
-        subst.values.insert(v.as_str(), actual);
-        return true;
-    }
-    if allow_var_refinement && matches!(actual, IrType::Var(_)) {
-        return true;
-    }
-    if let Some((x, y)) = record_field_pair(types, scheme, actual) {
-        return match_scheme_rec(types, x, params, y, subst, allow_var_refinement, true);
-    }
-    let data = |x: &'a TypeRef, y: &'a TypeRef, subst: &mut SchemeBindings<'a>| {
-        match_scheme_rec(types, x, params, y, subst, allow_var_refinement, true)
-    };
-    match (scheme, actual) {
-        (IrType::Forall { .. }, IrType::Forall { .. })
-            if !params.is_empty() && !allow_var_refinement =>
-        {
-            // A substitution for an outer parameter must agree inside and
-            // outside the callback, and must not capture a callback binder.
-            subst.needs_scoped_match = true;
-            false
-        }
-        (
-            IrType::Named {
-                module: m1,
-                name: n1,
-                args: a1,
-            },
-            IrType::Named {
-                module: m2,
-                name: n2,
-                args: a2,
-            },
-        ) => {
-            m1 == m2
-                && n1 == n2
-                && a1.len() == a2.len()
-                && a1.iter().zip(a2).all(|(x, y)| data(x, y, subst))
-        }
-        (IrType::Var(v1), IrType::Var(v2)) => v1 == v2,
-        (
-            IrType::Fun {
-                param: p1,
-                stage: s1,
-                result: r1,
-            },
-            IrType::Fun {
-                param: p2,
-                stage: s2,
-                result: r2,
-            },
-        ) => {
-            (in_data || s1 == s2)
-                && match_scheme_rec(types, p1, params, p2, subst, allow_var_refinement, in_data)
-                && match_scheme_rec(types, r1, params, r2, subst, allow_var_refinement, in_data)
-        }
-        (IrType::Tuple(t1), IrType::Tuple(t2)) => {
-            t1.len() == t2.len() && t1.iter().zip(t2).all(|(x, y)| data(x, y, subst))
-        }
-        (
-            IrType::Record {
-                fields: f1,
-                tail: None,
-            },
-            IrType::Record {
-                fields: f2,
-                tail: None,
-            },
-        ) => {
-            f1.len() == f2.len()
-                && f1
-                    .iter()
-                    .zip(f2)
-                    .all(|((l1, ty1), (l2, ty2))| l1 == l2 && data(ty1, ty2, subst))
-        }
-        (IrType::Record { tail: Some(t), .. }, IrType::Record { .. })
-            if params.iter().any(|p| p == t) =>
-        {
-            true
-        }
-        (IrType::App { head, .. }, _) if matches!(&**head, IrType::Var(v) if params.iter().any(|p| p == v)) => {
-            true
-        }
-        (IrType::App { head: h1, args: a1 }, IrType::App { head: h2, args: a2 }) => {
-            match_scheme_rec(types, h1, params, h2, subst, allow_var_refinement, in_data)
-                && a1.len() == a2.len()
-                && a1.iter().zip(a2).all(|(x, y)| data(x, y, subst))
-        }
-        _ => types_agree_env(types, scheme, actual, &[], allow_var_refinement, in_data, 0),
-    }
 }

@@ -13,6 +13,7 @@ mod exprs;
 mod items;
 mod patterns;
 mod records;
+mod scheme;
 mod storage;
 #[cfg(test)]
 mod tests;

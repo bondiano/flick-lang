@@ -3,7 +3,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::{collect_names, fresh_name};
-use crate::validate::agree::{record_field_pair, types_agree, unfold_opaque_alias};
+use crate::validate::agree::{
+    record_field_pair, types_agree, types_agree_in_data, unfold_opaque_alias,
+};
 use crate::validate::decls::TypeIndex;
 use crate::{IrType, Lang, TypeInterner, TypeRef};
 
@@ -20,10 +22,61 @@ pub(super) fn matches(
         parameters: parameters.to_vec(),
         allowed_rigids: BTreeMap::new(),
         substitutions: BTreeMap::new(),
+        tail_bindings: BTreeMap::new(),
         rigid: BTreeSet::new(),
         names,
     }
     .compare(source, target, 0, in_data)
+}
+
+struct MatchedTail {
+    known: Vec<String>,
+    rest_fields: Vec<(String, TypeRef)>,
+    rest_tail: Option<String>,
+}
+
+fn matched_tail_from_type(ty: &IrType) -> Option<MatchedTail> {
+    match ty {
+        IrType::Record { fields, tail } => Some(MatchedTail {
+            known: Vec::new(),
+            rest_fields: fields.clone(),
+            rest_tail: tail.clone(),
+        }),
+        IrType::Var(v) => Some(MatchedTail {
+            known: Vec::new(),
+            rest_fields: Vec::new(),
+            rest_tail: Some(v.clone()),
+        }),
+        _ => None,
+    }
+}
+
+fn matched_tails_agree(types: &TypeIndex<'_>, a: &MatchedTail, b: &MatchedTail) -> bool {
+    if a.rest_tail != b.rest_tail {
+        return false;
+    }
+    let shadowed =
+        |label: &str| a.known.iter().any(|l| l == label) || b.known.iter().any(|l| l == label);
+    for (label, ty_a) in &a.rest_fields {
+        if shadowed(label) {
+            continue;
+        }
+        let Some((_, ty_b)) = b.rest_fields.iter().find(|(l, _)| l == label) else {
+            return false;
+        };
+        if !types_agree_in_data(types, ty_a, ty_b, false) {
+            return false;
+        }
+    }
+    for (label, _) in &b.rest_fields {
+        if shadowed(label) {
+            continue;
+        }
+        if !a.rest_fields.iter().any(|(l, _)| l == label) {
+            return false;
+        }
+    }
+    true
 }
 
 struct Matcher<'a, 'p> {
@@ -31,11 +84,24 @@ struct Matcher<'a, 'p> {
     parameters: Vec<String>,
     allowed_rigids: BTreeMap<String, BTreeSet<String>>,
     substitutions: BTreeMap<String, TypeRef>,
+    tail_bindings: BTreeMap<String, Vec<MatchedTail>>,
     rigid: BTreeSet<String>,
     names: &'a mut BTreeSet<String>,
 }
 
 impl Matcher<'_, '_> {
+    fn allows_rigids(&self, name: &str, target: &IrType) -> bool {
+        let mut used = BTreeSet::new();
+        collect_names(target, &mut used);
+        !used.iter().any(|rigid| {
+            self.rigid.contains(rigid)
+                && !self
+                    .allowed_rigids
+                    .get(name)
+                    .is_some_and(|allowed| allowed.contains(rigid))
+        })
+    }
+
     fn compare(&mut self, source: &TypeRef, target: &TypeRef, depth: usize, in_data: bool) -> bool {
         if depth > 128 {
             return false;
@@ -43,23 +109,25 @@ impl Matcher<'_, '_> {
         if let IrType::Var(name) = &**source
             && self.parameters.contains(name)
         {
-            let mut used = BTreeSet::new();
-            collect_names(target, &mut used);
-            if used.iter().any(|rigid| {
-                self.rigid.contains(rigid)
-                    && !self
-                        .allowed_rigids
-                        .get(name)
-                        .is_some_and(|allowed| allowed.contains(rigid))
-            }) {
+            if !self.allows_rigids(name, target) {
                 return false;
             }
-            return if let Some(previous) = self.substitutions.get(name) {
-                types_agree(self.types, previous, target, false)
-            } else {
-                self.substitutions.insert(name.clone(), target.clone());
-                true
-            };
+            if let Some(previous) = self.substitutions.get(name) {
+                return types_agree(self.types, previous, target, false);
+            }
+            if let Some(existing_tails) = self.tail_bindings.get(name) {
+                let Some(binding) = matched_tail_from_type(target) else {
+                    return false;
+                };
+                if !existing_tails
+                    .iter()
+                    .all(|prev| matched_tails_agree(self.types, prev, &binding))
+                {
+                    return false;
+                }
+            }
+            self.substitutions.insert(name.clone(), target.clone());
+            return true;
         }
         if let Some(unfolded) = unfold_opaque_alias(self.types, source) {
             return self.compare(&unfolded, target, depth + 1, in_data);
@@ -167,6 +235,7 @@ impl Matcher<'_, '_> {
                 self.parameters.truncate(mark);
                 for name in fresh {
                     self.substitutions.remove(&name);
+                    self.tail_bindings.remove(&name);
                     self.allowed_rigids.remove(&name);
                 }
                 result
@@ -226,28 +295,7 @@ impl Matcher<'_, '_> {
                     tail: bt,
                 },
             ) if self.parameters.contains(tail) => {
-                for (label, source) in a {
-                    let Some((_, target)) = b.iter().find(|(name, _)| name == label) else {
-                        return false;
-                    };
-                    if !self.compare(source, target, depth + 1, true) {
-                        return false;
-                    }
-                }
-                let rest = b
-                    .iter()
-                    .filter(|(name, _)| !a.iter().any(|(label, _)| label == name))
-                    .cloned()
-                    .collect();
-                self.compare(
-                    &TypeRef::new(IrType::Var(tail.clone())),
-                    &TypeRef::new(IrType::Record {
-                        fields: rest,
-                        tail: bt.clone(),
-                    }),
-                    depth + 1,
-                    true,
-                )
+                self.compare_open_record(a, tail, b, bt.as_ref(), depth)
             }
             (
                 IrType::Record {
@@ -276,6 +324,58 @@ impl Matcher<'_, '_> {
                 types_agree(self.types, &source, target, false)
             }
         }
+    }
+
+    fn compare_open_record(
+        &mut self,
+        a: &[(String, TypeRef)],
+        tail: &str,
+        b: &[(String, TypeRef)],
+        bt: Option<&String>,
+        depth: usize,
+    ) -> bool {
+        for (label, source) in a {
+            let Some((_, target)) = b.iter().find(|(name, _)| name == label) else {
+                return false;
+            };
+            if !self.compare(source, target, depth + 1, true) {
+                return false;
+            }
+        }
+        let rest: Vec<(String, TypeRef)> = b
+            .iter()
+            .filter(|(name, _)| !a.iter().any(|(label, _)| label == name))
+            .cloned()
+            .collect();
+        let rest_record = IrType::Record {
+            fields: rest.clone(),
+            tail: bt.cloned(),
+        };
+        if !self.allows_rigids(tail, &rest_record) {
+            return false;
+        }
+        let binding = MatchedTail {
+            known: a.iter().map(|(label, _)| label.clone()).collect(),
+            rest_fields: rest,
+            rest_tail: bt.cloned(),
+        };
+        if let Some(previous) = self.substitutions.get(tail) {
+            let Some(prev_binding) = matched_tail_from_type(previous) else {
+                return false;
+            };
+            if !matched_tails_agree(self.types, &prev_binding, &binding) {
+                return false;
+            }
+        }
+        let entry = self.tail_bindings.entry(tail.to_owned()).or_default();
+        if !entry
+            .iter()
+            .all(|prev| matched_tails_agree(self.types, prev, &binding))
+        {
+            return false;
+        }
+        entry.push(binding);
+        true
     }
 
     fn sequence(&mut self, a: &[TypeRef], b: &[TypeRef], depth: usize) -> bool {
