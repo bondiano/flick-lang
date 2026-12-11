@@ -17,6 +17,7 @@ use std::slice;
 use flick_core::build::{builtin_bundle_of, builtin_declarations};
 use flick_core::diagnostics::Severity;
 use flick_core::iface::{self, Interface};
+use flick_core::implicit_packages::IMPLICIT_PACKAGES;
 use flick_core::ir::Module as IrModule;
 use flick_core::ir::memory::{Name, Program};
 use flick_core::opt::perceus::lower_roots_with_declarations;
@@ -368,6 +369,10 @@ impl Host for MemHost<'_> {
 
     fn display(&self, p: &Path) -> String {
         p.display().to_string()
+    }
+
+    fn packages(&self) -> Option<&'static [&'static str]> {
+        Some(IMPLICIT_PACKAGES)
     }
 }
 
