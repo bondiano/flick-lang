@@ -51,7 +51,7 @@ function provenance() {
       flick_author: sourceDigest(["examples/typed-dsl/plugin/flick/flick.toml", "examples/typed-dsl/plugin/flick/src"]),
       consumer: sourceDigest(["examples/typed-dsl/app/src", "examples/typed-dsl/app/flick.toml", "examples/typed-dsl/library/src", "examples/typed-dsl/library/flick.toml", "examples/typed-dsl/consumer.mjs", "examples/typed-dsl/check.mjs", "examples/typed-dsl/editor-check.mjs"]),
       runner: sourceDigest(["tools/plugin-bench/*.mjs", "flick/src/plugins/wasm/benchmark.rs", "flick/src/plugins/wasm/benchmark"]),
-      component_host: sourceDigest(["flick/src/component.rs", "flick/src/plugins/wasm.rs", "flick/src/plugins/wasm", "flick-backend/src/host"]),
+      component_host: sourceDigest(["flick/src/component.rs", "flick/src/plugins/wasm.rs", "flick/src/plugins/wasm", "flick-backend/src/host", "flick-wasmtime-host/src"]),
       plugin_sdk: sourceDigest(["packages/plugin-sdk/src", "flick-plugin/src", "flick-plugin/wit", "flick-plugin/macros/src"]),
     },
     cargo_lock_sha256: fileHash(path.join(repo, "Cargo.lock")),

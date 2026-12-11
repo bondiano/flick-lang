@@ -12,9 +12,9 @@ use flick_core::diagnostics::{Diagnostic, Severity, codes};
 use flick_core::project::config::BackendPackage;
 use flick_core::project::lock::{LOCK_FILE, Lock, LockedBackend};
 use flick_core::project::{Project, store};
+use flick_wasmtime_host::{verify_sha256_pin, version_in_range};
 use semver::Version;
 use serde::Deserialize;
-use sha2::{Digest, Sha256};
 
 use super::component::{Package, Source};
 use crate::{fetch, timings};
@@ -76,14 +76,7 @@ pub(super) fn load_local(
 
 /// Whether `version` falls inside `[minimum, maximum_exclusive)`.
 pub(super) fn accepts(range: &VersionRange, version: &str) -> bool {
-    let (Ok(min), Ok(max), Ok(version)) = (
-        Version::parse(&range.minimum),
-        Version::parse(&range.maximum_exclusive),
-        Version::parse(version),
-    ) else {
-        return false;
-    };
-    min <= version && version < max
+    version_in_range(&range.minimum, &range.maximum_exclusive, version)
 }
 
 /// Resolves the official backend `id` for scaffolding (`flick new` / `flick init`),
@@ -148,7 +141,9 @@ pub(super) fn local_bytes(id: &str, project: Option<&Project>) -> Option<(Backen
     let entry = project.and_then(|p| lock_entry(p, id))?;
     let path = stored_path(&entry.sha256)?;
     let bytes = fs::read(path).ok()?;
-    (fetch::hex(&Sha256::digest(&bytes)) == entry.sha256).then(|| (pin_of(&entry), bytes))
+    verify_sha256_pin(&bytes, &entry.sha256)
+        .ok()
+        .map(|_| (pin_of(&entry), bytes))
 }
 
 /// The pin of the official backend `id` as far as it is known without the
@@ -348,7 +343,7 @@ fn fetched(entry: &LockedBackend) -> Result<Vec<u8>, Diagnostic> {
 fn fetched_with_offline(entry: &LockedBackend, offline: bool) -> Result<Vec<u8>, Diagnostic> {
     let path = stored_path(&entry.sha256);
     if let Some(bytes) = path.as_ref().and_then(|p| fs::read(p).ok())
-        && fetch::hex(&Sha256::digest(&bytes)) == entry.sha256
+        && verify_sha256_pin(&bytes, &entry.sha256).is_ok()
     {
         return Ok(bytes);
     }
@@ -360,11 +355,10 @@ fn fetched_with_offline(entry: &LockedBackend, offline: bool) -> Result<Vec<u8>,
         )));
     }
     let bytes = fetch::bytes(&entry.url).map_err(failure)?;
-    let actual = fetch::hex(&Sha256::digest(&bytes));
-    if actual != entry.sha256 {
+    if let Err(mismatch) = verify_sha256_pin(&bytes, &entry.sha256) {
         return Err(failure(format!(
-            "`{}` has sha256 {actual}, and `{}` {} is {}",
-            entry.url, entry.id, entry.version, entry.sha256
+            "`{}` has sha256 {}, and `{}` {} is {}",
+            entry.url, mismatch.actual, entry.id, entry.version, mismatch.expected
         )));
     }
     if let Some(path) = path {

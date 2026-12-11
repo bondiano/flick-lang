@@ -1,14 +1,27 @@
-use std::mem;
+//! Combined linear-memory and table-slot accounting for Wasmtime stores.
+
+use std::{fmt, mem};
 
 use wasmtime::{Error, ResourceLimiter, StoreLimits, StoreLimitsBuilder};
 
 /// One budget shared by all linear memories and table slots of a store.
+///
 /// Wasmtime's engine/JIT and embedder allocations have separate accounting.
 pub struct MemoryLimits {
     items: StoreLimits,
     remaining: usize,
 }
 
+impl fmt::Debug for MemoryLimits {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("MemoryLimits")
+            .field("remaining", &self.remaining)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Builds a [`MemoryLimits`] capping combined linear-memory and table-slot
+/// growth at `bytes` and trapping on growth failure.
 pub fn memory_limits(bytes: usize) -> MemoryLimits {
     MemoryLimits {
         items: StoreLimitsBuilder::new()
@@ -20,6 +33,17 @@ pub fn memory_limits(bytes: usize) -> MemoryLimits {
 }
 
 impl MemoryLimits {
+    /// Creates a [`MemoryLimits`] capping combined linear-memory and table-slot
+    /// growth at `bytes`.
+    pub fn new(bytes: usize) -> Self {
+        memory_limits(bytes)
+    }
+
+    /// Returns the unallocated bytes remaining in this store budget.
+    pub fn remaining(&self) -> usize {
+        self.remaining
+    }
+
     fn reserve(&mut self, bytes: usize) -> wasmtime::Result<()> {
         self.remaining = self
             .remaining
@@ -69,12 +93,15 @@ impl ResourceLimiter for MemoryLimits {
     fn table_grow_failed(&mut self, error: Error) -> wasmtime::Result<()> {
         self.items.table_grow_failed(error)
     }
+
     fn instances(&self) -> usize {
         self.items.instances()
     }
+
     fn memories(&self) -> usize {
         self.items.memories()
     }
+
     fn tables(&self) -> usize {
         self.items.tables()
     }

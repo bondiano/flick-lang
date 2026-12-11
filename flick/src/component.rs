@@ -9,14 +9,15 @@ use std::sync::{Once, OnceLock};
 use std::thread;
 use std::time::Duration;
 
-use flick_backend::host::runtime::{self, Cancellation};
+use flick_backend::host::runtime;
 use flick_core::project::store;
+use flick_wasmtime_host::Cancellation;
 
 use crate::child;
 use wasmtime::Engine;
 
 #[cfg(any(feature = "wasm-plugins", test))]
-pub(crate) use runtime::{MemoryLimits, memory_limits, prepare, why};
+pub(crate) use flick_wasmtime_host::{MemoryLimits, describe_trap as why, memory_limits, prepare};
 
 fn cache_dir_from(override_dir: Option<OsString>, default_dir: Option<PathBuf>) -> Option<PathBuf> {
     override_dir

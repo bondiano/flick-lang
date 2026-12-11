@@ -53,6 +53,7 @@ errors and time-zone names differently.
 | [`flick-pretty`](./flick-pretty/) | Wadler-style layout pretty printer shared by the formatter and code generators |
 | [`flick-plugin`](./flick-plugin/) | Authoring SDK and `flick:plugin@0.6.0` WIT world for compiler and IDE plugins |
 | [`flick-backend`](./flick-backend/) | `flick:backend@0.1.0` and `flick:command@0.1.0` component contracts, manifests and CBOR wire payloads |
+| [`flick-wasmtime-host`](./flick-wasmtime-host/) | Shared Wasmtime engine config, combined memory/table limits, fuel/epoch cancellation, trap descriptions and component pin checks |
 | [`flick-backend-support`](./flick-backend-support/) | Portable release optimizer, constant folder, layout engine, specialization, decision trees and `flick.kernel` tables shared by emitters |
 | [`flick-backend-js`](./backends/js/) | Sandboxed `flick/js` component emitter, JS FFI adapter and TypeScript content mapper |
 | [`flick-backend-go`](./backends/go/) | Sandboxed `flick/go` component emitter over `flickrt` and embedded `go:ffi` package inspector |
