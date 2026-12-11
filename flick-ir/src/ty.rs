@@ -331,30 +331,28 @@ impl IrType {
                 if let Some(tail_var) = tail
                     && let Some(&(_, replacement)) = subst.iter().find(|&&(k, _)| k == tail_var)
                 {
-                    match &**replacement {
-                        IrType::Record {
-                            fields: extra,
-                            tail: next_tail,
-                        } => {
-                            out_fields.extend(extra.iter().cloned());
-                            crate::sort_by_utf16(&mut out_fields, |(l, _)| l.as_str());
-                            out_tail.clone_from(next_tail);
-                        }
+                    let extra_row = match &**replacement {
+                        IrType::Record { fields, tail } => Some((fields, tail)),
                         IrType::Named { module, name, args }
                             if module == "$storage"
                                 && name == "Confined"
                                 && let [inner] = args.as_slice()
-                                && let IrType::Record {
-                                    fields: extra,
-                                    tail: next_tail,
-                                } = &**inner =>
+                                && let IrType::Record { fields, tail } = &**inner =>
                         {
-                            out_fields.extend(extra.iter().cloned());
-                            crate::sort_by_utf16(&mut out_fields, |(l, _)| l.as_str());
-                            out_tail.clone_from(next_tail);
+                            Some((fields, tail))
                         }
-                        IrType::Var(v) => out_tail = Some(v.clone()),
-                        _ => {}
+                        _ => None,
+                    };
+                    if let Some((extra, next_tail)) = extra_row {
+                        for (label, ty) in extra {
+                            if !out_fields.iter().any(|(existing, _)| existing == label) {
+                                out_fields.push((label.clone(), ty.clone()));
+                            }
+                        }
+                        crate::sort_by_utf16(&mut out_fields, |(l, _)| l.as_str());
+                        out_tail.clone_from(next_tail);
+                    } else if let IrType::Var(v) = &**replacement {
+                        out_tail = Some(v.clone());
                     }
                 }
                 interner.intern(IrType::Record {

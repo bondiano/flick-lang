@@ -19,7 +19,8 @@ use std::slice;
 use std::{fmt, fs};
 
 use flick_core::diagnostics::codes::Area;
-use flick_core::diagnostics::{Diagnostic, codes};
+use flick_core::diagnostics::{Diagnostic, Severity, codes};
+use flick_core::fmt::canonical;
 #[cfg(feature = "native-project")]
 use flick_core::project::{self, Host};
 use flick_core::source;
@@ -277,6 +278,58 @@ fn check_fixtures() {
         report.is_empty(),
         "fixture mismatches:\n{}",
         report.join("\n")
+    );
+}
+
+/// Applying every safe `FLICK-T097` fix across `tests/check/fail/lints/`
+/// settles and re-checks without errors or remaining T097 reports.
+#[test]
+fn lint_fixture_t097_fixes_recheck_without_errors() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/check/fail/lints");
+    let mut paths = fixture_files(&dir, "fl");
+    paths.sort();
+    assert!(
+        !paths.is_empty(),
+        "no lint fixtures found under {}",
+        dir.display()
+    );
+    let _ = types::builtins();
+    let mut rewritten = 0usize;
+    for path in &paths {
+        let original = fs::read_to_string(path).expect("readable lint fixture");
+        let name = path.display().to_string();
+        let settled = canonical::canonical(&original, |text| {
+            let mut sources = SourceMap::default();
+            let file = sources.add(name.clone(), text.to_owned());
+            let diagnostics = flick_core::check(&sources, file);
+            Some((diagnostics, file))
+        })
+        .unwrap_or_else(|unsettled| {
+            panic!(
+                "T097 fixes did not settle for {}:\n{unsettled}",
+                path.display()
+            )
+        });
+        if settled != original {
+            rewritten += 1;
+        }
+        let mut sources = SourceMap::default();
+        let file = sources.add(name, settled.clone());
+        let after = flick_core::check(&sources, file);
+        let problems: Vec<_> = after
+            .iter()
+            .filter(|d| d.severity == Severity::Error || d.code == codes::T097)
+            .collect();
+        assert!(
+            problems.is_empty(),
+            "lint fixture {} failed after T097 fixes:\n{settled}\n\ndiagnostics: {problems:#?}",
+            path.display()
+        );
+    }
+    assert!(
+        rewritten > 0,
+        "expected at least one lint fixture under {} to apply T097 fixes",
+        dir.display()
     );
 }
 

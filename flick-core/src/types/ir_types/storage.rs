@@ -4,6 +4,7 @@ use std::collections::BTreeSet;
 
 use flick_ir::TypeRef;
 
+use super::records::RecordTail;
 use super::{IrTypeLower, is_layout_kind, peel_scheme};
 use crate::syntax::fields::FieldMode;
 use crate::types::gadt::scheme::is_hidden_captures;
@@ -98,7 +99,8 @@ impl IrTypeLower<'_, '_> {
         let mut lowered = Vec::new();
         for (i, (kind, ty)) in args.iter().enumerate() {
             if is_layout_kind(kind) {
-                lowered.push(self.lower(ty)?);
+                let zonked = self.checker.zonk(ty);
+                lowered.push(self.convert_layout_arg(kind, &zonked, 0)?);
             } else if *kind == Kind::Region
                 && region_params.as_ref().and_then(|p| p.get(i)) == Some(&true)
             {
@@ -175,17 +177,11 @@ impl IrTypeLower<'_, '_> {
     ) -> Option<TypeRef> {
         use flick_ir::{StorageFieldMode, StorageOwner};
         let norm = self.checker.store.normalize(&Type::Row(shape.row.clone()));
-        let mut tail = None;
-        for t in norm.tails {
-            match t {
-                Type::Var(v) if tail.is_none() => tail = Some(v),
-                Type::Skolem(id) if tail.is_none() => {
-                    tail = Some(self.checker.store.skolem_name(id).to_owned());
-                }
-                Type::Meta(_) | Type::Error => return None,
-                _ => {}
-            }
-        }
+        let tail = match self.record_tail(&norm.tails) {
+            RecordTail::Closed => None,
+            RecordTail::Open(name) => Some(name),
+            RecordTail::Erased => return None,
+        };
         let fields = norm
             .entries
             .iter()
