@@ -1,5 +1,6 @@
 module State exposing (
   Locale(..),
+  Compiler(..),
   Profile(..),
   Tab(..),
   RunMode(..),
@@ -17,6 +18,7 @@ module State exposing (
   empty_execution,
   first_source,
   tr,
+  compiler_name,
   profile_name,
   generated,
   errors,
@@ -31,6 +33,9 @@ module State exposing (
 import Examples exposing (Example)
 
 type Locale = En | Ru
+  deriving Eq
+
+type Compiler = MainCompiler | ReleaseCompiler
   deriving Eq
 
 type Profile = Debug | Release
@@ -69,6 +74,8 @@ type alias Configuration = {
   /// Whether a clean source runs by itself once typing pauses, as on a page of the tour.
   autorun : Bool
   run_mode : String
+  allow_release : Bool
+  release_tag : String
   next_href : String
   next_title : String
 }
@@ -100,15 +107,19 @@ type alias Model = {
   examples : List Example
   source : String
   revision : Float
+  compiler : Compiler
+  allow_release : Bool
+  release_tag : String
   profile : Profile
   tab : Tab
   /// What the last check of `source` says.
   diagnostics : List Diagnostic
-  /// What the compiler wrote for `emitted_key`: the profile and the source.
+  /// What the compiler wrote for `emitted_key`: the compiler, profile and source.
   emitted : Generated
   emitted_key : String
   execution : Execution
   ran_source : String
+  ran_compiler : Compiler
   ran_profile : Profile
   ran_mode : RunMode
   ran_filter : String
@@ -179,13 +190,13 @@ type alias Model = {
 empty_generated : Generated
 let empty_generated = { code = ""; dts = ""; diagnostics = [] }
 
-/// What an emit of the current source and profile is filed under.
+/// What an emit of the current compiler, source and profile is filed under.
 emit_key : Model -> String
-let emit_key m = profile_name m.profile ++ "\n" ++ m.source
+let emit_key m = compiler_name m.compiler ++ "\n" ++ profile_name m.profile ++ "\n" ++ m.source
 
 /// What a dry-run test listing is filed under.
 list_key : Model -> String
-let list_key m = m.test_filter ++ "\n" ++ m.source
+let list_key m = compiler_name m.compiler ++ "\n" ++ m.test_filter ++ "\n" ++ m.source
 
 /// Whether the tab shown needs what the compiler writes, not only its check.
 wants_code : Model -> Bool
@@ -203,6 +214,9 @@ let first_source examples =
 
 tr : Locale -> String -> String -> String
 let tr locale english russian = if locale == Ru then russian else english
+
+compiler_name : Compiler -> String
+let compiler_name compiler = if compiler == ReleaseCompiler then "release" else "main"
 
 profile_name : Profile -> String
 let profile_name profile = if profile == Debug then "debug" else "release"
@@ -229,18 +243,31 @@ let source_has_tests src =
 has_tests : Model -> Bool
 let has_tests m = m.initial_run_mode != Main || m.run_mode != Main || source_has_tests m.source
 
-/// Whether the last execution no longer matches the current source, profile, mode, or filter.
+/// Whether the last execution no longer matches the current compiler, source, profile, mode, or filter.
 is_stale : Model -> Bool
 let is_stale m =
   m.source != m.ran_source
+    || m.compiler != m.ran_compiler
     || m.profile != m.ran_profile
     || m.run_mode != m.ran_mode
     || (m.run_mode != Main && m.test_filter != m.ran_filter)
 
+compiler_label : Model -> String
+let compiler_label m =
+  if m.compiler == ReleaseCompiler && m.release_tag != "" then
+    "Flick " ++ m.release_tag
+  else if m.release_tag != "" then
+    "Flick main (" ++ m.version ++ ")"
+  else
+    "Flick " ++ m.version
+
 status : Model -> String
 let status m =
   if m.loading then
-    tr m.locale "Loading compiler…" "Загрузка компилятора…"
+    if m.compiler == ReleaseCompiler && m.release_tag != "" then
+      tr m.locale ("Loading Flick " ++ m.release_tag ++ "…") ("Загрузка Flick " ++ m.release_tag ++ "…")
+    else
+      tr m.locale "Loading compiler…" "Загрузка компилятора…"
   else if m.checking then
     tr m.locale "Checking source…" "Проверка кода…"
   else if m.version == "" then
@@ -252,7 +279,7 @@ let status m =
   else if m.running then
     tr m.locale "Running · 10 s limit" "Выполняется · лимит 10 с"
   else
-    "Flick " ++ m.version ++ " · " ++ tr m.locale "Type-checked" "Типы проверены"
+    compiler_label m ++ " · " ++ tr m.locale "Type-checked" "Типы проверены"
 
 /// The tab a link asks for with `?tab=`: `js`, `dts` or `problems`; any
 /// other value leaves the output.
@@ -295,11 +322,16 @@ let with_lesson config m = {
 initial_model : Configuration -> Model
 let initial_model config =
   let start_mode = if config.run_mode == "tests" then Tests else Main
+  let allow_rel = config.allow_release == true
+  let rel_tag = if allow_rel then config.release_tag else ""
   with_lesson config {
     locale = if config.locale == "ru" then Ru else En
     examples = config.examples
     source = first_source config.examples
     revision = 0
+    compiler = MainCompiler
+    allow_release = allow_rel
+    release_tag = rel_tag
     profile = Debug
     tab = Output
     diagnostics = []
@@ -307,6 +339,7 @@ let initial_model config =
     emitted_key = ""
     execution = empty_execution
     ran_source = ""
+    ran_compiler = MainCompiler
     ran_profile = Debug
     ran_mode = start_mode
     ran_filter = ""

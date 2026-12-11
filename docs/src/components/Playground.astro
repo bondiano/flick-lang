@@ -10,6 +10,7 @@ import type { Ui } from "@flick-lang/runtime/ui/react/nodes";
 import { renderToString } from "react-dom/server";
 import { initial_view } from "../playground/Playground.fl";
 import { examples } from "./gallery.ts";
+import { releaseCompiler } from "./release-compiler.ts";
 
 interface Props {
   locale: "en" | "ru";
@@ -19,22 +20,29 @@ interface Props {
   source?: string;
   id?: string;
   runMode?: "main" | "tests";
+  /** Whether the `main` / latest release compiler switch is offered here. */
+  allowRelease?: boolean;
   /** Optional next lesson/exercise link shown after a passing run or exercise check. */
   nextHref?: string;
   nextTitle?: string;
 }
 
-const { locale, lesson = "", source, id = "", runMode = "main", nextHref = "", nextTitle = "" } = Astro.props;
+const { locale, lesson = "", source, id = "", runMode = "main", allowRelease = true, nextHref = "", nextTitle = "" } = Astro.props;
 const exercise = lesson ? loadExercise(lesson) : undefined;
 const { starter, ...lessonData } = exercise ?? { starter: "" };
 const solution = exercise?.solution ?? "";
 const only = (text: string) => [{ id: "lesson", group: "Lesson", group_ru: "Урок", name: "Starter", name_ru: "Начало", source: text }];
 const gallery = lesson ? only(starter) : source !== undefined ? only(source) : examples();
 const autorun = !lesson && source !== undefined;
+const release = releaseCompiler();
+const releaseAllowed = allowRelease && exercise?.compiler !== "main" && release !== null;
+const releaseTag = releaseAllowed && release !== null ? release.tag : "";
 const configuration = {
   locale, examples: gallery, lesson: Boolean(exercise), solution, done: false, autorun,
   ...lessonConfiguration(exercise),
   run_mode: runMode,
+  allow_release: releaseAllowed,
+  release_tag: releaseTag,
   next_href: nextHref,
   next_title: nextTitle,
 };
@@ -43,7 +51,7 @@ const markup = renderToString(uiRenderStatic(await runPromise<Ui>(() => initial_
 const embedded = JSON.stringify(gallery).replaceAll("<", "\\u003c");
 ---
 
-<div id="flick-playground" class="not-content flick-playground-shell" data-locale={locale} data-lesson={lesson || id} data-autorun={String(autorun)} data-run-mode={runMode} data-next-href={nextHref || undefined} data-next-title={nextTitle || undefined} data-flick-ssr data-pagefind-ignore set:html={markup}></div>
+<div id="flick-playground" class="not-content flick-playground-shell" data-locale={locale} data-lesson={lesson || id} data-autorun={String(autorun)} data-run-mode={runMode} data-allow-release={String(releaseAllowed)} data-release-tag={releaseTag || undefined} data-next-href={nextHref || undefined} data-next-title={nextTitle || undefined} data-flick-ssr data-pagefind-ignore set:html={markup}></div>
 <script is:inline type="application/json" id="flick-playground-examples" set:html={embedded}></script>
 {exercise && <script is:inline type="application/json" id="flick-lesson" set:html={JSON.stringify(lessonData).replaceAll("<", "\\u003c")}></script>}
 <noscript>

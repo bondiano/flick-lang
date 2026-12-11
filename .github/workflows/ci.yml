@@ -135,6 +135,17 @@ jobs:
         with:
           path: target/tools
           key: tools-${{ runner.os }}-wasm-bindgen-0.2.130
+      - name: Resolve latest release tag
+        id: release-tag
+        run: |
+          tag=$(node --input-type=module -e 'import { resolveLatestReleaseTag } from "./docs/scripts/build-release-wasm.mjs"; console.log(resolveLatestReleaseTag());')
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+      # the latest tagged release's browser compiler, shared with docs.yml
+      - if: steps.release-tag.outputs.tag != ''
+        uses: actions/cache@v6
+        with:
+          path: docs/public/compiler/release
+          key: release-wasm-${{ runner.os }}-${{ steps.release-tag.outputs.tag }}
       # the browser the docs' Playwright tests drive
       - uses: actions/cache@v6
         with:

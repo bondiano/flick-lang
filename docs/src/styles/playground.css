@@ -1324,6 +1324,7 @@ main:has(.tour-lesson) .sl-container { max-width: none; }
 @container (max-width: 46rem) {
   .tour-editor .fp-toolbar,
   .tour-editor .fp-toolbar-main,
+  .tour-editor .fp-toolbar-utils,
   .tour-editor .fp-modes-wrap { flex-wrap: wrap; }
 }
 /* A wide editor shows the source and its output side by side. */
@@ -1381,6 +1382,12 @@ main:has(.tour-lesson) .sl-container { max-width: none; }
   .fp .fp-primary { min-width: 5rem; }
   .fp-pane-header { padding-inline: 0.75rem; }
   .fp textarea, .fp-generated-code, .fp .fp-output { padding: 1rem; }
+}
+
+.fp-compilers .fp-choice {
+  font-family: var(--__sl-font-mono, var(--sl-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace));
+  font-size: 0.78rem;
+  letter-spacing: -0.01em;
 }
 
 @media (prefers-reduced-motion: reduce) {
