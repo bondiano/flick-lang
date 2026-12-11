@@ -38,6 +38,10 @@ impl project::Host for VirtualProjectHost {
     fn display(&self, p: &Path) -> String {
         p.display().to_string()
     }
+
+    fn packages(&self) -> Option<&'static [&'static str]> {
+        Some(&["std", "cli"])
+    }
 }
 
 fn collect_fl_files(dir: &Path, out: &mut Vec<PathBuf>) {

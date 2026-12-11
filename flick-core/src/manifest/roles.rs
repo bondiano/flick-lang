@@ -1,6 +1,7 @@
-//! `roles` in `[package]` of a manifest read alone (for implicit packages):
-//! the version of the roles its modules declare, which the compiler checks
-//! against its own before it builds the package in.
+//! `roles` and `flick` in `[package]` of a manifest read alone (for implicit
+//! packages): the version of the roles its modules declare and the compiler
+//! version requirement it declares, which the compiler checks before it builds
+//! the package in.
 
 use std::fs;
 use std::path::Path;
@@ -9,38 +10,63 @@ use serde::Deserialize;
 
 use super::CONFIG_FILE;
 
-/// The `roles` of the manifest in `dir`; none when it names none or does
+/// The `roles` ABI version and `[package] flick` compiler version requirement
+/// of the manifest in `dir`; none when a field is omitted or the manifest does
 /// not parse, as the build of its own project reports it.
-pub(crate) fn roles_in(dir: &Path) -> Option<u32> {
+pub(crate) fn compat_in(dir: &Path) -> (Option<u32>, Option<String>) {
     fs::read_to_string(dir.join(CONFIG_FILE))
         .ok()
-        .and_then(|text| named(&text))
+        .map_or((None, None), |text| parsed(&text))
 }
 
-fn named(manifest: &str) -> Option<u32> {
+fn parsed(manifest: &str) -> (Option<u32>, Option<String>) {
     #[derive(Deserialize)]
     struct Package {
         roles: Option<u32>,
+        flick: Option<String>,
     }
     #[derive(Deserialize)]
     struct Manifest {
         package: Option<Package>,
     }
-    toml::from_str::<Manifest>(manifest).ok()?.package?.roles
+    toml::from_str::<Manifest>(manifest)
+        .ok()
+        .and_then(|m| m.package)
+        .map_or((None, None), |p| (p.roles, p.flick))
+}
+
+/// Whether the semver requirement `requirement` includes `version`.
+pub(crate) fn compiles_with(requirement: &str, version: &str) -> bool {
+    match (
+        semver::VersionReq::parse(requirement),
+        semver::Version::parse(version),
+    ) {
+        (Ok(requirement), Ok(version)) => requirement.matches(&version),
+        _ => false,
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::named;
+    use super::{compiles_with, parsed};
 
     #[test]
-    fn the_roles_of_a_manifest_are_read_alone() {
-        let std = "[package]\nname = \"std\"\nversion = \"0.3.0\"\nroles = 1\n\n[project]\nkind = \"lib\"\n";
-        assert_eq!(named(std), Some(1));
+    fn the_roles_and_flick_range_of_a_manifest_are_read_alone() {
+        let std = "[package]\nname = \"std\"\nversion = \"0.3.0\"\nflick = \">=0.3, <0.4\"\nroles = 1\n\n[project]\nkind = \"lib\"\n";
+        assert_eq!(parsed(std), (Some(1), Some(">=0.3, <0.4".to_owned())));
         assert_eq!(
-            named("[package]\nname = \"geo\"\nversion = \"1.0.0\"\n"),
-            None
+            parsed("[package]\nname = \"geo\"\nversion = \"1.0.0\"\n"),
+            (None, None)
         );
-        assert_eq!(named("[project]\nkind = \"lib\"\n"), None);
+        assert_eq!(parsed("[project]\nkind = \"lib\"\n"), (None, None));
+    }
+
+    #[test]
+    fn flick_range_matching_checks_semver() {
+        assert!(compiles_with(">=0.3, <0.4", "0.3.0"));
+        assert!(compiles_with(">=0.3, <0.4", "0.3.5"));
+        assert!(!compiles_with(">=0.3, <0.4", "0.4.0"));
+        assert!(!compiles_with(">=0.4, <0.5", "0.3.0"));
+        assert!(!compiles_with("not-semver", "0.3.0"));
     }
 }

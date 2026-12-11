@@ -130,13 +130,23 @@ fn run(args: CommandArguments, raw_argv: &[OsString]) -> ExitCode {
             | Commands::Doctor(_)
             | Commands::External(_)
     );
-    if needs_std && let Err(message) = stdlib::prepare(args.global.project.as_deref()) {
-        let diagnostic = Diagnostic::new(codes::P034, Severity::Error, message);
-        let outcome = Outcome {
-            sources: SourceMap::default(),
-            diagnostics: vec![diagnostic],
+    let members = match workspace::members(&args) {
+        Ok(members) => members,
+        Err(outcome) => return report(outcome, &args.global),
+    };
+    if needs_std {
+        let prepared = match &members {
+            Some(members) => stdlib::prepare_members(members),
+            None => stdlib::prepare(args.global.project.as_deref()),
         };
-        return report(outcome, &args.global);
+        if let Err(message) = prepared {
+            let diagnostic = Diagnostic::new(codes::P034, Severity::Error, message);
+            let outcome = Outcome {
+                sources: SourceMap::default(),
+                diagnostics: vec![diagnostic],
+            };
+            return report(outcome, &args.global);
+        }
     }
     if !matches!(
         args.cmd,
@@ -168,10 +178,8 @@ fn run(args: CommandArguments, raw_argv: &[OsString]) -> ExitCode {
         };
         return report(outcome, &args.global);
     }
-    let members = match workspace::members(&args) {
-        Ok(Some(members)) => members,
-        Ok(None) => return dispatch(args),
-        Err(outcome) => return report(outcome, &args.global),
+    let Some(members) = members else {
+        return dispatch(args);
     };
     let several = members.len() > 1;
     let mut code = ExitCode::SUCCESS;

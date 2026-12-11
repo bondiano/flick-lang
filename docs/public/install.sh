@@ -125,6 +125,30 @@ else
   rm "$tmp/flick-vm"
 fi
 
+has_seed=
+if tar -tzf "$tmp/$archive" 2>/dev/null | grep -qx 'seed/seed\.json'; then
+  # Validate every seed member path before unpacking so no path traversal can escape.
+  tar -tzf "$tmp/$archive" | while IFS= read -r member; do
+    case $member in
+      seed | seed/*)
+        case "/$member/" in
+          */../* | */./*) fail "$archive contains invalid seed path: $member" ;;
+        esac
+        ;;
+      *) ;;
+    esac
+  done
+  mkdir -p "$tmp/seed-stage"
+  tar -xzf "$tmp/$archive" -C "$tmp/seed-stage" seed || fail "cannot extract seed packages from $archive"
+  if [ -L "$tmp/seed-stage/seed" ] || [ ! -d "$tmp/seed-stage/seed" ] || [ ! -f "$tmp/seed-stage/seed/seed.json" ]; then
+    fail "$archive holds an invalid seed directory"
+  fi
+  if [ -n "$(find "$tmp/seed-stage/seed" \( -type l -o \( ! -type f ! -type d \) \) -print 2>/dev/null | head -n 1)" ]; then
+    fail "$archive seed directory contains a symlink or non-regular file"
+  fi
+  has_seed=yes
+fi
+
 # Publish by rename on the destination filesystem, including when flick is
 # still running. Recheck under the lock in case another upgrade finished first.
 trap '' HUP INT TERM
@@ -155,6 +179,30 @@ else
   mv "$tmp/receipt" "$receipt"
   new_receipt=yes
 fi
+if [ -n "$has_seed" ]; then
+  case "${bin_dir%/}" in
+    */bin) seed_parent=$(dirname "${bin_dir%/}")/share/flick ;;
+    *) seed_parent=${bin_dir%/} ;;
+  esac
+  mkdir -p "$seed_parent"
+  seed_target=$seed_parent/seed
+  if [ -L "$seed_target" ] || { [ -e "$seed_target" ] && [ ! -d "$seed_target" ]; }; then
+    fail "cannot replace $seed_target: expected a directory"
+  fi
+  seed_part=$seed_parent/.seed.$$.part
+  seed_old=$seed_parent/.seed.$$.old
+  rm -rf "$seed_part" "$seed_old"
+  cp -R "$tmp/seed-stage/seed" "$seed_part" || fail "could not stage $seed_target"
+  if [ -d "$seed_target" ]; then
+    mv "$seed_target" "$seed_old" || { rm -rf "$seed_part"; fail "could not replace $seed_target"; }
+  fi
+  if ! mv "$seed_part" "$seed_target"; then
+    if [ -d "$seed_old" ]; then mv "$seed_old" "$seed_target" || true; fi
+    rm -rf "$seed_part"
+    fail "could not install $seed_target"
+  fi
+  rm -rf "$seed_old"
+fi
 if [ -f "$tmp/flick-vm" ]; then
   if [ -f "$bin_dir/flick-vm" ]; then
     ln "$bin_dir/flick-vm" "$tmp/previous-vm" 2>/dev/null || cp -p "$bin_dir/flick-vm" "$tmp/previous-vm"
@@ -172,10 +220,8 @@ fi
 new_receipt=
 echo "Installed $version to $bin_dir/flick"
 
-# The first REPL phrase or build would otherwise fetch the standard library
-# and check it while the user waits; a phrase now leaves both in the cache of
-# this binary. Outside any project, and only a best effort: offline, flick
-# still works and does this on first use.
+# Seed the standard library into the package store and pre-check its
+# interfaces so the first REPL phrase or build starts fast offline.
 echo "Preparing the standard library"
 (cd / && "$bin_dir/flick" repl --quiet --eval 0 >/dev/null 2>&1) || true
 [ -z "$current" ] || exit 0

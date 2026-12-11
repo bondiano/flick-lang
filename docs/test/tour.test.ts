@@ -36,7 +36,7 @@ test("the index, the lesson files and the pages match one to one", () => {
 
 for (const entry of own) {
   test(`lesson ${entry.id}: ${entry.expect}`, () => {
-    if (entry.expect !== "local") verifyExample(`docs-tour/${entry.id}`, entry.file ?? "", entry.expect, entry.stdout);
+    if (entry.expect !== "local") verifyExample(`docs-tour/${entry.id}`, entry.file ?? "", entry.expect, entry.stdout, undefined, entry.packages);
     if (entry.local) verifyLocalLesson(entry);
   });
 }

@@ -31,6 +31,7 @@ use crate::diagnostics::{Diagnostic, Severity, codes};
 use crate::iface::{Decl, Namespace, closed};
 #[cfg(feature = "native-project")]
 use crate::iface::{IFACE_VERSION, ModuleTemplate};
+use crate::implicit_packages::{STD, moved_to};
 use crate::ir;
 use crate::parallel::parallel;
 use crate::plugin::calls as plugin_calls;

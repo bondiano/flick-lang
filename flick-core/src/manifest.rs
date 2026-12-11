@@ -10,7 +10,7 @@ mod target;
 mod uses;
 
 #[cfg(feature = "native-project")]
-pub(crate) use roles::roles_in;
+pub(crate) use roles::{compat_in, compiles_with};
 #[cfg(feature = "native-project")]
 pub(crate) use target::{package_abi_in, target_dependencies_in};
 #[cfg(feature = "native-project")]

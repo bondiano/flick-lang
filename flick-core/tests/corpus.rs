@@ -12,6 +12,7 @@ use std::{env, fs, panic};
 
 use flick_core::diagnostics::{Diagnostic, Severity, codes};
 use flick_core::fmt;
+use flick_core::implicit_packages::IMPLICIT_PACKAGES;
 use flick_core::markdown::{Block, Mode, blocks};
 use flick_core::source::SourceMap;
 use flick_core::syntax::parse;
@@ -374,7 +375,7 @@ fn checked(page: &str, block: &Block, counts: &mut Counts, failures: &mut Vec<St
     let diagnostics = if prove {
         #[cfg(feature = "contracts")]
         {
-            flick_core::prove(&sources, file)
+            flick_core::prove_with_packages(&sources, file, IMPLICIT_PACKAGES)
         }
         #[cfg(not(feature = "contracts"))]
         {
@@ -384,7 +385,7 @@ fn checked(page: &str, block: &Block, counts: &mut Counts, failures: &mut Vec<St
             return;
         }
     } else {
-        flick_core::check(&sources, file)
+        flick_core::check_with_packages(&sources, file, IMPLICIT_PACKAGES)
     };
     // a `keep` block shows the long form T097 would shorten
     let diagnostics: Vec<_> = diagnostics
@@ -551,7 +552,7 @@ fn dump_explanations() {
         for block in blocks(&markdown) {
             let mut sources = SourceMap::default();
             let file = sources.add(code.clone(), block.text.as_str());
-            let diagnostics = flick_core::check(&sources, file);
+            let diagnostics = flick_core::check_with_packages(&sources, file, IMPLICIT_PACKAGES);
             let found: Vec<String> = diagnostics
                 .iter()
                 .map(|d| {
@@ -630,7 +631,9 @@ fn checker_survives_the_corpus() {
     par_map(&entries, |(name, text)| {
         let mut sources = SourceMap::default();
         let file = sources.add(name.as_str(), text.as_str());
-        let result = panic::catch_unwind(|| flick_core::check(&sources, file));
+        let result = panic::catch_unwind(|| {
+            flick_core::check_with_packages(&sources, file, IMPLICIT_PACKAGES)
+        });
         assert!(result.is_ok(), "{name}: the checker panicked");
     });
 }

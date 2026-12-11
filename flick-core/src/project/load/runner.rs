@@ -67,7 +67,7 @@ impl Loader<'_> {
     ) {
         let error = |message: String, at: Span| Diagnostic::error(codes::P026, message, at);
         let seen = self.packages_of(&Root::Source);
-        if let Err(Some(owner)) = first_party::applies(seen.as_deref(), runner) {
+        if let Err(Some(owner)) = first_party::applies(Some(&seen), runner) {
             let message = format!(
                 "runner `{runner}` belongs to the package `{owner}`, which is not declared"
             );

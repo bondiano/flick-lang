@@ -5,6 +5,8 @@ fn compiled_ui_core_imports_without_a_dom_renderer() {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("ui_core_import");
     let build = Command::new(env!("CARGO_BIN_EXE_flick"))
         .arg("build")
+        .arg("--project")
+        .arg(repo.join("tests/check/pass/flick.toml"))
         .arg(repo.join("tests/check/pass/ui/views.fl"))
         .arg("--out-dir")
         .arg(&dir)
@@ -84,6 +86,8 @@ fn passing_fixtures_compile_to_valid_js() {
         let _ = fs::remove_dir_all(&out_dir);
         let build = Command::new(env!("CARGO_BIN_EXE_flick"))
             .arg("build")
+            .arg("--project")
+            .arg(root.join("flick.toml"))
             .arg(case)
             .arg("--out-dir")
             .arg(&out_dir)

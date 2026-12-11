@@ -241,6 +241,7 @@ fn rt_streams_and_node_services_emit_zero_effect_adapter_imports() {
         "tests/run/stdlib/process/wait_large_output.fl",
     ];
 
+    let run_manifest = repo.join("tests/run/flick.toml");
     let check_zero_adapter = |cwd: &Path, src: &Path, label: &str, out_base: &Path| {
         for profile in ["debug", "release"] {
             let out = out_base.with_extension(profile);
@@ -248,6 +249,8 @@ fn rt_streams_and_node_services_emit_zero_effect_adapter_imports() {
                 cwd,
                 &[
                     "build",
+                    "--project",
+                    run_manifest.to_str().expect("utf8 path"),
                     src.to_str().expect("utf8 path"),
                     "--target",
                     "js",

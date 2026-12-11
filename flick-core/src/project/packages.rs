@@ -14,6 +14,7 @@ use super::store;
 use super::{Host, Project};
 use crate::diagnostics::{Diagnostic, Severity, codes};
 use crate::implicit_packages::{STD, is_implicit_package};
+use crate::manifest::compiles_with;
 use crate::source::{SourceMap, Span};
 use crate::types;
 mod host;
@@ -509,7 +510,10 @@ impl Libraries<'_> {
 /// implicit package from an untrusted source is built in nowhere and loads
 /// whole.
 fn loads_as_library(name: &str) -> bool {
-    name == STD || !is_implicit_package(name) || types::is_untrusted_package(name)
+    name == STD
+        || !is_implicit_package(name)
+        || types::is_untrusted_package(name)
+        || !types::is_built_in_package(name)
 }
 
 /// Whether `path` is a non-empty relative path made solely of normal segments.
@@ -525,15 +529,4 @@ fn is_relative_normal(path: &Path) -> bool {
         }
     }
     has_normal
-}
-
-/// Whether the semver requirement `requirement` includes `version`.
-fn compiles_with(requirement: &str, version: &str) -> bool {
-    match (
-        semver::VersionReq::parse(requirement),
-        semver::Version::parse(version),
-    ) {
-        (Ok(requirement), Ok(version)) => requirement.matches(&version),
-        _ => false,
-    }
 }

@@ -10,7 +10,7 @@
 // Flick's own runtime (`--runtime rt`). Host foreign modules (`.ts`/`.mjs`
 // beside the source) are not Flick output and stay external.
 import { execFileSync } from "node:child_process";
-import { rmSync } from "node:fs";
+import { existsSync, rmSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
@@ -131,7 +131,13 @@ export const build = (flick, source, out, profile, labels, rt = false) => {
   const options = [...(labels === undefined ? [] : ["--labels", labels]), "--runtime", rt ? "rt" : "effect"];
   const project = !source.endsWith(".fl");
   const file = project ? [] : [path.join(root, source)];
-  execFileSync(flick, ["build", ...file, "--out-dir", out, "--profile", profile, ...options, "--quiet", "--color", "never"], {
+  const projectArgs = project
+    ? []
+    : (() => {
+        const sibling = path.join(path.dirname(path.join(root, source)), "flick.toml");
+        return ["--project", existsSync(sibling) ? sibling : path.join(root, "tests/run/flick.toml")];
+      })();
+  execFileSync(flick, ["build", ...projectArgs, ...file, "--out-dir", out, "--profile", profile, ...options, "--quiet", "--color", "never"], {
     cwd: project ? path.join(root, source) : root,
     stdio: ["ignore", "inherit", "inherit"],
   });

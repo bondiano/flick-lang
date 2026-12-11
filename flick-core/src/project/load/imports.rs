@@ -9,7 +9,6 @@ use super::{
     StaticBinding, StaticCapture, StaticMember, Virtual, module_path,
 };
 use crate::diagnostics::{Diagnostic, codes};
-use crate::implicit_packages::is_implicit_package;
 use crate::resolve::{self, ItemKind, ModuleApplication};
 use crate::source::Span;
 use crate::syntax::{self, kind::SyntaxKind as K};
@@ -185,9 +184,8 @@ impl Loader<'_> {
                 (Root::Test, Some(p)) => (vec![p.source_root(), p.test_root()], true),
                 (Root::Proof, Some(p)) => (vec![p.source_root(), p.proof_root()], true),
                 (Root::Package(_), _) => (Vec::new(), true),
-                // without a project, the host's graph
-                (Root::Other(dir), None) => (dir.iter().cloned().collect(), true),
-                (Root::Other(dir), _) => (dir.iter().cloned().collect(), false),
+                // without a project, the host's graph; with an explicit project, its packages too
+                (Root::Other(dir), _) => (dir.iter().cloned().collect(), true),
                 _ => (Vec::new(), false),
             };
         let packages: Vec<PathBuf> = if reaches_packages {
@@ -198,13 +196,17 @@ impl Loader<'_> {
         } else {
             Vec::new()
         };
-        // an implicit package checked as a project finds its built-in
-        // modules built in too, as its dependents do
-        let implicit = (self.project.and_then(|p| p.config.package.as_ref()))
-            .is_some_and(|p| is_implicit_package(&p.name));
+        // an official package checked as a project finds its built-in own
+        // modules built in; untrusted forks stay ordinary sources
+        let own_package = self
+            .project
+            .and_then(|p| p.config.package.as_ref())
+            .map(|p| p.name.as_str());
         let dirs_of = |module: &str| -> Vec<PathBuf> {
             let built = built_in(module);
-            let own = own.iter().filter(|_| !(implicit && built));
+            let built_own =
+                own_package.is_some() && types::implicit_package_of(module) == own_package;
+            let own = own.iter().filter(|_| !built_own);
             own.chain(packages.iter().filter(|_| !built))
                 .cloned()
                 .collect()

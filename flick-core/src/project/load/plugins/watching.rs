@@ -48,7 +48,8 @@ impl Loader<'_> {
         plugins: &mut Plugins,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Vec<Watching> {
-        let mut out: Vec<_> = (linked(plugins, self.seen_by_any().as_deref(), diagnostics))
+        let seen = self.seen_by_any();
+        let mut out: Vec<_> = (linked(plugins, Some(&seen), diagnostics))
             .into_iter()
             .collect();
         let mut merged: BTreeMap<String, Vec<String>> = BTreeMap::new();
@@ -105,14 +106,14 @@ impl Loader<'_> {
     // shortcut: one set for the whole run, so a module that sees fewer
     // packages than another is watched for theirs too; give each module its
     // own once a project mixes them
-    fn seen_by_any(&self) -> Option<Vec<&'static str>> {
+    fn seen_by_any(&self) -> Vec<&'static str> {
         let mut all = Vec::new();
         for m in &self.modules {
-            all.extend(self.packages_of(&m.root)?);
+            all.extend(self.packages_of(&m.root));
         }
         all.sort_unstable();
         all.dedup();
-        Some(all)
+        all
     }
 
     /// Where the manifest declares the dependency `package`.

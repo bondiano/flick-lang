@@ -164,7 +164,7 @@ fn monoids_without_std_declared_gets_the_dependency_fix() {
         undeclared["message"],
         "module `Monoids` belongs to the package `std`, which is not declared"
     );
-    let entry = format!("std = \"{}\"", flick_core::VERSION);
+    let entry = format!("std = \"{}\"", flick_core::DEFAULT_STD_VERSION);
     let fix = &undeclared["fixes"][0];
     assert_eq!(fix["safe"], true, "{fix}");
     assert_eq!(fix["edits"][0]["path"], "flick.toml");

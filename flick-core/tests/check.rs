@@ -20,6 +20,7 @@ use std::{fmt, fs};
 
 use flick_core::diagnostics::codes::Area;
 use flick_core::diagnostics::{Diagnostic, codes};
+use flick_core::implicit_packages::IMPLICIT_PACKAGES;
 #[cfg(feature = "native-project")]
 use flick_core::project::{self, Host};
 use flick_core::source;
@@ -217,18 +218,30 @@ fn check_fixture(path: &Path, should_fail: bool) -> Vec<String> {
     }
 }
 
-/// The diagnostics of checking the file at `path` on its own. One with
-/// plugin blocks goes through the loader, as `flick check file.fl` does,
-/// which expands them.
+/// The diagnostics of checking the file at `path` on its own. Checkout
+/// fixtures under `tests/check/{pass,fail}/` explicitly select all official
+/// packages; genuine manifest-less runs see only Prelude + `std`.
 #[cfg(feature = "native-project")]
 fn lone(sources: &mut SourceMap, path: &Path, file: FileId) -> Vec<Diagnostic> {
+    struct LoneHost(FixtureHost);
+    impl Host for LoneHost {
+        fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
+            self.0.read(path)
+        }
+        fn display(&self, path: &Path) -> String {
+            self.0.display(path)
+        }
+        fn packages(&self) -> Option<&'static [&'static str]> {
+            Some(IMPLICIT_PACKAGES)
+        }
+    }
     let tree = syntax::parse(&sources.get(file).text, file).tree;
     if !has_blocks(&tree) {
-        return flick_core::check(sources, file);
+        return flick_core::check_with_packages(sources, file, IMPLICIT_PACKAGES);
     }
-    let host = FixtureHost {
+    let host = LoneHost(FixtureHost {
         root: path.parent().unwrap_or(path).to_path_buf(),
-    };
+    });
     project::check(&host, sources, None, &[path.to_path_buf()])
 }
 
@@ -240,7 +253,7 @@ fn has_blocks(node: &Node) -> bool {
 
 #[cfg(not(feature = "native-project"))]
 fn lone(sources: &mut SourceMap, _: &Path, file: FileId) -> Vec<Diagnostic> {
-    flick_core::check(sources, file)
+    flick_core::check_with_packages(sources, file, IMPLICIT_PACKAGES)
 }
 
 #[test]
@@ -378,6 +391,9 @@ fn unauthorized_fix_adds_the_error_separator_only_when_needed() {
         fn display(&self, path: &Path) -> String {
             path.display().to_string()
         }
+        fn packages(&self) -> Option<&'static [&'static str]> {
+            Some(IMPLICIT_PACKAGES)
+        }
     }
     let path = fs::canonicalize(
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/check/fail/server/auth.fl"),
@@ -432,4 +448,39 @@ fn unauthorized_fix_adds_the_error_separator_only_when_needed() {
             "{diagnostics:?}"
         );
     }
+}
+
+#[test]
+fn standalone_check_sees_prelude_and_std_only() {
+    let mut sources = SourceMap::default();
+    let ok = sources.add(
+        "ok.fl",
+        "module Main exposing (xs)\n\nxs : List Int\nlet xs = List.map identity [1, 2]\n",
+    );
+    let diags = flick_core::check(&sources, ok);
+    assert!(diags.is_empty(), "{diags:?}");
+
+    let bad_import = sources.add(
+        "bad_import.fl",
+        "module Main exposing (m)\n\nimport Http.Method\n\nm : Http.Method.Method\nlet m = Http.Method.GET\n",
+    );
+    let diags = flick_core::check(&sources, bad_import);
+    assert!(
+        diags
+            .iter()
+            .any(|d| d.code == codes::R021 && d.message.contains("`http`")),
+        "expected R021 for optional package import in standalone check: {diags:?}"
+    );
+
+    let bad_block = sources.add(
+        "bad_block.fl",
+        "module Main exposing (page)\n\npage : Ui\nlet page = ui {\n  heading (text \"hi\")\n}\n",
+    );
+    let diags = flick_core::check(&sources, bad_block);
+    assert!(
+        diags
+            .iter()
+            .any(|d| d.code == codes::R021 && d.message.contains("`ui`")),
+        "expected R021 for optional package block in standalone check: {diags:?}"
+    );
 }

@@ -4,8 +4,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use flick_core::diagnostics::{Diagnostic, Edit, Severity, apply_fixes, codes};
+use flick_core::implicit_packages::STD;
 use flick_core::project::{self, ModuleCache, Project};
 use flick_core::source::{FileId, SourceMap};
+use flick_core::types;
 
 use crate::args::CheckArguments;
 use crate::command::{Command, Outcome};
@@ -69,16 +71,36 @@ impl Command for CheckCommand {
                 Err(error) => outcome.diagnostics.push(error),
             }
         }
-        if !pages.is_empty()
-            && let Err(diagnostic) = builtins::prepare()
-        {
-            outcome.diagnostics.push(diagnostic);
-            return outcome;
-        }
-        for page in &pages {
-            let fix = self.options.fix.then_some(self.options.only.as_slice());
-            let diagnostics = pages::check(&mut outcome.sources, page, fix);
-            outcome.diagnostics.extend(diagnostics);
+        if !pages.is_empty() {
+            if let Err(diagnostic) = builtins::prepare() {
+                outcome.diagnostics.push(diagnostic);
+                return outcome;
+            }
+            let host = FsHost::new();
+            let mut project_sources = SourceMap::default();
+            let selected_packages: Vec<&'static str> = match project::discover(
+                &host,
+                &mut project_sources,
+                &host.cwd,
+                self.project.as_deref().map(Path::new),
+            ) {
+                Ok(Some(project)) => {
+                    let own = project.config.package.as_ref().map(|p| p.name.as_str());
+                    let declared = project.config.dependencies.iter().map(|d| d.name.as_str());
+                    types::with_uses(own.into_iter().chain(declared))
+                }
+                Ok(None) => types::with_uses([STD]),
+                Err(diagnostic) => {
+                    outcome.sources = project_sources;
+                    outcome.diagnostics.push(diagnostic);
+                    return outcome;
+                }
+            };
+            for page in &pages {
+                let fix = self.options.fix.then_some(self.options.only.as_slice());
+                let diagnostics = pages::check(&mut outcome.sources, page, fix, &selected_packages);
+                outcome.diagnostics.extend(diagnostics);
+            }
         }
         outcome
     }

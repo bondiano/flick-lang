@@ -252,6 +252,8 @@ fn vm_host_child_process_fixture_matches_expected_stdout() {
         &repo,
         &[
             "run",
+            "--project",
+            "tests/run/flick.toml",
             "--target",
             "vm",
             "tests/run/stdlib/process/child_process.fl",

@@ -34,7 +34,10 @@ use crate::{builtins, package_cache, report};
 
 enum RunSource {
     Image(PathBuf),
-    Standalone(PathBuf),
+    Standalone {
+        path: PathBuf,
+        project: Option<Box<Project>>,
+    },
     Project {
         project: Box<Project>,
         roots: Vec<PathBuf>,
@@ -126,7 +129,10 @@ fn resolve_source(
         }
         if options.entry.is_none() && !is_project_entry && is_standalone_path(&host.cwd, name) {
             let path = project::normalize(&host.cwd.join(name));
-            return Ok(RunSource::Standalone(path));
+            return Ok(RunSource::Standalone {
+                path,
+                project: discovered.map(Box::new),
+            });
         }
     }
     let Some(project) = discovered else {
@@ -166,7 +172,8 @@ pub(super) fn run(options: &RunArguments, global: &GlobalArguments) -> ExitCode 
         }
     };
     let project_ref = match &run_source {
-        RunSource::Image(_) | RunSource::Standalone(_) => None,
+        RunSource::Image(_) => None,
+        RunSource::Standalone { project, .. } => project.as_deref(),
         RunSource::Project { project, .. } => Some(project.as_ref()),
     };
     let tier = match resolve_tier_with_options(
@@ -212,7 +219,7 @@ fn run_source_program(
     }
     let (roots, explicit_entry) = match run_source {
         RunSource::Image(_) => unreachable!("handled above"),
-        RunSource::Standalone(path) => (vec![path.clone()], None),
+        RunSource::Standalone { path, .. } => (vec![path.clone()], None),
         RunSource::Project {
             roots,
             entry_module,

@@ -132,7 +132,7 @@ impl Loader<'_> {
         sources: &SourceMap,
     ) -> Diagnostic {
         let diagnostic = Diagnostic::error(codes::R021, message, span);
-        let version = crate::VERSION;
+        let version = crate::DEFAULT_STD_VERSION;
         match project {
             Some(project) => {
                 let text = &sources.get(project.config_file).text;
@@ -157,8 +157,9 @@ impl Loader<'_> {
         }
     }
 
-    /// Whether the manifest of the importer's package declares `package`: the
-    /// project's for its own modules, a source package's own for its.
+    /// Whether the importer's graph includes `package`: the project's manifest
+    /// for its own modules, a source package's own for its, or the host's
+    /// selected packages outside a project (`std` by default).
     fn declares(&self, importer: usize, package: &str) -> bool {
         match &self.modules[importer].root {
             Root::Package(owner) => {
@@ -171,9 +172,18 @@ impl Loader<'_> {
                     false
                 }
             }
-            _ => self
-                .project
-                .is_some_and(|p| p.config.dependencies.iter().any(|d| d.name == package)),
+            _ => match self.project {
+                Some(p) => {
+                    p.config
+                        .package
+                        .as_ref()
+                        .is_some_and(|pkg| pkg.name == package)
+                        || p.config.dependencies.iter().any(|d| d.name == package)
+                }
+                None => self
+                    .packages_of(&self.modules[importer].root)
+                    .contains(&package),
+            },
         }
     }
 
@@ -291,27 +301,67 @@ fn not_imported(
     .with_safe_fix(|| (format!("add `import {qualifier}`"), vec![edit]))
 }
 
+/// `R021` for a standalone check that names something from an undeclared
+/// official package `package`.
+pub(super) fn undeclared_standalone(package: &str, message: String, span: Span) -> Diagnostic {
+    let version = crate::DEFAULT_STD_VERSION;
+    Diagnostic::error(codes::R021, message, span).with_fix(|| {
+        (
+            format!("declare `{package} = \"{version}\"` in `[dependencies]` of the manifest"),
+            Vec::new(),
+        )
+    })
+}
+
 /// The diagnostics of checking the file `file` on its own, whose module is
-/// `own` and its tree `tree`, with each `T001` for a qualifier that names a
-/// module of an official package made `R022`: such a file sees them all.
+/// `own` and its tree `tree`, with each `T001` for a qualifier or moved name
+/// belonging to an official package made precise: `R022` when `seen` includes
+/// the package (or `None` for all), `R021` when it does not.
 pub(super) fn official_qualifiers(
     tree: &Node,
     file: FileId,
     own: &str,
+    seen: Option<&[&str]>,
     diagnostics: &mut [Diagnostic],
 ) {
     for diagnostic in diagnostics.iter_mut().filter(|d| d.code == codes::T001) {
+        if let (Some(name), Some(span)) = (unknown_name(&diagnostic.message), diagnostic.span)
+            && let Some(package) = name_moved_to(name)
+            && seen.is_some_and(|packages| !packages.contains(&package))
+        {
+            *diagnostic = undeclared_standalone(
+                package,
+                format!("`{name}` belongs to the package `{package}`, which is not declared"),
+                span,
+            );
+            continue;
+        }
         let (Some(qualifier), Some(span)) = (
             types::unknown_module_named(&diagnostic.message),
             diagnostic.span,
         ) else {
             continue;
         };
-        let Some(module) = official_module(qualifier).filter(|m| *m != own) else {
+        let module = official_module(qualifier).unwrap_or(qualifier);
+        if module == own {
+            continue;
+        }
+        let Some(package) = types::implicit_package_of(module)
+            .or_else(|| moved_to(module))
+            .or_else(|| types::absent_package_of(module))
+        else {
             continue;
         };
-        if let Some(package) = types::implicit_package_of(module) {
+        if seen.is_none_or(|packages| packages.contains(&package)) {
             *diagnostic = not_imported(tree, file, module, package, span);
+        } else {
+            *diagnostic = undeclared_standalone(
+                package,
+                format!(
+                    "module `{module}` belongs to the package `{package}`, which is not declared"
+                ),
+                span,
+            );
         }
     }
 }

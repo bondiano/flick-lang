@@ -15,6 +15,8 @@ interface Entry {
   readonly ru: string;
   /** `run`, `ui`, or `fail` and the one code its errors have. */
   readonly expect: string;
+  /** The official packages this example declares; `std` alone when absent. */
+  readonly packages?: ReadonlyArray<string>;
 }
 
 const index = JSON.parse(readFileSync(path.join(examples, "index.json"), "utf8")) as {
@@ -34,6 +36,13 @@ test("the index and the example files match one to one", () => {
 for (const entry of entries) {
   test(`example ${entry.id}: ${entry.expect}`, () => {
     const fixture = path.join(examples, `${entry.id}.fetch.json`);
-    verifyExample(`docs-examples/${entry.id}`, path.join(examples, `${entry.id}.fl`), entry.expect, path.join(examples, `${entry.id}.stdout`), existsSync(fixture) ? fixture : undefined);
+    verifyExample(
+      `docs-examples/${entry.id}`,
+      path.join(examples, `${entry.id}.fl`),
+      entry.expect,
+      path.join(examples, `${entry.id}.stdout`),
+      existsSync(fixture) ? fixture : undefined,
+      entry.packages,
+    );
   });
 }

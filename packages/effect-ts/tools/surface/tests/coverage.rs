@@ -18,6 +18,8 @@ use std::thread;
 #[cfg(feature = "ide")]
 use flick_core::iface::Decl;
 #[cfg(feature = "ide")]
+use flick_core::implicit_packages::IMPLICIT_PACKAGES;
+#[cfg(feature = "ide")]
 use flick_core::ir::{Expr, ExprKind, ItemKind};
 #[cfg(feature = "ide")]
 use flick_core::project::{self, Host};
@@ -40,6 +42,10 @@ impl Host for Fs {
 
     fn display(&self, path: &Path) -> String {
         path.display().to_string()
+    }
+
+    fn packages(&self) -> Option<&'static [&'static str]> {
+        Some(IMPLICIT_PACKAGES)
     }
 }
 

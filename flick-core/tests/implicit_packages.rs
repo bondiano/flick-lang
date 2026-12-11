@@ -63,6 +63,10 @@ impl Host for Program {
     fn display(&self, path: &Path) -> String {
         path.display().to_string()
     }
+
+    fn packages(&self) -> Option<&'static [&'static str]> {
+        Some(&["std", "extra"])
+    }
 }
 
 fn source_path(_: FileId) -> String {
