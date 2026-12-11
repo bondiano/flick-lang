@@ -7,8 +7,10 @@ use std::{env, fs, process};
 
 use serde_json::{Value, json};
 
-use super::handlers::{extract_eval_source, map_structured_diag};
+use super::connect_stream::{format_diagnostic_line, format_state_line};
+use super::handlers_spans::{extract_eval_source, map_structured_diag};
 use super::hub::{SessionHub, normalize_method};
+use super::phrase::{extract_top_level_phrases, phrase_at_line};
 use super::transport::{constant_time_eq, generate_bearer_token};
 use super::{ListenTarget, PROTOCOL_VERSION, parse_listen_target};
 use crate::repl::engine::StructuredDiag;
@@ -211,6 +213,139 @@ fn hub_handles_describe_eval_complete_type_at_inspect_unknown_method_and_restart
             .is_some_and(|arr| arr.len() >= 2)
     );
 
+    // 8. phraseAt and evalBuffer with declarations + bare expressions
+    let sample = "\
+module App.Sample exposing (..)
+
+/// Doubles an integer.
+double : Int -> Int
+let double x =
+  let y = x + x
+  y
+
+double 21
+";
+    hub.handle_message(
+        &json!({"jsonrpc": "2.0", "id": 10, "method": "phraseAt", "params": {"text": sample, "line": 4}}),
+        &tx,
+    );
+    let (resp, _) = recv_for(10);
+    assert_eq!(resp["result"]["found"].as_bool(), Some(true), "{resp}");
+    assert!(
+        resp["result"]["text"]
+            .as_str()
+            .unwrap_or("")
+            .contains("double : Int -> Int"),
+        "{resp}"
+    );
+    assert_eq!(resp["result"]["range"]["start"]["line"].as_u64(), Some(2));
+    assert_eq!(resp["result"]["range"]["end"]["line"].as_u64(), Some(6));
+
+    hub.handle_message(
+        &json!({"jsonrpc": "2.0", "id": 11, "method": "evalBuffer", "params": {"text": sample}}),
+        &tx,
+    );
+    let (resp, notes) = recv_for(11);
+    assert_eq!(resp["result"]["ok"].as_bool(), Some(true), "{resp}");
+    assert_eq!(resp["result"]["evaluated"].as_u64(), Some(2), "{resp}");
+    assert!(
+        notes.iter().any(|n| n["method"].as_str() == Some("result")
+            && n["params"]["display"].as_str() == Some("42 : Int")),
+        "expected broadcast result for bare expression in evalBuffer: {notes:?}"
+    );
+
     hub.shutdown_sync();
     hub.unregister_client(cid);
+}
+
+#[test]
+fn phrase_extractor_groups_docs_attrs_signatures_skips_module_and_keeps_bare_exprs() {
+    let src = "\
+module App.Demo exposing (
+  double,
+  answer
+)
+
+// standalone comment
+/// Doubles x.
+@inline
+double : Int -> Int
+let double x =
+  let inner = x * 2
+
+  inner
+
+double 21
+1 + \"bad\"
+
+/* multi-line
+/* nested comment */
+let fake = 0
+*/
+module L = List
+";
+    let phrases = extract_top_level_phrases(src);
+    assert_eq!(phrases.len(), 4, "phrases: {phrases:#?}");
+    assert!(
+        phrases[0]
+            .text
+            .starts_with("/// Doubles x.\n@inline\ndouble : Int -> Int")
+    );
+    assert!(phrases[0].text.ends_with("  inner"));
+    assert_eq!(phrases[0].start_line, 6);
+    assert_eq!(phrases[0].end_line, 12);
+
+    assert_eq!(phrases[1].text, "double 21");
+    assert_eq!(phrases[1].start_line, 14);
+    assert_eq!(phrases[2].text, "1 + \"bad\"");
+    assert_eq!(phrases[2].start_line, 15);
+    assert_eq!(phrases[3].text, "module L = List");
+
+    // Cursor inside module header returns None.
+    assert!(phrase_at_line(src, 0).is_none());
+    assert!(phrase_at_line(src, 2).is_none());
+    // Cursor on blank line inside indented body still returns the enclosing let.
+    assert_eq!(phrase_at_line(src, 11).map(|p| p.start_line), Some(6));
+    // Cursor on doc comment / attribute / signature returns the whole grouped declaration.
+    assert_eq!(phrase_at_line(src, 6).map(|p| p.end_line), Some(12));
+    assert_eq!(phrase_at_line(src, 8).map(|p| p.end_line), Some(12));
+    // Cursor on bare expression line returns that expression.
+    assert_eq!(
+        phrase_at_line(src, 14).map(|p| p.text),
+        Some("double 21".to_owned())
+    );
+}
+
+#[test]
+fn connect_formatters_render_diagnostics_and_state_lines() {
+    let diag = json!({
+        "file": "src/App/Main.fl",
+        "line": 5,
+        "column": 4,
+        "message": "expected Int, found String",
+    });
+    assert_eq!(
+        format_diagnostic_line(&diag),
+        "src/App/Main.fl:5:4: expected Int, found String"
+    );
+    assert_eq!(
+        format_state_line("vm", "busy", &json!({"status": "busy"})),
+        "[vm] busy"
+    );
+    assert_eq!(
+        format_state_line(
+            "vm",
+            "idle",
+            &json!({"status": "idle", "interrupted": true})
+        ),
+        "[vm] interrupted"
+    );
+    assert_eq!(
+        format_state_line(
+            "vm",
+            "restarted",
+            &json!({"status": "restarted", "summary": "replayed 2", "lostBindings": ["cell"]})
+        ),
+        "[vm] restarted: replayed 2 (lost: cell)"
+    );
 }

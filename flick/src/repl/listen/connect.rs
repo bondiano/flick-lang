@@ -1,22 +1,65 @@
-//! Client loop for `flick repl --connect [TARGET]` attaching to a running
-//! `flick repl --listen` server over Unix domain socket or authenticated TCP (`#1023`).
+//! Client transport, auto-start, and one-shot commands for `flick repl --connect [TARGET]`
+//! attaching to a running `flick repl --listen` server (`#1023`, `#1024`).
 
-use std::io::{self, BufRead, BufReader, Read, Write};
-use std::net::TcpStream;
+use std::io::{self, BufRead, BufReader, ErrorKind, Read, Write};
+use std::net::{Shutdown, TcpStream};
 #[cfg(unix)]
 use std::os::unix::net::UnixStream;
-use std::path::Path;
+#[cfg(unix)]
+use std::os::unix::process::CommandExt as _;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::{fs, io::ErrorKind};
+use std::time::{Duration, Instant};
+use std::{env, fs, thread};
 
 use serde_json::{Value, json};
 
+use super::connect_oneshot::{
+    run_eval_file, run_eval_list, run_eval_phrase_at, run_interrupt, run_restart, run_status,
+};
+use super::connect_stream::run_interactive_stream;
 use super::{ListenTarget, default_discovery_path, default_socket_path};
 use crate::lsp::protocol;
 
 static NEXT_REQ_ID: AtomicU64 = AtomicU64::new(1);
+const AUTO_START_TIMEOUT: Duration = Duration::from_secs(60);
+const AUTO_START_POLL: Duration = Duration::from_millis(25);
 
-enum ClientConn {
+pub(super) fn next_request_id() -> u64 {
+    NEXT_REQ_ID.fetch_add(1, Ordering::Relaxed)
+}
+
+/// Operation requested on a `--connect` invocation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ConnectAction {
+    /// Interactive / streaming REPL terminal receiving broadcast notifications and stdin input.
+    Interactive,
+    /// Evaluate one or more literal phrases in sequence.
+    Eval(Vec<String>),
+    /// Extract the top-level phrase covering 1-based `line` in `file` and evaluate it with origin span.
+    EvalPhraseAt { file: PathBuf, line: usize },
+    /// Evaluate all top-level declarations and bare expressions of `file` via `evalBuffer`.
+    EvalFile(PathBuf),
+    /// Send a non-blocking `interrupt` RPC.
+    Interrupt,
+    /// Send a `restart` RPC.
+    Restart,
+    /// Query server status via `describe`.
+    Status,
+}
+
+/// Configuration for [`run_connect`].
+#[derive(Debug, Clone)]
+pub struct ConnectOptions {
+    pub action: ConnectAction,
+    pub auto_start: bool,
+    pub keep_going: bool,
+    pub target_backend: Option<String>,
+    pub explicit_project: Option<PathBuf>,
+}
+
+pub(super) enum ClientConn {
     #[cfg(unix)]
     Unix(UnixStream),
     Tcp(TcpStream),
@@ -57,21 +100,32 @@ impl ClientConn {
             Self::Tcp(s) => s.try_clone().map(Self::Tcp),
         }
     }
+
+    pub(super) fn shutdown_both(&self) {
+        match self {
+            #[cfg(unix)]
+            Self::Unix(s) => {
+                let _ = s.shutdown(Shutdown::Both);
+            }
+            Self::Tcp(s) => {
+                let _ = s.shutdown(Shutdown::Both);
+            }
+        }
+    }
 }
 
-/// Connects to an active `--listen` server and evaluates `eval_phrases` (or
-/// reads lines from `stdin`), printing values and diagnostics cleanly.
+/// Connects to an active `--listen` server (optionally starting one when `options.auto_start`
+/// is set) and runs the requested [`ConnectAction`]. Returns `Ok(true)` when evaluation failed.
 pub fn run_connect(
     target: &ListenTarget,
     project_root: &Path,
-    eval_phrases: &[String],
-    keep_going: bool,
+    options: &ConnectOptions,
 ) -> io::Result<bool> {
-    let (mut writer, token) = open_connection(target, project_root)?;
+    let (mut writer, token) = open_or_start_connection(target, project_root, options)?;
     let mut reader = BufReader::new(writer.try_clone()?);
 
     if let Some(tok) = token {
-        let resp = send_request(&mut writer, &mut reader, "auth", &json!({ "token": tok }))?;
+        let resp = send_request_sync(&mut writer, &mut reader, "auth", &json!({ "token": tok }))?;
         if resp.get("error").is_some() {
             return Err(io::Error::new(
                 ErrorKind::PermissionDenied,
@@ -80,40 +134,104 @@ pub fn run_connect(
         }
     }
 
-    let mut had_error = false;
-    let mut stdout = io::stdout();
-    let mut stderr = io::stderr();
+    match &options.action {
+        ConnectAction::Status => run_status(&mut writer, &mut reader),
+        ConnectAction::Interrupt => run_interrupt(&mut writer, &mut reader),
+        ConnectAction::Restart => run_restart(&mut writer, &mut reader),
+        ConnectAction::EvalPhraseAt { file, line } => {
+            run_eval_phrase_at(&mut writer, &mut reader, file, *line)
+        }
+        ConnectAction::EvalFile(file) => run_eval_file(&mut writer, &mut reader, file),
+        ConnectAction::Eval(phrases) => {
+            run_eval_list(&mut writer, &mut reader, phrases, options.keep_going)
+        }
+        ConnectAction::Interactive => run_interactive_stream(writer, reader, options.keep_going),
+    }
+}
 
-    if !eval_phrases.is_empty() {
-        for phrase in eval_phrases {
-            if !run_one_line(phrase, &mut writer, &mut reader, &mut stdout, &mut stderr)? {
-                had_error = true;
-                if !keep_going {
-                    break;
+fn open_or_start_connection(
+    target: &ListenTarget,
+    project_root: &Path,
+    options: &ConnectOptions,
+) -> io::Result<(ClientConn, Option<String>)> {
+    match open_connection(target, project_root) {
+        Ok(conn) => Ok(conn),
+        Err(err) if options.auto_start && is_retryable_connect_error(&err) => {
+            spawn_background_server(target, project_root, options)?;
+            let deadline = Instant::now() + AUTO_START_TIMEOUT;
+            loop {
+                match open_connection(target, project_root) {
+                    Ok(conn) => return Ok(conn),
+                    Err(retry_err) if Instant::now() < deadline => {
+                        let _ = retry_err;
+                        thread::sleep(AUTO_START_POLL);
+                    }
+                    Err(retry_err) => return Err(retry_err),
                 }
             }
         }
-        return Ok(had_error);
+        Err(err) => Err(err),
     }
+}
 
-    let stdin = io::stdin();
-    for line_res in stdin.lock().lines() {
-        let line = line_res?;
-        let trimmed = line.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        if matches!(trimmed, ":quit" | ":q") {
-            break;
-        }
-        if !run_one_line(trimmed, &mut writer, &mut reader, &mut stdout, &mut stderr)? {
-            had_error = true;
-            if !keep_going {
-                break;
+fn is_retryable_connect_error(err: &io::Error) -> bool {
+    matches!(
+        err.kind(),
+        ErrorKind::NotFound | ErrorKind::ConnectionRefused | ErrorKind::ConnectionReset
+    )
+}
+
+fn spawn_background_server(
+    target: &ListenTarget,
+    project_root: &Path,
+    options: &ConnectOptions,
+) -> io::Result<()> {
+    let exe = env::current_exe()?;
+    let mut cmd = Command::new(exe);
+    cmd.current_dir(project_root);
+    if let Some(proj) = options.explicit_project.as_deref() {
+        cmd.arg("--project").arg(proj);
+    } else if project_root.join("flick.toml").is_file() {
+        cmd.arg("--project").arg(project_root);
+    }
+    cmd.arg("repl");
+    if let Some(backend) = options.target_backend.as_deref() {
+        cmd.arg("--target").arg(backend);
+    }
+    cmd.arg("--listen").arg(listen_target_arg(target));
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    #[cfg(unix)]
+    cmd.process_group(0);
+
+    let mut child = cmd.spawn().map_err(|err| {
+        io::Error::new(
+            err.kind(),
+            format!("failed to auto-start `flick repl --listen`: {err}"),
+        )
+    })?;
+    if let Some(stdout) = child.stdout.take() {
+        let mut ready_reader = BufReader::new(stdout);
+        let mut line = String::new();
+        let _ = ready_reader.read_line(&mut line);
+    }
+    Ok(())
+}
+
+fn listen_target_arg(target: &ListenTarget) -> String {
+    match target {
+        ListenTarget::Auto => "auto".to_owned(),
+        ListenTarget::Stdio => "stdio".to_owned(),
+        ListenTarget::Unix(path) => path.display().to_string(),
+        ListenTarget::Tcp(addr) => {
+            if addr.is_empty() || addr == "127.0.0.1:0" {
+                "tcp".to_owned()
+            } else {
+                format!("tcp:{addr}")
             }
         }
     }
-    Ok(had_error)
 }
 
 fn open_connection(
@@ -212,64 +330,7 @@ fn read_discovery_token(path: &Path) -> Option<String> {
         .map(ToOwned::to_owned)
 }
 
-fn run_one_line(
-    line: &str,
-    writer: &mut ClientConn,
-    reader: &mut BufReader<ClientConn>,
-    stdout: &mut impl Write,
-    stderr: &mut impl Write,
-) -> io::Result<bool> {
-    let (method, params) = if line == ":restart" {
-        ("restart", json!({}))
-    } else if let Some(rest) = line.strip_prefix(":backend ") {
-        ("setBackend", json!({ "backend": rest.trim() }))
-    } else if let Some((cmd, arg)) = parse_inspect_shortcut(line) {
-        ("inspect", json!({ "kind": cmd, "target": arg }))
-    } else {
-        ("eval", json!({ "text": line }))
-    };
-
-    let resp = send_request(writer, reader, method, &params)?;
-    if let Some(err) = resp.get("error") {
-        writeln!(
-            stderr,
-            "{}",
-            err.get("message")
-                .and_then(Value::as_str)
-                .unwrap_or("RPC error")
-        )?;
-        stderr.flush()?;
-        return Ok(false);
-    }
-    let result = resp.get("result").cloned().unwrap_or(Value::Null);
-    if let Some(out) = result.get("stdout").and_then(Value::as_str)
-        && !out.is_empty()
-    {
-        write!(stdout, "{out}")?;
-    }
-    if result.get("ok").and_then(Value::as_bool) == Some(false) {
-        let msg = result
-            .get("error")
-            .and_then(Value::as_str)
-            .unwrap_or("evaluation failed");
-        writeln!(stderr, "{msg}")?;
-        stderr.flush()?;
-        return Ok(false);
-    }
-    if let Some(display) = result
-        .get("display")
-        .or_else(|| result.get("output"))
-        .or_else(|| result.get("summary"))
-        .and_then(Value::as_str)
-        && !display.is_empty()
-    {
-        writeln!(stdout, "{display}")?;
-    }
-    stdout.flush()?;
-    Ok(true)
-}
-
-fn parse_inspect_shortcut(line: &str) -> Option<(&str, &str)> {
+pub(super) fn parse_inspect_shortcut(line: &str) -> Option<(&str, &str)> {
     let (cmd, rest) = match line.find(char::is_whitespace) {
         Some(idx) => (&line[..idx], line[idx..].trim()),
         None => (line, ""),
@@ -281,13 +342,13 @@ fn parse_inspect_shortcut(line: &str) -> Option<(&str, &str)> {
     }
 }
 
-fn send_request(
+pub(super) fn send_request_sync(
     writer: &mut ClientConn,
     reader: &mut BufReader<ClientConn>,
     method: &str,
     params: &Value,
 ) -> io::Result<Value> {
-    let id = NEXT_REQ_ID.fetch_add(1, Ordering::Relaxed);
+    let id = next_request_id();
     let req = json!({
         "jsonrpc": "2.0",
         "id": id,
