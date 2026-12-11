@@ -1,12 +1,11 @@
 # The Prelude boundary and `std` as a dependency
 
 This record defines what the language provides with an empty dependency
-graph, what moves into the `std` source package, and how the compiler,
-optimizer and backends identify standard-library entities after the move.
-It is the specification of [#1752](https://github.com/bondiano/flick-lang/issues/1752)
+graph, what lives in the `std` source package, and how the compiler,
+optimizer and backends identify standard-library entities after the
+explicit-`std` cutover.
+It originated as [#1752](https://github.com/bondiano/flick-lang/issues/1752)
 for the epic [#1751](https://github.com/bondiano/flick-lang/issues/1751).
-The facts below were read from `origin/main` at `cb8895814`; line numbers
-drift.
 
 ## Decisions
 
@@ -15,77 +14,20 @@ drift.
 | What is ambient with no dependency | A minimal **language Prelude**: language types and constructors, the classes that syntax and deriving use, their instances for language types, and the hooks lowering calls. No library functions. | Keep `Prelude.fl` whole (library API keeps versioning with the compiler); one Gleam-style prelude with nothing else ambient. |
 | What a project declaring `std` sees | A second, **package prelude**: `Std.Prelude`, imported into every module of a project that declares `std`. It exposes convenience names and the qualifiers `List`, `String`, `Option`, `Result`, `Int`, `Float` and `Seq`. Other modules need `import`. `std = { …, prelude = false }` opts out. | Names only, so `List.map` needs `import List`; every module of every declared package reachable by qualifier. |
 | How optimizations find std | **Roles bound to package identity.** An entity is `(package, module, name)`. A trusted provider declares roles in source; `LangItem` in the IR carries the package. Name matching is replaced by roles or by package-scoped bindings. A missing optimization role means ordinary code, never a panic. | Content-digest roles in the style of Lean's `@[csimp]` (every std body change needs a compiler update); kernel-only with rewrite rules (an optimizer redesign beyond this epic); package-name matching as Gleam's withdrawn inliner did. |
-| Who may declare roles | **Official sources plus explicit development trust.** Accepted from an official package whose locked source is the official repository at a `std-v*` tag, or the toolchain-seeded store. A checkout or fork needs development trust: `FLICK_STD_PATH`, a manifest option, or being the compiler's own checkout that the run develops in (around the project or the working directory, or the one the binary was built from); a copy or fork reached as a dependency is not trusted. Any other `@lang` is `FLICK-R016`, as for user modules today. | Signed releases now (key infrastructure inside this epic); any package with a matching scheme (a wrong body silently miscompiles fused code, as unchecked GHC `RULES` can). |
-| Versioning | `std` keeps its own semver. Its manifest's `flick` range (already `>=0.3, <0.4`) gains a **roles ABI** version the compiler checks. The lockfile pins the exact source. The compiler embeds no std; the release archive seeds the store for offline use. | std versioned with the compiler, as `base` is with GHC. |
-| Hosts without a manifest | A standalone file, the REPL outside a project and the playground use the **host graph**: language Prelude plus `std` of the toolchain's version with its prelude. Optional packages need a project, or the playground's package selection (#1759). | Prelude only with a `--with std` flag; all nine packages as today. |
-| Rollout | **One user-visible cutover in one release.** No public opt-in flag and no forwarding period. `flick upgrade` rewrites manifests and imports. | Manifest flag, then default, then removal; permanent editions. |
+| Who may declare roles | **Official sources plus explicit development trust.** Accepted from an official package whose locked source is the official repository at a `std-v*` tag or the toolchain-seeded store (always re-verified by SHA-256 tree hash before trusting). A checkout or fork needs development trust: `FLICK_STD_PATH`, or being the compiler's own checkout that the run develops in (around the project or the working directory, or the one the binary was built from, unless `FLICK_NO_CHECKOUT_STD` disables checkout fallback); a copy or fork reached as a dependency is not trusted. Any other `@lang` is `FLICK-R016`. | Signed releases now (key infrastructure inside this epic); any package with a matching scheme (a wrong body silently miscompiles fused code, as unchecked GHC `RULES` can). |
+| Versioning | `std` keeps its own semver (`DEFAULT_STD_VERSION`, parsed from `packages/std/flick.toml` at build time and decoupled from the compiler version). Every built-in official package's `[package] flick` semver range (`FLICK-P033`) and `roles` ABI version (`FLICK-P068`) are checked before checking modules. `flick.lock` pins the exact source. The compiler embeds no std; release archives bundle `seed/` (`seed.json` + official packages) to seed the store offline. | std versioned with the compiler, as `base` is with GHC. |
+| Hosts without a manifest | A standalone file, the REPL outside a project and the playground use the **host graph**: language Prelude plus `std` (`DEFAULT_STD_VERSION`) with `Std.Prelude` alone. Optional packages (`stream`, `process`, `ui`, `http`, `rpc`, `observability`, `cli`, `js`) require a project manifest (or explicit host package selection, as in the playground, #1759). | Prelude only with a `--with std` flag; all nine packages implicitly available. |
+| Rollout | **One user-visible cutover in one release.** No public opt-in flag and no forwarding period. `flick migrate explicit-std` rewrites manifests and imports. | Manifest flag, then default, then removal; permanent editions. |
 | Landing | The integration branch `epic/explicit-std`. Child PRs target it; one merge reaches `main`. | Hidden switch on `main`. |
 | Orphan instances | The language package (Prelude and kernel modules) is one package for `FLICK-C006`. Instances of language classes for language types live there. A class that moves to `std` takes its instances along. `std` gets no orphan exemption. | Granting `std` a language-companion exemption. |
 
-## Today
-
-### Loading
-
-Nine packages are injected: `std, stream, process, ui, http, rpc,
-observability, cli, js` (`flick-core/src/implicit_packages.rs:8-18`).
-`flick/src/stdlib.rs` picks their sources once per process: `FLICK_STD_PATH`,
-then a declared dependency, then the checkout, then the tag `std-v<compiler>`.
-Together with 37 embedded core modules (`flick-core/src/types/builtin_sources.rs`)
-they are checked into one builtin environment held in process-global
-`OnceLock`s (`types/builtins.rs`, `types/lang.rs`, `build/go.rs`).
-
-- The ordinary loader skips the implicit names (`project/packages.rs:326-330`,
-  `:414-416`), so a declared `std` gets no `when`, ABI, plugin, cache-key or
-  target-dependency handling, and `pack` short-circuits it
-  (`commands/pack.rs:73-87`).
-- A qualifier that names a builtin module resolves without an import
-  (`types/env_impl.rs:468-493`); an ordinary package's module needs one
-  (`types/qualified.rs:161-212`).
-- Builtin instances are global (`types/env/shared.rs:59-67`) and the nine
-  packages count as one package for `FLICK-C006` (`types/builtins_lazy.rs:72`).
-- The packages declare no `[dependencies]` on each other although `http`,
-  `rpc` and `ui` import `Stream.Core`, and `rpc` imports `Http.*`.
-- One LSP process has one std: a second workspace gets the first one's std,
-  lang items and Go tables, and cache salts hash that one implicit set.
-
-### Recognition
-
-Every mechanism compares bare module and item names, including lang items:
-`LangItem` (`flick-ir/src/lang.rs:9-16`) and `Known::is`
-(`flick-backend-support/src/lang.rs:32`) carry no package. Beyond the 206 roles:
-
-| Area | Name-based recognition | Powers |
-| - | - | - |
-| Perceus source | ~2000 `global("HashMap","remove")`-style templates; `binding.from() == "flick:Crypto"` (`opt/perceus/source/`) | VM and memory-IR lowering of std facades |
-| Release folding | `("String","slice")`, `("List.Core","get")`, `("flick:String","flickSlice")` (`flick-backend-support/src/opt/eval/primitives/mod.rs:97-149`) | Constant folding |
-| Layout fallback | `module != "Prelude"`, then `"Int"`, `"List"` (`flick-backend-support/src/layout/catalog.rs:154-179`) | Layouts when a role is missing |
-| JS | `matches!(module, "List.Core" \| "List")`, `("Json","parse")`, `module != "Schema"` (`backends/js/src/codegen/js/call_builtin.rs`, `call_rt.rs`, `inline_loops_schema.rs`) | `.length`, range fusion, JSON and Schema fast paths |
-| Go | `"List" \| "List.Core"`, `flick:rt` exports `listSortBy`, `hashMapEmpty` (`backends/go/src/codegen/list_spec.rs`, `hash_spec.rs`); 3119 binding-table lines in `packages/*/src/go/*.txt` | Typed loops and collections, FFI |
-| Wasm | `("flick:rt","listGet")` (`backends/wasm/src/codegen/intrinsic.rs`) | Intrinsics |
-| VM | 602 tags such as `"Prelude.Option.Some"`; `starts_with("Net.")` (`flick-vm/src/sandbox/capabilities.rs`) | Runtime values; sandbox capabilities |
-| Checker | `"Fail.fail"` (`ir/lower/handle.rs:73`), class names `"Eq"`…`"Show"` (`ir/lower/derived.rs:117`), services ending in `Server`/`Database`/`Db` (`project/target_preflight/gated.rs`), `HOST_SERVICES` (`types/lang.rs:229`), effect-bridge shapes (`types/ffi/bridge_shape.rs:129-144`) | Handlers, derives, `FLICK-E020`, entry validation, Effect bridge |
-| FFI trust | any `from "flick:…"` (`types/ffi/ownership.rs:136`, `value_abi.rs:55`) | Ownership and value ABI |
-| Formal | `MODULES = ["Prelude","Seq","Option","Result","List"]` filtering the global builtins (`flick-model/src/translate/lean.rs:47`) | `PreludeSchemes.lean` |
-
-A project module shadows a builtin of the same name (`build/go.rs:102`). The
-JS fast paths, the perceus templates and the checker matches above do not
-check identity, so a user module named `List` or `HashMap` can reach them
-(inferred from the shadowing rule, not reproduced). `ReviewedPrimitives`
-(`backends/js/src/component/optimize.rs:56-65`) and Go's
-`own_module(..).is_none()` guards are the exceptions.
-
-Lookups that panic when a role is absent: `types/lang.rs:164`, and roles
-declared outside core that are looked up unconditionally — `Lang::Generic`
-(`types/classes/generic.rs:76`, from `std:Generic`) and `Lang::Provided`
-(`types/regions/provided.rs:434`, from `std:Fiber`).
-
-## Target structure
+## Package structure
 
 | Package | Identity | Holds | Visible as |
 | - | - | - | - |
 | Language | reserved, compiler-embedded | `Prelude`, the public kernel modules (`Instances`, `Row`, `Symbol`, `Services`, `Errors`, `Record`, `Enum`, `TypeEq`, `Numeric`, `CallSite`, `Fail`, `FuncRef`, `Flick.Defect`, `Flick.Debug`, and `Fiber`, `Scope`, `Layer`, `Exit` whole) and internal hook modules | `Prelude` unqualified in every module; the kernel modules by qualifier, without `import` |
-| `std` | `std`, official source | the library, `Std.Prelude` and the moved core modules | `Std.Prelude` imported implicitly; the rest by `import` |
-| Optional | `stream`, `process`, `ui`, `http`, `rpc`, `observability`, `cli`, `js` | as today | by `import`; each declares its own `[dependencies]` |
+| `std` | `std`, official source | the library, `Std.Prelude` and the moved core modules | `Std.Prelude` imported implicitly when declared (or in the host graph); the rest by `import` |
+| Optional | `stream`, `process`, `ui`, `http`, `rpc`, `observability`, `cli`, `js` | domain packages | by `import` when declared in `[dependencies]`; each declares its own `[dependencies]` |
 
 Module paths stay unique within a graph. A user module `List` next to a
 declared `std` is a duplicate-module error instead of shadowing. Without
@@ -221,49 +163,57 @@ reproducible with `git grep "Lang::<Role>\b"` per area; this table groups it.
   qualifier without a dependency or an `import`, as they do today. `defer`
   and `errdefer` lower to `Scope.defer` and `Exit.is_failure` by name, which
   is sound because those modules are the language package's.
-- `Std.Prelude` exposes names and module qualifiers. Module re-export in
-  `exposing` is an additive syntax form (`exposing (module List)` is a parse
-  error today), so it is allowed after the freeze of #944. It still needs the
-  parser, formatter, editor grammars and English/Russian documentation (#1753).
+- `Std.Prelude` exposes names and module qualifiers via `exposing (module List, …)` (#1753).
 - Any other module of an official package is reached by qualifier only
   through an `import` of it or a module an import exposes as `module M`;
   otherwise `FLICK-R022` with the fix that adds the import. Code that a
-  `deriving` or a block plugin generates names the modules of its package by
+  `deriving` or a block generates names the modules of its package by
   path without an import, as a macro's absolute paths do, and a signature a
   fix writes imports the modules it names.
-- Instances travel through imports as for ordinary packages today. Language
+- Instances travel through imports as for ordinary packages. Language
   instances are global. A `Std.Prelude` import makes std's instances for its
   prelude modules visible.
 
 ## Versioning and hosts
 
-- `packages/std/flick.toml` adds the roles ABI next to `flick = ">=x, <y"`.
-  The compiler rejects a mismatch before checking.
-- The release archive seeds the store with the matching `std`, so `flick new`
-  and the host graph work offline. `flick new` writes `std` into the manifest.
+- Official package manifests declare both `flick = ">=x, <y"` and `roles = 1`
+  under `[package]`. The compiler checks `[package] flick` (`FLICK-P033`) and
+  `roles` (`FLICK-P068`) for every built-in official package before checking
+  modules.
+- `DEFAULT_STD_VERSION` is parsed from `packages/std/flick.toml` at compiler
+  build time so `std` can version independently from the compiler.
+- Release archives bundle `seed/` (`seed/seed.json` with SHA-256 tree hashes
+  plus the official package trees). On first offline use, `flick` seeds
+  `<store>/<tree_hash>` and records `<store>/official/<name>-<version>`.
+  Every store load re-verifies the directory's tree hash (rejecting symlinks
+  and modified, added or missing files) before granting trust.
+- `FLICK_NO_CHECKOUT_STD` (any non-empty value other than `"0"`) disables
+  compiler-checkout package fallback for release-style testing; `FLICK_STD_PATH`
+  remains an explicit override.
 - Cache keys hash each project's resolved graph (package identities and
   interface digests) instead of one implicit set (#1753). The playground and
-  REPL take the host graph or the project's graph (#1759).
+  REPL take the host graph (Prelude + `std`) or the project's graph (#1759).
 
 ## Migration and diagnostics
 
-The cutover is one release (#1760). `flick upgrade` adds the dependency,
-writes `import` for modules outside `Std.Prelude`, and moves Prelude names it
-knows.
+The cutover is one release (#1760). `flick migrate explicit-std` adds the
+missing official package dependencies to `flick.toml` and writes `import`
+lines for modules outside `Std.Prelude`.
 
-Diagnostics must tell a missing package from a missing name:
+Diagnostics distinguish a missing package from a missing import or unknown name:
 
-- A name or module that exists in a package the project does not declare:
-  a new resolve code with a safe manifest fix. The compiler keeps a static
-  table of moved names for this message during the release that cuts over.
-- A module of a declared package used without `import`: an error with a safe
-  fix that adds the import.
+- A name, module, block head, derive or runner that belongs to an official
+  package the project does not declare: `FLICK-R021` with a safe manifest fix
+  adding `<package> = "<DEFAULT_STD_VERSION>"`. A static table of names that
+  moved from the language `Prelude` to `std` powers this diagnostic for moved
+  unqualified names.
+- A module of a declared package used without `import`: `FLICK-R022` with a
+  safe fix that adds the import.
 - `FLICK-T001` stays for names that exist nowhere in the graph.
-- An untrusted role: `FLICK-R016` with the trust note. A roles ABI mismatch:
-  a project code.
-
-#1753 allocates the codes; check `codes.rs` on `origin/main` first, since
-parallel work takes the same next code.
+- An untrusted `@lang` role or `flick:` binding: `FLICK-R016` with a note
+  explaining why the source is untrusted.
+- An incompatible `[package] flick` range: `FLICK-P033`. A roles ABI mismatch:
+  `FLICK-P068`. A broken role table: `FLICK-P043`.
 
 ## Affected contracts
 
@@ -305,17 +255,15 @@ parallel work takes the same next code.
   every implicit package empty it echoes its own results on the VM, JS and Go
   in debug and release: no fast path, fusion or folding takes them for std's.
 
-Both programs run on the VM, JS and Go. `prelude-only` also runs, and
-`prelude-only-escape` is rejected with `FLICK-G002`, with every implicit
-package empty (`FLICK_STD_PATH` naming an empty tree), which is what a project
-without dependencies gets after the cutover.
+Both programs run on the VM, JS and Go. `prelude-only` also runs offline with
+a clean empty store (`FLICK_NO_CHECKOUT_STD=1`, `FLICK_STD_PATH` unset), and
+`prelude-only-escape` is rejected with `FLICK-G002`, proving no `std` package
+is loaded when a project declares none.
 
-## Open questions
+## Remaining follow-ups
 
-| Question | Issue |
+| Topic | Tracking |
 | - | - |
-| The manifest spelling of development trust | #1756 |
-| The `exposing (module M)` form, or a manifest list, for `Std.Prelude`'s qualifiers | #1753 |
 | UI roles: bound to `ui` by #1756; delete them, or keep them with #474 | #474 |
 | Signatures or content identity (#1483) instead of source-based trust | after the epic |
 | Optimizer rewrite rules checked by the model, for third-party libraries | after the epic |

@@ -1,6 +1,6 @@
 ---
 title: "Стандартная библиотека"
-source_hash: e05bc54ef9ee0c78
+source_hash: 68b00e023df06581
 ---
 
 Стандартная библиотека написана на Flick и использует адаптер среды выполнения
@@ -40,7 +40,11 @@ source_hash: e05bc54ef9ee0c78
 `Float`, `Seq`, `NonEmpty`, `Collections`, `Validation` и `Ref`. Проекту без
 `std` доступны типы и конструкторы из Prelude, такие как `List`, `Option` и
 `Some`, но не `List.map` и не `identity`: обращение к ним — ошибка
-`FLICK-R021`, исправление которой объявляет `std`.
+`FLICK-R021`, исправление которой объявляет `std`. Вне проекта (отдельные файлы
+`.fl` и REPL без манифеста) граф хоста даёт только пакет языка, `std` и
+`Std.Prelude`; необязательные официальные пакеты (`stream`, `process`, `ui`,
+`http`, `rpc`, `observability`, `cli`, `js`) всегда требуют проекта, который
+объявляет их в `[dependencies]`.
 
 ## Prelude
 

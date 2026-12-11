@@ -327,8 +327,19 @@ each official package declares them in the `[dependencies]` of its own
 manifest. Their Flick module names stay the same: `Stream`, `HttpApi` and
 `Rpc` need no new import spelling. Naming a module of a package the manifest
 does not declare is `FLICK-R021`, whose safe fix adds the package to
-`[dependencies]`. The compiler's own modules, such as the `Prelude`, `List`,
-`String` or `Option`, need no dependency.
+`[dependencies]`. Only the compiler's own language modules—`Prelude` and the
+kernel modules (`Scope`, `Layer`, `Fiber`, `Exit`, `Instances`, `Numeric`,
+`Row`, `Symbol`, `Record`, `Services`, `Errors`, `Enum`, `TypeEq`, `CallSite`,
+`Fail`, `FuncRef`, `Flick.Defect`, `Flick.Debug`)—need no dependency; library
+modules such as `List`, `String`, `Option`, `Result`, `Int`, `Float` and `Seq`
+belong to `std` (exposed by `Std.Prelude` when `std` is declared).
+
+Outside a project (standalone `.fl` files and the REPL without a `flick.toml`),
+the host graph provides the language Prelude plus `std` alone (at the compiler's
+default `std` version, read from `packages/std/flick.toml` independently of the
+compiler version). Optional official packages (`stream`, `process`, `ui`,
+`http`, `rpc`, `observability`, `cli`, `js`) require a project manifest
+declaring them; using one without a manifest is `FLICK-R021`.
 
 ```toml
 [dependencies]
@@ -366,27 +377,36 @@ reach the go backend as resources of that package, named by package and file,
 in a build and in a REPL session alike, and the content of each is part of the
 build cache key.
 
-`flick install` fetches the official packages the project declares, with
-those their manifests declare, and pins each in `flick.lock`; the project
-builds in only these. It fetches no other official package, and naming a
-module of one is `FLICK-R021`. The project's own entry of a name picks its
-source for the whole graph, as the `std` above does. Keep the complete lock:
+`flick install` resolves the official packages the project declares, with those
+their manifests declare, and pins each in `flick.lock`; the project builds in
+only these. Release archives bundle a `seed/` directory (`seed/seed.json` and
+the official packages) so `flick install --offline` and standalone runs seed
+`<store>/<tree_hash>` and `<store>/official/<name>-<version>` without network
+access or `git`. The compiler fetches no undeclared official package, and
+naming a module of one is `FLICK-R021`. The project's own entry of a name picks
+its source for the whole graph, as the `std` above does. Keep the complete lock:
 `flick install --locked --offline` reuses its installed packages without
 updating pins or reaching the network. A compiler built from a checkout takes
-that checkout's packages instead of the release. An incompatible implicit module is `FLICK-P043`.
+that checkout's packages instead of the default release unless
+`FLICK_NO_CHECKOUT_STD` is set (to any non-empty value other than `"0"`). An
+incompatible implicit module is `FLICK-P043`.
 
 The compiler builds an official package in, and lets its modules declare
 `@lang` items and bind `flick:` exports of the runtime, only from a trusted
-source: an official release, `FLICK_STD_PATH`, or the checkout the compiler
-is built from. Any other source of it, such as a copy or a fork by path, git
-or tarball, loads as an ordinary package, and so do the official packages
-that use it; its `@lang` items and `flick:` bindings are `FLICK-R016`.
+source: an official release (whose files in the package store are re-hashed
+against the expected SHA-256 tree hash on every load, rejecting symlinks or
+modified files), `FLICK_STD_PATH`, or the checkout the compiler is built from
+(when `FLICK_NO_CHECKOUT_STD` is not set). Any other source of it, such as a
+copy or a fork by path, git or tarball, loads as an ordinary package, and so do
+the official packages that use it; its `@lang` items and `flick:` bindings are
+`FLICK-R016`.
 
-An official package names the version of the roles its modules declare,
-`roles = 1` in `[package]` beside `flick`. The compiler builds it in only when
-that is its own version of the roles; another one is `FLICK-P068`, before any
-module is checked. A broken set of roles, such as a role declared twice or by
-a package that does not own it, is `FLICK-P043`.
+Every official package declares its compiler version range (`flick = ">=0.3, <0.4"`)
+and roles ABI version (`roles = 1`) under `[package]`. The compiler checks both
+before checking any module: a compiler outside the `flick` range is
+`FLICK-P033`, another `roles` version is `FLICK-P068`, and a broken set of
+roles (such as a role declared twice or by a package that does not own it) is
+`FLICK-P043`.
 
 What an official package's plugin gives belongs to that package: its blocks,
 such as `ui { … }`, `cli`, `server fn` or `test`, its derives, such as
