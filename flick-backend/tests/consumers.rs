@@ -331,6 +331,7 @@ fn whole_program_two_module_request() -> flick_backend::BuildRequest {
     let span = flick_ir::Span::new(FileId::new(0), 0, 16);
     program.modules[0].items[0] = main_calling("Helper", "unit");
     program.modules.push(Module {
+        builtin: false,
         name: "Helper".into(),
         types: vec![],
         preambles: vec![],

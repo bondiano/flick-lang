@@ -91,6 +91,12 @@ impl<'d> Gen<'_, 'd> {
                 let stage = borrow_callback_stage(&args[1]);
                 self.app(expr, &args[1], &args[0], stage, true)
             }
+            StorageOp::ArrayMake { .. }
+            | StorageOp::ArrayFromList { .. }
+            | StorageOp::ArrayLength
+            | StorageOp::ArrayLoad { .. }
+            | StorageOp::ArrayStore { .. }
+            | StorageOp::ArrayToList { .. } => self.local_array(storage),
             StorageOp::Transfer | StorageOp::Atomic { .. } => {
                 unreachable!("backend storage capabilities checked before emission")
             }

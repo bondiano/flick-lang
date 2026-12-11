@@ -30,6 +30,7 @@ fn program(body: Expr) -> Program {
         compiler: "test".into(),
         files: Vec::new(),
         modules: vec![Module {
+            builtin: false,
             name: "App.Main".into(),
             items: vec![item],
             types: Vec::new(),

@@ -105,6 +105,12 @@ impl<'a> Gen<'a> {
                 let stage = borrow_callback_stage(&args[1]);
                 self.applied(values[1], vec![(values[0], stage)], vec![true])
             }
+            StorageOp::ArrayMake { .. }
+            | StorageOp::ArrayFromList { .. }
+            | StorageOp::ArrayLength
+            | StorageOp::ArrayLoad { .. }
+            | StorageOp::ArrayStore { .. }
+            | StorageOp::ArrayToList { .. } => self.local_array(storage),
             StorageOp::Transfer | StorageOp::Atomic { .. } => {
                 self.unsupported(span, storage.op.capability())
             }

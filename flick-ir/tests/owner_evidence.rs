@@ -38,6 +38,7 @@ fn program(body: Expr) -> Program {
         compiler: "test".into(),
         files: vec!["test.fl".into()],
         modules: vec![Module {
+            builtin: false,
             name: "App.Main".into(),
             items: vec![Item {
                 span: body.span,

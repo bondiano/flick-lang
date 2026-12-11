@@ -7,6 +7,7 @@
 
 mod frames;
 mod handler;
+mod local_array;
 mod prim;
 pub mod regions;
 #[cfg(test)]

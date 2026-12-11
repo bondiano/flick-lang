@@ -97,7 +97,10 @@ impl Lower<'_> {
                 let function = self.expr(callback, env, block)?;
                 block.emit(Operation::Apply { function, argument }, span)
             }
-            _ => Err(unsupported(storage.op.capability(), span)),
+            (op, operands) => match self.local_array(op, operands, env, block, span) {
+                Some(code) => code,
+                None => Err(unsupported(storage.op.capability(), span)),
+            },
         }
     }
 }

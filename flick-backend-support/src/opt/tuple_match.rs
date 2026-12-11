@@ -223,6 +223,7 @@ mod tests {
 
     fn module_with(bodies: Vec<Expr>) -> Module {
         Module {
+            builtin: false,
             name: "App".to_owned(),
             types: Vec::new(),
             preambles: Vec::new(),

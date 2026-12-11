@@ -194,6 +194,48 @@ pass its row through: a block of a pure function cannot call it. In a
 runtime function, a block provides `mut s` to the rows of its calls, so any
 such function may run its callbacks there.
 
+### Local arrays
+
+`Local.Array` keeps a fixed number of elements in the local state of a
+`mut` block. `make n x` has `n` elements, each `x`; `initialize n f` has
+`f 0`, …, `f (n - 1)`; `from_list xs` copies a list. A length below 1 makes
+an empty array. `get` and `set` take an index from `0` to `length a - 1`. Any
+other index, the first invalid ones `-1` and `length a` included, fails with
+`IndexError { index; length }`, and a failed `set` leaves every element as it
+was. `to_list` copies the current elements. Each call of `summed ()` makes an
+array of its own and returns `43`.
+
+```flick
+summed : Unit -> Int
+let summed () = mut {
+  let a = Local.Array.make 4 1
+  try
+    Local.Array.set a 1 20
+    Local.Array.set a 3 21
+    List.sum (Local.Array.to_list a)
+  with
+  | Local.Array.IndexError _ -> -1
+}
+```
+
+- `Array s a` belongs to the region `s` of its block. The array, a closure
+  that reads it, or a record that holds it cannot leave the block
+  (`FLICK-G002`), and outside the block an operation needs `->{mut s}`
+  (`FLICK-E001`).
+- `get` and `set` are `->{mut s; IndexError}`. A pure function handles
+  `IndexError` inside its block (`FLICK-E002`); a helper may pass it on.
+- Elements are unrestricted values: `make` puts its one value in every slot,
+  a mutable handle included, and `get` reads an element without removing it.
+  A `linear` or `affine` element is `FLICK-C001`. An element may be a handle
+  of the array's block or of an outer one, but not of an inner block
+  (`FLICK-T003`).
+- The function of `initialize` is pure, so it cannot allocate local state;
+  `make` the array, then `set` its elements.
+- JS keeps the elements in a JavaScript array and Go in a `[]Value`, so
+  `get`, `set` and `length` take constant time. Both VM tiers, Reference and
+  the Engine, keep them in a list in a cell for now: there `set` copies the
+  elements and takes time proportional to the length.
+
 ## Scoped arenas
 
 `Arena s` (`import Arena`) allocates values into storage owned by the region

@@ -68,6 +68,7 @@ pub(super) const CORE: &[(&str, &str)] = &[
         builtin_source!("core", "List/Transform.fl"),
     ),
     ("List", builtin_source!("core", "List.fl")),
+    ("Local.Array", builtin_source!("core", "Local/Array.fl")),
     ("Seq", builtin_source!("core", "Seq.fl")),
     ("Collections", builtin_source!("core", "Collections.fl")),
     ("Monoids", builtin_source!("core", "Monoids.fl")),

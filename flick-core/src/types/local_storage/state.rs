@@ -2,8 +2,11 @@
 //! region `s`, beside other services and an error row.
 
 use super::STORAGE_MODULE;
-use crate::types::Elem;
+use crate::diagnostics::codes;
+use crate::syntax::cst::Node;
+use crate::syntax::kind::SyntaxKind as K;
 use crate::types::ty::{Effects, Row, Type};
+use crate::types::{Checker, Elem};
 
 /// The label of `mut s` in a row of services.
 pub(in crate::types) const STATE: &str = "$storage.State";
@@ -43,7 +46,7 @@ impl Effects {
     /// The region of a local arrow, whose services are `mut s` alone and
     /// which may still fail with its errors: `->{mut s; E}`. What a call
     /// needs live is not a service.
-    pub(in crate::types) fn local_arrow(&self) -> Option<&Type> {
+    pub(crate) fn local_arrow(&self) -> Option<&Type> {
         match &self.services {
             Type::Row(row)
                 if row.tail.is_none()
@@ -65,5 +68,20 @@ pub(in crate::types) fn without_state(services: &Type) -> Type {
             Type::Row(row)
         }
         other => other.clone(),
+    }
+}
+
+impl Checker<'_> {
+    /// Whether the foreign `decl` is a storage primitive: a binding of the
+    /// reserved `flick:storage`, which only `Local.Array` declares and which
+    /// lowers to a storage operation, so its arrow may be a local one.
+    pub(in crate::types) fn storage_primitive(&mut self, decl: &Node) -> bool {
+        let binds = (decl.tokens().into_iter())
+            .any(|t| t.kind == K::String && t.text(self.text) == "\"flick:storage\"");
+        if binds && self.env.module != "Local.Array" {
+            let message = "`flick:storage` is reserved for the storage primitives of the core";
+            self.error(codes::F001, self.span(decl), message.to_owned());
+        }
+        binds
     }
 }

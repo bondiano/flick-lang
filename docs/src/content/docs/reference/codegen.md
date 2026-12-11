@@ -881,13 +881,26 @@ handles typed errors. It never suspends and leaves no error unhandled, so a
 backend runs its one operand to completion in place: the JS runtime drives it
 with `runIn`, Go and the VM evaluate it directly.
 
-Every backend component receives a versioned `flick_ir::Program` (`ir_version = "0.22.0"`),
-checked against the `ir` version range (`[0.22.0, 0.23.0)`) in its descriptor.
+IR 0.23 adds the operations of local arrays. `ArrayMake` takes a length and
+a value and puts the value in every slot, `ArrayFromList` copies a list,
+`ArrayLength` reads the length, `ArrayLoad` reads a slot, `ArrayStore`
+replaces one and returns Unit, and `ArrayToList` copies the slots into a
+list. Each evaluates its operands once, in order, and takes an index its
+caller checked: `Local.Array` binds them as `foreign` functions of the
+reserved module `flick:storage` and fails with `IndexError` before an index
+outside the array reaches one. JS keeps a JavaScript array, Go a `[]Value`,
+and the VM a list in a cell. A module the host adds to every program as a
+built-in is marked `builtin`: its storage operations count toward the
+program's required capabilities only when a module the program runs refers to
+it.
+
+Every backend component receives a versioned `flick_ir::Program` (`ir_version = "0.23.0"`),
+checked against the `ir` version range (`[0.23.0, 0.24.0)`) in its descriptor.
 Alongside values, stages, dictionaries, lang items, host-named exports
 (`Module.exports.host`), inline foreign preambles and
 bindings (`Module.preambles`, `Binding::Inline`), backend-declared foreign
 adapter words and contract metadata (`Foreign.adapter.{words, owned, callbacks, retention}`), and fixed-width numeric types
-(`Int8`, `Int16`, `Int64`, `UInt8`, `UInt16`, `UInt32`, `UInt64`, `Float32`), IR `0.22.0` carries the
+(`Int8`, `Int16`, `Int64`, `UInt8`, `UInt16`, `UInt32`, `UInt64`, `Float32`), IR `0.23.0` carries the
 layout-relevant types the checker inferred so layout-aware and monomorphizing
 backends can lay out values by value without calling back into the checker:
 

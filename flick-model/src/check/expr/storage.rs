@@ -140,6 +140,11 @@ impl Checker<'_> {
         if let Type::Var(Var::Named(s)) = active {
             self.discharge_live(&mut row, &s);
         }
+        // what else a local step needs live, its block keeps live: no
+        // runtime step is left of it
+        if row.vars.is_empty() && row.elems.keys().all(|name| *name == live_service()) {
+            row.elems.clear();
+        }
         let residual = if row.is_none() && errors.is_none() {
             Stage::Pure
         } else if row.is_none() {

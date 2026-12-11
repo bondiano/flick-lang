@@ -39,6 +39,7 @@ pub mod proofs;
 mod question;
 mod ranges;
 mod sections;
+mod storage_primitive;
 mod type_items;
 mod types;
 mod wire;
@@ -123,6 +124,7 @@ fn lower_inner<'a>(
         let exports = super::exports::host_exports(typing, &items);
         Ok((
             Module {
+                builtin: false,
                 name: module.name.to_owned(),
                 items,
                 preambles,
@@ -392,7 +394,9 @@ impl Lower<'_> {
                         .foreigns
                         .get(&decl.range())
                         .map_or_default(|i| i.scoped_stages.clone());
-                    if scoped.iter().any(|&s| s)
+                    if self.storage_primitive(&foreign, span, items) {
+                        // a storage operation of every backend, not a host call
+                    } else if scoped.iter().any(|&s| s)
                         || self
                             .typing
                             .foreigns

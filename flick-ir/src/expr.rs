@@ -39,6 +39,10 @@ pub struct Module {
     /// What the module exports, as its interface says.
     #[serde(default, skip_serializing_if = "Exports::is_empty")]
     pub exports: Exports,
+    /// Whether the host added the module as a built-in of every program:
+    /// its storage operations count only when the program reaches it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub builtin: bool,
 }
 
 /// Lexical source prefixes keep canonical entity owners while the backends

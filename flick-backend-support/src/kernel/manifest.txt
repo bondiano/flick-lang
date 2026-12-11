@@ -264,6 +264,8 @@ jsErrorMessage adapter
 promiseCallback adapter
 snapshot adapter
 snapshotDefault adapter
+# local arrays: lowering puts an IR storage operation in place of each call
+[flick:storage] flick
 [flick:runner/browser] host
 [flick:runner/cloudflare] host
 [flick:runner/node] host

@@ -1,0 +1,86 @@
+/// Fixed-length arrays in the local state of a `mut` block: a pure function
+/// builds one, updates it in place and returns an independent result. An
+/// array belongs to the region `s` of its block and cannot leave it.
+/// Elements are unrestricted values: an array never copies a `linear` or
+/// `affine` one, and `make` shares one value, a mutable handle included,
+/// across every slot.
+module Local.Array exposing (
+  Array,
+  IndexError(..),
+  make,
+  initialize,
+  from_list,
+  length,
+  get,
+  set,
+  to_list,
+)
+
+/// An index outside `0 .. length - 1` of an array of `length` elements.
+type error IndexError = IndexError { index : Int; length : Int }
+
+/// A fixed-length array of `a` in the local state of region `s`.
+type Array (s : Region) a
+
+// The primitives below are the storage operations of every backend; each
+// takes its operands once, in order, and an index its caller has checked.
+alloc : Int -> a ->{mut s} Array s a
+foreign alloc from "flick:storage" "arrayMake"
+  retention call
+
+copy_list : List a ->{mut s} Array s a
+foreign copy_list from "flick:storage" "arrayFromList"
+  retention call
+
+size : Array s a -> Int
+foreign pure size from "flick:storage" "arrayLength"
+  retention call
+
+load : Array s a -> Int ->{mut s} a
+foreign load from "flick:storage" "arrayLoad"
+  retention call
+
+store : Array s a -> Int -> a ->{mut s} Unit
+foreign store from "flick:storage" "arrayStore"
+  retention call
+
+snapshot : Array s a ->{mut s} List a
+foreign snapshot from "flick:storage" "arrayToList"
+  retention call
+
+/// `n` elements, each `x`, evaluated once; none for `n` below 1.
+make : Int -> a ->{mut s} Array s a
+let make n x = alloc (if n < 0 then 0 else n) x
+
+/// The elements `f 0`, …, `f (n - 1)`, in that order; none for `n` below 1.
+initialize : Int -> (Int -> a)^c ->{mut s} Array s a
+let initialize n f = copy_list (List.initialize n f)
+
+/// An array of the elements of `xs`, independent of it.
+from_list : List a ->{mut s} Array s a
+let from_list xs = copy_list xs
+
+/// How many elements the array has, fixed when it is made.
+length : Array s a -> Int
+let length a = size a
+
+/// The element at `index`, or `IndexError` outside the array.
+get : Array s a -> Int ->{mut s; IndexError} a
+let get a index =
+  if index >= 0 && index < size a then
+    load a index
+  else
+    Fail.fail (IndexError { index = index; length = size a })
+
+/// Replaces the element at `index`, or fails with `IndexError` outside the
+/// array and leaves every element as it was.
+set : Array s a -> Int -> a ->{mut s; IndexError} Unit
+let set a index x =
+  if index >= 0 && index < size a then
+    store a index x
+  else
+    Fail.fail (IndexError { index = index; length = size a })
+
+/// A list of the current elements, independent of later writes.
+to_list : Array s a ->{mut s} List a
+let to_list a = snapshot a

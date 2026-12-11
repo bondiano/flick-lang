@@ -67,6 +67,7 @@ mod kernel;
 mod labels;
 mod lift;
 mod literal;
+mod local_array;
 #[cfg(feature = "release-opt")]
 mod local_uncurry;
 mod paths;
