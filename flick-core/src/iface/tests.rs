@@ -289,3 +289,29 @@ fn ownership_metadata_round_trips_in_iface_v47() {
         Type::Forall { vars, .. } if vars.len() == 1 && vars[0].ownership == Ownership::Affine
     ));
 }
+
+#[test]
+fn native_stores_round_trips_without_hidden_field_collision() {
+    use crate::types::Form;
+    for exposing in ["Codec", "Codec(..)"] {
+        let src = format!(
+            "module App.Shapes exposing ({exposing})\n\
+             @stores\n\
+             type Codec a = Codec (a -> String)\n  @native when js || go\n"
+        );
+        let interface = interface_of(&src);
+        let json = write(&interface).expect("publishable interface");
+        let encoded: serde_json::Value = serde_json::from_str(&json).expect("valid JSON");
+        let def_json = &encoded["exports"][0]["definition"];
+        assert_eq!(def_json["native"], "js || go", "{exposing}: {def_json}");
+        assert_eq!(def_json["stores"], true, "{exposing}: {def_json}");
+        let back = read(json.as_bytes(), "App.Shapes").expect("valid v51 interface");
+        assert_eq!(back, interface);
+        let def = back
+            .find(Namespace::Type, "Codec")
+            .and_then(|e| e.definition.as_ref())
+            .expect("Codec definition");
+        assert!(def.stores);
+        assert!(matches!(def.typing(), Form::Nominal { hidden: true, .. }));
+    }
+}

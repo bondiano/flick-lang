@@ -79,6 +79,7 @@ fn find_cells_of_type_discovers_project_ref_cells_and_respects_repl_shadowing() 
                     },
                     variance: Vec::new(),
                     native: None,
+                    stores: false,
                     waits: Vec::new(),
                     ownership: Ownership::default(),
                 }),

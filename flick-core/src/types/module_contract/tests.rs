@@ -30,6 +30,7 @@ fn contract(manifest: Option<Type>) -> TypeDef {
         },
         variance: Vec::new(),
         native: None,
+        stores: false,
         waits: Vec::new(),
         ownership: Ownership::Unrestricted,
     }
@@ -77,6 +78,7 @@ fn actual(key_type: Type) -> Interface {
                     },
                     variance: Vec::new(),
                     native: None,
+                    stores: false,
                     waits: Vec::new(),
                     ownership: Ownership::Unrestricted,
                 }),
@@ -147,6 +149,7 @@ fn manifest_class_requires_nominal_identity() {
         },
         variance: Vec::new(),
         native: None,
+        stores: false,
         waits: Vec::new(),
         ownership: Ownership::Unrestricted,
     };

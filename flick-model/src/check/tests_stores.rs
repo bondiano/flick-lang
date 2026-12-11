@@ -27,3 +27,54 @@ fn a_nominal_type_with_hidden_storage_reads_its_hidden_rows() {
     );
     assert_eq!(read.body, expected);
 }
+
+#[test]
+fn a_native_type_with_stores_reads_its_hidden_rows_from_interface_decls() {
+    use flick_core::iface::{Decl, Entity, Export, Interface, Namespace};
+    use flick_core::types::{Abi, Form, Kind as CoreKind, TypeDef};
+
+    let mut def = TypeDef::of(
+        CoreKind::Arrow(Box::new(CoreKind::Type), Box::new(CoreKind::Type)),
+        Form::Adt {
+            constructors: vec!["Codec".into()],
+            abi: Abi::Tagged,
+        },
+    );
+    def.native = Some("js || go".into());
+    def.stores = true;
+
+    let iface = Interface {
+        module: "Probe".into(),
+        exports: vec![Export {
+            entity: Entity {
+                module: "Probe".into(),
+                namespace: Namespace::Type,
+                name: "Codec".into(),
+            },
+            decl: Decl::Adt,
+            parent: None,
+            scheme: None,
+            definition: Some(def),
+            blocked: None,
+            at: None,
+            via: Vec::new(),
+        }],
+        ..Interface::default()
+    };
+
+    let mut d = Decls::default();
+    d.add(&iface);
+    assert!(d.hidden.contains(&Path::new("Probe", "Codec")));
+
+    let codec = || Type::app(Type::con("Probe", "Codec"), Type::con("Prelude", "Int"));
+    let s = Scheme::new(Vec::new(), Type::fun(codec(), Stage::Pure, codec()));
+    let read = Checker::new(&d).live_scheme(&s);
+    let c = Var::Named("captures$0".into());
+    assert_eq!(read.vars, [("captures$0".into(), Kind::Captures)]);
+    let expected = Type::fun(
+        Type::Captured(Rc::new(codec()), Caps::var(c.clone())),
+        Stage::Pure,
+        Type::Captured(Rc::new(codec()), Caps::var(c)),
+    );
+    assert_eq!(read.body, expected);
+}

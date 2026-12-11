@@ -300,6 +300,7 @@ mod transaction_tests {
                     },
                     variance: Vec::new(),
                     native: None,
+                    stores: false,
                     waits: Vec::new(),
                  ownership: Ownership::Unrestricted, },
             );

@@ -385,6 +385,7 @@ fn forged_contract(req: types::ModuleRequirement) -> Interface {
                 },
                 variance: Vec::new(),
                 native: None,
+                stores: false,
                 waits: Vec::new(),
                 ownership: Ownership::Unrestricted,
             }),
@@ -434,6 +435,7 @@ fn rejects_forged_variance_in_nested_module_signatures_and_anonymous_nominals() 
         },
         variance: vec![Variance::Contravariant, Variance::Covariant],
         native: None,
+        stores: false,
         waits: Vec::new(),
         ownership: Ownership::Unrestricted,
     };
@@ -449,6 +451,7 @@ fn rejects_forged_variance_in_nested_module_signatures_and_anonymous_nominals() 
         },
         variance: vec![Variance::Covariant],
         native: None,
+        stores: false,
         waits: Vec::new(),
         ownership: Ownership::Unrestricted,
     };

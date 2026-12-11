@@ -34,7 +34,7 @@ pub(super) enum Placement {
 /// whose top-level values carry their names where the program runs,
 /// `@owner` a service whose handler owns what is made under it, `@sync`
 /// one whose operations run at once, `@ts` gives a type its TypeScript
-/// form, `@stores` marks a foreign type whose values store functions
+/// form, `@stores` marks a foreign or native type whose values store functions
 /// (data with hidden storage), `@implicit` a conversion instance,
 /// `@when` a module condition, and `@export "name"` a host-named
 /// top-level function export.
@@ -167,9 +167,15 @@ pub(super) fn check(
         }
         ("owner", _) => "`@owner` takes no argument".to_owned(),
         ("stores", []) => {
-            // constructors or a body show what a type stores itself
-            if before.is_some_and(|d| d.kind == K::TypeDecl && d.has_token(K::Eq)) {
-                "`@stores` belongs before a type without constructors or a body".to_owned()
+            // constructors or a body show what a type stores itself;
+            // a native type is typed as opaque, so `@stores` gives it hidden storage
+            if before.is_some_and(|d| {
+                d.kind == K::TypeDecl
+                    && d.has_token(K::Eq)
+                    && !d.nodes().any(|n| n.kind == K::NativeOverride)
+            }) {
+                "`@stores` belongs before a type without constructors or a body, or a native type"
+                    .to_owned()
             } else if matches!(next, Some(K::TypeDecl | K::Attribute))
                 || (next.is_none() && allow_trailing_attribute)
             {
@@ -202,4 +208,62 @@ pub(super) fn check(
         message,
         Span::new(file, start, end),
     ));
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::diagnostics::codes;
+    use crate::source::FileId;
+    use crate::syntax::parse;
+
+    fn messages(src: &str) -> Vec<String> {
+        parse(src, FileId::default())
+            .diagnostics
+            .into_iter()
+            .filter(|d| d.code == codes::S014)
+            .map(|d| d.message)
+            .collect()
+    }
+
+    #[test]
+    fn stores_is_accepted_on_opaque_and_native_types() {
+        let src = "\
+@stores
+type Foreign a
+
+@stores
+type Codec a = Codec (a -> String)
+  @native when js || go
+
+@stores
+@ts \"Codec<{0}>\"
+type MultiAttr a = MultiAttr (a -> String)
+  @native when js || go
+";
+        assert_eq!(messages(src), Vec::<String>::new());
+    }
+
+    #[test]
+    fn stores_is_rejected_on_ordinary_adts_aliases_and_non_types() {
+        assert_eq!(
+            messages("@stores\ntype T = T Int\n"),
+            ["`@stores` belongs before a type without constructors or a body, or a native type"]
+        );
+        assert_eq!(
+            messages("@stores\ntype alias A = Int\n"),
+            ["`@stores` belongs before a type without constructors or a body, or a native type"]
+        );
+        assert_eq!(
+            messages("@stores\nopaque type O = O Int\n"),
+            ["`@stores` belongs before a type without constructors or a body, or a native type"]
+        );
+        assert_eq!(
+            messages("@stores\nlet x = 1\n"),
+            ["`@stores` belongs before a type declaration"]
+        );
+        assert_eq!(
+            messages("@stores 1\ntype T\n"),
+            ["`@stores` takes no argument"]
+        );
+    }
 }

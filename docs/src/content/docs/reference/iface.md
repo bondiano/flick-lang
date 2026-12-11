@@ -141,7 +141,7 @@ its exports carry no types, and importers accept any use of them.
 | Field | On | Contents |
 | - | - | - |
 | `type` | values, constructors | the full type: `forall` with the kinds of its variables, constraints, effect arrows and rows |
-| `definition` | types, errors, services, classes, kinds | `kind`, `form` and optional `variance`, see below |
+| `definition` | types, errors, services, classes, kinds | `kind`, `form` and optional `variance`, `native`, `stores`, `waits` and `ownership`, see below |
 
 ```json
 { "module": "App.Shapes", "namespace": "value", "name": "wrap", "decl": "let",
@@ -210,6 +210,12 @@ wait on, over the positional parameters `$0`, `$1`, …. Each is one more,
 hidden, type parameter of the type in the IR, so an importer of an abstract
 type still passes the answer of each call where it uses the type. Rebuild
 packages that supply version 43 or older interfaces.
+
+Schema 51 adds an optional `stores` boolean on `definition` (`true` when a
+native `type` with `@native when` is marked `@stores`, omitted when `false`),
+so importers preserve hidden storage for `@stores` native types on every target
+whether exported opaque or with constructors. Rebuild packages that supply
+version 50 or older interfaces.
 
 A reader trusts the bodies of type-level functions only once they could
 have come from the checker. Every binder a body names is in scope, and every

@@ -1,9 +1,12 @@
 //! A `type` with `@native when <cond>`: the backend's own where the condition
 //! holds, its constructors elsewhere, which only covering bodies may name.
 
+use std::slice;
+
 use flick_ir::ItemKind;
 
 use crate::diagnostics::{Code, Diagnostic, Severity, codes};
+use crate::iface::{self, Interface, Namespace};
 use crate::ir;
 use crate::resolve;
 use crate::source::FileId;
@@ -282,4 +285,240 @@ let forged =
         .filter(|d| d.code == codes::F017 && d.message.contains("another package"))
         .collect();
     assert_eq!(refused.len(), 2, "{diags:#?}");
+}
+
+/// Checks `source` as module `name` with extra imported `interfaces`, returning
+/// its diagnostics, lowered items, typing, and checked interface.
+fn checked_module(
+    name: &str,
+    source: &str,
+    extra: &[Interface],
+    env: &NativeOverrideEnv,
+) -> (Vec<Diagnostic>, Vec<ItemKind>, types::Typing, Interface) {
+    let backend = backend();
+    let file = FileId::default();
+    let parsed = syntax::parse(source, file);
+    let mod_syntax = resolve::module_syntax(&parsed.tree, source, file);
+    let module = resolve::Module {
+        name,
+        file,
+        text: source,
+        tree: &parsed.tree,
+        syntax: &mod_syntax,
+        generated: resolve::NO_GENERATED,
+    };
+    let builtins = types::builtins();
+    let lookup = |m: &str| {
+        extra
+            .iter()
+            .find(|i| i.module == m)
+            .or_else(|| builtins.iter().find(|i| i.module == m))
+            .cloned()
+    };
+    let (mut iface, mut diags) = resolve::resolve(&module, &lookup);
+    diags.extend(parsed.diagnostics);
+    let local = |m: &str| m == name || extra.iter().any(|i| i.module == m);
+    let (checked, typing) = types::check_typed_with_static_context(
+        &module,
+        &lookup,
+        builtins,
+        Options {
+            local: &local,
+            limits: types::Limits::default(),
+            no_let_assert: false,
+            thresholds: types::Thresholds::default(),
+            watched: Watched::none(),
+            stages_by_class: false,
+            foreign_backend: &backend,
+            validate_foreign_metadata: true,
+            native_overrides: Some(env),
+            plugin_attributes: &[],
+        },
+        &mut iface,
+        StaticContext {
+            dictionaries: &[],
+            witnesses: &[],
+            #[cfg(not(target_arch = "wasm32"))]
+            ir_lookup: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            module_file: None,
+            skip_ir_types: true,
+        },
+    );
+    diags.extend(checked);
+    let errors = diags.iter().any(|d| d.severity == Severity::Error);
+    let items = if errors {
+        Vec::new()
+    } else {
+        let lowered = ir::lower(&module, &typing).expect("lowered");
+        lowered.items.into_iter().map(|i| i.kind).collect()
+    };
+    (diags, items, typing, iface)
+}
+
+const STORED_CODEC_HEADER: &str = "\
+import File exposing (Path, FileSystem, OpenError, ReadError)
+
+@stores
+type Codec a = Codec (a ->{Async, FileSystem; ReadError} String)
+  @native when js || go
+
+make : (a ->{Async, FileSystem; ReadError} String)^c -> Codec a
+let make f = Codec f
+  @native \"./codec.mjs\" \"make\" when js || go
+    retention call
+
+run : Codec a -> a ->{Async, FileSystem; ReadError} String
+let run c x =
+  match c with
+  | Codec f -> f x
+  @native \"./codec.mjs\" \"run\" when js || go
+";
+
+fn has_elided_hidden_row(scheme: &types::Type) -> bool {
+    let mut found = false;
+    scheme.visit(&mut |ty| {
+        if matches!(
+            ty,
+            types::Type::Captured {
+                elided: types::Elided(true),
+                ..
+            }
+        ) {
+            found = true;
+        }
+    });
+    found
+}
+
+#[test]
+fn stores_on_native_type_gives_hidden_storage_on_every_target() {
+    let ok_source = format!(
+        "module Probe exposing (Codec, make, run, pass_codec, inside)\n\n{STORED_CODEC_HEADER}\n\
+         pass_codec : Codec a -> Unit -> Codec a\n\
+         let pass_codec c () = c\n\n\
+         inside : Path ->{{Async, FileSystem; OpenError, ReadError}} String\n\
+         let inside path = scope {{\n\
+           let file = File.open_scoped path\n\
+           let c = make (fun () -> File.read_all file)\n\
+           run c ()\n\
+         }}\n"
+    );
+    let leak_source = format!(
+        "module Probe exposing (Codec, make, run, leaked)\n\n{STORED_CODEC_HEADER}\n\
+         leaked : Path ->{{Async, FileSystem; OpenError}} Codec Unit\n\
+         let leaked path = scope {{\n\
+           let file = File.open_scoped path\n\
+           make (fun () -> File.read_all file)\n\
+         }}\n"
+    );
+
+    for tags in [&["js", "rt", "node"][..], &["lua", "love"]] {
+        let env = env(tags);
+        let (diags, _, _, iface) = checked_module("Probe", &ok_source, &[], &env);
+        assert!(
+            diags.iter().all(|d| d.severity != Severity::Error),
+            "{tags:?}: {diags:#?}"
+        );
+        let pass_scheme = iface
+            .find(Namespace::Value, "pass_codec")
+            .and_then(|e| e.scheme.as_ref())
+            .expect("pass_codec exported scheme");
+        assert!(
+            has_elided_hidden_row(pass_scheme),
+            "{tags:?}: bare user signature must read the hidden row: {pass_scheme:#?}"
+        );
+
+        let (leak_diags, _, _, _) = checked_module("Probe", &leak_source, &[], &env);
+        assert_eq!(
+            coded(&leak_diags, codes::G001),
+            1,
+            "{tags:?}: escaping scope must fail with FLICK-G001: {leak_diags:#?}"
+        );
+    }
+}
+
+#[test]
+fn stores_on_native_type_preserves_hidden_storage_across_module_imports() {
+    let consumer_ok = "\
+module Consumer exposing (pass_codec, inside)
+
+import File exposing (Path, FileSystem, OpenError, ReadError)
+import Provider exposing (Codec, make, run)
+
+pass_codec : Codec a -> Unit -> Codec a
+let pass_codec c () = c
+
+inside : Path ->{Async, FileSystem; OpenError, ReadError} String
+let inside path = scope {
+  let file = File.open_scoped path
+  let c = make (fun () -> File.read_all file)
+  run c ()
+}
+";
+    let consumer_leak = "\
+module Consumer exposing (leaked)
+
+import File exposing (Path, FileSystem, OpenError, ReadError)
+import Provider exposing (Codec, make)
+
+leaked : Path ->{Async, FileSystem; OpenError} Codec Unit
+let leaked path = scope {
+  let file = File.open_scoped path
+  make (fun () -> File.read_all file)
+}
+";
+
+    for exposing in ["Codec, make, run", "Codec(..), make, run"] {
+        let provider_source =
+            format!("module Provider exposing ({exposing})\n\n{STORED_CODEC_HEADER}");
+        for tags in [&["js", "rt", "node"][..], &["lua", "love"]] {
+            let env = env(tags);
+            let (p_diags, _, _, provider_iface) =
+                checked_module("Provider", &provider_source, &[], &env);
+            assert!(
+                p_diags.iter().all(|d| d.severity != Severity::Error),
+                "{exposing} / {tags:?}: {p_diags:#?}"
+            );
+            // Round-trip through JSON to match real `.iface` imports.
+            let json = iface::write(&provider_iface).expect("provider iface serializes");
+            let imported =
+                iface::read(json.as_bytes(), "Provider").expect("provider iface deserializes");
+
+            let (ok_diags, _, _, consumer_iface) =
+                checked_module("Consumer", consumer_ok, slice::from_ref(&imported), &env);
+            assert!(
+                ok_diags.iter().all(|d| d.severity != Severity::Error),
+                "{exposing} / {tags:?}: {ok_diags:#?}"
+            );
+            let pass_scheme = consumer_iface
+                .find(Namespace::Value, "pass_codec")
+                .and_then(|e| e.scheme.as_ref())
+                .expect("consumer pass_codec scheme");
+            assert!(
+                has_elided_hidden_row(pass_scheme),
+                "{exposing} / {tags:?}: imported bare signature must read hidden row: {pass_scheme:#?}"
+            );
+
+            let (leak_diags, _, _, _) =
+                checked_module("Consumer", consumer_leak, slice::from_ref(&imported), &env);
+            assert_eq!(
+                coded(&leak_diags, codes::G001),
+                1,
+                "{exposing} / {tags:?}: imported escaping scope must fail with FLICK-G001: {leak_diags:#?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn stores_on_non_native_adt_is_still_rejected() {
+    let source = "\
+module Probe exposing (T(..))
+
+@stores
+type T = T Int
+";
+    let (diags, _) = check(source, &env(&["js", "rt", "node"]));
+    assert_eq!(coded(&diags, codes::S014), 1, "{diags:#?}");
 }

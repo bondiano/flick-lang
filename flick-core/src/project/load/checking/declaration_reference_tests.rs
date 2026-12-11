@@ -51,6 +51,7 @@ fn parent_reference_relocation_keeps_owned_names_and_is_idempotent() {
         },
         variance: Vec::new(),
         native: None,
+        stores: false,
         waits: Vec::new(),
         ownership: Ownership::Unrestricted,
     });
@@ -64,6 +65,7 @@ fn parent_reference_relocation_keeps_owned_names_and_is_idempotent() {
         },
         variance: Vec::new(),
         native: None,
+        stores: false,
         waits: Vec::new(),
         ownership: Ownership::Unrestricted,
     });

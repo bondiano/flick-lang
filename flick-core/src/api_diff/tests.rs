@@ -349,3 +349,19 @@ fn modules_exposed_as_qualifiers_are_public_api() {
     );
     assert_eq!(bump(&diff(slice::from_ref(&old), &[both])), Bump::Minor);
 }
+
+#[test]
+fn adding_or_removing_stores_on_a_native_type_is_a_major_api_change() {
+    let without = interface(
+        "module Lib exposing (Codec(..))\ntype Codec a = Codec (a -> String)\n  @native when js || go\n",
+    );
+    let with = interface(
+        "module Lib exposing (Codec(..))\n@stores\ntype Codec a = Codec (a -> String)\n  @native when js || go\n",
+    );
+    assert!(diff(slice::from_ref(&with), slice::from_ref(&with)).is_empty());
+    assert_eq!(
+        bump(&diff(slice::from_ref(&without), slice::from_ref(&with))),
+        Bump::Major
+    );
+    assert_eq!(bump(&diff(&[with], &[without])), Bump::Major);
+}

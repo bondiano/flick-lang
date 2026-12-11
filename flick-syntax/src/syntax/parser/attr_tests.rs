@@ -119,3 +119,44 @@ type T4
         ]
     );
 }
+
+#[test]
+fn stores_allows_opaque_and_native_types_and_rejects_ordinary_adts_and_aliases() {
+    let ok = "\
+@stores
+type Foreign a
+
+@stores
+type Codec a = Codec (a -> String)
+  @native when js || go
+
+@stores
+@ts \"MyCodec<{0}>\"
+type TaggedCodec a = TaggedCodec (a -> String)
+  @native when js || go
+";
+    assert_eq!(errors(ok), Vec::<String>::new());
+
+    let bad = "\
+@stores
+type Plain = Plain Int
+
+@stores
+type alias Alias = Int
+
+@stores
+opaque type Opaque = Opaque Int
+
+@stores
+let not_a_type = 1
+";
+    assert_eq!(
+        errors(bad),
+        [
+            "FLICK-S014 @stores",
+            "FLICK-S014 @stores",
+            "FLICK-S014 @stores",
+            "FLICK-S014 @stores",
+        ]
+    );
+}

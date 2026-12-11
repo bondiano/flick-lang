@@ -17,6 +17,7 @@ fn contract(checker: &mut Checker<'_>) {
             },
             variance: Vec::new(),
             native: None,
+            stores: false,
             waits: Vec::new(),
          ownership: Ownership::Unrestricted, },
     );

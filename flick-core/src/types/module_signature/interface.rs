@@ -128,6 +128,7 @@ impl ModuleSignature {
                         }),
                         variance: Vec::new(),
                         native: None,
+                        stores: false,
                         waits: Vec::new(),
                         ownership: *ownership,
                     }),
