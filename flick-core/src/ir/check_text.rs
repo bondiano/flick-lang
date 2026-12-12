@@ -109,7 +109,7 @@ pub(crate) fn check_text_at(
 fn unloaded_open_import_reports_r002_instead_of_panicking_in_lower() {
     let src = "module App.Main exposing (lookup)
 
-import Monoids exposing (Last(..))
+import MissingModule exposing (Last(..))
 
 lookup : List Int -> Option Int
 let lookup xs =
@@ -121,7 +121,7 @@ let lookup xs =
     assert!(
         errors
             .iter()
-            .any(|d| d.code == codes::R002 && d.message.contains("Monoids")),
-        "expected FLICK-R002 for unloaded Monoids, got: {errors:?}"
+            .any(|d| d.code == codes::R002 && d.message.contains("MissingModule")),
+        "expected FLICK-R002 for unloaded MissingModule, got: {errors:?}"
     );
 }
