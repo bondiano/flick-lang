@@ -466,6 +466,16 @@ http-compat:
     pnpm -C packages/effect-ts build
     FLICK_BIN={{flick}} node --test tools/http-compat/*.test.mjs
 
+# Build isolated Conduit browser clients and Go servers and run the 4-pair
+# compatibility matrix plus compatible control over real Chromium, Go HTTP,
+# and PostgreSQL (`CHROMIUM=$(which chromium) just conduit-compat-matrix`)
+conduit-compat-matrix:
+    cargo build -p flick --profile e2e --bin flick
+    pnpm -C runtime build
+    pnpm -C packages/effect-ts build
+    node --test examples/conduit/compat/verify-manifest.test.mjs
+    FLICK_BIN={{flick}} node examples/conduit/compat/run-matrix.mjs
+
 # Mutation-fuzz the parser and VM verifiers (the nightly CI job runs 1 000 000 inputs)
 fuzz iterations="1000000":
     FLICK_FUZZ_ITERATIONS={{iterations}} cargo test --release -p flick-core --test fuzz
