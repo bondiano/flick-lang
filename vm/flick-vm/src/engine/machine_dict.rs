@@ -60,7 +60,7 @@ impl Machine<'_, '_> {
             })
             .collect();
         let val = self.heap.allocate(Data::Dictionary(built));
-        self.store_raw(dst, RegVal::Value(val));
+        self.store_raw(dst, RegVal::from_value(val));
         Ok(())
     }
 
@@ -71,7 +71,7 @@ impl Machine<'_, '_> {
         field_id: usize,
     ) -> Result<(), Error> {
         let target = self.image.dictionary_label_ids[field_id];
-        let receiver = self.peek_value(dictionary)?.representation();
+        let receiver = self.peek_value_rep(dictionary)?;
         let Value::Object(token) = &receiver else {
             return Err(Error::ExpectedDictionary);
         };
@@ -98,14 +98,14 @@ impl Machine<'_, '_> {
             .ok_or_else(|| Error::MissingMethod(self.image.dictionary_fields[field_id].clone()))?;
         let val = self.heap.dup(&val_rep)?;
         if !is_getter {
-            return self.store_reg(dst, RegVal::Value(val));
+            return self.store_value(dst, val);
         }
         self.scratch.push(val);
         let recv_dup = self.heap.dup(&receiver)?;
         let getter = self.scratch.pop().expect("staged getter");
         self.apply_reg(
-            RegVal::Value(getter),
-            RegVal::Value(recv_dup),
+            RegVal::from_value(getter),
+            RegVal::from_value(recv_dup),
             End::Store(dst),
             false,
         )
@@ -133,15 +133,12 @@ impl Machine<'_, '_> {
         }
         if self.pool_cache.len() <= pool_id {
             self.pool_cache
-                .resize_with(self.image.dict_pool.len(), || None);
+                .resize_with(self.image.dict_pool.len(), || RegVal::Empty);
         }
-        if self.pool_cache[pool_id].is_none() {
+        if self.pool_cache[pool_id].is_empty() {
             self.ensure_pool_materialized(pool_id)?;
         }
-        let cached = self.pool_cache[pool_id]
-            .as_ref()
-            .expect("materialized pool entry")
-            .clone_rep();
+        let cached = self.pool_cache[pool_id].clone_rep();
         let dup = self.dup_reg(&cached)?;
         self.store_reg(dst, dup)?;
         self.frame_mut().pc = hit_pc;
@@ -154,7 +151,7 @@ impl Machine<'_, '_> {
         let mut visited = vec![false; root_id + 1];
         visited[root_id] = true;
         while let Some(id) = stack.pop() {
-            if self.pool_cache[id].is_some() {
+            if self.pool_cache[id].is_occupied() {
                 continue;
             }
             needed.push(id);
@@ -191,9 +188,9 @@ impl Machine<'_, '_> {
         }
         needed.sort_unstable();
         for id in needed {
-            if self.pool_cache[id].is_none() {
+            if self.pool_cache[id].is_empty() {
                 let reg = self.build_pool_node(id)?;
-                self.pool_cache[id] = Some(reg);
+                self.pool_cache[id] = reg;
             }
         }
         Ok(())
@@ -209,10 +206,7 @@ impl Machine<'_, '_> {
                 captures: Vec::new(),
             })),
             PoolVal::Node(id) => {
-                let rep = self.pool_cache[*id]
-                    .as_ref()
-                    .expect("preceding pool node materialized")
-                    .clone_rep();
+                let rep = self.pool_cache[*id].clone_rep();
                 let reg = self.dup_reg(&rep)?;
                 Ok(self.materialize_reg(reg))
             }
@@ -236,7 +230,7 @@ impl Machine<'_, '_> {
                         }
                     }
                 }
-                Ok(RegVal::Value(self.heap.allocate(Data::Closure {
+                Ok(RegVal::from_value(self.heap.allocate(Data::Closure {
                     execution: self.execution,
                     code: self.image.ir_codes[code],
                     captures: built,
@@ -263,7 +257,9 @@ impl Machine<'_, '_> {
                     };
                     built.push((self.image.dictionary_label_ids[*field_id], dv));
                 }
-                Ok(RegVal::Value(self.heap.allocate(Data::Dictionary(built))))
+                Ok(RegVal::from_value(
+                    self.heap.allocate(Data::Dictionary(built)),
+                ))
             }
             PoolNodeKind::Tagged {
                 tag,
@@ -284,14 +280,14 @@ impl Machine<'_, '_> {
                 let val = self
                     .heap
                     .construct_with_rep_and_layout(&tag_name, f_vals, d_vals, rep, layout)?;
-                Ok(RegVal::Value(val))
+                Ok(RegVal::from_value(val))
             }
             PoolNodeKind::Record { fields } => {
                 let mut built = Vec::with_capacity(fields.len());
                 for (name, val) in &fields {
                     built.push((name.clone(), self.eval_pool_val(val)?));
                 }
-                Ok(RegVal::Value(self.heap.record(built)?))
+                Ok(RegVal::from_value(self.heap.record(built)?))
             }
         }
     }
@@ -302,10 +298,10 @@ impl Machine<'_, '_> {
         object: usize,
         expected: usize,
     ) -> Result<(), Error> {
-        let receiver = self.peek_value(object)?;
+        let receiver = self.peek_reg(object)?;
         let (obj_id, record, count) = match receiver {
-            Value::Unit => (None, false, 0),
-            Value::Object(token) => match &self.heap.object(token.id)?.data {
+            RegVal::Unit => (None, false, 0),
+            RegVal::Object(token) => match &self.heap.object(token.id)?.data {
                 Data::Record(fields) => (Some(token.id), true, fields.len()),
                 Data::Tagged {
                     tag,
@@ -317,6 +313,7 @@ impl Machine<'_, '_> {
                 }
                 _ => return Err(Error::ExpectedStructure),
             },
+            RegVal::StaticClosure(_) => return Err(Error::ExpectedObject),
             _ => return Err(Error::ExpectedStructure),
         };
         if count != expected {
@@ -377,7 +374,7 @@ impl Machine<'_, '_> {
         let tuple = self
             .heap
             .construct("$tuple", mem::take(&mut self.scratch))?;
-        self.store_reg(dst, RegVal::Value(tuple))
+        self.store_value(dst, tuple)
     }
 
     fn sort_record_fields(&mut self, object: ObjectId, indices: &mut [usize]) -> Result<(), Error> {

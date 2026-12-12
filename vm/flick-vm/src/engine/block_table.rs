@@ -137,7 +137,10 @@ pub(crate) const fn is_straight_line_batchable(instr: &Instr) -> bool {
         | Instr::UnpackOwned { .. }
         | Instr::PerformScalar { .. }
         | Instr::TryCall(_)
-        | Instr::PerformUnitMemo { .. } => false,
+        | Instr::PerformUnitMemo { .. }
+        | Instr::CallDirect(_)
+        | Instr::TailCallDirect(_)
+        | Instr::ReturnMulti { .. } => false,
 
         #[cfg(not(target_arch = "wasm32"))]
         Instr::NativeFfi { .. } => false,

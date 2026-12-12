@@ -6,7 +6,7 @@ use flick_core::ir::memory;
 
 use crate::reference::{Data, Error, IteratorHandle, IteratorState, ObjectToken, SeqData, Value};
 
-use super::machine::{End, Machine, RegVal};
+use super::machine::{ColdEnd, End, Machine, RegVal};
 use super::machine_unwind::{CapturedFrames, Discard, TransferNext};
 
 pub(super) enum GeneratorRun {
@@ -42,11 +42,11 @@ impl Machine<'_, '_> {
         self.push_call(
             code,
             vals,
-            End::GenerateStrict {
+            End::cold(ColdEnd::GenerateStrict {
                 items: Vec::new(),
                 remaining: None,
                 dst,
-            },
+            }),
         )
     }
 
@@ -78,7 +78,7 @@ impl Machine<'_, '_> {
             captures: captures_owned,
             limit: parsed_limit,
         }));
-        self.store_reg(dst, RegVal::Value(value))
+        self.store_value(dst, value)
     }
 
     #[allow(clippy::too_many_lines)]
@@ -86,20 +86,22 @@ impl Machine<'_, '_> {
         self.stage_slots(&[value_slot])?;
         let yielded = self.scratch.pop().expect("yielded element");
         let Some(at) = self.frames.iter().rposition(|frame| {
-            matches!(
-                frame.end,
-                End::GenerateStrict { .. } | End::GeneratorStep { .. }
-            )
+            matches!(frame.end, End::GeneratorStep { .. })
+                || matches!(&frame.end, End::Cold(c) if matches!(c.as_ref(), ColdEnd::GenerateStrict { .. }))
         }) else {
             self.scratch.push(yielded);
             return Err(Error::MissingGeneratorBoundary);
         };
         match &mut self.frames[at].end {
-            End::GenerateStrict {
-                items,
-                remaining,
-                dst: strict_dst,
-            } => {
+            End::Cold(cold) if matches!(cold.as_ref(), ColdEnd::GenerateStrict { .. }) => {
+                let ColdEnd::GenerateStrict {
+                    items,
+                    remaining,
+                    dst: strict_dst,
+                } = cold.as_mut()
+                else {
+                    unreachable!("matched strict generator");
+                };
                 if let Some(rem) = remaining {
                     if *rem == 0 {
                         let strict_dst = *strict_dst;
@@ -123,7 +125,7 @@ impl Machine<'_, '_> {
                     *rem -= 1;
                 }
                 items.push(yielded);
-                self.store_reg(dst, RegVal::Value(Value::Unit))
+                self.store_reg(dst, RegVal::Unit)
             }
             End::GeneratorStep {
                 gen_id,
@@ -180,7 +182,7 @@ impl Machine<'_, '_> {
                     *saved_frames = captured;
                 }
                 let some = self.heap.construct("Prelude.Option.Some", vec![yielded])?;
-                self.store_reg(caller_dst, RegVal::Value(some))
+                self.store_value(caller_dst, some)
             }
             _ => unreachable!("matched generator boundary"),
         }
@@ -257,13 +259,13 @@ impl Machine<'_, '_> {
             state,
         });
         let id = root.object_id().expect("iterator allocation");
-        self.frame_mut().iterators.push(root);
-        self.store_reg(
+        self.frame_mut().push_iterator(root);
+        self.store_value(
             dst,
-            RegVal::Value(Value::Iterator(IteratorHandle {
+            Value::Iterator(IteratorHandle {
                 id,
                 execution: self.execution,
-            })),
+            }),
         )
     }
 
@@ -310,11 +312,11 @@ impl Machine<'_, '_> {
         match action {
             StepAction::Element(elem) => {
                 let some = self.heap.construct("Prelude.Option.Some", vec![elem])?;
-                self.store_reg(dst, RegVal::Value(some))
+                self.store_value(dst, some)
             }
             StepAction::Exhausted => {
                 let none = self.heap.construct("Prelude.Option.None", vec![])?;
-                self.store_reg(dst, RegVal::Value(none))
+                self.store_value(dst, none)
             }
             StepAction::DriveGenerator(gen_id) => self.drive_generator(gen_id, dst),
         }
@@ -323,7 +325,7 @@ impl Machine<'_, '_> {
     fn drive_generator(&mut self, gen_id: usize, dst: usize) -> Result<(), Error> {
         let Some(slot) = self.generators.get_mut(&gen_id) else {
             let none = self.heap.construct("Prelude.Option.None", vec![])?;
-            return self.store_reg(dst, RegVal::Value(none));
+            return self.store_value(dst, none);
         };
         if slot.remaining == Some(0) {
             let prev = mem::replace(&mut slot.run, GeneratorRun::Done);
@@ -331,7 +333,7 @@ impl Machine<'_, '_> {
                 GeneratorRun::Fresh { seq, .. } => {
                     self.heap.drop_value(seq)?;
                     let none = self.heap.construct("Prelude.Option.None", vec![])?;
-                    self.store_reg(dst, RegVal::Value(none))?;
+                    self.store_value(dst, none)?;
                 }
                 GeneratorRun::Suspended { frames, .. } => {
                     self.attn.set_discard(Discard {
@@ -343,7 +345,7 @@ impl Machine<'_, '_> {
                 }
                 GeneratorRun::Running | GeneratorRun::Done => {
                     let none = self.heap.construct("Prelude.Option.None", vec![])?;
-                    self.store_reg(dst, RegVal::Value(none))?;
+                    self.store_value(dst, none)?;
                 }
             }
             return Ok(());
@@ -362,7 +364,7 @@ impl Machine<'_, '_> {
         match run {
             GeneratorRun::Fresh { seq, code } => self.push_call(
                 code,
-                [RegVal::Value(seq), RegVal::Value(Value::Unit)],
+                [RegVal::from_value(seq), RegVal::Unit],
                 End::GeneratorStep { gen_id, dst },
             ),
             GeneratorRun::Suspended {
@@ -377,12 +379,12 @@ impl Machine<'_, '_> {
                 self.restore_frames(frames);
                 self.bump_handler_epoch();
                 self.restore_evidence();
-                self.store_reg(yield_dst, RegVal::Value(Value::Unit))
+                self.store_reg(yield_dst, RegVal::Unit)
             }
             GeneratorRun::Running | GeneratorRun::Done => {
                 slot.run = GeneratorRun::Done;
                 let none = self.heap.construct("Prelude.Option.None", vec![])?;
-                self.store_reg(dst, RegVal::Value(none))
+                self.store_value(dst, none)
             }
         }
     }
@@ -391,14 +393,14 @@ impl Machine<'_, '_> {
         self.stage_slots(&[list_slot])?;
         let list = self.scratch.pop().expect("list for Seq.of_list");
         let value = self.heap.allocate(Data::Seq(SeqData::FromList(list)));
-        self.store_reg(dst, RegVal::Value(value))
+        self.store_value(dst, value)
     }
 
     pub(super) fn exec_seq_to_list(&mut self, dst: usize, seq_slot: usize) -> Result<(), Error> {
         self.stage_slots(&[seq_slot])?;
         let source = self.scratch.pop().expect("seq for Seq.to_list");
         if self.heap.list_view(&source).is_ok() {
-            return self.store_reg(dst, RegVal::Value(source));
+            return self.store_value(dst, source);
         }
         let Value::Object(token) = &source else {
             self.scratch.push(source);
@@ -432,16 +434,16 @@ impl Machine<'_, '_> {
         if from_list {
             let owned = self.heap.dup(&inner_list)?;
             self.heap.drop_value(source)?;
-            self.store_reg(dst, RegVal::Value(owned))
+            self.store_value(dst, owned)
         } else {
             self.push_call(
                 code,
-                [RegVal::Value(source), RegVal::Value(Value::Unit)],
-                End::GenerateStrict {
+                [RegVal::from_value(source), RegVal::Unit],
+                End::cold(ColdEnd::GenerateStrict {
                     items: Vec::new(),
                     remaining: limit,
                     dst,
-                },
+                }),
             )
         }
     }
@@ -452,7 +454,7 @@ impl Machine<'_, '_> {
         items: Vec<Value>,
     ) -> Result<(), Error> {
         let list = self.heap.construct("$list", items)?;
-        self.store_reg(dst, RegVal::Value(list))
+        self.store_value(dst, list)
     }
 
     pub(super) fn finish_lazy_generator_eof(
@@ -464,7 +466,7 @@ impl Machine<'_, '_> {
             slot.run = GeneratorRun::Done;
         }
         let none = self.heap.construct("Prelude.Option.None", vec![])?;
-        self.store_reg(dst, RegVal::Value(none))
+        self.store_value(dst, none)
     }
 
     pub(super) fn unwind_lazy_generator(&mut self, gen_id: usize) {

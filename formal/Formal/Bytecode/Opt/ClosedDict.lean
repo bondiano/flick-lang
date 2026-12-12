@@ -19,7 +19,13 @@ theorem poolClosedDicts_sim (bp : BProgram) : PassSim bp (poolClosedDicts bp) :=
     have hnd : (bp.functions.map Prod.fst).Nodup := by
       unfold canPoolClosedDicts at hcan
       simp only [Bool.and_eq_true] at hcan
-      exact nodupB_iff.mp hcan.1.1
+      exact nodupB_iff.mp hcan.1.1.1
+    have hdir : bp.directFunctions = [] := by
+      unfold canPoolClosedDicts at hcan
+      simp only [Bool.and_eq_true, List.isEmpty_iff] at hcan
+      exact hcan.1.2
+    have hdir' : bp'.directFunctions = [] := by
+      simp [bp', poolClosedDicts, hcan, hdir]
     have hbp'_eq : bp' =
         let (fns', pool') := poolClosedDictsGo bp.functions bp.dictPool
         { bp with functions := fns', dictPool := pool' } := by
@@ -95,9 +101,9 @@ theorem poolClosedDicts_sim (bp : BProgram) : PassSim bp (poolClosedDicts bp) :=
                       | none =>
                           exact actionSafe_to_macroCase hnt
                             (by simp [stepByteNoFuel, stepNoFuel, hm, stepCode, hfr, hpc,
-                                      BProgram.instrAt, hfn, hfn'])
+                                      BProgram.instrAt, hfn, hfn', hdir, hdir'])
                             (by simp [stepByteNoFuel, stepNoFuel, hm, stepCode, hfr, hpc,
-                                      BProgram.instrAt, hfn, State.halt]
+                                      BProgram.instrAt, hfn, hdir, State.halt]
                                 exact actionSafe_pure ⟨hfr ▸ hs.frames, trivial, hs.conts, hs.fibers⟩)
                   | some bf =>
                       rw [hfn] at hsc
@@ -115,9 +121,9 @@ theorem poolClosedDicts_sim (bp : BProgram) : PassSim bp (poolClosedDicts bp) :=
                             | none =>
                                 exact actionSafe_to_macroCase hnt
                                   (by simp [stepByteNoFuel, stepNoFuel, hm, stepCode, hfr, hpc,
-                                            hins_eq, hins])
+                                            hins_eq, hins, hdir, hdir'])
                                   (by simp [stepByteNoFuel, stepNoFuel, hm, stepCode, hfr, hpc,
-                                            hins, State.halt]
+                                            hins, hdir, State.halt]
                                       exact actionSafe_pure ⟨hfr ▸ hs.frames, trivial, hs.conts, hs.fibers⟩)
                             | some instr =>
                                 have hnp := no_loadPool_in_bp hcan hins

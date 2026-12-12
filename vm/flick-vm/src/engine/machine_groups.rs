@@ -77,7 +77,7 @@ impl Machine<'_, '_> {
                     execution: self.execution,
                     id,
                 });
-                self.store_reg(dst, RegVal::Value(val))
+                self.store_value(dst, val)
             }
             AsyncIntrinsic::FiberGroupRun => self.exec_group_run(dst),
             AsyncIntrinsic::FiberGroupAdd => self.exec_group_add(dst),
@@ -95,7 +95,7 @@ impl Machine<'_, '_> {
                 let id = self.fiber_group_id_of(&grp_val)?;
                 self.heap.drop_value(grp_val)?;
                 let len = i32::try_from(self.fiber_groups[&id].entries.len()).unwrap_or(i32::MAX);
-                self.store_reg(dst, RegVal::Value(Value::Int(len)))
+                self.store_reg(dst, RegVal::Int(len))
             }
             AsyncIntrinsic::FiberGroupJoin => self.exec_group_join(dst),
             AsyncIntrinsic::FiberGroupAwaitEmpty => self.exec_group_await_empty(dst),
@@ -168,7 +168,7 @@ impl Machine<'_, '_> {
                 self.heap.drop_value(k)?;
             }
             let dead = self.make_interrupted_fiber_handle()?;
-            return self.store_reg(dst, RegVal::Value(dead));
+            return self.store_value(dst, dead);
         }
 
         let existing = match self.fiber_groups[&id].kind {
@@ -199,7 +199,7 @@ impl Machine<'_, '_> {
                     execution: self.execution,
                     id: prev_fid,
                 });
-                return self.store_reg(dst, RegVal::Value(h));
+                return self.store_value(dst, h);
             }
             if let Some(prev) = self
                 .fiber_groups
@@ -245,7 +245,7 @@ impl Machine<'_, '_> {
             execution: self.execution,
             id: child_id,
         });
-        self.store_reg(dst, RegVal::Value(handle))?;
+        self.store_value(dst, handle)?;
         if start_now {
             self.yield_current(Some(child_id))?;
         }
@@ -272,7 +272,7 @@ impl Machine<'_, '_> {
                 self.heap.drop_value(k)?;
             }
             self.request_interrupt(child_id, self.active_fiber as u64)?;
-            return self.store_reg(dst, RegVal::Value(Value::Unit));
+            return self.store_reg(dst, RegVal::Unit);
         }
         let existing = match self.fiber_groups[&id].kind {
             FiberGroupKind::Set => None,
@@ -295,7 +295,7 @@ impl Machine<'_, '_> {
                 if let Some(k) = key {
                     self.heap.drop_value(k)?;
                 }
-                return self.store_reg(dst, RegVal::Value(Value::Unit));
+                return self.store_reg(dst, RegVal::Unit);
             }
             if let Some(prev) = self
                 .fiber_groups
@@ -341,7 +341,7 @@ impl Machine<'_, '_> {
             }
             self.record_group_child_failure(id, child_id, prop_int)?;
         }
-        self.store_reg(dst, RegVal::Value(Value::Unit))
+        self.store_reg(dst, RegVal::Unit)
     }
 
     fn exec_group_get(&mut self, dst: usize) -> Result<(), Error> {
@@ -380,7 +380,7 @@ impl Machine<'_, '_> {
             }
             None => self.heap.construct("Prelude.Option.None", vec![])?,
         };
-        self.store_reg(dst, RegVal::Value(out))
+        self.store_value(dst, out)
     }
 
     fn exec_group_has(&mut self, dst: usize) -> Result<(), Error> {
@@ -390,7 +390,7 @@ impl Machine<'_, '_> {
         self.heap.drop_value(grp_val)?;
         let res = self.find_group_entry_by_key(id, &key);
         self.heap.drop_value(key)?;
-        self.store_reg(dst, RegVal::Value(Value::Bool(res?.is_some())))
+        self.store_reg(dst, RegVal::Bool(res?.is_some()))
     }
 
     fn exec_group_remove(&mut self, dst: usize) -> Result<(), Error> {
@@ -425,6 +425,6 @@ impl Machine<'_, '_> {
                 return self.park_current(ParkReason::Fiber { target });
             }
         }
-        self.store_reg(dst, RegVal::Value(Value::Unit))
+        self.store_reg(dst, RegVal::Unit)
     }
 }

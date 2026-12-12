@@ -9,7 +9,7 @@ use crate::stdlib::runtime::coop::MEMO_REF_KEY;
 use crate::stdlib::runtime::layers as std_layers;
 use crate::stdlib::{FuelCounter, primitives};
 
-use super::machine::{End, Machine, OwnerEvidence, RegVal};
+use super::machine::{ColdEnd, End, Machine, OwnerEvidence, RegVal};
 use super::machine_fibers::ParkReason;
 use super::machine_layers::{LayerBuildTarget, MemoRestore, PendingProvide, Provider};
 use super::machine_scopes::{Finalizer, OwnerState, ScopeOutcome};
@@ -107,7 +107,7 @@ impl Machine<'_, '_> {
                     execution: self.execution,
                     id,
                 });
-                self.store_reg(dst, RegVal::Value(val))
+                self.store_value(dst, val)
             }
             LayerIntrinsic::LayerForkMemoMap => {
                 let parent_val = self.scratch.pop().expect("parent memo");
@@ -118,7 +118,7 @@ impl Machine<'_, '_> {
                     execution: self.execution,
                     id,
                 });
-                self.store_reg(dst, RegVal::Value(val))
+                self.store_value(dst, val)
             }
             LayerIntrinsic::LayerCurrentMemoMap => {
                 self.release_operands()?;
@@ -127,7 +127,7 @@ impl Machine<'_, '_> {
                     execution: self.execution,
                     id,
                 });
-                self.store_reg(dst, RegVal::Value(val))
+                self.store_value(dst, val)
             }
             LayerIntrinsic::LayerBuild => {
                 let layer = self.scratch.pop().expect("layer");
@@ -186,9 +186,9 @@ impl Machine<'_, '_> {
         ctx: Value,
     ) -> Result<(), Error> {
         match target {
-            LayerBuildTarget::Local(dst) => self.store_reg(dst, RegVal::Value(ctx)),
+            LayerBuildTarget::Local(dst) => self.store_value(dst, ctx),
             LayerBuildTarget::Top => {
-                self.attn.set_top(RegVal::Value(ctx));
+                self.attn.set_top(RegVal::from_value(ctx));
                 Ok(())
             }
             LayerBuildTarget::Provide(pid) => self.complete_dynamic_provide_ok(pid, ctx),
@@ -233,8 +233,8 @@ impl Machine<'_, '_> {
         self.current_evidence = pp.saved_evidence;
         self.bump_handler_epoch();
         self.apply_reg(
-            RegVal::Value(pp.body_thunk),
-            RegVal::Value(Value::Unit),
+            RegVal::from_value(pp.body_thunk),
+            RegVal::Unit,
             End::LayerRun {
                 provider: id,
                 dst: pp.dst,
@@ -352,9 +352,9 @@ impl Machine<'_, '_> {
         self.current_owner = inner_owner;
         self.current_evidence = Some(OwnerEvidence::from_owner(&self.owner_handle(inner_owner)));
         self.apply_reg(
-            RegVal::Value(build_fn),
-            RegVal::Value(memo_arg),
-            End::LayerBuildFinish {
+            RegVal::from_value(build_fn),
+            RegVal::from_value(memo_arg),
+            End::cold(ColdEnd::LayerBuildFinish {
                 inner_owner,
                 parent_scope,
                 prev_owner,
@@ -363,7 +363,7 @@ impl Machine<'_, '_> {
                 memo_entry: None,
                 or_die,
                 target,
-            },
+            }),
             false,
         )
     }
@@ -482,9 +482,9 @@ impl Machine<'_, '_> {
         self.current_owner = entry_owner;
         self.current_evidence = Some(OwnerEvidence::from_owner(&self.owner_handle(entry_owner)));
         self.apply_reg(
-            RegVal::Value(build_fn),
-            RegVal::Value(memo_arg),
-            End::LayerBuildFinish {
+            RegVal::from_value(build_fn),
+            RegVal::from_value(memo_arg),
+            End::cold(ColdEnd::LayerBuildFinish {
                 inner_owner: entry_owner,
                 parent_scope,
                 prev_owner,
@@ -493,7 +493,7 @@ impl Machine<'_, '_> {
                 memo_entry: Some((memo_id, layer_id)),
                 or_die,
                 target,
-            },
+            }),
             false,
         )
     }

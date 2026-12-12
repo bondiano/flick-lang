@@ -63,7 +63,12 @@ pub(crate) fn marshal_reg(
                 .unwrap_or(UNKNOWN_TABLE_IDX);
             Ok(val_static_closure(*code as u32, tid))
         }
-        RegVal::Value(val) => marshal_value(host, heap, bytecode, execution, val),
+        other => {
+            let val = other
+                .value_rep()
+                .map_err(|_| RegionBailoutKind::UnrepresentableValue)?;
+            marshal_value(host, heap, bytecode, execution, &val)
+        }
     }
 }
 

@@ -66,20 +66,20 @@ impl Machine<'_, '_> {
 
     fn drive_cli_step(&mut self, step: CliStep, dst: usize) -> Result<(), Error> {
         match step {
-            CliStep::Return(value) => self.store_reg(dst, RegVal::Value(value)),
+            CliStep::Return(value) => self.store_value(dst, value),
             CliStep::Raise(payload) => {
                 self.scratch.push(payload);
                 self.raise_ordinary()
             }
             CliStep::Call { callee, arg, state } => self.apply_reg(
-                RegVal::Value(callee),
-                RegVal::Value(arg),
+                RegVal::from_value(callee),
+                RegVal::from_value(arg),
                 End::CliStep { state, dst },
                 false,
             ),
             CliStep::InvokeHandler { handler, options } => self.apply_reg(
-                RegVal::Value(handler),
-                RegVal::Value(options),
+                RegVal::from_value(handler),
+                RegVal::from_value(options),
                 End::Store(dst),
                 false,
             ),

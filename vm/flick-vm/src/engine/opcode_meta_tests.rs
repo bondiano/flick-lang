@@ -109,6 +109,7 @@ const EXPECTED_WORKER_LOCAL: &[InstrKind] = &[
     InstrKind::MatchFail,
     InstrKind::Return,
     InstrKind::ReturnUnit,
+    InstrKind::ReturnMulti,
     InstrKind::Branch,
     InstrKind::CompareBranch,
     InstrKind::Jump,
@@ -132,6 +133,8 @@ fn worker_safe_classification_matches_pre_refactor_snapshot() {
         InstrKind::ClosureSpec,
         InstrKind::GuardInlined,
         InstrKind::TryCall,
+        InstrKind::CallDirect,
+        InstrKind::TailCallDirect,
     ]);
 
     let expected_conditional: BTreeSet<InstrKind> = BTreeSet::from([
@@ -255,6 +258,8 @@ fn pure_instruction_set_matches_pre_refactor_snapshot() {
         InstrKind::LoopExit,
         InstrKind::Call,
         InstrKind::TailCall,
+        InstrKind::CallDirect,
+        InstrKind::TailCallDirect,
         InstrKind::Apply,
         InstrKind::TailApply,
         InstrKind::Global,
@@ -323,7 +328,10 @@ fn remap_slots_and_pcs_shifts_every_visited_operand_for_all_kinds() {
         sample.for_each_write_slot(|s| writes_before.push(s));
         sample.for_each_pc_target(|p| pcs_before.push(p));
 
-        if !matches!(sample, Instr::UnpackOwned { .. }) {
+        if !matches!(
+            sample,
+            Instr::UnpackOwned { .. } | Instr::CallDirect(_) | Instr::TailCallDirect(_)
+        ) {
             let expected_writes: Vec<usize> = sample.single_dst().into_iter().collect();
             assert_eq!(
                 writes_before, expected_writes,

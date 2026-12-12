@@ -155,7 +155,7 @@ impl Machine<'_, '_> {
         let ids = self.extract_fiber_list(list_val)?;
         if ids.is_empty() {
             let empty = self.heap.construct("$list", vec![])?;
-            return self.store_reg(dst, RegVal::Value(empty));
+            return self.store_value(dst, empty);
         }
         let coord_id = self.alloc_coord_id();
         let parent = self.active_fiber;
@@ -206,7 +206,7 @@ impl Machine<'_, '_> {
                 .map(|o| o.unwrap_or(Value::Unit))
                 .collect();
             let list = self.heap.construct("$list", items)?;
-            return self.store_reg(dst, RegVal::Value(list));
+            return self.store_value(dst, list);
         }
         let stopping = first_failure.is_some();
         self.coords.insert(
@@ -262,7 +262,7 @@ impl Machine<'_, '_> {
             }
         }
         if pending == 0 {
-            return self.store_reg(dst, RegVal::Value(Value::Unit));
+            return self.store_reg(dst, RegVal::Unit);
         }
         self.coords.insert(
             coord_id,
@@ -348,7 +348,7 @@ impl Machine<'_, '_> {
     ) -> Result<(), Error> {
         if tasks.is_empty() {
             let empty = self.heap.construct("$list", vec![])?;
-            return self.store_reg(dst, RegVal::Value(empty));
+            return self.store_value(dst, empty);
         }
         match self.check_active_interrupt() {
             Ok(true) => {

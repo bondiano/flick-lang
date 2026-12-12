@@ -176,6 +176,9 @@ theorem unwindInto_rel (htr : translate p = .ok bp) {s b : State} (ho : Outside 
   | bind x =>
       obtain ⟨y, rfl, rfl⟩ := destRel_some hd rfl
       exact hunw'
+  | bindMulti _ =>
+      obtain ⟨-, rfl⟩ := hd
+      exact hunw'
   | fnBoundary x =>
       obtain ⟨y, rfl, rfl⟩ := destRel_some hd rfl
       exact hunw'

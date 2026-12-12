@@ -31,6 +31,8 @@ pub struct PrepareOpts {
     pub owned_proj: bool,
     pub scalar_handlers: bool,
     pub try_unit_arm: bool,
+    pub direct_calls: bool,
+    pub scalarize_calls: bool,
 }
 
 impl Default for PrepareOpts {
@@ -51,6 +53,8 @@ impl PrepareOpts {
             owned_proj: true,
             scalar_handlers: true,
             try_unit_arm: true,
+            direct_calls: true,
+            scalarize_calls: true,
         }
     }
 
@@ -65,6 +69,8 @@ impl PrepareOpts {
             owned_proj: false,
             scalar_handlers: false,
             try_unit_arm: false,
+            direct_calls: false,
+            scalarize_calls: false,
         }
     }
 
@@ -97,6 +103,9 @@ pub struct PreparedStats {
     pub perform_scalar: usize,
     pub try_call: usize,
     pub perform_unit_memo: usize,
+    pub call_direct: usize,
+    pub tail_call_direct: usize,
+    pub return_multi: usize,
 }
 
 /// Closed compile-time value operand stored inside [`PoolEntry`].
@@ -251,6 +260,9 @@ impl Prepared {
                     Instr::PerformScalar { .. } => stats.perform_scalar += 1,
                     Instr::TryCall(_) => stats.try_call += 1,
                     Instr::PerformUnitMemo { .. } => stats.perform_unit_memo += 1,
+                    Instr::CallDirect(_) => stats.call_direct += 1,
+                    Instr::TailCallDirect(_) => stats.tail_call_direct += 1,
+                    Instr::ReturnMulti { .. } => stats.return_multi += 1,
                     _ => {}
                 }
             }

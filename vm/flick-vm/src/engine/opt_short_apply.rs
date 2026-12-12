@@ -120,7 +120,7 @@ fn template_return_closure_code(prepared: &Prepared, tpl: &ShortPureTemplate) ->
     }
 }
 
-fn is_ref_set_partial_wrapper(prepared: &Prepared, func: &CompiledFunction) -> bool {
+pub(super) fn is_ref_set_partial_wrapper(prepared: &Prepared, func: &CompiledFunction) -> bool {
     func.instructions.iter().any(|instr| match instr {
         Instr::Closure { code, .. } => prepared.functions.get(*code).is_some_and(|inner| {
             inner

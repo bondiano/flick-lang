@@ -21,6 +21,7 @@ namespace Flick.MemoryMachine
 def Dest.binding : Dest → Option Local
   | .top => none
   | .bind b => some b
+  | .bindMulti _ => none
   | .initGlobal _ b => b
   | .handle _ b => some b
   | .discontinue _ b => some b
@@ -41,6 +42,7 @@ def Dest.binding : Dest → Option Local
 def Dest.rebind : Dest → Option Nat → Dest
   | .top, _ => .top
   | .bind _, some b => .bind b
+  | .bindMulti ds, _ => .bindMulti ds
   | .initGlobal n _, b => .initGlobal n b
   | .handle a _, some b => .handle a b
   | .discontinue c _, some b => .discontinue c b

@@ -18,6 +18,12 @@ theorem ownedProjection_sim (bp : BProgram) : PassSim bp (optimizeOwnedProj bp) 
     have hshell : bp'.shell = bp.shell := optimizeOwnedProj_shell bp
     have hpool : bp'.dictPool = bp.dictPool := optimizeOwnedProj_dictPool bp
     have hglob : bp'.globals = bp.globals := optimizeOwnedProj_globals bp
+    have hdir : bp.directFunctions = [] := by
+      unfold canOptimizeOwnedProj at hcan
+      simp only [Bool.and_eq_true, List.isEmpty_iff] at hcan
+      exact hcan.1.2
+    have hdir' : bp'.directFunctions = [] := by
+      simp [bp', optimizeOwnedProj, hcan, hdir]
     have hfn_some : ∀ c, (bp'.getFunction c).isSome = (bp.getFunction c).isSome :=
       optimizeOwnedProj_getFunction_isSome bp
     have h0 : ∀ c, ¬ IsOwnedProjMidPc bp c 0 := not_ownedProjMid_zero bp
@@ -82,9 +88,9 @@ theorem ownedProjection_sim (bp : BProgram) : PassSim bp (optimizeOwnedProj bp) 
                       have hfn' : bp'.getFunction code = none := by rw [hfn_map, hfn]; rfl
                       exact actionSafe_to_macroCase_bad hnt
                         (by simp [stepByteNoFuel, stepNoFuel, hm, stepCode, hfr, hpc,
-                                  BProgram.instrAt, hfn, hfn'])
+                                  BProgram.instrAt, hfn, hfn', hdir, hdir'])
                         (by simp [stepByteNoFuel, stepNoFuel, hm, stepCode, hfr, hpc,
-                                  BProgram.instrAt, hfn, State.halt]
+                                  BProgram.instrAt, hfn, hdir, State.halt]
                             exact actionSafe_pure ⟨hfr ▸ hs.frames, trivial, hs.conts, hs.fibers⟩)
                   | some bf =>
                       have hfn' : bp'.getFunction code = some (optimizeOwnedProjFn bf) := by
@@ -99,9 +105,9 @@ theorem ownedProjection_sim (bp : BProgram) : PassSim bp (optimizeOwnedProj bp) 
                         | none =>
                             exact actionSafe_to_macroCase_bad hnt
                               (by simp [stepByteNoFuel, stepNoFuel, hm, stepCode, hfr, hpc,
-                                        hins_eq, hins])
+                                        hins_eq, hins, hdir, hdir'])
                               (by simp [stepByteNoFuel, stepNoFuel, hm, stepCode, hfr, hpc,
-                                        hins, State.halt]
+                                        hins, hdir, State.halt]
                                   exact actionSafe_pure ⟨hfr ▸ hs.frames, trivial, hs.conts, hs.fibers⟩)
                         | some instr =>
                             have hpre := no_ownedProj_in_bp hcan hins

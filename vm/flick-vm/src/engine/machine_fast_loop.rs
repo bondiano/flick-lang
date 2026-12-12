@@ -8,13 +8,15 @@
 //! and refund `(end_pc - (pc + 1))` on mid-block errors so observable fuel,
 //! quantum, span, and leak-free cleanup contracts remain bit-for-bit exact.
 
+use std::mem;
+
 use flick_core::ir::BinOp;
 use flick_core::numeric::Num;
 
-use crate::reference::{Error, Value};
+use crate::reference::Error;
 
 use super::block_table::is_straight_line_batchable;
-use super::machine::{End, Frame, GuardMode, Machine, RegVal, SliceBudget};
+use super::machine::{End, GuardMode, Machine, RegVal, SliceBudget};
 use super::opcode::{Instr, MAX_TAIL_ARGS};
 
 /// Exit reason returned by [`Machine::run_fast_batch`] to its outer slow loop.
@@ -31,7 +33,7 @@ pub(super) enum FastExit {
     },
 }
 
-struct BudgetSync {
+pub(super) struct BudgetSync {
     budget: u64,
     synced: u64,
     remaining_max: u64,
@@ -48,7 +50,7 @@ impl Machine<'_, '_> {
             reason = "consults native region table when wasm-region-emit is enabled"
         )
     )]
-    fn has_native_region_for(&self, code: usize) -> bool {
+    pub(super) fn has_native_region_for(&self, code: usize) -> bool {
         #[cfg(feature = "wasm-region-emit")]
         {
             self.has_native_region(code)
@@ -84,7 +86,7 @@ impl Machine<'_, '_> {
             reason = "hot budget sync inlined into the batched Engine loop"
         )
     )]
-    fn flush_budget(&mut self, sync: &mut BudgetSync) {
+    pub(super) fn flush_budget(&mut self, sync: &mut BudgetSync) {
         let delta = sync.synced - sync.budget;
         if delta > 0 {
             self.fuel -= delta;
@@ -126,18 +128,20 @@ impl Machine<'_, '_> {
             reason = "hot call argument copy inlined into the batched Engine loop"
         )
     )]
-    fn take_fast_args(
+    pub(super) fn take_fast_args(
         &mut self,
         base: usize,
         args: &[usize],
-    ) -> Option<[Option<RegVal>; MAX_TAIL_ARGS]> {
-        let mut vals = [const { None }; MAX_TAIL_ARGS];
+    ) -> Option<[RegVal; MAX_TAIL_ARGS]> {
+        let mut vals = [const { RegVal::Empty }; MAX_TAIL_ARGS];
         for (idx, &src) in args.iter().enumerate() {
-            if let Some(v) = self.registers[base + src].take() {
-                vals[idx] = Some(v);
+            let v = mem::replace(&mut self.registers[base + src], RegVal::Empty);
+            if v.is_occupied() {
+                vals[idx] = v;
             } else {
                 for prev in (0..idx).rev() {
-                    self.registers[base + args[prev]] = vals[prev].take();
+                    self.registers[base + args[prev]] =
+                        mem::replace(&mut vals[prev], RegVal::Empty);
                 }
                 return None;
             }
@@ -145,84 +149,10 @@ impl Machine<'_, '_> {
         Some(vals)
     }
 
-    #[cfg_attr(not(target_arch = "wasm32"), inline)]
-    fn try_fast_call(
-        &mut self,
-        base: usize,
-        pc: usize,
-        dst: usize,
-        callee: usize,
-        args: &[usize],
-    ) -> Option<usize> {
-        if args.len() > MAX_TAIL_ARGS
-            || self.has_native_region_for(callee)
-            || self.sandbox.max_stack_depth.is_some()
-            || self
-                .frames
-                .last()
-                .expect("running frame")
-                .recovery_id
-                .is_some()
-        {
-            return None;
-        }
-        let callee_fn = &self.image.functions[callee];
-        if args.len() != callee_fn.params.len() {
-            return None;
-        }
-        let vals = self.take_fast_args(base, args)?;
-        self.frames.last_mut().expect("running frame").pc = pc + 1;
-        let new_base = self.registers.len();
-        self.registers
-            .resize_with(new_base + callee_fn.slots, || None);
-        for (&param_slot, val) in callee_fn.params.iter().zip(vals) {
-            self.registers[new_base + param_slot] = val;
-        }
-        self.frames.push(Frame {
-            code: callee,
-            pc: 0,
-            base: new_base,
-            vars: Vec::new(),
-            iterators: Vec::new(),
-            recovery_id: None,
-            evidence: self.current_evidence,
-            end: End::Store(dst),
-        });
-        Some(new_base)
-    }
-
-    #[cfg_attr(not(target_arch = "wasm32"), inline)]
-    fn try_fast_tail_call(&mut self, base: usize, callee: usize, args: &[usize]) -> bool {
-        if args.len() > MAX_TAIL_ARGS
-            || self.has_native_region_for(callee)
-            || !self.can_tail_call_after_args(args)
-        {
-            return false;
-        }
-        let callee_fn = &self.image.functions[callee];
-        if args.len() != callee_fn.params.len() {
-            return false;
-        }
-        let Some(vals) = self.take_fast_args(base, args) else {
-            return false;
-        };
-        let target_len = base + callee_fn.slots;
-        if self.registers.len() != target_len {
-            self.registers.resize_with(target_len, || None);
-        }
-        for (&param_slot, val) in callee_fn.params.iter().zip(vals) {
-            self.registers[base + param_slot] = val;
-        }
-        let frame = self.frames.last_mut().expect("running frame");
-        frame.code = callee;
-        frame.evidence = self.current_evidence;
-        true
-    }
-
     #[inline]
     fn can_fast_store_return(&self) -> bool {
         let frame = self.frames.last().expect("running frame");
-        frame.vars.is_empty() && frame.iterators.is_empty() && matches!(frame.end, End::Store(_))
+        !frame.has_resources() && matches!(frame.end, End::Store(_))
     }
 
     #[cfg_attr(not(target_arch = "wasm32"), inline)]
@@ -234,24 +164,20 @@ impl Machine<'_, '_> {
         base: usize,
         sync: &mut BudgetSync,
     ) -> Option<FastExit> {
-        if let RegVal::Value(val) = &reg
-            && matches!(
-                val,
-                Value::Object(_) | Value::Aggregate { .. } | Value::ReuseNull
-            )
-            && let Err(error) = self.heap.admit_ordinary(val)
-        {
+        let admit_err = match &reg {
+            RegVal::Object(tok) => self.heap.admit_ordinary_object(tok.id),
+            RegVal::ReuseNull | RegVal::Other(_) if reg.needs_admit() => reg
+                .value_rep()
+                .and_then(|rep| self.heap.admit_ordinary(&rep)),
+            _ => Ok(()),
+        };
+        if let Err(error) = admit_err {
             self.pending = Some(reg);
             self.flush_budget(sync);
             self.frames.last_mut().expect("running frame").pc = pc + 1;
             return Some(FastExit::StepError { code, pc, error });
         }
-        let has_heap_leftover = self.registers[base..].iter().any(|slot| {
-            matches!(
-                slot,
-                Some(RegVal::Value(Value::Object(_) | Value::Aggregate { .. }))
-            )
-        });
+        let has_heap_leftover = self.registers[base..].iter().any(RegVal::needs_heap_drop);
         if has_heap_leftover {
             return self.finish_fast_store_return_leftover(reg, code, pc, base, sync);
         }
@@ -279,15 +205,10 @@ impl Machine<'_, '_> {
     ) -> Option<FastExit> {
         self.pending = Some(reg);
         let popped = self.frames.pop().expect("returning frame");
-        let leftover: Vec<Value> = self
-            .registers
-            .drain(base..)
-            .flatten()
-            .filter_map(|r| match r {
-                RegVal::Value(v) => Some(v),
-                RegVal::StaticClosure(_) => None,
-            })
-            .collect();
+        let mut leftover = Vec::new();
+        for r in self.registers.drain(base..) {
+            Self::reg_into_roots(r, &mut leftover);
+        }
         if let Err(error) = self.heap.drop_values(leftover) {
             self.flush_budget(sync);
             return Some(FastExit::StepError { code, pc, error });
@@ -372,13 +293,14 @@ impl Machine<'_, '_> {
                     condition,
                     then_pc,
                     else_pc,
-                } => match self.take_value_at(base, *condition) {
-                    Ok(Value::Bool(cond)) => {
+                } => match self.take_reg_at(base, *condition) {
+                    Ok(RegVal::Bool(cond)) => {
                         pc = if cond { *then_pc } else { *else_pc };
                         continue;
                     }
                     Ok(other) => {
-                        self.scratch.push(other);
+                        let val = self.materialize_reg(other);
+                        self.scratch.push(val);
                         return self.abort_fast_step(&mut sync, code, pc, Error::ExpectedBoolean);
                     }
                     Err(error) => return self.abort_fast_step(&mut sync, code, pc, error),
@@ -390,13 +312,14 @@ impl Machine<'_, '_> {
                     then_pc,
                     else_pc,
                 } if !matches!(op, BinOp::Arith(_, Num::BigInt)) => {
-                    match self.eval_compute_at(base, *op, *left, *right) {
-                        Ok(Value::Bool(cond)) => {
+                    match self.eval_compute_reg_at(base, *op, *left, *right) {
+                        Ok(RegVal::Bool(cond)) => {
                             pc = if cond { *then_pc } else { *else_pc };
                             continue;
                         }
                         Ok(other) => {
-                            self.scratch.push(other);
+                            let val = self.materialize_reg(other);
+                            self.scratch.push(val);
                             return self.abort_fast_step(
                                 &mut sync,
                                 code,
@@ -426,7 +349,7 @@ impl Machine<'_, '_> {
                     code: callee,
                     args,
                 } => {
-                    if let Some(new_base) = self.try_fast_call(base, pc, *dst, *callee, args) {
+                    if let Some(new_base) = self.try_fast_call(base, pc + 1, *dst, *callee, args) {
                         code = *callee;
                         pc = 0;
                         base = new_base;
@@ -448,6 +371,41 @@ impl Machine<'_, '_> {
                         continue;
                     }
                 }
+                Instr::CallDirect(op) => {
+                    if let Some(new_base) = self.try_fast_call_direct(base, op) {
+                        code = op.code;
+                        pc = 0;
+                        base = new_base;
+                        instrs = image.functions[code].instructions.as_slice();
+                        block_lens = &image.functions[code].block_len;
+                        continue;
+                    }
+                }
+                Instr::TailCallDirect(op) => {
+                    if self.try_fast_tail_call_direct(base, op) {
+                        if op.code != code {
+                            code = op.code;
+                            instrs = image.functions[code].instructions.as_slice();
+                            block_lens = &image.functions[code].block_len;
+                        }
+                        pc = 0;
+                        continue;
+                    }
+                }
+                Instr::ReturnMulti { values } if self.can_fast_multi_return(values.len()) => {
+                    if let Some(exit) =
+                        self.finish_fast_multi_return(values, code, pc, base, &mut sync)
+                    {
+                        return (sync.total_steps, exit);
+                    }
+                    let caller = self.frames.last().expect("caller frame");
+                    code = caller.code;
+                    pc = caller.pc;
+                    base = caller.base;
+                    instrs = image.functions[code].instructions.as_slice();
+                    block_lens = &image.functions[code].block_len;
+                    continue;
+                }
                 Instr::Return { value } if self.can_fast_store_return() => {
                     let reg = match self.take_reg_at(base, *value) {
                         Ok(reg) => reg,
@@ -467,13 +425,9 @@ impl Machine<'_, '_> {
                     continue;
                 }
                 Instr::ReturnUnit if self.can_fast_store_return() => {
-                    if let Some(exit) = self.finish_fast_store_return(
-                        RegVal::Value(Value::Unit),
-                        code,
-                        pc,
-                        base,
-                        &mut sync,
-                    ) {
+                    if let Some(exit) =
+                        self.finish_fast_store_return(RegVal::Unit, code, pc, base, &mut sync)
+                    {
                         return (sync.total_steps, exit);
                     }
                     let caller = self.frames.last().expect("caller frame");

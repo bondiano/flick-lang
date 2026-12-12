@@ -9,6 +9,7 @@ use std::collections::BTreeSet;
 use flick_core::types::OpClass;
 
 use super::verify_bytecode::BytecodeVerifyError;
+use super::verify_bytecode_opt::function_return_arity;
 use crate::engine::opcode::{CompiledHandlerOp, Instr, MAX_TAIL_ARGS, Prepared};
 
 fn check_call_target(
@@ -37,6 +38,13 @@ fn check_call_target(
                 "{role} arity mismatch for fn#{code}: expected {} args, got {arg_count}",
                 target.params.len()
             ),
+        ));
+    }
+    if function_return_arity(target) != 1 {
+        return Err(BytecodeVerifyError::at(
+            func_idx,
+            pc,
+            format!("{role} cannot call multi-return target fn#{code}"),
         ));
     }
     Ok(())

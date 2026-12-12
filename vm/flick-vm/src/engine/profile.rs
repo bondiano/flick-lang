@@ -115,14 +115,9 @@ impl Instrumentation {
         }
     }
 
-    pub(super) fn on_after_step(&mut self, prev_depth: usize, curr_depth: usize, instr: &Instr) {
+    pub(super) fn on_after_step(&mut self, prev_depth: usize, curr_depth: usize, _instr: &Instr) {
         if curr_depth > prev_depth {
             self.metrics.frames += (curr_depth - prev_depth) as u64;
-        } else if curr_depth == prev_depth
-            && curr_depth > 0
-            && matches!(instr, Instr::TailCall { .. } | Instr::TailApply { .. })
-        {
-            self.metrics.frames += 1;
         }
     }
 
@@ -180,6 +175,9 @@ fn first_span(prepared: &Prepared, code: usize) -> Option<MemorySpan> {
 const fn direct_code_ref(instr: &Instr) -> Option<usize> {
     match instr {
         Instr::ClosureSpec(op) => Some(op.base_code),
+        Instr::CallDirect(op) | Instr::TailCallDirect(op) if op.guard_globals.is_empty() => {
+            Some(op.code)
+        }
         Instr::Closure { code, .. }
         | Instr::Call { code, .. }
         | Instr::TailCall { code, .. }
@@ -210,6 +208,30 @@ fn resolve_code_metadata(prepared: &Prepared) -> BTreeMap<usize, ProfileFrame> {
         let label = format!("{}.{}", name.module, name.name);
         attributed.insert(code_idx, (label, span));
         queue.push_back(code_idx);
+    }
+
+    // Attribute synthesized direct/scalarized entry points to their guarded
+    // global owner rather than the caller that invokes them.
+    for func in &prepared.functions {
+        for instr in &func.instructions {
+            let (Instr::CallDirect(op) | Instr::TailCallDirect(op)) = instr else {
+                continue;
+            };
+            if let Some(&(g_idx, _)) = op.guard_globals.first()
+                && !attributed.contains_key(&op.code)
+                && let Some(name) = prepared.global_names.get(g_idx)
+            {
+                let label = format!("{}.{}", name.module, name.name);
+                let span = first_span(prepared, op.code).or_else(|| {
+                    prepared
+                        .globals
+                        .get(g_idx)
+                        .and_then(|&c| first_span(prepared, c))
+                });
+                attributed.insert(op.code, (label, span));
+                queue.push_back(op.code);
+            }
+        }
     }
 
     while let Some(code_idx) = queue.pop_front() {
@@ -322,7 +344,7 @@ pub(crate) fn execute_session_prepared_measured(
             LanguageExit::Success(val) => {
                 if is_engine_awaitable_task(machine.heap, &val)? {
                     let before = machine.frames.len();
-                    machine.await_task_reg(RegVal::Value(val), End::Top)?;
+                    machine.await_task_reg(RegVal::from_value(val), End::Top)?;
                     if let Some(inst) = machine.instrumentation.as_deref_mut()
                         && machine.frames.len() > before
                     {

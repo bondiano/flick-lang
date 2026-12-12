@@ -49,18 +49,26 @@ theorem StateSafe.with_fuel {Bad : CodeId → Nat → Prop} {s : State} (f : Nat
     StateSafe Bad { s with fuel := f } :=
   ⟨hs.frames, hs.mode, hs.conts, hs.fibers⟩
 
-theorem enterFrame_safe {Bad : CodeId → Nat → Prop} (h0 : ∀ c, ¬ Bad c 0)
+theorem enterFrame_safe_at {Bad : CodeId → Nat → Prop}
     {prog : Program} (hbc : prog.bytecode = true)
-    (code : CodeId) (fn : Function) (locals : List (Local × Val))
+    (code : CodeId) (h0 : ¬ Bad code 0) (fn : Function) (locals : List (Local × Val))
     (dest : Dest) (ev : Option OwnerId) :
     FrameSafe Bad (prog.enterFrame code fn locals dest ev) := by
   intro c pc hpc
   simp [Program.enterFrame, hbc] at hpc
   obtain ⟨rfl, rfl⟩ := hpc
-  exact h0 code
+  exact h0
 
-theorem pushCallFrame_safe {Bad : CodeId → Nat → Prop} (h0 : ∀ c, ¬ Bad c 0)
+theorem enterFrame_safe {Bad : CodeId → Nat → Prop} (h0 : ∀ c, ¬ Bad c 0)
     {prog : Program} (hbc : prog.bytecode = true)
+    (code : CodeId) (fn : Function) (locals : List (Local × Val))
+    (dest : Dest) (ev : Option OwnerId) :
+    FrameSafe Bad (prog.enterFrame code fn locals dest ev) :=
+  enterFrame_safe_at hbc code (h0 code) fn locals dest ev
+
+theorem pushCallFrame_safe_in {Bad : CodeId → Nat → Prop}
+    {prog : Program} (h0 : ∀ c, (prog.getFunction c).isSome = true → ¬ Bad c 0)
+    (hbc : prog.bytecode = true)
     {s s' : State} {code : CodeId} {args : List Val} {dest : Dest}
     (hp : pushCallFrame prog s code args dest = some s')
     (hfs : FramesSafe Bad s.frames)
@@ -79,8 +87,18 @@ theorem pushCallFrame_safe {Bad : CodeId → Nat → Prop} (h0 : ∀ c, ¬ Bad c
           refine ⟨?_, trivial, hcs, hfbs⟩
           intro g hg; simp only [List.mem_cons] at hg
           rcases hg with rfl | hg
-          · exact enterFrame_safe h0 hbc code fn _ _ _
+          · exact enterFrame_safe_at hbc code (h0 code (by rw [hfn]; rfl)) fn _ _ _
           · exact hfs g hg
+
+theorem pushCallFrame_safe {Bad : CodeId → Nat → Prop} (h0 : ∀ c, ¬ Bad c 0)
+    {prog : Program} (hbc : prog.bytecode = true)
+    {s s' : State} {code : CodeId} {args : List Val} {dest : Dest}
+    (hp : pushCallFrame prog s code args dest = some s')
+    (hfs : FramesSafe Bad s.frames)
+    (hcs : ∀ p ∈ s.continuations, ContSafe Bad p.2)
+    (hfbs : ∀ fb ∈ s.fibers, FramesSafe Bad fb.frames) :
+    StateSafe Bad s' :=
+  pushCallFrame_safe_in (fun c _ => h0 c) hbc hp hfs hcs hfbs
 
 theorem retargetHandle_safe {Bad : CodeId → Nat → Prop} (b : Local) :
     ∀ {fs : List Frame}, FramesSafe Bad fs → FramesSafe Bad (retargetHandle b fs) := by
@@ -142,15 +160,22 @@ theorem setCont_safe {Bad : CodeId → Nat → Prop} {s : State} {cid : ContId}
   · exact hcst
   · exact hcs p hp
 
-theorem start_safe {Bad : CodeId → Nat → Prop} (h0 : ∀ c, ¬ Bad c 0)
-    {bp : BProgram} {s b : State} {code : CodeId} {args : List Val}
+theorem start_safe_in {Bad : CodeId → Nat → Prop}
+    {bp : BProgram} (h0 : ∀ c, (bp.shell.getFunction c).isSome = true → ¬ Bad c 0)
+    {s b : State} {code : CodeId} {args : List Val}
     (hb : start bp.shell s code args = some b) : StateSafe Bad b := by
   unfold start at hb
-  exact pushCallFrame_safe h0 rfl hb
+  exact pushCallFrame_safe_in h0 rfl hb
     (fun _ h => nomatch h) (fun _ h => nomatch h) (fun _ h => nomatch h)
 
-theorem applyClosureVal_safe {Bad : CodeId → Nat → Prop} (h0 : ∀ c, ¬ Bad c 0)
-    {bp : BProgram} (s : State) (fnVal argVal : Val)
+theorem start_safe {Bad : CodeId → Nat → Prop} (h0 : ∀ c, ¬ Bad c 0)
+    {bp : BProgram} {s b : State} {code : CodeId} {args : List Val}
+    (hb : start bp.shell s code args = some b) : StateSafe Bad b :=
+  start_safe_in (fun c _ => h0 c) hb
+
+theorem applyClosureVal_safe_in {Bad : CodeId → Nat → Prop}
+    {bp : BProgram} (h0 : ∀ c, (bp.shell.getFunction c).isSome = true → ¬ Bad c 0)
+    (s : State) (fnVal argVal : Val)
     (dest : Dest) (hfs : FramesSafe Bad s.frames)
     (hcs : ∀ p ∈ s.continuations, ContSafe Bad p.2)
     (hfbs : ∀ fb ∈ s.fibers, FramesSafe Bad fb.frames) :
@@ -195,13 +220,22 @@ theorem applyClosureVal_safe {Bad : CodeId → Nat → Prop} (h0 : ∀ c, ¬ Bad
           | closure code _ =>
               dsimp only
               cases hp : pushCallFrame bp.shell s code [_, argVal] dest with
-              | some s' => exact pushCallFrame_safe h0 rfl hp hfs hcs hfbs
+              | some s' => exact pushCallFrame_safe_in h0 rfl hp hfs hcs hfbs
               | none => exact ⟨hfs, trivial, hcs, hfbs⟩
           | _ => exact ⟨hfs, trivial, hcs, hfbs⟩
   | _ => exact ⟨hfs, trivial, hcs, hfbs⟩
 
-theorem awaitTaskVal_safe {Bad : CodeId → Nat → Prop} (h0 : ∀ c, ¬ Bad c 0)
-    {bp : BProgram} (s : State) (tVal : Val) (dest : Dest)
+theorem applyClosureVal_safe {Bad : CodeId → Nat → Prop} (h0 : ∀ c, ¬ Bad c 0)
+    {bp : BProgram} (s : State) (fnVal argVal : Val)
+    (dest : Dest) (hfs : FramesSafe Bad s.frames)
+    (hcs : ∀ p ∈ s.continuations, ContSafe Bad p.2)
+    (hfbs : ∀ fb ∈ s.fibers, FramesSafe Bad fb.frames) :
+    StateSafe Bad (applyClosureVal bp.shell s fnVal argVal dest).2 :=
+  applyClosureVal_safe_in (fun c _ => h0 c) s fnVal argVal dest hfs hcs hfbs
+
+theorem awaitTaskVal_safe_in {Bad : CodeId → Nat → Prop}
+    {bp : BProgram} (h0 : ∀ c, (bp.shell.getFunction c).isSome = true → ¬ Bad c 0)
+    (s : State) (tVal : Val) (dest : Dest)
     (hfs : FramesSafe Bad s.frames)
     (hcs : ∀ p ∈ s.continuations, ContSafe Bad p.2)
     (hfbs : ∀ fb ∈ s.fibers, FramesSafe Bad fb.frames) :
@@ -217,19 +251,28 @@ theorem awaitTaskVal_safe {Bad : CodeId → Nat → Prop} (h0 : ∀ c, ¬ Bad c 
           | task code _ =>
               dsimp only
               cases hp : pushCallFrame bp.shell s code [_, .unit] dest with
-              | some s' => exact pushCallFrame_safe h0 rfl hp hfs hcs hfbs
+              | some s' => exact pushCallFrame_safe_in h0 rfl hp hfs hcs hfbs
               | none => exact ⟨hfs, trivial, hcs, hfbs⟩
           | _ => exact ⟨hfs, trivial, hcs, hfbs⟩
   | _ => exact ⟨hfs, trivial, hcs, hfbs⟩
 
-theorem stepReturn_safe {Bad : CodeId → Nat → Prop} (h0 : ∀ c, ¬ Bad c 0)
-    {bp : BProgram} (s : State) (dest : Dest) (val : Val)
+theorem awaitTaskVal_safe {Bad : CodeId → Nat → Prop} (h0 : ∀ c, ¬ Bad c 0)
+    {bp : BProgram} (s : State) (tVal : Val) (dest : Dest)
+    (hfs : FramesSafe Bad s.frames)
+    (hcs : ∀ p ∈ s.continuations, ContSafe Bad p.2)
+    (hfbs : ∀ fb ∈ s.fibers, FramesSafe Bad fb.frames) :
+    StateSafe Bad (awaitTaskVal bp.shell s tVal dest).2 :=
+  awaitTaskVal_safe_in (fun c _ => h0 c) s tVal dest hfs hcs hfbs
+
+theorem stepReturn_safe_in {Bad : CodeId → Nat → Prop}
+    {bp : BProgram} (h0 : ∀ c, (bp.shell.getFunction c).isSome = true → ¬ Bad c 0)
+    (s : State) (dest : Dest) (val : Val)
     (hfs : FramesSafe Bad s.frames)
     (hcs : ∀ p ∈ s.continuations, ContSafe Bad p.2)
     (hfbs : ∀ fb ∈ s.fibers, FramesSafe Bad fb.frames) :
     StateSafe Bad (stepReturn bp.shell s dest val).2 := by
   cases dest with
-  | top | closeScope _ _ _ | layerRun _ _ _ =>
+  | top | bindMulti _ | closeScope _ _ _ | layerRun _ _ _ =>
       dsimp only [stepReturn]; exact ⟨hfs, trivial, hcs, hfbs⟩
   | bind b | initGlobal _ b | catch_ _ b | catchDefect _ b | captureExit b
   | restoreOwner _ b | restoreEvidence _ b | fnBoundary b | genStrict _ b
@@ -243,7 +286,7 @@ theorem stepReturn_safe {Bad : CodeId → Nat → Prop} (h0 : ∀ c, ¬ Bad c 0)
           dsimp only
           cases act.retFn with
           | none => exact deliverToFrame_safe _ (some b) val hfs hcs hfbs
-          | some retFn => exact applyClosureVal_safe h0 _ retFn val (.bind b) hfs hcs hfbs
+          | some retFn => exact applyClosureVal_safe_in h0 _ retFn val (.bind b) hfs hcs hfbs
   | discontinue contId b =>
       dsimp only [stepReturn]
       cases hget : s.getCont contId with
@@ -256,12 +299,20 @@ theorem stepReturn_safe {Bad : CodeId → Nat → Prop} (h0 : ∀ c, ¬ Bad c 0)
   | loop_ id code savedArgs b =>
       dsimp only [stepReturn]
       cases hp : pushCallFrame bp.shell _ code savedArgs (.loop_ id code savedArgs b) with
-      | some s' => exact pushCallFrame_safe h0 rfl hp hfs hcs hfbs
+      | some s' => exact pushCallFrame_safe_in h0 rfl hp hfs hcs hfbs
       | none => exact ⟨hfs, trivial, hcs, hfbs⟩
   | modifyCell _ b =>
       dsimp only [stepReturn]
       repeat' (first | exact deliverToFrame_safe _ (some b) _ hfs hcs hfbs
                      | exact ⟨hfs, trivial, hcs, hfbs⟩ | split)
+
+theorem stepReturn_safe {Bad : CodeId → Nat → Prop} (h0 : ∀ c, ¬ Bad c 0)
+    {bp : BProgram} (s : State) (dest : Dest) (val : Val)
+    (hfs : FramesSafe Bad s.frames)
+    (hcs : ∀ p ∈ s.continuations, ContSafe Bad p.2)
+    (hfbs : ∀ fb ∈ s.fibers, FramesSafe Bad fb.frames) :
+    StateSafe Bad (stepReturn bp.shell s dest val).2 :=
+  stepReturn_safe_in (fun c _ => h0 c) s dest val hfs hcs hfbs
 
 theorem splitAtDest_safe {Bad : CodeId → Nat → Prop} {α : Type} {sel : Dest → Option α} :
     ∀ {xs above : List Frame} {t : Frame} {a : α} {below : List Frame},

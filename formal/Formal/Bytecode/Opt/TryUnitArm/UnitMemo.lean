@@ -21,10 +21,12 @@ def optimizeUnitMemoFn (bf : BFunction) : BFunction :=
   { bf with code := bf.code.map optimizeUnitMemoInstr }
 
 def isPreUnitMemo : BInstr → Bool
-  | .performUnitMemo .. => false
+  | .performUnitMemo ..
+  | .callDirect .. | .tailCallDirect .. | .returnMulti .. => false
   | _ => true
 
 def canOptimizeUnitMemo (bp : BProgram) : Bool :=
+  bp.directFunctions.isEmpty &&
   bp.functions.all (fun p => p.2.code.all isPreUnitMemo)
 
 /-- Rewrites unary dictionary-free `perform` instructions to `performUnitMemo`,

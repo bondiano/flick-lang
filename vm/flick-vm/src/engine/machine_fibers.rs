@@ -8,7 +8,7 @@ use flick_core::types::OpClass;
 use crate::reference::{CauseToken, Error, ObjectId, Value};
 use crate::stdlib::{self, FIBER_QUANTUM};
 
-use super::machine::{End, Frame, Machine, OwnerEvidence, RegVal};
+use super::machine::{ColdEnd, End, Frame, Machine, OwnerEvidence, RegVal};
 use super::machine_handlers::InstalledOperation;
 use super::machine_layers::{LayerBuildTarget, PendingProvideResult, Provider};
 use super::machine_unwind::Discard;
@@ -17,7 +17,7 @@ pub(super) struct FiberContext {
     pub(super) current_owner: usize,
     pub(super) current_evidence: Option<OwnerEvidence>,
     pub(super) frames: Vec<Frame>,
-    pub(super) registers: Vec<Option<RegVal>>,
+    pub(super) registers: Vec<RegVal>,
     pub(super) discard: Option<Discard>,
     pub(super) ready: Option<usize>,
     pub(super) scratch: Vec<Value>,
@@ -221,18 +221,24 @@ impl Machine<'_, '_> {
                     reps.push(p.layer.representation());
                 }
             }
-            End::ProvideContext { context, .. } => {
-                reps.push(context.representation());
+            End::CachedComplete { next, .. } => {
+                Self::collect_end_services(next, providers, reps);
             }
-            End::WithServices { services, next } => {
-                for s in services {
-                    reps.push(s.representation());
+            End::Cold(cold) => match cold.as_ref() {
+                ColdEnd::ProvideContext { context, .. } => {
+                    reps.push(context.representation());
                 }
-                Self::collect_end_services(next, providers, reps);
-            }
-            End::RestoreMask { next, .. } | End::CachedComplete { next, .. } => {
-                Self::collect_end_services(next, providers, reps);
-            }
+                ColdEnd::WithServices { services, next } => {
+                    for s in services {
+                        reps.push(s.representation());
+                    }
+                    Self::collect_end_services(next, providers, reps);
+                }
+                ColdEnd::RestoreMask { next, .. } => {
+                    Self::collect_end_services(next, providers, reps);
+                }
+                _ => {}
+            },
             _ => {}
         }
     }
@@ -293,7 +299,7 @@ impl Machine<'_, '_> {
                     if op.class == OpClass::Tail {
                         let f = match &op.function {
                             RegVal::StaticClosure(c) => OpFnSpec::Static(*c),
-                            RegVal::Value(v) => OpFnSpec::Heap(v.representation()),
+                            other => OpFnSpec::Heap(other.value_rep()?),
                         };
                         specs.push((op.op_id, op.dicts, op.arity, f));
                     }
@@ -303,7 +309,7 @@ impl Machine<'_, '_> {
         for op in &self.inherited_tail_ops {
             let f = match &op.function {
                 RegVal::StaticClosure(c) => OpFnSpec::Static(*c),
-                RegVal::Value(v) => OpFnSpec::Heap(v.representation()),
+                other => OpFnSpec::Heap(other.value_rep()?),
             };
             specs.push((op.op_id, op.dicts, op.arity, f));
         }
@@ -312,7 +318,7 @@ impl Machine<'_, '_> {
             let function = match spec {
                 OpFnSpec::Static(c) => RegVal::StaticClosure(c),
                 OpFnSpec::Heap(rep) => match self.heap.dup(&rep) {
-                    Ok(v) => RegVal::Value(v),
+                    Ok(v) => RegVal::from_value(v),
                     Err(err) => {
                         let mut roots = Vec::new();
                         for o in owned {
@@ -368,7 +374,7 @@ impl Machine<'_, '_> {
         self.parked_fibers.insert(child_id, ctx);
         self.fiber_table.insert(child_id, FiberRecord::root());
         self.switch_to_fiber(child_id);
-        let res = self.await_task_reg(RegVal::Value(task), End::Top);
+        let res = self.await_task_reg(RegVal::from_value(task), End::Top);
         self.switch_to_fiber(caller);
         if let Err(err) = res {
             self.drop_failed_spawn(child_id)?;
@@ -398,7 +404,12 @@ impl Machine<'_, '_> {
         self.parked_fibers.insert(child_id, ctx);
         self.fiber_table.insert(child_id, FiberRecord::root());
         self.switch_to_fiber(child_id);
-        let res = self.apply_reg(RegVal::Value(func), RegVal::Value(arg), End::Top, false);
+        let res = self.apply_reg(
+            RegVal::from_value(func),
+            RegVal::from_value(arg),
+            End::Top,
+            false,
+        );
         self.switch_to_fiber(caller);
         if let Err(err) = res {
             self.drop_failed_spawn(child_id)?;

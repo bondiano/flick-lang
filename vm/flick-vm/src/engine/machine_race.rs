@@ -381,7 +381,7 @@ impl Machine<'_, '_> {
         }
         let caller = self.active_fiber;
         self.switch_to_fiber(target);
-        let res = self.await_task_reg(RegVal::Value(task), End::Store(dst));
+        let res = self.await_task_reg(RegVal::from_value(task), End::Store(dst));
         self.switch_to_fiber(caller);
         res?;
         self.run_queue.push_back(target);

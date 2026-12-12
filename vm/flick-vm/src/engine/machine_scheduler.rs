@@ -18,7 +18,7 @@ use crate::sandbox::{LimitKind, WallDeadline};
 use crate::stdlib::DEFAULT_VIRTUAL_NOW_NS;
 use crate::stdlib::{FIBER_QUANTUM, FuelCounter, QUANTUM_VIRTUAL_NS, primitives};
 
-use super::machine::{End, Machine, OwnerEvidence};
+use super::machine::{ColdEnd, End, Machine, OwnerEvidence};
 use super::machine_fibers::{
     FiberOutcome, FiberWaitKind, FiberWaiter, ParkReason, TimerAction, TimerEntry,
 };
@@ -123,10 +123,10 @@ impl Machine<'_, '_> {
 
     pub(super) fn maybe_quantum_preempt(&mut self) -> Result<(), Error> {
         if self.attn.interrupt_requested().is_some()
-            && !self
-                .frames
-                .iter()
-                .any(|frame| matches!(frame.end, End::Modify { .. } | End::Global { .. }))
+            && !self.frames.iter().any(|frame| {
+                matches!(frame.end, End::Global { .. })
+                    || matches!(&frame.end, End::Cold(c) if matches!(c.as_ref(), ColdEnd::Modify { .. }))
+            })
             && self.check_active_interrupt()?
         {
             return Ok(());
@@ -136,11 +136,10 @@ impl Machine<'_, '_> {
             return Ok(());
         }
         self.quantum = self.active_max_ops_before_yield();
-        if self
-            .frames
-            .iter()
-            .any(|frame| matches!(frame.end, End::Modify { .. } | End::Global { .. }))
-        {
+        if self.frames.iter().any(|frame| {
+            matches!(frame.end, End::Global { .. })
+                || matches!(&frame.end, End::Cold(c) if matches!(c.as_ref(), ColdEnd::Modify { .. }))
+        }) {
             return Ok(());
         }
         if self.check_active_interrupt()? || self.deliver_host_interrupt()? {

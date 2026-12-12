@@ -28,7 +28,7 @@ mod native {
     use crate::reference::{CauseToken, Error, Heap, Value};
     use crate::sandbox::{Capability, LimitKind, required_capability_for_foreign_call};
 
-    use super::super::machine::{End, Machine, RegVal};
+    use super::super::machine::{ColdEnd, End, Machine, RegVal};
     use super::super::machine_layers::{LayerBuildTarget, PendingProvideResult};
     use super::super::machine_sandbox::SandboxAbort;
 
@@ -80,7 +80,7 @@ mod native {
             let outcome = call_res?;
             drop_res?;
             match outcome {
-                FfiCallOutcome::Value(val) => self.store_reg(dst, RegVal::Value(val)),
+                FfiCallOutcome::Value(val) => self.store_value(dst, val),
                 FfiCallOutcome::Defect(spec) => self.raise_defect(spec),
                 FfiCallOutcome::Raised(val) => {
                     self.scratch.push(val);
@@ -221,12 +221,12 @@ mod native {
             let req_id = NEXT_ENGINE_CB_ID.fetch_add(1, Ordering::Relaxed);
 
             if let Err(err) = self.apply_reg(
-                RegVal::Value(callee_val),
-                RegVal::Value(first_arg),
-                End::NativeCallback {
+                RegVal::from_value(callee_val),
+                RegVal::from_value(first_arg),
+                End::cold(ColdEnd::NativeCallback {
                     req_id,
                     remaining_args: arg_queue,
-                },
+                }),
                 false,
             ) {
                 let _ = self.release_operands();

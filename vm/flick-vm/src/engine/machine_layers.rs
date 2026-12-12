@@ -11,7 +11,7 @@ use crate::stdlib::FuelCounter;
 use crate::stdlib::runtime::coop::MEMO_REF_KEY;
 use crate::stdlib::runtime::{context as std_context, layers as std_layers};
 
-use super::machine::{End, Machine, OwnerEvidence, RegVal};
+use super::machine::{ColdEnd, End, Machine, OwnerEvidence, RegVal};
 use super::machine_handlers::{Invocation, InvocationEnd};
 use super::machine_scopes::{OwnerState, ScopeOutcome};
 
@@ -57,7 +57,7 @@ impl Machine<'_, '_> {
     ) -> Result<(), Error> {
         self.stage_slots(&[tag, value])?;
         let out = std_layers::layer_succeed(self.heap, &mut self.scratch)?;
-        self.store_reg(dst, RegVal::Value(out))
+        self.store_value(dst, out)
     }
 
     pub(super) fn exec_layer_merge(
@@ -68,7 +68,7 @@ impl Machine<'_, '_> {
     ) -> Result<(), Error> {
         self.stage_slots(&[left, right])?;
         let out = std_layers::layer_merge(self.heap, &mut self.scratch)?;
-        self.store_reg(dst, RegVal::Value(out))
+        self.store_value(dst, out)
     }
 
     pub(super) fn exec_layer_run(
@@ -98,8 +98,8 @@ impl Machine<'_, '_> {
             );
             self.bump_handler_epoch();
             self.apply_reg(
-                RegVal::Value(body),
-                RegVal::Value(Value::Unit),
+                RegVal::from_value(body),
+                RegVal::Unit,
                 End::LayerRun { provider: id, dst },
                 false,
             )
@@ -130,9 +130,7 @@ impl Machine<'_, '_> {
             | LayerIntrinsic::ContextOmit
             | LayerIntrinsic::ContextReference => {
                 match std_context::eval_pure_context(self.heap, op, &mut self.scratch)? {
-                    std_context::ContextOutcome::Value(out) => {
-                        self.store_reg(dst, RegVal::Value(out))
-                    }
+                    std_context::ContextOutcome::Value(out) => self.store_value(dst, out),
                     std_context::ContextOutcome::Defect(spec) => self.raise_defect(spec),
                 }
             }
@@ -145,7 +143,7 @@ impl Machine<'_, '_> {
             | LayerIntrinsic::LayerOrDie
             | LayerIntrinsic::LayerMergeAll => {
                 let val = std_layers::eval_layer_ctor(self.heap, op, &mut self.scratch)?;
-                self.store_reg(dst, RegVal::Value(val))
+                self.store_value(dst, val)
             }
             LayerIntrinsic::LayerMakeMemoMap
             | LayerIntrinsic::LayerForkMemoMap
@@ -158,8 +156,8 @@ impl Machine<'_, '_> {
                 std_context::expect_context_map(self.heap, &ctx)?;
                 self.bump_handler_epoch();
                 self.await_task_reg(
-                    RegVal::Value(task),
-                    End::ProvideContext { context: ctx, dst },
+                    RegVal::from_value(task),
+                    End::cold(ColdEnd::ProvideContext { context: ctx, dst }),
                 )
             }
             LayerIntrinsic::LayerLookupService => {
@@ -167,7 +165,7 @@ impl Machine<'_, '_> {
                 let key = std_context::service_tag_key(self.heap, &tag_val)?.to_owned();
                 self.heap.drop_value(tag_val)?;
                 if let Some(impl_val) = self.lookup_service_impl(&key)? {
-                    return self.store_reg(dst, RegVal::Value(impl_val));
+                    return self.store_value(dst, impl_val);
                 }
                 self.raise_defect(DefectSpec::custom(format!("Service not found: {key}")))
             }
@@ -181,7 +179,7 @@ impl Machine<'_, '_> {
                 self.release_operands()?;
                 #[expect(clippy::cast_precision_loss, reason = "fiber count fits exact f64")]
                 let count = self.runtime_fibers_started as f64;
-                self.store_reg(dst, RegVal::Value(Value::Float(count)))
+                self.store_reg(dst, RegVal::Float(count))
             }
         }
     }
@@ -202,7 +200,7 @@ impl Machine<'_, '_> {
         match self.lookup_service_impl(&key) {
             Ok(Some(bound)) => {
                 self.heap.drop_value(ref_val)?;
-                return self.store_reg(dst, RegVal::Value(bound));
+                return self.store_value(dst, bound);
             }
             Ok(None) => {}
             Err(err) => {
@@ -214,13 +212,13 @@ impl Machine<'_, '_> {
             let rep = bound.representation();
             let dup = self.heap.dup(&rep)?;
             self.heap.drop_value(ref_val)?;
-            return self.store_reg(dst, RegVal::Value(dup));
+            return self.store_value(dst, dup);
         }
         let default_fn = self.heap.dup(&default_rep)?;
         self.heap.drop_value(ref_val)?;
         self.apply_reg(
-            RegVal::Value(default_fn),
-            RegVal::Value(Value::Unit),
+            RegVal::from_value(default_fn),
+            RegVal::Unit,
             End::Store(dst),
             false,
         )
@@ -242,7 +240,7 @@ impl Machine<'_, '_> {
         if let Some(old) = self.fiber_refs.insert(key, val) {
             self.heap.drop_value(old)?;
         }
-        self.store_reg(dst, RegVal::Value(Value::Unit))
+        self.store_reg(dst, RegVal::Unit)
     }
 
     fn exec_context_with_ref(&mut self, dst: usize) -> Result<(), Error> {
@@ -265,12 +263,12 @@ impl Machine<'_, '_> {
         {
             let prev = self.fiber_refs.insert(key.clone(), val);
             return self.await_task_reg(
-                RegVal::Value(task),
-                End::RestoreFiberRef {
+                RegVal::from_value(task),
+                End::cold(ColdEnd::RestoreFiberRef {
                     key,
                     previous: prev,
                     dst,
-                },
+                }),
             );
         }
         let mut map = BTreeMap::new();
@@ -278,8 +276,8 @@ impl Machine<'_, '_> {
         let ctx = self.heap.allocate(Data::Context(map));
         self.bump_handler_epoch();
         self.await_task_reg(
-            RegVal::Value(task),
-            End::ProvideContext { context: ctx, dst },
+            RegVal::from_value(task),
+            End::cold(ColdEnd::ProvideContext { context: ctx, dst }),
         )
     }
 
@@ -342,7 +340,7 @@ impl Machine<'_, '_> {
         .expect("selected provider service");
         let function = self.heap.named_field(implementation, op)?.representation();
         let function = self.heap.dup(&function)?;
-        self.queue_service_invocation(RegVal::Value(function), dst)
+        self.queue_service_invocation(RegVal::from_value(function), dst)
     }
 
     pub(super) fn invoke_service_impl(
@@ -353,7 +351,7 @@ impl Machine<'_, '_> {
     ) -> Result<(), Error> {
         let function = self.heap.named_field(impl_rep, op)?.representation();
         let function = self.heap.dup(&function)?;
-        self.queue_service_invocation(RegVal::Value(function), dst)
+        self.queue_service_invocation(RegVal::from_value(function), dst)
     }
 
     pub(super) fn queue_service_invocation(
@@ -370,7 +368,7 @@ impl Machine<'_, '_> {
         };
         let args = mem::take(&mut self.scratch)
             .into_iter()
-            .map(RegVal::Value)
+            .map(RegVal::from_value)
             .collect();
         self.invocations.insert(
             invocation,
@@ -430,27 +428,39 @@ impl Machine<'_, '_> {
                 }
                 Ok(None)
             }
-            End::ProvideContext { context, .. } => {
-                if let Some(imp) =
-                    std_layers::lookup_layer_service(heap, context, effect, &mut FuelCounter(fuel))?
-                {
-                    return Ok(Some(imp.representation()));
-                }
-                Ok(None)
+            End::CachedComplete { next, .. } => {
+                Self::find_end_service(heap, next, providers, effect, fuel)
             }
-            End::WithServices { services, next } => {
-                for s in services {
-                    if let Some(imp) =
-                        std_layers::lookup_layer_service(heap, s, effect, &mut FuelCounter(fuel))?
-                    {
+            End::Cold(cold) => match cold.as_ref() {
+                ColdEnd::ProvideContext { context, .. } => {
+                    if let Some(imp) = std_layers::lookup_layer_service(
+                        heap,
+                        context,
+                        effect,
+                        &mut FuelCounter(fuel),
+                    )? {
                         return Ok(Some(imp.representation()));
                     }
+                    Ok(None)
                 }
-                Self::find_end_service(heap, next, providers, effect, fuel)
-            }
-            End::RestoreMask { next, .. } | End::CachedComplete { next, .. } => {
-                Self::find_end_service(heap, next, providers, effect, fuel)
-            }
+                ColdEnd::WithServices { services, next } => {
+                    for s in services {
+                        if let Some(imp) = std_layers::lookup_layer_service(
+                            heap,
+                            s,
+                            effect,
+                            &mut FuelCounter(fuel),
+                        )? {
+                            return Ok(Some(imp.representation()));
+                        }
+                    }
+                    Self::find_end_service(heap, next, providers, effect, fuel)
+                }
+                ColdEnd::RestoreMask { next, .. } => {
+                    Self::find_end_service(heap, next, providers, effect, fuel)
+                }
+                _ => Ok(None),
+            },
             _ => Ok(None),
         }
     }

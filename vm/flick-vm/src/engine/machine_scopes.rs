@@ -6,7 +6,7 @@ use std::mem;
 
 use crate::reference::{CauseToken, Data, DefectSpec, Error, ObjectId, OwnerHandle, Value};
 
-use super::machine::{End, Machine, OwnerEvidence, RegVal};
+use super::machine::{ColdEnd, End, Machine, OwnerEvidence, RegVal};
 use super::machine_unwind::Discard;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -185,12 +185,12 @@ impl Machine<'_, '_> {
         self.current_evidence = Some(OwnerEvidence::from_owner(&handle));
         self.apply_reg(
             body,
-            RegVal::Value(Value::Owner(handle)),
-            End::CloseScope {
+            RegVal::from_value(Value::Owner(handle)),
+            End::cold(ColdEnd::CloseScope {
                 owner,
                 previous,
                 dst: Some(dst),
-            },
+            }),
             false,
         )
     }
@@ -199,7 +199,7 @@ impl Machine<'_, '_> {
         let unit = self.take_reg(unit_slot)?;
         self.drop_reg(unit)?;
         let handle = Value::Owner(self.owner_handle(self.current_owner));
-        self.store_raw(dst, RegVal::Value(handle));
+        self.store_raw(dst, RegVal::from_value(handle));
         Ok(())
     }
 
@@ -246,11 +246,11 @@ impl Machine<'_, '_> {
             };
             let saved_mask = self.mask_depth;
             self.mask_depth += 1;
-            let next = End::RestoreMask {
+            let next = End::cold(ColdEnd::RestoreMask {
                 saved_mask,
                 check_on_exit: true,
                 next: Box::new(End::Store(dst)),
-            };
+            });
             let res = self.run_single_finalizer(finalizer, exit_cause.as_ref(), next);
             if let Some(c) = exit_cause {
                 self.heap.drop_cause(c)?;
@@ -258,7 +258,7 @@ impl Machine<'_, '_> {
             return res;
         }
         self.owners[owner].finalizers.push(finalizer);
-        self.store_raw(dst, RegVal::Value(Value::Unit));
+        self.store_raw(dst, RegVal::Unit);
         Ok(())
     }
 

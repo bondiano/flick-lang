@@ -157,7 +157,7 @@ impl CallbackVm for WorkerVm {
         );
         machine.execution = self.execution;
         machine.globals = mem::take(&mut self.globals);
-        machine.attn.set_top(RegVal::Value(respond));
+        machine.attn.set_top(RegVal::from_value(respond));
         let result = drive(&mut machine, between);
         self.globals = mem::take(&mut machine.globals);
         let outcome = machine.finish(result);
@@ -242,8 +242,8 @@ impl Drop for WorkerVm {
             mem::replace(&mut self.respond, Value::Unit),
         ];
         for global in mem::take(&mut self.globals) {
-            if let GlobalState::Ready(RegVal::Value(value)) = global {
-                roots.push(value);
+            if let GlobalState::Ready(reg) = global {
+                Machine::reg_into_roots(reg, &mut roots);
             }
         }
         if self.heap.drop_values(roots).is_err() || self.heap.finish().is_err() {

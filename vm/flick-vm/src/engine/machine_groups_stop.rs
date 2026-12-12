@@ -80,7 +80,7 @@ impl Machine<'_, '_> {
             }
         }
         if pending == 0 {
-            return self.store_reg(dst, RegVal::Value(Value::Unit));
+            return self.store_reg(dst, RegVal::Unit);
         }
         self.coords.insert(
             coord_id,
@@ -148,7 +148,7 @@ impl Machine<'_, '_> {
             return Ok(());
         }
         if self.fiber_groups[&id].closed {
-            return self.store_reg(dst, RegVal::Value(Value::Unit));
+            return self.store_reg(dst, RegVal::Unit);
         }
         let me = self.active_fiber;
         self.fiber_groups
@@ -164,7 +164,7 @@ impl Machine<'_, '_> {
         let id = self.fiber_group_id_of(&grp_val)?;
         self.heap.drop_value(grp_val)?;
         if self.fiber_groups[&id].entries.is_empty() {
-            return self.store_reg(dst, RegVal::Value(Value::Unit));
+            return self.store_reg(dst, RegVal::Unit);
         }
         let me = self.active_fiber;
         self.fiber_groups

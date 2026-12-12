@@ -4,7 +4,7 @@ use std::mem;
 
 use crate::reference::{CauseToken, Data, Error, LazyHandle, LazyState, Reason, Value};
 
-use super::machine::{End, Machine, RegVal};
+use super::machine::{ColdEnd, End, Machine, RegVal};
 use super::machine_fibers::ParkReason;
 
 impl Machine<'_, '_> {
@@ -23,12 +23,12 @@ impl Machine<'_, '_> {
         });
         let id = root.object_id().expect("lazy allocation");
         self.lazies.push(root);
-        self.store_reg(
+        self.store_value(
             dst,
-            RegVal::Value(Value::Lazy(LazyHandle {
+            Value::Lazy(LazyHandle {
                 id,
                 execution: self.execution,
-            })),
+            }),
         )
     }
 
@@ -38,53 +38,57 @@ impl Machine<'_, '_> {
                 .activations
                 .get(activation)
                 .is_none_or(|act| act.errors.is_some() || !act.operations.is_empty()),
-            End::Try { .. }
-            | End::CaptureExit { .. }
-            | End::CatchDefect { .. }
-            | End::CatchCause { .. }
-            | End::EnsuringFinish { .. }
-            | End::OnExitDecide { .. }
-            | End::BracketRelease { .. }
-            | End::CloseScope { .. }
+            End::CaptureExit { .. }
             | End::ClosingScope { .. }
             | End::LayerRun { .. }
-            | End::LayerBuildFinish { .. }
             | End::Discontinue { .. }
-            | End::Invocation(_)
-            | End::DiscardCleanupDone { .. }
-            | End::OnExitDiscardRunFin { .. }
-            | End::BracketFinish { .. }
-            | End::EnsuringDone { .. }
-            | End::OnExitRunFin { .. }
-            | End::OnExitFinish { .. } => true,
-            #[cfg(not(target_arch = "wasm32"))]
-            End::NativeCallback { .. } => true,
-            End::RestoreMask { next, .. }
-            | End::WithServices { next, .. }
-            | End::CachedComplete { next, .. } => self.end_can_reset_local(next),
+            | End::Invocation(_) => true,
+            End::CachedComplete { next, .. } => self.end_can_reset_local(next),
+            End::Cold(cold) => match cold.as_ref() {
+                ColdEnd::Try { .. }
+                | ColdEnd::CatchDefect { .. }
+                | ColdEnd::CatchCause { .. }
+                | ColdEnd::EnsuringFinish { .. }
+                | ColdEnd::OnExitDecide { .. }
+                | ColdEnd::BracketRelease { .. }
+                | ColdEnd::CloseScope { .. }
+                | ColdEnd::LayerBuildFinish { .. }
+                | ColdEnd::DiscardCleanupDone { .. }
+                | ColdEnd::OnExitDiscardRunFin { .. }
+                | ColdEnd::BracketFinish { .. }
+                | ColdEnd::EnsuringDone { .. }
+                | ColdEnd::OnExitRunFin { .. }
+                | ColdEnd::OnExitFinish { .. } => true,
+                #[cfg(not(target_arch = "wasm32"))]
+                ColdEnd::NativeCallback { .. } => true,
+                ColdEnd::RestoreMask { next, .. } | ColdEnd::WithServices { next, .. } => {
+                    self.end_can_reset_local(next)
+                }
+                ColdEnd::Modify { .. }
+                | ColdEnd::Loop(_)
+                | ColdEnd::GenerateStrict { .. }
+                | ColdEnd::LazyComplete { .. }
+                | ColdEnd::AcquireRegister { .. }
+                | ColdEnd::BracketUse { .. }
+                | ColdEnd::RestoreOwnerEvidence { .. }
+                | ColdEnd::RestoreFiberRef { .. }
+                | ColdEnd::RestoreEnvRefs { .. }
+                | ColdEnd::RestoreRandom { .. }
+                | ColdEnd::ProvideContext { .. }
+                | ColdEnd::RecoveryBody { .. } => false,
+            },
             End::Top
             | End::Store(_)
+            | End::StoreMulti { .. }
             | End::Global { .. }
-            | End::Modify { .. }
             | End::CliStep { .. }
             | End::FunctionBoundary { .. }
-            | End::Loop(_)
-            | End::GenerateStrict { .. }
             | End::GeneratorStep { .. }
-            | End::LazyComplete { .. }
-            | End::AcquireRegister { .. }
-            | End::BracketUse { .. }
             | End::RestoreOwner { .. }
-            | End::RestoreOwnerEvidence { .. }
-            | End::RestoreFiberRef { .. }
-            | End::RestoreEnvRefs { .. }
-            | End::RestoreRandom { .. }
-            | End::ProvideContext { .. }
             | End::OrDie { .. }
             | End::TimedFinish { .. }
             | End::RecoverySelection { .. }
             | End::RecoveryHelper { .. }
-            | End::RecoveryBody { .. }
             | End::DiscardFinalizer => false,
         }
     }
@@ -154,7 +158,7 @@ impl Machine<'_, '_> {
             }
         };
         match action {
-            LazyAction::Return(value) => self.store_reg(dst, RegVal::Value(value)),
+            LazyAction::Return(value) => self.store_value(dst, value),
             LazyAction::FailCause(cause) => {
                 if let Some(prev) = self.attn.replace_failure(cause) {
                     self.heap.drop_cause(prev)?;
@@ -169,9 +173,10 @@ impl Machine<'_, '_> {
                     .push((active, dst));
                 self.park_current(ParkReason::Lazy { lazy_id: handle.id })
             }
-            LazyAction::Start(task) => {
-                self.await_task_reg(RegVal::Value(task), End::LazyComplete { lazy: handle, dst })
-            }
+            LazyAction::Start(task) => self.await_task_reg(
+                RegVal::from_value(task),
+                End::cold(ColdEnd::LazyComplete { lazy: handle, dst }),
+            ),
         }
     }
 
@@ -194,7 +199,7 @@ impl Machine<'_, '_> {
         {
             self.heap.drop_value(task)?;
         }
-        self.store_reg(dst, RegVal::Value(value))?;
+        self.store_value(dst, value)?;
         if let Some(waiters) = self.lazy_waiters.remove(&lazy.id) {
             for (wfib, wdst) in waiters {
                 let dup = self.heap.dup(&rep)?;
@@ -279,11 +284,11 @@ impl Machine<'_, '_> {
                 };
                 self.switch_to_fiber(wfib);
                 let res = self.await_task_reg(
-                    RegVal::Value(task_dup),
-                    End::LazyComplete {
+                    RegVal::from_value(task_dup),
+                    End::cold(ColdEnd::LazyComplete {
                         lazy: handle,
                         dst: wdst,
-                    },
+                    }),
                 );
                 self.switch_to_fiber(caller);
                 res?;

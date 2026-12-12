@@ -65,12 +65,14 @@ def inlineShortApplyFn (bp : BProgram) (bf : BFunction) : BFunction :=
 /-- True when `instr` does not already use Commit-3+ instructions. -/
 def isPreShortApply : BInstr → Bool
   | .move .. | .jump .. | .guardInlined .. | .unpackOwned .. | .performScalar ..
-  | .tryCall .. | .performUnitMemo .. => false
+  | .tryCall .. | .performUnitMemo ..
+  | .callDirect .. | .tailCallDirect .. | .returnMulti .. => false
   | _ => true
 
 /-- Eligible image for `inlineShortApplies`: unique function IDs and no prior Commit-3 ops. -/
 def canInlineShortApplies (bp : BProgram) : Bool :=
   nodupB (bp.functions.map Prod.fst) &&
+  bp.directFunctions.isEmpty &&
   bp.functions.all (fun p => p.2.code.all isPreShortApply)
 
 /-- Splices short pure applications onto local registers across `bp`. -/

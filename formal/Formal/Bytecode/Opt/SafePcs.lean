@@ -1,3 +1,4 @@
+import Formal.Bytecode.Opt.SafePcs.Direct
 import Formal.Bytecode.Opt.SafePcs.NonRunning
 
 /-!
@@ -45,28 +46,26 @@ theorem computeSources_pc {s : State} {f f1 : Frame} {l r : Source} {h : Heap}
           rcases Prod.mk.inj hEq with ⟨rfl, _⟩
           exact (readSource_pc hr2).trans (readSource_pc hr1)
 
-theorem foldl_setLocal_pc (xs : List (Nat × Val)) (f0 : Frame) :
-    (xs.foldl (fun acc (dSlot, v) => acc.setLocal dSlot v) f0).pc = f0.pc := by
-  induction xs generalizing f0 with
-  | nil => rfl
-  | cons hd tl ih =>
-      rcases hd with ⟨d, v⟩
-      dsimp only [List.foldl]
-      rw [ih]
-      cases f0; rfl
-
 /-- Explicit intra-function jump targets of a bytecode instruction. -/
 def BInstr.jumpTargets : BInstr → List Nat
   | .branch _ t e | .compareBranch _ _ _ t e | .matchBranch _ _ t e => [t, e]
-  | .loadPool _ _ h | .unpackOwned _ _ _ h | .tryCall _ _ _ _ _ _ _ _ h => [h]
+  | .loadPool _ _ h | .unpackOwned _ _ _ h | .tryCall _ _ _ _ _ _ _ _ h
+  | .callDirect _ _ _ _ h | .tailCallDirect _ _ _ _ h => [h]
   | .closureSpec _ _ _ _ _ _ _ h => if h == 0 then [] else [h]
   | .jump t => [t]
   | .guardInlined _ m => [m]
   | _ => []
 
-set_option maxHeartbeats 600000 in
-theorem stepInstr_safe {Bad : CodeId → Nat → Prop} (h0 : ∀ c, ¬ Bad c 0)
-    {bp : BProgram} {s : State} {f : Frame} {rest : List Frame}
+theorem shell_getFunction_isSome (bp : BProgram) (c : CodeId) :
+    (bp.shell.getFunction c).isSome = (bp.getFunction c).isSome := by
+  simp [Program.getFunction, BProgram.shell, BProgram.getFunction, List.find?_map, Function.comp_def]
+
+set_option maxHeartbeats 800000 in
+theorem stepInstr_safe_in {Bad : CodeId → Nat → Prop}
+    {bp : BProgram}
+    (h0 : ∀ c, (bp.shell.getFunction c).isSome = true → ¬ Bad c 0)
+    (h0dir : ∀ c, (bp.getDirectFunction c).isSome = true → ¬ Bad c 0)
+    {s : State} {f : Frame} {rest : List Frame}
     {code : CodeId} {pcNext : Nat} {i : BInstr}
     (hfpc : f.pc = some (code, pcNext))
     (hnext : ¬ Bad code pcNext)
@@ -77,6 +76,8 @@ theorem stepInstr_safe {Bad : CodeId → Nat → Prop} (h0 : ∀ c, ¬ Bad c 0)
     (hcs : ∀ p ∈ s.continuations, ContSafe Bad p.2)
     (hfbs : ∀ fb ∈ s.fibers, FramesSafe Bad fb.frames) :
     ActionSafe Bad (stepInstr bp s f rest i) := by
+  have h0fn : ∀ c, (bp.getFunction c).isSome = true → ¬ Bad c 0 := fun c hc =>
+    h0 c (by rw [shell_getFunction_isSome]; exact hc)
   have hf : FrameSafe Bad f := by
     intro c pc hpc; rw [hfpc] at hpc; injection hpc with hEq
     rcases Prod.mk.inj hEq with ⟨rfl, rfl⟩; exact hnext
@@ -99,7 +100,7 @@ theorem stepInstr_safe {Bad : CodeId → Nat → Prop} (h0 : ∀ c, ¬ Bad c 0)
       obtain ⟨rfl, rfl⟩ := hp; exact hbt
     · exact hrest g hg
   cases i <;> dsimp only [stepInstr]
-  all_goals (try exact stepOp_safe h0 hf hrest hms hcs hfbs)
+  all_goals (try exact stepOp_safe_in h0 hf hrest hms hcs hfbs)
   · -- dup
     repeat' (
       first
@@ -124,7 +125,7 @@ theorem stepInstr_safe {Bad : CodeId → Nat → Prop} (h0 : ∀ c, ¬ Bad c 0)
         repeat' (
           first
           | exact actionSafe_pure ⟨hsf, trivial, hcs, hfbs⟩
-          | exact actionSafe_pure (stepReturn_safe h0 _ p.2.dest p.1 hrest hcs hfbs)
+          | exact actionSafe_pure (stepReturn_safe_in h0 _ p.2.dest p.1 hrest hcs hfbs)
           | split)
   · -- branch
     cases ht : f.takeLocal _ with
@@ -228,7 +229,7 @@ theorem stepInstr_safe {Bad : CodeId → Nat → Prop} (h0 : ∀ c, ¬ Bad c 0)
       first
       | split
       | exact actionSafe_pure ⟨hsf, trivial, hcs, hfbs⟩
-      | exact actionSafe_pure (stepReturn_safe h0 _ f.dest .unit hrest hcs hfbs))
+      | exact actionSafe_pure (stepReturn_safe_in h0 _ f.dest .unit hrest hcs hfbs))
   · -- tailCall
     dsimp only [stepFused, State.halt]
     cases takeLocals f _ with
@@ -238,14 +239,14 @@ theorem stepInstr_safe {Bad : CodeId → Nat → Prop} (h0 : ∀ c, ¬ Bad c 0)
         dsimp only; split
         · cases hp : pushCallFrame bp.shell { s with frames := rest } _ vs f1.dest with
           | none => exact actionSafe_stuck
-          | some s' => exact actionSafe_pure (pushCallFrame_safe h0 rfl hp hrest hcs hfbs)
-        · exact stepOp_safe h0 hf hrest hms hcs hfbs
+          | some s' => exact actionSafe_pure (pushCallFrame_safe_in h0 rfl hp hrest hcs hfbs)
+        · exact stepOp_safe_in h0 hf hrest hms hcs hfbs
   · -- tailApply
     dsimp only [stepFused, State.halt]
     split
     · split
-      · exact actionSafe_pure (applyClosureVal_safe h0 _ _ _ _ hrest hcs hfbs)
-      · exact stepOp_safe h0 hf hrest hms hcs hfbs
+      · exact actionSafe_pure (applyClosureVal_safe_in h0 _ _ _ _ hrest hcs hfbs)
+      · exact stepOp_safe_in h0 hf hrest hms hcs hfbs
     · exact actionSafe_pure ⟨hsf, trivial, hcs, hfbs⟩
   · -- loadPool
     rename_i _ _ hitPc
@@ -339,88 +340,52 @@ theorem stepInstr_safe {Bad : CodeId → Nat → Prop} (h0 : ∀ c, ¬ Bad c 0)
       | split)
   · -- performScalar
     rename_i pDst pEff pOp pArg
-    simp only [stepFused, stepOpt]
-    cases hfast : scalarPerformFast bp { s with frames := f :: rest } f rest pDst pEff pOp pArg with
-    | none => exact stepOp_safe h0 hf hrest hms hcs hfbs
-    | some sFast =>
-        dsimp only
-        unfold scalarPerformFast at hfast
-        cases ht : f.takeLocal pArg with
-        | none => rw [ht] at hfast; nomatch hfast
-        | some p =>
-            rcases p with ⟨vArg, f1⟩
-            cases vArg with
-            | int _ =>
-                have hf1 : FrameSafe Bad f1 := by
-                  intro c pc hp; rw [takeLocal_pc ht] at hp; exact hf c pc hp
-                rw [ht] at hfast; dsimp only at hfast
-                repeat' (
-                  first
-                  | contradiction
-                  | (injection hfast with hEq; rw [← hEq]
-                     exact actionSafe_pure ⟨htop f1 pDst _ hf1, trivial, hcs, hfbs⟩)
-                  | (split at hfast))
-            | _ => rw [ht] at hfast; nomatch hfast
+    simp only [stepFused]
+    exact performScalar_step_safe_in h0 hf hrest hms hcs hfbs
   · -- tryCall
     rename_i tDst tBody tCallee tPre tGuards tArgs tSel tSelCaps tHit
-    simp only [stepFused, stepOpt]
-    have hhit_ok : ¬ Bad code tHit := htgts tHit (by simp [BInstr.jumpTargets])
-    cases htf : tryCallFast bp { s with frames := f :: rest } f rest
-        tDst tBody tCallee tPre tGuards tArgs tSel tSelCaps tHit with
-    | none => exact actionSafe_pure ⟨hframes, hms, hcs, hfbs⟩
-    | some sFast =>
-        dsimp only
-        unfold tryCallFast at htf
-        split at htf
-        · cases tArgs with
-          | nil => nomatch htf
-          | cons a0 as0 =>
-              cases as0 with
-              | cons _ _ => nomatch htf
-              | nil =>
-                  dsimp only at htf
-                  cases ht : f.takeLocal a0 with
-                  | none => rw [ht] at htf; nomatch htf
-                  | some p =>
-                      rcases p with ⟨vArg, f1⟩
-                      rw [ht] at htf; dsimp only at htf
-                      have hpc1 := takeLocal_pc ht
-                      have hjmp : FramesSafe Bad (jump f1 tHit :: rest) := hjump f1 tHit hpc1 hhit_ok
-                      repeat' (
-                        first
-                        | contradiction
-                        | exact actionSafe_pure
-                            (pushCallFrame_safe h0 rfl htf hjmp hcs hfbs)
-                        | (split at htf))
-        · contradiction
+    simp only [stepFused]
+    exact tryCall_step_safe_in h0 hfpc
+      (htgts tHit (by simp [BInstr.jumpTargets])) hframes hrest hms hcs hfbs
   · -- performUnitMemo
     rename_i pDst pEff pOp pUnit
+    simp only [stepFused]
+    exact performUnitMemo_step_safe_in h0 hf hrest hms hcs hfbs
+  · -- callDirect
+    rename_i dDsts dCode dArgs dGuards dHit
     simp only [stepFused, stepOpt]
-    cases hfast : unitMemoPerformFast bp { s with frames := f :: rest } f rest pDst pEff pOp pUnit with
-    | none => exact stepOp_safe h0 hf hrest hms hcs hfbs
-    | some sFast =>
-        dsimp only
-        unfold unitMemoPerformFast at hfast
-        cases ht : f.takeLocal pUnit with
-        | none => rw [ht] at hfast; nomatch hfast
-        | some p =>
-            rcases p with ⟨vArg, f1⟩
-            cases vArg with
-            | unit =>
-                have hf1 : FrameSafe Bad f1 := by
-                  intro c pc hp; rw [takeLocal_pc ht] at hp; exact hf c pc hp
-                rw [ht] at hfast; dsimp only at hfast
-                repeat' (
-                  first
-                  | contradiction
-                  | (injection hfast with hEq; rw [← hEq]
-                     exact actionSafe_pure ⟨htop f1 pDst _ hf1, trivial, hcs, hfbs⟩)
-                  | (split at hfast))
-            | _ => rw [ht] at hfast; nomatch hfast
+    exact directCall_step_safe_in h0fn h0dir hfpc
+      (htgts dHit (by simp [BInstr.jumpTargets])) hframes hrest hms hcs hfbs
+  · -- tailCallDirect
+    rename_i dDsts dCode dArgs dGuards dHit
+    simp only [stepFused, stepOpt]
+    exact directCall_step_safe_in h0fn h0dir hfpc
+      (htgts dHit (by simp [BInstr.jumpTargets])) hframes hrest hms hcs hfbs
+  · -- returnMulti
+    rename_i rVals
+    simp only [stepFused]
+    exact returnMulti_step_safe_in hsf hrest hms hcs hfbs
+
+theorem stepInstr_safe {Bad : CodeId → Nat → Prop} (h0 : ∀ c, ¬ Bad c 0)
+    {bp : BProgram} {s : State} {f : Frame} {rest : List Frame}
+    {code : CodeId} {pcNext : Nat} {i : BInstr}
+    (hfpc : f.pc = some (code, pcNext))
+    (hnext : ¬ Bad code pcNext)
+    (htgts : ∀ t ∈ i.jumpTargets, ¬ Bad code t)
+    (hsf : FramesSafe Bad s.frames)
+    (hrest : FramesSafe Bad rest)
+    (hms : ModeSafe Bad s.mode)
+    (hcs : ∀ p ∈ s.continuations, ContSafe Bad p.2)
+    (hfbs : ∀ fb ∈ s.fibers, FramesSafe Bad fb.frames) :
+    ActionSafe Bad (stepInstr bp s f rest i) :=
+  stepInstr_safe_in (fun c _ => h0 c) (fun c _ => h0 c)
+    hfpc hnext htgts hsf hrest hms hcs hfbs
 
 theorem stepByteNoFuel_safe {Bad : CodeId → Nat → Prop} (h0 : ∀ c, ¬ Bad c 0)
     {bp : BProgram} {s : State}
     (hcode : ∀ c pc i, ¬ Bad c pc → bp.instrAt c pc = some i →
+      ¬ Bad c (pc + 1) ∧ ∀ t ∈ i.jumpTargets, ¬ Bad c t)
+    (hdircode : ∀ c pc i, ¬ Bad c pc → bp.directInstrAt c pc = some i →
       ¬ Bad c (pc + 1) ∧ ∀ t ∈ i.jumpTargets, ¬ Bad c t)
     (hs : StateSafe Bad s) :
     ActionSafe Bad (stepByteNoFuel bp s) := by
@@ -451,7 +416,15 @@ theorem stepByteNoFuel_safe {Bad : CodeId → Nat → Prop} (h0 : ∀ c, ¬ Bad 
               rcases cp with ⟨code, pc⟩
               dsimp only
               cases hins : bp.instrAt code pc with
-              | none => exact actionSafe_pure ⟨hs.frames, trivial, hs.conts, hs.fibers⟩
+              | none =>
+                  cases hdir : bp.directInstrAt code pc with
+                  | none => exact actionSafe_pure ⟨hs.frames, trivial, hs.conts, hs.fibers⟩
+                  | some instr =>
+                      dsimp only
+                      obtain ⟨hnx, htg⟩ := hdircode code pc instr (hfr_s code pc hpc) hdir
+                      exact stepInstr_safe (bp := bp) (s := s)
+                        (f := { fr with pc := some (code, pc + 1) }) (rest := rest)
+                        h0 rfl hnx htg hs.frames hrest_s hs.mode hs.conts hs.fibers (i := instr)
               | some instr =>
                   dsimp only
                   obtain ⟨hnx, htg⟩ := hcode code pc instr (hfr_s code pc hpc) hins

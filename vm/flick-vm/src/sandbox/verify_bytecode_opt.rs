@@ -7,7 +7,9 @@
 use std::collections::BTreeSet;
 
 use super::verify_bytecode::BytecodeVerifyError;
-use crate::engine::opcode::{ClosureSpecOp, Instr, Prepared, TryCallOp};
+use crate::engine::opcode::{
+    ClosureSpecOp, CompiledFunction, DirectCallOp, Instr, MAX_TAIL_ARGS, Prepared, TryCallOp,
+};
 
 #[expect(
     clippy::too_many_lines,
@@ -229,6 +231,134 @@ pub(super) fn try_verify_opt_instr(
             }
             Ok(true)
         }
+        Instr::CallDirect(op) | Instr::TailCallDirect(op) => {
+            let is_tail = matches!(instr, Instr::TailCallDirect(_));
+            verify_direct_call(prepared, func_idx, pc, op, is_tail)?;
+            Ok(true)
+        }
+        Instr::ReturnMulti { values } => {
+            if values.len() < 2 {
+                return Err(BytecodeVerifyError::at(
+                    func_idx,
+                    pc,
+                    format!(
+                        "return_multi requires at least 2 values, got {}",
+                        values.len()
+                    ),
+                ));
+            }
+            let mut seen = BTreeSet::new();
+            for &slot in values {
+                if !seen.insert(slot) {
+                    return Err(BytecodeVerifyError::at(
+                        func_idx,
+                        pc,
+                        format!("return_multi duplicate operand slot {slot}"),
+                    ));
+                }
+            }
+            Ok(true)
+        }
         _ => Ok(false),
     }
+}
+
+fn verify_direct_call(
+    prepared: &Prepared,
+    func_idx: usize,
+    pc: usize,
+    op: &DirectCallOp,
+    is_tail: bool,
+) -> Result<(), BytecodeVerifyError> {
+    let fn_count = prepared.functions.len();
+    let Some(target) = prepared.functions.get(op.code) else {
+        return Err(BytecodeVerifyError::at(
+            func_idx,
+            pc,
+            format!(
+                "direct call target fn#{} out of bounds (functions: {fn_count})",
+                op.code
+            ),
+        ));
+    };
+    if target.params.len() != op.args.len() {
+        return Err(BytecodeVerifyError::at(
+            func_idx,
+            pc,
+            format!(
+                "direct call arity mismatch for fn#{}: expected {} args, got {}",
+                op.code,
+                target.params.len(),
+                op.args.len()
+            ),
+        ));
+    }
+    if is_tail && op.args.len() > MAX_TAIL_ARGS {
+        return Err(BytecodeVerifyError::at(
+            func_idx,
+            pc,
+            format!(
+                "tail_call_direct args ({}) exceed MAX_TAIL_ARGS ({MAX_TAIL_ARGS})",
+                op.args.len()
+            ),
+        ));
+    }
+    if op.dsts.is_empty() {
+        return Err(BytecodeVerifyError::at(
+            func_idx,
+            pc,
+            "direct call requires at least one destination slot".to_owned(),
+        ));
+    }
+    let mut seen_dsts = BTreeSet::new();
+    for &d in &op.dsts {
+        if !seen_dsts.insert(d) {
+            return Err(BytecodeVerifyError::at(
+                func_idx,
+                pc,
+                format!("direct call duplicate destination slot {d}"),
+            ));
+        }
+    }
+    let mut seen_args = BTreeSet::new();
+    for &a in &op.args {
+        if !seen_args.insert(a) {
+            return Err(BytecodeVerifyError::at(
+                func_idx,
+                pc,
+                format!("direct call duplicate argument slot {a}"),
+            ));
+        }
+    }
+    for &(g_idx, init_code) in &op.guard_globals {
+        if g_idx >= prepared.globals.len() || init_code >= fn_count {
+            return Err(BytecodeVerifyError::at(
+                func_idx,
+                pc,
+                format!("direct call guard ({g_idx}, {init_code}) out of bounds"),
+            ));
+        }
+    }
+    let expected_ret = function_return_arity(target);
+    if expected_ret != op.dsts.len() {
+        return Err(BytecodeVerifyError::at(
+            func_idx,
+            pc,
+            format!(
+                "direct call dst count ({}) disagrees with target fn#{} return arity ({expected_ret})",
+                op.dsts.len(),
+                op.code
+            ),
+        ));
+    }
+    Ok(())
+}
+
+pub(super) fn function_return_arity(func: &CompiledFunction) -> usize {
+    for instr in &func.instructions {
+        if let Instr::ReturnMulti { values } = instr {
+            return values.len();
+        }
+    }
+    1
 }

@@ -268,7 +268,11 @@ fn step_instr(
             let f = slots[*src].clone();
             slots[*dst] = f;
         }
-        Instr::Drop { .. } | Instr::LoadPool { .. } | Instr::UnpackOwned { .. } => {}
+        Instr::Drop { .. }
+        | Instr::LoadPool { .. }
+        | Instr::UnpackOwned { .. }
+        | Instr::CallDirect(_)
+        | Instr::TailCallDirect(_) => {}
         Instr::Closure { dst, code: t, .. } => {
             slots[*dst] = Some(ValueFact::Closure { code: *t });
         }

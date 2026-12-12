@@ -128,6 +128,9 @@ impl Instr {
             Self::PerformScalar { .. } => InstrKind::PerformScalar,
             Self::TryCall(_) => InstrKind::TryCall,
             Self::PerformUnitMemo { .. } => InstrKind::PerformUnitMemo,
+            Self::CallDirect(_) => InstrKind::CallDirect,
+            Self::TailCallDirect(_) => InstrKind::TailCallDirect,
+            Self::ReturnMulti { .. } => InstrKind::ReturnMulti,
         }
     }
 
@@ -162,6 +165,9 @@ impl Instr {
                 f(op.body_code);
                 f(op.callee_code);
                 f(op.sel_code);
+            }
+            Self::CallDirect(op) | Self::TailCallDirect(op) => {
+                f(op.code);
             }
             Self::Literal { .. }
             | Self::String { .. }
@@ -253,6 +259,7 @@ impl Instr {
             | Self::MatchFail
             | Self::Return { .. }
             | Self::ReturnUnit
+            | Self::ReturnMulti { .. }
             | Self::Branch { .. }
             | Self::CompareBranch { .. }
             | Self::Move { .. }
@@ -283,6 +290,11 @@ impl Instr {
                 }
             }
             Self::TryCall(op) => {
+                for &(g_idx, _) in &op.guard_globals {
+                    f(g_idx);
+                }
+            }
+            Self::CallDirect(op) | Self::TailCallDirect(op) => {
                 for &(g_idx, _) in &op.guard_globals {
                     f(g_idx);
                 }
@@ -386,6 +398,7 @@ impl Instr {
             | Self::MatchFail
             | Self::Return { .. }
             | Self::ReturnUnit
+            | Self::ReturnMulti { .. }
             | Self::Branch { .. }
             | Self::CompareBranch { .. }
             | Self::Move { .. }

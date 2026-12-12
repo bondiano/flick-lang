@@ -53,10 +53,10 @@ impl Heap {
     /// descendants. There is no recursive Rust drop chain or tracing pass.
     #[inline]
     pub fn drop_value(&mut self, value: Value) -> Result<(), Error> {
-        if matches!(value, Value::Object(_) | Value::Aggregate { .. }) {
-            self.drop_values(vec![value])
-        } else {
-            Ok(())
+        match value {
+            Value::Object(tok) => self.drop_object(tok),
+            Value::Aggregate { .. } => self.drop_values(vec![value]),
+            _ => Ok(()),
         }
     }
 
@@ -203,11 +203,7 @@ impl Heap {
     pub(crate) fn admit_ordinary(&self, value: &Value) -> Result<(), Error> {
         match value {
             Value::ReuseNull => Err(Error::ReuseTokenEscape),
-            Value::Object(token) => match self.object(token.id)?.data {
-                Data::RecoveryResult { .. } => Err(Error::RecoveryEscape),
-                Data::ReuseToken { .. } => Err(Error::ReuseTokenEscape),
-                _ => Ok(()),
-            },
+            Value::Object(token) => self.admit_ordinary_object(token.id),
             Value::Aggregate { fields, .. } => self.admit_ordinary_nested(fields),
             _ => Ok(()),
         }

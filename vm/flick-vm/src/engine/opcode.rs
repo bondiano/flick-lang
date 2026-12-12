@@ -617,6 +617,29 @@ pub(crate) enum Instr {
         op_id: usize,
         unit: usize,
     },
+    /// Guarded direct multi-arg (or 1-arg) call to a synthesized uncurried
+    /// entry point (`#1819`). On guard miss, falls through to `pc + 1`.
+    CallDirect(Box<DirectCallOp>),
+    /// Guarded tail-position direct call reusing the current frame in place
+    /// when eligible (`#1819`). On guard miss, falls through to `pc + 1`.
+    TailCallDirect(Box<DirectCallOp>),
+    /// Multi-register return for scalarized aggregate results (`#1819`),
+    /// paired exclusively with `CallDirect`/`TailCallDirect` (`dsts.len() >= 2`).
+    ReturnMulti {
+        values: Vec<usize>,
+    },
+}
+
+/// Boxed payload for [`Instr::DirectCall`] / [`Instr::TailCallDirect`],
+/// keeping `size_of::<Instr>()` compact.
+#[derive(Debug, Clone)]
+#[cfg_attr(feature = "vm-plugins", derive(Serialize, Deserialize))]
+pub(crate) struct DirectCallOp {
+    pub(crate) dsts: Vec<usize>,
+    pub(crate) code: usize,
+    pub(crate) args: Vec<usize>,
+    pub(crate) guard_globals: Vec<(usize, usize)>,
+    pub(crate) hit_pc: usize,
 }
 
 /// Boxed payload for [`Instr::ClosureSpec`], keeping `size_of::<Instr>()` compact.

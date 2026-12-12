@@ -9,7 +9,7 @@ use flick_core::ir::memory::LayerIntrinsic;
 use crate::reference::{CauseToken, Data, Error, Value};
 use crate::stdlib;
 
-use super::machine::{End, Machine, OwnerEvidence, RegVal};
+use super::machine::{ColdEnd, End, Machine, OwnerEvidence, RegVal};
 use super::machine_scopes::{OwnerState, ScopeOutcome};
 
 impl Machine<'_, '_> {
@@ -24,7 +24,7 @@ impl Machine<'_, '_> {
                 let id = self.owners.len();
                 self.owners.push(OwnerState::default());
                 let handle = Value::Owner(self.owner_handle(id));
-                self.store_reg(dst, RegVal::Value(handle))
+                self.store_value(dst, handle)
             }
             LayerIntrinsic::OwnerRun => {
                 let task = self.scratch.pop().expect("owner_run task");
@@ -42,12 +42,12 @@ impl Machine<'_, '_> {
                 self.current_owner = owner;
                 self.current_evidence = Some(OwnerEvidence::from_owner(&self.owner_handle(owner)));
                 self.await_task_reg(
-                    RegVal::Value(task),
-                    End::RestoreOwnerEvidence {
+                    RegVal::from_value(task),
+                    End::cold(ColdEnd::RestoreOwnerEvidence {
                         previous,
                         evidence,
                         dst,
-                    },
+                    }),
                 )
             }
             LayerIntrinsic::OwnerClose => self.exec_owner_close(dst),
@@ -62,7 +62,7 @@ impl Machine<'_, '_> {
                     }
                 };
                 let env_val = self.heap.allocate(Data::CapturedEnv { services, refs });
-                self.store_reg(dst, RegVal::Value(env_val))
+                self.store_value(dst, env_val)
             }
             LayerIntrinsic::EnvRun => self.exec_env_run(dst),
             _ => unreachable!("non-manual-scope intrinsic"),
@@ -88,7 +88,7 @@ impl Machine<'_, '_> {
             if let Some(c) = exit_override {
                 self.heap.drop_cause(c)?;
             }
-            return self.store_reg(dst, RegVal::Value(Value::Unit));
+            return self.store_reg(dst, RegVal::Unit);
         }
         let previous = self.current_owner;
         self.begin_close_scope_with_override(
@@ -96,7 +96,7 @@ impl Machine<'_, '_> {
             previous,
             ScopeOutcome::Normal {
                 dst: Some(dst),
-                value: RegVal::Value(Value::Unit),
+                value: RegVal::Unit,
             },
             exit_override,
             false,
@@ -152,16 +152,16 @@ impl Machine<'_, '_> {
         }
         self.heap.drop_value(env_val)?;
         let previous = mem::replace(&mut self.fiber_refs, refs);
-        let inner = End::RestoreEnvRefs { previous, dst };
+        let inner = End::cold(ColdEnd::RestoreEnvRefs { previous, dst });
         let end = if services.is_empty() {
             inner
         } else {
             self.bump_handler_epoch();
-            End::WithServices {
+            End::cold(ColdEnd::WithServices {
                 services,
                 next: Box::new(inner),
-            }
+            })
         };
-        self.await_task_reg(RegVal::Value(task), end)
+        self.await_task_reg(RegVal::from_value(task), end)
     }
 }

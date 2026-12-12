@@ -110,7 +110,7 @@ impl Machine<'_, '_> {
         field: &str,
         slot: usize,
     ) -> Result<Value, Error> {
-        let receiver = self.peek_value(object)?.representation();
+        let receiver = self.peek_value_rep(object)?;
         if let Value::Object(token) = &receiver
             && let Data::Record(fields) = &self.heap.object(token.id)?.data
             && let Some((label, value)) = fields.get(slot)

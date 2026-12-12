@@ -55,12 +55,14 @@ def optimizeOwnedProjFn (bf : BFunction) : BFunction :=
 /-- True when `instr` does not already use Commit-4+ instructions. -/
 def isPreOwnedProj : BInstr → Bool
   | .unpackOwned .. | .performScalar ..
-  | .tryCall .. | .performUnitMemo .. => false
+  | .tryCall .. | .performUnitMemo ..
+  | .callDirect .. | .tailCallDirect .. | .returnMulti .. => false
   | _ => true
 
 /-- Eligible image for `optimizeOwnedProj`: unique function IDs and no prior `.unpackOwned`. -/
 def canOptimizeOwnedProj (bp : BProgram) : Bool :=
   nodupB (bp.functions.map Prod.fst) &&
+  bp.directFunctions.isEmpty &&
   bp.functions.all (fun p => p.2.code.all isPreOwnedProj)
 
 /-- Applies guarded owned-projection unpacking across `bp`. -/

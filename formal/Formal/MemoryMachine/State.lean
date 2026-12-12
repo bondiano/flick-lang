@@ -269,6 +269,7 @@ structure Activation where
 inductive Dest where
   | top
   | bind (localId : Local)
+  | bindMulti (locals : List Local)
   | initGlobal (name : Nat) (binding : Option Local)
   | handle (actId : ActId) (binding : Local)
   | discontinue (contId : ContId) (binding : Local)

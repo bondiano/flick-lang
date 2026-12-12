@@ -7,7 +7,7 @@ use flick_core::ir::memory::AsyncIntrinsic;
 use crate::reference::{Data, DefectSpec, Error, Value};
 use crate::stdlib::{self, primitives};
 
-use super::machine::{End, Machine, OwnerEvidence, RegVal};
+use super::machine::{ColdEnd, End, Machine, OwnerEvidence, RegVal};
 use super::machine_coords::{AllMode, CachedCellState, CachedEntry};
 use super::machine_fibers::{
     FiberOutcome, FiberWaitKind, FiberWaiter, ParkReason, SupervisorHook, TimerAction,
@@ -123,14 +123,14 @@ impl Machine<'_, '_> {
                 self.release_operands()?;
                 #[expect(clippy::cast_precision_loss, reason = "fiber id fits exact f64")]
                 let id = self.active_fiber as f64;
-                self.store_reg(dst, RegVal::Value(Value::Float(id)))
+                self.store_reg(dst, RegVal::Float(id))
             }
             AsyncIntrinsic::EffectYieldNow | AsyncIntrinsic::EffectYieldNowWith => {
                 self.release_operands()?;
                 if self.check_active_interrupt()? {
                     return Ok(());
                 }
-                self.store_reg(dst, RegVal::Value(Value::Unit))?;
+                self.store_reg(dst, RegVal::Unit)?;
                 self.yield_current(None)
             }
             AsyncIntrinsic::EffectSleep => self.exec_effect_sleep(dst),
@@ -153,12 +153,12 @@ impl Machine<'_, '_> {
                 let saved = self.mask_depth;
                 self.mask_depth = 0;
                 self.await_task_reg(
-                    RegVal::Value(task),
-                    End::RestoreMask {
+                    RegVal::from_value(task),
+                    End::cold(ColdEnd::RestoreMask {
                         saved_mask: saved,
                         check_on_exit: false,
                         next: Box::new(End::Store(dst)),
-                    },
+                    }),
                 )
             }
             AsyncIntrinsic::EffectUninterruptibleMask => self.exec_mask_region(true, dst),
@@ -167,11 +167,11 @@ impl Machine<'_, '_> {
                 let task = self.scratch.pop().expect("ensuring body");
                 let fin = self.scratch.pop().expect("ensuring finalizer");
                 self.await_task_reg(
-                    RegVal::Value(task),
-                    End::EnsuringFinish {
-                        finalizer: RegVal::Value(fin),
+                    RegVal::from_value(task),
+                    End::cold(ColdEnd::EnsuringFinish {
+                        finalizer: RegVal::from_value(fin),
                         dst,
-                    },
+                    }),
                 )
             }
             AsyncIntrinsic::EffectOnExitPrimitive => {
@@ -183,33 +183,33 @@ impl Machine<'_, '_> {
                     return Err(Error::ExpectedBoolean);
                 };
                 self.await_task_reg(
-                    RegVal::Value(task),
-                    End::OnExitDecide {
+                    RegVal::from_value(task),
+                    End::cold(ColdEnd::OnExitDecide {
                         interruptible,
-                        decide: RegVal::Value(decide),
+                        decide: RegVal::from_value(decide),
                         dst,
-                    },
+                    }),
                 )
             }
             AsyncIntrinsic::EffectCatchCause => {
                 let task = self.scratch.pop().expect("catch_cause body");
                 let handler = self.scratch.pop().expect("catch_cause handler");
                 self.await_task_reg(
-                    RegVal::Value(task),
-                    End::CatchCause {
-                        handler: RegVal::Value(handler),
+                    RegVal::from_value(task),
+                    End::cold(ColdEnd::CatchCause {
+                        handler: RegVal::from_value(handler),
                         dst,
-                    },
+                    }),
                 )
             }
             AsyncIntrinsic::EffectOrDie => {
                 let task = self.scratch.pop().expect("or_die task");
-                self.await_task_reg(RegVal::Value(task), End::OrDie { dst })
+                self.await_task_reg(RegVal::from_value(task), End::OrDie { dst })
             }
             AsyncIntrinsic::EffectTimed => {
                 let task = self.scratch.pop().expect("timed task");
                 let start_ns = self.virtual_now_ns;
-                self.await_task_reg(RegVal::Value(task), End::TimedFinish { start_ns, dst })
+                self.await_task_reg(RegVal::from_value(task), End::TimedFinish { start_ns, dst })
             }
             AsyncIntrinsic::EffectCached => self.exec_cached(None, false, dst),
             AsyncIntrinsic::EffectCachedWithTtl => self.exec_cached_with_ttl(false, dst),
@@ -257,7 +257,7 @@ impl Machine<'_, '_> {
             execution: self.execution,
             id: child_id,
         });
-        self.store_reg(dst, RegVal::Value(handle))
+        self.store_value(dst, handle)
     }
 
     pub(super) fn fiber_id_of(&self, val: &Value) -> Result<usize, Error> {
@@ -286,12 +286,12 @@ impl Machine<'_, '_> {
             .is_some_and(|r| !matches!(r.outcome, FiberOutcome::Running));
         if done {
             return match kind {
-                FiberWaitKind::Interrupt(d) => self.store_reg(d, RegVal::Value(Value::Unit)),
+                FiberWaitKind::Interrupt(d) => self.store_reg(d, RegVal::Unit),
                 FiberWaitKind::Join(d) => match &self.fiber_table[&target].outcome {
                     FiberOutcome::Success(v) => {
                         let rep = v.representation();
                         let dup = self.heap.dup(&rep)?;
-                        self.store_reg(d, RegVal::Value(dup))
+                        self.store_value(d, dup)
                     }
                     FiberOutcome::Failure(c) => {
                         let dup = self.heap.dup_cause(c)?;
@@ -303,7 +303,7 @@ impl Machine<'_, '_> {
                 },
                 FiberWaitKind::Await(d) => {
                     let exit = self.fiber_outcome_to_exit(target)?;
-                    self.store_reg(d, RegVal::Value(exit))
+                    self.store_value(d, exit)
                 }
                 FiberWaitKind::CoordDone { .. } => Ok(()),
             };
@@ -326,7 +326,7 @@ impl Machine<'_, '_> {
             .get(&target)
             .is_some_and(|r| !matches!(r.outcome, FiberOutcome::Running));
         if done {
-            return self.store_reg(dst, RegVal::Value(Value::Unit));
+            return self.store_reg(dst, RegVal::Unit);
         }
         let me = self.active_fiber;
         let kind = FiberWaitKind::Interrupt(dst);
@@ -345,7 +345,7 @@ impl Machine<'_, '_> {
         }
         match ns {
             Some(0) => {
-                self.store_reg(dst, RegVal::Value(Value::Unit))?;
+                self.store_reg(dst, RegVal::Unit)?;
                 self.yield_current(None)
             }
             None => self.park_current(ParkReason::Never),
@@ -366,13 +366,13 @@ impl Machine<'_, '_> {
             outer_mask: outer,
         });
         self.apply_reg(
-            RegVal::Value(f),
-            RegVal::Value(restore),
-            End::RestoreMask {
+            RegVal::from_value(f),
+            RegVal::from_value(restore),
+            End::cold(ColdEnd::RestoreMask {
                 saved_mask: outer,
                 check_on_exit: true,
                 next: Box::new(End::Store(dst)),
-            },
+            }),
             false,
         )
     }
@@ -404,9 +404,9 @@ impl Machine<'_, '_> {
                 id,
             });
             let pair = self.heap.construct("$tuple", vec![run_task, inv_task])?;
-            self.store_reg(dst, RegVal::Value(pair))
+            self.store_value(dst, pair)
         } else {
-            self.store_reg(dst, RegVal::Value(run_task))
+            self.store_value(dst, run_task)
         }
     }
 }

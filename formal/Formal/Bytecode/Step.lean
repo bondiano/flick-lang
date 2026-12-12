@@ -273,7 +273,10 @@ def stepCode (bp : BProgram) (s : State) : StepAction :=
       | some (code, pc) =>
           match bp.instrAt code pc with
           | some instr => stepInstr bp s { frame with pc := some (code, pc + 1) } rest instr
-          | none => .pure .halt_fault (s.halt (.fault .invalidCode))
+          | none =>
+              match bp.directInstrAt code pc with
+              | some instr => stepInstr bp s { frame with pc := some (code, pc + 1) } rest instr
+              | none => .pure .halt_fault (s.halt (.fault .invalidCode))
       | none => .pure .halt_fault (s.halt (.fault .invalidCode))
 
 /-- One deterministic step of the bytecode machine before host resolution. -/

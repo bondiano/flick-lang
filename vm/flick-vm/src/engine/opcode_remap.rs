@@ -4,7 +4,9 @@
 //! no wildcard arm so adding an instruction without defining its remapping is a
 //! hard compile error.
 
-use super::opcode::{ClosureSpecOp, CompiledHandlerOp, Instr, TryCallOp, ValueSource};
+use super::opcode::{
+    ClosureSpecOp, CompiledHandlerOp, DirectCallOp, Instr, TryCallOp, ValueSource,
+};
 
 fn remap_source(vs: ValueSource, map_slot: &impl Fn(usize) -> usize) -> ValueSource {
     match vs {
@@ -267,6 +269,23 @@ impl Instr {
                     sel_captures: map_slots(&op.sel_captures, &ms),
                     hit_pc: mp(op.hit_pc),
                 })),
+                Self::CallDirect(op) => Self::CallDirect(Box::new(DirectCallOp {
+                    dsts: map_slots(&op.dsts, &ms),
+                    code: op.code,
+                    args: map_slots(&op.args, &ms),
+                    guard_globals: op.guard_globals.clone(),
+                    hit_pc: mp(op.hit_pc),
+                })),
+                Self::TailCallDirect(op) => Self::TailCallDirect(Box::new(DirectCallOp {
+                    dsts: map_slots(&op.dsts, &ms),
+                    code: op.code,
+                    args: map_slots(&op.args, &ms),
+                    guard_globals: op.guard_globals.clone(),
+                    hit_pc: mp(op.hit_pc),
+                })),
+                Self::ReturnMulti { values } => Self::ReturnMulti {
+                    values: map_slots(values, &ms),
+                },
             }
         )
     }

@@ -12,7 +12,7 @@ use super::machine_scopes::{BracketOutcome, ClosingScopeState, ScopeOutcome};
 #[derive(Default)]
 pub(super) struct CapturedFrames {
     pub(super) frames: Vec<Frame>,
-    pub(super) registers: Vec<Option<RegVal>>,
+    pub(super) registers: Vec<RegVal>,
 }
 
 pub(super) enum TransferNext {
@@ -92,7 +92,7 @@ impl Machine<'_, '_> {
             return self.finish_discard();
         };
         let mut roots = Vec::new();
-        for reg in regs.into_iter().flatten() {
+        for reg in regs {
             Self::reg_into_roots(reg, &mut roots);
         }
         self.heap.drop_values(roots)?;
@@ -125,12 +125,12 @@ impl Machine<'_, '_> {
             TransferNext::ReturnNone { dst } | TransferNext::DeliverNone { dst } => {
                 self.restore_evidence();
                 let none = self.heap.construct("Prelude.Option.None", vec![])?;
-                self.store_reg(dst, RegVal::Value(none))?;
+                self.store_value(dst, none)?;
             }
             TransferNext::FinishGenerateStrict { dst, items } => {
                 self.restore_evidence();
                 let list = self.heap.construct("$list", items)?;
-                self.store_reg(dst, RegVal::Value(list))?;
+                self.store_value(dst, list)?;
             }
             TransferNext::ResumeRunning { saved_failure, .. } => {
                 self.restore_evidence();
@@ -145,7 +145,7 @@ impl Machine<'_, '_> {
             TransferNext::FinishCutoff => {
                 let mut frame = self.frames.pop().expect("cutoff cleanup frame");
                 let mut roots = Vec::new();
-                for reg in self.registers.drain(frame.base..).flatten() {
+                for reg in self.registers.drain(frame.base..) {
                     Self::reg_into_roots(reg, &mut roots);
                 }
                 self.heap.drop_values(roots)?;

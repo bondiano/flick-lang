@@ -3,7 +3,7 @@
 //! Constructor names come directly from [`Instr::meta`]'s `lean_ctor` field.
 
 use super::lean_cert_ir::{LeanIds, list};
-use super::opcode::{ClosureSpecOp, Instr, Prepared, TryCallOp};
+use super::opcode::{ClosureSpecOp, DirectCallOp, Instr, Prepared, TryCallOp};
 
 #[allow(clippy::too_many_lines)]
 pub(super) fn opt_instr(ids: &mut LeanIds, image: &Prepared, instr: &Instr) -> Option<String> {
@@ -105,6 +105,29 @@ pub(super) fn opt_instr(ids: &mut LeanIds, image: &Prepared, instr: &Instr) -> O
                 list(sel_captures),
             )
         }
+        Instr::CallDirect(op) | Instr::TailCallDirect(op) => {
+            let DirectCallOp {
+                dsts,
+                code,
+                args,
+                guard_globals,
+                hit_pc,
+            } = op.as_ref();
+            let c_ir = image.ir_codes[*code];
+            let guards = list(guard_globals.iter().map(|&(g, init)| {
+                format!(
+                    "({}, {})",
+                    ids.name(&image.global_names[g]),
+                    image.ir_codes[init]
+                )
+            }));
+            format!(
+                ".{ctor} {} {c_ir} {} {guards} {hit_pc}",
+                list(dsts),
+                list(args),
+            )
+        }
+        Instr::ReturnMulti { values } => format!(".{ctor} {}", list(values)),
         _ => return None,
     };
     Some(rendered)

@@ -239,6 +239,13 @@ fn check_pure_unit_arm(
                 | Instr::Closure { code: target, .. } => {
                     worklist.push(*target);
                 }
+                Instr::CallDirect(op) | Instr::TailCallDirect(op) => {
+                    if session_mode && !op.guard_globals.is_empty() {
+                        return None;
+                    }
+                    guards.extend(op.guard_globals.iter().copied());
+                    worklist.push(op.code);
+                }
                 Instr::ClosureSpec(op) => {
                     if !op.hoisted.is_empty() {
                         return None;
@@ -313,6 +320,7 @@ const fn is_pure_local_instr(instr: &Instr) -> bool {
             | Instr::Jump { .. }
             | Instr::Return { .. }
             | Instr::ReturnUnit
+            | Instr::ReturnMulti { .. }
             | Instr::LoopExit { .. }
             | Instr::Apply { .. }
             | Instr::TailApply { .. }

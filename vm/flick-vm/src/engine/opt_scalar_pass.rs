@@ -180,6 +180,71 @@ fn match_unsafe_div_rem_closure(func: &CompiledFunction) -> Option<bool> {
     }
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "mirrors translate_div_rem_call state slices in the scalar loop pass"
+)]
+pub(super) fn translate_div_rem_direct(
+    prepared: &Prepared,
+    session_mode: bool,
+    op: &super::opcode::DirectCallOp,
+    pc: usize,
+    len: usize,
+    state: &mut [RegTy],
+    entry_states: &mut [Option<Vec<RegTy>>],
+    guard_globals: &mut BTreeSet<(usize, usize)>,
+    vregs: &[u8],
+) -> Option<UnfoldedScalarOp> {
+    if op.dsts.len() != 1
+        || op.args.len() != 2
+        || op.hit_pc <= pc
+        || op.hit_pc >= len
+        || (session_mode && !op.guard_globals.is_empty())
+    {
+        return None;
+    }
+    let (l, r) = (op.args[0], op.args[1]);
+    if l == r || *state.get(l)? != RegTy::Int || *state.get(r)? != RegTy::Int {
+        return None;
+    }
+    let is_rem = match_unsafe_div_rem_direct(prepared.functions.get(op.code)?)?;
+    state[l] = RegTy::Uninit;
+    state[r] = RegTy::Uninit;
+    *state.get_mut(op.dsts[0])? = RegTy::Int;
+    guard_globals.extend(op.guard_globals.iter().copied());
+    if !merge_state(entry_states, op.hit_pc, state) {
+        return None;
+    }
+    Some(UnfoldedScalarOp::IntUnsafeDivRem {
+        dst: vregs[op.dsts[0]],
+        is_rem,
+        left: vregs[l],
+        right: vregs[r],
+    })
+}
+
+fn match_unsafe_div_rem_direct(func: &CompiledFunction) -> Option<bool> {
+    if func.params.len() != 2 || func.instructions.len() != 2 {
+        return None;
+    }
+    let (lhs_slot, rhs_slot) = (func.params[0], func.params[1]);
+    let Instr::Primitive {
+        dst,
+        kind: kind @ (Intrinsic::IntUnsafeDiv | Intrinsic::IntUnsafeRem),
+        args,
+    } = &func.instructions[0]
+    else {
+        return None;
+    };
+    if args.as_slice() != [lhs_slot, rhs_slot] {
+        return None;
+    }
+    match &func.instructions[1] {
+        Instr::Return { value } if value == dst => Some(*kind == Intrinsic::IntUnsafeRem),
+        _ => None,
+    }
+}
+
 pub(super) const fn map_int_cmp(op: BinOp) -> Option<IntCmpOp> {
     match op {
         BinOp::Eq | BinOp::Same => Some(IntCmpOp::Eq),

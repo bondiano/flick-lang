@@ -55,6 +55,11 @@ theorem stepReturn_rel (htr : translate p = .ok bp) {s b : State} (ho : Outside 
   | bind x =>
       obtain ⟨y, rfl, rfl⟩ := destRel_some hd rfl
       exact deliverToFrame_rel ho hs val
+  | bindMulti _ =>
+      obtain ⟨-, rfl⟩ := hd
+      simp only [stepReturn, Dest.rebind, hheap]
+      refine halt_of ?_ _
+      exact hcore (by core_tac ho) rfl rfl rfl rfl
   | initGlobal name bnd =>
       obtain ⟨hbind, rfl⟩ := hd
       simp only [Dest.binding] at hbind; subst hbind

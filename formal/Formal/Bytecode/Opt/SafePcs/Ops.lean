@@ -9,8 +9,9 @@ namespace Flick.Bytecode
 open Flick.MemoryMachine
 
 set_option maxHeartbeats 600000 in
-theorem stepOp_safe {Bad : CodeId → Nat → Prop} (h0 : ∀ c, ¬ Bad c 0)
-    {bp : BProgram} {s : State} {f : Frame} {rest : List Frame}
+theorem stepOp_safe_in {Bad : CodeId → Nat → Prop}
+    {bp : BProgram} (h0 : ∀ c, (bp.shell.getFunction c).isSome = true → ¬ Bad c 0)
+    {s : State} {f : Frame} {rest : List Frame}
     {dst : Local} {op : MemOp}
     (hf : FrameSafe Bad f) (hrest : FramesSafe Bad rest)
     (hms : ModeSafe Bad s.mode)
@@ -115,7 +116,7 @@ theorem stepOp_safe {Bad : CodeId → Nat → Prop} (h0 : ∀ c, ¬ Bad c 0)
             rcases hg with rfl | hg
             · intro c pc hp; rw [takeLocal_pc ht] at hp; exact hf c pc hp
             · exact hrest g hg
-          exact actionSafe_pure (awaitTaskVal_safe h0 _ p.1 (.bind dst) h1 hcs hfbs)
+          exact actionSafe_pure (awaitTaskVal_safe_in h0 _ p.1 (.bind dst) h1 hcs hfbs)
   | apply fn arg =>
       dsimp only [stepOp, State.halt]
       split
@@ -125,7 +126,7 @@ theorem stepOp_safe {Bad : CodeId → Nat → Prop} (h0 : ∀ c, ¬ Bad c 0)
           rcases hg with rfl | hg
           · intro c pc hp; rw [takeLocals_pc ht] at hp; exact hf c pc hp
           · exact hrest g hg
-        exact actionSafe_pure (applyClosureVal_safe h0 _ _ _ (.bind dst) h1 hcs hfbs)
+        exact actionSafe_pure (applyClosureVal_safe_in h0 _ _ _ (.bind dst) h1 hcs hfbs)
       · exact actionSafe_pure ⟨hframes, trivial, hcs, hfbs⟩
   | call _ _ | loop_ _ _ _ | functionBoundary _ _ | generateStrict _ _ =>
       dsimp only [stepOp]
@@ -140,7 +141,7 @@ theorem stepOp_safe {Bad : CodeId → Nat → Prop} (h0 : ∀ c, ¬ Bad c 0)
             · exact hrest g hg
           cases hp : pushCallFrame bp.shell _ _ _ _ with
           | none => exact actionSafe_stuck
-          | some s' => exact actionSafe_pure (pushCallFrame_safe h0 rfl hp h1 hcs hfbs)
+          | some s' => exact actionSafe_pure (pushCallFrame_safe_in h0 rfl hp h1 hcs hfbs)
   | within ownerL code args | withOwnerEvidence ownerL code args =>
       dsimp only [stepOp]
       cases ht : takeLocals f (ownerL :: args) with
@@ -158,7 +159,7 @@ theorem stepOp_safe {Bad : CodeId → Nat → Prop} (h0 : ∀ c, ¬ Bad c 0)
               cases hd <;> dsimp only <;> (try exact actionSafe_pure ⟨hframes, trivial, hcs, hfbs⟩) <;> (
                 cases hp : pushCallFrame bp.shell _ code vs _ with
                 | none => exact actionSafe_stuck
-                | some s' => exact actionSafe_pure (pushCallFrame_safe h0 rfl hp h1 hcs hfbs))
+                | some s' => exact actionSafe_pure (pushCallFrame_safe_in h0 rfl hp h1 hcs hfbs))
   | global name =>
       dsimp only [stepOp]
       cases ({ s with frames := f :: rest } : State).getGlobal name with
@@ -174,14 +175,14 @@ theorem stepOp_safe {Bad : CodeId → Nat → Prop} (h0 : ∀ c, ¬ Bad c 0)
               dsimp only
               cases hp : pushCallFrame bp.shell _ code [] _ with
               | none => exact actionSafe_stuck
-              | some s' => exact actionSafe_pure (pushCallFrame_safe h0 rfl hp hframes hcs hfbs)
+              | some s' => exact actionSafe_pure (pushCallFrame_safe_in h0 rfl hp hframes hcs hfbs)
   | method _ _ =>
       dsimp only [stepOp]
       repeat' (
         first
         | exact actionSafe_pure (hstore _ f dst _ rfl hms hcs hfbs)
         | exact actionSafe_pure ⟨hframes, trivial, hcs, hfbs⟩
-        | exact actionSafe_pure (applyClosureVal_safe h0 _ _ _ _ hframes hcs hfbs)
+        | exact actionSafe_pure (applyClosureVal_safe_in h0 _ _ _ _ hframes hcs hfbs)
         | split)
   | handle _ _ _ _ =>
       dsimp only [stepOp, stepHandle]
@@ -198,7 +199,7 @@ theorem stepOp_safe {Bad : CodeId → Nat → Prop} (h0 : ∀ c, ¬ Bad c 0)
                 rcases hg with rfl | hg
                 · intro c pc hp; rw [takeLocals_pc ht] at hp; exact hf c pc hp
                 · exact hrest g hg
-              exact actionSafe_pure (applyClosureVal_safe h0 _ bodyVal .unit _ h1 hcs hfbs)
+              exact actionSafe_pure (applyClosureVal_safe_in h0 _ bodyVal .unit _ h1 hcs hfbs)
   | perform _ _ _ _ =>
       dsimp only [stepOp, stepPerform]
       cases ht : takeLocals f _ with
@@ -217,11 +218,11 @@ theorem stepOp_safe {Bad : CodeId → Nat → Prop} (h0 : ∀ c, ¬ Bad c 0)
               obtain ⟨hcap, hbel⟩ := findHandlerFrame_safe (by intro _ h; cases h) h1 hfind
               dsimp only
               cases iop.cls with
-              | tail => exact actionSafe_pure (applyClosureVal_safe h0 _ _ _ _ h1 hcs hfbs)
+              | tail => exact actionSafe_pure (applyClosureVal_safe_in h0 _ _ _ _ h1 hcs hfbs)
               | abort => exact actionSafe_pure ⟨hbel, hcap, hcs, hfbs⟩
               | control =>
                   exact actionSafe_pure
-                    (applyClosureVal_safe h0 _ _ _ _ hbel (setCont_safe hcap hcs) hfbs)
+                    (applyClosureVal_safe_in h0 _ _ _ _ hbel (setCont_safe hcap hcs) hfbs)
   | loopExit id val =>
       dsimp only [stepOp]
       cases ht : takeLocals f val.toList with
@@ -312,12 +313,26 @@ theorem stepOp_safe {Bad : CodeId → Nat → Prop} (h0 : ∀ c, ¬ Bad c 0)
                 simp only [List.mem_cons] at hfb
                 rcases hfb with rfl | hfb
                 · dsimp only
-                  repeat' (
-                    first
-                    | split
-                    | (intro g hg; simp only [List.mem_singleton] at hg; subst g;
-                       exact enterFrame_safe h0 rfl _ _ _ _ _)
-                    | (intro _ hg; cases hg))
+                  cases p.1.headD .unit with
+                  | obj cid =>
+                      dsimp only
+                      cases s.heap.get cid with
+                      | none => intro _ hg; cases hg
+                      | some e =>
+                          rcases e with ⟨_, obj⟩
+                          cases obj with
+                          | task code _ =>
+                              dsimp only
+                              cases hfn : bp.shell.getFunction code with
+                              | none => intro _ hg; cases hg
+                              | some fn =>
+                                  dsimp only
+                                  split
+                                  · intro g hg; simp only [List.mem_singleton] at hg; subst g
+                                    exact enterFrame_safe_at rfl code (h0 code (by rw [hfn]; rfl)) fn _ _ _
+                                  · intro _ hg; cases hg
+                          | _ => intro _ hg; cases hg
+                  | _ => intro _ hg; cases hg
                 · exact hfbs fb hfb)
           | fiberInterrupt =>
               dsimp only [stepIntrinsic, faultDrop]
@@ -348,7 +363,17 @@ theorem stepOp_safe {Bad : CodeId → Nat → Prop} (h0 : ∀ c, ¬ Bad c 0)
                 | exact actionSafe_pure ⟨hframes, trivial, hcs, hfbs⟩
                 | exact actionSafe_pure ⟨h1, trivial, hcs, hfbs⟩
                 | exact actionSafe_pure (hstore _ p.2 dst _ (takeLocals_pc ht) hms hcs hfbs)
-                | exact actionSafe_pure (applyClosureVal_safe h0 _ _ _ _ h1 hcs hfbs)
-                | exact actionSafe_pure (awaitTaskVal_safe h0 _ _ _ h1 hcs hfbs))
+                | exact actionSafe_pure (applyClosureVal_safe_in h0 _ _ _ _ h1 hcs hfbs)
+                | exact actionSafe_pure (awaitTaskVal_safe_in h0 _ _ _ h1 hcs hfbs))
+
+theorem stepOp_safe {Bad : CodeId → Nat → Prop} (h0 : ∀ c, ¬ Bad c 0)
+    {bp : BProgram} {s : State} {f : Frame} {rest : List Frame}
+    {dst : Local} {op : MemOp}
+    (hf : FrameSafe Bad f) (hrest : FramesSafe Bad rest)
+    (hms : ModeSafe Bad s.mode)
+    (hcs : ∀ p ∈ s.continuations, ContSafe Bad p.2)
+    (hfbs : ∀ fb ∈ s.fibers, FramesSafe Bad fb.frames) :
+    ActionSafe Bad (stepOp bp.shell s f rest dst op) :=
+  stepOp_safe_in (fun c _ => h0 c) hf hrest hms hcs hfbs
 
 end Flick.Bytecode

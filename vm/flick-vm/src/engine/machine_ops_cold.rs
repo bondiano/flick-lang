@@ -25,25 +25,25 @@ impl Machine<'_, '_> {
         match instr {
             Instr::String { dst, value } => {
                 let val = self.heap.literal(&Lit::String(value.clone()))?;
-                self.store_raw(*dst, RegVal::Value(val));
+                self.store_raw(*dst, RegVal::from_value(val));
             }
             Instr::BigInt { dst, value } => {
                 let val = self.heap.literal(&Lit::BigInt(value.clone()))?;
-                self.store_raw(*dst, RegVal::Value(val));
+                self.store_raw(*dst, RegVal::from_value(val));
             }
             Instr::Label { dst, value } => {
                 let val = self.heap.allocate(Data::Label(value.clone()));
-                self.store_raw(*dst, RegVal::Value(val));
+                self.store_raw(*dst, RegVal::from_value(val));
             }
             Instr::ServiceTag { dst, key } => {
                 let val = self.heap.service_tag(key)?;
-                self.store_raw(*dst, RegVal::Value(val));
+                self.store_raw(*dst, RegVal::from_value(val));
             }
             Instr::ReadOwnerEvidence { dst } => {
                 let value = self
                     .current_evidence
                     .map_or(Value::Unit, super::machine_state::OwnerEvidence::value);
-                self.store_raw(*dst, RegVal::Value(value));
+                self.store_raw(*dst, RegVal::from_value(value));
             }
             Instr::StringPredicate {
                 dst,
@@ -94,24 +94,24 @@ impl Machine<'_, '_> {
                     .zip(mem::take(&mut self.scratch))
                     .collect();
                 let val = self.heap.reuse_record(candidate, fields_owned)?;
-                self.store_reg(*dst, RegVal::Value(val))?;
+                self.store_value(*dst, val)?;
             }
             Instr::BoxAggregate { dst, value, layout } => {
                 self.stage_slots(&[*value])?;
                 let agg = self.scratch.pop().expect("aggregate");
                 let boxed = self.heap.box_aggregate(agg, layout.as_deref().cloned())?;
-                self.store_reg(*dst, RegVal::Value(boxed))?;
+                self.store_value(*dst, boxed)?;
             }
             Instr::UnboxBorrow { dst, object } => {
-                let receiver = self.peek_value(*object)?.representation();
+                let receiver = self.peek_value_rep(*object)?;
                 let val = self.heap.unbox_borrow(&receiver)?;
-                self.store_reg(*dst, RegVal::Value(val))?;
+                self.store_value(*dst, val)?;
             }
             Instr::UnboxConsume { dst, object } => {
                 self.stage_slots(&[*object])?;
                 let boxed = self.scratch.pop().expect("boxed aggregate");
                 let val = self.heap.unbox_consume(boxed)?;
-                self.store_reg(*dst, RegVal::Value(val))?;
+                self.store_value(*dst, val)?;
             }
             Instr::Update {
                 dst,
@@ -130,7 +130,7 @@ impl Machine<'_, '_> {
                 object,
                 pattern,
             } => {
-                let receiver = self.peek_value(*object)?.representation();
+                let receiver = self.peek_value_rep(*object)?;
                 let val = patterns::execute(
                     self.heap,
                     &receiver,
@@ -138,7 +138,7 @@ impl Machine<'_, '_> {
                     &mut self.fuel,
                     &mut self.scratch,
                 )?;
-                self.store_reg(*dst, RegVal::Value(val))?;
+                self.store_value(*dst, val)?;
             }
             Instr::Task {
                 dst,
@@ -159,10 +159,10 @@ impl Machine<'_, '_> {
                     contents: Some(contents),
                 });
                 let id = root.object_id().expect("var object id");
-                self.frame_mut().vars.push(root);
+                self.frame_mut().push_var(root);
                 self.store_raw(
                     *dst,
-                    RegVal::Value(Value::Var(VarHandle {
+                    RegVal::from_value(Value::Var(VarHandle {
                         id,
                         execution: self.execution,
                     })),
@@ -337,10 +337,13 @@ impl Machine<'_, '_> {
             | Instr::GuardInlined { .. }
             | Instr::Call { .. }
             | Instr::TailCall { .. }
+            | Instr::CallDirect(_)
+            | Instr::TailCallDirect(_)
             | Instr::Apply { .. }
             | Instr::TailApply { .. }
             | Instr::Return { .. }
             | Instr::ReturnUnit
+            | Instr::ReturnMulti { .. }
             | Instr::Global { .. }
             | Instr::MatchFlag { .. }
             | Instr::MatchBranch { .. }

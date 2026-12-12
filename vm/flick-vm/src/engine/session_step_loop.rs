@@ -166,7 +166,7 @@ impl Machine<'_, '_> {
                     .arguments
                     .pop_front()
                     .expect("top application has an argument");
-                let res = self.apply_reg(callee, RegVal::Value(arg), End::Top, false);
+                let res = self.apply_reg(callee, RegVal::from_value(arg), End::Top, false);
                 self.handle_sandbox_step_result(res)?;
             } else if !self.frames.is_empty() {
                 let (code, pc) = {

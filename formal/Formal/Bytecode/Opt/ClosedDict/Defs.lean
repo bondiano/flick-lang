@@ -12,14 +12,16 @@ open Flick.MemoryMachine
 def isBaseOrFusedNonPool : BInstr → Bool
   | .loadPool .. | .closureSpec .. | .move .. | .jump ..
   | .guardInlined .. | .unpackOwned .. | .performScalar ..
-  | .tryCall .. | .performUnitMemo .. => false
+  | .tryCall .. | .performUnitMemo ..
+  | .callDirect .. | .tailCallDirect .. | .returnMulti .. => false
   | _ => true
 
 /-- True when `instr` never jumps to target `badPc`. -/
 def instrAvoidsPc (badPc : Nat) : BInstr → Bool
   | .branch _ t e | .compareBranch _ _ _ t e | .matchBranch _ _ t e =>
       t != badPc && e != badPc
-  | .loadPool _ _ h | .unpackOwned _ _ _ h | .tryCall _ _ _ _ _ _ _ _ h => h != badPc
+  | .loadPool _ _ h | .unpackOwned _ _ _ h | .tryCall _ _ _ _ _ _ _ _ h
+  | .callDirect _ _ _ _ h | .tailCallDirect _ _ _ _ h => h != badPc
   | .closureSpec _ _ _ _ _ _ _ h => h == 0 || h != badPc
   | .jump t => t != badPc
   | .guardInlined _ m => m != badPc
@@ -55,6 +57,7 @@ def poolFunction (pool : List BPoolEntry) (bf : BFunction) :
 def canPoolClosedDicts (bp : BProgram) : Bool :=
   nodupB (bp.functions.map Prod.fst) &&
   bp.dictPool.isEmpty &&
+  bp.directFunctions.isEmpty &&
   bp.functions.all (fun p => p.2.code.all isBaseOrFusedNonPool)
 
 /-- Folds `poolFunction` across a function table, accumulating `dictPool`. -/

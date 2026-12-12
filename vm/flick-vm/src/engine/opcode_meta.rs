@@ -264,6 +264,9 @@ define_opcode_table! {
     PerformScalar => ("perform_scalar", Some("performScalar"), Impure, WorkerCond, Never, Dynamic, Call),
     TryCall => ("try_call", Some("tryCall"), Impure, WalkTargets, Never, Dynamic, GuardJump),
     PerformUnitMemo => ("perform_unit_memo", Some("performUnitMemo"), Impure, WorkerCond, Never, Dynamic, Call),
+    CallDirect => ("call_direct", Some("callDirect"), Pure, WalkTargets, Always, Dynamic, GuardJump),
+    TailCallDirect => ("tail_call_direct", Some("tailCallDirect"), Pure, WalkTargets, Always, Dynamic, GuardJump),
+    ReturnMulti => ("return_multi", Some("returnMulti"), Impure, Local, Never, Fixed(1), Terminator),
 }
 
 const _: () = assert!(

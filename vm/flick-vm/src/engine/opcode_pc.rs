@@ -29,6 +29,7 @@ impl Instr {
             }
             Self::LoadPool { hit_pc, .. } | Self::UnpackOwned { hit_pc, .. } => f(*hit_pc),
             Self::TryCall(op) => f(op.hit_pc),
+            Self::CallDirect(op) | Self::TailCallDirect(op) => f(op.hit_pc),
             Self::ClosureSpec(op) => {
                 if op.hit_pc != 0 {
                     f(op.hit_pc);
@@ -134,6 +135,7 @@ impl Instr {
             | Self::MatchFail
             | Self::Return { .. }
             | Self::ReturnUnit
+            | Self::ReturnMulti { .. }
             | Self::Move { .. }
             | Self::PerformScalar { .. }
             | Self::PerformUnitMemo { .. } => {}
@@ -169,6 +171,9 @@ impl Instr {
                 *hit_pc = map_pc(*hit_pc);
             }
             Self::TryCall(op) => {
+                op.hit_pc = map_pc(op.hit_pc);
+            }
+            Self::CallDirect(op) | Self::TailCallDirect(op) => {
                 op.hit_pc = map_pc(op.hit_pc);
             }
             Self::ClosureSpec(op) => {
@@ -280,6 +285,7 @@ impl Instr {
             | Self::MatchFail
             | Self::Return { .. }
             | Self::ReturnUnit
+            | Self::ReturnMulti { .. }
             | Self::Move { .. }
             | Self::PerformScalar { .. }
             | Self::PerformUnitMemo { .. } => {}

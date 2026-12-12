@@ -12,7 +12,7 @@ use crate::reference::program::test_helpers::{
 use crate::reference::{CauseToken, Error, LanguageExit, TestCaseResult, Value};
 use crate::stdlib::{DEFAULT_VIRTUAL_NOW_NS, FIBER_QUANTUM};
 
-use super::super::machine::{End, Machine, MainStage, OwnerEvidence, RegVal};
+use super::super::machine::{ColdEnd, End, Machine, MainStage, OwnerEvidence, RegVal};
 use super::super::machine_scopes::OwnerState;
 use super::super::stepper::StepLoopExit;
 
@@ -147,12 +147,7 @@ impl Machine<'_, '_> {
         #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
         let prev_wall = self.arm_wall_deadline(deadline);
         let run_res = self
-            .apply_reg(
-                RegVal::Value(body),
-                RegVal::Value(Value::Unit),
-                End::Top,
-                false,
-            )
+            .apply_reg(RegVal::from_value(body), RegVal::Unit, End::Top, false)
             .and_then(|()| self.run_with_timeout(deadline));
         #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
         {
@@ -191,12 +186,12 @@ impl Machine<'_, '_> {
         let prev_wall = self.arm_wall_deadline(deadline);
         let run_res = self
             .await_task_reg(
-                RegVal::Value(task),
-                End::CloseScope {
+                RegVal::from_value(task),
+                End::cold(ColdEnd::CloseScope {
                     owner,
                     previous,
                     dst: None,
-                },
+                }),
             )
             .and_then(|()| self.run_with_timeout(deadline));
         #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]

@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 
 use flick_core::ir::memory::CodeId;
 
-use super::machine::{End, Frame, LoopState, RegVal};
+use super::machine::{ColdEnd, End, Frame, LoopState, RegVal};
 use super::machine_generators::GeneratorRun;
 use super::machine_handlers::InstalledOperation;
 use super::machine_scopes::{BracketOutcome, ClosingScopeState, Finalizer, ScopeOutcome};
@@ -39,8 +39,8 @@ fn pin_opt_reg(image: &Prepared, reg: Option<&RegVal>, out: &mut BTreeSet<CodeId
     }
 }
 
-fn pin_regs(image: &Prepared, regs: &[Option<RegVal>], out: &mut BTreeSet<CodeId>) {
-    for reg in regs.iter().flatten() {
+fn pin_regs(image: &Prepared, regs: &[RegVal], out: &mut BTreeSet<CodeId>) {
+    for reg in regs {
         pin_reg(image, reg, out);
     }
 }
@@ -83,62 +83,67 @@ fn pin_closing_scope(image: &Prepared, state: &ClosingScopeState, out: &mut BTre
 
 fn pin_end(image: &Prepared, end: &End, out: &mut BTreeSet<CodeId>) {
     match end {
-        End::Loop(state) => pin_loop(image, state, out),
-        End::Try { selector, .. } => pin_reg(image, selector, out),
-        End::CatchDefect { handler, .. } | End::CatchCause { handler, .. } => {
-            pin_reg(image, handler, out);
-        }
         End::ClosingScope { state } => pin_closing_scope(image, state, out),
-        End::AcquireRegister { release, .. } => pin_reg(image, release, out),
-        End::BracketUse {
-            use_fn, release_fn, ..
-        } => {
-            pin_reg(image, use_fn, out);
-            pin_reg(image, release_fn, out);
-        }
-        End::BracketRelease { release_fn, .. } => pin_reg(image, release_fn, out),
-        End::BracketFinish { outcome, .. }
-        | End::EnsuringDone { outcome, .. }
-        | End::OnExitRunFin { outcome, .. }
-        | End::OnExitFinish { outcome, .. } => pin_bracket_outcome(image, outcome, out),
-        End::EnsuringFinish { finalizer, .. } => pin_reg(image, finalizer, out),
-        End::OnExitDecide { decide, .. } => pin_reg(image, decide, out),
-        End::DiscardCleanupDone { paused, .. } | End::OnExitDiscardRunFin { paused, .. } => {
-            pin_discard(image, paused, out);
-        }
-        End::RestoreMask { next, .. }
-        | End::CachedComplete { next, .. }
-        | End::WithServices { next, .. } => pin_end(image, next, out),
+        End::CachedComplete { next, .. } => pin_end(image, next, out),
+        End::Cold(cold) => match cold.as_ref() {
+            ColdEnd::Loop(state) => pin_loop(image, state, out),
+            ColdEnd::Try { selector, .. } => pin_reg(image, selector, out),
+            ColdEnd::CatchDefect { handler, .. } | ColdEnd::CatchCause { handler, .. } => {
+                pin_reg(image, handler, out);
+            }
+            ColdEnd::AcquireRegister { release, .. } => pin_reg(image, release, out),
+            ColdEnd::BracketUse {
+                use_fn, release_fn, ..
+            } => {
+                pin_reg(image, use_fn, out);
+                pin_reg(image, release_fn, out);
+            }
+            ColdEnd::BracketRelease { release_fn, .. } => pin_reg(image, release_fn, out),
+            ColdEnd::BracketFinish { outcome, .. }
+            | ColdEnd::EnsuringDone { outcome, .. }
+            | ColdEnd::OnExitRunFin { outcome, .. }
+            | ColdEnd::OnExitFinish { outcome, .. } => pin_bracket_outcome(image, outcome, out),
+            ColdEnd::EnsuringFinish { finalizer, .. } => pin_reg(image, finalizer, out),
+            ColdEnd::OnExitDecide { decide, .. } => pin_reg(image, decide, out),
+            ColdEnd::DiscardCleanupDone { paused, .. }
+            | ColdEnd::OnExitDiscardRunFin { paused, .. } => {
+                pin_discard(image, paused, out);
+            }
+            ColdEnd::RestoreMask { next, .. } | ColdEnd::WithServices { next, .. } => {
+                pin_end(image, next, out);
+            }
+            ColdEnd::Modify { .. }
+            | ColdEnd::GenerateStrict { .. }
+            | ColdEnd::LazyComplete { .. }
+            | ColdEnd::RecoveryBody { .. }
+            | ColdEnd::CloseScope { .. }
+            | ColdEnd::ProvideContext { .. }
+            | ColdEnd::RestoreFiberRef { .. }
+            | ColdEnd::RestoreOwnerEvidence { .. }
+            | ColdEnd::RestoreEnvRefs { .. }
+            | ColdEnd::RestoreRandom { .. }
+            | ColdEnd::LayerBuildFinish { .. } => {}
+            #[cfg(not(target_arch = "wasm32"))]
+            ColdEnd::NativeCallback { .. } => {}
+        },
         End::Top
         | End::Store(_)
+        | End::StoreMulti { .. }
         | End::Global { .. }
-        | End::Modify { .. }
         | End::CliStep { .. }
         | End::FunctionBoundary { .. }
-        | End::GenerateStrict { .. }
         | End::GeneratorStep { .. }
-        | End::LazyComplete { .. }
         | End::CaptureExit { .. }
         | End::RecoverySelection { .. }
         | End::RecoveryHelper { .. }
-        | End::RecoveryBody { .. }
         | End::Handle { .. }
         | End::Discontinue { .. }
         | End::Invocation(_)
         | End::LayerRun { .. }
-        | End::CloseScope { .. }
         | End::RestoreOwner { .. }
         | End::OrDie { .. }
         | End::TimedFinish { .. }
-        | End::ProvideContext { .. }
-        | End::RestoreFiberRef { .. }
-        | End::RestoreOwnerEvidence { .. }
-        | End::RestoreEnvRefs { .. }
-        | End::RestoreRandom { .. }
-        | End::LayerBuildFinish { .. }
         | End::DiscardFinalizer => {}
-        #[cfg(not(target_arch = "wasm32"))]
-        End::NativeCallback { .. } => {}
     }
 }
 

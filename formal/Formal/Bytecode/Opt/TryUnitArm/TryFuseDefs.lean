@@ -74,11 +74,13 @@ def fuseTryCallsFn (bp : BProgram) (bf : BFunction) : BFunction :=
   | none => bf
 
 def isPreTryFuse : BInstr → Bool
-  | .tryCall .. | .performUnitMemo .. => false
+  | .tryCall .. | .performUnitMemo ..
+  | .callDirect .. | .tailCallDirect .. | .returnMulti .. => false
   | _ => true
 
 def canFuseTryCalls (bp : BProgram) : Bool :=
   nodupB (bp.functions.map Prod.fst) &&
+  bp.directFunctions.isEmpty &&
   bp.functions.all (fun p => p.2.code.all isPreTryFuse)
 
 /-- Fuses eligible `Closure(body) + Closure(sel) + Try` sequences into guarded
@@ -281,6 +283,9 @@ theorem stepInstr_preTryFuse_eq {bp : BProgram} (hcan : canFuseTryCalls bp = tru
       rw [scalarPerformFast_fuseTryCalls hcan, hsh]
   | tryCall _ _ _ _ _ _ _ _ _ => nomatch hpre
   | performUnitMemo _ _ _ _ => nomatch hpre
+  | callDirect _ _ _ _ _ => nomatch hpre
+  | tailCallDirect _ _ _ _ _ => nomatch hpre
+  | returnMulti _ => nomatch hpre
   | _ =>
       first
       | rfl

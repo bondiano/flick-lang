@@ -47,7 +47,7 @@ impl Machine<'_, '_> {
                     let reg = self
                         .registers
                         .get(frame.base + value)
-                        .and_then(Option::as_ref);
+                        .filter(|r| r.is_occupied());
                     run.set_returned(reg.map(|reg| value_preview(self.heap, reg)));
                 }
                 Some(Instr::ReturnUnit) => run.set_returned(Some("()".to_owned())),

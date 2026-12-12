@@ -3,10 +3,10 @@
 
 use std::mem;
 
-use crate::reference::{CauseToken, Data, DurationData, Error, ExitData, Reason, Value};
+use crate::reference::{CauseToken, Data, DurationData, Error, ExitData, Reason};
 use crate::stdlib::{self, FuelCounter, primitives};
 
-use super::machine::{End, Machine, RegVal};
+use super::machine::{ColdEnd, End, Machine, RegVal};
 use super::machine_coords::CachedEntry;
 use super::machine_scopes::{BracketOutcome, ScopeOutcome};
 
@@ -14,7 +14,30 @@ impl Machine<'_, '_> {
     #[allow(clippy::too_many_lines)]
     pub(super) fn deliver_async_end(&mut self, end: End) -> Result<(), Error> {
         match end {
-            End::RestoreMask {
+            End::OrDie { dst } => {
+                let val = self.pending.take().expect("or_die ok");
+                self.store_reg(dst, val)
+            }
+            End::TimedFinish { start_ns, dst } => {
+                let reg = self.pending.take().expect("timed ok");
+                let val = self.materialize_reg(reg);
+                let elapsed = self.virtual_now_ns.saturating_sub(start_ns);
+                let dur = self.heap.allocate(Data::Duration(DurationData::Nanos(
+                    num_bigint::BigInt::from(elapsed),
+                )));
+                let pair = self.heap.construct("$tuple", vec![dur, val])?;
+                self.store_value(dst, pair)
+            }
+            End::CachedComplete { cell_id, next } => self.complete_cached_cell(cell_id, *next),
+            End::Cold(cold) => self.deliver_async_cold(*cold),
+            _ => unreachable!("non-async end in deliver_async_end"),
+        }
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn deliver_async_cold(&mut self, cold: ColdEnd) -> Result<(), Error> {
+        match cold {
+            ColdEnd::RestoreMask {
                 saved_mask,
                 check_on_exit,
                 next,
@@ -29,7 +52,7 @@ impl Machine<'_, '_> {
                     self.deliver_end(*next)
                 }
             }
-            End::DiscardCleanupDone {
+            ColdEnd::DiscardCleanupDone {
                 saved_mask,
                 masked,
                 paused,
@@ -42,7 +65,7 @@ impl Machine<'_, '_> {
                 self.attn.set_discard(*paused);
                 Ok(())
             }
-            End::OnExitDiscardRunFin {
+            ColdEnd::OnExitDiscardRunFin {
                 saved_mask,
                 masked,
                 paused,
@@ -51,12 +74,12 @@ impl Machine<'_, '_> {
                 let opt_val = self.materialize_reg(opt);
                 if let Some(task) = stdlib::runtime::coop::extract_opt_value(self.heap, opt_val)? {
                     self.await_task_reg(
-                        RegVal::Value(task),
-                        End::DiscardCleanupDone {
+                        RegVal::from_value(task),
+                        End::cold(ColdEnd::DiscardCleanupDone {
                             saved_mask,
                             masked,
                             paused,
-                        },
+                        }),
                     )
                 } else {
                     if masked {
@@ -66,25 +89,25 @@ impl Machine<'_, '_> {
                     Ok(())
                 }
             }
-            End::EnsuringFinish { finalizer, dst } => {
+            ColdEnd::EnsuringFinish { finalizer, dst } => {
                 let val = self.pending.take().expect("ensuring result");
                 let saved_mask = self.mask_depth;
                 self.mask_depth += 1;
                 self.await_task_reg(
                     finalizer,
-                    End::EnsuringDone {
+                    End::cold(ColdEnd::EnsuringDone {
                         outcome: BracketOutcome::Success(val),
                         saved_mask,
                         dst,
-                    },
+                    }),
                 )
             }
-            End::EnsuringDone {
+            ColdEnd::EnsuringDone {
                 outcome,
                 saved_mask,
                 dst,
             }
-            | End::OnExitFinish {
+            | ColdEnd::OnExitFinish {
                 outcome,
                 saved_mask,
                 dst,
@@ -93,7 +116,7 @@ impl Machine<'_, '_> {
                 self.drop_reg(ignored)?;
                 self.finish_masked_cleanup_ok(outcome, saved_mask, dst)
             }
-            End::OnExitDecide {
+            ColdEnd::OnExitDecide {
                 interruptible,
                 decide,
                 dst,
@@ -108,16 +131,16 @@ impl Machine<'_, '_> {
                 let exit_val = self.heap.allocate(Data::Exit(ExitData::Success(dup)));
                 self.apply_reg(
                     decide,
-                    RegVal::Value(exit_val),
-                    End::OnExitRunFin {
-                        outcome: BracketOutcome::Success(RegVal::Value(val)),
+                    RegVal::from_value(exit_val),
+                    End::cold(ColdEnd::OnExitRunFin {
+                        outcome: BracketOutcome::Success(RegVal::from_value(val)),
                         saved_mask,
                         dst,
-                    },
+                    }),
                     false,
                 )
             }
-            End::OnExitRunFin {
+            ColdEnd::OnExitRunFin {
                 outcome,
                 saved_mask,
                 dst,
@@ -126,49 +149,34 @@ impl Machine<'_, '_> {
                 let opt_val = self.materialize_reg(opt);
                 if let Some(task) = stdlib::runtime::coop::extract_opt_value(self.heap, opt_val)? {
                     self.await_task_reg(
-                        RegVal::Value(task),
-                        End::OnExitFinish {
+                        RegVal::from_value(task),
+                        End::cold(ColdEnd::OnExitFinish {
                             outcome,
                             saved_mask,
                             dst,
-                        },
+                        }),
                     )
                 } else {
                     self.finish_masked_cleanup_ok(outcome, saved_mask, dst)
                 }
             }
-            End::CatchCause { handler, dst } => {
+            ColdEnd::CatchCause { handler, dst } => {
                 self.drop_reg(handler)?;
                 let val = self.pending.take().expect("catch_cause ok");
                 self.store_reg(dst, val)
             }
-            End::OrDie { dst } => {
-                let val = self.pending.take().expect("or_die ok");
-                self.store_reg(dst, val)
-            }
-            End::TimedFinish { start_ns, dst } => {
-                let reg = self.pending.take().expect("timed ok");
-                let val = self.materialize_reg(reg);
-                let elapsed = self.virtual_now_ns.saturating_sub(start_ns);
-                let dur = self.heap.allocate(Data::Duration(DurationData::Nanos(
-                    num_bigint::BigInt::from(elapsed),
-                )));
-                let pair = self.heap.construct("$tuple", vec![dur, val])?;
-                self.store_reg(dst, RegVal::Value(pair))
-            }
-            End::CachedComplete { cell_id, next } => self.complete_cached_cell(cell_id, *next),
-            End::ProvideContext { context, dst } => {
+            ColdEnd::ProvideContext { context, dst } => {
                 self.bump_handler_epoch();
                 self.heap.drop_value(context)?;
                 let val = self.pending.take().expect("provide context ok");
                 self.store_reg(dst, val)
             }
-            End::WithServices { services, next } => {
+            ColdEnd::WithServices { services, next } => {
                 self.bump_handler_epoch();
                 self.heap.drop_values(services)?;
                 self.deliver_end(*next)
             }
-            End::RestoreFiberRef { key, previous, dst } => {
+            ColdEnd::RestoreFiberRef { key, previous, dst } => {
                 let old = match previous {
                     Some(v) => self.fiber_refs.insert(key, v),
                     None => self.fiber_refs.remove(&key),
@@ -179,7 +187,7 @@ impl Machine<'_, '_> {
                 let val = self.pending.take().expect("with_ref ok");
                 self.store_reg(dst, val)
             }
-            End::RestoreOwnerEvidence {
+            ColdEnd::RestoreOwnerEvidence {
                 previous,
                 evidence,
                 dst,
@@ -189,13 +197,13 @@ impl Machine<'_, '_> {
                 let val = self.pending.take().expect("owner_run ok");
                 self.store_reg(dst, val)
             }
-            End::RestoreEnvRefs { previous, dst } => {
+            ColdEnd::RestoreEnvRefs { previous, dst } => {
                 let old = mem::replace(&mut self.fiber_refs, previous);
                 self.heap.drop_values(old.into_values().collect())?;
                 let val = self.pending.take().expect("env_run ok");
                 self.store_reg(dst, val)
             }
-            End::RestoreRandom {
+            ColdEnd::RestoreRandom {
                 previous,
                 rng_id,
                 dst,
@@ -205,7 +213,7 @@ impl Machine<'_, '_> {
                 let val = self.pending.take().expect("with_seed ok");
                 self.store_reg(dst, val)
             }
-            End::LayerBuildFinish {
+            ColdEnd::LayerBuildFinish {
                 inner_owner,
                 parent_scope,
                 prev_owner,
@@ -223,7 +231,7 @@ impl Machine<'_, '_> {
                 memo_entry,
                 target,
             ),
-            _ => unreachable!("non-async end in deliver_async_end"),
+            _ => unreachable!("non-async cold end in deliver_async_cold"),
         }
     }
 
@@ -248,25 +256,47 @@ impl Machine<'_, '_> {
         } else {
             self.heap.drop_value(dup)?;
         }
-        self.pending = Some(RegVal::Value(val));
+        self.pending = Some(RegVal::from_value(val));
         self.deliver_end(next)
     }
 
     #[allow(clippy::too_many_lines)]
     pub(super) fn unwind_async_end(&mut self, end: End) -> Result<(), Error> {
         match end {
-            End::RestoreMask {
+            End::OrDie { .. } => {
+                let cause = self.attn.take_failure().expect("or_die failure");
+                let converted = primitives::fails_to_dies_cause(
+                    self.heap,
+                    &cause,
+                    &mut FuelCounter(&mut self.fuel),
+                );
+                self.heap.drop_cause(cause)?;
+                self.attn.set_failure(converted?);
+                self.failure_elected = true;
+                Ok(())
+            }
+            End::TimedFinish { .. } => Ok(()),
+            End::CachedComplete { next, .. } => self.fail_end(*next),
+            End::Cold(cold) => self.unwind_async_cold(*cold),
+            _ => unreachable!("non-async end in unwind_async_end"),
+        }
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn unwind_async_cold(&mut self, cold: ColdEnd) -> Result<(), Error> {
+        match cold {
+            ColdEnd::RestoreMask {
                 saved_mask, next, ..
             } => {
                 self.mask_depth = saved_mask;
                 self.fail_end(*next)
             }
-            End::DiscardCleanupDone {
+            ColdEnd::DiscardCleanupDone {
                 saved_mask,
                 masked,
                 paused,
             }
-            | End::OnExitDiscardRunFin {
+            | ColdEnd::OnExitDiscardRunFin {
                 saved_mask,
                 masked,
                 paused,
@@ -277,35 +307,35 @@ impl Machine<'_, '_> {
                 let fin_cause = self.attn.take_failure().expect("discard cleanup failure");
                 self.escalate_paused_discard(*paused, fin_cause, false)
             }
-            End::EnsuringFinish { finalizer, dst } => {
+            ColdEnd::EnsuringFinish { finalizer, dst } => {
                 let cause = self.attn.take_failure().expect("ensuring failure");
                 let saved_mask = self.mask_depth;
                 self.mask_depth += 1;
                 self.await_task_reg(
                     finalizer,
-                    End::EnsuringDone {
+                    End::cold(ColdEnd::EnsuringDone {
                         outcome: BracketOutcome::Failure(cause),
                         saved_mask,
                         dst,
-                    },
+                    }),
                 )
             }
-            End::EnsuringDone {
+            ColdEnd::EnsuringDone {
                 outcome,
                 saved_mask,
                 ..
             }
-            | End::OnExitRunFin {
+            | ColdEnd::OnExitRunFin {
                 outcome,
                 saved_mask,
                 ..
             }
-            | End::OnExitFinish {
+            | ColdEnd::OnExitFinish {
                 outcome,
                 saved_mask,
                 ..
             } => self.finish_masked_cleanup_err(outcome, saved_mask),
-            End::OnExitDecide {
+            ColdEnd::OnExitDecide {
                 interruptible,
                 decide,
                 dst,
@@ -321,16 +351,16 @@ impl Machine<'_, '_> {
                     .allocate(Data::Exit(ExitData::Failure(dup.into_value())));
                 self.apply_reg(
                     decide,
-                    RegVal::Value(exit_val),
-                    End::OnExitRunFin {
+                    RegVal::from_value(exit_val),
+                    End::cold(ColdEnd::OnExitRunFin {
                         outcome: BracketOutcome::Failure(cause),
                         saved_mask,
                         dst,
-                    },
+                    }),
                     false,
                 )
             }
-            End::CatchCause { handler, dst } => {
+            ColdEnd::CatchCause { handler, dst } => {
                 if self.skip_interrupted_handler()? {
                     return self.drop_reg(handler);
                 }
@@ -338,35 +368,21 @@ impl Machine<'_, '_> {
                 self.failure_elected = false;
                 self.apply_reg(
                     handler,
-                    RegVal::Value(cause.into_value()),
+                    RegVal::from_value(cause.into_value()),
                     End::Store(dst),
                     false,
                 )
             }
-            End::OrDie { .. } => {
-                let cause = self.attn.take_failure().expect("or_die failure");
-                let converted = primitives::fails_to_dies_cause(
-                    self.heap,
-                    &cause,
-                    &mut FuelCounter(&mut self.fuel),
-                );
-                self.heap.drop_cause(cause)?;
-                self.attn.set_failure(converted?);
-                self.failure_elected = true;
-                Ok(())
-            }
-            End::TimedFinish { .. } => Ok(()),
-            End::CachedComplete { next, .. } => self.fail_end(*next),
-            End::ProvideContext { context, .. } => {
+            ColdEnd::ProvideContext { context, .. } => {
                 self.bump_handler_epoch();
                 self.heap.drop_value(context)
             }
-            End::WithServices { services, next } => {
+            ColdEnd::WithServices { services, next } => {
                 self.bump_handler_epoch();
                 self.heap.drop_values(services)?;
                 self.fail_end(*next)
             }
-            End::RestoreFiberRef { key, previous, .. } => {
+            ColdEnd::RestoreFiberRef { key, previous, .. } => {
                 let old = match previous {
                     Some(v) => self.fiber_refs.insert(key, v),
                     None => self.fiber_refs.remove(&key),
@@ -376,25 +392,25 @@ impl Machine<'_, '_> {
                 }
                 Ok(())
             }
-            End::RestoreOwnerEvidence {
+            ColdEnd::RestoreOwnerEvidence {
                 previous, evidence, ..
             } => {
                 self.current_owner = previous;
                 self.current_evidence = evidence;
                 Ok(())
             }
-            End::RestoreEnvRefs { previous, .. } => {
+            ColdEnd::RestoreEnvRefs { previous, .. } => {
                 let old = mem::replace(&mut self.fiber_refs, previous);
                 self.heap.drop_values(old.into_values().collect())
             }
-            End::RestoreRandom {
+            ColdEnd::RestoreRandom {
                 previous, rng_id, ..
             } => {
                 self.seeded_random = previous;
                 self.isaac_rngs.remove(&rng_id);
                 Ok(())
             }
-            End::LayerBuildFinish {
+            ColdEnd::LayerBuildFinish {
                 inner_owner,
                 prev_owner,
                 prev_ev,
@@ -412,7 +428,7 @@ impl Machine<'_, '_> {
                 or_die,
                 target,
             ),
-            _ => unreachable!("non-async end in unwind_async_end"),
+            _ => unreachable!("non-async cold end in unwind_async_cold"),
         }
     }
 
@@ -424,7 +440,6 @@ impl Machine<'_, '_> {
                 .any(|r| matches!(r, Reason::Interrupt { .. })))
         };
         match end {
-            End::DiscardCleanupDone { .. } | End::OnExitDiscardRunFin { .. } => Ok(true),
             End::ClosingScope { state } => match &state.outcome {
                 ScopeOutcome::Discard(_) => Ok(true),
                 ScopeOutcome::Failure(c)
@@ -438,67 +453,79 @@ impl Machine<'_, '_> {
                     ..
                 } => Ok(false),
             },
-            End::EnsuringDone {
-                outcome: BracketOutcome::Failure(c),
-                ..
-            }
-            | End::OnExitRunFin {
-                outcome: BracketOutcome::Failure(c),
-                ..
-            }
-            | End::OnExitFinish {
-                outcome: BracketOutcome::Failure(c),
-                ..
-            }
-            | End::BracketFinish {
-                outcome: BracketOutcome::Failure(c),
-                ..
-            } => has_int(c),
+            End::Cold(cold) => match cold.as_ref() {
+                ColdEnd::DiscardCleanupDone { .. } | ColdEnd::OnExitDiscardRunFin { .. } => {
+                    Ok(true)
+                }
+                ColdEnd::EnsuringDone {
+                    outcome: BracketOutcome::Failure(c),
+                    ..
+                }
+                | ColdEnd::OnExitRunFin {
+                    outcome: BracketOutcome::Failure(c),
+                    ..
+                }
+                | ColdEnd::OnExitFinish {
+                    outcome: BracketOutcome::Failure(c),
+                    ..
+                }
+                | ColdEnd::BracketFinish {
+                    outcome: BracketOutcome::Failure(c),
+                    ..
+                } => has_int(c),
+                _ => Ok(false),
+            },
             _ => Ok(false),
         }
     }
 
     pub(super) fn complete_cutoff_end(&mut self, end: End) -> Result<(), Error> {
         match end {
-            End::DiscardCleanupDone {
-                saved_mask,
-                masked,
-                paused,
-            }
-            | End::OnExitDiscardRunFin {
-                saved_mask,
-                masked,
-                paused,
-            } => {
-                if masked {
-                    self.mask_depth = saved_mask;
-                }
-                self.attn.set_discard(*paused);
-                Ok(())
-            }
             End::ClosingScope { state } => self.step_close_scope(state),
-            End::EnsuringDone {
-                outcome,
-                saved_mask,
-                dst,
-            }
-            | End::OnExitRunFin {
-                outcome,
-                saved_mask,
-                dst,
-            }
-            | End::OnExitFinish {
-                outcome,
-                saved_mask,
-                dst,
-            }
-            | End::BracketFinish {
-                outcome,
-                saved_mask,
-                dst,
-            } => self.finish_masked_cleanup_ok(outcome, saved_mask, dst),
+            End::Cold(cold) => match *cold {
+                ColdEnd::DiscardCleanupDone {
+                    saved_mask,
+                    masked,
+                    paused,
+                }
+                | ColdEnd::OnExitDiscardRunFin {
+                    saved_mask,
+                    masked,
+                    paused,
+                } => {
+                    if masked {
+                        self.mask_depth = saved_mask;
+                    }
+                    self.attn.set_discard(*paused);
+                    Ok(())
+                }
+                ColdEnd::EnsuringDone {
+                    outcome,
+                    saved_mask,
+                    dst,
+                }
+                | ColdEnd::OnExitRunFin {
+                    outcome,
+                    saved_mask,
+                    dst,
+                }
+                | ColdEnd::OnExitFinish {
+                    outcome,
+                    saved_mask,
+                    dst,
+                }
+                | ColdEnd::BracketFinish {
+                    outcome,
+                    saved_mask,
+                    dst,
+                } => self.finish_masked_cleanup_ok(outcome, saved_mask, dst),
+                other => {
+                    self.pending = Some(RegVal::Unit);
+                    self.deliver_end(End::cold(other))
+                }
+            },
             other => {
-                self.pending = Some(RegVal::Value(Value::Unit));
+                self.pending = Some(RegVal::Unit);
                 self.deliver_end(other)
             }
         }
