@@ -1,7 +1,9 @@
 //! Types as the checker and `.iface` see them. A type in an interface is
 //! closed: it holds no unification variables, skolems or error markers.
 
+use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
@@ -542,13 +544,7 @@ impl Type {
 
 include!("ty/traversal.rs");
 
-impl Type {
-    pub fn contains(&self, pred: &mut dyn FnMut(&Type) -> bool) -> bool {
-        let mut found = false;
-        self.visit(&mut |t| found |= pred(t));
-        found
-    }
-}
+impl Type {}
 
 mod elided;
 pub use elided::Elided;

@@ -110,13 +110,33 @@ pub(in crate::types) struct SelectedBranch {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+#[derive(Debug, Clone)]
+struct ActiveDiagCall {
+    module: String,
+    name: String,
+    at: Option<[u32; 2]>,
+    fun: Fun,
+    args: Vec<Type>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 #[derive(Debug, Clone, Default)]
 pub(in crate::types) struct DiagTrace {
-    active: Vec<(String, String, Option<[u32; 2]>, Type)>,
+    active: Vec<ActiveDiagCall>,
     pub(in crate::types) call: Option<(String, String, Option<[u32; 2]>, Type)>,
     pub(in crate::types) application: Option<Type>,
     pub(in crate::types) branches: Vec<SelectedBranch>,
 }
+
+/// Bounded budget for normalizing arguments shown inside diagnostic traces so
+/// provenance formatting never spends fresh compile-scale budgets per frame.
+#[cfg(not(target_arch = "wasm32"))]
+const DIAG_SHOW_BUDGET: EvalBudget = EvalBudget {
+    steps: 1_000,
+    depth: 64,
+    max_nodes: 4_000,
+    ..EvalBudget::INTERACTIVE
+};
 
 #[cfg(target_arch = "wasm32")]
 #[derive(Debug, Clone, Default)]
@@ -327,24 +347,35 @@ impl<'a> Fuel<'a> {
 
 impl Checker<'_> {
     #[cfg(not(target_arch = "wasm32"))]
+    fn format_diag_app(&self, fun: &Fun, args: &[Type]) -> Type {
+        let shown_args: Vec<Type> = args
+            .iter()
+            .map(|a| {
+                self.normalize_index(a, &mut Fuel::with_budget(DIAG_SHOW_BUDGET))
+                    .unwrap_or_else(|_| a.clone())
+            })
+            .collect();
+        super::index(Index::Apply {
+            fun: fun.clone(),
+            args: shown_args,
+        })
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
     #[cold]
     #[inline(never)]
     pub(super) fn push_diag_call(&self, fun: &Fun, args: &[Type], fuel: &mut Fuel<'_>) {
         if let Fun::Let { module, name } = fun
             && let Some(body) = self.let_body(module, name)
+            && let Some(diag) = fuel.diag.as_deref_mut()
         {
-            let shown_args: Vec<Type> = args
-                .iter()
-                .map(|a| self.index_normal(a).unwrap_or_else(|_| a.clone()))
-                .collect();
-            let app = super::index(Index::Apply {
+            diag.active.push(ActiveDiagCall {
+                module: module.clone(),
+                name: name.clone(),
+                at: body.at,
                 fun: fun.clone(),
-                args: shown_args,
+                args: args.to_vec(),
             });
-            if let Some(diag) = fuel.diag.as_deref_mut() {
-                diag.active
-                    .push((module.clone(), name.clone(), body.at, app));
-            }
         }
     }
 
@@ -360,19 +391,27 @@ impl Checker<'_> {
         fuel: &mut Fuel<'_>,
     ) {
         if failed {
-            let shown_args: Vec<Type> = args
-                .iter()
-                .map(|a| self.index_normal(a).unwrap_or_else(|_| a.clone()))
-                .collect();
+            let need_app = !matches!(fun, Fun::Thunk { .. })
+                && fuel
+                    .diag
+                    .as_deref()
+                    .is_some_and(|d| d.application.is_none());
+            let app = need_app.then(|| self.format_diag_app(fun, args));
+            let active_top = fuel
+                .diag
+                .as_deref()
+                .filter(|d| d.call.is_none())
+                .and_then(|d| d.active.last().cloned());
+            let active_call = active_top.map(|frame| {
+                let shown = self.format_diag_app(&frame.fun, &frame.args);
+                (frame.module, frame.name, frame.at, shown)
+            });
             if let Some(diag) = fuel.diag.as_deref_mut() {
-                if !matches!(fun, Fun::Thunk { .. }) && diag.application.is_none() {
-                    diag.application = Some(super::index(Index::Apply {
-                        fun: fun.clone(),
-                        args: shown_args,
-                    }));
+                if let Some(app) = app {
+                    diag.application = Some(app);
                 }
-                if diag.call.is_none() {
-                    diag.call = diag.active.last().cloned();
+                if let Some(call) = active_call {
+                    diag.call = Some(call);
                 }
             }
         }
@@ -401,9 +440,9 @@ impl Checker<'_> {
             .active
             .iter()
             .rev()
-            .find_map(|(m, n, _, _)| {
-                let body = self.let_body(m, n)?;
-                Some((m.clone(), body.branch_span(term, index)?))
+            .find_map(|frame| {
+                let body = self.let_body(&frame.module, &frame.name)?;
+                Some((frame.module.clone(), body.branch_span(term, index)?))
             })
             .or_else(|| {
                 self.env.own_types().find_map(|(_, def)| match &def.form {

@@ -579,3 +579,40 @@ fn stopped_queries_do_not_poison_memo_and_open_terms_never_cache() {
         }
     );
 }
+
+#[test]
+fn stuck_thunk_envs_do_not_blow_up_memory_during_zonk_and_reporting() {
+    // Regression test for exponential `Fun::Thunk`/`Fun::Closure` environment
+    // blowup when a large lazy list computation (9x9 Sudoku `Board` +
+    // `Transpose`) blocks on an unknown variable and survives into `zonk`,
+    // `visit`, and traced diagnostic reporting.
+    let src = "module App.StuckBoard exposing (..)
+
+type Counted (n : Nat) = Counted
+
+type Board : List (List Nat)
+type let Board =
+  List.MapIndexed
+    (fun r -> fun _ -> List.MapIndexed (fun c -> fun _ -> 9 * r + c) (List.Repeat 9 0))
+    (List.Repeat 9 0)
+
+type Boxes : List (List Nat) -> List (List Nat)
+type let Boxes rows =
+  List.FlatMap
+    (fun band -> List.Map List.Concat (List.Chunks 3 (List.Transpose band)))
+    (List.Chunks 3 rows)
+
+type Groups : List (List Nat) -> List (List Nat) -> List (List Nat)
+type let Groups rows unknown = List.Concat [rows, List.Transpose rows, Boxes unknown]
+
+groups : forall (u : List (List Nat)). Counted (List.Length (Groups Board u)) -> Counted 27
+let groups c = c
+";
+    let mut sources = SourceMap::default();
+    let file = sources.add("stuck.fl", src);
+    let diags = crate::check(&sources, file);
+    assert!(
+        diags.iter().any(|d| d.code == codes::T101),
+        "expected stuck equality FLICK-T101, got: {diags:?}"
+    );
+}

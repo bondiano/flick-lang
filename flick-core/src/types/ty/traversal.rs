@@ -137,20 +137,86 @@ impl Type {
         }
     }
 
-    /// Calls `f` on every type inside, this one first.
+    /// Calls `f` on every type inside, this one first. Shared `Arc<[Type]>`
+    /// environments of type-level closures and thunks are visited once per
+    /// unique allocation so DAGs stay linear.
     pub fn visit(&self, f: &mut dyn FnMut(&Type)) {
+        self.visit_with(f, &mut None);
+    }
+
+    fn visit_with(&self, f: &mut dyn FnMut(&Type), seen: &mut Option<HashSet<usize>>) {
         f(self);
-        self.for_each_child(&mut |t| t.visit(f));
+        if let Type::Index(index) = self
+            && let Index::Apply { fun, args } = &**index
+        {
+            if let Fun::Closure { env, .. } | Fun::Thunk { env, .. } = fun
+                && !env.is_empty()
+                && seen
+                    .get_or_insert_with(HashSet::new)
+                    .insert(Arc::as_ptr(env).cast::<()>() as usize)
+            {
+                for t in env.iter() {
+                    t.visit_with(f, seen);
+                }
+            }
+            for arg in args {
+                arg.visit_with(f, seen);
+            }
+            return;
+        }
+        self.for_each_child(&mut |t| t.visit_with(f, seen));
+    }
+
+    /// Whether any type inside satisfies `pred`, short-circuiting on the first
+    /// match and visiting shared closure/thunk environments once.
+    pub fn contains(&self, pred: &mut dyn FnMut(&Type) -> bool) -> bool {
+        self.contains_with(pred, &mut None)
+    }
+
+    fn contains_with(
+        &self,
+        pred: &mut dyn FnMut(&Type) -> bool,
+        seen: &mut Option<HashSet<usize>>,
+    ) -> bool {
+        if pred(self) {
+            return true;
+        }
+        if let Type::Index(index) = self
+            && let Index::Apply { fun, args } = &**index
+        {
+            if let Fun::Closure { env, .. } | Fun::Thunk { env, .. } = fun
+                && !env.is_empty()
+                && seen
+                    .get_or_insert_with(HashSet::new)
+                    .insert(Arc::as_ptr(env).cast::<()>() as usize)
+                && env.iter().any(|t| t.contains_with(pred, seen))
+            {
+                return true;
+            }
+            return args.iter().any(|a| a.contains_with(pred, seen));
+        }
+        let mut found = false;
+        self.for_each_child(&mut |t| {
+            if !found && t.contains_with(pred, seen) {
+                found = true;
+            }
+        });
+        found
     }
 
     /// Replaces the free variables named in `subst`; stops at a `forall`
-    /// that rebinds a name.
+    /// that rebinds a name, preserving `Arc<[Type]>` sharing in closure and
+    /// thunk environments.
     #[must_use]
     pub fn substitute(&self, subst: &[(String, Type)]) -> Type {
-        self.substitute_inner(subst)
+        self.substitute_inner(subst, &mut None)
     }
 
-    fn substitute_inner(&self, subst: &[(String, Type)]) -> Type {
+    fn substitute_inner(
+        &self,
+        subst: &[(String, Type)],
+        seen: &mut Option<HashMap<usize, Arc<[Type]>>>,
+    ) -> Type {
         match self {
             Type::Exists {
                 scope,
@@ -165,8 +231,8 @@ impl Type {
                 Type::Exists {
                     scope: copied,
                     binder: binder.clone(),
-                    contract: Box::new(contract.substitute_inner(subst)),
-                    body: Box::new(body.substitute_inner(subst)),
+                    contract: Box::new(contract.substitute_inner(subst, seen)),
+                    body: Box::new(body.substitute_inner(subst, &mut None)),
                 }
             }
             Type::Var(name) => {
@@ -237,13 +303,61 @@ impl Type {
                     vars: binders,
                     constraints: constraints
                         .iter()
-                        .map(|c| c.substitute_inner(&substitutions))
+                        .map(|c| c.substitute_inner(&substitutions, &mut None))
                         .collect(),
-                    body: Box::new(body.substitute_inner(&substitutions)),
+                    body: Box::new(body.substitute_inner(&substitutions, &mut None)),
                 }
             }
-            _ => self.map_children(&mut |t| t.substitute_inner(subst)),
+            Type::Index(index) => Type::Index(Box::new(substitute_index(index, subst, seen))),
+            _ => self.map_children(&mut |t| t.substitute_inner(subst, seen)),
         }
+    }
+}
+
+fn substitute_index(
+    index: &Index,
+    subst: &[(String, Type)],
+    seen: &mut Option<HashMap<usize, Arc<[Type]>>>,
+) -> Index {
+    match index {
+        Index::Apply { fun, args } => {
+            let mut subst_env = |env: &Arc<[Type]>| {
+                if env.is_empty() {
+                    return Arc::clone(env);
+                }
+                let key = Arc::as_ptr(env).cast::<()>() as usize;
+                if let Some(cached) = seen.as_ref().and_then(|m| m.get(&key)) {
+                    return Arc::clone(cached);
+                }
+                let next: Arc<[Type]> = env
+                    .iter()
+                    .map(|t| t.substitute_inner(subst, seen))
+                    .collect::<Vec<_>>()
+                    .into();
+                seen.get_or_insert_with(HashMap::new)
+                    .insert(key, Arc::clone(&next));
+                next
+            };
+            let fun = match fun {
+                Fun::Closure { lam, env } => Fun::Closure {
+                    lam: lam.clone(),
+                    env: subst_env(env),
+                },
+                Fun::Thunk { term, env } => Fun::Thunk {
+                    term: term.clone(),
+                    env: subst_env(env),
+                },
+                other => other.clone(),
+            };
+            Index::Apply {
+                fun,
+                args: args
+                    .iter()
+                    .map(|a| a.substitute_inner(subst, seen))
+                    .collect(),
+            }
+        }
+        other => other.map_types(&mut |t| t.substitute_inner(subst, seen)),
     }
 }
 

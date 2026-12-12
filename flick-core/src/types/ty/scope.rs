@@ -58,7 +58,7 @@ impl super::Type {
     /// logical term. Free caller binders are outside this subtree and retain
     /// their identities; only handles actually bound here are freshened.
     pub(super) fn copy_template(&self) -> Self {
-        self.substitute_inner(&[])
+        self.substitute_inner(&[], &mut None)
     }
 
     /// Alpha-copy contextual occurrences owned by one binder. Canonical roots
