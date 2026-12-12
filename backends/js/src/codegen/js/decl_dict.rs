@@ -61,6 +61,18 @@ impl<'d> Gen<'_, 'd> {
                 let dict = self.dict(dict);
                 self.member(dict, &format!("${class}"))
             }
+            Dict::Lambda { params, body } => {
+                let mark = self.givens.len();
+                let bound = self.bind_givens(params);
+                let body = self.dict(body);
+                self.givens.truncate(mark);
+                self.lambda_of(&bound, body)
+            }
+            Dict::Apply { func, args } => {
+                let func = self.dict(func);
+                let args: Vec<Js<'d>> = args.iter().map(|a| self.dict(a)).collect();
+                call(self.a, func, &args)
+            }
             Dict::Structural { class, fields } => {
                 let fields: Vec<Js<'d>> = fields.iter().map(|f| self.dict(f)).collect();
                 let structural = self.rt("structural");
@@ -197,6 +209,8 @@ pub(super) fn is_closed_dict(dict: &Dict) -> bool {
         | Dict::Value { .. }
         | Dict::Opened { .. }
         | Dict::Field(_)
+        | Dict::Lambda { .. }
+        | Dict::Apply { .. }
         | Dict::Site { .. }
         | Dict::Error => false,
     }
@@ -239,6 +253,27 @@ fn write_dict_key(dict: &Dict, out: &mut String) {
             write_dict_key(dict, out);
             out.push(':');
             out.push_str(class);
+            out.push(')');
+        }
+        Dict::Lambda { params, body } => {
+            out.push_str("L(");
+            for (i, p) in params.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                out.push_str(p);
+            }
+            out.push(';');
+            write_dict_key(body, out);
+            out.push(')');
+        }
+        Dict::Apply { func, args } => {
+            out.push_str("A(");
+            write_dict_key(func, out);
+            for arg in args {
+                out.push(',');
+                write_dict_key(arg, out);
+            }
             out.push(')');
         }
         Dict::Structural { class, fields } => {

@@ -167,18 +167,40 @@ impl<'a> Printer<'a> {
             K::Eq
         };
         let (Some(eq), Some(members)) = (position(n, separator), n.nodes().last()) else {
-            return self.generic(n);
+            return self.class_head(n, &n.children);
         };
         if members.kind != K::Members {
-            return self.generic(n);
+            return self.class_head(n, &n.children);
         }
-        let head = self.elements(n, &n.children[..=eq]);
+        let head = self.class_head(n, &n.children[..=eq]);
         let members = nodes(members);
         let first = members.first().map_or(u32::MAX, |m| m.range().0);
         let after = self.comments.trailing(first, None);
         let after = after.map_or(a.empty(), |c| docvec![a, " ", c]);
         let doc = self.members(&members, n.range().1);
         docvec![a, head, after, docvec![a, a.line(), doc].nest(a, INDENT)].force_break(a)
+    }
+
+    /// A class or instance header: stays on one line when it fits, else breaks
+    /// after its superclass/instance `=>` context one level in.
+    fn class_head(&mut self, n: &'a Node, children: &'a [Element]) -> Doc<'a> {
+        let a = self.a;
+        if matches!(n.kind, K::ClassDecl | K::InstanceDecl)
+            && let Some(ctx) = children
+                .iter()
+                .position(|c| matches!(c, Element::Node(node) if node.kind == K::Context))
+            && ctx + 1 < children.len()
+        {
+            let before = self.elements(n, &children[..=ctx]);
+            let rest = self.elements(n, &children[ctx + 1..]);
+            return docvec![
+                a,
+                before,
+                docvec![a, a.break_("", " "), rest].nest(a, INDENT)
+            ]
+            .group(a);
+        }
+        self.elements(n, children)
     }
 
     /// Declarations one level in, one per line.

@@ -160,6 +160,7 @@ pub use builtins::{
     install_builtins, official_modules_named, sees_module, std_prelude, try_builtins,
 };
 pub use class_members::class_defaults;
+pub(crate) use classes::super_slot;
 pub use classes::{
     Dict, Match, STRUCTURAL, ViaDirection, ViaInstance, ViaMethod, ViaTransport, match_type, which,
 };

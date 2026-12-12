@@ -356,7 +356,7 @@ impl Checker<'_> {
                 let mut supers = Vec::new();
                 for context in decl.nodes().filter(|n| n.kind == K::Context) {
                     for c in context.nodes() {
-                        supers.extend(self.constraints(c, Free::Reject));
+                        supers.extend(self.superclass_constraints(c, Free::Reject));
                     }
                 }
                 let fundeps = decl
@@ -420,19 +420,22 @@ impl Checker<'_> {
                 self.constructor_schemes(&p.name, error, &params, variants);
             }
             Body::Class(supers, fundeps, members, signed) => {
+                let supers: Vec<Type> = supers.iter().map(|s| self.default_kinds(s)).collect();
                 let (methods, defaults) = method_names(p.node, self.text, &members);
-                def.form = Form::Class {
-                    params: params.iter().map(|b| b.name.clone()).collect(),
-                    param_ownership: super::classes::ownership::normalize_param_ownership(
-                        params.iter().map(|b| b.ownership).collect(),
-                    ),
-                    supers,
-                    fundeps,
-                    methods,
-                    defaults,
-                    default_sigs: Vec::new(),
-                    derive: self.derived.iter().any(|d| d.class == p.name),
-                };
+                if let Some(def) = self.env.type_def_mut(&p.name) {
+                    def.form = Form::Class {
+                        params: params.iter().map(|b| b.name.clone()).collect(),
+                        param_ownership: super::classes::ownership::normalize_param_ownership(
+                            params.iter().map(|b| b.ownership).collect(),
+                        ),
+                        supers,
+                        fundeps,
+                        methods,
+                        defaults,
+                        default_sigs: Vec::new(),
+                        derive: self.derived.iter().any(|d| d.class == p.name),
+                    };
+                }
                 self.class_schemes(&p.name, members, signed, &quantify);
             }
             Body::Members(members) => {

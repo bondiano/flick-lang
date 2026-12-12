@@ -420,7 +420,13 @@ fn collect_dict_refs(dict: &Dict, out: &mut HashSet<(String, String)>) {
                 collect_dict_refs(f, out);
             }
         }
-        Dict::Super { dict, .. } => collect_dict_refs(dict, out),
+        Dict::Super { dict, .. } | Dict::Lambda { body: dict, .. } => collect_dict_refs(dict, out),
+        Dict::Apply { func, args } => {
+            collect_dict_refs(func, out);
+            for arg in args {
+                collect_dict_refs(arg, out);
+            }
+        }
         Dict::Field(_)
         | Dict::Opened { .. }
         | Dict::Given(_)

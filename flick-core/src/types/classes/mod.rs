@@ -7,6 +7,7 @@
 mod call_site;
 mod coherence;
 mod declare;
+mod declare_quantified;
 mod derive;
 mod detached;
 mod enum_instance;
@@ -88,11 +89,24 @@ pub(in crate::types) fn overlay_args(constraint: &Type) -> Option<[&Type; 3]> {
 
 /// Whether `d` is built from an assumption, so holds only where that is.
 fn assumes(d: &Dict) -> bool {
+    assumes_bound(d, &[])
+}
+
+fn assumes_bound(d: &Dict, bound: &[&str]) -> bool {
     match d {
-        Dict::Given(_) | Dict::Field(_) | Dict::Value { .. } | Dict::Opened { .. } => true,
-        Dict::Super { dict, .. } => assumes(dict),
+        Dict::Given(name) => !bound.contains(&name.as_str()),
+        Dict::Field(_) | Dict::Value { .. } | Dict::Opened { .. } => true,
+        Dict::Super { dict, .. } => assumes_bound(dict, bound),
         Dict::Instance { args: dicts, .. } | Dict::Structural { fields: dicts, .. } => {
-            dicts.iter().any(assumes)
+            dicts.iter().any(|x| assumes_bound(x, bound))
+        }
+        Dict::Lambda { params, body } => {
+            let mut inner: Vec<&str> = bound.to_vec();
+            inner.extend(params.iter().map(String::as_str));
+            assumes_bound(body, &inner)
+        }
+        Dict::Apply { func, args } => {
+            assumes_bound(func, bound) || args.iter().any(|a| assumes_bound(a, bound))
         }
         Dict::Primitive { .. } | Dict::Site { .. } | Dict::Error => false,
     }
@@ -131,6 +145,9 @@ pub struct State {
     /// Dictionaries of constraints without unknowns or variables, built
     /// from instances alone.
     cache: HashMap<Type, Dict>,
+    /// Instance currently being checked for its superclasses; excluded from
+    /// lookup so a self-cycle cannot discharge itself.
+    pub(super) excluding: Option<(String, String)>,
     /// Zero-argument nominal types (`module -> names`) already proven
     /// unconditionally `Dup` or `Discard` with empty givens and no outer
     /// coinductive assumptions.
@@ -150,11 +167,20 @@ pub struct ClassInfo {
     pub default_sigs: Vec<(String, Type)>,
 }
 
+/// Unwraps a possibly quantified superclass `forall ... . P => H` to its head `H`.
+pub(in crate::types) fn super_head(t: &Type) -> &Type {
+    let mut cur = t;
+    while let Type::Forall { body, .. } = cur {
+        cur = body;
+    }
+    cur
+}
+
 /// The field of a dictionary holding the superclass at `index` of `supers`:
 /// the class's name, numbered when another superclass has the same name.
-pub(super) fn super_slot(supers: &[Type], index: usize) -> String {
+pub(crate) fn super_slot(supers: &[Type], index: usize) -> String {
     fn name(t: &Type) -> &str {
-        split(t).map_or("", |((_, n), _)| n)
+        split(super_head(t)).map_or("", |((_, n), _)| n)
     }
     let own = name(&supers[index]);
     if supers.iter().filter(|s| name(s) == own).count() > 1 {

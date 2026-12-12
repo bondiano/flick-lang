@@ -393,6 +393,20 @@ pub(crate) fn subst_dict(dict: &Dict, env: &BTreeMap<String, Dict>) -> Dict {
             dict: Box::new(subst_dict(inner, env)),
             class: class.clone(),
         },
+        Dict::Lambda { params, body } => {
+            let mut inner_env = env.clone();
+            for p in params {
+                inner_env.remove(p);
+            }
+            Dict::Lambda {
+                params: params.clone(),
+                body: Box::new(subst_dict(body, &inner_env)),
+            }
+        }
+        Dict::Apply { func, args } => Dict::Apply {
+            func: Box::new(subst_dict(func, env)),
+            args: args.iter().map(|a| subst_dict(a, env)).collect(),
+        },
         Dict::Structural { class, fields } => Dict::Structural {
             class: class.clone(),
             fields: fields.iter().map(|f| subst_dict(f, env)).collect(),

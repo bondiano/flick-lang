@@ -1,0 +1,306 @@
+//! Instance and quantified-superclass resolution with strict overlap checking.
+
+use std::collections::HashSet;
+
+use super::{ClosedGivens, Outcome, QuantGiven, QuantStep};
+use crate::diagnostics::codes;
+use crate::types::Checker;
+use crate::types::classes::matching::{Match, Subst};
+use crate::types::classes::{Dict, split, vars};
+use crate::types::env::Instance;
+use crate::types::ty::Type;
+
+impl Checker<'_> {
+    pub(super) fn structural_quant_conflict(
+        &mut self,
+        c: &Type,
+        class: (&str, &str),
+        args: &[Type],
+        givens: &ClosedGivens,
+    ) -> Option<Outcome> {
+        if givens.quant.is_empty() {
+            return None;
+        }
+        let signs = self.class_variances(class.0, class.1, args.len());
+        let mut paths = Vec::new();
+        for q in &givens.quant {
+            if split(&q.head).is_none_or(|(k, _)| k != class) {
+                continue;
+            }
+            let mut subst = Subst::new();
+            if self.match_head_variance_with_signs(&signs, &q.vars, &q.head, args, &mut subst)
+                == Match::Yes
+            {
+                paths.push(format!("quantified superclass `{}`", self.show_quant(q)));
+            }
+        }
+        if paths.is_empty() {
+            return None;
+        }
+        paths.push(format!("built-in structural instance `{}`", self.show(c)));
+        Some(Outcome::Conflict(c.clone(), paths))
+    }
+
+    fn show_quant(&self, q: &QuantGiven) -> String {
+        let ty = Type::Forall {
+            vars: q.vars.clone(),
+            constraints: q.premises.clone(),
+            body: Box::new(q.head.clone()),
+        };
+        self.show(&ty)
+    }
+
+    pub(super) fn by_instance(
+        &mut self,
+        c: &Type,
+        class: (&str, &str),
+        args: &[Type],
+        givens: &ClosedGivens,
+        chain: &mut Vec<Type>,
+    ) -> Outcome {
+        let excluding = self.classes.excluding.clone();
+        let instances: Vec<Instance> = self
+            .env
+            .instances()
+            .filter(|i| {
+                split(&i.head).is_some_and(|(k, _)| k == class)
+                    && !excluding
+                        .as_ref()
+                        .is_some_and(|(m, n)| m == &i.module && n == &i.name)
+            })
+            .cloned()
+            .collect();
+        let signs = self.class_variances(class.0, class.1, args.len());
+        let mut unknown = false;
+        let mut quant_matched: Vec<(&QuantGiven, Subst)> = Vec::new();
+        for q in &givens.quant {
+            if split(&q.head).is_none_or(|(k, _)| k != class) {
+                continue;
+            }
+            let mut subst = Subst::new();
+            match self.match_head_variance_with_signs(&signs, &q.vars, &q.head, args, &mut subst) {
+                Match::Yes => quant_matched.push((q, subst)),
+                Match::Unknown => unknown = true,
+                Match::No => {}
+            }
+        }
+        let mut inst_matched: Vec<(&Instance, Subst)> = Vec::new();
+        for instance in &instances {
+            let mut subst = Subst::new();
+            match self.match_head_variance_with_signs(
+                &signs,
+                &instance.vars,
+                &instance.head,
+                args,
+                &mut subst,
+            ) {
+                Match::Yes => inst_matched.push((instance, subst)),
+                Match::Unknown => unknown = true,
+                Match::No => {}
+            }
+        }
+        // Strict coherence: reject (a) >=2 distinct non-alpha-equivalent
+        // quantified givens matching the same head AND (b) a quantified given
+        // overlapping a matching global instance (`FLICK-C003`).
+        if quant_matched.len() > 1 || (quant_matched.len() == 1 && !inst_matched.is_empty()) {
+            let mut paths: Vec<String> = quant_matched
+                .iter()
+                .map(|(q, _)| format!("quantified superclass `{}`", self.show_quant(q)))
+                .collect();
+            paths.extend(
+                inst_matched
+                    .iter()
+                    .map(|(i, _)| format!("instance `{}`", i.name)),
+            );
+            return Outcome::Conflict(c.clone(), paths);
+        }
+        // Only commit when a unique evidence path matches and no other candidate
+        // is still `Unknown`, so refining a metavariable can never silently
+        // switch the chosen dictionary.
+        if quant_matched.len() == 1 && !unknown {
+            let (q, subst) = &quant_matched[0];
+            return self.by_quant_premises(q, subst, givens, chain);
+        }
+        if inst_matched.len() == 1 && !unknown {
+            let (instance, subst) = &inst_matched[0];
+            return self.by_context(instance, subst, givens, chain);
+        }
+        if inst_matched.len() > 1 {
+            // Two sibling imported instances can both match only after
+            // `imported_conflicts` has already reported `FLICK-C003`; avoid
+            // cascading a misleading `FLICK-C002` at every call site.
+            let already_overlapping = inst_matched.iter().any(|(instance, _)| {
+                self.diagnostics
+                    .iter()
+                    .any(|d| d.code == codes::C003 && d.message.contains(&instance.name))
+            });
+            if already_overlapping {
+                return Outcome::Solved(Dict::Error);
+            }
+            unknown = true;
+        }
+        if self.improve_by_quant_givens(&givens.quant, class, args)
+            || self.improve_by_instances(&instances, class, args)
+        {
+            let c = self.canon(c);
+            return self.entail(&c, givens, chain);
+        }
+        // an assumption may still apply once the unknown types are known
+        unknown |= givens
+            .atomic
+            .iter()
+            .any(|(g, _)| self.given_serves(c, g) == Match::Unknown);
+        if unknown {
+            Outcome::Stuck
+        } else {
+            Outcome::Missing(c.clone(), None)
+        }
+    }
+
+    fn by_quant_premises(
+        &mut self,
+        q: &QuantGiven,
+        subst: &Subst,
+        givens: &ClosedGivens,
+        chain: &mut Vec<Type>,
+    ) -> Outcome {
+        let mut full_subst = subst.clone();
+        let premise_vars: Vec<String> = q.premises.iter().flat_map(vars).collect();
+        let mut unbound_fd = Vec::new();
+        for binder in &q.vars {
+            if premise_vars.contains(&binder.name)
+                && !full_subst.iter().any(|(n, _)| *n == binder.name)
+            {
+                unbound_fd.push(binder);
+            }
+        }
+        if !unbound_fd.is_empty() {
+            // Only allow unbound premise variables if they are FD-determined
+            // from the variables bound by the head.
+            let mut covered: HashSet<String> = full_subst.iter().map(|(n, _)| n.clone()).collect();
+            let rules = self.coverage_rules(&q.premises);
+            loop {
+                let mut changed = false;
+                for (from, to) in &rules {
+                    if from.iter().all(|v| covered.contains(v)) {
+                        for v in to {
+                            if covered.insert(v.clone()) {
+                                changed = true;
+                            }
+                        }
+                    }
+                }
+                if !changed {
+                    break;
+                }
+            }
+            for binder in unbound_fd {
+                if !covered.contains(&binder.name) {
+                    return Outcome::Stuck;
+                }
+                full_subst.push((binder.name.clone(), self.store.fresh_of(&binder.kind)));
+            }
+        }
+        let mut premises: Vec<(Type, Option<Dict>)> = q
+            .premises
+            .iter()
+            .map(|p| (p.substitute(&full_subst), None))
+            .collect();
+        loop {
+            let mut progress = false;
+            let mut stuck = false;
+            for (premise, dict) in &mut premises {
+                if dict.is_some() {
+                    continue;
+                }
+                let c = self.canon(premise);
+                progress |= c != *premise;
+                *premise = c;
+                match self.entail(premise, givens, chain) {
+                    Outcome::Solved(solved) => {
+                        *dict = Some(solved);
+                        progress = true;
+                    }
+                    Outcome::Stuck => stuck = true,
+                    other => return other,
+                }
+            }
+            if !stuck {
+                let dicts: Vec<Dict> = premises.into_iter().filter_map(|(_, d)| d).collect();
+                let mut result = q.base.clone();
+                for step in &q.steps {
+                    match step {
+                        QuantStep::Apply(indices) => {
+                            let args: Vec<Dict> =
+                                indices.iter().map(|&idx| dicts[idx].clone()).collect();
+                            result = Dict::Apply {
+                                func: Box::new(result),
+                                args,
+                            };
+                        }
+                        QuantStep::Super(class) => {
+                            result = Dict::Super {
+                                dict: Box::new(result),
+                                class: class.clone(),
+                            };
+                        }
+                    }
+                }
+                return Outcome::Solved(result);
+            }
+            progress |= premises
+                .iter()
+                .any(|(premise, dict)| dict.is_none() && self.canon(premise) != *premise);
+            if !progress {
+                return Outcome::Stuck;
+            }
+        }
+    }
+
+    fn by_context(
+        &mut self,
+        instance: &Instance,
+        subst: &Subst,
+        givens: &ClosedGivens,
+        chain: &mut Vec<Type>,
+    ) -> Outcome {
+        let mut contexts: Vec<(Type, Option<Dict>)> = instance
+            .context
+            .iter()
+            .map(|context| (context.substitute(subst), None))
+            .collect();
+        loop {
+            let mut progress = false;
+            let mut stuck = false;
+            for (context, dict) in &mut contexts {
+                if dict.is_some() {
+                    continue;
+                }
+                let c = self.canon(context);
+                progress |= c != *context;
+                *context = c;
+                match self.entail(context, givens, chain) {
+                    Outcome::Solved(solved) => {
+                        *dict = Some(solved);
+                        progress = true;
+                    }
+                    Outcome::Stuck => stuck = true,
+                    other => return other,
+                }
+            }
+            if !stuck {
+                return Outcome::Solved(Dict::Instance {
+                    module: instance.module.clone(),
+                    name: instance.name.clone(),
+                    args: contexts.into_iter().filter_map(|(_, dict)| dict).collect(),
+                });
+            }
+            progress |= contexts
+                .iter()
+                .any(|(context, dict)| dict.is_none() && self.canon(context) != *context);
+            if !progress {
+                return Outcome::Stuck;
+            }
+        }
+    }
+}

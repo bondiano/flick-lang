@@ -1,0 +1,43 @@
+module App.CheckoutTest
+
+import App.Checkout exposing (add_shipping, add_shipping_mapped)
+import Mtl.ExceptT as ExceptT exposing (ExceptT)
+import Mtl.Identity as Identity exposing (Identity)
+import Mtl.ReaderT as ReaderT exposing (ReaderT)
+import Mtl.WriterT as WriterT exposing (WriterT)
+import Test exposing (expect, to)
+import Ref
+
+suite "quantified MonadTrans superclass" {
+  test "add_shipping works across ReaderT and ExceptT without extra Monad constraints" {
+    action : ReaderT String (ExceptT String Identity) Int
+    let action = add_shipping 200 (pure 2500)
+    expect (Identity.run (ExceptT.run (ReaderT.run action "us"))) |> to.equal (Ok 2700)
+  }
+
+  test "add_shipping_mapped uses the transitive Functor superclass of MonadTrans" {
+    action : ReaderT String (ExceptT String Identity) Int
+    let action = add_shipping_mapped 200 (pure 2500)
+    expect (Identity.run (ExceptT.run (ReaderT.run action "us"))) |> to.equal (Ok 2700)
+  }
+
+  test "add_shipping works through WriterT with a Monoid context on MonadTrans" {
+    action : WriterT (List String) (ExceptT String Identity) Int
+    let action = add_shipping 200 (pure 2500)
+    expect (Identity.run (ExceptT.run (WriterT.run action))) |> to.equal (Ok (2700, []))
+  }
+
+  test "add_shipping preserves capture qualifiers through stacked transformers" {
+    let seen = Ref.make 0
+    base : Eff none none Int
+    let base = task {
+      Ref.set seen 2500
+      Ref.get seen
+    }
+    action : ReaderT String (ExceptT String (Eff none none)) Int
+    let action = add_shipping 200 base
+    let result = await (ExceptT.run (ReaderT.run action "us"))
+    expect result |> to.equal (Ok 2700)
+    expect (Ref.get seen) |> to.equal 2500
+  }
+}

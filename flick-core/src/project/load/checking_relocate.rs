@@ -137,7 +137,13 @@ impl Relocation<'_> {
                 types::Dict::Value { module, name } => {
                     self.name(module, name);
                 }
-                types::Dict::Super { dict, .. } => self.dicts(slice::from_mut(dict)),
+                types::Dict::Super { dict, .. } | types::Dict::Lambda { body: dict, .. } => {
+                    self.dicts(slice::from_mut(dict));
+                }
+                types::Dict::Apply { func, args } => {
+                    self.dicts(slice::from_mut(func));
+                    self.dicts(args);
+                }
                 types::Dict::Structural { fields, .. } => self.dicts(fields),
                 types::Dict::Given(_)
                 | types::Dict::Opened { .. }

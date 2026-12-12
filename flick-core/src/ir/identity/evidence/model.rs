@@ -165,6 +165,16 @@ pub enum EvidenceInput {
         dict: Box<EvidenceInput>,
         class: String,
     },
+    /// Quantified superclass dictionary function (`Dict::Lambda`).
+    Lambda {
+        params: Vec<String>,
+        body: Box<EvidenceInput>,
+    },
+    /// Application of a quantified superclass dictionary function (`Dict::Apply`).
+    Apply {
+        func: Box<EvidenceInput>,
+        args: Vec<EvidenceInput>,
+    },
     /// Positional structural evidence (`Dict::Structural` for tuples or pre-ordered IR records).
     Structural {
         class: String,
@@ -216,6 +226,14 @@ impl EvidenceInput {
             Dict::Super { dict, class } => Self::Super {
                 dict: Box::new(Self::from_dict(dict)),
                 class: class.clone(),
+            },
+            Dict::Lambda { params, body } => Self::Lambda {
+                params: params.clone(),
+                body: Box::new(Self::from_dict(body)),
+            },
+            Dict::Apply { func, args } => Self::Apply {
+                func: Box::new(Self::from_dict(func)),
+                args: args.iter().map(Self::from_dict).collect(),
             },
             Dict::Structural { class, fields } => Self::Structural {
                 class: class.clone(),
@@ -286,9 +304,38 @@ pub enum CanonicalEvidenceNode {
         class: String,
         fields: Vec<(String, CanonicalEvidenceNode)>,
     },
+    /// Tag `10`: quantified superclass dictionary function (`Dict::Lambda`) by binder arity.
+    Lambda {
+        arity: u64,
+        body: Box<CanonicalEvidenceNode>,
+    },
+    /// Tag `11`: application of a quantified superclass dictionary function (`Dict::Apply`).
+    Apply {
+        func: Box<CanonicalEvidenceNode>,
+        args: Vec<CanonicalEvidenceNode>,
+    },
 }
 
 impl CanonicalEvidenceNode {
+    fn has_free_dynamic(&self, depth: u64) -> bool {
+        match self {
+            Self::Given(idx) => *idx >= depth,
+            Self::Opened { .. } | Self::Field(_) => true,
+            Self::Value { .. } | Self::Primitive { .. } | Self::Site { .. } => false,
+            Self::Instance { args, .. } | Self::Structural { fields: args, .. } => {
+                args.iter().any(|a| a.has_free_dynamic(depth))
+            }
+            Self::StructuralRecord { fields, .. } => fields
+                .iter()
+                .any(|(_, field)| field.has_free_dynamic(depth)),
+            Self::Super { dict, .. } => dict.has_free_dynamic(depth),
+            Self::Lambda { arity, body } => body.has_free_dynamic(depth.saturating_add(*arity)),
+            Self::Apply { func, args } => {
+                func.has_free_dynamic(depth) || args.iter().any(|a| a.has_free_dynamic(depth))
+            }
+        }
+    }
+
     /// Classifies whether this evidence node is fully static, a dynamic parameter, or parameterized.
     #[must_use]
     pub fn mode(&self) -> EvidenceMode {
@@ -316,6 +363,22 @@ impl CanonicalEvidenceNode {
                 EvidenceMode::Static => EvidenceMode::Static,
                 EvidenceMode::Dynamic | EvidenceMode::Parameterized => EvidenceMode::Parameterized,
             },
+            Self::Lambda { arity, body } => {
+                if body.has_free_dynamic(*arity) {
+                    EvidenceMode::Parameterized
+                } else {
+                    EvidenceMode::Static
+                }
+            }
+            Self::Apply { func, args } => {
+                if func.mode() == EvidenceMode::Static
+                    && args.iter().all(|a| a.mode() == EvidenceMode::Static)
+                {
+                    EvidenceMode::Static
+                } else {
+                    EvidenceMode::Parameterized
+                }
+            }
         }
     }
 

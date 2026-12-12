@@ -84,6 +84,18 @@ impl Checker<'_> {
                 self.over_budget(&constraint, &chain, span);
                 return Type::Error;
             }
+            Outcome::Conflict(part, paths) => {
+                let shown = self.show(&part);
+                self.error(
+                    codes::C003,
+                    span,
+                    format!(
+                        "conflicting evidence for `{shown}`: matched by {}",
+                        paths.join(" and ")
+                    ),
+                );
+                return Type::Error;
+            }
             Outcome::Stuck | Outcome::Missing(..) => {
                 return self.missing_awaitable(operand_span, ty);
             }

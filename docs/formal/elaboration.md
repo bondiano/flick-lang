@@ -198,15 +198,19 @@ form; each fix carries its rule, safety and costs), `plugins_tests/short_functio
 
 ### 2.1 Dictionary types
 
-Every class `C ᾱ` with superclasses `S₁ ῡ₁, …, Sₖ ῡₖ` and methods `mⱼ : ∀β̄ⱼ. Q̄ⱼ ⇒ τⱼ` (their own schemes, without `C ᾱ`) corresponds to a λFlick⁺ record type:
+Every class `C ᾱ` with superclasses `S₁, …, Sₖ` (either plain `Sᵢ ῡᵢ` or quantified `∀β̄ᵢ. P̄ᵢ ⇒ Hᵢ`) and methods `mⱼ : ∀β̄ⱼ. Q̄ⱼ ⇒ τⱼ` (their own schemes, without `C ᾱ`) corresponds to a λFlick⁺ record type:
 
 ```text
-D_C ᾱ = { $slot₁ : D_{S₁} ῡ₁, …, $slotₖ : D_{Sₖ} ῡₖ,  m₁ : ⟦∀β̄₁. Q̄₁ ⇒ τ₁⟧, …, mₙ : ⟦∀β̄ₙ. Q̄ₙ ⇒ τₙ⟧ }
+D_C ᾱ = { $slot₁ : ⟦S₁⟧, …, $slotₖ : ⟦Sₖ⟧,  m₁ : ⟦∀β̄₁. Q̄₁ ⇒ τ₁⟧, …, mₙ : ⟦∀β̄ₙ. Q̄ₙ ⇒ τₙ⟧ }
 
-⟦∀β̄. Q₁, …, Qₗ ⇒ τ⟧ = ∀β̄. D_{Q₁} →P … →P D_{Qₗ} →P ⟦τ⟧
+⟦S ῡ⟧                = D_{S ῡ}
+⟦∀β̄. P₁, …, Pₗ ⇒ H⟧  = ∀β̄. D_{P₁} →P … →P D_{Pₗ} →P D_H
+⟦∀β̄. Q₁, …, Qₗ ⇒ τ⟧  = ∀β̄. D_{Q₁} →P … →P D_{Qₗ} →P ⟦τ⟧
 ⟦τ⟧                  — the same elaboration inside τ (higher-rank parameters)
 D_{C τ̄}              = D_C ᾱ [ᾱ := τ̄]
 ```
+
+Quantified constraints are admitted only in class superclasses (`ClassDecl` and `type module` classes); quantified constraints in function signatures, instance contexts, and GADT contexts are rejected (`FLICK-T002`). A quantified superclass head `H` must be a concrete non-sealed class application (not a type variable, row primitive, `Outlives`, `Provided`, or `TypeEq`), and must satisfy Paterson termination (`FLICK-C007`) and acyclicity (`FLICK-C008`, using the head class `H`). In dictionary records, `$slotᵢ` is named by the head class of `Sᵢ` (`super_slot`).
 
 The reference checker represents the dictionary type of an abstract predicate
 `p : Type -> Constraint` at field type `t` as the application `p t`.
@@ -242,14 +246,16 @@ For a superclass, laziness is invisible to the model: the field is a pure value,
 `d` is a dictionary term:
 
 ```text
-d ::= δ | d.$slot | I d̄ | struct_C^τ d̄ | prim_Q ℓ̄
+d ::= δ | d.$slot | λδ̄. d | d d̄ | I d̄ | struct_C^τ d̄ | prim_Q ℓ̄
 ```
 
+- `λδ̄. d` (`Dict::Lambda`) builds a quantified superclass dictionary slot by abstracting over its dictionary-passing premises;
+- `d d̄` (`Dict::Apply`) instantiates and applies a projected quantified superclass slot to solved premise dictionaries;
 - `I` is an instance dictionary (a top-level value of the instance's module, a function of the context dictionaries);
 - `struct_C^τ` is the dictionary of a record or tuple `τ` built by the compiler (`$rt.structural`). The runtime erases the type and takes the labels from the value; the term needs it for elaboration into the typed core ([dictionary terms carry their type](#the-structural-dictionary-term-carries-its-type));
 - `prim_Q ℓ̄` is a row primitive with labels, or `CallSite ℓ` at the place `ℓ` of a use, rule (Site) below.
 
-These are exactly the cases of `Dict` (`classes/mod.rs`): `Given`, `Super`, `Instance`, `Structural`, `Primitive`, and `Site`, the `prim_{CallSite ℓ} ℓ̄` of (Site). `Dict::Error` stands in for a constraint that has already been reported and does not occur in the elaboration of an accepted program.
+These are exactly the cases of `Dict` (`flick-ir/src/dict.rs`): `Given`, `Super`, `Lambda`, `Apply`, `Instance`, `Structural`, `Primitive`, and `Site`, the `prim_{CallSite ℓ} ℓ̄` of (Site). `Dict::Error` stands in for a constraint that has already been reported and does not occur in the elaboration of an accepted program.
 
 Elaboration `⟦Γ⟧`: `x : σ` becomes `x : ⟦σ⟧`, and every given `δ : Q` becomes a variable `δ : D_Q`.
 
@@ -264,6 +270,13 @@ Closure of the givens under superclasses (`classes/solve.rs` `closure`):
 ```
 
 If one constraint is reachable by two paths, the checker keeps the first: inner givens before outer ones, and within a given its superclasses in order (`closure` skips a repeat by type). Which path is taken does not matter, by Lemma 6.1 (§4).
+
+Quantified superclasses expand into a second closure set `Δ_Q*` of quantified givens `∀β̄. P̄ ⇒ H` together with their transitive superclasses (for example, `MonadTrans t` with `∀m. Monad m ⇒ Monad (t m)` also contributes `∀m. Monad m ⇒ Applicative (t m)` via `Apply`/`Super` steps and `∀m. Monad m ⇒ Functor (t m)`). Identical or α-equivalent quantified superclass diamonds collapse in `Δ_Q*`. When solving a query `Q`:
+
+- atomic givens `Δ*` still take precedence;
+- otherwise both `Δ_Q*` and global/structural instances are matched against `Q` (skipping solver cache reads whenever `Δ_Q*` is non-empty);
+- **strict overlap rejection**: if two or more distinct non-α-equivalent quantified givens match `Q`, or a quantified given overlaps a matching global or structural instance, elaboration fails with `FLICK-C003` rather than choosing arbitrarily;
+- when verifying an instance `I`'s own superclasses (`classes/record.rs`), `I` is excluded from candidate instances and each quantified superclass `∀β̄. P̄ ⇒ H` is checked by skolemizing `β̄`, binding fresh premise dictionaries `δ̄`, solving `H`, and wrapping the result in `Dict::Lambda`; a post-pass rejects mutual instance superclass cycles (`FLICK-C008`).
 
 Entailment rules, in the order `entail_one` tries them:
 
@@ -797,7 +810,9 @@ Sketch of (a): induction on the derivation.
 
 Sketch of (b): by Lemma 6.1 at every dictionary site.
 
-Lean (`formal/Formal/Elab/`; this part does not import the Lean core in `formal/Formal/`): `≈` is `Eqv` (including `Eqv.strctLe` for variance-comparable structural records), `Δ ⊩ Q̄ ⇝ d̄` is `Ent` (with variance-directed `Ent.inst` / `Ent.inst_le`), `Δ*` is `Clo` (`Syntax.lean`); class-parameter variance inference (`inferClassVar`, `inferClassVar_sound`), subtyping `Ty.Le`, service `Cn.Serves`, and superclass preservation (`Prog.ClsVarOk.super_serves`) live in `Variance.lean`; K1′–K8 are the fields of `Coherent` (`k1'`, `super_serves`, `k5inst`, `k5mono`, `primVar`, `fields_serves`, `fields_sub`; `Coherent.k1` recovers exact K1 as a special case); the simulation "`≈` in dictionary positions ⇒ the same result" is the hypothesis `Sim` (`Hyp.lean`), derived from the target's steps (`Run.lean`, below); Lemma 6.1 is `lemma_6_1`, Lemma 6.2 is `lemma_6_2`, T6(b) is `T6b` (`Coherence.lean`). The sketch is carried out as follows: after `ρ`, every derivation is `≈` to the closed derivation of the substituted constraint (`closed_rep`), closed derivations transport along `Cn.Serves` (`ent_serves`), the slot of a closed dictionary is `≈` to the closed derivation of the superclass by induction on K5 using `super_serves` (`slot_ok`), and two closed derivations serving any common query `Q₀` are `≈` by K1′, K5 (`k5mono`) and K6 (`closed_unique_common`, giving `closed_unique`). Simplifications: `formal/README.md`. Reference model: `flick-model/src/variance.rs` (`class_signs`), `flick-model/src/check/subtyping.rs` (`subsume_dict`), and `flick-model/src/elab.rs` (`serves`, `entail`, `instances_overlap`, `check_coherence`) implement the same B1/K1′ contract independently of `flick-core`.
+Lean (`formal/Formal/Elab/`; this part does not import the Lean core in `formal/Formal/`): `≈` is `Eqv` (including `Eqv.strctLe` for variance-comparable structural records), `Δ ⊩ Q̄ ⇝ d̄` is `Ent` (with variance-directed `Ent.inst` / `Ent.inst_le`), `Δ*` is `Clo` (`Syntax.lean`); class-parameter variance inference (`inferClassVar`, `inferClassVar_sound`), subtyping `Ty.Le`, service `Cn.Serves`, and superclass preservation (`Prog.ClsVarOk.super_serves`) live in `Variance.lean`; K1′–K8 are the fields of `Coherent` (`k1'`, `super_serves`, `k5inst`, `k5mono`, `primVar`, `fields_serves`, `fields_sub`; `Coherent.k1` recovers exact K1 as a special case); the simulation "`≈` in dictionary positions ⇒ the same result" is the hypothesis `Sim` (`Hyp.lean`), derived from the target's steps (`Run.lean`, below); Lemma 6.1 is `lemma_6_1`, Lemma 6.2 is `lemma_6_2`, T6(b) is `T6b` (`Coherence.lean`). The sketch is carried out as follows: after `ρ`, every derivation is `≈` to the closed derivation of the substituted constraint (`closed_rep`), closed derivations transport along `Cn.Serves` (`ent_serves`), the slot of a closed dictionary is `≈` to the closed derivation of the superclass by induction on K5 using `super_serves` (`slot_ok`), and two closed derivations serving any common query `Q₀` are `≈` by K1′, K5 (`k5mono`) and K6 (`closed_unique_common`, giving `closed_unique`). Simplifications: `formal/README.md`. Reference model: `flick-model/src/variance.rs` (`class_signs`), `flick-model/src/check/subtyping.rs` (`subsume_dict`), and `flick-model/src/elab/mod.rs` (`serves`, `entail`, `instances_overlap`, `check_coherence`, including quantified superclasses, transitive quantified expansion, and strict overlap conflict detection) implement the same B1/K1′ contract independently of `flick-core`.
+
+Quantified superclass dictionary slots in λFlick⁺ (`formal/Formal/Elab/QuantSuper.lean`): λFlick⁺ dictionary records already support polymorphic fields (`Typ.drec`, `Typ.dcons`, `Typ.dproj`), so quantified superclass slots require no change to the core calculus. `QuantSuper.lean` proves core typing for quantified superclass slot schemes `∀ᾱ. D_{P̄} →P D_H` (`quantSuperScheme`), slot introduction via `lamsC` (`quantSuper_dcons`), pure dictionary spine application (`appsC_typ`), slot elimination via `Typ.dproj` + `appsC` (`quantSuper_elim`), transitive superclass projection after elimination (`quantSuper_transitive`), and operational beta-reduction (`quantSuper_eval`), all pinned in `Formal/Axioms.lean` with standard Lean axioms only and zero `sorry`. Full generalization of `Formal/Elab/Coherence.lean` (`Clo`, `Ent`, `Eqv`, and `T6b`) to quantified givens and transitive quantified entailment is tracked as follow-up work.
 
 T6(a) in Lean (`formal/Formal/Elab/`, `T6a.lean`) is stated relative to an abstract target: λFlick⁺ is the structure `Target` (`Target.lean`), whose typing `⊢⁺` and laws (including dictionary transport `Target.dictLe`) are fields; the core instance below constructs it. A method scheme is `Scheme`, `Prog.methods` (`Syntax.lean`); the judgment `Γ; Δ ⊢ e : τ ! φ ⇝ e'` is `Elab`, source and elaborated terms are `Exp` and `Tm` (`Source.lean`); `⟦σ⟧` is `Scheme.tr`, `D_Q` is `TTy.dict`. Lemmas (`T6a.lean`): `Δ ⊩ Q̄ ⇝ d̄ ⇒ ⟦Δ⟧ ⊢⁺ d̄ : D_Q̄` is `ent_typed`, `dict_transport` types an instance dictionary at any query its head serves, and T6(a) is `T6a`, by induction on `Elab`. The types of instances `I : ∀β̄. D_ctx →P D_head` (by (Instance) of §2.5 and K7) and of (Struct)/(Prim) dictionaries are laws of `Target`.
 

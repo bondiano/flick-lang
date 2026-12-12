@@ -31,6 +31,17 @@ impl Checker<'_> {
                 Outcome::Missing(part, reason) => {
                     self.missing(&constraint, &part, reason.as_deref(), w.span);
                 }
+                Outcome::Conflict(part, paths) => {
+                    let shown = self.show(&part);
+                    self.error(
+                        codes::C003,
+                        w.span,
+                        format!(
+                            "conflicting evidence for `{shown}`: matched by {}",
+                            paths.join(" and ")
+                        ),
+                    );
+                }
                 // a route that is no path has its error where it is written;
                 // services still unknown at the end are none, so no `control` or `abort` one
                 Outcome::Stuck

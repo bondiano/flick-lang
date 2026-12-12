@@ -3,7 +3,7 @@
 
 use std::fmt::Write;
 
-use super::solve::{Givens, Outcome};
+use super::solve::{ClosedGivens, Outcome};
 use super::{Dict, has_metas};
 use crate::syntax::fields::FieldMode;
 use crate::types::Elem;
@@ -36,7 +36,7 @@ impl Checker<'_> {
         c: &Type,
         class: Lang,
         args: &[Type],
-        givens: &Givens,
+        givens: &ClosedGivens,
         chain: &mut Vec<Type>,
     ) -> Outcome {
         match self.inference_trial(|this| {
@@ -55,7 +55,7 @@ impl Checker<'_> {
         c: &Type,
         class: Lang,
         args: &[Type],
-        givens: &Givens,
+        givens: &ClosedGivens,
         chain: &mut Vec<Type>,
     ) -> Outcome {
         let refuse = |reason: String| Outcome::Missing(c.clone(), Some(reason));
@@ -201,7 +201,7 @@ impl Checker<'_> {
         c: &Type,
         predicate: &Type,
         row: &Row,
-        givens: &Givens,
+        givens: &ClosedGivens,
         chain: &mut Vec<Type>,
     ) -> Outcome {
         if let Some((label, slot)) = row
@@ -330,7 +330,7 @@ impl Checker<'_> {
         c: &Type,
         (a, b): (&Row, &Row),
         out: &Type,
-        givens: &Givens,
+        givens: &ClosedGivens,
         chain: &mut Vec<Type>,
     ) -> Outcome {
         if let Some((label, _)) = a.entries.iter().find(|(l, _)| b.get(l).is_some()) {
@@ -366,7 +366,7 @@ impl Checker<'_> {
         closed: &Row,
         mut entries: Vec<(Elem, Type)>,
         out: &Type,
-        givens: &Givens,
+        givens: &ClosedGivens,
         chain: &mut Vec<Type>,
     ) -> Outcome {
         for (label, _) in &closed.entries {

@@ -3,7 +3,9 @@
 use super::{Projection, Vars, generic, jsdoc, key, params, type_args, uncaptured};
 use crate::codegen::names;
 use crate::iface::{Decl, Export, Interface, Namespace};
-use crate::types::{Abi, Binder, Constructor, EnumLit, Form, Kind, Rep, Type, built, is_indexed};
+use crate::types::{
+    Abi, Binder, Constructor, EnumLit, Form, Kind, Rep, Type, built, is_indexed, super_slot,
+};
 
 impl Projection<'_> {
     /// Declarations of the types `interface` exports; a type without a
@@ -275,10 +277,10 @@ impl Projection<'_> {
             .map(|p| (p.clone(), Some(generic(p))))
             .collect();
         let mut members = Vec::new();
-        for s in supers {
-            let (head, _) = s.spine();
-            if let Type::Con { name: class, .. } = head {
-                members.push(format!("readonly ${class}: {}", self.ty(s, &vars)?));
+        for (index, s) in supers.iter().enumerate() {
+            let slot = super_slot(supers, index);
+            if !slot.is_empty() {
+                members.push(format!("readonly ${slot}: {}", self.ty(s, &vars)?));
             }
         }
         let self_constraint = Type::apps(

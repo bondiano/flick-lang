@@ -30,6 +30,8 @@ pub(super) const NODE_TAG_STRUCTURAL: u64 = 6;
 pub(super) const NODE_TAG_PRIMITIVE: u64 = 7;
 pub(super) const NODE_TAG_SITE: u64 = 8;
 pub(super) const NODE_TAG_STRUCTURAL_RECORD: u64 = 9;
+pub(super) const NODE_TAG_LAMBDA: u64 = 10;
+pub(super) const NODE_TAG_APPLY: u64 = 11;
 
 pub(super) const WITNESS_TAG_TYPE_EQ: u64 = 0;
 pub(super) const WITNESS_TAG_FUNDEP: u64 = 1;
@@ -231,6 +233,10 @@ fn canonicalize_node(
                 class: class.clone(),
             })
         }
+        EvidenceInput::Lambda { params, body } => {
+            canonicalize_lambda(params, body, scope, provenance)
+        }
+        EvidenceInput::Apply { func, args } => canonicalize_apply(func, args, scope, provenance),
         EvidenceInput::Structural { class, fields } => {
             if class.is_empty() {
                 return Err(NonCanonical::InvalidIdentity(
@@ -259,6 +265,37 @@ fn canonicalize_node(
         }),
         EvidenceInput::Error => Err(NonCanonical::ErrorDict),
     }
+}
+
+fn canonicalize_lambda(
+    params: &[String],
+    body: &EvidenceInput,
+    scope: &EvidenceScope,
+    provenance: &BTreeMap<String, ModuleIdentity>,
+) -> Result<CanonicalEvidenceNode, NonCanonical> {
+    let mut inner_scope = scope.clone();
+    inner_scope.givens.extend(params.iter().cloned());
+    Ok(CanonicalEvidenceNode::Lambda {
+        arity: u64::try_from(params.len()).map_err(|_| {
+            NonCanonical::InvalidIdentity("quantified dictionary arity overflow".into())
+        })?,
+        body: Box::new(canonicalize_node(body, &inner_scope, provenance)?),
+    })
+}
+
+fn canonicalize_apply(
+    func: &EvidenceInput,
+    args: &[EvidenceInput],
+    scope: &EvidenceScope,
+    provenance: &BTreeMap<String, ModuleIdentity>,
+) -> Result<CanonicalEvidenceNode, NonCanonical> {
+    Ok(CanonicalEvidenceNode::Apply {
+        func: Box::new(canonicalize_node(func, scope, provenance)?),
+        args: args
+            .iter()
+            .map(|arg| canonicalize_node(arg, scope, provenance))
+            .collect::<Result<Vec<_>, _>>()?,
+    })
 }
 
 fn node_to_cbor(node: &CanonicalEvidenceNode) -> CborValue {
@@ -304,6 +341,17 @@ fn node_to_cbor(node: &CanonicalEvidenceNode) -> CborValue {
         CanonicalEvidenceNode::Super { dict, class } => {
             tagged(NODE_TAG_SUPER, [node_to_cbor(dict), class.as_str().into()])
         }
+        CanonicalEvidenceNode::Lambda { arity, body } => tagged(
+            NODE_TAG_LAMBDA,
+            [CborValue::Unsigned(*arity), node_to_cbor(body)],
+        ),
+        CanonicalEvidenceNode::Apply { func, args } => tagged(
+            NODE_TAG_APPLY,
+            [
+                node_to_cbor(func),
+                CborValue::Array(args.iter().map(node_to_cbor).collect()),
+            ],
+        ),
         CanonicalEvidenceNode::Structural { class, fields } => tagged(
             NODE_TAG_STRUCTURAL,
             [

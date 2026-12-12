@@ -1,5 +1,6 @@
 //! Module header, imports and declarations.
 
+use super::decl_context::{context_ahead, variant_context_ahead};
 use super::{Ctx, Done, EntryMode, K, Parser, expr, pattern, types};
 use crate::diagnostics::codes;
 use crate::syntax::kind::FOREIGN_MODES;
@@ -464,36 +465,6 @@ fn operation(p: &mut Parser) {
         }
         _ => member(p),
     }
-}
-
-/// Whether `=>` comes before the end of the constructor it would belong to.
-fn variant_context_ahead(p: &Parser) -> bool {
-    for i in p.pos..p.toks.len() {
-        if p.sep_at(i).is_some() {
-            break;
-        }
-        match p.toks[i].kind {
-            K::FatArrow => return true,
-            K::Eq | K::Pipe | K::Colon | K::DerivingKw => break,
-            _ => {}
-        }
-    }
-    false
-}
-
-/// Whether `=>` comes before the `=` of a class or instance head.
-fn context_ahead(p: &Parser) -> bool {
-    for i in p.pos..p.toks.len() {
-        if p.sep_at(i).is_some() {
-            break;
-        }
-        match p.toks[i].kind {
-            K::FatArrow => return true,
-            K::Eq => break,
-            _ => {}
-        }
-    }
-    false
 }
 
 fn context(p: &mut Parser) {

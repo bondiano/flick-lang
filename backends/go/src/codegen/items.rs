@@ -414,6 +414,27 @@ impl<'a> Gen<'a> {
                 )
                 .into()
             }
+            Dict::Lambda { params, body } => {
+                let mark = self.givens.len();
+                let dicts = self.bind_givens(params);
+                let saved = self.context.replace("fb");
+                let (stmts, v) = self.block(|g| g.dict(body));
+                self.context = saved;
+                self.givens.truncate(mark);
+                super::closures::poly(a, &dicts, stmts, v).into()
+            }
+            Dict::Apply { func, args } => {
+                let f = self.dict(func);
+                let args: Vec<Document<'a>> = args.iter().map(|d| self.dict(d).doc).collect();
+                call(
+                    a,
+                    "flickrt.Inst",
+                    iter::once(self.context())
+                        .chain(iter::once(f.doc))
+                        .chain(args),
+                )
+                .into()
+            }
             Dict::Structural { class, fields } => {
                 let fields: Vec<Document<'a>> = fields.iter().map(|f| self.dict(f).doc).collect();
                 let fields = list(a, "[]flickrt.Value{", fields, "}");

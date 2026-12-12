@@ -10,7 +10,7 @@
 use std::borrow::Borrow;
 use std::collections::{HashMap, HashSet};
 
-use super::matching::{Match, Subst, match_type};
+use super::matching::{Match, Subst, match_type_for_vars};
 use super::split;
 use crate::types::Checker;
 use crate::types::ty::{Binder, Norm, Type};
@@ -142,7 +142,7 @@ impl Checker<'_> {
                 });
             }
             return pattern.iter().zip(args).fold(Match::Yes, |m, (p, t)| {
-                m.and(|| match_type(p.borrow(), t.borrow(), subst))
+                m.and(|| match_type_for_vars(head_vars, p.borrow(), t.borrow(), subst))
             });
         }
 

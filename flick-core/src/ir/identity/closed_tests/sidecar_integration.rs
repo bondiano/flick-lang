@@ -335,3 +335,105 @@ let show_int n = show1 (n + 1)
         Err(SidecarError::IrVersionMismatch { .. })
     ));
 }
+
+#[test]
+fn sidecar_closure_tracks_quantified_superclass_lambda_and_apply_instance_refs() {
+    let make_src = |id_tag: &str, wrap_tag: &str| {
+        format!(
+            "\
+module App.QuantScc exposing (Boxed(..), WrapTrans(..), Id(..), Wrap(..), use_wrap_id, run_wrap, independent)
+class Boxed f =
+  describe : f Int -> String
+class (forall m. Boxed m => Boxed (t m)) => WrapTrans (t : (Type -> Type) -> Type -> Type) =
+  wrap_id : Id Int -> t Id Int
+type Id a = Id a
+type Wrap m a = Wrap (m a)
+instance Boxed Id =
+  let describe (Id _) = \"{id_tag}\"
+instance Boxed m => Boxed (Wrap m) =
+  let describe (Wrap inner) = \"{wrap_tag}:\" ++ describe inner
+instance WrapTrans Wrap =
+  let wrap_id inner = Wrap inner
+use_wrap_id : forall t. WrapTrans t => t Id Int -> String
+let use_wrap_id x = describe x
+run_wrap : Int -> String
+let run_wrap n = use_wrap_id (Wrap (Id n))
+independent : Int -> Int
+let independent x = x + 1
+"
+        )
+    };
+    let (_, _, prog_a, sidecar_a) = materialize_fixture(
+        Path::new("/checkout-one/repo"),
+        "workspace:quantscc",
+        &[("src/App/QuantScc.fl", &make_src("id1", "w1"))],
+        &["src/App/QuantScc.fl"],
+    );
+    let (_, _, prog_b, sidecar_b) = materialize_fixture(
+        Path::new("/checkout-one/repo"),
+        "workspace:quantscc",
+        &[("src/App/QuantScc.fl", &make_src("id1", "w2"))],
+        &["src/App/QuantScc.fl"],
+    );
+    let (_, _, prog_c, sidecar_c) = materialize_fixture(
+        Path::new("/checkout-one/repo"),
+        "workspace:quantscc",
+        &[("src/App/QuantScc.fl", &make_src("id2", "w1"))],
+        &["src/App/QuantScc.fl"],
+    );
+
+    let closed_a = close_program_with_sidecar(&prog_a, &sidecar_a).expect("quant closure a");
+    let closed_b = close_program_with_sidecar(&prog_b, &sidecar_b).expect("quant closure b");
+    let closed_c = close_program_with_sidecar(&prog_c, &sidecar_c).expect("quant closure c");
+    assert_all_groups_round_trip(&closed_a);
+    assert_all_groups_round_trip(&closed_b);
+    assert_all_groups_round_trip(&closed_c);
+
+    let mod_id =
+        ModuleIdentity::Source(ModuleId::try_new("workspace:quantscc", "App.QuantScc").expect("m"));
+    let boxed_wrap = InstanceId::try_new(mod_id.clone(), "Boxed (Wrap m)").expect("boxed wrap");
+    let wrap_trans = InstanceId::try_new(mod_id, "WrapTrans Wrap").expect("wrap trans");
+    let use_wrap_id = CodeMemberId::value("workspace:quantscc", "App.QuantScc", "use_wrap_id");
+    let run_wrap = CodeMemberId::value("workspace:quantscc", "App.QuantScc", "run_wrap");
+    let independent = CodeMemberId::value("workspace:quantscc", "App.QuantScc", "independent");
+
+    // 1. Editing `Boxed (Wrap m)` propagates through `WrapTrans Wrap`'s quantified superclass
+    //    `Dict::Lambda` and on to `run_wrap`, leaving polymorphic `use_wrap_id` and `independent`
+    //    unchanged.
+    assert_ne!(
+        closed_a.get_instance(&boxed_wrap).expect("bw a"),
+        closed_b.get_instance(&boxed_wrap).expect("bw b")
+    );
+    assert_ne!(
+        closed_a.get_instance(&wrap_trans).expect("wt a"),
+        closed_b.get_instance(&wrap_trans).expect("wt b")
+    );
+    assert_ne!(
+        closed_a.get(&run_wrap).expect("rw a"),
+        closed_b.get(&run_wrap).expect("rw b")
+    );
+    assert_eq!(
+        closed_a.get(&use_wrap_id).expect("uw a"),
+        closed_b.get(&use_wrap_id).expect("uw b")
+    );
+    assert_eq!(
+        closed_a.get(&independent).expect("ind a"),
+        closed_b.get(&independent).expect("ind b")
+    );
+
+    // 2. Editing `Boxed Id` propagates through `use_wrap_id`'s `Dict::Apply` argument
+    //    (`Dict::Instance("Boxed Id")` recorded by `body_dict::encode_apply_dict_for_body`),
+    //    while leaving `independent` unchanged.
+    assert_ne!(
+        closed_a.get(&use_wrap_id).expect("uw a"),
+        closed_c.get(&use_wrap_id).expect("uw c")
+    );
+    assert_ne!(
+        closed_a.get(&run_wrap).expect("rw a"),
+        closed_c.get(&run_wrap).expect("rw c")
+    );
+    assert_eq!(
+        closed_a.get(&independent).expect("ind a"),
+        closed_c.get(&independent).expect("ind c")
+    );
+}

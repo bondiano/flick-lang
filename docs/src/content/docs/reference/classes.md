@@ -21,11 +21,27 @@ class Collection c a | c -> a =
 
 class Functor (f : Type -> Type) =
   map : (a -> b) -> f a -> f b
+
+class (forall m. Monad m => Monad (t m)) =>
+  MonadTrans (t : (Type -> Type) -> Type -> Type) =
+  lift : forall m a. Monad m => m a -> t m a
 ```
 
 A class has one or more parameters of any kind, superclasses before `=>`
 and functional dependencies after `|`: `c -> a` says the types at `c`
-determine the types at `a`. A method's type is
+determine the types at `a`. A superclass may be a plain constraint `C τ̄`
+or a parenthesized quantified constraint `(forall ᾱ. P̄ => H)` (for example,
+`MonadTrans` guaranteeing `Monad (t m)` for every `Monad m`). Quantified
+constraints are allowed only in class superclasses (`class` declarations and
+`type module` classes); writing one in a function signature, instance context,
+or GADT constructor context is `FLICK-T002`. A quantified superclass head `H`
+must be a concrete non-sealed class application, its premises must shrink
+under the termination rules (`FLICK-C007`), and its head participates in
+superclass acyclicity (`FLICK-C008`). An instance checks each quantified
+superclass by treating `ᾱ` as rigid and assuming `P̄` alongside the instance's
+own context (`FLICK-C001` on the `instance` declaration when the obligation is
+missing; self-cycles and mutual instance superclass cycles are rejected with
+`FLICK-C001`/`FLICK-C008`). A method's type is
 `forall params own. C params => …`. The superclasses must not lead back to
 the class (`FLICK-C008`). A class without methods only relates its
 parameters and has no `=`. A class may also state laws, `law` members that
@@ -226,10 +242,15 @@ Inferred class signs are serialized in [`.iface`](../iface/#types-and-kinds)
 `flick doc` and `flick inspect <M> --emit variance`.
 
 A constraint is solved, in order, by an assumption of the enclosing signature,
-instance or higher-rank `forall` (or one of their superclasses, compared in
-the class's variance direction), by a row primitive, by the structural instance
-of a record or tuple, or by the unique instance whose head serves it in the
-class's variance direction. When unknown types leave another instance possibly
+instance or higher-rank `forall` (or one of their plain superclasses, compared in
+the class's variance direction), by a row primitive, or by a unique matching
+quantified superclass assumption (including transitive superclasses of its head,
+such as `Applicative (t m)` and `Functor (t m)` from `forall m. Monad m => Monad (t m)`),
+structural instance of a record or tuple, or global instance whose head serves it
+in the class's variance direction. Identical or alpha-equivalent quantified
+superclass diamonds collapse into one assumption, while two distinct matching
+quantified assumptions — or a quantified assumption that overlaps a matching
+global or structural instance — are rejected with `FLICK-C003`. When unknown types leave another instance possibly
 matching, the solver waits rather than committing early. Functional-dependency
 improvement stays strictly equality-based: with `Collection UserSet User`,
 `empty : UserSet` needs no annotation for the element, while strict subtyping

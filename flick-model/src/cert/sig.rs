@@ -92,10 +92,16 @@ fn dict(
     };
     let mut fields = Vec::new();
     for (i, sup) in class.supers.iter().enumerate() {
-        let t = ty(sup, &env(&[])).ok()?;
+        let (arity, t) = match sup {
+            Type::Forall(s) => {
+                let own: Vec<Name> = s.vars.iter().map(|(v, _)| v.clone()).collect();
+                (own.len(), ty(&s.body, &env(&own)).ok()?)
+            }
+            other => (0, ty(other, &env(&[])).ok()?),
+        };
         fields.push((
             format!("${}", class.super_slot(i)?),
-            format!("⟨0, Facts.none, {t}⟩"),
+            format!("⟨{arity}, Facts.none, {t}⟩"),
         ));
     }
     for m in &class.methods {

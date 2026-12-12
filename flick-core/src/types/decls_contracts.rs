@@ -250,12 +250,19 @@ impl Checker<'_> {
         if let Some(name) = self.con_token(member) {
             let params = bound.get(&name).cloned().unwrap_or_default();
             let (supers, fundeps, methods) = self.with_params(&params, |this| {
-                let supers = member
+                let supers: Vec<Type> = member
                     .nodes()
                     .filter(|n| n.kind == K::Context)
                     .flat_map(Node::nodes)
-                    .flat_map(|n| this.constraints(n, Free::Reject))
+                    .flat_map(|n| this.superclass_constraints(n, Free::Reject))
                     .collect();
+                let supers: Vec<Type> = supers.iter().map(|s| this.default_kinds(s)).collect();
+                let span = this.span(member);
+                for s in &supers {
+                    if matches!(s, Type::Forall { .. }) {
+                        this.validate_quantified_superclass(&name, s, span);
+                    }
+                }
                 let fundeps = member
                     .nodes()
                     .filter(|n| n.kind == K::Fundep)

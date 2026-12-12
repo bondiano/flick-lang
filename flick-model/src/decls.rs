@@ -33,9 +33,13 @@ impl Class {
     /// position when another superclass has the same name, as flick-core's
     /// `super_slot` names it (`docs/formal/elaboration.md` §2.1).
     pub fn super_slot(&self, i: usize) -> Option<String> {
-        let name = |t: &Type| match t {
-            Type::Dict(p, _) => Some(p.name.clone()),
-            _ => None,
+        let name = |mut t: &Type| loop {
+            match t {
+                Type::Dict(p, _) => return Some(p.name.clone()),
+                Type::Forall(s) => t = &s.body,
+                Type::Fun(_, Stage::Pure, rest) => t = rest,
+                _ => return None,
+            }
         };
         let own = name(self.supers.get(i)?)?;
         let same = self

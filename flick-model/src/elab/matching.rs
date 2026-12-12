@@ -100,22 +100,24 @@ fn collect_match(
                 .zip(g.fields.values())
                 .all(|(x, y)| collect_match(decls, head_vars, x, y, dir, bounds))
         }
-        (Type::App(..), Type::App(..)) => {
-            let (Some((c1, xs)), Some((c2, ys))) = (spine(p_bare), spine(t_bare)) else {
-                return p_bare == t_bare;
-            };
-            if c1 != c2 || xs.len() != ys.len() {
-                return false;
-            }
-            xs.iter().zip(ys.iter()).enumerate().all(|(j, (x, y))| {
-                match (dir, data_sign(decls, c1, j)) {
-                    (Dir::Eq, _) | (_, Sign::Inv | Sign::Bi) => {
-                        collect_match(decls, head_vars, x, y, Dir::Eq, bounds)
-                    }
-                    (_, Sign::Pos) => collect_match(decls, head_vars, x, y, dir, bounds),
-                    (_, Sign::Neg) => collect_match(decls, head_vars, x, y, dir.flip(), bounds),
+        (Type::App(h1, a1), Type::App(h2, a2)) => {
+            if let (Some((c1, xs)), Some((c2, ys))) = (spine(p_bare), spine(t_bare)) {
+                if c1 != c2 || xs.len() != ys.len() {
+                    return false;
                 }
-            })
+                xs.iter().zip(ys.iter()).enumerate().all(|(j, (x, y))| {
+                    match (dir, data_sign(decls, c1, j)) {
+                        (Dir::Eq, _) | (_, Sign::Inv | Sign::Bi) => {
+                            collect_match(decls, head_vars, x, y, Dir::Eq, bounds)
+                        }
+                        (_, Sign::Pos) => collect_match(decls, head_vars, x, y, dir, bounds),
+                        (_, Sign::Neg) => collect_match(decls, head_vars, x, y, dir.flip(), bounds),
+                    }
+                })
+            } else {
+                collect_match(decls, head_vars, h1, h2, Dir::Eq, bounds)
+                    && collect_match(decls, head_vars, a1, a2, Dir::Eq, bounds)
+            }
         }
         (Type::Dict(c1, xs), Type::Dict(c2, ys)) if c1 == c2 && xs.len() == ys.len() => {
             xs.iter().zip(ys.iter()).enumerate().all(|(j, (x, y))| {
@@ -427,12 +429,24 @@ fn meet_ty(decls: &Decls, a: &Type, b: &Type) -> Option<Type> {
 /// Returns `Some(σ)` only when `serves(decls, query, inst.head[σ])` holds
 /// (sound by final verification against [`serves`]).
 pub fn match_instance(decls: &Decls, inst: &InstanceDecl, query: &Constraint) -> Option<TypeSubst> {
-    if inst.head.class != query.class || inst.head.args.len() != query.args.len() {
+    match_head(decls, &inst.vars, &inst.head, query)
+}
+
+/// Direction-aware one-way matching of a universally quantified constraint head
+/// `∀vars. head` against `query` (shared by global instances and quantified
+/// superclass givens).
+pub(super) fn match_head(
+    decls: &Decls,
+    vars: &[(Name, Kind)],
+    head: &Constraint,
+    query: &Constraint,
+) -> Option<TypeSubst> {
+    if head.class != query.class || head.args.len() != query.args.len() {
         return None;
     }
-    let head_vars: HashSet<Name> = inst.vars.iter().map(|(v, _)| v.clone()).collect();
+    let head_vars: HashSet<Name> = vars.iter().map(|(v, _)| v.clone()).collect();
     let mut bounds = VarBounds::default();
-    for (j, (h, q)) in inst.head.args.iter().zip(&query.args).enumerate() {
+    for (j, (h, q)) in head.args.iter().zip(&query.args).enumerate() {
         let dir = match class_sign(decls, &query.class, j) {
             Sign::Pos => Dir::Sub,
             Sign::Neg => Dir::Sup,
@@ -443,7 +457,7 @@ pub fn match_instance(decls: &Decls, inst: &InstanceDecl, query: &Constraint) ->
         }
     }
     let mut sigma = TypeSubst::new();
-    for (v, k) in &inst.vars {
+    for (v, k) in vars {
         match k {
             Kind::Services | Kind::Errors => {
                 let row = bounds.rows.get(v).cloned().unwrap_or_else(Row::none);
@@ -475,6 +489,6 @@ pub fn match_instance(decls: &Decls, inst: &InstanceDecl, query: &Constraint) ->
             }
         }
     }
-    let instantiated = inst.head.subst(decls, &sigma);
+    let instantiated = head.subst(decls, &sigma);
     serves(decls, query, &instantiated).then_some(sigma)
 }
