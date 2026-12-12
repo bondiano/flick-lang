@@ -77,6 +77,9 @@ fn parse_slot(ty: &str) -> Option<SigSlot> {
     {
         return parse_opt_payload(inner).map(|p| SigSlot::Go(GoType::Opt(OptRepr::Flag(p))));
     }
+    if let Some(elem) = ty.strip_prefix("[]") {
+        return Native::named(elem).map(|n| SigSlot::Go(GoType::List(Box::new(GoType::Scalar(n)))));
+    }
     Native::named(ty).map(|n| SigSlot::Go(GoType::Scalar(n)))
 }
 
@@ -186,6 +189,15 @@ pub(super) fn expected_flickrt_slot(lang: &Known, decls: &TypeDecls, ty: &IrType
     }
 }
 
+fn slot_matches_type(lang: &Known, decls: &TypeDecls, slot: &SigSlot, ty: &IrType) -> bool {
+    if let SigSlot::Go(GoType::List(elem)) = slot
+        && matches!(**elem, GoType::Scalar(_))
+    {
+        return GoType::of(lang, decls, Some(ty)).as_ref() == Some(&GoType::List(elem.clone()));
+    }
+    *slot == expected_flickrt_slot(lang, decls, ty)
+}
+
 /// Validates one `Foreign` item against an explicit `ParsedSig` from `Bindings`.
 pub(super) fn check_foreign_sig(
     lang: &Known,
@@ -218,9 +230,9 @@ pub(super) fn check_foreign_sig(
                 .params
                 .iter()
                 .zip(&param_tys)
-                .all(|(slot, p_ty)| *slot == expected_flickrt_slot(lang, decls, p_ty))
+                .all(|(slot, p_ty)| slot_matches_type(lang, decls, slot, p_ty))
     };
-    let result_ok = sig.result == expected_flickrt_slot(lang, decls, &result_ty);
+    let result_ok = slot_matches_type(lang, decls, &sig.result, &result_ty);
     if !params_ok || !result_ok {
         return Err(format!(
             "typed Go binding `{entry}` (`{raw_sig}`) disagrees with Flick type of `{module}.{src_name}`"

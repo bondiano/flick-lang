@@ -48,7 +48,7 @@ func TestStringsCountUTF16CodeUnits(t *testing.T) {
 	if Substring(fb, int32(3), int32(-1), s) != "a\U0001F30D" {
 		t.Error("substring swaps its bounds and reads negative as 0")
 	}
-	if len(Chars(s).([]Value)) != 3 {
+	if len(Chars(s)) != 3 {
 		t.Error("chars are code points")
 	}
 }

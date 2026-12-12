@@ -50,7 +50,10 @@ impl<'a> Gen<'a> {
                 body: element,
                 stop: None,
                 ..
-            } if matches!(element.kind, ExprKind::Yield(_)) && self.is_list(source) => {
+            } if matches!(element.kind, ExprKind::Yield(_))
+                && self.is_list(source)
+                && self.match_string_chars(source).is_none() =>
+            {
                 let s = self.expr_typed(source);
                 let s = self.spill_typed(s);
                 let range_doc = list_range_doc(a, &s);
@@ -249,6 +252,25 @@ impl<'a> Gen<'a> {
         }
     }
 
+    fn discard_each(&mut self, pat: &Pat, source: &Expr, body: &Expr, stop: Option<&Expr>) {
+        if let Some(s_expr) = self.match_string_chars(source) {
+            self.each_chars(pat, s_expr, body, stop);
+        } else if self.is_list(source) {
+            let s = self.expr_typed(source);
+            let s = if stop.is_some() {
+                self.spill_typed(s)
+            } else {
+                s
+            };
+            self.each_typed(pat, &s, None, true, body, stop);
+        } else {
+            let s = self.expr(source);
+            let s = if stop.is_some() { self.spill(s) } else { s };
+            let wrapped = Typed { code: s, ty: None };
+            self.each_typed(pat, &wrapped, None, false, body, stop);
+        }
+    }
+
     pub(super) fn discard(&mut self, e: &Expr) {
         let a = self.a;
         match &e.kind {
@@ -258,22 +280,7 @@ impl<'a> Gen<'a> {
                 body,
                 stop,
                 ..
-            } => {
-                if self.is_list(source) {
-                    let s = self.expr_typed(source);
-                    let s = if stop.is_some() {
-                        self.spill_typed(s)
-                    } else {
-                        s
-                    };
-                    self.each_typed(pat, &s, None, true, body, stop.as_deref());
-                } else {
-                    let s = self.expr(source);
-                    let s = if stop.is_some() { self.spill(s) } else { s };
-                    let wrapped = Typed { code: s, ty: None };
-                    self.each_typed(pat, &wrapped, None, false, body, stop.as_deref());
-                }
-            }
+            } => self.discard_each(pat, source, body, stop.as_deref()),
             ExprKind::Yield(value) => {
                 match self.collector.clone().expect("a yield is inside a `for`") {
                     Collector::Indexed(out, idx, elem_ty) => {

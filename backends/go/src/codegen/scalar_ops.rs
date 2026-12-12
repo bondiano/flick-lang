@@ -5,7 +5,7 @@ use flick_ir::{Dict, Expr, ExprKind, Lang};
 use flick_pretty::docvec;
 
 use super::Gen;
-use super::arith::Native;
+use super::arith::{Native, is_ascii_string_lit};
 use super::go_type::{GoType, Typed};
 use super::layout::{Code, call};
 
@@ -143,6 +143,39 @@ pub(super) fn resolve_scalar_method_head(
 impl<'a> Gen<'a> {
     pub(super) fn scalar_method_head(&self, head: &Expr) -> Option<ScalarMethod> {
         resolve_scalar_method_head(head, self.input.lang)
+    }
+
+    pub(super) fn dispatch_scalar_method(
+        &self,
+        method: ScalarMethod,
+        all: &[Code<'a>],
+        exprs: &[&Expr],
+        e: &Expr,
+    ) -> Typed<'a> {
+        if let ScalarMethod::OrdCmp(Native::String, op) = method {
+            let piped_arg = match &e.kind {
+                ExprKind::App {
+                    arg,
+                    arg_first: true,
+                    ..
+                } => Some(arg.as_ref()),
+                _ => None,
+            };
+            if exprs
+                .iter()
+                .copied()
+                .chain(piped_arg)
+                .take(2)
+                .any(is_ascii_string_lit)
+            {
+                let a = self.a;
+                return Typed {
+                    code: docvec![a, "(", all[0].doc, " ", op, " ", all[1].doc, ")"].into(),
+                    ty: Some(method.result()),
+                };
+            }
+        }
+        self.scalar_method_call(method, all)
     }
 
     pub(super) fn scalar_method_call(&self, method: ScalarMethod, all: &[Code<'a>]) -> Typed<'a> {
