@@ -31,18 +31,26 @@ func atPath(path, key string) string {
 	return path + "." + key
 }
 
-// closedObject is an object of the properties, all required, and no other.
-func closedObject(keys []string, schemas []Value, closed bool) Value {
+// objectSchema is an object of the properties, with `required` keys and closed
+// (`additionalProperties: false`) when `closed` is true.
+func objectSchema(keys []string, schemas []Value, required []Value, closed bool) Value {
 	props := newRecord(len(keys))
-	required := make([]Value, len(keys))
 	for i, k := range keys {
 		props.put(k, schemas[i])
-		required[i] = k
 	}
 	if !closed {
 		return Rec("type", "object", "properties", props, "required", required)
 	}
 	return Rec("type", "object", "properties", props, "required", required, "additionalProperties", false)
+}
+
+// closedObject is an object of the properties, all required, and no other.
+func closedObject(keys []string, schemas []Value, closed bool) Value {
+	required := make([]Value, len(keys))
+	for i, k := range keys {
+		required[i] = k
+	}
+	return objectSchema(keys, schemas, required, closed)
 }
 
 // exportable is a codec that writes its own JSON Schema.
@@ -56,10 +64,15 @@ func (x *schemaExport) codec(c codec, path string) Value {
 		return x.schema(k.s, path)
 	case *block:
 		keys, schemas := make([]string, len(k.fields)), make([]Value, len(k.fields))
+		required := make([]Value, 0, len(k.fields))
 		for i, f := range k.fields {
 			keys[i], schemas[i] = f.wire, x.codec(f.codec, atPath(path, f.wire))
+			n, isNull := f.codec.(*nullOption)
+			if !f.optional && f.onMissing == nil && !(isNull && n.nullish) {
+				required = append(required, f.wire)
+			}
 		}
-		return closedObject(keys, schemas, !k.ignoreExtra)
+		return objectSchema(keys, schemas, required, !k.ignoreExtra)
 	case *listCodec:
 		return Rec("type", "array", "items", x.codec(k.item, path+"[]"))
 	case *taggedOption:

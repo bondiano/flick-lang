@@ -1,10 +1,10 @@
 //! Dynamic host probing and Wasmtime dispatch for optional `flick:backend/session@0.1.0`.
 
+use flick_wasmtime_host::{Cancellation, describe_trap, prepare};
 use wasmtime::component::{Component, HasSelf, Linker};
 use wasmtime::{Engine, Store};
 
 use super::component::{Budget, State, bindings as core_bindings};
-use super::runtime::{Cancellation, prepare, why};
 use crate::session::{
     PhraseKind, PhraseOutput, PhraseRequest, PriorPhrase, SessionCapability, SessionConfig,
     SessionPlan,
@@ -67,12 +67,17 @@ pub(super) fn call_session<T>(
 ) -> Result<T, String> {
     let mut store = Store::new(component.engine(), state);
     store.limiter(|s| &mut s.limits);
-    prepare(&mut store, budget.fuel, budget.output).map_err(|e| why(&e))?;
+    prepare(&mut store, budget.fuel, budget.output).map_err(|e| describe_trap(&e))?;
     let _active = cancellation.enter(&mut store)?;
-    let instance =
-        bindings::ReplSession::instantiate(&mut store, component, linker).map_err(|e| why(&e))?;
-    let result = call(&instance, &mut store)
-        .map_err(|e| store.data().violation.clone().unwrap_or_else(|| why(&e)))?;
+    let instance = bindings::ReplSession::instantiate(&mut store, component, linker)
+        .map_err(|e| describe_trap(&e))?;
+    let result = call(&instance, &mut store).map_err(|e| {
+        store
+            .data()
+            .violation
+            .clone()
+            .unwrap_or_else(|| describe_trap(&e))
+    })?;
     if let Some(violation) = store.data().violation.as_ref() {
         return Err(violation.clone());
     }

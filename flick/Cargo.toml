@@ -17,7 +17,7 @@ default = ["wasm-backends", "vm", "http"]
 native-backends-development = []
 # loads plugins built as WebAssembly components; release builds enable it
 wasm-plugins = ["wasm-backends"]
-wasm-backends = ["flick-backend-support/specialize", "dep:wasmtime", "flick-backend/host"]
+wasm-backends = ["flick-backend-support/specialize", "dep:flick-wasmtime-host", "dep:wasmtime", "flick-backend/host"]
 # In-process virtual machine target (`--target vm`)
 vm = ["dep:flick-vm", "flick-vm?/vm-plugins", "ffi", "native-regions"]
 # Optional VM capability sub-features forwarded to flick-vm; a `vm` without
@@ -43,6 +43,7 @@ flick-ir = { path = "../flick-ir", features = ["json", "cbor"] }
 flick-plugin = { path = "../flick-plugin" }
 flick-trace = { path = "../flick-trace" }
 flick-vm = { path = "../flick-vm", default-features = false, features = ["native-host", "record-shapes"], optional = true }
+flick-wasmtime-host = { path = "../flick-wasmtime-host", features = ["component-model", "cache"], optional = true }
 fln = { workspace = true }
 ratatui = { version = "0.30.2", default-features = false, features = ["crossterm"] }
 reedline = "=0.53.0"

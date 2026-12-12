@@ -112,6 +112,10 @@ feature-check:
     cargo clippy -p flick-core --all-targets --no-default-features -- -D warnings
     for feature in native-js native-project ide contracts; do cargo clippy -p flick-core --all-targets --no-default-features --features "$feature" -- -D warnings || exit $?; done
     cargo clippy -p flick-backend --all-targets --no-default-features -- -D warnings
+    cargo clippy -p flick-wasmtime-host --all-targets --no-default-features -- -D warnings
+    for feature in component-model cache; do cargo clippy -p flick-wasmtime-host --all-targets --no-default-features --features "$feature" -- -D warnings || exit $?; done
+    cargo clippy -p flick-wasmtime-host --all-targets --all-features -- -D warnings
+    cargo clippy -p flick-wasmtime-host --target wasm32-unknown-unknown -- -D warnings
     cargo clippy -p flick-ffi --all-targets --no-default-features -- -D warnings
     cargo clippy -p flick-vm --all-targets --no-default-features -- -D warnings
     cargo clippy -p flick-vm --all-targets --no-default-features --features "native-host,record-shapes" -- -D warnings
@@ -123,6 +127,8 @@ feature-test:
     cargo test -p flick-core --no-default-features --features embedded-std --lib --test features
     for feature in native-js native-project ide contracts; do cargo test -p flick-core --no-default-features --test features --features "embedded-std,$feature" || exit $?; done
     cargo test -p flick-backend --no-default-features --lib --tests
+    cargo test -p flick-wasmtime-host --no-default-features
+    cargo test -p flick-wasmtime-host --all-features
     cargo test -p flick-ffi --no-default-features
     cargo test -p flick-vm --no-default-features --features "native-host,record-shapes" --lib --test native_loops --test native_regions --test wasm_deps
 
@@ -450,6 +456,15 @@ conduit-run:
 conduit-e2e:
     CARGO_TARGET_DIR=target/own cargo build -p flick
     cd examples/conduit && PATH="$PWD/../../target/own/debug:$PATH" ../../target/own/debug/flick run e2e
+
+# Check released and candidate HTTP contracts in both deployment directions
+# (`old_client -> new_server` and `new_client -> old_server`) against pinned
+# fixtures, real JS/Go Flick decoders, and `examples/conduit/server` (`oasdiff 1.38.0`)
+http-compat:
+    cargo build -p flick --profile e2e --bin flick
+    pnpm -C runtime build
+    pnpm -C packages/effect-ts build
+    FLICK_BIN={{flick}} node --test tools/http-compat/*.test.mjs
 
 # Mutation-fuzz the parser and VM verifiers (the nightly CI job runs 1 000 000 inputs)
 fuzz iterations="1000000":

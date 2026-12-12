@@ -1,6 +1,6 @@
 ---
 title: "Решения по реализации"
-source_hash: 3840e77446394b1f
+source_hash: 42db4a42c27cd219
 ---
 
 ## Архитектура компилятора
@@ -127,7 +127,7 @@ Go проверяет лишь проекции и целевые артефак
 | Переносимый IR (`0.24.0`) | `flick-ir/`, `flick-core/src/ir` | пониженный модуль с явными стадиями применения, словарями, `Lift`, дедуплицированным пулом `IrType`, IR владения `memory` (`dup`, `drop`, `DropReuse`, `Reuse`), кодеками CBOR/JSON и валидатором `flick_ir::validate` |
 | Поддержка бэкендов и оптимизатор | `flick-backend-support/src/{consteval,opt,decision,layout,specialize,kernel}` | свёртка констант по точной семантике JS; переносимые проходы `release` (специализация, встраивание, слияние потоков и списков, скалярная замена, вычисление замкнутых выражений, перезаписи ленивых ячеек O1–O4, воркеры, прямые вызовы словарей); деревья решений сопоставления с образцом; упаковка ниш и полей в `LayoutEngine`; реестр примитивов `flick.kernel@0.1.0` (см. [Профиль выпуска](../../reference/codegen/#профиль-выпуска)) |
 | Понижение владения Perceus | `flick-core/src/opt/perceus` | обратный анализ живости над пониженным IR, расстановка `dup`/`drop` с учётом раскладки, внутрикадровое переиспользование конструкторов FBIP (`DropReuse`/`Reuse`/`ReuseRecord`) и встроенные проекции распакованных `ValueRep` |
-| Хост компонентов и бэкенды | `flick-backend/`, `flick/src/{component.rs,backends/}`, `backends/{js,go}` | Wasmtime-хост `flick:backend@0.1.0` (единственный импорт `inputs.read`, двойной прогон `generate`, запуск шагов `[tools]` в изолированном каталоге, кооперативная отмена по `SIGINT`) и автономные WASM-генераторы: `flick/js` (`runtime/` RT по умолчанию, опционально `packages/effect-ts/`), `flick/go` (`runtime-go/flickrt` со структурами записей, значенческими ADT и `Opt*`) и внешние компоненты `[build.backend]` (см. [Бэкенды](../../reference/backends/)) |
+| Хост компонентов и бэкенды | `flick-wasmtime-host/`, `flick-backend/`, `flick/src/{component.rs,backends/}`, `backends/{js,go}` | Wasmtime-хост `flick:backend@0.1.0` (единственный импорт `inputs.read`, двойной прогон `generate`, запуск шагов `[tools]` в изолированном каталоге, кооперативная отмена по `SIGINT`) и автономные WASM-генераторы: `flick/js` (`runtime/` RT по умолчанию, опционально `packages/effect-ts/`), `flick/go` (`runtime-go/flickrt` со структурами записей, значенческими ADT и `Opt*`) и внешние компоненты `[build.backend]` (см. [Бэкенды](../../reference/backends/)) |
 | Виртуальная машина и REPL | `flick-vm/`, `flick-vm-wasm/`, `flick-core/src/repl`, `flick/src/{vm,repl}/` | самоописываемые образы `.fvm` (`FLKM`); регистровая байткодовая ВМ Движок, при необходимости исполняющий нативный код (по умолчанию для `run`/`test --target vm`), и счётный оракул Эталон, исполняемая спецификация (по умолчанию для `flick repl`), поверх общей `stdlib`; `CapabilitySet` и лимиты топлива, кучи, времени и стека; горячая замена в безопасных точках с двухверсионной миграцией `Ref`; сессия `VmSession` на `wasm32` |
 | TypeScript и интерфейсы | `flick-core/src/codegen/ts`, `flick-core/src/iface.rs`, `flick-core/src/build` | версионируемый JSON `.iface` (`IFACE_VERSION = 35`) с шаблонами модулей `template`, ABI данных и словарей и транзитивными отпечатками (см. [Интерфейсы](../../reference/iface/)); строгие `.d.ts`, `--typescript` и `--promise-facade` без подстановки `any` |
 | FFI и инспекция внешних пакетов | `flick-ffi/`, `tools/dts-importer`, `backends/js/src/component/ffi.rs`, `backends/go/src/component/ffi/` | `js:ffi import` / `js:ffi check` по `.d.ts` через TypeScript и `go:ffi import` / `go:ffi check` через встроенный инспектор `go/types`; адаптеры `foreign-adapters`, таблицы `value-abi` (`FLICK-F013`/`FLICK-F014`), переопределения `@native` и атрибуты `@ts` / `@go` (см. [FFI](../../reference/ffi/)) |
@@ -137,7 +137,7 @@ Go проверяет лишь проекции и целевые артефак
 
 Листовые подсистемы, не зависящие от проверки типов, вынесены в отдельные крейты
 (`flick-diagnostics`, `flick-syntax`, `flick-pretty`, `flick-ffi`, `flick-ir`,
-`flick-plugin`): это сужает область пересборки и позволяет компилировать
+`flick-plugin`, `flick-wasmtime-host`): это сужает область пересборки и позволяет компилировать
 генераторы кода без линковки фронтенда. Внутри `flick-core` тест
 `src/layer_tests.rs` при каждом прогоне разбирает все не-тестовые импорты
 `crate::` и проверяет соблюдение строгого ациклического графа из семи уровней

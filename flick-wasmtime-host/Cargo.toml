@@ -1,0 +1,27 @@
+[package]
+name = "flick-wasmtime-host"
+description = "Shared Wasmtime engine, resource-limit, cancellation, and pin host utilities"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+default = []
+component-model = ["wasmtime/component-model"]
+cache = ["wasmtime/cache"]
+
+[dependencies]
+semver = "1.0.28"
+sha2 = "0.10.9"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+wasmtime = { version = "=48.0.8", default-features = false, features = ["cranelift", "runtime", "std"] }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+wat = "=1.254.2"

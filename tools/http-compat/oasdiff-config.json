@@ -1,0 +1,21 @@
+{
+  "tool": "oasdiff",
+  "expectedVersion": "1.38.0",
+  "command": "changelog",
+  "args": [
+    "--format",
+    "json",
+    "--level",
+    "INFO",
+    "--case-insensitive-headers=true",
+    "--match-inline-refs=true",
+    "--allow-external-refs=false"
+  ],
+  "limitations": [
+    "oasdiff treats response-required-property-added and response-optional-property-added as INFO even when the consumer schema sets additionalProperties: false; Flick's schema-aware evaluator elevates these to breaking for closed consumers.",
+    "oasdiff treats request-property-removed as WARN without consulting additionalProperties: false on the receiving server's request decoder; Flick's schema-aware evaluator elevates it to breaking for closed servers and treats it as compatible for ignore_extra_fields servers.",
+    "oasdiff treats response-non-success-status-added as INFO; Flick HttpApi clients handle declared typed errors exhaustively, so adding a non-400 typed error status breaks old clients.",
+    "OpenAPI 3.1 flattens query and header codecs into parameter lists without a container additionalProperties keyword; Flick servers always ignore extra headers, while closed query codecs reject unknown query parameters.",
+    "Strict export refuses opaque, unknown, fallible/effectful transform, custom check, refined-check, and raw Json.json codecs (FLICK-D008); these cannot be diffed by oasdiff and yield verdict=unknown (fail-closed in CI)."
+  ]
+}

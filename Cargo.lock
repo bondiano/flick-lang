@@ -884,6 +884,7 @@ dependencies = [
  "flick-trace",
  "flick-vm",
  "flick-wasm",
+ "flick-wasmtime-host",
  "flick-wit",
  "fln",
  "insta",
@@ -914,6 +915,7 @@ dependencies = [
  "flick-core",
  "flick-ir",
  "flick-test-backend",
+ "flick-wasmtime-host",
  "insta",
  "semver",
  "serde",
@@ -1248,6 +1250,7 @@ dependencies = [
  "flick-backend",
  "flick-core",
  "flick-test-vm-fixture",
+ "flick-wasmtime-host",
  "libffi",
  "libloading",
  "num-bigint",
@@ -1304,6 +1307,16 @@ dependencies = [
 name = "flick-wasm-profile"
 version = "0.1.0"
 dependencies = [
+ "wasmtime",
+ "wat",
+]
+
+[[package]]
+name = "flick-wasmtime-host"
+version = "0.1.0"
+dependencies = [
+ "semver",
+ "sha2",
  "wasmtime",
  "wat",
 ]

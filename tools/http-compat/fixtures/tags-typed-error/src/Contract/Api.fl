@@ -1,0 +1,38 @@
+module Contract.Api exposing (
+  TagsBody,
+  InvalidFilter,
+  tags_json,
+  invalid_filter_json,
+  list_tags,
+  api,
+)
+
+import Codec
+import HttpApi
+
+type alias TagsBody = { tags : List String }
+  deriving Schema
+
+type error InvalidFilter = InvalidFilter { reason : String }
+  deriving Schema
+
+tags_json : PureCodec Json TagsBody
+let tags_json = Codec.json TagsBody.schema
+
+invalid_filter_json : PureCodec Json InvalidFilter
+let invalid_filter_json = Codec.json InvalidFilter.schema
+
+list_tags :
+  HttpApi.Endpoint "list_tags" (HttpApi.Request Unit Unit Unit Unit ->{r; InvalidFilter} TagsBody)
+let list_tags =
+  HttpApi.endpoint HttpApi.Get "/api/tags" (Record.label : Record.Label "list_tags")
+  |> HttpApi.with_success 200 tags_json
+  |> HttpApi.with_errors (HttpApi.errors |> HttpApi.error_case 422 invalid_filter_json)
+
+api :
+  HttpApi.Api
+    r
+    { tags : { list_tags : HttpApi.Request Unit Unit Unit Unit ->{r; InvalidFilter} TagsBody } }
+let api =
+  HttpApi.api "Tags"
+  |> HttpApi.add_group (HttpApi.group (Record.label : Record.Label "tags") |> HttpApi.add list_tags)
