@@ -14,7 +14,6 @@
 //! - Followed by section payloads encoded with CBOR (`ciborium`).
 
 use std::collections::BTreeMap;
-use std::io::Cursor;
 
 use flick_core::ir::memory::{self, Program};
 #[cfg(not(target_arch = "wasm32"))]
@@ -61,14 +60,13 @@ pub(crate) fn cbor_encode<T: Serialize>(value: &T, label: &str) -> Result<Vec<u8
 
 fn cbor_decode<T: DeserializeOwned>(slice: &[u8], label: &str) -> Result<T, ImageError> {
     verify_cbor_budget(slice, label)?;
-    let mut cursor = Cursor::new(slice);
-    let value: T = ciborium::from_reader(&mut cursor)
+    let mut rest = slice;
+    let value: T = ciborium::from_reader(&mut rest)
         .map_err(|err| ImageError::Corrupt(format!("failed to decode {label} section: {err}")))?;
-    let consumed = usize::try_from(cursor.position()).unwrap_or(usize::MAX);
-    if consumed != slice.len() {
+    if !rest.is_empty() {
         return Err(ImageError::Corrupt(format!(
             "{label} section has {} trailing bytes",
-            slice.len().saturating_sub(consumed)
+            rest.len()
         )));
     }
     Ok(value)

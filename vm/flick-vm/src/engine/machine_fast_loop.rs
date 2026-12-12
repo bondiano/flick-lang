@@ -76,10 +76,13 @@ impl Machine<'_, '_> {
             .min(slice_rem)
     }
 
-    #[inline(always)]
-    #[expect(
-        clippy::inline_always,
-        reason = "hot budget sync inlined into the batched Engine loop"
+    #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
+    #[cfg_attr(
+        not(target_arch = "wasm32"),
+        expect(
+            clippy::inline_always,
+            reason = "hot budget sync inlined into the batched Engine loop"
+        )
     )]
     fn flush_budget(&mut self, sync: &mut BudgetSync) {
         let delta = sync.synced - sync.budget;
@@ -115,10 +118,13 @@ impl Machine<'_, '_> {
         (sync.total_steps, FastExit::StepError { code, pc, error })
     }
 
-    #[inline(always)]
-    #[expect(
-        clippy::inline_always,
-        reason = "hot call argument copy inlined into the batched Engine loop"
+    #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
+    #[cfg_attr(
+        not(target_arch = "wasm32"),
+        expect(
+            clippy::inline_always,
+            reason = "hot call argument copy inlined into the batched Engine loop"
+        )
     )]
     fn take_fast_args(
         &mut self,
@@ -139,7 +145,7 @@ impl Machine<'_, '_> {
         Some(vals)
     }
 
-    #[inline]
+    #[cfg_attr(not(target_arch = "wasm32"), inline)]
     fn try_fast_call(
         &mut self,
         base: usize,
@@ -185,7 +191,7 @@ impl Machine<'_, '_> {
         Some(new_base)
     }
 
-    #[inline]
+    #[cfg_attr(not(target_arch = "wasm32"), inline)]
     fn try_fast_tail_call(&mut self, base: usize, callee: usize, args: &[usize]) -> bool {
         if args.len() > MAX_TAIL_ARGS
             || self.has_native_region_for(callee)
@@ -219,7 +225,7 @@ impl Machine<'_, '_> {
         frame.vars.is_empty() && frame.iterators.is_empty() && matches!(frame.end, End::Store(_))
     }
 
-    #[inline]
+    #[cfg_attr(not(target_arch = "wasm32"), inline)]
     fn finish_fast_store_return(
         &mut self,
         reg: RegVal,

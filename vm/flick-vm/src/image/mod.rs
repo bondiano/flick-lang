@@ -19,6 +19,8 @@ mod save;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod tests_hamt;
+#[cfg(test)]
 mod tests_modules;
 mod tier_run;
 mod unload;
@@ -93,6 +95,7 @@ pub fn memory_ir_hash() -> ImageHash {
     hasher.update(b"heap-snap:v1\0");
     hasher.update(b"host-http:v1\0");
     hasher.update(b"native-c-ffi:v1\0");
+    hasher.update(b"hamt:v1\0");
     hasher.update(IFACE_VERSION.to_le_bytes());
     hasher.finalize().into()
 }

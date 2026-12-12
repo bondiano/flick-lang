@@ -44,7 +44,7 @@ impl Lower<'_> {
             ExprKind::Yield(value) => self.yield_expr(value, env, block, span),
             ExprKind::Global { module, name, .. } => {
                 let name = Name::new(module, name);
-                self.global(&name, Some(span))?;
+                self.enqueue_global(&name, Some(span));
                 block.emit(Operation::Global(name), span)
             }
             ExprKind::Lambda { params, body } => self.lambda(params, body, env, None, block, span),
@@ -67,6 +67,9 @@ impl Lower<'_> {
                 }
                 if let Some(local) = self.try_saturated_queue_intrinsic(expr, env, block, span)? {
                     return Ok(local);
+                }
+                if let Some(kind) = saturated_hamt_intrinsic(expr) {
+                    return self.saturated_hamt_intrinsic_expr(kind, expr, env, block, span);
                 }
                 if let Some(local) = self.try_fallback_boundary_call(expr, env, block, false)? {
                     return Ok(local);

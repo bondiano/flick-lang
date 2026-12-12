@@ -395,6 +395,7 @@ const fn is_pure_intrinsic(kind: Intrinsic) -> bool {
         | Intrinsic::Record(_)
         | Intrinsic::Bytes(_)
         | Intrinsic::Hash(_)
+        | Intrinsic::Hamt(_)
         | Intrinsic::Json(_)
         | Intrinsic::BigDecimal(_)
         | Intrinsic::RegExp(_)

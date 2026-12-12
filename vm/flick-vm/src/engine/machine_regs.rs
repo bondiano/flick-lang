@@ -11,10 +11,13 @@ use super::machine::{Frame, Machine, RegVal};
 use super::opcode::ValueSource;
 
 impl Machine<'_, '_> {
-    #[inline(always)]
-    #[expect(
-        clippy::inline_always,
-        reason = "hot register accessor inlined into the batched Engine loop"
+    #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
+    #[cfg_attr(
+        not(target_arch = "wasm32"),
+        expect(
+            clippy::inline_always,
+            reason = "hot register accessor inlined into the batched Engine loop"
+        )
     )]
     pub(super) fn take_reg_at(&mut self, base: usize, slot: usize) -> Result<RegVal, Error> {
         self.registers[base + slot]
@@ -28,10 +31,13 @@ impl Machine<'_, '_> {
         self.take_reg_at(base, slot)
     }
 
-    #[inline(always)]
-    #[expect(
-        clippy::inline_always,
-        reason = "hot register accessor inlined into the batched Engine loop"
+    #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
+    #[cfg_attr(
+        not(target_arch = "wasm32"),
+        expect(
+            clippy::inline_always,
+            reason = "hot register accessor inlined into the batched Engine loop"
+        )
     )]
     pub(super) fn take_value_at(&mut self, base: usize, slot: usize) -> Result<Value, Error> {
         let reg = self.take_reg_at(base, slot)?;
@@ -44,10 +50,13 @@ impl Machine<'_, '_> {
         self.take_value_at(base, slot)
     }
 
-    #[inline(always)]
-    #[expect(
-        clippy::inline_always,
-        reason = "hot register accessor inlined into the batched Engine loop"
+    #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
+    #[cfg_attr(
+        not(target_arch = "wasm32"),
+        expect(
+            clippy::inline_always,
+            reason = "hot register accessor inlined into the batched Engine loop"
+        )
     )]
     pub(super) fn peek_reg_at(&self, base: usize, slot: usize) -> Result<&RegVal, Error> {
         self.registers[base + slot]
@@ -60,10 +69,13 @@ impl Machine<'_, '_> {
         self.peek_reg_at(self.frame().base, slot)
     }
 
-    #[inline(always)]
-    #[expect(
-        clippy::inline_always,
-        reason = "hot register accessor inlined into the batched Engine loop"
+    #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
+    #[cfg_attr(
+        not(target_arch = "wasm32"),
+        expect(
+            clippy::inline_always,
+            reason = "hot register accessor inlined into the batched Engine loop"
+        )
     )]
     pub(super) fn peek_value_at(&self, base: usize, slot: usize) -> Result<&Value, Error> {
         match self.peek_reg_at(base, slot)? {
@@ -77,10 +89,13 @@ impl Machine<'_, '_> {
         self.peek_value_at(self.frame().base, slot)
     }
 
-    #[inline(always)]
-    #[expect(
-        clippy::inline_always,
-        reason = "hot register accessor inlined into the batched Engine loop"
+    #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
+    #[cfg_attr(
+        not(target_arch = "wasm32"),
+        expect(
+            clippy::inline_always,
+            reason = "hot register accessor inlined into the batched Engine loop"
+        )
     )]
     pub(super) fn store_reg_at(
         &mut self,
@@ -120,10 +135,13 @@ impl Machine<'_, '_> {
         self.store_reg_at(base, slot, reg)
     }
 
-    #[inline(always)]
-    #[expect(
-        clippy::inline_always,
-        reason = "hot register accessor inlined into the batched Engine loop"
+    #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
+    #[cfg_attr(
+        not(target_arch = "wasm32"),
+        expect(
+            clippy::inline_always,
+            reason = "hot register accessor inlined into the batched Engine loop"
+        )
     )]
     pub(super) fn store_raw_at(&mut self, base: usize, slot: usize, reg: RegVal) {
         let index = base + slot;
@@ -166,7 +184,7 @@ impl Machine<'_, '_> {
         Ok(())
     }
 
-    #[inline]
+    #[cfg_attr(not(target_arch = "wasm32"), inline)]
     pub(super) fn eval_compute_at(
         &mut self,
         base: usize,
@@ -230,10 +248,13 @@ impl Machine<'_, '_> {
         Ok(val)
     }
 
-    #[inline(always)]
-    #[expect(
-        clippy::inline_always,
-        reason = "hot operand reader inlined into the batched Engine loop"
+    #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
+    #[cfg_attr(
+        not(target_arch = "wasm32"),
+        expect(
+            clippy::inline_always,
+            reason = "hot operand reader inlined into the batched Engine loop"
+        )
     )]
     pub(super) fn read_source_at(
         &mut self,

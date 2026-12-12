@@ -2,8 +2,8 @@
 
 use flick_ir::memory::{
     ArbitraryIntrinsic, AsyncIntrinsic, BigDecimalIntrinsic, BigIntIntrinsic, BytesIntrinsic,
-    ConfigIntrinsic, DateTimeIntrinsic, DurationIntrinsic, GraphIntrinsic, HostPrimitive,
-    Intrinsic, LayerIntrinsic, PathIntrinsic, QueueIntrinsic, StringIntrinsic,
+    ConfigIntrinsic, DateTimeIntrinsic, DurationIntrinsic, GraphIntrinsic, HamtIntrinsic,
+    HostPrimitive, Intrinsic, LayerIntrinsic, PathIntrinsic, QueueIntrinsic, StringIntrinsic,
 };
 
 pub(super) fn ext_rt_intrinsic(name: &str) -> Option<Intrinsic> {
@@ -51,8 +51,30 @@ pub(super) fn ext_rt_intrinsic(name: &str) -> Option<Intrinsic> {
         "Config" => config_intrinsic_by_name(op).map(Intrinsic::Config),
         "Arbitrary" => arbitrary_intrinsic_by_name(op).map(Intrinsic::Arbitrary),
         "Queue" => queue_intrinsic_by_name(op).map(Intrinsic::Queue),
+        "Hamt" => hamt_intrinsic_by_name(op).map(Intrinsic::Hamt),
         _ => None,
     }
+}
+
+pub(super) fn hamt_intrinsic_by_name(name: &str) -> Option<HamtIntrinsic> {
+    use HamtIntrinsic as H;
+    Some(match name {
+        "IsPrimDict" => H::IsPrimDict,
+        "LookupBucket" => H::LookupBucket,
+        "InsertFresh" => H::InsertFresh,
+        "SetBucket" => H::SetBucket,
+        "Size" => H::Size,
+        "Collect" => H::Collect,
+        "Build" => H::Build,
+        "PrimInsert" => H::PrimInsert,
+        "PrimRemove" => H::PrimRemove,
+        "PrimGet" => H::PrimGet,
+        "PrimHas" => H::PrimHas,
+        "PrimInsertMany" => H::PrimInsertMany,
+        "PrimRemoveMany" => H::PrimRemoveMany,
+        "PrimUnion" => H::PrimUnion,
+        _ => return None,
+    })
 }
 
 fn layer_intrinsic_by_name(name: &str) -> Option<LayerIntrinsic> {

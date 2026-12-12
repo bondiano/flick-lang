@@ -54,6 +54,12 @@ impl Lower<'_> {
         Ok(())
     }
 
+    fn enqueue_global(&mut self, name: &Name, span: Option<Span>) {
+        if !self.initializers.contains_key(name) && self.queued_globals.insert(name.clone()) {
+            self.pending_globals.push_back((name.clone(), span));
+        }
+    }
+
     fn global(&mut self, name: &Name, span: Option<Span>) -> Result<(), LowerError> {
         if self.initializers.contains_key(name) {
             return Ok(());
