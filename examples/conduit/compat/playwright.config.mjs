@@ -1,4 +1,5 @@
-// Playwright configuration for the Conduit browser/HTTP compatibility matrix (#1631).
+// Playwright configuration for Conduit compatibility matrix (#1631) and
+// live independent-release migration/rollback tests (#1632).
 import { join, resolve } from "node:path";
 import process from "node:process";
 
@@ -9,13 +10,21 @@ const outputDir = process.env.COMPAT_PW_OUTPUT_DIR
   ? resolve(process.env.COMPAT_PW_OUTPUT_DIR)
   : join(DEFAULT_ARTIFACTS_DIR, "pw-results");
 
+const testMatch = process.env.COMPAT_PW_TEST_MATCH
+  ? process.env.COMPAT_PW_TEST_MATCH.split(",")
+      .map((s) => s.trim())
+      .filter(Boolean)
+  : ["matrix.spec.mjs"];
+
+const timeout = Number(process.env.COMPAT_PW_TIMEOUT_MS ?? 30_000);
+
 export default defineConfig({
   testDir: COMPAT_DIR,
-  testMatch: ["matrix.spec.mjs"],
+  testMatch,
   fullyParallel: false,
   workers: 1,
   retries: 0,
-  timeout: 30_000,
+  timeout,
   outputDir,
   reporter: "list",
   use: {

@@ -341,6 +341,9 @@ jobs:
           cache: pnpm
       - run: just e2e-postgres
 
+  conduit-compat:
+    uses: ./.github/workflows/conduit-compat.yml
+
   # the flake: evaluate every supported platform, build the package with the
   # core test targets, and hold the dev shell to the versions the repository
   # pins (rust-toolchain.toml and package.json)

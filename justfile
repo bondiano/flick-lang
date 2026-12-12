@@ -476,6 +476,15 @@ conduit-compat-matrix:
     node --test examples/conduit/compat/verify-manifest.test.mjs
     FLICK_BIN={{flick}} node examples/conduit/compat/run-matrix.mjs
 
+# Run the full independent-release compatibility suite in one invocation:
+# #1630 bidirectional HTTP contract checks, #1631 4-pair browser/Go matrix,
+# and #1632 live migration, rollback floor, and redacted evidence bundle
+# (`CHROMIUM=$(which chromium) just conduit-compat`)
+conduit-compat: http-compat
+    node --test examples/conduit/compat/*.test.mjs
+    FLICK_BIN={{flick}} node examples/conduit/compat/run-matrix.mjs
+    FLICK_BIN={{flick}} node examples/conduit/compat/run-migration.mjs --skip-build
+
 # Mutation-fuzz the parser and VM verifiers (the nightly CI job runs 1 000 000 inputs)
 fuzz iterations="1000000":
     FLICK_FUZZ_ITERATIONS={{iterations}} cargo test --release -p flick-core --test fuzz

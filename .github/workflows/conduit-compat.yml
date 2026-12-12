@@ -1,0 +1,64 @@
+name: Conduit Compat
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+jobs:
+  # Independent-release HTTP contract checks (#1630), 4-pair browser/Go matrix (#1631),
+  # and live migration/rollback verification (#1632) with retained redacted evidence.
+  conduit-compat:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup show active-toolchain || rustup toolchain install
+      # the e2e jobs build the same compiler, in the `e2e` profile
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: e2e
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: runtime-go/go.mod
+          cache-dependency-path: runtime-go/go.sum
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just@1.59.0
+      # version comes from `packageManager` in package.json
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .tool-versions
+          cache: pnpm
+      - name: Install pinned oasdiff 1.38.0
+        run: |
+          set -euo pipefail
+          if ! command -v oasdiff >/dev/null 2>&1 || [ "$(oasdiff --version | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n1)" != "1.38.0" ]; then
+            tmp=$(mktemp -d)
+            trap 'rm -rf "$tmp"' EXIT
+            curl -fsSL "https://github.com/oasdiff/oasdiff/releases/download/v1.38.0/oasdiff_1.38.0_linux_amd64.tar.gz" -o "$tmp/oasdiff.tar.gz"
+            echo "613037fd6a1d3362a1b742d6d86c338c0eb5ab3511f4942ce3948e78720ea2da  $tmp/oasdiff.tar.gz" | sha256sum -c -
+            mkdir -p "$HOME/.local/bin"
+            tar -xzf "$tmp/oasdiff.tar.gz" -C "$HOME/.local/bin" oasdiff
+            chmod +x "$HOME/.local/bin/oasdiff"
+            echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          fi
+          PATH="$HOME/.local/bin:$PATH" oasdiff --version
+      # the browser the Conduit compatibility Playwright suites drive
+      - uses: actions/cache@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-1.64.1
+      - run: pnpm install --frozen-lockfile && pnpm -C examples/conduit/client exec playwright install chromium
+      - run: just conduit-compat
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: conduit-compat-evidence
+          if-no-files-found: warn
+          retention-days: 30
+          path: |
+            examples/conduit/.compat-artifacts/evidence.json
+            examples/conduit/.compat-artifacts/matrix-report.json
+            examples/conduit/.compat-artifacts/manifest.json
+            examples/conduit/.compat-artifacts/http-compat/
