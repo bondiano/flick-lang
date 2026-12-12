@@ -1,0 +1,292 @@
+//! Exhaustive intra-function PC-target visitor and in-place remapper for [`Instr`].
+//!
+//! Every match lists every [`Instr`] variant explicitly with no wildcard arm.
+
+use super::opcode::Instr;
+
+impl Instr {
+    /// Invokes `f` for every intra-function PC target referenced by this instruction.
+    ///
+    /// For [`Instr::ClosureSpec`], `hit_pc == 0` is the no-skip sentinel and is
+    /// not visited.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "exhaustive match over every Instr variant"
+    )]
+    pub(crate) fn for_each_pc_target(&self, mut f: impl FnMut(usize)) {
+        match self {
+            Self::Branch {
+                then_pc, else_pc, ..
+            }
+            | Self::CompareBranch {
+                then_pc, else_pc, ..
+            }
+            | Self::MatchBranch {
+                then_pc, else_pc, ..
+            } => {
+                f(*then_pc);
+                f(*else_pc);
+            }
+            Self::LoadPool { hit_pc, .. } | Self::UnpackOwned { hit_pc, .. } => f(*hit_pc),
+            Self::TryCall(op) => f(op.hit_pc),
+            Self::ClosureSpec(op) => {
+                if op.hit_pc != 0 {
+                    f(op.hit_pc);
+                }
+            }
+            Self::Jump { target } => f(*target),
+            Self::GuardInlined { miss_pc, .. } => f(*miss_pc),
+            Self::Literal { .. }
+            | Self::String { .. }
+            | Self::BigInt { .. }
+            | Self::Label { .. }
+            | Self::ServiceTag { .. }
+            | Self::ReadOwnerEvidence { .. }
+            | Self::Dup { .. }
+            | Self::Drop { .. }
+            | Self::Binary { .. }
+            | Self::Compute { .. }
+            | Self::Not { .. }
+            | Self::Neg { .. }
+            | Self::Primitive { .. }
+            | Self::StringPredicate { .. }
+            | Self::HostIntrinsic { .. }
+            | Self::HostService { .. }
+            | Self::Cli { .. }
+            | Self::Construct { .. }
+            | Self::DropReuse { .. }
+            | Self::Reuse { .. }
+            | Self::ReuseRecord { .. }
+            | Self::BoxAggregate { .. }
+            | Self::UnboxBorrow { .. }
+            | Self::UnboxConsume { .. }
+            | Self::Project { .. }
+            | Self::ProjectOwned { .. }
+            | Self::Record { .. }
+            | Self::Field { .. }
+            | Self::FieldSlot { .. }
+            | Self::Update { .. }
+            | Self::Match { .. }
+            | Self::MatchFlag { .. }
+            | Self::Closure { .. }
+            | Self::Apply { .. }
+            | Self::TailApply { .. }
+            | Self::Call { .. }
+            | Self::TailCall { .. }
+            | Self::Global { .. }
+            | Self::Dictionary { .. }
+            | Self::Method { .. }
+            | Self::Structure { .. }
+            | Self::VarMake { .. }
+            | Self::VarGet { .. }
+            | Self::VarSet { .. }
+            | Self::ReadCell { .. }
+            | Self::WriteCell { .. }
+            | Self::UpdateCell { .. }
+            | Self::Loop { .. }
+            | Self::LoopExit { .. }
+            | Self::FunctionBoundary { .. }
+            | Self::UnwrapOption { .. }
+            | Self::Try { .. }
+            | Self::Handle { .. }
+            | Self::Perform { .. }
+            | Self::ScopeRun { .. }
+            | Self::ScopeCurrent { .. }
+            | Self::ScopeAddFinalizer { .. }
+            | Self::ScopeAddFinalizerExit { .. }
+            | Self::ScopeAddClose { .. }
+            | Self::AcquireRelease { .. }
+            | Self::Bracket { .. }
+            | Self::Uninterruptible { .. }
+            | Self::Task { .. }
+            | Self::Await { .. }
+            | Self::Within { .. }
+            | Self::WithOwnerEvidence { .. }
+            | Self::GenerateStrict { .. }
+            | Self::GenerateLazy { .. }
+            | Self::Yield { .. }
+            | Self::SeqOpen { .. }
+            | Self::SeqNext { .. }
+            | Self::SeqOfList { .. }
+            | Self::SeqToList { .. }
+            | Self::RefMake { .. }
+            | Self::RefGet { .. }
+            | Self::RefSet { .. }
+            | Self::RefModify { .. }
+            | Self::RefSame { .. }
+            | Self::ArenaMake { .. }
+            | Self::ArenaAlloc { .. }
+            | Self::ArenaGet { .. }
+            | Self::LazyMake { .. }
+            | Self::LazyForce { .. }
+            | Self::EffectExit { .. }
+            | Self::EffectCatchDefect { .. }
+            | Self::LayerSucceed { .. }
+            | Self::LayerMerge { .. }
+            | Self::LayerRun { .. }
+            | Self::AsyncOp { .. }
+            | Self::LayerOp { .. }
+            | Self::Recovery { .. }
+            | Self::FromResult { .. }
+            | Self::Raise { .. }
+            | Self::Die { .. }
+            | Self::FailureRethrow { .. }
+            | Self::MatchFail
+            | Self::Return { .. }
+            | Self::ReturnUnit
+            | Self::Move { .. }
+            | Self::PerformScalar { .. }
+            | Self::PerformUnitMemo { .. } => {}
+            #[cfg(not(target_arch = "wasm32"))]
+            Self::NativeFfi { .. } => {}
+            #[cfg(feature = "vm-plugins")]
+            Self::Plugin { .. } => {}
+        }
+    }
+
+    /// Remaps every intra-function PC target in place using `map_pc`.
+    ///
+    /// Leaves [`Instr::ClosureSpec`] untouched when `hit_pc == 0`.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "exhaustive match over every Instr variant"
+    )]
+    pub(crate) fn remap_pc_targets_in_place(&mut self, map_pc: impl Fn(usize) -> usize) {
+        match self {
+            Self::Branch {
+                then_pc, else_pc, ..
+            }
+            | Self::CompareBranch {
+                then_pc, else_pc, ..
+            }
+            | Self::MatchBranch {
+                then_pc, else_pc, ..
+            } => {
+                *then_pc = map_pc(*then_pc);
+                *else_pc = map_pc(*else_pc);
+            }
+            Self::LoadPool { hit_pc, .. } | Self::UnpackOwned { hit_pc, .. } => {
+                *hit_pc = map_pc(*hit_pc);
+            }
+            Self::TryCall(op) => {
+                op.hit_pc = map_pc(op.hit_pc);
+            }
+            Self::ClosureSpec(op) => {
+                if op.hit_pc != 0 {
+                    op.hit_pc = map_pc(op.hit_pc);
+                }
+            }
+            Self::Jump { target } => {
+                *target = map_pc(*target);
+            }
+            Self::GuardInlined { miss_pc, .. } => {
+                *miss_pc = map_pc(*miss_pc);
+            }
+            Self::Literal { .. }
+            | Self::String { .. }
+            | Self::BigInt { .. }
+            | Self::Label { .. }
+            | Self::ServiceTag { .. }
+            | Self::ReadOwnerEvidence { .. }
+            | Self::Dup { .. }
+            | Self::Drop { .. }
+            | Self::Binary { .. }
+            | Self::Compute { .. }
+            | Self::Not { .. }
+            | Self::Neg { .. }
+            | Self::Primitive { .. }
+            | Self::StringPredicate { .. }
+            | Self::HostIntrinsic { .. }
+            | Self::HostService { .. }
+            | Self::Cli { .. }
+            | Self::Construct { .. }
+            | Self::DropReuse { .. }
+            | Self::Reuse { .. }
+            | Self::ReuseRecord { .. }
+            | Self::BoxAggregate { .. }
+            | Self::UnboxBorrow { .. }
+            | Self::UnboxConsume { .. }
+            | Self::Project { .. }
+            | Self::ProjectOwned { .. }
+            | Self::Record { .. }
+            | Self::Field { .. }
+            | Self::FieldSlot { .. }
+            | Self::Update { .. }
+            | Self::Match { .. }
+            | Self::MatchFlag { .. }
+            | Self::Closure { .. }
+            | Self::Apply { .. }
+            | Self::TailApply { .. }
+            | Self::Call { .. }
+            | Self::TailCall { .. }
+            | Self::Global { .. }
+            | Self::Dictionary { .. }
+            | Self::Method { .. }
+            | Self::Structure { .. }
+            | Self::VarMake { .. }
+            | Self::VarGet { .. }
+            | Self::VarSet { .. }
+            | Self::ReadCell { .. }
+            | Self::WriteCell { .. }
+            | Self::UpdateCell { .. }
+            | Self::Loop { .. }
+            | Self::LoopExit { .. }
+            | Self::FunctionBoundary { .. }
+            | Self::UnwrapOption { .. }
+            | Self::Try { .. }
+            | Self::Handle { .. }
+            | Self::Perform { .. }
+            | Self::ScopeRun { .. }
+            | Self::ScopeCurrent { .. }
+            | Self::ScopeAddFinalizer { .. }
+            | Self::ScopeAddFinalizerExit { .. }
+            | Self::ScopeAddClose { .. }
+            | Self::AcquireRelease { .. }
+            | Self::Bracket { .. }
+            | Self::Uninterruptible { .. }
+            | Self::Task { .. }
+            | Self::Await { .. }
+            | Self::Within { .. }
+            | Self::WithOwnerEvidence { .. }
+            | Self::GenerateStrict { .. }
+            | Self::GenerateLazy { .. }
+            | Self::Yield { .. }
+            | Self::SeqOpen { .. }
+            | Self::SeqNext { .. }
+            | Self::SeqOfList { .. }
+            | Self::SeqToList { .. }
+            | Self::RefMake { .. }
+            | Self::RefGet { .. }
+            | Self::RefSet { .. }
+            | Self::RefModify { .. }
+            | Self::RefSame { .. }
+            | Self::ArenaMake { .. }
+            | Self::ArenaAlloc { .. }
+            | Self::ArenaGet { .. }
+            | Self::LazyMake { .. }
+            | Self::LazyForce { .. }
+            | Self::EffectExit { .. }
+            | Self::EffectCatchDefect { .. }
+            | Self::LayerSucceed { .. }
+            | Self::LayerMerge { .. }
+            | Self::LayerRun { .. }
+            | Self::AsyncOp { .. }
+            | Self::LayerOp { .. }
+            | Self::Recovery { .. }
+            | Self::FromResult { .. }
+            | Self::Raise { .. }
+            | Self::Die { .. }
+            | Self::FailureRethrow { .. }
+            | Self::MatchFail
+            | Self::Return { .. }
+            | Self::ReturnUnit
+            | Self::Move { .. }
+            | Self::PerformScalar { .. }
+            | Self::PerformUnitMemo { .. } => {}
+            #[cfg(not(target_arch = "wasm32"))]
+            Self::NativeFfi { .. } => {}
+            #[cfg(feature = "vm-plugins")]
+            Self::Plugin { .. } => {}
+        }
+    }
+}

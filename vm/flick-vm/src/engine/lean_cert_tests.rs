@@ -1,5 +1,6 @@
-//! Every Engine instruction maps to a constructor of the Lean `BInstr`, and
-//! every `BInstr` constructor stands for some Engine instruction.
+//! Every Engine instruction in [`ALL_KINDS`] maps via the opcode metadata table
+//! to a constructor of the Lean `BInstr` (or is explicitly excluded as host-only),
+//! and every `BInstr` constructor stands for some Engine instruction.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -13,6 +14,7 @@ use super::lean_cert_instr::instr;
 use super::lean_cert_ir::LeanIds;
 use super::lean_cert_samples::samples;
 use super::opcode::{Prepared, PreparedOp};
+use super::opcode_meta::ALL_KINDS;
 
 fn lean_constructors(source: &str, type_name: &str) -> BTreeSet<String> {
     let header = format!("inductive {type_name} where");
@@ -63,17 +65,36 @@ fn every_instruction_has_a_lean_bytecode_constructor() {
     let source = fs::read_to_string(&path)
         .unwrap_or_else(|e| panic!("failed to read {}: {e}", path.display()));
     let lean = lean_constructors(&source, "BInstr");
+
+    let from_table: BTreeSet<String> = ALL_KINDS
+        .iter()
+        .filter_map(|kind| kind.meta().lean_ctor)
+        .map(str::to_owned)
+        .collect();
+    assert_eq!(
+        from_table, lean,
+        "opcode table lean_ctor set must match Lean BInstr constructors 1-to-1"
+    );
+
     let image = image();
     let mut ids = LeanIds::default();
     let used: BTreeSet<String> = samples()
         .iter()
         .map(|sample| {
+            let expected = sample
+                .meta()
+                .lean_ctor
+                .expect("sample has Lean constructor");
             let rendered = instr(&mut ids, &image, sample);
             let ctor = rendered
                 .strip_prefix('.')
                 .and_then(|r| r.split_whitespace().next())
                 .unwrap_or_else(|| panic!("unexpected rendering {rendered}"))
                 .to_owned();
+            assert_eq!(
+                ctor, expected,
+                "{sample:?} rendered as .{ctor}, expected .{expected} from opcode table"
+            );
             assert!(
                 lean.contains(&ctor),
                 "{sample:?} renders as missing BInstr.{ctor}"

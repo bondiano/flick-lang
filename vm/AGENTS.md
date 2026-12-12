@@ -65,7 +65,10 @@ verified register bytecode, interpreted or with native code (`engine::native`).
     for API compatibility.
   - `src/engine/` — the Engine: register bytecode compiler (`prepare.rs`,
     `prepare_ops.rs`, `prepare_ops_data.rs`, `prepare_fuse.rs`), opcode/error
-    types (`opcode.rs`), register machine (`machine*.rs`), bytecode test runner
+    types (`opcode.rs`), single authoritative opcode metadata table and
+    exhaustive structural visitors/remappers (`opcode_meta.rs`,
+    `opcode_visit.rs`, `opcode_pc.rs`, `opcode_refs.rs`, `opcode_remap.rs`,
+    `opcode_sample.rs`), register machine (`machine*.rs`), bytecode test runner
     (`test_runner.rs`, `test_runner/`) over `reference::Heap` and
     `crate::stdlib`, and Lean recomputation certificates of the unfused
     translation (`lean_cert.rs`, `lean_cert_instr.rs`, `lean_cert_ir.rs`).
@@ -136,8 +139,12 @@ verified register bytecode, interpreted or with native code (`engine::native`).
   `crate::stdlib` through its `Accounting`/`VmHooks` adapters.
 - `reference` executes explicit `dup`/`drop`/`reuse` instructions as written.
   `Heap::finish` checks for zero live slots and never sweeps leaks.
-- A new Engine instruction stays off HTTP worker VMs until
-  `flick-vm/src/engine/http_certify.rs` lists it as worker-safe.
+- Describe every Engine instruction once in
+  `flick-vm/src/engine/opcode_meta.rs` (`InstrKind` / `INSTR_META`) and its
+  exhaustive visitors/remappers (`opcode_visit.rs`, `opcode_pc.rs`,
+  `opcode_refs.rs`, `opcode_remap.rs`, `opcode_sample.rs`). A new Engine
+  instruction stays off HTTP worker VMs (default-deny via `WorkerSafety`) until
+  explicitly audited there and in `flick-vm/src/engine/http_certify.rs`.
 - `engine` must never silently fall back to `reference`; any reachable
   unsupported operation must fail `engine::prepare` with
   `PrepareError::Unsupported` naming the operation and its source span. Keep

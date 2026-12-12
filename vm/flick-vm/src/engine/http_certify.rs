@@ -3,13 +3,15 @@
 //! operations a worker can do on its own private heap. Shared mutable state
 //! (`Ref`s, lazy values, arenas), host services, console and clock access,
 //! fibers and effects served by the owner's context keep a callback on the
-//! owner VM. New instructions stay off the workers until listed here.
+//! owner VM. New instructions stay off the workers until listed in
+//! [`super::opcode_meta::INSTR_META`].
 
 use std::mem;
 
 use flick_core::ir::memory::{AsyncIntrinsic, HostServiceIntrinsic, Intrinsic};
 
 use super::opcode::{Instr, PoolNodeKind, PoolVal, Prepared};
+use super::opcode_meta::WorkerSafety;
 
 /// The request-local service the router provides on whichever VM runs the
 /// request.
@@ -28,44 +30,19 @@ pub(super) fn certify(
             continue;
         }
         for instruction in &image.functions[code].instructions {
-            match instruction {
-                Instr::Call { code, .. }
-                | Instr::TailCall { code, .. }
-                | Instr::Closure { code, .. }
-                | Instr::Task { code, .. }
-                | Instr::Loop { code, .. }
-                | Instr::FunctionBoundary { code, .. }
-                | Instr::Within { code, .. }
-                | Instr::WithOwnerEvidence { code, .. }
-                | Instr::GenerateStrict { code, .. }
-                | Instr::GenerateLazy { code, .. } => pending.push(*code),
-                // A worker initializes the globals it reads itself, so their
-                // initializers must be worker-safe too.
-                Instr::Global { global, .. } => pending.push(image.globals[*global]),
-                Instr::LoadPool { pool_id, .. } => {
-                    push_pool_codes(image, *pool_id, &mut pending);
-                }
-                Instr::ClosureSpec(op) => {
-                    pending.push(op.base_code);
-                    pending.push(op.spec_code);
-                    for &(g_idx, _) in &op.guard_globals {
-                        pending.push(image.globals[g_idx]);
+            match instruction.meta().worker {
+                WorkerSafety::Local => {}
+                WorkerSafety::WalkTargets => {
+                    instruction.for_each_code_ref(|target| pending.push(target));
+                    // A worker initializes the globals it reads itself, so their
+                    // initializers must be worker-safe too.
+                    instruction.for_each_global_ref(|global| pending.push(image.globals[global]));
+                    if let Instr::LoadPool { pool_id, .. } = instruction {
+                        push_pool_codes(image, *pool_id, &mut pending);
                     }
                 }
-                Instr::GuardInlined { callee, .. } => {
-                    if let Some((_, expected_code)) = callee {
-                        pending.push(*expected_code);
-                    }
-                }
-                Instr::TryCall(op) => {
-                    pending.push(op.body_code);
-                    pending.push(op.callee_code);
-                    pending.push(op.sel_code);
-                    for &(g_idx, _) in &op.guard_globals {
-                        pending.push(image.globals[g_idx]);
-                    }
-                }
-                other => worker_safe(image, other)?,
+                WorkerSafety::Conditional => certify_conditional(image, instruction)?,
+                WorkerSafety::Denied(reason) => return Err(reason),
             }
         }
     }
@@ -113,56 +90,21 @@ fn push_pool_codes(image: &Prepared, root_id: usize, pending: &mut Vec<usize>) {
     }
 }
 
-fn worker_safe(image: &Prepared, instruction: &Instr) -> Result<(), &'static str> {
-    if local(instruction) {
-        return Ok(());
-    }
+/// Payload-dependent exceptions for [`WorkerSafety::Conditional`] instructions;
+/// all other payloads and any unaudited instruction default-deny.
+fn certify_conditional(image: &Prepared, instruction: &Instr) -> Result<(), &'static str> {
     match instruction {
-        Instr::Perform { op_id, .. }
-        | Instr::PerformScalar { op_id, .. }
-        | Instr::PerformUnitMemo { op_id, .. }
-            if image.operations[*op_id].effect == ROUTE_SERVICE =>
-        {
-            Ok(())
-        }
-        Instr::Perform { .. } | Instr::PerformScalar { .. } | Instr::PerformUnitMemo { .. } => {
-            Err("an effect operation of the owner's context")
-        }
-        Instr::HostService { .. } => Err("a host service"),
-        Instr::HostIntrinsic { .. } => Err("console, clock, random or environment access"),
-        Instr::Cli { .. } => Err("a command-line operation"),
-        #[cfg(not(target_arch = "wasm32"))]
-        Instr::NativeFfi { .. } => Err("a native C FFI call"),
-        Instr::AsyncOp { .. } => Err("an operation that waits on timers, fibers or deferreds"),
-        Instr::LayerOp { .. } => Err("a dynamic context or scope operation"),
-        Instr::RefMake { .. }
-        | Instr::RefGet { .. }
-        | Instr::RefSet { .. }
-        | Instr::RefModify { .. }
-        | Instr::RefSame { .. } => Err("a `Ref`"),
-        Instr::LazyMake { .. } | Instr::LazyForce { .. } => Err("a lazy value"),
-        Instr::ArenaMake { .. } | Instr::ArenaAlloc { .. } | Instr::ArenaGet { .. } => {
-            Err("an arena")
-        }
-        _ => Err("an operation not audited for workers"),
-    }
-}
-
-/// Operations confined to the worker's own heap, frames and fiber.
-/// Failure handling and masking stay within its fiber; what waits on timers,
-/// other fibers or deferreds stays on the owner, so a worker never sleeps
-/// while its sockets wait.
-fn local(instruction: &Instr) -> bool {
-    matches!(
-        instruction,
         Instr::HostService {
             op: HostServiceIntrinsic::HttpRouteMatch,
             ..
-        } | Instr::HostIntrinsic {
+        }
+        | Instr::HostIntrinsic {
             kind: Intrinsic::Show,
             ..
-        } | Instr::AsyncOp {
-            op: AsyncIntrinsic::FailureInspect
+        }
+        | Instr::AsyncOp {
+            op:
+                AsyncIntrinsic::FailureInspect
                 | AsyncIntrinsic::EffectCatchCause
                 | AsyncIntrinsic::EffectOrDie
                 | AsyncIntrinsic::EffectInterruptible
@@ -171,82 +113,20 @@ fn local(instruction: &Instr) -> bool {
                 | AsyncIntrinsic::EffectEnsuring
                 | AsyncIntrinsic::EffectOnExitPrimitive,
             ..
-        } | Instr::Literal { .. }
-            | Instr::String { .. }
-            | Instr::BigInt { .. }
-            | Instr::Label { .. }
-            | Instr::ServiceTag { .. }
-            | Instr::ReadOwnerEvidence { .. }
-            | Instr::Dup { .. }
-            | Instr::Move { .. }
-            | Instr::Drop { .. }
-            | Instr::Binary { .. }
-            | Instr::Compute { .. }
-            | Instr::Not { .. }
-            | Instr::Neg { .. }
-            | Instr::Primitive { .. }
-            | Instr::StringPredicate { .. }
-            | Instr::Construct { .. }
-            | Instr::DropReuse { .. }
-            | Instr::Reuse { .. }
-            | Instr::ReuseRecord { .. }
-            | Instr::BoxAggregate { .. }
-            | Instr::UnboxBorrow { .. }
-            | Instr::UnboxConsume { .. }
-            | Instr::Project { .. }
-            | Instr::ProjectOwned { .. }
-            | Instr::UnpackOwned { .. }
-            | Instr::Record { .. }
-            | Instr::Field { .. }
-            | Instr::FieldSlot { .. }
-            | Instr::Update { .. }
-            | Instr::Match { .. }
-            | Instr::MatchFlag { .. }
-            | Instr::MatchBranch { .. }
-            | Instr::Apply { .. }
-            | Instr::TailApply { .. }
-            | Instr::Dictionary { .. }
-            | Instr::Method { .. }
-            | Instr::Structure { .. }
-            | Instr::VarMake { .. }
-            | Instr::VarGet { .. }
-            | Instr::VarSet { .. }
-            | Instr::ReadCell { .. }
-            | Instr::WriteCell { .. }
-            | Instr::UpdateCell { .. }
-            | Instr::LoopExit { .. }
-            | Instr::UnwrapOption { .. }
-            | Instr::Try { .. }
-            | Instr::Handle { .. }
-            | Instr::ScopeRun { .. }
-            | Instr::ScopeCurrent { .. }
-            | Instr::ScopeAddFinalizer { .. }
-            | Instr::ScopeAddFinalizerExit { .. }
-            | Instr::ScopeAddClose { .. }
-            | Instr::AcquireRelease { .. }
-            | Instr::Bracket { .. }
-            | Instr::Uninterruptible { .. }
-            | Instr::Await { .. }
-            | Instr::Yield { .. }
-            | Instr::SeqOpen { .. }
-            | Instr::SeqNext { .. }
-            | Instr::SeqOfList { .. }
-            | Instr::SeqToList { .. }
-            | Instr::EffectExit { .. }
-            | Instr::EffectCatchDefect { .. }
-            | Instr::LayerSucceed { .. }
-            | Instr::LayerMerge { .. }
-            | Instr::LayerRun { .. }
-            | Instr::Recovery { .. }
-            | Instr::FromResult { .. }
-            | Instr::Raise { .. }
-            | Instr::Die { .. }
-            | Instr::FailureRethrow { .. }
-            | Instr::MatchFail
-            | Instr::Return { .. }
-            | Instr::ReturnUnit
-            | Instr::Branch { .. }
-            | Instr::CompareBranch { .. }
-            | Instr::Jump { .. }
-    )
+        } => Ok(()),
+        Instr::Perform { op_id, .. }
+        | Instr::PerformScalar { op_id, .. }
+        | Instr::PerformUnitMemo { op_id, .. }
+            if image.operations[*op_id].effect == ROUTE_SERVICE =>
+        {
+            Ok(())
+        }
+        Instr::HostService { .. } => Err("a host service"),
+        Instr::HostIntrinsic { .. } => Err("console, clock, random or environment access"),
+        Instr::AsyncOp { .. } => Err("an operation that waits on timers, fibers or deferreds"),
+        Instr::Perform { .. } | Instr::PerformScalar { .. } | Instr::PerformUnitMemo { .. } => {
+            Err("an effect operation of the owner's context")
+        }
+        _ => Err("an operation not audited for workers"),
+    }
 }

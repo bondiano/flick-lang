@@ -200,28 +200,7 @@ fn collect_other_module_codes(
 fn referenced_codes(func: &CompiledFunction) -> Vec<usize> {
     let mut out = Vec::new();
     for instr in &func.instructions {
-        match instr {
-            Instr::ClosureSpec(op) => {
-                out.push(op.base_code);
-                out.push(op.spec_code);
-            }
-            Instr::GuardInlined {
-                callee: Some((_, expected_code)),
-                ..
-            } => {
-                out.push(*expected_code);
-            }
-            Instr::TryCall(op) => {
-                out.push(op.body_code);
-                out.push(op.callee_code);
-                out.push(op.sel_code);
-            }
-            _ => {
-                if let Some(target) = direct_code_ref(instr) {
-                    out.push(target);
-                }
-            }
-        }
+        instr.for_each_code_ref(|target| out.push(target));
     }
     out
 }
