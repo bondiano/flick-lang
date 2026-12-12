@@ -653,7 +653,13 @@ so an unsorted `to_list` prints the same on both targets.
 
 A top-level function is a Go function of its execution fiber, dictionaries
 and all its parameters; a full application calls it, and a partial one or a
-use as a value makes a function of values around it. A parameter that is a native scalar (`Int`, `Float`, `Bool`, `String`, `BigInt`, fixed-width integers and `Float32`), `Ordering`, a concrete tuple, an eligible
+use as a value makes a function of values around it. Acyclic top-level function
+aliases (`let peek = Fln.Lex.Text.peek`) resolve to the underlying Go function
+with no package variable or initializer, wrapping it on demand when used as a
+value. Local `let` and `let rec` functions without class dictionaries or
+intermediate effect stages compile to direct uncurried Go function variables
+(omitting `*flickrt.Fiber` when pure and fiber-free) and wrap on demand only
+when escaping or partially applied. A parameter that is a native scalar (`Int`, `Float`, `Bool`, `String`, `BigInt`, fixed-width integers and `Float32`), `Ordering`, a concrete tuple, an eligible
 concrete `Option T`, a closed record shape, an eligible closed ADT / concrete `Result` (including through `opaque type alias`), and a result that is one, has its typed Go representation
 there (`func F(fb *flickrt.Fiber, n int32) flickrt.Opt[int32]`), built-in scalar and `Ordering` `Eq`, `Ord`, `Hash`, `Show`, and `Display` (including `"\{s}"` interpolation, which keeps a `String` unboxed with no call) lower directly on Go's native scalar types, and the standard-library runtime primitives of `String`, `Int`, `Float`, `BigInt`, `Bool`, `Hash`, `Bytes`, `Host` console/environment/clock, concrete `Option` (`is_some`, `is_none`, `with_default`, `or_else`), and the scalar or concrete-`Option` operations of `List`, `HashMap`, and `HashSet` (`length`, `size`, `is_empty`, `any`, `all`, `find_index`) take and return Go's typed scalars, `Ordering` (`flickrt.Ord`), allocation-free `Option` layouts (`flickrt.Opt[T]`, `flickrt.OptBool`, `flickrt.OptRef`), and `flickrt.Unit` directly (deriving erased wrappers when passed as values), so a scalar, `Ordering`, concrete tuple,
 concrete `Option`, closed record, or closed ADT passed to a known function or typed standard-library primitive (including across modules), matched, unwrapped with `?`,
@@ -727,7 +733,7 @@ dictionary precedence is preserved; polymorphic recursion under a `forall`
 signature, higher-rank callbacks, packed first-class modules and existentials,
 GADT constructors holding dictionaries or existentials, open-row polymorphic
 callbacks, and polymorphic `foreign` bindings stay on `flickrt.Value` with
-exact boundary coercions (recording each `[]T <-> []flickrt.Value` conversion site in the build report). Exceeding the specialized-instance or Go output-byte
+exact boundary coercions (recording each `[]T <-> []flickrt.Value` conversion site in the build report). A post-specialization pass inlines small specialized combinators and tiny `$s_` helpers (such as `Option.with_default` on concrete `Option` types) across built-in callers, beta-reduces callback lambdas, and fuses adjacent `match` trees. Exceeding the specialized-instance or Go output-byte
 budget reports `FLICK-P012`. The debug profile skips whole-program
 specialization as the reference lowering.
 

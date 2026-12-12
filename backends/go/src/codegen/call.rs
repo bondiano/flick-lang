@@ -2,153 +2,24 @@
 //! arguments is a direct Go call; any other application goes through the
 //! curried value.
 
-use std::{iter, mem};
+use std::mem;
 
+use super::Gen;
 use super::adt::AdtShape;
-use super::closures::{Call, at_once, callee, curried, quiet, returning};
+use super::closures::{Call, curried, quiet};
 use super::derive_ops::TypedMethod;
 use super::go_type::{GoType, Typed, Want};
-use super::layout::{Code, call, closure};
+use super::layout::{Code, call};
 use super::opt_builtin::OptBuiltin;
-use super::shape::Types;
-use super::{Gen, Shape, names};
+use super::typed::TypedHead;
 use flick_ir::{Expr, ExprKind, IrType, Stage, operation_arity};
-
-impl<'a> Gen<'a> {
-    pub(super) fn global_typed(&mut self, module: &str, name: &str) -> Typed<'a> {
-        self.reads(module);
-        match self.shape_of(module, name) {
-            Shape::Var(ty) => {
-                if let Some(ref gt) = ty {
-                    self.register_go_type(gt);
-                }
-                Typed {
-                    code: self.code(&names::var(module, name)),
-                    ty,
-                }
-            }
-            Shape::Func { .. } => Typed {
-                code: self.global_value(module, name, Vec::new()),
-                ty: None,
-            },
-        }
-    }
-
-    /// A top-level value of `module` with `dicts` given: a function of
-    /// parameters becomes a curried value.
-    pub(super) fn global_value(
-        &mut self,
-        module: &str,
-        name: &str,
-        dicts: Vec<Code<'a>>,
-    ) -> Code<'a> {
-        let a = self.a;
-        self.reads(module);
-        let shape = self.shape_of(module, name);
-        match shape {
-            Shape::Var(None) => self.code(&names::var(module, name)),
-            Shape::Var(Some(gt)) => {
-                self.register_go_type(&gt);
-                self.record_boundary_conv(super::list_conv::ListConvDirection::Box, &gt);
-                let v = self.code(&names::var(module, name));
-                Code::from(gt.box_if_needed(a, v.doc))
-            }
-            Shape::Func {
-                dicts: n,
-                params,
-                effects,
-                types,
-            } if dicts.len() == n => {
-                self.register_types(&types);
-                let f = names::func(module, name);
-                // a function of values is a value as it is; one that takes
-                // or gives a Go type is wrapped in one that converts them
-                let nullary = types.nullary;
-                let plain = n == 0 && effects == 0 && !types.any();
-                let direct_eff = n == 0 && !nullary && !types.any();
-                match params {
-                    0 => Code::call(call(
-                        a,
-                        f,
-                        iter::once(self.context()).chain(dicts.into_iter().map(|d| d.doc)),
-                    )),
-                    1 if plain && nullary => {
-                        call(a, "flickrt.Curry0", [a.text(a.alloc_str(&f))]).into()
-                    }
-                    1 if plain => self.code(&f),
-                    1 if direct_eff && effects == 0b01 => {
-                        call(a, "flickrt.DirectOp1", [a.text(a.alloc_str(&f))]).into()
-                    }
-                    2 if direct_eff && effects == 0b10 => {
-                        call(a, "flickrt.DirectOp2", [a.text(a.alloc_str(&f))]).into()
-                    }
-                    // the Go function itself is the value: nothing wraps it
-                    2 | 3 if plain => call(
-                        a,
-                        at_once(params, 0).expect("two or three"),
-                        [a.text(a.alloc_str(&f))],
-                    )
-                    .into(),
-                    _ => {
-                        self.record_types_conv(&types, 0);
-                        curried(
-                            a,
-                            &callee(a, &f, n, types),
-                            dicts,
-                            params,
-                            effects,
-                            nullary,
-                            &mut || self.temp(),
-                        )
-                    }
-                }
-            }
-            // a constrained value passed on before its dictionaries
-            Shape::Func {
-                dicts: n,
-                params,
-                effects,
-                types,
-            } => {
-                self.register_types(&types);
-                let given: Vec<Code<'a>> = (0..n).map(|i| self.code(&format!("ds[{i}]"))).collect();
-                let f = names::func(module, name);
-                let inner = if params == 0 {
-                    call(
-                        a,
-                        f,
-                        iter::once(a.text("fb")).chain(given.into_iter().map(|d| d.doc)),
-                    )
-                } else {
-                    self.record_types_conv(&types, 0);
-                    let nullary = types.nullary;
-                    curried(
-                        a,
-                        &callee(a, &f, n, types),
-                        given,
-                        params,
-                        effects,
-                        nullary,
-                        &mut || self.temp(),
-                    )
-                    .doc
-                };
-                let f = closure(
-                    a,
-                    "func(fb *flickrt.Fiber, ds ...flickrt.Value) flickrt.Value",
-                    returning(a, inner),
-                );
-                call(a, "flickrt.Poly", [f]).into()
-            }
-        }
-    }
-}
 
 struct AppTarget<'a> {
     make: Call<'a>,
     given: Vec<Code<'a>>,
     arity: usize,
     effects: u64,
+    takes_fiber: bool,
     adt_con: Option<(AdtShape, usize)>,
     typed_con: Option<(&'a str, Vec<Option<GoType>>)>,
     scalar_method: Option<super::typed::ScalarMethod>,
@@ -163,6 +34,7 @@ impl<'a> AppTarget<'a> {
             given: Vec::new(),
             arity,
             effects: 0,
+            takes_fiber: true,
             adt_con: None,
             typed_con: None,
             scalar_method: None,
@@ -173,7 +45,7 @@ impl<'a> AppTarget<'a> {
 
     fn arg_want(
         &self,
-        typed: Option<&(&'a str, Types, usize)>,
+        typed: Option<&TypedHead<'a>>,
         total_args: usize,
         index: usize,
     ) -> Option<GoType> {
@@ -190,9 +62,9 @@ impl<'a> AppTarget<'a> {
             (index < m.arity()).then(|| m.operand_go_type())
         } else if let Some(ob) = &self.opt_builtin {
             ob.arg_want(index)
-        } else if let Some((_, types, params)) = typed {
-            (index < *params)
-                .then(|| types.param(index).cloned())
+        } else if let Some(th) = typed {
+            (index < th.params)
+                .then(|| th.types.param(index).cloned())
                 .flatten()
         } else {
             None
@@ -214,6 +86,7 @@ impl<'a> Gen<'a> {
         if let ExprKind::Con(c) = &head.kind {
             let resolved = self.resolve_con_target(c, ctx.total_args, ctx.e_ty, ctx.want);
             let mut t = AppTarget::base(resolved.make, c.arity);
+            t.takes_fiber = false;
             t.adt_con = resolved.adt_con;
             t.typed_con = resolved.typed_con;
             return t;
@@ -223,11 +96,18 @@ impl<'a> Gen<'a> {
                 Box::new(|_, _: &[Code<'a>]| unreachable!("full Option builtin call")),
                 ob.arity(),
             );
+            t.takes_fiber = false;
             t.opt_builtin = Some(ob);
             return t;
         }
-        let mut scalar_method = None;
-        let mut typed_method = None;
+        if let ExprKind::Local(name) = &head.kind {
+            let (make, given, arity, effects, takes_fiber) = self.local_app_target(name);
+            let mut t = AppTarget::base(make, arity);
+            t.given = given;
+            t.effects = effects;
+            t.takes_fiber = takes_fiber;
+            return t;
+        }
         let (make, given, arity, effects): (Call<'a>, Vec<Code<'a>>, usize, u64) = match &head.kind
         {
             // a constructor of a GADT with the dictionaries its value holds
@@ -252,60 +132,69 @@ impl<'a> Gen<'a> {
                 (self.perform(service, name), Vec::new(), arity, 0)
             }
             ExprKind::Dicts(inner, dicts) if matches!(inner.kind, ExprKind::Global { .. }) => {
-                if let Some(m) = self.scalar_method_head(head)
-                    && ctx.total_args >= m.arity()
-                {
-                    scalar_method = Some(m);
-                    (
-                        Box::new(|_, _: &[Code<'a>]| unreachable!("full scalar Ord comparison")),
-                        Vec::new(),
-                        m.arity(),
-                        0,
-                    )
-                } else if let Some(m) = self.typed_method_head(head, ctx.first_arg, ctx.first_ty)
-                    && ctx.total_args >= m.arity()
-                {
-                    let arity = m.arity();
-                    typed_method = Some(m);
-                    (
-                        Box::new(|_, _: &[Code<'a>]| unreachable!("full typed Ord comparison")),
-                        Vec::new(),
-                        arity,
-                        0,
-                    )
-                } else {
-                    let ExprKind::Global { module, name, .. } = &inner.kind else {
-                        unreachable!("a global, as the guard tested");
-                    };
-                    if module == "List.Core"
-                        && name == "sort"
-                        && dicts.len() == 1
-                        && ctx.total_args >= 1
-                        && self.input.own_module(module).is_none()
-                        && let Some(make) =
-                            self.try_list_sort_call(&dicts[0], ctx.first_arg, ctx.e_ty)
-                    {
-                        return AppTarget::base(make, 1);
-                    }
-                    let dicts: Vec<Code<'a>> = dicts.iter().map(|d| self.dict(d)).collect();
-                    self.direct(module, name, dicts)
-                }
+                return self.dicts_global_target(head, inner, dicts, &ctx);
             }
-            ExprKind::Local(name) => self.local_app_target(name),
             ExprKind::Method { dict, name, .. } => {
                 return self.method_app_target(head, dict, name, &ctx);
             }
             _ => {
                 let f = self.expr(head);
                 let f = self.spill(f);
-                (Box::new(move |_, _: &[Code<'a>]| f), Vec::new(), 0, 0)
+                let mut t = AppTarget::base(Box::new(move |_, _: &[Code<'a>]| f), 0);
+                t.takes_fiber = false;
+                return t;
             }
         };
         let mut t = AppTarget::base(make, arity);
         t.given = given;
         t.effects = effects;
-        t.scalar_method = scalar_method;
-        t.typed_method = typed_method;
+        t
+    }
+
+    fn dicts_global_target(
+        &mut self,
+        head: &Expr,
+        inner: &Expr,
+        dicts: &[flick_ir::Dict],
+        ctx: &AppCallCtx<'_, '_>,
+    ) -> AppTarget<'a> {
+        if let Some(m) = self.scalar_method_head(head)
+            && ctx.total_args >= m.arity()
+        {
+            let mut t = AppTarget::base(
+                Box::new(|_, _: &[Code<'a>]| unreachable!("full scalar Ord comparison")),
+                m.arity(),
+            );
+            t.scalar_method = Some(m);
+            return t;
+        }
+        if let Some(m) = self.typed_method_head(head, ctx.first_arg, ctx.first_ty)
+            && ctx.total_args >= m.arity()
+        {
+            let mut t = AppTarget::base(
+                Box::new(|_, _: &[Code<'a>]| unreachable!("full typed Ord comparison")),
+                m.arity(),
+            );
+            t.typed_method = Some(m);
+            return t;
+        }
+        let ExprKind::Global { module, name, .. } = &inner.kind else {
+            unreachable!("a global, as the guard tested");
+        };
+        if module == "List.Core"
+            && name == "sort"
+            && dicts.len() == 1
+            && ctx.total_args >= 1
+            && self.input.own_module(module).is_none()
+            && let Some(make) = self.try_list_sort_call(&dicts[0], ctx.first_arg, ctx.e_ty)
+        {
+            return AppTarget::base(make, 1);
+        }
+        let dicts: Vec<Code<'a>> = dicts.iter().map(|d| self.dict(d)).collect();
+        let (make, given, arity, effects) = self.direct(module, name, dicts);
+        let mut t = AppTarget::base(make, arity);
+        t.given = given;
+        t.effects = effects;
         t
     }
 
@@ -417,12 +306,12 @@ impl<'a> Gen<'a> {
         );
         let typed = self
             .typed_head(head)
-            .filter(|(_, types, _)| types.any() || types.nullary);
+            .filter(|th| th.types.any() || th.types.nullary);
         let exprs: Vec<&Expr> = args.iter().map(|(arg, _)| *arg).collect();
         let wants: Vec<Option<GoType>> = (0..exprs.len())
             .map(|i| target.arg_want(typed.as_ref(), total_args, i))
             .collect();
-        let nullary = typed.as_ref().is_some_and(|(_, types, _)| types.nullary);
+        let nullary = typed.as_ref().is_some_and(|th| th.types.nullary);
         let mut values = self.call_arguments(&args, &exprs, &wants, nullary, &mut target.given);
         let mut quiet: Vec<bool> = exprs.iter().map(|e| quiet(e)).collect();
         quiet.extend(first.iter().map(|_| true));
@@ -431,8 +320,8 @@ impl<'a> Gen<'a> {
             values.push((self.coerce(first_val, first_want.as_ref()), stage));
         }
         if values.len() < target.arity {
-            if let Some((_, ref types, _)) = typed {
-                self.record_types_conv(types, 0);
+            if let Some(ref th) = typed {
+                self.record_types_conv(&th.types, 0);
             }
             return self.curried_app(target, values);
         }
@@ -479,7 +368,7 @@ impl<'a> Gen<'a> {
     fn dispatch_saturated_call(
         &mut self,
         target: AppTarget<'a>,
-        typed: Option<(&'a str, Types, usize)>,
+        typed: Option<TypedHead<'a>>,
         all: &[Code<'a>],
         exprs: &[&Expr],
         e: &Expr,
@@ -497,8 +386,13 @@ impl<'a> Gen<'a> {
         } else if let Some(typed) = typed {
             self.typed_call(typed, all, exprs, e)
         } else {
+            let fb = if target.takes_fiber {
+                self.context_name()
+            } else {
+                "nil"
+            };
             Typed {
-                code: (target.make)(self.context.unwrap_or("nil"), all),
+                code: (target.make)(fb, all),
                 ty: None,
             }
         }

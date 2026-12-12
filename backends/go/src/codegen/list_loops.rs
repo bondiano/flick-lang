@@ -91,14 +91,15 @@ impl<'a> Gen<'a> {
                 Some(UnaryCb::Lambda(&params[0], body))
             }
             ExprKind::Global { module, name, .. } => {
-                let (1, 0, types) = self.direct_shape(module, name, 0)? else {
+                let t = self.direct_shape(module, name, 0)?;
+                if t.params != 1 || t.effects != 0 {
                     return None;
-                };
+                }
                 Some(UnaryCb::Direct(Box::new(DirectUnary {
-                    module: module.clone(),
-                    func: names::func(module, name),
-                    param: types.param(0).cloned(),
-                    ret: types.result().cloned(),
+                    func: names::func(&t.module, &t.name),
+                    module: t.module,
+                    param: t.types.param(0).cloned(),
+                    ret: t.types.result().cloned(),
                 })))
             }
             _ => None,

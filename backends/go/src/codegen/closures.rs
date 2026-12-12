@@ -29,6 +29,18 @@ pub(super) fn callee<'a>(
     dicts: usize,
     types: Types,
 ) -> Call<'a> {
+    callee_with_fiber(a, f, dicts, types, true)
+}
+
+/// Like [`callee`], optionally omitting the leading fiber argument when
+/// `takes_fiber` is `false`.
+pub(super) fn callee_with_fiber<'a>(
+    a: &'a DocumentArena<'a>,
+    f: &str,
+    dicts: usize,
+    types: Types,
+    takes_fiber: bool,
+) -> Call<'a> {
     let f = a.alloc_str(f);
     Box::new(move |fb, args: &[Code<'a>]| {
         let args = if types.nullary { &args[..dicts] } else { args };
@@ -38,7 +50,11 @@ pub(super) fn callee<'a>(
                 None => arg.doc,
             }
         });
-        let invoked = call(a, f, iter::once(a.text(fb)).chain(args));
+        let invoked = if takes_fiber {
+            call(a, f, iter::once(a.text(fb)).chain(args))
+        } else {
+            call(a, f, args)
+        };
         let doc = match types.result() {
             Some(gt) => gt.box_if_needed(a, invoked),
             None => invoked,
@@ -230,16 +246,20 @@ impl<'a> Gen<'a> {
             mem::replace(&mut self.generator, false),
             self.fiber.take(),
             self.context.replace("fb"),
+            self.uses_context.replace(false),
             self.returns.take(),
         );
         let (stmts, v) = self.block(|g| g.expr(inner));
+        let prev_uses;
         (
             self.tail,
             self.generator,
             self.fiber,
             self.context,
+            prev_uses,
             self.returns,
         ) = saved;
+        self.uses_context.set(prev_uses);
         self.givens.truncate(mark);
         poly(self.a, &dicts, stmts, v).into()
     }
@@ -334,10 +354,13 @@ impl<'a> Gen<'a> {
         let saved = (
             mem::replace(&mut self.fiber, last_effectful.then_some("fb")),
             self.context.replace("fb"),
+            self.uses_context.replace(false),
         );
         let types = Types::closure(params);
         let (heads, stmts) = self.function_body(params, body, target, &types);
-        (self.fiber, self.context) = saved;
+        let prev_uses;
+        (self.fiber, self.context, prev_uses) = saved;
+        self.uses_context.set(prev_uses);
         // only the first three stages matter to a function of up to three
         let effects = params
             .iter()

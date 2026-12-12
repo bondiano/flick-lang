@@ -144,8 +144,10 @@ impl<'a> Gen<'a> {
         }
         // printed as any dictionary is, with no fiber to build it in
         let fiber = self.context.replace("nil");
+        let prev_uses = self.uses_context.replace(false);
         let made = self.dict_made(dict).doc.to_pretty_string(usize::MAX / 2);
         self.context = fiber;
+        self.uses_context.set(prev_uses);
         let lazy = format!("{LAZY}func() flickrt.Value {{ return {made} }})");
         let name = self.once(&lazy);
         Some(call(self.a, name, iter::empty::<Document<'a>>()).into())

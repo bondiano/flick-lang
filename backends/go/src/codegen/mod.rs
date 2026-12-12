@@ -37,6 +37,7 @@ mod foreign_pkg_conv;
 mod foreign_pkg_spec;
 mod foreign_sig;
 mod generate;
+mod global;
 mod go_type;
 #[cfg(test)]
 mod go_type_tests;
@@ -65,6 +66,9 @@ mod list_use;
 mod list_use_app;
 mod local_array;
 mod local_fun;
+mod local_fun_plan;
+#[cfg(test)]
+mod local_fun_tests;
 mod loops;
 mod main_file;
 pub(crate) mod names;
@@ -125,6 +129,7 @@ pub use runtime::{
 pub(crate) use scalar_ops::is_scalar_method_head;
 pub use shape::Types;
 
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::mem;
 
@@ -199,6 +204,9 @@ struct Gen<'a> {
     fiber: Option<&'static str>,
     /// The caller's execution context, including in language-pure code.
     context: Option<&'static str>,
+    /// Whether the current function body read `self.context`, used to omit
+    /// `*flickrt.Fiber` on pure local functions whose body never uses it.
+    uses_context: Cell<bool>,
     /// The loop a tail call in the code being emitted jumps in.
     tail: Option<loops::Tail<'a>>,
     /// The groups of mutually tail-recursive functions of the module.
@@ -287,6 +295,7 @@ impl<'a> Gen<'a> {
             errors: Vec::new(),
             fiber: None,
             context: None,
+            uses_context: Cell::new(false),
             tail: None,
             groups: Vec::new(),
             grouped: HashMap::new(),
@@ -335,7 +344,14 @@ impl<'a> Gen<'a> {
 
     /// The hidden execution context, absent only in module initialization.
     fn context(&self) -> Document<'a> {
+        self.uses_context.set(true);
         self.a.text(self.context.unwrap_or("nil"))
+    }
+
+    /// The hidden execution context identifier as a `&'static str`.
+    fn context_name(&self) -> &'static str {
+        self.uses_context.set(true);
+        self.context.unwrap_or("nil")
     }
 
     /// A Go string literal of `text`.

@@ -39,9 +39,7 @@ impl<'a> Gen<'a> {
                 name, dicts, body, ..
             } => {
                 self.set_conv_item(name, Some(item.span));
-                let empty = super::go_type::TypeDecls::new();
-                let type_decls = self.decls.unwrap_or(&empty);
-                match super::shape(self.input, type_decls, self.module, &item.kind) {
+                match self.shape_of(self.module, name) {
                     Shape::Var(ty) => {
                         if let Some(ref gt) = ty {
                             self.register_go_type(gt);
@@ -53,7 +51,12 @@ impl<'a> Gen<'a> {
                         stmts.push(statement(a, docvec![a, var, " = ", v]).into());
                         init.push(statement(a, block(a, stmts)));
                     }
-                    Shape::Func { .. } => {
+                    // Acyclic top-level function aliases resolve directly to
+                    // their target function at every call and value use site.
+                    Shape::Func {
+                        alias_of: Some(_), ..
+                    } => {}
+                    Shape::Func { alias_of: None, .. } => {
                         let decl = self.function(name, dicts, body);
                         decls.push((decl, self.lines > lines));
                     }
@@ -430,8 +433,10 @@ impl<'a> Gen<'a> {
                 let mark = self.givens.len();
                 let dicts = self.bind_givens(params);
                 let saved = self.context.replace("fb");
+                let prev_uses = self.uses_context.replace(false);
                 let (stmts, v) = self.block(|g| g.dict(body));
                 self.context = saved;
+                self.uses_context.set(prev_uses);
                 self.givens.truncate(mark);
                 super::closures::poly(a, &dicts, stmts, v).into()
             }

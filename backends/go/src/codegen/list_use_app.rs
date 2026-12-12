@@ -144,7 +144,7 @@ impl<'g> ListUseCheck<'g, '_> {
             let lf = self.g.local_funcs.get(name)?;
             return Some((lf.params, lf.types.clone()));
         }
-        let (_, types, params) = self.g.typed_head(head)?;
-        Some((params, types))
+        let th = self.g.typed_head(head)?;
+        Some((th.params, th.types))
     }
 }

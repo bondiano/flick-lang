@@ -283,20 +283,43 @@ pub(super) fn signature<S: Borrow<str>>(names: &[S]) -> String {
 /// dictionaries, then parameters of `types`: each of the Go type it has
 /// there, a `Value` when it has none.
 pub(super) fn typed_signature(names: &[&str], dicts: usize, types: &Types) -> String {
+    typed_signature_with_fiber(names, dicts, types, true)
+}
+
+/// Like [`typed_signature`], optionally omitting `fb *flickrt.Fiber` when
+/// `takes_fiber` is `false`.
+pub(super) fn typed_signature_with_fiber(
+    names: &[&str],
+    dicts: usize,
+    types: &Types,
+    takes_fiber: bool,
+) -> String {
     if types.nullary {
-        return signature(&names[..dicts]);
+        return if takes_fiber {
+            signature(&names[..dicts])
+        } else {
+            param_list(&names[..dicts])
+        };
     }
     if !types.any() {
-        return signature(names);
+        return if takes_fiber {
+            signature(names)
+        } else {
+            param_list(names)
+        };
     }
-    let params = names.iter().enumerate().map(|(i, name)| {
+    let mut parts = Vec::with_capacity(usize::from(takes_fiber) + names.len());
+    if takes_fiber {
+        parts.push("fb *flickrt.Fiber".to_owned());
+    }
+    for (i, name) in names.iter().enumerate() {
         let ty = i
             .checked_sub(dicts)
             .and_then(|p| types.param(p))
             .map_or_else(|| "flickrt.Value".to_owned(), GoType::go_type);
-        format!(", {name} {ty}")
-    });
-    format!("fb *flickrt.Fiber{}", params.collect::<String>())
+        parts.push(format!("{name} {ty}"));
+    }
+    parts.join(", ")
 }
 
 /// The parameter list of Go function taking `names`, each a `Value`.

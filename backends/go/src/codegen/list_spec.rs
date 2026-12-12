@@ -106,14 +106,16 @@ impl<'a> Gen<'a> {
             return Some(CmpSpec::Derived(target));
         }
         if let ExprKind::Global { module, name, .. } = &cmp.kind
-            && let Some((2, 0, types)) = self.direct_shape(module, name, 0)
-            && types.result() == Some(&GoType::Ordering)
+            && let Some(t) = self.direct_shape(module, name, 0)
+            && t.params == 2
+            && t.effects == 0
+            && t.types.result() == Some(&GoType::Ordering)
         {
             return Some(CmpSpec::Direct {
-                func: names::func(module, name),
-                module: module.clone(),
-                p0: types.param(0).cloned(),
-                p1: types.param(1).cloned(),
+                func: names::func(&t.module, &t.name),
+                module: t.module,
+                p0: t.types.param(0).cloned(),
+                p1: t.types.param(1).cloned(),
             });
         }
         if let ExprKind::Lambda { params, body } = &cmp.kind
@@ -141,14 +143,16 @@ impl<'a> Gen<'a> {
             return Some(EqSpec::Derived(target));
         }
         if let ExprKind::Global { module, name, .. } = &eq_expr.kind
-            && let Some((2, 0, types)) = self.direct_shape(module, name, 0)
-            && types.result() == Some(&GoType::Scalar(Native::Bool))
+            && let Some(t) = self.direct_shape(module, name, 0)
+            && t.params == 2
+            && t.effects == 0
+            && t.types.result() == Some(&GoType::Scalar(Native::Bool))
         {
             return Some(EqSpec::Direct {
-                func: names::func(module, name),
-                module: module.clone(),
-                p0: types.param(0).cloned(),
-                p1: types.param(1).cloned(),
+                func: names::func(&t.module, &t.name),
+                module: t.module,
+                p0: t.types.param(0).cloned(),
+                p1: t.types.param(1).cloned(),
             });
         }
         None

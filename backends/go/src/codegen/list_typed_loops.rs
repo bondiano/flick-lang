@@ -29,6 +29,7 @@ pub(super) struct TypedDirectUnary {
     func: String,
     param: Option<GoType>,
     ret: Option<GoType>,
+    takes_fiber: bool,
 }
 
 pub(super) struct TypedDirectBin {
@@ -37,6 +38,7 @@ pub(super) struct TypedDirectBin {
     pub(super) p0: Option<GoType>,
     pub(super) p1: Option<GoType>,
     pub(super) ret: Option<GoType>,
+    pub(super) takes_fiber: bool,
 }
 
 pub(super) enum TypedUnaryCb<'e> {
@@ -87,6 +89,7 @@ impl<'a> Gen<'a> {
                 func: lf.var.to_owned(),
                 param: lf.types.param(0).cloned(),
                 ret: lf.types.result().cloned(),
+                takes_fiber: lf.takes_fiber,
             })));
         }
         let (module, name) = match &cb.kind {
@@ -97,14 +100,16 @@ impl<'a> Gen<'a> {
             },
             _ => return None,
         };
-        let (1, 0, types) = self.direct_shape(module, name, 0)? else {
+        let t = self.direct_shape(module, name, 0)?;
+        if t.params != 1 || t.effects != 0 {
             return None;
-        };
+        }
         Some(TypedUnaryCb::Direct(Box::new(TypedDirectUnary {
-            module: Some(module.to_owned()),
-            func: names::func(module, name),
-            param: types.param(0).cloned(),
-            ret: types.result().cloned(),
+            func: names::func(&t.module, &t.name),
+            module: Some(t.module),
+            param: t.types.param(0).cloned(),
+            ret: t.types.result().cloned(),
+            takes_fiber: true,
         })))
     }
 
@@ -139,6 +144,7 @@ impl<'a> Gen<'a> {
                 p0: lf.types.param(0).cloned(),
                 p1: lf.types.param(1).cloned(),
                 ret: lf.types.result().cloned(),
+                takes_fiber: lf.takes_fiber,
             })));
         }
         let (module, name) = match &cb.kind {
@@ -149,15 +155,17 @@ impl<'a> Gen<'a> {
             },
             _ => return None,
         };
-        let (2, 0, types) = self.direct_shape(module, name, 0)? else {
+        let t = self.direct_shape(module, name, 0)?;
+        if t.params != 2 || t.effects != 0 {
             return None;
-        };
+        }
         Some(TypedBinaryCb::Direct(Box::new(TypedDirectBin {
-            module: Some(module.to_owned()),
-            func: names::func(module, name),
-            p0: types.param(0).cloned(),
-            p1: types.param(1).cloned(),
-            ret: types.result().cloned(),
+            func: names::func(&t.module, &t.name),
+            module: Some(t.module),
+            p0: t.types.param(0).cloned(),
+            p1: t.types.param(1).cloned(),
+            ret: t.types.result().cloned(),
+            takes_fiber: true,
         })))
     }
 
@@ -190,7 +198,11 @@ impl<'a> Gen<'a> {
                     },
                     d.param.as_ref(),
                 );
-                let c = Code::call(call(a, a.alloc_str(&d.func), [self.context(), arg.doc]));
+                let c = if d.takes_fiber {
+                    Code::call(call(a, a.alloc_str(&d.func), [self.context(), arg.doc]))
+                } else {
+                    Code::call(call(a, a.alloc_str(&d.func), [arg.doc]))
+                };
                 self.coerce(
                     Typed {
                         code: c,

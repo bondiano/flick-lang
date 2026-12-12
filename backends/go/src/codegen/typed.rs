@@ -13,6 +13,14 @@ use super::shape::Types;
 use super::{Gen, names, own};
 use flick_ir::{Constructor, Expr, ExprKind, IrType, Stage};
 
+/// Resolved direct-call head metadata for typed call emission.
+pub(super) struct TypedHead<'a> {
+    pub(super) func: &'a str,
+    pub(super) types: Types,
+    pub(super) params: usize,
+    pub(super) takes_fiber: bool,
+}
+
 impl<'a> Gen<'a> {
     pub(super) fn opt_con(&self, c: &Constructor) -> Option<OptCon> {
         match js_names::native(self.input.lang, c) {
@@ -223,9 +231,9 @@ impl<'a> Gen<'a> {
         {
             return Some(lw);
         }
-        let (_, types, params) = self.typed_head(head)?;
-        (total >= params && last < params)
-            .then(|| types.param(last).cloned())
+        let th = self.typed_head(head)?;
+        (total >= th.params && last < th.params)
+            .then(|| th.types.param(last).cloned())
             .flatten()
     }
 
@@ -236,12 +244,17 @@ impl<'a> Gen<'a> {
         }
     }
 
-    pub(super) fn typed_head(&self, head: &Expr) -> Option<(&'a str, Types, usize)> {
+    pub(super) fn typed_head(&self, head: &Expr) -> Option<TypedHead<'a>> {
         let method;
         let (module, name, dicts) = match &head.kind {
             ExprKind::Local(name) => {
                 let lf = self.local_direct_shape(name)?;
-                return Some((lf.var, lf.types, lf.params));
+                return Some(TypedHead {
+                    func: lf.var,
+                    types: lf.types,
+                    params: lf.params,
+                    takes_fiber: lf.takes_fiber,
+                });
             }
             ExprKind::Global { module, name, .. } => (module, name, 0),
             ExprKind::Dicts(inner, dicts) => match &inner.kind {
@@ -257,8 +270,13 @@ impl<'a> Gen<'a> {
             }
             _ => return None,
         };
-        let (params, _, types) = self.direct_shape(module, name, dicts)?;
-        Some((self.a.alloc_str(&names::func(module, name)), types, params))
+        let t = self.direct_shape(module, name, dicts)?;
+        Some(TypedHead {
+            func: self.a.alloc_str(&names::func(&t.module, &t.name)),
+            types: t.types,
+            params: t.params,
+            takes_fiber: true,
+        })
     }
 
     pub(super) fn typed_result_with(
@@ -339,18 +357,26 @@ impl<'a> Gen<'a> {
         {
             return None;
         }
-        let (_, types, params) = self.typed_head(head)?;
-        (given == params).then(|| types.result().cloned()).flatten()
+        let th = self.typed_head(head)?;
+        (given == th.params)
+            .then(|| th.types.result().cloned())
+            .flatten()
     }
 
     pub(super) fn typed_call(
         &mut self,
-        (f, types, params): (&'a str, Types, usize),
+        head: TypedHead<'a>,
         all: &[Code<'a>],
         exprs: &[&Expr],
         e: &Expr,
     ) -> Typed<'a> {
         let a = self.a;
+        let TypedHead {
+            func: f,
+            types,
+            params,
+            takes_fiber,
+        } = head;
         self.register_types(&types);
         let dicts = all.len() - params;
         let differs = |go: Option<&GoType>, of: &Expr| {
@@ -358,7 +384,10 @@ impl<'a> Gen<'a> {
                 .is_some_and(|(go, flick)| go != flick)
         };
         let mut wrong = differs(types.result(), e);
-        let mut args = vec![self.context()];
+        let mut args = Vec::with_capacity(usize::from(takes_fiber) + all.len());
+        if takes_fiber {
+            args.push(self.context());
+        }
         for (i, arg) in all
             .iter()
             .enumerate()

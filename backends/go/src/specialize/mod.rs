@@ -9,6 +9,7 @@ mod materialize;
 mod parts;
 mod post_opt;
 mod post_opt_fuse;
+mod post_opt_walk;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;

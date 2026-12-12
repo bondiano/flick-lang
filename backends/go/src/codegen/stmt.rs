@@ -97,7 +97,7 @@ impl<'a> Gen<'a> {
                 self.destructure_with_types(pat, v.code.doc, v.ty, binder_types);
             }
             Stmt::Fun { rec: true, .. } => {
-                self.emit_rec_fun_run(slice::from_ref(stmt));
+                self.emit_rec_fun_run(slice::from_ref(stmt), &[], None);
             }
             Stmt::Fun {
                 name,
@@ -106,7 +106,7 @@ impl<'a> Gen<'a> {
                 value,
                 ..
             } => {
-                self.emit_nonrec_fun(name, dicts, value);
+                self.emit_nonrec_fun(name, dicts, value, &[], None);
             }
             Stmt::Expr(e) => {
                 self.discard(e);
@@ -134,7 +134,7 @@ impl<'a> Gen<'a> {
                 while end < stmts.len() && matches!(stmts[end], Stmt::Fun { rec: true, .. }) {
                     end += 1;
                 }
-                self.emit_rec_fun_run(&stmts[i..end]);
+                self.emit_rec_fun_run(&stmts[i..end], &stmts[end..], Some(result));
                 i = end;
                 continue;
             }
@@ -184,6 +184,16 @@ impl<'a> Gen<'a> {
                         binder_types,
                         |g, name| g.rest_uses_as_typed_list_in(name, rest, result, in_tail),
                     );
+                }
+                Stmt::Fun {
+                    name,
+                    rec: false,
+                    dicts,
+                    value,
+                    ..
+                } => {
+                    self.line(value.span);
+                    self.emit_nonrec_fun(name, dicts, value, rest, Some(result));
                 }
                 _ => self.stmt(stmt),
             }

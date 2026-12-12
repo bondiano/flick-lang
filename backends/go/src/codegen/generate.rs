@@ -109,17 +109,21 @@ impl<'a> Gen<'a> {
             mem::replace(&mut self.generator, true),
             self.fiber.take(),
             self.context.replace("fb"),
+            self.uses_context.replace(false),
             self.returns.take(),
         );
         let (mut stmts, ()) = self.block(|g| g.discard(body));
+        let prev_uses;
         (
             self.collector,
             self.tail,
             self.generator,
             self.fiber,
             self.context,
+            prev_uses,
             self.returns,
         ) = saved;
+        self.uses_context.set(prev_uses);
         if let Some((n, count)) = limit {
             let none = call(a, "flickrt.CountOf", [n.doc]);
             let start = [
