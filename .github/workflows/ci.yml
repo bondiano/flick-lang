@@ -501,6 +501,3 @@ jobs:
       - name: Go runtime, CLI, FFI, non-ASCII project path and language tests
         if: ${{ !matrix.shard || matrix.shard == '1/3' }}
         run: just go-test e2e-go-platform language-go
-      - name: Semantic vectors
-        if: ${{ !matrix.shard || matrix.shard == '2/3' }}
-        run: "cargo test --locked --profile e2e -p flick-core --lib ir::identity::"

@@ -1139,19 +1139,15 @@ Every format and version axis is varied independently in [`corpus-v1-compat.json
   (`x86_64-unknown-linux-gnu`), `rustc 1.100.1 (20ddd0171 2026-11-25)` /
   `LLVM 23.1.5`, `Python 3.13.18` (pure-Python BLAKE3-256 cross-checked against
   upstream `libblake3 1.8.5` C library).
-- **Cross-platform CI matrix** ([`.github/workflows/ci.yml`](../../.github/workflows/ci.yml)
-  and [`.github/workflows/semantic-identity.yml`](../../.github/workflows/semantic-identity.yml)):
-  executes the full `ir::identity::` golden-vector and shuffle suite in fresh
-  processes on **4 host OS/architecture platforms** on every pull request and
-  push to `main`:
-  - `ubuntu-26.04` (`x86_64`): `test (crates)` runs `just unit-crates`, and
-    `verify-vectors` runs `python3 tools/semantic-identity/verify_vectors.py`.
-  - `ubuntu-26.04-arm` (`aarch64`): `go` job runs
-    `cargo test --locked --profile e2e -p flick-core --lib ir::identity::`.
-  - `macos-15` (`aarch64`, shard `2/3`): `go` job runs
-    `cargo test --locked --profile e2e -p flick-core --lib ir::identity::`.
-  - `windows-latest` (`x86_64`): `go` job runs
-    `cargo test --locked --profile e2e -p flick-core --lib ir::identity::`.
+- **Cross-platform CI matrix** ([`.github/workflows/semantic-identity.yml`](../../.github/workflows/semantic-identity.yml)):
+  runs on every pull request and push to `main`:
+  - `verify-vectors` (`ubuntu-26.04`, `x86_64`): runs
+    `python3 tools/semantic-identity/verify_vectors.py` with zero Rust or
+    `flick-core` calls.
+  - `rust-vectors` across **4 host OS/architecture platforms** (`ubuntu-26.04`
+    `x86_64`, `ubuntu-26.04-arm` `aarch64`, `macos-15` `aarch64`, and
+    `windows-latest` `x86_64`): runs two separate fresh-process invocations of
+    `cargo test --locked -p flick-core --lib ir::identity::` on every target.
 
 ### Modeled canonicalization subset
 
