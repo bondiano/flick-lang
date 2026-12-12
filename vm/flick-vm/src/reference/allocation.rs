@@ -19,6 +19,8 @@ impl Heap {
             service_tags: BTreeMap::new(),
             dropped_continuations: Vec::new(),
             released_foreign_handles: Vec::new(),
+            utf16_cache: HashMap::new(),
+            utf16_cache_bytes: 0,
             active_module: None,
             module_names: Vec::new(),
             module_indices: BTreeMap::new(),
@@ -293,6 +295,10 @@ impl Heap {
             });
         }
         if actual == 0 {
+            debug_assert!(
+                self.utf16_cache.is_empty() && self.utf16_cache_bytes == 0,
+                "utf16_cache must be empty when all heap slots are freed"
+            );
             Ok(self.stats)
         } else {
             Err(Error::LiveObjects(actual))
@@ -426,37 +432,6 @@ impl Heap {
         };
         match &self.object(id.id)?.data {
             Data::String(value) => Ok(value),
-            _ => Err(Error::ExpectedString),
-        }
-    }
-
-    pub(crate) fn utf16_units(&self, value: &Value) -> Result<Vec<u16>, Error> {
-        self.admit_ordinary(value)?;
-        let Value::Object(id) = value else {
-            return Err(Error::ExpectedString);
-        };
-        match &self.object(id.id)?.data {
-            Data::String(s) => Ok(s.encode_utf16().collect()),
-            Data::Utf16(units) => Ok(units.clone()),
-            _ => Err(Error::ExpectedString),
-        }
-    }
-
-    pub(crate) fn alloc_utf16(&mut self, units: Vec<u16>) -> Value {
-        match String::from_utf16(&units) {
-            Ok(s) => self.allocate(Data::String(s)),
-            Err(_) => self.allocate(Data::Utf16(units)),
-        }
-    }
-
-    pub(crate) fn string_lossy(&self, value: &Value) -> Result<String, Error> {
-        self.admit_ordinary(value)?;
-        let Value::Object(id) = value else {
-            return Err(Error::ExpectedString);
-        };
-        match &self.object(id.id)?.data {
-            Data::String(s) => Ok(s.clone()),
-            Data::Utf16(units) => Ok(String::from_utf16_lossy(units)),
             _ => Err(Error::ExpectedString),
         }
     }

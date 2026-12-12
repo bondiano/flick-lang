@@ -3,16 +3,16 @@
 #![cfg(feature = "wasm-region-emit")]
 
 use super::layout::{
-    OBJ_BOXED_AGG, OBJ_BOXED_F64, OBJ_CLOSURE, OBJ_DICT, OBJ_FLAG_AGGREGATE, OBJ_LIST_SLICE,
-    OBJ_RECORD, OBJ_STRING, OBJ_TAGGED, OBJ_UTF16, TAG_MASK, TAG_PTR, UNKNOWN_TABLE_IDX, is_tagged,
-    val_bool, val_external_cell, val_int, val_payload32, val_ptr, val_static_closure, val_tag,
-    val_unit,
+    OBJ_BOXED_AGG, OBJ_BOXED_F64, OBJ_CLOSURE, OBJ_DICT, OBJ_FLAG_AGGREGATE, OBJ_FLAG_STRING_ASCII,
+    OBJ_LIST_SLICE, OBJ_RECORD, OBJ_STRING, OBJ_TAGGED, OBJ_UTF16, TAG_MASK, TAG_PTR,
+    UNKNOWN_TABLE_IDX, is_tagged, val_bool, val_external_cell, val_int, val_payload32, val_ptr,
+    val_static_closure, val_tag, val_unit,
 };
 use crate::engine::machine_state::RegVal;
 use crate::engine::native::backend::ArenaHost;
 use crate::engine::native::hooks::RegionBailoutKind;
 use crate::engine::opcode::Prepared as EnginePrepared;
-use crate::reference::{CellHandle, Data, DictionaryValue, Heap, Value};
+use crate::reference::{AsciiState, CellHandle, Data, DictionaryValue, Heap, Value};
 
 fn intern_tag_host(host: &mut dyn ArenaHost, tag: &str) -> u32 {
     if let Some(&id) = host.host_data().tables.tag_ids.get(tag) {
@@ -171,7 +171,12 @@ fn marshal_value<'a>(
                                 let size = i32::try_from(8 + bytes.len())
                                     .map_err(|_| RegionBailoutKind::ArenaLimit)?;
                                 let ptr = host.alloc(size)?;
-                                host.write_u32(ptr, OBJ_STRING);
+                                let hdr = if obj.ascii_state == AsciiState::Ascii {
+                                    OBJ_STRING | OBJ_FLAG_STRING_ASCII
+                                } else {
+                                    OBJ_STRING
+                                };
+                                host.write_u32(ptr, hdr);
                                 host.write_u32(ptr + 4, bytes.len() as u32);
                                 host.write_bytes(ptr + 8, bytes);
                                 results.push(val_ptr(ptr));

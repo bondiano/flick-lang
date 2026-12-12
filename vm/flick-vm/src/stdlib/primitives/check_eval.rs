@@ -19,7 +19,7 @@ fn length_of(heap: &Heap, val: &Value) -> Result<usize, Error> {
     if let Value::Object(tok) = val
         && matches!(heap.object(tok.id)?.data, Data::String(_) | Data::Utf16(_))
     {
-        return Ok(heap.utf16_units(val)?.len());
+        return heap.utf16_len_readonly(val);
     }
     Ok(slice_reps(heap, val)?.len())
 }

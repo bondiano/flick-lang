@@ -115,6 +115,7 @@ impl Heap {
         self.byte_limit = limit;
         if let Some(cap) = limit {
             self.byte_limit_exceeded = self.live_bytes > cap;
+            self.enforce_utf16_cache_limit();
         } else {
             self.byte_limit_exceeded = false;
         }
@@ -152,13 +153,21 @@ impl Heap {
     /// cleanly releases all child tokens owned by `data` and returns
     /// `Error::LimitExceeded(LimitKind::HeapMemory)` with zero leaks.
     pub(crate) fn try_allocate(&mut self, data: Data) -> Result<Value, Error> {
+        self.try_allocate_with_ascii_state(data, AsciiState::Unknown)
+    }
+
+    pub(crate) fn try_allocate_with_ascii_state(
+        &mut self,
+        data: Data,
+        ascii_state: AsciiState,
+    ) -> Result<Value, Error> {
         let bytes = data_byte_size(&data);
         if self.would_exceed_byte_limit(bytes) {
             self.byte_limit_exceeded = true;
             self.release_unallocated_data(data)?;
             return Err(Error::LimitExceeded(LimitKind::HeapMemory));
         }
-        Ok(self.allocate(data))
+        Ok(self.allocate_with_ascii_state(data, ascii_state))
     }
 
     fn release_unallocated_data(&mut self, data: Data) -> Result<(), Error> {
@@ -185,8 +194,12 @@ impl Heap {
         let new_bytes = data_byte_size(&new_data);
         let object = self.object_mut(id)?;
         let old_bytes = object.bytes;
+        let old_ascii = mem::replace(&mut object.ascii_state, AsciiState::Unknown);
         object.bytes = new_bytes;
         let old = mem::replace(&mut object.data, new_data);
+        if old_ascii == AsciiState::NonAscii {
+            self.evict_utf16_cache(id.index);
+        }
         self.live_bytes = self
             .live_bytes
             .saturating_sub(old_bytes)
@@ -197,6 +210,7 @@ impl Heap {
         {
             self.byte_limit_exceeded = true;
         }
+        self.enforce_utf16_cache_limit();
         Ok(old)
     }
 
@@ -216,6 +230,7 @@ impl Heap {
         {
             self.byte_limit_exceeded = true;
         }
+        self.enforce_utf16_cache_limit();
         Ok(())
     }
 

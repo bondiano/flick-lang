@@ -61,11 +61,11 @@ let show_list s l = fold_list (fun t x -> (if t == "[" then "[" else t ++ ", ") 
 
 text_contains : String -> String -> Bool
 let text_contains p s = index_of p s != None
-  @native "flick:String" "flickIncludes" when js || go
+  @native "flick:String" "flickIncludes" when js || go || vm
 
 text_starts_with : String -> String -> Bool
 let text_starts_with p s = index_of p s == Some 0
-  @native "flick:String" "flickStartsWith" when js || go
+  @native "flick:String" "flickStartsWith" when js || go || vm
 
 show_arg : String -> String
 let show_arg text =

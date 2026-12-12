@@ -13,7 +13,7 @@ type NormalForm = NFC | NFD | NFKC | NFKD
 /// Without the whitespace at both ends.
 trim : String -> String
 let trim s = trim_end (trim_start s)
-  @native "flick:String" "trim" when js || go
+  @native "flick:String" "trim" when js || go || vm
 
 /// Without the whitespace at the start.
 trim_start : String -> String
@@ -38,7 +38,7 @@ let trim_start s =
     | Some c -> if blank c then first (i + 1) else i
     | None -> i
   slice (first 0) (length s) s
-  @native "flick:String" "trimStart" when js || go
+  @native "flick:String" "trimStart" when js || go || vm
 
 /// Without the whitespace at the end.
 trim_end : String -> String
@@ -63,7 +63,7 @@ let trim_end s =
     | Some c -> if blank c then kept (n - 1) else n
     | None -> n
   slice 0 (kept (length s)) s
-  @native "flick:String" "trimEnd" when js || go
+  @native "flick:String" "trimEnd" when js || go || vm
 
 /// The number of UTF-16 code units, as JS `length`.
 length : String -> Int
@@ -76,12 +76,12 @@ let is_empty s = s == ""
 /// Whether the string has a code unit.
 is_non_empty : String -> Bool
 let is_non_empty s = length s > 0
-  @native "flick:String" "isNonEmpty" when js || go
+  @native "flick:String" "isNonEmpty" when js || go || vm
 
 /// The parts between the separators: `"a,b" |> String.split ","`.
 split : String -> String -> List String
 let split separator s = String.Text.split separator s
-  @native "flick:String" "flickSplit" when js || go
+  @native "flick:String" "flickSplit" when js || go || vm
 
 /// The parts with the separator between them.
 join : String -> List String -> String
@@ -99,12 +99,12 @@ let join separator parts =
 /// Whether `part` occurs in the string.
 contains : String -> String -> Bool
 let contains part s = index_of part s != None
-  @native "flick:String" "flickIncludes" when js || go
+  @native "flick:String" "flickIncludes" when js || go || vm
 
 /// Whether the string starts with `prefix`.
 starts_with : String -> String -> Bool
 let starts_with prefix s = slice 0 (length prefix) s == prefix
-  @native "flick:String" "flickStartsWith" when js || go
+  @native "flick:String" "flickStartsWith" when js || go || vm
 
 /// Whether the string ends with `suffix`.
 ends_with : String -> String -> Bool
@@ -112,7 +112,7 @@ let ends_with suffix s =
   let n = length s
   let width = length suffix
   width <= n && slice (n - width) n s == suffix
-  @native "flick:String" "flickEndsWith" when js || go
+  @native "flick:String" "flickEndsWith" when js || go || vm
 
 /// The position of the first occurrence of `part`.
 index_of : String -> String -> Option Int
@@ -147,14 +147,14 @@ capitalize : String -> String
 let capitalize s =
   let (_, width) = String.Text.point_at s 0
   if width == 0 then "" else String.Case.upper (slice 0 width s) ++ slice width (length s) s
-  @native "flick:String" "capitalize" when js || go
+  @native "flick:String" "capitalize" when js || go || vm
 
 /// The first code point in lower case; a leading lone surrogate stays unchanged.
 uncapitalize : String -> String
 let uncapitalize s =
   let (_, width) = String.Text.point_at s 0
   if width == 0 then "" else String.Case.lower (slice 0 width s) ++ slice width (length s) s
-  @native "flick:String" "uncapitalize" when js || go
+  @native "flick:String" "uncapitalize" when js || go || vm
 
 /// The code units from `start` up to `end`, as JS `slice`: negative
 /// positions count from the end.
@@ -169,12 +169,12 @@ let substring start end s =
   let clamp i = if i < 0 then 0 else if i > n then n else i
   let (a, b) = (clamp start, clamp end)
   if a <= b then slice a b s else slice b a s
-  @native "flick:String" "flickSubstring" when js || go
+  @native "flick:String" "flickSubstring" when js || go || vm
 
 /// The first `n` code units.
 take_left : Int -> String -> String
 let take_left n s = slice 0 (if n > 0 then n else 0) s
-  @native "flick:String" "flickTakeLeft" when js || go
+  @native "flick:String" "flickTakeLeft" when js || go || vm
 
 /// The last `n` code units.
 take_right : Int -> String -> String
@@ -182,7 +182,7 @@ let take_right n s =
   let count = length s
   let k = if n <= 0 then 0 else if n > count then count else n
   slice (count - k) count s
-  @native "flick:String" "flickTakeRight" when js || go
+  @native "flick:String" "flickTakeRight" when js || go || vm
 
 /// The code unit at `index`; a negative one counts from the end.
 at : Int -> String -> Option String
@@ -190,13 +190,13 @@ let at index s =
   let n = length s
   let i = if index < 0 then n + index else index
   if i >= 0 && i < n then Some (slice i (i + 1) s) else None
-  @native "flick:String" "flickAt" when js || go
+  @native "flick:String" "flickAt" when js || go || vm
 
 /// The code unit at `index`, which must be in range.
 char_at : Int -> String -> Option String
 let char_at index s =
   if index >= 0 && index < length s then Some (slice index (index + 1) s) else None
-  @native "flick:String" "flickCharAt" when js || go
+  @native "flick:String" "flickCharAt" when js || go || vm
 
 /// The UTF-16 code unit at `index`, as a number.
 char_code_at : Int -> String -> Option Int
@@ -210,7 +210,7 @@ let code_point_at index s =
     Some cp
   else
     None
-  @native "flick:String" "flickCodePointAt" when js || go
+  @native "flick:String" "flickCodePointAt" when js || go || vm
 
 /// Compares by the collation of the locale `locale`: `self |>
 /// String.locale_compare "de" that`. Host capability: refused on targets
@@ -231,32 +231,32 @@ let normalize form s =
 /// Padded at the start with `fill`, repeated and cut, up to `length`.
 pad_start : Int -> String -> String -> String
 let pad_start target fill s = String.Text.padding target fill s ++ s
-  @native "flick:String" "flickPadStart" when js || go
+  @native "flick:String" "flickPadStart" when js || go || vm
 
 /// Padded at the end with `fill`, repeated and cut, up to `length`.
 pad_end : Int -> String -> String -> String
 let pad_end target fill s = s ++ String.Text.padding target fill s
-  @native "flick:String" "flickPadEnd" when js || go
+  @native "flick:String" "flickPadEnd" when js || go || vm
 
 /// The string `n` times; a negative `n` counts as 0, a fraction is cut.
 repeat : Int -> String -> String
 let repeat n s = String.Text.repeat n s
-  @native "flick:String" "flickRepeat" when js || go
+  @native "flick:String" "flickRepeat" when js || go || vm
 
 /// Every occurrence of `pattern` replaced by `replacement`, taken as it is.
 replace_all : String -> String -> String -> String
 let replace_all pattern replacement s = String.Text.replace_all pattern replacement s
-  @native "flick:rt" "stringReplaceAll" when js || go
+  @native "flick:rt" "stringReplaceAll" when js || go || vm
 
 /// The lines, without their line breaks (`\n` or `\r\n`).
 lines : String -> List String
 let lines text = String.Text.lines_of false text
-  @native "flick:String" "flickLines" when js || go
+  @native "flick:String" "flickLines" when js || go || vm
 
 /// The lines, each with its line break.
 lines_with_separators : String -> List String
 let lines_with_separators text = String.Text.lines_of true text
-  @native "flick:String" "flickLinesWithSeparators" when js || go
+  @native "flick:String" "flickLinesWithSeparators" when js || go || vm
 
 /// Each line without its leading blanks and the `|` after them.
 strip_margin : String -> String
@@ -336,7 +336,7 @@ let snake_case s = String.Case.snake_case s
 /// The code points, each as a string.
 chars : String -> List String
 let chars s = String.Text.chars s
-  @native "flick:rt" "stringChars" when js || go
+  @native "flick:rt" "stringChars" when js || go || vm
 
 /// The number in JS syntax; `-0` is `"-0"`.
 from_number : Float -> String

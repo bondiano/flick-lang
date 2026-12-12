@@ -133,18 +133,25 @@ fn exec_intrinsic(ctx: &mut ArenaCtx<'_>, op: &RegionIntrinsic, args: &[u64]) ->
             ctx.alloc_string(&text)
         }
         RegionIntrinsic::Intrinsic(Intrinsic::StringLength) => {
-            let units = ctx.read_utf16(args[0])?;
-            if !ctx.charge_fuel(units.len() as u64) {
-                return None;
-            }
-            Some(val_int(i32::try_from(units.len()).unwrap_or(i32::MAX)))
+            let len = ctx.string_utf16_len(args[0])?;
+            Some(val_int(i32::try_from(len).unwrap_or(i32::MAX)))
         }
         RegionIntrinsic::Intrinsic(Intrinsic::StringStartsWith) => {
+            if let (Some(needle), Some(subject)) =
+                (ctx.read_string_utf8(args[0]), ctx.read_string_utf8(args[1]))
+            {
+                return Some(val_bool(subject.starts_with(&needle)));
+            }
             let needle = ctx.read_utf16(args[0])?;
             let subject = ctx.read_utf16(args[1])?;
             Some(val_bool(subject.starts_with(&needle)))
         }
         RegionIntrinsic::Intrinsic(Intrinsic::StringIncludes) => {
+            if let (Some(needle), Some(subject)) =
+                (ctx.read_string_utf8(args[0]), ctx.read_string_utf8(args[1]))
+            {
+                return Some(val_bool(subject.contains(&needle)));
+            }
             let needle = ctx.read_utf16(args[0])?;
             let subject = ctx.read_utf16(args[1])?;
             let matched = needle.is_empty()

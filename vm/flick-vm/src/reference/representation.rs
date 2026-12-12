@@ -352,10 +352,19 @@ pub(crate) enum Data {
     CliMulti(CliMultiplicity),
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum AsciiState {
+    #[default]
+    Unknown,
+    Ascii,
+    NonAscii,
+}
+
 #[derive(Debug)]
 pub(crate) struct Object {
     references: usize,
     owner_module: Option<u32>,
+    pub(crate) ascii_state: AsciiState,
     bytes: usize,
     pub(crate) data: Data,
 }
@@ -386,6 +395,10 @@ pub struct Heap {
     dropped_continuations: Vec<(usize, usize)>,
     // Freed foreign handles queued for deterministic release on the Node HostBridge.
     released_foreign_handles: Vec<(usize, u64)>,
+    // Lazy UTF-16 code-unit side-cache for non-ASCII `Data::String` slots,
+    // keyed by backing slot index and evicted on slot release or replacement.
+    utf16_cache: HashMap<usize, Box<[u16]>>,
+    utf16_cache_bytes: usize,
     // Optional module attribution for live heap inventory and module unloading.
     active_module: Option<u32>,
     module_names: Vec<String>,

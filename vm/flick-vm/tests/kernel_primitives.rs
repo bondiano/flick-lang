@@ -603,3 +603,6 @@ fn string_capitalize_leaves_lone_surrogates_unchanged() {
 
 #[path = "kernel_primitives/record_overlay.rs"]
 mod record_overlay;
+
+#[path = "kernel_primitives/string_indexing.rs"]
+mod string_indexing;

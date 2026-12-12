@@ -49,6 +49,14 @@ impl Heap {
     }
 
     pub(crate) fn allocate(&mut self, data: Data) -> Value {
+        self.allocate_with_ascii_state(data, AsciiState::Unknown)
+    }
+
+    pub(crate) fn allocate_with_ascii_state(
+        &mut self,
+        data: Data,
+        ascii_state: AsciiState,
+    ) -> Value {
         let bytes = data_byte_size(&data);
         self.stats.cells_allocated += usize::from(matches!(data, Data::Cell { .. }));
         self.stats.arenas_allocated += usize::from(matches!(data, Data::Arena { .. }));
@@ -57,6 +65,7 @@ impl Heap {
             slot.object = Some(Object {
                 references: 1,
                 owner_module: self.active_module,
+                ascii_state,
                 bytes,
                 data,
             });
@@ -68,6 +77,7 @@ impl Heap {
                 object: Some(Object {
                     references: 1,
                     owner_module: self.active_module,
+                    ascii_state,
                     bytes,
                     data,
                 }),
@@ -89,6 +99,7 @@ impl Heap {
         {
             self.byte_limit_exceeded = true;
         }
+        self.enforce_utf16_cache_limit();
         Value::Object(ObjectToken { id })
     }
 
@@ -364,6 +375,9 @@ impl Heap {
                         self.stats.frees += 1;
                         self.stats.live_objects -= 1;
                         self.live_bytes = self.live_bytes.saturating_sub(object.bytes);
+                        if object.ascii_state == AsciiState::NonAscii {
+                            self.evict_utf16_cache(id.id.index);
+                        }
                         self.release_data(id.id, object.data, &mut pending);
                     }
                 }

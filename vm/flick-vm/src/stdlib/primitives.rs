@@ -181,9 +181,9 @@ pub(crate) fn metered_primitive(
             unsafe_int(kind, &arguments[0], &arguments[1])
         }
         Intrinsic::StringLength => {
-            let units = heap.utf16_units(&arguments[0])?;
-            charge(fuel, units.len())?;
-            Ok(Value::Int(i32::try_from(units.len()).unwrap_or(i32::MAX)))
+            charge(fuel, 1)?;
+            let len = heap.string_units(&arguments[0])?.len();
+            Ok(Value::Int(i32::try_from(len).unwrap_or(i32::MAX)))
         }
         Intrinsic::ListRange => list_range(heap, &arguments[0], &arguments[1], fuel),
         Intrinsic::RecordGet => record_get(heap, &arguments[0], &arguments[1], fuel),
@@ -335,16 +335,9 @@ pub(crate) fn string_predicate(
 ) -> Result<Value, Error> {
     heap.admit_ordinary(needle)?;
     heap.admit_ordinary(subject)?;
-    let needle = heap.utf16_units(needle)?;
-    let subject = heap.utf16_units(subject)?;
     let matched = match kind {
-        Intrinsic::StringStartsWith => subject.starts_with(&needle),
-        Intrinsic::StringIncludes => {
-            needle.is_empty()
-                || subject
-                    .windows(needle.len())
-                    .any(|w| w == needle.as_slice())
-        }
+        Intrinsic::StringStartsWith => string_ops::starts_with(heap, needle, subject)?,
+        Intrinsic::StringIncludes => string_ops::includes(heap, needle, subject)?,
         _ => return Err(unsupported("not a string predicate")),
     };
     Ok(Value::Bool(matched))
