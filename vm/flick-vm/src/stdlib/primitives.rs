@@ -80,6 +80,8 @@ mod numeric;
 mod outcome_ops;
 mod path_ops;
 mod path_url;
+mod queue_ops;
+mod queue_take_ops;
 mod record_ops;
 mod regexp_ops;
 mod scalar;
@@ -159,6 +161,7 @@ pub fn is_metered_primitive(kind: Intrinsic) -> bool {
             | Intrinsic::Crypto(_)
             | Intrinsic::Config(_)
             | Intrinsic::Arbitrary(_)
+            | Intrinsic::Queue(_)
     )
 }
 
@@ -225,6 +228,7 @@ pub(crate) fn metered_primitive(
         Intrinsic::Crypto(op) => crypto_ops::run(heap, op, arguments, fuel),
         Intrinsic::Config(op) => config_ops::run(heap, op, arguments, fuel),
         Intrinsic::Arbitrary(op) => arbitrary_ops::run(heap, op, arguments, fuel),
+        Intrinsic::Queue(op) => queue_ops::run(heap, op, arguments, fuel),
         _ => Err(unsupported("not a numeric primitive")),
     }
 }

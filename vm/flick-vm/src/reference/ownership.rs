@@ -516,6 +516,7 @@ fn release_data_children(data: Data, pending: &mut Vec<Value>) {
             pending.extend(walker.values);
         }
         Data::CliSpec(spec) => spec.drain_values(pending),
+        Data::Queue(queue) => queue.drain_all_values(pending),
         Data::ReuseToken { .. }
         | Data::CliMulti(_)
         | Data::Defect(_)

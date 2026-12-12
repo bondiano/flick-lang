@@ -94,7 +94,12 @@ fn push_pool_codes(image: &Prepared, root_id: usize, pending: &mut Vec<usize>) {
 /// all other payloads and any unaudited instruction default-deny.
 fn certify_conditional(image: &Prepared, instruction: &Instr) -> Result<(), &'static str> {
     match instruction {
-        Instr::HostService {
+        Instr::Primitive {
+            kind: Intrinsic::Queue(_),
+            ..
+        } => Err("a `Queue`"),
+        Instr::Primitive { .. }
+        | Instr::HostService {
             op: HostServiceIntrinsic::HttpRouteMatch,
             ..
         }

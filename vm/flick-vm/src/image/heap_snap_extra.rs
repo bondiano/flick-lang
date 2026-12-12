@@ -359,6 +359,7 @@ pub(super) fn unserializable_data_kind(data: &Data) -> &'static str {
         Data::ForeignHandle { .. } | Data::ForeignCycle { .. } => "host foreign handle",
         Data::FiberHandle { .. } => "live fiber handle",
         Data::Deferred { .. } => "live deferred handle",
+        Data::Queue(_) => "live queue",
         Data::MemoMap { .. } => "live memo map handle",
         Data::FiberGroup { .. } => "live fiber group handle",
         Data::Continuation { .. } => "live continuation",

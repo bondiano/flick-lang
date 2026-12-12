@@ -1,20 +1,21 @@
-//! Audited `Queue` pure IR adapter (Stage 4B).
+//! Native `Queue` IR adapter backed by tier-neutral `QueueIntrinsic` ring buffers.
 //!
-//! Full bounded/unbounded/dropping/sliding async queue with typed failure
-//! propagation, graceful `end`/`interrupt`, immediate `shutdown`, and
-//! interruptible offer/take waiters — zero extra VM tables.
+//! Uncontended fast paths execute in one atomic VM intrinsic call; contended
+//! blocking (`Suspend` offer / empty take) parks on a `Deferred` with
+//! interrupt-safe cancellation cleanup.
 
 mod offer;
 mod shared;
 mod take;
 mod take_batch;
 
-use flick_ir::{BinOp, Foreign, ForeignMode};
+use flick_ir::memory::QueueIntrinsic;
+use flick_ir::{Foreign, ForeignMode};
 
 use super::expr_builder::{ExprBuilder, arm};
 use super::lazy_scope::has_standard_shape;
-use super::{Code, Env, Expr, Local, Lower, LowerError, Pat, Span};
-use shared::{q_finish_expr, q_make_expr, q_state_pat, q_wake_takes};
+use super::{Code, Env, Expr, Intrinsic, Local, Lower, LowerError, Pat, Span};
+use shared::{q_drain_and_wake_takes, q_finish_expr, q_make_expr, q_rt};
 
 impl Lower<'_> {
     pub(super) fn std_queue_foreign(
@@ -29,13 +30,22 @@ impl Lower<'_> {
         if value.binding.from()? != "flick:Queue" {
             return None;
         }
+        let bind = value.binding.export_name().unwrap_or("");
+        let stages = value.stages.len();
+        if let Some(op) = direct_queue_intrinsic(bind, stages) {
+            return Some(self.intrinsic(Intrinsic::Queue(op), false, vec![], block, span));
+        }
         let b = ExprBuilder::new(span, "$q");
-        let expr = queue_template(
-            &b,
-            value.binding.export_name().unwrap_or(""),
-            value.stages.len(),
-        )?;
+        let expr = queue_template(&b, bind, stages)?;
         Some(self.expr(&expr, &Env::new(), block))
+    }
+}
+
+fn direct_queue_intrinsic(bind: &str, stages: usize) -> Option<QueueIntrinsic> {
+    match (bind, stages) {
+        ("size", 1) => Some(QueueIntrinsic::Size),
+        ("isFull", 1) => Some(QueueIntrinsic::IsFull),
+        _ => None,
     }
 }
 
@@ -93,8 +103,6 @@ fn queue_template(b: &ExprBuilder, bind: &str, stages: usize) -> Option<Expr> {
         ("flickPeek", 1) => Some(take::peek_template(b)),
         ("flush", 1) => Some(flush_template(b)),
         ("await", 1) => Some(await_template(b)),
-        ("size", 1) => Some(size_template(b)),
-        ("isFull", 1) => Some(is_full_template(b)),
         ("into", 2) => Some(into_template(b)),
         _ => None,
     }
@@ -131,28 +139,12 @@ fn make_template(b: &ExprBuilder) -> Expr {
 }
 
 fn flush_template(b: &ExprBuilder) -> Expr {
-    let updated = b.tuple([
-        b.loc("cap"),
-        b.loc("strat"),
-        b.loc("items"),
-        b.loc("status"),
-        b.loc("offers"),
-        b.list(vec![]),
-        b.loc("done_d"),
-    ]);
-    let body = b.block(
-        [b.rset(b.loc("q"), updated), q_wake_takes(b, b.loc("takes"))],
-        b.unit(),
-    );
-    b.lam(
-        &["q"],
-        b.no_preempt(b.match_(b.rget(b.loc("q")), [arm(q_state_pat(b), body)])),
-    )
+    b.lam(&["q"], b.block([q_drain_and_wake_takes(b)], b.unit()))
 }
 
 fn await_template(b: &ExprBuilder) -> Expr {
     let on_done = b.match_(
-        b.dawait(b.loc("done_d")),
+        b.dawait(b.app(q_rt(b, "DoneDeferred"), b.loc("q"))),
         [
             arm(
                 b.some_pat("c"),
@@ -161,34 +153,7 @@ fn await_template(b: &ExprBuilder) -> Expr {
             arm(Pat::Wild, b.unit()),
         ],
     );
-    b.lam(
-        &["q"],
-        b.match_(b.rget(b.loc("q")), [arm(q_state_pat(b), on_done)]),
-    )
-}
-
-fn size_template(b: &ExprBuilder) -> Expr {
-    let len = b.app(b.global("List.Core", "length"), b.loc("items"));
-    b.lam(
-        &["q"],
-        b.match_(b.rget(b.loc("q")), [arm(q_state_pat(b), len)]),
-    )
-}
-
-fn is_full_template(b: &ExprBuilder) -> Expr {
-    let full = b.bin(
-        BinOp::And,
-        b.bin(BinOp::Ge, b.loc("cap"), b.int(0)),
-        b.bin(
-            BinOp::Ge,
-            b.app(b.global("List.Core", "length"), b.loc("items")),
-            b.loc("cap"),
-        ),
-    );
-    b.lam(
-        &["q"],
-        b.match_(b.rget(b.loc("q")), [arm(q_state_pat(b), full)]),
-    )
+    b.lam(&["q"], on_done)
 }
 
 fn into_template(b: &ExprBuilder) -> Expr {

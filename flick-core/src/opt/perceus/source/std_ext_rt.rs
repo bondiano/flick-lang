@@ -3,110 +3,56 @@
 use flick_ir::memory::{
     ArbitraryIntrinsic, AsyncIntrinsic, BigDecimalIntrinsic, BigIntIntrinsic, BytesIntrinsic,
     ConfigIntrinsic, DateTimeIntrinsic, DurationIntrinsic, GraphIntrinsic, HostPrimitive,
-    Intrinsic, LayerIntrinsic, PathIntrinsic, StringIntrinsic,
+    Intrinsic, LayerIntrinsic, PathIntrinsic, QueueIntrinsic, StringIntrinsic,
 };
 
 pub(super) fn ext_rt_intrinsic(name: &str) -> Option<Intrinsic> {
-    if name == "Show" {
-        return Some(Intrinsic::Show);
+    let exact = match name {
+        "Show" => Some(Intrinsic::Show),
+        "String.Length" => Some(Intrinsic::StringLength),
+        "String.CharCodeAt" => Some(Intrinsic::String(StringIntrinsic::CharCodeAt)),
+        "String.Slice" => Some(Intrinsic::String(StringIntrinsic::Slice)),
+        "String.ReplaceAll" => Some(Intrinsic::String(StringIntrinsic::ReplaceAll)),
+        "String.ToLowerCase" => Some(Intrinsic::String(StringIntrinsic::ToLower)),
+        "Bytes.EncodeUtf8" => Some(Intrinsic::Bytes(BytesIntrinsic::EncodeUtf8)),
+        "Bytes.ToList" => Some(Intrinsic::Bytes(BytesIntrinsic::ToList)),
+        "Bytes.Utf8Encode" => Some(Intrinsic::Bytes(BytesIntrinsic::LegacyUtf8Encode)),
+        "Bytes.Utf8Decode" => Some(Intrinsic::Bytes(BytesIntrinsic::LegacyUtf8Decode)),
+        "Layer.Succeed" => Some(Intrinsic::LayerSucceed),
+        "Layer.Run" => Some(Intrinsic::LayerRun),
+        "Prelude.FromResult" => Some(Intrinsic::FromResult),
+        "Prelude.Raise" => Some(Intrinsic::Raise),
+        "Effect.Exit" => Some(Intrinsic::EffectExit),
+        "ScopeCurrent" => Some(Intrinsic::ScopeCurrent),
+        "AcquireRelease" => Some(Intrinsic::AcquireRelease),
+        "Host.RandomNext" => Some(Intrinsic::Host(HostPrimitive::RandomNext)),
+        "Host.CurrentTimeMillis" => Some(Intrinsic::Host(HostPrimitive::CurrentTimeMillis)),
+        "Host.CurrentTimeNanos" => Some(Intrinsic::Host(HostPrimitive::CurrentTimeNanos)),
+        "Host.MonotonicTimeNanos" => Some(Intrinsic::Host(HostPrimitive::MonotonicTimeNanos)),
+        "BigInt.FromString" => Some(Intrinsic::BigInt(BigIntIntrinsic::FromString)),
+        "BigDecimal.FromInteger" => Some(Intrinsic::BigDecimal(BigDecimalIntrinsic::FromInteger)),
+        "BigDecimal.Scale" => Some(Intrinsic::BigDecimal(BigDecimalIntrinsic::Scale)),
+        _ => None,
+    };
+    if exact.is_some() {
+        return exact;
     }
-    if name == "String.Length" {
-        return Some(Intrinsic::StringLength);
+    let (prefix, op) = name.split_once('.')?;
+    match prefix {
+        "HostService" => {
+            super::std_host_vm::host_service_intrinsic_by_name(op).map(Intrinsic::HostService)
+        }
+        "Layer" => layer_intrinsic_by_name(op).map(Intrinsic::Layer),
+        "Duration" => duration_intrinsic_by_name(op).map(Intrinsic::Duration),
+        "Async" => async_intrinsic_by_name(op).map(Intrinsic::Async),
+        "Path" => path_intrinsic_by_name(op).map(Intrinsic::Path),
+        "DateTime" => datetime_intrinsic_by_name(op).map(Intrinsic::DateTime),
+        "Graph" => graph_intrinsic_by_name(op).map(Intrinsic::Graph),
+        "Config" => config_intrinsic_by_name(op).map(Intrinsic::Config),
+        "Arbitrary" => arbitrary_intrinsic_by_name(op).map(Intrinsic::Arbitrary),
+        "Queue" => queue_intrinsic_by_name(op).map(Intrinsic::Queue),
+        _ => None,
     }
-    if name == "String.CharCodeAt" {
-        return Some(Intrinsic::String(StringIntrinsic::CharCodeAt));
-    }
-    if name == "String.Slice" {
-        return Some(Intrinsic::String(StringIntrinsic::Slice));
-    }
-    if name == "String.ReplaceAll" {
-        return Some(Intrinsic::String(StringIntrinsic::ReplaceAll));
-    }
-    if name == "Bytes.EncodeUtf8" {
-        return Some(Intrinsic::Bytes(BytesIntrinsic::EncodeUtf8));
-    }
-    if name == "Bytes.ToList" {
-        return Some(Intrinsic::Bytes(BytesIntrinsic::ToList));
-    }
-    if name == "Layer.Succeed" {
-        return Some(Intrinsic::LayerSucceed);
-    }
-    if name == "Layer.Run" {
-        return Some(Intrinsic::LayerRun);
-    }
-    if name == "Prelude.FromResult" {
-        return Some(Intrinsic::FromResult);
-    }
-    if name == "Prelude.Raise" {
-        return Some(Intrinsic::Raise);
-    }
-    if name == "Effect.Exit" {
-        return Some(Intrinsic::EffectExit);
-    }
-    if name == "ScopeCurrent" {
-        return Some(Intrinsic::ScopeCurrent);
-    }
-    if name == "AcquireRelease" {
-        return Some(Intrinsic::AcquireRelease);
-    }
-    if name == "String.ToLowerCase" {
-        return Some(Intrinsic::String(StringIntrinsic::ToLower));
-    }
-    if let Some(op) = name.strip_prefix("HostService.") {
-        return super::std_host_vm::host_service_intrinsic_by_name(op).map(Intrinsic::HostService);
-    }
-    if name == "Host.RandomNext" {
-        return Some(Intrinsic::Host(HostPrimitive::RandomNext));
-    }
-    if name == "Host.CurrentTimeMillis" {
-        return Some(Intrinsic::Host(HostPrimitive::CurrentTimeMillis));
-    }
-    if name == "Host.CurrentTimeNanos" {
-        return Some(Intrinsic::Host(HostPrimitive::CurrentTimeNanos));
-    }
-    if name == "Host.MonotonicTimeNanos" {
-        return Some(Intrinsic::Host(HostPrimitive::MonotonicTimeNanos));
-    }
-    if name == "BigInt.FromString" {
-        return Some(Intrinsic::BigInt(BigIntIntrinsic::FromString));
-    }
-    if name == "BigDecimal.FromInteger" {
-        return Some(Intrinsic::BigDecimal(BigDecimalIntrinsic::FromInteger));
-    }
-    if name == "BigDecimal.Scale" {
-        return Some(Intrinsic::BigDecimal(BigDecimalIntrinsic::Scale));
-    }
-    if name == "Bytes.Utf8Encode" {
-        return Some(Intrinsic::Bytes(BytesIntrinsic::LegacyUtf8Encode));
-    }
-    if name == "Bytes.Utf8Decode" {
-        return Some(Intrinsic::Bytes(BytesIntrinsic::LegacyUtf8Decode));
-    }
-    if let Some(op) = name.strip_prefix("Layer.") {
-        return layer_intrinsic_by_name(op).map(Intrinsic::Layer);
-    }
-    if let Some(op) = name.strip_prefix("Duration.") {
-        return duration_intrinsic_by_name(op).map(Intrinsic::Duration);
-    }
-    if let Some(op) = name.strip_prefix("Async.") {
-        return async_intrinsic_by_name(op).map(Intrinsic::Async);
-    }
-    if let Some(op) = name.strip_prefix("Path.") {
-        return path_intrinsic_by_name(op).map(Intrinsic::Path);
-    }
-    if let Some(op) = name.strip_prefix("DateTime.") {
-        return datetime_intrinsic_by_name(op).map(Intrinsic::DateTime);
-    }
-    if let Some(op) = name.strip_prefix("Graph.") {
-        return graph_intrinsic_by_name(op).map(Intrinsic::Graph);
-    }
-    if let Some(op) = name.strip_prefix("Config.") {
-        return config_intrinsic_by_name(op).map(Intrinsic::Config);
-    }
-    if let Some(op) = name.strip_prefix("Arbitrary.") {
-        return arbitrary_intrinsic_by_name(op).map(Intrinsic::Arbitrary);
-    }
-    None
 }
 
 fn layer_intrinsic_by_name(name: &str) -> Option<LayerIntrinsic> {
@@ -262,6 +208,32 @@ fn graph_intrinsic_by_name(name: &str) -> Option<GraphIntrinsic> {
         "AllShortestPaths" => G::AllShortestPaths,
         "JsonDecode" => G::JsonDecode,
         "JsonEncode" => G::JsonEncode,
+        _ => return None,
+    })
+}
+
+pub(super) fn queue_intrinsic_by_name(name: &str) -> Option<QueueIntrinsic> {
+    use QueueIntrinsic as Q;
+    Some(match name {
+        "New" => Q::New,
+        "OfferFast" => Q::OfferFast,
+        "OfferPark" => Q::OfferPark,
+        "OfferAllFast" => Q::OfferAllFast,
+        "TakeFast" => Q::TakeFast,
+        "TakeStep" => Q::TakeStep,
+        "PeekFast" => Q::PeekFast,
+        "PeekStep" => Q::PeekStep,
+        "TakeAllStep" => Q::TakeAllStep,
+        "TakeUpTo" => Q::TakeUpTo,
+        "Clear" => Q::Clear,
+        "Finish" => Q::Finish,
+        "ParkTake" => Q::ParkTake,
+        "DrainTakes" => Q::DrainTakes,
+        "CancelOffer" => Q::CancelOffer,
+        "CancelTake" => Q::CancelTake,
+        "DoneDeferred" => Q::DoneDeferred,
+        "Size" => Q::Size,
+        "IsFull" => Q::IsFull,
         _ => return None,
     })
 }

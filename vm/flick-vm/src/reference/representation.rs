@@ -350,6 +350,8 @@ pub(crate) enum Data {
     CliSpec(Box<CliSpec>),
     /// CLI parameter multiplicity token (`Cli.required`, `Cli.optional`, `Cli.many`).
     CliMulti(CliMultiplicity),
+    /// Mutable O(1) amortized ring-buffer queue (`packages/std/src/Queue.fl`).
+    Queue(Box<QueueState>),
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

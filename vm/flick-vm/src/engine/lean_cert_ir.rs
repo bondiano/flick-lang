@@ -89,7 +89,9 @@ impl LeanIds {
             Intrinsic::LayerSucceed => ".layerSucceed".into(),
             Intrinsic::LayerRun => ".layerRun".into(),
             Intrinsic::LayerMerge => ".layerMerge".into(),
-            Intrinsic::Async(_) | Intrinsic::Layer(_) => tag(self, "asyncOther"),
+            Intrinsic::Async(_) | Intrinsic::Layer(_) | Intrinsic::Queue(_) => {
+                tag(self, "asyncOther")
+            }
             Intrinsic::PrintLine => ".hostPrint".into(),
             Intrinsic::Host(_) => tag(self, "hostPrimitive"),
             Intrinsic::HostService(_) => tag(self, "hostService"),

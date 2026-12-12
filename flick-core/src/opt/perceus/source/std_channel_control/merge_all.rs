@@ -12,7 +12,7 @@ fn dec_active_expr(b: &ExprBuilder) -> Expr {
         b.block([b.dsucceed(b.unit(), b.rget(b.loc("idle_d")))], b.unit()),
         b.unit(),
     );
-    b.block(
+    b.no_preempt(b.block(
         [
             b.let_("rem", b.sub_i(b.rget(b.loc("active")), b.int(1))),
             b.rset(b.loc("active"), b.loc("rem")),
@@ -22,7 +22,7 @@ fn dec_active_expr(b: &ExprBuilder) -> Expr {
             Stmt::Expr(signal_idle),
         ],
         b.unit(),
-    )
+    ))
 }
 
 fn child_on_exit(b: &ExprBuilder) -> Expr {
@@ -134,9 +134,14 @@ fn spawn_child_expr(b: &ExprBuilder) -> Expr {
             b.let_("cid", b.rget(b.loc("next_id"))),
             b.rset(b.loc("next_id"), b.add_i(b.loc("cid"), b.int(1))),
             b.let_("done_f", b.rmake(b.bool_(false))),
-            b.let_("active0", b.rget(b.loc("active"))),
-            b.rset(b.loc("active"), b.add_i(b.loc("active0"), b.int(1))),
-            Stmt::Expr(reset_idle),
+            Stmt::Expr(b.no_preempt(b.block(
+                [
+                    b.let_("active0", b.rget(b.loc("active"))),
+                    b.rset(b.loc("active"), b.add_i(b.loc("active0"), b.int(1))),
+                    Stmt::Expr(reset_idle),
+                ],
+                b.unit(),
+            ))),
             b.let_("fib", fib_expr),
             Stmt::Expr(track_fib),
         ],
@@ -171,21 +176,37 @@ fn evict_for_switch(b: &ExprBuilder) -> Expr {
 }
 
 fn driver_fiber(b: &ExprBuilder) -> Expr {
+    let wait_room_step = b.match_(
+        b.no_preempt(b.if_(
+            b.bin(BinOp::Ge, b.rget(b.loc("active")), b.loc("conc")),
+            b.some(b.rget(b.loc("room_d"))),
+            b.none(),
+        )),
+        [
+            arm(b.some_pat("rd"), b.dawait(b.loc("rd"))),
+            arm(Pat::Wild, b.break_("mawr", b.unit())),
+        ],
+    );
     let wait_room = b.if_(
         b.not(b.loc("sw")),
-        b.while_(
-            b.bin(BinOp::Ge, b.rget(b.loc("active")), b.loc("conc")),
-            b.dawait(b.rget(b.loc("room_d"))),
-        ),
+        b.loop_ctrl("mawr", wait_room_step),
         b.unit(),
     );
     let on_child = b.block([Stmt::Expr(evict_for_switch(b))], spawn_child_expr(b));
+    let wait_idle_step = b.match_(
+        b.no_preempt(b.if_(
+            b.bin(BinOp::Gt, b.rget(b.loc("active")), b.int(0)),
+            b.some(b.rget(b.loc("idle_d"))),
+            b.none(),
+        )),
+        [
+            arm(b.some_pat("id"), b.dawait(b.loc("id"))),
+            arm(Pat::Wild, b.break_("mawi", b.unit())),
+        ],
+    );
     let on_outer_done = b.block(
         [
-            Stmt::Expr(b.while_(
-                b.bin(BinOp::Gt, b.rget(b.loc("active")), b.int(0)),
-                b.dawait(b.rget(b.loc("idle_d"))),
-            )),
+            Stmt::Expr(b.loop_ctrl("mawi", wait_idle_step)),
             b.rset(b.loc("dref"), b.some(b.loc("d"))),
             b.let_("_e", b.app(b.global("Queue", "end"), b.loc("q"))),
         ],

@@ -394,6 +394,7 @@ fn unsupported_object_error(other: &Data) -> Error {
         Data::Seq(_) => "Seq",
         Data::CliSpec(_) => "CliSpec",
         Data::CliMulti(_) => "CliMulti",
+        Data::Queue(_) => "Queue",
         _ => "other",
     };
     Error::HostBridge(format!(

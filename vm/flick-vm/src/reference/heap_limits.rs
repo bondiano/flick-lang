@@ -8,7 +8,7 @@ const OBJECT_HEADER_BYTES: usize = 64;
 const VALUE_SLOT_BYTES: usize = 16;
 
 #[inline]
-fn value_inline_bytes(value: &Value) -> usize {
+pub(crate) fn value_inline_bytes(value: &Value) -> usize {
     if !matches!(value, Value::Aggregate { .. }) {
         return VALUE_SLOT_BYTES;
     }
@@ -86,6 +86,7 @@ fn data_byte_size(data: &Data) -> usize {
             layers.iter().map(value_inline_bytes).sum()
         }
         Data::CliSpec(spec) => spec.byte_size(),
+        Data::Queue(queue) => queue.byte_size(),
         _ => 0,
     };
     OBJECT_HEADER_BYTES.saturating_add(payload)
@@ -130,6 +131,11 @@ impl Heap {
     /// Clears the latched byte-limit-exceeded flag (used while entering finalizer unwind).
     pub(crate) fn clear_byte_limit_exceeded(&mut self) {
         self.byte_limit_exceeded = false;
+    }
+
+    /// Latches the byte-limit-exceeded flag when a pre-flight capacity check fails.
+    pub(crate) fn mark_byte_limit_exceeded(&mut self) {
+        self.byte_limit_exceeded = true;
     }
 
     /// Returns `Err(Error::LimitExceeded(LimitKind::HeapMemory))` if the active

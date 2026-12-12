@@ -406,3 +406,51 @@ impl HashIntrinsic {
         }
     }
 }
+
+/// Native O(1) amortized ring-buffer queue intrinsics for `packages/std/src/Queue.fl`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum QueueIntrinsic {
+    New,
+    OfferFast,
+    OfferPark,
+    OfferAllFast,
+    TakeFast,
+    TakeStep,
+    PeekFast,
+    PeekStep,
+    TakeAllStep,
+    TakeUpTo,
+    Clear,
+    Finish,
+    ParkTake,
+    DrainTakes,
+    CancelOffer,
+    CancelTake,
+    DoneDeferred,
+    Size,
+    IsFull,
+}
+
+impl QueueIntrinsic {
+    pub fn arity(self) -> usize {
+        match self {
+            Self::TakeFast
+            | Self::TakeStep
+            | Self::PeekFast
+            | Self::PeekStep
+            | Self::TakeAllStep
+            | Self::Clear
+            | Self::DrainTakes
+            | Self::DoneDeferred
+            | Self::Size
+            | Self::IsFull => 1,
+            Self::OfferFast
+            | Self::OfferAllFast
+            | Self::TakeUpTo
+            | Self::ParkTake
+            | Self::CancelOffer
+            | Self::CancelTake => 2,
+            Self::New | Self::OfferPark | Self::Finish => 3,
+        }
+    }
+}
