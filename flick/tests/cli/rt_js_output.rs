@@ -155,7 +155,7 @@ fn release_optimizes_reached_builtins_and_keeps_workers_and_direct_methods() {
             ("flick.toml", APP),
             (
                 "src/App/Main.fl",
-                "module App.Main exposing (main, keep_as, keep_max, check_contains, call_max)\n\
+                "module App.Main exposing (main, keep_as, keep_max, check_contains, call_max)\n\nimport Host\nimport Platform\n\
                  keep_as : a -> Option b -> Option a\n\
                  let keep_as = Option.as_\n\
                  keep_max : Ord a => List a -> Option a\n\
@@ -241,6 +241,7 @@ fn rt_streams_and_node_services_emit_zero_effect_adapter_imports() {
         "tests/run/stdlib/process/wait_large_output.fl",
     ];
 
+    let run_manifest = repo.join("tests/run/flick.toml");
     let check_zero_adapter = |cwd: &Path, src: &Path, label: &str, out_base: &Path| {
         for profile in ["debug", "release"] {
             let out = out_base.with_extension(profile);
@@ -248,6 +249,8 @@ fn rt_streams_and_node_services_emit_zero_effect_adapter_imports() {
                 cwd,
                 &[
                     "build",
+                    "--project",
+                    run_manifest.to_str().expect("utf8 path"),
                     src.to_str().expect("utf8 path"),
                     "--target",
                     "js",
@@ -320,7 +323,7 @@ fn rt_callbacks_match_between_debug_and_release_across_curried_and_uncurried_for
             ("flick.toml", APP),
             (
                 "src/App/Main.fl",
-                "module App.Main exposing (main)\n\
+                "module App.Main exposing (main)\n\nimport Host\nimport Platform\n\
                  combine_with : Int -> Int -> Int -> Int\n\
                  let combine_with k acc x = acc + x + k\n\
                  by_var : (Int -> Int -> Int) -> List Int -> Int\n\

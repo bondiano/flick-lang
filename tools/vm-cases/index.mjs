@@ -32,7 +32,11 @@ function runCase(rel, profile) {
     const expectedExit = existsSync(exitFile)
       ? Number.parseInt(readFileSync(exitFile, "utf8").trim(), 10)
       : 0;
-    const child = spawn(flick, ["run", "--target", "vm", "--profile", profile, fl], { env });
+    const child = spawn(
+      flick,
+      ["run", "--project", join(runRoot, "flick.toml"), "--target", "vm", "--profile", profile, fl],
+      { env },
+    );
     let stdout = "";
     let stderr = "";
     child.stdout.on("data", (chunk) => {

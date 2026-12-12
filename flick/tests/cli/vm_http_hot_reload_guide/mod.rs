@@ -152,6 +152,7 @@ fn verify_step2_inspect(repl: &mut LiveProcess) {
 #[cfg(unix)]
 fn verify_step3_hotswap(repl: &mut LiveProcess, conn: &mut TcpStream) {
     let mark = repl.stdout_len();
+    repl.send_line("import Ref");
     repl.send_line("let! state = Ref.make initial_state");
     let _ = repl.wait_stdout_since(mark, "state = ref { visits = 0 }", Duration::from_secs(30));
     repl.send_line(":t state");
@@ -165,6 +166,7 @@ fn verify_step3_hotswap(repl: &mut LiveProcess, conn: &mut TcpStream) {
     repl.send_line(
         "let format_v2 s = \"{\\\"visits\\\":\" ++ show s.visits ++ \",\\\"version\\\":\\\"v2\\\"}\"",
     );
+    repl.send_line("import Http.Method");
     repl.send_line(
         ":redef handle : Http.ServerRequest.ServerRequest ->{} Http.ServerResponse.ServerResponse",
     );

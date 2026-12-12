@@ -17,7 +17,7 @@ use super::super::super::bindings::signature_name;
 use super::super::super::env::{Form, Found};
 use super::super::super::holes::{app_hole, has_hole};
 use super::super::super::kinds::Kind;
-use super::super::super::lang;
+use super::super::super::lang::{self, Lang};
 use super::super::super::pipes::composition;
 use super::super::super::sugar_lints::unparen;
 use super::super::super::ty::Type;
@@ -117,7 +117,7 @@ impl Checker<'_> {
         out
     }
 
-    /// `fun x -> x` as `identity`, where that name is the Prelude's.
+    /// `fun x -> x` as `identity`, where that name is the one `std` declares.
     pub(super) fn identity_form(&self, f: &Function) -> Option<(String, Family)> {
         let body = unparen(f.body);
         let lifted = |at: &(u32, u32)| {
@@ -126,7 +126,7 @@ impl Checker<'_> {
         let alone = f.uses == [vec![body.range()]];
         let typed = !f.declaration || self.signed_alike(body);
         let unlifted = !lifted(&f.body.range()) && !lifted(&body.range());
-        (alone && typed && unlifted && self.prelude_identity(body))
+        (alone && typed && unlifted && self.std_identity(body))
             .then(|| ("identity".to_owned(), Family::Reference))
     }
 
@@ -188,15 +188,16 @@ impl Checker<'_> {
             .find(|n| n.range().0 <= start && end <= n.range().1)
     }
 
-    /// Whether `identity` written in place of `at` is the Prelude's: the
-    /// module binds no other, and the declaration around `at` neither binds
-    /// the name nor uses another, so it is no recursion either.
-    pub(in crate::types::lints) fn prelude_identity(&self, at: &Node) -> bool {
-        let prelude = |module: &str, name: &str| module == lang::prelude() && name == "identity";
+    /// Whether `identity` written in place of `at` is the one `std`
+    /// declares: the module sees it, binds no other, and the declaration
+    /// around `at` neither binds the name nor uses another, so it is no
+    /// recursion either.
+    pub(in crate::types::lints) fn std_identity(&self, at: &Node) -> bool {
+        let identity = |module: &str, name: &str| lang::is(Lang::Identity, module, name);
         let Found::Entity(entity) = self.env.find(Namespace::Value, "identity") else {
             return false;
         };
-        if !prelude(&entity.module, &entity.name) || !self.env.value(&entity).is_some_and(plain) {
+        if !identity(&entity.module, &entity.name) || !self.env.value(&entity).is_some_and(plain) {
             return false;
         }
         let Some(decl) = self.top_node(at) else {
@@ -206,7 +207,7 @@ impl Checker<'_> {
         walk(decl, &mut |n| {
             if n.kind == K::NameExpr
                 && matches!(self.typing.names.get(&n.range()),
-                    Some(Ref::Value { module, name }) if prelude(module, name))
+                    Some(Ref::Value { module, name }) if identity(module, name))
             {
                 uses.push(n.range());
             }

@@ -4,6 +4,9 @@
 // is read, and runs only when that function is called.
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 type alias Shower = { render : forall a. Show a => a -> String }
 
 type alias Holder = { inner : Shower }

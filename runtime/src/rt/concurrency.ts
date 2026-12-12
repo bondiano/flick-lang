@@ -204,7 +204,7 @@ export const raceFirst = (a: Task, b: Task): Run => race([a, b], false);
 /** The first of `tasks` to end, however it ends; losers stopped and awaited. */
 export const raceAllFirst = (tasks: ReadonlyArray<Task>): Run => race(tasks, false);
 
-const TIMEOUT_ERROR = /*#__PURE__*/ tag("Prelude.TimeoutError.TimeoutError");
+const TIMEOUT_ERROR = /*#__PURE__*/ tag("Std.Base.TimeoutError.TimeoutError");
 
 function* timeoutAlarm(millis: number): Run {
   yield sleep(new Duration(millis));

@@ -1,5 +1,8 @@
 module Main exposing (main, countdown)
 
+import Host
+import Platform
+
 countdown : Int -> String
 let rec countdown n = if n < 0 then "go" else "\{n} \{countdown (n - 1)}"
 

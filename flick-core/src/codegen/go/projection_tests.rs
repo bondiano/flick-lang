@@ -41,7 +41,7 @@ fn release(text: &str, exported: &[&str]) -> String {
     app.clone()
 }
 
-const PROGRAM: &str = "module App exposing (main, cities, zips, city, computes)\n\n\
+const PROGRAM: &str = "module App exposing (main, cities, zips, city, computes)\n\nimport List\nimport Host\nimport Platform\n\n\
     type alias Address = { city : String; zip : Int }\n\n\
     type alias User = { name : String; address : Address }\n\n\
     cities : List User -> List String\nlet cities users = List.map .address.city users\n\n\

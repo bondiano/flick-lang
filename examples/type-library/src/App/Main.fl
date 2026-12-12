@@ -7,6 +7,7 @@ import Platform
 import Row exposing (Truth(..), Not, And, Xor, Compose)
 import Result exposing (Outcome(..))
 import List exposing (NatError(..))
+import Host
 
 /// A value labelled with a truth.
 type Checked (v : Truth) = Checked String

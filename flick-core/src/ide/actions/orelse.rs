@@ -216,7 +216,17 @@ impl Ide<'_> {
                             }))
                 })
         });
-        if !local_shadow && !import_shadow {
+        // the imports the module does not write stand above the language prelude
+        let implicit_shadow = (m.implicit.iter())
+            .filter_map(|module| self.interface(module))
+            .any(|iface| {
+                ["Some", "None"].iter().any(|c| {
+                    iface
+                        .find(Namespace::Constructor, c)
+                        .is_some_and(|e| e.entity.module != lang::prelude())
+                })
+            });
+        if !local_shadow && !import_shadow && !implicit_shadow {
             return Some("");
         }
         let option_shadowed = syntax

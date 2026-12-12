@@ -48,11 +48,12 @@ errors and time-zone names differently.
 | [`flick-core`](./flick-core/) | Shared compiler, proof/contract solver and language-server core (`L0`–`L6` internal layer DAG) |
 | [`flick-diagnostics`](./flick-diagnostics/) | Source files, spans and diagnostics: codes, explanations, fixes and their renderings |
 | [`flick-syntax`](./flick-syntax/) | The lexer and parser: a lossless concrete tree and its AST view |
-| [`flick-ir`](./flick-ir/) | Portable typed IR (`0.23.0`), ownership/memory IR, binary/JSON codecs and structural validator |
+| [`flick-ir`](./flick-ir/) | Portable typed IR (`0.24.0`), ownership/memory IR, binary/JSON codecs and structural validator |
 | [`flick-ffi`](./flick-ffi/) | Bindings generated from `.d.ts` declarations and the check of reviewed bindings |
 | [`flick-pretty`](./flick-pretty/) | Wadler-style layout pretty printer shared by the formatter and code generators |
 | [`flick-plugin`](./flick-plugin/) | Authoring SDK and `flick:plugin@0.6.0` WIT world for compiler and IDE plugins |
 | [`flick-backend`](./flick-backend/) | `flick:backend@0.1.0` and `flick:command@0.1.0` component contracts, manifests and CBOR wire payloads |
+| [`flick-wasmtime-host`](./flick-wasmtime-host/) | Shared Wasmtime engine config, combined memory/table limits, fuel/epoch cancellation, trap descriptions and component pin checks |
 | [`flick-backend-support`](./flick-backend-support/) | Portable release optimizer, constant folder, layout engine, specialization, decision trees and `flick.kernel` tables shared by emitters |
 | [`flick-backend-js`](./backends/js/) | Sandboxed `flick/js` component emitter, JS FFI adapter and TypeScript content mapper |
 | [`flick-backend-go`](./backends/go/) | Sandboxed `flick/go` component emitter over `flickrt` and embedded `go:ffi` package inspector |

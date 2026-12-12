@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::{fs, io};
 
 use flick_core::diagnostics::Severity;
+use flick_core::implicit_packages::IMPLICIT_PACKAGES;
 use flick_core::project::{self, Compiled};
 use flick_core::source::SourceMap;
 use flick_model::generate;
@@ -30,6 +31,11 @@ impl project::Host for FsHost {
 
     fn display(&self, p: &Path) -> String {
         p.display().to_string()
+    }
+
+    // the examples' configurations here are made up, without their packages
+    fn packages(&self) -> Option<&'static [&'static str]> {
+        Some(IMPLICIT_PACKAGES)
     }
 }
 
@@ -83,6 +89,8 @@ fn stage5_sql_raw_query_and_identifier_edge_cases_zero_leaks() {
 module App.Main exposing (main)
 
 import Sql
+import Host
+import Platform
 
 main : Unit ->{Host.Console} Unit
 let main () =
@@ -138,6 +146,7 @@ fn compile_example_project(name: &str) -> Vec<Compiled> {
         config: project::Config {
             kind: project::config::Kind::App,
             sql_dialect: "postgres",
+            dependencies: crate::std_dependency(),
             ..project::Config::default()
         },
         config_file,

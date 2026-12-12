@@ -12,6 +12,10 @@ use super::{compare_fbip_vs_baseline, sweep_fuel_prefixes};
 const EARLY_FAILURE_HANDLERS_CANCEL_SOURCE: &str = r#"
 module App.Main exposing (main)
 
+import Duration
+import Effect
+import Host
+
 type IntList = Nil | Cons Int IntList
 
 type error BadItem = BadItem Int

@@ -34,14 +34,23 @@ func (c *child) observe(f func(*child)) {
 
 // fork runs `task` as a child of `fb` in `owner`, calling `ended` when it
 // ends.
-// concurrent tells whether a fiber has run beside main.
+// concurrent tells whether a fiber or worker goroutine has run beside main.
+// stdoutSingle is true only inside Main before markConcurrent() is called,
+// letting single-fiber stdout writes skip outMu; markConcurrent() clears it
+// before spawning any goroutine so the go statement establishes happens-before.
 var (
 	concurrent       atomic.Bool
+	stdoutSingle     atomic.Bool
 	fiberMetricsHook atomic.Pointer[func(*Fiber) func(*Cause)]
 )
 
-func fork(fb *Fiber, owner *Owner, task Value, ended func(*child)) *child {
+func markConcurrent() {
+	stdoutSingle.Store(false)
 	concurrent.Store(true)
+}
+
+func fork(fb *Fiber, owner *Owner, task Value, ended func(*child)) *child {
+	markConcurrent()
 	c := &child{state: newState(), done: make(chan struct{})}
 	forked(fb.state, c.state)
 	inner := *fb

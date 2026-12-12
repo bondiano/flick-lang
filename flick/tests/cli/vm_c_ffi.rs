@@ -43,6 +43,9 @@ fn run_test_and_fvm_native_c_ffi_with_load_time_and_sandbox_checks() {
     let c_src = repo.join("flick-vm/tests/fixtures/c_abi_fixture.c");
     let main = r#"module App.Main exposing (main, compute_summary)
 
+import Host
+import Platform
+
 @c "struct"
 type Vec2 = Vec2 Float Float
 
@@ -204,6 +207,9 @@ let tests = [
 
     // Missing C library fails at load time (before `main` prints anything) with `FLICK-P012` at binding span.
     let bad_lib_main = r#"module App.Main exposing (main)
+
+import Host
+import Platform
 
 missing_lib_fn : Int -> Int
 foreign pure missing_lib_fn from "./no_such_library_987" "nope"

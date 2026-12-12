@@ -7,6 +7,8 @@
 // form on escape.
 module App.ElidedForms exposing (..)
 
+import Resource
+
 type Raw
 
 make_conn : String ->{} Raw

@@ -32,6 +32,8 @@ type alias Box = { label : String; shapes : List Shape }
 const API: &str = "module Shared.Api exposing (Handlers, api, get_box)
 
 import Shared.Types exposing (Box)
+import HttpApi
+import Codec
 
 get_box : HttpApi.Endpoint \"get_box\" (HttpApi.Request Unit Unit Unit Unit ->{r;} Box)
 let get_box =
@@ -50,6 +52,10 @@ const SERVER: &str = "module App.Main exposing (main)
 
 import Shared.Api exposing (Handlers, api)
 import Shared.Types exposing (Shape(..))
+import Host
+import HttpApi
+import Platform
+import Effect
 
 main : Unit ->{Host.Console, Async; AppError} Unit
 let main () =
@@ -79,6 +85,9 @@ const CLIENT: &str = "module App.Main exposing (main)
 
 import Shared.Api exposing (get_box)
 import Shared.Types exposing (Shape(..))
+import Host
+import Platform
+import HttpApi
 
 main : Unit ->{Host.Environment, Host.Console, Async; AppError} Unit
 let main () =
@@ -96,13 +105,16 @@ let main () =
 /// A workspace of the contract package and a dependent `app` that emits
 /// `emit`, the package linked into its `node_modules` as pnpm links one.
 fn workspace(name: &str, app_main: &str, emit: &str, effect: bool) -> PathBuf {
+    let app = if emit == "go" {
+        APP.replace(
+            "[dependencies]\n",
+            "[dependencies]\ncontract = { path = \"../contract\" }\n",
+        )
+    } else {
+        APP.to_owned()
+    };
     let config = format!(
-        "{APP}\n[build]\ntarget = \"{emit}\"\n{}{}",
-        if emit == "go" {
-            "\n[dependencies]\ncontract = { path = \"../contract\" }\n"
-        } else {
-            ""
-        },
+        "{app}\n[build]\ntarget = \"{emit}\"\n{}",
         if effect {
             "\n[target.js]\nruntime = \"effect\"\n"
         } else {
@@ -120,7 +132,10 @@ fn workspace(name: &str, app_main: &str, emit: &str, effect: bool) -> PathBuf {
             ("contract/package.json", CONTRACT_PACKAGE),
             (
                 "contract/flick.toml",
-                "schema-version = 1\n\n[project]\nkind = \"lib\"\n",
+                concat!(
+                    "schema-version = 1\n\n[project]\nkind = \"lib\"\n",
+                    crate::official_packages!()
+                ),
             ),
             ("contract/src/Shared/Types.fl", TYPES),
             ("contract/src/Shared/Api.fl", API),

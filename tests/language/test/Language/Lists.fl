@@ -3,6 +3,9 @@
 // `Instances` matches the JS runtime semantics.
 module Language.Lists exposing (tests)
 
+import Test
+import NonEmpty
+
 same : a -> a
 let same = identity
 

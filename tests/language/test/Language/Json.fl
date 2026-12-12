@@ -3,6 +3,13 @@
 // order of a JS object, where integer keys come first.
 module Language.Json exposing (tests)
 
+import Json
+import Codec
+import JsonPatch
+import Test
+import Chunk
+import JsonPointer
+
 /// The text again after a parse, or the reason it is not JSON.
 again : String -> String
 let again text =

@@ -3,6 +3,8 @@
 module App.Main exposing (main)
 
 import Numeric exposing (Numeric)
+import Host
+import Platform
 
 sign : Int -> String
 let sign n =

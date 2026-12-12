@@ -2,7 +2,7 @@
 use std::error::Error;
 use std::fmt;
 
-use serde::{Serialize, Serializer};
+use super::cbor;
 
 const PROTOCOL: u8 = 1;
 const BLAKE3_256: u8 = 1;
@@ -14,6 +14,7 @@ pub enum AddressError {
     Protocol(u8),
     Algorithm(u8),
     Domain { expected: u8, found: u8 },
+    UnknownDomain(u8),
     Schema(u8),
 }
 
@@ -26,6 +27,7 @@ impl fmt::Display for AddressError {
             Self::Domain { expected, found } => {
                 write!(f, "expected domain {expected}, received {found}")
             }
+            Self::UnknownDomain(v) => write!(f, "unsupported address domain {v}"),
             Self::Schema(v) => write!(f, "unsupported address schema {v}"),
         }
     }
@@ -33,14 +35,116 @@ impl fmt::Display for AddressError {
 
 impl Error for AddressError {}
 
-fn decode(wire: &[u8], expected: u8, schema: u8) -> Result<[u8; 32], AddressError> {
-    let Some((header, digest)) = wire.split_first_chunk::<4>() else {
+/// A validated typed content address for embedding inside canonical CBOR objects.
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub struct SemanticRef {
+    protocol: u8,
+    algorithm: u8,
+    domain: u8,
+    schema: u8,
+    digest: [u8; 32],
+}
+
+impl SemanticRef {
+    /// Decodes and validates any known v1 36-byte wire address.
+    pub fn from_wire(wire: &[u8]) -> Result<Self, AddressError> {
+        let (header, digest) = split_wire(wire)?;
+        let [protocol, algorithm, domain, schema] = header;
+        if protocol != PROTOCOL {
+            return Err(AddressError::Protocol(protocol));
+        }
+        if algorithm != BLAKE3_256 {
+            return Err(AddressError::Algorithm(algorithm));
+        }
+        let expected_schema = domain_schema(domain).ok_or(AddressError::UnknownDomain(domain))?;
+        if schema != expected_schema {
+            return Err(AddressError::Schema(schema));
+        }
+        Ok(Self {
+            protocol,
+            algorithm,
+            domain,
+            schema,
+            digest,
+        })
+    }
+
+    /// Decodes and validates a 36-byte wire address for a specific expected domain tag.
+    pub fn from_wire_for(wire: &[u8], expected_domain: u8) -> Result<Self, AddressError> {
+        let expected_schema =
+            domain_schema(expected_domain).ok_or(AddressError::UnknownDomain(expected_domain))?;
+        let digest = decode(wire, expected_domain, expected_schema)?;
+        Ok(Self {
+            protocol: PROTOCOL,
+            algorithm: BLAKE3_256,
+            domain: expected_domain,
+            schema: expected_schema,
+            digest,
+        })
+    }
+
+    /// Constructs a validated v1 reference from its domain tag, schema version, and digest.
+    pub fn from_parts(domain: u8, schema: u8, digest: [u8; 32]) -> Result<Self, AddressError> {
+        let expected_schema = domain_schema(domain).ok_or(AddressError::UnknownDomain(domain))?;
+        if schema != expected_schema {
+            return Err(AddressError::Schema(schema));
+        }
+        Ok(Self {
+            protocol: PROTOCOL,
+            algorithm: BLAKE3_256,
+            domain,
+            schema,
+            digest,
+        })
+    }
+
+    /// Wire envelope protocol version.
+    pub const fn protocol(&self) -> u8 {
+        self.protocol
+    }
+
+    /// Wire hash algorithm tag (`1` for BLAKE3-256).
+    pub const fn algorithm(&self) -> u8 {
+        self.algorithm
+    }
+
+    /// Domain tag (`1..=15`).
+    pub const fn domain(&self) -> u8 {
+        self.domain
+    }
+
+    /// Domain schema version.
+    pub const fn schema(&self) -> u8 {
+        self.schema
+    }
+
+    /// Digest bytes in standard BLAKE3 order.
+    pub const fn digest(&self) -> &[u8; 32] {
+        &self.digest
+    }
+
+    /// Encodes the 4-byte header and 32-byte digest into the 36-byte wire envelope.
+    pub fn to_wire(self) -> [u8; 36] {
+        let mut wire = [0; 36];
+        wire[..4].copy_from_slice(&[self.protocol, self.algorithm, self.domain, self.schema]);
+        wire[4..].copy_from_slice(&self.digest);
+        wire
+    }
+}
+
+fn split_wire(wire: &[u8]) -> Result<([u8; 4], [u8; 32]), AddressError> {
+    let Some((header, rest)) = wire.split_first_chunk::<4>() else {
         return Err(AddressError::Length(wire.len()));
     };
-    let digest = digest
+    let digest: [u8; 32] = rest
         .try_into()
         .map_err(|_| AddressError::Length(wire.len()))?;
-    match *header {
+    Ok((*header, digest))
+}
+
+fn decode(wire: &[u8], expected: u8, schema: u8) -> Result<[u8; 32], AddressError> {
+    let (header, digest) = split_wire(wire)?;
+    match header {
         [protocol, _, _, _] if protocol != PROTOCOL => Err(AddressError::Protocol(protocol)),
         [_, algo, _, _] if algo != BLAKE3_256 => Err(AddressError::Algorithm(algo)),
         [_, _, found, _] if found != expected => Err(AddressError::Domain { expected, found }),
@@ -49,20 +153,11 @@ fn decode(wire: &[u8], expected: u8, schema: u8) -> Result<[u8; 32], AddressErro
     }
 }
 
-// Serde slices normally encode as arrays of integers. This protocol calls for
-// a CBOR byte string and can stream the caller's bytes straight to the hasher.
-struct Bytes<'a>(&'a [u8]);
-
-impl Serialize for Bytes<'_> {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.serialize_bytes(self.0)
-    }
-}
-
 fn hash_payload(domain: &str, schema: u8, payload: &[u8]) -> [u8; 32] {
     let mut hasher = blake3::Hasher::new();
-    ciborium::into_writer(&(domain, schema, Bytes(payload)), &mut hasher)
-        .expect("fixed CBOR fields written to an infallible hash sink");
+    cbor::stream_bytes_frame(domain, schema, payload, |chunk| {
+        hasher.update(chunk);
+    });
     *hasher.finalize().as_bytes()
 }
 
@@ -83,12 +178,21 @@ macro_rules! constructor {
 
 macro_rules! addresses {
     ($( $(#[$doc:meta])* $name:ident = $tag:literal, $domain:literal, $schema:literal, $shape:ident; )+) => {
+        fn domain_schema(domain: u8) -> Option<u8> {
+            match domain {
+                $( $tag => Some($schema), )+
+                _ => None,
+            }
+        }
+
         $(
             $(#[$doc])*
             #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Hash)]
             pub struct $name([u8; 32]);
 
             impl $name {
+                /// Numeric domain tag in the v1 wire envelope.
+                pub const DOMAIN_TAG: u8 = $tag;
                 pub(super) const DOMAIN: &'static str = concat!("flick:", $domain, ":v", stringify!($schema));
                 pub(super) const SCHEMA: u8 = $schema;
 
@@ -110,6 +214,41 @@ macro_rules! addresses {
                 /// Decodes an exact v1 address of this domain. A store must also verify the content.
                 pub fn from_wire(wire: &[u8]) -> Result<Self, AddressError> {
                     decode(wire, $tag, Self::SCHEMA).map(Self)
+                }
+            }
+
+            impl From<$name> for SemanticRef {
+                fn from(value: $name) -> Self {
+                    Self {
+                        protocol: PROTOCOL,
+                        algorithm: BLAKE3_256,
+                        domain: $tag,
+                        schema: $name::SCHEMA,
+                        digest: value.0,
+                    }
+                }
+            }
+
+            impl TryFrom<SemanticRef> for $name {
+                type Error = AddressError;
+
+                fn try_from(value: SemanticRef) -> Result<Self, Self::Error> {
+                    if value.protocol != PROTOCOL {
+                        return Err(AddressError::Protocol(value.protocol));
+                    }
+                    if value.algorithm != BLAKE3_256 {
+                        return Err(AddressError::Algorithm(value.algorithm));
+                    }
+                    if value.domain != $tag {
+                        return Err(AddressError::Domain {
+                            expected: $tag,
+                            found: value.domain,
+                        });
+                    }
+                    if value.schema != Self::SCHEMA {
+                        return Err(AddressError::Schema(value.schema));
+                    }
+                    Ok(Self(value.digest))
                 }
             }
         )+

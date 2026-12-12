@@ -4,14 +4,16 @@ use super::app;
 
 #[test]
 fn a_scalar_stays_in_its_go_type_through_a_choice_and_a_test() {
-    let go = app("module App exposing (main)\n\n\
+    let go = app(
+        "module App exposing (main)\n\nimport Host\nimport Platform\n\n\
          spread : Int -> Int -> String -> Int\n\
          let spread a b word =\n  \
          let wide = if a > b && not (word < \"m\") then a - b else b - a\n  \
          let mark =\n    match word with\n    | \"none\" -> 0\n    | _ -> 1\n  \
          wide * 2 + mark\n\n\
          main : Unit ->{Host.Console; AppError} Unit\n\
-         let main () = Platform.stdout_line (show (spread 5 2 \"word\"))\n");
+         let main () = Platform.stdout_line (show (spread 5 2 \"word\"))\n",
+    );
     // the result of an `if` and of a `match` whose branches are numbers is a number
     assert!(
         go.contains("var t1 int32\n") && go.contains("var t2 int32\n"),
@@ -39,7 +41,7 @@ fn a_scalar_stays_in_its_go_type_through_a_choice_and_a_test() {
     }
 }
 
-const TYPED: &str = "module App exposing (main)\n\n\
+const TYPED: &str = "module App exposing (main)\n\nimport List\nimport Host\nimport Platform\n\n\
 fib : Int -> Int\nlet rec fib n = if n < 2 then n else fib (n - 1) + fib (n - 2)\n\n\
 first : a -> b -> a\nlet first x _ = x\n\n\
 shout : Int -> List String -> Int\n\

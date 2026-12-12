@@ -3,6 +3,9 @@
 // nodes.
 module Language.PriorityQueuePaths exposing (tests)
 
+import PriorityQueue
+import Test
+
 /// The least cost from `source` to `target` along the edges, by Dijkstra's
 /// algorithm on the queue: a node is settled the first time it is popped.
 shortest : List (Int, Int, Float) -> Int -> Int -> Option Float

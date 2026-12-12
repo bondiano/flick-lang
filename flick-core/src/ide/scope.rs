@@ -54,6 +54,24 @@ impl Ide<'_> {
             }
             interfaces.push(interface);
         }
+        // what the module imports without writing it, then the language prelude
+        for module in &m.implicit {
+            let Some(interface) = self.interface(module) else {
+                continue;
+            };
+            for e in exported(interface) {
+                add(&mut scope, e.entity.name.clone(), e);
+            }
+            for (path, reexported) in
+                (interface.qualifiers.iter()).filter_map(|path| Some((path, self.interface(path)?)))
+            {
+                for e in exported(reexported) {
+                    add(&mut scope, format!("{path}.{}", e.entity.name), e);
+                }
+                interfaces.push(reexported);
+            }
+            interfaces.push(interface);
+        }
         if let Some(prelude) = self.interface(lang::prelude()) {
             for e in exported(prelude) {
                 add(&mut scope, e.entity.name.clone(), e);

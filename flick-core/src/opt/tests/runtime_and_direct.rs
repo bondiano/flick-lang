@@ -66,7 +66,7 @@ fn derived_and_context_instances_are_called_directly_given_their_dictionaries() 
     // each value is a parameter: the optimizer takes known data apart itself
     let js = release(
         "module App exposing (colored, boxed, given, shown, sized)\n\n\
-         type Color = Red | Green\n  deriving Show\n\n\
+         import String\n\ntype Color = Red | Green\n  deriving Show\n\n\
          type Box a = Box a\n\n\
          instance Show a => Show (Box a) =\n  let show b =\n    match b with\n    | Box x -> \"[\" ++ show x ++ \"]\"\n\n\
          class Size a =\n  size : a -> Int\n  name : a -> String\n\n\
@@ -188,7 +188,7 @@ fn release_rt_with_builtins(text: &str) -> String {
 #[test]
 fn pure_multi_arg_callbacks_call_uncurried_workers_and_stage_lambdas_keep_curried() {
     let js = release_rt_with_builtins(
-        "module App exposing (sum, zipped, by_var, partial, staged, reduced)\n\n\
+        "module App exposing (sum, zipped, by_var, partial, staged, reduced)\n\nimport List\nimport HashMap\n\n\
          combine_with : Int -> Int -> Int -> Int\n\
          let combine_with k acc x = acc + x + k\n\n\
          sum : List Int -> Int\n\
@@ -240,7 +240,7 @@ fn pure_multi_arg_callbacks_call_uncurried_workers_and_stage_lambdas_keep_currie
 fn unboxed_local_list_of_option_prim_skips_some_allocation_while_escaping_keeps_some() {
     let js = release_rt_with_builtins(
         "module App exposing (sum_local, escape_list)\n\n\
-         sum_local : Int -> Int\n\
+         import List\n\nsum_local : Int -> Int\n\
          let sum_local n =\n\
          \x20 let xs = List.map (fun i -> if i % 2 == 0 then Some i else None) (List.range 0 n)\n\
          \x20 List.fold_left (fun acc o -> match o with | Some x -> acc + x | None -> acc) 0 xs\n\n\
@@ -273,7 +273,7 @@ fn unboxed_local_list_of_option_prim_skips_some_allocation_while_escaping_keeps_
 fn primitive_list_sort_uses_numeric_helpers_and_custom_ord_stays_dynamic() {
     let js = release_rt_with_builtins(
         "module App exposing (sort_int, sort_float, sort_str, sort_custom)\n\n\
-         type Boxed = Boxed Int\n\
+         import List\n\ntype Boxed = Boxed Int\n\
          instance Eq Boxed =\n  let eq a b = match (a, b) with | (Boxed x, Boxed y) -> x == y\n\
          instance Ord Boxed =\n  let compare a b = match (a, b) with | (Boxed x, Boxed y) -> compare y x\n\n\
          sort_int : List Int -> List Int\n\
@@ -306,7 +306,7 @@ fn primitive_list_sort_uses_numeric_helpers_and_custom_ord_stays_dynamic() {
 #[test]
 fn hoisted_constant_ctor_and_closed_dict_are_module_constants() {
     let js = release_rt_with_builtins(
-        "module App exposing (below, insert_pair)\n\n\
+        "module App exposing (below, insert_pair)\n\nimport List\nimport HashMap\n\n\
          below : List (Option Int) -> Int\n\
          let below xs = List.count_by (fun o -> compare o (Some 500) == LT) xs\n\n\
          insert_pair : List Int -> Int\n\
@@ -336,7 +336,7 @@ fn hoisted_constant_ctor_and_closed_dict_are_module_constants() {
 fn js_globals_qualify_with_globalthis_when_shadowed_by_module_constructors() {
     let js = release_rt_with_builtins(
         "module App exposing (Val, fmt_int, check_fin, abs_f, map_inc)\n\n\
-         type Val = String String | Number Float | Math Float | Array (List Val)\n\n\
+         import Int\nimport Float\nimport List\n\ntype Val = String String | Number Float | Math Float | Array (List Val)\n\n\
          fmt_int : Int -> String\n\
          let fmt_int n = Int.to_string n\n\n\
          check_fin : Float -> Bool\n\
@@ -403,7 +403,7 @@ fn single_entry_local_tail_loop_inlines_without_closure_and_non_tail_keeps_bindi
 fn list_map_over_list_zip_fuses_into_single_indexed_loop() {
     let js = release_rt_with_builtins(
         "module App exposing (diffs)\n\n\
-         diffs : List Int -> List Int -> List Int\n\
+         import List\n\ndiffs : List Int -> List Int -> List Int\n\
          let diffs xs ys = List.map (fun (a, b) -> a - b) (List.zip xs ys)\n",
     );
     assert!(

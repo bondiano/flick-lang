@@ -4,6 +4,9 @@
 // in order, and a failure stops the walk where it happens.
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 type error Full = Full Int
 
 type alias Counter = { mut value : Int }

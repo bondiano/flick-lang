@@ -18,6 +18,9 @@ source-dir = "src"
 test-dir = "test"
 entry = "App.Main"
 
+[dependencies]
+std = "0.3.0"
+
 [build]
 out-dir = "dist"
 profile = "debug"
@@ -281,11 +284,74 @@ std = { git = "https://github.com/bondiano/flick-lang", tag = "std-v0.1.0", subd
 text = { url = "https://example.com/text-1.0.0.tgz", sha256 = "<64 hexadecimal digits>" }
 ```
 
-A project sees these implicit source packages without naming them. Their
-Flick module names stay the same: `Stream`, `HttpApi` and `Rpc` need no new
-import spelling.
+An official package (one of the table below) may name only its release:
+`std = "0.3.0"`, or `std = { version = "0.3.0" }`, is the git source of the
+official repository at the tag `std-v0.3.0` with `subdir = "packages/std"`;
+every official package of a release shares that tag. The version is three
+numbers, and `version` goes with no other source key. Another name with a
+version alone is `FLICK-P032`.
 
-| Package | Source modules | Uses |
+```toml
+[dependencies]
+std = "0.3.0"
+http = { version = "0.3.0" }
+```
+
+Every module of a project that declares `std`, from any source, imports
+`Std.Prelude` without writing it. That module exposes the modules `List`,
+`String`, `Option`, `Result`, `Int`, `Float` and `Seq` as qualifiers; its
+names stand below those of the module's own imports, and an `import` of one
+of them is no clash. `prelude = false`, allowed only on `std` and beside any
+of its sources, turns the import off:
+
+```toml
+[dependencies]
+std = { version = "0.3.0", prelude = false }
+```
+
+A module of `std` that its `src/modules.txt` does not list, such as
+`Monoids`, is an ordinary module of the package: a project that declares
+`std` imports it (`import Monoids`). Naming it without the import is
+`FLICK-R022`, and naming it without `std` in `[dependencies]` is
+`FLICK-R021`; the safe fix of each adds the import or the dependency. A
+module of the project named like a module of a package it declares is
+`FLICK-R002`: module paths are unique in a project and its packages.
+`FLICK_STD_PATH` stands for a declared `std` too, whatever its source.
+`flick install` fetches an official package once, for the project: its
+declaration serves the libraries that declare the package too, and while
+`FLICK_STD_PATH` stands for the official packages it fetches none of them.
+
+A module sees the modules of an official package when the manifest of its
+project, or of the source package it belongs to, declares that package, and
+those of the packages that package depends on, its Depends on column below:
+each official package declares them in the `[dependencies]` of its own
+manifest. Their Flick module names stay the same: `Stream`, `HttpApi` and
+`Rpc` need no new import spelling. Naming a module of a package the manifest
+does not declare is `FLICK-R021`, whose safe fix adds the package to
+`[dependencies]`. Only the compiler's own language modules—`Prelude` and the
+kernel modules (`Scope`, `Layer`, `Fiber`, `Exit`, `Instances`, `Numeric`,
+`Row`, `Symbol`, `Record`, `Services`, `Errors`, `Enum`, `TypeEq`, `CallSite`,
+`Fail`, `FuncRef`, `Flick.Defect`, `Flick.Debug`)—need no dependency; library
+modules such as `List`, `String`, `Option`, `Result`, `Int`, `Float` and `Seq`
+belong to `std` (exposed by `Std.Prelude` when `std` is declared).
+
+Outside a project (standalone `.fl` files and the REPL without a `flick.toml`),
+the host graph provides the language Prelude plus `std` alone (at the compiler's
+default `std` version, read from `packages/std/flick.toml` independently of the
+compiler version). Optional official packages (`stream`, `process`, `ui`,
+`http`, `rpc`, `observability`, `cli`, `js`) require a project manifest
+declaring them; using one without a manifest is `FLICK-R021`.
+
+```toml
+[dependencies]
+std = "0.3.0"
+http = "0.3.0" # also brings `stream`
+```
+
+`flick new` writes `std` of its release into the manifest, with the
+packages its template uses.
+
+| Package | Source modules | Depends on |
 | - | - | - |
 | `std` | values, effects, resources and concurrency | compiler core |
 | `stream` | `Channel`, `Sink`, `Stream` and their parts | `std` |
@@ -300,20 +366,61 @@ import spelling.
 `Config` belongs with `Server` because secret configuration needs its
 server-only capability. Source ownership does not select a runtime: a program
 that uses only RT-supported bindings needs no Effect adapter. Stream and other
-adapter-backed bindings still require `@flick-lang/effect-ts`; mixed programs
-must match the installed adapter manifest's runtime ABI and exact dependency
-versions. Existing target restrictions and plugin diagnostic codes still apply.
+adapter-backed bindings still require `@flick-lang/effect-ts`: without it, a
+reachable one is `FLICK-P064`, which names the package that binds it. A mixed
+program, one on `rt` whose `package.json` declares the adapter, must match the
+installed adapter manifest's runtime ABI and exact dependency versions, or the
+build fails with `FLICK-P015`. Existing target restrictions and plugin
+diagnostic codes still apply.
 
-`flick install` fetches each package from the compiler release's
-`std-v<version>` tag, with `subdir = "packages/<name>"`, and pins it in
-`flick.lock`. An entry of that name in `[dependencies]` picks another source,
-as the `std` above does. Keep the complete lock:
+Each package carries what its bindings need. The Go tables of its `src/go/`
+reach the go backend as resources of that package, named by package and file,
+in a build and in a REPL session alike, and the content of each is part of the
+build cache key.
+
+`flick install` resolves the official packages the project declares, with those
+their manifests declare, and pins each in `flick.lock`; the project builds in
+only these. Release archives bundle a `seed/` directory (`seed/seed.json` and
+the official packages) so `flick install --offline` and standalone runs seed
+`<store>/<tree_hash>` and `<store>/official/<name>-<version>` without network
+access or `git`. The compiler fetches no undeclared official package, and
+naming a module of one is `FLICK-R021`. The project's own entry of a name picks
+its source for the whole graph, as the `std` above does. Keep the complete lock:
 `flick install --locked --offline` reuses its installed packages without
 updating pins or reaching the network. A compiler built from a checkout takes
-that checkout's packages instead of the release. An incompatible implicit module is `FLICK-P043`.
+that checkout's packages instead of the default release unless
+`FLICK_NO_CHECKOUT_STD` is set (to any non-empty value other than `"0"`). An
+incompatible implicit module is `FLICK-P043`.
+
+The compiler builds an official package in, and lets its modules declare
+`@lang` items and bind `flick:` exports of the runtime, only from a trusted
+source: an official release (whose files in the package store are re-hashed
+against the expected SHA-256 tree hash on every load, rejecting symlinks or
+modified files), `FLICK_STD_PATH`, or the checkout the compiler is built from
+(when `FLICK_NO_CHECKOUT_STD` is not set). Any other source of it, such as a
+copy or a fork by path, git or tarball, loads as an ordinary package, and so do
+the official packages that use it; its `@lang` items and `flick:` bindings are
+`FLICK-R016`.
+
+Every official package declares its compiler version range (`flick = ">=0.3, <0.4"`)
+and roles ABI version (`roles = 1`) under `[package]`. The compiler checks both
+before checking any module: a compiler outside the `flick` range is
+`FLICK-P033`, another `roles` version is `FLICK-P068`, and a broken set of
+roles (such as a role declared twice or by a package that does not own it) is
+`FLICK-P043`.
+
+What an official package's plugin gives belongs to that package: its blocks,
+such as `ui { … }`, `cli`, `server fn` or `test`, its derives, such as
+`deriving Cli.Value`, and its checks of calls. They work in a project that
+declares the package, and a block or derive of an undeclared one is
+`FLICK-R021` with the fix that declares it. So is a runner of an undeclared
+package, as `runner = "Runner.Cloudflare"` without `http`. A runner of a
+declared package needs no import. The `result { … }` block is the language's
+own.
 
 For a source override, `FLICK_STD_PATH` names `packages/std`. The other
-implicit packages must be its siblings, each with `src/modules.txt`.
+official packages a project uses must be its siblings, each with
+`src/modules.txt`.
 To override packages individually, give each its own path, git or tarball entry
 in `[dependencies]`.
 
@@ -340,6 +447,8 @@ every active package (the root package and any dependency whose `[package] when`
 condition holds) has its matching entry checked against the active backend's
 published `descriptor.value-abi`; an incompatible version fails with
 `FLICK-F014` at the manifest entry instead of issuing a silent foreign call.
+An official package built into the compiler is checked as well, at the
+dependency that brings it in: `ui` requires `flick.javascript-ffi` `^0.1.0`.
 
 A library that provides a plugin names its WebAssembly component, a path
 inside the library (see [plugins.md](../plugins/)):

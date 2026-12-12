@@ -80,7 +80,7 @@ model-vm:
 model-reference:
     cargo test -p flick-model -- --include-ignored
 
-# Regenerate formal/Formal/Elab/PreludeSchemes.lean and formal/Formal/Live/ElideSchemes.lean from the checker's Prelude
+# Regenerate the schemes of the language package and of std (formal/Formal/Elab/{Prelude,Std}Schemes.lean) and their elision (formal/Formal/Live/Elide{,Std}Schemes.lean) from the checker
 formal-schemes:
     FLICK_FORMAL_SCHEMES=1 cargo test -p flick-model --lib translate::lean
 
@@ -112,6 +112,10 @@ feature-check:
     cargo clippy -p flick-core --all-targets --no-default-features -- -D warnings
     for feature in native-js native-project ide contracts; do cargo clippy -p flick-core --all-targets --no-default-features --features "$feature" -- -D warnings || exit $?; done
     cargo clippy -p flick-backend --all-targets --no-default-features -- -D warnings
+    cargo clippy -p flick-wasmtime-host --all-targets --no-default-features -- -D warnings
+    for feature in component-model cache; do cargo clippy -p flick-wasmtime-host --all-targets --no-default-features --features "$feature" -- -D warnings || exit $?; done
+    cargo clippy -p flick-wasmtime-host --all-targets --all-features -- -D warnings
+    cargo clippy -p flick-wasmtime-host --target wasm32-unknown-unknown -- -D warnings
     cargo clippy -p flick-ffi --all-targets --no-default-features -- -D warnings
     cargo clippy -p flick-vm --all-targets --no-default-features -- -D warnings
     cargo clippy -p flick-vm --all-targets --no-default-features --features "native-host,record-shapes" -- -D warnings
@@ -123,6 +127,8 @@ feature-test:
     cargo test -p flick-core --no-default-features --features embedded-std --lib --test features
     for feature in native-js native-project ide contracts; do cargo test -p flick-core --no-default-features --test features --features "embedded-std,$feature" || exit $?; done
     cargo test -p flick-backend --no-default-features --lib --tests
+    cargo test -p flick-wasmtime-host --no-default-features
+    cargo test -p flick-wasmtime-host --all-features
     cargo test -p flick-ffi --no-default-features
     cargo test -p flick-vm --no-default-features --features "native-host,record-shapes" --lib --test native_loops --test native_regions --test wasm_deps
 
@@ -451,6 +457,25 @@ conduit-e2e:
     CARGO_TARGET_DIR=target/own cargo build -p flick
     cd examples/conduit && PATH="$PWD/../../target/own/debug:$PATH" ../../target/own/debug/flick run e2e
 
+# Check released and candidate HTTP contracts in both deployment directions
+# (`old_client -> new_server` and `new_client -> old_server`) against pinned
+# fixtures, real JS/Go Flick decoders, and `examples/conduit/server` (`oasdiff 1.38.0`)
+http-compat:
+    cargo build -p flick --profile e2e --bin flick
+    pnpm -C runtime build
+    pnpm -C packages/effect-ts build
+    FLICK_BIN={{flick}} node --test tools/http-compat/*.test.mjs
+
+# Build isolated Conduit browser clients and Go servers and run the 4-pair
+# compatibility matrix plus compatible control over real Chromium, Go HTTP,
+# and PostgreSQL (`CHROMIUM=$(which chromium) just conduit-compat-matrix`)
+conduit-compat-matrix:
+    cargo build -p flick --profile e2e --bin flick
+    pnpm -C runtime build
+    pnpm -C packages/effect-ts build
+    node --test examples/conduit/compat/verify-manifest.test.mjs
+    FLICK_BIN={{flick}} node examples/conduit/compat/run-matrix.mjs
+
 # Mutation-fuzz the parser and VM verifiers (the nightly CI job runs 1 000 000 inputs)
 fuzz iterations="1000000":
     FLICK_FUZZ_ITERATIONS={{iterations}} cargo test --release -p flick-core --test fuzz
@@ -537,6 +562,12 @@ check: lint test
 # Check that the Zed extension (and its language server launcher) compiles
 zed:
     cd editors/zed && CARGO_TARGET_DIR=../../target/zed cargo build --release --target wasm32-wasip2
+
+# Byte-compile the Emacs REPL package with warnings as errors into target/emacs and run ERT tests
+emacs:
+    mkdir -p target/emacs
+    emacs --batch -Q --eval '(setq byte-compile-error-on-warn t byte-compile-dest-file-function (lambda (f) (expand-file-name (concat (file-name-base f) ".elc") "target/emacs")))' -L target/emacs -L editors/emacs -f batch-byte-compile editors/emacs/flick-repl-protocol.el editors/emacs/flick-repl-lex.el editors/emacs/flick-repl-phrase.el editors/emacs/flick-repl-overlays.el editors/emacs/flick-repl-transport.el editors/emacs/flick-repl.el editors/emacs/flick-repl-test.el
+    emacs --batch -Q -L target/emacs -L editors/emacs -l flick-repl-test -f ert-run-tests-batch-and-exit
 
 # Regenerate the tree-sitter grammar Zed uses and run its corpus tests
 tree-sitter:

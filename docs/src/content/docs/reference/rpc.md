@@ -21,6 +21,12 @@ values used at the boundary.
 module RpcDemo exposing (main)
 
 import Stream.Core exposing (Stream)
+import Rpc
+import Codec
+import Stream
+import Host
+import Platform
+import App
 
 type alias User = { id : Float; name : String }
   deriving Schema
@@ -185,6 +191,16 @@ routes and the router over it: one of them returned out of that scope is
 # import Http.Router exposing (RouteContext)
 # import Http.ServerRequest exposing (ServerRequest)
 # import Http.ServerResponse exposing (ServerResponse)
+# import Rpc
+# import Codec
+# import Schema
+# import Http.Server
+# import Host
+# import Http.Platform
+# import Http.Etag
+# import Http.ServerError
+# import Http.Method
+# import Platform
 # double : Rpc.Rpc "double" (Float ->{r} Float)
 # let double =
 #   Rpc.make (Record.label : Record.Label "double")
@@ -262,6 +278,9 @@ verification. Real authentication must validate the credentials before
 allowing the handler to run.
 
 ```flick
+import Rpc
+import Http.Headers
+
 type error Unauthorized = Unauthorized { reason : String }
   deriving Schema
 
@@ -282,6 +301,9 @@ off what serving the group needs; a procedure of the group without
 headers are the connection's.
 
 ```flick
+# import Rpc
+# import Codec
+#
 # service Session =
 #   user : Unit ->{} String
 # type error Unauthorized = Unauthorized { reason : String }

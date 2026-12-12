@@ -204,6 +204,15 @@ test("exported JSON Schemas follow the 2020-12 meta-schema and never accept anyt
   const unsupported = codecJsonSchema("Root", codecCheckWhole((s: string) => s.length < 3, "too long", codecString));
   assert.ok(Result.isFailure(unsupported));
   assert.match(unsupported.failure._0, /^Root -> JSON Schema: the check "too long"/);
+
+  const fieldsOut = codecJsonSchema("Row", codecs.fields);
+  assert.ok(Result.isSuccess(fieldsOut), JSON.stringify(fieldsOut));
+  const fieldsSchema: unknown = JSON.parse(fieldsOut.success);
+  assert.ok(isRecord(fieldsSchema));
+  assert.deepEqual(fieldsSchema["required"], ["name", "note"]);
+  assert.equal(fieldsSchema["additionalProperties"], false);
+  assert.ok(isRecord(fieldsSchema["properties"]));
+  assert.deepEqual(fieldsSchema["properties"]["alias"], { anyOf: [{ type: "string" }, { type: "null" }] });
 });
 
 test("arbitrary values are values of their schema", () => {

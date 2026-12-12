@@ -2,6 +2,9 @@
 // fields in the order written.
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 trace : String -> Float ->{Host.Console} Float
 let trace label n =
   Platform.stdout_line label

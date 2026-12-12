@@ -5,6 +5,7 @@ module Conduit.Server.Db exposing (rows, first, run, run_once, insert_id)
 
 import Sql exposing (Pg, DbError)
 import Database exposing (Database)
+import Effect
 
 /// The PostgreSQL code of a unique violation.
 unique_violation : String

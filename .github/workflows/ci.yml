@@ -51,6 +51,18 @@ jobs:
       - run: node --test .github/actions/setup-flick/install.test.mjs
       - run: node --test .github/scripts/*.test.mjs
 
+  emacs:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just@1.59.0
+      - name: Install Emacs (no X)
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends emacs-nox
+      - run: just emacs
+
   # `just unit` in three parts: `flick`'s tests run in the `e2e` profile
   # (optimized, with debug assertions and overflow checks, sharing the `e2e`
   # rust-cache) split into two halves; the remaining workspace crates (including

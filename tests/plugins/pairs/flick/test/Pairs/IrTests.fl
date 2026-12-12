@@ -4,6 +4,7 @@ import Bytes
 import Pairs.Ir as Pairs
 import Plugin.Ir as Ir
 import Plugin.Ir.Cbor as C
+import Test
 
 object : List (String, List Int) -> List Int
 let object fields =
@@ -55,17 +56,17 @@ let tests = [
   Test.test
     "editing a storage operand preserves its opcode, region and the shared type table"
     (fun () ->
-      match Bytes.from_list (document "0.23.0" false) with
+      match Bytes.from_list (document "0.24.0" false) with
       | Err _ -> Test.is_true "valid CBOR bytes" false
       | Ok input ->
         match Pairs.transform input with
-        | Ok output -> Test.equal (document "0.23.0" true) (Bytes.to_list output)
+        | Ok output -> Test.equal (document "0.24.0" true) (Bytes.to_list output)
         | Err _ -> Test.is_true "IR transform succeeds" false
     ),
   Test.test
     "typed expression IDs refer back to the same snapshot and type IDs index its table"
     (fun () ->
-      match Bytes.from_list (document "0.23.0" false) with
+      match Bytes.from_list (document "0.24.0" false) with
       | Ok bytes ->
         match Ir.decode bytes with
         | Ok snapshot ->
@@ -88,14 +89,14 @@ let tests = [
     Test.equal
       [true, true, true, false, false, false, false, false]
       (List.map accepts [
-        "0.23.37",
-        "0.23.18446744073709551615",
-        "+0.023.1.extra",
-        "0.22.0",
-        "0.24.0",
-        "1.23.0",
-        "0.23.bad",
-        "0.23.18446744073709551616",
+        "0.24.37",
+        "0.24.18446744073709551615",
+        "+0.024.1.extra",
+        "0.23.0",
+        "0.25.0",
+        "1.24.0",
+        "0.24.bad",
+        "0.24.18446744073709551616",
       ])
   ),
   Test.test "truncated CBOR is rejected" (fun () ->

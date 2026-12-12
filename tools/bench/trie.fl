@@ -2,6 +2,13 @@
 // by prefix and in order, and half of it removed.
 module App.Main exposing (main)
 
+import Host
+import Trie
+import Platform
+import List
+import Option
+import String
+
 size : Int
 let size = 20000
 

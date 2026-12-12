@@ -2,6 +2,11 @@
 // key longer than a block), and the conversions of `Bytes`.
 module App.Main exposing (main)
 
+import Host
+import Platform
+import Crypto
+import Bytes
+
 line : String -> String -> Unit ->{Host.Console} Unit
 let line label value () = Platform.stdout_line (label ++ ": " ++ value)
 

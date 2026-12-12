@@ -3,6 +3,13 @@
 // fallback while the task loads and its failure view when it failed.
 module App.Main exposing (main)
 
+import Atom
+import Host
+import Platform
+import RawCause
+import Failure
+import Ui.Dom
+
 type error Offline = Offline
   deriving Show
 

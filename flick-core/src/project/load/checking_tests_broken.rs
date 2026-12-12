@@ -19,7 +19,7 @@ fn with_use(base: &str, user: &str) -> Memory {
 }
 
 #[cfg(feature = "ide")]
-const SIZED_USE: &str = "module A.Use exposing (y, described)\nimport A.Base exposing (x, Sized(..))\n\
+const SIZED_USE: &str = "module A.Use exposing (y, described)\nimport Float\nimport A.Base exposing (x, Sized(..))\n\
                          described : forall a. Sized a => a -> String\n\
                          let described v = show v ++ Float.to_string (size v)\n\
                          y : String\nlet y = described x\n";

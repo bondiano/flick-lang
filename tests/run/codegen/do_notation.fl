@@ -2,6 +2,9 @@
 // guards through `Alternative`, statements bound to nothing.
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 pair_optional : Option a -> Option b -> Option (a, b)
 let pair_optional left right = do {
   x <- left

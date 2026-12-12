@@ -1,5 +1,8 @@
 module App.Browser exposing (..)
 
+import Atom
+import Ui
+
 query : Atom.Browser String
 let query = Atom.search_param "q"
 

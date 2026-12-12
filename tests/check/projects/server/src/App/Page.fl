@@ -3,6 +3,7 @@
 module App.Page exposing (load, title)
 
 import App.Db
+import Server
 
 load : String ->{} String
 let load key = provide Server.node { App.Db.query key }

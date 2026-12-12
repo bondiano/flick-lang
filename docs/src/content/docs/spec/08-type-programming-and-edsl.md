@@ -1,6 +1,6 @@
 ---
 title: "Type-level programming and eDSLs"
-source_hash: 99177cb7a4e5e179
+source_hash: 8e094062c786db1e
 ---
 
 Flick's SQL, UI and CLI DSLs — `sql params { … }`, `ui { … }` with `component` declarations, and `cli "name" { … }` — are libraries over one type core: rows, labels, finite kinds, HKT and multiparameter classes with functional dependencies. Their backends are PostgreSQL, React (in the browser and on the server) and Effect CLI.
@@ -87,6 +87,9 @@ A result that may be `NULL` — a nullable column, a column of a `left_join`ed t
 `Ui` is a pure description of an interface with deferred handlers. A handler's task writes atoms through `Atom.Write` and nothing else; it provides any other service itself and handles its own errors, so `Ui` carries no service or error rows. Building a `Ui` runs no handler, reads no state and touches no DOM.
 
 ```flick
+import Atom
+import Ui.Event
+
 type alias SaveButtonProps c = {
   label : String;
   disabled : Bool;
@@ -115,6 +118,9 @@ State lives in atoms: `Atom.make value` is a state, `Atom.derived` an atom compu
 `component name (props : P) = body` declares a view of type `Ui.View P`, which `Ui.render name props` places. The body is a block: its last expression is the render, run again whenever an atom it read or its props change; the statements before it are the setup of each instance, run once when the instance mounts with the service `Setup s` of the instance's region. `Atom.local` makes an atom of the instance there, and the `Action` makers its actions.
 
 ```flick
+import Atom
+import Action
+
 component counter (start : Float) =
   let count = Atom.local start
   let bump = Action.exhaust (fun _ -> task { Atom.update count (+ 1) })
@@ -149,6 +155,8 @@ A command-line application is a value `Cli.Command r e`: a pure description of f
 
 ```flick
 import Cli
+import Host
+import Platform
 
 greet : Cli.Command {Host.Console} none
 let greet = cli "greet" {

@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 
 static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
-fn unique_tmp(name: &str) -> PathBuf {
+pub(super) fn unique_tmp(name: &str) -> PathBuf {
     let n = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
     env::temp_dir().join(format!("flick-cli-listen-{}-{n}-{name}", process::id()))
 }
@@ -21,7 +21,7 @@ fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("..")
 }
 
-fn write_rpc(w: &mut impl Write, msg: &Value) {
+pub(super) fn write_rpc(w: &mut impl Write, msg: &Value) {
     let body = msg.to_string();
     write!(w, "Content-Length: {}\r\n\r\n{body}", body.len()).expect("write rpc");
     w.flush().expect("flush rpc");
@@ -48,7 +48,7 @@ fn read_rpc(r: &mut impl BufRead) -> Option<Value> {
     Some(serde_json::from_slice(&body).expect("parse rpc json"))
 }
 
-fn recv_response_for(r: &mut impl BufRead, id: u64) -> (Value, Vec<Value>) {
+pub(super) fn recv_response_for(r: &mut impl BufRead, id: u64) -> (Value, Vec<Value>) {
     let mut notes = Vec::new();
     loop {
         let msg = read_rpc(r).expect("unexpected EOF waiting for RPC response");
@@ -245,8 +245,9 @@ fn repl_listen_unix_socket_0600_shares_session_interrupts_across_clients_and_res
     // Client A defines a value, a non-data `let!` Ref, and an infinite loop function.
     for (id, text) in [
         (1u64, "let shared_from_a = 40"),
-        (2, "let! cell = Ref.make 1"),
-        (3, "spin : Int -> Int\nlet rec spin n = spin (n + 1)"),
+        (2, "import Ref"),
+        (3, "let! cell = Ref.make 1"),
+        (4, "spin : Int -> Int\nlet rec spin n = spin (n + 1)"),
     ] {
         write_rpc(
             &mut a_write,

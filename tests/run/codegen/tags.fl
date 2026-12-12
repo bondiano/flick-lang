@@ -2,6 +2,9 @@
 // name: a user `Some` is not the native `Option`.
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 type Choice = Some Float | Empty
 
 tag_of : a -> String

@@ -3,6 +3,10 @@
 // links in the source stay text.
 module App.Main exposing (main)
 
+import Host
+import Platform
+import Markdown
+
 source : String
 let source =
   String.join "\n" [

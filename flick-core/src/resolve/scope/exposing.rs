@@ -62,6 +62,7 @@ impl Scope<'_> {
         Interface {
             module: self.module.name.to_owned(),
             exports,
+            qualifiers: self.exported_modules(diagnostics),
             hidden,
             ..Interface::default()
         }

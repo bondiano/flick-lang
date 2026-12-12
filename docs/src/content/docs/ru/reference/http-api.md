@@ -1,6 +1,6 @@
 ---
 title: "Типизированные HTTP API"
-source_hash: b4ef51a50721609e
+source_hash: 7515c1c7e5c12197
 ---
 
 `HttpApi` позволяет описать HTTP API значениями программы: эндпоинты
@@ -11,6 +11,9 @@ source_hash: b4ef51a50721609e
 Для экспорта в OpenAPI 3.1 используется строгий экспортёр JSON Schema.
 
 ```flick
+import HttpApi
+import Codec
+
 type alias User = { id : String; name : String }
   deriving Schema
 
@@ -97,6 +100,8 @@ E.schema` для своего тела. Это нужно ошибкам с об
 # type error Unauthorized = Unauthorized { errors : { token : List String } }
 #   deriving Schema
 # import App.Auth exposing (credentials, token)
+# import HttpApi
+# import Codec
 #
 service Session =
   user : Unit ->{} Option String
@@ -132,6 +137,7 @@ let me =
 
 ```flick
 import HttpApi.Derive exposing (..)
+import Codec
 # type alias Credentials = { authorization : Option String }
 #   deriving Schema
 # type alias Name = { name : String }
@@ -184,6 +190,7 @@ type alias Users = {
 ```flick
 # import HttpApi.Derive exposing (..)
 # import App.Auth exposing (token, check, maybe)
+# import Codec
 # service Session =
 #   user : Unit ->{} String
 # type alias Credentials = { authorization : Option String }
@@ -222,6 +229,7 @@ let api =
 
 ```flick
 # import App.Users exposing (api, options, find_user)
+# import HttpApi
 #
 # let example = task {
 let server = HttpApi.listen options api { users = { get_user = find_user } }
@@ -261,6 +269,12 @@ let server = HttpApi.listen options api { users = { get_user = find_user } }
 
 ```flick
 # import App.Notes exposing (api, handlers, options)
+# import Http.StaticServer
+# import Http.Middleware
+# import Http.ServerError
+# import Http.Router
+# import HttpApi
+# import Http.Server
 #
 # let example = task {
 let files = Http.StaticServer.route { ...Http.StaticServer.static_options "dist"; spa = true } ""

@@ -116,6 +116,12 @@ module Main exposing (main)
 
 import Path
 import PlatformError
+import Host
+import Json
+import Codec
+import DateTime
+import Graph
+import Platform
 
 main : Unit ->{Host.Console} Unit
 let main () =
@@ -159,6 +165,12 @@ let main () =
 fn graph_callbacks_and_cron_fuel_prefix_zero_leaks() {
     let source = r#"
 module Main exposing (main)
+
+import Host
+import Graph
+import DateTime
+import Cron
+import Platform
 
 main : Unit ->{Host.Console} Unit
 let main () =

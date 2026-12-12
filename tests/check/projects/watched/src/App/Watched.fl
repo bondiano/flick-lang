@@ -3,6 +3,9 @@
 module App.Watched exposing (..)
 
 import Checks exposing (non_empty)
+import Atom
+import Ui
+import Ui.Event
 
 refined type Name = String where non_empty
 

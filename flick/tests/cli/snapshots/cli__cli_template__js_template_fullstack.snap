@@ -79,6 +79,12 @@ entries = { server = "App.Server", web = { module = "App.Web", runner = "Runner.
 source-dir = "src"
 test-dir = "test"
 
+[dependencies]
+std = "0.3.0"
+ui = "0.3.0"
+http = "0.3.0"
+rpc = "0.3.0"
+
 [build]
 out-dir = "dist"
 profile = "debug"
@@ -158,10 +164,19 @@ server fn add title = Store.add (Session.user () ++ ": " ++ title)
 // default) until it is stopped.
 module App.Server exposing (main)
 
+import App
 import App.Api exposing (Session)
 import App.Store
+import Deferred
+import Host
+import Http.Headers
+import Http.Method
+import Http.Router
+import Http.Server
+import Http.ServerError
 import Http.ServerRequest exposing (ServerRequest)
 import Http.ServerResponse exposing (ServerResponse)
+import Platform
 import Server
 
 /// The session of a `session=<name>` cookie; without one, a guarded call is
@@ -211,6 +226,7 @@ let main () =
 module App.Store exposing (Store, memory)
 
 import App.Todo exposing (Todo)
+import Ref
 
 service Store =
   all : Unit ->{} List Todo
@@ -239,8 +255,18 @@ type alias Todo = { id : Int; title : String }
 // It reaches the server only through the calls of `App.Api`.
 module App.Web exposing (main)
 
+import Action
+import App
 import App.Api
 import App.Todo exposing (Todo)
+import Atom
+import Checks
+import Form
+import Host
+import Rpc
+import Server
+import Ui
+import Ui.Dom
 
 refined type Title = String where Checks.non_empty
   deriving Eq, Show, Schema

@@ -2,6 +2,9 @@
 // in a countdown `while` loop that the VM compiles to native code via Cranelift.
 module Bench.Numeric exposing (main, sum_mod7)
 
+import Host
+import Platform
+
 sum_mod7 : Int -> Int
 let sum_mod7 n =
   let mut i = n

@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use crate::diagnostics::Edit;
 use crate::plugin::first_party;
 use crate::plugin::{blocks_under, head_token};
 use crate::source::{FileId, Span};
@@ -24,6 +25,34 @@ pub struct ModuleSyntax {
     /// `tests` at the head of its first top-level `suite` or `test` block:
     /// the blocks declare the module's `tests`, which it exports unnamed.
     pub tests: Option<Item>,
+    /// The imports the module does not write: `Std.Prelude` with
+    /// `exposing (..)` in a project that declares `std`. Its names stand
+    /// below those of the written imports, and no rule of written imports,
+    /// unused or clashing, applies to it.
+    pub implicit: Vec<Import>,
+    /// The official packages whose built-in modules it may import: those
+    /// its manifest declares, with those they use, or the host's. `None`,
+    /// all of them: a built-in module, or a file checked on its own.
+    pub packages: Option<Vec<&'static str>>,
+}
+
+impl ModuleSyntax {
+    /// Imports `module` with `exposing (..)` among the imports the module
+    /// does not write, at its header.
+    pub fn import_implicitly(&mut self, module: &str, file: FileId) {
+        let span = (self.header.as_ref()).map_or(Span::new(file, 0, 0), |h| h.span);
+        self.implicit.push(Import {
+            module: module.to_owned(),
+            span,
+            alias: None,
+            exposing: vec![Item {
+                kind: ItemKind::All,
+                name: String::new(),
+                span,
+            }],
+            plugins: Vec::new(),
+        });
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -37,6 +66,9 @@ pub struct Header {
     pub when: Option<(String, Span)>,
     /// `None` without `exposing`: the module exports nothing.
     pub exposing: Option<Vec<Item>>,
+    /// The paths of `module M` in `exposing`, each with its span: imported
+    /// modules the module's importers reach by their qualifiers.
+    pub modules: Vec<(String, Span)>,
     /// Static module parameters of a parameterized source file.
     pub parameters: Vec<ModuleParam>,
     pub result: Option<Node>,
@@ -280,6 +312,7 @@ pub fn module_syntax(tree: &Node, text: &str, file: FileId) -> ModuleSyntax {
                     span,
                     when: header_when.take(),
                     exposing: exposing.map(|e| items(e, text, file)),
+                    modules: exposing.map_or_default(|e| modules(e, text, file)),
                     parameters: node
                         .nodes()
                         .filter(|n| n.kind == K::ModuleParamGroup)
@@ -454,6 +487,8 @@ pub fn module_syntax(tree: &Node, text: &str, file: FileId) -> ModuleSyntax {
         applications,
         bodiless,
         tests: test_blocks(tree, text, file),
+        implicit: Vec::new(),
+        packages: None,
     }
 }
 

@@ -2,6 +2,13 @@
 // sizes written back with each precision, unit and rounding.
 module App.Main exposing (main)
 
+import Host
+import Platform
+import ByteSize
+import BigInt
+import Reducer
+import Combiner
+
 line : String -> String ->{Host.Console} Unit
 let line label text = Platform.stdout_line (label ++ ": " ++ text)
 

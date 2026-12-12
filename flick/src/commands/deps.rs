@@ -31,10 +31,12 @@ use crate::backends::options;
 use crate::command::{Command, Outcome, done, has_errors, plural, run_command};
 #[cfg(feature = "wasm-backends")]
 use crate::commands::contributed;
+use crate::fetch;
 use crate::progress::{Mode, Progress};
 #[cfg(feature = "wasm-backends")]
 use crate::sources::FsHost;
-use crate::{fetch, stdlib};
+#[cfg(feature = "wasm-backends")]
+use crate::stdlib;
 
 /// A dependency verb of flick.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -154,8 +156,13 @@ fn fetch(
         Verb::Update { packages } => (packages.clone(), fetch::Options::default()),
         _ => return None,
     };
-    let dependencies = stdlib::with_implicit(&project.config.dependencies);
-    match fetch::install(&project.root, &dependencies, &update, options, progress) {
+    match fetch::install(
+        &project.root,
+        &project.config.dependencies,
+        &update,
+        options,
+        progress,
+    ) {
         Ok(names) => {
             fetched.set(names.len());
             for name in names {

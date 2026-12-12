@@ -125,6 +125,7 @@ fn repeated_notes_collapse_without_truncating_long_diagnostics() {
 #[test]
 fn typed_hole_reports_expected_type_ranks_locals_session_imports_and_never_commits() {
     let mut session = Session::with_target("vm");
+    accept(&mut session, "import List");
     accept(&mut session, "let double = (* 2)");
     accept(&mut session, "let greet = (\"hi \" ++)");
 
@@ -133,7 +134,7 @@ fn typed_hole_reports_expected_type_ranks_locals_session_imports_and_never_commi
 
     assert_eq!(
         session.phrases().len(),
-        2,
+        3,
         "hole phrase must never be committed"
     );
     assert!(

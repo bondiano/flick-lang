@@ -4,6 +4,15 @@
 // overflow would leave the page as it was.
 module App.Main exposing (main)
 
+import Atom
+import Action
+import Reactivity.Atom
+import Host
+import Platform
+import RawCause
+import Failure
+import Ui.Dom
+
 setup : Unit ->{} Unit
 foreign setup from "./dom.mjs" "setup"
   arity 0

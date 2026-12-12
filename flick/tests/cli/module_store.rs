@@ -10,12 +10,15 @@ use std::process::Command;
 
 use common::project;
 
-const APP: &str = "schema-version = 1
+const APP: &str = concat!(
+    "schema-version = 1
 
 [project]
 kind = \"app\"
 entry = \"App.Main\"
-";
+",
+    crate::std_without_prelude!()
+);
 
 // what the compiler's own plugin derives is part of the text a key holds
 const BASE: &str = "module App.Base exposing (x, Point(..))\n\ntype Point = Point Float Float\n  deriving Eq, Show, Schema\n\nx : Float\nlet x = 1.0\n";
@@ -23,6 +26,8 @@ const BASE: &str = "module App.Base exposing (x, Point(..))\n\ntype Point = Poin
 const MAIN: &str = "module App.Main exposing (main)
 
 import App.Base exposing (x)
+import Host
+import Platform
 
 main : Unit ->{Host.Console; AppError} Unit
 let main () = Platform.stdout_line (show (x + 1.0))

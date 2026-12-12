@@ -3,6 +3,14 @@
 // made of.
 module App.Main exposing (main)
 
+import Host
+import Platform
+import Duration
+import Channel
+import Effect
+import Ref
+import NonEmpty
+
 type error Boom = Boom String
 
 say : String ->{Host.Console} Unit

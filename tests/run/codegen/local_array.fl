@@ -3,6 +3,9 @@
 // `IndexError` and leaves every element as it was.
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 type alias Counter = { mut value : Int }
 
 counter : Int ->{mut s} Local s Counter

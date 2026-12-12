@@ -7,6 +7,8 @@ use super::tests::{Fixture, fixture_of};
 
 const MAIN: &str = "module App.Main exposing (..)
 
+import List
+
 type alias Address = { city : Option String; zip : String }
 
 type alias User = { name : String; address : Option Address }

@@ -3,6 +3,9 @@
 // happens in order and a typed failure reaches the caller's handler.
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 type error Stop = Stop String
 
 each_shown : (forall a. Show a => a ->{r; e} Unit) ->{r; e} Unit

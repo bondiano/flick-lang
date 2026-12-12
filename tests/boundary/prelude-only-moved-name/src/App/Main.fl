@@ -1,0 +1,8 @@
+// `identity` left the language's Prelude for `std`: without `std` in
+// `flick.toml` the project cannot name it.
+module App.Main exposing (main)
+
+main : Unit ->{} Unit
+let main () =
+  let _ = echo (identity 7)
+  ()

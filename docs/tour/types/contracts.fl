@@ -1,5 +1,8 @@
 module Main exposing (main)
 
+import Host
+import Platform
+
 // What a module must export to be a `Text`.
 type module Text =
   length : String -> Int

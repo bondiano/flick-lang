@@ -146,7 +146,7 @@ export const codecRedactedMasked: Witness = /*#__PURE__*/ withWire(witness("reda
   (_value, path) => err(schemaError(path, "a masked Redacted value cannot be decoded")),
   () => ok("<redacted>")), schemaLiterals(schemaString, undefined, ["<redacted>"]));
 
-export const codecOptionNullish = (item: Witness): Witness => witness("option-nullish",
+export const codecOptionNullish = (item: Witness): Witness => withWire(witness("option-nullish",
   (input, path) => input === null || input === undefined
     ? ok(none)
     : map(item.decodeAt(input, path), some),
@@ -155,7 +155,7 @@ export const codecOptionNullish = (item: Witness): Witness => witness("option-nu
     if (value["_tag"] === "None") return ok(null);
     if (value["_tag"] === "Some") return item.encodeAt(value["value"], path);
     return err(schemaError(path, "expected an Option"));
-  });
+  }), schemaOption(item));
 
 export const codecTaggedOption = (item: Witness): Witness => witness("tagged-option",
   (input, path) => {

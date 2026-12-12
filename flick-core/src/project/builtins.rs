@@ -21,6 +21,7 @@ use crate::source::FileId;
 use crate::source::SourceMap;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::syntax;
+use crate::world::PerWorld;
 use crate::{ir, types};
 
 pub struct BuiltinSource {
@@ -219,8 +220,8 @@ pub fn builtin_module_at(idx: usize, stages_by_class: bool) -> Option<&'static L
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
-        static SLOTS: [OnceLock<Vec<OnceLock<LoweredBuiltin>>>; 2] =
-            [OnceLock::new(), OnceLock::new()];
+        static SLOTS: [PerWorld<Vec<OnceLock<LoweredBuiltin>>>; 2] =
+            [PerWorld::new(), PerWorld::new()];
         let slots = SLOTS[usize::from(stages_by_class)]
             .get_or_init(|| (0..len).map(|_| OnceLock::new()).collect());
         Some(slots[idx].get_or_init(|| {
@@ -250,7 +251,7 @@ pub fn builtin_modules_of(stages_by_class: bool) -> &'static [ir::Module] {
     &builtin_bundle_of(stages_by_class).modules
 }
 
-static MODULES: [OnceLock<BuiltinModules>; 2] = [OnceLock::new(), OnceLock::new()];
+static MODULES: [PerWorld<BuiltinModules>; 2] = [PerWorld::new(), PerWorld::new()];
 
 pub fn builtin_bundle_of(stages_by_class: bool) -> &'static BuiltinModules {
     MODULES[usize::from(stages_by_class)].get_or_init(|| {
@@ -271,7 +272,7 @@ pub fn builtin_bundle_of(stages_by_class: bool) -> &'static BuiltinModules {
 /// whole lowered standard library, which an editor otherwise holds for good.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn builtin_preflight_of(stages_by_class: bool) -> &'static BuiltinPreflight {
-    static KEPT: [OnceLock<BuiltinPreflight>; 2] = [OnceLock::new(), OnceLock::new()];
+    static KEPT: [PerWorld<BuiltinPreflight>; 2] = [PerWorld::new(), PerWorld::new()];
     KEPT[usize::from(stages_by_class)].get_or_init(|| {
         let store = BUILTIN_STORE.get();
         if MODULES[usize::from(stages_by_class)].get().is_none()
@@ -309,7 +310,7 @@ pub fn keep_builtin_modules(store: BuiltinStore) -> bool {
 /// they are checked again when one first does, apart from the bundle a host
 /// keeps.
 pub fn builtin_laws(stages_by_class: bool) -> &'static [ir::Proven] {
-    static LAWS: [OnceLock<Vec<ir::Proven>>; 2] = [OnceLock::new(), OnceLock::new()];
+    static LAWS: [PerWorld<Vec<ir::Proven>>; 2] = [PerWorld::new(), PerWorld::new()];
     LAWS[usize::from(stages_by_class)].get_or_init(|| {
         let mut laws = Vec::new();
         types::check_each(

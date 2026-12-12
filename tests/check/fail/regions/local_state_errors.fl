@@ -1,5 +1,7 @@
 module App.LocalErrors exposing (..)
 
+import Ref
+
 type error Full = Full Int
 
 type error Leak = Leak (Unit -> Int)
@@ -18,40 +20,40 @@ let uncaught () = mut {
   bump c
   c.value
 }
-//~ FLICK-E002 @18:3-18:9
+//~ FLICK-E002 @20:3-20:9
 
 undeclared : Local s Counter ->{mut s} Unit
 let undeclared c = bump c
-//~ FLICK-E002 @24:20-24:26
+//~ FLICK-E002 @26:20-26:26
 
 external_ref : Ref Int -> Int
 let external_ref r = mut {
   let c = counter 0
   try Ref.get r with
   | Full _ -> c.value
-//~ FLICK-E001 @30:7-30:16
+//~ FLICK-E001 @32:7-32:16
 }
 
 outside_block : Unit -> Int
 let outside_block () =
   try Fail.fail (Full 1) with
-//~ FLICK-E001 @37:7-37:25
+//~ FLICK-E001 @39:7-39:25
   | Full n -> n
 
 two_regions : Local s Counter -> Local t Counter ->{mut s, mut t} Unit
 let two_regions _ _ = ()
-//~ FLICK-T003 @41:60-41:65
+//~ FLICK-T003 @43:60-43:65
 
 leak : Unit ->{; Leak} Int
 let leak () = mut {
   let c = counter 0
   Fail.fail (Leak (fun () -> c.value))
 }
-//~ FLICK-E001 @48:30-48:37
+//~ FLICK-E001 @50:30-50:37
 
 local_only : (Local s Counter ->{mut s} Unit) -> Local s Counter ->{mut s} Unit
 let local_only f c = f c
 
 fails_where_local_expected : Local s Counter ->{mut s} Unit
 let fails_where_local_expected c = local_only bump c
-//~ FLICK-E002 @56:47-56:51
+//~ FLICK-E002 @58:47-58:51

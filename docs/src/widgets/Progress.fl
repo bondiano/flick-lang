@@ -3,6 +3,13 @@
 module Progress exposing (mount, mount_tour, mount_rail)
 
 import Elements exposing (icon)
+import Host
+import Platform
+import RawCause
+import Failure
+import Ui.Dom
+import App
+import Atom
 
 type alias Exercise = {
   key : String

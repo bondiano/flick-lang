@@ -3,6 +3,9 @@
 // them (Errors-In); the failure is read back by a `match` on its row.
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 type error NotFound = NotFound String
 
 type error Forbidden

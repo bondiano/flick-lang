@@ -2,6 +2,9 @@
 // which need not be the innermost scope around the call.
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 type Res (s : Region)
 
 open_res : String ->{Scope s} Res s

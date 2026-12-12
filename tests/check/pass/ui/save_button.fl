@@ -6,6 +6,10 @@
 // task, or keep the UI in the scope.
 module App.SaveButton exposing (..)
 
+import Atom
+import Ui.Event
+import File
+
 type error SaveError = SaveError String
 
 service Users =

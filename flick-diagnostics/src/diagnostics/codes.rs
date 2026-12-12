@@ -53,11 +53,13 @@ codes! {
     R013 = Resolve 13, "unused variable";
     R014 = Resolve 14, "unused private definition";
     R015 = Resolve 15, "local shadows another local";
-    R016 = Resolve 16, "lang item outside the built-in modules";
+    R016 = Resolve 16, "lang item or runtime binding outside the built-in modules";
     R017 = Resolve 17, "private module belongs to another package";
     R018 = Resolve 18, "inline module is private to its source file";
     R019 = Resolve 19, "static module application inside an inline module";
     R020 = Resolve 20, "`let mut` variable never assigned";
+    R021 = Resolve 21, "module of a package the project does not declare";
+    R022 = Resolve 22, "module of a declared package used without `import`";
     T001 = Types 1, "unknown name";
     T002 = Types 2, "kind mismatch";
     T003 = Types 3, "type mismatch";

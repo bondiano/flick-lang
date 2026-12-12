@@ -3,6 +3,15 @@
 // text and encodes the value back, or shows the `SchemaError`.
 module App.Main exposing (main)
 
+import Json
+import Codec
+import Net
+import Host
+import Platform
+import ByteSize
+import DateTime
+import Graph
+
 issues : SchemaError -> String
 let issues (SchemaError found) =
   let first : List SchemaIssue = found

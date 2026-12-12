@@ -40,6 +40,8 @@ import State exposing (
   themes,
   tr,
 )
+import Atom
+import Ui.Event
 
 check_svg : Ui
 let check_svg =
@@ -98,7 +100,10 @@ let theme_button model m theme =
         aria_pressed = Some active
       }
       (Ui.button
-        { disabled = false; on_click = Ui.Event.latest (fun _ -> task { set_theme model theme.id }) }
+        {
+          disabled = false
+          on_click = Ui.Event.latest (fun _ -> task { set_theme model theme.id })
+        }
         [
           Ui.span { class_name = "sn-theme-dot sn-td-" ++ theme.id } [],
           Ui.span { class_name = "sn-theme-name" } [Ui.text theme.label],
@@ -117,10 +122,12 @@ let bg_swatch model m bg =
           ...Ui.host
           class_name =
             Some
-              (if active then
-                "sn-swatch sn-swatch-on sn-bg-" ++ bg.id
-              else
-                "sn-swatch sn-bg-" ++ bg.id)
+              (
+                if active then
+                  "sn-swatch sn-swatch-on sn-bg-" ++ bg.id
+                else
+                  "sn-swatch sn-bg-" ++ bg.id
+              )
           aria_label = Some title
           aria_pressed = Some active
         }

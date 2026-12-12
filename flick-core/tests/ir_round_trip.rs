@@ -11,6 +11,7 @@ use std::slice;
 
 use flick_core::build;
 use flick_core::diagnostics::Severity;
+use flick_core::implicit_packages::IMPLICIT_PACKAGES;
 use flick_core::ir;
 use flick_core::project::{self, Host};
 use flick_core::source::{FileId, SourceMap};
@@ -18,7 +19,9 @@ use flick_core::types;
 use flick_ir::Program;
 use flick_test_support::{files as fixture_files, par_map};
 
-struct Files;
+struct Files {
+    all_packages: bool,
+}
 
 impl Host for Files {
     fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
@@ -27,6 +30,10 @@ impl Host for Files {
 
     fn display(&self, path: &Path) -> String {
         path.display().to_string()
+    }
+
+    fn packages(&self) -> Option<&'static [&'static str]> {
+        self.all_packages.then_some(IMPLICIT_PACKAGES)
     }
 }
 
@@ -58,7 +65,10 @@ fn round_trips(what: &str, modules: Vec<ir::Module>, path: &dyn Fn(FileId) -> St
 /// The modules of `roots` as lowered and as optimized, when they compile.
 fn compiled(project: Option<&project::Project>, roots: &[PathBuf], what: &str) -> usize {
     let mut sources = SourceMap::default();
-    let (diagnostics, compilation) = project::compile(&Files, &mut sources, project, roots);
+    let host = Files {
+        all_packages: project.is_none(),
+    };
+    let (diagnostics, compilation) = project::compile(&host, &mut sources, project, roots);
     if diagnostics.iter().any(|d| d.severity == Severity::Error) {
         return 0;
     }
@@ -126,9 +136,16 @@ fn every_example_project_round_trips() {
     par_map(&examples, |&name| {
         let dir = repo(&format!("examples/{name}"));
         let mut sources_map = SourceMap::default();
-        let project = project::discover(&Files, &mut sources_map, &dir, None)
-            .unwrap_or_else(|d| panic!("{name}: {}", d.message))
-            .unwrap_or_else(|| panic!("{name}: no project"));
+        let project = project::discover(
+            &Files {
+                all_packages: false,
+            },
+            &mut sources_map,
+            &dir,
+            None,
+        )
+        .unwrap_or_else(|d| panic!("{name}: {}", d.message))
+        .unwrap_or_else(|| panic!("{name}: no project"));
         let mut roots = Vec::new();
         for root in [project.source_root(), project.test_root()] {
             if root.is_dir() {

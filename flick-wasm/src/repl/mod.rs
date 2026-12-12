@@ -115,8 +115,10 @@ impl ReplSession {
     #[wasm_bindgen(constructor)]
     #[must_use]
     pub fn new() -> Self {
+        let mut session = CoreSession::with_target("vm");
+        session.use_package_picker();
         Self {
-            session: CoreSession::with_target("vm"),
+            session,
             js_phrase_paths: Vec::new(),
             js_emitted_builtins: BTreeSet::new(),
             chunk_seq: 0,
@@ -135,9 +137,9 @@ impl ReplSession {
     }
 
     /// Resets the session to its initial empty state, discarding all committed
-    /// phrases, bindings, and emitted JS builtin tracking.
+    /// phrases, bindings, and emitted JS builtin tracking; its packages stay.
     pub fn reset(&mut self) {
-        self.session = CoreSession::with_target("vm");
+        self.session = self.fresh_session();
         self.js_phrase_paths.clear();
         self.js_emitted_builtins.clear();
         self.chunk_seq = 0;

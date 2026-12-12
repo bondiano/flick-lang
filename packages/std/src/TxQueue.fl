@@ -6,6 +6,7 @@
 module TxQueue exposing (..)
 
 import Tx
+import NonEmpty
 
 /// A transactional queue of `a` that may end with an error of `e`.
 type TxQueue a (e : ErrorRow)

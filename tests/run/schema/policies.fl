@@ -4,6 +4,10 @@
 module App.Main exposing (main)
 
 import Codec
+import Json
+import Host
+import Platform
+import Ref
 
 type alias Row = {
   required : String

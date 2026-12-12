@@ -230,7 +230,13 @@ fn an_elided_stage_region_is_the_written_out_signature() {
 /// built-in modules export, written out and checked again it is the same type.
 #[test]
 fn every_builtin_signature_comes_back_from_its_short_form() {
+    // a module of an official package is written through its import
     let mut source = String::new();
+    for interface in types::builtins() {
+        if !interface.private && types::implicit_package_of(&interface.module).is_some() {
+            let _ = writeln!(source, "import {}", interface.module);
+        }
+    }
     let mut originals: Vec<(String, Type)> = Vec::new();
     for interface in types::builtins() {
         for export in &interface.exports {

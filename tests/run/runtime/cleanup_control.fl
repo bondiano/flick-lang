@@ -7,6 +7,11 @@
 // build reports FLICK-P012 for it until its runtime has such a body of its own.
 module App.Main exposing (main)
 
+import Host
+import Duration
+import Effect
+import Resource
+
 type error Oops = Oops
 
 say : String ->{} Unit

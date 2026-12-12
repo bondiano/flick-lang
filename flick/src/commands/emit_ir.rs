@@ -1,7 +1,7 @@
 //! `flick build --emit-ir`: the IR of a build as a file.
 
 use flick_core::build;
-use flick_core::ir::lang_items;
+use flick_core::ir::lang_items_of;
 use flick_core::project::Compilation;
 use flick_core::source::SourceMap;
 use flick_ir::Program;
@@ -48,7 +48,8 @@ fn native_program(compilation: &Compilation, sources: &SourceMap, output: &Build
         })
         .collect();
     let compiler = format!("flick {}", toolchain::COMPILER);
-    Program::new(&compiler, ir, lang_items(), &|f| {
+    let own: Vec<&str> = modules.iter().map(|m| m.name.as_str()).collect();
+    Program::new(&compiler, ir, lang_items_of(&own), &|f| {
         sources.get(f).path.clone()
     })
 }

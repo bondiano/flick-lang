@@ -2,6 +2,7 @@
 module Language.ClassVariance exposing (tests)
 
 import Language.ClassVarianceDefs exposing (..)
+import Test
 
 base_rt : Unit ->{} Int
 let base_rt () = 7

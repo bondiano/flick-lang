@@ -3,6 +3,10 @@
 // contextual head hygiene, and `let mut` / loop interactions.
 module App.Main exposing (main)
 
+import Host
+import Platform
+import Ref
+
 type error NotFound = NotFound Int
   deriving Eq, Show
 

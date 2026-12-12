@@ -1,6 +1,6 @@
 ---
 title: "Типизированные RPC"
-source_hash: 8bb86593fe50d800
+source_hash: 11c8c47637e65973
 ---
 
 Опишите процедуру один раз и используйте это описание по обе стороны
@@ -24,6 +24,12 @@ source_hash: 8bb86593fe50d800
 module RpcDemo exposing (main)
 
 import Stream.Core exposing (Stream)
+import Rpc
+import Codec
+import Stream
+import Host
+import Platform
+import App
 
 type alias User = { id : Float; name : String }
   deriving Schema
@@ -190,6 +196,16 @@ let main () =
 # import Http.Router exposing (RouteContext)
 # import Http.ServerRequest exposing (ServerRequest)
 # import Http.ServerResponse exposing (ServerResponse)
+# import Rpc
+# import Codec
+# import Schema
+# import Http.Server
+# import Host
+# import Http.Platform
+# import Http.Etag
+# import Http.ServerError
+# import Http.Method
+# import Platform
 # double : Rpc.Rpc "double" (Float ->{r} Float)
 # let double =
 #   Rpc.make (Record.label : Record.Label "double")
@@ -269,6 +285,9 @@ Node и Go-target). Начинайте с `Rpc.call_defaults`. Адрес `http:
 прежде чем разрешать выполнение обработчика.
 
 ```flick
+import Rpc
+import Http.Headers
+
 type error Unauthorized = Unauthorized { reason : String }
   deriving Schema
 
@@ -289,6 +308,9 @@ let require_authorization_header call =
 общие для соединения.
 
 ```flick
+# import Rpc
+# import Codec
+#
 # service Session =
 #   user : Unit ->{} String
 # type error Unauthorized = Unauthorized { reason : String }

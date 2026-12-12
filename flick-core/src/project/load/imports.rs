@@ -12,6 +12,7 @@ use crate::diagnostics::{Diagnostic, codes};
 use crate::resolve::{self, ItemKind, ModuleApplication};
 use crate::source::Span;
 use crate::syntax::{self, kind::SyntaxKind as K};
+use crate::types;
 
 impl Loader<'_> {
     /// Loads imported modules until the set is closed; returns the local
@@ -20,6 +21,7 @@ impl Loader<'_> {
         let mut edges = Vec::new();
         let mut i = 0;
         while i < self.modules.len() {
+            self.select_packages(i);
             self.materialize_expression_body(i);
             self.scope_imports(i);
             let mut targets = Vec::new();
@@ -28,6 +30,7 @@ impl Loader<'_> {
                 .imports
                 .iter()
                 .chain(&self.modules[i].syntax.inline_imports)
+                .chain(&self.modules[i].syntax.implicit)
                 .cloned()
                 .collect::<Vec<_>>()
             {
@@ -174,22 +177,41 @@ impl Loader<'_> {
 
     #[allow(clippy::too_many_lines)]
     pub(super) fn find_module(&mut self, importer: usize, name: &str, span: Span) -> Option<usize> {
-        let packages = self.package_sources().into_iter().map(|(_, dir)| dir);
         // the project's own modules come before those of source packages
-        let dirs: Vec<PathBuf> = match (&self.modules[importer].root, self.project) {
-            (Root::Source, Some(p)) => [p.source_root()].into_iter().chain(packages).collect(),
-            (Root::Test, Some(p)) => [p.source_root(), p.test_root()]
+        let (own, reaches_packages): (Vec<PathBuf>, bool) =
+            match (&self.modules[importer].root, self.project) {
+                (Root::Source, Some(p)) => (vec![p.source_root()], true),
+                (Root::Test, Some(p)) => (vec![p.source_root(), p.test_root()], true),
+                (Root::Proof, Some(p)) => (vec![p.source_root(), p.proof_root()], true),
+                (Root::Package(_), _) => (Vec::new(), true),
+                // without a project, the host's graph; with an explicit project, its packages too
+                (Root::Other(dir), _) => (dir.iter().cloned().collect(), true),
+                _ => (Vec::new(), false),
+            };
+        let packages: Vec<PathBuf> = if reaches_packages {
+            self.package_sources()
                 .into_iter()
-                .chain(packages)
-                .collect(),
-            (Root::Proof, Some(p)) => [p.source_root(), p.proof_root()]
-                .into_iter()
-                .chain(packages)
-                .collect(),
-            (Root::Package(_), _) => packages.collect(),
-            (Root::Other(dir), _) => dir.iter().cloned().collect(),
-            _ => Vec::new(),
+                .map(|(_, dir)| dir)
+                .collect()
+        } else {
+            Vec::new()
         };
+        // an official package checked as a project finds its built-in own
+        // modules built in; untrusted forks stay ordinary sources
+        let own_package = self
+            .project
+            .and_then(|p| p.config.package.as_ref())
+            .map(|p| p.name.as_str());
+        let dirs_of = |module: &str| -> Vec<PathBuf> {
+            let built = built_in(module);
+            let built_own =
+                own_package.is_some() && types::implicit_package_of(module) == own_package;
+            let own = own.iter().filter(|_| !built_own);
+            own.chain(packages.iter().filter(|_| !built))
+                .cloned()
+                .collect()
+        };
+        let dirs = dirs_of(name);
         if !self.by_name.contains_key(name) {
             for dir in &dirs {
                 #[cfg(feature = "native-project")]
@@ -209,7 +231,7 @@ impl Loader<'_> {
         {
             let mut prefix = parent_name;
             while !self.by_name.contains_key(prefix) && !self.from_packages.contains_key(prefix) {
-                for dir in &dirs {
+                for dir in &dirs_of(prefix) {
                     #[cfg(feature = "native-project")]
                     if self.use_saved(dir, prefix) {
                         continue;
@@ -240,13 +262,18 @@ impl Loader<'_> {
             }
         }
         let local = self.by_name.get(name).copied();
+        if local.is_none() && !self.sees(importer, name) {
+            self.diagnostics
+                .push(self.unknown_module(importer, name, span));
+            return None;
+        }
         if local.is_none() && !self.from_packages.contains_key(name) {
-            match self.builtins().iter().find(|i| i.module == name) {
-                Some(builtin) => {
-                    self.from_packages.insert(name.to_owned(), builtin.clone());
-                }
+            match self.built_in_interface(name) {
+                Some(builtin) => self.add_built_in(name, builtin),
                 None if self.expressions_failed.contains(name) => {}
-                None => self.diagnostics.push(self.unknown_module(name, span)),
+                None => self
+                    .diagnostics
+                    .push(self.unknown_module(importer, name, span)),
             }
         }
         let private = local
@@ -458,6 +485,13 @@ impl Loader<'_> {
             );
         }
     }
+}
+
+/// Whether `module` is one of the modules of an implicit package that the
+/// run has built in: a package directory never provides it again, so `std`
+/// loaded as a package adds only the modules its `src/modules.txt` leaves out.
+pub(super) fn built_in(module: &str) -> bool {
+    types::implicit_package_of(module).is_some()
 }
 
 include!("imports_application.rs");

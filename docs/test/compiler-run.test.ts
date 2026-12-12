@@ -35,7 +35,7 @@ test("preparation emits once and never starts a runtime before its result is exe
     const signal = new AbortController().signal;
     const preparing = bridge.prepareRun("source", "release", signal);
     const compiler = RunWorker.instances[0]!;
-    assert.deepEqual(compiler.messages, [{ action: "build", source: "source", profile: "release", id: 1 }]);
+    assert.deepEqual(compiler.messages, [{ action: "build", source: "source", profile: "release", id: 1, packages: ["std"] }]);
     assert.equal(RunWorker.instances.length, 1);
     compiler.reply({ id: 1, result: built });
     const prepared = await preparing;
@@ -62,7 +62,7 @@ test("canceling queued preparation removes the build without starting a runtime"
     const compiler = RunWorker.instances[0]!;
     compiler.reply({ id: 1, result: [] });
     await busy;
-    assert.deepEqual(compiler.messages, [{ action: "check", source: "busy", id: 1 }]);
+    assert.deepEqual(compiler.messages, [{ action: "check", source: "busy", id: 1, packages: ["std"] }]);
     assert.equal(RunWorker.instances.length, 1);
   });
 });

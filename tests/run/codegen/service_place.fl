@@ -2,6 +2,9 @@
 // handler, as an arm of a handler; for a service of a layer where it is called.
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 service Prefix =
   prefix : Unit ->{} String
 

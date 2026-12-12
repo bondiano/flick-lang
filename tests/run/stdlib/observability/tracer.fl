@@ -3,6 +3,12 @@
 // outside it stays with the native tracer.
 module App.Main exposing (main)
 
+import Tracer
+import Host
+import Otlp
+import Effect
+import Platform
+
 start : Unit ->{Async} Float
 foreign start from "./receiver.mjs" "start"
   arity 0

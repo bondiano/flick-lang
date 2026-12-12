@@ -1,5 +1,9 @@
 module Main exposing (main)
 
+import Config
+import Host
+import Platform
+
 type alias Server = { host : String; port : Float }
 
 server : Config.Config Server

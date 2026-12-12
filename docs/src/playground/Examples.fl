@@ -8,4 +8,6 @@ type alias Example = {
   name : String
   name_ru : String
   source : String
+  /// The official packages it selects.
+  packages : List String
 }

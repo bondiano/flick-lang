@@ -4,6 +4,11 @@
 // the parse read.
 module App.Main exposing (main)
 
+import Host
+import Cli
+import Config
+import Platform
+
 type alias Options = { region : String }
 
 /// A fake `Host.Environment` of the pairs.

@@ -3,6 +3,9 @@
 // body, in that order, and a failure to build the layer is the client's.
 module Language.TypeServices exposing (tests)
 
+import Test
+import Ref
+
 service Log =
   line : String ->{} Unit
 

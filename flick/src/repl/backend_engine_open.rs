@@ -1,6 +1,7 @@
 //! Constructors for [`BackendReplEngine`].
 
 use std::collections::BTreeSet;
+use std::env;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -11,7 +12,7 @@ use flick_backend::{BackendPin, Environment, OptionValue, Profile};
 use flick_core::repl::PrintOptions;
 
 use super::backend_engine::BackendReplEngine;
-use super::backend_prepare::session_for_backend;
+use super::backend_prepare::{attach_graph, session_for_backend};
 use super::backend_replay::ReplayState;
 use super::backend_session::{SessionRunner, TempSessionDir};
 use super::backend_types::capability_label;
@@ -141,7 +142,12 @@ impl BackendReplEngine {
         session_dir: TempSessionDir,
         runner: SessionRunner,
     ) -> Self {
-        let session = session_for_backend(&backend.describe(), environment.clone(), &options);
+        let mut session = session_for_backend(&backend.describe(), environment.clone(), &options);
+        // phrases see what the project declares, or outside one `std` with
+        // its prelude, as the VM session's do
+        if let Some(dir) = project_root.clone().or_else(|| env::current_dir().ok()) {
+            attach_graph(&mut session, &dir);
+        }
         Self {
             name,
             backend,

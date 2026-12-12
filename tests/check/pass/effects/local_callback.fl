@@ -12,6 +12,8 @@ module App.LocalCallback exposing (
   use_outer,
 )
 
+import Ref
+
 service Log =
   info : String ->{} Unit
 

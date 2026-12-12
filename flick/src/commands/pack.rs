@@ -19,11 +19,9 @@ use flick_backend::Verb;
 #[cfg(feature = "wasm-backends")]
 use flick_backend::command::{self, Argument, Style};
 use flick_core::diagnostics::{Code, Diagnostic, Severity, codes};
-use flick_core::implicit_packages::is_implicit_package;
 use flick_core::project::config::Kind;
 use flick_core::project::{self, Project, cache};
 use flick_core::source::SourceMap;
-use flick_core::types;
 
 use self::artifacts::{collect_backend_artifacts, move_backend_artifacts, verify_interfaces};
 use super::build::{self, BuildCommand};
@@ -67,24 +65,6 @@ pub fn pack(options: &PackArguments, global: &GlobalArguments) -> Outcome {
         }
     };
     let root = &project.root;
-
-    // An implicit package's modules are built in, so building them as a user
-    // project would clash with themselves: checking them as built-in is the build.
-    if project
-        .config
-        .package
-        .as_ref()
-        .is_some_and(|p| is_implicit_package(&p.name))
-    {
-        if let Err(diagnostic) = builtins::prepare() {
-            return Outcome {
-                sources: SourceMap::default(),
-                diagnostics: vec![diagnostic],
-            };
-        }
-        let _ = types::builtins();
-        return implicit_tarball(&project, &options.output.out_dir);
-    }
 
     let host = FsHost::new();
     let (backend, choice, target_overridden) =
@@ -499,28 +479,6 @@ fn pack_arguments(
         });
     }
     arguments
-}
-
-/// Writes the deterministic source tarball of an implicit package.
-fn implicit_tarball(project: &Project, out_dir: &str) -> Outcome {
-    let Some(package) = &project.config.package else {
-        return failure(
-            codes::P032,
-            "`flick pack` packs a library with `[package] name` and `version`".to_owned(),
-        );
-    };
-    match tarball::write(
-        project,
-        &package.name,
-        &package.version,
-        &global_path(out_dir),
-    ) {
-        Ok((file, sha)) => {
-            println!("{sha}  {}", file.display());
-            Outcome::default()
-        }
-        Err(err) => failure(codes::P013, format!("cannot write the tarball: {err}")),
-    }
 }
 
 /// The `todo`s and `echo`s a package must not ship, as errors.

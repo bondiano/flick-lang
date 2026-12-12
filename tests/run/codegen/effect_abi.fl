@@ -4,6 +4,9 @@
 // sign, NaN and infinity.
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 is_effect : Eff none none Float -> Bool
 foreign pure is_effect from "./effect_abi.mjs" "isEffect"
 

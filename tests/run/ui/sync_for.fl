@@ -2,6 +2,11 @@
 // atoms of the reader that built it, and a strict list reads them at once.
 module App.Main exposing (main)
 
+import Atom
+import Host
+import Platform
+import Ui.Server
+
 first : Atom.Writable Float
 let first = Atom.make 1
 

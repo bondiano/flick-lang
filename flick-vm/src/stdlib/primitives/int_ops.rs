@@ -1,4 +1,4 @@
-//! Counted `Int` primitive implementations (`packages/core/src/Int.fl`).
+//! Counted `Int` primitive implementations (`packages/std/src/Int.fl`).
 
 use flick_core::ir::Lit;
 use flick_core::ir::memory::IntIntrinsic;

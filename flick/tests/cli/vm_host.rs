@@ -152,6 +152,9 @@ module App.Main exposing (main)
 import File
 import FileSystem
 import PlatformError
+import Host
+import Platform
+import Ref
 
 main : Unit ->{Host.Random, Host.Console, Async; AppError} Unit
 let main () =
@@ -249,6 +252,8 @@ fn vm_host_child_process_fixture_matches_expected_stdout() {
         &repo,
         &[
             "run",
+            "--project",
+            "tests/run/flick.toml",
             "--target",
             "vm",
             "tests/run/stdlib/process/child_process.fl",
@@ -279,8 +284,10 @@ target = "vm"
 environment = "vm/native"
 
 [dependencies]
+std = "{}"
 vm-host = {{ path = "{}" }}
 "#,
+        env!("CARGO_PKG_VERSION"),
         vm_host_pkg.display()
     );
     let main = r#"
@@ -289,6 +296,8 @@ module App.Main exposing (main)
 import File
 import FileSystem
 import Vm.Host
+import Host
+import Platform
 
 main : Unit ->{Host.Random, Host.Console, Async; AppError} Unit
 let main () =
@@ -332,6 +341,8 @@ module App.Main exposing (main)
 
 import FileSystem
 import PlatformError
+import Host
+import Platform
 
 tag_of : PlatformError.PlatformError -> String
 let tag_of err =
@@ -528,6 +539,8 @@ const DETERMINISM_MAIN: &str = r"
 module App.Main exposing (main)
 
 import Random
+import Host
+import Platform
 
 main : Unit ->{Host.Random, Host.Console, Async; AppError} Unit
 let main () =

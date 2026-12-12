@@ -508,6 +508,8 @@ include!("hover_tests_navigation.rs");
 fn expression_hole_hover_shows_inferred_parameter_type() {
     let source = "module App.Holes exposing (wrapped, mapped, nested)
 
+import List
+
 type Pair a b = Pair a b
 
 label : String -> String -> String -> String

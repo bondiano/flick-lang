@@ -5,8 +5,10 @@
 module App.Main exposing (main)
 
 import Float32
+import Host
 import Int64
 import Int8
+import Platform
 import UInt64
 
 flag : String -> Option Bool

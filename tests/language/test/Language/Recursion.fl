@@ -4,6 +4,8 @@
 // frames of `sum_to`, Go's grows, so deeper is not portable).
 module Language.Recursion exposing (tests)
 
+import Test
+
 count : Int -> Int -> Int
 let rec count n acc = if n == 0 then acc else count (n - 1) (acc + 1)
 

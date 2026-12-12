@@ -13,3 +13,9 @@ target = "js"
 
 [target.js]
 runtime = "effect"
+
+# the laws test imports `Monoids`, a module of `std`: this repository's,
+# not the release a compiler fetches
+[dependencies]
+std = { path = "../../packages/std" }
+cli = "0.3.0"

@@ -259,6 +259,11 @@ fn counted_unsafe_record_schema_sorts_fields_canonically_with_zero_leaks() {
 module App.Main exposing (main)
 
 import Codec
+import Host
+import Schema
+import Json
+import Arbitrary
+import Platform
 
 main : Unit ->{Host.Console; AppError} Unit
 let main () =
@@ -311,7 +316,14 @@ fn counted_filter_equals_strict_uses_structural_same_value_with_zero_leaks() {
     let source = r#"
 module App.Main exposing (main)
 
+import Ref
 import Codec
+import Host
+import Filter
+import Schema
+import JsonPatch
+import Json
+import Platform
 
 main : Unit ->{Host.Console} Unit
 let main () =

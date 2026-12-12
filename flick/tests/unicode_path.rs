@@ -17,6 +17,9 @@ use common::{APP, flick_in, project};
 /// argument is a defect on line 5 (`divide` is exposed, so it keeps it).
 const MAIN: &str = "module App.Main exposing (divide, main)
 
+import Host
+import Platform
+
 divide : Int -> Int ->{} Int
 let divide a b =
   Int.unsafe_div a b
@@ -29,6 +32,9 @@ let main () =
 ";
 
 const TESTS: &str = "module App.MainTest exposing (tests)
+
+import Test
+import Gen
 
 tests : List Test.Test
 let tests =
@@ -99,7 +105,7 @@ fn a_project_builds_runs_and_tests_under_a_non_ascii_path() {
             "{emit}: {stderr}"
         );
         assert!(
-            stderr.contains("Main.fl:5"),
+            stderr.contains("Main.fl:8"),
             "{emit}: the stack names the .fl: {stderr}"
         );
         // Node names the source by its absolute path: the directory survives the source map

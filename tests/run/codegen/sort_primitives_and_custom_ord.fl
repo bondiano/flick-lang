@@ -1,6 +1,9 @@
 // Primitive List.sort / List.sort_by fast paths and user-defined Ord dispatch.
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 type Rev = Rev Int
 
 instance Eq Rev =

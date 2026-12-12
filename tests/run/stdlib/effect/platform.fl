@@ -4,6 +4,11 @@
 module App.Main exposing (main)
 
 import Terminal exposing (Terminal)
+import Path
+import PlatformError
+import Host
+import Platform
+import Stdio
 
 show_parsed : Path.Parsed -> String
 let show_parsed p = String.join "|" [p.root, p.dir, p.base, p.ext, p.name]

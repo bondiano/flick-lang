@@ -6,6 +6,8 @@ use super::tests::fixture_of;
 
 const HEAD: &str = "module App.Main exposing (..)
 
+import List
+
 type alias Address = { city : String; zip : String }
 
 type alias Profile = { bio : String }

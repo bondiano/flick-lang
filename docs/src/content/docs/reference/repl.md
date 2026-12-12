@@ -25,6 +25,11 @@ In a terminal, the prompt appears at once and the standard library loads
 in the background while you type. After each phrase, the right side of the
 prompt shows the backend and how long the phrase took.
 
+Inside a project, phrases see the packages its `flick.toml` declares, on every
+backend and in `:compare`. Outside a project, they see the language and `std`
+with its prelude; a module of another official package, such as `Http.Method`,
+is `FLICK-R021` until you start the REPL in a project that declares it.
+
 ### Options
 
 | Option | Behavior |
@@ -36,7 +41,11 @@ prompt shows the backend and how long the phrase took.
 | `--project <path>`, `-p <name>` | Runs in the named project directory (or nearest enclosing `flick.toml` by default) or workspace member; automatically loads project modules on the VM target and scopes history per canonical project root. |
 | `--watch` | Watches project and `:load`ed `.fl` files and hot-swaps compatible edits on save without disturbing the active prompt. |
 | `--listen [stdio\|<path>\|tcp]` | Serves one shared project session over the versioned `flick-repl/0.1` Content-Length JSON-RPC protocol (`0600` Unix socket in the project cache directory by default, localhost TCP with a bearer token on Windows or `--listen tcp`, or `--listen stdio` for editor-spawned servers). |
-| `--connect [<path>\|tcp]` | Attaches a terminal or piped client to a running `flick repl --listen` server. |
+| `--connect [<path>\|tcp]` | Attaches a streaming terminal or one-shot client to a running `flick repl --listen` server; streams broadcast `output`, `=> <value> : <type>` results, `file:line:col` diagnostics, and `[<backend>]` state updates, and forwards `Ctrl-C` (`SIGINT`) as a non-blocking `interrupt` RPC without closing the terminal. |
+| `--start` | With `--connect`, starts a background project `flick repl --listen` server automatically when none is listening. |
+| `--file <path> --line <n>` | With `--connect`, extracts the top-level declaration or bare expression covering 1-based line `<n>` of `<path>` and evaluates it with its original file span. |
+| `--eval-file <path>` | With `--connect`, evaluates all top-level declarations and bare expressions of `<path>` in order via `evalBuffer`. |
+| `--interrupt`, `--restart`, `--status` | One-shot `--connect` control flags sending `interrupt`, `restart`, or `describe` RPCs. |
 | `--attach [<addr>]` | Connects to a running VM process started with `flick run --target vm --attach` (owner-only Unix socket by default, `<socket-path>`, or `tcp://host:port`). |
 | `--attach-token-file <path>` | Reads the owner-only authentication token file when connecting to a TCP `--attach` endpoint. |
 | `--color auto\|always\|never`, `--diagnostics human\|json` | Controls ANSI styling and diagnostic formatting (see [Command line](../cli/)). |
@@ -58,7 +67,7 @@ Each submitted phrase is compiled incrementally as its own virtual module
   value. Re-declaring a name shadows the previous binding in later phrases while
   existing closures keep referencing the earlier definition.
 - **Modules** a phrase declares stay in scope under their own names: a
-  functor application (`module Wrapped = Make(Prelude)`), a module alias
+  functor application (`module Wrapped = Make(Std.Base)`), a module alias
   (`module L = List`) and a parameterized module
   (`module Make(K : Identity) : Wrapper =` with its members indented below).
   Declaring the name again replaces the module in later phrases. An inline
@@ -88,6 +97,7 @@ auto-awaits an `Eff` task if needed, and binds the resulting pure value into
 the session so later phrases can read it without re-running the effect:
 
 ```text
+flick> import Host
 flick> let! t = Host.Clock.current_time_millis ()
 flick> t > 0.0
 true : Bool
@@ -366,10 +376,15 @@ backends:
   FBIP reuse, RC ops, and peak live objects; `:profile [--interval <n>]
   [--folded <file>] <expr>` samples VM frames with source locations and optional
   flamegraph folded output.
-- **Editor protocol (`--listen` / `--connect`)**: serves one shared project
-  session over `flick-repl/0.1` Content-Length JSON-RPC (`describe`, `eval`,
-  `evalBuffer`, `complete`, `typeAt`/`hover`, `inspect`, `interrupt`, `restart`,
-  `setBackend`, `history`, `shutdown`).
+- **Editor protocol (`--listen` / `--connect`) and clients**: serves one shared
+  project session over `flick-repl/0.1` Content-Length JSON-RPC (`describe`,
+  `eval`, `evalBuffer`, `phraseAt`, `complete`, `typeAt`/`hover`, `inspect`,
+  `interrupt`, `restart`, `setBackend`, `history`, `shutdown`), evaluating both
+  declarations and bare expressions in order with exact file spans. First-party
+  clients ship for VS Code (`editors/vscode/`), Zed (`editors/zed/` slash
+  command `/flick-repl` and `tasks.json`), and Emacs
+  (`editors/emacs/flick-repl.el`); see [Editors — Interactive
+  REPL](../editor/#interactive-repl).
 - **Process attach (`--attach`)**: connects to a live VM process started with
   `flick run --target vm --attach [addr]` (off by default in all profiles; uses
   an owner-only `0600` Unix socket checking peer UID by default, or an explicit
@@ -420,7 +435,9 @@ The [browser REPL](../../repl/) runs the WebAssembly compiler (`ReplSession`)
 against a sandboxed `flick-vm-wasm` worker (with fuel, memory, and wall-time
 limits and a browser host without filesystem or C ABI) and can switch to a live
 `rt` JavaScript worker with `:backend js` or the toolbar toggle using the same
-plain-data `let!` transfer rules.
+plain-data `let!` transfer rules. Its phrases see `std` until you add other
+official packages in the toolbar's **Packages** picker; a change starts the
+session again, and a share link keeps the selection.
 
 The transcript exposes an ARIA `log` region with polite live announcements, and
 focus returns to the phrase input after submitting, stopping, or resetting.

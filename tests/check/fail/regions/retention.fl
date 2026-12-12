@@ -3,6 +3,11 @@
 // work holding a shorter region cannot be registered with a longer owner.
 module App.Retention exposing (..)
 
+import Effect
+import Resource
+import Channel
+import Events
+
 type Raw
 
 make_conn : String ->{} Raw
@@ -32,10 +37,10 @@ let listener owner h = Events.listen owner (Events.queue 8) report h
 
 managed : Fiber.Owner s -> (Eff none none Float)^c ->{Scope s} Unit
 let managed _ t = ignore (Resource.manual t)
-//~ FLICK-G003 @15:21-15:40
-//~ FLICK-G003 @18:26-18:50
-//~ FLICK-G003 @21:28-21:48
-//~ FLICK-G003 @24:27-24:51
-//~ FLICK-G003 @31:24-31:37
-//~ FLICK-G003 @34:27-34:42
-//~ FLICK-G003 @28:34-28:50
+//~ FLICK-G003 @20:21-20:40
+//~ FLICK-G003 @23:26-23:50
+//~ FLICK-G003 @26:28-26:48
+//~ FLICK-G003 @29:27-29:51
+//~ FLICK-G003 @36:24-36:37
+//~ FLICK-G003 @39:27-39:42
+//~ FLICK-G003 @33:34-33:50

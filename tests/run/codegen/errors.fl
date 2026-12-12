@@ -2,6 +2,9 @@
 // the error to the caller, and a defect is not a typed failure.
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 type error NotFound = NotFound Float
 
 type error Denied = Denied String

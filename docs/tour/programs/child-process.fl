@@ -1,6 +1,7 @@
 module Main
 
 import Test exposing (expect, to)
+import ChildProcess
 
 test "reads the lines a command writes" {
   let lines = ChildProcess.lines (ChildProcess.make "printf" ["%s\n", "Ada", "Grace"])

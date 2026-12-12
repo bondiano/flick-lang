@@ -3,6 +3,12 @@
 // and a URL whose field fails its refined check parses to `None`.
 module App.Main exposing (main)
 
+import Checks
+import Arbitrary
+import Host
+import App
+import Platform
+
 refined type Slug = String where Checks.non_empty
   deriving Eq, Show, Schema
 

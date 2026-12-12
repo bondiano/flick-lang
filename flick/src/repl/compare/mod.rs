@@ -8,6 +8,8 @@ pub mod parse;
 #[cfg(test)]
 mod tests;
 
+#[cfg(feature = "vm")]
+use std::env;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
@@ -17,6 +19,8 @@ use flick_core::repl::{PrintOptions, PrintableValue};
 use flick_core::types::Type;
 
 use super::backend_engine::BackendReplEngine;
+#[cfg(feature = "vm")]
+use super::backend_prepare::attach_graph;
 use super::backend_switch::BackendResolver;
 use super::engine::{EngineResponse, ReplEngine};
 #[cfg(feature = "vm")]
@@ -231,6 +235,11 @@ fn open_one_target(
 #[cfg(feature = "vm")]
 fn open_vm_target(config: &CompareConfig) -> TargetBackend {
     let mut vm = VmReplEngine::with_print_options(config.print_options);
+    // phrases see what the project declares, or outside one `std` with its
+    // prelude, as the other backends' sessions do
+    if let Ok(dir) = env::current_dir() {
+        attach_graph(&mut vm.session, &dir);
+    }
     vm.set_max_value_bytes(config.max_value_bytes);
     vm.set_timeout(config.timeout);
     TargetBackend::Vm(Box::new(vm))

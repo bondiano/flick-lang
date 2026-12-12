@@ -52,7 +52,7 @@ fn the_render_of_a_component_sees_its_props_and_the_names_of_its_setup() {
 
 #[test]
 fn a_ui_block_is_code_of_the_user_to_an_editor() {
-    let source = "module App.V exposing (view)\n\nview : Ui.View Float\nlet view =\n  Ui.view (fun n -> ui {\n    let shown = show n\n    paragraph\n      text shown\n  })\n";
+    let source = "module App.V exposing (view)\n\nimport Ui\n\nview : Ui.View Float\nlet view =\n  Ui.view (fun n -> ui {\n    let shown = show n\n    paragraph\n      text shown\n  })\n";
     let f = fixture_of(&[("src/App/V.fl", source)]);
     let ide = f.ide();
     let file = f.file("App.V");

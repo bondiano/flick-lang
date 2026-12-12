@@ -6,6 +6,8 @@
 module Language.TypedLists exposing (tests)
 
 import Test
+import Codec
+import Json
 
 type Tag = TagA Int | TagB (List Int) | TagEmpty
   deriving Eq, Ord, Hash, Show, Schema

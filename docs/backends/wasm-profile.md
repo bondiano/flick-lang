@@ -60,7 +60,7 @@ the `b` starts at byte 5 and UTF-16 index 3. Use a boundary conversion when
 slicing the author's text. During a call, the guest allocator must support
 a resize as well as an initial allocation. Wasmtime can reserve twice the
 input UTF-8 byte length, transcode and shrink the buffer.
-[Flick strings](../../packages/core/src/String.fl) ·
+[Flick strings](../../packages/std/src/String.fl) ·
 [Plugin spans](../../flick-plugin/wit/plugin.wit)
 
 ## Calls and host capabilities

@@ -10,6 +10,11 @@ import Crypto
 import Host
 import Json
 import Schema
+import Std.Base exposing (field, ignore_extra_fields, optional_field)
+import Float
+import Option
+import Result
+import String
 
 /// Why a token was refused.
 type Problem = Malformed | BadSignature | Expired

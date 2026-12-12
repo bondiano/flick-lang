@@ -6,6 +6,9 @@
 // before its own resources; a failing region still releases.
 module App.Main exposing (main)
 
+import Host
+import Resource
+
 type error Oops = Oops String
 
 /// Prints through the trusted host adapter: a finalizer that prints may

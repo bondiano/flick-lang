@@ -6,3 +6,8 @@ source-dir = "."
 
 [target.js]
 runtime = "effect"
+
+[dependencies]
+std = "0.3.0"
+ui = "0.3.0"
+js = "0.3.0"

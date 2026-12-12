@@ -175,7 +175,7 @@ fn all_canonical_number_and_minmax_bindings_require_the_complete_exact_adapter()
         }
     }
     assert_eq!(
-        accepted_copies, 4,
+        accepted_copies, 5,
         "one explicit input-copy variant for each registered Number binding"
     );
     seen.sort_unstable();
@@ -185,9 +185,10 @@ fn all_canonical_number_and_minmax_bindings_require_the_complete_exact_adapter()
             ("BigInt", "to_number", "Number"),
             ("Float", "max", "flickMax"),
             ("Float", "min", "flickMin"),
-            ("Instances", "float_of_int", "Number"),
             ("Int", "to_float", "Number"),
             ("Numeric", "float_of_bigint", "Number"),
+            ("Numeric", "float_of_int", "Number"),
+            ("Std.Base", "float_of_int", "Number"),
         ]
     );
 }
@@ -225,9 +226,10 @@ fn no_evidence_entrypoint_does_not_guess_scalar_domains_from_builtin_names() {
             ("BigInt", "to_number"),
             ("Float", "max"),
             ("Float", "min"),
-            ("Instances", "float_of_int"),
             ("Int", "to_float"),
             ("Numeric", "float_of_bigint"),
+            ("Numeric", "float_of_int"),
+            ("Std.Base", "float_of_int"),
         ]
     );
 }

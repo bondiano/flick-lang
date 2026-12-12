@@ -43,6 +43,9 @@ module TryUnitBench exposing (
   run_try_unused_capture
 )
 
+import Int
+import Ref
+
 effect Config =
   limit : Unit ->{} Int
 

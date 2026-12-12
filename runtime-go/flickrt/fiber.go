@@ -297,22 +297,34 @@ func LiftStage(fromEff, toEff bool, result func(Value) Value) func(Value) Value 
 		return v
 	}
 	return func(f Value) Value {
-		return Fn(func(fb *Fiber, x Value) Value {
-			switch {
-			case fromEff && toEff && result != nil:
-				return Eff(func(fb *Fiber) Value { return result(Run(fb, Apply(fb, f, x))) })
-			case fromEff && toEff:
-				return Apply(fb, f, x)
-			case toEff:
-				return Eff(func(fb *Fiber) Value { return lifted(Apply(fb, f, x)) })
-			case fromEff:
+		switch {
+		case fromEff && toEff && result != nil:
+			return DirectOp1(func(fb *Fiber, x Value) Value {
+				if g, ok := f.(DirectOp1); ok {
+					return result(g(fb, x))
+				}
+				return result(Run(fb, Apply(fb, f, x)))
+			})
+		case fromEff && toEff:
+			if _, ok := f.(DirectOp1); ok {
+				return f
+			}
+			return Fn(func(fb *Fiber, x Value) Value { return Apply(fb, f, x) })
+		case toEff:
+			return DirectOp1(func(fb *Fiber, x Value) Value { return lifted(Apply(fb, f, x)) })
+		case fromEff:
+			return Fn(func(fb *Fiber, x Value) Value {
 				if fb == nil {
 					fb = rootFiber()
 				}
+				if g, ok := f.(DirectOp1); ok {
+					Check(fb)
+					return lifted(g(fb, x))
+				}
 				return lifted(Run(fb, Apply(fb, f, x)))
-			}
-			return lifted(Apply(fb, f, x))
-		})
+			})
+		}
+		return Fn(func(fb *Fiber, x Value) Value { return lifted(Apply(fb, f, x)) })
 	}
 }
 

@@ -3,6 +3,9 @@
 // `scope` inside them, so the finalizer runs before they are released.
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 service Journal =
   write : String ->{Host.Console} Unit
 

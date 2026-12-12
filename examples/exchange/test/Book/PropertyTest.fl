@@ -4,6 +4,9 @@ import Book.Book as Book exposing (Book)
 import HashMap exposing (HashMap)
 import Book.Order exposing (Side(..), Price(..), Order, Command(..), Event(..))
 import Book.Reference as Reference
+import Gen
+import EqHash
+import Test
 
 /// A command as numbers: its kind, side, price and quantity. Few prices
 /// and small quantities make many crossings and many orders at one price.

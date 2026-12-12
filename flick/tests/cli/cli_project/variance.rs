@@ -101,10 +101,28 @@ type alias Pair a b = (a, b)
             && prelude_text.contains("class Show : a (-, contravariant)\n")
             && prelude_text.contains("class Eq : a (-, contravariant)\n")
             && prelude_text.contains("class Ord : a (-, contravariant)\n")
-            && prelude_text.contains("class Into : a (-, contravariant), b (+, covariant)\n")
-            && prelude_text.contains("class Semigroup : a (inv, invariant)\n")
             && prelude_text.contains("class Functor : f (inv, invariant)\n"),
         "{prelude_text}"
+    );
+}
+
+/// The classes that left the language for `std`'s `Std.Base`, a built-in
+/// module too, keep their variance.
+#[test]
+fn inspect_variance_covers_the_classes_of_std_base() {
+    let source = "module Lib.Var exposing (one)\n\none : Int\nlet one = 1\n";
+    let dir = project(
+        "cli_inspect_variance_std_base",
+        // a project inspects the modules of the packages it declares
+        &[("flick.toml", STD_LIB), ("src/Lib/Var.fl", source)],
+    );
+    let base = flick_in(&dir, &["inspect", "Std.Base", "--emit", "variance"]);
+    assert_eq!(code(&base), Some(0), "{base:?}");
+    let base_text = String::from_utf8_lossy(&base.stdout);
+    assert!(
+        base_text.contains("class Into : a (-, contravariant), b (+, covariant)\n")
+            && base_text.contains("class Semigroup : a (inv, invariant)\n"),
+        "{base_text}"
     );
 }
 

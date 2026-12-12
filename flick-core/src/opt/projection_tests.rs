@@ -241,7 +241,7 @@ fn a_projection_of_another_module_is_inlined_from_its_summary() {
     let js = with_lib(
         LIB,
         "module App exposing (one, all, labels)\n\n\
-         import Lib exposing (User)\n\n\
+         import List\nimport Lib exposing (User)\n\n\
          one : User -> String\nlet one u = Lib.city u\n\n\
          all : List User -> List String\nlet all users = List.map Lib.city users\n\n\
          labels : List User -> List String\nlet labels users = List.map Lib.label users\n",

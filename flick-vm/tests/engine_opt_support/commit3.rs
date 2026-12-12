@@ -41,6 +41,8 @@ let run_plan_batch rounds =
 const CURRIED_TAIL_BENCH_SRC: &str = r"
 module CurriedTailBench exposing (run_bench)
 
+import Int
+
 clamp_step : Int -> Int -> Int -> Int
 let clamp_step scale bias x = x * scale + bias
 
@@ -167,6 +169,8 @@ fn commit3_short_apply_and_tail_fwd_lower_mtl_and_curried_counters() {
 
 const MUT_VAR_TAIL_SAFETY_SRC: &str = r"
 module MutVarTailSafety exposing (run_var_check)
+
+import Int
 
 invoke_fn : (Int -> Int) -> Int -> Int
 let invoke_fn f x = f x

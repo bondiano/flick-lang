@@ -2,6 +2,9 @@
 // the caller's region on each call, for an `Int` and a `String` slot alike.
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 type alias Slot a = { mut value : List a }
 
 slot : Unit ->{mut s} Local s (Slot a)

@@ -175,6 +175,8 @@ Docker from Flick with `ChildProcess`, migrates it, and stops it after the
 last test.
 
 ```flick
+import Test
+
 tests : List Test.Test
 let tests = [Test.suite "the API over PostgreSQL" services (accounts ++ publishing)]
 ```

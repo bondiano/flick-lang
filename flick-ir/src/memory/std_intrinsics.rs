@@ -37,7 +37,7 @@ impl FixedWidthIntrinsic {
     }
 }
 
-/// Pure 32-bit signed integer intrinsics for `packages/core/src/Int.fl`.
+/// Pure 32-bit signed integer intrinsics for `packages/std/src/Int.fl`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum IntIntrinsic {
     Parse,
@@ -77,7 +77,7 @@ impl IntIntrinsic {
     }
 }
 
-/// Pure binary64 float intrinsics for `packages/core/src/Float.fl` and `String.to_number`.
+/// Pure binary64 float intrinsics for `packages/std/src/Float.fl` and `String.to_number`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum FloatIntrinsic {
     IsNaN,
@@ -136,7 +136,7 @@ impl BigIntIntrinsic {
     }
 }
 
-/// Pure string intrinsics for `packages/core/src/String.fl`.
+/// Pure string intrinsics for `packages/std/src/String.fl`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum StringIntrinsic {
     Trim,
@@ -236,7 +236,7 @@ impl StringIntrinsic {
     }
 }
 
-/// Pure non-callback list and `NonEmpty` intrinsics for `packages/core/src/List*.fl`.
+/// Pure non-callback list and `NonEmpty` intrinsics for `packages/std/src/List*.fl`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ListIntrinsic {
     Length,

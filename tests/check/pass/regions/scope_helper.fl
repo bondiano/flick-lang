@@ -4,6 +4,8 @@
 // (`formal/Formal/Live/Mode.lean`, `TypingMode.use`).
 module App.ScopeHelper exposing (..)
 
+import FiberSet
+
 type File (s : Region)
 
 service Files =

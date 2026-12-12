@@ -28,11 +28,13 @@ fn text(bytes: &[u8]) -> String {
 /// functor is reported once, on its own name, without generated module names.
 #[test]
 fn a_functor_applies_across_phrases_and_an_unknown_one_reports_once() {
+    // `identity` is std's, in its module `Std.Base`
     let ok = run_evals(&[
+        "import Std.Base",
         "type module Identity =\n  identity : forall a. a -> a\n",
         "type module Wrapper =\n  label : String -> String\n",
         "module Make(K : Identity) : Wrapper =\n  label : String -> String\n  let label name = \"wrapped(\" ++ K.identity name ++ \")\"\n",
-        "module Wrapped = Make(Prelude)",
+        "module Wrapped = Make(Std.Base)",
         "Wrapped.label \"a\"",
     ]);
     let (out, err) = (text(&ok.stdout), text(&ok.stderr));

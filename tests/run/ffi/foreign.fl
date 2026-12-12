@@ -4,6 +4,9 @@
 module App.Main exposing (main)
 
 import File exposing (Path)
+import Js
+import Host
+import Platform
 
 // JS gets the number itself
 unboxed type UserId = UserId Float

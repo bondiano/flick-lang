@@ -3,6 +3,9 @@
 // of the work, or the fallback's own, goes out.
 module Language.TypeErrorRows exposing (tests)
 
+import Test
+import Ref
+
 type error Missing = Missing String
   deriving Show
 

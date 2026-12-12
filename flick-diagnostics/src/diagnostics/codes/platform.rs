@@ -126,4 +126,5 @@ codes_part! {
     P065 = Project 65, "unknown or incompatible environment host";
     P066 = Project 66, "unknown environment tag in condition";
     P067 = Project 67, "the backend has no client entry runner for this";
+    P068 = Project 68, "an official package declares roles of another version";
 }

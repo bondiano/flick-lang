@@ -2,6 +2,9 @@
 // may name the service of another module by a name of its own.
 module App.Aliases exposing (..)
 
+import Reactivity.Atom
+import Ui.Server
+
 type error Oops = Oops
 
 service Clock =

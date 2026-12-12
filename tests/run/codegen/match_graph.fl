@@ -5,6 +5,9 @@
 // first alternative that matches.
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 type Shape = Dot | Line Int | Pair Shape Shape
 
 say : String ->{Host.Console} Unit

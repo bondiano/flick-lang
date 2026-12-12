@@ -1,5 +1,8 @@
 module Main exposing (main)
 
+import Host
+import Platform
+
 service Log =
   info : String ->{Host.Console} Unit
 

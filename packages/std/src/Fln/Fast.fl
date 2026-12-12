@@ -4,6 +4,10 @@ private module Fln.Fast exposing (..)
 import Fln.Lex as Lex
 import Fln.Lex.Text as LexText
 import Fln.Parse as Parse
+import Std.Base exposing (into)
+import Float
+import Option
+import String
 
 /// Value constructors for the unspanned fast path.
 type alias FastBuilders a = {

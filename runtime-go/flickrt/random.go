@@ -17,8 +17,8 @@ var _ = registerHost("Host.Random", makeHostRandom)
 
 func makeHostRandom() *Record {
 	return record(Rec(
-		"next", Fn(func(_ *Fiber, _ Value) Value {
-			return Eff(func(fb *Fiber) Value { return RandomNext(fb) })
+		"next", DirectOp1(func(fb *Fiber, _ Value) Value {
+			return RandomNext(fb)
 		}),
 	))
 }

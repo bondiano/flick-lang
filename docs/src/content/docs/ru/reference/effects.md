@@ -1,6 +1,6 @@
 ---
 title: "Эффекты и ошибки"
-source_hash: 59c4907fb1dcdc8a
+source_hash: 0733672dcfbfd885
 ---
 
 Компилятор проверяет, где допустимы эффектные вызовы, какие сервисы и ошибки
@@ -233,6 +233,8 @@ type let PublicJobs = Row.MapTypes (OnTaskErrors WithoutMissing)
 В остальных позициях `none` сохраняется, например в `Eff none none a`.
 
 ```flick
+# import App
+#
 # service Log =
 #   info : String ->{} Unit
 #
@@ -724,6 +726,8 @@ let attempt body =
 созданной снаружи, он даёт `FLICK-G002`:
 
 ```flick fail G002
+# import Ref
+#
 # effect Emit a =
 #   control emit : a ->{} Unit
 # zero : Unit ->{} Int

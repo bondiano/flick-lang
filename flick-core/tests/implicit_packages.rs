@@ -63,6 +63,10 @@ impl Host for Program {
     fn display(&self, path: &Path) -> String {
         path.display().to_string()
     }
+
+    fn packages(&self) -> Option<&'static [&'static str]> {
+        Some(&["std", "extra"])
+    }
 }
 
 fn source_path(_: FileId) -> String {
@@ -112,15 +116,15 @@ fn a_second_implicit_package_is_one_more_entry_and_directory() {
     assert_eq!(types::implicit_package_of("Extra.Base"), Some("extra"));
     assert_eq!(types::implicit_package_of("Duration"), Some("std"));
     assert_eq!(types::implicit_package_of("Prelude"), None);
-    assert!(types::implicit_go_bindings().any(|(file, _)| *file == "extra.txt"));
-    assert!(types::implicit_go_bindings().any(|(file, _)| *file == "globals.txt"));
+    assert!(types::implicit_go_bindings().any(|t| (t.0, t.1) == ("extra", "extra.txt")));
+    assert!(types::implicit_go_bindings().any(|t| (t.0, t.1) == ("std", "globals.txt")));
     assert_eq!(
         types::implicit_target_dependencies().collect::<Vec<_>>(),
         [("extra", "js", "left-pad", "^1.3.0")]
     );
 
-    // a program qualifies its modules as it does any built-in one
-    let main = "module Main exposing (answer)\n\nanswer : Int\nlet answer = Extra.Base.one\n";
+    // a program imports its modules as it does those of any official package
+    let main = "module Main exposing (answer)\n\nimport Extra.Base\n\nanswer : Int\nlet answer = Extra.Base.one\n";
     let mut sources = SourceMap::default();
     let (diagnostics, compilation) = project::compile(
         &Program(main),

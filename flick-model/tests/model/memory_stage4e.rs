@@ -147,8 +147,11 @@ fn stage5_corpus_fixes_match_stdout_with_zero_leaks() {
 fn stage5_lazy_shared_and_service_child_fuel_sweep_has_zero_leaks() {
     let source = r#"
 module App.Main exposing (main)
+import Ref
 import Deferred
 import Effect
+import Host
+import Platform
 
 service Greeter =
   greet : String ->{} String
@@ -233,6 +236,12 @@ fn stage4e_stream_platform_non_host_with_zero_leaks() {
     let source = r#"
 module App.Main exposing (main)
 
+import Host
+import Stream
+import Platform
+import ByteSize
+import PubSub
+
 main : Unit ->{Host.Console, Async; AppError} Unit
 let main () =
   let encoded = Stream.mk_bytes (Stream.encode_text (Stream.make ["hi", " ", "flick"]))
@@ -276,6 +285,13 @@ let main () =
 fn stage4e_streaming_fuel_prefix_sweep_has_zero_leaks() {
     let source = r#"
 module App.Main exposing (main)
+
+import Ref
+import Host
+import Channel
+import Stream
+import Sink
+import Platform
 
 main : Unit ->{Host.Console, Async; AppError} Unit
 let main () =

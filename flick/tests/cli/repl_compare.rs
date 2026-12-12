@@ -51,7 +51,11 @@ fn run_repl_eval(evals: &[&str], extra_path: Option<&Path>) -> Output {
 fn repl_compare_reuses_plain_data_let_bang_without_rerunning_effect_and_shows_replay_build_time() {
     let let_bang = "let! text = task { Platform.stdout_line \"read-once\"; \"hello compare\" }";
     let out = run_repl_eval(
-        &[let_bang, ":compare --backends vm,js,go String.length text"],
+        &[
+            "import Platform",
+            let_bang,
+            ":compare --backends vm,js,go String.length text",
+        ],
         None,
     );
     let stdout = String::from_utf8_lossy(&out.stdout);
@@ -91,6 +95,7 @@ fn repl_compare_reuses_plain_data_let_bang_without_rerunning_effect_and_shows_re
 fn repl_compare_refuses_non_data_let_bang_naming_binding_type_and_phrase() {
     let out = run_repl_eval(
         &[
+            "import Ref",
             "let! cell = Ref.make 42",
             ":compare --backends vm,js Ref.get cell",
         ],
@@ -105,7 +110,7 @@ fn repl_compare_refuses_non_data_let_bang_naming_binding_type_and_phrase() {
         "non-data let! refusal must exit 1\nstdout:\n{stdout}\nstderr:\n{stderr}"
     );
     assert!(
-        stderr.contains("cannot compare: cell (Ref Int) from phrase 1 is a mutable Ref"),
+        stderr.contains("cannot compare: cell (Ref Int) from phrase 2 is a mutable Ref"),
         "expected exact non-data refusal naming binding, type, phrase, and reason:\n{stderr}"
     );
 }
@@ -113,7 +118,10 @@ fn repl_compare_refuses_non_data_let_bang_naming_binding_type_and_phrase() {
 #[test]
 fn repl_compare_pure_refuses_effectful_expression_before_execution() {
     let out = run_repl_eval(
-        &[":compare --pure --backends vm,js Platform.stdout_line \"must-not-print\""],
+        &[
+            "import Platform",
+            ":compare --pure --backends vm,js Platform.stdout_line \"must-not-print\"",
+        ],
         None,
     );
     let stdout = String::from_utf8_lossy(&out.stdout);

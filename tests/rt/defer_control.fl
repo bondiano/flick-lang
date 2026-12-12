@@ -3,6 +3,9 @@
 // and resuming once before abandoning does not double-run cleanup.
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 effect Yield =
   control emit : Int ->{} Unit
 

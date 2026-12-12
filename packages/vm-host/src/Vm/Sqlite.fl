@@ -1,6 +1,7 @@
 /// SQLite databases on the `vm/native` host: one connection to a database in
-/// memory or in a file, statements with positional parameters, typed errors
-/// and scoped transactions. The connection closes with the `provide` of its
+/// memory or in a file, statements with positional parameters, the checked
+/// queries of a project whose `[sql] dialect` is SQLite, typed errors and
+/// scoped transactions. The connection closes with the `provide` of its
 /// layer. A runtime built without the `sqlite` feature fails every open with
 /// `Unavailable` and says why.
 @when "vm"
@@ -19,12 +20,17 @@ module Vm.Sqlite exposing (
   file,
   query,
   execute,
+  fetch,
+  apply,
   transaction,
 )
 
-import Layer
 import Bytes exposing (Bytes)
+import Context
+import Effect
+import Layer
 import Semaphore exposing (Semaphore)
+import Sql
 
 /// A value SQLite stores: `INTEGER` as `Int64`, `REAL` as `Float`, `TEXT`
 /// as `String`, `BLOB` as `Bytes`, and `NULL`.
@@ -164,6 +170,40 @@ let query sql params = Sqlite.run_query sql params
 /// changed.
 execute : String -> List Value ->{Async, Sqlite; SqliteError} Int
 let execute sql params = Sqlite.run_execute sql params
+
+/// The placeholders of a checked query, each through its column's codec,
+/// or the parameter that could not be passed and why.
+typed_params :
+  Sql.Query Sql.Sqlite r -> Result { parameter : String; message : String } (List Value)
+foreign pure typed_params from "flick:sql" "sqliteParams"
+
+/// The rows of a checked query, each value read by the name, the type and
+/// the codec of its result, or the column that does not fit and why: a
+/// value of another storage class, `NULL` where the result is not an
+/// `Option`, a value the codec refuses.
+typed_rows : Sql.Query Sql.Sqlite r -> Rows -> Result { column : String; message : String } (List r)
+foreign pure typed_rows from "flick:sql" "sqliteRows"
+
+/// The values of the placeholders of `q`.
+encoded : Sql.Query Sql.Sqlite r ->{; Sql.EncodeError} List Value
+let encoded q =
+  match typed_params q with
+  | Ok values -> values
+  | Err e -> Fail.fail (Sql.EncodeError e)
+
+/// Runs a checked query, `Sql.bind template params`, and decodes each
+/// row: a value that does not fit its result is a `Sql.DecodeError`.
+fetch :
+  Sql.Query Sql.Sqlite r ->{Async, Sqlite; SqliteError, Sql.EncodeError, Sql.DecodeError} List r
+let fetch q =
+  let rows = Sqlite.run_query (Sql.text q) (encoded q)
+  match typed_rows q rows with
+  | Ok decoded -> decoded
+  | Err e -> Fail.fail (Sql.DecodeError e)
+
+/// Runs a checked statement and returns how many rows it changed.
+apply : Sql.Query Sql.Sqlite r ->{Async, Sqlite; SqliteError, Sql.EncodeError} Int
+let apply q = Sqlite.run_execute (Sql.text q) (encoded q)
 
 /// Undoes the writes since the innermost open transaction began and ends
 /// it. SQLite may have rolled the whole transaction back already, as after

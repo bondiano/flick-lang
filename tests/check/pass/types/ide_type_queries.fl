@@ -1,5 +1,9 @@
 module Main exposing (main, ElemOrSelf, generic)
 
+import Host
+import Platform
+import Std.Base exposing (identity)
+
 type error Missing = Missing String
 
 type error Timeout = Timeout

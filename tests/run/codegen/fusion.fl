@@ -2,6 +2,9 @@
 // release print the same: laziness, order and every rule are kept.
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 double : Int -> Int
 let double = (* 2)
 

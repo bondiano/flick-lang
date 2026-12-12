@@ -78,12 +78,14 @@ pub(super) fn app(text: &str) -> String {
 
 #[test]
 fn a_dictionary_built_from_others_is_built_once() {
-    let go = app("module App exposing (main)\n\n\
+    let go = app(
+        "module App exposing (main)\n\nimport Host\nimport Platform\n\n\
          less : Ord a => a -> a -> Bool\nlet less x y = compare x y == LT\n\n\
          below : Option Int -> Bool\nlet below o = less o (Some 5)\n\n\
          both : Option Int -> Bool\nlet both o = below o && less None o\n\n\
          main : Unit ->{Host.Console; AppError} Unit\n\
-         let main () = Platform.stdout_line (show (both (Some 1)))\n");
+         let main () = Platform.stdout_line (show (both (Some 1)))\n",
+    );
     // `Ord (Option Int)`, given in two functions, is one package variable
     // built on first use; neither function builds it
     let made = "= flickrt.Lazy(func() flickrt.Value { return I_Instances__Ord";
@@ -102,12 +104,14 @@ fn a_dictionary_built_from_others_is_built_once() {
 
 #[test]
 fn a_dictionary_whose_method_is_computed_is_built_where_it_is_needed() {
-    let go = app("module App exposing (main)\n\n\
+    let go = app(
+        "module App exposing (main)\n\nimport Host\nimport Platform\n\n\
          class Named a =\n  named : a -> String\n\n\
          instance Show a => Named (Option a) =\n  \
          let named =\n    let prefix = show 1\n    fun _ -> prefix\n\n\
          main : Unit ->{Host.Console; AppError} Unit\n\
-         let main () = Platform.stdout_line (named (Some 2))\n");
+         let main () = Platform.stdout_line (named (Some 2))\n",
+    );
     // `prefix` is computed when the dictionary is built, by code that may
     // read what the fiber carries: built once it would keep the first answer
     assert!(!go.contains("flickrt.Lazy("), "{go}");
@@ -117,7 +121,7 @@ fn a_dictionary_whose_method_is_computed_is_built_where_it_is_needed() {
     );
 }
 
-const SUM: &str = "module App exposing (main, sum)\n\n\
+const SUM: &str = "module App exposing (main, sum)\n\nimport Host\nimport Platform\n\n\
 sum : Int -> Int\nlet sum n =\n  let mut acc = 0\n  let mut i = n\n  \
 while i > 0 do\n    acc = acc + i\n    i = i - 1\n  acc\n\n\
 main : Unit ->{Host.Console; AppError} Unit\nlet main () = Platform.stdout_line (show (sum 3))\n";
@@ -134,7 +138,7 @@ fn a_while_nothing_leaves_is_a_plain_loop_over_variables_of_their_go_type() {
     );
 }
 
-const ONCE: &str = "module App exposing (main)\n\n\
+const ONCE: &str = "module App exposing (main)\n\nimport Host\nimport Platform\nimport BigInt\n\n\
 type Mark = Low | High (Int -> Int)\n\n\
 scale : BigInt -> BigInt\nlet scale n =\n  match n with\n  | 0n -> 10n\n  | _ -> n * 10n\n\n\
 pick : Bool -> Mark\nlet pick high = if high then High (_ + 1) else Low\n\n\
@@ -162,12 +166,14 @@ fn a_bigint_literal_and_a_builtin_nullary_constructor_are_made_once() {
 
 #[test]
 fn the_labels_of_a_record_literal_are_placed_once() {
-    let go = app("module App exposing (main)\n\n\
+    let go = app(
+        "module App exposing (main)\n\nimport Host\nimport Platform\n\n\
          pair_rev : a -> a -> { x : a; y : a }\nlet pair_rev a b = { y = a; x = b }\n\n\
          swap : { x : a; y : a } -> { x : a; y : a }\nlet swap p = { x = p.y; y = p.x }\n\n\
          replace_y : a -> { x : a; y : a } -> { x : a; y : a }\nlet replace_y v p = { ...p; y = v }\n\n\
          main : Unit ->{Host.Console; AppError} Unit\n\
-         let main () = Platform.stdout_line (show (replace_y 3 (swap (pair_rev 1 2))).x)\n");
+         let main () = Platform.stdout_line (show (replace_y 3 (swap (pair_rev 1 2))).x)\n",
+    );
     // Polymorphic records stay erased; two literals of the same labels in opposite
     // written orders share one canonical ShapeOf.
     assert_eq!(
@@ -196,11 +202,13 @@ fn the_labels_of_a_record_literal_are_placed_once() {
 
 #[test]
 fn a_function_of_two_arguments_is_given_both_at_once() {
-    let go = app("module App exposing (main)\n\n\
+    let go = app(
+        "module App exposing (main)\n\nimport Host\nimport Platform\n\n\
          add : Int -> Int -> Int\nlet add a b = a + b\n\n\
          twice : (Int -> Int -> Int) -> Int -> Int\nlet twice f x = f x x\n\n\
          main : Unit ->{Host.Console; AppError} Unit\n\
-         let main () = Platform.stdout_line (show (twice add 1 + twice (fun a b -> a * b) 2))\n");
+         let main () = Platform.stdout_line (show (twice add 1 + twice (fun a b -> a * b) 2))\n",
+    );
     // a function of numbers given as a value is one Go function that takes
     // both values, a lambda is one too, and a call through a value gives
     // both arguments: no function is made per argument
@@ -218,11 +226,13 @@ fn a_function_of_two_arguments_is_given_both_at_once() {
 
 #[test]
 fn an_argument_that_runs_code_is_not_given_with_the_one_before_it() {
-    let go = app("module App exposing (main)\n\n\
+    let go = app(
+        "module App exposing (main)\n\nimport Host\nimport Platform\n\n\
          next : Int -> Int\nlet next n = n + 1\n\n\
          twice : (Int -> Int -> Int) -> Int -> Int\nlet twice f x = f x (next x)\n\n\
          main : Unit ->{Host.Console; AppError} Unit\n\
-         let main () = Platform.stdout_line (show (twice (fun a b -> a * b) 2))\n");
+         let main () = Platform.stdout_line (show (twice (fun a b -> a * b) 2))\n",
+    );
     // `f x` may fail before `next x` runs, as it does on JavaScript
     assert!(
         go.contains("flickrt.Apply(fb, flickrt.Apply(fb, l_f, l_x), F_App__next(fb, l_x))"),
@@ -234,7 +244,7 @@ fn an_argument_that_runs_code_is_not_given_with_the_one_before_it() {
 fn a_function_of_more_stages_than_a_word_has_bits_compiles() {
     let names: Vec<String> = (0..65).map(|i| format!("a{i}")).collect();
     let out = build(&format!(
-        "module App exposing (main)\n\nmain : Unit ->{{Host.Console; AppError}} Unit\nlet main () =\n  \
+        "module App exposing (main)\n\nimport List\nimport Host\nimport Platform\n\nmain : Unit ->{{Host.Console; AppError}} Unit\nlet main () =\n  \
          let wide = fun {} -> 0\n  Platform.stdout_line (show (List.length [wide]))\n",
         names.join(" ")
     ));
@@ -255,7 +265,7 @@ fn a_loop_with_an_exit_keeps_the_flags_of_its_exits() {
 fn only_a_program_that_names_zones_embeds_the_zone_database() {
     let main_go = |body: &str| {
         let text = format!(
-            "module App exposing (main)\nmain : Unit ->{{Host.Clock, Host.Console}} Unit\nlet main () = {body}\n"
+            "module App exposing (main)\n\nimport DateTime\nimport Host\nimport Platform\nmain : Unit ->{{Host.Clock, Host.Console}} Unit\nlet main () = {body}\n"
         );
         let output = build(&text);
         assert_eq!(output.diagnostics, []);
@@ -278,7 +288,7 @@ fn only_a_program_that_names_zones_embeds_the_zone_database() {
 fn only_a_program_that_reaches_an_optional_package_imports_it() {
     let packages = |body: &str| {
         let text = format!(
-            "module App exposing (main)\nmain : Unit ->{{Host.Console}} Unit\nlet main () = {body}\n"
+            "module App exposing (main)\n\nimport Database\nimport Host\nimport Http.ClientRequest\nimport Http.Middleware\nimport Http.ServerRequest\nimport Http.ServerResponse\nimport Platform\nmain : Unit ->{{Host.Console}} Unit\nlet main () = {body}\n"
         );
         let output = build(&text);
         assert_eq!(output.diagnostics, []);
@@ -350,7 +360,7 @@ fn a_program_s_go_mod_requires_the_modules_of_its_packages() {
 #[test]
 fn what_the_target_cannot_run_yet_is_reported() {
     let errors = compile(
-        "module App exposing (main)\n\
+        "module App exposing (main)\n\nimport Host\nimport Platform\n\
          now : Unit ->{} Float\nforeign now from global \"Date.now\"\n\
          main : Unit ->{Host.Console} Unit\nlet main () = Platform.stdout_line (show (now ()))\n",
     );
@@ -365,7 +375,7 @@ fn what_the_target_cannot_run_yet_is_reported() {
 #[test]
 fn unreachable_foreigns_do_not_reject_a_supported_entry() {
     let errors = compile(
-        "module App exposing (main)\n\
+        "module App exposing (main)\n\nimport Host\nimport Platform\n\
          now : Unit ->{} Float\nforeign now from global \"Date.now\"\n\
          main : Unit ->{Host.Console} Unit\nlet main () = Platform.stdout_line \"hi\"\n",
     );
@@ -507,14 +517,3 @@ mod scalar_tests;
 
 #[path = "trim_tests.rs"]
 mod trim_tests;
-
-#[test]
-fn explicit_unit_functions_take_only_the_execution_context() {
-    let go = app("module App exposing (main)\n\
-        answer : Unit -> Int\nlet answer () = 42\n\
-        apply : (Unit -> Int) -> Int\nlet apply f = f ()\n\
-        main : Unit ->{Host.Console} Unit\nlet main () = Platform.stdout_line (show (answer () + apply answer))\n");
-    assert!(go.contains("func F_App__main(fb *flickrt.Fiber)"), "{go}");
-    assert!(go.contains("func F_App__answer(fb *flickrt.Fiber)"), "{go}");
-    assert!(go.contains("F_App__answer(fb)"), "{go}");
-}

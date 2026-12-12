@@ -3,6 +3,12 @@
 // query shows its latest element.
 module App.Main exposing (main)
 
+import Atom
+import Stream
+import Host
+import Ui.Dom
+import Platform
+
 type error Refused = Refused
   deriving Show
 

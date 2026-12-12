@@ -14,6 +14,7 @@ use flick_vm::reference::{
 };
 
 const SOURCE: &str = r#"module App.Collections exposing (answer, boundary, cold, live, nominal, escaped, fault_map, fault_equal, fault_compare, fault_hash)
+import NonEmpty
 map_list : (a -> b) -> List a -> List b
 foreign pure map_list from "flick:rt" "listMap"
 equal_list : (a -> a -> Bool) -> List a -> List a -> Bool

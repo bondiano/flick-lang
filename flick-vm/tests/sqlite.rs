@@ -1,7 +1,8 @@
 //! `Vm.Sqlite` on the native host: the program of `fixtures/sqlite_app.fl`
 //! in process, in fresh processes of the `flick-vm` runner and of a
 //! Quickbin, under interruption, and on a runtime without the `sqlite`
-//! feature.
+//! feature; and the checked queries of `fixtures/sqlite_typed_app.fl`, a
+//! project whose `[sql] dialect` is SQLite, against a real database.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -9,6 +10,7 @@ use std::sync::mpsc::Sender;
 
 use flick_core::diagnostics::Severity;
 use flick_core::ir::memory::{Name, Program};
+use flick_core::project::Project;
 use flick_core::source::SourceMap;
 use flick_core::{project, repl};
 use flick_vm::engine;
@@ -17,20 +19,32 @@ use flick_vm::stdlib::ConsoleSink;
 
 const APP: &str = include_str!("fixtures/sqlite_app.fl");
 const SQLITE: &str = include_str!("../../packages/vm-host/src/Vm/Sqlite.fl");
+const TYPED: &str = include_str!("fixtures/sqlite_typed_app.fl");
+#[cfg(feature = "sqlite")]
+const MANIFEST: &str = "[sql]\ndialect = \"sqlite\"\n";
 
 struct MemHost;
 
 impl project::Host for MemHost {
     fn read(&self, p: &Path) -> io::Result<Vec<u8>> {
-        [("App/Main.fl", APP), ("Vm/Sqlite.fl", SQLITE)]
-            .iter()
-            .find(|(path, _)| p == Path::new(path))
-            .map(|(_, source)| source.as_bytes().to_vec())
-            .ok_or_else(|| io::ErrorKind::NotFound.into())
+        [
+            ("App/Main.fl", APP),
+            ("Vm/Sqlite.fl", SQLITE),
+            ("src/App/Main.fl", TYPED),
+            ("src/Vm/Sqlite.fl", SQLITE),
+        ]
+        .iter()
+        .find(|(path, _)| p == Path::new(path))
+        .map(|(_, source)| source.as_bytes().to_vec())
+        .ok_or_else(|| io::ErrorKind::NotFound.into())
     }
 
     fn display(&self, p: &Path) -> String {
         p.display().to_string()
+    }
+
+    fn packages(&self) -> Option<&'static [&'static str]> {
+        Some(&["std"])
     }
 }
 
@@ -42,7 +56,37 @@ fn main_name() -> Name {
 fn lower() -> (Program, Name) {
     let mut sources = SourceMap::default();
     let roots = [PathBuf::from("App/Main.fl"), PathBuf::from("Vm/Sqlite.fl")];
-    let (diags, comp) = project::compile(&MemHost, &mut sources, None, &roots);
+    lowered(&mut sources, None, &roots)
+}
+
+/// The typed fixture lowered in its SQLite project.
+#[cfg(feature = "sqlite")]
+fn lower_typed() -> (Program, Name) {
+    use flick_core::project::Config;
+
+    let mut sources = SourceMap::default();
+    let project = Project {
+        root: PathBuf::new(),
+        config: Config {
+            sql_dialect: "sqlite",
+            ..Config::default()
+        },
+        config_file: sources.add("flick.toml", MANIFEST),
+        workspace: None,
+    };
+    let roots = [
+        PathBuf::from("src/App/Main.fl"),
+        PathBuf::from("src/Vm/Sqlite.fl"),
+    ];
+    lowered(&mut sources, Some(&project), &roots)
+}
+
+fn lowered(
+    sources: &mut SourceMap,
+    project: Option<&Project>,
+    roots: &[PathBuf],
+) -> (Program, Name) {
+    let (diags, comp) = project::compile(&MemHost, sources, project, roots);
     assert!(
         diags.iter().all(|d| d.severity != Severity::Error),
         "compile failed: {diags:?}"
@@ -358,3 +402,7 @@ mod with_sqlite {
         let _ = fs::remove_dir_all(dir);
     }
 }
+
+#[cfg(feature = "sqlite")]
+#[path = "sqlite_support/typed.rs"]
+mod typed;

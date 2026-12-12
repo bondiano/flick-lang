@@ -5,6 +5,8 @@ import Mtl.Identity as Identity exposing (Identity)
 import Mtl.MaybeT as MaybeT exposing (MaybeT)
 import Mtl.ReaderT as ReaderT exposing (ReaderT)
 import Mtl.StateT as StateT exposing (StateT)
+import Gen
+import Test
 
 ints : Gen.Gen Float
 let ints = Gen.map Int.to_float (Gen.int (0 - 20) 20)

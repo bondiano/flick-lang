@@ -122,11 +122,18 @@ declaring `App.Main` imports `App.Util` from `x/App/Util.fl`.
 
 A source module imports source modules; a test module imports source and test
 modules. Otherwise the module comes from an installed package (see
-[project.md](../project/#packages)).
+[project.md](../project/#packages)). A qualifier reaches a module of a package,
+`std` included, only through an import of it or of a module that re-exports it
+as `module M`: `Std.Prelude`, which a project that declares `std` imports
+without writing it, re-exports `List`, `String`, `Option`, `Result`, `Int`,
+`Float` and `Seq`. The language's own modules, such as `Ref`, `Scope`, `Layer`,
+`Fiber` and `Exit`, need no import.
 
 | Situation | Diagnostic |
 | - | - |
 | no file and no package provides the module | `FLICK-R003`, with where a local module goes and `flick add` |
+| a module of an official package the manifest does not declare | `FLICK-R021`, with the safe fix that declares the package |
+| `M.name` for a module of a declared package that the module does not import | `FLICK-R022`, with the safe fix that adds `import M` |
 | a dependency in `package.json` is not installed | `FLICK-P009`, with `flick install` (exit code `2`) |
 | `exposing (name)` or `M.name` for a name the module does not export | `FLICK-R004` |
 | `exposing (Type(..))` for a type exported without constructors, `exposing (Ctor)` or `M.Ctor` for a constructor that is not exported | `FLICK-R005` |
@@ -146,6 +153,7 @@ without `exposing` exports nothing.
 | `Ctor` | one constructor, when no type has that name |
 | `Type(..)` | the type and its constructors; the methods of a class; the members of a `kind` |
 | `..` | every definition of the module; constructors of opaque types stay private |
+| `module M` | the imported module `M`, which importers reach as `M` (see [Re-exporting modules](#re-exporting-modules)) |
 
 A definition may spell a keyword: `let none`, `foreign with`. The list names
 it as any other value, `exposing (none)`, and other modules reach it
@@ -173,6 +181,44 @@ import App.Domain exposing (User)
 #
 # load_user : User -> User
 # let load_user user = user
+```
+
+### Re-exporting modules
+
+`module M` in a header's `exposing` list re-exports an imported module.
+Every module that imports the re-exporter, with or without `exposing`, writes
+`M.name` as if it imported `M` itself: values, types in signatures,
+constructors in patterns, and services with `M.S.op` are the entities of
+`M`, not copies.
+
+```flick
+module App.Kit exposing (helper, module App.Domain, module List)
+
+import App.Domain
+import List
+#
+# helper : Int -> Int
+# let helper n = n
+```
+
+- `M` is a module path imported without `as`. A module that an import
+  exposes as `module M` counts as imported, so a re-exporter's importer can
+  pass `M` on.
+- `module M` for a module that is not imported, that is imported only under
+  an alias, or for an alias instead of a path is `FLICK-R011`.
+- An importer that gives the qualifier `M` to another module, such as
+  `import App.Other as M`, gets `FLICK-R010`. Reaching the same module
+  through its own import or several re-exporters is not ambiguous.
+- An import used only to re-export its module is used. An import of a
+  re-exporter is used when the importer uses one of the modules it exposes.
+- `exposing (..)` exports the module's own definitions, never its imported
+  modules.
+- The module's [`.iface`](../iface/) lists the re-exported modules under
+  `qualifiers`. Adding one is a minor change of its API; removing one is a
+  major change.
+
+```flick fail R011
+module App.Kit exposing (module App.Domain)
 ```
 
 ## Top-level definitions

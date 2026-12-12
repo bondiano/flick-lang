@@ -4,6 +4,10 @@
 // and copying a record preserves the identity of any referenced mutable cells.
 module App.Main exposing (main)
 
+import Host
+import Platform
+import Ref
+
 type BoxZ = BoxZ { z : Int; a : Int }
   deriving Eq, Ord, Show
 

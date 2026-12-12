@@ -1,0 +1,453 @@
+//! End-to-end CLI integration test for `flick repl --connect` streaming, Zed tasks,
+//! and SIGINT forwarding (`#1024`).
+
+#[cfg(unix)]
+#[test]
+#[allow(clippy::too_many_lines)]
+fn repl_connect_streams_broadcasts_runs_zed_tasks_and_survives_sigint() {
+    use std::fs;
+    use std::io::{BufRead, BufReader, Read as _, Write};
+    use std::os::unix::net::UnixStream;
+    use std::path::PathBuf;
+    use std::process::{Child, Command, Stdio};
+    use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
+    use std::thread;
+    use std::time::{Duration, Instant};
+
+    use rustix::process::{Pid, Signal, kill_process};
+    use serde_json::json;
+
+    use super::listen::{recv_response_for, unique_tmp, write_rpc};
+
+    struct ZedTestGuard {
+        sock_path: PathBuf,
+        dirs: Vec<PathBuf>,
+        children: Vec<Child>,
+    }
+
+    impl Drop for ZedTestGuard {
+        fn drop(&mut self) {
+            for child in &mut self.children {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+            if let Ok(mut stream) = UnixStream::connect(&self.sock_path) {
+                let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+                let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
+                let body = json!({"jsonrpc": "2.0", "id": 9999, "method": "shutdown"}).to_string();
+                let _ = write!(stream, "Content-Length: {}\r\n\r\n{body}", body.len());
+                let _ = stream.flush();
+                let mut sink = [0u8; 256];
+                while matches!(stream.read(&mut sink), Ok(n) if n > 0) {}
+            }
+            for dir in &self.dirs {
+                let _ = fs::remove_dir_all(dir);
+            }
+        }
+    }
+
+    let tmp_dir = unique_tmp("zed-proj");
+    let cache_dir = unique_tmp("zed-cache");
+    let sock_path = cache_dir.join("zed-test.sock");
+    let mut guard = ZedTestGuard {
+        sock_path: sock_path.clone(),
+        dirs: vec![tmp_dir.clone(), cache_dir.clone()],
+        children: Vec::new(),
+    };
+    let src_dir = tmp_dir.join("src").join("App");
+    fs::create_dir_all(&src_dir).expect("mkdir src/App");
+    fs::create_dir_all(&cache_dir).expect("mkdir cache");
+    fs::write(
+        tmp_dir.join("flick.toml"),
+        "[project]\nname = \"demo\"\nversion = \"0.1.0\"\n",
+    )
+    .expect("write flick.toml");
+
+    let main_fl = src_dir.join("Main.fl");
+    // 1-based line numbers:
+    // 1: module App.Main exposing (..)
+    // 2: (blank)
+    // 3: /// Computes double.
+    // 4: double : Int -> Int
+    // 5: let double x =
+    // 6:   x + x
+    // 7: (blank)
+    // 8: double 21
+    // 9: 1 + "oops"
+    // 10: loop : Unit -> Unit
+    // 11: let rec loop () = loop ()
+    // 12: loop ()
+    let main_text = "\
+module App.Main exposing (..)
+
+/// Computes double.
+double : Int -> Int
+let double x =
+  x + x
+
+double 21
+1 + \"oops\"
+loop : Unit -> Unit
+let rec loop () = loop ()
+loop ()
+";
+    fs::write(&main_fl, main_text).expect("write Main.fl");
+
+    let mixed_fl = src_dir.join("Mixed.fl");
+    fs::write(
+        &mixed_fl,
+        "module App.Mixed exposing (..)\n\nlet base = 100\nbase + 23\n",
+    )
+    .expect("write Mixed.fl");
+
+    let sock_arg = sock_path.to_str().expect("utf8 sock").to_owned();
+
+    // 1. Open the Zed REPL terminal with `--connect <sock> --start` (auto-starts the server!).
+    let mut term = Command::new(env!("CARGO_BIN_EXE_flick"))
+        .args([
+            "--project",
+            tmp_dir.to_str().expect("utf8 root"),
+            "repl",
+            "--connect",
+            &sock_arg,
+            "--start",
+        ])
+        .current_dir(&tmp_dir)
+        .env("PATH", "")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn flick repl --connect --start");
+
+    let mut term_stdin = term.stdin.take().expect("term stdin");
+    let term_stdout = term.stdout.take().expect("term stdout");
+    let term_stderr = term.stderr.take().expect("term stderr");
+    let term_raw_pid = term.id();
+    guard.children.push(term);
+
+    // Collect terminal stdout and stderr concurrently on background reader threads.
+    let (out_tx, out_rx) = mpsc::channel::<String>();
+    let out_reader = thread::spawn(move || {
+        let mut reader = BufReader::new(term_stdout);
+        let mut all = String::new();
+        let mut line = String::new();
+        while reader.read_line(&mut line).unwrap_or(0) > 0 {
+            let _ = out_tx.send(line.clone());
+            all.push_str(&line);
+            line.clear();
+        }
+        all
+    });
+    let (err_tx, err_rx) = mpsc::channel::<String>();
+    let err_reader = thread::spawn(move || {
+        let mut reader = BufReader::new(term_stderr);
+        let mut all = String::new();
+        let mut line = String::new();
+        while reader.read_line(&mut line).unwrap_or(0) > 0 {
+            let _ = err_tx.send(line.clone());
+            all.push_str(&line);
+            line.clear();
+        }
+        all
+    });
+
+    // Wait for the connected banner on terminal stderr.
+    let connected_line = err_rx
+        .recv_timeout(Duration::from_secs(90))
+        .expect("expected connected banner on terminal stderr");
+    assert!(
+        connected_line.contains("[vm] connected"),
+        "unexpected banner: {connected_line}"
+    );
+
+    // Helper to wait for a matching line on a channel.
+    let wait_for = |rx: &Receiver<String>, needle: &str| -> String {
+        let mut seen = Vec::new();
+        let deadline = Instant::now() + Duration::from_secs(90);
+        while Instant::now() < deadline {
+            match rx.recv_timeout(Duration::from_millis(200)) {
+                Ok(line) => {
+                    let matched = line.contains(needle);
+                    seen.push(line);
+                    if matched {
+                        return seen.join("");
+                    }
+                }
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => break,
+            }
+        }
+        panic!("timed out waiting for `{needle}`; saw:\n{}", seen.join(""));
+    };
+
+    // 2. `--status` reports backend & protocol.
+    let status_out = Command::new(env!("CARGO_BIN_EXE_flick"))
+        .args([
+            "--project",
+            tmp_dir.to_str().expect("utf8 root"),
+            "repl",
+            "--connect",
+            &sock_arg,
+            "--status",
+        ])
+        .current_dir(&tmp_dir)
+        .env("PATH", "")
+        .output()
+        .expect("run --status");
+    assert!(status_out.status.success());
+    let status_stdout = String::from_utf8_lossy(&status_out.stdout);
+    assert!(
+        status_stdout.contains("backend: vm") && status_stdout.contains("flick-repl/0.1"),
+        "unexpected --status output: {status_stdout}"
+    );
+
+    // 3. Zed task: Send Phrase on line 5 (`double : Int -> Int\nlet double x =\n  x + x`).
+    let send_let = Command::new(env!("CARGO_BIN_EXE_flick"))
+        .args([
+            "--project",
+            tmp_dir.to_str().expect("utf8 root"),
+            "repl",
+            "--connect",
+            &sock_arg,
+            "--file",
+            main_fl.to_str().expect("utf8 file"),
+            "--line",
+            "5",
+        ])
+        .current_dir(&tmp_dir)
+        .env("PATH", "")
+        .output()
+        .expect("send phrase let");
+    assert!(
+        send_let.status.success(),
+        "send let failed: {}",
+        String::from_utf8_lossy(&send_let.stderr)
+    );
+
+    // 4. Zed task: Send Phrase on line 8 (`double 21`) -> terminal prints `=> 42 : Int`.
+    let send_expr = Command::new(env!("CARGO_BIN_EXE_flick"))
+        .args([
+            "--project",
+            tmp_dir.to_str().expect("utf8 root"),
+            "repl",
+            "--connect",
+            &sock_arg,
+            "--file",
+            main_fl.to_str().expect("utf8 file"),
+            "--line",
+            "8",
+        ])
+        .current_dir(&tmp_dir)
+        .env("PATH", "")
+        .output()
+        .expect("send phrase expr");
+    assert!(send_expr.status.success());
+    assert_eq!(
+        String::from_utf8_lossy(&send_expr.stdout).trim(),
+        "42 : Int"
+    );
+    wait_for(&out_rx, "=> 42 : Int");
+
+    // 5. Zed task: Send Phrase on line 9 (`1 + "oops"`) -> terminal receives `Main.fl:9:...` diagnostic.
+    let send_err = Command::new(env!("CARGO_BIN_EXE_flick"))
+        .args([
+            "--project",
+            tmp_dir.to_str().expect("utf8 root"),
+            "repl",
+            "--connect",
+            &sock_arg,
+            "--file",
+            main_fl.to_str().expect("utf8 file"),
+            "--line",
+            "9",
+        ])
+        .current_dir(&tmp_dir)
+        .env("PATH", "")
+        .output()
+        .expect("send phrase err");
+    assert!(!send_err.status.success());
+    let err_stderr = String::from_utf8_lossy(&send_err.stderr);
+    assert!(
+        err_stderr.contains("Main.fl:9:"),
+        "expected file:9 diagnostic, got: {err_stderr}"
+    );
+    wait_for(&err_rx, "Main.fl:9:");
+
+    // 6. Zed task: Send File (`--eval-file`) on file with both `let` AND bare expression!
+    let eval_file_out = Command::new(env!("CARGO_BIN_EXE_flick"))
+        .args([
+            "--project",
+            tmp_dir.to_str().expect("utf8 root"),
+            "repl",
+            "--connect",
+            &sock_arg,
+            "--eval-file",
+            mixed_fl.to_str().expect("utf8 mixed"),
+        ])
+        .current_dir(&tmp_dir)
+        .env("PATH", "")
+        .output()
+        .expect("run --eval-file");
+    assert!(
+        eval_file_out.status.success(),
+        "--eval-file failed: {}",
+        String::from_utf8_lossy(&eval_file_out.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&eval_file_out.stdout).trim(),
+        "123 : Int"
+    );
+    wait_for(&out_rx, "=> 123 : Int");
+
+    // 7. Define `loop ()`, start `loop ()` via task, then stop it with `--interrupt` task!
+    let def_loop = Command::new(env!("CARGO_BIN_EXE_flick"))
+        .args([
+            "--project",
+            tmp_dir.to_str().expect("utf8 root"),
+            "repl",
+            "--connect",
+            &sock_arg,
+            "--file",
+            main_fl.to_str().expect("utf8 file"),
+            "--line",
+            "11",
+        ])
+        .current_dir(&tmp_dir)
+        .env("PATH", "")
+        .output()
+        .expect("define loop");
+    assert!(def_loop.status.success());
+
+    // Drain queued stderr messages so we observe the fresh `[vm] busy`.
+    while err_rx.try_recv().is_ok() {}
+
+    let loop_child = Command::new(env!("CARGO_BIN_EXE_flick"))
+        .args([
+            "--project",
+            tmp_dir.to_str().expect("utf8 root"),
+            "repl",
+            "--connect",
+            &sock_arg,
+            "--file",
+            main_fl.to_str().expect("utf8 file"),
+            "--line",
+            "12",
+        ])
+        .current_dir(&tmp_dir)
+        .env("PATH", "")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn loop ()");
+
+    wait_for(&err_rx, "[vm] busy");
+    thread::sleep(Duration::from_millis(25));
+
+    let int_out = Command::new(env!("CARGO_BIN_EXE_flick"))
+        .args([
+            "--project",
+            tmp_dir.to_str().expect("utf8 root"),
+            "repl",
+            "--connect",
+            &sock_arg,
+            "--interrupt",
+        ])
+        .current_dir(&tmp_dir)
+        .env("PATH", "")
+        .output()
+        .expect("run --interrupt");
+    assert!(int_out.status.success());
+
+    let loop_res = loop_child.wait_with_output().expect("wait loop child");
+    assert!(!loop_res.status.success());
+    assert!(
+        String::from_utf8_lossy(&loop_res.stderr).contains("interrupted"),
+        "expected interrupted error: {}",
+        String::from_utf8_lossy(&loop_res.stderr)
+    );
+    wait_for(&err_rx, "[vm] interrupted");
+
+    // 8. Interactive `--connect` terminal runs `loop ()`, receives SIGINT (Ctrl-C):
+    // must interrupt `loop ()` WITHOUT killing the terminal, then evaluate `base + 1`.
+    while err_rx.try_recv().is_ok() {}
+    writeln!(term_stdin, "loop ()").expect("write loop () to terminal");
+    term_stdin.flush().expect("flush terminal stdin");
+    wait_for(&err_rx, "[vm] busy");
+    thread::sleep(Duration::from_millis(25));
+
+    let term_pid = Pid::from_raw(i32::try_from(term_raw_pid).expect("pid")).expect("nonzero pid");
+    kill_process(term_pid, Signal::INT).expect("send SIGINT to connected terminal");
+    wait_for(&err_rx, "[vm] interrupted");
+
+    // Terminal is still alive and evaluates a follow-up phrase!
+    writeln!(term_stdin, "base + 1").expect("write follow-up expr");
+    term_stdin.flush().expect("flush follow-up");
+    wait_for(&out_rx, "=> 101 : Int");
+
+    // 9. Zed task: `--restart` restores declarations and broadcasts `[vm] restarted`.
+    let restart_out = Command::new(env!("CARGO_BIN_EXE_flick"))
+        .args([
+            "--project",
+            tmp_dir.to_str().expect("utf8 root"),
+            "repl",
+            "--connect",
+            &sock_arg,
+            "--restart",
+        ])
+        .current_dir(&tmp_dir)
+        .env("PATH", "")
+        .output()
+        .expect("run --restart");
+    assert!(
+        restart_out.status.success(),
+        "--restart failed: {}",
+        String::from_utf8_lossy(&restart_out.stderr)
+    );
+    wait_for(&err_rx, "[vm] restarted");
+
+    let after_restart = Command::new(env!("CARGO_BIN_EXE_flick"))
+        .args([
+            "--project",
+            tmp_dir.to_str().expect("utf8 root"),
+            "repl",
+            "--connect",
+            &sock_arg,
+            "--eval",
+            "double 21",
+        ])
+        .current_dir(&tmp_dir)
+        .env("PATH", "")
+        .output()
+        .expect("eval after restart");
+    assert!(after_restart.status.success());
+    assert_eq!(
+        String::from_utf8_lossy(&after_restart.stdout).trim(),
+        "42 : Int"
+    );
+    wait_for(&out_rx, "=> 42 : Int");
+
+    // 10. Close terminal cleanly and shut down the auto-started background server.
+    drop(term_stdin);
+    let mut term = guard.children.pop().expect("tracked term child");
+    let term_status = term.wait().expect("wait terminal");
+    assert!(
+        term_status.success(),
+        "terminal should exit cleanly on EOF, got {term_status:?}"
+    );
+    let _ = out_reader.join().expect("join out reader");
+    let _ = err_reader.join().expect("join err reader");
+
+    let mut admin_w = UnixStream::connect(&sock_path).expect("connect admin socket");
+    let mut admin_r = BufReader::new(admin_w.try_clone().expect("clone admin"));
+    write_rpc(
+        &mut admin_w,
+        &json!({"jsonrpc": "2.0", "id": 99, "method": "shutdown"}),
+    );
+    let (shut_resp, _) = recv_response_for(&mut admin_r, 99);
+    assert_eq!(shut_resp["result"]["shutdown"].as_bool(), Some(true));
+    // Wait briefly until background server removes socket.
+    let mut sink = [0u8; 16];
+    let _ = admin_r.read(&mut sink);
+    drop(guard);
+}

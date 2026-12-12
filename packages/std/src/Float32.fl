@@ -3,6 +3,10 @@
 /// and `0.0f32 == -0.0f32`), and `Ord` is total with `NaN` greatest.
 module Float32 exposing (..)
 
+import Std.Base exposing (into)
+import Float
+import Option
+
 /// The most negative finite binary32 value.
 min_value : Float32
 let min_value = -3.4028234663852886e38f32

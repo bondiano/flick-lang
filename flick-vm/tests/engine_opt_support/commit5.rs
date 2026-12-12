@@ -16,6 +16,9 @@ use super::{
 const SCALAR_HANDLER_BENCH_SRC: &str = r"
 module ScalarHandlerBench exposing (run_bench, run_shadowed, run_div_zero_defect)
 
+import Ref
+import Int
+
 effect Policy =
   validate : Int ->{} Int
 

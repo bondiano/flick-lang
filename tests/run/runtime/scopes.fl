@@ -5,6 +5,9 @@
 // lines keep their order however the fibers are scheduled.
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 open_raw : String ->{} String
 foreign effect open_raw from "./resources.mjs" "open"
 

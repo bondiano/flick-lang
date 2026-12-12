@@ -6,6 +6,8 @@ use crate::diagnostics::{Severity, codes};
 
 const PROGRAM: &str = "module App.Main exposing (..)
 
+import List
+
 type alias Address = { city : String }
 
 type alias User = { name : String; address : Address }

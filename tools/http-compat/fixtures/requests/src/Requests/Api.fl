@@ -1,0 +1,74 @@
+module Requests.Api exposing (
+  NoteV1,
+  NoteV2,
+  Ack,
+  closed_v1_json,
+  open_v1_json,
+  v2_json,
+  closed_v1,
+  open_v1,
+  v2,
+)
+
+import HttpApi
+
+type alias NoteV1 = { title : String }
+  deriving Schema
+
+type alias NoteV2 = { title : String; summary : Option String }
+  deriving Schema
+
+type alias Ack = { ok : Bool }
+  deriving Schema
+
+closed_v1_json : PureCodec Json NoteV1
+let closed_v1_json = codec NoteV1.schema { title = field "title" String.json }
+
+open_v1_json : PureCodec Json NoteV1
+let open_v1_json = ignore_extra_fields closed_v1_json
+
+v2_json : PureCodec Json NoteV2
+let v2_json = codec NoteV2.schema {
+  title = field "title" String.json
+  summary = optional_field "summary" String.json
+}
+
+ack_json : PureCodec Json Ack
+let ack_json = Codec.json Ack.schema
+
+closed_v1_ep : HttpApi.Endpoint "create_note" (HttpApi.Request Unit Unit Unit NoteV1 ->{r} Ack)
+let closed_v1_ep =
+  HttpApi.endpoint HttpApi.Post "/api/notes" (Record.label : Record.Label "create_note")
+  |> HttpApi.with_payload closed_v1_json
+  |> HttpApi.with_success 200 ack_json
+
+open_v1_ep : HttpApi.Endpoint "create_note" (HttpApi.Request Unit Unit Unit NoteV1 ->{r} Ack)
+let open_v1_ep =
+  HttpApi.endpoint HttpApi.Post "/api/notes" (Record.label : Record.Label "create_note")
+  |> HttpApi.with_payload open_v1_json
+  |> HttpApi.with_success 200 ack_json
+
+v2_ep : HttpApi.Endpoint "create_note" (HttpApi.Request Unit Unit Unit NoteV2 ->{r} Ack)
+let v2_ep =
+  HttpApi.endpoint HttpApi.Post "/api/notes" (Record.label : Record.Label "create_note")
+  |> HttpApi.with_payload v2_json
+  |> HttpApi.with_success 200 ack_json
+
+closed_v1 :
+  HttpApi.Api r { notes : { create_note : HttpApi.Request Unit Unit Unit NoteV1 ->{r} Ack } }
+let closed_v1 =
+  HttpApi.api "Notes"
+  |> HttpApi.add_group
+    (HttpApi.group (Record.label : Record.Label "notes") |> HttpApi.add closed_v1_ep)
+
+open_v1 :
+  HttpApi.Api r { notes : { create_note : HttpApi.Request Unit Unit Unit NoteV1 ->{r} Ack } }
+let open_v1 =
+  HttpApi.api "Notes"
+  |> HttpApi.add_group
+    (HttpApi.group (Record.label : Record.Label "notes") |> HttpApi.add open_v1_ep)
+
+v2 : HttpApi.Api r { notes : { create_note : HttpApi.Request Unit Unit Unit NoteV2 ->{r} Ack } }
+let v2 =
+  HttpApi.api "Notes"
+  |> HttpApi.add_group (HttpApi.group (Record.label : Record.Label "notes") |> HttpApi.add v2_ep)

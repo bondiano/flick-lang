@@ -4,6 +4,7 @@
 module TxPubSub exposing (..)
 
 import Tx
+import NonEmpty
 
 /// A transactional hub of `a`.
 type TxPubSub a

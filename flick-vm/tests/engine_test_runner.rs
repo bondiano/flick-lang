@@ -70,6 +70,7 @@ import Clock
 import Duration
 import Gen
 import Test
+import Result
 
 ms : Float -> Duration.Duration
 let ms n = Result.with_default Duration.zero (Duration.millis n)
@@ -463,6 +464,7 @@ import Effect
 import Gen
 import Resource
 import Test
+import Result
 
 ms : Float -> Duration.Duration
 let ms n = Result.with_default Duration.zero (Duration.millis n)
@@ -614,6 +616,7 @@ module App.LiveSleepTimeoutTest exposing (tests)
 import Duration
 import Effect
 import Test
+import Result
 
 tests : List Test.Test
 let tests = [

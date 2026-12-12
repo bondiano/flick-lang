@@ -14,6 +14,8 @@ use super::{Mode, ModuleCache, analyze, analyze_with, run};
 use crate::build::target_preflight;
 #[cfg(feature = "ide")]
 use crate::iface::{Interface, Namespace};
+#[cfg(feature = "ide")]
+use crate::implicit_packages::IMPLICIT_PACKAGES;
 #[cfg(all(feature = "ide", not(target_arch = "wasm32")))]
 use crate::project::config::BackendEnvironment;
 #[cfg(feature = "ide")]
@@ -36,6 +38,11 @@ struct Memory(BTreeMap<PathBuf, String>);
 
 #[cfg(feature = "ide")]
 impl Host for Memory {
+    // its programs name official packages no manifest declares
+    fn packages(&self) -> Option<&'static [&'static str]> {
+        Some(IMPLICIT_PACKAGES)
+    }
+
     fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
         self.0
             .get(path)
@@ -161,6 +168,7 @@ fn library(sources: &mut SourceMap) -> Project {
             proof_dir: "proofs".into(),
             entries: Vec::new(),
             dependencies: Vec::new(),
+            std_prelude: true,
             target_dependencies: Vec::new(),
             package: None,
             host: None,
@@ -323,3 +331,11 @@ include!("checking_tests_support.rs");
 #[cfg(all(feature = "ide", feature = "native-project"))]
 #[path = "checking_tests_histories.rs"]
 mod histories;
+
+#[cfg(all(feature = "ide", feature = "native-project"))]
+#[path = "checking_tests_std.rs"]
+mod std_prelude;
+
+#[cfg(all(feature = "ide", feature = "native-project"))]
+#[path = "checking_tests_declared.rs"]
+mod declared;

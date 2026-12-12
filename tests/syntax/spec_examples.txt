@@ -2,7 +2,7 @@
 # checked by flick-core/tests/corpus.rs.
 # A new or edited example fails the test until its parse is reviewed and its line added.
 207af01e1f431aba  01-direct-calls:88  greet : String -> String -> String
-70dbe54f68949e1c  01-direct-calls:106  count : Atom.Writable Float
+dc46fe9803ee28c4  01-direct-calls:111  import Atom
 c07f96b57a1a65fd  02-computations:17  type UserId = UserId String
 950aba5088199a59  02-computations:47  type UserId = UserId String
 0da8e6bb19c9ac86  02-computations:94  type UserId = UserId String
@@ -15,16 +15,16 @@ ed8ee388120ed3f8  03b-records-and-instances:62  type ConversionError = Conversio
 ecba8ed13060594d  03b-records-and-instances:73  class Collection c a | c -> a =
 1323aba26c1c0886  03b-records-and-instances:83  class Collection c a | c -> a =
 a1b4b4d4111482b2  03b-records-and-instances:118  import Sdk exposing (ExternalId)
-1336bb8a8a86841e  03c-generalization-and-monads:12  invalid : Unit ->{} String
-8e5624e4a3c33f25  03c-generalization-and-monads:26  make_empty : forall a. Unit ->{} Ref (Option a)
+1e2dd869acee4f9a  03c-generalization-and-monads:12  import Ref
+57eebb5025d13809  03c-generalization-and-monads:28  import Ref
 622d0debb0fed381  03c-generalization-and-monads:47  make_identity : Unit -> (a -> a)
-ce831b060f823d82  03c-generalization-and-monads:59  fresh_cell : forall a. Eff none none (Ref (Option a))
+e24e83dbe4ef37fe  03c-generalization-and-monads:62  import Ref
 659dd5e1c7324273  03c-generalization-and-monads:74  capture_cell : Ref (Option a) -> Eff none none (Ref (Option a))
 7644f905482ebdd8  04-higher-order:55  pair_optional : Option a -> Option b -> Option (a, b)
 3cbab87c79864e89  04-higher-order:68  pair_optional : Option a -> Option b -> Option (a, b)
 7de9a4451432fdcb  05-errors-and-concurrency:12  type UserId = UserId String
 69046810023fdf5d  05-errors-and-concurrency:34  type error RetryExhausted e = RetryExhausted e Float
-f5ce2e29dd858ae1  05-errors-and-concurrency:63  service Time =
+54ffc0b4ddf5b34b  05-errors-and-concurrency:63  import Host
 8d02c2ef73032167  05-errors-and-concurrency:89  type UserId = UserId String
 8649bca288383d5a  05-errors-and-concurrency:122  effect Emit a =
 77ec8ad94fac68d4  05-errors-and-concurrency:262  import File exposing (File, Path, FileSystem, OpenError, ReadError)
@@ -38,19 +38,19 @@ d7add3cdb4017b53  05-errors-and-concurrency:301  import File exposing (File, Pat
 fc0a2efdd9333217  06-typescript-and-ffi:172  import JsError exposing (JsError)
 d80e7a9e80161f46  06-typescript-and-ffi:204  import File exposing (Path)
 969c35e8a198d3e4  06-typescript-and-ffi:273  unboxed type UserId = UserId String
-cab36df2bfcc70c7  06-typescript-and-ffi:297  type Emitter
+abae2242294cc643  06-typescript-and-ffi:322  import Events
 0027637b2b681c4e  07-schema:112  type alias Preferences = {
-4fe0a456611fab95  07-schema:265  increment : Ref Float ->{} Float
+0b820211ab6ba879  07-schema:250  import Ref
 db39cdea80dbbc7c  07-schema:280  class Eq a => Hash a =
 390af6801f184082  08-type-programming-and-edsl:33  import Sql exposing (Pg, EncodeError, DbError, DecodeError)
-248a96779deeafd3  08-type-programming-and-edsl:93  type alias SaveButtonProps c = {
-571702ee93732db9  08-type-programming-and-edsl:121  component counter (start : Float) =
-c604707b0399741b  08-type-programming-and-edsl:156  import Cli
+6b022eded196a994  08-type-programming-and-edsl:93  import Atom
+5300adc4cd365fea  08-type-programming-and-edsl:124  import Atom
+9a8524522651a46a  08-type-programming-and-edsl:162  import Cli
 5fa4bf429dc34f4f  01-direct-calls:8  type UserId = UserId String
 c569a511e03870bd  01-direct-calls:57  type UserId = UserId String
 b2881b394cb432c9  03-types-and-classes:67  class Show a =
 7e5240abca0f6eb1  04-higher-order:8  type UserId = UserId String
 0a54075012eb20ac  05-errors-and-concurrency:195  type UserId = UserId String
 5fa4bf429dc34f4f  06-typescript-and-ffi:100  type UserId = UserId String
-b1e3fbad5b3bbe2a  07-schema:59  refined type Email = String where Checks.email
+29fd3628b30e333a  07-schema:59  import Checks
 e76d7502159dcce7  07-schema:148  type Tree a =

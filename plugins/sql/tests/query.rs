@@ -7,6 +7,7 @@ use flick_plugin_sql::Sql;
 const TABLES: &str = "module App.Main exposing (..)
 
 import Sql exposing (Pg)
+import BigDecimal
 
 sql table Users \"users\" {
   id : bigint primary key generated always as BigInt

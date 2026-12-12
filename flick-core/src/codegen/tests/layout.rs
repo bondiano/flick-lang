@@ -20,7 +20,7 @@ fn parentheses_stay_only_where_the_code_around_needs_them() {
     assert!(js.contains("f(a + b)"), "{js}");
     // an arrow before `:` keeps the parentheses of its body
     assert!(
-        js.contains("choose(c ? ($section) => ($section + 1) : Prelude.identity)"),
+        js.contains("choose(c ? ($section) => ($section + 1) : Std_Base.identity)"),
         "{js}"
     );
 }

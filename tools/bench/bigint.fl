@@ -2,6 +2,10 @@
 // congruential sequence of 64 bits, and the sum of what each leaves of 1000.
 module App.Main exposing (main)
 
+import Host
+import Platform
+import BigInt
+
 step : BigInt -> BigInt
 let step x = (x * 6364136223846793005n + 1442695040888963407n) % 18446744073709551616n
 

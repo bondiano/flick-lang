@@ -1,5 +1,8 @@
 module Main exposing (main)
 
+import Host
+import Platform
+
 shout : String -> String
 let shout = String.trim >> String.to_upper
 

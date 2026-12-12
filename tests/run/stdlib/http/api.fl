@@ -4,6 +4,12 @@
 // one `HttpApi.openapi` writes.
 module App.Main exposing (main)
 
+import Codec
+import HttpApi
+import Host
+import Platform
+import Ref
+
 type alias User = { id : String; name : String }
   deriving Schema
 

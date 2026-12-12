@@ -3,6 +3,11 @@
 // and a chain lost to a stack overflow would leave `main` waiting for ever.
 module App.Main exposing (main)
 
+import Deferred
+import Host
+import Effect
+import Platform
+
 quiet : Failure e ->{} Unit
 let quiet _ = ()
 

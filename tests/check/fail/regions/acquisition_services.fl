@@ -3,6 +3,14 @@
 // the services they use must outlive `s` (`docs/formal/regions.md`, `Fiber.Provided`).
 module App.AcquisitionServicesFail exposing (..)
 
+import ScopedRef
+import Resource
+import Pool
+import Duration
+import RcRef
+import RcMap
+import ScopedCache
+
 service Greeter =
   greet : String ->{} String
 
@@ -215,24 +223,24 @@ let scoped_cache_not_given () =
       capacity = 1
       timeToLive = None
     })
-//~ FLICK-G003 @16:8-16:30 the `provide` that builds `Greeter` releases it earlier
-//~ FLICK-G003 @26:6-26:28 the service comes from the caller
-//~ FLICK-G003 @33:5-33:18 the `provide` that builds `Greeter` releases it earlier
-//~ FLICK-G003 @41:3-41:16 the service comes from the caller
-//~ FLICK-G003 @54:21-54:33 the `provide` that builds `Greeter` releases it earlier
-//~ FLICK-G003 @62:7-62:20 the `provide` that builds `Greeter` releases it earlier
-//~ FLICK-G003 @73:5-77:6 the `provide` that builds `Greeter` releases it earlier
-//~ FLICK-G003 @88:11-88:35 the `provide` that builds `Greeter` releases it earlier
-//~ FLICK-G003 @99:8-99:17 the `provide` that builds `Greeter` releases it earlier
-//~ FLICK-G003 @115:8-115:26 the `provide` that builds `Greeter` releases it earlier
-//~ FLICK-G003 @133:6-133:15 the service comes from the caller
-//~ FLICK-G003 @145:8-145:18 the `provide` that builds `Greeter` releases it earlier
-//~ FLICK-G003 @159:8-159:18 the `provide` that builds `Greeter` releases it earlier
-//~ FLICK-G003 @172:6-172:16 the service comes from the caller
-//~ FLICK-G003 @184:8-184:24 the `provide` that builds `Greeter` releases it earlier
-//~ FLICK-G003 @198:8-198:29 the `provide` that builds `Greeter` releases it earlier
-//~ FLICK-G003 @211:6-211:22 the service comes from the caller
+//~ FLICK-G003 @24:8-24:30 the `provide` that builds `Greeter` releases it earlier
+//~ FLICK-G003 @34:6-34:28 the service comes from the caller
+//~ FLICK-G003 @41:5-41:18 the `provide` that builds `Greeter` releases it earlier
+//~ FLICK-G003 @49:3-49:16 the service comes from the caller
+//~ FLICK-G003 @62:21-62:33 the `provide` that builds `Greeter` releases it earlier
+//~ FLICK-G003 @70:7-70:20 the `provide` that builds `Greeter` releases it earlier
+//~ FLICK-G003 @81:5-85:6 the `provide` that builds `Greeter` releases it earlier
+//~ FLICK-G003 @96:11-96:35 the `provide` that builds `Greeter` releases it earlier
+//~ FLICK-G003 @107:8-107:17 the `provide` that builds `Greeter` releases it earlier
+//~ FLICK-G003 @123:8-123:26 the `provide` that builds `Greeter` releases it earlier
+//~ FLICK-G003 @141:6-141:15 the service comes from the caller
+//~ FLICK-G003 @153:8-153:18 the `provide` that builds `Greeter` releases it earlier
+//~ FLICK-G003 @167:8-167:18 the `provide` that builds `Greeter` releases it earlier
+//~ FLICK-G003 @180:6-180:16 the service comes from the caller
+//~ FLICK-G003 @192:8-192:24 the `provide` that builds `Greeter` releases it earlier
+//~ FLICK-G003 @206:8-206:29 the `provide` that builds `Greeter` releases it earlier
+//~ FLICK-G003 @219:6-219:22 the service comes from the caller
 
 // The functions these cases check keep their long form, which
 // `short-functions` reports (FLICK-T097).
-//~ FLICK-T097 @10:47-10:63
+//~ FLICK-T097 @18:47-18:63

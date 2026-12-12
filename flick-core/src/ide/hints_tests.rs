@@ -12,6 +12,7 @@ type Shape = Circle Float | Rect Float Float | Empty
 
 const MAIN: &str = "module App.Main exposing (add3, area, doubled)
 
+import List
 import App.Shapes exposing (..)
 
 add3 : Float -> Float -> Float -> Float
@@ -241,7 +242,7 @@ where equal x x =
 #[test]
 fn inlay_hints_show_what_each_function_of_a_left_pipe_gives() {
     let source = "module App.Hints exposing (..)\n\
-                  leading : List Int -> String\n\
+                  import List\nleading : List Int -> String\n\
                   let leading xs =\n  show\n    <| List.length\n    <| List.filter (fun x -> x > 1)\n    <| xs\n\
                   trailing : List Int -> String\n\
                   let trailing xs =\n  show <|\n    List.length <|\n      xs\n\

@@ -8,7 +8,7 @@ use std::path::Path;
 
 use serde_json::Value;
 
-use crate::common::{flick_in, project};
+use crate::common::{PACKAGES, flick_in, project};
 use crate::prove_contracts::{CONSUME_BAD, CONSUME_OK, LIB, json_diagnostics, parse_int_binding};
 
 #[test]
@@ -42,10 +42,12 @@ where
   clamp_nonneg x
 ";
 
+    // `Int` is std's
+    let manifest = format!("{LIB}{PACKAGES}");
     let dir = project(
         "prove_contracts_cache_bypass",
         &[
-            ("flick.toml", LIB),
+            ("flick.toml", manifest.as_str()),
             ("src/App/Math.fl", helper_ok),
             ("src/App/Use.fl", main),
         ],
@@ -246,9 +248,14 @@ where
 =
   Option.filter (> 0) opt
 ";
+    // `Option.filter` is std's
+    let manifest = format!("{LIB}{PACKAGES}");
     let dir = project(
         "prove_contracts_foreign_span",
-        &[("flick.toml", LIB), ("src/App/BuiltinRefusal.fl", source)],
+        &[
+            ("flick.toml", &manifest),
+            ("src/App/BuiltinRefusal.fl", source),
+        ],
     );
 
     let out = flick_in(&dir, &["--diagnostics", "json", "prove"]);
@@ -373,6 +380,7 @@ fn flick_test_succeeds_on_false_contract_outside_prove() {
     let suite = r#"module Test.Inventory exposing (tests)
 
 import App.Inventory exposing (consume)
+import Test
 
 tests : List Test.Test
 let tests =
@@ -380,8 +388,9 @@ let tests =
 "#;
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/tmp/prove_contracts_test_cmd");
     let _ = fs::remove_dir_all(&dir);
+    let lib = format!("{LIB}{PACKAGES}");
     for (file, contents) in [
-        ("flick.toml", LIB),
+        ("flick.toml", lib.as_str()),
         ("src/App/Inventory.fl", CONSUME_BAD),
         ("test/Test/Inventory.fl", suite),
     ] {
@@ -447,7 +456,8 @@ where
 =
   twice x
 ";
-    let manifest = format!("{LIB}\n[lint]\nshort-functions = \"warn\"\n");
+    // `Int` is std's
+    let manifest = format!("{LIB}\n[lint]\nshort-functions = \"warn\"\n\n{PACKAGES}");
     let dir = project(
         "prove_contracts_shortened_helpers",
         &[("flick.toml", &manifest), ("src/App/Clamp.fl", source)],

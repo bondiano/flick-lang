@@ -10,6 +10,7 @@ the call.
 ```flick
 # import File exposing (Path)
 # import JsError as FsError
+# import JsError
 # type alias FsError = JsError.JsError
 #
 hypot : Float -> Float -> Float

@@ -24,10 +24,12 @@ import {
   appendFileSync,
   chmodSync,
   copyFileSync,
+  cpSync,
   existsSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   renameSync,
   rmSync,
@@ -244,11 +246,38 @@ const download = async ({ fetch, base, repo, tagName, file, log }) => {
   return bytes;
 };
 
+/** Verifies that `root` and every descendant is a regular file or directory (never a symlink). */
+const verifyRegularTree = (root, label) => {
+  const info = lstatSync(root, { throwIfNoEntry: false });
+  if (info === undefined || info.isSymbolicLink() || !info.isDirectory()) {
+    throw new Error(`the archive's \`${label}\` is not a regular directory: nothing was installed`);
+  }
+  const walk = (dir) => {
+    for (const entry of readdirSync(dir)) {
+      const full = path.join(dir, entry);
+      const stat = lstatSync(full);
+      if (stat.isSymbolicLink()) {
+        throw new Error(
+          `the archive's \`${label}\` contains a symlink (\`${entry}\`): nothing was installed`,
+        );
+      }
+      if (stat.isDirectory()) {
+        walk(full);
+      } else if (!stat.isFile()) {
+        throw new Error(
+          `the archive's \`${label}\` contains a non-regular entry (\`${entry}\`): nothing was installed`,
+        );
+      }
+    }
+  };
+  walk(root);
+};
+
 /**
  * Unpacks `bytes` into a directory of its own and returns the file `binary`,
- * leaving the caller to remove the directory. Only that member is extracted,
- * so nothing else an archive names, such as `../x`, is ever written; a member
- * that is not a regular file, such as a symlink, is refused.
+ * leaving the caller to remove the directory. Only validated members are
+ * extracted, so nothing else an archive names, such as `../x`, is ever
+ * written; any symlink or non-regular entry is refused.
  */
 const unpack = (bytes, file, binary, vmBinary) => {
   const dir = mkdtempSync(path.join(tmpdir(), "flick-action-"));
@@ -256,6 +285,7 @@ const unpack = (bytes, file, binary, vmBinary) => {
     const archive = path.join(dir, file);
     writeFileSync(archive, bytes, { mode: 0o600 });
     const flags = file.endsWith(".zip") ? ["-xf"] : ["-xzf"];
+    const listFlags = file.endsWith(".zip") ? ["-tf"] : ["-tzf"];
     execFileSync("tar", [...flags, archive, "-C", dir, binary], {
       stdio: ["ignore", "pipe", "pipe"],
     });
@@ -288,7 +318,37 @@ const unpack = (bytes, file, binary, vmBinary) => {
         chmodSync(unpackedVm, 0o755);
       }
     }
-    return { unpacked, unpackedVm, dir };
+
+    let unpackedSeed;
+    const listed = execFileSync("tar", [...listFlags, archive], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+    })
+      .split(/\r?\n/)
+      .map((line) => line.replace(/\\/g, "/").replace(/\/+$/, ""))
+      .filter((line) => line !== "");
+    const seedMembers = listed.filter((m) => m === "seed" || m.startsWith("seed/"));
+    if (seedMembers.includes("seed/seed.json")) {
+      for (const member of seedMembers) {
+        const segments = member.split("/");
+        if (
+          member.startsWith("/") ||
+          segments.some((segment) => segment === "" || segment === "." || segment === "..")
+        ) {
+          throw new Error(
+            `the archive's \`seed\` contains an unsafe path (\`${member}\`): nothing was installed`,
+          );
+        }
+      }
+      execFileSync("tar", [...flags, archive, "-C", dir, "seed"], {
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      const seedRoot = path.join(dir, "seed");
+      verifyRegularTree(seedRoot, "seed");
+      unpackedSeed = seedRoot;
+    }
+
+    return { unpacked, unpackedVm, unpackedSeed, dir };
   } catch (error) {
     rmSync(dir, { recursive: true, force: true });
     throw error;
@@ -352,7 +412,12 @@ export const install = async ({ env = process.env, fetch = globalThis.fetch, log
     printed = confirms(binary, tagName);
   } else {
     const bytes = await download({ fetch, base, repo, tagName, file: found.file, log });
-    const { unpacked, unpackedVm, dir } = unpack(bytes, found.file, found.binary, found.vmBinary);
+    const { unpacked, unpackedVm, unpackedSeed, dir } = unpack(
+      bytes,
+      found.file,
+      found.binary,
+      found.vmBinary,
+    );
     try {
       // a binary that does not start, or that is another release, is never
       // installed: it is run from the temporary directory first
@@ -364,6 +429,8 @@ export const install = async ({ env = process.env, fetch = globalThis.fetch, log
       const staged = `${binary}.${process.pid}.part`;
       const vmTarget = path.join(directory, found.vmBinary);
       const stagedVm = `${vmTarget}.${process.pid}.part`;
+      const seedTarget = path.join(directory, "seed");
+      const stagedSeed = `${seedTarget}.${process.pid}.part`;
       try {
         copyFileSync(unpacked, staged);
         chmodSync(staged, 0o755);
@@ -372,11 +439,18 @@ export const install = async ({ env = process.env, fetch = globalThis.fetch, log
           chmodSync(stagedVm, 0o755);
           renameSync(stagedVm, vmTarget);
         }
+        if (unpackedSeed !== undefined) {
+          rmSync(stagedSeed, { recursive: true, force: true });
+          cpSync(unpackedSeed, stagedSeed, { recursive: true });
+          rmSync(seedTarget, { recursive: true, force: true });
+          renameSync(stagedSeed, seedTarget);
+        }
         // `flick` appears whole, or not at all
         renameSync(staged, binary);
       } catch (error) {
         rmSync(staged, { force: true });
         rmSync(stagedVm, { force: true });
+        rmSync(stagedSeed, { recursive: true, force: true });
         throw error;
       }
     } finally {

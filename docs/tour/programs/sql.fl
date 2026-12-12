@@ -1,6 +1,8 @@
 module Main exposing (main)
 
 import Sql exposing (Pg)
+import Host
+import Platform
 
 sql table Books "books" {
   id : bigint primary key generated always as BigInt

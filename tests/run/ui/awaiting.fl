@@ -2,6 +2,14 @@
 // then the other fails, each view showing its fallback, value or failure.
 module App.Main exposing (main)
 
+import Host
+import Platform
+import RawCause
+import Failure
+import Deferred
+import Atom
+import Ui.Dom
+
 type error Offline = Offline
   deriving Show
 

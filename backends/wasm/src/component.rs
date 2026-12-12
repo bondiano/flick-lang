@@ -83,7 +83,7 @@ impl Backend for Wasm {
                 version: env!("CARGO_PKG_VERSION").into(),
             },
             backend_api: range("0.1.0", "0.2.0"),
-            ir: range("0.23.0", "0.24.0"),
+            ir: range("0.24.0", "0.25.0"),
             language: range("0.3.0", "0.4.0"),
             runtime_abis: vec![
                 NamedRange {

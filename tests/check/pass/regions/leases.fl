@@ -4,6 +4,11 @@
 // functions.
 module App.Leases exposing (..)
 
+import Resource
+import ScopedRef
+import ScopedCache
+import Rpc
+
 type Raw
 
 make_conn : String ->{} Raw

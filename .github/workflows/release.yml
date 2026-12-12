@@ -28,10 +28,15 @@ jobs:
           done
           # the runtime version `flick new` pins
           check flick/src/toolchain.rs "$(grep -m1 'pub const RUNTIME' flick/src/toolchain.rs | cut -d'"' -f2)"
-          # the `std` a compiler of this version fetches when a project names none
-          std="std-v${GITHUB_REF_NAME#v}"
+          # the default `std` a compiler built from this checkout uses when a manifest names none
+          std_version=$(awk '/^\[package\]/{p=1;next} /^\[/{p=0} p && /^version[[:space:]]*=/{gsub(/.*=[[:space:]]*"|".*/, ""); print; exit}' packages/std/flick.toml)
+          if [ -z "$std_version" ]; then
+            echo "::error file=packages/std/flick.toml::missing [package] version"
+            exit 1
+          fi
+          std="std-v$std_version"
           if ! git ls-remote --exit-code --tags origin "refs/tags/$std" > /dev/null; then
-            echo "::error::tag $std is missing: a compiler of this version fetches it as its std"
+            echo "::error::tag $std is missing: packages/std/flick.toml names it as the default std"
             exit 1
           fi
 
@@ -60,19 +65,24 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: release-${{ matrix.target }}
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .tool-versions
       - run: |
           cargo build -p flick --release --locked --features wasm-plugins --target ${{ matrix.target }}
           cargo build -p flick-vm --release --locked --bin flick-vm --target ${{ matrix.target }}
+      - name: Seed official packages
+        run: node tools/release/seed.mjs --out "target/${{ matrix.target }}/release/seed"
       - name: Package
         if: runner.os != 'Windows'
         run: |
-          tar -czf flick-${{ matrix.target }}.tar.gz -C target/${{ matrix.target }}/release flick flick-vm
+          tar -czf flick-${{ matrix.target }}.tar.gz -C target/${{ matrix.target }}/release flick flick-vm seed
           tar -czf flick-vm-${{ matrix.target }}.tar.gz -C target/${{ matrix.target }}/release flick-vm
       - name: Package
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          Compress-Archive -Path target/${{ matrix.target }}/release/flick.exe,target/${{ matrix.target }}/release/flick-vm.exe -DestinationPath flick-${{ matrix.target }}.zip
+          Compress-Archive -Path target/${{ matrix.target }}/release/flick.exe,target/${{ matrix.target }}/release/flick-vm.exe,target/${{ matrix.target }}/release/seed -DestinationPath flick-${{ matrix.target }}.zip
           Compress-Archive -Path target/${{ matrix.target }}/release/flick-vm.exe -DestinationPath flick-vm-${{ matrix.target }}.zip
       - uses: actions/upload-artifact@v7
         with:
@@ -248,6 +258,7 @@ jobs:
 
             def install
               bin.install "flick", "flick-vm"
+              pkgshare.install "seed" if File.directory?("seed")
             end
 
             def caveats
@@ -278,7 +289,9 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version-file: .tool-versions
-      - run: node --test .github/actions/setup-flick/install.test.mjs
+      - run: |
+          node --test .github/actions/setup-flick/install.test.mjs
+          node --test tools/release/seed.test.mjs
 
   # the action of this release, as a workflow of another repository uses it
   installer:

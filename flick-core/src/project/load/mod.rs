@@ -24,12 +24,15 @@ mod ide;
 mod imports;
 mod lexical;
 mod loader;
+mod official;
 mod output;
 mod plugins;
 // the plugin of a module is its package's, which needs packages
 #[cfg(all(test, feature = "native-project"))]
 mod plugins_tests;
 mod precompiled;
+#[cfg(feature = "native-project")]
+mod provenance;
 mod runner;
 mod target;
 mod unknown;
@@ -235,9 +238,10 @@ fn run_in(
     let stages_by_class = stages_by_class(host, project, rt);
     let mut diagnostics = Vec::new();
     #[cfg(feature = "native-project")]
-    let packages = project.map_or_else(Packages::default, |p| {
-        Packages::load(host, sources, p, &mut diagnostics)
-    });
+    let packages = match project {
+        Some(p) => Packages::load(host, sources, p, &mut diagnostics),
+        None => Packages::host_graph(host, sources, &mut diagnostics),
+    };
     #[cfg(feature = "native-project")]
     let target_dependencies =
         project.map_or_else(Vec::new, |p| super::target::closure(p, &packages));
@@ -355,6 +359,7 @@ fn run_in(
         .collect();
     sort_unstable_dyn(&mut roots, &mut |a, b| a.cmp(b));
     roots.dedup();
+    roots.retain(|(root, path)| !(matches!(root, Root::Source) && loader.built_in_own(path)));
     loader.selected_roots = roots.iter().map(|(_, path)| path.clone()).collect();
     for (_, path) in roots {
         if let Err(err) = loader.load(&path) {
@@ -363,6 +368,7 @@ fn run_in(
             loader.diagnostics.push(diagnostic);
         }
     }
+    loader.load_runners();
     let edges = loader.load_imports();
     loader.import_cycles(&edges);
     loader.expand_plugins();
@@ -444,6 +450,8 @@ fn run_in(
     let ide_packages = ide::collect_packages(&loader, mode == Mode::Analyze);
     #[cfg(feature = "ide")]
     let ide_plugin_attributes = Arc::clone(&loader.plugin_attributes);
+    #[cfg(feature = "native-project")]
+    let provenance_records = provenance::collect_records(&loader, &compiled);
     drop(loader);
     #[cfg(not(target_arch = "wasm32"))]
     let fallback_backend_id = env_ctx.foreign_backend.backend_id.clone();
@@ -452,6 +460,8 @@ fn run_in(
         libraries,
         #[cfg(feature = "native-project")]
         target_dependencies,
+        #[cfg(feature = "native-project")]
+        provenance_records,
         #[cfg(not(target_arch = "wasm32"))]
         package_when,
         #[cfg(not(target_arch = "wasm32"))]

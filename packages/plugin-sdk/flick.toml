@@ -7,3 +7,6 @@ flick = ">=0.3, <0.4"
 
 [project]
 kind = "lib"
+
+[dependencies]
+std = "0.3.0"

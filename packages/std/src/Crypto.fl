@@ -25,6 +25,10 @@ module Crypto exposing (
 
 import Bytes
 import Layer
+import Int
+import List
+import Option
+import String
 
 /// What the platform refused: a bad size or a failed digest.
 type error CryptoError = CryptoError String

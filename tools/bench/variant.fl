@@ -2,6 +2,10 @@
 // fields: 300 000 inserts of pseudo-random keys, then a lookup of each.
 module App.Main exposing (main)
 
+import Host
+import Platform
+import Option
+
 type Tree = Leaf | Node Tree Int Int Tree
 
 insert : Int -> Int -> Tree -> Tree

@@ -10,6 +10,7 @@ use std::io;
 use std::path::Path;
 
 use flick_core::diagnostics::Severity;
+use flick_core::implicit_packages::IMPLICIT_PACKAGES;
 use flick_core::project::{self, Host, analysis_fingerprint};
 use flick_core::projection;
 use flick_core::source::SourceMap;
@@ -25,6 +26,10 @@ impl Host for Files {
 
     fn display(&self, path: &Path) -> String {
         path.display().to_string()
+    }
+
+    fn packages(&self) -> Option<&'static [&'static str]> {
+        Some(IMPLICIT_PACKAGES)
     }
 }
 

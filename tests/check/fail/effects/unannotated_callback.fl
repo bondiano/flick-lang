@@ -1,5 +1,8 @@
 module App.UnannotatedCallback exposing (..)
 
+import Host
+import Platform
+
 // Applied before its type is known, `h` is taken for a pure function, so the
 // runtime function `say` does not fit it: the error is at `say`, its related
 // note at the binder of `h`, and its fix writes the arrow `h` is given.
@@ -16,7 +19,7 @@ let apply () =
   let run = (_ ())
   run say
 
-//~ FLICK-T003 @17:7-17:10 expected `Unit -> _`, found `Unit ->{Log} Unit`
+//~ FLICK-T003 @20:7-20:10 expected `Unit -> _`, found `Unit ->{Log} Unit`
 
 // A service from another module, such as `Host.Console`, keeps the qualifier
 // this module needs to name it.
@@ -28,7 +31,7 @@ let apply_host () =
   let run = (_ ())
   run say_host
 
-//~ FLICK-T003 @29:7-29:15 expected `Unit -> _`, found `Unit ->{Host.Console} Unit`
+//~ FLICK-T003 @32:7-32:15 expected `Unit -> _`, found `Unit ->{Host.Console} Unit`
 
 // Of two local functions with callbacks of one shape, the error explains the
 // one applied: its note points to `h`, the parameter of `apply_it`.
@@ -39,8 +42,8 @@ let apply_local () =
   call (fun x -> x) ()
   apply_it say
 
-//~ FLICK-T003 @40:12-40:15 expected `Unit -> _`, found `Unit ->{Log} Unit`
+//~ FLICK-T003 @43:12-43:15 expected `Unit -> _`, found `Unit ->{Log} Unit`
 
 // The functions these cases check keep their long form, which
 // `short-functions` reports (FLICK-T097).
-//~ FLICK-T097 @39:8-39:20
+//~ FLICK-T097 @42:8-42:20

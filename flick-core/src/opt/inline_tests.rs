@@ -7,7 +7,7 @@ use super::tests::release;
 fn a_small_function_of_another_module_is_inlined() {
     let js = release(
         "module App exposing (pick, empty)\n\n\
-         pick : Int\nlet pick = Int.min 3 5\n\n\
+         import Int\nimport List\n\npick : Int\nlet pick = Int.min 3 5\n\n\
          empty : List Int -> Bool\nlet empty xs = List.is_empty xs\n",
     );
     // the bodies of `Int.min` and `List.is_empty`, which name only what
@@ -37,7 +37,7 @@ fn a_query_of_std_folds_into_one_text() {
 }
 
 const CHAIN: &str = "module App exposing (chain, kept, passed)\n\n\
-chain : Option Int -> Int\n\
+import Option\n\nchain : Option Int -> Int\n\
 let chain value =\n  \
 value\n  |> Option.filter (fun x -> x > 0)\n  |> Option.map (fun x -> x * 2)\n  |> Option.with_default 0\n\n\
 kept : Option Int -> Option Int\nlet kept value = Option.map (fun x -> x + 1) value\n\n\

@@ -2,6 +2,9 @@
 // the rest of its record, a local one, and paths mapped over lists of each.
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 type alias User = { name : String; age : Int }
 
 type alias Pet = { name : String; legs : Int; owner : User }

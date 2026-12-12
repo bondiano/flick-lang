@@ -195,7 +195,7 @@ fn build_case(case: &Path, out_dir: &Path, emit: &str, profile: &str, flags: &[&
     let _ = fs::remove_dir_all(out_dir);
     let started = Instant::now();
     let target_args: &[&str] = match emit {
-        "go" => &["--target", "go", "--allow-tool", "go"],
+        "go" => &["--target", "go"],
         "ts" => &["--target", "js", "--typescript"],
         _ => &["--target", "js"],
     };
@@ -204,8 +204,11 @@ fn build_case(case: &Path, out_dir: &Path, emit: &str, profile: &str, flags: &[&
     } else {
         &[]
     };
+    let run_manifest = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/run/flick.toml");
     let build = Command::new(env!("CARGO_BIN_EXE_flick"))
         .arg("build")
+        .arg("--project")
+        .arg(&run_manifest)
         .arg(case)
         .arg("--out-dir")
         .arg(out_dir)

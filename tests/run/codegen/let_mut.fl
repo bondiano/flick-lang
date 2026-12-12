@@ -3,6 +3,9 @@
 // read before an assignment keeps what it read.
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 type error Missing = Missing String
 
 effect Ask =

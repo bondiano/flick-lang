@@ -11,6 +11,7 @@ deletes it; `flick check --fix` deletes all of them. Turn the warning off with
 # verbose : Bool
 # let verbose = false
 # import Console
+# import Host
 # warn : String ->{Host.Console} Unit
 let warn msg =
   if verbose then

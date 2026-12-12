@@ -255,6 +255,7 @@ fn generalized_list_map_accessor_and_option_discharge_ownership() {
     use crate::diagnostics::Severity;
     use crate::source::SourceMap;
     let src = r#"module App.Repro exposing (f, g)
+import List
 f : Unit -> List (Option String)
 let f () =
   let streets = List.map .address.?street.name

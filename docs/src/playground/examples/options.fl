@@ -1,6 +1,9 @@
 // No null: a value that may be missing is an `Option`, a step that may fail a `Result`.
 module Main exposing (main)
 
+import Host
+import Platform
+
 age : String -> Result String Int
 let age text =
   match Int.parse text with

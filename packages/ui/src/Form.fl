@@ -39,6 +39,7 @@ module Form exposing (
 
 import Atom
 import Ui
+import Option
 
 /// A field of a form's record: `Signup.fields.name`.
 type Field

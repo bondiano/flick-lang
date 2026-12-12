@@ -5,6 +5,8 @@ module App.Main exposing (main)
 
 import HttpApi
 import Rpc
+import Host
+import Platform
 
 type error Conflict = Conflict String
 

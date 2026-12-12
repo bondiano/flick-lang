@@ -329,3 +329,23 @@ fn contract_parameter_row_labels_are_alpha_equivalent() {
     assert!(diff(slice::from_ref(&old), &[renamed]).is_empty());
     assert_eq!(bump(&diff(&[old], &[api("err", "Other")])), Bump::Major);
 }
+
+#[test]
+fn modules_exposed_as_qualifiers_are_public_api() {
+    let old = interface("module Lib exposing (module List)\n\nimport List\n");
+    assert_eq!(old.qualifiers, ["List"]);
+    let new = interface("module Lib exposing (module String)\n\nimport String\n");
+    let changes = diff(slice::from_ref(&old), slice::from_ref(&new));
+    assert_eq!(
+        changes[0].changes,
+        [
+            Change::Removed("exposing module List".into()),
+            Change::Added("exposing module String".into()),
+        ]
+    );
+    assert_eq!(bump(&changes), Bump::Major);
+    let both = interface(
+        "module Lib exposing (module List, module String)\n\nimport List\nimport String\n",
+    );
+    assert_eq!(bump(&diff(slice::from_ref(&old), &[both])), Bump::Minor);
+}

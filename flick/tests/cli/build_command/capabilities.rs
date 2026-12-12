@@ -4,6 +4,10 @@ use super::common::{APP, flick_in, project};
 
 const CRON: &str = r#"module App.Main exposing (main)
 
+import Cron
+import DateTime
+import Schedule
+
 main : Unit ->{} Unit
 let main () =
   match Cron.parse (DateTime.zone_make_offset 0) "0 9 * * *" with
@@ -13,7 +17,7 @@ let main () =
 
 #[test]
 fn rt_checks_initializers_captured_by_a_static_module_closure() {
-    let source = "module App.Main exposing (main)\n\ntype module Input =\n  identity : a -> a\n\nzone : DateTime.TimeZone\nlet zone = DateTime.zone_make_offset 0\n\nprivate module Make(K : Input) =\n  value : DateTime.TimeZone\n  let value = zone\n\nmodule Chosen = Make(Prelude)\n\nmain : Unit -> Unit\nlet main () = ignore Chosen.value\n";
+    let source = "module App.Main exposing (main)\n\nimport DateTime\nimport Std.Base\n\ntype module Input =\n  identity : a -> a\n\nzone : DateTime.TimeZone\nlet zone = DateTime.zone_make_offset 0\n\nprivate module Make(K : Input) =\n  value : DateTime.TimeZone\n  let value = zone\n\nmodule Chosen = Make(Std.Base)\n\nmain : Unit -> Unit\nlet main () = ignore Chosen.value\n";
     let app = project(
         "capabilities/lexical_initializer",
         &[("flick.toml", APP), ("src/App/Main.fl", source)],
@@ -37,6 +41,10 @@ fn rt_checks_the_selected_custom_runner() {
         "entry = \"App.Main\"\nrunner = \"App.Runner\"",
     );
     let runner = r#"module App.Runner exposing (Main, run)
+
+import Cron
+import DateTime
+import Schedule
 type alias Main = Unit ->{} Unit
 run : Main ->{} Unit
 let run main =
@@ -106,6 +114,9 @@ fn rt_reports_missing_runtime_capabilities_before_writing_artifacts() {
 fn rt_can_build_native_schedule_operations_with_an_unused_cron_binding() {
     let source = r"module App.Main exposing (main)
 
+import Cron
+import Schedule
+
 unused : Cron.Cron ->{} Unit
 let unused cron = ignore (Schedule.cron cron)
 
@@ -169,6 +180,9 @@ fn rt_checks_a_reexported_entry_against_its_runtime_capabilities() {
 fn unused_members_of_a_mixed_builtin_do_not_import_the_adapter() {
     let source = r"module App.Main exposing (main)
 
+import Host
+import DateTime
+
 main : Unit ->{Host.Clock} Unit
 let main () = ignore (DateTime.now ())
 ";
@@ -189,6 +203,10 @@ let main () = ignore (DateTime.now ())
 #[test]
 fn an_unloaded_source_module_does_not_require_its_runtime_capabilities() {
     let initializer = r#"module App.Unused exposing (plan)
+
+import Cron
+import Schedule
+import Duration
 
 make_cron : Unit -> Cron.Cron
 foreign pure make_cron from "./cron.mjs" "make"
@@ -245,7 +263,7 @@ fn reexported_modules_contribute_their_eager_initializers() {
             ),
             (
                 "src/App/Other.fl",
-                "module App.Other exposing (value)\nlet zone = DateTime.zone_make_offset 0\nvalue : Int\nlet value = 1\n",
+                "module App.Other exposing (value)\n\nimport DateTime\nlet zone = DateTime.zone_make_offset 0\nvalue : Int\nlet value = 1\n",
             ),
         ],
     );
@@ -273,7 +291,7 @@ fn supported_native_members_emit_typechecking_typescript() {
             ("package.json", "{\"type\":\"module\"}"),
             (
                 "src/App/Main.fl",
-                "module App.Main exposing (main, Generator)\nservice Generator =\n  value : Unit ->{} Unit\nmain : Unit ->{Host.Clock} Unit\nlet main () = ignore (DateTime.now ())\n",
+                "module App.Main exposing (main, Generator)\n\nimport Host\nimport DateTime\nservice Generator =\n  value : Unit ->{} Unit\nmain : Unit ->{Host.Clock} Unit\nlet main () = ignore (DateTime.now ())\n",
             ),
         ],
     );
@@ -309,7 +327,7 @@ fn a_reexported_main_still_initializes_its_declaring_entry_module() {
             ("flick.toml", APP),
             (
                 "src/App/Main.fl",
-                "module App.Main exposing (main)\nimport App.Program exposing (main)\nlet _ = DateTime.zone_make_offset 0\n",
+                "module App.Main exposing (main)\nimport App.Program exposing (main)\nimport DateTime\nlet _ = DateTime.zone_make_offset 0\n",
             ),
             (
                 "src/App/Program.fl",

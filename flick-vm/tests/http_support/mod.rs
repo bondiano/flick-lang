@@ -44,6 +44,10 @@ impl project::Host for MemHost<'_> {
     fn display(&self, p: &Path) -> String {
         p.display().to_string()
     }
+
+    fn packages(&self) -> Option<&'static [&'static str]> {
+        Some(&["std", "http"])
+    }
 }
 
 /// The program of the modules `files`, lowered for the `main` of each of

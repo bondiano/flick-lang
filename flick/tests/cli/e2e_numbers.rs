@@ -81,7 +81,7 @@ fn numbers_match_js() {
     fs::write(
         &source,
         format!(
-            "module App.Main exposing (main)\n\nmain : Unit ->{{Host.Console; AppError}} Unit\nlet main () =\n{}\n",
+            "module App.Main exposing (main)\n\nimport Host\nimport Platform\n\nmain : Unit ->{{Host.Console; AppError}} Unit\nlet main () =\n{}\n",
             flick.join("\n")
         ),
     )
@@ -115,6 +115,9 @@ fn numbers_match_js() {
 }
 
 const INT_PARSE_SOURCE: &str = r#"module App.Main exposing (main)
+
+import Host
+import Platform
 
 render : Option Int -> String
 let render parsed =

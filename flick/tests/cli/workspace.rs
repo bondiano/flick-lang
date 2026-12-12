@@ -23,13 +23,15 @@ spin = [\"@spin\"]
 
 const LIB: &str = "schema-version = 1\n[project]\nkind = \"lib\"\n";
 
-const APP: &str = "schema-version = 1
+const APP: &str = concat!(
+    "schema-version = 1
 [project]
 kind = \"app\"
 entries = { main = \"Main\", other = \"Other\" }
-[dependencies]
-lib = { path = \"../lib\" }
-";
+",
+    crate::official_packages!(),
+    "lib = { path = \"../lib\" }\n"
+);
 
 fn answer(n: u32) -> String {
     format!("module Shared.Answer exposing (answer)\n\nanswer : Float\nlet answer = {n}\n")
@@ -38,12 +40,17 @@ fn answer(n: u32) -> String {
 const MAIN: &str = "module Main exposing (main)
 
 import Shared.Answer
+import Host
+import Platform
 
 main : Unit ->{Host.Console} Unit
 let main () = Platform.stdout_line (show Shared.Answer.answer)
 ";
 
 const OTHER: &str = "module Other exposing (main)
+
+import Host
+import Platform
 
 main : Unit ->{Host.Console} Unit
 let main () = Platform.stdout_line \"other\"
@@ -243,4 +250,37 @@ fn flick_plugins_shows_where_each_comes_from_and_its_build() {
     assert!(listed(&app).contains(", pinned"));
     fs::write(root.join("pairs/pairs.wasm"), "another build").expect("rebuild");
     assert!(listed(&app).contains("another build than `flick.lock` pins"));
+}
+
+/// A run builds in only the official packages of its graph, and the members
+/// of a workspace run in the world of its root: it builds in what each of
+/// them declares, beside the root project's own.
+#[test]
+fn a_member_gets_the_packages_it_declares_beside_the_root_project() {
+    let version = env!("CARGO_PKG_VERSION");
+    let root = format!(
+        "schema-version = 1\n\n[workspace]\nmembers = [\"web\"]\n\n[project]\nkind = \"lib\"\n\n[dependencies]\nstd = \"{version}\"\n"
+    );
+    let web = format!(
+        "schema-version = 1\n\n[project]\nkind = \"lib\"\n\n[dependencies]\nhttp = \"{version}\"\n"
+    );
+    let dir = project(
+        "workspace_member_packages",
+        &[
+            ("flick.toml", &root),
+            (
+                "src/Root.fl",
+                "module Root exposing (n)\n\nn : Int\nlet n = List.length [1]\n",
+            ),
+            ("web/flick.toml", &web),
+            (
+                "web/src/Web.fl",
+                "module Web exposing (get)\n\nimport Http.Method\n\nget : String\nlet get = Http.Method.to_string Http.Method.GET\n",
+            ),
+        ],
+    );
+    for args in [&["check"][..], &["check", "--package", "web"]] {
+        let out = flick_in(&dir, args);
+        assert!(out.status.success(), "{args:?}: {out:?}");
+    }
 }

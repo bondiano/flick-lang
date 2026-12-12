@@ -3,6 +3,8 @@
 // the function that assigns stays pure.
 module Language.Mutation exposing (tests)
 
+import Test
+
 type error Missing = Missing String
 
 type alias Counter = { name : String; mut count : Int }

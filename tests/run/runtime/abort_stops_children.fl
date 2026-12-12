@@ -2,6 +2,11 @@
 // its arm (R2, R3), and an `ensuring` it leaves runs before its arm.
 module App.Main exposing (main)
 
+import Host
+import Platform
+import Deferred
+import Effect
+
 effect Throw =
   abort throw : forall a. String ->{} a
 

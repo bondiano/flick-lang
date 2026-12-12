@@ -1,6 +1,10 @@
 // Views on atoms through a renderer of the program's own: no React DOM.
 module App.Views exposing (..)
 
+import Atom
+import Ui
+import Host
+
 count : Atom.Writable Float
 let count = Atom.make 1
 

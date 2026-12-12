@@ -3,6 +3,9 @@
 // tighter than comparisons; `exposing (..)`, `...rest` and `1.5` stay.
 module App.Main exposing (..)
 
+import Host
+import Platform
+
 type alias Point = { x : Float; y : Float }
 
 rest : List Int -> List Int

@@ -51,6 +51,7 @@ later arguments do not enter that lexical environment.
 | `iface-version` | schema version; must equal the compiler's |
 | `compiler` | version of the compiler that wrote the file; must equal the reader's |
 | `module` | full name of the described module |
+| `package` | the source package the module belongs to, as the run that wrote the file found it, such as `std` for `Monoids`; omitted for a module of the project and for a built-in one |
 | `modules` | exported static module members, each with its own interface; omitted when empty |
 | `parameterized` | checked higher-order signature of a static parameterized module; arrows retain scoped binder identities, parameter signatures, result signatures and atomic group sizes; omitted for structures |
 | `signature_explicit` | `true` when the parameterized module result comes from an explicit declaration or ascription; public aliases cannot inherit a private inferred result |
@@ -60,6 +61,7 @@ later arguments do not enter that lexical environment.
 | `when` | optional environment condition string from `@when "<cond>"` on the module header; omitted when unconstrained |
 | `incomplete` | `true` when the module's source did not parse in full; importers take on trust names they do not find, while finished exports stay typed and checked; omitted when false |
 | `exports` | the module's interface, in the order of its `exposing` list |
+| `qualifiers` | the imported modules its `exposing` list names as `module M`, which an importer reaches by their paths as if it imported them; omitted when empty |
 | `hidden` | constructors of exported types that are not exported, so an import of one gets a precise `FLICK-R005`; omitted when empty |
 | `docs` | the `///` comment of each export the module declares, by name, which its `.d.ts` carries as JSDoc; omitted when empty |
 | `passes` | the service rows each exported value passes through: it takes no runtime step of its own beyond calls at those rows and raises, so a `mut` block of a pure function may call it with local callbacks; omitted when empty |

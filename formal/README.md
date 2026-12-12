@@ -31,9 +31,11 @@ lake build --wfail      # or: nix shell nixpkgs#lean4 -c lake build --wfail
 `--wfail` makes a `sorry` (reported as a warning) fail the build. CI runs the same build
 in the `lean` job (`leanprover/lean-action` with `build-args: --wfail`).
 
-`Formal/Elab/PreludeSchemes.lean` is generated from the checker:
-`just formal-schemes` rewrites it, and a golden test of `cargo test -p flick-model`
-(`flick-model/src/translate/lean.rs`) fails when it is stale.
+`Formal/Elab/PreludeSchemes.lean` (the language package's schemes) and
+`Formal/Elab/StdSchemes.lean` (`std`'s) are generated from the checker, with their
+elision in `Formal/Live/ElideSchemes.lean` and `Formal/Live/ElideStdSchemes.lean`:
+`just formal-schemes` rewrites them, and the golden tests of `cargo test -p flick-model`
+(`flick-model/src/translate/lean/`) fail when one is stale.
 
 The second library, `FormalCert`, holds certificates: theorems that the programs of the
 model's generator type in this core, with the rules and tactics they need
@@ -1234,7 +1236,7 @@ and `Target`, typed by use as in the core. See [The core as the target](#the-cor
 | §1.5 a reference to a top-level value whose body runs purely to a value, initialized once, is contextually equivalent to its function; a program ends as its copy whose references read that value | `Equiv.eta_glob_init`, `Equiv.Ends.init`, `Prog.init`, `RootTy.init`, `PSteps.src`, `EtaHolds.glob_init` (`Equiv/Init.lean`); `Gives` (`Equiv/Gives.lean`); the pairs `Sim.globA`, `Sim.globC` (`Equiv/Sim.lean`), the thread state `Run` (`Equiv/Thread.lean`), `run_sim` (`Equiv/ThreadSim.lean`), `RJ.gives` (`Equiv/CatchUp.lean`) |
 | §1.5 an unapplied method of an instance without premises, whose field runs purely to a value, is contextually equivalent to its function | `Equiv.eta_meth_init`, `Unproj.run`, `proj_run_typ`, `EtaHolds.meth_init` (`Equiv/EtaInit.lean`); `Typ.strengthen`, `Typ.renameF` (`WeakenFree.lean`); the pairs `Sim.projA`, `Sim.projC` (`Equiv/Sim.lean`), `Act.projA` (`Equiv/ActDef.lean`) |
 | §1.5 a method reached through a superclass slot of a closed dictionary term of instance and structural globals, whose method is a value, is contextually equivalent to its function; not a dictionary parameter, which a context may bind to a record whose slot runs forever | `Equiv.eta_meth_super`, `Equiv.eta_meth_dict`, `tr_meth_super`, `DictTm`, `Ready`, `DictTm.ready` (`Equiv/EtaSuper.lean`); `DStep.inField`, `Tm.putField`, `Sim.putField` (`Equiv/DStep.lean`) |
-| Prelude methods and constants of Γ₀ the sugar uses | `Sugar` (`Elab/Sugar.lean`); the schemes of the exports of `Prelude`, `Seq`, `Option`, `Result` and `List` generated from the checker, those the model cannot write listed as skipped with a reason, none today (`Elab/PreludeSchemes.lean`, [Prelude scheme generator with skip list](../docs/formal/elaboration.md#the-scheme-generator-translated-only-the-sugar-names)) |
+| Prelude methods and constants of Γ₀ the sugar uses | `Sugar` (`Elab/Sugar.lean`); the schemes of the exports of the language package's `Prelude` and `Flick.Seq` (`Elab/PreludeSchemes.lean`), and of `std`'s `Seq`, `Option`, `Result` and `List`, which no rule names (`Elab/StdSchemes.lean`), generated from the checker, those the model cannot write listed as skipped with a reason, none today ([Prelude scheme generator with skip list](../docs/formal/elaboration.md#the-scheme-generator-translated-only-the-sugar-names), [the constants of `for` are the language's](../docs/formal/elaboration.md#the-constants-of-for-were-the-librarys)) |
 | "≈ gives the same result" | the hypothesis `Sim` (`Elab/Hyp.lean`); from the steps of a target `Target.sim` (`Elab/Run.lean`), then `T6b_target` (`Elab/Close.lean`) |
 | §2.4 (Con-Dict), (Case-Dict): constructors with dictionaries, arms that bind them as givens, refined by the most general unifier or dropped | `Ctor`, `Prog.ctors`, `Ty.tcon` (`Elab/Syntax.lean`); `Eqs`, `Unify`, `Clash` (`Elab/Unify.lean`); `Exp.con`, `Exp.caseK`, `Tm.caseK`, `armS`, `armΔ`, `Elab.con`, `Elab.caseK`, `Elab.caseKDead` (`Elab/Source.lean`); the laws `con`, `caseK`, `caseKDead`, `armT` (`Elab/Target.lean`); `Elab.dbelow` (`Elab/T6a.lean`) |
 | the refinement in the core: a derivation is the most general unifier there too, `Clash` leaves none | `CUnif`, `Unify.sound`, `Unify.most`, `Unify.unifies`, `Clash.none` (`Elab/CoreUnify.lean`) |
@@ -1333,8 +1335,8 @@ Simplifications:
    `λ(p₁, …, pₙ). e` is `unc n (λp₁ … pₙ. e)` with a constant `unc n` per arity; the checker
    uses flat tuples with the same curried patterns. The clauses of `for … yield` run at `P`
    (Sync calls are not modelled) and the loop of `for … do` at its stage, with the constant
-   `Seq.each_P` at `P` and, at every `R r e`, the generated `Seq.each_loop : ∀a r e c d. (a →R⟨r;e⟩^c Unit) →P
-   (Seq d a →R⟨Live c + r; e⟩ Unit)`, `Seq.each_effect` read as the checker's loop reads it, its
+   `Seq.each_P` at `P` and, at every `R r e`, the generated `Flick.Seq.each_loop : ∀a r e c d. (a →R⟨r;e⟩^c Unit) →P
+   (Seq d a →R⟨Live c + r; e⟩ Unit)`, `Flick.Seq.each_effect` read as the checker's loop reads it, its
    body live and nothing of the source; (App) of `Source.lean` applies the later stage
    `R⟨Live ∅ + r; e⟩` at `R⟨r; e⟩` (`Stage.Applies`) ([for-do loops elaborate to Seq.each per stage](../docs/formal/elaboration.md#the-loop-rule-l-was-missing)). Each source of `for` goes through `iter` ([for sources elaborate through iter](../docs/formal/elaboration.md#g-elaborated-the-for-source-without-iter)). Only the
    last step of `?` on an `Option` is modelled, `let y = e? in b` ⇝ `match`; the A-normal

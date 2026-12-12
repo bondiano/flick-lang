@@ -30,6 +30,9 @@ who it is not for yet.
 ```flick
 module Main exposing (main)
 
+import Host
+import Platform
+
 type Greeting = Hello String | Goodbye
 
 message : Greeting -> String

@@ -327,6 +327,7 @@ import Clock
 import File
 import Resource
 import Test
+import Host
 
 wait : Int -> BigInt ->{{Host.Clock}} Unit
 let rec wait remaining deadline =

@@ -4,6 +4,10 @@
 // are checked against a sorted association list.
 module Language.OrderedMap exposing (tests)
 
+import OrderedMap
+import Test
+import Gen
+
 type alias Map = OrderedMap.OrderedMap Int String
 
 /// The map with each pair inserted in order.

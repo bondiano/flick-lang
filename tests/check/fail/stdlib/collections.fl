@@ -1,5 +1,8 @@
 module App.Collections exposing (..)
 
+import HashSet
+import EqHash
+
 load : Float ->{} Float
 let load n = n
 
@@ -14,15 +17,15 @@ let mixed canonical =
   EqHash.with (==) (fun s -> String.length s) (fun witness ->
     HashSet.size (HashSet.union canonical (HashSet.with witness))
   )
-//~ FLICK-T003 @15:44-15:64 found `HashSet w String`
+//~ FLICK-T003 @18:44-18:64 found `HashSet w String`
 
 /// A witness cannot leave the function it is given to.
 escaped : Float
 let escaped = EqHash.with (==) (fun n -> n) (fun witness -> HashSet.with witness)
-//~ FLICK-T007 @21:61-21:81 `w` would escape
+//~ FLICK-T007 @24:61-24:81 `w` would escape
 
 // The functions these cases check keep their long form, which
 // `short-functions` reports (FLICK-T097).
-//~ FLICK-T097 @14:20-14:46
-//~ FLICK-T097 @21:45-21:82
-//~ FLICK-T097 @21:32-21:44
+//~ FLICK-T097 @17:20-17:46
+//~ FLICK-T097 @24:45-24:82
+//~ FLICK-T097 @24:32-24:44

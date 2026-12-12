@@ -1,6 +1,10 @@
 // Lexical Scope evidence must not replace a provider's default work owner.
 module App.Main exposing (main)
 
+import Host
+import Platform
+import Arena
+
 service Read =
   read : Unit ->{} String
 

@@ -4,6 +4,10 @@
 // shortest-path search on it.
 module Language.PriorityQueue exposing (tests)
 
+import PriorityQueue
+import Test
+import Gen
+
 type alias Queue = PriorityQueue.PriorityQueue Int String
 
 /// The queue with each pair pushed in order.

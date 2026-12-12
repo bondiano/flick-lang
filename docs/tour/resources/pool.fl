@@ -1,5 +1,10 @@
 module Main exposing (main)
 
+import Host
+import Pool
+import Effect
+import Ref
+
 say : String ->{} Unit
 let say = Host.raw_stdout_line
 

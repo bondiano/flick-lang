@@ -1,6 +1,8 @@
 module Main exposing (greet)
 
 import Cli
+import Host
+import Platform
 
 // show
 greet : Cli.Command {Host.Console} none

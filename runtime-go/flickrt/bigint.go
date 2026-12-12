@@ -22,10 +22,18 @@ func newBig() *big.Int {
 	return &p.n
 }
 
-// Read-only small integer cache (`bigZero` in decimal.go is also read-only).
-// NEVER return these from fresh arithmetic helpers (AddBig..PowBig), whose
-// results may be mutated in place as unnamed expression temporaries by
+// Read-only small integer cache (`bigZero`, `bigOne`, `bigTen` are also
+// read-only). NEVER return these from fresh arithmetic helpers (AddBig..PowBig),
+// whose results may be mutated in place as unnamed expression temporaries by
 // *BigInto* helpers.
+var (
+	bigZero = big.NewInt(0)
+	bigOne  = big.NewInt(1)
+	bigTen  = big.NewInt(10)
+)
+
+func pow10(n int64) *big.Int { return new(big.Int).Exp(bigTen, big.NewInt(n), nil) }
+
 const (
 	smallBigMin = -16
 	smallBigMax = 256
@@ -262,6 +270,17 @@ func bigToUint64Wrap(x *big.Int) uint64 {
 		return -u
 	}
 	return u
+}
+
+func BigIntOfInt(n int32) *big.Int { return bigFromInt64(int64(n)) }
+
+// BigIntString is JS `String(n)`: the decimal digits without `n`.
+func BigIntString(n *big.Int) string { return normBig(n).String() }
+
+// FloatOfBigInt is JS `Number(n)`: the nearest Float.
+func FloatOfBigInt(n *big.Int) float64 {
+	f, _ := normBig(n).Float64()
+	return f
 }
 
 func Int8ToBigInt(x int8) *big.Int     { return bigFromInt64(int64(x)) }

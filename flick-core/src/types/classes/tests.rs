@@ -32,7 +32,9 @@ fn check_all(modules: &[(&str, &str)]) -> (Vec<Diagnostic>, Vec<Dict>) {
             syntax: &syntax,
             generated: resolve::NO_GENERATED,
         };
-        let imported = |m: &str| done.get(m).cloned();
+        let imported = |m: &str| {
+            (done.get(m).cloned()).or_else(|| builtins().iter().find(|i| i.module == m).cloned())
+        };
         let (mut interface, mut diagnostics) = resolve::resolve(&module, &imported);
         diagnostics.extend(parse.diagnostics);
         let local = |_: &str| true;
@@ -86,6 +88,7 @@ fn implicit_instances_survive_interfaces() {
     let conversions = (
         "App.Units",
         "module App.Units exposing (Meters(..), Feet(..))\n\
+         import Std.Base exposing (Into(..))\n\
          type Meters = Meters Float\n\
          type Feet = Feet Float\n\
          @implicit\n\

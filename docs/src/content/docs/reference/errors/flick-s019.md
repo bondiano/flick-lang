@@ -19,6 +19,9 @@ Bind with plain `let` inside a function or `main` instead:
 ```flick
 module App.Example exposing (main)
 
+import Host
+import Platform
+
 main : Unit ->{Host.Console} Unit
 let main () =
   let message = "hello"

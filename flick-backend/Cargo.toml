@@ -15,12 +15,13 @@ workspace = true
 default = ["portable-unicode-paths"]
 portable-unicode-paths = ["dep:caseless", "dep:unicode-normalization"]
 session = []
-host = ["dep:wasmtime", "session"]
+host = ["dep:flick-wasmtime-host", "dep:wasmtime", "session"]
 
 [dependencies]
 caseless = { version = "0.2.2", optional = true }
 ciborium = "0.2.2"
 flick-ir = { path = "../flick-ir", features = ["cbor"] }
+flick-wasmtime-host = { path = "../flick-wasmtime-host", features = ["component-model", "cache"], optional = true }
 semver = "1.0.28"
 serde = { version = "1.0.229", features = ["derive"] }
 sha2 = "0.10.9"

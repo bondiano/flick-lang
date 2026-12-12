@@ -58,6 +58,9 @@ type let rec Spin n =
     session
         .load_file(Path::new("/proj/src/App/Policy.fl"))
         .unwrap_or_else(|d| panic!("load_file failed: {}", shown(&d)));
+    session
+        .enter("import List")
+        .unwrap_or_else(|d| panic!("import List failed: {}", shown(&d)));
 
     // 1. Non-reducible `:k` stays unchanged.
     assert_eq!(

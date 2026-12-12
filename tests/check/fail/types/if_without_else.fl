@@ -1,5 +1,8 @@
 module App.IfWithoutElse exposing (..)
 
+import Host
+import Console
+
 say : Bool ->{Host.Console | a; b} Unit
 let say c = if c then Console.log "yes" else ()
 
@@ -22,7 +25,7 @@ let value c = if c then 1
 discarded : Bool -> Unit
 let discarded c = if c then 2
 
-//~ FLICK-T028 @7:76-7:83 `else ()` can be left out: an `if` without `else` is `Unit`
-//~ FLICK-T028 @4:41-4:48 `else ()` can be left out: an `if` without `else` is `Unit`
-//~ FLICK-T003 @20:15-20:26 expected `Float`, found `Unit`
-//~ FLICK-T003 @23:29-23:30 expected `Unit`, found `Int`
+//~ FLICK-T028 @10:76-10:83 `else ()` can be left out: an `if` without `else` is `Unit`
+//~ FLICK-T028 @7:41-7:48 `else ()` can be left out: an `if` without `else` is `Unit`
+//~ FLICK-T003 @23:15-23:26 expected `Float`, found `Unit`
+//~ FLICK-T003 @26:29-26:30 expected `Unit`, found `Int`

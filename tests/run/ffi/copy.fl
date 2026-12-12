@@ -3,6 +3,9 @@
 // or keeps what a callback returned does not change a Flick value.
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 type alias User = { name : String; tags : List String }
 
 sort_in_place : List Float -> List Float

@@ -1,14 +1,23 @@
 ---
 title: "Стандартная библиотека"
-source_hash: b71b91f6415c3f28
+source_hash: 68b00e023df06581
 ---
 
 Стандартная библиотека написана на Flick и использует адаптер среды выполнения
 (см. [Функции высшего порядка и обход коллекций](../../spec/04-higher-order/), [Schema и стандартные типы данных](../../spec/07-schema/), [CLI компилятора](../cli/)).
-Её модули распределены по неявным пакетам исходников. К ним можно обращаться
-по полному имени без импорта (`List.map`, `Ref.make`) или импортировать
-отдельные имена, как из любого другого модуля (`import File exposing (FileSystem, OpenError)`).
-Имена из Prelude доступны в каждом модуле без квалификатора.
+Её модули распределены по официальным пакетам исходников, которые проект
+объявляет в `[dependencies]` (см. [Зависимости Flick](../project/#зависимости-flick)).
+Модуль сначала импортирует такой модуль, а затем обращается к нему по
+полному имени (`import Duration`, затем `Duration.seconds`), или импортирует
+из него отдельные имена, как из любого другого модуля
+(`import File exposing (FileSystem, OpenError)`). Полное имя без импорта —
+ошибка `FLICK-R022`, безопасное исправление которой добавляет импорт. Без
+импорта доступны модули, которые открывает `Std.Prelude` (`List`, `String`,
+`Option`, `Result`, `Int`, `Float` и `Seq`), и собственные модули языка
+(`Scope`, `Layer`, `Fiber`, `Exit`), а код, который порождают `deriving` или
+блок, обращается к нужным ему модулям и без импорта. Имена из Prelude
+доступны в каждом модуле без квалификатора, а в проекте, который объявляет
+`std`, — и имена из `Std.Prelude`.
 Сервис или тип, объявленный в программе, затеняет операции одноимённого
 встроенного модуля: если объявлен `service Log`, то `Log.write` —
 операция этого сервиса.
@@ -20,23 +29,53 @@ source_hash: b71b91f6415c3f28
 
 Модули `Js.Array` и `JsError` описаны в разделе о [взаимодействии с JavaScript](../ffi/).
 
+## Язык и `std`
+
+Пакет языка входит в компилятор, и каждый модуль видит его без всяких
+зависимостей: его `Prelude` и модули `Instances`, `Row`, `Symbol`,
+`Services`, `Errors`, `Record`, `Enum`, `TypeEq`, `Numeric`, `CallSite`,
+`Fail`, `FuncRef`, `Flick.Defect`, `Flick.Debug`, `Flick.Seq`, `Fiber`,
+`Scope`, `Layer` и `Exit`. Все остальные модули принадлежат официальным
+пакетам, в том числе `std`: и `List`, `String`, `Option`, `Result`, `Int`,
+`Float`, `Seq`, `NonEmpty`, `Collections`, `Validation` и `Ref`. Проекту без
+`std` доступны типы и конструкторы из Prelude, такие как `List`, `Option` и
+`Some`, но не `List.map` и не `identity`: обращение к ним — ошибка
+`FLICK-R021`, исправление которой объявляет `std`. Вне проекта (отдельные файлы
+`.fl` и REPL без манифеста) граф хоста даёт только пакет языка, `std` и
+`Std.Prelude`; необязательные официальные пакеты (`stream`, `process`, `ui`,
+`http`, `rpc`, `observability`, `cli`, `js`) всегда требуют проекта, который
+объявляет их в `[dependencies]`.
+
 ## Prelude
 
 | Имя | Назначение |
 | - | - |
 | `Eq`, `Ord`, `Hash`, `Show` | каноническое равенство, полный порядок, хеширование, представление для вывода |
 | `Display` | текст для читателя, то, что подставляет дырка `\{e}` строки: `String` без кавычек |
-| `Into` | `into`, преобразование без потерь в тип, которого ждёт место: `Int` в `Float` или `BigInt` |
-| `Functor`, `Foldable`, `Traversable`, `Applicative`, `Monad` | классы для конструкторов типов `f : Type -> Type`: `map`, `fold` и `fold_map`, `traverse`, `pure` и `map2`, `flat_map` |
-| `Semigroup`, `Monoid`, `Alternative` | `combine` и `empty` (`String`, `List a`, обёртки из `Monoids`), `nothing` и `or_else` |
-| `bind`, `bind_eff` | последовательное выполнение для любой монады и для `Eff` с объединением строк |
+| `Functor`, `Applicative`, `Monad` | классы для конструкторов типов `f : Type -> Type`: `map`, `pure` и `map2`, `flat_map` |
+| `Alternative` | `nothing` и `or_else` |
 | `from_result` | `Result (Errors e) a ->{; e} a` |
-| `parallel`, `parallel_all`, `parallel_results`, `parallel_exits`, `race_success`, `race_first`, `timeout`, `timeout_option` | структурированная конкурентность, см. [среду выполнения](../runtime/) |
 | `Failure`, `Exit`, `RawCause`, `CauseReport` | непрозрачные исходы выполнения |
+
+## `Std.Prelude`
+
+Проекту, который объявляет `std`, эти имена доступны в каждом модуле без
+импорта, если зависимость не указывает `prelude = false`. Объявляет их модуль
+`Std.Base`.
+
+| Имя | Назначение |
+| - | - |
+| `Into` | `into`, преобразование без потерь в тип, которого ждёт место: `Int` в `Float` или `BigInt` |
+| `Foldable`, `Traversable` | `fold` и `fold_map`, `traverse` |
+| `Semigroup`, `Monoid` | `combine` и `empty` (`String`, `List a`, обёртки из `Monoids`) |
+| `identity` | функция, которая возвращает свой аргумент |
+| `bind`, `bind_eff` | последовательное выполнение для любой монады и для `Eff` с объединением строк |
+| `parallel`, `parallel_all`, `parallel_results`, `parallel_exits`, `race_success`, `race_first`, `timeout`, `timeout_option`, `TimeoutError` | структурированная конкурентность, см. [среду выполнения](../runtime/) |
+| `field`, `optional_field`, `field_effect`, `option_as_null`, `option_as_nullish`, `on_missing`, `on_missing_effect`, `ignore_extra_fields`, `FieldCodec` | поля блока `codec` |
 
 Для `Option`, `Result`, `List`, `Seq`, `NonEmpty`, `Chunk`, `NonEmptyChunk`,
 `HashMap`, `HashSet`, `Trie`, `PriorityQueue`, `OrderedMap`, `OrderedSet`,
-`Bytes` и `Eff r e` определены те экземпляры классов `Prelude` и
+`Bytes` и `Eff r e` определены те экземпляры перечисленных классов и
 `Collections`, чьи законы они выполняют; полная иерархия, законы, матрица
 экземпляров и оценки сложности приведены в разделе
 [классы типов для коллекций](../collections/).
@@ -48,7 +87,7 @@ source_hash: b71b91f6415c3f28
 | `Collections` | общие классы возможностей коллекций (`ToSeq`, `Sized`, `Indexed`, `Keyed`, `Member`) и обобщённые операции с минимальными ограничениями (`take`, `find`, `any`, `all`, `each_effect`, `fold_effect`, `to_list`, `count`, `lookup_or`, `lookup_all`, `filter_members`, `all_in`, `endpoints`, `nth_from_end`); см. [классы типов для коллекций](../collections/) |
 | `List` | `map` (принимает чистую функцию), `map_effect` (принимает эффектную функцию и обрабатывает элементы последовательно), `map_indexed`, `each_effect`, свёртки, `filter`, `find`, `sort` (стабильная сортировка по `Ord`), `sort_by`, `get`, `slice`, `range`, `zip`, … |
 | `Seq` | ленивые последовательности, каждая итерация начинается заново: бесконечные `from`, `iterate`, `repeat`, `cycle`, `unfold`; `range`, `map`, `filter`, `flat_map`, `take`, `take_while`, `drop`, `zip`, `enumerate`, `scan`, `chunks`, `windows`, `find`, `first`, `to_list`, `fold`, `each_effect`; `Monad` для `do`; `Stream.from_seq` превращает её в поток |
-| `Monoids` | `Sum` и `Product` чисел, `First` и `Last` от `Option`, `Min` и `Max` по `Ord`: `fold_map Sum xs` говорит, как складывать числа |
+| `Monoids` | `Sum` и `Product` чисел, `First` и `Last` от `Option`, `Min` и `Max` по `Ord`: `fold_map Sum xs` говорит, как складывать числа. Обычный модуль пакета `std`: проект объявляет `std` в `[dependencies]` и пишет `import Monoids` (см. [Зависимости Flick](../project/#зависимости-flick)) |
 | `Generic` | `Generic a rep` с `to_rep` и `from_rep`, который даёт типу `deriving Generic`, и его представление `Sum`, `Con`, `Field` (см. [автоматический вывод](../classes/#автоматический-вывод-экземпляров-классов)) |
 | `Validation` | `Validation e a` — `Result`, у которого `map2` объединяет ошибки обоих значений через их `Semigroup`: группа `and` в `do` сообщает обо всех ошибках; `valid`, `invalid`, `from_result`, `to_result` |
 | `Flick.Defect` | `defect`, останавливающая чистый код с сообщением, которое получает ближайший обработчик дефектов, как при `Int.unsafe_div` на ноль (см. [ядро](../kernel/#дефекты)) |
@@ -93,7 +132,7 @@ source_hash: b71b91f6415c3f28
 
 Каждый из этих модулей описан в своём исходнике в
 `packages/<пакет>/src/`, в соответствующем
-[неявном пакете исходников](../project/#зависимости-flick).
+[официальном пакете исходников](../project/#зависимости-flick).
 Например, `Clock` находится в `std`, `Stream` — в `stream`, а `HttpApi` — в `http`:
 
 | Модуль | Содержимое |
@@ -262,6 +301,9 @@ hash body` создаёт свидетельство с новой иденти�
 с помощью `HashSet.rehash witness set`.
 
 ```flick
+import EqHash
+import HashSet
+
 case_blind : Int
 let case_blind =
   EqHash.with
@@ -283,6 +325,10 @@ let case_blind =
 Примеры:
 
 ```flick
+import Host
+import PlatformError
+import ChildProcess
+
 // a. spawn и только wait: 1 МиБ, который никто не читает
 waits : Unit ->{Host.Process, Async; PlatformError.PlatformError} Int
 let waits () = scope {
@@ -314,6 +360,9 @@ let chatty () =
 
 ```flick
 module Test.Text exposing (tests)
+
+import Test
+import Gen
 
 tests : List Test.Test
 let tests =
@@ -352,6 +401,8 @@ let tests =
 # import Conduit.Server.App as Server
 # import Conduit.Server.Postgres as Postgres
 # import Conduit.Server.ApiTest exposing (send, at, ada)
+# import Crypto
+# import Test
 #
 # let example = task {
 let services = Layer.merge Postgres.layer (Layer.merge (Server.keys "test") Crypto.system)

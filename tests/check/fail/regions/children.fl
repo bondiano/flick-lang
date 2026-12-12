@@ -2,6 +2,8 @@
 // another region cannot become the owner's child.
 module App.Children exposing (..)
 
+import Ref
+
 type Handle (s : Region)
 
 service Files =
@@ -16,4 +18,4 @@ let elsewhere () = scope inner {
   let t = task { Ref.set cell (Some (Files.open "child")) }
   scope inner2 { ignore (Fiber.spawn inner2 report t) }
 }
-//~ FLICK-T008 @17:52-17:53
+//~ FLICK-T008 @19:52-19:53

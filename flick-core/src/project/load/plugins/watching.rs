@@ -48,8 +48,10 @@ impl Loader<'_> {
         plugins: &mut Plugins,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Vec<Watching> {
-        let mut out: Vec<_> =
-            (linked(plugins, self.sql_dialect(), diagnostics).into_iter()).collect();
+        let seen = self.seen_by_any();
+        let mut out: Vec<_> = (linked(plugins, Some(&seen), self.sql_dialect(), diagnostics))
+            .into_iter()
+            .collect();
         let mut merged: BTreeMap<String, Vec<String>> = BTreeMap::new();
         for (package, names) in self.watchers() {
             merged.entry(package).or_default().extend(names);
@@ -99,6 +101,21 @@ impl Loader<'_> {
         Vec::new()
     }
 
+    /// The official packages any loaded module sees, all of them with
+    /// `None`: those whose parts of the linked plugin watch names.
+    // shortcut: one set for the whole run, so a module that sees fewer
+    // packages than another is watched for theirs too; give each module its
+    // own once a project mixes them
+    fn seen_by_any(&self) -> Vec<&'static str> {
+        let mut all = Vec::new();
+        for m in &self.modules {
+            all.extend(self.packages_of(&m.root));
+        }
+        all.sort_unstable();
+        all.dedup();
+        all
+    }
+
     /// Where the manifest declares the dependency `package`.
     pub(super) fn dependency_span(&self, package: &str) -> Option<Span> {
         let dependencies = &self.project?.config.dependencies;
@@ -106,9 +123,11 @@ impl Loader<'_> {
     }
 }
 
-/// std watches calls even when no block imports its plugin.
+/// std watches calls even when no block imports its plugin: the names of
+/// the parts whose packages the modules `seen`.
 fn linked(
     plugins: &mut Plugins,
+    seen: Option<&[&str]>,
     sql_dialect: &str,
     diagnostics: &mut Vec<Diagnostic>,
 ) -> Option<Watching> {
@@ -121,7 +140,7 @@ fn linked(
         Ok(plugin) => Some(Watching {
             package: std.to_owned(),
             plugin: Arc::clone(plugin),
-            watched: types::Watched::new(first_party::metadata().watch.iter().map(String::as_str)),
+            watched: first_party::watched(seen),
         }),
         Err(why) => {
             diagnostics.push(Diagnostic::new(
@@ -145,7 +164,7 @@ mod tests {
         let mut plugins =
             Plugins::from([(first_party::PACKAGE.to_owned(), Err("unavailable".into()))]);
         let mut diagnostics = Vec::new();
-        assert!(linked(&mut plugins, "", &mut diagnostics).is_none());
+        assert!(linked(&mut plugins, None, "", &mut diagnostics).is_none());
         assert_eq!(diagnostics.len(), 1);
         assert_eq!(diagnostics[0].code, codes::P036);
         assert!(
@@ -158,8 +177,34 @@ mod tests {
     #[test]
     fn the_linked_watcher_needs_no_manifest() {
         let mut diagnostics = Vec::new();
-        let watcher = linked(&mut Plugins::new(), "", &mut diagnostics).expect("linked std");
+        let watcher = linked(&mut Plugins::new(), None, "", &mut diagnostics).expect("linked std");
         assert!(watcher.watched.holds("Ui.Event", "queue"));
+        assert!(diagnostics.is_empty());
+    }
+
+    /// The linked plugin watches the names of a package's part only where a
+    /// module sees the package: without `ui`, a module's own `Ui.view` is
+    /// ordinary code; `*.parse` of `std`'s refined types stays watched.
+    #[test]
+    fn the_linked_watcher_watches_the_names_of_the_packages_seen() {
+        let mut diagnostics = Vec::new();
+        let watcher = linked(
+            &mut Plugins::new(),
+            Some(&["std"][..]),
+            "",
+            &mut diagnostics,
+        )
+        .expect("linked std");
+        assert!(!watcher.watched.holds("Ui.Event", "queue"));
+        assert!(!watcher.watched.tag("cell"));
+        assert!(watcher.watched.holds("Email", "parse"));
+        let all = linked(
+            &mut Plugins::new(),
+            Some(&["std", "ui"][..]),
+            "",
+            &mut diagnostics,
+        );
+        assert!(all.expect("linked std").watched.holds("Ui.Event", "queue"));
         assert!(diagnostics.is_empty());
     }
 }

@@ -928,6 +928,10 @@ export const switchEngine = async (
   };
 };
 
+/** Selects the official packages the phrases see and starts the session again; gives what it selected. */
+export const selectPackages = async (packages: ReadonlyArray<string>): Promise<ReadonlyArray<string>> =>
+  getHost().selectPackages(packages);
+
 export const resetEngine = async (): Promise<void> => {
   bufferedStdout = "";
   bufferedStderr = "";
@@ -944,6 +948,9 @@ export interface BridgeCellRecord {
 export interface BootRestoreRecord {
   readonly mode: string;
   readonly backend: string;
+  /** The official packages the session sees, and those the picker offers. */
+  readonly packages: ReadonlyArray<string>;
+  readonly offered: ReadonlyArray<string>;
   readonly storage_available: boolean;
   readonly cells: ReadonlyArray<BridgeCellRecord>;
   readonly history: ReadonlyArray<string>;
@@ -998,6 +1005,12 @@ const rehydrateCells = (
  * button) or the last autosaved IndexedDB session on page load.
  */
 export const restoreOnBoot = async (locale: string): Promise<BootRestoreRecord> => {
+  const restored = await restoreSession(locale);
+  const host = getHost();
+  return { ...restored, packages: host.packages, offered: await host.offeredPackages() };
+};
+
+const restoreSession = async (locale: string): Promise<Omit<BootRestoreRecord, "packages" | "offered">> => {
   const loc = normalizeLocale(locale);
   const share = await decodeReplShareHash(location.hash);
 
@@ -1019,7 +1032,8 @@ export const restoreOnBoot = async (locale: string): Promise<BootRestoreRecord> 
   if (share.status === "ok") {
     const storageOk = await getHost().probeStorage();
     const targetBackend = share.session.backend;
-    await getHost().reset();
+    // starts the session again, seeing the packages the link names
+    await getHost().selectPackages(share.session.packages);
     if (targetBackend === "js") {
       await getHost().switchBackend("js");
     } else if (getHost().backend !== "vm") {
@@ -1222,7 +1236,11 @@ export const shareSessionLink = async (
   const target: ReplBackend = backend === "js" ? "js" : "vm";
   let url: string;
   try {
-    url = await buildReplShareUrl(location.href, { backend: target, phrases: effectivePhrases });
+    url = await buildReplShareUrl(location.href, {
+      backend: target,
+      phrases: effectivePhrases,
+      packages: getHost().packages,
+    });
   } catch (err) {
     return err instanceof RangeError ? "too-large" : "unavailable";
   }

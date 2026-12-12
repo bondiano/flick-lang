@@ -2,6 +2,13 @@
 // `DateTime.now` follow it, and a fake one fixes every read.
 module App.Main exposing (main)
 
+import Host
+import Clock
+import Effect
+import Duration
+import Platform
+import DateTime
+
 /// Whether the clock reads no earlier than the readings before.
 later : Float -> BigInt -> BigInt ->{Host.Clock} Bool
 let later millis nanos mono =

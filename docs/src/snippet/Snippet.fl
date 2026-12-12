@@ -4,6 +4,11 @@ import Actions exposing (boot, report)
 import Dom exposing (configuration)
 import State exposing (Configuration, initial_model)
 import View exposing (view)
+import Atom
+import Host
+import Ui.Dom
+import App
+import Ui
 
 initial_view : Configuration ->{} Ui
 let initial_view config =

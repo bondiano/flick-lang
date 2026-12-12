@@ -418,6 +418,31 @@ module App.Server exposing (start)
     (identifier)))
 
 ==================
+Exposed module qualifiers
+==================
+
+module Std.Prelude exposing (identity, module List, module App.Users)
+
+---
+
+(source_file
+  (keyword)
+  (constructor)
+  (operator)
+  (constructor)
+  (keyword)
+  (parens
+    (identifier)
+    (operator)
+    (keyword)
+    (constructor)
+    (operator)
+    (keyword)
+    (constructor)
+    (operator)
+    (constructor)))
+
+==================
 Host export attribute
 ==================
 

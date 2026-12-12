@@ -40,11 +40,32 @@ func idle() {
 }
 
 // StdoutLine writes a line to stdout.
-func StdoutLine(text string) Value { return StdoutWrite(text + "\n") }
+func StdoutLine(text string) Value {
+	t := wellFormed(text)
+	if stdoutSingle.Load() {
+		w := outWriter()
+		w.WriteString(t)
+		w.WriteByte('\n')
+		return Unit
+	}
+	outMu.Lock()
+	w := outWriter()
+	w.WriteString(t)
+	w.WriteByte('\n')
+	if concurrent.Load() {
+		w.Flush()
+	}
+	outMu.Unlock()
+	return Unit
+}
 
 // StdoutWrite writes text to stdout without a line break.
 func StdoutWrite(text string) Value {
 	t := wellFormed(text)
+	if stdoutSingle.Load() {
+		outWriter().WriteString(t)
+		return Unit
+	}
 	outMu.Lock()
 	w := outWriter()
 	w.WriteString(t)
@@ -193,33 +214,33 @@ func hostRecord(key string) *Record {
 	case "Host.Console":
 		return hostConsole.get(func() *Record {
 			return record(Rec(
-				"stdout_line", Fn(func(_ *Fiber, text Value) Value {
-					return Eff(func(_ *Fiber) Value { return StdoutLine(text.(string)) })
+				"stdout_line", DirectOp1(func(_ *Fiber, text Value) Value {
+					return StdoutLine(text.(string))
 				}),
-				"stderr_line", Fn(func(_ *Fiber, text Value) Value {
-					return Eff(func(_ *Fiber) Value { return StderrLine(text.(string)) })
+				"stderr_line", DirectOp1(func(_ *Fiber, text Value) Value {
+					return StderrLine(text.(string))
 				}),
-				"stdout_write", Fn(func(_ *Fiber, text Value) Value {
-					return Eff(func(_ *Fiber) Value { return StdoutWrite(text.(string)) })
+				"stdout_write", DirectOp1(func(_ *Fiber, text Value) Value {
+					return StdoutWrite(text.(string))
 				}),
 			))
 		})
 	case "Host.Environment":
 		return hostEnvRecord.get(func() *Record {
 			return record(Rec(
-				"env", Fn(func(_ *Fiber, name Value) Value {
-					return Eff(func(_ *Fiber) Value { return BoxOptString(PlatformEnv(name.(string))) })
+				"env", DirectOp1(func(_ *Fiber, name Value) Value {
+					return BoxOptString(PlatformEnv(name.(string)))
 				}),
-				"vars", Fn(func(_ *Fiber, _ Value) Value {
-					return Eff(func(_ *Fiber) Value { return PlatformVars() })
+				"vars", DirectOp1(func(_ *Fiber, _ Value) Value {
+					return PlatformVars()
 				}),
 			))
 		})
 	case "Host.Arguments":
 		return hostArgsRecord.get(func() *Record {
 			return record(Rec(
-				"args", Fn(func(_ *Fiber, _ Value) Value {
-					return Eff(func(_ *Fiber) Value { return PlatformArgs() })
+				"args", DirectOp1(func(_ *Fiber, _ Value) Value {
+					return PlatformArgs()
 				}),
 			))
 		})
@@ -277,6 +298,9 @@ func Main(run func(*Fiber)) {
 	fb := rootFiber()
 	fb.env = liveHostEnv(fb.env)
 	mainFiber.Store(fb)
+	if !concurrent.Load() {
+		stdoutSingle.Store(true)
+	}
 	_, cause := catch(func() Value {
 		return region(fb, func(fb *Fiber, owner *Owner) Value {
 			if tracing {

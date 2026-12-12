@@ -1,5 +1,9 @@
 module Language.Chunk exposing (tests)
 
+import Test
+import Chunk
+import NonEmpty
+
 tests : List Test.Test
 let tests = [
   Test.test "chunk append and asymmetric concat keep both snapshots" (fun () ->

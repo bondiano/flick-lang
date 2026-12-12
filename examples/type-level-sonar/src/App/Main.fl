@@ -7,6 +7,7 @@ import Platform
 import Row exposing (Some)
 import Result exposing (Outcome(..))
 import App.Sonar exposing (ParseError(..), ParseNat, Measurements, Increases, WindowIncreases)
+import Host
 
 /// The example report of the puzzle.
 type Report : Symbol

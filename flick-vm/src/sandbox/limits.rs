@@ -1,7 +1,8 @@
 //! Host-supplied execution resource limits and pluggable wall-clock abstraction.
 //!
 //! Follows the budget / reservation / cancellation design from
-//! `flick-backend/src/host/{memory,component}.rs`: limits are owned by the host
+//! `flick-wasmtime-host/src/{limits,cancel}.rs` and `flick-backend/src/host/component.rs`:
+//! limits are owned by the host
 //! (never by guest code), checked before over-committing allocations or frames,
 //! and reported as typed [`LimitKind`] outcomes after LIFO scope finalization.
 

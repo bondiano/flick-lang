@@ -2,6 +2,16 @@
 // fiber carries.
 module App.Main exposing (main)
 
+import Tracer
+import Logger
+import Metric
+import Host
+import Effect
+import LogLevel
+import References
+import Platform
+import Cause
+
 type error Boom = Boom Float
   deriving Show
 

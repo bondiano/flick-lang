@@ -14,15 +14,7 @@ type Decimal struct {
 	scale int64
 }
 
-var (
-	bigZero = big.NewInt(0)
-	bigOne  = big.NewInt(1)
-	bigTen  = big.NewInt(10)
-)
-
 func dec(v Value) *Decimal { return v.(*Decimal) }
-
-func pow10(n int64) *big.Int { return new(big.Int).Exp(bigTen, big.NewInt(n), nil) }
 
 // A parsed scale and the alignment of two scales are bounded.
 const (
@@ -44,8 +36,6 @@ func decimalError(message string) Value {
 	tag := decimalTag.get(func() string { return Tag("BigDecimal.DecimalError.DecimalError") })
 	return Err(NewData(tag, message))
 }
-
-const maxSafe = 1<<53 - 1
 
 func safeScale(f float64) bool { return f == math.Trunc(f) && math.Abs(f) <= maxSafe }
 
@@ -103,8 +93,6 @@ func decCompare(a, b *Decimal) int {
 	return a.rescale(s).value.Cmp(b.rescale(s).value)
 }
 
-var finiteInt = lazyRegexp{pattern: `^[+-]?\d+$`}
-
 // parseDecimal reads a decimal from a string: an empty string is 0.
 func parseDecimal(s string) (*Decimal, bool) {
 	if s == "" {
@@ -115,7 +103,7 @@ func parseDecimal(s string) (*Decimal, bool) {
 		trail := s[i+1:]
 		base = s[:i]
 		e, err := strconv.ParseInt(trail, 10, 64)
-		if base == "" || err != nil || !finiteInt.re().MatchString(trail) || math.Abs(float64(e)) > maxSafe {
+		if base == "" || err != nil || !isDecimalInt(trail) || math.Abs(float64(e)) > maxSafe {
 			return nil, false
 		}
 		exp = e
@@ -129,7 +117,7 @@ func parseDecimal(s string) (*Decimal, bool) {
 		digits = base[:dot] + trail
 		offset = int64(len(trail))
 	}
-	if !finiteInt.re().MatchString(digits) {
+	if !isDecimalInt(digits) {
 		return nil, false
 	}
 	scale := offset - exp
@@ -481,6 +469,15 @@ func DecimalRemainder(divisor, self Value) Value {
 }
 
 func decOrder(a, b Value) int { return decCompare(dec(a), dec(b)) }
+
+func DecimalMin(a, self Value) Value        { return orderMin(decOrder, self, a) }
+func DecimalMax(a, self Value) Value        { return orderMax(decOrder, self, a) }
+func DecimalLess(a, self Value) Value       { return less(decOrder, a, self) }
+func DecimalLessEq(a, self Value) Value     { return lessEq(decOrder, a, self) }
+func DecimalGreater(a, self Value) Value    { return greater(decOrder, a, self) }
+func DecimalGreaterEq(a, self Value) Value  { return greaterEq(decOrder, a, self) }
+func DecimalBetween(options, x Value) Value { return between(decOrder, options, x) }
+func DecimalClamp(options, x Value) Value   { return clamp(decOrder, options, x) }
 
 func DecimalSign(d Value) Value { return ordering(dec(d).sign()) }
 

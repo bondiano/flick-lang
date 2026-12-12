@@ -54,13 +54,16 @@ impl<'n> Checker<'_> {
             return None;
         }
         let sum = self.lang_constructors(Lang::GenericSum);
-        let [inl, inr] = &sum[..] else {
-            return None;
-        };
-        let (Some(con), Some(field)) = (
+        let (Some(generic), [inl, inr], Some(con), Some(field)) = (
+            lang::table().find(Lang::Generic),
+            &sum[..],
             self.lang_constructors(Lang::GenericCon).pop(),
             self.lang_constructors(Lang::GenericField).pop(),
         ) else {
+            let message = format!(
+                "`Generic` represents `{name}` with the types of `std`'s `Generic`, which the `std` of this run does not declare"
+            );
+            self.error(codes::C013, span, message);
             return None;
         };
         let lang_type = |c: &Constructor| Type::con(&c.module, &c.ty);
@@ -73,7 +76,6 @@ impl<'n> Checker<'_> {
         }
         let rep =
             (reps.into_iter().rev()).reduce(|rest, c| Type::apps(lang_type(inl), [c, rest]))?;
-        let generic = lang::table().get(Lang::Generic);
         let target = Type::apps(
             Type::con(&module, name),
             params.iter().map(|p| Type::Var(p.name.clone())),
@@ -162,7 +164,9 @@ impl<'n> Checker<'_> {
 
     /// The constructors of the type the lang item `lang` marks, in order.
     fn lang_constructors(&self, lang: Lang) -> Vec<Constructor> {
-        let item = lang::table().get(lang);
+        let Some(item) = lang::table().find(lang) else {
+            return Vec::new();
+        };
         let (module, ty) = (&item.module, &item.name);
         let names = match self.env.type_def(module, ty).map(|d| &d.form) {
             Some(Form::Adt { constructors, .. }) => constructors.clone(),

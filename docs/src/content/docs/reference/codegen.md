@@ -894,13 +894,17 @@ built-in is marked `builtin`: its storage operations count toward the
 program's required capabilities only when a module the program runs refers to
 it.
 
-Every backend component receives a versioned `flick_ir::Program` (`ir_version = "0.23.0"`),
-checked against the `ir` version range (`[0.23.0, 0.24.0)`) in its descriptor.
+IR 0.24 records the owning package on each `LangItem` (`package: Option<String>`),
+so backends and hosts identify optional official-package roles per project without
+assuming every official package is always loaded.
+
+Every backend component receives a versioned `flick_ir::Program` (`ir_version = "0.24.0"`),
+checked against the `ir` version range (`[0.24.0, 0.25.0)`) in its descriptor.
 Alongside values, stages, dictionaries, lang items, host-named exports
 (`Module.exports.host`), inline foreign preambles and
 bindings (`Module.preambles`, `Binding::Inline`), backend-declared foreign
 adapter words and contract metadata (`Foreign.adapter.{words, owned, callbacks, retention}`), and fixed-width numeric types
-(`Int8`, `Int16`, `Int64`, `UInt8`, `UInt16`, `UInt32`, `UInt64`, `Float32`), IR `0.23.0` carries the
+(`Int8`, `Int16`, `Int64`, `UInt8`, `UInt16`, `UInt32`, `UInt64`, `Float32`), IR `0.24.0` carries the
 layout-relevant types the checker inferred so layout-aware and monomorphizing
 backends can lay out values by value without calling back into the checker:
 

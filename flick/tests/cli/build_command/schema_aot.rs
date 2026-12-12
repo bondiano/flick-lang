@@ -7,6 +7,11 @@ use flick_core::build::runner_path;
 
 const AOT_APP: &str = r#"module Main exposing (main)
 
+import Codec
+import Host
+import Json
+import Platform
+
 type alias Point = { x : Float; y : Float }
   deriving Schema
 
@@ -102,6 +107,7 @@ fn schema_aot_writes_compiled_decoders_the_runner_installs() {
                     "[project]\nkind = \"app\"\nentry = \"App.Main\"\n",
                     "[target.js]\nruntime = \"effect\"\nschema-aot = true\n",
                     "[tools]\n\"flick/js\" = [\"node\"]\n",
+                    crate::official_packages!(),
                 ),
             ),
             (

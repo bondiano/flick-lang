@@ -3,6 +3,12 @@
 // `Duration.format` writes zero, a fraction of a millisecond and a day.
 module App.Main exposing (main)
 
+import Duration
+import Json
+import Codec
+import Host
+import Platform
+
 issues : SchemaError -> String
 let issues (SchemaError found) =
   "err " ++ String.join "; " (List.map (_1.path ++ ": " ++ _1.message) found)

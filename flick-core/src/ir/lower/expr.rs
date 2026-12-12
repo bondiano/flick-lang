@@ -322,7 +322,7 @@ impl Lower<'_> {
                 ExprKind::Label(self.typing.labels.get(&key).cloned().unwrap_or_default())
             }
             Ref::Value { module, name } if lang::is(Lang::WireCodec, module, name) => {
-                self.wire_codec(key, span)
+                self.wire_codec(key, span, module, name)
             }
             Ref::Value { module, name } => ExprKind::Global {
                 module: module.clone(),

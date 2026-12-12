@@ -87,6 +87,7 @@ fn program() -> Program {
         module: "Maybe".into(),
         name: name.into(),
         namespace,
+        package: None,
     })
     .collect();
     for (role, module, name) in [("list", "Prelude", "List"), ("bytes", "Bytes", "Bytes")] {
@@ -95,6 +96,7 @@ fn program() -> Program {
             namespace: Namespace::Type,
             module: module.into(),
             name: name.into(),
+            package: None,
         });
     }
     Program::new("test", vec![module], lang, &|_| "shape.fl".into())

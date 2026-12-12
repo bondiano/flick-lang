@@ -1,6 +1,9 @@
 // Each constructor says which type it builds, so `eval` returns exactly that type.
 module Main exposing (main)
 
+import Host
+import Platform
+
 type Expr a =
   | Num Int : Expr Int
   | Yes Bool : Expr Bool

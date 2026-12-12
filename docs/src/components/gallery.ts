@@ -6,6 +6,8 @@ interface Entry {
   readonly id: string;
   readonly en: string;
   readonly ru: string;
+  /** The official packages the example selects; `std` alone when absent. */
+  readonly packages?: ReadonlyArray<string>;
 }
 
 interface Group extends Entry {
@@ -19,6 +21,7 @@ export interface Example {
   readonly name: string;
   readonly name_ru: string;
   readonly source: string;
+  readonly packages: ReadonlyArray<string>;
 }
 
 // a prerendered module does not run where it was written, so the files are found from the site's root
@@ -36,6 +39,7 @@ export const examples = (): Array<Example> => {
       name: entry.en,
       name_ru: entry.ru,
       source: readFileSync(path.join(directory, `${entry.id}.fl`), "utf8"),
+      packages: entry.packages ?? ["std"],
     })),
   );
 };

@@ -2,6 +2,14 @@
 // map's witness, entries read in a sorted order for stable output.
 module App.Main exposing (main)
 
+import TxHashMap
+import EqHash
+import Tx
+import Host
+import Platform
+import HashMap
+import Ref
+
 type error Stop = Stop
 
 type alias Scores = TxHashMap.TxHashMap EqHash.Canonical String Float

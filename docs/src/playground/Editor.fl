@@ -4,6 +4,9 @@ import Actions exposing (edit, focus_editor)
 import Dom exposing (attributes)
 import Icons
 import State exposing (Model, SyntaxToken, errors, generated, status, tr)
+import Ui.Event
+import Atom
+import Action
 
 /// What the compiler writes for the current profile: `code`, painted with
 /// `tokens` when there are any, or why there is nothing to show.

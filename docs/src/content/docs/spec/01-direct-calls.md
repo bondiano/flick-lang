@@ -1,6 +1,6 @@
 ---
 title: "Direct effectful calls"
-source_hash: b910b2d8bc9d30b1
+source_hash: fcaf03f66efc8342
 ---
 
 An effectful function is called in an ordinary expression, and `let` binds its result. A sequence of operations is written with ordinary expressions and bindings.
@@ -105,6 +105,8 @@ The JavaScript backends reserve intrinsic *Sync* stages for closed, nonempty row
 A `foreign` without a mode word and with `Async` returns a promise; without it the call returns at once. A `foreign effect` follows its declared row: without `Async`, an asynchronous wait is a defect. A foreign declaration is a boundary of trust, not a termination proof.
 
 ```flick
+# import Atom
+#
 # count : Atom.Writable Float
 # let count = Atom.make 0
 #

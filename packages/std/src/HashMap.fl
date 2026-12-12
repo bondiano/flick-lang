@@ -3,6 +3,10 @@ module HashMap exposing (..)
 
 import EqHash
 import HashMap.Trie as Trie
+import Std.Base exposing (Foldable, Monoid, Semigroup, Traversable)
+import Collections
+import List
+import Seq
 
 /// A map from keys `k` to values `v` under the witness `w` of its keys.
 type HashMap w k v = MapTrie (EqHash.EqHash w k) (Trie.Node k v) Int

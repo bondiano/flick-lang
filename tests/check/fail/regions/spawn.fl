@@ -2,8 +2,10 @@
 // take the task where the supervisor goes.
 module App.Spawn exposing (..)
 
+import Effect
+
 lost : Unit ->{} Unit
 let lost () = scope owner {
   ignore (Fiber.spawn owner Effect.void)
-  //~ FLICK-T003 @7:29-7:40 expected `Failure _ ->{Scope owner | _} Unit`
+  //~ FLICK-T003 @9:29-9:40 expected `Failure _ ->{Scope owner | _} Unit`
 }

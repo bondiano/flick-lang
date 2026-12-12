@@ -15,6 +15,12 @@ export function findSingleFvm(distDir) {
   return path.join(distDir, files[0]);
 }
 
+// The version of the checkout's `std`, which `FLICK_STD_PATH` stands for.
+function stdVersion() {
+  const manifest = readFileSync(new URL("../../packages/std/flick.toml", import.meta.url), "utf8");
+  return manifest.match(/^version = "(.+)"$/m)[1];
+}
+
 function buildFlickAppFvm(runChecked, flickBin, workDir, entryModule, files, env) {
   const projDir = path.join(workDir, "proj");
   const srcDir = path.join(projDir, "src");
@@ -33,6 +39,9 @@ function buildFlickAppFvm(runChecked, flickBin, workDir, entryModule, files, env
       'out-dir = "dist"',
       'profile = "debug"',
       'target = "vm"',
+      "",
+      "[dependencies]",
+      `std = "${stdVersion()}"`,
       "",
     ].join("\n"),
   );
@@ -57,6 +66,9 @@ export function verifyCooperativeSteppingAndAbandon(runChecked, vmWasm, flickBin
     {
       "App/Coop.fl": [
         "module App.Coop exposing (main, infinite_with_finalizers, after_abandon)",
+        "",
+        "import Host",
+        "import Platform",
         "",
         "infinite_with_finalizers : Unit ->{Host.Console} Int",
         "let infinite_with_finalizers () = scope {",
@@ -183,6 +195,11 @@ export function verifyHostCallbacksLimitsAndImages(runChecked, vmWasm, flickBin,
     {
       "App/HostDemo.fl": [
         "module App.HostDemo exposing (main, host_probe, saved_answer, spin_forever)",
+        "",
+        "import Clock",
+        "import Host",
+        "import Platform",
+        "import Random",
         "",
         "host_probe : Unit ->{Host.Clock, Host.Random, Host.Environment} String",
         "let host_probe () =",

@@ -1,5 +1,8 @@
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 zip_results : Result e a -> Result e b -> Result e (a, b)
 let zip_results = fun
   | Err e, _ -> Err e

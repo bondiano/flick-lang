@@ -65,7 +65,7 @@ export const checkCorpus = (flick) => {
       .sort();
   const runs = [
     // area by area: fixtures of different areas may declare the same module
-    ...dirs("tests/check/pass").map((d) => ({ args: ["check", `tests/check/pass/${d}`], ok: [0] })),
+    ...dirs("tests/check/pass").map((d) => ({ args: ["--project", "tests/check/pass/flick.toml", "check", `tests/check/pass/${d}`], ok: [0] })),
     // 1 and 2, errors and a usage error such as a bad flick.toml, are what a project may expect;
     // 3, an internal error, or a panic is not
     ...dirs("tests/check/projects").map((p) => ({ args: ["--project", `tests/check/projects/${p}`, "check"], ok: [0, 1, 2] })),

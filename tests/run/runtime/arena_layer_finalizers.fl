@@ -1,6 +1,10 @@
 // Scope s, not a provider's private owner, receives the finalizer and arena.
 module App.Main exposing (main)
 
+import Arena
+import Host
+import Platform
+
 service Read =
   read : Unit ->{} String
 

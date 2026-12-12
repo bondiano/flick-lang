@@ -256,6 +256,7 @@ class MyFunctor (f : Type -> Type) =
     let main = "\
 module App.Main exposing (..)
 import App.Classes exposing (Default(..), Describe(..), Convert(..), Combine(..), Marker(..), MyFunctor(..))
+import Std.Base exposing (Into(..))
 
 class LocalProd a =
   local_prod : a

@@ -1,6 +1,10 @@
 // Entry calls and string escapes supported by the full compiler.
 module App.Main exposing (main)
 
+import Host
+import Platform
+import App
+
 main : Unit ->{Host.Console; AppError} Unit
 let main () =
   Platform.stdout_line "hello, \u{1F30D}"

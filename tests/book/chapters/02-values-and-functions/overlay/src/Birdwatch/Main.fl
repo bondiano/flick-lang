@@ -2,6 +2,8 @@ module Birdwatch.Main exposing (main)
 
 import Birdwatch.Sightings exposing (total_sightings)
 import Birdwatch.Welcome exposing (greeting)
+import Host
+import Platform
 
 main : Unit ->{Host.Console; AppError} Unit
 let main () =

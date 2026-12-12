@@ -115,6 +115,9 @@ fn unlocked_stage3a_corpus_cases_match_stdout_with_zero_leaks() {
 fn greek_lithuanian_turkish_locale_case_mapping_matches_icu() {
     let source = r#"
 module App.Main exposing (main)
+
+import Host
+import Platform
 main : Unit ->{Host.Console} Unit
 let main () =
   Platform.stdout_line (String.to_locale_upper "el" "άδικος, ή ῃ ΐ άι")
@@ -134,6 +137,8 @@ fn stage3a_numeric_list_sort_and_record_sweep_zero_leaks_at_every_fuel_prefix() 
     let source = r#"
 module App.Main exposing (main)
 import BigInt
+import Host
+import Platform
 
 main : Unit ->{Host.Console} Unit
 let main () =

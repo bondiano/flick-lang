@@ -1,6 +1,18 @@
 // Sources of `Stream` and the calls that run them.
 module App.Main exposing (main)
 
+import Duration
+import Host
+import Platform
+import Stream
+import Schedule
+import Queue
+import PubSub
+import SubscriptionRef
+import TxSubscriptionRef
+import Ref
+import NonEmpty
+
 type error Boom = Boom Float
 
 ms1 : Duration.Duration

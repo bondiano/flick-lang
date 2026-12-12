@@ -2,6 +2,7 @@ module App.Contracts exposing (Database, Repository, Factory, LoggedRepository, 
 
 import App.Driver as Driver
 import App.Domain as Domain
+import Log
 
 type module Database =
   type Connection

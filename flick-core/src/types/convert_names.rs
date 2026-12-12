@@ -233,7 +233,7 @@ impl Checker<'_> {
                 self.error_guess(
                     codes::T001,
                     self.name_span(node),
-                    format!("unknown module `{qualifier}`"),
+                    super::qualified::unknown_module(qualifier),
                     |this| {
                         closest(qualifier, this.env.qualifier_names())
                             .map(|g| format!("{g}.{name}"))

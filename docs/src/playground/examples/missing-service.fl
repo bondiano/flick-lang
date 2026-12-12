@@ -1,6 +1,9 @@
 // `report` uses `Log`, but its signature does not say so. Add `Log` to fix it.
 module Main exposing (main)
 
+import Host
+import Platform
+
 service Log =
   info : String ->{} Unit
 

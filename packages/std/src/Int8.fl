@@ -3,6 +3,10 @@
 module Int8 exposing (..)
 
 import BigInt
+import Std.Base exposing (into)
+import Float
+import Int
+import Option
 
 /// Smallest `Int8` value (`-128`).
 min_value : Int8

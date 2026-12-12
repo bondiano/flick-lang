@@ -5,7 +5,6 @@
 use std::collections::BTreeMap;
 use std::env;
 use std::path::Path;
-use std::sync::OnceLock;
 
 use super::{Artifact, Settings, builtin_modules, optimized_with_cost, specifier};
 use crate::codegen::Known;
@@ -19,6 +18,7 @@ use crate::ir::{self, ItemKind};
 use crate::project::{Compilation, normalize};
 use crate::source::{SourceFile, SourceMap};
 use crate::types;
+use crate::world::PerWorld;
 use flick_backend_support::opt::eval::ReviewedPrimitives;
 
 /// The name of the Go module and executable that runs a project's tests.
@@ -96,8 +96,9 @@ pub fn emit_with_specialize(
         return (Vec::new(), diagnostics, reports);
     }
     let modules = &compilation.modules;
-    let lang = ir::lang_items();
-    let known = Known::of(&lang);
+    let own: Vec<&str> = modules.iter().map(|m| m.name.as_str()).collect();
+    let lang = ir::lang_items_of(&own);
+    let known = Known::of_program(&lang, &own);
     let go_bindings = bindings();
     let is_builtin = |owner: &str| !modules.iter().any(|m| m.name == owner);
     let primitives = settings.release.then(|| {
@@ -350,8 +351,8 @@ pub(crate) fn unsupported(u: Unsupported) -> Diagnostic {
 /// The Go functions of the runtime the tables of the implicit packages bind
 /// JS exports to, read once.
 pub(crate) fn bindings() -> &'static Bindings {
-    static BINDINGS: OnceLock<Bindings> = OnceLock::new();
-    BINDINGS.get_or_init(|| Bindings::parse(types::implicit_go_bindings().map(|(_, text)| *text)))
+    static BINDINGS: PerWorld<Bindings> = PerWorld::new();
+    BINDINGS.get_or_init(|| Bindings::parse(types::implicit_go_bindings().map(|(.., text)| text)))
 }
 
 /// The [`FILES`] of the Go module `dir`: the paths of `out` in it.

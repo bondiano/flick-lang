@@ -6,13 +6,15 @@
 
 use std::sync::{Mutex, OnceLock, PoisonError};
 
+use flick_wasmtime_host::{
+    EngineSpec, MemoryLimits, build_engine, describe_trap, memory_limits, prepare_fuel,
+    verify_sha256_pin, version_in_range,
+};
 use serde::Deserialize;
-use sha2::{Digest, Sha256};
 use wasmtime::component::{Component, Linker};
-use wasmtime::{Config, Engine, Store, StoreLimits, StoreLimitsBuilder};
+use wasmtime::{Engine, Store};
 
 use super::{Descriptor, Function, PluginError, PluginHost, PluginValue};
-use crate::image::format_hash;
 
 mod wit {
     wasmtime::component::bindgen!({
@@ -63,29 +65,21 @@ impl ComponentPin {
 
 /// An instance of a pinned component.
 pub struct WasmtimePlugin {
-    instance: Mutex<(Store<StoreLimits>, wit::VmPlugin)>,
+    instance: Mutex<(Store<MemoryLimits>, wit::VmPlugin)>,
 }
 
 fn engine() -> Result<&'static Engine, String> {
     static ENGINE: OnceLock<Result<Engine, String>> = OnceLock::new();
     ENGINE
         .get_or_init(|| {
-            let mut config = Config::new();
-            config.wasm_component_model(true).consume_fuel(true);
-            Engine::new(&config).map_err(|e| e.to_string())
+            build_engine(&EngineSpec {
+                consume_fuel: true,
+                component_model: true,
+                ..EngineSpec::default()
+            })
         })
         .as_ref()
         .map_err(Clone::clone)
-}
-
-fn version(text: &str) -> Option<(u64, u64, u64)> {
-    let mut parts = text.split('.').map(str::parse::<u64>);
-    let version = (
-        parts.next()?.ok()?,
-        parts.next()?.ok()?,
-        parts.next()?.ok()?,
-    );
-    parts.next().is_none().then_some(version)
 }
 
 impl WasmtimePlugin {
@@ -99,16 +93,9 @@ impl WasmtimePlugin {
             plugin: pin.identity.id.clone(),
             reason,
         };
-        let digest = format_hash(&Sha256::digest(bytes).into());
-        if digest != pin.sha256 {
-            return Err(refuse(format!(
-                "its sha256 is {digest}, the pin says {}",
-                pin.sha256
-            )));
-        }
-        let speaks = version(INTERFACE_VERSION);
+        verify_sha256_pin(bytes, &pin.sha256).map_err(|e| refuse(e.to_string()))?;
         let range = &pin.vm_plugin_api;
-        if !(version(&range.minimum) <= speaks && speaks < version(&range.maximum_exclusive)) {
+        if !version_in_range(&range.minimum, &range.maximum_exclusive, INTERFACE_VERSION) {
             return Err(refuse(format!(
                 "it speaks flick:vm-plugin [{}, {}), this VM {INTERFACE_VERSION}",
                 range.minimum, range.maximum_exclusive
@@ -121,12 +108,11 @@ impl WasmtimePlugin {
         linker
             .define_unknown_imports_as_traps(&component)
             .map_err(|e| refuse(e.to_string()))?;
-        let limits = StoreLimitsBuilder::new().memory_size(MEMORY).build();
-        let mut store = Store::new(engine, limits);
+        let mut store = Store::new(engine, memory_limits(MEMORY));
         store.limiter(|limits| limits);
-        store.set_fuel(FUEL).map_err(|e| refuse(e.to_string()))?;
+        prepare_fuel(&mut store, FUEL).map_err(|e| refuse(e.to_string()))?;
         let bindings = wit::VmPlugin::instantiate(&mut store, &component, &linker)
-            .map_err(|e| refuse(e.to_string()))?;
+            .map_err(|e| refuse(describe_trap(&e)))?;
         let plugin = Self {
             instance: Mutex::new((store, bindings)),
         };
@@ -142,12 +128,12 @@ impl WasmtimePlugin {
 
     fn call<R>(
         &self,
-        f: impl FnOnce(&runtime::Guest, &mut Store<StoreLimits>) -> wasmtime::Result<R>,
+        f: impl FnOnce(&runtime::Guest, &mut Store<MemoryLimits>) -> wasmtime::Result<R>,
     ) -> Result<R, String> {
         let mut instance = self.instance.lock().unwrap_or_else(PoisonError::into_inner);
         let (store, bindings) = &mut *instance;
-        store.set_fuel(FUEL).map_err(|e| e.to_string())?;
-        f(bindings.flick_vm_plugin_runtime(), store).map_err(|e| format!("{e:#}"))
+        prepare_fuel(store, FUEL).map_err(|e| e.to_string())?;
+        f(bindings.flick_vm_plugin_runtime(), store).map_err(|e| describe_trap(&e))
     }
 }
 

@@ -1,6 +1,9 @@
 // The program of `derived.fl` without its unused derived instances.
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 type Light = Red | Green
 
 name : Light -> String

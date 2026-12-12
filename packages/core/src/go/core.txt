@@ -1,0 +1,213 @@
+# The Go functions of the language package's bindings: under each
+# `[module]`, an export and the function of package `flickrt`; under
+# `[global Module]`, a JS global's binding in that module (see the tables of
+# `packages/std/src/go/` for the format).
+
+[flick:String]
+flickIncludes Includes(string, string) bool
+flickStartsWith StartsWith(string, string) bool
+flickIndexOf *IndexOf(string, string) flickrt.Opt[int32]
+
+[flick:Record]
+collect *RecordCollect
+difference RecordDifference
+empty RecordEmpty
+every *RecordEvery
+filterMap *RecordFilterMap
+filter *RecordFilter
+findFirst *RecordFindFirst
+flickMakeEquivalence *RecordEquivalence
+fromIterableBy *RecordFromIterableBy
+fromIterableWith *RecordFromIterableWith
+getFailures RecordGetFailures
+get RecordGetKey
+getSomes RecordGetSomes
+getSuccesses RecordGetSuccesses
+has RecordHas
+intersection *RecordIntersection
+isEmptyReadonlyRecord RecordIsEmpty
+isSubrecordBy *RecordIsSubrecordBy
+keys RecordKeys
+mapEntries *RecordMapEntries
+mapKeys *RecordMapKeys
+map *RecordMap
+modify *RecordModify
+partition *RecordPartition
+pop RecordPop
+reduce *RecordReduce
+remove RecordRemoveKey
+replace *RecordReplace
+separate *RecordSeparate
+set RecordSet
+singleton RecordSingleton
+size RecordSize
+some *RecordSome
+union *RecordUnion
+values RecordValues
+toEntries RecordToEntries
+fromEntries RecordFromEntries
+
+[flick:Struct]
+Record RecordFromKeys
+
+[flick:Scope]
+flickAddFinalizer *AddFinalizer
+flickAddFinalizerExit *AddFinalizerExit
+flickAddClose *AddClose
+
+[flick:Fiber]
+flickInterrupt *FiberInterrupt
+flickAwait *FiberAwait
+flickAwaitAll *FiberAwaitAll
+flickJoinAll *FiberJoinAll
+flickInterruptAs *FiberInterruptAs
+flickInterruptAll *FiberInterruptAll
+flickInterruptAllAs *FiberInterruptAllAs
+
+[flick:Exit]
+flickSucceed ExitSucceed
+flickFail ExitFail
+flickFailCause ExitFailCause
+flickDie ExitDie
+flickInterrupt ExitInterrupt
+flickVoid ExitVoid
+flickIsSuccess ExitIsSuccess
+flickIsFailure ExitIsFailure
+flickHasFails ExitHasFails
+flickHasDies ExitHasDies
+flickHasInterrupts ExitHasInterrupts
+flickFilterSuccess ExitFilterSuccess
+flickFilterValue ExitFilterValue
+flickFilterFailure ExitFilterFailure
+flickFilterCause ExitFilterCause
+flickFindError ExitFindError
+flickFindErrorOption ExitFindErrorOption
+flickFindDefect ExitFindDefect
+flickMatch *ExitMatch
+flickMap *ExitMap
+flickMapError *ExitMapError
+flickMapBoth *ExitMapBoth
+flickAsVoid ExitAsVoid
+flickAsVoidAll ExitAsVoidAll
+
+[global Numeric]
+bigint_of BigIntOfInt(int32) *big.Int
+float_of_int IntToFloat(int32) float64
+float_of_bigint FloatOfBigInt(*big.Int) float64
+
+[flick:Layer]
+empty LayerEmpty
+succeedContext LayerSucceedContext
+sync LayerSync
+syncContext LayerSyncContext
+effect LayerEffect
+effectContext LayerEffectContext
+effectDiscard LayerEffectDiscard
+suspend LayerSuspend
+unwrap LayerUnwrap
+flickMergeAll LayerMergeAll
+provide LayerProvide
+provideMerge LayerProvideMerge
+flatMap LayerFlatMap
+tap LayerTap
+tapError LayerTapError
+flickTapCause LayerTapCause
+orDie LayerOrDie
+catch LayerCatch
+flickCatchCause LayerCatchCause
+updateService LayerUpdateService
+fresh LayerFresh
+launch *LayerLaunch
+build *LayerBuild
+flickBuildWithMemoMap *LayerBuildWithMemoMap
+flickMakeMemoMap *LayerMakeMemoMap
+forkMemoMap *LayerForkMemoMap
+flickCurrentMemoMap *LayerCurrentMemoMap
+flickFromBuild LayerFromBuild
+flickFromBuildMemo LayerFromBuildMemo
+
+[flick:rt]
+recordLabel RecordLabel
+borrowOwned *BorrowOwned
+borrowRead BorrowRead
+recordGet RecordGet
+recordExtend RecordExtend
+recordRemove RecordRemove
+recordMergeDisjoint RecordMergeDisjoint
+exitValue ExitValue
+exitFailure ExitFailure
+fiberSpawn *FiberSpawn
+fiberJoin *FiberJoin
+layerSucceed LayerSucceed
+layerMerge LayerMerge
+layerOverride LayerMerge
+succeed Succeed
+mapEff MapEff
+flatMapEff FlatMapEff
+map2Eff Map2Eff
+layerRun *LayerRun
+scopeRun *ScopeRun
+scopeCurrent *ScopeCurrent
+fromResult FromResult
+recordLabels RecordLabels
+recordProject RecordProject
+seqOfList SeqOfList
+seqFrom SeqFrom
+seqRange SeqRange
+seqRangeTo SeqRangeTo
+seqAppend SeqAppend
+seqMap2 SeqMap2
+seqMap SeqMap
+seqFlatMap SeqFlatMap
+seqEachEffect *SeqEachEffect
+seqToList *SeqToList
+seqFold *SeqFold
+equals Equals
+compare Compare
+hash Hash
+show Show
+identity Identity
+listEquals *ListEquals
+listCompare *ListCompare
+listHash *ListHash
+listShow *ListShow
+flickTodo Todo
+defect RaiseDefect
+flickAssert Assert
+flickEcho Echo
+awaitEff *Run
+lazyMake LazyMake
+lazyMakeLocal LazyMakeLocal
+lazyForce *LazyForce
+lazyDone LazyDone
+showInt64 ShowInt64(int64) string
+showUInt64 ShowUInt64(uint64) string
+toInt8 ToInt8
+toInt16 ToInt16
+toInt64 ToInt64
+toUInt8 ToUInt8
+toUInt16 ToUInt16
+toUInt32 ToUInt32
+toUInt64 ToUInt64
+toFloat32 ToFloat32
+toFloat64 ToFloat64
+Numeric.float32_to_float Float32ToFloat64(float32) float64
+Numeric.float32_from_int Int32ToFloat32(int32) float32
+Numeric.float32_from_float Float64ToFloat32(float64) float32
+Numeric.int8_to_bigint Int8ToBigInt(int8) *big.Int
+Numeric.int16_to_bigint Int16ToBigInt(int16) *big.Int
+Numeric.int64_to_bigint Int64ToBigInt(int64) *big.Int
+Numeric.uint8_to_bigint UInt8ToBigInt(uint8) *big.Int
+Numeric.uint16_to_bigint UInt16ToBigInt(uint16) *big.Int
+Numeric.uint32_to_bigint UInt32ToBigInt(uint32) *big.Int
+Numeric.uint64_to_bigint UInt64ToBigInt(uint64) *big.Int
+toBigInt ToBigInt
+listMap *ListMap
+listFold *ListFold
+listFlatMap *ListFlatMap
+listMap2 *ListMap2
+optionMap2 *OptionMap2
+resultMap2 *ResultMap2
+listLength ListLength(flickrt.Value) int32
+listGet ListGet(int32, flickrt.Value) flickrt.Value
+listInitialize *ListInitialize

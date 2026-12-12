@@ -2,6 +2,8 @@
 module App.ServerNode exposing (main)
 
 import Server exposing (Server)
+import Host
+import Console
 
 query : String ->{Server} String
 let query = ("row " ++)

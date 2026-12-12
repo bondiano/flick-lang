@@ -5,6 +5,7 @@ name = "hello"
 version = "1.0.0"
 
 [dependencies]
+std = "0.3.0"
 plugin-sdk = { path = "../.." }
 
 [project]

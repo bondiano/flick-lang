@@ -6,6 +6,9 @@ fn unknown_foreign_uses_host_arity_instead_of_source_arrow_count() {
     for arity in [1, 2] {
         let source = format!(
             r#"module UnknownHost exposing (main)
+
+import Host
+import Platform
 external : String -> String -> String
 foreign pure external from "./unknown.mjs" "external"
   arity {arity}
@@ -47,6 +50,9 @@ fn an_unsupported_call_inside_a_task_stays_cold_until_awaited() {
         let force = if awaited { "await cold" } else { "()" };
         let source = format!(
             r#"module ColdForeign exposing (main)
+
+import Host
+import Platform
 external : Unit ->{{}} Unit
 foreign external from "./unknown.mjs" "external"
   arity 0

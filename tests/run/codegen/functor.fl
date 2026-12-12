@@ -2,6 +2,9 @@
 // mapping a task stays lazy until it is awaited.
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 twice : Functor f => f Float -> f Float
 let twice = map (* 2) _
 

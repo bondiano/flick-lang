@@ -4,6 +4,9 @@ import Actions exposing (explain)
 import Dom exposing (attributes, inline_code, render_markdown, safe_text)
 import Icons
 import State exposing (Diagnostic, Locale(..), Model, RunMode(..), is_stale, profile_name, tr)
+import Atom
+import Ui.Event
+import Action
 
 render_inline_code : String -> List Ui
 let render_inline_code source =

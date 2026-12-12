@@ -1,7 +1,5 @@
-//! Native transport of the component ABI through Wasmtime. These helpers
-//! also serve the existing language-plugin host.
+//! Native transport of the component ABI through Wasmtime.
 
-mod memory;
 pub mod runtime;
 
 pub mod command;

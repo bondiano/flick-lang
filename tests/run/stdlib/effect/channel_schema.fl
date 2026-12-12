@@ -2,6 +2,14 @@
 // a codec, failing with the program's `SchemaError`.
 module App.Main exposing (main)
 
+import Codec
+import Host
+import Platform
+import Channel
+import ChannelSchema
+import Json
+import NonEmpty
+
 type alias Point = { x : Float; y : Float }
   deriving Schema
 

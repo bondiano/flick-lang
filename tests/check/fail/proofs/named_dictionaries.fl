@@ -85,7 +85,7 @@ where lawful KeyEq Bool from supplied = {
   reflexive = all_reflexive
 }
 
-//~ FLICK-T081 @40:14-40:31 does not close the goal `Prelude.identity x = Prelude.identity y`
+//~ FLICK-T081 @40:14-40:31 does not close the goal `Std.Base.identity x = Std.Base.identity y`
 //~ FLICK-T090 @49:16-49:20 needs `true = false`
 //~ FLICK-T081 @61:25-61:38 does not close the goal `false = true`; `all_reflexive` proves
 //~ FLICK-T081 @62:14-62:31 `same` proves `false = true`

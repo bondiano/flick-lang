@@ -5,11 +5,11 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::mem;
 
 use flick_backend_support::reach::{self, Key};
-use flick_ir::{ItemKind, Module};
+use flick_ir::{ExprKind, ItemKind, Module, STRUCTURAL};
 
 use super::adt::{AdtOps, AdtShape};
 use super::record::RecordShape;
-use super::shape::{Shape, shape};
+use super::shape::{Shape, builds_settled, shape};
 use super::tuple::TupleShape;
 use super::{Gen, Input, direct, go_type, names, own};
 
@@ -32,6 +32,19 @@ impl TypeShapes {
             self.adt_shapes.entry(shape).or_default().merge(ops);
         }
         for (shape, ops) in mem::take(&mut g.tuple_shapes) {
+            self.tuple_shapes.entry(shape).or_default().merge(ops);
+        }
+    }
+
+    pub(super) fn merge(&mut self, other: Self) {
+        self.owned.extend(other.owned);
+        for (shape, ops) in other.record_shapes {
+            self.record_shapes.entry(shape).or_default().merge(ops);
+        }
+        for (shape, ops) in other.adt_shapes {
+            self.adt_shapes.entry(shape).or_default().merge(ops);
+        }
+        for (shape, ops) in other.tuple_shapes {
             self.tuple_shapes.entry(shape).or_default().merge(ops);
         }
     }
@@ -65,6 +78,81 @@ pub(super) fn has_initializer(
         ItemKind::Instance { info, .. } => info.context.is_empty(),
         ItemKind::Destructure { .. } => true,
         ItemKind::Foreign(_) | ItemKind::Constructor(_) | ItemKind::Service { .. } => false,
+    }
+}
+
+/// Whether a zero-context instance's dictionary variable and initializer can
+/// be omitted when no live Go code references it: every written method is a
+/// pure lambda (no computed-method side effects or package variable), any
+/// derived class is supported without diagnostics, and every dictionary read
+/// while building it builds quietly.
+pub(super) fn is_prunable_instance(
+    input: &Input,
+    kind: &ItemKind,
+    settled: &HashSet<Key>,
+    shapes: &HashMap<Key, Shape>,
+) -> bool {
+    let ItemKind::Instance { info, methods } = kind else {
+        return false;
+    };
+    if !info.context.is_empty() {
+        return false;
+    }
+    if !methods
+        .iter()
+        .all(|(_, expr)| matches!(expr.kind, ExprKind::Lambda { .. }))
+    {
+        return false;
+    }
+    if methods.is_empty()
+        && info.derived.is_some()
+        && !STRUCTURAL
+            .iter()
+            .any(|&l| input.lang.is(l, &info.class.0, &info.class.1))
+    {
+        return false;
+    }
+    let supers = info.supers.iter().map(|(_, d)| d);
+    let derived_fields = info.derived.iter().flat_map(|(fields, _)| fields);
+    let defaults_extra = info.defaults.iter().flat_map(|(_, _, extra)| extra);
+    supers
+        .chain(derived_fields)
+        .chain(defaults_extra)
+        .all(|d| builds_settled(d, settled, shapes))
+}
+
+/// Transitively marks zero-context prunable instances referenced by other live
+/// prunable instances' superclasses, derived field dictionaries, or defaults.
+pub(super) fn close_live_instance_dicts(
+    modules: &[&Module],
+    prunable_by_key: &HashMap<Key, (usize, usize)>,
+    live_dicts: &mut HashSet<Key>,
+) {
+    let mut worklist: Vec<Key> = live_dicts
+        .iter()
+        .filter(|k| prunable_by_key.contains_key(*k))
+        .cloned()
+        .collect();
+    while let Some(key) = worklist.pop() {
+        let Some(&(m, i)) = prunable_by_key.get(&key) else {
+            continue;
+        };
+        let ItemKind::Instance { info, .. } = &modules[m].items[i].kind else {
+            continue;
+        };
+        let supers = info.supers.iter().map(|(_, d)| d);
+        let derived = info.derived.iter().flat_map(|(fields, _)| fields);
+        let defaults = info.defaults.iter().flat_map(|(_, _, extra)| extra);
+        for d in supers.chain(derived).chain(defaults) {
+            d.each_global(&mut |is_instance, module, name| {
+                if is_instance {
+                    let dep = (module.to_owned(), name.to_owned());
+                    if prunable_by_key.contains_key(&dep) && live_dicts.insert(dep.clone()) {
+                        worklist.push(dep);
+                    }
+                }
+            });
+        }
     }
 }
 

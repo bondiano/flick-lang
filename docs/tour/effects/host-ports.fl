@@ -1,5 +1,8 @@
 module Main exposing (main)
 
+import Host
+import Platform
+
 stamp : Unit ->{Host.Clock, Host.Random} String
 let stamp () =
   let running = Host.Clock.current_time_millis () > 0

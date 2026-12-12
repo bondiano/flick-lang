@@ -2,6 +2,9 @@
 // selects the nearest arm for that operation, not merely for its effect.
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 effect PairOps =
   left : Unit ->{} Int
   right : Unit ->{} Int

@@ -141,7 +141,7 @@ mod tests {
     #[test]
     fn a_module_lists_its_own_values_and_what_it_exports_of_others() {
         let text = "module App exposing (Enum, count, plain, doubled, scaled, wait)\n\n\
-                    import Enum exposing (Enum)\n\n\
+                    import Enum exposing (Enum)\nimport Atom\n\n\
                     count : Atom.Writable Float\nlet count = Atom.make 0\n\n\
                     plain : Float -> Float -> Float\nlet plain a b = a + b\n\n\
                     doubled : Unit ->{Atom.Read} Float\nlet doubled () = Atom.value count * 2\n\n\

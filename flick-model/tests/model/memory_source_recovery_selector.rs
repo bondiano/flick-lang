@@ -14,18 +14,15 @@ use flick_vm::reference::{Error, Heap, ProgramOutcome, execute_program_outcome};
 #[test]
 fn nested_guard_false_or_shadow_and_ref_capture_keep_original_suffix_environment() {
     for handler_errors in [false, true] {
-        let effect_body = if handler_errors {
-            "    ignore (Gate.gate ())\n"
+        let (effect_body, effect_arm) = if handler_errors {
+            ("    ignore (Gate.gate ())\n", "  | Gate.gate () -> true\n")
         } else {
-            ""
-        };
-        let effect_arm = if handler_errors {
-            "  | Gate.gate () -> true\n"
-        } else {
-            ""
+            ("", "")
         };
         let text = format!(
             r#"module App.RecoveryProtocol exposing (answer)
+import Ref
+import Host
 effect Gate =
   gate : Unit ->{{}} Bool
 type error Denied = Denied String

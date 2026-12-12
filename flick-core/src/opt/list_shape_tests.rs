@@ -13,7 +13,7 @@ use flick_backend_support::opt::eval::{
 };
 
 /// `note` writes its argument when it is evaluated; `boom` fails.
-const HEAD: &str = "module App exposing (..)\n\ntype error Boom = Boom String\n\n\
+const HEAD: &str = "module App exposing (..)\n\nimport Host\nimport Platform\n\ntype error Boom = Boom String\n\n\
 note : Int ->{Host.Console} Int\nlet note n =\n  Platform.stdout_line (show n)\n  n\n\n\
 boom : String ->{; Boom} Int\nlet boom label = Fail.fail (Boom label)\n\n\
 spin : Int -> Int\nlet rec spin n = spin n\n\n";

@@ -249,19 +249,22 @@ test("phrases bind it across declarations, and :t and :k inspect types and kinds
     timeout: 20_000,
   });
 
+  await submitRepl(page, "import Host");
+  await expect(page.locator(".fr-cell").nth(5)).not.toHaveClass(/fr-cell-err/, { timeout: 20_000 });
+
   await submitRepl(page, ':t Host.Console.stdout_line "NEVER_RUNS"');
-  const typeEffectCell = page.locator(".fr-cell").nth(5);
+  const typeEffectCell = page.locator(".fr-cell").nth(6);
   await expect(typeEffectCell.locator(".fr-inspect")).toContainText("Unit", { timeout: 20_000 });
   await expect(typeEffectCell.locator(".fr-cell-output")).not.toContainText("NEVER_RUNS");
   await expect(typeEffectCell.locator(".fr-stdout")).toHaveCount(0);
 
   await submitRepl(page, ":k Option");
-  await expect(page.locator(".fr-cell").nth(6).locator(".fr-inspect")).toHaveText("Type -> Type", {
+  await expect(page.locator(".fr-cell").nth(7).locator(".fr-inspect")).toHaveText("Type -> Type", {
     timeout: 20_000,
   });
 
   await submitRepl(page, ":k Result");
-  await expect(page.locator(".fr-cell").nth(7).locator(".fr-inspect")).toHaveText(
+  await expect(page.locator(".fr-cell").nth(8).locator(".fr-inspect")).toHaveText(
     "Type -> Type -> Type",
     { timeout: 20_000 },
   );
@@ -416,17 +419,21 @@ test(":image save and :image load survive a page reload, and opening a share lin
   await page.goto("/repl/");
   await expect(page.locator(".fr-status")).toContainText("Ready", { timeout: 60_000 });
 
+  // `Ref` is a module of `std` that its prelude does not bring
+  await submitRepl(page, "import Ref");
+  await expect(page.locator(".fr-cell").nth(0)).not.toHaveClass(/fr-cell-err/, { timeout: 20_000 });
+
   await submitRepl(page, "let inc x = x + 1");
-  await expect(page.locator(".fr-cell").nth(0)).toContainText("Added to the session", { timeout: 20_000 });
+  await expect(page.locator(".fr-cell").nth(1)).toContainText("Added to the session", { timeout: 20_000 });
 
   await submitRepl(page, "let! box = Ref.make 15");
-  await expect(page.locator(".fr-cell").nth(1)).toContainText("bound box", { timeout: 20_000 });
+  await expect(page.locator(".fr-cell").nth(2)).toContainText("bound box", { timeout: 20_000 });
 
   await submitRepl(page, ":image save snap");
-  await expect(page.locator(".fr-cell").nth(2)).toContainText('Saved image "snap"', { timeout: 20_000 });
+  await expect(page.locator(".fr-cell").nth(3)).toContainText('Saved image "snap"', { timeout: 20_000 });
 
   await submitRepl(page, "Ref.update box (+ 100)");
-  await expect(page.locator(".fr-cell").nth(3)).toContainText("() : Unit", { timeout: 20_000 });
+  await expect(page.locator(".fr-cell").nth(4)).toContainText("() : Unit", { timeout: 20_000 });
 
   await page.reload();
   await expect(page.locator(".fr-status")).toContainText("Ready", { timeout: 60_000 });
@@ -455,8 +462,8 @@ test(":image save and :image load survive a page reload, and opening a share lin
     await expect(recipient.locator(".fr-status")).toContainText("Shared session loaded", {
       timeout: 60_000,
     });
-    await expect(recipient.locator(".fr-cell").nth(0)).toContainText("Added to the session");
-    const pending = recipient.locator(".fr-cell").nth(1);
+    await expect(recipient.locator(".fr-cell").nth(1)).toContainText("Added to the session");
+    const pending = recipient.locator(".fr-cell").nth(2);
     await expect(pending.getByRole("button", { name: "Run", exact: true })).toBeVisible();
     await submitRepl(recipient, "inc 41");
     await expect(recipient.locator(".fr-cell").last()).toContainText("42 : Int", { timeout: 20_000 });

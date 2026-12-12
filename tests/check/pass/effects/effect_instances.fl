@@ -3,6 +3,8 @@
 // in between is substituted with, and `-Store` takes every instance out.
 module App.EffectInstances exposing (..)
 
+import Ref
+
 effect Store a =
   get : Unit ->{} a
 

@@ -123,7 +123,7 @@ fn a_full_application_and_a_partially_applied_value_call_the_worker() {
 #[test]
 fn a_canonical_instance_is_called_directly_and_a_witness_stays_chosen() {
     let js = release(
-        "module App exposing (..)\n\n\
+        "module App exposing (..)\n\nimport EqHash\nimport HashSet\n\n\
          type Shape = Circle Int | Square Int\n\n\
          instance Show Shape =\n  let show s =\n    match s with\n    | Circle _ -> \"circle\"\n    | Square _ -> \"square\"\n\n\
          label : Shape -> String\nlet label s = show s\n\n\
@@ -142,7 +142,7 @@ fn a_canonical_instance_is_called_directly_and_a_witness_stays_chosen() {
 #[test]
 fn forbidden_transformations_stay_out() {
     let js = release(
-        "module App exposing (..)\n\n\
+        "module App exposing (..)\n\nimport Codec\nimport Schema\n\n\
          type error Boom = Boom String\n\n\
          service Clock =\n  now : Unit ->{} Float\n\n\
          sum : Float -> Float -> Float -> Float\nlet sum a b c = (a + b) + c\n\n\
@@ -202,7 +202,7 @@ fn literal_expressions_fold_with_js_semantics() {
 #[test]
 fn unused_pure_code_is_dropped_and_effects_stay() {
     let js = release(
-        "module App exposing (main)\n\n\
+        "module App exposing (main)\n\nimport Log\n\n\
          helper : Float -> Float\nlet helper x = x * 2 + 1\n\n\
          unused : Float -> Float\nlet unused x = x\n\n\
          main : Unit ->{Log.Log; none} Unit\n\
@@ -216,7 +216,7 @@ fn unused_pure_code_is_dropped_and_effects_stay() {
 #[test]
 fn a_lone_tail_effect_needs_no_generator() {
     let js = release(
-        "module App exposing (once, twice, nested)\n\n\
+        "module App exposing (once, twice, nested)\n\nimport Host\nimport Platform\n\n\
          once : Float ->{Host.Console} Unit\nlet once n = Platform.stdout_line (show n)\n\n\
          twice : Float ->{Host.Console} Unit\n\
          let twice n =\n  Platform.stdout_line (show n)\n  Platform.stdout_line (show n)\n\n\
@@ -236,7 +236,7 @@ fn a_lone_tail_effect_needs_no_generator() {
 fn exported_workers_take_full_applications_across_modules() {
     let workers = workers(&[("Ui", "div", 2), ("App", "add", 2)]);
     let js = release_with(
-        "module App exposing (add, view)\n\n\
+        "module App exposing (add, view)\n\nimport Ui\n\n\
          add : Float -> Float -> Float\nlet add a b = a + b\n\n\
          view : Unit -> Ui\nlet view () = Ui.div { class_name = \"x\" } []\n",
         &workers,
@@ -307,7 +307,7 @@ fn a_plain_foreign_named_as_a_value_is_defined_in_its_module() {
     let workers = workers(&[("App", "join", 2)]);
     let js = release_with(
         "module App exposing (join, both, pick)\n\n\
-         join : String -> String -> String\nforeign pure join from \"./x.mjs\" \"join\"\n\n\
+         import List\n\njoin : String -> String -> String\nforeign pure join from \"./x.mjs\" \"join\"\n\n\
          upper : String -> String\nforeign pure upper from \"./x.mjs\" \"upper\"\n\n\
          both : List String -> List String\nlet both xs = List.map upper xs\n\n\
          pick : (String -> String -> String)\nlet pick = join\n",

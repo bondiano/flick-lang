@@ -31,6 +31,7 @@ use super::engine::{EngineResponse, PhraseTiming, StructuredDiag, extract_struct
 use super::output::format_repl_value;
 use super::recovery::CommittedPhrase;
 use super::vm_errors;
+use crate::builtins;
 
 /// REPL engine that drives any backend exporting `flick:backend/session@0.1.0`.
 #[allow(clippy::struct_excessive_bools)]
@@ -245,6 +246,16 @@ impl BackendReplEngine {
         });
         req_options.extend(prepared.extra_options);
         req_options.extend(exec.extra_options.clone());
+        // a go phrase binds the foreign declarations of the session's own
+        // packages, which a build hands over as resources
+        if (self.backend.describe().projections.iter()).any(|p| p.name == "flick.go") {
+            req_options.extend(
+                builtins::go_binding_tables().map(|(key, text)| OptionValue {
+                    key,
+                    value: text.to_owned(),
+                }),
+            );
+        }
 
         let interface_bytes = encode_interface_summary(&exec.module, &exec.exports);
         let request = PhraseRequest {

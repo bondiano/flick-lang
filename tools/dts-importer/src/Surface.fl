@@ -7,6 +7,12 @@ module Surface exposing (Snapshot, wrapped, snapshot, render, snapshot_json)
 import JsonText exposing (quote)
 import Ts
 import Codec
+import Json
+import RegExp
+import FileSystem
+import Path
+import PlatformError
+import App
 
 /// The entrypoints whose modules the standard library wraps export by export.
 wrapped : List String

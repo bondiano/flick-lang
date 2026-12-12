@@ -4,6 +4,11 @@
 // outcome reaches the caller.
 module App.Main exposing (main)
 
+import Host
+import Duration
+import Effect
+import Resource
+
 type error Oops = Oops String
 
 /// Prints through the trusted host adapter: a finalizer that prints may

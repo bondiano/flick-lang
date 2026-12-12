@@ -6,6 +6,7 @@ import Mtl.MaybeT as MaybeT exposing (MaybeT)
 import Mtl.ReaderT as ReaderT exposing (ReaderT)
 import Mtl.StateT as StateT exposing (StateT)
 import Test exposing (expect, to)
+import Ref
 
 run_maybe : MaybeT Identity a -> Option a
 let run_maybe action = Identity.run (MaybeT.run action)

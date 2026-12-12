@@ -39,6 +39,7 @@ fn compile_example_roots(project_dir: &Path, roots: Vec<PathBuf>) -> Result<Vec<
         config: project::Config {
             kind: project::config::Kind::App,
             sql_dialect: "postgres",
+            dependencies: crate::std_dependency(),
             ..project::Config::default()
         },
         config_file,

@@ -3,6 +3,9 @@
 // argument's. Each use takes the dictionary of its own assumption.
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 type Pair b a = Pair b a
 
 type Color = Red

@@ -63,6 +63,14 @@ fn stage4d_wave2_arbitrary_and_cause_laws_match_stdout_with_zero_leaks() {
 
 const CFG_SRC: &str = r#"module App.Stage4dConfig exposing (main)
 
+import ConfigProvider
+import Config
+import Host
+import Platform
+import Duration
+import Schema
+import Json
+
 type alias Server = { host : String; port : Float }
 
 env : ConfigProvider.ConfigProvider
@@ -247,6 +255,13 @@ layer_add to the host [\"own\", \"from the host\"]\n\
 from_env missing\n";
 const LOG_SRC: &str = r#"module App.Stage4dLogger exposing (main)
 
+import Ref
+import Duration
+import Logger
+import Log
+import Host
+import Platform
+
 ms : Float -> Duration.Duration
 let ms n = Result.with_default Duration.zero (Duration.millis n)
 
@@ -291,6 +306,11 @@ fn stage4d_wave2_config_and_logger_non_host_match_stdout_with_zero_leaks() {
 #[test]
 fn stage4d_wave2_fuel_prefix_sweeps_release_config_and_arbitrary_roots() {
     let src = r#"module App.Stage4dWave2Sweep exposing (main)
+
+import Host
+import ConfigProvider
+import Config
+import Arbitrary
 
 type alias Pt = { x : Float; tags : List String }
   deriving Schema

@@ -23,7 +23,7 @@ var timeoutError onFirstUse[Value]
 
 func Timeout(fb *Fiber, millis, task Value) Value {
 	return timeoutAfter(fb, millis, task, func(v Value) Value { return v }, func() Value {
-		return Fail(timeoutError.get(func() Value { return NewData(Tag("Prelude.TimeoutError.TimeoutError")) }))
+		return Fail(timeoutError.get(func() Value { return NewData(Tag("Std.Base.TimeoutError.TimeoutError")) }))
 	})
 }
 

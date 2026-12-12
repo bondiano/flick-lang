@@ -158,6 +158,7 @@ fn inline_units(
     let mut prefix_syntax = (*loaded.syntax).clone();
     if let Some(header) = &mut prefix_syntax.header {
         header.exposing = Some(vec![all.clone()]);
+        header.modules.clear();
         header.result = None;
         header.private = true;
     }
@@ -168,6 +169,17 @@ fn inline_units(
         prefix_syntax,
         false,
     );
+    // the inline module's own header, read as a file's when it has a list
+    let own = inline.nodes().find(|n| n.kind == K::Exposing).and_then(|_| {
+        let header = Node {
+            kind: K::SourceFile,
+            children: vec![Element::Node(Node {
+                kind: K::ModuleHeader,
+                children: inline.children.clone(),
+            })],
+        };
+        resolve::module_syntax(&header, text, loaded.file).header
+    });
     let mut child_syntax = (*loaded.syntax).clone();
     child_syntax.header = Some(Header {
         result: None,
@@ -178,19 +190,8 @@ fn inline_units(
         private: true,
         when: None,
         span: at,
-        exposing: inline.nodes().find(|n| n.kind == K::Exposing).map(|_| {
-            let header = Node {
-                kind: K::SourceFile,
-                children: vec![Element::Node(Node {
-                    kind: K::ModuleHeader,
-                    children: inline.children.clone(),
-                })],
-            };
-            resolve::module_syntax(&header, text, loaded.file)
-                .header
-                .and_then(|h| h.exposing)
-                .unwrap_or_default()
-        }),
+        exposing: own.as_ref().map(|h| h.exposing.clone().unwrap_or_default()),
+        modules: own.map_or_default(|h| h.modules),
         parameters: Vec::new(),
     });
     child_syntax.imports.push(Import {

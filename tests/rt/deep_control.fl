@@ -1,6 +1,9 @@
 // a million control operations in a tail loop under one handler
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 effect Tick =
   control tick : Int ->{} Int
 

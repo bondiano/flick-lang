@@ -2,6 +2,9 @@
 module App.Main exposing (main)
 
 import Cli
+import Host
+import Platform
+import App
 
 count : Cli.Command {Host.Console} none
 let count = cli "count" {

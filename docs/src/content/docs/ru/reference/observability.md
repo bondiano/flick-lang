@@ -1,6 +1,6 @@
 ---
 title: "Наблюдаемость"
-source_hash: 21cedd046becc5e6
+source_hash: e8323ad0b269370f
 ---
 
 Трасса отвечает на вопрос «где запрос потратил время?», запись журнала —
@@ -26,6 +26,8 @@ source_hash: 21cedd046becc5e6
 процесса, чтобы использовать его как родителя или ссылку.
 
 ```flick
+import Tracer
+
 span_options : Tracer.SpanOptions
 let span_options =
   {
@@ -62,6 +64,8 @@ let span_options =
 | `summary name options` | каждый квантиль со значением; `maxAge` и `maxSize` ограничивают сохраняемые входные значения |
 
 ```flick
+import Metric
+
 checkouts : Metric.Counter
 let checkouts =
   Metric.counter "checkouts" { description = None; attributes = []; incremental = true }
@@ -104,6 +108,10 @@ ID запроса), иначе число рядов будет расти вм�
 
 ```flick
 # import App.Telemetry exposing (span_options, checkouts)
+# import Host
+# import Otlp
+# import Tracer
+# import Metric
 #
 observe_checkout : Unit ->{Host.Environment} Unit
 let observe_checkout () =
@@ -133,6 +141,10 @@ protobuf вместо `Otlp.json`; этот сериализатор попад�
 
 ```flick
 # import App.Telemetry exposing (span_options)
+# import Host
+# import Otlp
+# import Tracer
+# import Effect
 #
 audit : Unit ->{Host.Environment} Unit
 let audit () =
@@ -169,6 +181,12 @@ let audit () =
 метриками и их типом содержимого, готовый для опроса:
 
 ```flick
+import Http.ServerRequest
+import Http.ServerError
+import Http.ServerResponse
+import Http.Router
+import Prometheus
+
 make_metrics_app :
   Unit ->{}
     (Http.ServerRequest.ServerRequest ->{; Http.ServerError.HttpServerError}
@@ -190,6 +208,8 @@ let make_metrics_app () =
 в отдельном модуле: приложение, которое её не включает, может удалить этот код.
 
 ```flick
+import Ui.Tracing
+
 observe_actions : (Eff r e a)^c ->{r; e} a
 let observe_actions = Ui.Tracing.with_action_spans true _
 ```

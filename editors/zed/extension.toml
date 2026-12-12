@@ -16,3 +16,7 @@ path = "editors/tree-sitter-flick"
 [language_servers.flick]
 name = "Flick"
 languages = ["Flick", "FLN"]
+
+[slash_commands.flick-repl]
+description = "Evaluate phrases or control the project Flick REPL"
+requires_argument = true

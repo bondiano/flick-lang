@@ -1,6 +1,6 @@
 ---
 title: "Синтаксис"
-source_hash: a53778acf7fbf759
+source_hash: 921fa483a2df7edb
 ---
 
 Здесь описан синтаксис исходного кода, который принимают `flick check`
@@ -221,7 +221,7 @@ false in when for yield do break continue
 | `opaque` | Скрывает представление типа за пределами его модуля | `opaque type alias UserId = String` |
 | `where` | Задаёт условие уточняющего типа, цель `proof` или `law` или фильтр в `sql { … }` | `where user.id == params.id` |
 | `proof` | Контекстное слово: перед именем в начале объявления формулирует свойство определений модуля и доказывает его; компилятор проверяет доказательство и стирает объявление; в других местах остаётся именем | `proof same where same_type a a = refl` |
-| `law` | Контекстное слово: перед именем в начале члена класса формулирует то, что выполняет каждый экземпляр; компилятор стирает закон, а цель `lawful` доказывает его для экземпляра; в других местах остаётся именем | `law identity (v : f a) where equal (map identity v) v` |
+| `law` | Контекстное слово: перед именем в начале члена класса формулирует то, что выполняет каждый экземпляр; компилятор стирает закон, а цель `lawful` доказывает его для экземпляра; в других местах остаётся именем | `law identity (v : f a) where equal (map (fun x -> x) v) v` |
 | `require` | Контекстное слово: в начале пункта контракта функции задаёт предусловие для её параметров | `require (0 <= used)` |
 | `ensure` | Контекстное слово: в начале пункта контракта функции задаёт постусловие — функцию от результата | `ensure (fun r -> r >= 0)` |
 | `kind` | Объявляет кинд и его конструкторы на уровне типов | `kind Nullability = NonNull \| Nullable` |
@@ -484,6 +484,7 @@ contract    = ModulePath | module_params "->" contract ["with" "type" …]
 import      = "import" ModulePath ["as" Con] ["exposing" exposing]
 exposing    = "(" item { "," item } [","] ")"
 item        = name | Con | Con "(..)" | ".." | "plugin" name   // см. plugins.md
+            | "module" ModulePath   // только в заголовке модуля, см. modules.md
 ModulePath  = Con { "." Con }
 
 decl        = signature | let | rec_group | type_decl | kind_decl | error_decl
@@ -1202,6 +1203,8 @@ let zip_results = fun
 Условие `when` видит все имена своей ветви и захваченные значения из внешней области. Условие должно быть чистым выражением типа `Bool`. При ложном условии поиск продолжается. Ветви без условий должны покрывать все возможные сочетания аргументов (`FLICK-T009`). Недостижимая ветвь даёт предупреждение `FLICK-T010`.
 
 ```flick
+# import Stream
+#
 # type alias Message = { sid : String; text : String }
 # type Event = Incoming Message | Closed
 #

@@ -3,6 +3,10 @@
 module Int16 exposing (..)
 
 import BigInt
+import Std.Base exposing (into)
+import Float
+import Int
+import Option
 
 /// Smallest `Int16` value (`-32768`).
 min_value : Int16

@@ -1,12 +1,13 @@
 ---
 title: "Запросы SQL"
-source_hash: 9bd61c4ad452ce63
+source_hash: c509b19383eaa4c9
 ---
 
 Flick проверяет запросы к PostgreSQL и SQLite по объявлениям таблиц
 в исходном коде. Запрос — чистое значение: ни его построение, ни связывание
 параметров не выполняют ввод-вывод. К базе данных обращаются только
-`Database.query` и `Database.execute`.
+`Database.query` и `Database.execute`, а для SQLite — `Vm.Sqlite.fetch`
+и `Vm.Sqlite.apply`.
 
 Диалект задаётся ключом `[sql] dialect` в `flick.toml`
 (см. [проект](../project/)): `postgresql`, используемый по умолчанию,
@@ -442,10 +443,13 @@ dialect = "sqlite"
 При `dialect = "sqlite"` блоки `sql table` и `sql { … }` проекта
 проверяются для SQLite, а шаблон имеет тип `Sql.Template Sqlite p r`:
 его нельзя передать в `Database.query`, который принимает шаблоны
-PostgreSQL.
+PostgreSQL. Проверенные запросы выполняются на нативной ВМ через
+`Vm.Sqlite` из `packages/vm-host` (см. [справочник по ВМ](../vm/))
+в среде выполнения, собранной с возможностью `sqlite`.
 
 ```flick ignore для примера SQLite нужен проект, где [sql] dialect равен sqlite
 import Sql exposing (Sqlite)
+import Vm.Sqlite
 
 sql table Notes "notes" {
   id : integer primary key as Int64
@@ -458,6 +462,9 @@ let add = sql p { insert_into Notes; values { body = p.body; score = p.score }; 
 
 recent : Sql.Template Sqlite { since : Int64 } { body : String; score : Option Float }
 let recent = sql p { from n in Notes; where n.id >= p.since; select { body = n.body; score = n.score } }
+
+load : Int64 ->{Async, Vm.Sqlite.Sqlite; Vm.Sqlite.SqliteError, Sql.EncodeError, Sql.DecodeError} List { body : String; score : Option Float }
+let load since = Vm.Sqlite.fetch (Sql.bind recent { since = since })
 ```
 
 SQL-тип столбца задаёт класс хранения, а тот — тип значений во Flick:
@@ -487,6 +494,19 @@ SQL-тип столбца задаёт класс хранения, а тот �
 нумеруются как `?1`, `?2`, … и не приводятся к типам: SQLite определяет
 тип `?1 IS NULL` без приведения.
 
+`Vm.Sqlite.fetch query` выполняет связанный запрос и декодирует каждую
+строку по именам результатов; `Vm.Sqlite.apply query` возвращает число
+изменённых строк. Таблицы SQLite хранят значения любого класса в любом
+столбце, поэтому каждое значение проверяется по своему результату:
+`Int64` читает только `INTEGER`, `Float` — `REAL` или `INTEGER`,
+`String` — `TEXT`, `Bytes` — `BLOB`, `Bool` — `INTEGER` 0 или 1,
+а `NULL` допустим только там, где результат — `Option`. Затем значение
+читает кодек столбца. Неподходящее значение — это
+`Sql.DecodeError { column; message }`, например `expected INTEGER, got
+TEXT`; параметр, отклонённый кодеком, — `Sql.EncodeError`; то, что
+отклонил SQLite, — `Vm.Sqlite.SqliteError`. Инструкции используют одно
+соединение и транзакции `Vm.Sqlite.transaction`.
+
 Первая версия поддержки SQLite не включает `sum` и `avg`, `union`
 и `union_all`, шаблон программы в роли подзапроса (`exists $(t)`,
 `is_in e $(t)`) и `sql migration`, где используется DDL PostgreSQL:
@@ -511,6 +531,9 @@ SQL-тип столбца задаёт класс хранения, а тот �
 Эти строки декодирует `decoder`.
 
 ```flick
+# import Sql
+# import Codec
+#
 # type alias Count = { n : Int }
 #   deriving Schema
 # count_rows : Sql.Identifier -> Sql.Query Sql.Pg Count

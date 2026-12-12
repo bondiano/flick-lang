@@ -5,6 +5,9 @@
 /// becomes a weaker one with `Optic.iso_lens`, `Optic.lens_optional`, ….
 module Optic exposing (..)
 
+import List
+import Result
+
 /// Converts `s` to `a` and back without loss.
 opaque type Iso s a = Iso { there : s -> a; back : a -> s }
 

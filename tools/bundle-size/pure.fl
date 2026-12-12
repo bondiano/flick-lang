@@ -2,6 +2,9 @@
 // function and one line of output.
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 type Shape = Circle Float | Rect Float Float
 
 area : Shape -> Float

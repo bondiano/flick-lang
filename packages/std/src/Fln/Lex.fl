@@ -3,6 +3,9 @@ module Fln.Lex exposing (..)
 
 import Fln.Lex.Strings as LexStrings
 import Fln.Lex.Text as LexText
+import List
+import Option
+import String
 
 /// A source span in UTF-16 code-unit offsets and 1-based line/column positions.
 type alias Span = LexText.Span

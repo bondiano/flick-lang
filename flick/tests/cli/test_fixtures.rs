@@ -12,6 +12,14 @@ use common::flick_in;
 
 const FIXTURES: &str = r#"module App.Test
 
+import Duration
+import Effect
+import Fixture
+import Host
+import Platform
+import Resource
+import Test
+
 /// A transaction: it commits when its case passes and rolls back otherwise.
 type Tx = Tx
 
@@ -98,6 +106,8 @@ fn fixtures_are_made_on_first_use_and_released_after_the_hooks_on_every_engine()
 }
 
 const BROKEN: &str = r#"module App.Test
+
+import Test
 
 suite "broken" {
   fixture conn = Test.check (Test.equal 1 2)

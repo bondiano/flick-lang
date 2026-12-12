@@ -5,6 +5,9 @@
 module App.Main exposing (main)
 
 import Row exposing (Truth(..))
+import Host
+import Platform
+import Ref
 
 service Log =
   line : String ->{} Unit

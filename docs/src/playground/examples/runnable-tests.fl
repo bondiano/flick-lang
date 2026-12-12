@@ -3,6 +3,8 @@
 module Main exposing (main, slugify)
 
 import Test exposing (expect, to)
+import Host
+import Platform
 
 slugify : String -> String
 let slugify text =

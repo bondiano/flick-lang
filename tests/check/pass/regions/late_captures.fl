@@ -3,6 +3,8 @@
 // known, here from the record's later use.
 module App.LateCaptures exposing (..)
 
+import Ref
+
 type alias Batch o = { flush : List o ->{} Unit }
 
 type error Oops = Oops Int

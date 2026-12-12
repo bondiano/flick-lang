@@ -16,14 +16,23 @@ use std::process::{Command, Output};
 
 use common::{flick_in, project};
 
-const LIB: &str = "schema-version = 1\n\n[project]\nkind = \"lib\"\n";
-const GO_LIB: &str = "schema-version = 1\n\n[tools]\n\"flick/go\" = [\"go\"]\n\n[project]\nkind = \"lib\"\n\n[build]\ntarget = \"go\"\n";
+pub(super) const LIB: &str = concat!(
+    "schema-version = 1\n\n[project]\nkind = \"lib\"\n\n",
+    crate::official_packages!()
+);
+pub(super) const GO_LIB: &str = concat!(
+    "schema-version = 1\n\n[tools]\n\"flick/go\" = [\"go\"]\n\n[project]\nkind = \"lib\"\n\n[build]\ntarget = \"go\"\n\n",
+    crate::official_packages!()
+);
 
-const RT_WIRE: &str = "module Lib.Wire exposing (Item, item_json)\n\n\
+const RT_WIRE: &str = "module Lib.Wire exposing (Item, item_json)\n\nimport Codec\n\n\
 type alias Item = { id : String }\n  deriving Schema\n\n\
 item_json : PureCodec Json Item\nlet item_json = Codec.json Item.schema\n";
 
 const PORTABLE_API_WIRE: &str = r#"module Lib.Wire exposing (ItemPath, Item, item_json, get_item, api)
+
+import Codec
+import HttpApi
 
 type alias ItemPath = { id : String }
   deriving Schema
@@ -254,6 +263,9 @@ fn schema_export_succeeds_on_typescript_and_declarations_projects() {
 fn schema_export_succeeds_on_go_target_project() {
     let go_wire = "module Lib.Wire exposing (Item, item_json, get_item, api, checked_id)
 
+import Codec
+import HttpApi
+
 effect Ask =
   control ask : Int ->{} Int
 
@@ -323,7 +335,12 @@ let api =
     assert!(!dir.join("src/FlickSchemaExport.fl").exists());
 }
 
-fn export_bytes(dir: &Path, args: &[&str], out_file: &str, without_node: bool) -> Vec<u8> {
+pub(super) fn export_bytes(
+    dir: &Path,
+    args: &[&str],
+    out_file: &str,
+    without_node: bool,
+) -> Vec<u8> {
     let out = if without_node {
         flick_in_without_node(dir, args)
     } else {
@@ -337,7 +354,7 @@ fn export_bytes(dir: &Path, args: &[&str], out_file: &str, without_node: bool) -
 #[ignore = "needs Go and Node"]
 fn schema_export_is_byte_identical_across_js_rt_js_effect_and_go() {
     let effect_lib = format!("{LIB}\n[target.js]\nruntime = \"effect\"\n");
-    let item_wire = "module Lib.Wire exposing (Item, item_json)\n\n\
+    let item_wire = "module Lib.Wire exposing (Item, item_json)\n\nimport Codec\n\n\
 type alias Item = { id : String; count : Int }\n  deriving Schema\n\n\
 item_json : PureCodec Json Item\nlet item_json = Codec.json Item.schema\n";
 
@@ -400,6 +417,9 @@ item_json : PureCodec Json Item\nlet item_json = Codec.json Item.schema\n";
 
 const WIRE: &str = r#"module Lib.Wire exposing (..)
 
+import Codec
+import HttpApi
+
 type alias Upload = { name : String; data : Unknown }
   deriving Schema
 
@@ -452,7 +472,7 @@ fn strict_export_refuses_what_it_cannot_state() {
     let stderr = String::from_utf8_lossy(&codec.stderr);
     assert!(stderr.contains("FLICK-D008"), "{stderr}");
     assert!(
-        stderr.contains("src/Lib/Wire.fl:10:"),
+        stderr.contains("src/Lib/Wire.fl:13:"),
         "expected source span at `let upload_json`:\n{stderr}"
     );
     assert!(
@@ -467,7 +487,7 @@ fn strict_export_refuses_what_it_cannot_state() {
     let stderr = String::from_utf8_lossy(&openapi.stderr);
     assert!(stderr.contains("FLICK-D008"), "{stderr}");
     assert!(
-        stderr.contains("src/Lib/Wire.fl:22:"),
+        stderr.contains("src/Lib/Wire.fl:25:"),
         "expected source span at `let api`:\n{stderr}"
     );
     assert!(

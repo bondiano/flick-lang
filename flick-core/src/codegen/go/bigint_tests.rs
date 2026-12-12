@@ -18,6 +18,10 @@ use crate::opt;
 
 const STEP_SRC: &str = r"module App exposing (main, step, right_side, both_sides, neg_chain, shared_local)
 
+import Host
+import Platform
+import BigInt
+
 step : BigInt -> BigInt -> BigInt -> BigInt -> BigInt
 let step x a b m = (x * a + b) % m
 
@@ -185,6 +189,9 @@ fn emitted_bigint_step_reuses_temporaries_in_place_with_one_alloc_per_run() {
 #[test]
 fn bigint_comparisons_options_records_adts_and_loops_compile_cleanly() {
     let src = r#"module App exposing (main)
+
+import Host
+import Platform
 
 type Span = Empty | Span BigInt (Option BigInt)
   deriving Eq, Ord, Hash, Show

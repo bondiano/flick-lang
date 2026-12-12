@@ -40,6 +40,13 @@ import Dom exposing (
 )
 import JsError exposing (JsError(..))
 import State exposing (Locale(..), Model, Preset, RenderOutput, to_render_input, tr)
+import Atom
+import Effect
+import Duration
+import Host
+import RawCause
+import Failure
+import Platform
 
 update : Atom.Writable Model -> (Model -> Model) ->{Atom.Write} Unit
 let update model f = Atom.update model f
@@ -47,13 +54,15 @@ let update model f = Atom.update model f
 apply_metrics : Atom.Writable Model -> RenderOutput ->{Atom.Write} Unit
 let apply_metrics model out =
   if out.pixel_width > 0 then
-    update model ({
-      ..._
-      pixel_width = out.pixel_width
-      pixel_height = out.pixel_height
-      fit_width = out.fit_width
-      fault = ""
-    })
+    update
+      model
+      ({
+        ..._
+        pixel_width = out.pixel_width
+        pixel_height = out.pixel_height
+        fit_width = out.fit_width
+        fault = ""
+      })
 
 repaint : Atom.Writable Model ->{Async, Atom.Write} Unit
 let repaint model =
@@ -236,8 +245,7 @@ let format_source model =
           notice = tr st.locale "Already formatted." "Код уже отформатирован."
         })
     with
-    | JsError failure ->
-      update model ({ ..._; formatting = false; fault = failure.message })
+    | JsError failure -> update model ({ ..._; formatting = false; fault = failure.message })
 
 download : Atom.Writable Model ->{Async, Atom.Write} Unit
 let download model =
@@ -257,7 +265,10 @@ let copy_image model =
       if status == "copied" then
         tr m.locale "PNG copied to clipboard." "PNG скопирован в буфер."
       else
-        tr m.locale "Clipboard image copy is unsupported here." "Копирование картинки не поддерживается в этом браузере."
+        tr
+          m.locale
+          "Clipboard image copy is unsupported here."
+          "Копирование картинки не поддерживается в этом браузере."
     update model ({ ..._; notice = msg })
   with
   | JsError _ ->
@@ -270,9 +281,7 @@ let copy_image model =
 open_playground : Atom.Writable Model ->{Async, Atom.Write} Unit
 let open_playground model =
   let m = Atom.current model
-  try
-    ignore (open_in_playground (m.locale == Ru) m.code)
-  with
+  try ignore (open_in_playground (m.locale == Ru) m.code) with
   | JsError failure -> update model ({ ..._; fault = failure.message })
 
 report : Atom.Writable Model -> Failure e ->{Host.Console, Atom.Write} Unit

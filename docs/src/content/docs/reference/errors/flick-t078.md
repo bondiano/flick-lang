@@ -10,6 +10,8 @@ invariant of its type. A path the check rules out has no value to make;
 `T.parse v` gives the error instead.
 
 ```flick fail T078
+import Checks
+
 refined type Email = String where Checks.email
 
 as_email : String -> Option Email
@@ -20,6 +22,8 @@ let as_email text =
 is
 
 ```flick
+import Checks
+
 refined type Email = String where Checks.email
 
 as_email : String -> Option Email

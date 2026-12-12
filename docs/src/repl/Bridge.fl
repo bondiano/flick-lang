@@ -31,6 +31,7 @@ module Bridge exposing (
   interrupt_eval,
   switch_engine,
   reset_engine,
+  select_packages,
   restore_on_boot,
   image_save,
   image_load,
@@ -196,6 +197,11 @@ foreign switch_engine from "./bridge.ts" "switchEngine"
 reset_engine : Unit ->{Async; JsError} Unit
 foreign reset_engine from "./bridge.ts" "resetEngine"
   arity 0
+  catch JsError.from_js
+
+select_packages : List String ->{Async; JsError} List String
+foreign select_packages from "./bridge.ts" "selectPackages"
+  arity 1
   catch JsError.from_js
 
 restore_on_boot : String ->{Async; JsError} BootRestore

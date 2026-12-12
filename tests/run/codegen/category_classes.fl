@@ -3,6 +3,9 @@
 // chooses, `Semigroup`/`Monoid` combine.
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 concat_all : Monoid a => List a -> a
 let concat_all = List.fold_left (fun acc x -> combine acc x) empty _
 

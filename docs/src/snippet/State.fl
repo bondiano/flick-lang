@@ -129,104 +129,104 @@ let backgrounds = [
 
 preset_effects : String
 let preset_effects =
-  String.join
-    "\n"
-    [
-      "// Effects and services live in the signature.",
-      "module Main exposing (main, load_greeting)",
-      "",
-      "service Users =",
-      "  find : Int ->{; NotFound} String",
-      "",
-      "type error NotFound = NotFound Int",
-      "",
-      "load_greeting : Int ->{Users; NotFound} String",
-      "let load_greeting id =",
-      "  let name = Users.find id",
-      "  //  ^?",
-      "  \"Hello, \\{name}!\"",
-      "",
-      "main : Unit ->{Host.Console} Unit",
-      "let main () =",
-      "  let users = Layer.succeed Users { find = fun _ -> \"Ada\" }",
-      "  let msg =",
-      "    try provide users { load_greeting 1 } with",
-      "    | return s -> s",
-      "    | NotFound _ -> \"Guest\"",
-      "  Platform.stdout_line msg",
-    ]
+  String.join "\n" [
+    "// Effects and services live in the signature.",
+    "module Main exposing (main, load_greeting)",
+    "",
+    "import Host",
+    "import Platform",
+    "",
+    "service Users =",
+    "  find : Int ->{; NotFound} String",
+    "",
+    "type error NotFound = NotFound Int",
+    "",
+    "load_greeting : Int ->{Users; NotFound} String",
+    "let load_greeting id =",
+    "  let name = Users.find id",
+    "  //  ^?",
+    "  \"Hello, \\{name}!\"",
+    "",
+    "main : Unit ->{Host.Console} Unit",
+    "let main () =",
+    "  let users = Layer.succeed Users { find = fun _ -> \"Ada\" }",
+    "  let msg =",
+    "    try provide users { load_greeting 1 } with",
+    "    | return s -> s",
+    "    | NotFound _ -> \"Guest\"",
+    "  Platform.stdout_line msg",
+  ]
 
 preset_error : String
 let preset_error =
-  String.join
-    "\n"
-    [
-      "// The compiler catches undeclared services.",
-      "module Main exposing (load_user)",
-      "",
-      "service Users =",
-      "  get : Int ->{} String",
-      "",
-      "service Log =",
-      "  info : String ->{} Unit",
-      "",
-      "load_user : Int ->{Users} String",
-      "let load_user id =",
-      "  let name = Users.get id",
-      "  Log.info \"Loaded \\{name}\"",
-      "  name",
-    ]
+  String.join "\n" [
+    "// The compiler catches undeclared services.",
+    "module Main exposing (load_user)",
+    "",
+    "service Users =",
+    "  get : Int ->{} String",
+    "",
+    "service Log =",
+    "  info : String ->{} Unit",
+    "",
+    "load_user : Int ->{Users} String",
+    "let load_user id =",
+    "  let name = Users.get id",
+    "  Log.info \"Loaded \\{name}\"",
+    "  name",
+  ]
 
 preset_pipes : String
 let preset_pipes =
-  String.join
-    "\n"
-    [
-      "// Pipelines, sections and exhaustive pattern matching.",
-      "module Main exposing (main, total_area)",
-      "",
-      "type Shape",
-      "  = Circle Float",
-      "  | Rect Float Float",
-      "",
-      "area : Shape -> Float",
-      "let area shape =",
-      "  match shape with",
-      "  | Circle r -> 3.14159 * r * r",
-      "  | Rect w h -> w * h",
-      "",
-      "total_area : List Shape -> Float",
-      "let total_area shapes =",
-      "  shapes",
-      "    |> List.map area",
-      "    |> List.fold_left (+) 0.0",
-      "",
-      "main : Unit ->{Host.Console} Unit",
-      "let main () =",
-      "  let total = total_area [Circle 2.0, Rect 3.0 4.0]",
-      "  //  ^?",
-      "  Platform.stdout_line \"Area: \\{show total}\"",
-    ]
+  String.join "\n" [
+    "// Pipelines, sections and exhaustive pattern matching.",
+    "module Main exposing (main, total_area)",
+    "",
+    "import Host",
+    "import Platform",
+    "",
+    "type Shape",
+    "  = Circle Float",
+    "  | Rect Float Float",
+    "",
+    "area : Shape -> Float",
+    "let area shape =",
+    "  match shape with",
+    "  | Circle r -> 3.14159 * r * r",
+    "  | Rect w h -> w * h",
+    "",
+    "total_area : List Shape -> Float",
+    "let total_area shapes =",
+    "  shapes",
+    "    |> List.map area",
+    "    |> List.fold_left (+) 0.0",
+    "",
+    "main : Unit ->{Host.Console} Unit",
+    "let main () =",
+    "  let total = total_area [Circle 2.0, Rect 3.0 4.0]",
+    "  //  ^?",
+    "  Platform.stdout_line \"Area: \\{show total}\"",
+  ]
 
 preset_refined : String
 let preset_refined =
-  String.join
-    "\n"
-    [
-      "module Main exposing (main, Port)",
-      "// ---cut---",
-      "// Refined types checked at compile time.",
-      "refined type Port = Int where fun n -> n >= 1 && n <= 65535",
-      "",
-      "default_port : Port",
-      "let default_port = Port.prove 8080",
-      "",
-      "main : Unit ->{Host.Console} Unit",
-      "let main () =",
-      "  let p = Port.value default_port",
-      "  //  ^?",
-      "  Platform.stdout_line \"Listening on :\\{show p}\"",
-    ]
+  String.join "\n" [
+    "module Main exposing (main, Port)",
+    "import Host",
+    "import Platform",
+    "// ---cut---",
+    "// Refined types checked at compile time.",
+    "refined type Port = Int where fun n -> n >= 1 && n <= 65535",
+    "",
+    "default_port : Port",
+    "let default_port = Port.prove 8080",
+    "",
+    "main : Unit ->{Host.Console} Unit",
+    "let main () =",
+    "  let p = Port.value default_port",
+    "  //  ^?",
+    "  Platform.stdout_line \"Listening on :\\{show p}\"",
+  ]
 
 presets : List Preset
 let presets = [

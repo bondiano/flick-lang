@@ -51,7 +51,8 @@ bytecode, interpreted or with native code (`engine::native`).
   `sqlite` feature's connections, authorizer file policy and progress-handler
   interruption (`sqlite.rs`), value and row conversion (`sqlite_values.rs`),
   and the typed errors a runtime without the feature fails with too
-  (`sqlite_error.rs`). `tests/sqlite.rs` runs `tests/fixtures/sqlite_app.fl`.
+  (`sqlite_error.rs`). `tests/sqlite.rs` (with `tests/sqlite_support/typed.rs`)
+  runs `tests/fixtures/sqlite_app.fl` and `tests/fixtures/sqlite_typed_app.fl`.
 - `src/reference.rs`, `src/reference/` — Reference: the reference counted heap,
   pattern matcher, and program/fiber/scope/layer executor. Re-exports `HostBridge`, `HostMode`, and
   deterministic host constants from `stdlib` for API compatibility.

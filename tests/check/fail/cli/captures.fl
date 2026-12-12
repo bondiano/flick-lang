@@ -2,6 +2,8 @@
 module App.Captures exposing (leak)
 
 import Cli
+import Host
+import Platform
 
 type File (s : Region)
 
@@ -20,4 +22,4 @@ let leak () = scope {
     handle fun {} -> Platform.stdout_line (read_file file)
   }
 }
-//~ FLICK-G001 @19:3-21:4 holds region `s`
+//~ FLICK-G001 @21:3-23:4 holds region `s`

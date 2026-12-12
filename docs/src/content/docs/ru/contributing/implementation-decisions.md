@@ -1,6 +1,6 @@
 ---
 title: "Решения по реализации"
-source_hash: 2d151d2f40291915
+source_hash: 42db4a42c27cd219
 ---
 
 ## Архитектура компилятора
@@ -113,7 +113,7 @@ Go проверяет лишь проекции и целевые артефак
   <circle class="arch-station" cx="36" cy="456" r="4.5"/>
 </svg>
 </div>
-<figcaption><b>Разветвление одного анализа.</b> От проверенного модуля в <code>flick-core/src/types</code> расходятся все выходные тракты: доказательства и контракты, <code>.iface</code> v35 и строгие проекции TypeScript, запросы IDE и браузерные воркеры, переносимый IR <code>0.23.0</code> для изолированных WebAssembly-бэкендов и IR владения Perceus для <code>flick-vm</code>.</figcaption>
+<figcaption><b>Разветвление одного анализа.</b> От проверенного модуля в <code>flick-core/src/types</code> расходятся все выходные тракты: доказательства и контракты, <code>.iface</code> v35 и строгие проекции TypeScript, запросы IDE и браузерные воркеры, переносимый IR <code>0.24.0</code> для изолированных WebAssembly-бэкендов и IR владения Perceus для <code>flick-vm</code>.</figcaption>
 </figure>
 
 | Компонент | Где | Ответственность |
@@ -124,10 +124,10 @@ Go проверяет лишь проекции и целевые артефак
 | Загрузчик проекта и модули | `flick-core/src/project`, `flick-core/src/resolve`, `flick/src/package_cache.rs` | рабочие области, `flick.lock`, предварительная проверка таргета, параллельная поуровневая проверка DAG модулей на нативных хостах, кеши `PackageCache` и `ModuleStore`, инстанциация параметризованных и высокоуровневых модулей, видимость компаньонов (`Foo.test.fl`) и предупреждения о неиспользуемом коде |
 | Проверка типов, эффектов и регионов | `flick-core/src/types` | кинды и явная/выводимая вариантность; двунаправленный вывод с высшими рангами; открытые строки записей и эффектов; сервисы и время жизни провайдеров `Layer.run` (`FLICK-G003`); классы, функциональные зависимости, `deriving` и GADT; проверка уточнений `T.prove`; множества захватов и лексические регионы |
 | Доказательства и контракты | `flick-core/src/logic` | завершимое ядро `PureTotalV1` для объявлений `proof … where …`, `law` и `lawful` (стираются до кодогенерации); `PureTotalV2`, решатель линейной целочисленной арифметики `omega` и проверка сертификатов `ContractCert` для контрактов `where require … ensure …` в `flick prove` (см. [Доказательства](../../reference/proofs/)) |
-| Переносимый IR (`0.23.0`) | `flick-ir/`, `flick-core/src/ir` | пониженный модуль с явными стадиями применения, словарями, `Lift`, дедуплицированным пулом `IrType`, IR владения `memory` (`dup`, `drop`, `DropReuse`, `Reuse`), кодеками CBOR/JSON и валидатором `flick_ir::validate` |
+| Переносимый IR (`0.24.0`) | `flick-ir/`, `flick-core/src/ir` | пониженный модуль с явными стадиями применения, словарями, `Lift`, дедуплицированным пулом `IrType`, IR владения `memory` (`dup`, `drop`, `DropReuse`, `Reuse`), кодеками CBOR/JSON и валидатором `flick_ir::validate` |
 | Поддержка бэкендов и оптимизатор | `flick-backend-support/src/{consteval,opt,decision,layout,specialize,kernel}` | свёртка констант по точной семантике JS; переносимые проходы `release` (специализация, встраивание, слияние потоков и списков, скалярная замена, вычисление замкнутых выражений, перезаписи ленивых ячеек O1–O4, воркеры, прямые вызовы словарей); деревья решений сопоставления с образцом; упаковка ниш и полей в `LayoutEngine`; реестр примитивов `flick.kernel@0.1.0` (см. [Профиль выпуска](../../reference/codegen/#профиль-выпуска)) |
 | Понижение владения Perceus | `flick-core/src/opt/perceus` | обратный анализ живости над пониженным IR, расстановка `dup`/`drop` с учётом раскладки, внутрикадровое переиспользование конструкторов FBIP (`DropReuse`/`Reuse`/`ReuseRecord`) и встроенные проекции распакованных `ValueRep` |
-| Хост компонентов и бэкенды | `flick-backend/`, `flick/src/{component.rs,backends/}`, `backends/{js,go}` | Wasmtime-хост `flick:backend@0.1.0` (единственный импорт `inputs.read`, двойной прогон `generate`, запуск шагов `[tools]` в изолированном каталоге, кооперативная отмена по `SIGINT`) и автономные WASM-генераторы: `flick/js` (`runtime/` RT по умолчанию, опционально `packages/effect-ts/`), `flick/go` (`runtime-go/flickrt` со структурами записей, значенческими ADT и `Opt*`) и внешние компоненты `[build.backend]` (см. [Бэкенды](../../reference/backends/)) |
+| Хост компонентов и бэкенды | `flick-wasmtime-host/`, `flick-backend/`, `flick/src/{component.rs,backends/}`, `backends/{js,go}` | Wasmtime-хост `flick:backend@0.1.0` (единственный импорт `inputs.read`, двойной прогон `generate`, запуск шагов `[tools]` в изолированном каталоге, кооперативная отмена по `SIGINT`) и автономные WASM-генераторы: `flick/js` (`runtime/` RT по умолчанию, опционально `packages/effect-ts/`), `flick/go` (`runtime-go/flickrt` со структурами записей, значенческими ADT и `Opt*`) и внешние компоненты `[build.backend]` (см. [Бэкенды](../../reference/backends/)) |
 | Виртуальная машина и REPL | `flick-vm/`, `flick-vm-wasm/`, `flick-core/src/repl`, `flick/src/{vm,repl}/` | самоописываемые образы `.fvm` (`FLKM`); регистровая байткодовая ВМ Движок, при необходимости исполняющий нативный код (по умолчанию для `run`/`test --target vm`), и счётный оракул Эталон, исполняемая спецификация (по умолчанию для `flick repl`), поверх общей `stdlib`; `CapabilitySet` и лимиты топлива, кучи, времени и стека; горячая замена в безопасных точках с двухверсионной миграцией `Ref`; сессия `VmSession` на `wasm32` |
 | TypeScript и интерфейсы | `flick-core/src/codegen/ts`, `flick-core/src/iface.rs`, `flick-core/src/build` | версионируемый JSON `.iface` (`IFACE_VERSION = 35`) с шаблонами модулей `template`, ABI данных и словарей и транзитивными отпечатками (см. [Интерфейсы](../../reference/iface/)); строгие `.d.ts`, `--typescript` и `--promise-facade` без подстановки `any` |
 | FFI и инспекция внешних пакетов | `flick-ffi/`, `tools/dts-importer`, `backends/js/src/component/ffi.rs`, `backends/go/src/component/ffi/` | `js:ffi import` / `js:ffi check` по `.d.ts` через TypeScript и `go:ffi import` / `go:ffi check` через встроенный инспектор `go/types`; адаптеры `foreign-adapters`, таблицы `value-abi` (`FLICK-F013`/`FLICK-F014`), переопределения `@native` и атрибуты `@ts` / `@go` (см. [FFI](../../reference/ffi/)) |
@@ -137,7 +137,7 @@ Go проверяет лишь проекции и целевые артефак
 
 Листовые подсистемы, не зависящие от проверки типов, вынесены в отдельные крейты
 (`flick-diagnostics`, `flick-syntax`, `flick-pretty`, `flick-ffi`, `flick-ir`,
-`flick-plugin`): это сужает область пересборки и позволяет компилировать
+`flick-plugin`, `flick-wasmtime-host`): это сужает область пересборки и позволяет компилировать
 генераторы кода без линковки фронтенда. Внутри `flick-core` тест
 `src/layer_tests.rs` при каждом прогоне разбирает все не-тестовые импорты
 `crate::` и проверяет соблюдение строгого ациклического графа из семи уровней
@@ -390,7 +390,7 @@ WASI-доступа к файловой системе, сети, часам, г
   <rect class="arch-box" x="218" y="20" width="182" height="182"/>
   <rect class="arch-bar-violet" x="218" y="20" width="4" height="182"/>
   <text class="arch-title" x="230" y="40">2. BuildRequest</text>
-  <text class="arch-mono" x="230" y="61">CBOR Program 0.23.0</text>
+  <text class="arch-mono" x="230" y="61">CBOR Program 0.24.0</text>
   <text class="arch-sub" x="230" y="78">Пул IrType и роли lang</text>
   <text class="arch-sub" x="230" y="95">ABI flick.kernel 0.1.0</text>
   <text class="arch-mono" x="230" y="121">Манифест входов</text>
@@ -602,7 +602,7 @@ WASI-доступа к файловой системе, сети, часам, г
 | Сборка документации | Интерактивная песочница и виджеты курсов написаны на Flick, собираются в ESM-воркеры и проверяются скриптом `docs/scripts/chunks.mjs` на ленивую загрузку и gzip-лимиты чанков. Отдельная страница 404 в Starlight содержит ссылки возврата для русской и английской версий и не попадает в навигацию и поиск |
 | Блокировки поколений запуска | `flick run` атомарно резервирует каталог `.flick/run/<pid>-<n>/` до появления блокировки дочернего процесса; в Unix живость владельца и потомка проверяется без отправки сигнала, а повреждённые или недоступные блокировки консервативно сохраняются |
 | Инспекция внешних типов | `js:ffi` разбирает `.d.ts` с помощью TypeScript во вспомогательном пакете `@flick-lang/dts-importer` (JSON через stdio), а `go:ffi` извлекает экспорты и раскладку структур Go встроенным инспектором на `go/types` внутри `backends/go` (см. [FFI](../../reference/ffi/)) |
-| Пакеты npm и устройство stdlib | Опубликованные npm-пакеты живут в области `@flick-lang/*`: `runtime`, `effect-ts`, `dts-importer`, `astro` и `content-mapper`. Стандартная библиотека разделена на встроенный `packages/core` (`Prelude`, `Eff`, `Schema`, `Failure`, …) и девять неявных исходных пакетов в порядке зависимостей (`std`, `stream`, `process`, `ui`, `http`, `rpc`, `observability`, `cli`, `js`), загружаемых по тегу `std-v<версия>` и закрепляемых в `flick.lock` (внутрь бинарного файла компилятора они вшиваются только с флагом `embedded-std`) |
+| Пакеты npm и устройство stdlib | Опубликованные npm-пакеты живут в области `@flick-lang/*`: `runtime`, `effect-ts`, `dts-importer`, `astro` и `content-mapper`. Стандартная библиотека разделена на встроенный `packages/core` (`Prelude`, `Eff`, `Schema`, `Failure`, а также `Fiber`, `Scope`, `Layer`, `Exit`, в которые раскрываются `scope`, `defer`, `errdefer` и `provide`, …) и девять неявных исходных пакетов в порядке зависимостей (`std`, `stream`, `process`, `ui`, `http`, `rpc`, `observability`, `cli`, `js`), загружаемых по тегу `std-v<версия>` и закрепляемых в `flick.lock` (внутрь бинарного файла компилятора они вшиваются только с флагом `embedded-std`) |
 | Сгенерированные имена | Простые заголовки экземпляров из имён через пробел получают имя `$i_<Класс>_<Тип>` (`$i_Show_Float`), а составные (`Show (List a)`) — 8-символьный hex-суффикс FNV. Теги конструкторов сохраняют 48-битный хеш идентичности (`Circle#d930eed2c811`) и в debug, и в release между пакетами (цена в gzip — около 138 Б в песочнице и не более 24 Б в остальных отслеживаемых программах), чтобы `derive`, `show`, `equals` и кодеки не расходились между профилями |
 | Проверки релиза | Выпуск по тегу запускает полную общую матрицу CI; сборка нативных архивов, WASM-компонентов и публикация пакетов ждут её успешного завершения |
 

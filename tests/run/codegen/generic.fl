@@ -4,6 +4,8 @@
 module App.Main exposing (main)
 
 import Generic exposing (Generic(..), Sum(..), Con(..), Field(..))
+import Host
+import Platform
 
 type Shape = Circle Float | Rect Float Float | Dot
   deriving Generic, Show, Eq

@@ -3,6 +3,12 @@
 // default).
 module App.Main exposing (main)
 
+import Host
+import Platform
+import Int
+import List
+import Option
+
 type alias Row = { a : { b : { c : { d : { e : { f : { g : { h : Int } } } } } } } }
 
 total : Int

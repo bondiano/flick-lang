@@ -150,6 +150,7 @@ fn option_lang() -> Vec<LangItem> {
         module: module.into(),
         namespace: Namespace::Value,
         name: name.into(),
+        package: None,
     })
     .collect()
 }

@@ -3,6 +3,10 @@
 // message, its path as written, whichever separator it uses.
 module App.Main exposing (main)
 
+import Host
+import Platform
+import File
+
 say : String ->{Host.Console} Unit
 let say = Platform.stdout_line
 

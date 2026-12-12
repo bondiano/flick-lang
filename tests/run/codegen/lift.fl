@@ -1,6 +1,9 @@
 // A pure function passed where a runtime one is expected is lifted.
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 apply_twice : (Float ->{Host.Console} Float) -> Float ->{Host.Console} Float
 let apply_twice f x = f (f x)
 

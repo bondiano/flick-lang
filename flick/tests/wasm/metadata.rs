@@ -18,23 +18,32 @@ use std::process::{Command, Output};
 use super::trace;
 use crate::common::project;
 
-pub(super) const META_APP: &str = r#"schema-version = 1
+pub(super) const META_APP: &str = concat!(
+    r#"schema-version = 1
 
 [project]
 kind = "app"
 entry = "App.Main"
 
 [dependencies]
+std = ""#,
+    env!("CARGO_PKG_VERSION"),
+    r#""
 meta = { path = "../meta" }
-"#;
+"#
+);
 
-const META_APP_GO: &str = r#"schema-version = 1
+const META_APP_GO: &str = concat!(
+    r#"schema-version = 1
 
 [project]
 kind = "app"
 entry = "App.Main"
 
 [dependencies]
+std = ""#,
+    env!("CARGO_PKG_VERSION"),
+    r#""
 meta = { path = "../meta" }
 
 [build]
@@ -42,11 +51,13 @@ target = "go"
 
 [tools]
 "flick/go" = ["go"]
-"#;
+"#
+);
 
 /// Notice: NO `watch = [...]` in `flick.toml` — `Meta.guarded` comes purely from
 /// `metadata().watch`!
-const META_LIB_TOML: &str = r#"schema-version = 1
+const META_LIB_TOML: &str = concat!(
+    r#"schema-version = 1
 
 [package]
 name = "meta"
@@ -55,7 +66,13 @@ plugin = "meta.wasm"
 
 [project]
 kind = "lib"
-"#;
+
+[dependencies]
+std = ""#,
+    env!("CARGO_PKG_VERSION"),
+    r#""
+"#
+);
 
 const META_MODULE: &str = r#"module Meta exposing (..)
 
@@ -248,6 +265,8 @@ fn external_codec_derive_executes_on_js_and_go_with_rename_skip_and_default() {
     let main = r#"module App.Main exposing (main, User(..))
 
 import Meta
+import Host
+import Platform
 
 /// Account payload
 @meta.prefix "usr"
@@ -400,6 +419,8 @@ fn external_cli_form_derive_uses_docs_attributes_and_source_index_order() {
     let main = r#"module App.Main exposing (main, Form(..), Command(..))
 
 import Meta
+import Host
+import Platform
 
 /// Deployment form options
 @tag "form"
@@ -476,6 +497,8 @@ fn external_wasm_declared_heads_watch_and_derive_cache_invalidation() {
     let main = r#"module App.Main exposing (main, Item(..))
 
 import Meta exposing (plugin route, plugin widget, plugin ref_of)
+import Host
+import Platform
 
 route fn ping = "pong"
 

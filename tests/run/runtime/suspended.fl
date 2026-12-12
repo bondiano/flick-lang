@@ -3,6 +3,10 @@
 // `Eff` value passed there is passed as it is.
 module App.Main exposing (main)
 
+import Host
+import Platform
+import Ref
+
 twice : ~(Eff r e Int)^c ->{r; e} Int
 let twice job = await job + await job
 

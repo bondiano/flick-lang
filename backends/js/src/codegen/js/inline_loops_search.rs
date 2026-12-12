@@ -235,7 +235,7 @@ impl<'d> Gen<'_, 'd> {
     }
 
     pub(super) fn emit_fused_option_all_map(&mut self, xs: &Expr) -> Option<Js<'d>> {
-        let (head, map_args, _) = pure_call_parts(xs)?;
+        let (head, map_args, _) = pure_call_parts(xs, self.options.lang)?;
         let (ExprKind::Global { module, name, .. }, [f, inner_xs]) =
             (&head.kind, map_args.as_slice())
         else {

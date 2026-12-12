@@ -15,7 +15,7 @@ pub(super) fn value_names<'a>(loaded: &Loaded, text: &'a str) -> Option<HashSet<
         || loaded.expansion.is_some()
         || loaded.virtual_of.is_some()
         || loaded.scope_of.is_some()
-        || loaded.syntax.imports.iter().any(|import| {
+        || (loaded.syntax.imports.iter().chain(&loaded.syntax.implicit)).any(|import| {
             import
                 .exposing
                 .iter()

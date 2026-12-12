@@ -1,0 +1,8 @@
+// `Duration` is a module of `std`: without `std` in `flick.toml` the project
+// does not see it.
+module App.Main exposing (main)
+
+main : Unit ->{} Unit
+let main () =
+  let _ = echo (Duration.seconds 1.5)
+  ()

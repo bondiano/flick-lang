@@ -28,7 +28,7 @@ pub use template::{
 };
 
 /// Bumped for schema changes or incompatible embedded-IR execution contracts.
-pub const IFACE_VERSION: u32 = 49;
+pub const IFACE_VERSION: u32 = 50;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -157,6 +157,10 @@ pub(crate) mod support;
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Interface {
     pub module: String,
+    /// The source package the module belongs to; none for a module of the
+    /// project and for a built-in one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub package: Option<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub modules: BTreeMap<String, Interface>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -182,6 +186,10 @@ pub struct Interface {
     #[serde(default, skip_serializing_if = "is_false")]
     pub incomplete: bool,
     pub exports: Vec<Export>,
+    /// The imported modules its `exposing` names as `module M`: an importer
+    /// reaches each by its path, as if it imported it too.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub qualifiers: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub hidden: Vec<Hidden>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

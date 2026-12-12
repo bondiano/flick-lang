@@ -17,6 +17,9 @@ use common::flick_in;
 
 const SHAPES: &str = r#"module Lib.Shapes exposing (..)
 
+import Codec
+import Resource
+
 type Shape = Circle Float | Rect Float Float
 
 type alias Point = { x : Float; y : Float }
@@ -193,7 +196,10 @@ fn project(name: &str) -> PathBuf {
     fs::create_dir_all(dir.join("src/Lib")).expect("dir");
     fs::write(
         dir.join("flick.toml"),
-        "schema-version = 1\n\n[project]\nkind = \"lib\"\n\n[target.js]\nruntime = \"effect\"\n",
+        concat!(
+            "schema-version = 1\n\n[project]\nkind = \"lib\"\n\n[target.js]\nruntime = \"effect\"\n",
+            crate::official_packages!()
+        ),
     )
     .expect("write");
     fs::write(
@@ -294,7 +300,10 @@ fn an_abstract_higher_kinded_export_has_no_declaration() {
     // a package with declarations refuses the same export before any tarball
     fs::write(
         dir.join("flick.toml"),
-        "schema-version = 1\n\n[project]\nkind = \"lib\"\n\n[target.js]\ndeclarations = true\n",
+        concat!(
+            "schema-version = 1\n\n[project]\nkind = \"lib\"\n\n[target.js]\ndeclarations = true\n",
+            crate::official_packages!()
+        ),
     )
     .expect("write");
     let pack = flick_in(&dir, &["pack", "--out-dir", "artifacts"]);
@@ -467,13 +476,13 @@ fn streams_services_and_sync_exports_cross_into_effect_typescript() {
     fs::create_dir_all(dir.join("src/Lib")).expect("dir");
     fs::write(
         dir.join("flick.toml"),
-        "schema-version = 1\n\n[project]\nkind = \"lib\"\n\n[target.js]\nruntime = \"effect\"\n",
+        concat!("schema-version = 1\n\n[project]\nkind = \"lib\"\n\n[target.js]\nruntime = \"effect\"\n", crate::official_packages!()),
     )
     .expect("write");
     fs::write(dir.join("package.json"), "{\"type\":\"module\"}\n").expect("write");
     fs::write(
         dir.join("src/Lib/Bridge.fl"),
-        "module Lib.Bridge exposing (numbers, Greeter, greet, count, doubled)\n\n\
+        "module Lib.Bridge exposing (numbers, Greeter, greet, count, doubled)\n\nimport Stream\nimport Atom\n\n\
          numbers : Stream.Stream none none Int\nlet numbers = Stream.range 1 3\n\n\
          service Greeter =\n  hello : String ->{} String\n\n\
          greet : String ->{Greeter;} String\nlet greet name = Greeter.hello name\n\n\

@@ -286,6 +286,15 @@ fn builtin_module_and_member_navigation() {
 #[test]
 fn hover_covers_private_functions_and_ignore() {
     let source = r#"module App.Main exposing (main)
+
+import Host
+import Platform
+import RawCause
+import Failure
+import Atom
+import Ui
+import Ui.Dom
+import App
 /// Reports a background failure.
 report : Failure e ->{Host.Console} Unit
 let report failure = Platform.stderr_line (RawCause.describe (Failure.inspect failure))
@@ -373,7 +382,7 @@ let main () =
 
 #[test]
 fn hover_distinguishes_errors_services_types_and_constructors() {
-    let source = "module App.Main exposing (..)\n\
+    let source = "module App.Main exposing (..)\n\nimport File\n\
         describe : File.OpenError ->{File.FileSystem; none} String\n\
         let describe err = show err\n\
         make : String -> File.OpenError\n\
@@ -408,7 +417,7 @@ fn hover_distinguishes_errors_services_types_and_constructors() {
 
 #[test]
 fn serializable_key_diagnostics_follow_edits() {
-    let valid = "module App.Main exposing (count)\ncount : Atom.Writable String\nlet count = Atom.serializable (Codec.json Schema.string) (Atom.make \"\")\n";
+    let valid = "module App.Main exposing (count)\n\nimport Atom\nimport Codec\nimport Schema\ncount : Atom.Writable String\nlet count = Atom.serializable (Codec.json Schema.string) (Atom.make \"\")\n";
     let invalid = valid
         .replace("count : Atom.Writable", "count : Unit -> Atom.Writable")
         .replace("let count =", "let count _ =");

@@ -9,6 +9,8 @@ fn plugin_expanded_code_undergoes_ownership_checks() {
     let source = "\
 module App.PluginOwnership exposing (..)
 
+import Ui
+
 linear type Ticket = Ticket Int
 
 use_ticket : Ticket -> Int
@@ -23,7 +25,7 @@ component leak_view (t : Ticket) =
 ";
     let mut sources = SourceMap::default();
     let file = sources.add("App/PluginOwnership.fl", source);
-    let diagnostics = crate::check(&sources, file);
+    let diagnostics = crate::check_with_packages(&sources, file, &["std", "ui"]);
     assert!(
         diagnostics.iter().any(|d| d.code == codes::T106),
         "expected FLICK-T106 from plugin-expanded component body, got: {diagnostics:?}"

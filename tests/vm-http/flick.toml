@@ -7,3 +7,7 @@ entries = { server = "App.Main", close-ok = "App.CloseOk", close-error = "App.Cl
 
 [tools]
 "flick/go" = ["go"]
+
+[dependencies]
+std = "0.3.0"
+http = "0.3.0"

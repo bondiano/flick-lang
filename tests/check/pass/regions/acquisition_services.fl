@@ -3,6 +3,17 @@
 // outlive that region as they outlive the resource's (`Fiber.Provided`).
 module App.AcquisitionServices exposing (..)
 
+import Resource
+import Effect
+import Schedule
+import ScopedRef
+import Pool
+import Duration
+import RcRef
+import RcMap
+import ScopedCache
+import Ref
+
 service Greeter =
   greet : String ->{} String
 

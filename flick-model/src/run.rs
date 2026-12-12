@@ -7,6 +7,7 @@ use std::rc::Rc;
 use std::{fs, io, path, slice};
 
 use flick_core::diagnostics::Severity;
+use flick_core::implicit_packages::IMPLICIT_PACKAGES;
 use flick_core::ir::memory::Name as MemoryName;
 use flick_core::opt::perceus;
 use flick_core::project::{self, Compiled, Host};
@@ -37,6 +38,10 @@ impl Host for Files {
     fn display(&self, p: &path::Path) -> String {
         p.display().to_string()
     }
+
+    fn packages(&self) -> Option<&'static [&'static str]> {
+        Some(IMPLICIT_PACKAGES)
+    }
 }
 
 /// One module in memory, at [`SOURCE`].
@@ -56,6 +61,10 @@ impl Host for Source<'_> {
 
     fn display(&self, p: &path::Path) -> String {
         p.display().to_string()
+    }
+
+    fn packages(&self) -> Option<&'static [&'static str]> {
+        Some(IMPLICIT_PACKAGES)
     }
 }
 

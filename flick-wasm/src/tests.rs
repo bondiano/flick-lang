@@ -3,7 +3,7 @@ use serde_json::Value;
 
 #[test]
 fn playground_compiles_and_queries_an_inline_module() {
-    let source = "module Main exposing (main)\nmodule Child exposing (answer) =\n  let answer = 42\nmain : Unit ->{Host.Console} Unit\nlet main () = Platform.stdout_line (show Child.answer)\n";
+    let source = "module Main exposing (main)\n\nimport Host\nimport Platform\nmodule Child exposing (answer) =\n  let answer = 42\nmain : Unit ->{Host.Console} Unit\nlet main () = Platform.stdout_line (show Child.answer)\n";
     let mut session = Session::new();
     let diagnostics: Value = serde_json::from_str(&session.update(source)).expect("JSON");
     assert_eq!(diagnostics, serde_json::json!([]));
@@ -27,7 +27,7 @@ fn playground_compiles_and_queries_an_inline_module() {
 #[test]
 fn a_playground_program_runs_on_flicks_own_runtime() {
     let mut session = Session::new();
-    session.update("module Main exposing (main)\nmain : Unit ->{Host.Console} Unit\nlet main () = Platform.stdout_line \"hi\"\n");
+    session.update("module Main exposing (main)\n\nimport Host\nimport Platform\nmain : Unit ->{Host.Console} Unit\nlet main () = Platform.stdout_line \"hi\"\n");
     let built: Value = serde_json::from_str(&session.emit("debug")).expect("JSON");
     let runner = built["files"]["flick-main.js"].as_str().expect("a runner");
     assert!(
@@ -44,7 +44,7 @@ fn a_playground_program_runs_on_flicks_own_runtime() {
 #[test]
 fn playground_handles_defer_and_errdefer_hover_emit_and_utf16_updates() {
     let mut session = Session::new();
-    let src1 = "module Main exposing (main)\nmain : Unit ->{Host.Console} Unit\nlet main () =\n  let _ = \"😀\"\n  scope outer {\n    defer { Platform.stdout_line \"d\" }\n    errdefer { Platform.stdout_line \"e\" }\n  }\n";
+    let src1 = "module Main exposing (main)\n\nimport Host\nimport Platform\nmain : Unit ->{Host.Console} Unit\nlet main () =\n  let _ = \"😀\"\n  scope outer {\n    defer { Platform.stdout_line \"d\" }\n    errdefer { Platform.stdout_line \"e\" }\n  }\n";
     let diags: Value = serde_json::from_str(&session.update(src1)).expect("JSON");
     assert_eq!(diags, serde_json::json!([]));
     let built: Value = serde_json::from_str(&session.emit("debug")).expect("JSON");
@@ -57,12 +57,12 @@ fn playground_handles_defer_and_errdefer_hover_emit_and_utf16_updates() {
     assert!(
         hover1["text"]
             .as_str()
-            .is_some_and(|t| t.contains("`scope outer`") && t.contains("line 5, column 3")),
+            .is_some_and(|t| t.contains("`scope outer`") && t.contains("line 8, column 3")),
         "{hover1}"
     );
 
     // Stale-edit check: wrapping in an inner scope immediately refreshes owner hover
-    let src2 = "module Main exposing (main)\nmain : Unit ->{Host.Console} Unit\nlet main () =\n  scope outer {\n    scope inner {\n      errdefer { Platform.stdout_line \"e\" }\n    }\n  }\n";
+    let src2 = "module Main exposing (main)\n\nimport Host\nimport Platform\nmain : Unit ->{Host.Console} Unit\nlet main () =\n  scope outer {\n    scope inner {\n      errdefer { Platform.stdout_line \"e\" }\n    }\n  }\n";
     let diags2: Value = serde_json::from_str(&session.update(src2)).expect("JSON");
     assert_eq!(diags2, serde_json::json!([]));
     let err_byte = src2.find("errdefer {").expect("errdefer");
@@ -78,7 +78,7 @@ fn playground_handles_defer_and_errdefer_hover_emit_and_utf16_updates() {
 
 #[test]
 fn playground_handles_orelse_hover_completion_and_emit_with_utf16() {
-    let source = "module Main exposing (main)\n\npick : Option String -> String\nlet pick x =\n  let _ = \"Привет 🚀\"\n  x orelse \"мир\"\n\nmain : Unit ->{Host.Console} Unit\nlet main () = Platform.stdout_line (pick None)\n";
+    let source = "module Main exposing (main)\n\nimport Host\nimport Platform\n\npick : Option String -> String\nlet pick x =\n  let _ = \"Привет 🚀\"\n  x orelse \"мир\"\n\nmain : Unit ->{Host.Console} Unit\nlet main () = Platform.stdout_line (pick None)\n";
     let mut session = Session::new();
     let diagnostics: Value = serde_json::from_str(&session.update(source)).expect("JSON");
     assert_eq!(diagnostics, serde_json::json!([]));
@@ -111,7 +111,7 @@ fn playground_handles_orelse_hover_completion_and_emit_with_utf16() {
 
 #[test]
 fn playground_types_hovers_and_emits_a_numbered_section() {
-    let source = "module Main exposing (main)\nlater : Int -> Int -> Int\nlet later = (_2 - _1)\nmain : Unit ->{Host.Console} Unit\nlet main () = Platform.stdout_line (show (later 3 10))\n";
+    let source = "module Main exposing (main)\n\nimport Host\nimport Platform\nlater : Int -> Int -> Int\nlet later = (_2 - _1)\nmain : Unit ->{Host.Console} Unit\nlet main () = Platform.stdout_line (show (later 3 10))\n";
     let mut session = Session::new();
     let diagnostics: Value = serde_json::from_str(&session.update(source)).expect("JSON");
     assert_eq!(diagnostics, serde_json::json!([]));

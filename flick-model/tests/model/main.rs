@@ -20,6 +20,7 @@ pub mod hotswap;
 pub mod hotswap_migrations;
 pub mod hotswap_vm_diff;
 pub mod ir_let_types;
+pub mod language_only;
 pub mod leaks;
 pub mod live;
 pub mod live_cases;
@@ -126,3 +127,16 @@ pub mod type_lets;
 pub mod type_lets_higher_order;
 pub mod type_rec;
 pub mod type_symbols;
+
+use flick_core::project::config::{Dependency, official_source};
+use flick_core::source::{FileId, Span};
+
+/// The `[dependencies]` of a project the tests make up for an example: the
+/// examples declare `std`, whose prelude their modules import.
+pub fn std_dependency() -> Vec<Dependency> {
+    vec![Dependency {
+        name: "std".to_owned(),
+        source: official_source("std", flick_core::VERSION),
+        span: Span::new(FileId::default(), 0, 0),
+    }]
+}

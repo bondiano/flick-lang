@@ -2,6 +2,8 @@
 module Chunk.Core exposing (..)
 
 import Chunk.Tree as Tree
+import List
+import NonEmpty
 
 type Chunk a = ChunkTree (Tree.Node a)
   @native when js || go || vm

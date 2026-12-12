@@ -207,7 +207,8 @@ let tests = [
 
 #[test]
 fn reachable_js_only_use_fails_with_span_while_unused_import_succeeds() {
-    let manifest = "\
+    let manifest = concat!(
+        "\
 schema-version = 1
 
 [project]
@@ -216,11 +217,15 @@ entry = \"App.Main\"
 
 [build]
 target = \"vm\"
-";
+",
+        crate::official_packages!()
+    );
     let unused_main = "\
 module App.Main exposing (main)
 
 import Ui
+import Host
+import Platform
 
 main : Unit ->{Host.Console} Unit
 let main () = Platform.stdout_line \"ok\"
@@ -287,20 +292,24 @@ module VmOnly.Greeting exposing (message)
 message : String
 let message = \"from vm-only module\"
 ";
-    let app_manifest = "\
+    let app_manifest = concat!(
+        "\
 schema-version = 1
 
 [project]
 kind = \"app\"
 entry = \"App.Main\"
 
-[dependencies]
-vm-only-pkg = { path = \"pkg\" }
-";
+",
+        crate::official_packages!(),
+        "vm-only-pkg = { path = \"pkg\" }\n"
+    );
     let app_main = "\
 module App.Main exposing (main)
 
 import VmOnly.Greeting
+import Host
+import Platform
 
 main : Unit ->{Host.Console} Unit
 let main () = Platform.stdout_line VmOnly.Greeting.message
@@ -410,19 +419,19 @@ fn run_engine_executes_effects_and_reports_p012_with_span_for_unsupported() {
         let path = repo.join(rel);
         let expected = fs::read_to_string(path.with_extension("stdout"))
             .unwrap_or_else(|e| panic!("read expected stdout for {rel}: {e}"));
-        let out = flick_no_path(
-            &repo,
-            &[
-                "run",
-                "--target",
-                "vm",
-                "--vm-tier",
-                "engine",
-                "--native",
-                "off",
-                rel,
-            ],
-        );
+        let args = [
+            "run",
+            "--project",
+            "tests/run/flick.toml",
+            "--target",
+            "vm",
+            "--vm-tier",
+            "engine",
+            "--native",
+            "off",
+            rel,
+        ];
+        let out = flick_no_path(&repo, &args);
         assert!(
             out.status.success(),
             "{rel} (--vm-tier engine --native off) failed:\n{}",
@@ -437,6 +446,9 @@ fn run_engine_executes_effects_and_reports_p012_with_span_for_unsupported() {
 
     let async_task = "\
 module App.Main exposing (main)
+
+import Host
+import Platform
 
 main : Unit ->{Host.Console} Unit
 let main () =
@@ -457,6 +469,9 @@ let main () =
 
     let unsupported = "\
 module App.Main exposing (main)
+
+import Host
+import Platform
 
 custom_ext : Int -> Int
 foreign pure custom_ext from \"custom:ext\" \"customExt\"
@@ -499,19 +514,19 @@ fn run_engine_executes_async_scopes_arenas_and_streams() {
         let path = repo.join(rel);
         let expected = fs::read_to_string(path.with_extension("stdout"))
             .unwrap_or_else(|e| panic!("read expected stdout for {rel}: {e}"));
-        let out = flick_no_path(
-            &repo,
-            &[
-                "run",
-                "--target",
-                "vm",
-                "--vm-tier",
-                "engine",
-                "--native",
-                "off",
-                rel,
-            ],
-        );
+        let args = [
+            "run",
+            "--project",
+            "tests/run/flick.toml",
+            "--target",
+            "vm",
+            "--vm-tier",
+            "engine",
+            "--native",
+            "off",
+            rel,
+        ];
+        let out = flick_no_path(&repo, &args);
         assert!(
             out.status.success(),
             "{rel} (--vm-tier engine --native off) failed:\n{}",
@@ -562,6 +577,9 @@ fn run_engine_control_handlers_and_result_unwind_match_reference() {
 
     let main = "\
 module App.Main exposing (main)
+
+import Host
+import Platform
 
 type error Boom = Boom String
 

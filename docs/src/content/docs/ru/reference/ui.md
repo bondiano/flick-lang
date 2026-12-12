@@ -1,6 +1,6 @@
 ---
 title: "Пользовательские интерфейсы"
-source_hash: 498ed73dac735705
+source_hash: 4a49cb5bad778ff4
 ---
 
 `Ui` описывает пользовательский интерфейс и обработчики его событий
@@ -18,6 +18,9 @@ source_hash: 498ed73dac735705
 [проекте контракта переносимого UI](../../contributing/portable-ui-contract/).
 
 ```flick
+import Atom
+import Ui.Event
+
 type alias SaveButtonProps c = {
   label : String
   disabled : Bool
@@ -223,6 +226,9 @@ let example = ui { div { class_name = "badges" } (badge { label = "new" }) }
 прочитанный им атом, а не атом соседнего представления:
 
 ```flick
+import Atom
+import Ui.Event
+
 count : Atom.Writable Float
 let count = Atom.make 0
 
@@ -274,6 +280,10 @@ component counter_view () = ui {
 и может создавать всё, что ей нужно.
 
 ```flick
+# import Atom
+# import Action
+# import Ui
+#
 # items : Atom.Writable (List Float)
 # let items = Atom.make []
 #
@@ -325,6 +335,9 @@ component card (person : { name : String; label : String }) =
 props, рендер — текущие. Наведение на `component` показывает этот тип.
 
 ```flick
+import Atom
+import Action
+
 component counter (start : Float) =
   let count = Atom.local start
   let bump = Action.exhaust (fun _ -> task { Atom.update count (+ 1) })
@@ -353,6 +366,10 @@ StrictMode в React. Когда экземпляр размонтируется,
 задачи пишут атомы (`{Atom.Write}`), как задачи action.
 
 ```flick
+import Atom
+import Duration
+import Effect
+
 component clock () =
   let seconds = Atom.local 0
   let second = Result.with_default Duration.zero (Duration.seconds 1)
@@ -383,6 +400,9 @@ component clock () =
 при гидрации элемент привязывается к узлу, который отрендерил сервер.
 
 ```flick
+import Action
+import Ui.Event
+
 component search () =
   let field = Ui.element ()
   let focus = Action.exhaust (fun _ -> task { try Ui.focus field with | Ui.Detached -> () })
@@ -433,6 +453,8 @@ component search () =
 задачи `Async a none` оно не вызывается.
 
 ```flick
+# import Atom
+#
 # type error Offline = Offline
 # fetch_name : Unit ->{; Offline} String
 # let fetch_name () = "Ada"
@@ -464,6 +486,8 @@ let awaited = Ui.awaiting (fun _ -> ui { text "offline" }) (ui { text "…" }) (
 
 ```flick
 # import Shop exposing (Order, OutOfStock)
+# import Atom
+# import Rpc
 #
 orders : Atom.Atom (Atom.Async (List Order) {Rpc.ClientError})
 let orders = Atom.query ["orders"] (task { Shop.orders () })
@@ -497,6 +521,11 @@ let place = Atom.mutation ["orders"] Shop.place
 при размонтировании он прерывает их и ждёт их завершения.
 
 ```flick
+# import Atom
+# import Action
+# import Ui
+# import Ref
+#
 # count : Atom.Writable Float
 # let count = Atom.make 0
 #
@@ -549,6 +578,10 @@ let increment = Action.exhaust (fun _ -> task { Atom.update count (+ 1) })
 ## Запуск корневого интерфейса
 
 ```flick
+import Ui.Dom
+import Atom
+import Host
+
 mount :
   forall c r.
   Ui.Dom.Container ->
@@ -568,6 +601,11 @@ mount :
 запускает:
 
 ```flick
+# import Atom
+# import Host
+# import Ui.Dom
+# import App
+#
 # count : Atom.Writable Float
 # let count = Atom.make 0
 # component counter_view () = ui { text (Atom.value count |> show) }
@@ -618,6 +656,9 @@ let main () =
 нельзя (`FLICK-E002`). На сервере обработчики не запускаются.
 
 ```flick
+# import Atom
+# import Ui.Server
+#
 # count : Atom.Writable Float
 # let count = Atom.make 0
 # component counter_view () = ui { text (Atom.value count |> show) }
@@ -666,6 +707,10 @@ React работает в development-сборке и рендерит прим�
 кодирует синхронно и без сервисов.
 
 ```flick
+import Atom
+import Codec
+import Schema
+
 count : Atom.Writable Float
 let count = Atom.serializable (Codec.json Schema.number) (Atom.make 0)
 
@@ -685,6 +730,11 @@ let draft = Atom.serializable_family (Codec.json Schema.string) (fun _ -> Atom.m
 пропущенное значение.
 
 ```flick
+# import Atom
+# import Codec
+# import Schema
+# import Ui.Server
+#
 # count : Atom.Writable Float
 # let count = Atom.serializable (Codec.json Schema.number) (Atom.make 0)
 # component counter_view () = ui { text (Atom.value count |> show) }
@@ -716,6 +766,8 @@ let page n =
 вкладки тоже видна.
 
 ```flick
+import Atom
+
 query : Atom.Writable String
 let query = Atom.on_server "" (Atom.search_param "q")
 
@@ -741,6 +793,12 @@ JSON-скриптами: атомы оболочки — перед ней, зн
 пришедшие после монтирования, по мере их прихода.
 
 ```flick
+# import Atom
+# import Codec
+# import Schema
+# import Stream
+# import Ui.Server
+#
 # fetch_name : Unit ->{} String
 # let fetch_name () = "Ada"
 # let page = ui { text "…" }
@@ -764,6 +822,8 @@ HTML. Внешний компонент, который умеет отобра�
 ни React, ни `react-dom/server`.
 
 ```flick
+# import Ui.Server
+#
 # type alias Order = { customer : String }
 #
 receipt : Order -> String

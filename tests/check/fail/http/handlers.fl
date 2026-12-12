@@ -1,6 +1,9 @@
 // A handler record must have exactly one handler per endpoint of each group.
 module App.Handlers exposing (serve)
 
+import HttpApi
+import Codec
+
 type alias User = { id : String }
   deriving Schema
 
@@ -26,5 +29,5 @@ let serve () =
       }
     ()
   }
-//~ FLICK-T003 @22:56-22:92 field `ping` is missing from `users`
-//~ FLICK-T003 @25:17-25:93 `users` has field `pong`, which the expected type does not
+//~ FLICK-T003 @25:56-25:92 field `ping` is missing from `users`
+//~ FLICK-T003 @28:17-28:93 `users` has field `pong`, which the expected type does not

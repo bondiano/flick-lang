@@ -2,6 +2,10 @@
 // binding's name, as for any serializable task.
 module App.Orders exposing (..)
 
+import Atom
+import Codec
+import Schema
+
 count : Atom.Atom (Atom.Async Float none)
 let count = Atom.serializable_task (Codec.json Schema.number) (Atom.query ["orders"] (task { 3 }))
 

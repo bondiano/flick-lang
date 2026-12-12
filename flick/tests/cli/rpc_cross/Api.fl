@@ -3,6 +3,9 @@
 module App.Api exposing (..)
 
 import Stream.Core exposing (Stream)
+import Rpc
+import Codec
+import Http.Headers
 
 type error NotFound = NotFound { id : Float }
   deriving Schema

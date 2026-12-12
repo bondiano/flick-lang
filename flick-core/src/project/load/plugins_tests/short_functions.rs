@@ -9,8 +9,7 @@ use crate::diagnostics::{Cost, Diagnostic, Safety, Severity, codes};
 use crate::source::SourceMap;
 use crate::types::{ShortFunctions, Thresholds};
 
-pub(super) const HEAD: &str =
-    "module App.Main exposing (..)\n\ntype alias Item = { price : Float; name : String }\n\n";
+pub(super) const HEAD: &str = "module App.Main exposing (..)\n\nimport Int\nimport List\nimport Option\nimport String\nimport Std.Base exposing (identity)\n\ntype alias Item = { price : Float; name : String }\n\n";
 
 pub(super) fn run(body: &str, level: ShortFunctions) -> Vec<Diagnostic> {
     reports(&format!("{HEAD}{body}"), level)
@@ -24,6 +23,8 @@ pub(super) fn reports(source: &str, level: ShortFunctions) -> Vec<Diagnostic> {
         short_functions: level,
         ..Thresholds::default()
     };
+    // the heads import more modules than each body names
+    project.config.allow = vec![codes::R012];
     check(
         &host(source),
         &mut sources,
@@ -271,7 +272,7 @@ fn a_long_or_wide_function_keeps_its_names() {
 }
 
 /// Functions of this module that the forwarding cases call.
-pub(super) const CALLED: &str = "refined type Email = String where Checks.email\n\nadd : Int -> Int -> Int\nlet add a b = a + b\n\nnegate : Int -> Int\nlet negate x = 0 - x\n\nrate : Unit -> Float\nlet rate () = 0.9\n\n";
+pub(super) const CALLED: &str = "import Checks\n\nrefined type Email = String where Checks.email\n\nadd : Int -> Int -> Int\nlet add a b = a + b\n\nnegate : Int -> Int\nlet negate x = 0 - x\n\nrate : Unit -> Float\nlet rate () = 0.9\n\n";
 
 #[test]
 fn a_forwarding_function_is_the_call_it_makes() {

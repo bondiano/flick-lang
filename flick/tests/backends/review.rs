@@ -90,7 +90,7 @@ fn successful_component_test_diagnostics_do_not_skip_assertions_or_enter_the_cac
     for case in ["Fixture.Warning", "Fixture.Note"] {
         let root = fixture(&format!("backend_test_{case}"), case);
         fs::create_dir_all(root.join("test")).expect("tests");
-        fs::write(root.join("test/Suite.fl"), "module Suite exposing (tests)\ntests : List Test.Test\nlet tests = [Test.test \"executed\" (fun () -> Test.Pass)]\n").expect("suite");
+        fs::write(root.join("test/Suite.fl"), "module Suite exposing (tests)\n\nimport Test\ntests : List Test.Test\nlet tests = [Test.test \"executed\" (fun () -> Test.Pass)]\n").expect("suite");
         for _ in 0..2 {
             let result = flick_in(&root, &["test", "--reporter", "json"]);
             assert!(result.status.success(), "{result:?}");
@@ -164,7 +164,7 @@ fn release_ir_export_is_the_program_supplied_to_the_component() {
 fn test_publication_reconciles_previous_native_files_on_fresh_builds_and_cache_hits() {
     let root = fixture("backend_test_reconciliation", "Fixture.CommonJs");
     fs::create_dir_all(root.join("test")).expect("tests");
-    fs::write(root.join("test/Suite.fl"), "module Suite exposing (tests)\ntests : List Test.Test\nlet tests = [Test.test \"executed\" (fun () -> Test.Pass)]\n").expect("suite");
+    fs::write(root.join("test/Suite.fl"), "module Suite exposing (tests)\n\nimport Test\ntests : List Test.Test\nlet tests = [Test.test \"executed\" (fun () -> Test.Pass)]\n").expect("suite");
     let pinned = fs::read_to_string(root.join("flick.toml")).expect("pinned config");
     let native = pinned
         .split("[build.backend]")
@@ -214,7 +214,7 @@ fn successful_component_run_notes_do_not_count_as_warnings() {
 fn commonjs_emission_preserves_string_contents_and_test_filters() {
     let root = fixture("backend_commonjs_strings", "Fixture.CommonJs");
     fs::create_dir_all(root.join("test")).expect("tests");
-    fs::write(root.join("test/Suite.fl"), "module Suite exposing (tests)\ntests : List Test.Test\nlet tests = [Test.test \"export const tests =\" (fun () -> Test.Pass)]\n").expect("suite");
+    fs::write(root.join("test/Suite.fl"), "module Suite exposing (tests)\n\nimport Test\ntests : List Test.Test\nlet tests = [Test.test \"export const tests =\" (fun () -> Test.Pass)]\n").expect("suite");
     let result = flick_in(
         &root,
         &[

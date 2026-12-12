@@ -1,5 +1,7 @@
 module App.LocalPassesFail exposing (..)
 
+import Ref
+
 type alias Counter = { mut value : Int }
 
 service Probe =
@@ -23,7 +25,7 @@ let own_step log xs = mut {
   logged log (bump c) xs
   c.value
 }
-//~ FLICK-E001 @23:3-23:25
+//~ FLICK-E001 @25:3-25:25
 
 // a callback with a service beside local state
 noted : List Int -> Int
@@ -37,10 +39,10 @@ let noted xs = mut {
     xs
   c.value
 }
-//~ FLICK-E001 @32:3-37:7
+//~ FLICK-E001 @34:3-39:7
 
 listen : (Int ->{r} Unit)^c ->{r} Unit
 foreign effect listen from "flick:rt" "listen"
   retention call
   passes q
-//~ FLICK-F001 @45:3-45:11
+//~ FLICK-F001 @47:3-47:11

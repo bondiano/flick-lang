@@ -7,6 +7,8 @@ import Conduit.Api as Api
 import Conduit.Input exposing (Credentials)
 import Conduit.Model exposing (User)
 import Conduit.Problem exposing (Problems, Unauthorized(..))
+import Atom
+import HttpApi
 
 /// The token the browser keeps; none on a server or before signing in.
 token : Atom.Writable (Option String)

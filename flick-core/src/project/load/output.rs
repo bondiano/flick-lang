@@ -9,6 +9,8 @@ use flick_ir::{Exports, Initialization};
 
 use super::{Loaded, Lowered, Root};
 use crate::ir;
+#[cfg(feature = "native-project")]
+use crate::ir::identity::ModuleRecord;
 use crate::plugin::expansion::Expansion;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::project::environment::ResolvedEnvironment;
@@ -48,6 +50,7 @@ pub(super) fn compiled(
             .imports
             .iter()
             .chain(&m.syntax.inline_imports)
+            .chain(&m.syntax.implicit)
             .filter(|i| !i.module.starts_with("$scope:"))
             .map(|i| i.module.clone())
             .chain(
@@ -77,6 +80,9 @@ pub struct Compilation {
     /// What the closure asks of backends' ecosystems.
     #[cfg(feature = "native-project")]
     pub target_dependencies: Vec<target::Wanted>,
+    /// Checkout-independent module provenance inputs preserved from loading.
+    #[cfg(feature = "native-project")]
+    pub provenance_records: BTreeMap<String, ModuleRecord>,
     /// Dependency packages that declare `[package] when = "<cond>"`, by package name.
     #[cfg(not(target_arch = "wasm32"))]
     pub package_when: BTreeMap<String, String>,

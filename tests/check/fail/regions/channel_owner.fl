@@ -5,6 +5,9 @@
 // inner `scope`.
 module App.ChannelOwner exposing (..)
 
+import Channel
+import Queue
+
 type File (s : Region)
 
 service Files =
@@ -26,4 +29,4 @@ let pumped path = scope outer {
     ignore (queued outer lines)
   }
 }
-//~ FLICK-G003 @26:13-26:19 the child holds region `inner`, which may end before its owner region `outer`
+//~ FLICK-G003 @29:13-29:19 the child holds region `inner`, which may end before its owner region `outer`

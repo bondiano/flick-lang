@@ -3,6 +3,10 @@
 /// in the same order.
 private module HashMap.Trie exposing (..)
 
+import Int
+import List
+import Seq
+
 /// A node of the trie. A leaf holds the entries whose keys have its hash,
 /// in the order they came; a branch, the children of the 5-bit fragments
 /// its bitmap has, in fragment order.

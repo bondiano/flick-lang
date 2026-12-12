@@ -14,30 +14,34 @@ test(":image save demo, page reload, and :image load demo restore a live Ref cou
   await page.goto("/repl/");
   await expect(page.locator(".fr-status")).toContainText("Ready", { timeout: 60_000 });
 
-  // 1. Create a counter held in a Ref and increment it twice (value = 2).
-  await submitPhrase(page, "let! counter = Ref.make 0");
-  await expect(page.locator(".fr-cell").nth(0)).toContainText("bound counter", { timeout: 20_000 });
+  // 1. Create a counter held in a Ref and increment it twice (value = 2);
+  // `Ref` is a module of `std` that its prelude does not bring.
+  await submitPhrase(page, "import Ref");
+  await expect(page.locator(".fr-cell").nth(0)).not.toHaveClass(/fr-cell-err/, { timeout: 20_000 });
 
-  await submitPhrase(page, "Ref.update counter (+ 1)");
-  await expect(page.locator(".fr-cell").nth(1)).toContainText("() : Unit", { timeout: 20_000 });
+  await submitPhrase(page, "let! counter = Ref.make 0");
+  await expect(page.locator(".fr-cell").nth(1)).toContainText("bound counter", { timeout: 20_000 });
 
   await submitPhrase(page, "Ref.update counter (+ 1)");
   await expect(page.locator(".fr-cell").nth(2)).toContainText("() : Unit", { timeout: 20_000 });
 
+  await submitPhrase(page, "Ref.update counter (+ 1)");
+  await expect(page.locator(".fr-cell").nth(3)).toContainText("() : Unit", { timeout: 20_000 });
+
   await submitPhrase(page, "Ref.get counter");
-  await expect(page.locator(".fr-cell").nth(3)).toContainText("2 : Int", { timeout: 20_000 });
+  await expect(page.locator(".fr-cell").nth(4)).toContainText("2 : Int", { timeout: 20_000 });
 
   // 2. Save named VM image `demo` into IndexedDB and verify `:image list`.
   await submitPhrase(page, ":image save demo");
-  await expect(page.locator(".fr-cell").nth(4)).toContainText('Saved image "demo"', { timeout: 20_000 });
+  await expect(page.locator(".fr-cell").nth(5)).toContainText('Saved image "demo"', { timeout: 20_000 });
 
   await submitPhrase(page, ":image list");
-  await expect(page.locator(".fr-cell").nth(5)).toContainText("demo", { timeout: 20_000 });
-  await expect(page.locator(".fr-cell").nth(5)).toContainText("compatible", { timeout: 20_000 });
+  await expect(page.locator(".fr-cell").nth(6)).toContainText("demo", { timeout: 20_000 });
+  await expect(page.locator(".fr-cell").nth(6)).toContainText("compatible", { timeout: 20_000 });
 
   // 3. Mutate the live counter to 12 so we prove both autosave-on-reload AND `:image load demo`!
   await submitPhrase(page, "Ref.update counter (+ 10)");
-  await expect(page.locator(".fr-cell").nth(6)).toContainText("() : Unit", { timeout: 20_000 });
+  await expect(page.locator(".fr-cell").nth(7)).toContainText("() : Unit", { timeout: 20_000 });
 
   // 4. Reload the page: autosave restores the last session (counter = 12).
   await page.reload();
@@ -70,8 +74,14 @@ test("a share link opened in a fresh isolated context replays declarations and s
   await page.goto("/repl/");
   await expect(page.locator(".fr-status")).toContainText("Ready", { timeout: 60_000 });
 
+  await submitPhrase(page, "import Host");
+  await expect(page.locator(".fr-cell").nth(0)).not.toHaveClass(/fr-cell-err/, { timeout: 20_000 });
+
+  await submitPhrase(page, "import Ref");
+  await expect(page.locator(".fr-cell").nth(1)).not.toHaveClass(/fr-cell-err/, { timeout: 20_000 });
+
   await submitPhrase(page, "let triple x = x * 3");
-  await expect(page.locator(".fr-cell").nth(0)).toContainText("Added to the session", {
+  await expect(page.locator(".fr-cell").nth(2)).toContainText("Added to the session", {
     timeout: 20_000,
   });
 
@@ -79,18 +89,18 @@ test("a share link opened in a fresh isolated context replays declarations and s
     page,
     'let make_secret x =\n  Host.Console.stdout_line "SIDE_EFFECT_EXECUTED"\n  Ref.make (triple x)',
   );
-  await expect(page.locator(".fr-cell").nth(1)).toContainText("Added to the session", {
+  await expect(page.locator(".fr-cell").nth(3)).toContainText("Added to the session", {
     timeout: 20_000,
   });
 
   await submitPhrase(page, "triple 14");
-  await expect(page.locator(".fr-cell").nth(2)).toContainText("42 : Int", { timeout: 20_000 });
+  await expect(page.locator(".fr-cell").nth(4)).toContainText("42 : Int", { timeout: 20_000 });
 
   await submitPhrase(page, "let! secret = make_secret 5");
-  await expect(page.locator(".fr-cell").nth(3)).toContainText("SIDE_EFFECT_EXECUTED", {
+  await expect(page.locator(".fr-cell").nth(5)).toContainText("SIDE_EFFECT_EXECUTED", {
     timeout: 20_000,
   });
-  await expect(page.locator(".fr-cell").nth(3)).toContainText("bound secret", { timeout: 20_000 });
+  await expect(page.locator(".fr-cell").nth(5)).toContainText("bound secret", { timeout: 20_000 });
 
   // Click Share in the toolbar to populate `#session=...` in the URL.
   await page.locator("#fr-share-btn").click();
@@ -109,13 +119,13 @@ test("a share link opened in a fresh isolated context replays declarations and s
       timeout: 60_000,
     });
 
-    // Declarations and pure expressions replayed automatically.
-    await expect(recipient.locator(".fr-cell").nth(0)).toContainText("Added to the session");
-    await expect(recipient.locator(".fr-cell").nth(1)).toContainText("Added to the session");
-    await expect(recipient.locator(".fr-cell").nth(2)).toContainText("42 : Int");
+    // The imports, declarations and pure expressions replayed automatically.
+    await expect(recipient.locator(".fr-cell").nth(2)).toContainText("Added to the session");
+    await expect(recipient.locator(".fr-cell").nth(3)).toContainText("Added to the session");
+    await expect(recipient.locator(".fr-cell").nth(4)).toContainText("42 : Int");
 
     // The `let!` phrase was NOT run automatically: no stdout side effect, and "Run" button is shown.
-    const pendingCell = recipient.locator(".fr-cell").nth(3);
+    const pendingCell = recipient.locator(".fr-cell").nth(5);
     await expect(pendingCell).not.toContainText("SIDE_EFFECT_EXECUTED");
     await expect(pendingCell).not.toContainText("bound secret");
     const runBtn = pendingCell.getByRole("button", { name: "Run", exact: true });
@@ -123,7 +133,7 @@ test("a share link opened in a fresh isolated context replays declarations and s
 
     // Replayed declaration `triple` is already live in the recipient's session.
     await submitPhrase(recipient, "triple 10");
-    await expect(recipient.locator(".fr-cell").nth(4)).toContainText("30 : Int", {
+    await expect(recipient.locator(".fr-cell").nth(6)).toContainText("30 : Int", {
       timeout: 20_000,
     });
 
@@ -133,7 +143,7 @@ test("a share link opened in a fresh isolated context replays declarations and s
     await expect(pendingCell).toContainText("bound secret", { timeout: 20_000 });
 
     await submitPhrase(recipient, "Ref.get secret");
-    await expect(recipient.locator(".fr-cell").nth(5)).toContainText("15 : Int", {
+    await expect(recipient.locator(".fr-cell").nth(7)).toContainText("15 : Int", {
       timeout: 20_000,
     });
 
@@ -141,7 +151,7 @@ test("a share link opened in a fresh isolated context replays declarations and s
     const ruUrl = sharedUrl.replace("/repl/", "/ru/repl/");
     const ruPage = await freshContext.newPage();
     await ruPage.goto(ruUrl);
-    const ruPending = ruPage.locator(".fr-cell").nth(3);
+    const ruPending = ruPage.locator(".fr-cell").nth(5);
     await expect(ruPending.getByRole("button", { name: "Запустить", exact: true })).toBeVisible({
       timeout: 60_000,
     });
@@ -158,11 +168,14 @@ test("an image saved by another compiler build is refused naming both versions a
   await page.goto("/repl/");
   await expect(page.locator(".fr-status")).toContainText("Ready", { timeout: 60_000 });
 
+  await submitPhrase(page, "import Ref");
+  await expect(page.locator(".fr-cell").nth(0)).not.toHaveClass(/fr-cell-err/, { timeout: 20_000 });
+
   await submitPhrase(page, "let! x = Ref.make 7");
-  await expect(page.locator(".fr-cell").nth(0)).toContainText("bound x", { timeout: 20_000 });
+  await expect(page.locator(".fr-cell").nth(1)).toContainText("bound x", { timeout: 20_000 });
 
   await submitPhrase(page, ":image save other_build");
-  const savedCell = page.locator(".fr-cell").nth(1);
+  const savedCell = page.locator(".fr-cell").nth(2);
   await expect(savedCell).toContainText('Saved image "other_build"', { timeout: 20_000 });
 
   // Rewrite `other_build`'s stored compilerVersion & compilerHash in IndexedDB to simulate an older build.
@@ -198,13 +211,13 @@ test("an image saved by another compiler build is refused naming both versions a
 
   // Attempt to load `other_build`: must fail naming BOTH "0.0.9-prev" and `currentVersion`.
   await submitPhrase(page, ":image load other_build");
-  const refusedCell = page.locator(".fr-cell").nth(2);
+  const refusedCell = page.locator(".fr-cell").nth(3);
   await expect(refusedCell).toContainText("0.0.9-prev", { timeout: 20_000 });
   await expect(refusedCell).toContainText(currentVersion);
 
   // Verify the image was KEPT (not deleted) via `:image list`.
   await submitPhrase(page, ":image list");
-  const listCell = page.locator(".fr-cell").nth(3);
+  const listCell = page.locator(".fr-cell").nth(4);
   await expect(listCell).toContainText("other_build", { timeout: 20_000 });
   await expect(listCell).toContainText("0.0.9-prev");
 });

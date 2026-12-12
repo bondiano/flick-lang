@@ -1,0 +1,5 @@
+4
+51
+[3, 4, 5]
+Ok { age = 30, name = "Ann" }
+Err ["empty name", "too young: 12"]

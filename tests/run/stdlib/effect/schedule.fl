@@ -1,6 +1,15 @@
 // Schedules from `Schedule`, run by `Effect.repeat` and `Effect.retry`.
 module App.Main exposing (main)
 
+import Duration
+import Schedule
+import Effect
+import Host
+import Platform
+import Failure
+import Ref
+import NonEmpty
+
 type error Flaky = Flaky Float
 
 ms : Float -> Duration.Duration

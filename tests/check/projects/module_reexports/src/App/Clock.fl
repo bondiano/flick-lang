@@ -1,0 +1,13 @@
+// The module the others expose as a qualifier: a service, a data type, an
+// alias and a function.
+module App.Clock exposing (Clock, Tick(..), Seconds, ticks)
+
+service Clock =
+  now : Unit ->{} Float
+
+type Tick = Tick Float
+
+type alias Seconds = Float
+
+ticks : Float -> Tick
+let ticks n = Tick n

@@ -3,6 +3,9 @@
 // `flick prove` reads a contract.
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 inc : Int -> Int
 let inc x
 where

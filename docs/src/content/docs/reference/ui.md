@@ -14,6 +14,9 @@ For the proposed renderer interfaces and their migration rules, see the
 [portable UI design](../../contributing/portable-ui-contract/).
 
 ```flick
+import Atom
+import Ui.Event
+
 type alias SaveButtonProps c = {
   label : String
   disabled : Bool
@@ -206,6 +209,9 @@ each view in it renders again only when an atom it read changes, not when a
 sibling's does:
 
 ```flick
+import Atom
+import Ui.Event
+
 count : Atom.Writable Float
 let count = Atom.make 0
 
@@ -252,6 +258,10 @@ one. The task of a handler runs on an event, not while rendering, and may
 make what it needs.
 
 ```flick
+# import Atom
+# import Action
+# import Ui
+#
 # items : Atom.Writable (List Float)
 # let items = Atom.make []
 #
@@ -303,6 +313,9 @@ first props, the render the current ones. Hovering `component` shows that
 type.
 
 ```flick
+import Atom
+import Action
+
 component counter (start : Float) =
   let count = Atom.local start
   let bump = Action.exhaust (fun _ -> task { Atom.update count (+ 1) })
@@ -331,6 +344,10 @@ without starting either. Their tasks write atoms (`{Atom.Write}`), as an
 action's do.
 
 ```flick
+import Atom
+import Duration
+import Effect
+
 component clock () =
   let seconds = Atom.local 0
   let second = Result.with_default Duration.zero (Duration.seconds 1)
@@ -362,6 +379,9 @@ DOM operation there is a type error; a hydrated element binds to the node
 the server rendered.
 
 ```flick
+import Action
+import Ui.Event
+
 component search () =
   let field = Ui.element ()
   let focus = Action.exhaust (fun _ -> task { try Ui.focus field with | Ui.Detached -> () })
@@ -409,6 +429,8 @@ given as its props: a short screen needs no `match` and no `Atom.ready`.
 Its failure view is still required; a task of `Async a none` never calls it.
 
 ```flick
+# import Atom
+#
 # type error Offline = Offline
 # fetch_name : Unit ->{; Offline} String
 # let fetch_name () = "Ada"
@@ -439,6 +461,8 @@ mutation; it has no mutation of its own. Over a [server function](../server-fn/)
 
 ```flick
 # import Shop exposing (Order, OutOfStock)
+# import Atom
+# import Rpc
 #
 orders : Atom.Atom (Atom.Async (List Order) {Rpc.ClientError})
 let orders = Atom.query ["orders"] (task { Shop.orders () })
@@ -471,6 +495,11 @@ earlier one runs. The tasks belong to the root, which interrupts and joins
 them when it unmounts.
 
 ```flick
+# import Atom
+# import Action
+# import Ui
+# import Ref
+#
 # count : Atom.Writable Float
 # let count = Atom.make 0
 #
@@ -521,6 +550,10 @@ still interrupts and joins them.
 ## Running a root
 
 ```flick
+import Ui.Dom
+import Atom
+import Host
+
 mount :
   forall c r.
   Ui.Dom.Container ->
@@ -539,6 +572,11 @@ provides. A `main` that mounts a root names those host services, so its
 runner, or the launcher of a `main` without one, provides them:
 
 ```flick
+# import Atom
+# import Host
+# import Ui.Dom
+# import App
+#
 # count : Atom.Writable Float
 # let count = Atom.make 0
 # component counter_view () = ui { text (Atom.value count |> show) }
@@ -583,6 +621,9 @@ is a service of the `provide`, nothing can render with it after the
 `provide` ends (`FLICK-E002`). Handlers do not run on the server.
 
 ```flick
+# import Atom
+# import Ui.Server
+#
 # count : Atom.Writable Float
 # let count = Atom.make 0
 # component counter_view () = ui { text (Atom.value count |> show) }
@@ -630,6 +671,10 @@ binding, one key could name many atoms, and `FLICK-U003` refuses it. A
 `PureCodec` codes synchronously and needs no services.
 
 ```flick
+import Atom
+import Codec
+import Schema
+
 count : Atom.Writable Float
 let count = Atom.serializable (Codec.json Schema.number) (Atom.make 0)
 
@@ -648,6 +693,11 @@ since. Each root of a page reads only the script of its own container. An atom w
 encode is a defect naming its key, not a value silently left out.
 
 ```flick
+# import Atom
+# import Codec
+# import Schema
+# import Ui.Server
+#
 # count : Atom.Writable Float
 # let count = Atom.serializable (Codec.json Schema.number) (Atom.make 0)
 # component counter_view () = ui { text (Atom.value count |> show) }
@@ -678,6 +728,8 @@ keeps under `key`, `None` without one: a write of `Some text` keeps it, of
 `None` removes it, and a write in another tab shows too.
 
 ```flick
+import Atom
+
 query : Atom.Writable String
 let query = Atom.on_server "" (Atom.search_param "q")
 
@@ -704,6 +756,12 @@ the container hydrates the scripts that arrive after it mounted, as they
 arrive.
 
 ```flick
+# import Atom
+# import Codec
+# import Schema
+# import Stream
+# import Ui.Server
+#
 # fetch_name : Unit ->{} String
 # let fetch_name () = "Ada"
 # let page = ui { text "…" }
@@ -727,6 +785,8 @@ only React renders, is a defect. It comes from
 `react-dom/server`.
 
 ```flick
+# import Ui.Server
+#
 # type alias Order = { customer : String }
 #
 receipt : Order -> String

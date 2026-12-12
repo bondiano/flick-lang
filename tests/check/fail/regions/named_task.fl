@@ -3,6 +3,8 @@
 // needs `s` live, which the cell's type cannot keep.
 module App.NamedTask exposing (..)
 
+import Ref
+
 type Handle (s : Region)
 
 service Files =
@@ -39,6 +41,6 @@ let named_some () =
   match Ref.get cell with
   | Some t -> await t
   | None -> ()
-//~ FLICK-G002 @18:18-18:19 this uses region `s`, which the expected type `Eff {Files} none Unit` does not keep live
-//~ FLICK-G002 @27:26-27:37 this uses region `s`
-//~ FLICK-G002 @37:19-37:25 this uses region `s`, which the expected type `Eff {Files} none Unit` does not keep live
+//~ FLICK-G002 @20:18-20:19 this uses region `s`, which the expected type `Eff {Files} none Unit` does not keep live
+//~ FLICK-G002 @29:26-29:37 this uses region `s`
+//~ FLICK-G002 @39:19-39:25 this uses region `s`, which the expected type `Eff {Files} none Unit` does not keep live

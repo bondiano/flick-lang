@@ -3,6 +3,14 @@
 // many branches counts each update.
 module App.Main exposing (main)
 
+import Host
+import Platform
+import Duration
+import Effect
+import Deferred
+import Latch
+import Ref
+
 type error Oops = Oops String
 
 say : String ->{Host.Console} Unit

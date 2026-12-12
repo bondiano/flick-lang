@@ -1,0 +1,8 @@
+// `List.length` is a library function: without `std` in `flick.toml` the
+// project cannot name it, since `List` is a module of `std`.
+module App.Main exposing (main)
+
+main : Unit ->{} Unit
+let main () =
+  let _ = echo (List.length [1, 2, 3])
+  ()

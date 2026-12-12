@@ -2,6 +2,9 @@
 // `tsc --strict` checks against the generated code.
 module App.Main exposing (..)
 
+import Host
+import Platform
+
 type Shape = Circle Float | Rect Float Float
 
 type Tree a = Leaf | Node (Tree a) a (Tree a)

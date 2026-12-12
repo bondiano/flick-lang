@@ -15,12 +15,14 @@ their origin, module and name. Arguments, fields, application stages, evaluation
 direction and strictness remain ordered. Source spans live in the ordinary IR.
 The core calculus uses the same binder convention. [Term syntax](../../formal/Formal/SyntaxTm.lean)
 
-Only the variants with assigned tags in the encoder can produce a body. For
-example, static evidence and foreign definitions currently require the enclosing
-compiler's ordinary conservative path. Checker-only requirements such as error
-rows are validated through the semantic interface. A closed code reference can
-be shared between independent executions, each with its own mutable state and
-initializers. [Body schema](../../flick-core/src/ir/identity/body.rs)
+Only the variants with assigned tags in the encoder can produce a body. Top-level
+value definitions carrying static class-dictionary parameters and foreign
+definitions currently require the enclosing compiler's ordinary conservative
+path; local expressions, patterns, statements, handlers, control loops, owner
+evidence and checked storage operations are encoded under schema `1`. Checker-only
+requirements such as error rows are validated through the semantic interface. A
+closed code reference can be shared between independent executions, each with
+its own mutable state and initializers. [Body schema](../../flick-core/src/ir/identity/body.rs)
 [Checker dependencies](checker-dependencies.md)
 
 The closure algorithm computes strongly connected components of runtime value
@@ -70,20 +72,95 @@ cargo test --locked -p flick-core --lib published_semantic_hash_vectors
 The native Rust API distinguishes the logical name of a declaration (`DefId`),
 the name of a nominal type (`TypeId`), a query, a fully specified action and
 its results. `DefId::from_export` looks up the export's **defining** module
-in the resolver's provenance map. The entry supplies its locked package and
+in the resolver's provenance map (`Compilation::module_provenance` /
+`extract_provenance`). The entry supplies its locked logical package and
 canonical module name and, for an instance, the applying package and stable
-application name. The ID also includes the declaration's name, namespace and
-form. A facade can re-export the same ID across packages. Different sites
-and different applying packages generate distinct IDs. A named source module
-retains its declared name, including a name such as `Parent.HomExpression1`.
-For a materialized application the loader's name only selects the template
-and stable site from the map. Renumbering it leaves the ID unchanged. The
-producer must omit anonymous or ambiguous applications for which it cannot
-supply a unique stable site. A missing entry, mismatched source name or
-incomplete package/module identity yields no ID and keeps the enclosing
-compiler result as the reuse boundary. `TypeId` accepts a resolved ADT, opaque or abstract type, error or
-service. A transparent alias refers to its underlying type. These logical names are independent of their
-structural semantic hashes and executable layouts. [Logical IDs](../../flick-core/src/ir/identity/logical.rs)
+application name. Logical package origins are validated by
+`is_valid_logical_package` and never admit filesystem paths, checkout roots,
+relative path segments or `file:` URIs. The ID also includes the declaration's
+name, namespace and form. A facade can re-export the same ID across packages.
+Different sites and different applying packages generate distinct IDs. A named
+source module retains its declared name, including a name such as
+`Parent.HomExpression1`. For a materialized application the loader's name only
+selects the template and stable site from the map. Renumbering it leaves the ID
+unchanged. The producer conservatively omits anonymous or ambiguous applications
+(`HomExpressionN` intermediates without an explicit named site, or sites whose
+enclosing chain or template is anonymous) rather than hashing process-local
+serials. A missing entry, mismatched source name or incomplete package/module
+identity yields no ID and keeps the enclosing compiler result as the reuse
+boundary. `TypeId` accepts a resolved ADT, opaque or abstract type, error or
+service. A transparent alias refers to its underlying type. These logical names
+are independent of their structural semantic hashes and executable layouts.
+[Logical IDs](../../flick-core/src/ir/identity/logical.rs)
+[Logical provenance](../../flick-core/src/ir/identity/provenance.rs)
+[Logical identity tests](../../flick-core/src/ir/identity/logical_tests.rs)
+
+### Nominal and module-application identity (Q3, v1)
+
+Logical identities serialize with the D04 deterministic CBOR profile and derive
+stable BLAKE3-256 digests and typed `address.rs` keys (`TypeHash`, `QueryKey`):
+
+- `ModuleId`: `["flick:module-id:v1", 1, [package, name]]`
+- `ModuleIdentity`: `["flick:module-identity:v1", 1, [0, [package, name]]]` for
+  `Source`, or `[1, [template_package, template_name], [site_package, site_name]]`
+  for `Application`
+- `DefId`: `["flick:def-id:v1", 1, [origin, module, namespace_tag, name, decl_tag, application_or_null]]`,
+  where `namespace_tag` is `0` (`Value`), `1` (`Type`) or `2` (`Constructor`),
+  `decl_tag` is the fixed wire tag `0..=15` for `iface::Decl`, and
+  `application_or_null` is `null` for source declarations or
+  `[site_package, site_name]` for generative module applications
+- `TypeId`: `["flick:type-id:v1", 1, <DefId payload>]`, validating
+  `Namespace::Type` and a nominal `Decl` (`Adt`, `Opaque`, `Abstract`, `Error`
+  or `Service`). `TypeId::type_hash` hashes the framed `TypeId` bytes under
+  `TypeHash::from_payload` (`01 01 02 01`); `DefId::query_key` and
+  `TypeId::query_key` hash `[query, payload]` under `QueryKey::from_payload`
+  (`01 01 0c 01`).
+
+#### Identity inputs by declaration and site form
+
+| Declaration / site form | `DefId` | `TypeId` | Identity inputs | Excluded (invariant) inputs |
+| --- | --- | --- | --- | --- |
+| Nominal ADT (`type T = …`, `Decl::Adt`) | Yes | Yes | Defining logical package, defining module name, `Namespace::Type`, declaration name, `Decl::Adt`, `application = None` | Checkout root, file path, spans, traversal order, constructor layout |
+| Opaque declaration (`opaque type alias T = …`, `Decl::Opaque`) | Yes | Yes | Defining logical package, defining module name, `Namespace::Type`, declaration name, `Decl::Opaque`, `application = None` | Underlying representation/layout (two opaque wrappers of `Int` keep distinct `TypeId`s), checkout path |
+| Nominal error / service (`type error E`, `service S`, `Decl::Error` / `Decl::Service`) | Yes | Yes | Defining logical package, defining module name, `Namespace::Type`, declaration name, `Decl::Error` or `Decl::Service`, `application` (`None` in source module, `Some(site)` inside generative application) | Checkout path, member ordering, traversal order |
+| Transparent alias (`type alias A = …`, `Decl::Alias`) | Yes | No (`None`) | Defining logical package, defining module name, `Namespace::Type`, alias name, `Decl::Alias`, `application` | Aliased target type (transparent aliases refer to their underlying type rather than introducing a nominal `TypeId`) |
+| Values, constructors, classes, kinds, contracts (`Decl::Let`, `Constructor`, `Class`, `Kind`, `ModuleType`, `TypeLet`, …) | Yes | No (`None`) | Defining logical package, defining module name, `Namespace`, declaration name, `Decl`, `application` | Checkout path, source order, traversal order |
+| Re-export through a facade (`import Defs exposing (T)` + `exposing (T)`) | Defining `DefId` | Defining `TypeId` | Same inputs as the **defining** declaration (`export.entity.module` selects the defining provenance entry) | Re-exporting facade's package name, facade module name, import aliases |
+| Named generative module application (`module SiteA = Make(Arg)`) | Yes | Yes (for nominal/sealed types such as `Token` or `service Store`) | Template's logical package (`origin`), canonical template module name (`entity.module`), `Namespace`, declaration name, `Decl`, plus `application = Some(ModuleId { package: applying_package, name: site_module })` | Checkout root, file path, loader `expression_serial`, module traversal order; re-querying the same site reproduces identical `DefId`/`TypeId`/`TypeHash`/`QueryKey` |
+| Annotated / sealed named application (`module Sealed : Sig = Make(Arg)`) | Yes | Yes (for sealed abstract/nominal types) | Resolves the underlying named template through `materialized_body` with `application = Some(ModuleId { package: applying_package, name: Sealed })` | Internal anonymous intermediate `HomExpressionN` (omitted from provenance map) |
+| Anonymous / untracked application (`HomExpressionN` without explicit named site, or nested inside / templating from an anonymous intermediate) | Omitted (`None`) | Omitted (`None`) | None (conservatively withheld so process-local serials never enter persistent identities) | Process-local `expression_serial` |
+| Named source file literally named `Parent.HomExpression1` | Yes | Yes (if nominal) | Treated as `ModuleIdentity::Source(ModuleId { package, name: "Parent.HomExpression1" })` because it has no `virtual_of` capture | Checkout path, traversal order |
+
+#### Q3 v1 rename, move, package, and namespace policy
+
+In v1 (RFC Q3), logical declaration identity is determined directly by the
+resolved logical tuple above with no side-channel rename map or persistent
+UUID table:
+
+- **Renaming a declaration** in the same module changes its `DefId` and (if
+  nominal) its `TypeId` and `TypeHash`.
+- **Moving a declaration** to a different defining module changes its `DefId`
+  and nominal `TypeId`.
+- **Changing the defining or applying package origin** (for example publishing
+  under a different package name or applying a functor from another package)
+  changes `DefId` and nominal `TypeId`.
+- **Changing namespace or declaration kind** (for example `Namespace::Type` vs
+  `Namespace::Constructor`, or `Decl::Adt` vs `Decl::Opaque` vs `Decl::Alias`)
+  changes `DefId` and whether a nominal `TypeId` exists.
+- **Renaming or moving a generative application site** (`SiteA` to `SiteB`, or
+  moving `module SiteA = Make(Arg)` to another module or package) changes
+  `application` and produces a distinct abstract `TypeId`.
+- **Re-exporting** a declaration or generative application member through a
+  facade module (within the same package or across packages) **preserves** the
+  exact defining `DefId` and `TypeId`.
+- **Relocating a locked checkout** to another directory path or **varying
+  module traversal / map insertion order** **preserves** byte-identical
+  `DefId`, `TypeId`, canonical CBOR bytes, BLAKE3 digests, `TypeHash`, and
+  `QueryKey`.
+
+Any future rename-preserving continuity policy beyond Q3 v1 must introduce an
+explicit provenance input and bump the domain or schema version rather than
+silently changing v1 logical IDs.
 
 Each content address carries four one-byte tags, followed by its 32 digest
 bytes in standard BLAKE3 order. The first byte identifies the envelope protocol
@@ -159,7 +236,419 @@ assembled deterministic CBOR. [Executable cases](../../flick-core/src/ir/identit
 | `01 01 0e 01` | `a15225030ece718f2441f0cd0918803c8c6440d5face87aeb264c07e46bc1773` |
 | `01 01 0d 01` | `47c813c24a23462c8f540d3afedfbcbb6c3a681125a0c50d7c3962ceec054b70` |
 
+## Canonical CBOR profile (D04, v1)
+
+Semantic objects use a strict RFC 8949 §4.2.1 deterministic CBOR codec with no
+external CBOR decoder quirks, bounded decoding before allocation, and
+byte-for-byte round-trip invariance (`encode_canonical(&decode_canonical(bytes,
+limits)?) == bytes`). Map insertion order and `TypeInterner` entry order do not
+change emitted bytes or BLAKE3 digests. [Canonical CBOR codec](../../flick-core/src/ir/identity/cbor.rs)
+
+### Major types and head encoding
+
+| Major type | Kind | D04 v1 rule |
+| --- | --- | --- |
+| `0` | Unsigned integer | Shortest head only: `0..=23` inline, `24..=255` (`ai=24`), `256..=65535` (`ai=25`), `65536..=2^32-1` (`ai=26`), `2^32..=2^64-1` (`ai=27`). |
+| `1` | Negative integer | Encodes `-1 - n` (`-1` through `-2^64`) using the same shortest-head thresholds on `n`. |
+| `2` | Byte string | Definite shortest-head length followed by exact octets. |
+| `3` | Text string | Definite shortest-head length followed by valid UTF-8 octets preserved verbatim (no implicit Unicode NFC/NFD normalization). |
+| `4` | Array | Definite shortest-head item count followed by positional items. |
+| `5` | Map | Definite shortest-head pair count; unique keys strictly sorted in ascending bytewise order of their canonical CBOR encodings (RFC 8949 §4.2.1). |
+| `6` | Semantic tag | Forbidden (`CborError::UnsupportedItem`). Domain tags are explicit array head elements. |
+| `7` | Simple / float | Only `false` (`0xf4`), `true` (`0xf5`), and `null` (`0xf6`) are allowed. Raw CBOR floats (`ai=25..=27`), `undefined` (`0xf7`), unassigned simples (`ai=0..=19, 24`), reserved `ai=28..=30`, and break (`0xff`) are rejected. |
+
+### Numeric tags, floats, `BigInt`, and typed references
+
+| Semantic value | Canonical CBOR form | Canonicalization and validation rules |
+| --- | --- | --- |
+| Fixed-width integers | `[0..=7, int]` in `body.rs` | Literal tags `0` (`Int`), `1` (`Int8`), `2` (`Int16`), `3` (`Int64`), `4` (`UInt8`), `5` (`UInt16`), `6` (`UInt32`), `7` (`UInt64`); integer encoded in major `0` or `1`. |
+| `Float` (`f64`) | `[8, bstr(8)]` | Big-endian IEEE 754 binary64 bits. `+0.0` (`00..00`) and `-0.0` (`80..00`) remain distinct. Every `NaN` bit pattern canonicalizes to `0x7ff8_0000_0000_0000`; non-canonical `NaN` payloads are rejected by `decode_float64`. |
+| `Float32` (`f32`) | `[9, bstr(4)]` | Big-endian IEEE 754 binary32 bits. `+0.0` (`00000000`) and `-0.0` (`80000000`) remain distinct. Every `NaN` bit pattern canonicalizes to `0x7fc0_0000`; non-canonical `NaN` payloads are rejected by `decode_float32`. |
+| `String`, `Bool`, `Unit` | `[10, text]`, `[11, bool]`, `[12]` | Literal tags `10`, `11`, and `12` in `body.rs`. |
+| `BigInt` | `[13, neg: bool, bstr]` | Minimal big-endian unsigned magnitude with no leading `0x00` bytes. Zero is always `[13, false, b""]` (`83 0d f4 40`). Negative zero (`[13, true, b""]`) and leading-zero magnitudes are rejected by `decode_bigint`. |
+| Nested typed reference (wire) | `bstr(36)` | Full 36-byte address envelope `[protocol=1, algo=1, domain=1..=15, schema=1, digest_32]`, validated via `decode_semantic_ref` (`SemanticRef::from_wire`) and narrowed with `TryFrom<SemanticRef>`. |
+| Nested typed reference (tuple) | `[domain_tag, schema, bstr(32)]` | Compact structured reference for schemas with an explicit reference slot, validated via `decode_semantic_ref_tuple` (`SemanticRef::from_parts`). |
+
+### Framing and `DecodeLimits`
+
+Every standalone semantic object is framed as the 3-element canonical CBOR array
+`[domain, schema, payload]`, where `domain` is a non-empty UTF-8 string and
+`schema` is a positive unsigned integer (`schema >= 1`). `encode_frame` rejects
+empty domains and `schema == 0`. `decode_frame` validates the canonical CBOR,
+the exact 3-element envelope, `domain == expected_domain`, and
+`1 <= schema <= max_supported_schema` before admitting the payload.
+
+`decode_canonical` enforces `DecodeLimits { max_bytes, max_depth, max_items }`
+(`DecodeLimits::DEFAULT`: 16 MiB, depth 64, 1,000,000 items) before allocating
+strings, vectors, or map nodes. Container length headers (arrays, maps, byte
+strings, text strings) are checked against the remaining item or byte budget
+before pre-allocation so adversarial headers such as `0x9b ff..ff` fail
+immediately with `CborError::LimitExceeded`.
+
+### Rejection matrix
+
+| Wire condition | Example | Rejection before admission |
+| --- | --- | --- |
+| Non-minimal integer or length head | `18 05`, `19 00 18`, `98 01 00` | `CborError::NonCanonicalHead` |
+| Indefinite length or break stop code | `9f ff`, `bf ff`, `7f ff`, `5f ff`, `ff` | `CborError::IndefiniteLength` |
+| Reserved additional info (`28..=30`, or `31` on ints/tags) | `1c`, `1f`, `fc` | `CborError::InvalidAdditionalInfo` |
+| Raw CBOR float, semantic tag, or disallowed simple | `f9 3c 00`, `fb ...`, `c2 41 01`, `f7` | `CborError::UnsupportedItem` |
+| Invalid UTF-8 in text string | `62 ff fe`, `63 ed a0 80` | `CborError::InvalidUtf8` |
+| Duplicate map key (builder or wire) | `a2 00 01 00 02` | `CborError::DuplicateKey` |
+| Out-of-order map keys | `a2 62 61 61 01 61 7a 02` | `CborError::UnsortedMapKey` |
+| Truncated input | `44 01 02`, `82 01` | `CborError::UnexpectedEof` |
+| Trailing bytes or concatenated frames | `00 00`, `<frame><frame>` | `CborError::TrailingBytes` |
+| Exceeds `max_bytes`, `max_depth`, or `max_items` | `9b ff..ff`, `bb ff..ff`, `5b ff..ff` | `CborError::LimitExceeded` |
+| Non-canonical `NaN`, `BigInt`, or invalid reference envelope | `83 0d f5 40`, wrong length/protocol/domain | `CborError::InvalidSemanticValue` / `CborError::InvalidReference` |
+| Wrong frame shape | `[domain, schema]` or non-array root | `FrameError::InvalidStructure` |
+| Wrong frame domain | `"flick:body:v2"` for `"flick:body:v1"` | `FrameError::UnknownDomain` |
+| `schema == 0` or `schema > max_supported_schema` | `["flick:fact:v1", 2, ...]` with max `1` | `FrameError::UnknownSchema` |
+
+### Pinned D04 vectors
+
+Positive and negative wire vectors live in
+[`cbor-d04-v1.json`](../../tests/semantic-identity/cbor-d04-v1.json) and were
+derived independently from RFC 8949 §4.2.1 with BLAKE3-256 digests cross-checked
+against the `v1.json` C-reference digests. [Executable codec tests](../../flick-core/src/ir/identity/cbor_tests.rs)
+
+| Vector | Canonical CBOR (hex) | BLAKE3-256 |
+| --- | --- | --- |
+| `u64::MAX` | `1bffffffffffffffff` | `d4497f705e0f66684f1ab9c851cc480967085304cd4d6673b894c4d9c7560d37` |
+| `i64::MIN` | `3b7fffffffffffffff` | `7c082d75d68bececfcab8067b1c0d3e701064bddb3bef5b830fa1e69663f4012` |
+| `BigInt(0)` | `830df440` | `e7d4e9a14312b879864306965102303c93d10fde6e6154c3122bbd4f6dde2da6` |
+| `BigInt(+2^128)` | `830df4510100000000000000000000000000000000` | `64aad47b0b550e80f143d64ea08396289e8e88fc7a9d73002b7904d78915b633` |
+| `BigInt(-2^128)` | `830df5510100000000000000000000000000000000` | `2b85c2080fe8ebae12080fdc7103f2a8c473cf12fa145715174c7dd29105d39e` |
+| `f64(+0.0)` | `8208480000000000000000` | `b942dad02bb04edd46ac87610c56414ee2e4be8e88376dab6358fd0ebbeddece` |
+| `f64(-0.0)` | `8208488000000000000000` | `dfc796a23a2d3530cf7d9065be608fd42d27d5adac3247d7ba49cc9afab78288` |
+| `f64(NaN)` | `8208487ff8000000000000` | `52ebcb117f7da940b425ab8851fae4a9c71cec034e80a2a8f90b5585b62aaf9f` |
+| `f32(+0.0)` | `82094400000000` | `bdd20d1024d2ad57e5ce6e5ca7f910163d31872156056f2cb322209a448e5742` |
+| `f32(-0.0)` | `82094480000000` | `e469a44797173b2087f823ad469f2e8686f989b050ae07cc2b033ed2b0d00e17` |
+| `f32(NaN)` | `8209447fc00000` | `1f75353c755ce822476e37c5f0bfd2ac9a489390cccb34137e738a6ce5897eaf` |
+| `TypeHash` 36-byte wire ref | `582401010201686cd24d4e9f438725b68a4d7820f569de1eea0751881b2edfcfe798402f440c` | `b445da357265ec14e81ca57bda12434a525fba998f514ad1e4423592e4e758f9` |
+| RFC 8949 §4.2.1 map order | `a80a011864022003617a046261610581186406812007f408` | `b8c47631e8df38f498a2d5301712d3e048cd4edaaf237a9ce7e28b2a34944efe` |
+
+### Unknown-schema rejection and migration adapter
+
+A consumer supporting only `schema = 1` passes `max_supported_schema = 1` to
+`decode_frame`. Any future `schema = 2` frame fails with
+`FrameError::UnknownSchema` before admission rather than silently ignoring extra
+fields. When a reader introduces `schema = 2` within the same domain, it raises
+`max_supported_schema` to `2` and maps `schema = 1` payloads explicitly:
+
+```rust
+let frame = decode_frame(bytes, "flick:fact:v1", 2, DecodeLimits::DEFAULT)?;
+let items = frame.payload.as_array().ok_or(FrameError::InvalidStructure)?;
+let record = match frame.schema {
+    1 => {
+        let [name, score] = items else { return Err(FrameError::InvalidStructure); };
+        FactRecordV2 { name: text(name)?, score: uint(score)?, tier: "legacy".into() }
+    }
+    2 => {
+        let [name, score, tier] = items else { return Err(FrameError::InvalidStructure); };
+        FactRecordV2 { name: text(name)?, score: uint(score)?, tier: text(tier)? }
+    }
+    found => return Err(FrameError::UnknownSchema {
+        domain: frame.domain,
+        found: u64::from(found),
+        max_supported: 2,
+    }),
+};
+```
+
+An incompatible change that alters the identity domain itself bumps the domain
+string (for example `"flick:fact:v2"`), which older readers reject with
+`FrameError::UnknownDomain`.
+
+## Local binder canonicalization (D05, v1)
+
+Every local binder is encoded by its lexical De Bruijn index (`0` = innermost)
+in a dedicated index space, preserving exact v1 wire compatibility for
+[`v1.json`](../../tests/semantic-identity/v1.json) (`ExprKind` tags `0..=19`,
+`Lit` tags `0..=12`, `IrType` tags `0..=5`, `Pat` tags `0..=5`, `Stmt` tags
+`0..=3`) while adding full IR coverage under new tags. The binder convention
+matches the core calculus mechanization in
+[`formal/Formal/SyntaxTm.lean`](../../formal/Formal/SyntaxTm.lean), which owns
+the modeled De Bruijn binder equivalence obligation (note that a model proof
+covers the modeled core fragment and is not a proof of the Rust encoder or
+runtimes). Paired alpha-equivalence, capture-avoidance, evaluation-order,
+boundary, and export-separation checks live in
+[`body_tests.rs`](../../flick-core/src/ir/identity/body_tests.rs).
+
+### Lexical De Bruijn index spaces
+
+| Index space | Introduced by | Referenced by |
+| --- | --- | --- |
+| `locals` | `Pat::Bind`, canonicalized `Pat::Or` slots, `Stmt::Var`, `Stmt::Fun` (`name`: before `value` when `rec = true`, after `value` when `rec = false`), `Param`, `Arm`, `ExprKind::Each` | `ExprKind::Local`, `ExprKind::Var`, `Stmt::Assign`, `ExprKind::Within` (owner local), `Dict::Field`, `Dict::Opened`, `binder_types` |
+| `type_vars` | Top-level `ItemKind::Value.type_params`, `Stmt::Fun.type_params`, `IrType::Forall.vars` | `IrType::Var` (tag `1`), open `IrType::Record` tail (tag `6`), `StorageOp::RegionParam` link |
+| `givens` | `ExprKind::Abstract`, `Stmt::Fun.dicts` | `Dict::Given` |
+| `loop_labels` | `ExprKind::ControlLoop` (across both `condition` and `body`) | `ExprKind::LoopExit` |
+| `regions` | `StorageOp::Region`, `StorageOp::RegionParam`, `StorageOp::Borrow` (scoped to callback operand `1` only) | `StorageOwner::Local`, `IrType::Var` when bound more recently in `regions` than `type_vars` (tag `8`) |
+| `existentials` | `IrType::Exists` (scoped to `body`, not `contract`) | `IrType::Named` with `$exists:<binder>[.<suffix>]` module (tag `11`) |
+
+An unbound reference in any index space, a `Dict::Error` node, or an origin
+missing from the caller's module-origin map returns `None` so malformed or
+unresolved IR is never admitted as a `BodyHash`.
+
+### `Pat::Or` canonicalization
+
+Before encoding `Pat::Or(alts)`, the encoder verifies that:
+
+1. `alts` is non-empty;
+2. every non-or branch is linear (no duplicate binder within a single branch);
+3. every alternative binds the exact same set of logical binder names.
+
+The first alternative's left-to-right binder order defines the canonical slots
+`0..k`. Each alternative is encoded with every `Pat::Bind` replaced by
+`Pat::BindSlot` (`[8, slot]`), so alpha-renaming across alternatives yields
+identical bytes while permuting which value enters which slot in a later
+alternative yields distinct bytes. After all alternatives are encoded, the
+top-level `Pat::Or` pushes the `k` canonical binders onto `locals` once in slot
+order (`0..k`) and emits `[7, k, [alt...]]`.
+
+### Additive v1 body tags
+
+Existing tags (`ExprKind` `0..=19`, `Lit` `0..=12`, `IrType` `0..=5`, `Pat`
+`0..=5`, `Stmt` `0..=3`) are unchanged. The following additive tags extend v1
+bodies without altering existing payloads:
+
+| Construct | Tag | Canonical CBOR shape | Notes |
+| --- | --- | --- | --- |
+| `Lit::BigInt` | `13` | `[13, neg, minimal_be_magnitude]` | Canonical D04 `BigInt` (`cbor.rs`) |
+| `IrType::Record` (open) | `6` | `[6, [[label, ty]...], tail_type_var_idx]` | Closed records stay on tag `5` |
+| `IrType::Forall` | `7` | `[7, var_count, [constraint...], body_ty]` | Pushes `vars` onto `type_vars` for constraints and body |
+| `IrType::Var` (storage region) | `8` | `[8, region_idx]` | Lexical storage-region variable from `regions` |
+| `IrType::Named` (`$storage`) | `9` | `[9, name, [arg_ty...]]` | Built-in storage layout wrapper (`Local`, `Confined`, `Exclusive`, `Shared`, slot modes, `Publication`) |
+| `IrType::Exists` | `10` | `[10, contract_ty, body_ty]` | Pushes `binder` onto `existentials` for `body_ty` |
+| `IrType::Named` (`$exists:*`) | `11` | `[11, existential_idx, suffix, name, [arg_ty...]]` | Existential witness projection |
+| `Pat::Con` | `6` | `[6, ctor_ref, [subpat...]]` | Subpatterns bind left-to-right (including GADT dict binders) |
+| `Pat::Or` | `7` | `[7, binder_count, [alt...]]` | Alternatives use `Pat::BindSlot` (`[8, slot]`) |
+| `Pat::BindSlot` | `8` | `[8, slot]` | Canonical binder slot inside a `Pat::Or` alternative |
+| `Stmt::Fun` | `4` | `[4, rec, tp_count, dict_count, constraints, opt_ty, value]` | Binds `name` before `value` if `rec`, after `value` otherwise |
+| `ExprKind::Method` | `20` | `[20, dict, name, [type_arg...]]` | `Dict` tags `0..=8`; `Dict::Value` adds a runtime reference |
+| `ExprKind::Con` | `21` | `[21, ctor_ref]` | `[origin, module, ty, name]`, arity, rep, dicts, fields, type args |
+| `ExprKind::Perform` | `22` | `[22, service_symbol, op, [stage...]]` | Service key split via `rsplit_once('.')` and origin-resolved |
+| `ExprKind::ServiceTag` | `23` | `[23, service_symbol]` | Origin-resolved service identity |
+| `ExprKind::Label` | `24` | `[24, label]` | Known record label literal |
+| `ExprKind::Each` | `25` | `[25, opt_stop, source, pat, bindings, body]` | `stop` and `source` precede `pat` binders |
+| `ExprKind::Loop` | `26` | `[26, condition, body]` | Sequential loop |
+| `ExprKind::ControlLoop` | `27` | `[27, opt_condition, body, iterable]` | Pushes `id` onto `loop_labels` across `condition` and `body` |
+| `ExprKind::LoopExit` | `28` | `[28, loop_label_idx, opt_value]` | `null` = `continue`, `Some(v)` = `break v` |
+| `ExprKind::Dicts` | `29` | `[29, inner, [dict...]]` | Dictionary application |
+| `ExprKind::Abstract` | `30` | `[30, dict_count, inner]` | Pushes dictionary binders onto `givens` |
+| `ExprKind::Dictionary` | `31` | `[31, [[label, expr]...]]` | Explicit class dictionary in evaluation order |
+| `ExprKind::Update` | `32` | `[32, base, [[label, expr]...]]` | Base then field updates in evaluation order |
+| `ExprKind::RecordOverlay` | `33` | `[33, left, right]` | Left evaluated before right |
+| `ExprKind::Field` (specialized) | `34` | `[34, receiver, label, slot]` | Portable `slot: None` stays on tag `17` |
+| `ExprKind::Unwrap` | `35` | `[35, inner]` | Option `?` unwrap |
+| `ExprKind::Neg` | `36` | `[36, num_name, inner]` | Typed numeric negation |
+| `ExprKind::Within` | `37` | `[37, owner_local_idx, inner]` | References owner local in `locals` |
+| `ExprKind::ReadOwnerEvidence` | `38` | `[38]` | Contextual lexical owner evidence read |
+| `ExprKind::WithOwnerEvidence` | `39` | `[39, owner, invocation]` | Brackets immediate non-pure call or await |
+| `ExprKind::Handle` | `40` | `[40, [handled...], body, opt_ret, [error_arm...]]` | Operation arm functions canonicalize params, dicts and `resume` |
+| `ExprKind::Lift` | `41` | `[41, inner, lift]` | Stage/effect lift (`Stage = 0`, `Eff = 1`) |
+| `ExprKind::Storage` | `42` | `[42, storage_op, [operand...]]` | `StorageOp` tags `0..=14`; `Region`/`RegionParam`/`Borrow` bind in `regions` |
+
+Observable evaluation order and runtime boundaries remain intact: strict
+operand order, `App.arg_first`, statement order, record field order, `Task` /
+`lazy` / `~` suspension boundaries, `Handle` boundaries, mutable storage
+operations, owner evidence, and free/global references all contribute to the
+canonical encoding. Exported declaration identities (`DefId`) remain separate
+from `BodyHash`, so two exports with distinct `DefId`s and alpha-equivalent
+bodies keep distinct exported names and `CodeHash`es while sharing one
+`BodyHash`.
+
+## Separate source metadata and text observations
+
+Source spans, `///` documentation comments, expansion origins, and filesystem
+paths are stored separately from semantic identities. None of these fields
+enter `BodyHash`, `InterfaceHash`, or `CodeHash`. Formatting edits and leading
+comments update `SourceMetadata` and path-bearing debug artifacts while keeping
+semantic objects reusable. [Source metadata](../../flick-core/src/ir/identity/metadata.rs)
+[Metadata tests](../../flick-core/src/ir/identity/metadata_tests.rs)
+
+### `SourceMetadataKey` and checkout-independent paths
+
+Every `SourceMetadata` object is keyed by `SourceMetadataKey(relative_path,
+source_hash)` rather than a process-local `FileId` or an absolute checkout
+directory. Both `SourceMetadataKey` and `SourceLocation` validate
+`relative_path` as a non-empty, forward-slash-separated logical relative path
+and reject leading or trailing slashes, empty segments, `.`, `..`, backslashes,
+NUL bytes, and Windows drive prefixes. `SourceMetadataKey::from_checkout_path`
+strips the caller's checkout root and hashes the exact source bytes with
+`SourceHash`. `SourceMetadataKey::query_key` derives the canonical `QueryKey`
+for retrieving metadata by `(relative_path, SourceHash)`.
+
+### Canonical `SourceMetadata` schema (`"flick:source-metadata:v1"`, schema `1`)
+
+`SourceMetadata` is framed under the D04 canonical CBOR profile as
+`["flick:source-metadata:v1", 1, payload]`:
+
+```text
+payload = [
+  key,               // [relative_path: text, source_hash: bstr(36) (domain 1)]
+  decl_spans,        // [[def_id, source_location], ...] sorted by DefId
+  node_spans,        // [[node_path, source_location], ...] sorted by NodePath
+  docs,              // [[def_id, text], ...] sorted by DefId
+  expansions,        // [expansion_provenance, ...] sorted by ExpansionProvenance
+  text_observations, // [text_observation, ...] sorted by TextObservation
+]
+
+def_id = [origin, module, namespace_tag(0..=2), name, decl_tag(0..=15), null | [pkg, site]]
+node_path = [owner: def_id, steps: [u32, ...]]  // child indices along Expr::each_child
+source_location = [relative_path, start_u32, end_u32, null | [line_u32, utf16_col_u32]]
+expansion_provenance = [plugin_id, [gen_start, gen_end], origin: source_location, [kind_tag, ...]]
+text_observation = [plugin_id, target, [kind_tag, ...], null | source_hash(36), null | text]
+```
+
+`encode_canonical` validates every entry and sorts/deduplicates `expansions`
+and `text_observations` so insertion order never alters the emitted bytes or
+`ArtifactHash`. `decode_canonical` enforces `DecodeLimits`, validates nested
+36-byte `SourceHash` envelopes (rejecting foreign address domains), and rejects
+unsorted or duplicate entries with `MetadataError::NonCanonicalOrder`,
+preserving byte-for-byte round-trip invariance.
+
+Because `NodePath` addresses expressions by `(DefId, child_indices)` along
+`Expr::each_child` rather than by byte spans or local binder names, a cached IR
+item whose `BodyHash` still matches after a formatting edit can re-attach fresh
+locations via `SourceMetadata::rehydrate_item_spans` so diagnostics and
+generated source maps point at the exact shifted tokens.
+
+### Checkout-root remapping
+
+Relocated checkouts of identical sources produce identical `BodyHash`,
+`InterfaceHash`, `CodeHash`, `SourceMetadataKey`, and canonical
+`SourceMetadata` bytes with zero checkout-root strings embedded on the wire.
+`SourceMetadata::remap_checkout_root(&self, new_root: &Path)` materializes
+`RemappedDebugLocations` under `new_root` for declarations, executable nodes,
+expansion origins (`resolve_generated_offset`), human-readable diagnostic
+labels, and relative version-3 source-map paths (`source_map_path(map_dir)`).
+Debug and source-map actions key on both semantic inputs and
+`SourceMetadataKey` via `debug_output_action_key`.
+
+### Text-observing extension input contract
+
+| Input channel (`TextInputKind`) | Wire tag | Observed source data |
+| --- | --- | --- |
+| `RawNames` | `0` | Written source names before alpha-canonicalization |
+| `Comments` | `1` | `///` doc comments or raw source comments |
+| `SourceBytes` | `2` | Exact source file or block bytes (bound via `SourceHash`) |
+
+- Semantic-only queries (`semantic_query_key`) and semantic-only expansions
+  (`expansion_action_key` with empty `observations`) depend solely on semantic
+  references and reject `SourceHash` (`MetadataError::NonSemanticInput`).
+- Any extension or plugin that reads raw written names, comments, or verbatim
+  source bytes must record explicit `TextObservation` entries (and matching
+  `observed_text_kinds` on `ExpansionProvenance`). `expansion_action_key`
+  hashes the canonically sorted observations into the extension's `ActionKey`.
+- Absent (`None`, CBOR `null`) and present-but-empty (`Some("")`, CBOR `""`)
+  observed text are distinct inputs so adding or removing an empty comment
+  never aliases a cached expansion.
+
 ```sh
 cargo test --locked -p flick-core --lib ir::identity::
+cargo test --locked -p flick-core --doc ir::identity
+```
+
+## Canonical type schemes, rows and qualifiers (v1)
+
+Closed checker types, quantified schemes, rows, qualifiers, constraints, and
+checked declaration contracts serialize under the D04 deterministic CBOR profile
+and hash into typed [`TypeHash`](../../flick-core/src/ir/identity/address.rs)
+and `InterfaceHash` addresses. This captures checker-only facts that
+executable `IrType` lowering erases (service, error, capture and region rows,
+`Effects.direct`, `Effects.provides`, `Ownership`, static constraints such as
+`TypeEq`, hidden storage `@stores`, variance, and `@native` conditions).
+[Type encoder](../../flick-core/src/ir/identity/types.rs)
+[Type tests](../../flick-core/src/ir/identity/types_tests.rs)
+[Erasure fixture](../../flick-core/src/ir/identity/types_tests/erasure.rs)
+
+### Framing and domain separation
+
+| Object | Framed D04 CBOR | Typed address |
+| --- | --- | --- |
+| Closed `Type` or scheme (`CanonicalType`) | `["flick:type:v1", 1, type_node]` | `TypeHash::from_payload(bytes)` (domain-separated from nominal `TypeId`, which frames `"flick:type-id:v1"`) |
+| Scheme contract (`CanonicalType::to_interface`) | `["flick:interface:v1", 1, [0, type_node]]` | `InterfaceHash::from_payload(bytes)` |
+| `TypeDef` contract (`canonical_type_def`) | `["flick:interface:v1", 1, [1, type_def_node]]` | `InterfaceHash::from_payload(bytes)` |
+| `Export` contract (`canonical_export`) | `["flick:interface:v1", 1, [2, export_node]]` | `InterfaceHash::from_payload(bytes)` |
+| `Instance` contract (`canonical_instance`) | `["flick:interface:v1", 1, [3, instance_node]]` | `InterfaceHash::from_payload(bytes)` |
+| `ModuleSignature` contract (`canonical_module_signature`) | `["flick:interface:v1", 1, [4, sig_node]]` | `InterfaceHash::from_payload(bytes)` |
+
+Module references (`module_ref`) encode bare module names as `[0, module]`,
+provenance-resolved `ModuleIdentity` entries as `[1, identity_cbor]`
+(preserving generative application identity across `HomExpressionN`
+renumbering), bound/free `$exists:` witnesses as `[2, idx, suffix]` /
+`[3, root, suffix]`, bound/free `$module:` binders as `[4, idx, suffix]` /
+`[5, root, suffix]`, and compiler-internal `$`-prefixed namespaces such as
+`$storage` and `$proof` as `[6, module]`.
+
+### De Bruijn binder canonicalization and wire tags
+
+Quantified variables use lexical De Bruijn indices (`0` = innermost) in
+dedicated binder stacks so alpha-renaming yields byte-identical CBOR:
+
+| Binder space | Introduced by | Encoded metadata |
+| --- | --- | --- |
+| `type_vars` | `Type::Forall.vars`, `Form::{Alias,Service,Class}.params`, `TypeDef.waits` (`$0..$n`), `Instance.vars`, `ModuleRequirement::{Type,Nominal}` params; `Term::Ty` holes | Each `Binder` encodes `[kind_node, ownership_tag]` (`0` = `Unrestricted`, `1` = `Affine`, `2` = `Linear`); `C$Dict` companions track their class binder `C` |
+| `bound_kind_vars` / implicit `Kind::Var` | `Form::Kind.params` (explicit De Bruijn, tag `19`) and implicitly quantified `Kind::Var` (first-appearance index, tag `20`) | Strict-positivity booleans recorded on `Form::Kind` |
+| `existentials` | `Type::Exists.binder` (scopes `body`, not `contract`) | Referenced by `$exists:<binder>[.<suffix>]` in `Type::Con`, `Kind::Named`, and non-field `Elem::Named` |
+| `module_binders` | `ModuleSignature::Parameterized.binder` (scopes `result`, not `parameter`) and non-empty `ModuleRequirement::Module.binder` | Referenced by `$module:<binder>[.<suffix>]` |
+
+Top-level `Type` node tags are fixed positional arrays: `0` (`Con`), `1..=5`
+(`Var`: bound, bound `$Dict`, `Term::Ty` hole, hole `$Dict`, free), `6`
+(`Symbol`), `7` (`Index`), `8` (`App`), `9` (`Fun`), `10` (`Tuple`), `11`
+(`Record`), `12` (`Row`), `13` (`Union`), `14` (`Without`), `15` (`Captured`),
+`16` (`Bounded`), `17` (`Forall`), and `18` (`Exists`). `Effects` encodes as
+`[services, errors, sync, direct, provides_or_null]`, preserving calling
+convention (`direct`) and `Layer.run` provider rows (`provides`) even though
+Rust `Effects::eq` omits them. `Kind` uses tags `0..=20`, `Atom` tags `0..=2`,
+`Elem` tags `0..=7`, and `Form` tags `0..=10` (with `TypeDef` recording
+`[kind, form, variance, native_or_null, waits, ownership]`, normalizing empty
+`Form::Class.param_ownership` to `Unrestricted` per parameter).
+
+### UTF-16 field ordering and unordered normalization
+
+- **Record fields (`Type::Record`):** Nested `Type::Row` tails flatten into one
+  field list and optional tail. Field labels are sorted strictly by ECMAScript
+  UTF-16 code units via `flick_ir::cmp_utf16` (matching `Record.labels`), so
+  numeric-looking labels sort lexicographically (`"02" < "10" < "2"`) and
+  supplementary scalars precede high BMP scalars (`U+10000 < U+E000`). Record
+  field labels are never interpreted as `$exists:` or module paths.
+- **Unordered rows, `Without.gone`, and `Union`:** Service, error, capture,
+  `Live`, and `Provided` entries are sorted canonically **after** De Bruijn
+  indexing (tie-breaking parameterized services by canonical value CBOR) and
+  deduplicated. Nested `Type::Without` nodes flatten and sort/deduplicate
+  `gone`. Commutative, associative, idempotent `Type::Union` nodes flatten,
+  drop empty-row identities, and sort members after De Bruijn indexing while
+  retaining open row tail indices.
+- **Order-preserving constructs:** Function parameter order, `Type::App`
+  argument order, `Type::Tuple` order, evaluation stages (`Pure` / `Sync` /
+  `Runtime`), higher-rank `Forall` scopes and binder order, `Exists` contracts,
+  class constraint order, functional dependencies, `TypeEq` witness argument
+  order, GADT indices, `Type::Index`/`Term` structures, and `TypeDef`/`Form`
+  member lists remain strictly ordered.
+
+### Excluded presentation fields and non-shareable policy
+
+Presentation-only and checker-local bookkeeping fields are excluded so
+formatting, spans, diagnostic hints, and process-local scope counters never
+affect `TypeHash` or `InterfaceHash`: `Effects.written`, `Row.written`,
+`Captured.elided`, `Type::Exists.scope`, `Body.at`, `Body.branches`,
+`Export.at`, `Export.via`, and `Instance.name`.
+
+Unresolved or checker-local nodes are **never** hashed and always return
+`Err(NonCanonical)`:
+
+| Encountered construct | Error variant |
+| --- | --- |
+| `Type::Meta`, `Kind::Meta`, `Atom::Meta`, or unresolved `Term::Op` subtraction (`"?n"`) | `NonCanonical::UnresolvedMeta` |
+| `Type::Skolem` or `Atom::Skolem` | `NonCanonical::Skolem` |
+| `Type::Error` | `NonCanonical::Error` |
+| Module absent from a supplied provenance map (`*_with_provenance`) | `NonCanonical::MissingProvenance(module)` |
+
+```sh
+export FLICK_STD_PATH="$PWD/packages/std"
+cargo test --locked -p flick-core --lib ir::identity::
+cargo test --locked -p flick-core --lib types::ir_types::
+cargo test --locked -p flick-core --lib layer_tests
 cargo test --locked -p flick-core --doc ir::identity
 ```

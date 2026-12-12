@@ -2,6 +2,13 @@
 // its takers with a typed error.
 module App.Main exposing (main)
 
+import Host
+import Platform
+import Duration
+import Queue
+import Effect
+import NonEmpty
+
 type error Broken = Broken String
 
 unexpected : Failure e ->{Host.Console} Unit

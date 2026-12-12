@@ -254,6 +254,8 @@ fn fmt_rejects_repl_only_let_bang_without_panicking() {
 
 const LONG: &str = "module App.Main exposing (main)
 
+import Host
+
 bump : List Int -> List Int
 let bump xs = List.map (fun x ->   x + 1) xs
 

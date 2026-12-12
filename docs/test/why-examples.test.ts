@@ -42,7 +42,7 @@ for (const [index, example] of cases.entries()) {
     try {
       const file = path.join(dir, "Main.fl");
       const stdout = path.join(dir, "Main.stdout");
-      writeFileSync(file, `module Main exposing (main)\n\n${source}\n\nmain : Unit ->{Host.Console} Unit\nlet main () =\n${example.body}\n`);
+      writeFileSync(file, `module Main exposing (main)\n\nimport Host\nimport Platform\n\n${source}\n\nmain : Unit ->{Host.Console} Unit\nlet main () =\n${example.body}\n`);
       writeFileSync(stdout, example.output);
       verifyExample(name, file, "run", stdout);
     } finally {

@@ -148,9 +148,8 @@ impl<'p> TypeCatalog<'p> {
         module: &str,
         name: &str,
     ) -> Option<(Primitive, Option<usize>)> {
-        if module == "Bytes" && name == "Bytes" && !self.declared_roles.contains("bytes") {
-            return Some((Primitive::Bytes, Some(0)));
-        }
+        // only the language's `Prelude` falls back by name: `Bytes` is std's,
+        // found by its role, and a program's own module `Bytes` is ordinary
         if module != "Prelude" {
             return None;
         }

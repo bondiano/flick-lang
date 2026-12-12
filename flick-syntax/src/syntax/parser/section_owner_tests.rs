@@ -190,7 +190,10 @@ fn a_section_that_names_no_function_offers_its_repairs() {
             ("make `_` the same parameter as `_1`", "(_1 - _1)"),
         ])
     );
-    assert_eq!(repaired("(_)"), pairs(&[("write `identity`", "identity")]));
+    assert_eq!(
+        repaired("(_)"),
+        pairs(&[("write `fun x -> x`", "fun x -> x")])
+    );
     assert_eq!(
         repaired("(_4 - _2 * _4)"),
         pairs(&[("number them from `_1` without gaps", "(_2 - _1 * _2)")])

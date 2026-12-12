@@ -3,6 +3,10 @@ private module Fln.ValueOps exposing (..)
 
 import Fln.Lex
 import Fln.Lex.Text as LexText
+import Float
+import List
+import Result
+import String
 
 type RenderView a =
   | Leaf (Result String String)

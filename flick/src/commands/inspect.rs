@@ -19,6 +19,7 @@ use flick_core::projection::Projected;
 use flick_core::source::{FileId, SourceMap};
 use flick_core::types::{
     builtin_sources, builtins, builtins_of, decl_param_names, format_interface_summary,
+    implicit_package_of,
 };
 use flick_core::{ir, projection, syntax};
 
@@ -251,11 +252,13 @@ pub fn inspect(options: &InspectArguments, explicit: Option<&str>) -> Outcome {
         Ok(c) => c,
         Err(outcome) => return outcome,
     };
+    // a built-in module is no file of a library's, though its sources have it
     if !checked
         .compilation
         .modules
         .iter()
         .any(|m| m.name == options.module)
+        && implicit_package_of(&options.module).is_none()
     {
         let rel = project::module_path(&options.module);
         if let Some(path) = checked

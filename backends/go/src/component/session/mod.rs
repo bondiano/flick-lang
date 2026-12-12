@@ -16,15 +16,13 @@ use flick_backend_support::Known;
 use flick_ir::{IrType, ItemKind, Module, Program};
 use serde::{Deserialize, Serialize};
 
+use super::data::{BINDINGS, binding_tables};
 use super::{Go, failure};
 use crate::codegen::session::{
     CachedPhraseInput, LetBangMode, ModuleGenMeta, SessionCompilePlan, SessionStep, StepAction,
     go_session,
 };
-use crate::codegen::{
-    Bindings, GO_BINDING_TABLES, GO_SUM, Input, PACKAGES, Package, RUNTIME, Unsupported,
-    go_mod_with_deps,
-};
+use crate::codegen::{GO_SUM, Input, PACKAGES, Package, RUNTIME, Unsupported, go_mod_with_deps};
 
 const RUNNER_GO_MOD: &str = include_str!("../../../session/go.mod");
 const RUNNER_CBOR_GO: &str = include_str!("../../../session/cbor.go");
@@ -185,7 +183,11 @@ impl BackendSession for Go {
         let (lines_owned, sources_owned) = build_source_line_tables(&program, request);
         let lines: Vec<&[u32]> = lines_owned.iter().map(Vec::as_slice).collect();
         let sources: Vec<&str> = sources_owned.iter().map(String::as_str).collect();
-        let bindings = Bindings::parse(GO_BINDING_TABLES.iter().map(|(_, text)| *text));
+        // the tables of the session's packages, as a build's resources
+        let tables = (request.options.iter())
+            .filter(|o| o.key.starts_with(BINDINGS))
+            .map(|o| (o.key.as_str(), o.value.clone()));
+        let bindings = binding_tables(tables)?;
         let foreign = BTreeMap::new();
 
         let compiled = go_session(

@@ -73,6 +73,7 @@ pub fn diff(old: &[Interface], new: &[Interface]) -> Vec<ModuleChanges> {
                 (None, Some(_)) => vec![Change::Added(format!("module {module}"))],
                 (Some(o), Some(n)) => [
                     exports(o, n),
+                    qualifiers(o, n),
                     instances(o, n),
                     static_members(o, n),
                     support_types(o, n),
@@ -85,6 +86,17 @@ pub fn diff(old: &[Interface], new: &[Interface]) -> Vec<ModuleChanges> {
                 changes,
             })
         })
+        .collect()
+}
+
+/// The modules a module exposes as `module M`: importers reach each by
+/// its path, so removing one breaks them as removing an export does.
+fn qualifiers(old: &Interface, new: &Interface) -> Vec<Change> {
+    let label = |path: &String| format!("exposing module {path}");
+    let removed = (old.qualifiers.iter()).filter(|q| !new.qualifiers.contains(q));
+    let added = (new.qualifiers.iter()).filter(|q| !old.qualifiers.contains(q));
+    (removed.map(|q| Change::Removed(label(q))))
+        .chain(added.map(|q| Change::Added(label(q))))
         .collect()
 }
 

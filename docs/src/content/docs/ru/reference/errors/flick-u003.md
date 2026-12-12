@@ -1,6 +1,6 @@
 ---
 title: "FLICK-U003"
-source_hash: "801b4ee8e6b12de6"
+source_hash: "ad72fbfc87d2354e"
 ---
 
 Сериализуемый атом известен реестру по своему ключу, и
@@ -13,6 +13,10 @@ source_hash: "801b4ee8e6b12de6"
 состоянию там; `Atom.serializable_family` даёт один атом на ключ.
 
 ```flick
+import Atom
+import Codec
+import Schema
+
 count : Atom.Writable Float
 let count = Atom.serializable (Codec.json Schema.number) (Atom.make 0)
 

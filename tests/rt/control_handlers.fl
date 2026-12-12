@@ -2,6 +2,9 @@
 // output Go gives, a second `resume` a defect.
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 effect Emit a =
   control emit : a ->{} Unit
 

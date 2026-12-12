@@ -9,6 +9,10 @@ import Codec
 import Database exposing (Database)
 import Schema
 import Sql exposing (Pg, EncodeError, DbError, DecodeError)
+import Int
+import List
+import Option
+import String
 
 /// A step: its version, above that of the step before it, a name for the
 /// record, and its statements, run in order.

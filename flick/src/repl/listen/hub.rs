@@ -12,7 +12,8 @@ use serde_json::{Value, json};
 
 use super::handlers::{
     ERR_METHOD_NOT_FOUND, handle_complete, handle_describe, handle_eval, handle_eval_buffer,
-    handle_history, handle_inspect, handle_restart, handle_set_backend, handle_type_at,
+    handle_history, handle_inspect, handle_phrase_at, handle_restart, handle_set_backend,
+    handle_type_at,
 };
 use crate::lsp::protocol;
 use crate::repl::engine::ReplEngine;
@@ -205,6 +206,7 @@ fn dispatch_job<E: ReplEngine>(
         "describe" => Ok(handle_describe(engine)),
         "eval" => handle_eval(engine, params, interrupt, clients),
         "evalBuffer" => handle_eval_buffer(engine, params, interrupt, clients),
+        "phraseAt" => handle_phrase_at(params),
         "complete" => handle_complete(engine, params),
         "typeAt" | "hover" => handle_type_at(engine, params),
         "inspect" => handle_inspect(engine, params),

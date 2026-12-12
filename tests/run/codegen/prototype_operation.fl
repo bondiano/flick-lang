@@ -1,6 +1,9 @@
 // Legal operation names are own fields, not JavaScript prototype setters.
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 effect Proto =
   __proto__ : Unit ->{} Int
 

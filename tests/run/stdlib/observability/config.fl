@@ -5,6 +5,13 @@
 // `Host.Environment` lists, for `from_config` and every exporter.
 module App.Main exposing (main)
 
+import Tracer
+import Host
+import ConfigProvider
+import Otlp
+import Effect
+import Platform
+
 start : Unit ->{Async} Float
 foreign start from "./receiver.mjs" "start"
   arity 0

@@ -11,6 +11,9 @@ use super::common::{flick_in, project};
 
 const ALLOC_FLICK: &str = r#"module App exposing (main, make_record, read_x, bump_x)
 
+import Host
+import Platform
+
 type alias Point = { x : Float; y : Float }
 
 make_record : Float -> Float -> Point
@@ -153,6 +156,16 @@ func TestCompiledClosedRecordAllocs(t *testing.T) {
 "#;
 
 const SEMANTICS_FLICK: &str = r##"module App exposing (main)
+
+import Pool
+import Host
+import Codec
+import Json
+import Arbitrary
+import Platform
+import Ref
+import List
+import String
 
 opaque type alias UserId = Int
 

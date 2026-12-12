@@ -920,6 +920,8 @@ let f b =
 ### An annotation with `forall` bypasses (Let-Sig)
 
 ```flick
+import Ref
+
 hole : Unit ->{} String
 let hole () =
   let cell : forall a. Ref (Option a) = Ref.make None
@@ -1104,6 +1106,8 @@ let program () =
 ### Order comparison on records
 
 ```flick
+import Ref
+
 let program () = { a = ((), ""); b = 0 } < { a = ((), "x"); b = 0 }
 ```
 

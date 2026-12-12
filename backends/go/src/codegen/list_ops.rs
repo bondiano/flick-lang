@@ -35,6 +35,7 @@ impl<'a> Gen<'a> {
                     | "String"
                     | "String.Core"
                     | "Instances"
+                    | "Std.Base"
                     | "NonEmpty"
             )
             || self.input.own_module(module).is_some()

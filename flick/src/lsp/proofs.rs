@@ -21,6 +21,7 @@ impl Server {
             if self.pending.contains_key(&context) {
                 pending = true;
             } else if let Some(snapshot) = self.snapshots.get(&context) {
+                snapshot.enter();
                 snapshot_generation = Some(snapshot.generation);
                 let offset = protocol::offset(text, position);
                 proof = snapshot.file(&path).and_then(|file| {

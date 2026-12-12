@@ -45,13 +45,15 @@ impl Wanted {
     }
 }
 
-/// What the project, each implicit package and each library of `packages`
-/// ask for, in that order. An implicit package's manifest is no file of this
-/// run, so its requirement points at no place of it.
+/// What the project, each implicit package of its graph and each library of
+/// `packages` ask for, in that order. An implicit package's manifest is no
+/// file of this run, so its requirement points at no place of it.
 pub(super) fn closure(project: &Project, packages: &Packages) -> Vec<Wanted> {
     let own = project.config.target_dependencies.iter();
-    let implicit =
-        types::implicit_target_dependencies().map(|(by, target, name, version)| Wanted {
+    let graph = types::with_uses(project.config.dependencies.iter().map(|d| d.name.as_str()));
+    let implicit = (types::implicit_target_dependencies())
+        .filter(|(by, ..)| graph.contains(by))
+        .map(|(by, target, name, version)| Wanted {
             target: target.to_owned(),
             name: name.to_owned(),
             version: version.to_owned(),

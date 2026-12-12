@@ -2,6 +2,9 @@
 // two or more are the children of one `Ui.fragment`.
 module App.Siblings exposing (..)
 
+import Atom
+import Ui.Event
+
 title : String -> Ui
 let title shown = ui { heading (text shown) }
 

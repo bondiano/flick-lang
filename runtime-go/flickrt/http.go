@@ -38,7 +38,7 @@ func HttpServe(fb *Fiber, options, handler Value) Value {
 	if err != nil {
 		return Fail(NewData(serveErrorTag, err.Error()))
 	}
-	concurrent.Store(true)
+	markConcurrent()
 	serving := *fb
 	requests := newHTTPRequests()
 	ups := newUpgrades()

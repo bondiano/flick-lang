@@ -3,6 +3,12 @@
 // the file system carries the message Node gives it.
 module App.Main exposing (main)
 
+import Host
+import Platform
+import Duration
+import Effect
+import File
+
 type error Oops = Oops String
 
 say : String ->{Host.Console} Unit
