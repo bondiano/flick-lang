@@ -107,6 +107,8 @@ impl<'a> Gen<'a> {
             mem::replace(&mut self.generator, false),
             mem::replace(&mut self.returns, types.result().cloned()),
             self.go_types.clone(),
+            self.local_funcs.clone(),
+            self.raw_origins.clone(),
         );
         let looping = target.filter(|t| {
             jumpable(params, Calls::Direct)
@@ -115,20 +117,7 @@ impl<'a> Gen<'a> {
         let result = match looping {
             None => {
                 let (stmts, heads) = self.block(|g| {
-                    let heads = g.bind_params(params, types);
-                    for (i, p) in params.iter().enumerate() {
-                        // a parameter of a Go type is that type from the start
-                        if let Pat::Bind(name) = &p.pat {
-                            match types.param(i) {
-                                Some(gt) => {
-                                    g.go_types.insert(name.clone(), gt.clone());
-                                }
-                                None => {
-                                    g.go_types.remove(name);
-                                }
-                            }
-                        }
-                    }
+                    let heads = g.bind_params(params, types, body);
                     g.tail_expr(body);
                     heads
                 });
@@ -193,7 +182,14 @@ impl<'a> Gen<'a> {
                 (heads, stmts)
             }
         };
-        (self.tail, self.generator, self.returns, self.go_types) = saved;
+        (
+            self.tail,
+            self.generator,
+            self.returns,
+            self.go_types,
+            self.local_funcs,
+            self.raw_origins,
+        ) = saved;
         result
     }
 
@@ -274,6 +270,7 @@ impl<'a> Gen<'a> {
         for (k, (_, params, body)) in functions.iter().enumerate() {
             // local names are unique only within a definition
             self.go_types.clear();
+            self.local_funcs.clear();
             let tail = Tail {
                 members: members.clone(),
                 current: k,
@@ -287,6 +284,7 @@ impl<'a> Gen<'a> {
             cases.push(statement(a, docvec![a, "case ", k, ":", stmts]));
         }
         self.go_types.clear();
+        self.local_funcs.clear();
         self.fiber = None;
         self.context = None;
         let mut heads = vec!["fb *flickrt.Fiber".to_owned(), "state int".to_owned()];

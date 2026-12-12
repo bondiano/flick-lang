@@ -109,7 +109,7 @@ impl OptRepr {
     }
 }
 
-fn opt_as_fn(repr: &OptRepr) -> String {
+pub(super) fn opt_as_fn(repr: &OptRepr) -> String {
     match repr {
         OptRepr::BoolSentinel => "flickrt.AsOptBool".to_owned(),
         OptRepr::RefSentinel => "flickrt.AsOptRef".to_owned(),

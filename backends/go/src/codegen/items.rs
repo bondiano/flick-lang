@@ -30,6 +30,7 @@ impl<'a> Gen<'a> {
         let a = self.a;
         // local names are unique only within a definition
         self.go_types.clear();
+        self.local_funcs.clear();
         // whether the declaration made now holds a `//line` directive
         let lines = self.lines;
         match &item.kind {
@@ -136,6 +137,7 @@ impl<'a> Gen<'a> {
         let a = self.a;
         let lines = self.lines;
         self.go_types.clear();
+        self.local_funcs.clear();
         self.set_conv_item(&info.name, Some(span));
         let id = a.alloc_str(&names::instance(self.module, &info.name));
         let dicts = self.bind_givens(&info.context);
@@ -287,6 +289,7 @@ impl<'a> Gen<'a> {
         };
         for (name, value) in methods {
             self.go_types.clear();
+            self.local_funcs.clear();
             let v = self.method_entry(&this, name, value);
             self.emit(call(a, "d.Set", [self.string(name), v]));
         }

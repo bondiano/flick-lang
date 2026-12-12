@@ -8,6 +8,7 @@ use crate::inline::used_outer_locals;
 use flick_backend_support::tail::Target;
 use flick_pretty::{Document, DocumentArena, docvec};
 
+use super::go_type::{GoType, Typed};
 use super::layout::{
     Code, StmtItem, block, call, closure, finish_stmts, signature, single, statement,
 };
@@ -244,12 +245,44 @@ impl<'a> Gen<'a> {
     }
 
     /// Binds the parameters of a function to Go parameter names; a pattern
-    /// is destructured into the current statements.
-    pub(super) fn bind_params(&mut self, params: &[Param], types: &Types) -> Vec<&'a str> {
+    /// is destructured into the current statements, and an untyped `GoType::List`
+    /// parameter used as a typed slice in `body` is unboxed once at entry.
+    pub(super) fn bind_params(
+        &mut self,
+        params: &[Param],
+        types: &Types,
+        body: &Expr,
+    ) -> Vec<&'a str> {
         let mut heads = Vec::new();
         for (i, p) in params.iter().enumerate() {
             let name = match &p.pat {
-                Pat::Bind(n) => self.a.alloc_str(&names::local(n)),
+                Pat::Bind(n) => {
+                    self.local_funcs.remove(n);
+                    self.raw_origins.remove(n);
+                    if let Some(gt) = types.param(i) {
+                        self.go_types.insert(n.clone(), gt.clone());
+                        self.a.alloc_str(&names::local(n))
+                    } else if let Some(gt @ GoType::List(_)) = self.go_type_of(p.ty.as_deref())
+                        && self.expr_uses_as_typed_list(n, body, None)
+                    {
+                        let t = self.temp();
+                        let unboxed = self.coerce(
+                            Typed {
+                                code: self.code(t),
+                                ty: None,
+                            },
+                            Some(&gt),
+                        );
+                        self.bind_typed(n, unboxed, Some(gt));
+                        if !super::list_fold::expr_binds_name(body, n) {
+                            self.raw_origins.insert(n.clone(), t);
+                        }
+                        t
+                    } else {
+                        self.go_types.remove(n);
+                        self.a.alloc_str(&names::local(n))
+                    }
+                }
                 Pat::Wild | Pat::Lit(Lit::Unit) => "_",
                 pat => {
                     let t = self.temp();
@@ -264,9 +297,21 @@ impl<'a> Gen<'a> {
                         let unboxed = gt.unbox_doc(self.a, self.a.text(t));
                         self.emit(docvec![self.a, "var ", u, " ", go_ty, " = ", unboxed]);
                         self.emit_guard(u);
-                        self.destructure_with_types(pat, self.a.text(u), Some(gt), &p.binder_types);
+                        self.destructure_with_types_and_list_use(
+                            pat,
+                            self.a.text(u),
+                            Some(gt),
+                            &p.binder_types,
+                            |g, n| g.expr_uses_as_typed_list(n, body, None),
+                        );
                     } else {
-                        self.destructure_with_types(pat, self.a.text(t), sub_ty, &p.binder_types);
+                        self.destructure_with_types_and_list_use(
+                            pat,
+                            self.a.text(t),
+                            sub_ty,
+                            &p.binder_types,
+                            |g, n| g.expr_uses_as_typed_list(n, body, None),
+                        );
                     }
                     t
                 }

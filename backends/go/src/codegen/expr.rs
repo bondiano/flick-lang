@@ -201,16 +201,7 @@ impl<'a> Gen<'a> {
                     ty,
                 }
             }
-            ExprKind::Local(name) => match want {
-                Want::Value if self.raw_origins.contains_key(name) => Typed {
-                    code: self.code(self.raw_origins[name]),
-                    ty: None,
-                },
-                _ => Typed {
-                    code: self.code(&names::local(name)),
-                    ty: self.go_types.get(name).cloned(),
-                },
-            },
+            ExprKind::Local(name) => self.local_expr(name, want),
             // not atomic: an operand after it that assigns it is ordered after the read
             ExprKind::Var(name) => Typed {
                 code: Code::from(a.text(a.alloc_str(&names::local(name)))),
@@ -334,8 +325,11 @@ impl<'a> Gen<'a> {
     ) -> Typed<'a> {
         let a = self.a;
         let test = self.expr_bool(cond).doc;
+        let saved_funcs = self.local_funcs.clone();
         let (mut then_stmts, then_val) = self.block(|g| g.eval(then, want));
+        self.local_funcs = saved_funcs.clone();
         let (mut other_stmts, other_val) = self.block(|g| g.eval(other, want));
+        self.local_funcs = saved_funcs;
         let r_ty = match want {
             Want::Exact(gt) => Some(gt.clone()),
             Want::Value => {
@@ -427,8 +421,11 @@ impl<'a> Gen<'a> {
             }
             ExprKind::If(cond, then, other) => {
                 let test = self.expr_bool(cond).doc;
+                let saved_funcs = self.local_funcs.clone();
                 let (then, ()) = self.block(|g| g.tail_expr(then));
+                self.local_funcs = saved_funcs.clone();
                 let (other, ()) = self.block(|g| g.tail_expr(other));
+                self.local_funcs = saved_funcs;
                 self.emit(if_else(self.a, test, then, other));
             }
             ExprKind::Match(scrutinee, arms) => {

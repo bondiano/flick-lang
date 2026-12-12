@@ -162,6 +162,7 @@ impl<'a> Gen<'a> {
                     a.text(err),
                     None,
                     &arm.pat,
+                    &arm.binder_types,
                     arm.guard.as_ref(),
                     &arm.body,
                     |g, value| {

@@ -104,6 +104,7 @@ impl<'a> Gen<'a> {
         self.emit(docvec![self.a, "var ", l, " ", go_ty, " = ", value]);
         self.emit_guard(l);
         self.raw_origins.remove(name);
+        self.local_funcs.remove(name);
         match ty {
             Some(gt) => {
                 self.go_types.insert(name.to_owned(), gt);
@@ -234,6 +235,10 @@ impl<'a> Gen<'a> {
     pub(super) fn typed_head(&self, head: &Expr) -> Option<(&'a str, Types, usize)> {
         let method;
         let (module, name, dicts) = match &head.kind {
+            ExprKind::Local(name) => {
+                let lf = self.local_direct_shape(name)?;
+                return Some((lf.var, lf.types, lf.params));
+            }
             ExprKind::Global { module, name, .. } => (module, name, 0),
             ExprKind::Dicts(inner, dicts) => match &inner.kind {
                 ExprKind::Global { module, name, .. } => (module, name, dicts.len()),
@@ -318,6 +323,11 @@ impl<'a> Gen<'a> {
         }
         if let Some(lt) = self.list_call_result_ty(e, head, given, last_arg, extra) {
             return Some(lt);
+        }
+        if let ExprKind::Local(name) = &head.kind
+            && extra.iter().any(|(k, _)| k == name)
+        {
+            return None;
         }
         let (_, types, params) = self.typed_head(head)?;
         (given == params).then(|| types.result().cloned()).flatten()

@@ -214,9 +214,24 @@ impl Gen<'_> {
             return self.predict_go_type(result, extra);
         }
         let mut scoped: Vec<(&str, Option<GoType>)> = extra.to_vec();
-        for stmt in stmts {
+        for (i, stmt) in stmts.iter().enumerate() {
+            let rest = &stmts[i + 1..];
             match stmt {
-                Stmt::Let { pat, value, .. } => {
+                Stmt::Let {
+                    pat: Pat::Bind(name),
+                    binder_types,
+                    value,
+                } => {
+                    let rhs_ty = self.predict_go_type(value, &scoped).or_else(|| {
+                        self.should_unbox_let_list(name, binder_types, value, rest, result)
+                    });
+                    scoped.push((name.as_str(), rhs_ty));
+                }
+                Stmt::Let {
+                    pat,
+                    binder_types,
+                    value,
+                } => {
                     let rhs_ty = self.predict_go_type(value, &scoped);
                     let bound = self.pat_go_types(pat, rhs_ty.as_ref());
                     let mut binders = Vec::new();
@@ -225,7 +240,12 @@ impl Gen<'_> {
                         let b_ty = bound
                             .iter()
                             .find(|(k, _)| *k == b)
-                            .map(|(_, gt)| gt.clone());
+                            .map(|(_, gt)| gt.clone())
+                            .or_else(|| {
+                                self.pattern_binder_unbox_type(b, binder_types, || {
+                                    self.rest_uses_as_typed_list(b, rest, result)
+                                })
+                            });
                         scoped.push((b, b_ty));
                     }
                 }
@@ -392,15 +412,9 @@ impl Gen<'_> {
                         .rev()
                         .find_map(|(k, v)| (*k == b).then(|| v.clone()))
                         .or_else(|| {
-                            let (_, bty) = arm
-                                .binder_types
-                                .iter()
-                                .filter(|_| self.specialized)
-                                .find(|(n, _)| n == b)?;
-                            match self.go_type_of(Some(bty)) {
-                                Some(gt @ GoType::Record(_)) => Some(gt),
-                                _ => None,
-                            }
+                            self.pattern_binder_unbox_type(b, &arm.binder_types, || {
+                                self.expr_uses_as_typed_list(b, &arm.body, arm.guard.as_ref())
+                            })
                         });
                     scoped.push((b, found));
                 }

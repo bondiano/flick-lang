@@ -52,12 +52,15 @@ mod list_fold;
 mod list_loops;
 mod list_ops;
 mod list_ops_cb;
+mod list_ops_get;
 mod list_ops_more;
 mod list_ops_search;
 mod list_spec;
 mod list_typed;
 mod list_typed_loops;
+mod list_use;
 mod local_array;
+mod local_fun;
 mod loops;
 mod main_file;
 pub(crate) mod names;
@@ -189,6 +192,8 @@ struct Gen<'a> {
     /// The locals of the definition being emitted whose Go type is not
     /// `flickrt.Value` (native scalars or typed `Option` layouts).
     go_types: HashMap<String, go_type::GoType>,
+    /// In-scope local `Stmt::Fun` bindings emitted as typed Go function variables.
+    local_funcs: HashMap<String, local_fun::LocalFunc<'a>>,
     /// Erased `flickrt.Value` loop element temporaries from which immutable
     /// locals were unboxed, reused directly in `Want::Value` position.
     raw_origins: HashMap<String, &'a str>,
@@ -261,6 +266,7 @@ impl<'a> Gen<'a> {
             grouped: HashMap::new(),
             sources: BTreeMap::new(),
             go_types: HashMap::new(),
+            local_funcs: HashMap::new(),
             raw_origins: HashMap::new(),
             once: Vec::new(),
             settled: None,
