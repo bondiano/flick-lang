@@ -5,14 +5,15 @@
 use std::str;
 
 use super::layout::{
-    OBJ_BOXED_AGG, OBJ_BOXED_F64, OBJ_CLOSURE, OBJ_DICT, OBJ_FLAG_AGGREGATE, OBJ_I64,
-    OBJ_KIND_MASK, OBJ_LIST_SLICE, OBJ_RECORD, OBJ_STRING, OBJ_TAGGED, OBJ_U64, OBJ_UTF16, val_ptr,
+    OBJ_BOXED_AGG, OBJ_BOXED_F64, OBJ_CLOSURE, OBJ_DICT, OBJ_FLAG_AGGREGATE, OBJ_FLAG_STRING_ASCII,
+    OBJ_I64, OBJ_KIND_MASK, OBJ_LIST_SLICE, OBJ_RECORD, OBJ_STRING, OBJ_TAGGED, OBJ_U64, OBJ_UTF16,
+    val_ptr,
 };
 use super::runtime_unmarshal::UnmarshalWork;
 use crate::engine::native::backend::ArenaHost;
 use crate::engine::native::hooks::RegionBailoutKind;
 use crate::engine::opcode::Prepared as EnginePrepared;
-use crate::reference::{Data, Heap, Value};
+use crate::reference::{AsciiState, Data, Heap, Value};
 
 #[expect(
     clippy::too_many_lines,
@@ -37,8 +38,13 @@ pub(super) fn visit_ptr(
             let s = str::from_utf8(&bytes)
                 .map_err(|_| RegionBailoutKind::UnrepresentableValue)?
                 .to_owned();
+            let ascii_state = if (hdr0 & OBJ_FLAG_STRING_ASCII) != 0 {
+                AsciiState::Ascii
+            } else {
+                AsciiState::Unknown
+            };
             let val = heap
-                .try_allocate(Data::String(s))
+                .try_alloc_string(s, ascii_state)
                 .map_err(|_| RegionBailoutKind::Guard)?;
             results.push(val);
         }

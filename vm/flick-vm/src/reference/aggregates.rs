@@ -133,6 +133,9 @@ impl Heap {
             self.stats.frees += 1;
             self.stats.live_objects -= 1;
             self.live_bytes = self.live_bytes.saturating_sub(freed.bytes);
+            if freed.ascii_state == AsciiState::NonAscii {
+                self.evict_utf16_cache(token.id.index);
+            }
             let Data::BoxedAggregate { value, .. } = freed.data else {
                 unreachable!("verified boxed aggregate");
             };

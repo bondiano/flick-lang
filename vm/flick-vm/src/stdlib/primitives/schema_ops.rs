@@ -54,8 +54,8 @@ pub(super) fn run(
             Ok(Value::Bool(schema_data::is_email(&s)))
         }
         SchemaIntrinsic::CheckNonEmpty => {
-            let units = heap.utf16_units(&args[0])?;
-            Ok(Value::Bool(!units.is_empty()))
+            let len = heap.utf16_len_readonly(&args[0])?;
+            Ok(Value::Bool(len > 0))
         }
         SchemaIntrinsic::CheckPositive => match args[0] {
             Value::Float(f) => Ok(Value::Bool(f > 0.0)),

@@ -55,6 +55,7 @@ pub(crate) const OBJ_LIST_ITER: u32 = 13;
 
 pub(crate) const OBJ_KIND_MASK: u32 = 0xFF;
 pub(crate) const OBJ_FLAG_AGGREGATE: u32 = 1 << 8;
+pub(crate) const OBJ_FLAG_STRING_ASCII: u32 = 1 << 9;
 pub(crate) const OBJ_FLAG_FORWARDED: u32 = 1 << 31;
 
 /// Fixed scratch buffer below `ARENA_START` (`0x1000`) for multi-arg `"flick_vm"` calls.

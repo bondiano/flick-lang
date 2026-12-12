@@ -58,9 +58,16 @@ pub(super) fn binary(
             Value::Bool(if op == BinOp::And { *a && *b } else { *a || *b })
         }
         BinOp::Concat => {
-            let mut units = heap.utf16_units(left)?;
-            units.extend(heap.utf16_units(right)?);
-            heap.alloc_utf16(units)
+            if let (Ok(a), Ok(b)) = (heap.string(left), heap.string(right)) {
+                let mut out = String::with_capacity(a.len() + b.len());
+                out.push_str(a);
+                out.push_str(b);
+                heap.allocate(Data::String(out))
+            } else {
+                let mut units = heap.utf16_units(left)?;
+                units.extend(heap.utf16_units(right)?);
+                heap.alloc_utf16(units)
+            }
         }
         BinOp::ListConcat => return list_concat(heap, left, right),
     })

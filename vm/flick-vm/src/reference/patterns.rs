@@ -564,8 +564,8 @@ fn literal_matches(
                 charge(fuel, l.len().saturating_add(r.len()))?;
                 Ok(l == r)
             } else {
-                let units = heap.utf16_units(value)?;
-                charge(fuel, l.len().saturating_add(units.len()))?;
+                let unit_len = heap.utf16_len_readonly(value)?;
+                charge(fuel, l.len().saturating_add(unit_len))?;
                 Ok(false)
             }
         }

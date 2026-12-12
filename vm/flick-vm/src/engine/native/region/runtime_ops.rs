@@ -14,11 +14,11 @@ use flick_core::numeric::{
 
 use super::layout::{
     BAILOUT_ARENA_LIMIT, BAILOUT_GUARD, BAILOUT_TRAP, OBJ_BOXED_AGG, OBJ_BOXED_F64,
-    OBJ_FLAG_AGGREGATE, OBJ_I64, OBJ_KIND_MASK, OBJ_LIST_SLICE, OBJ_STRING, OBJ_TAGGED, OBJ_U64,
-    OBJ_UTF16, RegionTables, SMALL_FLOAT32, SMALL_INT8, SMALL_INT16, SMALL_UINT8, SMALL_UINT16,
-    SMALL_UINT32, TAG_BOOL, TAG_INT, TAG_MASK, TAG_NOMINAL, TAG_PTR, TAG_SMALL_NUM, is_tagged,
-    nominal_inner_tag, nominal_tag_id, val_bool, val_int, val_payload32, val_ptr, val_small_num,
-    val_tag,
+    OBJ_FLAG_AGGREGATE, OBJ_FLAG_STRING_ASCII, OBJ_I64, OBJ_KIND_MASK, OBJ_LIST_SLICE, OBJ_STRING,
+    OBJ_TAGGED, OBJ_U64, OBJ_UTF16, RegionTables, SMALL_FLOAT32, SMALL_INT8, SMALL_INT16,
+    SMALL_UINT8, SMALL_UINT16, SMALL_UINT32, TAG_BOOL, TAG_INT, TAG_MASK, TAG_NOMINAL, TAG_PTR,
+    TAG_SMALL_NUM, is_tagged, nominal_inner_tag, nominal_tag_id, val_bool, val_int, val_payload32,
+    val_ptr, val_small_num, val_tag,
 };
 use super::runtime_cmp::{values_equal, values_order, values_same};
 use crate::engine::native::backend::ArenaHost;
@@ -172,6 +172,46 @@ impl<'a> ArenaCtx<'a> {
         self.write_u32(ptr + 4, 0);
         self.write_u64(ptr + 8, bits);
         Some(val_ptr(ptr))
+    }
+
+    pub(crate) fn string_utf16_len(&mut self, val: u64) -> Option<usize> {
+        if !is_tagged(val) || val_tag(val) != TAG_PTR {
+            return None;
+        }
+        let ptr = val_payload32(val);
+        let hdr = self.read_u32(ptr)?;
+        let len = self.read_u32(ptr + 4)? as usize;
+        match hdr & OBJ_KIND_MASK {
+            OBJ_UTF16 => Some(len),
+            OBJ_STRING => {
+                if (hdr & OBJ_FLAG_STRING_ASCII) != 0 {
+                    return Some(len);
+                }
+                let bytes = self.read_bytes(ptr + 8, len)?;
+                if bytes.is_ascii() {
+                    self.write_u32(ptr, hdr | OBJ_FLAG_STRING_ASCII);
+                    Some(len)
+                } else {
+                    let s = str::from_utf8(&bytes).ok()?;
+                    Some(s.encode_utf16().count())
+                }
+            }
+            _ => None,
+        }
+    }
+
+    pub(crate) fn read_string_utf8(&self, val: u64) -> Option<String> {
+        if !is_tagged(val) || val_tag(val) != TAG_PTR {
+            return None;
+        }
+        let ptr = val_payload32(val);
+        let hdr = self.read_u32(ptr)?;
+        if (hdr & OBJ_KIND_MASK) != OBJ_STRING {
+            return None;
+        }
+        let len = self.read_u32(ptr + 4)? as usize;
+        let bytes = self.read_bytes(ptr + 8, len)?;
+        String::from_utf8(bytes).ok()
     }
 
     pub(crate) fn read_utf16(&self, val: u64) -> Option<Vec<u16>> {
