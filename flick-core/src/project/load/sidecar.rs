@@ -12,9 +12,9 @@ use flick_ir::Program;
 use super::{Compilation, Compiled};
 use crate::ir;
 use crate::ir::identity::{
-    ModuleIdentity, ModuleMetadataInput, PackageOrigins, SemanticSidecar, SidecarError,
+    ClosedCode, ModuleIdentity, ModuleMetadataInput, PackageOrigins, SemanticSidecar, SidecarError,
     SidecarModuleInput, SourceHash, SourceMetadata, SourceMetadataKey, TextObservation,
-    build_sidecar, builtin_provenance,
+    build_sidecar, builtin_provenance, close_program_with_sidecar,
 };
 use crate::project::module_path;
 use crate::source::SourceMap;
@@ -164,6 +164,25 @@ impl Compilation {
         }
 
         build_sidecar(program, &inputs, &provenance)
+    }
+
+    /// Condenses the runtime code-reference graph of all compiled modules into deterministic
+    /// closed SCC groups using their validated [`SemanticSidecar`] contracts, dictionary
+    /// evidence, and logical provenance.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SidecarError`] if provenance is incomplete or semantic canonicalization fails.
+    pub fn close_code_groups(&self, origins: &PackageOrigins) -> Result<ClosedCode, SidecarError> {
+        let modules: Vec<ir::Module> = self.modules.iter().map(|m| (*m.ir).clone()).collect();
+        let own: Vec<&str> = self.modules.iter().map(|m| m.name.as_str()).collect();
+        let program = Program::new("flick", modules, ir::lang_items_of(&own), &|_| {
+            String::new()
+        });
+        let sources = SourceMap::default();
+        let options = SidecarOptions::new().with_metadata_mode(SidecarMetadataMode::Omit);
+        let sidecar = self.materialize_sidecar(&program, &sources, origins, &options)?;
+        close_program_with_sidecar(&program, &sidecar)
     }
 }
 

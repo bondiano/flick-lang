@@ -70,6 +70,7 @@ pub(super) struct Encoder<'a> {
     /// Monotonic local sequence to disambiguate shadowing between `type_vars` and `regions`.
     next_seq: u64,
     pub(super) references: BTreeSet<ValueId>,
+    pub(super) instance_references: BTreeSet<ValueId>,
 }
 
 impl<'a> Encoder<'a> {
@@ -84,6 +85,7 @@ impl<'a> Encoder<'a> {
             existentials: Vec::new(),
             next_seq: 0,
             references: BTreeSet::new(),
+            instance_references: BTreeSet::new(),
         };
         for param in params {
             let seq = encoder.fresh_seq();
@@ -439,6 +441,7 @@ pub(in crate::ir::identity) fn canonical_scoped_body(
         bytes,
         hash,
         references: encoder.references,
+        instance_references: encoder.instance_references,
     })
 }
 

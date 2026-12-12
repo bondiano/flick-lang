@@ -149,35 +149,35 @@ pub fn substitutions_for_binders(
 
 /// Encodes a [`Dict`] inside an executable body (`body.rs`), canonicalizing De Bruijn binders,
 /// normalizing `Primitive.labels` in UTF-16 order, rejecting `Dict::Error`, and recording
-/// `Dict::Value` runtime references.
+/// `Dict::Value` and `Dict::Instance` runtime references.
 pub(in crate::ir::identity) fn encode_dict_for_body(
     dict: &Dict,
     origins: &BTreeMap<String, String>,
     givens: &[String],
     locals: &[String],
     references: &mut BTreeSet<ValueId>,
+    instance_references: &mut BTreeSet<ValueId>,
 ) -> Result<CborValue, NonCanonical> {
-    let symbol = |module: &str, name: &str| -> Result<CborValue, NonCanonical> {
-        let origin = origins
-            .get(module)
-            .ok_or_else(|| NonCanonical::MissingProvenance(module.to_owned()))?;
-        Ok(CborValue::Array(vec![
-            origin.as_str().into(),
-            module.into(),
-            name.into(),
-        ]))
-    };
-
     Ok(match dict {
         Dict::Instance { module, name, args } => {
+            let id = ValueId::new(origins, module, name)
+                .ok_or_else(|| NonCanonical::MissingProvenance(module.to_owned()))?;
+            let wire = id.wire();
+            instance_references.insert(id);
             let encoded_args = args
                 .iter()
-                .map(|arg| encode_dict_for_body(arg, origins, givens, locals, references))
+                .map(|arg| {
+                    encode_dict_for_body(
+                        arg,
+                        origins,
+                        givens,
+                        locals,
+                        references,
+                        instance_references,
+                    )
+                })
                 .collect::<Result<Vec<_>, _>>()?;
-            tagged(
-                NODE_TAG_INSTANCE,
-                [symbol(module, name)?, CborValue::Array(encoded_args)],
-            )
+            tagged(NODE_TAG_INSTANCE, [wire, CborValue::Array(encoded_args)])
         }
         Dict::Given(name) => tagged(
             NODE_TAG_GIVEN,
@@ -204,14 +204,30 @@ pub(in crate::ir::identity) fn encode_dict_for_body(
         Dict::Super { dict, class } => tagged(
             NODE_TAG_SUPER,
             [
-                encode_dict_for_body(dict, origins, givens, locals, references)?,
+                encode_dict_for_body(
+                    dict,
+                    origins,
+                    givens,
+                    locals,
+                    references,
+                    instance_references,
+                )?,
                 class.as_str().into(),
             ],
         ),
         Dict::Structural { class, fields } => {
             let encoded_fields = fields
                 .iter()
-                .map(|field| encode_dict_for_body(field, origins, givens, locals, references))
+                .map(|field| {
+                    encode_dict_for_body(
+                        field,
+                        origins,
+                        givens,
+                        locals,
+                        references,
+                        instance_references,
+                    )
+                })
                 .collect::<Result<Vec<_>, _>>()?;
             tagged(
                 NODE_TAG_STRUCTURAL,
