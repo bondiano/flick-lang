@@ -419,6 +419,9 @@ fn stage2_operations_and_intrinsics_round_trip() {
             Intrinsic::String(StringIntrinsic::Slice),
             Intrinsic::List(ListIntrinsic::InsertAt),
             Intrinsic::Record(RecordIntrinsic::Difference),
+            Intrinsic::Hamt(HamtIntrinsic::LookupBucket),
+            Intrinsic::Hamt(HamtIntrinsic::SetBucket),
+            Intrinsic::Hamt(HamtIntrinsic::PrimSetInsert),
             Intrinsic::Debug(DebugIntrinsic::Assert),
         ],
     );

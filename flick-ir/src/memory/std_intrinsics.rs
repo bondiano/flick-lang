@@ -454,3 +454,68 @@ impl QueueIntrinsic {
         }
     }
 }
+
+/// Pure persistent 32-way HAMT intrinsics for `HashMap` and `HashSet`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum HamtIntrinsic {
+    IsPrimDict,
+    LookupBucket,
+    InsertFresh,
+    SetBucket,
+    Size,
+    IsEmpty,
+    ToList,
+    Keys,
+    Values,
+    ToHashedEntries,
+    BuildMap,
+    BuildSet,
+    PrimMapInsert,
+    PrimMapInsertHash,
+    PrimMapRemove,
+    PrimMapRemoveHash,
+    PrimGet,
+    PrimGetHash,
+    PrimHas,
+    PrimHasHash,
+    PrimMapInsertMany,
+    PrimMapRemoveMany,
+    PrimMapUnion,
+    PrimSetInsert,
+    PrimSetRemove,
+    PrimSetInsertMany,
+    PrimSetUnion,
+}
+
+impl HamtIntrinsic {
+    pub fn arity(self) -> usize {
+        match self {
+            Self::IsPrimDict
+            | Self::Size
+            | Self::IsEmpty
+            | Self::ToList
+            | Self::Keys
+            | Self::Values
+            | Self::ToHashedEntries => 1,
+            Self::LookupBucket
+            | Self::BuildMap
+            | Self::BuildSet
+            | Self::PrimMapRemove
+            | Self::PrimGet
+            | Self::PrimHas
+            | Self::PrimMapInsertMany
+            | Self::PrimMapRemoveMany
+            | Self::PrimMapUnion
+            | Self::PrimSetInsert
+            | Self::PrimSetRemove
+            | Self::PrimSetInsertMany
+            | Self::PrimSetUnion => 2,
+            Self::SetBucket
+            | Self::PrimMapInsert
+            | Self::PrimMapRemoveHash
+            | Self::PrimGetHash
+            | Self::PrimHasHash => 3,
+            Self::InsertFresh | Self::PrimMapInsertHash => 4,
+        }
+    }
+}

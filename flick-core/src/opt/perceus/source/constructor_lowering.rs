@@ -239,3 +239,51 @@ fn saturated_constructor(mut expr: &Expr) -> Option<&Constructor> {
         _ => None,
     }
 }
+
+fn saturated_hamt_intrinsic(mut expr: &Expr) -> Option<Intrinsic> {
+    let mut args = 0usize;
+    while let ExprKind::App {
+        func, arg_first, ..
+    } = &expr.kind
+    {
+        if *arg_first {
+            return None;
+        }
+        args += 1;
+        expr = func;
+    }
+    if let ExprKind::Global { module, name, .. } = &expr.kind
+        && module == "$rt"
+        && let Some(op_name) = name.strip_prefix("Hamt.")
+        && let Some(op) = std_ext_rt::hamt_intrinsic_by_name(op_name)
+        && args == op.arity()
+    {
+        Some(Intrinsic::Hamt(op))
+    } else {
+        None
+    }
+}
+
+impl Lower<'_> {
+    fn saturated_hamt_intrinsic_expr(
+        &mut self,
+        kind: Intrinsic,
+        expr: &Expr,
+        env: &Env,
+        block: &mut Code,
+        span: Span,
+    ) -> Result<Local, LowerError> {
+        let mut arg_exprs = Vec::with_capacity(kind.arity());
+        let mut cur = expr;
+        while let ExprKind::App { func, arg, .. } = &cur.kind {
+            arg_exprs.push(arg.as_ref());
+            cur = func;
+        }
+        arg_exprs.reverse();
+        let mut args = Vec::with_capacity(arg_exprs.len());
+        for arg_expr in arg_exprs {
+            args.push(self.expr(arg_expr, env, block)?);
+        }
+        block.emit(Operation::Intrinsic { kind, args }, span)
+    }
+}

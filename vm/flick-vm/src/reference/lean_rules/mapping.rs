@@ -78,6 +78,7 @@ pub const fn lean_rule_for_intrinsic(kind: Intrinsic) -> LeanRule {
         | Intrinsic::Debug(_)
         | Intrinsic::Bytes(_)
         | Intrinsic::Hash(_)
+        | Intrinsic::Hamt(_)
         | Intrinsic::Json(_)
         | Intrinsic::BigDecimal(_)
         | Intrinsic::RegExp(_)

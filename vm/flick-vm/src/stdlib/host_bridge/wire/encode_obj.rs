@@ -395,6 +395,8 @@ fn unsupported_object_error(other: &Data) -> Error {
         Data::CliSpec(_) => "CliSpec",
         Data::CliMulti(_) => "CliMulti",
         Data::Queue(_) => "Queue",
+        Data::HamtLeaf { .. } => "HamtLeaf",
+        Data::HamtBranch { .. } => "HamtBranch",
         _ => "other",
     };
     Error::HostBridge(format!(

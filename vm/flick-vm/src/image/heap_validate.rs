@@ -175,6 +175,21 @@ impl HeapSnapshot {
                 state: Some(SnapLazyState::DoneCause(cid)),
                 ..
             } => self.validate_lazy_cause(idx, *cid),
+            SnapObject::HamtLeaf { entries, .. } => {
+                if entries.is_empty() {
+                    return Err(ImageError::Corrupt(format!(
+                        "empty HamtLeaf at object {idx}"
+                    )));
+                }
+                for (k, v) in entries {
+                    self.validate_value_indices(k)?;
+                    self.validate_value_indices(v)?;
+                }
+                Ok(())
+            }
+            SnapObject::HamtBranch { bitmap, children } => {
+                self.validate_hamt_branch(idx, *bitmap, children)
+            }
             _ => {
                 for child in object_child_values(obj) {
                     self.validate_value_indices(child)?;
@@ -273,6 +288,40 @@ impl HeapSnapshot {
             return Err(ImageError::Corrupt(format!(
                 "lazy {idx} cause id {cid} is not a Cause object"
             )));
+        }
+        Ok(())
+    }
+
+    fn validate_hamt_branch(
+        &self,
+        idx: usize,
+        bitmap: u32,
+        children: &[SnapValue],
+    ) -> Result<(), ImageError> {
+        if bitmap == 0 || bitmap.count_ones() as usize != children.len() {
+            return Err(ImageError::Corrupt(format!(
+                "HamtBranch {idx} bitmap {bitmap:#x} does not match {} children",
+                children.len()
+            )));
+        }
+        for child in children {
+            self.validate_value_indices(child)?;
+            let SnapValue::Object(cid) = child else {
+                return Err(ImageError::Corrupt(format!(
+                    "HamtBranch {idx} child is not an Object"
+                )));
+            };
+            let target = self.objects.get(*cid as usize).ok_or_else(|| {
+                ImageError::Corrupt(format!("HamtBranch {idx} child {cid} out of range"))
+            })?;
+            if !matches!(
+                target.data,
+                SnapObject::HamtLeaf { .. } | SnapObject::HamtBranch { .. }
+            ) {
+                return Err(ImageError::Corrupt(format!(
+                    "HamtBranch {idx} child {cid} is not a HAMT node"
+                )));
+            }
         }
         Ok(())
     }
@@ -404,6 +453,13 @@ fn object_child_values(obj: &SnapObject) -> Vec<&SnapValue> {
             out.extend(values.iter());
         }
         SnapObject::CliSpec(spec) => push_cli_spec_values(spec, &mut out),
+        SnapObject::HamtLeaf { entries, .. } => {
+            for (k, v) in entries {
+                out.push(k);
+                out.push(v);
+            }
+        }
+        SnapObject::HamtBranch { children, .. } => out.extend(children.iter()),
         _ => {}
     }
     out

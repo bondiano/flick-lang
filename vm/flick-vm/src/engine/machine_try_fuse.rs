@@ -213,6 +213,13 @@ pub(crate) fn is_deeply_immutable_value(heap: &Heap, val: &Value, depth: usize) 
                 Data::BoxedAggregate { value, .. } => {
                     is_deeply_immutable_value(heap, value, depth + 1)
                 }
+                Data::HamtLeaf { entries, .. } => entries.iter().all(|(k, v)| {
+                    is_deeply_immutable_value(heap, k, depth + 1)
+                        && is_deeply_immutable_value(heap, v, depth + 1)
+                }),
+                Data::HamtBranch { children, .. } => children
+                    .iter()
+                    .all(|c| is_deeply_immutable_value(heap, c, depth + 1)),
                 _ => false,
             }
         }

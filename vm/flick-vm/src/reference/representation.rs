@@ -352,6 +352,16 @@ pub(crate) enum Data {
     CliMulti(CliMultiplicity),
     /// Mutable O(1) amortized ring-buffer queue (`packages/std/src/Queue.fl`).
     Queue(Box<QueueState>),
+    /// Immutable HAMT collision leaf holding `(key, value)` entries in insertion order.
+    HamtLeaf {
+        hash: u32,
+        entries: Vec<(Value, Value)>,
+    },
+    /// Immutable 32-way compressed HAMT branch (5-bit LSB-first fragments).
+    HamtBranch {
+        bitmap: u32,
+        children: Vec<Value>,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

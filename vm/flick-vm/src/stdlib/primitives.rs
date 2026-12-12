@@ -64,6 +64,11 @@ mod graph_paths;
 mod graph_query;
 mod graph_transform;
 mod graph_walk;
+mod hamt_nodes;
+mod hamt_ops;
+mod hamt_prim;
+mod hamt_prim_batch;
+mod hamt_tree;
 mod int_ops;
 mod isaac_ops;
 mod json_ops;
@@ -146,6 +151,7 @@ pub fn is_metered_primitive(kind: Intrinsic) -> bool {
             | Intrinsic::Debug(_)
             | Intrinsic::Bytes(_)
             | Intrinsic::Hash(_)
+            | Intrinsic::Hamt(_)
             | Intrinsic::Json(_)
             | Intrinsic::BigDecimal(_)
             | Intrinsic::RegExp(_)
@@ -213,6 +219,7 @@ pub(crate) fn metered_primitive(
         Intrinsic::Debug(op) => debug_ops::run(heap, op, arguments, fuel),
         Intrinsic::Bytes(op) => bytes_ops::run(heap, op, arguments, fuel),
         Intrinsic::Hash(op) => numeric::hash_op(heap, op, arguments, fuel),
+        Intrinsic::Hamt(op) => hamt_ops::run(heap, op, arguments, fuel),
         Intrinsic::Json(op) => json_ops::run(heap, op, arguments, fuel),
         Intrinsic::BigDecimal(op) => decimal_ops::run(heap, op, arguments, fuel),
         Intrinsic::RegExp(op) => regexp_ops::run(heap, op, arguments, fuel),
