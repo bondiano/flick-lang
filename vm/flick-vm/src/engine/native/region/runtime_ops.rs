@@ -227,6 +227,35 @@ impl<'a> ArenaCtx<'a> {
         None
     }
 
+    /// O(1) length for flat `$list`, `OBJ_LIST_SLICE`, and readonly-array `$tuple` values.
+    /// Keeps `ArenaCtx::list_view` strict while honoring `ListIntrinsic::Length` on tuples.
+    pub(crate) fn list_or_tuple_len(&self, val: u64) -> Option<u32> {
+        if let Some((_, _, len)) = self.list_view(val) {
+            return Some(len);
+        }
+        if !is_tagged(val) {
+            return None;
+        }
+        let tuple_tag = self.tables().tag_ids.get("$tuple").copied()? as u32;
+        match val_tag(val) {
+            TAG_NOMINAL if nominal_tag_id(val) == tuple_tag => Some(1),
+            TAG_PTR => {
+                let ptr = val_payload32(val);
+                let hdr0 = self.read_u32(ptr)?;
+                if (hdr0 & OBJ_KIND_MASK) != OBJ_TAGGED
+                    || (hdr0 & OBJ_FLAG_AGGREGATE) != 0
+                    || self.read_u32(ptr + 4)? != tuple_tag
+                {
+                    return None;
+                }
+                let ord = self.read_u32(ptr + 8)?;
+                let total = self.read_u32(ptr + 12)?;
+                (ord == total).then_some(total)
+            }
+            _ => None,
+        }
+    }
+
     pub(crate) fn tag_name(&self, tag_id: u32) -> Option<&str> {
         let idx = tag_id as usize;
         if let Some(s) = self.tables().tags.get(idx) {

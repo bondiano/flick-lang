@@ -52,8 +52,8 @@ fn tap_sink_fiber(b: &ExprBuilder) -> Expr {
     let body = b.block(
         [
             b.let_("oc", caught),
-            b.rset(b.loc("sdone"), b.bool_(true)),
             b.rset(b.loc("scause"), b.loc("oc")),
+            b.rset(b.loc("sdone"), b.bool_(true)),
             b.let_("_o", b.app(b.global("Latch", "open"), b.loc("sl"))),
         ],
         b.unit(),
@@ -66,13 +66,31 @@ fn tap_sink_fiber(b: &ExprBuilder) -> Expr {
     )
 }
 
+fn tap_handoff_wait(b: &ExprBuilder) -> Expr {
+    // Close `sl` before re-checking `sdone` (Dekker ordering against `tap_sink_fiber`,
+    // which sets `sdone = true` before opening `sl`) so preemption between checking
+    // `sdone` and closing `sl` can never miss the sink fiber's final `Latch.open sl`.
+    let wait_sink = b.block(
+        [
+            b.let_("_o", b.app(b.global("Latch", "open"), b.loc("ul"))),
+            Stmt::Expr(b.app(b.global("Latch", "await_"), b.loc("sl"))),
+        ],
+        b.unit(),
+    );
+    b.block(
+        [
+            b.let_("_c", b.app(b.global("Latch", "close"), b.loc("sl"))),
+            Stmt::Expr(b.if_(b.rget(b.loc("sdone")), b.unit(), wait_sink)),
+        ],
+        b.unit(),
+    )
+}
+
 fn tap_pull_chunk(b: &ExprBuilder) -> Expr {
     let handoff = b.block(
         [
             b.rset(b.loc("ch_ref"), b.some(b.loc("xs"))),
-            b.let_("_c", b.app(b.global("Latch", "close"), b.loc("sl"))),
-            b.let_("_o", b.app(b.global("Latch", "open"), b.loc("ul"))),
-            Stmt::Expr(b.app(b.global("Latch", "await_"), b.loc("sl"))),
+            Stmt::Expr(tap_handoff_wait(b)),
         ],
         b.ok(b.loc("xs")),
     );
@@ -90,14 +108,7 @@ fn tap_pull_chunk(b: &ExprBuilder) -> Expr {
 }
 
 fn tap_pull_end(b: &ExprBuilder) -> Expr {
-    let wake_sink = b.block(
-        [
-            b.let_("_c", b.app(b.global("Latch", "close"), b.loc("sl"))),
-            b.let_("_o", b.app(b.global("Latch", "open"), b.loc("ul"))),
-            Stmt::Expr(b.app(b.global("Latch", "await_"), b.loc("sl"))),
-        ],
-        b.unit(),
-    );
+    let wake_sink = tap_handoff_wait(b);
     let finish = b.match_(
         b.rget(b.loc("scause")),
         [
