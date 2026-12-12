@@ -15,12 +15,20 @@ struct Vector {
     group_hash: String,
 }
 
-fn hex(bytes: &[u8]) -> String {
-    let mut hex = String::with_capacity(bytes.len() * 2);
+pub(super) fn hex(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len() * 2);
     for byte in bytes {
-        write!(hex, "{byte:02x}").expect("write to string");
+        write!(out, "{byte:02x}").expect("write hex byte to String");
     }
-    hex
+    out
+}
+
+pub(super) fn unhex(text: &str) -> Vec<u8> {
+    assert_eq!(text.len() % 2, 0, "even hex length required for `{text}`");
+    (0..text.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&text[i..i + 2], 16).expect("valid hex byte"))
+        .collect()
 }
 
 #[test]

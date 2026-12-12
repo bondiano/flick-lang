@@ -1,0 +1,22 @@
+name: Semantic Identity Vectors
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_call:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # Independent pure-Python D04 CBOR + BLAKE3-256 verification of all
+  # published semantic identity golden vectors (zero Rust / flick-core calls).
+  verify-vectors:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - name: Independent semantic hash vector verifier
+        run: python3 tools/semantic-identity/verify_vectors.py
