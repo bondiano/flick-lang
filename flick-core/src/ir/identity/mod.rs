@@ -156,6 +156,9 @@ pub fn canonical_body(item: &Item, origins: &BTreeMap<String, String>) -> Option
 mod vectors;
 
 #[cfg(test)]
+mod vectors_tests;
+
+#[cfg(test)]
 mod address_tests;
 
 #[cfg(test)]

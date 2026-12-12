@@ -57,14 +57,17 @@ group = ["flick:code-group:v1", 1, [member]]
 
 The expected bytes were framed independently using CBOR's definite-length
 array, text, unsigned-integer and byte-string rules. The reference digests were
-computed with the upstream BLAKE3 portable C implementation. Compare both bytes
-and digests for every vector in a fresh process on each host. When reviewing a
-format change, derive the expected bytes from the schema first, verify the digest
-independently, and change the schema or domain version before an incompatible
-encoding ships. [Published vectors](../../tests/semantic-identity/v1.json)
+computed with the upstream BLAKE3 portable C implementation and independently
+reproduced by [`tools/semantic-identity/verify_vectors.py`](../../tools/semantic-identity/verify_vectors.py).
+Compare both bytes and digests for every vector in a fresh process on each host.
+See [Cross-platform golden vector corpus and review procedure](#cross-platform-golden-vector-corpus-and-review-procedure-caci-0111-v1)
+for the complete Track 6 corpus, compatibility boundaries, and golden-update
+review procedure. [Published v1 vectors](../../tests/semantic-identity/v1.json)
+[Track 6 golden corpus directory](../../tests/semantic-identity/)
 
 ```sh
 cargo test --locked -p flick-core --lib published_semantic_hash_vectors
+python3 tools/semantic-identity/verify_vectors.py
 ```
 
 ## Typed addresses
@@ -1050,12 +1053,155 @@ Editing an unused definition in `App.Base` leaves `App.Main`'s closed
 only transitive callers' `CodeHash`es while preserving their local `BodyHash`es
 (`T04`).
 
+## Cross-platform golden vector corpus and review procedure (CACI-01.11, v1)
+
+A self-roundtrip on a single host can mask platform-specific ordering, path, or
+float canonicalization bugs. Flick therefore publishes a versioned,
+machine-verified golden corpus under [`tests/semantic-identity/`](../../tests/semantic-identity/)
+covering every Track 6 semantic identity axis, paired with an independent
+zero-dependency Python verifier and cross-platform CI execution across four
+host OS/architecture targets.
+
+### Published golden corpus
+
+All existing v1 fixtures remain intact and backward-compatible; companion
+versioned files extend coverage without altering previously published digests:
+
+| Fixture file | Scope | Contents |
+| --- | --- | --- |
+| [`v1.json`](../../tests/semantic-identity/v1.json) | Legacy v1 literal lock | 2 checked Flick compilations (`Vectors.answer = 7, 8`), 4 framed digests (`BodyHash` + `CodeHash`) |
+| [`cbor-d04-v1.json`](../../tests/semantic-identity/cbor-d04-v1.json) | D04 canonical CBOR codec | 16 positive vectors (`u64::MAX`, `i64::MIN`, `-2^64`, `BigInt`, `f64`/`f32` signed zeros & qNaN, wire/tuple refs, RFC 8949 map) + 26 negative admission rejections |
+| [`corpus-v1-*.json`](../../tests/semantic-identity/) | Full Track 6 cross-platform corpus (8 companion files) | 79 structured vectors across all 6 semantic axes (`primitives`, `bodies`, `types-records`, `types-rows`, `nominal`, `evidence`, `groups`), plus `compat` (32 explicit inequality pairs, 35 wire-address compatibility cases across all 15 domain tags, and 11 CBOR frame compatibility cases) |
+
+The `corpus-v1-*.json` companion files exercise every Track 6 axis in
+[`vectors.rs`](../../flick-core/src/ir/identity/vectors.rs) and
+[`vectors_tests.rs`](../../flick-core/src/ir/identity/vectors_tests.rs):
+
+| Axis & fixture file | Vectors | Invariances & inequalities pinned |
+| --- | --- | --- |
+| `cbor_primitives` ([`corpus-v1-primitives.json`](../../tests/semantic-identity/corpus-v1-primitives.json)) | 22 | Integers (`0`, `23`, `24`, `u64::MAX`, `i64::MIN`, `-2^64`), `BigInt` (`0`, `+2^128`, `-2^128`), `f64`/`f32` `+0.0` vs `-0.0` and canonical qNaN, 36-byte wire ref & tuple ref, RFC 8949 §4.2.1 map sorting, and domain-separated addresses (`00 ff 42` across `type`, `interface`, `action`, `artifact`) |
+| `local_bodies` ([`corpus-v1-bodies.json`](../../tests/semantic-identity/corpus-v1-bodies.json)) | 6 | Alpha-equivalent shadowed local bodies (`first` == `second`), capture-sensitive inequality (`captured` != `first`), `App.arg_first` pipe vs call inequality, and left-to-right binary evaluation order |
+| `type_schemes` ([`corpus-v1-types-records.json`](../../tests/semantic-identity/corpus-v1-types-records.json), [`corpus-v1-types-rows.json`](../../tests/semantic-identity/corpus-v1-types-rows.json)) | 22 | Alpha-renamed polymorphic schemes (`TypeHash` + `InterfaceHash`), ownership qualifiers (`Unrestricted` vs `Linear`), UTF-16 record permutations (`"02" < "10" < "2" < U+10000 < U+E000`), and service/error/capture-region row inequalities sharing identical lowered `IrType` |
+| `nominal_and_applications` ([`corpus-v1-nominal.json`](../../tests/semantic-identity/corpus-v1-nominal.json)) | 9 | Nominal opaque wrappers (`UserId` != `OrderId`), nominal ADTs (`UserTag` != `OrderTag`), transparent alias (`PlainInt` `DefId`-only), generative application sites (`SiteA.Token` != `SiteB.Token`, `Facade.Token` == `SiteA.Token`), and generative service roles (`Primary.Store` != `Replica.Store`), invariant across checkout relocation and compilation order |
+| `dictionary_evidence` ([`corpus-v1-evidence.json`](../../tests/semantic-identity/corpus-v1-evidence.json)) | 11 | Static `Prelude.Eq Int`, dynamic `Given(0)` / `Field(0)` / `Opened(1, "eq")`, nested evidence mutation (`List.Eq (List a)`), UTF-16 structural record sorting, and Level-3 explicit dictionaries (`Tag.Dict Int` `tag = 7` != `tag = 8`) with embedded method `BodyHash`es |
+| `recursive_groups` ([`corpus-v1-groups.json`](../../tests/semantic-identity/corpus-v1-groups.json)) | 9 | Self-recursion (`SelfRec.fact` `[0, 0]` + `SelfRec.caller` `[1, fact_group, 0]`), mutual recursion (`{even, odd}` declaration-reordering invariant), and member-body mutation (`odd` updates group `CodeHash` while preserving untouched `even` `BodyHash`) |
+| Inequalities & boundaries ([`corpus-v1-compat.json`](../../tests/semantic-identity/corpus-v1-compat.json)) | 32 pairs + 46 cases | All 32 semantic-mutation inequality pairs plus 35 wire-address and 11 CBOR frame compatibility boundary cases |
+
+Shuffle tests in [`nominal_and_shuffle.rs`](../../flick-core/src/ir/identity/vectors_tests/nominal_and_shuffle.rs)
+further permute CBOR map insertion orders, `TypeInterner` distractor insertion
+orders, checkout roots, module entry order, local binder spellings, record field
+orders, declaration orders, and Kosaraju graph inputs across fresh evaluations.
+
+### Independent digest reproduction
+
+[`tools/semantic-identity/verify_vectors.py`](../../tools/semantic-identity/verify_vectors.py)
+(backed by [`cbor_d04.py`](../../tools/semantic-identity/cbor_d04.py) and
+[`blake3_ref.py`](../../tools/semantic-identity/blake3_ref.py))
+verifies all ten JSON files using only the Python standard library — with zero
+calls into Rust or `flick-core`:
+
+- Implements RFC 8949 §4.2.1 deterministic CBOR encoding and strict bounded D04
+  decoding directly from the wire rules.
+- Implements BLAKE3-256 directly from the BLAKE3 specification and self-tests
+  against 9 official BLAKE3 test vectors (cross-checked against upstream
+  `libblake3 1.8.5` for lengths `0` through `10,000` bytes).
+- Reconstructs every CBOR preimage from scratch from its structured schema AST
+  (resolving `$ref_digest` / `$ref_wire` from independently derived leaf digests
+  so recursive groups and concrete instance fingerprints have no circular trust),
+  confirms byte-for-byte equality with `cbor_hex`, `digest_hex`, and `wire_hex`,
+  round-trips every vector through strict D04 decoding, and checks every
+  inequality pair and compatibility boundary.
+
+```sh
+python3 tools/semantic-identity/verify_vectors.py
+```
+
+### Compatibility boundary matrix
+
+Every format and version axis is varied independently in [`corpus-v1-compat.json`](../../tests/semantic-identity/corpus-v1-compat.json) and
+[`primitives_and_compat.rs`](../../flick-core/src/ir/identity/vectors_tests/primitives_and_compat.rs):
+
+| Format / version axis | Accepted value(s) | Tested boundary mutations | Required rejection |
+| --- | --- | --- | --- |
+| Wire envelope protocol byte | `1` | `0`, `2`, `255` | `AddressError::Protocol(v)` |
+| Wire envelope algorithm byte | `1` (`BLAKE3-256`) | `0`, `2`, `255` | `AddressError::Algorithm(v)` |
+| Wire envelope domain tag | `1..=15` (exact match for typed decoders) | Out-of-range `0`, `16`, `99`, `255`; cross-domain (`body` as `code-group`/`action`, `type` as `interface`, `evidence` as `instance`) | `AddressError::UnknownDomain(v)` or `AddressError::Domain { expected, found }` |
+| Wire envelope schema byte | `1` | `0`, `2`, `255` | `AddressError::Schema(v)` |
+| Wire envelope length | `36` bytes | `0`, `35`, `37` bytes | `AddressError::Length(n)` |
+| CBOR frame domain string | Exact expected domain (`"flick:<domain>:v1"`) | Version bump (`"flick:body:v2"`), foreign domain (`"flick:code-group:v1"` for body) | `FrameError::UnknownDomain` |
+| CBOR frame schema version | `1..=max_supported_schema` | `0`; `2` under `max_supported = 1` (accepted when reader migrates to `max_supported = 2`); `3` under `max_supported = 2` | `FrameError::UnknownSchema` |
+| CBOR frame syntax & limits | Exact 3-element canonical D04 array | Empty domain, 2-element array, trailing `0x00` byte, non-minimal schema head `18 01` | `FrameError::InvalidStructure` / `CborError::TrailingBytes` / `CborError::NonCanonicalHead` |
+| `SemanticSidecar` envelope | `protocol = 1`, `schema = 1`, matching section schemas and `ir_version` | `protocol = 2`, `"flick:sidecar:v2"`, outer/section `schema = 2`, mismatched `ir_version` | `SidecarError::UnsupportedProtocol` / `FrameError::UnknownDomain` / `UnknownSchema` / `MixedSchema` / `IrVersionMismatch` |
+
+### Host, architecture, toolchain, and CI verification evidence
+
+- **Local verification environment:** `Linux 6.6.87.2-microsoft-standard-WSL2`
+  (`x86_64-unknown-linux-gnu`), `rustc 1.100.1 (20ddd0171 2026-11-25)` /
+  `LLVM 23.1.5`, `Python 3.13.18` (pure-Python BLAKE3-256 cross-checked against
+  upstream `libblake3 1.8.5` C library).
+- **Cross-platform CI matrix** ([`.github/workflows/semantic-identity.yml`](../../.github/workflows/semantic-identity.yml)):
+  runs on every pull request and push to `main`:
+  - `verify-vectors` (`ubuntu-26.04`, `x86_64`): runs
+    `python3 tools/semantic-identity/verify_vectors.py` with zero Rust or
+    `flick-core` calls.
+  - `rust-vectors` across **4 host OS/architecture platforms** (`ubuntu-26.04`
+    `x86_64`, `ubuntu-26.04-arm` `aarch64`, `macos-15` `aarch64`, and
+    `windows-latest` `x86_64`): runs two separate fresh-process invocations of
+    `cargo test --locked -p flick-core --lib ir::identity::` on every target.
+
+### Modeled canonicalization subset
+
+De Bruijn lexical binder indexing for local terms matches the core calculus
+mechanization in [`formal/Formal/SyntaxTm.lean`](../../formal/Formal/SyntaxTm.lean).
+The D04 CBOR codec, 36-byte typed envelopes, checker type/row/evidence encoders,
+sidecar cross-validation, and runtime SCC closure are compiler-layer contracts
+pinned by the golden corpus and independent Python verifier rather than proved
+in Lean.
+
+### Golden-update review procedure
+
+Format stability and intentional migrations are strictly separated:
+
+1. **Never overwrite existing v1 golden digests in place to make a failing test
+   pass.** Existing entries in `v1.json`, `cbor-d04-v1.json`, and
+   `corpus-v1-*.json` are immutable locks for v1 compatibility. A diff against an
+   existing entry indicates a regression, ordering bug, or undeclared breaking
+   format change.
+2. **Classify every proposed vector change before editing JSON:**
+   - **Bug fix (restoring v1 contract):** fix the encoder or normalizer until
+     all existing golden vectors pass unchanged without modifying the JSON.
+   - **Additive v1 coverage (new vector for an existing v1 construct):** derive
+     the canonical CBOR AST directly from the documented v1 schema first, append
+     the new entry without altering any existing entry, compute its expected
+     `cbor_hex` / `digest_hex` / `wire_hex` independently using
+     `tools/semantic-identity/verify_vectors.py`, and confirm all prior vectors
+     remain byte-identical.
+   - **Intentional incompatible format or semantics migration:** bump the domain
+     string (for example `"flick:<domain>:v2"`) or schema version (`2`), keep
+     all v1 golden files and v1 rejection/migration boundary tests intact,
+     publish new companion versioned corpus files (such as `corpus-v2-*.json`),
+     update `tools/semantic-identity/verify_vectors.py` directly from the new
+     schema specification (never by copying `flick-core` bytes), and document
+     the migration adapter and rejection boundary in this file.
+3. **Mandatory verification gate before merging any golden update:**
+   - `python3 tools/semantic-identity/verify_vectors.py` passes from scratch.
+   - Two separate fresh-process invocations of
+     `cargo test --locked -p flick-core --lib ir::identity::` pass identically.
+   - All four CI host targets (`ubuntu-26.04`, `ubuntu-26.04-arm`, `macos-15`,
+     `windows-latest`) pass the `ir::identity::` suite.
+   - Code review explicitly confirms the classification (additive v1 coverage vs
+     versioned migration) and inspects every CBOR AST diff against the wire
+     specification.
+
 ```sh
 export FLICK_STD_PATH="$PWD/packages/std"
+cargo test --locked -p flick-core --lib ir::identity::
 cargo test --locked -p flick-core --lib ir::identity::
 cargo test --locked -p flick-core --lib types::ir_types::
 cargo test --locked -p flick-core --lib layer_tests
 cargo test --locked -p flick-core --doc ir::identity
+cargo test --locked -p flick-core --test corpus docs_examples_parse
 cargo test --locked -p flick-core --test ir_round_trip
 cargo test --locked -p flick-ir --all-features
+python3 tools/semantic-identity/verify_vectors.py
 ```

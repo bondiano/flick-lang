@@ -1,0 +1,46 @@
+name: Semantic Identity Vectors
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_call:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # Independent pure-Python D04 CBOR + BLAKE3-256 verification of all
+  # published semantic identity golden vectors (zero Rust / flick-core calls).
+  verify-vectors:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - name: Independent semantic hash vector verifier
+        run: python3 tools/semantic-identity/verify_vectors.py
+
+  # Cross-platform Rust golden-vector, compatibility-boundary, and shuffle
+  # verification in two separate fresh processes across 4 host OS/arch targets.
+  rust-vectors:
+    name: rust-vectors (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-26.04, timeout: 30 }
+          - { os: ubuntu-26.04-arm, timeout: 30 }
+          - { os: macos-15, timeout: 30 }
+          - { os: windows-latest, timeout: 45 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: ${{ matrix.timeout }}
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v7
+      - run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - name: Cross-platform semantic hash vectors (process 1)
+        run: "cargo test --locked -p flick-core --lib ir::identity::"
+      - name: Cross-platform semantic hash vectors (process 2)
+        run: "cargo test --locked -p flick-core --lib ir::identity::"
