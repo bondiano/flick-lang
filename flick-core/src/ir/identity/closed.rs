@@ -17,7 +17,7 @@ pub struct ValueId {
 }
 
 impl ValueId {
-    pub(super) fn new(
+    pub(in crate::ir::identity) fn new(
         origins: &BTreeMap<String, String>,
         module: &str,
         name: &str,
@@ -29,7 +29,7 @@ impl ValueId {
         })
     }
 
-    pub(super) fn wire(&self) -> CborValue {
+    pub(in crate::ir::identity) fn wire(&self) -> CborValue {
         CborValue::Array(vec![
             self.origin.as_str().into(),
             self.module.as_str().into(),

@@ -2,6 +2,8 @@ mod pat;
 mod storage;
 mod types;
 
+pub(in crate::ir::identity) use pat::collect_pat_binders;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::iter;
 
@@ -409,7 +411,7 @@ impl<'a> Encoder<'a> {
 
 /// Canonicalizes a scoped expression body (such as an instance method or explicit dictionary slot)
 /// under `type_params` and enclosing dictionary parameters `givens`.
-pub(super) fn canonical_scoped_body(
+pub(in crate::ir::identity) fn canonical_scoped_body(
     type_params: &[String],
     givens: &[String],
     ty: Option<&TypeRef>,

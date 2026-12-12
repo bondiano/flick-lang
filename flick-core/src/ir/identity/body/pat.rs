@@ -15,7 +15,7 @@ enum PatMode<'m> {
 
 /// Collects the canonical left-to-right binder list of `pat`, verifying linearity
 /// within every branch and identical logical binder sets across every `Pat::Or`.
-fn collect_pat_binders(pat: &Pat) -> Option<Vec<String>> {
+pub(in crate::ir::identity) fn collect_pat_binders(pat: &Pat) -> Option<Vec<String>> {
     fn visit(pat: &Pat, out: &mut Vec<String>, seen: &mut BTreeSet<String>) -> Option<()> {
         match pat {
             Pat::Wild | Pat::Lit(_) => Some(()),

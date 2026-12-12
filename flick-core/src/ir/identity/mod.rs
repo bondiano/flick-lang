@@ -30,6 +30,7 @@ mod evidence;
 mod logical;
 mod metadata;
 mod provenance;
+mod sidecar;
 mod types;
 pub use address::{
     ActionKey, AddressError, ArtifactHash, BodyHash, CodeHash, EvidenceHash, FactHash,
@@ -63,6 +64,14 @@ pub use metadata::{
 pub use provenance::{
     ModuleRecord, PackageOrigins, SiteOrigin, builtin_provenance, extract_provenance,
     interface_def_ids, interface_type_ids,
+};
+pub use sidecar::{
+    BodiesProjection, BodyEntry, CanonicalContractBytes, ContractVisibility, ContractsProjection,
+    DeclarationContract, EvidenceProjection, EvidenceSite, EvidenceSiteKind, ExprRoot,
+    InstanceContract, InstanceEvidenceEntry, InstanceEvidenceKind, ItemRef, MetadataProjection,
+    ModuleContracts, ModuleMetadataEntry, NodeRef, SIDECAR_DOMAIN, SIDECAR_PROTOCOL,
+    SIDECAR_SCHEMA, SemanticSidecar, SidecarError, SidecarModuleInput, SupportTypeContract,
+    TypeDeclRef, build_sidecar, validate_sidecar,
 };
 pub use types::{
     CanonicalInterface, CanonicalType, NonCanonical, canonical_export,
@@ -156,6 +165,9 @@ mod logical_tests;
 
 #[cfg(test)]
 mod metadata_tests;
+
+#[cfg(test)]
+mod sidecar_tests;
 
 #[cfg(test)]
 mod types_tests;

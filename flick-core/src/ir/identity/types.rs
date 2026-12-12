@@ -58,11 +58,11 @@ use super::cbor::{CborValue, encode_frame};
 use super::logical::ModuleIdentity;
 use encoder::{Encoder, node};
 
-const INTERFACE_TAG_SCHEME: u8 = 0;
-const INTERFACE_TAG_TYPE_DEF: u8 = 1;
-const INTERFACE_TAG_EXPORT: u8 = 2;
-const INTERFACE_TAG_INSTANCE: u8 = 3;
-const INTERFACE_TAG_MODULE_SIGNATURE: u8 = 4;
+pub(in crate::ir::identity) const INTERFACE_TAG_SCHEME: u8 = 0;
+pub(in crate::ir::identity) const INTERFACE_TAG_TYPE_DEF: u8 = 1;
+pub(in crate::ir::identity) const INTERFACE_TAG_EXPORT: u8 = 2;
+pub(in crate::ir::identity) const INTERFACE_TAG_INSTANCE: u8 = 3;
+pub(in crate::ir::identity) const INTERFACE_TAG_MODULE_SIGNATURE: u8 = 4;
 
 /// Why a checker type, kind, dictionary evidence tree, or declaration contract cannot receive
 /// a shareable identity.
