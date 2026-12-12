@@ -105,7 +105,7 @@ pub(super) fn build_go_program(src: &str, release: bool) -> (Vec<Artifact>, Vec<
     (artifacts, diags)
 }
 
-fn find_go_file<'a>(artifacts: &'a [Artifact], suffix: &str) -> &'a str {
+pub(super) fn find_go_file<'a>(artifacts: &'a [Artifact], suffix: &str) -> &'a str {
     artifacts
         .iter()
         .find_map(|a| a.path.ends_with(suffix).then_some(a.contents.as_str()))
@@ -115,7 +115,7 @@ fn find_go_file<'a>(artifacts: &'a [Artifact], suffix: &str) -> &'a str {
         })
 }
 
-fn fn_block<'a>(src: &'a str, header_prefix: &str) -> &'a str {
+pub(super) fn fn_block<'a>(src: &'a str, header_prefix: &str) -> &'a str {
     let start = src
         .find(header_prefix)
         .unwrap_or_else(|| panic!("missing `{header_prefix}` in:\n{src}"));

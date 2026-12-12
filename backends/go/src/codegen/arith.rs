@@ -421,18 +421,7 @@ impl<'a> Gen<'a> {
             return self.logical(op, lhs, rhs);
         }
         if let BinOp::Arith(arith, num) = op {
-            if num == Num::BigInt {
-                return self.bigint_binary(arith, lhs, rhs);
-            }
-            let n = Native::of_num(num);
-            // through the runtime's functions, so that operands Go knows
-            // are constants are not folded with Go's rules
-            let operands = self.operands(lhs, rhs, n);
-            let f = docvec![a, "flickrt.", arith_name(arith), n.name()];
-            return Typed {
-                code: call(a, f, operands).into(),
-                ty: Some(GoType::Scalar(n)),
-            };
+            return self.arith_binary(arith, num, lhs, rhs);
         }
         if matches!(op, BinOp::Same | BinOp::NotSame)
             && let ExprKind::Field(l_inner, l_lbl) = &lhs.kind

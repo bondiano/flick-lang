@@ -1,11 +1,11 @@
 //! Built-in scalar `Eq`/`Ord`/`Hash`/`Show`/`Display` instance method and `Ord`
 //! operator lowering directly to typed Go operations.
 
-use flick_ir::{Dict, Expr, ExprKind, Lang};
+use flick_ir::{Arith, Dict, Expr, ExprKind, Lang, Lit, Num};
 use flick_pretty::docvec;
 
 use super::Gen;
-use super::arith::{Native, is_ascii_string_lit};
+use super::arith::{Native, arith_name, is_ascii_string_lit};
 use super::go_type::{GoType, Typed};
 use super::layout::{Code, call};
 
@@ -226,5 +226,75 @@ impl<'a> Gen<'a> {
             code,
             ty: Some(method.result()),
         }
+    }
+
+    pub(super) fn arith_binary(
+        &mut self,
+        arith: Arith,
+        num: Num,
+        lhs: &Expr,
+        rhs: &Expr,
+    ) -> Typed<'a> {
+        if num == Num::BigInt {
+            return self.bigint_binary(arith, lhs, rhs);
+        }
+        let a = self.a;
+        let n = Native::of_num(num);
+        if matches!(arith, Arith::Div | Arith::Rem)
+            && let Some(divisor) = const_safe_int_divisor(num, rhs)
+        {
+            let l = self.expr_into(lhs, Some(&GoType::Scalar(n)));
+            let go_op = if arith == Arith::Div { " / " } else { " % " };
+            return Typed {
+                code: docvec![a, "(", l.doc, go_op, a.text(a.alloc_str(&divisor)), ")"].into(),
+                ty: Some(GoType::Scalar(n)),
+            };
+        }
+        // through the runtime's functions, so that operands Go knows
+        // are constants are not folded with Go's rules
+        let operands = self.operands(lhs, rhs, n);
+        let f = docvec![a, "flickrt.", arith_name(arith), n.name()];
+        Typed {
+            code: call(a, f, operands).into(),
+            ty: Some(GoType::Scalar(n)),
+        }
+    }
+}
+
+/// Returns the typed Go divisor literal (`int32(c)`, `uint64(c)`, etc.) when
+/// `rhs` is a constant integer literal safe for native Go `/` and `%`: non-zero
+/// for all integer widths, and not `-1` for signed integer widths (preserving
+/// `MinInt / -1` wrapping semantics and avoiding Go constant-overflow errors).
+fn const_safe_int_divisor(num: Num, rhs: &Expr) -> Option<String> {
+    let (neg, lit) = match &rhs.kind {
+        ExprKind::Lit(l) => (false, l),
+        ExprKind::Neg(n, inner) if *n == num => match &inner.kind {
+            ExprKind::Lit(l) => (true, l),
+            _ => return None,
+        },
+        _ => return None,
+    };
+    match (num, lit) {
+        (Num::Int, Lit::Int(v)) => {
+            let c = if neg { v.wrapping_neg() } else { *v };
+            (c != 0 && c != -1).then(|| format!("int32({c})"))
+        }
+        (Num::Int8, Lit::Int8(v)) => {
+            let c = if neg { v.wrapping_neg() } else { *v };
+            (c != 0 && c != -1).then(|| format!("int8({c})"))
+        }
+        (Num::Int16, Lit::Int16(v)) => {
+            let c = if neg { v.wrapping_neg() } else { *v };
+            (c != 0 && c != -1).then(|| format!("int16({c})"))
+        }
+        (Num::Int64, Lit::Int64(v)) => {
+            let c = if neg { v.wrapping_neg() } else { *v };
+            (c != 0 && c != -1).then(|| format!("int64({c})"))
+        }
+        (Num::UInt8, Lit::UInt8(v)) if !neg => (*v != 0).then(|| format!("uint8({v})")),
+        (Num::UInt16, Lit::UInt16(v)) if !neg => (*v != 0).then(|| format!("uint16({v})")),
+        (Num::UInt32, Lit::UInt32(v)) if !neg => (*v != 0).then(|| format!("uint32({v})")),
+        (Num::UInt64, Lit::UInt64(v)) if !neg => (*v != 0).then(|| format!("uint64({v})")),
+        _ => None,
     }
 }

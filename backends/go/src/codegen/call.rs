@@ -6,7 +6,8 @@ use std::mem;
 
 use super::Gen;
 use super::adt::AdtShape;
-use super::closures::{Call, curried, quiet};
+use super::apply::DynArg;
+use super::closures::{Call, curried};
 use super::derive_ops::TypedMethod;
 use super::go_type::{GoType, Typed, Want};
 use super::layout::{Code, call};
@@ -272,7 +273,8 @@ impl<'a> Gen<'a> {
         }
         let (head, args) = head.spine();
         if let Some(t) = self
-            .try_typed_list_call(e, head, &args, first.as_ref())
+            .try_elide_show_arg(head, &args, first.as_ref(), piped_expr)
+            .or_else(|| self.try_typed_list_call(e, head, &args, first.as_ref()))
             .or_else(|| self.try_typed_hash_call(e, head, &args, first.as_ref(), piped_expr))
             .or_else(|| {
                 self.specialized.then(|| {
@@ -293,7 +295,7 @@ impl<'a> Gen<'a> {
                 .map(|(a, _)| *a)
                 .or_else(|| (idx == args.len()).then_some(piped_expr?))
         });
-        let mut target = self.app_target(
+        let target = self.app_target(
             head,
             AppCallCtx {
                 total_args,
@@ -304,40 +306,76 @@ impl<'a> Gen<'a> {
                 want,
             },
         );
+        if first.is_none()
+            && args.len() == 2
+            && args.iter().all(|(_, s)| *s == Stage::Pure)
+            && let Some(ref method) = target.typed_method
+            && let Some(res) = self.try_typed_list_lit_method(method, args[0].0, args[1].0)
+        {
+            return res;
+        }
         let typed = self
             .typed_head(head)
             .filter(|th| th.types.any() || th.types.nullary);
+        self.app_finish(e, target, typed, &args, first)
+    }
+
+    fn app_finish(
+        &mut self,
+        e: &Expr,
+        mut target: AppTarget<'a>,
+        typed: Option<TypedHead<'a>>,
+        args: &[(&Expr, Stage)],
+        first: Option<(Typed<'a>, Stage)>,
+    ) -> Typed<'a> {
+        let total_args = args.len() + usize::from(first.is_some());
         let exprs: Vec<&Expr> = args.iter().map(|(arg, _)| *arg).collect();
-        let wants: Vec<Option<GoType>> = (0..exprs.len())
-            .map(|i| target.arg_want(typed.as_ref(), total_args, i))
-            .collect();
         let nullary = typed.as_ref().is_some_and(|th| th.types.nullary);
-        let mut values = self.call_arguments(&args, &exprs, &wants, nullary, &mut target.given);
-        let mut quiet: Vec<bool> = exprs.iter().map(|e| quiet(e)).collect();
-        quiet.extend(first.iter().map(|_| true));
-        if let Some((first_val, stage)) = first {
-            let first_want = target.arg_want(typed.as_ref(), total_args, args.len());
-            values.push((self.coerce(first_val, first_want.as_ref()), stage));
-        }
-        if values.len() < target.arity {
+        if total_args < target.arity {
+            let wants = vec![None; exprs.len()];
+            let mut values = self.call_arguments(args, &exprs, &wants, nullary, &mut target.given);
+            if let Some((first_val, stage)) = first {
+                values.push((self.coerce(first_val, None), stage));
+            }
             if let Some(ref th) = typed {
                 self.record_types_conv(&th.types, 0);
             }
             return self.curried_app(target, values);
         }
-        let rest = values.split_off(target.arity);
-        let quiet = quiet.split_off(target.arity.min(quiet.len()));
+        let sat = target.arity.min(args.len());
+        let wants: Vec<Option<GoType>> = (0..sat)
+            .map(|i| target.arg_want(typed.as_ref(), total_args, i))
+            .collect();
+        let mut values = self.call_arguments(
+            &args[..sat],
+            &exprs[..sat],
+            &wants,
+            nullary,
+            &mut target.given,
+        );
+        let mut rest: Vec<DynArg<'_, 'a>> = args[sat..]
+            .iter()
+            .map(|&(arg, stage)| DynArg::Expr(arg, stage))
+            .collect();
+        if let Some((first_val, stage)) = first {
+            if values.len() < target.arity {
+                let first_want = target.arg_want(typed.as_ref(), total_args, args.len());
+                values.push((self.coerce(first_val, first_want.as_ref()), stage));
+            } else {
+                rest.push(DynArg::Ready(self.to_value(first_val), stage));
+            }
+        }
         let all: Vec<Code<'a>> = mem::take(&mut target.given)
             .into_iter()
             .chain(values.into_iter().map(|(v, _)| v))
             .collect();
-        let v = self.dispatch_saturated_call(target, typed, &all, &exprs, e);
+        let v = self.dispatch_saturated_call(target, typed, &all, &exprs[..sat], e);
         if rest.is_empty() {
             v
         } else {
             let fn_val = self.to_value(v);
             Typed {
-                code: self.applied(fn_val, rest, quiet),
+                code: self.applied_exprs(fn_val, &rest),
                 ty: None,
             }
         }

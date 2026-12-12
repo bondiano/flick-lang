@@ -438,30 +438,4 @@ impl<'a> Gen<'a> {
         );
         values
     }
-
-    pub(super) fn applied(
-        &mut self,
-        mut v: Code<'a>,
-        rest: Vec<(Code<'a>, Stage)>,
-        quiet: Vec<bool>,
-    ) -> Code<'a> {
-        let a = self.a;
-        let mut rest = rest.into_iter().zip(quiet).peekable();
-        while let Some(((arg, mut stage), _)) = rest.next() {
-            let mut group = vec![self.context(), v.doc, arg.doc];
-            while group.len() < 5 && stage == Stage::Pure {
-                let Some(((next, after), _)) = rest.next_if(|(_, quiet)| *quiet) else {
-                    break;
-                };
-                group.push(next.doc);
-                stage = after;
-            }
-            let apply = ["flickrt.Apply", "flickrt.Apply2", "flickrt.Apply3"][group.len() - 3];
-            v = Code::call(call(a, apply, group));
-            if stage != Stage::Pure {
-                v = self.run(v);
-            }
-        }
-        v
-    }
 }

@@ -105,7 +105,11 @@ pub(super) fn write_show(go: &mut String, shape: &AdtShape, ty: &str) -> fmt::Re
         let mut expr = names::string(display_name);
         for f in &variant.fields {
             let shown = field_show_expr("v", f.pool, &f.slot);
-            let _ = write!(expr, " + \" \" + flickrt.ShowArg({shown})");
+            if adt_slot_needs_show_arg(&f.slot) {
+                let _ = write!(expr, " + \" \" + flickrt.ShowArg({shown})");
+            } else {
+                let _ = write!(expr, " + \" \" + {shown}");
+            }
         }
         writeln!(go, "{indent}return {expr}")?;
     }
@@ -143,5 +147,20 @@ fn field_show_expr(var: &str, pool: Option<usize>, slot: &AdtSlot) -> String {
     match pool {
         Some(idx) => adt_slot_show_expr(&format!("{var}.f{idx}"), slot),
         None => "\"()\"".to_owned(),
+    }
+}
+
+fn adt_slot_needs_show_arg(slot: &AdtSlot) -> bool {
+    match slot {
+        AdtSlot::Scalar(_)
+        | AdtSlot::Ordering
+        | AdtSlot::Unit
+        | AdtSlot::Record(_)
+        | AdtSlot::Tuple(_)
+        | AdtSlot::List(_) => false,
+        AdtSlot::Adt(inner) => !inner.variants.iter().all(|v| {
+            v.fields.is_empty() && !v.name.rsplit('$').next().unwrap_or(&v.name).contains(' ')
+        }),
+        AdtSlot::Opt(_) => true,
     }
 }

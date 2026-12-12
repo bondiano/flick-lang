@@ -470,7 +470,7 @@ impl<'a> Gen<'a> {
         })
     }
 
-    fn list_elem_go_type(&self, ty: Option<&IrType>) -> Option<GoType> {
+    pub(super) fn list_elem_go_type(&self, ty: Option<&IrType>) -> Option<GoType> {
         let decls = self.decls?;
         let unfolded = unfold_head(decls, ty?).ok()?;
         let IrType::Named { module, name, args } = &*unfolded else {
