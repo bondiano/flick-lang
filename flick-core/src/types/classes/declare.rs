@@ -191,6 +191,10 @@ impl<'n> Checker<'_> {
             .env
             .own_instances()
             .any(|i| i.module == self.env.module && i.name == shown);
+        let context: Vec<Type> = context
+            .iter()
+            .map(|c| self.default_kinds(&self.canon(c)))
+            .collect();
         Some(Instance {
             implicit: false,
             module: self.env.module.clone(),
@@ -200,7 +204,7 @@ impl<'n> Checker<'_> {
                 shown
             },
             vars,
-            context: context.iter().map(|c| self.canon(c)).collect(),
+            context,
             head,
         })
     }
@@ -459,50 +463,6 @@ impl<'n> Checker<'_> {
             };
             (fix, Vec::new())
         }));
-    }
-
-    /// Every variable of the context is in the head, and every context
-    /// constraint is smaller than the head without repeating a variable more
-    /// often. Resolution also has a step/depth budget.
-    fn terminates(&mut self, instance: &Instance, span: Span) {
-        let head_vars = vars(&instance.head);
-        let size = |c: &Type| {
-            let mut n = 0;
-            split(c).map_or(0, |(_, args)| {
-                for a in &args {
-                    a.visit(&mut |_| n += 1);
-                }
-                n
-            })
-        };
-        for c in &instance.context {
-            let shown = self.show(c);
-            if let Some(v) = vars(c).into_iter().find(|v| !head_vars.contains(v)) {
-                self.error(
-                    codes::C007,
-                    span,
-                    format!(
-                        "type variable `{v}` of the context `{shown}` is not in the head `{}`",
-                        instance.name
-                    ),
-                );
-                continue;
-            }
-            let more = vars(c).into_iter().find(|v| {
-                let count = |vs: &[String]| vs.iter().filter(|x| *x == v).count();
-                count(&vars(c)) > count(&head_vars)
-            });
-            if more.is_some() || size(c) >= size(&instance.head) {
-                self.error(
-                    codes::C007,
-                    span,
-                    format!(
-                        "the context `{shown}` is not smaller than the head `{}`, so resolving it might never end",
-                        instance.name
-                    ),
-                );
-            }
-        }
     }
 }
 

@@ -69,3 +69,32 @@ fn formats_quantified_superclass_constraints_single_and_multiline() {
         );
     }
 }
+
+#[test]
+fn formats_quantified_constraints_in_instances_and_signatures() {
+    let src = "\
+type Tree (f : Type -> Type) a = Node a (f (Tree f a))
+
+instance (Eq a, forall b. Eq b => Eq (f b)) => Eq (Tree f a) =
+  let eq (Node x xs) (Node y ys) = eq x y && eq xs ys
+
+same_nested : (forall a. Eq a => Eq (f a)) => f (Option Int) -> f (Option Int) -> Bool
+let same_nested = (==)
+";
+    let out = fmt(src);
+    assert_eq!(
+        out, src,
+        "quantified instance and signature formatting must preserve layout"
+    );
+    assert_eq!(fmt(&out), out, "formatting must be idempotent");
+    let mut sources = SourceMap::default();
+    let file = sources.add("App/Tree.fl", &out);
+    let errors: Vec<_> = crate::check(&sources, file)
+        .into_iter()
+        .filter(|d| d.severity == Severity::Error)
+        .collect();
+    assert!(
+        errors.is_empty(),
+        "formatted quantified instance and signature must check cleanly:\n{out}\n{errors:?}"
+    );
+}

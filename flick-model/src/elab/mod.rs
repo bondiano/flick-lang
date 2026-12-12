@@ -26,13 +26,17 @@ mod tests_quantified;
 
 pub use matching::match_instance;
 pub use overlap::instances_overlap;
+pub use quantified::{ContextConstraint, QuantConstraint};
 pub use sub::{caps_sub, reach_of, subst_type, ty_le};
 
 use crate::decls::Decls;
 use crate::syntax::{Name, Path, Term};
 use crate::types::{Caps, Kind, Row, Scheme, Stage, Type};
 use crate::variance::{Sign, occurs};
-use quantified::{QuantGiven, QuantStep, canonical_quant, expand_quant_givens, subst_quant_scheme};
+use quantified::{
+    QuantGiven, QuantStep, canonical_quant, collapse_subsumed_quant_matches, expand_quant_givens,
+    subst_quant_scheme,
+};
 use sub::strip_outer_caps;
 /// Maximum entailment recursion depth (matches K5 well-foundedness guard).
 const MAX_ENTAIL_DEPTH: usize = 64;
@@ -81,7 +85,7 @@ impl Constraint {
 pub struct InstanceDecl {
     pub name: Path,
     pub vars: Vec<(Name, Kind)>,
-    pub context: Vec<Constraint>,
+    pub context: Vec<ContextConstraint>,
     pub head: Constraint,
 }
 
@@ -122,7 +126,7 @@ pub fn instances_of(decls: &Decls) -> Vec<InstanceDecl> {
             let mut context = Vec::new();
             let mut cur = &scheme.body;
             while let Type::Fun(param, Stage::Pure, rest) = cur {
-                let c = Constraint::from_dict_type(param)?;
+                let c = ContextConstraint::from_dict_type(param)?;
                 context.push(c);
                 cur = rest;
             }
@@ -191,13 +195,42 @@ struct ClosedGivens {
 }
 
 /// Transitive superclass closure `Clo` of the given constraints, including
-/// quantified superclasses and their transitive superclasses.
-fn expand_givens(decls: &Decls, givens: &[(Name, Constraint)]) -> ClosedGivens {
-    let mut atomic: Vec<(Term, Constraint)> = givens
-        .iter()
-        .map(|(x, c)| (Term::Var(x.clone()), c.clone()))
-        .collect();
+/// direct quantified givens, quantified superclasses, and their transitive
+/// superclasses.
+fn expand_givens(decls: &Decls, givens: &[(Name, ContextConstraint)]) -> ClosedGivens {
+    let mut atomic: Vec<(Term, Constraint)> = Vec::new();
     let mut quant: Vec<QuantGiven> = Vec::new();
+    for (x, g) in givens {
+        match g {
+            ContextConstraint::Atomic(c) => atomic.push((Term::Var(x.clone()), c.clone())),
+            ContextConstraint::Quant(q) => {
+                let canonical = canonical_quant(decls, &q.vars, &q.premises, &q.head);
+                if !quant.iter().any(|existing| existing.canonical == canonical) {
+                    let steps = if q.premises.is_empty() {
+                        Vec::new()
+                    } else {
+                        vec![QuantStep::Apply((0..q.premises.len()).collect())]
+                    };
+                    quant.push(QuantGiven {
+                        vars: q.vars.clone(),
+                        premises: q.premises.clone(),
+                        head: q.head.clone(),
+                        base: Term::Var(x.clone()),
+                        steps,
+                        canonical,
+                    });
+                }
+            }
+        }
+    }
+    expand_closure(decls, atomic, quant)
+}
+
+fn expand_closure(
+    decls: &Decls,
+    mut atomic: Vec<(Term, Constraint)>,
+    mut quant: Vec<QuantGiven>,
+) -> ClosedGivens {
     let mut i = 0;
     while i < atomic.len() {
         let (term, c) = atomic[i].clone();
@@ -261,18 +294,72 @@ fn expand_givens(decls: &Decls, givens: &[(Name, Constraint)]) -> ClosedGivens {
 /// extended with quantified superclasses and strict overlap rejection.
 ///
 /// Checks superclass-closed atomic givens first, then matches both quantified
-/// superclass givens and all declared instances of `query.class` in `decls`.
-/// If more than one candidate matches (including a quantified given overlapping
-/// a global instance or another distinct quantified given), returns
-/// [`ElabError::Ambiguous`] regardless of declaration order.
+/// givens and all declared instances of `query.class` in `decls`. If more than
+/// one candidate matches (including a quantified given overlapping a global
+/// instance or another distinct quantified given, except when a single direct
+/// quantified constraint subsumes derived superclass projections whose premises
+/// entail its premises), returns [`ElabError::Ambiguous`] regardless of
+/// declaration order.
 pub fn entail(
     decls: &Decls,
     givens: &[(Name, Constraint)],
     query: &Constraint,
 ) -> Result<Term, ElabError> {
+    let wrapped: Vec<(Name, ContextConstraint)> = givens
+        .iter()
+        .map(|(n, c)| (n.clone(), ContextConstraint::Atomic(c.clone())))
+        .collect();
+    entail_context(decls, &wrapped, &ContextConstraint::Atomic(query.clone()))
+}
+
+/// Generalized B1 dictionary entailment supporting both atomic and quantified
+/// constraints in `givens`, instance contexts, and `query`.
+pub fn entail_context(
+    decls: &Decls,
+    givens: &[(Name, ContextConstraint)],
+    query: &ContextConstraint,
+) -> Result<Term, ElabError> {
     let closed_givens = expand_givens(decls, givens);
     let instances = instances_of(decls);
-    entail_inner(decls, &closed_givens, &instances, query, 0)
+    entail_goal(decls, &closed_givens, &instances, query, 0)
+}
+
+fn entail_goal(
+    decls: &Decls,
+    givens: &ClosedGivens,
+    instances: &[InstanceDecl],
+    query: &ContextConstraint,
+    depth: usize,
+) -> Result<Term, ElabError> {
+    match query {
+        ContextConstraint::Atomic(c) => entail_inner(decls, givens, instances, c, depth),
+        ContextConstraint::Quant(q) => entail_quant(decls, givens, instances, q, depth),
+    }
+}
+
+fn entail_quant(
+    decls: &Decls,
+    givens: &ClosedGivens,
+    instances: &[InstanceDecl],
+    q: &QuantConstraint,
+    depth: usize,
+) -> Result<Term, ElabError> {
+    if depth >= MAX_ENTAIL_DEPTH {
+        return Err(ElabError::DepthLimit(q.head.clone()));
+    }
+    let mut atomic = givens.atomic.clone();
+    let mut params = Vec::with_capacity(q.premises.len());
+    for (idx, p) in q.premises.iter().enumerate() {
+        let param = Name::from(format!("$q{depth}_{idx}"));
+        params.push(param.clone());
+        atomic.push((Term::Var(param), p.clone()));
+    }
+    let extended = expand_closure(decls, atomic, givens.quant.clone());
+    let body = entail_inner(decls, &extended, instances, &q.head, depth + 1)?;
+    Ok(params
+        .into_iter()
+        .rev()
+        .fold(body, |acc, p| Term::lam(&p, acc)))
 }
 
 fn entail_inner(
@@ -303,6 +390,7 @@ fn entail_inner(
             }
         }
     }
+    collapse_subsumed_quant_matches(decls, &mut quant_matches);
     let mut inst_matches: Vec<(&InstanceDecl, TypeSubst)> = Vec::new();
     for inst in instances {
         if let Some(sigma) = match_instance(decls, inst, query) {
@@ -333,7 +421,7 @@ fn entail_inner(
                 let mut ctx_terms = Vec::with_capacity(inst.context.len());
                 for c in &inst.context {
                     let sub_q = c.subst(decls, sigma);
-                    ctx_terms.push(entail_inner(decls, givens, instances, &sub_q, depth + 1)?);
+                    ctx_terms.push(entail_goal(decls, givens, instances, &sub_q, depth + 1)?);
                 }
                 Ok(Term::apps(Term::Global(inst.name.clone()), ctx_terms))
             }

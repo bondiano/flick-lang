@@ -52,7 +52,11 @@ impl Checker<'_> {
                         || args_of(&constraint, Lang::Dup).is_some()
                         || args_of(&constraint, Lang::Discard).is_some() => {}
                 Outcome::Stuck => {
-                    let shown = self.show(&constraint);
+                    let shown = if matches!(constraint, Type::Forall { .. }) {
+                        self.show_exact(&constraint)
+                    } else {
+                        self.show(&constraint)
+                    };
                     let candidates = self.candidates(&constraint);
                     self.diagnostics.push(
                         Diagnostic::error(
@@ -82,7 +86,12 @@ impl Checker<'_> {
     }
 
     fn missing(&mut self, constraint: &Type, part: &Type, reason: Option<&str>, span: Span) {
-        let (whole, shown) = (self.show(constraint), self.show(part));
+        let whole = if matches!(constraint, Type::Forall { .. }) {
+            self.show_exact(constraint)
+        } else {
+            self.show(constraint)
+        };
+        let shown = self.show(part);
         let rigid = part.contains(&mut |t| matches!(t, Type::Skolem(_) | Type::Var(_)));
         let mut message = match (&reason, rigid) {
             (Some(reason), _) => format!("`{shown}` does not hold: {reason}"),
