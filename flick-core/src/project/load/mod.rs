@@ -34,6 +34,8 @@ mod precompiled;
 #[cfg(feature = "native-project")]
 mod provenance;
 mod runner;
+#[cfg(feature = "native-project")]
+mod sidecar;
 mod target;
 mod unknown;
 
@@ -52,6 +54,8 @@ pub use ide::{
 };
 pub use output::{Compilation, Compiled};
 pub use precompiled::{CachedModule, Fresh, PackageCache};
+#[cfg(feature = "native-project")]
+pub use sidecar::{SidecarMetadataMode, SidecarOptions};
 pub use target::stages_by_class;
 
 use super::environment::{self, TargetOverride};

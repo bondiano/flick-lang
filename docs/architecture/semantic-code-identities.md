@@ -765,10 +765,154 @@ independent BLAKE3-256 implementation cross-checked against `v1.json`.
 | Proof checking / law reading over named dictionaries (`lower::proofs::named`) | Concrete implementation (`InstanceHash`) | Unfolding a named dictionary's methods or superclass slots depends on the concrete `BodyHash` of every read field. |
 | Closed executable code graphs (`CodeHash`) & artifact caching (`ActionKey`) | Concrete implementation (`InstanceHash` + transitive `CodeHash`) | Executable artifacts materialize concrete dictionary tables and devirtualized method bodies, so any nested implementation change must invalidate downstream artifacts. |
 
+## Q2 Decision (ADR): Versioned `SemanticSidecar` alongside untouched `Program`
+
+**Status:** Accepted / Implemented (v1, CACI-01.9 · Issue #1427 · D07 · Q2 · T11)
+
+### Problem
+
+Portable IR lowering (`IrTypeLower` and `flick-ir`) deliberately erases
+non-layout type parameters, service/error/capture/region rows, binder
+ownership qualifiers, `Effects.direct` / `Effects.provides`, hidden storage
+(`@stores`), variance, static constraints, and checker-only obligations. Two
+checked Flick modules with distinct caller contracts — such as editing
+`Int ->{; Miss} Int` to `Int ->{; Gone} Int` or swapping service/capture rows —
+can lower to identical `IrType`s and byte-for-byte identical `Program` CBOR.
+Any cache, incremental checker, proof consumer, or analyzer that attempts to
+reconstruct checked semantics from `Program` alone silently aliases distinct
+programs.
+
+### Decision
+
+Checked semantic facts travel in a versioned, canonical-CBOR **`SemanticSidecar`**
+(`"flick:sidecar:v1"`, protocol `1`, schema `1`) linked to an **untouched**
+portable [`flick_ir::Program`](../../flick-ir/src/program/mod.rs) via stable
+[`DefId`](../../flick-core/src/ir/identity/logical.rs),
+[`ValueId`](../../flick-core/src/ir/identity/closed.rs), `ItemRef`,
+`TypeDeclRef`, and `NodeRef` (`Expr::each_child`) coordinates. Core sidecar
+types, canonical encoding/decoding, building, and cross-validation live in
+layer 3 ([`sidecar.rs`](../../flick-core/src/ir/identity/sidecar.rs)); the
+thin `Compilation` / `Compiled` bridge lives in layer 4
+([`project/load/sidecar.rs`](../../flick-core/src/project/load/sidecar.rs)).
+
+Each `SemanticSidecar` exposes three independently inspectable projections:
+
+1. **Semantic contracts (`contracts: ContractsProjection`):** per-module
+   `exposed_interface_hash` and `private_interface_hash`, optional
+   `ModuleSignature`, exposed and private `DeclarationContract` entries
+   (carrying `DefId`, visibility, `ItemRef`/`TypeDeclRef`, nominal `TypeId`,
+   `InterfaceHash`, scheme `TypeHash`, `TypeDef` `InterfaceHash`, and framed
+   `"flick:interface:v1"` `export_bytes` preserving every `IrType`-erased fact),
+   `SupportTypeContract` entries, declared `InstanceContract` entries, and
+   `suspended` parameter positions.
+2. **Dictionary evidence (`evidence: EvidenceProjection`):** Level 3 concrete
+   `InstanceEvidenceEntry` fingerprints (`InstanceHash` + framed
+   `"flick:instance:v1"` bytes for declared `ItemKind::Instance` items and
+   explicit `ExprKind::Dictionary` values) plus Level 1/2 `EvidenceSite` entries
+   (`EvidenceHash`, `EvidenceMode`, optional resolved `InstanceHash`, and framed
+   `"flick:evidence:v1"` bytes) linked to exact `NodeRef` expression sites.
+3. **Bodies & Source metadata (`bodies: BodiesProjection`,
+   `metadata: MetadataProjection`):** canonical `BodyHash` and sorted runtime
+   `ValueId` references per lowered `ItemKind::Value`, paired with separately
+   keyed [`SourceMetadata`](../../flick-core/src/ir/identity/metadata.rs)
+   (`SourceMetadataKey`, `ArtifactHash`, spans, `///` docs, expansion provenance,
+   and declared text observations).
+
+`SemanticSidecar` frames under the D04 canonical CBOR profile as
+`["flick:sidecar:v1", 1, [protocol, ir_version, provenance, contracts, evidence, bodies, metadata]]`
+with minimal closed `provenance` pruned to modules in or referenced by `Program`.
+`SemanticSidecar::fact_hash` hashes the full canonical sidecar under
+`FactHash` (`"flick:fact:v1"`, header `01 01 08 01`), while
+`SemanticSidecar::semantic_fact_hash` hashes only `contracts`, `evidence`, and
+`bodies` so comment, whitespace, and checkout-path edits leave semantic digests
+invariant.
+
+### Cross-validation rules (`validate_sidecar`)
+
+`validate_sidecar(&program, &sidecar) -> Result<(), SidecarError>` enforces
+three invariant classes before any consumer trusts a sidecar:
+
+1. **Version & framing integrity:** rejects `protocol != 1`, any section or
+   envelope `schema != 1`, unknown CBOR domains/schemas inside nested
+   `"flick:interface:v1"`, `"flick:evidence:v1"`, `"flick:instance:v1"`, or
+   `"flick:source-metadata:v1"` frames, `ir_version != program.ir_version`,
+   unresolved or mismatched `provenance` entries, and unsorted/duplicate
+   canonical collections.
+2. **No dangling references:** rejects out-of-bounds or name-mismatched
+   `module_index`, `ItemRef`, `TypeDeclRef`, `NodeRef` (`ExprRoot` +
+   `Expr::each_child` steps), `SourceMetadata` `NodePath`, `InstanceId`, or
+   `DefId` (including forged runtime `Decl::Let`/`Foreign`/`Service`/`Constructor`
+   contracts with `item_ref: None` absent from `Program`).
+3. **No contradictory derived facts:** recomputes and checks every derived
+   digest against the canonical payload and live `Program` — `BodyHash` and
+   `BodyEntry.references` from `ItemKind::Value`, `EvidenceHash` and
+   `EvidenceMode` from the exact `Dict` at `NodeRef` in reconstructed lexical
+   `EvidenceScope`, `InstanceHash` (and all method `BodyHash`es, `supers`,
+   `defaults`, `derived_fields`, `enumerates`, and contract head shapes) from
+   `ItemKind::Instance` / explicit dictionaries, `InterfaceHash` / `TypeHash` /
+   `type_def_hash` / `TypeId` / `exposed_interface_hash` /
+   `private_interface_hash` from canonical export frames, and `ArtifactHash`
+   from `SourceMetadata`.
+
+### Measured size and construction cost
+
+Measured with `FLICK_STD_PATH="$PWD/packages/std" cargo test --locked -p flick-core --lib measure_sidecar_size_and_construction_cost_against_program -- --nocapture`
+(unoptimized `test` profile, 20-iteration mean, [measurements.rs](../../flick-core/src/ir/identity/sidecar_tests/measurements.rs)):
+
+| Fixture | `Program` CBOR | `Program` JSON | Sidecar CBOR (semantic-only) | Sidecar CBOR (full + metadata) | Inner payload breakdown (contracts / evidence / metadata) | `Program` CBOR round-trip | Sidecar build + encode (sem / full) | Decode + strict `validate_sidecar` |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Single-module `App.Rich` (9 decls, 3 instances/dicts, 3 evidence sites, 5 bodies) | 15,922 B | 21,704 B | 5,201 B (32.7% of `Program` CBOR) | 8,860 B (55.6% of `Program` CBOR) | 1,596 B / 634 B / 3,607 B | 1,077 µs | 2,552 µs / 3,368 µs | 945 µs |
+| Multi-module `App.Types + App.Logic + App.Main` (12 decls, 1 instance, 1 site, 4 bodies, 3 metadata files) | 14,823 B | 20,083 B | 5,556 B (37.5% of `Program` CBOR) | 9,115 B (61.5% of `Program` CBOR) | 2,099 B / 265 B / 3,401 B | 879 µs | 2,077 µs / 2,707 µs | 853 µs |
+
+Omitting `SourceMetadata` (`SidecarMetadataMode::Omit`) trims ~37–41% of sidecar
+bytes for purely semantic caches while retaining full contract, evidence, and
+body verification. Strict decode plus full recomputing cross-validation runs
+faster than a `Program` CBOR round-trip (~0.85–0.95 ms even unoptimized).
+
+### Compatibility contract for legacy consumers
+
+- `flick-ir/src/program/mod.rs` and `flick_ir::VERSION` (`0.24.0`) remain
+  unchanged. `Compilation::materialize_program_with_sidecar` builds `Program`
+  via the exact `Program::new` path used by existing emitters, preserving
+  `Program::to_cbor` and `Program::to_json` byte-for-byte.
+- Legacy backends, VMs, and tools ignore the sidecar artifact and continue
+  materializing ordinary `Program` files unchanged — including when a paired
+  sidecar is absent, corrupted, or uses a future schema version.
+- Semantic consumers load both artifacts and gate reuse on
+  `SemanticSidecar::decode_canonical` + `validate_sidecar(&program, &sidecar)`.
+  Any future incompatible sidecar layout bumps `SIDECAR_SCHEMA` or
+  `SIDECAR_DOMAIN` (`"flick:sidecar:v2"`), failing closed on v1 readers.
+
+### Alternatives considered
+
+- **Dedicated semantic IR replacing `flick_ir::Program`:** rejected because it
+  would break every existing backend component (`flick/js`, `flick/go`,
+  `flick-vm`, Wasmtime host, and `ir_round_trip` corpus) at once, force code
+  generators that only need executable layout to ingest checker-only rows and
+  regions, and couple backend IR versioning to checker evolution.
+- **Embedding optional semantic fields inline inside `flick_ir::Program`:**
+  rejected because extending `Program`'s wire format bumps `flick_ir::VERSION`,
+  forces the minimal `flick-ir` crate to mirror checker `Type`/`TypeDef`
+  contracts, inflates wire payloads for layout-only consumers, and entangles
+  separately keyed `SourceMetadata` lifecycles with executable IR.
+
+### Consequences
+
+- **Bought:** zero breakage to `flick-ir` and all legacy consumers; compact,
+  separately storable projections (semantic-only sidecar is ~33–38% of `Program`
+  CBOR); checkout-independent canonical bytes; and fail-closed cross-validation
+  catching dangling references, mixed schemas, and tampered derived hashes.
+- **Cost:** producers and consumers must keep `Program` and `SemanticSidecar`
+  paired across transformations (an optimization pass that rewrites `Program`
+  items invalidates item/node indices until a fresh sidecar is materialized),
+  which `validate_sidecar` enforces mechanically rather than silently drifting.
+
 ```sh
 export FLICK_STD_PATH="$PWD/packages/std"
 cargo test --locked -p flick-core --lib ir::identity::
 cargo test --locked -p flick-core --lib types::ir_types::
 cargo test --locked -p flick-core --lib layer_tests
 cargo test --locked -p flick-core --doc ir::identity
+cargo test --locked -p flick-core --test ir_round_trip
+cargo test --locked -p flick-ir --all-features
 ```

@@ -63,7 +63,7 @@ pub(super) fn sort_unique_utf16<T>(
     Ok(items)
 }
 
-pub(super) fn def_id_from_provenance(
+pub(in crate::ir::identity) fn def_id_from_provenance(
     module: &str,
     name: &str,
     namespace: Namespace,
@@ -85,7 +85,7 @@ pub(super) fn def_id_from_provenance(
     .ok_or_else(|| NonCanonical::InvalidIdentity(format!("invalid definition `{module}.{name}`")))
 }
 
-pub(super) fn origins_from_provenance(
+pub(in crate::ir::identity) fn origins_from_provenance(
     provenance: &BTreeMap<String, ModuleIdentity>,
 ) -> Result<BTreeMap<String, String>, NonCanonical> {
     let mut origins = BTreeMap::new();

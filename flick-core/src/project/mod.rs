@@ -52,7 +52,7 @@ pub use load::{
     stages_by_class,
 };
 #[cfg(feature = "native-project")]
-pub use load::{ModuleStore, SavedModule};
+pub use load::{ModuleStore, SavedModule, SidecarMetadataMode, SidecarOptions};
 #[cfg(feature = "contracts")]
 pub use load::{prove, prove_with};
 #[cfg(feature = "native-project")]

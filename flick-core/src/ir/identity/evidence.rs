@@ -79,7 +79,9 @@ use super::address::{EvidenceHash, InstanceHash};
 use super::logical::{ModuleId, ModuleIdentity};
 use super::types::NonCanonical;
 
-pub(super) use body_dict::encode_dict_for_body;
+pub(in crate::ir::identity) use body_dict::{
+    def_id_from_provenance, encode_dict_for_body, origins_from_provenance,
+};
 pub use body_dict::{provenance_from_origins, substitutions_for_binders};
 pub use encode::{canonical_dict_evidence, canonical_evidence};
 pub use instance_encode::{
