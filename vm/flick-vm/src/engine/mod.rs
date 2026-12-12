@@ -80,7 +80,15 @@ mod machine_unwind_ends;
 #[forbid(unsafe_code)]
 pub mod native;
 pub(crate) mod opcode;
+pub(crate) mod opcode_meta;
+#[cfg(test)]
+mod opcode_meta_tests;
+mod opcode_pc;
+mod opcode_refs;
+mod opcode_remap;
+mod opcode_sample;
 mod opcode_types;
+mod opcode_visit;
 mod opt_closed_dict;
 mod opt_closure_body;
 mod opt_closure_hoist;

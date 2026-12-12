@@ -1,10 +1,13 @@
-//! Verification of `#981` optimization instructions.
+//! Semantic table, arity, and uniqueness verification of `#981` optimization
+//! instructions.
+//!
+//! Slot and guard-jump PC bounds are verified generically in
+//! `verify_bytecode_instr.rs` via the opcode structural visitors.
 
 use std::collections::BTreeSet;
 
 use super::verify_bytecode::BytecodeVerifyError;
-use super::verify_bytecode_instr::check_slot;
-use crate::engine::opcode::{ClosureSpecOp, CompiledFunction, Instr, Prepared, TryCallOp};
+use crate::engine::opcode::{ClosureSpecOp, Instr, Prepared, TryCallOp};
 
 #[expect(
     clippy::too_many_lines,
@@ -13,19 +16,11 @@ use crate::engine::opcode::{ClosureSpecOp, CompiledFunction, Instr, Prepared, Tr
 pub(super) fn try_verify_opt_instr(
     prepared: &Prepared,
     func_idx: usize,
-    func: &CompiledFunction,
     pc: usize,
     instr: &Instr,
 ) -> Result<bool, BytecodeVerifyError> {
-    let slots = func.slots;
-    let len = func.instructions.len();
     match instr {
-        Instr::LoadPool {
-            dst,
-            pool_id,
-            hit_pc,
-        } => {
-            check_slot(func_idx, pc, slots, *dst, "dst")?;
+        Instr::LoadPool { pool_id, .. } => {
             if *pool_id >= prepared.dict_pool.len() {
                 return Err(BytecodeVerifyError::at(
                     func_idx,
@@ -36,40 +31,18 @@ pub(super) fn try_verify_opt_instr(
                     ),
                 ));
             }
-            if *hit_pc <= pc || *hit_pc >= len {
-                return Err(BytecodeVerifyError::at(
-                    func_idx,
-                    pc,
-                    format!("load_pool hit_pc {hit_pc} must be in {}..{len}", pc + 1),
-                ));
-            }
             Ok(true)
         }
         Instr::ClosureSpec(op) => {
             let ClosureSpecOp {
-                dst,
                 base_code,
                 spec_code,
                 captures,
                 guard_globals,
                 kept_captures,
                 hoisted,
-                hit_pc,
+                ..
             } = op.as_ref();
-            check_slot(func_idx, pc, slots, *dst, "dst")?;
-            if *hit_pc != 0 && (*hit_pc <= pc || *hit_pc >= len) {
-                return Err(BytecodeVerifyError::at(
-                    func_idx,
-                    pc,
-                    format!(
-                        "closure_spec hit_pc {hit_pc} must be 0 or in {}..{len}",
-                        pc + 1
-                    ),
-                ));
-            }
-            for &cap in captures {
-                check_slot(func_idx, pc, slots, cap, "closure_spec capture")?;
-            }
             for (label, c) in [("base_code", *base_code), ("spec_code", *spec_code)] {
                 let Some(target) = prepared.functions.get(c) else {
                     return Err(BytecodeVerifyError::at(
@@ -126,34 +99,9 @@ pub(super) fn try_verify_opt_instr(
             }
             Ok(true)
         }
-        Instr::Move { dst, src } => {
-            check_slot(func_idx, pc, slots, *dst, "move dst")?;
-            check_slot(func_idx, pc, slots, *src, "move src")?;
-            Ok(true)
-        }
-        Instr::Jump { target } => {
-            if *target >= len {
-                return Err(BytecodeVerifyError::at(
-                    func_idx,
-                    pc,
-                    format!("jump target {target} out of bounds (len {len})"),
-                ));
-            }
-            Ok(true)
-        }
-        Instr::GuardInlined { callee, miss_pc } => {
-            if *miss_pc <= pc || *miss_pc >= len {
-                return Err(BytecodeVerifyError::at(
-                    func_idx,
-                    pc,
-                    format!(
-                        "guard_inlined miss_pc {miss_pc} must be in {}..{len}",
-                        pc + 1
-                    ),
-                ));
-            }
-            if let Some((fn_slot, expected_code)) = callee {
-                check_slot(func_idx, pc, slots, *fn_slot, "guard_inlined fn_slot")?;
+        Instr::Move { .. } | Instr::Jump { .. } => Ok(true),
+        Instr::GuardInlined { callee, .. } => {
+            if let Some((_, expected_code)) = callee {
                 let Some(target) = prepared.functions.get(*expected_code) else {
                     return Err(BytecodeVerifyError::at(
                         func_idx,
@@ -175,27 +123,14 @@ pub(super) fn try_verify_opt_instr(
             Ok(true)
         }
         Instr::UnpackOwned {
-            object,
-            reuse_dst,
-            dsts,
-            hit_pc,
+            reuse_dst, dsts, ..
         } => {
-            check_slot(func_idx, pc, slots, *object, "unpack_owned object")?;
-            if *hit_pc <= pc || *hit_pc >= len {
-                return Err(BytecodeVerifyError::at(
-                    func_idx,
-                    pc,
-                    format!("unpack_owned hit_pc {hit_pc} must be in {}..{len}", pc + 1),
-                ));
-            }
             let mut seen_fields = BTreeSet::new();
             let mut seen_dsts = BTreeSet::new();
             if let Some(r_slot) = reuse_dst {
-                check_slot(func_idx, pc, slots, *r_slot, "unpack_owned reuse_dst")?;
                 seen_dsts.insert(*r_slot);
             }
             for &(f_idx, d_slot) in dsts {
-                check_slot(func_idx, pc, slots, d_slot, "unpack_owned dst")?;
                 if !seen_fields.insert(f_idx) || !seen_dsts.insert(d_slot) {
                     return Err(BytecodeVerifyError::at(
                         func_idx,
@@ -206,14 +141,7 @@ pub(super) fn try_verify_opt_instr(
             }
             Ok(true)
         }
-        Instr::PerformScalar { dst, op_id, arg }
-        | Instr::PerformUnitMemo {
-            dst,
-            op_id,
-            unit: arg,
-        } => {
-            check_slot(func_idx, pc, slots, *dst, "perform_scalar dst")?;
-            check_slot(func_idx, pc, slots, *arg, "perform_scalar arg")?;
+        Instr::PerformScalar { op_id, .. } | Instr::PerformUnitMemo { op_id, .. } => {
             if *op_id >= prepared.operations.len() {
                 return Err(BytecodeVerifyError::at(
                     func_idx,
@@ -228,7 +156,6 @@ pub(super) fn try_verify_opt_instr(
         }
         Instr::TryCall(op) => {
             let TryCallOp {
-                dst,
                 body_code,
                 callee_code,
                 callee_captures,
@@ -236,9 +163,8 @@ pub(super) fn try_verify_opt_instr(
                 args,
                 sel_code,
                 sel_captures,
-                hit_pc,
+                ..
             } = op.as_ref();
-            check_slot(func_idx, pc, slots, *dst, "try_call dst")?;
             let fn_count = prepared.functions.len();
             if *body_code >= fn_count || *callee_code >= fn_count || *sel_code >= fn_count {
                 return Err(BytecodeVerifyError::at(
@@ -282,13 +208,6 @@ pub(super) fn try_verify_opt_instr(
                     ),
                 ));
             }
-            if *hit_pc <= pc || *hit_pc >= len {
-                return Err(BytecodeVerifyError::at(
-                    func_idx,
-                    pc,
-                    format!("try_call hit_pc {hit_pc} must be in {}..{len}", pc + 1),
-                ));
-            }
             for &(g_idx, init_code) in guard_globals {
                 if g_idx >= prepared.globals.len() || init_code >= fn_count {
                     return Err(BytecodeVerifyError::at(
@@ -300,7 +219,6 @@ pub(super) fn try_verify_opt_instr(
             }
             let mut seen_operands = BTreeSet::new();
             for &s in args.iter().chain(sel_captures.iter()) {
-                check_slot(func_idx, pc, slots, s, "try_call operand")?;
                 if !seen_operands.insert(s) {
                     return Err(BytecodeVerifyError::at(
                         func_idx,

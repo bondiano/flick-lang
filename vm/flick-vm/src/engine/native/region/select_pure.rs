@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use flick_core::ir::memory::{FloatIntrinsic, IntIntrinsic, Intrinsic, ListIntrinsic, Name};
 
 use crate::engine::opcode::{Instr, Prepared as EnginePrepared};
+use crate::engine::opcode_meta::Purity;
 
 pub(super) fn collect_transitive_deps(
     bytecode: &EnginePrepared,
@@ -32,37 +33,22 @@ pub(super) fn collect_transitive_deps(
             continue;
         }
         for instr in &bytecode.functions[code].instructions {
-            match instr {
-                Instr::ClosureSpec(op) => {
-                    for target in [op.base_code, op.spec_code] {
-                        if pure_funcs.contains(&target) && !visited_codes.contains(&target) {
-                            work.push(target);
-                        }
-                    }
+            instr.for_each_code_ref(|target| {
+                if pure_funcs.contains(&target) && !visited_codes.contains(&target) {
+                    work.push(target);
                 }
-                Instr::GuardInlined {
-                    callee: Some((_, target)),
-                    ..
+            });
+            if let Instr::Global { global, .. } = instr
+                && visited_globals.insert(*global)
+            {
+                if let Some(name) = bytecode.global_names.get(*global) {
+                    deps.insert(name.clone());
                 }
-                | Instr::Call { code: target, .. }
-                | Instr::TailCall { code: target, .. }
-                | Instr::Loop { code: target, .. }
-                | Instr::Closure { code: target, .. }
-                    if pure_funcs.contains(target) && !visited_codes.contains(target) =>
+                if let Some(&init) = bytecode.globals.get(*global)
+                    && !visited_codes.contains(&init)
                 {
-                    work.push(*target);
+                    work.push(init);
                 }
-                Instr::Global { global, .. } if visited_globals.insert(*global) => {
-                    if let Some(name) = bytecode.global_names.get(*global) {
-                        deps.insert(name.clone());
-                    }
-                    if let Some(&init) = bytecode.globals.get(*global)
-                        && !visited_codes.contains(&init)
-                    {
-                        work.push(init);
-                    }
-                }
-                _ => {}
             }
         }
     }
@@ -219,14 +205,7 @@ pub(super) fn entry_applies_impure_closure(
                 }
                 impure_slots.remove(dst);
             }
-            Instr::Branch { .. }
-            | Instr::CompareBranch { .. }
-            | Instr::MatchBranch { .. }
-            | Instr::Jump { .. }
-            | Instr::Return { .. }
-            | Instr::ReturnUnit
-            | Instr::LoopExit { .. }
-            | Instr::MatchFail => break,
+            _ if instr.meta().control.ends_block() => break,
             _ => {}
         }
         pc += 1;
@@ -256,68 +235,17 @@ fn global_returns_impure_closure(
 }
 
 pub(super) fn is_pure_instr_syntax(instr: &Instr) -> bool {
-    match instr {
-        Instr::Literal { .. }
-        | Instr::String { .. }
-        | Instr::Dup { .. }
-        | Instr::Drop { .. }
-        | Instr::Binary { .. }
-        | Instr::Compute { .. }
-        | Instr::Not { .. }
-        | Instr::Neg { .. }
-        | Instr::Construct { .. }
-        | Instr::DropReuse { .. }
-        | Instr::Reuse { .. }
-        | Instr::ReuseRecord { .. }
-        | Instr::BoxAggregate { .. }
-        | Instr::UnboxBorrow { .. }
-        | Instr::UnboxConsume { .. }
-        | Instr::Project { .. }
-        | Instr::ProjectOwned { .. }
-        | Instr::Record { .. }
-        | Instr::Field { .. }
-        | Instr::FieldSlot { .. }
-        | Instr::Update { .. }
-        | Instr::Match { .. }
-        | Instr::MatchFlag { .. }
-        | Instr::MatchBranch { .. }
-        | Instr::Closure { .. }
-        | Instr::ClosureSpec(_)
-        | Instr::Move { .. }
-        | Instr::Jump { .. }
-        | Instr::GuardInlined { .. }
-        | Instr::UnpackOwned { .. }
-        | Instr::Dictionary { .. }
-        | Instr::Method { .. }
-        | Instr::LoadPool { .. }
-        | Instr::VarMake { .. }
-        | Instr::VarGet { .. }
-        | Instr::VarSet { .. }
-        | Instr::ReadCell { .. }
-        | Instr::WriteCell { .. }
-        | Instr::UpdateCell { .. }
-        | Instr::RefSame { .. }
-        | Instr::SeqOpen { .. }
-        | Instr::SeqNext { .. }
-        | Instr::Branch { .. }
-        | Instr::CompareBranch { .. }
-        | Instr::Return { .. }
-        | Instr::ReturnUnit
-        | Instr::Loop { .. }
-        | Instr::LoopExit { .. }
-        | Instr::Call { .. }
-        | Instr::TailCall { .. }
-        | Instr::Apply { .. }
-        | Instr::TailApply { .. }
-        | Instr::Global { .. }
-        | Instr::StringPredicate { .. }
-        | Instr::MatchFail
-        | Instr::HostIntrinsic {
-            kind: Intrinsic::Show,
-            ..
-        } => true,
-        Instr::Primitive { kind, .. } => is_supported_region_primitive(*kind),
-        _ => false,
+    match instr.meta().purity {
+        Purity::Pure => true,
+        Purity::Impure => false,
+        Purity::ConditionalIntrinsic => match instr {
+            Instr::HostIntrinsic {
+                kind: Intrinsic::Show,
+                ..
+            } => true,
+            Instr::Primitive { kind, .. } => is_supported_region_primitive(*kind),
+            _ => false,
+        },
     }
 }
 

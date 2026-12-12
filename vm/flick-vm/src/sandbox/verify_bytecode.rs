@@ -237,17 +237,5 @@ fn verify_function(
 }
 
 const fn is_terminator(instr: &Instr) -> bool {
-    matches!(
-        instr,
-        Instr::Return { .. }
-            | Instr::ReturnUnit
-            | Instr::Branch { .. }
-            | Instr::CompareBranch { .. }
-            | Instr::MatchBranch { .. }
-            | Instr::Raise { .. }
-            | Instr::Die { .. }
-            | Instr::FailureRethrow { .. }
-            | Instr::MatchFail
-            | Instr::LoopExit { .. }
-    )
+    instr.meta().control.ends_block()
 }

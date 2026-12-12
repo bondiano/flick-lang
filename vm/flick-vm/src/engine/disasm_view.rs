@@ -349,23 +349,9 @@ const fn perceus_kind(instr: &Instr) -> Option<&'static str> {
 }
 
 fn instr_jumps(instr: &Instr) -> Vec<usize> {
-    match instr {
-        Instr::Branch {
-            then_pc, else_pc, ..
-        }
-        | Instr::CompareBranch {
-            then_pc, else_pc, ..
-        }
-        | Instr::MatchBranch {
-            then_pc, else_pc, ..
-        } => vec![*then_pc, *else_pc],
-        Instr::LoadPool { hit_pc, .. } | Instr::UnpackOwned { hit_pc, .. } => vec![*hit_pc],
-        Instr::TryCall(op) => vec![op.hit_pc],
-        Instr::ClosureSpec(op) if op.hit_pc != 0 => vec![op.hit_pc],
-        Instr::Jump { target } => vec![*target],
-        Instr::GuardInlined { miss_pc, .. } => vec![*miss_pc],
-        _ => Vec::new(),
-    }
+    let mut jumps = Vec::new();
+    instr.for_each_pc_target(|pc| jumps.push(pc));
+    jumps
 }
 
 const fn instr_family(instr: &Instr) -> &'static str {

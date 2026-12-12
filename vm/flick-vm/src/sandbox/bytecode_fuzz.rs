@@ -13,6 +13,7 @@ use crate::engine::opcode::{
     CompiledFunction, CompiledHandlerOp, FunctionDebug, Immediate, Instr, MAX_TAIL_ARGS, Prepared,
     PreparedOp, ValueSource,
 };
+use crate::engine::opcode_meta::ALL_KINDS;
 use crate::reference::DictLabelId;
 
 fn minimal_valid_prepared() -> Prepared {
@@ -416,70 +417,9 @@ fn apply_bytecode_mutation(mutated: &mut Prepared, pick: u64, wild: usize) {
 }
 
 fn mutated_instr(pick: u64, wild: usize) -> Instr {
-    match pick {
-        8 => Instr::Branch {
-            condition: wild,
-            then_pc: wild,
-            else_pc: wild.wrapping_add(1),
-        },
-        9 => Instr::Call {
-            dst: wild % 8,
-            code: wild % 16,
-            args: vec![wild % 8; wild % 5],
-        },
-        10 => Instr::TailCall {
-            dst: wild % 4,
-            code: wild % 8,
-            args: vec![0; (wild % 12) + 1],
-        },
-        11 => Instr::Construct {
-            dst: wild % 4,
-            tag: wild % 16,
-            fields: vec![wild % 8],
-            dicts: vec![],
-            rep: ValueRep::Cell,
-            layout: None,
-        },
-        12 => Instr::Handle {
-            dst: wild % 4,
-            body: wild % 4,
-            operations: vec![CompiledHandlerOp {
-                op_id: wild % 8,
-                class: OpClass::Control,
-                dicts: wild,
-                arity: usize::MAX,
-                function: wild % 8,
-            }],
-            ret: Some(wild % 8),
-            errors: Some(wild % 8),
-        },
-        13 => Instr::Perform {
-            dst: wild % 4,
-            op_id: wild % 16,
-            dicts: vec![wild % 8],
-            args: vec![wild % 8],
-        },
-        14 => Instr::Global {
-            dst: wild % 4,
-            global: wild % 16,
-        },
-        15 => Instr::Loop {
-            dst: wild % 4,
-            id: wild % 16,
-            code: wild % 8,
-            args: vec![wild % 4],
-        },
-        16 => Instr::Cli {
-            dst: wild % 4,
-            op: CliIntrinsic::RunVersion,
-            args: vec![wild % 8; wild % 5],
-        },
-        _ => Instr::UpdateCell {
-            var: wild % 32,
-            op: BinOp::Arith(Arith::Add, Num::Int),
-            right: ValueSource::Cell(wild % 32),
-        },
-    }
+    let salt = usize::try_from(pick).unwrap_or(0);
+    let kind = ALL_KINDS[wild.wrapping_add(salt.wrapping_mul(37)) % ALL_KINDS.len()];
+    kind.sample(wild.wrapping_add(salt).max(1))
 }
 
 fn clone_prepared(src: &Prepared) -> Prepared {

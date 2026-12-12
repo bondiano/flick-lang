@@ -7,6 +7,7 @@ use flick_core::ir::{Lit, Pat, Rep};
 
 use super::select::RegionPlan;
 use crate::engine::opcode::{Immediate, Instr, Prepared as EnginePrepared};
+use crate::engine::opcode_meta::ControlFlow;
 
 /// Abstract value summary tracked across pure functions.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -267,7 +268,7 @@ fn step_instr(
             let f = slots[*src].clone();
             slots[*dst] = f;
         }
-        Instr::Drop { .. } => {}
+        Instr::Drop { .. } | Instr::LoadPool { .. } | Instr::UnpackOwned { .. } => {}
         Instr::Closure { dst, code: t, .. } => {
             slots[*dst] = Some(ValueFact::Closure { code: *t });
         }
@@ -432,9 +433,9 @@ fn step_instr(
             terminates = true;
         }
         _ => {
-            if let Some(dst) = instr_dst(instr) {
+            instr.for_each_write_slot(|dst| {
                 slots[dst] = Some(ValueFact::Unknown);
-            }
+            });
         }
     }
 
@@ -488,27 +489,12 @@ fn build_cfg_blocks(instructions: &[Instr]) -> (Vec<(usize, usize)>, BTreeMap<us
         leaders.insert(0);
     }
     for (pc, instr) in instructions.iter().enumerate() {
-        if let Instr::Branch {
-            then_pc, else_pc, ..
-        }
-        | Instr::CompareBranch {
-            then_pc, else_pc, ..
-        }
-        | Instr::MatchBranch {
-            then_pc, else_pc, ..
-        } = instr
+        if instr.meta().control == ControlFlow::Branch
+            || matches!(instr, Instr::GuardInlined { .. })
         {
-            leaders.insert(*then_pc);
-            leaders.insert(*else_pc);
-            if pc + 1 < len {
-                leaders.insert(pc + 1);
-            }
-        } else if let Instr::Jump { target }
-        | Instr::GuardInlined {
-            miss_pc: target, ..
-        } = instr
-        {
-            leaders.insert(*target);
+            instr.for_each_pc_target(|target| {
+                leaders.insert(target);
+            });
             if pc + 1 < len {
                 leaders.insert(pc + 1);
             }
@@ -528,37 +514,6 @@ fn build_cfg_blocks(instructions: &[Instr]) -> (Vec<(usize, usize)>, BTreeMap<us
         blocks.push((start, end));
     }
     (blocks, bb_of_pc)
-}
-
-fn instr_dst(instr: &Instr) -> Option<usize> {
-    match instr {
-        Instr::Binary { dst, .. }
-        | Instr::Compute { dst, .. }
-        | Instr::Neg { dst, .. }
-        | Instr::Match { dst, .. }
-        | Instr::Primitive { dst, .. }
-        | Instr::StringPredicate { dst, .. }
-        | Instr::HostIntrinsic { dst, .. }
-        | Instr::DropReuse { dst, .. }
-        | Instr::BoxAggregate { dst, .. }
-        | Instr::UnboxBorrow { dst, .. }
-        | Instr::UnboxConsume { dst, .. }
-        | Instr::Update { dst, .. }
-        | Instr::VarMake { dst, .. }
-        | Instr::VarGet { dst, .. }
-        | Instr::VarSet { dst, .. }
-        | Instr::ReadCell { dst, .. }
-        | Instr::RefSame { dst, .. }
-        | Instr::SeqOpen { dst, .. }
-        | Instr::SeqNext { dst, .. }
-        | Instr::Loop { dst, .. }
-        | Instr::String { dst, .. } => Some(*dst),
-        #[cfg(not(target_arch = "wasm32"))]
-        Instr::NativeFfi { dst, .. } => Some(*dst),
-        #[cfg(feature = "vm-plugins")]
-        Instr::Plugin { dst, .. } => Some(*dst),
-        _ => None,
-    }
 }
 
 /// Checks if a pattern is a simple single-level constructor/literal/list check suitable

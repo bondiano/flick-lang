@@ -1,10 +1,9 @@
 //! The Engine bytecode instructions as Lean `Flick.Bytecode.BInstr` terms.
 //!
+//! Constructor names come directly from [`Instr::meta`]'s `lean_ctor` field.
 //! Dense indices are mapped back to the identities they intern: code indices
 //! through `ir_codes`, and tags, dictionary fields, loops, globals and handler
-//! operations through their tables. Every instruction that runs an intrinsic
-//! into a slot becomes `intrinsic` with the intrinsic's kind and its operand
-//! slots in the order the memory IR lists the arguments.
+//! operations through their tables.
 
 use flick_core::ir::memory::Intrinsic;
 
@@ -36,9 +35,9 @@ fn source(ids: &mut LeanIds, value: ValueSource) -> String {
     }
 }
 
-/// `intrinsic dst kind args` for an instruction that runs `kind` into `dst`.
-fn intrinsic(ids: &mut LeanIds, dst: usize, kind: Intrinsic, args: &[usize]) -> String {
-    format!(".intrinsic {dst} {} {}", ids.intrinsic(kind), list(args))
+/// `.<ctor> dst kind args` for an instruction that runs `kind` into `dst`.
+fn intrinsic(ids: &mut LeanIds, ctor: &str, dst: usize, kind: Intrinsic, args: &[usize]) -> String {
+    format!(".{ctor} {dst} {} {}", ids.intrinsic(kind), list(args))
 }
 
 /// The Lean `BInstr` for one Engine instruction.
@@ -47,6 +46,10 @@ pub(super) fn instr(ids: &mut LeanIds, image: &Prepared, instr: &Instr) -> Strin
     if let Some(rendered) = super::lean_cert_instr_opt::opt_instr(ids, image, instr) {
         return rendered;
     }
+    let meta = instr.meta();
+    let Some(ctor) = meta.lean_ctor else {
+        unreachable!("a certificate has no {} instruction", meta.name);
+    };
     let code = |index: usize| image.ir_codes[index];
     let tag = |ids: &mut LeanIds, index: usize| ids.id(image.tags[index].as_str());
     let dict_field =
@@ -59,47 +62,60 @@ pub(super) fn instr(ids: &mut LeanIds, image: &Prepared, instr: &Instr) -> Strin
         )
     };
     match instr {
-        Instr::Literal { dst, value } => format!(".literal {dst} {}", immediate(ids, *value)),
-        Instr::String { dst, value } => format!(".literal {dst} {}", ids.string(value)),
-        Instr::BigInt { dst, value } => format!(".literal {dst} {}", ids.big_int(value)),
-        Instr::Label { dst, value } => format!(".label {dst} {}", ids.id(value.as_str())),
-        Instr::ServiceTag { dst, key } => format!(".serviceTag {dst} {}", ids.id(key.as_str())),
-        Instr::ReadOwnerEvidence { dst } => format!(".readOwnerEvidence {dst}"),
-        Instr::Dup { src, dst } => format!(".dup {src} {dst}"),
-        Instr::Drop { src } => format!(".drop {src}"),
+        Instr::Literal { dst, value } => format!(".{ctor} {dst} {}", immediate(ids, *value)),
+        Instr::String { dst, value } => format!(".{ctor} {dst} {}", ids.string(value)),
+        Instr::BigInt { dst, value } => format!(".{ctor} {dst} {}", ids.big_int(value)),
+        Instr::Label { dst, value } => format!(".{ctor} {dst} {}", ids.id(value.as_str())),
+        Instr::ServiceTag { dst, key } => format!(".{ctor} {dst} {}", ids.id(key.as_str())),
+        Instr::ReadOwnerEvidence { dst } => format!(".{ctor} {dst}"),
+        Instr::Dup { src, dst } => format!(".{ctor} {src} {dst}"),
+        Instr::Drop { src }
+        | Instr::Raise { src }
+        | Instr::Die { src }
+        | Instr::FailureRethrow { src }
+        | Instr::Return { value: src } => format!(".{ctor} {src}"),
         Instr::Binary {
             dst,
             op,
             left,
             right,
-        } => format!(".binary {dst} {} {left} {right}", ids.debug(op)),
+        } => format!(".{ctor} {dst} {} {left} {right}", ids.debug(op)),
         Instr::Compute {
             dst,
             op,
             left,
             right,
         } => format!(
-            ".compute {dst} {} {} {}",
+            ".{ctor} {dst} {} {} {}",
             ids.debug(op),
             source(ids, *left),
             source(ids, *right)
         ),
-        Instr::Not { dst, src } => format!(".not_ {dst} {src}"),
-        Instr::Neg { dst, num, src } => format!(".neg {dst} {} {src}", ids.debug(num)),
-        Instr::Primitive { dst, kind, args } => intrinsic(ids, *dst, *kind, args),
+        Instr::Not { dst, src }
+        | Instr::DropReuse { dst, object: src }
+        | Instr::UnboxBorrow { dst, object: src }
+        | Instr::UnboxConsume { dst, object: src }
+        | Instr::VarMake { dst, src }
+        | Instr::VarGet { dst, var: src }
+        | Instr::ReadCell { dst, var: src }
+        | Instr::UnwrapOption { dst, option: src }
+        | Instr::Await { dst, task: src }
+        | Instr::Yield { dst, value: src }
+        | Instr::SeqOpen { dst, source: src }
+        | Instr::SeqNext { dst, iterator: src } => format!(".{ctor} {dst} {src}"),
+        Instr::Neg { dst, num, src } => format!(".{ctor} {dst} {} {src}", ids.debug(num)),
+        Instr::Primitive { dst, kind, args } => intrinsic(ids, ctor, *dst, *kind, args),
         Instr::StringPredicate {
             dst,
             kind,
             needle,
             subject,
-        } => intrinsic(ids, *dst, *kind, &[*needle, *subject]),
-        Instr::HostIntrinsic { dst, kind, src } => intrinsic(ids, *dst, *kind, &[*src]),
+        } => intrinsic(ids, ctor, *dst, *kind, &[*needle, *subject]),
+        Instr::HostIntrinsic { dst, kind, src } => intrinsic(ids, ctor, *dst, *kind, &[*src]),
         Instr::HostService { dst, op, args } => {
-            intrinsic(ids, *dst, Intrinsic::HostService(*op), args)
+            intrinsic(ids, ctor, *dst, Intrinsic::HostService(*op), args)
         }
-        Instr::Cli { dst, op, args } => intrinsic(ids, *dst, Intrinsic::Cli(*op), args),
-        // the base translation a certificate recomputes refuses native FFI and
-        // plugin calls, which are host calls outside the Lean bytecode model
+        Instr::Cli { dst, op, args } => intrinsic(ids, ctor, *dst, Intrinsic::Cli(*op), args),
         #[cfg(not(target_arch = "wasm32"))]
         Instr::NativeFfi { .. } => unreachable!("a certificate has no native FFI call"),
         #[cfg(feature = "vm-plugins")]
@@ -112,14 +128,13 @@ pub(super) fn instr(ids: &mut LeanIds, image: &Prepared, instr: &Instr) -> Strin
             rep,
             layout,
         } => format!(
-            ".construct {dst} {} {} {} {} {}",
+            ".{ctor} {dst} {} {} {} {} {}",
             tag(ids, *index),
             list(fields),
             list(dicts),
             value_rep(*rep),
             ids.layout(layout.as_deref())
         ),
-        Instr::DropReuse { dst, object } => format!(".dropReuse {dst} {object}"),
         Instr::Reuse {
             dst,
             object,
@@ -128,7 +143,7 @@ pub(super) fn instr(ids: &mut LeanIds, image: &Prepared, instr: &Instr) -> Strin
             dicts,
             layout,
         } => format!(
-            ".reuse {dst} {object} {} {} {} {}",
+            ".{ctor} {dst} {object} {} {} {} {}",
             tag(ids, *index),
             list(fields),
             list(dicts),
@@ -138,35 +153,30 @@ pub(super) fn instr(ids: &mut LeanIds, image: &Prepared, instr: &Instr) -> Strin
             dst,
             object,
             fields,
-        } => format!(".reuseRecord {dst} {object} {}", labelled(ids, fields)),
+        } => format!(".{ctor} {dst} {object} {}", labelled(ids, fields)),
         Instr::BoxAggregate { dst, value, layout } => {
-            format!(
-                ".boxAggregate {dst} {value} {}",
-                ids.layout(layout.as_deref())
-            )
+            format!(".{ctor} {dst} {value} {}", ids.layout(layout.as_deref()))
         }
-        Instr::UnboxBorrow { dst, object } => format!(".unboxBorrow {dst} {object}"),
-        Instr::UnboxConsume { dst, object } => format!(".unboxConsume {dst} {object}"),
-        Instr::Project { dst, object, field } => format!(".project {dst} {object} {field}"),
-        Instr::ProjectOwned { dst, object, field } => {
-            format!(".projectOwned {dst} {object} {field}")
-        }
-        Instr::Record { dst, fields } => format!(".record {dst} {}", labelled(ids, fields)),
+        Instr::Project { dst, object, field }
+        | Instr::ProjectOwned { dst, object, field }
+        | Instr::Structure {
+            dst,
+            object,
+            expected: field,
+        } => format!(".{ctor} {dst} {object} {field}"),
+        Instr::Record { dst, fields } => format!(".{ctor} {dst} {}", labelled(ids, fields)),
         Instr::Field {
             site,
             dst,
             object,
             field,
-        } => format!(".field {site} {dst} {object} {}", ids.id(field.as_str())),
+        } => format!(".{ctor} {site} {dst} {object} {}", ids.id(field.as_str())),
         Instr::FieldSlot {
             dst,
             object,
             field,
             slot,
-        } => format!(
-            ".fieldSlot {dst} {object} {} {slot}",
-            ids.id(field.as_str())
-        ),
+        } => format!(".{ctor} {dst} {object} {} {slot}", ids.id(field.as_str())),
         Instr::Update {
             dst,
             object,
@@ -179,108 +189,111 @@ pub(super) fn instr(ids: &mut LeanIds, image: &Prepared, instr: &Instr) -> Strin
                     .zip(values)
                     .map(|(label, slot)| format!("({}, {slot})", ids.id(label.as_str()))),
             );
-            format!(".update {dst} {object} {fields}")
+            format!(".{ctor} {dst} {object} {fields}")
         }
         Instr::Match {
             dst,
             object,
             pattern,
-        } => format!(".match_ {dst} {object} {}", ids.pattern(pattern)),
-        Instr::MatchFlag {
+        }
+        | Instr::MatchFlag {
             dst,
             object,
             pattern,
-        } => format!(".matchFlag {dst} {object} {}", ids.pattern(pattern)),
+        } => format!(".{ctor} {dst} {object} {}", ids.pattern(pattern)),
         Instr::MatchBranch {
             object,
             pattern,
             then_pc,
             else_pc,
         } => format!(
-            ".matchBranch {object} {} {then_pc} {else_pc}",
+            ".{ctor} {object} {} {then_pc} {else_pc}",
             ids.pattern(pattern)
         ),
         Instr::Closure {
             dst,
             code: index,
-            captures,
-        } => format!(".closure {dst} {} {}", code(*index), list(captures)),
+            captures: args,
+        }
+        | Instr::Call {
+            dst,
+            code: index,
+            args,
+        }
+        | Instr::TailCall {
+            dst,
+            code: index,
+            args,
+        }
+        | Instr::FunctionBoundary {
+            dst,
+            code: index,
+            args,
+        }
+        | Instr::Task {
+            dst,
+            code: index,
+            captures: args,
+        }
+        | Instr::GenerateStrict {
+            dst,
+            code: index,
+            args,
+        } => format!(".{ctor} {dst} {} {}", code(*index), list(args)),
         Instr::Apply {
             dst,
-            function,
-            argument,
-        } => format!(".apply {dst} {function} {argument}"),
-        Instr::TailApply {
+            function: a,
+            argument: b,
+        }
+        | Instr::TailApply {
             dst,
-            function,
-            argument,
-        } => format!(".tailApply {dst} {function} {argument}"),
-        Instr::Call {
+            function: a,
+            argument: b,
+        }
+        | Instr::VarSet {
             dst,
-            code: index,
-            args,
-        } => format!(".call {dst} {} {}", code(*index), list(args)),
-        Instr::TailCall {
-            dst,
-            code: index,
-            args,
-        } => format!(".tailCall {dst} {} {}", code(*index), list(args)),
+            var: a,
+            value: b,
+        } => format!(".{ctor} {dst} {a} {b}"),
         Instr::Global { dst, global } => {
-            format!(".global {dst} {}", ids.name(&image.global_names[*global]))
+            format!(".{ctor} {dst} {}", ids.name(&image.global_names[*global]))
         }
         Instr::Dictionary { dst, entries } => {
             let entries = list(entries.iter().map(|&(field, slot, getter)| {
                 format!("({}, {slot}, {getter})", dict_field(ids, field))
             }));
-            format!(".dictionary {dst} {entries}")
+            format!(".{ctor} {dst} {entries}")
         }
         Instr::Method {
             dst,
             dictionary,
             field,
-        } => format!(".method {dst} {dictionary} {}", dict_field(ids, *field)),
-        Instr::Structure {
-            dst,
-            object,
-            expected,
-        } => format!(".structure_ {dst} {object} {expected}"),
-        Instr::VarMake { dst, src } => format!(".varMake {dst} {src}"),
-        Instr::VarGet { dst, var } => format!(".varGet {dst} {var}"),
-        Instr::VarSet { dst, var, value } => format!(".varSet {dst} {var} {value}"),
-        Instr::ReadCell { dst, var } => format!(".readCell {dst} {var}"),
-        Instr::WriteCell { var, value } => format!(".writeCell {var} {value}"),
-        Instr::UpdateCell { var, op, right } => format!(
-            ".updateCell {var} {} {}",
-            ids.debug(op),
-            source(ids, *right)
-        ),
+        } => format!(".{ctor} {dst} {dictionary} {}", dict_field(ids, *field)),
+        Instr::WriteCell { var, value } => format!(".{ctor} {var} {value}"),
+        Instr::UpdateCell { var, op, right } => {
+            format!(".{ctor} {var} {} {}", ids.debug(op), source(ids, *right))
+        }
         Instr::Loop {
             dst,
             id,
             code: index,
             args,
         } => format!(
-            ".loop_ {dst} {} {} {}",
+            ".{ctor} {dst} {} {} {}",
             ids.id(image.loops[*id].as_str()),
             code(*index),
             list(args)
         ),
         Instr::LoopExit { id, value } => format!(
-            ".loopExit {} {}",
+            ".{ctor} {} {}",
             ids.id(image.loops[*id].as_str()),
             opt(*value)
         ),
-        Instr::FunctionBoundary {
-            dst,
-            code: index,
-            args,
-        } => format!(".functionBoundary {dst} {} {}", code(*index), list(args)),
-        Instr::UnwrapOption { dst, option } => format!(".unwrapOption {dst} {option}"),
         Instr::Try {
             dst,
             body,
             selector,
-        } => intrinsic(ids, *dst, Intrinsic::Try, &[*body, *selector]),
+        } => intrinsic(ids, ctor, *dst, Intrinsic::Try, &[*body, *selector]),
         Instr::Handle {
             dst,
             body,
@@ -293,7 +306,7 @@ pub(super) fn instr(ids: &mut LeanIds, image: &Prepared, instr: &Instr) -> Strin
                 ids.handler_op(&prepared.effect, &prepared.op, op.class, op.dicts, op.arity)
                     + &format!(", {}⟩", op.function)
             }));
-            format!(".handle {dst} {body} {ops} {} {}", opt(*ret), opt(*errors))
+            format!(".{ctor} {dst} {body} {ops} {} {}", opt(*ret), opt(*errors))
         }
         Instr::Perform {
             dst,
@@ -303,31 +316,37 @@ pub(super) fn instr(ids: &mut LeanIds, image: &Prepared, instr: &Instr) -> Strin
         } => {
             let prepared = &image.operations[*op_id];
             format!(
-                ".perform {dst} {} {} {} {}",
+                ".{ctor} {dst} {} {} {} {}",
                 ids.id(prepared.effect.as_str()),
                 ids.id(prepared.op.as_str()),
                 list(dicts),
                 list(args)
             )
         }
-        Instr::ScopeRun { dst, body } => intrinsic(ids, *dst, Intrinsic::ScopeRun, &[*body]),
+        Instr::ScopeRun { dst, body } => intrinsic(ids, ctor, *dst, Intrinsic::ScopeRun, &[*body]),
         Instr::ScopeCurrent { dst, unit } => {
-            intrinsic(ids, *dst, Intrinsic::ScopeCurrent, &[*unit])
+            intrinsic(ids, ctor, *dst, Intrinsic::ScopeCurrent, &[*unit])
         }
         Instr::ScopeAddFinalizer { dst, task } => {
-            intrinsic(ids, *dst, Intrinsic::ScopeAddFinalizer, &[*task])
+            intrinsic(ids, ctor, *dst, Intrinsic::ScopeAddFinalizer, &[*task])
         }
         Instr::ScopeAddFinalizerExit { dst, func } => {
-            intrinsic(ids, *dst, Intrinsic::ScopeAddFinalizerExit, &[*func])
+            intrinsic(ids, ctor, *dst, Intrinsic::ScopeAddFinalizerExit, &[*func])
         }
         Instr::ScopeAddClose { dst, func } => {
-            intrinsic(ids, *dst, Intrinsic::ScopeAddClose, &[*func])
+            intrinsic(ids, ctor, *dst, Intrinsic::ScopeAddClose, &[*func])
         }
         Instr::AcquireRelease {
             dst,
             acquire,
             release,
-        } => intrinsic(ids, *dst, Intrinsic::AcquireRelease, &[*acquire, *release]),
+        } => intrinsic(
+            ids,
+            ctor,
+            *dst,
+            Intrinsic::AcquireRelease,
+            &[*acquire, *release],
+        ),
         Instr::Bracket {
             dst,
             acquire,
@@ -335,118 +354,109 @@ pub(super) fn instr(ids: &mut LeanIds, image: &Prepared, instr: &Instr) -> Strin
             release,
         } => intrinsic(
             ids,
+            ctor,
             *dst,
             Intrinsic::Bracket,
             &[*acquire, *use_fn, *release],
         ),
         Instr::Uninterruptible { dst, task } => {
-            intrinsic(ids, *dst, Intrinsic::Uninterruptible, &[*task])
+            intrinsic(ids, ctor, *dst, Intrinsic::Uninterruptible, &[*task])
         }
-        Instr::Task {
-            dst,
-            code: index,
-            captures,
-        } => format!(".task {dst} {} {}", code(*index), list(captures)),
-        Instr::Await { dst, task } => format!(".await_ {dst} {task}"),
         Instr::Within {
             dst,
             owner,
             code: index,
             args,
-        } => format!(".within {dst} {owner} {} {}", code(*index), list(args)),
-        Instr::WithOwnerEvidence {
+        }
+        | Instr::WithOwnerEvidence {
             dst,
             owner,
             code: index,
             args,
-        } => format!(
-            ".withOwnerEvidence {dst} {owner} {} {}",
-            code(*index),
-            list(args)
-        ),
-        Instr::GenerateStrict {
-            dst,
-            code: index,
-            args,
-        } => format!(".generateStrict {dst} {} {}", code(*index), list(args)),
+        } => format!(".{ctor} {dst} {owner} {} {}", code(*index), list(args)),
         Instr::GenerateLazy {
             dst,
             code: index,
             captures,
             limit,
         } => format!(
-            ".generateLazy {dst} {} {} {}",
+            ".{ctor} {dst} {} {} {}",
             code(*index),
             list(captures),
             opt(*limit)
         ),
-        Instr::Yield { dst, value } => format!(".yield_ {dst} {value}"),
-        Instr::SeqOpen { dst, source } => format!(".seqOpen {dst} {source}"),
-        Instr::SeqNext { dst, iterator } => format!(".seqNext {dst} {iterator}"),
         Instr::SeqOfList { dst, list: items } => {
-            intrinsic(ids, *dst, Intrinsic::SeqOfList, &[*items])
+            intrinsic(ids, ctor, *dst, Intrinsic::SeqOfList, &[*items])
         }
-        Instr::SeqToList { dst, seq } => intrinsic(ids, *dst, Intrinsic::SeqToList, &[*seq]),
-        Instr::RefMake { dst, src } => intrinsic(ids, *dst, Intrinsic::RefMake, &[*src]),
-        Instr::RefGet { dst, cell } => intrinsic(ids, *dst, Intrinsic::RefGet, &[*cell]),
+        Instr::SeqToList { dst, seq } => intrinsic(ids, ctor, *dst, Intrinsic::SeqToList, &[*seq]),
+        Instr::RefMake { dst, src } => intrinsic(ids, ctor, *dst, Intrinsic::RefMake, &[*src]),
+        Instr::RefGet { dst, cell } => intrinsic(ids, ctor, *dst, Intrinsic::RefGet, &[*cell]),
         Instr::RefSet { dst, cell, value } => {
-            intrinsic(ids, *dst, Intrinsic::RefSet, &[*cell, *value])
+            intrinsic(ids, ctor, *dst, Intrinsic::RefSet, &[*cell, *value])
         }
         Instr::RefModify { dst, cell, func } => {
-            intrinsic(ids, *dst, Intrinsic::RefModify, &[*cell, *func])
+            intrinsic(ids, ctor, *dst, Intrinsic::RefModify, &[*cell, *func])
         }
         Instr::RefSame { dst, left, right } => {
-            intrinsic(ids, *dst, Intrinsic::RefSame, &[*left, *right])
+            intrinsic(ids, ctor, *dst, Intrinsic::RefSame, &[*left, *right])
         }
-        Instr::ArenaMake { dst, unit } => intrinsic(ids, *dst, Intrinsic::ArenaMake, &[*unit]),
+        Instr::ArenaMake { dst, unit } => {
+            intrinsic(ids, ctor, *dst, Intrinsic::ArenaMake, &[*unit])
+        }
         Instr::ArenaAlloc { dst, arena, value } => {
-            intrinsic(ids, *dst, Intrinsic::ArenaAlloc, &[*arena, *value])
+            intrinsic(ids, ctor, *dst, Intrinsic::ArenaAlloc, &[*arena, *value])
         }
-        Instr::ArenaGet { dst, view } => intrinsic(ids, *dst, Intrinsic::ArenaGet, &[*view]),
+        Instr::ArenaGet { dst, view } => intrinsic(ids, ctor, *dst, Intrinsic::ArenaGet, &[*view]),
         Instr::LazyMake { dst, task, local } => {
             let kind = if *local {
                 Intrinsic::LazyMakeLocal
             } else {
                 Intrinsic::LazyMake
             };
-            intrinsic(ids, *dst, kind, &[*task])
+            intrinsic(ids, ctor, *dst, kind, &[*task])
         }
-        Instr::LazyForce { dst, lazy } => intrinsic(ids, *dst, Intrinsic::LazyForce, &[*lazy]),
-        Instr::EffectExit { dst, task } => intrinsic(ids, *dst, Intrinsic::EffectExit, &[*task]),
-        Instr::EffectCatchDefect { dst, handler, task } => {
-            intrinsic(ids, *dst, Intrinsic::EffectCatchDefect, &[*handler, *task])
+        Instr::LazyForce { dst, lazy } => {
+            intrinsic(ids, ctor, *dst, Intrinsic::LazyForce, &[*lazy])
         }
+        Instr::EffectExit { dst, task } => {
+            intrinsic(ids, ctor, *dst, Intrinsic::EffectExit, &[*task])
+        }
+        Instr::EffectCatchDefect { dst, handler, task } => intrinsic(
+            ids,
+            ctor,
+            *dst,
+            Intrinsic::EffectCatchDefect,
+            &[*handler, *task],
+        ),
         Instr::LayerSucceed {
             dst,
             tag: tag_slot,
             implementation,
         } => intrinsic(
             ids,
+            ctor,
             *dst,
             Intrinsic::LayerSucceed,
             &[*tag_slot, *implementation],
         ),
         Instr::LayerMerge { dst, left, right } => {
-            intrinsic(ids, *dst, Intrinsic::LayerMerge, &[*left, *right])
+            intrinsic(ids, ctor, *dst, Intrinsic::LayerMerge, &[*left, *right])
         }
         Instr::LayerRun { dst, layer, body } => {
-            intrinsic(ids, *dst, Intrinsic::LayerRun, &[*layer, *body])
+            intrinsic(ids, ctor, *dst, Intrinsic::LayerRun, &[*layer, *body])
         }
-        Instr::AsyncOp { dst, op, args } => intrinsic(ids, *dst, Intrinsic::Async(*op), args),
-        Instr::LayerOp { dst, op, args } => intrinsic(ids, *dst, Intrinsic::Layer(*op), args),
-        Instr::Recovery { dst, selected } => format!(".recovery {dst} {}", opt(*selected)),
-        Instr::FromResult { dst, src } => intrinsic(ids, *dst, Intrinsic::FromResult, &[*src]),
-        Instr::Raise { src } => format!(".raise {src}"),
-        Instr::Die { src } => format!(".die {src}"),
-        Instr::FailureRethrow { src } => format!(".failureRethrow {src}"),
-        Instr::MatchFail => ".matchFail".into(),
-        Instr::Return { value } => format!(".ret {value}"),
-        Instr::ReturnUnit => ".retUnit".into(),
+        Instr::AsyncOp { dst, op, args } => intrinsic(ids, ctor, *dst, Intrinsic::Async(*op), args),
+        Instr::LayerOp { dst, op, args } => intrinsic(ids, ctor, *dst, Intrinsic::Layer(*op), args),
+        Instr::Recovery { dst, selected } => format!(".{ctor} {dst} {}", opt(*selected)),
+        Instr::FromResult { dst, src } => {
+            intrinsic(ids, ctor, *dst, Intrinsic::FromResult, &[*src])
+        }
+        Instr::MatchFail | Instr::ReturnUnit => format!(".{ctor}"),
         Instr::Branch {
             condition,
             then_pc,
             else_pc,
-        } => format!(".branch {condition} {then_pc} {else_pc}"),
+        } => format!(".{ctor} {condition} {then_pc} {else_pc}"),
         Instr::CompareBranch {
             op,
             left,
@@ -454,7 +464,7 @@ pub(super) fn instr(ids: &mut LeanIds, image: &Prepared, instr: &Instr) -> Strin
             then_pc,
             else_pc,
         } => format!(
-            ".compareBranch {} {} {} {then_pc} {else_pc}",
+            ".{ctor} {} {} {} {then_pc} {else_pc}",
             ids.debug(op),
             source(ids, *left),
             source(ids, *right)

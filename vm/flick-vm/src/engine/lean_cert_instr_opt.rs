@@ -1,16 +1,19 @@
 //! Lean `Flick.Bytecode.BInstr` rendering for `#981` optimized instructions.
+//!
+//! Constructor names come directly from [`Instr::meta`]'s `lean_ctor` field.
 
 use super::lean_cert_ir::{LeanIds, list};
 use super::opcode::{ClosureSpecOp, Instr, Prepared, TryCallOp};
 
 #[allow(clippy::too_many_lines)]
 pub(super) fn opt_instr(ids: &mut LeanIds, image: &Prepared, instr: &Instr) -> Option<String> {
+    let ctor = instr.meta().lean_ctor?;
     let rendered = match instr {
         Instr::LoadPool {
             dst,
             pool_id,
             hit_pc,
-        } => format!(".loadPool {dst} {pool_id} {hit_pc}"),
+        } => format!(".{ctor} {dst} {pool_id} {hit_pc}"),
         Instr::ClosureSpec(op) => {
             let ClosureSpecOp {
                 dst,
@@ -36,19 +39,19 @@ pub(super) fn opt_instr(ids: &mut LeanIds, image: &Prepared, instr: &Instr) -> O
                 format!("({src}, {fid_lean})")
             }));
             format!(
-                ".closureSpec {dst} {b_ir} {s_ir} {} {guards} {} {hoist_list} {hit_pc}",
+                ".{ctor} {dst} {b_ir} {s_ir} {} {guards} {} {hoist_list} {hit_pc}",
                 list(captures),
                 list(kept_captures),
             )
         }
-        Instr::Move { dst, src } => format!(".move {dst} {src}"),
-        Instr::Jump { target } => format!(".jump {target}"),
+        Instr::Move { dst, src } => format!(".{ctor} {dst} {src}"),
+        Instr::Jump { target } => format!(".{ctor} {target}"),
         Instr::GuardInlined { callee, miss_pc } => match callee {
             Some((fn_slot, expected_code)) => {
                 let ir_c = image.ir_codes[*expected_code];
-                format!(".guardInlined (some ({fn_slot}, {ir_c})) {miss_pc}")
+                format!(".{ctor} (some ({fn_slot}, {ir_c})) {miss_pc}")
             }
-            None => format!(".guardInlined none {miss_pc}"),
+            None => format!(".{ctor} none {miss_pc}"),
         },
         Instr::UnpackOwned {
             object,
@@ -58,20 +61,17 @@ pub(super) fn opt_instr(ids: &mut LeanIds, image: &Prepared, instr: &Instr) -> O
         } => {
             let r_str = reuse_dst.map_or_else(|| "none".to_owned(), |r| format!("(some {r})"));
             let dst_list = list(dsts.iter().map(|&(f, d)| format!("({f}, {d})")));
-            format!(".unpackOwned {object} {r_str} {dst_list} {hit_pc}")
+            format!(".{ctor} {object} {r_str} {dst_list} {hit_pc}")
         }
-        Instr::PerformScalar { dst, op_id, arg } => {
+        Instr::PerformScalar { dst, op_id, arg }
+        | Instr::PerformUnitMemo {
+            dst,
+            op_id,
+            unit: arg,
+        } => {
             let prepared = &image.operations[*op_id];
             format!(
-                ".performScalar {dst} {} {} {arg}",
-                ids.id(prepared.effect.as_str()),
-                ids.id(prepared.op.as_str()),
-            )
-        }
-        Instr::PerformUnitMemo { dst, op_id, unit } => {
-            let prepared = &image.operations[*op_id];
-            format!(
-                ".performUnitMemo {dst} {} {} {unit}",
+                ".{ctor} {dst} {} {} {arg}",
                 ids.id(prepared.effect.as_str()),
                 ids.id(prepared.op.as_str()),
             )
@@ -100,7 +100,7 @@ pub(super) fn opt_instr(ids: &mut LeanIds, image: &Prepared, instr: &Instr) -> O
                 )
             }));
             format!(
-                ".tryCall {dst} {b_ir} {c_ir} {prepend_self} {guards} {} {s_ir} {} {hit_pc}",
+                ".{ctor} {dst} {b_ir} {c_ir} {prepend_self} {guards} {} {s_ir} {} {hit_pc}",
                 list(args),
                 list(sel_captures),
             )

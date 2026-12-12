@@ -1,5 +1,6 @@
 //! Control-flow jump target discovery and PC-remapping helpers shared across
-//! `#981` bytecode preparation optimization passes.
+//! `#981` bytecode preparation optimization passes, derived from the opcode
+//! metadata table and PC-target visitors.
 
 use std::collections::BTreeSet;
 
@@ -11,36 +12,9 @@ use super::opcode::{Instr, Prepared};
 pub(super) fn collect_jump_targets(instructions: &[Instr]) -> BTreeSet<usize> {
     let mut targets = BTreeSet::new();
     for instr in instructions {
-        match instr {
-            Instr::Branch {
-                then_pc, else_pc, ..
-            }
-            | Instr::CompareBranch {
-                then_pc, else_pc, ..
-            }
-            | Instr::MatchBranch {
-                then_pc, else_pc, ..
-            } => {
-                targets.insert(*then_pc);
-                targets.insert(*else_pc);
-            }
-            Instr::LoadPool { hit_pc, .. } | Instr::UnpackOwned { hit_pc, .. } => {
-                targets.insert(*hit_pc);
-            }
-            Instr::TryCall(op) => {
-                targets.insert(op.hit_pc);
-            }
-            Instr::ClosureSpec(op) if op.hit_pc != 0 => {
-                targets.insert(op.hit_pc);
-            }
-            Instr::Jump { target } => {
-                targets.insert(*target);
-            }
-            Instr::GuardInlined { miss_pc, .. } => {
-                targets.insert(*miss_pc);
-            }
-            _ => {}
-        }
+        instr.for_each_pc_target(|pc| {
+            targets.insert(pc);
+        });
     }
     targets
 }
@@ -79,20 +53,7 @@ pub(super) fn compute_fallback_pcs(instrs: &[Instr]) -> Vec<bool> {
 
 /// Returns true if `instr` terminates straight-line fallthrough or branches.
 pub(super) const fn is_block_end(instr: &Instr) -> bool {
-    matches!(
-        instr,
-        Instr::Branch { .. }
-            | Instr::CompareBranch { .. }
-            | Instr::MatchBranch { .. }
-            | Instr::Return { .. }
-            | Instr::ReturnUnit
-            | Instr::Raise { .. }
-            | Instr::Die { .. }
-            | Instr::FailureRethrow { .. }
-            | Instr::MatchFail
-            | Instr::LoopExit { .. }
-            | Instr::Jump { .. }
-    )
+    instr.meta().control.ends_block()
 }
 
 /// Rewrites `instructions` by replacing each original instruction `pc` with
@@ -145,36 +106,7 @@ pub(super) fn rewrite_with_pc_map(
 }
 
 pub(super) fn remap_instr_targets(instr: &mut Instr, pc_map: &[usize]) {
-    match instr {
-        Instr::Branch {
-            then_pc, else_pc, ..
-        }
-        | Instr::CompareBranch {
-            then_pc, else_pc, ..
-        }
-        | Instr::MatchBranch {
-            then_pc, else_pc, ..
-        } => {
-            *then_pc = pc_map[*then_pc];
-            *else_pc = pc_map[*else_pc];
-        }
-        Instr::LoadPool { hit_pc, .. } | Instr::UnpackOwned { hit_pc, .. } => {
-            *hit_pc = pc_map[*hit_pc];
-        }
-        Instr::TryCall(op) => {
-            op.hit_pc = pc_map[op.hit_pc];
-        }
-        Instr::ClosureSpec(op) if op.hit_pc != 0 => {
-            op.hit_pc = pc_map[op.hit_pc];
-        }
-        Instr::Jump { target } => {
-            *target = pc_map[*target];
-        }
-        Instr::GuardInlined { miss_pc, .. } => {
-            *miss_pc = pc_map[*miss_pc];
-        }
-        _ => {}
-    }
+    instr.remap_pc_targets_in_place(|pc| pc_map[pc]);
 }
 
 /// Renumbers `Instr::Field { site, .. }` densely across `prepared.functions`
