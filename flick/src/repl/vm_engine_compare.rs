@@ -9,6 +9,7 @@ use flick_core::ir::memory::Name as MemoryName;
 use flick_core::project::Compilation;
 use flick_core::repl::{Accepted, LetBang, PrintableValue, SessionPhraseKind, TypePrintContext};
 use flick_core::types::{Type, show_type};
+use flick_vm::repl_host::{ExpressionRequest, LetBangRequest};
 use flick_vm::session::{EvalOutcome, PrintableEvalOutcome};
 
 use super::compare::ComparePlan;
@@ -23,7 +24,7 @@ use super::vm_errors;
 use crate::vm::lower;
 
 /// Owned execution metadata extracted from [`Accepted`] so `Session` borrows end
-/// before checking lost bindings or driving `VmSession`.
+/// before checking lost bindings or driving `ReplHost`.
 pub(crate) struct VmPhrasePlan {
     pub module: String,
     pub compilation: Compilation,
@@ -83,7 +84,7 @@ impl VmReplEngine {
         input: &str,
         interrupt: Arc<AtomicBool>,
     ) -> EngineResponse {
-        if self.debugging() {
+        if self.host.debugging() {
             return self.eval_debugged(plan, input, &interrupt);
         }
         let entry = MemoryName::new(&plan.module, "it");
@@ -106,15 +107,17 @@ impl VmReplEngine {
             }
         };
         accelerate_list_range(&mut lowered.program);
-        let outcome = self.vm.eval_phrase_printable(
-            &lowered.program,
-            &entry,
-            show_entry.as_ref(),
-            plan.display_ty.as_ref(),
-            &plan.type_ctx,
-            &self.print_options.limits,
-            lowered.root.as_ref(),
-            plan.is_task,
+        let outcome = self.host.eval_expression(
+            &ExpressionRequest {
+                program: &lowered.program,
+                entry: &entry,
+                show_entry: show_entry.as_ref(),
+                value_type: plan.display_ty.as_ref(),
+                type_ctx: &plan.type_ctx,
+                limits: &self.print_options.limits,
+                root: lowered.root.as_ref(),
+                await_task: plan.is_task,
+            },
             Some(interrupt),
         );
         let resp = self.finish_printable_outcome(outcome, plan.display_ty.as_ref(), plan.err_type);
@@ -136,7 +139,7 @@ impl VmReplEngine {
             .last()
             .map_or(SessionPhraseKind::Declaration, |p| p.kind);
         if plan.decl_entries.is_empty() {
-            self.vm.register_module_interface(plan.phrase_iface);
+            self.host.register_module_interface(plan.phrase_iface);
             self.compare_history
                 .record_decl(plan.module, input.to_owned());
             self.record_vm_committed(decl_kind, input);
@@ -156,7 +159,7 @@ impl VmReplEngine {
             }
         };
         accelerate_list_range(&mut lowered.program);
-        let outcome = self.vm.eval_declarations(
+        let outcome = self.host.eval_declarations(
             &lowered.program,
             &plan.module,
             &plan.decl_entries,
@@ -250,14 +253,16 @@ impl VmReplEngine {
                 };
             }
         };
-        let outcome = self.vm.eval_let_bang(
-            &lowered.program,
-            module,
-            &rhs_entry,
-            &val_entry,
-            &binder_entries,
-            lowered.root.as_ref(),
-            is_task,
+        let outcome = self.host.eval_let_bang(
+            &LetBangRequest {
+                program: &lowered.program,
+                module,
+                rhs_entry: &rhs_entry,
+                val_entry: &val_entry,
+                binders: &binder_entries,
+                root: lowered.root.as_ref(),
+                await_task: is_task,
+            },
             Some(interrupt),
         );
         self.finish_let_bang_outcome(outcome, err_type)
@@ -297,7 +302,7 @@ impl VmReplEngine {
     ) {
         for binder in &mut binders {
             let mem_name = MemoryName::new(&module, &binder.name);
-            binder.value = self.vm.extract_global_printable(
+            binder.value = self.host.extract_global_printable(
                 &mem_name,
                 binder.ty.as_ref(),
                 type_ctx,
@@ -380,7 +385,7 @@ impl VmReplEngine {
         };
         accelerate_list_range(&mut lowered.program);
         let interrupt = Arc::new(AtomicBool::new(false));
-        let outcome = self.vm.eval_declarations(
+        let outcome = self.host.eval_declarations(
             &lowered.program,
             &plan.module,
             &plan.decl_entries,

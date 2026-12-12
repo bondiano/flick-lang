@@ -11,7 +11,8 @@ use flick_core::ir::memory::Name as MemoryName;
 use flick_core::project::{self, Compilation, Compiled, Project, normalize};
 use flick_core::repl::{PrintOptions, Session, render_diagnostics};
 use flick_core::source::SourceMap;
-use flick_vm::session::{EvalOutcome, VmSession};
+use flick_vm::repl_host::{ReplHost, ReplHostConfig};
+use flick_vm::session::EvalOutcome;
 
 use super::config::{RedefMode, ReplayEffectsPolicy};
 use super::engine::{EngineResponse, ReloadMode, ReloadOutcome};
@@ -58,7 +59,15 @@ impl VmReplEngine {
     /// (or at `context.explicit_project`). Outside a project, starts an empty
     /// session with std ready for `:load <file>`.
     pub fn with_project(print_options: PrintOptions, context: ProjectContext) -> Self {
-        let mut engine = Self::with_print_options(print_options);
+        Self::with_project_and_config(print_options, context, ReplHostConfig::default())
+    }
+
+    pub fn with_project_and_config(
+        print_options: PrintOptions,
+        context: ProjectContext,
+        config: ReplHostConfig,
+    ) -> Self {
+        let mut engine = Self::with_host_config(print_options, config);
         let host = FsHost::without_backends_in(context.start_dir.clone());
         let mut sources = SourceMap::default();
         let discovered = project::discover(
@@ -76,7 +85,7 @@ impl VmReplEngine {
                 match engine.session.load_project_files(&roots) {
                     Ok(loaded) => {
                         if let Err(err) =
-                            load_compilation_into_vm(&mut engine.vm, &loaded.compilation, None)
+                            load_compilation_into_vm(&mut engine.host, &loaded.compilation, None)
                         {
                             engine.project_state.startup_error = Some(err.clone());
                             engine.project_state.startup_notice = Some(format!(
@@ -148,7 +157,7 @@ impl VmReplEngine {
             Ok(loaded) => {
                 let target_set: BTreeSet<&str> = [loaded.module.as_str()].into_iter().collect();
                 if let Err(err) =
-                    load_compilation_into_vm(&mut self.vm, &loaded.compilation, Some(&target_set))
+                    load_compilation_into_vm(&mut self.host, &loaded.compilation, Some(&target_set))
                 {
                     return EngineResponse::Error {
                         stdout: String::new(),
@@ -275,7 +284,7 @@ pub(super) fn collect_compilation_value_entries(
 }
 
 pub(super) fn load_compilation_into_vm(
-    vm: &mut VmSession,
+    host: &mut ReplHost,
     compilation: &Compilation,
     filter_modules: Option<&BTreeSet<&str>>,
 ) -> Result<(), String> {
@@ -289,7 +298,7 @@ pub(super) fn load_compilation_into_vm(
         {
             continue;
         }
-        register_compiled_module_types(vm, m);
+        register_compiled_module_types(host, m);
     }
     if entries.is_empty() {
         return Ok(());
@@ -301,7 +310,7 @@ pub(super) fn load_compilation_into_vm(
         .into_iter()
         .filter(|e| lowered.program.globals.iter().any(|g| &g.name == e))
         .collect();
-    let outcome = vm.eval_declarations(
+    let outcome = host.eval_declarations(
         &lowered.program,
         "<project>",
         &present,
@@ -314,7 +323,7 @@ pub(super) fn load_compilation_into_vm(
     }
 }
 
-fn register_compiled_module_types(vm: &mut VmSession, compiled: &Compiled) {
+fn register_compiled_module_types(host: &mut ReplHost, compiled: &Compiled) {
     let mut view = compiled.interface.clone();
     for export in &compiled.declarations.exports {
         if !view.exports.iter().any(|e| e.entity == export.entity) {
@@ -323,14 +332,14 @@ fn register_compiled_module_types(vm: &mut VmSession, compiled: &Compiled) {
         if export.entity.namespace == Namespace::Value
             && let Some(scheme) = &export.scheme
         {
-            vm.register_binding_scheme(
+            host.register_binding_scheme(
                 MemoryName::new(&compiled.name, &export.entity.name),
                 scheme.clone(),
             );
         }
     }
     view.hidden.clear();
-    vm.register_module_interface(view);
+    host.register_module_interface(view);
 }
 
 pub(super) fn format_module_list(names: &[String]) -> String {

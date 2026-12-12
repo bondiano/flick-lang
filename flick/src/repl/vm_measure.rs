@@ -9,6 +9,7 @@ use std::time::Instant;
 use flick_core::ir::memory::Name as MemoryName;
 use flick_core::repl::PrintableValue;
 use flick_core::types::{Type, show_type};
+use flick_vm::repl_host::MeasureRequest;
 use flick_vm::session::{
     AllocStats, EngineMetrics, EvalOutcome, PrintableEvalOutcome, ProfileData,
 };
@@ -96,6 +97,15 @@ impl VmReplEngine {
         let mut first_value: Option<PrintableValue> = None;
         let mut last_metrics: Option<EngineMetrics> = None;
 
+        let req = MeasureRequest {
+            program: &prep.lowered.program,
+            entry: &prep.entry,
+            value_type: prep.plan.display_ty.as_ref(),
+            type_ctx: &prep.plan.type_ctx,
+            limits: &self.print_options.limits,
+            root: prep.lowered.root.as_ref(),
+            await_task: prep.plan.is_task,
+        };
         for run_idx in 0..parsed.runs {
             if interrupt.load(Ordering::Acquire) {
                 self.session.rollback_last();
@@ -104,16 +114,16 @@ impl VmReplEngine {
                 };
             }
             let started = Instant::now();
-            let report = self.vm.measure_time(
-                &prep.lowered.program,
-                &prep.entry,
-                prep.plan.display_ty.as_ref(),
-                &prep.plan.type_ctx,
-                &self.print_options.limits,
-                prep.lowered.root.as_ref(),
-                prep.plan.is_task,
-                Some(Arc::clone(interrupt)),
-            );
+            let report = match self.host.measure_time(&req, Some(Arc::clone(interrupt))) {
+                Ok(report) => report,
+                Err(message) => {
+                    self.session.rollback_last();
+                    return EngineResponse::Error {
+                        stdout: first_stdout,
+                        message,
+                    };
+                }
+            };
             let elapsed = started.elapsed();
             match report.outcome {
                 PrintableEvalOutcome::Value { value, stdout } => {
@@ -174,16 +184,27 @@ impl VmReplEngine {
             Ok(p) => p,
             Err(resp) => return resp,
         };
-        let report = self.vm.measure_alloc(
-            &prep.lowered.program,
-            &prep.entry,
-            prep.plan.display_ty.as_ref(),
-            &prep.plan.type_ctx,
-            &self.print_options.limits,
-            prep.lowered.root.as_ref(),
-            prep.plan.is_task,
+        let report = match self.host.measure_alloc(
+            &MeasureRequest {
+                program: &prep.lowered.program,
+                entry: &prep.entry,
+                value_type: prep.plan.display_ty.as_ref(),
+                type_ctx: &prep.plan.type_ctx,
+                limits: &self.print_options.limits,
+                root: prep.lowered.root.as_ref(),
+                await_task: prep.plan.is_task,
+            },
             Some(interrupt),
-        );
+        ) {
+            Ok(report) => report,
+            Err(message) => {
+                self.session.rollback_last();
+                return EngineResponse::Error {
+                    stdout: String::new(),
+                    message,
+                };
+            }
+        };
         self.session.rollback_last();
 
         let (stdout, value) = match report.outcome {
@@ -240,17 +261,28 @@ impl VmReplEngine {
             Ok(p) => p,
             Err(resp) => return resp,
         };
-        let report = self.vm.measure_profile(
-            &prep.lowered.program,
-            &prep.entry,
-            prep.plan.display_ty.as_ref(),
-            &prep.plan.type_ctx,
-            &self.print_options.limits,
-            prep.lowered.root.as_ref(),
-            prep.plan.is_task,
+        let report = match self.host.measure_profile(
+            &MeasureRequest {
+                program: &prep.lowered.program,
+                entry: &prep.entry,
+                value_type: prep.plan.display_ty.as_ref(),
+                type_ctx: &prep.plan.type_ctx,
+                limits: &self.print_options.limits,
+                root: prep.lowered.root.as_ref(),
+                await_task: prep.plan.is_task,
+            },
             parsed.interval,
             Some(interrupt),
-        );
+        ) {
+            Ok(report) => report,
+            Err(message) => {
+                self.session.rollback_last();
+                return EngineResponse::Error {
+                    stdout: String::new(),
+                    message,
+                };
+            }
+        };
         // Resolve every sampled span against `self.session` BEFORE rolling back the
         // ephemeral phrase so both earlier REPL definitions and `<repl:N>` resolve.
         let resolved_stacks = self.resolve_profile_stacks(&report.profile);

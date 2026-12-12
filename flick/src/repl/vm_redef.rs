@@ -6,13 +6,14 @@ use std::fmt::Write as _;
 use std::slice;
 
 use flick_core::iface::{Export, Interface, Namespace};
-use flick_core::ir::memory::{Block, Exit, Instruction, Name as MemoryName, Operation, Program};
+use flick_core::ir::memory::Name as MemoryName;
 use flick_core::project::Compilation;
 use flick_core::repl::{
     DependentPhrase, MigrateCellPlan, MigratedCellTarget, RedefPlan, Session, ValueRedefTarget,
     format_redef_incompatible_report,
 };
 use flick_core::types::{Type, show_signature, show_type};
+use flick_vm::repl_host::remap_program_globals;
 use flick_vm::session::{
     MigrationBatchRequest, StateCellSpec, StateMigration, SwapBinding, SwapDefinitionsRequest,
 };
@@ -36,14 +37,15 @@ impl VmReplEngine {
     }
 
     /// Registers committed REPL phrase interfaces, binding schemes, and `Ref`
-    /// state cells on [`VmSession`] so `:redef` and `:migrate` see exact types.
+    /// state cells on [`flick_vm::repl_host::ReplHost`] so `:redef` and
+    /// `:migrate` see exact types.
     pub(super) fn register_repl_exports(
         &mut self,
         module: &str,
         names: &[Export],
         interface: &Interface,
     ) {
-        self.vm.register_module_interface(interface.clone());
+        self.host.register_module_interface(interface.clone());
         for exp in names {
             if exp.entity.module != module || exp.entity.namespace != Namespace::Value {
                 continue;
@@ -52,12 +54,12 @@ impl VmReplEngine {
                 continue;
             };
             let mem_name = MemoryName::new(module, &exp.entity.name);
-            self.vm
+            self.host
                 .register_binding_scheme(mem_name.clone(), scheme.clone());
             if let Some(inner_ty) = Session::unwrap_ref_type(scheme)
-                && self.vm.has_global(&mem_name)
+                && self.host.has_global(&mem_name)
             {
-                let _ = self.vm.declare_state_cell(StateCellSpec {
+                let _ = self.host.ensure_state_cell(StateCellSpec {
                     name: mem_name,
                     ty: inner_ty,
                     is_ref: true,
@@ -183,8 +185,8 @@ impl VmReplEngine {
             let to = MemoryName::new(&t.target_module, &t.name);
             remap.insert(from, to.clone());
             // Ensure the VM knows the old binding scheme before checking subsumption.
-            if self.vm.binding_scheme(&to).is_none() {
-                self.vm
+            if self.host.binding_scheme(&to).is_none() {
+                self.host
                     .register_binding_scheme(to.clone(), t.old_scheme.clone());
             }
             swap_bindings.push(SwapBinding {
@@ -195,7 +197,7 @@ impl VmReplEngine {
         remap_program_globals(&mut lowered.program, &remap);
 
         let request = SwapDefinitionsRequest::new(lowered.program, swap_bindings);
-        if let Err(err) = self.vm.swap_definitions(request) {
+        if let Err(err) = self.host.swap_definitions(request) {
             return EngineResponse::Error {
                 stdout: String::new(),
                 message: format!("`:redef` failed (session unchanged): {err}"),
@@ -236,19 +238,17 @@ impl VmReplEngine {
         accelerate_list_range(&mut lowered.program);
 
         if let Some(m) = compilation.modules.iter().find(|m| m.name == check_module) {
-            self.vm.register_module_interface(m.interface.clone());
+            self.host.register_module_interface(m.interface.clone());
         }
 
         let mut migrations = Vec::with_capacity(cells.len());
         for cell in cells {
             let mem_name = MemoryName::new(&cell.source_module, &cell.name);
-            if self.vm.state_cell_type(&mem_name).is_none()
-                && let Err(err) = self.vm.declare_state_cell(StateCellSpec {
-                    name: mem_name.clone(),
-                    ty: cell.old_inner_ty.clone(),
-                    is_ref: cell.is_ref,
-                })
-            {
+            if let Err(err) = self.host.ensure_state_cell(StateCellSpec {
+                name: mem_name.clone(),
+                ty: cell.old_inner_ty.clone(),
+                is_ref: cell.is_ref,
+            }) {
                 return EngineResponse::Error {
                     stdout: String::new(),
                     message: format!("cannot register state cell `{}`: {err}", cell.name),
@@ -268,7 +268,7 @@ impl VmReplEngine {
             0
         } else {
             let batch = MigrationBatchRequest::with_fuel(migrations, MIGRATION_FUEL_LIMIT);
-            match self.vm.migrate_state_cells(&batch) {
+            match self.host.migrate_state_cells(&batch) {
                 Ok(report) => report.migrated_cells.len(),
                 Err(err) => {
                     return EngineResponse::Error {
@@ -300,7 +300,7 @@ impl VmReplEngine {
             };
 
         if let Some(m) = commit_comp.modules.iter().find(|m| m.name == new_module) {
-            self.vm.register_module_interface(m.interface.clone());
+            self.host.register_module_interface(m.interface.clone());
         }
         if !cells.is_empty() {
             let commit_entries: Vec<MemoryName> = cells
@@ -329,7 +329,7 @@ impl VmReplEngine {
                     .and_then(|iface| iface.find(Namespace::Value, &cell.name))
                     .and_then(|exp| exp.scheme.clone());
                 if let Err(err) =
-                    self.vm
+                    self.host
                         .alias_migrated_global(&commit_lowered.program, &from, &to, new_scheme)
                 {
                     self.session.rollback_last();
@@ -370,17 +370,15 @@ impl VmReplEngine {
             .iter()
             .find(|m| m.name == plan.check_module)
         {
-            self.vm.register_module_interface(m.interface.clone());
+            self.host.register_module_interface(m.interface.clone());
         }
 
         let cell_name = MemoryName::new(&plan.source_module, &plan.name);
-        if self.vm.state_cell_type(&cell_name).is_none()
-            && let Err(err) = self.vm.declare_state_cell(StateCellSpec {
-                name: cell_name.clone(),
-                ty: plan.old_inner_ty.clone(),
-                is_ref: plan.is_ref,
-            })
-        {
+        if let Err(err) = self.host.ensure_state_cell(StateCellSpec {
+            name: cell_name.clone(),
+            ty: plan.old_inner_ty.clone(),
+            is_ref: plan.is_ref,
+        }) {
             return EngineResponse::Error {
                 stdout: String::new(),
                 message: format!("cannot register state cell `{}`: {err}", plan.name),
@@ -396,7 +394,7 @@ impl VmReplEngine {
             migrate_program: lowered.program,
         };
         let batch = MigrationBatchRequest::with_fuel(vec![migration], MIGRATION_FUEL_LIMIT);
-        let report = match self.vm.migrate_state_cells(&batch) {
+        let report = match self.host.migrate_state_cells(&batch) {
             Ok(report) => report,
             Err(err) => {
                 return EngineResponse::Error {
@@ -427,7 +425,7 @@ impl VmReplEngine {
                 }
             };
         if let Some(m) = commit_comp.modules.iter().find(|m| m.name == new_module) {
-            self.vm.register_module_interface(m.interface.clone());
+            self.host.register_module_interface(m.interface.clone());
         }
         let to = MemoryName::new(&new_module, &plan.name);
         let commit_lowered = match lower::lower(&commit_comp, slice::from_ref(&to), false) {
@@ -440,7 +438,7 @@ impl VmReplEngine {
                 };
             }
         };
-        if let Err(err) = self.vm.alias_migrated_global(
+        if let Err(err) = self.host.alias_migrated_global(
             &commit_lowered.program,
             &cell_name,
             &to,
@@ -462,40 +460,6 @@ impl VmReplEngine {
                 show_type(&plan.new_inner_ty),
             )),
         }
-    }
-}
-
-pub(super) fn remap_program_globals(
-    program: &mut Program,
-    remap: &BTreeMap<MemoryName, MemoryName>,
-) {
-    if remap.is_empty() {
-        return;
-    }
-    for global in &mut program.globals {
-        if let Some(target) = remap.get(&global.name) {
-            global.name = target.clone();
-        }
-    }
-    for func in program.functions.values_mut() {
-        remap_block_globals(&mut func.body, remap);
-    }
-}
-
-fn remap_block_globals(block: &mut Block, remap: &BTreeMap<MemoryName, MemoryName>) {
-    for inst in &mut block.instructions {
-        if let Instruction::Let {
-            value: Operation::Global(name),
-            ..
-        } = inst
-            && let Some(target) = remap.get(name)
-        {
-            *name = target.clone();
-        }
-    }
-    if let Exit::Branch { then_, else_, .. } = &mut block.exit {
-        remap_block_globals(then_, remap);
-        remap_block_globals(else_, remap);
     }
 }
 

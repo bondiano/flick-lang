@@ -1,0 +1,445 @@
+//! Shared REPL debugger state, breakpoint management, stop reporting, frame
+//! navigation, and in-frame evaluation on [`ReplHost`].
+
+use std::collections::BTreeMap;
+use std::mem;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+
+use flick_core::ir::memory::{Name, Program};
+use flick_core::repl::debug_command::{BreakTarget, DebugCommand, Resume};
+use flick_core::repl::{PrintLimits, TypePrintContext};
+use flick_core::types::Type;
+
+use crate::debug::repl::{ReplBreakpoints, arm};
+use crate::debug::report::{self, Place};
+use crate::debug::{BreakpointSpec, DebugFrame, DebugSnapshot, StepMode, StopReason};
+use crate::session::{EvalOutcome, PrintableEvalOutcome, VmSession};
+
+use super::ReplHost;
+
+/// Source mapping for a generated phrase module back to its original phrase
+/// input file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DebugSourceInput {
+    /// Source file id of the original REPL phrase input (`<repl:N>`).
+    pub file: u32,
+    /// Copied spans as `(module_offset, input_offset, length)`.
+    pub runs: Vec<(u32, u32, u32)>,
+}
+
+/// Source file metadata supplied to [`ReplHost::set_debug_sources`] for line
+/// stepping and span-to-place resolution.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DebugSourceInfo {
+    /// Compiler source file id.
+    pub file: u32,
+    /// Display path (such as `<repl:1>` or `src/Main.fl`).
+    pub path: String,
+    /// Ascending byte offsets where each line starts.
+    pub starts: Vec<u32>,
+    /// Optional phrase-module input mapping back to `<repl:N>`.
+    pub input: Option<DebugSourceInput>,
+}
+
+/// Formatted report returned when a cooperative phrase pauses at a debugger stop.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StopReport {
+    /// Multi-line stop report rendered via [`crate::debug::report::stop_report`].
+    pub report: String,
+    /// Prompt location (`Module.fn:42`) for the stopped top frame.
+    pub location: Option<String>,
+    /// Incremental stdout emitted by the phrase since the previous stop.
+    pub stdout: String,
+}
+
+/// Outcome of executing a [`DebugCommand`] on [`ReplHost`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DebugCommandReply {
+    /// Command produced formatted output text (`:break`, `:breaks`, `:delete`,
+    /// `:stack`, `:frame`, `:locals`).
+    Output(String),
+    /// Resumed execution (`:continue`, `:step`, `:next`, `:finish`).
+    ///
+    /// The active evaluation is already armed with the requested [`StepMode`];
+    /// cooperative callers now drive [`ReplHost::step_phrase`] and synchronous
+    /// callers drive [`ReplHost::run_active_until_stop`].
+    Resume,
+    /// Requested `:abort` of the paused phrase.
+    Abort,
+    /// Command failed with a user-facing error message.
+    Error(String),
+}
+
+/// Inputs for evaluating a compiled expression in the currently selected
+/// paused frame via [`ReplHost::eval_in_active_frame`].
+pub struct FrameEvalRequest<'a> {
+    pub program: &'a Program,
+    pub entry: &'a Name,
+    pub names: &'a [String],
+    pub value_type: Option<&'a Type>,
+    pub type_ctx: &'a TypePrintContext,
+    pub limits: &'a PrintLimits,
+}
+
+/// Breakpoints, source map, and paused-phrase cursor owned by [`ReplHost`].
+#[derive(Debug, Default)]
+pub struct ReplHostDebugger {
+    breakpoints: ReplBreakpoints,
+    sources: BTreeMap<u32, DebugSourceInfo>,
+    frame: usize,
+    printed: usize,
+    location: Option<String>,
+    finish_ty: Option<String>,
+}
+
+impl ReplHostDebugger {
+    /// Resets per-phrase paused state before starting a new cooperative phrase.
+    pub(super) fn begin_phrase(&mut self) {
+        self.clear_phrase();
+    }
+
+    /// Clears paused-phrase state without touching registered breakpoints or
+    /// source tables.
+    pub(super) fn clear_phrase(&mut self) {
+        self.frame = 0;
+        self.printed = 0;
+        self.location = None;
+        self.finish_ty = None;
+    }
+
+    /// Clears all breakpoints, sources, and paused state (used on image load),
+    /// returning the number of dropped breakpoints.
+    pub(super) fn clear_all(&mut self) -> usize {
+        let prev = mem::take(self);
+        prev.breakpoints.into_count()
+    }
+
+    /// Drains stdout bytes already emitted at earlier stops and clears paused
+    /// phrase state.
+    pub(super) fn finish_stdout(&mut self, stdout: &mut String) {
+        let printed = mem::take(&mut self.printed);
+        stdout.drain(..printed.min(stdout.len()));
+        self.frame = 0;
+        self.location = None;
+        self.finish_ty = None;
+    }
+
+    /// Drains stdout bytes already emitted at earlier stops from `outcome` and
+    /// clears paused phrase state.
+    pub(super) fn finish_outcome(&mut self, outcome: &mut EvalOutcome) {
+        let printed = mem::take(&mut self.printed);
+        drop_shown(outcome, printed);
+        self.frame = 0;
+        self.location = None;
+        self.finish_ty = None;
+    }
+
+    /// Records a debugger stop and builds its formatted [`StopReport`].
+    pub(super) fn record_stop(
+        &mut self,
+        stop: &StopReason,
+        snapshot: &DebugSnapshot,
+        stdout: &str,
+    ) -> StopReport {
+        self.frame = 0;
+        let shown = stdout.get(self.printed..).unwrap_or_default().to_owned();
+        self.printed = stdout.len();
+        let top = snapshot.frames.first();
+        let place = top.and_then(|frame| self.place(frame));
+        self.location = top.map(|frame| report::location(frame, place.as_ref()));
+        let number = match stop {
+            StopReason::Breakpoint(vm) => self.breakpoints.number(*vm),
+            _ => 0,
+        };
+        let finish_ty = self.finish_ty.take();
+        let text =
+            report::stop_report(stop, number, snapshot, place.as_ref(), finish_ty.as_deref());
+        StopReport {
+            report: text,
+            location: self.location.clone(),
+            stdout: shown,
+        }
+    }
+
+    fn place(&self, frame: &DebugFrame) -> Option<Place> {
+        let span = frame.span?;
+        let source = self.sources.get(&span.file)?;
+        let Some(input) = &source.input else {
+            return report::shown_place(source.path.clone(), line_of(&source.starts, span.start));
+        };
+        let phrase = self.sources.get(&input.file)?;
+        let run = input.runs.iter().find(|&&(at, _, len)| {
+            span.start >= at
+                && (span.start < at + len || (span.start == span.end && span.start == at + len))
+        });
+        // A generated line, which no run covers, shows as the phrase's second.
+        let line = run.map_or(1, |&(at, from, _)| {
+            line_of(&phrase.starts, from + span.start - at)
+        });
+        report::shown_place(phrase.path.clone(), line)
+    }
+}
+
+trait BreakpointCountExt {
+    fn into_count(self) -> usize;
+}
+
+impl BreakpointCountExt for ReplBreakpoints {
+    fn into_count(mut self) -> usize {
+        self.take().len()
+    }
+}
+
+/// Resolves a pre-qualified [`BreakTarget`] (where function names are already
+/// `Module.name` and no source files are loaded, as in the browser REPL).
+pub fn resolve_qualified_break_target(
+    target: &BreakTarget,
+) -> Result<Option<BreakpointSpec>, String> {
+    match target {
+        BreakTarget::Error => Ok(None),
+        BreakTarget::Function(name) => {
+            let (module, function) = name.rsplit_once('.').unwrap_or(("", name));
+            Ok(Some(BreakpointSpec::Function(Name::new(module, function))))
+        }
+        BreakTarget::Operation { effect, op } => Ok(Some(BreakpointSpec::Operation {
+            effect: effect.clone(),
+            op: op.clone(),
+        })),
+        BreakTarget::Line { file, .. } => Err(format!("no loaded module was read from `{file}`")),
+    }
+}
+
+impl ReplHost {
+    /// Registers source files for line stepping and frame location formatting.
+    pub fn set_debug_sources(&mut self, sources: impl IntoIterator<Item = DebugSourceInfo>) {
+        for source in sources {
+            self.session
+                .set_source_lines(source.file, source.starts.clone());
+            self.debugger.sources.insert(source.file, source);
+        }
+    }
+
+    /// Returns `true` when any breakpoint or break-on-failure is armed.
+    #[must_use]
+    pub fn debugging(&self) -> bool {
+        !self.session.breakpoints().is_empty() || self.session.break_on_failure()
+    }
+
+    /// Returns `true` when a cooperative phrase is currently paused at a stop.
+    #[must_use]
+    pub fn is_paused(&self) -> bool {
+        self.session.active_stop().is_some()
+    }
+
+    /// Returns the `Module.fn:42` prompt location while a phrase is paused.
+    #[must_use]
+    pub fn debug_location(&self) -> Option<&str> {
+        self.debugger.location.as_deref()
+    }
+
+    /// Returns the currently selected stack frame index (innermost first).
+    #[must_use]
+    pub const fn selected_frame(&self) -> usize {
+        self.debugger.frame
+    }
+
+    /// Executes a parsed REPL [`DebugCommand`], using `resolve_target` to map
+    /// `:break` targets to VM [`BreakpointSpec`]s.
+    pub fn debug_command(
+        &mut self,
+        command: DebugCommand,
+        mut resolve_target: impl FnMut(
+            &mut VmSession,
+            &BreakTarget,
+        ) -> Result<Option<BreakpointSpec>, String>,
+    ) -> DebugCommandReply {
+        let paused = self.is_paused();
+        match command {
+            DebugCommand::Break(target) => {
+                let added = resolve_target(&mut self.session, &target).and_then(|spec| {
+                    self.debugger
+                        .breakpoints
+                        .add(&mut self.session, target, spec)
+                });
+                reply_from_result(added)
+            }
+            DebugCommand::Breaks => DebugCommandReply::Output(self.debugger.breakpoints.list()),
+            DebugCommand::Delete(id) => {
+                reply_from_result(self.debugger.breakpoints.delete(&mut self.session, id))
+            }
+            _ if !paused => DebugCommandReply::Error("no phrase is paused".to_owned()),
+            DebugCommand::Resume(resume) => {
+                self.arm_resume(resume);
+                DebugCommandReply::Resume
+            }
+            DebugCommand::Abort => DebugCommandReply::Abort,
+            DebugCommand::Stack { handlers } => {
+                reply_from_result(self.with_paused_snapshot(|debugger, snapshot| {
+                    let place = |frame: &DebugFrame| debugger.place(frame);
+                    Ok(report::stack(snapshot, debugger.frame, handlers, place))
+                }))
+            }
+            DebugCommand::Frame(index) => {
+                reply_from_result(self.with_paused_snapshot(|debugger, snapshot| {
+                    let frame = snapshot
+                        .frames
+                        .get(index)
+                        .ok_or_else(|| format!("no frame {index}"))?;
+                    debugger.frame = index;
+                    Ok(report::frame_report(
+                        index,
+                        frame,
+                        debugger.place(frame).as_ref(),
+                    ))
+                }))
+            }
+            DebugCommand::Locals => {
+                reply_from_result(self.with_paused_snapshot(|debugger, snapshot| {
+                    let frame = snapshot
+                        .frames
+                        .get(debugger.frame)
+                        .ok_or_else(|| "no frame is selected".to_owned())?;
+                    Ok(report::locals(frame))
+                }))
+            }
+        }
+    }
+
+    /// Arms the paused cooperative evaluation to resume with `resume`.
+    pub fn arm_resume(&mut self, resume: Resume) {
+        let mode = match resume {
+            Resume::Continue => StepMode::Continue,
+            Resume::Step => StepMode::Into,
+            Resume::Next => StepMode::Over,
+            Resume::Finish => StepMode::Out,
+        };
+        self.debugger.finish_ty = (mode == StepMode::Out)
+            .then(|| self.session.active_debug_snapshot(0))
+            .flatten()
+            .and_then(|snapshot| snapshot.frames.into_iter().find(|f| !f.helper)?.result);
+        self.session.debug_active_eval(mode);
+    }
+
+    /// Formats `input` as a function taking the selected paused frame's locals,
+    /// returning `(source, local_names)`.
+    pub fn debug_frame_function(
+        &self,
+        input: &str,
+        annotate: bool,
+    ) -> Result<(String, Vec<String>), String> {
+        let snapshot = self
+            .session
+            .active_debug_snapshot(self.debugger.frame)
+            .ok_or_else(|| "no phrase is paused".to_owned())?;
+        let frame = snapshot
+            .frames
+            .get(self.debugger.frame)
+            .ok_or_else(|| "no frame is selected".to_owned())?;
+        Ok(report::frame_function(frame, input, annotate))
+    }
+
+    /// Evaluates a compiled frame function against copies of the selected
+    /// paused frame's local values.
+    pub fn eval_in_active_frame(
+        &mut self,
+        req: &FrameEvalRequest<'_>,
+        interrupt: Option<Arc<AtomicBool>>,
+    ) -> PrintableEvalOutcome {
+        self.session.eval_in_active_frame(
+            req.program,
+            req.entry,
+            self.debugger.frame,
+            req.names,
+            req.value_type,
+            req.type_ctx,
+            req.limits,
+            interrupt,
+        )
+    }
+
+    /// Takes the REPL breakpoints with their VM ids cleared so they can be
+    /// carried across a full reload and re-armed with [`Self::rearm_breakpoints`].
+    pub fn take_carried_breakpoints(&mut self) -> ReplBreakpoints {
+        mem::take(&mut self.debugger.breakpoints).carried()
+    }
+
+    /// Installs carried breakpoints into this host before calling
+    /// [`Self::rearm_breakpoints`].
+    pub fn set_breakpoints(&mut self, breakpoints: ReplBreakpoints) {
+        self.debugger.breakpoints = breakpoints;
+    }
+
+    /// Re-arms every tracked breakpoint against reloaded code, returning
+    /// notices for any breakpoints whose target no longer exists.
+    pub fn rearm_breakpoints(
+        &mut self,
+        mut resolve_target: impl FnMut(
+            &mut VmSession,
+            &BreakTarget,
+        ) -> Result<Option<BreakpointSpec>, String>,
+    ) -> Vec<String> {
+        if self.debugger.breakpoints.is_empty() {
+            return Vec::new();
+        }
+        let mut dropped = Vec::new();
+        for mut breakpoint in self.debugger.breakpoints.take() {
+            if let Some(vm) = breakpoint.vm {
+                self.session.remove_breakpoint(vm);
+            }
+            let armed = resolve_target(&mut self.session, &breakpoint.target)
+                .and_then(|spec| arm(&mut self.session, &breakpoint.target, spec));
+            match armed {
+                Ok((vm, label)) => {
+                    breakpoint.vm = vm;
+                    breakpoint.label = label;
+                    self.debugger.breakpoints.restore(breakpoint);
+                }
+                Err(why) => dropped.push(format!(
+                    "dropped breakpoint {} {}: {why}",
+                    breakpoint.id, breakpoint.label
+                )),
+            }
+        }
+        dropped
+    }
+
+    fn with_paused_snapshot(
+        &mut self,
+        show: impl FnOnce(&mut ReplHostDebugger, &DebugSnapshot) -> Result<String, String>,
+    ) -> Result<String, String> {
+        let snapshot = self
+            .session
+            .active_debug_snapshot(self.debugger.frame)
+            .ok_or_else(|| "no phrase is paused".to_owned())?;
+        show(&mut self.debugger, &snapshot)
+    }
+}
+
+fn reply_from_result(result: Result<String, String>) -> DebugCommandReply {
+    match result {
+        Ok(text) => DebugCommandReply::Output(text),
+        Err(msg) => DebugCommandReply::Error(msg),
+    }
+}
+
+/// The 0-based line of `starts` that holds byte `offset`.
+fn line_of(starts: &[u32], offset: u32) -> u32 {
+    let line = starts
+        .partition_point(|&start| start <= offset)
+        .saturating_sub(1);
+    u32::try_from(line).unwrap_or(u32::MAX)
+}
+
+/// Drops stdout bytes already shown at earlier debugger stops from `outcome`.
+fn drop_shown(outcome: &mut EvalOutcome, shown: usize) {
+    let (EvalOutcome::Value { stdout, .. }
+    | EvalOutcome::Declaration { stdout }
+    | EvalOutcome::TypedError { stdout, .. }
+    | EvalOutcome::UnhandledEffect { stdout, .. }
+    | EvalOutcome::Interrupted { stdout }
+    | EvalOutcome::CapabilityDenied { stdout, .. }
+    | EvalOutcome::LimitExceeded { stdout, .. }
+    | EvalOutcome::Fault { stdout, .. }) = outcome;
+    stdout.drain(..shown.min(stdout.len()));
+}

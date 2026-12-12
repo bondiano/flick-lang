@@ -257,7 +257,7 @@ fn typed_state_migration_succeeds_once_and_rolls_back_atomically_on_failure() {
         Some("1 : Int")
     );
     let initial_cell = MemoryName::new("Repl.P2", "state");
-    assert_eq!(engine.vm.state_cell_version(&initial_cell), Some(0));
+    assert_eq!(engine.host.state_cell_version(&initial_cell), Some(0));
 
     // 1) Failing migration (runtime defect `todo`) compiles cleanly, fails during
     //    VM migration execution, and rolls back atomically with old State & cell intact.
@@ -270,7 +270,7 @@ fn typed_state_migration_succeeds_once_and_rolls_back_atomically_on_failure() {
         }
         other => panic!("expected failing migration to be rejected, got {other:?}"),
     }
-    assert_eq!(engine.vm.state_cell_version(&initial_cell), Some(0));
+    assert_eq!(engine.host.state_cell_version(&initial_cell), Some(0));
     assert_eq!(
         eval_ok(&mut engine, "(Ref.get state).count").as_deref(),
         Some("1 : Int")
@@ -291,7 +291,7 @@ fn typed_state_migration_succeeds_once_and_rolls_back_atomically_on_failure() {
         }
         other => panic!("expected migration to succeed, got {other:?}"),
     }
-    assert_eq!(engine.vm.state_cell_version(&initial_cell), Some(1));
+    assert_eq!(engine.host.state_cell_version(&initial_cell), Some(1));
     assert_eq!(
         eval_ok(&mut engine, "(Ref.get state).count").as_deref(),
         Some("11 : Int")

@@ -1,12 +1,12 @@
-//! Phrase, `let!`, `:handle`, and `:provide` cooperative evaluation methods on
-//! [`super::ReplVmSession`].
+//! Phrase, `let!`, `:handle`, `:provide`, and `:alloc` wasm-bindgen bridges on
+//! [`super::ReplVmSession`], delegating VM execution to [`flick_vm::repl_host::ReplHost`].
 
 use std::collections::BTreeMap;
 
 use flick_core::ir::memory::Name;
 use flick_core::repl::{PrintLimits, TypePrintContext};
-use flick_vm::debug::StepMode;
-use flick_vm::session::{HandlerKind, PrintableEvalOutcome, ReplStepOutcome};
+use flick_vm::repl_host::{MeasureRequest, ReplHostStep, StartExpression, StartLetBang};
+use flick_vm::session::{HandlerKind, PrintableEvalOutcome};
 use serde_json::{Value, json};
 use wasm_bindgen::prelude::*;
 
@@ -22,19 +22,11 @@ use super::config::{
     start_fault_json,
 };
 
-pub(super) enum ActiveReplEval {
-    Expression {
-        show_fn: Option<Name>,
-        type_descriptor: Option<TypeDescriptorJson>,
-        limits: PrintLimits,
-    },
-    LetBang {
-        module: String,
-        val_entry: Name,
-        binders: Vec<Name>,
-        binder_types: BTreeMap<String, TypeDescriptorJson>,
-        limits: PrintLimits,
-    },
+/// Browser-only `WireValue` type-masking metadata paired with the active phrase
+/// managed inside [`flick_vm::repl_host::ReplHost`].
+pub(super) enum ActiveWireMeta {
+    Expression(Option<TypeDescriptorJson>),
+    LetBang(BTreeMap<String, TypeDescriptorJson>),
 }
 
 #[wasm_bindgen]
@@ -62,7 +54,7 @@ impl ReplVmSession {
             Err(err) => return fault_json(&err),
         };
         let outcome = self
-            .inner
+            .host
             .eval_declarations(&program, module, &entries, root.as_ref(), None);
         encode_eval_outcome(&outcome).to_string()
     }
@@ -87,23 +79,19 @@ impl ReplVmSession {
                 let Some(entry) = req.entry.map(NameJson::into_name) else {
                     return start_fault_json("expression phrase missing `entry`");
                 };
-                let show_fn = req.show_entry.map(NameJson::into_name);
-                match self.inner.start_eval_repl_phrase(
-                    &program,
-                    &entry,
-                    show_fn.as_ref(),
-                    root.as_ref(),
-                    req.await_task,
-                ) {
+                let show_entry = req.show_entry.map(NameJson::into_name);
+                match self.host.start_expression(StartExpression {
+                    program: &program,
+                    entry: &entry,
+                    show_entry,
+                    value_type: None,
+                    type_ctx: TypePrintContext::default(),
+                    limits,
+                    root: root.as_ref(),
+                    await_task: req.await_task,
+                }) {
                     Ok(()) => {
-                        if self.debugging() {
-                            self.inner.debug_active_eval(StepMode::Continue);
-                        }
-                        self.active = Some(ActiveReplEval::Expression {
-                            show_fn,
-                            type_descriptor: req.type_descriptor,
-                            limits,
-                        });
+                        self.active_wire = Some(ActiveWireMeta::Expression(req.type_descriptor));
                         json!({ "ok": true }).to_string()
                     }
                     Err(outcome) => json!({
@@ -118,7 +106,7 @@ impl ReplVmSession {
                     return start_fault_json("let_bang phrase missing `let_bang` metadata");
                 };
                 let rhs = plan.rhs_entry.into_name();
-                let val = plan.val_entry.into_name();
+                let val_entry = plan.val_entry.into_name();
                 let binders: Vec<Name> = plan
                     .binder_entries
                     .into_iter()
@@ -129,22 +117,18 @@ impl ReplVmSession {
                     .into_iter()
                     .map(|bt| (bt.name, bt.type_descriptor))
                     .collect();
-                match self.inner.start_eval_repl_let_bang(
-                    &program,
-                    &req.module,
-                    &rhs,
-                    &binders,
-                    root.as_ref(),
-                    req.await_task,
-                ) {
+                match self.host.start_let_bang(StartLetBang {
+                    program: &program,
+                    module: req.module,
+                    rhs_entry: &rhs,
+                    val_entry,
+                    binders,
+                    root: root.as_ref(),
+                    await_task: req.await_task,
+                    limits,
+                }) {
                     Ok(()) => {
-                        self.active = Some(ActiveReplEval::LetBang {
-                            module: req.module,
-                            val_entry: val,
-                            binders,
-                            binder_types,
-                            limits,
-                        });
+                        self.active_wire = Some(ActiveWireMeta::LetBang(binder_types));
                         json!({ "ok": true }).to_string()
                     }
                     Err(outcome) => json!({
@@ -162,44 +146,78 @@ impl ReplVmSession {
 
     /// Runs the active cooperative phrase evaluation for up to `fuel` VM steps.
     pub fn step_phrase(&mut self, fuel: u32) -> String {
-        let Some(active) = self.active.take() else {
-            return json!({
-                "status": "faulted",
-                "message": "no active REPL phrase evaluation; call start_phrase() first",
-                "stdout": "",
+        match self.host.step_phrase(u64::from(fuel)) {
+            ReplHostStep::NoActivePhrase => {
+                fault_step_json("no active REPL phrase evaluation; call start_phrase() first")
+            }
+            ReplHostStep::Yielded { fuel_used } => {
+                json!({ "status": "yielded", "fuelUsed": fuel_used }).to_string()
+            }
+            ReplHostStep::Stopped(stop) => json!({
+                "status": "stopped",
+                "report": stop.report,
+                "location": stop.location,
+                "stdout": stop.stdout,
             })
-            .to_string();
-        };
-        match active {
-            ActiveReplEval::Expression {
-                show_fn,
-                type_descriptor,
-                limits,
-            } => self.step_expression(u64::from(fuel), show_fn, type_descriptor, limits),
-            ActiveReplEval::LetBang {
-                module,
-                val_entry,
-                binders,
-                binder_types,
-                limits,
-            } => self.step_let_bang(
-                u64::from(fuel),
-                module,
-                val_entry,
-                binders,
-                binder_types,
-                limits,
-            ),
+            .to_string(),
+            ReplHostStep::Value { value, stdout } => {
+                let descriptor = match self.active_wire.take() {
+                    Some(ActiveWireMeta::Expression(desc)) => desc,
+                    _ => None,
+                };
+                let masked = apply_type_descriptor(value, descriptor.as_ref());
+                json!({
+                    "status": "completed",
+                    "outcome": {
+                        "kind": "value",
+                        "wireValue": encode_wire_value(&masked),
+                        "stdout": stdout,
+                    },
+                })
+                .to_string()
+            }
+            ReplHostStep::LetBang { binders, stdout } => {
+                let binder_types = match self.active_wire.take() {
+                    Some(ActiveWireMeta::LetBang(types)) => types,
+                    _ => BTreeMap::new(),
+                };
+                let encoded_binders: Vec<Value> = binders
+                    .into_iter()
+                    .map(|(name, value)| {
+                        let masked = apply_type_descriptor(value, binder_types.get(&name));
+                        json!({
+                            "name": name,
+                            "wireValue": encode_wire_value(&masked),
+                        })
+                    })
+                    .collect();
+                json!({
+                    "status": "completed",
+                    "outcome": {
+                        "kind": "letBang",
+                        "binders": encoded_binders,
+                        "stdout": stdout,
+                    },
+                })
+                .to_string()
+            }
+            ReplHostStep::Outcome(outcome) => {
+                self.active_wire = None;
+                json!({
+                    "status": "completed",
+                    "outcome": encode_eval_outcome(&outcome),
+                })
+                .to_string()
+            }
         }
     }
 
     /// Abandons the active cooperative phrase evaluation, unwinding open scopes
     /// and running LIFO finalizers cleanly while preserving the live heap.
     pub fn abandon(&mut self) -> String {
-        self.active = None;
-        let mut outcome = encode_eval_outcome(&self.inner.abandon());
-        self.debugger.finish(&mut outcome);
-        outcome.to_string()
+        self.active_wire = None;
+        let outcome = self.host.abandon();
+        encode_eval_outcome(&outcome).to_string()
     }
 
     /// Installs a session-wide `:handle` closure wrapping subsequent phrases.
@@ -245,14 +263,9 @@ impl ReplVmSession {
             Ok(list) => list,
             Err(err) => return fault_json(&format!("invalid handled_effects JSON: {err}")),
         };
-        let outcome = self.inner.install_handler(
-            &program,
-            &entry,
-            root.as_ref(),
-            kind,
-            handled_effects,
-            None,
-        );
+        let outcome =
+            self.host
+                .install_handler(&program, &entry, root.as_ref(), kind, handled_effects, None);
         encode_eval_outcome(&outcome).to_string()
     }
 
@@ -282,7 +295,7 @@ impl ReplVmSession {
             Err(err) => return fault_json(&format!("invalid provided_services JSON: {err}")),
         };
         let outcome =
-            self.inner
+            self.host
                 .install_layer(&program, &entry, root.as_ref(), provided_services, None);
         encode_eval_outcome(&outcome).to_string()
     }
@@ -291,11 +304,6 @@ impl ReplVmSession {
     /// allocations, frees, FBIP reuse, RC ops, peak live objects, and leaks
     /// without mutating committed session bindings or globals.
     pub fn measure_alloc(&mut self, cbor_b64: &str, request_json: &str) -> String {
-        if self.active.is_some() {
-            return start_fault_json(
-                "cannot measure while another REPL phrase evaluation is active",
-            );
-        }
         let req: StartPhraseRequest = match serde_json::from_str(request_json) {
             Ok(parsed) => parsed,
             Err(err) => return start_fault_json(&format!("invalid measure_alloc JSON: {err}")),
@@ -309,16 +317,21 @@ impl ReplVmSession {
         };
         let root = req.root.map(NameJson::into_name);
         let limits = req.limits.map_or_else(PrintLimits::default, Into::into);
-        let report = self.inner.measure_alloc(
-            &program,
-            &entry,
+        let report = match self.host.measure_alloc(
+            &MeasureRequest {
+                program: &program,
+                entry: &entry,
+                value_type: None,
+                type_ctx: &TypePrintContext::default(),
+                limits: &limits,
+                root: root.as_ref(),
+                await_task: req.await_task,
+            },
             None,
-            &TypePrintContext::default(),
-            &limits,
-            root.as_ref(),
-            req.await_task,
-            None,
-        );
+        ) {
+            Ok(report) => report,
+            Err(err) => return start_fault_json(&err),
+        };
         let stats = &report.stats;
         let stats_json = json!({
             "allocations": stats.allocations,
@@ -348,113 +361,6 @@ impl ReplVmSession {
                 "outcome": encode_eval_outcome(&other),
                 "stats": stats_json,
                 "leak_check_error": report.leak_check_error,
-            })
-            .to_string(),
-        }
-    }
-}
-
-impl ReplVmSession {
-    fn step_expression(
-        &mut self,
-        fuel: u64,
-        show_fn: Option<Name>,
-        type_descriptor: Option<TypeDescriptorJson>,
-        limits: PrintLimits,
-    ) -> String {
-        match self.inner.step_repl_phrase(fuel, show_fn.as_ref(), &limits) {
-            ReplStepOutcome::Yielded { fuel_used } => {
-                self.active = Some(ActiveReplEval::Expression {
-                    show_fn,
-                    type_descriptor,
-                    limits,
-                });
-                let stop = self.inner.active_stop().cloned();
-                let snapshot = stop
-                    .as_ref()
-                    .and_then(|_| self.inner.active_debug_snapshot(0));
-                match (stop, snapshot) {
-                    (Some(stop), Some(snapshot)) => {
-                        let stdout = self.inner.active_stdout().unwrap_or_default();
-                        self.debugger.stop(&stop, &snapshot, stdout).to_string()
-                    }
-                    _ => json!({ "status": "yielded", "fuelUsed": fuel_used }).to_string(),
-                }
-            }
-            ReplStepOutcome::Value { value, stdout } => {
-                let masked = apply_type_descriptor(value, type_descriptor.as_ref());
-                let mut outcome = json!({
-                    "kind": "value",
-                    "wireValue": encode_wire_value(&masked),
-                    "stdout": stdout,
-                });
-                self.debugger.finish(&mut outcome);
-                json!({ "status": "completed", "outcome": outcome }).to_string()
-            }
-            ReplStepOutcome::LetBang { .. } => {
-                fault_step_json("unexpected let_bang outcome for expression phrase")
-            }
-            ReplStepOutcome::Other(outcome) => {
-                let mut outcome = encode_eval_outcome(&outcome);
-                self.debugger.finish(&mut outcome);
-                json!({ "status": "completed", "outcome": outcome }).to_string()
-            }
-        }
-    }
-
-    fn step_let_bang(
-        &mut self,
-        fuel: u64,
-        module: String,
-        val_entry: Name,
-        binders: Vec<Name>,
-        binder_types: BTreeMap<String, TypeDescriptorJson>,
-        limits: PrintLimits,
-    ) -> String {
-        match self
-            .inner
-            .step_repl_let_bang(fuel, &module, &val_entry, &binders, &limits)
-        {
-            ReplStepOutcome::Yielded { fuel_used } => {
-                self.active = Some(ActiveReplEval::LetBang {
-                    module,
-                    val_entry,
-                    binders,
-                    binder_types,
-                    limits,
-                });
-                json!({ "status": "yielded", "fuelUsed": fuel_used }).to_string()
-            }
-            ReplStepOutcome::LetBang {
-                binders: extracted,
-                stdout,
-            } => {
-                let encoded_binders: Vec<Value> = extracted
-                    .into_iter()
-                    .map(|(name, value)| {
-                        let masked = apply_type_descriptor(value, binder_types.get(&name));
-                        json!({
-                            "name": name,
-                            "wireValue": encode_wire_value(&masked),
-                        })
-                    })
-                    .collect();
-                json!({
-                    "status": "completed",
-                    "outcome": {
-                        "kind": "letBang",
-                        "binders": encoded_binders,
-                        "stdout": stdout,
-                    },
-                })
-                .to_string()
-            }
-            ReplStepOutcome::Value { .. } => {
-                fault_step_json("unexpected value outcome for let_bang phrase")
-            }
-            ReplStepOutcome::Other(outcome) => json!({
-                "status": "completed",
-                "outcome": encode_eval_outcome(&outcome),
             })
             .to_string(),
         }

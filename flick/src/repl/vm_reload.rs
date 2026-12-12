@@ -2,7 +2,6 @@
 //! [`VmReplEngine`].
 
 use std::collections::BTreeSet;
-use std::mem;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
@@ -96,7 +95,7 @@ impl VmReplEngine {
             if !program_globals.contains(&mem_name) {
                 continue;
             }
-            if !t.is_new && self.vm.has_global(&mem_name) {
+            if !t.is_new && self.host.has_global(&mem_name) {
                 swap_bindings.push(SwapBinding {
                     name: mem_name,
                     new_scheme: Some(t.scheme.clone()),
@@ -110,7 +109,7 @@ impl VmReplEngine {
         if !swap_bindings.is_empty() {
             let request = SwapDefinitionsRequest::new(lowered.program.clone(), swap_bindings)
                 .with_interfaces(updated_interfaces.clone());
-            match self.vm.swap_definitions(request) {
+            match self.host.swap_definitions(request) {
                 Ok(report) => {
                     swapped_count = report.swapped_bindings.len();
                 }
@@ -138,17 +137,17 @@ impl VmReplEngine {
 
         if new_bindings.is_empty() {
             for iface in updated_interfaces {
-                self.vm.register_module_interface(iface);
+                self.host.register_module_interface(iface);
             }
         } else {
             let new_names: Vec<MemoryName> = new_bindings.iter().map(|(n, _)| n.clone()).collect();
             for iface in updated_interfaces {
-                self.vm.register_module_interface(iface);
+                self.host.register_module_interface(iface);
             }
             for (name, scheme) in new_bindings {
-                self.vm.register_binding_scheme(name, scheme);
+                self.host.register_binding_scheme(name, scheme);
             }
-            let init_outcome = self.vm.eval_declarations(
+            let init_outcome = self.host.eval_declarations(
                 &lowered.program,
                 "<reload>",
                 &new_names,
@@ -178,7 +177,8 @@ impl VmReplEngine {
 
     fn execute_full_reload(&mut self, fresh_roots: Option<&[PathBuf]>) -> ReloadOutcome {
         let context = self.project_state.context.clone().unwrap_or_default();
-        let mut fresh = Self::with_project(self.print_options, context);
+        let mut fresh =
+            Self::with_project_and_config(self.print_options, context, self.host.config().clone());
         fresh.set_max_value_bytes(self.max_value_bytes_val());
         fresh.project_state.replay_effects = self.project_state.replay_effects;
 
@@ -260,7 +260,9 @@ impl VmReplEngine {
 
         let count = fresh.session.loaded_module_names().len();
         fresh.project_state.replay_notices.clone_from(&notices);
-        fresh.debugger = mem::take(&mut self.debugger).carried();
+        fresh
+            .host
+            .set_breakpoints(self.host.take_carried_breakpoints());
         *self = fresh;
         ReloadOutcome::FullReloaded {
             summary: format!("full reload complete ({count} module(s) loaded)"),

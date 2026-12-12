@@ -2,7 +2,9 @@
 
 use flick_core::ir::memory::Name;
 use flick_vm::reference::HostMode;
+use flick_vm::repl_host::ReplHostConfig;
 use flick_vm::sandbox::{Capability, CapabilitySet, ResourceLimits, SandboxConfig};
+use flick_vm::session::ExecutionTier;
 use serde::Deserialize;
 use serde_json::json;
 
@@ -46,21 +48,13 @@ pub struct ReplVmConfigJson {
     pub force_region_guard_fail: Option<bool>,
 }
 
-pub(super) struct ResolvedReplConfig {
-    pub(super) host_mode: HostMode,
-    pub(super) sandbox: SandboxConfig,
-    pub(super) program_args: Vec<String>,
-    pub(super) native: bool,
-    pub(super) force_region_guard_fail: bool,
-}
-
 const fn default_browser_capabilities() -> CapabilitySet {
     CapabilitySet::pure()
         .allow(Capability::Clock)
         .allow(Capability::Random)
 }
 
-pub(super) fn parse_repl_config(raw: Option<&str>) -> Result<ResolvedReplConfig, String> {
+pub(super) fn parse_repl_config(raw: Option<&str>) -> Result<ReplHostConfig, String> {
     let cfg: ReplVmConfigJson = match raw {
         Some(text) if !text.trim().is_empty() => serde_json::from_str(text)
             .map_err(|err| format!("invalid REPL VM config JSON: {err}"))?,
@@ -111,13 +105,19 @@ pub(super) fn parse_repl_config(raw: Option<&str>) -> Result<ResolvedReplConfig,
         }
     };
 
-    Ok(ResolvedReplConfig {
+    let tier = if cfg.native.unwrap_or(true) {
+        ExecutionTier::EngineNative
+    } else {
+        ExecutionTier::Engine
+    };
+
+    Ok(ReplHostConfig {
         host_mode,
         sandbox: SandboxConfig::untrusted()
             .with_capabilities(caps)
             .with_limits(limits),
         program_args: cfg.program_args.unwrap_or_default(),
-        native: cfg.native.unwrap_or(true),
+        tier,
         force_region_guard_fail: cfg.force_region_guard_fail.unwrap_or(false),
     })
 }

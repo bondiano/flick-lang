@@ -295,3 +295,89 @@ fn vm_image_marks_unserializable_host_resource_bindings_as_lost() {
 
     let _ = fs::remove_file(&tmp_img);
 }
+
+#[cfg(feature = "vm")]
+#[test]
+fn vm_image_load_preserves_configured_tier_sandbox_and_args_and_drops_breakpoints() {
+    use flick_core::repl::PrintOptions;
+    use flick_vm::reference::HostMode;
+    use flick_vm::repl_host::ReplHostConfig;
+    use flick_vm::sandbox::{Capability, CapabilitySet, ResourceLimits, SandboxConfig};
+    use flick_vm::session::ExecutionTier;
+
+    use super::debug_command::{BreakTarget, DebugCommand};
+    use super::vm_engine::VmReplEngine;
+
+    let tmp_img = unique_tmp("preserve-config.fvm");
+    let interrupt = Arc::new(AtomicBool::new(false));
+    {
+        let mut engine = VmReplEngine::new();
+        assert!(matches!(
+            engine.eval("let answer = 42", Arc::clone(&interrupt)),
+            EngineResponse::Output { .. }
+        ));
+        assert!(matches!(
+            engine.save_image(&tmp_img),
+            EngineResponse::Output { .. }
+        ));
+    }
+
+    let caps = CapabilitySet::pure()
+        .allow(Capability::Clock)
+        .allow(Capability::Random);
+    let mut limits = ResourceLimits::unlimited();
+    limits.fuel = Some(100_000);
+    limits.heap_bytes = Some(2 * 1024 * 1024);
+    let config = ReplHostConfig {
+        host_mode: HostMode::Deterministic,
+        sandbox: SandboxConfig::untrusted()
+            .with_capabilities(caps)
+            .with_limits(limits),
+        program_args: vec!["--mode".to_owned(), "check".to_owned()],
+        tier: ExecutionTier::Engine,
+        force_region_guard_fail: true,
+    };
+
+    let mut target = VmReplEngine::with_host_config(PrintOptions::plain(), config);
+    // Arm a breakpoint before loading the image to verify it is reported dropped.
+    assert!(matches!(
+        target.debugger(
+            DebugCommand::Break(BreakTarget::Error),
+            Arc::clone(&interrupt)
+        ),
+        EngineResponse::Output { .. }
+    ));
+
+    match target.load_image(&tmp_img) {
+        EngineResponse::Output {
+            result: Some(msg), ..
+        } => {
+            assert!(
+                msg.contains("dropped 1 breakpoint(s): the image starts a new session"),
+                "expected dropped breakpoint notice: {msg}"
+            );
+        }
+        other => panic!("expected load_image to succeed: {other:?}"),
+    }
+
+    let host = target.repl_host();
+    assert_eq!(host.tier(), ExecutionTier::Engine);
+    assert_eq!(host.session().tier(), ExecutionTier::Engine);
+    assert_eq!(host.session().capabilities(), caps);
+    assert_eq!(host.session().limits().fuel, Some(100_000));
+    assert_eq!(host.session().limits().heap_bytes, Some(2 * 1024 * 1024));
+    assert!(host.session().force_region_guard_fail());
+    assert_eq!(host.config().host_mode, HostMode::Deterministic);
+    assert_eq!(host.config().program_args, vec!["--mode", "check"]);
+    assert!(!host.debugging());
+
+    match target.eval("answer", Arc::clone(&interrupt)) {
+        EngineResponse::Output { result, .. } => {
+            assert_eq!(result.as_deref(), Some("42 : Int"));
+        }
+        other => panic!("expected restored `answer`: {other:?}"),
+    }
+
+    target.shutdown().expect("zero leaked VM roots");
+    let _ = fs::remove_file(&tmp_img);
+}

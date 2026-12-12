@@ -16,11 +16,12 @@ use flick_vm::attach::{
     AttachSwapPayload, encode_cbor_b64, hash_to_hex, prepare_client_bytecode,
 };
 use flick_vm::image::{compiler_hash, memory_ir_hash};
+use flick_vm::repl_host::remap_program_globals;
 
 use super::engine::AttachReplEngine;
 use crate::repl::engine::EngineResponse;
 use crate::repl::output::accelerate_list_range;
-use crate::repl::vm_redef::{format_value_swap_summary, remap_program_globals};
+use crate::repl::vm_redef::format_value_swap_summary;
 
 const MIGRATION_FUEL_LIMIT: u64 = 1_000_000;
 

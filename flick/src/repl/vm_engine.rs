@@ -1,5 +1,5 @@
 //! In-process VM [`ReplEngine`] backed by `flick_core::repl::Session` and
-//! `flick_vm::session::VmSession`.
+//! `flick_vm::repl_host::ReplHost`.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -10,6 +10,8 @@ use std::sync::atomic::AtomicBool;
 use flick_core::ir::memory::Name as MemoryName;
 use flick_core::repl::{PrintOptions, PrintableValue, ReplCompletion, SearchLimit, Session};
 use flick_core::types::show_signature;
+use flick_vm::repl_host::{ReplHost, ReplHostConfig};
+#[cfg(test)]
 use flick_vm::session::VmSession;
 
 use super::bytecode::BytecodeView;
@@ -24,7 +26,7 @@ use super::engine::{
 use super::output::DEFAULT_MAX_VALUE_BYTES;
 use super::recovery::CommittedPhrase;
 use super::view::{CodeViewKind, CodeViewOptions, render_code_view};
-use super::vm_breakpoints::{PAUSED, ReplDebugger};
+use super::vm_breakpoints::{PAUSED, PausedPhrase};
 use super::vm_engine_compare::VmPhrasePlan;
 use super::vm_errors;
 use super::vm_project::VmProjectState;
@@ -33,7 +35,7 @@ use crate::vm::lower;
 /// Live VM REPL engine combining incremental checking with persistent VM execution.
 pub struct VmReplEngine {
     pub(super) session: Session,
-    pub(super) vm: VmSession,
+    pub(super) host: ReplHost,
     pub(super) print_options: PrintOptions,
     pub(super) max_value_bytes: usize,
     pub(super) compare_history: CompareHistory,
@@ -42,7 +44,7 @@ pub struct VmReplEngine {
     pub(super) last_committed: Option<CommittedPhrase>,
     pub(super) last_diagnostics: Vec<StructuredDiag>,
     pub(super) debug_task: Option<super::vm_debug::DebugTask>,
-    pub(super) debugger: ReplDebugger,
+    pub(super) paused_phrase: Option<PausedPhrase>,
 }
 
 impl Default for VmReplEngine {
@@ -57,9 +59,13 @@ impl VmReplEngine {
     }
 
     pub fn with_print_options(print_options: PrintOptions) -> Self {
+        Self::with_host_config(print_options, ReplHostConfig::default())
+    }
+
+    pub fn with_host_config(print_options: PrintOptions, config: ReplHostConfig) -> Self {
         Self {
             session: Session::with_target("vm"),
-            vm: VmSession::new(),
+            host: ReplHost::with_config(config),
             print_options,
             max_value_bytes: DEFAULT_MAX_VALUE_BYTES,
             compare_history: CompareHistory::default(),
@@ -68,7 +74,7 @@ impl VmReplEngine {
             last_committed: None,
             last_diagnostics: Vec::new(),
             debug_task: None,
-            debugger: ReplDebugger::default(),
+            paused_phrase: None,
         }
     }
 
@@ -77,14 +83,19 @@ impl VmReplEngine {
     }
 
     #[cfg(test)]
-    pub(super) fn vm_session_mut(&mut self) -> &mut VmSession {
-        &mut self.vm
+    pub(super) const fn vm_session_mut(&mut self) -> &mut VmSession {
+        self.host.session_mut()
+    }
+
+    #[cfg(test)]
+    pub(super) const fn repl_host(&self) -> &ReplHost {
+        &self.host
     }
 }
 
 impl ReplEngine for VmReplEngine {
     fn eval(&mut self, input: &str, interrupt: Arc<AtomicBool>) -> EngineResponse {
-        if self.debugger.paused.is_some() {
+        if self.host.is_paused() {
             return self.eval_in_frame(input, interrupt);
         }
         self.last_printable = None;
@@ -177,10 +188,12 @@ impl ReplEngine for VmReplEngine {
             }
         };
         let summary = expr.lines().next().unwrap_or(expr).trim().to_owned();
-        match self
-            .vm
-            .spawn_bg(&lowered.program, &entry, lowered.root.as_ref(), summary)
-        {
+        match self.host.session_mut().spawn_bg(
+            &lowered.program,
+            &entry,
+            lowered.root.as_ref(),
+            summary,
+        ) {
             Ok(id) => EngineResponse::Output {
                 stdout: String::new(),
                 result: Some(format!("[{id}] started")),
@@ -196,7 +209,8 @@ impl ReplEngine for VmReplEngine {
     }
 
     fn list_jobs(&self) -> Vec<String> {
-        self.vm
+        self.host
+            .session()
             .list_jobs()
             .into_iter()
             .map(|job| format!("[{}] {} {}", job.id, job.status.label(), job.label))
@@ -204,7 +218,7 @@ impl ReplEngine for VmReplEngine {
     }
 
     fn kill_job(&mut self, id: u64) -> EngineResponse {
-        match self.vm.kill_job(id) {
+        match self.host.session_mut().kill_job(id) {
             Ok(outcome) => {
                 if let Some(leak) = outcome.leak_error {
                     return EngineResponse::Error {
@@ -382,7 +396,7 @@ impl ReplEngine for VmReplEngine {
     }
 
     fn reload(&mut self, mode: ReloadMode) -> ReloadOutcome {
-        if self.debugger.paused.is_some() {
+        if self.host.is_paused() {
             return ReloadOutcome::Error {
                 message: PAUSED.to_owned(),
                 already_reported: false,
@@ -520,10 +534,11 @@ impl ReplEngine for VmReplEngine {
     }
 
     fn debug_location(&self) -> Option<String> {
-        self.debug_prompt()
+        self.host.debug_location().map(str::to_owned)
     }
 
     fn shutdown(&mut self) -> Result<(), String> {
-        self.vm.shutdown()
+        self.paused_phrase = None;
+        self.host.shutdown()
     }
 }
