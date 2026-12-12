@@ -11,6 +11,7 @@ use super::Gen;
 use super::adt::{AdtField, AdtOps, AdtShape, AdtSlot, AdtVariant, struct_size_align};
 use super::go_type::{GoType, MAX_LAYOUT_DEPTH, TypeDecls, Typed, Want, unfold_head};
 use super::layout::{Code, list};
+use super::own;
 use super::tuple::is_ordering_type;
 
 /// Maximum number of constructors supported by a `uint8` discriminant.
@@ -35,7 +36,7 @@ fn check_template<'a>(
     }
     let is_result = lang.is(Lang::Result, module, name);
     let info = decls.get(&(module, name))?;
-    if !is_result && !info.own {
+    if !is_result && !own::is_owned_adt_type(info.own, module, name) {
         return None;
     }
     let decl = info.decl;

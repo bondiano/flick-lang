@@ -141,7 +141,7 @@ fn concrete_option_layouts_choose_sentinel_or_flag_and_preserve_nesting() {
     );
     assert!(
         go.contains("func F_App__opt_rec(fb *flickrt.Fiber, l_ok bool, l_r R_x_")
-            && go.contains(") flickrt.OptRef"),
+            && go.contains(") flickrt.Opt[R_x_"),
         "{go}"
     );
     assert!(go.contains("flickrt.SomeRef("), "{go}");
@@ -599,7 +599,7 @@ let main () =
 }
 
 #[test]
-fn record_field_option_unifies_with_record_option_as_opt_ref() {
+fn record_field_option_bridges_cleanly_with_typed_record_option() {
     let out = build(
         r#"module App exposing (main)
 
@@ -644,19 +644,20 @@ let main () =
     let go = file(&out.files, "m_App.go");
 
     assert!(
-        go.contains("func F_App__read_field(fb *flickrt.Fiber, l_o flickrt.OptRef) int32"),
+        go.contains("func F_App__read_field(fb *flickrt.Fiber, l_o flickrt.Value) int32"),
         "{go}"
     );
     assert!(
-        go.contains("func F_App__read_rec(fb *flickrt.Fiber, l_o flickrt.OptRef) int32"),
+        go.contains("func F_App__read_rec(fb *flickrt.Fiber, l_o flickrt.Opt[R_x_"),
         "{go}"
     );
     assert!(
-        go.contains("func F_App__make_field(fb *flickrt.Fiber, l_n int32) flickrt.OptRef"),
+        go.contains("func F_App__make_field(fb *flickrt.Fiber, l_n int32) flickrt.Opt[R_x_"),
         "{go}"
     );
     assert!(
-        go.contains("func F_App__read_field_poly(") && go.contains("l_o flickrt.OptRef"),
+        go.contains("func F_App__read_field_poly(") && go.contains("l_o, l_fallback flickrt.Value"),
         "{go}"
     );
+    assert!(go.contains("flickrt.BoxOptAny("), "{go}");
 }

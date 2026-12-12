@@ -160,7 +160,7 @@ pub(super) fn is_unit_type(lang: &Known, decls: &TypeDecls, ty: &IrType) -> bool
 
 fn opt_has_non_flickrt_payload(opt: &OptRepr) -> bool {
     match opt {
-        OptRepr::Flag(OptPayload::Tuple(_) | OptPayload::List(_)) => true,
+        OptRepr::Flag(OptPayload::Record(_) | OptPayload::Tuple(_) | OptPayload::List(_)) => true,
         OptRepr::Flag(OptPayload::Nested(inner)) => opt_has_non_flickrt_payload(inner),
         OptRepr::BoolSentinel | OptRepr::RefSentinel | OptRepr::Flag(_) => false,
     }
@@ -317,7 +317,9 @@ fn is_scalar_opt(opt: &OptRepr) -> bool {
             | OptPayload::Ordering,
         ) => true,
         OptRepr::RefSentinel
-        | OptRepr::Flag(OptPayload::Value | OptPayload::Tuple(_) | OptPayload::List(_)) => false,
+        | OptRepr::Flag(
+            OptPayload::Value | OptPayload::Record(_) | OptPayload::Tuple(_) | OptPayload::List(_),
+        ) => false,
         OptRepr::Flag(OptPayload::Nested(inner)) => is_scalar_opt(inner),
     }
 }

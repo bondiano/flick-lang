@@ -166,6 +166,15 @@ func AsOptValue(v Value) Opt[Value] {
 	return Opt[Value]{Val: UnwrapSome(v), Ok: true}
 }
 
+// BoxOptAny converts an Opt[T] whose payload type already boxes directly into
+// Value (such as a closed record struct) to the erased *Data representation.
+func BoxOptAny[T any](o Opt[T]) Value {
+	if !o.Ok {
+		return None
+	}
+	return Some(o.Val)
+}
+
 // BoxOpt converts a nested Opt[T] to the erased *Data representation while
 // preserving every nesting level (including Some None).
 func BoxOpt[T any](o Opt[T], boxInner func(T) Value) Value {

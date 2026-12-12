@@ -45,6 +45,8 @@ mod specialize_fallback_tests;
 #[cfg(test)]
 mod specialize_tests;
 #[cfg(test)]
+mod std_adt_tests;
+#[cfg(test)]
 mod stream_fuse_tests;
 #[cfg(test)]
 mod string_ascii_tests;

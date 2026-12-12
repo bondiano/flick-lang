@@ -355,8 +355,14 @@ impl<'a> Gen<'a> {
             Some(js_names::Native::Ok) => "Success".to_owned(),
             Some(js_names::Native::Err) => "Failure".to_owned(),
             None => {
-                let own = self.input.own_module(&c.module);
-                js_names::tag(c, own.and_then(|m| m.package.as_deref()))
+                let module = self.input.own_module(&c.module).or_else(|| {
+                    self.input
+                        .builtins
+                        .iter()
+                        .copied()
+                        .find(|m| m.name == c.module)
+                });
+                js_names::tag(c, module.and_then(|m| m.package.as_deref()))
             }
         }
     }

@@ -532,6 +532,7 @@ impl<'a> Gen<'a> {
 
 fn register_opt_ops(g: &mut Gen<'_>, repr: &OptRepr, ops: AdtOps) {
     match repr {
+        OptRepr::Flag(OptPayload::Record(r)) => g.register_record_ops(r, ops),
         OptRepr::Flag(OptPayload::Tuple(t)) => g.register_tuple_ops(t, ops),
         OptRepr::Flag(OptPayload::List(elem)) => g.register_go_type_ops(elem, ops),
         OptRepr::Flag(OptPayload::Nested(inner)) => register_opt_ops(g, inner, ops),

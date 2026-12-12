@@ -345,6 +345,9 @@ pub(super) fn dict_matches_opt(
         OptRepr::Flag(OptPayload::String) => AdtSlot::Scalar(Native::String),
         OptRepr::Flag(OptPayload::BigInt) => AdtSlot::Scalar(Native::BigInt),
         OptRepr::Flag(OptPayload::Ordering) => AdtSlot::Ordering,
+        OptRepr::Flag(OptPayload::Record(r)) if !r.contains_value() => {
+            AdtSlot::Record((**r).clone())
+        }
         OptRepr::Flag(OptPayload::Tuple(t)) if !t.contains_value() => AdtSlot::Tuple(t.clone()),
         OptRepr::Flag(OptPayload::List(elem)) if !elem.contains_value() => {
             AdtSlot::List(elem.clone())

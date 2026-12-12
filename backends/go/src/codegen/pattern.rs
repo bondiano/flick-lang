@@ -272,11 +272,13 @@ impl<'a> Gen<'a> {
             return;
         }
         let tag = self.string(&self.tag(c));
-        let is = if self.input.own_module(&c.module).is_some() {
-            "flickrt.IsData"
-        } else {
-            "flickrt.IsTag"
-        };
+        let is =
+            if own::is_owned_adt_type(self.input.own_module(&c.module).is_some(), &c.module, &c.ty)
+            {
+                "flickrt.IsData"
+            } else {
+                "flickrt.IsTag"
+            };
         t.conds.push(call(a, is, [subject, tag]));
         for (i, arg) in args.iter().enumerate() {
             self.test(arg, call(a, "flickrt.Get", [subject, i.to_doc(a)]), None, t);

@@ -299,8 +299,12 @@ fn typed_hashmap_and_hashset_cover_opt_reprs_custom_witness_custom_instance_and_
         "expected OptBool lookup helper:\n{main_go}"
     );
     assert!(
-        main_go.contains("flickrt.HashMapGetStringRef"),
+        main_go.contains("flickrt.HashMapGetIntRef"),
         "expected OptRef lookup helper:\n{main_go}"
+    );
+    assert!(
+        main_go.contains("flickrt.HashMapGetStringUnbox[R_a_b_"),
+        "expected typed Opt[Record] lookup helper:\n{main_go}"
     );
     assert!(
         main_go.contains("flickrt.HashSetFromListIntSlice"),

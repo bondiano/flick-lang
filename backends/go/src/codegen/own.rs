@@ -68,20 +68,58 @@ pub(super) type Records = HashMap<(String, String), RecordShape>;
 /// polymorphic fields remain `None` (`flickrt.Value`) across all uses.
 pub(super) type CtorFields = HashMap<(String, String, String), Vec<Option<Native>>>;
 
+/// Whether a built-in std module's tagged ADTs are pure Flick — never
+/// inspected via `.(*Data)` or constructed with `NewData`/`Nullary` in
+/// `flickrt`, and never backed by a `@native` representation — so Go codegen
+/// may represent them with owned (`T_*`) and by-value (`A_*`) structs.
+pub(super) fn is_owned_adt_builtin(module: &str, _ty: &str) -> bool {
+    matches!(
+        module,
+        "BigDecimal.Decimal"
+            | "ByteSize"
+            | "Bytes"
+            | "Chunk.Tree"
+            | "Fln"
+            | "Generic"
+            | "HashMap.Trie"
+            | "HashRing"
+            | "Jwt"
+            | "List.Core"
+            | "NonEmpty.Support"
+            | "Open"
+            | "Optic"
+            | "OrderedMap"
+            | "OrderedSet"
+            | "PriorityQueue"
+            | "String.Text"
+            | "Trie"
+    ) || module.starts_with("Fln.")
+}
+
+/// Whether `(module, ty)` is eligible for owned (`T_*`) and by-value (`A_*`)
+/// Go ADT structs.
+pub(super) fn is_owned_adt_type(is_own: bool, module: &str, ty: &str) -> bool {
+    is_own || is_owned_adt_builtin(module, ty)
+}
+
 pub(super) fn fields(modules: &[&Module], lang: &Known, decls: &TypeDecls) -> CtorFields {
     let mut out = CtorFields::new();
     for m in modules {
         for decl in &m.types {
+            let Some(info) = decls.get(&(m.name.as_str(), decl.name.as_str())) else {
+                continue;
+            };
+            if !is_owned_adt_type(info.own, &m.name, &decl.name) {
+                continue;
+            }
             for ctor in &decl.constructors {
                 let slots: Vec<Option<Native>> = ctor
                     .fields
                     .iter()
                     .map(|ty| Native::of_decls(lang, decls, Some(ty)))
                     .collect();
-                out.insert(
-                    (m.name.clone(), decl.name.clone(), ctor.name.clone()),
-                    slots,
-                );
+                out.entry((m.name.clone(), decl.name.clone(), ctor.name.clone()))
+                    .or_insert(slots);
             }
         }
     }
@@ -98,7 +136,8 @@ pub(super) fn records(modules: &[&Module], lang: &Known, decls: &TypeDecls) -> R
                 if let [field_ty] = ctor.fields.as_slice()
                     && let Some(shape) = RecordShape::of(lang, decls, Some(field_ty))
                 {
-                    out.insert((m.name.clone(), ctor.name.clone()), shape);
+                    out.entry((m.name.clone(), ctor.name.clone()))
+                        .or_insert(shape);
                 }
             }
         }
@@ -116,7 +155,7 @@ impl Gen<'_> {
     /// How `c` holds its fields when it has a Go type of its own, without
     /// registering the type in `self.owned`.
     pub(super) fn own_held(&self, c: &Constructor) -> Option<Held> {
-        let own = self.input.own_module(&c.module).is_some();
+        let own = is_owned_adt_type(self.input.own_module(&c.module).is_some(), &c.module, &c.ty);
         if c.rep != Rep::Tagged || c.dicts > 0 || !own {
             return None;
         }
@@ -141,9 +180,9 @@ impl Gen<'_> {
     }
 
     /// The Go type of the values of `c` and how it holds their fields, when
-    /// they have a type of its own: a tagged constructor of a module of
-    /// the program that holds no dictionary. A constructor of a built-in
-    /// module, or one that holds a dictionary, stays a `*flickrt.Data`.
+    /// they have a type of their own: a tagged, dictionary-free constructor
+    /// of a program module or pure-Flick built-in std module. Runtime-marshaled
+    /// built-ins and constructors holding dictionaries stay `*flickrt.Data`.
     pub(super) fn own_type(&mut self, c: &Constructor) -> Option<(String, Held)> {
         let held = self.own_held(c)?;
         let ty = names::own_type(&c.module, &c.name);

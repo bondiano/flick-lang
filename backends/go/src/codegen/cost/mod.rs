@@ -155,7 +155,7 @@ impl<'a> GoInlineCost<'a> {
         let own_modules: HashSet<String> = own.iter().map(|m| m.name.clone()).collect();
         let all_modules: Vec<&Module> = own.iter().chain(builtins).copied().collect();
         let own_records = own::records(&all_modules, lang, &decls);
-        let own_fields = own::fields(own, lang, &decls);
+        let own_fields = own::fields(&all_modules, lang, &decls);
         let mut funcs = HashMap::new();
         let mut bodies = HashMap::new();
         for module in &all_modules {
