@@ -1004,46 +1004,51 @@ Runtime code SCCs (`closed.rs`) are strictly decoupled from both checker
 type-inference groups (`types/toplevel.rs`) and module import levels
 ([`project/load/checking/graph.rs`](../../flick-core/src/project/load/checking/graph.rs)):
 
-1. **Coarser inference group, finer runtime SCCs (`SplitRec`):** a single Flick
-   `rec { helper; even; odd; wrapper }` block shares one checker inference
-   group, yet condenses into three distinct runtime SCCs:
+#### 1. Coarser inference group, finer runtime SCCs (`SplitRec`)
 
-   ```flick
-   module SplitRec exposing (helper, even, odd, wrapper)
+A single Flick `rec { helper; even; odd; wrapper }` block shares one checker
+inference group, yet condenses into three distinct runtime SCCs:
 
-   rec {
-     helper : Int -> Int
-     let helper n = if n <= 0 then 0 else helper (n - 1)
+```flick
+module SplitRec exposing (helper, even, odd, wrapper)
 
-     even : Int -> Bool
-     let even n = if n == 0 then true else odd (n - 1)
+rec {
+  helper : Int -> Int
+  let helper n = if n <= 0 then 0 else helper (n - 1)
 
-     odd : Int -> Bool
-     let odd n = if n == 0 then false else even (n - 1)
+  even : Int -> Bool
+  let even n = if n == 0 then true else odd (n - 1)
 
-     wrapper : Int -> Bool
-     let wrapper n = even (helper n)
-   }
-   ```
+  odd : Int -> Bool
+  let odd n = if n == 0 then false else even (n - 1)
 
-   | Runtime SCC (emission order) | Members & slots | Encoded targets | Edit `wrapper` | Edit `helper` | Edit `odd` |
-   | --- | --- | --- | --- | --- | --- |
-   | `G0` | `0: even`, `1: odd` | `even -> [[0, 1]]`, `odd -> [[0, 0]]` | `BodyHash` same, `CodeHash` same | `BodyHash` same, `CodeHash` same | `odd` `BodyHash` **new**; `even` `BodyHash` same; **both** `CodeRef.group` **new** |
-   | `G1` | `0: helper` | `helper -> [[0, 0]]` | `BodyHash` same, `CodeHash` same | `BodyHash` **new**, `CodeHash` **new** | `BodyHash` same, `CodeHash` same |
-   | `G2` | `0: wrapper` | `wrapper -> [[1, G0, 0], [1, G1, 0]]` | `BodyHash` **new**, `CodeHash` **new** | `BodyHash` same, `CodeHash` **new** | `BodyHash` same, `CodeHash` **new** |
+  wrapper : Int -> Bool
+  let wrapper n = even (helper n)
+}
+```
 
-2. **Separate checker phases, single runtime SCC (`InstCycle`):** a top-level
-   function `bump` (checked in `check_item`) and `instance Step Int` (checked in
-   `check_instances`) share no `rec { ... }` inference group, yet mutually call
-   each other (`Value(bump)` -> `Dict::Instance(Step Int)` -> `Global(bump)`),
-   forming one 2-member runtime SCC (`0: Value(bump) -> [[0, 1]]`,
-   `1: Instance(Step Int) -> [[0, 0]]`). Editing `Step Int`'s method body
-   changes `Step Int`'s `InstanceHash` and the shared group's `CodeHash` while
-   keeping `bump`'s local `BodyHash` unchanged.
-3. **Module import levels (`App.Main` imports `App.Base`):** editing an unused
-   definition in `App.Base` leaves `App.Main`'s closed `CodeRef`s untouched;
-   editing a called definition or instance method updates only transitive
-   callers' `CodeHash`es while preserving their local `BodyHash`es (`T04`).
+| Runtime SCC (emission order) | Members & slots | Encoded targets | Edit `wrapper` | Edit `helper` | Edit `odd` |
+| --- | --- | --- | --- | --- | --- |
+| `G0` | `0: even`, `1: odd` | `even -> [[0, 1]]`, `odd -> [[0, 0]]` | `BodyHash` same, `CodeHash` same | `BodyHash` same, `CodeHash` same | `odd` `BodyHash` **new**; `even` `BodyHash` same; **both** `CodeRef.group` **new** |
+| `G1` | `0: helper` | `helper -> [[0, 0]]` | `BodyHash` same, `CodeHash` same | `BodyHash` **new**, `CodeHash` **new** | `BodyHash` same, `CodeHash` same |
+| `G2` | `0: wrapper` | `wrapper -> [[1, G0, 0], [1, G1, 0]]` | `BodyHash` **new**, `CodeHash` **new** | `BodyHash` same, `CodeHash` **new** | `BodyHash` same, `CodeHash` **new** |
+
+#### 2. Separate checker phases, single runtime SCC (`InstCycle`)
+
+A top-level function `bump` (checked in `check_item`) and `instance Step Int`
+(checked in `check_instances`) share no `rec { ... }` inference group, yet
+mutually call each other (`Value(bump)` -> `Dict::Instance(Step Int)` ->
+`Global(bump)`), forming one 2-member runtime SCC (`0: Value(bump) -> [[0, 1]]`,
+`1: Instance(Step Int) -> [[0, 0]]`). Editing `Step Int`'s method body changes
+`Step Int`'s `InstanceHash` and the shared group's `CodeHash` while keeping
+`bump`'s local `BodyHash` unchanged.
+
+#### 3. Module import levels (`App.Main` imports `App.Base`)
+
+Editing an unused definition in `App.Base` leaves `App.Main`'s closed
+`CodeRef`s untouched; editing a called definition or instance method updates
+only transitive callers' `CodeHash`es while preserving their local `BodyHash`es
+(`T04`).
 
 ```sh
 export FLICK_STD_PATH="$PWD/packages/std"
