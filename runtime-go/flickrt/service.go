@@ -75,14 +75,94 @@ func NewOp(key, name string) *Op {
 	return &Op{key: key, name: name, slot: (opSlots.Add(1) - 1) % uint32(len(opCache{}))}
 }
 
+// Perform0 is a 0-argument service operation run directly in `fb`.
+func Perform0(fb *Fiber, op *Op) Value {
+	Check(fb)
+	f := fb.state.ops.find(fb.env, op)
+	if g, ok := f.(Eff); ok {
+		return g(fb)
+	}
+	return Run(fb, f)
+}
+
+// Perform1 is a 1-argument service operation run directly in `fb` without
+// allocating a variadic argument slice or an intermediate Eff closure when
+// backed by a DirectOp1.
+func Perform1(fb *Fiber, op *Op, a0 Value) Value {
+	Check(fb)
+	f := fb.state.ops.find(fb.env, op)
+	if g, ok := f.(DirectOp1); ok {
+		return g(fb, a0)
+	}
+	return perform1Slow(fb, f, a0)
+}
+
+func perform1Slow(fb *Fiber, f, a0 Value) Value {
+	return Run(fb, Apply(fb, f, a0))
+}
+
+// Perform2 is a 2-argument service operation run directly in `fb` without
+// allocating a variadic argument slice or an intermediate Eff closure when
+// backed by a DirectOp2 (or curried into a DirectOp1).
+func Perform2(fb *Fiber, op *Op, a0, a1 Value) Value {
+	Check(fb)
+	f := fb.state.ops.find(fb.env, op)
+	if g, ok := f.(DirectOp2); ok {
+		return g(fb, a0, a1)
+	}
+	return perform2Slow(fb, f, a0, a1)
+}
+
+func perform2Slow(fb *Fiber, f, a0, a1 Value) Value {
+	if g, ok := f.(Fn2); ok {
+		return Run(fb, g(fb, a0, a1))
+	}
+	f1 := Apply(fb, f, a0)
+	if g, ok := f1.(DirectOp1); ok {
+		return g(fb, a1)
+	}
+	return Run(fb, Apply(fb, f1, a1))
+}
+
 // Perform is `S.op` applied to all its arguments up to its first effectful
 // stage and run, as Run(fb, Apply(fb, Operation(…), args…)) is, without the
 // function and the task Operation makes for each call.
 func Perform(fb *Fiber, op *Op, args ...Value) Value {
 	Check(fb)
 	f := fb.state.ops.find(fb.env, op)
-	for _, a := range args {
-		f = Apply(fb, f, a)
+	return performArgs(fb, f, args)
+}
+
+func performArgs(fb *Fiber, f Value, args []Value) Value {
+	switch len(args) {
+	case 0:
+		if g, ok := f.(Eff); ok {
+			return g(fb)
+		}
+		return Run(fb, f)
+	case 1:
+		if g, ok := f.(DirectOp1); ok {
+			return g(fb, args[0])
+		}
+		return Run(fb, Apply(fb, f, args[0]))
+	case 2:
+		if g, ok := f.(DirectOp2); ok {
+			return g(fb, args[0], args[1])
+		}
+		return perform2Slow(fb, f, args[0], args[1])
+	}
+	for i := 0; i < len(args); i++ {
+		rem := len(args) - i
+		if rem == 2 {
+			if g, ok := f.(DirectOp2); ok {
+				return g(fb, args[i], args[i+1])
+			}
+		} else if rem == 1 {
+			if g, ok := f.(DirectOp1); ok {
+				return g(fb, args[i])
+			}
+		}
+		f = Apply(fb, f, args[i])
 	}
 	return Run(fb, f)
 }
@@ -104,7 +184,12 @@ func (c *opCache) find(e *env, op *Op) Value {
 	if entry.op == op && entry.env == e {
 		return entry.impl
 	}
+	return c.findMiss(e, op)
+}
+
+func (c *opCache) findMiss(e *env, op *Op) Value {
 	impl := e.operation(op.key, op.name)
+	entry := &c[op.slot]
 	entry.op, entry.env, entry.impl = op, e, impl
 	return impl
 }
@@ -116,10 +201,7 @@ func operation(key, name string, arity int, dicts []Value) Value {
 			if dicts != nil {
 				f = Inst(fb, f, dicts...)
 			}
-			for _, a := range args {
-				f = Apply(fb, f, a)
-			}
-			return Run(fb, f)
+			return performArgs(fb, f, args)
 		})
 	}
 	var collect func(args []Value) Value

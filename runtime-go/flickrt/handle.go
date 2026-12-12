@@ -68,6 +68,14 @@ func around(f Value, k func(Eff) Value) Value {
 		return Fn2(func(fb *Fiber, a, b Value) Value { return around(g(fb, a, b), k) })
 	case Fn3:
 		return Fn3(func(fb *Fiber, a, b, c Value) Value { return around(g(fb, a, b, c), k) })
+	case DirectOp1:
+		return Fn(func(_ *Fiber, a Value) Value {
+			return k(Eff(func(fb *Fiber) Value { return g(fb, a) }))
+		})
+	case DirectOp2:
+		return Fn2(func(_ *Fiber, a, b Value) Value {
+			return k(Eff(func(fb *Fiber) Value { return g(fb, a, b) }))
+		})
 	case Eff:
 		return k(g)
 	}

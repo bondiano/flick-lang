@@ -107,8 +107,8 @@ let main () =
     assert!(!go.contains("_ = l_out"), "{go}");
     // Dead immutable `let dead = Log.info "dead"` declares no `l_dead` and emits a direct call statement.
     assert!(!go.contains("l_dead"), "{go}");
-    assert!(!go.contains("_ = flickrt.Perform("), "{go}");
-    assert!(go.contains("\tflickrt.Perform(fb, K_App__"), "{go}");
+    assert!(!go.contains("_ = flickrt.Perform1("), "{go}");
+    assert!(go.contains("\tflickrt.Perform1(fb, K_App__"), "{go}");
     // Discarded `if flag then Log.info msg else ()` omits `else {}` and temp result vars.
     assert!(!go.contains("else {}"), "{go}");
     // Write-only mutable variable and zero-read 1-variant unit ADT scrutinee retain `_ = ...` so Go compiles.

@@ -312,7 +312,7 @@ func (c *rpcConn) request(m Value) {
 	c.calls[key] = call
 	c.srv.calls.Add(1)
 	c.mu.Unlock()
-	concurrent.Store(true)
+	markConcurrent()
 	go c.run(call, p, id, decoded, headers, m)
 }
 

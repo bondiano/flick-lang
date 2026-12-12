@@ -385,6 +385,7 @@ func LayerMergeAll(first, rest Value) Value {
 
 // closeAll closes the scopes in parallel, with the causes of what failed.
 func closeAll(fb *Fiber, scopes []*Owner, exit *Cause) *Cause {
+	markConcurrent()
 	causes := make([]*Cause, len(scopes))
 	var wg sync.WaitGroup
 	for i, s := range scopes {

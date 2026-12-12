@@ -228,9 +228,18 @@ func Get(v Value, i int) Value {
 // Fn2 and Fn3 are functions of two and three arguments whose stages before
 // the last are pure. Given all their arguments they are one call; given the
 // first, they are the function of the rest, as one function a stage is.
+//
+// DirectOp0, DirectOp1, and DirectOp2 are effectful operations of zero, one,
+// and two arguments whose effect runs directly in the caller's fiber when
+// performed via Perform0/Perform1/Perform2/Perform, avoiding an intermediate
+// Eff closure allocation per call. Applied via Apply/Apply2/Apply3, they still
+// return a deferred Eff task on the final argument.
 type (
-	Fn2 func(*Fiber, Value, Value) Value
-	Fn3 func(*Fiber, Value, Value, Value) Value
+	Fn2       func(*Fiber, Value, Value) Value
+	Fn3       func(*Fiber, Value, Value, Value) Value
+	DirectOp0 = Eff
+	DirectOp1 func(*Fiber, Value) Value
+	DirectOp2 func(*Fiber, Value, Value) Value
 )
 
 // Apply calls a function of one stage in the caller's fiber.
@@ -244,9 +253,14 @@ func Apply(fb *Fiber, f Value, a Value) Value {
 	return applyFirst(f, a)
 }
 
-// applyFirst is a function of more arguments than one given its first.
+// applyFirst is a function of more arguments than one given its first, or a
+// direct-performing operation lifted to a deferred task.
 func applyFirst(f Value, a Value) Value {
 	switch g := f.(type) {
+	case DirectOp1:
+		return Eff(func(fb *Fiber) Value { return g(fb, a) })
+	case DirectOp2:
+		return DirectOp1(func(fb *Fiber, b Value) Value { return g(fb, a, b) })
 	case Fn2:
 		return Fn(func(fb *Fiber, b Value) Value { return g(fb, a, b) })
 	case Fn3:
@@ -265,6 +279,9 @@ func applyFirst(f Value, a Value) Value {
 func Apply2(fb *Fiber, f, a, b Value) Value {
 	if g, ok := f.(Fn2); ok {
 		return g(fb, a, b)
+	}
+	if g, ok := f.(DirectOp2); ok {
+		return Eff(func(fb *Fiber) Value { return g(fb, a, b) })
 	}
 	return Apply(fb, Apply(fb, f, a), b)
 }

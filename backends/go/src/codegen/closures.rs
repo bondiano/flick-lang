@@ -90,6 +90,32 @@ pub(super) fn curried<'a>(
         .chain(heads.iter().map(|h| Code::leaf(a, h)))
         .collect();
     let last = n - 1;
+    if effects >> last & 1 == 1 {
+        if n == 1 {
+            let head = if nullary {
+                "func(fb *flickrt.Fiber, _ flickrt.Value) flickrt.Value".to_owned()
+            } else {
+                format!("func({}) flickrt.Value", signature(&heads))
+            };
+            let run = make("fb", &args).doc;
+            return call(
+                a,
+                "flickrt.DirectOp1",
+                [closure(a, head, returning(a, run))],
+            )
+            .into();
+        }
+        if n == 2 && effects & 1 == 0 {
+            let head = format!("func({}) flickrt.Value", signature(&heads));
+            let run = make("fb", &args).doc;
+            return call(
+                a,
+                "flickrt.DirectOp2",
+                [closure(a, head, returning(a, run))],
+            )
+            .into();
+        }
+    }
     let mut body = if effects >> last & 1 == 1 {
         let run = make("fb", &args).doc;
         let task = closure(
@@ -267,6 +293,47 @@ impl<'a> Gen<'a> {
         let types = Types::closure(params);
         let (heads, stmts) = self.function_body(params, body, target, &types);
         (self.fiber, self.context) = saved;
+        // only the first three stages matter to a function of up to three
+        let effects = params
+            .iter()
+            .take(3)
+            .enumerate()
+            .fold(0, |bits, (i, p)| bits | u64::from(effectful(p)) << i);
+        if last_effectful {
+            match (params.len(), effects) {
+                (1, 0b01) => {
+                    let head = signature(&heads);
+                    return call(
+                        a,
+                        "flickrt.DirectOp1",
+                        [docvec![
+                            a,
+                            "func(",
+                            head,
+                            ") flickrt.Value ",
+                            block(a, stmts)
+                        ]],
+                    )
+                    .into();
+                }
+                (2, 0b10) => {
+                    let head = signature(&heads);
+                    return call(
+                        a,
+                        "flickrt.DirectOp2",
+                        [docvec![
+                            a,
+                            "func(",
+                            head,
+                            ") flickrt.Value ",
+                            block(a, stmts)
+                        ]],
+                    )
+                    .into();
+                }
+                _ => {}
+            }
+        }
         let body = if last_effectful {
             let task = docvec![a, "func(fb *flickrt.Fiber) flickrt.Value ", block(a, stmts)];
             single(a, docvec![a, "return ", call(a, "flickrt.Eff", [task])])
@@ -277,12 +344,6 @@ impl<'a> Gen<'a> {
             let stage = docvec![a, "func(fb *flickrt.Fiber) flickrt.Value ", body];
             return call(a, "flickrt.Curry0", [stage]).into();
         }
-        // only the first three stages matter to a function of up to three
-        let effects = params
-            .iter()
-            .take(3)
-            .enumerate()
-            .fold(0, |bits, (i, p)| bits | u64::from(effectful(p)) << i);
         if let Some(wrap) = at_once(params.len(), effects) {
             let all = signature(&heads);
             return call(

@@ -300,7 +300,7 @@ let main () =
     );
     // `l_view` gets its exact closed record struct type, while `l_user` stays `flickrt.Value` until `to_view`.
     assert!(
-        go.contains("var l_user flickrt.Value = flickrt.Perform("),
+        go.contains("var l_user flickrt.Value = flickrt.Perform1("),
         "{go}"
     );
     assert!(

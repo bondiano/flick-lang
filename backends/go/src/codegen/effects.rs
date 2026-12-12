@@ -257,8 +257,9 @@ impl<'a> Gen<'a> {
     }
 
     /// How `S.op` given all its arguments up to its first effectful stage
-    /// is called, when that stage runs here: one `flickrt.Perform` of the
-    /// operation's package variable, which looks the implementation up
+    /// is called, when that stage runs here: a fixed-arity `flickrt.Perform0`,
+    /// `Perform1`, or `Perform2` (or variadic `Perform` for 3+ arguments) of
+    /// the operation's package variable, which looks the implementation up
     /// where it runs, as the task of `flickrt.Operation` would.
     pub(super) fn perform(&mut self, service: &str, name: &str) -> Call<'a> {
         let a = self.a;
@@ -269,10 +270,16 @@ impl<'a> Gen<'a> {
         );
         let op = self.once(&made);
         Box::new(move |fb, args: &[Code<'a>]| {
+            let helper = match args.len() {
+                0 => "flickrt.Perform0",
+                1 => "flickrt.Perform1",
+                2 => "flickrt.Perform2",
+                _ => "flickrt.Perform",
+            };
             let args = [a.text(fb), a.text(op)]
                 .into_iter()
                 .chain(args.iter().map(|arg| arg.doc));
-            Code::call(call(a, "flickrt.Perform", args))
+            Code::call(call(a, helper, args))
         })
     }
 }
