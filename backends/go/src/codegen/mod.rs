@@ -83,6 +83,7 @@ mod slot_ops;
 mod slot_opt_ops;
 mod stmt;
 mod storage;
+mod string_chars;
 mod tuple;
 mod tuple_emit;
 mod typed;

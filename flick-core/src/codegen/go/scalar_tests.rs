@@ -23,11 +23,11 @@ fn a_scalar_stays_in_its_go_type_through_a_choice_and_a_test() {
         go.contains("var l_wide int32 = t1") && go.contains("var l_mark int32 = t2"),
         "{go}"
     );
-    // a condition Go holds as a `bool` is tested as it is, strings are
-    // ordered by the runtime with no value made of them, and a literal in a
+    // a condition Go holds as a `bool` is tested as it is, ASCII-literal
+    // string comparisons use Go's native order directly, and a literal in a
     // pattern is compared as Go compares
     assert!(
-        go.contains("if ((l_a > l_b) && !(flickrt.CompareStrings(l_word, \"m\") < 0)) {"),
+        go.contains("if ((l_a > l_b) && !(l_word < \"m\")) {"),
         "{go}"
     );
     assert!(go.contains("if (l_word == \"none\") {"), "{go}");

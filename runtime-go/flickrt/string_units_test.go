@@ -80,6 +80,85 @@ func TestStringsCompareByTheirUtf16Units(t *testing.T) {
 	}
 }
 
+func TestAsciiLiteralOrderMatchesUtf16Comparison(t *testing.T) {
+	asciiLits := []string{"", "\x00", "0", "9", "A", "Z", "a", "m", "z", "~", "\x7f", "ab", "abc", "0123456789"}
+	candidates := append([]string(nil), unitStrings...)
+	candidates = append(candidates,
+		"\uE000", "\U00010000", "a\uE000", "a\U00010000", "0\uE000", "9\U00010000",
+		"a\x80\xFFb", "\x80", "\xFF", "\xED\xBF\xBF", "\xED\xA0\x80\xED\xB0\x80",
+	)
+	for _, lit := range asciiLits {
+		for _, s := range candidates {
+			if (s < lit) != (CompareStrings(s, lit) < 0) {
+				t.Errorf("(%q < %q) = %v, CompareStrings = %d", s, lit, s < lit, CompareStrings(s, lit))
+			}
+			if (s <= lit) != (CompareStrings(s, lit) <= 0) {
+				t.Errorf("(%q <= %q) = %v, CompareStrings = %d", s, lit, s <= lit, CompareStrings(s, lit))
+			}
+			if (s > lit) != (CompareStrings(s, lit) > 0) {
+				t.Errorf("(%q > %q) = %v, CompareStrings = %d", s, lit, s > lit, CompareStrings(s, lit))
+			}
+			if (s >= lit) != (CompareStrings(s, lit) >= 0) {
+				t.Errorf("(%q >= %q) = %v, CompareStrings = %d", s, lit, s >= lit, CompareStrings(s, lit))
+			}
+			if (lit < s) != (CompareStrings(lit, s) < 0) {
+				t.Errorf("(%q < %q) = %v, CompareStrings = %d", lit, s, lit < s, CompareStrings(lit, s))
+			}
+			if (lit <= s) != (CompareStrings(lit, s) <= 0) {
+				t.Errorf("(%q <= %q) = %v, CompareStrings = %d", lit, s, lit <= s, CompareStrings(lit, s))
+			}
+			if (lit > s) != (CompareStrings(lit, s) > 0) {
+				t.Errorf("(%q > %q) = %v, CompareStrings = %d", lit, s, lit > s, CompareStrings(lit, s))
+			}
+			if (lit >= s) != (CompareStrings(lit, s) >= 0) {
+				t.Errorf("(%q >= %q) = %v, CompareStrings = %d", lit, s, lit >= s, CompareStrings(lit, s))
+			}
+		}
+	}
+	// Non-ASCII strings U+E000 vs U+10000 diverge between UTF-8 and UTF-16 order:
+	// UTF-8 has 0xEE < 0xF0, whereas UTF-16 has 0xE000 > 0xD800.
+	if !("\uE000" < "\U00010000") || !(CompareStrings("\uE000", "\U00010000") > 0) {
+		t.Fatal("expected U+E000 vs U+10000 to differ between UTF-8 and UTF-16")
+	}
+}
+
+func TestCharsAndDecodeCharLenMatchAcrossEdgeCases(t *testing.T) {
+	cases := append([]string(nil), unitStrings...)
+	cases = append(cases, "\x00\x7f", "a\x80\x80\xFF😀b", "\xED\xA0\x80\xED\xBF\xBF")
+	for _, s := range cases {
+		got := Chars(s)
+		if got == nil {
+			t.Fatalf("Chars(%q) returned nil slice", s)
+		}
+		var stepped []string
+		for i := 0; i < len(s); {
+			if s[i] < 0x80 {
+				stepped = append(stepped, s[i:i+1])
+				i++
+			} else {
+				n := DecodeCharLen(s[i:])
+				if n <= 0 || i+n > len(s) {
+					t.Fatalf("DecodeCharLen(%q[%d:]) = %d", s, i, n)
+				}
+				stepped = append(stepped, s[i:i+n])
+				i += n
+			}
+		}
+		if stepped == nil {
+			stepped = []string{}
+		}
+		if !reflect.DeepEqual(got, stepped) {
+			t.Errorf("Chars(%q) = %q, DecodeCharLen loop = %q", s, got, stepped)
+		}
+	}
+	// All 128 ASCII table entries match their single byte.
+	for b := 0; b < 128; b++ {
+		if len(asciiChars[b]) != 1 || asciiChars[b][0] != byte(b) {
+			t.Fatalf("asciiChars[%d] = %q", b, asciiChars[b])
+		}
+	}
+}
+
 func TestTheHashOfAStringIsOfItsUtf16Units(t *testing.T) {
 	for _, s := range unitStrings {
 		units := unitsOf(s)

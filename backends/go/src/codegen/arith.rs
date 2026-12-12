@@ -3,7 +3,7 @@
 //! comparisons and the locals they are bound to; concrete `Option` values
 //! compare without allocation via their typed layouts.
 
-use flick_ir::{Arith, BinOp, Expr, ExprKind, IrType, Lang, Num};
+use flick_ir::{Arith, BinOp, Expr, ExprKind, IrType, Lang, Lit, Num};
 use flick_pretty::{Document, DocumentArena, docvec};
 
 use super::Gen;
@@ -168,6 +168,13 @@ pub(super) fn arith_name(arith: Arith) -> &'static str {
         Arith::Rem => "Rem",
         Arith::Pow => "Pow",
     }
+}
+
+/// Whether `e` is a string literal made solely of ASCII bytes (`< 0x80`).
+/// Ordering any WTF-8 string against a pure-ASCII string agrees identically
+/// between Go's byte order and UTF-16 code-unit order.
+pub(super) fn is_ascii_string_lit(e: &Expr) -> bool {
+    matches!(&e.kind, ExprKind::Lit(Lit::String(s)) if s.is_ascii())
 }
 
 /// How Go compares two scalars of the same type.
@@ -351,6 +358,8 @@ impl<'a> Gen<'a> {
         n: Native,
     ) -> Option<Typed<'a>> {
         let a = self.a;
+        let ascii_string_cmp =
+            n == Native::String && (is_ascii_string_lit(lhs) || is_ascii_string_lit(rhs));
         let go = match (op, n) {
             // `==` holds of NaN and NaN, `===` does not
             (BinOp::Eq, Native::Float) => Some(Comparison::Call("flickrt.EqFloat")),
@@ -364,7 +373,12 @@ impl<'a> Gen<'a> {
             (BinOp::Eq | BinOp::Same, _) => Some(Comparison::Infix(" == ")),
             (BinOp::NotEq | BinOp::NotSame, _) => Some(Comparison::Infix(" != ")),
             (_, Native::Bool) => None,
-            // JS orders strings by UTF-16 code units, as the runtime does
+            // JS orders strings by UTF-16 code units, which agrees with Go byte
+            // order whenever either operand is a pure-ASCII string literal.
+            (BinOp::Lt, Native::String) if ascii_string_cmp => Some(Comparison::Infix(" < ")),
+            (BinOp::Le, Native::String) if ascii_string_cmp => Some(Comparison::Infix(" <= ")),
+            (BinOp::Gt, Native::String) if ascii_string_cmp => Some(Comparison::Infix(" > ")),
+            (BinOp::Ge, Native::String) if ascii_string_cmp => Some(Comparison::Infix(" >= ")),
             (BinOp::Lt, Native::String) => Some(Comparison::Order(" < 0")),
             (BinOp::Le, Native::String) => Some(Comparison::Order(" <= 0")),
             (BinOp::Gt, Native::String) => Some(Comparison::Order(" > 0")),

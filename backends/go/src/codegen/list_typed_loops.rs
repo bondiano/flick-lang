@@ -24,7 +24,7 @@ struct TypedZipMap<'e> {
     right: (&'e Expr, GoType),
 }
 
-struct TypedDirectUnary {
+pub(super) struct TypedDirectUnary {
     module: String,
     func: String,
     param: Option<GoType>,
@@ -39,7 +39,7 @@ pub(super) struct TypedDirectBin {
     pub(super) ret: Option<GoType>,
 }
 
-enum TypedUnaryCb<'e> {
+pub(super) enum TypedUnaryCb<'e> {
     Lambda(&'e Param, &'e Expr),
     Direct(Box<TypedDirectUnary>),
     Scalar(ScalarMethod),
@@ -53,7 +53,7 @@ pub(super) enum TypedBinaryCb<'e> {
 }
 
 impl<'a> Gen<'a> {
-    fn classify_typed_unary<'e>(
+    pub(super) fn classify_typed_unary<'e>(
         &self,
         cb: &'e Expr,
         elem: &GoType,
@@ -136,7 +136,7 @@ impl<'a> Gen<'a> {
         })))
     }
 
-    fn emit_typed_unary_step(
+    pub(super) fn emit_typed_unary_step(
         &mut self,
         cb: &TypedUnaryCb<'_>,
         t_el: &'a str,
@@ -427,6 +427,12 @@ impl<'a> Gen<'a> {
     ) -> Option<Typed<'a>> {
         if !self.specialized || self.generator {
             return None;
+        }
+        if piped.is_none()
+            && let Some(s_expr) = xs_opt.and_then(|xs| self.match_string_chars(xs))
+            && let Some(fused) = self.try_inline_chars_pred(export, cb_expr, s_expr)
+        {
+            return Some(fused);
         }
         let bool_gt = GoType::Scalar(Native::Bool);
         let cb = self.classify_typed_unary(cb_expr, elem, &bool_gt)?;

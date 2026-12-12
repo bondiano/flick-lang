@@ -11,7 +11,6 @@ import (
 // `(unitIdx, byteOff)` always sits on a code-point boundary in `s`.
 type stringCursor struct {
 	s          string
-	ptr        *byte
 	unitIdx    int
 	byteOff    int
 	utf16Len   int
@@ -19,26 +18,30 @@ type stringCursor struct {
 	isASCII    bool
 }
 
-// stringCache keeps two cursors on each fiberState so single-string scans,
-// two-string alternating walks, and two-argument operations (`PadStart`,
-// `PadEnd`, `IndexOf`) advance in amortized constant time with zero shared
-// mutable state across concurrent fibers.
+// stringCache keeps two MRU cursors on each fiberState so single-string scans
+// always hit `slots[active]` on the first check without copying structs on
+// miss, while two-string alternating walks and two-argument operations
+// (`PadStart`, `PadEnd`, `IndexOf`) stay resident with zero shared mutable
+// state across concurrent fibers.
 type stringCache struct {
-	slots [2]stringCursor
-	next  uint8
+	slots  [2]stringCursor
+	active uint8
 }
 
 func (c *stringCache) bind(s string) *stringCursor {
 	p := unsafe.StringData(s)
-	if len(s) == len(c.slots[0].s) && p == c.slots[0].ptr {
-		return &c.slots[0]
+	a := c.active & 1
+	if len(s) == len(c.slots[a].s) && p == unsafe.StringData(c.slots[a].s) {
+		return &c.slots[a]
 	}
-	if len(s) == len(c.slots[1].s) && p == c.slots[1].ptr {
-		return &c.slots[1]
+	other := a ^ 1
+	if len(s) == len(c.slots[other].s) && p == unsafe.StringData(c.slots[other].s) {
+		c.active = other
+		return &c.slots[other]
 	}
-	c.next ^= 1
-	cur := &c.slots[c.next]
-	*cur = stringCursor{s: s, ptr: p, utf16Len: -1}
+	c.active = other
+	cur := &c.slots[other]
+	*cur = stringCursor{s: s, utf16Len: -1}
 	return cur
 }
 
@@ -67,6 +70,21 @@ func (c *stringCursor) length() int {
 	}
 	s := c.s
 	u, b := c.unitIdx, c.byteOff
+	if b == 0 {
+		for b+8 <= len(s) && (s[b]|s[b+1]|s[b+2]|s[b+3]|s[b+4]|s[b+5]|s[b+6]|s[b+7]) < 0x80 {
+			b += 8
+		}
+		for b < len(s) && s[b] < 0x80 {
+			b++
+		}
+		if b == len(s) {
+			c.asciiKnown = true
+			c.isASCII = true
+			c.utf16Len = b
+			return b
+		}
+		u = b
+	}
 	for b < len(s) {
 		for b+8 <= len(s) && (s[b]|s[b+1]|s[b+2]|s[b+3]|s[b+4]|s[b+5]|s[b+6]|s[b+7]) < 0x80 {
 			u += 8
@@ -330,6 +348,16 @@ func Length(fb *Fiber, s string) int32 {
 		return 0
 	}
 	if fb != nil && fb.state != nil {
+		cur := &fb.state.str.slots[fb.state.str.active&1]
+		if cur.utf16Len >= 0 && unsafe.StringData(s) == unsafe.StringData(cur.s) && len(s) == len(cur.s) {
+			return int32(cur.utf16Len)
+		}
+	}
+	return lengthSlow(fb, s)
+}
+
+func lengthSlow(fb *Fiber, s string) int32 {
+	if fb != nil && fb.state != nil {
 		return int32(fb.state.str.bind(s).length())
 	}
 	cur := stringCursor{s: s, utf16Len: -1}
@@ -338,6 +366,16 @@ func Length(fb *Fiber, s string) int32 {
 
 // Slice is JS `s.slice(start, end)`.
 func Slice(fb *Fiber, start, end int32, s string) string {
+	if fb != nil && fb.state != nil && start >= 0 && end >= start {
+		cur := &fb.state.str.slots[fb.state.str.active&1]
+		if cur.isASCII && unsafe.StringData(s) == unsafe.StringData(cur.s) && len(s) == len(cur.s) {
+			return s[min(int(start), len(s)):min(int(end), len(s))]
+		}
+	}
+	return sliceSlow(fb, start, end, s)
+}
+
+func sliceSlow(fb *Fiber, start, end int32, s string) string {
 	if len(s) == 0 {
 		return ""
 	}
@@ -384,7 +422,7 @@ func Substring(fb *Fiber, start, end int32, s string) string {
 	return bindString(fb, s, &scratch).sliceRange(from, to)
 }
 
-func (c *stringCursor) charCodeAtSlow(k int) Opt[int32] {
+func (c *stringCursor) charCodeAtSeek(k int) Opt[int32] {
 	r, _, _, secondHalf, ok := c.seek(k)
 	if !ok {
 		return Opt[int32]{}
@@ -401,27 +439,44 @@ func (c *stringCursor) charCodeAtSlow(k int) Opt[int32] {
 
 // CharCodeAt is the code unit at `i`, if any.
 func CharCodeAt(fb *Fiber, i int32, s string) Opt[int32] {
-	if i < 0 || len(s) == 0 {
+	if uint(i) < uint(len(s)) && fb != nil && fb.state != nil {
+		cur := &fb.state.str.slots[fb.state.str.active&1]
+		if cur.isASCII && unsafe.StringData(s) == unsafe.StringData(cur.s) && len(s) == len(cur.s) {
+			return Opt[int32]{Val: int32(s[i]), Ok: true}
+		}
+	}
+	return charCodeAtSlow(fb, i, s)
+}
+
+func charCodeAtSlow(fb *Fiber, i int32, s string) Opt[int32] {
+	if uint(int(i)) >= uint(len(s)) {
 		return Opt[int32]{}
 	}
 	k := int(i)
 	if fb != nil && fb.state != nil {
 		cur := fb.state.str.bind(s)
 		if cur.isASCII {
-			if k < len(s) {
-				return Opt[int32]{Val: int32(s[k]), Ok: true}
-			}
-			return Opt[int32]{}
+			return Opt[int32]{Val: int32(s[k]), Ok: true}
 		}
-		return cur.charCodeAtSlow(k)
+		return cur.charCodeAtSeek(k)
 	}
 	cur := stringCursor{s: s, utf16Len: -1}
-	return cur.charCodeAtSlow(k)
+	return cur.charCodeAtSeek(k)
 }
 
 // CharAt is the one-unit string at `i`, if any.
 func CharAt(fb *Fiber, i int32, s string) Opt[string] {
-	if i < 0 || len(s) == 0 {
+	if uint(i) < uint(len(s)) && fb != nil && fb.state != nil {
+		cur := &fb.state.str.slots[fb.state.str.active&1]
+		if cur.isASCII && unsafe.StringData(s) == unsafe.StringData(cur.s) && len(s) == len(cur.s) {
+			return Opt[string]{Val: s[i : i+1], Ok: true}
+		}
+	}
+	return charAtSlow(fb, i, s)
+}
+
+func charAtSlow(fb *Fiber, i int32, s string) Opt[string] {
+	if uint(int(i)) >= uint(len(s)) {
 		return Opt[string]{}
 	}
 	var scratch stringCursor
@@ -451,17 +506,24 @@ func StringAt(fb *Fiber, i int32, s string) Opt[string] {
 
 // CodePointAt is the code point starting at unit `i`, if any.
 func CodePointAt(fb *Fiber, i int32, s string) Opt[int32] {
-	if i < 0 || len(s) == 0 {
+	if uint(i) < uint(len(s)) && fb != nil && fb.state != nil {
+		cur := &fb.state.str.slots[fb.state.str.active&1]
+		if cur.isASCII && unsafe.StringData(s) == unsafe.StringData(cur.s) && len(s) == len(cur.s) {
+			return Opt[int32]{Val: int32(s[i]), Ok: true}
+		}
+	}
+	return codePointAtSlow(fb, i, s)
+}
+
+func codePointAtSlow(fb *Fiber, i int32, s string) Opt[int32] {
+	if uint(int(i)) >= uint(len(s)) {
 		return Opt[int32]{}
 	}
 	k := int(i)
 	var scratch stringCursor
 	cur := bindString(fb, s, &scratch)
 	if cur.isASCII {
-		if k < len(s) {
-			return Opt[int32]{Val: int32(s[k]), Ok: true}
-		}
-		return Opt[int32]{}
+		return Opt[int32]{Val: int32(s[k]), Ok: true}
 	}
 	r, b, size, secondHalf, ok := cur.seek(k)
 	if !ok {
