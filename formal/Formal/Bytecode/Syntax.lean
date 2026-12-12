@@ -3,7 +3,7 @@ import Formal.MemoryMachine
 /-!
 # Tier 1 register bytecode: instruction set and prepared image
 
-The Lean model of `flick-vm`'s tier 1 bytecode (`flick-vm/src/tier1/opcode.rs`)
+The Lean model of `flick-vm`'s tier 1 bytecode (`vm/flick-vm/src/engine/opcode.rs`)
 at the abstraction of `Flick.MemoryMachine`: values, the heap, handlers and
 intrinsics are the memory machine's, so strings, tags, labels, patterns,
 binary operators and loop or effect names are numbered identities, and an
@@ -24,7 +24,7 @@ operand order. `construct` and `reuse` carry dictionaries like Rust's, so they
 also stand for `ConstructWithDicts` and `ReuseWithDicts`.
 
 The last eleven constructors are the fused instructions of
-`flick-vm/src/tier1/prepare_fuse.rs`. The base translation never emits them;
+`vm/flick-vm/src/engine/prepare_fuse.rs`. The base translation never emits them;
 their semantics are the compositions they replace.
 -/
 

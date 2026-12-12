@@ -14,7 +14,7 @@
   "load.json.vm.rss.peak": {"budget": 50, "tolerance": 0.25},
   "load.json.vm.cold_start": {"budget": 280, "tolerance": 0.25},
   "load.json.js.rps": {"budget": 10000, "tolerance": 0.25},
-  "vm.dispatch": {"budget": 450, "tolerance": 0.5, "reason": "a hosted runner is slower than the reference machine; tier 1 of the release flick-vm runtime running tools/perf/vm-dispatch.fl with no debugger attached: medians of 332-341 ms before the VM debugger core (#996) and 335-339 ms with it, on an AMD Ryzen 9 9950X3D"},
+  "vm.dispatch": {"budget": 450, "tolerance": 0.5, "reason": "a hosted runner is slower than the reference machine; tier 1 of the release flick-vm runtime running vm/bench/perf/vm-dispatch.fl with no debugger attached: medians of 332-341 ms before the VM debugger core (#996) and 335-339 ms with it, on an AMD Ryzen 9 9950X3D"},
   "vm.runtime.binary": {"budget": 28000000, "tolerance": 0.05, "reason": "standalone release flick-vm runtime binary (#994) after #1748 (six Tier 1 bytecode preparation optimizations) and #986 (--stats-json deterministic counter reporting), with Tier 0/1/2 VM (including Cranelift native-regions from #982), stdlib/CLI/HTTP host primitives, sandbox verifier, and CBOR image codec (24,530,920 bytes on x86_64-unknown-linux-gnu)"},
   "vm.bench.numeric": {"budget": 15, "tolerance": 0.5},
   "vm.bench.numeric.dispatches": {"budget": 193, "tolerance": 0},

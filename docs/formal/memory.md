@@ -13,7 +13,7 @@ are not evidence for this contract.
 | M1: explicit ownership | Shared memory IR, Perceus insertion, exhaustive source expression lowering (`Destructure`, `let mut`, `loop`/`while`/`for` + labeled exits, `Option?`, strict/lazy comprehensions and `Seq.*`, `Record.*`, `Lazy`, `Scope`/`Resource` LIFO finalizers, one-shot `control` handlers with tail-resume and discontinuation, TCO, O(1) `ListSlice`/`ListRange`, generational counted heap, inline locals), Stage 3 pure/pure-effect stdlib counted lowering/primitives, Stage 4 cooperative single-threaded async/fiber/layer/STM/observability/config/arbitrary/streaming runtime (`Fiber`, `Deferred`, `FiberGroup`, `Layer` dynamic/memo/merge, `Context.Reference`, `Clock`/`TestClock`, `Schedule`/`ExecutionPlan`, `Latch`/`Semaphore`/`PartitionedSemaphore`, `Queue`/`PubSub`/`SynchronizedRef`/`SubscriptionRef`, `Cache`/`ScopedCache`/`Pool`/`RcRef`/`RcMap`/`LayerMap`/`LayerRef`, `Tx` STM, `Events`/`ErrorReporter`/`Tracer`/`Logger`/`Metric`/`Request`/`Crypto`, `Config`/`ConfigProvider`, `Arbitrary`, `Channel`/`Sink`/`Stream`), Stage 5 `HostMode::LiveOs`, pure `flick:sql`, and explicit opt-in counted Host/FFI bridge (`lower_roots_with_foreign_bridge`, `Operation::ForeignCall`, persistent Node `HostBridge` with 1-to-1 handle refcount symmetry and zero-live-handle teardown), owned outcomes, explicit source runners and live corpus inventory (`memory_inventory.rs` `--release` gate: **1,064/1,064** clean profiles across `tests/run`, `tests/rt`, `docs`, `tests/language`, and runnable `examples/`, plus generated `flick_model::generate` programs, with zero live Rust heap slots and zero live host handles) | M1 reference-model corpus gate complete; production backend RC codegen and physical reclamation remain in M2–M5 / Phase N |
 | M2: `Arena s` | Public `Arena.make/alloc/get`, by-use checker rules (`T4'`/`SafeUse` retention vs post-close `FLICK-G002`/`G003`), full counted C0–C6 owner close (children -> hooks -> C4 mirrored foreign settle -> LIFO C5 finalizers with late arena allocation -> exact-once detach-all retirement) across success, failure/recovery, cancellation/interruption, nested scopes, persistent contexts (`Context`, `Context.Reference`, dynamic/memo `Layer`), Signals (`tail` failure, `abort`, `control` resume & discontinue, partial layer build abort/discontinue), and HostBridge late async callbacks (`Js.promise_callback`, C4 callbacks); JS/Effect-TS/Go storage retirement after finalizers; Lean multi-phase lifecycle ledger (`Formal/MemoryScopes.lean` pinned in `Formal/Axioms.lean`); independent source (`arena_holding_contexts.fl`, `arena_after_close_captures.fl`), language (`Language.Arenas`), counted fuel-prefix (`memory_m2_arenas.rs`, `memory_m2_host_bridge.rs`, `memory_m2_signals.rs`), and JS/Effect-TS/Go runtime regressions; paired EN/RU user docs (`regions.md`) | M2 reference-model, checker, runtime, Lean ledger, and doc contract complete; production backend RC/arena codegen and physical native reclamation remain in M3–M5 / Phase N |
 | M3: FBIP and cycles | Two-stage Perceus FBIP reuse (`DropReuse`, `Reuse`, `ReuseWithDicts`, `ReuseRecord`, in-place unique `Update`), abstract unboxed aggregate values (`ValueRep::{Cell, Aggregate}`, immediate aggregates with zero heap allocs/dups/drops, `BoxAggregate` / `UnboxBorrow` / `UnboxConsume` fallback cells, static + runtime `CellLayout`-checked typed-cell `Reuse` compatibility, automatic `#742`/`#743` integration via `flick_backend_support::{layout::memory, specialize}` and `perceus::{lower_specialized, lower_roots_specialized}` deriving `ValueRep`/`CellLayout` and emitting fallback `BoxAggregate`/`UnboxBorrow`/`UnboxConsume` boundaries without hand-maintained type lists, static + runtime `Error::AggregateReuseCandidate` rejection), saturated constructor uncurrying, tail-branch lowering, `Error::ReuseTokenEscape` enforcement (program VM, standalone `execute(Function)`, and `Heap::dup`), measured 4-class baseline-vs-FBIP allocation/reuse/peak-object/cycle counts (`memory_m3_reuse/measurements.rs`), end-to-end `specialize -> LayoutEngine -> Perceus -> Reference` source & fuel-prefix tests (`memory_aggregates.rs`, `memory_specialize.rs`), explicit `Ref` reference-cycle policy and `cells_detached_on_teardown` accounting (`memory_m3_cycles.rs`, `memory_inventory.rs`), Lean whole-block token-preservation, dynamic alias/cycle-break, and aggregate/fallback-cell proofs (`Formal/MemoryReuse.lean`, `Formal/MemoryAggregate.lean`, pinned in `Formal/Axioms.lean`), and paired EN/RU docs (`spec/05-errors-and-concurrency.md`, `reference/codegen.md`, `reference/regions.md`) | M3 reference-model, Perceus specialization/layout integration, Lean proof, and doc contract complete; full production coverage and physical native reclamation remain in M4–M5 / Phase N |
-| M4: Lean | Complete for abstract memory model, full memory-IR operational machine (`#979`), & Lean obligations (`#463`, closing epic `#383`): `Formal/Memory.lean` (local `dup`/`drop` arithmetic), `Formal/MemoryPass.lean` (`checkTokens_sound`, `checkFunction_sound`, `checkFunction_prefix_safe`, `checkSource_live_defined`), `Formal/MemoryInsert.lean` (`annotate_balanced`, `annotate_function_balanced`), `Formal/MemoryReuse.lean` (Stage 2 untyped `pairReuse`/`dropToReuse` + single-step heap/alias/cycle-break lemmas), `Formal/MemoryAggregate.lean` (`MemoryAggregate/{Heap,RepCheck,RepInsert,Pass,RepReuse}.lean`: `#744` immediate-aggregate no-op, nested inline `projectPath` + parent-drop survival, `boxAggregate` transfer/drop/unique-`unboxConsume` round-trips, shared `unboxConsume`, `CellLayout`-checked Stage 1 & Stage 2 typed-cell reuse, static & dynamic aggregate reuse rejection, `annotateRep_function_balanced`, and `#744`-aware Stage 2 `repPairReuse`/`repDropToReuse`), `Formal/MemoryArena.lean` & `Formal/MemoryScopes.lean` (root `Ref` cell arena + M2 C0–C6 LIFO close ledger), `Formal/MemorySoundness.lean` (`MemorySoundness/{Sem,HeapInv,Exec,Unwind}.lean`: operational counted execution over `AggHeap` with recursive drop, `evalMemPrefix_sound`, `evalMem_preserves_balance_and_denote`, `pipeline_source_equiv_and_balanced`, `unwind_frame_and_scope_balanced`, `close_owner_with_late_arenas_balanced`, and `teardown_zero_live_objects`), and `Formal/MemoryMachine.lean` (`MemoryMachine/{Syntax,State,Unwind,UnwindProofs,StepBase,StepIntrinsics,StepOpsData,StepOps,Step,Progress,Properties,Trace}.lean`: `#979` full `flick_ir::memory` operational machine covering all 50 `Operation` variants, `Dup`/`Drop`, `Return`/`Branch`, `Intrinsic` classes, `tail`/`abort`/`control` one-shot handlers & discontinuation, `raise`/`try`/unwind, C0–C6 scopes/arenas, cooperative tasks/fibers, and an explicit host oracle — proving determinism, progress/no-stuck for validated programs, and exactly-once LIFO finalization across all four exit paths, plus exhaustive Reference op-to-rule coverage in `flick-vm/tests/lean_rules_coverage.rs` and Lean trace checking + corrupted-trace rejection in `just model-certs`), and `Formal/Bytecode.lean` (`Bytecode/{Syntax,Step,StepOpt,Translate,Run,Sim,Opt}`: `#980` the Engine's register bytecode with its base translation `translate_correct`, plus `#981` fuel-erased `PassSim` simulation and end-to-end `translate` composition for all six bytecode preparation passes — `poolClosedDicts_sim`, `specializeClosures_sim`, `shortApply_sim`, `ownedProjection_sim`, `scalarHandlers_sim`, `tryUnitArm_sim`, and `optimizeAll_translate_correct`), alongside `Formal/HotSwap.lean` (`#989` λFlick live-session hot swap and typed state-cell migrations; see [sessions.md](sessions.md)), all pinned in `Formal/Axioms.lean` with zero `sorry` and standard Lean axioms only, plus consolidated counterexample regressions (`flick-ir/src/memory/aggregate_tests.rs`, `flick-model/tests/model/memory_m4_counterexamples.rs`) | Model and Lean obligations complete (see [sessions.md](sessions.md) for the tier matrix and live-session boundary); intra-block Engine peephole fusion, the Engine's Cranelift-compiled integer loops and pure regions, runtime `VmSession` hot-swap and `.fvm` images, native C FFI, verified Rust compiler/VM extraction, machine-counter bounds, target-specific physical ABI layout, and native/Wasm codegen remain outside these proofs (see §6 and [sessions.md](sessions.md)) |
+| M4: Lean | Complete for abstract memory model, full memory-IR operational machine (`#979`), & Lean obligations (`#463`, closing epic `#383`): `Formal/Memory.lean` (local `dup`/`drop` arithmetic), `Formal/MemoryPass.lean` (`checkTokens_sound`, `checkFunction_sound`, `checkFunction_prefix_safe`, `checkSource_live_defined`), `Formal/MemoryInsert.lean` (`annotate_balanced`, `annotate_function_balanced`), `Formal/MemoryReuse.lean` (Stage 2 untyped `pairReuse`/`dropToReuse` + single-step heap/alias/cycle-break lemmas), `Formal/MemoryAggregate.lean` (`MemoryAggregate/{Heap,RepCheck,RepInsert,Pass,RepReuse}.lean`: `#744` immediate-aggregate no-op, nested inline `projectPath` + parent-drop survival, `boxAggregate` transfer/drop/unique-`unboxConsume` round-trips, shared `unboxConsume`, `CellLayout`-checked Stage 1 & Stage 2 typed-cell reuse, static & dynamic aggregate reuse rejection, `annotateRep_function_balanced`, and `#744`-aware Stage 2 `repPairReuse`/`repDropToReuse`), `Formal/MemoryArena.lean` & `Formal/MemoryScopes.lean` (root `Ref` cell arena + M2 C0–C6 LIFO close ledger), `Formal/MemorySoundness.lean` (`MemorySoundness/{Sem,HeapInv,Exec,Unwind}.lean`: operational counted execution over `AggHeap` with recursive drop, `evalMemPrefix_sound`, `evalMem_preserves_balance_and_denote`, `pipeline_source_equiv_and_balanced`, `unwind_frame_and_scope_balanced`, `close_owner_with_late_arenas_balanced`, and `teardown_zero_live_objects`), and `Formal/MemoryMachine.lean` (`MemoryMachine/{Syntax,State,Unwind,UnwindProofs,StepBase,StepIntrinsics,StepOpsData,StepOps,Step,Progress,Properties,Trace}.lean`: `#979` full `flick_ir::memory` operational machine covering all 50 `Operation` variants, `Dup`/`Drop`, `Return`/`Branch`, `Intrinsic` classes, `tail`/`abort`/`control` one-shot handlers & discontinuation, `raise`/`try`/unwind, C0–C6 scopes/arenas, cooperative tasks/fibers, and an explicit host oracle — proving determinism, progress/no-stuck for validated programs, and exactly-once LIFO finalization across all four exit paths, plus exhaustive Reference op-to-rule coverage in `vm/flick-vm/tests/lean_rules_coverage.rs` and Lean trace checking + corrupted-trace rejection in `just model-certs`), and `Formal/Bytecode.lean` (`Bytecode/{Syntax,Step,StepOpt,Translate,Run,Sim,Opt}`: `#980` the Engine's register bytecode with its base translation `translate_correct`, plus `#981` fuel-erased `PassSim` simulation and end-to-end `translate` composition for all six bytecode preparation passes — `poolClosedDicts_sim`, `specializeClosures_sim`, `shortApply_sim`, `ownedProjection_sim`, `scalarHandlers_sim`, `tryUnitArm_sim`, and `optimizeAll_translate_correct`), alongside `Formal/HotSwap.lean` (`#989` λFlick live-session hot swap and typed state-cell migrations; see [sessions.md](sessions.md)), all pinned in `Formal/Axioms.lean` with zero `sorry` and standard Lean axioms only, plus consolidated counterexample regressions (`flick-ir/src/memory/aggregate_tests.rs`, `flick-model/tests/model/memory_m4_counterexamples.rs`) | Model and Lean obligations complete (see [sessions.md](sessions.md) for the tier matrix and live-session boundary); intra-block Engine peephole fusion, the Engine's Cranelift-compiled integer loops and pure regions, runtime `VmSession` hot-swap and `.fvm` images, native C FFI, verified Rust compiler/VM extraction, machine-counter bounds, target-specific physical ABI layout, and native/Wasm codegen remain outside these proofs (see §6 and [sessions.md](sessions.md)) |
 | M5: Native split (2026-11-13) | Backend boundary below | Implementation belongs to phase N, not a replacement for M1–M4 |
 
 The direct Wasm backend implements counted storage for the values accepted by
@@ -213,7 +213,7 @@ lean`, 363 jobs) remain valid for their token projection; the Rust VM, Node
 worker, wire marshalling, host libraries, and cross-heap refcount symmetry are
 validated by tests rather than proved in Lean.
 
-VM plugins (`flick-vm/src/plugins/`, `flick:vm-plugin@0.1.0`) are the one
+VM plugins (`vm/flick-vm/src/plugins/`, `flick:vm-plugin@0.1.0`) are the one
 exception to closed-world rejection: every VM lowering, closed-world
 included, lowers a binding `from "plugin:<id>"` to the same
 `Operation::ForeignCall`, so the token contract above and the Lean theorems
@@ -231,11 +231,11 @@ a host function's are. A hot intrinsic spliced into a native region has no
 memory, table, global or import and runs under a per-call budget.
 
 Native C bindings on `flick/vm` (`spec.native_abi.is_some()`, `flick.c-ffi@0.1.0`
-in `flick-vm/src/ffi/`) lower to the same `Operation::ForeignCall` on Reference and
+in `vm/flick-vm/src/ffi/`) lower to the same `Operation::ForeignCall` on Reference and
 `Instr::NativeFfi` on the Engine while `prepare_base` rejects `native_abi` so Lean
 translation certificates remain unchanged. All `unsafe` `dlopen`/`dlsym`,
 `libffi` call frames, `FuncRef` closure trampolines, and one-shot C finalizers on
-`Data::NativeHandle` are confined to `flick-vm/src/ffi/raw.rs` outside the Lean
+`Data::NativeHandle` are confined to `vm/flick-vm/src/ffi/raw.rs` outside the Lean
 proof boundary and validated by tests on Reference and on the Engine, with and
 without native code.
 
@@ -243,18 +243,18 @@ Audited `flick:cli` bindings (`CliIntrinsic` — 11 variants: `Command`,
 `Description`, `Flag`, `Arg`, `Subcommand`, `Handle`, `Group`, `Required`,
 `Optional`, `Many`, `RunVersion`) lower directly to `Intrinsic::Cli` in
 `flick-core/src/opt/perceus/source/cli.rs` and execute through the shared
-`flick-vm/src/stdlib/cli/` state machine on both Reference and the Engine (`Instr::Cli`)
+`vm/flick-vm/src/stdlib/cli/` state machine on both Reference and the Engine (`Instr::Cli`)
 with leak-free `OutOfFuel`/error unwinding. Like Stage 3 and Stage 4 intrinsics,
 `Intrinsic::Cli` only adds consuming operand variants under `Operation::Intrinsic`
 with no changes to typing, effects, regions, `Operation`, or `Exit`, so the Lean
 proofs in `formal/Formal/Memory*.lean` remain unaffected.
 
-### Tier-neutral shared primitive library (`flick-vm/src/stdlib/`)
+### Tier-neutral shared primitive library (`vm/flick-vm/src/stdlib/`)
 
 All pure stdlib primitives, Stage 4 pure context/layer/cooperative helpers,
 Stage 5 `HostMode` implementations, and the persistent Node `HostBridge` live
-in the tier-neutral module `flick_vm::stdlib` (`flick-vm/src/stdlib/`), outside
-`flick-vm/src/reference/`. Callers invoke `eval_binary`, `eval_binary_slice`,
+in the tier-neutral module `flick_vm::stdlib` (`vm/flick-vm/src/stdlib/`), outside
+`vm/flick-vm/src/reference/`. Callers invoke `eval_binary`, `eval_binary_slice`,
 `eval_not`, `eval_neg`, `eval_string_predicate`, `eval_primitive`,
 `eval_intrinsic`, and `eval_host_primitive` with caller-supplied accounting and
 host-environment hooks (`Accounting`, `HostEnv`, `VmHooks`):
@@ -267,7 +267,7 @@ host-environment hooks (`Accounting`, `HostEnv`, `VmHooks`):
   scoped temp paths, child processes, monotonic clock anchor, OS-seeded PRNG),
   and optional virtual clock (`Clock`/`TestClock`) and seeded RNG
   (`Random.with_seed`) overrides. Native Rust host services (`HostServiceIntrinsic`
-  in `flick-vm/src/stdlib/host/`) back `Console`, `Clock`, `Random`,
+  in `vm/flick-vm/src/stdlib/host/`) back `Console`, `Clock`, `Random`,
   `Environment`, `Arguments`, `File`, `FileSystem`, and `ChildProcess` without
   Node `HostBridge`, registering scoped cleanup via `AcquireRelease` so every
   VM tier shares the same implementation and exact `PlatformError` / `File`
@@ -276,7 +276,7 @@ host-environment hooks (`Accounting`, `HostEnv`, `VmHooks`):
   host, and pure Stage 4 context/layer call to `flick_vm::stdlib` through
   `FuelCounter` and `HostContext`, preserving its exact fuel, allocation, reuse,
   and teardown counts unchanged.
-- `flick-vm/tests/kernel_primitives.rs` and
+- `vm/flick-vm/tests/kernel_primitives.rs` and
   `flick-model/tests/model/memory_kernel.rs` (wired into `just kernel`) execute
   the `#948` primitive kernel conformance suite (`tests/kernel/test/Kernel/*.fl`
   and `tests/kernel/language.txt`) in debug and release against `flick_vm::stdlib`
@@ -296,7 +296,7 @@ host-environment hooks (`Accounting`, `HostEnv`, `VmHooks`):
   worker heaps lie outside the modelled single-heap execution and use only
   existing scope, fiber and finalizer forms on the owner.
 
-### Engine register bytecode executor (`flick-vm/src/engine/`)
+### Engine register bytecode executor (`vm/flick-vm/src/engine/`)
 
 `flick_vm::engine` compiles functions reachable from an entry global (and
 optional `Σ₀` root service global via `prepare_rooted`) in
@@ -335,7 +335,7 @@ which the Lean base translation `Flick.Bytecode.translate`
   `PrepareError::Unsupported` naming the operation and its `MemorySpan` from
   `Program::op_spans`. The CLI renders this failure as `FLICK-P012` without
   falling back to Reference.
-- **Lean impact**: extending `flick-vm/src/engine/` to execute sequences,
+- **Lean impact**: extending `vm/flick-vm/src/engine/` to execute sequences,
   tasks, cooperative fibers, layers, arenas, and C0–C6 scope closing adds no
   new `Operation` or `Exit` form and does not change typing, effects, regions,
   or the reference memory-IR ownership semantics.
@@ -371,7 +371,7 @@ which the Lean base translation `Flick.Bytecode.translate`
   starts. The theorem covers the Lean `translate`, which the certificates
   above tie to `prepare_base` per program; baseline intra-block fused
   instructions remain outside `translate_correct`.
-- **Preparation optimization passes (`#981`)**: `flick-vm/src/engine/` runs six
+- **Preparation optimization passes (`#981`)**: `vm/flick-vm/src/engine/` runs six
   toggleable bytecode preparation passes (`PrepareOpts`, disabled in
   `prepare_base` so `just model-certs` continues to certify the exact base
   translation): closed-dictionary pooling and interned dictionary labels
@@ -406,7 +406,7 @@ which the Lean base translation `Flick.Bytecode.translate`
   from the frame without its consumed operands instead of releasing them a
   second time.
 
-### The Engine's native code: Cranelift integer loops and pure regions (`flick-vm/src/engine/native/`)
+### The Engine's native code: Cranelift integer loops and pure regions (`vm/flick-vm/src/engine/native/`)
 
 `flick_vm::engine::native` accelerates `verify_bytecode`-verified Engine programs on
 native builds (`native-regions` Cargo feature) without introducing `unsafe` in
@@ -419,7 +419,7 @@ native builds (`native-regions` Cargo feature) without introducing `unsafe` in
   once per prepared program via `wasmtime` + Cranelift. Aliased `Ref`/`Var`
   cells, non-`Int` inputs, active scheduler state, fuel boundaries, or forced
   bailout hooks return cleanly to the interpreted Engine with unmodified inputs and zero leaks
-  (`flick-vm/tests/native_loops.rs`).
+  (`vm/flick-vm/tests/native_loops.rs`).
 - **Pure regions (`native_regions`)**: eligible pure call regions compile into
   the same validated core WebAssembly module with native locals, direct calls,
   a typed closure table, curried application devirtualization, closed-record
@@ -428,14 +428,14 @@ native builds (`native-regions` Cargo feature) without introducing `unsafe` in
   self-tail watermarks. Any guard miss, trap, arena-limit crossing, cell-identity
   mismatch, or fuel boundary bails out cleanly and replays on the interpreted
   Engine
-  (`flick-vm/tests/native_regions.rs`, `flick/tests/cli/vm_native.rs`).
+  (`vm/flick-vm/tests/native_regions.rs`, `flick/tests/cli/vm_native.rs`).
 - **Live hot-swap invalidation**: `NativeRegionCache` implements
   `RegionInvalidator`, evicting compiled native regions whenever a referenced
-  binding is hot-swapped, rolled back, or unloaded (`flick-vm/tests/hot_swap.rs`).
+  binding is hot-swapped, rolled back, or unloaded (`vm/flick-vm/tests/hot_swap.rs`).
 - **Guarantee status**: native code is **differentially tested, not proved in Lean**;
   see [VM tiers, live sessions, and images](sessions.md#1-execution-tiers-proved-vs-differential-guarantees).
 
-### Per-module VM images and live module unloading (`flick-vm/src/image/`)
+### Per-module VM images and live module unloading (`vm/flick-vm/src/image/`)
 
 `flick_vm::image` serializes a selected set of modules (or an entire live
 `VmSession`) into a self-framing binary container (`FLKM` magic, format version,
@@ -471,7 +471,7 @@ entries, and a sharing- and cycle-preserving heap snapshot (`HeapSnapshot`).
   regions, or ownership-IR semantics; all Lean proofs in `formal/` remain
   unaffected.
 
-### VM sandbox, resource limits, and verifier (`flick-vm/src/sandbox/`)
+### VM sandbox, resource limits, and verifier (`vm/flick-vm/src/sandbox/`)
 
 `flick_vm::sandbox` enforces host-controlled capabilities, execution resource
 budgets, and pre-execution structural verification across VM sessions, `.fvm`
@@ -507,10 +507,10 @@ images, and Engine register bytecode (`#992`):
   frame invariants) form the security boundary. Any future native/JIT region
   compiles exclusively from `verify_bytecode`-verified bytecode under the
   64 MiB `NATIVE_REGION_ARENA_LIMIT` arena cap.
-- **Fuzzing & native/wasm32 parity**: `flick-vm/tests/fuzz_vm.rs` (wired into
+- **Fuzzing & native/wasm32 parity**: `vm/flick-vm/tests/fuzz_vm.rs` (wired into
   `just fuzz` alongside `flick-core --test fuzz`) tests a checked-in corpus of
   malformed images and bytecode plus multi-threaded mutation fuzzing
-  (`FLICK_FUZZ_ITERATIONS`). All modules under `flick-vm/src/sandbox/` avoid
+  (`FLICK_FUZZ_ITERATIONS`). All modules under `vm/flick-vm/src/sandbox/` avoid
   OS-only assumptions so browser `flick-vm-wasm` (`#997`) shares the exact
   same capability, limit, and verifier behavior.
 - **Lean impact**: sandboxing, resource metering, and pre-execution bytecode/
@@ -534,7 +534,7 @@ insufficient, because that count also includes existing internal edges.
 
 Audit result for data identity and record field order (issue #740):
 
-- **Value equality vs. object identity**: `flick-vm/src/stdlib/primitives/operators.rs`
+- **Value equality vs. object identity**: `vm/flick-vm/src/stdlib/primitives/operators.rs`
   (`equal`) compares `Data::Record` order-independently, skips GADT held
   dictionary suffixes, rejects `Value::Cell` (explicit `Ref.same` observes cell
   identity), and uses `seen.insert((a.id, b.id))` solely as an internal memo/cycle
@@ -544,7 +544,7 @@ Audit result for data identity and record field order (issue #740):
   lowers record literal field expressions into ANF locals in **source order**
   before sorting `Operation::Record { fields }` into canonical UTF-16 label
   order, so permutations of the same evaluated fields allocate the exact same
-  canonical `Data::Record` layout. `flick-vm/src/stdlib/primitives/records.rs`
+  canonical `Data::Record` layout. `vm/flick-vm/src/stdlib/primitives/records.rs`
   (`record_extend`, `record_remove`, `record_project`, `record_merge_disjoint`)
   canonicalizes structural records (JS array-index keys ascending, then UTF-16),
   and `schema_data.rs` uses UTF-16 order for sorted record/XML views. `Json`
@@ -1135,7 +1135,7 @@ above (24 measured profile rows total).
   (`Eligible attempts = reuses + reuse_fallbacks`, `Runtime reuses`,
   `Fallbacks`, `Baseline allocs`, `FBIP allocs`, `Base peak objs`,
   `FBIP peak objs`, and `Cells detached`) is measured directly by the
-  `flick-vm` counted VM (`flick-vm/src/reference/`).
+  `flick-vm` counted VM (`vm/flick-vm/src/reference/`).
 - **Explicitly `unmeasured` metrics:** Physical `Peak live bytes`, target-native
   Wasm/LLVM/Native heap allocation and RSS, wall-clock throughput/latency, and
   JS/Go host-GC runtime comparisons are explicitly `unmeasured` here (JS/Go
@@ -1186,7 +1186,7 @@ of physical machine-memory reclamation.
 
 The shared memory IR (`flick-ir/src/memory/`), Perceus passes
 (`flick-core/src/opt/perceus/`), and the counted Reference executor
-(`flick-vm/src/reference/`) distinguish boxed heap cells (`ValueRep::Cell`, default
+(`vm/flick-vm/src/reference/`) distinguish boxed heap cells (`ValueRep::Cell`, default
 for wire compatibility) from by-value unboxed aggregates (`ValueRep::Aggregate`)
 without committing to a target-specific physical ABI layout:
 
@@ -1503,9 +1503,9 @@ axioms `propext`, `Classical.choice`, `Quot.sound` only):
 | `Formal/MemoryAggregate.lean` (`Heap`, `RepCheck`, `RepInsert`, `Pass`, `RepReuse`) | `dupValue_adds_boxedTokens`, `dupValue_immediate_noop`, `dropValue_subtracts_boxedTokens`, `dropValue_immediate_noop`, `projectAgg_retains_field`, `projectAgg_survives_parent_drop`, `projectPath_retains_and_survives_parent_drop`, `boxAggregate_conserves_tokens`, `boxAggregate_then_drop_releases_descendants`, `boxAggregate_then_unboxConsume_unique_identity`, `unboxBorrow_retains_without_releasing`, `unboxConsume_unique_transfers`, `unboxConsume_shared_retains_preserves_aliases`, `reuseTypedCell_incompatible_layout_fallback`, `reuseTypedCell_compatible_in_place`, `reuseTypedCellVal_live_tagged_compatible_in_place`, `dropReuseVal_rejects_aggregate`, `reuseTypedCellVal_rejects_aggregate`, `checkRepTokens_rejects_{explicit_agg_reuse,tracked_agg_reuse,agg_dropReuse}`, `checkRepTokens_{sound,prefix_safe}`, `annotateRep_{balanced,prefix_safe,function_balanced}`, `repPairReuse_preserves_checkRepTokens`, `repDropToReuse_preserves_checkRepTokens`, `repDropToReuse_prefix_safe` | Target-independent `ValueRep` / `CellLayout` and arbitrarily nested `Value` trees: immediate-aggregate zero-heap `dup`/`drop`, arbitrarily deep inline field projection (`projectPath`) surviving parent drop, fallback-cell `boxAggregate`/`unboxBorrow`/`unboxConsume` conservation & round-trips, Stage 1 & Stage 2 `CellLayout`-checked typed-cell reuse, static + dynamic aggregate reuse rejection, `parameters.Nodup` function-entry balance, and Stage 2 `#744`-aware `DropReuse` + `repPairReuse` skipping `.construct .aggregate` over arbitrary finite `width` and branches. |
 | `Formal/MemoryArena.lean` & `Formal/MemoryScopes.lean` | `MemoryArena.close_balance`, `MemoryScopes.close_selected`, `MemoryScopes.closeLifecycle_lifo_order`, `MemoryScopes.closeLifecycle_selected`, `MemoryScopes.closeLifecycle_idempotent` | Arbitrary-size root `Ref` arenas (including self/mutual nonowning handle cycles) and multi-owner `Arena s` C0–C6 lifecycle (`open_` -> `closing` -> `finalizing` -> `closed`) across `success`/`failure`/`cancelled` exits: exact per-object multiplicity, LIFO finalizer ordering with late-C5 arenas, idempotent re-close, and closed-owner refusal. |
 | `Formal/MemorySoundness.lean` (`Sem`, `HeapInv`, `Exec`, `Unwind`) | `zero_roots_empty_heap`, `evalMemPrefix_sound`, `evalMem_preserves_balance_and_denote`, `pipeline_source_equiv_and_balanced`, `unwind_frame_and_scope_balanced`, `close_owner_with_late_arenas_balanced`, `teardown_zero_live_objects` | Operational `MemBlock` execution (`lit`, `project` cell/agg, nested inline `projectPath`, `construct .cell`/`.aggregate`, `boxAggregate`, `unboxBorrow`, `unboxConsume`, `dropReuse`, Stage 1 & Stage 2 `CellLayout`-checked `reuse`, `dup`, recursive rank-bounded `drop`, `branch`, `ret`) over `AggHeap` under `HeapBalanced` (bounded live IDs, positive RCs, acyclicity rank, exact global RC conservation across frame + heap internal edges + external roots + `LifecycleOwner`s + root `Ref` arena): proves normal-return semantic equivalence to erased `evalSource`, zero leaked frame locals, external-alias `DenotesList` preservation, Stage 2 reuse pipeline equivalence, abnormal-exit unwind at ANY step prefix `steps` + `ExitKind` composed with M2 LIFO `closeLifecycle`, and zero live objects (`∀ id, h id = none`) after `MemoryArena.close`. |
-| `Formal/MemoryMachine.lean` (`Syntax`, `State`, `Unwind`, `UnwindProofs`, `StepBase`, `StepIntrinsics`, `StepOpsData`, `StepOps`, `Step`, `Progress`, `Properties`, `Trace`) | `step_deterministic`, `multiStep_deterministic`, `progress_validated`, `closeOwner_c0_c6_lifo`, `finalization_lifo_exact_once_all_exits`, `control_resume_twice_defects`, `control_discontinue_triggers_discard`, `every_memOp_has_rule`, `every_instr_has_rule`, `checkMachineTrace_sound`, `corrupted_non_lifo_trace_rejected`, `corrupted_premature_retire_rejected`, `corrupted_dropped_step_rejected`, `corrupted_wrong_rule_rejected` | Full `flick_ir::memory` operational semantics (`#979`): all 50 `MemOp` variants (calls, closures, constructors, records, matches, cells, reuse, aggregates, handlers, tasks/fibers, scopes/arenas, foreign calls), `Dup`/`Drop`, `Return`/`Branch`, `Intrinsic` classes, one-shot `tail`/`abort`/`control` effect handlers (with `ResumeTwice` defect and discontinuation), `raise`/`try`/unwind, C0–C6 owner/arena closing, cooperative scheduler, and explicit `HostOracle` relation. Proves single- and multi-step determinism given a deterministic host oracle, progress/no-stuck for `Validated` programs outside defined errors/defects/faults, exactly-once LIFO finalization strictly before arena retirement across all four exit paths (`normalReturn`, `raiseUnwind`, `abortDiscontinue`, `cancellation`), exhaustive op-to-rule coverage (cross-checked in Rust by `flick-vm/tests/lean_rules_coverage.rs`), sound trace replay (`checkMachineTrace_sound`), and zero-axiom rejection of corrupted traces; `just model-certs` additionally checks emitted Reference traces across all 49 `memory_source.rs` corpus cases, LIFO/unwind cases, generated programs, and corrupted negative traces in Lean. |
+| `Formal/MemoryMachine.lean` (`Syntax`, `State`, `Unwind`, `UnwindProofs`, `StepBase`, `StepIntrinsics`, `StepOpsData`, `StepOps`, `Step`, `Progress`, `Properties`, `Trace`) | `step_deterministic`, `multiStep_deterministic`, `progress_validated`, `closeOwner_c0_c6_lifo`, `finalization_lifo_exact_once_all_exits`, `control_resume_twice_defects`, `control_discontinue_triggers_discard`, `every_memOp_has_rule`, `every_instr_has_rule`, `checkMachineTrace_sound`, `corrupted_non_lifo_trace_rejected`, `corrupted_premature_retire_rejected`, `corrupted_dropped_step_rejected`, `corrupted_wrong_rule_rejected` | Full `flick_ir::memory` operational semantics (`#979`): all 50 `MemOp` variants (calls, closures, constructors, records, matches, cells, reuse, aggregates, handlers, tasks/fibers, scopes/arenas, foreign calls), `Dup`/`Drop`, `Return`/`Branch`, `Intrinsic` classes, one-shot `tail`/`abort`/`control` effect handlers (with `ResumeTwice` defect and discontinuation), `raise`/`try`/unwind, C0–C6 owner/arena closing, cooperative scheduler, and explicit `HostOracle` relation. Proves single- and multi-step determinism given a deterministic host oracle, progress/no-stuck for `Validated` programs outside defined errors/defects/faults, exactly-once LIFO finalization strictly before arena retirement across all four exit paths (`normalReturn`, `raiseUnwind`, `abortDiscontinue`, `cancellation`), exhaustive op-to-rule coverage (cross-checked in Rust by `vm/flick-vm/tests/lean_rules_coverage.rs`), sound trace replay (`checkMachineTrace_sound`), and zero-axiom rejection of corrupted traces; `just model-certs` additionally checks emitted Reference traces across all 49 `memory_source.rs` corpus cases, LIFO/unwind cases, generated programs, and corrupted negative traces in Lean. |
 | `Formal/Bytecode.lean` (`Syntax`, `Step`, `Translate`, `Run`, `Sim/*`) | `translate_correct`, `run_forward`, `run_backward`, `step_rel`, `stepOp_rel`, `start_rel` | Every memory program `p` with `translate p = .ok bp` (the base, unfused Engine translation), every state relation `StateRel p bp s b`, every host oracle, and every run: one step of `stepPure p` and one of `stepByte bp` are both stuck, both pure to related states, or the same host request with related continuations for every response (`step_rel`, over all 50 `MemOp` variants in `stepOp_rel`, `Dup`/`Drop`, `Return`/`Branch` and all non-running modes); runs of either machine are matched by runs of the other with the same host trace to related states (`run_forward`, `run_backward`); a call of any function from a state without frames, continuations or fibers starts both machines in related states (`start_rel`), so they halt with the same outcome after the same host trace (`translate_correct`). Intra-block peephole fusion, Rust's `prepare` itself (checked per program by `just model-certs`), and the Rust Engine executor are outside. |
-| `Formal/Bytecode/Opt/*` (`Sim/*`, `ClosedDict`, `ClosureSpec`, `ShortApply/*`, `OwnedProj`, `ScalarHandlers/*`, `TryUnitArm/*`, `Pipeline`) | `PassSim.compose_translate`, `poolClosedDicts_{sim,translate_correct}`, `specializeClosures_{sim,translate_correct}`, `shortApply_{sim,translate_correct}`, `ownedProjection_{sim,translate_correct}`, `scalarHandlers_{sim,translate_correct}`, `tryUnitArm_{sim,translate_correct}`, `optimizeAll_{sim,translate_correct}` (pinned in `Formal/Axioms/Bytecode.lean`) | Fuel-erased bidirectional trace-and-outcome simulation (`PassSim`) for all six Engine preparation optimization passes (`#981`) and their full 6-pass pipeline `optimizeAll`, composing directly with `translate_correct` from `#980` so any translated program and its optimized bytecode emit identical host traces and halt with the same outcome. Covers the Lean model passes; the Rust preparation passes, runtime guard implementations, and executor are validated by `flick-vm/tests/engine_opt_benches.rs` and differential suites. |
+| `Formal/Bytecode/Opt/*` (`Sim/*`, `ClosedDict`, `ClosureSpec`, `ShortApply/*`, `OwnedProj`, `ScalarHandlers/*`, `TryUnitArm/*`, `Pipeline`) | `PassSim.compose_translate`, `poolClosedDicts_{sim,translate_correct}`, `specializeClosures_{sim,translate_correct}`, `shortApply_{sim,translate_correct}`, `ownedProjection_{sim,translate_correct}`, `scalarHandlers_{sim,translate_correct}`, `tryUnitArm_{sim,translate_correct}`, `optimizeAll_{sim,translate_correct}` (pinned in `Formal/Axioms/Bytecode.lean`) | Fuel-erased bidirectional trace-and-outcome simulation (`PassSim`) for all six Engine preparation optimization passes (`#981`) and their full 6-pass pipeline `optimizeAll`, composing directly with `translate_correct` from `#980` so any translated program and its optimized bytecode emit identical host traces and halt with the same outcome. Covers the Lean model passes; the Rust preparation passes, runtime guard implementations, and executor are validated by `vm/flick-vm/tests/engine_opt_benches.rs` and differential suites. |
 | `Formal/HotSwap.lean` (`HotSwap/{Compat,Transfer,Migrate,Session}.lean`) | `subsumes_generalize_mono`, `not_subsumes_{narrow_poly,widen_effect,narrow_param_cap}`, `swap_preserves_cfgTy`, `swap_old_frame_and_new_call`, `migration_preserves_cfgTy`, `migration_in_place_preserves_cfgTy`, `migration_rollback_atomic`, `SessionOk.{exec,swap,migrate}`, `old_frame_well_typed_under_extended_store`, `hotSwap_progress_unaffected` | λFlick live-session calculus (`#989`): scheme-subsumption compatibility, two-version execution of suspended frames vs. new calls, typing preservation across compatible swaps and pure `Old -> New` state-cell migrations, and atomic rollback on migration failure or divergence. Covers the λFlick session model; Rust `VmSession` hot swap, cache invalidation, and `.fvm` images are checked differentially (see [sessions.md](sessions.md#3-live-hot-swap-and-typed-state-cell-migrations)). |
 
 ### 6.2 Translation & implementation assumptions, unsupported constructs, and executable counterexample regressions
@@ -1517,12 +1517,12 @@ that guard it in Rust (`flick-ir/src/memory/aggregate_tests.rs`,
 
 | Assumption / unproved gap | Why outside the Lean theorem | Executable regression / counterexample anchor |
 | - | - | - |
-| **Rust compiler & VM correspondence** (`flick-core::opt::perceus`, `flick-ir::memory::validate`, `flick-vm::reference`) | No verified extraction from Lean to Rust; Lean models the abstract IR passes and full `flick_ir::memory` machine (`Formal/MemoryMachine.lean`), and `just model-certs` checks per-execution Reference step traces in Lean (validating transition continuity, rule names, LIFO finalizer order, arena retirement, and final teardown), not universal equivalence of all Rust executions. | `flick-vm/tests/lean_rules_coverage.rs`, `flick-model/tests/memory_certs.rs` (`just model-certs`), `flick-ir/src/memory/aggregate_tests.rs`, `memory_aggregates.rs`, `memory_specialize.rs`, `memory_m3_reuse.rs`, `memory_inventory.rs` (1,064/1,064 profiles). |
-| **Engine `prepare` and executor correspondence, intra-block fusion, the Engine's Cranelift native regions, runtime `VmSession` hot-swap, native C FFI, and `.fvm` images** | `translate_correct` (`#980`) and `optimizeAll_translate_correct` (`#981`) prove the Lean base translation and six preparation passes against the memory machine, and `Formal/HotSwap.lean` (`#989`) proves typing preservation and atomic migration rollback for the λFlick live-session calculus. `just model-certs` checks per program (not universally) that Rust's `prepare_base` matches Lean's `translate`; the Rust Engine preparation passes and executor, intra-block peephole fusion, the Engine's native Cranelift integer loops and pure regions, runtime `VmSession` hot-swap and cache invalidation, native C FFI (`#987`), and `.fvm` image save/load lie outside Lean. | `just model-certs` (`flick-model/tests/bytecode_certs.rs`), `flick-vm/src/engine/lean_cert_tests.rs`, `flick-vm/tests/engine_opt_benches.rs`, `flick-vm/tests/native_{loops,regions}.rs`, `flick-model/tests/model/{memory_tier1_diff.rs,hotswap_vm_diff/mod.rs,memory_image_roundtrip.rs}`, `flick-vm/tests/{hot_swap.rs,hot_swap_migrations.rs,c_ffi.rs,c_ffi_callbacks.rs,c_ffi_safety.rs}`, `just language-vm`, `just vm-cases` (see [sessions.md](sessions.md)). |
+| **Rust compiler & VM correspondence** (`flick-core::opt::perceus`, `flick-ir::memory::validate`, `flick-vm::reference`) | No verified extraction from Lean to Rust; Lean models the abstract IR passes and full `flick_ir::memory` machine (`Formal/MemoryMachine.lean`), and `just model-certs` checks per-execution Reference step traces in Lean (validating transition continuity, rule names, LIFO finalizer order, arena retirement, and final teardown), not universal equivalence of all Rust executions. | `vm/flick-vm/tests/lean_rules_coverage.rs`, `flick-model/tests/memory_certs.rs` (`just model-certs`), `flick-ir/src/memory/aggregate_tests.rs`, `memory_aggregates.rs`, `memory_specialize.rs`, `memory_m3_reuse.rs`, `memory_inventory.rs` (1,064/1,064 profiles). |
+| **Engine `prepare` and executor correspondence, intra-block fusion, the Engine's Cranelift native regions, runtime `VmSession` hot-swap, native C FFI, and `.fvm` images** | `translate_correct` (`#980`) and `optimizeAll_translate_correct` (`#981`) prove the Lean base translation and six preparation passes against the memory machine, and `Formal/HotSwap.lean` (`#989`) proves typing preservation and atomic migration rollback for the λFlick live-session calculus. `just model-certs` checks per program (not universally) that Rust's `prepare_base` matches Lean's `translate`; the Rust Engine preparation passes and executor, intra-block peephole fusion, the Engine's native Cranelift integer loops and pure regions, runtime `VmSession` hot-swap and cache invalidation, native C FFI (`#987`), and `.fvm` image save/load lie outside Lean. | `just model-certs` (`flick-model/tests/bytecode_certs.rs`), `vm/flick-vm/src/engine/lean_cert_tests.rs`, `vm/flick-vm/tests/engine_opt_benches.rs`, `vm/flick-vm/tests/native_{loops,regions}.rs`, `flick-model/tests/model/{memory_tier1_diff.rs,hotswap_vm_diff/mod.rs,memory_image_roundtrip.rs}`, `vm/flick-vm/tests/{hot_swap.rs,hot_swap_migrations.rs,c_ffi.rs,c_ffi_callbacks.rs,c_ffi_safety.rs}`, `just language-vm`, `just vm-cases` (see [sessions.md](sessions.md)). |
 | **Premise violations (`parameters.Nodup`, token balance, reuse-token isolation, aggregate reuse rejection, `CellLayout` mismatch)** | Theorems quantify over `checkRepTokens`-accepted inputs with distinct parameters and valid operations; broken premises must fail loudly. | `memory_m4_counterexamples::m4_counterexample_{duplicate_param_unbalanced_dup_and_stale_read_rejected,reuse_token_escape_rejected,runtime_aggregate_rejected_in_reuse_ops,equal_capacity_incompatible_cell_layout_forces_fallback}`; `flick-ir` `rejects_duplicate_parameters_even_with_balanced_body` & `rejects_aggregate_reuse_in_nested_unselected_branch`. |
 | **Dynamic runtime type soundness inside `evalMemPrefix`** | `evalMemPrefix_sound` is a partial-correctness/preservation theorem (`evalMemPrefix = some out → ...`); dynamic type-tag errors (`project` on `.imm`, `unbox*` on non-`boxedAgg`) return `none` rather than being ruled out by a full λFlick-to-`MemBlock` type-preserving compiler proof. | `memory_aggregates.rs`, `memory_m4_counterexamples::m4_aggregate_*`, `memory_m3_reuse.rs`. |
 | **Counted heap acyclicity outside `Ref` / `Arena` handles** | `HeapBalanced` assumes an acyclicity `rank` over counted heap edges; Rust lowering must never construct strong self-owning closure/dictionary cycles, and `Ref` cycles rely on root-arena detach-all teardown. | `memory_m3_cycles.rs`, `memory_m4_counterexamples::m4_boundary_ref_cycle_root_arena_retention_vs_prompt_acyclic_release`. |
-| **Non-reusable storage kinds (`Closure`, `Task`, `String`, `BigInt`, `Dictionary`, `ListSlice`, `Arena`, `Cell`)** | Modeled uniformly as `AggSlot.opaque` fallback in Lean; exact per-kind runtime checks live in `flick-vm/src/reference/reuse.rs`. | `memory_m4_counterexamples::m4_boundary_non_reusable_storage_kinds_fall_back_cleanly`, `memory_m3_reuse.rs`. |
+| **Non-reusable storage kinds (`Closure`, `Task`, `String`, `BigInt`, `Dictionary`, `ListSlice`, `Arena`, `Cell`)** | Modeled uniformly as `AggSlot.opaque` fallback in Lean; exact per-kind runtime checks live in `vm/flick-vm/src/reference/reuse.rs`. | `memory_m4_counterexamples::m4_boundary_non_reusable_storage_kinds_fall_back_cleanly`, `memory_m3_reuse.rs`. |
 | **Full multi-frame calls, closures, `control` continuations, cooperative fibers, STM, and async interleavings vs. erased source equivalence** | `Formal/MemoryMachine.lean` (`#979`) mechanizes multi-frame calls, closures, one-shot `tail`/`abort`/`control` handlers, `raise`/unwind, C0–C6 scopes/arenas, cooperative fibers, and host calls for determinism, progress, and exact-once LIFO finalization; erased-source semantic equivalence (`Formal/MemorySoundness.lean`) remains scoped to single-frame `MemBlock` + prefix/scope unwind, and STM/host-library internals remain modeled via explicit intrinsics and the `HostOracle` relation. | `flick-model/tests/memory_certs.rs`, `memory_m4_counterexamples::m4_unwind_live_reuse_token_nested_aggregate_and_arena_lifo_on_failure_and_abort`, `memory_m2_signals.rs`, `memory_stage4*.rs`, `tests/language`. |
 | **Generational handle provenance, stale-handle rejection, and machine integer / refcount overflow** | Lean uses unbounded `Nat` IDs and refcounts (`ObjId := Nat`) and does not model `usize` saturation or execution/generation tags on `Arena`/`Ref` handles. | `memory_arena_defects.rs`, `memory_retired_owner.rs`, `memory_m2_arenas.rs`, `flick-ir` `validation_tests.rs`. |
 | **Host/FFI `HostBridge` wire marshalling & cross-heap handle symmetry** | Foreign calls and localhost-TCP Node worker handle tables are outside Lean. | `memory_stage5_ffi.rs`, `memory_stage5_host.rs`, `memory_m2_host_bridge.rs`. |

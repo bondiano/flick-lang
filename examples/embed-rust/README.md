@@ -1,7 +1,7 @@
 # Embedding `flick-vm` in Rust
 
 This example compiles `src/Game/Rules.fl` into a standalone `.fvm` image and
-drives it from the Rust host program in `flick-vm/examples/embed_rust.rs` using
+drives it from the Rust host program in `vm/flick-vm/examples/embed_rust.rs` using
 `flick_vm::embed::EmbeddedVm`:
 
 - `Game.Rules.apply_turn` takes a record `{ score : Int; points : Int }` and

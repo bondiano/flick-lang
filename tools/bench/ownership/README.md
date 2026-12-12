@@ -30,7 +30,7 @@ The emitted typed helper `ListAppendSlice` copies the whole prefix on each appen
 
 The second VM probe specializes the existing three-field `update_labels` path at a fresh, writable record. Removing its reference-count guard and the accompanying object lookup lowered median time from 110.60 to 91.14 ns/update (1.205× paired, all nine pairs faster). Both paths already reused the record one million times, allocated zero new VM cells, and charged 28 million fuel units. With an older root retained, both paths used the original dynamic update and made 100,000 fallbacks and 100,000 allocations. This cost reduction is independent of the borrowed projection above.
 
-[Go append kernel and overlapping-tail control](go/append_test.go) · [VM uniqueness probe](vm/reuse.md) · [Supplemental samples](extra-samples.json)
+[Go append kernel and overlapping-tail control](go/append_test.go) · [VM uniqueness probe](../../../vm/bench/ownership/reuse.md) · [Supplemental samples](extra-samples.json)
 
 ## Reproduce
 
@@ -39,7 +39,7 @@ The baseline checkout `f2ec3701c` contains the harness and the compiler, runtime
 ```sh
 cargo build --locked --release -p flick
 python3 tools/bench/ownership/run.py --flick target/release/flick --node "$(command -v node)" --pairs 9 > target/ownership-samples.json
-python3 tools/bench/ownership/vm/reuse_build.py
+python3 vm/bench/ownership/reuse_build.py
 python3 tools/bench/ownership/extra.py --vm target/ownership-vm-reuse/release/ownership-reuse-probe --pairs 9 > target/ownership-extra.json
 python3 tools/bench/ownership/report.py target/ownership-samples.json target/ownership-extra.json
 ```
@@ -48,7 +48,7 @@ Measured on an Apple M4 Max, 64 GiB, arm64, macOS 26.6.2, Node 24.18.0, Go 1.27.
 
 **Sampling.** JS uses fresh Node processes, four warmup loops and eight timed 20,000-update loops per sample. Go uses `GOGC=400`, one processor for the map benchmark and twelve repetitions of a map build per sample. The complete Go binaries are rebuilt with identical flags, warmed once and timed in alternating order. VM samples use fresh release executables with one million local reads or 20,000 shared iterations. Each of nine fresh V8 Wasm processes warms all variants, pre-grows memory, and rotates three 200,000-call blocks per variant. Use the median of those three blocks as that process's observation. The supplemental series uses twelve list builds per Go sample and fresh VM processes with one million local or 100,000 shared updates. All speedups are medians of matched baseline/candidate ratios. Quartiles in the report use linear interpolation.
 
-[Raw samples](samples.json) · [Go end-to-end harness](go_program.py) · [Direct Wasm fixture and protocol](wasm/README.md) · [VM probe and protocol](vm/README.md)
+[Raw samples](samples.json) · [Go end-to-end harness](go_program.py) · [Direct Wasm fixture and protocol](wasm/README.md) · [VM probe and protocol](../../../vm/bench/ownership/README.md)
 
 ## Compare a change with the baseline
 

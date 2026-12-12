@@ -58,8 +58,9 @@ errors and time-zone names differently.
 | [`flick-backend-js`](./backends/js/) | Sandboxed `flick/js` component emitter, JS FFI adapter and TypeScript content mapper |
 | [`flick-backend-go`](./backends/go/) | Sandboxed `flick/go` component emitter over `flickrt` and embedded `go:ffi` package inspector |
 | [`flick-backend-wasm`](./backends/wasm/) | WebAssembly emitter for WIT components, WASI commands and Node/browser modules |
-| [`flick-vm`](./flick-vm/) | In-process `.fvm` virtual machine: the Engine (`engine`, register bytecode, optionally with native code), Reference (`reference`, the reference-counted oracle), shared `stdlib` kernel and live hot swap |
-| [`flick-vm-wasm`](./flick-vm-wasm/) | Browser/host-embeddable `wasm32` build of `flick-vm` with fuel-sliced cooperative stepping |
+| [`flick-vm`](./vm/flick-vm/) | In-process `.fvm` virtual machine: the Engine (`engine`, register bytecode, optionally with native code), Reference (`reference`, the reference-counted oracle), shared `stdlib` kernel and live hot swap |
+| [`flick-vm-c`](./vm/c/) | Thin C99 ABI wrapper (`cdylib`, `staticlib`, `rlib`) around `flick_vm::embed` for C/C++ embedding |
+| [`flick-vm-wasm`](./vm/wasm/) | Browser/host-embeddable `wasm32` build of `flick-vm` with fuel-sliced cooperative stepping |
 | [`flick`](./flick/) | The `flick` CLI, language server, REPL driver and Wasmtime component host |
 | [`flick-wasm`](./flick-wasm/) | The compiler and IDE core built for the in-browser playground |
 | [`flick-model`](./flick-model/) | Reference checker and interpreter of the core and runtime calculi in [`docs/formal/`](./docs/formal/) |

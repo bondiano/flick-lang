@@ -22,7 +22,7 @@ def run(args, cwd=ROOT, env=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--vm", required=True, type=Path, help="binary produced by vm/reuse_build.py")
+    parser.add_argument("--vm", required=True, type=Path, help="binary produced by vm/bench/ownership/reuse_build.py")
     parser.add_argument("--pairs", type=int, default=9)
     args = parser.parse_args()
     if args.pairs < 1:

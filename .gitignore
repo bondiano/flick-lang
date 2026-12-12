@@ -7,13 +7,13 @@ node_modules/
 /tools/dts-importer/dist/
 /tools/load/*/dist/
 /tools/load/*/.flick/
-/tools/perf/vm-benches/*/.flick/
+/vm/bench/perf/vm-benches/*/.flick/
 /tests/language/.flick/
 /tests/language/dist/
 /tests/kernel/.flick/
 /tests/kernel/dist/
-/tests/vm-http/.flick/
-/tests/vm-http/dist/
+/vm/tests/http/.flick/
+/vm/tests/http/dist/
 /tools/dts-importer/.flick/
 /tools/bundle-size/none/.flick/
 /tools/bundle-size/fullstack/.flick/

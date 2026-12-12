@@ -20,7 +20,7 @@ jobs:
               exit 1
             fi
           }
-          for manifest in flick/Cargo.toml flick-vm/Cargo.toml editors/zed/Cargo.toml editors/zed/extension.toml; do
+          for manifest in flick/Cargo.toml vm/flick-vm/Cargo.toml editors/zed/Cargo.toml editors/zed/extension.toml; do
             check "$manifest" "$(grep -m1 '^version = ' "$manifest" | cut -d'"' -f2)"
           done
           for manifest in runtime/package.json packages/effect-ts/package.json tools/astro-flick/package.json editors/vscode/package.json editors/tree-sitter-flick/tree-sitter.json; do

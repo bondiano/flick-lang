@@ -263,7 +263,7 @@ signature and golden certificates.
   one-shot continuation defect/discontinuation (`control_resume_twice_defects`,
   `control_discontinue_triggers_discard`), exhaustive op/instruction rule
   coverage (`every_memOp_has_rule`, `every_instr_has_rule`, cross-checked in
-  Rust by `flick-vm/tests/lean_rules_coverage.rs`), sound trace replay
+  Rust by `vm/flick-vm/tests/lean_rules_coverage.rs`), sound trace replay
   (`checkMachineTrace_sound`), and zero-axiom rejection of corrupted traces
   (`corrupted_*_rejected`); `just model-certs` checks emitted Tier 0 traces
   across all 49 `memory_source.rs` corpus cases, LIFO/unwind cases, generated
@@ -273,7 +273,7 @@ signature and golden certificates.
   instructions, a bytecode frame as a memory machine frame with a function
   and program counter whose locals are keyed by slot, and a step relation in
   which only the running frame differs (`stepCode`); `Bytecode.translate` is
-  the base, unfused translation of `flick-vm/src/tier1/prepare.rs`, and `Run`
+  the base, unfused translation of `vm/flick-vm/src/engine/prepare.rs`, and `Run`
   records a run's host-call trace. `just model-certs` checks by `decide` that
   `translate` recomputes the bytecode Rust emits without fusion for every
   corpus case and a batch of generated programs, and rejects a certificate

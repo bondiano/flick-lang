@@ -1280,13 +1280,13 @@ CLI process or using native C FFI `dlopen`:
   `fail_host_task`, `abandon_call`, `shutdown`). `flick_vm::embed` is gated to
   non-`wasm32` targets so `flick_vm_wasm.wasm` stays unchanged.
 - **Thin C99 ABI (`flick-vm-c`).** The sibling crate `flick-vm-c` exports a
-  checked-in C99 header (`flick-vm-c/include/flick_vm.h`) with opaque handles,
+  checked-in C99 header (`vm/c/include/flick_vm.h`) with opaque handles,
   stable `flick_status_t` error codes, value constructors and inspectors,
   sync and suspending host callbacks, cooperative stepping, and atomic
   live-handle counters (`flick_vm_global_live_handles`, `flick_vm_live_handles`)
   for zero-leak verification.
 - **Examples.** Runnable Rust (`examples/embed-rust` +
-  `flick-vm/examples/embed_rust.rs`) and two-turn C (`examples/embed-c`)
+  `vm/flick-vm/examples/embed_rust.rs`) and two-turn C (`examples/embed-c`)
   embedding examples are verified by `just vm-embed`. Existing Flick sources
   require no edits.
 
