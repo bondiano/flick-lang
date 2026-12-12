@@ -64,11 +64,13 @@ const INTERFACE_TAG_EXPORT: u8 = 2;
 const INTERFACE_TAG_INSTANCE: u8 = 3;
 const INTERFACE_TAG_MODULE_SIGNATURE: u8 = 4;
 
-/// Why a checker type, kind, or declaration contract cannot receive a shareable identity.
+/// Why a checker type, kind, dictionary evidence tree, or declaration contract cannot receive
+/// a shareable identity.
 ///
-/// Unresolved solver metavariables, rigid checking skolems, error placeholders, and
-/// missing logical provenance belong to a single checking run and are never admitted
-/// as a [`TypeHash`] or [`InterfaceHash`].
+/// Unresolved solver metavariables, rigid checking skolems, error placeholders, unbound
+/// dictionary binders, and missing logical provenance belong to a single checking run and are
+/// never admitted as a [`TypeHash`], [`InterfaceHash`], [`EvidenceHash`](super::EvidenceHash),
+/// or [`InstanceHash`](super::InstanceHash).
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub enum NonCanonical {
     /// Encountered an unresolved type, kind, row-atom, or subtraction metavariable.
@@ -77,6 +79,14 @@ pub enum NonCanonical {
     Skolem,
     /// Encountered an error-recovery placeholder (`Type::Error`).
     Error,
+    /// Encountered an error-recovery dictionary (`Dict::Error`).
+    ErrorDict,
+    /// Encountered an unbound dictionary (`Dict::Given`) or local (`Dict::Field` / `Dict::Opened`) binder.
+    UnboundBinder(String),
+    /// Encountered an unsupported or non-canonical method or dictionary body.
+    NonCanonicalBody(String),
+    /// Encountered a malformed logical identifier or duplicate canonical entry.
+    InvalidIdentity(String),
     /// Encountered a module reference absent from the supplied logical provenance map.
     MissingProvenance(String),
 }
@@ -87,6 +97,14 @@ impl fmt::Display for NonCanonical {
             Self::UnresolvedMeta => f.write_str("unresolved metavariable cannot be canonicalized"),
             Self::Skolem => f.write_str("rigid skolem variable cannot be canonicalized"),
             Self::Error => f.write_str("error recovery type cannot be canonicalized"),
+            Self::ErrorDict => f.write_str("error recovery dictionary cannot be canonicalized"),
+            Self::UnboundBinder(name) => {
+                write!(f, "unbound dictionary or local binder `{name}`")
+            }
+            Self::NonCanonicalBody(name) => {
+                write!(f, "non-canonical implementation body for `{name}`")
+            }
+            Self::InvalidIdentity(reason) => write!(f, "invalid canonical identity: {reason}"),
             Self::MissingProvenance(module) => {
                 write!(f, "missing logical provenance for module `{module}`")
             }
@@ -187,6 +205,20 @@ impl CanonicalInterface {
     #[must_use]
     pub const fn hash(&self) -> InterfaceHash {
         self.hash
+    }
+}
+
+/// Encodes a checker [`Type`] inside an enclosing lexical `type_vars` binder scope.
+pub(super) fn encode_type_in_scope(
+    ty: &Type,
+    type_vars: &[String],
+    provenance: Option<&BTreeMap<String, ModuleIdentity>>,
+) -> Result<CborValue, NonCanonical> {
+    let mut encoder = Encoder::new(provenance);
+    if type_vars.is_empty() {
+        encoder.encode_type(ty)
+    } else {
+        encoder.with_type_binders(type_vars.iter().cloned(), |enc| enc.encode_type(ty))
     }
 }
 

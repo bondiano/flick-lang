@@ -643,7 +643,127 @@ Unresolved or checker-local nodes are **never** hashed and always return
 | `Type::Meta`, `Kind::Meta`, `Atom::Meta`, or unresolved `Term::Op` subtraction (`"?n"`) | `NonCanonical::UnresolvedMeta` |
 | `Type::Skolem` or `Atom::Skolem` | `NonCanonical::Skolem` |
 | `Type::Error` | `NonCanonical::Error` |
+| `Dict::Error` (top-level or nested) | `NonCanonical::ErrorDict` |
+| Unbound dictionary (`Given`) or local (`Field` / `Opened`) binder | `NonCanonical::UnboundBinder(name)` |
 | Module absent from a supplied provenance map (`*_with_provenance`) | `NonCanonical::MissingProvenance(module)` |
+
+## Dictionary evidence and concrete instance identities (v1)
+
+Selected class dictionaries are encoded under the D04 canonical CBOR profile
+independently of `TypeInterner` allocation order, binder spelling, and checkout
+paths. Three identity levels are separated explicitly in both Rust types and
+wire schemas so consumers observe only the granularity they depend on.
+[Evidence encoder](../../flick-core/src/ir/identity/evidence.rs)
+[Evidence tests](../../flick-core/src/ir/identity/evidence_tests.rs)
+
+### Three identity levels
+
+1. **Dynamic dictionary parameter (`DynamicDictRef`):** Runtime-supplied
+   `Dict::Given`, `Dict::Field`, and `Dict::Opened` references encoded by
+   lexical De Bruijn index (`0` = innermost) in `givens` or `locals`. Dynamic
+   parameters remain strictly distinct from statically resolved dictionaries
+   even when both satisfy the same constraint shape.
+2. **Declaration / lookup evidence (`"flick:evidence:v1"`, schema `1` ->
+   `EvidenceHash`, wire header `01 01 07 01`):** Encodes the selected instance
+   `InstanceId` or value `DefId`, positional constraint type arguments and
+   instance substitutions, explicit type-relation witnesses (`TypeEq`,
+   functional dependencies, compiler relations), and nested evidence trees.
+   Method implementation bodies are excluded so editing an instance body while
+   preserving its declaration keeps `EvidenceHash` stable.
+3. **Concrete implementation fingerprint (`"flick:instance:v1"`, schema `1` ->
+   `InstanceHash`, wire header `01 01 06 01`):** Encodes the instance or
+   explicit dictionary's logical identity, context parameter arity, applied
+   nested `EvidenceRef` dependencies, canonical superclass evidence, and
+   canonical method `BodyHash`es (36-byte `SemanticRef` envelopes). Two
+   explicit dictionaries for the same constraint and type arguments with
+   distinct method implementations always produce distinct `InstanceHash`es,
+   and editing a nested instance's implementation propagates to its parent.
+
+`body.rs` shares the canonical dictionary encoder (`encode_dict_for_body`) for
+`ExprKind::Method` and `ExprKind::Dicts`, preserving `tests/semantic-identity/v1.json`
+byte-for-byte while normalizing `Dict::Primitive.labels` in ECMAScript UTF-16
+order and rejecting `Dict::Error`.
+
+### `"flick:evidence:v1"` canonical CBOR schema
+
+Framed as `["flick:evidence:v1", 1, node]` with `EvidenceHash::from_payload(bytes)`:
+
+| Tag | Variant | Canonical CBOR shape | Mode / Normalization |
+| --- | --- | --- | --- |
+| `0` | `Instance` | `[0, [module_identity, name], class_def_id_or_null, [type_arg...], [subst...], [witness...], [nested_node...]]` | `Static` if all nested nodes are `Static`, else `Parameterized`; positional args/substitutions |
+| `1` | `Given` | `[1, given_idx]` | `Dynamic` (De Bruijn index in `givens`, `0` = innermost) |
+| `2` | `Value` | `[2, def_id, [type_arg...], [witness...]]` | `Static` (`DefId` resolved from logical provenance) |
+| `3` | `Opened` | `[3, local_idx, field]` | `Dynamic` (De Bruijn index in `locals`, non-empty `field`) |
+| `4` | `Field` | `[4, local_idx]` | `Dynamic` (De Bruijn index in `locals`, GADT constructor dict) |
+| `5` | `Super` | `[5, inner_node, class]` | `Static` if inner is `Static`, else `Parameterized` |
+| `6` | `Structural` | `[6, class, [field_node...]]` | Positional tuple / pre-ordered IR structural evidence |
+| `7` | `Primitive` | `[7, constraint, [label...]]` | `Static`; `labels` unique and sorted by `flick_ir::cmp_utf16` |
+| `8` | `Site` | `[8, place, definition]` | `Static`; runtime `CallSite` evidence |
+| `9` | `StructuralRecord` | `[9, class, [[label, field_node]...]]` | Labeled record evidence; unique labels sorted strictly by `flick_ir::cmp_utf16` |
+
+Explicit type-relation witnesses (`CanonicalWitness`):
+- `TypeEq`: `[0, lhs_type, rhs_type]` (argument order preserved)
+- `Fundep`: `[1, class_def_id, [determining...], [determined...]]`
+- `Relation`: `[2, constraint_type, [utf16_sorted_unique_labels...]]`
+
+`Dict::Error` has no wire tag and always returns `Err(NonCanonical::ErrorDict)`.
+Decoders reject unsorted or duplicate `Primitive.labels`, `Relation.labels`, and
+`StructuralRecord.fields` before admission.
+
+### `"flick:instance:v1"` canonical CBOR schema
+
+Framed as `["flick:instance:v1", 1, payload]` with `InstanceHash::from_payload(bytes)`:
+
+```text
+payload = [
+  identity,        // [0, [module_identity, name], class_def_id, [type_arg...]] (Declared)
+                   // | [1, def_id_or_null, class_def_id_or_null, [type_arg...]] (ExplicitDictionary)
+  context_arity,   // u64: number of enclosing dictionary parameters (binder names excluded)
+  applied_args,    // [evidence_ref, ...]: positional nested evidence dependencies
+  supers,          // [[slot, evidence_ref], ...]: unique, strictly sorted by cmp_utf16
+  methods,         // [[method_name, body_hash_wire_36], ...]: unique, strictly sorted by cmp_utf16
+  defaults,        // [[method_name, own_dicts_u64, [evidence_ref, ...]], ...]: sorted by cmp_utf16
+  derived_fields,  // [evidence_ref, ...]: positional derived field evidence
+  enumerates,      // null | def_id_cbor
+]
+
+evidence_ref =
+  [0, [0, given_idx] | [1, field_idx] | [2, local_idx, field]] // DynamicDictRef (Level 1)
+  | [1, bstr(36)] // EvidenceHash wire envelope (domain 7, Level 2)
+  | [2, bstr(36)] // InstanceHash wire envelope (domain 6, Level 3)
+  | [3, bstr(36)] // BodyHash wire envelope (domain 4, computed slot body)
+```
+
+`InstanceInfo.span` and context binder spellings are excluded. Every 36-byte
+`SemanticRef` envelope is domain-checked on decode (`BodyHash` = `01 01 04 01`,
+`InstanceHash` = `01 01 06 01`, `EvidenceHash` = `01 01 07 01`), and unsorted or
+duplicate `supers`, `methods`, or `defaults` are rejected.
+
+### Published evidence-tree and instance vectors
+
+Each vector was framed independently from the schema above and verified with an
+independent BLAKE3-256 implementation cross-checked against `v1.json`.
+[Executable vector test](../../flick-core/src/ir/identity/evidence_tests/dynamic_and_vectors.rs)
+
+| Vector | Domain | Canonical CBOR (hex) | Typed digest (BLAKE3-256) |
+| --- | --- | --- | --- |
+| Static `Prelude.Eq Int` | `evidence:v1` | `8371666c69636b3a65766964656e63653a76310187008282008263737464675072656c75646566457120496e74f680808080` | `7b1d3bad2c4e2ce3d3e64a40e5567d8b0fed22678e94cb405521d0d8d904b1bc` |
+| Dynamic `Given(0)` | `evidence:v1` | `8371666c69636b3a65766964656e63653a763101820100` | `a30bb35ecd36801a969f94ccdb38f9d04c1c49edb34ebd219860b5dd4948ccf2` |
+| Nested `List.Eq (List a)` with `Prelude.Eq Int` | `evidence:v1` | `8371666c69636b3a65766964656e63653a76310187008282008263737464644c6973746b457120284c697374206129f68080808187008282008263737464675072656c75646566457120496e74f680808080` | `4e5d5b8cc4324897384d713dbe226e504e4c8cd111370b65da5183e921e57f3a` |
+| Nested change: `List.Eq (List a)` with `App.Custom.eq_int_alt` | `evidence:v1` | `8371666c69636b3a65766964656e63653a76310187008282008263737464644c6973746b457120284c697374206129f68080808184028671776f726b73706163653a766563746f72736a4170702e437573746f6d006a65715f696e745f616c7400f68080` | `b31e59b29f1bf01624d51f92762a3adbdf59dd45a3a4b09bbe24b72f876f24ed` |
+| Explicit `Tag.Dict Int` (`tag = 7`) | `instance:v1` | `8371666c69636b3a696e7374616e63653a763101888401f68671776f726b73706163653a766563746f72736a4170702e437573746f6d01635461670ef6818300820182008263737464675072656c75646563496e74008080818263746167582401010401f4881b98a03efa6e0d424f1df79ed185aa4a303dab3de7d7031a10e92fadadfe8080f6` | `3af4feb8b25f8c4d80a9fae5c196575a36c6c9d29fb3347ff63ec8a59fd86261` |
+| Explicit `Tag.Dict Int` (`tag = 8`) | `instance:v1` | `8371666c69636b3a696e7374616e63653a763101888401f68671776f726b73706163653a766563746f72736a4170702e437573746f6d01635461670ef6818300820182008263737464675072656c75646563496e74008080818263746167582401010401a2faa2a81eebe6bce6cfa94830322c77445ccc024ad3d585032abd03e9e3b2648080f6` | `66ba6d02f80a1a875cc6357ac90b72e1a1b46bbbc16d05503b5a00afa90e64dd` |
+
+### Consumer fingerprint contract
+
+| Compiler consumer | Required identity level | Why |
+| --- | --- | --- |
+| Type checking & instance resolution (`resolve_instance`, coherence, fundep improvement) | Declaration / lookup (`EvidenceHash` + `InterfaceHash`) | Editing an instance method body without changing its head, context, or candidate scope does not alter instance selection or type checking. |
+| Symbolic dictionary-passing codegen & separate linking (no method inlining) | Declaration / lookup (`EvidenceHash`) + dynamic parameter (`DynamicDictRef`) | Callers reference dictionary tables symbolically by `DefId` / `InstanceId` or forward runtime dictionary parameters without observing method bodies. |
+| Monomorphic specialization with runtime dictionary parameters (`DictionaryMode::Runtime`) | Dynamic parameter (`DynamicDictRef` / `DictionaryEvidence::Runtime`) | Preserves dynamic dictionary passing for `Given`, `Field`, and `Opened` evidence; must never share a specialized copy with a static dictionary. |
+| Devirtualization, static dictionary specialization, & method inlining (`DictionaryMode::Known`) | Concrete implementation (`InstanceHash` / `DictionaryEvidence::Static`) | Inlining or directly calling a selected method depends on the concrete method `BodyHash`, superclass implementations, and nested evidence; distinct explicit dictionaries for identical type arguments must never alias. |
+| Proof checking / law reading over named dictionaries (`lower::proofs::named`) | Concrete implementation (`InstanceHash`) | Unfolding a named dictionary's methods or superclass slots depends on the concrete `BodyHash` of every read field. |
+| Closed executable code graphs (`CodeHash`) & artifact caching (`ActionKey`) | Concrete implementation (`InstanceHash` + transitive `CodeHash`) | Executable artifacts materialize concrete dictionary tables and devirtualized method bodies, so any nested implementation change must invalidate downstream artifacts. |
 
 ```sh
 export FLICK_STD_PATH="$PWD/packages/std"
