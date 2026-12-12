@@ -2,6 +2,7 @@ package flickrt
 
 import (
 	"math"
+	"slices"
 	"sync"
 )
 
@@ -364,7 +365,12 @@ func (q *Queue) takeLocked() (Value, *Cause, bool) {
 	switch {
 	case len(q.messages) > 0:
 		x = q.messages[0]
-		q.messages = q.messages[1:]
+		q.messages[0] = nil
+		if len(q.messages) == 1 {
+			q.messages = q.messages[:0]
+		} else {
+			q.messages = q.messages[1:]
+		}
 	case q.capacity <= 0 && len(q.offers) > 0:
 		x = q.takeOffer()
 	default:
@@ -412,7 +418,12 @@ func (q *Queue) takeBetweenLocked(lo, hi int) ([]Value, *Cause, bool) {
 	if len(q.messages) > 0 {
 		n := min(hi, len(q.messages))
 		xs = append([]Value{}, q.messages[:n]...)
-		q.messages = q.messages[n:]
+		clear(q.messages[:n])
+		if n == len(q.messages) {
+			q.messages = q.messages[:0]
+		} else {
+			q.messages = q.messages[n:]
+		}
 	} else {
 		xs = []Value{q.takeOffer()}
 	}
@@ -440,6 +451,203 @@ func (q *Queue) takeBetween(fb *Fiber, lo, hi int) []Value {
 
 // takeAll is every message there is, waiting for one.
 func (q *Queue) takeAll(fb *Fiber) Value { return q.takeBetween(fb, 1, unboundedCapacity) }
+
+// takeAllChunk takes the next non-empty batch of messages from `q`, returning
+// (nil, false) when the queue ends normally, and panicking on failure or
+// interruption.
+func (q *Queue) takeAllChunk(fb *Fiber) ([]Value, bool) {
+	for {
+		q.mu.Lock()
+		xs, c, ok := q.takeBetweenLocked(1, unboundedCapacity)
+		if c != nil {
+			q.mu.Unlock()
+			if isDoneCause(c) {
+				return nil, false
+			}
+			panic(&Failure{c})
+		}
+		if ok {
+			q.mu.Unlock()
+			return xs, true
+		}
+		t := &queueTaker{ready: func() bool { return q.canTake(1) }, wake: make(chan struct{})}
+		q.takers = append(q.takers, t)
+		q.mu.Unlock()
+		if _, err := catch(func() Value { wait(fb, t.wake); return nil }); err != nil {
+			q.mu.Lock()
+			if n := len(q.takers); q.state != queueDone {
+				if q.takers = withoutOne(q.takers, t); len(q.takers) == n {
+					q.releaseTakers()
+				}
+			}
+			q.mu.Unlock()
+			panic(&Failure{err})
+		}
+	}
+}
+
+func intRangeSlice(lo, hi int64) []int32 {
+	if lo >= hi {
+		return []int32{}
+	}
+	n := int(hi - lo)
+	out := make([]int32, n)
+	for i := range n {
+		out[i] = int32(lo + int64(i))
+	}
+	return out
+}
+
+// offerAllSlice adds the typed elements of `xs` without an intermediate
+// `[]Value` buffer in the common case, returning any elements not added.
+func offerAllSlice[T any](q *Queue, fb *Fiber, xs []T) []T {
+	q.mu.Lock()
+	if q.state != queueOpen {
+		q.mu.Unlock()
+		out := make([]T, len(xs))
+		copy(out, xs)
+		return out
+	}
+	if q.capacity == unboundedCapacity || q.strategy == queueSliding {
+		if len(xs) > 0 {
+			q.messages = slices.Grow(q.messages, len(xs))
+			for _, x := range xs {
+				q.messages = append(q.messages, x)
+			}
+			if cap := max(0, q.capacity); q.strategy == queueSliding && len(q.messages) > cap {
+				over := len(q.messages) - cap
+				clear(q.messages[:over])
+				q.messages = q.messages[over:]
+			}
+			q.releaseTakers()
+		}
+		q.mu.Unlock()
+		return []T{}
+	}
+	free := q.capacity - len(q.messages)
+	if q.capacity <= 0 {
+		free = len(q.takers)
+	}
+	if free >= len(xs) {
+		if len(xs) > 0 {
+			q.messages = slices.Grow(q.messages, len(xs))
+			for _, x := range xs {
+				q.messages = append(q.messages, x)
+			}
+			q.releaseTakers()
+		}
+		q.mu.Unlock()
+		return []T{}
+	}
+	if free > 0 {
+		q.messages = slices.Grow(q.messages, free)
+		for _, x := range xs[:free] {
+			q.messages = append(q.messages, x)
+		}
+		q.releaseTakers()
+	}
+	rest := xs[free:]
+	if q.strategy == queueDropping {
+		q.mu.Unlock()
+		out := make([]T, len(rest))
+		copy(out, rest)
+		return out
+	}
+	remaining := make([]Value, len(rest))
+	for i, x := range rest {
+		remaining[i] = x
+	}
+	o := &queueOffer{remaining: remaining, wake: make(chan struct{})}
+	q.offers = append(q.offers, o)
+	q.mu.Unlock()
+	q.waitOffer(fb, o)
+	if len(o.left) == 0 {
+		return []T{}
+	}
+	out := make([]T, len(o.left))
+	for i, v := range o.left {
+		out[i] = v.(T)
+	}
+	return out
+}
+
+// offerAllRange adds the half-open int32 range [lo, hi) directly to `q`,
+// avoiding both `[]int32` and `[]Value` batch allocations in the common case.
+func (q *Queue) offerAllRange(fb *Fiber, lo, hi int32) []int32 {
+	if lo >= hi {
+		return []int32{}
+	}
+	count := int(int64(hi) - int64(lo))
+	q.mu.Lock()
+	if q.state != queueOpen {
+		q.mu.Unlock()
+		return intRangeSlice(int64(lo), int64(hi))
+	}
+	if q.capacity == unboundedCapacity || q.strategy == queueSliding {
+		start := int64(lo)
+		n := count
+		if cap := max(0, q.capacity); q.strategy == queueSliding && n > cap {
+			start += int64(n - cap)
+			n = cap
+		}
+		if n > 0 {
+			q.messages = slices.Grow(q.messages, n)
+			for i := range n {
+				q.messages = append(q.messages, int32(start+int64(i)))
+			}
+			if cap := max(0, q.capacity); q.strategy == queueSliding && len(q.messages) > cap {
+				over := len(q.messages) - cap
+				clear(q.messages[:over])
+				q.messages = q.messages[over:]
+			}
+			q.releaseTakers()
+		}
+		q.mu.Unlock()
+		return []int32{}
+	}
+	free := q.capacity - len(q.messages)
+	if q.capacity <= 0 {
+		free = len(q.takers)
+	}
+	if free >= count {
+		q.messages = slices.Grow(q.messages, count)
+		for x := int64(lo); x < int64(hi); x++ {
+			q.messages = append(q.messages, int32(x))
+		}
+		q.releaseTakers()
+		q.mu.Unlock()
+		return []int32{}
+	}
+	if free > 0 {
+		q.messages = slices.Grow(q.messages, free)
+		for i := range free {
+			q.messages = append(q.messages, int32(int64(lo)+int64(i)))
+		}
+		q.releaseTakers()
+	}
+	restLo := int64(lo) + int64(free)
+	restLen := count - free
+	if q.strategy == queueDropping {
+		q.mu.Unlock()
+		return intRangeSlice(restLo, int64(hi))
+	}
+	remaining := make([]Value, restLen)
+	for i := range restLen {
+		remaining[i] = int32(restLo + int64(i))
+	}
+	o := &queueOffer{remaining: remaining, wake: make(chan struct{})}
+	q.offers = append(q.offers, o)
+	q.mu.Unlock()
+	q.waitOffer(fb, o)
+	if len(o.left) == 0 {
+		return []int32{}
+	}
+	out := make([]int32, len(o.left))
+	for i, v := range o.left {
+		out[i] = v.(int32)
+	}
+	return out
+}
 
 func (q *Queue) peek(fb *Fiber) Value {
 	for {

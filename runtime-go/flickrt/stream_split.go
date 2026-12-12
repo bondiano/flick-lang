@@ -27,7 +27,7 @@ func toPubSubTake(fb *Fiber, self *Stream, o *Record) *PubSub {
 	h := makePubSub(fb, o)
 	forkIn(fb, fb.owner, func(fb *Fiber) Value {
 		_, c := catch(func() Value {
-			return runForEach(fb, self.ch, func(fb *Fiber, chunk Value) { h.publish(fb, chunk) })
+			return runForEach(fb, self.channel(), func(fb *Fiber, chunk Value) { h.publish(fb, chunk) })
 		})
 		h.end(&Exit{value: Unit, cause: c})
 		if c != nil {
@@ -48,7 +48,7 @@ func takeOf(sub *Subscription) Pull {
 
 // streamFromPubSubTake subscribes in the stream's scope when it runs.
 func streamFromPubSubTake(h *PubSub) *Stream {
-	return &Stream{channelUnwrap(func(fb *Fiber) *Channel { return channelFromPullOf(takeOf(h.subscribe(fb))) })}
+	return &Stream{ch: channelUnwrap(func(fb *Fiber) *Channel { return channelFromPullOf(takeOf(h.subscribe(fb))) })}
 }
 
 func StreamBroadcast(fb *Fiber, options, s Value) Value {
@@ -63,7 +63,7 @@ func StreamBroadcastN(fb *Fiber, n, options, s Value) Value {
 	for i := range streams {
 		scope := forkScope(fb, fb.owner)
 		sub := h.subscribe(Within(fb, scope))
-		streams[i] = &Stream{channelOnExit(channelFromPullOf(takeOf(sub)), func(fb *Fiber, exit *Exit) Value {
+		streams[i] = &Stream{ch: channelOnExit(channelFromPullOf(takeOf(sub)), func(fb *Fiber, exit *Exit) Value {
 			closeScope(fb, scope, exit.cause)
 			return Unit
 		})}
@@ -71,7 +71,7 @@ func StreamBroadcastN(fb *Fiber, n, options, s Value) Value {
 	source := streamOf(s)
 	forkIn(fb, fb.owner, func(fb *Fiber) Value {
 		_, c := catch(func() Value {
-			return runForEach(fb, source.ch, func(fb *Fiber, chunk Value) { h.publish(fb, chunk) })
+			return runForEach(fb, source.channel(), func(fb *Fiber, chunk Value) { h.publish(fb, chunk) })
 		})
 		h.end(&Exit{value: Unit, cause: c})
 		if c != nil {
@@ -111,7 +111,7 @@ func StreamShare(fb *Fiber, options, idle, s Value) Value {
 		r.release(fb)
 		return Unit
 	})
-	return &Stream{channelUnwrap(func(fb *Fiber) *Channel {
+	return &Stream{ch: channelUnwrap(func(fb *Fiber) *Channel {
 		r.mu.Lock()
 		if r.stream == nil {
 			r.scope = forkScope(fb, parent)
@@ -144,7 +144,7 @@ func StreamShare(fb *Fiber, options, idle, s Value) Value {
 			}
 			return Unit
 		})
-		return stream.ch
+		return stream.channel()
 	})}
 }
 
@@ -153,7 +153,7 @@ func StreamShare(fb *Fiber, options, idle, s Value) Value {
 // the owner's scope; how the source ends ends both.
 func partitionQueue(fb *Fiber, self *Stream, filter func(fb *Fiber, a Value) Value, capacity int) (*Queue, *Queue) {
 	scope := fb.owner
-	pull := toPullScoped(fb, self.ch, scope)
+	pull := toPullScoped(fb, self.channel(), scope)
 	if capacity < 0 {
 		capacity = unboundedCapacity
 	}
@@ -202,7 +202,7 @@ func partitionQueue(fb *Fiber, self *Stream, filter func(fb *Fiber, a Value) Val
 // streamFromQueueShutdownOnEnd takes from the queue, shutting it down
 // when the stream ends.
 func streamFromQueueShutdownOnEnd(q *Queue) *Stream {
-	return &Stream{fromTransform(func(fb *Fiber, _ Pull, scope *Owner) Pull {
+	return &Stream{ch: fromTransform(func(fb *Fiber, _ Pull, scope *Owner) Pull {
 		scope.add(fb, func(*Fiber, *Cause) Value { q.shutdown(); return Unit })
 		return q.takeAll
 	})}

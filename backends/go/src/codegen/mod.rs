@@ -78,6 +78,7 @@ mod record_expr;
 #[cfg(test)]
 mod record_overlay_tests;
 mod runtime;
+mod runtime_fast;
 mod scalar_ops;
 pub mod session;
 mod session_main;
@@ -86,6 +87,9 @@ mod slot_ops;
 mod slot_opt_ops;
 mod stmt;
 mod storage;
+mod stream_fuse;
+mod stream_fuse_cb;
+mod stream_fuse_emit;
 mod string_chars;
 mod tuple;
 mod tuple_emit;

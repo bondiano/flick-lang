@@ -5,7 +5,7 @@ package flickrt
 // its lexical scope, as in the JS adapter.
 
 var StreamEmpty Value = streamEmpty
-var StreamNever Value = &Stream{channelNever}
+var StreamNever Value = &Stream{ch: channelNever}
 
 // StreamFromArrays emits each non-empty list as a chunk.
 func StreamFromArrays(arrays Value) Value {
@@ -15,7 +15,7 @@ func StreamFromArrays(arrays Value) Value {
 			chunks = append(chunks, a)
 		}
 	}
-	return &Stream{channelFromArray(chunks)}
+	return &Stream{ch: channelFromArray(chunks)}
 }
 
 func StreamSuspend(f Value) Value {
@@ -30,7 +30,7 @@ func StreamDie(message Value) Value {
 }
 
 func StreamFromEffect(task Value) Value {
-	return &Stream{channelFromEffect(func(fb *Fiber) Value { return []Value{Run(fb, task)} })}
+	return &Stream{ch: channelFromEffect(func(fb *Fiber) Value { return []Value{Run(fb, task)} })}
 }
 
 func StreamFromEffectDrain(task Value) Value {
@@ -49,7 +49,7 @@ func StreamFromEffectRepeat(task Value) Value {
 // metadata.
 func StreamFromEffectSchedule(s, task Value) Value {
 	sched := scheduleOf(s)
-	return &Stream{fromPull(func(fb *Fiber) Pull {
+	return &Stream{ch: fromPull(func(fb *Fiber) Pull {
 		step := sched.stepper(fb)
 		last := runWithMetadata(fb, defaultMetadata, task)
 		initial := true
@@ -84,7 +84,7 @@ func StreamUnwrap(task Value) Value {
 // queue, the producer forked into the stream's scope but acquiring into
 // its lexical one, as the JS adapter gives it.
 func StreamCallback(f Value) Value {
-	return &Stream{fromTransform(func(fb *Fiber, _ Pull, scope *Owner) Pull {
+	return &Stream{ch: fromTransform(func(fb *Fiber, _ Pull, scope *Owner) Pull {
 		q := newQueue(unboundedCapacity, queueSuspend)
 		scope.add(fb, func(*Fiber, *Cause) Value { q.shutdown(); return Unit })
 		forkIn(fb, scope, func(fb *Fiber) Value {
@@ -99,7 +99,7 @@ func StreamCallback(f Value) Value {
 
 func StreamTick(interval Value) Value {
 	d := dur(interval)
-	return &Stream{fromPull(func(*Fiber) Pull {
+	return &Stream{ch: fromPull(func(*Fiber) Pull {
 		first := true
 		return func(fb *Fiber) Value {
 			if first {
@@ -114,7 +114,7 @@ func StreamTick(interval Value) Value {
 
 func StreamFromSchedule(s Value) Value {
 	sched := scheduleOf(s)
-	return &Stream{fromPull(func(fb *Fiber) Pull {
+	return &Stream{ch: fromPull(func(fb *Fiber) Pull {
 		step := sched.stepper(fb)
 		return func(fb *Fiber) Value {
 			m, done := step(fb, Unit)
@@ -126,27 +126,18 @@ func StreamFromSchedule(s Value) Value {
 	})}
 }
 
-func StreamFromQueue(q Value) Value { return streamFromPullOf(queueOf(q).takeAll) }
+func StreamFromQueue(q Value) Value {
+	return newPlanStream(&streamPlan{kind: planQueue, q: queueOf(q)})
+}
 
-func StreamFromPubSub(hub Value) Value { return &Stream{channelFromPubSub(pubSubOf(hub), true)} }
+func StreamFromPubSub(hub Value) Value { return &Stream{ch: channelFromPubSub(pubSubOf(hub), true)} }
 
 func StreamUnfold(seed, f Value) Value {
-	return &Stream{fromPull(func(*Fiber) Pull {
-		state := seed
-		return func(fb *Fiber) Value {
-			next, ok := some(Run(fb, Apply(fb, f, state)))
-			if !ok {
-				return halt(Unit)
-			}
-			pair := List(next)
-			state = pair[1]
-			return []Value{pair[0]}
-		}
-	})}
+	return newPlanStream(&streamPlan{kind: planUnfold, seed: seed, fn: f})
 }
 
 func StreamPaginate(seed, f Value) Value {
-	return &Stream{fromPull(func(*Fiber) Pull {
+	return &Stream{ch: fromPull(func(*Fiber) Pull {
 		state, done := seed, false
 		return func(fb *Fiber) Value {
 			for {
@@ -168,43 +159,17 @@ func StreamPaginate(seed, f Value) Value {
 }
 
 func StreamIterate(value, next Value) Value {
-	return &Stream{fromPull(func(*Fiber) Pull {
-		state := value
-		return func(fb *Fiber) Value {
-			a := state
-			state = Apply(fb, next, a)
-			return []Value{a}
-		}
-	})}
+	return newPlanStream(&streamPlan{kind: planIterate, seed: value, fn: next})
 }
 
 // StreamRange is the integers from `lo` to `hi` in chunks of the default
 // size.
 func StreamRange(lo, hi Value) Value {
-	low, high := int(lo.(int32)), int(hi.(int32))
+	low, high := lo.(int32), hi.(int32)
 	if low > high {
 		return streamEmpty
 	}
-	return &Stream{fromPull(func(*Fiber) Pull {
-		start, done := low, false
-		return func(*Fiber) Value {
-			if done {
-				return halt(Unit)
-			}
-			n := high - start + 1
-			if n > streamChunkSize {
-				n = streamChunkSize
-			} else {
-				done = true
-			}
-			chunk := make([]Value, n)
-			for i := range chunk {
-				chunk[i] = int32(start + i)
-			}
-			start += n
-			return chunk
-		}
-	})}
+	return newPlanStream(&streamPlan{kind: planRange, lo: low, hi: high})
 }
 
 // SubscriptionRefMake is the value, and a hub replaying the last one, to
@@ -217,13 +182,13 @@ func SubscriptionRefMake(fb *Fiber, v Value) Value {
 
 // SubscriptionRefChanges is the current value, then each new one.
 func SubscriptionRefChanges(r Value) Value {
-	return &Stream{channelFromPubSub(r.(*SyncRef).hub, true)}
+	return &Stream{ch: channelFromPubSub(r.(*SyncRef).hub, true)}
 }
 
 // TxSubscriptionRefChangesStream subscribes in the stream's scope and
 // takes each change in a transaction of its own.
 func TxSubscriptionRefChangesStream(s Value) Value {
-	return &Stream{channelUnwrap(func(fb *Fiber) *Channel {
+	return &Stream{ch: channelUnwrap(func(fb *Fiber) *Channel {
 		q := TxSubscriptionRefChanges(fb, s)
 		return channelFromPullOf(func(fb *Fiber) Value { return []Value{TxQueueTake(fb, q)} })
 	})}

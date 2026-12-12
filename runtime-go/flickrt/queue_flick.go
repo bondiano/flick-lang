@@ -42,6 +42,18 @@ func QueueOfferOwned(fb *Fiber, x, q Value) Value {
 
 func QueueOfferAll(fb *Fiber, xs, q Value) Value { return queueOf(q).offerAll(fb, List(xs)) }
 
+func QueueOfferAllSlice[T any](fb *Fiber, xs []T, q Value) []T {
+	return offerAllSlice(queueOf(q), fb, xs)
+}
+
+func QueueOfferAllRange(fb *Fiber, lo, hi int32, q Value) []int32 {
+	return queueOf(q).offerAllRange(fb, lo, hi)
+}
+
+func QueueTakeAllChunk(fb *Fiber, q Value) ([]Value, bool) {
+	return queueOf(q).takeAllChunk(fb)
+}
+
 func QueueFail(err, q Value) Value { return queueOf(q).failCause(&Cause{kind: causeFail, err: err}) }
 
 func QueueFailCause(failure, q Value) Value { return queueOf(q).failCause(causeOfFailure(failure)) }

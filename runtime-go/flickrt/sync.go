@@ -1,12 +1,19 @@
 package flickrt
 
-import "sync"
+import (
+	"sync"
+	"sync/atomic"
+)
 
 // Ref is a mutable cell that fibers share: each operation is atomic, and
-// `modify` runs its pure function under the lock.
+// `modify` runs its pure function under the lock. When `isInt` is 1, `iv`
+// holds the authoritative int32 value for lock-free typed reads (`RefGetInt`)
+// and unboxed writes (`RefSetInt`); transitions of `isInt` happen under `mu`.
 type Ref struct {
 	mu    sync.Mutex
 	value Value
+	isInt atomic.Uint32
+	iv    atomic.Int32
 }
 
 func RefMake(v Value) Value    { return &Ref{value: v} }
@@ -14,15 +21,65 @@ func RefSame(a, b Value) Value { return a.(*Ref) == b.(*Ref) }
 
 func RefGet(r Value) Value {
 	cell := r.(*Ref)
+	if cell.isInt.Load() == 1 {
+		return cell.iv.Load()
+	}
 	cell.mu.Lock()
-	defer cell.mu.Unlock()
-	return cell.value
+	if cell.isInt.Load() == 1 {
+		v := cell.iv.Load()
+		cell.mu.Unlock()
+		return v
+	}
+	v := cell.value
+	cell.mu.Unlock()
+	return v
+}
+
+func RefGetInt(r Value) int32 {
+	cell := r.(*Ref)
+	if cell.isInt.Load() == 1 {
+		return cell.iv.Load()
+	}
+	cell.mu.Lock()
+	if cell.isInt.Load() == 1 {
+		v := cell.iv.Load()
+		cell.mu.Unlock()
+		return v
+	}
+	v := cell.value.(int32)
+	cell.iv.Store(v)
+	cell.isInt.Store(1)
+	cell.mu.Unlock()
+	return v
 }
 
 func RefSet(r, v Value) Value {
 	cell := r.(*Ref)
 	cell.mu.Lock()
+	if cell.isInt.Load() == 1 {
+		if n, ok := v.(int32); ok {
+			cell.iv.Store(n)
+			cell.mu.Unlock()
+			return Unit
+		}
+		cell.value = v
+		cell.isInt.Store(0)
+		cell.mu.Unlock()
+		return Unit
+	}
 	cell.value = v
+	cell.mu.Unlock()
+	return Unit
+}
+
+func RefSetInt(r Value, v int32) Value {
+	cell := r.(*Ref)
+	cell.mu.Lock()
+	cell.iv.Store(v)
+	if cell.isInt.Load() == 0 {
+		cell.value = nil
+		cell.isInt.Store(1)
+	}
 	cell.mu.Unlock()
 	return Unit
 }
@@ -31,7 +88,22 @@ func RefModify(fb *Fiber, r, f Value) Value {
 	cell := r.(*Ref)
 	cell.mu.Lock()
 	defer cell.mu.Unlock()
-	pair := Apply(fb, f, cell.value).([]Value)
+	var cur Value
+	if cell.isInt.Load() == 1 {
+		cur = cell.iv.Load()
+	} else {
+		cur = cell.value
+	}
+	pair := Apply(fb, f, cur).([]Value)
+	if cell.isInt.Load() == 1 {
+		if n, ok := pair[1].(int32); ok {
+			cell.iv.Store(n)
+			return pair[0]
+		}
+		cell.value = pair[1]
+		cell.isInt.Store(0)
+		return pair[0]
+	}
 	cell.value = pair[1]
 	return pair[0]
 }

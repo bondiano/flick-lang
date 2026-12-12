@@ -60,8 +60,8 @@ var scheduleStepped = &scheduleStepMarker{}
 // value) ending a run early; the schedule's clock leaves out the time
 // between runs.
 func streamAggregateWithin(self *Stream, sink *Sink, schedule *Schedule) *Stream {
-	return &Stream{fromTransformBracket(func(fb *Fiber, _ Pull, outer, scope *Owner) Pull {
-		pull := toPullScoped(fb, self.ch, outer)
+	return &Stream{ch: fromTransformBracket(func(fb *Fiber, _ Pull, outer, scope *Owner) Pull {
+		pull := toPullScoped(fb, self.channel(), outer)
 		pullLatch := newLatch()
 		buffer := newQueue(0, queueSuspend)
 		forkIn(fb, scope, func(fb *Fiber) Value {
@@ -163,8 +163,8 @@ func streamAggregateWithin(self *Stream, sink *Sink, schedule *Schedule) *Stream
 
 // StreamPipeThrough is the leftovers of the sink run on the stream.
 func StreamPipeThrough(sink, s Value) Value {
-	piped := channelPipeToOrFail(streamOf(s).ch, sinkOf(sink).toChannel())
-	return &Stream{channelConcatWith(piped, func(_ *Fiber, d Value) *Channel {
+	piped := channelPipeToOrFail(streamOf(s).channel(), sinkOf(sink).toChannel())
+	return &Stream{ch: channelConcatWith(piped, func(_ *Fiber, d Value) *Channel {
 		if end := d.(sinkEnd); len(end.leftover) > 0 {
 			return channelSucceed(end.leftover)
 		}
@@ -267,7 +267,7 @@ func StreamTapSink(sink, s Value) Value {
 // scope: its value, and the rest of the stream from its leftovers.
 func StreamPeel(fb *Fiber, sink, s Value) Value {
 	var failed *Cause
-	originalPull := toPull(fb, streamOf(s).ch)
+	originalPull := toPull(fb, streamOf(s).channel())
 	pull := func(fb *Fiber) Value {
 		v, c := catch(func() Value { return originalPull(fb) })
 		if c != nil {
@@ -295,17 +295,17 @@ func StreamPeel(fb *Fiber, sink, s Value) Value {
 }
 
 func StreamPipeThroughChannelOrFail(c, s Value) Value {
-	return &Stream{channelPipeToOrFail(streamOf(s).ch, channelOf(c))}
+	return &Stream{ch: channelPipeToOrFail(streamOf(s).channel(), channelOf(c))}
 }
 
 // streamRetryWithoutReset is the stream again after each typed error while
 // the schedule, never restarted, goes on.
 func streamRetryWithoutReset(self *Stream, schedule *Schedule) *Stream {
-	return &Stream{channelUnwrap(func(fb *Fiber) *Channel {
+	return &Stream{ch: channelUnwrap(func(fb *Fiber) *Channel {
 		step, meta := schedule.stepper(fb), defaultMetadata
 		var loop func() *Stream
 		loop = func() *Stream {
-			withMeta := &Stream{channelProvideServiceEffect(self.ch, scheduleMetadataKey, func(*Fiber) Value { return meta.record() })}
+			withMeta := &Stream{ch: channelProvideServiceEffect(self.channel(), scheduleMetadataKey, func(*Fiber) Value { return meta.record() })}
 			return streamCatchError(withMeta, func(fb *Fiber, err Value) *Stream {
 				m, done := step(fb, err)
 				if done {
@@ -316,7 +316,7 @@ func streamRetryWithoutReset(self *Stream, schedule *Schedule) *Stream {
 				return loop()
 			})
 		}
-		return loop().ch
+		return loop().channel()
 	})}
 }
 
@@ -331,7 +331,7 @@ func StreamWithExecutionPlan(plan, prevent, onEvent, s Value) Value {
 		var meta Value = Rec("attempt", int32(0), "stepIndex", int32(0))
 		emit := func(fb *Fiber, event Value) { catch(func() Value { return Run(fb, Apply(fb, onEvent, event)) }) }
 		provideMeta := func(st *Stream) *Stream {
-			return &Stream{channelProvideServiceEffect(st.ch, metadataKey, func(*Fiber) Value {
+			return &Stream{ch: channelProvideServiceEffect(st.channel(), metadataKey, func(*Fiber) Value {
 				attempt++
 				meta = Rec("attempt", attempt, "stepIndex", int32(i))
 				return meta
@@ -352,7 +352,7 @@ func StreamWithExecutionPlan(plan, prevent, onEvent, s Value) Value {
 				emit(fb, NewData(attemptStart, info))
 				return Unit
 			}), st)
-			return &Stream{channelOnExit(streamOf(begun).ch, func(fb *Fiber, exit *Exit) Value {
+			return &Stream{ch: channelOnExit(streamOf(begun).channel(), func(fb *Fiber, exit *Exit) Value {
 				if info == nil {
 					return Unit
 				}
@@ -375,7 +375,7 @@ func StreamWithExecutionPlan(plan, prevent, onEvent, s Value) Value {
 				return streamFail(lastError)
 			}
 			step := steps[i]
-			next := provideMeta(instrument(&Stream{channelProvideLayer(self.ch, layerOf(step.provide))}))
+			next := provideMeta(instrument(&Stream{ch: channelProvideLayer(self.channel(), layerOf(step.provide))}))
 			received := false
 			if hasError {
 				err, attempted, wrapped := lastError, false, next
@@ -391,7 +391,7 @@ func StreamWithExecutionPlan(plan, prevent, onEvent, s Value) Value {
 				next = streamRetryWithoutReset(next, sch)
 			}
 			if preventFallback {
-				next = &Stream{channelOnFirst(next.ch, func(*Fiber, Value) { received = true })}
+				next = &Stream{ch: channelOnFirst(next.channel(), func(*Fiber, Value) { received = true })}
 			}
 			return streamCatchError(next, func(_ *Fiber, err Value) *Stream {
 				i++

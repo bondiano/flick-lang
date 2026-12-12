@@ -93,7 +93,7 @@ func StreamTapDefect(f, s Value) Value {
 
 func StreamOrElseIfEmpty(fallback, s Value) Value {
 	return onChannel(s, func(c *Channel) *Channel {
-		return channelOrElseIfEmpty(c, func(*Fiber, Value) *Channel { return streamOf(fallback).ch })
+		return channelOrElseIfEmpty(c, func(*Fiber, Value) *Channel { return streamOf(fallback).channel() })
 	})
 }
 

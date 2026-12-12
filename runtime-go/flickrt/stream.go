@@ -10,9 +10,22 @@ import (
 // with Unit. Its resources go to the scope a run gives the channel; the
 // Flick tasks it runs see the lexical owner. The operations are in the
 // stream_*.go files.
-type Stream struct{ ch *Channel }
+type Stream struct {
+	ch   *Channel
+	plan *streamPlan
+}
 
 func streamOf(v Value) *Stream { return v.(*Stream) }
+
+func (s *Stream) channel() *Channel {
+	if s.ch != nil {
+		return s.ch
+	}
+	if s.plan != nil {
+		return materializePlan(s.plan)
+	}
+	return channelEmpty
+}
 
 // pull is a pull of the streams written before channels: the next chunk,
 // or false once the stream ended.
@@ -47,44 +60,44 @@ func oldPull(p Pull) pull {
 // streamOpen is the stream `open` pulls, opened with the channel's scope
 // as the owner of what it acquires.
 func streamOpen(open func(fb *Fiber) pull) *Stream {
-	return &Stream{fromTransform(func(fb *Fiber, _ Pull, scope *Owner) Pull {
+	return &Stream{ch: fromTransform(func(fb *Fiber, _ Pull, scope *Owner) Pull {
 		return newPull(open(Within(fb, scope)))
 	})}
 }
 
 // open is the stream's pull in the owner of `fb`.
-func (s *Stream) open(fb *Fiber) pull { return oldPull(toPullScoped(fb, s.ch, fb.owner)) }
+func (s *Stream) open(fb *Fiber) pull { return oldPull(toPullScoped(fb, s.channel(), fb.owner)) }
 
-func streamFromPull(f func(fb *Fiber) Pull) *Stream { return &Stream{fromPull(f)} }
+func streamFromPull(f func(fb *Fiber) Pull) *Stream { return &Stream{ch: fromPull(f)} }
 
 // streamTransformPull is the stream of the pull `f` makes of the stream's.
 func streamTransformPull(self *Stream, f func(fb *Fiber, pull Pull, scope *Owner) Pull) *Stream {
-	return &Stream{fromTransform(func(fb *Fiber, _ Pull, scope *Owner) Pull {
-		return f(fb, toPullScoped(fb, self.ch, scope), scope)
+	return &Stream{ch: fromTransform(func(fb *Fiber, _ Pull, scope *Owner) Pull {
+		return f(fb, toPullScoped(fb, self.channel(), scope), scope)
 	})}
 }
 
 func streamTransformPullBracket(self *Stream, f func(fb *Fiber, pull Pull, scope, forked *Owner) Pull) *Stream {
-	return &Stream{fromTransformBracket(func(fb *Fiber, _ Pull, scope, forked *Owner) Pull {
-		return f(fb, toPullScoped(fb, self.ch, scope), scope, forked)
+	return &Stream{ch: fromTransformBracket(func(fb *Fiber, _ Pull, scope, forked *Owner) Pull {
+		return f(fb, toPullScoped(fb, self.channel(), scope), scope, forked)
 	})}
 }
 
-var streamEmpty = &Stream{channelEmpty}
+var streamEmpty = &Stream{ch: channelEmpty, plan: &streamPlan{kind: planEmpty}}
 
 // chunkStream is the stream of one chunk, or none when it is empty.
 func chunkStream(chunk []Value) *Stream {
 	if len(chunk) == 0 {
 		return streamEmpty
 	}
-	return &Stream{channelSucceed(chunk)}
+	return newPlanStream(&streamPlan{kind: planList, xs: chunk})
 }
 
 // streamRun runs the sink on the stream; the sink's value is the result.
 func streamRun(fb *Fiber, self *Stream, sink *Sink) Value {
 	scope := newOwner()
 	out, cause := catch(func() Value {
-		v, _ := sink.transform(fb, toPullScoped(fb, self.ch, scope), scope)
+		v, _ := sink.transform(fb, toPullScoped(fb, self.channel(), scope), scope)
 		return v
 	})
 	if cause = scope.close(fb, cause); cause != nil {
@@ -95,7 +108,7 @@ func streamRun(fb *Fiber, self *Stream, sink *Sink) Value {
 
 // runStream runs the stream, giving each chunk to `each` as it comes.
 func runStream(fb *Fiber, s *Stream, each func(chunk []Value)) {
-	runForEach(fb, s.ch, func(fb *Fiber, chunk Value) {
+	runForEach(fb, s.channel(), func(fb *Fiber, chunk Value) {
 		Check(fb)
 		each(chunk.([]Value))
 	})
@@ -150,13 +163,17 @@ func streamRechunk(self *Stream, target int) *Stream {
 	})
 }
 
-func StreamFromChannel(ch Value) Value { return &Stream{channelOf(ch)} }
-func StreamToChannel(s Value) Value    { return streamOf(s).ch }
+func StreamFromChannel(ch Value) Value { return &Stream{ch: channelOf(ch)} }
+func StreamToChannel(s Value) Value    { return streamOf(s).channel() }
 
 func StreamRun(fb *Fiber, sink, s Value) Value { return streamRun(fb, streamOf(s), sinkOf(sink)) }
 
 func StreamRunFold(fb *Fiber, initial, f, s Value) Value {
-	return runFold(fb, streamOf(s).ch, initial, func(fb *Fiber, z, chunk Value) Value {
+	st := streamOf(s)
+	if dp, ok := decomposePlan(st); ok {
+		return runPlanFold(fb, dp, initial, f)
+	}
+	return runFold(fb, st.channel(), initial, func(fb *Fiber, z, chunk Value) Value {
 		for _, x := range chunk.([]Value) {
 			z = Apply2(fb, f, z, x)
 		}
@@ -168,7 +185,7 @@ func StreamRechunk(size, s Value) Value { return streamRechunk(streamOf(s), int(
 
 // StreamChunks emits each chunk as an element of its own.
 func StreamChunks(s Value) Value {
-	return &Stream{channelMap(streamOf(s).ch, func(_ *Fiber, chunk Value) Value { return []Value{chunk} })}
+	return &Stream{ch: channelMap(streamOf(s).channel(), func(_ *Fiber, chunk Value) Value { return []Value{chunk} })}
 }
 
 func StreamFromList(xs Value) Value { return chunkStream(List(xs)) }
@@ -176,7 +193,7 @@ func StreamFromList(xs Value) Value { return chunkStream(List(xs)) }
 // StreamFromListEffect is the list the task gives as one chunk, the task
 // run when the stream is pulled.
 func StreamFromListEffect(task Value) Value {
-	return &Stream{channelUnwrap(func(fb *Fiber) *Channel { return chunkStream(List(Run(fb, task))).ch })}
+	return &Stream{ch: channelUnwrap(func(fb *Fiber) *Channel { return chunkStream(List(Run(fb, task))).channel() })}
 }
 
 // streamChunkSize is the chunk size of a stream of an iterable.
@@ -202,20 +219,23 @@ func StreamFromSeq(s Value) Value {
 }
 
 func StreamRunCollect(fb *Fiber, s Value) Value {
+	st := streamOf(s)
+	if dp, ok := decomposePlan(st); ok {
+		return runPlanCollect(fb, dp)
+	}
 	out := []Value{}
-	runStream(fb, streamOf(s), func(chunk []Value) { out = append(out, chunk...) })
+	runStream(fb, st, func(chunk []Value) { out = append(out, chunk...) })
 	return out
 }
 
-// StreamMapEffect runs the task of each element in turn, each result a
-// chunk of its own.
+// StreamMapEffect runs the task of each element in turn; fused under a
+// StreamPlan runner or chunked directly when materialized as a channel.
 func StreamMapEffect(f, s Value) Value {
-	return &Stream{channelMap(channelFlattenArray(streamOf(s).ch),
-		func(fb *Fiber, x Value) Value { return []Value{Run(fb, Apply(fb, f, x))} })}
+	return newPlanStream(&streamPlan{kind: planMapEffect, src: streamOf(s), fn: f})
 }
 
 func StreamPipeThroughChannel(c, s Value) Value {
-	return &Stream{channelPipeTo(streamOf(s).ch, channelOf(c))}
+	return &Stream{ch: channelPipeTo(streamOf(s).channel(), channelOf(c))}
 }
 
 // mapElements is the stream of each element mapped by the function a run

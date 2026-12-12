@@ -25,7 +25,7 @@ func StreamMapAccumArray(initial, f, s Value) Value {
 
 // StreamMapAccumEffect emits the values of each element as a chunk.
 func StreamMapAccumEffect(initial, f, s Value) Value {
-	return &Stream{channelMapAccumHalt(channelFlattenArray(streamOf(s).ch), func(*Fiber) Value { return initial },
+	return &Stream{ch: channelMapAccumHalt(channelFlattenArray(streamOf(s).channel()), func(*Fiber) Value { return initial },
 		func(fb *Fiber, state, a Value) (Value, []Value) {
 			state, values := statePair(Run(fb, Apply2(fb, f, state, a)))
 			return state, nonEmptyChunk(values)
@@ -33,7 +33,7 @@ func StreamMapAccumEffect(initial, f, s Value) Value {
 }
 
 func StreamMapAccumArrayEffect(initial, f, s Value) Value {
-	return &Stream{channelMapAccumHalt(streamOf(s).ch, func(*Fiber) Value { return initial },
+	return &Stream{ch: channelMapAccumHalt(streamOf(s).channel(), func(*Fiber) Value { return initial },
 		func(fb *Fiber, state, chunk Value) (Value, []Value) {
 			state, values := statePair(Run(fb, Apply2(fb, f, state, chunk)))
 			return state, nonEmptyChunk(values)
@@ -42,7 +42,7 @@ func StreamMapAccumArrayEffect(initial, f, s Value) Value {
 
 // StreamScan emits the initial state, then the state after each element.
 func StreamScan(initial, f, s Value) Value {
-	states := &Stream{channelMapAccumHalt(streamOf(s).ch, func(*Fiber) Value { return initial },
+	states := &Stream{ch: channelMapAccumHalt(streamOf(s).channel(), func(*Fiber) Value { return initial },
 		func(fb *Fiber, state, chunk Value) (Value, []Value) {
 			arr := chunk.([]Value)
 			out := make([]Value, len(arr))
@@ -56,10 +56,10 @@ func StreamScan(initial, f, s Value) Value {
 }
 
 func StreamScanEffect(initial, f, s Value) Value {
-	scanned := channelScan(channelFlattenArray(streamOf(s).ch), initial, func(fb *Fiber, state, a Value) Value {
+	scanned := channelScan(channelFlattenArray(streamOf(s).channel()), initial, func(fb *Fiber, state, a Value) Value {
 		return Run(fb, Apply2(fb, f, state, a))
 	})
-	return &Stream{channelMap(scanned, func(_ *Fiber, state Value) Value { return []Value{state} })}
+	return &Stream{ch: channelMap(scanned, func(_ *Fiber, state Value) Value { return []Value{state} })}
 }
 
 // StreamAccumulate emits all the elements so far after each chunk.

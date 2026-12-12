@@ -172,21 +172,7 @@ func StreamDrop(n, s Value) Value {
 	if count <= 0 {
 		return s
 	}
-	return streamTransformPull(streamOf(s), func(_ *Fiber, pull Pull, _ *Owner) Pull {
-		dropped := 0
-		return func(fb *Fiber) Value {
-			for {
-				chunk := pull(fb).([]Value)
-				if dropped >= count {
-					return chunk
-				}
-				dropped += len(chunk)
-				if dropped > count {
-					return chunk[len(chunk)-(dropped-count):]
-				}
-			}
-		}
-	})
+	return newPlanStream(&streamPlan{kind: planDrop, src: streamOf(s), n: count})
 }
 
 // streamDropWhile drops the elements up to the first `drop` refuses.
@@ -250,16 +236,16 @@ func StreamDropRight(n, s Value) Value {
 }
 
 func StreamWhen(test, s Value) Value {
-	return &Stream{channelUnwrap(func(fb *Fiber) *Channel {
+	return &Stream{ch: channelUnwrap(func(fb *Fiber) *Channel {
 		if Run(fb, test).(bool) {
-			return streamOf(s).ch
+			return streamOf(s).channel()
 		}
 		return channelEmpty
 	})}
 }
 
 func StreamCollect(s Value) Value {
-	return &Stream{channelFromEffect(func(fb *Fiber) Value { return []Value{StreamRunCollect(fb, s)} })}
+	return &Stream{ch: channelFromEffect(func(fb *Fiber) Value { return []Value{StreamRunCollect(fb, s)} })}
 }
 
 // streamChangesWith drops each element `same` holds of with the last one

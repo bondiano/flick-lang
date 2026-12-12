@@ -352,11 +352,12 @@ impl<'a> Gen<'a> {
     /// arguments is called directly; an application of an effectful stage
     /// of any other value runs the task it gives.
     pub(super) fn app_typed(&mut self, e: &Expr, want: Want<'_>) -> Typed<'a> {
-        if let Some(opt) = self.try_opt_con(e, want) {
-            return opt;
-        }
-        if let Some(ord) = self.try_ord_con(e, want) {
-            return ord;
+        if let Some(early) = self
+            .try_opt_con(e, want)
+            .or_else(|| self.try_ord_con(e, want))
+            .or_else(|| self.try_stream_or_runtime_call(e))
+        {
+            return early;
         }
         let mut head = e;
         let mut first = None;
@@ -383,22 +384,20 @@ impl<'a> Gen<'a> {
         if let Some(t) = self
             .try_typed_list_call(e, head, &args, first.as_ref())
             .or_else(|| self.try_typed_hash_call(e, head, &args, first.as_ref(), piped_expr))
+            .or_else(|| {
+                self.specialized.then(|| {
+                    self.try_specialized_rt_call(head, &args, first.as_ref(), e.ty.as_deref())
+                })?
+            })
         {
             return t;
         }
-        if self.specialized
-            && let Some(spec) =
-                self.try_specialized_rt_call(head, &args, first.as_ref(), e.ty.as_deref())
-        {
-            return spec;
-        }
         let total_args = args.len() + usize::from(first.is_some());
         let first_arg = args.first().map(|(a, _)| *a);
-        let first_ty = if args.is_empty() {
-            first.as_ref().and_then(|(v, _)| v.ty.as_ref())
-        } else {
-            None
-        };
+        let first_ty = first
+            .as_ref()
+            .filter(|_| args.is_empty())
+            .and_then(|(v, _)| v.ty.as_ref());
         let opt_builtin = self.opt_builtin_head(head, total_args, |idx| {
             args.get(idx)
                 .map(|(a, _)| *a)

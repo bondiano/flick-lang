@@ -30,25 +30,11 @@ func mapChunks(src *Stream, f func(fb *Fiber, chunk []Value) []Value) *Stream {
 }
 
 func StreamMap(f, s Value) Value {
-	return mapChunks(streamOf(s), func(fb *Fiber, chunk []Value) []Value {
-		out := make([]Value, len(chunk))
-		for i, x := range chunk {
-			out[i] = Apply(fb, f, x)
-		}
-		return out
-	})
+	return newPlanStream(&streamPlan{kind: planMap, src: streamOf(s), fn: f})
 }
 
 func StreamFilter(p, s Value) Value {
-	return mapChunks(streamOf(s), func(fb *Fiber, chunk []Value) []Value {
-		var out []Value
-		for _, x := range chunk {
-			if Apply(fb, p, x).(bool) {
-				out = append(out, x)
-			}
-		}
-		return out
-	})
+	return newPlanStream(&streamPlan{kind: planFilter, src: streamOf(s), fn: p})
 }
 
 // StreamTake is the first `n` elements; it ends without pulling more.
@@ -57,20 +43,7 @@ func StreamTake(n, s Value) Value {
 	if left <= 0 {
 		return streamEmpty
 	}
-	return streamTransformPull(streamOf(s), func(_ *Fiber, up Pull, _ *Owner) Pull {
-		left := left
-		return func(fb *Fiber) Value {
-			if left <= 0 {
-				return halt(Unit)
-			}
-			chunk := up(fb).([]Value)
-			if len(chunk) > left {
-				chunk = chunk[:left]
-			}
-			left -= len(chunk)
-			return chunk
-		}
-	})
+	return newPlanStream(&streamPlan{kind: planTake, src: streamOf(s), n: left})
 }
 
 // StreamMergeEffect runs the task beside the stream; its failure fails the
@@ -80,8 +53,12 @@ func StreamMergeEffect(task, s Value) Value {
 }
 
 func StreamRunCount(fb *Fiber, s Value) Value {
+	st := streamOf(s)
+	if dp, ok := decomposePlan(st); ok {
+		return runPlanCount(fb, dp)
+	}
 	n := int32(0)
-	runStream(fb, streamOf(s), func(chunk []Value) { n += int32(len(chunk)) })
+	runStream(fb, st, func(chunk []Value) { n += int32(len(chunk)) })
 	return n
 }
 
