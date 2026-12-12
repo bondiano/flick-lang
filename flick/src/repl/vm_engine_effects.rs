@@ -50,7 +50,7 @@ impl VmReplEngine {
                 };
             }
         };
-        let outcome = self.vm.install_handler(
+        let outcome = self.host.install_handler(
             &lowered.program,
             &entry,
             lowered.root.as_ref(),
@@ -115,7 +115,7 @@ impl VmReplEngine {
                 };
             }
         };
-        let outcome = self.vm.install_layer(
+        let outcome = self.host.install_layer(
             &lowered.program,
             &entry,
             lowered.root.as_ref(),

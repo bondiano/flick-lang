@@ -16,9 +16,16 @@ verified register bytecode, interpreted or with native code (`engine::native`).
 - `flick-vm/` — core runtime library (`flick-vm`) and standalone executable:
   - `src/lib.rs` — exports `pub mod attach` (`native-host`), `pub mod debug`,
     `pub mod embed` (non-`wasm32`), `pub mod image`, `pub mod quickbin`,
-    `pub mod record_shapes`, `pub mod runner`, `pub mod sandbox`,
-    `pub mod session`, `pub mod stdlib`, `pub mod reference`, and
-    `pub mod engine` (declaring `pub mod native`).
+    `pub mod record_shapes`, `pub mod repl_host`, `pub mod runner`,
+    `pub mod sandbox`, `pub mod session`, `pub mod stdlib`,
+    `pub mod reference`, and `pub mod engine` (declaring `pub mod native`).
+  - `src/repl_host/` — shared REPL VM host (`ReplHost`, `ReplHostConfig`,
+    `ReplHostDebugger`, `ActivePhrase`, `ReplHostStep`, `SaveSummary`) used by
+    both the CLI (`flick/src/repl/vm_*.rs`) and `flick-vm-wasm`
+    (`vm/wasm/src/repl/`): preserves tier/sandbox/host_mode/args across reset
+    and atomic `.fvm` image load, unifies cooperative stepping, interruption,
+    debugger stops/frames/breakpoints, ephemeral measurement, and live
+    hot-swap/redef helpers (`wasm32`-clean, no `Session`/`std::fs`).
   - `src/embed/` — safe Rust embedding API (`EmbeddedVm`, `ExportedFunction`,
     `EmbedValue`, `HostCallOutcome`, `EmbedStepOutcome`, `EmbedError`) and
     host-owned non-blocking scheduler (`start_call`, `step`, `run_until_idle`,
@@ -106,11 +113,11 @@ verified register bytecode, interpreted or with native code (`engine::native`).
   (`tests/header_and_abi.rs`).
 - `wasm/` (`flick-vm-wasm`) — `wasm-bindgen` wrapper around `flick-vm`
   (`default-features = false`, `features = ["record-shapes", "wasm-region-emit"]`)
-  exposing single-threaded cooperative `VmSession` and `ReplVmSession` hosts,
-  browser/Node `WebAssembly.Module`/`Instance` native region execution
-  (`src/regions.rs`), `#992` capabilities and `performance.now()` deadlines,
-  JS host callback bridges, and bounded fuel stepping (`start_eval`, `step`,
-  `abandon`).
+  exposing single-threaded cooperative `VmSession` and `ReplVmSession` (backed
+  by `flick_vm::repl_host::ReplHost`), browser/Node
+  `WebAssembly.Module`/`Instance` native region execution (`src/regions.rs`),
+  `#992` capabilities and `performance.now()` deadlines, JS host callback
+  bridges, and bounded fuel stepping (`start_eval`, `step`, `abandon`).
 - `tests/http/` — loopback HTTP server project that VM, JS, and Go must answer
   alike (`flick-vm/tests/http_server.rs`, `flick/tests/cli/vm_http.rs`).
 - `tests/plugin-fixture/` — Flick app and pinned `flick-test-vm-fixture`

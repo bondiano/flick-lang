@@ -1,14 +1,13 @@
 //! VM `:image save` / `:image load` and `:save` / `:edit` helpers for [`VmReplEngine`] (`#1022`).
 
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 use std::fs;
 use std::io::Cursor;
 use std::path::Path;
 
 use flick_core::ir::memory::Name;
 use flick_core::repl::{Session, SessionPhraseKind};
-use flick_vm::sandbox::verify_image_bytes;
-use flick_vm::session::VmSession;
 use serde::{Deserialize, Serialize};
 
 use super::compare::history::CompareHistory;
@@ -73,38 +72,26 @@ impl VmReplEngine {
     }
 
     pub(super) fn vm_save_image(&mut self, path: &Path) -> EngineResponse {
-        for iface in self.session.phrase_interfaces() {
-            self.vm.register_module_interface(iface);
-        }
-        let (image, skipped_globals) = match self.vm.save_image_lossy(None) {
-            Ok(pair) => pair,
-            Err(err) => {
-                return EngineResponse::Error {
-                    stdout: String::new(),
-                    message: format!("failed to build VM image: {err}"),
-                };
-            }
-        };
-
-        let (meta, skipped_names) = build_repl_image_meta(&self.session, &skipped_globals);
-
-        let mut meta_bytes = Vec::new();
-        if let Err(err) = ciborium::into_writer(&meta, &mut meta_bytes) {
-            return EngineResponse::Error {
-                stdout: String::new(),
-                message: format!("failed to encode REPL image metadata: {err}"),
+        let mut skipped_names = Vec::new();
+        let saved =
+            match self
+                .host
+                .save_repl_image(self.session.phrase_interfaces(), |skipped_globals| {
+                    let (meta, names) = build_repl_image_meta(&self.session, skipped_globals);
+                    skipped_names = names;
+                    let mut meta_bytes = Vec::new();
+                    ciborium::into_writer(&meta, &mut meta_bytes)
+                        .map_err(|err| format!("failed to encode REPL image metadata: {err}"))?;
+                    Ok(Some(meta_bytes))
+                }) {
+                Ok(saved) => saved,
+                Err(err) => {
+                    return EngineResponse::Error {
+                        stdout: String::new(),
+                        message: format!("failed to build VM image: {err}"),
+                    };
+                }
             };
-        }
-        let image = image.with_repl_meta(meta_bytes);
-        let bytes = match image.encode() {
-            Ok(b) => b,
-            Err(err) => {
-                return EngineResponse::Error {
-                    stdout: String::new(),
-                    message: format!("failed to encode VM image: {err}"),
-                };
-            }
-        };
         if let Some(parent) = path.parent()
             && !parent.as_os_str().is_empty()
             && let Err(err) = fs::create_dir_all(parent)
@@ -114,7 +101,7 @@ impl VmReplEngine {
                 message: format!("failed to create `{}`: {err}", parent.display()),
             };
         }
-        if let Err(err) = fs::write(path, &bytes) {
+        if let Err(err) = fs::write(path, &saved.bytes) {
             return EngineResponse::Error {
                 stdout: String::new(),
                 message: format!("failed to write `{}`: {err}", path.display()),
@@ -124,8 +111,8 @@ impl VmReplEngine {
         let mut summary = format!(
             "saved VM image to {} ({} bytes, {} modules)",
             path.display(),
-            bytes.len(),
-            image.modules().len()
+            saved.bytes.len(),
+            saved.summary.module_count
         );
         if !skipped_names.is_empty() {
             summary.push_str("; skipped host resources (will load as lost): ");
@@ -147,47 +134,22 @@ impl VmReplEngine {
                 };
             }
         };
-        let image = match verify_image_bytes(&bytes) {
-            Ok(img) => img,
-            Err(err) => {
-                return EngineResponse::Error {
-                    stdout: String::new(),
-                    message: err.to_string(),
-                };
-            }
-        };
-        let meta: ReplImageMeta = match image.repl_meta() {
-            Some(slice) => {
-                let mut cursor = Cursor::new(slice);
-                match ciborium::from_reader(&mut cursor) {
-                    Ok(m) => m,
-                    Err(err) => {
-                        return EngineResponse::Error {
-                            stdout: String::new(),
-                            message: format!("corrupt REPL metadata in image: {err}"),
-                        };
-                    }
+        let color = self.print_options.color;
+        let (loaded, fresh_session) = match self.host.load_repl_image_with(&bytes, |raw_meta| {
+            let meta: ReplImageMeta = match raw_meta {
+                Some(slice) => {
+                    let mut cursor = Cursor::new(slice);
+                    ciborium::from_reader(&mut cursor)
+                        .map_err(|err| format!("corrupt REPL metadata in image: {err}"))?
                 }
-            }
-            None => ReplImageMeta::default(),
-        };
-
-        let mut fresh_vm = VmSession::new();
-        let report = match fresh_vm.load_image(&image) {
-            Ok(rep) => rep,
-            Err(err) => {
-                return EngineResponse::Error {
-                    stdout: String::new(),
-                    message: err.to_string(),
-                };
-            }
-        };
-
-        // Rebuild the `flick-core` type environment purely (ZERO runtime execution)
-        // so module names `Repl.P1`, `Repl.P2`, ... align 1-to-1 with the restored VM
-        // globals and `:t` works for every restored and lost name.
-        let fresh_session = match rebuild_session_from_meta(&meta, self.print_options.color) {
-            Ok(s) => s,
+                None => ReplImageMeta::default(),
+            };
+            // Rebuild the `flick-core` type environment purely (ZERO runtime execution)
+            // so module names `Repl.P1`, `Repl.P2`, ... align 1-to-1 with the restored VM
+            // globals and `:t` works for every restored and lost name.
+            rebuild_session_from_meta(&meta, color)
+        }) {
+            Ok(pair) => pair,
             Err(message) => {
                 return EngineResponse::Error {
                     stdout: String::new(),
@@ -196,12 +158,11 @@ impl VmReplEngine {
             }
         };
 
-        let _ = self.vm.shutdown();
-        self.vm = fresh_vm;
         self.session = fresh_session;
         self.compare_history = CompareHistory::default();
         self.last_printable = None;
         self.last_committed = None;
+        self.paused_phrase = None;
 
         let mut lost_names: Vec<String> = self
             .session
@@ -215,16 +176,19 @@ impl VmReplEngine {
         let mut summary = format!(
             "loaded VM image from {} ({} modules, {} restored values)",
             path.display(),
-            report.loaded_modules.len(),
-            report.restored_values
+            loaded.report.loaded_modules.len(),
+            loaded.report.restored_values
         );
         if !lost_names.is_empty() {
             summary.push_str("; lost: ");
             summary.push_str(&lost_names.join(", "));
         }
-        if let Some(dropped) = self.drop_breakpoints() {
-            summary.push('\n');
-            summary.push_str(&dropped);
+        if loaded.dropped_breakpoints > 0 {
+            let _ = write!(
+                summary,
+                "\ndropped {} breakpoint(s): the image starts a new session",
+                loaded.dropped_breakpoints
+            );
         }
         EngineResponse::Output {
             stdout: String::new(),

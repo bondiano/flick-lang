@@ -23,7 +23,8 @@ impl VmReplEngine {
             DebugAction::Advance(steps) => self.advance_debug_expression(steps),
             DebugAction::Close => {
                 if let Some(task) = self.debug_task.take() {
-                    self.vm
+                    self.host
+                        .session_mut()
                         .close_debug_eval(Some(task.id), &task.module)
                         .map_err(|error| error.to_string())?;
                 }
@@ -58,7 +59,8 @@ impl VmReplEngine {
         let entry = Name::new(&checked.module, "it");
         let lowered = lower::lower(&checked.compilation, slice::from_ref(&entry), false)?;
         let id = self
-            .vm
+            .host
+            .session_mut()
             .start_debug_eval(&lowered.program, &entry, ExecutionTier::Engine)
             .map_err(|error| error.to_string())?;
         self.debug_task = Some(DebugTask {
@@ -70,7 +72,8 @@ impl VmReplEngine {
 
     fn inspect_debug_frame(&self, frame: usize) -> DebugReply {
         let task = self.debug_task.as_ref().ok_or("no paused VM expression")?;
-        self.vm
+        self.host
+            .session()
             .debug_snapshot(task.id, frame)
             .map(DebugState::Paused)
             .map_err(|error| error.to_string())
@@ -79,14 +82,16 @@ impl VmReplEngine {
     fn advance_debug_expression(&mut self, steps: usize) -> DebugReply {
         let task = self.debug_task.as_ref().ok_or("no paused VM expression")?;
         let outcome = self
-            .vm
+            .host
+            .session_mut()
             .step_eval(task.id, steps)
             .map_err(|error| error.to_string())?;
         match outcome {
             StepEvalOutcome::Running { .. } => self.inspect_debug_frame(0),
             StepEvalOutcome::Finished(outcome) => {
                 let task = self.debug_task.take().ok_or("no paused VM expression")?;
-                self.vm
+                self.host
+                    .session_mut()
                     .close_debug_eval(None, &task.module)
                     .map_err(|error| error.to_string())?;
                 Ok(DebugState::Finished(map_vm_outcome(outcome)))
@@ -131,7 +136,7 @@ mod tests {
             final_state,
             Ok(DebugState::Finished(EngineResponse::Output { result: Some(value), .. })) if value == "42"
         ));
-        assert!(!engine.vm.loaded_modules().contains("Repl.View"));
+        assert!(!engine.host.loaded_modules().contains("Repl.View"));
 
         let restarted = engine.debug_action(DebugAction::Start("x + 1".to_owned()));
         assert!(
@@ -142,7 +147,7 @@ mod tests {
             engine.debug_action(DebugAction::Close),
             Ok(DebugState::Closed)
         ));
-        assert!(!engine.vm.loaded_modules().contains("Repl.View"));
+        assert!(!engine.host.loaded_modules().contains("Repl.View"));
         assert!(matches!(
             engine.eval("x", interrupt),
             EngineResponse::Output { result: Some(value), .. } if value == "20 : Int"

@@ -40,6 +40,8 @@ pub mod record_shapes;
 #[forbid(unsafe_code)]
 pub mod reference;
 #[forbid(unsafe_code)]
+pub mod repl_host;
+#[forbid(unsafe_code)]
 #[cfg(not(target_arch = "wasm32"))]
 pub mod runner;
 #[forbid(unsafe_code)]
