@@ -132,6 +132,7 @@ impl LeanIds {
             | Intrinsic::Debug(_)
             | Intrinsic::Bytes(_)
             | Intrinsic::Hash(_)
+            | Intrinsic::Hamt(_)
             | Intrinsic::Json(_)
             | Intrinsic::BigDecimal(_)
             | Intrinsic::RegExp(_)

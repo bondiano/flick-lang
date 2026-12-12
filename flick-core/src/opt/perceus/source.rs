@@ -86,6 +86,7 @@ mod std_functional;
 mod std_graph;
 mod std_graph_ops;
 mod std_hash_map;
+mod std_hash_map_bucket;
 mod std_hash_map_ops;
 mod std_hash_set;
 mod std_host_vm;
@@ -158,7 +159,7 @@ mod tests;
 #[cfg(test)]
 mod tests_host_foreign;
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
 #[cfg(not(target_arch = "wasm32"))]
 use flick_backend_support::specialize::SpecializedProgram;
@@ -547,6 +548,8 @@ fn lower_in<'a>(
         sources,
         external_globals,
         initializers: HashMap::new(),
+        queued_globals: HashSet::new(),
+        pending_globals: VecDeque::new(),
         program: Program::default(),
         next: 0,
         loop_counter: 0,
@@ -558,7 +561,10 @@ fn lower_in<'a>(
         debug_entry: false,
     };
     for root in roots {
-        lower.global(root, None)?;
+        lower.enqueue_global(root, None);
+    }
+    while let Some((name, span)) = lower.pending_globals.pop_front() {
+        lower.global(&name, span)?;
     }
     if allow_foreign_bridge {
         foreign_bridge::resolve_routes(&mut lower.program, lower.bridge_families);
@@ -589,6 +595,8 @@ struct Lower<'a> {
     sources: HashMap<Name, &'a Item>,
     external_globals: BTreeSet<Name>,
     initializers: HashMap<Name, CodeId>,
+    queued_globals: HashSet<Name>,
+    pending_globals: VecDeque<(Name, Option<Span>)>,
     program: Program,
     next: CodeId,
     loop_counter: usize,

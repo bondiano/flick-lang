@@ -250,6 +250,8 @@ fn is_opaque_data(data: &Data) -> bool {
             | Data::CachedInvalidateTask { .. }
             | Data::ExitTask(_)
             | Data::Queue(_)
+            | Data::HamtLeaf { .. }
+            | Data::HamtBranch { .. }
     )
 }
 

@@ -228,6 +228,7 @@ pub const fn const_memory_ir_hash() -> ImageHash {
         b"heap-snap:v1\0",
         b"host-http:v1\0",
         b"native-c-ffi:v1\0",
+        b"hamt:v1\0",
         &iface_bytes,
     ])
 }

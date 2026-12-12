@@ -5,7 +5,6 @@
 //! `:image load`, and reload autosave preserve live `Ref` cells, closures, and
 //! globals without re-running effects.
 
-use std::io::Cursor;
 use std::mem;
 
 use base64::Engine as _;
@@ -65,8 +64,8 @@ impl ReplVmSession {
         repl_meta_cbor: &[u8],
     ) -> Result<Vec<u8>, String> {
         if !interfaces_cbor.is_empty() {
-            let mut cursor = Cursor::new(interfaces_cbor);
-            let interfaces: Vec<Interface> = ciborium::from_reader(&mut cursor)
+            let mut rest = interfaces_cbor;
+            let interfaces: Vec<Interface> = ciborium::from_reader(&mut rest)
                 .map_err(|err| format!("invalid interfaces CBOR: {err}"))?;
             for iface in interfaces {
                 self.inner.register_module_interface(iface);

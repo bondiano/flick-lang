@@ -454,3 +454,40 @@ impl QueueIntrinsic {
         }
     }
 }
+
+/// Pure persistent 32-way HAMT intrinsics for `HashMap` and `HashSet`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum HamtIntrinsic {
+    IsPrimDict,
+    LookupBucket,
+    InsertFresh,
+    SetBucket,
+    Size,
+    Collect,
+    Build,
+    PrimInsert,
+    PrimRemove,
+    PrimGet,
+    PrimHas,
+    PrimInsertMany,
+    PrimRemoveMany,
+    PrimUnion,
+}
+
+impl HamtIntrinsic {
+    pub fn arity(self) -> usize {
+        match self {
+            Self::IsPrimDict | Self::Size => 1,
+            Self::LookupBucket
+            | Self::Collect
+            | Self::PrimRemove
+            | Self::PrimGet
+            | Self::PrimHas
+            | Self::PrimInsertMany
+            | Self::PrimRemoveMany
+            | Self::PrimUnion => 2,
+            Self::SetBucket | Self::Build | Self::PrimInsert => 3,
+            Self::InsertFresh => 4,
+        }
+    }
+}

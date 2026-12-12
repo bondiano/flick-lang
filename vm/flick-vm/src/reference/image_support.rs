@@ -272,6 +272,13 @@ fn push_data_child_refs<'a>(data: &'a Data, out: &mut Vec<&'a Value>) {
             ..
         } => out.push(backing),
         Data::Queue(queue) => queue.push_child_refs(out),
+        Data::HamtLeaf { entries, .. } => {
+            for (k, v) in entries {
+                out.push(k);
+                out.push(v);
+            }
+        }
+        Data::HamtBranch { children, .. } => out.extend(children.iter()),
         _ => {}
     }
 }

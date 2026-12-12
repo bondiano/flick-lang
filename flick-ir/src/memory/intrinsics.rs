@@ -6,9 +6,9 @@ use super::{
     ArbitraryIntrinsic, AsyncIntrinsic, BigDecimalIntrinsic, BigIntIntrinsic, BytesIntrinsic,
     ConfigIntrinsic, CronIntrinsic, CryptoIntrinsic, DateTimeIntrinsic, DebugIntrinsic,
     DurationIntrinsic, FixedWidthIntrinsic, FloatIntrinsic, GenIntrinsic, GraphIntrinsic,
-    HashIntrinsic, HostServiceIntrinsic, IntIntrinsic, JsonIntrinsic, JsonSchemaIntrinsic,
-    LayerIntrinsic, ListIntrinsic, OutcomeIntrinsic, PathIntrinsic, QueueIntrinsic,
-    RecordIntrinsic, RegExpIntrinsic, SchemaIntrinsic, StringIntrinsic,
+    HamtIntrinsic, HashIntrinsic, HostServiceIntrinsic, IntIntrinsic, JsonIntrinsic,
+    JsonSchemaIntrinsic, LayerIntrinsic, ListIntrinsic, OutcomeIntrinsic, PathIntrinsic,
+    QueueIntrinsic, RecordIntrinsic, RegExpIntrinsic, SchemaIntrinsic, StringIntrinsic,
 };
 
 /// Platform-independent operations whose host bindings have a known
@@ -126,6 +126,8 @@ pub enum Intrinsic {
     Bytes(BytesIntrinsic),
     /// Hash combining and HAMT walk-order primitives (`packages/std/src/Hash.fl`).
     Hash(HashIntrinsic),
+    /// Persistent 32-way HAMT primitives (`packages/std/src/Hash{Map,Set}.fl`).
+    Hamt(HamtIntrinsic),
     /// Pure JSON, JSON Pointer, JSON Patch, Formatter, Inspectable, and Version intrinsics.
     Json(JsonIntrinsic),
     /// Exact decimal primitives (`packages/std/src/BigDecimal.fl`).

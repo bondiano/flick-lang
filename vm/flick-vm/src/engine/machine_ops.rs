@@ -18,7 +18,8 @@ impl Machine<'_, '_> {
     ///
     /// Callers must only pass instructions satisfying
     /// [`super::block_table::is_straight_line_batchable`].
-    #[inline]
+    #[cfg_attr(not(target_arch = "wasm32"), inline)]
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     #[expect(
         clippy::too_many_lines,
         reason = "flat straight-line batch dispatch over hot Engine opcodes"
@@ -179,74 +180,26 @@ impl Machine<'_, '_> {
     pub(super) fn step_at(&mut self, code: usize, pc: usize, instr: &Instr) -> Result<(), Error> {
         let base = self.frame().base;
         match instr {
-            Instr::Literal { dst, value } => {
-                self.store_raw_at(base, *dst, RegVal::Value(value.to_value()));
-            }
-            Instr::Move { dst, src } => {
-                let reg = self.take_reg_at(base, *src)?;
-                self.store_reg_at(base, *dst, reg)?;
-            }
-            Instr::Dup { src, dst } => {
-                let reg = self.peek_reg_at(base, *src)?;
-                let dup = match reg {
-                    RegVal::StaticClosure(fn_code) => RegVal::StaticClosure(*fn_code),
-                    RegVal::Value(val) => match val {
-                        Value::Object(_) | Value::Aggregate { .. } | Value::ReuseNull => {
-                            let rep = val.representation();
-                            RegVal::Value(self.heap.dup(&rep)?)
-                        }
-                        scalar => RegVal::Value(scalar.representation()),
-                    },
-                };
-                self.store_raw_at(base, *dst, dup);
-            }
-            Instr::Drop { src } => {
-                let reg = self.take_reg_at(base, *src)?;
-                self.drop_reg(reg)?;
-            }
-            Instr::Binary {
-                dst,
-                op,
-                left,
-                right,
-            } => {
-                let val = self.eval_compute_at(
-                    base,
-                    *op,
-                    ValueSource::Slot(*left),
-                    ValueSource::Slot(*right),
-                )?;
-                self.store_reg_at(base, *dst, RegVal::Value(val))?;
-            }
-            Instr::Compute {
-                dst,
-                op,
-                left,
-                right,
-            } => {
-                let val = self.eval_compute_at(base, *op, *left, *right)?;
-                self.store_reg_at(base, *dst, RegVal::Value(val))?;
-            }
-            Instr::Not { dst, src } => {
-                let val = self.take_value_at(base, *src)?;
-                let Value::Bool(b) = val else {
-                    self.scratch.push(val);
-                    return Err(Error::ExpectedBoolean);
-                };
-                self.store_raw_at(base, *dst, RegVal::Value(Value::Bool(!b)));
-            }
-            Instr::Neg { dst, num, src } => {
-                let val = self.take_value_at(base, *src)?;
-                match (*num, &val) {
-                    (Num::Int, Value::Int(v)) => {
-                        self.store_raw_at(base, *dst, RegVal::Value(Value::Int(v.wrapping_neg())));
-                    }
-                    (Num::Float, Value::Float(v)) => {
-                        self.store_raw_at(base, *dst, RegVal::Value(Value::Float(-v)));
-                    }
-                    _ => self.exec_neg_slow(*dst, *num, val)?,
-                }
-            }
+            Instr::Literal { .. }
+            | Instr::Move { .. }
+            | Instr::Dup { .. }
+            | Instr::Drop { .. }
+            | Instr::Binary { .. }
+            | Instr::Compute { .. }
+            | Instr::Not { .. }
+            | Instr::Neg { .. }
+            | Instr::Construct { .. }
+            | Instr::DropReuse { .. }
+            | Instr::Reuse { .. }
+            | Instr::Project { .. }
+            | Instr::ProjectOwned { .. }
+            | Instr::Record { .. }
+            | Instr::Field { .. }
+            | Instr::FieldSlot { .. }
+            | Instr::Closure { .. }
+            | Instr::ReadCell { .. }
+            | Instr::WriteCell { .. }
+            | Instr::UpdateCell { .. } => return self.exec_batch_instr(base, instr),
             Instr::Jump { target } => {
                 self.frame_mut().pc = *target;
             }
@@ -313,77 +266,6 @@ impl Machine<'_, '_> {
             }
             Instr::ReturnUnit => self.return_reg(RegVal::Value(Value::Unit))?,
             Instr::Global { dst, global } => self.load_global(*global, *dst)?,
-            Instr::Construct {
-                dst,
-                tag,
-                fields,
-                dicts,
-                rep,
-                layout,
-            } => {
-                self.exec_construct(*dst, *tag, fields, dicts, *rep, layout.as_deref())?;
-            }
-            Instr::DropReuse { dst, object } => {
-                let candidate = self.take_value_at(base, *object)?;
-                let token = self.heap.drop_reuse(candidate)?;
-                self.store_raw_at(base, *dst, RegVal::Value(token));
-            }
-            Instr::Reuse {
-                dst,
-                object,
-                tag,
-                fields,
-                dicts,
-                layout,
-            } => {
-                self.exec_reuse(*dst, *object, *tag, fields, dicts, layout.as_deref())?;
-            }
-            Instr::Project { dst, object, field } => {
-                let receiver = self.peek_value_at(base, *object)?.representation();
-                let val = self.heap.project(&receiver, *field)?;
-                self.store_reg_at(base, *dst, RegVal::Value(val))?;
-            }
-            Instr::ProjectOwned { dst, object, field } => {
-                self.stage_slots(&[*object])?;
-                let val = self.heap.project(&self.scratch[0], *field)?;
-                self.finish_primitive(*dst, val)?;
-            }
-            Instr::Record { dst, fields } => self.exec_record(*dst, fields)?,
-            Instr::Field {
-                site,
-                dst,
-                object,
-                field,
-            } => {
-                let receiver = self.peek_value_at(base, *object)?.representation();
-                let val = self.read_record_field(&receiver, field, Some(*site))?;
-                self.store_reg_at(base, *dst, RegVal::Value(val))?;
-            }
-            Instr::FieldSlot {
-                dst,
-                object,
-                field,
-                slot,
-            } => {
-                let value = self.read_record_slot(*object, field, *slot)?;
-                self.store_reg_at(base, *dst, RegVal::Value(value))?;
-            }
-            Instr::Closure {
-                dst,
-                code: fn_code,
-                captures,
-            } => {
-                if captures.is_empty() {
-                    self.store_raw_at(base, *dst, RegVal::StaticClosure(*fn_code));
-                } else {
-                    self.exec_base_closure(*dst, *fn_code, captures)?;
-                }
-            }
-            Instr::ReadCell { dst, var } => self.exec_read_cell_at(base, *dst, *var)?,
-            Instr::WriteCell { var, value } => self.exec_write_cell_at(base, *var, *value)?,
-            Instr::UpdateCell { var, op, right } => {
-                self.exec_update_cell_at(base, *var, *op, *right)?;
-            }
             Instr::MatchFlag {
                 dst,
                 object,

@@ -19,7 +19,7 @@
 //!   - `[132..136]` `magic`: `b"FLKQ"`
 
 use std::fs::File;
-use std::io::{Cursor, Read as _, Seek as _, SeekFrom};
+use std::io::{Read as _, Seek as _, SeekFrom};
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
@@ -367,11 +367,10 @@ fn decode_payload(parsed: &ParsedTrailer, payload: &[u8]) -> Result<LoadedQuickb
     let meta_slice = &payload[..parsed.meta_len];
     let image_slice = &payload[parsed.meta_len..];
     verify_cbor_budget(meta_slice, "quickbin-meta")?;
-    let mut cursor = Cursor::new(meta_slice);
-    let meta: QuickbinMeta = ciborium::from_reader(&mut cursor)
+    let mut rest = meta_slice;
+    let meta: QuickbinMeta = ciborium::from_reader(&mut rest)
         .map_err(|err| ImageError::Corrupt(format!("invalid quickbin metadata: {err}")))?;
-    let consumed = usize::try_from(cursor.position()).unwrap_or(usize::MAX);
-    if consumed != meta_slice.len() {
+    if !rest.is_empty() {
         return Err(ImageError::Corrupt(
             "quickbin metadata has trailing bytes".into(),
         ));

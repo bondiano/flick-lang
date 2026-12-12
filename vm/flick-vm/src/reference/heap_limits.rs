@@ -5,7 +5,7 @@
 const OBJECT_HEADER_BYTES: usize = 64;
 
 /// Deterministic inline cost per owned `Value` slot inside a container object.
-const VALUE_SLOT_BYTES: usize = 16;
+pub(crate) const VALUE_SLOT_BYTES: usize = 16;
 
 #[inline]
 pub(crate) fn value_inline_bytes(value: &Value) -> usize {
@@ -87,6 +87,11 @@ fn data_byte_size(data: &Data) -> usize {
         }
         Data::CliSpec(spec) => spec.byte_size(),
         Data::Queue(queue) => queue.byte_size(),
+        Data::HamtLeaf { entries, .. } => entries
+            .iter()
+            .map(|(k, v)| value_inline_bytes(k).saturating_add(value_inline_bytes(v)))
+            .sum(),
+        Data::HamtBranch { children, .. } => children.len().saturating_mul(VALUE_SLOT_BYTES),
         _ => 0,
     };
     OBJECT_HEADER_BYTES.saturating_add(payload)
@@ -155,6 +160,84 @@ impl Heap {
             .is_some_and(|cap| self.live_bytes.saturating_add(extra_bytes) > cap)
     }
 
+    /// Checks whether growing an in-place object by `extra_bytes` would exceed
+    /// [`Self::byte_limit`], latching `byte_limit_exceeded` and returning
+    /// `Error::LimitExceeded(LimitKind::HeapMemory)` if so.
+    pub(crate) fn reserve_growth_bytes(&mut self, extra_bytes: usize) -> Result<(), Error> {
+        if self.would_exceed_byte_limit(extra_bytes) {
+            self.byte_limit_exceeded = true;
+            return Err(Error::LimitExceeded(LimitKind::HeapMemory));
+        }
+        Ok(())
+    }
+
+    /// Returns whether `id` is a live uniquely-owned object eligible for in-place reuse.
+    #[inline]
+    pub(crate) fn is_unique_reusable(&self, id: ObjectId) -> Result<bool, Error> {
+        if !self.reuse_enabled {
+            return Ok(false);
+        }
+        Ok(self.object(id)?.references == 1)
+    }
+
+    /// Records one in-place reuse event in heap statistics.
+    #[inline]
+    pub(crate) const fn record_reuse(&mut self) {
+        self.stats.reuses += 1;
+    }
+
+    /// Allocates `data` with a precomputed deterministic byte size and ASCII state.
+    pub(crate) fn allocate_with_bytes_and_ascii_state(
+        &mut self,
+        data: Data,
+        bytes: usize,
+        ascii_state: AsciiState,
+    ) -> Value {
+        self.stats.cells_allocated += usize::from(matches!(data, Data::Cell { .. }));
+        self.stats.arenas_allocated += usize::from(matches!(data, Data::Arena { .. }));
+        let (index, generation) = if let Some(index) = self.free_list.pop() {
+            let slot = &mut self.objects[index];
+            slot.object = Some(Object {
+                references: 1,
+                owner_module: self.active_module,
+                ascii_state,
+                bytes,
+                data,
+            });
+            (index, slot.generation)
+        } else {
+            let index = self.objects.len();
+            self.objects.push(Slot {
+                generation: 0,
+                object: Some(Object {
+                    references: 1,
+                    owner_module: self.active_module,
+                    ascii_state,
+                    bytes,
+                    data,
+                }),
+            });
+            (index, 0)
+        };
+        let id = ObjectId {
+            heap: self.identity,
+            index,
+            generation,
+        };
+        self.stats.allocations += 1;
+        self.stats.live_objects += 1;
+        self.stats.peak_live_objects = self.stats.peak_live_objects.max(self.stats.live_objects);
+        self.live_bytes = self.live_bytes.saturating_add(bytes);
+        self.peak_live_bytes = self.peak_live_bytes.max(self.live_bytes);
+        if let Some(cap) = self.byte_limit
+            && self.live_bytes > cap
+        {
+            self.byte_limit_exceeded = true;
+        }
+        self.enforce_utf16_cache_limit();
+        Value::Object(ObjectToken { id })
+    }
+
     /// Allocates `data` if it fits within [`Self::byte_limit`]; otherwise
     /// cleanly releases all child tokens owned by `data` and returns
     /// `Error::LimitExceeded(LimitKind::HeapMemory)` with zero leaks.
@@ -173,7 +256,7 @@ impl Heap {
             self.release_unallocated_data(data)?;
             return Err(Error::LimitExceeded(LimitKind::HeapMemory));
         }
-        Ok(self.allocate_with_ascii_state(data, ascii_state))
+        Ok(self.allocate_with_bytes_and_ascii_state(data, bytes, ascii_state))
     }
 
     fn release_unallocated_data(&mut self, data: Data) -> Result<(), Error> {

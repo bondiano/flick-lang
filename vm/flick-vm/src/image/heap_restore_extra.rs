@@ -58,6 +58,35 @@ impl Restorer<'_, '_> {
         })
     }
 
+    pub(super) fn build_hamt_leaf(
+        &mut self,
+        hash: u32,
+        entries: &[(SnapValue, SnapValue)],
+    ) -> Result<Data, ImageError> {
+        let mut out = Vec::with_capacity(entries.len());
+        for (sk, sv) in entries {
+            let k = match self.materialize_value(sk) {
+                Ok(v) => v,
+                Err(err) => {
+                    let flat: Vec<Value> = out.into_iter().flat_map(|(k, v)| [k, v]).collect();
+                    let _ = self.heap.drop_values(flat);
+                    return Err(err);
+                }
+            };
+            let v = match self.materialize_value(sv) {
+                Ok(v) => v,
+                Err(err) => {
+                    let mut flat: Vec<Value> = out.into_iter().flat_map(|(k, v)| [k, v]).collect();
+                    flat.push(k);
+                    let _ = self.heap.drop_values(flat);
+                    return Err(err);
+                }
+            };
+            out.push((k, v));
+        }
+        Ok(Data::HamtLeaf { hash, entries: out })
+    }
+
     pub(super) fn build_record(
         &mut self,
         fields: &[(String, SnapValue)],
