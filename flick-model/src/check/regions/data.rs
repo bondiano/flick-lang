@@ -49,6 +49,9 @@ impl Checker<'_> {
                 if seen.contains(&p) {
                     return false;
                 }
+                if self.decls.hidden.contains(&p) {
+                    return true;
+                }
                 let Some(fields) = self.fields_of(&p, &args) else {
                     return true;
                 };

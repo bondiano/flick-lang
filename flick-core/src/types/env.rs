@@ -39,6 +39,10 @@ pub struct TypeDef {
     /// type is the backend's own, and its values are not Flick data.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub native: Option<String>,
+    /// `@stores` on a native type: its backend values keep functions, so
+    /// typing gives it hidden storage on every target.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub stores: bool,
     /// The type-level calls over its parameters `$0`, `$1`, … that its
     /// fields or its opaque body wait on: in the IR each is one more type
     /// parameter of the type, which a use passes the answer of.
@@ -57,6 +61,13 @@ static NATIVE: Form = Form::Nominal {
     hidden: false,
 };
 
+/// How typing reads a `@stores` type with `@native when …`: as an opaque type
+/// with hidden storage on every target.
+static NATIVE_HIDDEN: Form = Form::Nominal {
+    literals: Vec::new(),
+    hidden: true,
+};
+
 impl TypeDef {
     /// A definition of `kind` and `form`, without variance or `@native`.
     pub fn of(kind: Kind, form: Form) -> Self {
@@ -65,6 +76,7 @@ impl TypeDef {
             form,
             variance: Vec::new(),
             native: None,
+            stores: false,
             waits: Vec::new(),
             ownership: Ownership::Unrestricted,
         }
@@ -74,7 +86,7 @@ impl TypeDef {
     /// A native type has its constructors only for the bodies that cover it.
     pub fn typing(&self) -> &Form {
         if self.native.is_some() {
-            &NATIVE
+            if self.stores { &NATIVE_HIDDEN } else { &NATIVE }
         } else {
             &self.form
         }

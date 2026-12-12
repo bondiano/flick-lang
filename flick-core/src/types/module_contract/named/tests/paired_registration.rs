@@ -32,6 +32,7 @@ fn paired_registration_rejects_foreign_issued_and_stale_actual_without_scope_wri
                 form: Form::NOMINAL,
                 variance: Vec::new(),
                 native: None,
+                stores: false,
                 waits: Vec::new(),
              ownership: Ownership::Unrestricted, },
         );
@@ -96,6 +97,7 @@ fn paired_actual_dependency_walk_distinguishes_record_tail_keys_from_error_label
                     },
                     variance: Vec::new(),
                     native: None,
+                    stores: false,
                     waits: Vec::new(),
                  ownership: Ownership::Unrestricted, },
             );
@@ -161,6 +163,7 @@ fn paired_copy_and_bound_transport_retain_actual_meta_carriers_and_live_support(
                 },
                 variance: Vec::new(),
                 native: None,
+                stores: false,
                 waits: Vec::new(),
              ownership: Ownership::Unrestricted, },
         );
@@ -346,19 +349,13 @@ fn paired_late_kind_evidence_retries_without_default_or_stale_dependency_cache()
         let role = checker.kinds.fresh();
         checker.env.define_type(
             "Wrapper",
-            TypeDef {
-                kind: Kind::arrow(role.clone(), Kind::Type),
-                form: Form::NOMINAL,
-                variance: Vec::new(),
-                native: None,
-                waits: Vec::new(),
-             ownership: Ownership::Unrestricted, },
+            TypeDef::of(Kind::arrow(role.clone(), Kind::Type), Form::NOMINAL),
         );
         checker.env.define_type(
             "Dependent",
-            TypeDef {
-                kind: Kind::Module,
-                form: Form::ModuleContract {
+            TypeDef::of(
+                Kind::Module,
+                Form::ModuleContract {
                     requirements: vec![R::Value {
                         name: "value".into(),
                         ty: Type::app(
@@ -370,10 +367,7 @@ fn paired_late_kind_evidence_retries_without_default_or_stale_dependency_cache()
                         ),
                     }],
                 },
-                variance: Vec::new(),
-                native: None,
-                waits: Vec::new(),
-             ownership: Ownership::Unrestricted, },
+            ),
         );
         let pair = checker
             .materialize_existential_witness(&Type::con("Probe", "Dependent"), "B")

@@ -552,13 +552,13 @@ their type shows. Like `Live`, the row is not shown in messages or on hover;
 its `scope`, and a row a parameter's data holds is called the hidden row of
 a parameter's data.
 
-A type without constructors, whose values foreign code makes, is such data
-when its declaration says so with `@stores`: its values keep the functions
-they are given. In the standard library `PureCodec`, `Codec` and
-`FieldCodec` are marked, so a field whose default reads a file holds the
-file's region, and a codec made with it does not leave the file's `scope`.
-`@stores` takes no argument and stands only before a type without
-constructors or a body (`FLICK-S014`).
+A type without constructors, whose values foreign code makes, or a native type
+(`@native when`), is such data when its declaration says so with `@stores`: its
+values keep the functions they are given. In the standard library `PureCodec`,
+`Codec` and `FieldCodec` are marked, so a field whose default reads a file holds
+the file's region, and a codec made with it does not leave the file's `scope`.
+`@stores` takes no argument and stands only before a type without constructors
+or a body, or a native type (`FLICK-S014`).
 
 ```flick
 type Handle (r : Region)

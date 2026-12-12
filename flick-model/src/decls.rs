@@ -111,8 +111,9 @@ pub struct Decls {
     /// The values that pass their service rows through, as the checker
     /// judged them or a foreign binding declares.
     pub passes: HashSet<Path>,
-    /// The types without constructors with hidden storage: an opaque ADT
-    /// whose fields hide captures, or a foreign type marked `@stores`.
+    /// The types with hidden storage whose constructors are not checked for it:
+    /// an opaque ADT whose fields hide captures, a foreign type marked `@stores`,
+    /// or a native type marked `@stores`.
     pub hidden: HashSet<Path>,
     /// The sign of each parameter of a declared type, once every module
     /// is added; a type without one is invariant in each.
@@ -181,6 +182,9 @@ impl Decls {
                 }
                 Namespace::Type => {
                     if let Some(def) = &export.definition {
+                        if def.stores {
+                            self.hidden.insert(path.clone());
+                        }
                         self.add_type_export(path, &def.form);
                     }
                 }

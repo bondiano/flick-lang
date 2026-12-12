@@ -334,6 +334,7 @@ fn canonical(e: &Export) -> Export {
             form,
             variance: d.variance.clone(),
             native: d.native.clone(),
+            stores: d.stores,
             waits: Vec::new(),
             ownership: d.ownership,
         }

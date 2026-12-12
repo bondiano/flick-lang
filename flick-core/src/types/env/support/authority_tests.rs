@@ -12,6 +12,7 @@ fn class_definition() -> TypeDef {
          param_ownership: Vec::new(), },
         variance: Vec::new(),
         native: None,
+        stores: false,
         waits: Vec::new(),
      ownership: Ownership::Unrestricted, }
 }
@@ -41,6 +42,7 @@ fn class_support_interface(class_support: bool, dictionary_support: bool) -> Int
                 },
                 variance: Vec::new(),
                 native: None,
+                stores: false,
                 waits: Vec::new(),
              ownership: Ownership::Unrestricted, },
             dictionary_support,
@@ -156,6 +158,7 @@ fn identified_nested_real_class_retains_nominal_dictionary_authority() {
         },
         variance: Vec::new(),
         native: None,
+        stores: false,
         waits: Vec::new(),
      ownership: Ownership::Unrestricted, });
     assert!(read(write(&interface).expect("publishable interface").as_bytes(), "Provider").is_err());
@@ -222,6 +225,7 @@ fn public_service_projections_do_not_acquire_support_authority() {
                 },
                 variance: Vec::new(),
                 native: None,
+                stores: false,
                 waits: Vec::new(),
              ownership: Ownership::Unrestricted, }),
             blocked: None,
@@ -290,6 +294,7 @@ fn nested_nominal_views_establish_companions_not_global_definition_equality() {
                 },
                 variance: Vec::new(),
                 native: None,
+                stores: false,
                 waits: Vec::new(),
              ownership: Ownership::Unrestricted, },
             owner_path: vec![],

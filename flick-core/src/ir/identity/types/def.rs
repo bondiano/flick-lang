@@ -96,6 +96,7 @@ impl Encoder<'_> {
             form,
             variance,
             native,
+            stores,
             waits,
             ownership,
         } = def;
@@ -114,6 +115,7 @@ impl Encoder<'_> {
             encoded_form,
             encoded_variance,
             encoded_native,
+            CborValue::Bool(*stores),
             encoded_waits,
             ownership_tag(*ownership).into(),
         ]))

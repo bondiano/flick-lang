@@ -456,10 +456,14 @@ constructors and the bodies.
 
 Typing reads a native type as the type without constructors it is where its
 condition holds, on every target: its parameters are invariant, `===` does not
-decide its `==`, and it has no hidden storage, so a module types the same
-wherever it is built. The bodies that name its
-constructors stand for its bindings, and are held to what a binding promises of
-the regions its values keep (G4 of the
+decide its `==`, and it has no hidden storage by default, so a module types the
+same wherever it is built. A native type whose backend values retain functions
+they are given, as a codec does, marks its declaration with `@stores`: typing
+then gives it [hidden storage](../regions/#qualifiers) on every target, as it
+does a foreign type marked `@stores`, so bare signatures read its hidden row and
+values holding scoped captures cannot leave their `scope` (`FLICK-G001`). The
+bodies that name its constructors stand for its bindings, and are held to what a
+binding promises of the regions its values keep (G4 of the
 [regions](https://github.com/bondiano/flick-lang/blob/main/docs/formal/regions.md)),
 not checked for them: what a body puts in a value of the type is not bounded by
 the type's qualifier.

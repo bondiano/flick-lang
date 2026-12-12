@@ -40,14 +40,14 @@ impl Checker<'_> {
         }
         self.declare_type_lets(decls);
         self.kind_signatures(decls);
-        // `@stores`: foreign code puts functions in its values (hidden storage)
+        // `@stores`: foreign or native code puts functions in its values (hidden storage)
         for name in makers::marked(decls, self.text, "stores", K::Con) {
-            if let Some(TypeDef {
-                form: Form::Nominal { hidden, .. },
-                ..
-            }) = self.env.type_def_mut(&name)
-            {
-                *hidden = true;
+            if let Some(def) = self.env.type_def_mut(&name) {
+                if def.native.is_some() {
+                    def.stores = true;
+                } else if let Form::Nominal { hidden, .. } = &mut def.form {
+                    *hidden = true;
+                }
             }
         }
         let mut bodies = self.convert_bodies(&pending);
@@ -253,6 +253,7 @@ impl Checker<'_> {
                 },
                 variance: Vec::new(),
                 native: None,
+                stores: false,
                 waits: Vec::new(),
                 ownership: super::ty::Ownership::Unrestricted,
             },

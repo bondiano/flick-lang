@@ -417,6 +417,7 @@ fn kind_and_nominal_module_requirement_forms() {
                 },
                 variance: vec![Variance::Invariant],
                 native: None,
+                stores: false,
                 waits: vec![],
                 ownership: Ownership::Unrestricted,
             })),

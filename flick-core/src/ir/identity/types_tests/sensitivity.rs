@@ -323,6 +323,7 @@ fn distinguishes_typedef_stores_ownership_variance_native_and_waits() {
         },
         variance: vec![Variance::Covariant],
         native: None,
+        stores: false,
         waits: vec![],
         ownership: Ownership::Unrestricted,
     };
@@ -340,6 +341,15 @@ fn distinguishes_typedef_stores_ownership_variance_native_and_waits() {
         },
         TypeDef {
             native: Some("js".into()),
+            ..nominal_base.clone()
+        },
+        TypeDef {
+            native: Some("js".into()),
+            stores: true,
+            ..nominal_base.clone()
+        },
+        TypeDef {
+            stores: true,
             ..nominal_base.clone()
         },
         TypeDef {
