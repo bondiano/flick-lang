@@ -27,6 +27,7 @@ impl Checker<'_> {
         &mut self,
         decl: &Node,
         instance: &Instance,
+        clause_span: Span,
     ) -> Vec<(String, usize, Vec<Dict>)> {
         let Some(((cm, cn), args)) = split(&instance.head) else {
             return Vec::new();
@@ -143,15 +144,13 @@ impl Checker<'_> {
             .collect();
         // a type that derives the class takes every default: at its `deriving`
         let written = decl.kind == K::InstanceDecl;
-        let head = (decl.nodes())
-            .find(|n| {
-                if written {
-                    is_type(n.kind)
-                } else {
-                    n.kind == K::DerivingClause
-                }
-            })
-            .map_or_else(|| self.span(decl), |h| self.span(h));
+        let head = if written {
+            decl.nodes()
+                .find(|n| is_type(n.kind))
+                .map_or_else(|| self.span(decl), |h| self.span(h))
+        } else {
+            clause_span
+        };
         let defaulted: Vec<String> = (info.defaults.iter())
             .filter(|m| !defined.contains(m))
             .cloned()

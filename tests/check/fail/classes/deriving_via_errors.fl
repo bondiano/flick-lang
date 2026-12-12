@@ -1,0 +1,61 @@
+// Invalid `deriving ... via ...` targets, missing strategy instances, missing
+// superclasses, derive arguments, and incompatible representations report at
+// the deriving clause.
+module App.DerivingViaErrors exposing (..)
+
+unboxed type CountSum = CountSum Int
+
+instance Semigroup CountSum =
+  let combine (CountSum a) (CountSum b) = CountSum (a + b)
+
+// Missing strategy instance: `CountSum` has `Semigroup`, not `Monoid`.
+unboxed type NoStrat = NoStrat Int
+  deriving Semigroup, Monoid via CountSum
+
+// Missing superclass: `Monoid` requires `Semigroup`.
+unboxed type ZeroStrat = ZeroStrat Int
+
+instance Semigroup ZeroStrat =
+  let combine (ZeroStrat a) (ZeroStrat b) = ZeroStrat (a + b)
+
+instance Monoid ZeroStrat =
+  let empty = ZeroStrat 0
+
+unboxed type NoSuper = NoSuper Int
+  deriving Monoid via ZeroStrat
+
+// Boxed target cannot derive via.
+type Boxed = Boxed Int
+  deriving Semigroup via CountSum
+
+// Underlying representations differ (`String` vs `Int`).
+unboxed type WrongRep = WrongRep String
+  deriving Semigroup via CountSum
+
+// Derive arguments `{ ... }` are rejected on `via` clauses.
+unboxed type WithArgs = WithArgs Int
+  deriving Semigroup { mode = "sum" } via CountSum
+
+// Refined type sealed constructor cannot be peeled by `via`.
+refined type PosInt = Int where fun n -> n > 0
+
+instance Semigroup PosInt =
+  let combine a _ = a
+
+unboxed type ViaRefined = ViaRefined Int
+  deriving Semigroup via PosInt
+
+// Multi-parameter classes are not supported by `deriving ... via`.
+class PairClass a b =
+  pair_tag : a -> b -> String
+
+unboxed type BadArity = BadArity Int
+  deriving PairClass via CountSum
+
+//~ FLICK-C013 @13:3-13:42 cannot derive `Monoid NoStrat` via `CountSum`: no in-scope instance `Monoid CountSum`
+//~ FLICK-C001 @25:3-25:32 `Monoid NoSuper` needs an instance `Semigroup NoSuper` of its superclass
+//~ FLICK-C013 @29:3-29:34 cannot derive `Semigroup Boxed` via `CountSum`: `Boxed` must be a single-constructor `unboxed type`
+//~ FLICK-C013 @33:3-33:34 cannot derive `Semigroup WrongRep` via `CountSum`
+//~ FLICK-C013 @37:22-37:38 `deriving ... via` does not take derive arguments
+//~ FLICK-C013 @46:3-46:32 cannot derive `Semigroup ViaRefined` via `PosInt`: `PosInt` is a refined type whose sealed constructor cannot be peeled by `via`
+//~ FLICK-C013 @53:3-53:34 cannot derive `PairClass` via `CountSum`: `deriving ... via` supports single-parameter classes

@@ -37,25 +37,24 @@ impl<'a> Checker<'a> {
 
     /// A derived instance builds and matches the type's constructors.
     fn check_represented_deriving(&mut self, decl: &Node) {
-        let (Some(condition), Some(deriving)) = (
-            super::type_native_condition(decl, self.text),
-            decl.nodes().find(|n| n.kind == K::DerivingClause),
-        ) else {
+        let Some(condition) = super::type_native_condition(decl, self.text) else {
             return;
         };
         let name = decl
             .child_tokens()
             .find(|t| t.kind == K::Con)
             .map_or("", |t| t.text(self.text));
-        self.diagnostics.push(Diagnostic::error(
-            codes::F017,
-            format!(
-                "`{name}` cannot derive an instance: a derived instance matches its constructors, \
-                 which are not its values where `{condition}` holds; write the instance over \
-                 functions whose `@native` clauses cover it"
-            ),
-            self.span(deriving),
-        ));
+        for deriving in decl.nodes().filter(|n| n.kind == K::DerivingClause) {
+            self.diagnostics.push(Diagnostic::error(
+                codes::F017,
+                format!(
+                    "`{name}` cannot derive an instance: a derived instance matches its constructors, \
+                     which are not its values where `{condition}` holds; write the instance over \
+                     functions whose `@native` clauses cover it"
+                ),
+                self.span(deriving),
+            ));
+        }
     }
 
     /// Whether the definition around `span` covers `ty`, a native type: its

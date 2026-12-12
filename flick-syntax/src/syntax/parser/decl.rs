@@ -370,6 +370,10 @@ fn deriving(p: &mut Parser) {
     while p.eat(K::Comma) {
         derived(p);
     }
+    if p.at_word("via") {
+        p.bump_as(K::ViaKw);
+        super::types::type_(p);
+    }
     p.complete(m, K::DerivingClause);
 }
 

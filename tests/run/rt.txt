@@ -53,6 +53,7 @@ codegen/default_signatures
 codegen/defaults
 codegen/defect
 codegen/derive_default
+codegen/deriving_via
 codegen/sections
 codegen/section_owners
 codegen/clause_functions

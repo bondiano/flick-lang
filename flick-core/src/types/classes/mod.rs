@@ -19,11 +19,13 @@ mod report;
 mod solve;
 mod solve_support;
 mod variance_match;
+mod via;
 
 pub use flick_ir::Dict;
 pub use matching::{Match, match_type};
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
+pub use via::{ViaDirection, ViaInstance, ViaMethod, ViaTransport};
 
 use super::Checker;
 use super::env::{Form, Fundep};

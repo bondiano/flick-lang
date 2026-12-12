@@ -1,99 +1,16 @@
-use crate::types::ForeignBackendSpec;
 use std::collections::BTreeSet;
 use std::path::Path;
 use std::{env, fs};
 
-use crate::diagnostics::{Diagnostic, Severity, codes};
-use crate::iface::Interface;
-use crate::plugin::derive::builtin_expansion;
-use crate::resolve::{self, Module};
-use crate::source::SourceMap;
-use crate::types::Watched;
-use crate::{syntax, types};
+use crate::diagnostics::codes;
+use crate::types;
 use flick_test_support::files as fixture_files;
 
-/// Checks one self-contained module and lowers it.
-pub(crate) fn lower_text(name: &str, text: &str) -> Result<super::Module, Vec<Diagnostic>> {
-    check_text(name, text).map(|(ir, _)| ir)
-}
-
-/// [`lower_text`] with the module's interface.
-pub(crate) fn check_text(
-    name: &str,
-    text: &str,
-) -> Result<(super::Module, Interface), Vec<Diagnostic>> {
-    check_text_with(name, text, types::builtins())
-}
-
-/// [`check_text`] against the built-in modules `builtins`.
-pub(crate) fn check_text_with(
-    name: &str,
-    text: &str,
-    builtins: &[Interface],
-) -> Result<(super::Module, Interface), Vec<Diagnostic>> {
-    check_text_at(name, text, builtins, types::Thresholds::default())
-}
-
-/// [`check_text_with`] under the lint `thresholds`.
-pub(crate) fn check_text_at(
-    name: &str,
-    text: &str,
-    builtins: &[Interface],
-    thresholds: types::Thresholds,
-) -> Result<(super::Module, Interface), Vec<Diagnostic>> {
-    let mut sources = SourceMap::default();
-    let file = sources.add(format!("{name}.fl"), text);
-    let parse = syntax::parse(text, file);
-    let mut syntax = resolve::module_syntax(&parse.tree, text, file);
-    // a file on its own imports `std`'s prelude, as a run without a project does
-    let prelude = types::std_prelude().filter(|_| builtins.iter().any(|b| b.module == "Std.Base"));
-    if prelude.is_some() {
-        syntax.import_implicitly(types::STD_PRELUDE, file);
-    }
-    let module_name = syntax.header.as_ref().map_or(name, |h| h.name.as_str());
-    let (expansion, derived) = builtin_expansion(text, file, &parse.tree, module_name, &syntax);
-    assert!(derived.is_empty(), "{derived:?}");
-    let module = Module {
-        name: module_name,
-        file,
-        text: expansion.as_ref().map_or(text, |e| &e.text),
-        tree: expansion.as_ref().map_or(&parse.tree, |e| &e.tree),
-        syntax: &syntax,
-        generated: expansion.as_ref().map_or(resolve::NO_GENERATED, |e| e.len),
-    };
-    let builtin = |name: &str| {
-        builtins
-            .iter()
-            .chain(prelude)
-            .find(|i| i.module == name)
-            .cloned()
-    };
-    let (mut interface, mut diagnostics) = resolve::resolve(&module, &builtin);
-    let local = |n: &str| n == module_name;
-    let options = types::Options {
-        local: &local,
-        limits: types::Limits::default(),
-        no_let_assert: false,
-        thresholds,
-        watched: Watched::none(),
-        stages_by_class: false,
-        foreign_backend: ForeignBackendSpec::default_js(),
-        validate_foreign_metadata: true,
-        native_overrides: None,
-        plugin_attributes: &[],
-    };
-    let (more, typing) = types::check_typed(&module, &builtin, builtins, options, &mut interface);
-    diagnostics.extend(parse.diagnostics);
-    diagnostics.extend(more);
-    // lowering needs a module without errors; a lint does not stop it
-    diagnostics.retain(|d| d.severity == Severity::Error);
-    if !diagnostics.is_empty() {
-        return Err(diagnostics);
-    }
-    let mut lowered = super::lower(&module, &typing)?;
-    super::fill_exports(&mut lowered, &interface);
-    Ok((lowered, interface))
-}
+#[path = "check_text.rs"]
+mod check_text;
+#[cfg(feature = "native-project")]
+pub(crate) use check_text::check_text_at;
+pub(crate) use check_text::{check_text, check_text_with, lower_text};
 
 #[test]
 fn every_passing_fixture_lowers() {

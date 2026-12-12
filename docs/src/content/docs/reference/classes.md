@@ -507,6 +507,56 @@ derived like any other, with each field at the type the constructor builds:
 type of a field or holds a dictionary has no derived instance (`FLICK-C013`),
 nor does a GADT have `Generic`; `Schema`, `Url` and `Form` refuse one with
 their own codes.
+
+### Deriving via a strategy
+
+`deriving C1, C2 via Strategy` derives instances of single-parameter classes
+(of kind `Type -> Constraint`, excluding sealed classes) for a single-constructor
+`unboxed type` by forwarding every method through an in-scope, unique instance
+for `Strategy`. A type declaration may stack multiple `deriving` clauses to
+combine structural derives with one or more `via` strategies; `via` is a
+contextual keyword only inside a `deriving` clause and remains an ordinary
+identifier elsewhere.
+
+```flick
+import Monoids exposing (Last(..))
+
+unboxed type CountSum = CountSum Int
+
+instance Semigroup CountSum =
+  let combine (CountSum a) (CountSum b) = CountSum (a + b)
+
+instance Monoid CountSum =
+  let empty = CountSum 0
+
+unboxed type RequestCount = RequestCount Int
+  deriving Eq, Show
+  deriving Semigroup, Monoid via CountSum
+
+unboxed type LatestStatus = LatestStatus (Option String)
+  deriving Semigroup, Monoid via (Last String)
+```
+
+Representation compatibility peels the target by one or more visible `unboxed`
+constructor layers and the strategy by zero or more visible `unboxed` layers
+(expanding transparent aliases only) until their underlying types are identical.
+Peeling stops at `opaque` types across modules, non-opaque wrappers whose
+constructor is not exported, `refined type` sealed constructors, `@native when`
+types, and any multi-constructor, multi-field, GADT, or existential type; a
+wrapper never peels beneath another nominal type constructor.
+
+Each class method is transported structurally by type position: positions
+independent of the class parameter pass unchanged; exact occurrences wrap and
+unwrap; function arrows preserve their stage and captures; tuples, closed
+immutable records, transparent aliases, and pure `Prelude` `Option` and `Result`
+transport componentwise. Mentioning the class parameter inside any other nominal
+type constructor (such as `OrderedSet a`), inside a higher-kinded type variable
+`f a`, in a method's own constraints, or in an effect row is rejected at the
+`deriving` clause (`FLICK-C013`). Superclasses, ownership (`FLICK-C006`),
+overlap (`FLICK-C003`), termination (`FLICK-C007`), and sealed-class rules
+(`FLICK-C012`) apply as for handwritten instances, and `lawful` proof bundles
+certify the derived methods and superclass dictionaries directly.
+
 ## Dictionaries
 
 Each solved constraint records its dictionary at the place that required it:

@@ -354,7 +354,7 @@ fn spelled(root: &Node, text: &str, label: &str) -> Option<u32> {
 /// Whether a type declaration derives `Schema`.
 fn derives_schema(decl: &Node, text: &str) -> bool {
     (decl.nodes())
-        .filter(|n| n.kind == K::DerivingClause)
+        .filter(|n| n.kind == K::DerivingClause && !n.has_token(K::ViaKw))
         .flat_map(Node::child_tokens)
         .any(|t| t.kind == K::Con && t.text(text) == "Schema")
 }

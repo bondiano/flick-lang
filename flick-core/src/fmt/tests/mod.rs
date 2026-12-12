@@ -8,6 +8,7 @@ use flick_test_support::files as fixture_files;
 mod accessors;
 mod clause_fun;
 mod decl;
+mod deriving;
 mod holes;
 mod layout;
 mod let_else;

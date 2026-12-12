@@ -43,6 +43,9 @@ test("contextual effect, sql, and control keywords receive expected TextMate sco
   assert.ok(scopesFor("module Std.Prelude exposing (identity, module List)", "module List").includes("keyword.other.flick"));
   assert.ok(scopesFor("type alias UserId = String", "alias").includes("keyword.other.flick"));
   assert.ok(scopesFor("unboxed type Token = Token String", "unboxed").includes("keyword.other.flick"));
+  assert.ok(scopesFor("  deriving Semigroup, Monoid via CountSum", "deriving").includes("keyword.other.flick"));
+  assert.ok(scopesFor("  deriving Semigroup, Monoid via CountSum", "via").includes("keyword.other.flick"));
+  assert.ok(scopesFor("  deriving Monoid via (Monoids.Last String)", "via").includes("keyword.other.flick"));
   assert.ok(scopesFor("opaque untagged type Method = Get = \"GET\"", "untagged").includes("keyword.other.flick"));
   assert.ok(scopesFor("let mod_val = pack Mod as Sig", "pack").includes("keyword.other.flick"));
   assert.ok(scopesFor("let x = unpack boxed as M, v in v", "unpack").includes("keyword.other.flick"));
@@ -190,6 +193,10 @@ test("word boundaries prevent spurious keyword matches on partial identifiers an
     ["let catch_all = 1", "catch_all"],
     ["let inline = 1", "inline"],
     ["let export = 1", "export"],
+    ["let via = 1", "via"],
+    ["let x = r.via", "via"],
+    ["let via_route = 1", "via_route"],
+    ["type T = { via : Int }", "via"],
   ];
 
   for (const [line, word] of nonKeywordCases) {

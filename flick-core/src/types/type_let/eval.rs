@@ -22,6 +22,7 @@ use memo::{MemoKey, MemoProbe};
 pub(in crate::types) use ops::NAT;
 use ops::truth;
 
+mod env;
 mod fuel;
 mod matching;
 mod memo;
@@ -449,8 +450,8 @@ fn at_hand(term: &Term, env: &[Type], fuel: &mut Fuel<'_>) -> Result<Option<Type
         Term::Lam(lam) => {
             fuel.charge_nodes(1)?;
             applied(Fun::Closure {
+                env: env::prune_env(&lam.body, lam.pat.binds(), env),
                 lam: lam.clone(),
-                env: env.into(),
             })
         }
         _ => return Ok(None),
@@ -465,8 +466,8 @@ fn suspend(term: &Term, env: &[Type], fuel: &mut Fuel<'_>) -> Result<Type, Stop>
     }
     fuel.charge_nodes(1)?;
     Ok(applied(Fun::Thunk {
+        env: env::prune_env(term, 0, env),
         term: Arc::new(term.clone()),
-        env: env.into(),
     }))
 }
 

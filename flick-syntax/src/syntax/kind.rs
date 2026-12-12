@@ -159,6 +159,8 @@ syntax_kinds! {
         /// contract, keywords only there.
         RequireKw,
         EnsureKw,
+        /// `via` after the classes of a `deriving` clause, a keyword only there.
+        ViaKw,
 
         // punctuation and operators
         LParen,

@@ -7,6 +7,7 @@
 use std::collections::HashSet;
 use std::mem;
 
+use super::via::ViaPending;
 use super::{NUMERIC_CLASSES, RECORD_CLASSES, split, vars, which};
 use crate::diagnostics::{Diagnostic, codes};
 use crate::resolve;
@@ -33,6 +34,8 @@ pub struct Declared<'n> {
     pub generic: Option<GenericInfo>,
     /// For the instance of `Enum` of an enum, the enum.
     pub enumerates: Option<String>,
+    /// For `deriving ... via Strategy`, the pending strategy check.
+    pub(super) via: Option<ViaPending>,
 }
 
 impl<'n> Checker<'_> {
@@ -116,6 +119,7 @@ impl<'n> Checker<'_> {
                                 fields: None,
                                 generic: None,
                                 enumerates: None,
+                                via: None,
                             });
                         }
                     }

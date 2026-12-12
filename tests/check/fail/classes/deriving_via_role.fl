@@ -1,0 +1,48 @@
+// Role safety: equal physical layout alone does not permit transporting values
+// underneath nominal type constructors such as `OrderedSet`, or higher-kinded
+// type variables `f a`.
+module App.DerivingViaRole exposing (..)
+
+import OrderedSet exposing (OrderedSet)
+
+unboxed type Descending = Descending Int
+  deriving Eq
+
+instance Ord Descending =
+  let compare (Descending a) (Descending b) = compare b a
+
+class SetCheck a =
+  check_set : a -> Bool
+
+instance SetCheck (OrderedSet Descending) =
+  let check_set _ = true
+
+// Wrapper-level role violation: `OrderedSet Int` cannot be reinterpreted as
+// `OrderedSet Descending`.
+unboxed type AscSet = AscSet (OrderedSet Int)
+  deriving SetCheck via (OrderedSet Descending)
+
+class IndexedSet a =
+  set_size : OrderedSet a -> Int
+
+instance IndexedSet Int =
+  let set_size s = OrderedSet.size s
+
+// Method-level role violation: `OrderedSet a` cannot be transported between
+// `Descending` and `Int`.
+unboxed type ReversedInt = ReversedInt Int
+  deriving IndexedSet via Int
+
+class LiftAny a =
+  inspect_f : forall (f : Type -> Type). f a -> Int
+
+instance LiftAny Int =
+  let inspect_f _ = 0
+
+// Higher-kinded type variable `f a` is rejected conservatively.
+unboxed type WrapInt = WrapInt Int
+  deriving LiftAny via Int
+
+//~ FLICK-C013 @23:3-23:48 cannot derive `SetCheck AscSet` via `OrderedSet Descending`
+//~ FLICK-C013 @34:3-34:30 cannot derive `IndexedSet ReversedInt` via `Int`: method `set_size` uses `a` inside `OrderedSet a`
+//~ FLICK-C013 @44:3-44:27 cannot derive `LiftAny WrapInt` via `Int`: method `inspect_f` uses `a` inside `f a`

@@ -34,6 +34,7 @@ codegen/composition_method
 codegen/deep_recursion
 codegen/defaults
 codegen/derive_default
+codegen/deriving_via
 codegen/default_signatures
 codegen/sections
 codegen/section_owners

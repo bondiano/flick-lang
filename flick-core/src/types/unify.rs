@@ -352,90 +352,6 @@ impl Store {
                 .any(|e| e.level.is_some_and(|l| l > level))
     }
 
-    /// `t` with every bound variable replaced by its solution.
-    pub fn zonk(&self, t: &Type) -> Type {
-        let head = self.head(t);
-        let t = head.as_ref();
-        match t {
-            Type::Meta(_)
-            | Type::Skolem(_)
-            | Type::Con { .. }
-            | Type::Var(_)
-            | Type::Symbol(_)
-            | Type::Error => t.clone(),
-            Type::Union(a, b) => self
-                .normalize(&Type::Union(Box::new(self.zonk(a)), Box::new(self.zonk(b))))
-                .into_type(),
-            Type::Without { row, gone } => {
-                let row = Box::new(self.zonk(row));
-                let gone = gone.iter().map(|label| self.zonk_label(label)).collect();
-                self.normalize(&Type::Without { row, gone }).into_type()
-            }
-            Type::Record(row) | Type::Row(row) => {
-                let row = self.zonk_row(row);
-                if matches!(t, Type::Record(_)) {
-                    Type::Record(row)
-                } else if row.entries.is_empty() && row.tail.is_some() {
-                    *row.tail.expect("checked")
-                } else {
-                    Type::Row(row)
-                }
-            }
-            Type::Captured {
-                ty,
-                captures,
-                value,
-                elided,
-            } => Type::Captured {
-                ty: Box::new(self.zonk(ty)),
-                captures: Box::new(self.zonk(captures)),
-                value: *value,
-                elided: *elided,
-            },
-            _ => t.map_children(&mut |c| self.zonk(c)),
-        }
-    }
-
-    /// A row with nested row tails merged into one entry list.
-    pub fn zonk_row(&self, row: &Row) -> Row {
-        let mut entries: Vec<(Elem, Type)> = row
-            .entries
-            .iter()
-            .map(|(l, t)| {
-                let t = self.zonk(t);
-                (relabel(&self.zonk_label(l), &t), t)
-            })
-            .collect();
-        let mut tail = row.tail.as_ref().map(|t| self.zonk(t));
-        while let Some(Type::Row(inner)) = tail {
-            entries.extend(inner.entries);
-            tail = inner.tail.map(|t| *t);
-        }
-        Row::sort_entries(&mut entries);
-        entries.dedup();
-        Row {
-            entries,
-            tail: tail.map(Box::new),
-            written: row.written,
-        }
-    }
-
-    /// Semantic atoms in omission/provided labels follow their root as well.
-    /// Named field keys and frozen literals are never interpreted as variables.
-    pub(in crate::types) fn zonk_label(&self, label: &Elem) -> Elem {
-        use super::elem::Atom;
-        let atom = match label {
-            Elem::Provided(inner) => return Elem::Provided(Box::new(self.zonk_label(inner))),
-            Elem::Capture(atom) | Elem::Error(atom) | Elem::Service(atom) => atom,
-            Elem::Named(_) | Elem::Live | Elem::ProvidedAny => return label.clone(),
-        };
-        let ty = match atom {
-            Atom::Meta(meta) => Type::Meta(meta.clone()),
-            Atom::Var(_) | Atom::Skolem(_) => return label.clone(),
-        };
-        relabel(label, &self.resolve(&ty))
-    }
-
     /// A row as its labelled entries and the row variables it extends:
     /// `{A | r} + {B | s}` is `A, B` and `r, s`. Repeated labels and tails
     /// count once.
@@ -566,6 +482,7 @@ fn relabel(label: &Elem, t: &Type) -> Elem {
 mod compare;
 mod index;
 mod instances;
+mod zonk;
 
 #[cfg(test)]
 #[path = "unify/spine_tests.rs"]

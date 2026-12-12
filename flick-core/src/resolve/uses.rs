@@ -430,9 +430,11 @@ impl Walker<'_> {
 
     /// `name`, `Con`, `M.name`, `M.N.Con`; a lowercase type name is a type
     /// variable and refers to nothing.
-    /// The classes a `deriving` clause names, each a path between commas.
+    /// The classes a `deriving` clause names, each a path between commas,
+    /// plus the strategy type after `via` when present.
     fn deriving(&mut self, clause: &Node) {
         let tokens: Vec<_> = (clause.child_tokens())
+            .take_while(|t| t.kind != K::ViaKw)
             .filter(|t| matches!(t.kind, K::Con | K::Comma))
             .collect();
         for path in tokens.split(|t| t.kind == K::Comma) {
@@ -450,6 +452,13 @@ impl Walker<'_> {
                 span: Span::new(self.file, first.start, last.end),
                 top: self.top,
             });
+        }
+        if clause.has_token(K::ViaKw) {
+            for child in clause.nodes() {
+                if child.kind != K::DerivingArgs {
+                    self.walk(child);
+                }
+            }
         }
     }
 

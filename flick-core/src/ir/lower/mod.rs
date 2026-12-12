@@ -42,6 +42,7 @@ mod sections;
 mod storage_primitive;
 mod type_items;
 mod types;
+mod via;
 mod wire;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -104,11 +105,17 @@ fn lower_inner<'a>(
             }
             (None, Some(generic), _) => generic::methods(generic, span),
             (None, None, Some(ty)) => enums::methods(&info.module, ty, span),
-            (None, None, None) => module
-                .tree
-                .nodes()
-                .find(|n| n.kind == K::InstanceDecl && n.range() == info.span)
-                .map_or_default(|decl| lower.methods(decl, &info.name)),
+            (None, None, None) => {
+                if let Some(via_info) = typing.via_instances.get(&info.name) {
+                    via::methods(via_info, span)
+                } else {
+                    module
+                        .tree
+                        .nodes()
+                        .find(|n| n.kind == K::InstanceDecl && n.range() == info.span)
+                        .map_or_default(|decl| lower.methods(decl, &info.name))
+                }
+            }
         };
         items.push(Item {
             kind: ItemKind::Instance {

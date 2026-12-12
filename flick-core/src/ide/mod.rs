@@ -554,3 +554,5 @@ mod use_tests;
 mod variable_hover_tests;
 #[cfg(test)]
 mod variance_hover_tests;
+#[cfg(test)]
+mod via_tests;

@@ -1,0 +1,25 @@
+module App.Hidden exposing (OpaqueCount, SecretCount, PublicCount(..))
+
+opaque unboxed type OpaqueCount = OpaqueCount Int
+
+instance Semigroup OpaqueCount =
+  let combine (OpaqueCount a) (OpaqueCount b) = OpaqueCount (a + b)
+
+instance Monoid OpaqueCount =
+  let empty = OpaqueCount 0
+
+unboxed type SecretCount = SecretCount Int
+
+instance Semigroup SecretCount =
+  let combine (SecretCount a) (SecretCount b) = SecretCount (a + b)
+
+instance Monoid SecretCount =
+  let empty = SecretCount 0
+
+unboxed type PublicCount = PublicCount Int
+
+instance Semigroup PublicCount =
+  let combine (PublicCount a) (PublicCount b) = PublicCount (a + b)
+
+instance Monoid PublicCount =
+  let empty = PublicCount 0

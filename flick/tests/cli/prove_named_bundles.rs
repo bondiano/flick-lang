@@ -129,3 +129,144 @@ fn a_named_dictionary_of_another_module_is_certified_and_rechecked() {
     let (code, stderr) = prove(&dir);
     assert_eq!(code, Some(0), "{stderr}");
 }
+
+const VIA_DOMAIN: &str = "module App.Counts exposing (..)
+
+import Monoids exposing (Last(..))
+
+unboxed type FlagOr = FlagOr Bool
+
+instance Semigroup FlagOr =
+  let combine a b =
+    match a with
+    | FlagOr true -> FlagOr true
+    | FlagOr false -> b
+
+instance Monoid FlagOr =
+  let empty = FlagOr false
+
+unboxed type RequestCount = RequestCount Bool
+  deriving Semigroup, Monoid via FlagOr
+
+unboxed type LatestStatus = LatestStatus (Option String)
+  deriving Semigroup, Monoid via (Last String)
+
+request_semigroup : Semigroup.Dict RequestCount
+let request_semigroup = Semigroup.dictionary { combine = combine }
+
+request_monoid : Monoid.Dict RequestCount
+let request_monoid = Monoid.dictionary { Semigroup = request_semigroup; empty = empty }
+";
+
+const VIA_LAWS: &str = "module App.CountLaws exposing (..)
+
+import App.Counts exposing (..)
+
+proof count_assoc (x : RequestCount) (y : RequestCount) (z : RequestCount)
+where equal (combine (combine x y) z) (combine x (combine y z)) =
+  match x with
+  | RequestCount xb ->
+    match xb with
+    | true -> refl
+    | false ->
+      match y with
+      | RequestCount yb ->
+        match yb with
+        | true -> refl
+        | false ->
+          match z with
+          | RequestCount _ -> refl
+
+proof count_left (x : RequestCount)
+where equal (combine empty x) x =
+  match x with
+  | RequestCount xb ->
+    match xb with
+    | true -> refl
+    | false -> refl
+
+proof count_right (x : RequestCount)
+where equal (combine x empty) x =
+  match x with
+  | RequestCount xb ->
+    match xb with
+    | true -> refl
+    | false -> refl
+
+proof request_count_monoid where lawful Monoid RequestCount = {
+  Semigroup = { associativity = count_assoc }
+  left_identity = count_left
+  right_identity = count_right
+}
+
+proof named_request_count_monoid where lawful Monoid RequestCount from request_monoid = {
+  Semigroup = { associativity = count_assoc }
+  left_identity = count_left
+  right_identity = count_right
+}
+
+proof latest_assoc (x : LatestStatus) (y : LatestStatus) (z : LatestStatus)
+where equal (combine (combine x y) z) (combine x (combine y z)) =
+  match z with
+  | LatestStatus zo ->
+    match zo with
+    | Some _ -> refl
+    | None ->
+      match y with
+      | LatestStatus yo ->
+        match yo with
+        | Some _ -> refl
+        | None ->
+          match x with
+          | LatestStatus _ -> refl
+
+proof latest_left (x : LatestStatus)
+where equal (combine empty x) x =
+  match x with
+  | LatestStatus xo ->
+    match xo with
+    | Some _ -> refl
+    | None -> refl
+
+proof latest_right (x : LatestStatus)
+where equal (combine x empty) x =
+  match x with
+  | LatestStatus xo ->
+    match xo with
+    | Some _ -> refl
+    | None -> refl
+
+proof latest_status_monoid where lawful Monoid LatestStatus = {
+  Semigroup = { associativity = latest_assoc }
+  left_identity = latest_left
+  right_identity = latest_right
+}
+";
+
+#[test]
+fn deriving_via_monoid_and_superclass_are_certified_by_law_bundles() {
+    let dir = project(
+        "deriving_via_bundle",
+        &[
+            ("flick.toml", LIB),
+            ("src/App/Counts.fl", VIA_DOMAIN),
+            ("proofs/App/CountLaws.fl", VIA_LAWS),
+        ],
+    );
+    let (code, stderr) = prove(&dir);
+    assert_eq!(code, Some(0), "{stderr}");
+    assert!(!stderr.contains("FLICK-"), "{stderr}");
+
+    // Changing the strategy's `empty` to a non-identity invalidates the derived
+    // `Monoid RequestCount` law certificate (both instance and named bundle).
+    let counts = dir.join("src/App/Counts.fl");
+    let broken = VIA_DOMAIN.replace("let empty = FlagOr false", "let empty = FlagOr true");
+    assert_ne!(broken, VIA_DOMAIN);
+    fs::write(&counts, broken).expect("break strategy");
+    let (code, stderr) = prove(&dir);
+    assert_eq!(code, Some(1), "{stderr}");
+    assert!(
+        stderr.contains("FLICK-T080") && stderr.contains("`count_left` is false"),
+        "{stderr}"
+    );
+}
