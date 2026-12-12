@@ -325,6 +325,9 @@ impl<'a> Gen<'a> {
         {
             return Some(lt);
         }
+        if let Some(st) = self.stream_or_runtime_result_ty(e, extra) {
+            return Some(st);
+        }
         let (_, types, params) = self.typed_head(head)?;
         (given == params).then(|| types.result().cloned()).flatten()
     }

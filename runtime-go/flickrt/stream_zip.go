@@ -36,9 +36,9 @@ func joinBoth(fb *Fiber, fibers *fiberSet, left, right Pull) (Value, Value) {
 // streamZipWithArray zips chunk by chunk: `f` gives the output and what is
 // left of either side, which waits for the other's next chunk.
 func streamZipWithArray(left, right *Stream, f func(fb *Fiber, l, r []Value) ([]Value, []Value, []Value)) *Stream {
-	return &Stream{fromTransformBracket(func(fb *Fiber, _ Pull, scope, _ *Owner) Pull {
-		pullLeft := toPullScoped(fb, left.ch, scope)
-		pullRight := toPullScoped(fb, right.ch, scope)
+	return &Stream{ch: fromTransformBracket(func(fb *Fiber, _ Pull, scope, _ *Owner) Pull {
+		pullLeft := toPullScoped(fb, left.channel(), scope)
+		pullRight := toPullScoped(fb, right.channel(), scope)
 		fibers := runIn(fb, scope)
 		var leftArray, rightArray []Value
 		return func(fb *Fiber) Value {
@@ -201,14 +201,14 @@ func StreamZipWithPreviousAndNext(s Value) Value {
 // order, whenever one emits once each has; a stream that ends without
 // emitting ends the zip.
 func streamZipLatestAll(streams []Value) *Stream {
-	return &Stream{channelSuspend(func(*Fiber) *Channel {
+	return &Stream{ch: channelSuspend(func(*Fiber) *Channel {
 		var mu sync.Mutex
 		latest := make([]Value, len(streams))
 		emitted := map[int]bool{}
 		ready, empty := newLatch(), newLatch()
 		channels := make([]Value, len(streams))
 		for i, s := range streams {
-			each := channelMap(channelFlattenArray(streamOf(s).ch), func(fb *Fiber, a Value) Value {
+			each := channelMap(channelFlattenArray(streamOf(s).channel()), func(fb *Fiber, a Value) Value {
 				mu.Lock()
 				latest[i] = a
 				if !emitted[i] {

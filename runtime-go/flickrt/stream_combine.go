@@ -31,8 +31,8 @@ func streamFlatMapPar(self *Stream, f func(fb *Fiber, a Value) *Stream, options 
 	if b, ok := some(o.Get("bufferSize")); ok {
 		bufferSize = int(b.(int32))
 	}
-	inner := channelMap(channelFlattenArray(self.ch), func(fb *Fiber, a Value) Value { return f(fb, a).ch })
-	return &Stream{channelMergeAll(inner, n, bufferSize, false)}
+	inner := channelMap(channelFlattenArray(self.channel()), func(fb *Fiber, a Value) Value { return f(fb, a).channel() })
+	return &Stream{ch: channelMergeAll(inner, n, bufferSize, false)}
 }
 
 func StreamFlatMapPar(options, f, s Value) Value {
@@ -40,8 +40,8 @@ func StreamFlatMapPar(options, f, s Value) Value {
 }
 
 func StreamSwitchMap(f, s Value) Value {
-	inner := channelMap(channelFlattenArray(streamOf(s).ch), func(fb *Fiber, a Value) Value { return streamOf(Apply(fb, f, a)).ch })
-	return &Stream{channelMergeAll(inner, 1, 16, true)}
+	inner := channelMap(channelFlattenArray(streamOf(s).channel()), func(fb *Fiber, a Value) Value { return streamOf(Apply(fb, f, a)).channel() })
+	return &Stream{ch: channelMergeAll(inner, 1, 16, true)}
 }
 
 func StreamFlatten(s Value) Value {
@@ -63,10 +63,10 @@ func streamMergeEffect(self *Stream, task func(fb *Fiber)) *Stream {
 		task(fb)
 		return halt(Unit)
 	})
-	return &Stream{channelMerge(self.ch, drained, "left")}
+	return &Stream{ch: channelMerge(self.channel(), drained, "left")}
 }
 
-func runDrainOf(s *Stream) func(fb *Fiber) { return func(fb *Fiber) { runDrain(fb, s.ch) } }
+func runDrainOf(s *Stream) func(fb *Fiber) { return func(fb *Fiber) { runDrain(fb, s.channel()) } }
 
 func StreamDrainFork(that, s Value) Value {
 	return streamMergeEffect(streamOf(s), runDrainOf(streamOf(that)))
@@ -88,8 +88,8 @@ func StreamRepeat(sched, s Value) Value {
 // schedule, given the element, goes on.
 func StreamRepeatElements(sched, s Value) Value {
 	schedule, self := scheduleOf(sched), streamOf(s)
-	return &Stream{fromTransform(func(fb *Fiber, upstream Pull, scope *Owner) Pull {
-		pullElement := channelFlattenArray(self.ch).transform(fb, upstream, scope)
+	return &Stream{ch: fromTransform(func(fb *Fiber, upstream Pull, scope *Owner) Pull {
+		pullElement := channelFlattenArray(self.channel()).transform(fb, upstream, scope)
 		var pullRepeat, pull Pull
 		pull = func(fb *Fiber) Value {
 			element := pullElement(fb)
@@ -118,18 +118,18 @@ func StreamForever(s Value) Value {
 }
 
 func StreamSchedule(sched, s Value) Value {
-	scheduled := channelSchedule(channelFlattenArray(streamOf(s).ch), scheduleOf(sched))
-	return &Stream{channelMap(scheduled, func(_ *Fiber, a Value) Value { return []Value{a} })}
+	scheduled := channelSchedule(channelFlattenArray(streamOf(s).channel()), scheduleOf(sched))
+	return &Stream{ch: channelMap(scheduled, func(_ *Fiber, a Value) Value { return []Value{a} })}
 }
 
 func StreamMerge(that, s Value) Value {
-	return &Stream{channelMerge(streamOf(s).ch, streamOf(that).ch, "both")}
+	return &Stream{ch: channelMerge(streamOf(s).channel(), streamOf(that).channel(), "both")}
 }
 
 // StreamMergeWith ends as the strategy says, `Left` being this stream.
 func StreamMergeWith(strategy, that, s Value) Value {
 	side := strings.ToLower(ConstructorName(strategy.(*Data).Tag))
-	return &Stream{channelMerge(streamOf(s).ch, streamOf(that).ch, side)}
+	return &Stream{ch: channelMerge(streamOf(s).channel(), streamOf(that).channel(), side)}
 }
 
 func StreamMergeResult(that, s Value) Value {
@@ -159,7 +159,7 @@ func StreamCrossWith(right, f, s Value) Value {
 // streamRaceAll pulls each stream in a scope of its own; the first to emit
 // wins, the others are interrupted and their scopes closed.
 func streamRaceAll(streams []Value) *Stream {
-	return &Stream{fromTransform(func(_ *Fiber, _ Pull, scope *Owner) Pull {
+	return &Stream{ch: fromTransform(func(_ *Fiber, _ Pull, scope *Owner) Pull {
 		var mu sync.Mutex
 		var winner Pull
 		won := func() Pull {
@@ -174,7 +174,7 @@ func streamRaceAll(streams []Value) *Stream {
 					childScope := forkScope(fb, scope)
 					var pull Pull
 					chunk, c := catch(func() Value {
-						pull = toPullScoped(fb, streamOf(s).ch, childScope)
+						pull = toPullScoped(fb, streamOf(s).channel(), childScope)
 						return pull(fb)
 					})
 					return masked(fb, fb.state.mask+1, func() Value {
@@ -211,7 +211,7 @@ func StreamRaceAll(streams Value) Value { return streamRaceAll(List(streams)) }
 func StreamRace(that, s Value) Value { return streamRaceAll([]Value{s, that}) }
 
 // alternating is the stream of true, false, true and so on without end.
-var alternating = &Stream{fromPull(func(*Fiber) Pull {
+var alternating = &Stream{ch: fromPull(func(*Fiber) Pull {
 	return func(*Fiber) Value {
 		chunk := make([]Value, streamChunkSize)
 		for i := range chunk {
@@ -227,8 +227,8 @@ func StreamInterleave(that, s Value) Value { return StreamInterleaveWith(that, a
 // `that` for each `false`, skipping a side that ended.
 func StreamInterleaveWith(that, decider, s Value) Value {
 	self := streamOf(s)
-	return &Stream{fromTransform(func(fb *Fiber, upstream Pull, scope *Owner) Pull {
-		pullDecider := channelFlattenArray(streamOf(decider).ch).transform(fb, upstream, scope)
+	return &Stream{ch: fromTransform(func(fb *Fiber, upstream Pull, scope *Owner) Pull {
+		pullDecider := channelFlattenArray(streamOf(decider).channel()).transform(fb, upstream, scope)
 		leftDone, rightDone := false, false
 		side := func(p Pull, ended *bool) func(fb *Fiber) (Value, bool) {
 			return func(fb *Fiber) (Value, bool) {
@@ -240,8 +240,8 @@ func StreamInterleaveWith(that, decider, s Value) Value {
 				return v, ok
 			}
 		}
-		pullLeft := side(channelFlattenArray(self.ch).transform(fb, upstream, scope), &leftDone)
-		pullRight := side(channelFlattenArray(streamOf(that).ch).transform(fb, upstream, scope), &rightDone)
+		pullLeft := side(channelFlattenArray(self.channel()).transform(fb, upstream, scope), &leftDone)
+		pullRight := side(channelFlattenArray(streamOf(that).channel()).transform(fb, upstream, scope), &rightDone)
 		return func(fb *Fiber) Value {
 			for {
 				if leftDone && rightDone {
@@ -291,7 +291,7 @@ func streamTimeoutOrElse(self *Stream, d *Duration, orElse func(fb *Fiber) *Stre
 		var mu sync.Mutex
 		deadline, pulling := 0.0, false
 		latch := newLatch()
-		left := transformPull(self.ch, func(_ *Fiber, pull Pull, _ *Owner) Pull {
+		left := transformPull(self.channel(), func(_ *Fiber, pull Pull, _ *Owner) Pull {
 			return func(fb *Fiber) Value {
 				mu.Lock()
 				deadline, pulling = clock.millis()+ms, true
@@ -324,7 +324,7 @@ func streamTimeoutOrElse(self *Stream, d *Duration, orElse func(fb *Fiber) *Stre
 				panic(&Failure{&Cause{kind: causeDie, defect: "timeout", err: timedOut}})
 			}
 		})
-		return &Stream{channelMerge(left, right, "left")}
+		return &Stream{ch: channelMerge(left, right, "left")}
 	})
 	return streamCatchCause(timed, func(fb *Fiber, c *Cause) *Stream {
 		for _, r := range c.reasons() {

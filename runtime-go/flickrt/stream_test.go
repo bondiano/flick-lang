@@ -32,7 +32,7 @@ func TestUnorderedMapEffectParEmitsAllOfItsElements(t *testing.T) {
 }
 
 func TestRaceAllEmitsTheStreamThatEmitsFirst(t *testing.T) {
-	s := streamRaceAll([]Value{&Stream{channelNever}, chunkStream(ints(1, 2))})
+	s := streamRaceAll([]Value{&Stream{ch: channelNever}, chunkStream(ints(1, 2))})
 	if got := List(StreamRunCollect(rootFiber(), s)); !slices.Equal(got, ints(1, 2)) {
 		t.Errorf("collected %v", got)
 	}

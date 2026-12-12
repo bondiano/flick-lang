@@ -10,51 +10,53 @@ import (
 // sequential and concurrent maps, threaded states, recovery and the
 // latches their fibers meet at.
 
-func onChannel(s Value, f func(self *Channel) *Channel) Value { return &Stream{f(streamOf(s).ch)} }
+func onChannel(s Value, f func(self *Channel) *Channel) Value {
+	return &Stream{ch: f(streamOf(s).channel())}
+}
 
 // streamFlatMap is the sequential `flatMap`: the stream of each element,
 // one after the other.
 func streamFlatMap(self *Stream, f func(fb *Fiber, a Value) *Stream) *Stream {
-	return &Stream{channelFlatMap(channelFlattenArray(self.ch), func(fb *Fiber, a Value) *Channel { return f(fb, a).ch })}
+	return &Stream{ch: channelFlatMap(channelFlattenArray(self.channel()), func(fb *Fiber, a Value) *Channel { return f(fb, a).channel() })}
 }
 
 // streamSuspend is the stream `f` makes each time it runs.
 func streamSuspend(f func(fb *Fiber) *Stream) *Stream {
-	return &Stream{channelSuspend(func(fb *Fiber) *Channel { return f(fb).ch })}
+	return &Stream{ch: channelSuspend(func(fb *Fiber) *Channel { return f(fb).channel() })}
 }
 
-func streamFailCause(c *Cause) *Stream { return &Stream{channelFailCause(c)} }
+func streamFailCause(c *Cause) *Stream { return &Stream{ch: channelFailCause(c)} }
 
 func streamFail(err Value) *Stream { return streamFailCause(&Cause{kind: causeFail, err: err}) }
 
 // streamFromPullOf is the stream whose pull is `p`.
-func streamFromPullOf(p Pull) *Stream { return &Stream{channelFromPullOf(p)} }
+func streamFromPullOf(p Pull) *Stream { return &Stream{ch: channelFromPullOf(p)} }
 
 // streamConcat is `self` and then `that`, each in a scope of its own.
 func streamConcat(self, that *Stream) *Stream {
-	return &Stream{channelFlatMap(channelFromArray([]Value{self.ch, that.ch}),
+	return &Stream{ch: channelFlatMap(channelFromArray([]Value{self.channel(), that.channel()}),
 		func(_ *Fiber, c Value) *Channel { return c.(*Channel) })}
 }
 
 func streamCatchCause(self *Stream, f func(fb *Fiber, c *Cause) *Stream) *Stream {
-	return &Stream{channelCatchCause(self.ch, func(fb *Fiber, c *Cause) *Channel { return f(fb, c).ch })}
+	return &Stream{ch: channelCatchCause(self.channel(), func(fb *Fiber, c *Cause) *Channel { return f(fb, c).channel() })}
 }
 
 func streamCatchError(self *Stream, f func(fb *Fiber, err Value) *Stream) *Stream {
-	return &Stream{channelCatchError(self.ch, func(fb *Fiber, err Value) *Channel { return f(fb, err).ch })}
+	return &Stream{ch: channelCatchError(self.channel(), func(fb *Fiber, err Value) *Channel { return f(fb, err).channel() })}
 }
 
 // streamMapEffect is `mapEffect`: each element's result a chunk of its
 // own, `n` (at most; 1 or less: in turn) at once.
 func streamMapEffect(self *Stream, f func(fb *Fiber, a Value) Value, n int, unordered bool) *Stream {
-	elements := channelFlattenArray(self.ch)
+	elements := channelFlattenArray(self.channel())
 	var mapped *Channel
 	if n <= 1 {
 		mapped = channelMap(elements, f)
 	} else {
 		mapped = channelMapEffectPar(elements, f, n, unordered)
 	}
-	return &Stream{channelMap(mapped, func(_ *Fiber, b Value) Value { return []Value{b} })}
+	return &Stream{ch: channelMap(mapped, func(_ *Fiber, b Value) Value { return []Value{b} })}
 }
 
 // concurrencyOf is a concurrency option, `None` being no bound.
@@ -240,7 +242,7 @@ func streamMapAccumArray(self *Stream, initial func(fb *Fiber) Value, f func(fb 
 	if onHalt != nil {
 		last = func(fb *Fiber, s Value) []Value { return nonEmptyChunk(onHalt(fb, s)) }
 	}
-	return &Stream{channelMapAccumHalt(self.ch, initial, func(fb *Fiber, s, o Value) (Value, []Value) {
+	return &Stream{ch: channelMapAccumHalt(self.channel(), initial, func(fb *Fiber, s, o Value) (Value, []Value) {
 		s, values := f(fb, s, o.([]Value))
 		return s, nonEmptyChunk(values)
 	}, last)}

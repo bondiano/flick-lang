@@ -170,7 +170,7 @@ func sinkEndOf(end Value) (Value, []Value) {
 // the sink's scope.
 func SinkMake(f Value) Value {
 	return sinkFromTransform(func(fb *Fiber, upstream Pull, scope *Owner) (Value, []Value) {
-		input := &Stream{channelFromPullOf(upstream)}
+		input := &Stream{ch: channelFromPullOf(upstream)}
 		return endOf(Run(Within(fb, scope), Apply(fb, f, input)))
 	})
 }

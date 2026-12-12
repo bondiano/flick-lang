@@ -562,5 +562,5 @@ func PubSubRemaining(fb *Fiber, sub Value) Value { return int32(subscriptionOf(s
 // StreamFromSubscription is the chunks of messages there are, as they
 // come.
 func StreamFromSubscription(sub Value) Value {
-	return &Stream{channelFromSubscriptionArray(subscriptionOf(sub))}
+	return &Stream{ch: channelFromSubscriptionArray(subscriptionOf(sub))}
 }
