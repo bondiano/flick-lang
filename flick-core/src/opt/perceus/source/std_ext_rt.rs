@@ -2,8 +2,8 @@
 
 use flick_ir::memory::{
     ArbitraryIntrinsic, AsyncIntrinsic, BigDecimalIntrinsic, BigIntIntrinsic, BytesIntrinsic,
-    ConfigIntrinsic, DateTimeIntrinsic, DurationIntrinsic, GraphIntrinsic, HostPrimitive,
-    Intrinsic, LayerIntrinsic, PathIntrinsic, QueueIntrinsic, StringIntrinsic,
+    ConfigIntrinsic, DateTimeIntrinsic, DurationIntrinsic, GraphIntrinsic, HamtIntrinsic,
+    HostPrimitive, Intrinsic, LayerIntrinsic, PathIntrinsic, QueueIntrinsic, StringIntrinsic,
 };
 
 pub(super) fn ext_rt_intrinsic(name: &str) -> Option<Intrinsic> {
@@ -51,8 +51,43 @@ pub(super) fn ext_rt_intrinsic(name: &str) -> Option<Intrinsic> {
         "Config" => config_intrinsic_by_name(op).map(Intrinsic::Config),
         "Arbitrary" => arbitrary_intrinsic_by_name(op).map(Intrinsic::Arbitrary),
         "Queue" => queue_intrinsic_by_name(op).map(Intrinsic::Queue),
+        "Hamt" => hamt_intrinsic_by_name(op).map(Intrinsic::Hamt),
         _ => None,
     }
+}
+
+pub(super) fn hamt_intrinsic_by_name(name: &str) -> Option<HamtIntrinsic> {
+    use HamtIntrinsic as H;
+    Some(match name {
+        "IsPrimDict" => H::IsPrimDict,
+        "LookupBucket" => H::LookupBucket,
+        "InsertFresh" => H::InsertFresh,
+        "SetBucket" => H::SetBucket,
+        "Size" => H::Size,
+        "IsEmpty" => H::IsEmpty,
+        "ToList" => H::ToList,
+        "Keys" => H::Keys,
+        "Values" => H::Values,
+        "ToHashedEntries" => H::ToHashedEntries,
+        "BuildMap" => H::BuildMap,
+        "BuildSet" => H::BuildSet,
+        "PrimMapInsert" => H::PrimMapInsert,
+        "PrimMapInsertHash" => H::PrimMapInsertHash,
+        "PrimMapRemove" => H::PrimMapRemove,
+        "PrimMapRemoveHash" => H::PrimMapRemoveHash,
+        "PrimGet" => H::PrimGet,
+        "PrimGetHash" => H::PrimGetHash,
+        "PrimHas" => H::PrimHas,
+        "PrimHasHash" => H::PrimHasHash,
+        "PrimMapInsertMany" => H::PrimMapInsertMany,
+        "PrimMapRemoveMany" => H::PrimMapRemoveMany,
+        "PrimMapUnion" => H::PrimMapUnion,
+        "PrimSetInsert" => H::PrimSetInsert,
+        "PrimSetRemove" => H::PrimSetRemove,
+        "PrimSetInsertMany" => H::PrimSetInsertMany,
+        "PrimSetUnion" => H::PrimSetUnion,
+        _ => return None,
+    })
 }
 
 fn layer_intrinsic_by_name(name: &str) -> Option<LayerIntrinsic> {

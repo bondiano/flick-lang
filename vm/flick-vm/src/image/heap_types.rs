@@ -297,6 +297,14 @@ pub(crate) enum SnapObject {
     },
     CliSpec(Box<SnapCliSpec>),
     CliMulti(SnapCliMultiplicity),
+    HamtLeaf {
+        hash: u32,
+        entries: Vec<(SnapValue, SnapValue)>,
+    },
+    HamtBranch {
+        bitmap: u32,
+        children: Vec<SnapValue>,
+    },
 }
 
 /// Identifies VM-internal constructor tags that back live OS/host resources

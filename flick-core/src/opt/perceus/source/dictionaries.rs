@@ -2,8 +2,8 @@
 use flick_ir::default_method;
 
 use super::{
-    Code, Dict, Env, Expr, ExprKind, InstanceInfo, Local, Lower, LowerError, Operation, Param, Pat,
-    Span, Stage, ValueRep, abstract_params, dictionary, given, memory,
+    Code, Dict, Env, Expr, ExprKind, InstanceInfo, Lit, Local, Lower, LowerError, Operation, Param,
+    Pat, Span, Stage, ValueRep, abstract_params, dictionary, given, memory,
 };
 
 impl Lower<'_> {
@@ -74,8 +74,44 @@ impl Lower<'_> {
             let getter = self.lambda(&[self_param()], &body, &env, None, block, span)?;
             entries.push((format!("${class}"), memory::DictionaryEntry::Getter(getter)));
         }
+        if is_primitive_hash_instance(info, methods) {
+            let marker = block.emit(Operation::Literal(Lit::Bool(true)), span)?;
+            entries.push(("$prim_hash".into(), memory::DictionaryEntry::Value(marker)));
+        }
         block.emit(Operation::Dictionary { entries }, span)
     }
+}
+
+fn is_primitive_hash_instance(info: &InstanceInfo, methods: &[(String, Expr)]) -> bool {
+    if info.module != "Instances" || info.class.1 != "Hash" || !info.context.is_empty() {
+        return false;
+    }
+    let Some((_, expr)) = methods.iter().find(|(name, _)| name == "hash") else {
+        return false;
+    };
+    let ExprKind::Lambda { params, body } = &expr.kind else {
+        return false;
+    };
+    let [param] = params.as_slice() else {
+        return false;
+    };
+    let Pat::Bind(param_name) = &param.pat else {
+        return false;
+    };
+    let mut inner = body.as_ref();
+    while let ExprKind::Lift(next, _) = &inner.kind {
+        inner = next;
+    }
+    let ExprKind::App { func, arg, .. } = &inner.kind else {
+        return false;
+    };
+    matches!(
+        (&func.kind, &arg.kind),
+        (
+            ExprKind::Global { module, name, .. },
+            ExprKind::Local(arg_name)
+        ) if module == "Instances" && name == "hash_prim" && arg_name == param_name
+    )
 }
 
 const SELF: &str = "$memory$self";

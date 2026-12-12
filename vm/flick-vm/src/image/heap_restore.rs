@@ -419,6 +419,11 @@ impl Restorer<'_, '_> {
             }
             SnapObject::CliSpec(spec) => Data::CliSpec(Box::new(self.build_cli_spec(spec)?)),
             SnapObject::CliMulti(multi) => Data::CliMulti(restore_cli_multi(*multi)),
+            SnapObject::HamtLeaf { hash, entries } => self.build_hamt_leaf(*hash, entries)?,
+            SnapObject::HamtBranch { bitmap, children } => Data::HamtBranch {
+                bitmap: *bitmap,
+                children: self.materialize_vec(children)?,
+            },
             SnapObject::ServiceTag { .. } | SnapObject::Cell { .. } | SnapObject::Lazy { .. } => {
                 unreachable!("ServiceTag, Cell, and Lazy handled earlier")
             }

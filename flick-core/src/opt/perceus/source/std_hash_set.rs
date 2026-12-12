@@ -1,34 +1,58 @@
-//! Audited `HashSet` pure IR adapters built directly over `HashMap w a Unit`.
+//! Audited `HashSet` pure IR adapters backed directly by persistent 32-way HAMT.
 
 use super::expr_builder::{ExprBuilder, arm};
-use super::std_hash_map::{make_map, witness_from_dict};
+use super::std_hash_map::{
+    bucket_has, bucket_insert, bucket_remove, prim_witness_con, unwrap_witness, witness_from_dict,
+};
+use super::std_schema_rt::rt;
 use super::{Expr, ExprKind, Pat};
 
 fn set_con() -> flick_ir::Constructor {
-    ExprBuilder::con("HashSet", "HashSet", "$Set", 1)
+    ExprBuilder::con("HashSet", "HashSet", "$Set", 3)
 }
 
-fn wrap(b: &ExprBuilder, map: Expr) -> Expr {
-    b.app(b.at(ExprKind::Con(set_con())), map)
+fn make_set(b: &ExprBuilder, w: Expr, root: Expr, size: Expr) -> Expr {
+    b.app3(b.at(ExprKind::Con(set_con())), w, root, size)
 }
 
-fn unwrap(b: &ExprBuilder, s: Expr) -> Expr {
-    b.match_(
-        s,
-        vec![arm(
-            Pat::Con(set_con(), vec![Pat::Bind(b.name("m"))]),
-            b.loc("m"),
-        )],
+fn set_prim_pat() -> Pat {
+    Pat::Con(
+        set_con(),
+        vec![
+            Pat::Con(prim_witness_con(), vec![Pat::Wild, Pat::Wild]),
+            Pat::Wild,
+            Pat::Wild,
+        ],
+    )
+}
+
+fn set_witness_pat(b: &ExprBuilder, w: &str, root: &str, size: &str) -> Pat {
+    Pat::Con(
+        set_con(),
+        vec![
+            if w == "_" {
+                Pat::Wild
+            } else {
+                Pat::Bind(b.name(w))
+            },
+            if root == "_" {
+                Pat::Wild
+            } else {
+                Pat::Bind(b.name(root))
+            },
+            if size == "_" {
+                Pat::Wild
+            } else {
+                Pat::Bind(b.name(size))
+            },
+        ],
     )
 }
 
 pub(super) fn empty_from_dict(b: &ExprBuilder) -> Expr {
     b.lam(
         &["hdict"],
-        wrap(
-            b,
-            make_map(b, witness_from_dict(b, "hdict"), b.list(vec![])),
-        ),
+        make_set(b, witness_from_dict(b, "hdict"), b.unit(), b.int(0)),
     )
 }
 
@@ -60,144 +84,251 @@ fn fold_set_from(b: &ExprBuilder, module: &str, fold: &str) -> Expr {
     )
 }
 
-fn hash_set_rt(b: &ExprBuilder, bind: &str, stages: usize) -> Option<Expr> {
-    match (bind, stages) {
-        ("hashSetWith", 1) => Some(b.lam(
-            &["w"],
-            wrap(b, b.app(b.global("HashMap", "with"), b.loc("w"))),
-        )),
-        ("hashSetFromList", 2) => Some(fold_set_from(b, "List.Core", "fold_left")),
-        ("hashSetFromSeq", 2) => Some(fold_set_from(b, "Seq", "fold")),
-        ("hashSetInsert", 2) => Some(b.lam(
-            &["x", "s"],
-            b.if_(
-                b.app2(b.global("HashSet", "member"), b.loc("x"), b.loc("s")),
-                b.loc("s"),
-                wrap(
-                    b,
-                    b.app3(
-                        b.global("HashMap", "insert"),
-                        b.loc("x"),
-                        b.unit(),
-                        unwrap(b, b.loc("s")),
-                    ),
-                ),
-            ),
-        )),
-        ("hashSetRemove", 2) => Some(b.lam(
-            &["x", "s"],
-            wrap(
-                b,
-                b.app2(
-                    b.global("HashMap", "remove"),
-                    b.loc("x"),
-                    unwrap(b, b.loc("s")),
-                ),
-            ),
-        )),
-        ("hashSetMember", 2) => Some(b.lam(
-            &["x", "s"],
+fn filter_set(b: &ExprBuilder, src_local: &str, pred: Expr) -> Expr {
+    b.match_(
+        b.loc(src_local),
+        vec![arm(
+            set_witness_pat(b, "w", "_", "_"),
             b.app2(
-                b.global("HashMap", "has"),
-                b.loc("x"),
-                unwrap(b, b.loc("s")),
-            ),
-        )),
-        ("hashSetSize", 1) => Some(b.lam(
-            &["s"],
-            b.app(b.global("HashMap", "size"), unwrap(b, b.loc("s"))),
-        )),
-        ("hashSetToList", 1) => Some(b.lam(
-            &["s"],
-            b.app(b.global("HashMap", "keys"), unwrap(b, b.loc("s"))),
-        )),
-        ("hashSetToSeq", 1) => Some(b.lam(
-            &["s"],
-            b.app2(
-                b.global("Seq", "map"),
-                b.lam(
-                    &["pair"],
+                rt(b, "Hamt.BuildSet"),
+                b.loc("w"),
+                b.gen_strict(b.each(
+                    "ent",
+                    b.app(rt(b, "Hamt.ToHashedEntries"), b.loc(src_local)),
                     b.match_(
-                        b.loc("pair"),
+                        b.loc("ent"),
                         vec![arm(
-                            Pat::Tuple(vec![Pat::Bind(b.name("k")), Pat::Wild]),
-                            b.loc("k"),
+                            b.tup_pat(&["eh", "ek", "ev"]),
+                            b.if_(
+                                pred,
+                                b.yield_(b.tuple(vec![b.loc("eh"), b.loc("ek"), b.loc("ev")])),
+                                b.unit(),
+                            ),
                         )],
                     ),
-                ),
-                b.app(b.global("HashMap", "to_seq"), unwrap(b, b.loc("s"))),
+                )),
             ),
+        )],
+    )
+}
+
+fn hash_set_rt(b: &ExprBuilder, bind: &str, stages: usize) -> Option<Expr> {
+    match (bind, stages) {
+        ("hashSetWith", 1) => Some(b.lam(&["w"], make_set(b, b.loc("w"), b.unit(), b.int(0)))),
+        ("hashSetFromList", 2) => Some(set_from_list(b)),
+        ("hashSetFromSeq", 2) => Some(fold_set_from(b, "Seq", "fold")),
+        ("hashSetInsert", 2) => Some(set_insert(b)),
+        ("hashSetRemove", 2) => Some(set_remove(b)),
+        ("hashSetMember", 2) => Some(set_member(b)),
+        ("hashSetToSeq", 1) => Some(b.lam(
+            &["s"],
+            b.gen_lazy(b.each(
+                "k",
+                b.app(rt(b, "Hamt.Keys"), b.loc("s")),
+                b.yield_(b.loc("k")),
+            )),
         )),
-        ("hashSetUnion", 2) => Some(b.lam(
-            &["a", "b"],
-            b.app3(
-                b.global("List.Core", "fold_left"),
-                b.lam(
-                    &["acc", "x"],
-                    b.app2(b.global("HashSet", "insert"), b.loc("x"), b.loc("acc")),
-                ),
-                b.loc("a"),
-                b.app(b.global("HashSet", "to_list"), b.loc("b")),
-            ),
-        )),
+        ("hashSetUnion", 2) => Some(set_union(b)),
         ("hashSetRehash", 2) => Some(b.lam(
             &["w", "s"],
-            wrap(
-                b,
-                b.app2(
-                    b.global("HashMap", "rehash"),
-                    b.loc("w"),
-                    unwrap(b, b.loc("s")),
-                ),
+            b.app2(
+                b.global("HashSet", "from_list"),
+                b.loc("w"),
+                b.app(b.global("HashSet", "to_list"), b.loc("s")),
             ),
         )),
         _ => None,
     }
 }
 
+fn set_from_list(b: &ExprBuilder) -> Expr {
+    b.lam(
+        &["w", "xs"],
+        b.match_(
+            b.loc("w"),
+            vec![
+                arm(
+                    Pat::Con(prim_witness_con(), vec![Pat::Wild, Pat::Wild]),
+                    b.app2(
+                        rt(b, "Hamt.PrimSetInsertMany"),
+                        b.loc("xs"),
+                        make_set(b, b.loc("w"), b.unit(), b.int(0)),
+                    ),
+                ),
+                arm(
+                    Pat::Wild,
+                    b.app3(
+                        b.global("List.Core", "fold_left"),
+                        b.lam(
+                            &["acc", "x"],
+                            b.app2(b.global("HashSet", "insert"), b.loc("x"), b.loc("acc")),
+                        ),
+                        make_set(b, b.loc("w"), b.unit(), b.int(0)),
+                        b.loc("xs"),
+                    ),
+                ),
+            ],
+        ),
+    )
+}
+
+fn set_insert(b: &ExprBuilder) -> Expr {
+    b.lam(
+        &["x", "s"],
+        b.match_(
+            b.loc("s"),
+            vec![
+                arm(
+                    set_prim_pat(),
+                    b.app2(rt(b, "Hamt.PrimSetInsert"), b.loc("x"), b.loc("s")),
+                ),
+                arm(
+                    set_witness_pat(b, "w", "root", "size"),
+                    unwrap_witness(
+                        b,
+                        b.loc("w"),
+                        "eq",
+                        "hf",
+                        bucket_insert(
+                            b,
+                            &set_con(),
+                            true,
+                            b.loc("s"),
+                            &b.loc("w"),
+                            &b.loc("root"),
+                            b.loc("size"),
+                            b.loc("eq"),
+                            b.app(b.loc("hf"), b.loc("x")),
+                            b.loc("x"),
+                            b.unit(),
+                        ),
+                    ),
+                ),
+            ],
+        ),
+    )
+}
+
+fn set_remove(b: &ExprBuilder) -> Expr {
+    b.lam(
+        &["x", "s"],
+        b.match_(
+            b.loc("s"),
+            vec![
+                arm(
+                    set_prim_pat(),
+                    b.app2(rt(b, "Hamt.PrimSetRemove"), b.loc("x"), b.loc("s")),
+                ),
+                arm(
+                    set_witness_pat(b, "w", "root", "size"),
+                    unwrap_witness(
+                        b,
+                        b.loc("w"),
+                        "eq",
+                        "hf",
+                        bucket_remove(
+                            b,
+                            set_con(),
+                            b.loc("s"),
+                            b.loc("w"),
+                            &b.loc("root"),
+                            b.loc("size"),
+                            b.loc("eq"),
+                            b.app(b.loc("hf"), b.loc("x")),
+                            b.loc("x"),
+                        ),
+                    ),
+                ),
+            ],
+        ),
+    )
+}
+
+fn set_member(b: &ExprBuilder) -> Expr {
+    b.lam(
+        &["x", "s"],
+        b.match_(
+            b.loc("s"),
+            vec![
+                arm(
+                    set_prim_pat(),
+                    b.app2(rt(b, "Hamt.PrimHas"), b.loc("x"), b.loc("s")),
+                ),
+                arm(
+                    set_witness_pat(b, "w", "root", "_"),
+                    unwrap_witness(
+                        b,
+                        b.loc("w"),
+                        "eq",
+                        "hf",
+                        bucket_has(
+                            b,
+                            b.loc("root"),
+                            b.loc("eq"),
+                            b.app(b.loc("hf"), b.loc("x")),
+                            b.loc("x"),
+                        ),
+                    ),
+                ),
+            ],
+        ),
+    )
+}
+
+fn set_union(b: &ExprBuilder) -> Expr {
+    b.lam(
+        &["a", "b"],
+        b.match_(
+            b.loc("a"),
+            vec![
+                arm(
+                    set_prim_pat(),
+                    b.app2(rt(b, "Hamt.PrimSetUnion"), b.loc("a"), b.loc("b")),
+                ),
+                arm(
+                    Pat::Wild,
+                    b.app3(
+                        b.global("List.Core", "fold_left"),
+                        b.lam(
+                            &["acc", "x"],
+                            b.app2(b.global("HashSet", "insert"), b.loc("x"), b.loc("acc")),
+                        ),
+                        b.loc("a"),
+                        b.app(b.global("HashSet", "to_list"), b.loc("b")),
+                    ),
+                ),
+            ],
+        ),
+    )
+}
+
 fn hash_set_ops(b: &ExprBuilder, bind: &str, stages: usize) -> Option<Expr> {
     match (bind, stages) {
-        ("flickIsEmpty", 1) => Some(b.lam(
-            &["s"],
-            b.app(b.global("HashMap", "is_empty"), unwrap(b, b.loc("s"))),
-        )),
         ("flickIntersection", 2) => Some(b.lam(
             &["that", "self"],
-            wrap(
+            filter_set(
                 b,
-                b.app2(
-                    b.global("HashMap", "filter"),
-                    b.lam(
-                        &["_u", "k"],
-                        b.app2(b.global("HashSet", "member"), b.loc("k"), b.loc("that")),
-                    ),
-                    unwrap(b, b.loc("self")),
-                ),
+                "self",
+                b.app2(b.global("HashSet", "member"), b.loc("ek"), b.loc("that")),
             ),
         )),
         ("flickDifference", 2) => Some(b.lam(
             &["that", "self"],
-            wrap(
+            filter_set(
                 b,
-                b.app2(
-                    b.global("HashMap", "filter"),
-                    b.lam(
-                        &["_u", "k"],
-                        b.not(b.app2(b.global("HashSet", "member"), b.loc("k"), b.loc("that"))),
-                    ),
-                    unwrap(b, b.loc("self")),
-                ),
+                "self",
+                b.not(b.app2(b.global("HashSet", "member"), b.loc("ek"), b.loc("that"))),
             ),
         )),
         ("flickIsSubset", 2) => Some(b.lam(
             &["that", "self"],
             b.app2(
-                b.global("HashMap", "every"),
+                b.global("List.Core", "all"),
                 b.lam(
-                    &["_u", "k"],
+                    &["k"],
                     b.app2(b.global("HashSet", "member"), b.loc("k"), b.loc("that")),
                 ),
-                unwrap(b, b.loc("self")),
+                b.app(b.global("HashSet", "to_list"), b.loc("self")),
             ),
         )),
         ("flickMap", 3) => Some(b.lam(
@@ -214,41 +345,37 @@ fn hash_set_ops(b: &ExprBuilder, bind: &str, stages: usize) -> Option<Expr> {
         )),
         ("flickFilter", 2) => Some(b.lam(
             &["p", "s"],
-            wrap(
-                b,
-                b.app2(
-                    b.global("HashMap", "filter"),
-                    b.lam(&["_u", "k"], b.app(b.loc("p"), b.loc("k"))),
-                    unwrap(b, b.loc("s")),
-                ),
-            ),
+            filter_set(b, "s", b.app(b.loc("p"), b.loc("ek"))),
         )),
         ("flickSome", 2) => Some(b.lam(
             &["p", "s"],
-            b.app2(
-                b.global("HashMap", "some"),
-                b.lam(&["_u", "k"], b.app(b.loc("p"), b.loc("k"))),
-                unwrap(b, b.loc("s")),
+            b.match_(
+                b.app2(
+                    b.global("List.Core", "find"),
+                    b.loc("p"),
+                    b.app(b.global("HashSet", "to_list"), b.loc("s")),
+                ),
+                vec![
+                    arm(b.some_pat("_x"), b.bool_(true)),
+                    arm(Pat::Wild, b.bool_(false)),
+                ],
             ),
         )),
         ("flickEvery", 2) => Some(b.lam(
             &["p", "s"],
             b.app2(
-                b.global("HashMap", "every"),
-                b.lam(&["_u", "k"], b.app(b.loc("p"), b.loc("k"))),
-                unwrap(b, b.loc("s")),
+                b.global("List.Core", "all"),
+                b.loc("p"),
+                b.app(b.global("HashSet", "to_list"), b.loc("s")),
             ),
         )),
         ("flickReduce", 3) => Some(b.lam(
             &["z", "f", "s"],
             b.app3(
-                b.global("HashMap", "reduce"),
+                b.global("List.Core", "fold_left"),
+                b.loc("f"),
                 b.loc("z"),
-                b.lam(
-                    &["acc", "_u", "k"],
-                    b.app2(b.loc("f"), b.loc("acc"), b.loc("k")),
-                ),
-                unwrap(b, b.loc("s")),
+                b.app(b.global("HashSet", "to_list"), b.loc("s")),
             ),
         )),
         _ => None,

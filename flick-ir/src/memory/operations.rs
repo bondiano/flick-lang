@@ -68,6 +68,7 @@ impl Intrinsic {
             Self::Debug(op) => op.arity(),
             Self::Bytes(op) => op.arity(),
             Self::Hash(op) => op.arity(),
+            Self::Hamt(op) => op.arity(),
             Self::Json(op) => op.arity(),
             Self::BigDecimal(op) => op.arity(),
             Self::RegExp(op) => op.arity(),

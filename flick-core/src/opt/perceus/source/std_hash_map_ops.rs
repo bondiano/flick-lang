@@ -1,139 +1,199 @@
 //! Higher-order `HashMap` bulk, mapping, filtering, and query templates.
 
 use super::expr_builder::{ExprBuilder, arm};
-use super::std_hash_map::{make_map, unwrap_map};
+use super::std_hash_map::{make_map, map_prim_pat, map_witness_pat, prim_witness_con};
+use super::std_schema_rt::rt;
 use super::{Expr, Pat};
 
 pub(super) fn template(b: &ExprBuilder, from: &str, bind: &str, stages: usize) -> Option<Expr> {
     bulk_template(b, from, bind, stages).or_else(|| map_filter_template(b, from, bind, stages))
 }
 
-fn entry_pat(b: &ExprBuilder) -> Pat {
-    Pat::Tuple(vec![
-        Pat::Bind(b.name("eh")),
-        Pat::Bind(b.name("ek")),
-        Pat::Bind(b.name("ev")),
-    ])
+fn hashed_entry_pat(b: &ExprBuilder) -> Pat {
+    b.tup_pat(&["eh", "ek", "ev"])
+}
+
+fn pair_pat(b: &ExprBuilder) -> Pat {
+    b.tup_pat(&["ek", "ev"])
 }
 
 fn transform_entries(b: &ExprBuilder, body: Expr) -> Expr {
-    unwrap_map(
-        b,
+    b.match_(
         b.loc("m"),
-        "w",
-        "es",
-        make_map(
-            b,
-            b.loc("w"),
-            b.gen_strict(b.each(
-                "ent",
-                b.loc("es"),
-                b.match_(b.loc("ent"), vec![arm(entry_pat(b), body)]),
-            )),
+        vec![arm(
+            map_witness_pat(b, "w", "_", "_"),
+            b.app2(
+                rt(b, "Hamt.BuildMap"),
+                b.loc("w"),
+                b.gen_strict(b.each(
+                    "ent",
+                    b.app(rt(b, "Hamt.ToHashedEntries"), b.loc("m")),
+                    b.match_(b.loc("ent"), vec![arm(hashed_entry_pat(b), body)]),
+                )),
+            ),
+        )],
+    )
+}
+
+fn fold_pairs(b: &ExprBuilder, module: &str, fold: &str, init: Expr, pairs: Expr) -> Expr {
+    b.app3(
+        b.global(module, fold),
+        b.lam(
+            &["acc", "pair"],
+            b.match_(
+                b.loc("pair"),
+                vec![arm(
+                    b.tup_pat(&["pk", "pv"]),
+                    b.app3(
+                        b.global("HashMap", "insert"),
+                        b.loc("pk"),
+                        b.loc("pv"),
+                        b.loc("acc"),
+                    ),
+                )],
+            ),
         ),
+        init,
+        pairs,
     )
 }
 
 fn bulk_template(b: &ExprBuilder, from: &str, bind: &str, stages: usize) -> Option<Expr> {
-    let fold_pairs = |init: Expr, pairs: Expr| {
-        b.app3(
-            b.global("List.Core", "fold_left"),
-            b.lam(
-                &["acc", "pair"],
-                b.match_(
-                    b.loc("pair"),
-                    vec![arm(
-                        Pat::Tuple(vec![Pat::Bind(b.name("pk")), Pat::Bind(b.name("pv"))]),
-                        b.app3(
-                            b.global("HashMap", "insert"),
-                            b.loc("pk"),
-                            b.loc("pv"),
-                            b.loc("acc"),
-                        ),
-                    )],
-                ),
-            ),
-            init,
-            pairs,
-        )
-    };
     match (from, bind, stages) {
         ("flick:rt", "hashMapUnion", 2) => Some(b.lam(
             &["a", "b"],
-            fold_pairs(
+            b.match_(
                 b.loc("a"),
-                b.app(b.global("HashMap", "to_list"), b.loc("b")),
+                vec![
+                    arm(
+                        map_prim_pat(),
+                        b.app2(rt(b, "Hamt.PrimMapUnion"), b.loc("a"), b.loc("b")),
+                    ),
+                    arm(
+                        Pat::Wild,
+                        fold_pairs(
+                            b,
+                            "List.Core",
+                            "fold_left",
+                            b.loc("a"),
+                            b.app(b.global("HashMap", "to_list"), b.loc("b")),
+                        ),
+                    ),
+                ],
             ),
         )),
         ("flick:rt", "hashMapRehash", 2) => Some(b.lam(
             &["w", "m"],
-            fold_pairs(
-                make_map(b, b.loc("w"), b.list(vec![])),
+            b.app2(
+                b.global("HashMap", "from_list"),
+                b.loc("w"),
                 b.app(b.global("HashMap", "to_list"), b.loc("m")),
             ),
         )),
         ("flick:HashMap", "flickFromList", 2) => Some(b.lam(
             &["w", "pairs"],
-            fold_pairs(make_map(b, b.loc("w"), b.list(vec![])), b.loc("pairs")),
+            b.match_(
+                b.loc("w"),
+                vec![
+                    arm(
+                        Pat::Con(prim_witness_con(), vec![Pat::Wild, Pat::Wild]),
+                        b.app2(
+                            rt(b, "Hamt.PrimMapInsertMany"),
+                            b.loc("pairs"),
+                            make_map(b, b.loc("w"), b.unit(), b.int(0)),
+                        ),
+                    ),
+                    arm(
+                        Pat::Wild,
+                        fold_pairs(
+                            b,
+                            "List.Core",
+                            "fold_left",
+                            make_map(b, b.loc("w"), b.unit(), b.int(0)),
+                            b.loc("pairs"),
+                        ),
+                    ),
+                ],
+            ),
         )),
         ("flick:rt", "hashMapFromSeq", 2) => Some(b.lam(
             &["w", "pairs"],
-            b.app3(
-                b.global("Seq", "fold"),
-                b.lam(
-                    &["acc", "pair"],
-                    b.match_(
-                        b.loc("pair"),
-                        vec![arm(
-                            Pat::Tuple(vec![Pat::Bind(b.name("pk")), Pat::Bind(b.name("pv"))]),
-                            b.app3(
-                                b.global("HashMap", "insert"),
-                                b.loc("pk"),
-                                b.loc("pv"),
-                                b.loc("acc"),
-                            ),
-                        )],
-                    ),
-                ),
-                make_map(b, b.loc("w"), b.list(vec![])),
+            fold_pairs(
+                b,
+                "Seq",
+                "fold",
+                make_map(b, b.loc("w"), b.unit(), b.int(0)),
                 b.loc("pairs"),
             ),
         )),
-        ("flick:HashMap", "flickSetMany", 2) => {
-            Some(b.lam(&["pairs", "m"], fold_pairs(b.loc("m"), b.loc("pairs"))))
-        }
-        ("flick:HashMap", "flickRemoveMany", 2) => Some(b.lam(
-            &["ks", "m"],
-            b.app3(
-                b.global("List.Core", "fold_left"),
-                b.lam(
-                    &["acc", "k"],
-                    b.app2(b.global("HashMap", "remove"), b.loc("k"), b.loc("acc")),
-                ),
+        ("flick:HashMap", "flickSetMany", 2) => Some(b.lam(
+            &["pairs", "m"],
+            b.match_(
                 b.loc("m"),
-                b.loc("ks"),
-            ),
-        )),
-        ("flick:HashMap", "flickModify", 3) => Some(b.lam(
-            &["k", "f", "m"],
-            b.app3(
-                b.global("HashMap", "modify_at"),
-                b.loc("k"),
-                b.lam(
-                    &["opt"],
-                    b.match_(
-                        b.loc("opt"),
-                        vec![
-                            arm(b.some_pat("v"), b.some(b.app(b.loc("f"), b.loc("v")))),
-                            arm(Pat::Wild, b.none()),
-                        ],
+                vec![
+                    arm(
+                        map_prim_pat(),
+                        b.app2(rt(b, "Hamt.PrimMapInsertMany"), b.loc("pairs"), b.loc("m")),
                     ),
-                ),
-                b.loc("m"),
+                    arm(
+                        Pat::Wild,
+                        fold_pairs(b, "List.Core", "fold_left", b.loc("m"), b.loc("pairs")),
+                    ),
+                ],
             ),
         )),
+        ("flick:HashMap", "flickRemoveMany", 2) => Some(bulk_remove_many(b)),
+        ("flick:HashMap", "flickModify", 3) => Some(bulk_modify(b)),
         _ => None,
     }
+}
+
+fn bulk_remove_many(b: &ExprBuilder) -> Expr {
+    b.lam(
+        &["ks", "m"],
+        b.match_(
+            b.loc("m"),
+            vec![
+                arm(
+                    map_prim_pat(),
+                    b.app2(rt(b, "Hamt.PrimMapRemoveMany"), b.loc("ks"), b.loc("m")),
+                ),
+                arm(
+                    Pat::Wild,
+                    b.app3(
+                        b.global("List.Core", "fold_left"),
+                        b.lam(
+                            &["acc", "k"],
+                            b.app2(b.global("HashMap", "remove"), b.loc("k"), b.loc("acc")),
+                        ),
+                        b.loc("m"),
+                        b.loc("ks"),
+                    ),
+                ),
+            ],
+        ),
+    )
+}
+
+fn bulk_modify(b: &ExprBuilder) -> Expr {
+    b.lam(
+        &["k", "f", "m"],
+        b.app3(
+            b.global("HashMap", "modify_at"),
+            b.loc("k"),
+            b.lam(
+                &["opt"],
+                b.match_(
+                    b.loc("opt"),
+                    vec![
+                        arm(b.some_pat("v"), b.some(b.app(b.loc("f"), b.loc("v")))),
+                        arm(Pat::Wild, b.none()),
+                    ],
+                ),
+            ),
+            b.loc("m"),
+        ),
+    )
 }
 
 fn map_filter_template(b: &ExprBuilder, from: &str, bind: &str, stages: usize) -> Option<Expr> {
@@ -154,54 +214,48 @@ fn map_filter_template(b: &ExprBuilder, from: &str, bind: &str, stages: usize) -
         )),
         ("flickFlatMap", 2) => Some(b.lam(
             &["f", "m"],
-            unwrap_map(
-                b,
+            b.match_(
                 b.loc("m"),
-                "w",
-                "es",
-                b.app3(
-                    b.global("List.Core", "fold_left"),
-                    b.lam(
-                        &["acc", "ent"],
-                        b.match_(
-                            b.loc("ent"),
-                            vec![arm(
-                                entry_pat(b),
-                                b.app2(
-                                    b.global("HashMap", "union"),
-                                    b.loc("acc"),
-                                    b.app2(b.loc("f"), b.loc("ev"), b.loc("ek")),
-                                ),
-                            )],
+                vec![arm(
+                    map_witness_pat(b, "w", "_", "_"),
+                    b.app3(
+                        b.global("List.Core", "fold_left"),
+                        b.lam(
+                            &["acc", "ent"],
+                            b.match_(
+                                b.loc("ent"),
+                                vec![arm(
+                                    pair_pat(b),
+                                    b.app2(
+                                        b.global("HashMap", "union"),
+                                        b.loc("acc"),
+                                        b.app2(b.loc("f"), b.loc("ev"), b.loc("ek")),
+                                    ),
+                                )],
+                            ),
                         ),
+                        make_map(b, b.loc("w"), b.unit(), b.int(0)),
+                        b.app(rt(b, "Hamt.ToList"), b.loc("m")),
                     ),
-                    make_map(b, b.loc("w"), b.list(vec![])),
-                    b.loc("es"),
-                ),
+                )],
             ),
         )),
         ("flickReduce", 3) => Some(b.lam(
             &["z", "f", "m"],
-            unwrap_map(
-                b,
-                b.loc("m"),
-                "_w",
-                "es",
-                b.app3(
-                    b.global("List.Core", "fold_left"),
-                    b.lam(
-                        &["acc", "ent"],
-                        b.match_(
-                            b.loc("ent"),
-                            vec![arm(
-                                entry_pat(b),
-                                b.app3(b.loc("f"), b.loc("acc"), b.loc("ev"), b.loc("ek")),
-                            )],
-                        ),
+            b.app3(
+                b.global("List.Core", "fold_left"),
+                b.lam(
+                    &["acc", "ent"],
+                    b.match_(
+                        b.loc("ent"),
+                        vec![arm(
+                            pair_pat(b),
+                            b.app3(b.loc("f"), b.loc("acc"), b.loc("ev"), b.loc("ek")),
+                        )],
                     ),
-                    b.loc("z"),
-                    b.loc("es"),
                 ),
+                b.loc("z"),
+                b.app(rt(b, "Hamt.ToList"), b.loc("m")),
             ),
         )),
         _ => filter_entries_template(b, bind, stages),
@@ -268,7 +322,7 @@ fn query_template(b: &ExprBuilder, bind: &str, stages: usize) -> Option<Expr> {
                     b.match_(
                         b.loc("pair"),
                         vec![arm(
-                            Pat::Tuple(vec![Pat::Bind(b.name("pk")), Pat::Bind(b.name("pv"))]),
+                            b.tup_pat(&["pk", "pv"]),
                             b.app2(b.loc("f"), b.loc("pv"), b.loc("pk")),
                         )],
                     ),
@@ -295,7 +349,7 @@ fn query_template(b: &ExprBuilder, bind: &str, stages: usize) -> Option<Expr> {
                     b.match_(
                         b.loc("pair"),
                         vec![arm(
-                            Pat::Tuple(vec![Pat::Bind(b.name("pk")), Pat::Bind(b.name("pv"))]),
+                            b.tup_pat(&["pk", "pv"]),
                             b.app2(b.loc("f"), b.loc("pv"), b.loc("pk")),
                         )],
                     ),

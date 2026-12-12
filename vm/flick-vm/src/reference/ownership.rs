@@ -1,19 +1,26 @@
 impl Heap {
     pub fn dup(&mut self, value: &Value) -> Result<Value, Error> {
-        self.admit_not_reuse_token(value)?;
         match value {
             Value::Object(id) => {
                 let object = self.object_mut(id.id)?;
+                if matches!(object.data, Data::ReuseToken { .. }) {
+                    return Err(Error::ReuseTokenEscape);
+                }
                 object.references = object
                     .references
                     .checked_add(1)
                     .ok_or(Error::ReferenceOverflow(id.id))?;
                 self.stats.dups += 1;
+                Ok(Value::Object(ObjectToken { id: id.id }))
             }
-            Value::Aggregate { .. } => self.dup_aggregate_descendants(value)?,
-            _ => {}
+            Value::ReuseNull => Err(Error::ReuseTokenEscape),
+            Value::Aggregate { .. } => {
+                self.admit_not_reuse_token(value)?;
+                self.dup_aggregate_descendants(value)?;
+                Ok(value.representation())
+            }
+            _ => Ok(value.representation()),
         }
-        Ok(value.representation())
     }
 
     fn dup_aggregate_descendants(&mut self, value: &Value) -> Result<(), Error> {
@@ -53,59 +60,19 @@ impl Heap {
         }
     }
 
+    #[inline]
     pub(crate) fn allocate(&mut self, data: Data) -> Value {
         self.allocate_with_ascii_state(data, AsciiState::Unknown)
     }
 
+    #[inline]
     pub(crate) fn allocate_with_ascii_state(
         &mut self,
         data: Data,
         ascii_state: AsciiState,
     ) -> Value {
         let bytes = data_byte_size(&data);
-        self.stats.cells_allocated += usize::from(matches!(data, Data::Cell { .. }));
-        self.stats.arenas_allocated += usize::from(matches!(data, Data::Arena { .. }));
-        let (index, generation) = if let Some(index) = self.free_list.pop() {
-            let slot = &mut self.objects[index];
-            slot.object = Some(Object {
-                references: 1,
-                owner_module: self.active_module,
-                ascii_state,
-                bytes,
-                data,
-            });
-            (index, slot.generation)
-        } else {
-            let index = self.objects.len();
-            self.objects.push(Slot {
-                generation: 0,
-                object: Some(Object {
-                    references: 1,
-                    owner_module: self.active_module,
-                    ascii_state,
-                    bytes,
-                    data,
-                }),
-            });
-            (index, 0)
-        };
-        let id = ObjectId {
-            heap: self.identity,
-            index,
-            generation,
-        };
-        self.stats.allocations += 1;
-        self.stats.live_objects += 1;
-        self.stats.peak_live_objects = self.stats.peak_live_objects.max(self.stats.live_objects);
-        self.live_bytes = self.live_bytes.saturating_add(bytes);
-        self.peak_live_bytes = self.peak_live_bytes.max(self.live_bytes);
-        if let Some(cap) = self.byte_limit
-            && self.live_bytes > cap
-        {
-            self.byte_limit_exceeded = true;
-        }
-        self.enforce_utf16_cache_limit();
-        Value::Object(ObjectToken { id })
+        self.allocate_with_bytes_and_ascii_state(data, bytes, ascii_state)
     }
 
     pub(crate) fn object(&self, id: ObjectId) -> Result<&Object, Error> {
@@ -459,6 +426,10 @@ fn release_lazy_state(state: Option<LazyState>, pending: &mut Vec<Value>) {
     }
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "exhaustive single-pass Data child drain across all heap variants"
+)]
 fn release_data_children(data: Data, pending: &mut Vec<Value>) {
     match data {
         Data::RecoveryResult { selected, .. }
@@ -486,7 +457,10 @@ fn release_data_children(data: Data, pending: &mut Vec<Value>) {
         }
         | Data::Seq(SeqData::Generator {
             captures: fields, ..
-        }) => pending.extend(
+        })
+        | Data::HamtBranch {
+            children: fields, ..
+        } => pending.extend(
             fields
                 .into_iter()
                 .filter(|v| matches!(v, Value::Object(_) | Value::Aggregate { .. })),
@@ -526,6 +500,12 @@ fn release_data_children(data: Data, pending: &mut Vec<Value>) {
         }
         Data::CliSpec(spec) => spec.drain_values(pending),
         Data::Queue(queue) => queue.drain_all_values(pending),
+        Data::HamtLeaf { entries, .. } => pending.extend(
+            entries
+                .into_iter()
+                .flat_map(|(k, v)| [k, v])
+                .filter(|v| matches!(v, Value::Object(_) | Value::Aggregate { .. })),
+        ),
         Data::ReuseToken { .. }
         | Data::CliMulti(_)
         | Data::Defect(_)

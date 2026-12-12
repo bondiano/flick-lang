@@ -101,7 +101,9 @@ fn show_object_data(heap: &Heap, data: &Data) -> Result<String, Error> {
         | Data::NativeHandle(_)
         | Data::CliSpec(_)
         | Data::CliMulti(_)
-        | Data::Queue(_) => Err(unsupported(
+        | Data::Queue(_)
+        | Data::HamtLeaf { .. }
+        | Data::HamtBranch { .. } => Err(unsupported(
             "primitive show of record or executable/opaque storage",
         )),
         Data::ReuseToken { .. } => Err(Error::ReuseTokenEscape),
