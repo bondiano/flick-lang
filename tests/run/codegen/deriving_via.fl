@@ -3,6 +3,8 @@
 // reordered, and regrouped inputs.
 module App.Main exposing (main)
 
+import Host
+import Platform
 import Monoids exposing (Last(..))
 
 unboxed type CountSum = CountSum Int
