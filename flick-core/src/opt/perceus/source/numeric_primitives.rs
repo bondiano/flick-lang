@@ -61,7 +61,8 @@ impl Lower<'_> {
         if let Some(expression) = equality_expression(value, span) {
             return Some(self.expr(&expression, &Env::new(), block));
         }
-        if let Some(kind) = strings::intrinsic(value)
+        if let Some(kind) = super::list_collections::intrinsic(value)
+            .or_else(|| strings::intrinsic(value))
             .or_else(|| layers::intrinsic(value))
             .or_else(|| super::cli::intrinsic(value, name))
             .or_else(|| intrinsic(value))

@@ -63,19 +63,21 @@ two different service providers. Distinct expected results pin cold construction
 replay and caller-time service lookup, including nested tasks, while prefix tests
 release captures without sweeping external roots. This is not evidence for
 lexical-default-owner selection or Arena storage retirement.
-`List.length`, `NonEmpty.length` and short-circuiting `List.any` also use closed
-ordinary-code templates for their exact pure adapters. An explicit shallow
-`ArrayToList` intrinsic preserves the native readonly-array ABI: lists retain
-their identity; tuples retain their fields in a new list. Other representations
+`List.length`, `NonEmpty.length`, and exact pure `flick:rt` `listLength`
+adapters lower directly to `Intrinsic::List(ListIntrinsic::Length)`, returning
+the length of flat `$list`, `Data::ListSlice`, and readonly-array `$tuple`
+values in O(1) time with zero allocations. Short-circuiting `List.any` uses a
+closed ordinary-code template fed by the explicit shallow `ArrayToList`
+intrinsic, which preserves the native readonly-array ABI (lists retain their
+identity; tuples retain their fields in a new list). Other representations
 reject, including Unit (not an empty tuple); ordinary pattern kinds stay strict.
 Regressions cover empty inputs, tuples and opaque tuple aliases, left-to-right
-callbacks, skipped defects, cold partial application, function-valued elements
-and preserved container/element aliases. Separate prefix tests retain lists and
-tuples of closures that merely hold retired Arena views: neither observer
+callbacks, skipped defects, cold partial application, function-valued elements,
+preserved container/element aliases, and O(1) length instructions/allocations
+across Reference, Engine, and native regions. Separate prefix tests retain lists
+and tuples of closures that merely hold retired Arena views: neither observer
 calls those closures or dereferences their closed storage. This preserves RG4
-without permitting a fresh region to escape in the result's type. Length
-currently traverses materialized tails on this counted path; it is a quadratic
-baseline, not the native runtime's constant-time length or an FBIP guarantee.
+without permitting a fresh region to escape in the result's type.
 Dedicated counted tests also execute the existing `codegen/defect`,
 `codegen/apply_order` and `codegen/composition_method` cases in both profiles.
 They require the specific division-by-zero defect, unchanged preceding stdout

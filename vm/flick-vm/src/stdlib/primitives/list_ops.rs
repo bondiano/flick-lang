@@ -5,7 +5,7 @@ use std::mem;
 use flick_core::ir::memory::ListIntrinsic;
 
 use super::list_ops_extra;
-use super::{Data, Error, Fuel, Heap, ObjectId, ObjectToken, Value, charge};
+use super::{Data, Error, Fuel, Heap, ObjectId, ObjectToken, Value, charge, tagged_boundary};
 
 pub(super) fn run(
     heap: &mut Heap,
@@ -15,10 +15,7 @@ pub(super) fn run(
 ) -> Result<Value, Error> {
     charge(fuel, 1)?;
     match op {
-        ListIntrinsic::Length => {
-            let (_, _, len) = heap.list_view(&args[0])?;
-            Ok(Value::Int(i32::try_from(len).unwrap_or(i32::MAX)))
-        }
+        ListIntrinsic::Length => list_length(heap, &args[0]),
         ListIntrinsic::Get => list_get(heap, &args[0], &args[1]),
         ListIntrinsic::Set => list_set(heap, &args[0], &args[1], &args[2], fuel),
         ListIntrinsic::Repeat => list_repeat(heap, &args[0], &args[1], false, fuel),
@@ -33,6 +30,36 @@ pub(super) fn run(
         ListIntrinsic::DropRight => list_take_drop_right(heap, &args[0], &args[1], false),
         _ => list_ops_extra::run(heap, op, args, fuel),
     }
+}
+
+/// O(1) length for flat `$list`, `ListSlice`, and readonly-array `$tuple` values.
+/// Keeps `Heap::list_view` and ordinary pattern kinds strict while honoring the
+/// readonly-array ABI of `flick:rt` `"listLength"` with zero allocations.
+fn list_length(heap: &Heap, value: &Value) -> Result<Value, Error> {
+    let len = match heap.list_view(value) {
+        Ok((_, _, len)) => len,
+        Err(Error::PatternKind("list")) => {
+            let Value::Object(token) = value else {
+                return Err(Error::PatternKind("list"));
+            };
+            let Data::Tagged {
+                tag,
+                ordinary_fields,
+                fields,
+                ..
+            } = &heap.object(token.id)?.data
+            else {
+                return Err(Error::PatternKind("list"));
+            };
+            if tag != "$tuple" {
+                return Err(Error::PatternKind("list"));
+            }
+            tagged_boundary(tag, *ordinary_fields, fields.len())?;
+            fields.len()
+        }
+        Err(err) => return Err(err),
+    };
+    Ok(Value::Int(i32::try_from(len).unwrap_or(i32::MAX)))
 }
 
 pub(super) fn expect_int(value: &Value) -> Result<i32, Error> {

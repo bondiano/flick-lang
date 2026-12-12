@@ -1,10 +1,13 @@
-//! Pure array observers: an explicit shallow array ABI normalizer feeds the
-//! closed ordinary-code loops. No input/callback crosses into host code.
-//! Materialized tails retain the collection templates' quadratic baseline.
+//! Pure array observers: `listLength` lowers directly to O(1)
+//! `Intrinsic::List(ListIntrinsic::Length)` (accepting lists, slices, and
+//! readonly-array tuples without allocation), while `listAny` uses an explicit
+//! shallow `ArrayToList` normalizer feeding a closed ordinary-code loop. No
+//! input or callback crosses into host code.
 use super::kept_for_call;
+use flick_ir::memory::{Intrinsic, ListIntrinsic};
 use flick_ir::{Adapter, Copies, Foreign, ForeignMode, ResultAdapter, Shape};
 
-use super::{Arith, BinOp, Builder, Expr, ExprKind, Lit, Num, Span};
+use super::{Builder, Expr, ExprKind, Lit, Span};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Observer {
@@ -42,65 +45,33 @@ fn adapter(observer: Observer, copied_input: bool) -> Adapter {
     }
 }
 
-pub(super) fn expression(value: &Foreign, span: Span) -> Option<Expr> {
-    let observer = match value.binding.export_name().unwrap_or("") {
-        "listLength" => Observer::Length,
-        "listAny" => Observer::Any,
-        _ => return None,
+fn matches_observer(value: &Foreign, observer: Observer) -> bool {
+    let (export, arity) = match observer {
+        Observer::Length => ("listLength", 1),
+        Observer::Any => ("listAny", 2),
     };
-    let arity = if observer == Observer::Length { 1 } else { 2 };
-    if value.binding.from() != Some("flick:rt")
-        || value.mode != ForeignMode::Pure
-        || value.arity != arity
-        || value.dicts != 0
-        || value.stages != vec![false; arity]
-        || value.catch.is_some()
-        || !(kept_for_call(&value.adapter) == adapter(observer, true)
+    value.binding.from() == Some("flick:rt")
+        && value.binding.export_name() == Some(export)
+        && value.mode == ForeignMode::Pure
+        && value.arity == arity
+        && value.dicts == 0
+        && value.stages == vec![false; arity]
+        && value.catch.is_none()
+        && (kept_for_call(&value.adapter) == adapter(observer, true)
             || (observer == Observer::Length
                 && kept_for_call(&value.adapter) == adapter(observer, false)))
-    {
-        return None;
-    }
-    let builder = Builder(span);
-    let body = match observer {
-        Observer::Length => Builder(span).length(),
-        Observer::Any => Builder(span).any(),
-    };
-    Some(builder.lambda(&["normalize"], body))
+}
+
+pub(super) fn intrinsic(value: &Foreign) -> Option<Intrinsic> {
+    matches_observer(value, Observer::Length).then_some(Intrinsic::List(ListIntrinsic::Length))
+}
+
+pub(super) fn expression(value: &Foreign, span: Span) -> Option<Expr> {
+    matches_observer(value, Observer::Any)
+        .then(|| Builder(span).lambda(&["normalize"], Builder(span).any()))
 }
 
 impl Builder {
-    fn length(&self) -> Expr {
-        let next = self.binary(
-            BinOp::Arith(Arith::Add, Num::Int),
-            self.local("count"),
-            self.lit(Lit::Int(1)),
-        );
-        let body = self.at(ExprKind::Match(
-            Box::new(self.local("items")),
-            vec![
-                Self::arm(Self::empty(), self.local("count")),
-                Self::arm(
-                    Self::cons("unused", "tail"),
-                    self.apply("loop", vec![next, self.local("tail")]),
-                ),
-            ],
-        ));
-        self.block(
-            vec![self.function("loop", &["count", "items"], body)],
-            self.lambda(
-                &["input"],
-                self.apply(
-                    "loop",
-                    vec![
-                        self.lit(Lit::Int(0)),
-                        self.apply("normalize", vec![self.local("input")]),
-                    ],
-                ),
-            ),
-        )
-    }
-
     fn any(&self) -> Expr {
         let body = self.at(ExprKind::Match(
             Box::new(self.local("items")),
@@ -143,6 +114,40 @@ mod tests {
         opt::perceus::{LowerError, lower},
     };
 
+    fn assert_o1_length_program(program: &memory::Program) {
+        let mut length_ops = 0;
+        for instruction in program
+            .functions
+            .values()
+            .flat_map(|f| f.body.instructions.iter())
+        {
+            match instruction {
+                memory::Instruction::Let {
+                    value:
+                        memory::Operation::Intrinsic {
+                            kind: Intrinsic::List(ListIntrinsic::Length),
+                            ..
+                        },
+                    ..
+                } => length_ops += 1,
+                memory::Instruction::Let {
+                    value:
+                        memory::Operation::Match { .. }
+                        | memory::Operation::Intrinsic {
+                            kind: Intrinsic::ArrayToList,
+                            ..
+                        },
+                    ..
+                } => panic!("listLength must not emit tail-matching loops or ArrayToList"),
+                _ => {}
+            }
+        }
+        assert_eq!(
+            length_ops, 1,
+            "listLength lowers to O(1) ListIntrinsic::Length"
+        );
+    }
+
     #[test]
     fn audited_length_and_any_adapters_lower_without_host_or_callback_erasure() {
         let mut seen = BTreeSet::new();
@@ -164,6 +169,7 @@ mod tests {
                 if original.mode != ForeignMode::Pure {
                     assert_eq!((&*module.name, &*original.name), ("Js.Array", "length"));
                     assert_eq!(original.mode, ForeignMode::Sync);
+                    assert!(intrinsic(original).is_none());
                     assert!(expression(original, item.span).is_none());
                     assert!(
                         matches!(lower([module], &entry), Err(LowerError::Unsupported { span, .. }) if span == item.span)
@@ -171,16 +177,27 @@ mod tests {
                     continue;
                 }
                 seen.insert((module.name.as_str(), original.name.as_str()));
-                let template = expression(original, item.span)
-                    .unwrap_or_else(|| panic!("canonical list observer: {original:#?}"));
-                assert!(super::super::super::free::free(&template).is_empty());
-                super::super::tests::pure(&template);
-                assert_eq!(
-                    super::super::tests::callback_mentions(&template),
-                    usize::from(original.binding.export_name() == Some("listAny")),
-                );
-                let program = lower([module], &entry).expect("ordinary pure observer template");
+                let is_length = original.binding.export_name() == Some("listLength");
+                if is_length {
+                    assert_eq!(
+                        intrinsic(original),
+                        Some(Intrinsic::List(ListIntrinsic::Length)),
+                        "canonical list length observer: {original:#?}"
+                    );
+                    assert!(expression(original, item.span).is_none());
+                } else {
+                    assert!(intrinsic(original).is_none());
+                    let template = expression(original, item.span)
+                        .unwrap_or_else(|| panic!("canonical list observer: {original:#?}"));
+                    assert!(super::super::super::free::free(&template).is_empty());
+                    super::super::tests::pure(&template);
+                    assert_eq!(super::super::tests::callback_mentions(&template), 1);
+                }
+                let program = lower([module], &entry).expect("pure observer lowers");
                 assert_eq!(memory::validate_program(&program), Ok(()));
+                if is_length {
+                    assert_o1_length_program(&program);
+                }
                 let mut other_copy = original.clone();
                 other_copy.adapter.copies.args[0] = !other_copy.adapter.copies.args[0];
                 for mutate in super::super::tests::mutations(original) {
@@ -194,14 +211,18 @@ mod tests {
                         })
                         .expect("matching declaration");
                     mutate(value);
-                    if original.binding.export_name() == Some("listLength") && *value == other_copy
-                    {
+                    if is_length && *value == other_copy {
                         // List and nominal NonEmpty share this read-only code:
                         // neither publishes the input or mutates its elements.
-                        assert!(expression(value, item.span).is_some());
+                        assert_eq!(
+                            intrinsic(value),
+                            Some(Intrinsic::List(ListIntrinsic::Length))
+                        );
+                        assert!(expression(value, item.span).is_none());
                         assert!(lower([&changed], &entry).is_ok());
                     } else {
                         rejected += 1;
+                        assert!(intrinsic(value).is_none(), "{value:#?}");
                         assert!(expression(value, item.span).is_none(), "{value:#?}");
                         assert!(
                             matches!(lower([&changed], &entry), Err(LowerError::Unsupported { span, .. }) if span == item.span)

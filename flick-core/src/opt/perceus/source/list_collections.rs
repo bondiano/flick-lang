@@ -7,6 +7,7 @@
 //! tails and `ListConcat` are a quadratic-copy baseline; this makes no linear-time
 //! or FBIP claim.
 use super::kept_for_call;
+use flick_ir::memory::Intrinsic;
 use flick_ir::{
     Adapter, Arith, Constructor, Copies, Foreign, ForeignMode, Num, Rep, ResultAdapter, Shape,
 };
@@ -142,6 +143,11 @@ fn supports(value: &Foreign, kind: Collection) -> bool {
 pub(super) fn expression(value: &Foreign, span: Span) -> Option<Expr> {
     let kind = kind(value)?;
     supports(value, kind).then(|| Builder(span).collection(kind))
+}
+
+/// Exact pure observer bindings that lower directly to an O(1) intrinsic.
+pub(super) fn intrinsic(value: &Foreign) -> Option<Intrinsic> {
+    predicates::intrinsic(value)
 }
 
 /// Templates whose readonly-array ABI needs a shallow `ArrayToList` boundary.

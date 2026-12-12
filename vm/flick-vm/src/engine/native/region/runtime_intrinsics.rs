@@ -314,14 +314,14 @@ fn show_val(ctx: &ArenaCtx<'_>, v: u64) -> Option<String> {
 }
 
 fn exec_list_intrinsic(ctx: &mut ArenaCtx<'_>, op: ListIntrinsic, args: &[u64]) -> Option<u64> {
+    if op == ListIntrinsic::Length {
+        let len = ctx.list_or_tuple_len(args[0])?;
+        return Some(val_int(i32::try_from(len).unwrap_or(i32::MAX)));
+    }
     let some_tag = ctx.tables().tag_ids.get("Prelude.Option.Some").copied()? as u32;
     let none_tag = ctx.tables().tag_ids.get("Prelude.Option.None").copied()? as u32;
     let list_tag = ctx.tables().tag_ids.get("$list").copied()? as u32;
     match op {
-        ListIntrinsic::Length => {
-            let (_, _, len) = ctx.list_view(args[0])?;
-            Some(val_int(i32::try_from(len).unwrap_or(i32::MAX)))
-        }
         ListIntrinsic::Get => {
             if !is_tagged(args[0]) || val_tag(args[0]) != TAG_INT {
                 return None;

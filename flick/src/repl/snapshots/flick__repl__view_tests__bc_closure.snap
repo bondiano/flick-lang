@@ -2,7 +2,7 @@
 source: flick/src/repl/view_tests.rs
 expression: closure
 ---
-… 232 lines of session code
+… 151 lines of session code
 
 fn f0 <Repl.View.it>() [slots=12] ; [native-region: candidate]
   0000: global r0, List.map
