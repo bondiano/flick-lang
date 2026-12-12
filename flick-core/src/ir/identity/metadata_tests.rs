@@ -28,6 +28,7 @@ use super::{
 use crate::build::{Backend, Extras, Settings, emit};
 use crate::diagnostics::Severity;
 use crate::iface::{self, Interface, Namespace};
+use crate::implicit_packages::IMPLICIT_PACKAGES;
 use crate::plugin::source::BlockSource;
 use crate::plugin::{Expander, Failure, Native};
 use crate::project::config::{Build, Config, Dependency, Kind, Source};
@@ -55,6 +56,9 @@ const _: () = {
 const LIBRARY_TOML: &str = "schema-version = 1\n\n[project]\nkind = \"lib\"\n";
 
 const META_LIB: &str = r#"module Meta exposing (..)
+
+import List
+import Int
 
 @derive
 class CliForm a =
@@ -196,6 +200,11 @@ impl MemoryHost {
 }
 
 impl Host for MemoryHost {
+    // its library names modules of `std`, which its manifest does not declare
+    fn packages(&self) -> Option<&'static [&'static str]> {
+        Some(IMPLICIT_PACKAGES)
+    }
+
     fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
         self.files
             .borrow()
@@ -250,6 +259,7 @@ pub(super) fn project_at(root: &Path, sources: &mut SourceMap, deps: &[&str]) ->
             targets: BTreeMap::new(),
             sql_dialect: Default::default(),
             allow: Vec::new(),
+            std_prelude: true,
             no_let_assert: false,
             unused_proof_premises: false,
             thresholds: Thresholds::default(),
