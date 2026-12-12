@@ -10,6 +10,7 @@ use super::value::TypePrintContext;
 use super::{Phrase, Session, UndoState};
 use crate::diagnostics::{Diagnostic, Severity, codes};
 use crate::iface::{Export, Namespace};
+use crate::ir::ItemKind;
 use crate::project::{Compilation, Host, ModuleCache, TargetOverride, normalize};
 use crate::resolve::{Import, declarations, module_syntax};
 use crate::source::{FileId, Span};
@@ -250,7 +251,17 @@ impl Session {
         }
         let show_layout = layout.with_show_fn(SHOW_HELPER, SHOW_FN, is_task);
         let (_, show_diags, show_comp) = self.check_and_sign(path, show_layout);
-        if show_diags.iter().any(|d| d.severity == Severity::Error) {
+        let show_fn_unusable = show_diags.iter().any(|d| d.severity == Severity::Error)
+            || find_compiled_module(&show_comp, module).is_none_or(|compiled| {
+                compiled.ir.items.iter().any(|item| {
+                    matches!(
+                        &item.kind,
+                        ItemKind::Value { name, dicts, .. }
+                            if name == SHOW_FN && !dicts.is_empty()
+                    )
+                })
+            });
+        if show_fn_unusable {
             self.files.insert(path.to_owned(), layout.text.clone());
             None
         } else {
