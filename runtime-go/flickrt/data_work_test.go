@@ -93,13 +93,13 @@ func TestAnUpdatedRecordDoesNotKeepTheValuesItReplaced(t *testing.T) {
 
 func TestTheCharactersOfAStringAreItsCodePoints(t *testing.T) {
 	for _, s := range unitStrings {
-		want := []Value{}
+		want := []string{}
 		for rest := s; len(rest) > 0; {
 			_, n := decode(rest)
 			want = append(want, rest[:n])
 			rest = rest[n:]
 		}
-		if got := Chars(s); !reflect.DeepEqual(got, Value(want)) {
+		if got := Chars(s); !reflect.DeepEqual(got, want) {
 			t.Errorf("Chars of %q: %v, want %v", s, got, want)
 		}
 	}

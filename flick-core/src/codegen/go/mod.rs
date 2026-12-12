@@ -43,6 +43,8 @@ mod specialize_fallback_tests;
 #[cfg(test)]
 mod specialize_tests;
 #[cfg(test)]
+mod string_ascii_tests;
+#[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod tuple_ordering_tests;

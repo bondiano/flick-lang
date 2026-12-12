@@ -402,6 +402,13 @@ impl<'a> Gen<'a> {
         if !self.specialized || self.generator {
             return None;
         }
+        if piped.is_none()
+            && let Some(s_expr) = xs_opt.and_then(|xs| self.match_string_chars(xs))
+            && let Some(fused) =
+                self.try_inline_chars_fold(cb_expr, init_expr, s_expr, false, acc_ty.clone())
+        {
+            return Some(fused);
+        }
         let cb = self.classify_typed_binary(cb_expr, acc_ty.as_ref(), elem)?;
         let list_gt = GoType::List(Box::new(elem.clone()));
         self.register_go_type(&list_gt);
@@ -455,7 +462,7 @@ impl<'a> Gen<'a> {
         })
     }
 
-    fn emit_typed_fold_step(
+    pub(super) fn emit_typed_fold_step(
         &mut self,
         cb: &TypedBinaryCb<'_>,
         t_acc: &'a str,

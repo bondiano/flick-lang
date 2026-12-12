@@ -368,6 +368,11 @@ impl<'a> Gen<'a> {
             stage,
         } = &e.kind
         {
+            if *stage == Stage::Pure
+                && let Some(fused) = self.try_fused_piped_chars(e, func, arg)
+            {
+                return fused;
+            }
             let first_want = self.piped_arg_want(func, arg, e.ty.as_deref(), want);
             let v = self.eval(arg, Want::of(first_want.as_ref()));
             first = Some((self.spill_typed(v), *stage));
@@ -446,35 +451,6 @@ impl<'a> Gen<'a> {
         }
     }
 
-    /// A computed Unit still runs before its nullary callee. A piped
-    /// argument has already been evaluated and spilled by the caller.
-    fn call_arguments(
-        &mut self,
-        args: &[(&Expr, Stage)],
-        exprs: &[&Expr],
-        wants: &[Option<GoType>],
-        nullary: bool,
-        given: &mut [Code<'a>],
-    ) -> Vec<(Code<'a>, Stage)> {
-        let mut values = Vec::with_capacity(args.len());
-        let start = if nullary && let Some((arg, stage)) = args.first() {
-            for dict in given {
-                *dict = self.spill(*dict);
-            }
-            self.discard(arg);
-            values.push((self.code("flickrt.Unit"), *stage));
-            1
-        } else {
-            0
-        };
-        values.extend(
-            self.ordered_into(&exprs[start..], &wants[start..])
-                .into_iter()
-                .zip(args[start..].iter().map(|(_, stage)| *stage)),
-        );
-        values
-    }
-
     fn curried_app(&mut self, target: AppTarget<'a>, values: Vec<(Code<'a>, Stage)>) -> Typed<'a> {
         let taken = values.len();
         let given: Vec<Code<'a>> = target
@@ -510,7 +486,7 @@ impl<'a> Gen<'a> {
         } else if let Some((make, _)) = target.typed_con {
             self.typed_con_call(make, all)
         } else if let Some(method) = target.scalar_method {
-            self.scalar_method_call(method, all)
+            self.dispatch_scalar_method(method, all, exprs, e)
         } else if let Some(method) = target.typed_method {
             self.typed_method_call(&method, all)
         } else if let Some(ob) = target.opt_builtin {

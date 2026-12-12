@@ -86,6 +86,9 @@ func CompareStrings(a, b string) int {
 	if i == len(a) || i == len(b) {
 		return len(a) - len(b)
 	}
+	if a[i] < 0x80 && b[i] < 0x80 {
+		return int(a[i]) - int(b[i])
+	}
 	// both differ inside the code point starting at the last lead byte
 	for i > 0 && a[i]&0xC0 == 0x80 {
 		i--
@@ -249,28 +252,62 @@ func unitIndex(s, part string, last bool) Opt[int32] {
 	return Opt[int32]{}
 }
 
-// Chars is the code points of a string, each a string.
-// asciiChars is each ASCII character as a string value, made once: a
-// string as a value is an allocation otherwise.
-var asciiChars onFirstUse[[128]Value]
+// asciiChars is each ASCII byte as a one-byte string in static read-only data,
+// avoiding per-character allocations and retaining no backing string on Chars.
+var asciiChars = [128]string{
+	"\x00", "\x01", "\x02", "\x03", "\x04", "\x05", "\x06", "\x07",
+	"\x08", "\x09", "\x0a", "\x0b", "\x0c", "\x0d", "\x0e", "\x0f",
+	"\x10", "\x11", "\x12", "\x13", "\x14", "\x15", "\x16", "\x17",
+	"\x18", "\x19", "\x1a", "\x1b", "\x1c", "\x1d", "\x1e", "\x1f",
+	" ", "!", "\"", "#", "$", "%", "&", "'",
+	"(", ")", "*", "+", ",", "-", ".", "/",
+	"0", "1", "2", "3", "4", "5", "6", "7",
+	"8", "9", ":", ";", "<", "=", ">", "?",
+	"@", "A", "B", "C", "D", "E", "F", "G",
+	"H", "I", "J", "K", "L", "M", "N", "O",
+	"P", "Q", "R", "S", "T", "U", "V", "W",
+	"X", "Y", "Z", "[", "\\", "]", "^", "_",
+	"`", "a", "b", "c", "d", "e", "f", "g",
+	"h", "i", "j", "k", "l", "m", "n", "o",
+	"p", "q", "r", "s", "t", "u", "v", "w",
+	"x", "y", "z", "{", "|", "}", "~", "\x7f",
+}
 
-func Chars(s string) Value {
-	table := asciiChars.get(func() (chars [128]Value) {
-		for i := range chars {
-			chars[i] = string(rune(i))
-		}
-		return chars
-	})
+// DecodeCharLen is the byte width of the first WTF-8 code point in non-empty `s`.
+func DecodeCharLen(s string) int {
+	_, n := decode(s)
+	return n
+}
+
+// Chars is the code points of a string, each a string.
+func Chars(s string) []string {
+	if len(s) == 0 {
+		return []string{}
+	}
+	asciiOnly := true
 	count := 0
 	for i := 0; i < len(s); i++ {
-		if s[i]&0xC0 != 0x80 {
+		b := s[i]
+		if b < 0x80 {
 			count++
+		} else {
+			asciiOnly = false
+			if b&0xC0 != 0x80 {
+				count++
+			}
 		}
 	}
-	out := make([]Value, 0, count)
+	if asciiOnly {
+		out := make([]string, len(s))
+		for i := 0; i < len(s); i++ {
+			out[i] = asciiChars[s[i]]
+		}
+		return out
+	}
+	out := make([]string, 0, count)
 	for len(s) > 0 {
 		if s[0] < 0x80 {
-			out = append(out, table[s[0]])
+			out = append(out, asciiChars[s[0]])
 			s = s[1:]
 			continue
 		}
