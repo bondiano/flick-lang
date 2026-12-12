@@ -165,6 +165,7 @@ fn bench_source(n: usize, calls: usize) -> String {
 module ListLengthBench exposing (main)
 
 import Host
+import List
 import Platform
 
 bench : Int -> Int -> Int
@@ -278,6 +279,7 @@ fn list_length_is_o1_on_list_slices_and_tuples_including_native_regions() {
 module ListLengthBench exposing (main)
 
 import Host
+import List
 import Platform
 
 pair_length : (a, b) -> Int
