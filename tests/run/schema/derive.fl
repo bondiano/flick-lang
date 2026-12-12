@@ -2,6 +2,11 @@
 // recursive types; JSON round trips through the canonical codec.
 module App.Main exposing (main)
 
+import Codec
+import Json
+import Host
+import Platform
+
 type Tree a = Leaf a | Branch (List (Tree a))
   deriving Schema
 

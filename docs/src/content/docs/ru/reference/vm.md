@@ -1,6 +1,6 @@
 ---
 title: "Виртуальная машина"
-source_hash: 2eaadab641f87dc9
+source_hash: 372eb316d63d388e
 ---
 
 Встроенный таргет `flick/vm` (`--target vm`) компилирует программы на Flick в IR владения с подсчётом ссылок (`flick-ir/src/memory/`) и исполняет их внутри процесса на `flick-vm` без Node.js и Go. Одна и та же среда выполнения ВМ обслуживает нативный CLI, автономные образы `.fvm`, самодостаточные исполняемые файлы Quickbin (`--exe`), интерактивные сессии REPL и `--attach` с горячей заменой, встраивание в приложения на Rust и C99, а также браузерные и Node.js-хосты на `wasm32` (`flick-vm-wasm`).
@@ -114,6 +114,9 @@ let main () = Platform.stdout_line "ready"
 #
 @when "vm"
 module App.Notes exposing (main)
+
+import Host
+import Platform
 
 main : Unit ->{Host.Console, Async; AppError} Unit
 let main () =

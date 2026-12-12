@@ -1,15 +1,20 @@
 //! Shared host preparation of native and component frontend projections.
 
 use super::BuildPlan;
+use crate::args::ProfileArgument;
+use crate::artifact::Artifact;
 use crate::backends::Selected;
 use crate::backends::options::{self, ResolvedOptions, TargetChoice};
 use crate::sources::FsHost;
 use flick_core::build::{Backend, Settings};
 use flick_core::codegen::EffectBridge;
+use flick_core::diagnostics::{Diagnostic, Severity, codes};
 use flick_core::project::TargetOverride;
+use flick_core::project::config::{Build, Profile};
 use flick_core::project::{self, Compilation, Project};
 use flick_core::source::FileId;
 use std::collections::{BTreeMap, HashMap};
+use std::io;
 use std::path::{Path, PathBuf};
 
 pub(crate) fn with_settings<R>(
@@ -101,4 +106,26 @@ pub(crate) fn target_override(
         external_interfaces: BTreeMap::new(),
         external_privates: BTreeMap::new(),
     }
+}
+
+pub(super) fn stale_inputs() -> io::Error {
+    io::Error::other("build inputs changed during compilation")
+}
+
+pub(super) fn stale_diagnostic(error: &io::Error) -> Diagnostic {
+    Diagnostic::new(codes::P013, Severity::Error, error.to_string())
+}
+
+/// Whether the build optimizes: `--profile`, else `build.profile`.
+pub fn release(profile: Option<ProfileArgument>, config: Option<&Build>) -> bool {
+    match profile {
+        Some(p) => p == ProfileArgument::Release,
+        None => config.is_some_and(|b| b.profile == Profile::Release),
+    }
+}
+
+/// Native emission keeps diagnostics and artifacts in named fields.
+pub struct Emission {
+    pub artifacts: Vec<Artifact>,
+    pub diagnostics: Vec<Diagnostic>,
 }

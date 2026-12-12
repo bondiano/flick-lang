@@ -133,6 +133,10 @@ fn js_live_session_reuses_bindings_and_runs_let_bang_once_in_node() {
     );
 
     // Acceptance #2: `let!` side effect runs ONCE in Node and bound value is reused
+    assert!(matches!(
+        eval_ok(&mut js, "import Platform"),
+        EngineResponse::Output { .. }
+    ));
     assert_eq!(
         eval_ok(
             &mut js,
@@ -208,6 +212,12 @@ fn js_live_session_reuses_bindings_and_runs_let_bang_once_in_node() {
 #[ignore = "needs Node and the installed runtime"]
 fn js_live_session_interrupts_awaited_timer_with_finalization() {
     let mut js = open_pinned_js_engine(Duration::from_secs(2));
+    for module in ["Duration", "Effect", "Platform"] {
+        assert!(matches!(
+            eval_ok(&mut js, &format!("import {module}")),
+            EngineResponse::Output { .. }
+        ));
+    }
     let interrupt = Arc::new(AtomicBool::new(false));
     let trigger = Arc::clone(&interrupt);
     let handle = thread::spawn(move || {
@@ -349,6 +359,22 @@ fn js_live_session_supports_handle_provide_and_value_shapes() {
         EngineResponse::Output {
             stdout: String::new(),
             result: Some("<function> : Int -> Int".to_owned()),
+        }
+    );
+    js.shutdown().expect("shutdown js");
+}
+
+/// `fold` of `std`'s `Foldable List`, whose `Traversable List` names the
+/// language's `Functor List`: the session loads that module of instances too.
+#[test]
+#[ignore = "needs Node and the installed runtime"]
+fn js_session_loads_the_module_of_a_superclass_instance() {
+    let mut js = open_pinned_js_engine(Duration::from_secs(2));
+    assert_eq!(
+        eval_ok(&mut js, "fold (+) 0 [1, 2, 3]"),
+        EngineResponse::Output {
+            stdout: String::new(),
+            result: Some("6 : Int".to_owned()),
         }
     );
     js.shutdown().expect("shutdown js");

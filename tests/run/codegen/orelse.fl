@@ -4,6 +4,9 @@
 // record labels named `orelse`, and equivalence with canonical `match`.
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 type error Boom = Boom String
 
 say : String ->{Host.Console} Unit

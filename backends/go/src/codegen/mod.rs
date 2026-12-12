@@ -98,8 +98,8 @@ pub use inspect::{go_module, go_module_release};
 pub use list_conv::{ListConvDirection, ListConversionSite};
 pub use main_file::OPTIONAL;
 pub use runtime::{
-    GO_BINDING_TABLES, GO_MOD, GO_SUM, PACKAGES, Package, RUNTIME, go_mod, go_mod_with_deps,
-    merge_go_sum, reachable_runtime,
+    GO_MOD, GO_SUM, PACKAGES, Package, RUNTIME, go_mod, go_mod_with_deps, merge_go_sum,
+    reachable_runtime,
 };
 pub(crate) use scalar_ops::is_scalar_method_head;
 pub use shape::Types;

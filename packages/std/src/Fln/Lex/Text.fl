@@ -2,6 +2,9 @@
 private module Fln.Lex.Text exposing (..)
 
 import Bytes
+import List
+import Option
+import String
 
 type alias Span = {
   start : Int

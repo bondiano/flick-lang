@@ -70,6 +70,7 @@ fn compile_go_with_cost(mod_name: &str, src: &str, use_go_cost: bool) -> Compile
     let exported = |name: &str| iface.exports_value(name);
     let report = opt::optimize_with_cost(
         &mut ir,
+        &[],
         &exported,
         &builtin_generic,
         &builtin_generic,
@@ -259,6 +260,10 @@ fn option_release_typed_paths_keep_no_cheaper_inlined_option_calls() {
 fn opaque_alias_and_same_module_polymorphic_helpers_inline_without_boxing() {
     let src = r"module App.Main exposing (compute, main)
 
+import Option
+import Host
+import Platform
+
 opaque type alias Score = Int
 
 fallback_pair : a -> Option a -> Option a -> (a, a)
@@ -375,6 +380,7 @@ fn js_release_output_is_byte_identical_across_corpus() {
         );
         let _ = opt::optimize_with_cost(
             &mut ir_cost,
+            &[],
             &exported,
             &builtin_generic,
             &builtin_generic,

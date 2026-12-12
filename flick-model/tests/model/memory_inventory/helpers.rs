@@ -8,6 +8,7 @@ use std::{fs, io, slice};
 use flick_core::build::{self, Backend, Extras, Settings};
 use flick_core::codegen::EffectBridge;
 use flick_core::diagnostics::Severity;
+use flick_core::implicit_packages::IMPLICIT_PACKAGES;
 use flick_core::project;
 use flick_core::source::{FileId, SourceMap};
 use flick_vm::reference::{Heap, ProgramOutcome, Reason};
@@ -21,6 +22,11 @@ impl project::Host for FsHost {
 
     fn display(&self, p: &Path) -> String {
         p.display().to_string()
+    }
+
+    // the projects' configurations here are made up, without their packages
+    fn packages(&self) -> Option<&'static [&'static str]> {
+        Some(IMPLICIT_PACKAGES)
     }
 }
 

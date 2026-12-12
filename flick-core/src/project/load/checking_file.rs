@@ -40,12 +40,24 @@ fn check_file_with(
         .header
         .as_ref()
         .map_or(String::new(), |h| h.name.clone());
+    let mut syntax = syntax;
+    if syntax.packages.is_none() {
+        syntax.packages = Some(types::with_uses([STD]));
+    }
+    let seen: Vec<&'static str> = syntax.packages.clone().unwrap_or_default();
+    let sees_std = seen.contains(&STD);
+    // a file on its own has the host's graph: `std` with its prelude when selected
+    let prelude = types::std_prelude().filter(|_| sees_std && name != types::STD_PRELUDE);
+    let syntax = match prelude {
+        Some(_) => super::loader::with_std_prelude(&syntax, file),
+        None => Arc::new(syntax),
+    };
     let loaded = Loaded {
         path: PathBuf::from(&sources.get(file).path),
         file,
         root: Root::Other(None),
         parse: Arc::new(parse),
-        syntax: Arc::new(syntax),
+        syntax,
         name: name.clone(),
         expansion: expansion.map(Arc::new),
         editing: Vec::new(),
@@ -59,12 +71,11 @@ fn check_file_with(
     by_name.insert(name, 0);
     let from_packages = BTreeMap::new();
     let precompiled = Precompiled::default();
-    let std_watch = || first_party::metadata().watch.iter().map(String::as_str);
-    let watched = types::Watched::new(std_watch());
+    let watched = first_party::watched(Some(&seen));
     let watching = first_party::plugin(first_party::PACKAGE).map(|plugin| Watching {
         package: first_party::PACKAGE.to_owned(),
         plugin,
-        watched: types::Watched::new(std_watch()),
+        watched: first_party::watched(Some(&seen)),
     });
     let watching: Vec<_> = watching.into_iter().collect();
     #[cfg_attr(not(feature = "contracts"), expect(unused_mut))]
@@ -113,20 +124,49 @@ fn check_file_with(
         repl_private_access: &BTreeMap::new(),
     };
     let builtin = |name: &str| {
-        types::builtins()
-            .iter()
-            .find(|i| i.module == name && !i.private)
+        (types::builtins().iter())
+            .chain(prelude)
+            .find(|i| {
+                i.module == name
+                    && !i.private
+                    && (types::implicit_package_of(name).is_none()
+                        || types::sees_module(Some(&seen), name))
+            })
             .cloned()
     };
     let mut diagnostics = checking.check(&modules[0], &builtin, &builtin).diagnostics;
+    super::unknown::official_qualifiers(
+        &modules[0].parse.tree,
+        file,
+        &modules[0].name,
+        Some(&seen),
+        &mut diagnostics,
+    );
     diagnostics.append(&mut derived);
     super::environment::validate_standalone_when(
         &modules[0].syntax,
         sources.get(file),
         &mut diagnostics,
     );
-    // a lone file has no package, so no private module of one is its own
+    // a lone file has no package, so no private module of one is its own, and
+    // an import of an official package outside `seen` is undeclared
     for import in &modules[0].syntax.imports {
+        let package = types::implicit_package_of(&import.module)
+            .or_else(|| moved_to(&import.module))
+            .or_else(|| types::absent_package_of(&import.module));
+        if let Some(package) = package
+            && !seen.contains(&package)
+        {
+            diagnostics.push(super::unknown::undeclared_standalone(
+                package,
+                format!(
+                    "module `{}` belongs to the package `{package}`, which is not declared",
+                    import.module
+                ),
+                import.span,
+            ));
+            continue;
+        }
         let private = |i: &Interface| i.module == import.module && i.private;
         if types::builtins().iter().any(private) {
             diagnostics.push(Diagnostic::error(

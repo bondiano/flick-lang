@@ -6,6 +6,11 @@
 module App.CollectionsFail exposing (..)
 
 import Collections exposing (at, is_empty, lookup, member, size, to_list, to_seq)
+import HashSet
+import EqHash
+import HashMap
+import Chunk
+import NonEmpty
 
 type Handle (s : Region) = Handle
 
@@ -90,26 +95,26 @@ let escape_to_seq_use () =
   | Some h -> read_handle h
   | None -> 0
 
-//~ FLICK-C001 @19:16-19:20 no instance for `Sized (Seq Int)`
-//~ FLICK-C001 @22:20-22:28 no instance for `Sized (Seq Int)`
-//~ FLICK-C001 @25:19-25:26 no instance for `Sized (Seq Int)`
-//~ FLICK-C001 @28:19-28:21 no instance for `Indexed (Seq Int) Int`
-//~ FLICK-C001 @31:18-31:24 no instance for `Member (Seq Int) Int`
-//~ FLICK-C001 @34:23-34:31 no instance for `Traversable Seq`
-//~ FLICK-C001 @37:24-37:27 no instance for `Functor (HashSet Canonical)`
-//~ FLICK-C001 @40:28-40:36 no instance for `Traversable (HashSet Canonical)`
-//~ FLICK-C001 @43:24-43:26 no instance for `Indexed (HashMap Canonical String Int) (String, Int)`
-//~ FLICK-C001 @46:18-46:24 no instance for `Keyed (List String) String String`
-//~ FLICK-C001 @49:24-49:29 no instance for `Monoid (NonEmpty Int)`
-//~ FLICK-C001 @52:30-52:35 no instance for `Monoid (NonEmptyChunk Int)`
-//~ FLICK-C001 @61:23-61:28 cannot deduce `Monoid (HashMap w Int Int)`
-//~ FLICK-C001 @72:23-72:28 cannot deduce `Monoid (HashSet w Int)`
-//~ FLICK-C001 @80:3-80:9 cannot deduce `ToSeq (List (Unit ->{; _} Int)) (Unit ->{} Int)`
-//~ FLICK-G002 @86:5-87:15
-//~ FLICK-G002 @89:19-89:25 this value holds region `s`, so it cannot leave the `scope` that owns the region
+//~ FLICK-C001 @24:16-24:20 no instance for `Sized (Seq Int)`
+//~ FLICK-C001 @27:20-27:28 no instance for `Sized (Seq Int)`
+//~ FLICK-C001 @30:19-30:26 no instance for `Sized (Seq Int)`
+//~ FLICK-C001 @33:19-33:21 no instance for `Indexed (Seq Int) Int`
+//~ FLICK-C001 @36:18-36:24 no instance for `Member (Seq Int) Int`
+//~ FLICK-C001 @39:23-39:31 no instance for `Traversable Seq`
+//~ FLICK-C001 @42:24-42:27 no instance for `Functor (HashSet Canonical)`
+//~ FLICK-C001 @45:28-45:36 no instance for `Traversable (HashSet Canonical)`
+//~ FLICK-C001 @48:24-48:26 no instance for `Indexed (HashMap Canonical String Int) (String, Int)`
+//~ FLICK-C001 @51:18-51:24 no instance for `Keyed (List String) String String`
+//~ FLICK-C001 @54:24-54:29 no instance for `Monoid (NonEmpty Int)`
+//~ FLICK-C001 @57:30-57:35 no instance for `Monoid (NonEmptyChunk Int)`
+//~ FLICK-C001 @66:23-66:28 cannot deduce `Monoid (HashMap w Int Int)`
+//~ FLICK-C001 @77:23-77:28 cannot deduce `Monoid (HashSet w Int)`
+//~ FLICK-C001 @85:3-85:9 cannot deduce `ToSeq (List (Unit ->{; _} Int)) (Unit ->{} Int)`
+//~ FLICK-G002 @91:5-92:15
+//~ FLICK-G002 @94:19-94:25 this value holds region `s`, so it cannot leave the `scope` that owns the region
 
 // The functions these cases check keep their long form, which
 // `short-functions` reports (FLICK-T097).
-//~ FLICK-T097 @34:32-34:44
-//~ FLICK-T097 @58:5-58:17
-//~ FLICK-T097 @69:5-69:17
+//~ FLICK-T097 @39:32-39:44
+//~ FLICK-T097 @63:5-63:17
+//~ FLICK-T097 @74:5-74:17

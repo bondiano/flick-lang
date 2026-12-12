@@ -380,6 +380,8 @@ let qualified () = ()
 fn display_truncation_shortens_hover_output_without_truncating_compiler_equality() {
     let valid = "module App.Trunc exposing (..)
 
+import List
+
 type RepeatOne : Nat -> List Nat
 type let rec RepeatOne n =
   match n with

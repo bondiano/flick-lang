@@ -6,9 +6,8 @@ use std::{mem, ops};
 use serde::Deserialize;
 use toml::{Spanned, de};
 
-use super::deps::{
-    RawDependency, RawGrants, RawHost, RawPackage, dependencies, grants, host, package,
-};
+use super::dependency::{RawDependency, dependencies};
+use super::deps::{RawGrants, RawHost, RawPackage, grants, host, package};
 use super::parse_targets::{RawBuild, RawTargets, parse_build, parse_targets};
 use super::workspace::RawWorkspace;
 use super::{Build, Config, Entry, Kind, MAIN_ENTRY, Manifest, Script};
@@ -332,7 +331,8 @@ fn config(
             },
         },
     };
-    let dependencies = dependencies(raw.dependencies.map_or_default(Spanned::into_inner), span)?;
+    let (dependencies, std_prelude) =
+        dependencies(raw.dependencies.map_or_default(Spanned::into_inner), span)?;
     let package = match raw.package {
         Some(raw) => {
             let at = span(raw.span());
@@ -370,6 +370,7 @@ fn config(
         proof_dir: project.proof_dir,
         entries,
         dependencies,
+        std_prelude,
         target_dependencies,
         package,
         host,

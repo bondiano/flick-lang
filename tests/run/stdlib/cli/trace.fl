@@ -4,6 +4,11 @@
 module App.Main exposing (main)
 
 import Cli
+import Logger
+import Tracer
+import Effect
+import Host
+import Platform
 
 start : Unit ->{Async} Float
 foreign start from "../observability/receiver.mjs" "start"

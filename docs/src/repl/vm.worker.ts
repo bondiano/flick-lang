@@ -6,6 +6,7 @@ import initCompiler, {
   ReplSession,
   compiler_version,
   format_repl_value,
+  offered_packages,
 } from "../playground/wasm/flick_wasm.js";
 import initVm, {
   ReplVmSession,
@@ -94,6 +95,7 @@ const clearInterruptFlag = (): void => {
 const ensureInit = async (
   config?: ReplSandboxConfig,
   interruptBuffer?: SharedArrayBuffer,
+  packages?: ReadonlyArray<string>,
 ): Promise<void> => {
   if (!wasmLoaded) {
     await Promise.all([initCompiler(), initVm()]);
@@ -104,6 +106,7 @@ const ensureInit = async (
   }
   if (compiler === undefined) {
     compiler = new ReplSession();
+    if (packages !== undefined) compiler.select_packages([...packages]);
     // Before "Ready", so the first phrase does not check and lower the standard library.
     ReplSession.prepare();
   }
@@ -342,12 +345,13 @@ const dispatch = async (req: VmWorkerRequest): Promise<unknown> => {
   }
   switch (req.action) {
     case "init":
-      await ensureInit(req.config, req.interruptBuffer);
+      await ensureInit(req.config, req.interruptBuffer, req.packages);
       return {
         ready: true,
         compilerVersion: compiler_version(),
         compilerHash: image_compiler_hash(),
         memoryIrHash: image_memory_ir_hash(),
+        offeredPackages: offered_packages("vm"),
       } satisfies VmInitResult;
     case "submit":
       await ensureInit();
@@ -485,6 +489,14 @@ const dispatch = async (req: VmWorkerRequest): Promise<unknown> => {
       compiler!.reset();
       vm!.reset();
       return { reset: true };
+    case "select_packages": {
+      // the session starts again: its phrases saw other packages
+      await ensureInit();
+      paused = undefined;
+      const selected = compiler!.select_packages([...req.packages]);
+      vm!.reset();
+      return selected;
+    }
     case "set_fetch_enabled":
       await ensureInit();
       vm!.set_fetch_enabled(req.enabled);

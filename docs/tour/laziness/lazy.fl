@@ -1,5 +1,8 @@
 module Main exposing (main)
 
+import Host
+import Platform
+
 main : Unit ->{Host.Console, Async} Unit
 let main () =
   let config = lazy {

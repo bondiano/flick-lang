@@ -57,6 +57,7 @@ pub mod sort {
     }
 }
 pub mod types;
+pub mod world;
 
 #[cfg(test)]
 mod builtin_source;
@@ -67,27 +68,57 @@ mod layer_tests;
 /// Version of the compiler; `.iface` files record it.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-/// Checks one source file on its own: syntax, names and types; its imports
-/// are not loaded, so names from them are taken on trust. A whole program goes
-/// through [`project::check`].
+/// Default release version of the official standard library packages when a
+/// manifest or standalone run names none; parsed from `packages/std/flick.toml`
+/// so `std` can version independently from [`VERSION`].
+pub const DEFAULT_STD_VERSION: &str = include!(concat!(env!("OUT_DIR"), "/default_std_version.rs"));
+
+/// Checks one source file on its own: syntax, names and types, seeing only the
+/// language prelude and `std`; its non-built-in imports are not loaded, so
+/// names from them are taken on trust. A whole program goes through
+/// [`project::check`].
 pub fn check(sources: &source::SourceMap, file: source::FileId) -> Vec<diagnostics::Diagnostic> {
-    let (parse, syntax, expansion, derived) = read(sources, file);
+    check_with_packages(sources, file, &[implicit_packages::STD])
+}
+
+/// [`check`], selecting which official packages (with their dependencies) the
+/// standalone file sees.
+pub fn check_with_packages(
+    sources: &source::SourceMap,
+    file: source::FileId,
+    packages: &[&str],
+) -> Vec<diagnostics::Diagnostic> {
+    let (parse, syntax, expansion, derived) = read(sources, file, packages);
     project::check_file(sources, file, parse, syntax, expansion, derived)
 }
 
-/// Checks one source file on its own, also proving its function contracts in
-/// `PureTotalV2`. A whole program goes through [`project::prove`].
+/// Checks one source file on its own, seeing only the language prelude and
+/// `std`, also proving its function contracts in `PureTotalV2`. A whole
+/// program goes through [`project::prove`].
 #[cfg(feature = "contracts")]
 pub fn prove(sources: &source::SourceMap, file: source::FileId) -> Vec<diagnostics::Diagnostic> {
-    let (parse, syntax, expansion, derived) = read(sources, file);
+    prove_with_packages(sources, file, &[implicit_packages::STD])
+}
+
+/// [`prove`], selecting which official packages (with their dependencies) the
+/// standalone file sees.
+#[cfg(feature = "contracts")]
+pub fn prove_with_packages(
+    sources: &source::SourceMap,
+    file: source::FileId,
+    packages: &[&str],
+) -> Vec<diagnostics::Diagnostic> {
+    let (parse, syntax, expansion, derived) = read(sources, file, packages);
     project::prove_file(sources, file, parse, syntax, expansion, derived)
 }
 
-/// Parses `file` and reads its module syntax, with the witnesses its
-/// `deriving` names, which std's plugin writes.
+/// Parses `file` and reads its module syntax, selecting the official packages
+/// `packages` (and those they use), with the witnesses its `deriving` and
+/// blocks expand under that package set.
 fn read(
     sources: &source::SourceMap,
     file: source::FileId,
+    packages: &[&str],
 ) -> (
     syntax::Parse,
     resolve::ModuleSyntax,
@@ -96,7 +127,8 @@ fn read(
 ) {
     let text = &sources.get(file).text;
     let parse = syntax::parse(text, file).into_module();
-    let syntax = resolve::module_syntax(&parse.tree, text, file);
+    let mut syntax = resolve::module_syntax(&parse.tree, text, file);
+    syntax.packages = Some(types::with_uses(packages.iter().copied()));
     let name = syntax.header.as_ref().map_or("", |h| h.name.as_str());
     let (expansion, derived) =
         plugin::derive::builtin_expansion(text, file, &parse.tree, name, &syntax);

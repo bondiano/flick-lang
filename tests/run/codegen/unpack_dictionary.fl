@@ -5,6 +5,9 @@
 // whose context it is, `Show (Option Int)`, called directly.
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 type module Shown =
   type Item = Int
   class Show = Prelude.Show

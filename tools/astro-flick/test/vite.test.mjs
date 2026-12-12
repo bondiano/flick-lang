@@ -16,6 +16,9 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.join(here, "../../..");
 const binary = process.env.FLICK_BIN ?? path.join(repo, "target/debug/flick");
 const run = promisify(execFile);
+// the programs use the checkout's `ui`, which `FLICK_STD_PATH` stands for
+const ui = /^version = "(.+)"$/m.exec(readFileSync(path.join(repo, "packages/ui/flick.toml"), "utf8"))[1];
+const dependencies = `[dependencies]\nui = "${ui}"\n`;
 
 const fixture = (t, name) => {
   const root = path.join(repo, "target/tmp");
@@ -51,7 +54,7 @@ const project = (dir) => {
   const file = path.join(dir, "src/Ui/Widget.fl");
   const shared = path.join(dir, "src/Shared.fl");
   const config = path.join(dir, "flick.toml");
-  const settings = (labels, sourceDir = "src") => `schema-version = 1\n[project]\nkind = "lib"\nsource-dir = "${sourceDir}"\n[build]\nlabels = "${labels}"\n[target.js]\ntypescript = true\n`;
+  const settings = (labels, sourceDir = "src") => `schema-version = 1\n[project]\nkind = "lib"\nsource-dir = "${sourceDir}"\n[build]\nlabels = "${labels}"\n[target.js]\ntypescript = true\n${dependencies}`;
   const answer = (n) => `module Shared exposing (answer)\n\nanswer : Int\nlet answer = ${n}\n`;
   writeFileSync(config, settings("none"));
   writeFileSync(shared, answer(1));
@@ -157,7 +160,7 @@ test("host build and dev profiles override project settings and respect an expli
   for (const [command, profile, configured] of [["build", undefined, "debug"], ["serve", undefined, "release"], ["build", "debug", "release"]]) {
     const root = path.join(dir, `${command}-${profile ?? "default"}`);
     mkdirSync(root);
-    writeFileSync(path.join(root, "flick.toml"), `schema-version = 1\n[project]\nkind = "lib"\nsource-dir = "."\n[build]\nprofile = "${configured}"\nlabels = "none"\n`);
+    writeFileSync(path.join(root, "flick.toml"), `schema-version = 1\n[project]\nkind = "lib"\nsource-dir = "."\n[build]\nprofile = "${configured}"\nlabels = "none"\n${dependencies}`);
     const file = path.join(root, "Profile.fl");
     writeFileSync(file, "module Profile exposing (state)\n\nimport Reactivity.Atom as Atom\n\nstate : Atom.Writable Int\nlet state = Atom.state 1\n");
     const plugin = flickVite({ binary, profile });

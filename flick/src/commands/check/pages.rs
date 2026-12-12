@@ -24,14 +24,19 @@ pub fn is_page(path: &str) -> bool {
 /// `sources`; with `fix`, the page is first rewritten with their safe fixes
 /// of the codes `fix` lets through, except in `keep` blocks. An `ignore` block is not checked; a `fail` block
 /// is not either, as its errors are the example and a fix could remove them.
-pub fn check(sources: &mut SourceMap, path: &str, fix: Option<&[String]>) -> Vec<Diagnostic> {
+pub fn check(
+    sources: &mut SourceMap,
+    path: &str,
+    fix: Option<&[String]>,
+    packages: &[&str],
+) -> Vec<Diagnostic> {
     let error = |code, message: String| vec![Diagnostic::new(code, Severity::Error, message)];
     let read = match fs::read_to_string(path) {
         Ok(text) => text,
         Err(err) => return error(codes::P001, format!("cannot read `{path}`: {err}")),
     };
     let mut page = read.clone();
-    let mut checked = check_blocks(&page);
+    let mut checked = check_blocks(&page, packages);
     let passes = if fix.is_some() { FIX_PASSES } else { 0 };
     for _ in 0..passes {
         let fixed = fixed(&page, &checked, fix.unwrap_or_default());
@@ -39,7 +44,7 @@ pub fn check(sources: &mut SourceMap, path: &str, fix: Option<&[String]>) -> Vec
             break;
         }
         page = fixed;
-        checked = check_blocks(&page);
+        checked = check_blocks(&page, packages);
     }
     if page != read
         && let Err(err) = fs::write(path, &page)
@@ -57,14 +62,14 @@ pub fn check(sources: &mut SourceMap, path: &str, fix: Option<&[String]>) -> Vec
 }
 
 /// Each block of `page` that must check, with its diagnostics in its text.
-fn check_blocks(page: &str) -> Vec<(Block, Vec<Diagnostic>)> {
+fn check_blocks(page: &str, packages: &[&str]) -> Vec<(Block, Vec<Diagnostic>)> {
     markdown::blocks(page)
         .into_iter()
         .filter(|b| matches!(b.mode, Mode::Check | Mode::Keep))
         .map(|block| {
             let mut sources = SourceMap::default();
             let file = sources.add("", block.text.as_str());
-            let mut diagnostics = flick_core::check(&sources, file);
+            let mut diagnostics = flick_core::check_with_packages(&sources, file, packages);
             // a `keep` block shows the long form T097 would shorten
             if block.mode == Mode::Keep {
                 diagnostics.retain(|d| d.code != codes::T097);

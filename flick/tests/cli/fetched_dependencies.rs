@@ -494,6 +494,8 @@ fn released(dir: &Path, store: &Path, args: &[&str]) -> Output {
 }
 
 include!("fetched_dependencies/source_split.rs");
+include!("fetched_dependencies/seeding.rs");
+include!("fetched_dependencies/official.rs");
 
 #[cfg(all(feature = "wasm-plugins", feature = "vm"))]
 mod source_plugin;
@@ -507,6 +509,8 @@ foreign hi from \"./greet.mjs\" \"hi\"
 const GREET_MAIN: &str = "module App.Main exposing (main)
 
 import Lib.Greet
+import Host
+import Platform
 
 main : Unit ->{Host.Console} Unit
 let main () = Platform.stdout_line (Lib.Greet.hi \"there\")
@@ -516,7 +520,8 @@ let main () = Platform.stdout_line (Lib.Greet.hi \"there\")
 /// from `source`, built from the store by `emit`.
 fn built_with_foreign(name: &str, source: &str, store: &Path, emit: &str) -> PathBuf {
     let manifest = format!(
-        "schema-version = 1\n\n[tools]\n\"flick/go\" = [\"go\"]\n\n[project]\nkind = \"app\"\nentry = \"App.Main\"\n\n[dependencies]\nlib = {source}\n\n[build]\ntarget = \"{emit}\"\n"
+        "schema-version = 1\n\n[tools]\n\"flick/go\" = [\"go\"]\n\n[project]\nkind = \"app\"\nentry = \"App.Main\"\n\n{}lib = {source}\n\n[build]\ntarget = \"{emit}\"\n",
+        common::local_std()
     );
     let app = project(
         name,

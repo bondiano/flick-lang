@@ -13,16 +13,22 @@ use super::lock::{LOCK_FILE, Lock};
 use super::store;
 use super::{Host, Project};
 use crate::diagnostics::{Diagnostic, Severity, codes};
-use crate::implicit_packages::is_implicit_package;
+use crate::implicit_packages::{STD, is_implicit_package};
+use crate::manifest::compiles_with;
 use crate::source::{SourceMap, Span};
+use crate::types;
+mod host;
 mod plugin;
 
+pub(crate) use host::host_std;
 pub use plugin::library_plugin;
 
 #[derive(Debug, Default)]
 pub(super) struct Packages {
     /// Direct dependencies in declaration order.
     packages: Vec<Package>,
+    /// Whether the declared `std` has `Std.Prelude`: releases before it do not.
+    std_has_prelude: bool,
 }
 
 #[derive(Debug)]
@@ -47,6 +53,8 @@ struct Package {
     abi: BTreeMap<String, (String, Span)>,
     /// Host declaration `[host]`, if this package defines a host environment.
     host: Option<HostConfig>,
+    /// Whether its own modules import `Std.Prelude`, as its manifest says.
+    std_prelude: bool,
 }
 
 /// What the modules of a library of `[dependencies]` depend on besides the
@@ -58,6 +66,8 @@ pub struct Library {
     pub origin: Option<String>,
     pub checksum: Option<String>,
     pub dependencies: Vec<String>,
+    /// Every package its manifest declares, official ones among them.
+    pub declares: Vec<String>,
     /// The target ecosystem packages it needs under `[target.<name>.dependencies]`.
     pub target_dependencies: Vec<TargetDependency>,
 }
@@ -125,10 +135,24 @@ impl Packages {
                 when: None,
                 abi: BTreeMap::new(),
                 host: None,
+                std_prelude: false,
             });
         }
         packages.extend(installed);
-        Packages { packages }
+        Self::with(host, packages)
+    }
+
+    /// `packages`, with whether the `std` among them has `Std.Prelude`.
+    fn with(host: &dyn Host, packages: Vec<Package>) -> Self {
+        let std_has_prelude = (packages.iter()).any(|p| {
+            p.name == STD
+                && (p.source_dir.as_ref())
+                    .is_some_and(|d| host.read(&d.join("Std/Prelude.fl")).is_ok())
+        });
+        Packages {
+            packages,
+            std_has_prelude,
+        }
     }
 
     /// The source directory of each source package, in dependency order.
@@ -223,6 +247,28 @@ impl Packages {
         })
     }
 
+    /// Whether the modules of the source package `name` import
+    /// `Std.Prelude`: its own manifest declares `std` with its prelude.
+    pub fn imports_std_prelude(&self, name: &str) -> bool {
+        self.std_has_prelude && (self.packages.iter()).any(|p| p.name == name && p.std_prelude)
+    }
+
+    /// The packages the manifest of the library `name` declares; `None` for
+    /// a package the backend reports, whose manifest is not read.
+    pub fn declared_by(&self, name: &str) -> Option<&[String]> {
+        (self.libraries()).find_map(|(n, _, library)| (n == name).then_some(&library.declares[..]))
+    }
+
+    /// Whether the declared `std` has `Std.Prelude` to import.
+    pub fn std_has_prelude(&self) -> bool {
+        self.std_has_prelude
+    }
+
+    /// Whether `name` was loaded as a package in this graph.
+    pub fn has(&self, name: &str) -> bool {
+        self.packages.iter().any(|p| p.name == name)
+    }
+
     /// Each dependency package that declares `[host]`.
     pub fn hosts(&self) -> impl Iterator<Item = (&str, &HostConfig)> {
         self.packages
@@ -235,6 +281,8 @@ impl Packages {
 struct Fetched {
     lock: Lock,
     store: Option<PathBuf>,
+    /// The directory that stands for a declared `std`, whatever its source.
+    std: Option<PathBuf>,
 }
 
 impl Fetched {
@@ -260,10 +308,18 @@ impl Fetched {
         Fetched {
             lock,
             store: store::store_dir(),
+            std: host.std_override(),
         }
     }
 
     fn dir(&self, dir: &Path, dependency: &Dependency) -> Result<PathBuf, Diagnostic> {
+        // the built-in modules of `std` come from there too, and both halves
+        // of one package must agree
+        if dependency.name == STD
+            && let Some(std) = &self.std
+        {
+            return Ok(super::normalize(std));
+        }
         library_dir(dir, dependency, &self.lock, self.store.as_deref())
             .map_err(|diagnostic| diagnostic.with_span(dependency.span))
     }
@@ -323,11 +379,7 @@ impl Libraries<'_> {
     /// theirs, each once.
     fn add(&mut self, dir: &Path, dependencies: &[Dependency]) {
         let mut found = Vec::new();
-        // an implicit package is built in: the host hands its modules to the checker
-        for dependency in dependencies
-            .iter()
-            .filter(|d| !is_implicit_package(&d.name))
-        {
+        for dependency in dependencies.iter().filter(|d| loads_as_library(&d.name)) {
             if let Some(library) = self.library(dir, dependency) {
                 found.push(library);
             }
@@ -338,6 +390,7 @@ impl Libraries<'_> {
     }
 
     /// The library `dependency` names, with its directory and dependencies.
+    #[allow(clippy::too_many_lines)]
     fn library(
         &mut self,
         dir: &Path,
@@ -412,9 +465,10 @@ impl Libraries<'_> {
             source => self.fetched.lock.find(&dependency.name, source),
         };
         let dependencies = (library.dependencies.iter())
-            .filter(|d| !is_implicit_package(&d.name))
+            .filter(|d| loads_as_library(&d.name))
             .map(|d| d.name.clone())
             .collect();
+        let std_prelude = library.imports_std_prelude();
         let plugin = self
             .fetched
             .plugin(host, &at, dependency, library.package.as_ref())
@@ -428,6 +482,9 @@ impl Libraries<'_> {
                 origin: locked.map(|entry| entry.source.clone()),
                 checksum: locked.map(|entry| entry.checksum.clone()),
                 dependencies,
+                declares: (library.dependencies.iter())
+                    .map(|d| d.name.clone())
+                    .collect(),
                 target_dependencies: library.target_dependencies,
             }),
             plugin,
@@ -440,9 +497,23 @@ impl Libraries<'_> {
                 .as_ref()
                 .map_or_else(BTreeMap::new, |p| p.abi.clone()),
             host: library.host,
+            std_prelude,
         });
         Some((at, library.dependencies))
     }
+}
+
+/// Whether the dependency `name` loads as a source package. The other
+/// implicit packages are built in: the host hands their modules to the
+/// checker. `std` is both: the modules its `src/modules.txt` lists are built
+/// in, and the others load from its directory like any package's. An
+/// implicit package from an untrusted source is built in nowhere and loads
+/// whole.
+fn loads_as_library(name: &str) -> bool {
+    name == STD
+        || !is_implicit_package(name)
+        || types::is_untrusted_package(name)
+        || !types::is_built_in_package(name)
 }
 
 /// Whether `path` is a non-empty relative path made solely of normal segments.
@@ -458,15 +529,4 @@ fn is_relative_normal(path: &Path) -> bool {
         }
     }
     has_normal
-}
-
-/// Whether the semver requirement `requirement` includes `version`.
-fn compiles_with(requirement: &str, version: &str) -> bool {
-    match (
-        semver::VersionReq::parse(requirement),
-        semver::Version::parse(version),
-    ) {
-        (Ok(requirement), Ok(version)) => requirement.matches(&version),
-        _ => false,
-    }
 }

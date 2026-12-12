@@ -1,6 +1,12 @@
 // `DevTools.layer_with` sends its headers with the WebSocket's handshake.
 module App.Main exposing (main)
 
+import Tracer
+import Host
+import DevTools
+import Effect
+import Platform
+
 start : Unit ->{Async} Float
 foreign start from "./handshake.mjs" "start"
   arity 0

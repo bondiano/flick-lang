@@ -147,6 +147,8 @@ let answer () =
 fn short_circuit_and_pipe_argument_order_follow_source_execution() {
     let text = r#"module App exposing (answer)
 
+import Host
+
 function : Unit ->{} (Int -> Int)
 let function () =
   Host.raw_stdout_line "function"
@@ -209,6 +211,8 @@ let answer () =
 fn tasks_are_lazy_replayable_owned_values_not_callable_closures() {
     let text = r#"module App exposing (answer)
 
+import Host
+
 make : String -> Eff {} none String
 let make prefix = task {
   Host.raw_stdout_line prefix
@@ -239,6 +243,9 @@ let answer () =
 #[test]
 fn root_cell_arena_breaks_closure_cycles_without_a_collector() {
     let text = r#"module App exposing (main)
+
+import Ref
+import Host
 
 nop : Unit ->{} Unit
 let nop () = ()
@@ -271,10 +278,15 @@ let main () =
 fn task_mains_keep_one_execution_arena_across_function_and_await_stages() {
     let sources = [
         r#"module App exposing (main)
+
+import Host
 main : Eff {} none Unit
 let main = task { Host.raw_stdout_line "task main" }
 "#,
         r#"module App exposing (main)
+
+import Ref
+import Host
 main : Unit ->{} Eff {} none Unit
 let main () =
   let cell = Ref.make "task main"
@@ -296,6 +308,7 @@ let main () =
 #[test]
 fn ref_modify_keeps_result_before_new_contents_and_retains_shared_values() {
     let text = r#"module App exposing (answer)
+import Ref
 answer : Unit ->{} String
 let answer () =
   let cell = Ref.make "old"
@@ -319,6 +332,8 @@ let answer () =
 #[test]
 fn cell_contents_keep_a_last_use_constructor_shared_for_fbip_fallback() {
     let text = r#"module App exposing (answer)
+
+import Ref
 
 replace : String -> (String, String) -> (String, String)
 let replace next (left, right) = (next, right)
@@ -348,6 +363,7 @@ let answer () =
 #[test]
 fn ref_same_and_existing_get_and_set_wrapper_preserve_identity_and_snapshot() {
     let text = r#"module App exposing (answer)
+import Ref
 answer : Unit ->{} String
 let answer () =
   let left = Ref.make "old"

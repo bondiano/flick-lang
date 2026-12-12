@@ -80,8 +80,9 @@ pub fn emit(
         effect_bridge,
         &resolved,
     );
-    let lang = ir::lang_items();
-    let known = Known::of(&lang);
+    let own: Vec<&str> = modules.iter().map(|m| m.name.as_str()).collect();
+    let lang = ir::lang_items_of(&own);
+    let known = Known::of_program(&lang, &own);
     #[cfg(not(target_arch = "wasm32"))]
     let typing = Typing {
         interface: &any_interface,

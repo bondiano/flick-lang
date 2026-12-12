@@ -161,6 +161,10 @@ pub(super) fn run_emitted_go(artifacts: &[Artifact]) -> String {
 fn ac1_list_sort_int_calls_no_method_no_apply2_and_makes_no_data() {
     let src = r"module App.Main exposing (main)
 
+import List
+import Host
+import Platform
+
 sorted_ints : List Int -> List Int
 let sorted_ints = List.sort
 
@@ -213,6 +217,10 @@ let main () = Platform.stdout_line (show (sorted_ints [4, 1, 3, 2, 1]))
     // so `show` stays a call of the specialized instance.
     let big_src = r#"module App.Main exposing (main)
 
+import List
+import Host
+import Platform
+
 big_pick : Int -> Option BigInt
 let rec big_pick n = if n <= 0 then None else if n == 1 then Some 42n else big_pick (n - 1)
 
@@ -246,6 +254,11 @@ fn ac2_option_with_default_and_contextual_show_specialize_typed_opt_int() {
     // The argument count keeps the values unknown to the release evaluator,
     // so `show` stays a call of the specialized instance.
     let src = r#"module App.Main exposing (main)
+
+import List
+import Option
+import Host
+import Platform
 
 pick_opt : Int -> Option Int
 let pick_opt n = if n > 0 then Some (n + 10) else None
@@ -409,6 +422,9 @@ fn ac5_deterministic_builds_stats_and_743_budgets() {
 #[test]
 fn default_class_method_with_own_constraint_specializes_without_poly_mismatch() {
     let src = r#"module App.Main exposing (main)
+
+import Host
+import Platform
 
 class Pretty a =
   pretty : a -> String

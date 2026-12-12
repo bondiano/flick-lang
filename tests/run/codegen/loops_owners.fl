@@ -1,5 +1,9 @@
 module Main exposing (main)
 
+import Host
+import Resource
+import Platform
+
 run : Bool ->{Host.Console} Unit
 let run stop = scope outer {
   // the resource prints through the trusted host adapter: its release may

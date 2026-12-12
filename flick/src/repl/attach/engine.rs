@@ -9,11 +9,12 @@ use std::sync::atomic::AtomicBool;
 
 use flick_core::diagnostics::Diagnostic;
 use flick_core::iface::Interface;
+use flick_core::implicit_packages::STD;
 use flick_core::ir::memory::Name as MemoryName;
 use flick_core::repl::{
     AttachedModuleSpec, PrintOptions, PrintableValue, ReplCompletion, SearchLimit, Session,
 };
-use flick_core::types::show_signature;
+use flick_core::types::{implicit_package_of, show_signature};
 use flick_vm::attach::{AttachGlobalInfo, decode_bytes_b64, decode_cbor_b64};
 use flick_vm::sandbox::verify_image_bytes;
 
@@ -71,12 +72,6 @@ impl AttachReplEngine {
             });
         }
 
-        let mut session = Session::with_target("vm");
-        session.seed_attached_modules(&specs);
-        if let Some(entry_mod) = &desc.entry_module {
-            let _ = session.set_active_module(Some(entry_mod));
-        }
-
         let known_globals: BTreeSet<MemoryName> = desc.known_globals.into_iter().collect();
         let used_mods: Vec<String> = known_globals
             .iter()
@@ -84,6 +79,15 @@ impl AttachReplEngine {
             .collect::<BTreeSet<_>>()
             .into_iter()
             .collect();
+
+        let mut session = Session::with_target("vm");
+        // phrases see the official packages the attached program runs modules of
+        let used_packages = used_mods.iter().filter_map(|m| implicit_package_of(m));
+        session.select_packages(used_packages.chain([STD]));
+        session.seed_attached_modules(&specs);
+        if let Some(entry_mod) = &desc.entry_module {
+            let _ = session.set_active_module(Some(entry_mod));
+        }
         session.advance_phrase_offset_past(&used_mods);
         session.add_qualified_module_imports(&used_mods);
 

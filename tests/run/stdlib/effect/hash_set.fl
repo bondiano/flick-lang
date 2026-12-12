@@ -1,6 +1,11 @@
 // `HashSet`: sets that keep their witness.
 module App.Main exposing (main)
 
+import HashSet
+import EqHash
+import Host
+import Platform
+
 sorted : HashSet.HashSet w Float -> List Float
 let sorted s = List.sort (HashSet.to_list s)
 

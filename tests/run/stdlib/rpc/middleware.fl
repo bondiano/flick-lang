@@ -3,6 +3,12 @@
 // `Rpc.with_headers`, over HTTP and over WebSocket.
 module App.Main exposing (main)
 
+import Rpc
+import Http.Headers
+import Codec
+import Host
+import Platform
+
 type error Unauthorized = Unauthorized { reason : String }
   deriving Schema
 

@@ -2,6 +2,9 @@
 // the compiler's constant folding decide must be what the runtime does.
 module Language.Syntax exposing (tests)
 
+import Test
+import Ref
+
 neg : Int -> Int
 let neg x = -x
 

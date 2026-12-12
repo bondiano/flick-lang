@@ -2,6 +2,9 @@
 // added first (R1, R2), and a scope around the handler stays open.
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 effect Throw =
   abort throw : forall a. String ->{} a
 

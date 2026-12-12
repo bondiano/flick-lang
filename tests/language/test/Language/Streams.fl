@@ -2,6 +2,13 @@
 // and chunk sizes, and deterministic failure and finalizer ordering.
 module Language.Streams exposing (tests)
 
+import Test
+import Stream
+import Channel
+import Queue
+import Ref
+import NonEmpty
+
 type error StreamBoom = StreamBoom Int
 
 record : Ref (List String) -> String ->{} Unit

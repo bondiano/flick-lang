@@ -72,9 +72,40 @@ impl Deriving<'_> {
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Option<Expanded> {
         let (owner, package) = self.owner(of.0, of.1)?;
+        let at = Span::new(source.file(), whole.0, whole.1);
+        if let Some(seen) = self.syntax.packages.as_deref()
+            && let Err(missing) = first_party::applies(Some(seen), &owner)
+            && implicit_package_of(&owner).is_some()
+        {
+            if let Some(missing) = missing {
+                let shown = if of.0.is_empty() {
+                    of.1.to_owned()
+                } else {
+                    format!("{}.{}", of.0, of.1)
+                };
+                let version = crate::DEFAULT_STD_VERSION;
+                diagnostics.push(
+                    Diagnostic::error(
+                        codes::R021,
+                        format!(
+                            "the derive `{shown}` belongs to the package `{missing}`, which is not declared"
+                        ),
+                        at,
+                    )
+                    .with_fix(|| {
+                        (
+                            format!(
+                                "declare `{missing} = \"{version}\"` in `[dependencies]` of the manifest"
+                            ),
+                            Vec::new(),
+                        )
+                    }),
+                );
+            }
+            return None;
+        }
         let plugin = first_party::plugin(&package)?;
         let full = format!("{owner}.{}", of.1);
-        let at = Span::new(source.file(), whole.0, whole.1);
         let made = plugin.derive(target, &full, None, self.summary, &[], &mut source);
         let arena = made_or(made, &package, &source, at, diagnostics)?;
         let len = source.end() - source.start();

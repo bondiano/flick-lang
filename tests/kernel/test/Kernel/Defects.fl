@@ -3,6 +3,8 @@
 // the message a handler receives is Language.Defects's to check.
 module Kernel.Defects exposing (tests)
 
+import Test
+
 same : a -> a
 let same = identity
 

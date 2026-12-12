@@ -6,8 +6,8 @@ use std::time::Duration;
 use flick_backend::Verb;
 use flick_core::build::Extras;
 use flick_core::codegen::Labels;
-use flick_core::diagnostics::{Diagnostic, Severity, codes};
-use flick_core::project::config::{Build, Kind, MAIN_ENTRY, Profile};
+use flick_core::diagnostics::Severity;
+use flick_core::project::config::{Kind, MAIN_ENTRY};
 use flick_core::project::{self, Compilation, Compiled, ModuleCache, Project};
 use flick_core::source::SourceMap;
 
@@ -15,7 +15,7 @@ use super::check::select;
 use super::emit_ir;
 use super::out_dir::overlap;
 use super::summary::{self, Built};
-use crate::args::{BuildArguments, LabelsArgument, ProfileArgument};
+use crate::args::{BuildArguments, LabelsArgument};
 use crate::artifact::{Artifact, resolve_root};
 use crate::backends::options::{self, ResolvedOptions, TargetChoice};
 use crate::backends::{self, Selected};
@@ -44,6 +44,8 @@ pub(crate) mod settings;
 #[cfg(test)]
 mod snapshot_tests;
 pub(crate) use settings::target_override;
+pub use settings::{Emission, release};
+use settings::{stale_diagnostic, stale_inputs};
 #[cfg(any(
     test,
     feature = "wasm-backends",
@@ -262,7 +264,20 @@ impl BuildCommand {
             };
         }
         let is_library = resolved.get("kind") == Some("library");
-        let cached_plan = project.as_ref().map(|p| {
+        // Explicit `.fl` roots outside a project's source/test trees borrow
+        // that project's dependencies without sharing its `.flick/` build cache
+        // or output manifest.
+        let standalone_with_project = project.as_ref().is_some_and(|p| {
+            !self.options.paths.is_empty()
+                && !roots.is_empty()
+                && roots.iter().all(|r| {
+                    !r.starts_with(p.source_root())
+                        && !r.starts_with(p.test_root())
+                        && !r.starts_with(p.proof_root())
+                })
+        });
+        let cache_project = project.as_ref().filter(|_| !standalone_with_project);
+        let cached_plan = cache_project.map(|p| {
             self.plan(
                 host,
                 Some(p),
@@ -278,17 +293,13 @@ impl BuildCommand {
                 stages_by_class,
             )
         });
-        let initial_key = project
-            .as_ref()
-            .zip(cached_plan.as_ref())
-            .map(|(p, output)| {
-                timings::timed("build cache key", || self.key(host, p, &roots, output))
-            });
+        let initial_key = cache_project.zip(cached_plan.as_ref()).map(|(p, output)| {
+            timings::timed("build cache key", || self.key(host, p, &roots, output))
+        });
         let current = || {
             // Rescan membership and settings against this build's pinned files,
             // then compare every observed path (including absences) with disk.
-            if let Some(((project, plan), initial)) = project
-                .as_ref()
+            if let Some(((project, plan), initial)) = cache_project
                 .zip(cached_plan.as_ref())
                 .zip(initial_key.as_ref())
                 && self.key(host, project, &roots, plan) != *initial
@@ -298,8 +309,7 @@ impl BuildCommand {
             host.inputs_current().then_some(()).ok_or_else(stale_inputs)
         };
         // a cached build has no IR to write
-        let cached = project
-            .as_ref()
+        let cached = cache_project
             .zip(cached_plan.as_ref())
             .zip(initial_key.as_ref())
             .filter(|_| self.options.emit_ir.is_none())
@@ -333,6 +343,13 @@ impl BuildCommand {
         );
         target_override.skip_backend_check_target = true;
         target_override.disable_native_overrides = self.options.no_native_overrides;
+        let standalone_no_js_manifest = standalone_with_project
+            && !project
+                .as_ref()
+                .is_some_and(|p| p.root.join("package.json").is_file());
+        if standalone_no_js_manifest {
+            target_override.effect_adapter = Some(true);
+        }
         let (mut diagnostics, mut compilation) = package_cache::compile_at(
             host,
             &mut sources,
@@ -366,19 +383,25 @@ impl BuildCommand {
         let entries = if is_library {
             Vec::new()
         } else {
-            match &project {
+            let configured = match &project {
                 Some(p) => self.entries(p),
                 None if self.entry.is_some() => self.entries_given(),
-                // files built alone: the one of them that exports `main`
-                None => {
-                    let mains: Vec<&Compiled> = modules
-                        .iter()
-                        .filter(|m| roots.contains(&m.path) && m.interface.exports_value("main"))
-                        .collect();
-                    match mains[..] {
-                        [only] => vec![(MAIN_ENTRY.to_owned(), only.name.clone())],
-                        _ => Vec::new(),
-                    }
+                None => Vec::new(),
+            };
+            if !configured.is_empty()
+                || (project.is_some() && !standalone_with_project)
+                || self.entry.is_some()
+            {
+                configured
+            } else {
+                // files built alone (or with an external dependency manifest): the one that exports `main`
+                let mains: Vec<&Compiled> = modules
+                    .iter()
+                    .filter(|m| roots.contains(&m.path) && m.interface.exports_value("main"))
+                    .collect();
+                match mains[..] {
+                    [only] => vec![(MAIN_ENTRY.to_owned(), only.name.clone())],
+                    _ => Vec::new(),
                 }
             }
         };
@@ -395,7 +418,12 @@ impl BuildCommand {
         // only a clean build is stored
         output.cacheable &= diagnostics.is_empty();
         progress.stage("Emitting backend output");
-        let mut emitted = artifacts(host, &mut sources, project.as_ref(), &compilation, &output);
+        let emit_project = if standalone_no_js_manifest && output.target == "js" {
+            None
+        } else {
+            project.as_ref()
+        };
+        let mut emitted = artifacts(host, &mut sources, emit_project, &compilation, &output);
         self.record(
             &output,
             Some(modules.len()),
@@ -407,7 +435,7 @@ impl BuildCommand {
             .emit_ir
             .map(|format| emit_ir::artifact(&compilation, &mut sources, &output, format));
         self.publish(
-            project.as_ref(),
+            cache_project,
             &output,
             &mut emitted,
             extra,
@@ -419,7 +447,7 @@ impl BuildCommand {
         if !clean && let Err(error) = current() {
             return self.stale(&error);
         }
-        if let Some(p) = &project
+        if let Some(p) = cache_project
             && clean
             && self.options.emit_ir.is_none()
         {
@@ -519,28 +547,6 @@ impl BuildCommand {
             cacheable: project.is_some() && self.options.emit_ir.is_none(),
         }
     }
-}
-
-fn stale_inputs() -> io::Error {
-    io::Error::other("build inputs changed during compilation")
-}
-
-fn stale_diagnostic(error: &io::Error) -> Diagnostic {
-    Diagnostic::new(codes::P013, Severity::Error, error.to_string())
-}
-
-/// Whether the build optimizes: `--profile`, else `build.profile`.
-pub fn release(profile: Option<ProfileArgument>, config: Option<&Build>) -> bool {
-    match profile {
-        Some(p) => p == ProfileArgument::Release,
-        None => config.is_some_and(|b| b.profile == Profile::Release),
-    }
-}
-
-/// Native emission keeps diagnostics and artifacts in named fields.
-pub struct Emission {
-    pub artifacts: Vec<Artifact>,
-    pub diagnostics: Vec<Diagnostic>,
 }
 
 /// Writes the build of `compilation`; what could not be written or has no

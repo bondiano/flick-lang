@@ -2,6 +2,10 @@
 module Fln.Path exposing (..)
 
 import Fln.Lex
+import Float
+import List
+import Option
+import String
 
 /// Formats a finite float with a decimal point or exponent and appends the supplied suffix.
 /// Non-finite values produce an error.

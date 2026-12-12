@@ -5,7 +5,7 @@
 
 use super::tests::{app, build};
 
-const GREETER: &str = "module App exposing (main)\n\n\
+const GREETER: &str = "module App exposing (main)\n\nimport Host\nimport Platform\n\n\
      service Greeter =\n  greet : String ->{} String\n  join : String -> String ->{} String\n\n\
      named : String -> Greeter.Impl\n\
      let named who = {\n  greet = fun n -> who ++ n\n  join = fun a b -> who ++ a ++ b\n}\n\n";
@@ -74,7 +74,7 @@ fn an_operation_not_given_its_arguments_stays_a_value() {
 #[test]
 fn platform_stdout_line_uses_perform1_and_three_arg_op_uses_variadic_perform() {
     let out = build(
-        "module App exposing (main)\n\n\
+        "module App exposing (main)\n\nimport Host\nimport Platform\n\n\
          service Tri =\n  combine : String -> String -> String ->{} String\n\n\
          main : Unit ->{Host.Console} Unit\n\
          let main () = provide (Layer.succeed Tri { combine = fun a b c -> a ++ b ++ c }) {\n  \

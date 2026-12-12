@@ -3,6 +3,10 @@
 // unbounded memory growth on Go.
 module App.Main exposing (main)
 
+import ChildProcess
+import Host
+import Platform
+
 /// The command line `script` in the system's shell.
 shell : Bool -> String -> ChildProcess.Command
 let shell windows script =

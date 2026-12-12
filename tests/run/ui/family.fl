@@ -2,6 +2,10 @@
 // starting from its initial value.
 module App.Main exposing (main)
 
+import Atom
+import Host
+import Platform
+
 drafts : Atom.Family Float (Atom.Writable String)
 let drafts = Atom.family (fun id -> Atom.make ("draft " ++ show id))
 

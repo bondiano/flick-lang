@@ -14,6 +14,7 @@ mod logging;
 #[path = "lsp_editor/mod.rs"]
 mod lsp_editor;
 mod scopes;
+mod worlds;
 
 use std::fmt::Write as _;
 use std::fs;
@@ -25,7 +26,11 @@ use std::time::{Duration, Instant};
 use common::{flick_in, project};
 use serde_json::{Value, json};
 
-const LIB: &str = "schema-version = 1\n\n[project]\nkind = \"lib\"\n";
+const LIB: &str = concat!(
+    "schema-version = 1\n\n[project]\nkind = \"lib\"\n\n",
+    crate::std_without_prelude!(),
+    crate::optional_packages!()
+);
 
 const DOMAIN: &str = "module App.Domain exposing (User, greet)
 
@@ -40,6 +45,7 @@ let greet user = \"Привет, \" ++ user.name
 const MAIN: &str = "module App.Main exposing (run)
 
 import App.Domain exposing (User, greet)
+import List
 
 run : User -> String
 let run user =

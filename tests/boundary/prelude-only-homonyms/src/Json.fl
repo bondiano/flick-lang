@@ -1,0 +1,7 @@
+module Json exposing (parse, stringify)
+
+parse : String -> String
+let parse s = s ++ "?"
+
+stringify : String -> String
+let stringify s = "<" ++ s ++ ">"

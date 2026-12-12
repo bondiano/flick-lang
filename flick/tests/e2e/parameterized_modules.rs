@@ -31,7 +31,7 @@ fn named_parameterized_module_result_runs_from_two_importers_on_js_and_go() {
         ),
         (
             "Main.fl",
-            "module App.Main exposing (main)\nimport App.First as First\nimport App.Second as Second\nmain : Unit ->{Host.Console} Unit\nlet main () = Platform.stdout_line (show (First.answer + Second.answer))\n",
+            "module App.Main exposing (main)\nimport App.First as First\nimport App.Second as Second\nimport Host\nimport Platform\nmain : Unit ->{Host.Console} Unit\nlet main () = Platform.stdout_line (show (First.answer + Second.answer))\n",
         ),
     ] {
         fs::write(source.join(name), text).expect("write source");
@@ -95,7 +95,7 @@ fn case_insensitive_set_keeps_its_policy_across_importers_on_js_and_go() {
         ),
         (
             "CaseInsensitive.fl",
-            "module App.CaseInsensitive exposing (Key, Eq(..), equality)\nimport Prelude exposing (Eq(..))\ntype alias Key = String\nequality : Eq.Dict Key\nlet equality = Eq.dictionary { eq = fun a b -> String.to_lower a == String.to_lower b }\n",
+            "module App.CaseInsensitive exposing (Key, Eq(..), equality)\nimport Prelude exposing (Eq(..))\nimport String\ntype alias Key = String\nequality : Eq.Dict Key\nlet equality = Eq.dictionary { eq = fun a b -> String.to_lower a == String.to_lower b }\n",
         ),
         (
             "Exact.fl",
@@ -103,7 +103,7 @@ fn case_insensitive_set_keeps_its_policy_across_importers_on_js_and_go() {
         ),
         (
             "Make.fl",
-            "module App.Make(K : App.Contracts.Policy) : PublicResult exposing (Set, empty, insert, member, size, from_list, to_list)\ntype Set = Set (List K.Key)\nempty : Set\nlet empty = Set []\ninsert : K.Key -> Set -> Set\nlet insert key (Set values) = if List.contains key values then Set values else Set ([key] ++ values)\nmember : K.Key -> Set -> Bool\nlet member key (Set values) = List.contains key values\nsize : Set -> Int\nlet size (Set values) = List.length values\nfrom_list : List K.Key -> Set\nlet from_list values = List.fold_left (insert _2 _1) empty values\nto_list : Set -> List K.Key\nlet to_list (Set values) = values\n\ntype module PublicResult =\n  type Set\n  empty : Set\n  insert : K.Key -> Set -> Set\n  member : K.Key -> Set -> Bool\n  size : Set -> Int\n  from_list : List K.Key -> Set\n  to_list : Set -> List K.Key\n",
+            "module App.Make(K : App.Contracts.Policy) : PublicResult exposing (Set, empty, insert, member, size, from_list, to_list)\nimport List\ntype Set = Set (List K.Key)\nempty : Set\nlet empty = Set []\ninsert : K.Key -> Set -> Set\nlet insert key (Set values) = if List.contains key values then Set values else Set ([key] ++ values)\nmember : K.Key -> Set -> Bool\nlet member key (Set values) = List.contains key values\nsize : Set -> Int\nlet size (Set values) = List.length values\nfrom_list : List K.Key -> Set\nlet from_list values = List.fold_left (insert _2 _1) empty values\nto_list : Set -> List K.Key\nlet to_list (Set values) = values\n\ntype module PublicResult =\n  type Set\n  empty : Set\n  insert : K.Key -> Set -> Set\n  member : K.Key -> Set -> Bool\n  size : Set -> Int\n  from_list : List K.Key -> Set\n  to_list : Set -> List K.Key\n",
         ),
         (
             "Collections.fl",
@@ -119,7 +119,7 @@ fn case_insensitive_set_keeps_its_policy_across_importers_on_js_and_go() {
         ),
         (
             "Main.fl",
-            "module App.Main exposing (main)\nimport App.Second as Second\nmain : Unit ->{Host.Console} Unit\nlet main () = Platform.stdout_line (show Second.has_name ++ \" \" ++ show Second.count ++ \" \" ++ show Second.exact_has_name ++ \" \" ++ show Second.exact_count ++ \" \" ++ show Second.converted_has_name)\n",
+            "module App.Main exposing (main)\nimport App.Second as Second\nimport Host\nimport Platform\nmain : Unit ->{Host.Console} Unit\nlet main () = Platform.stdout_line (show Second.has_name ++ \" \" ++ show Second.count ++ \" \" ++ show Second.exact_has_name ++ \" \" ++ show Second.exact_count ++ \" \" ++ show Second.converted_has_name)\n",
         ),
     ] {
         fs::write(source.join(name), text).expect("write source");
@@ -248,7 +248,7 @@ fn parameterized_module_uses_its_argument_dictionary_on_js_and_go() {
         ),
         (
             "Main.fl",
-            "module App.Main exposing (main)\nimport App.Parent.Chosen exposing (answer)\nimport App.Parent.HashChosen as HashChosen\nmain : Unit ->{Host.Console} Unit\nlet main () = Platform.stdout_line (if answer == false && HashChosen.answer == false && HashChosen.hash_answer == 0 then \"ok\" else \"wrong\")\n",
+            "module App.Main exposing (main)\nimport App.Parent.Chosen exposing (answer)\nimport App.Parent.HashChosen as HashChosen\nimport Host\nimport Platform\nmain : Unit ->{Host.Console} Unit\nlet main () = Platform.stdout_line (if answer == false && HashChosen.answer == false && HashChosen.hash_answer == 0 then \"ok\" else \"wrong\")\n",
         ),
     ] {
         fs::write(source.join(name), text).expect("write source");
@@ -345,7 +345,7 @@ fn higher_order_factory_with_partial_application_runs_on_js_and_go() {
         ),
         (
             "Main.fl",
-            "module App.Main exposing (main)\nimport App.Instances.Chosen as Chosen\nmain : Unit ->{Host.Console} Unit\nlet main () = Platform.stdout_line (show Chosen.answer)\n",
+            "module App.Main exposing (main)\nimport App.Instances.Chosen as Chosen\nimport Host\nimport Platform\nmain : Unit ->{Host.Console} Unit\nlet main () = Platform.stdout_line (show Chosen.answer)\n",
         ),
     ] {
         fs::write(source.join(name), text).expect("source");

@@ -2,6 +2,14 @@ module Copy exposing (mount)
 
 import Elements exposing (attributes)
 import JsError exposing (JsError(..))
+import Atom
+import Ui.Event
+import Host
+import Platform
+import RawCause
+import Failure
+import Ui.Dom
+import App
 
 type alias Input = { id : String; source : String; ru : Bool }
 type alias Model = { copied : Bool; problem : String }

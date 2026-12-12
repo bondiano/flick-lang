@@ -144,10 +144,11 @@ fn build_check_request(
     } else {
         let files = RefCell::new(Vec::new());
         let ir_modules: Vec<_> = pruned.modules.iter().map(|m| (*m.ir).clone()).collect();
+        let own: Vec<&str> = pruned.modules.iter().map(|m| m.name.as_str()).collect();
         let program = Program::new(
             &format!("flick {}", toolchain::COMPILER),
             ir_modules,
-            ir::lang_items(),
+            ir::lang_items_of(&own),
             &|file| {
                 files.borrow_mut().push(file);
                 sources.get(file).path.clone()

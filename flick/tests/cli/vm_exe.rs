@@ -192,6 +192,10 @@ fn hello_standalone_exe_and_flick_vm_run_match_flick_run_with_empty_path() {
     let app_src = "\
 module App.Main exposing (main)
 
+import Host
+import Platform
+import App
+
 main : Unit ->{Host.Console, Host.Arguments, Host.Environment; AppError} Unit
 let main () =
   let args = Platform.args ()

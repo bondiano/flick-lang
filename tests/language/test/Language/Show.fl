@@ -3,6 +3,9 @@
 // records with sorted labels.
 module Language.Show exposing (tests)
 
+import Test
+import Redacted
+
 type Wrapper = Wrap { inner : Int; label : String } | Pair (Int, Float) | Many (List (Option Int))
   deriving Show
 

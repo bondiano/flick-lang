@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use crate::ir::{Expr, ExprKind, Lit, Param, Pat, Stage};
 use crate::source::{FileId, Span};
 
-const PRELUDE: &str = "module App exposing (main)\n\n\
+const PRELUDE: &str = "module App exposing (main)\n\nimport Int\nimport Host\nimport Platform\n\n\
     say : String ->{Host.Console} Unit\nlet say line = Platform.stdout_line line\n\n\
     step : Int -> Int\nlet step n =\n  match n with\n  | 0 -> 1\n  | k -> k * 3\n\n\
     shrink : Int -> Int\nlet shrink n =\n  match n with\n  | 1 -> 0\n  | k -> k - 1\n\n\

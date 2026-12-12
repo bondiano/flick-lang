@@ -12,12 +12,12 @@ fn build_ui_names_the_renderer_in_place_of_react() {
     fs::create_dir_all(dir.join("src/App")).expect("dir");
     fs::write(
         dir.join("flick.toml"),
-        "schema-version = 1\n\n[project]\nkind = \"app\"\nentry = \"App.Main\"\n\n[target.js]\nui = \"./renderer.mjs\"\n",
+        concat!("schema-version = 1\n\n[project]\nkind = \"app\"\nentry = \"App.Main\"\n\n[target.js]\nui = \"./renderer.mjs\"\n", crate::official_packages!()),
     )
     .expect("write");
     fs::write(
         dir.join("src/App/Main.fl"),
-        "module App.Main exposing (main)\n\nmain : Unit -> Unit\nlet main () =\n  let _ = Ui.text \"hi\"\n  ()\n",
+        "module App.Main exposing (main)\n\nimport Ui\n\nmain : Unit -> Unit\nlet main () =\n  let _ = Ui.text \"hi\"\n  ()\n",
     )
     .expect("write");
     let out = flick_in(&dir, &["build"]);

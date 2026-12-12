@@ -19,8 +19,14 @@ fn setup_literal(name: &str, extra_toml: &str, extra_files: &[(&str, &str)]) -> 
         .join("../target/wasm32-wasip2/release/flick_test_backend.wasm");
     let bytes = fs::read(component).expect("just wasm-backends builds the fixture");
     fs::write(root.join("backend.wasm"), &bytes).expect("component");
-    let mut config = pinned().replace(&"a".repeat(64), &flick_backend::sha256(&bytes));
-    if !extra_toml.is_empty() {
+    // `flick install` here fetches no release of an official package
+    let packages = concat!(crate::std_without_prelude!(), crate::optional_packages!());
+    let mut config = (pinned().replace(&"a".repeat(64), &flick_backend::sha256(&bytes)))
+        .replace(packages, "[dependencies]\n");
+    // entries of `[dependencies]` join the table the manifest has
+    if let Some(entries) = extra_toml.strip_prefix("[dependencies]\n") {
+        config = config.replacen("[dependencies]\n", &format!("[dependencies]\n{entries}"), 1);
+    } else if !extra_toml.is_empty() {
         config.push('\n');
         config.push_str(extra_toml);
     }

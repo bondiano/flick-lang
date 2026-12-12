@@ -3,6 +3,8 @@ module App.Main exposing (main)
 
 import HttpApi
 import Rpc
+import Host
+import Platform
 
 class Tag a =
   tag : Option a -> String

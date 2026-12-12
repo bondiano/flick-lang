@@ -9,6 +9,9 @@
 // D23 (nested explicit `scope` inside cleanup).
 module App.Main exposing (main)
 
+import Host
+import Resource
+
 type error Boom = Boom String
 
 service Outer =

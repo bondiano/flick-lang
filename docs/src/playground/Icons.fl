@@ -21,6 +21,8 @@ module Icons exposing (
   terminal,
 )
 
+import Ui
+
 svg_box : String -> String -> Ui
 let svg_box size body =
   Ui.html

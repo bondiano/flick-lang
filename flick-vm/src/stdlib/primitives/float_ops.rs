@@ -1,4 +1,4 @@
-//! Counted `Float` / `Math` / `Number` primitive implementations (`packages/core/src/Float.fl`).
+//! Counted `Float` / `Math` / `Number` primitive implementations (`packages/std/src/Float.fl`).
 
 use flick_core::ir::Lit;
 use flick_core::ir::memory::FloatIntrinsic;

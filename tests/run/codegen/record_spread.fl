@@ -1,6 +1,10 @@
 // A spread is a right-biased shallow copy; every operand still runs in order.
 module App.Main exposing (main)
 
+import Host
+import Platform
+import Ref
+
 source : String -> Int ->{Host.Console} { value : Int }
 let source label value =
   Platform.stdout_line label

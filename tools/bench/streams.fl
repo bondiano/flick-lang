@@ -2,6 +2,13 @@
 // stage over 200 000 elements, and a queue-backed stream over 100 000 elements.
 module App.Main exposing (main)
 
+import Stream
+import Queue
+import Host
+import Platform
+import List
+import Ref
+
 /// Pure pipeline: range, map, filter, run_fold over 1 000 000 Ints.
 pure_part : Unit ->{} Int
 let pure_part () =

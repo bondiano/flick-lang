@@ -114,6 +114,9 @@ let main () = Platform.stdout_line "ready"
 @when "vm"
 module App.Notes exposing (main)
 
+import Host
+import Platform
+
 main : Unit ->{Host.Console, Async; AppError} Unit
 let main () =
   try

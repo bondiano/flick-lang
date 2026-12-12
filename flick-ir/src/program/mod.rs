@@ -29,7 +29,7 @@ use crate::{FileId, LangItem, Module};
 mod reached;
 
 /// The version of the IR this crate reads and writes.
-pub const VERSION: &str = "0.23.0";
+pub const VERSION: &str = "0.24.0";
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Program {
@@ -41,6 +41,9 @@ pub struct Program {
     pub files: Vec<String>,
     pub modules: Vec<Module>,
     /// Where the modules declare each lang item, in the order of its role.
+    /// Only built-in modules, the language's and those of trusted official
+    /// packages, declare one, so none is in a module the program compiles
+    /// from source, even one of a built-in name.
     pub lang: Vec<LangItem>,
 }
 

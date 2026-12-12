@@ -83,8 +83,10 @@ impl Checking<'_> {
             _ if stale_reads => Reason::Changed(vec!["observed interface".to_owned()]),
             (Some((_, parts)), Some(path)) => Reason::Changed(
                 (store.inputs)(path).map_or_else(Vec::new, |saved| {
-                    let imports: Vec<&str> =
-                        (loaded.syntax.imports.iter()).map(|i| i.module.as_str()).collect();
+                    let imports: Vec<&str> = (loaded.syntax.imports.iter())
+                        .chain(&loaded.syntax.implicit)
+                        .map(|i| i.module.as_str())
+                        .collect();
                     changed_inputs(&saved, parts, &imports)
                 }),
             ),
@@ -125,7 +127,7 @@ impl Checking<'_> {
             ir
         });
         // re-exported names are declared where their module now says
-        for import in &loaded.syntax.imports {
+        for import in loaded.syntax.imports.iter().chain(&loaded.syntax.implicit) {
             if let Some(imported) = self.visible_interface(loaded, interfaces, &import.module) {
                 redeclare(&mut interface, imported);
             }
@@ -227,7 +229,8 @@ impl Checking<'_> {
         }
         key.add("modules", modules);
         let names = reads::value_names(loaded, self.text_of(loaded));
-        for (n, import) in loaded.syntax.imports.iter().enumerate() {
+        let imports = loaded.syntax.imports.iter().chain(&loaded.syntax.implicit);
+        for (n, import) in imports.enumerate() {
             // a test companion or focused REPL phrase reads all its module declares
             let digest = if self.sees_private_of(&loaded.name, import.module.as_str()) {
                 exported_digest(self.privates.get(&import.module)?)?
@@ -255,9 +258,8 @@ impl Checking<'_> {
             return Some(format!("package {package}"));
         }
         let builtin = types::builtins_of(self.stages_by_class);
-        builtin
-            .iter()
-            .any(|i| i.module == name)
+        (builtin.iter().any(|i| i.module == name)
+            || (name == types::STD_PRELUDE && types::std_prelude().is_some()))
             .then(|| "built-in".to_owned())
     }
 
@@ -288,7 +290,9 @@ impl Checking<'_> {
             && !tree.nodes().any(|n| n.kind == K::InlineModuleDecl)
             && !(self.modules.iter())
                 .any(|m| m.scope_of.as_ref().is_some_and(|s| s.module == loaded.name))
-            && loaded.syntax.imports.iter().all(|i| found(&i.module))
+            && (loaded.syntax.imports.iter())
+                .chain(&loaded.syntax.implicit)
+                .all(|i| found(&i.module))
     }
 }
 

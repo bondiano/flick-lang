@@ -6,6 +6,7 @@ module Channel.Run exposing (..)
 import Channel.Core exposing (..)
 import PubSub
 import Queue
+import NonEmpty
 
 /// Every element, in order.
 run_collect : (Channel r e i o d none Unit)^c ->{r; e} List o

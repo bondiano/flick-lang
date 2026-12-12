@@ -1,11 +1,18 @@
 //! Offline Go module fixtures, Flick test programs, and report assertions for
 //! `go_ffi_command`.
 
-pub(super) const GO_APP: &str = "schema-version = 1\n\n[project]\nkind = \"app\"\nentry = \"App.Main\"\n\n[build]\ntarget = \"go\"\n";
+pub(super) const GO_APP: &str = concat!(
+    "schema-version = 1\n\n[project]\nkind = \"app\"\nentry = \"App.Main\"\n\n[build]\ntarget = \"go\"\n",
+    "\n[dependencies]\nstd = \"",
+    env!("CARGO_PKG_VERSION"),
+    "\"\n"
+);
 
 pub(super) const STRINGS_MAIN_FL: &str = r#"module App.Main exposing (main)
 
 import Ffi.Strings.Generated as S
+import Host
+import Platform
 
 main : Unit ->{Host.Console; AppError} Unit
 let main () =
@@ -25,6 +32,8 @@ let main () =
 pub(super) const MATH_MAIN_FL: &str = r#"module App.Main exposing (main)
 
 import Ffi.Math.Generated as M
+import Host
+import Platform
 
 main : Unit ->{Host.Console; AppError} Unit
 let main () =
@@ -189,6 +198,8 @@ import Bytes
 import Ffi.Fix as Reviewed
 import Ffi.Fix.Generated as G
 import Ffi.Fix.Generated exposing (GoError(..))
+import Host
+import Platform
 
 main : Unit ->{Host.Console, Async; AppError} Unit
 let main () =

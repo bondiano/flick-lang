@@ -272,6 +272,9 @@ impl Session {
             pinned: use_pinned.then_some(&self.pinned_modules),
             source_root: self.project.source_root(),
             external: self.external_host.as_deref(),
+            // the field, not `selected_packages`: the sources are borrowed apart
+            packages: (!self.has_external_project).then_some(&self.packages[..]),
+            package_selection: (!self.has_external_project).then_some(self.package_selection),
         };
         let project = if self.has_external_project || self.external_host.is_none() {
             Some(&self.project)

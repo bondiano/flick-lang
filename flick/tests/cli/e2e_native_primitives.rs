@@ -15,6 +15,9 @@ use flick_core::project::config::MAIN_ENTRY;
 
 const SOURCE: &str = r#"module App.Main exposing (main)
 
+import Host
+import Platform
+
 render_opt : Option Int -> String
 let render_opt parsed =
   match parsed with

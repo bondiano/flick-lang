@@ -6,6 +6,7 @@ module Main exposing (main)
 
 import Platform
 import Row exposing (Truth(..), Some, None)
+import Host
 
 type Text (s : Symbol) = Text String
 

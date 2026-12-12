@@ -10,7 +10,7 @@ use flick_core::project::Host;
 use flick_core::project::workspace::{self, Workspace};
 use flick_core::source::SourceMap;
 
-use crate::args::{CommandArguments, Commands};
+use crate::args::{CommandArguments, Commands, MigrateArguments, Migration};
 use crate::command::Outcome;
 use crate::sources::FsHost;
 
@@ -79,7 +79,11 @@ fn runs_on_every_member(cmd: &Commands) -> bool {
         Commands::Build(o) => o.paths.is_empty() && !o.watch,
         Commands::Test(o) => o.paths.is_empty() && !o.watch,
         Commands::Fmt(o) => o.paths.is_empty() && !o.stdin,
-        Commands::Clean(_) | Commands::Install(_) => true,
+        Commands::Clean(_)
+        | Commands::Install(_)
+        | Commands::Migrate(MigrateArguments {
+            migration: Migration::ExplicitStd(_),
+        }) => true,
         _ => false,
     }
 }

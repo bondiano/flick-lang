@@ -1,6 +1,7 @@
 module Birdwatch.WelcomeTest exposing (tests)
 
 import Birdwatch.Welcome exposing (greeting)
+import Test
 
 tests : List Test.Test
 let tests = [

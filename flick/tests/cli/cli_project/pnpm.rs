@@ -39,7 +39,7 @@ fn a_newer_patch_is_refused_by_the_exact_pin() {
     let manifest = format!("{{ \"name\": \"patch\", \"packageManager\": \"pnpm@{pin}\" }}\n");
     let dir = project(
         "cli_pnpm_newer_patch",
-        &[("flick.toml", APP), ("package.json", &manifest)],
+        &[("flick.toml", BARE_APP), ("package.json", &manifest)],
     );
     let (bin, marker) = fake_pnpm(&dir, "12.16.2");
     let out = flick_with_path(&dir, bin.to_str().expect("utf-8"), &["add", "left-pad"]);
@@ -80,7 +80,7 @@ fn the_pinned_version_passes_the_gate_and_runs_pnpm() {
     let manifest = format!("{{ \"name\": \"patched\", \"packageManager\": \"pnpm@{pin}\" }}\n");
     let dir = project(
         "cli_pnpm_pinned",
-        &[("flick.toml", APP), ("package.json", &manifest)],
+        &[("flick.toml", BARE_APP), ("package.json", &manifest)],
     );
     let (bin, marker) = fake_pnpm(&dir, pin);
     let out = flick_with_path(&dir, bin.to_str().expect("utf-8"), &["add", "left-pad"]);
@@ -134,7 +134,7 @@ fn a_stale_lockfile_is_refused_and_pnpm_speaks_ndjson() {
     let dir = project(
         "cli_stale_lock",
         &[
-            ("flick.toml", APP),
+            ("flick.toml", BARE_APP),
             ("package.json", &manifest),
             ("pnpm-lock.yaml", lock),
             ("pnpm-workspace.yaml", "packages: []\npmOnFail: download\n"),
@@ -176,7 +176,7 @@ fn the_pinned_pnpm_installs_offline_and_keeps_a_frozen_lockfile() {
     let dir = project(
         "cli_pnpm_install",
         &[
-            ("flick.toml", APP),
+            ("flick.toml", BARE_APP),
             ("package.json", &manifest),
             ("pnpm-workspace.yaml", "packages: []\npmOnFail: download\n"),
             ("fixture-dep/package.json", dependency),
@@ -209,7 +209,7 @@ fn check_and_build_run_no_code_of_the_program() {
         "import {{ writeFileSync }} from \"node:fs\";\nwriteFileSync({:?}, \"loaded\");\nexport const now = () => 1;\n",
         witness.display().to_string()
     );
-    let main = "module App.Main exposing (main)\n\nnow : Unit ->{} Float\nforeign now from \"./effect.mjs\" \"now\"\n\nmain : Unit ->{Host.Console; AppError} Unit\nlet main () = Platform.stdout_line (show (now ()))\n";
+    let main = "module App.Main exposing (main)\n\nimport Host\nimport Platform\n\nnow : Unit ->{} Float\nforeign now from \"./effect.mjs\" \"now\"\n\nmain : Unit ->{Host.Console; AppError} Unit\nlet main () = Platform.stdout_line (show (now ()))\n";
     let dir = project(
         "cli_effects",
         &[
@@ -226,7 +226,16 @@ fn check_and_build_run_no_code_of_the_program() {
 
 const LIB: &str = "schema-version = 1\n\n[project]\nkind = \"lib\"\n";
 
+/// [`LIB`] declaring `std` without its prelude, for [`API`], which imports
+/// its `List`.
+const STD_LIB: &str = concat!(
+    "schema-version = 1\n\n[project]\nkind = \"lib\"\n\n",
+    crate::std_without_prelude!()
+);
+
 const API: &str = "module Lib.Api exposing (Shape(..), Store, Named, measure, keep, fetch)
+
+import List
 
 /// A shape.
 type Shape = Circle Float | Square Float

@@ -4,6 +4,8 @@
 // and a closure in a cell whose type keeps the region live.
 module App.StoredClosure exposing (..)
 
+import Ref
+
 type Handle (s : Region) = Handle
 
 read_handle : Handle s ->{} String

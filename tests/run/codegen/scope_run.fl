@@ -2,6 +2,10 @@
 // a value: it is polymorphic in the region, whose owner it receives.
 module App.Main exposing (main)
 
+import Host
+import Resource
+import Platform
+
 /// Prints through the trusted host adapter: the finalizers that print may
 /// outlive the caller's provider of `Host.Console` (`FLICK-G003`).
 log : String -> Eff none none Unit

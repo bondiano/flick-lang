@@ -1,5 +1,8 @@
 module Main exposing (main, first_over)
 
+import Host
+import Platform
+
 first_over : Int -> String
 let first_over limit = show (List.find (> limit) [3, 8, 12, 5])
 

@@ -2,6 +2,9 @@
 // immutable updates and constructor-stored dictionaries.
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 type Pair = Pair Int Int
 
 say : String ->{Host.Console} Unit

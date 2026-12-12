@@ -144,7 +144,7 @@ fn every_real_bigint_global_requires_type_evidence_and_the_complete_audited_adap
     seen.sort_unstable();
     assert_eq!(
         seen,
-        [("Instances", "bigint_of_int"), ("Numeric", "bigint_of")]
+        [("Numeric", "bigint_of"), ("Std.Base", "bigint_of_int")]
     );
     assert_eq!(accepted, 8);
     assert_eq!(rejected, 60);

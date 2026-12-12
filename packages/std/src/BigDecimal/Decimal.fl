@@ -3,6 +3,11 @@
 private module BigDecimal.Decimal exposing (..)
 
 import BigInt
+import Std.Base exposing (into)
+import Float
+import Int
+import Option
+import String
 
 type Mode =
   | ModeTowardZero

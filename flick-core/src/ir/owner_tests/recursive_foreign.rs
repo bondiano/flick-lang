@@ -90,7 +90,7 @@ fn original_foreign_returned_sync_arrow_preserves_its_stage_before_scoped_task_d
         expr.each_child(&mut |child| found |= has_sync(child));
         found
     }
-    let text = "module Test exposing (repeat)\nopaque type alias Repeat s = Eff {Scope s} none (Unit ->{Atom.Read} Repeat s)\nrepeat : Repeat s\nforeign pure repeat from \"flick:rt\" \"repeat\"\n";
+    let text = "module Test exposing (repeat)\n\nimport Atom\nopaque type alias Repeat s = Eff {Scope s} none (Unit ->{Atom.Read} Repeat s)\nrepeat : Repeat s\nforeign pure repeat from \"flick:rt\" \"repeat\"\n";
     let module = lower_text("Test", text).unwrap_or_else(|d| panic!("{d:?}"));
     assert!(
         module

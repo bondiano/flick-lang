@@ -1,5 +1,8 @@
 module Main exposing (main, balanced)
 
+import Host
+import Platform
+
 balanced : String -> Bool
 let balanced text =
   let mut depth = 0

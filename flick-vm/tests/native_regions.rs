@@ -38,6 +38,9 @@ module Regions.Test exposing (
   seq_take_from,
 )
 
+import Ref
+import Seq
+
 type Wrap = Wrap Int
 type CellBox = CellBox (Ref Int)
 type NestedWrap = NestedWrap (Int, Int)
@@ -410,6 +413,8 @@ fn retaining_over_64mib_live_triggers_natural_arena_limit_bailout_and_replays() 
 fn foreign_cell_handle_triggers_cell_identity_bailout_without_leaks() {
     let cell_src = r"
 module Regions.CellArg exposing (make_cell, check_same)
+
+import Ref
 make_cell : Int ->{} Ref Int
 let make_cell n = Ref.make n
 

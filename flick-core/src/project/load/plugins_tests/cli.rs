@@ -17,8 +17,14 @@ fn a_head_of_std_needs_no_import_and_no_other_plugin_gives_it() {
 /// The IR of `App.Main` with `greet` and `tool` as `body` writes them.
 fn cli_ir(body: &str) -> String {
     const HANDLER: &str = "fun { loud; times; name } -> Platform.stdout_line (String.join \"\\n\" (List.repeat times (if loud then String.to_upper name else name)))";
+    // the handler names `List` and `String`
+    let imports = if body.contains("HANDLER") {
+        "import List\nimport String\n"
+    } else {
+        ""
+    };
     let main = format!(
-        "module App.Main exposing (greet, tool)\n\nversion : Cli.Command {{Host.Console}} none\nlet version = Cli.command \"version\" |> Cli.handle (fun {{}} -> Platform.stdout_line \"0.1.0\")\n\n{}\n",
+        "module App.Main exposing (greet, tool)\n\nimport Cli\nimport Host\nimport Platform\n{imports}\nversion : Cli.Command {{Host.Console}} none\nlet version = Cli.command \"version\" |> Cli.handle (fun {{}} -> Platform.stdout_line \"0.1.0\")\n\n{}\n",
         body.replace("HANDLER", HANDLER)
     );
     let mut sources = SourceMap::default();

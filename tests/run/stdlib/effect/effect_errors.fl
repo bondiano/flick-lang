@@ -2,6 +2,15 @@
 // as inert text, exits, finalizers and interruption.
 module App.Main exposing (main)
 
+import Duration
+import Effect
+import Cause
+import Host
+import Platform
+import LogLevel
+import Deferred
+import Ref
+
 type error Boom = Boom Float
   deriving Show
 

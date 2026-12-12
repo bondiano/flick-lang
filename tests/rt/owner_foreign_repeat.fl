@@ -1,6 +1,9 @@
 // A recursive foreign executable needs raw activation at every future await.
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 opaque type alias Repeat s = Eff {Scope s} none (Repeat s)
 
 // The returned executable exposes s; the factory has no independent retention.

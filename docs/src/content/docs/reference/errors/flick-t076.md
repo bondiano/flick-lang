@@ -9,6 +9,8 @@ decides when it runs. The marker belongs only left of a `->`, and only on a
 parameter of type `Eff`.
 
 ```flick
+import Effect
+
 or_die_int : ~(Eff r e Int)^c ->{r} Int
 let or_die_int = Effect.or_die _
 ```

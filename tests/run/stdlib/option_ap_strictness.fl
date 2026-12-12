@@ -4,6 +4,9 @@
 // proof of the law is about total functions and says nothing of this one.
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 say : String ->{Host.Console} Unit
 let say = Platform.stdout_line
 

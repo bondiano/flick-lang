@@ -3,11 +3,11 @@
 
 use super::{Naming, Prec, Printer, is_empty};
 use crate::iface::Namespace;
-use crate::types::Checker;
 use crate::types::env::Found;
 use crate::types::regions::{has_live, strip_elided, strip_live};
 use crate::types::shown::short_form;
 use crate::types::ty::{Row, Type};
+use crate::types::{Checker, implicit_package_of};
 
 impl Checker<'_> {
     /// `t` for a message: as a reader wants a declared or inferred type, without
@@ -101,6 +101,12 @@ impl Checker<'_> {
         let shadowed = |q: &str| self.opened_modules.iter().any(|o| o.alias == q);
         match self.env.type_qualifier(module, name, &shadowed) {
             Some(q) => format!("{q}.{name}"),
+            // a module of an official package by its path, which an import brings
+            None if implicit_package_of(module).is_some()
+                && self.env.interface(module).is_some_and(|i| !i.private) =>
+            {
+                format!("{module}.{name}")
+            }
             None => name.to_owned(),
         }
     }

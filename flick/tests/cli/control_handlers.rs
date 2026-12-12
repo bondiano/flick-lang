@@ -12,6 +12,9 @@ use common::{APP, flick_in, project};
 
 const MAIN: &str = "module App.Main exposing (main)
 
+import Host
+import Platform
+
 effect Emit a =
   control emit : a ->{} Unit
 

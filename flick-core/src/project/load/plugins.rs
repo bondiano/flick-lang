@@ -5,12 +5,12 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::mem;
-use std::path::Path;
 use std::sync::Arc;
 
 use flick_plugin::Block;
 
 mod cache;
+mod config;
 mod derive;
 mod enums;
 mod groups;
@@ -42,6 +42,13 @@ use crate::types;
 
 /// The plugin of each package a module imports, or why it does not load.
 type Plugins = HashMap<String, Result<Arc<dyn Expander>, String>>;
+
+/// The heads of a module by the package of each, and the linked ones that
+/// do not apply, by the official package it does not see, if any.
+pub(super) struct Heads {
+    heads: HashMap<String, String>,
+    undeclared: HashMap<String, Option<&'static str>>,
+}
 
 /// Collected block state and reach inputs per `(group, package)`.
 pub(super) type GroupStates = HashMap<(String, String), (Vec<u8>, Vec<Used>)>;
@@ -232,18 +239,27 @@ impl Loader<'_> {
     /// The heads of `m`, each with the package of its plugin: those of the
     /// plugins linked into the compiler, which need no import, and those its
     /// imports expose, loading each plugin once; why one does not load goes
-    /// to `diagnostics`.
-    fn heads(
-        &self,
-        m: &Loaded,
-        plugins: &mut Plugins,
-        diagnostics: &mut Vec<Diagnostic>,
-    ) -> HashMap<String, String> {
+    /// to `diagnostics`. A linked head applies where the module sees its
+    /// package.
+    fn heads(&self, m: &Loaded, plugins: &mut Plugins, diagnostics: &mut Vec<Diagnostic>) -> Heads {
         let std = first_party::PACKAGE;
-        let mut heads: HashMap<String, String> = (first_party::head_catalog().rules().iter())
+        let seen = self.packages_of(&m.root);
+        let mut heads = HashMap::new();
+        let mut undeclared = HashMap::new();
+        for rule in first_party::head_catalog()
+            .rules()
+            .iter()
             .filter(|r| r.implicit)
-            .map(|r| (r.head.clone(), std.to_owned()))
-            .collect();
+        {
+            match first_party::applies(Some(&seen), &rule.module) {
+                Ok(()) => {
+                    heads.insert(rule.head.clone(), std.to_owned());
+                }
+                Err(owner) => {
+                    undeclared.insert(rule.head.clone(), owner);
+                }
+            }
+        }
         plugins.entry(std.to_owned()).or_insert_with(|| {
             first_party::plugin_for(std, self.sql_dialect())
                 .ok_or_else(|| format!("`{std}` has no linked plugin"))
@@ -313,7 +329,7 @@ impl Loader<'_> {
                 }
             }
         }
-        heads
+        Heads { heads, undeclared }
     }
 
     /// The code each block of `found` stands for, from its plugin: each
@@ -433,50 +449,4 @@ fn refusal(found: &Found, package: &str, d: &flick_plugin::Diagnostic) -> Diagno
     let frame = Span::new(source.file(), source.start(), source.end());
     // a declaration of another module has no place here but the block
     placed(d, package, frame, found.whole, source.foreign())
-}
-
-impl Loader<'_> {
-    /// `[sql] dialect` of the project, which the plugin linked into the
-    /// compiler checks `sql` blocks for; PostgreSQL without a project.
-    pub(super) fn sql_dialect(&self) -> &'static str {
-        self.project.map_or("", |p| p.config.sql_dialect)
-    }
-
-    /// The component of the plugin of the dependency `package`.
-    #[cfg_attr(not(feature = "native-project"), allow(clippy::unused_self))]
-    pub(super) fn component(&self, package: &str) -> Option<&Path> {
-        #[cfg(feature = "native-project")]
-        return self.packages.plugin(package);
-        #[cfg(not(feature = "native-project"))]
-        {
-            let _ = package;
-            None
-        }
-    }
-}
-
-impl Loader<'_> {
-    /// `P042` at `at` when the manifest disables `what`, a head or a class, of
-    /// the plugin of `package`.
-    #[cfg_attr(not(feature = "native-project"), allow(clippy::unused_self))]
-    pub(super) fn disabled(&self, package: &str, what: &str, at: Span) -> Option<Diagnostic> {
-        #[cfg(not(feature = "native-project"))]
-        {
-            let _ = (package, what, at);
-            None
-        }
-        #[cfg(feature = "native-project")]
-        {
-            let grants = self.project?.config.plugins.get(package)?;
-            if !grants.disable.iter().any(|d| d == what) {
-                return None;
-            }
-            let message = format!("the manifest disables `{what}` of the plugin of `{package}`");
-            let d = Diagnostic::error(codes::P042, message, at);
-            Some(match grants.span {
-                Some(span) => d.with_related(span, "disabled here"),
-                None => d,
-            })
-        }
-    }
 }

@@ -4,6 +4,17 @@
 // in order.
 module Language.Time exposing (tests)
 
+import Duration
+import Cause
+import Schedule
+import Effect
+import Host
+import Random
+import Test
+import Clock
+import Ref
+import NonEmpty
+
 type error Flaky = Flaky Int
   deriving Show
 

@@ -14,6 +14,9 @@ use common::{APP, project};
 /// Fails after adding a finalizer: exit code 1 and a defect on stderr.
 const DYING: &str = "module App.Main exposing (main)
 
+import Effect
+import Host
+
 main : Unit ->{Host.Console; AppError} Unit
 let main () = scope {
   Scope.add_finalizer (task { Host.raw_stdout_line \"released\" })
@@ -24,7 +27,7 @@ let main () = scope {
 const DYING_REPORT: &str = "resources:
 main 1
   scope 1.1
-    opened #1 add_finalizer src/App/Main.fl:5
+    opened #1 add_finalizer src/App/Main.fl:8
     closed #1
 exit fail
 ";

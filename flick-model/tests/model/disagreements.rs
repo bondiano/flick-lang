@@ -27,6 +27,9 @@ fn prints(text: &str, expected: &str) {
 fn a_shared_error_row_projects_to_its_one_error() {
     prints(
         r#"module App.Main exposing (main)
+
+import Host
+import Platform
 type error Oops = Oops String
 
 attempt : (Unit ->{; e} a) ->{} Result (Errors e) a
@@ -64,6 +67,10 @@ let main () =
 fn a_tuple_from_a_cell_is_shown() {
     prints(
         "module App.Main exposing (main)
+
+import Ref
+import Host
+import Platform
 main : Unit ->{Host.Console} Unit
 let main () =
   let cell = Ref.make (100, 0)
@@ -79,6 +86,9 @@ let main () =
 fn a_row_still_constrained_is_not_generalized() {
     prints(
         "module App.Main exposing (main)
+
+import Host
+import Platform
 service Config =
   prefix : Unit ->{} String
 
@@ -113,6 +123,9 @@ let main () =
 fn kept_work_may_wait() {
     prints(
         "module App.Main exposing (main)
+
+import Host
+import Platform
 nap : Unit ->{Async} Unit
 let nap () = ()
 
@@ -135,6 +148,9 @@ let main () =
 fn scope_ignores_vacuous_value_bound_from_rcmap_get() {
     let modules = run::compile_source(
         r#"module App.Main exposing (main)
+
+import RcMap
+import Host
 
 acquire : String ->{Scope s} String
 let acquire = identity
@@ -159,6 +175,10 @@ let main () =
 fn scope_does_not_leak_anonymous_region_through_partition_effect() {
     let modules = run::compile_source(
         r#"module App.Main exposing (main)
+
+import Host
+import Stream
+import Platform
 
 main : Unit ->{Host.Console, Async; AppError} Unit
 let main () =
@@ -190,6 +210,7 @@ fn scope_still_rejects_escaping_resource_or_closure() {
         r#"module App.Escape exposing (..)
 
 import File exposing (File, Path, FileSystem, OpenError, ReadError)
+import Resource
 
 type Raw
 
@@ -278,6 +299,9 @@ fn derived_show_in_inline_modules_prints_source_constructor_names() {
     prints(
         r#"module App.Main exposing (main)
 
+import Host
+import Platform
+
 module Points exposing (Spot(..), Kind(..), Tree(..)) =
   type Spot = Spot Int Int
     deriving Eq, Ord, Hash, Show
@@ -349,6 +373,9 @@ fn resumption_through_top_level_identity_alias_in_loop() {
     prints(
         r"module App.Main exposing (main)
 
+import Host
+import Platform
+
 effect Select =
   control select : Unit ->{} Int
 
@@ -382,6 +409,9 @@ let main () =
 fn resumption_through_chained_aliases_and_partial_application_in_loop() {
     prints(
         r#"module App.Main exposing (main)
+
+import Host
+import Platform
 
 effect Select =
   control select : Unit ->{Host.Console} Int

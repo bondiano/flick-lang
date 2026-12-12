@@ -52,6 +52,40 @@ const withVm = (() => {
   return readFileSync(file);
 })();
 
+const withSeed = (() => {
+  const dir = mkdtempSync(path.join(tmpdir(), "flick-action-fixture-"));
+  writeFileSync(path.join(dir, "flick"), '#!/bin/sh\necho "flick 0.3.0"\n', { mode: 0o755 });
+  writeFileSync(path.join(dir, "flick-vm"), '#!/bin/sh\necho "flick-vm 0.3.0"\n', { mode: 0o755 });
+  mkdirSync(path.join(dir, "seed", "packages", "std"), { recursive: true });
+  writeFileSync(
+    path.join(dir, "seed", "seed.json"),
+    JSON.stringify({ version: 1, packages: [] }),
+  );
+  writeFileSync(
+    path.join(dir, "seed", "packages", "std", "flick.toml"),
+    '[package]\nname = "std"\nversion = "0.3.0"\n',
+  );
+  const file = path.join(dir, "flick-with-seed.tar.gz");
+  execFileSync("tar", ["-czf", file, "-C", dir, "flick", "flick-vm", "seed"], { stdio: "ignore" });
+  return readFileSync(file);
+})();
+
+const withSymlinkedSeed = (() => {
+  const dir = mkdtempSync(path.join(tmpdir(), "flick-action-fixture-"));
+  writeFileSync(path.join(dir, "flick"), '#!/bin/sh\necho "flick 0.3.1"\n', { mode: 0o755 });
+  mkdirSync(path.join(dir, "seed", "packages", "std"), { recursive: true });
+  writeFileSync(
+    path.join(dir, "seed", "seed.json"),
+    JSON.stringify({ version: 1, packages: [] }),
+  );
+  execFileSync("ln", ["-s", "/etc/passwd", path.join(dir, "seed", "packages", "std", "evil")], {
+    stdio: "ignore",
+  });
+  const file = path.join(dir, "flick-bad-seed.tar.gz");
+  execFileSync("tar", ["-czf", file, "-C", dir, "flick", "seed"], { stdio: "ignore" });
+  return readFileSync(file);
+})();
+
 /** A tar.gz whose `flick` is a symlink, which no release makes. */
 const symlinked = (() => {
   const dir = mkdtempSync(path.join(tmpdir(), "flick-action-fixture-"));
@@ -144,6 +178,12 @@ const routes = {
   [`/owner/repo/releases/download/v0.1.4/${FILE}`]: { redirect: "http://elsewhere.invalid/flick.tar.gz" },
   [`/owner/repo/releases/download/v0.2.0/${FILE}`]: { body: withVm },
   [`/owner/repo/releases/download/v0.2.0/${FILE}.sha256`]: { body: Buffer.from(`${sha(withVm)}  ${FILE}\n`) },
+  [`/owner/repo/releases/download/v0.3.0/${FILE}`]: { body: withSeed },
+  [`/owner/repo/releases/download/v0.3.0/${FILE}.sha256`]: { body: Buffer.from(`${sha(withSeed)}  ${FILE}\n`) },
+  [`/owner/repo/releases/download/v0.3.1/${FILE}`]: { body: withSymlinkedSeed },
+  [`/owner/repo/releases/download/v0.3.1/${FILE}.sha256`]: {
+    body: Buffer.from(`${sha(withSymlinkedSeed)}  ${FILE}\n`),
+  },
 };
 
 const requests = { count: 0, archives: 0, paths: [] };
@@ -364,4 +404,19 @@ test("a 0.2 release archive installs flick-vm beside flick", async () => {
   const { env } = environment({ INPUT_VERSION: "v0.2.0" });
   const { directory } = await install({ env, log: quiet });
   assert.deepEqual(readdirSync(directory).sort(), ["flick", "flick-vm"]);
+});
+
+test("a release archive with seed packages installs seed beside flick", async () => {
+  const { env } = environment({ INPUT_VERSION: "v0.3.0" });
+  const { directory } = await install({ env, log: quiet });
+  assert.deepEqual(readdirSync(directory).sort(), ["flick", "flick-vm", "seed"]);
+  assert.ok(existsSync(path.join(directory, "seed", "seed.json")));
+  assert.ok(existsSync(path.join(directory, "seed", "packages", "std", "flick.toml")));
+});
+
+test("a release archive with a symlink inside seed is refused", async () => {
+  const { env } = environment({ INPUT_VERSION: "v0.3.1" });
+  await assert.rejects(install({ env, log: quiet }), /`seed` contains a symlink/);
+  assert.equal(existsSync(path.join(env.INPUT_INSTALL_DIR, "v0.3.1", TARGET, "flick")), false);
+  assert.equal(existsSync(env.GITHUB_PATH), false, "no PATH line is written");
 });

@@ -1,0 +1,55 @@
+/// What a range compiles to: `[a..]`, `[a..b]` and `[a..<b]` are sequences
+/// of these, and a range in a list or a strict `for` is its `to_list`. What a
+/// `for` means: a comprehension is `flat_map`, `singleton` and `empty` of its
+/// clauses, and `for … do` is `each_effect`, as the reference model and the
+/// formal elaboration read it; the compiler lowers `for` itself. Programs
+/// write the ranges and the `for`, not these names; the module `Seq` of `std`
+/// has the same functions to call.
+module Flick.Seq exposing (from, range, range_to, to_list, flat_map, singleton, empty, each_effect)
+
+@lang seq_from
+/// `n`, `n + 1`, … without end.
+from : Int -> Seq Int
+foreign pure from from "flick:rt" "seqFrom"
+
+@lang seq_range
+/// `[from, from + 1, …]` below `until`.
+range : Int -> Int -> Seq Int
+foreign pure range from "flick:rt" "seqRange"
+  arity 2
+
+@lang seq_range_to
+/// The numbers from `start` up to `end`, `end` too: what `start..end` is.
+range_to : Int -> Int -> Seq Int
+foreign pure range_to from "flick:rt" "seqRangeTo"
+  arity 2
+
+@lang seq_to_list
+/// All the elements: never ends on an infinite sequence.
+to_list : (Seq a)^d -> List a
+foreign pure to_list from "flick:rt" "seqToList"
+  retention call
+
+/// One sequence after another: those the function gives for the elements,
+/// in order, as a clause `x <- xs` of a comprehension yields them.
+flat_map : (a^v -> (Seq b)^(c + v))^c -> (Seq a)^d -> (Seq b)^(c + d)
+foreign pure flat_map from "flick:rt" "seqFlatMap"
+  arity 2
+  retention call
+
+/// The one element a comprehension's `yield` gives.
+singleton : a -> Seq a
+let singleton x = of_list [x]
+
+/// No element: what a clause whose pattern or guard fails gives.
+empty : Seq a
+let empty = of_list []
+
+/// Runs a runtime function on each element in order, as `for … do` does.
+each_effect : (a ->{r; e} Unit)^c -> (Seq a)^d ->{r; e} Unit
+foreign effect each_effect from "flick:rt" "seqEachEffect"
+  retention call
+
+/// The elements of a list, which is a sequence already.
+of_list : List a -> Seq a
+foreign pure of_list from "flick:rt" "seqOfList"

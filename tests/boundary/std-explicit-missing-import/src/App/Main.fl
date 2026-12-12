@@ -1,0 +1,9 @@
+// `Duration` is a module of `std` outside its prelude: naming it without
+// `import Duration` is `FLICK-R022` even though the project declares `std`.
+module App.Main exposing (main)
+
+import Host
+import Platform
+
+main : Unit ->{Host.Console} Unit
+let main () = Platform.stdout_line (show (Duration.seconds 1.5))

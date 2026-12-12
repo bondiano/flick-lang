@@ -1,6 +1,7 @@
 module Main exposing (main)
 
 import Platform
+import Host
 
 // every field of a record made optional
 type Patch : Type -> Type

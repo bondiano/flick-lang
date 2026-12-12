@@ -61,13 +61,14 @@ for (const name of cases) {
     const dir = join(out, target, name);
     rmSync(dir, { recursive: true, force: true });
     mkdirSync(dir, { recursive: true });
+    const runManifest = join(root, "tests/run/flick.toml");
     const build = spawnSync(
       flick,
       target === "rt"
-        ? ["build", join(root, "tests/run", `${name}.fl`), "--out-dir", dir, "--target", "js", "--runtime", "rt"]
+        ? ["build", "--project", runManifest, join(root, "tests/run", `${name}.fl`), "--out-dir", dir, "--target", "js", "--runtime", "rt"]
         : target === "js"
-          ? ["build", join(root, "tests/run", `${name}.fl`), "--out-dir", dir, "--target", "js", "--runtime", "effect"]
-          : ["build", join(root, "tests/run", `${name}.fl`), "--out-dir", dir, "--target", target, ...(target === "go" ? ["--allow-tool", "go"] : [])],
+          ? ["build", "--project", runManifest, join(root, "tests/run", `${name}.fl`), "--out-dir", dir, "--target", "js", "--runtime", "effect"]
+          : ["build", "--project", runManifest, join(root, "tests/run", `${name}.fl`), "--out-dir", dir, "--target", target],
       { encoding: "utf8" },
     );
     if (build.status !== 0) {

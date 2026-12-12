@@ -2,6 +2,10 @@
 // `File.WriteError`: a handler matches them by constructor.
 module App.Main exposing (main)
 
+import File
+import Host
+import Platform
+
 read : String ->{Async, File.FileSystem} String
 let read path =
   try File.read_text path with

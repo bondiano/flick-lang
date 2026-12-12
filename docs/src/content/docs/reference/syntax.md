@@ -207,7 +207,7 @@ See [modules.md](../modules/).
 | `opaque` | hides a type's representation outside its module | `opaque type alias UserId = String` |
 | `where` | the predicate of a `refined` type; the goal of a `proof` or a `law`; a filter in `sql { … }` | `where user.id == params.id` |
 | `proof` | contextual: before a name at the start of a declaration, states a property of the module's definitions and proves it; the compiler checks the proof and erases the declaration; a name elsewhere | `proof same where same_type a a = refl` |
-| `law` | contextual: before a name at the start of a member of a class, states what every instance satisfies; the compiler erases it, and a `lawful` goal proves it of an instance; a name elsewhere | `law identity (v : f a) where equal (map identity v) v` |
+| `law` | contextual: before a name at the start of a member of a class, states what every instance satisfies; the compiler erases it, and a `lawful` goal proves it of an instance; a name elsewhere | `law identity (v : f a) where equal (map (fun x -> x) v) v` |
 | `require` | contextual: at the head of an entry of a function's contract, a precondition of its parameters | `require (0 <= used)` |
 | `ensure` | contextual: at the head of an entry of a function's contract, a postcondition, a function of the result | `ensure (fun r -> r >= 0)` |
 | `kind` | declares a kind with its type-level constructors | `kind Nullability = NonNull \| Nullable` |
@@ -458,6 +458,7 @@ contract    = ModulePath | module_params "->" contract ["with" "type" …]
 import      = "import" ModulePath ["as" Con] ["exposing" exposing]
 exposing    = "(" item { "," item } [","] ")"
 item        = name | Con | Con "(..)" | ".." | "plugin" name   // see plugins.md
+            | "module" ModulePath   // in a module header only, see modules.md
 ModulePath  = Con { "." Con }
 
 decl        = signature | let | rec_group | type_decl | kind_decl | error_decl
@@ -1154,6 +1155,8 @@ Applying `zip_results` to one argument returns a function. After the second argu
 A guard can use all the names in its row and values captured from the surrounding scope. It must be a pure `Bool`. A false guard continues the search. Unguarded rows must cover every possible input combination (`FLICK-T009`). An unreachable row produces `FLICK-T010`.
 
 ```flick
+# import Stream
+#
 # type alias Message = { sid : String; text : String }
 # type Event = Incoming Message | Closed
 #

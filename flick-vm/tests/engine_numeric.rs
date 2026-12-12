@@ -398,7 +398,7 @@ fn div_rem_pow_shift_bigint_and_float_policy_boundaries() {
     );
 
     let shift_src = "\
-module App.Main exposing (main)
+module App.Main exposing (main)\n\nimport Int
 main : Unit -> Bool
 let main () =
   Int.shift_left 1 32 == 1 && Int.shift_right_unsigned (-8) 1 == 2147483644

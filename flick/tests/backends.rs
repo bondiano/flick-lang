@@ -77,7 +77,13 @@ use std::path::Path;
 
 use common::{flick_in, project};
 
-const CONFIG: &str = "schema-version = 1\n[project]\nkind = \"app\"\nentry = \"App\"\n";
+/// An app `App` that declares every official package, `std` without its
+/// prelude: a program of the fixture backend is its own modules.
+const CONFIG: &str = concat!(
+    "schema-version = 1\n[project]\nkind = \"app\"\nentry = \"App\"\n",
+    crate::std_without_prelude!(),
+    crate::optional_packages!()
+);
 
 fn pinned() -> String {
     format!(
@@ -186,7 +192,7 @@ fn a_component_test_launch_executes_assertions_and_preserves_reporter_options() 
             ),
             (
                 "test/Suite.fl",
-                "module Suite exposing (tests)\ntests : List Test.Test\nlet tests = [Test.test \"pass\" (fun () -> Test.Pass), Test.test \"failure\" (fun () -> Test.Failed \"expected failure\")]\n",
+                "module Suite exposing (tests)\n\nimport Test\ntests : List Test.Test\nlet tests = [Test.test \"pass\" (fun () -> Test.Pass), Test.test \"failure\" (fun () -> Test.Failed \"expected failure\")]\n",
             ),
         ],
     );
@@ -456,11 +462,11 @@ fn official_js_component_builds_runs_and_tests_with_independent_results() {
             ("flick.toml", CONFIG),
             (
                 "src/App.fl",
-                "module App exposing (main)\nmain : Unit ->{Host.Console} Unit\nlet main () = Platform.stdout_line (show (20 + 22))\n",
+                "module App exposing (main)\n\nimport Host\nimport Platform\nmain : Unit ->{Host.Console} Unit\nlet main () = Platform.stdout_line (show (20 + 22))\n",
             ),
             (
                 "test/Suite.fl",
-                "module Suite exposing (tests)\ntests : List Test.Test\nlet tests = [Test.test \"arithmetic\" (fun () -> Test.equal 42 (20 + 22)), Test.test \"expected failure\" (fun () -> Test.Failed \"independent error\")]\n",
+                "module Suite exposing (tests)\n\nimport Test\ntests : List Test.Test\nlet tests = [Test.test \"arithmetic\" (fun () -> Test.equal 42 (20 + 22)), Test.test \"expected failure\" (fun () -> Test.Failed \"independent error\")]\n",
             ),
         ],
     );

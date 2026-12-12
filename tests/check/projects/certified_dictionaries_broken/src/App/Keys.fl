@@ -32,4 +32,4 @@ where lawful KeyHash Key from hashing = {
   respects = constant_respects
 }
 
-//~ FLICK-T081 @32:14-32:31 does not close the goal `Prelude.identity x = Prelude.identity y`
+//~ FLICK-T081 @32:14-32:31 does not close the goal `Std.Base.identity x = Std.Base.identity y`

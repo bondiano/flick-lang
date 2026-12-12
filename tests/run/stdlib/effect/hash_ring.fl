@@ -2,6 +2,10 @@
 // ring stays persistent.
 module App.Main exposing (main)
 
+import HashRing
+import Host
+import Platform
+
 type Server = Server String Float
   deriving Show
 

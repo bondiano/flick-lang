@@ -493,6 +493,9 @@ table or a column: a `String` never does. Rows are objects of `int2`,
 else as text, decoded by `decoder`.
 
 ```flick
+# import Sql
+# import Codec
+#
 # type alias Count = { n : Int }
 #   deriving Schema
 # count_rows : Sql.Identifier -> Sql.Query Sql.Pg Count

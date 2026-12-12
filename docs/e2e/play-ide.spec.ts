@@ -65,6 +65,9 @@ test("the editor converts a curried function's match to clauses and runs the res
   await ready(page);
   await replaceSource(page, `module Main exposing (main)
 
+import Host
+import Platform
+
 choose : Bool -> Option Int -> Int
 let choose flag value =
   match (flag, value) with

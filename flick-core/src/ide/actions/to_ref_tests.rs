@@ -28,7 +28,7 @@ fn a_variable_a_task_reads_becomes_a_cell() {
     );
     assert_eq!(
         fixed,
-        "module App.Main exposing (run)\n\nrun : Unit ->{} Int\nlet run () =\n  let count = Ref.make 1\n  Ref.set count (Ref.get count + 1)\n  let later = task { Ref.get count }\n  await later\n"
+        "module App.Main exposing (run)\n\nimport Ref\n\nrun : Unit ->{} Int\nlet run () =\n  let count = Ref.make 1\n  Ref.set count (Ref.get count + 1)\n  let later = task { Ref.get count }\n  await later\n"
     );
 }
 

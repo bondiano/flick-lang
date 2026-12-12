@@ -3,6 +3,9 @@
 // written, and calls them in order each time it is applied.
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 say : String ->{Host.Console} Unit
 let say = Platform.stdout_line
 

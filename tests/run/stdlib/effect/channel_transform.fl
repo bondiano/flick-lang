@@ -1,6 +1,14 @@
 // `Channel`: what a channel emits, changed.
 module App.Main exposing (main)
 
+import Host
+import Platform
+import Channel
+import Filter
+import Queue
+import NonEmpty
+import Ref
+
 type error Boom = Boom String
 
 say : String ->{Host.Console} Unit

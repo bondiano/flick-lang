@@ -6,12 +6,13 @@ use std::collections::{HashMap, HashSet};
 use super::Ide;
 use super::complete::{Completion, CompletionKind, completion};
 use super::expect::Expected;
-use crate::diagnostics::Edit;
 use crate::iface::{Entity, Namespace};
-use crate::source::{FileId, Span};
+use crate::project::Analyzed;
+use crate::resolve::import_edit;
+use crate::source::FileId;
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
-use crate::types::builtins;
+use crate::types::{builtins, implicit_package_of, sees_module};
 
 /// The sort group of names that need a qualifier or an import.
 const ELSEWHERE: u8 = 4;
@@ -60,8 +61,8 @@ impl Ide<'_> {
     }
 
     /// Values and constructors of modules the file does not import that
-    /// start with the word at `offset`, as `Module.name`; a project
-    /// module also gets its `import`, a built-in one needs none.
+    /// start with the word at `offset`, as `Module.name`, with the `import`
+    /// the module needs: a module of the language package needs none.
     pub(super) fn auto_imports(
         &self,
         file: FileId,
@@ -103,9 +104,11 @@ impl Ide<'_> {
         let builtin = builtins()
             .iter()
             .filter(|i| {
-                !i.module.contains('.') && !matches!(i.module.as_str(), "Prelude" | "Instances")
+                !i.module.contains('.')
+                    && !matches!(i.module.as_str(), "Prelude" | "Instances")
+                    && sees(m, &i.module)
             })
-            .map(|i| (i.module.clone(), false));
+            .map(|i| (i.module.clone(), implicit_package_of(&i.module).is_some()));
         let mut seen: HashSet<Entity> = HashSet::new();
         let mut out = Vec::new();
         for (module, needs_import) in project.chain(builtin) {
@@ -153,24 +156,10 @@ impl Ide<'_> {
     }
 }
 
-/// `import module` after the last import, or after the module header.
-pub(super) fn import_edit(root: &Node, file: FileId, module: &str) -> Edit {
-    let last = root
-        .nodes()
-        .filter(|n| n.kind == K::ImportDecl)
-        .last()
-        .map(|n| (n.range().1, format!("\nimport {module}")));
-    let (at, replacement) = last.unwrap_or_else(|| {
-        let header = root
-            .nodes()
-            .find(|n| n.kind == K::ModuleHeader)
-            .map_or(0, |h| h.range().1);
-        (header, format!("\n\nimport {module}"))
-    });
-    Edit {
-        span: Span::new(file, at, at),
-        replacement,
-    }
+/// Whether `m` sees the built-in module `module`: a core one always, one of
+/// an official package when its manifest declares the package.
+pub(super) fn sees(m: &Analyzed, module: &str) -> bool {
+    sees_module(m.packages.as_deref(), module)
 }
 
 /// The parameter names of each top-level function `let`.

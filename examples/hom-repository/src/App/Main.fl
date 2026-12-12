@@ -5,6 +5,13 @@ import App.Instances.Base as Base
 import App.Instances.Other as Other
 import App.Instances.Logged as Logged
 import App.Instances.Alias as Alias
+import Host
+import Platform
+import Log
+import Effect
+import Cause
+import Deferred
+import Ref
 
 type error BodyError = BodyError
 

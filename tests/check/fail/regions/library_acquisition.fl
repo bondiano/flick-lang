@@ -2,6 +2,12 @@
 // capability in a cell owned by its caller.
 module App.LibraryAcquisition exposing (..)
 
+import Resource
+import RcRef
+import RcMap
+import Pool
+import Ref
+
 type Raw
 
 make_conn : Unit ->{} Raw
@@ -57,6 +63,6 @@ let pool () = scope {
   }
   ()
 }
-//~ FLICK-T007 @23:21-23:27 the type variable `t` would escape
-//~ FLICK-T007 @37:21-37:27 the type variable `t` would escape
-//~ FLICK-T007 @51:21-51:27 the type variable `t` would escape
+//~ FLICK-T007 @29:21-29:27 the type variable `t` would escape
+//~ FLICK-T007 @43:21-43:27 the type variable `t` would escape
+//~ FLICK-T007 @57:21-57:27 the type variable `t` would escape

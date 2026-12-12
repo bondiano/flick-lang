@@ -112,6 +112,10 @@ fn ac1_lists_bench_round_has_zero_value_slices_and_list_map_is_one_alloc() {
     // Verify 1-allocation `List.map` over 1,000 `Int`s and 0-allocation tail loop on emitted Go.
     let alloc_prog = r"module App.Main exposing (main, step, map_fn, map_lambda, sum_loop)
 
+import List
+import Host
+import Platform
+
 step : Int -> Int
 let step x = x * 2 + 1
 
@@ -177,6 +181,10 @@ func TestEmittedListMapOneAllocAndTailLoopZeroAlloc(t *testing.T) {
 #[test]
 fn ac2_projection_map_over_closed_records_reads_fields_directly_without_flickrt_field() {
     let src = r#"module App.Main exposing (main, project_abc)
+
+import List
+import Host
+import Platform
 
 type alias Leaf = { c : Int }
 type alias Mid = { b : Leaf; tag : String }
@@ -259,6 +267,14 @@ func PolyReverseErased(_ *flickrt.Fiber, v flickrt.Value) flickrt.Value {
 fn ac3_fallback_743_preserves_elements_order_show_json_and_records_conversions() {
     let src = r#"module App.Main exposing (main)
 
+import List
+import String
+import Codec
+import Schema
+import Json
+import Host
+import Platform
+
 type alias Item = { sku : String; qty : Int }
   deriving Schema
 
@@ -333,6 +349,10 @@ let main () =
 fn ac4_typed_list_sort_and_sort_by_are_stable_across_debug_and_release() {
     let src = r#"module App.Main exposing (main)
 
+import List
+import Host
+import Platform
+
 main : Unit ->{Host.Console; AppError} Unit
 let main () =
   let pairs = [(2, "a"), (1, "b"), (2, "c"), (1, "d"), (2, "e"), (1, "f")]
@@ -377,6 +397,20 @@ fn ac5_debug_and_release_give_identical_stdout_across_list_and_projection_corpus
     }
 }
 
+#[test]
+fn a_fold_of_a_typed_list_through_its_foldable_instance_runs_the_slice_fold() {
+    let src = "module App.Main exposing (main)\n\nimport List\nimport Std.Base exposing (fold)\nimport Host\n\
+               import Platform\n\ntotal : List Int -> Int\n\
+               let total xs = fold (fun acc x -> acc * 2 + x) 0 (List.reverse xs)\n\n\
+               main : Unit ->{Host.Console; AppError} Unit\n\
+               let main () = Platform.stdout_line (show (total [1, 2, 3]))\n";
+    let (artifacts, diags) = build_go_program(src, true);
+    assert!(diags.is_empty(), "{diags:?}");
+    // the instance is `std`'s, in `Std.Base`, not the language's `Instances`
+    let base = find_go(&artifacts, "m_Std_Base.go");
+    assert!(base.contains("flickrt.ListFoldSlice("), "{base}");
+}
+
 /// Issue #1843: an `Option` of a fixed-width scalar carries a boxed payload
 /// while the list stays a typed slice, so `filter_map`, `find`, `find_last`
 /// and `get` convert between the two instead of emitting Go that does not compile.
@@ -386,6 +420,10 @@ fn option_of_a_fixed_width_scalar_unwraps_into_and_out_of_a_typed_slice() {
 
 import Int64
 import Int8
+import List
+import Option
+import Host
+import Platform
 
 main : Unit ->{Host.Console; AppError} Unit
 let main () =

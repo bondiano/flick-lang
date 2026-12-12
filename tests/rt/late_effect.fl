@@ -1,6 +1,9 @@
 // a control effect declared after the function that uses it
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 twice : Unit ->{Later} Int
 let twice () = Later.ask 1 + Later.ask 2
 

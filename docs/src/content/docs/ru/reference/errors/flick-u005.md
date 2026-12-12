@@ -1,6 +1,6 @@
 ---
 title: "FLICK-U005"
-source_hash: "b14d5d023d4dc0f0"
+source_hash: "4f56fc999e362039"
 ---
 
 Атом содержит одно значение. Привязка, построенная чисто, обобщается, поэтому
@@ -14,6 +14,8 @@ source_hash: "b14d5d023d4dc0f0"
 может оставаться полиморфной.
 
 ```flick
+import Atom
+
 items : Atom.Writable (List Float)
 let items = Atom.make []
 

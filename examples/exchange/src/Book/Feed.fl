@@ -4,6 +4,8 @@
 module Book.Feed exposing (Malformed(..), command, encode, decode)
 
 import Book.Order exposing (Side(..), Price(..), Command(..))
+import Codec
+import Json
 
 /// A line that is not a command.
 type error Malformed = Malformed String

@@ -1,5 +1,8 @@
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 module Child exposing (Describe(..), Greeter, speak) =
   class Describe a =
     describe : a -> String

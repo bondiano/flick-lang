@@ -127,7 +127,73 @@ fn plugins(exposing: &Node, text: &str, file: FileId) -> Vec<Item> {
         .collect()
 }
 
+/// The paths of the items `module M` of `exposing`, each with its span.
+fn modules(exposing: &Node, text: &str, file: FileId) -> Vec<(String, Span)> {
+    (exposing.nodes())
+        .filter(|item| item.has_token(K::ModuleKw))
+        .filter_map(|item| item.nodes().find(|n| n.kind == K::ModulePath))
+        .map(|path| (path.text(text).split_whitespace().collect(), span(path, file)))
+        .collect()
+}
+
 pub(super) fn span(node: &Node, file: FileId) -> Span {
     let (start, end) = node.range();
     Span::new(file, start, end)
+}
+
+/// `import module` after the last import, or after the module header.
+pub fn import_edit(root: &Node, file: FileId, module: &str) -> Edit {
+    import_line_edit(root, file, &format!("import {module}"))
+}
+
+/// The import declaration `line` after the last import, after the module
+/// header, or before everything in a file without one.
+pub fn import_line_edit(root: &Node, file: FileId, line: &str) -> Edit {
+    let last = root
+        .nodes()
+        .filter(|n| n.kind == K::ImportDecl)
+        .last()
+        .map(|n| (n.range().1, format!("\n{line}")));
+    let (at, replacement) = last.unwrap_or_else(|| {
+        match root.nodes().find(|n| n.kind == K::ModuleHeader) {
+            Some(header) => (header.range().1, format!("\n\n{line}")),
+            None => (0, format!("{line}\n\n")),
+        }
+    });
+    Edit {
+        span: Span::new(file, at, at),
+        replacement,
+    }
+}
+
+#[cfg(test)]
+mod import_edit_tests {
+    use std::slice;
+
+    use super::import_edit;
+    use crate::diagnostics::apply_fixes;
+    use crate::source::FileId;
+    use crate::syntax::parse;
+
+    fn imported(text: &str) -> String {
+        let tree = parse(text, FileId::default()).tree;
+        let edit = import_edit(&tree, FileId::default(), "Duration");
+        apply_fixes(text, vec![slice::from_ref(&edit)])
+    }
+
+    #[test]
+    fn the_import_goes_after_the_imports_the_header_or_before_everything() {
+        assert_eq!(
+            imported("module A exposing (x)\n\nimport Host\n\nlet x = 1\n"),
+            "module A exposing (x)\n\nimport Host\nimport Duration\n\nlet x = 1\n"
+        );
+        assert_eq!(
+            imported("module A exposing (x)\n\nlet x = 1\n"),
+            "module A exposing (x)\n\nimport Duration\n\nlet x = 1\n"
+        );
+        assert_eq!(
+            imported("let x = 1\n"),
+            "import Duration\n\nlet x = 1\n"
+        );
+    }
 }

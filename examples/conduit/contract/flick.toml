@@ -15,3 +15,7 @@ max-function-lines = 40
 max-nesting = 3
 max-complexity = 8
 max-params = 4
+
+[dependencies]
+std = "0.3.0"
+http = "0.3.0"

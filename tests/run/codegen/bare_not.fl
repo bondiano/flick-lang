@@ -2,6 +2,9 @@
 // the function `Bool -> Bool`; `not` with an operand negates it.
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 main : Unit ->{Host.Console} Unit
 let main () =
   let flip = not

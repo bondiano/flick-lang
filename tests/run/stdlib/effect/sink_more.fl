@@ -2,6 +2,13 @@
 // its input, run on chunks of two through its channel.
 module App.Main exposing (main)
 
+import Host
+import Platform
+import Sink
+import Channel
+import Stream
+import NonEmpty
+
 say : String ->{Host.Console} Unit
 let say = Platform.stdout_line
 

@@ -87,7 +87,9 @@ impl Server {
             self.snapshots.insert(context.clone(), Arc::new(snapshot));
         }
         self.latest = Some(context.clone());
-        &self.snapshots[&context]
+        let snapshot = &self.snapshots[&context];
+        snapshot.enter();
+        snapshot
     }
 
     pub(super) fn snapshot_arc_for(&mut self, path: &Path) -> Arc<Snapshot> {

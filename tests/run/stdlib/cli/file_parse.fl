@@ -2,6 +2,12 @@
 // as, and the error of a malformed one.
 module App.Main exposing (main)
 
+import Cli
+import Host
+import Platform
+import FileSystem
+import PlatformError
+
 type alias DataOptions = {
   data : String
 }

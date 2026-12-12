@@ -9,6 +9,9 @@ use crate::vm::VM_TIERS;
 const LOOP_MAIN_SRC: &str = "\
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 sum_loop : Int -> Int -> Int -> Int
 let sum_loop n divisor seed =
   let mut i = n
@@ -209,7 +212,8 @@ fn build_and_run_fvm_loop_image_with_native_code() {
 
 #[test]
 fn manifest_engine_with_native_code_executes_integer_loop() {
-    let manifest = "\
+    let manifest = concat!(
+        "\
 schema-version = 1
 
 [project]
@@ -222,7 +226,9 @@ target = \"vm\"
 [target.vm]
 tier = \"engine\"
 native = true
-";
+",
+        crate::official_packages!()
+    );
     let dir = project(
         "vm_manifest_native",
         &[("flick.toml", manifest), ("src/App/Main.fl", LOOP_MAIN_SRC)],

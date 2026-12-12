@@ -1,5 +1,8 @@
 module Main exposing (main, label, greeting)
 
+import Host
+import Platform
+
 label : Int -> String
 let label n = "n = \{n}, n + 1 = \{n + 1}!"
 

@@ -37,22 +37,23 @@ every instance should satisfy and that a bundle proves of an instance
 built-in types, `List`, `Option` and `Result`; `Ref` has `Eq` (the same
 cell) but no `Hash`. `Display` (`display : a -> String`) is what a hole
 `\{e}` of a string inserts, with instances for `String`, `Int`, `Float` and
-`Bool`. `Into a b` (`into : a -> b`) names a conversion that loses nothing:
+`Bool`. `std` declares `Into a b` (`into : a -> b`), which its `Std.Prelude`
+brings, for a conversion that loses nothing:
 `Into Int Float` and `Into Int BigInt`. It has no functional dependency, so
 the type `into` gives is the one its place expects; without one it is
 `FLICK-C002`. A program declares `Into` for its own types like any class.
 The tour has examples of [`Display`](../../tour/display/) and
 [`Into`](../../tour/into/).
 
-Over type constructors `Prelude` declares `Functor` (`map`), `Foldable`
+Over type constructors `Prelude` declares `Functor` (`map`),
+`Applicative` (`pure`, `map2`), `Monad` (`flat_map`), `Alternative`
+(`nothing`, `or_else`) and `Iterable` (`iter`, the sources of `x <- source`
+in `for`, a closed class), and `std`'s `Std.Prelude` brings `Foldable`
 (`fold`, `fold_map`), `Traversable` (`traverse`, a runtime function mapped
-in order), `Applicative` (`pure`, `map2`), `Monad` (`flat_map`),
-`Alternative` (`nothing`, `or_else`) and `Iterable` (`iter`, the sources of
-`x <- source` in `for`, a closed class), and over values `Semigroup`
-(`combine`) and `Monoid` (`empty`). `do` goes through `Monad`, `Applicative`
-and `Alternative`, and `for` through `Iterable` (see
-[expressions](../syntax/#expressions)). What their callbacks hold is in
-[qualifiers](../regions/#qualifiers). Core module `Collections` adds open
+in order), and over values `Semigroup` (`combine`) and `Monoid` (`empty`).
+`do` goes through `Monad`, `Applicative` and `Alternative`, and `for` through
+`Iterable` (see [expressions](../syntax/#expressions)). What their callbacks
+hold is in [qualifiers](../regions/#qualifiers). The `std` module `Collections` adds open
 collection capability classes (`ToSeq`, `Sized`, `Indexed`, `Keyed`, `Member`)
 over concrete collection types; see [collection type classes](../collections/).
 

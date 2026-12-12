@@ -5,6 +5,9 @@
 // handler is left to answer a `control` operation (`FLICK-E017`).
 module App.MadeAfterClose exposing (..)
 
+import Host
+import Resource
+
 type File (s : Region) = File String
 
 service Files =
@@ -49,7 +52,7 @@ let collect body =
 emitting : Unit ->{} List String
 let emitting () = collect (fun () -> scope { Scope.defer (fun _ -> Emit.emit "late") })
 
-//~ FLICK-G002 @28:13-28:28 does not keep live
-//~ FLICK-G002 @34:10-34:25 does not keep live
-//~ FLICK-G003 @40:19-40:30 the `provide` that builds `Files` releases it earlier
-//~ FLICK-E017 @50:46-50:57 `Detached {Emit}` does not hold
+//~ FLICK-G002 @31:13-31:28 does not keep live
+//~ FLICK-G002 @37:10-37:25 does not keep live
+//~ FLICK-G003 @43:19-43:30 the `provide` that builds `Files` releases it earlier
+//~ FLICK-E017 @53:46-53:57 `Detached {Emit}` does not hold

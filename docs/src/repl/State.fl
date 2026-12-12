@@ -192,6 +192,9 @@ type alias Cell = {
 type alias BootRestore = {
   mode : String
   backend : String
+  /// The official packages the session sees, and those the picker offers.
+  packages : List String
+  offered : List String
   storage_available : Bool
   cells : List Cell
   history : List String
@@ -216,6 +219,9 @@ type alias PeerStatus = {
 type alias Model = {
   locale : Locale
   backend : Backend
+  /// The official packages the phrases see, and those the picker offers once the compiler loads.
+  packages : List String
+  offered : List String
   cells : List Cell
   peer : PeerStatus
   peer_open : Bool
@@ -316,6 +322,8 @@ initial_model : Configuration -> Model
 let initial_model config = {
   locale = if config.locale == "ru" then Ru else En
   backend = Vm
+  packages = ["std"]
+  offered = []
   cells = []
   peer = {
     role = "local"

@@ -2,6 +2,12 @@
 // reads in all, over lists of the size given (100 000 by default).
 module App.Main exposing (main)
 
+import Host
+import Platform
+import Int
+import List
+import Option
+
 type alias Row = { value : Int }
 
 total : Int

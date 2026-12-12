@@ -4,6 +4,9 @@
 // the path.
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 type alias Address = { city : Option String; street : String }
 
 type alias User = { name : String; address : Option Address }

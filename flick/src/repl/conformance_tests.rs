@@ -140,6 +140,7 @@ fn open_literal_engine(
 
 fn run_five_phrase_conformance(engine: &mut dyn ReplEngine) -> (Vec<String>, Vec<String>) {
     let phrases = [
+        "import Platform",
         "let x = 10",
         "add_x : Int -> Int\nlet add_x = (x +)",
         "let x = 100",
@@ -320,6 +321,10 @@ fn conformance_3_interrupt_sends_frame_runs_finalizer_and_preserves_bindings() {
         )
         .expect("open");
         let no_int = Arc::new(AtomicBool::new(false));
+        assert!(matches!(
+            engine.eval("import Platform", Arc::clone(&no_int)),
+            EngineResponse::Output { .. }
+        ));
         assert!(matches!(
             engine.eval("let keep = 77", Arc::clone(&no_int)),
             EngineResponse::Output { .. }

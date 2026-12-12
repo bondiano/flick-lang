@@ -10,3 +10,6 @@ out-dir = "dist"
 # the pass rewrites a literal a release build may fold into another
 profile = "debug"
 target = "vm"
+
+[dependencies]
+std = "0.3.0"

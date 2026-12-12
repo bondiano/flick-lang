@@ -124,6 +124,8 @@ fn staged_trap_pipe_order_discarded_throw_and_dead_branch_preserve_semantics() {
     let src = "\
 module App exposing (ordinary_trap, piped_trap, piped_ok, discarded_throw, dead_branch)
 
+import Int
+
 staged : BigInt -> BigInt -> BigInt
 let staged x =
   let checked = 2n ** x
@@ -305,7 +307,10 @@ fn release_source_map_preserves_call_site_span_and_go_folds_formula() {
     let go_source = format!(
         "{FORMULA_SOURCE}\nmain : Unit ->{{Host.Console; AppError}} Unit\nlet main () = Platform.stdout_line (show total)\n"
     )
-    .replace("exposing (price, total)", "exposing (main, price, total)");
+    .replace(
+        "exposing (price, total)",
+        "exposing (main, price, total)\n\nimport Host\nimport Platform",
+    );
     let (mut go_ir, go_iface) = check_text("App", &go_source).expect("lowers");
     super::optimize(
         &mut go_ir,

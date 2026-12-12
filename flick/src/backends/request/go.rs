@@ -17,12 +17,11 @@ use flick_core::types;
 use flick_ir::{Binding as IrBinding, ItemKind};
 
 use super::Prepared;
+use crate::builtins;
 use crate::commands::build::BuildPlan;
 use crate::commands::build::settings::with_settings;
 use crate::sources::FsHost;
 
-/// The prefix of the resource inputs that carry the binding tables.
-const BINDINGS: &str = "go/bindings/";
 /// Declared `[target.go.dependencies]` entries (`<module> <version>\n`).
 const GO_DEPENDENCIES: &str = "go/dependencies";
 /// Optional project-level `go.sum` lockfile.
@@ -119,9 +118,7 @@ impl Prepared {
             },
         );
         self.go_package_bindings_and_deps(project, compilation, &binding_abi);
-        // two packages may name a table alike
-        for (i, (file, text)) in types::implicit_go_bindings().enumerate() {
-            let id = format!("{BINDINGS}{i}/{file}");
+        for (id, text) in builtins::go_binding_tables() {
             self.input(id, InputKind::Resource, text.as_bytes().to_vec());
         }
     }

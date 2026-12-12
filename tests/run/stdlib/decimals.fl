@@ -4,6 +4,8 @@ module App.Main exposing (main)
 
 import BigDecimal exposing (RoundingMode(..), DecimalError(..))
 import Duration exposing (DurationError(..))
+import Host
+import Platform
 
 decimal : String -> BigDecimal.BigDecimal
 let decimal text = Result.with_default (BigDecimal.from_integer 0n) (BigDecimal.from_string text)

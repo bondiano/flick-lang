@@ -6,6 +6,16 @@ module Bump exposing (report, matrix, run)
 
 import Surface exposing (Snapshot)
 import Ts
+import RegExp
+import HashMap
+import FileSystem
+import Path
+import PlatformError
+import App
+import Host
+import Json
+import Codec
+import Platform
 
 /// The files that pin the Effect release, and how each spells it.
 pins : List (String, String)

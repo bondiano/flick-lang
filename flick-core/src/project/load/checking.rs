@@ -31,6 +31,7 @@ use crate::diagnostics::{Diagnostic, Severity, codes};
 use crate::iface::{Decl, Namespace, certificates, closed};
 #[cfg(feature = "native-project")]
 use crate::iface::{IFACE_VERSION, ModuleTemplate};
+use crate::implicit_packages::{STD, moved_to};
 use crate::ir;
 use crate::parallel::parallel;
 use crate::plugin::calls as plugin_calls;
@@ -218,6 +219,12 @@ struct Key {
     text: String,
     /// The effective configuration, including programmatically supplied values.
     config: Option<Config>,
+    /// The official packages whose built-in modules it sees.
+    packages: Option<Vec<&'static str>>,
+    /// The digest of the world's implicit packages: the providers and the
+    /// role table the module is checked against, which a host serving
+    /// projects of several worlds tells apart.
+    world: Option<u64>,
     #[cfg(not(target_arch = "wasm32"))]
     foreign_backend: types::ForeignBackendSpec,
     #[cfg(not(target_arch = "wasm32"))]
@@ -353,7 +360,12 @@ impl Loader<'_> {
         }
     }
 
-    fn apply(&mut self, i: usize, (output, key, digest, reason): Outcome, known: &mut Known) {
+    fn apply(&mut self, i: usize, (mut output, key, digest, reason): Outcome, known: &mut Known) {
+        // the package of a module is where the run found it, not its source
+        if let Root::Package(package) = &self.modules[i].root {
+            output.exported.package = Some(package.clone());
+            output.interface.package = Some(package.clone());
+        }
         known.digests[i] = digest;
         self.keep_private_view(i, &output);
         if let Some(cache) = &mut self.cache
@@ -368,6 +380,14 @@ impl Loader<'_> {
                 .entries
                 .insert(self.modules[i].path.clone(), (key, output.clone(), reads));
         }
+        self.packaged_qualifiers(i, &mut output.diagnostics);
+        // a derive of an undeclared package said it first, of the class's module
+        let said = |d: &Diagnostic| {
+            d.code == codes::R021
+                && (self.diagnostics.iter()).any(|e| e.code == d.code && e.span == d.span)
+        };
+        output.diagnostics.retain(|d| !said(d));
+        self.provider_rules(i, &mut output.diagnostics);
         self.diagnostics.extend(output.diagnostics);
         if i < self.verified_contracts.len() {
             self.verified_contracts[i] = output.contracts;

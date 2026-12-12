@@ -30,13 +30,14 @@ use flick_core::source::{FileId, SourceMap};
 use flick_core::syntax::cst::Node;
 use flick_core::syntax::kind::SyntaxKind as K;
 use flick_core::types::{ProofSearchRequest, ProofSearchStatus};
+use flick_core::world::{self, World};
 use flick_core::{resolve, syntax, types};
 use tracing::{debug, debug_span};
 
 #[cfg(feature = "wasm-backends")]
 use crate::backends;
 use crate::backends::options;
-use crate::{plugins, sources};
+use crate::{builtins, plugins, sources, stdlib};
 
 pub(super) static BUILTIN_DIR: LazyLock<PathBuf> = LazyLock::new(|| {
     let temp = env::temp_dir();
@@ -101,6 +102,10 @@ impl Host for Overlay<'_> {
     /// The editor reaches no network: an answer comes from a snapshot.
     fn outside(&self) -> Option<Arc<dyn Outside>> {
         Some(plugins::outside(true))
+    }
+
+    fn std_override(&self) -> Option<PathBuf> {
+        stdlib::std_dir()
     }
 
     #[cfg(feature = "wasm-backends")]
@@ -184,9 +189,17 @@ pub struct Snapshot {
     pub foreign_extension: Option<String>,
     pub(super) context: Context,
     pub(super) generation: u64,
+    /// The world of the implicit packages it was analyzed in, which its
+    /// queries enter.
+    pub(super) world: World,
 }
 
 impl Snapshot {
+    /// Enters the world of the implicit packages this was analyzed in.
+    pub(super) fn enter(&self) {
+        world::enter_world(self.world);
+    }
+
     /// An analyzed module (including aliases) or another source, such as a manifest.
     pub(super) fn reads(&self, path: &Path) -> bool {
         self.sources
@@ -244,6 +257,18 @@ pub fn analyze(docs: &HashMap<PathBuf, String>, path: &Path, caches: &mut Caches
         Ok(found) => (found, None),
         Err(why) => (None, Some(why)),
     };
+    // each project builds in the implicit packages it declares; the first
+    // ones serve one whose packages do not read or check
+    let mut unfit = None;
+    if let Err(why) = stdlib::enter_project(found.as_ref(), &dir) {
+        debug!(%why, "the project's implicit packages do not read");
+        world::enter_world(World::FIRST);
+    }
+    if let Err(diagnostic) = builtins::prepare() {
+        unfit = Some(diagnostic);
+        world::enter_world(World::FIRST);
+    }
+    let world = world::current_world();
     let context = Context::of(docs, path);
     let mut roots: Vec<PathBuf> = Vec::new();
     let directories = found
@@ -287,6 +312,7 @@ pub fn analyze(docs: &HashMap<PathBuf, String>, path: &Path, caches: &mut Caches
     let cache = caches.entry(context.clone()).or_default();
     let mut analysis = project::analyze_with(&host, &mut sources, found.as_ref(), &roots, cache);
     analysis.diagnostics.extend(unread);
+    analysis.diagnostics.extend(unfit);
     #[cfg(feature = "wasm-backends")]
     let foreign_extension = found.as_ref().and_then(backends::foreign_extension);
     #[cfg(not(feature = "wasm-backends"))]
@@ -306,6 +332,7 @@ pub fn analyze(docs: &HashMap<PathBuf, String>, path: &Path, caches: &mut Caches
         foreign_extension,
         context,
         generation: 0,
+        world,
     }
 }
 
@@ -537,6 +564,8 @@ pub(super) fn analyze_builtin(path: &Path, index: usize) -> Snapshot {
                 interface,
                 editing: Vec::new(),
                 expansion: None,
+                implicit: Vec::new(),
+                packages: None,
             }],
             compilation: Compilation::default(),
             diagnostics,
@@ -549,5 +578,6 @@ pub(super) fn analyze_builtin(path: &Path, index: usize) -> Snapshot {
         foreign_extension: None,
         context: Context::Builtin(path.to_path_buf()),
         generation: 0,
+        world: world::current_world(),
     }
 }

@@ -164,6 +164,7 @@ let values () =
 #[test]
 fn a_conditional_spread_refines_its_input_record() {
     let text = r"module Probe exposing (finish)
+import List
 type alias Book = { title : String; pages : Int; read : Bool }
 finish : String -> List Book -> List Book
 let finish title books =

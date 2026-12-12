@@ -21,6 +21,10 @@ fn file<'a>(files: &'a [(String, String)], suffix: &str) -> &'a str {
 
 const LAYOUTS_SRC: &str = r#"module App exposing (main)
 
+import Host
+import Json
+import Platform
+
 type Boxed = Boxed Int
 
 opt_int : Int -> Option Int
@@ -175,6 +179,9 @@ fn typed_option_match_unwrap_equality_and_mut_stay_unboxed() {
     let out = build(
         r"module App exposing (main)
 
+import Host
+import Platform
+
 type Tag = Tag Int
 
 match_nested : Option (Option Int) -> Int
@@ -288,6 +295,9 @@ fn erased_boundaries_convert_typed_options_to_tagged_data() {
     let out = build(
         r"module App exposing (main)
 
+import Host
+import Platform
+
 id_poly : a -> a
 let id_poly x = x
 
@@ -341,6 +351,10 @@ fn release_optimized_ir_preserves_unboxed_options() {
         "App",
         r"module App exposing (main, find_opt, use_opt)
 
+import List
+import Host
+import Platform
+
 find_opt : Int -> Option Int
 let rec find_opt n =
   if n <= 0 then None
@@ -388,6 +402,9 @@ let main () = Platform.stdout_line (show (use_opt (List.length (Platform.args ()
 }
 
 const ALIAS_AND_ERRORS_SRC: &str = r#"module App exposing (main)
+
+import Host
+import Platform
 
 opaque type alias UserId = String
 opaque type alias Id a = a
@@ -522,6 +539,9 @@ fn nested_or_pattern_boxes_typed_option_when_outer_or_widens_to_value() {
     let out = build(
         r#"module App exposing (main)
 
+import Host
+import Platform
+
 type Node = Wrap (Option Node)
 
 direct_nested_or : Option Node -> Option Node
@@ -582,6 +602,9 @@ let main () =
 fn record_field_option_unifies_with_record_option_as_opt_ref() {
     let out = build(
         r#"module App exposing (main)
+
+import Host
+import Platform
 
 read_field : Option (Record.Field "x" Int) -> Int
 let read_field o =

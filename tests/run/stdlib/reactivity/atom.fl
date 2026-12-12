@@ -5,6 +5,9 @@ module App.Main exposing (main)
 
 import Reactivity.Atom as Atom
 import Reactivity.AsyncResult as AsyncResult
+import Duration
+import Host
+import Platform
 
 count : Atom.Writable Float
 let count = Atom.label_state "App.Main.count" (Atom.state 1)

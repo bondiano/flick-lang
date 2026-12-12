@@ -1,6 +1,7 @@
 module Birdwatch.SightingsTest exposing (tests)
 
 import Birdwatch.Sightings exposing (total_sightings)
+import Test
 
 tests : List Test.Test
 let tests = [

@@ -4,6 +4,9 @@
 // constraint, is rejected (`docs/formal/regions.md`, `Fiber.Provided`).
 module App.LayerBuild exposing (..)
 
+import LayerRef
+import LayerMap
+
 service Greeter =
   greet : String ->{} String
 
@@ -68,15 +71,15 @@ let not_an_input =
     Scope.add_finalizer (task { Other.other () })
     Layer.build_with_memo_map memo (Layer.succeed Box { value = fun () -> "box" })
   )
-//~ FLICK-G003 @27:51-27:62 the `provide` that builds `Greeter` releases it earlier
-//~ FLICK-G003 @32:29-32:54 the `provide` that builds `Greeter` releases it earlier
-//~ FLICK-G003 @37:29-37:42 the `provide` that builds `Greeter` releases it earlier
-//~ FLICK-G003 @43:13-43:26 the `provide` that builds `Greeter` releases it earlier
-//~ FLICK-G003 @48:28-48:39 the service comes from the caller
-//~ FLICK-G003 @53:21-53:32 the `provide` that builds `Greeter` releases it earlier
-//~ FLICK-G003 @60:23-60:42 the `provide` that builds `Greeter` releases it earlier
-//~ FLICK-E002 @67:3-70:4 does not allow service `Other`
+//~ FLICK-G003 @30:51-30:62 the `provide` that builds `Greeter` releases it earlier
+//~ FLICK-G003 @35:29-35:54 the `provide` that builds `Greeter` releases it earlier
+//~ FLICK-G003 @40:29-40:42 the `provide` that builds `Greeter` releases it earlier
+//~ FLICK-G003 @46:13-46:26 the `provide` that builds `Greeter` releases it earlier
+//~ FLICK-G003 @51:28-51:39 the service comes from the caller
+//~ FLICK-G003 @56:21-56:32 the `provide` that builds `Greeter` releases it earlier
+//~ FLICK-G003 @63:23-63:42 the `provide` that builds `Greeter` releases it earlier
+//~ FLICK-E002 @70:3-73:4 does not allow service `Other`
 
 // The functions these cases check keep their long form, which
 // `short-functions` reports (FLICK-T097).
-//~ FLICK-T097 @17:47-17:63
+//~ FLICK-T097 @20:47-20:63

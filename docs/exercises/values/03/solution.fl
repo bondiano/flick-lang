@@ -1,5 +1,8 @@
 module Main exposing (main, average)
 
+import Host
+import Platform
+
 average : Int -> Int -> Float
 let average a b = Int.to_float (a + b) / 2.0
 

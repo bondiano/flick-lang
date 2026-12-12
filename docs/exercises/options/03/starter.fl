@@ -1,5 +1,8 @@
 module Main exposing (main, check_age)
 
+import Host
+import Platform
+
 age : Int -> Result String Int
 let age n = if n < 0 then Err n else Ok n
 

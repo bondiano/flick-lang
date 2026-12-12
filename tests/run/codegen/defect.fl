@@ -1,6 +1,9 @@
 // A defect is reported with the Flick source line it comes from.
 module App.Main exposing (divide, main)
 
+import Host
+import Platform
+
 divide : Int -> Int ->{} Int
 let divide a b = Int.unsafe_div a b
 

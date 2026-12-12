@@ -358,15 +358,21 @@ fn build_js_program(
         emitted_builtin_names.push(m.name.clone());
     }
 
-    let mut modules = Vec::with_capacity(1 + extra_own.len() + builtin_modules.len());
+    let own_count = 1 + extra_own.len();
+    let mut modules = Vec::with_capacity(own_count + builtin_modules.len());
     modules.push(phrase_ir);
     modules.extend(extra_own);
     modules.extend(builtin_modules);
+    let own: Vec<&str> = modules[..own_count]
+        .iter()
+        .map(|m| m.name.as_str())
+        .collect();
+    let lang = ir::lang_items_of(&own);
 
     let program = Program::new(
         &format!("flick {}", flick_core::VERSION),
         modules,
-        ir::lang_items(),
+        lang,
         &|file| format!("<repl:{}>", file.index()),
     );
     Ok((program, emitted_builtin_names))
@@ -442,6 +448,15 @@ fn referenced_modules(module: &Module) -> BTreeSet<String> {
             }
             ItemKind::Instance { info, .. } => {
                 out.insert(info.class.0.clone());
+                // the instances of its superclasses and default methods may
+                // live in other modules, as `Functor List` of `Traversable List`
+                let dicts = (info.supers.iter().map(|(_, d)| d))
+                    .chain(info.defaults.iter().flat_map(|(_, _, ds)| ds));
+                for dict in dicts {
+                    dict.each_global(&mut |_, module, _| {
+                        out.insert(module.to_owned());
+                    });
+                }
             }
             ItemKind::Value { .. } | ItemKind::Foreign(_) | ItemKind::Service { .. } => {}
         }

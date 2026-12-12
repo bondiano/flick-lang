@@ -4,6 +4,9 @@ use super::{FUEL, run};
 fn a_local_block_threads_an_older_mutable_scalar() {
     let modules = run::compile_source(
         r"module App.Main exposing (main)
+
+import Host
+import Platform
 type alias Counter = { mut n : Int }
 make : Int ->{mut s} Local s Counter
 let make n = { n = n }

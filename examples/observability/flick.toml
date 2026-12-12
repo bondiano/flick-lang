@@ -12,3 +12,8 @@ target = "js"
 
 [target.js]
 runtime = "effect"
+
+[dependencies]
+std = "0.3.0"
+rpc = "0.3.0"
+observability = "0.3.0"

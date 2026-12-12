@@ -7,6 +7,10 @@ import Mtl.ReaderT as ReaderT exposing (ReaderT)
 import Mtl.StateT as StateT exposing (StateT)
 import Mtl.WriterT as WriterT exposing (WriterT)
 import Mtl.ExceptT as ExceptT exposing (ExceptT)
+import App
+import Host
+import Platform
+import Ref
 
 type alias Stack (m : Type -> Type) a =
   ExceptT String (WriterT (List String) (StateT Float (ReaderT Float m))) a

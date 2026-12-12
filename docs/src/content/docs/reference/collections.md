@@ -6,12 +6,12 @@ Flick shares collection operations across two layers while keeping every
 qualified module API (`List.map`, `Chunk.get`, `HashMap.get`, `HashSet.member`,
 `Trie.get`, `Bytes.get`, `Seq.take`, `NonEmpty.head`) intact:
 
-- **Prelude classes** ([classes](../classes/#classes)) cover compatible
-  mapping (`Functor`), left folding (`Foldable`), sequential effectful
-  traversal (`Traversable`), applicative/monadic sequencing (`Applicative`,
-  `Monad`, `Alternative`), closed `for` iteration (`Iterable`), and associative
-  combination (`Semigroup`, `Monoid`).
-- **Core module `Collections`** defines five small capability classes shared
+- **The classes of the Prelude and `Std.Prelude`** ([classes](../classes/#classes))
+  cover compatible mapping (`Functor`), left folding (`Foldable`), sequential
+  effectful traversal (`Traversable`), applicative/monadic sequencing
+  (`Applicative`, `Monad`, `Alternative`), closed `for` iteration
+  (`Iterable`), and associative combination (`Semigroup`, `Monoid`).
+- **The `std` module `Collections`** defines five small capability classes shared
   by at least two collections under the same laws: `ToSeq`, `Sized`, `Indexed`,
   `Keyed`, and `Member`.
 
@@ -322,9 +322,14 @@ let sample =
 Potentially infinite `Seq` refuses `Sized`, and `HashSet` refuses `Functor`:
 
 ```flick fail C001
+import Collections
+
 let n = Collections.size (Seq.from 0)
 ```
 
 ```flick fail C001
+import EqHash
+import HashSet
+
 let bad = map (+ 1) (HashSet.from_list EqHash.canonical [1, 2])
 ```

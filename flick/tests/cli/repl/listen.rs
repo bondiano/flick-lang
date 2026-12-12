@@ -245,8 +245,9 @@ fn repl_listen_unix_socket_0600_shares_session_interrupts_across_clients_and_res
     // Client A defines a value, a non-data `let!` Ref, and an infinite loop function.
     for (id, text) in [
         (1u64, "let shared_from_a = 40"),
-        (2, "let! cell = Ref.make 1"),
-        (3, "spin : Int -> Int\nlet rec spin n = spin (n + 1)"),
+        (2, "import Ref"),
+        (3, "let! cell = Ref.make 1"),
+        (4, "spin : Int -> Int\nlet rec spin n = spin (n + 1)"),
     ] {
         write_rpc(
             &mut a_write,

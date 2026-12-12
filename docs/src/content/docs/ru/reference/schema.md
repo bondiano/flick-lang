@@ -1,6 +1,6 @@
 ---
 title: "Схемы и кодеки"
-source_hash: 262545b90b157261
+source_hash: 9400983fee52fc7f
 ---
 
 Схема описывает структуру значений типа и доступна во время выполнения.
@@ -16,6 +16,8 @@ source_hash: 262545b90b157261
 ## Уточнённые типы
 
 ```flick
+import Checks
+
 refined type Port = Float where fun n -> n > 0 && n < 65536
   deriving Eq, Schema
 
@@ -176,6 +178,7 @@ let methods = Open.schema Schema.string
 
 ```flick
 import Codec
+import Checks
 # refined type Email = String where Checks.non_empty
 #   deriving Schema
 # type alias Profile = { email : Email; nickname : Option String }

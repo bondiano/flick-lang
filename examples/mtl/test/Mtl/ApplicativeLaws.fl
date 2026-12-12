@@ -1,6 +1,8 @@
 module Mtl.ApplicativeLaws exposing (laws)
 
 import Validation exposing (Validation)
+import Gen
+import Test
 
 ints : Gen.Gen Float
 let ints = Gen.map Int.to_float (Gen.int (0 - 50) 50)

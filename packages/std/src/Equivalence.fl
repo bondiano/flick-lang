@@ -3,6 +3,7 @@
 module Equivalence exposing (..)
 
 import Reducer
+import List
 
 /// An equivalence: `true` when `self` and `that` count as equal.
 type alias Equivalence a = a -> a -> Bool

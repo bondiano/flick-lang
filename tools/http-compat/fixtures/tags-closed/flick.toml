@@ -5,3 +5,7 @@ kind = "lib"
 
 [target.js]
 runtime = "effect"
+
+[dependencies]
+std = "0.3.0"
+http = "0.3.0"

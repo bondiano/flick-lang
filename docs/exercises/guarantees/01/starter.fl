@@ -1,5 +1,8 @@
 module Main exposing (main, port_or_zero)
 
+import Host
+import Platform
+
 refined type Port = Int where fun n -> n > 0 && n < 65536
 
 port_or_zero : Int -> Int

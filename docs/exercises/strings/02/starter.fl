@@ -1,5 +1,8 @@
 module Main exposing (main, shout)
 
+import Host
+import Platform
+
 shout : String -> String
 let shout text = String.to_upper ++ "!"
 

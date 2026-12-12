@@ -5,6 +5,7 @@ use std::fs;
 use std::path::Path;
 
 use flick_core::ir::Lit;
+use flick_core::project::Compiled;
 use flick_model::run;
 use flick_vm::reference::{Error, Heap, ProgramOutcome, Value};
 
@@ -61,7 +62,7 @@ fn assert_fuel_prefix_zero_leaks(source: &str, expected_stdout: &str, max_steps:
 fn unlocked_stage3b_batch1_corpus_cases_match_stdout_with_zero_leaks() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/run");
     let cases = [
-        "stdlib/monoids",
+        "stdlib/maps_validation",
         "stdlib/markdown",
         "stdlib/effect/combine",
         "stdlib/effect/chunk",
@@ -104,38 +105,72 @@ fn run_corpus_cases(root: &Path, cases: &[&str], fuel: u64) {
         let path = root.join(format!("{case}.fl"));
         let expected_path = root.join(format!("{case}.stdout"));
         let modules = run::compile(&path).expect("corpus compiles");
-        let main = run::main_of(&modules).expect("main export");
-        for release in [false, true] {
-            let counted = run::counted_main(&modules, &main, release)
-                .unwrap_or_else(|err| panic!("{case} (release={release}) failed to lower: {err}"));
-            let mut heap = Heap::new();
-            let report = counted.execute(&mut heap, fuel);
-            let outcome_ok = matches!(report.outcome, ProgramOutcome::Returned(Value::Unit));
-            let stdout = report.stdout.clone();
-            let detail = match &report.outcome {
-                ProgramOutcome::Failed(cause) => {
-                    let reasons: Option<Vec<_>> =
-                        heap.cause_reasons(cause).ok().map(Iterator::collect);
-                    format!("Failed({reasons:?}) stdout={stdout:?}")
-                }
-                other => format!("{other:?} stdout={stdout:?}"),
-            };
-            report
-                .outcome
-                .release(&mut heap)
-                .expect("release main outcome");
-            let stats = heap.finish().expect("zero occupied slots");
-            assert_eq!(
-                stats.allocations, stats.frees,
-                "{case} (release={release}) leaked: {stats:?}"
-            );
-            assert!(outcome_ok, "{case} (release={release}) failed: {detail}");
-            let expected = fs::read_to_string(&expected_path).expect("stdout fixture");
-            assert_eq!(
-                stdout, expected,
-                "{case} (release={release}) stdout mismatch"
-            );
-        }
+        let expected = fs::read_to_string(&expected_path).expect("stdout fixture");
+        run_modules(case, &modules, &expected, fuel);
+    }
+}
+
+/// `Monoids` is an ordinary module of `std`, which the model, a host
+/// without a package loader, builds in.
+#[test]
+fn std_monoids_combine_as_their_wrappers_say_with_zero_leaks() {
+    let main = Path::new(env!("CARGO_TARGET_TMPDIR")).join("stage3b-monoids/App/Main.fl");
+    fs::create_dir_all(main.parent().expect("a directory")).expect("a directory");
+    fs::write(&main, MONOIDS).expect("the program");
+    let modules = run::compile_files(&[main]).expect("the program compiles");
+    let expected = "Sum 14\nProduct 60\nFirst (Some 3)\nLast (Some 5)\nMin 1 Max 3\nSum 7\n";
+    run_modules("std Monoids", &modules, expected, 50_000_000);
+}
+
+const MONOIDS: &str = "module App.Main exposing (main)
+
+import Monoids exposing (Sum, Product, First, Last, Min, Max)
+import Host
+import Platform
+
+main : Unit ->{Host.Console; AppError} Unit
+let main () =
+  let xs = [3, 1, 4, 1, 5]
+  Platform.stdout_line (show (fold_map Sum xs))
+  Platform.stdout_line (show (fold_map Product xs))
+  Platform.stdout_line (show (fold_map (fun x -> First (Some x)) xs))
+  Platform.stdout_line (show (fold_map (fun x -> Last (Some x)) xs))
+  Platform.stdout_line (show (combine (Min 3) (Min 1)) ++ \" \" ++ show (combine (Max 3) (Max 1)))
+  Platform.stdout_line (show (fold_map Sum (Some 7)))
+";
+
+/// Runs the `main` of `modules` in both profiles: it returns, prints
+/// `expected` and leaks nothing.
+fn run_modules(label: &str, modules: &[Compiled], expected: &str, fuel: u64) {
+    let main = run::main_of(modules).expect("main export");
+    for release in [false, true] {
+        let counted = run::counted_main(modules, &main, release)
+            .unwrap_or_else(|err| panic!("{label} (release={release}) failed to lower: {err}"));
+        let mut heap = Heap::new();
+        let report = counted.execute(&mut heap, fuel);
+        let outcome_ok = matches!(report.outcome, ProgramOutcome::Returned(Value::Unit));
+        let stdout = report.stdout.clone();
+        let detail = match &report.outcome {
+            ProgramOutcome::Failed(cause) => {
+                let reasons: Option<Vec<_>> = heap.cause_reasons(cause).ok().map(Iterator::collect);
+                format!("Failed({reasons:?}) stdout={stdout:?}")
+            }
+            other => format!("{other:?} stdout={stdout:?}"),
+        };
+        report
+            .outcome
+            .release(&mut heap)
+            .expect("release main outcome");
+        let stats = heap.finish().expect("zero occupied slots");
+        assert_eq!(
+            stats.allocations, stats.frees,
+            "{label} (release={release}) leaked: {stats:?}"
+        );
+        assert!(outcome_ok, "{label} (release={release}) failed: {detail}");
+        assert_eq!(
+            stdout, expected,
+            "{label} (release={release}) stdout mismatch"
+        );
     }
 }
 
@@ -150,6 +185,8 @@ import Json
 import JsonPointer
 import RegExp
 import Version
+import Host
+import Platform
 
 main : Unit ->{Host.Console} Unit
 let main () =
@@ -191,6 +228,8 @@ import EqHash
 import HashMap
 import HashSet
 import Reducer
+import Host
+import Platform
 
 main : Unit ->{Host.Console} Unit
 let main () =
@@ -222,6 +261,8 @@ import Effect
 import Exit
 import Failure
 import Ref
+import Host
+import Platform
 
 type error Boom = Boom Int
   deriving Show

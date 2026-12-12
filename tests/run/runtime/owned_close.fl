@@ -6,6 +6,10 @@
 module App.Main exposing (main)
 
 import Resource exposing (Close(..), own)
+import Host
+import Duration
+import Effect
+import Deferred
 
 type error Oops = Oops String
 

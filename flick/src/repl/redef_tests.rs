@@ -82,6 +82,7 @@ fn plain_redefinition_shadows_by_default_while_redef_updates_existing_closures()
 fn redef_updates_running_bg_task_without_restarting_while_shadow_does_not() {
     // 1) Plain shadowing leaves running `:bg` task printing `"a"`.
     let mut shadow_engine = VmReplEngine::new();
+    eval_ok(&mut shadow_engine, "import Platform");
     eval_ok(&mut shadow_engine, "let greet () = \"a\"");
     match shadow_engine.spawn_bg("task {\n  loop {\n    Platform.stdout_line (greet ())\n  }\n}") {
         EngineResponse::Output {
@@ -131,6 +132,7 @@ fn redef_updates_running_bg_task_without_restarting_while_shadow_does_not() {
 /// killed, still running.
 fn redef_running_task(wait: Duration) -> Vec<String> {
     let mut live_engine = VmReplEngine::new();
+    eval_ok(&mut live_engine, "import Platform");
     eval_ok(&mut live_engine, "let greet () = \"a\"");
     match live_engine.spawn_bg("task {\n  loop {\n    Platform.stdout_line (greet ())\n  }\n}") {
         EngineResponse::Output {
@@ -245,7 +247,10 @@ fn redef_mode_hotswap_routes_existing_bindings_and_renders_prompt_marker() {
 #[test]
 fn typed_state_migration_succeeds_once_and_rolls_back_atomically_on_failure() {
     let mut engine = VmReplEngine::new();
-    eval_ok(&mut engine, "type alias State = { count : Int }");
+    eval_ok(
+        &mut engine,
+        "import Int\nimport Ref\ntype alias State = { count : Int }",
+    );
     eval_ok(&mut engine, "let! state = Ref.make { count = 1 }");
     assert_eq!(
         eval_ok(&mut engine, "(Ref.get state).count").as_deref(),

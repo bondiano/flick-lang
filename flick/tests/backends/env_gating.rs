@@ -42,14 +42,16 @@ fn browser_build_prunes_dead_node_fs_helper_and_go_only_module() {
     assert!(build.status.success(), "browser build failed: {build:?}");
 
     // Gated-out `@when "js && node"` and `@when "go"` modules must not be emitted at all.
-    assert!(!dir.join("dist/_flick/NodeFs.js").exists());
+    // `App` is a module of the project's own: it declares no `std`, whose `App` would
+    // be built in.
+    assert!(!dir.join("dist/NodeFs.js").exists());
     assert!(!dir.join("dist/NodeFs.iface").exists());
-    assert!(!dir.join("dist/_flick/GoOnly.js").exists());
-    assert!(!dir.join("dist/_flick/GoOnly.js.map").exists());
+    assert!(!dir.join("dist/GoOnly.js").exists());
+    assert!(!dir.join("dist/GoOnly.js.map").exists());
     assert!(!dir.join("dist/GoOnly.iface").exists());
 
     // Surviving `App.js` must not statically import `NodeFs` or `node:fs` or emit `dead_node`.
-    let app_js = fs::read_to_string(dir.join("dist/_flick/App.js")).expect("App.js");
+    let app_js = fs::read_to_string(dir.join("dist/App.js")).expect("App.js");
     assert!(
         !app_js.contains("NodeFs") && !app_js.contains("node:fs") && !app_js.contains("dead_node"),
         "dead node helper leaked into App.js:\n{app_js}"
@@ -105,9 +107,9 @@ fn effect_build_prunes_gated_rt_module_containing_control_handler() {
         build.status.success(),
         "effect build should prune gated @when \"rt\" control handler: {build:?}"
     );
-    assert!(!dir.join("dist/_flick/RtControl.js").exists());
+    assert!(!dir.join("dist/RtControl.js").exists());
     assert!(!dir.join("dist/RtControl.iface").exists());
-    assert!(dir.join("dist/_flick/App.js").is_file());
+    assert!(dir.join("dist/App.js").is_file());
 }
 
 #[test]
@@ -118,7 +120,11 @@ fn flick_test_on_js_skips_go_only_test_suite() {
         &[
             (
                 "flick.toml",
-                "schema-version = 1\n[project]\nkind = \"app\"\nentry = \"App\"\n",
+                concat!(
+                    "schema-version = 1\n[project]\nkind = \"app\"\nentry = \"App\"\n",
+                    crate::std_without_prelude!(),
+                    crate::optional_packages!()
+                ),
             ),
             (
                 "src/App.fl",
@@ -126,13 +132,13 @@ fn flick_test_on_js_skips_go_only_test_suite() {
             ),
             (
                 "test/JsSuite.fl",
-                "@when \"js\"\nmodule JsSuite exposing (tests)\nimport Ui\n\
+                "@when \"js\"\nmodule JsSuite exposing (tests)\nimport Ui\nimport Test\n\
                  tests : List Test.Test\n\
                  let tests = [Test.test \"js suite runs\" (fun () ->\n  let _ = Ui.text \"ok\"\n  Test.Pass)]\n",
             ),
             (
                 "test/GoSuite.fl",
-                "@when \"go\"\nmodule GoSuite exposing (tests)\n\
+                "@when \"go\"\nmodule GoSuite exposing (tests)\n\nimport Test\n\
                  tests : List Test.Test\n\
                  let tests = [Test.test \"go suite must be skipped\" (fun () -> Test.Failed \"ran on js\")]\n",
             ),
@@ -155,8 +161,12 @@ fn flick_test_on_go_skips_js_only_test_suite_using_ui() {
         &[
             (
                 "flick.toml",
-                "schema-version = 1\n[project]\nkind = \"app\"\nentry = \"App\"\n\
-                 [tools]\n\"flick/go\" = [\"go\"]\n",
+                concat!(
+                    "schema-version = 1\n[project]\nkind = \"app\"\nentry = \"App\"\n\
+                     [tools]\n\"flick/go\" = [\"go\"]\n",
+                    crate::std_without_prelude!(),
+                    crate::optional_packages!()
+                ),
             ),
             (
                 "src/App.fl",
@@ -164,13 +174,13 @@ fn flick_test_on_go_skips_js_only_test_suite_using_ui() {
             ),
             (
                 "test/JsSuite.fl",
-                "@when \"js\"\nmodule JsSuite exposing (tests)\nimport Ui\n\
+                "@when \"js\"\nmodule JsSuite exposing (tests)\nimport Ui\nimport Test\n\
                  tests : List Test.Test\n\
                  let tests = [Test.test \"js suite must be skipped\" (fun () ->\n  let _ = Ui.text \"no go\"\n  Test.Failed \"ran on go\")]\n",
             ),
             (
                 "test/GoSuite.fl",
-                "@when \"go\"\nmodule GoSuite exposing (tests)\n\
+                "@when \"go\"\nmodule GoSuite exposing (tests)\n\nimport Test\n\
                  tests : List Test.Test\n\
                  let tests = [Test.test \"go suite runs\" (fun () -> Test.equal 42 (20 + 22))]\n",
             ),

@@ -1,0 +1,13 @@
+schema-version = 1
+
+[project]
+kind = "lib"
+source-dir = "."
+
+[target.js]
+runtime = "rt"
+
+[dependencies]
+std = "0.3.0"
+ui = "0.3.0"
+js = "0.3.0"

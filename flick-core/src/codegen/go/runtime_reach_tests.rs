@@ -176,6 +176,12 @@ fn scalar_int_and_float_helpers_do_not_reach_bigint_decimal_regexp_datetime_grap
 
     let src = r#"module App.Main exposing (main)
 
+import Float
+import Host
+import Int
+import Option
+import Platform
+
 main : Unit ->{Host.Console; AppError} Unit
 let main () =
   let parsed = Option.with_default 0 (Int.parse "  -42\u{00a0}")
@@ -197,6 +203,12 @@ let main () =
 #[test]
 fn bigint_operations_do_not_reach_decimal_or_datetime() {
     let src = r#"module App.Main exposing (main)
+
+import BigInt
+import Host
+import Option
+import Platform
+import Std.Base exposing (into)
 
 main : Unit ->{Host.Console; AppError} Unit
 let main () =
@@ -244,6 +256,12 @@ fn calls_benchmark_omits_heavy_runtime_files_and_dead_instance_initializers() {
 fn list_option_and_string_scan_do_not_reach_heavy_runtime_files() {
     let src = r#"module App.Main exposing (main)
 
+import Host
+import List
+import Option
+import Platform
+import String
+
 main : Unit ->{Host.Console; AppError} Unit
 let main () =
   let xs = List.sort (List.map (fun i -> (i * 17) % 13) (List.range 0 20))
@@ -266,6 +284,9 @@ let main () =
 #[test]
 fn release_instance_pruning_keeps_referenced_dictionaries_and_computed_methods() {
     let src = r#"module App.Main exposing (main)
+
+import Host
+import Platform
 
 fib : Int -> Int
 let rec fib n = if n < 2 then n else fib (n - 1) + fib (n - 2)
@@ -324,6 +345,9 @@ let main () =
     // Also verify `go_release` directly on lowered IR (before release optimizer method
     // lifting) never prunes a zero-context `ItemKind::Instance` whose method is computed.
     let direct_src = "module App exposing (main)
+
+import Host
+import Platform
 
 fib : Int -> Int
 let rec fib n = if n < 2 then n else fib (n - 1) + fib (n - 2)

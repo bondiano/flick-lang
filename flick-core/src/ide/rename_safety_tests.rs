@@ -247,12 +247,18 @@ fn pairs_fixture(user: &str, pairs: &str) -> (Analysis, SourceMap) {
     use std::path::{Path, PathBuf};
     use std::sync::Arc;
 
+    use crate::implicit_packages::IMPLICIT_PACKAGES;
     use crate::plugin::{Expander, Native};
     use crate::project::{self, Host, Project, config};
     use flick_test_pairs::Pairs;
 
     struct Memory(BTreeMap<PathBuf, String>);
     impl Host for Memory {
+        // its programs name official packages no manifest declares
+        fn packages(&self) -> Option<&'static [&'static str]> {
+            Some(IMPLICIT_PACKAGES)
+        }
+
         fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
             self.0
                 .get(path)

@@ -17,6 +17,7 @@ use super::compile::{
 };
 use super::js_emit::PhraseEmitKind;
 use super::{EngineMode, ReplSession, plan_vm_entries};
+use crate::packages;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) enum SavedPhraseKind {
@@ -78,6 +79,18 @@ pub(super) struct ReplImageMeta {
 
 #[wasm_bindgen]
 impl ReplSession {
+    /// Selects the official packages the phrases see, of those the browser
+    /// REPL offers, with the ones they use, and resets the session, whose
+    /// earlier phrases saw others; it gives what it selected.
+    // wasm-bindgen takes a JS array only by value
+    #[allow(clippy::needless_pass_by_value)]
+    pub fn select_packages(&mut self, names: Vec<String>) -> Vec<String> {
+        let selected = packages::selection(packages::REPL, &names);
+        self.session.select_packages(selected.iter().copied());
+        self.reset();
+        packages::names(&selected)
+    }
+
     /// Exports closed phrase interfaces as CBOR for `ReplVmSession::save_repl_image`.
     pub fn export_phrase_interfaces(&self) -> Result<Vec<u8>, JsValue> {
         let interfaces: Vec<Interface> = self.session.phrase_interfaces();
@@ -323,8 +336,17 @@ impl ReplSession {
         meta
     }
 
-    pub(super) fn apply_image_meta(&mut self, meta: &ReplImageMeta) -> Result<Value, String> {
+    /// An empty compiler session for the VM that sees the packages this one
+    /// selected.
+    pub(super) fn fresh_session(&self) -> CoreSession {
         let mut fresh = CoreSession::with_target("vm");
+        fresh.use_package_picker();
+        fresh.select_packages(self.session.selection().iter().copied());
+        fresh
+    }
+
+    pub(super) fn apply_image_meta(&mut self, meta: &ReplImageMeta) -> Result<Value, String> {
+        let mut fresh = self.fresh_session();
         for phrase in &meta.phrases {
             match phrase.kind {
                 SavedPhraseKind::Handle => {

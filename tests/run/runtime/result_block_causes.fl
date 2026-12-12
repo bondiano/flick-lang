@@ -9,6 +9,14 @@
 //   a defect while closing an inner scope propagates out of `result`.
 module App.Main exposing (main)
 
+import Host
+import Platform
+import Duration
+import Effect
+import Cause
+import Deferred
+import Ref
+
 type error A = A Int
   deriving Eq, Show
 

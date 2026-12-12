@@ -144,6 +144,9 @@ test("real Flick decoder validation: synthesized minimal exchanges match actual 
     `module Main exposing (main)
 
 import Codec
+import Host
+import Json
+import Platform
 import Closed
 import Renamed
 import Extra
@@ -177,6 +180,10 @@ ${lines.join("\n")}
 [project]
 kind = "app"
 entry = "Main"
+
+[dependencies]
+std = "0.3.0"
+http = "0.3.0"
 
 [target.js]
 runtime = "effect"

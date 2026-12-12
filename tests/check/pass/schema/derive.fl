@@ -3,6 +3,7 @@
 module App.Derive exposing (..)
 
 import Codec
+import Checks
 
 refined type Email = String where Checks.email
   deriving Eq, Hash, Schema

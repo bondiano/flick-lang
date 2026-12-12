@@ -197,6 +197,7 @@ fn explicit_show_takes_precedence_while_deriving_show_uses_structural_printer() 
     );
     let box_int = accept(&mut session, "Box 42");
     assert_eq!(box_int.show_fn.as_deref(), Some("__repl_show_fn"));
+    accept(&mut session, "import Std.Base exposing (identity)");
     let box_fn = accept(&mut session, "Box identity");
     assert!(box_fn.show_fn.is_none());
 
@@ -225,6 +226,8 @@ fn explicit_show_takes_precedence_while_deriving_show_uses_structural_printer() 
 #[test]
 fn type_of_expr_checks_polymorphic_constrained_effectful_sections_and_never_mutates() {
     let mut session = Session::with_target("vm");
+    accept(&mut session, "import Platform");
+    accept(&mut session, "import List");
     accept(&mut session, "let answer = 42");
     let before_phrases = session.phrases().len();
 
@@ -303,6 +306,7 @@ fn type_of_expr_checks_polymorphic_constrained_effectful_sections_and_never_muta
 #[test]
 fn kind_of_type_infers_higher_kinds_rows_and_regions() {
     let mut session = Session::with_target("vm");
+    accept(&mut session, "import Host");
 
     assert_eq!(
         session.kind_of_type("Option").expect("Option").to_string(),

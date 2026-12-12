@@ -5,13 +5,14 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::{iter, mem};
 
+use flick_core::types::lang::{self, Lang};
 use flick_core::types::{self as fc, Kind, show_type};
 
 use super::Skip;
 
 /// Types with hidden storage, with the number of their leading rows, which
 /// the model drops: its `Eff q b` runs with empty rows (`docs/formal/elaboration.md#value-qualifiers-in-prelude-schemes`).
-const STORED: [(&str, usize); 2] = [("Seq", 0), ("Eff", 2)];
+const STORED: [(Lang, usize); 2] = [(Lang::Seq, 0), (Lang::Eff, 2)];
 
 /// A type of `Elab`, its variables by name.
 #[derive(Clone)]
@@ -319,7 +320,9 @@ impl Tr {
         let (head, args) = t.spine();
         let stored = match head {
             fc::Type::Var(m) => self.containers.contains(m).then_some(0),
-            fc::Type::Con { name, .. } => STORED.iter().find(|(s, _)| s == name).map(|s| s.1),
+            fc::Type::Con { module, name } => (STORED.iter())
+                .find(|(s, _)| lang::is(*s, module, name))
+                .map(|s| s.1),
             _ => None,
         };
         let h = self.ty(head, neg)?;

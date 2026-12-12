@@ -15,7 +15,7 @@ fn cached_tests_reject_a_new_invalid_adapter_contract() {
     .expect("effect backend");
     fs::write(
         dir.join("test/Test/Sample.fl"),
-        "module Test.Sample exposing (tests)\n\ntests : List Test.Test\nlet tests = [Test.test \"adds\" (fun () -> Test.equal 2 (1 + 1))]\n",
+        "module Test.Sample exposing (tests)\n\nimport Test\n\ntests : List Test.Test\nlet tests = [Test.test \"adds\" (fun () -> Test.equal 2 (1 + 1))]\n",
     )
     .expect("suite");
     let run = || flick_in(&dir, &["test", "--filter", "adds"]);

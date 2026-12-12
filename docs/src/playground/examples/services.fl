@@ -1,6 +1,9 @@
 // A service is what a function needs; `provide` gives it one implementation.
 module Main exposing (main)
 
+import Host
+import Platform
+
 service Greeter =
   greet : String ->{} String
 

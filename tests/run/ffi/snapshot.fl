@@ -4,6 +4,8 @@
 module App.Main exposing (main)
 
 import Js exposing (SnapshotError(..))
+import Host
+import Platform
 
 getter : Unit ->{} JsValue
 foreign getter from "./bindings.mjs" "getter"

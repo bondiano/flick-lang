@@ -2,6 +2,10 @@
 // back, kept in a closure or stored by the acquisition in an outer cell.
 module App.Leases exposing (..)
 
+import Resource
+import ScopedRef
+import Ref
+
 type Raw
 
 make_conn : String ->{} Raw
@@ -41,10 +45,10 @@ let stashed () = scope {
       })
   ()
 }
-//~ FLICK-T007 @20:42-20:43
-//~ FLICK-G002 @28:51-28:63 this uses `t`
-//~ FLICK-T007 @39:23-39:29
+//~ FLICK-T007 @24:42-24:43
+//~ FLICK-G002 @32:51-32:63 this uses `t`
+//~ FLICK-T007 @43:23-43:29
 
 // The functions these cases check keep their long form, which
 // `short-functions` reports (FLICK-T097).
-//~ FLICK-T097 @20:32-20:44
+//~ FLICK-T097 @24:32-24:44

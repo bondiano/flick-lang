@@ -1,6 +1,6 @@
 ---
 title: "Запросы SQL"
-source_hash: 15f891a20696a0d1
+source_hash: c509b19383eaa4c9
 ---
 
 Flick проверяет запросы к PostgreSQL и SQLite по объявлениям таблиц
@@ -531,6 +531,9 @@ TEXT`; параметр, отклонённый кодеком, — `Sql.EncodeE
 Эти строки декодирует `decoder`.
 
 ```flick
+# import Sql
+# import Codec
+#
 # type alias Count = { n : Int }
 #   deriving Schema
 # count_rows : Sql.Identifier -> Sql.Query Sql.Pg Count

@@ -1,5 +1,9 @@
 module Main exposing (main)
 
+import Bytes
+import Host
+import Platform
+
 show_bytes : Bytes.Bytes -> String
 let show_bytes bytes = show (Bytes.to_list bytes)
 

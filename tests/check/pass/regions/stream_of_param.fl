@@ -4,6 +4,8 @@
 // the `scope` of the file keeps `s` live (`used_lines`).
 module App.StreamOfParam exposing (..)
 
+import Stream
+
 type File (s : Region)
 
 type error ReadError = ReadError String

@@ -28,26 +28,28 @@ test("Open in REPL on the REPL tour lesson loads declarations, leaves main pendi
     timeout: 60_000,
   });
 
-  // Declarations (`Item`, `line_total`, `receipt_line`) replayed automatically.
-  await expect(replPage.locator(".fr-cell").nth(0)).toContainText("Added to the session");
-  await expect(replPage.locator(".fr-cell").nth(1)).toContainText("Added to the session");
+  // Imports (`Host`, `Platform`) and declarations (`Item`, `line_total`, `receipt_line`) replayed automatically.
   await expect(replPage.locator(".fr-cell").nth(2)).toContainText("Added to the session");
+  await expect(replPage.locator(".fr-cell").nth(3)).toContainText("Added to the session");
+  await expect(replPage.locator(".fr-cell").nth(4)).toContainText("Added to the session");
+  await expect(replPage.locator(".fr-cell").nth(0)).not.toHaveClass(/fr-cell-err/);
+  await expect(replPage.locator(".fr-cell").nth(1)).not.toHaveClass(/fr-cell-err/);
 
   // `main` was left out of replayed declarations and offered as a pending `let!` phrase with Run.
-  const pendingMain = replPage.locator(".fr-cell").nth(3);
+  const pendingMain = replPage.locator(".fr-cell").nth(5);
   await expect(pendingMain).not.toContainText("tea x2: 500c");
   const runBtn = pendingMain.getByRole("button", { name: "Run", exact: true });
   await expect(runBtn).toBeVisible();
 
   // `:t` works on the loaded declarations and expressions evaluate against them.
   await submitReplPhrase(replPage, ":t line_total");
-  await expect(replPage.locator(".fr-cell").nth(4)).toContainText(
+  await expect(replPage.locator(".fr-cell").nth(6)).toContainText(
     "{ cents : Int; count : Int; name : String } -> Int",
     { timeout: 20_000 },
   );
 
   await submitReplPhrase(replPage, 'line_total { name = "coffee"; cents = 320; count = 3 }');
-  await expect(replPage.locator(".fr-cell").nth(5)).toContainText("960 : Int", {
+  await expect(replPage.locator(".fr-cell").nth(7)).toContainText("960 : Int", {
     timeout: 20_000,
   });
 
@@ -79,11 +81,11 @@ test("Открыть в REPL on a Russian tour lesson and Open in REPL on the pl
     timeout: 60_000,
   });
   await expect(
-    ruRepl.locator(".fr-cell").nth(3).getByRole("button", { name: "Запустить", exact: true }),
+    ruRepl.locator(".fr-cell").nth(5).getByRole("button", { name: "Запустить", exact: true }),
   ).toBeVisible();
 
   await submitReplPhrase(ruRepl, ":t total");
-  await expect(ruRepl.locator(".fr-cell").nth(4)).toContainText(
+  await expect(ruRepl.locator(".fr-cell").nth(6)).toContainText(
     "List { name : String; seen : Int } -> Int",
     { timeout: 20_000 },
   );
@@ -108,7 +110,7 @@ test("Открыть в REPL on a Russian tour lesson and Open in REPL on the pl
   });
 
   await submitReplPhrase(playRepl, ":t area");
-  await expect(playRepl.locator(".fr-cell").nth(3)).toContainText("Shape -> Float", {
+  await expect(playRepl.locator(".fr-cell").nth(5)).toContainText("Shape -> Float", {
     timeout: 20_000,
   });
   await playRepl.close();

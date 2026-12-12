@@ -4,9 +4,9 @@ import { Cause, Duration, Effect, type Option } from "effect";
 import { tag } from "@flick-lang/runtime/tags";
 
 /** The `_tag` of the stdlib `TimeoutError`. */
-export const TIMEOUT_ERROR = /*#__PURE__*/ tag("Prelude.TimeoutError.TimeoutError");
+export const TIMEOUT_ERROR = /*#__PURE__*/ tag("Std.Base.TimeoutError.TimeoutError");
 
-/** `Prelude.TimeoutError`. */
+/** `Std.Base.TimeoutError`. */
 export type TimeoutError = Readonly<{ _tag: typeof TIMEOUT_ERROR }>;
 
 const timeoutError: TimeoutError = /*#__PURE__*/ Object.freeze({ _tag: TIMEOUT_ERROR });

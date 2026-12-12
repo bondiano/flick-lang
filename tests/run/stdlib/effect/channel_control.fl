@@ -2,6 +2,18 @@
 // spans, and running a channel into queues and hubs.
 module App.Main exposing (main)
 
+import Host
+import Platform
+import Channel
+import Effect
+import Duration
+import Tracer
+import Failure
+import Schedule
+import Queue
+import PubSub
+import Ref
+
 type error Boom = Boom String
 
 type error Other = Other Float

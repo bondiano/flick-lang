@@ -1,0 +1,24 @@
+# Checkout fixture manifest for `tests/check/pass/**` fixtures that import
+# optional official packages. Standalone runs without `--project` see Prelude + `std` only.
+schema-version = 1
+
+[tools]
+"flick/go" = ["go"]
+"flick/js" = ["pnpm"]
+
+[project]
+kind = "lib"
+source-dir = ".empty"
+test-dir = ".empty"
+proof-dir = ".empty"
+
+[dependencies]
+std = { path = "../../../packages/std" }
+stream = { path = "../../../packages/stream" }
+process = { path = "../../../packages/process" }
+ui = { path = "../../../packages/ui" }
+http = { path = "../../../packages/http" }
+rpc = { path = "../../../packages/rpc" }
+observability = { path = "../../../packages/observability" }
+cli = { path = "../../../packages/cli" }
+js = { path = "../../../packages/js" }

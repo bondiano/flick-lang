@@ -414,7 +414,7 @@ fn assert_law_navigation(lsp: &mut Lsp, main: &str, source: &str) {
         found
             .lines()
             .nth(line)
-            .is_some_and(|line| line.contains("map identity v")),
+            .is_some_and(|line| line.contains("map (fun x -> x) v")),
         "{law}"
     );
     let references = lsp.request("textDocument/references", &params);

@@ -8,8 +8,15 @@ use std::{env, fs};
 
 use common::{APP, flick_in, project};
 
-const MAIN: &str = "module App.Main exposing (main)\n\nmain : Unit ->{Host.Console; AppError} Unit\nlet main () = Platform.stdout_line \"hi\"\n";
+const MAIN: &str = "module App.Main exposing (main)\n\nimport Host\nimport Platform\n\nmain : Unit ->{Host.Console; AppError} Unit\nlet main () = Platform.stdout_line \"hi\"\n";
 const EFFECT_APP: &str = concat!(
+    "schema-version = 1\n[tools]\n\"flick/js\" = [\"pnpm\"]\n",
+    crate::official_packages!(),
+    "[project]\nkind = \"app\"\nentry = \"App.Main\"\n",
+    "[target.js]\nruntime = \"effect\"\n"
+);
+/// [`EFFECT_APP`] without dependencies, for what checks no module.
+const BARE_EFFECT_APP: &str = concat!(
     "schema-version = 1\n[tools]\n\"flick/js\" = [\"pnpm\"]\n",
     "[project]\nkind = \"app\"\nentry = \"App.Main\"\n",
     "[target.js]\nruntime = \"effect\"\n"
@@ -159,6 +166,47 @@ fn rt_build_does_not_require_or_cache_effect() {
     assert_eq!(cached(&dir), 1, "Effect does not affect an RT build");
 }
 
+/// A program on `rt` routes the bindings only the adapter has to the adapter
+/// its project declares: that one is held to its contract as on `effect`.
+#[test]
+fn a_mixed_rt_consumer_needs_a_compatible_adapter() {
+    let adapter = |effect: &str| {
+        format!(
+            r#"{{"name":"@flick-lang/effect-ts","version":"0.3.0","dependencies":{{"effect":"{effect}"}}}}"#
+        )
+    };
+    let dir = project(
+        "cli_mixed_rt_adapter",
+        &[
+            ("flick.toml", APP),
+            ("src/App/Main.fl", MAIN),
+            (
+                "package.json",
+                r#"{"type":"module","dependencies":{"@flick-lang/effect-ts":"0.3.0"}}"#,
+            ),
+            (
+                "node_modules/@flick-lang/effect-ts/package.json",
+                &adapter("4.3.0"),
+            ),
+            (
+                "node_modules/@flick-lang/effect-ts/node_modules/effect/package.json",
+                r#"{"version":"4.2.0"}"#,
+            ),
+        ],
+    );
+    let out = flick_in(&dir, &["build"]);
+    assert_eq!(code(&out), Some(2), "{out:?}");
+    assert!(stderr(&out).contains("FLICK-P015"), "{out:?}");
+    assert!(stderr(&out).contains("4.3.0"), "{out:?}");
+    fs::write(
+        dir.join("node_modules/@flick-lang/effect-ts/package.json"),
+        adapter("4.2.0"),
+    )
+    .expect("write manifest");
+    let out = flick_in(&dir, &["build"]);
+    assert_eq!(code(&out), Some(0), "{out:?}");
+}
+
 #[test]
 fn adapter_owns_its_effect_requirement() {
     let dir = project(
@@ -262,7 +310,7 @@ fn locked_offline_install_checks_the_adapter_without_changing_manifests() {
     let dir = project(
         "cli_adapter_locked_offline",
         &[
-            ("flick.toml", EFFECT_APP),
+            ("flick.toml", BARE_EFFECT_APP),
             ("package.json", package),
             ("pnpm-lock.yaml", lock),
             (

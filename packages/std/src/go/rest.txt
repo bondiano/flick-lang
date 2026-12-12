@@ -1,20 +1,9 @@
 # Go bindings used by the std source package.
 
-
 [flick:rt]
-recordLabel RecordLabel
-borrowOwned *BorrowOwned
-borrowRead BorrowRead
-recordGet RecordGet
-recordExtend RecordExtend
-recordRemove RecordRemove
-recordMergeDisjoint RecordMergeDisjoint
 trampolineDone TrampolineDone
 trampolineSuspend TrampolineSuspend
 trampolineRun *TrampolineRun
 eventsAttach *EventsAttach
-listFoldEffect *ListFoldEffect
-numberSafeInteger NumberSafeInteger(float64) flickrt.Opt[float64]
-codecInt CodecInt
 schemaArbitrary SchemaArbitrary
 schemaWithGenerator SchemaWithGenerator

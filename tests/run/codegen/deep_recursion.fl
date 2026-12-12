@@ -6,6 +6,10 @@
 // their recursion on the heap.
 module App.Main exposing (main)
 
+import Host
+import Platform
+import Ref
+
 depth : Int
 let depth = 10000000
 

@@ -141,7 +141,7 @@ fn settling_data_does_not_expand_a_recursive_method_function() {
 fn a_default_of_another_module_takes_the_spans_of_this_one() {
     let (mut ir, interface) = check_text(
         "App",
-        "module App exposing (..)\n\nimport Resource exposing (Close(..))\n\n\
+        "module App exposing (..)\n\nimport Resource exposing (Close(..))\nimport Host\n\n\
          type Plain = Plain String\n\n\
          instance Close Plain =\n  let close _ (Plain name) = Host.raw_stdout_line name\n",
     )

@@ -2,6 +2,8 @@
 /// where `&&` and `||` cannot go.
 module Bool exposing (..)
 
+import Reducer
+
 /// `not`, as a function.
 not_ : Bool -> Bool
 foreign pure not_ from "flick:Boolean" "not"

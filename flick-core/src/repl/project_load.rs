@@ -13,15 +13,15 @@ use crate::iface::Interface;
 use crate::ir;
 use crate::plugin::Expander;
 use crate::plugin::reach::Outside;
-#[cfg(feature = "native-project")]
-use crate::project::Foreign;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::project::ResolvedEnvironment;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::project::config::BackendEnvironment;
 #[cfg(feature = "native-project")]
 use crate::project::target::Wanted;
-use crate::project::{BackendTags, Compilation, Host, Project, normalize};
+use crate::project::{BackendTags, Compilation, Host, PackageSelection, Project, normalize};
+#[cfg(feature = "native-project")]
+use crate::project::{Foreign, host_std};
 use crate::source::{FileId, SourceMap};
 
 /// Checked state kept in [`Session`] for one loaded project or `:load`ed module.
@@ -65,6 +65,9 @@ pub(super) struct SessionHost<'a> {
     pub(super) pinned: Option<&'a BTreeMap<PathBuf, String>>,
     pub(super) source_root: PathBuf,
     pub(super) external: Option<&'a (dyn Host + Send + Sync)>,
+    /// The official packages every module sees, as the session selects.
+    pub(super) packages: Option<&'a [&'static str]>,
+    pub(super) package_selection: Option<PackageSelection>,
 }
 
 impl Host for SessionHost<'_> {
@@ -120,6 +123,14 @@ impl Host for SessionHost<'_> {
 
     fn outside(&self) -> Option<Arc<dyn Outside>> {
         self.external.and_then(Host::outside)
+    }
+
+    fn packages(&self) -> Option<&[&'static str]> {
+        self.packages
+    }
+
+    fn package_selection(&self) -> Option<PackageSelection> {
+        self.package_selection
     }
 
     #[cfg(feature = "native-project")]
@@ -185,11 +196,23 @@ impl Session {
         target: impl Into<String>,
     ) -> Self {
         let mut session = Self::with_target(target);
-        session.project = project;
-        session.sources = sources;
-        session.external_host = Some(host);
-        session.has_external_project = true;
+        session.attach_project(project, sources, host);
         session
+    }
+
+    /// Backs a session with `project`, its manifest among `sources`, read
+    /// through `host`, as [`Self::with_project`] does, keeping the target it
+    /// was made for: its phrases see the packages the manifest declares.
+    pub fn attach_project(
+        &mut self,
+        project: Project,
+        sources: SourceMap,
+        host: Arc<dyn Host + Send + Sync>,
+    ) {
+        self.project = project;
+        self.sources = sources;
+        self.external_host = Some(host);
+        self.has_external_project = true;
     }
 
     /// Creates an empty session backed by `host` (for standalone `:load <file>`
@@ -197,8 +220,17 @@ impl Session {
     #[must_use]
     pub fn with_host(host: Arc<dyn Host + Send + Sync>, target: impl Into<String>) -> Self {
         let mut session = Self::with_target(target);
-        session.external_host = Some(host);
+        session.attach_host(host);
         session
+    }
+
+    /// Backs a session outside any project with `host`, as [`Self::with_host`]
+    /// does, keeping the target it was made for.
+    pub fn attach_host(&mut self, host: Arc<dyn Host + Send + Sync>) {
+        // phrases see the graph of a run without a manifest, as `:load` does
+        #[cfg(feature = "native-project")]
+        (self.project.config.dependencies).extend(host_std(host.as_ref()));
+        self.external_host = Some(host);
     }
 
     /// Returns the virtual path for synthetic REPL module `module` (e.g. `Repl.P1`).
@@ -400,6 +432,8 @@ impl Session {
             pinned: None,
             source_root: self.project.source_root(),
             external: self.external_host.as_deref(),
+            packages: self.selected_packages(),
+            package_selection: (!self.has_external_project).then_some(self.package_selection),
         }
     }
 

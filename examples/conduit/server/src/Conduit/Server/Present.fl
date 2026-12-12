@@ -6,6 +6,7 @@ import Conduit.Model exposing (Article, Comment, Profile, User)
 import Conduit.Server.Articles as Articles
 import Conduit.Server.Comments as Comments
 import Conduit.Server.People exposing (Account)
+import BigInt
 
 /// The signed-in user with their token.
 user : Account -> String -> User

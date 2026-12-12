@@ -3,6 +3,12 @@
 // stderr; and how levels compare.
 module App.Main exposing (main)
 
+import LogLevel
+import Host
+import Console
+import Platform
+import Ref
+
 levels : List LogLevel.Severity
 let levels = [
   LogLevel.Fatal,

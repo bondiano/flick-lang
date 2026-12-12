@@ -153,6 +153,7 @@ impl Loader<'_> {
             when: None,
             span: at,
             exposing: Some(vec![all]),
+            modules: Vec::new(),
             parameters: Vec::new(),
         };
         let syntax = ModuleSyntax {
@@ -162,6 +163,8 @@ impl Loader<'_> {
             applications: Vec::new(),
             bodiless: Vec::new(),
             tests: None,
+            implicit: Vec::new(),
+            packages: None,
         };
         (Arc::new(syntax::parse("", file)), Arc::new(syntax))
     }

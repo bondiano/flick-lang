@@ -9,6 +9,7 @@ fn json(text: &str) -> Value {
 #[test]
 fn compile_measure_search_list_scope_and_view_ir_do_not_mutate_session() {
     let mut wasm = ReplSession::new();
+    assert_eq!(json(&wasm.submit("import List"))["ok"], true);
     assert_eq!(json(&wasm.submit("let test = 10 - 10"))["ok"], true);
     let count_before = wasm.phrase_count();
 

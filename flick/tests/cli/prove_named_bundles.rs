@@ -10,7 +10,10 @@ use crate::common;
 
 use common::{flick_in, project};
 
-const LIB: &str = "schema-version = 1\n\n[project]\nkind = \"lib\"\n";
+const LIB: &str = concat!(
+    "schema-version = 1\n\n[project]\nkind = \"lib\"\n\n",
+    crate::official_packages!()
+);
 
 const KEYS: &str = "module App.Keys exposing (..)
 
@@ -104,7 +107,7 @@ fn a_named_dictionary_of_another_module_is_certified_and_rechecked() {
     // both the value and its alias are read again
     assert_eq!(stderr.matches("FLICK-T081").count(), 2, "{stderr}");
     assert!(
-        stderr.contains("does not close the goal `Prelude.identity x = Prelude.identity y`"),
+        stderr.contains("does not close the goal `Std.Base.identity x = Std.Base.identity y`"),
         "{stderr}"
     );
 

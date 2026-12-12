@@ -4,6 +4,12 @@
 // JS and Go.
 module Language.TuplesAndOrdering exposing (tests)
 
+import Codec
+import Json
+import Test
+import HashMap
+import BigInt
+
 type Mod2 = Mod2 Int
 
 instance Eq Mod2 =

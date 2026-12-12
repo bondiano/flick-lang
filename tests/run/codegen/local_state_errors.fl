@@ -2,6 +2,9 @@
 // function handles: the counter keeps every write made before the failure.
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 type error Full = Full Int
 
 type alias Counter = { mut value : Int }

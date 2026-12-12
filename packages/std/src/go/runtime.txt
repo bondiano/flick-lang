@@ -41,18 +41,7 @@ codecTransformPure CodecTransformPure
 codecTransformAs CodecTransformAs
 codecTransformResult CodecTransformResult
 codecCheckWhole CodecCheckWhole
-codecNumberFinite CodecNumberFinite
-codecNumberLossless CodecNumberLossless
 codecJsonSchema CodecJsonSchema
-codecString CodecString
-codecIgnoreExtra CodecIgnoreExtra
-dslField DslField
-dslOptionalField DslOptionalField
-dslFieldEffect DslFieldEffect
-dslOnMissing DslOnMissing
-dslOnMissingEffect DslOnMissingEffect
-codecOptionNull CodecOptionNull
-codecOptionNullish CodecOptionNullish
 codecRedactedReveal CodecRedactedReveal
 codecRedactedMasked CodecRedactedMasked
 codecStandard CodecStandard
@@ -62,42 +51,15 @@ fileOpen *FileOpen
 fileReadHandle *FileReadHandle
 fileRead *FileRead
 fileWrite *FileWrite
-exitValue ExitValue
-exitFailure ExitFailure
-parallelExits *ParallelExits
-fiberSpawn *FiberSpawn
-fiberJoin *FiberJoin
-parallel *ParallelPair
-parallelAll *ParallelAll
-parallelResults *ParallelResults
-raceSuccess *RaceSuccess
-raceFirst *RaceFirst
-timeout *Timeout
-timeoutOption *TimeoutOption
 failurePrimary FailurePrimary
 acquireRelease *AcquireRelease
 bracket *Bracket
-layerSucceed LayerSucceed
-layerMerge LayerMerge
-layerOverride LayerMerge
 eventsQueue EventsQueue
 eventsListen *EventsListen
-succeed Succeed
-mapEff MapEff
-flatMapEff FlatMapEff
-map2Eff Map2Eff
-bindEff BindEff
-listMapEffect *ListMapEffect
-layerRun *LayerRun
-scopeRun *ScopeRun
-scopeCurrent *ScopeCurrent
 arenaMake *ArenaMake
 arenaAlloc ArenaAlloc
 arenaGet ArenaGet
-fromResult FromResult
 appFail AppFail
-recordLabels RecordLabels
-recordProject RecordProject
 durationNanos DurationNanos
 durationAdd DurationAdd
 durationCompare DurationCompare
@@ -122,7 +84,6 @@ durationInfinity DurationInfinity
 durationToMillis DurationToMillis
 durationFormat DurationFormat
 bigintDivide BigIntDivide(*big.Int, *big.Int) flickrt.Value
-bigintFromNumber BigIntOfFloat(float64) flickrt.Opt[*big.Int]
 bigintParse BigIntParse(string) flickrt.Opt[*big.Int]
 bigintRemainder BigIntRemainder(*big.Int, *big.Int) flickrt.Value
 eqHashWith *EqHashWith
@@ -153,49 +114,6 @@ hashMapRehash *HashMapRehash
 redactedMake RedactedMake
 redactedReveal RedactedReveal
 loop *Loop
-validationMap2 *ValidationMap2
-seqOfList SeqOfList
-seqFrom SeqFrom
-seqRange SeqRange
-seqRangeBy SeqRangeBy
-seqRangeTo SeqRangeTo
-seqIterate SeqIterate
-seqRepeat SeqRepeat
-seqCycle SeqCycle
-seqUnfold SeqUnfold
-seqAppend SeqAppend
-seqMap2 SeqMap2
-seqMap SeqMap
-seqFilter SeqFilter
-seqFilterMap SeqFilterMap
-seqFlatMap SeqFlatMap
-seqTake SeqTake
-seqTakeWhile SeqTakeWhile
-seqDrop SeqDrop
-seqDropWhile SeqDropWhile
-seqZip SeqZip
-seqZipWith SeqZipWith
-seqEnumerate SeqEnumerate
-seqScan SeqScan
-seqChunks SeqChunks
-seqWindows SeqWindows
-seqToList *SeqToList
-seqFold *SeqFold
-seqAny *SeqAny
-seqAll *SeqAll
-seqFind *SeqFind
-seqFirst *SeqFirst
-seqEachEffect *SeqEachEffect
-seqFoldEffect *SeqFoldEffect
-equals Equals
-compare Compare
-hash Hash
-show Show
-identity Identity
-listEquals *ListEquals
-listCompare *ListCompare
-listHash *ListHash
-listShow *ListShow
 stdoutLine StdoutLine(string) flickrt.Unit
 stderrLine StderrLine(string) flickrt.Unit
 stdoutWrite StdoutWrite(string) flickrt.Unit
@@ -203,44 +121,12 @@ platformArgs PlatformArgs
 platformEnv PlatformEnv(string) flickrt.Opt[string]
 platformVars PlatformVars
 processSpawn *ChildProcessSpawn
-flickTodo Todo
-defect RaiseDefect
-flickAssert Assert
-flickEcho Echo
-refMake RefMake
-refGet RefGet
-refSame RefSame
-refSet RefSet
-refModify *RefModify
-awaitEff *Run
-lazyMake LazyMake
-lazyMakeLocal LazyMakeLocal
-lazyForce *LazyForce
-lazyDone LazyDone
-stringFromNumber ShowNumber(float64) string
-Int.to_string ShowInt(int32) string
-showInt64 ShowInt64(int64) string
-showUInt64 ShowUInt64(uint64) string
-toInt8 ToInt8
-toInt16 ToInt16
-toInt32 ToInt32
-toInt64 ToInt64
-toUInt8 ToUInt8
-toUInt16 ToUInt16
-toUInt32 ToUInt32
-toUInt64 ToUInt64
-toFloat32 ToFloat32
-toFloat64 ToFloat64
 Float32.from_float Float64ToFloat32(float64) float32
 Float32.from_int Int32ToFloat32(int32) float32
 Float32.from_int64 Int64ToFloat32(int64) float32
 Float32.from_uint32 UInt32ToFloat32(uint32) float32
 Float32.from_uint64 UInt64ToFloat32(uint64) float32
 Int32.to_float32 Int32ToFloat32(int32) float32
-Instances.float32_to_float Float32ToFloat64(float32) float64
-Numeric.float32_to_float Float32ToFloat64(float32) float64
-Numeric.float32_from_int Int32ToFloat32(int32) float32
-Numeric.float32_from_float Float64ToFloat32(float64) float32
 Float32.from_bigint BigIntToFloat32(*big.Int) float32
 Int8.to_bigint Int8ToBigInt(int8) *big.Int
 Int16.to_bigint Int16ToBigInt(int16) *big.Int
@@ -257,21 +143,6 @@ UInt8.wrapping_from_bigint BigIntToUInt8(*big.Int) uint8
 UInt16.wrapping_from_bigint BigIntToUInt16(*big.Int) uint16
 UInt32.wrapping_from_bigint BigIntToUInt32(*big.Int) uint32
 UInt64.wrapping_from_bigint BigIntToUInt64(*big.Int) uint64
-Instances.int8_to_bigint Int8ToBigInt(int8) *big.Int
-Instances.int16_to_bigint Int16ToBigInt(int16) *big.Int
-Instances.int64_to_bigint Int64ToBigInt(int64) *big.Int
-Instances.uint8_to_bigint UInt8ToBigInt(uint8) *big.Int
-Instances.uint16_to_bigint UInt16ToBigInt(uint16) *big.Int
-Instances.uint32_to_bigint UInt32ToBigInt(uint32) *big.Int
-Instances.uint64_to_bigint UInt64ToBigInt(uint64) *big.Int
-Numeric.int8_to_bigint Int8ToBigInt(int8) *big.Int
-Numeric.int16_to_bigint Int16ToBigInt(int16) *big.Int
-Numeric.int64_to_bigint Int64ToBigInt(int64) *big.Int
-Numeric.uint8_to_bigint UInt8ToBigInt(uint8) *big.Int
-Numeric.uint16_to_bigint UInt16ToBigInt(uint16) *big.Int
-Numeric.uint32_to_bigint UInt32ToBigInt(uint32) *big.Int
-Numeric.uint64_to_bigint UInt64ToBigInt(uint64) *big.Int
-toBigInt ToBigInt
 int64BitAnd Int64BitAnd(int64, int64) int64
 int64BitOr Int64BitOr(int64, int64) int64
 int64BitXor Int64BitXor(int64, int64) int64
@@ -279,66 +150,8 @@ int64BitNot Int64BitNot(int64) int64
 int64ShiftLeft Int64ShiftLeft(int64, int32) int64
 int64ShiftRight Int64ShiftRight(int64, int32) int64
 int64ShiftRightUnsigned Int64ShiftRightUnsigned(int64, int32) int64
-intParse IntParse(string) flickrt.Opt[int32]
-intFromFloat IntFromFloat(float64) flickrt.Opt[int32]
-intTruncate IntTruncate(float64) int32
-intAbs IntAbs(int32) int32
-intCheckedAdd IntCheckedAdd(int32, int32) flickrt.Value
-intCheckedSub IntCheckedSub(int32, int32) flickrt.Value
-intCheckedMul IntCheckedMul(int32, int32) flickrt.Value
-intCheckedDiv IntCheckedDiv(int32, int32) flickrt.Value
-intCheckedRem IntCheckedRem(int32, int32) flickrt.Value
-intUnsafeDiv IntUnsafeDiv(int32, int32) int32
-intUnsafeRem IntUnsafeRem(int32, int32) int32
-bitAnd BitAnd(int32, int32) int32
-bitOr BitOr(int32, int32) int32
-bitXor BitXor(int32, int32) int32
-bitNot BitNot(int32) int32
-shiftLeft ShiftLeft(int32, int32) int32
-shiftRight ShiftRight(int32, int32) int32
-shiftRightUnsignedInt ShiftRightUnsignedInt(int32, int32) int32
-numberStrictEqual NumberStrictEqual(float64, float64) bool
-numberSameValue NumberSameValue(float64, float64) bool
-listMap *ListMap
-listMapIndexed *ListMapIndexed
-listEachEffect *ListEachEffect
-listFold *ListFold
-listFoldRight *ListFoldRight
-listFilter *ListFilter
-listFilterMap *ListFilterMap
-listFlatMap *ListFlatMap
-listMap2 *ListMap2
-optionMap2 *OptionMap2
-resultMap2 *ResultMap2
-listFind *ListFind
-listFindIndex *ListFindIndex(flickrt.Value, flickrt.Value) flickrt.Opt[int32]
-listAny *ListAny(flickrt.Value, flickrt.Value) bool
-listAll *ListAll(flickrt.Value, flickrt.Value) bool
-listPartition *ListPartition
-listSortBy *ListSortBy
-listLength ListLength(flickrt.Value) int32
-listGet ListGet(int32, flickrt.Value) flickrt.Value
-listSet ListSet
-listSingleton ListSingleton
-listRepeat ListRepeat
-listRange ListRange(int32, int32) flickrt.Value
-listInitialize *ListInitialize
-listReverse ListReverse
-listConcat ListConcatAll
-listTake ListTake(int32, flickrt.Value) flickrt.Value
-listDrop ListDrop(int32, flickrt.Value) flickrt.Value
-listSlice ListSlice(int32, int32, flickrt.Value) flickrt.Value
-listZip ListZip
-listUnzip ListUnzip
-stringJoin StringJoin(string, flickrt.Value) string
-stringReplaceAll StringReplaceAll(string, string, string) string
-stringChars Chars(string) flickrt.Value
-stringToNumber StringToNumber(string) flickrt.Opt[float64]
 stringLength *Length(string) int32
 stringTrim Trim(string) string
-nonEmptyFromList NonEmptyFromList
-nonEmptyCons NonEmptyCons
-nonEmptyHead NonEmptyHead
 
 [flick:rt]
 genConstant GenConstant

@@ -9,3 +9,7 @@ source-dir = "src"
 out-dir = "dist"
 profile = "debug"
 target = "vm"
+
+[dependencies]
+std = "0.3.0"
+http = "0.3.0"

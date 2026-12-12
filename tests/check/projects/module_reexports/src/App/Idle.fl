@@ -1,0 +1,8 @@
+// A re-exporter whose names and modules are never used is an unused import.
+module App.Idle exposing (zero)
+
+import App.Kit
+//     ^^^^^^^ FLICK-R012 `App.Kit` is imported but never used
+
+zero : Int
+let zero = 0

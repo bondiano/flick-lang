@@ -5,6 +5,8 @@ import Dom exposing (attributes)
 import Icons
 import State exposing (Locale(..), Model, RunMode(..), SyntaxToken, errors, is_stale, tr)
 import TestExtract exposing (TestOutcome, TestPreview, find_outcome, inspect, outcomes)
+import Atom
+import Ui.Event
 
 syntax_nodes : List SyntaxToken -> List Ui
 let syntax_nodes = List.map (Ui.span { class_name = _1.class_name } [Ui.text _1.text]) _

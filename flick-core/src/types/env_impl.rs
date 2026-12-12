@@ -1,4 +1,7 @@
 include!("env_impl/static_lexical.rs");
+include!("env_impl/reexported.rs");
+include!("env_impl/qualifier.rs");
+include!("env_impl/implicit.rs");
 
 impl<'b> Env<'b> {
     /// The environment of `module` before its own declarations are added.
@@ -18,10 +21,12 @@ impl<'b> Env<'b> {
             parents: HashMap::new(),
             scope: HashMap::new(),
             open: HashMap::new(),
+            implicit: HashMap::new(),
             prelude: module != lang::prelude(),
             ambiguous: HashSet::new(),
             qualifiers: HashMap::new(),
             imported: HashSet::new(),
+            generated: HashSet::new(),
             interfaces: HashMap::new(),
             open_unknown: false,
             lost_unknown: false,
@@ -48,6 +53,8 @@ impl<'b> Env<'b> {
             }
             env.interfaces.insert(import.module.clone(), interface);
         }
+        env.import_reexported(syntax, imported);
+        env.import_implicit(syntax, imported);
         // A public value can carry `Module Sig` or `exists K : Sig. T` while
         // the consumer imports only that value's module. Learn the contract's
         // definition for opening it without bringing its names into scope.
@@ -299,7 +306,7 @@ impl<'b> Env<'b> {
         match self.scope.get(&key).or_else(|| self.open.get(&key)) {
             Some(entity) => Found::Entity(entity.clone()),
             None if self.open_unknown => Found::Unknown,
-            None => match self.prelude_names().get(&key) {
+            None => match (self.implicit.get(&key)).or_else(|| self.prelude_names().get(&key)) {
                 Some(entity) => Found::Entity(entity.clone()),
                 None if self.lost_unknown => Found::Unknown,
                 None => Found::Missing,
@@ -332,6 +339,7 @@ impl<'b> Env<'b> {
         self.scope
             .keys()
             .chain(self.open.keys())
+            .chain(self.implicit.keys())
             .chain(self.prelude_names().keys())
             .filter(move |(n, _)| *n == namespace)
             .map(|(_, name)| name.as_str())
@@ -349,10 +357,8 @@ impl<'b> Env<'b> {
 
     /// Every import qualifier and built-in module name.
     pub fn qualifier_names(&self) -> impl Iterator<Item = &str> {
-        self.qualifiers
-            .keys()
-            .chain(self.builtins.interfaces.keys())
-            .map(String::as_str)
+        let builtin = self.builtins.interfaces.keys().filter(|m| self.sees(m));
+        self.qualifiers.keys().chain(builtin).map(String::as_str)
     }
 
     fn prelude_names(&self) -> &HashMap<(Namespace, String), Entity> {
@@ -382,83 +388,6 @@ impl<'b> Env<'b> {
         }
     }
 
-    /// The shortest qualifier that names `module`.
-    pub fn qualifier_of(&self, module: &str) -> Option<&str> {
-        let builtin = self
-            .builtins
-            .interfaces
-            .get_key_value(module)
-            .filter(|(q, i)| !i.private && !self.qualifiers.contains_key(*q))
-            .map(|(q, _)| q.as_str());
-        self.qualifiers
-            .iter()
-            .filter(|(_, m)| *m == module)
-            .map(|(q, _)| q.as_str())
-            .chain(builtin)
-            .min_by_key(|q| (q.len(), *q))
-    }
-
-    /// The shortest accessible qualifier through which `module.name` resolves
-    /// as a type constructor (direct qualifier, import alias, re-exporting
-    /// module, static parameter view, or nested child module), skipping any
-    /// qualifier shadowed by `shadowed`.
-    pub fn type_qualifier(
-        &self,
-        module: &str,
-        name: &str,
-        shadowed: &dyn Fn(&str) -> bool,
-    ) -> Option<String> {
-        fn visit(
-            env: &Env<'_>,
-            qualifier: &str,
-            iface: &Interface,
-            exports: &dyn Fn(&Interface) -> bool,
-            shadowed: &dyn Fn(&str) -> bool,
-            best: &mut Option<String>,
-        ) {
-            if !shadowed(qualifier)
-                && exports(iface)
-                && let Some((_, Some(resolved))) = env.qualified_module(qualifier)
-                && resolved.module == iface.module
-            {
-                let shorter = best
-                    .as_ref()
-                    .is_none_or(|b| (qualifier.len(), qualifier) < (b.len(), b.as_str()));
-                if shorter {
-                    *best = Some(qualifier.to_owned());
-                }
-            }
-            for (child_name, child_iface) in &iface.modules {
-                let child = format!("{qualifier}.{child_name}");
-                visit(env, &child, child_iface, exports, shadowed, best);
-            }
-        }
-        let exports = |iface: &Interface| {
-            iface
-                .find(Namespace::Type, name)
-                .is_some_and(|e| e.entity.module == module && e.entity.name == name)
-        };
-        if let Some(q) = self.qualifier_of(module)
-            && !shadowed(q)
-            && let Some((_, Some(iface))) = self.qualified_module(q)
-            && exports(iface)
-        {
-            return Some(q.to_owned());
-        }
-        let mut best = None;
-        for q in self.qualifiers.keys() {
-            if let Some((_, Some(iface))) = self.qualified_module(q) {
-                visit(self, q, iface, &exports, shadowed, &mut best);
-            }
-        }
-        for (q, iface) in &self.builtins.interfaces {
-            if !iface.private && !self.qualifiers.contains_key(q) {
-                visit(self, q, iface.as_ref(), &exports, shadowed, &mut best);
-            }
-        }
-        best
-    }
-
     /// The interface of an imported or built-in module.
     pub fn interface(&self, module: &str) -> Option<&Interface> {
         match self.interfaces.get(module) {
@@ -483,7 +412,8 @@ impl<'b> Env<'b> {
             None => self
                 .builtins
                 .interfaces
-                .get_key_value(qualifier)?
+                .get_key_value(qualifier)
+                .filter(|_| self.sees(qualifier))?
                 .0
                 .as_str(),
         };

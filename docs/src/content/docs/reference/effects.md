@@ -216,6 +216,8 @@ It also drops a trailing `;` before omitted errors. Generated signatures use
 the same short forms. Elsewhere `none` stays, as in `Eff none none a`.
 
 ```flick
+# import App
+#
 # service Log =
 #   info : String ->{} Unit
 #
@@ -693,6 +695,8 @@ closes its scopes too; calling `resume` a second time is a defect.
 cell made outside, it is `FLICK-G002`:
 
 ```flick fail G002
+# import Ref
+#
 # effect Emit a =
 #   control emit : a ->{} Unit
 # zero : Unit ->{} Int

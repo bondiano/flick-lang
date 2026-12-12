@@ -2,6 +2,8 @@
 // when it computes a copy-only value instead of storing its captures.
 module App.RefCapacity exposing (..)
 
+import Ref
+
 type Handle (s : Region)
 
 make_capacity : a^c ->{} Ref (a^c)

@@ -48,13 +48,17 @@ snapshot : Array s a ->{mut s} List a
 foreign snapshot from "flick:storage" "arrayToList"
   retention call
 
+init_list : Int -> (Int -> a)^c -> List a
+foreign pure init_list from "flick:rt" "listInitialize"
+  retention call
+
 /// `n` elements, each `x`, evaluated once; none for `n` below 1.
 make : Int -> a ->{mut s} Array s a
 let make n x = alloc (if n < 0 then 0 else n) x
 
 /// The elements `f 0`, …, `f (n - 1)`, in that order; none for `n` below 1.
 initialize : Int -> (Int -> a)^c ->{mut s} Array s a
-let initialize n f = copy_list (List.initialize n f)
+let initialize n f = copy_list (init_list n f)
 
 /// An array of the elements of `xs`, independent of it.
 from_list : List a ->{mut s} Array s a

@@ -3,6 +3,9 @@
 // call throws, not when the module starts.
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 type error Broken = Broken String
 
 fail : String ->{; Broken} Unit

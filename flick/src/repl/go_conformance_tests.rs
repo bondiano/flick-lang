@@ -66,6 +66,10 @@ fn eval_ok(engine: &mut dyn ReplEngine, phrase: &str) -> EngineResponse {
 #[ignore = "needs Go toolchain"]
 fn go_replay_type_fn_and_serializable_let_bang_runs_effect_once_and_reuses_literal() {
     let mut go = open_pinned_go_engine(Vec::new(), Duration::from_secs(2));
+    assert!(matches!(
+        eval_ok(&mut go, "import Platform"),
+        EngineResponse::Output { .. }
+    ));
 
     assert!(matches!(
         eval_ok(&mut go, "type Boxed = Boxed Int"),
@@ -149,8 +153,12 @@ fn go_replay_type_fn_and_serializable_let_bang_runs_effect_once_and_reuses_liter
 #[ignore = "needs Go toolchain"]
 fn go_replay_non_data_let_bang_prints_notice_and_refuses_under_replay_effects_refuse() {
     let mut go = open_pinned_go_engine(Vec::new(), Duration::from_secs(2));
+    assert!(matches!(
+        eval_ok(&mut go, "import Platform\nimport Ref"),
+        EngineResponse::Output { .. }
+    ));
 
-    // Phrase 1: non-serializable `Ref` bound by an effectful `let!`.
+    // Phrase 2: non-serializable `Ref` bound by an effectful `let!`.
     match eval_ok(
         &mut go,
         "let! cell = task { Platform.stdout_line \"making ref\"; Ref.make 10 }",
@@ -162,7 +170,7 @@ fn go_replay_non_data_let_bang_prints_notice_and_refuses_under_replay_effects_re
         other => panic!("expected Ref(10) output, got {other:?}"),
     }
 
-    // Default `warn` policy: re-runs phrase 1 and records a clear notice naming phrase + effects.
+    // Default `warn` policy: re-runs phrase 2 and records a clear notice naming phrase + effects.
     match eval_ok(&mut go, "Ref.get cell") {
         EngineResponse::Output { result, .. } => {
             assert_eq!(result.as_deref(), Some("10 : Int"));
@@ -172,8 +180,8 @@ fn go_replay_non_data_let_bang_prints_notice_and_refuses_under_replay_effects_re
     let notices = go.replay_notices();
     assert_eq!(notices.len(), 1, "expected one replay notice: {notices:?}");
     assert!(
-        notices[0].contains("<repl:1>") && notices[0].contains("Console"),
-        "expected notice naming phrase <repl:1> and its effect, got: {}",
+        notices[0].contains("<repl:2>") && notices[0].contains("Console"),
+        "expected notice naming phrase <repl:2> and its effect, got: {}",
         notices[0]
     );
 
@@ -183,9 +191,9 @@ fn go_replay_non_data_let_bang_prints_notice_and_refuses_under_replay_effects_re
         EngineResponse::Error { message, .. } => {
             assert!(
                 message.contains("refused")
-                    && message.contains("<repl:1>")
+                    && message.contains("<repl:2>")
                     && message.contains("Console"),
-                "expected refusal naming <repl:1> and Console, got: {message}"
+                "expected refusal naming <repl:2> and Console, got: {message}"
             );
         }
         other => panic!("expected refusal under replay-effects refuse, got {other:?}"),
@@ -209,6 +217,7 @@ fn go_replay_non_data_let_bang_prints_notice_and_refuses_under_replay_effects_re
         resolver,
     );
     let script = "\
+import Platform
 let! inc = task { Platform.stdout_line \"mkfn\"; fun x -> x + 1 }
 :set replay-effects refuse
 inc 41
@@ -242,8 +251,8 @@ inc 41
     );
     assert!(
         err.contains("refused")
-            && err.contains("<repl:1>")
-            && err.contains("re-running phrase <repl:1>"),
+            && err.contains("<repl:2>")
+            && err.contains("re-running phrase <repl:2>"),
         "expected refusal and replay notice in stderr:\n{err}"
     );
 }
@@ -310,6 +319,7 @@ fn go_replay_unchanged_prefix_reuses_cache_and_rebuilds_at_least_5x_faster_than_
 #[ignore = "needs Go toolchain"]
 fn go_replay_matches_vm_supports_handle_provide_and_wraps_toolchain_errors() {
     let phrases = [
+        "import Platform",
         "let x = 10",
         "add_x : Int -> Int\nlet add_x = (x +)",
         "let x = 100",
@@ -396,6 +406,12 @@ fn go_replay_matches_vm_supports_handle_provide_and_wraps_toolchain_errors() {
 #[ignore = "needs Go toolchain"]
 fn go_replay_interrupt_runs_finalizer_and_preserves_earlier_bindings() {
     let mut go = open_pinned_go_engine(Vec::new(), Duration::from_secs(3));
+    for module in ["Duration", "Effect", "File", "Platform"] {
+        assert!(matches!(
+            eval_ok(&mut go, &format!("import {module}")),
+            EngineResponse::Output { .. }
+        ));
+    }
     assert!(matches!(
         eval_ok(&mut go, "let keep = 77"),
         EngineResponse::Output { .. }

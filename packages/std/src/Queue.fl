@@ -3,6 +3,8 @@
 /// ended, takes drain what is left and then give `None`.
 module Queue exposing (..)
 
+import NonEmpty
+
 @lang queue
 /// A queue of messages of `a` that may fail with an error of `e`.
 type Queue (e : ErrorRow) a

@@ -189,6 +189,8 @@ fn a_native_type_crosses_a_binding_uncopied() {
 const COLL: &str = "\
 module Probe exposing (Coll, Wit, remap, union)
 
+import Std.Base exposing (Semigroup(..))
+
 type Wit a = Wit (a -> Bool)
   @native when js || go
 

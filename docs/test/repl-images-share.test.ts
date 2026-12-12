@@ -62,6 +62,7 @@ test("share link codec round-trips compressed phrases + backend and rejects bina
   const url = await buildReplShareUrl("https://flick.example/flick-lang/repl/", {
     backend: "js",
     phrases,
+    packages: ["std", "http"],
   });
   const parsedUrl = new URL(url);
   assert.ok(parsedUrl.hash.startsWith(`#${SHARE_PARAM}=`));
@@ -74,8 +75,20 @@ test("share link codec round-trips compressed phrases + backend and rejects bina
     session: {
       backend: "js",
       phrases,
+      packages: ["std", "http"],
     },
   });
+
+  // A link from before the package picker selects `std`; a malformed selection is no link.
+  const legacy = gzipSync(Buffer.from(JSON.stringify({ v: 1, backend: "vm", phrases: ["1 + 1"] })))
+    .toString("base64url");
+  assert.deepEqual(await decodeReplShareHash(`#session=${legacy}`), {
+    status: "ok",
+    session: { backend: "vm", phrases: ["1 + 1"], packages: ["std"] },
+  });
+  const malformed = gzipSync(Buffer.from(JSON.stringify({ v: 1, backend: "vm", phrases: [], packages: "http" })))
+    .toString("base64url");
+  assert.deepEqual(await decodeReplShareHash(`#session=${malformed}`), { status: "invalid" });
 
   // Empty or unrelated hash returns status: "none".
   assert.deepEqual(await decodeReplShareHash(""), { status: "none" });
@@ -105,16 +118,16 @@ test("share link codec round-trips compressed phrases + backend and rejects bina
 
   // Oversized input is rejected on both encode and decode.
   const huge = "x".repeat(MAX_SHARE_BYTES + 1024);
-  await assert.rejects(() => encodeReplSharePayload({ backend: "vm", phrases: [huge] }), RangeError);
+  await assert.rejects(() => encodeReplSharePayload({ backend: "vm", phrases: [huge], packages: ["std"] }), RangeError);
   assert.deepEqual(await decodeReplShareHash(`#session=${"a".repeat(MAX_SHARE_BYTES + 10)}`), {
     status: "too-large",
   });
 
   // Hash helper matches URL hash.
-  const hashOnly = await buildReplShareHash({ backend: "vm", phrases: ["1 + 2"] });
+  const hashOnly = await buildReplShareHash({ backend: "vm", phrases: ["1 + 2"], packages: [] });
   assert.deepEqual(await decodeReplShareHash(hashOnly), {
     status: "ok",
-    session: { backend: "vm", phrases: ["1 + 2"] },
+    session: { backend: "vm", phrases: ["1 + 2"], packages: [] },
   });
 });
 
@@ -172,8 +185,10 @@ test("ReplSessionHost saves/loads named images, refuses version/hash mismatches 
             compilerVersion: currentVersion,
             compilerHash: currentHash,
             memoryIrHash: hashIr,
+            offeredPackages: ["std", "http"],
           } satisfies VmInitResult);
         }
+        if (req.action === "select_packages") return reply(req.packages);
         if (req.action === "switch_backend") return reply({ backend: req.backend });
         if (req.action === "reset") {
           savedPhrases = [];
@@ -671,6 +686,8 @@ test("compiled wasm ReplSession + ReplVmSession round-trip live Ref state and ph
 
   const session1 = new compilerMod.ReplSession();
   const vm1 = new vmMod.ReplVmSession();
+  // `Ref` is a module of `std` that its prelude does not bring
+  assert.equal((JSON.parse(session1.submit("import Ref")) as { ok: boolean }).ok, true);
   assert.equal(runVmExpr(session1, vm1, "let! counter = Ref.make 10").kind, "letBang");
   assert.equal(runVmExpr(session1, vm1, "Ref.update counter (+ 32)").kind, "value");
 
@@ -689,7 +706,7 @@ test("compiled wasm ReplSession + ReplVmSession round-trip live Ref state and ph
   const metaJson = JSON.parse(session2.import_image_meta(metaBytes)) as {
     phrases: ReadonlyArray<{ source: string }>;
   };
-  assert.equal(metaJson.phrases.length, 2);
+  assert.equal(metaJson.phrases.length, 3);
   assert.equal((JSON.parse(session2.type_of("counter")) as { text: string }).text, "Ref Int");
 
   const readBack = runVmExpr(session2, vm2, "Ref.get counter") as {
@@ -701,4 +718,54 @@ test("compiled wasm ReplSession + ReplVmSession round-trip live Ref state and ph
 
   vm1.shutdown();
   vm2.shutdown();
+});
+
+test("an autosaved session comes back seeing the packages it selected; one from before the picker sees std", async () => {
+  const selections: Array<ReadonlyArray<string>> = [];
+  const makeVmWorker = (): WorkerPort<VmWorkerRequest, VmWorkerEvent> => {
+    const port: WorkerPort<VmWorkerRequest, VmWorkerEvent> = {
+      onmessage: null,
+      onerror: null,
+      terminate() {},
+      postMessage(req: VmWorkerRequest) {
+        const reply = (result: unknown): void => {
+          queueMicrotask(() => port.onmessage?.({ data: { id: req.id, ok: true, result } } as MessageEvent<VmWorkerEvent>));
+        };
+        if (req.action === "init") {
+          if (req.packages !== undefined) selections.push(req.packages);
+          return reply({ ready: true, compilerVersion: "0.3.0", compilerHash: "", memoryIrHash: "", offeredPackages: ["std", "stream", "http"] } satisfies VmInitResult);
+        }
+        if (req.action === "select_packages") {
+          selections.push(req.packages);
+          // the compiler adds what the selection uses
+          return reply(req.packages.includes("http") ? ["std", "stream", "http"] : req.packages);
+        }
+        return reply({});
+      },
+    };
+    return port;
+  };
+  const storage = createMemoryReplStorage();
+  const cell = { id: 1, input: "1 + 1", backend: "vm" as const, tag: "value", formatted: "2 : Int", value_text: "2", display_type: "Int", foldable: false, fold_summary: "", fold_full: "", stdout: "", stderr: "", message: "" };
+
+  const first = new ReplSessionHost({ storage, createVmWorker: makeVmWorker });
+  assert.deepEqual(await first.offeredPackages(), ["std", "stream", "http"]);
+  assert.deepEqual(first.packages, ["std"]);
+  assert.deepEqual(await first.selectPackages(["std", "http"]), ["std", "stream", "http"]);
+  assert.equal(await first.saveAutosaveSession([cell], ["1 + 1"]), true);
+  first.dispose();
+
+  const second = new ReplSessionHost({ storage, createVmWorker: makeVmWorker });
+  await second.restoreAutosavedSession("en");
+  assert.deepEqual(second.packages, ["std", "stream", "http"]);
+  second.dispose();
+
+  const loaded = await storage.loadAutosave();
+  assert.ok(loaded.ok && loaded.value !== null);
+  const { packages: _, ...legacy } = loaded.value;
+  await storage.saveAutosave(legacy);
+  const third = new ReplSessionHost({ storage, createVmWorker: makeVmWorker });
+  await third.restoreAutosavedSession("en");
+  assert.deepEqual(third.packages, ["std"]);
+  third.dispose();
 });

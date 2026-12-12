@@ -184,6 +184,10 @@ fn source_list_stored_callback_preserves_lexical_owner() {
     let modules = run::compile_source(
         r#"
 module App.Main exposing (main)
+
+import Arena
+import Host
+import Platform
 service Read =
   read : Unit ->{} String
 layer : Layer none none {Read}
@@ -309,6 +313,10 @@ fn source_foreign_alias_keeps_declared_scheme_and_raw_activation() {
     let modules = run::compile_source(
         r#"
 module App.Main exposing (main)
+
+import Host
+import Arena
+import Platform
 main : Unit ->{Host.Console} Unit
 let main () = scope {
   let make = Arena.make

@@ -27,6 +27,7 @@ instance MonadState m s => MonadState (Wrap m) s =
     let main = "module App.Main exposing (save)
 
 import App.Box exposing (Box)
+import File
 
 save : String ->{Async, File.FileSystem; e} Unit
 let save path =
@@ -113,6 +114,8 @@ instance MonadTrans MaybeT =
 #[test]
 fn generated_url_companion_hover_keeps_its_type_and_navigation() {
     let source = "module App.Pages exposing (home)
+
+import Route
 
 /// Pages of this application.
 type Page = Home | User Float

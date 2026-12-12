@@ -216,6 +216,9 @@ const setupMtl = (root, runtime) => {
 
 const SMALL_SOURCE = `module Main exposing (sum, main)
 
+import Host
+import Platform
+
 sum : Int -> Int -> Int
 let rec sum acc n =
   if n <= 0 then acc else sum (acc + n) (n - 1)
@@ -246,6 +249,9 @@ target = "go"
 
 [tools]
 "flick/go" = ["go"]
+
+[dependencies]
+std = "0.3.0"
 `
       : `schema-version = 1
 
@@ -261,6 +267,9 @@ target = "js"
 
 [target.js]
 runtime = "${runtime}"
+
+[dependencies]
+std = "0.3.0"
 `;
   writeFileSync(path.join(dir, "flick.toml"), toml);
   if (target === "js") {

@@ -4,6 +4,7 @@ import Bytes
 import Plugin.Bindings as B
 import Plugin.Quote as Quote
 import Plugin.Source as Source
+import Test
 
 span : UInt32 -> UInt32 -> B.Span
 let span start end = { start = start; end = end }

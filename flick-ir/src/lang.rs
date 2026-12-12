@@ -13,6 +13,9 @@ pub struct LangItem {
     pub namespace: Namespace,
     /// The entity's name; a module's own, for an item that is a module.
     pub name: String,
+    /// The official package that provides the role, as [`Lang::package`]
+    /// names it; none for a role of the language.
+    pub package: Option<String>,
 }
 
 /// The names a lang item is among.
@@ -30,7 +33,8 @@ pub enum Namespace {
 pub const STRUCTURAL: [Lang; 4] = [Lang::Eq, Lang::Ord, Lang::Hash, Lang::Show];
 
 macro_rules! lang_items {
-    ($($item:ident = $name:literal,)* $(; $($checked:ident = $checked_name:literal,)*)?) => {
+    ($($item:ident = $name:literal $(in $package:literal)?,)*
+     $(; $($checked:ident = $checked_name:literal $(in $checked_package:literal)?,)*)?) => {
         /// A lang item, spelled in snake case after `@lang`.
         #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
         pub enum Lang {
@@ -43,9 +47,20 @@ macro_rules! lang_items {
             pub const BACKEND: &[Lang] = &[$(Lang::$item,)*];
             pub const ALL: &[Lang] = &[$(Lang::$item,)* $($(Lang::$checked,)*)?];
             const NAMES: &[&str] = &[$($name,)* $($($checked_name,)*)?];
+            const PACKAGES: &[Option<&str>] = &[
+                $(lang_items!(@package $($package)?),)*
+                $($(lang_items!(@package $($checked_package)?),)*)?
+            ];
 
             pub fn name(self) -> &'static str {
                 Self::NAMES[self as usize]
+            }
+
+            /// The official package that alone declares the role, or none
+            /// for a role of the language, which the language's own modules
+            /// always declare.
+            pub fn package(self) -> Option<&'static str> {
+                Self::PACKAGES[self as usize]
             }
 
             pub fn from_name(name: &str) -> Option<Lang> {
@@ -56,8 +71,18 @@ macro_rules! lang_items {
             }
         }
     };
+    (@package) => {
+        None
+    };
+    (@package $package:literal) => {
+        Some($package)
+    };
 }
 
+// A role is the language's, or `in` the official package that provides it:
+// a typing, derive, lowering or block rule of that package, which is a
+// diagnostic where a program uses it without the package, or an optimization
+// that leaves ordinary code without it.
 lang_items! {
     // the module whose names every module sees unqualified
     Prelude = "prelude",
@@ -77,7 +102,9 @@ lang_items! {
     UInt64 = "uint64",
     Float32 = "float32",
     String = "string",
-    Bytes = "bytes",
+    // a representation, but `std` declares the type as long as its module
+    // has the functions
+    Bytes = "bytes" in "std",
     Unknown = "unknown",
     JsValue = "js_value",
     List = "list",
@@ -102,31 +129,31 @@ lang_items! {
     // what may suspend, which the runtime's scheduler handles at the root
     Async = "async",
     Setup = "setup",
-    AtomRead = "atom_read",
+    AtomRead = "atom_read" in "ui",
     // what `ui` and atoms are made of, which their checks name
-    Atom = "atom",
-    AtomWritable = "atom_writable",
-    AtomBrowser = "atom_browser",
-    AtomFamily = "atom_family",
-    ReactivityAtom = "reactivity_atom",
-    ReactivityWritable = "reactivity_writable",
-    AtomWrite = "atom_write",
-    AtomRegistry = "atom_registry",
-    UiView = "ui_view",
-    UiHandler = "ui_handler",
-    UiComponent = "ui_component",
-    Action = "action",
-    View = "view",
-    EventExhaust = "event_exhaust",
-    EventLatest = "event_latest",
-    EventQueue = "event_queue",
-    EventConcurrent = "event_concurrent",
-    ActionQueue = "action_queue",
-    ActionConcurrent = "action_concurrent",
-    Serializable = "serializable",
-    SerializableFamily = "serializable_family",
-    SerializableTask = "serializable_task",
-    SerializableResult = "serializable_result",
+    Atom = "atom" in "ui",
+    AtomWritable = "atom_writable" in "ui",
+    AtomBrowser = "atom_browser" in "ui",
+    AtomFamily = "atom_family" in "ui",
+    ReactivityAtom = "reactivity_atom" in "ui",
+    ReactivityWritable = "reactivity_writable" in "ui",
+    AtomWrite = "atom_write" in "ui",
+    AtomRegistry = "atom_registry" in "ui",
+    UiView = "ui_view" in "ui",
+    UiHandler = "ui_handler" in "ui",
+    UiComponent = "ui_component" in "ui",
+    Action = "action" in "ui",
+    View = "view" in "ui",
+    EventExhaust = "event_exhaust" in "ui",
+    EventLatest = "event_latest" in "ui",
+    EventQueue = "event_queue" in "ui",
+    EventConcurrent = "event_concurrent" in "ui",
+    ActionQueue = "action_queue" in "ui",
+    ActionConcurrent = "action_concurrent" in "ui",
+    Serializable = "serializable" in "ui",
+    SerializableFamily = "serializable_family" in "ui",
+    SerializableTask = "serializable_task" in "ui",
+    SerializableResult = "serializable_result" in "ui",
     ServiceImpl = "service_impl",
     Option = "option",
     Result = "result",
@@ -147,7 +174,7 @@ lang_items! {
     Show = "show",
     Iterable = "iterable",
     Awaitable = "awaitable",
-    Stream = "stream",
+    Stream = "stream" in "stream",
     Numeric = "numeric",
     Integer = "integer",
     Floating = "floating",
@@ -162,7 +189,7 @@ lang_items! {
     Overlay = "overlay",
     MapFields = "map_fields",
     Labels = "labels",
-    PathParams = "path_params",
+    PathParams = "path_params" in "http",
     // what scopes and fibers own
     Owner = "owner",
     Outlives = "outlives",
@@ -205,8 +232,8 @@ lang_items! {
     ScopeRun = "scope_run",
     ScopeCurrent = "scope_current",
     Pure = "pure",
-    OptionBind = "option_bind",
-    ResultBind = "result_bind",
+    OptionBind = "option_bind" in "std",
+    ResultBind = "result_bind" in "std",
     OrdLt = "ord_lt",
     OrdLe = "ord_le",
     OrdGt = "ord_gt",
@@ -214,24 +241,27 @@ lang_items! {
     SeqFrom = "seq_from",
     SeqRange = "seq_range",
     SeqRangeTo = "seq_range_to",
-    SeqMap = "seq_map",
-    SeqFilter = "seq_filter",
-    SeqFlatMap = "seq_flat_map",
-    SeqTake = "seq_take",
+    SeqMap = "seq_map" in "std",
+    SeqFilter = "seq_filter" in "std",
+    SeqFlatMap = "seq_flat_map" in "std",
+    SeqTake = "seq_take" in "std",
     SeqToList = "seq_to_list",
-    ListMap = "list_map",
-    ListFilter = "list_filter",
+    // `std`'s own `Seq.to_list`, which fusion takes in as it does the
+    // language's `seq_to_list`
+    SeqCollect = "seq_collect" in "std",
+    ListMap = "list_map" in "std",
+    ListFilter = "list_filter" in "std",
     RecordLabel = "record_label",
-    WireCodec = "wire_codec",
-    CodecJson = "codec_json",
+    WireCodec = "wire_codec" in "http",
+    CodecJson = "codec_json" in "std",
     // what a server fn needs and serves as, which E009 and E011 name
-    Server = "server",
-    ServerFunction = "server_function",
-    ServerGuarded = "server_guarded",
+    Server = "server" in "rpc",
+    ServerFunction = "server_function" in "rpc",
+    ServerGuarded = "server_guarded" in "rpc",
     // the live page, which a view's render does not reach
-    UiDocument = "ui_document",
-    FloatInfinity = "float_infinity",
-    FloatNan = "float_nan",
+    UiDocument = "ui_document" in "ui",
+    FloatInfinity = "float_infinity" in "std",
+    FloatNan = "float_nan" in "std",
     LayerMerge = "layer_merge",
     // the class the compiler gives every enum an instance of
     Enum = "enum",
@@ -239,10 +269,10 @@ lang_items! {
     TypeEq = "type_eq",
     CallSite = "call_site",
     // the class `deriving Generic` gives an instance of, and its representation
-    Generic = "generic",
-    GenericSum = "generic_sum",
-    GenericCon = "generic_con",
-    GenericField = "generic_field",
+    Generic = "generic" in "std",
+    GenericSum = "generic_sum" in "std",
+    GenericCon = "generic_con" in "std",
+    GenericField = "generic_field" in "std",
     TodoAt = "todo_at",
     EchoAt = "echo_at",
     AssertAt = "assert_at",
@@ -250,7 +280,7 @@ lang_items! {
     OwnedStorage = "owned_storage",
     BorrowOwned = "borrow_owned",
     BorrowRead = "borrow_read",
-    Queue = "queue",
+    Queue = "queue" in "std",
     Dup = "dup",
     Discard = "discard",
     Once = "once",
@@ -284,4 +314,6 @@ lang_items! {
     SymbolSplit = "symbol_split",
     ServicesHasName = "services_has_name",
     ErrorsHasName = "errors_has_name",
+    // the function a lint offers for `fun x -> x`
+    Identity = "identity" in "std",
 }

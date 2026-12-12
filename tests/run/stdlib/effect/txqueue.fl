@@ -3,6 +3,14 @@
 // queue fails or interrupts its takers.
 module App.Main exposing (main)
 
+import Duration
+import TxQueue
+import Tx
+import Host
+import Platform
+import Effect
+import NonEmpty
+
 type error Closed = Closed String
   deriving Show
 

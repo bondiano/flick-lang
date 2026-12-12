@@ -7,7 +7,7 @@ use serde_json::Value;
 
 use crate::{Session, path};
 
-const SOURCE: &str = "module Main exposing (answer, main)\n// привет 😀\nanswer : String\nlet answer = \"first\"\nmain : Unit ->{Host.Console} Unit\nlet main () = Platform.stdout_line answer\n";
+const SOURCE: &str = "module Main exposing (answer, main)\n\nimport Host\nimport Platform\n// привет 😀\nanswer : String\nlet answer = \"first\"\nmain : Unit ->{Host.Console} Unit\nlet main () = Platform.stdout_line answer\n";
 
 fn json(text: &str) -> Value {
     serde_json::from_str(text).expect("JSON")
@@ -275,13 +275,13 @@ fn reachable_builtins_cover_stdlib_imports_and_update_across_edits() {
     let cases = [
         (
             "list_option",
-            "module Main exposing (main, first_inc)\nimport List\nimport Option\nfirst_inc : List Int -> Int\nlet first_inc xs = Option.with_default 0 (List.head (List.map (+ 1) xs))\nmain : Unit ->{Host.Console} Unit\nlet main () = Platform.stdout_line (show (first_inc [1, 2]))\n",
+            "module Main exposing (main, first_inc)\nimport List\nimport Option\nimport Host\nimport Platform\nfirst_inc : List Int -> Int\nlet first_inc xs = Option.with_default 0 (List.head (List.map (+ 1) xs))\nmain : Unit ->{Host.Console} Unit\nlet main () = Platform.stdout_line (show (first_inc [1, 2]))\n",
             "_flick/Option.js",
             "_flick/Json.js",
         ),
         (
             "json",
-            "module Main exposing (main, ok_json)\nimport Json\nok_json : String -> Bool\nlet ok_json text =\n  match Json.parse text with\n  | Ok _ -> true\n  | Err _ -> false\nmain : Unit ->{Host.Console} Unit\nlet main () = Platform.stdout_line (show (ok_json \"42\"))\n",
+            "module Main exposing (main, ok_json)\nimport Json\nimport Host\nimport Platform\nok_json : String -> Bool\nlet ok_json text =\n  match Json.parse text with\n  | Ok _ -> true\n  | Err _ -> false\nmain : Unit ->{Host.Console} Unit\nlet main () = Platform.stdout_line (show (ok_json \"42\"))\n",
             "_flick/Json.js",
             "_flick/Ui.js",
         ),
@@ -293,17 +293,18 @@ fn reachable_builtins_cover_stdlib_imports_and_update_across_edits() {
         ),
         (
             "effect",
-            "module Main exposing (main)\nimport Effect\nmain : Unit ->{Async, Host.Console} Unit\nlet main () =\n  Effect.yield_now ()\n  Platform.stdout_line \"ok\"\n",
+            "module Main exposing (main)\nimport Effect\nimport Host\nimport Platform\nmain : Unit ->{Async, Host.Console} Unit\nlet main () =\n  Effect.yield_now ()\n  Platform.stdout_line \"ok\"\n",
             "_flick/Effect/Core.js",
             "_flick/Json.js",
         ),
     ];
     let mut session = Session::new();
+    session.select_packages(vec!["std".to_owned(), "ui".to_owned()]);
     for (name, source, expected_file, excluded_file) in cases {
         assert_reachable_emit_case(&mut session, name, source, expected_file, excluded_file);
     }
     // Re-export declarations stay available on demand without emitting all 262 builtins.
-    let reexport = "module Main exposing (main, map)\nimport List exposing (map)\nmain : Unit ->{Host.Console} Unit\nlet main () = Platform.stdout_line (show (List.length (map (+ 1) [1, 2])))\n";
+    let reexport = "module Main exposing (main, map)\nimport List exposing (map)\nimport Host\nimport Platform\nmain : Unit ->{Host.Console} Unit\nlet main () = Platform.stdout_line (show (List.length (map (+ 1) [1, 2])))\n";
     assert_eq!(json(&session.update(reexport)), serde_json::json!([]));
     let decls = json(&session.emit_declarations("debug"));
     assert_eq!(decls["declaration_entry"], "Main.d.ts");

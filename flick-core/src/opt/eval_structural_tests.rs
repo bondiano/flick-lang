@@ -7,6 +7,8 @@ use flick_backend_support::opt::eval::EvalConfig;
 const SOURCE: &str = "\
 module App exposing (pair, nested, record, inner, empty_part)
 
+import List
+
 pair : String
 let pair = show (Some 2, 0)
 

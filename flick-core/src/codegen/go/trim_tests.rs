@@ -10,7 +10,7 @@ use crate::codegen::go::go_module;
 #[test]
 fn hello_world_omits_unused_unit_guard_and_empty_module_init() {
     let out = build(
-        "module App exposing (main)\n\n\
+        "module App exposing (main)\n\nimport Host\nimport Platform\n\n\
          main : Unit ->{Host.Console} Unit\n\
          let main () =\n  Platform.stdout_line \"Hello from Flick\"\n",
     );
@@ -70,6 +70,9 @@ fn flickrt_free_module_omits_runtime_import() {
 fn trims_unused_local_guards_and_lowers_statement_discards_directly() {
     let go = app(r#"module App exposing (main)
 
+import Host
+import Platform
+
 service Log =
   info : String ->{} Unit
 
@@ -122,6 +125,9 @@ let main () =
 fn discarded_record_spreads_keep_all_operand_effects_in_order() {
     let go = app(r#"module App exposing (main)
 
+import Host
+import Platform
+
 source : String ->{Host.Console} { value : Int }
 let source label =
   Platform.stdout_line label
@@ -142,4 +148,16 @@ let main () =
         assert!(position > previous, "{go}");
         previous = position;
     }
+}
+
+#[test]
+fn explicit_unit_functions_take_only_the_execution_context() {
+    let go = app("module App exposing (main)\n\n\
+        import Host\nimport Platform\n\n\
+        answer : Unit -> Int\nlet answer () = 42\n\
+        apply : (Unit -> Int) -> Int\nlet apply f = f ()\n\
+        main : Unit ->{Host.Console} Unit\nlet main () = Platform.stdout_line (show (answer () + apply answer))\n");
+    assert!(go.contains("func F_App__main(fb *flickrt.Fiber)"), "{go}");
+    assert!(go.contains("func F_App__answer(fb *flickrt.Fiber)"), "{go}");
+    assert!(go.contains("F_App__answer(fb)"), "{go}");
 }

@@ -6,6 +6,14 @@
 // docs/formal/runtime.md: an interrupted fiber's timer stops with it.
 module App.Main exposing (main)
 
+import Host
+import Platform
+import Duration
+import Effect
+import Cause
+import Clock
+import Ref
+
 say : String ->{Host.Console} Unit
 let say = Platform.stdout_line
 

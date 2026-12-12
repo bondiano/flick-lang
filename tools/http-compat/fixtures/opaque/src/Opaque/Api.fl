@@ -2,6 +2,7 @@ module Opaque.Api exposing (transform_result_api, schema_opaque_api, schema_unkn
 
 import Codec
 import Schema
+import HttpApi
 
 type alias TagSlug = { slug : String }
   deriving Schema

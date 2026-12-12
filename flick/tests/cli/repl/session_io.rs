@@ -41,6 +41,8 @@ fn repl_save_writes_checked_module_and_runs_effects_once() {
             "--eval",
             "import File",
             "--eval",
+            "import Platform",
+            "--eval",
             "let f = (+ 1)",
             "--eval",
             "type Tag = Tag Int",

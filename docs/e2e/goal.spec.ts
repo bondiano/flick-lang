@@ -72,7 +72,7 @@ test("a todo in an expression type-checks with T022 but fails the check when it 
   await ready(page);
   const goal = page.locator(".fp-goal");
   await expect(goal).not.toContainText("T022");
-  await replaceSource(page, "module Main exposing (main, half)\n\nhalf : Float -> Float\nlet half x = todo\n\nmain : Unit ->{Host.Console} Unit\nlet main () = Platform.stdout_line (show (half 7.0))\n");
+  await replaceSource(page, "module Main exposing (main, half)\n\nimport Host\nimport Platform\n\nhalf : Float -> Float\nlet half x = todo\n\nmain : Unit ->{Host.Console} Unit\nlet main () = Platform.stdout_line (show (half 7.0))\n");
   await expect(goal).toContainText("A todo in an expression takes the type its place needs", { timeout: 30_000 });
   await expect(page.locator(".fp-status")).toContainText("Type-checked");
   await page.getByRole("button", { name: "Check answer", exact: true }).click();

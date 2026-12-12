@@ -105,6 +105,8 @@ const MULTI_APP_SRC: &str = r"module App exposing (main)
 
 import Types exposing (Status(..), Shape(..))
 import Worker
+import Host
+import Platform
 
 main : Unit ->{Host.Console} Unit
 let main () =
@@ -220,6 +222,9 @@ fn closed_adt_derived_ops_stay_typed_and_custom_instances_are_not_bypassed() {
     let out = build(
         r#"module App exposing (main)
 
+import Host
+import Platform
+
 type Shape = Dot | Circle Float | Rect Float Float
   deriving Eq, Ord, Hash, Show
 
@@ -322,6 +327,12 @@ let main () =
 fn closed_adt_erased_boundaries_and_release_optimization() {
     let src = r#"module App exposing (main, make_shape, area, make_res, read_res)
 
+import List
+import Int
+import Result
+import Host
+import Platform
+
 type Shape = Dot | Circle Float | Rect Float Float
 
 id_poly : a -> a
@@ -406,7 +417,7 @@ let main () =
 #[test]
 fn all_nullary_adt_unbox_omits_unused_switch_variable() {
     let out = build(
-        "module App exposing (main)\n\
+        "module App exposing (main)\n\nimport Host\nimport Platform\n\
          type Color = Red | Green | Blue\n\
          id_poly : a -> a\nlet id_poly x = x\n\
          is_red : Color -> Bool\nlet is_red c = c == Red\n\

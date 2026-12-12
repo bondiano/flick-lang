@@ -14,7 +14,7 @@ pub use target::{target, target_in};
 use flick_plugin::{Block, DeriveTarget};
 
 use std::collections::{BTreeMap, HashMap};
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 use super::expansion::{Expanded, Expansion};
 use super::render::render;
@@ -29,6 +29,7 @@ use crate::syntax::cst::{Element, Node, Token};
 use crate::syntax::kind::SyntaxKind as K;
 use crate::syntax::parse;
 use crate::types::{Thresholds, builtin_sources, is_type};
+use crate::world::PerWorld;
 
 /// A class a module declares with `@derive`, or a type such as `Schema`
 /// whose companions a plugin derives, and the package its attribute names,
@@ -41,7 +42,7 @@ pub struct Derived {
 
 /// The classes the built-in module `module` marks `@derive`, read once.
 pub fn builtin_derived(module: &str) -> &'static [Derived] {
-    static ALL: OnceLock<HashMap<&'static str, Vec<Derived>>> = OnceLock::new();
+    static ALL: PerWorld<HashMap<&'static str, Vec<Derived>>> = PerWorld::new();
     let all = ALL.get_or_init(|| {
         (builtin_sources().iter())
             .filter(|(_, text)| text.contains("@derive"))
@@ -266,6 +267,69 @@ fn source_checks(blocks: &[Expanded]) -> Vec<EditorBlock> {
         .collect()
 }
 
+/// Checks whether the first-party plugin head of `node` applies under `seen`;
+/// pushes `R021` or `P036` when an implicit head belongs to an undeclared or
+/// untrusted package.
+fn allow_std_head(
+    shared: &str,
+    file: FileId,
+    node: &Node,
+    seen: Option<&[&str]>,
+    diagnostics: &mut Vec<Diagnostic>,
+) -> bool {
+    let Some(token) = super::head_token(node) else {
+        return false;
+    };
+    let head = token.text(shared);
+    if !first_party::head_catalog().is_implicit(head) {
+        return false;
+    }
+    let Some(module) = first_party::metadata()
+        .heads
+        .iter()
+        .find(|h| h.head == head)
+        .map(|h| h.module.as_str())
+    else {
+        return true;
+    };
+    match first_party::applies(seen, module) {
+        Ok(()) => true,
+        Err(Some(owner)) => {
+            let at = Span::new(file, token.start, token.end);
+            let version = crate::DEFAULT_STD_VERSION;
+            diagnostics.push(
+                Diagnostic::error(
+                    codes::R021,
+                    format!(
+                        "the block `{head}` belongs to the package `{owner}`, which is not declared"
+                    ),
+                    at,
+                )
+                .with_fix(|| {
+                    (
+                        format!(
+                            "declare `{owner} = \"{version}\"` in `[dependencies]` of the manifest"
+                        ),
+                        Vec::new(),
+                    )
+                }),
+            );
+            false
+        }
+        Err(None) => {
+            let at = Span::new(file, token.start, token.end);
+            diagnostics.push(Diagnostic::error(
+                codes::P036,
+                format!(
+                    "the block `{head}` has no code: no official package this run trusts gives it"
+                ),
+                at,
+            ));
+            false
+        }
+    }
+}
+
 /// The code of each block of std's plugin in `tree`, as the loader expands
 /// it, into `blocks`: the blocks of the module, then those in the user's
 /// code of the ones the round before expanded, at most [`ROUNDS`] deep. One
@@ -285,10 +349,7 @@ fn std_blocks(
         return typed;
     };
     let (heads, aliases) = (&syntax.heads(), syntax.aliases());
-    let own = |n: &Node| {
-        let head = super::head_token(n);
-        head.is_some_and(|h| first_party::head_catalog().is_implicit(h.text(shared)))
-    };
+    let seen = syntax.packages.as_deref();
     let unexpanded = |n: &Node, why: &str| {
         let (start, end) = n.range();
         Diagnostic::error(codes::P036, why, Span::new(file, start, end))
@@ -298,7 +359,10 @@ fn std_blocks(
                 source: &dyn Fn(&Node) -> Option<BlockSource>,
                 diagnostics: &mut Vec<Diagnostic>| {
         let mut round = Vec::new();
-        for n in nodes.into_iter().filter(|n| own(n)) {
+        for n in nodes {
+            if !allow_std_head(shared, file, n, seen, diagnostics) {
+                continue;
+            }
             match source(n) {
                 Some(s) if s.closed() => round.push((n.clone(), s)),
                 Some(_) => diagnostics.push(unexpanded(n, "this block is not closed")),

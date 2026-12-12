@@ -3,6 +3,9 @@
 // given whole, and is the same value however it was made.
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 type Shape = Dot | Box { w : Int; h : Int; name : String }
   deriving Eq, Show
 

@@ -2,6 +2,17 @@
 // and `JsonPointer`, and `Inspectable`, `Formatter` and `Version`.
 module App.Main exposing (main)
 
+import Host
+import Platform
+import Optic
+import Codec
+import JsonPatch
+import Json
+import Inspectable
+import Formatter
+import JsonPointer
+import Version
+
 type alias Point = {
   x : Float
   y : Float

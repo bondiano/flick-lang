@@ -3,6 +3,8 @@
 module Main exposing (main)
 
 import HashMap
+import Host
+import Platform
 
 type alias Order = { category : String; cents : Int; paid : Bool }
 

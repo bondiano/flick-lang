@@ -3,6 +3,8 @@
 // so its type need not show it, even where the region has ended (`leak`).
 module App.ErrorRowsHeld exposing (..)
 
+import Ref
+
 type alias Path = String
 
 type File (s : Region)

@@ -1,6 +1,9 @@
 // Pure FLN parsing, formatting, spans, errors, and typed value helpers.
 module Language.Fln exposing (tests)
 
+import Fln
+import Test
+
 assert_roundtrip : String -> Fln.Value -> Test.Assertion
 let assert_roundtrip src expected =
   match Fln.parse src with

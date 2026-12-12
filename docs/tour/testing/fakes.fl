@@ -1,6 +1,7 @@
 module Main
 
 import Test exposing (expect, to)
+import Host
 
 ticket : Unit ->{Host.Clock, Host.Random} (Float, Float)
 let ticket () = (Host.Clock.current_time_millis (), Host.Random.next ())

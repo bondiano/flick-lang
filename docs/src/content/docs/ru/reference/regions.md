@@ -1,6 +1,6 @@
 ---
 title: "Регионы и захваты"
-source_hash: bd0469d7e12b3d88
+source_hash: d7b0a23a63b977d8
 ---
 
 `scope` освобождает полученные ресурсы, когда его тело завершается.
@@ -355,6 +355,7 @@ let retain_without_use () = scope {
 
 ```flick fail G002
 # import Arena
+# import Ref
 #
 read_after_close : Unit ->{} (Unit ->{} String)
 let read_after_close () = scope {
@@ -405,6 +406,8 @@ let read_after_close () = scope {
   при уникальном владении.
 
 ```flick
+import Ref
+
 type Node = Node String (Ref (Option Node))
 
 break_self_cycle : Unit ->{} Bool
@@ -524,6 +527,7 @@ FLICK-G002: this uses region `s`, which the expected type `Unit ->{Files; ReadEr
 
 ```flick
 # import File exposing (File, FileSystem, ReadError)
+# import Ref
 #
 read_later : forall s. File s -> (Eff {Async, FileSystem} {ReadError} String)^{s}
 let read_later file =
@@ -747,6 +751,8 @@ from_acquire :
 выпускают её значение наружу.
 
 ```flick
+# import ScopedRef
+#
 # type Conn
 #
 # ping : Conn^c ->{} String
@@ -787,6 +793,8 @@ let with_use r =
 квалификатор из того, что держит её значение.
 
 ```flick
+# import Resource
+#
 # type Conn
 # connect : String ->{} Conn
 # foreign effect connect from "./conn.js" "connect"

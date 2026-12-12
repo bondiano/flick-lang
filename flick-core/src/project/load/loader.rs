@@ -5,16 +5,26 @@ use super::{
     Diagnostic, Edit, Loaded, Loader, ModuleSyntax, Path, PathBuf, Root, Severity, Span, codes,
     expected_name, io, module_path,
 };
-use crate::project::{COMPANION, COMPANIONS, companion_module, companion_of};
+use crate::implicit_packages::STD;
+use crate::project::{COMPANION, COMPANIONS, PackageSelection, companion_module, companion_of};
 use crate::resolve::{self, Header, Import, Interface, Item, ItemKind, TESTS};
 use crate::source::FileId;
 use crate::syntax::{self, Parse};
-use crate::types;
+use crate::types::{self, STD_PRELUDE};
 
 impl Loader<'_> {
     /// The interfaces of the built-in modules, in the mode of this run.
     pub(super) fn builtins(&self) -> &'static [Interface] {
         types::builtins_of(self.stages_by_class)
+    }
+
+    /// The built-in interface named `name`, including `Std.Prelude` when no
+    /// source `std` package is loaded from disk.
+    pub(super) fn built_in_interface(&self, name: &str) -> Option<&'static Interface> {
+        self.builtins()
+            .iter()
+            .find(|i| i.module == name)
+            .or_else(|| (name == STD_PRELUDE).then(types::std_prelude).flatten())
     }
 
     /// The diagnostics of the run without the warnings it does not report:
@@ -114,6 +124,10 @@ impl Loader<'_> {
                 .map(PathBuf::from);
         }
         let index = self.modules.len();
+        #[cfg(feature = "native-project")]
+        if companion.is_none() && matches!(root, Root::Source | Root::Test | Root::Proof) {
+            self.duplicate_of_package(&name, header.map_or(Span::new(file, 0, 0), |h| h.span));
+        }
         if !name.is_empty() {
             match self.by_name.get(&name) {
                 Some(&first) => {
@@ -136,12 +150,16 @@ impl Loader<'_> {
                 }
             }
         }
+        let mut syntax = companion_syntax(syntax, &name, file);
+        if name != STD_PRELUDE && self.imports_std_prelude(&root) {
+            syntax = with_std_prelude(&syntax, file);
+        }
         self.modules.push(Loaded {
             path: path.to_path_buf(),
             file,
             root,
             parse,
-            syntax: companion_syntax(syntax, &name, file),
+            syntax,
             name,
             expansion: None,
             editing: Vec::new(),
@@ -151,6 +169,107 @@ impl Loader<'_> {
             scope_of: None,
         });
         Ok(Some(index))
+    }
+
+    /// Whether the modules of `root` import `Std.Prelude`: those of the
+    /// project as its manifest says, and a file outside its roots that the
+    /// run names with them; those of a source package as its own; those of a
+    /// run without a project, or whose host selects `std`, when that `std`
+    /// has it.
+    fn imports_std_prelude(&self, root: &Root) -> bool {
+        #[cfg(feature = "native-project")]
+        if let Root::Package(name) = root {
+            return self.packages.imports_std_prelude(name);
+        }
+        // a host with an interactive package picker has no manifest of its
+        // own: its selection stands for one, and one without `std` has no
+        // prelude of it
+        if self.host.package_selection() == Some(PackageSelection::Picker)
+            && let Some(selected) = self.host.packages()
+        {
+            return selected.contains(&STD) && self.std_has_prelude();
+        }
+        // where no package loads, a host's selection stands for a made-up
+        // manifest: one without `std` has no prelude of it
+        #[cfg(not(feature = "native-project"))]
+        if let Some(selected) = self.host.packages() {
+            return selected.contains(&STD) && self.std_has_prelude();
+        }
+        match root {
+            // a run without a project has the host's graph: `std` with its prelude
+            Root::Other(_) if self.project.is_none() => self.std_has_prelude(),
+            _ => {
+                self.std_has_prelude()
+                    && self.project.is_some_and(|p| p.config.imports_std_prelude())
+            }
+        }
+    }
+
+    /// Whether the run's `std` has `Std.Prelude`: the package of the run, or
+    /// where no package loads, as in the playground, the built-in `std`.
+    #[cfg_attr(not(feature = "native-project"), allow(clippy::unused_self))]
+    fn std_has_prelude(&self) -> bool {
+        #[cfg(feature = "native-project")]
+        {
+            if self.packages.has(STD) {
+                return self.packages.std_has_prelude();
+            }
+            if self.host.package_selection() == Some(PackageSelection::Picker) {
+                return types::std_prelude().is_some();
+            }
+            false
+        }
+        #[cfg(not(feature = "native-project"))]
+        {
+            types::std_prelude().is_some()
+        }
+    }
+
+    /// A module of the project named like a module of a package it declares:
+    /// module paths are unique in a graph, so it does not shadow that one.
+    #[cfg(feature = "native-project")]
+    fn duplicate_of_package(&mut self, name: &str, at: Span) {
+        // a built-in module never loads from the package, so it shadows nothing
+        let Some(project) = self
+            .project
+            .filter(|_| !name.is_empty() && !super::imports::built_in(name))
+        else {
+            return;
+        };
+        let file = module_path(name);
+        let declared = (self.packages.libraries())
+            .filter(|(package, dir, _)| {
+                project
+                    .config
+                    .dependencies
+                    .iter()
+                    .any(|d| d.name == *package)
+                    && self.host.read(&dir.join(&file)).is_ok()
+            })
+            .find_map(|(package, _, _)| {
+                (project.config.dependencies.iter()).find(|d| d.name == package)
+            });
+        let Some(dependency) = declared else {
+            return;
+        };
+        let package = &dependency.name;
+        self.diagnostics.push(
+            Diagnostic::error(
+                codes::R002,
+                format!("module `{name}` is also a module of the package `{package}`"),
+                at,
+            )
+            .with_related(
+                dependency.span,
+                format!("`{package}` is declared here and provides `{name}`"),
+            )
+            .with_fix(|| {
+                (
+                    "rename the module: a module path names one module in a project and its packages",
+                    Vec::new(),
+                )
+            }),
+        );
     }
 
     pub(super) fn root_of(&self, path: &Path) -> Root {
@@ -219,6 +338,14 @@ impl Loader<'_> {
             _ => {}
         }
     }
+}
+
+/// The syntax of a module with `import Std.Prelude exposing (..)` among the
+/// imports it does not write.
+pub(super) fn with_std_prelude(syntax: &ModuleSyntax, file: FileId) -> Arc<ModuleSyntax> {
+    let mut syntax = syntax.clone();
+    syntax.import_implicitly(STD_PRELUDE, file);
+    Arc::new(syntax)
 }
 
 /// The syntax of a module named `name`, its own; of a test companion, with

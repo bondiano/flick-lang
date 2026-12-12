@@ -1,6 +1,6 @@
 ---
 title: "Generalization and monads"
-source_hash: f88f0dbe78f4eac4
+source_hash: 451dade3e313bc10
 ---
 
 ## Generalization in the presence of Ref
@@ -8,6 +8,8 @@ source_hash: f88f0dbe78f4eac4
 Generalization means that the type of a binding can be instantiated anew at each use. For `identity : forall a. a -> a`, two calls can independently choose `Float` and `String`. A single mutable cell must keep one content type. An explicit `forall` signature cannot make unsafe sharing of state acceptable.
 
 ```flick fail T003
+import Ref
+
 invalid : Unit ->{} String
 let invalid () =
   let cell = Ref.make None
@@ -22,6 +24,8 @@ The program is rejected: the write `Some 42` fixes the cell's content as `Option
 **Provably pure constructions of values** are generalized, only over variables that are not free in the environment and not tied to local skolems, region/capture obligations or ambiguous constraints. A binding without a signature gets no user-class constraints. The compiler-owned `Record.Overlay` relation is inferred and generalized for eligible local record-spread helpers, including intermediate merge results. Variables of other unsolved constraints, of number literals and those needed to resolve an operator stay monomorphic. For example, once the operands of `++` or `==` are known to be lists, their element type can still be generalized. Other constrained polymorphism needs a signature; top-level functions still require one. The result of a runtime binding is not generalized even with `->{}` (`FLICK-T013`), including in a covariant immutable type such as `Option a`. A full signature does not cancel these checks. Mutable containers are invariant. A trusted pure FFI must observe the same purity contract.
 
 ```flick
+import Ref
+
 make_empty : forall a. Unit ->{} Ref (Option a)
 let make_empty () =
   Ref.make None
@@ -52,6 +56,8 @@ let identity_again =
 The right-hand side `make_identity ()` is a call, not a syntactic value, but it is pure: no state is allocated, and the variable `a` is not captured from the environment. So `identity_again` is generalized.
 
 ```flick
+import Ref
+
 fresh_cell : forall a. Eff none none (Ref (Option a))
 let fresh_cell =
   task { Ref.make None }

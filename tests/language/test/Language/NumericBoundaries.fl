@@ -2,6 +2,12 @@
 // Expectations follow the language rules, including cleanup after a defect.
 module Language.NumericBoundaries exposing (tests)
 
+import Test
+import BigInt
+import Effect
+import Cause
+import Ref
+
 power : Int -> Int -> Int
 let power = (**)
 

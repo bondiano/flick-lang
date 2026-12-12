@@ -3,6 +3,9 @@
 module App.Main exposing (main)
 
 import Sql exposing (Pg)
+import BigDecimal
+import Host
+import Platform
 
 type UserId = UserId BigInt
 

@@ -4,6 +4,10 @@
 // and the hooks see them as the tests do.
 module App.FixturesTest
 
+import Resource
+import SynchronizedRef
+import Fixture
+
 type Conn = Conn String
 
 instance Resource.Close Conn =

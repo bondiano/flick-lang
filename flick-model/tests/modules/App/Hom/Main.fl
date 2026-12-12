@@ -3,6 +3,8 @@ module App.Hom.Main exposing (main)
 import App.Hom.Instances.Chosen as Chosen
 import App.Hom.Instances.Anonymous as Anonymous
 import App.Hom.Instances.Alias as Alias
+import Host
+import Platform
 
 main : Unit ->{Host.Console} Unit
 let main () =

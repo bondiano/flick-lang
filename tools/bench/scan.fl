@@ -2,6 +2,12 @@
 // list, and by the code unit at each place.
 module App.Main exposing (main)
 
+import Host
+import Platform
+import List
+import Option
+import String
+
 by_chars : String -> Bool
 let by_chars text =
   not (String.is_empty text) && List.all (_1 >= "0" && _1 <= "9") (String.chars text)

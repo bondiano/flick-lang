@@ -38,6 +38,11 @@ pub struct Analyzed {
     pub editing: Vec<EditorBlock>,
     /// The module with its plugin blocks expanded, when it has any.
     pub expansion: Option<Arc<Expansion>>,
+    /// The modules it imports with `exposing (..)` without writing the
+    /// imports: `Std.Prelude` in a project that declares `std`.
+    pub implicit: Vec<String>,
+    /// The official packages whose built-in modules it sees; `None`, all.
+    pub packages: Option<Vec<&'static str>>,
 }
 
 impl Analyzed {
@@ -61,6 +66,10 @@ impl Analyzed {
             interface,
             editing: loaded.editing.clone(),
             expansion: loaded.expansion.clone(),
+            implicit: (loaded.syntax.implicit.iter())
+                .map(|i| i.module.clone())
+                .collect(),
+            packages: loaded.syntax.packages.clone(),
         }
     }
 }
@@ -342,6 +351,7 @@ mod keep_ir_tests {
                 proof_dir: "proofs".into(),
                 entries: Vec::new(),
                 dependencies: Vec::new(),
+                std_prelude: true,
                 target_dependencies: Vec::new(),
                 package: None,
                 host: None,

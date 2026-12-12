@@ -10,6 +10,8 @@ module Requests.Api exposing (
   v2,
 )
 
+import HttpApi
+
 type alias NoteV1 = { title : String }
   deriving Schema
 

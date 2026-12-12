@@ -5,6 +5,8 @@ module App.Main exposing (main)
 
 import Bytes exposing (Bytes)
 import Codec
+import Host
+import Platform
 import Sql exposing (Sqlite)
 import Vm.Sqlite exposing (SqliteError(..))
 
@@ -194,9 +196,7 @@ let ints () =
   say ("sum some " ++ show (List.map .total ok_some))
   let miss_some = Vm.Sqlite.fetch (Sql.bind (sum_ints (Some 99)) { a = 10; b = 32 })
   say ("sum miss " ++ show (List.map .total miss_some))
-  try
-    ignore (Vm.Sqlite.fetch (Sql.bind (sum_ints None) { a = 2000000000; b = 2000000000 }))
-  with
+  try ignore (Vm.Sqlite.fetch (Sql.bind (sum_ints None) { a = 2000000000; b = 2000000000 })) with
   | Sql.DecodeError e -> say ("overflow " ++ e.column ++ ": " ++ e.message)
 
 /// An `INTEGER` stored in a column selected as `real` decodes as `Float`.
@@ -228,10 +228,18 @@ let blobs () =
   let id2 = Vm.Sqlite.fetch (Sql.bind add_blob { payload = hi; extra = None })
   say ("ids " ++ show (List.map .id id1) ++ " " ++ show (List.map .id id2))
   for row <- Vm.Sqlite.fetch (Sql.bind find_blob { payload = raw }) do {
-    say ("found " ++ show (Bytes.to_list row.payload) ++ " " ++ show (Option.map Bytes.to_list row.extra))
+    say
+      ("found "
+        ++ show (Bytes.to_list row.payload)
+        ++ " "
+        ++ show (Option.map Bytes.to_list row.extra))
   }
   for row <- Vm.Sqlite.fetch (Sql.bind all_blobs {}) do {
-    say ("all " ++ show (Bytes.to_list row.payload) ++ " " ++ show (Option.map Bytes.to_list row.extra))
+    say
+      ("all "
+        ++ show (Bytes.to_list row.payload)
+        ++ " "
+        ++ show (Option.map Bytes.to_list row.extra))
   }
   ignore (Vm.Sqlite.execute "DELETE FROM blobs" [])
   ignore (Vm.Sqlite.execute "INSERT INTO blobs (payload, extra) VALUES ('not-a-blob', NULL)" [])
@@ -240,8 +248,7 @@ let blobs () =
 
 /// A `via` codec refusing a parameter fails with `Sql.EncodeError` carrying
 /// the codec's message, and multiple failing parameters report the first.
-encode_refused :
-  Unit ->{Async, Vm.Sqlite.Sqlite, Host.Console; SqliteError, Sql.DecodeError} Unit
+encode_refused : Unit ->{Async, Vm.Sqlite.Sqlite, Host.Console; SqliteError, Sql.DecodeError} Unit
 let encode_refused () =
   ignore (Vm.Sqlite.execute
     "CREATE TABLE levels (id INTEGER PRIMARY KEY, first INTEGER NOT NULL, second INTEGER NOT NULL)"
@@ -322,9 +329,12 @@ let run args =
   | ["null"] -> provide Vm.Sqlite.memory { misfit "(NULL, NULL, 1, 0)" }
   | ["boolean"] -> provide Vm.Sqlite.memory { misfit "('odd', NULL, 1, 2)" }
   | ["multi-col"] -> provide Vm.Sqlite.memory { misfit "(NULL, NULL, -1, 2)" }
-  | ["multi-row"] ->
-    provide Vm.Sqlite.memory { misfit "('first', NULL, -1, 0), ('second', NULL, 1, 2)" }
-  | _ -> say "usage: typed | ints | int-real | blobs | encode-refused | tx | mistyped | refused | null | boolean | multi-col | multi-row"
+  | ["multi-row"] -> provide Vm.Sqlite.memory {
+    misfit "('first', NULL, -1, 0), ('second', NULL, 1, 2)"
+  }
+  | _ ->
+    say
+      "usage: typed | ints | int-real | blobs | encode-refused | tx | mistyped | refused | null | boolean | multi-col | multi-row"
 
 main : Unit ->{Host.Console, Host.Arguments, Async; AppError} Unit
 let main () =

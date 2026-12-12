@@ -7,6 +7,9 @@ module Contract.Api exposing (
   api,
 )
 
+import Codec
+import HttpApi
+
 type alias TagsBody = { tags : List String }
   deriving Schema
 

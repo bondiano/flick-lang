@@ -12,6 +12,7 @@ use crate::repl_tests::TestDriver;
 #[test]
 fn image_save_and_load_round_trip_preserves_live_heap() {
     let mut d = TestDriver::new(None);
+    assert_eq!(d.eval("import Ref")["kind"], "declaration");
     assert_eq!(d.eval("let! c = Ref.make 10")["kind"], "letBang");
     assert_eq!(d.eval("Ref.update c (+ 32)")["kind"], "value");
     let bytes = d.vm.save_image_native().expect("save_image");
@@ -38,6 +39,7 @@ fn image_save_and_load_round_trip_preserves_live_heap() {
 #[test]
 fn repl_image_round_trip_replaces_dirty_session_and_preserves_session_on_hash_mismatch() {
     let mut d = TestDriver::new(None);
+    assert_eq!(d.eval("import Ref")["kind"], "declaration");
     assert_eq!(d.eval("let! c = Ref.make 5")["kind"], "letBang");
     assert_eq!(d.eval("Ref.update c (+ 4)")["kind"], "value");
 

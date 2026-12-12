@@ -39,6 +39,8 @@ let open_body_json =
 
 const BLOCK_POLICIES_API_WIRE: &str = r#"module Lib.Wire exposing (Query, Patch, OpenBody, query_json, patch_json, open_body_json, update_item, api)
 
+import HttpApi
+
 type alias Query = { q : String; tag : Option String }
   deriving Schema
 

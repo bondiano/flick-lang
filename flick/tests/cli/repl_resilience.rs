@@ -232,6 +232,7 @@ task {
 #[test]
 fn timeout_interrupts_infinite_loop_runs_finalizer_once_and_keeps_bindings() {
     let script = "\
+import Platform
 let n = 41
 :set timeout 1s
 scope {

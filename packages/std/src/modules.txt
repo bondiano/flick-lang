@@ -1,11 +1,32 @@
 # Modules of std, in dependency order; imports name their source dependencies.
+# the classes and functions every module of a project with std sees, then
+# the modules of the language's own types
+Std.Base
+Ref
+String.Text
+String.Case
+String.NormalizeData
+String.Normalize
+String
+Float
+Int
+NonEmpty.Support
+NonEmpty
+Result
+List.Core
+Option
+List.Slice
+List.Search
+List.Transform
+List
+Seq
+Collections
+Validation
+# end of the values of the language's types
 Generic
 App
-Fiber
-Layer
 RawCause
 Failure
-Exit
 Markdown
 Chunk.Tree
 Chunk.Core
@@ -149,7 +170,6 @@ Metric
 Tracer
 # end of platform and observability
 # context, layers and requests
-Scope
 Fixture
 Layer.Trace
 LayerMap

@@ -11,6 +11,12 @@ use crate::types::ShortFunctions;
 
 const HEAD: &str = "module App.Main exposing (..)
 
+import Int
+import List
+import Option
+import String
+import Std.Base exposing (identity)
+
 type alias Item = { price : Float; name : String }
 
 type error Missing = Missing String
@@ -198,11 +204,13 @@ fn each_family_keeps_what_a_rewrite_would_change() {
     }
 }
 
-/// `Prelude.identity` is `let identity value = value`; the same declaration
+/// `Std.Base.identity` is `let identity value = value`; the same declaration
 /// of a module, which built-in modules never lint, is no `= identity`.
 #[test]
 fn a_module_of_its_own_identity_keeps_it() {
     let source = "module App.Main exposing (ints, main)
+
+import List
 
 identity : a -> a
 let identity value = value
@@ -263,7 +271,8 @@ fn other_lints_on_the_same_function_settle_with_it() {
     }
     // a module's own `identity` leaves T040 with no edit, not a hole alone
     let shadowed = format!(
-        "{HEAD}identity : Int -> Int\nlet identity x = x\n\nf : Bool -> Bool\nlet f = fun b -> if b then true else false\n"
+        "{}identity : Int -> Int\nlet identity x = x\n\nf : Bool -> Bool\nlet f = fun b -> if b then true else false\n",
+        HEAD.replace("import Std.Base exposing (identity)\n", "")
     );
     let out = canonical::fixed(&shadowed, analyze).expect("settles");
     assert!(

@@ -1,9 +1,14 @@
-// A constructor pattern through a module that does not export the
+// A constructor pattern through an imported module that does not export the
 // constructor: `Http.Server` imports `ServeError` but does not re-export it.
+// Name resolution reports the import's missing name, as for any import.
 module App.Patterns exposing (..)
+
+import Http.ServerError
+import Http.Server
 
 describe : Http.ServerError.ServeError -> String
 let describe failure =
   match failure with
   | Http.Server.ServeError message -> message
 //  ^^^^^^^^^^^^^^^^^^^^^^ FLICK-T001 `Http.Server` does not export constructor `ServeError`
+//  ^^^^^^^^^^^^^^^^^^^^^^ FLICK-R004 `Http.Server` does not export `ServeError`

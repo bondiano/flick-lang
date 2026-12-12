@@ -4,6 +4,7 @@
 
 mod download;
 mod plugin;
+pub(crate) mod seed;
 
 pub(crate) const PLUGIN_BUILD_STATE: &str = "FLICK_PLUGIN_BUILD_STATE";
 
@@ -15,15 +16,17 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::{env, fs};
 
+use flick_core::implicit_packages::is_implicit_package;
 use flick_core::project::config::{self, Dependency, Source};
 use flick_core::project::lock::{LOCK_FILE, Lock, Locked};
+use flick_core::project::trust::is_official_release;
 use flick_core::project::{self, CONFIG_FILE, store};
 use flick_core::source::SourceMap;
 #[cfg(feature = "wasm-backends")]
 use sha2::{Digest, Sha256};
 
 use crate::progress::Progress;
-use crate::saved;
+use crate::{saved, stdlib};
 
 /// How far `install` may go to get what the lock lacks.
 #[derive(Debug, Clone, Copy, Default)]
@@ -59,6 +62,10 @@ pub fn install(
         lock: Lock::default(),
         fetched: Vec::new(),
         seen: BTreeSet::new(),
+        official: (dependencies.iter())
+            .filter(|d| is_implicit_package(&d.name))
+            .map(|d| d.name.clone())
+            .collect(),
     };
     install.add(root, dependencies)?;
     let Install {
@@ -353,12 +360,22 @@ struct Install<'a> {
     fetched: Vec<String>,
     /// Libraries already followed, by directory.
     seen: BTreeSet<PathBuf>,
+    /// The official packages the project itself names.
+    official: BTreeSet<String>,
 }
 
 impl Install<'_> {
     /// The packages `dependencies` of the manifest in `dir` need, and theirs.
     fn add(&mut self, dir: &Path, dependencies: &[Dependency]) -> Result<(), String> {
         for dependency in dependencies {
+            if stdlib::stands_for(dependency) {
+                self.keep_pin(dependency);
+                continue;
+            }
+            // the project's official package serves its libraries too: a build has one of each
+            if dir != self.root && self.official.contains(&dependency.name) {
+                continue;
+            }
             let library = match &dependency.source {
                 Source::Path(path) => project::normalize(&dir.join(path)),
                 source => {
@@ -399,6 +416,17 @@ impl Install<'_> {
         Ok(())
     }
 
+    /// Keeps the pin the old lock has of `dependency`, which nothing fetches.
+    fn keep_pin(&mut self, dependency: &Dependency) {
+        let pinned = (self.old.packages.iter())
+            .find(|p| p.name == dependency.name && p.pins(&dependency.source));
+        if let Some(pin) = pinned
+            && !self.lock.packages.iter().any(|p| p.name == pin.name)
+        {
+            self.lock.packages.push(pin.clone());
+        }
+    }
+
     /// The pin of the fetched dependency `dependency`: the old one when its
     /// files are in the store, else what fetching it gives.
     fn locked(&mut self, dependency: &Dependency) -> Result<Locked, String> {
@@ -415,9 +443,41 @@ impl Install<'_> {
         }
         let reuse = !self.update.contains(name);
         let old = self.old.find(name, &dependency.source).filter(|_| reuse);
-        if let Some(old) = old.filter(|o| o.dir(self.store).exists()) {
+        if let Some(old) = old.filter(|o| fs::symlink_metadata(o.dir(self.store)).is_ok()) {
+            if is_official_release(name, &dependency.source) {
+                seed::verify_store_tree(&old.dir(self.store), &old.checksum)
+                    .map_err(|e| format!("dependency `{name}`: {e}"))?;
+            }
             self.lock.packages.push(old.clone());
             return Ok(old.clone());
+        }
+        if let Some(seeded) = seed::resolve_official(name, &dependency.source, self.store)
+            .map_err(|e| format!("dependency `{name}`: {e}"))?
+        {
+            if self.options.locked && old.is_none() {
+                return Err(format!(
+                    "`{name}` from `{}` is not in `{LOCK_FILE}`, and `--locked` leaves it as it is",
+                    dependency.source.key()
+                ));
+            }
+            if let Some(old) = old
+                && old.checksum != seeded.checksum
+            {
+                return Err(format!(
+                    "`{name}` from `{}` has other files than `{LOCK_FILE}` pins: it changed where it is \
+                     published; `flick update {name}` takes the new files",
+                    dependency.source.key()
+                ));
+            }
+            let locked = Locked {
+                name: name.clone(),
+                version: seeded.version,
+                source: seeded.source,
+                checksum: seeded.checksum,
+            };
+            self.fetched.push(name.clone());
+            self.lock.packages.push(locked.clone());
+            return Ok(locked);
         }
         if self.options.locked && old.is_none() {
             return Err(format!(
@@ -466,7 +526,7 @@ impl Install<'_> {
 }
 
 /// The `flick.toml` of the library in `dir`, when it has a valid one.
-fn manifest(dir: &Path) -> Option<config::Config> {
+pub(crate) fn manifest(dir: &Path) -> Option<config::Config> {
     let path = dir.join(CONFIG_FILE);
     let text = fs::read_to_string(&path).ok()?;
     let mut sources = SourceMap::default();

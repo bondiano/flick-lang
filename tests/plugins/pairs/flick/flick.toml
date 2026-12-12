@@ -8,6 +8,7 @@ version = "0.1.0"
 kind = "lib"
 
 [dependencies]
+std = "0.3.0"
 plugin-sdk = { path = "../../../../packages/plugin-sdk" }
 
 [build]

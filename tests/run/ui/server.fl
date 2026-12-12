@@ -2,6 +2,11 @@
 // each with its own value of the same atom, and a field shows its state.
 module App.Main exposing (main)
 
+import Atom
+import Ui.Server
+import Host
+import Platform
+
 settle : Unit ->{Async} Unit
 foreign settle from "./dom.mjs" "settle"
   arity 0

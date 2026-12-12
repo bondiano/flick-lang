@@ -3,6 +3,15 @@
 // element bound to no node is `Detached`.
 module App.Main exposing (main)
 
+import Action
+import Platform
+import Ui.Event
+import Host
+import RawCause
+import Failure
+import Ui.Dom
+import Atom
+
 setup : Unit ->{} Unit
 foreign setup from "./dom.mjs" "setup"
   arity 0

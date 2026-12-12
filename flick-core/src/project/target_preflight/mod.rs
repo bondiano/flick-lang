@@ -41,7 +41,7 @@ use crate::iface::Interface;
 use crate::ir::{ItemKind, Module, reach};
 use crate::project::Compilation;
 use crate::source::{SourceMap, Span};
-use crate::types::builtins_of;
+use crate::types::{builtins_of, implicit_package_of};
 
 /// A runner selected for an app entry, with its optional span in `flick.toml`.
 #[derive(Debug, Clone)]
@@ -271,7 +271,9 @@ impl Preflight<'_> {
                 "`{module}` (from package `{package}`) is not available in environment `{env_name}` (requires `{condition}`; active tags: {active}; path: {path})"
             ),
             Unavailable::EffectAdapter { module, item } => format!(
-                "`{module}.{item}` requires `effect || effect-adapter` (the optional `{}` adapter on JS `rt`, or `[target.js] runtime = \"effect\"`; active tags: {active}; path: {path})",
+                "`{module}.{item}`{} requires `effect || effect-adapter` (the optional `{}` adapter on JS `rt`, or `[target.js] runtime = \"effect\"`; active tags: {active}; path: {path})",
+                self.package_of(module)
+                    .map_or_else(String::new, |p| format!(" (from package `{p}`)")),
                 bindings::ADAPTER_PREFIX
             ),
         };
@@ -280,6 +282,16 @@ impl Preflight<'_> {
             None => Diagnostic::new(codes::P064, Severity::Error, message),
         };
         self.diagnostics.push(diag);
+    }
+
+    /// The package of the graph that owns `module`: an official one built
+    /// in, or a source package; `None` for the project's own.
+    fn package_of(&self, module: &str) -> Option<String> {
+        implicit_package_of(module).map(str::to_owned).or_else(|| {
+            (self.compilation.modules.iter())
+                .find(|m| m.name == module)
+                .and_then(|m| m.package.clone())
+        })
     }
 
     fn facades_of(&mut self, compiled_idx: usize) -> Vec<FacadeUse> {

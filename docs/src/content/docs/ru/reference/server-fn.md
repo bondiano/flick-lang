@@ -1,6 +1,6 @@
 ---
 title: "Серверные функции"
-source_hash: f2d4e761b6e9065d
+source_hash: 6b852d8fcdbc03e9
 ---
 
 `server fn` — функция, которая выполняется на сервере и которую любой код,
@@ -33,6 +33,8 @@ server fn place order =
 `String -> Float ->{Server.Server} String` принимает два параметра. Вызывающий код видит другой тип:
 
 ```flick
+# import Rpc
+#
 # type alias Order = { item : String; count : Float }
 # type error OutOfStock = OutOfStock String
 #
@@ -71,6 +73,9 @@ place : Order ->{; Rpc.ClientError, OutOfStock} String
 
 ```flick
 # import Server
+# import Rpc
+# import Host
+# import Platform
 # type alias Order = { item : String; count : Float }
 # type error OutOfStock = OutOfStock String
 #
@@ -114,6 +119,9 @@ let serve () = Server.handler [server App.Shop.place]
 ```flick
 # import Http.ServerRequest exposing (ServerRequest)
 # import Http.ServerResponse exposing (ServerResponse)
+# import Http.Router
+# import Http.Method
+# import Server
 #
 # route : (ServerRequest ->{} ServerResponse) -> Http.Router.Route none none
 let route = Http.Router.route (Some Http.Method.POST) Server.path _
@@ -149,6 +157,7 @@ let route = Http.Router.route (Some Http.Method.POST) Server.path _
 # import Http.ServerRequest exposing (ServerRequest)
 # import Http.ServerResponse exposing (ServerResponse)
 # import Server
+# import Http.Headers
 #
 service Session =
   user : Unit ->{} String

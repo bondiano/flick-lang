@@ -1,6 +1,7 @@
 module App.Main exposing (inside, leaked, stored)
 
 import App.Files exposing (FileSystem, OpenError, ReadError, read_later, reader)
+import Ref
 
 inside : String ->{FileSystem; OpenError, ReadError} String
 let inside path = scope {
@@ -21,5 +22,5 @@ let stored path =
     let file = FileSystem.open_scoped path
     Ref.set cell (Some (reader file))
   }
-//~ FLICK-G002 @14:3-14:18 this uses region `s`
-//~ FLICK-G002 @22:19-22:37
+//~ FLICK-G002 @15:3-15:18 this uses region `s`
+//~ FLICK-G002 @23:19-23:37

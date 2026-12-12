@@ -14,6 +14,8 @@ use flick_vm::reference::{Error, Heap, ProgramOutcome, Value, execute_program_ou
 const FUEL: u64 = 100_000;
 
 const SOURCE: &str = r#"module App.Scalars exposing (numbers, minimum, maximum, escaped, cold)
+
+import BigInt
 numbers : Unit -> String
 let numbers () =
   let converted : Float = into (7 : Int)

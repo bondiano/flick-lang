@@ -296,23 +296,24 @@ fn find_origin(invocation: &Invocation, module: &str, value: &str) -> Option<Spa
 }
 
 fn exporter_source(entry: &str, module: &str, value: &str, target: SchemaTarget) -> String {
-    let expr = match target {
-        SchemaTarget::JsonSchema => format!("Codec.json_schema \"{value}\" {module}.{value}"),
-        SchemaTarget::OpenApi => format!("HttpApi.openapi {module}.{value}"),
+    let (expr, http_api) = match target {
+        SchemaTarget::JsonSchema => (
+            format!("Codec.json_schema \"{value}\" {module}.{value}"),
+            "",
+        ),
+        SchemaTarget::OpenApi => (
+            format!("HttpApi.openapi {module}.{value}"),
+            "import HttpApi\n",
+        ),
     };
-    [
-        format!("module {entry} exposing (main)"),
-        String::new(),
-        format!("import {module}"),
-        String::new(),
-        "main : Unit ->{Host.Console} Unit".to_owned(),
-        "let main () =".to_owned(),
-        format!("  match {expr} with"),
-        "  | Ok doc -> Platform.stdout_write (\"OK\\n\" ++ doc)".to_owned(),
-        "  | Err (Codec.ExportError msg) -> Platform.stdout_write (\"ERR\\n\" ++ msg)".to_owned(),
-        String::new(),
-    ]
-    .join("\n")
+    format!(
+        "module {entry} exposing (main)\n\n\
+         import Codec\nimport Host\n{http_api}import Platform\nimport {module}\n\n\
+         main : Unit ->{{Host.Console}} Unit\n\
+         let main () =\n  match {expr} with\n  \
+         | Ok doc -> Platform.stdout_write (\"OK\\n\" ++ doc)\n  \
+         | Err (Codec.ExportError msg) -> Platform.stdout_write (\"ERR\\n\" ++ msg)\n"
+    )
 }
 
 pub(super) fn run(invocation: &Invocation) -> Result<Plan, Vec<Diagnostic>> {
@@ -508,7 +509,7 @@ mod tests {
 
     #[test]
     fn run_finds_declaration_span_and_avoids_module_collision() {
-        let wire = "module Lib.Wire exposing (item_json)\n\nitem_json : PureCodec Json Item\nlet item_json = Codec.json Item.schema\n";
+        let wire = "module Lib.Wire exposing (item_json)\n\nimport Codec\n\nitem_json : PureCodec Json Item\nlet item_json = Codec.json Item.schema\n";
         let inv = invocation(
             "Lib.Wire.item_json",
             "json-schema-2020-12",

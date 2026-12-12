@@ -78,6 +78,10 @@ entry = "App.Main"
 source-dir = "src"
 test-dir = "test"
 
+[dependencies]
+std = "0.3.0"
+cli = "0.3.0"
+
 [build]
 out-dir = "dist"
 profile = "debug"
@@ -121,7 +125,11 @@ let greet name = "Hello, " ++ name ++ "!"
 === src/App/Main.fl ===
 module App.Main exposing (main)
 
+import App
 import App.Greeting exposing (greet)
+import Cli
+import Host
+import Platform
 
 command : Cli.Command {Host.Console} none
 let command = cli "demo" {

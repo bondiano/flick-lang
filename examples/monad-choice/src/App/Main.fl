@@ -9,6 +9,8 @@ import Deploy.Domain exposing (Constraints, Tier(..))
 import Deploy.Interpreters as Interpreters
 import Host
 import Terminal
+import Platform
+import App
 
 refined type NonNegativeInt = Int where fun n -> n >= 0
   deriving Cli.Value

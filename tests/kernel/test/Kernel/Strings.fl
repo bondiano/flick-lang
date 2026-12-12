@@ -6,6 +6,9 @@
 // computes them, not the compiler.
 module Kernel.Strings exposing (tests)
 
+import Test
+import Bytes
+
 same : a -> a
 let same = identity
 

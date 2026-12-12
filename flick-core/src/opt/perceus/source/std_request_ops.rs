@@ -100,7 +100,7 @@ fn from_effect_template(b: &ExprBuilder) -> Expr {
                 b.let_("tasks", tasks),
                 b.let_(
                     "_xs",
-                    b.app(b.global("Prelude", "parallel_exits"), b.loc("tasks")),
+                    b.app(b.global("Std.Base", "parallel_exits"), b.loc("tasks")),
                 ),
             ],
             b.unit(),
@@ -238,7 +238,7 @@ fn race_template(b: &ExprBuilder) -> Expr {
     let run_all = b.lam(
         &["es", "k"],
         b.app2(
-            b.global("Prelude", "race_success"),
+            b.global("Std.Base", "race_success"),
             b.task(b.app2(b.loc("ra"), b.loc("es"), b.loc("k"))),
             b.task(b.app2(b.loc("rb"), b.loc("es"), b.loc("k"))),
         ),

@@ -7,6 +7,7 @@ import Pairs.State as State
 import Plugin.Bindings as B
 import Pairs.Hooks as Hooks
 import Pairs.Path as Path
+import Test
 
 tests : List Test.Test
 let tests = [

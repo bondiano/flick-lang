@@ -17,6 +17,11 @@ use serde_json::Value;
 
 const HOOKS: &str = r#"module App.Test
 
+import Duration
+import Effect
+import Platform
+import Test
+
 suite "outer" {
   before_all { Platform.stdout_line "before_all outer" }
   before_each { Platform.stdout_line "before_each outer" }
@@ -59,6 +64,10 @@ let minutes n = Result.with_default Duration.zero (Duration.minutes n)
 
 const HUNG: &str = r#"module App.Test
 
+import Duration
+import Effect
+import Platform
+
 suite "setup" {
   before_all { Effect.sleep (minutes 60) }
   after_all { Platform.stdout_line "after_all setup" }
@@ -78,6 +87,10 @@ let minutes n = Result.with_default Duration.zero (Duration.minutes n)
 
 const INTERRUPTED: &str = r#"module App.Test
 
+import Duration
+import Effect
+import Platform
+
 suite "long" {
   after_all { Platform.stdout_line "after_all ran" }
   after_each { Platform.stdout_line "after_each ran" }
@@ -91,7 +104,8 @@ suite "long" {
 /// A library whose tests are `test`, run on `effect`'s engine.
 pub fn library(name: &str, effect: &str, test: &str) -> PathBuf {
     let manifest = format!(
-        "schema-version = 1\n\n[tools]\n\"flick/go\" = [\"go\"]\n\n[project]\nkind = \"lib\"\n\n[target.js]\nruntime = \"{effect}\"\n"
+        "schema-version = 1\n\n[tools]\n\"flick/go\" = [\"go\"]\n\n[project]\nkind = \"lib\"\n\n[target.js]\nruntime = \"{effect}\"\n{}",
+        common::PACKAGES
     );
     project(
         name,

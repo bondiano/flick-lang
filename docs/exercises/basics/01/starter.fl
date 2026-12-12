@@ -1,5 +1,8 @@
 module Main exposing (main, fizzbuzz)
 
+import Host
+import Platform
+
 fizzbuzz : Int -> String
 let fizzbuzz n = if n % 15 == 0 then "FizzBuzz"
 

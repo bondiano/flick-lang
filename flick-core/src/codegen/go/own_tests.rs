@@ -6,6 +6,9 @@ use super::tests::{app, build};
 fn a_nullary_constructor_stores_its_evidence_instead_of_instantiating_data() {
     let go = app(r"module App exposing (main)
 
+import Host
+import Platform
+
 class Gate a =
   allow : a -> Bool
 
@@ -34,6 +37,9 @@ let main () = Platform.stdout_line (show (equal Flag OtherFlag))
 fn a_constructor_given_as_a_function_captures_its_evidence() {
     let go = app(r"module App exposing (main)
 
+import Host
+import Platform
+
 class Gate a =
   allow : a -> Bool
 
@@ -61,7 +67,7 @@ let main () = Platform.stdout_line (show (allowed (constructor () 1)))
 #[test]
 fn a_constructor_with_fields_of_the_program_has_a_go_type_of_its_own() {
     let out = build(
-        "module App exposing (main)\n\n\
+        "module App exposing (main)\n\nimport Host\nimport Platform\n\n\
          type Shape = Dot | Circle Float | Rect Float Float | Group (List Shape)\n\n\
          area : Shape -> Float\n\
          let rec area shape =\n  match shape with\n  | Dot -> 0.0\n  | Circle r -> r\n  | Rect w h -> w * h\n  | Group _ -> 0.0\n\n\
@@ -114,7 +120,7 @@ fn a_constructor_with_fields_of_the_program_has_a_go_type_of_its_own() {
 #[test]
 fn a_record_under_a_constructor_lies_in_its_value() {
     let out = build(
-        "module App exposing (main)\n\n\
+        "module App exposing (main)\n\nimport Host\nimport Platform\n\n\
          type Shape = Dot | Box { w : Int; h : Int; name : String } | Group (List Shape)\n\n\
          area : Shape -> Int\n\
          let area shape =\n  match shape with\n  | Dot -> 0\n  | Box { w; h } -> w * h\n  | Group _ -> 0\n\n\
@@ -230,7 +236,7 @@ fn wildcard_tailrec_carry_is_a_valid_go_local() {
 #[test]
 fn a_payload_free_constructor_has_a_zero_size_go_type_and_no_string_comparison() {
     let out = build(
-        "module App exposing (main)\n\n\
+        "module App exposing (main)\n\nimport Host\nimport Platform\n\n\
          type Tree = Leaf | Node Tree Int Tree\n\n\
          depth : Tree -> Int\n\
          let rec depth tree =\n  match tree with\n  | Leaf -> 0\n  | Node l _ r -> 1 + depth l + depth r\n\n\
@@ -304,7 +310,8 @@ fn a_nullary_gadt_witness_retains_its_dictionary_representation() {
 
 #[test]
 fn all_nullary_equality_reads_tags_through_tag_field() {
-    let go = app("module App exposing (main)\n\n\
+    let go = app(
+        "module App exposing (main)\n\nimport Host\nimport Platform\n\n\
          type Color = Red | Green | Blue\n\n\
          type Tag a =\n  | RedTag : Tag Int\n  | BlueTag : Tag Bool\n\n\
          same_color : Color -> Color -> Bool\n\
@@ -314,7 +321,8 @@ fn all_nullary_equality_reads_tags_through_tag_field() {
          same_tag : Tag a -> Tag a -> Bool\n\
          let same_tag a b = a == b\n\n\
          main : Unit ->{Host.Console; AppError} Unit\n\
-         let main () = Platform.stdout_line (show (same_color Red Green, same_ord LT GT, same_tag RedTag RedTag))\n");
+         let main () = Platform.stdout_line (show (same_color Red Green, same_ord LT GT, same_tag RedTag RedTag))\n",
+    );
     // By-value closed all-nullary ADT compares `.tag` directly without boxing.
     assert!(go.contains("return (l_a.tag == l_b.tag)"), "{go}");
     // Typed `Ordering` compares its `int8` discriminants directly.

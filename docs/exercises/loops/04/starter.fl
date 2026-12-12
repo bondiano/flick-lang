@@ -1,5 +1,8 @@
 module Main exposing (main, factor)
 
+import Host
+import Platform
+
 factor : Int -> String
 let factor n =
   let mut found = "prime"

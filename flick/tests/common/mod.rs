@@ -105,9 +105,198 @@ pub fn example(example: &str, name: &str) -> path::PathBuf {
     dir
 }
 
+/// The entries of `[dependencies]` naming the optional official packages,
+/// each the release of this compiler.
+#[macro_export]
+macro_rules! optional_packages {
+    () => {
+        concat!(
+            "stream = \"",
+            env!("CARGO_PKG_VERSION"),
+            "\"\n",
+            "process = \"",
+            env!("CARGO_PKG_VERSION"),
+            "\"\n",
+            "ui = \"",
+            env!("CARGO_PKG_VERSION"),
+            "\"\n",
+            "http = \"",
+            env!("CARGO_PKG_VERSION"),
+            "\"\n",
+            "rpc = \"",
+            env!("CARGO_PKG_VERSION"),
+            "\"\n",
+            "observability = \"",
+            env!("CARGO_PKG_VERSION"),
+            "\"\n",
+            "cli = \"",
+            env!("CARGO_PKG_VERSION"),
+            "\"\n",
+            "js = \"",
+            env!("CARGO_PKG_VERSION"),
+            "\"\n",
+        )
+    };
+}
+
+/// `[dependencies]` naming every official package, each the release of this
+/// compiler: a project sees the modules of those it declares.
+#[macro_export]
+macro_rules! official_packages {
+    () => {
+        concat!(
+            "[dependencies]\nstd = \"",
+            env!("CARGO_PKG_VERSION"),
+            "\"\n",
+            $crate::optional_packages!(),
+        )
+    };
+}
+
+/// `[dependencies]` naming `std` without its prelude, whose own modules a
+/// project then loads only when it imports them: what a test counts of the
+/// modules or packages checked, or completes, stays the project's.
+#[macro_export]
+macro_rules! std_without_prelude {
+    () => {
+        concat!(
+            "[dependencies]\nstd = { version = \"",
+            env!("CARGO_PKG_VERSION"),
+            "\", prelude = false }\n"
+        )
+    };
+}
+
+/// [`official_packages`] as a value, for a manifest written at run time.
+#[allow(dead_code, reason = "not every test file uses it")]
+pub const PACKAGES: &str = official_packages!();
+
+/// `[dependencies]` naming this checkout's `std` by path, which `flick
+/// install` and `flick add` do not fetch, as they fetch a release.
+#[allow(dead_code, reason = "not every test file uses it")]
+pub fn local_std() -> String {
+    let std = path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../packages/std");
+    let std = std.to_string_lossy().replace('\\', "/");
+    format!("[dependencies]\nstd = {{ path = \"{std}\" }}\n")
+}
+
 /// An app project's `flick.toml`.
 #[allow(dead_code, reason = "not every test file uses it")]
 /// A project that may build for Go or manage JS packages: `[tools]` grants
-/// `go` to `flick/go` and `pnpm` to `flick/js`. The table comes first, so text
-/// appended goes to `[project]`.
-pub const APP: &str = "schema-version = 1\n\n[tools]\n\"flick/go\" = [\"go\"]\n\"flick/js\" = [\"pnpm\"]\n\n[project]\nkind = \"app\"\nentry = \"App.Main\"\n";
+/// `go` to `flick/go` and `pnpm` to `flick/js`, and it declares every official
+/// package. The tables come first, so text appended goes to `[project]`.
+pub const APP: &str = concat!(
+    "schema-version = 1\n\n[tools]\n\"flick/go\" = [\"go\"]\n\"flick/js\" = [\"pnpm\"]\n\n",
+    official_packages!(),
+    "\n[project]\nkind = \"app\"\nentry = \"App.Main\"\n"
+);
+
+/// [`APP`] without its dependencies, for what checks no module.
+#[allow(dead_code, reason = "not every test file uses it")]
+pub const BARE_APP: &str = "schema-version = 1\n\n[tools]\n\"flick/go\" = [\"go\"]\n\"flick/js\" = [\"pnpm\"]\n\n[project]\nkind = \"app\"\nentry = \"App.Main\"\n";
+
+/// Computes the canonical SHA-256 tree hash matching `flick::fetch::seed::strict_tree_hash`.
+#[allow(dead_code, reason = "not every test file uses it")]
+pub fn seed_tree_hash(root: &path::Path) -> String {
+    use sha2::{Digest, Sha256};
+    use std::fmt::Write as _;
+
+    fn collect(root: &path::Path, dir: &path::Path, out: &mut Vec<String>) {
+        for entry in fs::read_dir(dir).expect("read dir") {
+            let entry = entry.expect("dir entry");
+            let p = entry.path();
+            if entry.file_type().expect("file type").is_dir() {
+                collect(root, &p, out);
+            } else {
+                let rel = p.strip_prefix(root).expect("under root");
+                let parts: Vec<String> = rel
+                    .components()
+                    .map(|c| c.as_os_str().to_string_lossy().into_owned())
+                    .collect();
+                out.push(parts.join("/"));
+            }
+        }
+    }
+
+    let mut files = Vec::new();
+    collect(root, root, &mut files);
+    files.sort();
+    let mut hasher = Sha256::new();
+    for rel in files {
+        let bytes = fs::read(root.join(&rel)).expect("read file");
+        hasher.update(rel.as_bytes());
+        hasher.update([0]);
+        hasher.update((bytes.len() as u64).to_le_bytes());
+        hasher.update(&bytes);
+    }
+    hasher.finalize().iter().fold(String::new(), |mut out, b| {
+        let _ = write!(out, "{b:02x}");
+        out
+    })
+}
+
+/// Builds a release-style `seed/` directory containing `packages` (copied from
+/// `../packages/<name>`) at `version`, applying optional `edit_manifest(name, text)`
+/// before computing canonical tree hashes and writing `seed.json`.
+#[allow(dead_code, reason = "not every test file uses it")]
+pub fn build_seed_dir(
+    label: &str,
+    packages: &[&str],
+    version: &str,
+    mut edit_manifest: impl FnMut(&str, String) -> String,
+) -> path::PathBuf {
+    use flick_core::project::config::official_source;
+
+    fn copy_pkg(from: &path::Path, to: &path::Path) {
+        fs::create_dir_all(to).expect("create dir");
+        for entry in fs::read_dir(from).expect("read pkg dir") {
+            let entry = entry.expect("entry");
+            let name = entry.file_name();
+            if matches!(name.to_str(), Some(".flick" | "dist" | "node_modules")) {
+                continue;
+            }
+            let src = entry.path();
+            let dst = to.join(&name);
+            if src.is_dir() {
+                copy_pkg(&src, &dst);
+            } else {
+                fs::copy(&src, &dst).expect("copy pkg file");
+            }
+        }
+    }
+
+    let seed_dir = project(label, &[]);
+    let repo_packages = path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../packages");
+    let mut entries = Vec::new();
+    for &name in packages {
+        let dst_pkg = seed_dir.join("packages").join(name);
+        copy_pkg(&repo_packages.join(name), &dst_pkg);
+        let manifest_path = dst_pkg.join("flick.toml");
+        let original = fs::read_to_string(&manifest_path).expect("read package flick.toml");
+        let edited = edit_manifest(name, original);
+        fs::write(&manifest_path, edited).expect("write package flick.toml");
+
+        // Hash a virtual root containing only `packages/<name>/...`.
+        let stage = project(&format!("{label}-hash-{name}"), &[]);
+        copy_pkg(&dst_pkg, &stage.join("packages").join(name));
+        let hash = seed_tree_hash(&stage);
+        let _ = fs::remove_dir_all(&stage);
+
+        entries.push(serde_json::json!({
+            "name": name,
+            "version": version,
+            "source": official_source(name, version).key(),
+            "tree_hash": hash,
+        }));
+    }
+    let manifest = serde_json::json!({
+        "version": 1,
+        "packages": entries,
+    });
+    fs::write(
+        seed_dir.join("seed.json"),
+        serde_json::to_string_pretty(&manifest).expect("seed json"),
+    )
+    .expect("write seed.json");
+    seed_dir
+}

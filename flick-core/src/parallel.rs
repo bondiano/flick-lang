@@ -7,6 +7,8 @@ pub(crate) fn parallel<T: Send>(items: &[usize], f: impl Fn(usize) -> T + Sync) 
     use std::panic;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::thread;
+
+    use crate::world::{current_world, enter_world};
     // the checker recurses deeply, like on the main thread
     const STACK: usize = 8 << 20;
     let workers = thread::available_parallelism()
@@ -16,12 +18,15 @@ pub(crate) fn parallel<T: Send>(items: &[usize], f: impl Fn(usize) -> T + Sync) 
         return items.iter().map(|&i| f(i)).collect();
     }
     let next = AtomicUsize::new(0);
+    // each worker checks against the built-in modules of this thread's world
+    let world = current_world();
     let mut results: Vec<(usize, T)> = thread::scope(|scope| {
         let handles: Vec<_> = (0..workers)
             .map(|_| {
                 thread::Builder::new()
                     .stack_size(STACK)
                     .spawn_scoped(scope, || {
+                        enter_world(world);
                         let mut done = Vec::new();
                         loop {
                             let k = next.fetch_add(1, Ordering::Relaxed);
@@ -46,4 +51,20 @@ pub(crate) fn parallel<T: Send>(items: &[usize], f: impl Fn(usize) -> T + Sync) 
 #[cfg(target_arch = "wasm32")]
 pub(crate) fn parallel<T>(items: &[usize], f: impl Fn(usize) -> T) -> Vec<T> {
     items.iter().map(|&i| f(i)).collect()
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::parallel;
+    use crate::world::{MAX, World, current_world, enter_world};
+
+    #[test]
+    fn workers_work_in_the_world_of_their_caller() {
+        let world = World(MAX - 1);
+        enter_world(world);
+        let items: Vec<usize> = (0..64).collect();
+        let seen = parallel(&items, |_| current_world());
+        enter_world(World::FIRST);
+        assert!(seen.iter().all(|w| *w == world), "{seen:?}");
+    }
 }

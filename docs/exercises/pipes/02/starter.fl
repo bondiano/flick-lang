@@ -1,5 +1,8 @@
 module Main exposing (main, word_count)
 
+import Host
+import Platform
+
 word_count : String -> Int
 let word_count = List.length >> String.split " "
 

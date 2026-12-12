@@ -5,6 +5,7 @@ module Language.FlnEntity exposing (tests)
 import Fln
 import Fln.Codec
 import Fln.Entity as Entity
+import Test
 
 type alias Transform = {
   x : Float

@@ -7,6 +7,8 @@ module Conduit.InputTest
 import Conduit.Input as Input
 import Conduit.Problem as Problem exposing (Unprocessable(..))
 import Test exposing (expect, to)
+import Json
+import Codec
 
 /// `text` decoded by `wire`, or the error's text.
 decode : PureCodec Json a -> String -> Result String a

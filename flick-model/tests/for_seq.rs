@@ -16,6 +16,9 @@ fn root() -> PathBuf {
 fn for_loop_over_seq_and_list_repro() {
     let seq_text = r"module App.Main exposing (main)
 
+import Host
+import Platform
+
 main : Unit ->{Host.Console} Unit
 let main () =
   for x <- Seq.range 0 2 do Platform.stdout_line (show x)
@@ -37,6 +40,9 @@ let main () =
     assert_eq!(ran.stdout, "0\n1\n");
 
     let list_text = r"module App.Main exposing (main)
+
+import Host
+import Platform
 
 main : Unit ->{Host.Console} Unit
 let main () =
@@ -62,6 +68,9 @@ let main () =
 #[test]
 fn for_loop_over_seq_repeat_iteration_and_bounded_lazy_consumption() {
     let text = r#"module App.Main exposing (main)
+
+import Host
+import Platform
 
 main : Unit ->{Host.Console} Unit
 let main () =
@@ -102,6 +111,9 @@ let main () =
 #[test]
 fn for_over_seq_supports_mutation_try_and_polymorphic_iterable() {
     let text = r#"module App.Main exposing (main)
+
+import Host
+import Platform
 type error Boom = Boom
 
 emit_all : Iterable f => String -> f Int ->{Host.Console} Unit
@@ -202,6 +214,9 @@ fn for_loop_comprehension_and_ranges_paths_match_expected_values() {
 
     // Run the non-timer `for ... do` paths from `codegen/for_loop.fl` in the model.
     let loop_paths = r#"module App.Main exposing (main)
+
+import Host
+import Platform
 
 report : List (String, Float) ->{Host.Console} Unit
 let report scores = for {

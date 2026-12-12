@@ -15,6 +15,7 @@ module Actions exposing (
   run_doc_target,
   run_pending_cell,
   share_session,
+  toggle_package,
   toggle_fold,
   set_bc_scope,
   set_bc_view_mode,
@@ -63,6 +64,7 @@ import Bridge exposing (
   phrase_source_by_id,
   preview_last_fix,
   reset_engine,
+  select_packages,
   restore_on_boot,
   scroll_to_element,
   scroll_transcript,
@@ -94,6 +96,13 @@ import State exposing (
   submission_disabled,
   tr,
 )
+import Atom
+import Host
+import RawCause
+import Failure
+import Platform
+import Effect
+import Duration
 
 update : Atom.Writable Model -> (Model -> Model) ->{Atom.Write} Unit
 let update model f = Atom.update model f
@@ -221,6 +230,8 @@ let boot model =
       update model (fun cur -> {
         ...cur
         backend = target_backend
+        packages = res.packages
+        offered = res.offered
         storage_available = res.storage_available
         cells = res.cells
         next_id = next
@@ -1403,6 +1414,23 @@ let reset_session model =
   with
   | JsError e -> update model ({ ..._; running = false; status_note = e.message })
   ignore (focus_editor ())
+
+/// Adds the official package `name` to the selection, or takes it out; the
+/// session starts again, since its phrases saw the packages they had.
+toggle_package : Atom.Writable Model -> String ->{Atom.Write, Async} Unit
+let toggle_package model name =
+  let m = Atom.current model
+  let wanted =
+    if List.contains name m.packages then
+      List.filter (!= name) m.packages
+    else
+      List.filter (_1 == name || List.contains _1 m.packages) m.offered
+  try
+    let selected = select_packages wanted
+    update model ({ ..._; packages = selected })
+    reset_session model
+  with
+  | JsError e -> update model ({ ..._; status_note = e.message })
 
 switch_backend : Atom.Writable Model -> Backend ->{Atom.Write, Async} Unit
 let switch_backend model target =

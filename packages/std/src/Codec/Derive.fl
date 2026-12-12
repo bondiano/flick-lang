@@ -3,6 +3,8 @@
 /// the codec of the record its schema describes.
 module Codec.Derive exposing (Decodes(..), Fields, decoding, field, fields, record, record_effect)
 
+import Std.Base exposing (FieldCodec)
+
 @stores
 /// The fields of a block, decoding with the services `rd`.
 type Fields (rd : ServiceRow)

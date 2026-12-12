@@ -2,6 +2,9 @@
 // row tail in backend IR and can be instantiated at multiple record shapes.
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 type alias Node = { id : Int; lead : Bool; commit : Int }
 
 step_down : Int -> List Node -> List Node

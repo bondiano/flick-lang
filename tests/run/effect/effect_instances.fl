@@ -4,6 +4,9 @@
 // whose row takes out every instance. A mix-up prints something else.
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 effect Store a =
   get : Unit ->{} a
 

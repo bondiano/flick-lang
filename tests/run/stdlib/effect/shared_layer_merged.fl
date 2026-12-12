@@ -4,6 +4,10 @@
 // memoizable ones, so the trace projections differ.
 module App.Main exposing (main)
 
+import Host
+import Effect
+import Ref
+
 service Base =
   base : Unit ->{} String
 

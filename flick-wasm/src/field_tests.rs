@@ -10,6 +10,8 @@ use crate::{Session, utf16_offset};
 
 const SOURCE: &str = "module Main exposing (main)
 
+import List
+
 type alias Address = { city : String; zip : String }
 
 type alias User = { name : String; address : Address }
@@ -109,6 +111,8 @@ fn field_paths_answer_as_the_native_queries() {
 }
 
 const OPTIONAL: &str = "module Main exposing (main)
+
+import List
 
 type alias Address = { city : Option String; zip : String }
 

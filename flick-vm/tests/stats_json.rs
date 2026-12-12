@@ -54,6 +54,9 @@ impl ConsoleSink for CaptureSink {
 const LOOP_PROGRAM: &str = r"
 module StatsBench exposing (main)
 
+import Host
+import Platform
+
 sum_mod7 : Int -> Int
 let sum_mod7 n =
   let mut i = n

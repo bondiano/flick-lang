@@ -28,12 +28,14 @@ use wasm_bindgen::prelude::*;
 mod component;
 mod format;
 mod ide;
+mod packages;
 mod repl;
 mod session_support;
 mod utf16;
 
 pub use format::format;
 
+pub use packages::offered_packages;
 pub use repl::ReplSession;
 pub use utf16::{byte_offset, positions, utf16_offset};
 
@@ -54,6 +56,9 @@ pub struct Session {
     sources: SourceMap,
     analysis: Analysis,
     cache: RefCell<ModuleCache>,
+    /// The official packages the module sees: one selection for its check,
+    /// the editor's queries and its emit.
+    packages: Vec<&'static str>,
     /// The analysis `emit` builds from: `Session::new`/`Session::analyse`
     /// keeps IR in `cache` so `emitted_mut` reuses it without re-checking.
     emitted: RefCell<Option<Box<Emitted>>>,
@@ -77,17 +82,38 @@ impl Session {
         let mut sources = SourceMap::default();
         let mut cache = ModuleCache::default();
         cache.keep_ir(true);
-        let analysis =
-            project::analyze_rt_editor_with(&Demo(""), &mut sources, None, &[path()], &mut cache);
+        let packages = packages::initial();
+        let analysis = project::analyze_rt_editor_with(
+            &Demo("", &packages),
+            &mut sources,
+            None,
+            &[path()],
+            &mut cache,
+        );
         Session {
             text: String::new(),
             sources,
             analysis,
             cache: RefCell::new(cache),
+            packages,
             emitted: RefCell::new(None),
             prepared: RefCell::new(None),
             prepared_blob: RefCell::new(None),
         }
+    }
+
+    /// Selects the official packages the module sees, of those the
+    /// playground offers, with the ones they use; it gives what it selected.
+    /// The module is analysed again against them.
+    // wasm-bindgen takes a JS array only by value
+    #[allow(clippy::needless_pass_by_value)]
+    pub fn select_packages(&mut self, names: Vec<String>) -> Vec<String> {
+        let selected = packages::selection(packages::PLAYGROUND, &names);
+        if selected != self.packages {
+            self.packages = selected;
+            self.reanalyse();
+        }
+        packages::names(&self.packages)
     }
 
     /// Analyses `source`, unless it is the text analysed last, and gives its
@@ -291,16 +317,20 @@ impl Session {
     fn analyse(&mut self, source: &str) {
         if source != self.text {
             source.clone_into(&mut self.text);
-            self.sources = SourceMap::default();
-            self.emitted = RefCell::new(None);
-            self.prepared = RefCell::new(None);
-            self.prepared_blob = RefCell::new(None);
-            let text = &self.text;
-            let sources = &mut self.sources;
-            let mut cache = self.cache.borrow_mut();
-            self.analysis =
-                project::analyze_rt_editor_with(&Demo(text), sources, None, &[path()], &mut cache);
+            self.reanalyse();
         }
+    }
+
+    /// Analyses the text again, as after an edit or a new selection.
+    fn reanalyse(&mut self) {
+        self.sources = SourceMap::default();
+        self.emitted = RefCell::new(None);
+        self.prepared = RefCell::new(None);
+        self.prepared_blob = RefCell::new(None);
+        let host = Demo(&self.text, &self.packages);
+        let mut cache = self.cache.borrow_mut();
+        self.analysis =
+            project::analyze_rt_editor_with(&host, &mut self.sources, None, &[path()], &mut cache);
     }
 
     fn file(&self) -> Option<FileId> {
@@ -336,3 +366,6 @@ mod emit_tests;
 
 #[cfg(test)]
 mod emit_binary_tests;
+
+#[cfg(test)]
+mod selection_tests;

@@ -5,6 +5,12 @@
 // FLICK-P012 for it until its runtime has such a body of its own.
 module App.Main exposing (main)
 
+import Host
+import Platform
+import Cause
+import Deferred
+import Effect
+
 effect Emit =
   control emit : Int ->{} Unit
 

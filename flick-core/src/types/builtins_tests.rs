@@ -77,9 +77,6 @@ mod fixes {
 #[test]
 fn implicit_packages_use_each_other_through_imports() {
     let core = |name: &str| super::CORE.iter().any(|(n, _)| *n == name);
-    // the uses no import can say yet: `Bool` names the type `Reducer.Reducer`, and a
-    // module with a build without Effect imports only others that have one
-    let unwritten = [("Bool", "Reducer")];
     let mut seen: BTreeSet<String> = BTreeSet::new();
     let mut missing: Vec<(String, BTreeSet<String>)> = Vec::new();
     super::check_each(super::builtin_sources(), false, |module, _| {
@@ -94,9 +91,6 @@ fn implicit_packages_use_each_other_through_imports() {
                     .rev();
                 for prefix in prefixes {
                     if imported(prefix) || prefix == module.name || core(prefix) {
-                        return None;
-                    }
-                    if unwritten.contains(&(module.name, prefix)) {
                         return None;
                     }
                     if seen.contains(prefix) {
@@ -159,10 +153,10 @@ fn live_in_a_row_keeps_a_read_sync() {
 #[test]
 fn a_built_in_module_imports_only_the_ones_before_it() {
     use crate::diagnostics::codes;
-    let early = "module Early exposing (..)\n\nimport List.Core\n\n\
-                 count : List Int -> Int\nlet count xs = List.Core.length xs\n";
+    let early = "module Early exposing (..)\n\nimport Flick.Seq\n\n\
+                 count : Seq Int -> List Int\nlet count xs = Flick.Seq.to_list xs\n";
     let mut modules: Vec<(&str, &str)> = super::CORE.to_vec();
-    let at = (modules.iter().position(|(n, _)| *n == "List.Core")).expect("a core module");
+    let at = (modules.iter().position(|(n, _)| *n == "Flick.Seq")).expect("a core module");
     modules.insert(at, ("Early", early));
     let mut said = Vec::new();
     let mut report = |name: &str, diagnostics: Vec<_>| {
@@ -174,7 +168,7 @@ fn a_built_in_module_imports_only_the_ones_before_it() {
     let found: Vec<_> = (said.iter())
         .map(|d| (d.code, &early[d.span.expect("a span").range()]))
         .collect();
-    assert_eq!(found, [(codes::R003, "List.Core")], "{said:?}");
+    assert_eq!(found, [(codes::R003, "Flick.Seq")], "{said:?}");
 }
 
 /// A built-in module that names a later one without importing it hears
@@ -183,9 +177,9 @@ fn a_built_in_module_imports_only_the_ones_before_it() {
 fn a_built_in_module_names_only_the_ones_before_it() {
     use crate::diagnostics::codes;
     let early = "module Early exposing (..)\n\n\
-                 known : Option Int -> Bool\nlet known value = Option.is_some value\n";
+                 known : Exit e Int -> Bool\nlet known value = Exit.is_failure value\n";
     let mut modules: Vec<(&str, &str)> = super::CORE.to_vec();
-    let at = (modules.iter().position(|(n, _)| *n == "Option")).expect("a core module");
+    let at = (modules.iter().position(|(n, _)| *n == "Exit")).expect("a core module");
     modules.insert(at, ("Early", early));
     let mut said = Vec::new();
     let mut report = |name: &str, diagnostics: Vec<_>| {
@@ -207,8 +201,8 @@ fn a_built_in_module_names_only_the_ones_before_it() {
         found,
         [(
             codes::T001,
-            "Option.is_some",
-            "module `Option` comes after this one among the built-in modules: a built-in module names only the ones before it"
+            "Exit.is_failure",
+            "module `Exit` comes after this one among the built-in modules: a built-in module names only the ones before it"
         )],
         "{said:?}"
     );

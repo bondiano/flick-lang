@@ -25,6 +25,11 @@ In a terminal, the prompt appears at once and the standard library loads
 in the background while you type. After each phrase, the right side of the
 prompt shows the backend and how long the phrase took.
 
+Inside a project, phrases see the packages its `flick.toml` declares, on every
+backend and in `:compare`. Outside a project, they see the language and `std`
+with its prelude; a module of another official package, such as `Http.Method`,
+is `FLICK-R021` until you start the REPL in a project that declares it.
+
 ### Options
 
 | Option | Behavior |
@@ -62,7 +67,7 @@ Each submitted phrase is compiled incrementally as its own virtual module
   value. Re-declaring a name shadows the previous binding in later phrases while
   existing closures keep referencing the earlier definition.
 - **Modules** a phrase declares stay in scope under their own names: a
-  functor application (`module Wrapped = Make(Prelude)`), a module alias
+  functor application (`module Wrapped = Make(Std.Base)`), a module alias
   (`module L = List`) and a parameterized module
   (`module Make(K : Identity) : Wrapper =` with its members indented below).
   Declaring the name again replaces the module in later phrases. An inline
@@ -92,6 +97,7 @@ auto-awaits an `Eff` task if needed, and binds the resulting pure value into
 the session so later phrases can read it without re-running the effect:
 
 ```text
+flick> import Host
 flick> let! t = Host.Clock.current_time_millis ()
 flick> t > 0.0
 true : Bool
@@ -429,7 +435,9 @@ The [browser REPL](../../repl/) runs the WebAssembly compiler (`ReplSession`)
 against a sandboxed `flick-vm-wasm` worker (with fuel, memory, and wall-time
 limits and a browser host without filesystem or C ABI) and can switch to a live
 `rt` JavaScript worker with `:backend js` or the toolbar toggle using the same
-plain-data `let!` transfer rules.
+plain-data `let!` transfer rules. Its phrases see `std` until you add other
+official packages in the toolbar's **Packages** picker; a change starts the
+session again, and a share link keeps the selection.
 
 The transcript exposes an ARIA `log` region with polite live announcements, and
 focus returns to the phrase input after submitting, stopping, or resetting.

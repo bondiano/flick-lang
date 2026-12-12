@@ -13,6 +13,7 @@ fn table() -> Vec<LangItem> {
                 Namespace::Type
             },
             name: name.into(),
+            package: None,
         })
         .collect()
 }
@@ -387,12 +388,14 @@ fn lazy_hoist_preserves_storage_and_once_cells_inside_loops() {
             module: "Prelude".into(),
             namespace: Namespace::Value,
             name: "lazy_make".into(),
+            package: None,
         },
         LangItem {
             lang: "once".into(),
             module: "Prelude".into(),
             namespace: Namespace::Type,
             name: "Once".into(),
+            package: None,
         },
     ];
     let known = Known::of(&lang_items);

@@ -90,7 +90,7 @@ fn run_eval(invocation: &Invocation) -> Plan {
         .any(|f| f.path.ends_with("App/Main.fl"));
     let import = if has_main { "import App.Main\n\n" } else { "" };
     let source = format!(
-        "module PairsEvalGen exposing (main)\n\n{import}main : Unit ->{{Host.Console; AppError}} Unit\nlet main () =\n  {body}\n"
+        "module PairsEvalGen exposing (main)\n\nimport App\nimport Host\nimport Platform\n{import}main : Unit ->{{Host.Console; AppError}} Unit\nlet main () =\n  {body}\n"
     );
     let origin = invocation
         .inputs
@@ -161,14 +161,16 @@ pub(super) fn scaffold(request: &TemplateRequest) -> Result<Plan, Vec<Diagnostic
     plan.files = vec![
         File {
             path: "flick.toml".into(),
-            bytes: b"schema-version = 1\n\n[project]\nkind = \"app\"\nentry = \"App.Main\"\n"
-                .to_vec(),
+            bytes: format!(
+                "schema-version = 1\n\n[project]\nkind = \"app\"\nentry = \"App.Main\"\n\n[dependencies]\nstd = \"{compiler}\"\n"
+            )
+            .into_bytes(),
             executable: false,
         },
         File {
             path: "src/App/Main.fl".into(),
             bytes: format!(
-                "module App.Main exposing (main)\n\nmain : Unit ->{{Host.Console; AppError}} Unit\nlet main () = Platform.stdout_line \"pairs template {name}\"\n"
+                "module App.Main exposing (main)\n\nimport Host\nimport Platform\n\nmain : Unit ->{{Host.Console; AppError}} Unit\nlet main () = Platform.stdout_line \"pairs template {name}\"\n"
             )
             .into_bytes(),
             executable: false,

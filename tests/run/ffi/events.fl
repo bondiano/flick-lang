@@ -4,6 +4,12 @@
 // registered is removed.
 module App.Main exposing (main)
 
+import Events
+import Host
+import Platform
+import RawCause
+import Failure
+
 type Emitter
 
 emitter : Unit ->{} Emitter

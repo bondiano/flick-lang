@@ -93,6 +93,7 @@ fn program(entries: Vec<(&str, Expr)>) -> Program {
             namespace: Namespace::Type,
             module: "Numbers".into(),
             name: "Signed".into(),
+            package: None,
         }],
         &|_| "src/Example.fl".into(),
     )

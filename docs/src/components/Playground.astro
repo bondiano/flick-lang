@@ -18,6 +18,8 @@ interface Props {
   lesson?: string;
   /** One program to show and run, under `id`, which keys its draft apart from the gallery's. */
   source?: string;
+  /** The official packages `source` selects. */
+  packages?: ReadonlyArray<string>;
   id?: string;
   runMode?: "main" | "tests";
   /** Whether the `main` / latest release compiler switch is offered here. */
@@ -27,12 +29,12 @@ interface Props {
   nextTitle?: string;
 }
 
-const { locale, lesson = "", source, id = "", runMode = "main", allowRelease = true, nextHref = "", nextTitle = "" } = Astro.props;
+const { locale, lesson = "", source, packages = ["std"], id = "", runMode = "main", allowRelease = true, nextHref = "", nextTitle = "" } = Astro.props;
 const exercise = lesson ? loadExercise(lesson) : undefined;
 const { starter, ...lessonData } = exercise ?? { starter: "" };
 const solution = exercise?.solution ?? "";
-const only = (text: string) => [{ id: "lesson", group: "Lesson", group_ru: "Урок", name: "Starter", name_ru: "Начало", source: text }];
-const gallery = lesson ? only(starter) : source !== undefined ? only(source) : examples();
+const only = (text: string, selected: ReadonlyArray<string>) => [{ id: "lesson", group: "Lesson", group_ru: "Урок", name: "Starter", name_ru: "Начало", source: text, packages: selected }];
+const gallery = lesson ? only(starter, ["std"]) : source !== undefined ? only(source, packages) : examples();
 const autorun = !lesson && source !== undefined;
 const release = releaseCompiler();
 const releaseAllowed = allowRelease && exercise?.compiler !== "main" && release !== null;

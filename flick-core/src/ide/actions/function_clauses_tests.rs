@@ -159,7 +159,7 @@ fn computed_scrutinees_other_statements_and_correlated_alternatives_stay_intact(
 #[test]
 fn an_effectful_match_guard_cannot_become_a_clause_guard() {
     unavailable(
-        "gate : Int ->{Host.Console} Bool\nlet gate n =\n  Platform.stdout_line (show n)\n  true\n\nf : Option Int ->{Host.Console} Int\nlet f x = match x with | Some n when gate n -> n | _ -> 0",
+        "import Host\nimport Platform\n\ngate : Int ->{Host.Console} Bool\nlet gate n =\n  Platform.stdout_line (show n)\n  true\n\nf : Option Int ->{Host.Console} Int\nlet f x = match x with | Some n when gate n -> n | _ -> 0",
         "match",
     );
 }
@@ -227,7 +227,7 @@ fn contracts_keep_their_named_parameter_scope() {
 
 #[test]
 fn generated_declarations_elsewhere_in_the_module_do_not_block_the_action() {
-    let source = "type alias Data = { label : String }\n  deriving Schema\n\nlet codec = Codec.json Data.schema\n\npick : Option Int -> Int\nlet pick x = match x with | Some n -> n | None -> 0";
+    let source = "import Codec\n\ntype alias Data = { label : String }\n  deriving Schema\n\nlet codec = Codec.json Data.schema\n\npick : Option Int -> Int\nlet pick x = match x with | Some n -> n | None -> 0";
     assert!(rewrite(source, "match").contains("let pick = fun | Some n -> n | None -> 0"));
 }
 
@@ -273,7 +273,10 @@ let rec map_wrap transform step =
 
 #[test]
 fn the_expanded_guard_must_be_pure_at_its_own_stage() {
-    let source = r#"log : Int ->{Host.Console} String
+    let source = r#"import Host
+import Platform
+
+log : Int ->{Host.Console} String
 let log n =
   Platform.stdout_line (show n)
   "seen"
@@ -326,7 +329,10 @@ let pick transform opt =
 
 #[test]
 fn a_section_in_a_plugin_hole_must_satisfy_its_expected_higher_rank_type() {
-    let source = "apply : ((forall a. a -> a) -> Option Int -> Int) -> Int
+    let source = "import Host
+import Std.Base exposing (identity)
+
+apply : ((forall a. a -> a) -> Option Int -> Int) -> Int
 let apply f = f identity (Some 8)
 
 main : Unit ->{Host.Console} Unit

@@ -96,6 +96,9 @@ fn engine_enforces_capability_set_and_allows_explicit_grants() {
         "\
 module App.Main exposing (main)
 
+import Host
+import Platform\nimport Option
+
 main : Unit ->{Host.Console, Host.Environment} Unit
 let main () =
   let v = Option.with_default \"none\" (Platform.env \"FLICK_SANDBOX_KEY\")
@@ -141,6 +144,9 @@ fn engine_fuel_exhaustion_runs_lifo_scope_finalizers_and_frees_heap() {
     let lowered = lower_source(
         "\
 module App.Main exposing (main)
+
+import Host
+import Platform
 
 spin : Int -> Int
 let rec spin n = spin (n + 1)
@@ -205,6 +211,9 @@ fn engine_and_reference_enforce_stack_depth_and_heap_bytes_limits() {
         "\
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 depth : Int -> Int
 let rec depth n = if n <= 0 then 0 else 1 + depth (n - 1)
 
@@ -235,6 +244,9 @@ let main () = Platform.stdout_line (show (depth 400))
     let alloc_lowered = lower_source(
         "\
 module App.Main exposing (main)
+
+import Host
+import Platform
 
 grow : Int -> String -> String
 let rec grow n s = if n <= 0 then s else grow (n - 1) (s ++ s)

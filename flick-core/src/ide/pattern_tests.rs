@@ -113,6 +113,10 @@ let unqualified box =
 fn private_route_constructor_patterns_show_types_and_documentation() {
     let source = "module App.Pages exposing (profile)
 
+import Atom
+import Codec
+import Schema
+
 type error NotFound = NotFound
   deriving Schema
 

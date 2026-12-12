@@ -2,6 +2,8 @@
 module App.Choice exposing (paint)
 
 import Cli
+import Host
+import Platform
 
 type Color = Red | GreenLight
   deriving Cli.Value, Show

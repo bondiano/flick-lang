@@ -1,5 +1,8 @@
 module Main exposing (main, count_long)
 
+import Host
+import Platform
+
 count : (a -> Bool) -> List a -> Int
 let count test xs = List.length (List.filter test xs)
 

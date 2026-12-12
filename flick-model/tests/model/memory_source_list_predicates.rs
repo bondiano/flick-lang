@@ -16,6 +16,7 @@ use flick_vm::reference::{
 
 const FUEL: u64 = 100_000;
 const SOURCE: &str = r#"module App.ListPredicates exposing (lengths, choices, cold, nominal, fault)
+import NonEmpty
 spin : Unit -> a
 let rec spin () = spin ()
 

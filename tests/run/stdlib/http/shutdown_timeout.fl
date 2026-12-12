@@ -2,6 +2,17 @@
 // before the server's owner releases resources, including ones acquired later.
 module App.Main exposing (main)
 
+import Duration
+import Deferred
+import Http.ServerRequest
+import Host
+import Http.ServerResponse
+import Resource
+import Platform
+import Effect
+import Http.Server
+import Http.ServerError
+
 start : String ->{} JsValue
 foreign start from "./raw.mjs" "start"
 

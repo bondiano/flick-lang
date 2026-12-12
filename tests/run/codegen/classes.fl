@@ -2,6 +2,9 @@
 // structural instances, constrained and higher-rank functions.
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 type Tree a = Leaf | Node (Tree a) a (Tree a)
   deriving Eq, Ord, Show
 

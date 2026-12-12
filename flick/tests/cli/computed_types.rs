@@ -14,6 +14,9 @@ use crate::common::{APP, project};
 /// that differ, so that every value keeps its position in the source.
 const VALUES: &str = r"module App.Main exposing (main, read_id, open_id, pick)
 
+import Host
+import Platform
+
 read_id : Data -> Option Int
 let read_id d = d.id
 

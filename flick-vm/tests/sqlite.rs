@@ -42,6 +42,10 @@ impl project::Host for MemHost {
     fn display(&self, p: &Path) -> String {
         p.display().to_string()
     }
+
+    fn packages(&self) -> Option<&'static [&'static str]> {
+        Some(&["std"])
+    }
 }
 
 fn main_name() -> Name {

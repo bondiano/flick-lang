@@ -14,6 +14,9 @@ fn inlay_hints_return_inferred_types_with_utf16_offsets() {
     let source = "\
 module Main exposing (main)
 
+import Host
+import Platform
+
 main : Unit ->{Host.Console} Unit
 let main () =
   let prefix = \"é𝄞п\"

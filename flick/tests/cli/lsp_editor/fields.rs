@@ -25,6 +25,7 @@ let label p = p.name
 const MAIN: &str = "module App.Main exposing (..)
 
 import App.Domain exposing (User)
+import List
 
 greet : User -> String
 let greet user = \"Привет, 🎉 \" ++ user.name
@@ -265,7 +266,7 @@ fn a_refused_rename_edits_nothing() {
     let message = reply["error"]["message"].as_str().expect("why");
     assert!(
         message.starts_with("cannot rename the field `name` of `User`: `name` at ")
-            && message.contains("Main.fl:15 may read it"),
+            && message.contains("Main.fl:16 may read it"),
         "{message}"
     );
     lsp.close();

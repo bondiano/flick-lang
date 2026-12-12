@@ -4,6 +4,8 @@
 // runtime computes them, not the compiler.
 module Language.Floats exposing (tests)
 
+import Test
+
 add : Float -> Float -> Float
 let add = (+)
 

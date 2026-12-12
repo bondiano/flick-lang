@@ -2,6 +2,9 @@
 // pair of them: the Effect library gives the same under the same names.
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 line : String -> String ->{Host.Console} Unit
 let line label text = Platform.stdout_line (label ++ ": " ++ text)
 

@@ -33,7 +33,10 @@ fn explicit_module_result_keeps_client_server_reachability_diagnostics() {
         &[
             (
                 "flick.toml",
-                "schema-version = 1\n[project]\nkind = \"app\"\nentries = { web = { module = \"App.Web\", target = \"client\" } }\n",
+                concat!(
+                    "schema-version = 1\n[project]\nkind = \"app\"\nentries = { web = { module = \"App.Web\", target = \"client\" } }\n",
+                    crate::official_packages!()
+                ),
             ),
             (
                 "src/App/Db.fl",
@@ -41,7 +44,7 @@ fn explicit_module_result_keeps_client_server_reachability_diagnostics() {
             ),
             (
                 "src/App/Page.fl",
-                "module App.Page exposing (load)\nimport App.Db\nload : String ->{} String\nlet load key = provide Server.node { App.Db.query key }\n",
+                "module App.Page exposing (load)\nimport App.Db\nimport Server\nload : String ->{} String\nlet load key = provide Server.node { App.Db.query key }\n",
             ),
             (
                 "src/App/Web.fl",
@@ -62,8 +65,8 @@ fn explicit_module_result_keeps_client_server_reachability_diagnostics() {
 /// directory names them. Files no build wrote stay.
 #[test]
 fn a_module_that_drops_out_leaves_no_js_file_behind() {
-    let with = "module A exposing (main)\nimport B\nmain : Unit ->{Host.Console; AppError} Unit\nlet main () = Platform.stdout_line (Int.to_string (B.twice 21))\n";
-    let without = "module A exposing (main)\nmain : Unit ->{Host.Console; AppError} Unit\nlet main () = Platform.stdout_line (Int.to_string 42)\n";
+    let with = "module A exposing (main)\nimport B\nimport Host\nimport Platform\nmain : Unit ->{Host.Console; AppError} Unit\nlet main () = Platform.stdout_line (Int.to_string (B.twice 21))\n";
+    let without = "module A exposing (main)\n\nimport Host\nimport Platform\nmain : Unit ->{Host.Console; AppError} Unit\nlet main () = Platform.stdout_line (Int.to_string 42)\n";
     let b = "module B exposing (twice)\ntwice : Int -> Int\nlet twice x = x * 2\n";
     for emit in ["js", "ts"] {
         let root = project(

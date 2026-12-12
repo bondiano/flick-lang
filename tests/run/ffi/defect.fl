@@ -2,6 +2,9 @@
 // typed error sees it, and main fails with code 1.
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 type error FsError = FsError String
 
 fail_sync : String ->{} Unit

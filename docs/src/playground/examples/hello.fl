@@ -1,5 +1,8 @@
 // The smallest program. `->{Host.Console}` says that `main` runs and uses the console.
 module Main exposing (main)
 
+import Host
+import Platform
+
 main : Unit ->{Host.Console} Unit
 let main () = Platform.stdout_line "Hello from Flick"

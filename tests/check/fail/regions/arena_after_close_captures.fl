@@ -3,6 +3,7 @@
 module App.ArenaAfterCloseCaptures exposing (..)
 
 import Arena
+import Context
 
 service Reader =
   read : Unit ->{} String
@@ -35,7 +36,7 @@ let outer_owner_reads_inner_arena () = scope outer {
     ignore (Fiber.spawn outer (fun _ -> ()) (task { ignore (Arena.get view) }))
   }
 }
-//~ FLICK-G002 @14:13-14:27
-//~ FLICK-G002 @20:18-20:42
-//~ FLICK-G002 @27:42-27:56
-//~ FLICK-G003 @35:13-35:24
+//~ FLICK-G002 @15:13-15:27
+//~ FLICK-G002 @21:18-21:42
+//~ FLICK-G002 @28:42-28:56
+//~ FLICK-G003 @36:13-36:24

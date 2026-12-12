@@ -1,5 +1,8 @@
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 // The first 23 inputs are channel flags. The last input is the revision.
 dispatch :
   Int ->

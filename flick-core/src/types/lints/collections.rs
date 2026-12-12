@@ -10,6 +10,7 @@ use super::super::sugar_lints::{piped, unparen};
 use super::super::typing::Ref;
 use super::single;
 use crate::diagnostics::codes;
+use crate::iface::Namespace;
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
 use crate::types::sugar_lints::is_list_module;
@@ -154,6 +155,13 @@ impl Checker<'_> {
         // a call, coercion, effect, or mutable read there could fail or do work
         // the `match` skipped.
         if !self.is_pure_value(default) {
+            return;
+        }
+        // the fix writes `Option.with_default`, a function of `std`: a module
+        // that does not reach it by that qualifier keeps its `match`
+        let reached = matches!(self.env.qualified_module("Option"),
+            Some((_, Some(i))) if i.find(Namespace::Value, "with_default").is_some());
+        if !reached {
             return;
         }
         self.lint(

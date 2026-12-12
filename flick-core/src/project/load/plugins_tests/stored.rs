@@ -12,6 +12,7 @@ use flick_test_pairs::Pairs;
 
 use super::super::{Mode, ModuleCache, ModuleStore, SavedModule, run};
 use super::{Memory, blocks, host, library, roots};
+use crate::implicit_packages::IMPLICIT_PACKAGES;
 use crate::ir;
 use crate::plugin::reach::Outside;
 use crate::plugin::source::BlockSource;
@@ -139,11 +140,11 @@ fn modules_with_plugin_blocks_derives_and_watchers_are_saved_and_restored() {
         ),
         (
             "cli",
-            "module App.Main exposing (greet)\n\ngreet : Cli.Command {Host.Console} none\nlet greet = cli \"greet\" {\n  handle fun {} -> Platform.stdout_line \"hi\"\n}\n",
+            "module App.Main exposing (greet)\n\nimport Cli\nimport Host\nimport Platform\n\ngreet : Cli.Command {Host.Console} none\nlet greet = cli \"greet\" {\n  handle fun {} -> Platform.stdout_line \"hi\"\n}\n",
         ),
         (
             "codec_and_schema",
-            "module App.Main exposing (User, user_json)\n\nimport Codec\n\ntype alias User = { name : String } deriving Schema\n\nuser_json : PureCodec Json User\nlet user_json = codec User.schema {\n  name = field \"name\" String.json\n}\n",
+            "module App.Main exposing (User, user_json)\n\nimport String\nimport Codec\nimport Std.Base exposing (field)\n\ntype alias User = { name : String } deriving Schema\n\nuser_json : PureCodec Json User\nlet user_json = codec User.schema {\n  name = field \"name\" String.json\n}\n",
         ),
         (
             "http_api",
@@ -236,6 +237,12 @@ struct SwappableHost {
 }
 
 impl Host for SwappableHost {
+    // its programs name official packages no manifest declares
+
+    fn packages(&self) -> Option<&'static [&'static str]> {
+        Some(IMPLICIT_PACKAGES)
+    }
+
     fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
         self.base.read(path)
     }

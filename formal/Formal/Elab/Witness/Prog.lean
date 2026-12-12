@@ -21,8 +21,8 @@ The type constructors are `unit = 1`, `Bool = 2`, `Option = 3`, `Int = 4`, `Eff 
 `Errors = 12`, `Rec = 13`.
 
 The schemes of `methSch` and `constSch` are written by hand (`bindTy`, `map2Ty`; `each_P`,
-`pair` and `unc n` have no Prelude name, `each_R` is the generated `Seq.each_loop`); the fields of `S` equate the first with the ones generated from the checker (`PreludeSchemes`) by
-`rfl`, so a hand scheme that drifts from `Prelude.fl` breaks the build.
+`pair` and `unc n` have no Prelude name, `each_R` is the generated `Flick.Seq.each_loop`); the fields of `S` equate the first with the ones generated from the checker (`PreludeSchemes`) by
+`rfl`, so a hand scheme that drifts from `Prelude.fl` or `Flick/Seq.fl` breaks the build.
 -/
 
 namespace Flick.Elab.Witness
@@ -54,7 +54,7 @@ def methSch : Nat → Option (Nat × Scheme)
       .cnil, []⟩)
   | _ => none
 
-/-- The constants of Γ₀: `pair`, `None`, `Seq.flat_map`, `singleton`, `empty`, `to_list`,
+/-- The constants of Γ₀: `pair`, `None`, `Flick.Seq.flat_map`, `singleton`, `empty`, `to_list`,
 `each_P`, `each_R`, `()`, then `unc n` at `2n + 10` and `from_result` at `11`. -/
 def constSch : Nat → Option Scheme
   | 0 => some ⟨2, [], arrP (.var 0) (arrP (.var 1) (.app (.app (.con 10) (.var 0)) (.var 1))), .cnil, []⟩
@@ -65,7 +65,7 @@ def constSch : Nat → Option Scheme
   | 5 => some ⟨2, [], arrP (appQ (.con 9) (.var 1) (.var 0)) (.app (.con 8) (.var 0)), .cnil, []⟩
   | 6 => some ⟨3, [], arrP (.arr .P (.var 2) (.con 1) (.var 0))
       (.arr .P (appQ (.con 9) (.var 1) (.var 2)) (.con 1) (.var 0)), .cnil, []⟩
-  | 7 => some (PreludeSchemes.Seq.each_loop 1 9)
+  | 7 => some (PreludeSchemes.Flick.Seq.each_loop 1 9)
   | 8 => some ⟨0, [], .con 1, .cnil, []⟩
   | 9 => none
   | n + 10 => if n % 2 = 0 then (if 0 < n / 2 then some (uncSch 10 (n / 2)) else none)

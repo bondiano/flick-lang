@@ -3,6 +3,11 @@
 // never sees the middle of a transfer; a modify that dies changes nothing.
 module App.Main exposing (main)
 
+import Host
+import Platform
+import Effect
+import Ref
+
 say : String ->{Host.Console} Unit
 let say = Platform.stdout_line
 

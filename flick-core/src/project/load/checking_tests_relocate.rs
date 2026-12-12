@@ -5,6 +5,8 @@
 /// a kind, a type indexed by it and an alias for its declarations.
 #[cfg(feature = "ide")]
 const RELOCATED: &str = "module App.Parent exposing (answer, label, silence)
+import String
+import List
 module Child exposing (Shape(..), Pair(..), Named(..), Titled(..), Ask, Log, Missing(..), Shade(..), Tinted(..), Shapes, area, probe, twice, unit) =
   type Shape = Circle Float | Square Float
     deriving Eq, Show

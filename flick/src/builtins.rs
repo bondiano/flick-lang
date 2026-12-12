@@ -5,15 +5,17 @@
 
 use std::num::NonZero;
 use std::path::PathBuf;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 use std::time::Instant;
 use std::{fs, thread};
 
 use flick_core::build::{self, BuiltinModules, BuiltinPreflight, BuiltinSource, BuiltinStore};
 use flick_core::diagnostics::{Diagnostic, Severity, codes};
 use flick_core::iface::{IFACE_VERSION, Interface};
+use flick_core::implicit_packages::IMPLICIT_PACKAGES;
 use flick_core::ir;
 use flick_core::types;
+use flick_core::world::PerWorld;
 use flick_ir::Program;
 use serde::{Deserialize, Serialize};
 
@@ -32,7 +34,10 @@ mod tests;
 
 /// Installs the saved interfaces, or checks the built-in modules and saves
 /// them. A failure to read or save only means they are checked again; an
-/// implicit package that does not check with this compiler is `FLICK-P043`.
+/// implicit package whose `[package] flick` range excludes this compiler is
+/// `FLICK-P033`, one that declares its roles for another version of them is
+/// `FLICK-P068`, and one that does not check with this compiler, or whose
+/// roles do not fit it, is `FLICK-P043`.
 pub fn prepare() -> Result<(), Diagnostic> {
     prepare_in(false)
 }
@@ -41,10 +46,54 @@ pub fn prepare() -> Result<(), Diagnostic> {
 /// of its own. Once a process for each: a watching command, the passes of
 /// `--fix` and a build inside `run` ask again.
 pub fn prepare_in(stages_by_class: bool) -> Result<(), Diagnostic> {
-    static PREPARED: [OnceLock<Result<(), Diagnostic>>; 2] = [OnceLock::new(), OnceLock::new()];
+    static PREPARED: [PerWorld<Result<(), Diagnostic>>; 2] = [PerWorld::new(), PerWorld::new()];
     PREPARED[usize::from(stages_by_class)]
-        .get_or_init(|| read_or_check(stages_by_class))
+        .get_or_init(|| roles_fit().and_then(|()| read_or_check(stages_by_class)))
         .clone()
+}
+
+/// Whether the implicit packages fit this compiler: their `[package] flick`
+/// requirement accepts its version, their roles version is its own, and the
+/// role table they make has no problem. Checked before anything else reads the
+/// role table.
+fn roles_fit() -> Result<(), Diagnostic> {
+    if let Some((package, requirement)) = types::flick_version_mismatch(toolchain::COMPILER) {
+        let message = format!(
+            "official package `{package}` needs flick {requirement}, and this is flick {}",
+            toolchain::COMPILER
+        );
+        return Err(
+            Diagnostic::new(codes::P033, Severity::Error, message).with_fix(|| {
+                (
+                    "use a release of the package that supports this compiler, or upgrade flick",
+                    Vec::new(),
+                )
+            }),
+        );
+    }
+    if let Some((package, declared)) = types::roles_mismatch() {
+        let declared = declared.map_or_else(
+            || "names no version of its roles".to_owned(),
+            |version| format!("declares its roles for version {version}"),
+        );
+        let from =
+            stdlib::std_dir().map_or_else(String::new, |d| format!(" beside `{}`", d.display()));
+        let message = format!(
+            "the official package `{package}`{from} {declared}, and flick {} reads version {} of them",
+            toolchain::COMPILER,
+            types::lang::ROLES_ABI
+        );
+        return Err(Diagnostic::new(codes::P068, Severity::Error, message).with_fix(|| {
+            (
+                "use the release of the package made for this compiler, or the packages of its checkout",
+                Vec::new(),
+            )
+        }));
+    }
+    match types::lang::problems().first() {
+        Some(problem) => Err(unfit(problem)),
+        None => Ok(()),
+    }
 }
 
 fn read_or_check(stages_by_class: bool) -> Result<(), Diagnostic> {
@@ -280,11 +329,21 @@ fn location(stages_by_class: bool) -> Option<(PathBuf, String, String)> {
     Some((dir, binary, name))
 }
 
+/// The go binding tables of the run's packages, each a resource of its
+/// package named `go/bindings/<package>/<file>`: a build and a REPL session
+/// hand them to the go backend alike.
+pub fn go_binding_tables() -> impl Iterator<Item = (String, &'static str)> {
+    (types::implicit_go_bindings())
+        .map(|(package, file, text)| (format!("go/bindings/{package}/{file}"), text))
+}
+
 /// The hash of the names and texts of the built-in modules of every implicit
-/// package and of the tables that bind them on go: what a cache of anything
-/// checked or emitted against them keys on.
+/// package, of the tables that bind them on go, each with its package, of
+/// what their manifests require and of which packages are trusted: the
+/// providers and the role table of the run, what a cache of anything checked
+/// or emitted against them keys on.
 pub fn implicit_hash() -> &'static str {
-    static HASH: OnceLock<String> = OnceLock::new();
+    static HASH: PerWorld<String> = PerWorld::new();
     HASH.get_or_init(|| {
         let mut hasher = Sha256::new();
         for (name, text) in types::builtin_sources() {
@@ -299,17 +358,34 @@ pub fn implicit_hash() -> &'static str {
             hasher.update(text.as_bytes());
             hasher.update([0]);
         }
-        for (name, text) in types::implicit_go_bindings() {
-            hasher.update(name.as_bytes());
-            hasher.update([0]);
-            hasher.update(text.as_bytes());
-            hasher.update([0]);
+        for (package, file, text) in types::implicit_go_bindings() {
+            for part in [package, file, text] {
+                hasher.update(part.as_bytes());
+                hasher.update([0]);
+            }
         }
         for (package, target, name, version) in types::implicit_target_dependencies() {
             for part in [package, target, name, version] {
                 hasher.update(part.as_bytes());
                 hasher.update([0]);
             }
+        }
+        // the providers of the run: an untrusted official package loads as an
+        // ordinary one, and its roles are no longer the compiler's
+        for name in IMPLICIT_PACKAGES {
+            hasher.update([u8::from(types::is_untrusted_package(name))]);
+        }
+        // what the package check reads of them
+        for package in IMPLICIT_PACKAGES {
+            let Some((abi, when)) = types::implicit_package_abi(package) else {
+                continue;
+            };
+            for part in abi.iter().flat_map(|(abi, req)| [abi, req]) {
+                hasher.update(part.as_bytes());
+                hasher.update([0]);
+            }
+            hasher.update(when.unwrap_or_default().as_bytes());
+            hasher.update([0]);
         }
         fetch::hex(&hasher.finalize())
     })

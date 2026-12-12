@@ -89,6 +89,7 @@ impl super::Checking<'_> {
                 .imports
                 .iter()
                 .chain(&loaded.syntax.inline_imports)
+                .chain(&loaded.syntax.implicit)
                 .any(|i| i.module == key.module)
         {
             return Some(Observation::Declared);

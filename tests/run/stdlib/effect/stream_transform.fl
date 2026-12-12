@@ -1,6 +1,15 @@
 // `Stream`: streams changed element by element.
 module App.Main exposing (main)
 
+import Duration
+import Host
+import Platform
+import Stream
+import Filter
+import Queue
+import NonEmpty
+import Ref
+
 type error Boom = Boom Float
 
 type error Bang = Bang String

@@ -4,6 +4,10 @@
 // neither.
 module App.Main exposing (main)
 
+import Host
+import Platform
+import Trie
+
 line : String -> String ->{Host.Console} Unit
 let line label text = Platform.stdout_line (label ++ ": " ++ text)
 

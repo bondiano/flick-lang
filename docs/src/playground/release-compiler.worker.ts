@@ -29,6 +29,7 @@ interface ReleaseManifest {
 }
 
 interface ReleaseSession {
+  select_packages?(names: Array<string>): Array<string>;
   update(source: string): string;
   prepare_emit(profile: string, include_declarations: boolean): string;
   take_prepared_blob?(): Uint8Array;
@@ -54,6 +55,7 @@ interface ReleaseModule {
   readonly default: (input: { readonly module_or_path: string }) => Promise<unknown>;
   readonly Session: new () => ReleaseSession;
   readonly compiler_version: () => string;
+  readonly offered_packages?: (target: string) => Array<string>;
 }
 
 interface Located {
@@ -107,6 +109,7 @@ interface BackendWorkerResponse {
 
 let loaded: Promise<LoadedRelease> | undefined;
 let session: ReleaseSession | undefined;
+let selected = "std";
 let backendWorker: Worker | undefined;
 let backendSeq = 0;
 const backendPending = new Map<
@@ -249,10 +252,18 @@ const invokeBackendB64 = (
   return promise;
 };
 
-const analysed = (release: LoadedRelease, source: string): Array<Event> => {
+const select = (release: LoadedRelease, packages: ReadonlyArray<string> = ["std"]): ReleaseSession => {
   session ??= new release.mod.Session();
-  return JSON.parse(session.update(source)) as Array<Event>;
+  const key = packages.join(",");
+  if (key !== selected && typeof session.select_packages === "function") {
+    session.select_packages([...packages]);
+    selected = key;
+  }
+  return session;
 };
+
+const analysed = (release: LoadedRelease, source: string, packages?: ReadonlyArray<string>): Array<Event> =>
+  JSON.parse(select(release, packages).update(source)) as Array<Event>;
 
 const diagnostics = (events: ReadonlyArray<Event>): Array<Diagnostic> => events.map((event) => ({
   code: event.code,
@@ -269,8 +280,14 @@ const diagnostics = (events: ReadonlyArray<Event>): Array<Diagnostic> => events.
     })),
 }));
 
-const emitted = async (release: LoadedRelease, source: string, profile: string, declarations = false): Promise<Emitted> => {
-  analysed(release, source);
+const emitted = async (
+  release: LoadedRelease,
+  source: string,
+  packages: ReadonlyArray<string> | undefined,
+  profile: string,
+  declarations = false,
+): Promise<Emitted> => {
+  analysed(release, source, packages);
   const current = session as ReleaseSession;
   const prepared = JSON.parse(current.prepare_emit(profile, declarations)) as PrepareReply;
   if (prepared.status === "done") return prepared.emitted;
@@ -314,10 +331,11 @@ const emitted = async (release: LoadedRelease, source: string, profile: string, 
 const generated = async (
   release: LoadedRelease,
   source: string,
+  packages: ReadonlyArray<string> | undefined,
   profile: string,
   declarations = false,
 ): Promise<Generated | CompiledExercise> => {
-  const result = await emitted(release, source, profile, declarations);
+  const result = await emitted(release, source, packages, profile, declarations);
   const out: Generated = {
     code: result.js ?? "",
     dts: result.dts ?? "",
@@ -339,14 +357,17 @@ onmessage = async (event: MessageEvent<Request>) => {
       case "load":
         result = release.version;
         break;
+      case "offered":
+        result = typeof release.mod.offered_packages === "function" ? release.mod.offered_packages("js") : [];
+        break;
       case "check":
-        result = diagnostics(analysed(release, request.source));
+        result = diagnostics(analysed(release, request.source, request.packages));
         break;
       case "compile":
-        result = await generated(release, request.source, request.profile, request.declarations);
+        result = await generated(release, request.source, request.packages, request.profile, request.declarations);
         break;
       case "build": {
-        const built = await emitted(release, request.source, request.profile);
+        const built = await emitted(release, request.source, request.packages, request.profile);
         result = {
           files: built.files,
           entry: built.entry,
@@ -356,7 +377,7 @@ onmessage = async (event: MessageEvent<Request>) => {
         break;
       }
       case "hover": {
-        analysed(release, request.source);
+        analysed(release, request.source, request.packages);
         const current = session as ReleaseSession;
         const raw =
           request.maxSteps !== undefined && typeof current.hover_with_budget === "function"
@@ -366,7 +387,7 @@ onmessage = async (event: MessageEvent<Request>) => {
         break;
       }
       case "definition": {
-        analysed(release, request.source);
+        analysed(release, request.source, request.packages);
         const current = session as ReleaseSession;
         result =
           typeof current.definition === "function"
@@ -375,11 +396,11 @@ onmessage = async (event: MessageEvent<Request>) => {
         break;
       }
       case "complete":
-        analysed(release, request.source);
+        analysed(release, request.source, request.packages);
         result = JSON.parse((session as ReleaseSession).complete(request.at, request.dotted)) as Array<Completion>;
         break;
       case "tokens": {
-        analysed(release, request.source);
+        analysed(release, request.source, request.packages);
         const current = session as ReleaseSession;
         result =
           typeof current.semantic_tokens === "function"
@@ -388,7 +409,7 @@ onmessage = async (event: MessageEvent<Request>) => {
         break;
       }
       case "inlay_hints": {
-        analysed(release, request.source);
+        analysed(release, request.source, request.packages);
         const current = session as ReleaseSession;
         result =
           typeof current.inlay_hints === "function"
@@ -397,7 +418,7 @@ onmessage = async (event: MessageEvent<Request>) => {
         break;
       }
       case "signature": {
-        analysed(release, request.source);
+        analysed(release, request.source, request.packages);
         const current = session as ReleaseSession;
         result =
           typeof current.signature_help === "function"
@@ -406,7 +427,7 @@ onmessage = async (event: MessageEvent<Request>) => {
         break;
       }
       case "actions": {
-        analysed(release, request.source);
+        analysed(release, request.source, request.packages);
         const current = session as ReleaseSession;
         result =
           typeof current.code_actions === "function"

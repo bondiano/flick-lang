@@ -3,6 +3,11 @@
 // adds no segment of its own, and a word wins over a parameter.
 module App.Main exposing (main)
 
+import Checks
+import Host
+import App
+import Platform
+
 refined type Slug = String where Checks.non_empty
   deriving Eq, Show, Schema
 

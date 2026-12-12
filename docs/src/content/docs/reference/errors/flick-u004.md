@@ -13,6 +13,9 @@ render, or the view is made with `Ui.suspended`, which gives each failure a
 view.
 
 ```flick
+import Atom
+import Action
+
 count : Atom.Writable Float
 let count = Atom.make 0
 

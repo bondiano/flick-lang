@@ -355,6 +355,7 @@ fn record_field_agrees_only_with_matching_single_field_closed_record() {
             module: "Record".into(),
             namespace: Namespace::Type,
             name: "Field".into(),
+            package: None,
         });
         let ItemKind::Value { ty, body, .. } = &mut p.modules[0].items[0].kind else {
             unreachable!()
@@ -409,6 +410,7 @@ fn func_ref_agrees_only_with_the_function_it_refers_to() {
             module: "Prelude".into(),
             namespace: Namespace::Type,
             name: "FuncRef".into(),
+            package: None,
         });
         let ItemKind::Value { ty, body, .. } = &mut p.modules[0].items[0].kind else {
             unreachable!()

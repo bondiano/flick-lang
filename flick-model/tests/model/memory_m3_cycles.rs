@@ -137,6 +137,10 @@ fn direct_self_cycle_through_ref_reclaims_cleanly_at_teardown_and_every_fuel_pre
     let source = r#"
 module App.Main exposing (main)
 
+import Ref
+import Host
+import Platform
+
 type SelfNode = SelfNode String (Ref (Option SelfNode))
 
 main : Unit ->{Host.Console} Unit
@@ -171,6 +175,10 @@ let main () =
 fn mutual_ref_cycle_reclaims_cleanly_at_teardown_and_every_fuel_prefix() {
     let source = r#"
 module App.Main exposing (main)
+
+import Ref
+import Host
+import Platform
 
 type Peer = Peer String (Ref (Option Peer))
 
@@ -212,6 +220,10 @@ fn ref_through_closure_and_record_cycles_reclaim_cleanly_at_teardown() {
     let source = r#"
 module App.Main exposing (main)
 
+import Ref
+import Host
+import Platform
+
 type Env = Env { tag : String; step : Ref (Int ->{} Int) }
 
 init_fn : Int ->{} Int
@@ -252,6 +264,10 @@ fn broken_cycle_via_overwrite_reclaims_old_cyclic_payload_immediately_before_tea
     let source = r#"
 module App.Main exposing (main)
 
+import Ref
+import Host
+import Platform
+
 type SelfNode = SelfNode String (Ref (Option SelfNode))
 
 main : Unit ->{Host.Console} Unit
@@ -279,6 +295,9 @@ let main () =
 fn frame_scoped_let_mut_cycle_and_acyclic_corpus_boundary_are_measured_separately() {
     let let_mut_source = r"
 module App.Main exposing (main)
+
+import Host
+import Platform
 
 run_loop : Int ->{} Int
 let run_loop n =
@@ -309,6 +328,9 @@ let main () =
 
     let acyclic_source = r"
 module App.Main exposing (main)
+
+import Host
+import Platform
 
 type IntList = Nil | Cons Int IntList
 

@@ -134,7 +134,7 @@ fn hub_handles_describe_eval_complete_type_at_inspect_unknown_method_and_restart
 
     // 3. eval definition + non-data let! (Ref) + plain-data let!
     hub.handle_message(
-        &json!({"jsonrpc": "2.0", "id": 3, "method": "repl/eval", "params": {"text": "let shared_val = 40"}}),
+        &json!({"jsonrpc": "2.0", "id": 3, "method": "repl/eval", "params": {"text": "import Ref\nlet shared_val = 40"}}),
         &tx,
     );
     let (resp, _) = recv_for(3);

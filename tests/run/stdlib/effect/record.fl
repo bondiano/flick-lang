@@ -1,6 +1,9 @@
 // `Record`: dictionaries and records.
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 line : String -> String ->{Host.Console} Unit
 let line label text = Platform.stdout_line (label ++ ": " ++ text)
 

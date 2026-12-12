@@ -1,6 +1,8 @@
 module Main exposing (main)
 
 import Numeric exposing (Floating, Numeric)
+import Host
+import Platform
 
 square : Numeric a => a -> a
 let square x = x * x

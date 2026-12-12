@@ -43,6 +43,8 @@ fn kernel_project(name: &str, files: &[(String, String)]) -> PathBuf {
         pinned()
             .replace(&"a".repeat(64), &flick_backend::sha256(&bytes))
             .replace("entry = \"App\"", "entry = \"Kernel.Main\"")
+            // as `tests/kernel` does, the project has `std`'s prelude
+            .replace(", prelude = false }", " }")
     );
     let mut all: Vec<(&str, &str)> = vec![("flick.toml", &config)];
     all.extend(files.iter().map(|(p, s)| (p.as_str(), s.as_str())));
@@ -150,6 +152,9 @@ fn a_kernel_only_backend_passes_the_kernel_suite() {
 fn a_kernel_test_reaching_beyond_the_kernel_fails_the_build() {
     let suite = "\
 module Kernel.Beyond exposing (tests)
+
+import String
+import Test
 // π keeps UTF-8 offsets honest
 
 tests : List Test.Test

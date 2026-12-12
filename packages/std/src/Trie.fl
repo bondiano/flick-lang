@@ -28,6 +28,13 @@ module Trie exposing (
   for_each,
 )
 
+import Std.Base exposing (Foldable, Monoid, Semigroup, Traversable)
+import Collections
+import List
+import Option
+import Seq
+import String
+
 /// A ternary search tree over the UTF-16 code units of the keys: `left` and
 /// `right` hold the keys whose unit here is less or greater, `mid` those that
 /// go on after it. An entry is at the node its last unit leads to.

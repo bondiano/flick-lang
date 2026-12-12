@@ -4,6 +4,11 @@ schema-version = 1
 name = "http"
 version = "0.3.0"
 flick = ">=0.3, <0.4"
+roles = 1
 
 [project]
 kind = "lib"
+
+[dependencies]
+std = "0.3.0"
+stream = "0.3.0"

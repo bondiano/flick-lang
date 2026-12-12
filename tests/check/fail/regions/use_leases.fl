@@ -2,6 +2,9 @@
 // does: the rest of the block cannot give it back or keep it in a closure.
 module App.UseLeases exposing (..)
 
+import Resource
+import ScopedRef
+
 type Raw
 
 make_conn : String ->{} Raw
@@ -41,6 +44,6 @@ let resource () = scope s {
     c
   ()
 }
-//~ FLICK-T007 @22:5-22:6 the type variable `t` would escape
-//~ FLICK-G002 @32:15-32:27 this uses `t`
-//~ FLICK-T007 @41:5-41:6 the type variable `t` would escape
+//~ FLICK-T007 @25:5-25:6 the type variable `t` would escape
+//~ FLICK-G002 @35:15-35:27 this uses `t`
+//~ FLICK-T007 @44:5-44:6 the type variable `t` would escape

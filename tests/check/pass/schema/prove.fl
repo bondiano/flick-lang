@@ -5,6 +5,8 @@
 module App.Proved exposing (..)
 
 import Checks as C
+import Checks
+import Ref
 
 refined type Email = String where C.email
 

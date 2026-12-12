@@ -3,6 +3,9 @@
 // around a function that performs it, and one inside a handler that aborts.
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 service Greeter =
   greet : String ->{} String
 

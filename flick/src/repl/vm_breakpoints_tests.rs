@@ -144,6 +144,8 @@ fn break_error_stops_inside_a_handler_and_the_stack_lists_it() {
 #[test]
 fn abort_inside_a_scope_runs_its_finalizers_exactly_once() {
     let mut engine = VmReplEngine::new();
+    // `Ref` is a module of `std` that its prelude does not bring
+    ok(&mut engine, "import Ref");
     ok(&mut engine, "let! log = Ref.make []");
     ok(&mut engine, FACT);
     ok(
@@ -158,7 +160,7 @@ fn abort_inside_a_scope_runs_its_finalizers_exactly_once() {
         "not finalized yet: {before}"
     );
     // Stepping is on, yet the finalizers run through without a stop.
-    assert!(ok(&mut engine, ":step").starts_with("stopped in Repl.P2.fact"));
+    assert!(ok(&mut engine, ":step").starts_with("stopped in Repl.P3.fact"));
     assert!(matches!(
         engine.debugger(DebugCommand::Abort, no_interrupt()),
         EngineResponse::Interrupted { .. }
@@ -172,6 +174,7 @@ fn abort_inside_a_scope_runs_its_finalizers_exactly_once() {
 #[test]
 fn a_line_breakpoint_and_an_operation_breakpoint_stop() {
     let mut engine = VmReplEngine::new();
+    ok(&mut engine, "import Host");
     ok(&mut engine, FACT);
     ok(&mut engine, ":break op Console.stdout_line");
     let stop = ok(&mut engine, "Host.Console.stdout_line (show (fact 2))");

@@ -2,6 +2,10 @@
 // `Crypto.system` over Web Crypto. Random values are checked by shape only.
 module App.Main exposing (main)
 
+import Host
+import Platform
+import Crypto
+
 line : String -> String -> Unit ->{Host.Console} Unit
 let line label value () = Platform.stdout_line (label ++ ": " ++ value)
 

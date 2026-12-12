@@ -5,6 +5,12 @@
 // `runtime/scoped_file` and `stdlib/http/serve`.
 module App.Main exposing (main)
 
+import Host
+import Platform
+import Duration
+import Effect
+import Ref
+
 type Shape = Circle Float | Rect Float Float
   deriving Show, Eq
 

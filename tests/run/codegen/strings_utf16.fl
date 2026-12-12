@@ -4,6 +4,9 @@
 // release folds them or the runtime shows them.
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 main : Unit ->{Host.Console} Unit
 let main () =
   let globe = "a\u{1F30D}b"

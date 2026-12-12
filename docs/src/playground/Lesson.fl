@@ -10,6 +10,8 @@ import Actions exposing (
 import Dom exposing (safe_text)
 import Icons
 import State exposing (Model, tr)
+import Atom
+import Ui.Event
 
 /// The question to answer as well, if the exercise has one: a choice is a
 /// pressed button.

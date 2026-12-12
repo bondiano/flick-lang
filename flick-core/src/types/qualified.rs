@@ -376,7 +376,12 @@ impl Checker<'_> {
                 .type_def(&e.module, &e.name)
                 .cloned()
                 .map(|d| (e.module, e.name, d)),
-            super::env::Found::Unknown => return Type::Error,
+            super::env::Found::Unknown => {
+                if self.env.hides(qualifier) {
+                    self.error(codes::T001, span, unknown_module(qualifier));
+                }
+                return Type::Error;
+            }
             super::env::Found::Missing => None,
         };
         match service.map(|(module, service, d)| (module, service, d.form)) {
@@ -426,6 +431,11 @@ impl Checker<'_> {
                 );
                 Type::Error
             }
+            // a module of a package it does not see, not the type of its name
+            Some(_) if self.env.hides(qualifier) => {
+                self.error(codes::T001, span, unknown_module(qualifier));
+                Type::Error
+            }
             Some(_) => {
                 self.error(
                     codes::T001,
@@ -435,19 +445,24 @@ impl Checker<'_> {
                 Type::Error
             }
             None => {
-                self.error_guess(
-                    codes::T001,
-                    span,
-                    format!("unknown module `{qualifier}`"),
-                    |this| {
-                        closest(qualifier, this.env.qualifier_names())
-                            .map(|g| format!("{g}.{name}"))
-                    },
-                );
+                self.error_guess(codes::T001, span, unknown_module(qualifier), |this| {
+                    closest(qualifier, this.env.qualifier_names()).map(|g| format!("{g}.{name}"))
+                });
                 Type::Error
             }
         }
     }
+}
+
+/// What `T001` says of a qualifier that names no module a module sees.
+pub(crate) fn unknown_module(qualifier: &str) -> String {
+    format!("unknown module `{qualifier}`")
+}
+
+/// The qualifier of a message [`unknown_module`] wrote: the loader tells a
+/// module of a package from one that exists nowhere by it.
+pub(crate) fn unknown_module_named(message: &str) -> Option<&str> {
+    message.strip_prefix("unknown module `")?.strip_suffix('`')
 }
 
 /// `qualifier.candidate` for the candidate closest to a misspelt `name`.

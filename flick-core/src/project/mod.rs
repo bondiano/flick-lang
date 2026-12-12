@@ -23,8 +23,12 @@ pub(crate) mod target_preflight;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod target_preflight_tests;
 #[cfg(feature = "native-project")]
+pub mod trust;
+#[cfg(feature = "native-project")]
 pub mod workspace;
 
+#[cfg(feature = "native-project")]
+use std::env;
 use std::path::{Component, Path, PathBuf, is_separator};
 use std::sync::Arc;
 
@@ -51,6 +55,8 @@ pub use load::{
 pub use load::{ModuleStore, SavedModule};
 #[cfg(feature = "contracts")]
 pub use load::{prove, prove_with};
+#[cfg(feature = "native-project")]
+pub(crate) use packages::host_std;
 #[cfg(feature = "native-project")]
 pub use packages::{library_dir, library_plugin, project_name};
 
@@ -84,6 +90,18 @@ use crate::source::SourceMap;
 #[cfg(feature = "native-project")]
 pub use crate::manifest::CONFIG_FILE;
 
+/// How a host whose [`Host::packages`] selects official packages presents that
+/// selection in place of a `flick.toml` manifest.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PackageSelection {
+    /// A browser playground or browser REPL with an interactive package picker:
+    /// the selection stands for the manifest, including `Std.Prelude`.
+    Picker,
+    /// A CLI REPL outside a project, where adding packages requires a project
+    /// manifest.
+    CliRepl,
+}
+
 /// File access for the project model; paths are absolute.
 pub trait Host {
     fn read(&self, path: &Path) -> io::Result<Vec<u8>>;
@@ -109,6 +127,27 @@ pub trait Host {
     /// it; none reaches nothing.
     fn outside(&self) -> Option<Arc<dyn Outside>> {
         None
+    }
+    /// The official packages every module sees, whatever manifests declare:
+    /// a host's own selection, as the playground's picker or a REPL's outside
+    /// a project. `None`: a project's modules see what its manifest declares,
+    /// the others the host graph.
+    fn packages(&self) -> Option<&[&'static str]> {
+        None
+    }
+    /// How this host presents [`Self::packages`] when it stands in for a
+    /// manifest; `None` when [`Self::packages`] only supplies visibility.
+    fn package_selection(&self) -> Option<PackageSelection> {
+        None
+    }
+    /// The directory that stands for a declared `std`, so that its modules
+    /// built into the run and those loaded as a package come from one
+    /// source: `FLICK_STD_PATH`, which a checkout's own builds set.
+    #[cfg(feature = "native-project")]
+    fn std_override(&self) -> Option<PathBuf> {
+        env::var_os("FLICK_STD_PATH")
+            .filter(|dir| !dir.is_empty())
+            .map(PathBuf::from)
     }
     /// What the backend of `project` reports of its ecosystem's packages;
     /// a host without backends reports none.

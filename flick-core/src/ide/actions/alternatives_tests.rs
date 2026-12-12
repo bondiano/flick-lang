@@ -6,6 +6,8 @@ use crate::diagnostics::{Severity, codes};
 
 const PROGRAM: &str = "module App.Main exposing (..)
 
+import List
+
 type alias Item = { price : Float; name : String }
 
 double : Int -> Int

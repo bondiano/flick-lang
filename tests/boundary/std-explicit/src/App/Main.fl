@@ -1,0 +1,18 @@
+// A project that declares `std`: `List`, `String` and `identity` come from
+// std's prelude, `HashMap`, `Host` and `Platform` from imports.
+module App.Main exposing (main)
+
+import HashMap
+import Host
+import Platform
+
+square : Int -> Int
+let square x = x * x
+
+main : Unit ->{Host.Console} Unit
+let main () =
+  Platform.stdout_line (show (List.map square [1..4]))
+  let ages = HashMap.insert "ada" 36 (HashMap.insert "bob" 41 HashMap.empty)
+  Platform.stdout_line (show (HashMap.get "ada" ages, HashMap.get "eve" ages))
+  Platform.stdout_line (String.to_upper "std")
+  Platform.stdout_line (show (identity 7))

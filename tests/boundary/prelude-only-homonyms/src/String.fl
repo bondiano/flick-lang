@@ -1,0 +1,16 @@
+module String exposing (length, slice, contains, to_upper, join)
+
+length : String -> Int
+let length _s = 99
+
+slice : Int -> Int -> String -> String
+let slice _low _high _s = "sliced"
+
+contains : String -> String -> Bool
+let contains _needle _s = false
+
+to_upper : String -> String
+let to_upper _s = "up"
+
+join : String -> List String -> String
+let join _separator _xs = "joined"

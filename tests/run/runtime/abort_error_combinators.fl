@@ -7,6 +7,12 @@
 // - `Effect.on_exit` strips handler signals before handing `Exit` to its callback
 module App.Main exposing (main)
 
+import Host
+import Platform
+import Cause
+import Effect
+import Ref
+
 type error MyErr = MyErr
 
 effect Stop =

@@ -4,6 +4,10 @@
 // it, so the third `await` runs nothing. A `let lazy` does the same.
 module App.Main exposing (main)
 
+import Host
+import Platform
+import Ref
+
 effect Stop =
   abort stop : forall a. String ->{} a
 

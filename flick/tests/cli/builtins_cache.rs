@@ -29,7 +29,7 @@ fn copy(from: &Path, to: &Path) {
 }
 
 /// A complete override: the first implicit package and all its siblings.
-fn copy_packages(root: &Path) -> PathBuf {
+pub fn copy_packages(root: &Path) -> PathBuf {
     let packages = Path::new(env!("CARGO_MANIFEST_DIR")).join("../packages");
     for name in IMPLICIT_PACKAGES {
         copy(&packages.join(name), &root.join(name));
@@ -53,13 +53,16 @@ fn a_changed_std_is_checked_again() {
     let _ = fs::remove_dir_all(&root);
     let std = copy_packages(&root);
     let cache = root.join("cache");
-    let main = "module App.Main exposing (x)\n\nx : String\nlet x = Markdown.shout \"hi\"\n";
+    let main = "module App.Main exposing (x)\n\nimport Markdown\n\nx : String\nlet x = Markdown.shout \"hi\"\n";
     let app = project(
         "builtins_cache/app",
         &[
             (
                 "flick.toml",
-                "schema-version = 1\n\n[project]\nkind = \"lib\"\n",
+                concat!(
+                    "schema-version = 1\n\n[project]\nkind = \"lib\"\n",
+                    crate::official_packages!()
+                ),
             ),
             ("src/App/Main.fl", main),
         ],
@@ -95,11 +98,14 @@ fn moved_sources_and_go_tables_invalidate_cached_interfaces_and_build_inputs() {
         &[
             (
                 "flick.toml",
-                "schema-version = 1\n[project]\nkind = \"lib\"\n",
+                concat!(
+                    "schema-version = 1\n[project]\nkind = \"lib\"\n",
+                    crate::official_packages!()
+                ),
             ),
             (
                 "src/App/Main.fl",
-                "module App.Main exposing (x)\nx : String\nlet x = Http.Method.cache_probe \"hi\"\n",
+                "module App.Main exposing (x)\n\nimport Http.Method\nx : String\nlet x = Http.Method.cache_probe \"hi\"\n",
             ),
         ],
     );
@@ -189,7 +195,7 @@ fn a_missing_moved_go_binding_family_is_reported_before_building() {
             ("flick.toml", common::APP),
             (
                 "src/App/Main.fl",
-                "module App.Main exposing (main)\nmain : Unit ->{Host.Console} Unit\nlet main () = Platform.stdout_line (show (Http.Headers.has \"x\" Http.Headers.empty))\n",
+                "module App.Main exposing (main)\n\nimport Host\nimport Platform\nimport Http.Headers\nmain : Unit ->{Host.Console} Unit\nlet main () = Platform.stdout_line (show (Http.Headers.has \"x\" Http.Headers.empty))\n",
             ),
         ],
     );
@@ -246,13 +252,15 @@ fn a_std_that_does_not_check_is_a_diagnostic() {
     let markdown = std.join("src/Markdown.fl");
     let text = fs::read_to_string(&markdown).expect("Markdown.fl");
     fs::write(&markdown, text + "\nbroken : Int\nlet broken = \"text\"\n").expect("write");
+    // a project builds in the `std` it declares
+    let manifest = format!(
+        "schema-version = 1\n\n[project]\nkind = \"lib\"\n\n[dependencies]\nstd = \"{}\"\n",
+        env!("CARGO_PKG_VERSION")
+    );
     let app = project(
         "builtins_cache_unfit/app",
         &[
-            (
-                "flick.toml",
-                "schema-version = 1\n\n[project]\nkind = \"lib\"\n",
-            ),
+            ("flick.toml", &manifest),
             (
                 "src/App/Main.fl",
                 "module App.Main exposing (x)\n\nx : Int\nlet x = 1\n",
@@ -356,8 +364,13 @@ fn a_changed_std_is_lowered_again() {
     let _ = fs::remove_dir_all(&root);
     let std = copy_packages(&root);
     let cache = root.join("cache");
-    let manifest = "schema-version = 1\n\n[project]\nkind = \"lib\"\n";
-    let main = |call: &str| format!("module App.Main exposing (x)\n\nx : String\nlet x = {call}\n");
+    let manifest = concat!(
+        "schema-version = 1\n\n[project]\nkind = \"lib\"\n",
+        crate::official_packages!()
+    );
+    let main = |call: &str| {
+        format!("module App.Main exposing (x)\n\nimport Markdown\n\nx : String\nlet x = {call}\n")
+    };
     let app = project(
         "builtins_cache_lowered/app",
         &[
@@ -405,11 +418,14 @@ fn a_cache_cut_short_is_checked_again() {
         &[
             (
                 "flick.toml",
-                "schema-version = 1\n\n[project]\nkind = \"lib\"\n",
+                concat!(
+                    "schema-version = 1\n\n[project]\nkind = \"lib\"\n",
+                    crate::official_packages!()
+                ),
             ),
             (
                 "src/App/Main.fl",
-                "module App.Main exposing (x)\n\nx : String\nlet x = Markdown.escape \"<\"\n",
+                "module App.Main exposing (x)\n\nimport Markdown\n\nx : String\nlet x = Markdown.escape \"<\"\n",
             ),
         ],
     );

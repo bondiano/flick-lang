@@ -4,6 +4,10 @@ module UInt32 exposing (..)
 
 import BigInt
 import Int32
+import Std.Base exposing (into)
+import Float
+import Int
+import Option
 
 /// Smallest `UInt32` value (`0`).
 min_value : UInt32

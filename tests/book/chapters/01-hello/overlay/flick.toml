@@ -10,6 +10,7 @@ test-dir = "test"
 target = "js"
 
 [dependencies]
+std = "0.3.0"
 birdwatch-text = { path = "vendor/birdwatch-text-1.0.0" }
 
 [tools]

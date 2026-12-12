@@ -1,5 +1,6 @@
 // URL-hash session sharing for the browser REPL (#1031).
-// Encodes `{ v: 1, backend, phrases }` as gzip + base64url in `#session=...`.
+// Encodes `{ v: 1, backend, phrases, packages }` as gzip + base64url in
+// `#session=...`; a link without `packages`, from before the picker, selects `std`.
 // Binary VM images are never placed in share links; `let!` phrases are flagged
 // so the host renders them with an explicit "Run" button instead of running
 // effects automatically. Exported for reuse by "Open in REPL" (#1034).
@@ -12,6 +13,8 @@ export const MAX_SHARE_BYTES = 64 * 1024;
 export interface SharedReplSession {
   readonly backend: ReplBackend;
   readonly phrases: ReadonlyArray<string>;
+  /** The official packages the phrases see. */
+  readonly packages: ReadonlyArray<string>;
 }
 
 export type ShareDecodeOutcome =
@@ -24,6 +27,7 @@ interface WireSharePayload {
   readonly v: 1;
   readonly backend: ReplBackend;
   readonly phrases: ReadonlyArray<string>;
+  readonly packages: ReadonlyArray<string>;
 }
 
 const readBoundedStream = async (stream: ReadableStream<Uint8Array>): Promise<Uint8Array> => {
@@ -77,6 +81,7 @@ export const encodeReplSharePayload = async (session: SharedReplSession): Promis
     v: 1,
     backend: session.backend,
     phrases: session.phrases,
+    packages: session.packages,
   };
   const raw = new TextEncoder().encode(JSON.stringify(wire));
   if (raw.byteLength > MAX_SHARE_BYTES) {
@@ -132,11 +137,16 @@ export const decodeReplShareHash = async (hash: string): Promise<ShareDecodeOutc
     if (!Array.isArray(rec.phrases) || !rec.phrases.every((p) => typeof p === "string")) {
       return { status: "invalid" };
     }
+    const packages = rec.packages ?? ["std"];
+    if (!Array.isArray(packages) || !packages.every((p) => typeof p === "string")) {
+      return { status: "invalid" };
+    }
     return {
       status: "ok",
       session: {
         backend: backendRaw,
         phrases: rec.phrases,
+        packages,
       },
     };
   } catch (error) {

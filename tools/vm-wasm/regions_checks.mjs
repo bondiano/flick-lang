@@ -19,6 +19,9 @@ import { performance } from "node:perf_hooks";
 
 import { findSingleFvm } from "./checks.mjs";
 
+// the projects below use std's modules, so they declare this checkout's std
+const stdVersion = readFileSync(new URL("../../packages/std/flick.toml", import.meta.url), "utf8").match(/^version = "(.+)"$/m)[1];
+
 function buildLibFvm(runChecked, flickBin, workDir, files, env, profile = "debug") {
   const projDir = path.join(workDir, "proj");
   const srcDir = path.join(projDir, "src");
@@ -36,6 +39,9 @@ function buildLibFvm(runChecked, flickBin, workDir, files, env, profile = "debug
       'out-dir = "dist"',
       `profile = "${profile}"`,
       'target = "vm"',
+      "",
+      "[dependencies]",
+      `std = "${stdVersion}"`,
       "",
     ].join("\n"),
   );
@@ -76,6 +82,9 @@ function buildMtlBenchFvm(runChecked, flickBin, repoRoot, workDir, env) {
       'out-dir = "dist"',
       'profile = "release"',
       'target = "vm"',
+      "",
+      "[dependencies]",
+      `std = "${stdVersion}"`,
       "",
     ].join("\n"),
   );

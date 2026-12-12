@@ -14,8 +14,14 @@ use std::process::{Command, Output};
 
 use common::{flick_in, project};
 
-const LIB: &str = "schema-version = 1\n[project]\nkind = \"lib\"\n";
-const GO_LIB: &str = "schema-version = 1\n[tools]\n\"flick/go\" = [\"go\"]\n[project]\nkind = \"lib\"\n[build]\ntarget = \"go\"\n";
+const LIB: &str = concat!(
+    "schema-version = 1\n[project]\nkind = \"lib\"\n",
+    crate::official_packages!()
+);
+const GO_LIB: &str = concat!(
+    "schema-version = 1\n[tools]\n\"flick/go\" = [\"go\"]\n[project]\nkind = \"lib\"\n[build]\ntarget = \"go\"\n",
+    crate::official_packages!()
+);
 
 fn stderr(out: &Output) -> String {
     String::from_utf8_lossy(&out.stderr).into_owned()
@@ -281,7 +287,10 @@ fn doc_runs_large_stdout_example_without_deadlocking() {
             (
                 "src/Lib/Api.fl",
                 &page(
-                    "/// repeat : Int -> String -> String\n\
+                    "/// import Host\n\
+                     /// import Platform\n\
+                     ///\n\
+                     /// repeat : Int -> String -> String\n\
                      /// let rec repeat n s =\n\
                      ///   if n <= 0 then s else repeat (n - 1) (s ++ s)\n\
                      ///\n\
@@ -302,6 +311,8 @@ fn doc_checks_and_runs_examples_on_go_target_without_node() {
 module Lib.Api exposing (answer)
 /// ```flick
 /// import Lib.Api exposing (answer)
+/// import Host
+/// import Platform
 ///
 /// main : Unit ->{Host.Console} Unit
 /// let main () = Platform.stdout_line (Int.to_string answer)
@@ -321,6 +332,8 @@ let answer = 42
     let fail_src = "\
 module Lib.Api exposing (answer)
 /// ```flick
+/// import App
+///
 /// main : Unit ->{; AppError} Unit
 /// let main () = App.fail \"go doc boom\"
 /// ```
@@ -337,14 +350,16 @@ let answer = 42
     assert!(err.contains("FLICK-P061"), "{err}");
     assert!(err.contains("go doc boom"), "{err}");
     assert!(
-        err.contains("src/Lib/Api.fl:4:"),
+        err.contains("src/Lib/Api.fl:6:"),
         "expected runtime span at `let main () = App.fail ...`:\n{err}"
     );
     assert!(!fail_dir.join("api/index.md").exists());
 
     // `--target go` overrides a default JS project's doc example backend.
-    let js_with_go_grant =
-        "schema-version = 1\n[tools]\n\"flick/go\" = [\"go\"]\n[project]\nkind = \"lib\"\n";
+    let js_with_go_grant = concat!(
+        "schema-version = 1\n[tools]\n\"flick/go\" = [\"go\"]\n[project]\nkind = \"lib\"\n",
+        crate::official_packages!()
+    );
     let override_dir = project(
         "doc_run_target_override",
         &[("flick.toml", js_with_go_grant), ("src/Lib/Api.fl", ok_src)],

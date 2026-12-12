@@ -3,6 +3,10 @@
 module UInt16 exposing (..)
 
 import BigInt
+import Std.Base exposing (into)
+import Float
+import Int
+import Option
 
 /// Smallest `UInt16` value (`0`).
 min_value : UInt16

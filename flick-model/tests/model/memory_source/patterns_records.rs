@@ -2,6 +2,8 @@
 fn match_commits_the_first_or_alternative_before_running_its_guard() {
     let text = r#"module App.MatchControl exposing (answer)
 
+import Host
+
 type Pair = Pair Int Int
 
 input : Unit ->{} Pair
@@ -70,6 +72,8 @@ let answer () = pick [0, 2, 9] ++ ", " ++ pick [0, 1] ++ ", " ++ pick [0, 1, 8, 
 #[test]
 fn immutable_record_update_preserves_aliases_and_written_effect_order() {
     let text = r#"module App.RecordUpdate exposing (answer)
+
+import Host
 
 base : Unit ->{} { left : String; right : String }
 let base () =

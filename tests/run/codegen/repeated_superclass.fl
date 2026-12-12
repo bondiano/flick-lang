@@ -2,6 +2,9 @@
 // dictionary.
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 type Celsius = Celsius Float
 type Fahrenheit = Fahrenheit Float
 

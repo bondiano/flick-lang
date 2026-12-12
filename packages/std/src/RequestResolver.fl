@@ -7,6 +7,7 @@ import Cache
 import Duration
 import Request exposing (Entry)
 import Tracer
+import NonEmpty
 
 /// Resolves requests of payload `p` for an `a`, failing with `e`.
 type alias RequestResolver p (e : ErrorRow) a = Request.RequestResolver p e a

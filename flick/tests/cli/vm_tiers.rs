@@ -6,7 +6,8 @@ use crate::vm::{VM_TIERS, flick_no_path, stderr, stdout};
 
 #[test]
 fn run_project_with_vm_manifest_and_tier_selection() {
-    let manifest = "\
+    let manifest = concat!(
+        "\
 schema-version = 1
 
 [project]
@@ -19,9 +20,14 @@ environment = \"vm/native\"
 
 [target.vm]
 tier = \"reference\"
-";
+",
+        crate::official_packages!()
+    );
     let main = "\
 module App.Main exposing (main)
+
+import Host
+import Platform
 
 main : Unit ->{Host.Console} Unit
 let main () =

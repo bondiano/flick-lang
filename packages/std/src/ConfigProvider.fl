@@ -7,6 +7,9 @@ import FileSystem
 import Fln
 import Host
 import PlatformError
+import Float
+import List
+import Option
 
 /// A source of configuration values.
 type ConfigProvider

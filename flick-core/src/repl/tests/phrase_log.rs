@@ -71,6 +71,7 @@ fn phrase_log_classifies_every_kind_and_rolls_back_cleanly() {
 #[test]
 fn lost_bindings_preserve_type_info_completion_and_fail_at_use_with_rerun_hint() {
     let mut session = Session::new();
+    accept(&mut session, "import Ref");
 
     let mut reasons = BTreeMap::new();
     reasons.insert("r".to_owned(), "a mutable Ref".to_owned());

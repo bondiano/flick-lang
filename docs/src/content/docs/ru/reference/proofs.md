@@ -1,6 +1,6 @@
 ---
 title: "Доказательства"
-source_hash: 1d7ae1ce27531fb8
+source_hash: 43a2c65c82fdd00e
 ---
 
 `proof` формулирует свойство определений модуля и доказывает его.
@@ -183,7 +183,7 @@ instance Functor Box =
     | f, Box x -> Box (f x)
 
 proof box_identity (v : Box a)
-where equal (map identity v) v =
+where equal (map (fun x -> x) v) v =
   match v with
   | Box x -> refl
 
@@ -211,7 +211,7 @@ instance Functor Box =
     | f, Box x -> Box (f x)
 
 proof box_identity (v : Box a)
-where equal (map identity v) v =
+where equal (map (fun x -> x) v) v =
   match v with
   | Box x -> refl
 
@@ -228,7 +228,7 @@ instance Functor Bag =
   let map _ _ = Empty
 
 proof bag_identity (v : Bag a)
-where equal (map identity v) v =
+where equal (map (fun x -> x) v) v =
   match v with
   | Empty -> refl
   | Full x -> refl

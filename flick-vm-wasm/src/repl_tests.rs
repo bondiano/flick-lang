@@ -214,6 +214,7 @@ impl TestDriver {
 #[test]
 fn live_ref_counter_persists_across_phrases_and_extracts_let_bang_binders() {
     let mut d = TestDriver::new(None);
+    assert_eq!(d.eval("import Ref")["kind"], "declaration");
     let lb = d.eval("let! c = Ref.make 0");
     assert_eq!(lb["kind"], "letBang");
     assert_eq!(lb["binders"][0]["name"], "c");
@@ -235,6 +236,7 @@ fn live_ref_counter_persists_across_phrases_and_extracts_let_bang_binders() {
 #[test]
 fn fuel_limit_stops_infinite_recursion_and_preserves_live_heap() {
     let mut d = TestDriver::new(Some(r#"{ "fuel": 5000, "maxStackDepth": 4096 }"#));
+    assert_eq!(d.eval("import Ref")["kind"], "declaration");
     assert_eq!(d.eval("let! c = Ref.make 41")["kind"], "letBang");
     assert_eq!(
         d.eval("spin : Int -> Int\nlet rec spin n = spin (n + 1)")["kind"],
@@ -301,6 +303,7 @@ fn wall_time_limit_stops_runaway_phrase_and_preserves_session() {
 #[test]
 fn heap_cap_stops_runaway_allocation_and_preserves_session() {
     let mut d = TestDriver::new(Some(r#"{ "heapBytes": 16384, "fuel": 500000 }"#));
+    assert_eq!(d.eval("import List")["kind"], "declaration");
     assert_eq!(d.eval("let base = 10")["kind"], "declaration");
     assert_eq!(
         d.eval(
@@ -334,6 +337,12 @@ fn browser_host_streams_console_allows_clock_random_and_gates_fetch_and_fs() {
 
     let mut d = TestDriver::new(None);
     d.vm.set_native_host_callbacks(Some(Box::new(host)));
+    for module in ["Host", "FileSystem"] {
+        let import = format!("import {module}");
+        d.core
+            .enter(&import)
+            .unwrap_or_else(|e| panic!("{import}: {e:?}"));
+    }
 
     // Console output streams via host callbacks.
     let printed = d.eval(r#"Host.Console.stdout_line "hello browser""#);
@@ -453,6 +462,7 @@ fn handle_and_provide_persist_across_phrases() {
 #[test]
 fn cooperative_abandon_interrupts_loop_cleanly_and_preserves_session() {
     let mut d = TestDriver::new(None);
+    assert_eq!(d.eval("import Ref")["kind"], "declaration");
     assert_eq!(d.eval("let! keep = Ref.make 123")["kind"], "letBang");
     assert_eq!(
         d.eval("loop : Int -> Int\nlet rec loop n = loop (n + 1)")["kind"],

@@ -2,6 +2,10 @@
 // refuses a negative result, comparisons and matching.
 module App.Main exposing (main)
 
+import Duration
+import Host
+import Platform
+
 /// The duration, or `zero` for an error the test does not expect.
 ok : Result Duration.DurationError Duration.Duration -> Duration.Duration
 let ok r =

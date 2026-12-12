@@ -84,8 +84,9 @@ mod tests {
                 ("List.Core", "flat_map", "listFlatMap"),
                 ("List.Core", "fold_right", "listFoldRight"),
                 ("NonEmpty", "map", "listMap"),
+                ("Std.Base", "fold_list", "listFold"),
             ]),
-            "canonical declarations in Instances.fl, List.fl, List/Core.fl and NonEmpty.fl"
+            "canonical declarations in Instances.fl, List.fl, List/Core.fl, NonEmpty.fl and Std/Base.fl"
         );
         eprintln!(
             "{} exact live contracts, {mutation_count} rejected metadata mutations",

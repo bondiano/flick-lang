@@ -3,7 +3,7 @@
 fn hom_builtin_modules_are_static_arguments_and_aliases() {
     let host = Memory(BTreeMap::from([(
         PathBuf::from("/p/src/App/Main.fl"),
-        "module App.Main exposing (answer)\ntype module Input =\n  identity : forall a. a -> a\ntype module Output =\n  answer : Int\noffset : Int\nlet offset = 1\nmodule Make(K : Input) : Output =\n  answer : Int\n  let answer = K.identity (41 + offset)\nmodule Alias = Prelude\nmodule Chosen = Make(Alias)\nanswer : Int\nlet answer = Chosen.answer\n".into(),
+        "module App.Main exposing (answer)\nimport Std.Base\ntype module Input =\n  identity : forall a. a -> a\ntype module Output =\n  answer : Int\noffset : Int\nlet offset = 1\nmodule Make(K : Input) : Output =\n  answer : Int\n  let answer = K.identity (41 + offset)\nmodule Alias = Std.Base\nmodule Chosen = Make(Alias)\nanswer : Int\nlet answer = Chosen.answer\n".into(),
     )]));
     let mut sources = SourceMap::default();
     let project = library(&mut sources);

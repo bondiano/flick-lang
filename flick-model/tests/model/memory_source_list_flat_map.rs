@@ -16,7 +16,9 @@ foreign pure flat_map_list from "flick:rt" "listFlatMap"
   retention call
 "#;
 fn program(body: &str, name: &str, release: bool) -> Program {
-    let source = format!("module App.Adapters exposing (..)\n{DECLARATIONS}\n{body}");
+    let source = format!(
+        "module App.Adapters exposing (..)\nimport Host\nimport Ref\n{DECLARATIONS}\n{body}"
+    );
     let modules = run::compile_source(&source).expect("genuine checked source");
     let ir: Vec<_> = modules
         .iter()

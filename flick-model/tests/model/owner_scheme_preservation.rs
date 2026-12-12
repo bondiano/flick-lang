@@ -273,6 +273,8 @@ let main () = scope s {
 #[test]
 fn a_resource_refresh_task_is_polymorphic_in_its_acquisition_owner() {
     let source = r#"module ResourceTask exposing (main)
+
+import Resource
 acquire : String ->{Scope s} String
 let acquire name = Resource.acquire_release (task { name }) (fun _ -> ())
 main : Unit ->{} Unit

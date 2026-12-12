@@ -62,6 +62,7 @@ fn e002_never_suggests_editing_another_binding_signature() {
     for (name, body) in cases {
         let text = format!(
             "module Probe exposing (..)\n\
+             import Ref\n\
              service Log =\n  line : String ->{{}} Unit\n\
              {body}"
         );
@@ -101,7 +102,7 @@ fn e002_never_suggests_editing_another_binding_signature() {
 fn e002_edits_own_local_cell_or_signature_not_unrelated_quiet_binding() {
     // Local written closed cell: edit targets the local cell signature, not `quiet`.
     let text = "module Probe exposing (..)\n\
-                service Log =\n  line : String ->{} Unit\n\
+                import Ref\nservice Log =\n  line : String ->{} Unit\n\
                 quiet : Unit ->{} Unit\n\
                 let quiet () = ()\n\
                 logged : Unit ->{Log} Unit\n\
@@ -137,7 +138,7 @@ fn e002_edits_own_local_cell_or_signature_not_unrelated_quiet_binding() {
     // Unannotated `Ref.make quiet` + `Ref.set cell logged` + `(Ref.get cell) ()`
     // in a closed function: edit targets `bad`, not `quiet`.
     let closed_caller = "module Probe exposing (..)\n\
-                         service Log =\n  line : String ->{} Unit\n\
+                         import Ref\nservice Log =\n  line : String ->{} Unit\n\
                          quiet : Unit ->{} Unit\n\
                          let quiet () = ()\n\
                          logged : Unit ->{Log} Unit\n\
@@ -174,7 +175,7 @@ fn e002_edits_own_local_cell_or_signature_not_unrelated_quiet_binding() {
 
 #[test]
 fn the_fix_of_g003_adds_provided_for_scoped_ref_set() {
-    let text = "module Probe exposing (..)\n\
+    let text = "module Probe exposing (..)\n\nimport ScopedRef\nimport Resource\n\
         service Greeter =\n  greet : String ->{} String\n\
         replace : ScopedRef.ScopedRef s String ->{Greeter} Unit\n\
         let replace r =\n  \

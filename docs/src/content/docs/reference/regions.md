@@ -342,6 +342,7 @@ let retain_without_use () = scope {
 
 ```flick fail G002
 # import Arena
+# import Ref
 #
 read_after_close : Unit ->{} (Unit ->{} String)
 let read_after_close () = scope {
@@ -392,6 +393,8 @@ reference counting (see [Phase M: memory without GC](../../spec/05-errors-and-co
   unique.
 
 ```flick
+import Ref
+
 type Node = Node String (Ref (Option Node))
 
 break_self_cycle : Unit ->{} Bool
@@ -508,6 +511,7 @@ live when it is called.
 
 ```flick
 # import File exposing (File, FileSystem, ReadError)
+# import Ref
 #
 read_later : forall s. File s -> (Eff {Async, FileSystem} {ReadError} String)^{s}
 let read_later file =
@@ -727,6 +731,8 @@ With [`use`](../syntax/#expressions) the rest of a block is the callback:
 `FLICK-G002` keep its value inside.
 
 ```flick
+# import ScopedRef
+#
 # type Conn
 #
 # ping : Conn^c ->{} String
@@ -766,6 +772,8 @@ into the caller's region needs no `forall s.`, and a local signature inside a
 `scope` takes its outer qualifier from what its value holds.
 
 ```flick
+# import Resource
+#
 # type Conn
 # connect : String ->{} Conn
 # foreign effect connect from "./conn.js" "connect"

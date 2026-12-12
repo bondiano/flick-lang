@@ -33,6 +33,7 @@ let label p = p.name
 
 pub(super) const MAIN: &str = "module App.Main exposing (..)
 
+import List
 import App.Domain exposing (User, Address, Product, make)
 
 greet : User -> String

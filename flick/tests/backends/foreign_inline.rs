@@ -184,6 +184,9 @@ fn inline_js_binding_and_shared_preamble_run_on_node() {
     let source = "\
 module App exposing (main)
 
+import Host
+import Platform
+
 foreign module inline \"\"\"
   const OFFSET = 10;
   function scaleAndShift(x, factor) {
@@ -240,6 +243,9 @@ fn inline_go_binding_and_shared_preamble_run_native() {
     let config = format!("{CONFIG}[build]\ntarget = \"go\"\n[tools]\n\"flick/go\" = [\"go\"]\n");
     let source = "\
 module App exposing (main)
+
+import Host
+import Platform
 
 foreign module inline \"\"\"
   import \"math\"
@@ -377,6 +383,9 @@ fn inline_go_unreached_binding_skips_preamble_imports() {
     let config = format!("{CONFIG}[build]\ntarget = \"go\"\n[tools]\n\"flick/go\" = [\"go\"]\n");
     let source = "\
 module App exposing (main, unused_cos)
+
+import Host
+import Platform
 
 foreign module inline \"\"\"
   import \"math\"

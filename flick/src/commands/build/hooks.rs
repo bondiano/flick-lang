@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 use flick_core::diagnostics::{Diagnostic, Severity, codes};
-use flick_core::ir::lang_items;
+use flick_core::ir::lang_items_of;
 use flick_core::plugin::Failure;
 use flick_core::project::{self, Compilation, Project};
 use flick_core::source::SourceMap;
@@ -60,7 +60,7 @@ pub(crate) fn ir(
                 .iter()
                 .map(|m| (*m.ir).clone())
                 .collect(),
-            lang: lang_items(),
+            lang: lang_items_of(compilation.modules.iter().map(|m| m.name.as_str())),
         };
         let written = match plugin.transform(&given.to_cbor()) {
             Ok(written) => written,

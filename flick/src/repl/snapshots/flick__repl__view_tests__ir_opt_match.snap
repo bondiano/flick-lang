@@ -2,5 +2,6 @@
 source: flick/src/repl/view_tests.rs
 expression: matched_opt
 ---
+… 1 line of session code
 module Repl.View
 let it = 42

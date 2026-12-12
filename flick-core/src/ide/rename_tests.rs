@@ -290,7 +290,7 @@ fn class_method_rename_ignores_names_in_unrelated_sibling_namespaces() {
 
 #[test]
 fn class_method_rename_refuses_capture_by_lexically_opened_module_names() {
-    let user = "module App.Use exposing (..)\nimport App.Named exposing (describe)\nview : Ui.View Unit\nlet view = Ui.view (fun () -> ui { text (describe 1) })\n";
+    let user = "module App.Use exposing (..)\nimport App.Named exposing (describe)\nimport Ui\nview : Ui.View Unit\nlet view = Ui.view (fun () -> ui { text (describe 1) })\n";
     let f = fixture_of(&[("src/App/Named.fl", NAMED), ("src/App/Use.fl", user)]);
     assert_clean(&f);
     assert!(
@@ -313,7 +313,7 @@ fn class_method_rename_refuses_capture_by_lexically_opened_module_names() {
             .is_ok(),
         "a fresh name remains safe in the opened scope"
     );
-    let qualified = "module App.Use exposing (..)\nimport App.Named as N\nview : Ui.View Unit\nlet view = Ui.view (fun () -> ui { text (N.describe 1) })\n";
+    let qualified = "module App.Use exposing (..)\nimport App.Named as N\nimport Ui\nview : Ui.View Unit\nlet view = Ui.view (fun () -> ui { text (N.describe 1) })\n";
     let f = fixture_of(&[("src/App/Named.fl", NAMED), ("src/App/Use.fl", qualified)]);
     assert_clean(&f);
     assert_eq!(

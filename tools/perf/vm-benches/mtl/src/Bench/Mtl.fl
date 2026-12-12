@@ -4,6 +4,8 @@
 module Bench.Mtl exposing (main, run_plans)
 
 import App.Plan as Plan
+import Host
+import Platform
 
 run_plans : Int -> Int
 let run_plans rounds =

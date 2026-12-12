@@ -493,6 +493,8 @@ mod clause_tests;
 #[cfg(test)]
 mod companion_tests;
 #[cfg(test)]
+mod component_hover_tests;
+#[cfg(test)]
 mod contract_hover_tests;
 #[cfg(test)]
 mod enum_hover_tests;
@@ -529,6 +531,8 @@ mod privacy_tests;
 #[cfg(test)]
 mod rank_tests;
 #[cfg(test)]
+mod reexport_tests;
+#[cfg(test)]
 mod rename_safety_tests;
 #[cfg(test)]
 mod rename_tests;
@@ -540,6 +544,8 @@ mod section_completion_tests;
 mod section_tests;
 #[cfg(test)]
 mod set_tests;
+#[cfg(all(test, feature = "native-project"))]
+mod std_prelude_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

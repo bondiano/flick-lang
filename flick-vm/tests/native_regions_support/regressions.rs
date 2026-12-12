@@ -77,6 +77,8 @@ module Regions.LazyGlobals exposing (
   arena_limit_with_lazy_global,
 )
 
+import Int
+
 type Chain = Nil | Cons (String, Int) Chain
 
 g_nested : { x : Int; y : Int }
@@ -173,6 +175,8 @@ fn nested_loop_callee_lazy_global_unused_diverging_and_arena_limit() {
 
 const NEG_NAN_SRC: &str = r"
 module Regions.NegNaN exposing (neg_float, neg_float_is_nan)
+
+import Float
 
 neg_float : Float -> Float
 let neg_float x =

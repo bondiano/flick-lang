@@ -3,6 +3,9 @@
 // captures nothing, and a top-level `FuncRef`; `FuncRef.fun` calls one.
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 increment : Int -> Int
 let increment = (+ 1)
 

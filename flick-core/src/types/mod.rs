@@ -108,6 +108,8 @@ mod proof_data;
 mod proof_decls;
 mod proofs;
 mod qualified;
+pub(crate) use qualified::unknown_module_named;
+mod implicit;
 mod question;
 mod ranges;
 mod record_spread;
@@ -150,14 +152,12 @@ pub use bindings::{LetParts, let_parts, signature_name};
 use builtins::builtin_env;
 #[cfg(test)]
 pub(crate) use builtins::check_sources;
-#[cfg(feature = "native-project")]
-pub use builtins::read_package;
 #[cfg(not(target_arch = "wasm32"))]
 pub use builtins::{Checked, check_after};
 pub use builtins::{
-    ImplicitPackage, builtin_sources, builtins, builtins_of, check_each, check_one_for_lowering,
-    has_implicit_packages, implicit_go_bindings, implicit_package_of, implicit_target_dependencies,
-    install_builtins, set_implicit_packages, try_builtins,
+    STD_PRELUDE, builtin_sources, builtins, builtins_of, check_each, check_one_for_lowering,
+    implicit_go_bindings, implicit_package_abi, implicit_package_of, implicit_target_dependencies,
+    install_builtins, official_modules_named, sees_module, std_prelude, try_builtins,
 };
 pub use class_members::class_defaults;
 pub use classes::{Dict, Match, STRUCTURAL, match_type, which};
@@ -179,6 +179,13 @@ pub use generalize::without_value_captures;
 #[cfg(feature = "ide")]
 pub(crate) use handlers::catch_to_try_text;
 pub use holes::{app_hole, has_hole};
+pub use implicit::{
+    ImplicitPackage, absent_package_of, enter_packages, has_implicit_packages, is_built_in_package,
+    is_untrusted_package, official_package_of, roles_mismatch, set_implicit_packages, with_uses,
+    world_digest,
+};
+#[cfg(feature = "native-project")]
+pub use implicit::{flick_version_mismatch, read_package};
 pub use interpolation::{hole_key, holes};
 pub use kinds::Kind;
 #[cfg(not(target_arch = "wasm32"))]
@@ -385,6 +392,9 @@ fn checker_in<'a>(
     context: StaticContext<'a>,
 ) -> Checker<'a> {
     let mut env = Env::new(module.name, module.syntax, imported, builtins);
+    if let Some(generated) = module.text.get(module.generated as usize..) {
+        env.reach_from_generated(generated);
+    }
     let support_errors = mem::take(&mut env.support_errors);
     let store = Store::default();
     let kinds = KindStore::for_witnesses(store.witness_authority());

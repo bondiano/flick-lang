@@ -6,6 +6,7 @@ module Check exposing (..)
 
 import BigDecimal
 import HashSet
+import NonEmpty
 
 /// A check of values of type `a`.
 type Check a

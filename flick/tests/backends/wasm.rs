@@ -74,7 +74,10 @@ fn wasm_refuses_local_storage_before_writing_an_artifact() {
             &[
                 (
                     "flick.toml",
-                    "schema-version = 1\n[project]\nkind = \"app\"\nentry = \"App.Main\"\n[build]\nenvironment = \"wasm/node\"\n",
+                    concat!(
+                        "schema-version = 1\n[project]\nkind = \"app\"\nentry = \"App.Main\"\n[build]\nenvironment = \"wasm/node\"\n",
+                        crate::official_packages!()
+                    ),
                 ),
                 ("src/App/Main.fl", source),
             ],

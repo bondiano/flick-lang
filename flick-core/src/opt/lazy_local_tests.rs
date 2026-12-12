@@ -37,7 +37,7 @@ fn non_escaping_lazies_in_control_flow_and_inlined_helpers_use_local_cells() {
 
     let ir_abort = optimized(
         "module App exposing (..)\n\
-         effect Stop =\n  abort stop : forall a. String ->{} a\n\
+         import Ref\neffect Stop =\n  abort stop : forall a. String ->{} a\n\
          step : Ref Int ->{Stop} Int\n\
          let step r =\n  Ref.set r (Ref.get r + 1)\n  if Ref.get r < 2 then Stop.stop \"no\" else 7\n\
          run : Unit ->{Async} String\n\
@@ -158,10 +158,11 @@ fn escaping_lazies_into_data_refs_returns_and_calls_stay_synchronized() {
         (
             "ref",
             format!(
-                "{MARK}run : Unit ->{{Async}} Int\n\
+                "{}run : Unit ->{{Async}} Int\n\
                  let run () =\n  let r : Ref (Option (Lazy {{}} none Int)) = Ref.make None\n  \
                  let l = lazy {{ mark 7 }}\n  Ref.set r (Some l)\n  \
-                 match Ref.get r with\n  | Some c -> await c\n  | None -> 0\n"
+                 match Ref.get r with\n  | Some c -> await c\n  | None -> 0\n",
+                MARK.replacen('\n', "\nimport Ref\n", 1)
             ),
         ),
         (

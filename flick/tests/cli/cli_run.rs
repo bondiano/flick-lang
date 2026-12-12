@@ -30,6 +30,10 @@ fn waiting(version: &str, broken: bool) -> String {
     format!(
         "module App.Main exposing (main)
 
+import Host
+import Resource
+import Platform
+
 forever : Unit ->{{}} Unit
 foreign effect forever from \"./forever.mjs\" \"forever\"
 
@@ -95,7 +99,7 @@ fn expect_line(rx: &mpsc::Receiver<String>, wanted: &str) {
 #[ignore = "needs Node and the installed runtime"]
 fn run_builds_javascript_even_for_a_typescript_project() {
     let config = format!("{APP}\n[target.js]\ntypescript = true\n");
-    let main = "module App.Main exposing (main)\n\nmain : Unit ->{Host.Arguments, Host.Console; AppError} Unit\nlet main () = Platform.stdout_line (show (Platform.args ()))\n";
+    let main = "module App.Main exposing (main)\n\nimport Host\nimport Platform\n\nmain : Unit ->{Host.Arguments, Host.Console; AppError} Unit\nlet main () = Platform.stdout_line (show (Platform.args ()))\n";
     let dir = project(
         "run_ts",
         &[("flick.toml", &config), ("src/App/Main.fl", main)],
@@ -115,7 +119,7 @@ fn run_builds_javascript_even_for_a_typescript_project() {
 #[test]
 #[ignore = "needs Node and the installed runtime"]
 fn exit_codes_follow_the_outcome_and_cleanup() {
-    let fail = "module App.Main exposing (main)\n\nmain : Unit ->{; AppError} Unit\nlet main () = App.fail \"nope\"\n";
+    let fail = "module App.Main exposing (main)\n\nimport App\n\nmain : Unit ->{; AppError} Unit\nlet main () = App.fail \"nope\"\n";
     let cases: [(&str, String, Option<&str>, i32); 5] = [
         (
             "exit_ok",
@@ -167,7 +171,7 @@ fn exit_codes_follow_the_outcome_and_cleanup() {
 #[test]
 #[ignore = "needs Node and the installed runtime"]
 fn json_diagnostics_own_the_whole_stderr() {
-    let main = "module App.Main exposing (main)\n\nmain : Unit ->{Host.Console; AppError} Unit\nlet main () =\n  Platform.stderr_line \"\\u{1b}[31mred\\u{1b}[0m\"\n  App.fail \"nope\"\n";
+    let main = "module App.Main exposing (main)\n\nimport Host\nimport Platform\nimport App\n\nmain : Unit ->{Host.Console; AppError} Unit\nlet main () =\n  Platform.stderr_line \"\\u{1b}[31mred\\u{1b}[0m\"\n  App.fail \"nope\"\n";
     let dir = project(
         "run_json",
         &[("flick.toml", APP), ("src/App/Main.fl", main)],
@@ -317,6 +321,10 @@ const LINGER: &str = "export const linger = (signal) =>
 
 const LINGERING: &str = "module App.Main exposing (main)
 
+import Host
+import Resource
+import Platform
+
 linger : Unit ->{Async;} Unit
 foreign linger from \"./linger.mjs\" \"linger\"
   arity 0
@@ -426,8 +434,11 @@ fn pack_writes_the_sources_of_a_library() {
 #[test]
 #[ignore = "needs Node and the installed runtime"]
 fn json_reporter_and_json_diagnostics_keep_their_streams() {
-    let suite = "module Test.Noisy exposing (tests)\n\nnote : String ->{Host.Console} Unit\nlet note = Platform.stderr_line\n\ntests : List Test.Test\nlet tests = [Test.effect_test \"logs\" (task { note \"to stderr\" })]\n";
-    let config = "schema-version = 1\n\n[project]\nkind = \"lib\"\n";
+    let suite = "module Test.Noisy exposing (tests)\n\nimport Host\nimport Platform\nimport Test\n\nnote : String ->{Host.Console} Unit\nlet note = Platform.stderr_line\n\ntests : List Test.Test\nlet tests = [Test.effect_test \"logs\" (task { note \"to stderr\" })]\n";
+    let config = concat!(
+        "schema-version = 1\n\n[project]\nkind = \"lib\"\n",
+        crate::official_packages!()
+    );
     let dir = project(
         "test_streams",
         &[("flick.toml", config), ("test/Test/Noisy.fl", suite)],
@@ -468,7 +479,10 @@ fn the_spec_examples_and_the_ci_set_pass() {
         Some(0)
     );
     let app = root.join("my-app");
+    // `App.Domain` below names `HttpApi` of `http`, which the template does not declare
     let config = fs::read_to_string(app.join("flick.toml")).expect("config");
+    let http = format!("[dependencies]\nhttp = \"{}\"\n", env!("CARGO_PKG_VERSION"));
+    let config = config.replace("[dependencies]\n", &http);
     fs::write(
         app.join("flick.toml"),
         format!("{config}\n[target.js]\nruntime = \"effect\"\n"),
@@ -479,7 +493,7 @@ fn the_spec_examples_and_the_ci_set_pass() {
         serde_json::from_slice(&fs::read(&package_path).expect("package")).expect("JSON");
     package["dependencies"]["@flick-lang/effect-ts"] = "workspace:*".into();
     fs::write(&package_path, format!("{package:#}\n")).expect("Effect dependency");
-    let domain = "module App.Domain exposing (User, user_json, api)\n\ntype alias User = { name : String; age : Float }\n  deriving Schema\n\nuser_json : PureCodec Json User\nlet user_json = Codec.json User.schema\n\nme : HttpApi.Endpoint \"me\" (HttpApi.Request Unit Unit Unit Unit ->{r} User)\nlet me =\n  HttpApi.endpoint HttpApi.Get \"/me\" (Record.label : Record.Label \"me\")\n  |> HttpApi.with_success 200 user_json\n\napi : HttpApi.Api r { users : { me : HttpApi.Request Unit Unit Unit Unit ->{r} User } }\nlet api =\n  HttpApi.api \"Users\"\n  |> HttpApi.add_group (HttpApi.group (Record.label : Record.Label \"users\") |> HttpApi.add me)\n";
+    let domain = "module App.Domain exposing (User, user_json, api)\n\nimport Codec\nimport HttpApi\n\ntype alias User = { name : String; age : Float }\n  deriving Schema\n\nuser_json : PureCodec Json User\nlet user_json = Codec.json User.schema\n\nme : HttpApi.Endpoint \"me\" (HttpApi.Request Unit Unit Unit Unit ->{r} User)\nlet me =\n  HttpApi.endpoint HttpApi.Get \"/me\" (Record.label : Record.Label \"me\")\n  |> HttpApi.with_success 200 user_json\n\napi : HttpApi.Api r { users : { me : HttpApi.Request Unit Unit Unit Unit ->{r} User } }\nlet api =\n  HttpApi.api \"Users\"\n  |> HttpApi.add_group (HttpApi.group (Record.label : Record.Label \"users\") |> HttpApi.add me)\n";
     fs::write(app.join("src/App/Domain.fl"), domain).expect("write");
     let sessions: [&[&str]; 12] = [
         &["check"],

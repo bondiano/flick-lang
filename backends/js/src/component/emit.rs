@@ -13,6 +13,15 @@ use flick_backend_support::{opt::eval::ReviewedPrimitives, reach, sourcemap};
 use flick_ir::Module;
 use std::collections::{HashMap, HashSet};
 
+/// The program's lang items, which count only in its built-in modules.
+fn known<'a>(request: &BuildRequest, data: &'a Data) -> Known<'a> {
+    let sourced: Vec<_> = (request.modules.iter())
+        .filter(|m| m.role != ModuleRole::Builtin)
+        .map(|m| m.name.as_str())
+        .collect();
+    Known::of_program(&data.program.lang, &sourced)
+}
+
 pub(super) fn generate(
     request: &BuildRequest,
     data: &Data,
@@ -23,7 +32,7 @@ pub(super) fn generate(
         .filter(|m| m.role == ModuleRole::Builtin)
         .map(|m| m.name.as_str())
         .collect();
-    let lang = Known::of(&data.program.lang);
+    let lang = known(request, data);
     let (workers, direct) = optimize::exports(request, data);
     let builtin_names: Vec<_> = data
         .facts

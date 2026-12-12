@@ -3,6 +3,9 @@
 // lazy `for` reads a List or a Seq, and `Seq` is a `Monad` for `do`.
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 line : Show a => Seq a -> String
 let line xs = show (Seq.to_list xs)
 

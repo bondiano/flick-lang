@@ -3,6 +3,10 @@
 // sent as a 500 or a defect.
 module App.ErrorCodecs exposing (..)
 
+import HttpApi
+import Codec
+import Rpc
+
 type error NotFound = NotFound { id : Float }
   deriving Schema
 
@@ -53,6 +57,6 @@ let bare () =
     ()
   }
 
-//~ FLICK-E002 @31:80-31:88 does not allow error `Conflict`
-//~ FLICK-C001 @42:45-42:52 Conflict, NotFound
-//~ FLICK-C001 @52:45-52:52 Conflict, NotFound
+//~ FLICK-E002 @35:80-35:88 does not allow error `Conflict`
+//~ FLICK-C001 @46:45-46:52 Conflict, NotFound
+//~ FLICK-C001 @56:45-56:52 Conflict, NotFound

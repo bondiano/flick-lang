@@ -1,0 +1,5 @@
+// A module of one segment, exposed as the qualifier `Gauge`.
+module Gauge exposing (read)
+
+read : Int -> Int
+let read n = n + 1

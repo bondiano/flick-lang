@@ -19,7 +19,7 @@ mod shared;
 mod support;
 mod witness;
 
-use crate::types::lang;
+use crate::types::{absent_package_of, implicit_package_of, lang, official_modules_named};
 pub use shared::Builtins;
 use shared::learn_exports;
 
@@ -375,6 +375,9 @@ pub struct Env<'b> {
     scope: HashMap<(Namespace, String), Entity>,
     /// Names from `exposing (..)` imports.
     open: HashMap<(Namespace, String), Entity>,
+    /// Names from the imports the module does not write, `Std.Prelude`'s:
+    /// below its own imports and above the language prelude.
+    implicit: HashMap<(Namespace, String), Entity>,
     /// Whether the prelude's names are in scope: everywhere but the prelude.
     prelude: bool,
     /// Names the checker cannot attribute: two imports bring them as
@@ -385,6 +388,9 @@ pub struct Env<'b> {
     qualifiers: HashMap<String, String>,
     /// The qualifiers of the module's imports.
     imported: HashSet<String>,
+    /// The modules of official packages that the code plugins generated
+    /// into the module names: they reach it without an import.
+    generated: HashSet<String>,
     interfaces: HashMap<String, Option<Interface>>,
     /// Some open import could not be loaded, so a missing name may exist.
     open_unknown: bool,
@@ -426,10 +432,12 @@ impl<'b> Env<'b> {
             parents: HashMap::new(),
             scope: HashMap::new(),
             open: HashMap::new(),
+            implicit: HashMap::new(),
             prelude: true,
             ambiguous: HashSet::new(),
             qualifiers: HashMap::new(),
             imported: HashSet::new(),
+            generated: HashSet::new(),
             interfaces: HashMap::new(),
             open_unknown: false,
             lost_unknown: false,

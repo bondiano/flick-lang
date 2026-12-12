@@ -159,7 +159,7 @@ fn check_list_expr(
     if is_local(e, name) {
         return false;
     }
-    if let Some((head, args, _)) = pure_call_parts(e)
+    if let Some((head, args, _)) = pure_call_parts(e, lang)
         && let ExprKind::Global {
             module,
             name: fn_name,
@@ -195,7 +195,7 @@ fn check_list_expr(
             if is_local(xs, name) {
                 return true;
             }
-            if let Some((mh, margs, _)) = pure_call_parts(xs)
+            if let Some((mh, margs, _)) = pure_call_parts(xs, lang)
                 && let (
                     ExprKind::Global {
                         module: mm,
@@ -285,7 +285,7 @@ fn only_unboxed_opt_uses(e: &Expr, opt: &str, lang: &Known<'_>, allow_tail: bool
                 && only_unboxed_opt_uses(&arm.body, opt, lang, allow_tail)
         }),
         _ => {
-            if let Some((head, args, _)) = pure_call_parts(e)
+            if let Some((head, args, _)) = pure_call_parts(e, lang)
                 && let ExprKind::Global { module, name, .. } = &head.kind
                 && lang.get(Lang::OptionBind).is_some_and(|(m, _)| m == module)
             {

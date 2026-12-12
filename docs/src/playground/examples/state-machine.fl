@@ -2,6 +2,9 @@
 // Add an event or a state: the compiler checks that every case is considered.
 module Main exposing (main)
 
+import Host
+import Platform
+
 type State = AwaitingPayment | Paid | Shipped String | Cancelled
   deriving Show
 

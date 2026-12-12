@@ -174,7 +174,8 @@ fn explicit_unit_stages_have_zero_javascript_parameters() {
         );
     }
     let js = super::on_rt(
-        "module App exposing (main)\n\
+        "module App exposing (main)\n\n\
+        import Host\nimport Platform\n\n\
         main : Unit ->{Host.Console} Unit\nlet main () =\n  Platform.stdout_line \"a\"\n  Platform.stdout_line \"b\"\n",
     );
     assert!(js.contains("main = function* ()"), "{js}");

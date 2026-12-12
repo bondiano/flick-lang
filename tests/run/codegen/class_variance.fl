@@ -2,6 +2,9 @@
 // dictionaries across JS (Effect-TS and Flick RT), Go and the reference model.
 module App.Main exposing (main)
 
+import Host
+import Platform
+
 type Box a = Box { value : a }
 
 type Sink a = Sink (a -> Unit)

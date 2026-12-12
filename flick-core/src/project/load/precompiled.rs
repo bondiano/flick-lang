@@ -20,6 +20,8 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
+#[cfg(feature = "native-project")]
+use super::imports::built_in;
 use super::{Compiled, Loader};
 #[cfg(feature = "native-project")]
 use super::{Loaded, Root, Virtual, module_path};
@@ -347,14 +349,16 @@ impl Loader<'_> {
         if self.by_name.contains_key(name) || self.from_packages.contains_key(name) {
             return;
         }
-        for (_, dir) in self.package_sources() {
-            if !self.use_saved(&dir, name) {
+        let packages = self.package_sources();
+        let packages = packages.iter().filter(|_| !built_in(name));
+        for (_, dir) in packages {
+            if !self.use_saved(dir, name) {
                 let _ = self.load(&dir.join(module_path(name)));
             }
         }
         if !self.by_name.contains_key(name)
             && !self.from_packages.contains_key(name)
-            && let Some(builtin) = self.builtins().iter().find(|i| i.module == name)
+            && let Some(builtin) = self.built_in_interface(name)
         {
             self.from_packages.insert(name.to_owned(), builtin.clone());
         }

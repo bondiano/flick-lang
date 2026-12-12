@@ -1,0 +1,13 @@
+// Imports a module both itself and through a re-exporter: one module, so no
+// conflict, and the import of App.Kit stays used by its own name, with no
+// FLICK-R012.
+module App.Same exposing (tick, twice)
+
+import App.Clock
+import App.Kit
+
+tick : Unit -> App.Clock.Tick
+let tick () = App.Clock.ticks 1.0
+
+twice : Int -> Int
+let twice n = App.Kit.helper n

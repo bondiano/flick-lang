@@ -1,4 +1,4 @@
-//! Counted `String` primitive implementations (`packages/core/src/String.fl`).
+//! Counted `String` primitive implementations (`packages/std/src/String.fl`).
 
 use flick_core::ir::Lit;
 use flick_core::ir::memory::StringIntrinsic;

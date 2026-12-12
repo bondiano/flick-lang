@@ -86,7 +86,7 @@ fn on_rt_with_bridge(text: &str, effect_bridge: EffectBridge) -> String {
 #[test]
 fn effect_bridge_converts_the_public_chunks_underlying_core_type() {
     let code = on_rt_with_bridge(
-        "module App exposing (convert)\n\
+        "module App exposing (convert)\n\nimport Chunk\n\
          convert : Chunk.Chunk Int ->{} Chunk.Chunk Int\n\
          foreign effect convert from \"@flick-lang/effect-ts/effect/TxChunk\" \"convert\"\n",
         EffectBridge::Available,
@@ -139,7 +139,7 @@ fn on_flick_runtime_a_jump_of_a_generator_is_a_step_of_the_driver() {
 
 #[test]
 fn top_level_atoms_views_and_actions_are_labelled_by_their_names() {
-    let text = "module App.Counter exposing (..)\n\
+    let text = "module App.Counter exposing (..)\n\nimport Atom\nimport Action\nimport Ui\n\
          count : Atom.Writable Float\nlet count = Atom.make 0\n\
          reset : Action.Action Ui.ClickSnapshot\n\
          let reset = Action.exhaust (fun _ -> task { Atom.set count 0 })\n\
@@ -217,7 +217,7 @@ fn pure_functions_are_plain_js() {
 fn runtime_stages_yield_only_on_runtime_calls() {
     let js = compile(
         "module App.Users exposing (..)\n\
-         type alias User = { id : Float; name : String }\n\
+         import String\ntype alias User = { id : Float; name : String }\n\
          type error NotFound = NotFound Float\n\
          service Users =\n  get : Float ->{none; NotFound} User\n\
          service Log =\n  info : String ->{} Unit\n\
@@ -270,7 +270,7 @@ fn constructor_ids_name_package_module_and_type() {
 #[test]
 fn debug_imports_a_module_by_its_own_name_unless_taken() {
     let js = compile(
-        "module App.Main exposing (..)\n\n\
+        "module App.Main exposing (..)\n\nimport Option\nimport Host\nimport Platform\n\n\
          type Shape = Option Float | Dot\n\n\
          line : Unit ->{Host.Console} Unit\nlet line _ = Platform.stdout_line (show (Option.with_default 0 (Some 1)))\n",
     );
@@ -315,7 +315,7 @@ fn release_specializes_closed_type_equality_and_keeps_generic_equals_for_open_an
     assert!(!closed.contains("$rt.equals"), "{closed}");
 
     let fallback = compile_with(
-        "module App.EqFallback exposing (..)\n\
+        "module App.EqFallback exposing (..)\n\nimport HashMap\nimport EqHash\n\
          poly : a -> a -> Bool\n\
          let poly a b = (a, 1) == (b, 1)\n\
          with_map : { m : HashMap.HashMap EqHash.Canonical Int Int; f : Int -> Int } -> { m : HashMap.HashMap EqHash.Canonical Int Int; f : Int -> Int } -> Bool\n\

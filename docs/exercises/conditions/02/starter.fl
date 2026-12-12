@@ -1,5 +1,8 @@
 module Main exposing (main, power)
 
+import Host
+import Platform
+
 power : Int -> Int -> Int
 let power base exp = if exp == 0 then 1 else base * power base (exp - 1)
 

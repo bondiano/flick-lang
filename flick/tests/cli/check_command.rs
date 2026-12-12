@@ -61,6 +61,8 @@ fn color_flag_controls_ansi() {
 fn fix_removes_annotations_the_values_already_have() {
     let text = r#"module App.Kinds exposing (..)
 
+import Ref
+
 type Kind = A | B
 
 let kinds : List Kind = [A, B]
@@ -90,7 +92,10 @@ let make_cell () =
         &[
             (
                 "flick.toml",
-                "schema-version = 1\n[project]\nkind = \"lib\"\n",
+                concat!(
+                    "schema-version = 1\n[project]\nkind = \"lib\"\n\n",
+                    crate::std_without_prelude!()
+                ),
             ),
             ("src/App/Kinds.fl", text),
         ],
@@ -239,7 +244,10 @@ let hidden = ui {
     let files = [
         (
             "flick.toml",
-            "schema-version = 1\n[project]\nkind = \"lib\"\n",
+            concat!(
+                "schema-version = 1\n[project]\nkind = \"lib\"\n",
+                crate::official_packages!()
+            ),
         ),
         ("src/App/Page.fl", text),
     ];
@@ -259,7 +267,10 @@ fn code_after_the_body_of_a_one_line_ui_block_is_refused_not_dropped() {
     let files = [
         (
             "flick.toml",
-            "schema-version = 1\n[project]\nkind = \"lib\"\n",
+            concat!(
+                "schema-version = 1\n[project]\nkind = \"lib\"\n",
+                crate::official_packages!()
+            ),
         ),
         ("src/App/Page.fl", text),
     ];
@@ -307,7 +318,10 @@ let listed rows = ui { fragment rows }
     let files = [
         (
             "flick.toml",
-            "schema-version = 1\n[project]\nkind = \"lib\"\n",
+            concat!(
+                "schema-version = 1\n[project]\nkind = \"lib\"\n",
+                crate::official_packages!()
+            ),
         ),
         ("src/App/Page.fl", text),
     ];
@@ -361,6 +375,10 @@ fn check_validates_standalone_fln_files() {
 fn t051_fix_does_not_eagerly_evaluate_field_receiver_fallback() {
     let text = r#"module App.Main exposing (main)
 
+import Host
+import Platform
+import Ref
+
 fallback : Ref Int ->{} { value : Int }
 let fallback calls =
   Ref.update calls (+ 1)
@@ -403,6 +421,9 @@ let main () =
 #[test]
 fn t047_fix_does_not_short_circuit_partial_filter_predicate() {
     let text = r#"module App.Main exposing (main)
+
+import Host
+import Platform
 
 only_first : Option Int -> Bool
 let only_first item =
@@ -448,6 +469,8 @@ fn t051_fix_parenthesizes_application_scrutinee_and_rechecks_cleanly() {
     let text = "\
 module Identity exposing (pick)
 
+import Option
+
 get_value : Int -> Option Int
 let get_value n = Some (n + 1)
 
@@ -460,6 +483,8 @@ let pick n =
     let want = "\
 module Identity exposing (pick)
 
+import Option
+
 get_value : Int -> Option Int
 let get_value n = Some (n + 1)
 
@@ -470,7 +495,10 @@ let pick n =
     let files = [
         (
             "flick.toml",
-            "schema-version = 1\n[project]\nkind = \"lib\"\n",
+            concat!(
+                "schema-version = 1\n[project]\nkind = \"lib\"\n\n",
+                crate::std_without_prelude!()
+            ),
         ),
         ("src/Identity.fl", text),
     ];
@@ -489,10 +517,39 @@ let pick n =
     );
 }
 
+/// The fix of `T051` writes `Option.with_default`, a function of `std`: a
+/// project of the language alone, which cannot call it, keeps its `match`.
+#[test]
+fn t051_needs_the_option_module_of_std() {
+    let text = "\
+module Pick exposing (pick)
+
+pick : Option Int -> Int
+let pick o =
+  match o with
+  | Some x -> x
+  | None -> 0
+";
+    let files = [
+        (
+            "flick.toml",
+            "schema-version = 1\n[project]\nkind = \"lib\"\n",
+        ),
+        ("src/Pick.fl", text),
+    ];
+    let dir = common::project("check_t051_language_only", &files);
+    let out = common::flick_in(&dir, &["check", "--color", "never"]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!stderr.contains("T051"), "{stderr}");
+}
+
 #[test]
 fn t097_fix_keeps_parentheses_around_numbered_placeholder_argument() {
     let text = "\
 module App.Main exposing (count)
+
+import List
 
 count : List Int -> List Int -> Int
 let count allowed xs = List.length (List.filter (List.contains _1 allowed) xs) + 1
@@ -500,13 +557,18 @@ let count allowed xs = List.length (List.filter (List.contains _1 allowed) xs) +
     let want = "\
 module App.Main exposing (count)
 
+import List
+
 count : List Int -> List Int -> Int
 let count allowed xs = List.length (List.filter (List.contains _ allowed) xs) + 1
 ";
     let files = [
         (
             "flick.toml",
-            "schema-version = 1\n[project]\nkind = \"lib\"\n",
+            concat!(
+                "schema-version = 1\n[project]\nkind = \"lib\"\n\n",
+                crate::std_without_prelude!()
+            ),
         ),
         ("src/App/Main.fl", text),
     ];

@@ -6,6 +6,7 @@ module App.Exchange exposing (Exchange, layer)
 import Book.Book as Book exposing (Book)
 import Book.Feed as Feed exposing (Malformed)
 import Book.Order exposing (Event)
+import Ref
 
 service Exchange =
   submit : String ->{; Malformed} List Event

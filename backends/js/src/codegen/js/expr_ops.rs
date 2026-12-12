@@ -107,7 +107,7 @@ impl<'d> Gen<'_, 'd> {
         if !self.options.release {
             return None;
         }
-        let get = direct_get_call(scrutinee)?;
+        let get = direct_get_call(scrutinee, self.options.lang)?;
         let (some_pat, some_body, none_body) = extract_some_none_arms(arms, self.options.lang)?;
         let (i, s, is_string) = self.eval_direct_get_parts(get);
         let (cond, read) = self.direct_get_cond_and_read(i, s, is_string);
@@ -155,7 +155,7 @@ impl<'d> Gen<'_, 'd> {
         if !self.options.release {
             return false;
         }
-        let Some(get) = direct_get_call(scrutinee) else {
+        let Some(get) = direct_get_call(scrutinee, self.options.lang) else {
             return false;
         };
         let Some((some_pat, some_body, none_body)) =

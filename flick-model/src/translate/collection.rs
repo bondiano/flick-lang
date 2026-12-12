@@ -11,6 +11,17 @@ use super::{
 };
 use crate::syntax::{Arm, Const, Pat, Path, Prim, Term};
 use flick_core::ir::{self, ExprKind, Stmt};
+use flick_core::types::lang::{self, Lang};
+
+fn global(item: &lang::Item) -> Term {
+    Term::Global(Path::new(&item.module, &item.name))
+}
+
+/// A global of the language package that a comprehension is made of: one
+/// of the module of `seq_to_list`, which a program without `std` has too.
+fn seq_hook(name: &str) -> Term {
+    Term::Global(Path::new(&lang::item(Lang::SeqToList).module, name))
+}
 
 /// Yield becomes a singleton list; a nested clause starts another collection.
 fn collected(e: &ir::Expr) -> ir::Expr {
@@ -44,7 +55,7 @@ impl Tr<'_> {
             match limit {
                 None => self.strict_collection(body),
                 Some(limit) => Term::app(
-                    Term::Global(Path::new("Seq", "to_list")),
+                    global(lang::item(Lang::SeqToList)),
                     self.lazy_collection(body, sync, Some(limit)),
                 ),
             }
@@ -127,22 +138,18 @@ impl Tr<'_> {
                 Term::lam("_", Term::app(Term::konst(Const::SeqNext), inner)),
             )
         };
-        match limit {
-            Some(limit) => Term::apps(
-                Term::Global(Path::new("Seq", "take")),
-                [self.expr(limit), seq],
-            ),
-            None => seq,
+        // a limit is `Seq.take` of `std` fused, so its role is declared
+        match (limit, lang::table().find(Lang::SeqTake)) {
+            (Some(limit), Some(take)) => Term::apps(global(take), [self.expr(limit), seq]),
+            (Some(_), None) => stuck("a `for` limit without `Seq.take`"),
+            (None, _) => seq,
         }
     }
 
     fn lazy_clause(&mut self, e: &ir::Expr, sync: bool) -> Term {
         match &e.kind {
-            ExprKind::Yield(value) => Term::app(
-                Term::Global(Path::new("Seq", "singleton")),
-                self.expr(value),
-            ),
-            ExprKind::Lit(ir::Lit::Unit) => Term::Global(Path::new("Seq", "empty")),
+            ExprKind::Yield(value) => Term::app(seq_hook("singleton"), self.expr(value)),
+            ExprKind::Lit(ir::Lit::Unit) => seq_hook("empty"),
             ExprKind::If(c, yes, no) => cond(
                 self.expr(c),
                 self.lazy_clause(yes, sync),
@@ -173,7 +180,7 @@ impl Tr<'_> {
                         Arm {
                             pat: Pat::Wild,
                             guard: None,
-                            body: Term::Global(Path::new("Seq", "empty")),
+                            body: seq_hook("empty"),
                         },
                     ]),
                 );
@@ -181,7 +188,7 @@ impl Tr<'_> {
                 let flat_map = if sync {
                     Term::konst(Const::SeqFlatMapSync)
                 } else {
-                    Term::Global(Path::new("Seq", "flat_map"))
+                    seq_hook("flat_map")
                 };
                 Term::apps(flat_map, [mapper, source])
             }

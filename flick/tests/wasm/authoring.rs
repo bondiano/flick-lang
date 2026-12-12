@@ -45,8 +45,9 @@ fn source_project(name: &str, overrides: &[&str], implementation: &str) -> PathB
         .canonicalize()
         .expect("SDK checkout");
     let author = format!(
-        "schema-version = 1\n[package]\nname = \"hello\"\nversion = \"1.0.0\"\n[project]\nkind = \"lib\"\n[build]\nenvironment = \"wasm/component\"\n[target.wasm]\nworld = \"plugin\"\n[dependencies]\nplugin-sdk = {{ path = '{}' }}\n",
-        sdk.display()
+        "schema-version = 1\n[package]\nname = \"hello\"\nversion = \"1.0.0\"\n[project]\nkind = \"lib\"\n[build]\nenvironment = \"wasm/component\"\n[target.wasm]\nworld = \"plugin\"\n[dependencies]\nplugin-sdk = {{ path = '{}' }}\nstd = \"{}\"\n",
+        sdk.display(),
+        env!("CARGO_PKG_VERSION")
     );
     let library = LIB.replace("[project]", "plugin-source = \"author\"\n[project]");
     project(

@@ -1,6 +1,6 @@
 ---
 title: "Приложения командной строки"
-source_hash: c28540c49ac4c448
+source_hash: 6566ba22daeb19e2
 ---
 
 `Cli.Command r e` описывает флаги, позиционные аргументы, подкоманды
@@ -15,6 +15,8 @@ source_hash: c28540c49ac4c448
 
 ```flick
 import Cli
+import Host
+import Platform
 
 greet : Cli.Command {Host.Console} none
 let greet =
@@ -86,6 +88,10 @@ let greet =
 читается так же:
 
 ```flick
+import Cli
+import Host
+import Platform
+
 greet : Cli.Command {Host.Console} none
 let greet =
   Cli.command "greet"
@@ -142,6 +148,10 @@ let greet =
 
 ```flick
 # import App.Greet exposing (greet)
+# import Host
+# import Cli
+# import Platform
+# import App
 #
 main : Unit ->{Host.Environment, Host.Arguments, Host.Console, Async; AppError} Unit
 let main () =

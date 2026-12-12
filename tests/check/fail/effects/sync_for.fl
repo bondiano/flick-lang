@@ -1,5 +1,7 @@
 module App.SyncFor exposing (..)
 
+import Atom
+
 count : Atom.Writable Float
 let count = Atom.make 0
 
@@ -31,9 +33,9 @@ let scoped () = for n <- [1] yield scope { n }
 provided : Unit ->{Atom.Read} Seq Float
 let provided () = for n <- [1] yield provide Layer.empty { n }
 
-//~ FLICK-E001 @13:6-13:16 only Sync calls
-//~ FLICK-E001 @18:51-18:67 outside this function
-//~ FLICK-E002 @22:18-22:60 does not allow service `Read`
-//~ FLICK-E001 @26:37-26:53 only Sync calls
-//~ FLICK-E001 @29:36-29:41 only Sync calls
-//~ FLICK-E001 @32:38-32:45 only Sync calls
+//~ FLICK-E001 @15:6-15:16 only Sync calls
+//~ FLICK-E001 @20:51-20:67 outside this function
+//~ FLICK-E002 @24:18-24:60 does not allow service `Read`
+//~ FLICK-E001 @28:37-28:53 only Sync calls
+//~ FLICK-E001 @31:36-31:41 only Sync calls
+//~ FLICK-E001 @34:38-34:45 only Sync calls

@@ -3,6 +3,9 @@
 // of `try` may assign, and a loop or a `try` body may read.
 module App.LetMut exposing (..)
 
+import Host
+import Platform
+
 type File (s : Region)
 
 type error Missing = Missing String

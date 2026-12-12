@@ -1,5 +1,8 @@
 module App.MutualRecursion exposing (main)
 
+import Host
+import Platform
+
 // 1. Issue #686 repro: two self-recursive `let rec` functions calling each other.
 f : List Int -> Result String Int
 let rec f xs =
@@ -97,13 +100,13 @@ let local_rec_val () =
   let rec lsv = [1] ++ lsv
   lsv
 
-//~ FLICK-T017 @11:15-11:16 `f`, `g` use each other: define mutually recursive
-//~ FLICK-T017 @27:51-27:53 `m1`, `m2` use each other: define mutually recursive
-//~ FLICK-T017 @34:47-34:49 `p1`, `p2` use each other: define mutually recursive
-//~ FLICK-T017 @45:21-45:23 `gb`, `gc`, `gd`, `ga` use each other: define mutually recursive
-//~ FLICK-T017 @58:51-58:53 `t1`, `t2`, `t3` use each other: define mutually recursive
-//~ FLICK-T012 @68:31-68:36 `vf` and `val_a` would be evaluated while being defined; only
-//~ FLICK-T012 @75:31-75:35 `rv_f` and `rv_v` would be evaluated while being defined; only
-//~ FLICK-T012 @84:14-84:18 `rv_a` and `rv_b` would be evaluated while being defined; only
-//~ FLICK-T012 @92:1-92:23 `sv` would be evaluated while it is being defined; only
-//~ FLICK-T012 @97:3-97:27 `lsv` would be evaluated while it is being defined; only
+//~ FLICK-T017 @14:15-14:16 `f`, `g` use each other: define mutually recursive
+//~ FLICK-T017 @30:51-30:53 `m1`, `m2` use each other: define mutually recursive
+//~ FLICK-T017 @37:47-37:49 `p1`, `p2` use each other: define mutually recursive
+//~ FLICK-T017 @48:21-48:23 `gb`, `gc`, `gd`, `ga` use each other: define mutually recursive
+//~ FLICK-T017 @61:51-61:53 `t1`, `t2`, `t3` use each other: define mutually recursive
+//~ FLICK-T012 @71:31-71:36 `vf` and `val_a` would be evaluated while being defined; only
+//~ FLICK-T012 @78:31-78:35 `rv_f` and `rv_v` would be evaluated while being defined; only
+//~ FLICK-T012 @87:14-87:18 `rv_a` and `rv_b` would be evaluated while being defined; only
+//~ FLICK-T012 @95:1-95:23 `sv` would be evaluated while it is being defined; only
+//~ FLICK-T012 @100:3-100:27 `lsv` would be evaluated while it is being defined; only

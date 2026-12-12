@@ -10,6 +10,8 @@ import Conduit.Problem exposing (Unauthorized(..))
 import Conduit.Client.Route as Route exposing (Page(..))
 import Conduit.Client.Session as Session
 import Conduit.Client.View as View
+import HttpApi
+import Atom
 
 /// Which articles a feed lists.
 type Listing = Global | Following | Tagged String

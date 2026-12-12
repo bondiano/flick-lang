@@ -2,6 +2,11 @@
 // the root sees it: the program runs to its end and exits with code 1 (R4).
 module App.Main exposing (main)
 
+import Host
+import Platform
+import Deferred
+import Effect
+
 say : String ->{Host.Console} Unit
 let say = Platform.stdout_line
 

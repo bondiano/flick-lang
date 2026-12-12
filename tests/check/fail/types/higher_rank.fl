@@ -1,5 +1,7 @@
 module App.HigherRank exposing (..)
 
+import Ref
+
 apply_twice : (forall a. a -> a) -> (Float, String)
 let apply_twice transform = (transform 42, transform "hello")
 
@@ -49,14 +51,14 @@ let no_dictionary render = render 1
 needs_show : Unit -> String
 let needs_show () = no_dictionary show
 
-//~ FLICK-C001 @7:19-7:20 cannot deduce `Numeric a` from the constraints in scope
-//~ FLICK-C001 @10:45-10:46 cannot deduce `Numeric a` from the constraints in scope
-//~ FLICK-T008 @13:32-13:43 expected `a -> a`, found `String -> String`: `a` stands for
-//~ FLICK-T007 @23:32-23:38 expected `Option _`, found `Option a`: the type variable
-//~ FLICK-E002 @38:21-38:39 does not allow error `Stop`
-//~ FLICK-E002 @44:32-44:39 the expected type `a ->{} Unit` does not allow error `Stop`
-//~ FLICK-C001 @50:35-50:39 cannot deduce `Show a`
+//~ FLICK-C001 @9:19-9:20 cannot deduce `Numeric a` from the constraints in scope
+//~ FLICK-C001 @12:45-12:46 cannot deduce `Numeric a` from the constraints in scope
+//~ FLICK-T008 @15:32-15:43 expected `a -> a`, found `String -> String`: `a` stands for
+//~ FLICK-T007 @25:32-25:38 expected `Option _`, found `Option a`: the type variable
+//~ FLICK-E002 @40:21-40:39 does not allow error `Stop`
+//~ FLICK-E002 @46:32-46:39 the expected type `a ->{} Unit` does not allow error `Stop`
+//~ FLICK-C001 @52:35-52:39 cannot deduce `Show a`
 
 // The functions these cases check keep their long form, which
 // `short-functions` reports (FLICK-T097).
-//~ FLICK-T097 @10:31-10:47
+//~ FLICK-T097 @12:31-12:47

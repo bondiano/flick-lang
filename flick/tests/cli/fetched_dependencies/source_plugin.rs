@@ -1,19 +1,19 @@
 //! An online installation must retain enough input to rebuild a released source guest offline.
 
 use std::{
-    env,
-    fmt::Write as _,
-    fs,
+    env, fs,
     path::{Path, PathBuf},
     process::{self, Command},
 };
 
-use flick_core::project::{lock::Lock, store};
+use flick_core::project::{config::OFFICIAL_REPOSITORY, lock::Lock, store};
 use flick_core::source::FileId;
 use flick_wit::builtin;
 use sha2::{Digest, Sha256};
 
-use super::{IMPLICIT_PACKAGES, project, released, serve_once};
+use super::{
+    IMPLICIT_PACKAGES, official_release, project, released, released_dependency, serve_once,
+};
 
 /// Publish a real source archive at a one-shot loopback URL.
 fn publish(package: &Path, scratch: &Path) -> String {
@@ -43,7 +43,9 @@ fn publish(package: &Path, scratch: &Path) -> String {
     format!("{{ url = \"{url}\", sha256 = \"{digest}\" }}")
 }
 
-fn publish_guest(repo: &Path) -> PathBuf {
+/// The scratch root, and the local copy of the official repository that
+/// releases the official packages.
+fn publish_guest(repo: &Path) -> (PathBuf, PathBuf) {
     let scratch = env::temp_dir().join(format!("flick-fetched-source-plugin-{}", process::id()));
     let root = project(
         scratch.to_str().expect("scratch directory"),
@@ -84,11 +86,12 @@ let expand block _ = Ok (Q.finish (Q.text (S.whole block) "published" Q.empty))
             ),
         ],
     );
-    let mut implicit = String::new();
-    for name in IMPLICIT_PACKAGES {
-        let archive = publish(&repo.join("packages").join(name), &root);
-        writeln!(implicit, "{name} = {archive}").expect("package dependency");
-    }
+    // Official packages are trusted only as releases of the official repository.
+    let official = official_release().to_path_buf();
+    let implicit: String = IMPLICIT_PACKAGES
+        .iter()
+        .map(|name| released_dependency(name))
+        .collect();
     let sdk = publish(&repo.join("packages/plugin-sdk"), &root);
     let author = root.join("library/author");
     fs::write(author.join("flick.toml"), format!("schema-version = 1\n[project]\nkind = \"lib\"\n[build]\nenvironment = \"wasm/component\"\n[target.wasm]\nworld = \"plugin\"\n[dependencies]\nplugin-sdk = {sdk}\n{implicit}")).expect("author manifest");
@@ -113,7 +116,7 @@ let expand block _ = Ok (Q.finish (Q.text (S.whole block) "published" Q.empty))
     )
     .expect("consumer manifest");
 
-    root
+    (root, official)
 }
 
 fn publish_backends(repo: &Path, root: &Path) -> PathBuf {
@@ -144,7 +147,7 @@ fn publish_backends(repo: &Path, root: &Path) -> PathBuf {
 #[test]
 fn fetched_source_plugin_rebuilds_from_the_locked_sdk_and_seed_offline() {
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-    let root = publish_guest(&repo);
+    let (root, official) = publish_guest(&repo);
     let app = root.join("app");
     let index = publish_backends(&repo, &root);
     let asset = root.join("release/wasm.wasm");
@@ -162,6 +165,12 @@ fn fetched_source_plugin_rebuilds_from_the_locked_sdk_and_seed_offline() {
             .env("FLICK_BACKENDS_INDEX", &index)
             .env("XDG_CACHE_HOME", root.join("consumer-cache"))
             .env_remove("FLICK_STD_PATH")
+            .env("GIT_CONFIG_COUNT", "1")
+            .env(
+                "GIT_CONFIG_KEY_0",
+                format!("url.file://{}.insteadOf", official.display()),
+            )
+            .env("GIT_CONFIG_VALUE_0", OFFICIAL_REPOSITORY)
             .env("FLICK_PLUGIN_TRACE", root.join("trace"))
             .output()
             .expect("flick runs");
