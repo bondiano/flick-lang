@@ -26,6 +26,7 @@ mod address;
 mod body;
 mod cbor;
 mod closed;
+mod evidence;
 mod logical;
 mod metadata;
 mod provenance;
@@ -42,6 +43,15 @@ pub use cbor::{
     encode_frame,
 };
 pub use closed::{CodeRef, ValueId, closed_code, visit_code_groups};
+pub use evidence::{
+    CanonicalEvidence, CanonicalEvidenceNode, CanonicalInstance, CanonicalWitness,
+    DefaultMethodEvidence, DictionaryEvidence, DynamicDictRef, EvidenceInput, EvidenceMode,
+    EvidenceRef, EvidenceScope, ExplicitDictionaryInput, InstanceFingerprintInput, InstanceId,
+    InstanceIdentity, InstanceIdentityInput, InstanceItemInput, TypeRelationWitness,
+    canonical_dict_evidence, canonical_evidence, canonical_explicit_dictionary,
+    canonical_instance_fingerprint, canonical_instance_item, provenance_from_origins,
+    substitutions_for_binders,
+};
 pub use logical::{DefId, ModuleId, ModuleIdentity, TypeId, is_valid_logical_package};
 pub use metadata::{
     ByteRange, ExpansionProvenance, MetadataError, ModuleMetadataInput, NodePath,
@@ -137,6 +147,9 @@ mod body_tests;
 
 #[cfg(test)]
 mod cbor_tests;
+
+#[cfg(test)]
+mod evidence_tests;
 
 #[cfg(test)]
 mod logical_tests;

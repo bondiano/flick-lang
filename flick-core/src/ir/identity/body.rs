@@ -8,8 +8,8 @@ use std::iter;
 use flick_ir::{BinOp, Dict, Expr, ExprKind, Lit, Param, Pat, RecordField, Stage, TypeRef};
 use fln_literals::bigint_to_decimal;
 
-use super::ValueId;
 use super::cbor::CborValue;
+use super::{BodyHash, CanonicalBody, ValueId, frame};
 
 /// Arrays have a fixed variant tag and positional fields. No maps, Rust enum
 /// discriminants, native-width integers, or interner indices enter the wire.
@@ -405,6 +405,39 @@ impl<'a> Encoder<'a> {
             E::Storage(storage) => self.storage(storage)?,
         })
     }
+}
+
+/// Canonicalizes a scoped expression body (such as an instance method or explicit dictionary slot)
+/// under `type_params` and enclosing dictionary parameters `givens`.
+pub(super) fn canonical_scoped_body(
+    type_params: &[String],
+    givens: &[String],
+    ty: Option<&TypeRef>,
+    body: &Expr,
+    origins: &BTreeMap<String, String>,
+) -> Option<CanonicalBody> {
+    let mut encoder = Encoder::new(origins, type_params);
+    let scheme = encoder.optional_type(ty)?;
+    let expression = if givens.is_empty() {
+        encoder.expr(body)?
+    } else {
+        let inner = encoder.with_givens(givens, |this| this.expr(body))?;
+        CborValue::Array(vec![
+            CborValue::Null,
+            node(30, [count(givens.len())?, inner]),
+        ])
+    };
+    let bytes = frame(
+        BodyHash::DOMAIN,
+        BodyHash::SCHEMA,
+        &CborValue::Array(vec![count(type_params.len())?, scheme, expression]),
+    )?;
+    let hash = BodyHash::from_frame(&bytes);
+    Some(CanonicalBody {
+        bytes,
+        hash,
+        references: encoder.references,
+    })
 }
 
 fn operator(op: BinOp) -> CborValue {

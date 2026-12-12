@@ -1,8 +1,8 @@
 use flick_ir::{Constraint, Constructor, Dict, EnumLit, IrType, JsClass, Lift, Rep, TypeRef};
 
 use super::{Encoder, count, list, node, position, position_scoped, stage};
-use crate::ir::identity::ValueId;
 use crate::ir::identity::cbor::CborValue;
+use crate::ir::identity::evidence::encode_dict_for_body;
 
 /// Reserved compiler module carrying checked storage layout wrappers.
 const STORAGE_MODULE: &str = "$storage";
@@ -167,37 +167,13 @@ impl Encoder<'_> {
     }
 
     pub(super) fn dict(&mut self, dict: &Dict) -> Option<CborValue> {
-        Some(match dict {
-            Dict::Instance { module, name, args } => node(
-                0,
-                [self.symbol(module, name)?, list(args, |d| self.dict(d))?],
-            ),
-            Dict::Given(name) => node(1, [position(&self.givens, name)?]),
-            Dict::Value { module, name } => {
-                let id = ValueId::new(self.origins, module, name)?;
-                let symbol = id.wire();
-                self.references.insert(id);
-                node(2, [symbol])
-            }
-            Dict::Opened { binder, field } => {
-                node(3, [position(&self.locals, binder)?, field.as_str().into()])
-            }
-            Dict::Field(local) => node(4, [position(&self.locals, local)?]),
-            Dict::Super { dict, class } => node(5, [self.dict(dict)?, class.as_str().into()]),
-            Dict::Structural { class, fields } => {
-                node(6, [class.as_str().into(), list(fields, |d| self.dict(d))?])
-            }
-            Dict::Primitive { constraint, labels } => node(
-                7,
-                [
-                    constraint.as_str().into(),
-                    list(labels, |label| Some(label.as_str().into()))?,
-                ],
-            ),
-            Dict::Site { place, definition } => {
-                node(8, [place.as_str().into(), definition.as_str().into()])
-            }
-            Dict::Error => return None,
-        })
+        encode_dict_for_body(
+            dict,
+            self.origins,
+            &self.givens,
+            &self.locals,
+            &mut self.references,
+        )
+        .ok()
     }
 }
