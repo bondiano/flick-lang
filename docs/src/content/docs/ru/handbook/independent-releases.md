@@ -1,7 +1,7 @@
 ---
 title: Независимые выпуски клиента и сервера
 description: Эволюция типизированного HTTP API на Flick без синхронных выкаток, заявленный порог отката и работа открытых вкладок браузера при обновлениях и откатах.
-source_hash: 1538185551ce0ead
+source_hash: d4626d26c78d67af
 ---
 
 Вкладка браузера может оставаться открытой часами или днями, переживая несколько
@@ -43,7 +43,8 @@ source_hash: 1538185551ce0ead
 изменений и добавьте рядом `GET /api/v2/tags` (`TagsV2Body`):
 
 ```flick
-import HttpApi.Derive exposing (..)
+import HttpApi
+import Codec
 
 type alias TagsBody = { tags : List String }
   deriving Schema
@@ -51,15 +52,22 @@ type alias TagsBody = { tags : List String }
 type alias TagsV2Body = { items : List String }
   deriving Schema
 
-type alias Public = {
-  tags : Get "/tags" {} TagsBody {}
-  tags_v2 : Get "/v2/tags" {} TagsV2Body {}
-} deriving HttpApi
+tags : HttpApi.Endpoint "tags" (HttpApi.Request Unit Unit Unit Unit ->{r; none} TagsBody)
+let tags =
+  HttpApi.endpoint HttpApi.Get "/tags" (Record.label : Record.Label "tags")
+    |> HttpApi.with_success 200 (Codec.json TagsBody.schema)
+
+tags_v2 : HttpApi.Endpoint "tags_v2" (HttpApi.Request Unit Unit Unit Unit ->{r; none} TagsV2Body)
+let tags_v2 =
+  HttpApi.endpoint HttpApi.Get "/v2/tags" (Record.label : Record.Label "tags_v2")
+    |> HttpApi.with_success 200 (Codec.json TagsV2Body.schema)
 ```
 
-Оба маршрута монтируются под `/api` (`HttpApi.Mount.under "/api"`): уже открытые
-вкладки `v1` продолжают вызывать `GET /api/tags` и получать `{"tags": [...]}`,
-а вкладки `v2-client` вызывают `GET /api/v2/tags` и получают `{"items": [...]}`.
+В Conduit модуль `Conduit/Api.fl` объединяет оба эндпоинта через
+`deriving HttpApi`, а `Conduit/Server/Routes.fl` монтирует их под `/api`
+(`HttpApi.Mount.under "/api"`): уже открытые вкладки `v1` продолжают вызывать
+`GET /api/tags` и получать `{"tags": [...]}`, а вкладки `v2-client` вызывают
+`GET /api/v2/tags` и получают `{"items": [...]}`.
 
 ## Матрица поддерживаемых сочетаний клиента и сервера
 

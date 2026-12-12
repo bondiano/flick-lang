@@ -40,7 +40,8 @@ During the expand phase, keep `GET /api/tags` (`TagsBody`) byte-for-byte
 unchanged and introduce `GET /api/v2/tags` (`TagsV2Body`) beside it:
 
 ```flick
-import HttpApi.Derive exposing (..)
+import HttpApi
+import Codec
 
 type alias TagsBody = { tags : List String }
   deriving Schema
@@ -48,15 +49,22 @@ type alias TagsBody = { tags : List String }
 type alias TagsV2Body = { items : List String }
   deriving Schema
 
-type alias Public = {
-  tags : Get "/tags" {} TagsBody {}
-  tags_v2 : Get "/v2/tags" {} TagsV2Body {}
-} deriving HttpApi
+tags : HttpApi.Endpoint "tags" (HttpApi.Request Unit Unit Unit Unit ->{r; none} TagsBody)
+let tags =
+  HttpApi.endpoint HttpApi.Get "/tags" (Record.label : Record.Label "tags")
+    |> HttpApi.with_success 200 (Codec.json TagsBody.schema)
+
+tags_v2 : HttpApi.Endpoint "tags_v2" (HttpApi.Request Unit Unit Unit Unit ->{r; none} TagsV2Body)
+let tags_v2 =
+  HttpApi.endpoint HttpApi.Get "/v2/tags" (Record.label : Record.Label "tags_v2")
+    |> HttpApi.with_success 200 (Codec.json TagsV2Body.schema)
 ```
 
-Both routes stay mounted under `/api` (`HttpApi.Mount.under "/api"`): already-open
-`v1` tabs keep calling `GET /api/tags` and receiving `{"tags": [...]}`, while
-`v2-client` tabs call `GET /api/v2/tags` and receive `{"items": [...]}`.
+In Conduit, `Conduit/Api.fl` groups both endpoints under `deriving HttpApi` and
+`Conduit/Server/Routes.fl` mounts them under `/api` (`HttpApi.Mount.under "/api"`):
+already-open `v1` tabs keep calling `GET /api/tags` and receiving
+`{"tags": [...]}`, while `v2-client` tabs call `GET /api/v2/tags` and receive
+`{"items": [...]}`.
 
 ## Supported client and server pair matrix
 
