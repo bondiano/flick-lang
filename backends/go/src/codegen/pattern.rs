@@ -7,7 +7,7 @@ use flick_pretty::{Document, Documentable, docvec};
 use super::arith::Native;
 use super::decide::ArmOut;
 use super::expr::enum_literal;
-use super::go_type::{GoType, OptCon};
+use super::go_type::{GoType, OptCon, Typed};
 use super::layout::{block, call, conjunction, statement};
 use super::{Gen, names, own};
 use flick_ir::{Arm, Constructor, Expr, Lit, Pat, Rep};
@@ -291,6 +291,8 @@ impl<'a> Gen<'a> {
             let ty_name = self.go_type_name(go_ty.as_ref());
             self.emit(docvec![self.a, "var ", *local, " ", ty_name]);
             self.emit_guard(local);
+            self.local_funcs.remove(*raw);
+            self.raw_origins.remove(*raw);
             match go_ty {
                 Some(gt) => {
                     self.go_types.insert((*raw).to_owned(), gt.clone());
@@ -318,20 +320,38 @@ impl<'a> Gen<'a> {
         subject_ty: Option<GoType>,
         binder_types: &[(String, flick_ir::TypeRef)],
     ) {
+        self.destructure_with_types_and_list_use(pat, subject, subject_ty, binder_types, |_, _| {
+            false
+        });
+    }
+
+    pub(super) fn destructure_with_types_and_list_use(
+        &mut self,
+        pat: &Pat,
+        subject: Document<'a>,
+        subject_ty: Option<GoType>,
+        binder_types: &[(String, flick_ir::TypeRef)],
+        list_used: impl Fn(&Self, &str) -> bool,
+    ) {
         let mut t = Test::default();
         self.test(pat, subject, subject_ty, &mut t);
         if !t.lets.is_empty() {
             self.declare_lets(&t.lets);
             self.emit(docvec![self.a, "_ = ", conjunction(self.a, t.conds)]);
         }
-        let a = self.a;
         for (raw, _, path, go_ty) in t.binds {
-            let (bound_doc, bound_ty) = if self.specialized && go_ty.is_none() {
-                if let Some((_, bty)) = binder_types.iter().find(|(n, _)| n == raw)
-                    && let Some(gt @ GoType::Record(_)) = self.go_type_of(Some(bty))
+            let (bound_doc, bound_ty) = if go_ty.is_none() {
+                if let Some(gt) =
+                    self.pattern_binder_unbox_type(raw, binder_types, || list_used(self, raw))
                 {
-                    self.register_go_type(&gt);
-                    (gt.unbox_doc(a, path), Some(gt))
+                    let code = self.coerce(
+                        Typed {
+                            code: path.into(),
+                            ty: None,
+                        },
+                        Some(&gt),
+                    );
+                    (code.doc, Some(gt))
                 } else {
                     (path, None)
                 }
@@ -360,6 +380,7 @@ impl<'a> Gen<'a> {
                     subject,
                     subject_ty.cloned(),
                     &arm.pat,
+                    &arm.binder_types,
                     arm.guard.as_ref(),
                     &arm.body,
                     |g, body| g.arm_body(body, out_mode),
@@ -379,23 +400,33 @@ impl<'a> Gen<'a> {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn arm(
         &mut self,
         subject: Document<'a>,
         subject_ty: Option<GoType>,
         pat: &Pat,
+        binder_types: &[(String, flick_ir::TypeRef)],
         guard: Option<&Expr>,
         value: &Expr,
         body: impl FnOnce(&mut Self, &Expr),
     ) {
         let a = self.a;
         let saved_types = self.go_types.clone();
+        let saved_funcs = self.local_funcs.clone();
         let mut t = Test::default();
         self.test(pat, subject, subject_ty, &mut t);
         let emit_inner = |g: &mut Self| {
             let (inner, ()) = g.block(|g| {
                 for (raw, _, path, go_ty) in &t.binds {
-                    g.bind_typed(raw, (*path).into(), go_ty.clone());
+                    let (bound_doc, bound_ty) = if go_ty.is_none() {
+                        g.unbox_pattern_binder(raw, *path, binder_types, |g| {
+                            g.expr_uses_as_typed_list(raw, value, guard)
+                        })
+                    } else {
+                        (*path, go_ty.clone())
+                    };
+                    g.bind_typed(raw, bound_doc.into(), bound_ty);
                 }
                 match guard {
                     Some(guard) => {
@@ -415,6 +446,7 @@ impl<'a> Gen<'a> {
         if t.lets.is_empty() {
             let arm_doc = emit_inner(self);
             self.go_types = saved_types;
+            self.local_funcs = saved_funcs;
             self.emit(arm_doc);
         } else {
             let (outer, ()) = self.block(|g| {
@@ -423,6 +455,7 @@ impl<'a> Gen<'a> {
                 g.emit(arm_doc);
             });
             self.go_types = saved_types;
+            self.local_funcs = saved_funcs;
             self.emit(block(a, outer));
         }
     }

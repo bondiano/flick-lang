@@ -25,14 +25,14 @@ struct TypedZipMap<'e> {
 }
 
 struct TypedDirectUnary {
-    module: String,
+    module: Option<String>,
     func: String,
     param: Option<GoType>,
     ret: Option<GoType>,
 }
 
 pub(super) struct TypedDirectBin {
-    pub(super) module: String,
+    pub(super) module: Option<String>,
     pub(super) func: String,
     pub(super) p0: Option<GoType>,
     pub(super) p1: Option<GoType>,
@@ -77,6 +77,18 @@ impl<'a> Gen<'a> {
         {
             return Some(TypedUnaryCb::Derived(Box::new(tm)));
         }
+        if let ExprKind::Local(name) = &cb.kind {
+            let lf = self.local_direct_shape(name)?;
+            if lf.params != 1 || lf.effects != 0 || lf.types.nullary {
+                return None;
+            }
+            return Some(TypedUnaryCb::Direct(Box::new(TypedDirectUnary {
+                module: None,
+                func: lf.var.to_owned(),
+                param: lf.types.param(0).cloned(),
+                ret: lf.types.result().cloned(),
+            })));
+        }
         let (module, name) = match &cb.kind {
             ExprKind::Global { module, name, .. } => (module.as_str(), name.as_str()),
             ExprKind::Dicts(inner, dicts) if dicts.is_empty() => match &inner.kind {
@@ -89,7 +101,7 @@ impl<'a> Gen<'a> {
             return None;
         };
         Some(TypedUnaryCb::Direct(Box::new(TypedDirectUnary {
-            module: module.to_owned(),
+            module: Some(module.to_owned()),
             func: names::func(module, name),
             param: types.param(0).cloned(),
             ret: types.result().cloned(),
@@ -116,6 +128,19 @@ impl<'a> Gen<'a> {
         {
             return Some(TypedBinaryCb::Scalar(sm));
         }
+        if let ExprKind::Local(name) = &cb.kind {
+            let lf = self.local_direct_shape(name)?;
+            if lf.params != 2 || lf.effects != 0 {
+                return None;
+            }
+            return Some(TypedBinaryCb::Direct(Box::new(TypedDirectBin {
+                module: None,
+                func: lf.var.to_owned(),
+                p0: lf.types.param(0).cloned(),
+                p1: lf.types.param(1).cloned(),
+                ret: lf.types.result().cloned(),
+            })));
+        }
         let (module, name) = match &cb.kind {
             ExprKind::Global { module, name, .. } => (module.as_str(), name.as_str()),
             ExprKind::Dicts(inner, dicts) if dicts.is_empty() => match &inner.kind {
@@ -128,7 +153,7 @@ impl<'a> Gen<'a> {
             return None;
         };
         Some(TypedBinaryCb::Direct(Box::new(TypedDirectBin {
-            module: module.to_owned(),
+            module: Some(module.to_owned()),
             func: names::func(module, name),
             p0: types.param(0).cloned(),
             p1: types.param(1).cloned(),
@@ -152,7 +177,9 @@ impl<'a> Gen<'a> {
             TypedUnaryCb::Scalar(sm) => self.scalar_method_call(*sm, &[Code::leaf(a, t_el)]).code,
             TypedUnaryCb::Derived(tm) => self.typed_method_call(tm, &[Code::leaf(a, t_el)]).code,
             TypedUnaryCb::Direct(d) => {
-                self.reads(&d.module);
+                if let Some(m) = &d.module {
+                    self.reads(m);
+                }
                 if let Some(gt) = &d.ret {
                     self.register_go_type(gt);
                 }

@@ -9,7 +9,8 @@ use super::arith::Native;
 use super::go_type::{GoType, Typed};
 use super::layout::{Code, call};
 use super::list_cb_emit::{cb_is_pure, cb_return_ty};
-use super::list_ops::emit_get_opt;
+use super::list_conv::ListConvDirection;
+use super::list_ops_get::{emit_get_opt, emit_get_value_opt};
 
 impl<'a> Gen<'a> {
     pub(super) fn try_more_plain_list_op(
@@ -24,22 +25,30 @@ impl<'a> Gen<'a> {
         let res_gt = self.go_type_of(e.ty.as_deref());
         match (from, export) {
             ("flick:rt", "listGet") => {
-                let GoType::List(elem) = self.arg_expr_or_piped_ty(1, args, piped)? else {
-                    return None;
-                };
                 let Some(GoType::Opt(repr)) = res_gt else {
                     return None;
                 };
-                self.register_go_type(&elem);
-                let v = self.eval_list_args(
-                    args,
-                    piped,
-                    &[
-                        Some(GoType::Scalar(Native::Int)),
-                        Some(GoType::List(elem.clone())),
-                    ],
-                );
-                let code = emit_get_opt(a, v[0].doc, v[1].doc, &elem, &repr);
+                self.register_go_type(&GoType::Opt(repr.clone()));
+                if let Some(GoType::List(elem)) = self.actual_arg_or_piped_ty(1, args, piped) {
+                    self.register_go_type(&elem);
+                    let v = self.eval_list_args(
+                        args,
+                        piped,
+                        &[
+                            Some(GoType::Scalar(Native::Int)),
+                            Some(GoType::List(elem.clone())),
+                        ],
+                    );
+                    let code = emit_get_opt(a, v[0].doc, v[1].doc, &elem, &repr);
+                    return Some(Typed {
+                        code,
+                        ty: Some(GoType::Opt(repr)),
+                    });
+                }
+                self.record_boundary_conv(ListConvDirection::Unbox, &GoType::Opt(repr.clone()));
+                let v =
+                    self.eval_list_args(args, piped, &[Some(GoType::Scalar(Native::Int)), None]);
+                let code = emit_get_value_opt(a, v[0].doc, v[1].doc, &repr);
                 Some(Typed {
                     code,
                     ty: Some(GoType::Opt(repr)),

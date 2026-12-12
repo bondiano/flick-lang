@@ -416,3 +416,69 @@ func ListReverseSlice[T any](xs []T) []T {
 	}
 	return out
 }
+
+// O(1) indexing into an erased flickrt.Value list, unboxing only the accessed
+// element instead of converting the entire slice.
+
+func ListGetValueInt(i int32, xs Value) Opt[int32] {
+	in := List(xs)
+	idx := int(i)
+	if idx < 0 || idx >= len(in) {
+		return Opt[int32]{}
+	}
+	return Opt[int32]{Val: in[idx].(int32), Ok: true}
+}
+
+func ListGetValueFloat(i int32, xs Value) Opt[float64] {
+	in := List(xs)
+	idx := int(i)
+	if idx < 0 || idx >= len(in) {
+		return Opt[float64]{}
+	}
+	return Opt[float64]{Val: in[idx].(float64), Ok: true}
+}
+
+func ListGetValueString(i int32, xs Value) Opt[string] {
+	in := List(xs)
+	idx := int(i)
+	if idx < 0 || idx >= len(in) {
+		return Opt[string]{}
+	}
+	return Opt[string]{Val: in[idx].(string), Ok: true}
+}
+
+func ListGetValueBool(i int32, xs Value) OptBool {
+	in := List(xs)
+	idx := int(i)
+	if idx < 0 || idx >= len(in) {
+		return OptBoolNone
+	}
+	return SomeBool(in[idx].(bool))
+}
+
+func ListGetValueRef(i int32, xs Value) OptRef {
+	in := List(xs)
+	idx := int(i)
+	if idx < 0 || idx >= len(in) {
+		return NoneRef
+	}
+	return SomeRef(in[idx])
+}
+
+func ListGetValueAny(i int32, xs Value) Opt[Value] {
+	in := List(xs)
+	idx := int(i)
+	if idx < 0 || idx >= len(in) {
+		return Opt[Value]{}
+	}
+	return Opt[Value]{Val: in[idx], Ok: true}
+}
+
+func ListGetValueOpt[T any](i int32, xs Value, unbox func(Value) T) Opt[T] {
+	in := List(xs)
+	idx := int(i)
+	if idx < 0 || idx >= len(in) {
+		return Opt[T]{}
+	}
+	return Opt[T]{Val: unbox(in[idx]), Ok: true}
+}

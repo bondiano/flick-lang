@@ -184,13 +184,31 @@ impl<'a> Gen<'a> {
         rem_param_tys: &[Option<GoType>],
         ret_ty: Option<&GoType>,
     ) -> Option<Document<'a>> {
-        let (module, name, dicts, applied) = peel_pure_partial(cb_expr)?;
+        let (head, applied) = peel_pure_partial(cb_expr)?;
         let k = applied.len();
-        let (params, effects, types) = self.direct_shape(module, name, dicts.len())?;
-        if effects != 0 || params != k + rem_param_tys.len() {
-            return None;
-        }
-        self.reads(module);
+        let (fn_name, dicts, params, types): (&'a str, &[Dict], usize, super::shape::Types) =
+            match head {
+                PartialHead::Global(module, name, dicts) => {
+                    let (params, effects, types) = self.direct_shape(module, name, dicts.len())?;
+                    if effects != 0 || params != k + rem_param_tys.len() {
+                        return None;
+                    }
+                    self.reads(module);
+                    (
+                        self.a.alloc_str(&names::func(module, name)),
+                        dicts,
+                        params,
+                        types,
+                    )
+                }
+                PartialHead::Local(name) => {
+                    let lf = self.local_direct_shape(name)?;
+                    if lf.effects != 0 || lf.types.nullary || lf.params != k + rem_param_tys.len() {
+                        return None;
+                    }
+                    (lf.var, &[], lf.params, lf.types)
+                }
+            };
         self.register_types(&types);
         let a = self.a;
         let mut call_args: Vec<Document<'a>> = Vec::with_capacity(1 + dicts.len() + params);
@@ -216,7 +234,6 @@ impl<'a> Gen<'a> {
             self.context.replace("fb"),
         );
         let p_names = ["p0", "p1"];
-        let fn_name = a.alloc_str(&names::func(module, name));
         let (mut stmts, res_code) = self.block(|g| {
             for (j, p_ty) in rem_param_tys.iter().enumerate() {
                 let arg_code = g.coerce(
@@ -265,6 +282,22 @@ impl<'a> Gen<'a> {
         param_tys: &[Option<GoType>],
         ret_ty: Option<&GoType>,
     ) -> Option<Document<'a>> {
+        if let ExprKind::Local(name) = &cb_expr.kind {
+            let lf = self.local_direct_shape(name)?;
+            if lf.params != param_tys.len() || lf.effects != 0 || lf.types.nullary {
+                return None;
+            }
+            for (i, want) in param_tys.iter().enumerate() {
+                if lf.types.param(i) != want.as_ref() {
+                    return None;
+                }
+            }
+            if lf.types.result() != ret_ty {
+                return None;
+            }
+            self.register_types(&lf.types);
+            return Some(self.a.text(lf.var));
+        }
         let (module, name) = match &cb_expr.kind {
             ExprKind::Global { module, name, .. } => (module.as_str(), name.as_str()),
             ExprKind::Dicts(inner, dicts) if dicts.is_empty() => match &inner.kind {
@@ -305,6 +338,7 @@ impl<'a> Gen<'a> {
             self.fiber.take(),
             self.context.replace("fb"),
             self.go_types.clone(),
+            self.local_funcs.clone(),
         );
         let p_names = ["p0", "p1"];
         let (stmts, ()) = self.block(|g| {
@@ -325,6 +359,7 @@ impl<'a> Gen<'a> {
             self.fiber,
             self.context,
             self.go_types,
+            self.local_funcs,
         ) = saved;
         let mut sig_parts = vec![a.text("fb *flickrt.Fiber")];
         for (i, p_ty) in param_tys.iter().enumerate() {
@@ -500,7 +535,12 @@ pub(super) fn has_var_assign(root: &Expr) -> bool {
     false
 }
 
-fn peel_pure_partial(mut e: &Expr) -> Option<(&str, &str, &[Dict], Vec<&Expr>)> {
+enum PartialHead<'e> {
+    Global(&'e str, &'e str, &'e [Dict]),
+    Local(&'e str),
+}
+
+fn peel_pure_partial(mut e: &Expr) -> Option<(PartialHead<'_>, Vec<&Expr>)> {
     let mut rev_args: Vec<&Expr> = Vec::new();
     while let ExprKind::App {
         func,
@@ -518,14 +558,15 @@ fn peel_pure_partial(mut e: &Expr) -> Option<(&str, &str, &[Dict], Vec<&Expr>)> 
     if rev_args.is_empty() {
         return None;
     }
-    let (module, name, dicts): (&str, &str, &[Dict]) = match &e.kind {
-        ExprKind::Global { module, name, .. } => (module, name, &[]),
+    let head = match &e.kind {
+        ExprKind::Local(name) => PartialHead::Local(name),
+        ExprKind::Global { module, name, .. } => PartialHead::Global(module, name, &[]),
         ExprKind::Dicts(inner, dicts) => match &inner.kind {
-            ExprKind::Global { module, name, .. } => (module, name, dicts),
+            ExprKind::Global { module, name, .. } => PartialHead::Global(module, name, dicts),
             _ => return None,
         },
         _ => return None,
     };
     rev_args.reverse();
-    Some((module, name, dicts, rev_args))
+    Some((head, rev_args))
 }

@@ -2,13 +2,13 @@
 //! non-callback `"flick:rt"` list primitives.
 
 use flick_ir::{Binding as IrBinding, Expr, ExprKind, IrType, ItemKind, Stage};
-use flick_pretty::{Document, DocumentArena, docvec};
+use flick_pretty::docvec;
 
 use super::Gen;
 use super::arith::Native;
-use super::go_type::{GoType, OptPayload, OptRepr, Typed, Want};
+use super::go_type::{GoType, Typed, Want};
 use super::layout::{Code, call, list};
-use super::list_typed::{empty_list_doc, list_box_expr};
+use super::list_typed::empty_list_doc;
 
 impl<'a> Gen<'a> {
     pub(super) fn list_elem_of(&self, ty: Option<&IrType>) -> Option<GoType> {
@@ -186,6 +186,11 @@ impl<'a> Gen<'a> {
         ) {
             return Some(GoType::List(Box::new(GoType::Scalar(Native::String))));
         }
+        if matches!((from, export), ("flick:rt", "listLength" | "listGet")) {
+            return self
+                .predict_go_type(piped_arg, &[])
+                .filter(|gt| matches!(gt, GoType::List(_)));
+        }
         self.predict_go_type(piped_arg, &[])
             .or_else(|| self.go_type_of(piped_arg.ty.as_deref()))
             .filter(|gt| matches!(gt, GoType::List(_)))
@@ -208,6 +213,14 @@ impl<'a> Gen<'a> {
         }
         if (from, export) == ("flick:rt", "listRange") {
             return Some(GoType::List(Box::new(GoType::Scalar(Native::Int))));
+        }
+        if (from, export) == ("flick:rt", "listLength") {
+            return Some(GoType::Scalar(Native::Int));
+        }
+        if (from, export) == ("flick:rt", "listGet") {
+            return self
+                .go_type_of(e.ty.as_deref())
+                .filter(|gt| matches!(gt, GoType::Opt(_)));
         }
         let has_typed_list = last_arg
             .and_then(|la| {
@@ -259,6 +272,21 @@ impl<'a> Gen<'a> {
             out.push(self.coerce(p_val.clone(), p_want));
         }
         out
+    }
+
+    pub(super) fn actual_arg_or_piped_ty(
+        &self,
+        idx: usize,
+        args: &[(&Expr, Stage)],
+        piped: Option<&(Typed<'a>, Stage)>,
+    ) -> Option<GoType> {
+        if let Some((ex, _)) = args.get(idx) {
+            self.predict_go_type(ex, &[])
+        } else if idx == args.len() {
+            piped?.0.ty.clone()
+        } else {
+            None
+        }
     }
 
     pub(super) fn arg_expr_or_piped_ty<'b>(
@@ -324,12 +352,16 @@ impl<'a> Gen<'a> {
                 })
             }
             ("flick:rt", "listLength") => {
-                let GoType::List(elem) = self.arg_expr_or_piped_ty(0, args, piped)? else {
-                    return None;
-                };
-                let v = self.eval_list_args(args, piped, &[Some(GoType::List(elem))]);
+                if let Some(GoType::List(elem)) = self.actual_arg_or_piped_ty(0, args, piped) {
+                    let v = self.eval_list_args(args, piped, &[Some(GoType::List(elem))]);
+                    return Some(Typed {
+                        code: Code::call(call(a, "int32", [call(a, "len", [v[0].doc])])),
+                        ty: Some(GoType::Scalar(Native::Int)),
+                    });
+                }
+                let v = self.eval_list_args(args, piped, &[None]);
                 Some(Typed {
-                    code: Code::call(call(a, "int32", [call(a, "len", [v[0].doc])])),
+                    code: Code::call(call(a, "flickrt.ListLength", [v[0].doc])),
                     ty: Some(GoType::Scalar(Native::Int)),
                 })
             }
@@ -361,66 +393,6 @@ impl<'a> Gen<'a> {
             }
             _ => self.try_more_plain_list_op(e, from, export, args, piped),
         }
-    }
-}
-
-pub(super) fn emit_get_opt<'a>(
-    a: &'a DocumentArena<'a>,
-    idx: Document<'a>,
-    xs: Document<'a>,
-    elem: &GoType,
-    repr: &OptRepr,
-) -> Code<'a> {
-    match repr {
-        OptRepr::BoolSentinel => Code::call(call(a, "flickrt.ListGetBool", [idx, xs])),
-        OptRepr::Flag(_) => slice_opt(a, call(a, "flickrt.ListGetOpt", [idx, xs]), elem, repr),
-        OptRepr::RefSentinel => {
-            let box_fn = elem_value_box_fn(elem);
-            Code::call(call(
-                a,
-                "flickrt.ListGetRef",
-                [idx, xs, a.text(a.alloc_str(&box_fn))],
-            ))
-        }
-    }
-}
-
-/// `opt`, the `Opt[T]` a slice helper returns for an element of type `elem`,
-/// in the representation `repr`. An `Option` of a scalar without a typed
-/// payload of its own, such as `Int64`, holds the boxed element instead.
-pub(super) fn slice_opt<'a>(
-    a: &'a DocumentArena<'a>,
-    opt: Document<'a>,
-    elem: &GoType,
-    repr: &OptRepr,
-) -> Code<'a> {
-    let OptRepr::Flag(OptPayload::Value) = repr else {
-        return Code::call(opt);
-    };
-    let box_fn = a.text(a.alloc_str(&elem_value_box_fn(elem)));
-    // `OptFlagMap` returns an unnamed struct of `Opt`'s layout; convert it back.
-    let boxed = call(a, "flickrt.OptFlagMap", [opt, box_fn]);
-    Code::call(call(a, "flickrt.Opt[flickrt.Value]", [boxed]))
-}
-
-pub(super) fn elem_value_box_fn(elem: &GoType) -> String {
-    match elem {
-        GoType::Scalar(_) | GoType::Record(_) => {
-            format!("func(v {}) flickrt.Value {{ return v }}", elem.go_type())
-        }
-        GoType::Ordering => "flickrt.BoxOrdering".to_owned(),
-        GoType::Adt(a) => a.box_fn(),
-        GoType::Tuple(t) => t.box_fn(),
-        GoType::Opt(r) => format!(
-            "func(v {}) flickrt.Value {{ return {} }}",
-            r.go_type(),
-            super::slot_opt_ops::opt_box_expr("v", r)
-        ),
-        GoType::List(inner) => format!(
-            "func(v {}) flickrt.Value {{ return {} }}",
-            elem.go_type(),
-            list_box_expr("v", inner)
-        ),
     }
 }
 

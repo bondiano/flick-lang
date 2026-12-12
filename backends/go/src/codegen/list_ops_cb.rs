@@ -475,7 +475,9 @@ impl<'a> Gen<'a> {
                     .code
             }
             TypedBinaryCb::Direct(d) => {
-                self.reads(&d.module);
+                if let Some(m) = &d.module {
+                    self.reads(m);
+                }
                 if let Some(gt) = &d.ret {
                     self.register_go_type(gt);
                 }

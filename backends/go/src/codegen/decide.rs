@@ -82,9 +82,11 @@ impl<'a> Gen<'a> {
         w.places[0] = Some(subject);
         let shared = w.labels.iter().any(Option::is_some);
         let saved_types = self.go_types.clone();
+        let saved_funcs = self.local_funcs.clone();
         if !shared && out_mode.uses_loop() && self.is_exhaustive_if_tree(&w, graph.root) {
             self.emit_if_tree(&mut w, graph.root);
             self.go_types = saved_types;
+            self.local_funcs = saved_funcs;
             return true;
         }
         let mut out: Vec<StmtItem<'a>> = Vec::new();
@@ -121,6 +123,7 @@ impl<'a> Gen<'a> {
                 let go_ty = self.go_type_name(ty.as_ref());
                 out.push(statement(a, docvec![a, "var ", local, " ", go_ty]).into());
                 out.push(StmtItem::Guard(local));
+                self.local_funcs.remove(name);
                 match ty {
                     Some(gt) => {
                         self.go_types.insert(name.to_owned(), gt);
@@ -143,6 +146,7 @@ impl<'a> Gen<'a> {
             out.extend(tests);
         }
         self.go_types = saved_types;
+        self.local_funcs = saved_funcs;
         if out_mode.uses_loop() {
             self.emit(docvec![a, "for ", block(a, out)]);
         } else {
@@ -227,14 +231,29 @@ impl<'a> Gen<'a> {
         }
     }
 
-    fn restore_go_types(&mut self, saved: Vec<(String, Option<GoType>)>) {
-        for (name, prev) in saved.into_iter().rev() {
+    fn restore_go_types(
+        &mut self,
+        saved: Vec<(
+            String,
+            Option<GoType>,
+            Option<super::local_fun::LocalFunc<'a>>,
+        )>,
+    ) {
+        for (name, prev, prev_fn) in saved.into_iter().rev() {
             match prev {
                 Some(gt) => {
-                    self.go_types.insert(name, gt);
+                    self.go_types.insert(name.clone(), gt);
                 }
                 None => {
                     self.go_types.remove(&name);
+                }
+            }
+            match prev_fn {
+                Some(lf) => {
+                    self.local_funcs.insert(name, lf);
+                }
+                None => {
+                    self.local_funcs.remove(&name);
                 }
             }
         }
@@ -270,7 +289,11 @@ impl<'a> Gen<'a> {
         w: &mut Walk<'_, 'a>,
         arm: usize,
         binds: &[(&str, Place)],
-    ) -> Vec<(String, Option<GoType>)> {
+    ) -> Vec<(
+        String,
+        Option<GoType>,
+        Option<super::local_fun::LocalFunc<'a>>,
+    )> {
         let a = self.a;
         let mut saved = Vec::new();
         for (name, place) in binds {
@@ -290,20 +313,17 @@ impl<'a> Gen<'a> {
                 continue;
             }
             let prev = self.go_types.get(*name).cloned();
-            let (bound_doc, bound_ty) = if self.specialized && place_ty.is_none() {
-                if let Some((_, bty)) = w.arms[arm].binder_types.iter().find(|(n, _)| n == name)
-                    && let Some(gt @ GoType::Record(_)) = self.go_type_of(Some(bty))
-                {
-                    self.register_go_type(&gt);
-                    (gt.unbox_doc(a, path), Some(gt))
-                } else {
-                    (path, None)
-                }
+            let prev_fn = self.local_funcs.get(*name).cloned();
+            let (bound_doc, bound_ty) = if place_ty.is_none() {
+                let arm_ref = &w.arms[arm];
+                self.unbox_pattern_binder(name, path, &arm_ref.binder_types, |g| {
+                    g.expr_uses_as_typed_list(name, &arm_ref.body, arm_ref.guard.as_ref())
+                })
             } else {
                 (path, place_ty)
             };
             self.bind_typed(name, bound_doc.into(), bound_ty);
-            saved.push(((*name).to_owned(), prev));
+            saved.push(((*name).to_owned(), prev, prev_fn));
         }
         saved
     }

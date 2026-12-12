@@ -291,6 +291,7 @@ impl<'a> Gen<'a> {
                     self.direct(module, name, dicts)
                 }
             }
+            ExprKind::Local(name) => self.local_app_target(name),
             ExprKind::Method { dict, name, .. } => {
                 return self.method_app_target(head, dict, name, &ctx);
             }
