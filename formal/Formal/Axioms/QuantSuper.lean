@@ -26,3 +26,19 @@ Imported by `Formal.Axioms` so `lake build --wfail` verifies every
 /-- info: 'Flick.Elab.quantSuper_eval' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms Flick.Elab.quantSuper_eval
+
+/-- info: 'Flick.Elab.quantParam_intro' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.Elab.quantParam_intro
+
+/-- info: 'Flick.Elab.quantParam_elim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.Elab.quantParam_elim
+
+/-- info: 'Flick.Elab.quantParam_transitive' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.Elab.quantParam_transitive
+
+/-- info: 'Flick.Elab.quantParam_eval' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.Elab.quantParam_eval

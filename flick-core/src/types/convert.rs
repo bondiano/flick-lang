@@ -110,6 +110,7 @@ impl Checker<'_> {
             },
         };
         let ty = self.default_kinds(&ty);
+        self.validate_scheme_quantified_constraints(&ty, self.span(node));
         let ty = self.live_scheme(&self.hidden_rows(&ty));
         #[cfg(feature = "ide")]
         self.typing.signature_types.insert(node.range(), ty.clone());
@@ -126,6 +127,7 @@ impl Checker<'_> {
         self.hole_ok = hole_ok;
         self.cx.tyvars.truncate(mark);
         let ty = self.default_kinds(&ty);
+        self.validate_scheme_quantified_constraints(&ty, self.span(node));
         self.place_qualifiers(&ty)
     }
 
@@ -451,48 +453,6 @@ impl Checker<'_> {
                 body: Box::new(body),
             },
         }
-    }
-
-    pub fn constraints(&mut self, node: &Node, free: Free) -> Vec<Type> {
-        self.constraints_in(node, free, false)
-    }
-
-    /// Class superclass constraints, where quantified `(forall ... => H)` forms
-    /// are permitted.
-    pub(in crate::types) fn superclass_constraints(
-        &mut self,
-        node: &Node,
-        free: Free,
-    ) -> Vec<Type> {
-        self.constraints_in(node, free, true)
-    }
-
-    fn constraints_in(&mut self, node: &Node, free: Free, allow_quantified: bool) -> Vec<Type> {
-        match node.kind {
-            K::TupleType => node
-                .nodes()
-                .flat_map(|c| self.single_constraint(c, free, allow_quantified))
-                .collect(),
-            K::ParenType => node
-                .nodes()
-                .flat_map(|c| self.constraints_in(c, free, allow_quantified))
-                .collect(),
-            _ => self.single_constraint(node, free, allow_quantified),
-        }
-    }
-
-    fn single_constraint(&mut self, node: &Node, free: Free, allow_quantified: bool) -> Vec<Type> {
-        let ty = self.ty(node, &Kind::Constraint, free);
-        if !allow_quantified && matches!(ty, Type::Forall { .. }) {
-            let shown = self.show(&ty);
-            self.error(
-                codes::T002,
-                self.span(node),
-                format!("quantified constraint `{shown}` is only allowed as a class superclass"),
-            );
-            return vec![Type::Error];
-        }
-        vec![ty]
     }
 }
 

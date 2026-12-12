@@ -242,3 +242,180 @@ fn quantified_superclasses_enforce_strict_overlap_coherence() {
         .expect_err("quantified given overlapping global instance must conflict");
     assert!(matches!(err, ElabError::Ambiguous(_, ref cs) if cs.len() == 2));
 }
+
+fn add_unary_inst(d: &mut Decls, name: &str, cls: &str, con: &str) {
+    add_instance(
+        d,
+        name,
+        &[("a", Kind::Type)],
+        vec![Constraint::new(p(cls), vec![var("a")])],
+        Constraint::new(p(cls), vec![Type::app(Type::con("M", con), var("a"))]),
+    );
+}
+
+fn rose_tree_decls() -> (Decls, Kind, QuantConstraint, QuantConstraint) {
+    let mut d = base_decls();
+    let k_f = Kind::Arrow(Rc::new(Kind::Type), Rc::new(Kind::Type));
+    for (name, supers) in [("Eq", vec![]), ("Ord", vec![dict("Eq", vec![var("a")])])] {
+        d.params.insert(p(name), vec![Kind::Type]);
+        d.classes.insert(
+            p(name),
+            Class {
+                params: vec![Name::from("a")],
+                supers,
+                methods: vec![],
+            },
+        );
+    }
+    d.params.insert(p("Option"), vec![Kind::Type]);
+    d.params.insert(p("List"), vec![Kind::Type]);
+    d.params.insert(p("Tree"), vec![k_f.clone(), Kind::Type]);
+
+    let int = Type::con("Prelude", "Int");
+    add_instance(
+        &mut d,
+        "inst_eq_int",
+        &[],
+        vec![],
+        Constraint::new(p("Eq"), vec![int.clone()]),
+    );
+    add_instance(
+        &mut d,
+        "inst_ord_int",
+        &[],
+        vec![],
+        Constraint::new(p("Ord"), vec![int]),
+    );
+    add_unary_inst(&mut d, "inst_eq_option", "Eq", "Option");
+    add_unary_inst(&mut d, "inst_eq_list", "Eq", "List");
+    add_unary_inst(&mut d, "inst_ord_list", "Ord", "List");
+
+    let quant_eq_f = QuantConstraint::new(
+        vec![(Name::from("b"), Kind::Type)],
+        vec![Constraint::new(p("Eq"), vec![var("b")])],
+        Constraint::new(p("Eq"), vec![Type::app(var("f"), var("b"))]),
+    );
+    let quant_ord_f = QuantConstraint::new(
+        vec![(Name::from("b"), Kind::Type)],
+        vec![Constraint::new(p("Ord"), vec![var("b")])],
+        Constraint::new(p("Ord"), vec![Type::app(var("f"), var("b"))]),
+    );
+    let tree_fa = Type::app(Type::app(Type::con("M", "Tree"), var("f")), var("a"));
+    let vars_fa = vec![
+        (Name::from("f"), k_f.clone()),
+        (Name::from("a"), Kind::Type),
+    ];
+    d.instances.insert(
+        p("inst_eq_tree"),
+        Scheme::new(
+            vars_fa.clone(),
+            Type::fun(
+                dict("Eq", vec![var("a")]),
+                Stage::Pure,
+                Type::fun(
+                    quant_eq_f.to_dict_type(),
+                    Stage::Pure,
+                    dict("Eq", vec![tree_fa.clone()]),
+                ),
+            ),
+        ),
+    );
+    d.instances.insert(
+        p("inst_ord_tree"),
+        Scheme::new(
+            vars_fa,
+            Type::fun(
+                dict("Ord", vec![var("a")]),
+                Stage::Pure,
+                Type::fun(
+                    quant_eq_f.to_dict_type(),
+                    Stage::Pure,
+                    Type::fun(
+                        quant_ord_f.to_dict_type(),
+                        Stage::Pure,
+                        dict("Ord", vec![tree_fa]),
+                    ),
+                ),
+            ),
+        ),
+    );
+    d.finish();
+    (d, k_f, quant_eq_f, quant_ord_f)
+}
+
+#[test]
+fn quantified_container_constraints_rose_tree_and_subsumption_pass_core_checker() {
+    let (d, k_f, quant_eq_f, quant_ord_f) = rose_tree_decls();
+
+    // 1. Elaborate Eq (Tree List (Option Int)) — requires discharging quantified Eq (List b)
+    let opt_int = Type::app(Type::con("M", "Option"), Type::con("Prelude", "Int"));
+    let tree_list_opt_int = Type::app(
+        Type::app(Type::con("M", "Tree"), Type::con("M", "List")),
+        opt_int.clone(),
+    );
+    let eq_tree_term = entail_context(
+        &d,
+        &[],
+        &ContextConstraint::Atomic(Constraint::new(p("Eq"), vec![tree_list_opt_int.clone()])),
+    )
+    .expect("Eq (Tree List (Option Int)) must elaborate via quantified constraint discharge");
+    Checker::new(&d)
+        .check_top(
+            &eq_tree_term,
+            &Scheme::new(vec![], dict("Eq", vec![tree_list_opt_int])),
+        )
+        .expect("elaborated Eq (Tree List (Option Int)) must pass core checker");
+
+    // 2. Elaborate Ord (Tree List Int) — discharges both quantified Eq and Ord for List
+    let tree_list_int = Type::app(
+        Type::app(Type::con("M", "Tree"), Type::con("M", "List")),
+        Type::con("Prelude", "Int"),
+    );
+    let ord_tree_term = entail_context(
+        &d,
+        &[],
+        &ContextConstraint::Atomic(Constraint::new(p("Ord"), vec![tree_list_int.clone()])),
+    )
+    .expect("Ord (Tree List Int) must elaborate");
+    Checker::new(&d)
+        .check_top(
+            &ord_tree_term,
+            &Scheme::new(vec![], dict("Ord", vec![tree_list_int])),
+        )
+        .expect("elaborated Ord (Tree List Int) must pass core checker");
+
+    // 3. Direct quantified Eq + Ord givens together: Eq (f (Option Int)) subsumes derived Ord->$Eq
+    let direct_givens = vec![
+        (
+            Name::from("d_eq_f"),
+            ContextConstraint::Quant(quant_eq_f.clone()),
+        ),
+        (
+            Name::from("d_ord_f"),
+            ContextConstraint::Quant(quant_ord_f.clone()),
+        ),
+    ];
+    let f_opt_int = Type::app(var("f"), opt_int);
+    let direct_eq = entail_context(
+        &d,
+        &direct_givens,
+        &ContextConstraint::Atomic(Constraint::new(p("Eq"), vec![f_opt_int.clone()])),
+    )
+    .expect("direct forall Eq subsumes derived Ord->$Eq without conflict");
+    let wrapped = Term::lam("d_eq_f", Term::lam("d_ord_f", direct_eq));
+    let scheme = Scheme::new(
+        vec![(Name::from("f"), k_f)],
+        Type::fun(
+            quant_eq_f.to_dict_type(),
+            Stage::Pure,
+            Type::fun(
+                quant_ord_f.to_dict_type(),
+                Stage::Pure,
+                dict("Eq", vec![f_opt_int]),
+            ),
+        ),
+    );
+    Checker::new(&d)
+        .check_top(&wrapped, &scheme)
+        .expect("direct quantified Eq elimination must pass core checker");
+}

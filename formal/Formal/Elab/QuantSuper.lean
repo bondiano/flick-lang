@@ -137,4 +137,75 @@ theorem quantSuper_eval {root : Roots} {c : Nat} {r D : Flick.Tm} {l : Label}
     PStep.head (E := []) OkE.nil (.proj .drec hfield)
   exact .step (hproj.apps args) (beta_chain hargs D)
 
+/-- **Quantified constraint parameter introduction** (`Dict::Lambda` as a first-class
+polymorphic dictionary argument): for non-empty premises `premises`, `lamsC |premises| b'`
+is a syntactic value (lambda), so `Typ.allI` gives it the polymorphic arrow type
+`∀q. D_{P̄} →P D_H` for passing into a function or instance parameterized by a quantified
+constraint such as `forall a. Eq a => Eq (f a)`. -/
+theorem quantParam_intro {Ψ Θ Γc φ} {q : Nat} {premises : List Cn} {head : Cn}
+    {b' : Flick.Tm}
+    (hne : premises ≠ [])
+    (hb : Typ S (Ψ.map (Ty.up q)) (Θ.substT (shiftV q))
+      (dctx N premises ++ Γc.map (Scheme.up q)) b' (.ex (trD N head) .pure))
+    (hns : ∀ s, ¬ b'.Has s) :
+    Typ S Ψ Θ Γc (lamsC premises.length b')
+      (.ex (.all q (trTT N (dicts .cnil premises (.dict head)))) φ) := by
+  have hval : Value (lamsC premises.length b') := by
+    cases premises with
+    | nil => exact (hne rfl).elim
+    | cons _ _ => exact .lam
+  have hbody : Typ S (Ψ.map (Ty.up q)) (Θ.substT (shiftV q)) (Γc.map (Scheme.up q))
+      (lamsC premises.length b') (.ex (trTT N (dicts .cnil premises (.dict head))) .pure) :=
+    lamsC_pure_typ (T := .dict head) hb (fun _ => hns) .pure
+  exact .allI hval hbody
+
+/-- **Quantified constraint parameter elimination** (`Dict::Apply` over `Dict::Given`):
+instantiating a quantified constraint parameter `Γc[i]? = some s` at type arguments `ts`
+via `Typ.var` and applying solved premise dictionaries `args` via `appsC` yields a core
+term of type `D_head`. -/
+theorem quantParam_elim {Ψ Θ Γc φ} {i : Nat} {s : Flick.Scheme} {ts : List Flick.Ty}
+    {premises : List Cn} {head : Cn} {args : List Flick.Tm}
+    (hi : Γc[i]? = some s)
+    (hts : ts.length = s.k)
+    (hholds : s.Holds Θ ts)
+    (hinst : s.inst ts = trTT N (dicts .cnil premises (.dict head)))
+    (hargs : All2 (fun a p => Typ S Ψ Θ Γc a (.ex (trD N p) φ)) args premises) :
+    Typ S Ψ Θ Γc (appsC (.var i) args) (.ex (trD N head) φ) := by
+  have hvar : Typ S Ψ Θ Γc (.var i)
+      (.ex (trTT N (dicts .cnil premises (.dict head))) φ) :=
+    .var hi hts hholds (by rw [hinst]; exact .refl)
+  exact appsC_typ hvar hargs
+
+/-- **Transitive superclass projection from a quantified constraint parameter**:
+projecting a plain superclass slot `l'` (for example `$Eq` from `Ord (f b)` or `$Functor`
+from `Monad (t m)`) after eliminating a quantified constraint parameter yields `D_sup`. -/
+theorem quantParam_transitive {Ψ Θ Γc φ} {i k' : Nat} {s s' : Flick.Scheme}
+    {ts : List Flick.Ty} {fs' : List (Label × Flick.Scheme)} {l' : Label}
+    {premises : List Cn} {head sup : Cn} {args : List Flick.Tm}
+    (hi : Γc[i]? = some s)
+    (hts : ts.length = s.k)
+    (hholds : s.Holds Θ ts)
+    (hinst : s.inst ts = trTT N (dicts .cnil premises (.dict head)))
+    (hargs : All2 (fun a p => Typ S Ψ Θ Γc a (.ex (trD N p) φ)) args premises)
+    (hdict' : S.dict (N.cls head.cls head.args.length) = some (k', fs'))
+    (hus' : head.args.length = k')
+    (hl' : fs'.lookup l' = some s')
+    (hk' : s'.k = 0)
+    (hholds' : (s'.substT (instT (head.args.map (trT N)))).Holds Θ [])
+    (hinst' : (s'.substT (instT (head.args.map (trT N)))).inst [] = trD N sup) :
+    Typ S Ψ Θ Γc (.proj (appsC (.var i) args) l') (.ex (trD N sup) φ) := by
+  have hhead : Typ S Ψ Θ Γc (appsC (.var i) args)
+      (.ex (.dict (N.cls head.cls head.args.length) (Flick.Ty.spine (head.args.map (trT N)))) φ) :=
+    quantParam_elim hi hts hholds hinst hargs
+  exact .dproj hhead hdict' (by simp [hus']) hl' (ts := []) (by simp [hk']) hholds'
+    (by rw [hinst']; exact .refl)
+
+/-- **Operational reduction of a quantified constraint dictionary function**:
+applying `lamsC |args| D` directly to premise dictionaries `args` that evaluate to values
+`vs` reduces to `D[vs.reverse]`. -/
+theorem quantParam_eval {root : Roots} {D : Flick.Tm} {args vs : List Flick.Tm}
+    (hargs : All2 (fun a v => Star (PStep root) a v ∧ Value v) args vs) :
+    Star (PStep root) (appsC (lamsC args.length D) args) (D.subst (Flick.inst vs.reverse)) :=
+  beta_chain hargs D
+
 end Flick.Elab
