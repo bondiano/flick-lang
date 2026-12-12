@@ -457,6 +457,93 @@ from `BodyHash`, so two exports with distinct `DefId`s and alpha-equivalent
 bodies keep distinct exported names and `CodeHash`es while sharing one
 `BodyHash`.
 
+## Separate source metadata and text observations
+
+Source spans, `///` documentation comments, expansion origins, and filesystem
+paths are stored separately from semantic identities. None of these fields
+enter `BodyHash`, `InterfaceHash`, or `CodeHash`. Formatting edits and leading
+comments update `SourceMetadata` and path-bearing debug artifacts while keeping
+semantic objects reusable. [Source metadata](../../flick-core/src/ir/identity/metadata.rs)
+[Metadata tests](../../flick-core/src/ir/identity/metadata_tests.rs)
+
+### `SourceMetadataKey` and checkout-independent paths
+
+Every `SourceMetadata` object is keyed by `SourceMetadataKey(relative_path,
+source_hash)` rather than a process-local `FileId` or an absolute checkout
+directory. Both `SourceMetadataKey` and `SourceLocation` validate
+`relative_path` as a non-empty, forward-slash-separated logical relative path
+and reject leading or trailing slashes, empty segments, `.`, `..`, backslashes,
+NUL bytes, and Windows drive prefixes. `SourceMetadataKey::from_checkout_path`
+strips the caller's checkout root and hashes the exact source bytes with
+`SourceHash`. `SourceMetadataKey::query_key` derives the canonical `QueryKey`
+for retrieving metadata by `(relative_path, SourceHash)`.
+
+### Canonical `SourceMetadata` schema (`"flick:source-metadata:v1"`, schema `1`)
+
+`SourceMetadata` is framed under the D04 canonical CBOR profile as
+`["flick:source-metadata:v1", 1, payload]`:
+
+```text
+payload = [
+  key,               // [relative_path: text, source_hash: bstr(36) (domain 1)]
+  decl_spans,        // [[def_id, source_location], ...] sorted by DefId
+  node_spans,        // [[node_path, source_location], ...] sorted by NodePath
+  docs,              // [[def_id, text], ...] sorted by DefId
+  expansions,        // [expansion_provenance, ...] sorted by ExpansionProvenance
+  text_observations, // [text_observation, ...] sorted by TextObservation
+]
+
+def_id = [origin, module, namespace_tag(0..=2), name, decl_tag(0..=15), null | [pkg, site]]
+node_path = [owner: def_id, steps: [u32, ...]]  // child indices along Expr::each_child
+source_location = [relative_path, start_u32, end_u32, null | [line_u32, utf16_col_u32]]
+expansion_provenance = [plugin_id, [gen_start, gen_end], origin: source_location, [kind_tag, ...]]
+text_observation = [plugin_id, target, [kind_tag, ...], null | source_hash(36), null | text]
+```
+
+`encode_canonical` validates every entry and sorts/deduplicates `expansions`
+and `text_observations` so insertion order never alters the emitted bytes or
+`ArtifactHash`. `decode_canonical` enforces `DecodeLimits`, validates nested
+36-byte `SourceHash` envelopes (rejecting foreign address domains), and rejects
+unsorted or duplicate entries with `MetadataError::NonCanonicalOrder`,
+preserving byte-for-byte round-trip invariance.
+
+Because `NodePath` addresses expressions by `(DefId, child_indices)` along
+`Expr::each_child` rather than by byte spans or local binder names, a cached IR
+item whose `BodyHash` still matches after a formatting edit can re-attach fresh
+locations via `SourceMetadata::rehydrate_item_spans` so diagnostics and
+generated source maps point at the exact shifted tokens.
+
+### Checkout-root remapping
+
+Relocated checkouts of identical sources produce identical `BodyHash`,
+`InterfaceHash`, `CodeHash`, `SourceMetadataKey`, and canonical
+`SourceMetadata` bytes with zero checkout-root strings embedded on the wire.
+`SourceMetadata::remap_checkout_root(&self, new_root: &Path)` materializes
+`RemappedDebugLocations` under `new_root` for declarations, executable nodes,
+expansion origins (`resolve_generated_offset`), human-readable diagnostic
+labels, and relative version-3 source-map paths (`source_map_path(map_dir)`).
+Debug and source-map actions key on both semantic inputs and
+`SourceMetadataKey` via `debug_output_action_key`.
+
+### Text-observing extension input contract
+
+| Input channel (`TextInputKind`) | Wire tag | Observed source data |
+| --- | --- | --- |
+| `RawNames` | `0` | Written source names before alpha-canonicalization |
+| `Comments` | `1` | `///` doc comments or raw source comments |
+| `SourceBytes` | `2` | Exact source file or block bytes (bound via `SourceHash`) |
+
+- Semantic-only queries (`semantic_query_key`) and semantic-only expansions
+  (`expansion_action_key` with empty `observations`) depend solely on semantic
+  references and reject `SourceHash` (`MetadataError::NonSemanticInput`).
+- Any extension or plugin that reads raw written names, comments, or verbatim
+  source bytes must record explicit `TextObservation` entries (and matching
+  `observed_text_kinds` on `ExpansionProvenance`). `expansion_action_key`
+  hashes the canonically sorted observations into the extension's `ActionKey`.
+- Absent (`None`, CBOR `null`) and present-but-empty (`Some("")`, CBOR `""`)
+  observed text are distinct inputs so adding or removing an empty comment
+  never aliases a cached expansion.
+
 ```sh
 cargo test --locked -p flick-core --lib ir::identity::
 cargo test --locked -p flick-core --doc ir::identity
