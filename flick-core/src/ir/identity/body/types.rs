@@ -173,6 +173,7 @@ impl Encoder<'_> {
             &self.givens,
             &self.locals,
             &mut self.references,
+            &mut self.instance_references,
         )
         .ok()
     }

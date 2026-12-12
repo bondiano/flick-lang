@@ -907,6 +907,144 @@ faster than a `Program` CBOR round-trip (~0.85–0.95 ms even unoptimized).
   items invalidates item/node indices until a fresh sidecar is materialized),
   which `validate_sidecar` enforces mechanically rather than silently drifting.
 
+## Deterministic recursive code groups and SCC addressing (D08, v1)
+
+Naive recursive Merkle hashing diverges on mutually recursive definitions such
+as `even` / `odd` and on value/instance mutual recursion. Closed code identity
+(`"flick:code-group:v1"`, schema `1`, [`CodeHash`](../../flick-core/src/ir/identity/address.rs)
+wire header `01 01 05 01`) therefore condenses the complete runtime
+code-reference graph into strongly connected components (SCCs) and addresses
+every member as `CodeRef { group: CodeHash, member: u32 }`.
+[Closed code groups](../../flick-core/src/ir/identity/closed.rs)
+[Iterative SCC condensation](../../flick-core/src/ir/identity/closed/scc.rs)
+[Closed code tests](../../flick-core/src/ir/identity/closed_tests.rs)
+
+### Runtime code-reference graph and SCC condensation rules
+
+Nodes and directed edges (`caller -> callee`) come strictly from lowered
+executable code, never from type-inference grouping or module import levels:
+
+| Graph node (`CodeMemberId`) | Local 32-byte digest | Outgoing runtime edges |
+| --- | --- | --- |
+| `CodeMemberId::Value` (`ItemKind::Value`, including plain, self-recursive, mutually recursive, constrained `dicts`, explicit `ExprKind::Dictionary`, local `Stmt::Fun rec`, and synthesized `$default_<Class>_<method>`) | `BodyHash` (`"flick:body:v1"` via `canonical_scoped_body`) | Every `ExprKind::Global` (`Value`), `Dict::Value` (`Value`), and `Dict::Instance` (`Instance`, recursively through `args`, `Super`, and `Structural`) inside the expression — including inside local `Stmt::Fun rec` bodies |
+| `CodeMemberId::Instance` (`ItemKind::Instance`) | `InstanceHash` (`"flick:instance:v1"` Level 3 fingerprint) | Every `ExprKind::Global`, `Dict::Value`, and `Dict::Instance` inside every method body, plus `info.supers` dicts, `info.defaults` (`$default_<Class>_<method>` value + extra dicts), and `info.derived` dicts |
+
+Condensation runs in three deterministic, stack-safe phases:
+
+1. **Iterative Kosaraju SCC discovery:** both DFS passes use explicit heap
+   stacks so arbitrarily deep call chains or cycles never overflow the native
+   stack.
+2. **Canonical member ordering within each SCC:** members are sorted strictly
+   ascending by `CodeMemberId` — kind (`Value` before `Instance`), then UTF-8
+   `(origin, module, name, application)` — so declaration order, module slice
+   order, map insertion order, and DFS traversal order never affect member
+   indices or emitted CBOR bytes.
+3. **Deterministic condensed DAG emission:** inter-SCC edges form a DAG; a
+   min-heap Kahn pass yields every callee SCC strictly before every caller SCC
+   and breaks ties between independent SCCs by smallest canonical member ID.
+
+A missing, unsupported (`Dict::Error`, unbound binder, malformed provenance),
+or duplicated local definition withholds its own SCC and every transitive
+caller SCC while allowing independent complete SCCs to close. Out-of-graph
+callees may optionally resolve against caller-supplied pre-pinned `external`
+`CodeRef`s, which never mask a withheld or duplicated local definition.
+
+### `"flick:code-group:v1"` wire schema
+
+Framed under D04 canonical CBOR as `["flick:code-group:v1", 1, [member, ...]]`
+(preserving [`v1.json`](../../tests/semantic-identity/v1.json) byte-for-byte):
+
+```text
+member    = [member_id, local_digest_32b, [target, ...]]   // targets in ascending CodeMemberId order
+member_id = [origin, module, name]                         // Value, application = None (matches v1.json)
+          | [origin, module, name, [site_pkg, site_name]]  // Value, application = Some(site)
+          | [1, origin, module, name]                      // Instance, application = None
+          | [1, origin, module, name, [site_pkg, site_name]] // Instance, application = Some(site)
+target    = [0, slot_u32]                                  // internal SCC ref (slot < members.len())
+          | [1, group_digest_32b, member_u32]              // external pinned CodeRef
+```
+
+- **Self-recursion:** a single self-recursive definition (`let rec fact n = ...`)
+  condenses into a 1-member SCC at slot `0` with internal target `[0, 0]`.
+- **Local `Stmt::Fun rec`:** purely local recursive helpers canonicalize inside
+  the enclosing `BodyHash` via De Bruijn locals (creating no spurious top-level
+  self-edge), while any top-level `Global` / `Dict::Value` / `Dict::Instance`
+  called inside a local `Stmt::Fun rec` adds a real edge to the enclosing
+  top-level node.
+- **Sidecar and `Compilation` integration:** `close_program_with_sidecar`
+  validates `SemanticSidecar` against `Program` (`validate_sidecar`) and closes
+  the complete graph using the sidecar's checked `ModuleIdentity` provenance
+  (preserving generative module applications and facade defining `DefId`s) and
+  validated Level 3 `InstanceHash` fingerprints; `Compilation::close_code_groups`
+  exposes the layer-4 entry point in [`project/load/sidecar.rs`](../../flick-core/src/project/load/sidecar.rs).
+
+### v1 member-rename behavior
+
+In v1 (RFC §7.3, D08), SCC member ordering uses stable logical declaration
+identities (`DefId` / `CodeMemberId`) rather than graph-isomorphism canonical
+labeling:
+
+- **Reordering source declarations** (or permuting module slices, adjacency
+  lists, or map insertion order) preserves byte-identical `"flick:code-group:v1"`
+  CBOR, `CodeHash`, and member indices (`T09`).
+- **Renaming a member** inside a recursive group changes its `DefId` /
+  `CodeMemberId`, changes the group's `CodeHash`, and may permute slot indices
+  if the new name sorts differently in UTF-8 order (for example, renaming `odd`
+  to `aaa_odd` inside `{even, odd}` moves `aaa_odd` to slot `0` and `even` to
+  slot `1`).
+- **Alpha-renaming local binders** (parameters, locals, `Stmt::Fun rec` names,
+  regions, loop labels, dictionary givens) preserves both `BodyHash` and
+  `CodeHash`.
+- Name-independent canonical labeling of mutually recursive groups is deferred
+  past v1 and would require a new domain/schema version.
+
+### Separation from type-inference SCCs and module import levels
+
+Runtime code SCCs (`closed.rs`) are strictly decoupled from both checker
+type-inference groups (`types/toplevel.rs`) and module import levels
+([`project/load/checking/graph.rs`](../../flick-core/src/project/load/checking/graph.rs)):
+
+1. **Coarser inference group, finer runtime SCCs (`SplitRec`):** a single Flick
+   `rec { helper; even; odd; wrapper }` block shares one checker inference
+   group, yet condenses into three distinct runtime SCCs:
+
+   ```flick
+   module SplitRec exposing (helper, even, odd, wrapper)
+
+   rec {
+     helper : Int -> Int
+     let helper n = if n <= 0 then 0 else helper (n - 1)
+
+     even : Int -> Bool
+     let even n = if n == 0 then true else odd (n - 1)
+
+     odd : Int -> Bool
+     let odd n = if n == 0 then false else even (n - 1)
+
+     wrapper : Int -> Bool
+     let wrapper n = even (helper n)
+   }
+   ```
+
+   | Runtime SCC (emission order) | Members & slots | Encoded targets | Edit `wrapper` | Edit `helper` | Edit `odd` |
+   | --- | --- | --- | --- | --- | --- |
+   | `G0` | `0: even`, `1: odd` | `even -> [[0, 1]]`, `odd -> [[0, 0]]` | `BodyHash` same, `CodeHash` same | `BodyHash` same, `CodeHash` same | `odd` `BodyHash` **new**; `even` `BodyHash` same; **both** `CodeRef.group` **new** |
+   | `G1` | `0: helper` | `helper -> [[0, 0]]` | `BodyHash` same, `CodeHash` same | `BodyHash` **new**, `CodeHash` **new** | `BodyHash` same, `CodeHash` same |
+   | `G2` | `0: wrapper` | `wrapper -> [[1, G0, 0], [1, G1, 0]]` | `BodyHash` **new**, `CodeHash` **new** | `BodyHash` same, `CodeHash` **new** | `BodyHash` same, `CodeHash` **new** |
+
+2. **Separate checker phases, single runtime SCC (`InstCycle`):** a top-level
+   function `bump` (checked in `check_item`) and `instance Step Int` (checked in
+   `check_instances`) share no `rec { ... }` inference group, yet mutually call
+   each other (`Value(bump)` -> `Dict::Instance(Step Int)` -> `Global(bump)`),
+   forming one 2-member runtime SCC (`0: Value(bump) -> [[0, 1]]`,
+   `1: Instance(Step Int) -> [[0, 0]]`). Editing `Step Int`'s method body
+   changes `Step Int`'s `InstanceHash` and the shared group's `CodeHash` while
+   keeping `bump`'s local `BodyHash` unchanged.
+3. **Module import levels (`App.Main` imports `App.Base`):** editing an unused
+   definition in `App.Base` leaves `App.Main`'s closed `CodeRef`s untouched;
+   editing a called definition or instance method updates only transitive
+   callers' `CodeHash`es while preserving their local `BodyHash`es (`T04`).
+
 ```sh
 export FLICK_STD_PATH="$PWD/packages/std"
 cargo test --locked -p flick-core --lib ir::identity::
