@@ -177,7 +177,7 @@ func plainJSON(s string) bool {
 // wellFormed is `s` with each lone surrogate replaced by U+FFFD, as Node
 // writes a string to a stream.
 func wellFormed(s string) string {
-	if !strings.Contains(s, "\xED") {
+	if strings.IndexByte(s, 0xED) < 0 {
 		return s
 	}
 	buf := make([]byte, 0, len(s))

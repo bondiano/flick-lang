@@ -58,7 +58,7 @@ fn minimal_console_program_carries_only_core_runtime_files() {
                 "package main\n\nimport \"flick.app/flickrt\"\n\n",
                 "var op_stdout = flickrt.NewOp(\"Host.Console\", \"stdout_line\")\n\n",
                 "func f_App_Main_main(fb *flickrt.Fiber) flickrt.Value {\n",
-                "\t_ = flickrt.Perform(fb, op_stdout, \"ok\")\n",
+                "\t_ = flickrt.Perform1(fb, op_stdout, \"ok\")\n",
                 "\treturn flickrt.Unit\n",
                 "}\n",
             )

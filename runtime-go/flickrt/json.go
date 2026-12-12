@@ -433,7 +433,7 @@ func describeInput(in Value) string {
 		return "an array"
 	case RecordView, Constructed:
 		return "an object"
-	case Fn, Fn2, Fn3, Poly:
+	case Fn, Fn2, Fn3, DirectOp1, DirectOp2, Poly:
 		return "function"
 	}
 	if in == Unit {

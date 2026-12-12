@@ -1,5 +1,6 @@
 ---
 source: flick/src/repl/view_tests.rs
+assertion_line: 203
 expression: handler
 ---
 … 4 lines of session code
@@ -11,13 +12,11 @@ func init_Repl_View() {
 	{
 		V_Repl_View__it = flickrt.Eff(func(fb *flickrt.Fiber) flickrt.Value {
 //line ../../../Repl/View.fl:5
-			var t1 flickrt.Value = flickrt.Fn(
+			var t1 flickrt.Value = flickrt.DirectOp1(
 				func(fb *flickrt.Fiber, l__x24_arg flickrt.Value) flickrt.Value {
-					return flickrt.Eff(func(fb *flickrt.Fiber) flickrt.Value {
 //line ../../../Repl/View.fl:5
-						return int32(41)
-						return flickrt.NoMatch()
-					})
+					return int32(41)
+					return flickrt.NoMatch()
 				},
 			)
 			return flickrt.Handle(
@@ -28,7 +27,7 @@ func init_Repl_View() {
 				flickrt.Eff(func(fb *flickrt.Fiber) flickrt.Value {
 //line ../../../Repl/View.fl:5
 					return flickrt.AddInt(
-						flickrt.AsInt(flickrt.Perform(fb, K_Repl_View__0, flickrt.Unit)),
+						flickrt.AsInt(flickrt.Perform1(fb, K_Repl_View__0, flickrt.Unit)),
 						int32(1),
 					)
 				}),
