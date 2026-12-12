@@ -11,6 +11,7 @@
 //! fails [`prepare`] with a structured [`PrepareError`] naming the operation
 //! and its source span, with no silent fallback to Reference.
 
+pub(crate) mod block_table;
 mod disasm;
 mod disasm_instr;
 mod disasm_instr_opt;
@@ -30,6 +31,7 @@ mod lean_cert_tests;
 mod machine;
 mod machine_arenas;
 mod machine_async_ends;
+mod machine_attention;
 mod machine_c_ffi;
 mod machine_call;
 mod machine_cleanup;
@@ -44,6 +46,7 @@ mod machine_deferred;
 mod machine_dict;
 mod machine_drive;
 mod machine_entry;
+mod machine_fast_loop;
 mod machine_fibers;
 mod machine_fibers_wake;
 mod machine_generators;
@@ -59,12 +62,14 @@ mod machine_native;
 #[cfg(feature = "wasm-region-emit")]
 mod machine_native_region;
 mod machine_ops;
+mod machine_ops_cold;
 mod machine_ops_data;
 #[cfg(feature = "vm-plugins")]
 mod machine_plugins;
 mod machine_race;
 mod machine_record_fields;
 mod machine_recovery;
+mod machine_regs;
 mod machine_resources;
 mod machine_sandbox;
 mod machine_sandbox_measured;

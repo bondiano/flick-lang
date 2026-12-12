@@ -19,6 +19,7 @@ use flick_core::ir::memory::{HostPrimitive, Intrinsic};
 
 use super::verify_bytecode_instr::verify_instr;
 use super::verify_bytecode_opt_tables::verify_opt_tables;
+use crate::engine::block_table::compute_block_lengths;
 use crate::engine::opcode::{CompiledFunction, Instr, Prepared};
 
 /// Structured error returned when Engine register bytecode fails verification.
@@ -231,6 +232,17 @@ fn verify_function(
             func_idx,
             last_pc,
             "function body does not end with a control-flow terminator",
+        ));
+    }
+    let expected_blocks = compute_block_lengths(&func.instructions);
+    if func.block_len.as_ref() != expected_blocks.as_ref() {
+        return Err(BytecodeVerifyError::func(
+            func_idx,
+            format!(
+                "block_len table mismatch (got {} entries, expected {})",
+                func.block_len.len(),
+                expected_blocks.len()
+            ),
         ));
     }
     Ok(())

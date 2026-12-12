@@ -188,7 +188,7 @@ impl Machine<'_, '_> {
         match target {
             LayerBuildTarget::Local(dst) => self.store_reg(dst, RegVal::Value(ctx)),
             LayerBuildTarget::Top => {
-                self.top = Some(RegVal::Value(ctx));
+                self.attn.set_top(RegVal::Value(ctx));
                 Ok(())
             }
             LayerBuildTarget::Provide(pid) => self.complete_dynamic_provide_ok(pid, ctx),
@@ -202,7 +202,7 @@ impl Machine<'_, '_> {
     ) -> Result<(), Error> {
         match target {
             LayerBuildTarget::Local(_) | LayerBuildTarget::Top => {
-                self.failure = Some(cause);
+                self.attn.set_failure(cause);
                 self.failure_elected = true;
                 Ok(())
             }

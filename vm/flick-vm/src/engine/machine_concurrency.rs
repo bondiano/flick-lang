@@ -144,7 +144,7 @@ impl Machine<'_, '_> {
             AsyncIntrinsic::EffectInterrupt => {
                 self.release_operands()?;
                 let cause = self.interrupt_cause(self.active_fiber as u64)?;
-                self.failure = Some(cause);
+                self.attn.set_failure(cause);
                 self.failure_elected = true;
                 Ok(())
             }
@@ -294,7 +294,8 @@ impl Machine<'_, '_> {
                         self.store_reg(d, RegVal::Value(dup))
                     }
                     FiberOutcome::Failure(c) => {
-                        self.failure = Some(self.heap.dup_cause(c)?);
+                        let dup = self.heap.dup_cause(c)?;
+                        self.attn.set_failure(dup);
                         self.failure_elected = true;
                         Ok(())
                     }

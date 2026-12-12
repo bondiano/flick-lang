@@ -78,7 +78,7 @@ impl Machine<'_, '_> {
                     .get_mut(&cont_id)
                     .and_then(|slot| slot.continuation.take())
                 {
-                    self.discard = Some(Discard {
+                    self.attn.set_discard(Discard {
                         frames: captured.frames,
                         owner: Some(self.current_owner),
                         next: TransferNext::DeliverValue { dst, value },
@@ -218,7 +218,7 @@ impl Machine<'_, '_> {
             .get_mut(&cont_id)
             .and_then(|slot| slot.continuation.take())
         {
-            self.discard = Some(Discard {
+            self.attn.set_discard(Discard {
                 frames: captured.frames,
                 owner: Some(self.current_owner),
                 next: TransferNext::DeliverValue { dst, value },
@@ -236,9 +236,9 @@ impl Machine<'_, '_> {
             .get_mut(&cont_id)
             .and_then(|slot| slot.continuation.take())
         {
-            let cause = self.failure.take();
+            let cause = self.attn.take_failure();
             self.failure_elected = false;
-            self.discard = Some(Discard {
+            self.attn.set_discard(Discard {
                 frames: captured.frames,
                 owner: Some(self.current_owner),
                 next: TransferNext::ResumeRunning {
@@ -263,9 +263,9 @@ impl Machine<'_, '_> {
         match inv.end {
             InvocationEnd::Tail(seg_id) => {
                 let segment = self.segments.remove(&seg_id).expect("failed tail segment");
-                let cause = self.failure.take();
+                let cause = self.attn.take_failure();
                 self.failure_elected = false;
-                self.discard = Some(Discard {
+                self.attn.set_discard(Discard {
                     frames: segment.frames,
                     owner: Some(self.current_owner),
                     next: TransferNext::ResumeRunning {
@@ -281,7 +281,16 @@ impl Machine<'_, '_> {
         Ok(())
     }
 
+    #[inline]
     pub(super) fn drain_dropped_continuations(&mut self) {
+        if self.heap.has_dropped_continuations() {
+            self.drain_dropped_continuations_cold();
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn drain_dropped_continuations_cold(&mut self) {
         let dropped = self.heap.take_dropped_continuations(self.execution);
         for id in dropped {
             if self
@@ -306,7 +315,7 @@ impl Machine<'_, '_> {
                 self.drain_captured_roots(captured.frames, roots);
             }
         }
-        if let Some(discard) = self.discard.take() {
+        if let Some(discard) = self.attn.take_discard() {
             self.drain_discard_roots(discard, roots);
         }
         for inv in mem::take(&mut self.invocations).into_values() {

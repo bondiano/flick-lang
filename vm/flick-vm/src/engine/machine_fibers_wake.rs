@@ -26,14 +26,14 @@ impl Machine<'_, '_> {
     }
 
     pub(super) fn check_active_interrupt(&mut self) -> Result<bool, Error> {
-        if self.failure.is_some() || self.discard.is_some() || self.mask_depth > 0 {
+        if self.attn.has_failure() || self.attn.has_discard() || self.mask_depth > 0 {
             return Ok(false);
         }
-        let Some(by) = self.interrupt_requested else {
+        let Some(by) = self.attn.interrupt_requested() else {
             return Ok(false);
         };
         let cause = self.interrupt_cause(by)?;
-        self.failure = Some(cause);
+        self.attn.set_failure(cause);
         self.failure_elected = true;
         Ok(true)
     }
@@ -52,7 +52,7 @@ impl Machine<'_, '_> {
             return Ok(());
         }
         let masked = if target == self.active_fiber {
-            self.interrupt_requested.get_or_insert(by);
+            self.attn.request_interrupt_if_none(by);
             self.mask_depth > 0
         } else if let Some(ctx) = self.parked_fibers.get_mut(&target) {
             ctx.interrupt_requested.get_or_insert(by);
@@ -156,7 +156,7 @@ impl Machine<'_, '_> {
                     return self.heap.drop_value(val);
                 }
                 if fiber == self.active_fiber {
-                    self.top = Some(RegVal::Value(val));
+                    self.attn.set_top(RegVal::Value(val));
                     self.run_queue.push_back(fiber);
                     return Ok(());
                 }
@@ -176,7 +176,8 @@ impl Machine<'_, '_> {
                     return self.heap.drop_value(val);
                 }
                 if fiber == self.active_fiber {
-                    self.pending_provide_result = Some(PendingProvideResult::Ready(pid, val));
+                    self.attn
+                        .set_pending_provide_result(Some(PendingProvideResult::Ready(pid, val)));
                     self.run_queue.push_back(fiber);
                     return Ok(());
                 }
@@ -209,7 +210,8 @@ impl Machine<'_, '_> {
                     return self.heap.drop_cause(cause);
                 }
                 if fiber == self.active_fiber {
-                    self.pending_provide_result = Some(PendingProvideResult::Failed(pid, cause));
+                    self.attn
+                        .set_pending_provide_result(Some(PendingProvideResult::Failed(pid, cause)));
                     self.run_queue.push_back(fiber);
                     return Ok(());
                 }
@@ -236,7 +238,7 @@ impl Machine<'_, '_> {
             return self.heap.drop_cause(cause);
         }
         if target == self.active_fiber {
-            if let Some(prev) = self.failure.replace(cause) {
+            if let Some(prev) = self.attn.replace_failure(cause) {
                 self.heap.drop_cause(prev)?;
             }
             self.failure_elected = true;
@@ -268,7 +270,7 @@ impl Machine<'_, '_> {
         {
             rec.parked = None;
             if closer == self.active_fiber {
-                self.pending_resume_close = Some(owner);
+                self.attn.set_pending_resume_close(Some(owner));
                 self.run_queue.push_back(closer);
             } else if let Some(ctx) = self.parked_fibers.get_mut(&closer) {
                 ctx.pending_resume_close = Some(owner);

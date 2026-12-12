@@ -202,7 +202,7 @@ impl Machine<'_, '_> {
         self.push_call(code, vals, end)
     }
 
-    fn can_tail_call_after_args(&self, args: &[usize]) -> bool {
+    pub(super) fn can_tail_call_after_args(&self, args: &[usize]) -> bool {
         let frame = self.frame();
         if !frame.vars.is_empty()
             || !frame.iterators.is_empty()
@@ -362,7 +362,7 @@ impl Machine<'_, '_> {
     pub(super) fn deliver_end(&mut self, end: End) -> Result<(), Error> {
         match end {
             End::Top => {
-                self.top = self.pending.take();
+                self.attn.set_top_opt(self.pending.take());
             }
             End::Store(dst) | End::FunctionBoundary { dst } => {
                 let reg = self.pending.take().expect("returned value");
@@ -375,7 +375,7 @@ impl Machine<'_, '_> {
                     self.globals[id] = GlobalState::Ready(cached);
                 }
                 if dst == usize::MAX {
-                    self.top = Some(reg);
+                    self.attn.set_top(reg);
                 } else {
                     self.store_reg(dst, reg)?;
                 }
@@ -427,7 +427,7 @@ impl Machine<'_, '_> {
                     .get_mut(&id)
                     .expect("running invocation")
                     .callee = self.pending.take();
-                self.ready = Some(id);
+                self.attn.set_ready(id);
             }
             #[cfg(not(target_arch = "wasm32"))]
             End::NativeCallback {

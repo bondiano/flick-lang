@@ -48,9 +48,9 @@ impl Machine<'_, '_> {
     }
 
     pub(in crate::engine) fn interrupt_active_fiber(&mut self) -> Result<(), Error> {
-        if self.interrupt_requested.is_none() {
+        if self.attn.interrupt_requested().is_none() {
             if self.fiber_table.is_empty() {
-                self.interrupt_requested = Some(0);
+                self.attn.set_interrupt_requested(Some(0));
             } else {
                 let target = self.active_fiber;
                 self.request_interrupt(target, 0)?;
@@ -117,7 +117,7 @@ impl Machine<'_, '_> {
                         unwind_steps = unwind_steps.saturating_add(steps as u64);
                         if unwind_steps >= TEST_TIMEOUT_UNWIND_GRACE_STEPS {
                             self.mask_depth = 0;
-                            self.interrupt_requested = Some(0);
+                            self.attn.set_interrupt_requested(Some(0));
                         }
                         if let Err(err) = self.interrupt_active_fiber() {
                             break Err(err);
@@ -240,8 +240,9 @@ impl Machine<'_, '_> {
         self.test_clock_waiter = None;
         self.timers.clear();
         self.mask_depth = 0;
-        self.interrupt_requested = None;
-        self.pending_resume_close = None;
+        self.attn.set_interrupt_requested(None);
+        self.attn.set_pending_resume_close(None);
+        self.refresh_attention();
     }
 
     pub(super) fn collect_assertion_outcome(

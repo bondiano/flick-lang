@@ -287,7 +287,7 @@ impl Machine<'_, '_> {
         unit_slot: usize,
         perform_span: Option<MemorySpan>,
     ) -> Result<(), Error> {
-        if self.guard_mode == GuardMode::ForceFail || self.debug.is_some() {
+        if self.guard_mode == GuardMode::ForceFail || self.attn.has_debug() {
             self.record_guard_fallback();
             return self.exec_perform(dst, op_id, &[], &[unit_slot], perform_span);
         }
@@ -375,7 +375,7 @@ impl Machine<'_, '_> {
         hit_pc: usize,
     ) -> Result<(), Error> {
         let mut guards_ok = self.guard_mode == GuardMode::Normal
-            && self.debug.is_none()
+            && !self.attn.has_debug()
             && self.sandbox.max_stack_depth.is_none()
             && self.guards_hold(guard_globals);
 

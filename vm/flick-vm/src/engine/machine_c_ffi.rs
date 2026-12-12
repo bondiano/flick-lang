@@ -87,7 +87,7 @@ mod native {
                     self.raise_ordinary()
                 }
                 FfiCallOutcome::Failed(cause) => {
-                    self.failure = Some(cause);
+                    self.attn.set_failure(cause);
                     self.failure_elected = self.sandbox.abort.is_some();
                     Ok(())
                 }
@@ -108,11 +108,11 @@ mod native {
                     let (_, res) = self.native_cb_result.take().expect("native cb result");
                     return Ok(res);
                 }
-                if let Some(owner) = self.pending_resume_close.take() {
+                if let Some(owner) = self.attn.take_pending_resume_close() {
                     self.resume_owner_close(owner)?;
                     continue;
                 }
-                if let Some(res) = self.pending_provide_result.take() {
+                if let Some(res) = self.attn.take_pending_provide_result() {
                     match res {
                         PendingProvideResult::Ready(pid, ctx) => {
                             self.complete_dynamic_provide_ok(pid, ctx)?;
@@ -123,7 +123,7 @@ mod native {
                     }
                     continue;
                 }
-                if let Some((layer, memo_id, sub_owner)) = self.pending_layer_build.take() {
+                if let Some((layer, memo_id, sub_owner)) = self.attn.take_pending_layer_build() {
                     self.begin_build_layer(
                         layer,
                         memo_id,
@@ -133,7 +133,7 @@ mod native {
                     )?;
                     continue;
                 }
-                if self.failure.is_some() && !self.failure_elected {
+                if self.attn.has_failure() && !self.failure_elected {
                     self.prepare_failure()?;
                 }
                 self.drain_dropped_continuations();
@@ -141,7 +141,7 @@ mod native {
                     continue;
                 }
                 if self.fuel == 0 {
-                    if let Some(abort) = self.sandbox.abort.take() {
+                    if let Some(abort) = self.take_sandbox_abort() {
                         return Err(abort.into_error());
                     }
                     if self.sandbox.fuel_limited {
@@ -151,13 +151,13 @@ mod native {
                     return Err(Error::OutOfFuel);
                 }
                 self.fuel -= 1;
-                if self.discard.is_some() {
+                if self.attn.has_discard() {
                     let res = self.discard_step();
                     self.handle_sandbox_step_result(res)?;
-                } else if let Some(id) = self.ready.take() {
+                } else if let Some(id) = self.attn.take_ready() {
                     let res = self.invoke_step(id);
                     self.handle_sandbox_step_result(res)?;
-                } else if self.failure.is_some() && self.frames.len() > min_frames {
+                } else if self.attn.has_failure() && self.frames.len() > min_frames {
                     let res = self.unwind_frame();
                     self.handle_sandbox_step_result(res)?;
                 } else if self.frames.len() > min_frames {
@@ -185,9 +185,9 @@ mod native {
                         },
                     };
                     self.handle_sandbox_step_result(step_res)?;
-                } else if let Some(abort) = self.sandbox.abort.take() {
+                } else if let Some(abort) = self.take_sandbox_abort() {
                     return Err(abort.into_error());
-                } else if let Some(cause) = self.failure.take() {
+                } else if let Some(cause) = self.attn.take_failure() {
                     self.failure_elected = false;
                     return Ok(Err(cause));
                 } else {

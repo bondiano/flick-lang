@@ -30,7 +30,7 @@ impl Machine<'_, '_> {
                         RegVal::Value(self.heap.dup(&rep)?)
                     }
                 };
-                self.top = Some(dup);
+                self.attn.set_top(dup);
                 Ok(())
             }
             GlobalState::Initializing => {
@@ -67,7 +67,7 @@ impl Machine<'_, '_> {
         } else {
             MainStage::Done
         };
-        let callable = match (self.top.as_ref(), stage) {
+        let callable = match (self.attn.top(), stage) {
             (Some(RegVal::StaticClosure(_)), MainStage::Function) => true,
             (Some(RegVal::Value(Value::Object(tok))), MainStage::Function) => {
                 matches!(self.heap.object(tok.id)?.data, Data::Closure { .. })
@@ -87,7 +87,7 @@ impl Machine<'_, '_> {
                 return Err(Error::OutOfFuel);
             }
             self.fuel -= 1;
-            let callee = self.top.take().expect("main callable");
+            let callee = self.attn.take_top().expect("main callable");
             if stage == MainStage::Function {
                 self.apply_reg(callee, RegVal::Value(Value::Unit), End::Top, false)?;
             } else {

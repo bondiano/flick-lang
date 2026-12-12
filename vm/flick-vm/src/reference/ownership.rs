@@ -44,8 +44,13 @@ impl Heap {
 
     /// Releases one token and iteratively destroys any newly unreachable
     /// descendants. There is no recursive Rust drop chain or tracing pass.
+    #[inline]
     pub fn drop_value(&mut self, value: Value) -> Result<(), Error> {
-        self.drop_values(vec![value])
+        if matches!(value, Value::Object(_) | Value::Aggregate { .. }) {
+            self.drop_values(vec![value])
+        } else {
+            Ok(())
+        }
     }
 
     pub(crate) fn allocate(&mut self, data: Data) -> Value {
@@ -353,6 +358,10 @@ impl Heap {
     }
 
     pub(crate) fn drop_values(&mut self, mut pending: Vec<Value>) -> Result<(), Error> {
+        self.drop_values_in_place(&mut pending)
+    }
+
+    pub(crate) fn drop_values_in_place(&mut self, pending: &mut Vec<Value>) -> Result<(), Error> {
         let mut failure = None;
         while let Some(value) = pending.pop() {
             match value {
@@ -378,7 +387,7 @@ impl Heap {
                         if object.ascii_state == AsciiState::NonAscii {
                             self.evict_utf16_cache(id.id.index);
                         }
-                        self.release_data(id.id, object.data, &mut pending);
+                        self.release_data(id.id, object.data, pending);
                     }
                 }
                 Value::Aggregate { fields, .. } => pending.extend(fields),

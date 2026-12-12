@@ -1,10 +1,11 @@
 //! Bounded cooperative fuel-slice dispatch loop for [`super::session_step`].
 
-use crate::reference::causes::StepFailure;
 use crate::reference::{Error, LanguageExit};
 use crate::sandbox::LimitKind;
 
 use super::machine::{End, Frame, Machine, MainStage, RegVal, SliceBudget};
+use super::machine_attention::{ATTN_MASK_RUN_LOOP, ATTN_SANDBOX_LIMITS};
+use super::machine_fast_loop::FastExit;
 use super::machine_fibers::FiberOutcome;
 use super::machine_layers::{LayerBuildTarget, PendingProvideResult};
 use super::machine_sandbox::SandboxAbort;
@@ -19,95 +20,112 @@ impl Machine<'_, '_> {
             yielded: false,
         };
         loop {
-            if let Some(owner) = self.pending_resume_close.take() {
-                self.resume_owner_close(owner)?;
-                continue;
-            }
-            if let Some(res) = self.pending_provide_result.take() {
-                match res {
-                    PendingProvideResult::Ready(pid, ctx) => {
-                        self.complete_dynamic_provide_ok(pid, ctx)?;
-                    }
-                    PendingProvideResult::Failed(pid, cause) => {
-                        self.complete_dynamic_provide_err(pid, cause)?;
-                    }
+            if (self.attn.mask() & ATTN_MASK_RUN_LOOP) == 0
+                && !self.frames.is_empty()
+                && self.fuel > 0
+                && self.quantum > 0
+                && matches!(
+                    self.slice_budget,
+                    SliceBudget::Active {
+                        remaining,
+                        yielded: false,
+                    } if remaining > 0
+                )
+            {
+                let (_, exit) = self.run_fast_batch(u64::MAX, ATTN_MASK_RUN_LOOP, true);
+                if let FastExit::StepError { code, pc, error } = exit {
+                    let step_res = self.classify_step_error(code, pc, error);
+                    self.handle_sandbox_step_result(step_res)?;
                 }
                 continue;
             }
-            if let Some((layer, memo_id, sub_owner)) = self.pending_layer_build.take() {
-                self.begin_build_layer(layer, memo_id, sub_owner, false, LayerBuildTarget::Top)?;
-                continue;
+            self.debug_assert_attention();
+
+            if self.attn.has_pending_async_work() {
+                if let Some(owner) = self.attn.take_pending_resume_close() {
+                    self.resume_owner_close(owner)?;
+                    continue;
+                }
+                if let Some(res) = self.attn.take_pending_provide_result() {
+                    match res {
+                        PendingProvideResult::Ready(pid, ctx) => {
+                            self.complete_dynamic_provide_ok(pid, ctx)?;
+                        }
+                        PendingProvideResult::Failed(pid, cause) => {
+                            self.complete_dynamic_provide_err(pid, cause)?;
+                        }
+                    }
+                    continue;
+                }
+                if let Some((layer, memo_id, sub_owner)) = self.attn.take_pending_layer_build() {
+                    self.begin_build_layer(
+                        layer,
+                        memo_id,
+                        sub_owner,
+                        false,
+                        LayerBuildTarget::Top,
+                    )?;
+                    continue;
+                }
             }
-            if self.failure.is_some() && !self.failure_elected {
+            if self.attn.has_failure() && !self.failure_elected {
                 self.prepare_failure()?;
             }
             self.drain_dropped_continuations();
-            if self.discard.is_none()
-                && self.ready.is_none()
-                && self.failure.is_some()
-                && self.frames.is_empty()
-            {
-                let cause = self.failure.take().expect("failure root");
-                if self.active_fiber != 1 {
-                    self.complete_child_fiber(FiberOutcome::Failure(cause))?;
-                    continue;
-                }
-                if let Some(abort) = self.sandbox.abort.take() {
-                    if matches!(abort, SandboxAbort::Abandoned) {
-                        let final_cause = self
-                            .combine_root_defects(Some(cause))?
-                            .expect("abandoned interrupt cause");
-                        return Ok(SliceExit::Completed(LanguageExit::Failure(final_cause)));
+            if self.frames.is_empty() && !self.attn.has_discard() && !self.attn.has_ready() {
+                if self.attn.has_failure() {
+                    let cause = self.attn.take_failure().expect("failure root");
+                    if self.active_fiber != 1 {
+                        self.complete_child_fiber(FiberOutcome::Failure(cause))?;
+                        continue;
                     }
-                    self.heap.drop_cause(cause)?;
-                    return Err(abort.into_error());
+                    if let Some(abort) = self.take_sandbox_abort() {
+                        if matches!(abort, SandboxAbort::Abandoned) {
+                            let final_cause = self
+                                .combine_root_defects(Some(cause))?
+                                .expect("abandoned interrupt cause");
+                            return Ok(SliceExit::Completed(LanguageExit::Failure(final_cause)));
+                        }
+                        self.heap.drop_cause(cause)?;
+                        return Err(abort.into_error());
+                    }
+                    let final_cause = self
+                        .combine_root_defects(Some(cause))?
+                        .expect("root failure");
+                    return Ok(SliceExit::Completed(LanguageExit::Failure(final_cause)));
                 }
-                let final_cause = self
-                    .combine_root_defects(Some(cause))?
-                    .expect("root failure");
-                return Ok(SliceExit::Completed(LanguageExit::Failure(final_cause)));
+                if self.arguments.is_empty() && self.attn.has_top() {
+                    if self.active_fiber != 1 {
+                        let reg = self.attn.take_top().expect("child fiber return");
+                        let val = self.materialize_reg(reg);
+                        self.complete_child_fiber(FiberOutcome::Success(val))?;
+                        continue;
+                    }
+                    if self.main_stage != MainStage::Done {
+                        let res = self.advance_main();
+                        self.handle_sandbox_step_result(res)?;
+                        continue;
+                    }
+                    let reg = self.attn.take_top().expect("completed top value");
+                    let value = self.materialize_reg(reg);
+                    if !self.root_defects.is_empty() {
+                        self.heap.drop_value(value)?;
+                        let cause = self.combine_root_defects(None)?.expect("root defects");
+                        return Ok(SliceExit::Completed(LanguageExit::Failure(cause)));
+                    }
+                    return Ok(SliceExit::Completed(LanguageExit::Success(value)));
+                }
+                if !self.attn.has_top() {
+                    return Err(Error::UnsupportedOperation(
+                        "deadlock: no runnable fibers remain",
+                    ));
+                }
             }
-            if self.discard.is_none()
-                && self.ready.is_none()
-                && self.frames.is_empty()
-                && self.arguments.is_empty()
-                && self.top.is_some()
-            {
-                if self.active_fiber != 1 {
-                    let reg = self.top.take().expect("child fiber return");
-                    let val = self.materialize_reg(reg);
-                    self.complete_child_fiber(FiberOutcome::Success(val))?;
-                    continue;
-                }
-                if self.main_stage != MainStage::Done {
-                    let res = self.advance_main();
-                    self.handle_sandbox_step_result(res)?;
-                    continue;
-                }
-                let reg = self.top.take().expect("completed top value");
-                let value = self.materialize_reg(reg);
-                if !self.root_defects.is_empty() {
-                    self.heap.drop_value(value)?;
-                    let cause = self.combine_root_defects(None)?.expect("root defects");
-                    return Ok(SliceExit::Completed(LanguageExit::Failure(cause)));
-                }
-                return Ok(SliceExit::Completed(LanguageExit::Success(value)));
-            }
-            if self.discard.is_none()
-                && self.ready.is_none()
-                && self.failure.is_none()
-                && self.frames.is_empty()
-                && self.top.is_none()
-            {
-                return Err(Error::UnsupportedOperation(
-                    "deadlock: no runnable fibers remain",
-                ));
-            }
-            if self.check_sandbox_pre_step()? {
+            if (self.attn.mask() & ATTN_SANDBOX_LIMITS) != 0 && self.check_sandbox_pre_step()? {
                 continue;
             }
             if self.fuel == 0 {
-                if let Some(abort) = self.sandbox.abort.take() {
+                if let Some(abort) = self.take_sandbox_abort() {
                     return Err(abort.into_error());
                 }
                 if self.sandbox.fuel_limited {
@@ -131,22 +149,19 @@ impl Machine<'_, '_> {
                 self.handle_sandbox_step_result(Err(err))?;
                 continue;
             }
-            if self.pending_resume_close.is_some()
-                || self.pending_provide_result.is_some()
-                || self.pending_layer_build.is_some()
-            {
+            if self.attn.has_pending_async_work() {
                 continue;
             }
-            if self.discard.is_some() {
+            if self.attn.has_discard() {
                 let res = self.discard_step();
                 self.handle_sandbox_step_result(res)?;
-            } else if let Some(id) = self.ready.take() {
+            } else if let Some(id) = self.attn.take_ready() {
                 let res = self.invoke_step(id);
                 self.handle_sandbox_step_result(res)?;
-            } else if self.failure.is_some() {
+            } else if self.attn.has_failure() {
                 let res = self.unwind_frame();
                 self.handle_sandbox_step_result(res)?;
-            } else if let Some(callee) = self.top.take() {
+            } else if let Some(callee) = self.attn.take_top() {
                 let arg = self
                     .arguments
                     .pop_front()
@@ -166,16 +181,7 @@ impl Machine<'_, '_> {
                 }
                 let step_res = match self.step_at(code, pc, instr) {
                     Ok(()) => Ok(()),
-                    Err(error) => match StepFailure::classify(error) {
-                        StepFailure::Language(spec) => {
-                            let span = image
-                                .span(code, pc)
-                                .or_else(|| self.last_defect_span.take());
-                            self.last_defect_span = None;
-                            self.raise_defect(spec.with_span(span))
-                        }
-                        StepFailure::Evaluator(err) => Err(err),
-                    },
+                    Err(error) => self.classify_step_error(code, pc, error),
                 };
                 self.handle_sandbox_step_result(step_res)?;
             }

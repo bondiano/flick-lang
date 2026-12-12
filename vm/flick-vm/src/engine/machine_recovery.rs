@@ -90,7 +90,7 @@ impl Machine<'_, '_> {
             };
             let dst = state.dst;
             self.bump_handler_epoch();
-            self.discard = Some(Discard {
+            self.attn.set_discard(Discard {
                 frames: captured,
                 owner: None,
                 next: TransferNext::DeliverValue { dst, value: val },
@@ -103,7 +103,7 @@ impl Machine<'_, '_> {
                 unreachable!("validated loop target");
             };
             self.bump_handler_epoch();
-            self.discard = Some(Discard {
+            self.attn.set_discard(Discard {
                 frames: captured,
                 owner: None,
                 next: TransferNext::LoopContinue(state),
@@ -144,7 +144,7 @@ impl Machine<'_, '_> {
                     unreachable!("validated boundary frame");
                 };
                 self.bump_handler_epoch();
-                self.discard = Some(Discard {
+                self.attn.set_discard(Discard {
                     frames: captured,
                     owner: None,
                     next: TransferNext::ReturnNone { dst: out_dst },
@@ -262,7 +262,7 @@ impl Machine<'_, '_> {
             } => {
                 self.heap
                     .drop_values(remaining_args.into_iter().collect())?;
-                let cause = self.failure.take().expect("native callback failure");
+                let cause = self.attn.take_failure().expect("native callback failure");
                 self.failure_elected = false;
                 self.native_cb_result = Some((req_id, Err(cause)));
                 Ok(())
@@ -278,7 +278,7 @@ impl Machine<'_, '_> {
 
     pub(super) fn begin_recovery(&mut self, dst: usize) -> Result<(), Error> {
         self.prepare_failure()?;
-        let original = self.failure.as_ref().expect("failure root");
+        let original = self.attn.failure().expect("failure root");
         let has_die = self
             .heap
             .cause_reasons(original)?
@@ -299,7 +299,7 @@ impl Machine<'_, '_> {
         self.recoveries.insert(
             id,
             RecoveryState {
-                original: self.failure.take().expect("eligible whole cause"),
+                original: self.attn.take_failure().expect("eligible whole cause"),
                 dst,
                 owner: self.current_owner,
                 evidence: self.current_evidence,
@@ -446,7 +446,7 @@ impl Machine<'_, '_> {
                 false,
             )
         } else {
-            self.failure = Some(state.original);
+            self.attn.set_failure(state.original);
             self.failure_elected = true;
             Ok(())
         }

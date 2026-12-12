@@ -11,6 +11,7 @@ use flick_core::ir::memory::{
 
 use crate::reference::DictLabelId;
 
+use super::block_table::compute_block_lengths;
 use super::opcode::{
     CompiledFunction, FunctionDebug, Instr, PrepareError, PrepareOpts, Prepared, PreparedOp,
 };
@@ -208,6 +209,7 @@ pub(super) fn apply_prepare_opts(prepared: &mut Prepared, opts: PrepareOpts, ses
         optimize_try_unit_arm(prepared, session_mode);
     }
     renumber_field_sites(prepared);
+    prepared.recompute_block_lengths();
 }
 
 /// Prepares `entry` under `opts`, with plugin calls when `plugins` are linked
@@ -376,11 +378,13 @@ impl Lowering<'_> {
         } else {
             (instructions, spans)
         };
+        let block_len = compute_block_lengths(&instructions);
         Ok(CompiledFunction {
             params,
             slots: slots.count,
             instructions,
             spans,
+            block_len,
             debug: {
                 let function = self.program.debug.functions.get(&code);
                 FunctionDebug {

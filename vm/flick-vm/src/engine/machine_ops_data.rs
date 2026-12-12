@@ -1,331 +1,234 @@
-//! Data, record, pattern, closure, dictionary, and mutable cell instruction
-//! execution for the Engine, split from `machine_ops.rs` to stay well within 20 KB.
+//! Data, cell, and primitive instruction execution helpers for the Engine.
 
 use std::collections::BTreeSet;
 use std::mem;
 
-use crate::reference::{Data, Error, Value, VarHandle, patterns};
+use flick_core::ir::BinOp;
+use flick_core::ir::memory::{CellLayout, Intrinsic, ValueRep};
+use flick_core::numeric::{Num, int_arith};
+
+use crate::reference::{Error, Value, VarHandle};
 use crate::stdlib::{self, FuelCounter};
 
 use super::machine::{Machine, RegVal};
-use super::opcode::Instr;
+use super::opcode::ValueSource;
 
 impl Machine<'_, '_> {
-    #[expect(
-        clippy::too_many_lines,
-        reason = "flat instruction dispatch for Engine data, record, and cell opcodes"
-    )]
-    pub(super) fn step_data_instr(&mut self, instr: &Instr) -> Result<bool, Error> {
-        match instr {
-            Instr::Construct {
-                dst,
-                tag,
-                fields,
-                dicts,
-                rep,
-                layout,
-            } => {
-                self.stage_slots(fields)?;
-                self.stage_slots(dicts)?;
-                let mut fields_owned = mem::take(&mut self.scratch);
-                let dicts_owned = fields_owned.split_off(fields.len());
-                let val = self.heap.construct_with_rep_and_layout(
-                    &self.image.tags[*tag],
-                    fields_owned,
-                    dicts_owned,
-                    *rep,
-                    layout.as_deref().cloned(),
-                )?;
-                self.store_reg(*dst, RegVal::Value(val))?;
+    pub(super) fn exec_construct(
+        &mut self,
+        dst: usize,
+        tag: usize,
+        fields: &[usize],
+        dicts: &[usize],
+        rep: ValueRep,
+        layout: Option<&CellLayout>,
+    ) -> Result<(), Error> {
+        self.stage_slots(fields)?;
+        self.stage_slots(dicts)?;
+        let mut fields_owned = mem::take(&mut self.scratch);
+        let dicts_owned = fields_owned.split_off(fields.len());
+        let val = self.heap.construct_with_rep_and_layout(
+            &self.image.tags[tag],
+            fields_owned,
+            dicts_owned,
+            rep,
+            layout.cloned(),
+        )?;
+        self.store_reg(dst, RegVal::Value(val))
+    }
+
+    pub(super) fn exec_reuse(
+        &mut self,
+        dst: usize,
+        object: usize,
+        tag: usize,
+        fields: &[usize],
+        dicts: &[usize],
+        layout: Option<&CellLayout>,
+    ) -> Result<(), Error> {
+        self.stage_slots(&[object])?;
+        self.stage_slots(fields)?;
+        self.stage_slots(dicts)?;
+        let candidate = self.scratch.remove(0);
+        let mut fields_owned = mem::take(&mut self.scratch);
+        let dicts_owned = fields_owned.split_off(fields.len());
+        let val = self.heap.reuse_with_dicts_and_layout(
+            candidate,
+            &self.image.tags[tag],
+            fields_owned,
+            dicts_owned,
+            layout.cloned(),
+        )?;
+        self.store_reg(dst, RegVal::Value(val))
+    }
+
+    pub(super) fn exec_record(
+        &mut self,
+        dst: usize,
+        fields: &[(String, usize)],
+    ) -> Result<(), Error> {
+        let mut labels = BTreeSet::new();
+        for (name, _) in fields {
+            if !labels.insert(name) {
+                return Err(Error::DuplicateField(name.clone()));
             }
-            Instr::DropReuse { dst, object } => {
-                self.stage_slots(&[*object])?;
-                let candidate = self.scratch.pop().expect("drop_reuse candidate");
-                let token = self.heap.drop_reuse(candidate)?;
-                self.store_raw(*dst, RegVal::Value(token));
-            }
-            Instr::Reuse {
-                dst,
-                object,
-                tag,
-                fields,
-                dicts,
-                layout,
-            } => {
-                self.stage_slots(&[*object])?;
-                self.stage_slots(fields)?;
-                self.stage_slots(dicts)?;
-                let candidate = self.scratch.remove(0);
-                let mut fields_owned = mem::take(&mut self.scratch);
-                let dicts_owned = fields_owned.split_off(fields.len());
-                let val = self.heap.reuse_with_dicts_and_layout(
-                    candidate,
-                    &self.image.tags[*tag],
-                    fields_owned,
-                    dicts_owned,
-                    layout.as_deref().cloned(),
-                )?;
-                self.store_reg(*dst, RegVal::Value(val))?;
-            }
-            Instr::ReuseRecord {
-                dst,
-                object,
-                fields,
-            } => {
-                self.stage_slots(&[*object])?;
-                for (_, slot) in fields {
-                    let val = self.take_value(*slot)?;
-                    self.scratch.push(val);
-                }
-                let candidate = self.scratch.remove(0);
-                let fields_owned = fields
-                    .iter()
-                    .map(|(name, _)| name.clone())
-                    .zip(mem::take(&mut self.scratch))
-                    .collect();
-                let val = self.heap.reuse_record(candidate, fields_owned)?;
-                self.store_reg(*dst, RegVal::Value(val))?;
-            }
-            Instr::BoxAggregate { dst, value, layout } => {
-                self.stage_slots(&[*value])?;
-                let agg = self.scratch.pop().expect("aggregate");
-                let boxed = self.heap.box_aggregate(agg, layout.as_deref().cloned())?;
-                self.store_reg(*dst, RegVal::Value(boxed))?;
-            }
-            Instr::UnboxBorrow { dst, object } => {
-                let receiver = self.peek_value(*object)?.representation();
-                let val = self.heap.unbox_borrow(&receiver)?;
-                self.store_reg(*dst, RegVal::Value(val))?;
-            }
-            Instr::UnboxConsume { dst, object } => {
-                self.stage_slots(&[*object])?;
-                let boxed = self.scratch.pop().expect("boxed aggregate");
-                let val = self.heap.unbox_consume(boxed)?;
-                self.store_reg(*dst, RegVal::Value(val))?;
-            }
-            Instr::Project { dst, object, field } => {
-                let receiver = self.peek_value(*object)?.representation();
-                let val = self.heap.project(&receiver, *field)?;
-                self.store_reg(*dst, RegVal::Value(val))?;
-            }
-            Instr::ProjectOwned { dst, object, field } => {
-                self.stage_slots(&[*object])?;
-                let val = self.heap.project(&self.scratch[0], *field)?;
-                self.finish_primitive(*dst, val)?;
-            }
-            Instr::Record { dst, fields } => {
-                let mut labels = BTreeSet::new();
-                for (name, _) in fields {
-                    if !labels.insert(name) {
-                        return Err(Error::DuplicateField(name.clone()));
-                    }
-                }
-                for (_, slot) in fields {
-                    let val = self.take_value(*slot)?;
-                    self.scratch.push(val);
-                }
-                let fields_owned = fields
-                    .iter()
-                    .map(|(name, _)| name.clone())
-                    .zip(mem::take(&mut self.scratch))
-                    .collect();
-                let val = self.heap.record(fields_owned)?;
-                self.store_reg(*dst, RegVal::Value(val))?;
-            }
-            Instr::Field {
-                site,
-                dst,
-                object,
-                field,
-            } => {
-                let receiver = self.peek_value(*object)?.representation();
-                let val = self.read_record_field(&receiver, field, Some(*site))?;
-                self.store_reg(*dst, RegVal::Value(val))?;
-            }
-            Instr::FieldSlot {
-                dst,
-                object,
-                field,
-                slot,
-            } => {
-                let value = self.read_record_slot(*object, field, *slot)?;
-                self.store_reg(*dst, RegVal::Value(value))?;
-            }
-            Instr::Update {
-                dst,
-                object,
-                labels,
-                values,
-            } => {
-                self.stage_slots(&[*object])?;
-                self.stage_slots(values)?;
-                let val =
-                    patterns::update_labels(self.heap, &mut self.scratch, labels, &mut self.fuel)?;
-                self.finish_primitive(*dst, val)?;
-            }
-            Instr::Match {
-                dst,
-                object,
-                pattern,
-            } => {
-                let receiver = self.peek_value(*object)?.representation();
-                let val = patterns::execute(
-                    self.heap,
-                    &receiver,
-                    pattern,
-                    &mut self.fuel,
-                    &mut self.scratch,
-                )?;
-                self.store_reg(*dst, RegVal::Value(val))?;
-            }
-            Instr::MatchFlag {
-                dst,
-                object,
-                pattern,
-            } => {
-                let matched = self.eval_match_flag(*object, pattern)?;
-                self.store_raw(*dst, RegVal::Value(Value::Bool(matched)));
-            }
-            Instr::MatchBranch {
-                object,
-                pattern,
-                then_pc,
-                else_pc,
-            } => {
-                let matched = self.eval_match_flag(*object, pattern)?;
-                self.frame_mut().pc = if matched { *then_pc } else { *else_pc };
-            }
-            Instr::Closure {
-                dst,
-                code,
-                captures,
-            } => self.exec_base_closure(*dst, *code, captures)?,
-            Instr::ClosureSpec(op) => self.exec_closure_spec(
-                op.dst,
-                op.base_code,
-                op.spec_code,
-                &op.captures,
-                &op.guard_globals,
-                &op.kept_captures,
-                &op.hoisted,
-                op.hit_pc,
-            )?,
-            Instr::Task {
-                dst,
-                code,
-                captures,
-            } => self.exec_task(*dst, *code, captures)?,
-            Instr::Dictionary { dst, entries } => self.exec_dictionary(*dst, entries)?,
-            Instr::Method {
-                dst,
-                dictionary,
-                field,
-            } => self.exec_method(*dst, *dictionary, *field)?,
-            Instr::Structure {
-                dst,
-                object,
-                expected,
-            } => self.exec_structure(*dst, *object, *expected)?,
-            Instr::LoadPool {
-                dst,
-                pool_id,
-                hit_pc,
-            } => self.exec_load_pool(*dst, *pool_id, *hit_pc)?,
-            Instr::Move { dst, src } => {
-                let reg = self.take_reg(*src)?;
-                self.store_reg(*dst, reg)?;
-            }
-            Instr::UnpackOwned {
-                object,
-                reuse_dst,
-                dsts,
-                hit_pc,
-            } => self.exec_unpack_owned(*object, *reuse_dst, dsts, *hit_pc)?,
-            Instr::VarMake { dst, src } => {
-                self.stage_slots(&[*src])?;
-                let contents = self.scratch.pop().expect("var init");
-                let root = self.heap.allocate(Data::Var {
-                    execution: self.execution,
-                    contents: Some(contents),
-                });
-                let id = root.object_id().expect("var object id");
-                self.frame_mut().vars.push(root);
-                self.store_raw(
-                    *dst,
-                    RegVal::Value(Value::Var(VarHandle {
-                        id,
-                        execution: self.execution,
-                    })),
-                );
-            }
-            Instr::VarGet { dst, var } => {
-                self.stage_slots(&[*var])?;
-                let Value::Var(handle) = &self.scratch[0] else {
-                    return Err(Error::ExpectedVar);
-                };
-                let current = self
-                    .heap
-                    .var_contents(self.execution, handle)?
-                    .representation();
-                let val = self.heap.dup(&current)?;
-                self.finish_primitive(*dst, val)?;
-            }
-            Instr::VarSet { dst, var, value } => {
-                self.stage_slots(&[*var, *value])?;
-                let handle = Self::expect_var(&self.scratch[0])?;
-                let replacement = self.scratch.pop().expect("var replacement");
-                let old = mem::replace(
-                    self.heap.var_contents_mut(self.execution, &handle)?,
-                    replacement,
-                );
-                self.scratch.push(old);
-                self.finish_primitive(*dst, Value::Unit)?;
-            }
-            Instr::ReadCell { dst, var } => {
-                let handle = Self::expect_var(self.peek_value(*var)?)?;
-                let current = self
-                    .heap
-                    .var_contents(self.execution, &handle)?
-                    .representation();
-                let val = self.heap.dup(&current)?;
-                self.store_reg(*dst, RegVal::Value(val))?;
-            }
-            Instr::WriteCell { var, value } => {
-                self.stage_slots(&[*var, *value])?;
-                let handle = Self::expect_var(&self.scratch[0])?;
-                let replacement = self.scratch.pop().expect("cell replacement");
-                let old = mem::replace(
-                    self.heap.var_contents_mut(self.execution, &handle)?,
-                    replacement,
-                );
-                self.scratch.push(old);
-                self.release_operands()?;
-            }
-            Instr::UpdateCell { var, op, right } => {
-                let handle = Self::expect_var(self.peek_value(*var)?)?;
-                let left_rep = self
-                    .heap
-                    .var_contents(self.execution, &handle)?
-                    .representation();
-                let left_val = self.heap.dup(&left_rep)?;
-                self.scratch.push(left_val);
-                let right_val = self.read_source(*right)?;
-                self.scratch.push(right_val);
-                let _ = self.take_reg(*var)?;
-                let result = stdlib::eval_binary(
-                    self.heap,
-                    *op,
-                    &self.scratch[0],
-                    &self.scratch[1],
-                    &mut FuelCounter(&mut self.fuel),
-                )?;
-                let old =
-                    mem::replace(self.heap.var_contents_mut(self.execution, &handle)?, result);
-                self.scratch.push(old);
-                self.release_operands()?;
-            }
-            _ => return Ok(false),
         }
-        Ok(true)
+        for (_, slot) in fields {
+            let val = self.take_value(*slot)?;
+            self.scratch.push(val);
+        }
+        let fields_owned = fields
+            .iter()
+            .map(|(name, _)| name.clone())
+            .zip(mem::take(&mut self.scratch))
+            .collect();
+        let val = self.heap.record(fields_owned)?;
+        self.store_reg(dst, RegVal::Value(val))
+    }
+
+    #[inline]
+    pub(super) fn exec_read_cell_at(
+        &mut self,
+        base: usize,
+        dst: usize,
+        var: usize,
+    ) -> Result<(), Error> {
+        let handle = Self::expect_var(self.peek_value_at(base, var)?)?;
+        let current = self.heap.var_contents(self.execution, &handle)?;
+        let val = if matches!(
+            current,
+            Value::Object(_) | Value::Aggregate { .. } | Value::ReuseNull
+        ) {
+            let rep = current.representation();
+            self.heap.dup(&rep)?
+        } else {
+            current.representation()
+        };
+        self.store_reg_at(base, dst, RegVal::Value(val))
+    }
+
+    #[inline]
+    pub(super) fn exec_write_cell_at(
+        &mut self,
+        base: usize,
+        var: usize,
+        value: usize,
+    ) -> Result<(), Error> {
+        let var_val = self.take_value_at(base, var)?;
+        let replacement = match self.take_value_at(base, value) {
+            Ok(val) => val,
+            Err(err) => {
+                if matches!(var_val, Value::Object(_) | Value::Aggregate { .. }) {
+                    self.scratch.push(var_val);
+                }
+                return Err(err);
+            }
+        };
+        let handle = match Self::expect_var(&var_val) {
+            Ok(h) => h,
+            Err(err) => {
+                self.scratch.push(var_val);
+                self.scratch.push(replacement);
+                return Err(err);
+            }
+        };
+        let old = match self.heap.var_contents_mut(self.execution, &handle) {
+            Ok(slot) => mem::replace(slot, replacement),
+            Err(err) => {
+                self.scratch.push(replacement);
+                return Err(err);
+            }
+        };
+        self.heap.drop_value(old)
+    }
+
+    #[inline]
+    pub(super) fn exec_update_cell_at(
+        &mut self,
+        base: usize,
+        var: usize,
+        op: BinOp,
+        right: ValueSource,
+    ) -> Result<(), Error> {
+        let handle = Self::expect_var(self.peek_value_at(base, var)?)?;
+        if let BinOp::Arith(arith, Num::Int) = op
+            && let Value::Int(a) = *self.heap.var_contents(self.execution, &handle)?
+        {
+            let right_val = self.read_source_at(base, right)?;
+            if let Value::Int(b) = right_val {
+                let _ = self.take_reg_at(base, var)?;
+                *self.heap.var_contents_mut(self.execution, &handle)? =
+                    Value::Int(int_arith(arith, a, b));
+                return Ok(());
+            }
+            return self.exec_update_cell_slow(base, var, &handle, op, Value::Int(a), right_val);
+        }
+        let left_rep = self
+            .heap
+            .var_contents(self.execution, &handle)?
+            .representation();
+        let left_val = self.heap.dup(&left_rep)?;
+        let right_val = match self.read_source_at(base, right) {
+            Ok(val) => val,
+            Err(err) => {
+                self.scratch.push(left_val);
+                return Err(err);
+            }
+        };
+        self.exec_update_cell_slow(base, var, &handle, op, left_val, right_val)
+    }
+
+    #[inline(never)]
+    fn exec_update_cell_slow(
+        &mut self,
+        base: usize,
+        var: usize,
+        handle: &VarHandle,
+        op: BinOp,
+        left_val: Value,
+        right_val: Value,
+    ) -> Result<(), Error> {
+        self.scratch.push(left_val);
+        self.scratch.push(right_val);
+        let _ = self.take_reg_at(base, var)?;
+        let result = stdlib::eval_binary(
+            self.heap,
+            op,
+            &self.scratch[0],
+            &self.scratch[1],
+            &mut FuelCounter(&mut self.fuel),
+        )?;
+        let old = mem::replace(self.heap.var_contents_mut(self.execution, handle)?, result);
+        self.scratch.push(old);
+        self.release_operands()
+    }
+
+    #[inline(never)]
+    pub(super) fn exec_neg_slow(&mut self, dst: usize, num: Num, val: Value) -> Result<(), Error> {
+        self.scratch.push(val);
+        let res = stdlib::eval_neg(
+            self.heap,
+            num,
+            &self.scratch[0],
+            &mut FuelCounter(&mut self.fuel),
+        )?;
+        self.finish_primitive(dst, res)
+    }
+
+    #[inline]
+    pub(super) fn exec_primitive(
+        &mut self,
+        dst: usize,
+        kind: Intrinsic,
+        args: &[usize],
+    ) -> Result<(), Error> {
+        self.stage_slots(args)?;
+        let res = stdlib::eval_primitive(
+            self.heap,
+            kind,
+            &self.scratch,
+            &mut FuelCounter(&mut self.fuel),
+        )?;
+        self.finish_primitive(dst, res)
     }
 }

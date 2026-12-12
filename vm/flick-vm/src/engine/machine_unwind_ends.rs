@@ -21,7 +21,7 @@ impl Machine<'_, '_> {
                 self.current_evidence = evidence;
             }
             End::LayerRun { provider, .. } => {
-                let paused = self.discard.take().expect("active transfer");
+                let paused = self.attn.take_discard().expect("active transfer");
                 self.heap.drop_values(roots)?;
                 return self
                     .leave_provider_outcome(provider, ScopeOutcome::Discard(Box::new(paused)));
@@ -41,7 +41,7 @@ impl Machine<'_, '_> {
                     .get_mut(&cont_id)
                     .and_then(|slot| slot.continuation.take())
                 {
-                    let discard = self.discard.as_mut().expect("active transfer");
+                    let discard = self.attn.discard_mut().expect("active transfer");
                     Self::extend_captured(&mut discard.frames, captured.frames);
                 }
             }
@@ -74,7 +74,7 @@ impl Machine<'_, '_> {
                 owner, previous, ..
             } => {
                 if self.owner_needs_async_close(owner) {
-                    let aborted = self.discard.as_ref().expect("active transfer").aborted;
+                    let aborted = self.attn.discard().expect("active transfer").aborted;
                     let exit_override = if aborted {
                         Some(
                             self.heap
@@ -83,7 +83,7 @@ impl Machine<'_, '_> {
                     } else {
                         None
                     };
-                    let paused = self.discard.take().expect("active transfer");
+                    let paused = self.attn.take_discard().expect("active transfer");
                     return self.begin_close_scope(
                         owner,
                         previous,
@@ -128,7 +128,7 @@ impl Machine<'_, '_> {
                 release_fn,
                 ..
             } => {
-                let paused = self.discard.take().expect("active transfer");
+                let paused = self.attn.take_discard().expect("active transfer");
                 self.heap.drop_values(roots)?;
                 let saved_mask = self.mask_depth;
                 self.mask_depth += 1;
@@ -191,7 +191,7 @@ impl Machine<'_, '_> {
                 return self.discard_frame_end(*next);
             }
             End::EnsuringFinish { finalizer, .. } => {
-                let paused = self.discard.take().expect("active transfer");
+                let paused = self.attn.take_discard().expect("active transfer");
                 self.heap.drop_values(roots)?;
                 let saved_mask = self.mask_depth;
                 self.mask_depth += 1;
@@ -209,13 +209,13 @@ impl Machine<'_, '_> {
                 decide,
                 ..
             } => {
-                let paused = self.discard.take().expect("active transfer");
+                let paused = self.attn.take_discard().expect("active transfer");
                 self.heap.drop_values(roots)?;
                 let exit_val = if let Some(cause) = Self::peek_discard_exit_cause(&paused.next) {
                     let dup = match self.heap.dup_cause(cause) {
                         Ok(dup) => dup,
                         Err(err) => {
-                            self.discard = Some(paused);
+                            self.attn.set_discard(paused);
                             self.drop_reg(decide)?;
                             return Err(err);
                         }
@@ -329,7 +329,7 @@ impl Machine<'_, '_> {
                     .segments
                     .remove(&seg_id)
                     .expect("departed tail segment");
-                let discard = self.discard.as_mut().expect("active transfer");
+                let discard = self.attn.discard_mut().expect("active transfer");
                 Self::extend_captured(&mut discard.frames, segment.frames);
             }
             InvocationEnd::Control { cont_id, .. } => {
@@ -338,7 +338,7 @@ impl Machine<'_, '_> {
                     .get_mut(&cont_id)
                     .and_then(|slot| slot.continuation.take())
                 {
-                    let discard = self.discard.as_mut().expect("active transfer");
+                    let discard = self.attn.discard_mut().expect("active transfer");
                     Self::extend_captured(&mut discard.frames, captured.frames);
                 }
             }

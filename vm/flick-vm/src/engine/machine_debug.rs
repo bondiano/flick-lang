@@ -3,7 +3,7 @@
 #[cfg(feature = "wasm-region-emit")]
 use crate::debug::DebugRun;
 use crate::debug::{Site, raised_defect};
-use crate::reference::Error;
+use crate::reference::{CauseToken, Error};
 
 use super::machine::Machine;
 use super::opcode::Instr;
@@ -14,7 +14,7 @@ impl Machine<'_, '_> {
     /// instruction, which has not run then.
     #[inline(never)]
     pub(super) fn debug_stops_before(&mut self) -> bool {
-        let Some(mut run) = self.debug.take() else {
+        let Some(mut run) = self.attn.take_debug() else {
             return false;
         };
         let frame = self.frames.last().expect("running frame");
@@ -59,14 +59,15 @@ impl Machine<'_, '_> {
         let stop = run.before(&site, |depth| {
             image.functions[frames[depth].code].debug.helper
         });
-        self.debug = Some(run);
+        self.attn.set_debug(Some(run));
         stop
     }
 
     /// Tells the attached debugger the cause a failure was elected to.
     pub(super) fn debug_saw_failure(&mut self) {
-        if let (Some(run), Some(cause)) = (self.debug.as_deref_mut(), self.failure.as_ref()) {
-            run.saw_failure(cause.object_id());
+        let id = self.attn.failure().map(CauseToken::object_id);
+        if let (Some(run), Some(id)) = (self.attn.debug_mut(), id) {
+            run.saw_failure(id);
         }
     }
 
@@ -74,21 +75,21 @@ impl Machine<'_, '_> {
     /// last step, before it is elected and frames unwind for it.
     #[inline(never)]
     pub(super) fn debug_stops_on_failure(&mut self) -> Result<bool, Error> {
-        let Some(mut run) = self.debug.take() else {
+        let Some(mut run) = self.attn.take_debug() else {
             return Ok(false);
         };
-        let cause = self.failure.as_ref().expect("raised failure");
+        let cause = self.attn.failure().expect("raised failure");
         let stop = match raised_defect(self.heap, cause)? {
             Some(defect) => run.on_failure(cause.object_id(), defect),
             None => false,
         };
-        self.debug = Some(run);
+        self.attn.set_debug(Some(run));
         Ok(stop)
     }
 
     /// Whether a native region must run as bytecode for the debugger.
     #[cfg(feature = "wasm-region-emit")]
     pub(super) fn debug_blocks_native(&self) -> bool {
-        self.debug.as_deref().is_some_and(DebugRun::blocks_native)
+        self.attn.debug().is_some_and(DebugRun::blocks_native)
     }
 }

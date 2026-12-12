@@ -462,7 +462,7 @@ impl Machine<'_, '_> {
         arg: usize,
         perform_span: Option<MemorySpan>,
     ) -> Result<(), Error> {
-        if self.guard_mode == GuardMode::ForceFail || self.debug.is_some() {
+        if self.guard_mode == GuardMode::ForceFail || self.attn.has_debug() {
             self.record_guard_fallback();
             return self.exec_perform(dst, op_id, &[], &[arg], perform_span);
         }

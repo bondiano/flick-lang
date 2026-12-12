@@ -108,7 +108,7 @@ impl SuspendedSessionEngine {
                 MainStage::Done
             };
             machine.host_callbacks = host_callbacks;
-            machine.external_interrupt = spec.external_interrupt;
+            machine.attn.set_external_interrupt(spec.external_interrupt);
             machine.configure_sandbox(spec.sandbox);
             load_persistent_into_machine(&mut machine, persistent);
 
@@ -192,6 +192,7 @@ impl SuspendedSessionEngine {
         machine.execution = self.execution;
         self.state.restore(&mut machine);
         machine.sandbox = mem::take(&mut self.sandbox);
+        machine.update_sandbox_attention();
         machine.host_callbacks = host_callbacks;
         machine.native = self.native.as_ref().map(|native| {
             NativeRuntime::new(
@@ -355,6 +356,7 @@ impl SuspendedSessionEngine {
         machine.execution = self.execution;
         self.state.restore(&mut machine);
         machine.sandbox = mem::take(&mut self.sandbox);
+        machine.update_sandbox_attention();
         machine.host_callbacks = host_callbacks;
         load_persistent_into_machine(&mut machine, persistent);
         restore_initializing_globals(&mut machine, mem::take(&mut self.initializing_globals));

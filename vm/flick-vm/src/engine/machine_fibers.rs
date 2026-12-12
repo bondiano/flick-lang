@@ -158,30 +158,18 @@ impl Machine<'_, '_> {
         mem::swap(&mut self.current_evidence, &mut ctx.current_evidence);
         mem::swap(&mut self.frames, &mut ctx.frames);
         mem::swap(&mut self.registers, &mut ctx.registers);
-        mem::swap(&mut self.discard, &mut ctx.discard);
-        mem::swap(&mut self.ready, &mut ctx.ready);
         mem::swap(&mut self.scratch, &mut ctx.scratch);
         mem::swap(&mut self.pending, &mut ctx.pending);
-        mem::swap(&mut self.failure, &mut ctx.failure);
         mem::swap(&mut self.failure_elected, &mut ctx.failure_elected);
         mem::swap(&mut self.pending_handler, &mut ctx.pending_handler);
-        mem::swap(&mut self.top, &mut ctx.top);
         mem::swap(&mut self.arguments, &mut ctx.arguments);
         mem::swap(&mut self.inherited_services, &mut ctx.inherited_services);
         mem::swap(&mut self.inherited_tail_ops, &mut ctx.inherited_tail_ops);
         mem::swap(&mut self.fiber_refs, &mut ctx.fiber_refs);
         mem::swap(&mut self.mask_depth, &mut ctx.mask_depth);
-        mem::swap(&mut self.interrupt_requested, &mut ctx.interrupt_requested);
         mem::swap(&mut self.seeded_random, &mut ctx.seeded_random);
-        mem::swap(
-            &mut self.pending_resume_close,
-            &mut ctx.pending_resume_close,
-        );
-        mem::swap(
-            &mut self.pending_provide_result,
-            &mut ctx.pending_provide_result,
-        );
-        mem::swap(&mut self.pending_layer_build, &mut ctx.pending_layer_build);
+        let sandbox_limits = self.sandbox_limits_active();
+        self.attn.swap_fiber(ctx, sandbox_limits);
         self.bump_handler_epoch();
     }
 

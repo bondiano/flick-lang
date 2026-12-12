@@ -118,7 +118,8 @@ impl Machine<'_, '_> {
             Some(DeferredOutcome::Exit(ExitData::Failure(v))) => {
                 let rep = v.representation();
                 let dup = self.heap.dup(&rep)?;
-                self.failure = Some(CauseToken::from_cause_value(self.heap, dup)?);
+                let cause = CauseToken::from_cause_value(self.heap, dup)?;
+                self.attn.set_failure(cause);
                 self.failure_elected = true;
                 Ok(())
             }

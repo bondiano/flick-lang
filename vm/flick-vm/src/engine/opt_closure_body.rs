@@ -257,6 +257,7 @@ impl SpecEngine {
                 slots: next_slot,
                 instructions: new_instrs,
                 spans: new_spans,
+                block_len: Box::new([]),
                 debug: base_func.debug,
             },
             extra_guards,

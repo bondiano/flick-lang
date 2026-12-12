@@ -157,7 +157,7 @@ impl CallbackVm for WorkerVm {
         );
         machine.execution = self.execution;
         machine.globals = mem::take(&mut self.globals);
-        machine.top = Some(RegVal::Value(respond));
+        machine.attn.set_top(RegVal::Value(respond));
         let result = drive(&mut machine, between);
         self.globals = mem::take(&mut machine.globals);
         let outcome = machine.finish(result);

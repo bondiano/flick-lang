@@ -82,7 +82,7 @@ impl Machine<'_, '_> {
 
     pub(super) fn discard_step(&mut self) -> Result<(), Error> {
         let popped = {
-            let discard = self.discard.as_mut().expect("active transfer");
+            let discard = self.attn.discard_mut().expect("active transfer");
             discard.frames.frames.pop().map(|frame| {
                 let regs = discard.frames.registers.split_off(frame.base);
                 (frame, regs)
@@ -98,20 +98,20 @@ impl Machine<'_, '_> {
         self.heap.drop_values(roots)?;
         let gen_frames = self.release_frame_resources(&mut frame)?;
         if !gen_frames.frames.is_empty() {
-            let discard = self.discard.as_mut().expect("active transfer");
+            let discard = self.attn.discard_mut().expect("active transfer");
             Self::extend_captured(&mut discard.frames, gen_frames);
         }
         self.discard_frame_end(frame.end)
     }
 
     fn finish_discard(&mut self) -> Result<(), Error> {
-        let discard = self.discard.take().expect("completed transfer");
+        let discard = self.attn.take_discard().expect("completed transfer");
         if let Some(owner) = discard.owner {
             self.current_owner = owner;
         }
         match discard.next {
             TransferNext::Invoke(id) => {
-                self.ready = Some(id);
+                self.attn.set_ready(id);
             }
             TransferNext::Raise => {}
             TransferNext::LoopContinue(state) => {
@@ -135,10 +135,10 @@ impl Machine<'_, '_> {
             TransferNext::ResumeRunning { saved_failure, .. } => {
                 self.restore_evidence();
                 if let Some(cause) = saved_failure {
-                    if let Some(existing) = self.failure.take() {
+                    if let Some(existing) = self.attn.take_failure() {
                         self.heap.drop_cause(existing)?;
                     }
-                    self.failure = Some(cause);
+                    self.attn.set_failure(cause);
                     self.failure_elected = false;
                 }
             }
@@ -155,7 +155,7 @@ impl Machine<'_, '_> {
                 self.queue_discard_frames(gen_frames);
             }
             TransferNext::Chain(next_discard) => {
-                self.discard = Some(*next_discard);
+                self.attn.set_discard(*next_discard);
             }
         }
         Ok(())
@@ -192,13 +192,13 @@ impl Machine<'_, '_> {
         cause: CauseToken,
         mut roots: Vec<Value>,
     ) -> Result<(), Error> {
-        if let Some(mut discard) = self.discard.take() {
+        if let Some(mut discard) = self.attn.take_discard() {
             self.drain_transfer_next_roots(&mut discard.next, &mut roots);
             self.restore_frames(discard.frames);
             self.bump_handler_epoch();
             self.restore_evidence();
         }
-        if let Some(prev) = self.failure.replace(cause) {
+        if let Some(prev) = self.attn.replace_failure(cause) {
             roots.push(prev.into_value());
         }
         self.failure_elected = true;
@@ -236,7 +236,7 @@ impl Machine<'_, '_> {
         } else {
             fin_cause
         };
-        self.failure = Some(combined);
+        self.attn.set_failure(combined);
         self.failure_elected = !elect_on_fail;
         self.restore_frames(discard.frames);
         self.bump_handler_epoch();

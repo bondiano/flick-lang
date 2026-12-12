@@ -64,14 +64,18 @@ verified register bytecode, interpreted or with native code (`engine::native`).
     `HostBridge`, `HostMode`, and deterministic host constants from `stdlib`
     for API compatibility.
   - `src/engine/` — the Engine: register bytecode compiler (`prepare.rs`,
-    `prepare_ops.rs`, `prepare_ops_data.rs`, `prepare_fuse.rs`), opcode/error
-    types (`opcode.rs`), single authoritative opcode metadata table and
-    exhaustive structural visitors/remappers (`opcode_meta.rs`,
-    `opcode_visit.rs`, `opcode_pc.rs`, `opcode_refs.rs`, `opcode_remap.rs`,
-    `opcode_sample.rs`), register machine (`machine*.rs`), bytecode test runner
-    (`test_runner.rs`, `test_runner/`) over `reference::Heap` and
-    `crate::stdlib`, and Lean recomputation certificates of the unfused
-    translation (`lean_cert.rs`, `lean_cert_instr.rs`, `lean_cert_ir.rs`).
+    `prepare_ops.rs`, `prepare_ops_data.rs`, `prepare_fuse.rs`,
+    `block_table.rs`), opcode/error types (`opcode.rs`), single authoritative
+    opcode metadata table and exhaustive structural visitors/remappers
+    (`opcode_meta.rs`, `opcode_visit.rs`, `opcode_pc.rs`, `opcode_refs.rs`,
+    `opcode_remap.rs`, `opcode_sample.rs`), register machine (`machine*.rs`,
+    including the attention bitmask in `machine_attention.rs`, cached-frame
+    batched inner loop in `machine_fast_loop.rs`, hot register/scalar helpers
+    in `machine_regs.rs`, and single-level flat dispatch in
+    `machine_ops*.rs`), bytecode test runner (`test_runner.rs`,
+    `test_runner/`) over `reference::Heap` and `crate::stdlib`, and Lean
+    recomputation certificates of the unfused translation (`lean_cert.rs`,
+    `lean_cert_instr.rs`, `lean_cert_ir.rs`).
   - `src/engine/native/` — native integer loop and pure region emitter/executor
     (`mod.rs`, `backend.rs`, `wasmtime_backend.rs`, `plan.rs`, `period.rs`,
     `ref_globals.rs`, `wasm.rs`, `compiled.rs`, `hooks.rs`, `region/`): core
