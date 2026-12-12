@@ -29,6 +29,7 @@ mod closed;
 mod logical;
 mod metadata;
 mod provenance;
+mod types;
 pub use address::{
     ActionKey, AddressError, ArtifactHash, BodyHash, CodeHash, EvidenceHash, FactHash,
     InstanceHash, InterfaceHash, LayoutHash, ManifestHash, ProofHash, QueryKey, SemanticRef,
@@ -52,6 +53,12 @@ pub use metadata::{
 pub use provenance::{
     ModuleRecord, PackageOrigins, SiteOrigin, builtin_provenance, extract_provenance,
     interface_def_ids, interface_type_ids,
+};
+pub use types::{
+    CanonicalInterface, CanonicalType, NonCanonical, canonical_export,
+    canonical_export_with_provenance, canonical_instance, canonical_instance_with_provenance,
+    canonical_module_signature, canonical_module_signature_with_provenance, canonical_type,
+    canonical_type_def, canonical_type_def_with_provenance, canonical_type_with_provenance,
 };
 #[cfg(test)]
 mod tests;
@@ -136,3 +143,6 @@ mod logical_tests;
 
 #[cfg(test)]
 mod metadata_tests;
+
+#[cfg(test)]
+mod types_tests;

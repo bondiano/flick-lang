@@ -548,3 +548,107 @@ Debug and source-map actions key on both semantic inputs and
 cargo test --locked -p flick-core --lib ir::identity::
 cargo test --locked -p flick-core --doc ir::identity
 ```
+
+## Canonical type schemes, rows and qualifiers (v1)
+
+Closed checker types, quantified schemes, rows, qualifiers, constraints, and
+checked declaration contracts serialize under the D04 deterministic CBOR profile
+and hash into typed [`TypeHash`](../../flick-core/src/ir/identity/address.rs)
+and `InterfaceHash` addresses. This captures checker-only facts that
+executable `IrType` lowering erases (service, error, capture and region rows,
+`Effects.direct`, `Effects.provides`, `Ownership`, static constraints such as
+`TypeEq`, hidden storage `@stores`, variance, and `@native` conditions).
+[Type encoder](../../flick-core/src/ir/identity/types.rs)
+[Type tests](../../flick-core/src/ir/identity/types_tests.rs)
+[Erasure fixture](../../flick-core/src/ir/identity/types_tests/erasure.rs)
+
+### Framing and domain separation
+
+| Object | Framed D04 CBOR | Typed address |
+| --- | --- | --- |
+| Closed `Type` or scheme (`CanonicalType`) | `["flick:type:v1", 1, type_node]` | `TypeHash::from_payload(bytes)` (domain-separated from nominal `TypeId`, which frames `"flick:type-id:v1"`) |
+| Scheme contract (`CanonicalType::to_interface`) | `["flick:interface:v1", 1, [0, type_node]]` | `InterfaceHash::from_payload(bytes)` |
+| `TypeDef` contract (`canonical_type_def`) | `["flick:interface:v1", 1, [1, type_def_node]]` | `InterfaceHash::from_payload(bytes)` |
+| `Export` contract (`canonical_export`) | `["flick:interface:v1", 1, [2, export_node]]` | `InterfaceHash::from_payload(bytes)` |
+| `Instance` contract (`canonical_instance`) | `["flick:interface:v1", 1, [3, instance_node]]` | `InterfaceHash::from_payload(bytes)` |
+| `ModuleSignature` contract (`canonical_module_signature`) | `["flick:interface:v1", 1, [4, sig_node]]` | `InterfaceHash::from_payload(bytes)` |
+
+Module references (`module_ref`) encode bare module names as `[0, module]`,
+provenance-resolved `ModuleIdentity` entries as `[1, identity_cbor]`
+(preserving generative application identity across `HomExpressionN`
+renumbering), bound/free `$exists:` witnesses as `[2, idx, suffix]` /
+`[3, root, suffix]`, bound/free `$module:` binders as `[4, idx, suffix]` /
+`[5, root, suffix]`, and compiler-internal `$`-prefixed namespaces such as
+`$storage` and `$proof` as `[6, module]`.
+
+### De Bruijn binder canonicalization and wire tags
+
+Quantified variables use lexical De Bruijn indices (`0` = innermost) in
+dedicated binder stacks so alpha-renaming yields byte-identical CBOR:
+
+| Binder space | Introduced by | Encoded metadata |
+| --- | --- | --- |
+| `type_vars` | `Type::Forall.vars`, `Form::{Alias,Service,Class}.params`, `TypeDef.waits` (`$0..$n`), `Instance.vars`, `ModuleRequirement::{Type,Nominal}` params; `Term::Ty` holes | Each `Binder` encodes `[kind_node, ownership_tag]` (`0` = `Unrestricted`, `1` = `Affine`, `2` = `Linear`); `C$Dict` companions track their class binder `C` |
+| `bound_kind_vars` / implicit `Kind::Var` | `Form::Kind.params` (explicit De Bruijn, tag `19`) and implicitly quantified `Kind::Var` (first-appearance index, tag `20`) | Strict-positivity booleans recorded on `Form::Kind` |
+| `existentials` | `Type::Exists.binder` (scopes `body`, not `contract`) | Referenced by `$exists:<binder>[.<suffix>]` in `Type::Con`, `Kind::Named`, and non-field `Elem::Named` |
+| `module_binders` | `ModuleSignature::Parameterized.binder` (scopes `result`, not `parameter`) and non-empty `ModuleRequirement::Module.binder` | Referenced by `$module:<binder>[.<suffix>]` |
+
+Top-level `Type` node tags are fixed positional arrays: `0` (`Con`), `1..=5`
+(`Var`: bound, bound `$Dict`, `Term::Ty` hole, hole `$Dict`, free), `6`
+(`Symbol`), `7` (`Index`), `8` (`App`), `9` (`Fun`), `10` (`Tuple`), `11`
+(`Record`), `12` (`Row`), `13` (`Union`), `14` (`Without`), `15` (`Captured`),
+`16` (`Bounded`), `17` (`Forall`), and `18` (`Exists`). `Effects` encodes as
+`[services, errors, sync, direct, provides_or_null]`, preserving calling
+convention (`direct`) and `Layer.run` provider rows (`provides`) even though
+Rust `Effects::eq` omits them. `Kind` uses tags `0..=20`, `Atom` tags `0..=2`,
+`Elem` tags `0..=7`, and `Form` tags `0..=10` (with `TypeDef` recording
+`[kind, form, variance, native_or_null, waits, ownership]`, normalizing empty
+`Form::Class.param_ownership` to `Unrestricted` per parameter).
+
+### UTF-16 field ordering and unordered normalization
+
+- **Record fields (`Type::Record`):** Nested `Type::Row` tails flatten into one
+  field list and optional tail. Field labels are sorted strictly by ECMAScript
+  UTF-16 code units via `flick_ir::cmp_utf16` (matching `Record.labels`), so
+  numeric-looking labels sort lexicographically (`"02" < "10" < "2"`) and
+  supplementary scalars precede high BMP scalars (`U+10000 < U+E000`). Record
+  field labels are never interpreted as `$exists:` or module paths.
+- **Unordered rows, `Without.gone`, and `Union`:** Service, error, capture,
+  `Live`, and `Provided` entries are sorted canonically **after** De Bruijn
+  indexing (tie-breaking parameterized services by canonical value CBOR) and
+  deduplicated. Nested `Type::Without` nodes flatten and sort/deduplicate
+  `gone`. Commutative, associative, idempotent `Type::Union` nodes flatten,
+  drop empty-row identities, and sort members after De Bruijn indexing while
+  retaining open row tail indices.
+- **Order-preserving constructs:** Function parameter order, `Type::App`
+  argument order, `Type::Tuple` order, evaluation stages (`Pure` / `Sync` /
+  `Runtime`), higher-rank `Forall` scopes and binder order, `Exists` contracts,
+  class constraint order, functional dependencies, `TypeEq` witness argument
+  order, GADT indices, `Type::Index`/`Term` structures, and `TypeDef`/`Form`
+  member lists remain strictly ordered.
+
+### Excluded presentation fields and non-shareable policy
+
+Presentation-only and checker-local bookkeeping fields are excluded so
+formatting, spans, diagnostic hints, and process-local scope counters never
+affect `TypeHash` or `InterfaceHash`: `Effects.written`, `Row.written`,
+`Captured.elided`, `Type::Exists.scope`, `Body.at`, `Body.branches`,
+`Export.at`, `Export.via`, and `Instance.name`.
+
+Unresolved or checker-local nodes are **never** hashed and always return
+`Err(NonCanonical)`:
+
+| Encountered construct | Error variant |
+| --- | --- |
+| `Type::Meta`, `Kind::Meta`, `Atom::Meta`, or unresolved `Term::Op` subtraction (`"?n"`) | `NonCanonical::UnresolvedMeta` |
+| `Type::Skolem` or `Atom::Skolem` | `NonCanonical::Skolem` |
+| `Type::Error` | `NonCanonical::Error` |
+| Module absent from a supplied provenance map (`*_with_provenance`) | `NonCanonical::MissingProvenance(module)` |
+
+```sh
+export FLICK_STD_PATH="$PWD/packages/std"
+cargo test --locked -p flick-core --lib ir::identity::
+cargo test --locked -p flick-core --lib types::ir_types::
+cargo test --locked -p flick-core --lib layer_tests
+cargo test --locked -p flick-core --doc ir::identity
+```

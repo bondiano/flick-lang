@@ -308,7 +308,7 @@ impl TypeId {
     }
 }
 
-const fn namespace_tag(namespace: Namespace) -> u64 {
+pub(in crate::ir::identity) const fn namespace_tag(namespace: Namespace) -> u64 {
     match namespace {
         Namespace::Value => 0,
         Namespace::Type => 1,
@@ -325,7 +325,7 @@ const fn decode_namespace(tag: u64) -> Result<Namespace, CborError> {
     }
 }
 
-const fn decl_tag(decl: Decl) -> u64 {
+pub(in crate::ir::identity) const fn decl_tag(decl: Decl) -> u64 {
     match decl {
         Decl::Let => 0,
         Decl::Foreign => 1,
