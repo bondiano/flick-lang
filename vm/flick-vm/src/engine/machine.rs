@@ -8,7 +8,6 @@ use std::time::Instant;
 
 use flick_core::ir::memory::MemorySpan;
 
-use crate::debug::DebugRun;
 use crate::ffi::LinkedFfi;
 use crate::reference::{CauseToken, Heap, HostMode, ObjectId, Value, program as reference_program};
 use crate::stdlib::primitives::IsaacRng;
@@ -17,6 +16,7 @@ use crate::stdlib::{
     ConsoleSink, DEFAULT_VIRTUAL_NOW_NS, FIBER_QUANTUM, HostCallbacks, HostServices,
 };
 
+use super::machine_attention::AttentionState;
 use super::machine_coords::{CachedCellState, CoordState, DeferredState};
 use super::machine_fibers::{FiberContext, FiberRecord, TestClockAdvance, TimerEntry};
 use super::machine_generators::GeneratorSlot;
@@ -24,7 +24,7 @@ use super::machine_groups::FiberGroupState;
 use super::machine_handlers::{
     Activation, CachedHandlerHit, CapturedSlot, InstalledOperation, Invocation, Segment,
 };
-use super::machine_layers::{PendingProvide, PendingProvideResult, Provider};
+use super::machine_layers::{PendingProvide, Provider};
 use super::machine_layers_build::MemoMapState;
 use super::machine_native::NativeRuntime;
 use super::machine_record_fields::ReadCaches;
@@ -33,7 +33,6 @@ use super::machine_scopes::{ClosingScopeState, OwnerState};
 pub(super) use super::machine_state::{
     End, Frame, GlobalState, LoopState, MainStage, OwnerEvidence, RecoveryState, RegVal,
 };
-use super::machine_unwind::Discard;
 use super::opcode::Prepared;
 use super::profile::Instrumentation;
 
@@ -85,8 +84,7 @@ pub(super) struct Machine<'p, 'h> {
     pub(super) segments: BTreeMap<usize, Segment>,
     pub(super) continuations: BTreeMap<usize, CapturedSlot>,
     pub(super) invocations: BTreeMap<usize, Invocation>,
-    pub(super) discard: Option<Discard>,
-    pub(super) ready: Option<usize>,
+    pub(super) attn: AttentionState,
     pub(super) next_handler: usize,
     pub(super) next_handler_epoch: u64,
     pub(super) handler_epoch: u64,
@@ -99,13 +97,11 @@ pub(super) struct Machine<'p, 'h> {
     pub(super) last_defect_span: Option<MemorySpan>,
     pub(super) scratch: Vec<Value>,
     pub(super) pending: Option<RegVal>,
-    pub(super) failure: Option<CauseToken>,
     pub(super) failure_elected: bool,
     pub(super) recoveries: BTreeMap<usize, RecoveryState>,
     pub(super) next_recovery: usize,
     pub(super) pending_handler: Option<RegVal>,
     pub(super) arguments: VecDeque<Value>,
-    pub(super) top: Option<RegVal>,
     pub(super) main_stage: MainStage,
     pub(super) stdout: String,
     pub(super) stderr: String,
@@ -144,24 +140,18 @@ pub(super) struct Machine<'p, 'h> {
     pub(super) closing_scopes: BTreeMap<usize, Box<ClosingScopeState>>,
     pub(super) pending_provides: BTreeMap<usize, PendingProvide>,
     pub(super) next_provide: usize,
-    pub(super) pending_resume_close: Option<usize>,
-    pub(super) pending_provide_result: Option<PendingProvideResult>,
-    pub(super) pending_layer_build: Option<(Value, usize, usize)>,
     pub(super) inherited_services: Vec<Value>,
     pub(super) inherited_tail_ops: Vec<InstalledOperation>,
     pub(super) lazy_waiters: BTreeMap<ObjectId, Vec<(usize, usize)>>,
     pub(super) fiber_refs: BTreeMap<String, Value>,
-    pub(super) interrupt_requested: Option<u64>,
     pub(super) seeded_random: Option<usize>,
     pub(super) root_defects: Vec<CauseToken>,
     #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
     pub(super) test_wall_deadline: Option<Instant>,
     pub(super) runtime_fibers_started: u64,
-    pub(super) external_interrupt: Option<Arc<AtomicBool>>,
     /// Raised by the embedder to interrupt the main fiber once per raise.
     pub(super) host_interrupt: Option<Arc<AtomicBool>>,
     pub(super) yield_on_idle: bool,
-    pub(super) idle_yield: Option<bool>,
     pub(super) instrumentation: Option<Box<Instrumentation>>,
     pub(super) record_reads: ReadCaches,
     pub(super) pool_cache: Vec<Option<RegVal>>,
@@ -174,8 +164,6 @@ pub(super) struct Machine<'p, 'h> {
         allow(dead_code, reason = "consulted by HTTP worker certification")
     )]
     pub(super) global_origin: GlobalOrigin,
-    /// The debugger of a stepped run, consulted only by its step loop.
-    pub(super) debug: Option<Box<DebugRun>>,
     #[cfg_attr(
         not(feature = "vm-plugins"),
         allow(dead_code, reason = "a build without VM plugins links none")
@@ -206,6 +194,10 @@ impl<'p, 'h> Machine<'p, 'h> {
         };
         let mut fiber_table = BTreeMap::new();
         fiber_table.insert(1, FiberRecord::root());
+        let mut attn = AttentionState::default();
+        if heap.byte_limit().is_some() || heap.is_byte_limit_exceeded() {
+            attn.set_sandbox_limits(true);
+        }
         Self {
             record_reads: ReadCaches::new(heap.record_shape_config().read_cache()),
             heap,
@@ -229,8 +221,7 @@ impl<'p, 'h> Machine<'p, 'h> {
             segments: BTreeMap::new(),
             continuations: BTreeMap::new(),
             invocations: BTreeMap::new(),
-            discard: None,
-            ready: None,
+            attn,
             next_handler: 0,
             next_handler_epoch: 1,
             handler_epoch: 0,
@@ -243,13 +234,11 @@ impl<'p, 'h> Machine<'p, 'h> {
             last_defect_span: None,
             scratch: Vec::new(),
             pending: None,
-            failure: None,
             failure_elected: false,
             recoveries: BTreeMap::new(),
             next_recovery: 0,
             pending_handler: None,
             arguments: arguments.into(),
-            top: None,
             main_stage,
             stdout: String::new(),
             stderr: String::new(),
@@ -286,35 +275,57 @@ impl<'p, 'h> Machine<'p, 'h> {
             closing_scopes: BTreeMap::new(),
             pending_provides: BTreeMap::new(),
             next_provide: 1,
-            pending_resume_close: None,
-            pending_provide_result: None,
-            pending_layer_build: None,
             inherited_services: Vec::new(),
             inherited_tail_ops: Vec::new(),
             lazy_waiters: BTreeMap::new(),
             fiber_refs: BTreeMap::new(),
-            interrupt_requested: None,
             seeded_random: None,
             root_defects: Vec::new(),
             #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
             test_wall_deadline: None,
             runtime_fibers_started: 0,
-            external_interrupt: None,
             host_interrupt: interrupt::host_interrupt(),
             yield_on_idle: false,
-            idle_yield: None,
             instrumentation: None,
             pool_cache: Vec::new(),
             guard_mode: GuardMode::Normal,
             native: None,
             sandbox: SandboxRuntime::default(),
             global_origin: GlobalOrigin::Cold,
-            debug: None,
             plugins: None,
             native_ffi: LinkedFfi::empty(),
             #[cfg(not(target_arch = "wasm32"))]
             native_cb_result: None,
         }
+    }
+
+    #[inline]
+    pub(super) fn sandbox_limits_active(&self) -> bool {
+        self.sandbox.wall_deadline.is_some()
+            || self.sandbox.abort.is_some()
+            || self.heap.byte_limit().is_some()
+            || self.heap.is_byte_limit_exceeded()
+    }
+
+    #[inline]
+    pub(super) fn update_sandbox_attention(&mut self) {
+        let active = self.sandbox_limits_active();
+        self.attn.set_sandbox_limits(active);
+    }
+
+    #[inline]
+    pub(super) fn refresh_attention(&mut self) {
+        let sandbox_limits = self.sandbox_limits_active();
+        self.attn.refresh(sandbox_limits);
+    }
+
+    #[inline]
+    pub(super) fn debug_assert_attention(&self) {
+        debug_assert_eq!(
+            self.attn.mask(),
+            self.attn.compute_mask(self.sandbox_limits_active()),
+            "Machine::attn mask drifted from live state"
+        );
     }
 
     #[inline]

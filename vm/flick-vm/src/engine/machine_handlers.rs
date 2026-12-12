@@ -435,7 +435,7 @@ impl Machine<'_, '_> {
         self.transfer_fuel(self.frames.len() - (idx + 1))?;
         let cleanup_frames = self.split_frames(idx + 1);
         self.bump_handler_epoch();
-        self.discard = Some(Discard {
+        self.attn.set_discard(Discard {
             frames: cleanup_frames,
             owner: Some(self.current_owner),
             next: TransferNext::FinishCutoff,
@@ -502,7 +502,7 @@ impl Machine<'_, '_> {
                 InvocationEnd::Tail(segment_id)
             }
             OpClass::Abort => {
-                self.discard = Some(Discard {
+                self.attn.set_discard(Discard {
                     frames: captured,
                     owner: Some(outer_owner),
                     next: TransferNext::Invoke(invocation_id),
@@ -543,7 +543,7 @@ impl Machine<'_, '_> {
             },
         );
         if matches!(class, OpClass::Tail | OpClass::Control) {
-            self.ready = Some(invocation_id);
+            self.attn.set_ready(invocation_id);
         }
         Ok(())
     }

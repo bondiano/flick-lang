@@ -39,7 +39,7 @@ impl Machine<'_, '_> {
                 if masked {
                     self.mask_depth = saved_mask;
                 }
-                self.discard = Some(*paused);
+                self.attn.set_discard(*paused);
                 Ok(())
             }
             End::OnExitDiscardRunFin {
@@ -62,7 +62,7 @@ impl Machine<'_, '_> {
                     if masked {
                         self.mask_depth = saved_mask;
                     }
-                    self.discard = Some(*paused);
+                    self.attn.set_discard(*paused);
                     Ok(())
                 }
             }
@@ -274,11 +274,11 @@ impl Machine<'_, '_> {
                 if masked {
                     self.mask_depth = saved_mask;
                 }
-                let fin_cause = self.failure.take().expect("discard cleanup failure");
+                let fin_cause = self.attn.take_failure().expect("discard cleanup failure");
                 self.escalate_paused_discard(*paused, fin_cause, false)
             }
             End::EnsuringFinish { finalizer, dst } => {
-                let cause = self.failure.take().expect("ensuring failure");
+                let cause = self.attn.take_failure().expect("ensuring failure");
                 let saved_mask = self.mask_depth;
                 self.mask_depth += 1;
                 self.await_task_reg(
@@ -310,7 +310,7 @@ impl Machine<'_, '_> {
                 decide,
                 dst,
             } => {
-                let cause = self.failure.take().expect("on_exit failure");
+                let cause = self.attn.take_failure().expect("on_exit failure");
                 let saved_mask = self.mask_depth;
                 if !interruptible {
                     self.mask_depth += 1;
@@ -334,7 +334,7 @@ impl Machine<'_, '_> {
                 if self.skip_interrupted_handler()? {
                     return self.drop_reg(handler);
                 }
-                let cause = self.failure.take().expect("catch_cause failure");
+                let cause = self.attn.take_failure().expect("catch_cause failure");
                 self.failure_elected = false;
                 self.apply_reg(
                     handler,
@@ -344,14 +344,14 @@ impl Machine<'_, '_> {
                 )
             }
             End::OrDie { .. } => {
-                let cause = self.failure.take().expect("or_die failure");
+                let cause = self.attn.take_failure().expect("or_die failure");
                 let converted = primitives::fails_to_dies_cause(
                     self.heap,
                     &cause,
                     &mut FuelCounter(&mut self.fuel),
                 );
                 self.heap.drop_cause(cause)?;
-                self.failure = Some(converted?);
+                self.attn.set_failure(converted?);
                 self.failure_elected = true;
                 Ok(())
             }
@@ -473,7 +473,7 @@ impl Machine<'_, '_> {
                 if masked {
                     self.mask_depth = saved_mask;
                 }
-                self.discard = Some(*paused);
+                self.attn.set_discard(*paused);
                 Ok(())
             }
             End::ClosingScope { state } => self.step_close_scope(state),

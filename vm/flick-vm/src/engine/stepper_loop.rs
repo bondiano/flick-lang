@@ -3,59 +3,87 @@
 use std::sync::atomic::Ordering;
 
 use crate::debug::DebugRun;
-use crate::reference::causes::StepFailure;
 use crate::reference::{Error, LanguageExit};
 
 use super::machine::{End, Machine, MainStage, RegVal};
+use super::machine_attention::ATTN_MASK_STEP_LOOP;
+use super::machine_fast_loop::FastExit;
 use super::machine_fibers::FiberOutcome;
 use super::machine_layers::{LayerBuildTarget, PendingProvideResult};
 use super::stepper::StepLoopExit;
 
 impl Machine<'_, '_> {
-    /// Runs up to `max_steps` steps. Whether a debugger is attached is read
-    /// once per batch; without one, no instruction is checked.
+    /// Runs up to `max_steps` steps. Whether a debugger is attached is tracked
+    /// in the Engine's attention mask; without one (and with no external
+    /// interrupt flag or other attention bit active), straight-line blocks and
+    /// hot control transfers run via the batched fast loop.
     #[allow(clippy::too_many_lines)]
     pub(super) fn run_steps(&mut self, max_steps: usize) -> Result<StepLoopExit, Error> {
-        let debugging = self.debug.is_some();
+        let debugging = self.attn.has_debug();
         let image = self.image;
         let mut steps_taken = 0usize;
-        if let Some(active_finished) = self.idle_yield.take() {
+        if let Some(active_finished) = self.attn.take_idle_yield() {
             self.schedule_next(active_finished)?;
-            if self.idle_yield.is_some() {
+            if self.attn.has_idle_yield() {
                 return Ok(StepLoopExit::Idle);
             }
         }
         loop {
-            if self.idle_yield.is_some() {
+            if (self.attn.mask() & ATTN_MASK_STEP_LOOP) == 0
+                && !self.frames.is_empty()
+                && steps_taken < max_steps
+                && self.fuel > 0
+                && self.quantum > 0
+            {
+                let budget = (max_steps - steps_taken) as u64;
+                let (ran, exit) = self.run_fast_batch(budget, ATTN_MASK_STEP_LOOP, false);
+                steps_taken += usize::try_from(ran).unwrap_or(usize::MAX);
+                if let FastExit::StepError { code, pc, error } = exit {
+                    self.classify_step_error(code, pc, error)?;
+                }
+                continue;
+            }
+            self.debug_assert_attention();
+
+            if self.attn.has_idle_yield() {
+                self.drain_dropped_continuations();
                 return Ok(StepLoopExit::Idle);
             }
             if self
-                .external_interrupt
-                .as_ref()
+                .attn
+                .external_interrupt()
                 .is_some_and(|flag| flag.load(Ordering::Relaxed))
             {
                 self.interrupt_active_fiber()?;
             }
-            if let Some(owner) = self.pending_resume_close.take() {
-                self.resume_owner_close(owner)?;
-                continue;
-            }
-            if let Some(res) = self.pending_provide_result.take() {
-                match res {
-                    PendingProvideResult::Ready(pid, ctx) => {
-                        self.complete_dynamic_provide_ok(pid, ctx)?;
-                    }
-                    PendingProvideResult::Failed(pid, cause) => {
-                        self.complete_dynamic_provide_err(pid, cause)?;
-                    }
+            if self.attn.has_pending_async_work() {
+                if let Some(owner) = self.attn.take_pending_resume_close() {
+                    self.resume_owner_close(owner)?;
+                    continue;
                 }
-                continue;
+                if let Some(res) = self.attn.take_pending_provide_result() {
+                    match res {
+                        PendingProvideResult::Ready(pid, ctx) => {
+                            self.complete_dynamic_provide_ok(pid, ctx)?;
+                        }
+                        PendingProvideResult::Failed(pid, cause) => {
+                            self.complete_dynamic_provide_err(pid, cause)?;
+                        }
+                    }
+                    continue;
+                }
+                if let Some((layer, memo_id, sub_owner)) = self.attn.take_pending_layer_build() {
+                    self.begin_build_layer(
+                        layer,
+                        memo_id,
+                        sub_owner,
+                        false,
+                        LayerBuildTarget::Top,
+                    )?;
+                    continue;
+                }
             }
-            if let Some((layer, memo_id, sub_owner)) = self.pending_layer_build.take() {
-                self.begin_build_layer(layer, memo_id, sub_owner, false, LayerBuildTarget::Top)?;
-                continue;
-            }
-            if self.failure.is_some() && !self.failure_elected {
+            if self.attn.has_failure() && !self.failure_elected {
                 if debugging && self.debug_stops_on_failure()? {
                     return Ok(StepLoopExit::Paused(steps_taken));
                 }
@@ -65,84 +93,69 @@ impl Machine<'_, '_> {
                 }
             }
             self.drain_dropped_continuations();
-            if self.discard.is_none()
-                && self.ready.is_none()
-                && self.failure.is_some()
-                && self.frames.is_empty()
-            {
-                let cause = self.failure.take().expect("failure root");
-                if self.active_fiber != 1 {
-                    self.complete_child_fiber(FiberOutcome::Failure(cause))?;
-                    continue;
+            if self.frames.is_empty() && !self.attn.has_discard() && !self.attn.has_ready() {
+                if self.attn.has_failure() {
+                    let cause = self.attn.take_failure().expect("failure root");
+                    if self.active_fiber != 1 {
+                        self.complete_child_fiber(FiberOutcome::Failure(cause))?;
+                        continue;
+                    }
+                    let final_cause = self
+                        .combine_root_defects(Some(cause))?
+                        .expect("root failure");
+                    return Ok(StepLoopExit::Finished(LanguageExit::Failure(final_cause)));
                 }
-                let final_cause = self
-                    .combine_root_defects(Some(cause))?
-                    .expect("root failure");
-                return Ok(StepLoopExit::Finished(LanguageExit::Failure(final_cause)));
-            }
-            if self.discard.is_none()
-                && self.ready.is_none()
-                && self.frames.is_empty()
-                && self.arguments.is_empty()
-                && self.top.is_some()
-            {
-                if self.active_fiber != 1 {
-                    let reg = self.top.take().expect("child fiber return");
-                    let val = self.materialize_reg(reg);
-                    self.complete_child_fiber(FiberOutcome::Success(val))?;
-                    continue;
+                if self.arguments.is_empty() && self.attn.has_top() {
+                    if self.active_fiber != 1 {
+                        let reg = self.attn.take_top().expect("child fiber return");
+                        let val = self.materialize_reg(reg);
+                        self.complete_child_fiber(FiberOutcome::Success(val))?;
+                        continue;
+                    }
+                    if self.main_stage != MainStage::Done {
+                        self.advance_main()?;
+                        continue;
+                    }
+                    let reg = self.attn.take_top().expect("completed top value");
+                    let value = self.materialize_reg(reg);
+                    if !self.root_defects.is_empty() {
+                        self.heap.drop_value(value)?;
+                        let cause = self.combine_root_defects(None)?.expect("root defects");
+                        return Ok(StepLoopExit::Finished(LanguageExit::Failure(cause)));
+                    }
+                    return Ok(StepLoopExit::Finished(LanguageExit::Success(value)));
                 }
-                if self.main_stage != MainStage::Done {
-                    self.advance_main()?;
-                    continue;
+                if !self.attn.has_top() {
+                    return Err(Error::UnsupportedOperation(
+                        "deadlock: no runnable fibers remain",
+                    ));
                 }
-                let reg = self.top.take().expect("completed top value");
-                let value = self.materialize_reg(reg);
-                if !self.root_defects.is_empty() {
-                    self.heap.drop_value(value)?;
-                    let cause = self.combine_root_defects(None)?.expect("root defects");
-                    return Ok(StepLoopExit::Finished(LanguageExit::Failure(cause)));
-                }
-                return Ok(StepLoopExit::Finished(LanguageExit::Success(value)));
-            }
-            if self.discard.is_none()
-                && self.ready.is_none()
-                && self.failure.is_none()
-                && self.frames.is_empty()
-                && self.top.is_none()
-            {
-                return Err(Error::UnsupportedOperation(
-                    "deadlock: no runnable fibers remain",
-                ));
             }
             if steps_taken >= max_steps {
                 return Ok(StepLoopExit::Paused(steps_taken));
             }
             // The instruction a debugger stopped before has paid its step.
-            let resuming = debugging && self.debug.as_deref().is_some_and(DebugRun::resuming);
+            let resuming = debugging && self.attn.debug().is_some_and(DebugRun::resuming);
             if self.fuel == 0 && !resuming {
                 return Err(Error::OutOfFuel);
             }
             if resuming {
-                self.debug.as_deref_mut().map(DebugRun::take_resume);
+                self.attn.debug_mut().map(DebugRun::take_resume);
             } else {
                 self.fuel -= 1;
                 steps_taken += 1;
                 self.maybe_quantum_preempt()?;
             }
-            if self.pending_resume_close.is_some()
-                || self.pending_provide_result.is_some()
-                || self.pending_layer_build.is_some()
-            {
+            if self.attn.has_pending_async_work() {
                 continue;
             }
-            if self.discard.is_some() {
+            if self.attn.has_discard() {
                 self.discard_step()?;
-            } else if let Some(id) = self.ready.take() {
+            } else if let Some(id) = self.attn.take_ready() {
                 self.invoke_step(id)?;
-            } else if self.failure.is_some() {
+            } else if self.attn.has_failure() {
                 self.unwind_frame()?;
-            } else if let Some(callee) = self.top.take() {
+            } else if let Some(callee) = self.attn.take_top() {
                 let arg = self
                     .arguments
                     .pop_front()
@@ -160,16 +173,7 @@ impl Machine<'_, '_> {
                 };
                 let instr = &image.functions[code].instructions[pc];
                 if let Err(error) = self.step_at(code, pc, instr) {
-                    match StepFailure::classify(error) {
-                        StepFailure::Language(spec) => {
-                            let span = image
-                                .span(code, pc)
-                                .or_else(|| self.last_defect_span.take());
-                            self.last_defect_span = None;
-                            self.raise_defect(spec.with_span(span))?;
-                        }
-                        StepFailure::Evaluator(err) => return Err(err),
-                    }
+                    self.classify_step_error(code, pc, error)?;
                 }
             }
         }

@@ -266,6 +266,9 @@ pub(crate) struct CompiledFunction {
     pub(crate) slots: usize,
     pub(crate) instructions: Vec<Instr>,
     pub(crate) spans: Vec<Option<MemorySpan>>,
+    /// Precomputed straight-line batchable basic-block lengths per PC.
+    #[cfg_attr(feature = "vm-plugins", serde(skip))]
+    pub(crate) block_len: Box<[u16]>,
     /// Debugger metadata, which no instruction reads.
     #[cfg_attr(feature = "vm-plugins", serde(skip))]
     pub(crate) debug: FunctionDebug,

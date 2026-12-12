@@ -34,7 +34,7 @@ impl Machine<'_, '_> {
     ) -> Result<(), Error> {
         if tasks.is_empty() {
             let cause = self.heap.cause(&[], &mut self.fuel)?;
-            self.failure = Some(cause);
+            self.attn.set_failure(cause);
             self.failure_elected = true;
             return Ok(());
         }

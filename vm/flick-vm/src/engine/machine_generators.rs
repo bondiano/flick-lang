@@ -109,7 +109,7 @@ impl Machine<'_, '_> {
                         let frames = self.split_frames(at);
                         self.bump_handler_epoch();
                         self.restore_evidence();
-                        self.discard = Some(Discard {
+                        self.attn.set_discard(Discard {
                             frames,
                             owner: None,
                             next: TransferNext::FinishGenerateStrict {
@@ -163,7 +163,7 @@ impl Machine<'_, '_> {
                 if exhausted {
                     self.scratch.push(yielded);
                     self.release_operands()?;
-                    self.discard = Some(Discard {
+                    self.attn.set_discard(Discard {
                         frames: captured,
                         owner: Some(self.current_owner),
                         next: TransferNext::DeliverNone { dst: caller_dst },
@@ -334,7 +334,7 @@ impl Machine<'_, '_> {
                     self.store_reg(dst, RegVal::Value(none))?;
                 }
                 GeneratorRun::Suspended { frames, .. } => {
-                    self.discard = Some(Discard {
+                    self.attn.set_discard(Discard {
                         frames,
                         owner: Some(self.current_owner),
                         next: TransferNext::DeliverNone { dst },

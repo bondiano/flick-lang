@@ -301,7 +301,7 @@ pub(crate) fn execute_session_prepared_measured(
 
     let mut machine = Machine::new(heap, image, Vec::new(), fuel, host_mode, Vec::new(), false);
     machine.execution = execution;
-    machine.external_interrupt = external_interrupt;
+    machine.attn.set_external_interrupt(external_interrupt);
     machine.instrumentation = Some(Box::new(Instrumentation::new(sample_interval)));
     load_persistent_into_machine(&mut machine, persistent);
 

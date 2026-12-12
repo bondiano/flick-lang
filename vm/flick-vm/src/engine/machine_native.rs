@@ -254,8 +254,8 @@ impl Machine<'_, '_> {
         #[cfg(not(all(feature = "native-host", not(target_arch = "wasm32"))))]
         let has_test_wall = false;
         let has_external_interrupt = self
-            .external_interrupt
-            .as_ref()
+            .attn
+            .external_interrupt()
             .is_some_and(|flag| flag.load(Ordering::Acquire));
         let sandbox_expired = self
             .sandbox
@@ -264,7 +264,7 @@ impl Machine<'_, '_> {
             .is_some_and(WallDeadline::is_expired);
         if !self.run_queue.is_empty()
             || (!self.test_clock_mode && !self.timers.is_empty())
-            || self.interrupt_requested.is_some()
+            || self.attn.interrupt_requested().is_some()
             || has_test_wall
             || sandbox_expired
             || has_external_interrupt

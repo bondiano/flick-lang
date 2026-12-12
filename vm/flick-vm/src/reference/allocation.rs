@@ -43,31 +43,40 @@ impl Heap {
 
     /// Drains foreign host handle IDs whose last counted reference hit zero in `execution`.
     pub(super) fn take_released_foreign_handles(&mut self, execution: usize) -> Vec<u64> {
+        if self.released_foreign_handles.is_empty() {
+            return Vec::new();
+        }
         let mut taken = Vec::new();
-        let mut kept = Vec::new();
-        for (owner, id) in mem::take(&mut self.released_foreign_handles) {
+        self.released_foreign_handles.retain(|&(owner, id)| {
             if owner == execution {
                 taken.push(id);
+                false
             } else {
-                kept.push((owner, id));
+                true
             }
-        }
-        self.released_foreign_handles = kept;
+        });
         taken
+    }
+
+    #[inline]
+    pub(crate) fn has_dropped_continuations(&self) -> bool {
+        !self.dropped_continuations.is_empty()
     }
 
     /// Drains continuation IDs whose last counted reference hit zero in `execution`.
     pub(crate) fn take_dropped_continuations(&mut self, execution: usize) -> Vec<usize> {
+        if self.dropped_continuations.is_empty() {
+            return Vec::new();
+        }
         let mut taken = Vec::new();
-        let mut kept = Vec::new();
-        for (owner, id) in mem::take(&mut self.dropped_continuations) {
+        self.dropped_continuations.retain(|&(owner, id)| {
             if owner == execution {
                 taken.push(id);
+                false
             } else {
-                kept.push((owner, id));
+                true
             }
-        }
-        self.dropped_continuations = kept;
+        });
         taken
     }
 

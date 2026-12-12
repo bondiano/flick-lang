@@ -284,7 +284,7 @@ impl Machine<'_, '_> {
     }
 
     pub(super) fn install_root(&mut self) -> Result<(), Error> {
-        let reg = self.top.take().expect("root layer");
+        let reg = self.attn.take_top().expect("root layer");
         let layer = self.materialize_reg(reg);
         if let Err(err) = std_layers::ensure_layer(self.heap, &layer) {
             self.heap.drop_value(layer)?;
@@ -381,7 +381,7 @@ impl Machine<'_, '_> {
                 end: InvocationEnd::Caller(dst),
             },
         );
-        self.ready = Some(invocation);
+        self.attn.set_ready(invocation);
         Ok(())
     }
 

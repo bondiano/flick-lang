@@ -117,13 +117,13 @@ impl Machine<'_, '_> {
         if self.sandbox.abort.is_some() {
             return Ok(true);
         }
-        let Some(by) = self.interrupt_requested else {
+        let Some(by) = self.attn.interrupt_requested() else {
             return Ok(false);
         };
         if self.mask_depth > 0 {
             return Ok(false);
         }
-        let prev = self.failure.take();
+        let prev = self.attn.take_failure();
         let fid = usize::try_from(by).ok();
         let res = primitives::strip_fail_and_add_interrupt(
             self.heap,
@@ -134,7 +134,7 @@ impl Machine<'_, '_> {
         if let Some(p) = prev {
             self.heap.drop_cause(p)?;
         }
-        self.failure = Some(res?);
+        self.attn.set_failure(res?);
         self.failure_elected = true;
         Ok(true)
     }
@@ -156,7 +156,7 @@ impl Machine<'_, '_> {
                 }
             },
             BracketOutcome::Failure(cause) => {
-                self.failure = Some(cause);
+                self.attn.set_failure(cause);
                 self.failure_elected = true;
                 Ok(())
             }
@@ -176,7 +176,7 @@ impl Machine<'_, '_> {
                 Ok(())
             }
             BracketOutcome::Failure(orig) => {
-                let joined = if let Some(secondary) = self.failure.take() {
+                let joined = if let Some(secondary) = self.attn.take_failure() {
                     let res = primitives::join_causes(
                         self.heap,
                         &orig,
@@ -189,7 +189,7 @@ impl Machine<'_, '_> {
                 } else {
                     orig
                 };
-                self.failure = Some(joined);
+                self.attn.set_failure(joined);
                 self.failure_elected = false;
                 Ok(())
             }
@@ -350,7 +350,7 @@ impl Machine<'_, '_> {
             End::CloseScope {
                 owner, previous, ..
             } => {
-                let cause = self.failure.take().expect("scope failure cause");
+                let cause = self.attn.take_failure().expect("scope failure cause");
                 self.begin_close_scope(owner, previous, ScopeOutcome::Failure(cause), None)
             }
             End::ClosingScope { state } => self.finalizer_failed(state),
@@ -371,7 +371,7 @@ impl Machine<'_, '_> {
                 if self.skip_interrupted_handler()? {
                     return Ok(());
                 }
-                let cause = self.failure.take().expect("captured exit failure");
+                let cause = self.attn.take_failure().expect("captured exit failure");
                 self.failure_elected = false;
                 let exit = self
                     .heap
@@ -384,14 +384,14 @@ impl Machine<'_, '_> {
                 }
                 self.pending_handler = Some(handler);
                 let defect_msg = self
-                    .failure
-                    .as_ref()
+                    .attn
+                    .failure()
                     .map(|c| primitives::first_defect_message(self.heap, c.object_id()))
                     .transpose()?
                     .flatten();
                 let handler = self.pending_handler.take().expect("defect handler");
                 if let Some(msg) = defect_msg {
-                    if let Some(cause) = self.failure.take() {
+                    if let Some(cause) = self.attn.take_failure() {
                         self.heap.drop_cause(cause)?;
                     }
                     self.failure_elected = false;
@@ -402,7 +402,7 @@ impl Machine<'_, '_> {
                 }
             }
             End::LayerRun { provider, .. } => {
-                let cause = self.failure.take().expect("provider failure cause");
+                let cause = self.attn.take_failure().expect("provider failure cause");
                 self.leave_provider_outcome(provider, ScopeOutcome::Failure(cause))
             }
             End::AcquireRegister { release, .. } => self.drop_reg(release),
@@ -419,7 +419,7 @@ impl Machine<'_, '_> {
                 release_fn,
                 dst,
             } => {
-                let cause = self.failure.take().expect("bracket body failure");
+                let cause = self.attn.take_failure().expect("bracket body failure");
                 let saved_mask = self.mask_depth;
                 self.mask_depth += 1;
                 self.apply_reg(

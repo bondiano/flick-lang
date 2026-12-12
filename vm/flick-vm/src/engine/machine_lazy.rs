@@ -156,7 +156,7 @@ impl Machine<'_, '_> {
         match action {
             LazyAction::Return(value) => self.store_reg(dst, RegVal::Value(value)),
             LazyAction::FailCause(cause) => {
-                if let Some(prev) = self.failure.replace(cause) {
+                if let Some(prev) = self.attn.replace_failure(cause) {
                     self.heap.drop_cause(prev)?;
                 }
                 self.failure_elected = true;
@@ -205,7 +205,7 @@ impl Machine<'_, '_> {
     }
 
     pub(super) fn unwind_lazy(&mut self, lazy: &LazyHandle) -> Result<(), Error> {
-        let cacheable_id = if let Some(cause) = self.failure.as_ref() {
+        let cacheable_id = if let Some(cause) = self.attn.failure() {
             let has_int = self
                 .heap
                 .cause_reasons(cause)?

@@ -152,7 +152,7 @@ impl SuspendedEngine {
                 true,
             );
             machine.execution = execution;
-            machine.external_interrupt = external_interrupt;
+            machine.attn.set_external_interrupt(external_interrupt);
             machine.yield_on_idle = true;
             machine.console_sink = console_sink;
             machine.global_origin = if persistent.globals.is_empty() {
@@ -214,7 +214,7 @@ impl SuspendedEngine {
         machine.execution = self.execution;
         state.restore(&mut machine);
         machine.console_sink = console_sink;
-        machine.debug = self.debug.take();
+        machine.attn.set_debug(self.debug.take());
         machine.native = self.native.as_ref().map(|native| {
             NativeRuntime::new(
                 &native.loops,
@@ -241,7 +241,7 @@ impl SuspendedEngine {
             }
         }
         let res = machine.run_steps(max_steps);
-        self.debug = machine.debug.take();
+        self.debug = machine.attn.take_debug();
         if let Some(runtime) = machine.native.take() {
             self.native_counters.merge(&runtime.counters);
         }

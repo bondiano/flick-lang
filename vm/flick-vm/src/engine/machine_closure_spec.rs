@@ -51,7 +51,7 @@ impl Machine<'_, '_> {
         hit_pc: usize,
     ) -> Result<(), Error> {
         let mut guards_ok = self.guard_mode == GuardMode::Normal
-            && self.debug.is_none()
+            && !self.attn.has_debug()
             && !matches!(self.sandbox.saved_heap_limit, SavedHeapLimit::Restore(_))
             && guard_globals.iter().all(|&(g_idx, init_code)| {
                 self.image.globals.get(g_idx) == Some(&init_code)
@@ -268,27 +268,37 @@ impl Machine<'_, '_> {
         Ok(())
     }
 
+    #[inline]
+    pub(super) fn guard_callee_matches_at(
+        &self,
+        base: usize,
+        fn_slot: usize,
+        expected_code: usize,
+    ) -> bool {
+        match self.peek_reg_at(base, fn_slot) {
+            Ok(RegVal::StaticClosure(c)) => *c == expected_code,
+            Ok(RegVal::Value(Value::Object(tok))) => match self.heap.object(tok.id) {
+                Ok(obj) => match &obj.data {
+                    Data::Closure {
+                        execution, code, ..
+                    } => {
+                        *execution == self.execution
+                            && self.image.code_indices.get(code) == Some(&expected_code)
+                    }
+                    _ => false,
+                },
+                Err(_) => false,
+            },
+            _ => false,
+        }
+    }
+
     pub(super) fn exec_guard_inlined(&mut self, callee: Option<(usize, usize)>, miss_pc: usize) {
         let mut ok = self.guard_mode == GuardMode::Normal
-            && self.debug.is_none()
+            && !self.attn.has_debug()
             && self.sandbox.max_stack_depth.is_none();
         if ok && let Some((fn_slot, expected_code)) = callee {
-            ok = match self.peek_reg(fn_slot) {
-                Ok(RegVal::StaticClosure(c)) => *c == expected_code,
-                Ok(RegVal::Value(Value::Object(tok))) => match self.heap.object(tok.id) {
-                    Ok(obj) => match &obj.data {
-                        Data::Closure {
-                            execution, code, ..
-                        } => {
-                            *execution == self.execution
-                                && self.image.code_indices.get(code) == Some(&expected_code)
-                        }
-                        _ => false,
-                    },
-                    Err(_) => false,
-                },
-                _ => false,
-            };
+            ok = self.guard_callee_matches_at(self.frame().base, fn_slot, expected_code);
         }
         if !ok {
             self.record_guard_fallback();
@@ -304,7 +314,7 @@ impl Machine<'_, '_> {
         hit_pc: usize,
     ) -> Result<(), Error> {
         let can_fast = self.guard_mode == GuardMode::Normal
-            && self.debug.is_none()
+            && !self.attn.has_debug()
             && match self.peek_reg(object) {
                 Ok(RegVal::Value(val)) => {
                     self.heap.can_unpack_owned(val, reuse_dst.is_some(), dsts)

@@ -3,19 +3,16 @@
 
 use std::mem;
 
-use flick_core::ir::{BinOp, Pat};
+use flick_core::ir::Pat;
 
 use crate::reference::{
-    Data, DefectSpec, Error, IteratorState, LanguageExit, ProgramOutcome, Reason, Value, VarHandle,
-    patterns,
+    Data, DefectSpec, Error, IteratorState, LanguageExit, ProgramOutcome, Reason, Value, patterns,
 };
-use crate::stdlib::{self, FuelCounter};
 
 use super::machine::{Frame, GlobalState, Machine, RegVal};
 use super::machine_generators::GeneratorRun;
 use super::machine_layers::MemoRestore;
 use super::machine_unwind::{CapturedFrames, Discard, TransferNext};
-use super::opcode::ValueSource;
 
 impl Machine<'_, '_> {
     pub(super) fn finish(&mut self, result: Result<LanguageExit, Error>) -> ProgramOutcome {
@@ -43,31 +40,38 @@ impl Machine<'_, '_> {
                 ))
             }
             LanguageExit::Failure(cause) => {
-                self.failure = Some(cause);
+                self.attn.set_failure(cause);
                 if self
                     .heap
-                    .ordinary_failure(self.failure.as_ref().expect("failure root"))?
+                    .ordinary_failure(self.attn.failure().expect("failure root"))?
                     .is_some()
                 {
                     Ok(ProgramOutcome::Raised(self.take_failure_payload()?))
                 } else {
                     Ok(ProgramOutcome::Failed(
-                        self.failure.take().expect("failure root"),
+                        self.attn.take_failure().expect("failure root"),
                     ))
                 }
             }
         }
     }
 
+    #[inline]
     pub(super) fn materialize_reg(&mut self, reg: RegVal) -> Value {
         match reg {
             RegVal::Value(val) => val,
-            RegVal::StaticClosure(code) => self.heap.allocate(Data::Closure {
-                execution: self.execution,
-                code: self.image.ir_codes[code],
-                captures: Vec::new(),
-            }),
+            RegVal::StaticClosure(code) => self.materialize_static_closure(code),
         }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn materialize_static_closure(&mut self, code: usize) -> Value {
+        self.heap.allocate(Data::Closure {
+            execution: self.execution,
+            code: self.image.ir_codes[code],
+            captures: Vec::new(),
+        })
     }
 
     pub(super) fn dup_reg(&mut self, reg: &RegVal) -> Result<RegVal, Error> {
@@ -80,6 +84,7 @@ impl Machine<'_, '_> {
         }
     }
 
+    #[inline]
     pub(super) fn drop_reg(&mut self, reg: RegVal) -> Result<(), Error> {
         match reg {
             RegVal::StaticClosure(_) => Ok(()),
@@ -93,78 +98,10 @@ impl Machine<'_, '_> {
         }
     }
 
-    pub(super) fn take_reg(&mut self, slot: usize) -> Result<RegVal, Error> {
-        let index = self.frame().base + slot;
-        self.registers[index]
-            .take()
-            .ok_or(Error::NoToken(u32::try_from(slot).unwrap_or(u32::MAX)))
-    }
-
-    pub(super) fn take_value(&mut self, slot: usize) -> Result<Value, Error> {
-        let reg = self.take_reg(slot)?;
-        Ok(self.materialize_reg(reg))
-    }
-
-    pub(super) fn peek_reg(&self, slot: usize) -> Result<&RegVal, Error> {
-        let index = self.frame().base + slot;
-        self.registers[index]
-            .as_ref()
-            .ok_or(Error::NoToken(u32::try_from(slot).unwrap_or(u32::MAX)))
-    }
-
-    pub(super) fn peek_value(&self, slot: usize) -> Result<&Value, Error> {
-        match self.peek_reg(slot)? {
-            RegVal::Value(val) => Ok(val),
-            RegVal::StaticClosure(_) => Err(Error::ExpectedObject),
-        }
-    }
-
-    pub(super) fn store_reg(&mut self, slot: usize, reg: RegVal) -> Result<(), Error> {
-        if let RegVal::Value(val) = reg {
-            self.scratch.push(val);
-            self.heap
-                .admit_ordinary(self.scratch.last().expect("ordinary result"))?;
-            let val = self.scratch.pop().expect("admitted result");
-            self.store_raw(slot, RegVal::Value(val));
-        } else {
-            self.store_raw(slot, reg);
-        }
-        Ok(())
-    }
-
-    pub(super) fn store_raw(&mut self, slot: usize, reg: RegVal) {
-        let index = self.frame().base + slot;
-        debug_assert!(
-            self.registers[index].is_none(),
-            "store to occupied register {slot}"
-        );
-        self.registers[index] = Some(reg);
-    }
-
-    pub(super) fn frame(&self) -> &Frame {
-        self.frames.last().expect("running frame")
-    }
-
-    pub(super) fn frame_mut(&mut self) -> &mut Frame {
-        self.frames.last_mut().expect("running frame")
-    }
-
-    pub(super) fn release_operands(&mut self) -> Result<(), Error> {
-        self.heap.drop_values(mem::take(&mut self.scratch))
-    }
-
-    pub(super) fn stage_slots(&mut self, slots: &[usize]) -> Result<(), Error> {
-        for &slot in slots {
-            let val = self.take_value(slot)?;
-            self.scratch.push(val);
-        }
-        Ok(())
-    }
-
     pub(super) fn raise_ordinary(&mut self) -> Result<(), Error> {
         let payload = self.scratch.last().expect("staged typed payload");
         let cause = self.heap.cause(&[Reason::Fail(payload)], &mut self.fuel)?;
-        self.failure = Some(cause);
+        self.attn.set_failure(cause);
         self.failure_elected = false;
         self.release_operands()
     }
@@ -175,7 +112,7 @@ impl Machine<'_, '_> {
         self.scratch.push(defect);
         let payload = self.scratch.last().expect("staged defect");
         let cause = self.heap.cause(&[Reason::Die(payload)], &mut self.fuel)?;
-        self.failure = Some(cause);
+        self.attn.set_failure(cause);
         self.failure_elected = false;
         self.release_operands()
     }
@@ -190,9 +127,12 @@ impl Machine<'_, '_> {
         if self.failure_elected {
             return Ok(());
         }
-        let cause = self.failure.as_ref().expect("failure root");
+        let cause = self.attn.failure().expect("failure root");
         if let Some(elected) = self.heap.elect_failure(cause, &mut self.fuel)? {
-            let original = self.failure.replace(elected).expect("original failure");
+            let original = self
+                .attn
+                .replace_failure(elected)
+                .expect("original failure");
             self.heap.drop_cause(original)?;
         }
         self.failure_elected = true;
@@ -203,13 +143,13 @@ impl Machine<'_, '_> {
         self.charge_fuel(1)?;
         let rep = self
             .heap
-            .ordinary_failure(self.failure.as_ref().expect("failure root"))?
+            .ordinary_failure(self.attn.failure().expect("failure root"))?
             .expect("singleton ordinary Fail")
             .representation();
         let dup = self.heap.dup(&rep)?;
         self.pending = Some(RegVal::Value(dup));
         self.heap
-            .drop_cause(self.failure.take().expect("failure root"))?;
+            .drop_cause(self.attn.take_failure().expect("failure root"))?;
         let Some(RegVal::Value(val)) = self.pending.take() else {
             unreachable!("staged payload value");
         };
@@ -248,13 +188,13 @@ impl Machine<'_, '_> {
         if let Some(reg) = self.pending.take() {
             Self::reg_into_roots(reg, &mut roots);
         }
-        if let Some(cause) = self.failure.take() {
+        if let Some(cause) = self.attn.take_failure() {
             roots.push(cause.into_value());
         }
         if let Some(reg) = self.pending_handler.take() {
             Self::reg_into_roots(reg, &mut roots);
         }
-        if let Some(reg) = self.top.take() {
+        if let Some(reg) = self.attn.take_top() {
             Self::reg_into_roots(reg, &mut roots);
         }
         roots.extend(self.arguments.drain(..));
@@ -312,61 +252,6 @@ impl Machine<'_, '_> {
         patterns::test_only(self.heap, &receiver, pattern, &mut self.fuel)
     }
 
-    pub(super) fn eval_compute(
-        &mut self,
-        op: BinOp,
-        left: ValueSource,
-        right: ValueSource,
-    ) -> Result<Value, Error> {
-        let left_val = self.read_source(left)?;
-        self.scratch.push(left_val);
-        let right_val = self.read_source(right)?;
-        self.scratch.push(right_val);
-        let res = stdlib::eval_binary_slice(
-            self.heap,
-            op,
-            &self.scratch,
-            &mut FuelCounter(&mut self.fuel),
-        )?;
-        self.pending = Some(RegVal::Value(res));
-        self.release_operands()?;
-        let Some(RegVal::Value(val)) = self.pending.take() else {
-            unreachable!("staged compute result");
-        };
-        Ok(val)
-    }
-
-    pub(super) fn read_source(&mut self, source: ValueSource) -> Result<Value, Error> {
-        match source {
-            ValueSource::Slot(slot) => self.take_value(slot),
-            ValueSource::Cell(slot) => {
-                let handle = Self::expect_var(self.peek_value(slot)?)?;
-                let current = self
-                    .heap
-                    .var_contents(self.execution, &handle)?
-                    .representation();
-                self.heap.dup(&current)
-            }
-            ValueSource::Immediate(imm) => Ok(imm.to_value()),
-        }
-    }
-
-    pub(super) fn expect_var(value: &Value) -> Result<VarHandle, Error> {
-        let Value::Var(handle) = value else {
-            return Err(Error::ExpectedVar);
-        };
-        Ok(VarHandle {
-            id: handle.id,
-            execution: handle.execution,
-        })
-    }
-
-    pub(super) fn finish_primitive(&mut self, dst: usize, result: Value) -> Result<(), Error> {
-        self.pending = Some(RegVal::Value(result));
-        self.release_operands()?;
-        let reg = self.pending.take().expect("staged primitive result");
-        self.store_reg(dst, reg)
-    }
     pub(super) fn release_frame_resources(
         &mut self,
         frame: &mut Frame,
@@ -433,10 +318,10 @@ impl Machine<'_, '_> {
         if frames.frames.is_empty() {
             return;
         }
-        let next = if let Some(prev) = self.discard.take() {
+        let next = if let Some(prev) = self.attn.take_discard() {
             TransferNext::Chain(Box::new(prev))
         } else {
-            let saved_failure = self.failure.take();
+            let saved_failure = self.attn.take_failure();
             if saved_failure.is_some() {
                 self.failure_elected = false;
             }
@@ -445,7 +330,7 @@ impl Machine<'_, '_> {
                 propagate_exit: false,
             }
         };
-        self.discard = Some(Discard {
+        self.attn.set_discard(Discard {
             frames,
             owner: Some(self.current_owner),
             next,

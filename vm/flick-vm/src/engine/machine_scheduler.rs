@@ -78,7 +78,7 @@ impl Machine<'_, '_> {
                     continue;
                 }
                 if !self.timers.is_empty() {
-                    self.idle_yield = Some(active_finished);
+                    self.attn.set_idle_yield(Some(active_finished));
                     return Ok(());
                 }
             }
@@ -122,7 +122,7 @@ impl Machine<'_, '_> {
     }
 
     pub(super) fn maybe_quantum_preempt(&mut self) -> Result<(), Error> {
-        if self.interrupt_requested.is_some()
+        if self.attn.interrupt_requested().is_some()
             && !self
                 .frames
                 .iter()

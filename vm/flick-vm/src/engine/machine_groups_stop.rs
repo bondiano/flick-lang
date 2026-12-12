@@ -142,7 +142,8 @@ impl Machine<'_, '_> {
         let id = self.fiber_group_id_of(&grp_val)?;
         self.heap.drop_value(grp_val)?;
         if let Some(c) = &self.fiber_groups[&id].first_failure {
-            self.failure = Some(self.heap.dup_cause(c)?);
+            let dup = self.heap.dup_cause(c)?;
+            self.attn.set_failure(dup);
             self.failure_elected = true;
             return Ok(());
         }

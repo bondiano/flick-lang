@@ -361,6 +361,7 @@ impl Machine<'_, '_> {
             self.sandbox.saved_heap_limit = SavedHeapLimit::Restore(prev);
             self.heap.set_byte_limit(config.limits.heap_bytes);
         }
+        self.update_sandbox_attention();
     }
 
     pub(super) fn restore_heap_limit(&mut self) {
@@ -370,6 +371,15 @@ impl Machine<'_, '_> {
         ) {
             self.heap.set_byte_limit(prev);
         }
+        self.update_sandbox_attention();
+    }
+
+    pub(super) fn take_sandbox_abort(&mut self) -> Option<SandboxAbort> {
+        let abort = self.sandbox.abort.take();
+        if abort.is_some() {
+            self.update_sandbox_attention();
+        }
+        abort
     }
 
     pub(super) fn check_stack_depth(&self, added_frames: usize) -> Result<(), Error> {
@@ -422,9 +432,7 @@ impl Machine<'_, '_> {
         };
         if self.sandbox.abort.is_some() {
             return Err(self
-                .sandbox
-                .abort
-                .take()
+                .take_sandbox_abort()
                 .map_or(err, SandboxAbort::into_error));
         }
         match err {
@@ -464,10 +472,11 @@ impl Machine<'_, '_> {
         let cause = self
             .heap
             .cause(&[Reason::Interrupt { fiber_id: None }], &mut self.fuel)?;
-        if let Some(prev) = self.failure.replace(cause) {
+        if let Some(prev) = self.attn.replace_failure(cause) {
             self.heap.drop_cause(prev)?;
         }
         self.failure_elected = true;
+        self.update_sandbox_attention();
         Ok(())
     }
 

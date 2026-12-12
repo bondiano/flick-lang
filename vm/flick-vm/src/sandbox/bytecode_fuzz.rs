@@ -9,6 +9,7 @@ use flick_core::numeric::{Arith, Num};
 use flick_core::types::OpClass;
 
 use super::verify_bytecode::{BytecodeVerifyError, verify_bytecode};
+use crate::engine::block_table::compute_block_lengths;
 use crate::engine::opcode::{
     CompiledFunction, CompiledHandlerOp, FunctionDebug, Immediate, Instr, MAX_TAIL_ARGS, Prepared,
     PreparedOp, ValueSource,
@@ -30,6 +31,7 @@ fn minimal_valid_prepared() -> Prepared {
                 Instr::Return { value: 0 },
             ],
             spans: vec![None, None],
+            block_len: Box::from([1u16, 1]),
             debug: FunctionDebug::default(),
         }],
         ir_codes: vec![0],
@@ -155,6 +157,7 @@ fn push_structural_corpus(cases: &mut Vec<(&'static str, Prepared)>) {
         slots: MAX_TAIL_ARGS + 2,
         instructions: vec![Instr::ReturnUnit],
         spans: vec![None],
+        block_len: Box::from([1u16]),
         debug: FunctionDebug::default(),
     });
     p.ir_codes.push(1);
@@ -330,22 +333,26 @@ fn push_duplicate_loop_arg_case(cases: &mut Vec<(&'static str, Prepared)>) {
         Instr::Return { value: 1 },
     ];
     p.functions[0].spans = vec![None, None, None, None];
+    p.functions[0].block_len = compute_block_lengths(&p.functions[0].instructions);
+    let body_instrs = vec![
+        Instr::Literal {
+            dst: 2,
+            value: Immediate::Int(99),
+        },
+        Instr::VarSet {
+            dst: 2,
+            var: 0,
+            value: 2,
+        },
+        Instr::ReturnUnit,
+    ];
+    let body_blocks = compute_block_lengths(&body_instrs);
     p.functions.push(CompiledFunction {
         params: vec![0, 1],
         slots: 3,
-        instructions: vec![
-            Instr::Literal {
-                dst: 2,
-                value: Immediate::Int(99),
-            },
-            Instr::VarSet {
-                dst: 2,
-                var: 0,
-                value: 2,
-            },
-            Instr::ReturnUnit,
-        ],
+        instructions: body_instrs,
         spans: vec![None, None, None],
+        block_len: body_blocks,
         debug: FunctionDebug::default(),
     });
     p.ir_codes.push(1);
@@ -433,6 +440,7 @@ fn clone_prepared(src: &Prepared) -> Prepared {
                 slots: f.slots,
                 instructions: f.instructions.clone(),
                 spans: f.spans.clone(),
+                block_len: f.block_len.clone(),
                 debug: f.debug.clone(),
             })
             .collect(),

@@ -118,7 +118,7 @@ impl Machine<'_, '_> {
         hit_pc: usize,
     ) -> Result<(), Error> {
         let guards_ok = self.guard_mode == super::machine::GuardMode::Normal
-            && self.debug.is_none()
+            && !self.attn.has_debug()
             && !matches!(self.sandbox.saved_heap_limit, SavedHeapLimit::Restore(_))
             && self.image.dict_pool[pool_id]
                 .guard_globals

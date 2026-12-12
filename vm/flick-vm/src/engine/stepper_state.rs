@@ -213,8 +213,8 @@ impl EngineState {
         m.segments = mem::take(&mut self.segments);
         m.continuations = mem::take(&mut self.continuations);
         m.invocations = mem::take(&mut self.invocations);
-        m.discard = self.discard.take();
-        m.ready = self.ready;
+        m.attn.set_discard_opt(self.discard.take());
+        m.attn.set_ready_opt(self.ready);
         m.next_handler = self.next_handler;
         m.next_handler_epoch = self.next_handler_epoch;
         m.handler_epoch = self.handler_epoch;
@@ -223,13 +223,13 @@ impl EngineState {
         m.last_defect_span = self.last_defect_span;
         m.scratch = mem::take(&mut self.scratch);
         m.pending = self.pending.take();
-        m.failure = self.failure.take();
+        m.attn.set_failure_opt(self.failure.take());
         m.failure_elected = self.failure_elected;
         m.recoveries = mem::take(&mut self.recoveries);
         m.next_recovery = self.next_recovery;
         m.pending_handler = self.pending_handler.take();
         m.arguments = mem::take(&mut self.arguments);
-        m.top = self.top.take();
+        m.attn.set_top_opt(self.top.take());
         m.main_stage = self.main_stage;
         m.stdout = mem::take(&mut self.stdout);
         m.stderr = mem::take(&mut self.stderr);
@@ -263,22 +263,26 @@ impl EngineState {
         m.closing_scopes = mem::take(&mut self.closing_scopes);
         m.pending_provides = mem::take(&mut self.pending_provides);
         m.next_provide = self.next_provide;
-        m.pending_resume_close = self.pending_resume_close;
-        m.pending_provide_result = self.pending_provide_result.take();
-        m.pending_layer_build = self.pending_layer_build.take();
+        m.attn.set_pending_resume_close(self.pending_resume_close);
+        m.attn
+            .set_pending_provide_result(self.pending_provide_result.take());
+        m.attn
+            .set_pending_layer_build(self.pending_layer_build.take());
         m.inherited_services = mem::take(&mut self.inherited_services);
         m.inherited_tail_ops = mem::take(&mut self.inherited_tail_ops);
         m.lazy_waiters = mem::take(&mut self.lazy_waiters);
         m.fiber_refs = mem::take(&mut self.fiber_refs);
-        m.interrupt_requested = self.interrupt_requested;
+        m.attn.set_interrupt_requested(self.interrupt_requested);
         m.seeded_random = self.seeded_random;
         m.root_defects = mem::take(&mut self.root_defects);
         m.runtime_fibers_started = self.runtime_fibers_started;
-        m.external_interrupt.clone_from(&self.external_interrupt);
+        m.attn
+            .set_external_interrupt(self.external_interrupt.clone());
         m.yield_on_idle = self.yield_on_idle;
-        m.idle_yield = self.idle_yield;
+        m.attn.set_idle_yield(self.idle_yield);
         m.global_origin = self.global_origin;
         m.native_ffi = self.native_ffi.clone();
+        m.refresh_attention();
     }
 
     pub(super) fn capture(&mut self, m: &mut Machine<'_, '_>) {
@@ -296,8 +300,8 @@ impl EngineState {
         self.segments = mem::take(&mut m.segments);
         self.continuations = mem::take(&mut m.continuations);
         self.invocations = mem::take(&mut m.invocations);
-        self.discard = m.discard.take();
-        self.ready = m.ready;
+        self.discard = m.attn.take_discard();
+        self.ready = m.attn.ready();
         self.next_handler = m.next_handler;
         self.next_handler_epoch = m.next_handler_epoch;
         self.handler_epoch = m.handler_epoch;
@@ -306,13 +310,13 @@ impl EngineState {
         self.last_defect_span = m.last_defect_span;
         self.scratch = mem::take(&mut m.scratch);
         self.pending = m.pending.take();
-        self.failure = m.failure.take();
+        self.failure = m.attn.take_failure();
         self.failure_elected = m.failure_elected;
         self.recoveries = mem::take(&mut m.recoveries);
         self.next_recovery = m.next_recovery;
         self.pending_handler = m.pending_handler.take();
         self.arguments = mem::take(&mut m.arguments);
-        self.top = m.top.take();
+        self.top = m.attn.take_top();
         self.main_stage = m.main_stage;
         self.stdout = mem::take(&mut m.stdout);
         self.stderr = mem::take(&mut m.stderr);
@@ -346,20 +350,20 @@ impl EngineState {
         self.closing_scopes = mem::take(&mut m.closing_scopes);
         self.pending_provides = mem::take(&mut m.pending_provides);
         self.next_provide = m.next_provide;
-        self.pending_resume_close = m.pending_resume_close;
-        self.pending_provide_result = m.pending_provide_result.take();
-        self.pending_layer_build = m.pending_layer_build.take();
+        self.pending_resume_close = m.attn.pending_resume_close();
+        self.pending_provide_result = m.attn.take_pending_provide_result();
+        self.pending_layer_build = m.attn.take_pending_layer_build();
         self.inherited_services = mem::take(&mut m.inherited_services);
         self.inherited_tail_ops = mem::take(&mut m.inherited_tail_ops);
         self.lazy_waiters = mem::take(&mut m.lazy_waiters);
         self.fiber_refs = mem::take(&mut m.fiber_refs);
-        self.interrupt_requested = m.interrupt_requested;
+        self.interrupt_requested = m.attn.interrupt_requested();
         self.seeded_random = m.seeded_random;
         self.root_defects = mem::take(&mut m.root_defects);
         self.runtime_fibers_started = m.runtime_fibers_started;
-        self.external_interrupt = m.external_interrupt.take();
+        self.external_interrupt = m.attn.take_external_interrupt();
         self.yield_on_idle = m.yield_on_idle;
-        self.idle_yield = m.idle_yield;
+        self.idle_yield = m.attn.idle_yield();
         self.global_origin = m.global_origin;
         self.native_ffi = m.native_ffi.clone();
     }

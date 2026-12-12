@@ -197,7 +197,7 @@ impl Machine<'_, '_> {
             if let Some(cause) = first_failure {
                 self.heap
                     .drop_values(results.into_iter().flatten().collect())?;
-                self.failure = Some(cause);
+                self.attn.set_failure(cause);
                 self.failure_elected = true;
                 return Ok(());
             }

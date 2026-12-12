@@ -141,7 +141,7 @@ impl Machine<'_, '_> {
         self.current_owner = prev_owner;
         self.current_evidence = prev_ev;
         self.restore_fiber_memo(prev_memo)?;
-        let mut cause = self.failure.take().expect("layer build failure");
+        let mut cause = self.attn.take_failure().expect("layer build failure");
         if let Some((mid, lid)) = memo_entry {
             let cached = self.heap.dup_cause(&cause)?;
             let waiters = if let Some(entry) = self
@@ -270,7 +270,7 @@ impl Machine<'_, '_> {
                     .push(Finalizer::CloseChildOwner(inner_owner));
             }
             if self.owner_needs_async_close(pp.owner) {
-                let paused = self.discard.take().expect("active transfer");
+                let paused = self.attn.take_discard().expect("active transfer");
                 return self.begin_close_scope(
                     pp.owner,
                     pp.previous,
@@ -283,7 +283,7 @@ impl Machine<'_, '_> {
             return Ok(());
         }
         if self.owner_needs_async_close(inner_owner) {
-            let paused = self.discard.take().expect("active transfer");
+            let paused = self.attn.take_discard().expect("active transfer");
             return self.begin_close_scope(
                 inner_owner,
                 prev_owner,

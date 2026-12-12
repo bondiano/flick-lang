@@ -331,7 +331,7 @@ impl Machine<'_, '_> {
         &mut self,
         mut state: Box<ClosingScopeState>,
     ) -> Result<(), Error> {
-        let cause = self.failure.take().expect("finalizer failure cause");
+        let cause = self.attn.take_failure().expect("finalizer failure cause");
         state.finalizer_failure = Some(match state.finalizer_failure.take() {
             None => cause,
             Some(prev) => {
@@ -364,7 +364,7 @@ impl Machine<'_, '_> {
     ) -> Result<CauseToken, Error> {
         if !elect_on_fail
             && self.mask_depth == 0
-            && let Some(by) = self.interrupt_requested
+            && let Some(by) = self.attn.interrupt_requested()
         {
             let has_int = self
                 .heap
@@ -434,7 +434,7 @@ impl Machine<'_, '_> {
                 if let Some(cause) = finalizer_failure {
                     self.drop_reg(value)?;
                     let cause = self.attach_pending_interrupt(cause, elect_on_fail)?;
-                    self.failure = Some(cause);
+                    self.attn.set_failure(cause);
                     self.failure_elected = !elect_on_fail;
                 } else if !elect_on_fail {
                     match self.check_active_interrupt() {
@@ -443,7 +443,7 @@ impl Machine<'_, '_> {
                             if let Some(dst) = dst {
                                 self.store_reg(dst, value)?;
                             } else {
-                                self.top = Some(value);
+                                self.attn.set_top(value);
                             }
                         }
                         Err(err) => {
@@ -454,7 +454,7 @@ impl Machine<'_, '_> {
                 } else if let Some(dst) = dst {
                     self.store_reg(dst, value)?;
                 } else {
-                    self.top = Some(value);
+                    self.attn.set_top(value);
                 }
                 Ok(())
             }
@@ -473,7 +473,7 @@ impl Machine<'_, '_> {
                     cause
                 };
                 let joined = self.attach_pending_interrupt(joined, elect_on_fail)?;
-                self.failure = Some(joined);
+                self.attn.set_failure(joined);
                 self.failure_elected = !elect_on_fail;
                 Ok(())
             }
@@ -481,7 +481,7 @@ impl Machine<'_, '_> {
                 if let Some(fin_cause) = finalizer_failure {
                     self.escalate_paused_discard(*discard, fin_cause, elect_on_fail)
                 } else {
-                    self.discard = Some(*discard);
+                    self.attn.set_discard(*discard);
                     Ok(())
                 }
             }

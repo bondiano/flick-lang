@@ -23,7 +23,9 @@ pub fn encode_bytecode(prepared: &Prepared) -> Result<Vec<u8>, String> {
 /// # Errors
 /// When `bytes` are no prepared image.
 pub fn decode_bytecode(bytes: &[u8]) -> Result<Prepared, String> {
-    ciborium::from_reader(bytes).map_err(|e| e.to_string())
+    let mut prepared: Prepared = ciborium::from_reader(bytes).map_err(|e| e.to_string())?;
+    prepared.recompute_block_lengths();
+    Ok(prepared)
 }
 
 /// Runs every pass of `plugins`, in the order the plugins were loaded.
