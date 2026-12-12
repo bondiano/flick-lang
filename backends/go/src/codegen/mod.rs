@@ -41,6 +41,9 @@ mod go_type;
 #[cfg(test)]
 mod go_type_tests;
 mod handle;
+mod hash_ops;
+mod hash_ops_bulk;
+mod hash_ops_mut;
 mod hash_spec;
 mod input;
 mod inspect;

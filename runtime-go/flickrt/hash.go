@@ -5,13 +5,37 @@ package flickrt
 // lowest, and by insertion among equal hashes; a HAMT of their own keeps
 // them so (hamt.go).
 
+type witnessKind uint8
+
+const (
+	witnessDynamic witnessKind = iota
+	witnessInt
+	witnessString
+	witnessComparable
+)
+
 // Witness is `EqHash w a`: the equality and hash of a collection.
 type Witness struct {
 	eq     Value
 	hash   Value
 	eqFn   func(*Fiber, Value, Value) bool
 	hashFn func(*Fiber, Value) int32
+	kind   witnessKind
+	codec  any
 }
+
+func eqIntVal(_ *Fiber, a, b Value) bool    { return a.(int32) == b.(int32) }
+func hashIntVal(_ *Fiber, a Value) int32    { return optimize(a.(int32)) }
+func eqStringVal(_ *Fiber, a, b Value) bool { return a.(string) == b.(string) }
+func hashStringVal(_ *Fiber, a Value) int32 { return hashString(a.(string)) }
+
+var (
+	eqHashIntWitness    = &Witness{eqFn: eqIntVal, hashFn: hashIntVal, kind: witnessInt}
+	eqHashStringWitness = &Witness{eqFn: eqStringVal, hashFn: hashStringVal, kind: witnessString}
+	// EqHashInt and EqHashString are canonical witnesses for int32 and string keys.
+	EqHashInt    Value = eqHashIntWitness
+	EqHashString Value = eqHashStringWitness
+)
 
 func (w *Witness) equal(fb *Fiber, a, b Value) bool {
 	if w.eqFn != nil {
@@ -86,7 +110,7 @@ func (t *table) putMut(fb *Fiber, k, v Value, h int32, keep bool) {
 	}
 }
 
-func (t *table) remove(fb *Fiber, k Value) *table {
+func (t *table) deleteKey(fb *Fiber, k Value) *table {
 	root, removed := t.root.without(fb, t.w, k, t.w.of(fb, k), 0)
 	if !removed {
 		return t
@@ -117,7 +141,7 @@ func (t *table) kept(keep func(entry) (entry, bool)) *table {
 	out := empty(t.w)
 	t.root.each(func(e entry) bool {
 		if e, ok := keep(e); ok {
-			out.root, _ = out.root.with(nil, nil, e, 0, false)
+			out.root, _ = out.root.withMut(nil, nil, e, 0, false)
 			out.size++
 		}
 		return true
@@ -127,6 +151,39 @@ func (t *table) kept(keep func(entry) (entry, bool)) *table {
 
 func empty(w Value) *table { return &table{w: w.(*Witness)} }
 
+// hashMapAny is implemented by typed HAMT HashMap representations for seamless
+// dynamic interoperability without eager conversion.
+type hashMapAny interface {
+	mapSize() int32
+	mapWitness() *Witness
+	mapEmptyLike() Value
+	mapGet(fb *Fiber, k Value) (Value, bool)
+	mapGetHash(fb *Fiber, k Value, h int32) (Value, bool)
+	mapInsert(fb *Fiber, k, v Value) Value
+	mapRemove(fb *Fiber, k Value) Value
+	mapUnion(fb *Fiber, other Value) Value
+	mapRemoveMany(fb *Fiber, keys []Value) Value
+	mapSetMany(fb *Fiber, items []Value) Value
+	mapFilter(fb *Fiber, f Value) Value
+	mapEach(f func(k, v Value, h int32) bool) bool
+	mapToTable() *table
+}
+
+// hashSetAny is implemented by typed HAMT HashSet representations for seamless
+// dynamic interoperability without eager conversion.
+type hashSetAny interface {
+	setSize() int32
+	setWitness() *Witness
+	setEmptyLike() Value
+	setMember(fb *Fiber, x Value) bool
+	setInsert(fb *Fiber, x Value) Value
+	setRemove(fb *Fiber, x Value) Value
+	setUnion(fb *Fiber, other Value) Value
+	setFilter(keep func(Value) bool) Value
+	setEach(f func(k Value, h int32) bool) bool
+	setToTable() *table
+}
+
 // HashSet is `HashSet w a`.
 type HashSet struct{ *table }
 
@@ -135,21 +192,105 @@ type HashMap struct{ *table }
 
 func setOf(t *table) Value { return HashSet{t} }
 func mapOf(t *table) Value { return HashMap{t} }
-func set(s Value) *table   { return s.(HashSet).table }
-func hmap(m Value) *table  { return m.(HashMap).table }
+
+func set(s Value) *table {
+	if hs, ok := s.(HashSet); ok {
+		return hs.table
+	}
+	return s.(hashSetAny).setToTable()
+}
+
+func hmap(m Value) *table {
+	if hm, ok := m.(HashMap); ok {
+		return hm.table
+	}
+	return m.(hashMapAny).mapToTable()
+}
+
+func mapSize(m Value) int32 {
+	if hm, ok := m.(HashMap); ok {
+		return hm.size
+	}
+	return m.(hashMapAny).mapSize()
+}
+
+func mapWitness(m Value) *Witness {
+	if hm, ok := m.(HashMap); ok {
+		return hm.w
+	}
+	return m.(hashMapAny).mapWitness()
+}
+
+func mapEmptyLike(m Value) Value {
+	if hm, ok := m.(HashMap); ok {
+		return mapOf(empty(hm.w))
+	}
+	return m.(hashMapAny).mapEmptyLike()
+}
+
+func mapEach(m Value, f func(k, v Value, h int32) bool) bool {
+	if hm, ok := m.(HashMap); ok {
+		return hm.root.each(func(e entry) bool { return f(e.key, e.value, e.hash) })
+	}
+	return m.(hashMapAny).mapEach(f)
+}
+
+func hashMapLookup(fb *Fiber, k, m Value) (Value, bool) {
+	if hm, ok := m.(HashMap); ok {
+		return hm.get(fb, k, hm.w.of(fb, k))
+	}
+	return m.(hashMapAny).mapGet(fb, k)
+}
+
+func hashMapLookupHash(fb *Fiber, k Value, h int32, m Value) (Value, bool) {
+	if hm, ok := m.(HashMap); ok {
+		return hm.get(fb, k, h)
+	}
+	return m.(hashMapAny).mapGetHash(fb, k, h)
+}
+
+func setSize(s Value) int32 {
+	if hs, ok := s.(HashSet); ok {
+		return hs.size
+	}
+	return s.(hashSetAny).setSize()
+}
+
+func setEmptyLike(s Value) Value {
+	if hs, ok := s.(HashSet); ok {
+		return setOf(empty(hs.w))
+	}
+	return s.(hashSetAny).setEmptyLike()
+}
+
+func setEach(s Value, f func(k Value, h int32) bool) bool {
+	if hs, ok := s.(HashSet); ok {
+		return hs.root.each(func(e entry) bool { return f(e.key, e.hash) })
+	}
+	return s.(hashSetAny).setEach(f)
+}
+
+func setMemberBool(fb *Fiber, x, s Value) bool {
+	if hs, ok := s.(HashSet); ok {
+		return hs.has(fb, x)
+	}
+	return s.(hashSetAny).setMember(fb, x)
+}
 
 func HashSetWith(w Value) Value             { return setOf(empty(w)) }
 func HashSetEmpty(fb *Fiber, d Value) Value { return HashSetWith(EqHashCanonical(fb, d)) }
 func HashSetEmptyDirect(eqFn func(*Fiber, Value, Value) bool, hashFn func(*Fiber, Value) int32) Value {
 	return HashSetWith(EqHashDirect(eqFn, hashFn))
 }
-func HashSetSize(s Value) int32   { return set(s).size }
-func HashSetIsEmpty(s Value) bool { return set(s).size == 0 }
+func HashSetSize(s Value) int32   { return setSize(s) }
+func HashSetIsEmpty(s Value) bool { return setSize(s) == 0 }
 
 // HashSetInsert adds an element; an equal one already there stays.
 func HashSetInsert(fb *Fiber, x, s Value) Value {
-	t := set(s)
-	return setOf(t.set(fb, x, Unit, t.w.of(fb, x), true))
+	if hs, ok := s.(HashSet); ok {
+		return setOf(hs.set(fb, x, Unit, hs.w.of(fb, x), true))
+	}
+	return s.(hashSetAny).setInsert(fb, x)
 }
 
 func HashSetFromList(fb *Fiber, w, xs Value) Value {
@@ -169,36 +310,44 @@ func HashSetFromSeq(fb *Fiber, w, xs Value) Value {
 	return setOf(t)
 }
 
-func HashSetRemove(fb *Fiber, x, s Value) Value { return setOf(set(s).remove(fb, x)) }
+func HashSetRemove(fb *Fiber, x, s Value) Value {
+	if hs, ok := s.(HashSet); ok {
+		return setOf(hs.deleteKey(fb, x))
+	}
+	return s.(hashSetAny).setRemove(fb, x)
+}
 
 func HashSetMember(fb *Fiber, x, s Value) Value {
-	return set(s).has(fb, x)
+	return setMemberBool(fb, x, s)
 }
 
 func HashSetToList(s Value) Value {
-	out := make([]Value, 0, set(s).size)
-	set(s).root.each(func(e entry) bool { out = append(out, e.key); return true })
+	out := make([]Value, 0, setSize(s))
+	setEach(s, func(k Value, _ int32) bool { out = append(out, k); return true })
 	return out
 }
 
 // HashSetToSeq returns a lazy, restartable sequence of elements in HAMT walk order.
 func HashSetToSeq(s Value) Value {
-	root := set(s).root
 	return seq(func(_ *Fiber, yield func(Value) bool) {
-		root.each(func(e entry) bool {
-			return yield(e.key)
+		setEach(s, func(k Value, _ int32) bool {
+			return yield(k)
 		})
 	})
 }
 
 // HashSetUnion is the elements of `a`, then those of `b` it lacks.
 func HashSetUnion(fb *Fiber, a, b Value) Value {
-	t := set(a)
+	hs, ok := a.(HashSet)
+	if !ok {
+		return a.(hashSetAny).setUnion(fb, b)
+	}
+	t := hs.table
 	token := new(editToken)
 	root, size := t.root, t.size
-	set(b).root.each(func(e entry) bool {
+	setEach(b, func(k Value, _ int32) bool {
 		var added bool
-		root, added = root.withTransient(fb, t.w, entry{e.key, Unit, t.w.of(fb, e.key)}, 0, true, token)
+		root, added = root.withTransient(fb, t.w, entry{k, Unit, t.w.of(fb, k)}, 0, true, token)
 		if added {
 			size++
 		}
@@ -212,40 +361,47 @@ func HashSetUnion(fb *Fiber, a, b Value) Value {
 
 func HashSetRehash(fb *Fiber, w, s Value) Value {
 	t := empty(w)
-	set(s).root.each(func(e entry) bool {
-		t.putMut(fb, e.key, Unit, t.w.of(fb, e.key), true)
+	setEach(s, func(k Value, _ int32) bool {
+		t.putMut(fb, k, Unit, t.w.of(fb, k), true)
 		return true
 	})
 	return setOf(t)
 }
 
 func filterSet(s Value, keep func(Value) bool) Value {
-	return setOf(set(s).kept(func(e entry) (entry, bool) { return e, keep(e.key) }))
+	if hs, ok := s.(HashSet); ok {
+		return setOf(hs.kept(func(e entry) (entry, bool) { return e, keep(e.key) }))
+	}
+	return s.(hashSetAny).setFilter(keep)
 }
 
 func HashSetIntersection(fb *Fiber, that, s Value) Value {
-	return filterSet(s, func(x Value) bool { return Bool(HashSetMember(fb, x, that)) })
+	return filterSet(s, func(x Value) bool { return setMemberBool(fb, x, that) })
 }
 
 func HashSetDifference(fb *Fiber, that, s Value) Value {
-	return filterSet(s, func(x Value) bool { return !Bool(HashSetMember(fb, x, that)) })
+	return filterSet(s, func(x Value) bool { return !setMemberBool(fb, x, that) })
 }
 
 func HashSetIsSubset(fb *Fiber, that, s Value) Value {
-	for _, e := range set(s).all() {
-		if !Bool(HashSetMember(fb, e.key, that)) {
+	ok := true
+	setEach(s, func(k Value, _ int32) bool {
+		if !setMemberBool(fb, k, that) {
+			ok = false
 			return false
 		}
-	}
-	return true
+		return true
+	})
+	return ok
 }
 
 func HashSetMap(fb *Fiber, w, f, s Value) Value {
 	t := empty(w)
-	for _, e := range set(s).all() {
-		y := Apply(fb, f, e.key)
-		t = t.set(fb, y, Unit, t.w.of(fb, y), true)
-	}
+	setEach(s, func(k Value, _ int32) bool {
+		y := Apply(fb, f, k)
+		t.putMut(fb, y, Unit, t.w.of(fb, y), true)
+		return true
+	})
 	return setOf(t)
 }
 
@@ -254,28 +410,35 @@ func HashSetFilter(fb *Fiber, f, s Value) Value {
 }
 
 func HashSetSome(fb *Fiber, f, s Value) Value {
-	for _, e := range set(s).all() {
-		if Bool(Apply(fb, f, e.key)) {
-			return true
+	found := false
+	setEach(s, func(k Value, _ int32) bool {
+		if Bool(Apply(fb, f, k)) {
+			found = true
+			return false
 		}
-	}
-	return false
+		return true
+	})
+	return found
 }
 
 func HashSetEvery(fb *Fiber, f, s Value) Value {
-	for _, e := range set(s).all() {
-		if !Bool(Apply(fb, f, e.key)) {
+	all := true
+	setEach(s, func(k Value, _ int32) bool {
+		if !Bool(Apply(fb, f, k)) {
+			all = false
 			return false
 		}
-	}
-	return true
+		return true
+	})
+	return all
 }
 
 func HashSetReduce(fb *Fiber, zero, f, s Value) Value {
 	acc := zero
-	for _, e := range set(s).all() {
-		acc = Apply2(fb, f, acc, e.key)
-	}
+	setEach(s, func(k Value, _ int32) bool {
+		acc = Apply2(fb, f, acc, k)
+		return true
+	})
 	return acc
 }
 

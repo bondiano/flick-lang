@@ -109,7 +109,7 @@ impl OptRepr {
     }
 }
 
-fn opt_as_fn(repr: &OptRepr) -> String {
+pub(super) fn opt_as_fn(repr: &OptRepr) -> String {
     match repr {
         OptRepr::BoolSentinel => "flickrt.AsOptBool".to_owned(),
         OptRepr::RefSentinel => "flickrt.AsOptRef".to_owned(),
@@ -162,7 +162,7 @@ pub(super) fn opt_box_expr(expr: &str, repr: &OptRepr) -> String {
     }
 }
 
-fn opt_box_fn(repr: &OptRepr) -> String {
+pub(super) fn opt_box_fn(repr: &OptRepr) -> String {
     match repr {
         OptRepr::BoolSentinel => "flickrt.BoxOptBool".to_owned(),
         OptRepr::RefSentinel => "flickrt.BoxOptRef".to_owned(),

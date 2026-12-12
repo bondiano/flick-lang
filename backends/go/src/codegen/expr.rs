@@ -265,9 +265,7 @@ impl<'a> Gen<'a> {
             }
             ExprKind::Method { dict, name, .. } => self.method(dict, name),
             ExprKind::Dicts(inner, dicts) => {
-                if self.specialized
-                    && let Some(direct) = self.try_direct_eq_hash(e, inner, dicts)
-                {
+                if let Some(direct) = self.try_direct_eq_hash(e, inner, dicts) {
                     return direct;
                 }
                 self.given(inner, dicts)

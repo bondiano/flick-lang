@@ -240,6 +240,7 @@ func (n *hnode) withoutTransient(fb *Fiber, w *Witness, k Value, h int32, shift 
 	}
 	if n.edit == token {
 		copy(n.kids[i:], n.kids[i+1:])
+		n.kids[len(n.kids)-1] = nil
 		n.kids = n.kids[:len(n.kids)-1]
 		n.bitmap &^= 1 << f
 		switch {
