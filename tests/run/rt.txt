@@ -120,6 +120,7 @@ codegen/orelse
 codegen/patterns
 codegen/pure_main
 codegen/quantified_superclasses
+codegen/quantified_std_containers
 codegen/question
 codegen/ranges
 codegen/recursion

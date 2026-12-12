@@ -21,6 +21,7 @@ codegen/option_scalar_lists
 codegen/category_classes
 codegen/classes
 codegen/quantified_superclasses
+codegen/quantified_std_containers
 codegen/closures
 codegen/counted_failures
 codegen/counted_patterns

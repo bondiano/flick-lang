@@ -29,9 +29,11 @@ module Trie exposing (
 )
 
 import Std.Base exposing (Foldable, Monoid, Semigroup, Traversable)
+import Codec
 import Collections
 import List
 import Option
+import Schema
 import Seq
 import String
 
@@ -345,6 +347,28 @@ let rec eq_entries same xs ys =
 
 instance Eq v => Eq (Trie v) =
   let eq left right = size left == size right && eq_entries eq (entries left) (entries right)
+
+instance Ord v => Ord (Trie v) =
+  let compare left right = compare (entries left) (entries right)
+
+instance Hash v => Hash (Trie v) =
+  let hash trie = hash (entries trie)
+
+instance Show v => Show (Trie v) =
+  let show trie = "Trie " ++ show (entries trie)
+
+instance Schema.Serializable v => Schema.Serializable (Trie v) =
+  let schema_of =
+    Codec.to_schema
+      (Codec.transform
+        from_list
+        entries
+        (Codec.json
+          (Schema.list
+            (Schema.unsafe_tuple [
+              Schema.item Schema.string,
+              Schema.item (Schema.schema_of : Schema v),
+            ]))))
 
 instance Functor Trie =
   let map f (Trie trie) =

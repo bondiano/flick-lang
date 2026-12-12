@@ -423,6 +423,12 @@ instance Eq a => Collections.Member (Chunk a) a =
 instance Eq a => Eq (NonEmptyChunk a) =
   let eq left right = eq (to_chunk left) (to_chunk right)
 
+instance Ord a => Ord (NonEmptyChunk a) =
+  let compare left right = compare (to_chunk left) (to_chunk right)
+
+instance Hash a => Hash (NonEmptyChunk a) =
+  let hash chunk = hash (to_chunk chunk)
+
 instance Show a => Show (NonEmptyChunk a) =
   let show chunk = "NonEmptyChunk " ++ show (to_list (to_chunk chunk))
 

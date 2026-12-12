@@ -279,6 +279,9 @@ let to_seq_held set =
 instance Eq (HashSet w a) =
   let eq left right = size left == size right && is_subset right left
 
+instance Show a => Show (HashSet w a) =
+  let show set = "HashSet " ++ show (to_list set)
+
 instance Foldable (HashSet w) =
   let fold f init set = reduce init f set
 
