@@ -731,6 +731,26 @@ exact boundary coercions (recording each `[]T <-> []flickrt.Value` conversion si
 budget reports `FLICK-P012`. The debug profile skips whole-program
 specialization as the reference lowering.
 
+In Go release builds, statically resolved closed JSON `Schema` codecs (built
+from `deriving Schema` records, by-value ADTs, tuples, `List`, `Option`,
+`Result`, scalars, `BigInt`, `BigDecimal`, and `Unit` via `Codec.json` /
+`Codec.general` / `Codec.list`) also emit specialized helpers in
+`schema_json.go` (`WriteJSON_…`, `EncodeJSON_…`, `ParseDecodeJSON_…`,
+`DecodeValueJSON_…`). Fused `Codec.encode_result` + `Json.stringify`,
+`Json.stringify (Codec.encode …)`, `Http.ServerResponse.schema_json`, fused
+`Json.parse` + `Codec.decode_result` / `Codec.decode`, and `Codec.decode_result`
+/ `Codec.decode` stream directly between JSON text and typed Go structs and
+slices (`R_…`, `A_…`, `[]T`) without intermediate `*flickrt.Record` maps or
+`[]flickrt.Value` slices, and `Codec.json` on a closed record attaches a typed
+streaming writer via `flickrt.SchemaJsonCodecTyped`. Any failure, non-finite
+float, duplicate object key, or reordered ADT `_tag` falls back to `Json.parse`
+and the runtime `Schema` codec so V8 parse diagnostics, last-wins duplicate
+keys, and exact `SchemaError` issue ordering (unknown key, missing key, then
+per-field in canonical UTF-16 label order) remain identical to debug. Recursive
+schemas, `Schema.unknown`, `Schema.redacted`, refined schemas, enums, and
+`codec` blocks stay on the runtime codec, and programs that reach no compiled
+`Schema` JSON codec omit `schema_json.go`.
+
 On both targets a `match` is compiled through a decision graph
 (`flick-backend-support/src/decision.rs`). Each test the arms make of the
 scrutinee, a constructor's tag, a literal or a list's length, is made once

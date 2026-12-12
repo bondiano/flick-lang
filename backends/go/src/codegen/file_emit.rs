@@ -14,7 +14,7 @@ use super::main_file::{dedup, initialization_order, module_inits};
 use super::order::{TypeShapes, has_initializer};
 use super::{
     Gen, Input, Output, RUNTIME_PACKAGE, Unsupported, adt_emit, go_type, loops, main_file, names,
-    order, own, record_emit, tuple_emit,
+    order, own, record_emit, schema_json_emit, tuple_emit,
 };
 use crate::inline::{imported_packages, uses_package_ident};
 
@@ -295,6 +295,12 @@ pub(super) fn emit_type_files(
         files.push((
             "adt_types.go".to_owned(),
             adt_emit::file(&ts.adt_shapes, records, fields),
+        ));
+    }
+    if !ts.schema_json_plans.is_empty() {
+        files.push((
+            "schema_json.go".to_owned(),
+            schema_json_emit::file(&ts.schema_json_plans),
         ));
     }
 }

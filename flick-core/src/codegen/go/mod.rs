@@ -41,6 +41,8 @@ mod runtime_reach_tests;
 #[cfg(test)]
 mod scalar_fields_tests;
 #[cfg(test)]
+mod schema_json_tests;
+#[cfg(test)]
 mod specialize_fallback_tests;
 #[cfg(test)]
 mod specialize_tests;

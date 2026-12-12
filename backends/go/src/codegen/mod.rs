@@ -80,6 +80,14 @@ mod record_overlay_tests;
 mod runtime;
 mod runtime_fast;
 mod scalar_ops;
+mod schema_json_call;
+mod schema_json_emit;
+mod schema_json_match;
+mod schema_json_match_emit;
+mod schema_json_parse_emit;
+mod schema_json_val_emit;
+mod schema_plan;
+mod schema_resolve;
 pub mod session;
 mod session_main;
 mod shape;
@@ -223,6 +231,14 @@ struct Gen<'a> {
     adt_shapes: BTreeMap<adt::AdtShape, adt::AdtOps>,
     /// Concrete tuple shapes referenced by the module's generated Go code and requested helpers.
     tuple_shapes: BTreeMap<tuple::TupleShape, adt::AdtOps>,
+    /// Compiled typed Schema JSON codec plans referenced by the module's generated Go code.
+    schema_json_plans: BTreeMap<schema_plan::SchemaPlan, schema_plan::SchemaJsonOps>,
+    /// Function-local `Schema` bindings resolved to static `SchemaPlan`s.
+    local_schemas: HashMap<String, schema_plan::SchemaPlan>,
+    /// Function-local JSON `Codec` bindings resolved to static `SchemaPlan`s.
+    local_codecs: HashMap<String, schema_plan::SchemaPlan>,
+    /// Locals bound to pre-stringified JSON text inside fused `encode_result` + `Json.stringify` arms.
+    json_stringified_locals: HashMap<String, &'a str>,
     /// Extra Go package imports collected while emitting qualified global bindings:
     /// `import_path -> local package identifier`.
     go_imports: BTreeMap<String, String>,
@@ -282,6 +298,10 @@ impl<'a> Gen<'a> {
             record_shapes: BTreeMap::new(),
             adt_shapes: BTreeMap::new(),
             tuple_shapes: BTreeMap::new(),
+            schema_json_plans: BTreeMap::new(),
+            local_schemas: HashMap::new(),
+            local_codecs: HashMap::new(),
+            json_stringified_locals: HashMap::new(),
             go_imports: BTreeMap::new(),
             go_import_idents: HashSet::new(),
             go_extra_imports: Vec::new(),

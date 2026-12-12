@@ -524,3 +524,22 @@ func (d *Decimal) equalScalar(other Value, _ bool) bool {
 	y, ok := other.(*Decimal)
 	return ok && decCompare(d, y) == 0
 }
+
+// JsonDecimalParse parses a BigDecimal JSON string into a *Decimal Value.
+func JsonDecimalParse(s string) (Value, bool) {
+	if r := DecimalFromString(s); isOk(r) {
+		return value(r), true
+	}
+	return nil, false
+}
+
+// JsonDecimalWrite writes a *Decimal Value as a JSON-quoted string.
+func JsonDecimalWrite(b *strings.Builder, v Value) bool {
+	if _, ok := v.(*Decimal); !ok {
+		return false
+	}
+	b.WriteByte('"')
+	b.WriteString(DecimalToString(v).(string))
+	b.WriteByte('"')
+	return true
+}

@@ -12,6 +12,91 @@ import (
 // it, as the JS runtime's check; a value shared by two paths is fine.
 // Records and lists are the only values a Go caller can make cyclic.
 func inertProblem(in Value) []issue {
+	var stack [16]any
+	if !hasCycle(in, stack[:0], nil) {
+		return nil
+	}
+	return inertProblemPath(in)
+}
+
+func hasCycle(v Value, stack []any, active map[any]bool) bool {
+	switch x := v.(type) {
+	case *Record:
+		for _, a := range stack {
+			if a == x {
+				return true
+			}
+		}
+		if active != nil && active[x] {
+			return true
+		}
+		if len(stack) < cap(stack) {
+			next := append(stack, x)
+			for _, val := range x.vals {
+				if hasCycle(val, next, active) {
+					return true
+				}
+			}
+			return false
+		}
+		if active == nil {
+			active = make(map[any]bool, 16)
+		}
+		active[x] = true
+		for _, val := range x.vals {
+			if hasCycle(val, stack, active) {
+				delete(active, x)
+				return true
+			}
+		}
+		delete(active, x)
+		return false
+	case RecordView:
+		for i := range x.Len() {
+			if hasCycle(x.At(i), stack, active) {
+				return true
+			}
+		}
+		return false
+	case []Value:
+		if len(x) == 0 {
+			return false
+		}
+		id := any(&x[0])
+		for _, a := range stack {
+			if a == id {
+				return true
+			}
+		}
+		if active != nil && active[id] {
+			return true
+		}
+		if len(stack) < cap(stack) {
+			next := append(stack, id)
+			for _, e := range x {
+				if hasCycle(e, next, active) {
+					return true
+				}
+			}
+			return false
+		}
+		if active == nil {
+			active = make(map[any]bool, 16)
+		}
+		active[id] = true
+		for _, e := range x {
+			if hasCycle(e, stack, active) {
+				delete(active, id)
+				return true
+			}
+		}
+		delete(active, id)
+		return false
+	}
+	return false
+}
+
+func inertProblemPath(in Value) []issue {
 	active := map[any]bool{}
 	var walk func(v Value, path string) []issue
 	enter := func(id any, path string, each func() []issue) []issue {

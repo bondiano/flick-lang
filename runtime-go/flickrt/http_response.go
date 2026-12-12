@@ -187,6 +187,13 @@ func ResponseJson(_ *Fiber, json, options Value) Value {
 	return bodyResponseView(o, 200, h, textBodyValue(JsonStringify(json).(string), contentTypeOf(o, h, "application/json")))
 }
 
+// ResponseJsonString wraps already-encoded JSON text in a ServerResponse.
+func ResponseJsonString(text string, options Value) Value {
+	o := AsRecord(options)
+	h := optionHeaders(o)
+	return bodyResponseView(o, 200, h, textBodyValue(text, contentTypeOf(o, h, "application/json")))
+}
+
 // ResponseSchemaJson is the JSON of a value of a codec: a canonical JSON
 // codec writes it at once.
 func ResponseSchemaJson(fb *Fiber, c, v, options Value) Value {
@@ -199,9 +206,7 @@ func ResponseSchemaJson(fb *Fiber, c, v, options Value) Value {
 	if issues := w.write(fb, &b, v); issues != nil {
 		return Fail(schemaErrorOf(issues))
 	}
-	o := AsRecord(options)
-	h := optionHeaders(o)
-	return bodyResponseView(o, 200, h, textBodyValue(b.String(), contentTypeOf(o, h, "application/json")))
+	return ResponseJsonString(b.String(), options)
 }
 
 func ResponseUrlParams(params, options Value) Value {
