@@ -296,4 +296,6 @@ server would, a missing route with 404.
 `HttpApi.openapi api` is the OpenAPI 3.1 document, every schema written by
 the strict exporter; a part without an exact form is an `ExportError`
 naming `group.endpoint.part -> field`. `flick schema export Module.api
---target openapi-3.1 --out openapi.json` writes the same document.
+--target openapi-3.1 --out openapi.json` writes the same document. See
+[Independent client and server releases](../../handbook/independent-releases/)
+for bidirectional compatibility checks and rollbacks.

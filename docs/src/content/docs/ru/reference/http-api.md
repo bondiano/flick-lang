@@ -1,6 +1,6 @@
 ---
 title: "Типизированные HTTP API"
-source_hash: 7515c1c7e5c12197
+source_hash: bada67c2ed9f5f32
 ---
 
 `HttpApi` позволяет описать HTTP API значениями программы: эндпоинты
@@ -310,4 +310,6 @@ let server = Http.Server.serve options app
 точно, экспорт завершается ошибкой `ExportError` с путём
 `group.endpoint.part -> field`.
 Команда `flick schema export Module.api --target openapi-3.1 --out openapi.json`
-записывает тот же документ.
+записывает тот же документ. См.
+[Независимые выпуски клиента и сервера](../../handbook/independent-releases/)
+о проверке совместимости и откате.

@@ -211,3 +211,9 @@ frontend on the js target, rendered with React:
 | API, in process | `server/test/…/ApiTest.fl` | `flick test` (Docker) |
 | API, over HTTP | RealWorld Hurl | `flick run api`, `just conduit-api` |
 | frontend | RealWorld Playwright, `fullstack` mode | `flick run e2e`, `just conduit-e2e` |
+| independent releases | `tools/http-compat`, `compat/` (4-pair matrix + live migration & rollback) | `just conduit-compat` |
+
+See the [independent client and server releases handbook](../../docs/src/content/docs/handbook/independent-releases.md)
+and [`tools/http-compat/README.md`](../../tools/http-compat/README.md) for the
+supported client/server matrix, expand-cutover-contract order, declared
+`v2-bridge` rollback floor, and redacted CI evidence bundle.
