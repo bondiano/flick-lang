@@ -1,0 +1,84 @@
+// Quantified superclass constraints: missing obligations, strict overlap,
+// Paterson termination, class cycles, and rejection outside superclass position.
+module App.QuantifiedSuperclasses exposing (..)
+
+class (forall m. Monad m => Monad (t m)) => MonadTrans t =
+  lift : forall m a. Monad m => m a -> t m a
+
+type BadT (m : Type -> Type) a = BadT (m a)
+
+// Missing `Monad (BadT m)` obligation reports C001 on the `instance` declaration.
+instance MonadTrans BadT =
+  let lift ma = BadT ma
+
+// Conflicting quantified evidence paths: two distinct quantified givens matching `Monad (t m)`.
+class (forall m. Applicative m => Monad (t m)) => AltTrans t =
+  alt_lift : forall m a. Applicative m => m a -> t m a
+
+conflict_two_quant : (MonadTrans t, AltTrans t, Monad m) => m Int -> t m Int
+let conflict_two_quant ma = do {
+  x <- lift ma
+  pure (x + 1)
+}
+
+// Conflicting quantified evidence paths: quantified given overlapping a matching global instance.
+type BoxT (m : Type -> Type) a = BoxT (m a)
+
+instance Functor m => Functor (BoxT m) =
+  let map f (BoxT ma) = BoxT (map f ma)
+
+instance Applicative m => Applicative (BoxT m) =
+  let pure x = BoxT (pure x)
+  let map2 f (BoxT a) (BoxT b) = BoxT (map2 f a b)
+
+instance Monad m => Monad (BoxT m) =
+  let flat_map f (BoxT ma) = BoxT (flat_map (fun a -> match f a with | BoxT mb -> mb) ma)
+
+instance MonadTrans BoxT =
+  let lift ma = BoxT ma
+
+conflict_quant_global : (MonadTrans BoxT, Monad m) => m Int -> BoxT m Int
+let conflict_quant_global ma = do {
+  x <- lift ma
+  pure (x + 1)
+}
+
+// Non-terminating quantified superclass premise (Paterson C007).
+class (forall m. Monad (t m) => Monad (t m)) => GrowTrans t =
+  grow_tag : String
+
+// Class superclass cycle through quantified superclass head (C008).
+class Wrap (m : Type -> Type) =
+  wrap_tag : String
+
+class (forall m. Wrap m => CycleB t m) => CycleA t =
+  cycle_a : String
+
+class CycleA t => CycleB t (m : Type -> Type) =
+  cycle_b : String
+
+// Quantified constraints are rejected outside class superclass positions (T002).
+bad_fn : (forall m. Monad m => Monad (t m)) => Int -> Int
+let bad_fn x = x
+
+class Tag a =
+  tag : a -> String
+
+type Holder (t : (Type -> Type) -> Type -> Type) = Holder Int
+
+instance (forall m. Monad m => Monad (t m)) => Tag (Holder t) =
+  let tag _ = "holder"
+
+type GadtBox (t : (Type -> Type) -> Type -> Type) =
+  | (forall m. Monad m => Monad (t m)) => MkGadtBox Int : GadtBox t
+
+//~ FLICK-C001 @11:1-12:24 `MonadTrans BadT` needs quantified superclass `Monad m => Monad (BadT m)`, but cannot deduce `Monad (BadT m)`
+//~ FLICK-C003 @20:5-20:7 conflicting evidence for `Monad (t m)`
+//~ FLICK-C003 @21:3-21:7 conflicting evidence for `Applicative (t m)`
+//~ FLICK-C003 @42:5-42:7 conflicting evidence for `Monad (BoxT m)`
+//~ FLICK-C003 @43:3-43:7 conflicting evidence for `Applicative (BoxT m)`
+//~ FLICK-C007 @47:1-48:20 quantified superclass premise `Monad (t m)` is not smaller than the head `Monad (t m)`
+//~ FLICK-C008 @54:1-55:19 the superclasses of `CycleA` lead back to it: CycleA -> CycleB -> CycleA
+//~ FLICK-T002 @61:11-61:43 quantified constraint `Monad m => Monad (t m)` is only allowed as a class superclass
+//~ FLICK-T002 @69:11-69:43 quantified constraint `Monad m => Monad (t m)` is only allowed as a class superclass
+//~ FLICK-T002 @73:6-73:38 quantified constraint `Monad m => Monad (t m)` is only allowed as a class superclass

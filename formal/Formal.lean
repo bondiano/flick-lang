@@ -186,6 +186,7 @@ import Formal.Elab.CoreCaseK
 import Formal.Elab.CoreDict
 import Formal.Elab.CoreT6a
 import Formal.Elab.CoreEval
+import Formal.Elab.QuantSuper
 import Formal.Elab.CoreDictRun
 import Formal.Elab.CoreDictSem
 import Formal.Elab.CoreCg

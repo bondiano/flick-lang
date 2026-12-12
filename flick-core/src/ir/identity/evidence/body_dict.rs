@@ -10,8 +10,9 @@ use crate::iface::{Decl, Entity, Namespace};
 use crate::types::{Binder, Type};
 
 use super::encode::{
-    NODE_TAG_FIELD, NODE_TAG_GIVEN, NODE_TAG_INSTANCE, NODE_TAG_OPENED, NODE_TAG_PRIMITIVE,
-    NODE_TAG_SITE, NODE_TAG_STRUCTURAL, NODE_TAG_SUPER, NODE_TAG_VALUE,
+    NODE_TAG_APPLY, NODE_TAG_FIELD, NODE_TAG_GIVEN, NODE_TAG_INSTANCE, NODE_TAG_LAMBDA,
+    NODE_TAG_OPENED, NODE_TAG_PRIMITIVE, NODE_TAG_SITE, NODE_TAG_STRUCTURAL, NODE_TAG_SUPER,
+    NODE_TAG_VALUE,
 };
 use super::validate_module_id_from_provenance;
 use crate::ir::identity::cbor::CborValue;
@@ -147,6 +148,106 @@ pub fn substitutions_for_binders(
         .collect()
 }
 
+struct BodyDictCtx<'a> {
+    origins: &'a BTreeMap<String, String>,
+    locals: &'a [String],
+    references: &'a mut BTreeSet<ValueId>,
+    instance_references: &'a mut BTreeSet<ValueId>,
+}
+
+impl BodyDictCtx<'_> {
+    fn encode(&mut self, dict: &Dict, givens: &[String]) -> Result<CborValue, NonCanonical> {
+        Ok(match dict {
+            Dict::Instance { module, name, args } => {
+                let id = ValueId::new(self.origins, module, name)
+                    .ok_or_else(|| NonCanonical::MissingProvenance(module.to_owned()))?;
+                let wire = id.wire();
+                self.instance_references.insert(id);
+                let encoded_args = self.encode_many(args, givens)?;
+                tagged(NODE_TAG_INSTANCE, [wire, CborValue::Array(encoded_args)])
+            }
+            Dict::Given(name) => tagged(
+                NODE_TAG_GIVEN,
+                [CborValue::Unsigned(de_bruijn_pos(givens, name)?)],
+            ),
+            Dict::Value { module, name } => {
+                let id = ValueId::new(self.origins, module, name)
+                    .ok_or_else(|| NonCanonical::MissingProvenance(module.to_owned()))?;
+                let wire = id.wire();
+                self.references.insert(id);
+                tagged(NODE_TAG_VALUE, [wire])
+            }
+            Dict::Opened { binder, field } => tagged(
+                NODE_TAG_OPENED,
+                [
+                    CborValue::Unsigned(de_bruijn_pos(self.locals, binder)?),
+                    field.as_str().into(),
+                ],
+            ),
+            Dict::Field(local) => tagged(
+                NODE_TAG_FIELD,
+                [CborValue::Unsigned(de_bruijn_pos(self.locals, local)?)],
+            ),
+            Dict::Super { dict, class } => tagged(
+                NODE_TAG_SUPER,
+                [self.encode(dict, givens)?, class.as_str().into()],
+            ),
+            Dict::Lambda { params, body } => {
+                let mut inner_givens = givens.to_vec();
+                inner_givens.extend(params.iter().cloned());
+                let arity = u64::try_from(params.len()).map_err(|_| {
+                    NonCanonical::InvalidIdentity("quantified dictionary arity overflow".into())
+                })?;
+                tagged(
+                    NODE_TAG_LAMBDA,
+                    [
+                        CborValue::Unsigned(arity),
+                        self.encode(body, &inner_givens)?,
+                    ],
+                )
+            }
+            Dict::Apply { func, args } => {
+                let encoded_func = self.encode(func, givens)?;
+                let encoded_args = self.encode_many(args, givens)?;
+                tagged(
+                    NODE_TAG_APPLY,
+                    [encoded_func, CborValue::Array(encoded_args)],
+                )
+            }
+            Dict::Structural { class, fields } => {
+                let encoded_fields = self.encode_many(fields, givens)?;
+                tagged(
+                    NODE_TAG_STRUCTURAL,
+                    [class.as_str().into(), CborValue::Array(encoded_fields)],
+                )
+            }
+            Dict::Primitive { constraint, labels } => {
+                let labels = normalize_labels(labels)
+                    .into_iter()
+                    .map(CborValue::Text)
+                    .collect();
+                tagged(
+                    NODE_TAG_PRIMITIVE,
+                    [constraint.as_str().into(), CborValue::Array(labels)],
+                )
+            }
+            Dict::Site { place, definition } => tagged(
+                NODE_TAG_SITE,
+                [place.as_str().into(), definition.as_str().into()],
+            ),
+            Dict::Error => return Err(NonCanonical::ErrorDict),
+        })
+    }
+
+    fn encode_many(
+        &mut self,
+        dicts: &[Dict],
+        givens: &[String],
+    ) -> Result<Vec<CborValue>, NonCanonical> {
+        dicts.iter().map(|d| self.encode(d, givens)).collect()
+    }
+}
+
 /// Encodes a [`Dict`] inside an executable body (`body.rs`), canonicalizing De Bruijn binders,
 /// normalizing `Primitive.labels` in UTF-16 order, rejecting `Dict::Error`, and recording
 /// `Dict::Value` and `Dict::Instance` runtime references.
@@ -158,96 +259,11 @@ pub(in crate::ir::identity) fn encode_dict_for_body(
     references: &mut BTreeSet<ValueId>,
     instance_references: &mut BTreeSet<ValueId>,
 ) -> Result<CborValue, NonCanonical> {
-    Ok(match dict {
-        Dict::Instance { module, name, args } => {
-            let id = ValueId::new(origins, module, name)
-                .ok_or_else(|| NonCanonical::MissingProvenance(module.to_owned()))?;
-            let wire = id.wire();
-            instance_references.insert(id);
-            let encoded_args = args
-                .iter()
-                .map(|arg| {
-                    encode_dict_for_body(
-                        arg,
-                        origins,
-                        givens,
-                        locals,
-                        references,
-                        instance_references,
-                    )
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-            tagged(NODE_TAG_INSTANCE, [wire, CborValue::Array(encoded_args)])
-        }
-        Dict::Given(name) => tagged(
-            NODE_TAG_GIVEN,
-            [CborValue::Unsigned(de_bruijn_pos(givens, name)?)],
-        ),
-        Dict::Value { module, name } => {
-            let id = ValueId::new(origins, module, name)
-                .ok_or_else(|| NonCanonical::MissingProvenance(module.to_owned()))?;
-            let wire = id.wire();
-            references.insert(id);
-            tagged(NODE_TAG_VALUE, [wire])
-        }
-        Dict::Opened { binder, field } => tagged(
-            NODE_TAG_OPENED,
-            [
-                CborValue::Unsigned(de_bruijn_pos(locals, binder)?),
-                field.as_str().into(),
-            ],
-        ),
-        Dict::Field(local) => tagged(
-            NODE_TAG_FIELD,
-            [CborValue::Unsigned(de_bruijn_pos(locals, local)?)],
-        ),
-        Dict::Super { dict, class } => tagged(
-            NODE_TAG_SUPER,
-            [
-                encode_dict_for_body(
-                    dict,
-                    origins,
-                    givens,
-                    locals,
-                    references,
-                    instance_references,
-                )?,
-                class.as_str().into(),
-            ],
-        ),
-        Dict::Structural { class, fields } => {
-            let encoded_fields = fields
-                .iter()
-                .map(|field| {
-                    encode_dict_for_body(
-                        field,
-                        origins,
-                        givens,
-                        locals,
-                        references,
-                        instance_references,
-                    )
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-            tagged(
-                NODE_TAG_STRUCTURAL,
-                [class.as_str().into(), CborValue::Array(encoded_fields)],
-            )
-        }
-        Dict::Primitive { constraint, labels } => {
-            let labels = normalize_labels(labels)
-                .into_iter()
-                .map(CborValue::Text)
-                .collect();
-            tagged(
-                NODE_TAG_PRIMITIVE,
-                [constraint.as_str().into(), CborValue::Array(labels)],
-            )
-        }
-        Dict::Site { place, definition } => tagged(
-            NODE_TAG_SITE,
-            [place.as_str().into(), definition.as_str().into()],
-        ),
-        Dict::Error => return Err(NonCanonical::ErrorDict),
-    })
+    BodyDictCtx {
+        origins,
+        locals,
+        references,
+        instance_references,
+    }
+    .encode(dict, givens)
 }

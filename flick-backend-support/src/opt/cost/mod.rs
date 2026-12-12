@@ -8,6 +8,8 @@
 #[cfg(feature = "typed-ir")]
 mod candidates;
 #[cfg(feature = "typed-ir")]
+mod helpers;
+#[cfg(feature = "typed-ir")]
 mod pass;
 #[cfg(all(test, feature = "typed-ir"))]
 mod tests;

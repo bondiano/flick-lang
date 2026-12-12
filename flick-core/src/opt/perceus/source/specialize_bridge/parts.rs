@@ -51,6 +51,14 @@ pub(super) fn spec_dict_to_ir(dict: &SpecDict, sym_map: &SymbolMap) -> Dict {
             dict: Box::new(spec_dict_to_ir(dict, sym_map)),
             class: class.clone(),
         },
+        SpecDict::Lambda { params, body } => Dict::Lambda {
+            params: params.clone(),
+            body: Box::new(spec_dict_to_ir(body, sym_map)),
+        },
+        SpecDict::Apply { func, args } => Dict::Apply {
+            func: Box::new(spec_dict_to_ir(func, sym_map)),
+            args: args.iter().map(|a| spec_dict_to_ir(a, sym_map)).collect(),
+        },
         SpecDict::Structural { class, fields } => Dict::Structural {
             class: class.clone(),
             fields: fields.iter().map(|f| spec_dict_to_ir(f, sym_map)).collect(),

@@ -39,6 +39,17 @@ fn dict(value: &Dict, bound: &BTreeSet<String>, output: &mut BTreeSet<String>) {
             }
         }
         Dict::Super { dict: inner, .. } => dict(inner, bound, output),
+        Dict::Lambda { params, body } => {
+            let mut inner_bound = bound.clone();
+            inner_bound.extend(params.iter().map(|p| given(p)));
+            dict(body, &inner_bound, output);
+        }
+        Dict::Apply { func, args } => {
+            dict(func, bound, output);
+            for argument in args {
+                dict(argument, bound, output);
+            }
+        }
         Dict::Value { .. } | Dict::Primitive { .. } | Dict::Site { .. } | Dict::Error => {}
     }
 }

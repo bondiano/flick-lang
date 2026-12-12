@@ -193,6 +193,7 @@ impl Checker<'_> {
             return Vec::new();
         }
         self.closure(&self.classes.givens)
+            .atomic
             .into_iter()
             .map(|(_, dict)| dict)
             .filter(|dict| matches!(dict, Dict::Given(_) | Dict::Field(_) | Dict::Opened { .. }))
@@ -257,13 +258,30 @@ impl Checker<'_> {
 
 /// Whether `dict` is built from one of the assumptions `outer`.
 fn carries(dict: &Dict, outer: &[Dict]) -> bool {
+    carries_bound(dict, outer, &[])
+}
+
+fn carries_bound(dict: &Dict, outer: &[Dict], bound: &[&str]) -> bool {
+    if let Dict::Given(name) = dict
+        && bound.contains(&name.as_str())
+    {
+        return false;
+    }
     if outer.contains(dict) {
         return true;
     }
     match dict {
-        Dict::Super { dict, .. } => carries(dict, outer),
+        Dict::Super { dict, .. } => carries_bound(dict, outer, bound),
+        Dict::Lambda { params, body } => {
+            let mut inner: Vec<&str> = bound.to_vec();
+            inner.extend(params.iter().map(String::as_str));
+            carries_bound(body, outer, &inner)
+        }
+        Dict::Apply { func, args } => {
+            carries_bound(func, outer, bound) || args.iter().any(|d| carries_bound(d, outer, bound))
+        }
         Dict::Instance { args: dicts, .. } | Dict::Structural { fields: dicts, .. } => {
-            dicts.iter().any(|d| carries(d, outer))
+            dicts.iter().any(|d| carries_bound(d, outer, bound))
         }
         _ => false,
     }

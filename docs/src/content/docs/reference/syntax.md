@@ -496,7 +496,9 @@ index_block = block of: "let" (name { atom_pattern } | pattern) "=" index_block 
 error_decl  = "type" "error" Con { param } ["=" variant] [deriving]
 service     = ("service" | "effect") Con { param } [ "=" operations ]
 operations  = block of: [ "tail" | "abort" | "control" ] signature | let | type_decl
-class       = "class" [context "=>"] Con { param } ["|" fundep { "," fundep }] ["=" class_members]
+class       = "class" [super_ctx "=>"] Con { param } ["|" fundep { "," fundep }] ["=" class_members]
+super_ctx   = super_item | "(" super_item { "," super_item } ")"
+super_item  = type | "(" "forall" { binder } "." context "=>" type ")"
 fundep      = { name } "->" { name }
 instance    = "instance" [context "=>"] type ["=" members]
 members     = block of: signature | let | type_decl
@@ -597,6 +599,10 @@ class Eq a => Hash a =
 
 class Collection c a | c -> a =
   empty : c
+
+class (forall m. Monad m => Monad (t m)) =>
+  MonadTrans (t : (Type -> Type) -> Type -> Type) =
+  lift : forall m a. Monad m => m a -> t m a
 
 instance Show Shape =
   let show = fun

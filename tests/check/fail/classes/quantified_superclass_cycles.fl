@@ -1,0 +1,44 @@
+// Self-cycles and mutual instance superclass cycles through quantified superclasses.
+module App.QuantifiedSuperclassCycles exposing (..)
+
+class Wrap (m : Type -> Type) =
+  wrap_tag : String
+
+class (forall m. Wrap m => Q (t m)) => P t =
+  p_tag : String
+
+class Q (f : Type -> Type) =
+  q_tag : String
+
+class (forall m. Wrap m => S (t m)) => R t =
+  r_tag : String
+
+class S (f : Type -> Type) =
+  s_tag : String
+
+// Direct self-cycle: `P LoopT` is excluded while checking its own quantified superclass.
+type LoopT (m : Type -> Type) a = LoopT (m a)
+
+instance (P LoopT, Wrap m) => Q (LoopT m) =
+  let q_tag = "q"
+
+instance P LoopT =
+  let p_tag = "p"
+
+// Mutual instance superclass cycle: `P BoxT` depends on `R BoxT` and vice versa.
+type BoxT (m : Type -> Type) a = BoxT (m a)
+
+instance (R BoxT, Wrap m) => Q (BoxT m) =
+  let q_tag = "q"
+
+instance (P BoxT, Wrap m) => S (BoxT m) =
+  let s_tag = "s"
+
+instance P BoxT =
+  let p_tag = "p"
+
+instance R BoxT =
+  let r_tag = "r"
+
+//~ FLICK-C001 @25:1-26:18 `P LoopT` needs quantified superclass `Wrap m => Q (LoopT m)`, but cannot deduce `P LoopT`
+//~ FLICK-C008 @37:1-38:18 the superclass dictionaries of `P BoxT` form a cycle: P BoxT -> R BoxT -> P BoxT

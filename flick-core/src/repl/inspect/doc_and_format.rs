@@ -376,7 +376,14 @@ pub(super) fn format_params(params: &[String]) -> String {
 pub(super) fn format_constraints(constraints: &[Type]) -> String {
     match constraints {
         [] => String::new(),
-        [one] => format!("{} => ", show_type(one)),
+        [one] => {
+            let shown = show_type(one);
+            if matches!(one, Type::Forall { .. }) {
+                format!("({shown}) => ")
+            } else {
+                format!("{shown} => ")
+            }
+        }
         many => {
             let joined: Vec<String> = many.iter().map(show_type).collect();
             format!("({}) => ", joined.join(", "))

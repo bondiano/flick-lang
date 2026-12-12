@@ -7,10 +7,10 @@ use crate::ir::{Expr, ExprKind, Lit, Param, Pat, Stage, Stmt};
 use flick_ir::{Dict, TypeRef};
 
 use super::candidates::{CostCallee, CostLookup};
+use super::helpers::{infer_type_args, record_fields_read_at_most_once, subst_local};
 use super::{CostScope, InlineBudget, InlineCost, LocalBinding, ModuleInlineStats, ResultContext};
 use crate::opt::eval::PrimitiveEval;
 use crate::opt::specialize::instantiate;
-use crate::opt::types::match_type;
 use crate::opt::walk::{Arity, respan, size};
 use crate::opt::{devirt, inline, known, shape, simplify_with};
 
@@ -327,6 +327,12 @@ fn dict_is_pure(dict: &Dict, given_uses: usize) -> bool {
             (args.is_empty() || given_uses <= 1) && args.iter().all(|a| dict_is_pure(a, given_uses))
         }
         Dict::Super { dict, .. } => dict_is_pure(dict, given_uses),
+        Dict::Lambda { .. } => given_uses <= 1,
+        Dict::Apply { func, args } => {
+            given_uses <= 1
+                && dict_is_pure(func, given_uses)
+                && args.iter().all(|a| dict_is_pure(a, given_uses))
+        }
         Dict::Given(_)
         | Dict::Value { .. }
         | Dict::Field(_)
@@ -345,6 +351,16 @@ fn count_given_uses(e: &Expr, param: &str) -> usize {
                 args.iter().map(|a| in_dict(a, param)).sum()
             }
             Dict::Super { dict, .. } => in_dict(dict, param),
+            Dict::Lambda { params, body } => {
+                if params.iter().any(|p| p == param) {
+                    0
+                } else {
+                    in_dict(body, param)
+                }
+            }
+            Dict::Apply { func, args } => {
+                in_dict(func, param) + args.iter().map(|a| in_dict(a, param)).sum::<usize>()
+            }
             _ => 0,
         }
     }
@@ -521,62 +537,6 @@ fn used_in_deferred(e: &Expr, name: &str) -> bool {
             inside
         }
     }
-}
-
-fn record_fields_read_at_most_once(body: &Expr, name: &str) -> bool {
-    fn visit(e: &Expr, name: &str, seen: &mut Vec<String>, ok: &mut bool) {
-        if !*ok {
-            return;
-        }
-        if let ExprKind::Field(rec, rf) = &e.kind
-            && matches!(&rec.kind, ExprKind::Local(l) if l == name)
-        {
-            if seen.contains(&rf.label) {
-                *ok = false;
-            } else {
-                seen.push(rf.label.clone());
-            }
-            return;
-        }
-        if matches!(&e.kind, ExprKind::Local(l) if l == name) {
-            *ok = false;
-            return;
-        }
-        e.each_child(&mut |c| visit(c, name, seen, ok));
-    }
-    let mut seen = Vec::new();
-    let mut ok = true;
-    visit(body, name, &mut seen, &mut ok);
-    ok
-}
-
-fn subst_local(e: &mut Expr, name: &str, replacement: &Expr) {
-    if matches!(&e.kind, ExprKind::Local(l) if l == name) {
-        *e = replacement.clone();
-        return;
-    }
-    e.each_child_mut(&mut |c| subst_local(c, name, replacement));
-}
-
-fn infer_type_args(
-    callee: &CostCallee,
-    args: &[&Expr],
-    result_ty: Option<&TypeRef>,
-) -> Vec<TypeRef> {
-    let mut matched = HashMap::new();
-    for (param, arg) in callee.params.iter().zip(args) {
-        if let (Some(pt), Some(at)) = (&param.ty, &arg.ty) {
-            match_type(pt, at, &mut matched);
-        }
-    }
-    if let (Some(bt), Some(rt)) = (&callee.body.ty, result_ty) {
-        match_type(bt, rt, &mut matched);
-    }
-    callee
-        .type_params
-        .iter()
-        .filter_map(|tp| matched.get(tp).cloned())
-        .collect()
 }
 
 fn simplify_trial(

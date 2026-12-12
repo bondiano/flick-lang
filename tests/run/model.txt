@@ -84,6 +84,7 @@ codegen/numbers
 codegen/do_notation
 codegen/applicative_do
 codegen/classes
+codegen/quantified_superclasses
 codegen/repeated_superclass
 codegen/let_else
 codegen/let_mut

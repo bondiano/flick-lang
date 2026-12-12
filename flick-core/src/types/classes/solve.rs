@@ -1,22 +1,22 @@
 //! Instance solver: givens, superclasses, row primitives, structural instances,
 //! and coherence-checked instances under a per-definition step budget.
 
+mod closure;
+mod instances;
 mod overlay;
 
-use super::assumes;
-use crate::diagnostics::codes;
 use std::mem;
 
+use super::assumes;
 use super::matching::{Match, Subst};
-use super::{Dict, RECORD_CLASSES, Wanted, has_metas, split, super_slot, which};
+use super::{Dict, RECORD_CLASSES, Wanted, has_metas, split, which};
 use crate::numeric::{Num, default_num};
 use crate::types::Checker;
 use crate::types::env::Instance;
-use crate::types::gadt::branch::as_field_given;
 use crate::types::generalize::replace_metas;
 use crate::types::lang::{self, Lang};
 use crate::types::passes_dictionary;
-use crate::types::ty::Type;
+use crate::types::ty::{Binder, Type};
 
 #[derive(Debug, Clone)]
 pub enum Outcome {
@@ -26,12 +26,45 @@ pub enum Outcome {
     /// No instance for this part of the constraint asked for; with the
     /// reason when a primitive gives one.
     Missing(Type, Option<String>),
+    /// Two or more conflicting evidence paths match the same constraint (`FLICK-C003`).
+    Conflict(Type, Vec<String>),
     /// The budget ran out along this chain of constraints.
     Budget(Vec<Type>),
 }
 
-/// Assumptions with their dictionaries, superclasses included.
+/// Atomic assumptions with their dictionaries, superclasses included.
 pub type Givens = [(Type, Dict)];
+
+/// One dictionary construction step applied to a quantified superclass base
+/// once its premises are solved.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum QuantStep {
+    /// Apply the quantified dictionary function to the solved premise
+    /// dictionaries at these indices of [`QuantGiven::premises`].
+    Apply(Vec<usize>),
+    /// Project superclass slot `$class` from the current dictionary.
+    Super(String),
+}
+
+/// A quantified superclass assumption derived from a given in scope, including
+/// transitive superclasses of its head.
+#[derive(Debug, Clone)]
+pub struct QuantGiven {
+    pub vars: Vec<Binder>,
+    pub premises: Vec<Type>,
+    pub head: Type,
+    pub base: Dict,
+    pub steps: Vec<QuantStep>,
+    /// Alpha-canonical `Type::Forall` used to deduplicate superclass diamonds.
+    pub canonical: Type,
+}
+
+/// Superclass-closed assumptions in scope: atomic givens and quantified givens.
+#[derive(Debug, Clone, Default)]
+pub struct ClosedGivens {
+    pub atomic: Vec<(Type, Dict)>,
+    pub quant: Vec<QuantGiven>,
+}
 
 impl Checker<'_> {
     /// Solves the constraints that can be solved now; with `report`, every
@@ -88,7 +121,7 @@ impl Checker<'_> {
                     let c = this.canon(&w.constraint);
                     progress |= c != w.constraint;
                     w.constraint = c;
-                    let site = this.call_site(&w.constraint, &givens, w.span);
+                    let site = this.call_site(&w.constraint, &givens.atomic, w.span);
                     let outcome = site.map_or_else(
                         || this.entail(&w.constraint, &givens, &mut Vec::new()),
                         Outcome::Solved,
@@ -234,83 +267,6 @@ impl Checker<'_> {
         self.entail(&c, &givens, &mut Vec::new())
     }
 
-    /// The assumptions with their superclasses, transitively.
-    pub fn closure(&self, givens: &[Type]) -> Vec<(Type, Dict)> {
-        self.closure_with(givens.iter().rev().map(|g| (g, None)))
-    }
-
-    /// Like [`Self::closure`], using the pre-rendered dictionary parameter
-    /// name recorded when each assumption entered scope.
-    pub(in crate::types) fn closure_named(&self, givens: &[(Type, String)]) -> Vec<(Type, Dict)> {
-        self.closure_with(
-            givens
-                .iter()
-                .rev()
-                .map(|(g, name)| (g, Some(name.as_str()))),
-        )
-    }
-
-    fn closure_with<'a>(
-        &self,
-        givens: impl Iterator<Item = (&'a Type, Option<&'a str>)>,
-    ) -> Vec<(Type, Dict)> {
-        fn visit(
-            checker: &Checker<'_>,
-            g: Type,
-            dict: Dict,
-            path: &mut Vec<(String, String)>,
-            out: &mut Vec<(Type, Dict)>,
-        ) {
-            if out.iter().any(|(x, _)| *x == g) {
-                return;
-            }
-            let Some(((module, name), _)) = split(&g) else {
-                out.push((g, dict));
-                return;
-            };
-            if path.iter().any(|(m, n)| m == module && n == name) {
-                return;
-            }
-            path.push((module.to_owned(), name.to_owned()));
-            let supers = checker.supers_of(&g);
-            let index = out.len();
-            out.push((g, dict));
-            for (i, s) in supers.iter().enumerate().rev() {
-                let class = super_slot(&supers, i);
-                let s = checker.canon(s);
-                let dict = Dict::Super {
-                    dict: Box::new(out[index].1.clone()),
-                    class,
-                };
-                visit(checker, s, dict, path, out);
-            }
-            path.pop();
-        }
-
-        let mut out = Vec::new();
-        let mut path = Vec::new();
-        for (g, name) in givens {
-            if let Some((local, c)) = as_field_given(g) {
-                let c = self.canon(c);
-                visit(self, c, Dict::Field(local.to_owned()), &mut path, &mut out);
-                continue;
-            }
-            let g = self.canon(g);
-            let shown = name.map_or_else(|| self.show(&g), str::to_owned);
-            visit(self, g, Dict::Given(shown), &mut path, &mut out);
-        }
-        for (constraint, dict) in self.classes.local.iter().rev() {
-            visit(
-                self,
-                self.canon(constraint),
-                dict.clone(),
-                &mut path,
-                &mut out,
-            );
-        }
-        out
-    }
-
     /// A part of a canonical constraint, canonical again once unknowns in
     /// it may have been solved meanwhile.
     pub(super) fn settled(&self, c: Type) -> Type {
@@ -321,7 +277,7 @@ impl Checker<'_> {
     pub(in crate::types) fn entail(
         &mut self,
         c: &Type,
-        givens: &Givens,
+        givens: &ClosedGivens,
         chain: &mut Vec<Type>,
     ) -> Outcome {
         let limits = self.options.limits;
@@ -338,13 +294,13 @@ impl Checker<'_> {
         outcome
     }
 
-    fn entail_one(&mut self, c: &Type, givens: &Givens, chain: &mut Vec<Type>) -> Outcome {
+    fn entail_one(&mut self, c: &Type, givens: &ClosedGivens, chain: &mut Vec<Type>) -> Outcome {
         let Some(((module, name), args)) = split(c) else {
             // An abstract predicate can only be discharged by the matching
             // assumption. Inference may still discover a concrete class.
             return if !super::predicate_parameter(c) {
                 Outcome::Solved(Dict::Error)
-            } else if let Some((_, dict)) = givens.iter().find(|(given, _)| given == c) {
+            } else if let Some((_, dict)) = givens.atomic.iter().find(|(given, _)| given == c) {
                 Outcome::Solved(dict.clone())
             } else if has_metas(c) {
                 Outcome::Stuck
@@ -361,15 +317,19 @@ impl Checker<'_> {
             !c.contains(&mut |t| matches!(t, Type::Meta(_) | Type::Skolem(_) | Type::Var(_)));
         let key = ground.then(|| c.clone());
         if let Some((_, dict)) = givens
+            .atomic
             .iter()
             .find(|(g, _)| g == c || self.given_serves(c, g) == Match::Yes)
         {
             return Outcome::Solved(dict.clone());
         }
-        if let Some(dict) = key.as_ref().and_then(|k| self.classes.cache.get(k)) {
+        if self.classes.excluding.is_none()
+            && givens.quant.is_empty()
+            && let Some(dict) = key.as_ref().and_then(|k| self.classes.cache.get(k))
+        {
             return Outcome::Solved(dict.clone());
         }
-        if self.improve_by_givens(&module, &name, &args, givens) {
+        if self.improve_by_givens(&module, &name, &args, &givens.atomic) {
             let improved = self.canon(c);
             // an assumption with an error in it unifies yet fixes nothing:
             // that error is reported already
@@ -381,137 +341,30 @@ impl Checker<'_> {
         let outcome = if let Some(class) = which(&RECORD_CLASSES, &module, &name) {
             self.primitive(c, class, &args, givens, chain)
         } else if lang::is(Lang::Detached, &module, &name) {
-            self.detached(c, &args, givens, Lang::Detached)
+            self.detached(c, &args, &givens.atomic, Lang::Detached)
         } else if lang::is(Lang::NoControl, &module, &name) {
-            self.detached(c, &args, givens, Lang::NoControl)
+            self.detached(c, &args, &givens.atomic, Lang::NoControl)
         } else if let Some(class) = Self::is_ownership_class(&module, &name) {
-            self.solve_ownership(c, &args, givens, class)
+            self.solve_ownership(c, &args, &givens.atomic, class)
         } else if Self::structural(&module, &name)
             && matches!(args.first(), Some(Type::Record(_) | Type::Tuple(_)))
         {
-            self.structural_instance(c, givens, chain)
+            if let Some(conflict) =
+                self.structural_quant_conflict(c, (&module, &name), &args, givens)
+            {
+                conflict
+            } else {
+                self.structural_instance(c, givens, chain)
+            }
         } else {
             self.by_instance(c, (&module, &name), &args, givens, chain)
         };
-        if let (Some(key), Outcome::Solved(dict)) = (key, &outcome)
+        if self.classes.excluding.is_none()
+            && let (Some(key), Outcome::Solved(dict)) = (key, &outcome)
             && !assumes(dict)
         {
             self.classes.cache.insert(key, dict.clone());
         }
         outcome
-    }
-
-    fn by_instance(
-        &mut self,
-        c: &Type,
-        class: (&str, &str),
-        args: &[Type],
-        givens: &Givens,
-        chain: &mut Vec<Type>,
-    ) -> Outcome {
-        let instances: Vec<Instance> = self
-            .env
-            .instances()
-            .filter(|i| split(&i.head).is_some_and(|(k, _)| k == class))
-            .cloned()
-            .collect();
-        let signs = self.class_variances(class.0, class.1, args.len());
-        let mut unknown = false;
-        let mut matched: Vec<(&Instance, Subst)> = Vec::new();
-        for instance in &instances {
-            let mut subst = Subst::new();
-            match self.match_head_variance_with_signs(
-                &signs,
-                &instance.vars,
-                &instance.head,
-                args,
-                &mut subst,
-            ) {
-                Match::Yes => matched.push((instance, subst)),
-                Match::Unknown => unknown = true,
-                Match::No => {}
-            }
-        }
-        // Only commit when a unique instance matches and no other instance is
-        // still `Unknown`, so refining a metavariable can never silently switch
-        // the chosen dictionary.
-        if matched.len() == 1 && !unknown {
-            let (instance, subst) = &matched[0];
-            return self.by_context(instance, subst, givens, chain);
-        }
-        if matched.len() > 1 {
-            // Two sibling imported instances can both match only after
-            // `imported_conflicts` has already reported `FLICK-C003`; avoid
-            // cascading a misleading `FLICK-C002` at every call site.
-            let already_overlapping = matched.iter().any(|(instance, _)| {
-                self.diagnostics
-                    .iter()
-                    .any(|d| d.code == codes::C003 && d.message.contains(&instance.name))
-            });
-            if already_overlapping {
-                return Outcome::Solved(Dict::Error);
-            }
-            unknown = true;
-        }
-        if self.improve_by_instances(&instances, class, args) {
-            let c = self.canon(c);
-            return self.entail(&c, givens, chain);
-        }
-        // an assumption may still apply once the unknown types are known
-        unknown |= givens
-            .iter()
-            .any(|(g, _)| self.given_serves(c, g) == Match::Unknown);
-        if unknown {
-            Outcome::Stuck
-        } else {
-            Outcome::Missing(c.clone(), None)
-        }
-    }
-
-    fn by_context(
-        &mut self,
-        instance: &Instance,
-        subst: &Subst,
-        givens: &Givens,
-        chain: &mut Vec<Type>,
-    ) -> Outcome {
-        let mut contexts: Vec<(Type, Option<Dict>)> = instance
-            .context
-            .iter()
-            .map(|context| (context.substitute(subst), None))
-            .collect();
-        loop {
-            let mut progress = false;
-            let mut stuck = false;
-            for (context, dict) in &mut contexts {
-                if dict.is_some() {
-                    continue;
-                }
-                let c = self.canon(context);
-                progress |= c != *context;
-                *context = c;
-                match self.entail(context, givens, chain) {
-                    Outcome::Solved(solved) => {
-                        *dict = Some(solved);
-                        progress = true;
-                    }
-                    Outcome::Stuck => stuck = true,
-                    other => return other,
-                }
-            }
-            if !stuck {
-                return Outcome::Solved(Dict::Instance {
-                    module: instance.module.clone(),
-                    name: instance.name.clone(),
-                    args: contexts.into_iter().filter_map(|(_, dict)| dict).collect(),
-                });
-            }
-            progress |= contexts
-                .iter()
-                .any(|(context, dict)| dict.is_none() && self.canon(context) != *context);
-            if !progress {
-                return Outcome::Stuck;
-            }
-        }
     }
 }

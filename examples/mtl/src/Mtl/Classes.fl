@@ -7,7 +7,7 @@ module Mtl.Classes exposing (
   MonadError(..),
 )
 
-class MonadTrans (t : (Type -> Type) -> Type -> Type) =
+class (forall m. Monad m => Monad (t m)) => MonadTrans (t : (Type -> Type) -> Type -> Type) =
   lift : forall c m a. Monad m => (m a)^c -> (t m a)^c
 
 class Monad m => MonadState (m : Type -> Type) s | m -> s =

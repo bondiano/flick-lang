@@ -272,7 +272,15 @@ fn collect_dict_modules(dict: &Dict, out: &mut BTreeSet<String>) {
         Dict::Value { module, .. } => {
             out.insert(module.clone());
         }
-        Dict::Super { dict, .. } => collect_dict_modules(dict, out),
+        Dict::Super { dict, .. } | Dict::Lambda { body: dict, .. } => {
+            collect_dict_modules(dict, out);
+        }
+        Dict::Apply { func, args } => {
+            collect_dict_modules(func, out);
+            for arg in args {
+                collect_dict_modules(arg, out);
+            }
+        }
         Dict::Structural { fields, .. } => {
             for field in fields {
                 collect_dict_modules(field, out);

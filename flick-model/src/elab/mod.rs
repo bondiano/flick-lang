@@ -10,16 +10,19 @@
 //!   [`crate::check::Checker`] type-checks under `LeLive.dict` and `SafeUse`,
 //! - symmetric K1' overlap checking ([`instances_overlap`], [`check_coherence`]).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 mod matching;
 mod overlap;
+mod quantified;
 mod sub;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod tests_coherence;
+#[cfg(test)]
+mod tests_quantified;
 
 pub use matching::match_instance;
 pub use overlap::instances_overlap;
@@ -28,7 +31,8 @@ pub use sub::{caps_sub, reach_of, subst_type, ty_le};
 use crate::decls::Decls;
 use crate::syntax::{Name, Path, Term};
 use crate::types::{Caps, Kind, Row, Scheme, Stage, Type};
-use crate::variance::Sign;
+use crate::variance::{Sign, occurs};
+use quantified::{QuantGiven, QuantStep, canonical_quant, expand_quant_givens, subst_quant_scheme};
 use sub::strip_outer_caps;
 /// Maximum entailment recursion depth (matches K5 well-foundedness guard).
 const MAX_ENTAIL_DEPTH: usize = 64;
@@ -181,15 +185,22 @@ pub(super) fn serves_args(
         })
 }
 
-/// Transitive superclass closure `Clo` of the given constraints.
-fn expand_givens(decls: &Decls, givens: &[(Name, Constraint)]) -> Vec<(Term, Constraint)> {
-    let mut out: Vec<(Term, Constraint)> = givens
+struct ClosedGivens {
+    atomic: Vec<(Term, Constraint)>,
+    quant: Vec<QuantGiven>,
+}
+
+/// Transitive superclass closure `Clo` of the given constraints, including
+/// quantified superclasses and their transitive superclasses.
+fn expand_givens(decls: &Decls, givens: &[(Name, Constraint)]) -> ClosedGivens {
+    let mut atomic: Vec<(Term, Constraint)> = givens
         .iter()
         .map(|(x, c)| (Term::Var(x.clone()), c.clone()))
         .collect();
+    let mut quant: Vec<QuantGiven> = Vec::new();
     let mut i = 0;
-    while i < out.len() {
-        let (term, c) = out[i].clone();
+    while i < atomic.len() {
+        let (term, c) = atomic[i].clone();
         i += 1;
         let Some(class) = decls.classes.get(&c.class) else {
             continue;
@@ -207,23 +218,53 @@ fn expand_givens(decls: &Decls, givens: &[(Name, Constraint)]) -> Vec<(Term, Con
             let Some(slot) = class.super_slot(slot_idx) else {
                 continue;
             };
+            let field = Name::from(format!("${slot}"));
+            let proj = Term::Field(Rc::new(term.clone()), field);
+            if let Type::Forall(scheme) = sup_ty {
+                let avoid = HashSet::new();
+                if let Some((vars, premises, head)) =
+                    subst_quant_scheme(decls, scheme, &sigma, &avoid)
+                {
+                    let canonical = canonical_quant(decls, &vars, &premises, &head);
+                    if !quant.iter().any(|existing| existing.canonical == canonical) {
+                        let steps = if premises.is_empty() {
+                            Vec::new()
+                        } else {
+                            vec![QuantStep::Apply((0..premises.len()).collect())]
+                        };
+                        quant.push(QuantGiven {
+                            vars,
+                            premises,
+                            head,
+                            base: proj,
+                            steps,
+                            canonical,
+                        });
+                    }
+                }
+                continue;
+            }
             let Some(sup_c) = Constraint::from_dict_type(&subst_type(decls, sup_ty, &sigma)) else {
                 continue;
             };
-            if !out.iter().any(|(_, existing)| existing == &sup_c) {
-                let proj = Term::Field(Rc::new(term.clone()), Name::from(slot));
-                out.push((proj, sup_c));
+            if !atomic.iter().any(|(_, existing)| existing == &sup_c) {
+                atomic.push((proj, sup_c));
             }
         }
     }
-    out
+
+    expand_quant_givens(decls, &mut quant);
+    ClosedGivens { atomic, quant }
 }
 
-/// Order-independent B1 dictionary entailment (`Ent.given` + `Ent.inst`).
+/// Order-independent B1 dictionary entailment (`Ent.given` + `Ent.inst`),
+/// extended with quantified superclasses and strict overlap rejection.
 ///
-/// Checks superclass-closed givens first, then searches all declared instances
-/// of `query.class` in `decls`. If more than one instance matches under
-/// [`serves`], returns [`ElabError::Ambiguous`] regardless of declaration order.
+/// Checks superclass-closed atomic givens first, then matches both quantified
+/// superclass givens and all declared instances of `query.class` in `decls`.
+/// If more than one candidate matches (including a quantified given overlapping
+/// a global instance or another distinct quantified given), returns
+/// [`ElabError::Ambiguous`] regardless of declaration order.
 pub fn entail(
     decls: &Decls,
     givens: &[(Name, Constraint)],
@@ -236,7 +277,7 @@ pub fn entail(
 
 fn entail_inner(
     decls: &Decls,
-    givens: &[(Term, Constraint)],
+    givens: &ClosedGivens,
     instances: &[InstanceDecl],
     query: &Constraint,
     depth: usize,
@@ -244,30 +285,67 @@ fn entail_inner(
     if depth >= MAX_ENTAIL_DEPTH {
         return Err(ElabError::DepthLimit(query.clone()));
     }
-    if let Some((term, _)) = givens.iter().find(|(_, c)| serves(decls, query, c)) {
+    if let Some((term, _)) = givens.atomic.iter().find(|(_, c)| serves(decls, query, c)) {
         return Ok(term.clone());
     }
-    let mut matches: Vec<(&InstanceDecl, TypeSubst)> = Vec::new();
-    for inst in instances {
-        if let Some(sigma) = match_instance(decls, inst, query) {
-            matches.push((inst, sigma));
+    let mut quant_matches: Vec<(&QuantGiven, TypeSubst)> = Vec::new();
+    for q in &givens.quant {
+        if let Some(sigma) = matching::match_head(decls, &q.vars, &q.head, query) {
+            let premises_bound = q.vars.iter().all(|(v, _)| {
+                sigma.contains_key(v)
+                    || !q
+                        .premises
+                        .iter()
+                        .any(|p| p.args.iter().any(|a| occurs(v, a)))
+            });
+            if premises_bound {
+                quant_matches.push((q, sigma));
+            }
         }
     }
-    match matches.len() {
+    let mut inst_matches: Vec<(&InstanceDecl, TypeSubst)> = Vec::new();
+    for inst in instances {
+        if let Some(sigma) = match_instance(decls, inst, query) {
+            inst_matches.push((inst, sigma));
+        }
+    }
+    match quant_matches.len() + inst_matches.len() {
         0 => Err(ElabError::NoInstance(query.clone())),
         1 => {
-            let (inst, sigma) = &matches[0];
-            let mut ctx_terms = Vec::with_capacity(inst.context.len());
-            for c in &inst.context {
-                let sub_q = c.subst(decls, sigma);
-                ctx_terms.push(entail_inner(decls, givens, instances, &sub_q, depth + 1)?);
+            if let Some((q, sigma)) = quant_matches.into_iter().next() {
+                let mut solved = Vec::with_capacity(q.premises.len());
+                for p in &q.premises {
+                    let sub_q = p.subst(decls, &sigma);
+                    solved.push(entail_inner(decls, givens, instances, &sub_q, depth + 1)?);
+                }
+                let mut acc = q.base.clone();
+                for step in &q.steps {
+                    acc = match step {
+                        QuantStep::Apply(indices) => {
+                            Term::apps(acc, indices.iter().map(|&idx| solved[idx].clone()))
+                        }
+                        QuantStep::Super(slot) => Term::Field(Rc::new(acc), slot.clone()),
+                    };
+                }
+                Ok(acc)
+            } else {
+                let (inst, sigma) = &inst_matches[0];
+                let mut ctx_terms = Vec::with_capacity(inst.context.len());
+                for c in &inst.context {
+                    let sub_q = c.subst(decls, sigma);
+                    ctx_terms.push(entail_inner(decls, givens, instances, &sub_q, depth + 1)?);
+                }
+                Ok(Term::apps(Term::Global(inst.name.clone()), ctx_terms))
             }
-            Ok(Term::apps(Term::Global(inst.name.clone()), ctx_terms))
         }
-        _ => Err(ElabError::Ambiguous(
-            query.clone(),
-            matches.into_iter().map(|(i, _)| i.name.clone()).collect(),
-        )),
+        _ => {
+            let mut candidates: Vec<Path> = quant_matches
+                .into_iter()
+                .map(|(q, _)| Path::new("$quant", &q.head.class.name))
+                .collect();
+            candidates.extend(inst_matches.into_iter().map(|(i, _)| i.name.clone()));
+            Err(ElabError::Ambiguous(query.clone(), candidates))
+        }
     }
 }
 

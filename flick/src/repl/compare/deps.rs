@@ -169,6 +169,13 @@ fn collect_dict_refs(dict: &Dict, out: &mut BTreeSet<(String, String)>) {
             }
         }
         Dict::Super { dict, .. } => collect_dict_refs(dict, out),
+        Dict::Lambda { body, .. } => collect_dict_refs(body, out),
+        Dict::Apply { func, args } => {
+            collect_dict_refs(func, out);
+            for arg in args {
+                collect_dict_refs(arg, out);
+            }
+        }
         Dict::Field(_)
         | Dict::Opened { .. }
         | Dict::Given(_)

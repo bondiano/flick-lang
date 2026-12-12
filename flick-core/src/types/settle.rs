@@ -177,6 +177,8 @@ impl Checker<'_> {
         match dict {
             Dict::Given(_)
             | Dict::Super { .. }
+            | Dict::Lambda { .. }
+            | Dict::Apply { .. }
             | Dict::Field(_)
             | Dict::Value { .. }
             | Dict::Opened { .. } => true,

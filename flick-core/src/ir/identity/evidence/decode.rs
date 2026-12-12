@@ -5,9 +5,10 @@ use std::cmp::Ordering;
 use flick_ir::cmp_utf16;
 
 use super::encode::{
-    NODE_TAG_FIELD, NODE_TAG_GIVEN, NODE_TAG_INSTANCE, NODE_TAG_OPENED, NODE_TAG_PRIMITIVE,
-    NODE_TAG_SITE, NODE_TAG_STRUCTURAL, NODE_TAG_STRUCTURAL_RECORD, NODE_TAG_SUPER, NODE_TAG_VALUE,
-    WITNESS_TAG_FUNDEP, WITNESS_TAG_RELATION, WITNESS_TAG_TYPE_EQ,
+    NODE_TAG_APPLY, NODE_TAG_FIELD, NODE_TAG_GIVEN, NODE_TAG_INSTANCE, NODE_TAG_LAMBDA,
+    NODE_TAG_OPENED, NODE_TAG_PRIMITIVE, NODE_TAG_SITE, NODE_TAG_STRUCTURAL,
+    NODE_TAG_STRUCTURAL_RECORD, NODE_TAG_SUPER, NODE_TAG_VALUE, WITNESS_TAG_FUNDEP,
+    WITNESS_TAG_RELATION, WITNESS_TAG_TYPE_EQ,
 };
 use super::model::{CanonicalEvidence, CanonicalEvidenceNode, CanonicalWitness, InstanceId};
 use crate::ir::identity::address::EvidenceHash;
@@ -276,10 +277,38 @@ fn decode_node(value: &CborValue) -> Result<CanonicalEvidenceNode, CborError> {
             class_val,
             fields_val,
         ] => decode_structural_record_node(class_val, fields_val),
+        [CborValue::Unsigned(NODE_TAG_LAMBDA), arity_val, body_val] => {
+            decode_lambda_node(arity_val, body_val)
+        }
+        [CborValue::Unsigned(NODE_TAG_APPLY), func_val, args_val] => {
+            decode_apply_node(func_val, args_val)
+        }
         _ => Err(CborError::InvalidSemanticValue(
             "invalid CanonicalEvidenceNode tag or arity",
         )),
     }
+}
+
+fn decode_lambda_node(
+    arity_val: &CborValue,
+    body_val: &CborValue,
+) -> Result<CanonicalEvidenceNode, CborError> {
+    Ok(CanonicalEvidenceNode::Lambda {
+        arity: expect_u64(arity_val, "expected unsigned Lambda arity")?,
+        body: Box::new(decode_node(body_val)?),
+    })
+}
+
+fn decode_apply_node(
+    func_val: &CborValue,
+    args_val: &CborValue,
+) -> Result<CanonicalEvidenceNode, CborError> {
+    let func = Box::new(decode_node(func_val)?);
+    let args = expect_array(args_val, "expected Apply args array")?
+        .iter()
+        .map(decode_node)
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(CanonicalEvidenceNode::Apply { func, args })
 }
 
 pub(super) fn decode_evidence(

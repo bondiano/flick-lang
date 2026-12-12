@@ -8,7 +8,7 @@ use std::collections::HashSet;
 use std::mem;
 
 use super::via::ViaPending;
-use super::{NUMERIC_CLASSES, RECORD_CLASSES, split, vars, which};
+use super::{NUMERIC_CLASSES, RECORD_CLASSES, split, super_head, vars, which};
 use crate::diagnostics::{Diagnostic, codes};
 use crate::resolve;
 use crate::source::Span;
@@ -39,7 +39,9 @@ pub struct Declared<'n> {
 }
 
 impl<'n> Checker<'_> {
-    /// Superclasses must not lead back to their class.
+    /// Superclasses must not lead back to their class, and quantified
+    /// superclasses must have a valid concrete class head and satisfy
+    /// Paterson-style termination.
     pub fn declare_classes(&mut self, decls: &[&Node]) {
         let module = self.env.module.clone();
         let classes: Vec<(String, Span)> = decls
@@ -47,6 +49,14 @@ impl<'n> Checker<'_> {
             .filter(|d| d.kind == K::ClassDecl)
             .filter_map(|d| Some((self.con_token(d)?, self.span(d))))
             .collect();
+        for (name, span) in &classes {
+            let supers = self.class_info(&module, name).map_or_default(|i| i.supers);
+            for s in &supers {
+                if matches!(s, Type::Forall { .. }) {
+                    self.validate_quantified_superclass(name, s, *span);
+                }
+            }
+        }
         let edges: Vec<Vec<usize>> = classes
             .iter()
             .map(|(name, _)| {
@@ -55,7 +65,7 @@ impl<'n> Checker<'_> {
                     .unwrap_or_default()
                     .iter()
                     .filter_map(|s| {
-                        let ((m, n), _) = split(s)?;
+                        let ((m, n), _) = split(super_head(s))?;
                         (m == module).then(|| classes.iter().position(|(c, _)| c == n))?
                     })
                     .collect()
@@ -360,7 +370,7 @@ impl<'n> Checker<'_> {
     }
 
     /// Type-variable dependencies from the context and its superclasses.
-    fn coverage_rules(&self, context: &[Type]) -> Vec<(Vec<String>, Vec<String>)> {
+    pub(super) fn coverage_rules(&self, context: &[Type]) -> Vec<(Vec<String>, Vec<String>)> {
         fn visit(
             checker: &Checker<'_>,
             constraint: &Type,

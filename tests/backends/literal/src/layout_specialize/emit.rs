@@ -167,6 +167,13 @@ fn collect_dict_deps(dict: &SpecDict, out: &mut BTreeSet<SymbolId>) {
             }
         }
         SpecDict::Super { dict, .. } => collect_dict_deps(dict, out),
+        SpecDict::Lambda { body, .. } => collect_dict_deps(body, out),
+        SpecDict::Apply { func, args } => {
+            collect_dict_deps(func, out);
+            for a in args {
+                collect_dict_deps(a, out);
+            }
+        }
         SpecDict::Structural { fields, .. } => {
             for f in fields {
                 collect_dict_deps(f, out);
@@ -369,6 +376,20 @@ pub(super) fn emit_dict(dict: &SpecDict) -> String {
         SpecDict::Super { dict, class } => {
             let key = serde_json::to_string(&format!("${class}")).expect("class json");
             format!("({})[{key}]", emit_dict(dict))
+        }
+        SpecDict::Lambda { params, body } => {
+            let mut s = emit_dict(body);
+            for p in params.iter().rev() {
+                s = format!("(({}) => {s})", dict_js_name(p));
+            }
+            s
+        }
+        SpecDict::Apply { func, args } => {
+            let mut s = format!("({})", emit_dict(func));
+            for a in args {
+                let _ = write!(s, "({})", emit_dict(a));
+            }
+            s
         }
         SpecDict::Structural { class, fields } => {
             if class == "Show" {

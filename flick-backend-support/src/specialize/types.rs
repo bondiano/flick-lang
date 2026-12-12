@@ -165,6 +165,8 @@ impl CanonicalDict {
             | Dict::Value { .. }
             | Dict::Opened { .. }
             | Dict::Field(_)
+            | Dict::Lambda { .. }
+            | Dict::Apply { .. }
             | Dict::Error => None,
         }
     }
