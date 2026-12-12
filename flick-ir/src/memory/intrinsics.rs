@@ -7,8 +7,8 @@ use super::{
     ConfigIntrinsic, CronIntrinsic, CryptoIntrinsic, DateTimeIntrinsic, DebugIntrinsic,
     DurationIntrinsic, FixedWidthIntrinsic, FloatIntrinsic, GenIntrinsic, GraphIntrinsic,
     HashIntrinsic, HostServiceIntrinsic, IntIntrinsic, JsonIntrinsic, JsonSchemaIntrinsic,
-    LayerIntrinsic, ListIntrinsic, OutcomeIntrinsic, PathIntrinsic, RecordIntrinsic,
-    RegExpIntrinsic, SchemaIntrinsic, StringIntrinsic,
+    LayerIntrinsic, ListIntrinsic, OutcomeIntrinsic, PathIntrinsic, QueueIntrinsic,
+    RecordIntrinsic, RegExpIntrinsic, SchemaIntrinsic, StringIntrinsic,
 };
 
 /// Platform-independent operations whose host bindings have a known
@@ -172,6 +172,8 @@ pub enum Intrinsic {
     HostService(HostServiceIntrinsic),
     /// Immutable command construction and host execution for the audited CLI ABI.
     Cli(CliIntrinsic),
+    /// Native O(1) amortized ring-buffer `Queue` primitives (`packages/std/src/Queue.fl`).
+    Queue(QueueIntrinsic),
 }
 
 /// The owned operand order is the original binding order, including class

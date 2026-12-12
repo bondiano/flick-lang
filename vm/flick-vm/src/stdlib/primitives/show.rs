@@ -14,74 +14,7 @@ pub fn show_value(heap: &Heap, value: &Value) -> Result<String, Error> {
         Value::UInt64(value) => Ok(value.to_string()),
         Value::Float(value) => Ok(js_number(*value)),
         Value::Float32(value) => Ok(js_number(f64::from(*value))),
-        Value::Object(token) => match &heap.object(token.id)?.data {
-            Data::String(text) => Ok(json_string(text)),
-            Data::Utf16(units) => Ok(show_utf16_string(units)),
-            Data::Bytes(_) => Err(unsupported("primitive show of bytes")),
-            Data::JsonNull => Ok("null".into()),
-            Data::BigDecimal { value, scale } => Ok(decimal_ops::format_decimal(value, *scale)),
-            Data::RegExp { pattern, flags, .. } => Ok(format!("/{pattern}/{flags}")),
-            Data::Duration(d) => Ok(duration_ops::format_duration(d)),
-            Data::BigInt(text) => Ok(format!("{}n", bigint_text(text)?)),
-            Data::Tagged {
-                tag,
-                ordinary_fields,
-                fields,
-                ..
-            } => {
-                tagged_boundary(tag, *ordinary_fields, fields.len())?;
-                if tag.starts_with('$') {
-                    return Err(unsupported("primitive show of collection"));
-                }
-                Ok(tag.rsplit('.').next().unwrap_or(tag).to_owned())
-            }
-            Data::BoxedAggregate { value, .. } => show_value(heap, value),
-            Data::RecoveryResult { .. }
-            | Data::Cause(_)
-            | Data::CauseReason(_)
-            | Data::Defect(_)
-            | Data::ServiceTag { .. }
-            | Data::Layer(_)
-            | Data::ListSlice { .. }
-            | Data::Record(_)
-            | Data::Dictionary(_)
-            | Data::Closure { .. }
-            | Data::Task { .. }
-            | Data::Continuation { .. }
-            | Data::Cell { .. }
-            | Data::Var { .. }
-            | Data::Lazy { .. }
-            | Data::Arena { .. }
-            | Data::Seq(_)
-            | Data::Iterator { .. }
-            | Data::Label(_)
-            | Data::Exit(_)
-            | Data::DateTime(_)
-            | Data::TimeZone(_)
-            | Data::Cron(_)
-            | Data::Graph(_)
-            | Data::GraphWalker(_)
-            | Data::Context(_)
-            | Data::ContextRef { .. }
-            | Data::FiberHandle { .. }
-            | Data::Deferred { .. }
-            | Data::MemoMap { .. }
-            | Data::FiberGroup { .. }
-            | Data::MaskRestore { .. }
-            | Data::MaskedTask { .. }
-            | Data::CachedRunTask { .. }
-            | Data::CachedInvalidateTask { .. }
-            | Data::ExitTask(_)
-            | Data::CapturedEnv { .. }
-            | Data::ForeignHandle { .. }
-            | Data::ForeignCycle { .. }
-            | Data::NativeHandle(_)
-            | Data::CliSpec(_)
-            | Data::CliMulti(_) => Err(unsupported(
-                "primitive show of record or executable/opaque storage",
-            )),
-            Data::ReuseToken { .. } => Err(Error::ReuseTokenEscape),
-        },
+        Value::Object(token) => show_object_data(heap, &heap.object(token.id)?.data),
         Value::Cell(_) | Value::Var(_) | Value::Lazy(_) | Value::Iterator(_) => {
             Err(unsupported("primitive show of cell"))
         }
@@ -100,6 +33,78 @@ pub fn show_value(heap: &Heap, value: &Value) -> Result<String, Error> {
             Ok(tag.rsplit('.').next().unwrap_or(tag).to_owned())
         }
         Value::ReuseNull => Err(Error::ReuseTokenEscape),
+    }
+}
+
+fn show_object_data(heap: &Heap, data: &Data) -> Result<String, Error> {
+    match data {
+        Data::String(text) => Ok(json_string(text)),
+        Data::Utf16(units) => Ok(show_utf16_string(units)),
+        Data::Bytes(_) => Err(unsupported("primitive show of bytes")),
+        Data::JsonNull => Ok("null".into()),
+        Data::BigDecimal { value, scale } => Ok(decimal_ops::format_decimal(value, *scale)),
+        Data::RegExp { pattern, flags, .. } => Ok(format!("/{pattern}/{flags}")),
+        Data::Duration(d) => Ok(duration_ops::format_duration(d)),
+        Data::BigInt(text) => Ok(format!("{}n", bigint_text(text)?)),
+        Data::Tagged {
+            tag,
+            ordinary_fields,
+            fields,
+            ..
+        } => {
+            tagged_boundary(tag, *ordinary_fields, fields.len())?;
+            if tag.starts_with('$') {
+                return Err(unsupported("primitive show of collection"));
+            }
+            Ok(tag.rsplit('.').next().unwrap_or(tag).to_owned())
+        }
+        Data::BoxedAggregate { value, .. } => show_value(heap, value),
+        Data::RecoveryResult { .. }
+        | Data::Cause(_)
+        | Data::CauseReason(_)
+        | Data::Defect(_)
+        | Data::ServiceTag { .. }
+        | Data::Layer(_)
+        | Data::ListSlice { .. }
+        | Data::Record(_)
+        | Data::Dictionary(_)
+        | Data::Closure { .. }
+        | Data::Task { .. }
+        | Data::Continuation { .. }
+        | Data::Cell { .. }
+        | Data::Var { .. }
+        | Data::Lazy { .. }
+        | Data::Arena { .. }
+        | Data::Seq(_)
+        | Data::Iterator { .. }
+        | Data::Label(_)
+        | Data::Exit(_)
+        | Data::DateTime(_)
+        | Data::TimeZone(_)
+        | Data::Cron(_)
+        | Data::Graph(_)
+        | Data::GraphWalker(_)
+        | Data::Context(_)
+        | Data::ContextRef { .. }
+        | Data::FiberHandle { .. }
+        | Data::Deferred { .. }
+        | Data::MemoMap { .. }
+        | Data::FiberGroup { .. }
+        | Data::MaskRestore { .. }
+        | Data::MaskedTask { .. }
+        | Data::CachedRunTask { .. }
+        | Data::CachedInvalidateTask { .. }
+        | Data::ExitTask(_)
+        | Data::CapturedEnv { .. }
+        | Data::ForeignHandle { .. }
+        | Data::ForeignCycle { .. }
+        | Data::NativeHandle(_)
+        | Data::CliSpec(_)
+        | Data::CliMulti(_)
+        | Data::Queue(_) => Err(unsupported(
+            "primitive show of record or executable/opaque storage",
+        )),
+        Data::ReuseToken { .. } => Err(Error::ReuseTokenEscape),
     }
 }
 

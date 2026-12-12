@@ -4,215 +4,157 @@ use flick_ir::BinOp;
 
 use super::super::expr_builder::{ExprBuilder, arm};
 use super::super::{Expr, Pat};
-use super::shared::{
-    empty_status_check, park_take_reg, q_drain_offers_stmt, q_state_pat, q_wake_woken_offers,
-};
+use super::shared::{q_park_take_expr, q_rt, q_wake_offers};
 
 pub(super) fn take_all_template(b: &ExprBuilder) -> Expr {
-    let cons_pat = Pat::List(
-        vec![Pat::Bind(b.name("h"))],
-        Some(Box::new(Pat::Bind(b.name("tl")))),
+    let on_got = b.block(
+        [q_wake_offers(b, b.loc("woken"), true)],
+        b.match_(
+            b.loc("payload"),
+            [arm(
+                b.tup_pat(&["h", "tl"]),
+                b.break_(
+                    "qta",
+                    b.some(b.app2(b.global("NonEmpty", "cons"), b.loc("h"), b.loc("tl"))),
+                ),
+            )],
+        ),
     );
-    let next_state = b.tuple([
-        b.loc("cap"),
-        b.loc("strat"),
-        b.var("v_items"),
-        b.loc("status"),
-        b.var("v_offers"),
-        b.loc("takes"),
-        b.loc("done_d"),
-    ]);
-    let take_non_empty = b.block(
-        [
-            b.var_decl("v_items", b.list(vec![])),
-            b.var_decl("v_offers", b.loc("offers")),
-            b.var_decl("woken_offers", b.list(vec![])),
-            q_drain_offers_stmt(b),
-            b.rset(b.loc("q"), next_state),
-            b.let_("_w", q_wake_woken_offers(b)),
-        ],
-        b.ok(b.some(b.app2(b.global("NonEmpty", "cons"), b.loc("h"), b.loc("tl")))),
-    );
-    let on_empty = empty_status_check(b, b.ok(b.none()), park_take_reg(b));
-    let try_step = b.no_preempt(b.match_(
-        b.rget(b.loc("q")),
+    let step = b.match_(
+        b.app(q_rt(b, "TakeAllStep"), b.loc("q")),
         [arm(
-            q_state_pat(b),
-            b.match_(
-                b.loc("items"),
-                [arm(cons_pat, take_non_empty), arm(Pat::Wild, on_empty)],
+            b.tup_pat(&["tag", "payload", "woken"]),
+            b.if_(
+                b.bin(BinOp::Eq, b.loc("tag"), b.int(0)),
+                on_got,
+                b.if_(
+                    b.bin(BinOp::Eq, b.loc("tag"), b.int(1)),
+                    b.break_("qta", b.none()),
+                    b.if_(
+                        b.bin(BinOp::Eq, b.loc("tag"), b.int(2)),
+                        b.app(b.global("Failure", "rethrow"), b.loc("payload")),
+                        q_park_take_expr(b),
+                    ),
+                ),
             ),
         )],
-    ));
-    let step = b.match_(
-        try_step,
-        [
-            arm(b.ok_pat("res"), b.break_("qta", b.loc("res"))),
-            arm(b.err_pat("td"), b.dawait(b.loc("td"))),
-        ],
     );
     b.lam(&["q"], b.loop_ctrl("qta", step))
 }
 
-fn take_between_take_avail(b: &ExprBuilder) -> Expr {
-    let take_cnt = b.if_(
-        b.bin(BinOp::Lt, b.loc("avail"), b.loc("need")),
-        b.loc("avail"),
-        b.loc("need"),
-    );
-    let next_state = b.tuple([
-        b.loc("cap"),
-        b.loc("strat"),
-        b.var("v_items"),
-        b.loc("status"),
-        b.var("v_offers"),
-        b.loc("takes"),
-        b.loc("done_d"),
-    ]);
-    let enough = b.bin(
-        BinOp::Ge,
-        b.app(b.global("List.Core", "length"), b.var("acc")),
-        b.loc("mn"),
-    );
-    b.block(
+fn take_between_more_gen(b: &ExprBuilder) -> Expr {
+    let yield_chunk =
+        |id: &str, src: Expr| b.let_("_yc", b.for_ctrl(id, "x", src, b.yield_(b.loc("x"))));
+    let on_more = b.block(
         [
-            b.let_("take_cnt", take_cnt),
-            b.let_(
-                "chunk",
-                b.app2(
-                    b.global("List.Core", "take"),
-                    b.loc("take_cnt"),
-                    b.loc("items"),
-                ),
-            ),
-            b.var_decl(
-                "v_items",
-                b.app2(
-                    b.global("List.Core", "drop"),
-                    b.loc("take_cnt"),
-                    b.loc("items"),
-                ),
-            ),
-            b.var_decl("v_offers", b.loc("offers")),
-            b.var_decl("woken_offers", b.list(vec![])),
-            q_drain_offers_stmt(b),
-            b.rset(b.loc("q"), next_state),
-            b.let_("_w", q_wake_woken_offers(b)),
+            q_wake_offers(b, b.loc("w2"), true),
+            yield_chunk("qtby1", b.loc("p2")),
             b.assign(
-                "acc",
-                b.app2(
-                    b.global("List.Core", "append"),
-                    b.var("acc"),
-                    b.loc("chunk"),
+                "got",
+                b.add_i(
+                    b.var("got"),
+                    b.app(b.global("List.Core", "length"), b.loc("p2")),
                 ),
             ),
         ],
-        b.if_(enough, b.ok(b.some(b.some(b.var("acc")))), b.ok(b.none())),
-    )
+        b.if_(
+            b.bin(BinOp::Ge, b.var("got"), b.loc("mn")),
+            b.break_("qtbm", b.unit()),
+            b.unit(),
+        ),
+    );
+    let more_step = b.block(
+        [b.let_("need", b.sub_i(b.loc("mx"), b.var("got")))],
+        b.if_(
+            b.bin(BinOp::Le, b.loc("need"), b.int(0)),
+            b.break_("qtbm", b.unit()),
+            b.match_(
+                b.app2(q_rt(b, "TakeUpTo"), b.loc("need"), b.loc("q")),
+                [arm(
+                    b.tup_pat(&["t2", "p2", "w2"]),
+                    b.if_(
+                        b.bin(BinOp::Eq, b.loc("t2"), b.int(0)),
+                        on_more,
+                        b.if_(
+                            b.bin(BinOp::Eq, b.loc("t2"), b.int(3)),
+                            q_park_take_expr(b),
+                            b.break_("qtbm", b.unit()),
+                        ),
+                    ),
+                )],
+            ),
+        ),
+    );
+    b.gen_strict(b.block(
+        [
+            yield_chunk("qtby0", b.loc("payload")),
+            b.var_decl("got", b.loc("got0")),
+        ],
+        b.loop_ctrl("qtbm", more_step),
+    ))
 }
 
 pub(super) fn take_between_template(b: &ExprBuilder) -> Expr {
-    let done_with_acc = b.match_(
-        b.var("acc"),
+    let on_first_chunk = b.block(
         [
-            arm(
-                Pat::List(vec![], None),
-                empty_status_check(
-                    b,
-                    b.ok(b.some(b.none())),
-                    b.ok(b.some(b.some(b.list(vec![])))),
-                ),
+            q_wake_offers(b, b.loc("woken"), true),
+            b.let_(
+                "got0",
+                b.app(b.global("List.Core", "length"), b.loc("payload")),
             ),
-            arm(Pat::Wild, b.ok(b.some(b.some(b.var("acc"))))),
         ],
-    );
-    let on_open_empty = b.if_(
-        b.bin(BinOp::Ge, b.loc("got"), b.loc("mn")),
-        b.ok(b.some(b.some(b.var("acc")))),
-        park_take_reg(b),
-    );
-    let on_no_avail = b.match_(
-        b.loc("status"),
-        [
-            arm(b.some_pat("_oc"), done_with_acc),
-            arm(Pat::Wild, on_open_empty),
-        ],
-    );
-    let check_need = b.if_(
-        b.bin(BinOp::Le, b.loc("need"), b.int(0)),
-        b.ok(b.some(b.some(b.var("acc")))),
         b.if_(
-            b.bin(BinOp::Gt, b.loc("avail"), b.int(0)),
-            take_between_take_avail(b),
-            on_no_avail,
+            b.bin(BinOp::Ge, b.loc("got0"), b.loc("mn")),
+            b.break_("qtb", b.some(b.loc("payload"))),
+            b.break_("qtb", b.some(take_between_more_gen(b))),
         ),
     );
-    let try_step = b.no_preempt(b.match_(
-        b.rget(b.loc("q")),
-        [arm(
-            q_state_pat(b),
-            b.block(
-                [
-                    b.let_("got", b.app(b.global("List.Core", "length"), b.var("acc"))),
-                    b.let_("need", b.sub_i(b.loc("mx"), b.loc("got"))),
-                    b.let_(
-                        "avail",
-                        b.app(b.global("List.Core", "length"), b.loc("items")),
-                    ),
-                ],
-                check_need,
-            ),
-        )],
-    ));
-    let on_opt_done = b.match_(
-        b.loc("opt_done"),
-        [
-            arm(b.some_pat("res"), b.break_("qtb", b.loc("res"))),
-            arm(Pat::Wild, b.unit()),
-        ],
+    let on_open_empty = b.if_(
+        b.bin(BinOp::Le, b.loc("mn"), b.int(0)),
+        b.break_("qtb", b.some(b.list(vec![]))),
+        q_park_take_expr(b),
     );
     let step = b.match_(
-        try_step,
-        [
-            arm(b.ok_pat("opt_done"), on_opt_done),
-            arm(b.err_pat("td"), b.dawait(b.loc("td"))),
-        ],
+        b.app2(q_rt(b, "TakeUpTo"), b.loc("mx"), b.loc("q")),
+        [arm(
+            b.tup_pat(&["tag", "payload", "woken"]),
+            b.if_(
+                b.bin(BinOp::Eq, b.loc("tag"), b.int(0)),
+                on_first_chunk,
+                b.if_(
+                    b.bin(BinOp::Eq, b.loc("tag"), b.int(1)),
+                    b.break_("qtb", b.none()),
+                    b.if_(
+                        b.bin(BinOp::Eq, b.loc("tag"), b.int(2)),
+                        b.app(b.global("Failure", "rethrow"), b.loc("payload")),
+                        on_open_empty,
+                    ),
+                ),
+            ),
+        )],
     );
-    let body = b.block(
-        [b.var_decl("acc", b.list(vec![]))],
+    let invalid_range = b.bin(
+        BinOp::Or,
+        b.bin(BinOp::Lt, b.loc("mx"), b.loc("mn")),
+        b.bin(BinOp::Le, b.loc("mx"), b.int(0)),
+    );
+    b.lam(
+        &["mn", "mx", "q"],
         b.if_(
-            b.bin(BinOp::Lt, b.loc("mx"), b.loc("mn")),
+            invalid_range,
             b.some(b.list(vec![])),
             b.loop_ctrl("qtb", step),
         ),
-    );
-    b.lam(&["mn", "mx", "q"], body)
+    )
 }
 
 pub(super) fn collect_template(b: &ExprBuilder) -> Expr {
-    let push_x = b.block(
-        [b.assign(
-            "acc",
-            b.app2(
-                b.global("List.Core", "append"),
-                b.var("acc"),
-                b.list([b.loc("x")]),
-            ),
-        )],
-        b.unit(),
-    );
     let step = b.match_(
         b.app(b.global("Queue", "take"), b.loc("q")),
         [
-            arm(b.some_pat("x"), push_x),
-            arm(Pat::Wild, b.break_("qcol", b.var("acc"))),
+            arm(b.some_pat("x"), b.yield_(b.loc("x"))),
+            arm(Pat::Wild, b.break_("qcol", b.unit())),
         ],
     );
-    b.lam(
-        &["q"],
-        b.block(
-            [b.var_decl("acc", b.list(vec![]))],
-            b.loop_ctrl("qcol", step),
-        ),
-    )
+    b.lam(&["q"], b.gen_strict(b.loop_ctrl("qcol", step)))
 }

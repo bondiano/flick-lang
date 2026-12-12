@@ -49,7 +49,6 @@ const EXPECTED_WORKER_LOCAL: &[InstrKind] = &[
     InstrKind::Compute,
     InstrKind::Not,
     InstrKind::Neg,
-    InstrKind::Primitive,
     InstrKind::StringPredicate,
     InstrKind::Construct,
     InstrKind::DropReuse,
@@ -136,6 +135,7 @@ fn worker_safe_classification_matches_pre_refactor_snapshot() {
     ]);
 
     let expected_conditional: BTreeSet<InstrKind> = BTreeSet::from([
+        InstrKind::Primitive,
         InstrKind::HostService,
         InstrKind::HostIntrinsic,
         InstrKind::AsyncOp,

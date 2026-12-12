@@ -271,6 +271,7 @@ fn push_data_child_refs<'a>(data: &'a Data, out: &mut Vec<&'a Value>) {
             state: IteratorState::List { backing, .. },
             ..
         } => out.push(backing),
+        Data::Queue(queue) => queue.push_child_refs(out),
         _ => {}
     }
 }

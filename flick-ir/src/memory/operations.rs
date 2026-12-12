@@ -87,6 +87,7 @@ impl Intrinsic {
             Self::Arbitrary(op) => op.arity(),
             Self::HostService(op) => op.arity(),
             Self::Cli(op) => op.arity(),
+            Self::Queue(op) => op.arity(),
         }
     }
 }

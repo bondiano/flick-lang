@@ -249,6 +249,7 @@ fn is_opaque_data(data: &Data) -> bool {
             | Data::CachedRunTask { .. }
             | Data::CachedInvalidateTask { .. }
             | Data::ExitTask(_)
+            | Data::Queue(_)
     )
 }
 

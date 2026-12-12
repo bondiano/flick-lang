@@ -4,7 +4,7 @@
 //! transfers an owned token to the caller; [`Heap::finish`] only checks for
 //! leaks and never sweeps them. Whole-source-corpus coverage is not yet complete.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::iter;
 use std::mem;
 use std::str;
@@ -344,6 +344,7 @@ pub struct Stats {
 }
 
 include!("reference/errors.rs");
+include!("reference/queue_state.rs");
 include!("reference/representation.rs");
 include!("reference/heap_limits.rs");
 include!("reference/allocation.rs");
