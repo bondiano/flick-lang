@@ -43,7 +43,12 @@ pub use cbor::{
     TAG_FLOAT64, decode_canonical, decode_frame, encode_canonical, encode_canonical_into,
     encode_frame,
 };
-pub use closed::{CodeRef, ValueId, closed_code, visit_code_groups};
+pub use closed::{
+    ClosedCode, CodeGraphNode, CodeGroup, CodeGroupMember, CodeMemberId, CodeRef, CodeTarget,
+    LocalCodeDigest, ValueId, close_modules, close_modules_with_external,
+    close_program_with_sidecar, close_program_with_sidecar_and_external, closed_code,
+    condense_code_graph, visit_code_groups,
+};
 pub use evidence::{
     CanonicalEvidence, CanonicalEvidenceNode, CanonicalInstance, CanonicalWitness,
     DefaultMethodEvidence, DictionaryEvidence, DynamicDictRef, EvidenceInput, EvidenceMode,
@@ -88,6 +93,7 @@ pub struct CanonicalBody {
     bytes: Vec<u8>,
     hash: BodyHash,
     references: BTreeSet<ValueId>,
+    pub(in crate::ir::identity) instance_references: BTreeSet<ValueId>,
 }
 
 impl CanonicalBody {
@@ -142,6 +148,7 @@ pub fn canonical_body(item: &Item, origins: &BTreeMap<String, String>) -> Option
         bytes,
         hash,
         references: encoder.references,
+        instance_references: encoder.instance_references,
     })
 }
 
@@ -156,6 +163,9 @@ mod body_tests;
 
 #[cfg(test)]
 mod cbor_tests;
+
+#[cfg(test)]
+mod closed_tests;
 
 #[cfg(test)]
 mod evidence_tests;
