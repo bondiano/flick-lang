@@ -361,6 +361,35 @@ impl<'a> Gen<'a> {
         }
     }
 
+    /// A computed Unit still runs before its nullary callee. A piped
+    /// argument has already been evaluated and spilled by the caller.
+    pub(super) fn call_arguments(
+        &mut self,
+        args: &[(&Expr, Stage)],
+        exprs: &[&Expr],
+        wants: &[Option<GoType>],
+        nullary: bool,
+        given: &mut [Code<'a>],
+    ) -> Vec<(Code<'a>, Stage)> {
+        let mut values = Vec::with_capacity(args.len());
+        let start = if nullary && let Some((arg, stage)) = args.first() {
+            for dict in given {
+                *dict = self.spill(*dict);
+            }
+            self.discard(arg);
+            values.push((self.code("flickrt.Unit"), *stage));
+            1
+        } else {
+            0
+        };
+        values.extend(
+            self.ordered_into(&exprs[start..], &wants[start..])
+                .into_iter()
+                .zip(args[start..].iter().map(|(_, stage)| *stage)),
+        );
+        values
+    }
+
     pub(super) fn applied(
         &mut self,
         mut v: Code<'a>,
