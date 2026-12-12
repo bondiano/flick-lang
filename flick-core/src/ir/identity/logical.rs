@@ -6,6 +6,7 @@ use fln_literals::is_valid_module_name;
 use crate::iface::{Decl, Entity, Export, Namespace};
 
 mod cbor;
+pub(super) use cbor::{decl_tag, namespace_tag};
 
 /// Validates that `package` is a logical package origin rather than a filesystem path or checkout root.
 ///
