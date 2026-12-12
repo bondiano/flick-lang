@@ -178,3 +178,75 @@ func TestRouterDistinctParameterNodeOrder(t *testing.T) {
 		}
 	}
 }
+
+func TestRouterZeroParamPercentEncodedAndPathSegments(t *testing.T) {
+	cfg := Rec("ignoreTrailingSlash", None, "ignoreDuplicateSlashes", None, "caseSensitive", None, "maxParamLength", None)
+	// Verify appendPathSegments matches exact normalization rules across edge cases.
+	for _, tc := range []struct {
+		url        string
+		dup, trail bool
+		want       []string
+	}{
+		{"/", true, true, []string{""}},
+		{"///", true, true, []string{""}},
+		{"///", true, false, []string{""}},
+		{"//", false, true, []string{""}},
+		{"///", false, true, []string{"", ""}},
+		{"/a/b/", true, true, []string{"a", "b"}},
+		{"/a/b/", true, false, []string{"a", "b", ""}},
+		{"/a//b/", true, true, []string{"a", "b"}},
+		{"/a//b//", true, false, []string{"a", "b", ""}},
+		{"/a//b", false, true, []string{"a", "", "b"}},
+		{"/a/b?x=1#y", true, true, []string{"a", "b"}},
+		{"http://example.com/a/b;p=1", true, true, []string{"a", "b"}},
+	} {
+		c := routerConfig{trailing: tc.trail, duplicates: tc.dup, maxParam: 100}
+		var buf [16]string
+		got := c.appendPathSegments(buf[:0], tc.url)
+		if !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("appendPathSegments(%q, dup=%v, trail=%v) = %#v, want %#v", tc.url, tc.dup, tc.trail, got, tc.want)
+		}
+	}
+
+	readParams := Fn(func(fb *Fiber, _ Value) Value {
+		return Eff(func(fb *Fiber) Value {
+			// Exercise concurrent RouteContext reads from parallel child fibers.
+			res := ParallelPair(fb,
+				Eff(func(fb *Fiber) Value { return routeParams(fb) }),
+				Eff(func(fb *Fiber) Value { return Run(fb, Apply(fb, fb.env.operation(routeContextKey, "params"), Unit)) }),
+			).([]Value)
+			if !reflect.DeepEqual(res[0], res[1]) {
+				t.Errorf("concurrent routeParams disagreed: %v vs %v", res[0], res[1])
+			}
+			return res[0]
+		})
+	})
+
+	routes := []Value{
+		newRoute("GET", "/static/health", "", false, readParams),
+		newRoute("GET", "/item/:id", "", false, readParams),
+		newRoute("GET", "/users/:user/files/:file", "", false, readParams),
+	}
+	fb := rootFiber()
+	call := func(url string) []Value {
+		t.Helper()
+		req := &ServerRequest{src: &requestSource{}, method: "GET", url: url, originalURL: url}
+		return HttpRouter(fb, cfg, routes, req).([]Value)
+	}
+
+	if got := call("/static/health"); len(got) != 0 {
+		t.Fatalf("0-param route params = %v, want empty", got)
+	}
+	if got := call("/item/plain42"); !reflect.DeepEqual(got, []Value{[]Value{"id", "plain42"}}) {
+		t.Fatalf("plain param = %v", got)
+	}
+	if got := call("/item/hello%20caf%C3%A9%2F1"); !reflect.DeepEqual(got, []Value{[]Value{"id", "hello café/1"}}) {
+		t.Fatalf("percent-encoded param = %v", got)
+	}
+	if got := call("/item/bad%ZZ"); !reflect.DeepEqual(got, []Value{[]Value{"id", "bad%ZZ"}}) {
+		t.Fatalf("invalid percent-encoded param = %v", got)
+	}
+	if got := call("/users/a%20b/files/c%2Bd.txt"); !reflect.DeepEqual(got, []Value{[]Value{"user", "a b"}, []Value{"file", "c+d.txt"}}) {
+		t.Fatalf("multi percent-encoded params = %v", got)
+	}
+}

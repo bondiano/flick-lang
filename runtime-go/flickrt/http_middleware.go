@@ -49,6 +49,7 @@ func appendPreResponse(fb *Fiber, h preResponse) {
 	}
 	m.mu.Lock()
 	m.preResponse = append(m.preResponse, h)
+	m.hasPre.Store(true)
 	m.mu.Unlock()
 }
 

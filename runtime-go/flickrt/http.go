@@ -45,11 +45,20 @@ func HttpServe(fb *Fiber, options, handler Value) Value {
 	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// one allocation for what a request's fiber needs
 		q := &servedRequest{fiber: serving, upgrades: ups}
-		q.source.r, q.source.head = r, requestHead(r)
+		oc := orderConnOf(r)
+		q.source.r = r
+		q.source.conn, q.source.slot = takeRequestHead(oc, r)
 		q.request = ServerRequest{src: &q.source, method: r.Method, url: r.RequestURI, originalURL: r.RequestURI}
-		q.state.id, q.state.signal = fibers.Add(1), make(chan struct{})
+		q.state.id = fibers.Add(1)
+		if oc != nil {
+			q.shard = oc.shard
+		} else {
+			q.shard = uint8(q.state.id) & (httpRequestShards - 1)
+		}
 		q.fiber.state = &q.state
-		q.fiber.env = serving.env.with(requestStateKey, &q.marks).with(serverRequestKey, &q.request)
+		q.marksEnv = env{key: requestStateKey, v: &q.marks, next: serving.env}
+		q.reqEnv = env{key: serverRequestKey, v: &q.request, next: &q.marksEnv}
+		q.fiber.env = &q.reqEnv
 		requests.serve(q, w, r, handler)
 	}), ConnContext: orderContext}
 	go srv.Serve(orderListener{listener})
@@ -76,6 +85,45 @@ func HttpServerLogAddress(fb *Fiber, server Value) Value {
 	return Unit
 }
 
+var (
+	ctJSON         = []string{"application/json"}
+	ctPlain        = []string{"text/plain"}
+	ctHTML         = []string{"text/html"}
+	ctOctet        = []string{"application/octet-stream"}
+	ctForm         = []string{"application/x-www-form-urlencoded"}
+	contentLengths onFirstUse[*[512][1]string]
+)
+
+func contentTypeHeader(ct string) []string {
+	switch ct {
+	case "application/json":
+		return ctJSON[:1:1]
+	case "text/plain":
+		return ctPlain[:1:1]
+	case "text/html":
+		return ctHTML[:1:1]
+	case "application/octet-stream":
+		return ctOctet[:1:1]
+	case "application/x-www-form-urlencoded":
+		return ctForm[:1:1]
+	}
+	return []string{ct}
+}
+
+func contentLengthHeader(n int64) []string {
+	if n >= 0 && n < 512 {
+		table := contentLengths.get(func() *[512][1]string {
+			var t [512][1]string
+			for i := range t {
+				t[i][0] = strconv.Itoa(i)
+			}
+			return &t
+		})
+		return table[n][:1:1]
+	}
+	return []string{strconv.FormatInt(n, 10)}
+}
+
 // writeResponse sends the response: its headers, a `Set-Cookie` header of
 // each cookie, and the body unless its status has none; whether a
 // streamed body failed after its headers went, which aborts the response.
@@ -83,10 +131,10 @@ func writeResponse(w http.ResponseWriter, resp *ServerResponse, fb *Fiber) bool 
 	h, b := w.Header(), resp.body
 	if resp.headers == nil {
 		if b.hasType && b.contentType != "" {
-			h["Content-Type"] = []string{b.contentType}
+			h["Content-Type"] = contentTypeHeader(b.contentType)
 		}
 		if b.length >= 0 {
-			h["Content-Length"] = []string{strconv.FormatInt(b.length, 10)}
+			h["Content-Length"] = contentLengthHeader(b.length)
 		}
 	} else {
 		for i, k := range resp.headers.keys {

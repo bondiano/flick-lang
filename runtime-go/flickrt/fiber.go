@@ -1,6 +1,7 @@
 package flickrt
 
 import (
+	"context"
 	"sync"
 	"sync/atomic"
 )
@@ -73,36 +74,107 @@ func counted(fb *Fiber) fiberClock {
 }
 
 type fiberState struct {
-	id        int64
-	requested atomic.Bool
-	by        atomic.Int64  // the fiber that asked for the interruption
-	signal    chan struct{} // closed when interruption is asked for
-	once      sync.Once
-	mask      int                    // depth of uninterruptible regions; only the fiber's goroutine touches it
-	checks    uint32                 // checkpoints run on this fiber's goroutine
-	clock     fiberClock             // the test clock that counts the fiber as running, if any
-	cohort    *cohort                // a forked fiber's until it first suspends (startup.go)
-	forks     atomic.Pointer[cohort] // the cohort its forks join until it suspends (startup.go)
-	coro      *coroutine             // the body of a `control` handler the fiber runs now, if any (handle.go)
-	cut       uint64                 // the newest handler a cleanup off the normal path cuts off (handle.go)
-	ops       opCache                // the implementations its operations found last (service.go)
-	str       stringCache            // the last strings its UTF-16 operations indexed (string_cursor.go)
-	site      string                 // in a traced run, the site of what it acquires (trace.go)
+	id          int64
+	requested   atomic.Bool
+	by          atomic.Int64 // the fiber that asked for the interruption
+	cancelArmed atomic.Bool
+	sigMu       sync.Mutex
+	signal      chan struct{}          // lazily allocated on first blocking wait; closed when interruption is asked for
+	cancelCtx   context.Context        // external cancellation source (e.g. HTTP request context), if any
+	cancelStop  func() bool            // stops AfterFunc on cancelCtx once armed
+	mask        int                    // depth of uninterruptible regions; only the fiber's goroutine touches it
+	checks      uint32                 // checkpoints run on this fiber's goroutine
+	clock       fiberClock             // the test clock that counts the fiber as running, if any
+	cohort      *cohort                // a forked fiber's until it first suspends (startup.go)
+	forks       atomic.Pointer[cohort] // the cohort its forks join until it suspends (startup.go)
+	coro        *coroutine             // the body of a `control` handler the fiber runs now, if any (handle.go)
+	cut         uint64                 // the newest handler a cleanup off the normal path cuts off (handle.go)
+	ops         opCache                // the implementations its operations found last (service.go)
+	str         stringCache            // the last strings its UTF-16 operations indexed (string_cursor.go)
+	site        string                 // in a traced run, the site of what it acquires (trace.go)
 }
 
 var fibers atomic.Int64
 
 func newState() *fiberState {
-	return &fiberState{id: fibers.Add(1), signal: make(chan struct{})}
+	return &fiberState{id: fibers.Add(1)}
 }
 
 // interrupt asks the fiber to stop at its next checkpoint.
 func (s *fiberState) interrupt(by int64) {
-	s.once.Do(func() {
+	if s.requested.Load() {
+		return
+	}
+	s.sigMu.Lock()
+	if !s.requested.Load() {
 		s.by.Store(by)
 		s.requested.Store(true)
-		close(s.signal)
-	})
+		if s.signal != nil {
+			close(s.signal)
+		}
+	}
+	s.sigMu.Unlock()
+}
+
+// isRequested reports whether an interruption has been requested on `s`,
+// observing a lazily attached external context without allocating.
+func (s *fiberState) isRequested() bool {
+	if s.requested.Load() {
+		return true
+	}
+	if s.cancelCtx != nil && s.cancelCtx.Err() != nil {
+		s.interrupt(0)
+		return true
+	}
+	return false
+}
+
+// signalChan returns the channel closed when `s` is asked to stop, lazily
+// creating the channel and arming cancellation observation on `cancelCtx`.
+func (s *fiberState) signalChan() <-chan struct{} {
+	if s.requested.Load() {
+		return closedChannel()
+	}
+	s.sigMu.Lock()
+	if s.requested.Load() {
+		s.sigMu.Unlock()
+		return closedChannel()
+	}
+	if s.cancelCtx != nil && s.cancelStop == nil {
+		if s.cancelCtx.Err() != nil {
+			s.by.Store(0)
+			s.requested.Store(true)
+			if s.signal != nil {
+				close(s.signal)
+			}
+			s.sigMu.Unlock()
+			return closedChannel()
+		}
+		s.cancelStop = context.AfterFunc(s.cancelCtx, func() { s.interrupt(0) })
+		s.cancelArmed.Store(true)
+	}
+	if s.signal == nil {
+		s.signal = make(chan struct{})
+	}
+	ch := s.signal
+	s.sigMu.Unlock()
+	return ch
+}
+
+// detachCancel unregisters any lazily armed external cancellation callback.
+func (s *fiberState) detachCancel() {
+	if !s.cancelArmed.Load() {
+		s.cancelCtx = nil
+		return
+	}
+	s.sigMu.Lock()
+	stop := s.cancelStop
+	s.cancelStop = nil
+	s.cancelCtx = nil
+	s.sigMu.Unlock()
+	if stop != nil {
+		stop()
+	}
 }
 
 func (s *fiberState) stopped() *Failure {
@@ -126,7 +198,7 @@ func Check(fb *Fiber) {
 			armSignals()
 		}
 	}
-	if s.requested.Load() && s.mask == 0 {
+	if s.isRequested() && s.mask == 0 {
 		panic(s.stopped())
 	}
 }
@@ -157,7 +229,7 @@ func signalOf(fb *Fiber) <-chan struct{} {
 	if fb.state.mask > 0 {
 		return nil
 	}
-	return fb.state.signal
+	return fb.state.signalChan()
 }
 
 // isClosed is whether a channel that is only ever closed is.

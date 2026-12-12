@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 )
 
 // Http.ServerRequest: a request a server got or one made of a client
@@ -29,18 +30,34 @@ type ServerRequest struct {
 }
 
 type requestSource struct {
-	r       *http.Request  // a request a server got, or
-	client  *ClientRequest // the client request it was made of
-	head    string         // a served request's raw head, when its connection was marked
-	hdrOnce sync.Once
-	hdrs    *Record
-	once    sync.Once
-	body    []byte
-	err     error
+	r        *http.Request  // a request a server got, or
+	client   *ClientRequest // the client request it was made of
+	conn     *orderConn     // connection owning `slot`, if marked
+	slot     *orderSlot     // borrowed raw head bytes until releaseHead()
+	hdrState atomic.Uint32  // 0 = unused, 1 = headers() reading slot, 2 = slot released
+	hdrOnce  sync.Once
+	hdrs     *Record
+	once     sync.Once
+	body     []byte
+	err      error
 	// the form `Http.Multipart.persisted` read
 	formOnce  sync.Once
 	form      Value
 	formCause *Cause
+}
+
+// releaseHead returns a borrowed raw-head slot to its connection once the
+// request finishes, synchronizing with any concurrent lazy header parse.
+func (s *requestSource) releaseHead() {
+	if s.slot == nil {
+		return
+	}
+	if !s.hdrState.CompareAndSwap(0, 2) {
+		s.hdrOnce.Do(func() {})
+	}
+	slot, conn := s.slot, s.conn
+	s.slot, s.conn = nil, nil
+	conn.release(slot)
 }
 
 const maxBodySizeKey = "effect/http/HttpIncomingMessage/MaxBodySize"
@@ -61,8 +78,8 @@ func (s *requestSource) headers() *Record {
 		return s.client.headers
 	}
 	s.hdrOnce.Do(func() {
-		if s.head != "" {
-			if s.hdrs = orderedHeaders(s.r, s.head); s.hdrs != nil {
+		if s.hdrState.CompareAndSwap(0, 1) && s.slot != nil {
+			if s.hdrs = orderedHeaders(s.r, s.slot.buf); s.hdrs != nil {
 				return
 			}
 		}

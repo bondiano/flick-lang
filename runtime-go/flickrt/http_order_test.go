@@ -2,6 +2,7 @@ package flickrt
 
 import (
 	"bufio"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -17,8 +18,11 @@ func orderMarked(pieces ...string) ([]string, bool) {
 		c.marker.feed(c, []byte(p))
 	}
 	var heads []string
-	for _, h := range c.heads {
-		heads = append(heads, h.method+" "+h.target)
+	if s := c.slot.Swap(nil); s != nil {
+		heads = append(heads, string(s.buf[:s.mEnd])+" "+string(s.buf[s.tStart:s.tEnd]))
+	}
+	for _, h := range c.heads[c.qHead:] {
+		heads = append(heads, string(h.buf[:h.mEnd])+" "+string(h.buf[h.tStart:h.tEnd]))
 	}
 	return heads, c.marker.state != orderDone
 }
@@ -126,6 +130,69 @@ func TestServerKeepsTheOrderOfRequestHeaders(t *testing.T) {
 	})
 }
 
+func TestServerLazyHeadersAcrossKeepAliveAndRepeatedHeaders(t *testing.T) {
+	owned(rootFiber(), func(fb *Fiber, _ *Owner) Value {
+		var reqNum int
+		handler := Fn(func(_ *Fiber, req Value) Value {
+			return Eff(func(fb *Fiber) Value {
+				reqNum++
+				q := requestOf(req)
+				if reqNum == 1 {
+					// Deliberately skip reading headers on the first keep-alive request
+					// to verify slot recycling and isolation for the next request to the same URL.
+					return ResponseText("skipped", noOptions)
+				}
+				// Read headers concurrently from two child fibers to verify race freedom.
+				pair := ParallelPair(fb,
+					Eff(func(*Fiber) Value { return RequestHeaders(q) }),
+					Eff(func(*Fiber) Value { return RequestHeaders(q) }),
+				).([]Value)
+				h := headersOf(pair[0])
+				if !Bool(HeadersEquivalence(pair[0], pair[1])) {
+					t.Error("concurrent header reads disagreed")
+				}
+				multi, _ := some(HeadersGet("X-MULTI", h))
+				cookie, _ := some(HeadersGet("Cookie", h))
+				return ResponseText(strings.Join(h.keys, ",")+"|"+fmt.Sprint(multi)+"|"+fmt.Sprint(cookie), noOptions)
+			})
+		})
+		server := HttpServe(fb, Rec("host", "127.0.0.1", "port", 0.0, "gracefulShutdownTimeout", None), handler).(*HttpServer)
+		conn, err := net.Dial("tcp", server.listener.Addr().String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close()
+		r := bufio.NewReader(conn)
+		sendAndRead := func(raw string) string {
+			t.Helper()
+			if _, err := io.WriteString(conn, raw); err != nil {
+				t.Fatal(err)
+			}
+			res, err := http.ReadResponse(r, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			body, _ := io.ReadAll(res.Body)
+			res.Body.Close()
+			return string(body)
+		}
+		if got := sendAndRead("GET /same HTTP/1.1\r\nZ-First: 1\r\nHost: h\r\nA-Second: 2\r\n\r\n"); got != "skipped" {
+			t.Fatalf("req 1 = %q, want skipped", got)
+		}
+		want2 := "a-first,x-multi,z-last,cookie,host|one, two|a=1; b=2"
+		got2 := sendAndRead("GET /same HTTP/1.1\r\nA-First: 1\r\nX-Multi: one\r\nZ-Last: 2\r\nx-multi: two\r\nCookie: a=1\r\nCookie: b=2\r\nHost: h\r\n\r\n")
+		if got2 != want2 {
+			t.Fatalf("req 2 = %q, want %q", got2, want2)
+		}
+		want3 := "z-only,host,x-multi|three|<nil>"
+		got3 := sendAndRead("GET /same HTTP/1.1\r\nZ-Only: 9\r\nHost: h\r\nX-Multi: three\r\n\r\n")
+		if got3 != want3 {
+			t.Fatalf("req 3 = %q, want %q", got3, want3)
+		}
+		return Unit
+	})
+}
+
 func BenchmarkOrderMarking(b *testing.B) {
 	input := []byte("POST /item/r1 HTTP/1.1\r\nhost: 127.0.0.1:3920\r\nconnection: keep-alive\r\naccept: */*\r\n" +
 		"accept-language: *\r\nsec-fetch-mode: cors\r\nuser-agent: node\r\naccept-encoding: gzip, deflate\r\n" +
@@ -135,6 +202,8 @@ func BenchmarkOrderMarking(b *testing.B) {
 	b.ReportAllocs()
 	for range b.N {
 		c.marker.feed(c, input)
-		c.heads = c.heads[:0]
+		if s := c.take("POST", "/item/r1"); s != nil {
+			c.release(s)
+		}
 	}
 }

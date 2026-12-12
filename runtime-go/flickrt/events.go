@@ -37,6 +37,7 @@ func EventsListen(fb *Fiber, owner, policy, supervisor, handler Value) Value {
 	}
 	FiberSpawn(fb, owner, Fn(func(fb *Fiber, _ Value) Value { return Succeed(Unit) }), Eff(func(w *Fiber) Value {
 		defer close(l.done)
+		signal := w.state.signalChan()
 		for {
 			suspended(w.state)
 			select {
@@ -45,7 +46,7 @@ func EventsListen(fb *Fiber, owner, policy, supervisor, handler Value) Value {
 				if cause != nil && (cause.has(causeFail) || cause.has(causeDie)) {
 					l.fail(cause)
 				}
-			case <-w.state.signal:
+			case <-signal:
 				return Unit
 			}
 		}

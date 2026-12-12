@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"unicode/utf8"
 )
 
@@ -24,6 +25,7 @@ type ClientRequest struct {
 // one, or one of `to_handled`): whether the logger middleware is off for it
 // and the handlers to run on its response. Outside one nothing keeps them.
 type requestMarks struct {
+	hasPre      atomic.Bool
 	mu          sync.Mutex
 	loggerOff   bool
 	preResponse []preResponse

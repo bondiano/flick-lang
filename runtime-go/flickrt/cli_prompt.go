@@ -94,7 +94,7 @@ func (tty *promptProcessTty) read(fb *Fiber) Value {
 	} else {
 		select {
 		case <-tty.readGate:
-		case <-fb.state.signal:
+		case <-fb.state.signalChan():
 			panic(fb.state.stopped())
 		}
 	}

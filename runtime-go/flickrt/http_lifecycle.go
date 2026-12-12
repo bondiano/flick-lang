@@ -5,16 +5,30 @@ import (
 	"errors"
 	"net/http"
 	"sync"
+	"sync/atomic"
 	"time"
 )
+
+const httpRequestShards = 64
+
+// httpRequestShard holds one shard's intrusive doubly-linked list of active
+// requests so concurrent connections do not collide on a single global mutex.
+type httpRequestShard struct {
+	mu      sync.Mutex
+	closing bool
+	count   int
+	head    *servedRequest
+	_       [40]byte
+}
 
 // HTTP requests are external children: admission ends at the server's C1
 // hook, and every admitted request finishes its own owner before C5 can run.
 type httpRequests struct {
-	mu      sync.Mutex
-	closing bool
-	active  map[*servedRequest]struct{}
-	done    chan struct{}
+	closing   atomic.Bool
+	remaining atomic.Int64 // active requests remaining once stop() starts
+	done      chan struct{}
+	doneOnce  sync.Once
+	shards    [httpRequestShards]httpRequestShard
 }
 
 const serverRequestKey = "flick/http/CurrentRequest"
@@ -23,55 +37,93 @@ type servedRequest struct {
 	upgrades *upgrades
 	state    fiberState
 	fiber    Fiber
+	reqFiber Fiber
+	owner    Owner
+	marksEnv env
+	reqEnv   env
 	source   requestSource
 	marks    requestMarks
 	request  ServerRequest
 	exit     *Cause
+	shard    uint8
+	prev     *servedRequest
+	next     *servedRequest
 }
 
 func (q *servedRequest) interrupt() { q.state.interrupt(0) }
 
 func newHTTPRequests() *httpRequests {
-	return &httpRequests{active: map[*servedRequest]struct{}{}, done: make(chan struct{})}
+	return &httpRequests{done: make(chan struct{})}
 }
 
 func (g *httpRequests) admit(q *servedRequest) bool {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	if g.closing {
+	if g.closing.Load() {
 		return false
 	}
-	g.active[q] = struct{}{}
+	s := &g.shards[q.shard&(httpRequestShards-1)]
+	s.mu.Lock()
+	if s.closing {
+		s.mu.Unlock()
+		return false
+	}
+	q.prev = nil
+	q.next = s.head
+	if s.head != nil {
+		s.head.prev = q
+	}
+	s.head = q
+	s.count++
+	s.mu.Unlock()
 	return true
 }
 
 func (g *httpRequests) ended(q *servedRequest) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	delete(g.active, q)
-	if g.closing && len(g.active) == 0 {
-		close(g.done)
+	s := &g.shards[q.shard&(httpRequestShards-1)]
+	s.mu.Lock()
+	if q.prev != nil {
+		q.prev.next = q.next
+	} else {
+		s.head = q.next
+	}
+	if q.next != nil {
+		q.next.prev = q.prev
+	}
+	q.prev, q.next = nil, nil
+	s.count--
+	wasClosing := s.closing
+	s.mu.Unlock()
+	if wasClosing && g.remaining.Add(-1) == 0 {
+		g.doneOnce.Do(func() { close(g.done) })
 	}
 }
 
 func (g *httpRequests) stop() {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	if !g.closing {
-		g.closing = true
-		if len(g.active) == 0 {
-			close(g.done)
-		}
+	if g.closing.Swap(true) {
+		return
+	}
+	var total int64
+	for i := range g.shards {
+		s := &g.shards[i]
+		s.mu.Lock()
+		s.closing = true
+		total += int64(s.count)
+		s.mu.Unlock()
+	}
+	if g.remaining.Add(total) == 0 {
+		g.doneOnce.Do(func() { close(g.done) })
 	}
 }
 
 func (g *httpRequests) interrupt() {
-	g.mu.Lock()
-	active := make([]*servedRequest, 0, len(g.active))
-	for q := range g.active {
-		active = append(active, q)
+	var active []*servedRequest
+	for i := range g.shards {
+		s := &g.shards[i]
+		s.mu.Lock()
+		for q := s.head; q != nil; q = q.next {
+			active = append(active, q)
+		}
+		s.mu.Unlock()
 	}
-	g.mu.Unlock()
 	for _, q := range active {
 		q.interrupt()
 	}
@@ -79,41 +131,33 @@ func (g *httpRequests) interrupt() {
 
 func (g *httpRequests) serve(q *servedRequest, w http.ResponseWriter, r *http.Request, handler Value) {
 	if !g.admit(q) {
+		q.source.releaseHead()
 		w.WriteHeader(http.StatusServiceUnavailable)
 		return
 	}
 	defer g.ended(q)
-	stop := context.AfterFunc(r.Context(), q.interrupt)
-	defer stop()
-	_, cause := catch(func() Value {
-		return ownedWith(&q.fiber, func(owner *Owner, fb *Fiber, exit *Cause) *Cause {
-			// The response handled q.exit; cleanup still observes that original
-			// outcome. Only transport failures and cleanup failures escape.
-			return finalized(exit, owner.closeFinalizers(fb, Sequential(q.exit, exit)))
-		}, func(fb *Fiber, owner *Owner) Value {
-			if tracing {
-				traceOpen(owner, q.fiber.owner, "request")
-			}
-			return q.respond(fb, w, handler)
-		})
-	})
-	if cause != nil {
-		// The response may already have started, including a streamed body.
-		panic(http.ErrAbortHandler)
+	defer q.source.releaseHead()
+	if q.fiber.state == nil {
+		q.fiber.state = &q.state
 	}
-}
-
-func (q *servedRequest) respond(fb *Fiber, w http.ResponseWriter, handler Value) Value {
-	out, cause := catch(func() Value { return Run(fb, Apply(fb, handler, &q.request)) })
+	q.state.cancelCtx = r.Context()
+	defer q.state.detachCancel()
+	q.owner.open = true
+	if q.fiber.owner != nil {
+		q.owner.defects = q.fiber.owner.defects
+	}
+	q.reqFiber = q.fiber
+	q.reqFiber.owner = &q.owner
+	if tracing {
+		traceOpen(&q.owner, q.fiber.owner, "request")
+	}
+	out, cause := q.runHandler(&q.reqFiber, handler)
 	q.exit = cause
 	if cause != nil {
 		out = causeResponse(cause)
 	}
-	q.marks.mu.Lock()
-	pre := len(q.marks.preResponse) > 0
-	q.marks.mu.Unlock()
-	if pre {
-		if sent, failed := catch(func() Value { return q.request.preResponded(fb, &q.marks, out) }); failed == nil {
+	if q.marks.hasPre.Load() {
+		if sent, failed := catch(func() Value { return q.request.preResponded(&q.reqFiber, &q.marks, out) }); failed == nil {
 			out = sent
 		} else {
 			q.exit = failed
@@ -121,14 +165,39 @@ func (q *servedRequest) respond(fb *Fiber, w http.ResponseWriter, handler Value)
 		}
 	}
 	// The request owner stays live through pre-response hooks and body writes.
-	if resp := out.(*ServerResponse); resp.upgrade != nil {
-		q.upgrades.take(w, resp.upgrade)
-		return Unit
-	}
-	if writeResponse(w, out.(*ServerResponse), fb) {
+	writeExit := q.writeOut(&q.reqFiber, w, out)
+	// The response handled q.exit; cleanup still observes that original
+	// outcome. Only transport failures and cleanup failures escape.
+	closeExit := finalized(writeExit, q.owner.closeFinalizers(&q.fiber, Sequential(q.exit, writeExit)))
+	if closeExit != nil {
+		// The response may already have started, including a streamed body.
 		panic(http.ErrAbortHandler)
 	}
-	return Unit
+}
+
+func (q *servedRequest) runHandler(fb *Fiber, handler Value) (out Value, cause *Cause) {
+	defer func() {
+		if r := recover(); r != nil {
+			cause = causeOf(r)
+		}
+	}()
+	return Run(fb, Apply(fb, handler, &q.request)), nil
+}
+
+func (q *servedRequest) writeOut(fb *Fiber, w http.ResponseWriter, out Value) (exit *Cause) {
+	defer func() {
+		if r := recover(); r != nil {
+			exit = causeOf(r)
+		}
+	}()
+	if resp := out.(*ServerResponse); resp.upgrade != nil {
+		q.upgrades.take(w, resp.upgrade)
+		return nil
+	}
+	if writeResponse(w, out.(*ServerResponse), fb) {
+		return causeOf(http.ErrAbortHandler)
+	}
+	return nil
 }
 
 func (g *httpRequests) close(server *http.Server, timeout Value) {
