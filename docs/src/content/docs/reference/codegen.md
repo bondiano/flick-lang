@@ -898,7 +898,7 @@ IR 0.24 records the owning package on each `LangItem` (`package: Option<String>`
 so backends and hosts identify optional official-package roles per project without
 assuming every official package is always loaded.
 
-IR 0.25 adds `Dict::Lambda` and `Dict::Apply` to represent quantified superclass dictionary constructors and their applications.
+IR 0.25 adds `Dict::Lambda` and `Dict::Apply` to represent quantified constraint dictionary constructors and their applications.
 
 Every backend component receives a versioned `flick_ir::Program` (`ir_version = "0.25.0"`),
 checked against the `ir` version range (`[0.25.0, 0.26.0)`) in its descriptor.

@@ -32,16 +32,18 @@ and functional dependencies after `|`: `c -> a` says the types at `c`
 determine the types at `a`. A superclass may be a plain constraint `C τ̄`
 or a parenthesized quantified constraint `(forall ᾱ. P̄ => H)` (for example,
 `MonadTrans` guaranteeing `Monad (t m)` for every `Monad m`). Quantified
-constraints are allowed only in class superclasses (`class` declarations and
-`type module` classes); writing one in a function signature, instance context,
-or GADT constructor context is `FLICK-T002`. A quantified superclass head `H`
-must be a concrete non-sealed class application, its premises must shrink
-under the termination rules (`FLICK-C007`), and its head participates in
-superclass acyclicity (`FLICK-C008`). An instance checks each quantified
-superclass by treating `ᾱ` as rigid and assuming `P̄` alongside the instance's
-own context (`FLICK-C001` on the `instance` declaration when the obligation is
-missing; self-cycles and mutual instance superclass cycles are rejected with
-`FLICK-C001`/`FLICK-C008`). A method's type is
+constraints are allowed in class superclasses (`class` declarations and
+`type module` classes), `instance` contexts, and function or method
+signatures; writing one in a GADT constructor context, or nesting a
+`forall` inside a quantified constraint's head or premises, is `FLICK-T002`.
+A quantified constraint's head `H` must be a concrete non-sealed class
+application (`FLICK-C012` for compiler-owned heads), its premises must
+shrink under the termination rules (`FLICK-C007`), and in a class superclass
+its head participates in superclass acyclicity (`FLICK-C008`). An instance
+or signature discharges a required quantified constraint by treating `ᾱ` as
+rigid and assuming `P̄` alongside the enclosing context (`FLICK-C001` when
+the obligation is missing; self-cycles and mutual instance superclass cycles
+are rejected with `FLICK-C001`/`FLICK-C008`). A method's type is
 `forall params own. C params => …`. The superclasses must not lead back to
 the class (`FLICK-C008`). A class without methods only relates its
 parameters and has no `=`. A class may also state laws, `law` members that
@@ -227,6 +229,54 @@ Two modules that do not depend on each other cannot see each other's
 instances: a module that sees both reports an overlap between them
 (`FLICK-C003`, `FLICK-C004`) at its `module` line.
 
+## Quantified constraints
+
+A parenthesized quantified constraint `(forall ᾱ. P̄ => H)` expresses that a
+type constructor or transformer preserves a class property — for example,
+that a container `f` preserves equality whenever its element type has `Eq`,
+allowing recursive structures parameterized by an abstract child container
+such as rose trees:
+
+```flick
+type Tree (f : Type -> Type) a =
+  Node a (f (Tree f a))
+
+instance (forall x. Eq x => Eq (f x), Eq a) => Eq (Tree f a) =
+  let eq (Node a1 c1) (Node a2 c2) = a1 == a2 && c1 == c2
+
+same_nested :
+  forall (f : Type -> Type) a.
+    (forall x. Eq x => Eq (f x), Eq a) =>
+    f (Option a) -> f (Option a) -> Bool
+let same_nested = (==)
+
+trees_equal : Bool
+let trees_equal = Node 1 [Node 2 [], Node 3 []] == Node 1 [Node 2 [], Node 3 []]
+```
+
+Across `Prelude` and `std`, property-preserving instances support these
+quantified constraints uniformly over containers and transformers:
+
+| Quantified constraint | Property preserved |
+| - | - |
+| `forall a. Eq a => Eq (f a)` | Structural equality (`Option`, `Result e`, `Validation e`, `List`, `NonEmpty`, `Chunk`, `NonEmptyChunk`, `OrderedMap k`, `OrderedSet`, `Trie`, `PriorityQueue p`, `HashMap w k`, `HashSet w`, `Monoids.*`) |
+| `forall a. Ord a => Ord (f a)` | Total ordering (`Option`, `Result e`, `Validation e`, `List`, `NonEmpty`, `Chunk`, `NonEmptyChunk`, `OrderedMap k`, `OrderedSet`, `Trie`, `PriorityQueue p`, `Monoids.*`) |
+| `forall a. Hash a => Hash (f a)` | Canonical hashing (same ordered/sequential containers as `Ord`) |
+| `forall a. Show a => Show (f a)` | Debugging display (all containers above, including `HashMap w k` and `HashSet w`) |
+| `forall a. Schema.Serializable a => Schema.Serializable (f a)` | Structural `Schema` witness for JSON/FLN codecs (see [Serializable type class](../schema/#serializable-type-class) for explicit scope limits) |
+| `forall m. Monad m => Monad (t m)` | Monad transformer preservation (for example `MonadTrans`) |
+| `forall f. Functor f => Functor (t f)` | Functor transformer preservation |
+
+Several `std` containers intentionally omit instances that would break their
+invariants: unordered hash collections (`HashMap`, `HashSet`) omit `Ord` and
+`Hash` because their layout depends on a custom `EqHash` witness rather than
+a canonical order; lazy sequences (`Seq`) omit eager `Eq`/`Ord`/`Hash`/`Show`
+and `Schema.Serializable` because they may be infinite; and `Redacted` masks
+`Show` and omits `Schema.Serializable` to avoid leaking secrets. Value
+sendability across task/actor boundaries is a compiler-owned boundary check
+rather than a user-implementable class, so `std` does not declare a `Sendable`
+type class.
+
 ## Resolution
 
 The checker infers a variance sign for every parameter of a class from its
@@ -244,13 +294,20 @@ Inferred class signs are serialized in [`.iface`](../iface/#types-and-kinds)
 A constraint is solved, in order, by an assumption of the enclosing signature,
 instance or higher-rank `forall` (or one of their plain superclasses, compared in
 the class's variance direction), by a row primitive, or by a unique matching
-quantified superclass assumption (including transitive superclasses of its head,
-such as `Applicative (t m)` and `Functor (t m)` from `forall m. Monad m => Monad (t m)`),
+quantified assumption (from an enclosing signature, instance context, or
+superclass — including transitive superclasses of its head, such as
+`Applicative (t m)` and `Functor (t m)` from `forall m. Monad m => Monad (t m)`),
 structural instance of a record or tuple, or global instance whose head serves it
 in the class's variance direction. Identical or alpha-equivalent quantified
-superclass diamonds collapse into one assumption, while two distinct matching
+diamonds collapse into one assumption, and a direct quantified assumption (such
+as `forall a. Eq a => Eq (f a)`) subsumes derived superclass projections of
+another quantified assumption (such as `Eq (f a)` projected from
+`forall a. Ord a => Ord (f a)`) whenever the derived assumption's instantiated
+premises entail the direct assumption's premises. Two distinct matching direct
 quantified assumptions — or a quantified assumption that overlaps a matching
-global or structural instance — are rejected with `FLICK-C003`. When unknown types leave another instance possibly
+global or structural instance — are rejected with `FLICK-C003`. A wanted
+quantified constraint `forall ᾱ. P̄ => H` is discharged by skolemizing `ᾱ`,
+assuming `P̄`, and solving `H`. When unknown types leave another instance possibly
 matching, the solver waits rather than committing early. Functional-dependency
 improvement stays strictly equality-based: with `Collection UserSet User`,
 `empty : UserSet` needs no annotation for the element, while strict subtyping

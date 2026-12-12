@@ -1,6 +1,6 @@
 ---
 title: "Схемы и кодеки"
-source_hash: 9400983fee52fc7f
+source_hash: d6379a6b8fa2e4a5
 ---
 
 Схема описывает структуру значений типа и доступна во время выполнения.
@@ -170,6 +170,42 @@ let methods = Open.schema Schema.string
 
 Что части `unsafe_`-комбинатора — части его типа, никто не проверяет: вывод
 пишет их под сигнатурой схемы.
+
+## Класс типов Serializable
+
+`Schema.Serializable a` связывает тип с его каноническим структурным
+свидетелем `Schema a` через `schema_of : Schema a`. `std` предоставляет
+экземпляры для скалярных типов (`Unit`, `Bool`, `Int`, `Float`, `BigInt`,
+целых чисел фиксированной ширины и `Float32`, `String`, `Duration`,
+`BigDecimal`) и стандартных контейнеров (`List`, `Option`, `Result`, `Chunk`,
+`NonEmptyChunk`, `NonEmpty`, `Validation`, `OrderedMap`, `OrderedSet`, `Trie`
+и обёрток из `Monoids`), поэтому обобщённый код может требовать сохраняющие
+сериализуемость контейнеры через квантифицированные ограничения:
+
+```flick
+import Schema exposing (Serializable)
+import Codec
+import Json
+
+round_trip_json :
+  forall (f : Type -> Type) a.
+    (forall x. Serializable x => Serializable (f x), Serializable a) =>
+    f a -> Result SchemaError (f a)
+let round_trip_json value =
+  let codec = Codec.json Schema.schema_of
+  do {
+    wire <- Codec.encode_result codec value
+    parsed <- Json.parse (Json.stringify wire)
+    Codec.decode_result codec parsed
+  }
+```
+
+`Serializable` гарантирует только наличие структурного свидетеля `Schema` для
+кодеков вроде `Codec.json` и `Codec.fln`. Сам по себе этот контракт не
+гарантирует стабильность бинарного формата между версиями, сериализуемость
+замыканий или функций либо переносимость между рантаймами; у `Redacted`,
+функций, `Ref`, ленивых `Seq` и ресурсов областей намеренно нет экземпляра
+`Serializable`.
 
 ## DSL кодеков
 
