@@ -11,7 +11,7 @@ assert.ok(["check", "update"].includes(mode) && /^[a-z]+(-[a-z]+)*$/.test(backen
 const built = readFileSync(join(root, `target/backends/${backend}.wasm`));
 assert.ok(built.subarray(0, 8).equals(Buffer.from([0, 97, 115, 109, 13, 0, 1, 0])), "a validated component is required");
 // a VM plugin is pinned beside its crate as a backend is, by `vm-plugin.json`
-const vmPlugins = { "vm-fixture": { crate: "tests/plugins/vm_fixture/plugin", id: "vm_fixture" } };
+const vmPlugins = { "vm-fixture": { crate: "vm/tests/plugin-fixture/plugin", id: "vm_fixture" } };
 const vmPlugin = vmPlugins[backend];
 const crate = vmPlugin?.crate ?? `backends/${backend}`;
 const pinFile = vmPlugin ? "vm-plugin.json" : "backend.json";

@@ -15,7 +15,7 @@ workspace = true
 flick-ir = { path = "../flick-ir" }
 flick-core = { path = "../flick-core", default-features = false, features = ["embedded-std"] }
 flick-trace = { path = "../flick-trace" }
-flick-vm = { path = "../flick-vm" }
+flick-vm = { path = "../vm/flick-vm" }
 num-bigint = "0.5.1"
 
 [dev-dependencies]

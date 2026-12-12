@@ -717,7 +717,7 @@ world `flick:vm-plugin/vm-plugin@0.1.0`
 which imports nothing and exports `describe`, `invoke-intrinsic`,
 `invoke-host-function`, `run-pass` and `hot-intrinsic-wasm`. A Rust crate
 builds one with the feature `vm-guest` of `flick-plugin`, as the fixture
-[`tests/plugins/vm_fixture`](https://github.com/bondiano/flick-lang/tree/main/tests/plugins/vm_fixture)
+[`vm/tests/plugin-fixture`](https://github.com/bondiano/flick-lang/tree/main/vm/tests/plugin-fixture)
 does.
 
 A program binds its functions with `foreign`, `from "plugin:<id>"` and the

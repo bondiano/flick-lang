@@ -36,27 +36,27 @@ code) and tier 2 (the Engine with native code) before.
 
 | Tier | Execution mechanism | Proved in Lean (`just lean`, pinned in `Formal/Axioms.lean`) | Checked differentially or by certificates (not proved in Lean) |
 | - | - | - | - |
-| **Reference** (`flick-vm/src/reference/`) | Reference-counted AST/CFG executor stepping `flick_ir::memory::Program` rules directly | `Formal/MemoryMachine.lean` (`formal/Formal/Axioms/Memory.lean`): `Flick.MemoryMachine.step_deterministic`, `Flick.MemoryMachine.multiStep_deterministic`, `Flick.MemoryMachine.progress_validated`, `Flick.MemoryMachine.closeOwner_c0_c6_lifo`, `Flick.MemoryMachine.finalization_lifo_exact_once_all_exits`, `Flick.MemoryMachine.control_resume_twice_defects`, `Flick.MemoryMachine.control_discontinue_triggers_discard`, `Flick.MemoryMachine.every_memOp_has_rule`, `Flick.MemoryMachine.every_instr_has_rule`, `Flick.MemoryMachine.checkMachineTrace_sound`, `Flick.MemoryMachine.corrupted_non_lifo_trace_rejected`, `Flick.MemoryMachine.corrupted_premature_retire_rejected`, `Flick.MemoryMachine.corrupted_dropped_step_rejected`, and `Flick.MemoryMachine.corrupted_wrong_rule_rejected` | Rust Reference implementation correspondence: per-execution step traces replayed in Lean by `just model-certs` (`flick-model/tests/memory_certs.rs::memory_ir_traces_certify_in_lean`), exhaustive op-to-rule coverage (`flick-vm/tests/lean_rules_coverage.rs::every_memory_ir_operation_has_a_lean_rule_and_matches_lean_syntax`, `reference_emits_continuous_step_trace_with_lean_rules`), and the 1,064-profile counted corpus inventory (`memory_inventory::counted_corpus_inventory`) |
-| **Engine** (`flick-vm/src/engine/`) | Flat register bytecode VM with `prepare_base` translation, six preparation optimizations (`#981`), and intra-block peephole fusion | `Formal/Bytecode.lean` (`formal/Formal/Axioms/Bytecode.lean`, imported by `Formal/Axioms.lean`): base translation correctness `Flick.Bytecode.translate_correct` (`Flick.Bytecode.run_forward`, `Flick.Bytecode.run_backward`, `Flick.Bytecode.step_rel`, `Flick.Bytecode.stepOp_rel`, `Flick.Bytecode.start_rel`) plus the six preparation-pass simulation and end-to-end composition lemmas in `Formal/Bytecode/Opt/` (`Flick.Bytecode.PassSim.compose_translate`, `Flick.Bytecode.poolClosedDicts_sim`, `Flick.Bytecode.poolClosedDicts_translate_correct`, `Flick.Bytecode.specializeClosures_sim`, `Flick.Bytecode.specializeClosures_translate_correct`, `Flick.Bytecode.shortApply_sim`, `Flick.Bytecode.shortApply_translate_correct`, `Flick.Bytecode.ownedProjection_sim`, `Flick.Bytecode.ownedProjection_translate_correct`, `Flick.Bytecode.scalarHandlers_sim`, `Flick.Bytecode.scalarHandlers_translate_correct`, `Flick.Bytecode.tryUnitArm_sim`, `Flick.Bytecode.tryUnitArm_translate_correct`, `Flick.Bytecode.optimizeAll_sim`, `Flick.Bytecode.optimizeAll_translate_correct`) | Per-program recomputation of `engine::prepare_base` in Lean (`just model-certs`, `flick-model/tests/bytecode_certs.rs::base_translation_certificates_for_lean`), constructor parity (`flick-vm/src/engine/lean_cert_tests.rs::every_instruction_has_a_lean_bytecode_constructor`), preparation-pass counter benchmarks and forced guard-fallback suites (`flick-vm/tests/engine_opt_benches.rs`), intra-block peephole fusion and Rust Engine executor parity against Reference and `flick-model` (`flick-model/tests/model/memory_tier1_diff.rs`, `memory_tier1_diff_gen.rs`, `flick-vm/tests/engine_{prepare,effects,unwinding,async_scopes,generators_layers,numeric,race_timeout,test_runner}.rs`, `flick-vm/tests/fuzz_vm.rs`, `just language-vm`, `just vm-cases`, `just vm-wasm`) |
-| **Engine, native code** (`flick-vm/src/engine/native/`) | Standalone `wasmparser`-validated core Wasm compiled via `wasmtime` + Cranelift for eligible 32-bit integer loops and pure regions (64 MiB arena cap), bailing out cleanly to the interpreted Engine on guards, fuel boundaries, traps, or active scheduler state | **None** (native Wasm generation, Cranelift compilation, linear-memory bump arena compaction, and bailout replay lie outside the Lean models) | Differential execution and forced/natural bailout suites against Reference with zero heap leaks: `flick-vm/tests/native_loops.rs` (`differential_overflow_divisors_and_edge_iterations`, `numeric_policy_boundary_values_match_specification`, `forced_bailout_hooks_cover_every_kind_with_original_inputs_and_zero_leaks`, `real_fuel_exhaustion_bails_out_to_engine_with_zero_leaks`, `bailouts::*`), `flick-vm/tests/native_regions.rs` (`standalone_wasm_validates_strictly_flick_vm_imports_and_64mib_cap`, `differential_curried_closures_nominal_records_and_numeric_semantics`, `bailouts::forced_and_natural_bailouts_cover_all_region_bailout_kinds_with_zero_leaks`, `mtl::examples_mtl_planner_all_8_cases_execute_in_pure_regions_and_match_reference`, `regressions::*`, `regressions_tail_scope::*`), `flick/tests/cli/vm_native.rs`, and `just language-vm` |
+| **Reference** (`vm/flick-vm/src/reference/`) | Reference-counted AST/CFG executor stepping `flick_ir::memory::Program` rules directly | `Formal/MemoryMachine.lean` (`formal/Formal/Axioms/Memory.lean`): `Flick.MemoryMachine.step_deterministic`, `Flick.MemoryMachine.multiStep_deterministic`, `Flick.MemoryMachine.progress_validated`, `Flick.MemoryMachine.closeOwner_c0_c6_lifo`, `Flick.MemoryMachine.finalization_lifo_exact_once_all_exits`, `Flick.MemoryMachine.control_resume_twice_defects`, `Flick.MemoryMachine.control_discontinue_triggers_discard`, `Flick.MemoryMachine.every_memOp_has_rule`, `Flick.MemoryMachine.every_instr_has_rule`, `Flick.MemoryMachine.checkMachineTrace_sound`, `Flick.MemoryMachine.corrupted_non_lifo_trace_rejected`, `Flick.MemoryMachine.corrupted_premature_retire_rejected`, `Flick.MemoryMachine.corrupted_dropped_step_rejected`, and `Flick.MemoryMachine.corrupted_wrong_rule_rejected` | Rust Reference implementation correspondence: per-execution step traces replayed in Lean by `just model-certs` (`flick-model/tests/memory_certs.rs::memory_ir_traces_certify_in_lean`), exhaustive op-to-rule coverage (`vm/flick-vm/tests/lean_rules_coverage.rs::every_memory_ir_operation_has_a_lean_rule_and_matches_lean_syntax`, `reference_emits_continuous_step_trace_with_lean_rules`), and the 1,064-profile counted corpus inventory (`memory_inventory::counted_corpus_inventory`) |
+| **Engine** (`vm/flick-vm/src/engine/`) | Flat register bytecode VM with `prepare_base` translation, six preparation optimizations (`#981`), and intra-block peephole fusion | `Formal/Bytecode.lean` (`formal/Formal/Axioms/Bytecode.lean`, imported by `Formal/Axioms.lean`): base translation correctness `Flick.Bytecode.translate_correct` (`Flick.Bytecode.run_forward`, `Flick.Bytecode.run_backward`, `Flick.Bytecode.step_rel`, `Flick.Bytecode.stepOp_rel`, `Flick.Bytecode.start_rel`) plus the six preparation-pass simulation and end-to-end composition lemmas in `Formal/Bytecode/Opt/` (`Flick.Bytecode.PassSim.compose_translate`, `Flick.Bytecode.poolClosedDicts_sim`, `Flick.Bytecode.poolClosedDicts_translate_correct`, `Flick.Bytecode.specializeClosures_sim`, `Flick.Bytecode.specializeClosures_translate_correct`, `Flick.Bytecode.shortApply_sim`, `Flick.Bytecode.shortApply_translate_correct`, `Flick.Bytecode.ownedProjection_sim`, `Flick.Bytecode.ownedProjection_translate_correct`, `Flick.Bytecode.scalarHandlers_sim`, `Flick.Bytecode.scalarHandlers_translate_correct`, `Flick.Bytecode.tryUnitArm_sim`, `Flick.Bytecode.tryUnitArm_translate_correct`, `Flick.Bytecode.optimizeAll_sim`, `Flick.Bytecode.optimizeAll_translate_correct`) | Per-program recomputation of `engine::prepare_base` in Lean (`just model-certs`, `flick-model/tests/bytecode_certs.rs::base_translation_certificates_for_lean`), constructor parity (`vm/flick-vm/src/engine/lean_cert_tests.rs::every_instruction_has_a_lean_bytecode_constructor`), preparation-pass counter benchmarks and forced guard-fallback suites (`vm/flick-vm/tests/engine_opt_benches.rs`), intra-block peephole fusion and Rust Engine executor parity against Reference and `flick-model` (`flick-model/tests/model/memory_tier1_diff.rs`, `memory_tier1_diff_gen.rs`, `vm/flick-vm/tests/engine_{prepare,effects,unwinding,async_scopes,generators_layers,numeric,race_timeout,test_runner}.rs`, `vm/flick-vm/tests/fuzz_vm.rs`, `just language-vm`, `just vm-cases`, `just vm-wasm`) |
+| **Engine, native code** (`vm/flick-vm/src/engine/native/`) | Standalone `wasmparser`-validated core Wasm compiled via `wasmtime` + Cranelift for eligible 32-bit integer loops and pure regions (64 MiB arena cap), bailing out cleanly to the interpreted Engine on guards, fuel boundaries, traps, or active scheduler state | **None** (native Wasm generation, Cranelift compilation, linear-memory bump arena compaction, and bailout replay lie outside the Lean models) | Differential execution and forced/natural bailout suites against Reference with zero heap leaks: `vm/flick-vm/tests/native_loops.rs` (`differential_overflow_divisors_and_edge_iterations`, `numeric_policy_boundary_values_match_specification`, `forced_bailout_hooks_cover_every_kind_with_original_inputs_and_zero_leaks`, `real_fuel_exhaustion_bails_out_to_engine_with_zero_leaks`, `bailouts::*`), `vm/flick-vm/tests/native_regions.rs` (`standalone_wasm_validates_strictly_flick_vm_imports_and_64mib_cap`, `differential_curried_closures_nominal_records_and_numeric_semantics`, `bailouts::forced_and_natural_bailouts_cover_all_region_bailout_kinds_with_zero_leaks`, `mtl::examples_mtl_planner_all_8_cases_execute_in_pure_regions_and_match_reference`, `regressions::*`, `regressions_tail_scope::*`), `flick/tests/cli/vm_native.rs`, and `just language-vm` |
 
 The Engine never falls back silently to Reference: any reachable operation
 outside its prepared target contract fails `engine::prepare` up front with its
 source span (`FLICK-P012`). Its native code compiles exclusively from
 `verify_bytecode`-verified bytecode functions and replays cleanly on the
 interpreted Engine with unmodified inputs whenever a runtime guard or resource
-boundary fires. Native C FFI (`flick-vm/src/ffi/`,
-`#987`) and VM plugins (`flick-vm/src/plugins/`) also lie outside the Lean
-models and are validated by `flick-vm/tests/c_ffi.rs`,
-`flick-vm/tests/c_ffi_callbacks.rs`, `flick-vm/tests/c_ffi_safety.rs`, and
-`flick-vm/tests/vm_plugins.rs`.
+boundary fires. Native C FFI (`vm/flick-vm/src/ffi/`,
+`#987`) and VM plugins (`vm/flick-vm/src/plugins/`) also lie outside the Lean
+models and are validated by `vm/flick-vm/tests/c_ffi.rs`,
+`vm/flick-vm/tests/c_ffi_callbacks.rs`, `vm/flick-vm/tests/c_ffi_safety.rs`, and
+`vm/flick-vm/tests/vm_plugins.rs`.
 
 ---
 
 ## 2. REPL phrases as synthetic modules
 
 An interactive session (`flick-core/src/repl/{mod,check,render}.rs` and
-`flick-vm/src/session/`) compiles each submitted phrase `n ≥ 1` (source
+`vm/flick-vm/src/session/`) compiles each submitted phrase `n ≥ 1` (source
 `<repl:n>`) as an ordinary closed Flick module `Repl.P<n>`:
 
 1. **Incremental scope (`Scope::imports`)**: `Repl.P<n>` imports each previously
@@ -106,7 +106,7 @@ An interactive session (`flick-core/src/repl/{mod,check,render}.rs` and
   2. Pass 2 exports each binder of `<pattern>` at its pure unwrapped result type
      `a` (typing `__repl_let_bang_val` via a compile-time-only projection from
      `Eff r e a` to `a`).
-  At runtime (`flick-vm/src/session/let_bang.rs`), `VmSession::eval_let_bang`
+  At runtime (`vm/flick-vm/src/session/let_bang.rs`), `VmSession::eval_let_bang`
   never calls the typing stub: it evaluates `__repl_let_bang_rhs` once under the
   active session handlers/layers, writes the resulting `Value` into
   `Repl.P<n>.__repl_let_bang_val`, and eagerly initializes each pattern-binder
@@ -129,7 +129,7 @@ An interactive session (`flick-core/src/repl/{mod,check,render}.rs` and
 (`a_functor_from_an_earlier_phrase_applies_in_a_later_one`,
 `a_module_alias_stays_visible_to_later_phrases`,
 `an_inline_module_stays_private_to_its_phrase`),
-`flick-vm/src/session/tests.rs`
+`vm/flick-vm/src/session/tests.rs`
 (`persistent_globals_are_not_reevaluated_and_shutdown_is_leak_free`,
 `external_interrupt_runs_scope_finalizer_once_and_preserves_earlier_bindings`),
 `flick/tests/cli/repl.rs` (`repl_persistent_bindings_and_host_effects`,
@@ -198,24 +198,24 @@ VM/CLI suites:
   `enforces_contravariant_and_covariant_capture_region_qualifiers`,
   `checks_pure_migration_function_scheme`, `enforces_class_constraint_subsumption`).
 - **VM two-version execution, atomic migration rollback & Engine bytecode and native-region cache invalidation**:
-  `flick-vm/tests/hot_swap.rs`
+  `vm/flick-vm/tests/hot_swap.rs`
   (`suspended_frame_and_captured_closure_preserve_two_version_semantics_on_reference_and_engine`,
   `engine_fused_bytecode_invalidates_and_notifies_region_invalidator`,
   `incompatible_swap_is_refused_atomically_and_lists_all_transitive_dependents`,
   `live_region_invalidator_swaps_definition_used_by_native_region_and_engine_bytecode`,
   `native_paused_pre_swap_frame_completes_old_while_post_swap_call_uses_new_and_respects_global_swap`),
-  `flick-vm/tests/hot_swap_migrations.rs`
+  `vm/flick-vm/tests/hot_swap_migrations.rs`
   (`typed_state_migration_updates_live_cell_and_preserves_two_version_ref_safety`,
   `failing_diverging_and_partial_batch_migrations_roll_back_atomically_with_zero_leaks`),
-  `flick-vm/tests/hot_swap_invalidation.rs`, `flick-vm/tests/hot_swap_handlers.rs`,
-  `flick-vm/tests/hot_swap_edge_cases.rs`, `flick/src/repl/redef_tests.rs`,
+  `vm/flick-vm/tests/hot_swap_invalidation.rs`, `vm/flick-vm/tests/hot_swap_handlers.rs`,
+  `vm/flick-vm/tests/hot_swap_edge_cases.rs`, `flick/src/repl/redef_tests.rs`,
   `flick/tests/cli/repl_redef.rs`, and `flick/tests/cli/repl_attach.rs`.
 
 ---
 
 ## 4. Module and session images (`.fvm` / `FLKM`)
 
-`flick_vm::image` (`flick-vm/src/image/`) encodes a closed set of modules or a
+`flick_vm::image` (`vm/flick-vm/src/image/`) encodes a closed set of modules or a
 live `VmSession` into a self-framing `FLKM` binary container:
 
 1. **Contents**: an 80-byte little-endian header (`FLKM` magic, format version,
@@ -240,7 +240,7 @@ live `VmSession` into a self-framing `FLKM` binary container:
    cross-version binary migration). Header hashes are **compatibility checks
    only**, not a security boundary; untrusted inputs are gated by bounded CBOR
    decoding (`MAX_IMAGE_BYTES`, `verify_cbor_budget`), `verify_image`, and
-   `verify_bytecode` (`flick-vm/src/sandbox/`).
+   `verify_bytecode` (`vm/flick-vm/src/sandbox/`).
 3. **Host resources are never serialized**: live sockets, OS files (`$vm_file`,
    `$vm_fs_file`), child processes (`$vm_process`), timers, foreign/native
    handles, and transient continuations, fibers, arenas, frame vars, or sequence
@@ -269,20 +269,20 @@ are **tested guarantees, not Lean theorems**:
   release vs. uninterrupted Reference with zero leaked slots — and
   `flick_source_closures_partial_application_and_shared_ref_counter_survive_save_load`).
 - **Exact-hash mismatch, DAG sharing, `Ref` cycles & record shapes**:
-  `flick-vm/src/image/tests.rs`
+  `vm/flick-vm/src/image/tests.rs`
   (`version_hash_mismatch_names_both_hashes_and_truncation_never_panics`,
   `shared_dag_aliasing_ref_cycles_and_partial_applications_survive_reload`,
   `record_shape_snapshots_preserve_order_sharing_and_load_in_either_mode`).
 - **Host-resource rejection, per-module linking & RC unload reclamation**:
-  `flick-vm/src/image/tests_modules.rs`
+  `vm/flick-vm/src/image/tests_modules.rs`
   (`saving_host_resources_fails_with_exact_global_and_field_or_index_path`,
   `saving_live_os_file_handle_fails_with_exact_global_and_field_path`,
   `per_module_linking_checks_interfaces_and_unload_frees_slots_after_last_closure_drops`).
 - **Verifier security boundary, malformed-input fuzzing & CLI/REPL roundtrip**:
-  `flick-vm/tests/sandbox.rs::bytecode_and_image_verifiers_enforce_security_boundary_and_constants`,
-  `flick-vm/tests/fuzz_vm.rs` (`malformed_image_and_bytecode_corpus_rejected`,
+  `vm/flick-vm/tests/sandbox.rs::bytecode_and_image_verifiers_enforce_security_boundary_and_constants`,
+  `vm/flick-vm/tests/fuzz_vm.rs` (`malformed_image_and_bytecode_corpus_rejected`,
   `vm_image_and_bytecode_fuzzer`),
-  `flick-vm/tests/cooperative_step.rs::host_callbacks_and_byte_buffer_image_round_trip`,
+  `vm/flick-vm/tests/cooperative_step.rs::host_callbacks_and_byte_buffer_image_round_trip`,
   `flick/tests/cli/vm_image.rs`,
   `flick/src/repl/session_io_tests.rs::vm_image_save_and_load_preserves_let_bang_data_types_and_rejects_hash_mismatch`,
   and `flick/tests/cli/repl/session_io.rs::repl_image_save_and_load_restores_across_restarts_and_rejects_bad_hash`.

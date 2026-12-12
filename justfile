@@ -290,7 +290,7 @@ language-vm seed="42": e2e-compiler
 # The tests/run/model.txt corpus executed in process via `flick run --target vm`
 # in debug and release profiles with empty PATH (no node or go spawned)
 vm-cases: e2e-compiler
-    node tools/vm-cases/index.mjs {{flick}}
+    node vm/tools/cases/index.mjs {{flick}}
 
 # Build and run the Rust and C VM embedding examples (#993, #1335) and C99 ABI tests
 vm-embed: e2e-compiler
@@ -299,21 +299,21 @@ vm-embed: e2e-compiler
     cargo run -p flick-vm --example embed_rust -- target/embed-examples/rust/Game.Rules.fvm
     {{flick}} build --project examples/embed-c --target vm --out-dir target/embed-examples/c
     cargo build -p flick-vm-c --lib
-    cc -std=c99 -Wall -Wextra -Werror -I flick-vm-c/include examples/embed-c/main.c "${CARGO_TARGET_DIR:-target}/debug/libflick_vm_c.a" -lpthread -ldl -lm -o target/embed-examples/c/embed-c-host
+    cc -std=c99 -Wall -Wextra -Werror -I vm/c/include examples/embed-c/main.c "${CARGO_TARGET_DIR:-target}/debug/libflick_vm_c.a" -lpthread -ldl -lm -o target/embed-examples/c/embed-c-host
     ./target/embed-examples/c/embed-c-host target/embed-examples/c/Game.Score.fvm
     cargo test -p flick-vm-c
 
 # Verify `flick-vm-wasm` in Node: `tests/language` corpus parity against Reference,
 # cooperative stepping / abandon() (AC 3), JS host callbacks, and .fvm round-trip
 vm-wasm: e2e-compiler wasm
-    node tools/vm-wasm/index.mjs
+    node vm/tools/wasm/index.mjs
 
 # The fixture VM plugin in the wasm32 VM through jco, on Reference and the Engine
 vm-wasm-plugins wasm-bindgen="wasm-bindgen": e2e-compiler
     pnpm install --frozen-lockfile
-    node --test tools/vm-wasm/plugin_bridge.test.mjs
+    node --test vm/tools/wasm/plugin_bridge.test.mjs
     cargo build -p flick-vm-wasm --target wasm32-unknown-unknown --features vm-plugins
-    node tools/vm-wasm/plugins_check.mjs {{flick}} "${CARGO_TARGET_DIR:-target}/wasm32-unknown-unknown/debug/flick_vm_wasm.wasm" {{wasm-bindgen}}
+    node vm/tools/wasm/plugins_check.mjs {{flick}} "${CARGO_TARGET_DIR:-target}/wasm32-unknown-unknown/debug/flick_vm_wasm.wasm" {{wasm-bindgen}}
 
 # Bundle the tracked programs (release) with rolldown and hold them to their gzip budgets
 bundle-size: e2e-compiler

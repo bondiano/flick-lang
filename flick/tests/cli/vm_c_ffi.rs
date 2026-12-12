@@ -40,7 +40,7 @@ fn flick_no_path(dir: &Path, args: &[&str]) -> Output {
 )]
 fn run_test_and_fvm_native_c_ffi_with_load_time_and_sandbox_checks() {
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-    let c_src = repo.join("flick-vm/tests/fixtures/c_abi_fixture.c");
+    let c_src = repo.join("vm/flick-vm/tests/fixtures/c_abi_fixture.c");
     let main = r#"module App.Main exposing (main, compute_summary)
 
 import Host

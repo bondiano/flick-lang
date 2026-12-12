@@ -8,7 +8,7 @@ packages:
   - tools/load
   - tools/load/ssr
   - tools/tokens
-  - tools/vm-wasm
+  - vm/tools/wasm
   - docs
   - editors/vscode
   - examples/conduit/contract

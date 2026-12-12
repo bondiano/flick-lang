@@ -17,7 +17,7 @@ traces and writes the generated Lean files of `formal/`.
 - `src/rt/` — λRT trace monitor (`examples/rt_trace.rs`) over the events
   and projection of `flick-trace/`; `src/modules.rs` —
   the executable counterpart of `formal/Formal/HigherModules.lean`. The
-  counted heap and ownership-IR executor live in `flick-vm` (`flick-vm/src/tier0/`),
+  counted heap and ownership-IR executor live in `flick-vm` (`vm/flick-vm/src/reference/`),
   exercised from `src/run.rs` and `tests/model/memory*.rs`.
 
 ## Rules

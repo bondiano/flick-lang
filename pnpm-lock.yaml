@@ -525,7 +525,7 @@ importers:
         specifier: 4.1.0
         version: 4.1.0
 
-  tools/vm-wasm:
+  vm/tools/wasm:
     devDependencies:
       '@bytecodealliance/jco-transpile':
         specifier: 0.25.0

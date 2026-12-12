@@ -3,7 +3,7 @@ import Formal.Bytecode.Step
 /-!
 # The base translation from memory IR to tier 1 bytecode
 
-`translate` mirrors `flick-vm/src/tier1/prepare.rs` before fusion: one
+`translate` mirrors `vm/flick-vm/src/engine/prepare.rs` before fusion: one
 instruction per memory IR instruction and exit, laid out in preorder with a
 branch followed by its then block and then its else block. Each `Let` and each
 `Dup` gets a fresh slot after the parameter slots, and slots are never reused.

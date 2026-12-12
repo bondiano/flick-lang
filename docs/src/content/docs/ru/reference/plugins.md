@@ -1,6 +1,6 @@
 ---
 title: "Плагины"
-source_hash: d69f6bc656601fd5
+source_hash: c71ee5d303eb1d41
 ---
 
 Плагин обрабатывает блоки в модулях, которые его импортируют: выражения, например
@@ -717,7 +717,7 @@ span'ы блока, а безопасные применяет `flick check --fi
 `invoke-host-function`, `run-pass` и `hot-intrinsic-wasm`. Крейт на Rust
 собирает такой компонент с фичей `vm-guest` крейта `flick-plugin`, как это
 делает фикстура
-[`tests/plugins/vm_fixture`](https://github.com/bondiano/flick-lang/tree/main/tests/plugins/vm_fixture).
+[`vm/tests/plugin-fixture`](https://github.com/bondiano/flick-lang/tree/main/vm/tests/plugin-fixture).
 
 Программа связывает его функции через `foreign` с `from "plugin:<id>"` и
 именем функции: `foreign pure` связывает интринсик, `foreign` без режима —

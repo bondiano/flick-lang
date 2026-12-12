@@ -2,7 +2,7 @@
 // a copy of examples/mtl after an edit and to hit its build cache, the
 // language server's hover latency, the throughput of the load servers of
 // tools/load at concurrency 16 and the size of the Go one, the size of the
-// VM runtime and the time its Engine takes to run tools/perf/vm-dispatch.fl,
+// VM runtime and the time its Engine takes to run vm/bench/perf/vm-dispatch.fl,
 // the resident memory of the language server and those servers at their
 // peak, and the time tools/bench/console.fl takes, as a Go executable and on
 // Flick's own runtime, to print its lines through a service operation, and
@@ -27,7 +27,7 @@ import { perModuleRatio, scaling, stageMillis, timingsEvent } from "./build-scal
 import { replFirstEval } from "./repl.mjs";
 import { report } from "./metrics.mjs";
 import { runFlickBench } from "./flick-bench.mjs";
-import { formatVmComparisonTable, runVmBenchmarks } from "./vm-benches.mjs";
+import { formatVmComparisonTable, runVmBenchmarks } from "../../vm/bench/perf/vm-benches.mjs";
 
 export { phaseMillis, stageMillis, timingsEvent } from "./build-scaling.mjs";
 export { budgetOn, failure, METRICS, report, slack } from "./metrics.mjs";
@@ -39,7 +39,7 @@ export {
   expectedValidationChecksum,
   formatVmComparisonTable,
   parseVmStats,
-} from "./vm-benches.mjs";
+} from "../../vm/bench/perf/vm-benches.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 
@@ -211,7 +211,7 @@ const main = async () => {
     }
     values["vm.runtime.binary"] = statSync(vmRuntime).size;
     // bytecode dispatch with no debugger attached, on the Engine of the runtime
-    build(".", ["tools/perf/vm-dispatch.fl", "--profile", "release", "--target", "vm", "--out-dir", "target/perf/vm"]);
+    build(".", ["vm/bench/perf/vm-dispatch.fl", "--profile", "release", "--target", "vm", "--out-dir", "target/perf/vm"]);
     values["vm.dispatch"] = processTime(vmRuntime, ["run", "--vm-tier", "engine", "--native", "off", path.join(root, "target/perf/vm/main.fvm")]);
 
     values["repl.first_eval"] = replFirstEval(flick);

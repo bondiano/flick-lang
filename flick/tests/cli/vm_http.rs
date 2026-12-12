@@ -1,5 +1,5 @@
 //! The VM's HTTP server against JS and Go over loopback: `Load.Json` and
-//! the POST and scope fixture of `tests/vm-http` answer alike on all three,
+//! the POST and scope fixture of `vm/tests/http` answer alike on all three,
 //! and a scope that returns or fails closes its listener on all three.
 
 #![cfg(feature = "vm")]
@@ -207,7 +207,7 @@ fn fixture_answers(address: &str) -> Vec<Answer> {
 #[ignore = "needs Node and Go; run `just e2e-tests`"]
 fn vm_http_servers_answer_like_js_and_go() {
     let json = built("tools/load/json");
-    let fixture = built("tests/vm-http");
+    let fixture = built("vm/tests/http");
     let mut load_json = Vec::new();
     let mut posts = Vec::new();
     let mut scopes = Vec::new();

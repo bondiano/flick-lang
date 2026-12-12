@@ -1,7 +1,7 @@
 /*
  * Minimal C99 host embedding `flick-vm` across two game turns (#1335).
  *
- * Uses ONLY `flick-vm-c/include/flick_vm.h`:
+ * Uses ONLY `vm/c/include/flick_vm.h`:
  * - Creates ONE `flick_vm_t` in a pure sandbox
  * - Registers one deterministic host callback (`"host"` / `"turn_bonus"` -> +1)
  * - Loads ONE `.fvm` image (`Game.Score`)
