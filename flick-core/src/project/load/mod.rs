@@ -30,6 +30,8 @@ mod plugins;
 #[cfg(all(test, feature = "native-project"))]
 mod plugins_tests;
 mod precompiled;
+#[cfg(feature = "native-project")]
+mod provenance;
 mod runner;
 mod target;
 mod unknown;
@@ -444,6 +446,8 @@ fn run_in(
     let ide_packages = ide::collect_packages(&loader, mode == Mode::Analyze);
     #[cfg(feature = "ide")]
     let ide_plugin_attributes = Arc::clone(&loader.plugin_attributes);
+    #[cfg(feature = "native-project")]
+    let provenance_records = provenance::collect_records(&loader, &compiled);
     drop(loader);
     #[cfg(not(target_arch = "wasm32"))]
     let fallback_backend_id = env_ctx.foreign_backend.backend_id.clone();
@@ -452,6 +456,8 @@ fn run_in(
         libraries,
         #[cfg(feature = "native-project")]
         target_dependencies,
+        #[cfg(feature = "native-project")]
+        provenance_records,
         #[cfg(not(target_arch = "wasm32"))]
         package_when,
         #[cfg(not(target_arch = "wasm32"))]
