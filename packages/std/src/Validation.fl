@@ -5,11 +5,12 @@
 /// the value of an earlier one.
 module Validation exposing (..)
 
-import Std.Base exposing (Semigroup, combine)
+import Std.Base exposing (Foldable, Semigroup, Traversable, combine)
 import Result
 
 /// A `Result` whose `map2` collects errors.
 unboxed type Validation e a = Validation (Result e a)
+  deriving Eq, Ord, Hash, Show
 
 /// The value `x`.
 valid : a -> Validation e a
@@ -29,6 +30,18 @@ let to_result (Validation result) = result
 
 instance Functor (Validation e) =
   let map f (Validation result) = Validation (Result.map f result)
+
+instance Foldable (Validation e) =
+  let fold f init (Validation result) =
+    match result with
+    | Err _ -> init
+    | Ok x -> f init x
+
+instance Traversable (Validation e) =
+  let traverse f (Validation result) =
+    match result with
+    | Err e -> Validation (Err e)
+    | Ok x -> Validation (Ok (f x))
 
 instance Semigroup e => Applicative (Validation e) =
   let pure x = Validation (Ok x)

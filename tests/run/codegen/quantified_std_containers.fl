@@ -1,0 +1,54 @@
+// Quantified constraints for property-preserving containers (Eq, Ord, Show,
+// FunctorTrans) across nested structures and rose trees.
+module App.Main exposing (main)
+
+import Host
+import Platform
+
+type Tree (f : Type -> Type) a = Node a (f (Tree f a))
+
+instance (Eq a, forall b. Eq b => Eq (f b)) => Eq (Tree f a) =
+  let eq (Node x xs) (Node y ys) = eq x y && eq xs ys
+
+instance (Ord a, forall b. Eq b => Eq (f b), forall b. Ord b => Ord (f b)) => Ord (Tree f a) =
+  let compare (Node x xs) (Node y ys) =
+    match compare x y with
+    | EQ -> compare xs ys
+    | o -> o
+
+instance (Show a, forall b. Show b => Show (f b)) => Show (Tree f a) =
+  let show (Node x xs) = "Node " ++ show x ++ " " ++ show xs
+
+same_nested : (forall a. Eq a => Eq (f a)) => f (Option Int) -> f (Option Int) -> Bool
+let same_nested = (==)
+
+class (forall f. Functor f => Functor (t f)) => FunctorTrans (t : (Type -> Type) -> Type -> Type) =
+  lift_functor : forall c f a. Functor f => (f a)^c -> (t f a)^c
+
+type WrapF (f : Type -> Type) a = WrapF (f a)
+
+unwrap_f : WrapF f a -> f a
+let unwrap_f (WrapF fa) = fa
+
+instance Functor f => Functor (WrapF f) =
+  let map g (WrapF fa) = WrapF (map g fa)
+
+instance FunctorTrans WrapF =
+  let lift_functor fa = WrapF fa
+
+map_two :
+  (FunctorTrans t, FunctorTrans u, Functor f) => (a -> b)^c -> (f a)^d -> (t (u f) b)^(c + d)
+let map_two g fa = map g (lift_functor (lift_functor fa))
+
+main : Unit ->{Host.Console; AppError} Unit
+let main () =
+  let t1 : Tree List Int = Node 1 [Node 2 [], Node 3 []]
+  let t1_copy : Tree List Int = Node 1 [Node 2 [], Node 3 []]
+  let t2 : Tree List Int = Node 1 [Node 2 [], Node 4 []]
+  let o1 : Tree Option Int = Node 1 (Some (Node 2 None))
+  let o2 : Tree Option Int = Node 1 (Some (Node 2 None))
+  let wrapped : WrapF (WrapF Option) Int = map_two (+ 5) (Some 37)
+  Platform.stdout_line (show (t1 == t1_copy && t1 != t2 && compare t1 t2 == LT))
+  Platform.stdout_line (show (o1 == o2 && same_nested [Some 1, None] [Some 1, None]))
+  Platform.stdout_line (show t1)
+  Platform.stdout_line (show (unwrap_f (unwrap_f wrapped)))

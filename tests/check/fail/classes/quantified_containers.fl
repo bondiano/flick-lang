@@ -1,0 +1,52 @@
+// Negative tests for general quantified constraints across containers:
+// non-preserving containers (C001), unordered HashMap for Ord (C001),
+// non-Serializable Redacted (C001), direct quantified vs global overlap in == (C003),
+// non-shrinking quantified instance context (C007), and compiler-owned head (C012).
+module App.QuantifiedContainersFail exposing (..)
+
+import HashMap
+import Redacted
+import Schema
+
+type OpaqueBox a = OpaqueBox a
+
+same_box : (forall a. Eq a => Eq (f a)) => f Int -> f Int -> Bool
+let same_box = (==)
+
+order_box : (forall a. Ord a => Ord (f a)) => f Int -> f Int -> Ordering
+let order_box = compare
+
+schema_box : (forall a. Schema.Serializable a => Schema.Serializable (f a)) => f Int -> Schema (f Int)
+let schema_box _ = Schema.schema_of
+
+missing_eq : Bool
+let missing_eq = same_box (OpaqueBox 1) (OpaqueBox 1)
+
+missing_ord_hashmap : Ordering
+let missing_ord_hashmap = order_box (HashMap.insert "a" 1 HashMap.empty) (HashMap.insert "a" 2 HashMap.empty)
+
+missing_serializable_redacted : Redacted Int -> Schema (Redacted Int)
+let missing_serializable_redacted r = schema_box r
+
+type DupBox a = DupBox a
+
+instance Eq a => Eq (DupBox a) =
+  let eq (DupBox x) (DupBox y) = x == y
+
+overlap_eq_global : (forall a. Eq a => Eq (DupBox a)) => DupBox Int -> DupBox Int -> Bool
+let overlap_eq_global x y = x == y
+
+type BadWrap (f : Type -> Type) = BadWrap (f Int)
+
+instance (forall a. Eq a => Eq (List (f a))) => Eq (BadWrap f) =
+  let eq (BadWrap _) (BadWrap _) = true
+
+forbidden_dup : (forall a. Eq a => Dup (f a)) => f Int -> Bool
+let forbidden_dup _ = true
+
+//~ FLICK-C001 @23:18-23:26 cannot deduce `Eq (OpaqueBox a)` from the constraints in scope, needed for `forall a. Eq a => Eq (OpaqueBox a)`
+//~ FLICK-C001 @26:27-26:36 cannot deduce `Ord (HashMap Canonical String a)` from the constraints in scope, needed for `forall a. Ord a => Ord (HashMap Canonical String a)`
+//~ FLICK-C001 @29:39-29:49 cannot deduce `Serializable (Redacted a)` from the constraints in scope, needed for `forall a. Serializable a => Serializable (Redacted a)`
+//~ FLICK-C003 @37:29-37:35 conflicting evidence for `Eq (DupBox Int)`
+//~ FLICK-C007 @41:1-42:40 the context `forall a. Eq a => Eq (List (f a))` is not smaller than the head `Eq (BadWrap f)`, so resolving it might never end
+//~ FLICK-C012 @44:17-44:63 quantified constraint head `Dup (f a)` cannot target compiler-owned constraint `Dup`

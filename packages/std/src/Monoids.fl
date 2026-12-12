@@ -5,11 +5,12 @@
 /// multiplying would both claim it: `fold_map Sum xs` says which.
 module Monoids exposing (..)
 
+import Schema
 import Std.Base exposing (Monoid, Semigroup)
 
 /// Numbers combined by `+`, from `0`.
 unboxed type Sum = Sum Float
-  deriving Eq, Show
+  deriving Eq, Ord, Hash, Show
 
 instance Semigroup Sum =
   let combine (Sum a) (Sum b) = Sum (a + b)
@@ -17,9 +18,12 @@ instance Semigroup Sum =
 instance Monoid Sum =
   let empty = Sum 0
 
+instance Schema.Serializable Sum =
+  let schema_of = Schema.unsafe_unboxed Schema.number
+
 /// Numbers combined by `*`, from `1`.
 unboxed type Product = Product Float
-  deriving Eq, Show
+  deriving Eq, Ord, Hash, Show
 
 instance Semigroup Product =
   let combine (Product a) (Product b) = Product (a * b)
@@ -27,9 +31,12 @@ instance Semigroup Product =
 instance Monoid Product =
   let empty = Product 1
 
+instance Schema.Serializable Product =
+  let schema_of = Schema.unsafe_unboxed Schema.number
+
 /// The first value present, from none.
 unboxed type First a = First (Option a)
-  deriving Eq, Show
+  deriving Eq, Ord, Hash, Show
 
 instance Semigroup (First a) =
   let combine first other =
@@ -40,9 +47,12 @@ instance Semigroup (First a) =
 instance Monoid (First a) =
   let empty = First None
 
+instance Schema.Serializable a => Schema.Serializable (First a) =
+  let schema_of = Schema.unsafe_unboxed (Schema.option (Schema.schema_of : Schema a))
+
 /// The last value present, from none.
 unboxed type Last a = Last (Option a)
-  deriving Eq, Show
+  deriving Eq, Ord, Hash, Show
 
 instance Semigroup (Last a) =
   let combine other last =
@@ -53,17 +63,26 @@ instance Semigroup (Last a) =
 instance Monoid (Last a) =
   let empty = Last None
 
+instance Schema.Serializable a => Schema.Serializable (Last a) =
+  let schema_of = Schema.unsafe_unboxed (Schema.option (Schema.schema_of : Schema a))
+
 /// The least value; there is no empty one, so wrap a `First` or an
 /// `Option` around it to fold from nothing.
 unboxed type Min a = Min a
-  deriving Eq, Show
+  deriving Eq, Ord, Hash, Show
 
 instance Ord a => Semigroup (Min a) =
   let combine (Min a) (Min b) = if compare b a == LT then Min b else Min a
 
+instance Schema.Serializable a => Schema.Serializable (Min a) =
+  let schema_of = Schema.unsafe_unboxed (Schema.schema_of : Schema a)
+
 /// The greatest value; there is no empty one.
 unboxed type Max a = Max a
-  deriving Eq, Show
+  deriving Eq, Ord, Hash, Show
 
 instance Ord a => Semigroup (Max a) =
   let combine (Max a) (Max b) = if compare b a == GT then Max b else Max a
+
+instance Schema.Serializable a => Schema.Serializable (Max a) =
+  let schema_of = Schema.unsafe_unboxed (Schema.schema_of : Schema a)

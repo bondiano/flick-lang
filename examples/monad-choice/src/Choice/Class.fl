@@ -10,7 +10,7 @@ module Choice.Class exposing (
 import Choice.Choices exposing (Choices)
 import Choice.Choices as Choices
 
-class MonadTrans (t : (Type -> Type) -> Type -> Type) =
+class (forall m. Monad m => Monad (t m)) => MonadTrans (t : (Type -> Type) -> Type -> Type) =
   lift : forall c m a. Monad m => (m a)^c -> (t m a)^c
 
 /// A monad `m` capable of selecting a value of any type `a` from an `f a`,

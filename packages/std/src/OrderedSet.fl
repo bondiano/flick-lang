@@ -9,9 +9,9 @@
 /// order, `range` reaching its lower bound in `O(log n)` without reading the
 /// elements before it.
 ///
-/// Sets are `Eq` when they hold equal elements in the same order, `Foldable`
-/// in ascending order, `Collections.Sized`, `Collections.ToSeq` in ascending
-/// order, and with `Ord a` `Collections.Member`.
+/// Sets are `Eq`, `Ord`, `Hash`, `Show` and `Foldable` in ascending order,
+/// `Collections.Sized`, `Collections.ToSeq` in ascending order, and with
+/// `Ord a` `Collections.Member` and `Schema.Serializable`.
 module OrderedSet exposing (
   OrderedSet,
   empty,
@@ -29,8 +29,10 @@ module OrderedSet exposing (
 
 import OrderedMap
 import Std.Base exposing (Foldable)
+import Codec
 import Collections
 import Option
+import Schema
 import Seq
 
 /// A set of elements `a`.
@@ -95,6 +97,23 @@ let same left right =
 /// Sets are equal when they hold equal elements in the same order.
 instance Eq a => Eq (OrderedSet a) =
   let eq left right = same left right
+
+instance Ord a => Ord (OrderedSet a) =
+  let compare left right = compare (Seq.to_list (to_seq left)) (Seq.to_list (to_seq right))
+
+instance Hash a => Hash (OrderedSet a) =
+  let hash set = hash (Seq.to_list (to_seq set))
+
+instance Show a => Show (OrderedSet a) =
+  let show set = "OrderedSet " ++ show (Seq.to_list (to_seq set))
+
+instance (Ord a, Schema.Serializable a) => Schema.Serializable (OrderedSet a) =
+  let schema_of =
+    Codec.to_schema
+      (Codec.transform
+        (fun xs -> from_seq (Seq.of_list xs))
+        (fun set -> Seq.to_list (to_seq set))
+        (Codec.json (Schema.list Schema.schema_of)))
 
 instance Foldable OrderedSet =
   let fold f init set = Seq.fold f init (to_seq set)

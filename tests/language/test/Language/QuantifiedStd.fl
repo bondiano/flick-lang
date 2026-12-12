@@ -1,0 +1,208 @@
+// Quantified property-preserving constraints across std containers and
+// higher-kinded recursive data structures.
+module Language.QuantifiedStd exposing (tests)
+
+import Chunk
+import HashMap
+import HashSet
+import Language.RoseTree as RoseTree exposing (TaggedT(..), Tree(..), untag)
+import Monoids exposing (First(..), Last(..), Max(..), Min(..), Product(..), Sum(..))
+import NonEmpty
+import OrderedMap
+import OrderedSet
+import PriorityQueue
+import Test
+import Trie
+import Validation
+
+tests : List Test.Test
+let tests = [
+  Test.group "nested container equality chain" [
+    Test.test "Eq Int -> Option -> List -> List (List (Option Int))" (fun () ->
+      let a : List (List (Option Int)) = [[Some 1, None], [Some 2]]
+      let b : List (List (Option Int)) = [[Some 1, None], [Some 2]]
+      let c : List (List (Option Int)) = [[Some 1, None], [Some 3]]
+      Test.all [
+        Test.is_true "equal nested lists" (a == b),
+        Test.is_true "different nested lists" (a != c),
+        Test.equal (compare a c) LT,
+        Test.equal (hash a) (hash b),
+      ]
+    ),
+  ],
+  Test.group "universal rose tree over std containers" [
+    Test.test "Tree List Int supports Eq, Ord, Hash, Show across module boundary" (fun () ->
+      let t1 : Tree List Int = Node 1 [Node 2 [], Node 3 [Node 4 []]]
+      let t2 : Tree List Int = Node 1 [Node 2 [], Node 3 [Node 4 []]]
+      let t3 : Tree List Int = Node 1 [Node 2 [], Node 3 [Node 5 []]]
+      Test.all [
+        Test.is_true "equal trees" (t1 == t2),
+        Test.is_true "distinct trees" (t1 != t3),
+        Test.equal (compare t1 t3) LT,
+        Test.equal (hash t1) (hash t2),
+        Test.equal (show t1) "Node 1 [Node 2 [], Node 3 [Node 4 []]]",
+      ]
+    ),
+    Test.test "Tree Option Int and nested Tree List (Tree Option Int)" (fun () ->
+      let o1 : Tree Option Int = Node 10 (Some (Node 20 None))
+      let o2 : Tree Option Int = Node 10 (Some (Node 20 None))
+      let o3 : Tree Option Int = Node 10 None
+      let nested1 : Tree List (Tree Option Int) = Node o1 [Node o3 []]
+      let nested2 : Tree List (Tree Option Int) = Node o2 [Node o3 []]
+      Test.all [
+        Test.is_true "equal option trees" (o1 == o2),
+        Test.equal (compare o3 o1) LT,
+        Test.equal (hash o1) (hash o2),
+        Test.is_true "equal nested rose trees" (nested1 == nested2),
+        Test.equal (compare nested1 nested2) EQ,
+      ]
+    ),
+    Test.test "Tree over Chunk, OrderedSet, and Trie" (fun () ->
+      let c1 : Tree Chunk.Chunk Int = Node 1 (Chunk.from_list [Node 2 Chunk.empty])
+      let c1_copy : Tree Chunk.Chunk Int = Node 1 (Chunk.from_list [Node 2 Chunk.empty])
+      let c2 : Tree Chunk.Chunk Int = Node 1 (Chunk.from_list [Node 3 Chunk.empty])
+      let s1 : Tree OrderedSet.OrderedSet Int =
+        Node 1 (OrderedSet.insert (Node 2 OrderedSet.empty) OrderedSet.empty)
+      let s2 : Tree OrderedSet.OrderedSet Int =
+        Node 1 (OrderedSet.insert (Node 2 OrderedSet.empty) OrderedSet.empty)
+      let tr1 : Tree Trie.Trie Int = Node 1 (Trie.insert "a" (Node 2 Trie.empty) Trie.empty)
+      let tr2 : Tree Trie.Trie Int = Node 1 (Trie.insert "a" (Node 3 Trie.empty) Trie.empty)
+      Test.all [
+        Test.equal (compare c1 c2) LT,
+        Test.equal (hash c1) (hash c1_copy),
+        Test.is_true "ordered set tree eq" (s1 == s2),
+        Test.equal (hash s1) (hash s2),
+        Test.equal (compare tr1 tr2) LT,
+        Test.is_true "trie tree show non-empty" (String.length (show tr1) > 0),
+      ]
+    ),
+  ],
+  Test.group "quantified helpers across std containers" [
+    Test.test "Eq, Ord, Hash, Show preservation across std containers" (fun () ->
+      let ne1 = NonEmpty.cons (Some 1) [None]
+      let ne1_copy = NonEmpty.cons (Some 1) [None]
+      let ne2 = NonEmpty.cons (Some 1) [Some 2]
+      let ch1 = Chunk.from_list [Some 1, None]
+      let ch1_copy = Chunk.from_list [Some 1, None]
+      let ch2 = Chunk.from_list [Some 1, Some 2]
+      let nech1 = Chunk.of (Some 1)
+      let nech2 = Chunk.of (Some 2)
+      let v1 : Validation.Validation String (Option Int) = Validation.valid (Some 1)
+      let v1_copy : Validation.Validation String (Option Int) = Validation.valid (Some 1)
+      let v2 : Validation.Validation String (Option Int) = Validation.valid (Some 2)
+      let om1 = OrderedMap.insert "a" (Some 1) OrderedMap.empty
+      let om1_copy = OrderedMap.insert "a" (Some 1) OrderedMap.empty
+      let om2 = OrderedMap.insert "a" (Some 2) OrderedMap.empty
+      let os1 = OrderedSet.insert (Some 1) OrderedSet.empty
+      let os1_copy = OrderedSet.insert (Some 1) OrderedSet.empty
+      let os2 = OrderedSet.insert (Some 2) OrderedSet.empty
+      let t1 = Trie.insert "k" (Some 1) Trie.empty
+      let t1_copy = Trie.insert "k" (Some 1) Trie.empty
+      let t2 = Trie.insert "k" (Some 2) Trie.empty
+      let pq1 = PriorityQueue.push 1 (Some 1) PriorityQueue.empty
+      let pq1_copy = PriorityQueue.push 1 (Some 1) PriorityQueue.empty
+      let pq2 = PriorityQueue.push 1 (Some 2) PriorityQueue.empty
+      let hm1 = HashMap.insert "k" (Some 1) HashMap.empty
+      let hs1 = HashSet.insert 42 HashSet.empty
+      let m1 = First (Some 1)
+      let m2 = Last (Some 2)
+      let m3 = Min 3
+      let m4 = Max 4
+      let s = Sum 1.5
+      let p = Product 2.0
+      Test.all [
+        Test.is_true "List same_nested" (RoseTree.same_nested [Some 1] [Some 1]),
+        Test.equal (RoseTree.order_nested [Some 1] [Some 2]) LT,
+        Test.is_true "NonEmpty same_nested" (RoseTree.same_nested ne1 ne1_copy),
+        Test.equal (RoseTree.order_nested ne1 ne2) LT,
+        Test.equal (RoseTree.hash_container ne1) (hash ne1_copy),
+        Test.is_true "Chunk same_nested" (RoseTree.same_nested ch1 ch1_copy),
+        Test.equal (RoseTree.order_nested ch1 ch2) LT,
+        Test.equal (RoseTree.order_nested nech1 nech2) LT,
+        Test.is_true "Validation same_nested" (RoseTree.same_nested v1 v1_copy),
+        Test.equal (RoseTree.order_nested v1 v2) LT,
+        Test.equal (RoseTree.hash_container v1) (hash v1_copy),
+        Test.equal (RoseTree.show_container v1) "Validation (Ok (Some 1))",
+        Test.is_true "OrderedMap same_nested" (RoseTree.same_nested om1 om1_copy),
+        Test.equal (RoseTree.order_nested om1 om2) LT,
+        Test.equal (RoseTree.hash_container om1) (hash om1_copy),
+        Test.equal (RoseTree.show_container om1) "OrderedMap [(\"a\", Some 1)]",
+        Test.is_true "OrderedSet same_nested" (RoseTree.same_nested os1 os1_copy),
+        Test.equal (RoseTree.order_nested os1 os2) LT,
+        Test.equal (RoseTree.hash_container os1) (hash os1_copy),
+        Test.equal (RoseTree.show_container os1) "OrderedSet [Some 1]",
+        Test.is_true "Trie same_nested" (RoseTree.same_nested t1 t1_copy),
+        Test.equal (RoseTree.order_nested t1 t2) LT,
+        Test.equal (RoseTree.hash_container t1) (hash t1_copy),
+        Test.equal (RoseTree.show_container t1) "Trie [(\"k\", Some 1)]",
+        Test.is_true "PriorityQueue same_nested" (RoseTree.same_nested pq1 pq1_copy),
+        Test.equal (RoseTree.order_nested pq1 pq2) LT,
+        Test.equal (RoseTree.hash_container pq1) (hash pq1_copy),
+        Test.equal (RoseTree.show_container pq1) "PriorityQueue [(1, Some 1)]",
+        Test.equal (RoseTree.show_container hm1) "HashMap [(\"k\", Some 1)]",
+        Test.equal (RoseTree.show_container hs1) "HashSet [42]",
+        Test.equal (compare m1 (First (Some 2))) LT,
+        Test.equal (hash m2) (hash (Last (Some 2))),
+        Test.equal (compare m3 (Min 4)) LT,
+        Test.equal (hash m4) (hash (Max 4)),
+        Test.equal (compare s (Sum 2.5), compare p (Product 3.0)) (LT, LT),
+      ]
+    ),
+  ],
+  Test.group "quantified Serializable across std containers" [
+    Test.test "JSON round-trip via forall a. Serializable a => Serializable (f a)" (fun () ->
+      let xs = [Some 1, None, Some 2]
+      let opt = Some [1, 2]
+      let res : Result String Int = Ok 9
+      let ne = NonEmpty.cons 1 [2, 3]
+      let ch = Chunk.from_list [1, 2, 3]
+      let nech = Chunk.of 7
+      let v : Validation.Validation String Int = Validation.valid 42
+      let tr = Trie.insert "b" 2 (Trie.insert "a" 1 Trie.empty)
+      let om = OrderedMap.insert "x" 10 (OrderedMap.insert "y" 20 OrderedMap.empty)
+      let f1 = First (Some 5)
+      let m1 = Min 9
+      Test.all [
+        Test.equal (RoseTree.round_trip_json xs) (Ok xs),
+        Test.equal (RoseTree.round_trip_json opt) (Ok opt),
+        Test.equal (RoseTree.round_trip_json res) (Ok res),
+        Test.equal (RoseTree.round_trip_json v) (Ok v),
+        Test.equal (RoseTree.round_trip_json ne) (Ok ne),
+        Test.equal (RoseTree.round_trip_json ch) (Ok ch),
+        Test.equal (RoseTree.round_trip_json nech) (Ok nech),
+        Test.equal (RoseTree.round_trip_json tr) (Ok tr),
+        Test.equal (RoseTree.round_trip_json om) (Ok om),
+        Test.equal (RoseTree.round_trip_json f1) (Ok f1),
+        Test.equal (RoseTree.round_trip_json m1) (Ok m1),
+      ]
+    ),
+    Test.test "FLN round-trip via forall a. Serializable a => Serializable (f a)" (fun () ->
+      let xs = [Some 1, None, Some 2]
+      let opt = Some [1, 2]
+      let res : Result String Int = Ok 9
+      let ne = NonEmpty.cons 1 [2, 3]
+      let v : Validation.Validation String Int = Validation.valid 42
+      let f1 = First (Some 5)
+      Test.all [
+        Test.equal (RoseTree.round_trip_fln xs) (Ok xs),
+        Test.equal (RoseTree.round_trip_fln opt) (Ok opt),
+        Test.equal (RoseTree.round_trip_fln res) (Ok res),
+        Test.equal (RoseTree.round_trip_fln v) (Ok v),
+        Test.equal (RoseTree.round_trip_fln ne) (Ok ne),
+        Test.equal (RoseTree.round_trip_fln f1) (Ok f1),
+      ]
+    ),
+  ],
+  Test.group "quantified FunctorTrans preservation" [
+    Test.test "forall f. Functor f => Functor (t f) composes two layers" (fun () ->
+      let layered : TaggedT (TaggedT List) Int = RoseTree.map_two_layers (+ 10) [1, 2, 3]
+      let (outer_tag, inner) = untag layered
+      let (inner_tag, values) = untag inner
+      Test.all [
+        Test.equal outer_tag "lifted",
+        Test.equal inner_tag "lifted",
+        Test.equal values [11, 12, 13],
+      ]
+    ),
+  ],
+]

@@ -8,6 +8,8 @@ import Chunk.Core as Chunk
 import Duration
 import Enum
 import Gen
+import NonEmpty
+import Validation
 
 /// Numbers, `NaN` and the infinities included.
 number : Schema Float
@@ -192,3 +194,94 @@ foreign pure unsafe_enum_tags from "flick:rt" "schemaEnumTags"
 /// `unsafe_record` is: `parse` must be the type's own.
 unsafe_refined : String -> Option String -> Schema b -> (b -> Result SchemaError a) -> Schema a
 foreign pure unsafe_refined from "flick:rt" "schemaRefinedOf"
+
+/// Types with a canonical runtime [`Schema`] witness for serialization via
+/// [`Codec`].
+///
+/// A quantified constraint such as `forall a. Serializable a => Serializable (f a)`
+/// lets generic code require a container or wrapper `f` to preserve
+/// serializability of its elements. By itself, `Serializable` supplies a schema
+/// witness; it does not guarantee binary wire-format stability, closure
+/// serializability, or cross-runtime portability.
+class Serializable a =
+  /// The canonical runtime [`Schema`] witness for `a`.
+  schema_of : Schema a
+
+instance Serializable Unit =
+  let schema_of = unit
+
+instance Serializable Bool =
+  let schema_of = bool
+
+instance Serializable Int =
+  let schema_of = int
+
+instance Serializable Float =
+  let schema_of = number
+
+instance Serializable BigInt =
+  let schema_of = bigint
+
+instance Serializable Int8 =
+  let schema_of = int8
+
+instance Serializable Int16 =
+  let schema_of = int16
+
+instance Serializable Int64 =
+  let schema_of = int64
+
+instance Serializable UInt8 =
+  let schema_of = uint8
+
+instance Serializable UInt16 =
+  let schema_of = uint16
+
+instance Serializable UInt32 =
+  let schema_of = uint32
+
+instance Serializable UInt64 =
+  let schema_of = uint64
+
+instance Serializable Float32 =
+  let schema_of = float32
+
+instance Serializable String =
+  let schema_of = string
+
+instance Serializable Duration.Duration =
+  let schema_of = duration
+
+instance Serializable BigDecimal.BigDecimal =
+  let schema_of = decimal
+
+instance Serializable a => Serializable (List a) =
+  let schema_of = list schema_of
+
+instance Serializable a => Serializable (Option a) =
+  let schema_of = option schema_of
+
+instance (Serializable e, Serializable a) => Serializable (Result e a) =
+  let schema_of = result schema_of schema_of
+
+instance Serializable a => Serializable (Chunk.Chunk a) =
+  let schema_of = chunk schema_of
+
+instance (Serializable e, Serializable a) => Serializable (Validation.Validation e a) =
+  let schema_of = unsafe_unboxed (result (schema_of : Schema e) (schema_of : Schema a))
+
+instance Serializable a => Serializable (NonEmpty.NonEmpty a) =
+  let schema_of =
+    unsafe_refined "NonEmpty" None (list (schema_of : Schema a)) (fun xs ->
+      match NonEmpty.from_list xs with
+      | Some ne -> Ok ne
+      | None -> Err (SchemaError [{ path = ""; message = "expected non-empty list" }])
+    )
+
+instance Serializable a => Serializable (Chunk.NonEmptyChunk a) =
+  let schema_of =
+    unsafe_refined "NonEmptyChunk" None (chunk (schema_of : Schema a)) (fun xs ->
+      match Chunk.non_empty xs with
+      | Some ne -> Ok ne
+      | None -> Err (SchemaError [{ path = ""; message = "expected non-empty chunk" }])
+    )
