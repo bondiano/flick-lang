@@ -15,12 +15,14 @@ their origin, module and name. Arguments, fields, application stages, evaluation
 direction and strictness remain ordered. Source spans live in the ordinary IR.
 The core calculus uses the same binder convention. [Term syntax](../../formal/Formal/SyntaxTm.lean)
 
-Only the variants with assigned tags in the encoder can produce a body. For
-example, static evidence and foreign definitions currently require the enclosing
-compiler's ordinary conservative path. Checker-only requirements such as error
-rows are validated through the semantic interface. A closed code reference can
-be shared between independent executions, each with its own mutable state and
-initializers. [Body schema](../../flick-core/src/ir/identity/body.rs)
+Only the variants with assigned tags in the encoder can produce a body. Top-level
+value definitions carrying static class-dictionary parameters and foreign
+definitions currently require the enclosing compiler's ordinary conservative
+path; local expressions, patterns, statements, handlers, control loops, owner
+evidence and checked storage operations are encoded under schema `1`. Checker-only
+requirements such as error rows are validated through the semantic interface. A
+closed code reference can be shared between independent executions, each with
+its own mutable state and initializers. [Body schema](../../flick-core/src/ir/identity/body.rs)
 [Checker dependencies](checker-dependencies.md)
 
 The closure algorithm computes strongly connected components of runtime value
@@ -356,6 +358,104 @@ let record = match frame.schema {
 An incompatible change that alters the identity domain itself bumps the domain
 string (for example `"flick:fact:v2"`), which older readers reject with
 `FrameError::UnknownDomain`.
+
+## Local binder canonicalization (D05, v1)
+
+Every local binder is encoded by its lexical De Bruijn index (`0` = innermost)
+in a dedicated index space, preserving exact v1 wire compatibility for
+[`v1.json`](../../tests/semantic-identity/v1.json) (`ExprKind` tags `0..=19`,
+`Lit` tags `0..=12`, `IrType` tags `0..=5`, `Pat` tags `0..=5`, `Stmt` tags
+`0..=3`) while adding full IR coverage under new tags. The binder convention
+matches the core calculus mechanization in
+[`formal/Formal/SyntaxTm.lean`](../../formal/Formal/SyntaxTm.lean), which owns
+the modeled De Bruijn binder equivalence obligation (note that a model proof
+covers the modeled core fragment and is not a proof of the Rust encoder or
+runtimes). Paired alpha-equivalence, capture-avoidance, evaluation-order,
+boundary, and export-separation checks live in
+[`body_tests.rs`](../../flick-core/src/ir/identity/body_tests.rs).
+
+### Lexical De Bruijn index spaces
+
+| Index space | Introduced by | Referenced by |
+| --- | --- | --- |
+| `locals` | `Pat::Bind`, canonicalized `Pat::Or` slots, `Stmt::Var`, `Stmt::Fun` (`name`: before `value` when `rec = true`, after `value` when `rec = false`), `Param`, `Arm`, `ExprKind::Each` | `ExprKind::Local`, `ExprKind::Var`, `Stmt::Assign`, `ExprKind::Within` (owner local), `Dict::Field`, `Dict::Opened`, `binder_types` |
+| `type_vars` | Top-level `ItemKind::Value.type_params`, `Stmt::Fun.type_params`, `IrType::Forall.vars` | `IrType::Var` (tag `1`), open `IrType::Record` tail (tag `6`), `StorageOp::RegionParam` link |
+| `givens` | `ExprKind::Abstract`, `Stmt::Fun.dicts` | `Dict::Given` |
+| `loop_labels` | `ExprKind::ControlLoop` (across both `condition` and `body`) | `ExprKind::LoopExit` |
+| `regions` | `StorageOp::Region`, `StorageOp::RegionParam`, `StorageOp::Borrow` (scoped to callback operand `1` only) | `StorageOwner::Local`, `IrType::Var` when bound more recently in `regions` than `type_vars` (tag `8`) |
+| `existentials` | `IrType::Exists` (scoped to `body`, not `contract`) | `IrType::Named` with `$exists:<binder>[.<suffix>]` module (tag `11`) |
+
+An unbound reference in any index space, a `Dict::Error` node, or an origin
+missing from the caller's module-origin map returns `None` so malformed or
+unresolved IR is never admitted as a `BodyHash`.
+
+### `Pat::Or` canonicalization
+
+Before encoding `Pat::Or(alts)`, the encoder verifies that:
+
+1. `alts` is non-empty;
+2. every non-or branch is linear (no duplicate binder within a single branch);
+3. every alternative binds the exact same set of logical binder names.
+
+The first alternative's left-to-right binder order defines the canonical slots
+`0..k`. Each alternative is encoded with every `Pat::Bind` replaced by
+`Pat::BindSlot` (`[8, slot]`), so alpha-renaming across alternatives yields
+identical bytes while permuting which value enters which slot in a later
+alternative yields distinct bytes. After all alternatives are encoded, the
+top-level `Pat::Or` pushes the `k` canonical binders onto `locals` once in slot
+order (`0..k`) and emits `[7, k, [alt...]]`.
+
+### Additive v1 body tags
+
+Existing tags (`ExprKind` `0..=19`, `Lit` `0..=12`, `IrType` `0..=5`, `Pat`
+`0..=5`, `Stmt` `0..=3`) are unchanged. The following additive tags extend v1
+bodies without altering existing payloads:
+
+| Construct | Tag | Canonical CBOR shape | Notes |
+| --- | --- | --- | --- |
+| `Lit::BigInt` | `13` | `[13, neg, minimal_be_magnitude]` | Canonical D04 `BigInt` (`cbor.rs`) |
+| `IrType::Record` (open) | `6` | `[6, [[label, ty]...], tail_type_var_idx]` | Closed records stay on tag `5` |
+| `IrType::Forall` | `7` | `[7, var_count, [constraint...], body_ty]` | Pushes `vars` onto `type_vars` for constraints and body |
+| `IrType::Var` (storage region) | `8` | `[8, region_idx]` | Lexical storage-region variable from `regions` |
+| `IrType::Named` (`$storage`) | `9` | `[9, name, [arg_ty...]]` | Built-in storage layout wrapper (`Local`, `Confined`, `Exclusive`, `Shared`, slot modes, `Publication`) |
+| `IrType::Exists` | `10` | `[10, contract_ty, body_ty]` | Pushes `binder` onto `existentials` for `body_ty` |
+| `IrType::Named` (`$exists:*`) | `11` | `[11, existential_idx, suffix, name, [arg_ty...]]` | Existential witness projection |
+| `Pat::Con` | `6` | `[6, ctor_ref, [subpat...]]` | Subpatterns bind left-to-right (including GADT dict binders) |
+| `Pat::Or` | `7` | `[7, binder_count, [alt...]]` | Alternatives use `Pat::BindSlot` (`[8, slot]`) |
+| `Pat::BindSlot` | `8` | `[8, slot]` | Canonical binder slot inside a `Pat::Or` alternative |
+| `Stmt::Fun` | `4` | `[4, rec, tp_count, dict_count, constraints, opt_ty, value]` | Binds `name` before `value` if `rec`, after `value` otherwise |
+| `ExprKind::Method` | `20` | `[20, dict, name, [type_arg...]]` | `Dict` tags `0..=8`; `Dict::Value` adds a runtime reference |
+| `ExprKind::Con` | `21` | `[21, ctor_ref]` | `[origin, module, ty, name]`, arity, rep, dicts, fields, type args |
+| `ExprKind::Perform` | `22` | `[22, service_symbol, op, [stage...]]` | Service key split via `rsplit_once('.')` and origin-resolved |
+| `ExprKind::ServiceTag` | `23` | `[23, service_symbol]` | Origin-resolved service identity |
+| `ExprKind::Label` | `24` | `[24, label]` | Known record label literal |
+| `ExprKind::Each` | `25` | `[25, opt_stop, source, pat, bindings, body]` | `stop` and `source` precede `pat` binders |
+| `ExprKind::Loop` | `26` | `[26, condition, body]` | Sequential loop |
+| `ExprKind::ControlLoop` | `27` | `[27, opt_condition, body, iterable]` | Pushes `id` onto `loop_labels` across `condition` and `body` |
+| `ExprKind::LoopExit` | `28` | `[28, loop_label_idx, opt_value]` | `null` = `continue`, `Some(v)` = `break v` |
+| `ExprKind::Dicts` | `29` | `[29, inner, [dict...]]` | Dictionary application |
+| `ExprKind::Abstract` | `30` | `[30, dict_count, inner]` | Pushes dictionary binders onto `givens` |
+| `ExprKind::Dictionary` | `31` | `[31, [[label, expr]...]]` | Explicit class dictionary in evaluation order |
+| `ExprKind::Update` | `32` | `[32, base, [[label, expr]...]]` | Base then field updates in evaluation order |
+| `ExprKind::RecordOverlay` | `33` | `[33, left, right]` | Left evaluated before right |
+| `ExprKind::Field` (specialized) | `34` | `[34, receiver, label, slot]` | Portable `slot: None` stays on tag `17` |
+| `ExprKind::Unwrap` | `35` | `[35, inner]` | Option `?` unwrap |
+| `ExprKind::Neg` | `36` | `[36, num_name, inner]` | Typed numeric negation |
+| `ExprKind::Within` | `37` | `[37, owner_local_idx, inner]` | References owner local in `locals` |
+| `ExprKind::ReadOwnerEvidence` | `38` | `[38]` | Contextual lexical owner evidence read |
+| `ExprKind::WithOwnerEvidence` | `39` | `[39, owner, invocation]` | Brackets immediate non-pure call or await |
+| `ExprKind::Handle` | `40` | `[40, [handled...], body, opt_ret, [error_arm...]]` | Operation arm functions canonicalize params, dicts and `resume` |
+| `ExprKind::Lift` | `41` | `[41, inner, lift]` | Stage/effect lift (`Stage = 0`, `Eff = 1`) |
+| `ExprKind::Storage` | `42` | `[42, storage_op, [operand...]]` | `StorageOp` tags `0..=14`; `Region`/`RegionParam`/`Borrow` bind in `regions` |
+
+Observable evaluation order and runtime boundaries remain intact: strict
+operand order, `App.arg_first`, statement order, record field order, `Task` /
+`lazy` / `~` suspension boundaries, `Handle` boundaries, mutable storage
+operations, owner evidence, and free/global references all contribute to the
+canonical encoding. Exported declaration identities (`DefId`) remain separate
+from `BodyHash`, so two exports with distinct `DefId`s and alpha-equivalent
+bodies keep distinct exported names and `CodeHash`es while sharing one
+`BodyHash`.
 
 ```sh
 cargo test --locked -p flick-core --lib ir::identity::
