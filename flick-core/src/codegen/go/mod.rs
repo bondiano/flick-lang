@@ -19,6 +19,8 @@ mod foreign_pkg_tests;
 #[cfg(test)]
 mod foreign_tests;
 #[cfg(test)]
+mod hashmap_typed_tests;
+#[cfg(test)]
 mod inline_cost_tests;
 #[cfg(test)]
 mod list_typed_tests;

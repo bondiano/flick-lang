@@ -380,8 +380,11 @@ impl<'a> Gen<'a> {
             head = func;
         }
         let (head, args) = head.spine();
-        if let Some(typed_list) = self.try_typed_list_call(e, head, &args, first.as_ref()) {
-            return typed_list;
+        if let Some(t) = self
+            .try_typed_list_call(e, head, &args, first.as_ref())
+            .or_else(|| self.try_typed_hash_call(e, head, &args, first.as_ref(), piped_expr))
+        {
+            return t;
         }
         if self.specialized
             && let Some(spec) =

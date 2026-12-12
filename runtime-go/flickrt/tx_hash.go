@@ -42,7 +42,7 @@ func TxHashMapRemove(fb *Fiber, k, m Value) Value {
 }
 
 func TxHashMapClear(fb *Fiber, m Value) Value {
-	return txUpdate(fb, txMapOf(m), func(v Value) Value { return HashMapWith(hmap(v).w) })
+	return txUpdate(fb, txMapOf(m), mapEmptyLike)
 }
 
 func TxHashMapSize(fb *Fiber, m Value) Value {
@@ -54,7 +54,7 @@ func TxHashMapIsEmpty(fb *Fiber, m Value) Value {
 }
 
 func TxHashMapIsNonEmpty(fb *Fiber, m Value) Value {
-	return txRead(fb, txMapOf(m), func(v Value) Value { return hmap(v).size > 0 })
+	return txRead(fb, txMapOf(m), func(v Value) Value { return HashMapSize(v) > 0 })
 }
 
 // TxHashMapModify sets `k` to `f` of its value, if it has one; gives the
@@ -135,11 +135,12 @@ func TxHashMapCompact(fb *Fiber, m Value) Value { return derivedMap(fb, m, HashM
 func TxHashMapFlatMap(fb *Fiber, f, m Value) Value {
 	return txDo(fb, func(fb *Fiber, t *tx) Value {
 		current := t.get(fb, txMapOf(m))
-		result := &TxHashMap{newTxRef(HashMapWith(hmap(current).w))}
-		for _, e := range hmap(current).all() {
-			entries := HashMapToList(t.get(fb, txMapOf(Run(fb, Apply2(fb, f, e.value, e.key)))))
-			t.update(fb, result.ref, func(v Value) Value { return HashMapSetMany(fb, entries, v) })
-		}
+		result := &TxHashMap{newTxRef(mapEmptyLike(current))}
+		mapEach(current, func(k, v Value, _ int32) bool {
+			inner := t.get(fb, txMapOf(Run(fb, Apply2(fb, f, v, k))))
+			t.update(fb, result.ref, func(acc Value) Value { return HashMapUnion(fb, acc, inner) })
+			return true
+		})
 		return result
 	})
 }
@@ -163,9 +164,10 @@ func TxHashMapFindFirst(fb *Fiber, f, m Value) Value {
 // TxHashMapForEach runs `f` of each entry, in order.
 func TxHashMapForEach(fb *Fiber, f, m Value) Value {
 	return txDo(fb, func(fb *Fiber, t *tx) Value {
-		for _, e := range hmap(t.get(fb, txMapOf(m))).all() {
-			Run(fb, Apply2(fb, f, e.value, e.key))
-		}
+		mapEach(t.get(fb, txMapOf(m)), func(k, v Value, _ int32) bool {
+			Run(fb, Apply2(fb, f, v, k))
+			return true
+		})
 		return Unit
 	})
 }
@@ -211,11 +213,11 @@ func TxHashSetIsEmpty(fb *Fiber, s Value) Value {
 }
 
 func TxHashSetIsNonEmpty(fb *Fiber, s Value) Value {
-	return txRead(fb, txSetOf(s), func(v Value) Value { return set(v).size > 0 })
+	return txRead(fb, txSetOf(s), func(v Value) Value { return HashSetSize(v) > 0 })
 }
 
 func TxHashSetClear(fb *Fiber, s Value) Value {
-	return txUpdate(fb, txSetOf(s), func(v Value) Value { return HashSetWith(set(v).w) })
+	return txUpdate(fb, txSetOf(s), setEmptyLike)
 }
 
 // bothSets is `f` of the sets of `self` and `that`, read in one

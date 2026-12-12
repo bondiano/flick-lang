@@ -178,7 +178,7 @@ impl<'a> Gen<'a> {
         self.dynamic_cb2(cb_s.doc, p0_ty.as_ref(), p1_ty.as_ref(), ret_ty)
     }
 
-    fn try_partial_direct_cb(
+    pub(super) fn try_partial_direct_cb(
         &mut self,
         cb_expr: &Expr,
         rem_param_tys: &[Option<GoType>],
@@ -215,7 +215,7 @@ impl<'a> Gen<'a> {
             self.fiber.take(),
             self.context.replace("fb"),
         );
-        let p_names = ["p0", "p1"];
+        let p_names = ["p0", "p1", "p2"];
         let fn_name = a.alloc_str(&names::func(module, name));
         let (mut stmts, res_code) = self.block(|g| {
             for (j, p_ty) in rem_param_tys.iter().enumerate() {
@@ -259,7 +259,7 @@ impl<'a> Gen<'a> {
         ])
     }
 
-    fn try_direct_fn_ref(
+    pub(super) fn try_direct_fn_ref(
         &mut self,
         cb_expr: &Expr,
         param_tys: &[Option<GoType>],
@@ -290,7 +290,7 @@ impl<'a> Gen<'a> {
         Some(self.a.text(self.a.alloc_str(&names::func(module, name))))
     }
 
-    fn emit_lambda_cb(
+    pub(super) fn emit_lambda_cb(
         &mut self,
         params: &[&Param],
         param_tys: &[Option<GoType>],
@@ -306,7 +306,7 @@ impl<'a> Gen<'a> {
             self.context.replace("fb"),
             self.go_types.clone(),
         );
-        let p_names = ["p0", "p1"];
+        let p_names = ["p0", "p1", "p2"];
         let (stmts, ()) = self.block(|g| {
             for (i, (&p, p_ty)) in params.iter().zip(param_tys).enumerate() {
                 let p_var = p_names[i];

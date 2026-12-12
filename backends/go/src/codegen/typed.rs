@@ -215,7 +215,10 @@ impl<'a> Gen<'a> {
         }) {
             return ob.arg_want(last);
         }
-        if let Some(lw) = self.list_piped_arg_want(head, total, arg) {
+        if let Some(lw) = self
+            .list_piped_arg_want(head, total, arg)
+            .or_else(|| self.hash_piped_arg_want(head, total, arg))
+        {
             return Some(lw);
         }
         let (_, types, params) = self.typed_head(head)?;
@@ -316,7 +319,10 @@ impl<'a> Gen<'a> {
         {
             return ob.result_ty();
         }
-        if let Some(lt) = self.list_call_result_ty(e, head, given, last_arg, extra) {
+        if let Some(lt) = self
+            .list_call_result_ty(e, head, given, last_arg, extra)
+            .or_else(|| self.hash_call_result_ty(e, head, given))
+        {
             return Some(lt);
         }
         let (_, types, params) = self.typed_head(head)?;
