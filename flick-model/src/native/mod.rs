@@ -10,10 +10,12 @@
     reason = "every native has the signature of `Native::run`, which may fail"
 )]
 
+mod binary;
 mod exit;
 pub mod host;
 mod lazy;
 mod list_initialize;
+mod list_ops;
 mod list_slice;
 mod numbers;
 pub(crate) mod seq;
@@ -70,6 +72,13 @@ natives! {
     RT, "toFloat32", 1 => numbers::to_float32;
     RT, "toFloat64", 1 => numbers::number;
     RT, "toBigInt", 1 => numbers::bigint;
+    RT, "bytesLength", 1 => list_length;
+    RT, "bytesFromList", 1 => binary::bytes_from_list;
+    RT, "bytesToList", 1 => binary::bytes_to_list;
+    RT, "bitAnd", 2 => binary::bit_and;
+    RT, "bitOr", 2 => binary::bit_or;
+    RT, "shiftLeft", 2 => binary::shift_left;
+    RT, "shiftRightUnsignedInt", 2 => binary::shift_right_unsigned;
     RT, "int64BitAnd", 2 => numbers::int64_bit_and;
     RT, "int64BitOr", 2 => numbers::int64_bit_or;
     RT, "int64BitXor", 2 => numbers::int64_bit_xor;
@@ -102,6 +111,12 @@ natives! {
     RT, "listFoldEffect", 3 => list_fold;
     RT, "listLength", 1 => list_length;
     RT, "listGet", 2 => list_get;
+    RT, "listReverse", 1 => list_ops::reverse;
+    RT, "listConcat", 1 => list_ops::concat;
+    RT, "listRepeat", 2 => list_ops::repeat;
+    RT, "listTake", 2 => list_ops::take;
+    RT, "listDrop", 2 => list_ops::drop;
+    RT, "listAll", 2 => list_ops::all;
     RT, "listSlice", 3 => list_slice::slice;
     RT, "listFlatMap", 2 => list_flat_map;
     RT, "listFold", 3 => list_fold;
