@@ -1,0 +1,53 @@
+//! Core data model for the Flick VM: values, counted heap, causes, record
+//! shapes, heap graph snapshots, tier-neutral debugger state, and sandbox
+//! capabilities/limits.
+//!
+//! Strictly `#![forbid(unsafe_code)]` and `wasm32`-clean (zero OS or native
+//! codegen crates).
+
+#![forbid(unsafe_code)]
+#![allow(
+    clippy::many_single_char_names,
+    reason = "VM core algorithms use concise mathematical names matching the formal specs"
+)]
+
+pub mod accounting;
+pub mod bigint_norm;
+pub mod causes;
+pub mod cli_data;
+pub mod debug;
+pub mod dict_labels;
+pub mod heap;
+pub mod heap_snap;
+pub mod native_handle;
+pub mod outcome;
+pub mod plugins_abi;
+pub mod record_shapes;
+pub mod region_invalidator;
+pub mod sandbox;
+
+pub use accounting::{
+    Accounting, CountingHooks, Fuel, FuelCounter, Unmetered, charge, with_alloc_accounting,
+};
+pub use causes::{
+    CauseData, CauseToken, DefectClass, DefectCode, DefectSpec, LanguageExit, Reason, StepFailure,
+    StoredReason,
+};
+pub use cli_data::{CliMultiplicity, CliParam, CliSpec};
+pub use dict_labels::DictLabelId;
+pub use heap::{
+    ArenaHandle, ArenaView, AsciiState, CellHandle, ClosureParts, CronData, Data, DateTimeData,
+    DictionaryValue, DurationData, Error, ExitData, GraphData, GraphEdge, GraphNode,
+    GraphWalkerData, Heap, IteratorHandle, IteratorState, LayerData, LazyHandle, LazyState, Object,
+    ObjectId, ObjectToken, OwnerHandle, QueueState, QueueStatus, QueueStrategy, RecordFields,
+    RecordShape, ReuseKind, SeqData, Stats, StringRef, StringUnits, TimeZoneData, VALUE_SLOT_BYTES,
+    Value, VarHandle, charge_fuel_u64, patterns, tag_eq_con_parts, tagged_boundary,
+    value_inline_bytes,
+};
+#[cfg(not(target_arch = "wasm32"))]
+pub use native_handle::NativeFinalizer;
+pub use native_handle::NativeHandle;
+pub use outcome::{Executed, ExecutionReport, ProgramOutcome, TestCaseResult, next_execution_id};
+pub use plugins_abi::{HostBound, PluginError, PluginInvoker, plugin_of};
+pub use region_invalidator::RegionInvalidator;
+pub use sandbox::{Capability, LimitKind};

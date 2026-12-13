@@ -31,6 +31,24 @@ pub type AttachBridge = HostBridge;
 #[derive(Debug)]
 pub enum AttachBridge {}
 
+use flick_vm_stdlib::foreign_bridge::ForeignBridge;
+
+fn as_foreign_bridge(
+    bridge: Option<&mut AttachBridge>,
+) -> Option<&mut (dyn ForeignBridge + 'static)> {
+    #[cfg(all(feature = "ffi", not(target_arch = "wasm32")))]
+    {
+        bridge.map(|b| b as &mut (dyn ForeignBridge + 'static))
+    }
+    #[cfg(not(all(feature = "ffi", not(target_arch = "wasm32"))))]
+    {
+        if let Some(b) = bridge {
+            match *b {}
+        }
+        None
+    }
+}
+
 use super::handler::dispatch_safe_point_work;
 use super::server::AttachServer;
 
@@ -70,7 +88,9 @@ impl ActiveMainTask {
         bridge: Option<&mut AttachBridge>,
     ) -> Result<(), Error> {
         match self {
-            Self::Reference(t0) => abort_main_reference(*t0, heap, program, bridge),
+            Self::Reference(t0) => {
+                abort_main_reference(*t0, heap, program, as_foreign_bridge(bridge))
+            }
             Self::Engine(t1) => t1.abort(heap),
         }
     }
@@ -365,7 +385,7 @@ impl VmSession {
                 self.program_args.clone(),
                 process_interrupt,
                 &self.sandbox,
-                bridge,
+                as_foreign_bridge(bridge),
                 console_sink,
                 self.host_callbacks.as_deref_mut(),
             )
@@ -386,7 +406,7 @@ impl VmSession {
                 self.program.program(),
                 &mut self.persistent,
                 MAIN_SAFE_POINT_SLICE_STEPS,
-                bridge,
+                as_foreign_bridge(bridge),
                 console_sink,
                 self.host_callbacks.as_deref_mut(),
             ) {

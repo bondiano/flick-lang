@@ -395,7 +395,7 @@ impl VmSession {
                     reason: "declared Ref state cell does not hold a Cell handle".to_owned(),
                 });
             };
-            let cell_id = handle.id;
+            let cell_id = handle.id();
             let contents_rep = match self.heap.object(cell_id) {
                 Ok(obj) => match &obj.data {
                     Data::Cell {

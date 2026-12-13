@@ -1,0 +1,201 @@
+#[test]
+fn exceptional_boundaries_use_saved_owner_not_current_selection() {
+    let program = Program {
+        functions: BTreeMap::new(),
+        globals: vec![],
+        op_spans: BTreeMap::new(),
+        ..Default::default()
+    };
+    let mut heap = Heap::new();
+    let first = heap.allocate(Data::Arena {
+        execution: 0,
+        contents: vec![],
+    });
+    let selected = heap.allocate(Data::Arena {
+        execution: 0,
+        contents: vec![],
+    });
+    let failure = heap
+        .cause(&[Reason::Fail(&Value::Unit)], &mut 3)
+        .expect("typed fixture cause");
+    let frame_with = |destination| Frame {
+        recovery_id: None,
+        evidence: None,
+        block: BlockLoc::root(0),
+        at: 0,
+        locals: Locals::new(),
+        vars: vec![],
+        iterators: vec![],
+        destination,
+    };
+    let mut machine = fixture_machine(&program, &mut heap);
+    machine.owners = vec![
+        OwnerState::default(),
+        OwnerState {
+            arenas: vec![first],
+            ..OwnerState::default()
+        },
+        OwnerState {
+            arenas: vec![selected],
+            ..OwnerState::default()
+        },
+    ];
+    machine.current_owner = 2;
+    machine.frames.push(frame_with(Destination::CloseScope {
+        owner: 1,
+        previous: 0,
+        binding: Some(0),
+    }));
+    machine.failure = Some(failure);
+    machine.fuel = 100;
+    machine.main_stage = MainStage::Done;
+    machine.unwind().expect("valid typed-failure test");
+    assert!(machine.owners[1].is_closed());
+    assert!(!machine.owners[2].is_closed());
+    assert_eq!(machine.current_owner, 0);
+    assert_eq!(machine.heap.stats().arenas_freed, 1);
+    machine.current_owner = 2;
+    machine.frames.push(frame_with(Destination::RestoreOwner {
+        previous: 0,
+        binding: 0,
+    }));
+    machine.unwind().expect("valid typed-failure test");
+    assert_eq!(machine.current_owner, 0);
+    assert!(
+        !machine.owners[2].is_closed(),
+        "selection restores without closing storage"
+    );
+    assert_eq!(machine.heap.stats().arenas_freed, 1);
+    machine.cleanup().expect("valid typed-failure test");
+    machine.heap.finish().expect("valid typed-failure test");
+}
+
+#[test]
+fn catching_releases_frame_locals_before_handler_execution() {
+    let caller = function(
+        vec![],
+        vec![Instruction::Let {
+            binding: 0,
+            value: Operation::Literal(Lit::Unit),
+        }],
+        0,
+    );
+    let handler = function(vec![0, 1], vec![], 1);
+    let program = Program {
+        functions: BTreeMap::from([(0, caller), (1, handler)]),
+        globals: vec![],
+        op_spans: BTreeMap::new(),
+        ..Default::default()
+    };
+    let mut heap = Heap::new();
+    let local = heap
+        .literal(&Lit::String("unwound local".into()))
+        .expect("valid typed-failure test");
+    let local_id = local.object_id().expect("unwound local identity");
+    let handler = heap.allocate(Data::Closure {
+        execution: 0,
+        code: 1,
+        captures: vec![],
+    });
+    let handler_id = handler.object_id().expect("selector closure identity");
+    let failure = heap
+        .cause(&[Reason::Fail(&Value::Unit)], &mut 3)
+        .expect("typed fixture cause");
+    let cause_id = failure.object_id();
+    let mut machine = fixture_machine(&program, &mut heap);
+    machine.fuel = 100;
+    let mut catch_locals = Locals::new();
+    catch_locals.insert_one(0, local);
+    machine.frames = vec![
+        Frame {
+            recovery_id: None,
+            evidence: None,
+            block: BlockLoc::root(0),
+            at: 0,
+            locals: Locals::new(),
+            vars: vec![],
+            iterators: vec![],
+            destination: Destination::Top,
+        },
+        Frame {
+            recovery_id: None,
+            evidence: None,
+            block: BlockLoc::root(0),
+            at: 0,
+            locals: catch_locals,
+            vars: vec![],
+            iterators: vec![],
+            destination: Destination::Catch {
+                handler,
+                binding: 1,
+            },
+        },
+    ];
+    machine.failure = Some(failure);
+    machine.unwind().expect("valid typed-failure test");
+    assert_eq!(
+        machine.frames.len(),
+        2,
+        "handler just installed, not executed"
+    );
+    assert_eq!(
+        machine.heap.stats().live_objects,
+        2,
+        "exact original C and selector closure remain"
+    );
+    assert!(
+        !machine.heap.is_live(local_id),
+        "unwound local reclaimed before selector execution"
+    );
+    assert!(machine.heap.is_live(handler_id));
+    assert!(machine.heap.is_live(cause_id));
+    assert_eq!(machine.recoveries.len(), 1);
+    assert!(machine.failure.is_none());
+    machine.cleanup().expect("valid typed-failure test");
+    machine.heap.finish().expect("valid typed-failure test");
+}
+#[test]
+fn owner_selection_validates_identity_but_not_resource_admission() {
+    let program = Program {
+        functions: BTreeMap::new(),
+        globals: vec![],
+        op_spans: BTreeMap::new(),
+        ..Default::default()
+    };
+    let mut heap = Heap::new();
+    let mut machine = Machine::new(&mut heap, &program, 7, vec![], 100, MainStage::Done);
+    machine.owners = vec![OwnerState {
+        phase: OwnerPhase::Closed,
+        ..OwnerState::default()
+    }];
+    assert_eq!(
+        machine.owner_index(&Value::Int(42)),
+        Err(Error::ExpectedOwner)
+    );
+    assert_eq!(
+        machine.owner_index(&Value::Owner(machine.owner_handle(0))),
+        Ok(0)
+    );
+    let base = machine.owner_handle(0);
+    let owner = OwnerHandle::from_raw(base.heap(), base.execution(), usize::MAX);
+    assert_eq!(
+        machine.owner_index(&Value::Owner(owner)),
+        Err(Error::ForeignOwner)
+    );
+    let owner = OwnerHandle::from_raw(base.heap(), base.execution() + 1, base.index());
+    assert_eq!(
+        machine.owner_index(&Value::Owner(owner)),
+        Err(Error::ForeignOwner)
+    );
+    let other = Heap::new();
+    let owner = OwnerHandle::from_raw(other.identity, base.execution(), base.index());
+    assert_eq!(
+        machine.owner_index(&Value::Owner(owner)),
+        Err(Error::ForeignOwner)
+    );
+    machine
+        .cleanup()
+        .expect("retired owner cleanup stays idempotent");
+    machine.heap.finish().expect("no retained objects");
+    other.finish().expect("foreign heap untouched");
+}

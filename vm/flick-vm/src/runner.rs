@@ -74,6 +74,7 @@ pub fn run_standalone_image_with_stats(
     program_args: Vec<String>,
     stats_target: Option<StatsTarget<'_>>,
 ) -> ExitCode {
+    crate::ensure_host_installed();
     let Some(entry) = entry_override
         .map(|module| Name::new(module, "main"))
         .or_else(|| image.entry().cloned())

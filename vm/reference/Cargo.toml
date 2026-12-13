@@ -1,0 +1,29 @@
+[package]
+name = "flick-vm-reference"
+description = "Reference counted ownership-IR executor for the Flick VM"
+version = "0.3.0"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+native-host = ["flick-vm-stdlib/native-host"]
+record-shapes = ["flick-vm-core/record-shapes", "flick-vm-stdlib/record-shapes"]
+ffi = ["native-host", "flick-vm-stdlib/ffi", "dep:base64", "dep:regex-automata", "dep:serde_json"]
+vm-plugins = ["flick-vm-core/vm-plugins"]
+
+[dependencies]
+flick-core = { path = "../../flick-core", default-features = false }
+flick-vm-core = { path = "../core" }
+flick-vm-stdlib = { path = "../stdlib" }
+num-bigint = "0.5.1"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+base64 = { version = "0.22", optional = true }
+regex-automata = { version = "0.4", optional = true }
+serde_json = { workspace = true, optional = true }

@@ -1,7 +1,9 @@
-//! Source-tree audit tests for `flick-vm`:
-//! 1. Every `.rs` file in `vm/flick-vm/` stays at or under the 20,000-byte limit.
-//! 2. Only `vm/flick-vm/src/ffi/raw.rs` may contain `allow(unsafe_code)` or `unsafe` blocks,
-//!    and every `unsafe` block in `raw.rs` must carry an adjacent `// SAFETY:` comment.
+//! Source-tree audit tests for the Flick VM workspace crates:
+//! 1. Every `.rs` file across `vm/{core,stdlib,reference,engine,host,flick-vm}`
+//!    stays at or under the 20,000-byte limit.
+//! 2. Only `vm/host/src/ffi/raw.rs` may contain `allow(unsafe_code)` or `unsafe`
+//!    blocks, and every `unsafe` block in `raw.rs` must carry an adjacent
+//!    `// SAFETY:` comment.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -94,11 +96,17 @@ fn contains_unsafe_keyword_token(code_only: &str) -> bool {
     false
 }
 
+const VM_CRATES: &[&str] = &["core", "stdlib", "reference", "engine", "host", "flick-vm"];
+
 #[test]
 fn every_rs_file_in_flick_vm_stays_within_20000_bytes() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let vm_root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("vm workspace directory");
     let mut files = Vec::new();
-    collect_rs_files(root, &mut files);
+    for crate_dir in VM_CRATES {
+        collect_rs_files(&vm_root.join(crate_dir), &mut files);
+    }
     files.sort();
     let mut violations = Vec::new();
     for path in files {
@@ -106,33 +114,39 @@ fn every_rs_file_in_flick_vm_stays_within_20000_bytes() {
         if len > 20_000 {
             violations.push(format!(
                 "{} ({len} bytes > 20000)",
-                path.strip_prefix(root).unwrap_or(&path).display()
+                path.strip_prefix(vm_root).unwrap_or(&path).display()
             ));
         }
     }
     assert!(
         violations.is_empty(),
-        "flick-vm .rs files exceeding 20,000-byte limit:\n{}",
+        "VM crate .rs files exceeding 20,000-byte limit:\n{}",
         violations.join("\n")
     );
 }
 
 #[test]
 fn unsafe_code_is_isolated_to_ffi_raw_rs_with_safety_comments() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    let raw_rs = root.join("ffi/raw.rs");
+    let vm_root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("vm workspace directory");
+    let raw_rs = vm_root.join("host/src/ffi/raw.rs");
     let mut files = Vec::new();
-    collect_rs_files(&root, &mut files);
+    for crate_dir in VM_CRATES {
+        collect_rs_files(&vm_root.join(crate_dir).join("src"), &mut files);
+    }
     files.sort();
 
+    let mut saw_raw_rs = false;
     for path in &files {
         let src = fs::read_to_string(path).expect("read source");
         let stripped = strip_comments_and_strings(&src);
         let compact: String = stripped.chars().filter(|c| !c.is_whitespace()).collect();
         if path == &raw_rs {
+            saw_raw_rs = true;
             assert!(
                 compact.contains("#![allow(unsafe_code)]"),
-                "ffi/raw.rs must carry #![allow(unsafe_code)]"
+                "vm/host/src/ffi/raw.rs must carry #![allow(unsafe_code)]"
             );
             let lines: Vec<&str> = src.lines().collect();
             for (idx, line) in lines.iter().enumerate() {
@@ -146,21 +160,22 @@ fn unsafe_code_is_isolated_to_ffi_raw_rs_with_safety_comments() {
                         .any(|prev| prev.contains("// SAFETY:"));
                     assert!(
                         has_safety,
-                        "unsafe at ffi/raw.rs:{} lacks a preceding `// SAFETY:` comment: {line}",
+                        "unsafe at vm/host/src/ffi/raw.rs:{} lacks a preceding `// SAFETY:` comment: {line}",
                         idx + 1
                     );
                 }
             }
         } else {
-            let rel = path.strip_prefix(&root).unwrap_or(path).display();
+            let rel = path.strip_prefix(vm_root).unwrap_or(path).display();
             assert!(
                 !compact.contains("allow(unsafe_code)"),
                 "{rel} must not contain allow(unsafe_code)"
             );
             assert!(
                 !contains_unsafe_keyword_token(&stripped),
-                "{rel} must not contain `unsafe` tokens outside ffi/raw.rs"
+                "{rel} must not contain `unsafe` tokens outside vm/host/src/ffi/raw.rs"
             );
         }
     }
+    assert!(saw_raw_rs, "expected to audit {}", raw_rs.display());
 }

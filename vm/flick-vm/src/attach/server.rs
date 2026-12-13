@@ -121,6 +121,7 @@ impl AttachServer {
     /// Returns [`AttachError`] if socket binding, permission hardening, or OS
     /// token generation fails.
     pub fn bind(config: AttachConfig) -> Result<Self, AttachError> {
+        crate::ensure_host_installed();
         let (work_tx, work_rx) = mpsc::channel();
         let eval_interrupt = Arc::new(AtomicBool::new(false));
         let shutdown = Arc::new(AtomicBool::new(false));

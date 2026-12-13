@@ -34,6 +34,7 @@ pub fn load_image_into_session(
     session: &mut VmSession,
     image: &VmImage,
 ) -> Result<LoadReport, ImageError> {
+    crate::ensure_host_installed();
     verify_hashes(image)?;
     verify_image(image)?;
     let cap_roots = image_capability_roots(image);
@@ -94,6 +95,7 @@ pub fn load_image_into_session(
             &roots,
             default_module,
         )
+        .map_err(ImageError::from)
         .and_then(|restored| {
             if let Err(err) = session.heap.check_byte_limit() {
                 let mut to_drop: Vec<Value> = restored.values.into_iter().flatten().collect();
@@ -238,6 +240,7 @@ fn execute_image_main_opt_sink(
     console_sink: Option<&mut (dyn ConsoleSink + 'static)>,
     sandbox: Option<&SandboxConfig>,
 ) -> Result<ExecutionReport, ImageError> {
+    crate::ensure_host_installed();
     verify_hashes(image)?;
     verify_image(image)?;
     let execution = allocate_execution_id();
@@ -267,6 +270,7 @@ pub fn execute_image_program(
     fuel: u64,
     host_mode: HostMode,
 ) -> Result<ExecutionReport, ImageError> {
+    crate::ensure_host_installed();
     verify_hashes(image)?;
     verify_image(image)?;
     let execution = allocate_execution_id();
@@ -288,6 +292,7 @@ pub(super) fn restore_standalone_persistent(
     image: &VmImage,
     execution: usize,
 ) -> Result<SessionPersistentState, ImageError> {
+    crate::ensure_host_installed();
     if !image.has_initialized_globals() && image.heap.objects.is_empty() {
         return Ok(SessionPersistentState::default());
     }

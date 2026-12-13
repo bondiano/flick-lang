@@ -384,7 +384,10 @@ fn verify_heap(image: &VmImage) -> Result<(), ImageError> {
             image.heap.validate_value_indices(val)?;
         }
     }
-    image.heap.validate_structure(&image.program.functions)
+    image
+        .heap
+        .validate_structure(&image.program.functions)
+        .map_err(ImageError::from)
 }
 
 fn verify_prepared_metadata(image: &VmImage) -> Result<(), ImageError> {
