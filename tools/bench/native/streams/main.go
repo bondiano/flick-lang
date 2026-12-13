@@ -1,4 +1,4 @@
-// Hand-written Go counterpart of tools/bench/streams.fl.
+// Hand-written Go counterpart of tools/bench/streams/src/App/Main.fl.
 // Algorithm differences: plain loops for the pure and stateful stages, and a
 // goroutine feeding a buffered channel of batches for the queue-backed source.
 package main
