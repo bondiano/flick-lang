@@ -307,8 +307,11 @@ premises entail the direct assumption's premises. Two distinct matching direct
 quantified assumptions — or a quantified assumption that overlaps a matching
 global or structural instance — are rejected with `FLICK-C003`. A wanted
 quantified constraint `forall ᾱ. P̄ => H` is discharged by skolemizing `ᾱ`,
-assuming `P̄`, and solving `H`. When unknown types leave another instance possibly
-matching, the solver waits rather than committing early. Functional-dependency
+assuming `P̄`, and solving `H`. When unknown types leave another instance or
+quantified assumption possibly matching — including when a structural record or
+tuple instance could otherwise solve the constraint — the solver waits rather
+than committing early, rechecking after refinement (`FLICK-C003` on confirmed
+overlap, `FLICK-C002` if left unresolved). Functional-dependency
 improvement stays strictly equality-based: with `Collection UserSet User`,
 `empty : UserSet` needs no annotation for the element, while strict subtyping
 does not trigger improvement. Two instances whose heads can serve any common

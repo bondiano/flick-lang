@@ -1,18 +1,46 @@
-//! Direction-aware head matching (`collect_match`, `join_ty`, `meet_ty`,
+//! Direction-aware tri-state head matching (`collect_match`, `match_head_tri`,
 //! `match_instance`) for B1 instance selection.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::rc::Rc;
+use std::collections::{HashMap, HashSet};
 
-use super::sub::{caps_sub, live_service, split_caps};
-use super::{Constraint, InstanceDecl, SubstVal, TypeSubst, class_sign, data_sign, serves, ty_le};
+use super::lattice::{join_ty, meet_ty};
+use super::matching_rows::{has_meta, match_caps, match_row, match_stage};
+use super::sub::split_caps;
+use super::{Constraint, InstanceDecl, SubstVal, TypeSubst, class_sign, data_sign, serves};
 use crate::decls::Decls;
 use crate::syntax::Name;
-use crate::types::{Caps, Fields, Kind, Row, Stage, Type, Var};
+use crate::types::{Caps, Fields, Kind, Row, Type, Var};
 use crate::variance::{Sign, spine};
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum TriMatch {
+    Yes,
+    Unknown,
+    No,
+}
+
+impl TriMatch {
+    pub(super) fn and(self, next: impl FnOnce() -> Self) -> Self {
+        match self {
+            Self::No => Self::No,
+            Self::Yes => next(),
+            Self::Unknown if next() == Self::No => Self::No,
+            Self::Unknown => Self::Unknown,
+        }
+    }
+}
+
+/// Tri-state head-matching outcome mirroring the production solver's
+/// `Match::{Yes, Unknown, No}` under unresolved `Var::Meta` placeholders.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum HeadMatch {
+    Yes(TypeSubst),
+    Unknown,
+    No,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Dir {
+pub(super) enum Dir {
     Eq,
     /// `pattern[σ] ≤ target`
     Sub,
@@ -21,7 +49,7 @@ enum Dir {
 }
 
 impl Dir {
-    fn flip(self) -> Self {
+    pub(super) fn flip(self) -> Self {
         match self {
             Dir::Eq => Dir::Eq,
             Dir::Sub => Dir::Sup,
@@ -31,397 +59,189 @@ impl Dir {
 }
 
 #[derive(Default)]
-struct VarBounds {
-    exact: HashMap<Name, Type>,
-    lower: HashMap<Name, Vec<Type>>,
-    upper: HashMap<Name, Vec<Type>>,
-    rows: HashMap<Name, Row>,
-    caps: HashMap<Name, Caps>,
+pub(super) struct VarBounds {
+    pub(super) exact: HashMap<Name, Type>,
+    pub(super) lower: HashMap<Name, Vec<Type>>,
+    pub(super) upper: HashMap<Name, Vec<Type>>,
+    pub(super) rows: HashMap<Name, Row>,
+    pub(super) caps: HashMap<Name, Caps>,
 }
 
-fn collect_match(
+fn bind_head_var(n: &Name, target: &Type, dir: Dir, bounds: &mut VarBounds) -> TriMatch {
+    match dir {
+        Dir::Eq => {
+            if let Some(prev) = bounds.exact.get(n) {
+                return if prev == target {
+                    TriMatch::Yes
+                } else if has_meta(prev) || has_meta(target) {
+                    TriMatch::Unknown
+                } else {
+                    TriMatch::No
+                };
+            }
+            bounds.exact.insert(n.clone(), target.clone());
+        }
+        Dir::Sub => {
+            if let Some(existing) = bounds.upper.get(n)
+                && existing
+                    .iter()
+                    .any(|prev| prev != target && (has_meta(prev) || has_meta(target)))
+            {
+                return TriMatch::Unknown;
+            }
+            bounds
+                .upper
+                .entry(n.clone())
+                .or_default()
+                .push(target.clone());
+        }
+        Dir::Sup => {
+            if let Some(existing) = bounds.lower.get(n)
+                && existing
+                    .iter()
+                    .any(|prev| prev != target && (has_meta(prev) || has_meta(target)))
+            {
+                return TriMatch::Unknown;
+            }
+            bounds
+                .lower
+                .entry(n.clone())
+                .or_default()
+                .push(target.clone());
+        }
+    }
+    TriMatch::Yes
+}
+
+fn match_records(
+    decls: &Decls,
+    head_vars: &HashSet<Name>,
+    f: &Fields,
+    g: &Fields,
+    dir: Dir,
+    bounds: &mut VarBounds,
+) -> TriMatch {
+    if f.tail.is_none() && g.tail.is_none() {
+        return if f.fields.keys().eq(g.fields.keys()) {
+            f.fields
+                .values()
+                .zip(g.fields.values())
+                .fold(TriMatch::Yes, |m, (x, y)| {
+                    m.and(|| collect_match(decls, head_vars, x, y, dir, bounds))
+                })
+        } else {
+            TriMatch::No
+        };
+    }
+    if f.tail.is_none() && matches!(g.tail, Some(Var::Meta(_))) {
+        if g.fields.keys().any(|k| !f.fields.contains_key(k)) {
+            return TriMatch::No;
+        }
+        let fields_m = f.fields.iter().fold(TriMatch::Yes, |m, (k, x)| {
+            m.and(|| match g.fields.get(k) {
+                Some(y) => collect_match(decls, head_vars, x, y, dir, bounds),
+                None => TriMatch::Unknown,
+            })
+        });
+        return fields_m.and(|| TriMatch::Unknown);
+    }
+    if f == g { TriMatch::Yes } else { TriMatch::No }
+}
+
+pub(super) fn collect_match(
     decls: &Decls,
     head_vars: &HashSet<Name>,
     pat: &Type,
     target: &Type,
     dir: Dir,
     bounds: &mut VarBounds,
-) -> bool {
+) -> TriMatch {
     if let Type::Var(Var::Named(n)) = pat
         && head_vars.contains(n)
     {
-        match dir {
-            Dir::Eq => {
-                if let Some(prev) = bounds.exact.get(n) {
-                    return prev == target;
-                }
-                bounds.exact.insert(n.clone(), target.clone());
-            }
-            Dir::Sub => bounds
-                .upper
-                .entry(n.clone())
-                .or_default()
-                .push(target.clone()),
-            Dir::Sup => bounds
-                .lower
-                .entry(n.clone())
-                .or_default()
-                .push(target.clone()),
-        }
-        return true;
+        return bind_head_var(n, target, dir, bounds);
     }
 
     let (p_bare, p_caps) = split_caps(pat);
     let (t_bare, t_caps) = split_caps(target);
-    if !match_caps(head_vars, &p_caps, &t_caps, dir, bounds) {
-        return false;
+    let caps_m = match_caps(head_vars, &p_caps, &t_caps, dir, bounds);
+    if caps_m == TriMatch::No {
+        return TriMatch::No;
+    }
+    if matches!(p_bare, Type::Var(Var::Meta(_))) || matches!(t_bare, Type::Var(Var::Meta(_))) {
+        return if p_bare == t_bare {
+            caps_m
+        } else {
+            caps_m.and(|| TriMatch::Unknown)
+        };
     }
 
-    match (p_bare, t_bare) {
+    let body_m = match (p_bare, t_bare) {
         (Type::Fun(p1, s1, r1), Type::Fun(p2, s2, r2)) => {
             collect_match(decls, head_vars, p1, p2, dir.flip(), bounds)
-                && match_stage(decls, head_vars, s1, s2, dir, bounds)
-                && collect_match(decls, head_vars, r1, r2, dir, bounds)
+                .and(|| match_stage(decls, head_vars, s1, s2, dir, bounds))
+                .and(|| collect_match(decls, head_vars, r1, r2, dir, bounds))
         }
         (Type::Eff(r1, e1, a1), Type::Eff(r2, e2, a2)) => {
             match_row(decls, head_vars, r1, r2, dir, bounds)
-                && match_row(decls, head_vars, e1, e2, dir, bounds)
-                && collect_match(decls, head_vars, a1, a2, dir, bounds)
+                .and(|| match_row(decls, head_vars, e1, e2, dir, bounds))
+                .and(|| collect_match(decls, head_vars, a1, a2, dir, bounds))
         }
-        (Type::Tuple(xs), Type::Tuple(ys)) if xs.len() == ys.len() => xs
-            .iter()
-            .zip(ys.iter())
-            .all(|(x, y)| collect_match(decls, head_vars, x, y, dir, bounds)),
-        (Type::Record(f), Type::Record(g))
-            if f.tail.is_none() && g.tail.is_none() && f.fields.keys().eq(g.fields.keys()) =>
-        {
-            f.fields
-                .values()
-                .zip(g.fields.values())
-                .all(|(x, y)| collect_match(decls, head_vars, x, y, dir, bounds))
+        (Type::Tuple(xs), Type::Tuple(ys)) if xs.len() == ys.len() => {
+            xs.iter().zip(ys.iter()).fold(TriMatch::Yes, |m, (x, y)| {
+                m.and(|| collect_match(decls, head_vars, x, y, dir, bounds))
+            })
         }
+        (Type::Record(f), Type::Record(g)) => match_records(decls, head_vars, f, g, dir, bounds),
         (Type::App(h1, a1), Type::App(h2, a2)) => {
             if let (Some((c1, xs)), Some((c2, ys))) = (spine(p_bare), spine(t_bare)) {
                 if c1 != c2 || xs.len() != ys.len() {
-                    return false;
+                    TriMatch::No
+                } else {
+                    xs.iter()
+                        .zip(ys.iter())
+                        .enumerate()
+                        .fold(TriMatch::Yes, |m, (j, (x, y))| {
+                            m.and(|| match (dir, data_sign(decls, c1, j)) {
+                                (Dir::Eq, _) | (_, Sign::Inv | Sign::Bi) => {
+                                    collect_match(decls, head_vars, x, y, Dir::Eq, bounds)
+                                }
+                                (_, Sign::Pos) => {
+                                    collect_match(decls, head_vars, x, y, dir, bounds)
+                                }
+                                (_, Sign::Neg) => {
+                                    collect_match(decls, head_vars, x, y, dir.flip(), bounds)
+                                }
+                            })
+                        })
                 }
-                xs.iter().zip(ys.iter()).enumerate().all(|(j, (x, y))| {
-                    match (dir, data_sign(decls, c1, j)) {
-                        (Dir::Eq, _) | (_, Sign::Inv | Sign::Bi) => {
-                            collect_match(decls, head_vars, x, y, Dir::Eq, bounds)
-                        }
-                        (_, Sign::Pos) => collect_match(decls, head_vars, x, y, dir, bounds),
-                        (_, Sign::Neg) => collect_match(decls, head_vars, x, y, dir.flip(), bounds),
-                    }
-                })
             } else {
                 collect_match(decls, head_vars, h1, h2, Dir::Eq, bounds)
-                    && collect_match(decls, head_vars, a1, a2, Dir::Eq, bounds)
+                    .and(|| collect_match(decls, head_vars, a1, a2, Dir::Eq, bounds))
             }
         }
-        (Type::Dict(c1, xs), Type::Dict(c2, ys)) if c1 == c2 && xs.len() == ys.len() => {
-            xs.iter().zip(ys.iter()).enumerate().all(|(j, (x, y))| {
-                match (dir, class_sign(decls, c1, j)) {
+        (Type::Dict(c1, xs), Type::Dict(c2, ys)) if c1 == c2 && xs.len() == ys.len() => xs
+            .iter()
+            .zip(ys.iter())
+            .enumerate()
+            .fold(TriMatch::Yes, |m, (j, (x, y))| {
+                m.and(|| match (dir, class_sign(decls, c1, j)) {
                     (Dir::Eq, _) | (_, Sign::Inv | Sign::Bi) => {
                         collect_match(decls, head_vars, x, y, Dir::Eq, bounds)
                     }
                     (_, Sign::Pos) => collect_match(decls, head_vars, x, y, dir, bounds),
                     (_, Sign::Neg) => collect_match(decls, head_vars, x, y, dir.flip(), bounds),
-                }
-            })
-        }
+                })
+            }),
         (Type::Ref(x), Type::Ref(y)) => collect_match(decls, head_vars, x, y, Dir::Eq, bounds),
         (Type::Errors(r1), Type::Errors(r2))
         | (Type::Impl(r1), Type::Impl(r2))
         | (Type::Tag(r1), Type::Tag(r2))
         | (Type::Env(r1), Type::Env(r2)) => match_row(decls, head_vars, r1, r2, Dir::Eq, bounds),
-        _ => p_bare == t_bare,
-    }
-}
-
-fn match_caps(
-    head_vars: &HashSet<Name>,
-    pat: &Caps,
-    target: &Caps,
-    dir: Dir,
-    bounds: &mut VarBounds,
-) -> bool {
-    let head_cap_vars: Vec<&Name> = pat
-        .vars
-        .iter()
-        .filter_map(|v| match v {
-            Var::Named(n) if head_vars.contains(n) => Some(n),
-            _ => None,
-        })
-        .collect();
-    if head_cap_vars.is_empty() {
-        return match dir {
-            Dir::Eq => pat == target,
-            Dir::Sub => caps_sub(pat, target),
-            Dir::Sup => caps_sub(target, pat),
-        };
-    }
-    if head_cap_vars.len() == 1 {
-        let v = head_cap_vars[0];
-        let mut remainder = target.clone();
-        for a in &pat.atoms {
-            remainder.atoms.remove(a);
-        }
-        for w in &pat.vars {
-            if !matches!(w, Var::Named(n) if n == v) {
-                remainder.vars.remove(w);
-            }
-        }
-        bounds
-            .caps
-            .entry(v.clone())
-            .and_modify(|c| *c = c.union(&remainder))
-            .or_insert(remainder);
-    }
-    true
-}
-
-fn match_row(
-    decls: &Decls,
-    head_vars: &HashSet<Name>,
-    pat: &Row,
-    target: &Row,
-    dir: Dir,
-    bounds: &mut VarBounds,
-) -> bool {
-    let head_row_vars: Vec<&Name> = pat
-        .vars
-        .iter()
-        .filter_map(|v| match v {
-            Var::Named(n) if head_vars.contains(n) => Some(n),
-            _ => None,
-        })
-        .collect();
-    for (svc, p_args) in &pat.elems {
-        if *svc == live_service() {
-            continue;
-        }
-        if let Some(t_args) = target.elems.get(svc) {
-            if p_args.len() != t_args.len()
-                || !p_args
-                    .iter()
-                    .zip(t_args.iter())
-                    .all(|(x, y)| collect_match(decls, head_vars, x, y, Dir::Eq, bounds))
-            {
-                return false;
-            }
-        } else if dir != Dir::Sup {
-            return false;
-        }
-    }
-    if head_row_vars.len() == 1 {
-        let v = head_row_vars[0];
-        let mut rem = target.clone();
-        for svc in pat.elems.keys() {
-            rem.elems.remove(svc);
-        }
-        bounds
-            .rows
-            .entry(v.clone())
-            .and_modify(|r| {
-                if let Some(s) = r.sum(&rem) {
-                    *r = s;
-                }
-            })
-            .or_insert(rem);
-    }
-    true
-}
-
-fn match_stage(
-    decls: &Decls,
-    head_vars: &HashSet<Name>,
-    pat: &Stage,
-    target: &Stage,
-    dir: Dir,
-    bounds: &mut VarBounds,
-) -> bool {
-    match (dir, pat, target) {
-        (Dir::Eq, Stage::Pure, Stage::Pure)
-        | (Dir::Sub, Stage::Pure, _)
-        | (Dir::Sup, _, Stage::Pure) => true,
-        (Dir::Eq, Stage::Runtime(r1, e1), Stage::Runtime(r2, e2)) => {
-            match_row(decls, head_vars, r1, r2, Dir::Eq, bounds)
-                && match_row(decls, head_vars, e1, e2, Dir::Eq, bounds)
-        }
-        (Dir::Sub, Stage::Runtime(r1, e1), Stage::Runtime(r2, e2)) => {
-            match_row(decls, head_vars, r1, r2, Dir::Sub, bounds)
-                && match_row(decls, head_vars, e1, e2, Dir::Sub, bounds)
-        }
-        (Dir::Sup, Stage::Runtime(r1, e1), Stage::Runtime(r2, e2)) => {
-            match_row(decls, head_vars, r1, r2, Dir::Sup, bounds)
-                && match_row(decls, head_vars, e1, e2, Dir::Sup, bounds)
-        }
-        _ => false,
-    }
-}
-
-/// Least upper bound of two types (used when a head variable collects multiple
-/// lower bounds under contravariant matching).
-fn join_ty(decls: &Decls, a: &Type, b: &Type) -> Option<Type> {
-    if ty_le(decls, a, b) {
-        return Some(b.clone());
-    }
-    if ty_le(decls, b, a) {
-        return Some(a.clone());
-    }
-    let (ba, ca) = split_caps(a);
-    let (bb, cb) = split_caps(b);
-    let caps = ca.union(&cb);
-    let inner = match (ba, bb) {
-        (Type::Fun(p1, s1, r1), Type::Fun(p2, s2, r2)) => Type::fun(
-            meet_ty(decls, p1, p2)?,
-            s1.join(s2)?,
-            join_ty(decls, r1, r2)?,
-        ),
-        (Type::Eff(r1, e1, t1), Type::Eff(r2, e2, t2)) => {
-            Type::Eff(r1.sum(r2)?, e1.sum(e2)?, Rc::new(join_ty(decls, t1, t2)?))
-        }
-        (Type::Tuple(xs), Type::Tuple(ys)) if xs.len() == ys.len() => {
-            let joined: Option<Vec<Type>> = xs
-                .iter()
-                .zip(ys.iter())
-                .map(|(x, y)| join_ty(decls, x, y))
-                .collect();
-            Type::Tuple(Rc::from(joined?))
-        }
-        (Type::Record(f), Type::Record(g))
-            if f.tail.is_none() && g.tail.is_none() && f.fields.keys().eq(g.fields.keys()) =>
-        {
-            let mut fields = BTreeMap::new();
-            for (k, x) in &f.fields {
-                fields.insert(k.clone(), join_ty(decls, x, &g.fields[k])?);
-            }
-            Type::Record(Fields {
-                excluded: BTreeSet::new(),
-                fields,
-                tail: None,
-            })
-        }
-        (Type::App(..), Type::App(..)) => {
-            let (Some((p1, xs)), Some((p2, ys))) = (spine(ba), spine(bb)) else {
-                return None;
-            };
-            if p1 != p2 || xs.len() != ys.len() {
-                return None;
-            }
-            let mut out = Type::Con(p1.clone());
-            for (j, (x, y)) in xs.iter().zip(ys.iter()).enumerate() {
-                let arg = match data_sign(decls, p1, j) {
-                    Sign::Pos => join_ty(decls, x, y)?,
-                    Sign::Neg => meet_ty(decls, x, y)?,
-                    Sign::Inv | Sign::Bi if x == y => (*x).clone(),
-                    _ => return None,
-                };
-                out = Type::app(out, arg);
-            }
-            out
-        }
-        _ => return None,
+        _ if p_bare == t_bare => TriMatch::Yes,
+        _ => TriMatch::No,
     };
-    Some(if caps.is_empty() {
-        inner
-    } else {
-        Type::Captured(Rc::new(inner), caps)
-    })
-}
-
-/// Greatest lower bound of two types (used when a head variable collects
-/// multiple upper bounds under covariant matching).
-fn meet_ty(decls: &Decls, a: &Type, b: &Type) -> Option<Type> {
-    if ty_le(decls, a, b) {
-        return Some(a.clone());
-    }
-    if ty_le(decls, b, a) {
-        return Some(b.clone());
-    }
-    let (ba, ca) = split_caps(a);
-    let (bb, cb) = split_caps(b);
-    let caps = Caps {
-        atoms: ca.atoms.intersection(&cb.atoms).cloned().collect(),
-        vars: ca.vars.intersection(&cb.vars).cloned().collect(),
-    };
-    let inner = match (ba, bb) {
-        (Type::Fun(p1, s1, r1), Type::Fun(p2, s2, r2)) => {
-            let stage = match (s1, s2) {
-                (Stage::Pure, _) | (_, Stage::Pure) => Stage::Pure,
-                (Stage::Runtime(r1, e1), Stage::Runtime(r2, e2)) => Stage::Runtime(
-                    Row {
-                        elems: r1
-                            .elems
-                            .iter()
-                            .filter(|(k, v)| r2.elems.get(*k) == Some(*v))
-                            .map(|(k, v)| (k.clone(), v.clone()))
-                            .collect(),
-                        vars: r1.vars.intersection(&r2.vars).cloned().collect(),
-                        less: BTreeSet::new(),
-                    },
-                    Row {
-                        elems: e1
-                            .elems
-                            .iter()
-                            .filter(|(k, v)| e2.elems.get(*k) == Some(*v))
-                            .map(|(k, v)| (k.clone(), v.clone()))
-                            .collect(),
-                        vars: e1.vars.intersection(&e2.vars).cloned().collect(),
-                        less: BTreeSet::new(),
-                    },
-                ),
-            };
-            Type::fun(join_ty(decls, p1, p2)?, stage, meet_ty(decls, r1, r2)?)
-        }
-        (Type::Tuple(xs), Type::Tuple(ys)) if xs.len() == ys.len() => {
-            let met: Option<Vec<Type>> = xs
-                .iter()
-                .zip(ys.iter())
-                .map(|(x, y)| meet_ty(decls, x, y))
-                .collect();
-            Type::Tuple(Rc::from(met?))
-        }
-        (Type::Record(f), Type::Record(g))
-            if f.tail.is_none() && g.tail.is_none() && f.fields.keys().eq(g.fields.keys()) =>
-        {
-            let mut fields = BTreeMap::new();
-            for (k, x) in &f.fields {
-                fields.insert(k.clone(), meet_ty(decls, x, &g.fields[k])?);
-            }
-            Type::Record(Fields {
-                excluded: BTreeSet::new(),
-                fields,
-                tail: None,
-            })
-        }
-        (Type::App(..), Type::App(..)) => {
-            let (Some((p1, xs)), Some((p2, ys))) = (spine(ba), spine(bb)) else {
-                return None;
-            };
-            if p1 != p2 || xs.len() != ys.len() {
-                return None;
-            }
-            let mut out = Type::Con(p1.clone());
-            for (j, (x, y)) in xs.iter().zip(ys.iter()).enumerate() {
-                let arg = match data_sign(decls, p1, j) {
-                    Sign::Pos => meet_ty(decls, x, y)?,
-                    Sign::Neg => join_ty(decls, x, y)?,
-                    Sign::Inv | Sign::Bi if x == y => (*x).clone(),
-                    _ => return None,
-                };
-                out = Type::app(out, arg);
-            }
-            out
-        }
-        _ => return None,
-    };
-    Some(if caps.is_empty() {
-        inner
-    } else {
-        Type::Captured(Rc::new(inner), caps)
-    })
+    caps_m.and(|| body_m)
 }
 
 /// Direction-aware one-way matching of `inst` against `query`.
@@ -429,32 +249,51 @@ fn meet_ty(decls: &Decls, a: &Type, b: &Type) -> Option<Type> {
 /// Returns `Some(σ)` only when `serves(decls, query, inst.head[σ])` holds
 /// (sound by final verification against [`serves`]).
 pub fn match_instance(decls: &Decls, inst: &InstanceDecl, query: &Constraint) -> Option<TypeSubst> {
-    match_head(decls, &inst.vars, &inst.head, query)
+    match match_head_tri(decls, &inst.vars, &inst.head, query) {
+        HeadMatch::Yes(sigma) => Some(sigma),
+        HeadMatch::Unknown | HeadMatch::No => None,
+    }
 }
 
-/// Direction-aware one-way matching of a universally quantified constraint head
-/// `∀vars. head` against `query` (shared by global instances and quantified
-/// superclass givens).
-pub(super) fn match_head(
+/// Tri-state version of [`serves`] accounting for unresolved `Var::Meta`
+/// placeholders in either `query` or `given`.
+pub(super) fn given_serves_tri(decls: &Decls, query: &Constraint, given: &Constraint) -> TriMatch {
+    match match_head_tri(decls, &[], given, query) {
+        HeadMatch::Yes(_) => TriMatch::Yes,
+        HeadMatch::Unknown => TriMatch::Unknown,
+        HeadMatch::No => TriMatch::No,
+    }
+}
+
+/// Tri-state direction-aware one-way matching of a universally quantified
+/// constraint head `∀vars. head` against `query` (shared by global instances
+/// and quantified superclass givens).
+pub(super) fn match_head_tri(
     decls: &Decls,
     vars: &[(Name, Kind)],
     head: &Constraint,
     query: &Constraint,
-) -> Option<TypeSubst> {
+) -> HeadMatch {
     if head.class != query.class || head.args.len() != query.args.len() {
-        return None;
+        return HeadMatch::No;
     }
     let head_vars: HashSet<Name> = vars.iter().map(|(v, _)| v.clone()).collect();
     let mut bounds = VarBounds::default();
+    let mut outcome = TriMatch::Yes;
     for (j, (h, q)) in head.args.iter().zip(&query.args).enumerate() {
         let dir = match class_sign(decls, &query.class, j) {
             Sign::Pos => Dir::Sub,
             Sign::Neg => Dir::Sup,
             Sign::Inv | Sign::Bi => Dir::Eq,
         };
-        if !collect_match(decls, &head_vars, h, q, dir, &mut bounds) {
-            return None;
+        let step = collect_match(decls, &head_vars, h, q, dir, &mut bounds);
+        outcome = outcome.and(|| step);
+        if outcome == TriMatch::No {
+            return HeadMatch::No;
         }
+    }
+    if outcome == TriMatch::Unknown {
+        return HeadMatch::Unknown;
     }
     let mut sigma = TypeSubst::new();
     for (v, k) in vars {
@@ -473,13 +312,19 @@ pub(super) fn match_head(
                 } else if let Some(lows) = bounds.lower.get(v) {
                     let mut acc = lows[0].clone();
                     for t in &lows[1..] {
-                        acc = join_ty(decls, &acc, t)?;
+                        let Some(joined) = join_ty(decls, &acc, t) else {
+                            return HeadMatch::No;
+                        };
+                        acc = joined;
                     }
                     acc
                 } else if let Some(highs) = bounds.upper.get(v) {
                     let mut acc = highs[0].clone();
                     for t in &highs[1..] {
-                        acc = meet_ty(decls, &acc, t)?;
+                        let Some(met) = meet_ty(decls, &acc, t) else {
+                            return HeadMatch::No;
+                        };
+                        acc = met;
                     }
                     acc
                 } else {
@@ -490,5 +335,9 @@ pub(super) fn match_head(
         }
     }
     let instantiated = head.subst(decls, &sigma);
-    serves(decls, query, &instantiated).then_some(sigma)
+    if serves(decls, query, &instantiated) {
+        HeadMatch::Yes(sigma)
+    } else {
+        HeadMatch::No
+    }
 }

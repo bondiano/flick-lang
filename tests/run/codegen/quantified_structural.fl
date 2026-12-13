@@ -1,0 +1,86 @@
+// Non-overlapping and disjoint structural Eq resolution alongside quantified
+// superclasses executes the expected structural dictionaries across JS, Go,
+// and the reference model.
+module App.Main exposing (main)
+
+import Host
+import Platform
+
+type Marker = Marker
+
+type Tag a = Tag Int
+
+instance Eq (Tag a) =
+  let eq (Tag x) (Tag y) = eq x y
+
+make_tag : Int -> a -> Tag a
+let make_tag n _ = Tag n
+
+type CovBox a = CovBox (Int, a)
+
+instance Eq (CovBox a) =
+  let eq (CovBox (x, _)) (CovBox (y, _)) = eq x y
+
+make_box : Int -> a -> CovBox a
+let make_box n x = CovBox (n, x)
+
+class (forall a. Eq a => Eq (a, Tag Int)) => PairTagEq m =
+  pair_tag : m -> String
+
+instance PairTagEq Marker =
+  let pair_tag _ = "pair"
+
+class (forall a. Eq a => Eq (Int, a)) => IntPairEq m =
+  int_pair_tag : m -> String
+
+instance IntPairEq Marker =
+  let int_pair_tag _ = "int-pair"
+
+class (forall a. Eq a => Eq { left : a; right : Tag Int }) => RecTagEq m =
+  rec_tag : m -> String
+
+instance RecTagEq Marker =
+  let rec_tag _ = "rec"
+
+class (forall a. Eq a => Eq (a, CovBox (Unit ->{Async} Unit))) => VarBoxEq m =
+  var_tag : m -> String
+
+instance VarBoxEq Marker =
+  let var_tag _ = "var"
+
+disjoint_tuple : PairTagEq m => m -> Int -> Int -> Bool
+let disjoint_tuple _ x y =
+  let check = fun witness -> eq ("k", make_tag x witness) ("k", make_tag y witness)
+  check true
+
+disjoint_record : RecTagEq m => m -> Int -> Int -> Bool
+let disjoint_record _ x y =
+  let check = fun witness ->
+    let a = make_tag x witness
+    let b = make_tag y witness
+    eq { left = "k"; right = a } { left = "k"; right = b }
+  check true
+
+disjoint_variance : VarBoxEq m => m -> Int -> Int -> Bool
+let disjoint_variance _ x y =
+  let check = fun witness -> eq ("k", make_box x witness) ("k", make_box y witness)
+  check (99 : Int)
+
+match_no_poly : IntPairEq m => m -> (Bool, Bool)
+let match_no_poly _ =
+  let check = fun witness -> eq ("k", make_tag 7 witness) ("k", make_tag 7 witness)
+  (check (1 : Int), check true)
+
+main : Unit ->{Host.Console} Unit
+let main () =
+  let t_eq = disjoint_tuple Marker 5 5
+  let t_ne = disjoint_tuple Marker 5 6
+  let r_eq = disjoint_record Marker 3 3
+  let r_ne = disjoint_record Marker 3 4
+  let v_eq = disjoint_variance Marker 8 8
+  let v_ne = disjoint_variance Marker 8 9
+  let poly = match_no_poly Marker
+  Platform.stdout_line (show (t_eq, t_ne))
+  Platform.stdout_line (show (r_eq, r_ne))
+  Platform.stdout_line (show (v_eq, v_ne))
+  Platform.stdout_line (show poly)

@@ -1,0 +1,107 @@
+// Quantified superclass vs structural instance overlap under metavariable refinement:
+// unresolved potentially overlapping heads must defer rather than commit a structural
+// dictionary, emit FLICK-C003 once refined to match, and emit FLICK-C002 if left open.
+module App.QuantifiedStructuralOverlap exposing (..)
+
+type Tag a = Tag Int
+
+instance Eq (Tag a) =
+  let eq (Tag x) (Tag y) = eq x y
+
+make_tag : a -> Tag a
+let make_tag _ = Tag 0
+
+use_tag : Tag a -> a -> Unit
+let use_tag _ _ = ()
+
+type CovBox a = CovBox (Int, a)
+
+instance Eq (CovBox a) =
+  let eq (CovBox (x, _)) (CovBox (y, _)) = eq x y
+
+make_box : a -> CovBox a
+let make_box x = CovBox (1, x)
+
+class (forall a. Eq a => Eq (a, Tag Int)) => PairTagEq m =
+  pair_tag : m -> String
+
+class (forall a. Eq a => Eq { left : a; right : Tag Int }) => RecTagEq m =
+  rec_tag : m -> String
+
+class (forall a. Eq a => Eq (a, CovBox (Unit ->{Async} Unit))) => VarBoxEq m =
+  var_tag : m -> String
+
+class (forall a. Ord a => Ord (a, Tag Int)) => PairTagOrd m =
+  pair_ord_tag : m -> String
+
+class Determine k v | k -> v =
+  det : k -> v
+
+instance Determine Unit Int =
+  let det () = 1
+
+// Early local generalization (`solve_classes(false)`) defers until `1 : Int` refines `?x`.
+early_tuple_overlap : PairTagEq m => m -> Bool
+let early_tuple_overlap _ =
+  let check = fun x -> eq ("a", make_tag x) ("a", make_tag x)
+  check (1 : Int)
+
+// Pre-refined tuple goal emits the same FLICK-C003.
+prerefine_tuple_overlap : PairTagEq m => m -> Bool
+let prerefine_tuple_overlap _ = eq ("a", make_tag (1 : Int)) ("a", make_tag (1 : Int))
+
+// Numeric literal defaulting resolves `?n := Int` and exposes the overlap.
+numeric_default_overlap : PairTagEq m => m -> Bool
+let numeric_default_overlap _ = eq ("a", make_tag 1) ("a", make_tag 1)
+
+// Single-pass FD refinement: both subexpression orders emit FLICK-C003.
+fd_after_eq : PairTagEq m => m -> Bool
+let fd_after_eq _ =
+  let f = fun t ->
+    let _ = match t with | Tag _ -> ()
+    (eq ("a", t) ("a", t), use_tag t (det ()))
+  match f (Tag 0) with
+  | (b, _) -> b
+
+fd_before_eq : PairTagEq m => m -> Bool
+let fd_before_eq _ =
+  let f = fun t ->
+    let _ = match t with | Tag _ -> ()
+    (use_tag t (det ()), eq ("a", t) ("a", t))
+  match f (Tag 0) with
+  | (_, b) -> b
+
+// Closed record overlap under refinement.
+early_record_overlap : RecTagEq m => m -> Bool
+let early_record_overlap _ =
+  let check = fun x ->
+    let t = make_tag x
+    eq { left = "a"; right = t } { left = "a"; right = t }
+  check (1 : Int)
+
+// Variance-aware contravariant overlap (`Unit -> Unit <= Unit ->{Async} Unit`).
+early_variance_overlap : VarBoxEq m => m -> Bool
+let early_variance_overlap _ =
+  let check = fun x -> eq ("a", make_box x) ("a", make_box x)
+  check (fun () -> ())
+
+// Transitive quantified superclass `Ord (a, Tag Int)` implies `Eq (a, Tag Int)`.
+transitive_ord_overlap : PairTagOrd m => m -> Bool
+let transitive_ord_overlap _ =
+  let check = fun x -> eq ("a", make_tag x) ("a", make_tag x)
+  check (1 : Int)
+
+// Unresolved meta with a potentially overlapping quantified superclass reports C002
+// rather than committing a premature structural dictionary.
+unresolved_overlap : PairTagEq m => m -> Bool
+let unresolved_overlap _ = eq ("a", Tag 1) ("a", Tag 1)
+
+//~ FLICK-C003 @46:24-46:26 conflicting evidence for `Eq (String, Tag Int)`
+//~ FLICK-C003 @51:33-51:35 conflicting evidence for `Eq (String, Tag Int)`
+//~ FLICK-C003 @55:33-55:35 conflicting evidence for `Eq (String, Tag Int)`
+//~ FLICK-C003 @62:6-62:8 conflicting evidence for `Eq (String, Tag Int)`
+//~ FLICK-C003 @70:26-70:28 conflicting evidence for `Eq (String, Tag Int)`
+//~ FLICK-C003 @79:5-79:7 conflicting evidence for `Eq { left : String; right : Tag Int }`
+//~ FLICK-C003 @85:24-85:26 conflicting evidence for `Eq (String, CovBox (Unit -> Unit))`
+//~ FLICK-C003 @91:24-91:26 conflicting evidence for `Eq (String, Tag Int)`
+//~ FLICK-C002 @97:28-97:30 cannot choose an instance for `Eq (String, Tag _)`
