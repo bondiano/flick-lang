@@ -650,6 +650,30 @@ signature and golden certificates.
 - **Call sites** (`Formal/Elab/CallSite.lean`): `site_given`, a `CallSite` at a place that is
   no literal comes only from a given, and `site_caller`, a function under that given passes on
   its caller's place; (Site) is (Prim) at a literal place, so T6 covers it unchanged.
+- **Quantified superclass entailment coherence** (`Formal/Elab/QuantCoherence.lean`,
+  `Formal/Elab/Quant/*.lean`, [`elaboration.md`](../docs/formal/elaboration.md#42-statements)):
+  conservatively extends `Formal/Elab/Coherence.lean` (keeping existing `T6a`/`T6b`/`T6a_core`/`T6b_core`
+  intact) to quantified superclass specifications (`QSpec`, `SuperDecl`), dictionary lambdas and
+  applications (`QDict.lam`, `qapps`, `liftD`, `dinst`), quantified projection paths (`QPath`),
+  plain-to-quantified / quantified-to-plain / quantified-to-quantified superclass closure (`QClo`, `QCloQ`),
+  declarative and strict overlap-rejecting entailment (`QEnt`, `StrictQEnt`, `StrictQuantOk`), directed
+  normalization (`QRed`, `QNormal`), and semantic equivalence (`QEqv`). Under `QCoherent` (embedding
+  plain `Coherent` via `Coherent.toQCoherent`), proves capture-avoiding α-renaming and substitution
+  (`NamedQSpec.alphaRename_toQSpec`, `QSpec.AlphaEquiv.inst_iff`, `QDict.subst_liftD_dinst`,
+  `QPath.toLam_eqv`), variance preservation and transitive closure/slot transport (`qent_serves`,
+  `qclo_rep`, `qcloQ_rep`, `qclosed_unique_common`, `qslot_ok`), non-circularity (`no_cyclic_superclass`,
+  `no_self_quant_premise`, `no_circular_instance_slots`), strict overlap rejection without tie-breakers
+  (`strict_rejects_distinct_quant_overlap`, `strict_rejects_quant_global_overlap`,
+  `strict_rejects_quant_struct_overlap`), diamond equivalence and extended T6(b) (`qlemma_6_1`,
+  `qlemma_6_1_strict`, `qlemma_6_2`, `qdiamond_equiv`, `qdiamond_equiv_strict`, `T6b_quant`,
+  `T6b_quant_strict`), and λFlick⁺ operational soundness under `QRealRun` (`qent_eval`, `qeqv_sem`,
+  `qdiamond_eval_eq`). `Quant/Witness.lean` discharges `QCoherent` on a concrete transformer hierarchy
+  (`witness_QCoherent`), instantiates positive diamonds, transitive quant-to-plain/quant-to-quant and
+  stacked derivations, and strict rejections, separates `QRed`-normalization from `QEqv`
+  (`open_diamond_normal_forms_distinct`), and proves that α-equivalence without K1′ coherence does not
+  imply `QEqv` (`alpha_equiv_without_coherence_not_eqv`). Pinned in `Formal/Axioms/QuantSuper.lean`
+  (`Formal/Axioms.lean`) under standard Lean axioms only (zero `sorry`); this is a theorem about the
+  formal calculus, not a proof of `flick-core` or the JS/Go runtimes.
 - **The hypotheses of T6 are satisfiable** (`Formal/Elab/Witness/`): one concrete program
   (with covariant `Option`/`List` and contravariant `Eq`, matching `inferClassVar` and
   `Sig.var_ok`/`Sig.dictVar_ok`) meets all of them, and `witness_T6a`, `witness_T6b`
@@ -674,6 +698,18 @@ only `propext` and `Quot.sound` (no `Classical.choice`). `Formal/Axioms.lean` pi
 `Elab.Witness.lzSig`, `Equiv.o1a`, `Equiv.o1b`, `Equiv.o1c`, `Equiv.o1a_all`, `Equiv.o1c_all`,
 `Equiv.o2a_all`, `Equiv.EverySim.has`, `Equiv.o4`, `Equiv.o4_open`, `Equiv.eta`, `Equiv.eta_glob`, `Equiv.eta_glob_app`, `Equiv.eta_meth`, `Equiv.eta_meth_inst`, `Equiv.eta_meth_dict`, `Equiv.eta_meth_super`, `Equiv.Ends.init`, `Equiv.eta_glob_init`, `Equiv.eta_meth_init`, `Equiv.PSteps.det` and `Typ.pure_eval` with
 `#guard_msgs`, so `lake build` fails on a `sorry` or a new axiom.
+
+`Formal/Axioms/QuantSuper.lean` (imported by `Formal/Axioms.lean`) additionally pins `#print axioms`
+for `quantSuper_{dcons,elim,transitive,eval}`, `appsC_typ`, `NamedQSpec.alphaRename_toQSpec`,
+`QSpec.AlphaEquiv.{inst_iff,same_match}`, `QDict.subst_liftD_dinst`, `QPath.toLam_eqv`,
+`QRedStar.toQEqv`, `Coherent.toQCoherent`, `qent_serves`, `qclo_rep`, `qcloQ_rep`,
+`qclosed_unique_common`, `qslot_ok`, `no_cyclic_superclass`, `no_self_quant_premise`,
+`no_circular_instance_slots`, `strict_rejects_{distinct_quant,quant_global,quant_struct}_overlap`,
+`qlemma_6_1`, `qlemma_6_1_strict`, `qlemma_6_2`, `qdiamond_equiv`, `qdiamond_equiv_strict`,
+`T6b_quant`, `T6b_quant_strict`, `qent_eval`, `qeqv_sem`, `qdiamond_eval_eq`, and the concrete
+`QuantWitness.*` witness and counterexample theorems (`T6b_quant`, `T6b_quant_strict`,
+`qdiamond_equiv`, `qslot_ok`, `qclosed_unique_common`, and `qent_eval` depend only on `propext` and
+`Quot.sound`; `no_*` and `strict_rejects_*` depend only on `propext`).
 
 T4.3 is the premise G11 of T5 in the form [the answering provide must be live](../docs/formal/runtime.md#the-provide-liveness-premise-is-stronger-than-typing-gives) gives it: an operation answered by a handler of the region `q` happens only while `q` is live.
 It is the third conjunct of `SafeUse` (`Live.lean`), the counterpart of `G11` in
@@ -1247,7 +1283,8 @@ and `Target`, typed by use as in the core. See [The core as the target](#the-cor
 | §0.1 elaborated terms in the core | `Tr`, `TrD`, `Corr`, `Tr.free`, `corr_held` (`Elab/CoreTr.lean`) |
 | §0.1 λFlick⁺ as `Target`, the declarations of the program in `Σ` | `Real`, `Has`, the laws `has_*` (`Elab/CoreLaws.lean`, `Elab/CoreDict.lean`), `typingTarget` (`Elab/CoreT6a.lean`) |
 | T6(a) for the core | `T6a_core`, `T6a_closed`, `T6a_do_core`, `T6a_sugar_core` (`Elab/CoreT6a.lean`) |
-| §2.1–§2.3 quantified constraint dictionaries `∀ᾱ. D_{P̄} →P D_H` in the core — superclass slots and first-class quantified parameters in signatures and instance contexts (`lamsC`/`appsC`, transitive projection, beta-reduction; full `Coherence.lean` generalization to quantified givens is follow-up work) | `quantSuperScheme`, `lamsC_pure_typ`, `quantSuper_dcons`, `appsC_typ`, `quantSuper_elim`, `quantSuper_transitive`, `quantSuper_eval`, `quantParam_intro`, `quantParam_elim`, `quantParam_transitive`, `quantParam_eval` (`Elab/QuantSuper.lean`) |
+| §2.1–§2.3 quantified constraint dictionaries `∀ᾱ. D_{P̄} →P D_H` in the core — superclass slots and first-class quantified parameters in signatures and instance contexts (`lamsC`/`appsC`, transitive projection, beta-reduction) | `quantSuperScheme`, `lamsC_pure_typ`, `quantSuper_dcons`, `appsC_typ`, `quantSuper_elim`, `quantSuper_transitive`, `quantSuper_eval`, `quantParam_intro`, `quantParam_elim`, `quantParam_transitive`, `quantParam_eval` (`Elab/QuantSuper.lean`) |
+| §4.1–§4.2 quantified superclass entailment coherence (conservative extension of `Coherence.lean`): binders/α-renaming, substitution, transitive `QClo`/`QCloQ`, strict overlap rejection (`StrictQEnt`), non-circularity, slot transport, diamond equivalence, extended `T6b`, λFlick⁺ `QRealRun` operational soundness, witness and separation counterexamples | `QSpec`, `SuperDecl`, `QDict`, `QPath`, `QClo`, `QCloQ`, `QEnt`, `StrictQEnt`, `StrictQuantOk`, `QRed`, `QNormal`, `QEqv` (`Elab/Quant/{Syntax,Rel}.lean`); `QDict.subst_liftD_dinst`, `QPath.toLam_eqv`, `QRedStar.toQEqv`, `Ent.toQEnt`, `Eqv.toQEqv` (`Elab/Quant/{Subst,DictSubst}.lean`); `NamedQSpec.alphaRename_toQSpec`, `QSpec.AlphaEquiv.*` (`Elab/Quant/Alpha.lean`); `QCoherent`, `Coherent.toQCoherent` (`Elab/Quant/{Hyp,HypEmbed}.lean`); `qent_serves`, `qclo_rep`, `qcloQ_rep`, `qclosed_unique_common` (`Elab/Quant/{EntServes,CoherenceBase}.lean`); `qslot_ok`, `no_cyclic_superclass`, `no_self_quant_premise`, `no_circular_instance_slots`, `strict_rejects_*`, `qlemma_6_1`, `qlemma_6_1_strict`, `qlemma_6_2`, `qdiamond_equiv`, `qdiamond_equiv_strict`, `T6b_quant`, `T6b_quant_strict` (`Elab/Quant/{SlotOk,Coherence}.lean`); `QRealRun`, `qent_eval`, `qeqv_sem`, `qdiamond_eval_eq` (`Elab/Quant/CoreSem.lean`); `witness_QCoherent`, `witness_*`, `open_diamond_normal_forms_distinct`, `alpha_equiv_without_coherence_not_eqv` (`Elab/Quant/Witness*.lean`, re-exported by `Elab/QuantCoherence.lean`) |
 | an elaboration with its premises closed by `θ`, `ρ` ([dictionaries typed closed in the run target](../docs/formal/elaboration.md#typing-the-whole-term-does-not-type-its-dictionaries-in-the-empty-context)) | `T6a_close`, `ent_close`, `closed_typed`, `Tm.Skel`, `fill_dsubst` (`Elab/Close.lean`); `Tm.dsubst`, `Tm.DB`, `Tm.dsubst_congr` (`Elab/Source.lean`); `lift_inst`, `up_lift`, `Prog.ConstsClosed`, `Prog.CtorsClosed` (`Elab/CloseTy.lean`); `Cn.Ground` (`Elab/Syntax.lean`) |
 | the hypotheses of T6 hold together: a witness program | `P`, `S`, `N`, `Sg`, `root`, `coherent`, `real`, `rootTy`, `realRun`, `witness_T6a`, `witness_T6a_do`, `witness_T6b`, `witness_T6b_example`, `witness_T6b_closed`, `witness_T6b_open` (`Elab/Witness/`, `T6b.lean`), `consts_closed` (`Consts.lean`); the bodies `seqFlatMap`, `seqEach`, `seqToList`, `iterL` (`Seq.lean`), `uncB`, `frBody`, `eqRec` (`Unc.lean`); arms for every constructor are exhaustive, `exh_ctors` (`Elab/Exh.lean`) |
 | the lazy `Monad Eff` in the core ([Prelude schemes translated with CRow qualifiers](../docs/formal/elaboration.md#value-qualifiers-in-prelude-schemes)), `Eff q b` with the field `eff ∅ ∅ b {q}` | `effT`, `effField`, `effPure`, `effMap2`, `effBind`, `typ_effPure_tr`, `typ_effMap2_tr`, `typ_effBind_tr` (`Elab/LazyEff.lean`) |

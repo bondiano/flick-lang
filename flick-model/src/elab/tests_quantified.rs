@@ -6,99 +6,117 @@ use crate::check::Checker;
 use crate::decls::Class;
 use crate::types::{Kind, Scheme, Stage, Type};
 
-fn monad_trans_decls() -> Decls {
+fn quant_monad_super(binder: &str, premise_cls: &str, k_f: &Kind) -> Type {
+    Type::Forall(Rc::new(Scheme::new(
+        vec![(Name::from(binder), k_f.clone())],
+        Type::fun(
+            dict(premise_cls, vec![var(binder)]),
+            Stage::Pure,
+            dict("Monad", vec![Type::app(var("t"), var(binder))]),
+        ),
+    )))
+}
+
+pub(super) fn add_unary_class(
+    d: &mut Decls,
+    name: &str,
+    param: &str,
+    kind: Kind,
+    supers: Vec<Type>,
+) {
+    d.params.insert(p(name), vec![kind]);
+    d.classes.insert(
+        p(name),
+        Class {
+            params: vec![Name::from(param)],
+            supers,
+            methods: vec![],
+        },
+    );
+}
+
+pub(super) fn monad_trans_decls() -> Decls {
     let mut d = base_decls();
     let k_f = Kind::Arrow(Rc::new(Kind::Type), Rc::new(Kind::Type));
     let k_t = Kind::Arrow(Rc::new(k_f.clone()), Rc::new(k_f.clone()));
+    let k_g = Kind::Arrow(Rc::new(k_t.clone()), Rc::new(k_t.clone()));
 
-    // Applicative f (superclass: Functor f)
-    d.params.insert(p("Applicative"), vec![k_f.clone()]);
-    d.classes.insert(
-        p("Applicative"),
-        Class {
-            params: vec![Name::from("f")],
-            supers: vec![dict("Functor", vec![var("f")])],
-            methods: vec![],
-        },
+    add_unary_class(
+        &mut d,
+        "Applicative",
+        "f",
+        k_f.clone(),
+        vec![dict("Functor", vec![var("f")])],
     );
-    // Monad m (superclass: Applicative m)
-    d.params.insert(p("Monad"), vec![k_f.clone()]);
-    d.classes.insert(
-        p("Monad"),
-        Class {
-            params: vec![Name::from("m")],
-            supers: vec![dict("Applicative", vec![var("m")])],
-            methods: vec![],
-        },
+    add_unary_class(
+        &mut d,
+        "Monad",
+        "m",
+        k_f.clone(),
+        vec![dict("Applicative", vec![var("m")])],
     );
-    // MonadTrans t (quantified superclass: forall m. Monad m => Monad (t m))
-    let quant_monad = Type::Forall(Rc::new(Scheme::new(
-        vec![(Name::from("m"), k_f.clone())],
+
+    let quant_m = quant_monad_super("m", "Monad", &k_f);
+    let quant_n = quant_monad_super("n", "Monad", &k_f);
+    let alt_quant = quant_monad_super("n", "Applicative", &k_f);
+    add_unary_class(
+        &mut d,
+        "MonadTrans",
+        "t",
+        k_t.clone(),
+        vec![quant_m.clone()],
+    );
+    add_unary_class(&mut d, "LeftTrans", "t", k_t.clone(), vec![quant_m]);
+    add_unary_class(&mut d, "RightTrans", "t", k_t.clone(), vec![quant_n]);
+    add_unary_class(
+        &mut d,
+        "BothTrans",
+        "t",
+        k_t.clone(),
+        vec![
+            dict("LeftTrans", vec![var("t")]),
+            dict("RightTrans", vec![var("t")]),
+        ],
+    );
+    add_unary_class(
+        &mut d,
+        "BothTransRev",
+        "t",
+        k_t.clone(),
+        vec![
+            dict("RightTrans", vec![var("t")]),
+            dict("LeftTrans", vec![var("t")]),
+        ],
+    );
+    let quant_meta = Type::Forall(Rc::new(Scheme::new(
+        vec![(Name::from("u"), k_t.clone())],
         Type::fun(
-            dict("Monad", vec![var("m")]),
+            dict("MonadTrans", vec![var("u")]),
             Stage::Pure,
-            dict("Monad", vec![Type::app(var("t"), var("m"))]),
+            dict("MonadTrans", vec![Type::app(var("g"), var("u"))]),
         ),
     )));
-    d.params.insert(p("MonadTrans"), vec![k_t.clone()]);
-    d.classes.insert(
-        p("MonadTrans"),
-        Class {
-            params: vec![Name::from("t")],
-            supers: vec![quant_monad],
-            methods: vec![],
-        },
+    add_unary_class(&mut d, "MetaTrans", "g", k_g, vec![quant_meta]);
+    add_unary_class(&mut d, "AltTrans", "t", k_t.clone(), vec![alt_quant]);
+    add_unary_class(
+        &mut d,
+        "BadBothLR",
+        "t",
+        k_t.clone(),
+        vec![
+            dict("LeftTrans", vec![var("t")]),
+            dict("AltTrans", vec![var("t")]),
+        ],
     );
-    // Diamond subclasses: LeftTrans t => MonadTrans t, RightTrans t => MonadTrans t,
-    // BothTrans t => (LeftTrans t, RightTrans t)
-    d.params.insert(p("LeftTrans"), vec![k_t.clone()]);
-    d.classes.insert(
-        p("LeftTrans"),
-        Class {
-            params: vec![Name::from("t")],
-            supers: vec![dict("MonadTrans", vec![var("t")])],
-            methods: vec![],
-        },
-    );
-    d.params.insert(p("RightTrans"), vec![k_t.clone()]);
-    d.classes.insert(
-        p("RightTrans"),
-        Class {
-            params: vec![Name::from("t")],
-            supers: vec![dict("MonadTrans", vec![var("t")])],
-            methods: vec![],
-        },
-    );
-    d.params.insert(p("BothTrans"), vec![k_t.clone()]);
-    d.classes.insert(
-        p("BothTrans"),
-        Class {
-            params: vec![Name::from("t")],
-            supers: vec![
-                dict("LeftTrans", vec![var("t")]),
-                dict("RightTrans", vec![var("t")]),
-            ],
-            methods: vec![],
-        },
-    );
-    // A second class with a distinct quantified superclass whose head also matches
-    // `Monad (t m)` (different premise `Applicative m => Monad (t m)`) for strict overlap testing.
-    let alt_quant_monad = Type::Forall(Rc::new(Scheme::new(
-        vec![(Name::from("n"), k_f)],
-        Type::fun(
-            dict("Applicative", vec![var("n")]),
-            Stage::Pure,
-            dict("Monad", vec![Type::app(var("t"), var("n"))]),
-        ),
-    )));
-    d.params.insert(p("AltTrans"), vec![k_t]);
-    d.classes.insert(
-        p("AltTrans"),
-        Class {
-            params: vec![Name::from("t")],
-            supers: vec![alt_quant_monad],
-            methods: vec![],
-        },
+    add_unary_class(
+        &mut d,
+        "BadBothRL",
+        "t",
+        k_t,
+        vec![
+            dict("AltTrans", vec![var("t")]),
+            dict("LeftTrans", vec![var("t")]),
+        ],
     );
     d.finish();
     d
@@ -107,6 +125,12 @@ fn monad_trans_decls() -> Decls {
 #[test]
 fn quantified_superclasses_elaborate_transitively_and_pass_core_checker() {
     let d = monad_trans_decls();
+    assert_eq!(
+        check_quant_coherence(&d),
+        Ok(()),
+        "coherent transformer hierarchy must pass check_quant_coherence"
+    );
+
     let k_f = Kind::Arrow(Rc::new(Kind::Type), Rc::new(Kind::Type));
     let k_t = Kind::Arrow(Rc::new(k_f.clone()), Rc::new(k_f.clone()));
 
@@ -126,34 +150,9 @@ fn quantified_superclasses_elaborate_transitively_and_pass_core_checker() {
     ];
     let tu_m = Type::app(var("t"), Type::app(var("u"), var("m")));
 
-    let monad_term = entail(
-        &d,
-        &givens,
-        &Constraint::new(p("Monad"), vec![tu_m.clone()]),
-    )
-    .expect("Monad (t (u m)) must resolve via chained quantified superclasses");
-    let app_term = entail(
-        &d,
-        &givens,
-        &Constraint::new(p("Applicative"), vec![tu_m.clone()]),
-    )
-    .expect("Applicative (t (u m)) must resolve transitively from quantified Monad");
-    let func_term = entail(
-        &d,
-        &givens,
-        &Constraint::new(p("Functor"), vec![tu_m.clone()]),
-    )
-    .expect("Functor (t (u m)) must resolve transitively from quantified Monad");
-
-    for (label, term, target) in [
-        ("Monad", monad_term, dict("Monad", vec![tu_m.clone()])),
-        (
-            "Applicative",
-            app_term,
-            dict("Applicative", vec![tu_m.clone()]),
-        ),
-        ("Functor", func_term, dict("Functor", vec![tu_m])),
-    ] {
+    for label in ["Monad", "Applicative", "Functor"] {
+        let term = entail(&d, &givens, &Constraint::new(p(label), vec![tu_m.clone()]))
+            .unwrap_or_else(|err| panic!("{label} (t (u m)) must resolve transitively: {err:?}"));
         let wrapped = Term::lam("d_t", Term::lam("d_u", Term::lam("d_m", term)));
         let scheme = Scheme::new(
             vec![
@@ -167,7 +166,11 @@ fn quantified_superclasses_elaborate_transitively_and_pass_core_checker() {
                 Type::fun(
                     dict("MonadTrans", vec![var("u")]),
                     Stage::Pure,
-                    Type::fun(dict("Monad", vec![var("m")]), Stage::Pure, target),
+                    Type::fun(
+                        dict("Monad", vec![var("m")]),
+                        Stage::Pure,
+                        dict(label, vec![tu_m.clone()]),
+                    ),
                 ),
             ),
         );
@@ -175,22 +178,88 @@ fn quantified_superclasses_elaborate_transitively_and_pass_core_checker() {
             .check_top(&wrapped, &scheme)
             .unwrap_or_else(|err| panic!("elaborated {label} dictionary must type-check: {err}"));
     }
+}
 
-    let diamond_givens = vec![
-        (
-            Name::from("d_both"),
-            Constraint::new(p("BothTrans"), vec![var("t")]),
-        ),
-        (
-            Name::from("d_m"),
-            Constraint::new(p("Monad"), vec![var("m")]),
-        ),
-    ];
-    let diamond_q = Constraint::new(p("Monad"), vec![Type::app(var("t"), var("m"))]);
-    assert!(
-        entail(&d, &diamond_givens, &diamond_q).is_ok(),
-        "alpha-equivalent quantified superclass diamond must collapse"
+#[test]
+fn positive_diamond_distinct_binders_collapses_in_both_orders_and_typechecks() {
+    let d = monad_trans_decls();
+    let k_f = Kind::Arrow(Rc::new(Kind::Type), Rc::new(Kind::Type));
+    let k_t = Kind::Arrow(Rc::new(k_f.clone()), Rc::new(k_f.clone()));
+    let tm = Type::app(var("t"), var("m"));
+
+    let mut diamond_terms = Vec::new();
+    for both_cls in ["BothTrans", "BothTransRev"] {
+        let givens = vec![
+            (
+                Name::from("d_both"),
+                Constraint::new(p(both_cls), vec![var("t")]),
+            ),
+            (
+                Name::from("d_m"),
+                Constraint::new(p("Monad"), vec![var("m")]),
+            ),
+        ];
+        for target_cls in ["Monad", "Applicative", "Functor"] {
+            let term = entail(
+                &d,
+                &givens,
+                &Constraint::new(p(target_cls), vec![tm.clone()]),
+            )
+            .unwrap_or_else(|e| {
+                panic!("α-equivalent diamond {both_cls} must resolve {target_cls}: {e:?}")
+            });
+            if target_cls == "Monad" {
+                diamond_terms.push(term.clone());
+            }
+            let wrapped = Term::lam("d_both", Term::lam("d_m", term));
+            let scheme = Scheme::new(
+                vec![
+                    (Name::from("t"), k_t.clone()),
+                    (Name::from("m"), k_f.clone()),
+                ],
+                Type::fun(
+                    dict(both_cls, vec![var("t")]),
+                    Stage::Pure,
+                    Type::fun(
+                        dict("Monad", vec![var("m")]),
+                        Stage::Pure,
+                        dict(target_cls, vec![tm.clone()]),
+                    ),
+                ),
+            );
+            Checker::new(&d)
+                .check_top(&wrapped, &scheme)
+                .unwrap_or_else(|err| {
+                    panic!("diamond {both_cls} -> {target_cls} dictionary must type-check: {err}")
+                });
+        }
+    }
+    // Mirrors Lean `open_diamond_normal_forms_distinct`: the two open diamond paths
+    // select distinct superclass slots (`$LeftTrans` vs `$RightTrans`) before closing.
+    assert_ne!(
+        format!("{:?}", diamond_terms[0]),
+        format!("{:?}", diamond_terms[1]),
+        "open left/right diamond terms project different slots before closing"
     );
+
+    // Direct pair of α-equivalent quantified givens in both given orders.
+    for (first, second) in [("LeftTrans", "RightTrans"), ("RightTrans", "LeftTrans")] {
+        let givens = vec![
+            (Name::from("d_1"), Constraint::new(p(first), vec![var("t")])),
+            (
+                Name::from("d_2"),
+                Constraint::new(p(second), vec![var("t")]),
+            ),
+            (
+                Name::from("d_m"),
+                Constraint::new(p("Monad"), vec![var("m")]),
+            ),
+        ];
+        assert!(
+            entail(&d, &givens, &Constraint::new(p("Monad"), vec![tm.clone()])).is_ok(),
+            "α-equivalent {first}/{second} givens must collapse"
+        );
+    }
 }
 
 #[test]
@@ -199,24 +268,45 @@ fn quantified_superclasses_enforce_strict_overlap_coherence() {
     let k_f = Kind::Arrow(Rc::new(Kind::Type), Rc::new(Kind::Type));
     let diamond_q = Constraint::new(p("Monad"), vec![Type::app(var("t"), var("m"))]);
 
-    let conflict_givens = vec![
-        (
-            Name::from("d_mt"),
-            Constraint::new(p("MonadTrans"), vec![var("t")]),
-        ),
-        (
-            Name::from("d_alt"),
-            Constraint::new(p("AltTrans"), vec![var("t")]),
-        ),
-        (
-            Name::from("d_m"),
-            Constraint::new(p("Monad"), vec![var("m")]),
-        ),
-    ];
-    let err = entail(&d, &conflict_givens, &diamond_q)
-        .expect_err("distinct quantified givens matching same head must conflict");
-    assert!(matches!(err, ElabError::Ambiguous(_, ref cs) if cs.len() == 2));
+    // Distinct quantified givens in BOTH orders must be rejected as Ambiguous.
+    for (first, second) in [("MonadTrans", "AltTrans"), ("AltTrans", "MonadTrans")] {
+        let conflict_givens = vec![
+            (Name::from("d_1"), Constraint::new(p(first), vec![var("t")])),
+            (
+                Name::from("d_2"),
+                Constraint::new(p(second), vec![var("t")]),
+            ),
+            (
+                Name::from("d_m"),
+                Constraint::new(p("Monad"), vec![var("m")]),
+            ),
+        ];
+        let err = entail(&d, &conflict_givens, &diamond_q)
+            .expect_err("distinct quantified givens matching same head must conflict");
+        assert!(matches!(err, ElabError::Ambiguous(_, ref cs) if cs.len() == 2));
+    }
 
+    // Negative diamond through a single subclass (`BadBothLR` and `BadBothRL`) must fail.
+    for bad_cls in ["BadBothLR", "BadBothRL"] {
+        let bad_givens = vec![
+            (
+                Name::from("d_bad"),
+                Constraint::new(p(bad_cls), vec![var("t")]),
+            ),
+            (
+                Name::from("d_m"),
+                Constraint::new(p("Monad"), vec![var("m")]),
+            ),
+        ];
+        let err = entail(&d, &bad_givens, &diamond_q)
+            .expect_err("negative diamond with distinct premises must be rejected");
+        assert!(
+            matches!(err, ElabError::Ambiguous(_, ref cs) if cs.len() == 2),
+            "{bad_cls}: expected Ambiguous(2), got {err:?}"
+        );
+    }
+
+    // Quantified given overlapping a global instance must fail in BOTH given orders.
     let mut d_global = monad_trans_decls();
     d_global.params.insert(p("MyT"), vec![k_f.clone()]);
     add_instance(
@@ -227,20 +317,76 @@ fn quantified_superclasses_enforce_strict_overlap_coherence() {
         Constraint::new(p("Monad"), vec![Type::app(Type::con("M", "MyT"), var("m"))]),
     );
     d_global.finish();
-    let overlap_givens = vec![
+    let overlap_q = Constraint::new(p("Monad"), vec![Type::app(Type::con("M", "MyT"), var("m"))]);
+    let g_mt = (
+        Name::from("d_mt"),
+        Constraint::new(p("MonadTrans"), vec![Type::con("M", "MyT")]),
+    );
+    let g_m = (
+        Name::from("d_m"),
+        Constraint::new(p("Monad"), vec![var("m")]),
+    );
+    for overlap_givens in [vec![g_mt.clone(), g_m.clone()], vec![g_m, g_mt]] {
+        let err = entail(&d_global, &overlap_givens, &overlap_q)
+            .expect_err("quantified given overlapping global instance must conflict");
+        assert!(matches!(err, ElabError::Ambiguous(_, ref cs) if cs.len() == 2));
+    }
+}
+
+#[test]
+fn quant_to_quant_transitive_typechecks() {
+    let d = monad_trans_decls();
+    let k_f = Kind::Arrow(Rc::new(Kind::Type), Rc::new(Kind::Type));
+    let k_t = Kind::Arrow(Rc::new(k_f.clone()), Rc::new(k_f.clone()));
+    let k_g = Kind::Arrow(Rc::new(k_t.clone()), Rc::new(k_t.clone()));
+
+    let meta_givens = vec![
         (
-            Name::from("d_mt"),
-            Constraint::new(p("MonadTrans"), vec![Type::con("M", "MyT")]),
+            Name::from("d_g"),
+            Constraint::new(p("MetaTrans"), vec![var("g")]),
+        ),
+        (
+            Name::from("d_u"),
+            Constraint::new(p("MonadTrans"), vec![var("u")]),
         ),
         (
             Name::from("d_m"),
             Constraint::new(p("Monad"), vec![var("m")]),
         ),
     ];
-    let overlap_q = Constraint::new(p("Monad"), vec![Type::app(Type::con("M", "MyT"), var("m"))]);
-    let err = entail(&d_global, &overlap_givens, &overlap_q)
-        .expect_err("quantified given overlapping global instance must conflict");
-    assert!(matches!(err, ElabError::Ambiguous(_, ref cs) if cs.len() == 2));
+    let gum = Type::app(Type::app(var("g"), var("u")), var("m"));
+    for target_cls in ["Monad", "Applicative", "Functor"] {
+        let term = entail(
+            &d,
+            &meta_givens,
+            &Constraint::new(p(target_cls), vec![gum.clone()]),
+        )
+        .unwrap_or_else(|e| panic!("MetaTrans must resolve {target_cls} (g u m): {e:?}"));
+        let wrapped = Term::lam("d_g", Term::lam("d_u", Term::lam("d_m", term)));
+        let scheme = Scheme::new(
+            vec![
+                (Name::from("g"), k_g.clone()),
+                (Name::from("u"), k_t.clone()),
+                (Name::from("m"), k_f.clone()),
+            ],
+            Type::fun(
+                dict("MetaTrans", vec![var("g")]),
+                Stage::Pure,
+                Type::fun(
+                    dict("MonadTrans", vec![var("u")]),
+                    Stage::Pure,
+                    Type::fun(
+                        dict("Monad", vec![var("m")]),
+                        Stage::Pure,
+                        dict(target_cls, vec![gum.clone()]),
+                    ),
+                ),
+            ),
+        );
+        Checker::new(&d)
+            .check_top(&wrapped, &scheme)
+            .unwrap_or_else(|err| panic!("MetaTrans -> {target_cls} must type-check: {err}"));
+    }
 }
 
 fn add_unary_inst(d: &mut Decls, name: &str, cls: &str, con: &str) {
