@@ -1,0 +1,52 @@
+/// Shipment import client demonstrating `TraverseA.traverse_a` under both
+/// error-accumulating `Validation` and fail-fast `Result`, as well as `Option`.
+module Import exposing (main)
+
+import Host
+import Platform
+import TraverseA exposing (TraversableA(..))
+import Validation exposing (Validation)
+
+type alias RawLine = { line : Int; sku : String; units : Int }
+
+type alias Item = { sku : String; units : Int }
+
+validate_line : RawLine -> Validation (List String) Item
+let validate_line row =
+  let at_line = "line " ++ show row.line ++ ": "
+  let cleaned = String.trim row.sku
+  let sku =
+    if cleaned == "" then
+      Validation.invalid [at_line ++ "missing SKU"]
+    else
+      Validation.valid cleaned
+  let units =
+    if row.units <= 0 then
+      Validation.invalid [at_line ++ "units must be positive"]
+    else
+      Validation.valid row.units
+  do {
+    key <- sku and qty <- units
+    pure { sku = key; units = qty }
+  }
+
+sample : List RawLine
+let sample = [
+  { line = 7; sku = " "; units = 0 },
+  { line = 8; sku = " PEN "; units = 2 },
+  { line = 9; sku = "PAD"; units = -1 },
+]
+
+main : Unit ->{Host.Console} Unit
+let main () =
+  let all_errors = Validation.to_result (traverse_a validate_line sample)
+  let first_row = traverse_a (validate_line >> Validation.to_result) sample
+  let optional_valid =
+    Validation.to_result (traverse_a validate_line (Some { line = 8; sku = " PEN "; units = 2 }))
+  let optional_absent = Validation.to_result (traverse_a validate_line (None : Option RawLine))
+  let empty_shipment = Validation.to_result (traverse_a validate_line ([] : List RawLine))
+  Platform.stdout_line (show all_errors)
+  Platform.stdout_line (show first_row)
+  Platform.stdout_line (show optional_valid)
+  Platform.stdout_line (show optional_absent)
+  Platform.stdout_line (show empty_shipment)
