@@ -1,0 +1,100 @@
+// Disjoint refinements, non-overlapping Match::No heads, SafeUse capture-bearing
+// queries, and ordinary-given precedence retain structural or given resolution
+// cleanly alongside quantified superclasses.
+module App.QuantifiedStructuralDisjoint exposing (..)
+
+type Tag a = Tag Int
+
+instance Eq (Tag a) =
+  let eq (Tag x) (Tag y) = eq x y
+
+make_tag : a -> Tag a
+let make_tag _ = Tag 0
+
+type CovBox a = CovBox (Int, a)
+
+instance Eq (CovBox a) =
+  let eq (CovBox (x, _)) (CovBox (y, _)) = eq x y
+
+make_box : a -> CovBox a
+let make_box x = CovBox (1, x)
+
+service Other =
+  ping : Unit ->{} Unit
+
+class (forall a. Eq a => Eq (a, Tag Int)) => PairTagEq m =
+  pair_tag : m -> String
+
+class (forall a. Eq a => Eq (Int, a)) => IntPairEq m =
+  int_pair_tag : m -> String
+
+class (forall a. Eq a => Eq { left : a; right : Tag Int }) => RecTagEq m =
+  rec_tag : m -> String
+
+class (forall a. Eq a => Eq (a, CovBox (Unit ->{Async} Unit))) => VarBoxEq m =
+  var_tag : m -> String
+
+class (forall a. Ord a => Ord (a, Tag Int)) => PairTagOrd m =
+  pair_ord_tag : m -> String
+
+// Disjoint tuple refinement (`?x := Bool`) retains structural Eq.
+disjoint_tuple_bool : PairTagEq m => m -> Bool
+let disjoint_tuple_bool _ =
+  let check = fun x -> eq ("a", make_tag x) ("a", make_tag x)
+  check true
+
+// Fractional literal defaults to Float (disjoint from Int).
+disjoint_tuple_float : PairTagEq m => m -> Bool
+let disjoint_tuple_float _ = eq ("a", make_tag 1.5) ("a", make_tag 1.5)
+
+// Disjoint closed record refinement retains structural Eq.
+disjoint_record_bool : RecTagEq m => m -> Bool
+let disjoint_record_bool _ =
+  let check = fun x ->
+    let t = make_tag x
+    eq { left = "a"; right = t } { left = "a"; right = t }
+  check true
+
+// Variance-aware head: disjoint non-function, disjoint service row, and SafeUse
+// capture-bearing closure all yield Match::No and retain structural Eq.
+disjoint_variance_int : VarBoxEq m => m -> Bool
+let disjoint_variance_int _ =
+  let check = fun x -> eq ("a", make_box x) ("a", make_box x)
+  check (42 : Int)
+
+disjoint_variance_other_service : VarBoxEq m => m -> Bool
+let disjoint_variance_other_service _ =
+  let check = fun x -> eq ("a", make_box x) ("a", make_box x)
+  other_fn : Unit ->{Other} Unit
+  let other_fn () = Other.ping ()
+  check other_fn
+
+disjoint_variance_safe_use :
+  (VarBoxEq m, Eq ((CovBox ((Unit -> Unit)^{s}))^{s})) =>
+  m -> (CovBox ((Unit -> Unit)^{s}))^{s} -> Bool
+let disjoint_variance_safe_use _ b = eq ("a", b) ("a", b)
+
+// Match::No (`Eq (Int, a)` vs `Eq (String, Tag ?x)`) neither defers nor conflicts,
+// so the local helper stays polymorphic across Int and Bool.
+match_no_polymorphic : IntPairEq m => m -> (Bool, Bool)
+let match_no_polymorphic _ =
+  let check = fun x -> eq ("a", make_tag x) ("a", make_tag x)
+  (check (1 : Int), check true)
+
+// Ordinary given takes precedence over both quantified superclass and structural Eq
+// in either constraint order.
+ordinary_given_ab : (PairTagEq m, Eq (String, Tag Int)) => m -> Bool
+let ordinary_given_ab _ =
+  let check = fun x -> eq ("a", make_tag x) ("a", make_tag x)
+  check (1 : Int)
+
+ordinary_given_ba : (Eq (String, Tag Int), PairTagEq m) => m -> Bool
+let ordinary_given_ba _ =
+  let check = fun x -> eq ("a", make_tag x) ("a", make_tag x)
+  check (1 : Int)
+
+// Transitive Ord -> Eq: disjoint refinement still retains structural Eq.
+disjoint_transitive_ord : PairTagOrd m => m -> Bool
+let disjoint_transitive_ord _ =
+  let check = fun x -> eq ("a", make_tag x) ("a", make_tag x)
+  check true

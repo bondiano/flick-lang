@@ -23,22 +23,38 @@ impl Checker<'_> {
         }
         let signs = self.class_variances(class.0, class.1, args.len());
         let mut paths = Vec::new();
+        let mut unknown = false;
         for q in &givens.quant {
             if split(&q.head).is_none_or(|(k, _)| k != class) {
                 continue;
             }
             let mut subst = Subst::new();
-            if self.match_head_variance_with_signs(&signs, &q.vars, &q.head, args, &mut subst)
-                == Match::Yes
-            {
-                paths.push(format!("quantified constraint `{}`", self.show_quant(q)));
+            match self.match_head_variance_with_signs(&signs, &q.vars, &q.head, args, &mut subst) {
+                Match::Yes => {
+                    paths.push(format!("quantified constraint `{}`", self.show_quant(q)));
+                }
+                Match::Unknown => unknown = true,
+                Match::No => {}
             }
         }
-        if paths.is_empty() {
-            return None;
+        if !paths.is_empty() {
+            // An ordinary given takes precedence over both quantified givens
+            // and structural instances; wait if one could still match once
+            // unknowns resolve.
+            if givens
+                .atomic
+                .iter()
+                .any(|(g, _)| self.given_serves(c, g) == Match::Unknown)
+            {
+                return Some(Outcome::Stuck);
+            }
+            paths.push(format!("built-in structural instance `{}`", self.show(c)));
+            return Some(Outcome::Conflict(c.clone(), paths));
         }
-        paths.push(format!("built-in structural instance `{}`", self.show(c)));
-        Some(Outcome::Conflict(c.clone(), paths))
+        if unknown {
+            return Some(Outcome::Stuck);
+        }
+        None
     }
 
     fn show_quant(&self, q: &QuantGiven) -> String {

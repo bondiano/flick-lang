@@ -20,6 +20,7 @@ codegen/fixed_width
 codegen/option_scalar_lists
 codegen/category_classes
 codegen/classes
+codegen/quantified_structural
 codegen/quantified_superclasses
 codegen/quantified_std_containers
 codegen/closures
