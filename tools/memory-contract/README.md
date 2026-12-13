@@ -46,6 +46,13 @@ Process time includes host startup. Core call time covers the calls and their
 live-heap assertions after instantiation. Neither time is a CI limit.
 This suite uses desktop hosts. Board measurements require their own run.
 
+The [negative fixture](RequiresExternal.fl) passes a managed buffer to a driver
+that requires external RAM. JS, Go, VM and Wasm builds must diagnose the
+argument with `FLICK-T003` and leave a pre-existing output directory untouched.
+The report stores the four source spans for each profile in `rejections`.
+This checks the static location boundary. Actual device permissions are
+tested with the host mapping API in `cargo test -p flick-vm --lib embed::memory`.
+
 ### Full run with bounded buffers
 
 All eight host configurations passed all 29 queries in debug and release on
@@ -59,10 +66,10 @@ component were `f526953735c1` and `be43ad910fa6`.
 | Core Wasm backing growth (bytes) | 196,608 | 196,608 |
 | Core Wasm peak live payload (bytes) | 368 | 368 |
 | Core Wasm retained after each call (bytes) | 0 | 0 |
-| VM Reference allocations and frees | 1,698 | 1,521 |
-| VM Engine allocations and frees, native off | 1,239 | 1,098 |
-| VM Engine allocations and frees, native on | 947 | 927 |
-| VM Engine native region calls | 1,335 | 1,334 |
+| VM Reference allocations and frees | 1,688 | 1,511 |
+| VM Engine allocations and frees, native off | 1,202 | 1,061 |
+| VM Engine allocations and frees, native on | 910 | 890 |
+| VM Engine native region calls | 1,325 | 1,324 |
 
 These counters describe one run and set no limits.
 
@@ -107,6 +114,13 @@ VM считает выделения и освобождения в управл
 а время вызовов Wasm Core отсчитывается после создания экземпляра.
 Результаты настольной машины не описывают расход памяти платы.
 
+[Негативный пример](RequiresExternal.fl) передаёт обычный буфер драйверу,
+которому нужна внешняя RAM. Сборки для JS, Go, VM и Wasm должны указать
+на аргумент с кодом `FLICK-T003` и сохранить исходное содержимое каталога
+сборки. В поле `rejections` отчёта записаны четыре позиции для каждого
+профиля. Права на реальный диапазон отдельно проверяет хост в тестах
+`cargo test -p flick-vm --lib embed::memory`.
+
 ### Полный прогон с буферами
 
 Все 29 запросов прошли в debug и release во всех восьми конфигурациях
@@ -120,9 +134,9 @@ Wasm — `f526953735c1` и `be43ad910fa6`.
 | Рост линейной памяти Wasm Core, байт | 196 608 | 196 608 |
 | Пик живых данных Wasm Core, байт | 368 | 368 |
 | Остаток после каждого вызова Wasm Core, байт | 0 | 0 |
-| Выделения и освобождения в VM Reference | 1 698 | 1 521 |
-| Выделения и освобождения в VM Engine без нативного исполнения | 1 239 | 1 098 |
-| Выделения и освобождения в VM Engine с нативным исполнением | 947 | 927 |
-| Вызовы нативных регионов VM Engine | 1 335 | 1 334 |
+| Выделения и освобождения в VM Reference | 1 688 | 1 511 |
+| Выделения и освобождения в VM Engine без нативного исполнения | 1 202 | 1 061 |
+| Выделения и освобождения в VM Engine с нативным исполнением | 910 | 890 |
+| Вызовы нативных регионов VM Engine | 1 325 | 1 324 |
 
 Эти числа описывают один прогон и не задают лимиты.

@@ -1,7 +1,7 @@
 // Compile one Flick module with the checkout's actual CLI and pinned backends.
 // Each host compares results with vectors.mjs, never with another backend.
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -37,7 +37,7 @@ const cases = Object.entries(workloads).flatMap(([name, rows]) =>
   (smoke ? rows.slice(0, 6) : rows).map(row => [name, ...row]));
 const output = cases.map(([, , , expected]) => expected).join("\n");
 const report = {
-  mode, cases, compiler: run(compiler, ["--version"]), node: process.version, go: run("go", ["version"]),
+  mode, cases, rejections: [], compiler: run(compiler, ["--version"]), node: process.version, go: run("go", ["version"]),
   vm: run(join(bin, "flick-vm"), ["--version"]),
   runtime: JSON.parse(readFileSync(join(root, "runtime/package.json"))).version,
   effect: JSON.parse(readFileSync(join(root, "packages/effect-ts/package.json"))).version,
@@ -165,7 +165,42 @@ function vm(profile) {
   }
 }
 
+// A managed buffer must never silently satisfy a mandatory location.
+// Keep a caller-owned file in the output directory to detect partial publication.
+const invalid = join(dir, "requires-external");
+mkdirSync(join(invalid, "src"), { recursive: true });
+copyFileSync(join(import.meta.dirname, "RequiresExternal.fl"), join(invalid, "src/RequiresExternal.fl"));
+writeFileSync(join(invalid, "flick.toml"), `schema-version = 1
+[project]
+kind = "app"
+entry = "RequiresExternal"
+[tools]
+"flick/go" = ["go"]
+[dependencies]
+std = "0.3.0"
+`);
+
+function rejectManaged(profile, target) {
+  const dest = join(invalid, `${target}-${profile}`);
+  mkdirSync(dest);
+  writeFileSync(join(dest, "keep"), "original");
+  const result = spawnSync(compiler, ["build", "--offline", "--quiet", "--diagnostics", "json",
+    "--profile", profile, "--target", target, "--out-dir", dest], { cwd: invalid, env, encoding: "utf8" });
+  if (result.error) throw result.error;
+  assert.ok(result.status > 0, `${target} accepted unverified external RAM`);
+  const errors = result.stderr.trim().split("\n").map(line => JSON.parse(line)).filter(d => d.severity === "error");
+  assert.deepEqual(errors.map(d => d.code), ["FLICK-T003"]);
+  const [diagnostic] = errors;
+  assert.match(diagnostic.message, /Buffer ExternalRam 1 Int.*Buffer Managed 1 Int/);
+  const source = readFileSync(join(invalid, "src/RequiresExternal.fl"), "utf8");
+  assert.equal(source.slice(diagnostic.range.start, diagnostic.range.end), "frame");
+  assert.deepEqual(readdirSync(dest), ["keep"]);
+  assert.equal(readFileSync(join(dest, "keep"), "utf8"), "original");
+  report.rejections.push({ profile, target, code: diagnostic.code, range: diagnostic.range });
+}
+
 for (const profile of smoke ? ["debug"] : ["debug", "release"]) {
+  for (const target of ["js", "go", "vm", "wasm"]) rejectManaged(profile, target);
   await wasm(profile);
   vm(profile);
   for (const runtime of ["rt", "effect"]) {
