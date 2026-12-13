@@ -1,4 +1,4 @@
-// Hand-written JavaScript counterpart of tools/bench/streams.fl.
+// Hand-written JavaScript counterpart of tools/bench/streams/src/App/Main.fl.
 // Algorithm differences: plain loop for the pure range/map/filter/fold part,
 // and async generators for the effectful Ref stage and queue-backed source (#1081).
 const purePart = () => {

@@ -19,12 +19,20 @@ use crate::type_let::kinds::{IndexKind, KindDecl, PositivityError};
 use crate::types::{Fields, Kind, Scheme, Stage, Type, Var};
 use crate::variance::{self, Sign};
 
-/// A class: its parameters, superclasses and methods.
+/// A functional dependency `from -> to` over class parameter positions.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Fundep {
+    pub from: Vec<usize>,
+    pub to: Vec<usize>,
+}
+
+/// A class: its parameters, superclasses, functional dependencies and methods.
 #[derive(Clone, Debug, Default)]
 pub struct Class {
     pub params: Vec<Name>,
     /// Each superclass applied to the parameters.
     pub supers: Vec<Type>,
+    pub fundeps: Vec<Fundep>,
     pub methods: Vec<Name>,
 }
 
@@ -244,6 +252,7 @@ impl Decls {
             Form::Class {
                 params,
                 supers,
+                fundeps,
                 methods,
                 default_sigs,
                 ..
@@ -255,6 +264,13 @@ impl Decls {
                 let class = Class {
                     params: params.iter().map(|p| Name::from(p.as_str())).collect(),
                     supers: supers.iter().map(|c| tr.constraint(c)).collect(),
+                    fundeps: fundeps
+                        .iter()
+                        .map(|fd| Fundep {
+                            from: fd.from.clone(),
+                            to: fd.to.clone(),
+                        })
+                        .collect(),
                     methods: methods.iter().map(|m| Name::from(m.as_str())).collect(),
                 };
                 self.classes.insert(path, class);

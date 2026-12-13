@@ -2,7 +2,6 @@
 /// their fields. A program cannot declare instances of them.
 module Record exposing (..)
 
-@lang label
 /// A label as a value: `(Record.label : Label "name")`.
 type Label (l : Symbol)
 

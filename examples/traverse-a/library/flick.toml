@@ -1,0 +1,16 @@
+schema-version = 1
+
+[package]
+name = "traverse-a"
+version = "0.1.0"
+
+[project]
+kind = "lib"
+source-dir = "src"
+test-dir = "test"
+
+[tools]
+"flick/go" = ["go"]
+
+[dependencies]
+std = "0.3.0"

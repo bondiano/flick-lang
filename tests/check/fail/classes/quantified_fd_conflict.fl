@@ -1,0 +1,124 @@
+// Conflicting quantified functional-dependency heads must be rejected
+// consistently with FLICK-C003 regardless of constraint order or premise
+// satisfaction, and strict subtyping must not trigger equality-based FD
+// improvement (FLICK-C002).
+module App.QuantifiedFdConflict exposing (..)
+
+type T x = T x
+type User = User
+type Other = Other
+type LeftTag = LeftTag
+type RightTag = RightTag
+type CovPair a b = CovPair a b
+
+class P x =
+  p_tag : x -> Int
+
+class Q x =
+  q_tag : x -> String
+
+instance P User =
+  let p_tag _ = 1
+
+instance Q User =
+  let q_tag _ = "q"
+
+class Collection c a | c -> a =
+  element : c -> a
+
+class GlobalCol c a | c -> a =
+  g_element : c -> a
+
+instance GlobalCol (T User) String =
+  let g_element _ = "global"
+
+class Base a s | a -> s =
+  base : a -> s
+
+instance Base User String =
+  let base _ = "b"
+
+class Indep l r out | l -> out, r -> out =
+  indep_op : l -> r -> out
+
+class MapOut a b | a -> b =
+  map_out : a -> b
+
+// Quant-vs-quant, both premises satisfied, swapped constraint order (open and explicit).
+both_sat_pq :
+  (forall x. P x => Collection (T x) Int, forall x. Q x => Collection (T x) String) =>
+  T User -> Unit
+let both_sat_pq c = ignore (element c)
+
+both_sat_qp :
+  (forall x. Q x => Collection (T x) String, forall x. P x => Collection (T x) Int) =>
+  T User -> Unit
+let both_sat_qp c = ignore (element c)
+
+explicit_int_pq :
+  (forall x. P x => Collection (T x) Int, forall x. Q x => Collection (T x) String) =>
+  T User -> Int
+let explicit_int_pq c = element c
+
+explicit_int_qp :
+  (forall x. Q x => Collection (T x) String, forall x. P x => Collection (T x) Int) =>
+  T User -> Int
+let explicit_int_qp c = element c
+
+// Quant-vs-quant, neither premise satisfied (T Other), swapped order.
+neither_sat_pq :
+  (forall x. P x => Collection (T x) Int, forall x. Q x => Collection (T x) String) =>
+  T Other -> Unit
+let neither_sat_pq c = ignore (element c)
+
+neither_sat_qp :
+  (forall x. Q x => Collection (T x) String, forall x. P x => Collection (T x) Int) =>
+  T Other -> Unit
+let neither_sat_qp c = ignore (element c)
+
+// Quant-vs-global competing FD (open and explicit).
+quant_vs_global_open :
+  (forall x. P x => GlobalCol (T x) Int) => T User -> Unit
+let quant_vs_global_open c = ignore (g_element c)
+
+quant_vs_global_explicit :
+  (forall x. P x => GlobalCol (T x) Int) => T User -> Int
+let quant_vs_global_explicit c = g_element c
+
+// FD-only premise variable conflicting with concrete quantified rule, swapped order.
+fd_var_conflict_pq :
+  (forall a s. Base a s => Collection (T a) (List s), forall x. Q x => Collection (T x) String) =>
+  T User -> Unit
+let fd_var_conflict_pq c = ignore (element c)
+
+fd_var_conflict_qp :
+  (forall x. Q x => Collection (T x) String, forall a s. Base a s => Collection (T a) (List s)) =>
+  T User -> Unit
+let fd_var_conflict_qp c = ignore (element c)
+
+// Cross-FD conflict (`l -> out` vs `r -> out`).
+cross_fd_conflict :
+  (forall x. P x => Indep (T x) LeftTag Int, forall y. Q y => Indep RightTag (T y) String) =>
+  T User -> Unit
+let cross_fd_conflict c = ignore (indep_op c c)
+
+// Strict subtyping must not fire equality-based quantified FD improvement.
+variance_no_sub_fd :
+  (forall x. P x => MapOut (CovPair x (Unit ->{Async} Unit)) Int) => Unit -> String
+let variance_no_sub_fd () =
+  let x = map_out (CovPair User (fun () -> ()))
+  show x
+
+//~ FLICK-C003 @51:29-51:36 conflicting evidence for `Collection (T User) _`
+//~ FLICK-C003 @56:29-56:36 conflicting evidence for `Collection (T User) _`
+//~ FLICK-C003 @61:25-61:32 conflicting evidence for `Collection (T User) Int`
+//~ FLICK-C003 @66:25-66:32 conflicting evidence for `Collection (T User) Int`
+//~ FLICK-C003 @72:32-72:39 conflicting evidence for `Collection (T Other) _`
+//~ FLICK-C003 @77:32-77:39 conflicting evidence for `Collection (T Other) _`
+//~ FLICK-C003 @82:38-82:47 conflicting evidence for `GlobalCol (T User) _`
+//~ FLICK-C003 @86:34-86:43 conflicting evidence for `GlobalCol (T User) Int`
+//~ FLICK-C003 @92:36-92:43 conflicting evidence for `Collection (T User) _`
+//~ FLICK-C003 @97:36-97:43 conflicting evidence for `Collection (T User) _`
+//~ FLICK-C003 @103:35-103:43 conflicting evidence for `Indep (T User) (T User) _`
+//~ FLICK-C002 @109:11-109:18 cannot choose an instance for `MapOut (CovPair User (Unit -> Unit)) _`
+//~ FLICK-C002 @110:3-110:7 cannot choose an instance for `Show _`

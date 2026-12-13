@@ -1,0 +1,13 @@
+schema-version = 1
+
+[project]
+kind = "app"
+entry = "Import"
+source-dir = "src"
+
+[tools]
+"flick/go" = ["go"]
+
+[dependencies]
+std = "0.3.0"
+traverse-a = { path = "../library" }

@@ -258,6 +258,7 @@ fn class_decls() -> Decls {
             Class {
                 params: vec!["a".into()],
                 supers,
+                fundeps: vec![],
                 methods: mnames,
             },
         );
