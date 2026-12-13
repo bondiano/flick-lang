@@ -8,7 +8,7 @@ const LOCAL: &str = include_str!("LocalTest.fl");
 
 // Shared record handles, checked writes via aliases with snapshots, then
 // empty and nonempty initialized arrays. The invalid writes leave 3 in slot 0.
-const PROBES: [(i32, i32); 32] = [
+const PROBES: [(i32, i32); 34] = [
     (-1, 43),
     (0, 9),
     (1, 9),
@@ -49,6 +49,9 @@ const PROBES: [(i32, i32); 32] = [
     // Both branches of from_result carry concrete error values.
     (110, 48),
     (111, 21),
+    // A region-polymorphic writer runs at both immediate and managed layouts.
+    (120, 1),
+    (124, 45),
 ];
 
 fn build_local(root: &Path, profile: &str) {
