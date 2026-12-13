@@ -1,6 +1,8 @@
 // The same zero-based input and threshold as the embedded sensor workload.
-module Memory exposing (scan)
+module Memory exposing (scan, read, write)
 
+import Buffer exposing (Buffer, Fin, Size)
+import Buffer.Local as LocalBuffer
 import Bytes
 import List
 
@@ -22,3 +24,67 @@ let scan start end =
     match Bytes.slice start end bytes with
     | None -> -1
     | Some part -> count part 0 0
+
+// A Fin proves a capacity bound, not visibility. The same reader works
+// with any capacity and location. Zero is absent from the sample.
+bounded : a -> Buffer m n a -> Fin n -> a
+let bounded missing b i = Option.with_default missing (Buffer.read i b)
+
+read_view : Int -> Size n -> Int
+let read_view i bound =
+  match Buffer.from_list bound [19, 92, 165] with
+  | None -> -2
+  | Some b ->
+    match Buffer.fin bound i with
+    | None -> -3
+    | Some index ->
+      match Buffer.slice 1 2 b with
+      | None -> -4
+      | Some view ->
+        if Buffer.size bound == Some (Buffer.capacity view)
+          && Buffer.initialized view == 3
+          && Buffer.offset view == 1
+          && Buffer.length view == 2 then
+          bounded 0 b index * 1000 + bounded 0 view index
+        else
+          -5
+
+read : Int -> Int -> Int
+let read capacity i =
+  match Buffer.with_size capacity (read_view i) with
+  | Some result -> result
+  | None -> -1
+
+four : Size 4
+let four = Buffer.double (Buffer.double Buffer.one)
+
+// Use distinct digits so a partial write changes the answer. Check both
+// snapshots only after another write through the original handle.
+write : Int -> Int -> Int
+let write i value = mut {
+  match LocalBuffer.make four 2 7 with
+  | None -> -1
+  | Some b ->
+    let alias = b
+    let before = LocalBuffer.freeze b
+    let ok =
+      match Buffer.fin four i with
+      | Some index -> LocalBuffer.write alias index value
+      | None -> LocalBuffer.set alias i value
+    let snapshot = LocalBuffer.freeze b
+    let used = LocalBuffer.length alias
+    let changed = LocalBuffer.set b 0 9
+    let digits =
+      match snapshot with
+      | [a, b] -> 100 * a + 10 * b
+      | [a, b, c] -> 100 * a + 10 * b + c
+      | _ -> 0
+    if changed
+      && LocalBuffer.capacity b == 4
+      && before == [7, 7]
+      && used == List.length snapshot
+      && LocalBuffer.get alias 0 == Some 9 then
+      if ok then digits else -digits
+    else
+      -2
+}

@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { parseVmStats } from "../../vm/bench/perf/vm-benches.mjs";
-import { vectors } from "./vectors.mjs";
+import { reads, vectors, writes } from "./vectors.mjs";
 
 const mode = process.argv[2] ?? "full";
 assert(["smoke", "full"].includes(mode), "usage: just memory-contract [smoke|full]");
@@ -31,8 +31,11 @@ function artifactHash(file) {
   }
   return hash.digest("hex");
 }
-const cases = smoke ? vectors.slice(0, 6) : vectors;
-const output = cases.map(([, , expected]) => expected).join("\n");
+const workloads = { scan: vectors, read: reads, write: writes };
+const operations = Object.keys(workloads);
+const cases = Object.entries(workloads).flatMap(([name, rows]) =>
+  (smoke ? rows.slice(0, 6) : rows).map(row => [name, ...row]));
+const output = cases.map(([, , , expected]) => expected).join("\n");
 const report = {
   mode, cases, compiler: run(compiler, ["--version"]), node: process.version, go: run("go", ["version"]),
   vm: run(join(bin, "flick-vm"), ["--version"]),
@@ -65,18 +68,18 @@ import Memory
 import Platform
 main : Unit ->{Host.Console; AppError} Unit
 let main () =
-${cases.map(([a, b]) => `  Platform.stdout_line (show (Memory.scan (${a}) (${b})))`).join("\n")}
+${cases.map(([name, a, b]) => `  Platform.stdout_line (show (Memory.${name} (${a}) (${b})))`).join("\n")}
 `);
-const scan = `import Memory
-@export "scan"
-scan : Int -> Int -> Int
-let scan start end = Memory.scan start end
-`;
+const bindings = operations.map(name => `@export "${name}"
+${name} : Int -> Int -> Int
+let ${name} a b = Memory.${name} a b
+`).join("\n");
 const core = project("core", `kind = "app"
 entry = "Entry"
 [build]
-environment = "wasm/node"`, `module Entry exposing (main, scan)
-${scan}
+environment = "wasm/node"`, `module Entry exposing (main, ${operations.join(", ")})
+import Memory
+${bindings}
 main : Unit -> Unit
 let main () = ()
 `);
@@ -84,8 +87,14 @@ const wit = project("wit", `kind = "lib"
 [build]
 environment = "wasm/component"
 [target.wasm]
-wit = "world.wit"`, `module Entry exposing (scan)\n${scan}`);
-writeFileSync(join(wit, "world.wit"), "package flick:memory; world probe { export scan: func(start: s32, end: s32) -> s32; }\n");
+wit = "world.wit"`, `module Entry exposing (${operations.join(", ")})
+import Memory
+${bindings}`);
+const functions = operations.map(name => `  export ${name}: func(a: s32, b: s32) -> s32;`);
+writeFileSync(join(wit, "world.wit"), `package flick:memory; world probe {
+${functions.join("\n")}
+}
+`);
 
 function build(cwd, profile, name, args, file) {
   const dest = join(cwd, `${name}-${profile}`);
@@ -94,13 +103,13 @@ function build(cwd, profile, name, args, file) {
 }
 
 function record(profile, target, artifact, actual, counters = {}) {
-  assert.equal(actual, output, `${target} ${profile}: range results`);
+  assert.equal(actual, output, `${target} ${profile}: memory results`);
   const metrics = {
     allocationRequests: null, backingGrowthBytes: null, copiedBytes: null,
     retainedBytes: null, peakLiveBytes: null, ...counters,
   };
   report.results.push({ profile, target, artifact: artifactHash(artifact), metrics });
-  console.log(`${target} ${profile}: ${cases.length} ranges passed`);
+  console.log(`${target} ${profile}: ${cases.length} queries passed`);
 }
 
 // Include process launch and host startup. These are observations, never a CI threshold.
@@ -118,8 +127,8 @@ async function wasm(profile) {
   const objects = guest.flick_heap_live_objects();
   const allocations = guest.flick_heap_allocations();
   const start = performance.now();
-  const results = cases.map(([a, b]) => {
-    const value = guest["Entry.scan"](a, b);
+  const results = cases.map(([name, a, b]) => {
+    const value = guest[`Entry.${name}`](a, b);
     assert.equal(guest.flick_heap_live_objects(), objects, "guest leaked an object");
     assert.equal(guest.flick_heap_live_bytes(), live, "guest retained a payload");
     return value;
@@ -132,7 +141,7 @@ async function wasm(profile) {
     peakLiveBytes: guest.flick_heap_peak_live_bytes(),
   });
   const component = build(wit, profile, "wit", [], "component.wasm");
-  const input = cases.map(([a, b]) => `${a} ${b}\n`).join("");
+  const input = cases.map(([name, a, b]) => `${name} ${a} ${b}\n`).join("");
   record(profile, "wasm-wit", component, ...hostRun(join(bin, "examples/memory_contract"), [component], { input }));
 }
 
