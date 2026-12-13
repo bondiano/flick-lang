@@ -14,6 +14,8 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, SystemTime};
 
+use flick_core::diagnostics::Diagnostic;
+use flick_core::repl::{DependentPhrase, IncompatibleDef, ProjectRevision};
 use reedline::ExternalPrinter;
 
 use super::engine::{ReloadMode, ReloadOutcome, WatchReloadHandle};
@@ -27,6 +29,111 @@ const SETTLE_WINDOW: Duration = Duration::from_millis(120);
 /// Thread-safe callback delivering watch status lines to the terminal
 /// (typically `reedline::ExternalPrinter::print`) or a test collector.
 pub type WatchPrinter = Arc<dyn Fn(String) + Send + Sync>;
+
+/// How an accepted reload updated the live REPL session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReloadKind {
+    /// Compatible definitions were hot-swapped in place.
+    HotSwap,
+    /// A full reload rebuilt the session and replayed declarations.
+    FullReload,
+}
+
+/// Structured event published by [`ReplWatcher`] when a watched change
+/// produces a new accepted revision, an incompatible edit, or a reload error.
+///
+/// Unchanged saves (`ReloadOutcome::Unchanged`) and duplicate already-reported
+/// compile errors produce `None` from [`WatchEvent::from_outcome`] and publish
+/// zero events.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WatchEvent {
+    /// A reload committed a new accepted project revision.
+    Accepted {
+        revision: ProjectRevision,
+        kind: ReloadKind,
+        #[allow(dead_code)]
+        changed_modules: Vec<String>,
+        #[allow(dead_code)]
+        reused_modules: Vec<String>,
+        summary: String,
+        notices: Vec<String>,
+    },
+    /// One or more definitions changed incompatibly; the previously accepted
+    /// revision stays active until a full reload is confirmed.
+    Incompatible {
+        incompatible: Vec<IncompatibleDef>,
+        #[allow(dead_code)]
+        dependent_phrases: Vec<DependentPhrase>,
+        report: String,
+    },
+    /// Reload failed (compile, lowering, or VM initialization error); the
+    /// previously accepted revision stays active.
+    Error {
+        #[allow(dead_code)]
+        diagnostics: Vec<Diagnostic>,
+        message: String,
+    },
+}
+
+impl WatchEvent {
+    /// Converts a [`ReloadOutcome`] into a publishable [`WatchEvent`].
+    ///
+    /// Returns `None` for unchanged saves and duplicate already-reported errors
+    /// so neither the terminal sink nor structured consumers receive noise.
+    #[must_use]
+    pub fn from_outcome(outcome: ReloadOutcome) -> Option<Self> {
+        match outcome {
+            ReloadOutcome::Unchanged => None,
+            ReloadOutcome::HotSwapped {
+                revision,
+                changed_modules,
+                reused_modules,
+                summary,
+            } => Some(Self::Accepted {
+                revision,
+                kind: ReloadKind::HotSwap,
+                changed_modules,
+                reused_modules,
+                summary,
+                notices: Vec::new(),
+            }),
+            ReloadOutcome::FullReloaded {
+                revision,
+                changed_modules,
+                reused_modules,
+                summary,
+                notices,
+            } => Some(Self::Accepted {
+                revision,
+                kind: ReloadKind::FullReload,
+                changed_modules,
+                reused_modules,
+                summary,
+                notices,
+            }),
+            ReloadOutcome::NeedsConfirmation {
+                incompatible,
+                dependent_phrases,
+                report,
+            } => Some(Self::Incompatible {
+                incompatible,
+                dependent_phrases,
+                report,
+            }),
+            ReloadOutcome::Error {
+                diagnostics,
+                message,
+                already_reported,
+            } => (!already_reported).then_some(Self::Error {
+                diagnostics,
+                message,
+            }),
+        }
+    }
+}
+
+/// Thread-safe callback receiving structured [`WatchEvent`]s from [`ReplWatcher`].
+pub type WatchEventSink = Arc<dyn Fn(WatchEvent) + Send + Sync>;
 
 /// Shared dynamic list of watched roots and files updated after `:load`.
 pub type WatchPathList = Arc<Mutex<Vec<PathBuf>>>;
@@ -74,21 +181,55 @@ impl ReplWatcher {
         session_epoch: Arc<AtomicU64>,
         printer: WatchPrinter,
     ) -> Self {
-        Self::spawn_with_timings(
+        Self::spawn_with_listener(initial_roots, reload, session_epoch, printer, None)
+    }
+
+    /// Like [`Self::spawn`], optionally forwarding structured [`WatchEvent`]s
+    /// to `on_event`.
+    pub fn spawn_with_listener(
+        initial_roots: Vec<PathBuf>,
+        reload: WatchReloadHandle,
+        session_epoch: Arc<AtomicU64>,
+        printer: WatchPrinter,
+        on_event: Option<WatchEventSink>,
+    ) -> Self {
+        Self::spawn_with_timings_and_listener(
             initial_roots,
             reload,
             session_epoch,
             printer,
+            on_event,
             POLL_INTERVAL,
             SETTLE_WINDOW,
         )
     }
 
+    #[cfg(test)]
     pub(crate) fn spawn_with_timings(
         initial_roots: Vec<PathBuf>,
         reload: WatchReloadHandle,
         session_epoch: Arc<AtomicU64>,
         printer: WatchPrinter,
+        poll_interval: Duration,
+        settle_window: Duration,
+    ) -> Self {
+        Self::spawn_with_timings_and_listener(
+            initial_roots,
+            reload,
+            session_epoch,
+            printer,
+            None,
+            poll_interval,
+            settle_window,
+        )
+    }
+
+    pub(crate) fn spawn_with_timings_and_listener(
+        initial_roots: Vec<PathBuf>,
+        reload: WatchReloadHandle,
+        session_epoch: Arc<AtomicU64>,
+        printer: WatchPrinter,
+        on_event: Option<WatchEventSink>,
         poll_interval: Duration,
         settle_window: Duration,
     ) -> Self {
@@ -105,6 +246,7 @@ impl ReplWatcher {
                     &reload,
                     &session_epoch,
                     &printer,
+                    on_event.as_ref(),
                     poll_interval,
                     settle_window,
                 );
@@ -136,12 +278,14 @@ impl Drop for ReplWatcher {
 
 type Snapshot = BTreeMap<PathBuf, (u64, SystemTime, u64)>;
 
+#[expect(clippy::too_many_arguments, reason = "background watcher poll loop")]
 fn watch_loop(
     stop: &AtomicBool,
     paths: &WatchPathList,
     reload: &WatchReloadHandle,
     session_epoch: &AtomicU64,
     printer: &WatchPrinter,
+    on_event: Option<&WatchEventSink>,
     poll_interval: Duration,
     settle_window: Duration,
 ) {
@@ -161,36 +305,67 @@ fn watch_loop(
             break;
         }
         baseline = settled;
-        match reload(ReloadMode::HotSwap) {
-            ReloadOutcome::Unchanged => {}
-            ReloadOutcome::HotSwapped { summary } => {
-                session_epoch.fetch_add(1, Ordering::Release);
-                printer(format!("[watch] {summary}"));
+        let Some(event) = WatchEvent::from_outcome(reload(ReloadMode::HotSwap)) else {
+            continue;
+        };
+        publish_watch_event(event, session_epoch, printer, on_event);
+    }
+}
+
+fn publish_watch_event(
+    event: WatchEvent,
+    session_epoch: &AtomicU64,
+    printer: &WatchPrinter,
+    on_event: Option<&WatchEventSink>,
+) {
+    match &event {
+        WatchEvent::Accepted {
+            revision,
+            kind,
+            summary,
+            notices,
+            ..
+        } => {
+            let _ = (revision, kind);
+            session_epoch.fetch_add(1, Ordering::Release);
+            for note in notices {
+                printer(note.clone());
             }
-            ReloadOutcome::FullReloaded { summary, notices } => {
-                session_epoch.fetch_add(1, Ordering::Release);
-                for note in notices {
-                    printer(note);
-                }
-                printer(format!("[watch] {summary}"));
-            }
-            ReloadOutcome::NeedsConfirmation { report } => {
-                let first = report.lines().next().unwrap_or("incompatible change");
-                printer(format!(
-                    "[watch] {first} — run `:reload` to review or `:reload!` for full reload"
-                ));
-            }
-            ReloadOutcome::Error {
-                message,
-                already_reported,
-            } => {
-                if !already_reported {
-                    printer(format!(
-                        "[watch] reload failed (kept previous version):\n{message}"
-                    ));
-                }
-            }
+            printer(format!("[watch] {summary}"));
         }
+        WatchEvent::Incompatible {
+            incompatible,
+            report,
+            ..
+        } => {
+            let detail = if incompatible.is_empty() {
+                report
+                    .lines()
+                    .next()
+                    .unwrap_or("incompatible change")
+                    .to_owned()
+            } else {
+                let names: Vec<String> = incompatible
+                    .iter()
+                    .map(|d| format!("{}.{}", d.module, d.name))
+                    .collect();
+                format!(
+                    "cannot hot-swap incompatible change(s): {}",
+                    names.join(", ")
+                )
+            };
+            printer(format!(
+                "[watch] {detail} — run `:reload` to review or `:reload!` for full reload"
+            ));
+        }
+        WatchEvent::Error { message, .. } => {
+            printer(format!(
+                "[watch] reload failed (kept previous version):\n{message}"
+            ));
+        }
+    }
+    if let Some(sink) = on_event {
+        sink(event);
     }
 }
 

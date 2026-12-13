@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 
 use super::{accept, reject, shown};
 use crate::project::{Config, Host, Project, normalize};
-use crate::repl::{ReloadPlan, Session, format_incompatible_report};
+use crate::repl::{ProjectRevision, ReloadPlan, Session, format_incompatible_report};
 use crate::source::SourceMap;
 use crate::types::show_signature;
 
@@ -80,10 +80,14 @@ let label s = s
 ",
     );
     let mut session = Session::with_project(project, sources, Arc::new(host.clone()), "vm");
+    assert_eq!(session.project_revision(), ProjectRevision::NONE);
+    assert!(!session.project_revision().is_loaded());
     let loaded = session
         .load_project_files(&[math_path.clone(), util_path.clone()])
         .unwrap_or_else(|d| panic!("project load failed: {}", shown(&d)));
     assert_eq!(loaded.module_names, vec!["App.Math", "App.Util"]);
+    assert_eq!(loaded.revision, ProjectRevision::INITIAL);
+    assert_eq!(session.project_revision(), ProjectRevision::INITIAL);
     (session, math_path, util_path)
 }
 
@@ -189,7 +193,10 @@ let scale x = x * 3 + secret_offset
                     .any(|t| t.module == "App.Math" && t.name == "scale" && !t.is_new),
                 "expected App.Math.scale swap target"
             );
-            session.commit_loaded_compilation(&compilation);
+            let rev = session.commit_loaded_compilation(&compilation);
+            assert_eq!(rev, ProjectRevision::new(2));
+            assert_eq!(session.project_revision(), ProjectRevision::new(2));
+            assert_eq!(rev.to_string(), "rev 2");
         }
         ReloadPlan::Unchanged { .. } => panic!("expected HotSwap, got Unchanged"),
         ReloadPlan::CompileError { diagnostics, .. } => {
@@ -200,11 +207,12 @@ let scale x = x * 3 + secret_offset
         }
     }
 
-    // Immediate second reload without further edits reports Unchanged.
+    // Immediate second reload without further edits reports Unchanged and keeps revision.
     assert!(matches!(
         session.plan_reload(),
         ReloadPlan::Unchanged { .. }
     ));
+    assert_eq!(session.project_revision(), ProjectRevision::new(2));
 }
 
 #[test]
@@ -252,7 +260,8 @@ let scale b = if b then 1 else 0
         _ => panic!("expected ReloadPlan::Incompatible"),
     }
 
-    // Old signature remains active in session until a full reload is confirmed.
+    // Old signature and revision remain active in session until a full reload is confirmed.
+    assert_eq!(session.project_revision(), ProjectRevision::INITIAL);
     let old_ty = session
         .type_of_expr("f 5")
         .unwrap_or_else(|d| panic!("old definition should stay usable: {}", shown(&d)));
@@ -284,4 +293,27 @@ let scale b = if b then 1 else 0
         }
         _ => panic!("expected CompileError on repeated check"),
     }
+    assert_eq!(session.project_revision(), ProjectRevision::INITIAL);
+
+    // Reverting back to the exact originally accepted source must classify as Unchanged
+    // even though SourceMap assigns a fresh FileId on re-read.
+    host.set(
+        &math_path,
+        "\
+module App.Math exposing (scale)
+
+/// A helper used by this module's exported scaling function.
+secret_offset : Int
+let secret_offset = 7
+
+/// Doubles a number and adds the current offset.
+scale : Int -> Int
+let scale x = x * 2 + secret_offset
+",
+    );
+    assert!(matches!(
+        session.plan_reload(),
+        ReloadPlan::Unchanged { .. }
+    ));
+    assert_eq!(session.project_revision(), ProjectRevision::INITIAL);
 }

@@ -29,6 +29,7 @@ mod dispatch;
 mod dispatch_inspect;
 pub mod editor;
 pub mod engine;
+mod engine_types;
 #[cfg(all(test, feature = "wasm-backends"))]
 mod go_conformance_tests;
 #[cfg(test)]

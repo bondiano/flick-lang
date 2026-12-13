@@ -7,7 +7,7 @@ use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Arc, Mutex};
 
-use flick_core::repl::{PrintOptions, ReplCompletion, SearchLimit};
+use flick_core::repl::{PrintOptions, ProjectRevision, ReplCompletion, SearchLimit};
 
 #[cfg(feature = "vm")]
 use super::bytecode::BytecodeView;
@@ -127,6 +127,9 @@ pub(super) enum WorkerRequest {
     Reload {
         mode: ReloadMode,
         reply: Sender<Result<ReloadOutcome, String>>,
+    },
+    ProjectRevision {
+        reply: Sender<Result<ProjectRevision, String>>,
     },
     SetModule {
         module: String,
@@ -284,6 +287,11 @@ pub(super) fn worker_main<E, F>(
             }
             WorkerRequest::Reload { mode, reply } => {
                 if send_guarded(&reply, || engine.reload(mode)) {
+                    return;
+                }
+            }
+            WorkerRequest::ProjectRevision { reply } => {
+                if send_guarded(&reply, || engine.project_revision()) {
                     return;
                 }
             }
@@ -533,6 +541,7 @@ fn dispatch_guarded<E: ReplEngine>(engine: &mut E, request: WorkerRequest) -> bo
         | WorkerRequest::PrepareCompare { .. }
         | WorkerRequest::Complete { .. }
         | WorkerRequest::Reload { .. }
+        | WorkerRequest::ProjectRevision { .. }
         | WorkerRequest::ActiveModule { .. }
         | WorkerRequest::DebugLocation { .. }
         | WorkerRequest::TrackedWatchPaths { .. }

@@ -116,19 +116,38 @@ impl VmReplEngine {
             return outcome;
         }
         match outcome {
-            ReloadOutcome::HotSwapped { mut summary } => {
+            ReloadOutcome::HotSwapped {
+                revision,
+                changed_modules,
+                reused_modules,
+                mut summary,
+            } => {
                 for line in dropped {
                     summary.push('\n');
                     summary.push_str(&line);
                 }
-                ReloadOutcome::HotSwapped { summary }
+                ReloadOutcome::HotSwapped {
+                    revision,
+                    changed_modules,
+                    reused_modules,
+                    summary,
+                }
             }
             ReloadOutcome::FullReloaded {
+                revision,
+                changed_modules,
+                reused_modules,
                 summary,
                 mut notices,
             } => {
                 notices.extend(dropped);
-                ReloadOutcome::FullReloaded { summary, notices }
+                ReloadOutcome::FullReloaded {
+                    revision,
+                    changed_modules,
+                    reused_modules,
+                    summary,
+                    notices,
+                }
             }
             other => other,
         }

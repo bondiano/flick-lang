@@ -8,7 +8,9 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use flick_core::ir::memory::Name as MemoryName;
-use flick_core::repl::{PrintOptions, PrintableValue, ReplCompletion, SearchLimit, Session};
+use flick_core::repl::{
+    PrintOptions, PrintableValue, ProjectRevision, ReplCompletion, SearchLimit, Session,
+};
 use flick_core::types::show_signature;
 use flick_vm::repl_host::{ReplHost, ReplHostConfig};
 #[cfg(test)]
@@ -398,12 +400,17 @@ impl ReplEngine for VmReplEngine {
     fn reload(&mut self, mode: ReloadMode) -> ReloadOutcome {
         if self.host.is_paused() {
             return ReloadOutcome::Error {
+                diagnostics: Vec::new(),
                 message: PAUSED.to_owned(),
                 already_reported: false,
             };
         }
         let outcome = self.reload_impl(mode);
         self.rearm_after_reload(outcome)
+    }
+
+    fn project_revision(&self) -> ProjectRevision {
+        self.session.project_revision()
     }
 
     fn set_module(&mut self, module: &str) -> EngineResponse {

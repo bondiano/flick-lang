@@ -2,6 +2,7 @@
 //! [`VmReplEngine`].
 
 use std::collections::BTreeSet;
+use std::mem;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
@@ -9,8 +10,10 @@ use std::sync::atomic::AtomicBool;
 use flick_core::iface::Interface;
 use flick_core::ir::memory::Name as MemoryName;
 use flick_core::project::{Compilation, normalize};
-use flick_core::repl::{HotSwapTarget, ReloadPlan, TypePrintContext, format_incompatible_report};
-use flick_vm::session::{EvalOutcome, HotSwapError, SwapBinding, SwapDefinitionsRequest};
+use flick_core::repl::{
+    HotSwapTarget, IncompatibleDef, ReloadPlan, TypePrintContext, format_incompatible_report,
+};
+use flick_vm::session::{AddedBinding, HotSwapError, SwapBinding, SwapDefinitionsRequest};
 
 use super::compare::history::{HistoryEntry, LetBangBinder};
 use super::compare::literal::let_declaration_for_binder;
@@ -44,6 +47,7 @@ impl VmReplEngine {
                     &diagnostics,
                     self.print_options.color,
                 ),
+                diagnostics,
                 already_reported,
             },
             ReloadPlan::Incompatible {
@@ -52,21 +56,33 @@ impl VmReplEngine {
                 ..
             } => ReloadOutcome::NeedsConfirmation {
                 report: format_incompatible_report(&incompatible, &dependent_phrases),
+                incompatible,
+                dependent_phrases,
             },
             ReloadPlan::HotSwap {
                 compilation,
                 changed_modules,
+                reused_modules,
                 targets,
                 updated_interfaces,
                 ..
-            } => self.commit_hot_swap(&compilation, &changed_modules, &targets, updated_interfaces),
+            } => self.commit_hot_swap(
+                &compilation,
+                fresh_roots.as_deref(),
+                changed_modules,
+                reused_modules,
+                &targets,
+                updated_interfaces,
+            ),
         }
     }
 
     fn commit_hot_swap(
         &mut self,
         compilation: &Compilation,
-        changed_modules: &[String],
+        fresh_roots: Option<&[PathBuf]>,
+        changed_modules: Vec<String>,
+        reused_modules: Vec<String>,
         targets: &[HotSwapTarget],
         updated_interfaces: Vec<Interface>,
     ) -> ReloadOutcome {
@@ -75,6 +91,7 @@ impl VmReplEngine {
             Ok(lowered) => lowered,
             Err(err) => {
                 return ReloadOutcome::Error {
+                    diagnostics: Vec::new(),
                     message: format!("VM lowering failed during reload: {err}"),
                     already_reported: false,
                 };
@@ -89,36 +106,50 @@ impl VmReplEngine {
             .collect();
 
         let mut swap_bindings = Vec::new();
-        let mut new_bindings = Vec::new();
+        let mut added_bindings = Vec::new();
         for t in targets {
             let mem_name = MemoryName::new(&t.module, &t.name);
             if !program_globals.contains(&mem_name) {
                 continue;
             }
-            if !t.is_new && self.host.has_global(&mem_name) {
+            if self.host.has_global(&mem_name) {
                 swap_bindings.push(SwapBinding {
                     name: mem_name,
                     new_scheme: Some(t.scheme.clone()),
                 });
             } else {
-                new_bindings.push((mem_name, t.scheme.clone()));
+                added_bindings.push(AddedBinding {
+                    name: mem_name,
+                    scheme: Some(t.scheme.clone()),
+                });
             }
         }
 
-        let mut swapped_count = 0usize;
-        if !swap_bindings.is_empty() {
-            let request = SwapDefinitionsRequest::new(lowered.program.clone(), swap_bindings)
-                .with_interfaces(updated_interfaces.clone());
+        let swapped_count = if swap_bindings.is_empty() && added_bindings.is_empty() {
+            for iface in updated_interfaces {
+                self.host.register_module_interface(iface);
+            }
+            0
+        } else {
+            let request = SwapDefinitionsRequest::new(lowered.program, swap_bindings)
+                .with_added_bindings(added_bindings)
+                .with_interfaces(updated_interfaces)
+                .with_root_layer(lowered.root);
             match self.host.swap_definitions(request) {
-                Ok(report) => {
-                    swapped_count = report.swapped_bindings.len();
-                }
+                Ok(report) => report.swapped_bindings.len() + report.added_bindings.len(),
                 Err(HotSwapError::Incompatible {
                     target,
                     compatibility,
                     ..
                 }) => {
+                    let reason = compatibility.to_string();
                     return ReloadOutcome::NeedsConfirmation {
+                        incompatible: vec![IncompatibleDef {
+                            module: target.module.clone(),
+                            name: target.name.clone(),
+                            reason,
+                        }],
+                        dependent_phrases: Vec::new(),
                         report: format!(
                             "cannot hot-swap `{}.{}`: {compatibility}\n\
                              previous definitions remain active until a full reload is confirmed.",
@@ -128,51 +159,30 @@ impl VmReplEngine {
                 }
                 Err(err) => {
                     return ReloadOutcome::Error {
+                        diagnostics: Vec::new(),
                         message: format!("VM hot swap failed: {err}"),
                         already_reported: false,
                     };
                 }
             }
-        }
-
-        if new_bindings.is_empty() {
-            for iface in updated_interfaces {
-                self.host.register_module_interface(iface);
-            }
-        } else {
-            let new_names: Vec<MemoryName> = new_bindings.iter().map(|(n, _)| n.clone()).collect();
-            for iface in updated_interfaces {
-                self.host.register_module_interface(iface);
-            }
-            for (name, scheme) in new_bindings {
-                self.host.register_binding_scheme(name, scheme);
-            }
-            let init_outcome = self.host.eval_declarations(
-                &lowered.program,
-                "<reload>",
-                &new_names,
-                lowered.root.as_ref(),
-                None,
-            );
-            if !matches!(init_outcome, EvalOutcome::Declaration { .. }) {
-                return ReloadOutcome::Error {
-                    message: format!(
-                        "failed to initialize newly added definitions: {init_outcome:?}"
-                    ),
-                    already_reported: false,
-                };
-            }
-            swapped_count += new_names.len();
-        }
-
-        self.session.commit_loaded_compilation(compilation);
-        let mods = format_module_list(changed_modules);
-        let summary = if swapped_count == 1 {
-            format!("reloaded {mods} (1 definition hot-swapped)")
-        } else {
-            format!("reloaded {mods} ({swapped_count} definitions hot-swapped)")
         };
-        ReloadOutcome::HotSwapped { summary }
+
+        if let Some(roots) = fresh_roots {
+            self.session.set_project_roots(roots);
+        }
+        let revision = self.session.commit_loaded_compilation(compilation);
+        let mods = format_module_list(&changed_modules);
+        let summary = if swapped_count == 1 {
+            format!("reloaded {mods} ({revision}, 1 definition hot-swapped)")
+        } else {
+            format!("reloaded {mods} ({revision}, {swapped_count} definitions hot-swapped)")
+        };
+        ReloadOutcome::HotSwapped {
+            revision,
+            changed_modules,
+            reused_modules,
+            summary,
+        }
     }
 
     fn execute_full_reload(&mut self, fresh_roots: Option<&[PathBuf]>) -> ReloadOutcome {
@@ -184,6 +194,7 @@ impl VmReplEngine {
 
         if let Some(err) = fresh.project_state.startup_error.take() {
             return ReloadOutcome::Error {
+                diagnostics: mem::take(&mut fresh.project_state.startup_diagnostics),
                 message: err,
                 already_reported: false,
             };
@@ -199,6 +210,7 @@ impl VmReplEngine {
                 fresh.load_file_impl(&path.to_string_lossy())
             {
                 return ReloadOutcome::Error {
+                    diagnostics: Vec::new(),
                     message,
                     already_reported: false,
                 };
@@ -258,14 +270,20 @@ impl VmReplEngine {
             }
         }
 
-        let count = fresh.session.loaded_module_names().len();
+        let revision = self.session.project_revision().next();
+        fresh.session.set_project_revision(revision);
+        let changed_modules = fresh.session.loaded_module_names();
+        let count = changed_modules.len();
         fresh.project_state.replay_notices.clone_from(&notices);
         fresh
             .host
             .set_breakpoints(self.host.take_carried_breakpoints());
         *self = fresh;
         ReloadOutcome::FullReloaded {
-            summary: format!("full reload complete ({count} module(s) loaded)"),
+            revision,
+            changed_modules,
+            reused_modules: Vec::new(),
+            summary: format!("full reload complete ({revision}, {count} module(s) loaded)"),
             notices,
         }
     }

@@ -1,27 +1,20 @@
 //! Project loading, `:load <file>`, and `:module <M>` support on [`Session`].
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::io::{self, ErrorKind};
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use super::Session;
 use super::project_scope::build_private_view;
+use super::reload::ProjectRevision;
 use super::search::ModuleOrigin;
-use super::{ROOT, Session};
+pub(super) use super::session_host::SessionHost;
 use crate::diagnostics::{Diagnostic, Severity};
 use crate::iface::Interface;
 use crate::ir;
-use crate::plugin::Expander;
-use crate::plugin::reach::Outside;
-#[cfg(not(target_arch = "wasm32"))]
-use crate::project::ResolvedEnvironment;
-#[cfg(not(target_arch = "wasm32"))]
-use crate::project::config::BackendEnvironment;
 #[cfg(feature = "native-project")]
-use crate::project::target::Wanted;
-use crate::project::{BackendTags, Compilation, Host, PackageSelection, Project, normalize};
-#[cfg(feature = "native-project")]
-use crate::project::{Foreign, host_std};
+use crate::project::host_std;
+use crate::project::{Compilation, Host, Project, normalize};
 use crate::source::{FileId, SourceMap};
 
 /// Checked state kept in [`Session`] for one loaded project or `:load`ed module.
@@ -42,11 +35,29 @@ pub(super) struct LoadedModuleState {
     pub(super) ir: Arc<ir::Module>,
 }
 
+/// Checked project compilation staged before runtime initialization commits it.
+pub struct PreparedProject {
+    pub compilation: Compilation,
+    pub diagnostics: Vec<Diagnostic>,
+    pub module_names: Vec<String>,
+    roots: Vec<PathBuf>,
+}
+
 /// Result of loading a project's source files into a [`Session`].
 pub struct LoadedProject {
     pub compilation: Compilation,
     pub diagnostics: Vec<Diagnostic>,
     pub module_names: Vec<String>,
+    pub revision: ProjectRevision,
+}
+
+/// Checked standalone `.fl` file staged before runtime initialization commits it.
+pub struct PreparedFile {
+    pub module: String,
+    pub path: PathBuf,
+    pub compilation: Compilation,
+    pub diagnostics: Vec<Diagnostic>,
+    pub was_loaded: bool,
 }
 
 /// Result of loading one `.fl` file into a [`Session`] via `:load`.
@@ -56,133 +67,7 @@ pub struct LoadedFile {
     pub compilation: Compilation,
     pub diagnostics: Vec<Diagnostic>,
     pub was_loaded: bool,
-}
-
-/// Overlay [`Host`] serving synthetic `Repl.*` files from memory first and
-/// delegating project files, dependencies, and plugins to an optional external host.
-pub(super) struct SessionHost<'a> {
-    pub(super) files: &'a BTreeMap<PathBuf, String>,
-    pub(super) pinned: Option<&'a BTreeMap<PathBuf, String>>,
-    pub(super) source_root: PathBuf,
-    pub(super) external: Option<&'a (dyn Host + Send + Sync)>,
-    /// The official packages every module sees, as the session selects.
-    pub(super) packages: Option<&'a [&'static str]>,
-    pub(super) package_selection: Option<PackageSelection>,
-}
-
-impl Host for SessionHost<'_> {
-    fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
-        if let Some(text) = self.files.get(path) {
-            return Ok(text.as_bytes().to_vec());
-        }
-        if let Some(pinned) = self.pinned
-            && let Some(text) = pinned.get(&normalize(path))
-        {
-            return Ok(text.as_bytes().to_vec());
-        }
-        if let Some(ext) = self.external {
-            return ext.read(path);
-        }
-        Err(ErrorKind::NotFound.into())
-    }
-
-    fn display(&self, path: &Path) -> String {
-        if self.files.contains_key(path) {
-            return path
-                .strip_prefix(&self.source_root)
-                .or_else(|_| path.strip_prefix(ROOT))
-                .unwrap_or(path)
-                .display()
-                .to_string();
-        }
-        if let Some(ext) = self.external {
-            return ext.display(path);
-        }
-        path.strip_prefix(ROOT)
-            .unwrap_or(path)
-            .display()
-            .to_string()
-    }
-
-    fn plugin(&self, package: &str, component: Option<&Path>) -> Result<Arc<dyn Expander>, String> {
-        match self.external {
-            Some(ext) => ext.plugin(package, component),
-            None => Err(format!("no dependency provides plugin \"{package}\"")),
-        }
-    }
-
-    fn cached(&self, key: &[u8]) -> Option<Vec<u8>> {
-        self.external.and_then(|ext| ext.cached(key))
-    }
-
-    fn save(&self, key: &[u8], value: &[u8]) {
-        if let Some(ext) = self.external {
-            ext.save(key, value);
-        }
-    }
-
-    fn outside(&self) -> Option<Arc<dyn Outside>> {
-        self.external.and_then(Host::outside)
-    }
-
-    fn packages(&self) -> Option<&[&'static str]> {
-        self.packages
-    }
-
-    fn package_selection(&self) -> Option<PackageSelection> {
-        self.package_selection
-    }
-
-    #[cfg(feature = "native-project")]
-    fn foreign(&self, project: &Project) -> Foreign {
-        self.external
-            .map_or_else(Foreign::default, |ext| ext.foreign(project))
-    }
-
-    #[cfg(feature = "native-project")]
-    fn verify(&self, project: &Project, wanted: &[Wanted]) -> Vec<Diagnostic> {
-        self.external
-            .map_or_else(Vec::new, |ext| ext.verify(project, wanted))
-    }
-
-    #[cfg(feature = "native-project")]
-    fn stages_by_class(&self, project: &Project) -> bool {
-        self.external.is_none_or(|ext| ext.stages_by_class(project))
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    fn handles_service(
-        &self,
-        project: &Project,
-        environment: &BackendEnvironment,
-        service: &str,
-    ) -> Option<bool> {
-        self.external
-            .and_then(|ext| ext.handles_service(project, environment, service))
-    }
-
-    fn backend_tags(&self, project: &Project) -> Vec<BackendTags> {
-        self.external
-            .map_or_else(Vec::new, |ext| ext.backend_tags(project))
-    }
-
-    fn loads_backends(&self) -> bool {
-        self.external.is_some_and(Host::loads_backends)
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    fn check_target(
-        &self,
-        project: &Project,
-        compilation: &Compilation,
-        sources: &mut SourceMap,
-        environment: &ResolvedEnvironment,
-        stages_by_class: bool,
-    ) -> Vec<Diagnostic> {
-        self.external.map_or_else(Vec::new, |ext| {
-            ext.check_target(project, compilation, sources, environment, stages_by_class)
-        })
-    }
+    pub revision: ProjectRevision,
 }
 
 impl Session {
@@ -258,6 +143,26 @@ impl Session {
         self.loaded_modules.keys().cloned().collect()
     }
 
+    /// Current accepted revision of loaded project and `:load`ed modules.
+    ///
+    /// Returns [`ProjectRevision::NONE`] (`0`) before any project or file has
+    /// been accepted.
+    #[must_use]
+    pub const fn project_revision(&self) -> ProjectRevision {
+        self.project_revision
+    }
+
+    /// Sets the current project revision (used when carrying a monotonic
+    /// revision onto a freshly rebuilt session during full reload).
+    pub fn set_project_revision(&mut self, revision: ProjectRevision) {
+        self.project_revision = revision;
+    }
+
+    /// Updates the tracked project source roots after an accepted reload.
+    pub fn set_project_roots(&mut self, roots: &[PathBuf]) {
+        self.project_roots = roots.iter().map(|p| normalize(p)).collect();
+    }
+
     /// All tracked source file paths (project roots + `:load`ed files).
     #[must_use]
     pub fn tracked_file_paths(&self) -> Vec<PathBuf> {
@@ -312,19 +217,20 @@ impl Session {
         Ok(Some(target))
     }
 
-    /// Compiles and loads `roots` (a project's source files and transitive
-    /// dependencies) through the ordinary project pipeline.
-    pub fn load_project_files(
+    /// Compiles `roots` without committing them into [`Session::loaded_modules`]
+    /// or advancing [`Session::project_revision`], so runtimes can initialize
+    /// modules before publishing the revision via [`Session::commit_prepared_project`].
+    pub fn prepare_project_files(
         &mut self,
         roots: &[PathBuf],
-    ) -> Result<LoadedProject, Vec<Diagnostic>> {
+    ) -> Result<PreparedProject, Vec<Diagnostic>> {
         let normalized_roots: Vec<PathBuf> = roots.iter().map(|p| normalize(p)).collect();
         if normalized_roots.is_empty() {
-            self.project_roots.clear();
-            return Ok(LoadedProject {
+            return Ok(PreparedProject {
                 compilation: Compilation::default(),
                 diagnostics: Vec::new(),
                 module_names: Vec::new(),
+                roots: normalized_roots,
             });
         }
         self.cache.explain(true);
@@ -332,19 +238,59 @@ impl Session {
         if diagnostics.iter().any(|d| d.severity == Severity::Error) {
             return Err(diagnostics);
         }
-        self.project_roots = normalized_roots;
-        self.commit_loaded_compilation(&compilation);
-        let module_names = self.loaded_module_names();
-        Ok(LoadedProject {
+        let mut module_names: Vec<String> = compilation
+            .modules
+            .iter()
+            .filter(|m| !m.name.starts_with("Repl.") && !m.test)
+            .map(|m| m.name.clone())
+            .collect();
+        module_names.sort();
+        module_names.dedup();
+        Ok(PreparedProject {
             compilation,
             diagnostics,
             module_names,
+            roots: normalized_roots,
         })
     }
 
-    /// Checks and loads a single `.fl` file into the live session (`:load <file>`).
-    /// On error, the session keeps its previous loaded state.
-    pub fn load_file(&mut self, path: &Path) -> Result<LoadedFile, Vec<Diagnostic>> {
+    /// Commits a [`PreparedProject`] into this session, advancing
+    /// [`Session::project_revision`] when at least one project root is loaded.
+    pub fn commit_prepared_project(&mut self, prepared: PreparedProject) -> LoadedProject {
+        if prepared.roots.is_empty() {
+            self.project_roots.clear();
+            return LoadedProject {
+                compilation: prepared.compilation,
+                diagnostics: prepared.diagnostics,
+                module_names: Vec::new(),
+                revision: self.project_revision,
+            };
+        }
+        self.project_roots = prepared.roots;
+        let revision = self.commit_loaded_compilation(&prepared.compilation);
+        let module_names = self.loaded_module_names();
+        LoadedProject {
+            compilation: prepared.compilation,
+            diagnostics: prepared.diagnostics,
+            module_names,
+            revision,
+        }
+    }
+
+    /// Compiles and loads `roots` (a project's source files and transitive
+    /// dependencies) through the ordinary project pipeline.
+    pub fn load_project_files(
+        &mut self,
+        roots: &[PathBuf],
+    ) -> Result<LoadedProject, Vec<Diagnostic>> {
+        let prepared = self.prepare_project_files(roots)?;
+        Ok(self.commit_prepared_project(prepared))
+    }
+
+    /// Checks a standalone `.fl` file without committing it into the session
+    /// yet, so runtimes can initialize its definitions before calling
+    /// [`Session::commit_prepared_file`].
+    pub fn prepare_load_file(&mut self, path: &Path) -> Result<PreparedFile, Vec<Diagnostic>> {
         let normalized = normalize(path);
         let mut roots = self.tracked_roots();
         if !roots.contains(&normalized) {
@@ -368,11 +314,7 @@ impl Session {
                 )]
             })?;
         let was_loaded = self.loaded_modules.contains_key(&target_mod);
-        if !self.loaded_files.contains(&normalized) && !self.project_roots.contains(&normalized) {
-            self.loaded_files.push(normalized.clone());
-        }
-        self.commit_loaded_compilation(&compilation);
-        Ok(LoadedFile {
+        Ok(PreparedFile {
             module: target_mod,
             path: normalized,
             compilation,
@@ -381,9 +323,36 @@ impl Session {
         })
     }
 
-    /// Commits a clean project/file [`Compilation`] into [`Session::loaded_modules`]
-    /// and updates open imports and search/completion interfaces.
-    pub fn commit_loaded_compilation(&mut self, compilation: &Compilation) {
+    /// Commits a [`PreparedFile`] into this session and advances
+    /// [`Session::project_revision`].
+    pub fn commit_prepared_file(&mut self, prepared: PreparedFile) -> LoadedFile {
+        if !self.loaded_files.contains(&prepared.path)
+            && !self.project_roots.contains(&prepared.path)
+        {
+            self.loaded_files.push(prepared.path.clone());
+        }
+        let revision = self.commit_loaded_compilation(&prepared.compilation);
+        LoadedFile {
+            module: prepared.module,
+            path: prepared.path,
+            compilation: prepared.compilation,
+            diagnostics: prepared.diagnostics,
+            was_loaded: prepared.was_loaded,
+            revision,
+        }
+    }
+
+    /// Checks and loads a single `.fl` file into the live session (`:load <file>`).
+    /// On error, the session keeps its previous loaded state.
+    pub fn load_file(&mut self, path: &Path) -> Result<LoadedFile, Vec<Diagnostic>> {
+        let prepared = self.prepare_load_file(path)?;
+        Ok(self.commit_prepared_file(prepared))
+    }
+
+    /// Commits a clean project/file [`Compilation`] into [`Session::loaded_modules`],
+    /// updates open imports and search/completion interfaces, and advances
+    /// [`Session::project_revision`] by one.
+    pub fn commit_loaded_compilation(&mut self, compilation: &Compilation) -> ProjectRevision {
         self.last_failed_reload_fingerprint = None;
         for compiled in &compilation.modules {
             if compiled.name.starts_with("Repl.") || compiled.test {
@@ -409,6 +378,8 @@ impl Session {
             );
         }
         self.rebuild_extra_interfaces();
+        self.project_revision = self.project_revision.next();
+        self.project_revision
     }
 
     pub(super) fn tracked_roots(&self) -> Vec<PathBuf> {

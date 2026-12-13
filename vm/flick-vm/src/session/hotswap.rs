@@ -2,16 +2,12 @@
 //! [`super::VmSession`].
 
 use std::collections::BTreeSet;
-use std::slice;
 
 use flick_core::iface::{Interface, Namespace};
 use flick_core::ir::memory::{CodeId, Name};
-use flick_core::types::hot_swap::check_scheme_subsumes;
 use flick_core::types::{Type, builtins};
 
-use crate::engine::opcode::{PrepareError, Prepared};
-use crate::engine::session as engine_session;
-use crate::sandbox::{SandboxError, check_program_capabilities, verify_bytecode};
+use crate::engine::opcode::Prepared;
 
 use super::VmSession;
 pub(super) use super::hotswap_init::prepare_verified_engine;
@@ -120,7 +116,12 @@ impl VmSession {
         request: SwapDefinitionsRequest,
     ) -> Result<SwapReport, HotSwapError> {
         let target_names: Vec<Name> = request.targets.iter().map(|t| t.name.clone()).collect();
-        self.validate_swap_ir_request(&request, &target_names)?;
+        let added_names: Vec<Name> = request
+            .added_bindings
+            .iter()
+            .map(|a| a.name.clone())
+            .collect();
+        self.validate_swap_ir_request(&request, &target_names, &added_names)?;
         for target in &request.targets {
             if target.new_scheme.is_some() {
                 return Err(HotSwapError::InvalidIr(
@@ -129,7 +130,15 @@ impl VmSession {
                 ));
             }
         }
-        self.execute_validated_swap(Some(request), None, target_names)
+        for added in &request.added_bindings {
+            if added.scheme.is_some() {
+                return Err(HotSwapError::InvalidIr(
+                    "swap_definitions_ir does not accept type-scheme checks; use swap_definitions"
+                        .to_owned(),
+                ));
+            }
+        }
+        self.execute_validated_swap(Some(request), None, target_names, added_names)
     }
 
     /// Atomically performs a definition hot swap and/or a typed state-cell
@@ -146,12 +155,15 @@ impl VmSession {
         let interfaces = self.all_interfaces();
         let built = builtins();
 
-        // Phase 1: Validate swap targets, capabilities, and exact scheme subsumption.
+        // Phase 1: Validate swap targets, added bindings, capabilities, and exact scheme subsumption.
         let target_names: Vec<Name> = swap
             .as_ref()
             .map_or_default(|req| req.targets.iter().map(|t| t.name.clone()).collect());
+        let added_names: Vec<Name> = swap
+            .as_ref()
+            .map_or_default(|req| req.added_bindings.iter().map(|a| a.name.clone()).collect());
         if let Some(req) = &swap {
-            self.validate_swap_request(req, &target_names, &interfaces, built)?;
+            self.validate_swap_request(req, &target_names, &added_names, &interfaces, built)?;
         }
 
         // Phase 2: Validate migration batch types, declared state cells, capabilities, and purity.
@@ -159,7 +171,7 @@ impl VmSession {
             self.validate_migration_batch(batch, &interfaces, built)?;
         }
 
-        self.execute_validated_swap(swap, migration, target_names)
+        self.execute_validated_swap(swap, migration, target_names, added_names)
     }
 
     #[allow(clippy::too_many_lines)]
@@ -168,20 +180,23 @@ impl VmSession {
         swap: Option<SwapDefinitionsRequest>,
         migration: Option<&MigrationBatchRequest>,
         target_names: Vec<Name>,
+        added_names: Vec<Name>,
     ) -> Result<SwapReport, HotSwapError> {
-        // Phase 3: Stage replacement IR and verify bytecode (#992).
+        // Phase 3: Stage replacement and added IR, then verify bytecode (#992).
         let staged_swap = match &swap {
-            Some(req) => Some(self.program.stage_swap(&req.incoming, &target_names)?),
+            Some(req) => Some(self.program.stage_swap(
+                &req.incoming,
+                &target_names,
+                &added_names,
+            )?),
             None => None,
         };
         let mut bytecode_verified = false;
         if let Some(staged) = &staged_swap {
-            match self.verify_staged_swap_bytecode(staged) {
+            match self.verify_staged_swap_bytecode(staged, &added_names) {
                 Ok(verified) => bytecode_verified = verified,
                 Err(err) => {
-                    if let Some(staged) = &staged_swap {
-                        self.program.rollback_staged_swap(staged);
-                    }
+                    self.program.rollback_staged_swap(staged);
                     return Err(err);
                 }
             }
@@ -202,22 +217,24 @@ impl VmSession {
             Vec::new()
         };
 
-        // Phase 5: Eagerly initialize swapped globals into staged values.
-        let staged_swap_values = if let (Some(req), Some(staged)) = (&swap, &staged_swap)
+        // Phase 5: Eagerly initialize swapped and added globals in one rollbackable step.
+        let staged_init = if let (Some(req), Some(staged)) = (&swap, &staged_swap)
             && req.eager_initialize
         {
-            match self.initialize_staged_swaps(staged, &target_names) {
-                Ok(vals) => vals,
+            match self.initialize_staged_swaps(
+                staged,
+                &target_names,
+                &added_names,
+                req.root_layer.as_ref(),
+            ) {
+                Ok(init) => Some(init),
                 Err(err) => {
                     self.drop_staged_migrations(staged_migrations);
-                    if let Some(staged) = &staged_swap {
-                        self.rollback_staged_swap_and_globals(staged);
-                    }
                     return Err(err);
                 }
             }
         } else {
-            Vec::new()
+            None
         };
 
         // Phase 6: Stage extended Engine Prepared images for paused Engine tasks.
@@ -225,10 +242,13 @@ impl VmSession {
             match self.stage_engine_task_extensions(staged_swap.as_ref(), &target_names) {
                 Ok(exts) => exts,
                 Err(err) => {
-                    self.drop_staged_swap_values(staged_swap_values);
                     self.drop_staged_migrations(staged_migrations);
                     if let Some(staged) = &staged_swap {
-                        self.rollback_staged_swap_and_globals(staged);
+                        if let Some(init) = staged_init {
+                            self.rollback_staged_swap_init(staged, init);
+                        } else {
+                            self.program.rollback_staged_swap(staged);
+                        }
                     }
                     return Err(err);
                 }
@@ -238,10 +258,13 @@ impl VmSession {
             match self.stage_active_main_extension(staged_swap.as_ref(), &target_names) {
                 Ok(ext) => ext,
                 Err(err) => {
-                    self.drop_staged_swap_values(staged_swap_values);
                     self.drop_staged_migrations(staged_migrations);
                     if let Some(staged) = &staged_swap {
-                        self.rollback_staged_swap_and_globals(staged);
+                        if let Some(init) = staged_init {
+                            self.rollback_staged_swap_init(staged, init);
+                        } else {
+                            self.program.rollback_staged_swap(staged);
+                        }
                     }
                     return Err(err);
                 }
@@ -250,7 +273,35 @@ impl VmSession {
         // Phase 7: ATOMIC COMMIT.
         let mut replaced = Vec::new();
         if let Some(staged) = &staged_swap {
-            self.program.commit_staged_swap(staged);
+            if let Some(init) = staged_init {
+                let mut saved_inits = Vec::with_capacity(init.stashed_targets.len());
+                let mut old_vals = Vec::new();
+                for (name, old_init, old_val) in init.stashed_targets {
+                    saved_inits.push((name.clone(), old_init));
+                    if let Some(val) = old_val {
+                        old_vals.push((name, val));
+                    }
+                }
+                self.program
+                    .commit_preapplied_staged_swap(staged, saved_inits);
+                for (name, old_val) in old_vals {
+                    if let Some(old) = self.heap.closure_parts(&old_val) {
+                        replaced.push((name, old));
+                    }
+                    self.heap
+                        .drop_value(old_val)
+                        .map_err(|e| HotSwapError::Vm(e.to_string()))?;
+                }
+            } else {
+                self.program.commit_staged_swap(staged);
+                for name in &target_names {
+                    if let Some(old_val) = self.persistent.globals.remove(name) {
+                        self.heap
+                            .drop_value(old_val)
+                            .map_err(|e| HotSwapError::Vm(e.to_string()))?;
+                    }
+                }
+            }
         }
         if let Some(req) = swap {
             for iface in req.updated_interfaces {
@@ -261,24 +312,9 @@ impl VmSession {
                     self.binding_schemes.insert(target.name, scheme);
                 }
             }
-            if req.eager_initialize {
-                for (name, new_val) in staged_swap_values {
-                    if let Some(old_val) = self.persistent.globals.insert(name.clone(), new_val) {
-                        if let Some(old) = self.heap.closure_parts(&old_val) {
-                            replaced.push((name, old));
-                        }
-                        self.heap
-                            .drop_value(old_val)
-                            .map_err(|e| HotSwapError::Vm(e.to_string()))?;
-                    }
-                }
-            } else {
-                for name in &target_names {
-                    if let Some(old_val) = self.persistent.globals.remove(name) {
-                        self.heap
-                            .drop_value(old_val)
-                            .map_err(|e| HotSwapError::Vm(e.to_string()))?;
-                    }
+            for added in req.added_bindings {
+                if let Some(scheme) = added.scheme {
+                    self.binding_schemes.insert(added.name, scheme);
                 }
             }
         }
@@ -315,6 +351,7 @@ impl VmSession {
 
         Ok(SwapReport {
             swapped_bindings: target_names,
+            added_bindings: added_names,
             invalidated_bindings,
             migrated_cells,
             bytecode_verified,
@@ -351,92 +388,6 @@ impl VmSession {
         for invalidator in &mut self.region_invalidators {
             invalidator.invalidate(affected);
         }
-    }
-
-    fn validate_swap_ir_request(
-        &self,
-        req: &SwapDefinitionsRequest,
-        target_names: &[Name],
-    ) -> Result<(), HotSwapError> {
-        if let Err(err) =
-            check_program_capabilities(&req.incoming, Some(target_names), self.sandbox.capabilities)
-        {
-            return Err(match err {
-                SandboxError::CapabilityDenied {
-                    capability,
-                    binding,
-                    span,
-                } => HotSwapError::CapabilityDenied {
-                    capability,
-                    binding,
-                    span,
-                },
-                other => HotSwapError::InvalidIr(other.to_string()),
-            });
-        }
-        for target in &req.targets {
-            if !self.program.has_global(&target.name) {
-                return Err(HotSwapError::UnknownBinding(target.name.clone()));
-            }
-            if !req.incoming.globals.iter().any(|g| g.name == target.name) {
-                return Err(HotSwapError::UnknownBinding(target.name.clone()));
-            }
-        }
-        Ok(())
-    }
-
-    fn validate_swap_request(
-        &self,
-        req: &SwapDefinitionsRequest,
-        target_names: &[Name],
-        interfaces: &[Interface],
-        built: &[Interface],
-    ) -> Result<(), HotSwapError> {
-        self.validate_swap_ir_request(req, target_names)?;
-        for target in &req.targets {
-            if let Some(new_scheme) = &target.new_scheme
-                && let Some(old_scheme) = self.binding_scheme(&target.name)
-                && let Err(compatibility) =
-                    check_scheme_subsumes(new_scheme, old_scheme, interfaces, built)
-            {
-                let dependents = self
-                    .program
-                    .reverse_binding_dependents(slice::from_ref(&target.name));
-                return Err(HotSwapError::Incompatible {
-                    target: target.name.clone(),
-                    compatibility: Box::new(compatibility),
-                    dependents,
-                });
-            }
-        }
-        Ok(())
-    }
-
-    fn verify_staged_swap_bytecode(
-        &self,
-        staged: &StagedProgramSwap,
-    ) -> Result<bool, HotSwapError> {
-        let extra_codes = self.all_pinned_codes();
-        let mut all_verified = true;
-        for temp_name in &staged.temp_globals {
-            match engine_session::prepare_session(
-                self.program.program(),
-                temp_name,
-                None,
-                &extra_codes,
-            ) {
-                Ok(prepared) => {
-                    verify_bytecode(&prepared).map_err(HotSwapError::BytecodeVerification)?;
-                }
-                Err(PrepareError::Unsupported { .. }) if self.tier == ExecutionTier::Reference => {
-                    all_verified = false;
-                }
-                Err(err) => {
-                    return Err(HotSwapError::InvalidIr(err.to_string()));
-                }
-            }
-        }
-        Ok(all_verified)
     }
 
     fn stage_engine_task_extensions(

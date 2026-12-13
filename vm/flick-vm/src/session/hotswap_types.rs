@@ -40,18 +40,35 @@ pub struct SwapBinding {
     pub new_scheme: Option<Type>,
 }
 
-/// Request to atomically hot-swap one or more top-level definitions.
+/// One newly added top-level binding initialized atomically alongside a
+/// [`SwapDefinitionsRequest`].
+#[derive(Debug, Clone)]
+pub struct AddedBinding {
+    /// Fully qualified module and binding name (`Module.name`).
+    pub name: Name,
+    /// Optional declared Flick type scheme registered atomically on commit.
+    pub scheme: Option<Type>,
+}
+
+/// Request to atomically hot-swap one or more top-level definitions and/or
+/// initialize newly added definitions in the same transaction.
 #[derive(Debug, Clone)]
 pub struct SwapDefinitionsRequest {
     /// Compiled memory-IR program supplying the replacement global initializers
-    /// and any helper functions they reference.
+    /// and any helper functions or newly added globals they reference.
     pub incoming: Program,
-    /// Bindings whose global cells are replaced.
+    /// Existing bindings whose global cells are replaced.
     pub targets: Vec<SwapBinding>,
+    /// Newly added bindings staged, verified, initialized, and committed
+    /// atomically alongside `targets`.
+    pub added_bindings: Vec<AddedBinding>,
     /// Optional updated module interfaces installed atomically on commit.
     pub updated_interfaces: Vec<Interface>,
-    /// Whether to eagerly evaluate replacement initializers before commit so
-    /// initialization faults roll back atomically.
+    /// Optional root service layer global (`Host.live`) ensured before eager
+    /// initialization if the session has not installed one yet.
+    pub root_layer: Option<Name>,
+    /// Whether to eagerly evaluate replacement and added initializers before
+    /// commit so initialization faults roll back atomically.
     pub eager_initialize: bool,
 }
 
@@ -62,15 +79,33 @@ impl SwapDefinitionsRequest {
         Self {
             incoming,
             targets,
+            added_bindings: Vec::new(),
             updated_interfaces: Vec::new(),
+            root_layer: None,
             eager_initialize: true,
         }
+    }
+
+    /// Attaches newly added bindings to stage, verify, initialize, and commit
+    /// atomically alongside `targets`.
+    #[must_use]
+    pub fn with_added_bindings(mut self, added_bindings: Vec<AddedBinding>) -> Self {
+        self.added_bindings = added_bindings;
+        self
     }
 
     /// Attaches updated module interfaces to install atomically on commit.
     #[must_use]
     pub fn with_interfaces(mut self, interfaces: Vec<Interface>) -> Self {
         self.updated_interfaces = interfaces;
+        self
+    }
+
+    /// Attaches an optional root service layer global to initialize if the
+    /// session has not installed one yet.
+    #[must_use]
+    pub fn with_root_layer(mut self, root_layer: Option<Name>) -> Self {
+        self.root_layer = root_layer;
         self
     }
 
@@ -144,8 +179,10 @@ pub struct MigratedCellReport {
 /// Summary returned when a live hot swap and/or state migration commits.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SwapReport {
-    /// Bindings whose global cells were updated.
+    /// Existing bindings whose global cells were updated.
     pub swapped_bindings: Vec<Name>,
+    /// Newly added bindings initialized and committed in the same transaction.
+    pub added_bindings: Vec<Name>,
     /// All affected bindings (swapped + transitive dependents) invalidated in
     /// Engine caches and reported to every registered [`RegionInvalidator`].
     pub invalidated_bindings: Vec<Name>,
@@ -278,7 +315,7 @@ impl fmt::Display for HotSwapError {
             ),
             Self::InitializationFailed { target, reason } => write!(
                 f,
-                "initializer for swapped `{}.{}` failed (rolled back): {reason}",
+                "initializer for `{}.{}` failed (rolled back): {reason}",
                 target.module, target.name
             ),
             Self::Vm(msg) => write!(f, "VM hot-swap error: {msg}"),

@@ -19,8 +19,8 @@ use super::format::render_value;
 use super::hotswap_types::{
     HotSwapError, MigratedCellReport, MigrationBatchRequest, StateCellSpec, StateMigration,
 };
+use super::migrate_purity::check_migration_purity;
 use super::program::SessionProgram;
-use super::program_swap::check_migration_purity;
 use super::{EvalOutcome, VmSession};
 
 /// Metadata tracked for each declared live state cell on [`VmSession`].

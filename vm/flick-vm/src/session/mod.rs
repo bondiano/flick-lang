@@ -11,6 +11,8 @@ mod eval;
 pub use flick_vm_stdlib::format;
 mod hotswap;
 mod hotswap_init;
+#[cfg(test)]
+mod hotswap_tests;
 mod hotswap_types;
 #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
 mod jobs;
@@ -20,6 +22,7 @@ mod jobs;
 mod let_bang;
 mod measure;
 mod migrate;
+mod migrate_purity;
 pub(crate) mod program;
 pub(crate) mod program_swap;
 mod repl_step;
@@ -42,8 +45,8 @@ pub use debug::DebugOutcome;
 use debug::Debugger;
 pub use format::{extract_value, render_value};
 pub use hotswap_types::{
-    ExecutionTier, HotSwapError, MigratedCellReport, MigrationBatchRequest, RegionInvalidator,
-    StateCellSpec, StateMigration, StepEvalOutcome, StepTaskId, SwapBinding,
+    AddedBinding, ExecutionTier, HotSwapError, MigratedCellReport, MigrationBatchRequest,
+    RegionInvalidator, StateCellSpec, StateMigration, StepEvalOutcome, StepTaskId, SwapBinding,
     SwapDefinitionsRequest, SwapReport,
 };
 pub use jobs::{JobId, JobInfo, JobStatus, KillOutcome};

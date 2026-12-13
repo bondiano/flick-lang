@@ -67,6 +67,7 @@ pub(super) fn complete_via_slot(
 pub(super) fn reload_via_slot(slot: &WorkerTxSlot, mode: ReloadMode) -> ReloadOutcome {
     let Some(tx) = slot.lock().ok().and_then(|g| g.clone()) else {
         return ReloadOutcome::Error {
+            diagnostics: Vec::new(),
             message: "REPL worker is not running".to_owned(),
             already_reported: false,
         };
@@ -80,6 +81,7 @@ pub(super) fn reload_via_slot(slot: &WorkerTxSlot, mode: ReloadMode) -> ReloadOu
         .is_err()
     {
         return ReloadOutcome::Error {
+            diagnostics: Vec::new(),
             message: "REPL worker disconnected during reload".to_owned(),
             already_reported: false,
         };
@@ -87,10 +89,12 @@ pub(super) fn reload_via_slot(slot: &WorkerTxSlot, mode: ReloadMode) -> ReloadOu
     match reply_rx.recv() {
         Ok(Ok(outcome)) => outcome,
         Ok(Err(panic_msg)) => ReloadOutcome::Error {
+            diagnostics: Vec::new(),
             message: format_panic_report(":reload", &panic_msg),
             already_reported: false,
         },
         Err(_) => ReloadOutcome::Error {
+            diagnostics: Vec::new(),
             message: "REPL worker exited during reload".to_owned(),
             already_reported: false,
         },

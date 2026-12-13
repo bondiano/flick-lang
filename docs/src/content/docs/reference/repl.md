@@ -39,7 +39,7 @@ is `FLICK-R021` until you start the REPL in a project that declares it.
 | `--eval <phrase>` | Evaluates a phrase non-interactively (repeatable). Uses a 60-second default per-phrase timeout unless changed with `:set timeout`. |
 | `--keep-going` | Continues evaluating remaining `--eval` or piped phrases after an error instead of stopping on the first failure; still exits with code `1` when any phrase failed. |
 | `--project <path>`, `-p <name>` | Runs in the named project directory (or nearest enclosing `flick.toml` by default) or workspace member; automatically loads project modules on the VM target and scopes history per canonical project root. |
-| `--watch` | Watches project and `:load`ed `.fl` files and hot-swaps compatible edits on save without disturbing the active prompt. |
+| `--watch` | Watches project and `:load`ed `.fl` files and hot-swaps compatible edits on save without disturbing the active prompt, printing each accepted project revision (`rev N`) and ignoring unchanged saves. |
 | `--listen [stdio\|<path>\|tcp]` | Serves one shared project session over the versioned `flick-repl/0.1` Content-Length JSON-RPC protocol (`0600` Unix socket in the project cache directory by default, localhost TCP with a bearer token on Windows or `--listen tcp`, or `--listen stdio` for editor-spawned servers). |
 | `--connect [<path>\|tcp]` | Attaches a streaming terminal or one-shot client to a running `flick repl --listen` server; streams broadcast `output`, `=> <value> : <type>` results, `file:line:col` diagnostics, and `[<backend>]` state updates, and forwards `Ctrl-C` (`SIGINT`) as a non-blocking `interrupt` RPC without closing the terminal. |
 | `--start` | With `--connect`, starts a background project `flick repl --listen` server automatically when none is listening. |
@@ -354,8 +354,14 @@ backends:
   replays a `:stash` transcript); `:module <M>` (or `-` to reset) focuses a
   loaded module's non-exported names read-only with a `flick[M]> ` prompt
   marker; `:reload` incrementally re-checks changed files via `ModuleCache` and
-  hot-swaps compatible definitions in place while `:reload!` confirms a full
-  reload; `--watch` auto-reloads saved edits.
+  atomically stages both hot-swapped definitions and newly added initializers
+  before publishing the next monotonic project revision (`rev 1` on initial
+  accepted load, incremented once per accepted `:reload` or `:reload!`).
+  Unchanged saves publish no update and keep the current revision; compile
+  errors, incompatible signature changes, and failing new initializers roll back
+  cleanly so the previously accepted revision, loaded interfaces, and live VM
+  bindings remain usable. `:reload!` confirms a full reload and `--watch`
+  auto-reloads saved edits.
 - **In-place hot-swap and state migration**: `:redef <decl>` hot-swaps an
   existing definition in place (updating pre-existing closures and live `:bg`
   tasks when the replacement scheme subsumes the old one); `:set redef-mode
@@ -577,8 +583,8 @@ Run `flick repl --eval ':?'` to print the command guide.
 | `:save <file.fl> [Mod]` | — | Save latest declarations and `let!` session to a checked `.fl` module. |
 | `:stash <file>` | — | Write the raw session transcript (including failed phrases) to a file. |
 | `:load <file>` | — | Load a `.fl` module or replay a stashed transcript into the session. |
-| `:reload` | — | Re-check changed modules and hot-swap compatible definitions. |
-| `:reload!` | — | Confirm a full reload and replay session declarations. |
+| `:reload` | — | Re-check changed modules, atomically hot-swap compatible definitions and new initializers, and advance the project revision (`rev N`). |
+| `:reload!` | — | Confirm a full reload, replay session declarations, and advance the project revision (`rev N`). |
 | `:module [M\|-]` | — | Focus module `M` (including private names) or `-` to reset. |
 | `:redef <decl>` | — | Hot-swap an existing definition in place (or `with <fn>` to migrate). |
 | `:migrate <cell> <fn>` | — | Atomically migrate a live state cell with a pure `Old -> New` function. |
