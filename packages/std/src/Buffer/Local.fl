@@ -125,6 +125,13 @@ let freeze b =
     let xs = Local.Array.to_list slots
     if p.used == Local.Array.length slots then xs else List.slice 0 p.used xs
 
+// Instantiate the writer at the buffer's region before running it and
+// taking the snapshot. Only the initialized list leaves the block.
+finish : Mutable s Managed n a -> (Mutable s Managed n a ->{mut s} Unit)^c ->{mut s} List a
+let finish b writer =
+  writer b
+  freeze b
+
 /// Run a local writer, then return its initialized prefix with the original
 /// capacity and fresh managed storage. The writer cannot keep the handle.
 build :
@@ -137,9 +144,7 @@ let build bound used x writer =
   let frozen = mut {
     match make bound used x with
     | None -> None
-    | Some b ->
-      writer b
-      Some (freeze b)
+    | Some b -> Some (finish b writer)
   }
   match frozen with
   | Some xs -> Buffer.from_list bound xs
