@@ -596,6 +596,7 @@ Values have the representation of the JS target, in Go terms:
 | a constructor declared over a record, `Node { left : Tree; key : Int }` | `*T_Module__Name` holding the closed record shape's Go struct `R_…` directly by value (`struct { rec R_… }`): one constructor allocation with unboxed scalar fields and direct `.rec.f…` access in `match`, no `*flickrt.Record` header. Labels lie in canonical sorted order (field expressions still evaluate in source order); an erased record passed whole (`Node r`) is converted via `As_R_…` |
 | a function | `func(*flickrt.Fiber, flickrt.Value) flickrt.Value` per stage; one of two or three arguments whose stages before the last are pure is `flickrt.Fn2` or `flickrt.Fn3`, which takes them at once |
 | a dictionary | `*flickrt.Dict`; superclasses and default methods made on first use |
+| `Ref T` | `*flickrt.Ref`, lock-free with no mutex or `defer`: `Ref.get` and `Ref.set` use atomic loads/stores (`atomic.Uint64` unboxed for `Int`, `Int64`, `Float`, `Bool`, and `atomic.Pointer[flickrt.Value]` for other types) and `Ref.modify` uses a linearizable CAS loop. In release programs where reachability proves no second goroutine can run, `Ref.make`, `Ref.get`, and `Ref.set` use plain non-atomic slots on `*flickrt.Ref` |
 
 Numbers and strings keep the semantics of the JS target: `Int` wraps
 around in 32 bits and divides by zero to `0`, `**` truncates a negative

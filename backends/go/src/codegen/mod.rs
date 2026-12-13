@@ -102,6 +102,7 @@ pub mod session;
 mod session_main;
 mod shape;
 mod show_arg;
+mod single_fiber;
 mod slot_ops;
 mod slot_opt_derive;
 mod slot_opt_ops;
@@ -178,11 +179,21 @@ pub struct Output {
     pub list_conversions: Vec<ListConversionSite>,
 }
 
+/// Synchronization mode chosen for `Ref` cells in the compiled Go program.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum RefSync {
+    /// Concurrent lock-free atomics (`atomic.Uint64` / `atomic.Pointer[Value]`).
+    Concurrent,
+    /// Whole release program provably executes on a single fiber: plain slots.
+    SingleFiber,
+}
+
 /// The code generator of one module, building documents in `a`.
 struct Gen<'a> {
     a: &'a DocumentArena<'a>,
     module: &'a str,
     specialized: bool,
+    ref_sync: RefSync,
     init_mode: InitMode,
     has_init: bool,
     shapes: &'a HashMap<Key, Shape>,
@@ -284,6 +295,7 @@ impl<'a> Gen<'a> {
             a,
             module,
             specialized: false,
+            ref_sync: RefSync::Concurrent,
             init_mode: InitMode::ModuleWhenNonEmpty,
             has_init: false,
             shapes,

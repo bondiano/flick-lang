@@ -17,7 +17,10 @@ use super::order::{
     TypeShapes, close_live_instance_dicts, collect_shapes, is_prunable_instance, resolve_entry_func,
 };
 use super::shape::Shape;
-use super::{Gen, Input, Output, Unsupported, adt_derive, foreign_sig, go_type, names, own};
+use super::single_fiber::is_single_fiber_program;
+use super::{
+    Gen, Input, Output, RefSync, Unsupported, adt_derive, foreign_sig, go_type, names, own,
+};
 
 /// Compiles the program that runs `main` of `input.entry`, or the tests
 /// of `input.suites`.
@@ -215,6 +218,7 @@ struct ModuleEmitCtx<'a> {
     decls: &'a go_type::TypeDecls<'a>,
     derived: &'a adt_derive::DerivedInstances,
     specialized: bool,
+    ref_sync: RefSync,
     init_mode: InitMode,
 }
 
@@ -229,6 +233,7 @@ fn emit_module(
     let mut g = Gen::new(&module.name, ctx.shapes, ctx.input, &arena);
     g.conv.is_own = m < ctx.input.own.len();
     g.specialized = ctx.specialized;
+    g.ref_sync = ctx.ref_sync;
     g.settled = Some(ctx.settled);
     g.records = Some(ctx.records);
     g.fields = Some(ctx.fields);
@@ -279,6 +284,7 @@ fn append_live_instance_dicts(
     let mut g = Gen::new(&module.name, ctx.shapes, ctx.input, &arena);
     g.conv.is_own = m < ctx.input.own.len();
     g.specialized = ctx.specialized;
+    g.ref_sync = ctx.ref_sync;
     g.settled = Some(ctx.settled);
     g.records = Some(ctx.records);
     g.fields = Some(ctx.fields);
@@ -441,6 +447,11 @@ fn compile<'a>(
         own::records(modules, input.lang, decls),
         own::fields(modules, input.lang, decls),
     );
+    let ref_sync = if is_single_fiber_program(input, modules, &reached, specialized) {
+        RefSync::SingleFiber
+    } else {
+        RefSync::Concurrent
+    };
     let ctx = ModuleEmitCtx {
         input,
         shapes: &shapes,
@@ -450,6 +461,7 @@ fn compile<'a>(
         decls,
         derived: &derived,
         specialized,
+        ref_sync,
         init_mode,
     };
 
