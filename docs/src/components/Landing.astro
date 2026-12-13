@@ -133,7 +133,6 @@ const names: Record<Stop, string> = {
             <a class="action action-primary" href={`${prefix}/start/getting-started/`}>{text("Get started", "Начать")} <Icon name="arrow" size={20} /></a>
             <a class="action" href={`${prefix}/play/`}>{text("Open playground", "Открыть песочницу")}</a>
           </div>
-          <p class="hero-limit"><a href={`${prefix}/start/why/#${ru ? "ограничения" : "where-the-promise-stops"}`}>{text("In alpha, Flick trusts foreign bindings", "Альфа. Компилятор доверяет привязкам FFI")} <Icon name="arrow" size={15} /></a></p>
         </div>
         <div class="hero-demo">
           <div id="flick-hero" data-flick-ssr set:html={heroHtml}></div>

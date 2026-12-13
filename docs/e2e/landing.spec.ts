@@ -23,6 +23,32 @@ test("the homepage serves its styles and wordmark from the site root", async ({ 
 });
 
 for (const locale of ["", "ru/"]) {
+  test(`the map clears the train and continues into the route when stacked (${locale || "en/"})`, async ({ page }) => {
+    await page.goto(`/${locale}`);
+    await page.evaluate(() => document.fonts.ready);
+    await expect(page.locator(".hero")).not.toContainText(/In alpha|Альфа\./);
+    const bottom = (selector: string) => page.locator(selector).evaluate(el => el.getBoundingClientRect().bottom);
+
+    for (const [width, height] of [[1280, 720], [1440, 900], [1710, 1068], [1920, 1080], [2560, 1080]]) {
+      await page.setViewportSize({ width, height });
+      await expect(page.locator(".map-unit")).toBeVisible();
+      expect.soft(await bottom(".map-unit")).toBeLessThan(await bottom(".hero-demo"));
+      expect.soft(Math.round(await bottom(".hero-landscape")), `${width} × ${height}`).toBe(height);
+    }
+
+    await page.setViewportSize({ width: 768, height: 1024 });
+    expect(await bottom(".map-exit")).toBeCloseTo(await bottom(".hero"), 0);
+  });
+
+  test(`the footer follows the header margins (${locale || "en/"})`, async ({ page }) => {
+    await page.goto(`/${locale}`);
+    const brandLeft = (selector: string) => page.locator(selector).evaluate(el => el.getBoundingClientRect().left);
+    for (const width of [390, 1440, 2560]) {
+      await page.setViewportSize({ width, height: 900 });
+      expect(await brandLeft(".home-footer .flick-brand")).toBeCloseTo(await brandLeft(".site-header .flick-brand"), 0);
+    }
+  });
+
   test(`the new targets and ticket example are reachable from the homepage (${locale || "en/"})`, async ({ page, context }) => {
     if (locale) await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(`/${locale}`);

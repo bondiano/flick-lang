@@ -54,6 +54,7 @@
 
 /* The yard. The head lays the violet rail down to the tracks; below the desktop layout the cards
    stand on the rail itself, so the line takes each section's colour in turn and ends at the last. */
+.stop-depot { padding-bottom: clamp(2rem, 4vw, 4rem); }
 .stop-depot::before { display: none; }
 .depot-head { position: relative; display: grid; gap: 1.25rem; }
 .depot-head::before { content: ''; position: absolute; top: calc(var(--rail-top) - var(--pad-top)); bottom: -1.25rem; left: calc(var(--rail-x) - var(--pad-left) - var(--rail) / 2); width: var(--rail); background: var(--flick-line-violet); }
@@ -69,7 +70,7 @@
 .depot-cards a:hover .depot-name { color: var(--sl-color-accent-high); text-decoration: underline; }
 
 @media (max-width: 74.99rem) {
-  .depot-cards li:last-child { border-left-color: transparent; }
+  .depot-cards li:last-child { border-left-color: transparent; padding-bottom: 0; }
   .depot-cards li:last-child::after { content: ''; position: absolute; top: 0; left: calc(-1 * var(--rail)); width: var(--rail); height: 0.95rem; background: var(--line); }
   .depot-cards li:last-child::before { z-index: 1; }
 }

@@ -1,8 +1,7 @@
 .hero {
-  --inset: max(var(--home-gutter), (100% - 1584px) / 2);
   --sky: color-mix(in srgb, var(--sl-color-accent-low) 52%, var(--sl-color-bg));
   display: grid;
-  grid-template-columns: var(--inset) minmax(0, 1fr) var(--inset);
+  grid-template-columns: var(--home-gutter) minmax(0, 1fr) var(--home-gutter);
 }
 .hero::before { content: ''; grid-area: 1 / 1 / 3 / -1; background: var(--sky); }
 .hero-copy { grid-area: 1 / 2; display: grid; align-content: center; gap: clamp(1rem, 1.4vw, 1.5rem); padding-top: clamp(2rem, 3.5vw, 4rem); min-width: 0; }
@@ -11,10 +10,6 @@
 .hero-support { display: grid; gap: 0.55rem; max-width: 35rem; font-size: clamp(1.0625rem, 1.45vw, 1.25rem); line-height: 1.45; text-wrap: pretty; }
 .hero-support a { color: var(--sl-color-text-accent); font-weight: 700; white-space: nowrap; text-decoration-thickness: 1px; }
 .hero-support a:hover { text-decoration-thickness: 2px; }
-.hero-limit { font-size: 0.92rem; }
-.hero-limit a { display: inline-flex; gap: 0.4rem; align-items: center; color: var(--sl-color-gray-3); text-decoration: none; text-wrap: pretty; }
-.hero-limit a:hover { color: var(--sl-color-accent-high); text-decoration: underline; }
-.hero-limit svg { flex-shrink: 0; }
 
 /* The primary action uses the same palette as the signature sign. */
 .hero-actions { display: flex; flex-wrap: wrap; gap: 0.75rem; }
@@ -63,7 +58,7 @@
 
 .hero-map { margin-left: var(--home-rail-x); }
 .hero-map svg { display: block; width: 100%; height: auto; overflow: visible; }
-.hero-map .map-wide { display: none; }
+.hero-map .map-wide, .hero-map .map-unit { display: none; }
 .hero-map .map-lines path { stroke-width: var(--home-rail-width); stroke-linecap: round; vector-effect: non-scaling-stroke; }
 .hero-terminal, .hero-interchange {
   fill: var(--flick-panel);
@@ -83,10 +78,9 @@
 .hero-map[data-broken] .map-stop { opacity: 1; animation: stop-land 180ms cubic-bezier(0.16, 1, 0.3, 1); transform-box: fill-box; transform-origin: center; }
 @keyframes stop-land { from { transform: scale(0.2); } to { transform: scale(1); } }
 
-/* The violet line disappears behind the train on wide screens. On a phone the
-   train follows the introduction and the map connects directly to the route. */
-.hero-landscape { grid-area: 2 / 1 / 3 / -1; display: grid; overflow: clip; padding-top: 0.75rem; }
-.hero-landscape img { grid-area: 1 / 1; position: relative; display: block; width: 100%; min-width: 35rem; height: max(8rem, 22.5vw); object-fit: cover; object-position: left bottom; }
+/* On narrow screens the landscape separates the introduction from the demo. */
+.hero-landscape { grid-area: 2 / 1 / 3 / -1; overflow: clip; padding-top: 1.5rem; pointer-events: none; }
+.hero-landscape img { display: block; width: 100%; min-width: 35rem; height: max(8rem, 22.5vw); object-fit: cover; object-position: left bottom; }
 
 @media (max-width: 39.99rem) {
   .action { min-height: 44px; padding-inline: 1rem; }
@@ -99,15 +93,20 @@
   .hero-copy h1 { font-size: clamp(3.2rem, 8.5vw, 5rem); }
 }
 @media (min-width: 60rem) {
-  .hero { grid-template-columns: var(--inset) repeat(2, minmax(0, 1fr)) var(--inset); }
-  .hero-copy { align-self: center; padding-right: clamp(1.75rem, 3.5vw, 4.25rem); }
-  .hero-copy h1 { font-size: clamp(2.8rem, 4.85vw, 5.3rem); }
-  .hero-demo { grid-area: 1 / 3; align-self: end; margin-top: clamp(2rem, 3.5vw, 4rem); }
-  .hero-landscape { padding-top: 0; }
-  .hero-landscape::before { content: ''; grid-area: 1 / 1; width: var(--home-rail-width); margin-left: calc(50% + var(--home-rail-x) - var(--home-rail-width) / 2); background: var(--flick-line-violet); }
-}
-@media (min-width: 75rem) {
-  .home-header .site-header { max-width: 1760px; margin-inline: auto; padding-inline: calc(min(100vw, 1760px) / 20); }
+  /* Let the copy grow on short screens. A shallow window crops only the foot of the bridge. */
+  .hero {
+    grid-template-columns: var(--home-gutter) repeat(2, minmax(0, 1fr)) var(--home-gutter);
+    grid-template-rows: 1fr clamp(20.5vw, 38svh, 22.5vw);
+    min-height: min(100svh - var(--sl-nav-height), 80vw);
+  }
+  .hero-copy { container-type: inline-size; align-self: center; padding: 1.25rem clamp(1.75rem, 3.5vw, 4.25rem) 0 0; }
+  .hero-copy h1 { font-size: clamp(2.8rem, 11.6cqi, 5.3rem); }
+  /* The skyline on the right sits 4vw lower than the sun on the left. */
+  .hero-demo { grid-area: 1 / 3; align-self: center; margin-block: 1.25rem -4vw; }
+  .hero-map { margin-left: clamp(1.5rem, 2vw, 2rem); }
+  .hero-map .map-exit { display: none; }
+  .hero-map .map-unit { display: block; }
+  .hero-landscape { min-height: 0; padding-top: 0; }
 }
 @media (prefers-reduced-motion: reduce) {
   .line-log { transition: none; }

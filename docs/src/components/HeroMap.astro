@@ -1,12 +1,13 @@
 ---
 // The colored routes trace the example's services, error, and return values.
-// Both diagrams carry the violet line out at x=0, where the page route picks it up. Its corners
-// are as tight as the bridge's, the page route's first bend, so none of them stands out.
+// In the stacked layout the violet line continues into the page at x=0.
+// Beside the headline it ends at Unit, above the landscape.
 ---
 <div id="flick-map" class="hero-map" aria-hidden="true">
   <svg class="map-wide" viewBox="0 0 600 292" focusable="false">
     <g class="map-lines">
-      <path class="line-returns" d="M283 129V198Q283 222 259 222H24Q0 222 0 246V292" />
+      <path class="line-returns" d="M283 129V198Q283 222 259 222H24Q0 222 0 246V272" />
+      <path class="line-returns map-exit" d="M0 272V292" />
       <path class="line-users" d="M36 95H332Q353 95 370 78L383 65Q401 47 427 47H524" />
       <path class="line-fails" d="M36 129H349Q375 129 393 111L407 97Q425 79 452 79H524" />
       <path class="line-log" d="M284 163H337Q361 163 378 180L401 203Q418 220 442 220H524" />
@@ -16,6 +17,7 @@
     <circle class="hero-terminal line-fails" cx="36" cy="129" r="7" />
     <circle class="hero-terminal line-log line-log-cap" cx="36" cy="163" r="7" />
     <circle class="hero-terminal line-returns" cx="125" cy="222" r="10" />
+    <circle class="hero-terminal line-returns map-unit" cx="0" cy="272" r="7" />
     <circle class="hero-terminal line-log" cx="524" cy="220" r="15" />
     <circle class="hero-interchange" cx="524" cy="63" r="23" />
     <circle class="hero-interchange" cx="283" cy="129" r="42" />
