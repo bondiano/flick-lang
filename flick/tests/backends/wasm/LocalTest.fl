@@ -170,6 +170,38 @@ let saved i = mut {
   | Notice text -> if text == show i then 42 else -2
 }
 
+opaque type Slot (s : Region) a = Slot (Local.Array.Array s a)
+
+put : Slot s a -> a ->{mut s} Unit
+let put slot x =
+  match slot with
+  | Slot xs ->
+    try Local.Array.set xs 0 x with
+    | Local.Array.IndexError _ -> ()
+
+finish : Slot s a -> (Slot s a ->{mut s} Unit)^c ->{mut s} List a
+let finish slot writer =
+  writer slot
+  match slot with
+  | Slot xs -> Local.Array.to_list xs
+
+build : a -> (forall s. Slot s a ->{mut s} Unit)^c -> List a
+let build x writer = mut {
+  let slot = Slot (Local.Array.make 1 x)
+  finish slot writer
+}
+
+writers : Int -> Int
+let writers i =
+  let before = build i (fun _ -> ())
+  let changed =
+    build 0 (fun slot ->
+      put slot i
+      put slot (i + 1)
+    )
+  let text = build "old" (put _ (show i))
+  if text == [show i] then first before * 10 + first changed else -1
+
 @export "snapshot"
 snapshot : Int -> List Int
 let snapshot i = mut {
@@ -211,8 +243,10 @@ let failures i =
     direct (i - 90)
   else if i < 110 then
     saved (i - 100)
-  else
+  else if i < 120 then
     unwrapped (i - 110)
+  else
+    writers (i - 120)
 
 main : Unit -> Unit
 let main () = ()
