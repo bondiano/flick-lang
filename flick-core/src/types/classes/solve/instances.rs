@@ -31,7 +31,7 @@ impl Checker<'_> {
             if self.match_head_variance_with_signs(&signs, &q.vars, &q.head, args, &mut subst)
                 == Match::Yes
             {
-                paths.push(format!("quantified superclass `{}`", self.show_quant(q)));
+                paths.push(format!("quantified constraint `{}`", self.show_quant(q)));
             }
         }
         if paths.is_empty() {
@@ -99,13 +99,19 @@ impl Checker<'_> {
                 Match::No => {}
             }
         }
+        // When a single direct quantified constraint matches alongside derived
+        // superclass projections (e.g. `forall a. Eq a => Eq (f a)` alongside
+        // `Eq (f a)` projected from `forall a. Ord a => Ord (f a)`), the direct
+        // constraint subsumes any derived projection whose instantiated
+        // premises entail the direct constraint's premises.
+        self.collapse_subsumed_quant_matches(&mut quant_matched);
         // Strict coherence: reject (a) >=2 distinct non-alpha-equivalent
         // quantified givens matching the same head AND (b) a quantified given
         // overlapping a matching global instance (`FLICK-C003`).
         if quant_matched.len() > 1 || (quant_matched.len() == 1 && !inst_matched.is_empty()) {
             let mut paths: Vec<String> = quant_matched
                 .iter()
-                .map(|(q, _)| format!("quantified superclass `{}`", self.show_quant(q)))
+                .map(|(q, _)| format!("quantified constraint `{}`", self.show_quant(q)))
                 .collect();
             paths.extend(
                 inst_matched
@@ -154,6 +160,49 @@ impl Checker<'_> {
             Outcome::Stuck
         } else {
             Outcome::Missing(c.clone(), None)
+        }
+    }
+
+    fn collapse_subsumed_quant_matches(&mut self, quant_matched: &mut Vec<(&QuantGiven, Subst)>) {
+        if quant_matched.len() <= 1 {
+            return;
+        }
+        let direct_indices: Vec<usize> = quant_matched
+            .iter()
+            .enumerate()
+            .filter_map(|(i, (q, _))| {
+                (!q.steps.iter().any(|s| matches!(s, QuantStep::Super(_)))).then_some(i)
+            })
+            .collect();
+        let [direct_idx] = direct_indices[..] else {
+            return;
+        };
+        let (direct_q, direct_subst) = &quant_matched[direct_idx];
+        let direct_premises: Vec<Type> = direct_q
+            .premises
+            .iter()
+            .map(|p| self.canon(&p.substitute(direct_subst)))
+            .collect();
+        let all_subsumed = quant_matched
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| *i != direct_idx)
+            .all(|(_, (other_q, other_subst))| {
+                let other_premises: Vec<Type> = other_q
+                    .premises
+                    .iter()
+                    .map(|p| self.canon(&p.substitute(other_subst)))
+                    .collect();
+                let premise_closure = self.closure(&other_premises);
+                direct_premises.iter().all(|dp| {
+                    premise_closure
+                        .atomic
+                        .iter()
+                        .any(|(g, _)| g == dp || self.given_serves(dp, g) == Match::Yes)
+                })
+            });
+        if all_subsumed {
+            *quant_matched = vec![quant_matched.swap_remove(direct_idx)];
         }
     }
 

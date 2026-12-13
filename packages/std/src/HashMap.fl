@@ -480,6 +480,9 @@ instance Eq v => Eq (HashMap w k v) =
         )
         left
 
+instance (Show k, Show v) => Show (HashMap w k v) =
+  let show m = "HashMap " ++ show (to_list m)
+
 instance Functor (HashMap w k) =
   let map f m = map_values_held (fun value _key -> f value) m
 

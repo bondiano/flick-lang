@@ -12,11 +12,11 @@
 /// for each binding taken. `range` reaches its lower bound in `O(log n)`
 /// without reading the keys before it and reads on in the same way.
 ///
-/// Maps are `Eq` when they hold equal bindings in the same key order,
+/// Maps are `Eq`, `Ord`, `Hash` and `Show` in ascending key order,
 /// `Collections.Sized`, `Collections.ToSeq` in ascending key order, and with
-/// `Ord k` `Collections.Keyed`. `Functor`, `Foldable` and `Traversable` reach
-/// the values in ascending key order and keep the keys and the shape of the
-/// tree, so they need no `Ord k`.
+/// `Ord k` `Collections.Keyed` and `Schema.Serializable`. `Functor`, `Foldable`
+/// and `Traversable` reach the values in ascending key order and keep the keys
+/// and the shape of the tree, so they need no `Ord k`.
 module OrderedMap exposing (
   OrderedMap,
   empty,
@@ -33,8 +33,10 @@ module OrderedMap exposing (
 )
 
 import Std.Base exposing (Foldable, Traversable)
+import Codec
 import Collections
 import Option
+import Schema
 import Seq
 
 /// A map from keys `k` to values `v`: a leaf, or a node with its binding, the
@@ -314,6 +316,29 @@ let same left right =
 /// Maps are equal when they hold equal bindings in the same key order.
 instance (Eq k, Eq v) => Eq (OrderedMap k v) =
   let eq left right = same left right
+
+instance (Ord k, Ord v) => Ord (OrderedMap k v) =
+  let compare left right = compare (Seq.to_list (to_seq left)) (Seq.to_list (to_seq right))
+
+instance (Hash k, Hash v) => Hash (OrderedMap k v) =
+  let hash tree = hash (Seq.to_list (to_seq tree))
+
+instance (Show k, Show v) => Show (OrderedMap k v) =
+  let show tree = "OrderedMap " ++ show (Seq.to_list (to_seq tree))
+
+instance (Ord k, Schema.Serializable k, Schema.Serializable v) =>
+  Schema.Serializable (OrderedMap k v) =
+  let schema_of =
+    Codec.to_schema
+      (Codec.transform
+        (fun xs -> from_seq (Seq.of_list xs))
+        (fun tree -> Seq.to_list (to_seq tree))
+        (Codec.json
+          (Schema.list
+            (Schema.unsafe_tuple [
+              Schema.item (Schema.schema_of : Schema k),
+              Schema.item (Schema.schema_of : Schema v),
+            ]))))
 
 instance Functor (OrderedMap k) =
   let map f tree = mapped f tree

@@ -295,6 +295,9 @@ impl Checker<'_> {
     }
 
     fn entail_one(&mut self, c: &Type, givens: &ClosedGivens, chain: &mut Vec<Type>) -> Outcome {
+        if matches!(c, Type::Forall { .. }) {
+            return self.entail_quantified(c, givens, chain);
+        }
         let Some(((module, name), args)) = split(c) else {
             // An abstract predicate can only be discharged by the matching
             // assumption. Inference may still discover a concrete class.
@@ -366,5 +369,132 @@ impl Checker<'_> {
             self.classes.cache.insert(key, dict.clone());
         }
         outcome
+    }
+
+    /// Discharges a wanted quantified constraint `forall ᾱ. P̄ => H` by
+    /// skolemizing `ᾱ` at a nested unification level, adding `P̄[ᾱ]` bound to
+    /// fresh `$qN` dictionary parameters to `givens`, solving `H[ᾱ]`, and
+    /// wrapping the resulting dictionary in `Dict::Lambda` (eta-contracting
+    /// `λq. f q` to `f` when `f` is independent of `q`).
+    fn entail_quantified(
+        &mut self,
+        c: &Type,
+        givens: &ClosedGivens,
+        chain: &mut Vec<Type>,
+    ) -> Outcome {
+        let Type::Forall {
+            vars,
+            constraints,
+            body,
+        } = c
+        else {
+            return Outcome::Solved(Dict::Error);
+        };
+        if matches!(body.as_ref(), Type::Error | Type::Forall { .. })
+            || c.contains(&mut |t| *t == Type::Error)
+        {
+            return Outcome::Solved(Dict::Error);
+        }
+        self.store.level += 1;
+        let rigid_mark = self.cx.regions.rigid_kinds.len();
+        let subst: Vec<(String, Type)> = vars
+            .iter()
+            .map(|v| {
+                let skolem = self.store.skolem(&v.name);
+                if let Type::Skolem(id) = &skolem {
+                    self.cx.regions.rigid_kinds.push((*id, v.kind.clone()));
+                }
+                (v.name.clone(), skolem)
+            })
+            .collect();
+        let skolem_types: Vec<Type> = subst.iter().map(|(_, t)| t.clone()).collect();
+        let mut used_names = closure::collect_given_names(givens);
+        let mut extra = Vec::new();
+        let mut lambda_params = Vec::new();
+        let mut next_q = 0usize;
+        for premise in constraints {
+            let p = self.canon(&premise.substitute(&subst));
+            if passes_dictionary(&p) {
+                let param = loop {
+                    let candidate = format!("$q{next_q}");
+                    next_q += 1;
+                    if used_names.insert(candidate.clone()) {
+                        break candidate;
+                    }
+                };
+                lambda_params.push(param.clone());
+                extra.push((p, Dict::Given(param)));
+            } else {
+                let p_name = self.show_exact(&p);
+                extra.push((p, Dict::Given(p_name)));
+            }
+        }
+        for implicit in super::ownership::binder_implicit_constraints(vars, &skolem_types) {
+            let p = self.canon(&implicit);
+            let p_name = self.show_exact(&p);
+            extra.push((p, Dict::Given(p_name)));
+        }
+        let inner_givens = self.extend_closure(givens, &extra);
+        let goal = self.canon(&body.substitute(&subst));
+        let outcome = self.entail(&goal, &inner_givens, chain);
+        self.cx.regions.rigid_kinds.truncate(rigid_mark);
+        self.store.level -= 1;
+        match outcome {
+            Outcome::Solved(dict) => {
+                if lambda_params.is_empty() {
+                    Outcome::Solved(dict)
+                } else {
+                    Outcome::Solved(wrap_quant_lambda(lambda_params, dict))
+                }
+            }
+            other => other,
+        }
+    }
+}
+
+/// Wraps `body` in `Dict::Lambda { params, body }`, eta-contracting
+/// `Dict::Apply { func, args }` to `func` when `args` are exactly `params` in
+/// order and `func` does not capture any of `params`.
+fn wrap_quant_lambda(params: Vec<String>, body: Dict) -> Dict {
+    fn mentions_any(dict: &Dict, names: &[String]) -> bool {
+        match dict {
+            Dict::Given(n) => names.iter().any(|p| p == n),
+            Dict::Super { dict, .. } => mentions_any(dict, names),
+            Dict::Lambda { params, body } => {
+                let free: Vec<String> = names
+                    .iter()
+                    .filter(|n| !params.contains(n))
+                    .cloned()
+                    .collect();
+                !free.is_empty() && mentions_any(body, &free)
+            }
+            Dict::Apply { func, args } => {
+                mentions_any(func, names) || args.iter().any(|a| mentions_any(a, names))
+            }
+            Dict::Instance { args, .. } | Dict::Structural { fields: args, .. } => {
+                args.iter().any(|a| mentions_any(a, names))
+            }
+            Dict::Value { .. }
+            | Dict::Opened { .. }
+            | Dict::Field(_)
+            | Dict::Primitive { .. }
+            | Dict::Site { .. }
+            | Dict::Error => false,
+        }
+    }
+
+    if let Dict::Apply { func, args } = &body
+        && args.len() == params.len()
+        && args
+            .iter()
+            .zip(&params)
+            .all(|(arg, param)| matches!(arg, Dict::Given(name) if name == param))
+        && !mentions_any(func, &params)
+    {
+        return (**func).clone();
+    }
+    Dict::Lambda {
+        params,
+        body: Box::new(body),
     }
 }

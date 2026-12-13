@@ -1,0 +1,92 @@
+// Cross-module higher-kinded recursive data structures, quantified container
+// helpers, and functor-preserving transformers exercising general quantified
+// constraints across module boundaries.
+module Language.RoseTree exposing (
+  Tree(..),
+  FunctorTrans(..),
+  TaggedT(..),
+  untag,
+  same_nested,
+  order_nested,
+  show_container,
+  hash_container,
+  map_two_layers,
+  round_trip_json,
+  round_trip_fln,
+)
+
+import Codec
+import Json
+import Schema
+
+/// A rose tree parameterized by an abstract child container `f`.
+type Tree (f : Type -> Type) a = Node a (f (Tree f a))
+
+instance (Eq a, forall b. Eq b => Eq (f b)) => Eq (Tree f a) =
+  let eq (Node x xs) (Node y ys) = eq x y && eq xs ys
+
+instance (Ord a, forall b. Eq b => Eq (f b), forall b. Ord b => Ord (f b)) => Ord (Tree f a) =
+  let compare (Node x xs) (Node y ys) =
+    match compare x y with
+    | EQ -> compare xs ys
+    | o -> o
+
+instance (Hash a, forall b. Eq b => Eq (f b), forall b. Hash b => Hash (f b)) => Hash (Tree f a) =
+  let hash (Node x xs) = hash (x, xs)
+
+instance (Show a, forall b. Show b => Show (f b)) => Show (Tree f a) =
+  let show (Node x xs) = "Node " ++ show x ++ " " ++ show xs
+
+/// A type-constructor transformer guaranteeing `Functor (t f)` for every base
+/// functor `f`.
+class (forall f. Functor f => Functor (t f)) => FunctorTrans (t : (Type -> Type) -> Type -> Type) =
+  lift_functor : forall c f a. Functor f => (f a)^c -> (t f a)^c
+
+/// A tagged functor transformer preserving any underlying `Functor`.
+type TaggedT (f : Type -> Type) a = TaggedT String (f a)
+
+untag : TaggedT f a -> (String, f a)
+let untag (TaggedT label value) = (label, value)
+
+instance Functor f => Functor (TaggedT f) =
+  let map g (TaggedT label value) = TaggedT label (map g value)
+
+instance FunctorTrans TaggedT =
+  let lift_functor fa = TaggedT "lifted" fa
+
+same_nested : (forall a. Eq a => Eq (f a)) => f (Option Int) -> f (Option Int) -> Bool
+let same_nested = (==)
+
+order_nested : (forall a. Ord a => Ord (f a)) => f (Option Int) -> f (Option Int) -> Ordering
+let order_nested = compare
+
+show_container : (Show a, forall b. Show b => Show (f b)) => f a -> String
+let show_container = show
+
+hash_container : (Hash a, forall b. Hash b => Hash (f b)) => f a -> Int
+let hash_container = hash
+
+map_two_layers :
+  (FunctorTrans t, FunctorTrans u, Functor f) => (a -> b)^c -> (f a)^d -> (t (u f) b)^(c + d)
+let map_two_layers g fa = map g (lift_functor (lift_functor fa))
+
+/// Encodes and decodes a container value through its `Schema.Serializable` JSON codec.
+round_trip_json :
+  (Schema.Serializable a, forall b. Schema.Serializable b => Schema.Serializable (f b)) =>
+  f a -> Result SchemaError (f a)
+let round_trip_json value =
+  let codec = Codec.json Schema.schema_of
+  do {
+    wire <- Codec.encode_result codec value
+    parsed <- Json.parse (Json.stringify wire)
+    Codec.decode_result codec parsed
+  }
+
+/// Encodes and decodes a container value through its `Schema.Serializable` FLN codec.
+round_trip_fln :
+  (Schema.Serializable a, forall b. Schema.Serializable b => Schema.Serializable (f b)) =>
+  f a -> Result SchemaError (f a)
+let round_trip_fln value = do {
+  text <- Codec.encode_fln Schema.schema_of value
+  Codec.decode_fln Schema.schema_of text
+}

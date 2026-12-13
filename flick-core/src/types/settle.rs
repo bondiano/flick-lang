@@ -19,6 +19,12 @@ use crate::numeric::{Num, default_num};
 use crate::source::Span;
 use crate::types::lang::{self, Lang};
 
+enum EqLookup {
+    Solved(Dict),
+    Conflict(Type, Vec<String>),
+    None,
+}
+
 impl Checker<'_> {
     /// The type of a number literal: any numeric type, a floating one when it
     /// is `fractional`, settled with the operators.
@@ -118,31 +124,49 @@ impl Checker<'_> {
         if head.is_lang(Lang::Float) || head.is_lang(Lang::Float32) || head.is_lang(Lang::Unit) {
             return;
         }
-        let eq_dict = if !matches!(head, Type::Error | Type::Meta(_))
+        let eq_lookup = if !matches!(head, Type::Error | Type::Meta(_))
             && lang::table().find(Lang::Eq).is_some()
         {
             self.solve_eq_instance(&ty, &eq.givens, &eq.local)
         } else {
-            None
+            EqLookup::None
         };
-        if let Some(dict) = eq_dict {
-            if self.needs_eq_dispatch(&dict) {
-                self.record_eq_dict(eq.span, dict);
-                self.typing.generic_eq.insert(key);
+        match eq_lookup {
+            EqLookup::Conflict(part, paths) => {
+                let shown = self.show(&part);
+                self.error(
+                    codes::C003,
+                    eq.span,
+                    format!(
+                        "conflicting evidence for `{shown}`: matched by {}",
+                        paths.join(" and ")
+                    ),
+                );
                 return;
             }
-        } else if !matches!(head, Type::Error | Type::Meta(_)) && self.contains_mutable_storage(&ty)
-        {
-            let shown = self.show(&ty);
-            self.error(
-                codes::T003,
-                eq.span,
-                format!(
-                    "`{}` cannot compare mutable or atomic storage `{shown}` structurally",
-                    eq.op
-                ),
-            );
-            return;
+            EqLookup::Solved(dict) => {
+                if self.needs_eq_dispatch(&dict) {
+                    self.record_eq_dict(eq.span, dict);
+                    self.typing.generic_eq.insert(key);
+                    return;
+                }
+            }
+            EqLookup::None => {
+                if !matches!(head, Type::Error | Type::Meta(_))
+                    && self.contains_mutable_storage(&ty)
+                {
+                    let shown = self.show(&ty);
+                    self.error(
+                        codes::T003,
+                        eq.span,
+                        format!(
+                            "`{}` cannot compare mutable or atomic storage `{shown}` structurally",
+                            eq.op
+                        ),
+                    );
+                    return;
+                }
+            }
         }
         if let Some(identity) = self.identity(&ty) {
             self.typing.identity_eq.insert(key, identity);
@@ -154,21 +178,30 @@ impl Checker<'_> {
         ty: &Type,
         givens: &[(Type, String)],
         local: &[(Type, Dict)],
-    ) -> Option<Dict> {
+    ) -> EqLookup {
         let constraint = Type::app(Type::lang(Lang::Eq), ty.clone());
         let saved_local = mem::replace(&mut self.classes.local, local.to_vec());
         let saved_steps = mem::replace(&mut self.classes.steps, 0);
+        let mut conflict = None;
         let solved = self.inference_trial(|this| {
             let closed = this.closure_named(givens);
             let canonical = this.canon(&constraint);
             match this.entail(&canonical, &closed, &mut Vec::new()) {
                 Outcome::Solved(dict) if dict != Dict::Error => Ok(dict),
+                Outcome::Conflict(part, paths) => {
+                    conflict = Some((part, paths));
+                    Err(())
+                }
                 _ => Err(()),
             }
         });
         self.classes.local = saved_local;
         self.classes.steps = saved_steps;
-        solved.ok()
+        if let Some((part, paths)) = conflict {
+            EqLookup::Conflict(part, paths)
+        } else {
+            solved.map_or(EqLookup::None, EqLookup::Solved)
+        }
     }
 
     /// Whether `dict` for `Eq` differs from canonical structural `==` / `===`

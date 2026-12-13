@@ -65,6 +65,12 @@ let map f chunk =
 instance Eq a => Eq (Chunk a) =
   let eq x y = eq (to_list x) (to_list y)
 
+instance Ord a => Ord (Chunk a) =
+  let compare x y = compare (to_list x) (to_list y)
+
+instance Hash a => Hash (Chunk a) =
+  let hash x = hash (to_list x)
+
 instance Show a => Show (Chunk a) =
   let show x = "Chunk " ++ show (to_list x)
 

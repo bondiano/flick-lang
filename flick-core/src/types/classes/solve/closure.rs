@@ -27,88 +27,109 @@ impl Checker<'_> {
         )
     }
 
+    /// Extends an existing [`ClosedGivens`] with additional `(constraint, dict)`
+    /// entries, preserving all existing atomic and quantified assumptions.
+    pub(super) fn extend_closure(
+        &self,
+        base: &ClosedGivens,
+        extra: &[(Type, Dict)],
+    ) -> ClosedGivens {
+        let mut out = base.clone();
+        let mut path = Vec::new();
+        for (constraint, dict) in extra {
+            Self::visit_given(
+                self,
+                self.canon(constraint),
+                dict.clone(),
+                &mut path,
+                &mut out,
+            );
+        }
+        out
+    }
+
+    fn visit_given(
+        checker: &Checker<'_>,
+        g: Type,
+        dict: Dict,
+        path: &mut Vec<(String, String)>,
+        out: &mut ClosedGivens,
+    ) {
+        if let Type::Forall {
+            vars,
+            constraints,
+            body,
+        } = g
+        {
+            if matches!(body.as_ref(), Type::Forall { .. } | Type::Error) {
+                return;
+            }
+            let pass_indices: Vec<usize> = constraints
+                .iter()
+                .enumerate()
+                .filter_map(|(idx, p)| passes_dictionary(p).then_some(idx))
+                .collect();
+            let steps = if pass_indices.is_empty() {
+                Vec::new()
+            } else {
+                vec![QuantStep::Apply(pass_indices)]
+            };
+            let mut quant_path = path.clone();
+            checker.expand_quant(
+                &vars,
+                &constraints,
+                &body,
+                &dict,
+                &steps,
+                &mut quant_path,
+                &mut out.quant,
+            );
+            return;
+        }
+        if out.atomic.iter().any(|(x, _)| *x == g) {
+            return;
+        }
+        let Some(((module, name), _)) = split(&g) else {
+            out.atomic.push((g, dict));
+            return;
+        };
+        if path.iter().any(|(m, n)| m == module && n == name) {
+            return;
+        }
+        path.push((module.to_owned(), name.to_owned()));
+        let supers = checker.supers_of(&g);
+        let index = out.atomic.len();
+        out.atomic.push((g, dict));
+        for (i, s) in supers.iter().enumerate().rev() {
+            let class = super_slot(&supers, i);
+            let s = checker.canon(s);
+            let slot_dict = Dict::Super {
+                dict: Box::new(out.atomic[index].1.clone()),
+                class,
+            };
+            Self::visit_given(checker, s, slot_dict, path, out);
+        }
+        path.pop();
+    }
+
     fn closure_with<'a>(
         &self,
         givens: impl Iterator<Item = (&'a Type, Option<&'a str>)>,
     ) -> ClosedGivens {
-        fn visit(
-            checker: &Checker<'_>,
-            g: Type,
-            dict: Dict,
-            path: &mut Vec<(String, String)>,
-            out: &mut ClosedGivens,
-        ) {
-            if out.atomic.iter().any(|(x, _)| *x == g) {
-                return;
-            }
-            let Some(((module, name), _)) = split(&g) else {
-                out.atomic.push((g, dict));
-                return;
-            };
-            if path.iter().any(|(m, n)| m == module && n == name) {
-                return;
-            }
-            path.push((module.to_owned(), name.to_owned()));
-            let supers = checker.supers_of(&g);
-            let index = out.atomic.len();
-            out.atomic.push((g, dict));
-            for (i, s) in supers.iter().enumerate().rev() {
-                let class = super_slot(&supers, i);
-                let s = checker.canon(s);
-                let slot_dict = Dict::Super {
-                    dict: Box::new(out.atomic[index].1.clone()),
-                    class,
-                };
-                if let Type::Forall {
-                    vars,
-                    constraints,
-                    body,
-                } = s
-                {
-                    if matches!(body.as_ref(), Type::Forall { .. } | Type::Error) {
-                        continue;
-                    }
-                    let pass_indices: Vec<usize> = constraints
-                        .iter()
-                        .enumerate()
-                        .filter_map(|(idx, p)| passes_dictionary(p).then_some(idx))
-                        .collect();
-                    let steps = if pass_indices.is_empty() {
-                        Vec::new()
-                    } else {
-                        vec![QuantStep::Apply(pass_indices)]
-                    };
-                    let mut quant_path = path.clone();
-                    checker.expand_quant(
-                        &vars,
-                        &constraints,
-                        &body,
-                        &slot_dict,
-                        &steps,
-                        &mut quant_path,
-                        &mut out.quant,
-                    );
-                } else {
-                    visit(checker, s, slot_dict, path, out);
-                }
-            }
-            path.pop();
-        }
-
         let mut out = ClosedGivens::default();
         let mut path = Vec::new();
         for (g, name) in givens {
             if let Some((local, c)) = as_field_given(g) {
                 let c = self.canon(c);
-                visit(self, c, Dict::Field(local.to_owned()), &mut path, &mut out);
+                Self::visit_given(self, c, Dict::Field(local.to_owned()), &mut path, &mut out);
                 continue;
             }
             let g = self.canon(g);
-            let shown = name.map_or_else(|| self.show(&g), str::to_owned);
-            visit(self, g, Dict::Given(shown), &mut path, &mut out);
+            let shown = name.map_or_else(|| self.show_exact(&g), str::to_owned);
+            Self::visit_given(self, g, Dict::Given(shown), &mut path, &mut out);
         }
         for (constraint, dict) in self.classes.local.iter().rev() {
-            visit(
+            Self::visit_given(
                 self,
                 self.canon(constraint),
                 dict.clone(),
@@ -282,4 +303,49 @@ fn freshen_quant_vars(
         renamed.push(Binder::with_ownership(fresh, b.kind.clone(), b.ownership));
     }
     (renamed, subst)
+}
+
+/// All `Dict::Given` names referenced anywhere in `givens`, used to pick fresh
+/// `$qN` parameter names for nested quantified constraints.
+pub(super) fn collect_given_names(givens: &ClosedGivens) -> HashSet<String> {
+    fn walk(dict: &Dict, out: &mut HashSet<String>) {
+        match dict {
+            Dict::Given(name) => {
+                out.insert(name.clone());
+            }
+            Dict::Super { dict, .. } => walk(dict, out),
+            Dict::Lambda { params, body } => {
+                for p in params {
+                    out.insert(p.clone());
+                }
+                walk(body, out);
+            }
+            Dict::Apply { func, args } => {
+                walk(func, out);
+                for a in args {
+                    walk(a, out);
+                }
+            }
+            Dict::Instance { args, .. } | Dict::Structural { fields: args, .. } => {
+                for a in args {
+                    walk(a, out);
+                }
+            }
+            Dict::Value { .. }
+            | Dict::Opened { .. }
+            | Dict::Field(_)
+            | Dict::Primitive { .. }
+            | Dict::Site { .. }
+            | Dict::Error => {}
+        }
+    }
+
+    let mut out = HashSet::new();
+    for (_, dict) in &givens.atomic {
+        walk(dict, &mut out);
+    }
+    for q in &givens.quant {
+        walk(&q.base, &mut out);
+    }
+    out
 }

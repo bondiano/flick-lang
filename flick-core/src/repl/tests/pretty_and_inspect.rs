@@ -212,7 +212,9 @@ fn explicit_show_takes_precedence_while_deriving_show_uses_structural_printer() 
     let opt = accept(&mut session, "Some (Ok 1)");
     assert!(opt.show_fn.is_none());
 
-    // Opaque std type without explicit `Show` is recognized as opaque by TypePrintContext.
+    // Polymorphic opaque std value (`OrderedMap.empty : OrderedMap k v`) leaves
+    // `Show` constrained, so `__repl_show_fn` is skipped and TypePrintContext
+    // recognizes it as opaque; a concrete `OrderedMap Int String` uses explicit `Show`.
     accept(&mut session, "import OrderedMap");
     let om = accept(&mut session, "OrderedMap.empty");
     assert!(om.show_fn.is_none());
@@ -221,6 +223,8 @@ fn explicit_show_takes_precedence_while_deriving_show_uses_structural_printer() 
         ctx.opaque_type_name(om.value_type.as_ref().expect("OrderedMap type")),
         Some("OrderedMap".to_owned())
     );
+    let om_concrete = accept(&mut session, "OrderedMap.insert 1 \"a\" OrderedMap.empty");
+    assert_eq!(om_concrete.show_fn.as_deref(), Some("__repl_show_fn"));
 }
 
 #[test]

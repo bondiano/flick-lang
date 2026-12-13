@@ -75,6 +75,12 @@ let map f xs =
 instance Eq a => Eq (NonEmpty a) =
   let eq x y = eq (to_list x) (to_list y)
 
+instance Ord a => Ord (NonEmpty a) =
+  let compare x y = compare (to_list x) (to_list y)
+
+instance Hash a => Hash (NonEmpty a) =
+  let hash x = hash (to_list x)
+
 instance Show a => Show (NonEmpty a) =
   let show x = "NonEmpty " ++ show (to_list x)
 

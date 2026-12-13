@@ -159,6 +159,42 @@ The combinators the derive writes are values of `Schema` a program may use:
 Nothing checks that an `unsafe_` combinator's parts are those of its type:
 the derive writes them under the witness's signature.
 
+## Serializable type class
+
+`Schema.Serializable a` associates a canonical structural `Schema a` witness
+with a type via `schema_of : Schema a`. `std` provides instances for scalar
+types (`Unit`, `Bool`, `Int`, `Float`, `BigInt`, fixed-width integers and
+`Float32`, `String`, `Duration`, `BigDecimal`) and standard containers
+(`List`, `Option`, `Result`, `Chunk`, `NonEmptyChunk`, `NonEmpty`,
+`Validation`, `OrderedMap`, `OrderedSet`, `Trie`, and the wrappers of
+`Monoids`), so generic code can require property-preserving containers with
+quantified constraints:
+
+```flick
+import Schema exposing (Serializable)
+import Codec
+import Json
+
+round_trip_json :
+  forall (f : Type -> Type) a.
+    (forall x. Serializable x => Serializable (f x), Serializable a) =>
+    f a -> Result SchemaError (f a)
+let round_trip_json value =
+  let codec = Codec.json Schema.schema_of
+  do {
+    wire <- Codec.encode_result codec value
+    parsed <- Json.parse (Json.stringify wire)
+    Codec.decode_result codec parsed
+  }
+```
+
+`Serializable` only guarantees that a structural `Schema` witness exists for
+codecs such as `Codec.json` and `Codec.fln`. By itself, this contract does
+not guarantee binary wire-format stability across versions, serializability
+of closures or functions, or cross-runtime portability; `Redacted`,
+functions, `Ref`, lazy `Seq`, and scoped resources intentionally have no
+`Serializable` instance.
+
 ## The codec DSL
 
 A `codec` block is the plugin `codec` of `std`, which a file imports from

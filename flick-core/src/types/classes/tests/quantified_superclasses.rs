@@ -11,6 +11,18 @@ fn error_codes(modules: &[(&str, &str)]) -> Vec<(Code, String)> {
         .collect()
 }
 
+fn has_lambda(dict: &Dict) -> bool {
+    match dict {
+        Dict::Lambda { .. } => true,
+        Dict::Super { dict, .. } => has_lambda(dict),
+        Dict::Apply { func, args } => has_lambda(func) || args.iter().any(has_lambda),
+        Dict::Instance { args, .. } | Dict::Structural { fields: args, .. } => {
+            args.iter().any(has_lambda)
+        }
+        _ => false,
+    }
+}
+
 fn has_apply(dict: &Dict) -> bool {
     match dict {
         Dict::Apply { .. } => true,
@@ -292,38 +304,7 @@ instance R BoxA =
 }
 
 #[test]
-fn quantified_constraints_rejected_outside_superclass_position_and_paterson_enforced() {
-    let in_fn = r"
-module Trans.BadFn exposing (f)
-
-f : (forall m. Monad m => Monad (t m)) => Int -> Int
-let f x = x
-";
-    assert!(
-        error_codes(&[("Trans.BadFn", in_fn)])
-            .iter()
-            .any(|(c, _)| *c == codes::T002),
-        "quantified constraint in function signature must emit T002"
-    );
-
-    let in_inst = r#"
-module Trans.BadInst exposing (Tag(..))
-
-class Tag a =
-  tag : a -> String
-
-type Wrap (t : (Type -> Type) -> Type -> Type) = Wrap Int
-
-instance (forall m. Monad m => Monad (t m)) => Tag (Wrap t) =
-  let tag _ = "x"
-"#;
-    assert!(
-        error_codes(&[("Trans.BadInst", in_inst)])
-            .iter()
-            .any(|(c, _)| *c == codes::T002),
-        "quantified constraint in instance context must emit T002"
-    );
-
+fn quantified_constraints_validate_positions_nesting_and_paterson() {
     let in_gadt = r"
 module Trans.BadGadt exposing (Box(..))
 
@@ -348,6 +329,153 @@ class (forall m. Monad (t m) => Monad (t m)) => Grow t =
             .iter()
             .any(|(c, _)| *c == codes::C007),
         "non-shrinking quantified superclass premise must emit C007"
+    );
+
+    let non_terminating_inst = r"
+module Trans.BadInstPaterson exposing (Wrap(..))
+
+type Wrap (f : Type -> Type) = Wrap (f Int)
+
+instance (forall a. Eq a => Eq (List (f a))) => Eq (Wrap f) =
+  let eq (Wrap _) (Wrap _) = true
+";
+    assert!(
+        error_codes(&[("Trans.BadInstPaterson", non_terminating_inst)])
+            .iter()
+            .any(|(c, _)| *c == codes::C007),
+        "non-shrinking quantified constraint in instance context must emit C007"
+    );
+
+    let nested_in_sig = r"
+module Trans.NestedQuant exposing (bad)
+
+bad : (forall a. (forall b. Eq b => Eq (g b)) => Eq (f a)) => f Int -> Bool
+let bad _ = true
+";
+    assert!(
+        error_codes(&[("Trans.NestedQuant", nested_in_sig)])
+            .iter()
+            .any(|(c, _)| *c == codes::T002),
+        "nested quantified constraint in signature must emit T002"
+    );
+
+    let forbidden_head = r"
+module Trans.ForbiddenHead exposing (bad)
+
+bad : (forall a. Eq a => Dup (f a)) => f Int -> Bool
+let bad _ = true
+";
+    assert!(
+        error_codes(&[("Trans.ForbiddenHead", forbidden_head)])
+            .iter()
+            .any(|(c, _)| *c == codes::C012),
+        "compiler-owned head in quantified signature constraint must emit C012"
+    );
+}
+
+#[test]
+fn quantified_constraints_rose_tree_eq_ord_show_and_generic_containers_across_modules() {
+    let tree_mod = r#"
+module Tree.Def exposing (Tree(..), same_nested, forward_eq)
+
+type Tree (f : Type -> Type) a =
+  Node a (f (Tree f a))
+
+instance (Eq a, forall b. Eq b => Eq (f b)) => Eq (Tree f a) =
+  let eq (Node x xs) (Node y ys) = eq x y && eq xs ys
+
+instance (Ord a, forall b. Eq b => Eq (f b), forall b. Ord b => Ord (f b)) => Ord (Tree f a) =
+  let compare (Node x xs) (Node y ys) =
+    match compare x y with
+    | EQ -> compare xs ys
+    | o -> o
+
+instance (Show a, forall b. Show b => Show (f b)) => Show (Tree f a) =
+  let show (Node x xs) = "Node " ++ show x ++ " " ++ show xs
+
+same_nested : (forall a. Eq a => Eq (f a)) => f (Option Int) -> f (Option Int) -> Bool
+let same_nested xs ys = xs == ys
+
+forward_eq : (forall a. Eq a => Eq (f a)) => Tree f Int -> Tree f Int -> Bool
+let forward_eq a b = a == b
+"#;
+    let use_mod = r"
+module Tree.Use exposing (check_trees)
+
+import Tree.Def exposing (Tree(..), same_nested, forward_eq)
+
+check_trees : Bool
+let check_trees =
+  let t1 : Tree List Int = Node 1 [Node 2 [], Node 3 []]
+  let t2 : Tree List Int = Node 1 [Node 2 [], Node 4 []]
+  let o1 : Tree Option Int = Node 1 (Some (Node 2 None))
+  let o2 : Tree Option Int = Node 1 (Some (Node 2 None))
+  let nested : Tree List (Tree Option Int) = Node o1 [Node o2 []]
+  let s = show t1
+  t1 != t2 && compare t1 t2 == LT && o1 == o2 && nested == nested && same_nested [Some 1] [Some 1] && forward_eq t1 t1 && s == s
+";
+    let (def_diags, def_dicts) = check_all(&[("Tree.Def", tree_mod)]);
+    let def_errors: Vec<_> = def_diags
+        .into_iter()
+        .filter(|d| d.severity == Severity::Error)
+        .collect();
+    assert!(
+        def_errors.is_empty(),
+        "rose tree module must check cleanly: {def_errors:?}"
+    );
+    assert!(
+        def_dicts.iter().any(has_apply),
+        "expected Dict::Apply inside Tree.Def for quantified container elimination: {def_dicts:?}"
+    );
+    let (diags, dicts) = check_all(&[("Tree.Def", tree_mod), ("Tree.Use", use_mod)]);
+    let errors: Vec<_> = diags
+        .into_iter()
+        .filter(|d| d.severity == Severity::Error)
+        .collect();
+    assert!(
+        errors.is_empty(),
+        "rose tree with Eq/Ord/Show quantified constraints must check cleanly across modules: {errors:?}"
+    );
+    assert!(
+        dicts.iter().any(has_lambda),
+        "expected Dict::Lambda at Tree.Use call sites for quantified container introduction: {dicts:?}"
+    );
+}
+
+#[test]
+fn quantified_constraint_rejects_non_preserving_container_and_global_overlap() {
+    let missing_container = r"
+module Tree.NoEq exposing (bad)
+
+type OpaqueBox a = OpaqueBox a
+
+same_box : (forall a. Eq a => Eq (f a)) => f Int -> f Int -> Bool
+let same_box x y = x == y
+
+bad : Bool
+let bad = same_box (OpaqueBox 1) (OpaqueBox 1)
+";
+    let errs = error_codes(&[("Tree.NoEq", missing_container)]);
+    assert!(
+        errs.iter().any(|(c, _)| *c == codes::C001),
+        "non-Eq container passed to quantified Eq constraint must emit C001: {errs:?}"
+    );
+
+    let overlap_global = r"
+module Tree.OverlapGlobal exposing (bad)
+
+type Box a = Box a
+
+instance Eq a => Eq (Box a) =
+  let eq (Box x) (Box y) = x == y
+
+bad : (forall a. Eq a => Eq (Box a)) => Box Int -> Box Int -> Bool
+let bad x y = x == y
+";
+    let errs = error_codes(&[("Tree.OverlapGlobal", overlap_global)]);
+    assert!(
+        errs.iter().any(|(c, _)| *c == codes::C003),
+        "direct quantified given overlapping global instance must emit C003: {errs:?}"
     );
 }
 
