@@ -178,6 +178,9 @@ fn collect_opt_slices(repr: &OptRepr, direction: ListConvDirection, out: &mut Ve
     match repr {
         OptRepr::Flag(OptPayload::List(elem)) => out.push(format!("[]{}", elem.go_type())),
         OptRepr::Flag(OptPayload::Nested(inner)) => collect_opt_slices(inner, direction, out),
+        OptRepr::Flag(OptPayload::Record(rec)) if direction == ListConvDirection::Unbox => {
+            collect_record_slices(rec, out);
+        }
         OptRepr::Flag(OptPayload::Tuple(tup)) => {
             collect_eager_list_slices(&GoType::Tuple((**tup).clone()), direction, out);
         }

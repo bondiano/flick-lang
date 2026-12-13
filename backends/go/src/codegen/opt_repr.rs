@@ -9,6 +9,7 @@ use super::adt::align_up;
 use super::arith::Native;
 use super::go_type::{GoType, MAX_LAYOUT_DEPTH, TypeDecls, unfold_head};
 use super::layout::{Code, call};
+use super::record::RecordShape;
 use super::tuple::{TupleShape, could_be_go_type_under_subst, is_ordering_type};
 
 /// Which `Option` constructor a [`Constructor`] is, if any.
@@ -29,6 +30,8 @@ pub(super) enum OptPayload {
     /// Concrete payload whose Go type is `flickrt.Value` and may hold `nil`
     /// (for example `Unknown`, `JsValue`, opaque foreign types, or aliases).
     Value,
+    /// Closed record carried by value as `R_...`.
+    Record(Box<RecordShape>),
     /// Concrete tuple carried by value as `Tup_...`.
     Tuple(Box<TupleShape>),
     /// Concrete `List T` carried as a Go slice `[]T` (`Opt[[]T]` distinguishes
@@ -47,6 +50,7 @@ impl OptPayload {
             OptPayload::BigInt => "*big.Int".to_owned(),
             OptPayload::Ordering => "int8".to_owned(),
             OptPayload::Value => "flickrt.Value".to_owned(),
+            OptPayload::Record(r) => r.go_type(),
             OptPayload::Tuple(t) => t.go_type(),
             OptPayload::List(elem) => format!("[]{}", elem.go_type()),
             OptPayload::Nested(inner) => inner.go_type(),
@@ -60,6 +64,7 @@ impl OptPayload {
             OptPayload::Float | OptPayload::BigInt => (8, 8),
             OptPayload::String | OptPayload::Value => (16, 8),
             OptPayload::List(_) => (24, 8),
+            OptPayload::Record(r) => r.size_align(),
             OptPayload::Tuple(t) => t.size_align(),
             OptPayload::Nested(inner) => inner.size_align(),
         }
@@ -85,7 +90,6 @@ const NON_NIL_LANG: &[Lang] = &[
     Lang::Bytes,
     Lang::Seq,
     Lang::Ref,
-    Lang::Field,
     Lang::Schema,
     Lang::Url,
     Lang::PureCodec,
@@ -152,7 +156,11 @@ impl OptRepr {
                 }
                 Some(OptRepr::RefSentinel)
             }
-            IrType::Record { .. } | IrType::Fun { .. } => Some(OptRepr::RefSentinel),
+            IrType::Record { .. } => {
+                let rec = RecordShape::of_depth(lang, decls, Some(&unfolded), depth + 1)?;
+                Some(OptRepr::Flag(OptPayload::Record(Box::new(rec))))
+            }
+            IrType::Fun { .. } => Some(OptRepr::RefSentinel),
             IrType::Named { module, name, args } => {
                 if lang.is(Lang::Option, module, name) {
                     if args.len() != 1 {
@@ -173,7 +181,10 @@ impl OptRepr {
                     }
                     return Some(OptRepr::RefSentinel);
                 }
-                if lang.is(Lang::Errors, module, name) || lang.is(Lang::ServiceImpl, module, name) {
+                if lang.is(Lang::Errors, module, name)
+                    || lang.is(Lang::ServiceImpl, module, name)
+                    || lang.is(Lang::Field, module, name)
+                {
                     return None;
                 }
                 if args.is_empty() {
@@ -218,6 +229,7 @@ impl OptRepr {
 
     pub(super) fn visit_go_types(&self, f: &mut impl FnMut(&GoType)) {
         match self {
+            OptRepr::Flag(OptPayload::Record(r)) => f(&GoType::Record((**r).clone())),
             OptRepr::Flag(OptPayload::Tuple(t)) => f(&GoType::Tuple((**t).clone())),
             OptRepr::Flag(OptPayload::List(elem)) => f(elem),
             OptRepr::Flag(OptPayload::Nested(inner)) => inner.visit_go_types(f),
@@ -243,6 +255,7 @@ impl OptRepr {
             OptRepr::Flag(OptPayload::String) => Some(GoType::Scalar(Native::String)),
             OptRepr::Flag(OptPayload::BigInt) => Some(GoType::Scalar(Native::BigInt)),
             OptRepr::Flag(OptPayload::Ordering) => Some(GoType::Ordering),
+            OptRepr::Flag(OptPayload::Record(r)) => Some(GoType::Record((**r).clone())),
             OptRepr::Flag(OptPayload::Tuple(t)) => Some(GoType::Tuple((**t).clone())),
             OptRepr::Flag(OptPayload::List(elem)) => Some(GoType::List(elem.clone())),
             OptRepr::Flag(OptPayload::Nested(inner)) => Some(GoType::Opt((**inner).clone())),
@@ -257,6 +270,7 @@ impl OptRepr {
             | OptRepr::Flag(
                 OptPayload::Float | OptPayload::BigInt | OptPayload::Value | OptPayload::List(_),
             ) => false,
+            OptRepr::Flag(OptPayload::Record(r)) => r.is_go_comparable(),
             OptRepr::Flag(OptPayload::Tuple(t)) => t.is_go_comparable(),
             OptRepr::Flag(OptPayload::Nested(inner)) => inner.is_go_comparable(),
         }
@@ -273,6 +287,7 @@ impl OptRepr {
                 | OptPayload::BigInt
                 | OptPayload::Ordering,
             ) => false,
+            OptRepr::Flag(OptPayload::Record(r)) => r.contains_value(),
             OptRepr::Flag(OptPayload::Tuple(t)) => t.contains_value(),
             OptRepr::Flag(OptPayload::List(elem)) => elem.contains_value(),
             OptRepr::Flag(OptPayload::Nested(inner)) => inner.contains_value(),
@@ -287,6 +302,7 @@ impl OptRepr {
             ) => true,
             OptRepr::BoolSentinel
             | OptRepr::Flag(OptPayload::Int | OptPayload::Float | OptPayload::Ordering) => false,
+            OptRepr::Flag(OptPayload::Record(r)) => r.has_pointers(),
             OptRepr::Flag(OptPayload::Tuple(t)) => t.has_pointers(),
             OptRepr::Flag(OptPayload::Nested(inner)) => inner.has_pointers(),
         }

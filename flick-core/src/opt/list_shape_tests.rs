@@ -316,7 +316,7 @@ shown : Option Mon -> String\nlet shown m =\n  match m with\n  | Some { name; hp
     let second = go_fn(&go, "second");
     assert_eq!(second.matches("F_App__note(").count(), 1, "{second}");
     assert!(
-        second.contains("return flickrt.SomeRef(R_hp_name_"),
+        second.contains("return flickrt.Opt[R_hp_name_") && second.contains("Ok: true}"),
         "{second}"
     );
 }

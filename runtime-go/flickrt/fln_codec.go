@@ -34,7 +34,7 @@ func SchemaFlnCodec(s Value) Value { return &flnCodec{s: sch(s)} }
 type flnCodec struct{ s *Schema }
 
 func (c *flnCodec) accepts(in Value) bool {
-	_, ok := in.(*Data)
+	_, ok := in.(Constructed)
 	return ok
 }
 
@@ -42,18 +42,18 @@ func flnSuffixTag(opt Value) string {
 	if !IsSome(opt) {
 		return ""
 	}
-	if d, ok := UnwrapSome(opt).(*Data); ok {
-		return d.Tag
+	if c, ok := UnwrapSome(opt).(Constructed); ok {
+		return c.TagName()
 	}
 	return ""
 }
 
 func describeFlnValue(v Value) string {
-	d, ok := v.(*Data)
+	c, ok := v.(Constructed)
 	if !ok {
 		return "a non-FLN value"
 	}
-	switch d.Tag {
+	switch c.TagName() {
 	case flnUnitTag:
 		return "()"
 	case flnBoolTag:
@@ -73,8 +73,9 @@ func describeFlnValue(v Value) string {
 	case flnRecordTag:
 		return "Record"
 	case flnConstructorTag:
-		if len(d.Fields()) >= 2 {
-			if name, ok := d.Fields()[1].(string); ok {
+		fs := c.Fields()
+		if len(fs) >= 2 {
+			if name, ok := fs[1].(string); ok {
 				return name
 			}
 		}
@@ -87,19 +88,23 @@ func flnOptionSuffix(sufTag string) Value {
 	if sufTag == "" {
 		return None
 	}
-	return Some(Nullary(sufTag))
+	return Some(Construct(sufTag))
 }
 
 func flnDecodeBoundedInt(in Value, label, wantSuf string, min, max *big.Int) (*big.Int, []issue) {
-	d, ok := in.(*Data)
-	if !ok || d.Tag != flnIntTag || len(d.Fields()) < 2 {
+	c, ok := in.(Constructed)
+	if !ok || c.TagName() != flnIntTag {
 		return nil, fail("expected " + label + ", got " + describeFlnValue(in))
 	}
-	n, ok := d.Fields()[0].(*big.Int)
+	fs := c.Fields()
+	if len(fs) < 2 {
+		return nil, fail("expected " + label + ", got " + describeFlnValue(in))
+	}
+	n, ok := fs[0].(*big.Int)
 	if !ok {
 		return nil, fail("expected " + label + ", got " + describeFlnValue(in))
 	}
-	suf := flnSuffixTag(d.Fields()[1])
+	suf := flnSuffixTag(fs[1])
 	if suf != "" && suf != wantSuf {
 		return nil, fail("expected " + label + " suffix, got mismatched numeric suffix")
 	}
@@ -137,18 +142,18 @@ func decodeFlnSchema(fb *Fiber, s *Schema, in Value) (Value, []issue) {
 	s = s.resolved()
 	switch s.kind {
 	case kindUnit:
-		if d, ok := in.(*Data); ok && d.Tag == flnUnitTag {
+		if c, ok := in.(Constructed); ok && c.TagName() == flnUnitTag {
 			return Unit, nil
 		}
 		return nil, fail("expected (), got " + describeFlnValue(in))
 	case kindBool:
-		if d, ok := in.(*Data); ok && d.Tag == flnBoolTag {
-			return d.Fields()[0].(bool), nil
+		if c, ok := in.(Constructed); ok && c.TagName() == flnBoolTag {
+			return c.Fields()[0].(bool), nil
 		}
 		return nil, fail("expected a boolean, got " + describeFlnValue(in))
 	case kindString:
-		if d, ok := in.(*Data); ok && d.Tag == flnStringTag {
-			return d.Fields()[0].(string), nil
+		if c, ok := in.(Constructed); ok && c.TagName() == flnStringTag {
+			return c.Fields()[0].(string), nil
 		}
 		return nil, fail("expected a string, got " + describeFlnValue(in))
 	case kindInt:
@@ -200,46 +205,56 @@ func decodeFlnSchema(fb *Fiber, s *Schema, in Value) (Value, []issue) {
 		}
 		return n.Uint64(), nil
 	case kindBigint:
-		if d, ok := in.(*Data); ok && d.Tag == flnBigIntTag {
-			return d.Fields()[0].(*big.Int), nil
+		if c, ok := in.(Constructed); ok && c.TagName() == flnBigIntTag {
+			return c.Fields()[0].(*big.Int), nil
 		}
 		return nil, fail("expected a BigInt, got " + describeFlnValue(in))
 	case kindNumber:
-		if d, ok := in.(*Data); ok {
-			if d.Tag == flnFloatTag && flnSuffixTag(d.Fields()[1]) == "" {
-				x := d.Fields()[0].(float64)
-				if !math.IsNaN(x) && !math.IsInf(x, 0) {
-					return x, nil
+		if c, ok := in.(Constructed); ok {
+			switch c.TagName() {
+			case flnFloatTag:
+				fs := c.Fields()
+				if flnSuffixTag(fs[1]) == "" {
+					x := fs[0].(float64)
+					if !math.IsNaN(x) && !math.IsInf(x, 0) {
+						return x, nil
+					}
+					return nil, fail("expected a finite number")
 				}
-				return nil, fail("expected a finite number")
-			}
-			if d.Tag == flnIntTag && flnSuffixTag(d.Fields()[1]) == "" {
-				x, _ := new(big.Float).SetInt(d.Fields()[0].(*big.Int)).Float64()
-				if !math.IsNaN(x) && !math.IsInf(x, 0) {
-					return x, nil
+			case flnIntTag:
+				fs := c.Fields()
+				if flnSuffixTag(fs[1]) == "" {
+					x, _ := new(big.Float).SetInt(fs[0].(*big.Int)).Float64()
+					if !math.IsNaN(x) && !math.IsInf(x, 0) {
+						return x, nil
+					}
+					return nil, fail("expected a finite number")
 				}
-				return nil, fail("expected a finite number")
 			}
 		}
 		return nil, fail("expected a finite number, got " + describeFlnValue(in))
 	case kindFloat32:
-		if d, ok := in.(*Data); ok {
-			if d.Tag == flnFloatTag {
-				suf := flnSuffixTag(d.Fields()[1])
+		if c, ok := in.(Constructed); ok {
+			switch c.TagName() {
+			case flnFloatTag:
+				fs := c.Fields()
+				suf := flnSuffixTag(fs[1])
 				if suf == "" || suf == flnSufF32Tag {
-					f := float32(d.Fields()[0].(float64))
+					f := float32(fs[0].(float64))
 					if !math.IsNaN(float64(f)) && !math.IsInf(float64(f), 0) {
 						return f, nil
 					}
 					return nil, fail("expected a finite Float32")
 				}
-			}
-			if d.Tag == flnIntTag && flnSuffixTag(d.Fields()[1]) == "" {
-				f := ToFloat32(d.Fields()[0]).(float32)
-				if !math.IsNaN(float64(f)) && !math.IsInf(float64(f), 0) {
-					return f, nil
+			case flnIntTag:
+				fs := c.Fields()
+				if flnSuffixTag(fs[1]) == "" {
+					f := ToFloat32(fs[0]).(float32)
+					if !math.IsNaN(float64(f)) && !math.IsInf(float64(f), 0) {
+						return f, nil
+					}
+					return nil, fail("expected a finite Float32")
 				}
-				return nil, fail("expected a finite Float32")
 			}
 		}
 		return nil, fail("expected a Float32, got " + describeFlnValue(in))
@@ -250,11 +265,11 @@ func decodeFlnSchema(fb *Fiber, s *Schema, in Value) (Value, []issue) {
 	case kindRedacted:
 		return nil, fail("a Redacted value has no FLN form without an explicit policy")
 	case kindList:
-		d, ok := in.(*Data)
-		if !ok || d.Tag != flnListTag {
+		c, ok := in.(Constructed)
+		if !ok || c.TagName() != flnListTag {
 			return nil, fail("expected a list, got " + describeFlnValue(in))
 		}
-		xs := List(d.Fields()[0])
+		xs := List(c.Fields()[0])
 		out := make([]Value, len(xs))
 		for i, x := range xs {
 			v, issues := decodeFlnSchema(fb, s.item, x)
@@ -265,11 +280,11 @@ func decodeFlnSchema(fb *Fiber, s *Schema, in Value) (Value, []issue) {
 		}
 		return out, nil
 	case kindTuple:
-		d, ok := in.(*Data)
-		if !ok || d.Tag != flnTupleTag {
+		c, ok := in.(Constructed)
+		if !ok || c.TagName() != flnTupleTag {
 			return nil, fail("expected a tuple of " + strconv.Itoa(len(s.items)) + ", got " + describeFlnValue(in))
 		}
-		xs := List(d.Fields()[0])
+		xs := List(c.Fields()[0])
 		out := make([]Value, len(s.items))
 		for i, item := range s.items {
 			if i >= len(xs) {
@@ -286,12 +301,13 @@ func decodeFlnSchema(fb *Fiber, s *Schema, in Value) (Value, []issue) {
 		}
 		return out, nil
 	case kindOption:
-		d, ok := in.(*Data)
-		if !ok || d.Tag != flnConstructorTag {
+		c, ok := in.(Constructed)
+		if !ok || c.TagName() != flnConstructorTag {
 			return nil, fail("expected None or Some, got " + describeFlnValue(in))
 		}
-		name := d.Fields()[1].(string)
-		args := List(d.Fields()[2])
+		fs := c.Fields()
+		name := fs[1].(string)
+		args := List(fs[2])
 		if name == "None" && len(args) == 0 {
 			return None, nil
 		}
@@ -304,12 +320,13 @@ func decodeFlnSchema(fb *Fiber, s *Schema, in Value) (Value, []issue) {
 		}
 		return nil, fail("expected None or Some, got " + name)
 	case kindResult:
-		d, ok := in.(*Data)
-		if !ok || d.Tag != flnConstructorTag {
+		c, ok := in.(Constructed)
+		if !ok || c.TagName() != flnConstructorTag {
 			return nil, fail("expected Ok or Err, got " + describeFlnValue(in))
 		}
-		name := d.Fields()[1].(string)
-		args := List(d.Fields()[2])
+		fs := c.Fields()
+		name := fs[1].(string)
+		args := List(fs[2])
 		if name == "Ok" && len(args) == 1 {
 			v, issues := decodeFlnSchema(fb, s.items[1], args[0])
 			if issues != nil {
@@ -326,11 +343,11 @@ func decodeFlnSchema(fb *Fiber, s *Schema, in Value) (Value, []issue) {
 		}
 		return nil, fail("expected Ok or Err, got " + name)
 	case kindRecord:
-		d, ok := in.(*Data)
-		if !ok || d.Tag != flnRecordTag {
+		c, ok := in.(Constructed)
+		if !ok || c.TagName() != flnRecordTag {
 			return nil, fail("expected a record, got " + describeFlnValue(in))
 		}
-		pairs := List(d.Fields()[0])
+		pairs := List(c.Fields()[0])
 		byKey := make(map[string]Value, len(pairs))
 		order := make([]string, 0, len(pairs))
 		for _, p := range pairs {
@@ -365,12 +382,13 @@ func decodeFlnSchema(fb *Fiber, s *Schema, in Value) (Value, []issue) {
 		}
 		return shaped(s.keys, s.pos, fields), nil
 	case kindAdt:
-		d, ok := in.(*Data)
-		if !ok || d.Tag != flnConstructorTag {
+		c, ok := in.(Constructed)
+		if !ok || c.TagName() != flnConstructorTag {
 			return nil, fail("expected a constructor, got " + describeFlnValue(in))
 		}
-		name := d.Fields()[1].(string)
-		args := List(d.Fields()[2])
+		fs := c.Fields()
+		name := fs[1].(string)
+		args := List(fs[2])
 		for at, v := range s.variants {
 			if v.Name != name {
 				continue
@@ -405,11 +423,15 @@ func decodeFlnSchema(fb *Fiber, s *Schema, in Value) (Value, []issue) {
 	case kindCustom:
 		if e, ok := s.jsonOf().(*enumCodec); ok {
 			if e.adt != nil {
-				d, ok := in.(*Data)
-				if !ok || d.Tag != flnConstructorTag || len(List(d.Fields()[2])) != 0 {
+				c, ok := in.(Constructed)
+				if !ok || c.TagName() != flnConstructorTag {
 					return nil, fail("expected an enum constructor, got " + describeFlnValue(in))
 				}
-				name := d.Fields()[1].(string)
+				fs := c.Fields()
+				if len(List(fs[2])) != 0 {
+					return nil, fail("expected an enum constructor, got " + describeFlnValue(in))
+				}
+				name := fs[1].(string)
 				for i, v := range e.adt.variants {
 					if v.Name == name {
 						return e.values[i], nil
@@ -435,41 +457,41 @@ func encodeFlnSchema(fb *Fiber, s *Schema, v Value) (Value, []issue) {
 	s = s.resolved()
 	switch s.kind {
 	case kindUnit:
-		return Nullary(flnUnitTag), nil
+		return Construct(flnUnitTag), nil
 	case kindBool:
-		return NewData(flnBoolTag, v.(bool)), nil
+		return Construct(flnBoolTag, v.(bool)), nil
 	case kindString:
-		return NewData(flnStringTag, v.(string)), nil
+		return Construct(flnStringTag, v.(string)), nil
 	case kindInt:
-		return NewData(flnIntTag, big.NewInt(int64(v.(int32))), None), nil
+		return Construct(flnIntTag, big.NewInt(int64(v.(int32))), None), nil
 	case kindInt8:
-		return NewData(flnIntTag, big.NewInt(int64(v.(int8))), flnOptionSuffix(flnSufI8Tag)), nil
+		return Construct(flnIntTag, big.NewInt(int64(v.(int8))), flnOptionSuffix(flnSufI8Tag)), nil
 	case kindInt16:
-		return NewData(flnIntTag, big.NewInt(int64(v.(int16))), flnOptionSuffix(flnSufI16Tag)), nil
+		return Construct(flnIntTag, big.NewInt(int64(v.(int16))), flnOptionSuffix(flnSufI16Tag)), nil
 	case kindInt64:
-		return NewData(flnIntTag, big.NewInt(v.(int64)), flnOptionSuffix(flnSufI64Tag)), nil
+		return Construct(flnIntTag, big.NewInt(v.(int64)), flnOptionSuffix(flnSufI64Tag)), nil
 	case kindUInt8:
-		return NewData(flnIntTag, new(big.Int).SetUint64(uint64(v.(uint8))), flnOptionSuffix(flnSufU8Tag)), nil
+		return Construct(flnIntTag, new(big.Int).SetUint64(uint64(v.(uint8))), flnOptionSuffix(flnSufU8Tag)), nil
 	case kindUInt16:
-		return NewData(flnIntTag, new(big.Int).SetUint64(uint64(v.(uint16))), flnOptionSuffix(flnSufU16Tag)), nil
+		return Construct(flnIntTag, new(big.Int).SetUint64(uint64(v.(uint16))), flnOptionSuffix(flnSufU16Tag)), nil
 	case kindUInt32:
-		return NewData(flnIntTag, new(big.Int).SetUint64(uint64(v.(uint32))), flnOptionSuffix(flnSufU32Tag)), nil
+		return Construct(flnIntTag, new(big.Int).SetUint64(uint64(v.(uint32))), flnOptionSuffix(flnSufU32Tag)), nil
 	case kindUInt64:
-		return NewData(flnIntTag, new(big.Int).SetUint64(v.(uint64)), flnOptionSuffix(flnSufU64Tag)), nil
+		return Construct(flnIntTag, new(big.Int).SetUint64(v.(uint64)), flnOptionSuffix(flnSufU64Tag)), nil
 	case kindBigint:
-		return NewData(flnBigIntTag, v.(*big.Int)), nil
+		return Construct(flnBigIntTag, v.(*big.Int)), nil
 	case kindNumber:
 		x := v.(float64)
 		if math.IsNaN(x) || math.IsInf(x, 0) {
 			return nil, fail(ShowNumber(x) + " has no FLN form")
 		}
-		return NewData(flnFloatTag, x, None), nil
+		return Construct(flnFloatTag, x, None), nil
 	case kindFloat32:
 		x := float64(v.(float32))
 		if math.IsNaN(x) || math.IsInf(x, 0) {
 			return nil, fail(ShowNumber(x) + " has no FLN form")
 		}
-		return NewData(flnFloatTag, x, flnOptionSuffix(flnSufF32Tag)), nil
+		return Construct(flnFloatTag, x, flnOptionSuffix(flnSufF32Tag)), nil
 	case kindNever:
 		return nil, fail("expected nothing (Never)")
 	case kindUnknown:
@@ -486,7 +508,7 @@ func encodeFlnSchema(fb *Fiber, s *Schema, v Value) (Value, []issue) {
 			}
 			out[i] = e
 		}
-		return NewData(flnListTag, out), nil
+		return Construct(flnListTag, out), nil
 	case kindTuple:
 		xs := List(v)
 		out := make([]Value, len(s.items))
@@ -497,29 +519,29 @@ func encodeFlnSchema(fb *Fiber, s *Schema, v Value) (Value, []issue) {
 			}
 			out[i] = e
 		}
-		return NewData(flnTupleTag, out), nil
+		return Construct(flnTupleTag, out), nil
 	case kindOption:
 		if !IsSome(v) {
-			return NewData(flnConstructorTag, []Value{}, "None", []Value{}), nil
+			return Construct(flnConstructorTag, []Value{}, "None", []Value{}), nil
 		}
 		e, issues := encodeFlnSchema(fb, s.item, UnwrapSome(v))
 		if issues != nil {
 			return nil, issues
 		}
-		return NewData(flnConstructorTag, []Value{}, "Some", []Value{e}), nil
+		return Construct(flnConstructorTag, []Value{}, "Some", []Value{e}), nil
 	case kindResult:
 		if isOk(v) {
 			e, issues := encodeFlnSchema(fb, s.items[1], value(v))
 			if issues != nil {
 				return nil, under("ok", issues)
 			}
-			return NewData(flnConstructorTag, []Value{}, "Ok", []Value{e}), nil
+			return Construct(flnConstructorTag, []Value{}, "Ok", []Value{e}), nil
 		}
 		e, issues := encodeFlnSchema(fb, s.items[0], value(v))
 		if issues != nil {
 			return nil, under("err", issues)
 		}
-		return NewData(flnConstructorTag, []Value{}, "Err", []Value{e}), nil
+		return Construct(flnConstructorTag, []Value{}, "Err", []Value{e}), nil
 	case kindRecord:
 		r := AsRecord(v)
 		out := make([]Value, len(s.labels))
@@ -530,7 +552,7 @@ func encodeFlnSchema(fb *Fiber, s *Schema, v Value) (Value, []issue) {
 			}
 			out[i] = []Value{l, e}
 		}
-		return NewData(flnRecordTag, out), nil
+		return Construct(flnRecordTag, out), nil
 	case kindAdt:
 		tag, fields := tagName(v), fieldsIn(v)
 		for at, variant := range s.variants {
@@ -545,7 +567,7 @@ func encodeFlnSchema(fb *Fiber, s *Schema, v Value) (Value, []issue) {
 				}
 				args[i] = e
 			}
-			return NewData(flnConstructorTag, []Value{}, variant.Name, args), nil
+			return Construct(flnConstructorTag, []Value{}, variant.Name, args), nil
 		}
 		return nil, fail("expected a variant")
 	case kindRefined:
@@ -560,7 +582,7 @@ func encodeFlnSchema(fb *Fiber, s *Schema, v Value) (Value, []issue) {
 				return nil, fail("expected an enum value")
 			}
 			if e.adt != nil {
-				return NewData(flnConstructorTag, []Value{}, e.adt.variants[i].Name, []Value{}), nil
+				return Construct(flnConstructorTag, []Value{}, e.adt.variants[i].Name, []Value{}), nil
 			}
 			return encodeFlnSchema(fb, e.schema, v)
 		}

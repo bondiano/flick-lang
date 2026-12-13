@@ -4,10 +4,9 @@ use flick_pretty::{Document, DocumentArena, docvec};
 
 use super::go_type::{OptPayload, OptRepr};
 use super::layout::call;
-use super::list_typed::{
-    list_box_expr, list_cmp_expr, list_eq_expr, list_equal_with_expr, list_hash_expr,
-    list_show_expr, list_unbox_expr,
-};
+use super::list_typed::{list_box_expr, list_eq_expr, list_equal_with_expr, list_unbox_expr};
+use super::slot_ops::record_inline_equal_with;
+pub(super) use super::slot_opt_derive::{opt_cmp_expr, opt_hash_expr, opt_show_expr};
 
 impl OptRepr {
     pub(super) fn box_doc<'a>(&self, a: &'a DocumentArena<'a>, v: Document<'a>) -> Document<'a> {
@@ -20,6 +19,7 @@ impl OptRepr {
             OptRepr::Flag(OptPayload::BigInt) => call(a, "flickrt.BoxOptBigInt", [v]),
             OptRepr::Flag(OptPayload::Ordering) => call(a, "flickrt.BoxOptOrdering", [v]),
             OptRepr::Flag(OptPayload::Value) => call(a, "flickrt.BoxOptValue", [v]),
+            OptRepr::Flag(OptPayload::Record(_)) => call(a, "flickrt.BoxOptAny", [v]),
             OptRepr::Flag(OptPayload::Tuple(t)) => {
                 call(a, "flickrt.BoxOpt", [v, a.text(a.alloc_str(&t.box_fn()))])
             }
@@ -48,6 +48,11 @@ impl OptRepr {
             OptRepr::Flag(OptPayload::BigInt) => call(a, "flickrt.AsOptBigInt", [v]),
             OptRepr::Flag(OptPayload::Ordering) => call(a, "flickrt.AsOptOrdering", [v]),
             OptRepr::Flag(OptPayload::Value) => call(a, "flickrt.AsOptValue", [v]),
+            OptRepr::Flag(OptPayload::Record(r)) => call(
+                a,
+                "flickrt.UnboxOpt",
+                [v, a.text(a.alloc_str(&r.unbox_fn()))],
+            ),
             OptRepr::Flag(OptPayload::Tuple(t)) => call(
                 a,
                 "flickrt.UnboxOpt",
@@ -82,6 +87,11 @@ impl OptRepr {
             OptRepr::Flag(OptPayload::Float) => call(a, "flickrt.EqOptFloat", [lhs, rhs]),
             OptRepr::Flag(OptPayload::BigInt) => call(a, "flickrt.EqOptBigInt", [lhs, rhs]),
             OptRepr::Flag(OptPayload::Value) => call(a, "flickrt.EqOptValue", [lhs, rhs]),
+            OptRepr::Flag(OptPayload::Record(r)) => call(
+                a,
+                "flickrt.EqOpt",
+                [lhs, rhs, a.text(a.alloc_str(&r.eq_fn()))],
+            ),
             OptRepr::Flag(OptPayload::Tuple(t)) => call(
                 a,
                 "flickrt.EqOpt",
@@ -119,6 +129,11 @@ pub(super) fn opt_as_fn(repr: &OptRepr) -> String {
         OptRepr::Flag(OptPayload::BigInt) => "flickrt.AsOptBigInt".to_owned(),
         OptRepr::Flag(OptPayload::Ordering) => "flickrt.AsOptOrdering".to_owned(),
         OptRepr::Flag(OptPayload::Value) => "flickrt.AsOptValue".to_owned(),
+        OptRepr::Flag(OptPayload::Record(r)) => format!(
+            "func(v flickrt.Value) {} {{ return flickrt.UnboxOpt(v, {}) }}",
+            repr.go_type(),
+            r.unbox_fn()
+        ),
         OptRepr::Flag(OptPayload::Tuple(t)) => format!(
             "func(v flickrt.Value) {} {{ return flickrt.UnboxOpt(v, {}) }}",
             repr.go_type(),
@@ -148,6 +163,7 @@ pub(super) fn opt_box_expr(expr: &str, repr: &OptRepr) -> String {
         OptRepr::Flag(OptPayload::BigInt) => format!("flickrt.BoxOptBigInt({expr})"),
         OptRepr::Flag(OptPayload::Ordering) => format!("flickrt.BoxOptOrdering({expr})"),
         OptRepr::Flag(OptPayload::Value) => format!("flickrt.BoxOptValue({expr})"),
+        OptRepr::Flag(OptPayload::Record(_)) => format!("flickrt.BoxOptAny({expr})"),
         OptRepr::Flag(OptPayload::Tuple(t)) => {
             format!("flickrt.BoxOpt({expr}, {})", t.box_fn())
         }
@@ -172,6 +188,7 @@ pub(super) fn opt_box_fn(repr: &OptRepr) -> String {
         OptRepr::Flag(OptPayload::BigInt) => "flickrt.BoxOptBigInt".to_owned(),
         OptRepr::Flag(OptPayload::Ordering) => "flickrt.BoxOptOrdering".to_owned(),
         OptRepr::Flag(OptPayload::Value) => "flickrt.BoxOptValue".to_owned(),
+        OptRepr::Flag(OptPayload::Record(r)) => format!("flickrt.BoxOptAny[{}]", r.go_type()),
         OptRepr::Flag(OptPayload::Tuple(_) | OptPayload::List(_) | OptPayload::Nested(_)) => {
             format!(
                 "func(v {}) flickrt.Value {{ return {} }}",
@@ -192,6 +209,9 @@ pub(super) fn opt_unbox_expr(expr: &str, repr: &OptRepr) -> String {
         OptRepr::Flag(OptPayload::BigInt) => format!("flickrt.FieldOptBigInt({expr})"),
         OptRepr::Flag(OptPayload::Ordering) => format!("flickrt.FieldOptOrdering({expr})"),
         OptRepr::Flag(OptPayload::Value) => format!("flickrt.FieldOptValue({expr})"),
+        OptRepr::Flag(OptPayload::Record(r)) => {
+            format!("flickrt.FieldOpt({expr}, {})", r.unbox_fn())
+        }
         OptRepr::Flag(OptPayload::Tuple(t)) => {
             format!("flickrt.FieldOpt({expr}, {})", t.unbox_fn())
         }
@@ -216,7 +236,12 @@ fn opt_unbox_fn(repr: &OptRepr) -> String {
         OptRepr::Flag(OptPayload::BigInt) => "flickrt.FieldOptBigInt".to_owned(),
         OptRepr::Flag(OptPayload::Ordering) => "flickrt.FieldOptOrdering".to_owned(),
         OptRepr::Flag(OptPayload::Value) => "flickrt.FieldOptValue".to_owned(),
-        OptRepr::Flag(OptPayload::Tuple(_) | OptPayload::List(_) | OptPayload::Nested(_)) => {
+        OptRepr::Flag(
+            OptPayload::Record(_)
+            | OptPayload::Tuple(_)
+            | OptPayload::List(_)
+            | OptPayload::Nested(_),
+        ) => {
             format!(
                 "func(v flickrt.Value) {} {{ return {} }}",
                 repr.go_type(),
@@ -235,6 +260,9 @@ pub(super) fn opt_eq_expr(lhs: &str, rhs: &str, repr: &OptRepr) -> String {
         OptRepr::Flag(OptPayload::Float) => format!("flickrt.EqOptFloat({lhs}, {rhs})"),
         OptRepr::Flag(OptPayload::BigInt) => format!("flickrt.EqOptBigInt({lhs}, {rhs})"),
         OptRepr::Flag(OptPayload::Value) => format!("flickrt.EqOptValue({lhs}, {rhs})"),
+        OptRepr::Flag(OptPayload::Record(r)) => {
+            format!("flickrt.EqOpt({lhs}, {rhs}, {})", r.eq_fn())
+        }
         OptRepr::Flag(OptPayload::Tuple(t)) => {
             format!("flickrt.EqOpt({lhs}, {rhs}, {})", t.eq_fn())
         }
@@ -285,6 +313,11 @@ pub(super) fn opt_equal_with_expr(lhs: &str, rhs: &str, repr: &OptRepr) -> Strin
         OptRepr::Flag(OptPayload::Value) => {
             format!("flickrt.EqualWithOptValue({lhs}, {rhs}, strictZero)")
         }
+        OptRepr::Flag(OptPayload::Record(r)) => format!(
+            "flickrt.EqualWithOpt({lhs}, {rhs}, func(x, y {}, strictZero bool) bool {{ return {} }}, strictZero)",
+            r.go_type(),
+            record_inline_equal_with("x", "y", r)
+        ),
         OptRepr::Flag(OptPayload::Tuple(t)) => format!(
             "flickrt.EqualWithOpt({lhs}, {rhs}, {}, strictZero)",
             t.equal_with_fn()
@@ -320,120 +353,6 @@ fn opt_equal_with_fn(repr: &OptRepr) -> String {
             "func(a, b {}, strictZero bool) bool {{ return {} }}",
             repr.go_type(),
             opt_equal_with_expr("a", "b", repr)
-        ),
-    }
-}
-
-pub(super) fn opt_cmp_expr(lhs: &str, rhs: &str, repr: &OptRepr) -> String {
-    match repr {
-        OptRepr::BoolSentinel => format!("flickrt.OrdOptBool({lhs}, {rhs})"),
-        OptRepr::Flag(OptPayload::Int) => format!("flickrt.OrdOpt({lhs}, {rhs}, flickrt.OrdInt)"),
-        OptRepr::Flag(OptPayload::Float) => {
-            format!("flickrt.OrdOpt({lhs}, {rhs}, flickrt.OrdFloat)")
-        }
-        OptRepr::Flag(OptPayload::String) => {
-            format!("flickrt.OrdOpt({lhs}, {rhs}, flickrt.OrdString)")
-        }
-        OptRepr::Flag(OptPayload::BigInt) => {
-            format!("flickrt.OrdOpt({lhs}, {rhs}, flickrt.OrdBigInt)")
-        }
-        OptRepr::Flag(OptPayload::Ordering) => {
-            format!("flickrt.OrdOpt({lhs}, {rhs}, flickrt.OrdOrdering)")
-        }
-        OptRepr::Flag(OptPayload::Tuple(t)) => {
-            format!("flickrt.OrdOpt({lhs}, {rhs}, {})", t.cmp_fn())
-        }
-        OptRepr::Flag(OptPayload::List(elem)) => format!(
-            "flickrt.OrdOpt({lhs}, {rhs}, func(x, y []{}) int8 {{ return {} }})",
-            elem.go_type(),
-            list_cmp_expr("x", "y", elem)
-        ),
-        OptRepr::Flag(OptPayload::Nested(inner)) => {
-            format!("flickrt.OrdOpt({lhs}, {rhs}, {})", opt_cmp_fn(inner))
-        }
-        OptRepr::RefSentinel | OptRepr::Flag(OptPayload::Value) => unreachable!(),
-    }
-}
-
-fn opt_cmp_fn(repr: &OptRepr) -> String {
-    match repr {
-        OptRepr::BoolSentinel => "flickrt.OrdOptBool".to_owned(),
-        _ => format!(
-            "func(a, b {}) int8 {{ return {} }}",
-            repr.go_type(),
-            opt_cmp_expr("a", "b", repr)
-        ),
-    }
-}
-
-pub(super) fn opt_hash_expr(expr: &str, repr: &OptRepr) -> String {
-    match repr {
-        OptRepr::BoolSentinel => format!("flickrt.HashOptBool({expr})"),
-        OptRepr::Flag(OptPayload::Int) => format!("flickrt.HashOpt({expr}, flickrt.HashInt)"),
-        OptRepr::Flag(OptPayload::Float) => format!("flickrt.HashOpt({expr}, flickrt.HashFloat)"),
-        OptRepr::Flag(OptPayload::String) => format!("flickrt.HashOpt({expr}, flickrt.HashString)"),
-        OptRepr::Flag(OptPayload::BigInt) => format!("flickrt.HashOpt({expr}, flickrt.HashBigInt)"),
-        OptRepr::Flag(OptPayload::Ordering) => {
-            format!("flickrt.HashOpt({expr}, flickrt.HashOrdering)")
-        }
-        OptRepr::Flag(OptPayload::Tuple(t)) => {
-            format!("flickrt.HashOpt({expr}, {})", t.hash_fn())
-        }
-        OptRepr::Flag(OptPayload::List(elem)) => format!(
-            "flickrt.HashOpt({expr}, func(s []{}) int32 {{ return {} }})",
-            elem.go_type(),
-            list_hash_expr("s", elem)
-        ),
-        OptRepr::Flag(OptPayload::Nested(inner)) => {
-            format!("flickrt.HashOpt({expr}, {})", opt_hash_fn(inner))
-        }
-        OptRepr::RefSentinel | OptRepr::Flag(OptPayload::Value) => unreachable!(),
-    }
-}
-
-fn opt_hash_fn(repr: &OptRepr) -> String {
-    match repr {
-        OptRepr::BoolSentinel => "flickrt.HashOptBool".to_owned(),
-        _ => format!(
-            "func(v {}) int32 {{ return {} }}",
-            repr.go_type(),
-            opt_hash_expr("v", repr)
-        ),
-    }
-}
-
-pub(super) fn opt_show_expr(expr: &str, repr: &OptRepr) -> String {
-    match repr {
-        OptRepr::BoolSentinel => format!("flickrt.ShowOptBool({expr})"),
-        OptRepr::Flag(OptPayload::Int) => format!("flickrt.ShowOpt({expr}, flickrt.ShowInt)"),
-        OptRepr::Flag(OptPayload::Float) => format!("flickrt.ShowOpt({expr}, flickrt.ShowFloat)"),
-        OptRepr::Flag(OptPayload::String) => format!("flickrt.ShowOpt({expr}, flickrt.ShowString)"),
-        OptRepr::Flag(OptPayload::BigInt) => format!("flickrt.ShowOpt({expr}, flickrt.ShowBigInt)"),
-        OptRepr::Flag(OptPayload::Ordering) => {
-            format!("flickrt.ShowOpt({expr}, flickrt.ShowOrdering)")
-        }
-        OptRepr::Flag(OptPayload::Tuple(t)) => {
-            format!("flickrt.ShowOpt({expr}, {})", t.show_fn())
-        }
-        OptRepr::Flag(OptPayload::List(elem)) => format!(
-            "flickrt.ShowOpt({expr}, func(s []{}) string {{ return {} }})",
-            elem.go_type(),
-            list_show_expr("s", elem)
-        ),
-        OptRepr::Flag(OptPayload::Nested(inner)) => {
-            format!("flickrt.ShowOpt({expr}, {})", opt_show_fn(inner))
-        }
-        OptRepr::RefSentinel | OptRepr::Flag(OptPayload::Value) => unreachable!(),
-    }
-}
-
-fn opt_show_fn(repr: &OptRepr) -> String {
-    match repr {
-        OptRepr::BoolSentinel => "flickrt.ShowOptBool".to_owned(),
-        _ => format!(
-            "func(v {}) string {{ return {} }}",
-            repr.go_type(),
-            opt_show_expr("v", repr)
         ),
     }
 }

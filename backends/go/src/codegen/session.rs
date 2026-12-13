@@ -141,7 +141,7 @@ pub fn go_session(input: &Input, plan: &SessionCompilePlan) -> SessionOutput {
     let (mut type_shapes, records, fields) = (
         TypeShapes::default(),
         own::records(modules, input.lang, &decls),
-        own::fields(input.own, input.lang, &decls),
+        own::fields(modules, input.lang, &decls),
     );
 
     for (m, module) in modules.iter().enumerate() {

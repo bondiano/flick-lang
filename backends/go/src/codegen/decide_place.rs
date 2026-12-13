@@ -196,7 +196,11 @@ impl<'a> Gen<'a> {
                 }
                 let tag = self.string(&self.tag(c));
                 // of a type whose other constructors may have Go types of their own
-                let is = if self.input.own_module(&c.module).is_some() {
+                let is = if own::is_owned_adt_type(
+                    self.input.own_module(&c.module).is_some(),
+                    &c.module,
+                    &c.ty,
+                ) {
                     "flickrt.IsData"
                 } else {
                     "flickrt.IsTag"

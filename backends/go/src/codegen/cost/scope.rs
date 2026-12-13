@@ -9,7 +9,7 @@ use flick_ir::{Constructor, Pat, Rep};
 
 use super::GoInlineCost;
 use crate::codegen::go_type::{GoType, OptCon};
-use crate::codegen::own::Held;
+use crate::codegen::own::{self, Held};
 
 /// Lazily memoized `GoType` environment over outer [`LocalBinding`]s plus inner
 /// local bindings introduced inside a candidate expression.
@@ -120,7 +120,8 @@ impl GoInlineCost<'_> {
     }
 
     pub(super) fn own_held(&self, c: &Constructor) -> Option<Held> {
-        if c.rep != Rep::Tagged || c.dicts > 0 || !self.own_modules.contains(&c.module) {
+        let own = own::is_owned_adt_type(self.own_modules.contains(&c.module), &c.module, &c.ty);
+        if c.rep != Rep::Tagged || c.dicts > 0 || !own {
             return None;
         }
         if c.arity == 0 {

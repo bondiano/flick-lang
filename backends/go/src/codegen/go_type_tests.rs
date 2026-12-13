@@ -166,7 +166,7 @@ fn opaque_alias_unfolding_handles_higher_kinded_recursive_and_cyclic_aliases() {
 }
 
 #[test]
-fn record_field_option_matches_record_ref_sentinel() {
+fn record_option_uses_flag_payload_and_field_stays_erased() {
     let items = [
         lang_type(Lang::Option, "Option"),
         lang_type(Lang::Int, "Int"),
@@ -190,6 +190,10 @@ fn record_field_option_matches_record_ref_sentinel() {
         fields: vec![("x".into(), TypeRef::new(int_ty.clone()))],
         tail: None,
     };
+    let open_rec = IrType::Record {
+        fields: vec![("x".into(), TypeRef::new(int_ty.clone()))],
+        tail: Some("r".into()),
+    };
     let field_int = IrType::Named {
         module: "Record".into(),
         name: "Field".into(),
@@ -201,27 +205,20 @@ fn record_field_option_matches_record_ref_sentinel() {
         args: vec![TypeRef::new(IrType::Var("a".into()))],
     };
 
+    let rec_shape = RecordShape::of(&lang, &decls, Some(&rec_ty)).expect("closed record");
     assert_eq!(
-        OptRepr::of(&lang, &decls, Some(&opt_of(rec_ty.clone()))),
-        Some(OptRepr::RefSentinel)
+        OptRepr::of(&lang, &decls, Some(&opt_of(rec_ty))),
+        Some(OptRepr::Flag(OptPayload::Record(Box::new(rec_shape))))
     );
-    assert_eq!(
-        OptRepr::of(&lang, &decls, Some(&opt_of(field_int.clone()))),
-        Some(OptRepr::RefSentinel)
-    );
+    assert_eq!(OptRepr::of(&lang, &decls, Some(&opt_of(open_rec))), None);
+    assert_eq!(OptRepr::of(&lang, &decls, Some(&opt_of(field_int))), None);
     assert_eq!(
         OptRepr::of(&lang, &decls, Some(&opt_of(field_poly.clone()))),
-        Some(OptRepr::RefSentinel)
+        None
     );
     assert_eq!(
         OptRepr::of(&lang, &decls, Some(&opt_of(opt_of(field_poly)))),
-        Some(OptRepr::Flag(OptPayload::Nested(Box::new(
-            OptRepr::RefSentinel
-        ))))
-    );
-    assert_eq!(
-        OptRepr::of(&lang, &decls, Some(&opt_of(opt_of(field_int)))),
-        OptRepr::of(&lang, &decls, Some(&opt_of(opt_of(rec_ty))))
+        None
     );
 }
 

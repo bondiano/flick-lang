@@ -45,116 +45,217 @@ type Node v =
 /// A trie with values `v`.
 opaque type Trie v = Trie { blank : Option v; root : Node v; count : Int }
 
+/// Forward linked list built right-to-left in O(1) per entry.
+type Chain a = CNil | CCons a (Chain a)
+
+/// Specialized forward linked list for string keys so Go keeps them unboxed.
+type KeyChain = KNil | KCons String KeyChain
+
 /// The code unit of `key` at `at`.
 code_at : String -> Int -> Int
 let code_at key at = Option.with_default 0 (String.char_code_at at key)
 
-/// The tree with `entry` where the units of `key` from `at` lead.
-put : String -> Int -> (String, v) -> Node v -> Node v
-let rec put key at entry node =
-  let code = code_at key at
-  let last = at + 1 == String.length key
+/// Builds a fresh chain of nodes for the remaining units of `key` from `at`.
+put_new : String -> Int -> Int -> Int -> (String, v) -> Node v
+let rec put_new key len at code entry =
+  let next = at + 1
+  if next == len then
+    Node { code = code; entry = Some entry; left = Tip; mid = Tip; right = Tip }
+  else
+    Node {
+      code = code
+      entry = None
+      left = Tip
+      mid = put_new key len next (code_at key next) entry
+      right = Tip
+    }
+
+/// The tree with `entry` where the units of `key` from `at` lead, and whether
+/// `key` was not already present.
+put : String -> Int -> Int -> Int -> (String, v) -> Node v -> { node : Node v; added : Bool }
+let rec put key len at code entry node =
   match node with
-  | Tip ->
-    if last then
-      Node { code = code; entry = Some entry; left = Tip; mid = Tip; right = Tip }
-    else
-      Node { code = code; entry = None; left = Tip; mid = put key (at + 1) entry Tip; right = Tip }
+  | Tip -> { node = put_new key len at code entry; added = true }
   | Node n ->
     if code < n.code then
-      Node { ...n; left = put key at entry n.left }
+      let res = put key len at code entry n.left
+      { node = Node { ...n; left = res.node }; added = res.added }
     else if code > n.code then
-      Node { ...n; right = put key at entry n.right }
-    else if last then
-      Node { ...n; entry = Some entry }
+      let res = put key len at code entry n.right
+      { node = Node { ...n; right = res.node }; added = res.added }
     else
-      Node { ...n; mid = put key (at + 1) entry n.mid }
+      let next = at + 1
+      if next == len then
+        ({ node = Node { ...n; entry = Some entry }; added = Option.is_none n.entry })
+      else
+        let res = put key len next (code_at key next) entry n.mid
+        { node = Node { ...n; mid = res.node }; added = res.added }
 
 /// The entry where the units of `key` from `at` lead.
-find : String -> Int -> Node v -> Option (String, v)
-let rec find key at node =
+find : String -> Int -> Int -> Int -> Node v -> Option (String, v)
+let rec find key len at code node =
   match node with
   | Tip -> None
   | Node n ->
-    let code = code_at key at
     if code < n.code then
-      find key at n.left
+      find key len at code n.left
     else if code > n.code then
-      find key at n.right
-    else if at + 1 == String.length key then
-      n.entry
+      find key len at code n.right
     else
-      find key (at + 1) n.mid
+      let next = at + 1
+      if next == len then n.entry else find key len next (code_at key next) n.mid
 
-/// A node, or no node when it holds nothing.
-pruned : Node v -> Node v
-let pruned node =
+is_tip : Node v -> Bool
+let is_tip node =
   match node with
-  | Node { entry = None; left = Tip; mid = Tip; right = Tip } -> Tip
-  | _ -> node
+  | Tip -> true
+  | Node _ -> false
 
-/// The tree without the entry where the units of `key` from `at` lead.
-drop : String -> Int -> Node v -> Node v
-let rec drop key at node =
+/// A node with the given parts, or `Tip` when it holds nothing.
+pruned_node : Int -> Option (String, v) -> Node v -> Node v -> Node v -> Node v
+let pruned_node code entry left mid right =
+  if Option.is_none entry && is_tip left && is_tip mid && is_tip right then
+    Tip
+  else
+    Node { code = code; entry = entry; left = left; mid = mid; right = right }
+
+/// The tree without the entry where the units of `key` from `at` lead, or
+/// `None` when `key` is absent.
+drop : String -> Int -> Int -> Int -> Node v -> Option (Node v)
+let rec drop key len at code node =
   match node with
-  | Tip -> Tip
+  | Tip -> None
   | Node n ->
-    let code = code_at key at
     if code < n.code then
-      pruned (Node { ...n; left = drop key at n.left })
+      match drop key len at code n.left with
+      | None -> None
+      | Some left -> Some (pruned_node n.code n.entry left n.mid n.right)
     else if code > n.code then
-      pruned (Node { ...n; right = drop key at n.right })
-    else if at + 1 == String.length key then
-      pruned (Node { ...n; entry = None })
+      match drop key len at code n.right with
+      | None -> None
+      | Some right -> Some (pruned_node n.code n.entry n.left n.mid right)
     else
-      pruned (Node { ...n; mid = drop key (at + 1) n.mid })
+      let next = at + 1
+      if next == len then
+        if Option.is_none n.entry then None else Some (pruned_node n.code None n.left n.mid n.right)
+      else
+        match drop key len next (code_at key next) n.mid with
+        | None -> None
+        | Some mid -> Some (pruned_node n.code n.entry n.left mid n.right)
 
-/// The entry of a node, as a list.
-own : Option (String, v) -> List (String, v)
-let own entry =
-  match entry with
-  | Some pair -> [pair]
-  | None -> []
-
-/// The entries of a tree in key order.
-listed : Node v -> List (String, v)
-let rec listed node =
+/// The node where the units of `prefix` from `at` lead, if present.
+under_node : String -> Int -> Int -> Int -> Node v -> Option (Node v)
+let rec under_node prefix len at code node =
   match node with
-  | Tip -> []
-  | Node n -> List.concat [listed n.left, own n.entry, listed n.mid, listed n.right]
-
-/// The entries whose keys start with `prefix`, whose units from `at` lead on.
-under : String -> Int -> Node v -> List (String, v)
-let rec under prefix at node =
-  match node with
-  | Tip -> []
+  | Tip -> None
   | Node n ->
-    let code = code_at prefix at
     if code < n.code then
-      under prefix at n.left
+      under_node prefix len at code n.left
     else if code > n.code then
-      under prefix at n.right
-    else if at + 1 == String.length prefix then
-      List.concat [own n.entry, listed n.mid]
+      under_node prefix len at code n.right
     else
-      under prefix (at + 1) n.mid
+      let next = at + 1
+      if next == len then Some node else under_node prefix len next (code_at prefix next) n.mid
+
+collect_entries :
+  Node v -> { items : Chain (String, v); count : Int } -> { items : Chain (String, v); count : Int }
+let rec collect_entries node acc =
+  match node with
+  | Tip -> acc
+  | Node n ->
+    let acc1 = collect_entries n.right acc
+    let acc2 = collect_entries n.mid acc1
+    let acc3 =
+      match n.entry with
+      | Some pair -> { items = CCons pair acc2.items; count = acc2.count + 1 }
+      | None -> acc2
+    collect_entries n.left acc3
+
+collect_keys : Node v -> { items : KeyChain; count : Int } -> { items : KeyChain; count : Int }
+let rec collect_keys node acc =
+  match node with
+  | Tip -> acc
+  | Node n ->
+    let acc1 = collect_keys n.right acc
+    let acc2 = collect_keys n.mid acc1
+    let acc3 =
+      match n.entry with
+      | Some (key, _) -> { items = KCons key acc2.items; count = acc2.count + 1 }
+      | None -> acc2
+    collect_keys n.left acc3
+
+build_chain : Int -> Chain a -> { xs : List a; rest : Chain a }
+let rec build_chain n cur =
+  if n <= 0 then
+    ({ xs = []; rest = cur })
+  else if n == 1 then
+    match cur with
+    | CCons a t -> { xs = [a]; rest = t }
+    | CNil -> { xs = []; rest = CNil }
+  else if n == 2 then
+    match cur with
+    | CCons a (CCons b t) -> { xs = [a, b]; rest = t }
+    | _ -> { xs = []; rest = CNil }
+  else if n == 3 then
+    match cur with
+    | CCons a (CCons b (CCons c t)) -> { xs = [a, b, c]; rest = t }
+    | _ -> { xs = []; rest = CNil }
+  else if n == 4 then
+    match cur with
+    | CCons a (CCons b (CCons c (CCons d t))) -> { xs = [a, b, c, d]; rest = t }
+    | _ -> { xs = []; rest = CNil }
+  else
+    let half = n / 2
+    let left = build_chain half cur
+    let right = build_chain (n - half) left.rest
+    { xs = left.xs ++ right.xs; rest = right.rest }
+
+chain_to_list : { items : Chain a; count : Int } -> List a
+let chain_to_list acc = (build_chain acc.count acc.items).xs
+
+build_key_chain : Int -> KeyChain -> { xs : List String; rest : KeyChain }
+let rec build_key_chain n cur =
+  if n <= 0 then
+    ({ xs = []; rest = cur })
+  else if n == 1 then
+    match cur with
+    | KCons a t -> { xs = [a]; rest = t }
+    | KNil -> { xs = []; rest = KNil }
+  else if n == 2 then
+    match cur with
+    | KCons a (KCons b t) -> { xs = [a, b]; rest = t }
+    | _ -> { xs = []; rest = KNil }
+  else if n == 3 then
+    match cur with
+    | KCons a (KCons b (KCons c t)) -> { xs = [a, b, c]; rest = t }
+    | _ -> { xs = []; rest = KNil }
+  else if n == 4 then
+    match cur with
+    | KCons a (KCons b (KCons c (KCons d t))) -> { xs = [a, b, c, d]; rest = t }
+    | _ -> { xs = []; rest = KNil }
+  else
+    let half = n / 2
+    let left = build_key_chain half cur
+    let right = build_key_chain (n - half) left.rest
+    { xs = left.xs ++ right.xs; rest = right.rest }
+
+key_chain_to_list : { items : KeyChain; count : Int } -> List String
+let key_chain_to_list acc = (build_key_chain acc.count acc.items).xs
 
 /// The last entry on the way of the units of `key` from `at`, `best` if none.
-longest : String -> Int -> Node v -> Option (String, v) -> Option (String, v)
-let rec longest key at node best =
+longest : String -> Int -> Int -> Int -> Node v -> Option (String, v) -> Option (String, v)
+let rec longest key len at code node best =
   match node with
   | Tip -> best
   | Node n ->
-    if at == String.length key then
-      best
+    if code < n.code then
+      longest key len at code n.left best
+    else if code > n.code then
+      longest key len at code n.right best
     else
-      let code = code_at key at
-      if code < n.code then
-        longest key at n.left best
-      else if code > n.code then
-        longest key at n.right best
-      else
-        longest key (at + 1) n.mid (Option.or_else best n.entry)
+      let next_best = Option.or_else best n.entry
+      let next = at + 1
+      if next == len then next_best else longest key len next (code_at key next) n.mid next_best
 
 /// The trie without entries.
 empty : Trie v
@@ -167,11 +268,14 @@ let from_list pairs = insert_many pairs empty
 /// The trie with `key` bound to `value`.
 insert : String -> v -> Trie v -> Trie v
 let insert key value (Trie trie) =
-  let count = if has key (Trie trie) then trie.count else trie.count + 1
-  if key == "" then
+  let len = String.length key
+  if len == 0 then
+    let count = if Option.is_some trie.blank then trie.count else trie.count + 1
     Trie { ...trie; blank = Some value; count = count }
   else
-    Trie { ...trie; root = put key 0 (key, value) trie.root; count = count }
+    let res = put key len 0 (code_at key 0) (key, value) trie.root
+    let count = if res.added then trie.count + 1 else trie.count
+    Trie { ...trie; root = res.node; count = count }
 
 /// The trie with each entry inserted in order.
 insert_many : List (String, v) -> Trie v -> Trie v
@@ -181,25 +285,40 @@ let insert_many pairs trie =
 /// The trie without `key`.
 remove : String -> Trie v -> Trie v
 let remove key (Trie trie) =
-  if not (has key (Trie trie)) then
-    Trie trie
-  else if key == "" then
-    Trie { ...trie; blank = None; count = trie.count - 1 }
+  let len = String.length key
+  if len == 0 then
+    if Option.is_some trie.blank then
+      Trie { ...trie; blank = None; count = trie.count - 1 }
+    else
+      Trie trie
   else
-    Trie { ...trie; root = drop key 0 trie.root; count = trie.count - 1 }
+    match drop key len 0 (code_at key 0) trie.root with
+    | None -> Trie trie
+    | Some root -> Trie { ...trie; root = root; count = trie.count - 1 }
 
 /// The trie without any of the keys.
 remove_many : List String -> Trie v -> Trie v
-let remove_many gone trie = List.fold_left (fun acc key -> remove key acc) trie gone
+let remove_many gone trie = List.fold_left (remove _2 _1) trie gone
 
 /// The value of `key`, if the trie has it.
 get : String -> Trie v -> Option v
 let get key (Trie trie) =
-  if key == "" then trie.blank else Option.map (fun (_, value) -> value) (find key 0 trie.root)
+  let len = String.length key
+  if len == 0 then
+    trie.blank
+  else
+    match find key len 0 (code_at key 0) trie.root with
+    | Some (_, value) -> Some value
+    | None -> None
 
 /// Whether the trie has `key`.
 has : String -> Trie v -> Bool
-let has key trie = Option.is_some (get key trie)
+let has key (Trie trie) =
+  let len = String.length key
+  if len == 0 then
+    Option.is_some trie.blank
+  else
+    Option.is_some (find key len 0 (code_at key 0) trie.root)
 
 /// The number of entries.
 size : Trie v -> Int
@@ -211,7 +330,13 @@ let is_empty (Trie trie) = trie.count == 0
 
 /// The keys in order.
 keys : Trie v -> List String
-let keys trie = List.map (fun (key, _) -> key) (entries trie)
+let keys (Trie trie) =
+  let acc = collect_keys trie.root { items = KNil; count = 0 }
+  let all =
+    match trie.blank with
+    | Some _ -> { items = KCons "" acc.items; count = acc.count + 1 }
+    | None -> acc
+  key_chain_to_list all
 
 /// The values in the order of their keys.
 values : Trie v -> List v
@@ -220,13 +345,29 @@ let values trie = List.map (fun (_, value) -> value) (entries trie)
 /// The entries in key order.
 entries : Trie v -> List (String, v)
 let entries (Trie trie) =
-  match trie.blank with
-  | Some value -> List.concat [[("", value)], listed trie.root]
-  | None -> listed trie.root
+  let acc = collect_entries trie.root { items = CNil; count = 0 }
+  let all =
+    match trie.blank with
+    | Some value -> { items = CCons ("", value) acc.items; count = acc.count + 1 }
+    | None -> acc
+  chain_to_list all
 
 /// The keys that start with `prefix`, in order.
 keys_with_prefix : String -> Trie v -> List String
-let keys_with_prefix prefix trie = List.map (fun (key, _) -> key) (entries_with_prefix prefix trie)
+let keys_with_prefix prefix (Trie trie) =
+  let len = String.length prefix
+  if len == 0 then
+    keys (Trie trie)
+  else
+    match under_node prefix len 0 (code_at prefix 0) trie.root with
+    | Some (Node n) ->
+      let acc = collect_keys n.mid { items = KNil; count = 0 }
+      let all =
+        match n.entry with
+        | Some (key, _) -> { items = KCons key acc.items; count = acc.count + 1 }
+        | None -> acc
+      key_chain_to_list all
+    | _ -> []
 
 /// The values whose keys start with `prefix`, in key order.
 values_with_prefix : String -> Trie v -> List v
@@ -236,12 +377,29 @@ let values_with_prefix prefix trie =
 /// The entries whose keys start with `prefix`, in key order.
 entries_with_prefix : String -> Trie v -> List (String, v)
 let entries_with_prefix prefix (Trie trie) =
-  if prefix == "" then entries (Trie trie) else under prefix 0 trie.root
+  let len = String.length prefix
+  if len == 0 then
+    entries (Trie trie)
+  else
+    match under_node prefix len 0 (code_at prefix 0) trie.root with
+    | Some (Node n) ->
+      let acc = collect_entries n.mid { items = CNil; count = 0 }
+      let all =
+        match n.entry with
+        | Some pair -> { items = CCons pair acc.items; count = acc.count + 1 }
+        | None -> acc
+      chain_to_list all
+    | _ -> []
 
 /// The entry with the longest key that is a prefix of `key`.
 longest_prefix_of : String -> Trie v -> Option (String, v)
 let longest_prefix_of key (Trie trie) =
-  longest key 0 trie.root (Option.map (fun value -> ("", value)) trie.blank)
+  let base =
+    match trie.blank with
+    | Some value -> Some ("", value)
+    | None -> None
+  let len = String.length key
+  if len == 0 then base else longest key len 0 (code_at key 0) trie.root base
 
 /// The trie with the value of `key` replaced by `f value`, if it has the key.
 modify : String -> (v -> v)^c -> Trie v -> Trie v
@@ -250,19 +408,79 @@ let modify key f trie =
   | Some value -> insert key (f value) trie
   | None -> trie
 
+reduce_node : z -> (z -> v -> String -> z)^c -> Node v -> z
+let rec reduce_node acc f node =
+  match node with
+  | Tip -> acc
+  | Node n ->
+    let acc1 = reduce_node acc f n.left
+    let acc2 =
+      match n.entry with
+      | Some (key, value) -> f acc1 value key
+      | None -> acc1
+    let acc3 = reduce_node acc2 f n.mid
+    reduce_node acc3 f n.right
+
 /// Folds the entries in key order: `f acc value key`.
 reduce : z -> (z -> v -> String -> z)^c -> (Trie v -> z)^c
-let reduce initial f trie =
-  List.fold_left (fun acc (key, value) -> f acc value key) initial (entries trie)
+let reduce initial f (Trie trie) =
+  let acc =
+    match trie.blank with
+    | Some value -> f initial value ""
+    | None -> initial
+  reduce_node acc f trie.root
+
+map_node_key : (v -> String -> b)^c -> Node v -> Node b
+let rec map_node_key f node =
+  match node with
+  | Tip -> Tip
+  | Node n ->
+    let left = map_node_key f n.left
+    let entry =
+      match n.entry with
+      | Some (key, value) -> Some (key, f value key)
+      | None -> None
+    let mid = map_node_key f n.mid
+    let right = map_node_key f n.right
+    Node { code = n.code; entry = entry; left = left; mid = mid; right = right }
 
 /// Each value mapped by `f value key`.
 map : (v -> String -> b)^c -> Trie v -> Trie b
-let map f trie = from_list (List.map (fun (key, value) -> (key, f value key)) (entries trie))
+let map f (Trie trie) =
+  let blank =
+    match trie.blank with
+    | Some value -> Some (f value "")
+    | None -> None
+  Trie { blank = blank; root = map_node_key f trie.root; count = trie.count }
+
+filter_node : (v -> String -> Bool)^c -> Node v -> { node : Node v; count : Int }
+let rec filter_node f node =
+  match node with
+  | Tip -> { node = Tip; count = 0 }
+  | Node n ->
+    let l = filter_node f n.left
+    let kept_entry =
+      match n.entry with
+      | Some (key, value) -> if f value key then n.entry else None
+      | None -> None
+    let m = filter_node f n.mid
+    let r = filter_node f n.right
+    let self_count = if Option.is_some kept_entry then 1 else 0
+    {
+      node = pruned_node n.code kept_entry l.node m.node r.node
+      count = l.count + self_count + m.count + r.count
+    }
 
 /// The entries for which `f value key` holds.
 filter : (v -> String -> Bool)^c -> Trie v -> Trie v
-let filter f trie =
-  reduce empty (fun kept value key -> if f value key then insert key value kept else kept) trie
+let filter f (Trie trie) =
+  let blank =
+    match trie.blank with
+    | Some value -> if f value "" then Some value else None
+    | None -> None
+  let res = filter_node f trie.root
+  let blank_count = if Option.is_some blank then 1 else 0
+  Trie { blank = blank; root = res.node; count = blank_count + res.count }
 
 /// The entries `f value key` keeps with `Ok`, mapped to its value.
 filter_map : (v -> String -> Result x b)^c -> Trie v -> Trie b

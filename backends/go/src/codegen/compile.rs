@@ -433,7 +433,7 @@ fn compile<'a>(
     };
     let (records, fields) = (
         own::records(modules, input.lang, decls),
-        own::fields(input.own, input.lang, decls),
+        own::fields(modules, input.lang, decls),
     );
     let ctx = ModuleEmitCtx {
         input,

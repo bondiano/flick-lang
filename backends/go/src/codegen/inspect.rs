@@ -78,7 +78,7 @@ fn go_module_with_mode(input: &Input, module_name: &str, specialized: bool) -> O
     let derived = adt_derive::derived_instances(modules, input.lang);
     let item_initializers = modules.iter().any(|m| !m.initialization.is_empty());
     let records = own::records(modules, input.lang, &decls);
-    let fields = own::fields(input.own, input.lang, &decls);
+    let fields = own::fields(modules, input.lang, &decls);
     let items: Vec<usize> = (0..module.items.len()).collect();
     let arena = DocumentArena::new();
     let mut g = Gen::new(&module.name, &shapes, input, &arena);
