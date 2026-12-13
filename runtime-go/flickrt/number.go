@@ -110,6 +110,97 @@ func formatNumber(x float64) string {
 	return ShowNumber(x)
 }
 
+// writeInt64 writes a signed 64-bit integer to b without heap allocation.
+func writeInt64(b *strings.Builder, n int64) {
+	var buf [24]byte
+	b.Write(strconv.AppendInt(buf[:0], n, 10))
+}
+
+// writeUint64 writes an unsigned 64-bit integer to b without heap allocation.
+func writeUint64(b *strings.Builder, n uint64) {
+	var buf [24]byte
+	b.Write(strconv.AppendUint(buf[:0], n, 10))
+}
+
+// writeJSFloat writes finite non-zero float64 x as JS String(x) without
+// intermediate string allocations in the common case.
+func writeJSFloat(b *strings.Builder, x float64) {
+	if x == 0 {
+		b.WriteByte('0')
+		return
+	}
+	if x == math.Trunc(x) && math.Abs(x) < 1<<53 {
+		writeInt64(b, int64(x))
+		return
+	}
+	if x < 0 {
+		b.WriteByte('-')
+		x = -x
+	}
+	var sciBuf [32]byte
+	sci := strconv.AppendFloat(sciBuf[:0], x, 'e', -1, 64)
+	eIdx := 0
+	for eIdx < len(sci) && sci[eIdx] != 'e' {
+		eIdx++
+	}
+	var digBuf [24]byte
+	k := 0
+	for j := 0; j < eIdx; j++ {
+		if sci[j] != '.' {
+			digBuf[k] = sci[j]
+			k++
+		}
+	}
+	eNeg := sci[eIdx+1] == '-'
+	e := 0
+	for j := eIdx + 2; j < len(sci); j++ {
+		e = e*10 + int(sci[j]-'0')
+	}
+	if eNeg {
+		e = -e
+	}
+	digits := digBuf[:k]
+	// A shortest-digit tie between adjacent decimals can only occur when
+	// k >= 16 (for normal floats, x/ulp(x) >= 2^52 > 4.5e15) or for subnormals.
+	if (k >= 16 || e < -307) && (digits[k-1]-'0')%2 != 0 {
+		tie := evenTie(x, string(digits), e)
+		copy(digBuf[:], tie)
+		digits = digBuf[:len(tie)]
+		k = len(tie)
+	}
+	n := e + 1
+	switch {
+	case k <= n && n <= 21:
+		b.Write(digits)
+		for j := 0; j < n-k; j++ {
+			b.WriteByte('0')
+		}
+	case 0 < n && n <= 21:
+		b.Write(digits[:n])
+		b.WriteByte('.')
+		b.Write(digits[n:])
+	case -6 < n && n <= 0:
+		b.WriteString("0.")
+		for j := 0; j < -n; j++ {
+			b.WriteByte('0')
+		}
+		b.Write(digits)
+	default:
+		b.WriteByte(digits[0])
+		if k > 1 {
+			b.WriteByte('.')
+			b.Write(digits[1:])
+		}
+		if n-1 < 0 {
+			b.WriteString("e-")
+			writeInt64(b, int64(1-n))
+		} else {
+			b.WriteString("e+")
+			writeInt64(b, int64(n-1))
+		}
+	}
+}
+
 // ShowNumber is JS `String(x)`, but `-0` for negative zero like `show`.
 func ShowNumber(x float64) string {
 	switch {
@@ -126,37 +217,10 @@ func ShowNumber(x float64) string {
 	case x == math.Trunc(x) && math.Abs(x) < 1<<53:
 		return strconv.FormatInt(int64(x), 10)
 	}
-	sign := ""
-	if x < 0 {
-		sign, x = "-", -x
-	}
-	sci := strconv.FormatFloat(x, 'e', -1, 64)
-	mantissa, exp, _ := strings.Cut(sci, "e")
-	e, _ := strconv.Atoi(exp)
-	digits := evenTie(x, strings.Replace(mantissa, ".", "", 1), e)
-	k := len(digits)
-	// the decimal point sits after `n` digits
-	n := e + 1
-	var body string
-	switch {
-	case k <= n && n <= 21:
-		body = digits + strings.Repeat("0", n-k)
-	case 0 < n && n <= 21:
-		body = digits[:n] + "." + digits[n:]
-	case -6 < n && n <= 0:
-		body = "0." + strings.Repeat("0", -n) + digits
-	default:
-		body = digits[:1]
-		if k > 1 {
-			body += "." + digits[1:]
-		}
-		if n-1 < 0 {
-			body += "e-" + strconv.Itoa(1-n)
-		} else {
-			body += "e+" + strconv.Itoa(n-1)
-		}
-	}
-	return sign + body
+	var b strings.Builder
+	b.Grow(24)
+	writeJSFloat(&b, x)
+	return b.String()
 }
 
 // evenTie picks the even digit of an exact tie between two shortest

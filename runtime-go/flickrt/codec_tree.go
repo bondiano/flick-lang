@@ -108,7 +108,7 @@ func decodeTree(fb *Fiber, s *Schema, in Value) (Value, []issue) {
 		if !ok {
 			return nil, expected("a string", in)
 		}
-		if !digitsPattern.re().MatchString(text) {
+		if !isDigitsString(text) {
 			return nil, expected("a string representing a bigint", in)
 		}
 		n, _ := new(big.Int).SetString(text, 10)

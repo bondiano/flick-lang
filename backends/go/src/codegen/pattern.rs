@@ -293,6 +293,7 @@ impl<'a> Gen<'a> {
             let ty_name = self.go_type_name(go_ty.as_ref());
             self.emit(docvec![self.a, "var ", *local, " ", ty_name]);
             self.emit_guard(local);
+            self.forget_schema_local(raw);
             match go_ty {
                 Some(gt) => {
                     self.go_types.insert((*raw).to_owned(), gt.clone());
@@ -391,7 +392,7 @@ impl<'a> Gen<'a> {
         body: impl FnOnce(&mut Self, &Expr),
     ) {
         let a = self.a;
-        let saved_types = self.go_types.clone();
+        let saved_env = self.save_local_env();
         let mut t = Test::default();
         self.test(pat, subject, subject_ty, &mut t);
         let emit_inner = |g: &mut Self| {
@@ -416,7 +417,7 @@ impl<'a> Gen<'a> {
         };
         if t.lets.is_empty() {
             let arm_doc = emit_inner(self);
-            self.go_types = saved_types;
+            self.restore_local_env(saved_env);
             self.emit(arm_doc);
         } else {
             let (outer, ()) = self.block(|g| {
@@ -424,7 +425,7 @@ impl<'a> Gen<'a> {
                 let arm_doc = emit_inner(g);
                 g.emit(arm_doc);
             });
-            self.go_types = saved_types;
+            self.restore_local_env(saved_env);
             self.emit(block(a, outer));
         }
     }

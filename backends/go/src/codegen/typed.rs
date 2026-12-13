@@ -104,6 +104,7 @@ impl<'a> Gen<'a> {
         self.emit(docvec![self.a, "var ", l, " ", go_ty, " = ", value]);
         self.emit_guard(l);
         self.raw_origins.remove(name);
+        self.forget_schema_local(name);
         match ty {
             Some(gt) => {
                 self.go_types.insert(name.to_owned(), gt);

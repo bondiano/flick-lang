@@ -61,6 +61,7 @@ impl<'a> Gen<'a> {
             } => {
                 let v = self.expr_typed(value);
                 self.bind_typed(name, v.code, v.ty);
+                self.record_local_schema_or_codec(name, value);
             }
             Stmt::Let {
                 pat: Pat::Wild | Pat::Lit(Lit::Unit),
@@ -80,6 +81,7 @@ impl<'a> Gen<'a> {
                 }
             }
             Stmt::Assign(name, value) => {
+                self.forget_schema_local(name);
                 let want = self.go_types.get(name).cloned();
                 let v = self.expr_into(value, want.as_ref());
                 let l = a.alloc_str(&names::local(name));
@@ -100,51 +102,55 @@ impl<'a> Gen<'a> {
                 dicts,
                 value,
                 ..
-            } => {
-                self.go_types.remove(name);
-                let l = a.alloc_str(&names::local(name));
-                // declared first: a recursive function refers to itself
-                self.emit(docvec![a, "var ", l, " flickrt.Value"]);
-                self.emit_guard(l);
-                let mark = self.givens.len();
-                let ds = self.bind_givens(dicts);
-                let target = rec.then(|| Target {
-                    callee: Callee::Local(name.clone()),
-                    dicts: dicts.clone(),
-                });
-                let saved = (!ds.is_empty()).then(|| {
-                    (
-                        self.tail.take(),
-                        mem::replace(&mut self.generator, false),
-                        self.fiber.take(),
-                        self.context.replace("fb"),
-                        self.returns.take(),
-                    )
-                });
-                let (stmts, v) = self.block(|g| match &value.kind {
-                    ExprKind::Lambda { params, body } => g.lambda(params, body, target),
-                    _ => g.expr(value),
-                });
-                if let Some(saved) = saved {
-                    (
-                        self.tail,
-                        self.generator,
-                        self.fiber,
-                        self.context,
-                        self.returns,
-                    ) = saved;
-                }
-                self.givens.truncate(mark);
-                if ds.is_empty() {
-                    self.buf.extend(stmts);
-                    self.emit(docvec![a, l, " = ", v]);
-                } else {
-                    self.emit(docvec![a, l, " = ", poly(a, &ds, stmts, v)]);
-                }
-            }
+            } => self.stmt_fun(name, *rec, dicts, value),
             Stmt::Expr(e) => {
                 self.discard(e);
             }
+        }
+    }
+
+    fn stmt_fun(&mut self, name: &str, rec: bool, dicts: &[String], value: &Expr) {
+        let a = self.a;
+        self.go_types.remove(name);
+        self.forget_schema_local(name);
+        let l = a.alloc_str(&names::local(name));
+        // declared first: a recursive function refers to itself
+        self.emit(docvec![a, "var ", l, " flickrt.Value"]);
+        self.emit_guard(l);
+        let mark = self.givens.len();
+        let ds = self.bind_givens(dicts);
+        let target = rec.then(|| Target {
+            callee: Callee::Local(name.to_owned()),
+            dicts: dicts.to_vec(),
+        });
+        let saved = (!ds.is_empty()).then(|| {
+            (
+                self.tail.take(),
+                mem::replace(&mut self.generator, false),
+                self.fiber.take(),
+                self.context.replace("fb"),
+                self.returns.take(),
+            )
+        });
+        let (stmts, v) = self.block(|g| match &value.kind {
+            ExprKind::Lambda { params, body } => g.lambda(params, body, target),
+            _ => g.expr(value),
+        });
+        if let Some(saved) = saved {
+            (
+                self.tail,
+                self.generator,
+                self.fiber,
+                self.context,
+                self.returns,
+            ) = saved;
+        }
+        self.givens.truncate(mark);
+        if ds.is_empty() {
+            self.buf.extend(stmts);
+            self.emit(docvec![a, l, " = ", v]);
+        } else {
+            self.emit(docvec![a, l, " = ", poly(a, &ds, stmts, v)]);
         }
     }
 
@@ -201,4 +207,25 @@ fn mentions_var(e: &Expr, name: &str) -> bool {
             found
         }
     }
+}
+
+/// A literal or a name: evaluating it runs no code.
+pub(super) fn plain(e: &Expr) -> bool {
+    matches!(
+        e.kind,
+        ExprKind::Lit(_) | ExprKind::Local(_) | ExprKind::Var(_) | ExprKind::Con(_)
+    )
+}
+
+/// Whether `e` reads a `let mut` variable where it is evaluated.
+pub(super) fn reads_variable(e: &Expr) -> bool {
+    let mut stack = vec![e];
+    while let Some(cur) = stack.pop() {
+        match &cur.kind {
+            ExprKind::Var(_) => return true,
+            ExprKind::Lambda { .. } | ExprKind::Task(_) => {}
+            _ => cur.each_child(&mut |c| stack.push(c)),
+        }
+    }
+    false
 }

@@ -80,7 +80,11 @@ impl Gen<'_> {
             ExprKind::App { func, .. } if matches!(&func.kind, ExprKind::Con(c) if self.opt_con(c) == Some(OptCon::Some)) => {
                 self.opt_repr_of(e.ty.as_deref()).map(GoType::Opt)
             }
-            ExprKind::App { .. } => self.typed_result_with(e, extra),
+            ExprKind::App { .. } => self.typed_result_with(e, extra).or_else(|| {
+                self.specialized
+                    .then(|| self.predict_schema_json_call(e))
+                    .flatten()
+            }),
             ExprKind::Tuple(items) => self
                 .tuple_shape_of(e.ty.as_deref())
                 .filter(|s| s.fields.len() == items.len())

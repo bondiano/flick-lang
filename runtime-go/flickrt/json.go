@@ -100,9 +100,16 @@ func (p *jsonParser) reason() string {
 }
 
 func (p *jsonParser) space() {
-	for p.i < len(p.s) && strings.IndexByte(" \t\n\r", p.s[p.i]) >= 0 {
-		p.i++
+	s, i := p.s, p.i
+	for i < len(s) {
+		c := s[i]
+		if c == ' ' || c == '\t' || c == '\n' || c == '\r' {
+			i++
+			continue
+		}
+		break
 	}
+	p.i = i
 }
 
 // next is the byte at the parser's position, 0 at the end of the input.
@@ -158,45 +165,107 @@ func (p *jsonParser) value() (Value, bool) {
 	return nil, false
 }
 
+// pow10Exact holds 10^0 .. 10^15, all exact in IEEE-754 float64.
+// Combined with a <= 15-digit mantissa (< 2^53), float64(mant)/pow10Exact[k]
+// performs a single IEEE-754 rounding and matches strconv.ParseFloat bit for bit.
+var pow10Exact = [16]float64{
+	1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7,
+	1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15,
+}
+
 func (p *jsonParser) number() (Value, bool) {
+	s := p.s
 	start := p.i
-	digits := func() int {
-		n := 0
-		for p.i < len(p.s) && p.s[p.i] >= '0' && p.s[p.i] <= '9' {
-			p.i++
-			n++
-		}
-		return n
+	i := start
+	neg := false
+	if s[i] == '-' {
+		neg = true
+		i++
 	}
-	if p.s[p.i] == '-' {
-		p.i++
-	}
-	if p.i < len(p.s) && p.s[p.i] == '0' {
-		p.i++
+	var mant uint64
+	intDigits := 0
+	if i < len(s) && s[i] == '0' {
+		i++
 		// V8 refuses a digit after a leading zero as a number token of its own
-		if p.i < len(p.s) && p.s[p.i] >= '0' && p.s[p.i] <= '9' {
+		if i < len(s) && s[i] >= '0' && s[i] <= '9' {
+			p.i = i
 			return p.expect("Unexpected number")
 		}
-	} else if digits() == 0 {
-		return p.expect("No number after minus sign")
+		intDigits = 1
+	} else {
+		for i < len(s) {
+			c := s[i]
+			if c < '0' || c > '9' {
+				break
+			}
+			if intDigits < 16 {
+				mant = mant*10 + uint64(c-'0')
+			}
+			intDigits++
+			i++
+		}
+		if intDigits == 0 {
+			p.i = i
+			return p.expect("No number after minus sign")
+		}
 	}
-	if p.i < len(p.s) && p.s[p.i] == '.' {
-		p.i++
-		if digits() == 0 {
+	fracDigits := 0
+	totalDigits := intDigits
+	if i < len(s) && s[i] == '.' {
+		i++
+		fracStart := i
+		for i < len(s) {
+			c := s[i]
+			if c < '0' || c > '9' {
+				break
+			}
+			if totalDigits < 16 {
+				mant = mant*10 + uint64(c-'0')
+			}
+			totalDigits++
+			i++
+		}
+		fracDigits = i - fracStart
+		if fracDigits == 0 {
+			p.i = i
 			return p.expect("Unterminated fractional number")
 		}
 	}
-	if p.i < len(p.s) && (p.s[p.i] == 'e' || p.s[p.i] == 'E') {
-		p.i++
-		if p.i < len(p.s) && (p.s[p.i] == '+' || p.s[p.i] == '-') {
-			p.i++
+	hasExp := false
+	if i < len(s) && (s[i] == 'e' || s[i] == 'E') {
+		hasExp = true
+		i++
+		if i < len(s) && (s[i] == '+' || s[i] == '-') {
+			i++
 		}
-		if digits() == 0 {
+		expStart := i
+		for i < len(s) && s[i] >= '0' && s[i] <= '9' {
+			i++
+		}
+		if i == expStart {
+			p.i = i
 			return p.expect("Exponent part is missing a number")
 		}
 	}
+	p.i = i
+	if !hasExp && totalDigits <= 15 {
+		if mant == 0 {
+			if neg {
+				return math.Copysign(0, -1), true
+			}
+			return float64(0), true
+		}
+		x := float64(mant)
+		if fracDigits > 0 {
+			x /= pow10Exact[fracDigits]
+		}
+		if neg {
+			x = -x
+		}
+		return x, true
+	}
 	// beyond float64's range is an infinity, as JS reads it
-	x, _ := strconv.ParseFloat(p.s[start:p.i], 64)
+	x, _ := strconv.ParseFloat(s[start:i], 64)
 	return x, true
 }
 
@@ -209,17 +278,32 @@ func (p *jsonParser) string() (string, bool) {
 }
 
 func (p *jsonParser) quoted() (string, bool) {
-	p.i++
+	s := p.s
+	i := p.i + 1
+	plain := i
+	// Tight ASCII fast path when there are no escapes, control chars, or non-ASCII bytes.
+	for i < len(s) {
+		c := s[i]
+		if c >= 0x20 && c < 0x80 && c != '"' && c != '\\' {
+			i++
+			continue
+		}
+		if c == '"' {
+			p.i = i + 1
+			return s[plain:i], true
+		}
+		break
+	}
+	p.i = i
 	var units []uint16
-	plain := p.i
 	for p.i < len(p.s) {
 		c := p.s[p.i]
 		switch {
 		case c == '"':
 			if units == nil {
-				s := p.s[plain:p.i]
+				out := p.s[plain:p.i]
 				p.i++
-				return s, true
+				return out, true
 			}
 			p.i++
 			return fromUnits(units), true
@@ -236,11 +320,6 @@ func (p *jsonParser) quoted() (string, bool) {
 			}
 			e := p.s[p.i+1]
 			p.i += 2
-			bad := func() (string, bool) {
-				p.i--
-				p.expect("Bad escaped character")
-				return "", false
-			}
 			switch e {
 			case '"', '\\', '/':
 				units = append(units, uint16(e))
@@ -268,12 +347,24 @@ func (p *jsonParser) quoted() (string, bool) {
 				}
 				units = append(units, n)
 			default:
-				return bad()
+				p.i--
+				p.expect("Bad escaped character")
+				return "", false
 			}
+		case c < 0x80:
+			if units != nil {
+				units = append(units, uint16(c))
+			}
+			p.i++
 		default:
 			r, n := decode(p.s[p.i:])
 			if units != nil {
-				units = append(units, utf16Units(string(encodeRune(nil, r)))...)
+				if r >= 0x10000 {
+					r -= 0x10000
+					units = append(units, uint16(0xD800+(r>>10)), uint16(0xDC00+r&0x3FF))
+				} else {
+					units = append(units, uint16(r))
+				}
 			}
 			p.i += n
 		}
@@ -350,15 +441,87 @@ func (p *jsonParser) object() (Value, bool) {
 			p.i++
 		case '}':
 			p.i++
-			out := newRecord(len(p.keys) - keys)
-			for i, k := range p.keys[keys:] {
-				out.put(k, p.vals[mark+i])
-			}
-			return out, true
+			return buildJSONRecord(p.keys[keys:], p.vals[mark:]), true
 		default:
 			return p.expect("Expected ',' or '}' after property value")
 		}
 	}
+}
+
+const jsonObjMapThreshold = 8
+
+// buildJSONRecord constructs a *Record in JS key order (array indices ascending,
+// then remaining keys in first-appearance order; duplicate keys update in place)
+// without quadratic duplicate scans on large objects.
+func buildJSONRecord(ks []string, vs []Value) *Record {
+	n := len(ks)
+	out := newRecord(n)
+	if n <= jsonObjMapThreshold {
+		for i, k := range ks {
+			if len(k) > 0 && k[0] >= '0' && k[0] <= '9' {
+				out.put(k, vs[i])
+				continue
+			}
+			if idx := out.index(k); idx >= 0 {
+				out.vals[idx] = vs[i]
+			} else {
+				out.keys = append(out.keys, k)
+				out.vals = append(out.vals, vs[i])
+			}
+		}
+		return out
+	}
+	type idxEntry struct {
+		num uint32
+		k   string
+		v   Value
+	}
+	seen := make(map[string]int, n)
+	var arrEntries []idxEntry
+	var arrSeen map[uint32]int
+	for i, k := range ks {
+		if len(k) > 0 && k[0] >= '0' && k[0] <= '9' {
+			if num, ok := arrayIndex(k); ok {
+				if arrSeen == nil {
+					arrSeen = make(map[uint32]int)
+				}
+				if pos, dup := arrSeen[num]; dup {
+					arrEntries[pos].v = vs[i]
+				} else {
+					arrSeen[num] = len(arrEntries)
+					arrEntries = append(arrEntries, idxEntry{num, k, vs[i]})
+				}
+				continue
+			}
+		}
+		if pos, dup := seen[k]; dup {
+			out.vals[pos] = vs[i]
+		} else {
+			seen[k] = len(out.keys)
+			out.keys = append(out.keys, k)
+			out.vals = append(out.vals, vs[i])
+		}
+	}
+	if len(arrEntries) == 0 {
+		return out
+	}
+	slices.SortFunc(arrEntries, func(a, b idxEntry) int {
+		if a.num < b.num {
+			return -1
+		}
+		if a.num > b.num {
+			return 1
+		}
+		return 0
+	})
+	merged := newRecord(len(arrEntries) + len(out.keys))
+	for _, e := range arrEntries {
+		merged.keys = append(merged.keys, e.k)
+		merged.vals = append(merged.vals, e.v)
+	}
+	merged.keys = append(merged.keys, out.keys...)
+	merged.vals = append(merged.vals, out.vals...)
+	return merged
 }
 
 // JsonStringify is JS's JSON.stringify of a JSON value.
@@ -377,12 +540,12 @@ func stringify(b *strings.Builder, v Value) {
 		case math.IsNaN(x) || math.IsInf(x, 0):
 			b.WriteString("null")
 		case x == 0:
-			b.WriteString("0")
+			b.WriteByte('0')
 		default:
-			b.WriteString(ShowNumber(x))
+			writeJSFloat(b, x)
 		}
 	case int32:
-		b.WriteString(strconv.Itoa(int(x)))
+		writeInt64(b, int64(x))
 	case string:
 		quoteTo(b, x)
 	case []Value:

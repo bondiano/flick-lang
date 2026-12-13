@@ -9,6 +9,7 @@ use flick_ir::{ExprKind, ItemKind, Module, STRUCTURAL};
 
 use super::adt::{AdtOps, AdtShape};
 use super::record::RecordShape;
+use super::schema_plan::{SchemaJsonOps, SchemaPlan};
 use super::shape::{Shape, builds_settled, shape};
 use super::tuple::TupleShape;
 use super::{Gen, Input, direct, go_type, names, own};
@@ -20,6 +21,7 @@ pub(super) struct TypeShapes {
     pub(super) record_shapes: BTreeMap<RecordShape, AdtOps>,
     pub(super) adt_shapes: BTreeMap<AdtShape, AdtOps>,
     pub(super) tuple_shapes: BTreeMap<TupleShape, AdtOps>,
+    pub(super) schema_json_plans: BTreeMap<SchemaPlan, SchemaJsonOps>,
 }
 
 impl TypeShapes {
@@ -34,6 +36,9 @@ impl TypeShapes {
         for (shape, ops) in mem::take(&mut g.tuple_shapes) {
             self.tuple_shapes.entry(shape).or_default().merge(ops);
         }
+        for (plan, ops) in mem::take(&mut g.schema_json_plans) {
+            self.schema_json_plans.entry(plan).or_default().merge(ops);
+        }
     }
 
     pub(super) fn merge(&mut self, other: Self) {
@@ -46,6 +51,9 @@ impl TypeShapes {
         }
         for (shape, ops) in other.tuple_shapes {
             self.tuple_shapes.entry(shape).or_default().merge(ops);
+        }
+        for (plan, ops) in other.schema_json_plans {
+            self.schema_json_plans.entry(plan).or_default().merge(ops);
         }
     }
 }
@@ -197,6 +205,7 @@ pub(super) fn close_shapes(ts: &mut TypeShapes, records: &own::Records, fields: 
                 changed |= merge_entry(&mut ts.record_shapes, shape, AdtOps::default());
             }
         }
+        changed |= close_schema_json_plans(ts);
         changed |= close_records(ts);
         changed |= close_tuples(ts);
         changed |= close_adts(ts, records, fields);
@@ -204,6 +213,17 @@ pub(super) fn close_shapes(ts: &mut TypeShapes, records: &own::Records, fields: 
             break;
         }
     }
+}
+
+fn close_schema_json_plans(ts: &mut TypeShapes) -> bool {
+    let mut changed = false;
+    let plans: Vec<SchemaPlan> = ts.schema_json_plans.keys().cloned().collect();
+    for plan in plans {
+        plan.visit_go_types(&mut |gt| {
+            changed |= close_go_type(ts, gt, AdtOps::default(), false);
+        });
+    }
+    changed
 }
 
 fn close_go_type(

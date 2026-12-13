@@ -81,10 +81,10 @@ impl<'a> Gen<'a> {
         };
         w.places[0] = Some(subject);
         let shared = w.labels.iter().any(Option::is_some);
-        let saved_types = self.go_types.clone();
+        let saved_env = self.save_local_env();
         if !shared && out_mode.uses_loop() && self.is_exhaustive_if_tree(&w, graph.root) {
             self.emit_if_tree(&mut w, graph.root);
-            self.go_types = saved_types;
+            self.restore_local_env(saved_env);
             return true;
         }
         let mut out: Vec<StmtItem<'a>> = Vec::new();
@@ -121,6 +121,7 @@ impl<'a> Gen<'a> {
                 let go_ty = self.go_type_name(ty.as_ref());
                 out.push(statement(a, docvec![a, "var ", local, " ", go_ty]).into());
                 out.push(StmtItem::Guard(local));
+                self.forget_schema_local(name);
                 match ty {
                     Some(gt) => {
                         self.go_types.insert(name.to_owned(), gt);
@@ -142,7 +143,7 @@ impl<'a> Gen<'a> {
             let (tests, ()) = self.block(|g| g.node(&mut w, graph.root, None));
             out.extend(tests);
         }
-        self.go_types = saved_types;
+        self.restore_local_env(saved_env);
         if out_mode.uses_loop() {
             self.emit(docvec![a, "for ", block(a, out)]);
         } else {

@@ -7,6 +7,7 @@ use super::arith::Native;
 use super::decide::ArmOut;
 use super::go_type::{GoType, Typed, Want};
 use super::layout::{Code, StmtItem, call, if_else, statement};
+use super::stmt::{plain, reads_variable};
 use super::{Gen, names};
 use flick_ir::{Arm, BinOp, EnumLit, Expr, ExprKind, Lift, Lit, Stage};
 
@@ -391,6 +392,11 @@ impl<'a> Gen<'a> {
         arms: &[Arm],
         want: Want<'_>,
     ) -> Typed<'a> {
+        if self.specialized
+            && let Some(v) = self.try_schema_json_match(e, scrutinee, arms, want)
+        {
+            return v;
+        }
         let s = self.expr_typed(scrutinee);
         let s = self.spill_typed(s);
         let r_ty = match want {
@@ -430,6 +436,9 @@ impl<'a> Gen<'a> {
                 self.emit(if_else(self.a, test, then, other));
             }
             ExprKind::Match(scrutinee, arms) => {
+                if self.specialized && self.try_schema_json_match_tail(scrutinee, arms) {
+                    return;
+                }
                 let s = self.expr_typed(scrutinee);
                 let s = self.spill_typed(s);
                 self.arms(s.code.doc, s.ty.as_ref(), arms, &ArmOut::Return);
@@ -459,25 +468,4 @@ impl<'a> Gen<'a> {
             .map(|((label, _), v)| docvec![self.a, self.string(label), ", ", v])
             .collect()
     }
-}
-
-/// A literal or a name: evaluating it runs no code.
-fn plain(e: &Expr) -> bool {
-    matches!(
-        e.kind,
-        ExprKind::Lit(_) | ExprKind::Local(_) | ExprKind::Var(_) | ExprKind::Con(_)
-    )
-}
-
-/// Whether `e` reads a `let mut` variable where it is evaluated.
-fn reads_variable(e: &Expr) -> bool {
-    let mut stack = vec![e];
-    while let Some(cur) = stack.pop() {
-        match &cur.kind {
-            ExprKind::Var(_) => return true,
-            ExprKind::Lambda { .. } | ExprKind::Task(_) => {}
-            _ => cur.each_child(&mut |c| stack.push(c)),
-        }
-    }
-    false
 }

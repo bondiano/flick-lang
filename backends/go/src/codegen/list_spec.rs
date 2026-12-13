@@ -63,6 +63,9 @@ impl<'a> Gen<'a> {
         let ExprKind::Global { module, name, .. } = &head.kind else {
             return None;
         };
+        if matches!(module.as_str(), "Json" | "Codec" | "Http.ServerResponse") {
+            return self.try_schema_json_call(module, name, args, piped, e_ty);
+        }
         if !matches!(
             module.as_str(),
             "List" | "List.Core" | "List.Search" | "Instances" | "Std.Base" | "NonEmpty"

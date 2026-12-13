@@ -274,6 +274,7 @@ impl<'a> Gen<'a> {
         for (k, (_, params, body)) in functions.iter().enumerate() {
             // local names are unique only within a definition
             self.go_types.clear();
+            self.clear_schema_locals();
             let tail = Tail {
                 members: members.clone(),
                 current: k,
@@ -287,6 +288,7 @@ impl<'a> Gen<'a> {
             cases.push(statement(a, docvec![a, "case ", k, ":", stmts]));
         }
         self.go_types.clear();
+        self.clear_schema_locals();
         self.fiber = None;
         self.context = None;
         let mut heads = vec!["fb *flickrt.Fiber".to_owned(), "state int".to_owned()];
