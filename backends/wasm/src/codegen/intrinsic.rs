@@ -580,8 +580,7 @@ impl Generator<'_> {
             result,
             span,
         )?;
-        let kind = self.kind(result)?;
-        b.retain_top(self, kind);
+        b.own_kernel_result(self, intrinsic, result)?;
         b.clean(self, 0);
         self.set(index, b);
         self.kernels.insert((intrinsic, ty.clone()), index);

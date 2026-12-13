@@ -118,6 +118,58 @@ let cycle i = mut {
   c.hook ()
 }
 
+packed : Int -> Int
+let packed i = mut {
+  let a =
+    Local.Array.from_list [
+      Local.Array.IndexError { index = i; length = 11 },
+      Local.Array.IndexError { index = i; length = 13 },
+    ]
+  try
+    if i == 3 then
+      let restored = Local.Array.from_list (Local.Array.to_list a)
+      Fail.fail (Local.Array.get restored 1)
+    else
+      Fail.fail (Local.Array.get a i)
+  with
+  | Local.Array.IndexError err -> err.index + err.length
+}
+
+direct : Int -> Int
+let direct i = mut {
+  try Fail.fail (Local.Array.IndexError { index = i; length = 17 }) with
+  | Local.Array.IndexError err -> err.index + err.length
+}
+
+type error Notice = Notice String
+
+checked : Int -> Result Local.Array.IndexError Notice
+let checked i =
+  if i == 0 then Ok (Notice (show i)) else Err (Local.Array.IndexError { index = i; length = 20 })
+
+unwrapped : Int -> Int
+let unwrapped i = mut {
+  try Fail.fail (from_result (checked i)) with
+  | Local.Array.IndexError err -> err.index + err.length
+  | Notice text -> if text == show i then 48 else -3
+}
+
+saved : Int -> Int
+let saved i = mut {
+  let xs = [Notice "first", Notice (show i)]
+  let a = Local.Array.make 1 1
+  try
+    let key = Local.Array.get a (i - 7)
+    match xs with
+    | [_, item, ..._] ->
+      let wrapped = { key = key; issue = item }
+      Fail.fail wrapped.issue
+    | _ -> -1
+  with
+  | Local.Array.IndexError err -> err.index + err.length
+  | Notice text -> if text == show i then 42 else -2
+}
+
 @export "snapshot"
 snapshot : Int -> List Int
 let snapshot i = mut {
@@ -146,8 +198,21 @@ let probe i =
     ordered (i - 50)
   else if i < 70 then
     strings (i - 60)
-  else
+  else if i < 80 then
     cycle (i - 70)
+  else
+    failures i
+
+failures : Int -> Int
+let failures i =
+  if i < 90 then
+    packed (i - 80)
+  else if i < 100 then
+    direct (i - 90)
+  else if i < 110 then
+    saved (i - 100)
+  else
+    unwrapped (i - 110)
 
 main : Unit -> Unit
 let main () = ()
