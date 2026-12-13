@@ -304,23 +304,26 @@ impl Checking<'_> {
             .filter_map(|argument| Self::argument_interface(argument, lookup, contracts))
             .collect();
         #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
-        let (mut checked, mut typing) = types::check_typed_with_static_context(
-            &module,
-            &projected_lookup,
-            types::builtins_of(self.stages_by_class),
-            options,
-            &mut interface,
-            types::StaticContext {
-                dictionaries: &local_dictionaries,
-                witnesses: &witnesses,
-                #[cfg(not(target_arch = "wasm32"))]
-                ir_lookup: Some(lookup),
-                #[cfg(not(target_arch = "wasm32"))]
-                module_file: Some(&|name| self.by_name.get(name).map(|&i| self.modules[i].file)),
-                skip_ir_types: !self.lower
-                    || (self.cache.is_some() && self.cached_ir != CachedIr::Kept),
-            },
-        );
+        let ((mut checked, mut typing), check_elapsed) = timed(|| {
+            types::check_typed_with_static_context(
+                &module,
+                &projected_lookup,
+                types::builtins_of(self.stages_by_class),
+                options,
+                &mut interface,
+                types::StaticContext {
+                    dictionaries: &local_dictionaries,
+                    witnesses: &witnesses,
+                    #[cfg(not(target_arch = "wasm32"))]
+                    ir_lookup: Some(lookup),
+                    #[cfg(not(target_arch = "wasm32"))]
+                    module_file: Some(&|name| self.by_name.get(name).map(|&i| self.modules[i].file)),
+                    skip_ir_types: !self.lower
+                        || (self.cache.is_some() && self.cached_ir != CachedIr::Kept),
+                },
+            )
+        });
+        debug!(micros = micros(check_elapsed), "frontend check");
         if let Some(mut expected) = result_signature {
             if let Some(context) = &loaded.virtual_of {
                 // Publish equalities using the caller-visible transparent

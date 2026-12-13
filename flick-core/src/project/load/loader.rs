@@ -5,12 +5,14 @@ use super::{
     Diagnostic, Edit, Loaded, Loader, ModuleSyntax, Path, PathBuf, Root, Severity, Span, codes,
     expected_name, io, module_path,
 };
+use crate::clock::{micros, timed};
 use crate::implicit_packages::STD;
 use crate::project::{COMPANION, COMPANIONS, PackageSelection, companion_module, companion_of};
 use crate::resolve::{self, Header, Import, Interface, Item, ItemKind, TESTS};
 use crate::source::FileId;
 use crate::syntax::{self, Parse};
 use crate::types::{self, STD_PRELUDE};
+use tracing::debug;
 
 impl Loader<'_> {
     /// The interfaces of the built-in modules, in the mode of this run.
@@ -57,9 +59,13 @@ impl Loader<'_> {
         {
             return found;
         }
-        let parse =
-            Arc::new(syntax::parse_with_catalog(text, file, &self.head_catalog).into_module());
-        let module = Arc::new(resolve::module_syntax(&parse.tree, text, file));
+        let ((parse, module), elapsed) = timed(|| {
+            let parse =
+                Arc::new(syntax::parse_with_catalog(text, file, &self.head_catalog).into_module());
+            let module = Arc::new(resolve::module_syntax(&parse.tree, text, file));
+            (parse, module)
+        });
+        debug!(micros = micros(elapsed), "frontend parse");
         if let Some(cache) = &mut self.cache {
             let parsed = (parse.clone(), module.clone());
             cache.keep_parsed(path, file, text, Arc::clone(&self.head_catalog), parsed);

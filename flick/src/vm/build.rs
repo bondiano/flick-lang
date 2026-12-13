@@ -17,6 +17,7 @@ use super::lower;
 use crate::artifact::Artifact;
 use crate::commands::build::{BuildPlan, Emission};
 use crate::sources::FsHost;
+use crate::timings;
 
 fn executable_name(entry_name: &str) -> String {
     format!("flick-{entry_name}{}", env::consts::EXE_SUFFIX)
@@ -198,7 +199,10 @@ fn encode_image(
     entry: Option<MemoryName>,
     release: bool,
 ) -> Result<Vec<u8>, Diagnostic> {
-    let lowered = lower::lower(compilation, roots, release).map_err(|err| {
+    let lowered = timings::timed("vm lower & specialize", || {
+        lower::lower(compilation, roots, release)
+    })
+    .map_err(|err| {
         Diagnostic::new(
             codes::P012,
             Severity::Error,
@@ -210,21 +214,23 @@ fn encode_image(
         .iter()
         .map(|m| m.declarations.as_ref())
         .collect();
-    let image = build_static_image(lowered.program, interfaces.to_vec(), entry, lowered.root)
-        .and_then(|img| img.with_declaration_foreign_schemes(&declarations))
-        .map_err(|err| {
+    timings::timed("vm image encode", || {
+        let image = build_static_image(lowered.program, interfaces.to_vec(), entry, lowered.root)
+            .and_then(|img| img.with_declaration_foreign_schemes(&declarations))
+            .map_err(|err| {
+                Diagnostic::new(
+                    codes::P012,
+                    Severity::Error,
+                    format!("VM image build failed: {err}"),
+                )
+            })?;
+        image.encode().map_err(|err| {
             Diagnostic::new(
                 codes::P012,
                 Severity::Error,
-                format!("VM image build failed: {err}"),
+                format!("VM image encoding failed: {err}"),
             )
-        })?;
-    image.encode().map_err(|err| {
-        Diagnostic::new(
-            codes::P012,
-            Severity::Error,
-            format!("VM image encoding failed: {err}"),
-        )
+        })
     })
 }
 

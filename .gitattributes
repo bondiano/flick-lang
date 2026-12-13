@@ -25,3 +25,5 @@ packages/std/src/String/NormalizeData.fl linguist-generated=true
 # Raw samples emitted by the ownership benchmark runners
 tools/bench/ownership/samples.json linguist-generated=true
 tools/bench/ownership/extra-samples.json linguist-generated=true
+# Raw samples emitted by the quantified constraint benchmark suite
+tools/perf/quantified/results/baseline.json linguist-generated=true
