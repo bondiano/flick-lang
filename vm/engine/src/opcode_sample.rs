@@ -5,7 +5,8 @@
 //! [`InstrKind`] variant is matched explicitly with no wildcard arm.
 
 use flick_core::ir::memory::{
-    AsyncIntrinsic, CliIntrinsic, HostServiceIntrinsic, Intrinsic, LayerIntrinsic, ValueRep,
+    AsyncIntrinsic, CliIntrinsic, HostServiceIntrinsic, Intrinsic, LayerIntrinsic,
+    LocalArrayIntrinsic, ValueRep,
 };
 use flick_core::ir::{BinOp, Pat};
 use flick_core::numeric::Num;
@@ -432,6 +433,11 @@ impl InstrKind {
                 dst,
                 op: AsyncIntrinsic::FiberSpawn,
                 args: args_var(),
+            },
+            Self::LocalArray => Instr::LocalArray {
+                dst,
+                op: LocalArrayIntrinsic::Store,
+                args: vec![s1, s2, s3],
             },
             Self::LayerOp => Instr::LayerOp {
                 dst,

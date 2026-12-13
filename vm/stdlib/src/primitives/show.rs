@@ -71,6 +71,7 @@ fn show_object_data(heap: &Heap, data: &Data) -> Result<String, Error> {
         | Data::Closure { .. }
         | Data::Task { .. }
         | Data::Continuation { .. }
+        | Data::LocalArray { .. }
         | Data::Cell { .. }
         | Data::Var { .. }
         | Data::Lazy { .. }

@@ -240,6 +240,17 @@ impl Machine<'_, '_> {
             Instr::LayerMerge { dst, left, right } => self.exec_layer_merge(*dst, *left, *right)?,
             Instr::LayerRun { dst, layer, body } => self.exec_layer_run(*dst, *layer, *body)?,
             Instr::AsyncOp { dst, op, args } => self.exec_async_op(*dst, *op, args)?,
+            Instr::LocalArray { dst, op, args } => {
+                self.stage_slots(args)?;
+                let value = self.heap.local_array(
+                    self.execution,
+                    &mut self.cells,
+                    *op,
+                    &mut self.scratch,
+                    &mut self.fuel,
+                )?;
+                self.finish_primitive(*dst, value)?;
+            }
             Instr::LayerOp { dst, op, args } => self.exec_layer_op(*dst, *op, args)?,
             Instr::FunctionBoundary {
                 dst,

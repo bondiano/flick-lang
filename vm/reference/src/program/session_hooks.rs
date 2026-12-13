@@ -267,18 +267,8 @@ fn detach_cells_and_lazies(
             failure.get_or_insert(Error::ExpectedCell);
             continue;
         };
-        match heap.object_mut(token.id()).map(|obj| &mut obj.data) {
-            Ok(Data::Cell { contents, .. }) => {
-                if let Some(value) = contents.take() {
-                    detached.push(value);
-                }
-            }
-            Ok(_) => {
-                failure.get_or_insert(Error::ExpectedCell);
-            }
-            Err(err) => {
-                failure.get_or_insert(err);
-            }
+        if let Err(err) = heap.detach_mutable_root(token.id(), detached) {
+            failure.get_or_insert(err);
         }
     }
     for root in lazies {
