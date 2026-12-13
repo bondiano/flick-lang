@@ -490,7 +490,7 @@ func NonEmptyFromList(xs Value) Value {
 
 func NonEmptyCons(x, xs Value) Value { return ListConcat([]Value{x}, xs) }
 func NonEmptyHead(xs Value) Value    { return List(xs)[0] }
-func ArrayAppend(x, xs Value) Value  { return ListConcat(xs, []Value{x}) }
+func ArrayAppend(x, xs Value) Value  { return listAppendGrow(x, List(xs)) }
 
 // ArrayMakeBy is `f` of each index below `n`, at least one.
 func ArrayMakeBy(fb *Fiber, n, f Value) Value {

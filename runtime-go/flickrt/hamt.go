@@ -8,15 +8,53 @@ import "math/bits"
 // order. A leaf sits as high as its hash differs from the others', so a
 // lookup reads a few nodes and a change copies only them.
 
-// editToken identifies a single transient bulk mutation pass; persistent nodes have edit == nil.
-type editToken struct{ _ byte }
+// editToken identifies a single transient session; persistent nodes have edit == nil.
+// Ending a session marks done = true in O(1) so every node stamped with this
+// token is treated as shared and immutable by any subsequent session.
+type editToken struct {
+	done   bool
+	onCopy func(any) // optional test hook called when a shared node is copied
+}
 
+// transientCopyHook is nil in production; unit tests may set it sequentially
+// to count shared-node copies during bulk transient operations.
+var transientCopyHook func(any)
+
+func newEditToken() *editToken {
+	return &editToken{onCopy: transientCopyHook}
+}
+
+func (tok *editToken) owns(edit *editToken) bool {
+	return tok != nil && !tok.done && edit == tok
+}
+
+func (tok *editToken) stamp() *editToken {
+	if tok == nil || tok.done {
+		return nil
+	}
+	return tok
+}
+
+func (tok *editToken) recordCopy(node any) {
+	if tok != nil && tok.onCopy != nil {
+		tok.onCopy(node)
+	}
+}
+
+func (tok *editToken) finish() {
+	if tok != nil {
+		tok.done = true
+	}
+}
+
+// hnode is packed to 64 bytes (same Go malloc size class as without `edit`)
+// with pointer-bearing fields first to minimize GC scan prefix.
 type hnode struct {
-	bitmap uint32
+	edit   *editToken
 	kids   []*hnode
 	leaf   []entry // the entries of a leaf, all of hash `hash`; nil for a branch
+	bitmap uint32
 	hash   int32
-	edit   *editToken
 }
 
 func (n *hnode) isLeaf() bool { return n.leaf != nil }
@@ -47,8 +85,8 @@ func (n *hnode) find(fb *Fiber, w *Witness, k Value, h int32, shift uint) (entry
 	return entry{}, false
 }
 
-// with puts `e` in the node: a key equal to one there replaces it in its
-// place, or with `keep` leaves it. It gives the node, the same one when
+// with puts `e` in the node persistently: a key equal to one there replaces it
+// in its place, or with `keep` leaves it. It gives the node, the same one when
 // nothing changed, and whether the key was new. Without a witness the key
 // is known to be new.
 func (n *hnode) with(fb *Fiber, w *Witness, e entry, shift uint, keep bool) (*hnode, bool) {
@@ -89,50 +127,13 @@ func (n *hnode) with(fb *Fiber, w *Witness, e entry, shift uint, keep bool) (*hn
 	return &hnode{bitmap: n.bitmap, kids: kids}, added
 }
 
-// withMut inserts `e` into a freshly-owned trie built by `fromSeq` / `fromList`.
-// Callers must never pass a node shared with any other table.
-func (n *hnode) withMut(fb *Fiber, w *Witness, e entry, shift uint, keep bool) (*hnode, bool) {
-	switch {
-	case n == nil:
-		return &hnode{leaf: []entry{e}, hash: e.hash}, true
-	case n.isLeaf() && n.hash == e.hash:
-		for i, old := range n.leaf {
-			if w == nil || !w.equal(fb, e.key, old.key) {
-				continue
-			}
-			if keep {
-				return n, false
-			}
-			n.leaf[i] = e
-			return n, false
-		}
-		n.leaf = append(n.leaf, e)
-		return n, true
-	case n.isLeaf():
-		branch := &hnode{bitmap: 1 << frag(n.hash, shift), kids: []*hnode{n}}
-		return branch.withMut(fb, w, e, shift, keep)
-	}
-	f := frag(e.hash, shift)
-	i := n.slot(f)
-	if n.bitmap&(1<<f) == 0 {
-		n.kids = append(n.kids, nil)
-		copy(n.kids[i+1:], n.kids[i:])
-		n.kids[i] = &hnode{leaf: []entry{e}, hash: e.hash}
-		n.bitmap |= 1 << f
-		return n, true
-	}
-	kid, added := n.kids[i].withMut(fb, w, e, shift+5, keep)
-	n.kids[i] = kid
-	return n, added
-}
-
 // withTransient inserts `e` with copy-on-write scoped to `token`: nodes created
-// during the same batch (`n.edit == token`) mutate in place while nodes shared
-// with earlier tables stay untouched.
+// during the active session (`token.owns(n.edit)`) mutate in place while nodes
+// shared with earlier tables stay untouched and are copied at most once.
 func (n *hnode) withTransient(fb *Fiber, w *Witness, e entry, shift uint, keep bool, token *editToken) (*hnode, bool) {
 	switch {
 	case n == nil:
-		return &hnode{leaf: []entry{e}, hash: e.hash, edit: token}, true
+		return &hnode{leaf: []entry{e}, hash: e.hash, edit: token.stamp()}, true
 	case n.isLeaf() && n.hash == e.hash:
 		for i, old := range n.leaf {
 			if w == nil || !w.equal(fb, e.key, old.key) {
@@ -141,54 +142,107 @@ func (n *hnode) withTransient(fb *Fiber, w *Witness, e entry, shift uint, keep b
 			if keep {
 				return n, false
 			}
-			if n.edit == token {
+			if token.owns(n.edit) {
 				n.leaf[i] = e
 				return n, false
 			}
+			token.recordCopy(n)
 			leaf := append([]entry(nil), n.leaf...)
 			leaf[i] = e
-			return &hnode{leaf: leaf, hash: n.hash, edit: token}, false
+			return &hnode{leaf: leaf, hash: n.hash, edit: token.stamp()}, false
 		}
-		if n.edit == token {
+		if token.owns(n.edit) {
 			n.leaf = append(n.leaf, e)
 			return n, true
 		}
+		token.recordCopy(n)
 		leaf := make([]entry, len(n.leaf)+1)
 		copy(leaf, n.leaf)
 		leaf[len(n.leaf)] = e
-		return &hnode{leaf: leaf, hash: n.hash, edit: token}, true
+		return &hnode{leaf: leaf, hash: n.hash, edit: token.stamp()}, true
 	case n.isLeaf():
-		branch := &hnode{bitmap: 1 << frag(n.hash, shift), kids: []*hnode{n}, edit: token}
+		branch := &hnode{bitmap: 1 << frag(n.hash, shift), kids: []*hnode{n}, edit: token.stamp()}
 		return branch.withTransient(fb, w, e, shift, keep, token)
 	}
 	f := frag(e.hash, shift)
 	i := n.slot(f)
 	if n.bitmap&(1<<f) == 0 {
-		leaf := &hnode{leaf: []entry{e}, hash: e.hash, edit: token}
-		if n.edit == token {
+		leaf := &hnode{leaf: []entry{e}, hash: e.hash, edit: token.stamp()}
+		if token.owns(n.edit) {
 			n.kids = append(n.kids, nil)
 			copy(n.kids[i+1:], n.kids[i:])
 			n.kids[i] = leaf
 			n.bitmap |= 1 << f
 			return n, true
 		}
+		token.recordCopy(n)
 		kids := make([]*hnode, len(n.kids)+1)
 		copy(kids, n.kids[:i])
 		kids[i] = leaf
 		copy(kids[i+1:], n.kids[i:])
-		return &hnode{bitmap: n.bitmap | 1<<f, kids: kids, edit: token}, true
+		return &hnode{bitmap: n.bitmap | 1<<f, kids: kids, edit: token.stamp()}, true
 	}
 	kid, added := n.kids[i].withTransient(fb, w, e, shift+5, keep, token)
 	if kid == n.kids[i] {
 		return n, added
 	}
-	if n.edit == token {
+	if token.owns(n.edit) {
 		n.kids[i] = kid
 		return n, added
 	}
+	token.recordCopy(n)
 	kids := append([]*hnode(nil), n.kids...)
 	kids[i] = kid
-	return &hnode{bitmap: n.bitmap, kids: kids, edit: token}, added
+	return &hnode{bitmap: n.bitmap, kids: kids, edit: token.stamp()}, added
+}
+
+// modifyTransient updates `k`'s value in a single pass with copy-on-write
+// scoped to `token`, returning `(n, false)` with zero allocations when `k` is absent.
+// When `token == nil` (or finished), behaves identically to persistent copy-on-write.
+func (n *hnode) modifyTransient(fb *Fiber, w *Witness, k Value, h int32, shift uint, f func(*Fiber, Value) Value, token *editToken) (*hnode, bool) {
+	if n == nil {
+		return nil, false
+	}
+	if n.isLeaf() {
+		if n.hash != h {
+			return n, false
+		}
+		for i, e := range n.leaf {
+			if !w.equal(fb, k, e.key) {
+				continue
+			}
+			nv := f(fb, e.value)
+			if token.owns(n.edit) {
+				n.leaf[i].value = nv
+				return n, true
+			}
+			token.recordCopy(n)
+			leaf := append([]entry(nil), n.leaf...)
+			leaf[i].value = nv
+			return &hnode{leaf: leaf, hash: n.hash, edit: token.stamp()}, true
+		}
+		return n, false
+	}
+	f0 := frag(h, shift)
+	if n.bitmap&(1<<f0) == 0 {
+		return n, false
+	}
+	i := n.slot(f0)
+	kid, found := n.kids[i].modifyTransient(fb, w, k, h, shift+5, f, token)
+	if !found {
+		return n, false
+	}
+	if kid == n.kids[i] {
+		return n, true
+	}
+	if token.owns(n.edit) {
+		n.kids[i] = kid
+		return n, true
+	}
+	token.recordCopy(n)
+	kids := append([]*hnode(nil), n.kids...)
+	kids[i] = kid
+	return &hnode{bitmap: n.bitmap, kids: kids, edit: token.stamp()}, true
 }
 
 // withoutTransient removes `k` with copy-on-write scoped to `token`.
@@ -207,13 +261,15 @@ func (n *hnode) withoutTransient(fb *Fiber, w *Witness, k Value, h int32, shift 
 			if len(n.leaf) == 1 {
 				return nil, true
 			}
-			if n.edit == token {
+			if token.owns(n.edit) {
 				copy(n.leaf[i:], n.leaf[i+1:])
+				n.leaf[len(n.leaf)-1] = entry{}
 				n.leaf = n.leaf[:len(n.leaf)-1]
 				return n, true
 			}
+			token.recordCopy(n)
 			leaf := append(append(make([]entry, 0, len(n.leaf)-1), n.leaf[:i]...), n.leaf[i+1:]...)
-			return &hnode{leaf: leaf, hash: n.hash, edit: token}, true
+			return &hnode{leaf: leaf, hash: n.hash, edit: token.stamp()}, true
 		}
 		return n, false
 	}
@@ -230,15 +286,16 @@ func (n *hnode) withoutTransient(fb *Fiber, w *Witness, k Value, h int32, shift 
 		if kid == n.kids[i] {
 			return n, true
 		}
-		if n.edit == token {
+		if token.owns(n.edit) {
 			n.kids[i] = kid
 			return n, true
 		}
+		token.recordCopy(n)
 		kids := append([]*hnode(nil), n.kids...)
 		kids[i] = kid
-		return &hnode{bitmap: n.bitmap, kids: kids, edit: token}, true
+		return &hnode{bitmap: n.bitmap, kids: kids, edit: token.stamp()}, true
 	}
-	if n.edit == token {
+	if token.owns(n.edit) {
 		copy(n.kids[i:], n.kids[i+1:])
 		n.kids[len(n.kids)-1] = nil
 		n.kids = n.kids[:len(n.kids)-1]
@@ -251,14 +308,18 @@ func (n *hnode) withoutTransient(fb *Fiber, w *Witness, k Value, h int32, shift 
 		}
 		return n, true
 	}
-	kids := append(append(make([]*hnode, 0, len(n.kids)-1), n.kids[:i]...), n.kids[i+1:]...)
 	switch {
-	case len(kids) == 0:
+	case len(n.kids) == 1:
 		return nil, true
-	case len(kids) == 1 && kids[0].isLeaf():
-		return kids[0], true
+	case len(n.kids) == 2:
+		other := n.kids[1-i]
+		if other.isLeaf() {
+			return other, true
+		}
 	}
-	return &hnode{bitmap: n.bitmap &^ (1 << f), kids: kids, edit: token}, true
+	token.recordCopy(n)
+	kids := append(append(make([]*hnode, 0, len(n.kids)-1), n.kids[:i]...), n.kids[i+1:]...)
+	return &hnode{bitmap: n.bitmap &^ (1 << f), kids: kids, edit: token.stamp()}, true
 }
 
 // without is the node without the key, the same one when it lacks it,

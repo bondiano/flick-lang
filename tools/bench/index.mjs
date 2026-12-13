@@ -18,7 +18,7 @@ const binExt = process.platform === "win32" ? ".exe" : "";
 const exe = `flick-main${binExt}`;
 
 /** Programs whose idiomatic Go counterpart mutates in place what Flick keeps persistent. */
-export const GO_MUTATED_IN_PLACE = new Set(["hashmap", "trie", "insert_many"]);
+export const GO_MUTATED_IN_PLACE = new Set(["hashmap", "trie", "insert_many", "list_append"]);
 /** Programs whose idiomatic JS counterpart mutates in place what Flick keeps persistent. */
 export const JS_MUTATED_IN_PLACE = new Set(["hashmap", "trie", "classes", "insert_many"]);
 export const MUTATED_IN_PLACE = JS_MUTATED_IN_PLACE;

@@ -650,6 +650,23 @@ A `Seq` restarts on every iteration as on the JS target; a lazy `for` is
 one. A `HashMap` or `HashSet` lists its entries in the order a HAMT
 walks them, by `Hash.hash` five bits at a time from the lowest,
 so an unsorted `to_list` prints the same on both targets.
+Bulk `HashMap` and `HashSet` operations (`from_list`, `from_seq`, `rehash`,
+`insert_many`, `remove_many`, `union`, `map`, `flat_map`, `filter`,
+`compact`, `filter_map`, `intersection`, `difference`) run inside a
+transient session keyed by a single edit token on both dynamic and typed
+tries: nodes created by the active session mutate in place, shared nodes
+from any existing map or set are copied at most once, and ending the
+session marks the token done in constant time so earlier versions stay
+immutable and Flick exposes no transient API.
+List concatenation `xs ++ ys` and `List.append` (`flickrt.ListConcat`,
+`flickrt.ListConcatSlice`, `flickrt.ListAppendSlice`) track the claimed
+length of each growing backing array in a bounded atomic table (256
+backing arrays): appending to a list that ends at its array's claimed
+length claims the spare room with an atomic compare-and-swap and writes
+in amortized constant time, while appending to any earlier, branched, or
+concurrently contested list copies into a fresh array; every returned
+slice caps its capacity (`len == cap`) so shared prefixes and concurrent
+fibers never alias.
 
 A top-level function is a Go function of its execution fiber, dictionaries
 and all its parameters; a full application calls it, and a partial one or a

@@ -328,14 +328,6 @@ func Rest(v Value, n int) Value { return v.([]Value)[n:] }
 // List is the elements of a list.
 func List(v Value) []Value { return v.([]Value) }
 
-// ListConcat is `xs ++ ys` on lists: a new list, never sharing a tail that
-// a later append could overwrite.
-func ListConcat(a, b Value) Value {
-	xs, ys := a.([]Value), b.([]Value)
-	out := make([]Value, 0, len(xs)+len(ys))
-	return append(append(out, xs...), ys...)
-}
-
 // Curry2 is a Go function of two arguments as a Flick function of them.
 func Curry2(f func(*Fiber, Value, Value) Value) Fn2 { return f }
 

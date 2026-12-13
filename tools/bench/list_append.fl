@@ -1,0 +1,37 @@
+// Building lists by `acc ++ [x]` in a self tail loop, including
+// branched appends from a shared base list that stays persistent.
+module App.Main exposing (main)
+
+import Host
+import Platform
+import List
+
+size : Int
+let size = 10000
+
+rounds : Int
+let rounds = 4
+
+/// Append `n` values one at a time via `acc ++ [x]`.
+grow : Int -> Int -> Int -> List Int -> List Int
+let rec grow i n base acc = if i == n then acc else grow (i + 1) n base (acc ++ [base + i])
+
+sum : List Int -> Int
+let sum = List.fold_left (+) 0
+
+main : Unit ->{Host.Console} Unit
+let main () =
+  let shared = grow 0 500 1 []
+  loop : Int -> Int -> Int
+  let rec loop r acc =
+    if r == rounds then
+      acc
+    else
+      let built = grow 0 size (r * 13) []
+      let left = grow 0 2000 (r * 7 + 1) shared
+      let right = grow 0 2000 (r * 11 + 2) shared
+      let check = List.length built + sum built + sum left + sum right
+      loop (r + 1) (acc + check)
+  let total = loop 0 0
+  let shared_check = List.length shared + sum shared
+  Platform.stdout_line (show [total, shared_check])
