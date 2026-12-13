@@ -2,7 +2,7 @@
 //! session phrase analysis, and error-fingerprint deduplication.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fmt::Write as _;
+use std::fmt::{self, Write as _};
 use std::path::PathBuf;
 
 use super::Session;
@@ -11,8 +11,55 @@ use super::project_scope::build_private_view;
 use crate::diagnostics::{Diagnostic, Severity};
 use crate::iface::{Export, Interface, Namespace};
 use crate::project::{Compilation, Compiled, Host, normalize};
+use crate::source::FileId;
 use crate::types::hot_swap::check_scheme_subsumes;
 use crate::types::{Type, builtins_of, show_signature};
+
+/// Monotonic revision counter for accepted project / `:load` state in a REPL [`Session`].
+///
+/// Starts at [`ProjectRevision::NONE`] (`0`) before any project or file is
+/// accepted, becomes [`ProjectRevision::INITIAL`] (`1`) on the first accepted
+/// load, and increments strictly once per accepted reload or full-reload commit.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ProjectRevision(u64);
+
+impl ProjectRevision {
+    /// Revision before any project or file has been accepted.
+    pub const NONE: Self = Self(0);
+
+    /// First accepted project revision.
+    pub const INITIAL: Self = Self(1);
+
+    /// Constructs a project revision from its raw counter value.
+    #[must_use]
+    pub const fn new(value: u64) -> Self {
+        Self(value)
+    }
+
+    /// Returns the raw monotonic revision counter.
+    #[must_use]
+    pub const fn as_u64(self) -> u64 {
+        self.0
+    }
+
+    /// Returns `true` once at least one project or file revision has been accepted.
+    #[must_use]
+    pub const fn is_loaded(self) -> bool {
+        self.0 > 0
+    }
+
+    /// Returns the next monotonic revision.
+    #[must_use]
+    pub const fn next(self) -> Self {
+        Self(self.0.checked_add(1).expect("project revision overflow"))
+    }
+}
+
+impl fmt::Display for ProjectRevision {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "rev {}", self.0)
+    }
+}
 
 /// One changed definition whose type or shape cannot be hot-swapped in place.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -126,9 +173,6 @@ impl Session {
             };
         }
         self.last_failed_reload_fingerprint = None;
-        if let Some(fresh) = refreshed_project_roots {
-            self.project_roots = fresh.iter().map(|p| normalize(p)).collect();
-        }
 
         let reasons: BTreeMap<String, String> = self.cache.reasons().into_iter().collect();
         let stages_by_class = self.target.as_ref().and_then(|t| t.rt).unwrap_or(true);
@@ -304,7 +348,25 @@ pub fn format_incompatible_report(
 }
 
 fn module_unchanged(old: &LoadedModuleState, new: &Compiled) -> bool {
-    old.ir == new.ir && old.interface == new.interface && old.declarations == new.declarations
+    if old.interface != new.interface || old.declarations != new.declarations {
+        return false;
+    }
+    if old.file == new.file {
+        return old.ir == new.ir;
+    }
+    let mut old_ir = (*old.ir).clone();
+    old_ir.each_span_mut(&mut |span| {
+        if span.file == old.file {
+            span.file = FileId::default();
+        }
+    });
+    let mut new_ir = (*new.ir).clone();
+    new_ir.each_span_mut(&mut |span| {
+        if span.file == new.file {
+            span.file = FileId::default();
+        }
+    });
+    old_ir == new_ir
 }
 
 fn collect_new_module_targets(compiled: &Compiled, targets: &mut Vec<HotSwapTarget>) {

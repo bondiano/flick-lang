@@ -39,6 +39,7 @@ mod render;
 mod save;
 mod save_helpers;
 pub mod search;
+mod session_host;
 #[cfg(test)]
 mod tests;
 pub mod validate;
@@ -73,13 +74,14 @@ pub use phrase_log::{LetBangSnapshot, LoggedPhrase, LostBinding, SessionPhraseKi
 pub use pretty::{escape_flick_string, format_printable, format_value, format_value_with_type};
 pub use project_attach::AttachedModuleSpec;
 use project_load::LoadedModuleState;
-pub use project_load::{LoadedFile, LoadedProject};
+pub use project_load::{LoadedFile, LoadedProject, PreparedFile, PreparedProject};
 pub use redef::{
     MigrateCellPlan, MigratedCellTarget, RedefPlan, ValueRedefTarget,
     format_redef_incompatible_report,
 };
 pub use reload::{
-    DependentPhrase, HotSwapTarget, IncompatibleDef, ReloadPlan, format_incompatible_report,
+    DependentPhrase, HotSwapTarget, IncompatibleDef, ProjectRevision, ReloadPlan,
+    format_incompatible_report,
 };
 use render::{Layout, Name, Scope, Space, starts_declaration};
 pub use save_helpers::split_fl_declarations;
@@ -190,6 +192,8 @@ pub struct Session {
     loaded_files: Vec<PathBuf>,
     /// Loaded project and `:load`ed modules indexed by module name.
     loaded_modules: BTreeMap<String, LoadedModuleState>,
+    /// Monotonic revision of the currently accepted project / `:load`ed modules.
+    project_revision: ProjectRevision,
     /// Last committed good source text of each loaded module file, served during
     /// normal phrase checks so unsaved/unreloaded/broken disk edits never leak
     /// into the live session before `:reload` commits.
@@ -254,6 +258,7 @@ impl Session {
             project_roots: Vec::new(),
             loaded_files: Vec::new(),
             loaded_modules: BTreeMap::new(),
+            project_revision: ProjectRevision::NONE,
             pinned_modules: BTreeMap::new(),
             active_module: None,
             focused_phrases: BTreeMap::new(),

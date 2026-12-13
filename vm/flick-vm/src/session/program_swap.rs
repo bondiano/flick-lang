@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::mem;
 
 use flick_core::ir::memory::{
-    self, Block, CodeId, Exit, Global, Instruction, Intrinsic, Name, Operation, Program,
+    self, Block, CodeId, Exit, Global, Instruction, Name, Operation, Program,
 };
 
 use super::hotswap_types::HotSwapError;
@@ -75,21 +75,22 @@ impl SessionProgram {
         self.program().globals.iter().any(|g| &g.name == name)
     }
 
-    /// Stages replacement functions for `targets` from `incoming` into this
-    /// session's program using fresh monotonic `CodeId`s, without updating the
-    /// live `globals` table yet.
+    /// Stages replacement functions for `targets` and any newly added bindings
+    /// `added` from `incoming` into this session's program using fresh monotonic
+    /// `CodeId`s, without updating existing live `globals` entries yet.
     ///
-    /// Also registers temporary global names (`$swap_stage.<n>`) pointing to
+    /// Also registers temporary global names (`$hotswap_stage.<n>`) pointing to
     /// each target's new initializer so replacement bytecode can be verified
-    /// and eagerly initialized before commit.
+    /// before commit.
     pub(crate) fn stage_swap(
         &mut self,
         incoming: &Program,
         targets: &[Name],
+        added: &[Name],
     ) -> Result<StagedProgramSwap, HotSwapError> {
-        let mut seen_targets = BTreeSet::new();
+        let mut seen = BTreeSet::new();
         for target in targets {
-            if !seen_targets.insert(target) {
+            if !seen.insert(target) {
                 return Err(HotSwapError::InvalidIr(format!(
                     "duplicate swap target `{}.{}`",
                     target.module, target.name
@@ -100,6 +101,23 @@ impl SessionProgram {
             }
             if !incoming.globals.iter().any(|g| &g.name == target) {
                 return Err(HotSwapError::UnknownBinding(target.clone()));
+            }
+        }
+        for name in added {
+            if !seen.insert(name) {
+                return Err(HotSwapError::InvalidIr(format!(
+                    "duplicate added binding `{}.{}`",
+                    name.module, name.name
+                )));
+            }
+            if self.has_global(name) {
+                return Err(HotSwapError::InvalidIr(format!(
+                    "added binding `{}.{}` already exists in session",
+                    name.module, name.name
+                )));
+            }
+            if !incoming.globals.iter().any(|g| &g.name == name) {
+                return Err(HotSwapError::UnknownBinding(name.clone()));
             }
         }
         let needs_merged_validation = self.prevalidate_incoming(incoming)?;
@@ -167,6 +185,56 @@ impl SessionProgram {
         self.remove_temp_globals(&staged.temp_globals);
         let mut retired = Vec::new();
         self.update_global_initializers(&staged.new_initializers, &mut retired);
+        self.retire_code_ids(retired);
+    }
+
+    /// Temporarily installs each target's staged replacement initializer so
+    /// eager initialization sees the new definitions together, returning
+    /// `(name, previous_initializer)` pairs for rollback or retirement.
+    pub(crate) fn apply_staged_initializers(
+        &mut self,
+        staged: &StagedProgramSwap,
+    ) -> Vec<(Name, CodeId)> {
+        let mut saved = Vec::with_capacity(staged.new_initializers.len());
+        for global in &mut self.program.globals {
+            if let Some(&new_init) = staged.new_initializers.get(&global.name) {
+                let old_init = mem::replace(&mut global.initializer, new_init);
+                saved.push((global.name.clone(), old_init));
+            }
+        }
+        saved
+    }
+
+    /// Restores target global initializers saved by [`Self::apply_staged_initializers`].
+    pub(crate) fn restore_staged_initializers(&mut self, saved: &[(Name, CodeId)]) {
+        let saved_map: BTreeMap<&Name, CodeId> =
+            saved.iter().map(|(name, code)| (name, *code)).collect();
+        for global in &mut self.program.globals {
+            if let Some(&old_init) = saved_map.get(&global.name) {
+                global.initializer = old_init;
+            }
+        }
+    }
+
+    /// Commits a [`StagedProgramSwap`] whose target initializers were already
+    /// installed by [`Self::apply_staged_initializers`]: removes staging
+    /// entries and retires the replaced `CodeId`s from `saved`.
+    pub(crate) fn commit_preapplied_staged_swap(
+        &mut self,
+        staged: &StagedProgramSwap,
+        saved: Vec<(Name, CodeId)>,
+    ) {
+        self.remove_temp_globals(&staged.temp_globals);
+        let mut retired = Vec::new();
+        for (name, old_init) in saved {
+            if staged
+                .new_initializers
+                .get(&name)
+                .is_some_and(|&new_init| old_init != new_init)
+            {
+                retired.push((name.module, old_init));
+            }
+        }
         self.retire_code_ids(retired);
     }
 
@@ -339,127 +407,7 @@ impl SessionProgram {
     }
 }
 
-/// Verifies that a migration `Program` (and any session globals it calls
-/// transitively) contains no disallowed side effects: `Perform`, `ForeignCall`,
-/// `Ref` creation/mutation, `LazyForce`, host/IO/CLI/async/layer/scope/arena ops.
-pub(crate) fn check_migration_purity(
-    program: &Program,
-    entry: &Name,
-    session_program: &Program,
-) -> Result<(), String> {
-    let Some(init) = program
-        .globals
-        .iter()
-        .find(|g| &g.name == entry)
-        .map(|g| g.initializer)
-    else {
-        return Err(format!(
-            "missing migration entry `{}.{}`",
-            entry.module, entry.name
-        ));
-    };
-    let mig_globals: BTreeMap<&Name, CodeId> = program
-        .globals
-        .iter()
-        .map(|g| (&g.name, g.initializer))
-        .collect();
-    let sess_globals: BTreeMap<&Name, CodeId> = session_program
-        .globals
-        .iter()
-        .map(|g| (&g.name, g.initializer))
-        .collect();
-
-    let mut visited: BTreeSet<(bool, CodeId)> = BTreeSet::new();
-    let mut work: Vec<(bool, CodeId)> = vec![(true, init)];
-    while let Some((in_mig, code)) = work.pop() {
-        if !visited.insert((in_mig, code)) {
-            continue;
-        }
-        let owner_prog = if in_mig { program } else { session_program };
-        let Some(func) = owner_prog.functions.get(&code) else {
-            continue;
-        };
-        check_block_purity(&func.body)?;
-        let mut refs = BTreeSet::new();
-        collect_block_codes(&func.body, &mut refs);
-        for target in refs {
-            work.push((in_mig, target));
-        }
-        let mut globals = BTreeSet::new();
-        collect_block_global_names(&func.body, &mut globals);
-        for gname in globals {
-            if in_mig && let Some(&gid) = mig_globals.get(&gname) {
-                work.push((true, gid));
-            } else if let Some(&gid) = sess_globals.get(&gname) {
-                work.push((false, gid));
-            }
-        }
-    }
-    Ok(())
-}
-
-fn check_block_purity(block: &Block) -> Result<(), String> {
-    for inst in &block.instructions {
-        let Instruction::Let { value, .. } = inst else {
-            continue;
-        };
-        match value {
-            Operation::Perform { effect, op, .. } => {
-                return Err(format!("migration cannot perform effect `{effect}.{op}`"));
-            }
-            Operation::ForeignCall { spec, .. } => {
-                return Err(format!(
-                    "migration cannot call foreign binding `{}`",
-                    spec.name
-                ));
-            }
-            Operation::Intrinsic { kind, .. } => match kind {
-                Intrinsic::RefSet | Intrinsic::RefModify | Intrinsic::RefMake => {
-                    return Err("migration cannot mutate Ref cells".to_owned());
-                }
-                Intrinsic::LazyForce => {
-                    return Err("migration cannot force lazy thunks".to_owned());
-                }
-                Intrinsic::Host(_)
-                | Intrinsic::HostService(_)
-                | Intrinsic::PrintLine
-                | Intrinsic::Cli(_) => {
-                    return Err(format!(
-                        "migration cannot invoke host/IO intrinsic `{kind:?}`"
-                    ));
-                }
-                Intrinsic::Async(_)
-                | Intrinsic::Layer(_)
-                | Intrinsic::LayerRun
-                | Intrinsic::LayerSucceed
-                | Intrinsic::LayerMerge
-                | Intrinsic::ArenaMake
-                | Intrinsic::ArenaAlloc
-                | Intrinsic::ScopeRun
-                | Intrinsic::ScopeCurrent
-                | Intrinsic::ScopeAddFinalizer
-                | Intrinsic::ScopeAddFinalizerExit
-                | Intrinsic::ScopeAddClose
-                | Intrinsic::AcquireRelease
-                | Intrinsic::Bracket
-                | Intrinsic::Uninterruptible => {
-                    return Err(format!(
-                        "migration cannot invoke runtime/effect intrinsic `{kind:?}`"
-                    ));
-                }
-                _ => {}
-            },
-            _ => {}
-        }
-    }
-    if let Exit::Branch { then_, else_, .. } = &block.exit {
-        check_block_purity(then_)?;
-        check_block_purity(else_)?;
-    }
-    Ok(())
-}
-
-fn collect_block_global_names(block: &Block, out: &mut BTreeSet<Name>) {
+pub(super) fn collect_block_global_names(block: &Block, out: &mut BTreeSet<Name>) {
     for inst in &block.instructions {
         if let Instruction::Let {
             value: Operation::Global(name),

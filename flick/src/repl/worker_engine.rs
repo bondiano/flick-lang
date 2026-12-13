@@ -7,7 +7,9 @@ use std::sync::atomic::AtomicBool;
 use std::sync::mpsc;
 use std::time::Duration;
 
-use flick_core::repl::{PrintOptions, ReplCompletion, SearchLimit, SessionPhraseKind};
+use flick_core::repl::{
+    PrintOptions, ProjectRevision, ReplCompletion, SearchLimit, SessionPhraseKind,
+};
 
 #[cfg(feature = "vm")]
 use super::bytecode::BytecodeView;
@@ -297,6 +299,11 @@ where
 
     fn reload(&mut self, mode: ReloadMode) -> ReloadOutcome {
         reload_via_slot(&self.tx, mode)
+    }
+
+    fn project_revision(&self) -> ProjectRevision {
+        self.call_query(|reply| WorkerRequest::ProjectRevision { reply })
+            .unwrap_or(ProjectRevision::NONE)
     }
 
     fn set_module(&mut self, module: &str) -> EngineResponse {

@@ -63,8 +63,9 @@ pub use program::{
     execute_rooted_main_program_traced, execute_sandboxed_main_program_outcome,
     execute_sandboxed_program_outcome, execute_session_apply, execute_session_apply_unary,
     execute_session_step, execute_session_step_ephemeral, execute_tests_program,
-    execute_tests_program_with_host, execute_tests_program_with_options, shutdown_persistent_state,
-    start_reference_step, start_session_eval, step_reference_n, step_session_eval,
+    execute_tests_program_with_host, execute_tests_program_with_options,
+    release_staged_cells_and_lazies, shutdown_persistent_state, start_reference_step,
+    start_session_eval, step_reference_n, step_session_eval,
 };
 #[cfg(all(feature = "ffi", not(target_arch = "wasm32")))]
 pub use program::{

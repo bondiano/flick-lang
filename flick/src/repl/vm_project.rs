@@ -5,14 +5,16 @@ use std::env;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use flick_core::iface::Namespace;
+use flick_core::diagnostics::Diagnostic;
+use flick_core::iface::{Interface, Namespace};
 use flick_core::ir::ItemKind;
 use flick_core::ir::memory::Name as MemoryName;
 use flick_core::project::{self, Compilation, Compiled, Project, normalize};
 use flick_core::repl::{PrintOptions, Session, render_diagnostics};
 use flick_core::source::SourceMap;
+use flick_core::types::Type;
 use flick_vm::repl_host::{ReplHost, ReplHostConfig};
-use flick_vm::session::EvalOutcome;
+use flick_vm::session::{AddedBinding, EvalOutcome, SwapDefinitionsRequest};
 
 use super::config::{RedefMode, ReplayEffectsPolicy};
 use super::engine::{EngineResponse, ReloadMode, ReloadOutcome};
@@ -49,6 +51,7 @@ pub(super) struct VmProjectState {
     pub(super) replay_notices: Vec<String>,
     pub(super) startup_notice: Option<String>,
     pub(super) startup_error: Option<String>,
+    pub(super) startup_diagnostics: Vec<Diagnostic>,
     pub(super) loaded_files: Vec<PathBuf>,
     pub(super) let_bang_sources: BTreeMap<String, String>,
 }
@@ -82,21 +85,27 @@ impl VmReplEngine {
                 let roots = discover_project_roots(&project);
                 let host_arc = Arc::new(host);
                 engine.session = Session::with_project(project, sources, host_arc, "vm");
-                match engine.session.load_project_files(&roots) {
-                    Ok(loaded) => {
+                match engine.session.prepare_project_files(&roots) {
+                    Ok(prepared) => {
                         if let Err(err) =
-                            load_compilation_into_vm(&mut engine.host, &loaded.compilation, None)
+                            load_compilation_into_vm(&mut engine.host, &prepared.compilation, None)
                         {
+                            engine.host.reset();
+                            engine.session.set_project_roots(&roots);
                             engine.project_state.startup_error = Some(err.clone());
                             engine.project_state.startup_notice = Some(format!(
                                 "warning: failed to initialize project in VM: {err}"
                             ));
-                        } else if !loaded.module_names.is_empty() {
-                            engine.project_state.startup_notice = Some(format!(
-                                "loaded {} project module(s): {}",
-                                loaded.module_names.len(),
-                                format_module_list(&loaded.module_names)
-                            ));
+                        } else {
+                            let loaded = engine.session.commit_prepared_project(prepared);
+                            if !loaded.module_names.is_empty() {
+                                engine.project_state.startup_notice = Some(format!(
+                                    "loaded {} project module(s) ({}): {}",
+                                    loaded.module_names.len(),
+                                    loaded.revision,
+                                    format_module_list(&loaded.module_names)
+                                ));
+                            }
                         }
                     }
                     Err(diagnostics) => {
@@ -105,6 +114,7 @@ impl VmReplEngine {
                             &diagnostics,
                             print_options.color,
                         );
+                        engine.project_state.startup_diagnostics = diagnostics;
                         engine.project_state.startup_error = Some(rendered.clone());
                         engine.project_state.startup_notice = Some(rendered);
                     }
@@ -138,12 +148,12 @@ impl VmReplEngine {
                     stdout: String::new(),
                     result: Some(format!("`{trimmed}` is already up to date")),
                 },
-                ReloadOutcome::HotSwapped { summary }
+                ReloadOutcome::HotSwapped { summary, .. }
                 | ReloadOutcome::FullReloaded { summary, .. } => EngineResponse::Output {
                     stdout: String::new(),
                     result: Some(summary),
                 },
-                ReloadOutcome::NeedsConfirmation { report } => EngineResponse::Error {
+                ReloadOutcome::NeedsConfirmation { report, .. } => EngineResponse::Error {
                     stdout: String::new(),
                     message: format!("{report}\nRun `:reload!` to confirm a full reload."),
                 },
@@ -153,23 +163,26 @@ impl VmReplEngine {
                 },
             };
         }
-        match self.session.load_file(&resolved) {
-            Ok(loaded) => {
-                let target_set: BTreeSet<&str> = [loaded.module.as_str()].into_iter().collect();
-                if let Err(err) =
-                    load_compilation_into_vm(&mut self.host, &loaded.compilation, Some(&target_set))
-                {
+        match self.session.prepare_load_file(&resolved) {
+            Ok(prepared) => {
+                let target_set: BTreeSet<&str> = [prepared.module.as_str()].into_iter().collect();
+                if let Err(err) = load_compilation_into_vm_atomic(
+                    &mut self.host,
+                    &prepared.compilation,
+                    Some(&target_set),
+                ) {
                     return EngineResponse::Error {
                         stdout: String::new(),
-                        message: format!("failed to load `{}` into VM: {err}", loaded.module),
+                        message: format!("failed to load `{}` into VM: {err}", prepared.module),
                     };
                 }
+                let loaded = self.session.commit_prepared_file(prepared);
                 if !self.project_state.loaded_files.contains(&loaded.path) {
                     self.project_state.loaded_files.push(loaded.path.clone());
                 }
                 EngineResponse::Output {
                     stdout: String::new(),
-                    result: Some(format!("loaded {}", loaded.module)),
+                    result: Some(format!("loaded {} ({})", loaded.module, loaded.revision)),
                 }
             }
             Err(diagnostics) => EngineResponse::Error {
@@ -323,8 +336,64 @@ pub(super) fn load_compilation_into_vm(
     }
 }
 
-fn register_compiled_module_types(host: &mut ReplHost, compiled: &Compiled) {
+fn load_compilation_into_vm_atomic(
+    host: &mut ReplHost,
+    compilation: &Compilation,
+    filter_modules: Option<&BTreeSet<&str>>,
+) -> Result<(), String> {
+    let entries = collect_compilation_value_entries(compilation, filter_modules);
+    let mut interfaces: Vec<Interface> = Vec::new();
+    let mut schemes: BTreeMap<MemoryName, Type> = BTreeMap::new();
+    for m in &compilation.modules {
+        if m.name.starts_with("Repl.") || m.test {
+            continue;
+        }
+        if let Some(filter) = filter_modules
+            && !filter.contains(m.name.as_str())
+        {
+            continue;
+        }
+        let (view, mod_schemes) = build_compiled_module_types(m);
+        interfaces.push(view);
+        schemes.extend(mod_schemes);
+    }
+    if entries.is_empty() {
+        for iface in interfaces {
+            host.register_module_interface(iface);
+        }
+        return Ok(());
+    }
+    let mut lowered = lower::lower(compilation, &entries, false)
+        .map_err(|err| format!("VM lowering failed: {err}"))?;
+    accelerate_list_range(&mut lowered.program);
+    let mut added_bindings = Vec::new();
+    for entry in entries {
+        if lowered.program.globals.iter().any(|g| g.name == entry) && !host.has_global(&entry) {
+            let scheme = schemes.remove(&entry);
+            added_bindings.push(AddedBinding {
+                name: entry,
+                scheme,
+            });
+        }
+    }
+    if added_bindings.is_empty() {
+        for iface in interfaces {
+            host.register_module_interface(iface);
+        }
+        return Ok(());
+    }
+    let request = SwapDefinitionsRequest::new(lowered.program, Vec::new())
+        .with_added_bindings(added_bindings)
+        .with_interfaces(interfaces)
+        .with_root_layer(lowered.root);
+    host.swap_definitions(request)
+        .map(|_| ())
+        .map_err(|err| err.to_string())
+}
+
+fn build_compiled_module_types(compiled: &Compiled) -> (Interface, Vec<(MemoryName, Type)>) {
     let mut view = compiled.interface.clone();
+    let mut schemes = Vec::new();
     for export in &compiled.declarations.exports {
         if !view.exports.iter().any(|e| e.entity == export.entity) {
             view.exports.push(export.clone());
@@ -332,13 +401,21 @@ fn register_compiled_module_types(host: &mut ReplHost, compiled: &Compiled) {
         if export.entity.namespace == Namespace::Value
             && let Some(scheme) = &export.scheme
         {
-            host.register_binding_scheme(
+            schemes.push((
                 MemoryName::new(&compiled.name, &export.entity.name),
                 scheme.clone(),
-            );
+            ));
         }
     }
     view.hidden.clear();
+    (view, schemes)
+}
+
+fn register_compiled_module_types(host: &mut ReplHost, compiled: &Compiled) {
+    let (view, schemes) = build_compiled_module_types(compiled);
+    for (name, scheme) in schemes {
+        host.register_binding_scheme(name, scheme);
+    }
     host.register_module_interface(view);
 }
 

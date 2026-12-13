@@ -1,59 +1,205 @@
-//! Staged hot-swap initializer execution, rollback, and verified Engine bytecode preparation.
+//! Staged hot-swap validation, bytecode verification, initializer execution,
+//! and atomic rollback on [`super::VmSession`].
 
 use std::collections::BTreeSet;
+use std::slice;
 
+use flick_core::iface::Interface;
 use flick_core::ir::memory::{CodeId, Name, Program};
+use flick_core::types::hot_swap::check_scheme_subsumes;
 
-use crate::engine::opcode::Prepared;
+use crate::engine::opcode::{PrepareError, Prepared};
 use crate::engine::session as engine_session;
-use crate::reference::{ProgramOutcome, SessionRunSpec, Value, execute_session_step};
-use crate::sandbox::verify_bytecode;
+use crate::reference::{
+    ProgramOutcome, SessionRunSpec, Value, execute_session_step, release_staged_cells_and_lazies,
+};
+use crate::sandbox::{SandboxError, check_program_capabilities, verify_bytecode};
 
-use super::hotswap_types::HotSwapError;
+use super::hotswap_types::{ExecutionTier, HotSwapError, SwapDefinitionsRequest};
 use super::program::SessionProgram;
 use super::program_swap::StagedProgramSwap;
 use super::{EvalOutcome, VmSession};
 
+/// Rollback/commit handle for eagerly initialized staged swap and added globals.
+pub(super) struct StagedSwapInit {
+    /// `(name, previous_initializer_code, previous_cached_value)` for swapped targets.
+    pub(super) stashed_targets: Vec<(Name, CodeId, Option<Value>)>,
+    pub(super) prev_cells: usize,
+    pub(super) prev_lazies: usize,
+    pub(super) created_root_layer: bool,
+}
+
 impl VmSession {
     pub(crate) fn describe_failed_outcome(&mut self, outcome: ProgramOutcome) -> String {
-        match self.classify_non_value_outcome(outcome, String::new()) {
-            EvalOutcome::TypedError { rendered, .. } => format!("raised error `{rendered}`"),
-            EvalOutcome::UnhandledEffect { effect, op, .. } => {
-                format!("unhandled effect `{effect}.{op}`")
-            }
-            EvalOutcome::Interrupted { .. } => "interrupted".to_owned(),
-            EvalOutcome::CapabilityDenied {
-                capability,
-                binding,
-                ..
-            } => format!("capability `{capability}` denied for `{binding}`"),
-            EvalOutcome::LimitExceeded { message, .. } | EvalOutcome::Fault { message, .. } => {
-                message
-            }
-            EvalOutcome::Value { .. } | EvalOutcome::Declaration { .. } => {
-                "unexpected outcome".to_owned()
-            }
-        }
+        let eval = self.classify_non_value_outcome(outcome, String::new());
+        describe_eval_outcome(eval)
     }
 
-    pub(super) fn rollback_staged_swap_and_globals(&mut self, staged: &StagedProgramSwap) {
-        for gname in &staged.added_globals {
-            if let Some(val) = self.persistent.globals.remove(gname) {
-                let _ = self.heap.drop_value(val);
+    pub(super) fn validate_swap_ir_request(
+        &self,
+        req: &SwapDefinitionsRequest,
+        target_names: &[Name],
+        added_names: &[Name],
+    ) -> Result<(), HotSwapError> {
+        let mut check_roots = Vec::with_capacity(target_names.len() + added_names.len());
+        check_roots.extend(target_names.iter().cloned());
+        check_roots.extend(added_names.iter().cloned());
+        if let Err(err) =
+            check_program_capabilities(&req.incoming, Some(&check_roots), self.sandbox.capabilities)
+        {
+            return Err(match err {
+                SandboxError::CapabilityDenied {
+                    capability,
+                    binding,
+                    span,
+                } => HotSwapError::CapabilityDenied {
+                    capability,
+                    binding,
+                    span,
+                },
+                other => HotSwapError::InvalidIr(other.to_string()),
+            });
+        }
+        let mut seen = BTreeSet::new();
+        for target in &req.targets {
+            if !seen.insert(&target.name) {
+                return Err(HotSwapError::InvalidIr(format!(
+                    "duplicate swap target `{}.{}`",
+                    target.name.module, target.name.name
+                )));
+            }
+            if !self.program.has_global(&target.name) {
+                return Err(HotSwapError::UnknownBinding(target.name.clone()));
+            }
+            if !req.incoming.globals.iter().any(|g| g.name == target.name) {
+                return Err(HotSwapError::UnknownBinding(target.name.clone()));
             }
         }
-        self.program.rollback_staged_swap(staged);
+        for added in &req.added_bindings {
+            if !seen.insert(&added.name) {
+                return Err(HotSwapError::InvalidIr(format!(
+                    "duplicate added binding `{}.{}`",
+                    added.name.module, added.name.name
+                )));
+            }
+            if self.program.has_global(&added.name) {
+                return Err(HotSwapError::InvalidIr(format!(
+                    "added binding `{}.{}` already exists in session",
+                    added.name.module, added.name.name
+                )));
+            }
+            if !req.incoming.globals.iter().any(|g| g.name == added.name) {
+                return Err(HotSwapError::UnknownBinding(added.name.clone()));
+            }
+        }
+        Ok(())
     }
 
+    pub(super) fn validate_swap_request(
+        &self,
+        req: &SwapDefinitionsRequest,
+        target_names: &[Name],
+        added_names: &[Name],
+        interfaces: &[Interface],
+        built: &[Interface],
+    ) -> Result<(), HotSwapError> {
+        self.validate_swap_ir_request(req, target_names, added_names)?;
+        for target in &req.targets {
+            if let Some(new_scheme) = &target.new_scheme
+                && let Some(old_scheme) = self.binding_scheme(&target.name)
+                && let Err(compatibility) =
+                    check_scheme_subsumes(new_scheme, old_scheme, interfaces, built)
+            {
+                let dependents = self
+                    .program
+                    .reverse_binding_dependents(slice::from_ref(&target.name));
+                return Err(HotSwapError::Incompatible {
+                    target: target.name.clone(),
+                    compatibility: Box::new(compatibility),
+                    dependents,
+                });
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn verify_staged_swap_bytecode(
+        &self,
+        staged: &StagedProgramSwap,
+        added_names: &[Name],
+    ) -> Result<bool, HotSwapError> {
+        let extra_codes = self.all_pinned_codes();
+        let mut all_verified = true;
+        for entry_name in staged.temp_globals.iter().chain(added_names.iter()) {
+            match engine_session::prepare_session(
+                self.program.program(),
+                entry_name,
+                None,
+                &extra_codes,
+            ) {
+                Ok(prepared) => {
+                    verify_bytecode(&prepared).map_err(HotSwapError::BytecodeVerification)?;
+                }
+                Err(PrepareError::Unsupported { .. }) if self.tier == ExecutionTier::Reference => {
+                    all_verified = false;
+                }
+                Err(err) => {
+                    return Err(HotSwapError::InvalidIr(err.to_string()));
+                }
+            }
+        }
+        Ok(all_verified)
+    }
+
+    /// Eagerly initializes every swapped target and newly added binding under
+    /// temporary staged initializers. On any failure, restores every prior
+    /// initializer, cached global, cell, lazy, root layer, and staged code with
+    /// zero heap leaks.
     pub(super) fn initialize_staged_swaps(
         &mut self,
         staged: &StagedProgramSwap,
         targets: &[Name],
-    ) -> Result<Vec<(Name, Value)>, HotSwapError> {
-        let mut results: Vec<(Name, Value)> = Vec::with_capacity(targets.len());
-        for (target, temp_name) in targets.iter().zip(&staged.temp_globals) {
+        added: &[Name],
+        root_layer: Option<&Name>,
+    ) -> Result<StagedSwapInit, HotSwapError> {
+        let prev_cells = self.persistent.cells.len();
+        let prev_lazies = self.persistent.lazies.len();
+        let had_root_layer = self.root_layer.is_some();
+
+        let saved_inits = self.program.apply_staged_initializers(staged);
+        let stashed_targets: Vec<(Name, CodeId, Option<Value>)> = saved_inits
+            .into_iter()
+            .map(|(name, old_init)| {
+                let old_val = self.persistent.globals.remove(&name);
+                (name, old_init, old_val)
+            })
+            .collect();
+        let mut init = StagedSwapInit {
+            stashed_targets,
+            prev_cells,
+            prev_lazies,
+            created_root_layer: false,
+        };
+
+        if let Some(root_name) = root_layer
+            && !had_root_layer
+        {
+            if let Some(err_outcome) = self.ensure_root_layer(Some(root_name), None) {
+                let reason = describe_eval_outcome(err_outcome);
+                self.rollback_staged_swap_init(staged, init);
+                return Err(HotSwapError::InitializationFailed {
+                    target: root_name.clone(),
+                    reason,
+                });
+            }
+            if self.root_layer.is_some() {
+                init.created_root_layer = true;
+            }
+        }
+
+        for name in targets.iter().chain(added.iter()) {
             let spec = SessionRunSpec {
-                entry: temp_name,
+                entry: name,
                 await_task: false,
                 root_layer: self.root_layer.as_ref(),
                 provided_layers: &[],
@@ -65,6 +211,7 @@ impl VmSession {
                 synthetic_codes: SessionProgram::synthetic_codes(),
                 sandbox: &self.sandbox,
             };
+            let prev_mod = self.heap.set_allocation_module(Some(&name.module));
             let report = execute_session_step(
                 &mut self.heap,
                 self.program.program(),
@@ -73,27 +220,87 @@ impl VmSession {
                 &spec,
                 self.host_callbacks.as_deref_mut(),
             );
-            if let Some(cached) = self.persistent.globals.remove(temp_name) {
-                let _ = self.heap.drop_value(cached);
-            }
+            self.heap.restore_allocation_module(prev_mod);
             match report.outcome {
-                ProgramOutcome::Returned(val) => results.push((target.clone(), val)),
+                ProgramOutcome::Returned(val) => {
+                    if let Err(err) = self.heap.drop_value(val) {
+                        self.rollback_staged_swap_init(staged, init);
+                        return Err(HotSwapError::Vm(err.to_string()));
+                    }
+                }
                 other => {
                     let reason = self.describe_failed_outcome(other);
-                    self.drop_staged_swap_values(results);
+                    self.rollback_staged_swap_init(staged, init);
                     return Err(HotSwapError::InitializationFailed {
-                        target: target.clone(),
+                        target: name.clone(),
                         reason,
                     });
                 }
             }
         }
-        Ok(results)
+        Ok(init)
     }
 
-    pub(super) fn drop_staged_swap_values(&mut self, staged: Vec<(Name, Value)>) {
-        let vals: Vec<Value> = staged.into_iter().map(|(_, v)| v).collect();
-        let _ = self.heap.drop_values(vals);
+    pub(super) fn rollback_staged_swap_init(
+        &mut self,
+        staged: &StagedProgramSwap,
+        init: StagedSwapInit,
+    ) {
+        let saved_inits: Vec<(Name, CodeId)> = init
+            .stashed_targets
+            .iter()
+            .map(|(name, code, _)| (name.clone(), *code))
+            .collect();
+        self.program.restore_staged_initializers(&saved_inits);
+
+        let mut to_drop = Vec::new();
+        for (name, _, old_val) in init.stashed_targets {
+            if let Some(new_val) = self.persistent.globals.remove(&name) {
+                to_drop.push(new_val);
+            }
+            if let Some(old_val) = old_val {
+                self.persistent.globals.insert(name, old_val);
+            }
+        }
+        for gname in &staged.added_globals {
+            if let Some(val) = self.persistent.globals.remove(gname) {
+                to_drop.push(val);
+            }
+        }
+        if init.created_root_layer {
+            if let Some(layer) = self.root_layer.take() {
+                to_drop.push(layer);
+            }
+            self.root_layer_name = None;
+        }
+        release_staged_cells_and_lazies(
+            &mut self.heap,
+            &mut self.persistent,
+            init.prev_cells,
+            init.prev_lazies,
+            &mut to_drop,
+        );
+        let _ = self.heap.drop_values(to_drop);
+        self.program.rollback_staged_swap(staged);
+    }
+}
+
+fn describe_eval_outcome(eval: EvalOutcome) -> String {
+    match eval {
+        EvalOutcome::TypedError { rendered, .. } => format!("raised error `{rendered}`"),
+        EvalOutcome::UnhandledEffect { effect, op, .. } => {
+            format!("unhandled effect `{effect}.{op}`")
+        }
+        EvalOutcome::Interrupted { .. } => "interrupted".to_owned(),
+        EvalOutcome::CapabilityDenied {
+            capability,
+            binding,
+            ..
+        } => format!("capability `{capability}` denied for `{binding}`"),
+        EvalOutcome::LimitExceeded { message, .. } | EvalOutcome::Fault { message, .. } => message,
+        EvalOutcome::Value { .. } | EvalOutcome::Declaration { .. } => {
+            "unexpected outcome".to_owned()
+        }
     }
 }
 

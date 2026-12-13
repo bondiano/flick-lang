@@ -222,8 +222,47 @@ pub fn shutdown_persistent_state(
 ) -> Result<(), Error> {
     let mut roots: Vec<Value> = mem::take(&mut persistent.globals).into_values().collect();
     let mut detached = Vec::new();
+    let failure = detach_cells_and_lazies(heap, &persistent.cells, &persistent.lazies, &mut detached);
+    roots.extend(mem::take(&mut persistent.cells));
+    roots.extend(mem::take(&mut persistent.lazies));
+    roots.extend(detached);
+    let dropped = heap.drop_values(roots);
+    failure.map_or(dropped, Err)
+}
+
+/// Detaches and appends any cells/lazies created after `(keep_cells, keep_lazies)`
+/// onto `extra_roots` for atomic rollback of a failed staged initialization.
+pub fn release_staged_cells_and_lazies(
+    heap: &mut Heap,
+    persistent: &mut SessionPersistentState,
+    keep_cells: usize,
+    keep_lazies: usize,
+    extra_roots: &mut Vec<Value>,
+) {
+    let extra_cells = persistent
+        .cells
+        .split_off(keep_cells.min(persistent.cells.len()));
+    let extra_lazies = persistent
+        .lazies
+        .split_off(keep_lazies.min(persistent.lazies.len()));
+    if extra_cells.is_empty() && extra_lazies.is_empty() {
+        return;
+    }
+    let mut detached = Vec::new();
+    let _ = detach_cells_and_lazies(heap, &extra_cells, &extra_lazies, &mut detached);
+    extra_roots.extend(extra_cells);
+    extra_roots.extend(extra_lazies);
+    extra_roots.extend(detached);
+}
+
+fn detach_cells_and_lazies(
+    heap: &mut Heap,
+    cells: &[Value],
+    lazies: &[Value],
+    detached: &mut Vec<Value>,
+) -> Option<Error> {
     let mut failure = None;
-    for root in &persistent.cells {
+    for root in cells {
         let Value::Object(token) = root else {
             failure.get_or_insert(Error::ExpectedCell);
             continue;
@@ -242,7 +281,7 @@ pub fn shutdown_persistent_state(
             }
         }
     }
-    for root in &persistent.lazies {
+    for root in lazies {
         let Value::Object(token) = root else {
             failure.get_or_insert(Error::ExpectedLazy);
             continue;
@@ -268,11 +307,7 @@ pub fn shutdown_persistent_state(
             }
         }
     }
-    roots.extend(mem::take(&mut persistent.cells));
-    roots.extend(mem::take(&mut persistent.lazies));
-    roots.extend(detached);
-    let dropped = heap.drop_values(roots);
-    failure.map_or(dropped, Err)
+    failure
 }
 
 impl Machine<'_, '_> {

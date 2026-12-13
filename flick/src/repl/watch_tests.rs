@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use flick_core::repl::PrintOptions;
+use flick_core::repl::{PrintOptions, ProjectRevision};
 use reedline::ExternalPrinter;
 
 use super::{ReplWatcher, external_printer_sink};
@@ -17,6 +17,9 @@ use crate::repl::engine::{EngineResponse, ReloadMode, ReloadOutcome, ReplEngine}
 use crate::repl::vm_engine::VmReplEngine;
 use crate::repl::vm_project::ProjectContext;
 use crate::repl::worker::SessionWorker;
+
+#[path = "watch_revision_tests.rs"]
+mod revision_tests;
 
 struct TempProject {
     dir: PathBuf,
@@ -68,38 +71,56 @@ fn eval_result(engine: &mut dyn ReplEngine, phrase: &str) -> String {
     }
 }
 
+fn assert_hot_swapped(engine: &mut VmReplEngine, expected_rev: u64, expected_changed: &[&str]) {
+    let ReloadOutcome::HotSwapped {
+        revision,
+        changed_modules,
+        reused_modules,
+        summary,
+    } = engine.reload(ReloadMode::HotSwap)
+    else {
+        panic!("expected HotSwapped");
+    };
+    assert_eq!(revision, ProjectRevision::new(expected_rev));
+    assert_eq!(
+        engine.project_revision(),
+        ProjectRevision::new(expected_rev)
+    );
+    let want: Vec<String> = expected_changed.iter().map(|s| (*s).into()).collect();
+    assert_eq!(changed_modules, want);
+    assert!(reused_modules.is_empty(), "{reused_modules:?}");
+    assert!(
+        summary.contains(&format!("rev {expected_rev}")),
+        "{summary}"
+    );
+    for m in expected_changed {
+        assert!(summary.contains(m), "{summary}");
+    }
+}
+
 #[test]
 fn hot_swap_updates_preexisting_closure_and_incompatible_change_keeps_old_until_confirmed() {
     let proj = TempProject::new("hotswap");
     proj.write(
         "src/App/Math.fl",
-        "\
-module App.Math exposing (scale)
-
-secret : Int
-let secret = 100
-
-scale : Int -> Int
-let scale x = x * 2
-",
+        "module App.Math exposing (scale)\n\nsecret : Int\nlet secret = 100\n\nscale : Int -> Int\nlet scale x = x * 2\n",
     );
     let ctx = ProjectContext {
         start_dir: proj.dir.clone(),
         explicit_project: None,
     };
     let mut engine = VmReplEngine::with_project(PrintOptions::plain(), ctx);
+    assert_eq!(engine.project_revision(), ProjectRevision::INITIAL);
     let notice = engine.take_startup_notice().unwrap_or_default();
     assert!(
-        notice.contains("loaded 1 project module"),
-        "expected project startup load notice, got: {notice}"
+        notice.contains("loaded 1 project module") && notice.contains("(rev 1)"),
+        "expected project startup load notice with rev 1, got: {notice}"
     );
 
-    // Pre-existing closure captured in session calls App.Math.scale.
     let _ = eval_result(&mut engine, "let captured x = App.Math.scale x");
     let _ = eval_result(&mut engine, "let keep_me = 42");
     assert_eq!(eval_result(&mut engine, "captured 5"), "10 : Int");
 
-    // `:module App.Math` brings non-exported `secret` into scope.
     assert!(matches!(
         engine.set_module("App.Math"),
         EngineResponse::Output { .. }
@@ -112,62 +133,64 @@ let scale x = x * 2
     ));
     assert_eq!(engine.active_module(), None);
 
-    // Edit function body with compatible type -> hot-swap without restart!
     proj.write(
         "src/App/Math.fl",
-        "\
-module App.Math exposing (scale)
-
-secret : Int
-let secret = 100
-
-scale : Int -> Int
-let scale x = x * 3
-",
+        "module App.Math exposing (scale)\n\nsecret : Int\nlet secret = 100\n\nscale : Int -> Int\nlet scale x = x * 3\n",
     );
-    match engine.reload(ReloadMode::HotSwap) {
-        ReloadOutcome::HotSwapped { summary } => {
-            assert!(summary.contains("App.Math"), "{summary}");
-        }
-        other => panic!("expected HotSwapped, got {other:?}"),
-    }
-    // Pre-existing closure `captured` MUST observe the new body immediately!
+    assert_hot_swapped(&mut engine, 2, &["App.Math"]);
     assert_eq!(eval_result(&mut engine, "captured 5"), "15 : Int");
 
-    // Incompatible signature change: `:reload` reports definition + dependent phrase
-    // and keeps old version working until confirmed full reload.
+    assert_eq!(engine.reload(ReloadMode::HotSwap), ReloadOutcome::Unchanged);
+    assert_eq!(engine.project_revision(), ProjectRevision::new(2));
+
     proj.write(
         "src/App/Math.fl",
-        "\
-module App.Math exposing (scale)
-
-scale : String -> Int
-let scale s = if s == \"hello\" then 5 else 0
-",
+        "module App.Math exposing (scale)\n\nscale : String -> Int\nlet scale s = if s == \"hello\" then 5 else 0\n",
     );
-    match engine.reload(ReloadMode::HotSwap) {
-        ReloadOutcome::NeedsConfirmation { report } => {
-            assert!(report.contains("App.Math.scale"), "{report}");
-            assert!(report.contains("<repl:1>"), "{report}");
-        }
-        other => panic!("expected NeedsConfirmation, got {other:?}"),
-    }
-    // Old definition still works before confirmation!
+    let ReloadOutcome::NeedsConfirmation {
+        incompatible,
+        dependent_phrases,
+        report,
+    } = engine.reload(ReloadMode::HotSwap)
+    else {
+        panic!("expected NeedsConfirmation");
+    };
+    assert!(
+        incompatible
+            .iter()
+            .any(|d| d.module == "App.Math" && d.name == "scale")
+    );
+    assert!(dependent_phrases.iter().any(|p| p.phrase_number == 1));
+    assert!(
+        report.contains("App.Math.scale") && report.contains("<repl:1>"),
+        "{report}"
+    );
+    assert_eq!(engine.project_revision(), ProjectRevision::new(2));
     assert_eq!(eval_result(&mut engine, "captured 5"), "15 : Int");
 
-    // Confirmed full reload loads new signature and replays compatible declarations.
-    match engine.reload(ReloadMode::ForceFull) {
-        ReloadOutcome::FullReloaded { summary, .. } => {
-            assert!(summary.contains("full reload complete"), "{summary}");
-        }
-        other => panic!("expected FullReloaded, got {other:?}"),
-    }
+    let ReloadOutcome::FullReloaded {
+        revision,
+        changed_modules,
+        reused_modules,
+        summary,
+        ..
+    } = engine.reload(ReloadMode::ForceFull)
+    else {
+        panic!("expected FullReloaded");
+    };
+    assert_eq!(revision, ProjectRevision::new(3));
+    assert_eq!(engine.project_revision(), ProjectRevision::new(3));
+    assert_eq!(changed_modules, vec!["App.Math"]);
+    assert!(reused_modules.is_empty());
+    assert!(
+        summary.contains("full reload complete") && summary.contains("rev 3"),
+        "{summary}"
+    );
     assert_eq!(
         eval_result(&mut engine, "App.Math.scale \"hello\""),
         "5 : Int"
     );
     assert_eq!(eval_result(&mut engine, "keep_me"), "42 : Int");
-
     engine.shutdown().expect("clean VM shutdown");
 }
 

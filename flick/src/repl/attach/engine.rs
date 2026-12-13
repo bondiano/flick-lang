@@ -366,6 +366,7 @@ impl ReplEngine for AttachReplEngine {
 
     fn reload(&mut self, _mode: ReloadMode) -> ReloadOutcome {
         ReloadOutcome::Error {
+            diagnostics: Vec::new(),
             message:
                 "`:reload` is unavailable on an attached REPL; use `:redef` to hot-swap definitions"
                     .to_owned(),

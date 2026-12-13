@@ -102,18 +102,20 @@ where
             stdout.flush()?;
             Ok(DispatchOutcome::Continue)
         }
-        ReloadOutcome::HotSwapped { summary } => {
+        ReloadOutcome::HotSwapped { summary, .. } => {
             writeln!(stdout, "{summary}")?;
             stdout.flush()?;
             Ok(DispatchOutcome::Continue)
         }
-        ReloadOutcome::FullReloaded { summary, notices } => {
+        ReloadOutcome::FullReloaded {
+            summary, notices, ..
+        } => {
             write_notices(&notices, stderr)?;
             writeln!(stdout, "{summary}")?;
             stdout.flush()?;
             Ok(DispatchOutcome::Continue)
         }
-        ReloadOutcome::NeedsConfirmation { report } => {
+        ReloadOutcome::NeedsConfirmation { report, .. } => {
             writeln!(stderr, "{report}")?;
             stderr.flush()?;
             let confirmed = prompt_full_reload_confirmation(confirm_reader, state, stdout)?;
@@ -123,13 +125,15 @@ where
                 return Ok(DispatchOutcome::Continue);
             }
             match engine.reload(ReloadMode::ForceFull) {
-                ReloadOutcome::FullReloaded { summary, notices } => {
+                ReloadOutcome::FullReloaded {
+                    summary, notices, ..
+                } => {
                     write_notices(&notices, stderr)?;
                     writeln!(stdout, "{summary}")?;
                     stdout.flush()?;
                     Ok(DispatchOutcome::Continue)
                 }
-                ReloadOutcome::HotSwapped { summary } => {
+                ReloadOutcome::HotSwapped { summary, .. } => {
                     writeln!(stdout, "{summary}")?;
                     stdout.flush()?;
                     Ok(DispatchOutcome::Continue)
@@ -139,7 +143,7 @@ where
                     stdout.flush()?;
                     Ok(DispatchOutcome::Continue)
                 }
-                ReloadOutcome::NeedsConfirmation { report } => {
+                ReloadOutcome::NeedsConfirmation { report, .. } => {
                     writeln!(stderr, "{report}")?;
                     stderr.flush()?;
                     Ok(record_error(state))
@@ -154,6 +158,7 @@ where
         ReloadOutcome::Error {
             message,
             already_reported,
+            ..
         } => {
             if already_reported {
                 writeln!(stderr, "reload failed (same errors as previous check)")?;

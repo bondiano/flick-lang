@@ -5,7 +5,9 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
-use flick_core::repl::{PrintOptions, ReplCompletion, SearchLimit, SessionPhraseKind};
+use flick_core::repl::{
+    PrintOptions, ProjectRevision, ReplCompletion, SearchLimit, SessionPhraseKind,
+};
 
 use super::backend_catalog::{discover_backends, format_backend_table};
 use super::backend_switch::{ActiveEngine, SwitchingReplEngine};
@@ -234,6 +236,10 @@ impl ReplEngine for SwitchingReplEngine {
         self.active_mut().reload(mode)
     }
 
+    fn project_revision(&self) -> ProjectRevision {
+        self.active_ref().project_revision()
+    }
+
     fn set_module(&mut self, module: &str) -> EngineResponse {
         self.active_mut().set_module(module)
     }
@@ -253,6 +259,7 @@ impl ReplEngine for SwitchingReplEngine {
             match handle {
                 Some(h) => h(mode),
                 None => ReloadOutcome::Error {
+                    diagnostics: Vec::new(),
                     message: "`:reload` is not supported by the active backend".to_owned(),
                     already_reported: false,
                 },
