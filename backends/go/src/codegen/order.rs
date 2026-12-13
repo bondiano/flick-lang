@@ -10,7 +10,7 @@ use flick_ir::{ExprKind, ItemKind, Module, STRUCTURAL};
 use super::adt::{AdtOps, AdtShape};
 use super::record::RecordShape;
 use super::schema_plan::{SchemaJsonOps, SchemaPlan};
-use super::shape::{Shape, builds_settled, shape};
+use super::shape::{Shape, alias_target, builds_settled, shape};
 use super::tuple::TupleShape;
 use super::{Gen, Input, direct, go_type, names, own};
 
@@ -65,24 +65,118 @@ pub(super) fn collect_shapes(
     reached: &HashSet<(usize, usize)>,
 ) -> HashMap<Key, Shape> {
     let mut shapes = HashMap::new();
+    let mut alias_edges: HashMap<Key, (Key, usize)> = HashMap::new();
     for &(m, i) in reached {
         let item = &modules[m].items[i];
+        let mod_name = &modules[m].name;
         for name in reach::defined(item) {
-            let held = shape(input, decls, &modules[m].name, &item.kind);
-            shapes.insert((modules[m].name.clone(), name), held);
+            let held = shape(input, decls, mod_name, &item.kind);
+            shapes.insert((mod_name.clone(), name), held);
         }
-        shapes.extend(direct::shapes(input, decls, &modules[m].name, &item.kind));
+        if let ItemKind::Value {
+            name, dicts, body, ..
+        } = &item.kind
+            && let Some(edge) = alias_target(mod_name, name, dicts, body, input.test)
+        {
+            alias_edges.insert((mod_name.clone(), name.clone()), edge);
+        }
+        shapes.extend(direct::shapes(input, decls, mod_name, &item.kind));
     }
+    resolve_function_aliases(&mut shapes, &alias_edges);
     shapes
 }
 
-pub(super) fn has_initializer(
+/// Follows acyclic chains of top-level function aliases to a known
+/// `Shape::Func` (with `params > 0` and matching dictionary count) so callers
+/// emit direct typed Go calls without `flickrt.Apply` or `V_*` wrappers.
+fn resolve_function_aliases(shapes: &mut HashMap<Key, Shape>, edges: &HashMap<Key, (Key, usize)>) {
+    if edges.is_empty() {
+        return;
+    }
+    let mut resolved = Vec::new();
+    for (start, (first_next, dicts_len)) in edges {
+        let mut visited = HashSet::new();
+        visited.insert(start.clone());
+        let mut cur = first_next.clone();
+        loop {
+            if !visited.insert(cur.clone()) {
+                break;
+            }
+            if let Some(Shape::Func {
+                dicts,
+                params,
+                effects,
+                types,
+                alias_of: None,
+            }) = shapes.get(&cur)
+                && *params > 0
+                && *dicts == *dicts_len
+            {
+                resolved.push((
+                    start.clone(),
+                    Shape::Func {
+                        dicts: *dicts,
+                        params: *params,
+                        effects: *effects,
+                        types: types.clone(),
+                        alias_of: Some(cur),
+                    },
+                ));
+                break;
+            }
+            match edges.get(&cur) {
+                Some((next, next_dicts)) if *next_dicts == *dicts_len => {
+                    cur = next.clone();
+                }
+                _ => break,
+            }
+        }
+    }
+    for (key, shape) in resolved {
+        shapes.insert(key, shape);
+    }
+}
+
+/// Resolves an entry point key (`main`) through acyclic top-level function
+/// aliases, returning the concrete target key and its `Shape`.
+pub(super) fn resolve_entry_func(
     input: &Input,
+    modules: &[&Module],
     decls: &go_type::TypeDecls<'_>,
-    item: &ItemKind,
-) -> bool {
+    index: &HashMap<Key, (usize, usize)>,
+    start: &Key,
+) -> Option<(Key, Shape)> {
+    let mut visited = HashSet::new();
+    let mut cur = start.clone();
+    loop {
+        if !visited.insert(cur.clone()) {
+            return None;
+        }
+        let &(m, i) = index.get(&cur)?;
+        let item = &modules[m].items[i];
+        let held = shape(input, decls, &modules[m].name, &item.kind);
+        if matches!(held, Shape::Func { params, .. } if params > 0) {
+            return Some((cur, held));
+        }
+        let ItemKind::Value {
+            name, dicts, body, ..
+        } = &item.kind
+        else {
+            return Some((cur, held));
+        };
+        let Some((next, 0)) = alias_target(&modules[m].name, name, dicts, body, input.test) else {
+            return Some((cur, held));
+        };
+        cur = next;
+    }
+}
+
+pub(super) fn has_initializer(module: &str, item: &ItemKind, shapes: &HashMap<Key, Shape>) -> bool {
     match item {
-        ItemKind::Value { .. } => matches!(shape(input, decls, "", item), Shape::Var(_)),
+        ItemKind::Value { name, .. } => matches!(
+            shapes.get(&(module.to_owned(), name.clone())),
+            Some(Shape::Var(_))
+        ),
         ItemKind::Instance { info, .. } => info.context.is_empty(),
         ItemKind::Destructure { .. } => true,
         ItemKind::Foreign(_) | ItemKind::Constructor(_) | ItemKind::Service { .. } => false,

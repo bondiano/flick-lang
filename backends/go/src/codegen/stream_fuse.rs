@@ -286,17 +286,15 @@ impl<'a> Gen<'a> {
             return Some(StreamUnaryCb::Derived(Box::new(tm)));
         }
         let (module, name) = direct_global_ref(cb)?;
-        let (1, 0, types) = self.direct_shape(module, name, 0)? else {
-            return None;
-        };
-        if types.nullary {
+        let t = self.direct_shape(module, name, 0)?;
+        if t.params != 1 || t.effects != 0 || t.types.nullary {
             return None;
         }
         Some(StreamUnaryCb::Direct(Box::new(DirectUnaryCb {
-            module: module.to_owned(),
-            func: names::func(module, name),
-            param: types.param(0).cloned(),
-            ret: types.result().cloned(),
+            module: t.module.clone(),
+            func: names::func(&t.module, &t.name),
+            param: t.types.param(0).cloned(),
+            ret: t.types.result().cloned(),
         })))
     }
 
@@ -313,17 +311,15 @@ impl<'a> Gen<'a> {
             return Some(StreamUnaryCb::Lambda(param, body));
         }
         let (module, name) = direct_global_ref(cb)?;
-        let (1, effects, types) = self.direct_shape(module, name, 0)? else {
-            return None;
-        };
-        if types.nullary || (effects != 0 && effects != 0b01) {
+        let t = self.direct_shape(module, name, 0)?;
+        if t.params != 1 || t.types.nullary || (t.effects != 0 && t.effects != 0b01) {
             return None;
         }
         Some(StreamUnaryCb::Direct(Box::new(DirectUnaryCb {
-            module: module.to_owned(),
-            func: names::func(module, name),
-            param: types.param(0).cloned(),
-            ret: types.result().cloned(),
+            module: t.module.clone(),
+            func: names::func(&t.module, &t.name),
+            param: t.types.param(0).cloned(),
+            ret: t.types.result().cloned(),
         })))
     }
 
@@ -355,18 +351,16 @@ impl<'a> Gen<'a> {
             return Some(StreamBinaryCb::Derived(Box::new(tm)));
         }
         let (module, name) = direct_global_ref(cb)?;
-        let (2, 0, types) = self.direct_shape(module, name, 0)? else {
-            return None;
-        };
-        if types.nullary {
+        let t = self.direct_shape(module, name, 0)?;
+        if t.params != 2 || t.effects != 0 || t.types.nullary {
             return None;
         }
         Some(StreamBinaryCb::Direct(Box::new(DirectBinaryCb {
-            module: module.to_owned(),
-            func: names::func(module, name),
-            p0: types.param(0).cloned(),
-            p1: types.param(1).cloned(),
-            ret: types.result().cloned(),
+            module: t.module.clone(),
+            func: names::func(&t.module, &t.name),
+            p0: t.types.param(0).cloned(),
+            p1: t.types.param(1).cloned(),
+            ret: t.types.result().cloned(),
         })))
     }
 

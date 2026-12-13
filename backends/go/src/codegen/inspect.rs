@@ -1,15 +1,14 @@
 //! Single-module Go codegen for `flick inspect --emit output --target go`.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
 
 use flick_backend_support::reach::{self, Key};
 use flick_ir::Module;
 use flick_pretty::DocumentArena;
 
 use super::main_file::item_order;
-use super::{
-    Gen, Input, Output, Unsupported, adt_derive, dedup, direct, go_type, names, own, shape,
-};
+use super::order::collect_shapes;
+use super::{Gen, Input, Output, Unsupported, adt_derive, dedup, go_type, names, own, shape};
 
 /// Compiles one module for `flick inspect --emit output --target go`, without
 /// requiring a `main` entry or running `go build`.
@@ -62,15 +61,7 @@ fn go_module_with_mode(input: &Input, module_name: &str, specialized: bool) -> O
         })
         .collect();
     super::foreign_sig::validate_typed_bindings(input, modules, &decls, &mut diagnostics);
-    let mut shapes = HashMap::new();
-    for &(mi, ii) in &reached {
-        let item = &modules[mi].items[ii];
-        for name in reach::defined(item) {
-            let held = shape::shape(input, &decls, &modules[mi].name, &item.kind);
-            shapes.insert((modules[mi].name.clone(), name), held);
-        }
-        shapes.extend(direct::shapes(input, &decls, &modules[mi].name, &item.kind));
-    }
+    let shapes = collect_shapes(input, modules, &decls, &reached);
     let reached_items = reached
         .iter()
         .map(|&(mi, ii)| (&*modules[mi].name, &modules[mi].items[ii]));

@@ -77,14 +77,17 @@ impl<'a> Gen<'a> {
         name: &str,
         args: &[Typed<'a>],
     ) -> Typed<'a> {
-        self.reads(module);
-        let (types, ret) = match self.shape_of(module, name) {
-            Shape::Func { types, .. } => {
+        let (target_mod, target_name, types, ret) = match self.shape_of(module, name) {
+            Shape::Func {
+                types, alias_of, ..
+            } => {
                 let ret = types.result().cloned();
-                (Some(types), ret)
+                let (tm, tn) = alias_of.unwrap_or_else(|| (module.to_owned(), name.to_owned()));
+                (tm, tn, Some(types), ret)
             }
-            Shape::Var(_) => (None, None),
+            Shape::Var(_) => (module.to_owned(), name.to_owned(), None, None),
         };
+        self.reads(&target_mod);
         let mut go_args = Vec::with_capacity(args.len() + 1);
         go_args.push(self.context());
         for (i, arg) in args.iter().enumerate() {
@@ -95,7 +98,11 @@ impl<'a> Gen<'a> {
             self.register_go_type(gt);
         }
         Typed {
-            code: Code::call(call(self.a, names::func(module, name), go_args)),
+            code: Code::call(call(
+                self.a,
+                names::func(&target_mod, &target_name),
+                go_args,
+            )),
             ty: ret,
         }
     }

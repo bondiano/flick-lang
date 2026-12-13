@@ -13,8 +13,10 @@ use flick_pretty::{Document, DocumentArena, Documentable};
 use super::file_emit::{InitMode, finish_output, main_run_call, root_keys};
 use super::layout::{call, list};
 use super::main_file::item_order;
-use super::order::{TypeShapes, close_live_instance_dicts, collect_shapes, is_prunable_instance};
-use super::shape::{Shape, shape};
+use super::order::{
+    TypeShapes, close_live_instance_dicts, collect_shapes, is_prunable_instance, resolve_entry_func,
+};
+use super::shape::Shape;
 use super::{Gen, Input, Output, Unsupported, adt_derive, foreign_sig, go_type, names, own};
 
 /// Compiles the program that runs `main` of `input.entry`, or the tests
@@ -55,15 +57,15 @@ fn go_with_mode(input: &Input, specialized: bool) -> Output {
     }
     let main: Key = (input.entry.to_owned(), "main".to_owned());
     let mut diagnostics = Vec::new();
-    let main_shape = index
-        .get(&main)
-        .map(|&(m, i)| shape(input, &decls, &modules[m].name, &modules[m].items[i].kind));
-    let Some(Shape::Func {
-        dicts: 0,
-        params: 1,
-        types,
-        ..
-    }) = main_shape
+    let Some((
+        main_target,
+        Shape::Func {
+            dicts: 0,
+            params: 1,
+            types,
+            ..
+        },
+    )) = resolve_entry_func(input, modules, &decls, &index, &main)
     else {
         diagnostics.push(Unsupported::new(format!(
             "the go target runs a `main` of one parameter, and `{}` has none",
@@ -79,7 +81,11 @@ fn go_with_mode(input: &Input, specialized: bool) -> Output {
     };
     let fb = a.text("fb");
     let unit = (!types.nullary).then(|| a.text("flickrt.Unit"));
-    let start = call(a, names::func(&main.0, &main.1), iter::once(fb).chain(unit));
+    let start = call(
+        a,
+        names::func(&main_target.0, &main_target.1),
+        iter::once(fb).chain(unit),
+    );
     let entry = input.entry.to_owned();
     compile(
         input,
@@ -477,9 +483,8 @@ fn compile<'a>(
     list_conversions.dedup();
     let run = main_run_call(
         a,
-        input,
         modules,
-        decls,
+        &shapes,
         index,
         &reached,
         &skipped_instance_dicts,

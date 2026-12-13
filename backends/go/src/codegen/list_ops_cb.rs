@@ -502,11 +502,15 @@ impl<'a> Gen<'a> {
                     },
                     d.p1.as_ref(),
                 );
-                let c = Code::call(call(
-                    a,
-                    a.alloc_str(&d.func),
-                    [self.context(), a0.doc, a1.doc],
-                ));
+                let c = if d.takes_fiber {
+                    Code::call(call(
+                        a,
+                        a.alloc_str(&d.func),
+                        [self.context(), a0.doc, a1.doc],
+                    ))
+                } else {
+                    Code::call(call(a, a.alloc_str(&d.func), [a0.doc, a1.doc]))
+                };
                 self.coerce(
                     Typed {
                         code: c,

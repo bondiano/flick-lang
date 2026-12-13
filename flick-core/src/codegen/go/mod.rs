@@ -25,6 +25,8 @@ mod inline_cost_tests;
 #[cfg(test)]
 mod list_typed_tests;
 #[cfg(test)]
+mod local_alias_tests;
+#[cfg(test)]
 mod loops_tests;
 #[cfg(test)]
 mod option_tests;

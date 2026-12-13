@@ -10,12 +10,11 @@ use flick_pretty::Document;
 
 use super::adt::AdtShape;
 use super::arith::Native;
-use super::closures::{Call, callee};
+use super::closures::Call;
 use super::expr::enum_literal;
 use super::go_type::{GoType, OptCon, OptPayload, OptRepr, Typed, Want};
 use super::layout::{Code, call};
-use super::shape::Types;
-use super::{Gen, Shape, names, own};
+use super::{Gen, names, own};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum OptBuiltin {
@@ -348,45 +347,6 @@ impl<'a> Gen<'a> {
             make: self.construct(c, Vec::new()),
             adt_con: None,
             typed_con,
-        }
-    }
-
-    pub(super) fn direct_shape(
-        &self,
-        module: &str,
-        name: &str,
-        dicts: usize,
-    ) -> Option<(usize, u64, Types)> {
-        let shape = self.shape_of(module, name);
-        let effectful = shape.effectful();
-        match shape {
-            Shape::Func {
-                dicts: n,
-                params,
-                effects,
-                types,
-            } if n == dicts && params > 0 && (self.fiber.is_some() || !effectful) => {
-                Some((params, effects, types))
-            }
-            _ => None,
-        }
-    }
-
-    pub(super) fn direct(
-        &mut self,
-        module: &str,
-        name: &str,
-        dicts: Vec<Code<'a>>,
-    ) -> (Call<'a>, Vec<Code<'a>>, usize, u64) {
-        self.reads(module);
-        if let Some((params, effects, types)) = self.direct_shape(module, name, dicts.len()) {
-            self.register_types(&types);
-            let f = names::func(module, name);
-            let make = callee(self.a, &f, dicts.len(), types);
-            (make, dicts, params, effects)
-        } else {
-            let f = self.global_value(module, name, dicts);
-            (Box::new(move |_, _: &[Code<'a>]| f), Vec::new(), 0, 0)
         }
     }
 }

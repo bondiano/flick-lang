@@ -23,6 +23,10 @@ pub(super) enum Shape {
         params: usize,
         effects: u64,
         types: Types,
+        /// When `Some((target_mod, target_name))`, this item is an acyclic
+        /// top-level alias whose callers invoke `names::func(target_mod, target_name)`
+        /// directly and whose first-class uses wrap that target on demand.
+        alias_of: Option<Key>,
     },
 }
 
@@ -93,6 +97,7 @@ impl Shape {
                 params,
                 effects,
                 types,
+                alias_of,
             } => Shape::Func {
                 dicts,
                 params,
@@ -101,6 +106,7 @@ impl Shape {
                     nullary: types.nullary,
                     ..Types::default()
                 },
+                alias_of,
             },
             Shape::Var(_) => Shape::Var(None),
         }
@@ -156,6 +162,7 @@ pub(super) fn function(
                 &param_types,
             )
         },
+        alias_of: None,
     }
 }
 
@@ -185,6 +192,7 @@ pub(super) fn shape(input: &Input, decls: &TypeDecls, module: &str, kind: &ItemK
                 params: 0,
                 effects: 0,
                 types: Types::default(),
+                alias_of: None,
             },
         },
         ItemKind::Foreign(f) => {
@@ -208,6 +216,7 @@ pub(super) fn shape(input: &Input, decls: &TypeDecls, module: &str, kind: &ItemK
                             super::foreign_pkg::direct_go_types(input.lang, decls, f, params)
                         }
                     },
+                    alias_of: None,
                 }
             }
         }
@@ -216,8 +225,53 @@ pub(super) fn shape(input: &Input, decls: &TypeDecls, module: &str, kind: &ItemK
             params: 0,
             effects: 0,
             types: Types::default(),
+            alias_of: None,
         },
         _ => Shape::Var(None),
+    }
+}
+
+/// If a top-level `ItemKind::Value` is a direct alias of another top-level
+/// global (forwarding the exact same dictionaries in order, or zero dicts),
+/// returns `Some(((target_module, target_name), dicts.len()))`.
+pub(super) fn alias_target(
+    module: &str,
+    name: &str,
+    dicts: &[String],
+    body: &Expr,
+    is_test: bool,
+) -> Option<(Key, usize)> {
+    if module.starts_with("Repl.") || (is_test && name == "tests") {
+        return None;
+    }
+    let mut cur = body;
+    while let ExprKind::Block(stmts, tail) = &cur.kind
+        && stmts.is_empty()
+    {
+        cur = tail;
+    }
+    match &cur.kind {
+        ExprKind::Global {
+            module: tm,
+            name: tn,
+            ..
+        } if dicts.is_empty() => Some(((tm.clone(), tn.clone()), 0)),
+        ExprKind::Dicts(inner, given) if given.len() == dicts.len() => {
+            let ExprKind::Global {
+                module: tm,
+                name: tn,
+                ..
+            } = &inner.kind
+            else {
+                return None;
+            };
+            let forwarded = given
+                .iter()
+                .zip(dicts)
+                .all(|(d, expected)| matches!(d, Dict::Given(g) if g == expected));
+            forwarded.then(|| ((tm.clone(), tn.clone()), dicts.len()))
+        }
+        _ => None,
     }
 }
 

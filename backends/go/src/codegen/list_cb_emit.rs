@@ -186,33 +186,31 @@ impl<'a> Gen<'a> {
     ) -> Option<Document<'a>> {
         let (head, applied) = peel_pure_partial(cb_expr)?;
         let k = applied.len();
-        let (fn_name, dicts, params, types): (&'a str, &[Dict], usize, super::shape::Types) =
-            match head {
-                PartialHead::Global(module, name, dicts) => {
-                    let (params, effects, types) = self.direct_shape(module, name, dicts.len())?;
-                    if effects != 0 || params != k + rem_param_tys.len() {
-                        return None;
-                    }
-                    self.reads(module);
-                    (
-                        self.a.alloc_str(&names::func(module, name)),
-                        dicts,
-                        params,
-                        types,
-                    )
+        let (fn_name, dicts, params, types, takes_fiber) = match head {
+            PartialHead::Global(module, name, dicts) => {
+                let t = self.direct_shape(module, name, dicts.len())?;
+                if t.effects != 0 || t.params != k + rem_param_tys.len() {
+                    return None;
                 }
-                PartialHead::Local(name) => {
-                    let lf = self.local_direct_shape(name)?;
-                    if lf.effects != 0 || lf.types.nullary || lf.params != k + rem_param_tys.len() {
-                        return None;
-                    }
-                    (lf.var, &[], lf.params, lf.types)
+                self.reads(&t.module);
+                let f = self.a.alloc_str(&names::func(&t.module, &t.name));
+                (f, dicts, t.params, t.types, true)
+            }
+            PartialHead::Local(name) => {
+                let lf = self.local_direct_shape(name)?;
+                if lf.effects != 0 || lf.types.nullary || lf.params != k + rem_param_tys.len() {
+                    return None;
                 }
-            };
+                (lf.var, &[][..], lf.params, lf.types, lf.takes_fiber)
+            }
+        };
         self.register_types(&types);
         let a = self.a;
-        let mut call_args: Vec<Document<'a>> = Vec::with_capacity(1 + dicts.len() + params);
-        call_args.push(a.text("fb"));
+        let mut call_args: Vec<Document<'a>> =
+            Vec::with_capacity(usize::from(takes_fiber) + dicts.len() + params);
+        if takes_fiber {
+            call_args.push(a.text("fb"));
+        }
         for d in dicts {
             let dc = self.dict(d);
             call_args.push(self.spill(dc).doc);
@@ -232,6 +230,7 @@ impl<'a> Gen<'a> {
             mem::replace(&mut self.returns, ret_ty.cloned()),
             self.fiber.take(),
             self.context.replace("fb"),
+            self.uses_context.replace(false),
         );
         let p_names = ["p0", "p1", "p2"];
         let (mut stmts, res_code) = self.block(|g| {
@@ -257,7 +256,8 @@ impl<'a> Gen<'a> {
             self.returns,
             self.fiber,
             self.context,
-        ) = saved;
+        ) = (saved.0, saved.1, saved.2, saved.3, saved.4);
+        self.uses_context.set(saved.5);
         stmts.push(statement(a, docvec![a, "return ", res_code]).into());
         let mut sig_parts = vec![a.text("fb *flickrt.Fiber")];
         for (i, p_ty) in rem_param_tys.iter().enumerate() {
@@ -284,7 +284,11 @@ impl<'a> Gen<'a> {
     ) -> Option<Document<'a>> {
         if let ExprKind::Local(name) = &cb_expr.kind {
             let lf = self.local_direct_shape(name)?;
-            if lf.params != param_tys.len() || lf.effects != 0 || lf.types.nullary {
+            if lf.params != param_tys.len()
+                || lf.effects != 0
+                || lf.types.nullary
+                || !lf.takes_fiber
+            {
                 return None;
             }
             for (i, want) in param_tys.iter().enumerate() {
@@ -306,21 +310,24 @@ impl<'a> Gen<'a> {
             },
             _ => return None,
         };
-        let (params, effects, types) = self.direct_shape(module, name, 0)?;
-        if params != param_tys.len() || effects != 0 {
+        let t = self.direct_shape(module, name, 0)?;
+        if t.params != param_tys.len() || t.effects != 0 {
             return None;
         }
         for (i, want) in param_tys.iter().enumerate() {
-            if types.param(i) != want.as_ref() {
+            if t.types.param(i) != want.as_ref() {
                 return None;
             }
         }
-        if types.result() != ret_ty {
+        if t.types.result() != ret_ty {
             return None;
         }
-        self.reads(module);
-        self.register_types(&types);
-        Some(self.a.text(self.a.alloc_str(&names::func(module, name))))
+        self.reads(&t.module);
+        self.register_types(&t.types);
+        Some(
+            self.a
+                .text(self.a.alloc_str(&names::func(&t.module, &t.name))),
+        )
     }
 
     pub(super) fn emit_lambda_cb(
@@ -331,6 +338,7 @@ impl<'a> Gen<'a> {
         body: &Expr,
     ) -> Document<'a> {
         let a = self.a;
+        let prev_uses = self.uses_context.replace(false);
         let saved = (
             self.tail.take(),
             mem::replace(&mut self.generator, false),
@@ -361,6 +369,7 @@ impl<'a> Gen<'a> {
             self.go_types,
             self.local_funcs,
         ) = saved;
+        self.uses_context.set(prev_uses);
         let mut sig_parts = vec![a.text("fb *flickrt.Fiber")];
         for (i, p_ty) in param_tys.iter().enumerate() {
             let ty_s = self.go_type_name(p_ty.as_ref());

@@ -1,23 +1,26 @@
 //! Fast post-specialization simplifier for newly materialized `$s_`/`$m_`
-//! definitions in built-in modules (`#1049`).
+//! definitions in built-in modules (`#1049`, `#1781`).
 //!
 //! Runs directly on the `staged` specialized definitions in `O(|staged|)` time
 //! without rescanning untouched program modules: inlines small specialized
 //! combinator wrappers (`Result.bind$s_`, `Result.map_err$s_`,
-//! `Optic.replace_result$s_`), beta-reduces callback lambdas, and fuses
-//! `Match`-of-`Match` and `Match`-of-constructor trees.
+//! `Optic.replace_result$s_`) and tiny `$s_` helpers (`Option.with_default$s_`,
+//! etc.) across built-in callers (including hot non-`$s_` callers like
+//! `Fln.Fast`), beta-reduces callback lambdas, and fuses `Match`-of-`Match`
+//! and `Match`-of-constructor trees.
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use flick_ir::{Arm, Expr, ExprKind, Item, ItemKind, Param, Pat, Span, Stage, Stmt, TypeRef};
+use flick_ir::{Expr, ExprKind, Item, ItemKind, Param, Pat, Span, Stage, TypeRef};
 
-use super::post_opt_fuse::{
-    alpha_instantiate, is_renamable_expr, make_clean_block, simplify_match,
-};
+use super::post_opt_fuse::{alpha_instantiate, is_renamable_expr};
+use super::post_opt_walk::rewrite_expr;
 
 const MAX_CALLEE_NODES: usize = 28;
 const MAX_CALLER_NODES: usize = 128;
+const MAX_TINY_CALLER_NODES: usize = 4096;
 const ALWAYS_INLINE_NODES: usize = 8;
+const MAX_TINY_INLINES_PER_CALLER: usize = 64;
 
 pub(super) struct Callee {
     pub(super) params: Vec<Param>,
@@ -25,11 +28,53 @@ pub(super) struct Callee {
     pub(super) nodes: usize,
 }
 
-struct RewriteEnv<'a> {
-    callees: &'a BTreeMap<(String, String), Callee>,
-    self_key: &'a (String, String),
-    in_scrutinee: bool,
-    local_lambdas: BTreeMap<String, Expr>,
+pub(super) struct RewriteEnv<'a> {
+    pub(super) callees: &'a BTreeMap<(String, String), Callee>,
+    pub(super) self_key: &'a (String, String),
+    pub(super) in_scrutinee: bool,
+    pub(super) tiny_only: bool,
+    pub(super) local_lambdas: BTreeMap<String, Expr>,
+}
+
+impl RewriteEnv<'_> {
+    pub(super) fn sub(&self) -> Self {
+        Self {
+            callees: self.callees,
+            self_key: self.self_key,
+            in_scrutinee: false,
+            tiny_only: self.tiny_only,
+            local_lambdas: self.local_lambdas.clone(),
+        }
+    }
+
+    pub(super) fn clone_env(&self) -> Self {
+        Self {
+            callees: self.callees,
+            self_key: self.self_key,
+            in_scrutinee: self.in_scrutinee,
+            tiny_only: self.tiny_only,
+            local_lambdas: self.local_lambdas.clone(),
+        }
+    }
+
+    pub(super) fn with_lambdas(
+        &self,
+        in_scrutinee: bool,
+        local_lambdas: BTreeMap<String, Expr>,
+    ) -> Self {
+        Self {
+            callees: self.callees,
+            self_key: self.self_key,
+            in_scrutinee,
+            tiny_only: self.tiny_only,
+            local_lambdas,
+        }
+    }
+}
+
+pub(super) struct RewriteState {
+    pub(super) counter: u32,
+    pub(super) inline_budget: usize,
 }
 
 fn is_irrefutable_pat(pat: &Pat) -> bool {
@@ -42,28 +87,48 @@ fn is_irrefutable_pat(pat: &Pat) -> bool {
 }
 
 pub(super) fn simplify_staged(staged: &mut [(String, String, Item)], own_names: &BTreeSet<&str>) {
-    let mut counter: u32 = 0;
+    let mut state = RewriteState {
+        counter: 0,
+        inline_budget: usize::MAX,
+    };
     for _round in 0..2 {
         let callees = collect_callees(staged, own_names);
         if callees.is_empty() {
             break;
         }
+        let has_tiny = callees.values().any(|c| c.nodes <= ALWAYS_INLINE_NODES);
         for entry in staged.iter_mut() {
             if own_names.contains(entry.0.as_str()) {
                 continue;
             }
+            let ItemKind::Value { body, .. } = &mut entry.2.kind else {
+                continue;
+            };
+            let nodes = count_nodes(body, MAX_TINY_CALLER_NODES);
+            let tiny_only = if nodes <= MAX_CALLER_NODES {
+                false
+            } else if has_tiny
+                && nodes <= MAX_TINY_CALLER_NODES
+                && mentions_tiny_callee(body, &callees)
+            {
+                true
+            } else {
+                continue;
+            };
+            state.inline_budget = if tiny_only {
+                MAX_TINY_INLINES_PER_CALLER
+            } else {
+                usize::MAX
+            };
             let cur_key = (entry.0.clone(), entry.1.clone());
             let env = RewriteEnv {
                 callees: &callees,
                 self_key: &cur_key,
                 in_scrutinee: false,
+                tiny_only,
                 local_lambdas: BTreeMap::new(),
             };
-            if let ItemKind::Value { body, .. } = &mut entry.2.kind
-                && count_nodes(body) <= MAX_CALLER_NODES
-            {
-                *body = rewrite_expr(body, &env, &mut counter);
-            }
+            *body = rewrite_expr(body, &env, &mut state);
         }
     }
 }
@@ -97,7 +162,7 @@ fn collect_callees(
         {
             continue;
         }
-        let nodes = count_nodes(inner);
+        let nodes = count_nodes(inner, MAX_CALLEE_NODES);
         if nodes > MAX_CALLEE_NODES || !is_renamable_expr(inner) || mentions_global(inner, m, n) {
             continue;
         }
@@ -113,17 +178,32 @@ fn collect_callees(
     map
 }
 
-fn count_nodes(root: &Expr) -> usize {
+fn count_nodes(root: &Expr, limit: usize) -> usize {
     let mut total = 0;
     let mut stack = vec![root];
     while let Some(e) = stack.pop() {
         total += 1;
-        if total > MAX_CALLER_NODES {
+        if total > limit {
             return total;
         }
         e.each_child(&mut |c| stack.push(c));
     }
     total
+}
+
+fn mentions_tiny_callee(root: &Expr, callees: &BTreeMap<(String, String), Callee>) -> bool {
+    let mut stack = vec![root];
+    while let Some(e) = stack.pop() {
+        if let ExprKind::Global { module, name, .. } = &e.kind
+            && callees
+                .get(&(module.clone(), name.clone()))
+                .is_some_and(|c| c.nodes <= ALWAYS_INLINE_NODES)
+        {
+            return true;
+        }
+        e.each_child(&mut |c| stack.push(c));
+    }
+    false
 }
 
 fn mentions_global(root: &Expr, target_m: &str, target_n: &str) -> bool {
@@ -140,220 +220,8 @@ fn mentions_global(root: &Expr, target_m: &str, target_n: &str) -> bool {
     false
 }
 
-fn rewrite_expr(e: &Expr, env: &RewriteEnv<'_>, counter: &mut u32) -> Expr {
-    let span = e.span;
-    let ty = e.ty.clone();
-    let sub_env = RewriteEnv {
-        callees: env.callees,
-        self_key: env.self_key,
-        in_scrutinee: false,
-        local_lambdas: env.local_lambdas.clone(),
-    };
-    match &e.kind {
-        ExprKind::Lambda { params, body } => {
-            let mut inner_env = RewriteEnv {
-                callees: env.callees,
-                self_key: env.self_key,
-                in_scrutinee: false,
-                local_lambdas: env.local_lambdas.clone(),
-            };
-            let mut bs = Vec::new();
-            for p in params {
-                p.pat.binders(&mut bs);
-            }
-            for b in bs {
-                inner_env.local_lambdas.remove(b);
-            }
-            Expr {
-                kind: ExprKind::Lambda {
-                    params: params.clone(),
-                    body: Box::new(rewrite_expr(body, &inner_env, counter)),
-                },
-                span,
-                ty,
-            }
-        }
-        ExprKind::Block(stmts, tail) => rewrite_block(stmts, tail, env, (span, ty), counter),
-        ExprKind::If(c, t, f) => Expr {
-            kind: ExprKind::If(
-                Box::new(rewrite_expr(c, &sub_env, counter)),
-                Box::new(rewrite_expr(t, env, counter)),
-                Box::new(rewrite_expr(f, env, counter)),
-            ),
-            span,
-            ty,
-        },
-        ExprKind::Match(scrut, arms) => rewrite_match(scrut, arms, env, (span, ty), counter),
-        ExprKind::Record(fields) => Expr {
-            kind: ExprKind::Record(
-                fields
-                    .iter()
-                    .map(|(l, v)| (l.clone(), rewrite_expr(v, &sub_env, counter)))
-                    .collect(),
-            ),
-            span,
-            ty,
-        },
-        ExprKind::Tuple(items) => Expr {
-            kind: ExprKind::Tuple(
-                items
-                    .iter()
-                    .map(|v| rewrite_expr(v, &sub_env, counter))
-                    .collect(),
-            ),
-            span,
-            ty,
-        },
-        ExprKind::List(items) => Expr {
-            kind: ExprKind::List(
-                items
-                    .iter()
-                    .map(|v| rewrite_expr(v, &sub_env, counter))
-                    .collect(),
-            ),
-            span,
-            ty,
-        },
-        ExprKind::Field(r, lbl) => Expr {
-            kind: ExprKind::Field(Box::new(rewrite_expr(r, &sub_env, counter)), lbl.clone()),
-            span,
-            ty,
-        },
-        ExprKind::App { .. } => rewrite_app(e, env, counter),
-        _ => e.clone(),
-    }
-}
-
-fn rewrite_match(
-    scrut: &Expr,
-    arms: &[Arm],
-    env: &RewriteEnv<'_>,
-    (span, ty): (Span, Option<TypeRef>),
-    counter: &mut u32,
-) -> Expr {
-    let scrut_env = RewriteEnv {
-        callees: env.callees,
-        self_key: env.self_key,
-        in_scrutinee: true,
-        local_lambdas: env.local_lambdas.clone(),
-    };
-    let new_scrut = rewrite_expr(scrut, &scrut_env, counter);
-    let new_arms: Vec<Arm> = arms
-        .iter()
-        .map(|a| {
-            let mut arm_body_env = RewriteEnv {
-                callees: env.callees,
-                self_key: env.self_key,
-                in_scrutinee: env.in_scrutinee,
-                local_lambdas: env.local_lambdas.clone(),
-            };
-            let mut arm_guard_env = RewriteEnv {
-                callees: env.callees,
-                self_key: env.self_key,
-                in_scrutinee: false,
-                local_lambdas: env.local_lambdas.clone(),
-            };
-            let mut bs = Vec::new();
-            a.pat.binders(&mut bs);
-            for b in bs {
-                arm_body_env.local_lambdas.remove(b);
-                arm_guard_env.local_lambdas.remove(b);
-            }
-            Arm {
-                pat: a.pat.clone(),
-                binder_types: a.binder_types.clone(),
-                guard: a
-                    .guard
-                    .as_ref()
-                    .map(|g| rewrite_expr(g, &arm_guard_env, counter)),
-                body: rewrite_expr(&a.body, &arm_body_env, counter),
-            }
-        })
-        .collect();
-    simplify_match(new_scrut, new_arms, span, ty, counter)
-}
-
-fn rewrite_block(
-    stmts: &[Stmt],
-    tail: &Expr,
-    env: &RewriteEnv<'_>,
-    (span, ty): (Span, Option<TypeRef>),
-    counter: &mut u32,
-) -> Expr {
-    let mut cur_lambdas = env.local_lambdas.clone();
-    let mut out_stmts = Vec::with_capacity(stmts.len());
-    for s in stmts {
-        let sub_env = RewriteEnv {
-            callees: env.callees,
-            self_key: env.self_key,
-            in_scrutinee: false,
-            local_lambdas: cur_lambdas.clone(),
-        };
-        match s {
-            Stmt::Let {
-                pat,
-                binder_types,
-                value,
-            } => {
-                let rw_val = rewrite_expr(value, &sub_env, counter);
-                let mut bs = Vec::new();
-                pat.binders(&mut bs);
-                for b in bs {
-                    cur_lambdas.remove(b);
-                }
-                if let Pat::Bind(name) = pat
-                    && matches!(rw_val.kind, ExprKind::Lambda { .. })
-                    && is_renamable_expr(&rw_val)
-                {
-                    cur_lambdas.insert(name.clone(), rw_val.clone());
-                }
-                out_stmts.push(Stmt::Let {
-                    pat: pat.clone(),
-                    binder_types: binder_types.clone(),
-                    value: rw_val,
-                });
-            }
-            Stmt::Var {
-                name,
-                ty: vt,
-                value,
-            } => {
-                let rw_val = rewrite_expr(value, &sub_env, counter);
-                cur_lambdas.remove(name);
-                out_stmts.push(Stmt::Var {
-                    name: name.clone(),
-                    ty: vt.clone(),
-                    value: rw_val,
-                });
-            }
-            Stmt::Assign(name, value) => out_stmts.push(Stmt::Assign(
-                name.clone(),
-                rewrite_expr(value, &sub_env, counter),
-            )),
-            Stmt::Expr(v) => out_stmts.push(Stmt::Expr(rewrite_expr(v, &sub_env, counter))),
-            Stmt::Fun { name, .. } => {
-                cur_lambdas.remove(name);
-                out_stmts.push(s.clone());
-            }
-        }
-    }
-    let tail_env = RewriteEnv {
-        callees: env.callees,
-        self_key: env.self_key,
-        in_scrutinee: env.in_scrutinee,
-        local_lambdas: cur_lambdas,
-    };
-    let new_tail = rewrite_expr(tail, &tail_env, counter);
-    make_clean_block(out_stmts, new_tail, span, ty)
-}
-
-fn rewrite_app(e: &Expr, env: &RewriteEnv<'_>, counter: &mut u32) -> Expr {
-    let sub_env = RewriteEnv {
-        callees: env.callees,
-        self_key: env.self_key,
-        in_scrutinee: false,
-        local_lambdas: env.local_lambdas.clone(),
-    };
+pub(super) fn rewrite_app(e: &Expr, env: &RewriteEnv<'_>, state: &mut RewriteState) -> Expr {
+    let sub_env = env.sub();
     let mut cur = e;
     let mut piped_first: Option<Expr> = None;
     if let ExprKind::App {
@@ -363,15 +231,15 @@ fn rewrite_app(e: &Expr, env: &RewriteEnv<'_>, counter: &mut u32) -> Expr {
         arg_first: true,
     } = &e.kind
     {
-        piped_first = Some(rewrite_expr(arg, &sub_env, counter));
+        piped_first = Some(rewrite_expr(arg, &sub_env, state));
         cur = func;
     }
     let (head, raw_args) = cur.spine();
     if raw_args.iter().all(|(_, s)| *s == Stage::Pure) {
-        let rw_head = rewrite_expr(head, &sub_env, counter);
+        let rw_head = rewrite_expr(head, &sub_env, state);
         let rw_args: Vec<Expr> = raw_args
             .iter()
-            .map(|(a, _)| rewrite_expr(a, &sub_env, counter))
+            .map(|(a, _)| rewrite_expr(a, &sub_env, state))
             .collect();
         if let Some(inlined) = try_inline_or_beta(
             &rw_head,
@@ -379,16 +247,17 @@ fn rewrite_app(e: &Expr, env: &RewriteEnv<'_>, counter: &mut u32) -> Expr {
             piped_first.as_ref(),
             env,
             (e.span, e.ty.clone()),
-            counter,
+            state,
         ) {
             let empty = BTreeMap::new();
             let local_env = RewriteEnv {
                 callees: &empty,
                 self_key: env.self_key,
                 in_scrutinee: env.in_scrutinee,
+                tiny_only: env.tiny_only,
                 local_lambdas: env.local_lambdas.clone(),
             };
-            return rewrite_expr(&inlined, &local_env, counter);
+            return rewrite_expr(&inlined, &local_env, state);
         }
         return rebuild_pure_app(rw_head, rw_args, piped_first, e.span, e.ty.clone());
     }
@@ -403,8 +272,8 @@ fn rewrite_app(e: &Expr, env: &RewriteEnv<'_>, counter: &mut u32) -> Expr {
     };
     Expr {
         kind: ExprKind::App {
-            func: Box::new(rewrite_expr(func, &sub_env, counter)),
-            arg: Box::new(rewrite_expr(arg, &sub_env, counter)),
+            func: Box::new(rewrite_expr(func, &sub_env, state)),
+            arg: Box::new(rewrite_expr(arg, &sub_env, state)),
             stage: *stage,
             arg_first: *arg_first,
         },
@@ -419,7 +288,7 @@ fn try_inline_or_beta(
     piped: Option<&Expr>,
     env: &RewriteEnv<'_>,
     (span, ty): (Span, Option<TypeRef>),
-    counter: &mut u32,
+    state: &mut RewriteState,
 ) -> Option<Expr> {
     let total = args.len() + usize::from(piped.is_some());
     let resolved_head = match &head.kind {
@@ -433,8 +302,17 @@ fn try_inline_or_beta(
             .all(|p| p.stage == Stage::Pure && is_irrefutable_pat(&p.pat))
     {
         return Some(alpha_instantiate(
-            params, body, args, piped, span, ty, counter,
+            params,
+            body,
+            args,
+            piped,
+            span,
+            ty,
+            &mut state.counter,
         ));
+    }
+    if state.inline_budget == 0 {
+        return None;
     }
     let ExprKind::Global { module, name, .. } = &head.kind else {
         return None;
@@ -446,6 +324,9 @@ fn try_inline_or_beta(
     if callee.params.len() != total {
         return None;
     }
+    if env.tiny_only && callee.nodes > ALWAYS_INLINE_NODES {
+        return None;
+    }
     let has_lambda_arg = args
         .iter()
         .any(|a| matches!(a.kind, ExprKind::Lambda { .. }))
@@ -453,6 +334,7 @@ fn try_inline_or_beta(
     if callee.nodes > ALWAYS_INLINE_NODES && !has_lambda_arg && !env.in_scrutinee {
         return None;
     }
+    state.inline_budget = state.inline_budget.saturating_sub(1);
     Some(alpha_instantiate(
         &callee.params,
         &callee.body,
@@ -460,7 +342,7 @@ fn try_inline_or_beta(
         piped,
         span,
         ty,
-        counter,
+        &mut state.counter,
     ))
 }
 

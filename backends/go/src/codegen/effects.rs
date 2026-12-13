@@ -27,16 +27,20 @@ impl<'a> Gen<'a> {
             mem::replace(&mut self.generator, false),
             self.fiber.replace("fb"),
             self.context.replace("fb"),
+            self.uses_context.replace(false),
             self.returns.take(),
         );
         let (stmts, ()) = self.block(|g| g.tail_expr(body));
+        let prev_uses;
         (
             self.tail,
             self.generator,
             self.fiber,
             self.context,
+            prev_uses,
             self.returns,
         ) = saved;
+        self.uses_context.set(prev_uses);
         stmts
     }
 
@@ -153,6 +157,7 @@ impl<'a> Gen<'a> {
             mem::replace(&mut self.generator, false),
             self.fiber.replace("fb"),
             self.context.replace("fb"),
+            self.uses_context.replace(false),
             self.returns.take(),
         );
         let err = self.temp();
@@ -172,13 +177,16 @@ impl<'a> Gen<'a> {
                 );
             }
         });
+        let prev_uses;
         (
             self.tail,
             self.generator,
             self.fiber,
             self.context,
+            prev_uses,
             self.returns,
         ) = saved;
+        self.uses_context.set(prev_uses);
         stmts.push(statement(a, "return flickrt.Unmatched").into());
         docvec![
             a,

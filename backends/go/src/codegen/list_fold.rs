@@ -68,15 +68,16 @@ impl<'a> Gen<'a> {
                 Some(BinaryCb::Lambda(&params[0], &params[1], body))
             }
             ExprKind::Global { module, name, .. } => {
-                let (2, 0, types) = self.direct_shape(module, name, 0)? else {
+                let t = self.direct_shape(module, name, 0)?;
+                if t.params != 2 || t.effects != 0 {
                     return None;
-                };
+                }
                 Some(BinaryCb::Direct(Box::new(DirectBinary {
-                    module: module.clone(),
-                    func: names::func(module, name),
-                    p0: types.param(0).cloned(),
-                    p1: types.param(1).cloned(),
-                    ret: types.result().cloned(),
+                    func: names::func(&t.module, &t.name),
+                    module: t.module,
+                    p0: t.types.param(0).cloned(),
+                    p1: t.types.param(1).cloned(),
+                    ret: t.types.result().cloned(),
                 })))
             }
             _ => None,

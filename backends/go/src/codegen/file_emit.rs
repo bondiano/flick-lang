@@ -12,9 +12,10 @@ use super::items::Decls;
 use super::layout::{block, call, named_again, print, statement};
 use super::main_file::{dedup, initialization_order, module_inits};
 use super::order::{TypeShapes, has_initializer};
+use super::shape::Shape;
 use super::{
-    Gen, Input, Output, RUNTIME_PACKAGE, Unsupported, adt_emit, go_type, loops, main_file, names,
-    order, own, record_emit, schema_json_emit, tuple_emit,
+    Gen, Input, Output, RUNTIME_PACKAGE, Unsupported, adt_emit, loops, main_file, names, order,
+    own, record_emit, schema_json_emit, tuple_emit,
 };
 use crate::inline::{imported_packages, uses_package_ident};
 
@@ -226,9 +227,8 @@ pub(super) fn finish_output<'a>(
 #[allow(clippy::too_many_arguments)]
 pub(super) fn main_run_call<'a>(
     a: &'a DocumentArena<'a>,
-    input: &Input,
     modules: &[&Module],
-    decls: &go_type::TypeDecls<'_>,
+    shapes: &HashMap<Key, Shape>,
     index: &HashMap<Key, (usize, usize)>,
     reached: &HashSet<(usize, usize)>,
     skipped_instance_dicts: &HashSet<(usize, usize)>,
@@ -243,7 +243,7 @@ pub(super) fn main_run_call<'a>(
             .into_iter()
             .filter(|&(m, i)| {
                 !skipped_instance_dicts.contains(&(m, i))
-                    && has_initializer(input, decls, &modules[m].items[i].kind)
+                    && has_initializer(&modules[m].name, &modules[m].items[i].kind, shapes)
             })
             .map(|(m, i)| statement(a, docvec![a, names::item_init(&modules[m].name, i), "()"]))
             .collect()
