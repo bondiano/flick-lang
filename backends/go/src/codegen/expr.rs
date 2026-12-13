@@ -202,7 +202,7 @@ impl<'a> Gen<'a> {
                     ty,
                 }
             }
-            ExprKind::Local(name) => self.local_expr(name, want),
+            ExprKind::Local(name) => self.local_expr(e, name, want),
             // not atomic: an operand after it that assigns it is ordered after the read
             ExprKind::Var(name) => Typed {
                 code: Code::from(a.text(a.alloc_str(&names::local(name)))),
@@ -224,7 +224,13 @@ impl<'a> Gen<'a> {
             ExprKind::Update(base, fields) => self.update_typed(e, base, fields, want),
             ExprKind::RecordOverlay(left, right) => self.record_overlay(e, left, right),
             ExprKind::Field(record, label) => self.field_typed(record, label),
-            ExprKind::Global { module, name, .. } => self.global_typed(module, name),
+            ExprKind::Global { module, name, .. } => self.global_typed(e, module, name, want),
+            ExprKind::Lambda { params, body } => {
+                return self.lambda_typed(e, params, body, None, want);
+            }
+            ExprKind::Dicts(inner, dicts) if self.specialized && dicts.is_empty() => {
+                return self.eval_inner(inner, want);
+            }
             _ => Typed {
                 code: self.erased_expr(e),
                 ty: None,
@@ -263,7 +269,6 @@ impl<'a> Gen<'a> {
                 self.given(inner, dicts)
             }
             ExprKind::Abstract(shown, inner) => self.abstraction(shown, inner),
-            ExprKind::Lambda { params, body } => self.lambda(params, body, None),
             ExprKind::Dictionary(fields) => {
                 let all: Vec<&Expr> = fields.iter().map(|(_, value)| value).collect();
                 let values = self.ordered(&all);
@@ -352,6 +357,7 @@ impl<'a> Gen<'a> {
                             | GoType::Adt(_)
                             | GoType::Tuple(_)
                             | GoType::List(_)
+                            | GoType::Fun(_)
                     )
                     && (then_val.ty.as_ref() == Some(&gt) || other_val.ty.as_ref() == Some(&gt))
                 {

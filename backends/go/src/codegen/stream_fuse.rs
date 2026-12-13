@@ -548,7 +548,9 @@ impl<'a> Gen<'a> {
                 })
             }
             (None, "runCollect") => Some(StreamSink::Collect {
-                elem_ty: self.list_elem_of(e.ty.as_deref()).or(cur_ty),
+                elem_ty: self
+                    .list_elem_of(e.ty.as_deref())
+                    .or_else(|| cur_ty.filter(|gt| !matches!(gt, GoType::Fun(_)))),
             }),
             (None, "runDrain") => Some(StreamSink::Drain),
             (None, "runSum") => Some(StreamSink::Sum),

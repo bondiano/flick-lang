@@ -32,8 +32,8 @@ pub(super) fn box_cost(gt: &GoType) -> u32 {
     match gt {
         // O(len) slice allocation + element loop.
         GoType::List(_) | GoType::Opt(OptRepr::Flag(OptPayload::List(_))) => 6,
-        // Heap-allocates `*flickrt.Data`, `*T_*`, or `[]flickrt.Value` via `BoxOpt*` / `Box_A_*` / `Box_Tup_*`.
-        GoType::Opt(_) | GoType::Adt(_) | GoType::Tuple(_) => 3,
+        // Heap-allocates `*flickrt.Data`, `*T_*`, `[]flickrt.Value`, or a closure adapter.
+        GoType::Opt(_) | GoType::Adt(_) | GoType::Tuple(_) | GoType::Fun(_) => 3,
         // Value-receiver `RecordView` interface boxing (0-sized `R_empty` is cheap).
         GoType::Record(r) if r.fields.is_empty() => 1,
         GoType::Record(_) => 2,
@@ -47,6 +47,7 @@ pub(super) fn unbox_cost(gt: &GoType) -> u32 {
         GoType::List(_) | GoType::Opt(OptRepr::Flag(OptPayload::List(_))) => 6,
         GoType::Opt(_) | GoType::Adt(_) | GoType::Record(_) | GoType::Tuple(_) => 2,
         GoType::Scalar(_) | GoType::Ordering => 1,
+        GoType::Fun(_) => 3,
     }
 }
 

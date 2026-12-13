@@ -150,17 +150,17 @@ impl<'a> Gen<'a> {
         method: ScalarMethod,
         all: &[Code<'a>],
         exprs: &[&Expr],
-        e: &Expr,
+        result_expr: Option<&Expr>,
     ) -> Typed<'a> {
         if let ScalarMethod::OrdCmp(Native::String, op) = method {
-            let piped_arg = match &e.kind {
+            let piped_arg = result_expr.and_then(|e| match &e.kind {
                 ExprKind::App {
                     arg,
                     arg_first: true,
                     ..
                 } => Some(arg.as_ref()),
                 _ => None,
-            };
+            });
             if exprs
                 .iter()
                 .copied()

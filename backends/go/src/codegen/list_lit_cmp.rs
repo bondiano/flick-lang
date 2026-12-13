@@ -236,7 +236,7 @@ impl<'a> Gen<'a> {
             Some(GoType::Adt(s)) => s.eq_doc(a, lhs, rhs),
             Some(GoType::Tuple(t)) => t.eq_doc(a, lhs, rhs),
             Some(GoType::List(inner)) => list_eq_doc(self, lhs, rhs, inner).doc,
-            None => call(a, "flickrt.Equals", [lhs, rhs]),
+            None | Some(GoType::Fun(_)) => call(a, "flickrt.Equals", [lhs, rhs]),
         }
     }
 
@@ -259,6 +259,7 @@ impl<'a> Gen<'a> {
             GoType::Adt(s) => call(a, a.alloc_str(&s.cmp_fn()), [lhs, rhs]),
             GoType::Tuple(t) => call(a, a.alloc_str(&t.cmp_fn()), [lhs, rhs]),
             GoType::List(inner) => list_cmp_doc(self, lhs, rhs, inner).doc,
+            GoType::Fun(_) => unreachable!("functions do not have Ord"),
         }
     }
 }

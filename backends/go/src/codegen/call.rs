@@ -2,7 +2,9 @@
 //! arguments is a direct Go call; any other application goes through the
 //! curried value.
 
-use std::mem;
+use std::{iter, mem};
+
+use flick_pretty::Document;
 
 use super::Gen;
 use super::adt::AdtShape;
@@ -12,24 +14,26 @@ use super::derive_ops::TypedMethod;
 use super::go_type::{GoType, Typed, Want};
 use super::layout::{Code, call};
 use super::opt_builtin::OptBuiltin;
+use super::shape::Types;
 use super::typed::TypedHead;
 use flick_ir::{Expr, ExprKind, IrType, Stage, operation_arity};
 
-struct AppTarget<'a> {
-    make: Call<'a>,
-    given: Vec<Code<'a>>,
-    arity: usize,
-    effects: u64,
-    takes_fiber: bool,
-    adt_con: Option<(AdtShape, usize)>,
-    typed_con: Option<(&'a str, Vec<Option<GoType>>)>,
-    scalar_method: Option<super::typed::ScalarMethod>,
-    typed_method: Option<TypedMethod>,
-    opt_builtin: Option<OptBuiltin>,
+pub(super) struct AppTarget<'a> {
+    pub(super) make: Call<'a>,
+    pub(super) given: Vec<Code<'a>>,
+    pub(super) arity: usize,
+    pub(super) effects: u64,
+    pub(super) takes_fiber: bool,
+    pub(super) adt_con: Option<(AdtShape, usize)>,
+    pub(super) typed_con: Option<(&'a str, Vec<Option<GoType>>)>,
+    pub(super) scalar_method: Option<super::typed::ScalarMethod>,
+    pub(super) typed_method: Option<TypedMethod>,
+    pub(super) opt_builtin: Option<OptBuiltin>,
+    pub(super) fun_call: Option<(Document<'a>, Types, usize)>,
 }
 
 impl<'a> AppTarget<'a> {
-    fn base(make: Call<'a>, arity: usize) -> Self {
+    pub(super) fn base(make: Call<'a>, arity: usize) -> Self {
         Self {
             make,
             given: Vec::new(),
@@ -41,16 +45,18 @@ impl<'a> AppTarget<'a> {
             scalar_method: None,
             typed_method: None,
             opt_builtin: None,
+            fun_call: None,
         }
     }
 
-    fn arg_want(
+    pub(super) fn arg_want(
         &self,
         typed: Option<&TypedHead<'a>>,
         total_args: usize,
+        allow_partial: bool,
         index: usize,
     ) -> Option<GoType> {
-        if total_args < self.arity {
+        if total_args < self.arity && !allow_partial {
             return None;
         }
         if let Some((shape, vi)) = &self.adt_con {
@@ -63,6 +69,10 @@ impl<'a> AppTarget<'a> {
             (index < m.arity()).then(|| m.operand_go_type())
         } else if let Some(ob) = &self.opt_builtin {
             ob.arg_want(index)
+        } else if let Some((_, types, params)) = &self.fun_call {
+            (index < *params)
+                .then(|| types.param(index).cloned())
+                .flatten()
         } else if let Some(th) = typed {
             (index < th.params)
                 .then(|| th.types.param(index).cloned())
@@ -102,12 +112,15 @@ impl<'a> Gen<'a> {
             return t;
         }
         if let ExprKind::Local(name) = &head.kind {
-            let (make, given, arity, effects, takes_fiber) = self.local_app_target(name);
-            let mut t = AppTarget::base(make, arity);
-            t.given = given;
-            t.effects = effects;
-            t.takes_fiber = takes_fiber;
-            return t;
+            if let Some(lf) = self.local_direct_shape(name) {
+                let (make, given, arity, effects, takes_fiber) = self.direct_local_app_target(lf);
+                let mut t = AppTarget::base(make, arity);
+                t.given = given;
+                t.effects = effects;
+                t.takes_fiber = takes_fiber;
+                return t;
+            }
+            return self.fun_expr_target(head, ctx.total_args);
         }
         let (make, given, arity, effects): (Call<'a>, Vec<Code<'a>>, usize, u64) = match &head.kind
         {
@@ -119,7 +132,12 @@ impl<'a> Gen<'a> {
                 let carried = dicts.iter().map(|d| self.dict(d).doc).collect();
                 (self.construct(c, carried), Vec::new(), c.arity, 0)
             }
-            ExprKind::Global { module, name, .. } => self.direct(module, name, Vec::new()),
+            ExprKind::Global { module, name, .. } => {
+                if self.specialized && self.direct_shape(module, name, 0).is_none() {
+                    return self.fun_expr_target(head, ctx.total_args);
+                }
+                self.direct(module, name, Vec::new())
+            }
             // an operation that runs here once it has its arguments
             ExprKind::Perform {
                 effect: service,
@@ -138,13 +156,7 @@ impl<'a> Gen<'a> {
             ExprKind::Method { dict, name, .. } => {
                 return self.method_app_target(head, dict, name, &ctx);
             }
-            _ => {
-                let f = self.expr(head);
-                let f = self.spill(f);
-                let mut t = AppTarget::base(Box::new(move |_, _: &[Code<'a>]| f), 0);
-                t.takes_fiber = false;
-                return t;
-            }
+            _ => return self.fun_expr_target(head, ctx.total_args),
         };
         let mut t = AppTarget::base(make, arity);
         t.given = given;
@@ -190,6 +202,9 @@ impl<'a> Gen<'a> {
             && let Some(make) = self.try_list_sort_call(&dicts[0], ctx.first_arg, ctx.e_ty)
         {
             return AppTarget::base(make, 1);
+        }
+        if dicts.is_empty() && self.specialized && self.direct_shape(module, name, 0).is_none() {
+            return self.fun_expr_target(inner, ctx.total_args);
         }
         let dicts: Vec<Code<'a>> = dicts.iter().map(|d| self.dict(d)).collect();
         let (make, given, arity, effects) = self.direct(module, name, dicts);
@@ -317,7 +332,7 @@ impl<'a> Gen<'a> {
         let typed = self
             .typed_head(head)
             .filter(|th| th.types.any() || th.types.nullary);
-        self.app_finish(e, target, typed, &args, first)
+        self.app_finish(e, target, typed, &args, first, want)
     }
 
     fn app_finish(
@@ -327,15 +342,32 @@ impl<'a> Gen<'a> {
         typed: Option<TypedHead<'a>>,
         args: &[(&Expr, Stage)],
         first: Option<(Typed<'a>, Stage)>,
+        want: Want<'_>,
     ) -> Typed<'a> {
         let total_args = args.len() + usize::from(first.is_some());
         let exprs: Vec<&Expr> = args.iter().map(|(arg, _)| *arg).collect();
         let nullary = typed.as_ref().is_some_and(|th| th.types.nullary);
         if total_args < target.arity {
-            let wants = vec![None; exprs.len()];
+            let partial_repr = (self.specialized && !matches!(want, Want::Value))
+                .then(|| self.partial_fun_repr(&target, total_args, e.ty.as_deref(), want))
+                .flatten();
+            let wants: Vec<Option<GoType>> = if partial_repr.is_some() {
+                (0..exprs.len())
+                    .map(|i| target.arg_want(typed.as_ref(), total_args, true, i))
+                    .collect()
+            } else {
+                vec![None; exprs.len()]
+            };
             let mut values = self.call_arguments(args, &exprs, &wants, nullary, &mut target.given);
             if let Some((first_val, stage)) = first {
-                values.push((self.coerce(first_val, None), stage));
+                let first_want = partial_repr
+                    .is_some()
+                    .then(|| target.arg_want(typed.as_ref(), total_args, true, args.len()))
+                    .flatten();
+                values.push((self.coerce(first_val, first_want.as_ref()), stage));
+            }
+            if let Some(repr) = partial_repr {
+                return self.typed_curried_app(target, typed, &wants, values, &repr, &exprs);
             }
             if let Some(ref th) = typed {
                 self.record_types_conv(&th.types, 0);
@@ -344,7 +376,7 @@ impl<'a> Gen<'a> {
         }
         let sat = target.arity.min(args.len());
         let wants: Vec<Option<GoType>> = (0..sat)
-            .map(|i| target.arg_want(typed.as_ref(), total_args, i))
+            .map(|i| target.arg_want(typed.as_ref(), total_args, false, i))
             .collect();
         let mut values = self.call_arguments(
             &args[..sat],
@@ -353,26 +385,40 @@ impl<'a> Gen<'a> {
             nullary,
             &mut target.given,
         );
-        let mut rest: Vec<DynArg<'_, 'a>> = args[sat..]
-            .iter()
-            .map(|&(arg, stage)| DynArg::Expr(arg, stage))
-            .collect();
+        let mut first_rem = None;
         if let Some((first_val, stage)) = first {
             if values.len() < target.arity {
-                let first_want = target.arg_want(typed.as_ref(), total_args, args.len());
+                let first_want = target.arg_want(typed.as_ref(), total_args, false, args.len());
                 values.push((self.coerce(first_val, first_want.as_ref()), stage));
             } else {
-                rest.push(DynArg::Ready(self.to_value(first_val), stage));
+                first_rem = Some((first_val, stage));
             }
         }
+        let rem_args = &args[sat..];
+        let rem_empty = rem_args.is_empty() && first_rem.is_none();
         let all: Vec<Code<'a>> = mem::take(&mut target.given)
             .into_iter()
             .chain(values.into_iter().map(|(v, _)| v))
             .collect();
-        let v = self.dispatch_saturated_call(target, typed, &all, &exprs[..sat], e);
-        if rest.is_empty() {
+        let v = self.dispatch_saturated_call(
+            target,
+            typed,
+            &all,
+            &exprs[..sat],
+            rem_empty.then_some(e),
+        );
+        if rem_empty {
             v
+        } else if self.specialized {
+            self.apply_rest(v, rem_args, first_rem)
         } else {
+            let mut rest: Vec<DynArg<'_, 'a>> = rem_args
+                .iter()
+                .map(|&(arg, stage)| DynArg::Expr(arg, stage))
+                .collect();
+            if let Some((first_val, stage)) = first_rem {
+                rest.push(DynArg::Ready(self.to_value(first_val), stage));
+            }
             let fn_val = self.to_value(v);
             Typed {
                 code: self.applied_exprs(fn_val, &rest),
@@ -403,26 +449,33 @@ impl<'a> Gen<'a> {
         }
     }
 
-    fn dispatch_saturated_call(
+    pub(super) fn dispatch_saturated_call(
         &mut self,
         target: AppTarget<'a>,
         typed: Option<TypedHead<'a>>,
         all: &[Code<'a>],
         exprs: &[&Expr],
-        e: &Expr,
+        result_expr: Option<&Expr>,
     ) -> Typed<'a> {
         if let Some((shape, vi)) = target.adt_con {
             self.adt_con_call(&shape, vi, all)
         } else if let Some((make, _)) = target.typed_con {
             self.typed_con_call(make, all)
         } else if let Some(method) = target.scalar_method {
-            self.dispatch_scalar_method(method, all, exprs, e)
+            self.dispatch_scalar_method(method, all, exprs, result_expr)
         } else if let Some(method) = target.typed_method {
             self.typed_method_call(&method, all)
         } else if let Some(ob) = target.opt_builtin {
             self.opt_builtin_call(&ob, all)
+        } else if let Some((fn_doc, types, _)) = target.fun_call {
+            self.register_types(&types);
+            let call_args = iter::once(self.context()).chain(all.iter().map(|c| c.doc));
+            Typed {
+                code: Code::call(call(self.a, fn_doc, call_args)),
+                ty: types.result().cloned(),
+            }
         } else if let Some(typed) = typed {
-            self.typed_call(typed, all, exprs, e)
+            self.typed_call(typed, all, exprs, result_expr)
         } else {
             let fb = if target.takes_fiber {
                 self.context_name()

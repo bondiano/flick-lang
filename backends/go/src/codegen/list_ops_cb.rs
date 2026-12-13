@@ -313,20 +313,14 @@ impl<'a> Gen<'a> {
             let cb_d = self.compile_cb2(cb_expr, pair_tys.0, pair_tys.1, acc_ty.as_ref());
             (init_s.code.doc, xs_d, cb_d)
         } else {
-            let cb_v = self.expr(cb_expr);
-            let cb_s = self.spill(cb_v);
+            let cb_t = self.eval_cb_spilled(cb_expr);
             let init_c = self.expr_into(init_expr, acc_ty.as_ref());
             let init_s = self.spill_typed(Typed {
                 code: init_c,
                 ty: acc_ty.clone(),
             });
             let xs_d = self.eval_slice_arg(xs_opt, piped, &list_gt);
-            let cb_d = self.dynamic_cb2(
-                cb_s.doc,
-                pair_tys.0.as_ref(),
-                pair_tys.1.as_ref(),
-                acc_ty.as_ref(),
-            );
+            let cb_d = self.finish_cb2_doc(cb_t, pair_tys.0, pair_tys.1, acc_ty.as_ref());
             (init_s.code.doc, xs_d, cb_d)
         };
         let fn_name = if right {
@@ -372,13 +366,8 @@ impl<'a> Gen<'a> {
                 Some(elem.as_ref()),
             )
         } else {
-            let cb_v = self.expr(cb_expr);
-            let cb_s = self.spill(cb_v);
-            self.dynamic_cb1(
-                cb_s.doc,
-                Some(&GoType::Scalar(Native::Int)),
-                Some(elem.as_ref()),
-            )
+            let cb_t = self.eval_cb_spilled(cb_expr);
+            self.finish_cb1_doc(cb_t, Some(GoType::Scalar(Native::Int)), Some(elem.as_ref()))
         };
         Some(Typed {
             code: Code::call(call(

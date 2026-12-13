@@ -49,6 +49,13 @@ impl<'a> Gen<'a> {
             GoType::List(elem) => {
                 self.register_go_type(elem);
             }
+            GoType::Fun(fun) => {
+                let mut children = Vec::new();
+                fun.visit_go_types(&mut |gt| children.push(gt.clone()));
+                for child in children {
+                    self.register_go_type(&child);
+                }
+            }
             GoType::Scalar(_) | GoType::Ordering => {}
         }
     }

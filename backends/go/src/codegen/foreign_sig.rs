@@ -185,7 +185,8 @@ pub(super) fn expected_flickrt_slot(lang: &Known, decls: &TypeDecls, ty: &IrType
             | GoType::Record(_)
             | GoType::Adt(_)
             | GoType::Tuple(_)
-            | GoType::List(_),
+            | GoType::List(_)
+            | GoType::Fun(_),
         )
         | None => SigSlot::Value,
     }
@@ -334,7 +335,13 @@ fn slot_is_scalar_opt_or_unit(slot: &SigSlot) -> bool {
     match slot {
         SigSlot::Unit | SigSlot::Go(GoType::Scalar(_) | GoType::Ordering) => true,
         SigSlot::Go(GoType::Opt(opt)) => is_scalar_opt(opt),
-        SigSlot::Go(GoType::Record(_) | GoType::Adt(_) | GoType::Tuple(_) | GoType::List(_))
+        SigSlot::Go(
+            GoType::Record(_)
+            | GoType::Adt(_)
+            | GoType::Tuple(_)
+            | GoType::List(_)
+            | GoType::Fun(_),
+        )
         | SigSlot::Value => false,
     }
 }

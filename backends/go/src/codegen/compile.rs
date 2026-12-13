@@ -14,7 +14,8 @@ use super::file_emit::{InitMode, finish_output, main_run_call, root_keys};
 use super::layout::{call, list};
 use super::main_file::item_order;
 use super::order::{
-    TypeShapes, close_live_instance_dicts, collect_shapes, is_prunable_instance, resolve_entry_func,
+    TypeShapes, close_live_instance_dicts, collect_shapes_with_fun, is_prunable_instance,
+    resolve_entry_func,
 };
 use super::shape::Shape;
 use super::single_fiber::is_single_fiber_program;
@@ -434,7 +435,7 @@ fn compile<'a>(
         )));
     }
     foreign_sig::validate_typed_bindings(input, modules, decls, &mut diagnostics);
-    let shapes = collect_shapes(input, modules, decls, &reached);
+    let shapes = collect_shapes_with_fun(input, modules, decls, &reached, specialized);
     let reached_items = reached
         .iter()
         .map(|&(m, i)| (&*modules[m].name, &modules[m].items[i]));

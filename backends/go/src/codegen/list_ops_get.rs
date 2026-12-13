@@ -134,5 +134,6 @@ pub(super) fn elem_value_box_fn(elem: &GoType) -> String {
             elem.go_type(),
             list_box_expr("v", inner)
         ),
+        GoType::Fun(_) => unreachable!("functions are not typed slice elements"),
     }
 }

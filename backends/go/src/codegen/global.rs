@@ -3,8 +3,10 @@
 
 use std::iter;
 
+use flick_ir::Expr;
+
 use super::closures::{Call, at_once, callee, curried, returning};
-use super::go_type::Typed;
+use super::go_type::{Typed, Want};
 use super::layout::{Code, call, closure};
 use super::shape::Types;
 use super::{Gen, Shape, names};
@@ -19,7 +21,13 @@ pub(super) struct DirectTarget {
 }
 
 impl<'a> Gen<'a> {
-    pub(super) fn global_typed(&mut self, module: &str, name: &str) -> Typed<'a> {
+    pub(super) fn global_typed(
+        &mut self,
+        e: &Expr,
+        module: &str,
+        name: &str,
+        want: Want<'_>,
+    ) -> Typed<'a> {
         match self.shape_of(module, name) {
             Shape::Var(ty) => {
                 self.reads(module);
@@ -31,10 +39,18 @@ impl<'a> Gen<'a> {
                     ty,
                 }
             }
-            Shape::Func { .. } => Typed {
-                code: self.global_value(module, name, Vec::new()),
-                ty: None,
-            },
+            Shape::Func { .. } => {
+                if self.specialized
+                    && !matches!(want, Want::Value)
+                    && let Some(t) = self.global_fun_typed(e, module, name, Vec::new(), want)
+                {
+                    return t;
+                }
+                Typed {
+                    code: self.global_value(module, name, Vec::new()),
+                    ty: None,
+                }
+            }
         }
     }
 

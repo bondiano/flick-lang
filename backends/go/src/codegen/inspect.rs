@@ -7,7 +7,7 @@ use flick_ir::Module;
 use flick_pretty::DocumentArena;
 
 use super::main_file::item_order;
-use super::order::collect_shapes;
+use super::order::collect_shapes_with_fun;
 use super::{Gen, Input, Output, Unsupported, adt_derive, dedup, go_type, names, own, shape};
 
 /// Compiles one module for `flick inspect --emit output --target go`, without
@@ -61,7 +61,7 @@ fn go_module_with_mode(input: &Input, module_name: &str, specialized: bool) -> O
         })
         .collect();
     super::foreign_sig::validate_typed_bindings(input, modules, &decls, &mut diagnostics);
-    let shapes = collect_shapes(input, modules, &decls, &reached);
+    let shapes = collect_shapes_with_fun(input, modules, &decls, &reached, specialized);
     let reached_items = reached
         .iter()
         .map(|&(mi, ii)| (&*modules[mi].name, &modules[mi].items[ii]));

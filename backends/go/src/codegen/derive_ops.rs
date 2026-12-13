@@ -94,7 +94,8 @@ pub(super) fn target_of_go_type(gt: &GoType) -> Option<TypedTarget> {
         | GoType::Opt(_)
         | GoType::Record(_)
         | GoType::Tuple(_)
-        | GoType::List(_) => None,
+        | GoType::List(_)
+        | GoType::Fun(_) => None,
     }
 }
 
