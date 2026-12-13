@@ -103,7 +103,7 @@ impl<'a> Gen<'a> {
             StorageOp::Borrow { .. } => {
                 let values = self.ordered(&[&args[0], &args[1]]);
                 let stage = borrow_callback_stage(&args[1]);
-                self.applied(values[1], vec![(values[0], stage)], vec![true])
+                self.applied_exprs(values[1], &[super::apply::DynArg::Ready(values[0], stage)])
             }
             StorageOp::ArrayMake { .. }
             | StorageOp::ArrayFromList { .. }

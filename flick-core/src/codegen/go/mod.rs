@@ -45,6 +45,8 @@ mod scalar_fields_tests;
 #[cfg(test)]
 mod schema_json_tests;
 #[cfg(test)]
+mod small_inlines_tests;
+#[cfg(test)]
 mod specialize_fallback_tests;
 #[cfg(test)]
 mod specialize_tests;

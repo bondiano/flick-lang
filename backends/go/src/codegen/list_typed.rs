@@ -478,6 +478,13 @@ impl<'a> Gen<'a> {
         if let Some(shape) = self.compared_tuple(lhs, rhs) {
             return Some(self.compare_tuple(op, lhs, rhs, &shape));
         }
+        if matches!(
+            (&lhs.kind, &rhs.kind),
+            (ExprKind::List(_), ExprKind::List(_))
+        ) && let Some(typed) = self.try_list_lit_eq(op, lhs, rhs)
+        {
+            return Some(typed);
+        }
         if let Some(elem) = self.compared_list(lhs, rhs) {
             return Some(self.compare_list(op, lhs, rhs, &elem));
         }

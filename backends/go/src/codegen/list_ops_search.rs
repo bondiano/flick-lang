@@ -1,7 +1,7 @@
 //! Typed Go slice (`[]T`) lowering for predicates, searches, partitions,
 //! `zipWith`, stable `sort_by`, and `"flick:rt"` list class helpers.
 
-use flick_ir::{Expr, Stage};
+use flick_ir::{BinOp, Expr, Stage};
 use flick_pretty::{Document, docvec};
 
 use super::Gen;
@@ -482,6 +482,11 @@ impl<'a> Gen<'a> {
             && ys_opt.is_none_or(|y| !has_var_assign(y))
         {
             if is_eq && self.is_canonical_eq_cb(cb_expr, &elem) {
+                if let Some(ys) = ys_opt
+                    && let Some(r) = self.try_list_lit_eq_typed(BinOp::Eq, xs_expr, ys, Some(&elem))
+                {
+                    return Some(r);
+                }
                 let xs_c = self.expr_into(xs_expr, Some(&list_gt));
                 let xs_s = self.spill_typed(Typed {
                     code: xs_c,
@@ -495,6 +500,11 @@ impl<'a> Gen<'a> {
                 });
             }
             if !is_eq && self.try_direct_sort_cmp(cb_expr, &elem).is_some() {
+                if let Some(ys) = ys_opt
+                    && let Some(r) = self.try_list_lit_cmp(xs_expr, ys, &elem)
+                {
+                    return Some(r);
+                }
                 let xs_c = self.expr_into(xs_expr, Some(&list_gt));
                 let xs_s = self.spill_typed(Typed {
                     code: xs_c,
