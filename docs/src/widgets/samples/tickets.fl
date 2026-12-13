@@ -1,0 +1,13 @@
+module Main exposing (main)
+
+// show
+import Host
+import Platform
+
+main : Unit ->{Host.Console} Unit
+let main () =
+  let adult = { train = "IR7"; fare = 12 }
+  let child = { ...adult; fare = 6 }
+  let fares = List.map .fare [adult, child]
+  let total = List.fold_left (+) 0 fares
+  Platform.stdout_line (show total)

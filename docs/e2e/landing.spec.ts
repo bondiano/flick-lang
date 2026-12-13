@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { hoverWord, wordAt } from "./helpers.ts";
+import { hoverWord, ready, wordAt } from "./helpers.ts";
 
 // The compiler loads on the first hover, so the first answer may wait for it.
 const LOADING = { timeout: 60_000 };
@@ -23,6 +23,28 @@ test("the homepage serves its styles and wordmark from the site root", async ({ 
 });
 
 for (const locale of ["", "ru/"]) {
+  test(`the new targets and ticket example are reachable from the homepage (${locale || "en/"})`, async ({ page, context }) => {
+    if (locale) await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(`/${locale}`);
+    const hero = page.locator(".hero");
+    for (const [label, target] of [["WebAssembly", "wasm"], ["Flick VM", "vm"]]) {
+      await hero.getByRole("link", { name: label, exact: true }).click();
+      await expect(page.locator(`#${target}-title:target`)).toBeInViewport();
+    }
+
+    const example = page.locator(".tickets");
+    const open = example.getByRole("button", { name: locale ? "Открыть в песочнице" : "Open in Playground" });
+    const [play] = await Promise.all([context.waitForEvent("page"), open.click()]);
+    await play.waitForURL(`/${locale}play/#code=*`);
+    await expect(page).toHaveURL(`/${locale}#vm-title`);
+    expect(await play.evaluate(() => window.opener === null)).toBe(true);
+    await ready(play);
+    await expect(play.locator(".cm-content")).toContainText("List.map .fare");
+    await expect(play.locator(".fp-output")).toHaveCount(0);
+    await play.getByRole("button", { name: locale ? "Запустить" : "Run", exact: true }).click();
+    await expect(play.locator(".fp-output")).toHaveText("18", LOADING);
+  });
+
   test(`a Flick panel of the landing page shows what the compiler knows (${locale || "en/"})`, async ({ page }) => {
     await page.goto(`/${locale}`);
     const tip = page.locator("#flick-code-hover");

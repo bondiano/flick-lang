@@ -37,8 +37,10 @@ const width = (lines.length - 1) * PITCH;
   <RouteBend from={from} to={to} />
   <div class="depot-head">
     <h2 id="depot-title">{text("End of the line. Change here for the docs", "Конечная. Пересадка на документацию")}</h2>
-    <p class="stop-lead">{text("That was the overview. Each line below goes deeper, and you can get off at any station.", "Это был обзор. Каждая линия ниже ведёт глубже, и сойти можно на любой станции.")}</p>
-    <p class="stop-text">{text("Flick is young and still growing. New stations open as the language does, so the journey goes on past this page.", "Flick ещё молод и продолжает расти. Новые станции открываются вместе с языком, так что путешествие не заканчивается на этой странице.")}</p>
+    <div class="illustrated-stop">
+      <p class="stop-lead">{text("Try the language in the browser with the tour, work through exercises in the course, or install Flick and build your first program locally.", "В туре можно попробовать язык прямо в браузере, а на курсе — решить задачи с автоматической проверкой. Чтобы собрать первую программу у себя на компьютере, откройте «Начало работы».")}</p>
+      <img src={`${import.meta.env.BASE_URL}landing/guide.webp`} alt="" loading="lazy" width="600" height="400" />
+    </div>
   </div>
   <svg class="depot-map" style={`--width: ${width}`} viewBox={`-24 -24 ${width + 48} ${HEIGHT + 24}`} aria-hidden="true" focusable="false">
     {lines.map((_, k) => <path style={lineOf(k)} d={k === 0 ? `M0 -24V${HEIGHT}` : branch(k)} />)}

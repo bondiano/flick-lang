@@ -8,7 +8,7 @@
   line-height: 1.5;
   background: var(--sl-color-bg);
 }
-.flick-home main { max-width: 1760px; margin-inline: auto; padding-top: var(--sl-nav-height); }
+.flick-home main { padding-top: var(--sl-nav-height); }
 .flick-home h1, .flick-home h2, .flick-home h3 { color: var(--sl-color-white); text-wrap: balance; }
 :where(.flick-home) p { margin: 0; }
 .flick-home a { text-underline-offset: 0.2em; }
@@ -46,12 +46,12 @@
 .stop-link:hover { text-decoration: underline; }
 .stop h2 { scroll-margin-top: calc(var(--sl-nav-height) + 1.5rem); }
 
-/* The stations under the hero, one tap away each. It stands on the line like a section does. */
-.stop.stop-nav { gap: 0.75rem; padding-bottom: 0; }
-.stop-nav p { font-size: 0.95rem; font-weight: 600; color: var(--sl-color-gray-2); }
-.stop-nav ol { display: flex; flex-wrap: wrap; gap: 0.5rem; max-width: 48rem; margin: 0; padding: 0; list-style: none; }
-.stop-nav a { display: inline-flex; align-items: center; min-height: 2.5rem; padding: 0.3rem 0.9rem 0.15rem; border-radius: 999px; box-shadow: inset 0 0 0 2px var(--sl-color-gray-5); color: var(--sl-color-white); font-weight: 600; text-decoration: none; }
-.stop-nav a:hover { color: var(--sl-color-accent-high); box-shadow: inset 0 0 0 2px var(--sl-color-accent); }
+/* The route index sits between the new arrivals and the detailed walkthrough. */
+.stop.stop-nav { gap: 0.5rem; padding-block: 0 1.5rem; }
+.stop-nav p { font-size: 1.2rem; font-weight: 800; color: var(--sl-color-white); }
+.stop-nav ol { display: flex; flex-wrap: wrap; gap: 0 1.5rem; max-width: 56rem; margin: 0; padding: 0; list-style: none; }
+.stop-nav a { display: inline-flex; align-items: center; min-height: 2.75rem; color: var(--sl-color-text-accent); font-weight: 600; text-decoration-thickness: 1px; }
+.stop-nav a:hover { text-decoration-thickness: 2px; }
 
 
 /* Code on the page: one line in focus, the rest quiet. */
@@ -136,9 +136,9 @@
 @media (max-width: 47.99rem) {
   .code-panel pre { font-size: 0.875rem; }
   .code-panel .line { padding-inline: 0.75rem; }
-  /* wraps at the panel's width: other lines scroll, but this is the line being discussed */
+  /* Wrap the line under discussion and the short runnable example at the panel's width. */
   .code-panel { container-type: inline-size; }
-  .code-panel .is-focus { contain: inline-size; width: 100cqw; white-space: pre-wrap; overflow-wrap: anywhere; padding-left: calc(0.75rem + 4ch); text-indent: -4ch; }
+  .code-panel .is-focus, .tickets .code-panel .line { contain: inline-size; width: 100cqw; white-space: pre-wrap; overflow-wrap: anywhere; padding-left: calc(0.75rem + 4ch); text-indent: -4ch; }
 }
 @media (min-width: 48rem) {
   .edge-grid, .seams { grid-template-columns: 1fr 1fr; }

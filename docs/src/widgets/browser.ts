@@ -96,10 +96,11 @@ export const openInPlayground = async (ru: boolean, source: string): Promise<voi
   );
   const hash = new URLSearchParams({ code: toBase64Url(compressed) }).toString();
   const url = `${localePrefix(ru)}/play/#${hash}`;
-  const opened = window.open(url, "_blank", "noopener");
-  if (!opened) {
-    location.assign(url);
-  }
+  // The noopener option returns null even on success. Detach the opener
+  // synchronously so only a blocked popup triggers the same-tab fallback.
+  const opened = window.open(url, "_blank");
+  if (opened) opened.opener = null;
+  else location.assign(url);
 };
 
 interface SearchData { meta: { title?: string }; excerpt: string; url: string }

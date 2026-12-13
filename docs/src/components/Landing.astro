@@ -12,6 +12,7 @@ import HeroMap from "./HeroMap.astro";
 import ServedMap from "./ServedMap.astro";
 import RouteBend from "./RouteBend.astro";
 import Sample from "./landing/Sample.astro";
+import Highlights from "./landing/Highlights.astro";
 import Language from "./landing/Language.astro";
 import Plugins from "./landing/Plugins.astro";
 import Targets from "./landing/Targets.astro";
@@ -33,7 +34,7 @@ const origin = Astro.site?.origin ?? "";
 const prefix = `${base}${ru ? "/ru" : ""}`;
 const text = texts(locale);
 const title = text("Flick — Functions that do what they say", "Flick — функции делают то, что говорят");
-const description = text("Flick is a language for whole apps, where every function does what it says. It compiles to JavaScript and Go. Try it in your browser.", "Flick — один язык для всего приложения. Компилятор проверяет соответствие функций их сигнатурам. Компилируется в JavaScript и Go. Попробуйте прямо в браузере.");
+const description = text("Flick checks the services and errors in function signatures. Compile to JavaScript, Go or WebAssembly. Run code directly on the built-in Flick VM.", "Flick проверяет зависимости и ошибки функций по их сигнатурам. Компилируйте программы в JavaScript, Go или WebAssembly. Запускайте код на встроенной Flick VM.");
 const heroHtml = renderToString(uiRenderStatic(await runPromise<Ui>(() => initial_view(ru))));
 
 const repository = "https://github.com/bondiano/flick-lang";
@@ -72,7 +73,7 @@ const from = (stop: Stop) => columns[order[Math.max(0, order.indexOf(stop) - 1)]
 const bendHeight = (stop: Stop) => columns[stop] === from(stop) ? 0 : Math.abs(columns[stop] - from(stop)) * 120 + 32;
 const place = (stop: Stop) => `--shift: ${columns[stop]}; --bend: ${bendHeight(stop)}`;
 const station = (stop: Stop) => ({ style: place(stop), from: from(stop), to: columns[stop] });
-// Short names of the stations, for the list under the hero: on a phone the page is some 20 screens long.
+// Short names of the stations after the release highlights.
 const names: Record<Stop, string> = {
   read: text("Signature", "Сигнатура"),
   three: text("Three signatures", "Три сигнатуры"),
@@ -123,28 +124,30 @@ const names: Record<Stop, string> = {
     <main id="main-content" data-pagefind-body>
       <section class="hero" aria-labelledby="hero-title">
         <div class="hero-copy">
-          <h1 id="hero-title">{text("Functions that", "Функции делают")}<br />{text("do what they say.", "то, что говорят.")}</h1>
-          <p class="hero-support">{text("A language for whole apps: browser, server and CLI. The signature says what a function needs and how it can fail, the compiler holds the body to it, and the code still reads like plain code.", "Один язык для всего приложения: браузера, сервера и командной строки. Сигнатура называет зависимости и возможные ошибки, компилятор проверяет соответствие ей, а код — обычные вызовы функций.")}</p>
+          <h1 id="hero-title">{text("Functions that", "Функции делают")}<br /><span>{text("do what they say.", "то, что говорят.")}</span></h1>
+          <div class="hero-support">
+            <p>{text("Flick is a language for the browser, server and CLI. A function’s signature tells you which services it needs and how it can fail. The compiler checks both.", "Flick — язык для браузера, сервера и CLI. В сигнатуре функции видны её зависимости и возможные ошибки. Компилятор сверяет их с кодом.")}</p>
+            <p>{text("Compile to JavaScript, Go or ", "Компилируйте в JavaScript, Go или ")}<a href="#wasm-title">WebAssembly</a>{text(". Run code directly on ", ". Запускайте код на встроенной ")}<a href="#vm-title">Flick VM</a>.</p>
+          </div>
           <div class="hero-actions">
             <a class="action action-primary" href={`${prefix}/start/getting-started/`}>{text("Get started", "Начать")} <Icon name="arrow" size={20} /></a>
             <a class="action" href={`${prefix}/play/`}>{text("Open playground", "Открыть песочницу")}</a>
           </div>
-          <p class="hero-limit"><a href={`${prefix}/start/why/#${ru ? "ограничения" : "where-the-promise-stops"}`}>{text("Alpha: foreign bindings are taken on trust", "Альфа: внешним привязкам компилятор верит на слово")} <Icon name="arrow" size={15} /></a></p>
+          <p class="hero-limit"><a href={`${prefix}/start/why/#${ru ? "ограничения" : "where-the-promise-stops"}`}>{text("In alpha, Flick trusts foreign bindings", "Альфа. Компилятор доверяет привязкам FFI")} <Icon name="arrow" size={15} /></a></p>
         </div>
         <div class="hero-demo">
           <div id="flick-hero" data-flick-ssr set:html={heroHtml}></div>
           <HeroMap />
         </div>
-        <div class="hero-bridge" aria-hidden="true">
-          <svg viewBox="0 0 100 48" preserveAspectRatio="none" focusable="false">
-            <path d="M100 0V6Q100 24 96 24H4Q0 24 0 42V48" />
-          </svg>
+        <div class="hero-landscape" aria-hidden="true">
+          <img src={`${base}/landing/express.webp`} width="2172" height="724" alt="" fetchpriority="high" />
         </div>
       </section>
 
       <div class="route">
+        <Highlights locale={locale} prefix={prefix} />
         <nav class="stop stop-nav" aria-labelledby="stations-title" data-pagefind-ignore>
-          <p id="stations-title">{text("On this page", "На этой странице")}</p>
+          <p id="stations-title">{text("Explore the language", "Дальше о языке")}</p>
           <ol>{order.map((stop) => <li><a href={`#${stop}-title`}>{names[stop]}</a></li>)}</ol>
         </nav>
         <section class="stop" style={place("read")} aria-labelledby="read-title">
@@ -192,16 +195,21 @@ const names: Record<Stop, string> = {
 
         <section class="stop" style={place("app")} aria-labelledby="app-title">
           <RouteBend from={from("app")} to={columns.app} />
-          <h2 id="app-title">{text("One app. One language. No unchecked seams.", "Одно приложение. Один язык. Проверяемые контракты между частями.")}</h2>
-          <p class="stop-lead" set:html={inlineCode(text("Conduit, the RealWorld demo app, is a Go server over PostgreSQL and a React client. Both depend on one package with the API contract, so a route that does not exist is a compile error on both sides.", "Conduit, демонстрационное приложение RealWorld, — это Go-сервер на PostgreSQL и клиент на React. Оба зависят от одного пакета с контрактом API, поэтому несуществующий маршрут — ошибка компиляции с обеих сторон."))} />
-          <Seam
-            label={text("One contract package, used by the Go server and the React client", "Один пакет с контрактом, его используют Go-сервер и клиент на React")}
-            from="contract"
-            to={[
-              { name: "server", note: ["Go, PostgreSQL"] },
-              { name: "client", note: [text("React, in the browser", "React, в браузере")] },
-            ]}
-          />
+          <h2 id="app-title">{text("One API contract for client and server", "Один контракт API для клиента и сервера")}</h2>
+          <div class="illustrated-stop">
+            <div class="split-text">
+              <p class="stop-lead">{text("In Conduit, the RealWorld demo app, a Go server backed by PostgreSQL and a React client share a single Flick package. It defines their API. Use a route that doesn’t exist on either side and the compiler catches it.", "В демоприложении Conduit из проекта RealWorld сервер на Go с базой PostgreSQL и клиент на React используют общий пакет на Flick. В нём описан API. Если в коде клиента или сервера указать несуществующий маршрут, компилятор покажет ошибку.")}</p>
+              <Seam
+                label={text("One contract package, used by the Go server and the React client", "Один пакет с контрактом, его используют Go-сервер и клиент на React")}
+                from="contract"
+                to={[
+                  { name: "server", note: ["Go, PostgreSQL"] },
+                  { name: "client", note: [text("React, in the browser", "React, в браузере")] },
+                ]}
+              />
+            </div>
+            <img src={`${base}/landing/station.webp`} alt="" loading="lazy" width="800" height="534" />
+          </div>
           <div class="seams">
             <div class="sign-panel">
               <p class="sign-caption">{text("A stale column, checked against your migrations", "Проверка столбца по схеме из миграций")}</p>
@@ -226,7 +234,7 @@ const names: Record<Stop, string> = {
           <div class="split">
             <div class="split-text">
               <p class="stop-lead" set:html={inlineCode(text("`flick ffi import <package>` reads an npm package's `.d.ts` and writes the bindings, with a report on every export. The compiler takes a binding's signature on trust, so `flick ffi check` tells you when the declarations change.", "`flick ffi import <package>` читает `.d.ts` пакета npm и пишет привязки, с отчётом по каждому экспорту. Сигнатуру привязки компилятор принимает на веру, поэтому `flick ffi check` сообщает, когда объявления меняются."))} />
-              <p class="stop-text" set:html={inlineCode(text("In the other direction, `flick build --emit-dts` writes TypeScript declarations of Flick modules. On Go, bindings are written by hand for now.", "В обратную сторону `flick build --emit-dts` пишет объявления TypeScript для модулей Flick. В Go привязки пока пишутся вручную."))} />
+              <p class="stop-text" set:html={inlineCode(text("In the other direction, `flick build --emit-dts` writes TypeScript declarations for Flick modules. In a Go project, `flick go:ffi import` generates bindings from a Go package and reports which exports it can use.", "В обратную сторону `flick build --emit-dts` пишет объявления TypeScript для модулей Flick. В проекте на Go команда `flick go:ffi import` создаёт привязки к пакету Go и сообщает, какие имена удалось импортировать."))} />
             </div>
             <Sample name="lookup" />
           </div>

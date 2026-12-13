@@ -3,6 +3,47 @@
 .read-code { display: grid; gap: 0.6rem; min-width: 0; }
 .hover-hint { font-size: 0.95rem; line-height: 1.4; color: var(--sl-color-gray-2); }
 
+.stop.highlights { --pad-top: clamp(2.5rem, 5vw, 4.5rem); padding-bottom: 3rem; }
+.destinations { display: grid; gap: 2rem clamp(2rem, 6vw, 5rem); }
+.destinations article { display: flex; flex-direction: column; align-items: start; gap: 0.75rem; min-width: 0; }
+.destinations article > :last-child { margin-top: auto; }
+.destinations p { font-size: var(--sl-text-body); line-height: 1.55; max-width: 36rem; text-wrap: pretty; }
+.destination-head { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 0.5rem; width: 100%; max-width: 36rem; }
+.highlights h3 { margin: 0; font-size: clamp(1.6rem, 2.45vw, 2.25rem); letter-spacing: -0.02em; }
+.destination-head h3 { align-self: end; scroll-margin-top: calc(var(--sl-nav-height) + 4rem); }
+.destination-head code { grid-area: 2 / 1; align-self: start; justify-self: start; padding: 0.4em 0.65em; color: var(--sl-color-accent-high); background: var(--sl-color-accent-low); border-radius: var(--flick-radius-control); font-weight: 600; user-select: all; }
+.destination-head img { grid-area: 1 / 2 / 3; justify-self: center; width: 100%; max-width: 15rem; height: auto; }
+.tickets { margin-top: 1rem; padding-top: 2.25rem; border-top: 1px solid var(--sl-color-hairline); }
+.tickets .flick-code-example { margin: 0; border-radius: var(--flick-radius-panel); overflow: clip; }
+.tickets .code-panel { border: 0; border-radius: 0; }
+.tickets .flick-code-bar-slot { min-height: 2.75rem; }
+.tickets .flick-code-actions button { min-width: 2.75rem; min-height: 2.75rem; }
+.tickets .flick-code-actions button:first-child { width: auto; gap: 0.5rem; padding: 0 0.5rem; font-weight: 600; color: var(--sl-color-text-accent); }
+.tickets .flick-code-actions button:first-child span { position: static; clip-path: none; width: auto; height: auto; margin: 0; white-space: normal; }
+@media (max-width: 26rem) {
+  .destination-head { grid-template-columns: 1fr; }
+  .destination-head img { grid-area: 1 / 1; justify-self: start; max-width: 12rem; }
+  .destination-head code { grid-area: auto; }
+  .destination-head h3 { scroll-margin-top: calc(var(--sl-nav-height) + 10rem); }
+  .tickets .flick-code-tabs { display: none; }
+  .tickets .flick-code-actions button:first-child { padding-inline: 0.25rem; gap: 0.35rem; font-size: 0.9375rem; line-height: 1.15; }
+}
+@media (min-width: 60rem) {
+  .destinations { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .destination-head { grid-template-columns: 15rem minmax(0, 1fr); }
+}
+@media (min-width: 64rem) {
+  .split.tickets { align-items: center; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); }
+}
+
+.illustrated-stop { display: grid; align-items: center; gap: 1.5rem; }
+.illustrated-stop img { justify-self: center; width: 100%; max-width: 16rem; height: auto; }
+@media (min-width: 52rem) {
+  .illustrated-stop { grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); }
+  .illustrated-stop img { max-width: 25rem; }
+  .depot-head .illustrated-stop img { max-width: 18rem; }
+}
+
 .tiles { display: grid; gap: 2rem 2.5rem; }
 .tiles article { display: grid; gap: 0.5rem; align-content: start; min-width: 0; }
 .tiles h3 { margin: 0; font-size: 1.2rem; }

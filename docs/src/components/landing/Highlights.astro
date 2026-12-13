@@ -1,0 +1,72 @@
+---
+import Icon from "../Icon.astro";
+import Sample from "./Sample.astro";
+import { inlineCode, texts } from "./copy.ts";
+
+interface Props { locale: string; prefix: string }
+const { locale, prefix } = Astro.props;
+const text = texts(locale);
+const art = `${import.meta.env.BASE_URL}landing`;
+const wasmAnchor = text("webassembly-build-outputs", "что-собирает-бэкенд-webassembly");
+---
+<section class="stop highlights" aria-labelledby="highlights-title">
+  <h2 id="highlights-title">{text("What’s new in Flick 0.3", "Что нового в Flick 0.3")}</h2>
+  <div class="destinations">
+    <article aria-labelledby="wasm-title">
+      <div class="destination-head">
+        <h3 id="wasm-title">WebAssembly</h3>
+        <code>flick build --target wasm</code>
+        <img src={`${art}/wasm.webp`} alt="" loading="lazy" width="660" height="440" />
+      </div>
+      <p>{text(
+        "By default you get a WASI command. You can also build a component with a typed WIT interface, or a module with a JavaScript loader for Node.js or the browser.",
+        "По умолчанию Flick собирает команду WASI. Можно собрать компонент с типизированным интерфейсом WIT или модуль с загрузчиком на JavaScript для Node.js и браузера.",
+      )}</p>
+      <p set:html={inlineCode(text(
+        "The Wasm backend doesn’t yet support `Host.Console`, effect handlers or `mut` regions.",
+        "Бэкенд Wasm пока не поддерживает `Host.Console`, обработчики эффектов и регионы `mut`.",
+      ))} />
+      <a class="stop-link" href={`${prefix}/reference/backends/#${wasmAnchor}`}>{text("Choose a Wasm output", "Как выбрать формат Wasm")} <Icon name="arrow" size={18} /></a>
+    </article>
+    <article aria-labelledby="vm-title">
+      <div class="destination-head">
+        <h3 id="vm-title">Flick VM</h3>
+        <code>flick run --target vm</code>
+        <img src={`${art}/vm.webp`} alt="" loading="lazy" width="600" height="400" />
+      </div>
+      <p>{text(
+        "Flick’s own virtual machine runs your program in the compiler process without Node.js or Go. In the browser REPL, inspect the bytecode for a sum with ",
+        "У Flick есть своя виртуальная машина. Она запускает программу прямо в процессе компилятора, без Node.js и Go. Чтобы увидеть байткод сложения, введите в браузерном REPL ",
+      )}<code>:bc 12 + 6</code>.</p>
+      <p set:html={inlineCode(text(
+        "`flick build --target vm` saves a `.fvm` image. Add `--exe` for a standalone executable.",
+        "`flick build --target vm` сохраняет образ `.fvm`. Добавьте `--exe`, чтобы получить исполняемый файл.",
+      ))} />
+      <div class="stop-links">
+        <a class="stop-link" href={`${prefix}/repl/`}>{text("Try the REPL", "Открыть REPL")} <Icon name="arrow" size={18} /></a>
+        <a class="stop-link" href={`${prefix}/reference/vm/`}>{text("Explore Flick VM", "Как устроена VM")} <Icon name="arrow" size={18} /></a>
+      </div>
+    </article>
+  </div>
+  <div class="split tickets">
+    <div class="split-text">
+      <h3>{text("Two tickets, one total", "Два билета на один поезд")}</h3>
+      <p class="stop-lead" set:html={inlineCode(text(
+        "An adult ticket costs 12. A child rides on the same train for 6. The spread `...adult` copies the first ticket’s fields so you only have to change the fare.",
+        "Взрослый билет стоит 12, детский — 6. Запись `...adult` копирует поля взрослого билета. Номер поезда тот же, меняется только цена.",
+      ))} />
+      <p class="stop-text" set:html={inlineCode(text(
+        "`.fare` is a function that reads the price. Pass it to `List.map`, then use `(+)` to add the two fares. The program prints `18`.",
+        "`.fare` — функция, которая читает цену. Передайте её в `List.map`, а затем сложите цены с помощью `(+)`. Программа напечатает `18`.",
+      ))} />
+      <div class="stop-links">
+        <a class="stop-link" href={`${prefix}/tour/sections/`}>{text("Try function sections", "Попробовать секции")} <Icon name="arrow" size={18} /></a>
+        <a class="stop-link" href={`${prefix}/reference/types/#${text("records", "записи")}`}>{text("Record updates", "Обновление записей")} <Icon name="arrow" size={18} /></a>
+      </div>
+    </div>
+    <div class="flick-code-example" data-playground="auto">
+      <div class="flick-code-bar-slot"></div>
+      <div class="flick-code-panel" data-panel="flick"><Sample name="tickets" /></div>
+    </div>
+  </div>
+</section>

@@ -1,24 +1,32 @@
 ---
-// A fork on the line: one station hands over to two. Where there is room it is a small map; on a
+// A fork on the line: one station hands over to two or four. Where there is room it is a small map; on a
 // phone the map would shrink its captions to about 9px, so the same stations are a list there,
 // in the page's own type.
 interface Branch { name: string; note: string[] }
-interface Props { label: string; from: string; to: [Branch, Branch] }
+interface Props { label: string; from: string; to: [Branch, Branch] | [Branch, Branch, Branch, Branch] }
 const { label, from, to } = Astro.props;
-const [top, bottom] = to;
+// The inner tracks turn off after 56px. Outer tracks continue along the same 45° slope.
+const offsets = to.length === 2 ? [-56, 56] : [-136, -56, 56, 136];
+const mid = 29 - offsets[0];
+const height = mid * 2 + 18 * (to[to.length - 1].note.length - 1);
 ---
-<svg class="seam-map" viewBox={`0 0 460 ${170 + 18 * Math.max(0, bottom.note.length - 1)}`} role="img" aria-label={label}>
-  <path d="M28 85H94Q110 85 121.3 73.7L154.7 40.3Q166 29 182 29H300" />
-  <path d="M94 85Q110 85 121.3 96.3L154.7 129.7Q166 141 182 141H300" />
-  <circle class="map-station" cx="28" cy="85" r="20" />
-  <circle class="seam-junction" cx="94" cy="85" r="6" />
-  <circle class="map-station" cx="300" cy="29" r="17" />
-  <circle class="map-station" cx="300" cy="141" r="17" />
-  <text x="8" y="130">{from}</text>
-  <text x="328" y="27">{top.name}</text>
-  {top.note.map((line, i) => <text class="map-prose" x="328" y={47 + 18 * i}>{line}</text>)}
-  <text x="328" y="139">{bottom.name}</text>
-  {bottom.note.map((line, i) => <text class="map-prose" x="328" y={159 + 18 * i}>{line}</text>)}
+<svg class="seam-map" viewBox={`0 0 460 ${height}`} role="img" aria-label={label}>
+  <path d={`M28 ${mid}H94`} />
+  {to.map(({ name, note }, i) => {
+    const offset = offsets[i];
+    const y = mid + offset;
+    const distance = Math.abs(offset);
+    return <g>
+      <path transform={`translate(0 ${mid}) scale(1 ${Math.sign(offset)})`}
+        d={`M94 0Q110 0 121.3 11.3L${110 + distance - 11.3} ${distance - 11.3}Q${110 + distance} ${distance} ${126 + distance} ${distance}H300`} />
+      <circle class="map-station" cx="300" cy={y} r="17" />
+      <text x="328" y={y - 2}>{name}</text>
+      {note.map((line, j) => <text class="map-prose" x="328" y={y + 18 + 18 * j}>{line}</text>)}
+    </g>;
+  })}
+  <circle class="map-station" cx="28" cy={mid} r="20" />
+  <circle class="seam-junction" cx="94" cy={mid} r="6" />
+  <text x="8" y={mid + 45}>{from}</text>
 </svg>
 <div class="seam-list" role="group" aria-label={label}>
   <p class="seam-from">{from}</p>

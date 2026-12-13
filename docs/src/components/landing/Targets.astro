@@ -18,18 +18,20 @@ const manifest = text(
 ---
 <section class="stop" style={style} aria-labelledby="targets-title">
   <RouteBend from={from} to={to} />
-  <h2 id="targets-title">{text("Backends and hosts are plugins too", "Бэкенды и хосты — тоже плагины")}</h2>
+  <h2 id="targets-title">{text("How Flick picks a backend", "Как Flick выбирает бэкенд")}</h2>
   <div class="split">
     <div class="split-text">
-      <p class="stop-lead" set:html={inlineCode(text("`flick/js` and `flick/go` are WebAssembly components as well. `--target` picks one, and `flick.lock` pins it by hash. A backend reads the checked program and the inputs its request lists, nothing else: no files of its own, no clock, no network.", "`flick/js` и `flick/go` — тоже компоненты WebAssembly. `--target` выбирает бэкенд, а `flick.lock` закрепляет его по хешу. Бэкенд читает проверенную программу и входные данные из своего запроса, и больше ничего: ни своих файлов, ни часов, ни сети."))} />
+      <p class="stop-lead" set:html={inlineCode(text("`--target` selects a backend. The VM is built in. The JavaScript, Go and WebAssembly backends are themselves WebAssembly components, pinned by hash in `flick.lock`. Each sees only the checked program and the inputs in its request.", "Флаг `--target` выбирает бэкенд. Виртуальная машина встроена в Flick. Бэкенды для JavaScript, Go и WebAssembly сами представляют собой компоненты WebAssembly. Файл `flick.lock` закрепляет их по хешу. Каждый компонент видит только проверенную программу и данные из запроса."))} />
       <p class="stop-text" set:html={inlineCode(text("Each backend declares its own options, templates and commands: `flick build --target go --help` lists them, and `[target.go]` keeps them in `flick.toml`. Another backend plugs in the same way, pinned with `[build.backend]`.", "Каждый бэкенд сам объявляет свои опции, шаблоны и команды: `flick build --target go --help` их покажет, а `[target.go]` сохранит в `flick.toml`. Сторонний бэкенд подключается так же и закрепляется через `[build.backend]`."))} />
     </div>
     <Seam
-      label={text("The checked program goes to the flick/js backend, for Node, the browser, Bun and Cloudflare, or to the flick/go backend, for native programs", "Проверенная программа идёт в бэкенд flick/js — для Node, браузера, Bun и Cloudflare — или в бэкенд flick/go — для нативных программ")}
+      label={text("From checked IR to JavaScript, Go, WebAssembly or Flick VM bytecode", "Из проверенного IR в JavaScript, Go, WebAssembly или байткод Flick VM")}
       from="IR"
       to={[
         { name: "flick/js", note: [text("Node, browser,", "Node, браузер,"), "Bun, Cloudflare"] },
         { name: "flick/go", note: [text("native programs", "нативный код")] },
+        { name: "flick/wasm", note: ["WASI, WIT,", text("Node, browser", "Node, браузер")] },
+        { name: "flick/vm", note: [".fvm, REPL"] },
       ]}
     />
   </div>
