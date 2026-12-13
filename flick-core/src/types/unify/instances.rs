@@ -88,7 +88,53 @@ impl Checker<'_> {
                 recorded.extend(more);
                 (rest, recorded)
             }
-            other => (other, Vec::new()),
+            mut other => {
+                if !self.cx.regions.rigid_kinds.is_empty() {
+                    self.freshen_callback_regions(&mut other, span);
+                }
+                (other, Vec::new())
+            }
+        }
+    }
+
+    /// A callback's quantified region can have the same spelling as a caller's
+    /// region. They are distinct skolems in the checker, but the IR binds regions
+    /// by name. Rename the quantifier before checking the callback so both the
+    /// instantiated arrow and the callback's operations use the fresh name.
+    fn freshen_callback_regions(&self, ty: &mut Type, span: Span) {
+        match ty {
+            Type::Captured { ty, .. } | Type::Bounded { ty, .. } => {
+                self.freshen_callback_regions(ty, span);
+            }
+            Type::Fun { param, result, .. } => {
+                self.freshen_callback_regions(param, span);
+                self.freshen_callback_regions(result, span);
+            }
+            Type::Forall {
+                vars,
+                constraints,
+                body,
+            } => {
+                for var in vars {
+                    // A pure intermediate lambda clears storage permissions, but
+                    // the caller's region binder still encloses its lowered IR.
+                    if var.kind == Kind::Region
+                        && self.cx.regions.rigid_kinds.iter().any(|(id, kind)| {
+                            *kind == Kind::Region
+                                && self.storage_region_name(&Type::Skolem(*id)) == var.name
+                        })
+                    {
+                        let name = format!("{}@{}", var.name, span.start);
+                        let subst = [(var.name.clone(), Type::Var(name.clone()))];
+                        var.name = name;
+                        for c in constraints.iter_mut() {
+                            *c = c.substitute(&subst);
+                        }
+                        **body = body.substitute(&subst);
+                    }
+                }
+            }
+            _ => {}
         }
     }
 
