@@ -1,0 +1,178 @@
+/// A buffer with a capacity in its type and a checked view of initialized elements.
+/// Build a capacity with `zero`, `one`, `next` and `double`, or use `with_size`
+/// for an integer discovered at run time.
+module Buffer exposing (
+  Managed,
+  Size,
+  Next,
+  Twice,
+  Fin,
+  Buffer,
+  zero,
+  one,
+  next,
+  double,
+  size,
+  with_size,
+  fin,
+  index,
+  from_list,
+  exact,
+  capacity,
+  initialized,
+  offset,
+  length,
+  slice,
+  get,
+  read,
+  to_list,
+)
+
+import Int
+import List
+
+/// Ordinary target-managed storage. No physical placement is promised.
+type Managed
+
+/// A capacity, including a size that has grown beyond the range of `Int`.
+opaque type Size (n : Nat) = Size Int | TooLarge
+
+/// A zero-based index strictly below `n`. The bound says nothing about
+/// which elements have been initialized or are visible in a slice.
+opaque unboxed type Fin (n : Nat) = Fin Int
+
+/// A read-only window onto a buffer in location `m` with capacity `n`.
+/// Only the initialized prefix has elements in the backing list.
+opaque type Buffer m (n : Nat) a =
+  | Buffer { capacity : Int; items : List a; offset : Int; length : Int }
+
+/// The capacity zero.
+zero : Size 0
+let zero = Size 0
+
+/// The capacity one.
+one : Size 1
+let one = Size 1
+
+/// The successor of a capacity.
+type Next : Nat -> Nat
+type let Next n = n + 1
+
+/// One more element, checking for overflow before addition.
+next : Size n -> Size (Next n)
+let next bound =
+  match bound with
+  | Size n -> if n < Int.max_value then Size (n + 1) else TooLarge
+  | TooLarge -> TooLarge
+
+/// Twice a capacity.
+type Twice : Nat -> Nat
+type let Twice n = n + n
+
+/// Twice the capacity, checking for overflow before addition.
+double : Size n -> Size (Twice n)
+let double bound =
+  match bound with
+  | Size n -> if n <= Int.max_value - n then Size (n + n) else TooLarge
+  | TooLarge -> TooLarge
+
+/// The size in elements, or `None` if it does not fit an `Int`.
+size : Size n -> Option Int
+let size bound =
+  match bound with
+  | Size n -> Some n
+  | TooLarge -> None
+
+/// Call `body` with a fresh size for a nonnegative integer. The caller
+/// cannot choose the index or return a value whose type depends on it.
+with_size : Int -> (forall n. Size n -> b)^c -> Option b
+let with_size n body = if n < 0 then None else Some (body (Size n))
+
+/// Check the lower and upper bounds once, including for a dynamic size.
+fin : Size n -> Int -> Option (Fin n)
+let fin bound i =
+  match bound with
+  | Size n -> if i >= 0 && i < n then Some (Fin i) else None
+  | TooLarge -> None
+
+/// The checked index as an integer.
+index : Fin n -> Int
+let index i =
+  match i with
+  | Fin value -> value
+
+/// Use the list as the initialized prefix. Reject a list longer than the capacity.
+from_list : Size n -> List a -> Option (Buffer Managed n a)
+let from_list bound xs =
+  let count = List.length xs
+  match bound with
+  | Size n ->
+    if count <= n then
+      Some (Buffer { capacity = n; items = xs; offset = 0; length = count })
+    else
+      None
+  | TooLarge -> None
+
+/// Require a list of exactly the chosen size.
+exact : Size n -> List a -> Option (Buffer Managed n a)
+let exact bound xs =
+  match bound with
+  | Size n -> if List.length xs == n then from_list bound xs else None
+  | TooLarge -> None
+
+/// The capacity of the original buffer, in elements.
+capacity : Buffer m n a -> Int
+let capacity b =
+  match b with
+  | Buffer view -> view.capacity
+
+/// The number of initialized elements in the backing buffer.
+initialized : Buffer m n a -> Int
+let initialized b =
+  match b with
+  | Buffer view -> List.length view.items
+
+/// The position of the first visible element relative to the original buffer.
+offset : Buffer m n a -> Int
+let offset b =
+  match b with
+  | Buffer view -> view.offset
+
+/// The number of elements accessible through this view.
+length : Buffer m n a -> Int
+let length b =
+  match b with
+  | Buffer view -> view.length
+
+/// A subview starting at `start` within this view, with `count` elements.
+/// Check the remaining length before computing the new offset.
+slice : Int -> Int -> Buffer m n a -> Option (Buffer m n a)
+let slice start count b =
+  match b with
+  | Buffer view ->
+    if start >= 0 && start <= view.length && count >= 0 && count <= view.length - start then
+      Some (Buffer { ...view; offset = view.offset + start; length = count })
+    else
+      None
+
+// Both callers establish the lower bound. Only the accessible length
+// remains to be checked before computing an absolute index.
+at : Int -> Buffer m n a -> Option a
+let at i b =
+  match b with
+  | Buffer view -> if i < view.length then List.get (view.offset + i) view.items else None
+
+/// Read by a run-time index relative to the beginning of the view.
+get : Int -> Buffer m n a -> Option a
+let get i b = if i < 0 then None else at i b
+
+/// Read by a bounded index. A capacity proof does not authorize reading
+/// outside the visible initialized range.
+read : Fin n -> Buffer m n a -> Option a
+let read i b = at (index i) b
+
+/// The accessible elements, in order.
+to_list : Buffer m n a -> List a
+let to_list b =
+  match b with
+  | Buffer view -> List.slice view.offset (view.offset + view.length) view.items

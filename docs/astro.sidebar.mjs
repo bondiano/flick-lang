@@ -70,7 +70,7 @@ export const sidebar = [
       {
         label: "Runtime",
         translations: { ru: "Среда выполнения" },
-        items: ["stdlib", "collections", "runtime"].map(reference),
+        items: ["stdlib", "collections", "buffers", "runtime"].map(reference),
       },
       {
         label: "Specification",
