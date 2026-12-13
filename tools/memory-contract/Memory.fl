@@ -1,10 +1,11 @@
 // The same zero-based input and threshold as the embedded sensor workload.
-module Memory exposing (scan, read, write)
+module Memory exposing (scan, read, write, wire)
 
 import Buffer exposing (Buffer, Fin, Size)
 import Buffer.Local as LocalBuffer
 import Bytes
 import List
+import Memory.Layout as Layout exposing (Endian(..), Field(..), Value(..))
 
 count : Bytes.Bytes -> Int -> Int -> Int
 let rec count bytes i total =
@@ -88,3 +89,23 @@ let write i value = mut {
     else
       -2
 }
+
+// Decode an independent packet before reading the encoder's output. A
+// symmetric mistake in both directions must still fail the byte oracle.
+wire : Int -> Int -> Int
+let wire i padding =
+  let fields = [U8, Align 2, U16 Little, U32 Big, Pad 2, U16 Big, U32 Little]
+  let input = [171, padding, 52, 18, 128, 0, 0, 255, 0, 0, 255, 255, 120, 86, 52, 18]
+  match (Layout.layout fields, Bytes.from_list input) with
+  | (Some schema, Ok bytes) ->
+    match Layout.decode schema bytes with
+    | None -> -2
+    | Some values ->
+      let expected = [V8 171u8, V16 4660u16, V32 2147483903u32, V16 65535u16, V32 305419896u32]
+      if values == expected then
+        match Layout.encode schema values with
+        | Some encoded -> Option.with_default (-3) (Bytes.get i encoded)
+        | None -> -4
+      else
+        -5
+  | _ -> -1

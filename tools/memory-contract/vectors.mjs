@@ -20,3 +20,11 @@ export const writes = [
   [0, 3, 370], [2, 4, 774], [3, 5, -770], [-1, 6, -770],
   [4, 8, -770], [1, 2, 720], [2147483647, 1, -770],
 ];
+
+// (byte offset, padding in a separate input, encoded byte or error).
+// Cover both byte orders and malformed padding even in the smoke subset.
+export const wire = [
+  [0, 0, 171], [1, 0, 0], [2, 0, 52], [4, 0, 128], [15, 0, 18], [0, 1, -2],
+  [3, 0, 18], [5, 0, 0], [6, 0, 0], [7, 0, 255], [8, 0, 0], [9, 0, 0],
+  [10, 0, 255], [11, 0, 255], [12, 0, 120], [13, 0, 86], [14, 0, 52], [16, 0, -3],
+];

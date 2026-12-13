@@ -4,7 +4,7 @@ Run `just memory-contract` from a checkout with the [development tools](../../CO
 and `pnpm install --frozen-lockfile`. The suite builds the CLI and host, checks the
 component pins and compiles the same [Flick module](Memory.fl) offline. Each
 row in [the input tables](vectors.mjs) gives two arguments and an expected
-result. Independent Node tests check all three tables.
+result. Independent Node tests check all four tables.
 
 For `scan(start, end)`, the end is exclusive. The 64 bytes follow `(73 * i + 19) % 256` from `i = 0`. Count bytes at least
 128, including the value at position 5. Prefixes of length 0, 16 and 64 contain
@@ -25,6 +25,12 @@ a gap must leave the entire prefix unchanged. The result spells the snapshot
 as three digits, padded on the right, with a minus sign on rejection.
 The fixture overwrites slot zero again before checking both snapshots.
 
+The `wire(index, padding)` queries decode a fixed 16-byte packet and compare
+its five fields with typed values. The encoder then writes those fields.
+A separate JavaScript `DataView` checks each byte, including both byte orders
+and zero padding. Nonzero alignment padding returns −2. Reading at offset
+16 returns −3.
+
 | Host | `just memory-contract smoke` in CI | Full run |
 | --- | --- | --- |
 | Direct Wasm core on Node and WIT component on Wasmtime | debug | debug, release |
@@ -32,7 +38,7 @@ The fixture overwrites slot zero again before checking both snapshots.
 | VM Reference and Engine with native disabled | debug | debug, release |
 | VM Engine with native enabled | — | debug, release |
 
-The smoke run takes the first six queries from each table (18 total).
+The smoke run takes the first six queries from each table (24 total).
 Each command prints the path to
 `report.json` under `target/memory-contract/`. It identifies the source, artifact,
 tool versions and components. The core runner checks live objects and bytes
@@ -55,21 +61,21 @@ tested with the host mapping API in `cargo test -p flick-vm --lib embed::memory`
 
 ### Full run with bounded buffers
 
-All eight host configurations passed all 29 queries in debug and release on
+All eight host configurations passed all 47 queries in debug and release on
 macOS arm64 with Flick and flick-vm 0.3.0, IR 0.25.0, Node 24.18.0, Go 1.27.5
 and Wasmtime 48.0.8. The SHA-256 prefixes of the fixture and the Wasm
-component were `f526953735c1` and `eadb68f9d694`.
+component were `861a71a19d1d` and `eadb68f9d694`.
 
 | Measurement across all queries | Debug | Release |
 | --- | ---: | ---: |
-| Core Wasm allocation requests | 1,468 | 1,468 |
+| Core Wasm allocation requests | 12,669 | 12,669 |
 | Core Wasm backing growth (bytes) | 196,608 | 196,608 |
-| Core Wasm peak live payload (bytes) | 368 | 368 |
+| Core Wasm peak live payload (bytes) | 596 | 596 |
 | Core Wasm retained after each call (bytes) | 0 | 0 |
-| VM Reference allocations and frees | 1,688 | 1,511 |
-| VM Engine allocations and frees, native off | 1,202 | 1,061 |
-| VM Engine allocations and frees, native on | 910 | 890 |
-| VM Engine native region calls | 1,325 | 1,324 |
+| VM Reference allocations and frees | 22,476 | 22,084 |
+| VM Engine allocations and frees, native off | 17,983 | 17,609 |
+| VM Engine allocations and frees, native on | 12,094 | 11,823 |
+| VM Engine native region calls | 9,265 | 9,275 |
 
 These counters describe one run and set no limits.
 
@@ -78,10 +84,10 @@ These counters describe one run and set no limits.
 Установите [инструменты разработки](../../CONTRIBUTING.md#setup) и выполните
 `pnpm install --frozen-lockfile`. Из корня репозитория запустите
 `just memory-contract` для полной матрицы или `just memory-contract smoke`
-для первых шести запросов каждого вида в debug (всего 18). Компилятор
+для первых шести запросов каждого вида в debug (всего 24). Компилятор
 собирает один модуль Flick с закреплёнными компонентами. В каждой строке
 [таблиц](vectors.mjs) указаны два аргумента и ожидаемый ответ. Независимые
-тесты Node проверяют все три таблицы.
+тесты Node проверяют все четыре таблицы.
 
 В `scan(start, end)` правая граница не входит в диапазон.
 В массиве из 64 байтов по формуле `(73 * i + 19) % 256` при `i` от нуля
@@ -104,6 +110,12 @@ These counters describe one run and set no limits.
 Минус означает отказ. Перед проверкой обоих снимков программа ещё раз
 перезаписывает нулевую ячейку.
 
+В `wire(index, padding)` программа декодирует пакет из 16 байтов и сравнивает
+пять полей с типизированными значениями. Затем она кодирует эти поля.
+Отдельная проверка через `DataView` в JavaScript сверяет каждый байт, включая
+оба порядка байтов и нулевое заполнение. Ненулевой байт выравнивания даёт
+−2, чтение со смещением 16 даёт −3.
+
 Путь к `report.json` в `target/memory-contract/` печатается в конце.
 В отчёте указаны версии, хеши и профиль каждого запуска. Для Wasm Core
 проверяется возврат числа живых объектов и байтов к исходным значениям
@@ -123,20 +135,20 @@ VM считает выделения и освобождения в управл
 
 ### Полный прогон с буферами
 
-Все 29 запросов прошли в debug и release во всех восьми конфигурациях
+Все 47 запросов прошли в debug и release во всех восьми конфигурациях
 на macOS arm64. Использованы Flick и flick-vm 0.3.0, IR 0.25.0, Node 24.18.0,
 Go 1.27.5 и Wasmtime 48.0.8. Префиксы SHA-256 исходного модуля и компонента
-Wasm — `f526953735c1` и `eadb68f9d694`.
+Wasm — `861a71a19d1d` и `eadb68f9d694`.
 
 | Измерение за все запросы | Debug | Release |
 | --- | ---: | ---: |
-| Запросы на выделение памяти в Wasm Core | 1 468 | 1 468 |
+| Запросы на выделение памяти в Wasm Core | 12 669 | 12 669 |
 | Рост линейной памяти Wasm Core, байт | 196 608 | 196 608 |
-| Пик живых данных Wasm Core, байт | 368 | 368 |
+| Пик живых данных Wasm Core, байт | 596 | 596 |
 | Остаток после каждого вызова Wasm Core, байт | 0 | 0 |
-| Выделения и освобождения в VM Reference | 1 688 | 1 511 |
-| Выделения и освобождения в VM Engine без нативного исполнения | 1 202 | 1 061 |
-| Выделения и освобождения в VM Engine с нативным исполнением | 910 | 890 |
-| Вызовы нативных регионов VM Engine | 1 325 | 1 324 |
+| Выделения и освобождения в VM Reference | 22 476 | 22 084 |
+| Выделения и освобождения в VM Engine без нативного исполнения | 17 983 | 17 609 |
+| Выделения и освобождения в VM Engine с нативным исполнением | 12 094 | 11 823 |
+| Вызовы нативных регионов VM Engine | 9 265 | 9 275 |
 
 Эти числа описывают один прогон и не задают лимиты.

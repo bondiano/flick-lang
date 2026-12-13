@@ -1,6 +1,22 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { reads, vectors, writes } from "./vectors.mjs";
+import { reads, vectors, wire, writes } from "./vectors.mjs";
+
+test("the wire table covers a complete mixed-endian DataView and invalid padding", () => {
+  const view = new DataView(new ArrayBuffer(16));
+  view.setUint8(0, 171);
+  view.setUint16(2, 4660, true);
+  view.setUint32(4, 2147483903, false);
+  view.setUint16(10, 65535, false);
+  view.setUint32(12, 305419896, true);
+  const seen = new Set();
+  for (const [i, padding, result] of wire) {
+    if (padding === 0 && i < view.byteLength) seen.add(i);
+    const expected = padding !== 0 ? -2 : i >= view.byteLength ? -3 : view.getUint8(i);
+    assert.equal(result, expected, `byte ${i}, padding ${padding}`);
+  }
+  assert.equal(seen.size, view.byteLength);
+});
 
 test("the sensor vector matches the independent range oracle", () => {
   const bytes = Uint8Array.from({ length: 64 }, (_, i) => 73 * i + 19);

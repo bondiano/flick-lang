@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { parseVmStats } from "../../vm/bench/perf/vm-benches.mjs";
-import { reads, vectors, writes } from "./vectors.mjs";
+import { reads, vectors, wire, writes } from "./vectors.mjs";
 
 const mode = process.argv[2] ?? "full";
 assert(["smoke", "full"].includes(mode), "usage: just memory-contract [smoke|full]");
@@ -31,7 +31,7 @@ function artifactHash(file) {
   }
   return hash.digest("hex");
 }
-const workloads = { scan: vectors, read: reads, write: writes };
+const workloads = { scan: vectors, read: reads, write: writes, wire };
 const operations = Object.keys(workloads);
 const cases = Object.entries(workloads).flatMap(([name, rows]) =>
   (smoke ? rows.slice(0, 6) : rows).map(row => [name, ...row]));
