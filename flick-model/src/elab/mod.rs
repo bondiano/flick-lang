@@ -16,6 +16,7 @@ use std::rc::Rc;
 mod matching;
 mod overlap;
 mod quantified;
+mod quantified_check;
 mod sub;
 #[cfg(test)]
 mod tests;
@@ -23,10 +24,13 @@ mod tests;
 mod tests_coherence;
 #[cfg(test)]
 mod tests_quantified;
+#[cfg(test)]
+mod tests_quantified_core;
 
 pub use matching::match_instance;
 pub use overlap::instances_overlap;
 pub use quantified::{ContextConstraint, QuantConstraint};
+pub use quantified_check::{QuantCoherenceError, check_quant_coherence};
 pub use sub::{caps_sub, reach_of, subst_type, ty_le};
 
 use crate::decls::Decls;
@@ -34,8 +38,8 @@ use crate::syntax::{Name, Path, Term};
 use crate::types::{Caps, Kind, Row, Scheme, Stage, Type};
 use crate::variance::{Sign, occurs};
 use quantified::{
-    QuantGiven, QuantStep, canonical_quant, collapse_subsumed_quant_matches, expand_quant_givens,
-    subst_quant_scheme,
+    QuantGiven, QuantStep, canonical_quant, collapse_subsumed_quant_matches,
+    collect_constraint_vars, expand_quant_givens, subst_quant_scheme,
 };
 use sub::strip_outer_caps;
 /// Maximum entailment recursion depth (matches K5 well-foundedness guard).
@@ -196,7 +200,7 @@ struct ClosedGivens {
 
 /// Transitive superclass closure `Clo` of the given constraints, including
 /// direct quantified givens, quantified superclasses, and their transitive
-/// superclasses.
+/// superclasses, with a superclass-path cycle guard matching `flick-core`.
 fn expand_givens(decls: &Decls, givens: &[(Name, ContextConstraint)]) -> ClosedGivens {
     let mut atomic: Vec<(Term, Constraint)> = Vec::new();
     let mut quant: Vec<QuantGiven> = Vec::new();
@@ -218,6 +222,7 @@ fn expand_givens(decls: &Decls, givens: &[(Name, ContextConstraint)]) -> ClosedG
                         base: Term::Var(x.clone()),
                         steps,
                         canonical,
+                        visited_classes: vec![q.head.class.clone()],
                     });
                 }
             }
@@ -228,12 +233,19 @@ fn expand_givens(decls: &Decls, givens: &[(Name, ContextConstraint)]) -> ClosedG
 
 fn expand_closure(
     decls: &Decls,
-    mut atomic: Vec<(Term, Constraint)>,
+    atomic: Vec<(Term, Constraint)>,
     mut quant: Vec<QuantGiven>,
 ) -> ClosedGivens {
+    let mut atomic_paths: Vec<(Term, Constraint, Vec<Path>)> = atomic
+        .into_iter()
+        .map(|(term, c)| {
+            let cls = c.class.clone();
+            (term, c, vec![cls])
+        })
+        .collect();
     let mut i = 0;
-    while i < atomic.len() {
-        let (term, c) = atomic[i].clone();
+    while i < atomic_paths.len() {
+        let (term, c, path) = atomic_paths[i].clone();
         i += 1;
         let Some(class) = decls.classes.get(&c.class) else {
             continue;
@@ -247,6 +259,8 @@ fn expand_closure(
             .zip(&c.args)
             .map(|(p, a)| (p.clone(), SubstVal::Type(a.clone())))
             .collect();
+        let mut avoid = HashSet::new();
+        collect_constraint_vars(&c, &mut avoid);
         for (slot_idx, sup_ty) in class.supers.iter().enumerate() {
             let Some(slot) = class.super_slot(slot_idx) else {
                 continue;
@@ -254,10 +268,12 @@ fn expand_closure(
             let field = Name::from(format!("${slot}"));
             let proj = Term::Field(Rc::new(term.clone()), field);
             if let Type::Forall(scheme) = sup_ty {
-                let avoid = HashSet::new();
                 if let Some((vars, premises, head)) =
                     subst_quant_scheme(decls, scheme, &sigma, &avoid)
                 {
+                    if path.contains(&head.class) {
+                        continue;
+                    }
                     let canonical = canonical_quant(decls, &vars, &premises, &head);
                     if !quant.iter().any(|existing| existing.canonical == canonical) {
                         let steps = if premises.is_empty() {
@@ -265,6 +281,8 @@ fn expand_closure(
                         } else {
                             vec![QuantStep::Apply((0..premises.len()).collect())]
                         };
+                        let mut visited_classes = path.clone();
+                        visited_classes.push(head.class.clone());
                         quant.push(QuantGiven {
                             vars,
                             premises,
@@ -272,6 +290,7 @@ fn expand_closure(
                             base: proj,
                             steps,
                             canonical,
+                            visited_classes,
                         });
                     }
                 }
@@ -280,13 +299,25 @@ fn expand_closure(
             let Some(sup_c) = Constraint::from_dict_type(&subst_type(decls, sup_ty, &sigma)) else {
                 continue;
             };
-            if !atomic.iter().any(|(_, existing)| existing == &sup_c) {
-                atomic.push((proj, sup_c));
+            if path.contains(&sup_c.class) {
+                continue;
+            }
+            if !atomic_paths
+                .iter()
+                .any(|(_, existing, _)| existing == &sup_c)
+            {
+                let mut next_path = path.clone();
+                next_path.push(sup_c.class.clone());
+                atomic_paths.push((proj, sup_c, next_path));
             }
         }
     }
 
     expand_quant_givens(decls, &mut quant);
+    let atomic = atomic_paths
+        .into_iter()
+        .map(|(term, c, _)| (term, c))
+        .collect();
     ClosedGivens { atomic, quant }
 }
 

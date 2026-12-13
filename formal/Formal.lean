@@ -189,6 +189,7 @@ import Formal.Elab.CoreEval
 import Formal.Elab.QuantSuper
 import Formal.Elab.CoreDictRun
 import Formal.Elab.CoreDictSem
+import Formal.Elab.QuantCoherence
 import Formal.Elab.CoreCg
 import Formal.Elab.CoreCgOps
 import Formal.Elab.CoreCgFrames
