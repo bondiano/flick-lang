@@ -1,0 +1,19 @@
+/// Applicative traversal for `List` and `Option`.
+module TraverseA exposing (TraversableA(..))
+
+/// Containers whose elements can be traversed in an arbitrary `Applicative`
+/// context, preserving structure and element order.
+class TraversableA (t : Type -> Type) =
+  /// Applies `step` to each element from left to right and collects the
+  /// results inside `f`.
+  traverse_a : Applicative f => (a -> f b) -> t a -> f (t b)
+
+instance TraversableA List =
+  let traverse_a step xs =
+    List.fold_right (fun x rest -> map2 (fun y ys -> List.append [y] ys) (step x) rest) (pure []) xs
+
+instance TraversableA Option =
+  let traverse_a step input =
+    match input with
+    | None -> pure None
+    | Some value -> map Some (step value)

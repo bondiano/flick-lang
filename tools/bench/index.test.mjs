@@ -5,16 +5,26 @@ import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { buildRusage, checkNativeCoverage, evaluateRow, formatReport, measureGroup, measurePair } from "./index.mjs";
+import {
+  buildRusage,
+  checkNativeCoverage,
+  discoverBenchPrograms,
+  evaluateRow,
+  formatReport,
+  measureGroup,
+  measurePair,
+} from "./index.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
-test("every tools/bench/*.fl has native Go and JS counterparts, header comments and a one-line budget", () => {
-  const programs = readdirSync(here)
-    .filter((f) => f.endsWith(".fl"))
-    .map((f) => path.basename(f, ".fl"))
-    .sort();
+test("every benchmark program has native Go and JS counterparts, header comments and a one-line budget", () => {
+  const discovered = discoverBenchPrograms(here);
+  const programs = discovered.map((p) => p.name).sort();
   assert.equal(programs.length >= 23, true);
+  const streams = discovered.find((p) => p.name === "streams");
+  assert.equal(streams?.kind, "project", "streams benchmark must be a project declaring stream dependency");
+  const streamsManifest = readFileSync(path.join(here, "streams", "flick.toml"), "utf8");
+  assert.match(streamsManifest, /^stream\s*=/m, "streams/flick.toml must declare the stream package");
 
   const nativeDir = path.join(here, "native");
   const nativeDirs = readdirSync(nativeDir, { withFileTypes: true })

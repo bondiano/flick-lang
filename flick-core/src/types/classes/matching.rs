@@ -74,7 +74,8 @@ fn match_type_inner(
                 }
             }
         }
-        (_, Type::Meta(_)) => Match::Unknown,
+        (Type::Meta(_), _) if pattern == target => Match::Yes,
+        (Type::Meta(_), _) | (_, Type::Meta(_)) => Match::Unknown,
         // a type-level call that waits may still reduce to what the head
         // names; a call is never taken apart to choose its arguments
         (_, Type::Index(_)) if waits(target) => Match::Unknown,

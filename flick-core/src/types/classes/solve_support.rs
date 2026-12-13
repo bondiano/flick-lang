@@ -1,13 +1,46 @@
-//! Functional-dependency improvement and structural record/tuple instances
-//! supporting the main instance solver (`solve.rs`).
+//! Atomic functional-dependency coherence/improvement, constraint projection,
+//! and structural record/tuple instances supporting the main instance solver
+//! (`solve.rs`).
 
-use super::matching::{Match, Subst, match_type, match_type_for_vars};
-use super::solve::{ClosedGivens, Givens, Outcome, QuantGiven};
-use super::{Dict, split, vars};
+use std::collections::{HashMap, HashSet};
+
+use super::matching::{Match, Subst, match_type};
+use super::solve::{ClosedGivens, Outcome, QuantGiven};
+use super::{Dict, split};
 use crate::types::Checker;
-use crate::types::env::Instance;
+use crate::types::env::Fundep;
 use crate::types::local_storage::{is_storage_slot, mode_name, slot_parts};
 use crate::types::ty::Type;
+
+/// Result of checking functional-dependency coherence and improvement over
+/// atomic givens in scope.
+pub(super) enum AtomicFdResult {
+    /// Two or more atomic givens agree on determining arguments (or separate
+    /// FDs target the same column) with conflicting determined arguments.
+    Conflict(Vec<String>),
+    /// Applied a unique, justified atomic-given improvement and re-entailed the
+    /// refined constraint (rolled back on `Missing`/`Conflict`/`Budget`).
+    Improved(Outcome),
+    /// No atomic-given FD improvement applied.
+    None,
+}
+
+#[derive(Default)]
+struct AtomicFdAcc {
+    conflicts: HashSet<usize>,
+    column_claims: HashMap<usize, Vec<(usize, Type)>>,
+    unknown_columns: HashSet<usize>,
+    ready_targets: Vec<(Vec<usize>, Vec<Type>)>,
+}
+
+pub(super) enum ImproveTrial {
+    /// Trial produced no structural change or failed to unify; caller falls
+    /// through to `Stuck`/`Missing`.
+    NoChange,
+    /// Recursive entailment failed with `Missing`, `Conflict`, or `Budget`;
+    /// roll back all trial mutations and propagate this outcome.
+    Rollback(Outcome),
+}
 
 impl Checker<'_> {
     /// Reconstructs a class constraint when its first argument determines
@@ -49,177 +82,242 @@ impl Checker<'_> {
             .then_some(projected)
     }
 
-    /// An assumption of the same class that agrees on the determining
-    /// arguments of a functional dependency fixes the determined ones.
-    pub(super) fn improve_by_givens(
-        &mut self,
-        module: &str,
-        name: &str,
-        args: &[Type],
-        givens: &Givens,
-    ) -> bool {
-        let Some(info) = self.class_info(module, name) else {
-            return false;
+    /// Formats a quantified given for coherence diagnostics.
+    pub(super) fn show_quant(&self, q: &QuantGiven) -> String {
+        let ty = Type::Forall {
+            vars: q.vars.clone(),
+            constraints: q.premises.clone(),
+            body: Box::new(q.head.clone()),
         };
-        for (g, _) in givens {
-            let Some((class, gargs)) = split(g) else {
-                continue;
-            };
-            if class != (module, name) {
-                continue;
-            }
-            for fd in &info.fundeps {
-                let agree = fd
-                    .from
-                    .iter()
-                    .all(|&i| gargs.get(i).copied() == args.get(i));
-                let differ = fd.to.iter().any(|&j| gargs.get(j).copied() != args.get(j));
-                if agree
-                    && differ
-                    && self
-                        .inference_trial(|this| {
-                            for &j in &fd.to {
-                                let (Some(a), Some(b)) = (args.get(j), gargs.get(j)) else {
-                                    return Err(());
-                                };
-                                this.unify(a, b).map_err(|_| ())?;
-                            }
-                            Ok(())
-                        })
-                        .is_ok()
-                {
-                    return true;
-                }
-            }
-        }
-        false
+        self.show(&ty)
     }
 
-    /// An instance whose head matches the determining arguments of a
-    /// functional dependency fixes the determined ones.
-    pub(super) fn improve_by_instances(
+    /// Checks functional-dependency consistency across atomic givens and
+    /// applies uniquely justified atomic-given improvements without depending
+    /// on given order.
+    pub(super) fn improve_by_atomic_givens(
         &mut self,
-        instances: &[Instance],
+        c: &Type,
         class: (&str, &str),
         args: &[Type],
-    ) -> bool {
+        givens: &ClosedGivens,
+        chain: &mut Vec<Type>,
+    ) -> AtomicFdResult {
         let Some(info) = self.class_info(class.0, class.1) else {
-            return false;
+            return AtomicFdResult::None;
         };
-        for instance in instances {
-            let Some((_, pattern)) = split(&instance.head) else {
-                continue;
-            };
-            for fd in &info.fundeps {
-                let mut subst = Subst::new();
-                let determined = fd
-                    .from
-                    .iter()
-                    .all(|&i| match (pattern.get(i), args.get(i)) {
-                        (Some(p), Some(t)) => match_type(p, t, &mut subst) == Match::Yes,
-                        _ => false,
-                    });
-                if !determined {
-                    continue;
-                }
-                if fd.to.iter().any(|&j| match (pattern.get(j), args.get(j)) {
-                    (Some(p), Some(t)) => match_type(p, t, &mut subst) == Match::No,
-                    _ => true,
-                }) {
-                    continue;
-                }
-                let attempt = self.inference_trial(|this| {
-                    let mut candidate = subst.clone();
-                    let mut changed = false;
-                    for &j in &fd.to {
-                        let (Some(p), Some(t)) = (pattern.get(j), args.get(j)) else {
-                            return Err(());
-                        };
-                        for v in vars(p) {
-                            if !candidate.iter().any(|(n, _)| *n == v) {
-                                candidate.push((v, this.fresh()));
-                            }
-                        }
-                        let target = p.substitute(&candidate);
-                        this.unify(t, &target).map_err(|_| ())?;
-                        changed |= this.canon(t) != *t;
-                    }
-                    Ok(changed)
-                });
-                if attempt == Ok(true) {
-                    return true;
-                }
-            }
+        if info.fundeps.is_empty() {
+            return AtomicFdResult::None;
         }
-        false
+        let class_givens: Vec<(usize, Vec<Type>)> = givens
+            .atomic
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, (g, _))| {
+                let (g_class, g_args) = split(g)?;
+                (g_class == class).then(|| (idx, g_args.into_iter().cloned().collect()))
+            })
+            .collect();
+        if class_givens.is_empty() {
+            return AtomicFdResult::None;
+        }
+
+        let mut acc = AtomicFdAcc::default();
+        for fd in &info.fundeps {
+            self.collect_atomic_fd(&class_givens, args, fd, &mut acc);
+        }
+        self.check_atomic_cross_fd(&mut acc);
+        if !acc.conflicts.is_empty() {
+            let mut paths: Vec<String> = acc
+                .conflicts
+                .into_iter()
+                .map(|idx| format!("given `{}`", self.show(&givens.atomic[idx].0)))
+                .collect();
+            paths.sort();
+            paths.dedup();
+            return AtomicFdResult::Conflict(paths);
+        }
+
+        acc.ready_targets
+            .retain(|(cols, _)| !cols.iter().any(|j| acc.unknown_columns.contains(j)));
+        self.apply_atomic_fd_targets(c, args, &acc.ready_targets, givens, chain)
     }
 
-    /// A quantified given whose head matches the determining arguments of a
-    /// functional dependency fixes the determined ones.
-    pub(super) fn improve_by_quant_givens(
-        &mut self,
-        quant: &[QuantGiven],
-        class: (&str, &str),
+    fn collect_atomic_fd(
+        &self,
+        class_givens: &[(usize, Vec<Type>)],
         args: &[Type],
-    ) -> bool {
-        let Some(info) = self.class_info(class.0, class.1) else {
-            return false;
-        };
-        for q in quant {
-            let Some((q_class, pattern)) = split(&q.head) else {
-                continue;
-            };
-            if q_class != class {
-                continue;
+        fd: &Fundep,
+        acc: &mut AtomicFdAcc,
+    ) {
+        let mut matched: Vec<(usize, &[Type])> = Vec::new();
+        let mut unknown_from: Vec<&[Type]> = Vec::new();
+        for (idx, g_args) in class_givens {
+            match self.match_rigid_fd_from(g_args, args, &fd.from) {
+                Match::Yes => matched.push((*idx, g_args.as_slice())),
+                Match::Unknown => unknown_from.push(g_args.as_slice()),
+                Match::No => {}
             }
-            for fd in &info.fundeps {
-                let mut subst = Subst::new();
-                let determined = fd
-                    .from
-                    .iter()
-                    .all(|&i| match (pattern.get(i), args.get(i)) {
-                        (Some(p), Some(t)) => {
-                            match_type_for_vars(&q.vars, p, t, &mut subst) == Match::Yes
-                        }
-                        _ => false,
-                    });
-                if !determined {
-                    continue;
-                }
-                if fd.to.iter().any(|&j| match (pattern.get(j), args.get(j)) {
-                    (Some(p), Some(t)) => {
-                        match_type_for_vars(&q.vars, p, t, &mut subst) == Match::No
+        }
+        if matched.is_empty() {
+            return;
+        }
+        let mut fd_conflict = false;
+        let mut fd_unknown = false;
+        for a in 0..matched.len() {
+            for b in (a + 1)..matched.len() {
+                match self.compare_rigid_slice(matched[a].1, matched[b].1, &fd.to) {
+                    Match::No => {
+                        fd_conflict = true;
+                        acc.conflicts.insert(matched[a].0);
+                        acc.conflicts.insert(matched[b].0);
                     }
-                    _ => true,
-                }) {
-                    continue;
-                }
-                let attempt = self.inference_trial(|this| {
-                    let mut candidate = subst.clone();
-                    let mut changed = false;
-                    for &j in &fd.to {
-                        let (Some(p), Some(t)) = (pattern.get(j), args.get(j)) else {
-                            return Err(());
-                        };
-                        for v in vars(p) {
-                            if q.vars.iter().any(|b| b.name == v)
-                                && !candidate.iter().any(|(n, _)| *n == v)
-                            {
-                                candidate.push((v, this.fresh()));
-                            }
-                        }
-                        let target = p.substitute(&candidate);
-                        this.unify(t, &target).map_err(|_| ())?;
-                        changed |= this.canon(t) != *t;
-                    }
-                    Ok(changed)
-                });
-                if attempt == Ok(true) {
-                    return true;
+                    Match::Unknown => fd_unknown = true,
+                    Match::Yes => {}
                 }
             }
         }
-        false
+        for &(idx, g_args) in &matched {
+            for &j in &fd.to {
+                if let Some(ty) = g_args.get(j) {
+                    acc.column_claims
+                        .entry(j)
+                        .or_default()
+                        .push((idx, ty.clone()));
+                }
+            }
+        }
+        if fd_conflict {
+            return;
+        }
+        let first_args = matched[0].1;
+        if !fd_unknown
+            && unknown_from
+                .iter()
+                .any(|u_args| self.compare_rigid_slice(u_args, first_args, &fd.to) != Match::Yes)
+        {
+            fd_unknown = true;
+        }
+        if fd_unknown {
+            acc.unknown_columns.extend(fd.to.iter().copied());
+            return;
+        }
+        if let Some(targets) = fd
+            .to
+            .iter()
+            .map(|&j| first_args.get(j).cloned())
+            .collect::<Option<Vec<_>>>()
+        {
+            acc.ready_targets.push((fd.to.clone(), targets));
+        }
+    }
+
+    fn check_atomic_cross_fd(&self, acc: &mut AtomicFdAcc) {
+        for (col, claims) in &acc.column_claims {
+            for a in 0..claims.len() {
+                for b in (a + 1)..claims.len() {
+                    let (idx_a, ty_a) = &claims[a];
+                    let (idx_b, ty_b) = &claims[b];
+                    if idx_a == idx_b {
+                        continue;
+                    }
+                    match self.match_rigid_eq(ty_a, ty_b) {
+                        Match::No => {
+                            acc.conflicts.insert(*idx_a);
+                            acc.conflicts.insert(*idx_b);
+                        }
+                        Match::Unknown => {
+                            acc.unknown_columns.insert(*col);
+                        }
+                        Match::Yes => {}
+                    }
+                }
+            }
+        }
+    }
+
+    fn apply_atomic_fd_targets(
+        &mut self,
+        c: &Type,
+        args: &[Type],
+        ready_targets: &[(Vec<usize>, Vec<Type>)],
+        givens: &ClosedGivens,
+        chain: &mut Vec<Type>,
+    ) -> AtomicFdResult {
+        let has_diff = ready_targets.iter().any(|(cols, targets)| {
+            cols.iter()
+                .zip(targets)
+                .any(|(&j, target)| args.get(j) != Some(target))
+        });
+        if !has_diff {
+            return AtomicFdResult::None;
+        }
+        match self.inference_trial(|this| {
+            let mut has_error_target = false;
+            for (cols, targets) in ready_targets {
+                for (&j, target) in cols.iter().zip(targets) {
+                    let Some(arg) = args.get(j) else {
+                        return Err(ImproveTrial::NoChange);
+                    };
+                    has_error_target |= target.contains(&mut |t| *t == Type::Error);
+                    this.unify(arg, target)
+                        .map_err(|_| ImproveTrial::NoChange)?;
+                }
+            }
+            let improved = this.canon(c);
+            if improved == *c {
+                return if has_error_target {
+                    Ok(Outcome::Solved(Dict::Error))
+                } else {
+                    Err(ImproveTrial::NoChange)
+                };
+            }
+            let outcome = this.entail(&improved, givens, chain);
+            match outcome {
+                Outcome::Solved(_) | Outcome::Stuck => Ok(outcome),
+                Outcome::Missing(..) | Outcome::Conflict(..) | Outcome::Budget(..) => {
+                    Err(ImproveTrial::Rollback(outcome))
+                }
+            }
+        }) {
+            Ok(outcome) | Err(ImproveTrial::Rollback(outcome)) => AtomicFdResult::Improved(outcome),
+            Err(ImproveTrial::NoChange) => AtomicFdResult::None,
+        }
+    }
+
+    pub(super) fn match_rigid_fd_from(
+        &self,
+        g_args: &[Type],
+        args: &[Type],
+        from: &[usize],
+    ) -> Match {
+        let mut status = Match::Yes;
+        for &i in from {
+            let step = match (g_args.get(i), args.get(i)) {
+                (Some(g), Some(a)) => self.match_rigid_eq(g, a),
+                _ => Match::No,
+            };
+            status = status.and(|| step);
+            if status == Match::No {
+                return Match::No;
+            }
+        }
+        status
+    }
+
+    fn compare_rigid_slice(&self, a: &[Type], b: &[Type], positions: &[usize]) -> Match {
+        let mut status = Match::Yes;
+        for &j in positions {
+            let step = match (a.get(j), b.get(j)) {
+                (Some(x), Some(y)) => self.match_rigid_eq(x, y),
+                _ => Match::No,
+            };
+            status = status.and(|| step);
+            if status == Match::No {
+                return Match::No;
+            }
+        }
+        status
     }
 
     /// `C { a : A; b : B }` from `C A` and `C B`, `C (A, B)` likewise.

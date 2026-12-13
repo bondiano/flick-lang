@@ -4,6 +4,7 @@
 
 use std::rc::Rc;
 
+use super::MetaEnv;
 use super::matching::{HeadMatch, TriMatch, given_serves_tri, match_head_tri};
 use super::sub::strip_outer_caps;
 use super::{ClosedGivens, Constraint, ElabError, InstanceDecl, entail_inner};
@@ -46,6 +47,7 @@ pub(super) fn entail_structural(
     instances: &[InstanceDecl],
     query: &Constraint,
     shape: StructuralShape,
+    metas: &mut MetaEnv,
     depth: usize,
 ) -> Result<Term, ElabError> {
     let mut quant_conflicts: Vec<Path> = Vec::new();
@@ -80,7 +82,7 @@ pub(super) fn entail_structural(
     let mut stuck = false;
     for item in items {
         let field_q = Constraint::new(query.class.clone(), vec![item]);
-        match entail_inner(decls, givens, instances, &field_q, depth + 1) {
+        match entail_inner(decls, givens, instances, &field_q, metas, depth + 1) {
             Ok(term) => fields.push(term),
             Err(ElabError::Stuck(_)) => stuck = true,
             Err(other) => return Err(other),
