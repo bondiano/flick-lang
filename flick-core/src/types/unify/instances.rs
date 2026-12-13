@@ -119,6 +119,13 @@ impl Checker<'_> {
                     // A pure intermediate lambda clears storage permissions, but
                     // the caller's region binder still encloses its lowered IR.
                     if var.kind == Kind::Region
+                        && body.contains(&mut |part| {
+                            matches!(
+                                part,
+                                Type::Fun { effects: Some(e), .. }
+                                    if matches!(e.local_region(), Some(Type::Var(name)) if name == &var.name)
+                            )
+                        })
                         && self.cx.regions.rigid_kinds.iter().any(|(id, kind)| {
                             *kind == Kind::Region
                                 && self.storage_region_name(&Type::Skolem(*id)) == var.name
