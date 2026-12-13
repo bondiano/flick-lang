@@ -27,7 +27,16 @@ type Field = U8 | U16 Endian | U32 Endian | Pad Int | Align Int
 
 /// One value per non-padding field, in order.
 type Value = V8 UInt8 | V16 UInt16 | V32 UInt32
-  deriving Eq, Show
+  deriving Show
+
+// Keep the method typed for direct Wasm, including equality of decoded lists.
+instance Eq Value =
+  let eq a b =
+    match (a, b) with
+    | (V8 x, V8 y) -> x == y
+    | (V16 x, V16 y) -> x == y
+    | (V32 x, V32 y) -> x == y
+    | _ -> false
 
 type Part = Zeros Int | Number Int Endian
 

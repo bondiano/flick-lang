@@ -20,6 +20,14 @@ let unpack layout xs =
   | Ok bytes -> Layout.decode layout bytes
   | Err _ -> None
 
+matches_values : Option (List Value) -> Bool
+let matches_values decoded =
+  decoded == Some values
+    && V8 1u8 != V16 1u16
+    && V8 1u8 != V8 2u8
+    && V16 1u16 != V16 257u16
+    && V32 1u32 != V32 65537u32
+
 main : Unit ->{Host.Console; AppError} Unit
 let main () =
   match Layout.layout fields with
@@ -27,7 +35,7 @@ let main () =
   | Some layout ->
     Platform.stdout_line (show (Layout.width layout))
     Platform.stdout_line (show (Option.map Bytes.to_list (Layout.encode layout values)))
-    Platform.stdout_line (show (unpack layout golden == Some values))
+    Platform.stdout_line (show (matches_values (unpack layout golden)))
     Platform.stdout_line
       (show
         (Option.is_none (Layout.layout [Align 0])
