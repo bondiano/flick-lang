@@ -19,6 +19,7 @@ const FORBIDDEN_WASM_DEPS: &[&str] = &[
     "libffi",
     "rustix",
     "mio",
+    "flick-vm-host",
 ];
 
 fn collect_wasm32_runtime_deps(package: &str, extra_args: &[&str]) -> BTreeSet<String> {
@@ -57,6 +58,20 @@ fn collect_wasm32_runtime_deps(package: &str, extra_args: &[&str]) -> BTreeSet<S
 #[test]
 fn wasm32_dependency_graph_contains_no_os_runtime_crates() {
     for (package, label, extra) in [
+        ("flick-vm-core", "default features", &[][..]),
+        (
+            "flick-vm-core",
+            "record-shapes",
+            &["--features", "record-shapes"][..],
+        ),
+        ("flick-vm-stdlib", "default features", &[][..]),
+        ("flick-vm-reference", "default features", &[][..]),
+        ("flick-vm-engine", "default features", &[][..]),
+        (
+            "flick-vm-engine",
+            "wasm-region-emit,record-shapes",
+            &["--features", "wasm-region-emit,record-shapes"][..],
+        ),
         ("flick-vm", "default features", &[][..]),
         (
             "flick-vm",

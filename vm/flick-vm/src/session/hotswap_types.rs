@@ -28,13 +28,7 @@ pub enum ExecutionTier {
     EngineNative,
 }
 
-/// Hook notified whenever a live hot swap commits so prepared code caches and
-/// future native-compiled regions (`#982`/`#983`) invalidate affected bindings.
-pub trait RegionInvalidator: Send {
-    /// Invalidates any prepared or compiled region depending on `bindings`
-    /// (containing every swapped binding and all of its transitive dependents).
-    fn invalidate(&mut self, bindings: &[Name]);
-}
+pub use flick_vm_core::RegionInvalidator;
 
 /// One top-level binding targeted by a [`SwapDefinitionsRequest`].
 #[derive(Debug, Clone)]

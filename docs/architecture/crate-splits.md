@@ -253,3 +253,89 @@ Re-open a deferred split only when new evidence satisfies its trigger:
   *and* `flick_wasm.wasm` has comfortable size headroom (or `flick-wasm` stops
   bundling the editor query surface), justifying maintaining a public cross-crate
   contract between `flick-core` and `flick-ide`.
+
+---
+
+## VM Crate Split (`flick-vm`, issue #1809)
+
+Splitting `vm/flick-vm` into six acyclic workspace crates under `vm/` enforces
+responsibility, `unsafe`-code, and `wasm32`-cleanliness boundaries through Cargo
+while keeping `flick-vm` as a backwards-compatible facade (zero source changes
+in `flick`, `flick-model`, `flick-vm-c`, `flick-vm-wasm`, or integration tests).
+
+### Pinned environment (VM split)
+
+- **Host OS / CPU / RAM:** Linux `6.6.87.2-microsoft-standard-WSL2` x86_64 — AMD Ryzen 9 9950X3D 16-Core Processor (32 threads, 60 GiB RAM)
+- **Toolchain:** `rustc 1.100.1 (20ddd0171 2026-11-25)` | Binaryen `wasm-opt` 133
+- **Base commit:** `d3465e67a` (`origin/main`)
+- **Protocol:** `CARGO_INCREMENTAL=0 RUSTC_WRAPPER=""`, raw `cargo` (no cache wrapper), warmed `target/`, median and min–max across 3 runs per scenario plus `-vv` dirty-unit list.
+
+### VM workspace crate graph & size audit
+
+| Crate | Path | `src/` files | `src/` LOC | Max `.rs` size | Safety & `wasm32` boundary | Direct VM crate deps |
+| --- | --- | ---: | ---: | ---: | --- | --- |
+| `flick-vm-core` | `vm/core/` | 46 | 12,200 | 19,953 B | `#![forbid(unsafe_code)]`, `wasm32`-clean | — |
+| `flick-vm-stdlib` | `vm/stdlib/` | 118 | 39,985 | 19,989 B | `#![forbid(unsafe_code)]`, `wasm32`-clean | `flick-vm-core` |
+| `flick-vm-reference` | `vm/reference/` | 81 | 25,633 | 19,991 B | `#![forbid(unsafe_code)]`, `wasm32`-clean | `flick-vm-core`, `flick-vm-stdlib` |
+| `flick-vm-engine` | `vm/engine/` | 164 | 58,149 | 19,993 B | `#![forbid(unsafe_code)]`, `wasm32`-clean (`wasm-region-emit`) | `flick-vm-core`, `flick-vm-stdlib` |
+| `flick-vm-host` | `vm/host/` | 31 | 8,937 | 19,936 B | `unsafe` isolated to `vm/host/src/ffi/raw.rs`; non-`wasm32` only | `core`, `stdlib`, optional `engine` (`http`), optional `reference` (`ffi`) |
+| `flick-vm` (facade) | `vm/flick-vm/` | 75 | 23,433 | 19,828 B | `#![forbid(unsafe_code)]`, forwards all 8 features | `core`, `stdlib`, `reference`, `engine`, non-`wasm32` `host` |
+
+Every `.rs` file across all six crates stays at or under the 20,000-byte limit
+enforced by `vm/flick-vm/tests/c_ffi_safety.rs`, and
+`vm/flick-vm/tests/wasm_deps.rs` verifies zero OS/native crates (`tokio`,
+`hyper`, `wasmtime`, `wasmparser`, `libffi`, `rustix`, `mio`, `flick-vm-host`)
+enter the `wasm32-unknown-unknown` dependency graph.
+
+### Warm no-op builds (median of 3 runs, 0 dirty units)
+
+| Command | Before median (min–max) | After median (min–max) |
+| --- | ---: | ---: |
+| `cargo check -p flick-vm-core` | — | 0.105s (0.105–0.118s) |
+| `cargo check -p flick-vm-stdlib` | — | 0.104s (0.104–0.105s) |
+| `cargo check -p flick-vm-reference` | — | 0.104s (0.103–0.107s) |
+| `cargo check -p flick-vm-engine` | — | 0.097s (0.095–0.097s) |
+| `cargo check -p flick-vm-host` | — | 0.112s (0.105–0.113s) |
+| `cargo check -p flick-vm` | 0.884s (0.377–1.524s) | 0.124s (0.122–0.133s) |
+| `cargo check -p flick-vm --no-default-features --target wasm32-unknown-unknown` | 0.188s (0.179–0.193s) | 0.106s (0.106–0.108s) |
+| `cargo build -p flick-vm --bin flick-vm` | 0.518s (0.431–0.589s) | 0.131s (0.130–0.131s) |
+
+### Single-file edit rebuilds (median of 3 uncached runs, `CARGO_INCREMENTAL=0`)
+
+| Layer & edited file | Target command | Before (monolithic `flick-vm`) | After (split) | Dirty workspace crates (after) |
+| --- | --- | ---: | ---: | --- |
+| **core** (`record_shapes.rs`) | `cargo check -p flick-vm-core` | 15.636s (14.766–21.787s) | **0.803s** (0.785–0.944s) | `flick-vm-core` (1) |
+| **core** (`record_shapes.rs`) | `cargo check -p flick-vm` | 15.636s (14.766–21.787s) | **5.575s** (5.493–5.696s) | all 6 (parallel `reference` ∥ `engine`) |
+| **core** (`record_shapes.rs`) | `cargo build -p flick-vm --bin flick-vm` | 26.857s (24.964–36.558s) | **11.183s** (11.071–11.962s) | all 6 (parallel `reference` ∥ `engine`) |
+| **stdlib** (`primitives/int_ops.rs`) | `cargo check -p flick-vm-stdlib` | 10.270s (9.662–10.449s) | **1.869s** (1.867–1.928s) | `flick-vm-stdlib` (1) |
+| **stdlib** (`primitives/int_ops.rs`) | `cargo check -p flick-vm` | 10.270s (9.662–10.449s) | **5.146s** (4.944–5.211s) | 5 (skips `core`; parallel tiers) |
+| **stdlib** (`primitives/int_ops.rs`) | `cargo build -p flick-vm --bin flick-vm` | 26.564s (21.133–28.359s) | **10.428s** (10.357–10.467s) | 5 (skips `core`; parallel tiers) |
+| **reference** (`program/calls.rs`) | `cargo check -p flick-vm-reference` | 21.997s (10.789–28.613s) | **0.601s** (0.590–0.647s) | `flick-vm-reference` (1) |
+| **reference** (`program/calls.rs`) | `cargo check -p flick-vm` | 21.997s (10.789–28.613s) | **2.202s** (2.197–2.250s) | `reference`, `host`, `flick-vm` (3) |
+| **reference** (`program/calls.rs`) | `cargo build -p flick-vm --bin flick-vm` | 18.900s (18.610–24.533s) | **6.099s** (6.050–6.140s) | `reference`, `host`, `flick-vm` (3) |
+| **engine** (`machine_ops.rs`) | `cargo check -p flick-vm-engine` | 10.957s (8.436–15.907s) | **1.503s** (1.494–1.528s) | `flick-vm-engine` (1) |
+| **engine** (`machine_ops.rs`) | `cargo check -p flick-vm` | 10.957s (8.436–15.907s) | **3.307s** (3.228–3.383s) | `engine`, `host`, `flick-vm` (3) |
+| **engine** (`machine_ops.rs`) | `cargo build -p flick-vm --bin flick-vm` | 26.944s (24.846–29.242s) | **7.843s** (7.709–8.193s) | `engine`, `host`, `flick-vm` (3) |
+| **host** (`host/console.rs`) | `cargo check -p flick-vm-host` | 108.068s\* (97.035–111.243s) | **0.438s** (0.427–0.449s) | `flick-vm-host` (1) |
+| **host** (`host/console.rs`) | `cargo check -p flick-vm` | 108.068s\* (97.035–111.243s) | **1.458s** (1.448–1.475s) | `host`, `flick-vm` (2) |
+| **host** (`host/console.rs`) | `cargo build -p flick-vm --bin flick-vm` | 51.423s\* (21.011–54.988s) | **4.962s** (4.950–4.982s) | `host`, `flick-vm` (2) |
+| **facade** (`runner.rs`) | `cargo check -p flick-vm` | 8.931s (7.677–9.897s) | **1.116s** (1.098–1.123s) | `flick-vm` (1) |
+| **facade** (`runner.rs`) | `cargo build -p flick-vm --bin flick-vm` | 19.568s (19.435–23.423s) | **4.304s** (4.224–4.436s) | `flick-vm` (1) |
+
+*\*Note: the baseline `host` edit runs coincided with transient host CPU contention on the shared build machine; uncontended monolithic `flick-vm` baseline checks on the same host took `8.9–15.6s` and binary builds took `18.9–26.9s`.*
+
+### Cross-layer isolation (0 dirty crates)
+
+| Edited file | Target command | Before | After | Dirty crates (after) |
+| --- | --- | ---: | ---: | --- |
+| `vm/host/src/host/console.rs` | `cargo check -p flick-vm --no-default-features --target wasm32-unknown-unknown` | 7.717s (`flick-vm`) | **0.105s** | **None (0)** |
+| `vm/reference/src/program/calls.rs` | `cargo check -p flick-vm-engine` | — | **0.098s** | **None (0)** |
+| `vm/engine/src/machine_ops.rs` | `cargo check -p flick-vm-reference` | — | **0.097s** | **None (0)** |
+
+### Release runtime binary & browser WASM sizes
+
+- **Standalone `flick-vm` binary (`vm.runtime.binary`):**
+  - Before (`d3465e67a`): `25,392,824` bytes (`28,000,000`-byte budget in `tools/perf/budgets.json`)
+  - After: `25,901,928` bytes (`+509,104` bytes / `+2.0%`; **2,098,072 bytes** under the `28,000,000`-byte budget)
+- **Browser VM WASM (`flick_vm_wasm_bg.wasm`, Binaryen 133 `wasm-opt -Oz`, `just vm-wasm`):**
+  - After: `7,486,023` bytes raw (budget `7,970,000`, **483,977 bytes** headroom) / `2,088,785` bytes gzipped (budget `2,435,000`, **346,215 bytes** headroom)

@@ -11,6 +11,8 @@ use flick_core::ir::ForeignMode;
 use flick_core::ir::memory::{Block, Exit, ForeignCallSpec, Instruction, Operation, Program};
 use flick_core::types::show_type;
 
+use flick_vm_core::plugins_abi::PluginInvoker;
+
 use super::value_abi::{from_plugin, to_plugin};
 use super::{PluginError, Plugins, plugin_of};
 use crate::reference::{Error, Heap, Value};
@@ -24,6 +26,15 @@ impl Linked {
     #[must_use]
     pub fn plugins(&self) -> &Plugins {
         &self.0
+    }
+
+    /// Returns a type-erased [`PluginInvoker`] handle for lower VM crates.
+    #[cfg_attr(
+        target_arch = "wasm32",
+        expect(clippy::arc_with_non_send_sync, reason = "wasm32 runs one thread")
+    )]
+    pub(crate) fn as_invoker(&self) -> Arc<dyn PluginInvoker> {
+        Arc::new(self.clone())
     }
 
     /// Calls a function of `plugin` across the component boundary with
@@ -62,6 +73,19 @@ impl Linked {
         let value = result
             .map_err(|reason| Error::Plugin(format!("`{plugin}`: `{name}` failed: {reason}")))?;
         from_plugin(heap, value)
+    }
+}
+
+impl PluginInvoker for Linked {
+    fn call(
+        &self,
+        heap: &mut Heap,
+        plugin: &str,
+        name: &str,
+        intrinsic: bool,
+        args: &[Value],
+    ) -> Result<Value, Error> {
+        Self::call(self, heap, plugin, name, intrinsic, args)
     }
 }
 

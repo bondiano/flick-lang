@@ -323,7 +323,7 @@ fn from_heap_inner(heap: &Heap, value: &Value, depth: usize) -> Result<EmbedValu
             &fields[..(*ordinary_fields).min(fields.len())],
             depth,
         ),
-        Value::Object(tok) => match &heap.object(tok.id).map_err(map_heap_err)?.data {
+        Value::Object(tok) => match &heap.object(tok.id()).map_err(map_heap_err)?.data {
             Data::String(s) => Ok(EmbedValue::String(s.clone())),
             Data::Utf16(units) => Ok(EmbedValue::String(String::from_utf16_lossy(units))),
             Data::Bytes(bytes) => Ok(EmbedValue::Bytes(bytes.clone())),
@@ -347,7 +347,8 @@ fn from_heap_inner(heap: &Heap, value: &Value, depth: usize) -> Result<EmbedValu
                 let Value::Object(btok) = backing else {
                     return Err(EmbedError::Vm("invalid ListSlice backing".to_owned()));
                 };
-                let Data::Tagged { fields, .. } = &heap.object(btok.id).map_err(map_heap_err)?.data
+                let Data::Tagged { fields, .. } =
+                    &heap.object(btok.id()).map_err(map_heap_err)?.data
                 else {
                     return Err(EmbedError::Vm("invalid ListSlice backing data".to_owned()));
                 };

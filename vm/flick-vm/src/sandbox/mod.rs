@@ -1,61 +1,41 @@
 //! Capability sandboxing, resource limits, and bytecode/image verification for
 //! `flick-vm`.
-//!
-//! ## Security boundary and native/wasm32 parity contract
-//!
-//! - **Verifier is the security boundary**: `#988`'s `compiler_hash` and
-//!   `memory_ir_hash` header digests are *compatibility* checks only (preventing
-//!   accidental cross-version loading), NOT a security boundary. Untrusted
-//!   images and Engine bytecode must pass [`verify_image`] / [`verify_image_bytes`]
-//!   and [`verify_bytecode`] before loading or execution.
-//! - **Future native regions**: Any future native/JIT compilation tier must
-//!   compile exclusively from [`verify_bytecode`]-verified bytecode and cap
-//!   native code arenas at [`NATIVE_REGION_ARENA_LIMIT`] (64 MiB).
-//! - **Wasm32 parity**: Everything in `flick_vm::sandbox` compiles cleanly
-//!   without OS-only assumptions. Wall-time budgets accept a pluggable
-//!   [`WallClock`] (defaulting to `std::time::Instant` on native targets and an
-//!   embedder-supplied monotonic clock such as `performance.now()` on `wasm32`),
-//!   so `flick-vm-wasm` (`#997`) enforces the exact same capabilities, limits,
-//!   and verifier checks as native `flick-vm`.
 
-pub mod bytecode_fuzz;
-pub mod capabilities;
-mod capabilities_scan;
-pub mod limits;
-pub mod verify_bytecode;
-mod verify_bytecode_ctrl;
-mod verify_bytecode_instr;
-mod verify_bytecode_opt;
-mod verify_bytecode_opt_tables;
 mod verify_cbor;
 pub mod verify_image;
 
 use std::{error, fmt};
 
-use flick_core::ir::memory::MemorySpan;
+use flick_core::ir::memory::{MemorySpan, Name, Program};
 
-pub use capabilities::{
-    Capability, CapabilitySet, check_program_capabilities, is_embed_host_module,
-    required_capability_for_effect, required_capability_for_foreign_call,
-    required_capability_for_host_primitive, required_capability_for_host_service,
-};
 #[cfg(not(target_arch = "wasm32"))]
-pub use limits::SystemWallClock;
-pub use limits::{
-    LimitKind, MockWallClock, ResourceLimits, SandboxConfig, WallClock, WallDeadline,
-    default_wall_clock,
+pub use flick_vm_core::sandbox::SystemWallClock;
+pub use flick_vm_core::sandbox::capabilities;
+pub use flick_vm_core::sandbox::limits;
+pub use flick_vm_core::sandbox::{
+    Capability, CapabilityDeniedError, CapabilitySet, LimitKind, MockWallClock,
+    NATIVE_REGION_ARENA_LIMIT, ResourceLimits, SandboxConfig, WallClock, WallDeadline,
+    default_wall_clock, is_embed_host_module, required_capability_for_effect,
+    required_capability_for_foreign_call, required_capability_for_host_primitive,
+    required_capability_for_host_service,
 };
-pub use verify_bytecode::{BytecodeVerifyError, verify_bytecode};
+pub use flick_vm_engine::bytecode_fuzz;
+pub use flick_vm_engine::verify_bytecode::{self, BytecodeVerifyError, verify_bytecode};
 pub use verify_image::{
     ImageVerifyError, MAX_CBOR_DEPTH, MAX_IMAGE_BYTES, verify_cbor_budget, verify_image,
     verify_image_bytes,
 };
 
-/// Maximum executable native-region code arena size (64 MiB).
-///
-/// Future native/JIT tiers compile only from [`verify_bytecode`]-verified
-/// bytecode and must not exceed this arena allocation cap per session/region.
-pub const NATIVE_REGION_ARENA_LIMIT: usize = 64 * 1024 * 1024;
+use flick_vm_core::sandbox as core_sandbox;
+
+/// Checks static program capabilities against `granted`, returning [`SandboxError`].
+pub fn check_program_capabilities(
+    program: &Program,
+    entries: Option<&[Name]>,
+    granted: CapabilitySet,
+) -> Result<(), SandboxError> {
+    core_sandbox::check_program_capabilities(program, entries, granted).map_err(SandboxError::from)
+}
 
 /// Structured error raised when a sandbox policy or verifier rejects a program,
 /// bytecode image, or VM image.
@@ -114,6 +94,16 @@ impl error::Error for SandboxError {
             Self::CapabilityDenied { .. } => None,
             Self::BytecodeVerification(err) => Some(err),
             Self::ImageVerification(err) => Some(err),
+        }
+    }
+}
+
+impl From<CapabilityDeniedError> for SandboxError {
+    fn from(err: CapabilityDeniedError) -> Self {
+        Self::CapabilityDenied {
+            capability: err.capability,
+            binding: err.binding,
+            span: err.span,
         }
     }
 }

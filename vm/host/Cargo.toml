@@ -1,0 +1,64 @@
+[package]
+name = "flick-vm-host"
+description = "Native OS host services, Node HostBridge, C FFI, and HTTP worker VMs for the Flick VM"
+version = "0.3.0"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints.rust]
+unsafe_code = "deny"
+unsafe_op_in_unsafe_fn = "deny"
+unused_must_use = "deny"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+absolute_paths = "warn"
+pedantic = { level = "warn", priority = -1 }
+unwrap_used = "warn"
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+must_use_candidate = "allow"
+module_name_repetitions = "allow"
+assert_is_empty = "allow"
+
+[features]
+default = ["native-host", "http", "ffi"]
+native-host = ["flick-vm-stdlib/native-host"]
+http = [
+    "native-host",
+    "dep:flick-vm-engine",
+    "flick-vm-engine/native-host",
+    "dep:num-traits",
+    "dep:rustix",
+]
+sqlite = ["native-host", "dep:rusqlite"]
+ffi = [
+    "native-host",
+    "dep:flick-vm-reference",
+    "flick-vm-reference/native-host",
+    "flick-vm-reference/ffi",
+    "dep:libffi",
+    "dep:libloading",
+    "dep:serde_json",
+    "flick-vm-stdlib/ffi",
+]
+
+[dependencies]
+flick-core = { path = "../../flick-core", default-features = false }
+flick-vm-core = { path = "../core" }
+flick-vm-engine = { path = "../engine", optional = true }
+flick-vm-reference = { path = "../reference", optional = true }
+flick-vm-stdlib = { path = "../stdlib" }
+num-traits = { version = "0.2.19", optional = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+rusqlite = { version = "=0.43.0", default-features = false, features = ["bundled", "hooks"], optional = true }
+serde_json = { workspace = true, optional = true }
+
+[target.'cfg(all(unix, not(target_arch = "wasm32")))'.dependencies]
+libffi = { version = "5.2.0", optional = true }
+libloading = { version = "0.9.1", optional = true }
+rustix = { version = "1.1.6", features = ["event"], optional = true }

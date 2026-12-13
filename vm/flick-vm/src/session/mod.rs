@@ -8,7 +8,7 @@
 mod debug;
 mod debug_frame;
 mod eval;
-pub mod format;
+pub use flick_vm_stdlib::format;
 mod hotswap;
 mod hotswap_init;
 mod hotswap_types;
@@ -214,6 +214,7 @@ impl VmSession {
 
     /// Creates a live VM session with an explicit [`HostMode`] and [`SandboxConfig`].
     pub fn with_sandbox(host_mode: HostMode, sandbox: SandboxConfig) -> Self {
+        crate::ensure_host_installed();
         let fuel = sandbox.limits.fuel.unwrap_or(u64::MAX);
         let native_cache = NativeRegionCache::new();
         let region_invalidators: Vec<Box<dyn RegionInvalidator>> =

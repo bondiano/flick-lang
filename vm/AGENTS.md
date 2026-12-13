@@ -2,129 +2,121 @@
 
 The virtual machine for Flick's ownership IR (`flick-ir/src/memory/`), its C99
 and WebAssembly embedders, test fixtures, verification tools, and benchmarks.
-Crate and binary names stay `flick-vm`, `flick-vm-c`, `flick-vm-wasm`, and
-`flick-test-vm-fixture`.
+Public crate and binary names stay `flick-vm`, `flick-vm-c`, `flick-vm-wasm`,
+and `flick-test-vm-fixture`; `flick-vm` itself is a facade over five focused
+internal workspace crates (`flick-vm-core`, `flick-vm-stdlib`,
+`flick-vm-reference`, `flick-vm-engine`, `flick-vm-host`) with Cargo-enforced
+acyclic boundaries.
 
-`flick-vm` splits into a tier-neutral standard primitive/runtime/host library
-(`stdlib`) and two tiers: Reference (`reference`), the reference-counted
-executor specified in [docs/formal/memory.md](../docs/formal/memory.md) and the
-oracle of every differential test, and the Engine (`engine`), which runs
-verified register bytecode, interpreted or with native code (`engine::native`).
+The VM splits into shared value/heap/sandbox data (`core`), a tier-neutral
+standard primitive/runtime/CLI library (`stdlib`), two independent execution
+tiers — Reference (`reference`), the reference-counted executor specified in
+[docs/formal/memory.md](../docs/formal/memory.md) and the oracle of every
+differential test, and the Engine (`engine`), which runs verified register
+bytecode interpreted or with native code (`engine::native`) — plus native OS
+host services and C FFI (`host`) and the top-level session/image/embed/CLI
+facade (`flick-vm`).
+
+## Workspace crate graph
+
+```text
+flick-vm-core (forbid(unsafe_code), wasm32-clean)
+  ▲
+flick-vm-stdlib (forbid(unsafe_code), wasm32-clean)
+  ▲                      ▲
+flick-vm-reference     flick-vm-engine (wasm-region-emit wasm32-clean;
+(forbid(unsafe_code),   native-regions non-wasm32; forbid(unsafe_code))
+ wasm32-clean)            ▲
+  ▲                       │
+  └───────┬───────────────┘
+          │ (non-wasm32, native-host)
+     flick-vm-host (only VM Rust crate permitting unsafe, strictly in ffi/raw.rs)
+          ▲
+     flick-vm (facade + standalone binary; forbid(unsafe_code))
+```
 
 ## Layout
 
-- `flick-vm/` — core runtime library (`flick-vm`) and standalone executable:
-  - `src/lib.rs` — exports `pub mod attach` (`native-host`), `pub mod debug`,
-    `pub mod embed` (non-`wasm32`), `pub mod image`, `pub mod quickbin`,
-    `pub mod record_shapes`, `pub mod repl_host`, `pub mod runner`,
-    `pub mod sandbox`, `pub mod session`, `pub mod stdlib`,
-    `pub mod reference`, and `pub mod engine` (declaring `pub mod native`).
-  - `src/repl_host/` — shared REPL VM host (`ReplHost`, `ReplHostConfig`,
-    `ReplHostDebugger`, `ActivePhrase`, `ReplHostStep`, `SaveSummary`) used by
+- `core/` (`flick-vm-core`) — shared value representation (`Value`, `ObjectId`,
+  `ObjectToken`), reference-counted heap (`heap/*`), `causes`, `dict_labels`,
+  `record_shapes`, heap graph snapshots (`heap_snap/`), tier-neutral debugger
+  state/hooks (`debug/`), sandbox capabilities and resource limits (`sandbox/`),
+  accounting (`accounting.rs`), CLI spec data (`cli_data.rs`), safe
+  `NativeHandle`/`NativeFinalizer`, `plugins_abi`, `RegionInvalidator`, and
+  `outcome`. Strictly `#![forbid(unsafe_code)]` and `wasm32`-clean.
+- `stdlib/` (`flick-vm-stdlib`) — tier-neutral shared primitive library,
+  caller-supplied fuel/allocation/host hooks (`hooks.rs`: `Accounting`,
+  `HostEnv`, `VmHooks`, `FuelCounter`, `CountingHooks`, `HostContext`,
+  `Unmetered`), pure primitives (`primitives/`), shared CLI command/parser/
+  help/completion/runner engine (`cli.rs`, `cli/`), cooperative runtime helpers
+  (`runtime/{context,coop,layers}.rs`), host interruption
+  (`runtime/interrupt.rs`), value formatting (`format/`), `session_types`,
+  safe `ffi_abi` + `ffi_layout`, `foreign_bridge` (`ForeignBridge`,
+  `HostRuntime` hook registration), and pure/deterministic `host` fallback +
+  `NativeHostOps` seam. Strictly `#![forbid(unsafe_code)]` and `wasm32`-clean.
+- `reference/` (`flick-vm-reference`) — Reference: the AST/CFG reference-counted
+  executor (`program/*`, including `program/embed_step.rs` and
+  `program/debugger.rs`), `lean_rules/*`, `standalone.rs`, `dictionaries`,
+  `evidence`, `handlers`, `layers`, `recovery`, and `reuse`. Depends only on
+  `flick-vm-core` and `flick-vm-stdlib`; strictly `#![forbid(unsafe_code)]` and
+  `wasm32`-clean.
+- `engine/` (`flick-vm-engine`) — the Engine: register bytecode compiler
+  (`prepare.rs`, `prepare_ops.rs`, `prepare_ops_data.rs`, `prepare_fuse.rs`,
+  `block_table.rs`), eight guarded preparation passes (closed-dictionary
+  pooling, closure specialization, direct multi-argument calls & in-place tail
+  calls `opt_direct_{call,body,rec}.rs`, scalarized aggregate arguments &
+  multi-register returns `opt_scalarize_{call,ret,match,synth}.rs`, short pure
+  application splicing, owned projection elision, scalar integer tail handlers,
+  and fused `try`/unit-arm memoization), opcode/error types (`opcode.rs`),
+  single authoritative opcode metadata table and exhaustive structural
+  visitors/remappers (`opcode_meta.rs`, `opcode_visit.rs`, `opcode_pc.rs`,
+  `opcode_refs.rs`, `opcode_remap.rs`, `opcode_sample.rs`), bytecode verifier
+  and fuzzer (`verify_bytecode*`, `bytecode_fuzz.rs`), register machine
+  (`machine*.rs`, `stepper_loop.rs`, `worker_support.rs`), bytecode test runner
+  (`test_runner.rs`, `test_runner/`), Lean recomputation certificates of the
+  unfused translation (`lean_cert.rs`, `lean_cert_instr.rs`, `lean_cert_ir.rs`,
+  `lean_cert_tests.rs`), and `native/` — native integer loop and pure region
+  emitter/executor (`wasm-region-emit` pure-Rust `wasm-encoder`,
+  `wasm32`-compatible; `native-regions` native `wasmtime` + Cranelift +
+  `wasmparser` validation on non-`wasm32`; hot plugin intrinsic splicing in
+  `native/region/hot.rs`). Depends only on `flick-vm-core` and
+  `flick-vm-stdlib`; strictly `#![forbid(unsafe_code)]`.
+- `host/` (`flick-vm-host`) — native OS host services (`host/*`), HTTP server
+  (`host/http*.rs`, plus worker VM certification and execution in
+  `http_certify.rs` and `http_worker.rs`), SQLite (`host/sqlite*.rs` under
+  `sqlite`), persistent Node `HostBridge` (`host_bridge.rs`, `host_bridge/`),
+  and in-process Unix C FFI (`ffi/`, with `unsafe` isolated exclusively to
+  `ffi/raw.rs` under `ffi`). Gated off on `wasm32` and non-`native-host`
+  builds; wired into `flick-vm-stdlib` and `flick-vm-engine` via `install()`.
+- `flick-vm/` (`flick-vm`) — facade library re-exporting the exact public API
+  (`attach`, `debug`, `embed`, `engine`, `ffi`, `image`, `plugins`, `quickbin`,
+  `record_shapes`, `reference`, `repl_host`, `runner`, `sandbox`, `session`,
+  `stdlib`) and forwarding all Cargo features (`native-host`, `record-shapes`,
+  `http`, `sqlite`, `ffi`, `wasm-region-emit`, `native-regions`, `vm-plugins`),
+  plus the standalone `flick-vm` executable (`src/bin/flick-vm.rs`,
+  `quickbin*`, `runner.rs`):
+  - `src/repl_host/` — shared `wasm32`-clean REPL VM host (`ReplHost`) used by
     both the CLI (`flick/src/repl/vm_*.rs`) and `flick-vm-wasm`
-    (`vm/wasm/src/repl/`): preserves tier/sandbox/host_mode/args across reset
-    and atomic `.fvm` image load, unifies cooperative stepping, interruption,
-    debugger stops/frames/breakpoints, ephemeral measurement, and live
-    hot-swap/redef helpers (`wasm32`-clean, no `Session`/`std::fs`).
-  - `src/embed/` — safe Rust embedding API (`EmbeddedVm`, `ExportedFunction`,
-    `EmbedValue`, `HostCallOutcome`, `EmbedStepOutcome`, `EmbedError`) and
-    host-owned non-blocking scheduler (`start_call`, `step`, `run_until_idle`,
-    `wake_host_task`, `fail_host_task`, `abandon_call`), backed by
-    `src/reference/program/embed_step.rs` and gated to non-`wasm32` targets.
-  - `src/bin/flick-vm.rs`, `src/quickbin.rs`, `src/quickbin_stamp.rs`,
-    `src/runner.rs` — standalone `flick-vm` runtime executable, `FLKQ` Quickbin
-    trailer pack/unpack, compile-time revision stamp, and standalone image
-    runner.
-  - `src/attach/` — opt-in authenticated REPL attach listener (`server.rs`,
-    `auth.rs`, `config.rs`), `Content-Length` + CBOR wire protocol (`wire.rs`),
-    and safe-point evaluation/hot-swap execution (`handler.rs`, `runner.rs`).
-  - `src/debug.rs`, `src/debug/` — tier-neutral debugger core: breakpoint and
-    step types, stop decision consulted before each instruction while attached
-    (`run.rs`), and frame snapshots (`frames.rs`). Reference reads it in
-    `reference/program/debugger.rs`, the Engine in `engine/machine_debug.rs`
-    and `engine/stepper_loop.rs`; `session/debug.rs` exposes the `VmSession`
-    API, and `tests/debugger.rs` covers every tier.
-  - `src/stdlib.rs`, `src/stdlib/` — tier-neutral shared primitive library,
-    caller-supplied fuel/allocation/host hooks (`hooks.rs`: `Accounting`,
-    `HostEnv`, `VmHooks`, `FuelCounter`, `CountingHooks`, `HostContext`,
-    `Unmetered`), pure primitives (`primitives/`), shared CLI command/parser/
-    help/completion/runner engine (`cli.rs`, `cli/`), cooperative runtime
-    helpers (`runtime/{context,coop,layers}.rs`), host interruption
-    (`runtime/interrupt.rs`), host modes (`host.rs`), and the persistent Node
-    `HostBridge` (`host_bridge.rs`, `host_bridge/`).
-  - `src/stdlib/host/http*.rs` — the `http` feature's HTTP server: host
-    operations (`http.rs`), listener/acceptor/inbox (`http_server.rs`), worker
-    threads with connection framing and limits (`http_worker.rs`), readiness
-    waits (`http_net.rs`), request/response values (`http_values.rs`), parser
-    and router (`http_parse.rs`, `http_route.rs`). `src/engine/http_certify.rs`
-    decides which callbacks a worker VM may run; `src/engine/http_worker.rs`
-    snapshots them at `HttpBind` and runs them in instruction batches on a
-    worker's private heap.
-  - `src/stdlib/host/sqlite*.rs` — `Vm.Sqlite` of `packages/vm-host`: the
-    `sqlite` feature's connections, authorizer file policy and progress-handler
-    interruption (`sqlite.rs`), value/row conversion (`sqlite_values.rs`), and
-    typed errors a runtime without the feature fails with too
-    (`sqlite_error.rs`). `tests/sqlite.rs` (with `tests/sqlite_support/typed.rs`)
-    runs `tests/fixtures/sqlite_app.fl` and `tests/fixtures/sqlite_typed_app.fl`.
-  - `src/reference.rs`, `src/reference/` — Reference: the reference-counted
-    heap, pattern matcher, and program/fiber/scope/layer executor. Re-exports
-    `HostBridge`, `HostMode`, and deterministic host constants from `stdlib`
-    for API compatibility.
-  - `src/engine/` — the Engine: register bytecode compiler (`prepare.rs`,
-    `prepare_ops.rs`, `prepare_ops_data.rs`, `prepare_fuse.rs`,
-    `block_table.rs`), eight guarded preparation passes (closed-dictionary
-    pooling, closure specialization, direct multi-argument calls & in-place
-    tail calls `opt_direct_{call,body,rec}.rs`, scalarized aggregate
-    arguments & multi-register returns `opt_scalarize_{call,ret,match,synth}.rs`,
-    short pure application splicing, owned projection elision, scalar integer
-    tail handlers, and fused `try`/unit-arm memoization), opcode/error types
-    (`opcode.rs`), single authoritative opcode metadata table and exhaustive
-    structural visitors/remappers (`opcode_meta.rs`, `opcode_visit.rs`,
-    `opcode_pc.rs`, `opcode_refs.rs`, `opcode_remap.rs`, `opcode_sample.rs`),
-    register machine (`machine*.rs`, including compact `RegVal` with
-    `RegVal::Empty` sentinel and lean `Frame`/`End` in `machine_state.rs`,
-    attention bitmask in `machine_attention.rs`, cached-frame batched inner
-    loop in `machine_fast_loop.rs`, direct/multi-return fast paths in
-    `machine_direct.rs`, hot register/scalar helpers in `machine_regs.rs`, and
-    single-level flat dispatch in `machine_ops*.rs`), bytecode test runner
-    (`test_runner.rs`, `test_runner/`) over `reference::Heap` and
-    `crate::stdlib`, and Lean recomputation certificates of the unfused
-    translation (`lean_cert.rs`, `lean_cert_instr.rs`, `lean_cert_ir.rs`).
-  - `src/engine/native/` — native integer loop and pure region emitter/executor
-    (`mod.rs`, `backend.rs`, `wasmtime_backend.rs`, `plan.rs`, `period.rs`,
-    `ref_globals.rs`, `wasm.rs`, `compiled.rs`, `hooks.rs`, `region/`): core
-    Wasm emission and `ArenaHost`/`RegionBackend` sit behind `wasm-region-emit`
-    (pure-Rust `wasm-encoder`, `wasm32`-compatible), while native `wasmtime` +
-    Cranelift + `wasmparser` validation sits behind `native-regions`. Emits
-    core Wasm importing only from `"flick_vm"`, with period unrolling
-    (`2..=8`), curried closure devirtualization, 1-word nominal wrappers, a
-    64 MiB linear-memory arena with loop watermark compaction, serialized
-    concurrent region entry execution, live `NativeRegionCache`
-    (`RegionInvalidator`), and clean bailout replay on the interpreted Engine.
-  - `src/plugins/` (`vm-plugins` feature) — VM plugins, components of
-    `flick:vm-plugin` (`flick-plugin/wit/vm/`): loading under the sandbox's
-    `plugins` capability, linking against the program's interfaces, value ABI
-    `flick.vm-plugin`, passes (CBOR of `engine::Prepared`, run twice and
-    verified), and the pinned wasmtime host; hot intrinsics splice into native
-    regions in `src/engine/native/region/hot.rs`.
+    (`vm/wasm/src/repl/`).
+  - `src/embed/` — safe Rust embedding API (`EmbeddedVm`) and host-owned
+    non-blocking scheduler (non-`wasm32`).
+  - `src/attach/` — opt-in authenticated REPL attach listener (`native-host`).
+  - `src/session/`, `src/image/`, `src/sandbox/` — persistent `VmSession`
+    hot-swap/migrations, `.fvm` image save/load/unload, and CBOR/image
+    verifiers.
+  - `src/plugins/` (`vm-plugins` feature) — `flick:vm-plugin@0.1.0` component
+    host and double-run verified preparation passes.
   - `tests/` — integration and audit suites (`kernel_primitives.rs`,
     `http_server.rs`, `http_limits.rs`, `engine_numeric.rs`, `native_loops.rs`,
     `native_regions.rs`, `vm_plugins.rs`, `c_ffi_safety.rs`, `wasm_deps.rs`,
     `lean_rules_coverage.rs`, `debugger.rs`, `sqlite.rs`, `fuzz_vm.rs`).
 - `c/` (`flick-vm-c`) — thin C99 ABI wrapper (`cdylib`, `staticlib`, `rlib`)
-  around `flick_vm::embed` for C/C++ embedding: hand-written C99 header
-  `include/flick_vm.h`, `#[repr(C)]` ABI types and panic-catching wrappers
-  (`src/lib.rs`), opaque handle counters (`src/handles.rs`), `extern "C"`
-  entry points (`src/{config,vm,call,values}.rs`), and 1-to-1 header/symbol
-  drift + strict C99 (`-std=c99 -Wall -Wextra -Werror`) end-to-end test
-  (`tests/header_and_abi.rs`).
+  around `flick_vm::embed` (`include/flick_vm.h`, `src/{lib,handles,config,vm,call,values}.rs`,
+  `tests/header_and_abi.rs`).
 - `wasm/` (`flick-vm-wasm`) — `wasm-bindgen` wrapper around `flick-vm`
   (`default-features = false`, `features = ["record-shapes", "wasm-region-emit"]`)
-  exposing single-threaded cooperative `VmSession` and `ReplVmSession` (backed
-  by `flick_vm::repl_host::ReplHost`), browser/Node
-  `WebAssembly.Module`/`Instance` native region execution (`src/regions.rs`),
-  `#992` capabilities and `performance.now()` deadlines, JS host callback
-  bridges, and bounded fuel stepping (`start_eval`, `step`, `abandon`).
+  exposing single-threaded cooperative `VmSession` and `ReplVmSession`, browser
+  `WebAssembly` native regions (`src/regions.rs`), and JS host callback bridges.
 - `tests/http/` — loopback HTTP server project that VM, JS, and Go must answer
   alike (`flick-vm/tests/http_server.rs`, `flick/tests/cli/vm_http.rs`).
 - `tests/plugin-fixture/` — Flick app and pinned `flick-test-vm-fixture`
@@ -141,30 +133,33 @@ verified register bytecode, interpreted or with native code (`engine::native`).
 
 ## Rules
 
-- Keep every `.rs` file under `vm/flick-vm/` at or below 20,000 bytes
+- Keep every `.rs` file across all VM crates
+  (`vm/{core,stdlib,reference,engine,host,flick-vm}`) at or below 20,000 bytes
   (`flick-vm/tests/c_ffi_safety.rs` enforces this); split at coherent module
   boundaries rather than growing monolithic files.
-- Keep `#[forbid(unsafe_code)]` in `vm/flick-vm/src/embed/`; inside
-  `vm/flick-vm/src/`, isolate all `unsafe` blocks to `src/ffi/raw.rs` with an
-  adjacent `// SAFETY:` comment. In `vm/c/`, keep an adjacent `// SAFETY:`
-  comment on every `unsafe` block, wrap every `#[unsafe(no_mangle)] pub extern
-  "C" fn` in `catch_unwind` (`ffi_status`, `ffi_ptr`, `ffi_or`), keep
-  `include/flick_vm.h` strictly C99-clean and 1-to-1 with exported symbols, and
-  never include `flick-vm-c` in `wasm32` builds.
-- All std primitives, cooperative context/layer helpers, and host modes/bridge
-  belong under `flick-vm/src/stdlib/`, never inside `src/reference/` or
-  `src/engine/` executor modules. Both `reference` and `engine` call only
-  `crate::stdlib` through its `Accounting`/`VmHooks` adapters.
-- `reference` executes explicit `dup`/`drop`/`reuse` instructions as written.
-  `Heap::finish` checks for zero live slots and never sweeps leaks.
-- Describe every Engine instruction once in
-  `flick-vm/src/engine/opcode_meta.rs` (`InstrKind` / `INSTR_META`) and its
-  exhaustive visitors/remappers (`opcode_visit.rs`, `opcode_pc.rs`,
-  `opcode_refs.rs`, `opcode_remap.rs`, `opcode_sample.rs`). A new Engine
-  instruction stays off HTTP worker VMs (default-deny via `WorkerSafety`) until
-  explicitly audited there and in `flick-vm/src/engine/http_certify.rs`.
-- `engine` must never silently fall back to `reference`; any reachable
-  unsupported operation must fail `engine::prepare` with
+- Keep `#![forbid(unsafe_code)]` across `vm/{core,stdlib,reference,engine,flick-vm}`.
+  Inside `vm/host/src/`, isolate all `unsafe` blocks strictly to
+  `vm/host/src/ffi/raw.rs` with an adjacent `// SAFETY:` comment
+  (`flick-vm/tests/c_ffi_safety.rs` enforces this). In `vm/c/`, keep an adjacent
+  `// SAFETY:` comment on every `unsafe` block, wrap every
+  `#[unsafe(no_mangle)] pub extern "C" fn` in `catch_unwind` (`ffi_status`,
+  `ffi_ptr`, `ffi_or`), keep `include/flick_vm.h` strictly C99-clean and 1-to-1
+  with exported symbols, and never include `flick-vm-c` in `wasm32` builds.
+- Preserve the acyclic crate graph: `flick-vm-reference` and `flick-vm-engine`
+  depend only on `flick-vm-core` and `flick-vm-stdlib` (never on each other or
+  on `flick-vm-host`). All std primitives, cooperative context/layer helpers,
+  and host seams belong under `vm/stdlib/` (with native OS services under
+  `vm/host/`), never duplicated inside `vm/reference/` or `vm/engine/`.
+- `flick-vm-reference` executes explicit `dup`/`drop`/`reuse` instructions as
+  written. `Heap::finish` checks for zero live slots and never sweeps leaks.
+- Describe every Engine instruction once in `vm/engine/src/opcode_meta.rs`
+  (`InstrKind` / `INSTR_META`) and its exhaustive visitors/remappers
+  (`opcode_visit.rs`, `opcode_pc.rs`, `opcode_refs.rs`, `opcode_remap.rs`,
+  `opcode_sample.rs`). A new Engine instruction stays off HTTP worker VMs
+  (default-deny via `WorkerSafety`) until explicitly audited there and in
+  `vm/host/src/http_certify.rs`.
+- `flick-vm-engine` must never silently fall back to `flick-vm-reference`; any
+  reachable unsupported operation must fail `engine::prepare` with
   `PrepareError::Unsupported` naming the operation and its source span. Keep
   one `translate_*` function per IR operation: `Flick.Bytecode.translate`
   (`formal/Formal/Bytecode/`) mirrors each translator, `just model-certs`
@@ -180,15 +175,17 @@ verified register bytecode, interpreted or with native code (`engine::native`).
 - `flick-vm-wasm` must depend on `flick-vm` with `default-features = false`
   (enabling only `wasm32`-safe features such as `record-shapes` and
   `wasm-region-emit`) so zero OS-only or native-codegen crates (`tokio`,
-  `hyper`, `wasmtime`, `wasmparser`, `libffi`, `rustix`, `mio`) enter the
-  `wasm32-unknown-unknown` dependency graph (`flick-vm/tests/wasm_deps.rs`
-  enforces this). Keep VM execution and sandboxing semantics in `flick-vm` and
-  stay within the raw and gzipped byte budgets enforced by `just wasm`.
+  `hyper`, `wasmtime`, `wasmparser`, `libffi`, `rustix`, `mio`,
+  `flick-vm-host`) enter the `wasm32-unknown-unknown` dependency graph
+  (`flick-vm/tests/wasm_deps.rs` enforces this across all `wasm32`-clean VM
+  crates). Keep VM execution and sandboxing semantics in the VM crates and stay
+  within the raw and gzipped byte budgets enforced by `just wasm`.
 
 ## Checks
 
 - `cargo test -p flick-vm -- --include-ignored`
 - `cargo test -p flick-vm --all-features`
+- `cargo test -p flick-vm-core -p flick-vm-stdlib -p flick-vm-reference -p flick-vm-engine -p flick-vm-host`
 - `cargo test -p flick-vm --features vm-plugins --lib --test vm_plugins`, and
   `just check-component vm-fixture` after changing `tests/plugin-fixture/plugin`
 - `cargo test -p flick-vm-c`, `cargo clippy -p flick-vm-c --all-targets -- -D warnings`,

@@ -6,7 +6,7 @@ use flick_core::ir::memory::{
 use flick_core::ir::{BinOp, Lit};
 use flick_core::numeric::{Arith, Num};
 
-use super::heap_types::{HeapSnapshot, SnapNode, SnapObject, SnapValue};
+use super::heap_types::{HeapSnapError, HeapSnapshot, SnapNode, SnapObject, SnapValue};
 use super::{IMAGE_MAGIC, ImageError, VmImage, compiler_hash, format_hash, memory_ir_hash};
 use crate::reference::{Data, Heap, HostMode};
 use crate::session::{EvalOutcome, VmSession};
@@ -281,7 +281,7 @@ fn version_hash_mismatch_names_both_hashes_and_truncation_never_panics() {
     };
     assert!(matches!(
         cyclic_snap.validate_structure(&BTreeMap::new()),
-        Err(ImageError::Corrupt(_))
+        Err(HeapSnapError::Corrupt(_))
     ));
 
     assert_eq!(session.shutdown(), Ok(()));

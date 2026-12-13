@@ -1250,19 +1250,16 @@ dependencies = [
  "flick-backend",
  "flick-core",
  "flick-test-vm-fixture",
+ "flick-vm-core",
+ "flick-vm-engine",
+ "flick-vm-host",
+ "flick-vm-reference",
+ "flick-vm-stdlib",
  "flick-wasmtime-host",
- "libffi",
- "libloading",
- "num-bigint",
- "num-traits",
- "regex-automata",
- "rusqlite",
  "rustix",
  "serde",
  "serde_json",
  "sha2",
- "unicode-normalization",
- "wasm-encoder 0.262.0",
  "wasmparser 0.262.0",
  "wasmtime",
 ]
@@ -1273,6 +1270,75 @@ version = "0.3.0"
 dependencies = [
  "flick-core",
  "flick-vm",
+]
+
+[[package]]
+name = "flick-vm-core"
+version = "0.3.0"
+dependencies = [
+ "flick-core",
+ "num-bigint",
+ "regex-automata",
+ "serde",
+]
+
+[[package]]
+name = "flick-vm-engine"
+version = "0.3.0"
+dependencies = [
+ "flick-core",
+ "flick-vm-core",
+ "flick-vm-stdlib",
+ "flick-wasmtime-host",
+ "num-bigint",
+ "serde",
+ "wasm-encoder 0.262.0",
+ "wasmparser 0.262.0",
+ "wasmtime",
+]
+
+[[package]]
+name = "flick-vm-host"
+version = "0.3.0"
+dependencies = [
+ "flick-core",
+ "flick-vm-core",
+ "flick-vm-engine",
+ "flick-vm-reference",
+ "flick-vm-stdlib",
+ "libffi",
+ "libloading",
+ "num-traits",
+ "rusqlite",
+ "rustix",
+ "serde_json",
+]
+
+[[package]]
+name = "flick-vm-reference"
+version = "0.3.0"
+dependencies = [
+ "base64",
+ "flick-core",
+ "flick-vm-core",
+ "flick-vm-stdlib",
+ "num-bigint",
+ "regex-automata",
+ "serde_json",
+]
+
+[[package]]
+name = "flick-vm-stdlib"
+version = "0.3.0"
+dependencies = [
+ "base64",
+ "flick-core",
+ "flick-vm-core",
+ "num-bigint",
+ "num-traits",
+ "regex-automata",
+ "serde_json",
+ "unicode-normalization",
 ]
 
 [[package]]

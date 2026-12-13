@@ -8,12 +8,8 @@
 //! globals.
 
 pub(crate) mod format;
-mod heap_restore;
-mod heap_restore_extra;
-pub(crate) mod heap_snap;
-mod heap_snap_extra;
-pub(crate) mod heap_types;
-mod heap_validate;
+pub(crate) use flick_vm_core::heap_snap;
+pub(crate) use flick_vm_core::heap_snap as heap_types;
 mod load;
 mod save;
 #[cfg(test)]
@@ -380,6 +376,18 @@ impl fmt::Display for ImageError {
 impl From<SandboxError> for ImageError {
     fn from(err: SandboxError) -> Self {
         Self::Sandbox(err)
+    }
+}
+
+impl From<heap_snap::HeapSnapError> for ImageError {
+    fn from(err: heap_snap::HeapSnapError) -> Self {
+        match err {
+            heap_snap::HeapSnapError::Corrupt(detail) => Self::Corrupt(detail),
+            heap_snap::HeapSnapError::UnserializableHostResource { global, path, kind } => {
+                Self::UnserializableHostResource { global, path, kind }
+            }
+            heap_snap::HeapSnapError::Vm(detail) => Self::Vm(detail),
+        }
     }
 }
 
